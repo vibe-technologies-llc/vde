@@ -122,6 +122,9 @@ struct Bright {
     space: u64,
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+struct LaidAcross(Size);
+
 pub struct Output {
     pub connector: Connector,
     pub modifiers: Vec<u64>,
@@ -138,6 +141,7 @@ pub struct Output {
     takes_modifiers: bool,
     takes_flips_at_once: bool,
     is_lit: bool,
+    across: LaidAcross,
     varies: Option<bool>,
     pointer: Option<PointerPlane>,
     pub(crate) above: Option<RaisedPlane>,
@@ -182,6 +186,7 @@ impl Output {
             place,
             mode: node.create_property_blob(mode)?.into(),
             is_lit: false,
+            across: LaidAcross::default(),
             varies: None,
             pointer,
             above,
@@ -415,6 +420,29 @@ impl Output {
                 .is_ok()
     }
 
+    pub fn would_fill(&self, laid: Laid<'_>) -> bool {
+        let mut request = AtomicModeReq::new();
+        let above = self.above.as_ref().filter(|_| self.has_one_raised);
+
+        self.is_lit
+            && self.fill(&mut request, laid).is_ok()
+            && above.is_none_or(|above| take_off(&above.told, &mut request).is_ok())
+            && self
+                .node
+                .commit(AtomicCommitFlags::TEST_ONLY, request)
+                .is_ok()
+    }
+
+    fn fill(&self, request: &mut AtomicModeReq, laid: Laid<'_>) -> Result<()> {
+        let crtc = u64::from(u32::from(self.route.crtc));
+        let area = Rect {
+            size: self.size(),
+            ..Rect::default()
+        };
+
+        lay(&self.of_plane, request, crtc, laid, laid.picture.size, area)
+    }
+
     fn raise(&self, request: &mut AtomicModeReq, laid: Laid<'_>, area: Rect) -> Result<()> {
         const AS_USUAL: u64 = 0;
 
@@ -456,12 +484,7 @@ impl Output {
         let crtc = u64::from(u32::from(self.route.crtc));
 
         if let Some(laid) = whole {
-            let area = Rect {
-                size: self.size(),
-                ..Rect::default()
-            };
-
-            lay(&self.of_plane, &mut request, crtc, laid, area.size, area)?;
+            self.fill(&mut request, laid)?;
         }
 
         let raised = match raised {
@@ -530,6 +553,11 @@ impl Output {
 
         shown?;
         self.is_lit = true;
+
+        if let Some(laid) = whole {
+            self.across.was_laid(laid.picture.size);
+        }
+
         self.has_one_raised = match raised {
             Raised::AsBefore => self.has_one_raised,
             Raised::Nowhere => false,
@@ -557,8 +585,11 @@ impl Output {
         self.takes_flips_at_once
     }
 
-    pub const fn has_only_the_picture_to_change(&self) -> bool {
-        self.is_lit && self.varies.is_none() && !self.has_new_table
+    pub fn has_only_the_picture_to_change(&self, next: &Picture) -> bool {
+        self.is_lit
+            && self.varies.is_none()
+            && !self.has_new_table
+            && self.across.is_kept_by(next.size)
     }
 
     pub fn show_at_once(&self, Laid { picture, ready, .. }: Laid<'_>) -> Result<()> {
@@ -630,6 +661,16 @@ impl Output {
         self.of_plane
             .set_if_known(request, &[("alpha", WHOLLY_OPAQUE), ("rotation", UPRIGHT)]);
         Ok(())
+    }
+}
+
+impl LaidAcross {
+    fn is_kept_by(self, next: Size) -> bool {
+        self.0 == next
+    }
+
+    const fn was_laid(&mut self, size: Size) {
+        self.0 = size;
     }
 }
 
@@ -796,8 +837,33 @@ pub(crate) fn clear_for(node: &Node, outputs: &[&Output]) -> Result<()> {
 mod tests {
     use std::ffi::CStr;
 
-    use super::{Bright, ColourRange, bits_of_a_colour, told_already};
+    use vde_core::Size;
+
+    use super::{Bright, ColourRange, LaidAcross, bits_of_a_colour, told_already};
     use crate::{glow::Glow, node::chosen_from};
+
+    #[test]
+    fn a_picture_of_another_size_waits_for_the_beat_once_and_the_next_of_that_size_does_not() {
+        let screen = Size {
+            width: 1920,
+            height: 1080,
+        };
+        let smaller = Size {
+            width: 1280,
+            height: 720,
+        };
+        let mut across = LaidAcross::default();
+
+        across.was_laid(screen);
+
+        assert!(across.is_kept_by(screen));
+        assert!(!across.is_kept_by(smaller));
+
+        across.was_laid(smaller);
+
+        assert!(across.is_kept_by(smaller));
+        assert!(!across.is_kept_by(screen));
+    }
 
     #[test]
     fn a_screen_without_hdr_is_brought_back_to_eight_bits_where_another_left_it_lower() {

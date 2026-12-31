@@ -833,6 +833,34 @@ mod tests {
 
         assert_eq!(lies_on(above)[..2], [0, 0]);
 
+        let primary = output.route.plane;
+        let seen_across = || Properties::of(&card.node, primary).unwrap().value("SRC_W") >> 16;
+        let whole = u64::try_from(output.size().width).unwrap();
+        let half = Size {
+            width: output.size().width / 2,
+            height: output.size().height / 2,
+        };
+        let smaller = output.picture(&filled(&card, half, 0x40)).unwrap();
+        let takes_smaller = output.would_fill(laid(&smaller));
+        let is_shown_smaller = output.show(Layers {
+            whole: Some(laid(&smaller)),
+            ..Layers::default()
+        });
+
+        println!("a picture scaled to the whole screen is taken: {takes_smaller}");
+
+        assert_eq!(is_shown_smaller.is_ok(), takes_smaller);
+
+        if takes_smaller {
+            waits_for_the_flip(&card, &output);
+
+            assert_eq!(seen_across(), u64::try_from(half.width).unwrap());
+            assert!(output.has_only_the_picture_to_change(&smaller));
+            assert!(!output.has_only_the_picture_to_change(&scene));
+        } else {
+            assert_eq!(seen_across(), whole);
+        }
+
         output
             .show(Layers {
                 raised: raised(&first),

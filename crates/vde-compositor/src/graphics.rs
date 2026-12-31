@@ -9,7 +9,7 @@ use std::{
 
 use rustix::fs::makedev;
 use vde_color::{Filter, looks_otherwise};
-use vde_core::{DeviceNumber, DmaBuf, Layout, Point, Rect, Rgba, Scale, Seen, Size};
+use vde_core::{DeviceNumber, Layout, Point, Rect, Rgba, Scale, Seen, Size};
 use vde_edid::Edid;
 use vde_render::{Content, Framed, Image, Meter, Picture, Quad, Renderer, Scene};
 use vde_vk::Priority;
@@ -968,8 +968,13 @@ impl Graphics {
 
         if (is_above || pointed.is_none())
             && let Some(theirs) = self.shown_as_it_is(monitor, shell)
+            && monitor.takes_whole(&theirs)
         {
-            let drawn = theirs.lender.drawn().map(|drawn| drawn.number);
+            let drawn = theirs
+                .lender
+                .drawn()
+                .filter(|_| monitor.scaled_spot(&theirs).is_none())
+                .map(|drawn| drawn.number);
             let surface = theirs.surface;
 
             match monitor.draw(Some(Whole::AsItIs(theirs)), Raise::Nothing, pointed, now)? {
@@ -1096,12 +1101,7 @@ impl Graphics {
 
         let lender = self.kept.get(&surface)?.attached.clone()?;
         let drawn = lender.drawn()?;
-        let spot = Spot {
-            format: DmaBuf::opaque(drawn.memory.format),
-            modifier: drawn.memory.modifier,
-            pixels: drawn.memory.size,
-            area,
-        };
+        let spot = Spot::of(&drawn.memory, area);
 
         Some((surface, lender, spot))
     }
@@ -1201,7 +1201,12 @@ impl Graphics {
         let lender = self.kept.get(&filling)?.attached.clone()?;
         let drawn = lender.drawn()?;
 
-        if drawn.memory.size != monitor.output().size() {
+        let whole = Rect {
+            size: monitor.output().size(),
+            ..Rect::default()
+        };
+
+        if !monitor.may_fill_with(&Spot::of(&drawn.memory, whole)) {
             return None;
         }
 

@@ -266,6 +266,10 @@ impl Output {
         false
     }
 
+    pub const fn would_fill(&self, _: Laid<'_>) -> bool {
+        false
+    }
+
     pub const fn largest_pointer(&self) -> Option<Size> {
         None
     }
@@ -356,7 +360,7 @@ impl Output {
         false
     }
 
-    pub const fn has_only_the_picture_to_change(&self) -> bool {
+    pub const fn has_only_the_picture_to_change(&self, _: &Picture) -> bool {
         self.is_lit
     }
 

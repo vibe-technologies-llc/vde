@@ -1753,6 +1753,13 @@ keys from the keyboard.
   can read it. Its program is told which layouts those are. A picture the plane refuses is drawn as any other, and so is a film that is said to be
   brighter than the screen, to be rolled off, unless its program wants its pictures at once as games do. Nothing is shown as it is past a correction
   it needs: a chosen white, with HDR too, or a calibration the card's table cannot hold.
+  - A picture of another size, as that of a game in a lower resolution, is laid on the screen's own plane and scaled there, where its
+    shape is that of the screen within a pixel, as the plane would stretch it otherwise. The card is asked first (`TEST_ONLY`), never with
+    a modeset and never on a dark screen. What it refused, there or in earnest, is kept by layout and size (`Refusals`, as for the plane
+    above) until the screen is lit anew, and drawn. A later commit that is refused while the scaled picture is up, as one that moves only
+    the pointer, blames the picture first, which is drawn in the same frame. A flip that does not wait for the beat changes the
+    framebuffer alone, so the first picture of another size goes with the beat. A card may enlarge more smoothly or sharply than the shader,
+    which is accepted; pictures taken of the screen are drawn as ever. A nested window scales nothing.
 - **A picture that does not fill the screen may lie on a plane of its own above the rest**, one for each screen (`raised.rs`): the largest opaque,
   upright picture of a window that lies wholly on the screen with nothing over it but the pointer on its plane, neither a line nor a round
   corner, while nothing moves there and its colours are written as the screen reads them. It has to change often: four pictures within

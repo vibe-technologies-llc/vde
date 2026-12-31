@@ -20,7 +20,7 @@ use crate::{
     error::{Error, Result},
     images::Images,
     outside::kms::{self, Crtc, Glow, Laid, Layers, Output, Picture, Pointing, Raised},
-    raised::{Pace, Raise, Raising, Spot, Up},
+    raised::{Pace, Raise, Raising, Refusals, Spot, Up},
     rhythm::Rhythm,
     screen::Screen,
     serve::{self, now},
@@ -280,6 +280,7 @@ pub struct Monitor {
     above_at_rest: Option<Above>,
     patience: Patience,
     raising: Raising<AsItIs>,
+    refused_whole: Refusals,
     is_the_raised_stale: bool,
     patience_with_the_raised: Patience,
     output: Output,
@@ -431,6 +432,7 @@ impl Monitor {
             above_at_rest: None,
             patience: Patience::default(),
             raising: Raising::new(),
+            refused_whole: Refusals::new(),
             is_the_raised_stale: false,
             patience_with_the_raised: Patience::default(),
             output,
@@ -934,6 +936,45 @@ impl Monitor {
             })
     }
 
+    pub fn may_fill_with(&self, whole: &Spot) -> bool {
+        self.refused_whole
+            .may_fill_with(whole, self.output.is_lit())
+    }
+
+    pub fn scaled_spot(&self, theirs: &AsItIs) -> Option<Spot> {
+        let area = Rect {
+            size: self.output.size(),
+            ..Rect::default()
+        };
+        let drawn = theirs.lender.drawn()?;
+
+        (drawn.memory.size != area.size).then(|| Spot::of(&drawn.memory, area))
+    }
+
+    pub fn takes_whole(&mut self, theirs: &AsItIs) -> bool {
+        let Some(spot) = self.scaled_spot(theirs) else {
+            return true;
+        };
+        let laid = Laid {
+            picture: &theirs.picture,
+            ready: None,
+            changed: &[],
+        };
+
+        self.refused_whole
+            .asks(spot, || self.output.would_fill(laid))
+    }
+
+    fn scaled_on_the_plane(&self) -> Option<Spot> {
+        let theirs = match &self.comes {
+            Some(Comes::AsItIs(theirs)) => Some(theirs),
+            Some(Comes::Drawn) => None,
+            None => self.shown.as_ref(),
+        };
+
+        theirs.and_then(|theirs| self.scaled_spot(theirs))
+    }
+
     pub const fn is_whole_without_the_pointer(&self, pointed: Option<&Pointed>) -> bool {
         match (&self.above, pointed) {
             _ if self.glass.is_some() => false,
@@ -1091,6 +1132,7 @@ impl Monitor {
             self.varies_now = None;
             self.choose_a_refresh();
             self.raising.is_lit_anew();
+            self.refused_whole.clear();
             self.patience_with_the_raised = Patience::default();
         }
 
@@ -1161,9 +1203,9 @@ impl Monitor {
         };
 
         let tried_at_once = laid
-            .filter(|_| {
+            .filter(|laid| {
                 self.rhythm.is_in_haste()
-                    && self.output.has_only_the_picture_to_change()
+                    && self.output.has_only_the_picture_to_change(laid.picture)
                     && matches!(pointing, Pointing::AsBefore)
                     && matches!(raised, Raised::AsBefore)
             })
@@ -1193,7 +1235,28 @@ impl Monitor {
             Ok(()) => {}
 
             Err(error) if error.is_for_want_of_the_screen() => return Err(error.into()),
-            Err(_) if matches!(whole, Some(Whole::AsItIs(_))) => return Ok(Course::Refused),
+
+            Err(_) if let Some(Whole::AsItIs(theirs)) = &whole => {
+                if let Some(spot) = self.scaled_spot(theirs) {
+                    self.refused_whole.remembers(spot);
+                }
+
+                return Ok(Course::Refused);
+            }
+
+            Err(error)
+                if whole.is_none()
+                    && let Some(spot) = self.scaled_on_the_plane() =>
+            {
+                tracing::debug!(
+                    screen = self.name(),
+                    error = &error as &dyn std::error::Error,
+                    "a program's picture is not scaled by the screen's plane"
+                );
+                self.refused_whole.remembers(spot);
+                self.is_stale = true;
+                return Ok(Course::Refused);
+            }
 
             Err(error) if self.raising.is_up_with(&raise) => {
                 self.lowers(&raise, &error);

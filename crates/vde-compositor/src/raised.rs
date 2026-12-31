@@ -1,6 +1,6 @@
 use std::{collections::VecDeque, mem, time::Duration};
 
-use vde_core::{Rect, Size};
+use vde_core::{DmaBuf, Rect, Size};
 
 use crate::{monitor::Course, shell::SurfaceId};
 
@@ -11,6 +11,16 @@ pub struct Spot {
     pub pixels: Size,
     pub area: Rect,
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fit {
+    PixelForPixel,
+    Scaled,
+    Otherwise,
+}
+
+#[derive(Debug, Default)]
+pub struct Refusals(VecDeque<Spot>);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Covers {
@@ -62,7 +72,7 @@ pub enum Raise<Lent> {
 #[derive(Debug)]
 pub struct Raising<Lent> {
     settled: Option<Settled>,
-    refused: VecDeque<Spot>,
+    refused: Refusals,
     is_given_up: bool,
     shown: Option<Up<Lent>>,
     comes: Option<Option<Up<Lent>>>,
@@ -79,6 +89,77 @@ pub fn drawn_in_order<Lent, Error>(
     }
 
     draw(true, Raise::Nothing).map(|_| ())
+}
+
+impl Spot {
+    pub fn of(memory: &DmaBuf, area: Rect) -> Self {
+        Self {
+            format: DmaBuf::opaque(memory.format),
+            modifier: memory.modifier,
+            pixels: memory.size,
+            area,
+        }
+    }
+}
+
+impl Fit {
+    pub fn of(picture: Size, screen: Size) -> Self {
+        let across = i64::from(picture.width) * i64::from(screen.height);
+        let down = i64::from(picture.height) * i64::from(screen.width);
+        let one_pixel = i64::from(screen.width.max(screen.height));
+
+        if picture == screen {
+            Self::PixelForPixel
+        } else if picture.width.min(picture.height) > 0 && (across - down).abs() <= one_pixel {
+            Self::Scaled
+        } else {
+            Self::Otherwise
+        }
+    }
+}
+
+impl Refusals {
+    const MOST: usize = 16;
+
+    pub const fn new() -> Self {
+        Self(VecDeque::new())
+    }
+
+    pub fn contains(&self, spot: &Spot) -> bool {
+        self.0.contains(spot)
+    }
+
+    pub fn remembers(&mut self, refused: Spot) {
+        self.0.retain(|spot| *spot != refused);
+        self.0.truncate(Self::MOST - 1);
+        self.0.push_front(refused);
+    }
+
+    pub fn asks(&mut self, spot: Spot, is_taken: impl FnOnce() -> bool) -> bool {
+        if self.contains(&spot) {
+            return false;
+        }
+
+        let is_taken = is_taken();
+
+        if !is_taken {
+            self.remembers(spot);
+        }
+
+        is_taken
+    }
+
+    pub fn may_fill_with(&self, whole: &Spot, is_lit: bool) -> bool {
+        match Fit::of(whole.pixels, whole.area.size) {
+            Fit::PixelForPixel => true,
+            Fit::Scaled => is_lit && !self.contains(whole),
+            Fit::Otherwise => false,
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.0.clear();
+    }
 }
 
 impl Covers {
@@ -170,7 +251,7 @@ impl<Lent: Clone> Raising<Lent> {
     pub const fn new() -> Self {
         Self {
             settled: None,
-            refused: VecDeque::new(),
+            refused: Refusals::new(),
             is_given_up: false,
             shown: None,
             comes: None,
@@ -252,25 +333,11 @@ impl<Lent: Clone> Raising<Lent> {
             return false;
         }
 
-        let is_taken = is_taken();
-
-        if !is_taken {
-            self.remembers(spot);
-        }
-
-        is_taken
+        self.refused.asks(spot, is_taken)
     }
 
     pub fn has_refused(&self, spot: &Spot) -> bool {
         self.refused.contains(spot)
-    }
-
-    fn remembers(&mut self, refused: Spot) {
-        const MOST_REFUSED: usize = 16;
-
-        self.refused.retain(|spot| *spot != refused);
-        self.refused.truncate(MOST_REFUSED - 1);
-        self.refused.push_front(refused);
     }
 
     pub fn needs_no_drawing(&self, next: &Up<Lent>) -> bool {
@@ -308,7 +375,7 @@ impl<Lent: Clone> Raising<Lent> {
         };
 
         if let Some(spot) = spot {
-            self.remembers(spot);
+            self.refused.remembers(spot);
         }
     }
 
@@ -345,7 +412,8 @@ mod tests {
     use vde_pace::{Refresh, Tally};
 
     use super::{
-        Covers, Layer, Pace, Raise, Raising, Rounded, Spot, Up, drawn_in_order, in_the_open,
+        Covers, Fit, Layer, Pace, Raise, Raising, Refusals, Rounded, Spot, Up, drawn_in_order,
+        in_the_open,
     };
     use crate::{
         monitor::Course,
@@ -605,11 +673,11 @@ mod tests {
         let mut raising = Raising::<u8>::new();
 
         for x in 0..100 {
-            raising.remembers(spot(Rect::new(x, 0, 640, 360)));
-            raising.remembers(spot(Rect::new(x, 0, 640, 360)));
+            raising.refused.remembers(spot(Rect::new(x, 0, 640, 360)));
+            raising.refused.remembers(spot(Rect::new(x, 0, 640, 360)));
         }
 
-        assert_eq!(raising.refused.len(), 16);
+        assert_eq!(raising.refused.0.len(), 16);
         assert!(raising.refused.contains(&spot(Rect::new(99, 0, 640, 360))));
         assert!(raising.refused.contains(&spot(Rect::new(84, 0, 640, 360))));
     }
@@ -956,5 +1024,72 @@ mod tests {
         raising.is_lit_anew();
 
         assert!(raising.may_raise(FILM, spot(PLACE), (&pace, ms(140)), || true));
+    }
+
+    const fn filling(width: i32, height: i32) -> Spot {
+        Spot {
+            pixels: Size { width, height },
+            ..spot(Rect::new(0, 0, SCREEN.width, SCREEN.height))
+        }
+    }
+
+    #[test]
+    fn a_picture_of_the_screens_shape_within_a_pixel_is_scaled_and_no_other() {
+        let fit = |width, height| Fit::of(Size { width, height }, SCREEN);
+
+        assert_eq!(fit(1920, 1080), Fit::PixelForPixel);
+
+        for (width, height) in [(1280, 720), (3840, 2160), (1366, 768), (854, 480)] {
+            assert_eq!(fit(width, height), Fit::Scaled, "{width}x{height}");
+        }
+
+        for (width, height) in [(1280, 1024), (1024, 768), (1920, 800), (1360, 768), (0, 0)] {
+            assert_eq!(fit(width, height), Fit::Otherwise, "{width}x{height}");
+        }
+    }
+
+    #[test]
+    fn a_scaled_picture_is_tried_only_on_a_lit_screen_that_has_not_refused_one_like_it() {
+        let mut refusals = Refusals::new();
+        let (same, scaled) = (filling(1920, 1080), filling(1280, 720));
+
+        assert!(refusals.may_fill_with(&same, false));
+        assert!(!refusals.may_fill_with(&scaled, false));
+        assert!(refusals.may_fill_with(&scaled, true));
+        assert!(!refusals.may_fill_with(&filling(1280, 1024), true));
+
+        refusals.remembers(scaled);
+
+        assert!(!refusals.may_fill_with(&scaled, true));
+        assert!(refusals.may_fill_with(&filling(2560, 1440), true));
+        assert!(refusals.may_fill_with(
+            &Spot {
+                modifier: 7,
+                ..scaled
+            },
+            true
+        ));
+    }
+
+    #[test]
+    fn what_the_screens_plane_refuses_is_asked_once_until_the_screen_is_lit_anew() {
+        let mut refusals = Refusals::new();
+        let mut tests = 0;
+
+        let mut ask = |refusals: &mut Refusals| {
+            refusals.asks(filling(1280, 720), || {
+                tests += 1;
+                false
+            })
+        };
+
+        for _ in 0..3 {
+            assert!(!ask(&mut refusals));
+        }
+
+        refusals.clear();
+
+        assert!(!ask(&mut refusals));
+        assert_eq!(tests, 2);
     }
 }
