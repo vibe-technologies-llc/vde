@@ -573,44 +573,91 @@ fn laid_out(across: usize, pictures: &[&Pixels]) -> Pixels {
     }
 }
 
-#[test]
-#[ignore = "needs a GPU"]
-fn every_state_of_the_design_is_drawn_to_look_at() {
-    let renderer = Renderer::open_to_draw().unwrap();
+fn drawn(look: Look) {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_secs();
-    let look = |name, appearance, text, language| Look {
-        name,
-        appearance,
-        text,
-        language,
-    };
 
     fs::create_dir_all(INTO).unwrap();
+    vde_words::settle(Some(look.language));
 
-    for look in [
-        look("dark", Appearance::Dark, 1.0, Language::English),
-        look("light", Appearance::Light, 1.0, Language::English),
-        look("large", Appearance::Dark, 1.5, Language::English),
-        look("german", Appearance::Dark, 1.0, Language::German),
-        look("polish", Appearance::Dark, 1.0, Language::Polish),
-        look("arabic", Appearance::Dark, 1.0, Language::Arabic),
-    ] {
-        vde_words::settle(Some(look.language));
+    let mut stage = Stage {
+        renderer: &Renderer::open_to_draw().unwrap(),
+        look,
+        now,
+        taken: Vec::new(),
+    };
 
-        let mut stage = Stage {
-            renderer: &renderer,
-            look,
-            now,
-            taken: Vec::new(),
-        };
+    stage.takes_the_open_states();
+    stage.takes_the_dialogs();
+    stage.takes_the_shut_states();
+    stage.takes_the_narrow_states();
+    stage.lays_out_the_sheets();
+}
 
-        stage.takes_the_open_states();
-        stage.takes_the_dialogs();
-        stage.takes_the_shut_states();
-        stage.takes_the_narrow_states();
-        stage.lays_out_the_sheets();
-    }
+#[test]
+#[ignore = "needs a GPU"]
+fn every_state_is_drawn_to_look_at_while_it_is_dark() {
+    drawn(Look {
+        name: "dark",
+        appearance: Appearance::Dark,
+        text: 1.0,
+        language: Language::English,
+    });
+}
+
+#[test]
+#[ignore = "needs a GPU"]
+fn every_state_is_drawn_to_look_at_while_it_is_light() {
+    drawn(Look {
+        name: "light",
+        appearance: Appearance::Light,
+        text: 1.0,
+        language: Language::English,
+    });
+}
+
+#[test]
+#[ignore = "needs a GPU"]
+fn every_state_is_drawn_to_look_at_while_its_text_is_large() {
+    drawn(Look {
+        name: "large",
+        appearance: Appearance::Dark,
+        text: 1.5,
+        language: Language::English,
+    });
+}
+
+#[test]
+#[ignore = "needs a GPU"]
+fn every_state_is_drawn_to_look_at_while_it_speaks_german() {
+    drawn(Look {
+        name: "german",
+        appearance: Appearance::Dark,
+        text: 1.0,
+        language: Language::German,
+    });
+}
+
+#[test]
+#[ignore = "needs a GPU"]
+fn every_state_is_drawn_to_look_at_while_it_speaks_polish() {
+    drawn(Look {
+        name: "polish",
+        appearance: Appearance::Dark,
+        text: 1.0,
+        language: Language::Polish,
+    });
+}
+
+#[test]
+#[ignore = "needs a GPU"]
+fn every_state_is_drawn_to_look_at_while_it_speaks_arabic() {
+    drawn(Look {
+        name: "arabic",
+        appearance: Appearance::Dark,
+        text: 1.0,
+        language: Language::Arabic,
+    });
 }
