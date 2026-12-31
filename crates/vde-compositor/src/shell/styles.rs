@@ -486,7 +486,7 @@ fn hinge(case: Case, Stand { goes, card, screen }: Stand, passage: Passage) -> P
 }
 
 fn depth(case: Case, Stand { goes, card, screen }: Stand, passage: Passage) -> Plan {
-    const FADE: By = By::spring(34.0).led(0.8);
+    const FADE: By = By::spring(50.0).led(0.8);
     const NEAR: By = By::spring(30.0).damped(HARDLY_PAST).led(0.5);
     const FAR: By = By::spring(24.0).damped(HARDLY_PAST).led(0.5);
 
@@ -545,7 +545,7 @@ fn depth(case: Case, Stand { goes, card, screen }: Stand, passage: Passage) -> P
         (Case::Menu { about }, _) => {
             let (smaller, moves) = match passage {
                 Passage::Comes => (0.93, Moves::by(NEAR).fading(FADE)),
-                Passage::Goes => (0.96, Moves::by(NEAR).fading(By::spring(36.0).led(0.6))),
+                Passage::Goes => (0.96, Moves::by(NEAR).fading(FADE)),
             };
 
             Plan::of(Look::whole(scaled(goes, smaller, about)).unseen(), moves)

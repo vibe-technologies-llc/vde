@@ -17,7 +17,7 @@ use vde_toolkit::{
     Typing, Wide,
     config::{self, Arranged, Detail},
     sheet::Reach,
-    widgets::{Icon, Number, Size, TabId},
+    widgets::{Icon, Number, Size, TabId, named as item_of},
 };
 use vde_words::{common, mid_sentence, numbers, sized};
 use vde_work::{Clash, Entry, Error as WorkError, checked_name, name_of, spelled};
@@ -855,10 +855,12 @@ fn contents(files: &Files, side: Side, (beside, above): (f32, f32)) -> Element<M
         seen.path().display(),
         seen.search.is_some()
     );
+    let turned = format!("{key} {:?}", files.by.arranged);
 
     if seen.listing.order.is_empty() {
-        return Element::scrolled(
-            key,
+        let nothing = Element::turning(
+            turned,
+            seen.comes_from,
             Element::close(vec![
                 Element::Many(Many {
                     is_a_table: false,
@@ -874,11 +876,14 @@ fn contents(files: &Files, side: Side, (beside, above): (f32, f32)) -> Element<M
                         gives: None,
                     }),
                     naming: None,
+                    named: None,
                 })
                 .takes(drops),
                 Element::around(beside, ABOVE_THE_WORDS, instead_of_files(files, side)),
             ]),
         );
+
+        return Element::scrolled(key, nothing);
     }
 
     let large = sizes::shown(&files.by);
@@ -904,6 +909,7 @@ fn contents(files: &Files, side: Side, (beside, above): (f32, f32)) -> Element<M
         named,
     });
     let carried = Rc::clone(&shown);
+    let listing = seen.listing.clone();
     let text = files.text.max(1.0);
 
     let (wide, tall) = match files.by.arranged {
@@ -928,10 +934,15 @@ fn contents(files: &Files, side: Side, (beside, above): (f32, f32)) -> Element<M
             gives: Some(Rc::new(move || carried.carried())),
         }),
         naming: named.map(|place| (place, naming_in_place(files))),
+        named: Some(Rc::new(move |place| {
+            item_of(listing.entry(place).map(|entry| &entry.name))
+        })),
     })
     .takes(drops);
 
-    Element::scrolled(key, Element::around(beside, above, many))
+    let shown = Element::turning(turned, seen.comes_from, many);
+
+    Element::scrolled(key, Element::around(beside, above, shown))
 }
 
 fn none_found(files: &Files, side: Side) -> &'static str {

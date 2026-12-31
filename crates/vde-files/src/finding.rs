@@ -98,6 +98,7 @@ impl Seen {
 
         let stop = Stop::default();
 
+        self.comes_from = (0.0, 0.0);
         self.search = Some(Search {
             before,
             number,

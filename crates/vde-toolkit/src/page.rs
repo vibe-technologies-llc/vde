@@ -1846,6 +1846,25 @@ impl<M: Clone> Pen<'_, '_, M> {
         for place in shown.clone() {
             let cell = cell_at(place);
 
+            if let Some(name_of) = &many.named {
+                let key = (who, name_of(place), columns, cell.width.to_bits());
+                let far = if many.is_a_table {
+                    step
+                } else {
+                    wide + between
+                };
+
+                let item = self.alone(named(("item", key)));
+
+                self.on.come(Coming {
+                    is_there: true,
+                    fades: false,
+                    reach: far,
+                    ..Coming::from(Entrance::Of(item), (0.0, 0.0))
+                        .at((cell.x - rect.x, cell.y - rect.y))
+                });
+            }
+
             self.picks = many.picks.as_ref().map(|_| (who, place)).or(outer);
 
             if self.hearing.is_some() {
@@ -1858,6 +1877,10 @@ impl<M: Clone> Pen<'_, '_, M> {
 
             if standing == Some(place) {
                 self.draw_standing_ring(cell);
+            }
+
+            if many.named.is_some() {
+                self.on.entered();
             }
         }
 

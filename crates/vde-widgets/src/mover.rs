@@ -574,7 +574,7 @@ impl Mover {
                 by = Offset {
                     x: (leaving.from.0 * moved).round(),
                     y: (leaving.from.1 * moved).round(),
-                    opacity: presence / leaving.drawn_at,
+                    opacity: inked(presence) / inked(leaving.drawn_at),
                 };
 
                 if let Some(width) = leaving.width {
@@ -712,7 +712,8 @@ impl Mover {
             }
         }
 
-        let mut presence = group.presence.at.clamp(0.0, 1.0);
+        let presence = group.presence.at.clamp(0.0, 1.0);
+        let mut opacity = inked(presence);
 
         let mut x = group.x.at - at.0 + from.0 * (1.0 - presence);
         let mut y = group.y.at - at.1 + from.1 * (1.0 - presence);
@@ -731,7 +732,7 @@ impl Mover {
             && let Some(tile) = self.tiling.tile_of(pane)
         {
             (x, y) = tile.moved;
-            presence *= 1.0 - tile.veil;
+            opacity *= 1.0 - tile.veil;
             within = Some(tile.shown);
             group.moved = tile.moved;
         }
@@ -751,7 +752,7 @@ impl Mover {
             by: Offset {
                 x: level.by.x + x.round(),
                 y: level.by.y + y.round(),
-                opacity: level.by.opacity * presence,
+                opacity: level.by.opacity * opacity,
             },
             base: (level.base.0 + at.0, level.base.1 + at.1),
             start: self.placed.len(),
@@ -1331,7 +1332,11 @@ fn rounded(rect: Rect) -> Rect {
     )
 }
 
-const fn pane_of(who: Entrance) -> Option<PaneId> {
+const fn inked(presence: f32) -> f32 {
+    presence * (2.0 - presence)
+}
+
+fn pane_of(who: Entrance) -> Option<PaneId> {
     match who {
         Entrance::Pane(pane) | Entrance::PaneEdge(pane) => Some(pane),
         _ => None,

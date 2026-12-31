@@ -1,5 +1,5 @@
 use vde_aloud::Role;
-use vde_widgets::{Ink, Measure, Rect, Size, mixed, named};
+use vde_widgets::{Entrance, Ink, Measure, Rect, Size, mixed, named};
 
 use super::{ASIDE, Deed, Pen, line_height, tall};
 use crate::{
@@ -144,11 +144,16 @@ impl<M: Clone> Pen<'_, '_, M> {
     }
 
     pub(super) fn draw_a_floating_card(&mut self, inner: &Element<M>, rect: Rect, who: u64) {
+        const FALLS_BY: f32 = 8.0;
+
         let wear = *self.on.wear;
         let radius = self.on.of(ROUND_A_CARD);
         let thin = self.on.thin();
         let behind = std::mem::replace(&mut self.behind, wear.raised);
+        let falls = self.on.of(FALLS_BY);
 
+        self.on
+            .enter(Entrance::Of(named((who, "floating"))), (0.0, -falls));
         self.on.card(rect, wear.raised, radius);
         self.on.border(rect, wear.line, radius, thin);
         self.target(named((who, "floating")), rect, Deed::Nothing, None);
@@ -157,6 +162,7 @@ impl<M: Clone> Pen<'_, '_, M> {
             rect.inset(self.on.of(AROUND_A_CARD)),
             named((who, "within")),
         );
+        self.on.entered();
         self.behind = behind;
     }
 

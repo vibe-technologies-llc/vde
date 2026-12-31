@@ -82,6 +82,7 @@ pub struct Seen {
     pub search: Option<Search>,
     pub otherwise: Vec<PathBuf>,
     pub is_read: bool,
+    pub comes_from: (f32, f32),
     arranging: u64,
     before: Vec<PathBuf>,
     after: Vec<PathBuf>,
@@ -211,11 +212,26 @@ impl Seen {
             search: None,
             otherwise: Vec::new(),
             is_read: false,
+            comes_from: (0.0, 0.0),
             arranging: 0,
             before: Vec::new(),
             after: Vec::new(),
             letters: String::new(),
             lettered_at: None,
+        }
+    }
+
+    pub fn beside(shown: &Self) -> Self {
+        let Listing { folder, order, .. } = &shown.listing;
+
+        Self {
+            listing: Listing {
+                folder: Arc::clone(folder),
+                order: Arc::clone(order),
+                chosen: Arc::default(),
+            },
+            is_read: shown.is_read,
+            ..Self::at(shown.path().to_path_buf())
         }
     }
 
@@ -340,6 +356,7 @@ impl Seen {
 
         let left = self.listing.folder.path.clone();
         let is_another = left != folder.path;
+        let side = side_of(&folder.path, &left);
 
         match asked.step {
             Step::Again => {}
@@ -363,6 +380,7 @@ impl Seen {
         }
 
         if is_another {
+            self.comes_from = side;
             self.sought = asked.sought.take();
             self.search = None;
             self.listing = Listing::default();
@@ -567,10 +585,23 @@ impl Seen {
     }
 }
 
+fn side_of(folder: &Path, left: &Path) -> (f32, f32) {
+    const DEEPER: f32 = 24.0;
+    const BELOW: f32 = 14.0;
+
+    if folder.starts_with(left) {
+        (DEEPER, 0.0)
+    } else if left.starts_with(folder) {
+        (-DEEPER, 0.0)
+    } else {
+        (0.0, BELOW)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::{
-        path::PathBuf,
+        path::{Path, PathBuf},
         time::{Duration, Instant},
     };
 
@@ -578,7 +609,7 @@ mod tests {
     use vde_toolkit::{Pick, config::Files};
     use vde_work::{Entry, Folder};
 
-    use super::{ORDERED_AT_ONCE, Seen, Step};
+    use super::{ORDERED_AT_ONCE, Seen, Step, side_of};
 
     fn folder(path: &str, names: &[&str]) -> Folder {
         Folder {
@@ -676,6 +707,16 @@ mod tests {
         assert!(seen.arrange(&other_way).is_none());
         assert_eq!(seen.listing.chosen.stands_at(), Some(2));
         assert_eq!(chosen(&seen), [PathBuf::from("/a/b")]);
+    }
+
+    #[test]
+    fn a_folder_comes_from_the_side_it_lies_on() {
+        let side = |to: &str, from: &str| side_of(Path::new(to), Path::new(from));
+
+        assert!(side("/a/b", "/a").0 > 0.0);
+        assert!(side("/a", "/a/b/c").0 < 0.0);
+        assert_eq!(side("/b", "/a").0, 0.0);
+        assert!(side("/b", "/a").1 > 0.0);
     }
 
     #[test]

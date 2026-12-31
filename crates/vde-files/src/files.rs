@@ -513,7 +513,13 @@ impl Files {
         self.typed = None;
         self.asked += 1;
 
-        let mut seen = Seen::at(path.clone());
+        let shown = self.shown();
+        let is_the_same = shown.path() == path && shown.search.is_none() && shown.sought.is_none();
+        let mut seen = if is_the_same {
+            Seen::beside(shown)
+        } else {
+            Seen::at(path.clone())
+        };
 
         seen.ask(path.clone(), Step::Again, self.asked);
 
@@ -807,7 +813,15 @@ impl Files {
             Arranging::FoldersFirst(puts) => self.by.puts_folders_first = puts,
             Arranging::Hidden(shows) => self.by.shows_hidden = shows,
             Arranging::Previews(shows) => self.by.shows_previews = shows,
-            Arranging::As(arranged) => self.by.arranged = arranged,
+            Arranging::As(arranged) => {
+                const BELOW: f32 = 14.0;
+
+                self.by.arranged = arranged;
+
+                for seen in self.seen.values_mut() {
+                    seen.comes_from = (0.0, BELOW);
+                }
+            }
             Arranging::Size(size) => sizes::keep(&mut self.by, size),
 
             Arranging::Zoom(zoom) => {

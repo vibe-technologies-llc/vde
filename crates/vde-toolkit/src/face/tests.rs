@@ -2183,6 +2183,7 @@ impl App for Rack {
                     menu: Some(menu(Pick::All)),
                 }),
                 naming: None,
+                named: None,
             })
             .takes(|_| Pick::Letter('l')),
         )
@@ -3659,6 +3660,7 @@ impl App for Table {
                 gives: Some(Rc::new(Carried::default)),
             }),
             naming: None,
+            named: None,
         });
 
         Element::framed(Frame {
@@ -3957,6 +3959,7 @@ impl App for Pair {
                     gives: None,
                 }),
                 naming: None,
+                named: None,
             })
         };
 

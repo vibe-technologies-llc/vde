@@ -2063,9 +2063,7 @@ impl App for Editor {
             }
         }
 
-        if self.is_at_the_start() {
-            self.recall();
-        }
+        self.recall();
 
         self.retitle();
         self.run_the_jobs(desk);

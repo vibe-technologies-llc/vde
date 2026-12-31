@@ -101,6 +101,7 @@ pub struct Many<M> {
     pub made: Rc<dyn Fn(usize) -> Element<M>>,
     pub picks: Option<Picks<M>>,
     pub naming: Option<(usize, Typing<M>)>,
+    pub named: Option<Rc<dyn Fn(usize) -> u64>>,
 }
 
 #[derive(Clone, Debug, PartialEq)]

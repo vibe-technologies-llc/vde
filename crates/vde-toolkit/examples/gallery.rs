@@ -119,6 +119,7 @@ impl Gallery {
                 gives: None,
             }),
             naming: None,
+            named: None,
         })
     }
 

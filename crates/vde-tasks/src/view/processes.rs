@@ -129,6 +129,7 @@ pub fn view(app: &Tasks) -> View {
             made: Rc::new(move |at| made.get(at).cloned().unwrap_or(Element::Spread)),
             picks: None,
             naming: None,
+            named: None,
         }),
     );
 
