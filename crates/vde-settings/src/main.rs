@@ -1617,8 +1617,10 @@ mod tests {
 
         assert!(next().is_empty());
 
+        let mut remembered = Notifiers::default();
+
         for (program, known) in [("Mail", vec!["Mail"]), ("Chat", vec!["Chat", "Mail"])] {
-            Notifiers::remember_in(&path, program).unwrap();
+            remembered.remember_in(&path, program).unwrap();
 
             assert_eq!(next(), known);
         }

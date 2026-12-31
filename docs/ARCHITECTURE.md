@@ -620,7 +620,11 @@ AccountsService, never on a command line and never to a log. The picture of a pe
 which the login screen, the start menu and the settings all read.
 
 **Which programs have sent notifications is remembered in `$XDG_STATE_HOME/vde/notifiers`** so the settings can offer a switch for
-each; a silenced program's notices wait in the notification centre without appearing on the screen, except urgent ones.
+each; a silenced program's notices wait in the notification centre without appearing on the screen, except urgent ones. The list holds 200 names,
+is read once and then held in memory.
+
+**A Flatpak replaces and takes back only its own notifications**, however it reaches the service, as the proxy that carries its words says which it
+is. A number of another is given a new one. Programs outside a sandbox go on as the standard has it, as `notify-send -r` comes under a new name each time.
 
 **A notification is a card that the toolkit draws**, from the same `News`, `Level` and `Caption` on the screen and in the
 notification centre. The surface of the cards takes the pointer only where one lies. A card's time rests while the pointer

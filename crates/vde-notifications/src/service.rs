@@ -1,5 +1,5 @@
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     path::PathBuf,
     sync::{
         Arc,
@@ -13,7 +13,7 @@ use std::{
 use parking_lot::Mutex;
 use rustix::process::Pid;
 use vde_core::{Picture, Pixels, Size, path_of};
-use vde_kin::{Kin, Session};
+use vde_kin::{FLATPAK, Kin, Session};
 use vde_programs::{Dress, Shelf};
 use vde_toolkit::{
     Art,
@@ -71,11 +71,17 @@ enum Callers {
     Anybody,
 }
 
+struct Sandboxes {
+    of_a_process: fn(u32) -> Option<String>,
+    of_a_caller: Mutex<HashMap<String, Option<String>>>,
+}
+
 struct Service {
     board: Arc<Board>,
     icons: Mutex<Shelf>,
-    known: Mutex<HashSet<String>>,
+    known: Mutex<Notifiers>,
     notifiers: Option<PathBuf>,
+    sandboxes: Sandboxes,
     settings: SettingsFrom,
     rings: Box<dyn Fn(Wanted) + Send + Sync>,
     fetching: Fetching,
@@ -90,6 +96,36 @@ struct Centre {
 struct Desktop {
     token: Box<dyn Fn() -> Option<String> + Send>,
     raises: Box<dyn Fn(&str) -> bool + Send>,
+}
+
+impl Sandboxes {
+    fn told_by(of_a_process: fn(u32) -> Option<String>) -> Self {
+        Self {
+            of_a_process,
+            of_a_caller: Mutex::default(),
+        }
+    }
+
+    async fn of(&self, header: &Header<'_>, bus: &Connection) -> Option<String> {
+        const MOST_REMEMBERED: usize = 256;
+
+        let caller = caller_of(header)?;
+
+        if let Some(known) = self.of_a_caller.lock().get(&caller) {
+            return known.clone();
+        }
+
+        let process = process_of(header, bus).await?;
+        let sandbox = (self.of_a_process)(process);
+        let mut known = self.of_a_caller.lock();
+
+        if known.len() >= MOST_REMEMBERED {
+            known.clear();
+        }
+
+        known.insert(caller, sandbox.clone());
+        sandbox
+    }
 }
 
 impl Service {
@@ -171,15 +207,9 @@ impl Service {
         let Some(path) = &self.notifiers else {
             return;
         };
-        let key = sender.to_lowercase();
-        let mut known = self.known.lock();
 
-        if known.contains(&key) {
-            return;
-        }
-
-        if Notifiers::remember_in(path, sender).is_ok() {
-            known.insert(key);
+        if let Err(error) = self.known.lock().remember_in(path, sender) {
+            eprintln!("vde-notifications: {sender} is not remembered: {error}");
         }
     }
 }
@@ -215,23 +245,10 @@ impl Centre {
 
     async fn admits(&self, header: &Header<'_>, bus: &Connection) -> zbus::fdo::Result<()> {
         let is_admitted = match &self.callers {
-            Callers::PartsOf(session) => {
-                let process = async {
-                    DBusProxy::new(bus)
-                        .await
-                        .ok()?
-                        .get_connection_unix_process_id(header.sender()?.clone().into())
-                        .await
-                        .ok()
-                };
-
-                process
-                    .await
-                    .and_then(|process| Pid::from_raw(i32::try_from(process).ok()?))
-                    .is_some_and(|process| {
-                        session.lock().knows_the_process(process) != Kin::Stranger
-                    })
-            }
+            Callers::PartsOf(session) => process_of(header, bus)
+                .await
+                .and_then(|process| Pid::from_raw(i32::try_from(process).ok()?))
+                .is_some_and(|process| session.lock().knows_the_process(process) != Kin::Stranger),
 
             #[cfg(test)]
             Callers::Anybody => true,
@@ -266,7 +283,7 @@ impl Service {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn notify(
+    async fn notify(
         &self,
         app_name: &str,
         replaces_id: u32,
@@ -277,7 +294,13 @@ impl Service {
         hints: Hints,
         expire_timeout: i32,
         #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] bus: &Connection,
     ) -> u32 {
+        let sandbox = self.sandboxes.of(&header, bus).await;
+        let replaces_id = match &sandbox {
+            Some(own) if !self.board.is_of(replaces_id, own) => 0,
+            _ => replaces_id,
+        };
         let urgency = Urgency::of(said::<u8>(&hints, "urgency").unwrap_or(1));
         let plain = Notice::new(app_name, summary, body, &actions);
         let sender = sender_of(&plain.program, &hints);
@@ -327,6 +350,7 @@ impl Service {
             icon: shortened(app_icon, LONGEST_ICON),
             program: sender.clone(),
             from: caller_of(&header),
+            sandbox,
             window_of,
             ..plain
         };
@@ -371,8 +395,17 @@ impl Service {
         sought(self.board.pin(notice, replaces_id, ends))
     }
 
-    fn close_notification(&self, id: u32) {
-        self.board.close(&[id], Why::Withdrawn);
+    async fn close_notification(
+        &self,
+        id: u32,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] bus: &Connection,
+    ) {
+        let sandbox = self.sandboxes.of(&header, bus).await;
+
+        if sandbox.is_none_or(|own| self.board.is_of(id, &own)) {
+            self.board.close(&[id], Why::Withdrawn);
+        }
     }
 }
 
@@ -491,6 +524,19 @@ fn caller_of(header: &Header<'_>) -> Option<String> {
     header.sender().map(ToString::to_string)
 }
 
+async fn process_of(header: &Header<'_>, bus: &Connection) -> Option<u32> {
+    DBusProxy::new(bus)
+        .await
+        .ok()?
+        .get_connection_unix_process_id(header.sender()?.clone().into())
+        .await
+        .ok()
+}
+
+fn flatpak_of(process: u32) -> Option<String> {
+    vde_kin::of_a_process(process).filter(|name| name.starts_with(FLATPAK))
+}
+
 fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -511,6 +557,7 @@ pub fn offered(board: &Arc<Board>, said: Receiver<Said>) -> Result<()> {
         Notifiers::place(),
         move |sound| speaker.ring(sound),
         Callers::PartsOf(Box::new(Mutex::new(Session::of_this_process()))),
+        flatpak_of,
         read_from_disk(),
     );
     let bus = block_on(builder.build()).map_err(|source| Error::NotOffered {
@@ -534,6 +581,7 @@ pub fn offered(board: &Arc<Board>, said: Receiver<Said>) -> Result<()> {
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn served_with<'a>(
     builder: Builder<'a>,
     board: &Arc<Board>,
@@ -541,6 +589,7 @@ fn served_with<'a>(
     notifiers: Option<PathBuf>,
     rings: impl Fn(Wanted) + Send + Sync + 'static,
     callers: Callers,
+    sandbox_of: fn(u32) -> Option<String>,
     looks: Looks,
 ) -> Builder<'a> {
     let clock = Arc::clone(board);
@@ -550,16 +599,13 @@ fn served_with<'a>(
     let known = notifiers
         .as_deref()
         .map(Notifiers::load_from)
-        .unwrap_or_default()
-        .all()
-        .iter()
-        .map(|name| name.to_lowercase())
-        .collect();
+        .unwrap_or_default();
     let service = Service {
         board: Arc::clone(board),
         icons: Mutex::default(),
         known: Mutex::new(known),
         notifiers,
+        sandboxes: Sandboxes::told_by(sandbox_of),
         settings,
         rings: Box::new(rings),
         fetching: Fetching::into_the(board, &looks),
@@ -830,7 +876,7 @@ mod tests {
     };
     use zbus::{
         Connection, Guid, Message, MessageStream, OwnedVariant, Variant, block_on,
-        connection::Builder, interface, message::Type,
+        connection::Builder, export::serde::Serialize, interface, message::Type, wire::DynamicType,
     };
 
     use super::{
@@ -858,6 +904,44 @@ mod tests {
         fn name_has_owner(&self, name: &str) -> bool {
             name != ":1.99"
         }
+    }
+
+    fn stand_in_sandbox_of(process: u32) -> Option<String> {
+        match process {
+            1001 => Some("flatpak:org.example.One".to_owned()),
+            1002 => Some("flatpak:org.example.Other".to_owned()),
+            _ => None,
+        }
+    }
+
+    fn asked_from<T: Serialize + DynamicType>(
+        client: &Connection,
+        caller: &str,
+        method: &str,
+        said: &T,
+    ) -> Message {
+        let call = Message::method_call(PLACE, method)
+            .interface(NAME)
+            .sender(caller)
+            .build(said)
+            .unwrap();
+        let number = call.primary_header().serial_num();
+        let mut heard = MessageStream::from(client);
+
+        block_on(async {
+            client.send(&call).await.unwrap();
+
+            loop {
+                let message = poll_fn(|context| Pin::new(&mut heard).poll_next(context))
+                    .await
+                    .unwrap()
+                    .unwrap();
+
+                if message.header().reply_serial() == Some(number) {
+                    return message;
+                }
+            }
+        })
     }
 
     fn reached(board: &Arc<Board>) -> (Connection, Connection) {
@@ -896,7 +980,16 @@ mod tests {
         let server = thread::spawn(move || {
             let builder = Builder::unix_stream(theirs).server(Guid::generate()).p2p();
 
-            let served = served_with(builder, &board, settings, notifiers, rings, callers, looks);
+            let served = served_with(
+                builder,
+                &board,
+                settings,
+                notifiers,
+                rings,
+                callers,
+                stand_in_sandbox_of,
+                looks,
+            );
 
             block_on(served.build()).unwrap()
         });
@@ -940,6 +1033,106 @@ mod tests {
             .body()
             .deserialize()
             .unwrap()
+    }
+
+    #[test]
+    fn a_program_in_a_sandbox_replaces_and_takes_back_only_its_own_notices() {
+        const OUTSIDE: &str = ":1.5";
+        const ONE: &str = ":1.1001";
+        const OTHER: &str = ":1.1002";
+
+        let (says, _said) = channel();
+        let board = Arc::new(Board::new(says));
+        let (client, _server) = reached(&board);
+        let notify = |caller: &str, replaces: u32, summary: &str| -> u32 {
+            let said = (
+                "Mail",
+                replaces,
+                "",
+                summary,
+                "",
+                Vec::<&str>::new(),
+                HashMap::<&str, Variant<'_>>::new(),
+                0,
+            );
+
+            asked_from(&client, caller, "Notify", &said)
+                .body()
+                .deserialize()
+                .unwrap()
+        };
+        let closes = |caller: &str, id: u32| {
+            asked_from(&client, caller, "CloseNotification", &id);
+        };
+        let shown = || {
+            let mut shown: Vec<(u32, String)> = board
+                .notices()
+                .into_iter()
+                .map(|notice| (notice.id, notice.summary))
+                .collect();
+
+            shown.sort();
+            shown
+        };
+
+        let theirs = notify(OUTSIDE, 0, "Bank");
+        let own = notify(ONE, theirs, "Fake");
+
+        assert_ne!(own, theirs);
+
+        closes(ONE, theirs);
+        closes(OTHER, own);
+
+        let squatting = notify(OTHER, own, "Other");
+
+        assert_ne!(squatting, own);
+        assert_eq!(
+            shown(),
+            [
+                (theirs, "Bank".to_owned()),
+                (own, "Fake".to_owned()),
+                (squatting, "Other".to_owned())
+            ]
+        );
+        assert_eq!(notify(ONE, own, "Again"), own);
+
+        closes(ONE, own);
+
+        assert_eq!(notify(":1.6", theirs, "Balance"), theirs);
+
+        closes(OUTSIDE, squatting);
+
+        assert_eq!(shown(), [(theirs, "Balance".to_owned())]);
+    }
+
+    #[test]
+    fn no_more_senders_are_remembered_than_the_list_holds_and_it_is_not_read_anew() {
+        const MOST: usize = 200;
+
+        let folder = env::temp_dir().join(format!("vde-senders-{}", process::id()));
+        let path = folder.join("vde/notifiers");
+        let (says, _said) = channel();
+        let board = Arc::new(Board::new(says));
+
+        let (client, _server) = reached_with(
+            &board,
+            SettingsFrom::Fixed(Box::default()),
+            Some(path.clone()),
+        );
+        let sends = |name: &str| notify_as(&client, name, 0, &HashMap::new(), 0);
+
+        for number in 0..MOST {
+            sends(&format!("Program {number}"));
+        }
+
+        assert_eq!(Notifiers::load_from(&path).all().len(), MOST);
+
+        fs::remove_file(&path).unwrap();
+        sends("One more");
+
+        assert!(!path.exists());
+
+        fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

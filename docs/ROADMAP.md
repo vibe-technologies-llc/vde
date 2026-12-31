@@ -37,8 +37,8 @@ the settings say so. For one in a sandbox it is a wall.
   it is instead (`shell/inhibiting.rs`, `learns_a_key`).
 - [S] What one program may hold in the compositor is bounded for surfaces and files alone. Doors for sandboxes, icons not yet given to a window (32 MiB each), the steps of a region and open
   sessions are bounded too, and a frame of `wlr-screencopy` is copied into once, as its protocol has it (`tally.rs`).
-- [S] A program in a sandbox can write over and take away the notifications of others by their number, since nobody looks at whose they are. It gets only its own; a program outside one goes on
-  as now, as `notify-send -r` comes under a new name each time. Names of senders are kept without bound and the list read anew for each new one, once 200 are known.
+- [S] `vde-notifications` knows a sandbox on the bus only if it is Flatpak's. One of another maker replaces and takes away the notifications of others
+  by their number.
 - [S] Permissions seen to work with a panel, a dock and an automation tool of others, and which of them are so bound to a program that it is no use without them that they are
   asked for in one go.
 - [S] A program run by an interpreter is named by what its own words say, which it can change. Named by what the kernel knows instead, where there is a way.
