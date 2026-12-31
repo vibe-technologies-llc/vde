@@ -27,12 +27,14 @@ pub enum Heard {
 pub struct Cleared {
     kept: Vec<Kept>,
     was_given: bool,
+    copies_before: u64,
 }
 
 #[derive(Debug)]
 pub struct Shelf {
     latest_first: VecDeque<Kept>,
     is_kept_as_it_is: bool,
+    copies: u64,
     pinned: Pinned,
 }
 
@@ -92,6 +94,7 @@ impl Shelf {
         Self {
             latest_first,
             is_kept_as_it_is: true,
+            copies: 0,
             pinned,
         }
     }
@@ -99,11 +102,13 @@ impl Shelf {
     pub fn hears(&mut self, heard: Heard, most: usize) -> Option<Arc<Copied>> {
         match heard {
             Heard::NotToBeKept => {
+                self.copies += 1;
                 self.is_kept_as_it_is = true;
                 None
             }
 
             Heard::Copied(kept) => {
+                self.copies += 1;
                 self.is_kept_as_it_is = false;
                 self.put(kept);
                 self.holds_at_most(most);
@@ -208,11 +213,12 @@ impl Shelf {
         Cleared {
             kept: others,
             was_given,
+            copies_before: self.copies,
         }
     }
 
     pub fn put_back(&mut self, cleared: Cleared, most: usize) -> Option<Arc<Copied>> {
-        let has_newer = self.last().is_some();
+        let has_newer = self.last().is_some() || self.copies != cleared.copies_before;
 
         for kept in cleared.kept {
             if self.place_of(&kept.copied).is_none() {
@@ -434,6 +440,20 @@ pub mod tests {
 
         assert_eq!(shelf.put_back(cleared, 25), None);
         assert_eq!(said(&shelf), ["three", "two", "one"]);
+    }
+
+    #[test]
+    fn what_was_cleared_comes_back_without_taking_the_place_of_a_secret_copied_since() {
+        let mut shelf = holding(&["one", "two"]);
+
+        let cleared = shelf.clear();
+
+        shelf.hears(Heard::Gone, 25);
+        shelf.hears(Heard::of(News::NotToBeKept, None), 25);
+
+        assert_eq!(shelf.put_back(cleared, 25), None);
+        assert_eq!(said(&shelf), ["two", "one"]);
+        assert!(shelf.hears(Heard::Gone, 25).is_none());
     }
 
     #[test]
