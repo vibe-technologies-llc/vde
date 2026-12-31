@@ -66,11 +66,16 @@ impl Desktop {
         let known = settings.clone();
 
         thread::spawn(move || watcher.watch(known));
-        thread::spawn(move || {
-            if zbus::block_on(listener.listen()).is_err() {
-                listener.tell(Wanted::AllIsSaid);
-            }
-        });
+
+        if is_on_our_own_desktop() {
+            listener.tell(Wanted::AllIsSaid);
+        } else {
+            thread::spawn(move || {
+                if zbus::block_on(listener.listen()).is_err() {
+                    listener.tell(Wanted::AllIsSaid);
+                }
+            });
+        }
 
         Self::of(said, sleeper, settings)
     }
@@ -177,16 +182,10 @@ impl Listener {
 
         let mut set = MessageStream::for_match_rule(set, &connection, None).await?;
 
-        let is_our_own_desktop = env::var("XDG_CURRENT_DESKTOP")
-            .is_ok_and(|desktops| desktops.split(':').any(|desktop| desktop == OUR_OWN));
-        let is_heeded =
-            |wanted: &Wanted| !(is_our_own_desktop && matches!(wanted, Wanted::Looks(_)));
-
         for key in [COLOUR_SCHEME, LESS_MOTION] {
             if let Some(wanted) = asked(&connection, key)
                 .await
                 .and_then(|value| wanted_by(key, value))
-                .filter(is_heeded)
             {
                 self.tell(wanted);
             }
@@ -195,13 +194,18 @@ impl Listener {
         self.tell(Wanted::AllIsSaid);
 
         while let Some(message) = poll_fn(|context| Pin::new(&mut set).poll_next(context)).await {
-            if let Some(wanted) = changed(&message?).filter(is_heeded) {
+            if let Some(wanted) = changed(&message?) {
                 self.tell(wanted);
             }
         }
 
         Ok(())
     }
+}
+
+fn is_on_our_own_desktop() -> bool {
+    env::var("XDG_CURRENT_DESKTOP")
+        .is_ok_and(|desktops| desktops.split(':').any(|desktop| desktop == OUR_OWN))
 }
 
 async fn asked(connection: &Connection, key: &str) -> Option<u32> {
