@@ -1914,12 +1914,12 @@ fn blur_behind(
 
 #[cfg(test)]
 mod tests {
-    use std::{io, path::PathBuf, time::Duration};
+    use std::time::Duration;
 
-    use vde_kms::{Error, Mode};
+    use vde_kms::Mode;
     use vde_pace::Refresh;
 
-    use super::{AfterClear, Failures, Fate, MOST_TRIES, after_clear, refuse};
+    use super::{Failures, Fate, MOST_TRIES, refuse};
     use crate::{error::Error as Failed, rhythm::Rhythm, shell::Haste};
 
     #[test]
@@ -1971,13 +1971,6 @@ mod tests {
         assert_eq!(stays_dark, [false, false, false, true]);
     }
 
-    fn refused(kind: io::ErrorKind) -> vde_kms::Result<()> {
-        Err(Error::Commit {
-            path: PathBuf::from("/dev/dri/card0"),
-            source: io::Error::from(kind),
-        })
-    }
-
     fn mode(width: u16) -> Mode {
         Mode {
             width,
@@ -2011,40 +2004,58 @@ mod tests {
         assert_eq!(at_once, modes);
     }
 
-    #[test]
-    fn a_screen_is_not_tried_in_another_mode_for_what_no_mode_could_help() {
-        let kms = |kind| Failed::Kms(refused(kind).unwrap_err());
+    #[cfg(not(feature = "nested"))]
+    mod on_a_card {
+        use std::{io, path::PathBuf};
 
-        assert!(Failed::NoRefresh.may_be_of_the_mode());
-        assert!(kms(io::ErrorKind::InvalidInput).may_be_of_the_mode());
-        assert!(!kms(io::ErrorKind::PermissionDenied).may_be_of_the_mode());
-        assert!(!kms(io::ErrorKind::OutOfMemory).may_be_of_the_mode());
-        assert!(Failed::Render(vde_render::Error::NoCorrection).may_be_of_the_mode());
-        assert!(!Failed::NoCard.may_be_of_the_mode());
-    }
+        use vde_kms::Error;
 
-    #[test]
-    fn a_refused_clear_gives_up_only_for_want_of_the_screen_and_tries_a_bounded_number_of_times() {
-        assert_eq!(after_clear(&Ok(()), 0), AfterClear::Cleared);
-        assert_eq!(after_clear(&Ok(()), MOST_TRIES), AfterClear::Cleared);
+        use super::super::{AfterClear, MOST_TRIES, after_clear};
+        use crate::error::Error as Failed;
 
-        for tries in 0..=MOST_TRIES {
-            assert_eq!(
-                after_clear(&refused(io::ErrorKind::PermissionDenied), tries),
-                AfterClear::GivenUp
-            );
+        fn refused(kind: io::ErrorKind) -> vde_kms::Result<()> {
+            Err(Error::Commit {
+                path: PathBuf::from("/dev/dri/card0"),
+                source: io::Error::from(kind),
+            })
         }
 
-        for tries in 0..MOST_TRIES {
-            assert_eq!(
-                after_clear(&refused(io::ErrorKind::InvalidInput), tries),
-                AfterClear::TryAgain
-            );
+        #[test]
+        fn a_screen_is_not_tried_in_another_mode_for_what_no_mode_could_help() {
+            let kms = |kind| Failed::Kms(refused(kind).unwrap_err());
+
+            assert!(Failed::NoRefresh.may_be_of_the_mode());
+            assert!(kms(io::ErrorKind::InvalidInput).may_be_of_the_mode());
+            assert!(!kms(io::ErrorKind::PermissionDenied).may_be_of_the_mode());
+            assert!(!kms(io::ErrorKind::OutOfMemory).may_be_of_the_mode());
+            assert!(Failed::Render(vde_render::Error::NoCorrection).may_be_of_the_mode());
+            assert!(!Failed::NoCard.may_be_of_the_mode());
         }
 
-        assert_eq!(
-            after_clear(&refused(io::ErrorKind::InvalidInput), MOST_TRIES),
-            AfterClear::LetBe
-        );
+        #[test]
+        fn a_refused_clear_gives_up_only_for_want_of_the_screen_and_tries_a_bounded_number_of_times()
+         {
+            assert_eq!(after_clear(&Ok(()), 0), AfterClear::Cleared);
+            assert_eq!(after_clear(&Ok(()), MOST_TRIES), AfterClear::Cleared);
+
+            for tries in 0..=MOST_TRIES {
+                assert_eq!(
+                    after_clear(&refused(io::ErrorKind::PermissionDenied), tries),
+                    AfterClear::GivenUp
+                );
+            }
+
+            for tries in 0..MOST_TRIES {
+                assert_eq!(
+                    after_clear(&refused(io::ErrorKind::InvalidInput), tries),
+                    AfterClear::TryAgain
+                );
+            }
+
+            assert_eq!(
+                after_clear(&refused(io::ErrorKind::InvalidInput), MOST_TRIES),
+                AfterClear::LetBe
+            );
+        }
     }
 }

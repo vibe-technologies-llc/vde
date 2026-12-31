@@ -1739,13 +1739,12 @@ mod tests {
     use vde_config::{Screen as Wished, Settings};
     use vde_core::Rgba;
     use vde_edid::HdrLight;
-    use vde_kms::{Card, Connector, cards};
-    use vde_render::{Renderer, Writing};
+    use vde_render::Writing;
     use vde_theme::Wear;
 
     use super::{
-        Blamed, Colouring, Letterhead, Monitor, Patience, Pointers, Recoloured, Then, Tried,
-        Wishes, glow_of, recoloured,
+        Blamed, Colouring, Letterhead, Patience, Pointers, Recoloured, Then, Tried, Wishes,
+        glow_of, recoloured,
     };
     use crate::{
         error::{Error, Result},
@@ -1753,7 +1752,6 @@ mod tests {
             Profiles,
             tests::{Folder, profile},
         },
-        screen::best_mode,
         shell::Order,
     };
 
@@ -2155,21 +2153,32 @@ mod tests {
         assert_eq!(Tried::default().blamed(), None);
     }
 
-    #[test]
-    #[ignore = "needs a GPU"]
-    fn the_screens_here_take_the_pictures_drawn_for_them() {
-        for path in cards().unwrap() {
-            let card = Card::open(&path).unwrap();
-            let renderer = Renderer::open(Some(card.number().unwrap())).unwrap();
+    #[cfg(not(feature = "nested"))]
+    mod on_a_card {
+        use std::collections::BTreeMap;
 
-            let fastest = |connector: &Connector| best_mode(&connector.modes, None, &[]);
+        use vde_kms::{Card, Connector, cards};
+        use vde_render::Renderer;
 
-            for output in card.outputs(&fastest).unwrap().outputs {
-                let name = output.connector.name.clone();
-                let wishes = wishes(BTreeMap::new(), &mut Profiles::over(None));
-                let monitor = Monitor::on(output, &renderer, &wishes);
+        use super::{super::Monitor, wishes};
+        use crate::{measured::Profiles, screen::best_mode};
 
-                assert!(monitor.is_ok(), "{name}: {:?}", monitor.err());
+        #[test]
+        #[ignore = "needs a GPU"]
+        fn the_screens_here_take_the_pictures_drawn_for_them() {
+            for path in cards().unwrap() {
+                let card = Card::open(&path).unwrap();
+                let renderer = Renderer::open(Some(card.number().unwrap())).unwrap();
+
+                let fastest = |connector: &Connector| best_mode(&connector.modes, None, &[]);
+
+                for output in card.outputs(&fastest).unwrap().outputs {
+                    let name = output.connector.name.clone();
+                    let wishes = wishes(BTreeMap::new(), &mut Profiles::over(None));
+                    let monitor = Monitor::on(output, &renderer, &wishes);
+
+                    assert!(monitor.is_ok(), "{name}: {:?}", monitor.err());
+                }
             }
         }
     }
