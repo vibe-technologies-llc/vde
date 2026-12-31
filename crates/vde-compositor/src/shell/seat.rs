@@ -395,6 +395,12 @@ impl Shell {
                 }
             }
 
+            Input::PointedInAWindow(place) => {
+                if let Some(place) = self.placed_from_a_window(place) {
+                    self.point_at_the_place(place, time);
+                }
+            }
+
             Input::Scrolled {
                 right,
                 down,
@@ -456,6 +462,11 @@ impl Shell {
             f64::from(area.origin.x) + across * f64::from(area.size.width),
             f64::from(area.origin.y) + down * f64::from(area.size.height),
         );
+
+        self.point_at_the_place(place, time);
+    }
+
+    fn point_at_the_place(&mut self, place: (f64, f64), time: u32) {
         let before = self.seat.pointed_to.replace(place).unwrap_or(place);
 
         let by = (place.0 - before.0, place.1 - before.1);

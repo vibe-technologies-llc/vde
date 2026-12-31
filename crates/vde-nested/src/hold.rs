@@ -69,13 +69,6 @@ impl Stretch {
             down * f64::from(self.drawn.height) / f64::from(self.seen.height),
         )
     }
-
-    pub fn seen(self, (x, y): (f64, f64)) -> (f64, f64) {
-        (
-            x * f64::from(self.seen.width) / f64::from(self.drawn.width),
-            y * f64::from(self.seen.height) / f64::from(self.drawn.height),
-        )
-    }
 }
 
 delegate_noop!(Told: ZwpPointerConstraintsV1);
@@ -138,6 +131,5 @@ mod tests {
         };
 
         assert_eq!(stretch.drawn((2.0, -4.0)), (3.0, -6.0));
-        assert_eq!(stretch.seen((960.0, 540.0)), (640.0, 360.0));
     }
 }

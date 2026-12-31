@@ -16,7 +16,7 @@ use std::{fs, path::PathBuf};
 use evdev::{AbsoluteAxisCode, KeyCode, PropType, RelativeAxisCode};
 
 pub use crate::{
-    device::{Device, Drives, Gesture, Input, Lights, Manners},
+    device::{Device, Drives, Gesture, Input, Lights, Manners, PlaceInAWindow, ScreenWindow},
     error::{Error, Result},
     keys::{Change, Keys, Modifiers},
     motion::{Manner, Pace},

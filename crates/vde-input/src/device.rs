@@ -44,6 +44,7 @@ pub enum Input {
         across: f64,
         down: f64,
     },
+    PointedInAWindow(PlaceInAWindow),
     Scrolled {
         right: i32,
         down: i32,
@@ -60,6 +61,30 @@ pub enum Input {
     Touch(Touch),
     Pen(Pen),
     Pad(Pad),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ScreenWindow(pub usize);
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PlaceInAWindow {
+    pub window: ScreenWindow,
+    pub across: f64,
+    pub down: f64,
+}
+
+impl ScreenWindow {
+    const NAMED: &str = "WINDOW-";
+
+    pub fn name(self) -> String {
+        format!("{}{}", Self::NAMED, self.0 + 1)
+    }
+
+    pub fn named(name: &str) -> Option<Self> {
+        let number: usize = name.strip_prefix(Self::NAMED)?.parse().ok()?;
+
+        number.checked_sub(1).map(Self)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -481,7 +506,7 @@ impl Device {
 
     pub const fn holds_the_pointer(&mut self) {}
 
-    pub const fn lets_go_of_the_pointer(&mut self, _: (f64, f64)) {}
+    pub const fn lets_go_of_the_pointer(&mut self, _: &[PlaceInAWindow]) {}
 
     pub fn lights_up(&mut self, lights: Lights) {
         let Some(has) = self.raw.supported_leds() else {
@@ -699,7 +724,7 @@ mod tests {
 
     use evdev::{EventType, InputEvent};
 
-    use super::{Axis, Drives, Input, MIDDLE, Manner, Reading};
+    use super::{Axis, Drives, Input, MIDDLE, Manner, Reading, ScreenWindow};
 
     const KEY: u16 = EventType::KEY.0;
     const REL: u16 = EventType::RELATIVE.0;
@@ -718,6 +743,16 @@ mod tests {
         }
 
         inputs
+    }
+
+    #[test]
+    fn a_window_that_stands_for_a_screen_is_known_by_its_name_and_back() {
+        assert_eq!(ScreenWindow(1).name(), "WINDOW-2");
+        assert_eq!(ScreenWindow::named("WINDOW-2"), Some(ScreenWindow(1)));
+
+        for other in ["DP-1", "WINDOW-0", "WINDOW-", "WINDOW-two"] {
+            assert_eq!(ScreenWindow::named(other), None);
+        }
     }
 
     #[test]

@@ -1,12 +1,16 @@
 use std::time::Duration;
 
-use vde_core::Rect;
-use vde_input::{Input, Touch};
+use vde_config::Stands;
+use vde_core::{Point, Rect, Scale, Size, Turn};
+use vde_input::{Input, PlaceInAWindow, ScreenWindow, Touch};
 use wayland_client::protocol::wl_output::WlOutput;
 use wayland_protocols::xdg::shell::client::xdg_toplevel::State;
 
 use super::{Desk, LEFT, parts, screen};
-use crate::shell::{Guest, Shown};
+use crate::{
+    shell::{Guest, Repeating, Shown},
+    stage::Stage,
+};
 
 const FIRST: Rect = Rect::new(0, 0, 1000, 800);
 const SECOND: Rect = Rect::new(1000, 0, 1000, 800);
@@ -307,4 +311,134 @@ fn keys_belong_to_the_screen_typed_into_and_the_pointer_and_fingers_to_the_one_t
     let touched = Input::Touch(Touch::Lifts { finger: 0 });
 
     assert_eq!(desk.shell.screen_answering(touched).unwrap(), "DP-1");
+}
+
+fn in_window(window: usize, size: (i32, i32), at: (i32, i32)) -> Shown {
+    Shown {
+        size: Size {
+            width: size.0,
+            height: size.1,
+        },
+        stands: Some(Stands::At(Point { x: at.0, y: at.1 })),
+        ..screen(&ScreenWindow(window).name(), 1.0)
+    }
+}
+
+fn in_a_window(window: usize, across: f64, down: f64) -> PlaceInAWindow {
+    PlaceInAWindow {
+        window: ScreenWindow(window),
+        across,
+        down,
+    }
+}
+
+fn pointed(desk: &mut Desk, window: usize, across: f64, down: f64) -> (i32, i32) {
+    desk.hear(Input::PointedInAWindow(in_a_window(window, across, down)));
+
+    let at = desk.shell.pointer().unwrap().at;
+
+    (at.x, at.y)
+}
+
+fn comes_back_to(desk: &Desk, expected: &[PlaceInAWindow]) {
+    let places = desk.shell.windows_pointed_at();
+
+    assert_eq!(places.len(), expected.len(), "{places:?}");
+
+    for (place, expected) in places.iter().zip(expected) {
+        assert_eq!(place.window, expected.window, "{places:?}");
+        assert!((place.across - expected.across).abs() < 1e-3, "{places:?}");
+        assert!((place.down - expected.down).abs() < 1e-3, "{places:?}");
+    }
+}
+
+#[test]
+fn a_place_in_a_window_is_on_its_screen_where_that_lies_and_as_large_as_it_is_scaled() {
+    let mut desk = Desk::new();
+    let below = Shown {
+        scale: Scale::nearest(1.5).unwrap(),
+        ..in_window(1, (1200, 900), (0, 800))
+    };
+
+    desk.shell
+        .show_on(vec![in_window(0, (1000, 800), (0, 0)), below]);
+
+    assert_eq!(pointed(&mut desk, 0, 0.5, 0.25), (500, 200));
+
+    comes_back_to(&desk, &[in_a_window(0, 0.5, 0.25)]);
+
+    assert_eq!(pointed(&mut desk, 1, 0.75, 0.5), (600, 1100));
+
+    comes_back_to(&desk, &[in_a_window(1, 0.75, 0.5)]);
+
+    assert_eq!(pointed(&mut desk, 1, 1.0, 1.0), (799, 1399));
+}
+
+#[test]
+fn a_turned_window_is_pointed_at_as_the_screen_in_it_is_turned() {
+    for (turned, expected) in [
+        (Turn::Quarter, (720, 250)),
+        (Turn::ThreeQuarters, (80, 750)),
+    ] {
+        let mut desk = Desk::new();
+        let shown = Shown {
+            turned,
+            ..in_window(0, (800, 1000), (0, 0))
+        };
+
+        desk.shell.show_on(vec![shown]);
+
+        assert_eq!(pointed(&mut desk, 0, 0.25, 0.1), expected);
+
+        comes_back_to(&desk, &[in_a_window(0, 0.25, 0.1)]);
+    }
+}
+
+#[test]
+fn a_window_that_shows_another_screen_points_to_it_and_what_is_black_around_to_its_edge() {
+    let mut desk = Desk::new();
+    let onto = Size {
+        width: 2000,
+        height: 800,
+    };
+    let source = Stage::own(
+        &ScreenWindow(0).name(),
+        Size {
+            width: 1000,
+            height: 800,
+        },
+        Scale::nearest(1.0).unwrap(),
+    );
+
+    desk.shell.show_on(vec![in_window(0, (1000, 800), (0, 0))]);
+    desk.shell.repeats_on(vec![Repeating {
+        name: ScreenWindow(1).name(),
+        turned: Turn::Upright,
+        size: onto,
+        stage: source.repeated(onto).unwrap(),
+    }]);
+
+    assert_eq!(pointed(&mut desk, 1, 0.5, 0.5), (500, 400));
+
+    comes_back_to(&desk, &[in_a_window(0, 0.5, 0.5), in_a_window(1, 0.5, 0.5)]);
+
+    assert_eq!(pointed(&mut desk, 1, 0.375, 0.25), (250, 200));
+
+    comes_back_to(
+        &desk,
+        &[in_a_window(0, 0.25, 0.25), in_a_window(1, 0.375, 0.25)],
+    );
+
+    assert_eq!(pointed(&mut desk, 1, 0.1, 0.5), (0, 400));
+    assert_eq!(pointed(&mut desk, 1, 0.9, 0.5), (999, 400));
+}
+
+#[test]
+fn a_window_that_shows_nothing_known_moves_no_pointer() {
+    let mut desk = Desk::new();
+
+    desk.shell.show_on(vec![in_window(0, (1000, 800), (0, 0))]);
+    pointed(&mut desk, 0, 0.5, 0.5);
+
+    assert_eq!(pointed(&mut desk, 4, 0.1, 0.1), (500, 400));
 }

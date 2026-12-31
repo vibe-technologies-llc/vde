@@ -1,7 +1,7 @@
 use std::{collections::HashSet, fs::File, os::unix::fs::FileExt, time::Duration};
 
 use vde_core::Size;
-use vde_input::{Drives, Input};
+use vde_input::{Drives, Input, PlaceInAWindow, ScreenWindow};
 use wayland_client::{
     Connection, Dispatch, QueueHandle, WEnum, delegate_noop,
     globals::GlobalListContents,
@@ -157,33 +157,13 @@ impl Told {
         let Some(at) = self.points_at else {
             return;
         };
-        let widths: Vec<(usize, i32)> = self
-            .open()
-            .map(|(at, window)| (at, window.size.width))
-            .collect();
-        let tallest = self.open().map(|(_, window)| window.size.height).max();
-
-        let (Some(window), Some(tallest)) = (self.window(at), tallest) else {
+        let Some(window) = self.window(at) else {
             return;
         };
 
-        let Size { width, height } = window.seen_size();
-        let share = |place: f64, side: i32| (place / f64::from(side)).clamp(0.0, 1.0);
+        let place = placed_in(ScreenWindow(at), window.seen_size(), (x, y));
 
-        let on_the_screen = share(x, width) * f64::from(window.size.width);
-        let down = share(y, height) * f64::from(window.size.height) / f64::from(tallest);
-
-        let before: i32 = widths
-            .iter()
-            .take_while(|(other, _)| *other != at)
-            .map(|(_, width)| width)
-            .sum();
-        let whole: i32 = widths.iter().map(|(_, width)| width).sum();
-
-        self.inputs.push(Input::PointedAt {
-            across: (f64::from(before) + on_the_screen) / f64::from(whole),
-            down,
-        });
+        self.inputs.push(Input::PointedInAWindow(place));
     }
 
     pub fn holds_the_pointer(&mut self, globals: &Globals, queue: &QueueHandle<Self>) {
@@ -200,12 +180,14 @@ impl Told {
             .and_then(|window| Hold::over(at, &window.surface, pointer, globals, queue));
     }
 
-    pub fn lets_go_of_the_pointer(&mut self, share: (f64, f64)) {
+    pub fn lets_go_of_the_pointer(&mut self, places: &[PlaceInAWindow]) {
         if let Some(hold) = self.hold.take()
-            && let Some((at, place)) = self.place_at(share)
-            && at == hold.at
+            && let Some(window) = self.windows.get(hold.at).and_then(Option::as_ref)
+            && let Some(place) = places
+                .iter()
+                .find(|place| place.window == ScreenWindow(hold.at))
         {
-            hold.leaves_the_pointer_at(place);
+            hold.leaves_the_pointer_at(on_the_surface(*place, window.seen_size()));
         }
     }
 
@@ -232,26 +214,6 @@ impl Told {
             drawn: window.size,
             seen: window.seen_size(),
         })
-    }
-
-    fn place_at(&self, (across, down): (f64, f64)) -> Option<(usize, (f64, f64))> {
-        let whole: i32 = self.open().map(|(_, window)| window.size.width).sum();
-        let tallest = self.open().map(|(_, window)| window.size.height).max()?;
-        let mut x = across * f64::from(whole);
-
-        for (at, window) in self.open() {
-            let width = f64::from(window.size.width);
-
-            if x < width {
-                let place = (x, down * f64::from(tallest));
-
-                return Some((at, self.stretch_of(at)?.seen(place)));
-            }
-
-            x -= width;
-        }
-
-        None
     }
 
     fn key(&mut self, code: u16, is_pressed: bool) {
@@ -637,6 +599,23 @@ impl Dispatch<WlKeyboard, ()> for Told {
     }
 }
 
+fn placed_in(window: ScreenWindow, seen: Size, (x, y): (f64, f64)) -> PlaceInAWindow {
+    let share = |place: f64, side: i32| (place / f64::from(side)).clamp(0.0, 1.0);
+
+    PlaceInAWindow {
+        window,
+        across: share(x, seen.width),
+        down: share(y, seen.height),
+    }
+}
+
+fn on_the_surface(place: PlaceInAWindow, seen: Size) -> (f64, f64) {
+    (
+        place.across * f64::from(seen.width),
+        place.down * f64::from(seen.height),
+    )
+}
+
 fn layouts_in(table: &[u8]) -> Vec<(u32, u64)> {
     const ENTRY: usize = 16;
 
@@ -655,9 +634,10 @@ fn layouts_in(table: &[u8]) -> Vec<(u32, u64)> {
 
 #[cfg(test)]
 mod tests {
-    use vde_input::{Drives, Input};
+    use vde_core::Size;
+    use vde_input::{Drives, Input, PlaceInAWindow, ScreenWindow};
 
-    use super::{Told, Turned, layouts_in};
+    use super::{Told, Turned, layouts_in, on_the_surface, placed_in};
 
     #[test]
     fn a_table_of_layouts_is_read_entry_by_entry_and_what_is_cut_short_is_left() {
@@ -671,6 +651,28 @@ mod tests {
 
         assert_eq!(layouts_in(&table), [(7, 9), (8, u64::MAX)]);
         assert_eq!(layouts_in(&table[..31]), [(7, 9)]);
+    }
+
+    #[test]
+    fn a_place_in_a_window_is_told_as_a_share_of_its_picture_and_found_again() {
+        let seen = Size {
+            width: 1280,
+            height: 720,
+        };
+
+        let place = placed_in(ScreenWindow(1), seen, (320.0, 540.0));
+        let beyond = placed_in(ScreenWindow(0), seen, (-4.0, 900.0));
+
+        assert_eq!(
+            place,
+            PlaceInAWindow {
+                window: ScreenWindow(1),
+                across: 0.25,
+                down: 0.75,
+            }
+        );
+        assert_eq!((beyond.across, beyond.down), (0.0, 1.0));
+        assert_eq!(on_the_surface(place, seen), (320.0, 540.0));
     }
 
     #[test]

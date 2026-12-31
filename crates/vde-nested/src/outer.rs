@@ -7,6 +7,7 @@ use std::{
 
 use rustix::event::epoll;
 use vde_core::Size;
+use vde_input::PlaceInAWindow;
 use wayland_client::{
     Connection, EventQueue, Proxy, QueueHandle,
     backend::WaylandError,
@@ -152,11 +153,11 @@ impl Outer {
         told.is_over |= self.send().is_err();
     }
 
-    pub fn lets_go_of_the_pointer(&self, share: (f64, f64)) {
+    pub fn lets_go_of_the_pointer(&self, places: &[PlaceInAWindow]) {
         let mut told = self.told.borrow_mut();
 
         told.is_held = false;
-        told.lets_go_of_the_pointer(share);
+        told.lets_go_of_the_pointer(places);
         told.is_over |= self.send().is_err();
     }
 

@@ -8,6 +8,7 @@ use std::{
 
 use rustix::fs::stat;
 use vde_core::{DeviceNumber, DmaBuf, Point, Rect, Size};
+use vde_input::ScreenWindow;
 pub use vde_kms::{ColourRange, Connector, Glow, Mode, Timeline, Timelines};
 use wayland_client::protocol::wl_buffer::WlBuffer;
 use wayland_protocols::wp::linux_dmabuf::zv1::client::zwp_linux_buffer_params_v1::Flags;
@@ -389,7 +390,7 @@ fn connector_of(at: usize, size: Size, refresh: Option<Duration>) -> Connector {
     let side = |side: i32| u16::try_from(side).unwrap_or(u16::MAX);
 
     Connector {
-        name: format!("WINDOW-{}", at + 1),
+        name: ScreenWindow(at).name(),
         is_connected: true,
         modes: vec![Mode {
             width: side(size.width),

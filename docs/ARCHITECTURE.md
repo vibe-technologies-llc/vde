@@ -214,8 +214,11 @@ moment, so none is copied and none is late.
 **It can be tried in a window.** `cargo xtask nested` builds the compositor with its feature `nested`. Then `vde-nested` stands in for
 `vde-kms`, `vde-seat` and the devices of `vde-input` (`outside.rs` picks one or the other), with the same names and the same
 answers: every window is a screen, its frame is shown once the GPU is done with it, and what the desktop around says of when it was
-seen is the flip. Once a program inside locks or confines the pointer, the real one is locked by the desktop around and only its movement
-is heard, and when it is let go of it stands where the one inside does. All else is the compositor as it is. It is one more way to look, not a test of what only real screens do:
+seen is the flip. Of the pointer it says which window it is in and where in that picture, and no more: where the screen lies on the desk,
+how it is scaled and turned and which other one it repeats only the compositor knows, so it makes the place on the desk of that, and
+of a place on the desk the windows that show it. What is black around a repeated screen points to its nearest edge. Once a program
+inside locks or confines the pointer, the real one is locked by the desktop around and only its movement is heard, and when it is let go
+of it stands where the one inside does. All else is the compositor as it is. It is one more way to look, not a test of what only real screens do:
 planes, tearing, HDR, consoles and the machine's own login stay with `vm-test`, which is run before a merge.
 
 **It is tried, not trusted.** `cargo xtask vm-test` runs a session in a virtual machine and kills every part in

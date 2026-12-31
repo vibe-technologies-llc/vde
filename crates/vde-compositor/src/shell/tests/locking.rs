@@ -1,6 +1,6 @@
 use std::{env, fs, process, time::Duration};
 
-use vde_core::Rect;
+use vde_core::{Rect, Scale, Size, Turn};
 use vde_protocol::client::{
     vde_locker_v1::{self, VdeLockerV1},
     vde_shell_surface_v1::VdeShellSurfaceV1,
@@ -17,9 +17,26 @@ use wayland_protocols::ext::session_lock::v1::client::{
 };
 
 use super::{Desk, Guest, Heard, LETTER, Pane, Program, Typed, parts::PART};
-use crate::shell::Haste;
+use crate::{
+    shell::{Haste, Repeating},
+    stage::Stage,
+};
 
 const WHOLE: Rect = Rect::new(0, 0, 1000, 800);
+
+fn repeating(name: &str, of: &str) -> Repeating {
+    let size = Size {
+        width: 1000,
+        height: 800,
+    };
+
+    Repeating {
+        name: name.to_owned(),
+        turned: Turn::Upright,
+        size,
+        stage: Stage::own(of, size, Scale::nearest(1.0).unwrap()),
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Locked {
@@ -212,7 +229,7 @@ fn a_session_counts_as_locked_once_the_screens_that_repeat_another_show_it_or_ar
 
         let mut locker = Locker::enters(&mut desk);
 
-        desk.shell.repeats_on(vec!["HDMI-A-1".to_owned()]);
+        desk.shell.repeats_on(vec![repeating("HDMI-A-1", "DP-1")]);
         desk.shell.ask_to_lock();
         shown(&mut desk);
         desk.talk(&mut locker.program);

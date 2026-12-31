@@ -124,19 +124,6 @@ impl Shell {
         self.pointers.holds.iter().any(|hold| hold.is_active)
     }
 
-    pub fn share_of_the_desk_pointed_at(&self) -> (f64, f64) {
-        const THE_MIDDLE: (f64, f64) = (0.5, 0.5);
-
-        let Some(((x, y), whole)) = self.seat.place().zip(self.whole_desk()) else {
-            return THE_MIDDLE;
-        };
-
-        (
-            (x - f64::from(whole.origin.x)) / f64::from(whole.size.width.max(1)),
-            (y - f64::from(whole.origin.y)) / f64::from(whole.size.height.max(1)),
-        )
-    }
-
     pub(super) fn is_the_pointer_locked(&self) -> bool {
         self.pointers
             .holds

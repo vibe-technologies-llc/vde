@@ -51,7 +51,7 @@ use crate::{
     },
     rules::Rules,
     shapes::Pointers,
-    shell::{Bars, Order, Stale, Unread},
+    shell::{Bars, Order, Repeating, Stale, Unread},
     stage::Stage,
     titles::Letterhead,
     trouble,
@@ -814,7 +814,12 @@ impl Server {
             .partition(|monitor| monitor.is_repeating());
         let repeating = repeating
             .into_iter()
-            .map(|monitor| monitor.name().to_owned())
+            .map(|monitor| Repeating {
+                name: monitor.name().to_owned(),
+                turned: monitor.head().turned,
+                size: monitor.size(),
+                stage: monitor.stage.clone(),
+            })
             .collect();
         let shown: Vec<_> = on_their_own.into_iter().map(Monitor::shown).collect();
 
@@ -1351,13 +1356,13 @@ impl Server {
 
         self.is_pointer_held = is_held;
 
-        let share = self.wayland.shell.share_of_the_desk_pointed_at();
+        let places = self.wayland.shell.windows_pointed_at();
 
         for input in self.inputs.values_mut() {
             if is_held {
                 input.holds_the_pointer();
             } else {
-                input.lets_go_of_the_pointer(share);
+                input.lets_go_of_the_pointer(&places);
             }
         }
     }
@@ -1413,6 +1418,7 @@ impl Server {
 
                 Input::Moved { .. }
                 | Input::PointedAt { .. }
+                | Input::PointedInAWindow(_)
                 | Input::GlideEnds(_)
                 | Input::Pen(_) => None,
             };

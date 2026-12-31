@@ -5,7 +5,7 @@ use std::{
     time::Duration,
 };
 
-use vde_input::{Input, Lights, Manners, Result, TabletDevice};
+use vde_input::{Input, Lights, Manners, PlaceInAWindow, Result, TabletDevice};
 
 use crate::outer::Outer;
 
@@ -46,8 +46,8 @@ impl Device {
         self.0.holds_the_pointer();
     }
 
-    pub fn lets_go_of_the_pointer(&mut self, share: (f64, f64)) {
-        self.0.lets_go_of_the_pointer(share);
+    pub fn lets_go_of_the_pointer(&mut self, places: &[PlaceInAWindow]) {
+        self.0.lets_go_of_the_pointer(places);
     }
 
     pub const fn behaves(&mut self, _: &Manners) {}

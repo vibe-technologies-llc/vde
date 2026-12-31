@@ -3,7 +3,7 @@ use std::time::Duration;
 use vde_color::Described;
 use vde_config::{Side, Stands};
 use vde_core::{Point, Rect, Scale, Size, Turn};
-use vde_input::{Input, Tablet};
+use vde_input::{Input, PlaceInAWindow, ScreenWindow, Tablet};
 use vde_wm::{Beside, Stand, Standing, stood};
 use wayland_protocols::xdg::xdg_output::zv1::server::zxdg_output_v1::ZxdgOutputV1;
 use wayland_server::{
@@ -15,6 +15,7 @@ use wayland_server::{
 use super::{
     Shell, Subject, density::Density, heads::transform_of, manners, pacing::Beat, x11::X11,
 };
+use crate::stage::Stage;
 
 const NAMED_SINCE: u32 = 4;
 pub const DONE_SINCE: u32 = 2;
@@ -30,6 +31,14 @@ pub struct Shown {
     pub turned: Turn,
     pub stands: Option<Stands>,
     pub is_main: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Repeating {
+    pub name: String,
+    pub turned: Turn,
+    pub size: Size,
+    pub stage: Stage,
 }
 
 #[derive(Debug)]
@@ -345,6 +354,100 @@ impl Shell {
         );
 
         placed_within(area, turned.back().found(share))
+    }
+
+    pub(super) fn placed_from_a_window(&self, place: PlaceInAWindow) -> Option<(f64, f64)> {
+        let PlaceInAWindow {
+            window,
+            across,
+            down,
+        } = place;
+        let shows_it = |name: &str| ScreenWindow::named(name) == Some(window);
+
+        if let Some(screen) = self.screens.iter().find(|one| shows_it(&one.shown.name)) {
+            let share = screen.shown.turned.back().found([across, down]);
+
+            return Some(placed_within(screen.area, share));
+        }
+
+        let repeating = self.repeating.iter().find(|one| shows_it(&one.name))?;
+        let source = self
+            .screens
+            .iter()
+            .find(|screen| screen.shown.name == repeating.stage.of)?;
+
+        let [across, down] = repeating.turned.back().found([across, down]);
+        let Rect { origin, size } = repeating.stage.area;
+        let within = |share: f64, whole: i32, from: i32, length: i32| {
+            ((share * f64::from(whole) - f64::from(from)) / f64::from(length.max(1)))
+                .clamp(0.0, 1.0)
+        };
+
+        Some(placed_within(
+            source.area,
+            [
+                within(across, repeating.size.width, origin.x, size.width),
+                within(down, repeating.size.height, origin.y, size.height),
+            ],
+        ))
+    }
+
+    pub fn windows_pointed_at(&self) -> Vec<PlaceInAWindow> {
+        let Some((x, y)) = self.seat.place() else {
+            return Vec::new();
+        };
+
+        let shares_of = |area: Rect| {
+            let share = |place: f64, from: i32, length: i32| {
+                (place - f64::from(from)) / f64::from(length.max(1))
+            };
+
+            [
+                share(x, area.origin.x, area.size.width),
+                share(y, area.origin.y, area.size.height),
+            ]
+        };
+        let holds = |share: &[f64; 2]| share.iter().all(|along| (0.0..1.0).contains(along));
+        let in_a_window = |name: &str, turned: Turn, share: [f64; 2]| {
+            let window = ScreenWindow::named(name)?;
+            let [across, down] = turned.found(share);
+
+            Some(PlaceInAWindow {
+                window,
+                across,
+                down,
+            })
+        };
+
+        let Some((screen, share)) = self
+            .screens
+            .iter()
+            .map(|screen| (screen, shares_of(screen.area)))
+            .find(|(_, share)| holds(share))
+        else {
+            return Vec::new();
+        };
+
+        let own = in_a_window(&screen.shown.name, screen.shown.turned, share);
+        let repeated = self
+            .repeating
+            .iter()
+            .filter(|repeating| repeating.stage.of == screen.shown.name)
+            .filter_map(|repeating| {
+                let Rect { origin, size } = repeating.stage.area;
+                let along = |share: f64, from: i32, length: i32, whole: i32| {
+                    (f64::from(from) + share * f64::from(length)) / f64::from(whole.max(1))
+                };
+
+                let shown = [
+                    along(share[0], origin.x, size.width, repeating.size.width),
+                    along(share[1], origin.y, size.height, repeating.size.height),
+                ];
+
+                in_a_window(&repeating.name, repeating.turned, shown)
+            });
+
+        own.into_iter().chain(repeated).collect()
     }
 
     pub(super) fn placed_on_the_desk(&self, share: [f64; 2]) -> (f64, f64) {
