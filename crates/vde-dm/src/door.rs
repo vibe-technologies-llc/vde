@@ -61,7 +61,7 @@ impl Launcher for Chooses {
                 Chosen {
                     person,
                     found,
-                    password,
+                    password: Some(password),
                 },
             )
         })

@@ -3,7 +3,6 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use vde_core::Secret;
 use vde_password::{Checker, Person, Standing, may_log_in_by_themselves};
 
 use crate::{desktops::Desktops, memory::Memory, threshold::Chosen};
@@ -75,7 +74,7 @@ pub fn chosen(
     Some(Chosen {
         person,
         found,
-        password: Secret::default(),
+        password: None,
     })
 }
 
@@ -151,7 +150,7 @@ mod tests {
 
         let desktop_of = |person, memory: &Memory| {
             chosen(person, &checker, memory, &desktops).map(|chosen| {
-                assert!(chosen.password.is_empty());
+                assert!(chosen.password.is_none());
                 chosen.found.desktop.id
             })
         };

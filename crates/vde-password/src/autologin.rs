@@ -5,7 +5,7 @@ use std::{
     path::Path,
 };
 
-use rustix::fs::{FileType, Mode, OFlags, fstat, open};
+use rustix::fs::{FileType, Mode, OFlags, Stat, fstat, open, stat};
 
 use crate::{
     directory::is_a_name,
@@ -44,11 +44,11 @@ fn named_at(path: &Path, owner: u32) -> Result<Option<String>> {
     };
 
     let held = fstat(&file).map_err(|errno| not_read(errno.into()))?;
-    let is_the_administrators = FileType::from_raw_mode(held.st_mode) == FileType::RegularFile
-        && held.st_uid == owner
-        && held.st_mode & WRITABLE_BY_OTHERS == 0;
+    let folder = path.parent().unwrap_or(Path::new("/"));
+    let around = stat(folder).map_err(|errno| not_read(errno.into()))?;
+    let is_a_file = FileType::from_raw_mode(held.st_mode) == FileType::RegularFile;
 
-    if !is_the_administrators {
+    if !is_a_file || [held, around].iter().any(|held| !is_only_of(held, owner)) {
         return Err(Error::AutologinNotTrusted);
     }
 
@@ -61,6 +61,10 @@ fn named_at(path: &Path, owner: u32) -> Result<Option<String>> {
     let name = said.strip_suffix('\n').unwrap_or(&said);
 
     Ok(is_a_name(name).then(|| name.to_owned()))
+}
+
+fn is_only_of(held: &Stat, owner: u32) -> bool {
+    held.st_uid == owner && held.st_mode & WRITABLE_BY_OTHERS == 0
 }
 
 fn written_at(path: &Path, person: Option<&Person>) -> Result<()> {
@@ -82,11 +86,12 @@ fn written_at(path: &Path, person: Option<&Person>) -> Result<()> {
         });
     }
 
-    if let Some(folder) = path.parent() {
+    if let Some(folder) = path.parent().filter(|folder| !folder.is_dir()) {
         DirBuilder::new()
             .recursive(true)
             .mode(ENTERED_BY_ALL)
             .create(folder)
+            .and_then(|()| fs::set_permissions(folder, fs::Permissions::from_mode(ENTERED_BY_ALL)))
             .map_err(not_kept)?;
     }
 
@@ -147,7 +152,13 @@ mod tests {
 
         written_at(&path, people.named("ada")).unwrap();
 
+        let folder_of_it = path.parent().unwrap();
+
         assert_eq!(named_at(&path, owner).unwrap().as_deref(), Some("ada"));
+        assert_eq!(
+            fs::metadata(folder_of_it).unwrap().permissions().mode() & 0o777,
+            0o755
+        );
         assert_eq!(
             fs::metadata(&path).unwrap().permissions().mode() & 0o777,
             0o644
@@ -169,6 +180,14 @@ mod tests {
         let link = folder.join("link");
 
         fs::write(&path, "ada\n").unwrap();
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o777)).unwrap();
+
+        assert!(matches!(
+            named_at(&path, owner),
+            Err(Error::AutologinNotTrusted)
+        ));
+
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).unwrap();
 
         for mode in [0o666, 0o664] {
             fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();

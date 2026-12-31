@@ -439,7 +439,7 @@ impl Greeter {
                 .map(|layout| layout.name.as_str())
         };
 
-        if self.naming.is_some() {
+        if self.naming.is_some() && self.answer != Answer::Lost {
             return self
                 .has_caps_lock
                 .then(|| warns(Icon::Warning, common::caps_lock_is_on().to_owned()));
@@ -1555,5 +1555,10 @@ mod tests {
         greeter.update(Message::Person(1), &mut desk);
 
         assert!(greeter.naming.is_none());
+
+        greeter.update(Message::SomebodyElse, &mut desk);
+        greeter.update(Message::Told(Told::Lost), &mut desk);
+
+        assert_eq!(greeter.word().unwrap().tone, Tone::Danger);
     }
 }

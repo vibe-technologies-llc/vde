@@ -176,6 +176,7 @@ impl Keeper {
 
 impl Authenticator for Keeper {
     fn begin(&mut self, user: &str) -> Step {
+        self.changing = None;
         self.asked_for = Some(user.to_owned());
         self.granted_by.taken();
 

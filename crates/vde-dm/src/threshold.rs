@@ -10,7 +10,7 @@ use crate::desktops::Found;
 pub struct Chosen {
     pub person: Person,
     pub found: Found,
-    pub password: Secret,
+    pub password: Option<Secret>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -97,7 +97,7 @@ mod tests {
                 begins_with: "/usr/bin/vde-session".to_owned(),
                 names: "VDE".to_owned(),
             },
-            password: Secret::of("right"),
+            password: Some(Secret::of("right")),
         }
     }
 

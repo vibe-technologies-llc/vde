@@ -177,13 +177,20 @@ fn lived(chosen: Chosen) -> Result<Ending> {
     } = chosen;
     let began = Instant::now();
 
+    let is_checked = password.is_some();
+
     run::hand_over_the_console();
-    run::unlock_the_home(&person, &password);
+
+    if let Some(password) = &password {
+        run::unlock_the_home(&person, password);
+    }
+
     tracing::info!(desktop = found.desktop.id, "a session begins");
 
-    let handed = (found.has_our_keyring() && !password.is_empty())
-        .then(|| Handing::begun(&person, password));
-    let status = Run::session(&person, &found)?.ended()?;
+    let handed = password
+        .filter(|_| found.has_our_keyring())
+        .map(|password| Handing::begun(&person, password));
+    let status = Run::session(&person, &found, is_checked)?.ended()?;
 
     drop(handed);
 

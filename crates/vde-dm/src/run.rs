@@ -13,7 +13,7 @@ use rustix::{
     process::{Pid, PidfdFlags, pidfd_open},
 };
 use vde_core::Secret;
-use vde_password::Person;
+use vde_password::{CHECKED_AT_LOGIN, Person};
 
 use crate::{
     desktops::Found,
@@ -62,14 +62,15 @@ impl Asked {
         }
     }
 
-    fn session(person: &Person, found: &Found) -> Self {
+    fn session(person: &Person, found: &Found, is_checked: bool) -> Self {
         let kind = if found.desktop.speaks_x11 {
             "x11"
         } else {
             "wayland"
         };
 
-        Self {
+        let checked = is_checked.then(|| (CHECKED_AT_LOGIN, person.name.clone()));
+        let mut asked = Self {
             unit: SESSION,
             person: person.name.clone(),
             rules: "vde-login",
@@ -81,7 +82,10 @@ impl Asked {
                 ("DESKTOP_SESSION", found.stem().to_owned()),
             ],
             command: begun_by(&person.shell, found),
-        }
+        };
+
+        asked.environment.extend(checked);
+        asked
     }
 
     fn arguments(&self) -> Vec<OsString> {
@@ -152,8 +156,8 @@ impl Run {
         Asked::screen(person, session).begun()
     }
 
-    pub fn session(person: &Person, found: &Found) -> Result<Self> {
-        Asked::session(person, found).begun()
+    pub fn session(person: &Person, found: &Found, is_checked: bool) -> Result<Self> {
+        Asked::session(person, found, is_checked).begun()
     }
 
     pub fn ended(mut self) -> Result<ExitStatus> {
@@ -391,7 +395,7 @@ mod tests {
 
     #[test]
     fn a_session_is_begun_as_its_person_after_their_login_shell_was_read() {
-        let asked = Asked::session(&person("/usr/bin/fish"), &plasma(false));
+        let asked = Asked::session(&person("/usr/bin/fish"), &plasma(false), true);
         let arguments = asked.arguments();
 
         for argument in [
@@ -412,9 +416,20 @@ mod tests {
     }
 
     #[test]
+    fn a_session_is_told_whose_password_was_checked_only_where_one_was() {
+        let told = "--setenv=VDE_PASSWORD_CHECKED_OF=ada";
+
+        for is_checked in [true, false] {
+            let asked = Asked::session(&person("/bin/sh"), &plasma(false), is_checked);
+
+            assert_eq!(has(&asked, told), is_checked);
+        }
+    }
+
+    #[test]
     fn a_shell_that_holds_a_person_back_is_begun_and_no_other_in_its_place() {
         for shell in ["/usr/bin/rbash", "/usr/bin/lshell"] {
-            let asked = Asked::session(&person(shell), &plasma(false));
+            let asked = Asked::session(&person(shell), &plasma(false), true);
 
             assert_eq!(
                 asked.command[3..],
@@ -425,7 +440,7 @@ mod tests {
 
     #[test]
     fn a_session_finds_the_programs_of_the_system_whatever_the_settings_of_the_machine_say() {
-        let asked = Asked::session(&person("/bin/sh"), &plasma(false));
+        let asked = Asked::session(&person("/bin/sh"), &plasma(false), true);
         let told = |path: &str| {
             let told = Command::new(&asked.command[0])
                 .args(&asked.command[1..3])
@@ -485,7 +500,7 @@ mod tests {
             ),
             (
                 "session",
-                Asked::session(&person("/bin/true"), &plasma(false)),
+                Asked::session(&person("/bin/true"), &plasma(false), true),
             ),
         ] {
             let console = folder.join(name);
@@ -523,7 +538,7 @@ mod tests {
 
     #[test]
     fn a_desktop_of_x11_gets_its_server_on_the_same_console() {
-        let asked = Asked::session(&person("/bin/bash"), &plasma(true));
+        let asked = Asked::session(&person("/bin/bash"), &plasma(true), true);
         let command = asked.command[6].to_string_lossy().into_owned();
 
         assert!(has(&asked, "--setenv=XDG_SESSION_TYPE=x11"));

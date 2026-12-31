@@ -1099,6 +1099,8 @@ and a directory that does not answer is not waited for. People of `systemd-homed
 where `nsswitch.conf` names a source of its own the login screen also takes a typed name. Their password is checked by `unix_chkpwd` like any
 other, so it will do only where that helper gets its hash: homed, and a directory that hands its hashes to root by way of a daemon of its own,
 as `vde-dm` may not reach the network. Where NSS shows `*` in place of one, as `sssd` and `winbind` do, nobody is let in and nothing is locked.
+A desktop begun by another display manager locks for such a person only if their home is of homed, as nothing has shown that it could let them
+back in; `vde-dm` tells the session whose password it checked.
 A home of homed is unlocked by `homectl` with the password before its session begins.
 
 **A password that has run out is changed by the system's `passwd`**, which `vde-dm` has systemd run as its person, over pipes, once
