@@ -4,7 +4,7 @@ use std::{
     path::Path,
 };
 
-use crate::{error::Result, outside, turn::Turn};
+use crate::{error::Result, outside, raw, turn::Turn};
 
 pub(crate) const EXIF: &[u8] = b"Exif\0\0";
 const MOST_PARTS: usize = 1024;
@@ -112,16 +112,8 @@ impl Shot {
     }
 
     pub(crate) fn read_exif(&mut self, bytes: &[u8]) {
-        const MAKE: u16 = 0x010f;
-        const MODEL: u16 = 0x0110;
         const ORIENTATION: u16 = 0x0112;
-        const CHANGED: u16 = 0x0132;
         const MORE: u16 = 0x8769;
-        const EXPOSURE: u16 = 0x829a;
-        const F_NUMBER: u16 = 0x829d;
-        const ISO: u16 = 0x8827;
-        const TAKEN: u16 = 0x9003;
-        const LENS: u16 = 0xa434;
 
         let bytes = bytes.strip_prefix(EXIF).unwrap_or(bytes);
 
@@ -130,28 +122,90 @@ impl Shot {
         };
 
         let main = tiff.tags(first);
-        let find = |tags: &[Tag], number| tags.iter().find(|tag| tag.number == number).copied();
+        let find = |number| main.iter().find(|tag| tag.number == number).copied();
 
-        let more = find(&main, MORE)
+        let more = find(MORE)
             .and_then(|tag| tiff.whole(&tag))
             .map(|at| tiff.tags(at))
             .unwrap_or_default();
-        let text = |tags: &[Tag], number| find(tags, number).and_then(|tag| tiff.text(&tag));
-        let part = |number| find(&more, number).and_then(|tag| tiff.part(&tag));
 
-        self.make = text(&main, MAKE);
-        self.model = text(&main, MODEL);
-        self.lens = text(&more, LENS);
-        self.exposure = part(EXPOSURE);
-        self.f_number = part(F_NUMBER);
-        self.iso = find(&more, ISO).and_then(|tag| tiff.whole(&tag));
-        self.taken = text(&more, TAKEN)
-            .or_else(|| text(&main, CHANGED))
-            .and_then(|taken| Taken::of(&taken));
-        self.turn = find(&main, ORIENTATION)
+        self.read_tags(tiff, &main, &more, |tag, length| {
+            tiff.value(tag, length).map(<[u8]>::to_vec)
+        });
+        self.turn = find(ORIENTATION)
             .and_then(|tag| tiff.whole(&tag))
             .map(Turn::of)
             .unwrap_or_default();
+    }
+
+    pub(crate) fn read_tags(
+        &mut self,
+        order: Tiff<'_>,
+        main: &[Tag],
+        more: &[Tag],
+        mut value: impl FnMut(&Tag, usize) -> Option<Vec<u8>>,
+    ) {
+        const MAKE: u16 = 0x010f;
+        const MODEL: u16 = 0x0110;
+        const CHANGED: u16 = 0x0132;
+        const EXPOSURE: u16 = 0x829a;
+        const F_NUMBER: u16 = 0x829d;
+        const ISO: u16 = 0x8827;
+        const TAKEN: u16 = 0x9003;
+        const LENS: u16 = 0xa434;
+        const ASCII: u16 = 2;
+        const RATIONAL: u16 = 5;
+
+        let find = |tags: &[Tag], number| tags.iter().find(|tag| tag.number == number).copied();
+        let mut text = |tags: &[Tag], number| {
+            let tag = find(tags, number).filter(|tag| tag.kind == ASCII)?;
+            let length = (tag.count as usize).min(MOST_LETTERS);
+
+            text_of(&value(&tag, length)?)
+        };
+
+        let make = text(main, MAKE);
+        let model = text(main, MODEL);
+        let lens = text(more, LENS);
+        let changed = text(main, CHANGED);
+        let taken = text(more, TAKEN);
+
+        let mut part = |number| {
+            let tag = find(more, number).filter(|tag| tag.kind == RATIONAL && tag.count > 0)?;
+            let bytes = value(&tag, 8)?;
+            let read = Tiff::ordered(&bytes, order.is_little);
+            let (top, bottom) = (read.long(0)?, read.long(4)?);
+
+            (top > 0 && bottom > 0).then_some((top, bottom))
+        };
+
+        let exposure = part(EXPOSURE);
+        let f_number = part(F_NUMBER);
+        let iso = find(more, ISO).and_then(|tag| order.whole(&tag));
+
+        self.make = make.or(self.make.take());
+        self.model = model.or(self.model.take());
+        self.lens = lens.or(self.lens.take());
+        self.exposure = exposure.or(self.exposure);
+        self.f_number = f_number.or(self.f_number);
+        self.iso = iso.or(self.iso);
+        self.taken = taken
+            .and_then(|taken| Taken::of(&taken))
+            .or(self.taken)
+            .or_else(|| changed.and_then(|changed| Taken::of(&changed)));
+    }
+
+    pub(crate) fn filled_from(self, other: Self) -> Self {
+        Self {
+            make: self.make.or(other.make),
+            model: self.model.or(other.model),
+            lens: self.lens.or(other.lens),
+            exposure: self.exposure.or(other.exposure),
+            f_number: self.f_number.or(other.f_number),
+            iso: self.iso.or(other.iso),
+            taken: self.taken.or(other.taken),
+            ..self
+        }
     }
 
     fn settled(mut self) -> Self {
@@ -331,39 +385,14 @@ impl<'a> Tiff<'a> {
             .filter(|_| length <= MOST)
     }
 
-    fn part(&self, tag: &Tag) -> Option<(u32, u32)> {
-        const RATIONAL: u16 = 5;
-
-        (tag.kind == RATIONAL && tag.count > 0).then_some(())?;
+    pub(crate) fn value<'b>(&'b self, tag: &'b Tag, length: usize) -> Option<&'b [u8]> {
+        if tag.count as usize <= tag.value.len() && length <= tag.count as usize {
+            return self.raw(tag).and_then(|held| held.get(..length));
+        }
 
         let at = self.value_at(tag)?;
-        let (top, bottom) = (self.long(at)?, self.long(at.checked_add(4)?)?);
 
-        (top > 0 && bottom > 0).then_some((top, bottom))
-    }
-
-    fn text(&self, tag: &Tag) -> Option<String> {
-        const ASCII: u16 = 2;
-
-        (tag.kind == ASCII).then_some(())?;
-
-        let count = tag.count as usize;
-        let bytes = if count <= tag.value.len() {
-            tag.value.get(..count)?
-        } else {
-            let at = self.value_at(tag)?;
-            let end = at.checked_add(count.min(MOST_LETTERS))?;
-
-            self.bytes.get(at..end)?
-        };
-        let bytes = bytes.split(|byte| *byte == 0).next()?;
-        let text: String = String::from_utf8_lossy(bytes)
-            .chars()
-            .filter(|letter| !letter.is_control())
-            .collect();
-        let text = text.trim();
-
-        (!text.is_empty()).then(|| text.to_owned())
+        self.bytes.get(at..at.checked_add(length)?)
     }
 }
 
@@ -378,7 +407,9 @@ pub fn shot_in(from: &mut (impl Read + Seek)) -> Shot {
         return shot;
     };
 
-    if start.starts_with(b"\xff\xd8") {
+    if let Some(told) = raw::told_in(from) {
+        shot = told;
+    } else if start.starts_with(b"\xff\xd8") {
         of_a_jpeg(from, &mut shot);
     } else if start.starts_with(b"\x89PNG\r\n\x1a\n") {
         of_a_png(from, &mut shot);
@@ -392,6 +423,17 @@ pub fn shot_in(from: &mut (impl Read + Seek)) -> Shot {
     }
 
     shot.settled()
+}
+
+fn text_of(bytes: &[u8]) -> Option<String> {
+    let bytes = bytes.split(|byte| *byte == 0).next()?;
+    let text: String = String::from_utf8_lossy(bytes)
+        .chars()
+        .filter(|letter| !letter.is_control())
+        .collect();
+    let text = text.trim();
+
+    (!text.is_empty()).then(|| text.to_owned())
 }
 
 pub(crate) fn exactly<const N: usize>(from: &mut (impl Read + Seek), at: u64) -> Option<[u8; N]> {
@@ -458,7 +500,7 @@ pub(crate) fn frame_size(from: &mut (impl Read + Seek), at: u64) -> Option<(u32,
     ))
 }
 
-fn of_a_jpeg(from: &mut (impl Read + Seek), shot: &mut Shot) {
+pub(crate) fn of_a_jpeg(from: &mut (impl Read + Seek), shot: &mut Shot) {
     const EXIF_HOLDER: u8 = 0xe1;
 
     let mut has_exif = false;

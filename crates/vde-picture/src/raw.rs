@@ -5,7 +5,7 @@ use vde_core::{Pixels, Size};
 use crate::{
     preview::{Head, Small, Stored, fitting, head_of, shrunk},
     read::{Unsaid, jpeg_size, of_a_jpeg},
-    shot::{ExifColours, Tag, Tiff, exactly},
+    shot::{self, ExifColours, Shot, Tag, Tiff, exactly},
     turn::Turn,
 };
 
@@ -53,6 +53,8 @@ pub(crate) struct Raw {
     smallest_first: Vec<Carried>,
     turn: Turn,
     colours: Option<ExifColours>,
+    sensor: Option<Size>,
+    told_in_boxes: [Option<IsoBox>; 2],
 }
 
 #[derive(Debug, Default)]
@@ -61,6 +63,8 @@ struct Found {
     turn: Option<Turn>,
     space: Option<u32>,
     is_of_the_option_for_adobe_rgb: bool,
+    sensor: Option<Size>,
+    told_in_boxes: [Option<IsoBox>; 2],
     is_of_a_sensor: bool,
 }
 
@@ -70,6 +74,7 @@ struct Ground {
     is_little: bool,
 }
 
+#[derive(Clone)]
 struct Directory {
     ground: Ground,
     tags: Vec<Tag>,
@@ -82,7 +87,7 @@ struct Walk<'a, R> {
     found: Found,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 struct IsoBox {
     kind: [u8; 4],
     begins: u64,
@@ -313,6 +318,8 @@ impl<R: Read + Seek> Walk<'_, R> {
         const MAKER_NOTE: u16 = 0x927c;
         const DNG_VERSION: u16 = 0xc612;
         const WHOLE_PICTURE: u16 = 0x002e;
+        const WIDTH: u16 = 0x0100;
+        const HEIGHT: u16 = 0x0101;
         const OF_A_SENSOR: [u64; 2] = [32803, 34892];
         const DEEPEST: u8 = 3;
 
@@ -321,6 +328,13 @@ impl<R: Read + Seek> Walk<'_, R> {
             .is_some_and(|kind| OF_A_SENSOR.contains(&kind));
 
         self.found.is_of_a_sensor |= is_of_a_sensor || directory.tag(DNG_VERSION).is_some();
+
+        if is_of_a_sensor
+            && let Some(size) = size_in(directory, WIDTH, HEIGHT)
+            && self.found.sensor.is_none_or(|held| area(held) < area(size))
+        {
+            self.found.sensor = Some(size);
+        }
 
         if !is_of_a_sensor {
             for (at, length) in [(PICTURE_AT, PICTURE_LENGTH), (STRIP_AT, STRIP_LENGTH)] {
@@ -595,6 +609,8 @@ fn read_through(from: &mut (impl Read + Seek), found: &Found) -> Raw {
         smallest_first: carried,
         turn: found.turn.unwrap_or(turn_of_the_largest.1),
         colours: found.colours().or(colours_of_a_picture),
+        sensor: found.sensor,
+        told_in_boxes: found.told_in_boxes,
     }
 }
 
@@ -688,8 +704,16 @@ fn of_a_cr3(from: &mut (impl Read + Seek)) -> Found {
                         b"uuid" if exactly::<16>(from, inner.begins) == Some(CANON) => {
                             for told in boxes_in(from, inner.begins + 16, inner.ends) {
                                 match &told.kind {
-                                    b"CMT1" => found.turn = turn_in_a_box(from, told),
-                                    b"CMT2" => look_for_the_colours_in(from, told, &mut found),
+                                    b"CMT1" => {
+                                        found.turn = turn_in_a_box(from, told);
+                                        found.told_in_boxes[0] = Some(told);
+                                    }
+
+                                    b"CMT2" => {
+                                        look_for_the_colours_in(from, told, &mut found);
+                                        found.told_in_boxes[1] = Some(told);
+                                    }
+
                                     b"THMB" => keep_the_picture_in(from, told, &mut found),
                                     _ => {}
                                 }
@@ -846,6 +870,53 @@ fn keep_the_track(from: &mut (impl Read + Seek), track: IsoBox, found: &mut Foun
     }
 }
 
+fn size_in(directory: &Directory, width: u16, height: u16) -> Option<Size> {
+    let length = |number| {
+        directory
+            .number(number)
+            .and_then(|length| i32::try_from(length).ok())
+            .filter(|length| *length > 0)
+    };
+
+    Some(Size {
+        width: length(width)?,
+        height: length(height)?,
+    })
+}
+
+fn area(size: Size) -> i64 {
+    i64::from(size.width) * i64::from(size.height)
+}
+
+fn told_by(
+    from: &mut (impl Read + Seek),
+    shot: &mut Shot,
+    main: Option<&Directory>,
+    more: Option<&Directory>,
+) {
+    let mut read = |directory: &Directory, is_main: bool| {
+        let (of_main, of_more): (&[Tag], &[Tag]) = if is_main {
+            (&directory.tags, &[])
+        } else {
+            (&[], &directory.tags)
+        };
+
+        shot.read_tags(directory.values(), of_main, of_more, |tag, length| {
+            let inline = directory.values().value(tag, length).map(<[u8]>::to_vec);
+
+            inline.or_else(|| bytes_at(from, directory.place_of(tag)?, length as u64))
+        });
+    };
+
+    if let Some(main) = main {
+        read(main, true);
+    }
+
+    if let Some(more) = more {
+        read(more, false);
+    }
+}
+
 fn longest(size: Size) -> i32 {
     size.width.max(size.height)
 }
@@ -866,6 +937,79 @@ fn bytes_at(from: &mut (impl Read + Seek), at: u64, length: u64) -> Option<Vec<u
     from.seek(SeekFrom::Start(at)).ok()?;
     from.take(length).read_to_end(&mut bytes).ok()?;
     (bytes.len() as u64 == length).then_some(bytes)
+}
+
+pub(crate) fn told_in(from: &mut (impl Read + Seek)) -> Option<Shot> {
+    const EXIF: u16 = 0x8769;
+    const ACROSS: u16 = 0xa002;
+    const DOWN: u16 = 0xa003;
+
+    let container = Container::of(&exactly::<16>(from, 0)?)?;
+    let raw = raw_in(from)?;
+
+    let [main, more] = match container {
+        Container::Tiff { is_little, .. } => {
+            let ground = Ground {
+                begins: 0,
+                is_little,
+            };
+            let first =
+                exactly::<4>(from, 4).and_then(|first| Tiff::ordered(&first, is_little).long(0))?;
+            let mut walk = Walk {
+                from: &mut *from,
+                seen: Vec::new(),
+                found: Found::default(),
+            };
+
+            let main = walk.directory(ground, u64::from(first));
+            let more = main
+                .as_ref()
+                .and_then(|main| main.offset(EXIF))
+                .and_then(|at| walk.directory(ground, at));
+
+            [main, more]
+        }
+
+        Container::Cr3 => raw.told_in_boxes.map(|held| {
+            held.and_then(|held| walked_in_a_box(from, held, |_, directory| directory.clone()))
+        }),
+
+        Container::Raf => [None, None],
+    };
+    let mut shot = Shot::default();
+
+    told_by(from, &mut shot, main.as_ref(), more.as_ref());
+
+    if let Some(place) = raw.largest() {
+        let mut carried = Shot::default();
+
+        shot::of_a_jpeg(
+            &mut Within {
+                from: &mut *from,
+                begins: place.at,
+                length: place.length,
+                at: 0,
+            },
+            &mut carried,
+        );
+        shot = shot.filled_from(carried);
+    }
+
+    let said = more.and_then(|more| size_in(&more, ACROSS, DOWN));
+    let carried = raw.smallest_first.last().map(|carried| carried.size);
+
+    let shown = [said, carried]
+        .into_iter()
+        .flatten()
+        .max_by_key(|size| area(*size));
+    let size = match (shown, raw.sensor) {
+        (Some(shown), Some(sensor)) if area(sensor) > 2 * area(shown) => Some(sensor),
+        (shown, sensor) => shown.or(sensor),
+    };
+
+    shot.size = size.map(|size| (size.width.cast_unsigned(), size.height.cast_unsigned()));
+    shot.turn = raw.turn;
+    Some(shot)
 }
 
 fn shaped(bytes: &[u8], of: Size, side: u32, unsaid: Unsaid<'_>) -> Option<Pixels> {
@@ -902,6 +1046,7 @@ pub(crate) mod tests {
         preview::Small,
         read::{Unsaid, of_a_jpeg},
         seen,
+        shot::{Taken, shot_in},
         turn::Turn,
     };
 
@@ -1612,6 +1757,167 @@ pub(crate) mod tests {
         seen(path, wanted, &Call::default()).unwrap().kept[0].clone()
     }
 
+    fn words(file: &mut Tiffed, number: u16, text: &str) -> (u16, u16, u32, u32) {
+        let bytes = [text.as_bytes(), b"\0"].concat();
+
+        (number, ASCII, bytes.len() as u32, file.data(&bytes))
+    }
+
+    fn share(file: &mut Tiffed, number: u16, top: u32, bottom: u32) -> (u16, u16, u32, u32) {
+        (number, 5, 1, file.longs(&[top, bottom]))
+    }
+
+    fn of_the_camera(file: &mut Tiffed) -> [(u16, u16, u32, u32); 3] {
+        [
+            words(file, 0x010f, "Canon"),
+            words(file, 0x0110, "Canon EOS R6"),
+            words(file, 0x0132, "2026:08:13 08:00:00"),
+        ]
+    }
+
+    fn of_the_exposure(file: &mut Tiffed) -> Vec<(u16, u16, u32, u32)> {
+        vec![
+            share(file, 0x829a, 1, 500),
+            share(file, 0x829d, 8, 1),
+            (0x8827, SHORT, 1, 100),
+            words(file, 0x9003, "2026:08:12 19:42:07"),
+            (0xa002, LONG, 1, 6000),
+            (0xa003, LONG, 1, 4000),
+            words(file, 0xa434, "RF 24-105 mm"),
+        ]
+    }
+
+    fn told_in_a_tiff(header: &[u8], sizes: Sizes) -> Vec<u8> {
+        let mut file = Tiffed::new(header);
+
+        let exposure = of_the_exposure(&mut file);
+        let exif = file.directory(&exposure, 0);
+        let [make, model, changed] = of_the_camera(&mut file);
+        let sensor = file.sensor(&[7; 64]);
+        let [at, length] = file.picture(&sizes.thumbnail());
+
+        let first = file.directory(
+            &[
+                make,
+                model,
+                (0x0112, SHORT, 1, u32::from(TURNED_RIGHT)),
+                changed,
+                (0x014a, LONG, 1, sensor),
+                at,
+                length,
+                (0x8769, LONG, 1, exif),
+            ],
+            0,
+        );
+
+        file.begins_with(first)
+    }
+
+    fn tiff_of(tags: impl FnOnce(&mut Tiffed) -> Vec<(u16, u16, u32, u32)>) -> Vec<u8> {
+        let mut told = Tiffed::new(b"II*\0");
+
+        told.bytes.truncate(8);
+
+        let tags = tags(&mut told);
+        let first = told.directory(&tags, 0);
+
+        told.begins_with(first)
+    }
+
+    fn told_in_a_cr3(sizes: Sizes) -> Vec<u8> {
+        let main = tiff_of(|file| {
+            let mut tags = of_the_camera(file).to_vec();
+
+            tags.push((0x0112, SHORT, 1, u32::from(TURNED_RIGHT)));
+            tags
+        });
+        let exif = tiff_of(of_the_exposure);
+
+        let of_canon = iso(
+            b"uuid",
+            &[
+                &CANON,
+                &iso(b"CMT1", &[&main]),
+                &iso(b"CMT2", &[&exif]),
+                &iso(b"THMB", &[&[0; 16], &sizes.thumbnail()]),
+            ],
+        );
+
+        [
+            iso(b"ftyp", &[b"crx \0\0\0\x01crx isom"]),
+            iso(b"moov", &[&of_canon]),
+        ]
+        .concat()
+    }
+
+    #[test]
+    fn what_a_camera_wrote_is_told_of_its_raw_files_wherever_each_kind_keeps_it() {
+        let taken = |minute| Taken {
+            year: 2026,
+            month: 8,
+            day: 12,
+            hour: 19,
+            minute,
+        };
+
+        for (name, bytes) in [
+            ("little end first", told_in_a_tiff(b"II*\0", AS_A_CAMERA)),
+            ("big end first", told_in_a_tiff(b"MM\0*", AS_A_CAMERA)),
+            ("cr3", told_in_a_cr3(AS_A_CAMERA)),
+        ] {
+            let shot = shot_in(&mut Cursor::new(&bytes));
+
+            assert_eq!(shot.camera().as_deref(), Some("Canon EOS R6"), "{name}");
+            assert_eq!(shot.lens.as_deref(), Some("RF 24-105 mm"), "{name}");
+            assert_eq!(shot.exposure, Some((1, 500)), "{name}");
+            assert_eq!(shot.f_number, Some((8, 1)), "{name}");
+            assert_eq!(shot.iso, Some(100), "{name}");
+            assert_eq!(shot.taken, Some(taken(42)), "{name}");
+            assert_eq!(shot.size, Some((4000, 6000)), "{name}");
+        }
+    }
+
+    #[test]
+    fn what_a_raw_file_does_not_say_itself_is_told_by_the_picture_it_carries() {
+        for (name, bytes) in [
+            ("raf", raf(AS_A_CAMERA, TURNED_RIGHT)),
+            ("rw2", rw2(AS_A_CAMERA, TURNED_RIGHT)),
+        ] {
+            let of_the_carried = if name == "raf" {
+                AS_A_CAMERA.whole
+            } else {
+                AS_A_CAMERA.preview
+            };
+            let shot = shot_in(&mut Cursor::new(&bytes));
+
+            assert_eq!(
+                shot.size,
+                Some((of_the_carried.1.into(), of_the_carried.0.into())),
+                "{name}"
+            );
+        }
+
+        let mut carried = Tiffed::new(b"II*\0");
+
+        carried.bytes.truncate(8);
+
+        let [make, model, _] = of_the_camera(&mut carried);
+
+        let first = carried.directory(&[make, model], 0);
+        let exif = [b"Exif\0\0".to_vec(), carried.begins_with(first)].concat();
+        let picture = painted(640, 480, &[segment(0xe1, &exif)], |_, _| WHOLE);
+        let mut file = raf(TINY, UPRIGHT);
+
+        file.truncate(148);
+        file[88..92].copy_from_slice(&(picture.len() as u32).to_be_bytes());
+        file.extend(picture);
+
+        let shot = shot_in(&mut Cursor::new(&file));
+
+        assert_eq!(shot.camera().as_deref(), Some("Canon EOS R6"));
+        assert_eq!(shot.size, Some((640, 480)));
+    }
+
     #[test]
     fn a_raw_file_is_stood_up_as_the_camera_was_held() {
         for (name, bytes) in every_kind(AS_A_CAMERA, TURNED_RIGHT) {
@@ -1763,6 +2069,7 @@ pub(crate) mod tests {
 
             for length in 0..whole.len() {
                 shown(&whole[..length], 16);
+                shot_in(&mut Cursor::new(&whole[..length]));
             }
 
             for place in 0..whole.len() {
@@ -1771,6 +2078,7 @@ pub(crate) mod tests {
 
                     bytes[place] = spoilt;
                     shown(&bytes, 64);
+                    shot_in(&mut Cursor::new(&bytes));
                 }
             }
         }

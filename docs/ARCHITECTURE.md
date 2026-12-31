@@ -303,7 +303,8 @@ the whole picture, and only up to 4 MiB of it. Either is turned as the camera wa
 TIFF-like files and the notes of their makers, the boxes of a CR3 and the head of a RAF say where JPEGs lie, and no more is read
 than leads to the one taken: for a preview the smallest that is large enough, to look at the largest. The walk and the decoding
 are made in the process that may open nothing. Such a file is never written to, and a TIFF picture that no sensor wrote is not
-taken for one.
+taken for one. What the camera wrote is told (`shot.rs`) from its own directories, or the `CMT1` and `CMT2` boxes of a CR3, and
+what they leave unsaid from the head of the largest picture it carries.
 
 **On a drive of the machine the small picture a camera wrote is there first**, however small, and the whole one is drawn after
 it. That second drawing has a queue and hands of its own (`pictures.rs` of `vde-files`), so that it holds up no first picture, and
