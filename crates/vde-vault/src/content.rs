@@ -9,6 +9,7 @@ use crate::{
 };
 
 pub const USUAL: &str = "login";
+pub const UNKNOWN_PROGRAM: &str = "?";
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default)]
@@ -279,9 +280,24 @@ impl Content {
 
         match rule {
             Rule::Never => May::Never,
+            _ if program == UNKNOWN_PROGRAM => May::Ask,
             Rule::Always => May::Read,
             Rule::Ask if item.by == program || item.readers.contains_key(program) => May::Read,
             Rule::Ask => May::Ask,
+        }
+    }
+
+    pub fn is_ruled(&mut self, program: String, rule: Rule) {
+        let is_kept = match rule {
+            Rule::Ask => false,
+            Rule::Always => program != UNKNOWN_PROGRAM,
+            Rule::Never => true,
+        };
+
+        if is_kept {
+            self.rules.insert(program, rule);
+        } else {
+            self.rules.remove(&program);
         }
     }
 
@@ -345,7 +361,7 @@ fn is_missing(from: Option<&Ring>, item: &Item) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{Content, May, Outcome, Rule, USUAL};
+    use super::{Content, May, Outcome, Rule, UNKNOWN_PROGRAM, USUAL};
     use crate::{
         bytes::Bytes,
         error::Error,
@@ -433,6 +449,39 @@ mod tests {
 
         assert_eq!(may(&content, "/usr/bin/gh"), May::Never);
         assert_eq!(may(&content, "/usr/bin/kio"), May::Read);
+    }
+
+    #[test]
+    fn a_program_that_cannot_be_told_is_nobody_and_is_asked_about_even_for_what_one_like_it_kept() {
+        let mut content = Content::default();
+        let kept = Item {
+            by: UNKNOWN_PROGRAM.to_owned(),
+            ..item("ada", b"1")
+        };
+
+        let id = content.keeps(USUAL, kept, true, 1).unwrap();
+        let may = |content: &Content| content.may(UNKNOWN_PROGRAM, content.item(id).unwrap());
+
+        assert_eq!(may(&content), May::Ask);
+
+        content
+            .item_mut(id)
+            .unwrap()
+            .readers
+            .insert(UNKNOWN_PROGRAM.to_owned(), 2);
+        content
+            .rules
+            .insert(UNKNOWN_PROGRAM.to_owned(), Rule::Always);
+
+        assert_eq!(may(&content), May::Ask);
+
+        content.is_ruled(UNKNOWN_PROGRAM.to_owned(), Rule::Always);
+
+        assert!(content.rules.is_empty());
+
+        content.is_ruled(UNKNOWN_PROGRAM.to_owned(), Rule::Never);
+
+        assert_eq!(may(&content), May::Never);
     }
 
     #[test]

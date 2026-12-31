@@ -482,7 +482,7 @@ impl Host {
 
         let is_kept = self
             .does(move |safe| match leave {
-                Some(Given::Always) => safe.is_always_read_by(&about, &who.program),
+                Some(Given::Always) => safe.is_always_read_by(&about, &who),
 
                 _ => {
                     safe.was_answered(&about, &who, leave.is_some());

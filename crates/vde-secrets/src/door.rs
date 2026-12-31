@@ -7,7 +7,7 @@ use std::{
 
 use parking_lot::Mutex;
 use vde_kin::{Kin, Session};
-use vde_vault::{Change, Line, Place, Reply, Request, RingChange, Rule, opened_door};
+use vde_vault::{Change, Line, Place, Reply, Request, RingChange, opened_door};
 
 use crate::{
     error::{Error, Result},
@@ -122,13 +122,7 @@ pub fn answer(safe: &mut Safe, request: Request, locks_with_the_screen: fn() -> 
         .map(|()| Reply::Done),
 
         Request::Rules { program, rule } => safe
-            .rules(|content| {
-                if rule == Rule::Ask {
-                    content.rules.remove(&program);
-                } else {
-                    content.rules.insert(program, rule);
-                }
-            })
+            .rules(|content| content.is_ruled(program, rule))
             .map(|()| Reply::Done),
 
         Request::ForgetsTheOwn { program } => safe

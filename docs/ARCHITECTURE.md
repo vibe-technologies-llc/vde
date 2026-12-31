@@ -1938,6 +1938,8 @@ those in a sandbox. No keyring of another desktop is started or asked.
   former one is asked for a single time.
 - **A program reads what it kept itself.** Another one is locked out of it, as the interface has it, until the person was asked: once, always or
   not. A program can be allowed all or nothing for good, and who read what is kept.
+- **A program that cannot be told is nobody** (`?`, such as `python -c`, or one that closed itself to inspection). It is asked about each time it comes,
+  even for what one like it kept, and nothing is offered to it or kept for it for good. Only the connection that kept an entry reads it back unasked.
 - **Programs built on Chromium are told of the keyring** when VDE begins them, as they take one only on desktops they know by name and otherwise keep
   passwords under a key everybody has. They are known by the files that lie beside them (`chromium.rs` in `vde-programs`), and what the person set instead stays.
 - **This holds back the curious and not the wicked.** A program is known by the file the kernel says it runs from, or by its sandbox. Outside a sandbox,

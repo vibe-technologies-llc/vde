@@ -37,8 +37,6 @@ the settings say so. For one in a sandbox it is a wall.
   it is instead (`shell/inhibiting.rs`, `learns_a_key`).
 - [S] What one program may hold in the compositor is bounded for surfaces and files alone. Doors for sandboxes, icons not yet given to a window (32 MiB each), the steps of a region and open
   sessions are bounded too, and a frame of `wlr-screencopy` is copied into once, as its protocol has it (`tally.rs`).
-- [S] The keyring: programs that cannot be told, such as `python -c`, all go by the name `?`, so each reads and changes what the others kept, and "always" said to one is said to all.
-  `?` is nobody: it is asked about each time, and always is not offered (`vde-vault`, `content.rs`; `vde-secrets`, `askers.rs`).
 - [S] `vde-portal`: beginning with the session is set for whoever asks on the bus, with any command, though nobody is asked. Only the portal may, as with pictures (`background.rs`).
 - [S] `vde-portal`: "Allow" on a notice about a refused permission is believed from anyone who says on the bus that it was pressed, and so is "Open" for a drive. Who sent it is looked
   at, as `notification.rs` does (`refusals.rs`, `plugged.rs`). A hold that keeps the screen lit is let go of only by who has it (`awake.rs`).
@@ -65,6 +63,8 @@ the settings say so. For one in a sandbox it is a wall.
   any time is offered to nobody.
 - [S] A program that sends requests without a pause holds the compositor for as long as it does, since `wayland-backend` hears one program out before the next. Each
   heard for a share of a turn instead.
+- [S] `vde-files` closes itself to inspection once a password field is shown and connects to the keyring after that, so the password of a share is
+  kept by `?` and asked about when it is read. It connects while it can still be told (`shares.rs`).
 - [M] The keyring reviewed for its security by somebody who did not write it, before anyone relies on it: the file, the keys, who is let in and what is asked.
 - [M] What is still decoded in the program itself given to `vde_picture::outside` too: icons, the picture that `vde-shot` opens to mark, the faces that the panel
   and the settings show, the pictures of a question for a permission, and songs, sounds and archives, which are read by other decoders.

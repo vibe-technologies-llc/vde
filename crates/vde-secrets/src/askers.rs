@@ -2,6 +2,7 @@ use std::{collections::HashMap, future::poll_fn, pin::Pin};
 
 use futures_core::Stream;
 use parking_lot::Mutex;
+use vde_vault::UNKNOWN_PROGRAM;
 use zbus::{Connection, MatchRule, MessageStream, fdo::DBusProxy, message::Type};
 
 use crate::safe::Asker;
@@ -50,13 +51,11 @@ impl Askers {
 }
 
 async fn program_behind(name: &str, bus: &Connection) -> String {
-    const UNKNOWN: &str = "?";
-
     match process_behind(name, bus).await {
         Some(process) => smol::unblock(move || vde_programs::of_a_process(process)).await,
         None => None,
     }
-    .unwrap_or_else(|| UNKNOWN.to_owned())
+    .unwrap_or_else(|| UNKNOWN_PROGRAM.to_owned())
 }
 
 pub async fn is_the_portal(name: Option<&str>, bus: &Connection) -> bool {

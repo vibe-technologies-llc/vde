@@ -8,7 +8,7 @@ use std::{
 use smol::channel::{Receiver, Sender, bounded, unbounded};
 use vde_vault::{
     Attributes, By, Bytes, Closed, Content, Error as VaultError, Id, Index, Item, Key, Listed, May,
-    Outcome, PASSING, Place, Recipe, Ring, Stands, Vault,
+    Outcome, PASSING, Place, Recipe, Ring, Stands, UNKNOWN_PROGRAM, Vault,
 };
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
@@ -458,6 +458,11 @@ impl Safe {
         let place = placed(ring, id);
 
         self.has_changed(ring)?;
+
+        if asker.program == UNKNOWN_PROGRAM {
+            self.was_answered(std::slice::from_ref(&place), asker, true);
+        }
+
         self.tells(if known.is_some() {
             News::Changed(place.clone())
         } else {
@@ -571,12 +576,17 @@ impl Safe {
         }
     }
 
-    pub fn is_always_read_by(&mut self, places: &[Place], program: &str) -> Result<(), Refusal> {
+    pub fn is_always_read_by(&mut self, places: &[Place], asker: &Asker) -> Result<(), Refusal> {
+        if asker.program == UNKNOWN_PROGRAM {
+            self.was_answered(places, asker, true);
+            return Ok(());
+        }
+
         for place in places {
             self.content_mut(&place.ring)?
                 .item_mut(place.item)?
                 .readers
-                .insert(program.to_owned(), now());
+                .insert(asker.program.clone(), now());
         }
 
         self.is_unsaved = true;
@@ -816,7 +826,9 @@ mod tests {
     use std::{env, fs, path::PathBuf, process};
 
     use vde_core::Secret;
-    use vde_vault::{Attributes, Bytes, Item, Key, Outcome, PASSING, Place, Recipe, Rule, USUAL};
+    use vde_vault::{
+        Attributes, Bytes, Item, Key, Outcome, PASSING, Place, Recipe, Rule, UNKNOWN_PROGRAM, USUAL,
+    };
 
     use super::{Asker, News, Opened, Refusal, Safe};
 
@@ -960,7 +972,7 @@ mod tests {
         assert!(matches!(safe.reads(&place, &other), Err(Refusal::Never)));
 
         safe.is_gone(&other.name);
-        safe.is_always_read_by(&places, &other.program).unwrap();
+        safe.is_always_read_by(&places, &other).unwrap();
 
         assert!(safe.reads(&place, &other).is_ok());
 
@@ -982,6 +994,40 @@ mod tests {
         safe.asks = false;
 
         assert!(safe.reads(&place, &asker("third")).is_ok());
+
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_program_that_cannot_be_told_is_asked_about_each_time_it_comes() {
+        let path = at("nobody");
+        let mut safe = Safe::at(path.clone()).unwrap();
+        let comes = |name: &str| Asker {
+            name: name.to_owned(),
+            program: UNKNOWN_PROGRAM.to_owned(),
+        };
+        let (first, second) = (comes(":1.1"), comes(":1.2"));
+
+        opens(&mut safe, "open", true).unwrap();
+
+        let place = safe.keeps(USUAL, item("ada", "?"), true, &first).unwrap();
+        let places = [place.clone()];
+
+        assert!(safe.reads(&place, &first).is_ok());
+        assert!(matches!(safe.reads(&place, &second), Err(Refusal::MustAsk)));
+        assert!(matches!(
+            safe.keeps(USUAL, item("ada", "?"), true, &second),
+            Err(Refusal::MustAsk)
+        ));
+
+        safe.is_always_read_by(&places, &second).unwrap();
+
+        assert!(safe.reads(&place, &second).is_ok());
+        assert!(safe.item(&place).unwrap().readers.is_empty());
+
+        safe.is_gone(&second.name);
+
+        assert!(matches!(safe.reads(&place, &second), Err(Refusal::MustAsk)));
 
         fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }

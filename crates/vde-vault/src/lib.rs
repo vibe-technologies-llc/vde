@@ -10,7 +10,7 @@ mod sealing;
 
 pub use crate::{
     bytes::Bytes,
-    content::{Content, May, Outcome, Read, Ring, Rule, USUAL},
+    content::{Content, May, Outcome, Read, Ring, Rule, UNKNOWN_PROGRAM, USUAL},
     door::{
         Change, Line, Listed, PASSING, Place, Reply, Request, RingChange, Stands, door,
         handed_over_at, opened_door,
