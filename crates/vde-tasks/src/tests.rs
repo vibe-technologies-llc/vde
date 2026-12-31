@@ -445,11 +445,18 @@ fn processes_are_listed_by_what_they_use_until_the_tree_is_asked_for() {
 
     let rows = app.rows_among(&all, "");
 
-    assert_eq!(rows.iter().map(|row| row.who).collect::<Vec<_>>(), backwards);
+    assert_eq!(
+        rows.iter().map(|row| row.who).collect::<Vec<_>>(),
+        backwards
+    );
     assert!(rows.iter().all(|row| row.depth == 0 && !row.has_children));
 
     app.choices.is_a_tree = true;
 
     assert!(app.rows_among(&all, "").iter().any(|row| row.depth > 0));
-    assert!(app.rows_among(&all, "fish").iter().all(|row| row.depth == 0));
+    assert!(
+        app.rows_among(&all, "fish")
+            .iter()
+            .all(|row| row.depth == 0)
+    );
 }
