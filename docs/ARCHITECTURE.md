@@ -268,7 +268,8 @@ keys, which closes the card of Files: `Desk::is_taken_away` tells that from a pe
 Of a picture that lies far away, on a share or through FUSE, the preview is the small one a camera wrote into the JPEG, read
 from its head, or from where the head says a larger one lies (MPF). It is taken only where it has the shape of the picture, which one
 left over from before a crop has not, and is large enough for the size shown. Black bars that fit it into another shape are cut
-off first. Otherwise the preview is made of
+off first. A small one that carries no profile of its own is in the colours of the large one, whose profile the head holds, and
+is brought into sRGB by it. Otherwise the preview is made of
 the whole picture, and only up to 4 MiB of it. Either is turned as the camera was held.
 
 **A raw file of a camera is shown by a picture it carries** (`raw.rs` of `vde-picture`), never developed. The directories of
@@ -514,8 +515,10 @@ is lost; a PNG has its pixels turned and keeps depth, colour type and what else 
 for the size of its screen and the place and pixels of each frame, which are turned and packed again, so that timing, loops,
 palettes and comments stay. The new file is written beside the old, synced and renamed over it.
 
-**A still picture that reaches past sRGB keeps its colours for who asks** (`Wanted::with_colours`, which `vde-view` alone sets).
-Its corners have to reach past sRGB and at least one of its pixels too, which the reading process looks for; then its eight bits
+**A still picture that reaches past sRGB keeps its colours for who asks**: `vde-view` (`Wanted::with_colours`), and the
+wallpaper with the lock and the login screen, which hang it by the same code (`Scenery::in_its_own_colours`). The small
+pictures of the wallpaper in the settings ask for none. The wallpaper is made to fit the screen with its eight bits as they are
+in the file, and the colour taken from it for the accent is brought into sRGB first (`shown_in_srgb`). Its corners have to reach past sRGB and at least one of its pixels too, which the reading process looks for; then its eight bits
 are handed over as they are in the file, with corners and curve beside them (`Colours` of `vde-color`, carried by
 `vde_core::Picture`). What the reading process says of them is checked again by who asked (`are_plausible`) and dropped if no
 picture could have them. Who does not ask, and every other picture, gets sRGB as above. So do, even where asked, moving

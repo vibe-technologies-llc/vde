@@ -16,11 +16,14 @@ mod raw;
 mod read;
 mod round;
 mod shot;
+#[cfg(test)]
+mod shown;
 mod turn;
 mod turning;
 mod written;
 
 pub use crate::{
+    colour::shown_in_srgb,
     cutting::{Coding, Grid, cut_out},
     error::{Error, Result},
     levels::halvings,

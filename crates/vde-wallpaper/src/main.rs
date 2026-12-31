@@ -95,7 +95,7 @@ impl Wallpaper {
         Self {
             seat: primary.join(screen.clone()),
             screen,
-            scenery: Scenery::default(),
+            scenery: Scenery::in_its_own_colours(),
             settings: Settings::default(),
         }
     }

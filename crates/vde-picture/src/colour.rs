@@ -117,6 +117,14 @@ impl Correction {
         Self::of_primaries(curve, primaries)
     }
 
+    fn of_colours(colours: &Colours) -> Option<Self> {
+        let matrix = colours.primaries.conversion_to(&Primaries::BT709)?;
+        let light =
+            array::from_fn(|channel| lit(|signal| colours.signal.decoded([signal; 3])[channel]));
+
+        Self::new(light, matrix, Suits::Both)
+    }
+
     fn of_primaries(curve: Transfer, primaries: Primaries) -> Option<Self> {
         let matrix = primaries.conversion_to(&Primaries::BT709)?;
         let light = lit(|signal| curve.decoded(signal));
@@ -212,6 +220,16 @@ impl Correction {
 
             self.signal[step % STEPS_TO_FULL_LIGHT]
         })
+    }
+}
+
+pub fn shown_in_srgb(colours: Option<Colours>) -> impl Fn([u8; 3]) -> [u8; 3] {
+    let correction = colours.as_ref().and_then(Correction::of_colours);
+
+    move |colour| {
+        correction
+            .as_ref()
+            .map_or(colour, |correction| correction.corrected(colour))
     }
 }
 

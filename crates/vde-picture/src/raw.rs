@@ -811,7 +811,7 @@ fn shaped(bytes: &[u8], of: Size, side: u32) -> Option<Pixels> {
         return of_a_jpeg(bytes).ok();
     }
 
-    fitting(bytes, of, side)
+    fitting(bytes, of, side, None)
 }
 
 #[cfg(test)]

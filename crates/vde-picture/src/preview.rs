@@ -10,7 +10,7 @@ use vde_core::{Pixels, Size};
 use crate::{
     error::{Error, Result},
     raw::{Raw, raw_in},
-    read::{jpeg_size, of_a_jpeg, stored, whole},
+    read::{jpeg_size, of_a_jpeg_carried, stored, whole},
     shot::{EXIF, Shot, Tiff, exactly, frame_size, is_a_frame, shot_in, walk_a_jpeg, whole_part},
     turn::Turn,
 };
@@ -29,6 +29,7 @@ pub(crate) struct Head {
     pub(crate) can_be_drawn: bool,
     pub(crate) turn: Turn,
     pub(crate) thumbnail: Option<Vec<u8>>,
+    pub(crate) profile: Option<Vec<u8>>,
     pub(crate) larger: Vec<Stored>,
 }
 
@@ -119,14 +120,16 @@ fn embedded(from: &mut (impl Read + Seek), needed: u32, side: u32) -> Option<Sma
 
     head.larger.sort_by_key(|stored| stored.length);
 
+    let profile = head.profile.as_deref();
+
     let small = head
         .thumbnail
-        .and_then(|bytes| fitting(&bytes, size, needed))
+        .and_then(|bytes| fitting(&bytes, size, needed, profile))
         .or_else(|| {
             head.larger.iter().find_map(|stored| {
                 let bytes = whole_part(from, stored.at, stored.length)?;
 
-                fitting(&bytes, size, needed)
+                fitting(&bytes, size, needed, profile)
             })
         })?;
 
@@ -140,6 +143,8 @@ pub(crate) fn head_of(from: &mut (impl Read + Seek)) -> Option<Head> {
     const EXIF_HOLDER: u8 = 0xe1;
     const MPF_HOLDER: u8 = 0xe2;
     const MPF: [u8; 4] = *b"MPF\0";
+    const PROFILE_HOLDER: u8 = 0xe2;
+    const PROFILE: [u8; 12] = *b"ICC_PROFILE\0";
     const MOST_HEAD: u64 = 1 << 20;
     const DRAWN: [u8; 3] = [0xc0, 0xc1, 0xc2];
 
@@ -147,6 +152,7 @@ pub(crate) fn head_of(from: &mut (impl Read + Seek)) -> Option<Head> {
 
     let mut head = Head::default();
     let mut has_exif = false;
+    let mut profile_parts = Vec::new();
 
     walk_a_jpeg(from, |from, kind, at, length| {
         if at > MOST_HEAD {
@@ -177,6 +183,14 @@ pub(crate) fn head_of(from: &mut (impl Read + Seek)) -> Option<Head> {
             head.thumbnail = thumbnail_in(exif);
         }
 
+        if kind == PROFILE_HOLDER
+            && exactly::<12>(from, at) == Some(PROFILE)
+            && let Some(bytes) = whole_part(from, at, length)
+            && let Some([part, _, held @ ..]) = bytes.get(PROFILE.len()..)
+        {
+            profile_parts.push((*part, held.to_vec()));
+        }
+
         if kind == MPF_HOLDER
             && exactly::<4>(from, at) == Some(MPF)
             && let Some(bytes) = whole_part(from, at, length)
@@ -185,6 +199,14 @@ pub(crate) fn head_of(from: &mut (impl Read + Seek)) -> Option<Head> {
         }
 
         ControlFlow::Continue(())
+    });
+
+    profile_parts.sort_by_key(|(part, _)| *part);
+    head.profile = (!profile_parts.is_empty()).then(|| {
+        profile_parts
+            .into_iter()
+            .flat_map(|(_, held)| held)
+            .collect()
     });
 
     Some(head)
@@ -248,7 +270,12 @@ fn larger_in(mpf: &[u8], begins_at: u64) -> Vec<Stored> {
         .collect()
 }
 
-pub(crate) fn fitting(bytes: &[u8], of: Size, side: u32) -> Option<Pixels> {
+pub(crate) fn fitting(
+    bytes: &[u8],
+    of: Size,
+    side: u32,
+    profile_of_the_whole: Option<&[u8]>,
+) -> Option<Pixels> {
     const MOST_ACROSS: i32 = 4096;
 
     let small = jpeg_size(bytes)?;
@@ -266,7 +293,7 @@ pub(crate) fn fitting(bytes: &[u8], of: Size, side: u32) -> Option<Pixels> {
 
     (is_large_enough && within.width > 0 && within.height > 0).then_some(())?;
 
-    let pixels = of_a_jpeg(bytes).ok()?;
+    let pixels = of_a_jpeg_carried(bytes, profile_of_the_whole).ok()?;
 
     if bars == Size::default() {
         return Some(pixels);
@@ -360,9 +387,12 @@ mod tests {
 
     use super::embedded;
     use crate::{
-        Error, first_preview,
-        made::{painted, segment},
+        Error,
+        colour::tests::p3_profile_that_says_what_it_is,
+        first_preview,
+        made::{coloured, painted, profile_segments, segment},
         preview,
+        read::of_a_jpeg,
     };
 
     const BRIGHT: u8 = 228;
@@ -527,6 +557,29 @@ mod tests {
         assert_eq!(brightness_at(&pixels, 119, 0), BRIGHT);
         assert_eq!(brightness_at(&pixels, 0, 0), GREY);
         assert_eq!(size_of(&small(&bytes, 80).unwrap()), (60, 80));
+    }
+
+    #[test]
+    fn a_small_picture_that_says_no_colours_is_in_those_of_the_large_one() {
+        let orange = [124, 86, 182];
+        let profile = profile_segments(&p3_profile_that_says_what_it_is(), 2);
+        let thumbnail = coloured(160, 120, &[], orange);
+
+        let with_its_own = coloured(160, 120, &profile, orange);
+        let large = |thumbnail: &[u8]| {
+            let before = [vec![exif(NOT_TURNED, thumbnail)], profile.clone()].concat();
+
+            coloured(640, 480, &before, orange)
+        };
+
+        let in_srgb = of_a_jpeg(&with_its_own).unwrap();
+        let as_stored = of_a_jpeg(&thumbnail).unwrap();
+        let taken = small(&large(&thumbnail), 160).unwrap();
+        let taken_with_its_own = small(&large(&with_its_own), 160).unwrap();
+
+        assert_ne!(in_srgb, as_stored);
+        assert_eq!(taken, in_srgb);
+        assert_eq!(taken_with_its_own, in_srgb);
     }
 
     #[test]

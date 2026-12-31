@@ -128,7 +128,7 @@ impl Greeter {
             host,
             seat: None,
             leads: None,
-            scenery: Scenery::default(),
+            scenery: Scenery::in_its_own_colours(),
             settings: Settings::default(),
             dates: Dates::default(),
             now: ZonedDateTime::now(),

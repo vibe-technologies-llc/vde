@@ -352,8 +352,24 @@ pub(crate) fn of_a_jpeg(bytes: &[u8]) -> Result<Pixels> {
     of_a_jpeg_into(bytes, false, owned).map(|(pixels, _)| pixels)
 }
 
+pub(crate) fn of_a_jpeg_carried(
+    bytes: &[u8],
+    profile_of_the_whole: Option<&[u8]>,
+) -> Result<Pixels> {
+    jpeg_into(bytes, profile_of_the_whole, false, owned).map(|(pixels, _)| pixels)
+}
+
 pub(crate) fn of_a_jpeg_into<Held: DerefMut<Target = [u8]>>(
     bytes: &[u8],
+    with_colours: bool,
+    room: impl FnOnce(Size) -> Result<Held>,
+) -> Result<(Pixels<Held>, Option<Colours>)> {
+    jpeg_into(bytes, None, with_colours, room)
+}
+
+fn jpeg_into<Held: DerefMut<Target = [u8]>>(
+    bytes: &[u8],
+    profile_where_none_is_said: Option<&[u8]>,
     with_colours: bool,
     room: impl FnOnce(Size) -> Result<Held>,
 ) -> Result<(Pixels<Held>, Option<Colours>)> {
@@ -367,9 +383,11 @@ pub(crate) fn of_a_jpeg_into<Held: DerefMut<Target = [u8]>>(
     let (width, height) = decoder.dimensions().unwrap_or_default();
 
     let size = sized(width, height)?;
-    let correction = decoder
-        .icc_profile()
-        .and_then(|profile| Correction::of_a_profile(&profile));
+    let said = decoder.icc_profile();
+    let correction = said
+        .as_deref()
+        .or(profile_where_none_is_said)
+        .and_then(Correction::of_a_profile);
 
     match decoder.input_colorspace() {
         Some(ColorSpace::YCbCr) => {

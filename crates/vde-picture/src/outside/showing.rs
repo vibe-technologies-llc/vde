@@ -22,7 +22,7 @@ use crate::{
         room::{Held, Room},
         telling::followed_by,
     },
-    read::{MOST_BYTES, decoded_into, length_of, opened, sized, whole},
+    read::{MOST_BYTES, decoded_into, length_of, opened, owned, sized, whole},
     turn::Turn,
 };
 
@@ -93,16 +93,22 @@ impl Outside {
         })
     }
 
-    pub(super) fn read(&self, path: &Path, side: u32, call: &Call) -> Result<Pixels<Bytes>> {
+    pub(super) fn read(
+        &self,
+        path: &Path,
+        side: u32,
+        with_colours: bool,
+        call: &Call,
+    ) -> Result<Picture> {
         let read = self.made_by(Purpose::Showing, path, call, |talk, until| {
             let (file, length) = opened(path)?;
             let order = Order {
-                shape: Shape::Read,
+                shape: Shape::Read { with_colours },
                 side,
                 length,
             };
 
-            Ok(self.asked_to_read(talk, order, &file, until))
+            Ok(self.asked_to_read(talk, order, &file, with_colours, until))
         })?;
 
         read.ok_or_else(|| Error::NotRead {
@@ -138,10 +144,7 @@ impl Outside {
             return Ok(None);
         };
 
-        let told = followed_by(talk, said, MOST_BYTES_OF_COLOURS, until)?;
-        let colours = read_back(&told)
-            .filter(Colours::are_plausible)
-            .filter(|_| wanted.with_colours);
+        let colours = colours_told(talk, said, wanted.with_colours, until)?;
 
         let layout = Layout::of(size, wanted.apart, said.is_moving);
         let kept = kept.lent(layout.kept_length(), self.maps)?;
@@ -171,8 +174,9 @@ impl Outside {
         talk: &UnixStream,
         order: Order,
         file: &File,
+        with_colours: bool,
         until: Instant,
-    ) -> io::Result<Option<Pixels<Bytes>>> {
+    ) -> io::Result<Option<Picture>> {
         let room = Room::new()?;
 
         hand_over(talk, &order.written(), &[file.as_fd(), room.file().as_fd()])?;
@@ -181,10 +185,24 @@ impl Outside {
         let Some((size, _)) = checked(said)? else {
             return Ok(None);
         };
+        let colours = colours_told(talk, said, with_colours, until)?;
         let bytes = room.lent(length_of(size), self.maps)?;
 
-        Ok(Some(Pixels { size, bytes }))
+        Ok(Some(Picture::written_in(Pixels { size, bytes }, colours)))
     }
+}
+
+fn colours_told(
+    talk: &UnixStream,
+    said: Said,
+    with_colours: bool,
+    until: Instant,
+) -> io::Result<Option<Colours>> {
+    let told = followed_by(talk, said, MOST_BYTES_OF_COLOURS, until)?;
+
+    Ok(read_back(&told)
+        .filter(Colours::are_plausible)
+        .filter(|_| with_colours))
 }
 
 pub fn seen(path: &Path, wanted: Wanted, call: &Call) -> Result<Seen> {
@@ -194,17 +212,22 @@ pub fn seen(path: &Path, wanted: Wanted, call: &Call) -> Result<Seen> {
     }
 }
 
-pub fn read_outside(path: &Path, side: u32) -> Result<Pixels<Bytes>> {
+pub fn read_outside(path: &Path, side: u32, with_colours: bool) -> Result<Picture> {
     match OUTSIDE.get() {
-        Some(outside) => outside.read(path, side, &Call::default()),
+        Some(outside) => outside.read(path, side, with_colours, &Call::default()),
 
         None => {
-            let read = crate::read::read(path, side)?;
+            let (file, length) = opened(path)?;
 
-            Ok(Pixels {
-                size: read.size,
-                bytes: Bytes::from(read.bytes),
-            })
+            let bytes = whole(file, path, length, MOST_BYTES)?;
+
+            let (pixels, colours) = decoded_into(&bytes, side, with_colours, owned)?;
+            let pixels = Pixels {
+                size: pixels.size,
+                bytes: Bytes::from(pixels.bytes),
+            };
+
+            Ok(Picture::written_in(pixels, colours))
         }
     }
 }
@@ -259,18 +282,32 @@ pub(super) fn looked(
 pub(super) fn read(
     talk: &mut File,
     order: Order,
+    with_colours: bool,
     picture: File,
     room: File,
     maps: &dyn Maps,
 ) -> io::Result<()> {
     let decoded = whole(picture, Path::new(""), order.length, MOST_BYTES).and_then(|bytes| {
-        decoded_into(&bytes, order.side, false, |size| {
+        decoded_into(&bytes, order.side, with_colours, |size| {
             Held::in_room(room, length_of(size), maps)
         })
     });
-    let said = decoded.map_or_else(|_| Said::default(), |(pixels, _)| Said::made(pixels.size));
+    let mut told = Vec::new();
 
-    talk.write_all(&said.written())
+    let said = decoded.map_or_else(
+        |_| Said::default(),
+        |(pixels, colours)| {
+            told = colours.as_ref().map(written).unwrap_or_default();
+
+            Said {
+                length: told.len() as u64,
+                ..Said::made(pixels.size)
+            }
+        },
+    );
+
+    talk.write_all(&said.written())?;
+    talk.write_all(&told)
 }
 
 fn checked(said: Said) -> io::Result<Option<(Size, Option<Grid>)>> {

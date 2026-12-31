@@ -82,7 +82,7 @@ enum Shape {
     Cut(Cut),
     First,
     Looked { apart: i32, with_colours: bool },
-    Read,
+    Read { with_colours: bool },
     Told,
     Cropped { part: Rect, coding: Coding },
     Turned(Side),
@@ -238,7 +238,7 @@ impl Order {
                 (3, u8::from(with_colours))
             }
 
-            Shape::Read => (4, 0),
+            Shape::Read { with_colours } => (4, u8::from(with_colours)),
             Shape::Told => (5, 0),
 
             Shape::Cropped { part, coding } => {
@@ -289,7 +289,9 @@ impl Order {
                 apart: x,
                 with_colours: detail,
             },
-            4 => Shape::Read,
+            4 => Shape::Read {
+                with_colours: detail,
+            },
             5 => Shape::Told,
             6 => Shape::Cropped {
                 part: Rect::new(x, y, width, height),
@@ -683,7 +685,12 @@ fn serve(talk: &mut File, rests_for: Option<&Timespec>, maps: &dyn Maps) -> io::
                 showing::looked(talk, order, looking, picture, kept, files.next(), maps)?;
             }
 
-            Shape::Read => showing::read(talk, order, next_file()?, next_file()?, maps)?,
+            Shape::Read { with_colours } => {
+                let (picture, room) = (next_file()?, next_file()?);
+
+                showing::read(talk, order, with_colours, picture, room, maps)?;
+            }
+
             Shape::Told => telling::tells(talk, next_file()?)?,
 
             Shape::Cropped { part, coding } => {
@@ -1100,7 +1107,7 @@ mod tests {
                 apart: 4096,
                 with_colours: true,
             },
-            Shape::Read,
+            Shape::Read { with_colours: true },
             Shape::Told,
             Shape::Cropped {
                 part: Rect::new(1, 2, 3, 4),
@@ -1397,10 +1404,32 @@ mod tests {
             );
             first
         };
+        let read = |bytes: &[u8], with_colours| {
+            let path = folder.join("picture");
+
+            fs::write(&path, bytes).unwrap();
+
+            let apart = outside
+                .read(&path, 64, with_colours, &Call::default())
+                .unwrap();
+            let here = super::read_outside(&path, 64, with_colours).unwrap();
+
+            assert_eq!(apart.bytes, here.bytes);
+            assert_eq!(apart.colours(), here.colours());
+            apart
+        };
 
         for bytes in [&wider_png, &wider_jpeg, &webp] {
             let kept = looked(bytes, true);
             let brought_in = looked(bytes, false);
+
+            for with_colours in [true, false] {
+                let looked_at = looked(bytes, with_colours);
+                let read_whole = read(bytes, with_colours);
+
+                assert_eq!(read_whole.bytes, looked_at.bytes);
+                assert_eq!(read_whole.colours(), looked_at.colours());
+            }
 
             let colours = kept.colours().unwrap();
             let [blue, green, red, _] = *kept.bytes.first_chunk().unwrap();

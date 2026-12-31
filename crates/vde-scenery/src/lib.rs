@@ -14,9 +14,17 @@ use crate::picture::{Hung, Seen, Source};
 pub struct Scenery {
     wall: Wall,
     hung: Option<Hung>,
+    keeps_colours: bool,
 }
 
 impl Scenery {
+    pub fn in_its_own_colours() -> Self {
+        Self {
+            keeps_colours: true,
+            ..Self::default()
+        }
+    }
+
     pub fn show(&mut self, wall: &Wall, is_ready: impl Fn() -> bool + Send + Sync + 'static) {
         if *wall != self.wall {
             let source = match (&wall.picture, wall.painted) {
@@ -26,7 +34,15 @@ impl Scenery {
             };
 
             self.wall = wall.clone();
-            self.hung = source.map(|source| Hung::from(source, is_ready));
+            self.hung = source.map(|source| {
+                let hung = Hung::from(source, is_ready);
+
+                if self.keeps_colours {
+                    hung.keeping_colours()
+                } else {
+                    hung
+                }
+            });
         }
     }
 

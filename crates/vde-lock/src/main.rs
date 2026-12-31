@@ -91,7 +91,7 @@ impl Lock {
     fn new(way: Way, screen: Option<String>) -> Self {
         Self {
             screen,
-            scenery: Scenery::default(),
+            scenery: Scenery::in_its_own_colours(),
             way,
             now: ZonedDateTime::now(),
             dates: Dates::default(),

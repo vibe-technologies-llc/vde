@@ -9,6 +9,7 @@ doctest = false
 
 [dependencies]
 parking_lot.workspace = true
+vde-color.workspace = true
 vde-core.workspace = true
 vde-picture.workspace = true
 vde-toolkit.workspace = true
