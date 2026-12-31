@@ -225,6 +225,35 @@ fn a_window_that_stops_filling_the_screen_glides_once_it_draws_itself_smaller() 
 }
 
 #[test]
+fn a_window_that_began_by_filling_the_screen_chooses_its_size_once_it_no_longer_does() {
+    let mut desk = Desk::new();
+
+    let mut program = desk.enter();
+
+    let pane = program.pane();
+
+    pane.toplevel.set_fullscreen(None);
+    pane.surface.commit();
+    desk.talk(&mut program);
+    program.show(&pane, WHOLE.size.width, WHOLE.size.height);
+    desk.talk(&mut program);
+
+    assert_eq!(desk.areas(), [WHOLE]);
+
+    pane.toplevel.unset_fullscreen();
+    desk.talk(&mut program);
+
+    let (width, height, _) = *program.heard.configured.last().unwrap();
+
+    assert_eq!((width, height), (0, 0));
+
+    program.show(&pane, 400, 300);
+    desk.talk(&mut program);
+
+    assert_eq!(desk.areas(), [Rect::new(300, 250, 400, 300)]);
+}
+
+#[test]
 fn a_window_that_never_draws_itself_smaller_is_not_waited_for_longer_than_a_second() {
     let mut desk = Desk::moving();
 
@@ -784,15 +813,12 @@ fn a_leaf_that_flows_is_uncovered_from_its_button_on() {
 }
 
 #[test]
-fn all_behind_an_open_leaf_is_darker_only_in_the_style_of_depth() {
-    let shades = |style: Movement| {
+fn nothing_is_laid_over_what_lies_behind_an_open_leaf() {
+    for style in STYLES {
         let (mut desk, _, _shell) = a_leaf_opens(style);
 
         desk.at(AT_REST * 2);
-        desk.plates(|fill| fill == Fill::Shade)
-    };
 
-    assert_eq!(shades(Movement::Depth), [Rect::new(0, 0, 1000, 800)]);
-    assert_eq!(shades(Movement::Flow), []);
-    assert_eq!(shades(Movement::Hinge), []);
+        assert!(desk.plates(|_| true).is_empty(), "{style:?}");
+    }
 }

@@ -1,4 +1,4 @@
-use vde_core::{Picture, Rect, Rgb, Scale, Size};
+use vde_core::{Picture, Rect, Scale, Size};
 use vde_render::{Letters, Round, Scene, Sketched};
 use vde_widgets::{Icon, Ink, Shape, Sketch};
 
@@ -135,13 +135,6 @@ impl Titles {
 
                 on.faded(whole, wear.accent, SEEN_THROUGH, on.of(CORNER));
                 on.border(whole, wear.accent, on.of(CORNER), on.of(2.0));
-            }
-
-            Fill::Shade => {
-                const BLACK: Rgb = Rgb::new(0, 0, 0);
-                const AS_DARK_AS: f32 = 0.3;
-
-                on.faded(whole, BLACK, AS_DARK_AS, 0.0);
             }
 
             Fill::AroundAFilm => draw_the_frame(&mut on, whole),

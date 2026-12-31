@@ -1049,7 +1049,10 @@ impl Monitor {
             mode: self.output.place(),
             turned: self.turn,
             scale: self.scale,
-            varies: self.variable.is_some() && self.varies != Varies::Never,
+            varies: self
+                .variable
+                .is_some()
+                .then_some(self.varies != Varies::Never),
         }
     }
 

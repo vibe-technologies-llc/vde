@@ -181,8 +181,8 @@ dragged it stays an arrow, with a plus where it would be copied, as a hand hides
 - Inside a window the toolkit moves things by springs (`Mover`): give a thing a lasting name and it glides, comes and goes by itself. There
   are no timers and no curves of one's own.
 - What the compositor moves goes by one of four styles, which the person chooses in Settings → Animations. Each is one material and one idea:
-  - **Depth**, the usual one: slow and even. Things come forward and sink back, nothing crosses the screen, and all behind an open leaf of the panel is 30 % darker,
-    never blurred.
+  - **Depth**, the usual one: slow and even. Things come forward and sink back, and nothing crosses the screen. What lies behind an open leaf of the panel
+    is neither darker nor blurred, in no style.
   - **Flow**: soft. A thing grows out of what was pressed and goes back into it, and a leaf of the panel is its button opened. Only what
     arrives may go past its goal, by a hair (windows 1 %, menus 3 %).
   - **Hinge**: quick and exact. Everything is hinged to an edge and unrolls or slides from there, solid all the way. A new size is uncovered, never stretched.

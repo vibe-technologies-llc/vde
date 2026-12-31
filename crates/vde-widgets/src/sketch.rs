@@ -96,10 +96,13 @@ impl<'a> Sketch<'a> {
 
     pub fn ring(&mut self, who: Glider, rect: Rect, radius: f32) {
         let away = self.of(3.0);
+        let around = rect.inset(-away);
 
         self.moving(Moving::Ring {
             who,
-            rect: rect.inset(-away),
+            rect: self
+                .clip
+                .map_or(around, |clip| seen_whole(around, rect, clip)),
             tint: Tint::solid(self.wear.accent_ink),
             radius: if radius > 0.0 { radius + away } else { 0.0 },
             width: self.of(2.0).max(1.0),
@@ -355,6 +358,33 @@ fn with_as_much_on_both_sides(room: f32, side: f32) -> f32 {
     }
 }
 
+fn seen_whole(around: Rect, rect: Rect, clip: Rect) -> Rect {
+    let begins = |around: f32, rect: f32, clip: f32| {
+        if rect >= clip {
+            around.max(clip)
+        } else {
+            around
+        }
+    };
+    let ends = |around: f32, rect: f32, clip: f32| {
+        if rect <= clip {
+            around.min(clip)
+        } else {
+            around
+        }
+    };
+    let (left, top) = (
+        begins(around.x, rect.x, clip.x),
+        begins(around.y, rect.y, clip.y),
+    );
+    let (right, bottom) = (
+        ends(around.right(), rect.right(), clip.right()),
+        ends(around.bottom(), rect.bottom(), clip.bottom()),
+    );
+
+    Rect::new(left, top, right - left, bottom - top)
+}
+
 #[cfg(test)]
 mod tests {
     use vde_core::{Drawing, Picture, Pixels, Size};
@@ -362,6 +392,25 @@ mod tests {
 
     use super::Sketch;
     use crate::{Icon, Measure, Rect, Shape, Wear};
+
+    #[test]
+    fn a_ring_stays_whole_where_there_is_no_room_around_what_it_marks() {
+        let clip = Rect::new(10.0, 10.0, 100.0, 100.0);
+        let ring = |rect: Rect| super::seen_whole(rect.inset(-3.0), rect, clip);
+
+        assert_eq!(
+            ring(Rect::new(10.0, 40.0, 100.0, 20.0)),
+            Rect::new(10.0, 37.0, 100.0, 26.0)
+        );
+        assert_eq!(
+            ring(Rect::new(12.0, 10.0, 50.0, 20.0)),
+            Rect::new(10.0, 10.0, 55.0, 23.0)
+        );
+        assert_eq!(
+            ring(Rect::new(20.0, 0.0, 50.0, 20.0)),
+            Rect::new(17.0, -3.0, 56.0, 26.0)
+        );
+    }
 
     fn margins_in(tile: f32, draw: impl FnOnce(&mut Sketch<'_>, Rect)) -> [f32; 4] {
         let (wear, measure) = (

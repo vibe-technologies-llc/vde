@@ -84,6 +84,7 @@ impl Known {
                 at: Point::default(),
                 scale: 1.0,
                 turned: vde_core::Turn::Upright,
+                may_vary: false,
             },
             takes_hdr: false,
         }
@@ -857,19 +858,22 @@ fn of_games(sheet: &mut Sheet, screens: &Screens, known: &Known) -> Vec<Row> {
     ]
     .map(|(name, varies)| (name.to_owned(), varies));
 
-    let mut rows = vec![
-        sheet.drops(
+    let mut rows = Vec::new();
+
+    if known.here.may_vary {
+        rows.push(sheet.drops(
             words::screens_vrr(),
             words::screens_vrr_about(),
             varies.into(),
             of_the_screen(name, |screen| &mut screen.varies),
-        ),
-        sheet.switch(
-            words::screens_tearing(),
-            words::screens_tearing_about(),
-            of_the_screen(name, |screen| &mut screen.tears),
-        ),
-    ];
+        ));
+    }
+
+    rows.push(sheet.switch(
+        words::screens_tearing(),
+        words::screens_tearing_about(),
+        of_the_screen(name, |screen| &mut screen.tears),
+    ));
 
     if known.takes_hdr {
         let is_hdr = sheet.now(of_the_screen(name, |screen| &mut screen.is_hdr));
@@ -1427,6 +1431,22 @@ mod tests {
 
     fn row<'a>(rows: &'a [Row], name: &str) -> Option<&'a Row> {
         rows.iter().find(|row| row.name == name)
+    }
+
+    #[test]
+    fn a_refresh_that_varies_is_offered_only_for_a_screen_that_can() {
+        let settings = Settings::default();
+
+        for may_vary in [true, false] {
+            let mut known = Known::made_up("DP-1", "Panel");
+
+            known.here.may_vary = may_vary;
+
+            let rows = of_games(&mut Sheet::of(&settings), &Screens::default(), &known);
+
+            assert_eq!(row(&rows, words::screens_vrr()).is_some(), may_vary);
+            assert!(row(&rows, words::screens_tearing()).is_some());
+        }
     }
 
     #[test]

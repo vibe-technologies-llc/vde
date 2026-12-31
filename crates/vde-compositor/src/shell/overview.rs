@@ -38,7 +38,6 @@ pub enum Fill {
     Title(SurfaceId),
     Close { is_pointed: bool },
     Landing,
-    Shade,
     AroundAFilm,
 }
 

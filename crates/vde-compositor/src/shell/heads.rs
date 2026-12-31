@@ -42,7 +42,7 @@ pub struct HeadShown {
     pub mode: usize,
     pub turned: Turn,
     pub scale: Scale,
-    pub varies: bool,
+    pub varies: Option<bool>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -271,8 +271,8 @@ impl Shell {
             raw.transform(transform_of(shown.turned));
             raw.scale(shown.scale.factor());
 
-            if raw.version() >= VARIES_SINCE {
-                raw.adaptive_sync(if shown.varies {
+            if let Some(varies) = shown.varies.filter(|_| raw.version() >= VARIES_SINCE) {
+                raw.adaptive_sync(if varies {
                     AdaptiveSyncState::Enabled
                 } else {
                     AdaptiveSyncState::Disabled

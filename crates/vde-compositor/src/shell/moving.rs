@@ -10,7 +10,7 @@ use vde_core::{Edge, Point, Rect, Size};
 use vde_wm::{Placement, Window, WindowId};
 
 use super::{
-    Fill, Piece, Placed, Plate, Shell,
+    Piece, Placed, Shell,
     filling::Stale,
     frames::Round,
     overview::{Laid, clipped},
@@ -941,40 +941,6 @@ impl Moving {
         })
     }
 
-    fn shades(&self, now: Duration, cast: &Cast) -> Vec<(Rect, f32)> {
-        if self.wished().style != Movement::Depth {
-            return Vec::new();
-        }
-
-        let there = cast
-            .actors
-            .iter()
-            .filter(|actor| actor.is_a_leaf())
-            .map(|actor| {
-                let look = self.courses.get(&actor.who).map_or_else(
-                    || actor.at_rest(),
-                    |course| course.look(actor.at_rest(), now),
-                );
-
-                (actor.screen, look.opacity)
-            });
-        let gone = self
-            .gone
-            .iter()
-            .filter(|gone| gone.actor.is_a_leaf())
-            .map(|gone| (gone.actor.screen, gone.course.look(gone.to, now).opacity));
-        let mut shades: Vec<(Rect, f32)> = Vec::new();
-
-        for (screen, opacity) in there.chain(gone) {
-            match shades.iter_mut().find(|(known, _)| *known == screen) {
-                Some((_, known)) => *known = known.max(opacity),
-                None => shades.push((screen, opacity)),
-            }
-        }
-
-        shades
-    }
-
     fn leave_the_lock(&self, wished: &Motion, now: Duration) -> Vec<Gone> {
         self.cast
             .actors
@@ -1039,23 +1005,12 @@ impl Moving {
         let below = cast.below_which_landings_are_shown();
         let mut indicated = indicated;
         let mut above_the_panels: Vec<(Who, &Actor)> = Vec::new();
-        let mut shades = self.shades(now, cast);
 
         gone_above(None, &mut laid);
 
         for actor in &cast.actors {
             if Some(actor.who) == below {
                 laid.extend(indicated.take());
-            }
-
-            for (area, opacity) in
-                shades.extract_if(.., |(screen, _)| actor.is_the_panel_on(*screen))
-            {
-                laid.push(Laid::Plate(Plate {
-                    area,
-                    fill: Fill::Shade,
-                    opacity,
-                }));
             }
 
             let rises_above = self
@@ -1235,9 +1190,7 @@ impl Shell {
 
         let indicated = self.landing_as_it_is_seen();
 
-        let is_in_motion = self.moving.is_going_on(self.now)
-            || indicated.is_some()
-            || !self.moving.shades(self.now, &cast).is_empty();
+        let is_in_motion = self.moving.is_going_on(self.now) || indicated.is_some();
 
         if is_in_motion && !self.is_locked() {
             self.moving.lay(self.now, &cast, indicated)

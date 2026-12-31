@@ -34,6 +34,7 @@ pub struct ScreenHere {
     pub at: Point,
     pub scale: f64,
     pub turned: Turn,
+    pub may_vary: bool,
 }
 
 impl ScreenHere {
@@ -159,6 +160,7 @@ impl Dispatch<ZwlrOutputHeadV1, ()> for Told {
             zwlr_output_head_v1::Event::Enabled { enabled } => screen.is_on = enabled != 0,
             zwlr_output_head_v1::Event::Position { x, y } => screen.at = Point { x, y },
             zwlr_output_head_v1::Event::Scale { scale } => screen.scale = scale,
+            zwlr_output_head_v1::Event::AdaptiveSync { .. } => screen.may_vary = true,
 
             zwlr_output_head_v1::Event::Transform {
                 transform: WEnum::Value(transform),

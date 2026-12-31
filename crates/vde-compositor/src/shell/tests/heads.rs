@@ -1,12 +1,12 @@
 use vde_core::{Point, Rect, Scale, Size, Turn};
 use wayland_client::{
-    Connection, Dispatch, Proxy, QueueHandle, delegate_noop, event_created_child,
+    Connection, Dispatch, Proxy, QueueHandle, WEnum, delegate_noop, event_created_child,
     protocol::wl_output::Transform,
 };
 use wayland_protocols_wlr::output_management::v1::client::{
     zwlr_output_configuration_head_v1::ZwlrOutputConfigurationHeadV1,
     zwlr_output_configuration_v1::{self, ZwlrOutputConfigurationV1},
-    zwlr_output_head_v1::{self, ZwlrOutputHeadV1},
+    zwlr_output_head_v1::{self, AdaptiveSyncState, ZwlrOutputHeadV1},
     zwlr_output_manager_v1::{self, ZwlrOutputManagerV1},
     zwlr_output_mode_v1::{self, ZwlrOutputModeV1},
 };
@@ -33,6 +33,7 @@ pub struct Managed {
     refreshes: Vec<i32>,
     places: Vec<(i32, i32)>,
     is_on: Vec<bool>,
+    vary: Vec<bool>,
     pub finished: usize,
     pub serial: u32,
     pub ended: Vec<&'static str>,
@@ -75,6 +76,10 @@ impl Dispatch<ZwlrOutputHeadV1, ()> for Heard {
             zwlr_output_head_v1::Event::Mode { mode } => managed.modes.push(mode),
             zwlr_output_head_v1::Event::Position { x, y } => managed.places.push((x, y)),
             zwlr_output_head_v1::Event::Enabled { enabled } => managed.is_on.push(enabled != 0),
+            zwlr_output_head_v1::Event::AdaptiveSync {
+                state: WEnum::Value(state),
+            } => managed.vary.push(state == AdaptiveSyncState::Enabled),
+
             zwlr_output_head_v1::Event::Finished => managed.finished += 1,
             _ => {}
         }
@@ -129,7 +134,7 @@ pub fn head(name: &str, is_on: bool) -> Head {
             mode: 1,
             turned: Turn::Upright,
             scale: Scale::ONE,
-            varies: false,
+            varies: None,
         }),
     }
 }
@@ -163,6 +168,22 @@ fn every_screen_is_listed_with_its_modes_even_one_that_is_off() {
 
     assert_eq!(program.heard.managed.finished, 1);
     assert_eq!(program.heard.managed.heads.len(), 2);
+}
+
+#[test]
+fn whether_the_refresh_varies_is_told_only_of_a_screen_that_can() {
+    let mut desk = Desk::new();
+
+    let heads = [None, Some(false), Some(true)].map(|varies| {
+        let mut head = head("DP-1", true);
+
+        head.shown = head.shown.map(|shown| HeadShown { varies, ..shown });
+        head
+    });
+
+    let (program, _manager) = managed(&mut desk, heads.into());
+
+    assert_eq!(program.heard.managed.vary, [false, true]);
 }
 
 #[test]

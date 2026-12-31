@@ -86,6 +86,7 @@ pub struct Toplevel {
     before_it_filled: Placement,
     stopped_filling: Option<Duration>,
     drawn_as: Placement,
+    has_no_size_of_its_own: bool,
     told: Vec<Told>,
     accepted: Option<Told>,
     fills_its_place: bool,
@@ -149,6 +150,7 @@ impl Toplevel {
             before_it_filled: Placement::Floating,
             stopped_filling: None,
             drawn_as: Placement::Floating,
+            has_no_size_of_its_own: false,
             told: Vec::new(),
             accepted: None,
             fills_its_place: false,
@@ -381,19 +383,26 @@ impl Shell {
 
         if let Some(known) = self.desktop.window(window).copied() {
             if accepted.placement == Placement::Floating {
-                let floating = held.map_or(
-                    Rect {
-                        size,
-                        ..known.floating
-                    },
-                    |(edges, from)| Rect {
-                        origin: edges.origin(from, size),
-                        size,
-                    },
-                );
+                let has_chosen_its_size = std::mem::take(&mut toplevel.has_no_size_of_its_own)
+                    && size != known.floating.size;
+
+                let origin = self
+                    .screen_below(known.floating)
+                    .filter(|_| has_chosen_its_size)
+                    .map_or(known.floating.origin, |screen| {
+                        self.desktop.place_for(size, self.free_on(screen)).origin
+                    });
+                let floating = held.map_or(Rect { origin, size }, |(edges, from)| Rect {
+                    origin: edges.origin(from, size),
+                    size,
+                });
 
                 self.desktop.lies_at(window, floating);
             }
+
+            let Some(toplevel) = self.toplevels.get_mut(&window) else {
+                return;
+            };
 
             if toplevel.has_followed() {
                 toplevel.asked = None;
@@ -467,6 +476,10 @@ impl Shell {
 
         if let Some(toplevel) = self.toplevels.get_mut(&window) {
             toplevel.wanted_on = None;
+            toplevel.has_no_size_of_its_own =
+                matches!(placement, Placement::Fullscreen | Placement::Maximized)
+                    && stood.is_none()
+                    && ruled.is_none();
             opened.parent = toplevel.parent;
             opened.is_modal = toplevel.is_modal;
             opened.desk = Some(stood.as_ref().and_then(|stood| stood.desk).map_or_else(
@@ -841,7 +854,11 @@ impl Shell {
 
         let size = told
             .size
-            .or_else(|| known.map(|known| known.floating.size))
+            .or_else(|| {
+                known
+                    .filter(|_| !toplevel.has_no_size_of_its_own)
+                    .map(|known| known.floating.size)
+            })
             .unwrap_or_default();
 
         if before.is_none() && raw.version() >= CAPABILITIES_SINCE {
