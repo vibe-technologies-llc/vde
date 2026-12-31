@@ -101,8 +101,8 @@ the settings say so. For one in a sandbox it is a wall.
 - [S] A measured ICC profile, `vcgt` and a chosen white seen on real screens and measured there.
 - [S] The compositor seen to go before other programs on a busy machine: with `rtkit` installed, and with a card that grants a queue of high priority.
   AMD's driver grants it only with `CAP_SYS_NICE`.
-- [S] A picture that fills the screen in another size, as that of a game in a lower resolution, is laid on the screen's own plane and scaled there, where the
-  card takes it. It is drawn by the shader now.
+- [S] A picture scaled by the screen's own plane seen on real cards: that a change of size needs no modeset and does not flicker, that the pointer
+  keeps its plane over it, that flips at once go on after the first, and how it looks beside the shader's.
 - [S] Variable refresh without a flicker as the pace changes, seen on real screens.
 - [S] Pictures shown without waiting for the beat, seen with games on real screens. The virtual machine has no such flips.
 - [S] A program's picture on the plane above the rest seen on AMD, Intel and NVIDIA cards: that it goes there and
