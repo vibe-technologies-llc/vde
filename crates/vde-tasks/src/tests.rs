@@ -6,7 +6,7 @@ use std::{
 
 use vde_load::{
     Belongs, Drawn, Engine, Flow, Graphics, Key as Led, Load, Machine, Memory, Process, Program,
-    State, Who,
+    State, Thread, Who,
 };
 use vde_programs::Entry;
 use vde_toolkit::{App, Desk};
@@ -19,6 +19,7 @@ use crate::{
     naming::Resource,
     roster::{Group, Key, Pane, Seen, Task, grouped, numbers_of},
     services::{Service, Standing},
+    threads::Watched,
     words,
 };
 
@@ -456,4 +457,63 @@ fn told(text: &str) -> Told {
         priority: 6,
         text: text.to_owned(),
     }])
+}
+
+#[test]
+fn the_threads_of_a_process_are_read_only_while_they_are_seen() {
+    let mut app = Tasks::default();
+    let mut desk = Desk::default();
+    let who = seen(Instant::now(), 0).processes().next().unwrap().who;
+    let other = Who { pid: 1, ..who };
+
+    app.update(Message::Goes(Page::Processes), &mut desk);
+    app.update(Message::LaysOpen(who), &mut desk);
+
+    assert!(app.threads.is_none());
+
+    app.update(Message::ShowsTheThreads(who), &mut desk);
+
+    assert_eq!(app.threads.as_ref().unwrap().who, who);
+
+    app.update(Message::LaysOpen(other), &mut desk);
+
+    assert!(app.threads.is_none());
+
+    app.update(Message::ShowsTheThreads(other), &mut desk);
+    app.update(Message::Goes(Page::Machine), &mut desk);
+
+    assert!(app.threads.is_none());
+}
+
+#[test]
+fn the_busiest_thread_is_on_top_and_rows_move_only_now_and_then() {
+    let mut watched = Watched::of(Who { pid: 0, began: 0 }, Desk::default().post());
+    let told = |shares: [f32; 3]| {
+        (1..)
+            .zip(shares)
+            .map(|(number, share)| Thread {
+                number,
+                name: String::new(),
+                state: State::Rests,
+                processor: Some(share),
+            })
+            .collect()
+    };
+    let order = |watched: &Watched| -> Vec<u32> {
+        watched.threads.iter().map(|thread| thread.number).collect()
+    };
+
+    watched.hears(told([0.1, 0.3, 0.2]));
+
+    assert_eq!(order(&watched), [2, 3, 1]);
+
+    for _ in 0..4 {
+        watched.hears(told([0.9, 0.0, 0.0]));
+
+        assert_eq!(order(&watched), [2, 3, 1]);
+    }
+
+    watched.hears(told([0.9, 0.0, 0.0]));
+
+    assert_eq!(order(&watched), [1, 2, 3]);
 }

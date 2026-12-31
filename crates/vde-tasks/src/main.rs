@@ -14,6 +14,7 @@ mod roster;
 mod services;
 #[cfg(test)]
 mod tests;
+mod threads;
 mod view;
 mod watch;
 mod words;

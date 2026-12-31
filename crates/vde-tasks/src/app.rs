@@ -11,7 +11,7 @@ use std::{
 
 use vde_core::{Chord, Key as Pressed, KeyEvent, Modifiers, Picture};
 use vde_dates::Dates;
-use vde_load::{Error, Moment, Past, Process, State, Who};
+use vde_load::{Error, Moment, Past, Process, State, Thread, Who};
 use vde_programs::{Dress, own_icons};
 use vde_toolkit::{
     About, Alone, App, AskedAgain, Command, Desk, Element, Heeded, Input, Resting,
@@ -30,6 +30,7 @@ use crate::{
     naming::{Resource, called},
     roster::{Key, Pane, Seen, Task},
     services::{self, Order, Service, Standing},
+    threads::Watched,
     view,
     watch::{self, Nudge},
     words,
@@ -77,6 +78,8 @@ pub enum Message {
     ShowsEachCore(bool),
     ShowsTheCard(usize),
     LaysOpen(Who),
+    ShowsTheThreads(Who),
+    Threads(Who, Vec<Thread>),
     Searches(String),
     Shows(String),
     Closes(Key),
@@ -124,6 +127,9 @@ pub struct Tasks {
     pub card: usize,
     pub choices: config::Tasks,
     pub width: f32,
+    pub height: f32,
+    pub threads: Option<Watched>,
+    pub opened_threads: Option<Who>,
     pub log: Option<Log>,
     logs_opened: u64,
     is_put_away: bool,
@@ -371,6 +377,16 @@ impl Tasks {
         }
     }
 
+    fn watches_the_threads(&mut self, desk: &Desk<Message>) {
+        let wanted = self
+            .opened_threads
+            .filter(|who| self.laid_open == Some(*who) && !self.is_put_away);
+
+        if self.threads.as_ref().map(|watched| watched.who) != wanted {
+            self.threads = wanted.map(|who| Watched::of(who, desk.post()));
+        }
+    }
+
     fn asks_for_the_services(&mut self, desk: &Desk<Message>) {
         const WHILE_SHOWN: Duration = Duration::from_secs(3);
         const OTHERWISE: Duration = Duration::from_secs(30);
@@ -396,6 +412,7 @@ impl Tasks {
             self.grown = None;
             desk.renew_the_commands();
             self.opens_the_log(desk);
+            self.watches_the_threads(desk);
 
             if self.page == Page::Services {
                 self.asked_at = None;
@@ -471,6 +488,7 @@ impl Tasks {
             self.sought.clear();
         } else if self.laid_open.is_some() {
             self.laid_open = None;
+            self.watches_the_threads(desk);
         } else if self.grown.is_some() {
             self.grown = None;
         } else if self.page != Page::Machine {
@@ -555,6 +573,7 @@ impl Tasks {
         self.windows = windows;
         self.is_put_away = is_hidden;
         self.follows_the_log(desk);
+        self.watches_the_threads(desk);
     }
 }
 
@@ -667,8 +686,11 @@ impl App for Tasks {
         self.nudge(Nudge::Dressed(self.dress.clone()));
     }
 
-    fn is_fitted(&mut self, width: f32, _: f32) -> bool {
-        std::mem::replace(&mut self.width, width) != width
+    fn is_fitted(&mut self, width: f32, height: f32) -> bool {
+        let has_changed = (self.width, self.height) != (width, height);
+
+        (self.width, self.height) = (width, height);
+        has_changed
     }
 
     fn hears(
@@ -769,7 +791,20 @@ impl App for Tasks {
 
             Message::LaysOpen(who) => {
                 self.laid_open = Some(who).filter(|who| self.laid_open != Some(*who));
+                self.opened_threads = None;
+                self.watches_the_threads(desk);
                 desk.renew_the_commands();
+            }
+
+            Message::ShowsTheThreads(who) => {
+                self.opened_threads = Some(who).filter(|who| self.opened_threads != Some(*who));
+                self.watches_the_threads(desk);
+            }
+
+            Message::Threads(who, threads) => {
+                if let Some(watched) = self.threads.as_mut().filter(|watched| watched.who == who) {
+                    watched.hears(threads);
+                }
             }
 
             Message::Searches(sought) => self.sought = sought,

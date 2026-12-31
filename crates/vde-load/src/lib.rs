@@ -9,6 +9,7 @@ mod past;
 mod process;
 mod programs;
 mod reader;
+mod threads;
 
 pub use crate::{
     belongs::Belongs,
@@ -20,4 +21,5 @@ pub use crate::{
     process::{Process, State, Who},
     programs::{Key, Program},
     reader::{Load, Reader},
+    threads::{Thread, Threads},
 };

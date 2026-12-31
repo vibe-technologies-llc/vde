@@ -1217,6 +1217,8 @@ is told by its driver, and where it tells nothing, by adding up what each progra
   seen and every 16th time after, as that is the slow part. NVIDIA's own driver tells nothing there.
 - **A process is a number and when it began.** It is ended, paused and given a priority through a pidfd that was opened and then compared with that, so a number
   that was given to another process is never hit.
+- **The threads** of a process are read from `/proc/<pid>/task` once a second on a thread of their own, only while their list is open and the window is
+  not put away. Their share of the processor is of the whole machine, as that of a process is.
 - **The past** is kept by the second for five minutes and by twelve seconds for an hour.
 - **The window never reads.** A thread looks (`watch.rs` of `vde-tasks`) and hands over what it saw, services are asked for on one of their own, and icons are
   looked for on another, so that it opens and is moved at once on a machine that hardly answers. Nothing is read while the window is put away.

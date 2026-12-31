@@ -1,8 +1,8 @@
 use std::{collections::HashMap, rc::Rc};
 
-use vde_load::{Process, Who};
+use vde_load::{Process, State, Thread, Who};
 use vde_toolkit::{
-    Area, Element, Ground, Many, Menus, Room, Tone, Typing, Way, Wide,
+    Area, BarButton, Element, Ground, Leads, Many, Menus, Room, Tone, Typing, Way, Wide,
     widgets::{Icon, Size},
 };
 use vde_words::{common, sized};
@@ -18,9 +18,11 @@ use crate::{
         icon, line, picture_of, small, text, title,
     },
     roster::Task,
+    threads::Watched,
     words,
 };
 
+const TALLEST_COMMAND: f32 = 80.0;
 const TALL: f32 = 32.0;
 const BESIDE: f32 = 8.0;
 const FACE: f32 = 18.0;
@@ -452,17 +454,19 @@ pub fn details(app: &Tasks, process: &Process, ground: Ground) -> View {
         small(priority_told(process), Tone::Plain)
     };
 
+    let told = Element::no_taller_than(
+        TALLEST_COMMAND,
+        "command-told",
+        Element::prose(command.clone(), Tone::Plain),
+    );
     let first = Element::row(vec![
-        fill("command", Element::prose(command.clone(), Tone::Plain)),
+        fill("command", told),
         Element::bar_button(Icon::Copy, Some(Message::Copies(command))).told(common::copy()),
     ]);
     let mut second = vec![
         small(words::priority(), Tone::Faint),
         priority,
-        small(
-            words::threads_count(u64::from(process.threads)),
-            Tone::Faint,
-        ),
+        threads_button(app, process),
         Element::Spread,
     ];
     let buttons = vec![
@@ -485,12 +489,19 @@ pub fn details(app: &Tasks, process: &Process, ground: Ground) -> View {
             can_be_changed.then(|| Message::AsksToEnd(victim_of_a_process(process))),
         ),
     ];
-    let rows = if has_room(app, ROOM_FOR_ONE_ROW) {
+    let mut rows = if has_room(app, ROOM_FOR_ONE_ROW) {
         second.extend(buttons);
         vec![first, Element::row(second)]
     } else {
         vec![first, Element::row(second), at_the_end(buttons)]
     };
+
+    rows.extend(
+        app.threads
+            .as_ref()
+            .filter(|watched| watched.who == who)
+            .map(|watched| threads(app, watched)),
+    );
 
     Area {
         ground,
@@ -498,6 +509,98 @@ pub fn details(app: &Tasks, process: &Process, ground: Ground) -> View {
         ..Area::of("details", Element::Several(Way::Close, rows))
     }
     .into()
+}
+
+fn threads_button(app: &Tasks, process: &Process) -> View {
+    let is_open = app.opened_threads == Some(process.who);
+
+    Element::BarButton(BarButton {
+        icon: Some(if is_open { Icon::Above } else { Icon::Below }),
+        swatch: None,
+        text: words::threads_count(u64::from(process.threads)),
+        is_chosen: is_open,
+        is_main: false,
+        is_small: true,
+        leads: Leads::Nowhere,
+        means: Some(Message::ShowsTheThreads(process.who)),
+        menu: None,
+    })
+}
+
+fn threads(app: &Tasks, watched: &Watched) -> View {
+    const TALL: f32 = 22.0;
+    const SHARE_OF_THE_WINDOW: f32 = 0.2;
+    const LEAST_AND_MOST: (f32, f32) = (66.0, 242.0);
+
+    let state_wide = app.grown_by_the_text(if has_room(app, ROOM_FOR_ONE_ROW) {
+        136.0
+    } else {
+        112.0
+    });
+    let share_wide = app.grown_by_the_text(72.0);
+    let line = move |name: View, state: View, share: View| {
+        Element::row(vec![
+            fill("thread-name", name),
+            fixed("thread-state", state_wide, state),
+            fixed("thread-share", share_wide, share),
+        ])
+    };
+    let head = |words: &str| text(words, Size::Small, Tone::Faint, true);
+    let heads = line(
+        head(words::thread()),
+        head(words::state()),
+        cell(
+            Resource::Processor.name().to_owned(),
+            share_wide,
+            Tone::Faint,
+            true,
+        ),
+    );
+    let all: Rc<[Thread]> = watched.threads.as_slice().into();
+    let list = Element::Many(Many {
+        count: all.len(),
+        wide: None,
+        tall: TALL,
+        is_a_table: true,
+        made: Rc::new(move |at| {
+            all.get(at).map_or(Element::Spread, |thread| {
+                let share = thread
+                    .processor
+                    .map(|share| Resource::Processor.told(share))
+                    .unwrap_or_default();
+                let inner = line(
+                    small(&thread.name, Tone::Plain),
+                    small(state_told(thread.state), Tone::Faint),
+                    cell(share, share_wide, Tone::Plain, false),
+                );
+
+                Area {
+                    least: TALL,
+                    ..Area::of(format!("thread:{}", thread.number), inner)
+                }
+                .into()
+            })
+        }),
+        picks: None,
+        naming: None,
+    });
+    let (least, most) = LEAST_AND_MOST;
+    let tallest = (app.height * SHARE_OF_THE_WINDOW).clamp(least, most);
+
+    Element::stacked(vec![
+        heads,
+        Element::no_taller_than(tallest, format!("threads:{}", watched.who.pid), list),
+    ])
+}
+
+fn state_told(state: State) -> &'static str {
+    match state {
+        State::Runs => words::thread_runs(),
+        State::Rests => words::thread_waits(),
+        State::WaitsForADisk => words::thread_waits_for_a_drive(),
+        State::IsPaused => words::thread_paused(),
+        State::HasEnded => words::thread_ended(),
+    }
 }
 
 fn named(process: &Process) -> String {

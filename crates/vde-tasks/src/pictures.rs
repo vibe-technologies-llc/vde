@@ -4,7 +4,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use vde_load::Who;
+use vde_load::{State, Thread, Who};
 use vde_picture::write_a_png;
 use vde_programs::own_icons;
 use vde_toolkit::{Offscreen, config::Settings, render::Renderer, theme::Appearance};
@@ -81,6 +81,52 @@ impl Stage<'_> {
         }
 
         self.takes(name, &mut window);
+    }
+
+    fn takes_the_threads(&self, tab: Who) {
+        let threads = || {
+            [
+                (4302, "heron", State::Runs, 0.011),
+                (4303, "Compositor", State::Rests, 0.004),
+                (4304, "IOThread", State::Rests, 0.0),
+                (4305, "Socket Thread", State::WaitsForADisk, 0.001),
+                (4310, "StyleThread#1", State::Rests, 0.0),
+                (4311, "Renderer", State::Runs, 0.002),
+            ]
+            .map(|(number, name, state, share)| Thread {
+                number,
+                name: name.to_owned(),
+                state,
+                processor: Some(share),
+            })
+            .to_vec()
+        };
+
+        for (name, width, height, page) in [
+            ("21-threads", 960, 640, Page::Processes),
+            ("21-threads-least", 480, 480, Page::Processes),
+            (
+                "22-threads-of-a-program",
+                960,
+                640,
+                Page::Task(Key::Program("heron".to_owned())),
+            ),
+        ] {
+            let mut window = self.open(|seen| seen);
+
+            window.is_sized(width, height);
+
+            for message in [
+                Message::Goes(page),
+                Message::LaysOpen(tab),
+                Message::ShowsTheThreads(tab),
+                Message::Threads(tab, threads()),
+            ] {
+                window.says(message);
+            }
+
+            self.takes(name, &mut window);
+        }
     }
 
     fn takes_the_log(&self) {
@@ -261,6 +307,7 @@ impl Stage<'_> {
 
         self.takes_narrow(&[720, 480], tab);
         self.takes_the_log();
+        self.takes_the_threads(tab);
 
         let mut window = self.open(|seen| seen);
 
