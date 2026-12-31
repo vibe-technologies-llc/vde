@@ -16,7 +16,6 @@ seen answer sooner goes first.
 
 Found by reading the code, not by running it: each begins with a test that shows it.
 
-- [S] A film made smaller for its viewer (`film.slang`) mixes its texels before they are decoded, so fine detail comes out too dark in it.
 - [S] `vde-files`: something that cannot be put into the bin is judged by the folder that is looked at and not by where it lies. While a share is shown, a file of this computer that needs
   the administrator is offered to be deleted for good, and the other way round (`doing.rs`).
 - [S] `vde-files`: of two copies begun one right after the other that both find files of the same names, the second is dropped without a word while the first is asked about. It waits its turn.
@@ -142,10 +141,12 @@ the settings say so. For one in a sandbox it is a wall.
 
 - [S] A photograph in Display P3 seen in `vde-view` on a real wide screen, its window going to half floats and back
   as the picture and the screen change: the software driver has no such buffers to share.
-- [S] Films in YUV (NV12 and P010) taken from real decoders: `mpv` on NVIDIA, whose planes come in two files, and on Mesa
-  and Intel, with the validation layers of Vulkan on.
+- [S] Films in YUV (NV12 and P010) taken from real decoders: `mpv` on NVIDIA, whose planes come in two files, and on Intel, with the validation layers of Vulkan on, and VP9 and AV1
+  anywhere. On AMD what GStreamer decodes from H.264 and HEVC was right to one step, tried by hand, and no test holds it.
 - [M] The correction made by plane and CRTC hardware where there is any, compared with the shader's. It takes a real
   card to compare.
+- [S] Ten bits a colour without HDR seen on real screens: the night light and HDR on and off, a full-screen game that does not wait for the beat, screens behind a hub and a dock that has no room
+  for all, a cable that carries no more than eight bits, and a cable that is only just good enough at the higher clock.
 - [S] HDR seen on a real screen: its signal, its white, SDR windows beside HDR ones and the pointer over both.
 - [S] A measured ICC profile, `vcgt` and a chosen white seen on real screens and measured there.
 - [S] The compositor seen to go before other programs on a busy machine: with `rtkit` installed, and with a card that grants a queue of high priority.
@@ -158,8 +159,6 @@ the settings say so. For one in a sandbox it is a wall.
   comes back without a flicker or a hole, that `zpos` tells the truth, and which cards take one that is scaled.
 - [S] Latency and missed beats measured on real hardware with `VDE_MEASURES`, among them frames in which only the
   pointer's plane moves, and what they say written down.
-- [M] SDR drawn in ten bits where the screen and the card take it, so the night light and a measured profile, which lie in a table behind the picture,
-  leave no bands. It has eight now.
 - [S] The third image seen on a real screen: frames drawn slower than a beat (integrated graphics, or a card held at its lowest clock) come at the
   card's own rate, `VDE_MEASURES` counts next to no missed beats, and nothing jumps as the image comes and goes.
 - [S] The overview measured on integrated graphics with large windows: pictures made smaller are mixed in light, which takes about three times as long
@@ -168,14 +167,16 @@ the settings say so. For one in a sandbox it is a wall.
   console or another desktop gets its own colours back.
 - [S] VDE in windows of another desktop: while a program holds the pointer, its movement is neither turned nor scaled as the screen in the window is.
 - [S] The brightness of screens on a cable tried on many monitors, through docks and hubs, and what one does that says it hears and does not.
-- [S] Films drawn into dma-bufs in ten bits, half floats and with alpha (`BGRA`, of windows), seen on real cards: the software driver has no
-  modifiers, so only films read back into shared memory are tested by their pixels.
+- [S] Films drawn into dma-bufs in ten bits, half floats and with alpha (`BGRA`, of windows), seen on Intel and NVIDIA cards and all the way through `vde-cast`, read by another process. On
+  AMD every layout is held to its pixels by tests.
 - [S] PQ that does not say how bright it gets, measured in the picture itself, seen on real cards and screens: what the pass costs on AMD, Intel and
   NVIDIA, how a cut, a slow fall and the first frame at 1000 nits look, and a window that goes onto a plane and off it.
 - [S] Films seen on a real screen of 144 Hz and more and with variable refresh: as many pictures as were asked for, and the game that is filmed
   loses none by it.
-- [S] Films in NV12 and P010 for encoders seen on real cards, both planes and their modifiers, and taken by a real encoder. OBS, GStreamer and
+- [S] Films in NV12 and P010 for encoders seen on Intel and NVIDIA cards, and taken by the encoders of FFmpeg. On AMD GStreamer's take them. OBS, GStreamer and
   WebRTC name no matrix or range in what they ask for, so they get RGB until they do: ask them to, rather than let them misread the colours.
+- [M] A film's two planes lie in one memory, though RADV asks for one of its own for each (`VUID-vkBindImageMemory-image-01445`). It is right on an RX 9070 XT, but nothing promises that: one picture of
+  two planes, or two files (`filming/parted.rs`).
 - [S] HDR in films tried with OBS and a browser, and written down what each of them takes. What `vde-cast` hands over is measured by a viewer of
   our own (`crates/vde-cast/tests/cast`).
 
