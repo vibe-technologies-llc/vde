@@ -601,6 +601,10 @@ warning beside it. A saved network that turns this computer away is asked for it
 only that is changed in what is kept. A WireGuard file is read as a file of a stranger: bounded in size and in what it may list, and its `PostUp`
 and like lines are never run. A new key and its public one are made by X25519 on `crypto-bigint` (`x25519.rs`).
 
+**What a VPN asks for as it is turned on is asked by `vde-consent`**, which is NetworkManager's secret agent (`secret_agent.rs` of `vde-status`). It hears
+NetworkManager alone, by who owns its name, asks only where it may and only for what is missing, a code with the words the server sent, and keeps nothing:
+what is kept of an answer is for NetworkManager to say by the tunnel's own flags. While a tunnel waits for the person it is not given up on.
+
 **A password that is set leaves the settings only as a hash** of `yescrypt`, made on a thread of its own and handed to
 AccountsService, never on a command line and never to a log. The picture of a person is the one AccountsService keeps,
 which the login screen, the start menu and the settings all read.

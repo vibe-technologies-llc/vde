@@ -172,8 +172,9 @@ the settings say so. For one in a sandbox it is a wall.
   come from `vde-shot`.
 - [S] `vde-clipboard`: what is edited is written in the letters of the interface rather than in those of one width of the editor.
 - [S] The time of notifications stands still behind a lock of another program too, which does not tell logind that it locked.
-- [S] A VPN that asks for a password or a code as it is turned on, which needs an agent for the secrets of NetworkManager. It is told now that it could not be
-  turned on.
+- [S] What a VPN asks as it is turned on, tried with real servers of OpenVPN and vpnc, a code from them among it.
+- [S] A VPN of OpenConnect signs in on a page of the web, which nothing of VDE shows, so it cannot be turned on.
+- [S] A password of a VPN that is set to be kept by the person's own agent kept in the keyring, as it is asked for each time now.
 - [S] A wired network with an account whose password changed cannot be given the new one, as it has no row that is pressed. Its page in the settings takes it.
 - [S] Networks of WPA3 for accounts with keys of 192 bits, which are told as not supported.
 - [S] Networks where no NetworkManager runs.

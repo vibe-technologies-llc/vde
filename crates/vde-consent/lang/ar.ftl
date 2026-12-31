@@ -72,3 +72,7 @@ do-not-connect = عدم الاتصال
 answer = إجابة
 yes = نعم
 no = لا
+sign-in-to = تسجيل الدخول إلى { $name }
+password-of-the-key = كلمة مرور المفتاح
+password-of-the-proxy = كلمة مرور الخادم الوكيل
+code = الرمز

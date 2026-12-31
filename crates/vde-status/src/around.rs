@@ -27,6 +27,7 @@ const DEVICE: &str = "org.freedesktop.NetworkManager.Device";
 const WIRELESS: &str = "org.freedesktop.NetworkManager.Device.Wireless";
 const POINT: &str = "org.freedesktop.NetworkManager.AccessPoint";
 const ACTIVE: &str = "org.freedesktop.NetworkManager.Connection.Active";
+const VPN_ACTIVE: &str = "org.freedesktop.NetworkManager.VPN.Connection";
 const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
 pub(crate) const OF_THE_AIR: &str = "802-11-wireless";
 pub(crate) const SECURITY: &str = "802-11-wireless-security";
@@ -727,7 +728,7 @@ pub(crate) async fn awaited(
     const JOINED: u32 = 2;
     const LEAVING: u32 = 3;
 
-    let until = Instant::now() + PATIENCE;
+    let mut until = Instant::now() + PATIENCE;
 
     while Instant::now() < until {
         let said = said_of(connection, active, ACTIVE)
@@ -743,13 +744,37 @@ pub(crate) async fn awaited(
                 });
             }
 
-            Some(_) => thread::sleep(LOOKS_EVERY),
+            Some(_) => {
+                if waits_for_the_person(connection, active, &said).await {
+                    until = Instant::now() + PATIENCE;
+                }
+
+                thread::sleep(LOOKS_EVERY);
+            }
         }
     }
 
     Err(NotJoined::Silent {
         name: name.to_owned(),
     })
+}
+
+async fn waits_for_the_person(
+    connection: &Connection,
+    active: &OwnedObjectPath,
+    said: &Said,
+) -> bool {
+    const NEEDS_SECRETS: u32 = 2;
+
+    if taken::<bool>(said, "Vpn") != Some(true) {
+        return false;
+    }
+
+    let vpn = said_of(connection, active, VPN_ACTIVE)
+        .await
+        .unwrap_or_default();
+
+    taken::<u32>(&vpn, "VpnState") == Some(NEEDS_SECRETS)
 }
 
 pub(crate) fn not_joined(why: NotDone, name: &str) -> NotJoined {
@@ -810,8 +835,11 @@ pub(crate) mod tests {
         block_on, connection::Builder, fdo, interface,
     };
 
-    use super::{Around, Lock, MANAGER_AT, NotJoined, SETTINGS_AT};
-    use crate::{profile::Medium, served::NotDone};
+    use super::{Around, Lock, MANAGER_AT, NotJoined, SETTINGS_AT, said_of, waits_for_the_person};
+    use crate::{
+        profile::Medium,
+        served::{NotDone, tests::connected},
+    };
 
     pub(crate) const ANTENNA: &str = "/org/freedesktop/NetworkManager/Devices/3";
     const NEAR: &str = "/org/freedesktop/NetworkManager/AccessPoint/1";
@@ -1601,6 +1629,47 @@ pub(crate) mod tests {
 
         assert!(matches!(outcome, Err(NotJoined::NotTurnedOn { name }) if name == "Office"));
         assert_eq!(*done.events.lock(), [format!("activate:{OFFICE}")]);
+    }
+
+    struct Activating {
+        is_vpn: bool,
+    }
+
+    struct Tunnelled(u32);
+
+    #[interface(name = "org.freedesktop.NetworkManager.Connection.Active")]
+    impl Activating {
+        #[zbus(property)]
+        fn vpn(&self) -> bool {
+            self.is_vpn
+        }
+    }
+
+    #[interface(name = "org.freedesktop.NetworkManager.VPN.Connection")]
+    impl Tunnelled {
+        #[zbus(property)]
+        fn vpn_state(&self) -> u32 {
+            self.0
+        }
+    }
+
+    #[test]
+    fn a_tunnel_that_waits_for_the_person_is_not_given_up_on() {
+        for (is_vpn, state, waits) in [(true, 2, true), (true, 3, false), (false, 2, false)] {
+            let (client, _server) = connected(move |served| {
+                served
+                    .serve_at(JOINING, Activating { is_vpn })
+                    .serve_at(JOINING, Tunnelled(state))
+            });
+            let active = path(JOINING);
+
+            let said = block_on(said_of(&client, &active, super::ACTIVE)).unwrap();
+
+            assert_eq!(
+                block_on(waits_for_the_person(&client, &active, &said)),
+                waits
+            );
+        }
     }
 
     #[test]

@@ -68,3 +68,7 @@ do-not-connect = Nicht verbinden
 answer = Antworten
 yes = Ja
 no = Nein
+sign-in-to = Bei { $name } anmelden
+password-of-the-key = Passwort des Schlüssels
+password-of-the-proxy = Passwort des Proxys
+code = Code

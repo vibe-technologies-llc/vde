@@ -26,6 +26,7 @@ mod profiles;
 mod progress;
 mod region;
 mod said;
+mod secret_agent;
 mod served;
 mod signals;
 mod sound;
@@ -62,6 +63,7 @@ pub use crate::{
     profiles::{PowerProfiles, Profiles},
     progress::Progress,
     region::{Region, RegionDeed, region},
+    secret_agent::{VpnReply, VpnSignIn, Wanted},
     served::{Asks, NotDone, Told as Served},
     signals::names_that_leave,
     sound::{Card, Device, Error as SoundError, Listener, Mixer, Of, Player, Sound, Way},

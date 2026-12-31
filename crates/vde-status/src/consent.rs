@@ -21,13 +21,15 @@ use vde_core::Secret;
 use zbus::{
     Connection, DBusError, MatchRule, OwnedVariant, Variant, block_on,
     connection::Builder,
-    fdo::DBusProxy,
     interface,
     message::{Header, Type},
 };
 use zeroize::Zeroizing;
 
-use crate::{patience::Patience, signals::heard};
+use crate::{
+    patience::Patience,
+    signals::{heard, is_owner},
+};
 
 const POLKIT: &str = "org.freedesktop.PolicyKit1";
 const AUTHORITY_AT: &str = "/org/freedesktop/PolicyKit1/Authority";
@@ -190,7 +192,7 @@ impl<T: Fn(Consent) -> bool + Send + Sync + 'static> Agent<T> {
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] bus: &Connection,
     ) -> Result<(), Refused> {
-        if !is_of_polkit(&header, bus).await {
+        if !is_owner(&header, bus, POLKIT).await {
             return Err(Refused::Failed("only polkit asks here".to_owned()));
         }
 
@@ -243,7 +245,7 @@ impl<T: Fn(Consent) -> bool + Send + Sync + 'static> Agent<T> {
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] bus: &Connection,
     ) {
-        if !is_of_polkit(&header, bus).await {
+        if !is_owner(&header, bus, POLKIT).await {
             return;
         }
 
@@ -475,21 +477,6 @@ async fn serve(asks: impl Fn(Consent) -> bool + Send + Sync + 'static) -> zbus::
         *changes == 1
     })
     .await
-}
-
-async fn is_of_polkit(header: &Header<'_>, bus: &Connection) -> bool {
-    let owner = async {
-        DBusProxy::new(bus)
-            .await
-            .ok()?
-            .get_name_owner(POLKIT.try_into().ok()?)
-            .await
-            .ok()
-    };
-
-    owner
-        .await
-        .is_some_and(|owner| header.sender().is_some_and(|sender| owner == *sender))
 }
 
 async fn register(
