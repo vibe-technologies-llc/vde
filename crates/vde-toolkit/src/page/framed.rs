@@ -7,7 +7,7 @@ use vde_widgets::{
 
 use super::{
     ASIDE, BEFORE_THE_TEXT, Deed, ICON, Pen, RADIUS, ROW, Widened, Widening, ground_of_a_card,
-    heard::name_of_a_sign, line_height, table::GRIP, tall,
+    heard::name_of_a_sign, line_height, lines_of_several, table::GRIP, tall,
 };
 use crate::{
     element::{Element, Frame, Shown, Spot},
@@ -540,31 +540,42 @@ impl<M: Clone> Pen<'_, '_, M> {
             inset: wear.lifted,
             ..Style::of(&wear, self.on.measure)
         };
-        let track = ChoiceBar::below(rect, &style, self.on);
+        let (per_line, _) = lines_of_several(options, rect.width, self.on.measure);
+        let lines = options.len().div_ceil(per_line).max(1);
+        let tall = rect.height / lines as f32;
 
-        for (place, ((name, is_chosen, means), part)) in options
-            .iter()
-            .zip(options_in(options.len(), rect))
-            .enumerate()
-        {
-            let who = named((who, place));
-            let is_pointed = self.is_pointed(part);
-            let (behind, ink) = match (is_chosen, is_pointed) {
-                (true, _) => (track.tint, wear.accent_ink),
-                (false, true) => (track.colour, wear.text),
-                (false, false) => (track.colour, wear.faint),
+        for (line, of_the_line) in options.chunks(per_line).enumerate() {
+            let along = Rect {
+                y: (rect.y + tall * line as f32).round(),
+                width: (rect.width * of_the_line.len() as f32 / per_line as f32).round(),
+                height: tall.round(),
+                ..rect
             };
+            let track = ChoiceBar::below(along, &style, self.on);
+            let parts = options_in(of_the_line.len(), along);
 
-            if *is_chosen {
-                self.on.fill(track.marked(part), behind, track.radius);
+            for (place, ((name, is_chosen, means), part)) in
+                of_the_line.iter().zip(parts).enumerate()
+            {
+                let who = named((who, line * per_line + place));
+                let is_pointed = self.is_pointed(part);
+                let (behind, ink) = match (is_chosen, is_pointed) {
+                    (true, _) => (track.tint, wear.accent_ink),
+                    (false, true) => (track.colour, wear.text),
+                    (false, false) => (track.colour, wear.faint),
+                };
+
+                if *is_chosen {
+                    self.on.fill(track.marked(part), behind, track.radius);
+                }
+
+                self.on.middle(part, name, Ink::of(ink, behind).small());
+                self.ring(who, part);
+                self.call(who, || {
+                    Label::of(Role::CheckBox, name.as_str()).turned(*is_chosen)
+                });
+                self.target(who, part, Deed::Say(means.clone()), None);
             }
-
-            self.on.middle(part, name, Ink::of(ink, behind).small());
-            self.ring(who, part);
-            self.call(who, || {
-                Label::of(Role::CheckBox, name.as_str()).turned(*is_chosen)
-            });
-            self.target(who, part, Deed::Say(means.clone()), None);
         }
     }
 

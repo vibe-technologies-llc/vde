@@ -3359,6 +3359,27 @@ fn widths_of_options<'a>(names: impl Iterator<Item = &'a str>, measure: &Measure
         .collect()
 }
 
+fn lines_of_several<M>(
+    options: &[(String, bool, M)],
+    width: f32,
+    measure: &Measure,
+) -> (usize, f32) {
+    let names = options.iter().map(|(name, ..)| name.as_str());
+    let widths = widths_of_options(names, measure);
+    let count = widths.len().max(1);
+    let in_one: f32 = widths.iter().sum();
+
+    if in_one <= width {
+        return (count, in_one);
+    }
+
+    let widest = widths.into_iter().fold(1.0, f32::max);
+    let lines = count.div_ceil(((width / widest) as usize).max(1));
+    let per_line = count.div_ceil(lines);
+
+    (per_line, per_line as f32 * widest)
+}
+
 fn parts_of_a_choice(names: &[&str], within: Rect, measure: &Measure) -> Vec<Rect> {
     let widths = widths_of_options(names.iter().copied(), measure);
     let spare = within.width - widths.iter().sum::<f32>();
@@ -3420,6 +3441,13 @@ fn size_below<M>(control: &Setting<M>, width: f32, measure: &Measure) -> (f32, f
     match control {
         Setting::Colours { options, more, .. } => {
             swatches::size_of_swatches_below((options.len(), more.len()), width, measure)
+        }
+
+        Setting::Several { options } => {
+            let (per_line, wide) = lines_of_several(options, width, measure);
+            let lines = options.len().div_ceil(per_line).max(1);
+
+            (wide, lines as f32 * size_of(control, measure).1)
         }
 
         _ => size_of(control, measure),
@@ -4436,6 +4464,33 @@ mod tests {
         assert_eq!(wide[0].y, wide[1].y);
         assert!(narrow[1].y > narrow[0].bottom());
         assert!(narrow.iter().all(|rect| rect.right() <= 180.0));
+    }
+
+    #[test]
+    fn choices_too_many_for_one_line_stand_in_even_lines_with_nothing_cut_off() {
+        let rates = [
+            "44.1", "48", "88.2", "96", "176.4", "192", "352.8", "384", "705.6", "768",
+        ];
+        let options = rates.map(|rate| (rate.to_owned(), false, 1)).to_vec();
+        let root = Element::column(vec![
+            Element::setting("Rates", "", Setting::Several { options }, None),
+            Element::button("Next", 2),
+        ]);
+        let at = |width| {
+            page_as_wide_as(&root, width)
+                .targets
+                .iter()
+                .map(|target| target.rect)
+                .collect::<Vec<_>>()
+        };
+        let (wide, narrow) = (at(900.0), at(300.0));
+
+        assert!(wide[..10].iter().all(|rect| rect.y == wide[0].y));
+        assert!(narrow[..5].iter().all(|rect| rect.y == narrow[0].y));
+        assert!(narrow[5..10].iter().all(|rect| rect.y == narrow[5].y));
+        assert!(narrow[5].y >= narrow[0].bottom());
+        assert!(narrow[..10].iter().all(|rect| rect.right() <= 300.0));
+        assert!(narrow[10].y >= narrow[9].bottom());
     }
 
     #[test]

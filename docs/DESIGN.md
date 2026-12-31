@@ -162,6 +162,8 @@ thin rails, and lie flat.
   The answers to a question stand together at the end of their row, on the right (`Element::answers`), in every dialog, popup and question.
 - **A menu** is for actions on the one thing it was opened on. Groups lie apart, keys stand at the end, dangerous ones come last.
 - **A drop-down** is for one choice among a few names. Fonts are shown in themselves, colours as dots, places as small pictures.
+- **A row of names to choose several from** (`Setting::Several`) goes below its name where there is no room beside it, and breaks into even lines where one is
+  too short, so no name is cut.
 - **A dialog** asks one question. What can be undone is done without asking, with a way to undo it.
 - **Settings** of a program are a page of its own (`OwnSettings`), which follows the system until something in it is changed. A changed row has an arrow back.
 - **A page with parts** names them side by side at its head, where it has too much for one view. Ctrl with Page Up and Page Down goes from one to the next,
