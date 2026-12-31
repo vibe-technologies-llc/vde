@@ -264,6 +264,9 @@ not before. What is removed is held back in the window while Undo is offered, an
 tries the door without any right over the machine; only then does `vde-helper`, started for that one errand, have the
 kernel mount the share below `/run/vde/shares`, for that person alone and with nothing on it trusted as a program of root
 or a device. Every program sees the files, and the file manager needs no second way to copy them.
+A computer of Windows tells nothing over mDNS. It is asked for by WS-Discovery (`discovery.rs`), only once somebody is about to
+connect and for a few seconds, with a message that says nothing of this computer, and its name is asked for at the address it
+answered from and no other. What it sends is read by a small reader of our own (`envelope.rs`) that takes only so much.
 A password is kept only where the person ticked that, in the keyring over `org.freedesktop.secrets` and its sealed line
 (`keyring.rs` of `vde-shares`), and only once it proved right. It is tried where a guest is turned away, and forgotten once
 the computer says it is wrong.

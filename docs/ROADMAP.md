@@ -271,7 +271,8 @@ the settings say so. For one in a sandbox it is a wall.
   before a password is tried.
 - [S] `vde-keyring`: the keys that programs in a sandbox were given for their own files, listed and forgotten.
 - [S] `vde-keyring`: rows that glide when they are searched or removed, and an entry that grows open while those below it make room.
-- [S] `vde-files`: Windows computers found on the network, which do not tell of themselves over mDNS.
+- [S] `vde-files`: the finding of Windows computers tried with real ones. A firewall that lets no answer in hides them, as do answers that come
+  over IPv6 from a link-local address alone, which are passed over.
 - [M] `vde-files`: shares over NFS.
 - [S] `vde-files`: a folder of another computer over SSH is not watched, so what somebody else changes there shows only once
   it is read again.

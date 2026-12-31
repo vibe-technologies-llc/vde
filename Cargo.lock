@@ -3672,6 +3672,7 @@ name = "vde-shares"
 version = "0.1.0"
 dependencies = [
  "futures-core",
+ "getrandom",
  "parking_lot 0.13.0",
  "rustix",
  "smb2",

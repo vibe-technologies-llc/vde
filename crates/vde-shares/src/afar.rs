@@ -48,7 +48,7 @@ impl CallOff {
         called.line = None;
     }
 
-    fn is_off(&self) -> bool {
+    pub fn is_off(&self) -> bool {
         self.0.lock().is_off
     }
 
