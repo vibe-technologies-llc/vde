@@ -87,12 +87,11 @@ impl<A: App> Offscreen<A> {
 
     pub fn lies_where(&self, area: &str) -> Option<Rect> {
         let page = &self.face.page;
-        let (who, _) = page.areas.iter().find(|(_, key)| key == area)?;
 
-        page.targets
+        page.areas
             .iter()
-            .find(|target| target.who == *who)
-            .map(|target| target.rect)
+            .find(|placed| placed.key == area)
+            .map(|placed| placed.rect)
     }
 
     pub fn hears_what_is_posted(&mut self) {

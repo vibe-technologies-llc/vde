@@ -50,6 +50,7 @@ pub struct Notice {
     pub share: Option<Share>,
     pub icon: String,
     pub from: Option<String>,
+    pub sandbox: Option<String>,
     pub window_of: String,
     pub files: Files,
     pub awaits: Option<u64>,

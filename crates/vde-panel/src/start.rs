@@ -530,6 +530,7 @@ impl Start {
                 made: Rc::new(move |at| cell(&programs[places[at]], SIDE, &settings)),
                 picks: None,
                 naming: None,
+                named: None,
             },
             Arranged::List => Many {
                 is_a_table: false,
@@ -539,6 +540,7 @@ impl Start {
                 made: Rc::new(move |at| item(&programs[places[at]], &settings)),
                 picks: None,
                 naming: None,
+                named: None,
             },
         })
     }
@@ -563,6 +565,7 @@ impl Start {
             }),
             picks: None,
             naming: None,
+            named: None,
         })
     }
 

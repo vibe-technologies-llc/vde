@@ -14,7 +14,7 @@ use zbus::{
     object_server::SignalEmitter,
 };
 
-use crate::{files::Options, service::PLACE};
+use crate::{asker::is_the_portal, files::Options, service::PLACE};
 
 pub const SAVER: &str = "org.freedesktop.ScreenSaver";
 pub const SAVER_AT: [&str; 2] = ["/org/freedesktop/ScreenSaver", "/ScreenSaver"];
@@ -137,6 +137,19 @@ impl Keeper {
         self.tell_listeners();
     }
 
+    pub fn let_go_of(&self, number: u32, who: Option<&str>) {
+        let is_theirs = self
+            .holds
+            .lock()
+            .held
+            .get(&number)
+            .is_some_and(|hold| hold.who.as_deref() == who);
+
+        if is_theirs {
+            self.let_go(number);
+        }
+    }
+
     fn is_gone(&self, who: &str) {
         self.holds
             .lock()
@@ -237,8 +250,10 @@ impl ScreenSaver {
     }
 
     #[zbus(name = "UnInhibit")]
-    fn un_inhibit(&self, cookie: u32) {
-        self.0.let_go(cookie);
+    fn un_inhibit(&self, cookie: u32, #[zbus(header)] header: Header<'_>) {
+        let who = header.sender().map(|sender| sender.as_str());
+
+        self.0.let_go_of(cookie, who);
     }
 
     async fn lock(&self) {
@@ -278,8 +293,10 @@ impl PowerManagement {
     }
 
     #[zbus(name = "UnInhibit")]
-    fn un_inhibit(&self, cookie: u32) {
-        self.0.let_go(cookie);
+    fn un_inhibit(&self, cookie: u32, #[zbus(header)] header: Header<'_>) {
+        let who = header.sender().map(|sender| sender.as_str());
+
+        self.0.let_go_of(cookie, who);
     }
 
     fn has_inhibit(&self) -> bool {
@@ -292,8 +309,13 @@ impl Request {
     async fn close(
         &self,
         #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] bus: &Connection,
         #[zbus(object_server)] server: &ObjectServer,
     ) {
+        if !is_the_portal(bus, &header).await {
+            return;
+        }
+
         self.keeper.let_go(self.number);
 
         if let Some(path) = header.path() {
@@ -327,6 +349,7 @@ impl Session {
 
 #[interface(name = "org.freedesktop.impl.portal.Inhibit")]
 impl Inhibit {
+    #[allow(clippy::too_many_arguments)]
     async fn inhibit(
         &self,
         handle: OwnedObjectPath,
@@ -335,7 +358,13 @@ impl Inhibit {
         flags: u32,
         _options: Options,
         #[zbus(object_server)] server: &ObjectServer,
+        #[zbus(connection)] bus: &Connection,
+        #[zbus(header)] header: Header<'_>,
     ) {
+        if !is_the_portal(bus, &header).await {
+            return;
+        }
+
         let number = self.0.hold(None, app_id, asked_by(flags));
         let handle: ObjectPath<'_> = handle.into();
         let request = Request {
@@ -516,7 +545,12 @@ async fn kept_from_sleeping_by_itself() -> zbus::Result<OwnedFd> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Keeper, Kept, asked_by};
+    use std::{os::unix::net::UnixStream, sync::Arc, thread};
+
+    use zbus::{Connection, Guid, ObjectPath, block_on, connection::Builder};
+
+    use super::{Inhibit, Keeper, Kept, PowerManagement, ScreenSaver, asked_by};
+    use crate::{files::Options, service::PLACE, strangers};
 
     const SCREENS: Kept = Kept {
         screens: true,
@@ -549,6 +583,84 @@ mod tests {
         keeper.let_go(second);
 
         assert_eq!(keeper.keeps(), Kept::default());
+    }
+
+    fn reached(keeper: &Arc<Keeper>) -> (Connection, Connection) {
+        let (ours, theirs) = UnixStream::pair().unwrap();
+        let keeper = Arc::clone(keeper);
+
+        let server = thread::spawn(move || {
+            let builder = Builder::unix_stream(theirs)
+                .server(Guid::generate())
+                .p2p()
+                .serve_at("/ScreenSaver", ScreenSaver(Arc::clone(&keeper)))
+                .serve_at("/Power", PowerManagement(Arc::clone(&keeper)))
+                .serve_at(PLACE, Inhibit(keeper));
+
+            block_on(builder.build()).unwrap()
+        });
+        let client = block_on(Builder::unix_stream(ours).p2p().build()).unwrap();
+
+        (client, server.join().unwrap())
+    }
+
+    #[test]
+    fn what_keeps_the_screen_lit_is_let_go_of_only_by_who_has_it() {
+        const SAVER: (&str, &str, &str) =
+            ("/ScreenSaver", "org.freedesktop.ScreenSaver", "UnInhibit");
+        const POWER: (&str, &str, &str) = (
+            "/Power",
+            "org.freedesktop.PowerManagement.Inhibit",
+            "UnInhibit",
+        );
+
+        let keeper = Arc::<Keeper>::default();
+        let (client, _server) = reached(&keeper);
+        let film = keeper.hold(Some(":1.1".to_owned()), "Film".to_owned(), SCREENS);
+        let of_the_portal = keeper.hold(None, "Call".to_owned(), SCREENS);
+
+        for at in [SAVER, POWER] {
+            strangers::asked_by(&client, ":1.66", at, &film);
+            strangers::asked_by(&client, ":1.66", at, &of_the_portal);
+        }
+
+        assert_eq!(keeper.holds.lock().held.len(), 2);
+
+        strangers::asked_by(&client, ":1.1", SAVER, &film);
+
+        assert_eq!(keeper.holds.lock().held.len(), 1);
+    }
+
+    #[test]
+    fn only_the_portal_keeps_the_screen_lit_for_a_program_and_ends_that() {
+        const INHIBIT: (&str, &str, &str) =
+            (PLACE, "org.freedesktop.impl.portal.Inhibit", "Inhibit");
+        const HANDLE: &str = "/org/freedesktop/portal/desktop/request/1_1/film";
+        const CLOSE: (&str, &str, &str) = (HANDLE, "org.freedesktop.impl.portal.Request", "Close");
+
+        let keeper = Arc::<Keeper>::default();
+        let (client, server) = reached(&keeper);
+        let handle = ObjectPath::try_from(HANDLE).unwrap();
+        let said = (handle, "org.example.Film", "", 8_u32, Options::new());
+
+        strangers::asked_by(&client, ":1.66", INHIBIT, &said);
+
+        assert_eq!(keeper.keeps(), Kept::default());
+
+        block_on(client.call_method(None::<&str>, INHIBIT.0, Some(INHIBIT.1), INHIBIT.2, &said))
+            .unwrap();
+
+        assert_eq!(keeper.keeps(), SCREENS);
+
+        strangers::asked_by(&client, ":1.66", CLOSE, &());
+
+        assert_eq!(keeper.keeps(), SCREENS);
+
+        block_on(client.call_method(None::<&str>, CLOSE.0, Some(CLOSE.1), CLOSE.2, &())).unwrap();
+
+        assert_eq!(keeper.keeps(), Kept::default());
+
+        drop(server);
     }
 
     #[test]

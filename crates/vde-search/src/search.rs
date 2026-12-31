@@ -2,7 +2,7 @@ use std::{path::PathBuf, sync::Arc, thread};
 
 use vde_programs::Entry;
 use vde_status::Leaving;
-use vde_sums::{Answer, DecimalMark, Precision, Ways, looks_like_a_sum, reckoned};
+use vde_sums::{Answer, DecimalMark, Grouping, Precision, Ways, looks_like_a_sum, reckoned};
 use vde_toolkit::{config::Page, widgets::Icon};
 use vde_words::{Language, common, numbers, spoken};
 use vde_work::OneSetting;
@@ -281,6 +281,10 @@ fn answer_to(typed: &str) -> Option<Answer> {
         } else {
             DecimalMark::Point
         },
+        grouping: Some(Grouping {
+            between: numbers().between_groups(),
+            sizes: numbers().groups(),
+        }),
         ..Ways::default()
     };
 

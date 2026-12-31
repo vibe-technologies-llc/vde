@@ -1,10 +1,10 @@
-use std::io;
+use std::{io, time::Duration};
 
 pub type Result<T> = std::result::Result<T, Error>;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("nobody in /etc/passwd has the number {person}")]
+    #[error("nobody here has the number {person}")]
     Nobody { person: u32 },
     #[error("who has an account here is not known")]
     NoPeople {
@@ -18,6 +18,38 @@ pub enum Error {
         #[source]
         source: io::Error,
     },
+    #[error("what changes a password did not start or cannot be waited for")]
+    NotStarted {
+        #[source]
+        source: io::Error,
+    },
+    #[error("what changes a password said nothing for {waited:?}")]
+    Silent { waited: Duration },
+    #[error("what was typed is more than one line")]
+    NotOneLine,
+    #[error("who logs in by themselves cannot be read")]
+    AutologinNotRead {
+        #[source]
+        source: io::Error,
+    },
+    #[error("others than the administrator may write who logs in by themselves")]
+    AutologinNotTrusted,
+    #[error("who logs in by themselves was not written down")]
+    AutologinNotKept {
+        #[source]
+        source: io::Error,
+    },
+    #[error("{name} cannot be logged in by themselves")]
+    MayNotLogInByThemselves { name: String },
+    #[error("getent, which knows people who are not in /etc/passwd, is not here")]
+    NoDirectory,
+    #[error("getent could not be asked")]
+    NotLookedUp {
+        #[source]
+        source: io::Error,
+    },
+    #[error("who has an account elsewhere was not said within {waited:?}")]
+    DirectorySilent { waited: Duration },
 }
 
 #[cfg(test)]

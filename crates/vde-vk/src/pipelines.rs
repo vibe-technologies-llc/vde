@@ -53,6 +53,14 @@ pub enum Paint {
         shown: f32,
         step: f32,
     },
+    Wedge {
+        inner: f32,
+        outer: f32,
+        start: f32,
+        sweep: f32,
+        edge: f32,
+        dash: f32,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -116,15 +124,17 @@ impl Laid {
     }
 
     pub const fn quad(quad: &Quad) -> Self {
-        let (kind, made) = match quad.paint {
-            Paint::Flat => (0.0, [[0.0; 2]; 2]),
-            Paint::Edge { width } => (1.0, [[width, 0.0], [0.0; 2]]),
+        let (kind, extra, corner, made) = match quad.paint {
+            Paint::Flat => (0.0, 0.0, quad.corner, [[0.0; 2]; 2]),
+            Paint::Edge { width } => (1.0, 0.0, quad.corner, [[width, 0.0], [0.0; 2]]),
             Paint::Shade {
                 reach,
                 corner,
                 is_of_the_window,
             } => (
                 2.0,
+                0.0,
+                quad.corner,
                 [
                     [reach, corner],
                     [if is_of_the_window { 1.0 } else { 0.0 }, 0.0],
@@ -135,15 +145,23 @@ impl Laid {
                 reach,
                 shown,
                 step,
-            } => (3.0, [[middle, reach], [shown, step]]),
+            } => (3.0, 0.0, quad.corner, [[middle, reach], [shown, step]]),
+            Paint::Wedge {
+                inner,
+                outer,
+                start,
+                sweep,
+                edge,
+                dash,
+            } => (4.0, edge, dash, [[inner, outer], [start, sweep]]),
         };
 
         Self {
             area: quad.area,
             colour: quad.colour,
             across_and_down: made,
-            origin: [kind, 0.0],
-            corner: quad.corner,
+            origin: [kind, extra],
+            corner,
             round: 0.0,
         }
     }

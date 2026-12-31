@@ -1,9 +1,12 @@
 mod acting;
+mod administrator;
 mod app;
 mod error;
 mod faces;
 mod graph;
+mod journal;
 mod listing;
+mod log;
 mod naming;
 mod parts;
 #[cfg(test)]
@@ -12,6 +15,7 @@ mod roster;
 mod services;
 #[cfg(test)]
 mod tests;
+mod threads;
 mod view;
 mod watch;
 mod words;

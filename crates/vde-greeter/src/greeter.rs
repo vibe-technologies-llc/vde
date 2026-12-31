@@ -35,6 +35,7 @@ const DESKTOPS: &str = "desktops";
 const KEYBOARD: &str = "keyboard";
 const POWER: &str = "power";
 const GOES_WITHIN: Duration = Duration::from_millis(240);
+const WIDEST_SAID: f32 = 560.0;
 
 #[derive(Clone, Default)]
 pub struct Teller {
@@ -65,6 +66,10 @@ pub struct Greeter {
     typed: Secret,
     is_hidden: bool,
     answer: Answer,
+    changing: Option<Changing>,
+    said: Vec<String>,
+    naming: Option<Secret>,
+    typed_in: Option<usize>,
     has_caps_lock: bool,
     layouts: Vec<Layout>,
     says_the_layout: bool,
@@ -86,7 +91,15 @@ enum Answer {
     },
     Refused(Refusal),
     NoSuchDesktop,
+    Changed,
+    Unchanged,
     Lost,
+}
+
+#[derive(Clone, Debug)]
+struct Changing {
+    step: u32,
+    prompt: String,
 }
 
 #[derive(Clone, Debug)]
@@ -104,8 +117,14 @@ pub enum Message {
     Shows,
     Try,
     Clear,
+    GivesUp,
+    GaveUp,
     Person(usize),
     From(usize),
+    SomebodyElse,
+    Naming(Secret),
+    Names,
+    Named(String),
     Desktop(String),
     Layout(usize),
     End(Leaving),
@@ -140,6 +159,10 @@ impl Greeter {
             typed: Secret::default(),
             is_hidden: true,
             answer: Answer::default(),
+            changing: None,
+            said: Vec::new(),
+            naming: None,
+            typed_in: None,
             has_caps_lock: false,
             layouts: Vec::new(),
             says_the_layout: false,
@@ -207,8 +230,23 @@ impl Greeter {
             Answer::Checked | Answer::Refused(_) | Answer::Lost => true,
             Answer::Wrong { again_at } => again_at.is_some_and(|at| at > now),
             Answer::MustWait { until } => until > now,
-            Answer::Awaited | Answer::NoSuchDesktop => false,
+            Answer::Awaited | Answer::NoSuchDesktop | Answer::Changed | Answer::Unchanged => false,
         };
+
+        if let Some(Changing { step, .. }) = self.changing {
+            if !has_to_wait && !self.typed.is_empty() {
+                self.host.talk.answer(step, std::mem::take(&mut self.typed));
+                self.is_hidden = true;
+                self.answer = Answer::Checked;
+            }
+
+            return;
+        }
+
+        if self.naming.is_some() {
+            return;
+        }
+
         let (Some(person), Some(desktop)) = (self.person(), self.desktop()) else {
             return;
         };
@@ -227,6 +265,7 @@ impl Greeter {
         self.typed.clear();
         self.is_hidden = true;
         self.answer = Answer::Checked;
+        self.said.clear();
 
         if let Some(welcome) = &mut self.welcome {
             welcome.last = None;
@@ -238,8 +277,33 @@ impl Greeter {
 
         let now = Instant::now();
 
+        if self.changing.take().is_some() {
+            self.typed.clear();
+            self.is_hidden = true;
+        }
+
+        self.said = Vec::new();
         self.answer = match told {
+            Told::Change { step, said, prompt } => {
+                self.said = said;
+                self.changing = Some(Changing { step, prompt });
+                Answer::Awaited
+            }
+
+            Told::Changed { said } => {
+                self.said = said;
+                Answer::Changed
+            }
+
+            Told::Unchanged { said } => {
+                self.said = said;
+                Answer::Unchanged
+            }
+
             Told::Welcome(welcome) => {
+                self.naming =
+                    (welcome.takes_a_name && welcome.people.is_empty()).then(Secret::default);
+                self.typed_in = None;
                 self.welcome = Some(welcome);
                 Answer::Awaited
             }
@@ -271,7 +335,31 @@ impl Greeter {
         };
     }
 
+    fn give_up_the_change(&mut self) {
+        if self.changing.is_some() && self.answer != Answer::Checked {
+            self.host.talk.cancel();
+            self.host.teller.tell(Message::GaveUp);
+            self.leave_the_change();
+        }
+    }
+
+    fn leave_the_change(&mut self) {
+        if self.changing.take().is_some() {
+            self.said.clear();
+            self.typed.clear();
+            self.is_hidden = true;
+            self.answer = Answer::Awaited;
+        }
+    }
+
     fn choose(&mut self, person: usize) {
+        if self.changing.is_some() && self.answer == Answer::Checked {
+            return;
+        }
+
+        self.give_up_the_change();
+        self.said.clear();
+        self.naming = None;
         self.person = person;
         self.typed.clear();
         self.is_hidden = true;
@@ -279,6 +367,54 @@ impl Greeter {
         if !matches!(self.answer, Answer::Checked | Answer::Lost) {
             self.answer = Answer::Awaited;
         }
+    }
+
+    fn takes_a_name(&self) -> bool {
+        self.welcome
+            .as_ref()
+            .is_some_and(|welcome| welcome.takes_a_name)
+    }
+
+    fn asks_for_a_name(&mut self) {
+        if self.takes_a_name() && !matches!(self.answer, Answer::Checked | Answer::Lost) {
+            self.give_up_the_change();
+            self.typed.clear();
+            self.said.clear();
+            self.answer = Answer::Awaited;
+            self.naming = Some(Secret::default());
+        }
+    }
+
+    fn named(&mut self, name: String) {
+        let Some(welcome) = &mut self.welcome else {
+            return;
+        };
+
+        let place = match welcome.people.iter().position(|guest| guest.name == name) {
+            Some(place) => place,
+
+            None => {
+                let guest = Guest {
+                    called: name.clone(),
+                    name,
+                    picture: None,
+                    desktop: None,
+                };
+
+                match self.typed_in {
+                    Some(place) => welcome.people[place] = guest,
+                    None => welcome.people.push(guest),
+                }
+
+                let place = self.typed_in.unwrap_or(welcome.people.len() - 1);
+
+                self.typed_in = Some(place);
+                place
+            }
+        };
+
+        self.first_shown = place;
+        self.choose(place);
     }
 
     fn word(&self) -> Option<Word> {
@@ -303,6 +439,12 @@ impl Greeter {
                 .map(|layout| layout.name.as_str())
         };
 
+        if self.naming.is_some() && self.answer != Answer::Lost {
+            return self
+                .has_caps_lock
+                .then(|| warns(Icon::Warning, common::caps_lock_is_on().to_owned()));
+        }
+
         Some(match self.answer {
             Answer::Checked => plain(words::a_moment().to_owned()),
 
@@ -326,6 +468,22 @@ impl Greeter {
 
             Answer::NoSuchDesktop => warns(Icon::Warning, words::desktop_gone().to_owned()),
 
+            Answer::Changed => Word {
+                icon: Some(Icon::Check),
+                text: words::password_changed().to_owned(),
+                tone: Tone::Success,
+            },
+
+            Answer::Unchanged => failed(words::password_unchanged()),
+
+            Answer::Awaited if self.changing.is_some() => {
+                if self.has_caps_lock {
+                    warns(Icon::Warning, common::caps_lock_is_on().to_owned())
+                } else {
+                    warns(Icon::Warning, words::choose_a_new_password().to_owned())
+                }
+            }
+
             Answer::Awaited | Answer::Refused(_) => {
                 if self.has_caps_lock {
                     warns(Icon::Warning, common::caps_lock_is_on().to_owned())
@@ -342,6 +500,8 @@ impl Greeter {
 
     fn refusal(&self) -> Option<(Icon, &'static str)> {
         match self.answer {
+            _ if self.naming.is_some() => None,
+
             Answer::Refused(Refusal::HasExpired) => Some((Icon::Trouble, words::account_run_out())),
 
             Answer::Refused(Refusal::MustChangeThePassword) => {
@@ -374,6 +534,21 @@ impl Greeter {
         const FACE: f32 = 88.0;
         const AT: Hangs = Hangs::At(0.416);
         const WIDEST_NAME: f32 = 600.0;
+
+        if self.naming.is_some() {
+            let heading = Element::Text(Text {
+                text: words::somebody_else().to_owned(),
+                size: Size::Large,
+                is_bold: true,
+                ..Text::default()
+            });
+
+            return vec![
+                (AT, Greeting::Face(Face::Letter('?'), FACE).into()),
+                (Hangs::Below(12.0), Element::at_most(WIDEST_NAME, heading)),
+                (Hangs::Below(16.0), Element::gap(0.0)),
+            ];
+        }
 
         match self.people() {
             [] => Vec::new(),
@@ -443,6 +618,20 @@ impl Greeter {
     }
 
     fn pill(&self) -> Element<Message> {
+        if let Some(name) = &self.naming {
+            return Element::Pill(SecretTyping {
+                key: "name".to_owned(),
+                text: name.clone(),
+                unless_typed: words::name().to_owned(),
+                icon: None,
+                takes_the_keys: true,
+                is_wide: true,
+                is_hidden: false,
+                typed: Rc::new(Message::Naming),
+                entered: Some(Message::Names),
+            });
+        }
+
         let tried = match self.answer {
             Answer::Checked => Tried::IsChecked,
             Answer::Wrong { .. } | Answer::Refused(Refusal::CannotBeChecked) => Tried::WasWrong,
@@ -455,11 +644,22 @@ impl Greeter {
                 .into();
         }
 
+        let (key, unless_typed) = match &self.changing {
+            Some(changing) => (
+                format!("change {}", changing.step),
+                changing.prompt.trim_end_matches([':', ' ']).to_owned(),
+            ),
+            None => (
+                format!("password {}", self.person),
+                words::password().to_owned(),
+            ),
+        };
+
         Greeting::Password(PasswordPill {
             typing: SecretTyping {
-                key: format!("password {}", self.person),
+                key,
                 text: self.typed.clone(),
-                unless_typed: words::password().to_owned(),
+                unless_typed,
                 icon: None,
                 takes_the_keys: true,
                 is_wide: true,
@@ -474,7 +674,14 @@ impl Greeter {
     }
 
     fn tags(&self) -> Element<Message> {
-        let desktop = self.desktop().map(|desktop| {
+        let is_naming = self.naming.is_some();
+        let can_go_back = self.changing.is_some() || (is_naming && !self.people().is_empty());
+        let gives_up = can_go_back.then(|| Element::button(common::cancel(), Message::GivesUp));
+
+        let somebody_else = (self.takes_a_name() && !can_go_back && !is_naming)
+            .then(|| Element::button(words::somebody_else(), Message::SomebodyElse));
+        let is_of_a_person = !is_naming && self.changing.is_none();
+        let desktop = self.desktop().filter(|_| is_of_a_person).map(|desktop| {
             Element::from(Greeting::Tag(Tag {
                 icon: Some(sign_of(desktop)),
                 picture: self.looks.icon_of(&desktop.id).cloned(),
@@ -496,7 +703,14 @@ impl Greeter {
                 .raises(KEYBOARD)
             });
 
-        Element::row(desktop.into_iter().chain(keyboard).collect())
+        Element::row(
+            gives_up
+                .into_iter()
+                .chain(desktop)
+                .chain(keyboard)
+                .chain(somebody_else)
+                .collect(),
+        )
     }
 
     fn column(&self) -> Vec<(Hangs, Element<Message>)> {
@@ -528,7 +742,21 @@ impl Greeter {
         if self.welcome.is_some() {
             column.push((Hangs::Below(0.0), self.pill()));
             column.push((Hangs::Below(10.0), word));
-            column.push((Hangs::Below(18.0), self.tags()));
+
+            let below_what_was_said = if self.said.is_empty() {
+                18.0
+            } else {
+                let said = Element::Centred(Text {
+                    text: self.said.join("\n"),
+                    tone: Tone::Faint,
+                    ..Text::default()
+                });
+
+                column.push((Hangs::Below(2.0), Element::at_most(WIDEST_SAID, said)));
+                8.0
+            };
+
+            column.push((Hangs::Below(below_what_was_said), self.tags()));
         }
 
         column
@@ -698,6 +926,10 @@ impl App for Greeter {
 
         self.host.teller.crew.tell_all(&Message::SeatsChanged);
 
+        if cfg!(test) {
+            return;
+        }
+
         if let Ok(clock) = Clock::new() {
             clock.tell_every_minute(move |now| of_the_clock.send(Message::Minute(now)));
         }
@@ -821,10 +1053,40 @@ impl App for Greeter {
                 self.typed.clear();
             }
 
+            Message::Clear if self.naming.is_some() => {
+                let is_empty = self.naming.as_ref().is_some_and(Secret::is_empty);
+
+                self.naming = (!is_empty || self.people().is_empty()).then(Secret::default);
+            }
+
             Message::Clear => {
+                if self.typed.is_empty() {
+                    self.give_up_the_change();
+                }
+
                 self.typed.clear();
                 self.is_hidden = true;
             }
+
+            Message::GivesUp if self.naming.is_some() => self.naming = None,
+            Message::GivesUp => self.give_up_the_change(),
+            Message::SomebodyElse => self.asks_for_a_name(),
+            Message::Naming(name) => self.naming = Some(name),
+
+            Message::Names => {
+                let name = self
+                    .naming
+                    .as_ref()
+                    .map(|name| name.reveal().trim().to_owned());
+
+                if let Some(name) = name.filter(|name| !name.is_empty()) {
+                    self.named(name.clone());
+                    self.host.teller.tell(Message::Named(name));
+                }
+            }
+
+            Message::Named(name) => self.named(name),
+            Message::GaveUp => self.leave_the_change(),
 
             Message::Typed(typed) => {
                 self.typed = typed;
@@ -833,6 +1095,8 @@ impl App for Greeter {
                 if matches!(
                     self.answer,
                     Answer::Wrong { .. }
+                        | Answer::Changed
+                        | Answer::Unchanged
                         | Answer::NoSuchDesktop
                         | Answer::Refused(Refusal::CannotBeChecked)
                 ) {
@@ -985,7 +1249,7 @@ mod tests {
     use vde_toolkit::{App, Desk, Tone};
 
     use super::{Greeter, Host, Message, Teller};
-    use crate::talk::{Attempt, Talk, Told};
+    use crate::talk::{Asked, Attempt, Talk, Told};
 
     fn guest(name: &str, desktop: Option<&str>) -> Guest {
         Guest {
@@ -1004,7 +1268,14 @@ mod tests {
         }
     }
 
-    fn at_the_door(last: Option<Ending>) -> (Greeter, Desk<Message>, Receiver<Attempt>) {
+    fn at_the_door(last: Option<Ending>) -> (Greeter, Desk<Message>, Receiver<Asked>) {
+        greeted(last, false)
+    }
+
+    fn greeted(
+        last: Option<Ending>,
+        takes_a_name: bool,
+    ) -> (Greeter, Desk<Message>, Receiver<Asked>) {
         let (asks, asked) = channel();
         let host = Host {
             teller: Teller::default(),
@@ -1020,10 +1291,18 @@ mod tests {
             ],
             desktops: vec![desktop("vde"), desktop("plasma")],
             last,
+            takes_a_name,
         };
 
         greeter.update(Message::Told(Told::Welcome(welcome)), &mut desk);
         (greeter, desk, asked)
+    }
+
+    fn attempted(asked: &Receiver<Asked>) -> Attempt {
+        match asked.try_recv().unwrap() {
+            Asked::Attempt(attempt) => attempt,
+            other => panic!("{other:?}"),
+        }
     }
 
     fn chosen(greeter: &Greeter) -> &str {
@@ -1061,7 +1340,7 @@ mod tests {
         greeter.update(Message::Try, &mut desk);
         greeter.update(Message::Try, &mut desk);
 
-        let attempt = asked.try_recv().unwrap();
+        let attempt = attempted(&asked);
 
         assert_eq!(attempt.user, "ada");
         assert_eq!(attempt.desktop, "plasma");
@@ -1116,5 +1395,170 @@ mod tests {
         greeter.update(Message::Try, &mut desk);
 
         assert_eq!(greeter.closed_at_once(), None);
+    }
+
+    #[test]
+    fn a_password_that_has_run_out_is_asked_about_in_the_words_of_the_system_and_can_be_given_up() {
+        let (mut greeter, mut desk, asked) = at_the_door(None);
+        let asks = |prompt: &str, said: &[&str]| {
+            Message::Told(Told::Change {
+                step: 5,
+                said: said.iter().map(|line| (*line).to_owned()).collect(),
+                prompt: prompt.to_owned(),
+            })
+        };
+        let placeholder = |greeter: &Greeter| greeter.changing.clone().unwrap().prompt;
+
+        greeter.update(asks("Current password: ", &[]), &mut desk);
+
+        assert_eq!(placeholder(&greeter), "Current password: ");
+        assert_eq!(
+            greeter.word().unwrap().text,
+            "Your password has run out. Choose a new one"
+        );
+
+        greeter.update(Message::Try, &mut desk);
+
+        assert!(asked.try_recv().is_err());
+
+        greeter.update(Message::Typed(Secret::of("old")), &mut desk);
+        greeter.update(Message::Try, &mut desk);
+
+        assert!(matches!(
+            asked.try_recv(),
+            Ok(Asked::Answer { step: 5, secret }) if secret == Secret::of("old")
+        ));
+        assert_eq!(greeter.typed, Secret::default());
+
+        greeter.update(Message::Person(1), &mut desk);
+        greeter.update(Message::GivesUp, &mut desk);
+
+        assert_eq!(greeter.person, 0);
+        assert!(asked.try_recv().is_err());
+
+        greeter.update(
+            asks("New password:", &["BAD PASSWORD: too short"]),
+            &mut desk,
+        );
+
+        assert_eq!(greeter.said, ["BAD PASSWORD: too short"]);
+
+        greeter.update(Message::Person(1), &mut desk);
+
+        assert!(matches!(asked.try_recv(), Ok(Asked::Cancel)));
+        assert!(greeter.changing.is_none());
+        assert!(greeter.said.is_empty());
+        assert_eq!(greeter.person, 1);
+
+        greeter.update(asks("New password:", &[]), &mut desk);
+        greeter.update(Message::Typed(Secret::of("half")), &mut desk);
+        greeter.update(Message::Clear, &mut desk);
+
+        assert!(greeter.changing.is_some());
+
+        greeter.update(Message::Clear, &mut desk);
+
+        assert!(greeter.changing.is_none());
+        assert!(matches!(asked.try_recv(), Ok(Asked::Cancel)));
+
+        let (mut other, mut other_desk, other_asked) = at_the_door(None);
+
+        other.update(asks("New password:", &[]), &mut other_desk);
+        other.update(Message::GaveUp, &mut other_desk);
+
+        assert!(other.changing.is_none());
+        assert!(other_asked.try_recv().is_err());
+    }
+
+    #[test]
+    fn what_became_of_a_change_is_told_with_what_was_said_until_the_next_try() {
+        let (mut greeter, mut desk, _asked) = at_the_door(None);
+        let said = vec!["passwd: password unchanged".to_owned()];
+
+        for (told, tone) in [
+            (Told::Unchanged { said: said.clone() }, Tone::Danger),
+            (Told::Changed { said: said.clone() }, Tone::Success),
+        ] {
+            greeter.update(Message::Told(told), &mut desk);
+
+            assert_eq!(greeter.word().unwrap().tone, tone);
+            assert_eq!(greeter.said, said);
+        }
+
+        greeter.update(Message::Typed(Secret::of("newer")), &mut desk);
+        greeter.update(Message::Try, &mut desk);
+
+        assert!(greeter.said.is_empty());
+    }
+
+    #[test]
+    fn who_is_not_listed_types_their_name_and_then_their_password_as_the_others_do() {
+        let (mut greeter, mut desk, asked) = greeted(None, true);
+        let names = |greeter: &Greeter| -> Vec<String> {
+            greeter
+                .people()
+                .iter()
+                .map(|guest| guest.name.clone())
+                .collect()
+        };
+
+        greeter.update(Message::Typed(Secret::of("for ada")), &mut desk);
+        greeter.update(Message::SomebodyElse, &mut desk);
+
+        assert_eq!(greeter.typed, Secret::default());
+
+        greeter.update(Message::Try, &mut desk);
+        greeter.update(Message::Names, &mut desk);
+
+        assert!(asked.try_recv().is_err());
+        assert!(greeter.naming.is_some());
+
+        for name in [" nora ", "carl"] {
+            greeter.update(Message::SomebodyElse, &mut desk);
+            greeter.update(Message::Naming(Secret::of(name)), &mut desk);
+            greeter.update(Message::Names, &mut desk);
+        }
+
+        assert_eq!(names(&greeter), ["ada", "grace", "alan", "carl"]);
+        assert_eq!(greeter.person().unwrap().name, "carl");
+
+        greeter.update(Message::Typed(Secret::of("right")), &mut desk);
+        greeter.update(Message::Try, &mut desk);
+
+        let attempt = attempted(&asked);
+
+        assert_eq!(attempt.user, "carl");
+        assert_eq!(attempt.desktop, "vde");
+    }
+
+    #[test]
+    fn a_name_is_asked_for_only_where_there_may_be_people_who_are_not_listed() {
+        let (mut greeter, mut desk, _asked) = at_the_door(None);
+
+        greeter.update(Message::SomebodyElse, &mut desk);
+
+        assert!(greeter.naming.is_none());
+
+        let (mut greeter, mut desk, _asked) = greeted(None, true);
+
+        greeter.update(Message::SomebodyElse, &mut desk);
+        greeter.update(Message::Naming(Secret::of("half")), &mut desk);
+        greeter.update(Message::Clear, &mut desk);
+
+        assert_eq!(greeter.naming, Some(Secret::default()));
+
+        greeter.update(Message::Clear, &mut desk);
+
+        assert!(greeter.naming.is_none());
+
+        greeter.update(Message::SomebodyElse, &mut desk);
+        greeter.update(Message::Person(1), &mut desk);
+
+        assert!(greeter.naming.is_none());
+
+        greeter.update(Message::SomebodyElse, &mut desk);
+        greeter.update(Message::Told(Told::Lost), &mut desk);
+
+        assert_eq!(greeter.word().unwrap().tone, Tone::Danger);
     }
 }

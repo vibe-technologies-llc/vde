@@ -333,11 +333,11 @@ impl App for Panel {
         if self.faces.is_none() || dress_of(settings) != dress_of(&self.settings) {
             let post = desk.post();
 
-            self.faces = Some(Faces::found_by(
-                dress_of(settings),
-                self.memory.clone(),
-                move |found| post.send(Message::Found(found)),
-            ));
+            let found = Faces::found_by(dress_of(settings), self.memory.clone(), move |found| {
+                post.send(Message::Found(found))
+            });
+
+            self.faces = Some(found.shown_until_found(self.faces.take()));
 
             if let Some(faces) = &self.faces {
                 faces.look_for_all();
@@ -1442,6 +1442,10 @@ impl Panel {
             }
 
             Message::Strike(place) => self.strike(place, desk),
+
+            Message::Network(network::Asked::Join(nearby)) if nearby.needs_a_certificate() => {
+                Self::open_the_settings("Network", None, desk);
+            }
 
             Message::Network(asked) => {
                 let is_heard = matches!(asked, network::Asked::Heard(_));

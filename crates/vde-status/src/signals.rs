@@ -1,7 +1,11 @@
 use std::{future::poll_fn, pin::Pin, task::Poll};
 
 use futures_core::Stream;
-use zbus::{Connection, MatchRule, Message, MessageStream, message::Type};
+use zbus::{
+    Connection, MatchRule, Message, MessageStream,
+    fdo::DBusProxy,
+    message::{Header, Type},
+};
 
 pub struct Ears(Vec<MessageStream>);
 
@@ -39,6 +43,21 @@ impl Ears {
             }
         }
     }
+}
+
+pub async fn is_owner(header: &Header<'_>, bus: &Connection, name: &str) -> bool {
+    let owner = async {
+        DBusProxy::new(bus)
+            .await
+            .ok()?
+            .get_name_owner(name.try_into().ok()?)
+            .await
+            .ok()
+    };
+
+    owner
+        .await
+        .is_some_and(|owner| header.sender().is_some_and(|sender| owner == *sender))
 }
 
 pub async fn names_that_leave(connection: &Connection, left: impl Fn(&str)) -> zbus::Result<()> {

@@ -23,6 +23,7 @@ impl<M: Clone> Pen<'_, '_, M> {
         self.draw_one_of_two(&halves.first, first, named((who, "first")));
         self.on.come(Coming {
             is_there_with_what_holds_it: true,
+            takes_the_place_of_another: true,
             ..Coming::from(
                 Entrance::Of(named((who, "second"))),
                 (self.on.of(COMES_FROM), 0.0),

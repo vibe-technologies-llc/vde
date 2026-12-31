@@ -1,14 +1,17 @@
 mod around;
 mod error;
 mod keyring;
+mod notice;
 mod words;
 
 use std::{
+    env,
     process::{self, ExitCode},
     rc::Rc,
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicU32, Ordering},
+        mpsc,
     },
     thread,
 };
@@ -18,7 +21,7 @@ use parking_lot::Mutex;
 use rustix::process::{DumpableBehavior, set_dumpable_behavior};
 use vde_core::{Chord, Key, Modifiers, Rgb, Secret};
 use vde_dates::Dates;
-use vde_password::{Checker, People, Person, Standing, waits_after};
+use vde_password::{CHECKED_AT_LOGIN, Checker, People, Person, Standing, waits_after};
 use vde_scenery::Scenery;
 use vde_status::{Clock, Guard, Guarded, Held};
 use vde_toolkit::{
@@ -359,13 +362,11 @@ fn done() -> Result<()> {
     let (checker, person) = match who_can_unlock() {
         Ok(found) => found,
 
-        Err(error) => {
-            eprintln!("vde-lock: the session cannot be locked: {error}");
-
-            loop {
-                thread::park();
-            }
+        Err(error @ Error::Password(vde_password::Error::DirectorySilent { .. })) => {
+            return Err(error);
         }
+
+        Err(error) => return says_why_not(&error),
     };
     let mut gate = Gate::kept()?;
     let sleeps: Arc<Mutex<Option<Held>>> = Arc::default();
@@ -403,9 +404,36 @@ fn done() -> Result<()> {
     }
 }
 
+fn says_why_not(why: &Error) -> Result<()> {
+    eprintln!("vde-lock: the session cannot be locked: {why}");
+
+    let mut gate = Gate::unable()?;
+
+    let latch = gate.latch();
+    let (again, is_wanted) = mpsc::channel();
+    let notice = notice::of(why);
+
+    thread::spawn(move || notice::is_left(&notice, &is_wanted));
+
+    Guard::watched(move |_| {
+        latch.locks();
+        true
+    });
+
+    loop {
+        let _ = again.send(());
+
+        gate.wait()?;
+    }
+}
+
 fn who_can_unlock() -> Result<(Checker, Person)> {
     let checker = Checker::found()?;
     let person = People::who_runs_this()?;
+    let is_listed_here = People::here()?.named(&person.name).is_some();
+    let checked_at_login = env::var(CHECKED_AT_LOGIN).ok();
+
+    let person = checkable(person, is_listed_here, checked_at_login.as_deref())?;
 
     match checker.standing_of(&person.name)? {
         Standing::Open | Standing::MustChangeThePassword => Ok((checker, person)),
@@ -416,6 +444,22 @@ fn who_can_unlock() -> Result<(Checker, Person)> {
             name: person.name,
             said,
         }),
+    }
+}
+
+fn checkable(
+    person: Person,
+    is_listed_here: bool,
+    checked_at_login: Option<&str>,
+) -> Result<Person> {
+    let is_known_to_work = is_listed_here
+        || person.has_a_home_of_homed()
+        || checked_at_login == Some(person.name.as_str());
+
+    if person.is_checkable && is_known_to_work {
+        Ok(person)
+    } else {
+        Err(Error::NoPasswordToCheck { name: person.name })
     }
 }
 
@@ -473,7 +517,8 @@ mod tests {
     use vde_password::{Checker, People};
     use vde_toolkit::{App, Desk};
 
-    use super::{Lock, Message, Way};
+    use super::{Lock, Message, Way, checkable};
+    use crate::error::Error;
 
     fn test_way(name: &str, script: &str) -> (Way, Arc<AtomicBool>, PathBuf) {
         let folder = std::env::temp_dir().join(format!("vde-lock-app-{name}-{}", process::id()));
@@ -500,6 +545,42 @@ mod tests {
         };
 
         (way, unlocked, folder)
+    }
+
+    #[test]
+    fn who_could_never_be_let_back_in_is_never_locked_out() {
+        let person = |kept: &str, number: u32| {
+            People::read(&format!("carl:{kept}:{number}:1000::/home/carl:/bin/sh"))
+                .named("carl")
+                .unwrap()
+                .clone()
+        };
+        let locks = |person, is_listed_here, checked_at_login| match checkable(
+            person,
+            is_listed_here,
+            checked_at_login,
+        ) {
+            Ok(_) => true,
+            Err(Error::NoPasswordToCheck { .. }) => false,
+            Err(other) => panic!("{other}"),
+        };
+
+        assert!(locks(person("x", 1000), true, None));
+        assert!(locks(person("x", 60_100), false, None));
+        assert!(locks(person("x", 100_000), false, Some("carl")));
+        assert!(locks(
+            person("$y$j9T$salt$hash", 100_000),
+            false,
+            Some("carl")
+        ));
+        assert!(!locks(person("x", 100_000), false, None));
+        assert!(!locks(person("x", 100_000), false, Some("dora")));
+
+        for kept in ["*", "!*", "", "*NP*"] {
+            for number in [60_100, 100_000] {
+                assert!(!locks(person(kept, number), false, Some("carl")), "{kept}");
+            }
+        }
     }
 
     #[test]

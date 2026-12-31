@@ -2920,6 +2920,47 @@ dependencies = [
 ]
 
 [[package]]
+name = "vde-calculator"
+version = "0.1.0"
+dependencies = [
+ "jiff",
+ "thiserror 2.0.28",
+ "vde-core",
+ "vde-dates",
+ "vde-picture",
+ "vde-programs",
+ "vde-sums",
+ "vde-toolkit",
+ "vde-words",
+ "vde-words-build",
+]
+
+[[package]]
+name = "vde-camera"
+version = "0.1.0"
+dependencies = [
+ "futures-core",
+ "jiff",
+ "jpeg-encoder",
+ "parking_lot 0.13.0",
+ "rustix",
+ "serde",
+ "thiserror 2.0.28",
+ "toml_edit",
+ "vde-core",
+ "vde-filming",
+ "vde-picture",
+ "vde-programs",
+ "vde-status",
+ "vde-stream",
+ "vde-toolkit",
+ "vde-words",
+ "vde-words-build",
+ "vde-work",
+ "zbus",
+]
+
+[[package]]
 name = "vde-cast"
 version = "0.1.0"
 dependencies = [
@@ -3178,15 +3219,25 @@ dependencies = [
 name = "vde-film"
 version = "0.1.0"
 dependencies = [
- "opus-pure",
- "parking_lot 0.13.0",
  "rustix",
  "thiserror 2.0.28",
  "vde-core",
- "vde-reel",
+ "vde-filming",
  "vde-render",
  "vde-status",
  "vde-wayland",
+]
+
+[[package]]
+name = "vde-filming"
+version = "0.1.0"
+dependencies = [
+ "opus-pure",
+ "parking_lot 0.13.0",
+ "thiserror 2.0.28",
+ "vde-core",
+ "vde-reel",
+ "vde-status",
 ]
 
 [[package]]
@@ -3224,7 +3275,9 @@ dependencies = [
 name = "vde-helper"
 version = "0.1.0"
 dependencies = [
+ "thiserror 2.0.28",
  "vde-core",
+ "vde-password",
  "vde-work",
 ]
 
@@ -3402,6 +3455,7 @@ dependencies = [
  "rustix",
  "thiserror 2.0.28",
  "vde-core",
+ "zeroize",
 ]
 
 [[package]]
@@ -3440,6 +3494,7 @@ version = "0.1.0"
 dependencies = [
  "futures-core",
  "parking_lot 0.13.0",
+ "rustix",
  "smol",
  "thiserror 2.0.28",
  "vde-config",
@@ -3552,6 +3607,8 @@ dependencies = [
  "vde-programs",
  "vde-shares",
  "vde-vault",
+ "vde-words",
+ "vde-words-build",
  "vde-work",
  "zbus",
  "zeroize",
@@ -3648,6 +3705,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "vde-space"
+version = "0.1.0"
+dependencies = [
+ "parking_lot 0.13.0",
+ "rustix",
+ "thiserror 2.0.28",
+ "vde-core",
+ "vde-picture",
+ "vde-programs",
+ "vde-status",
+ "vde-toolkit",
+ "vde-words",
+ "vde-words-build",
+ "vde-work",
+]
+
+[[package]]
 name = "vde-status"
 version = "0.1.0"
 dependencies = [
@@ -3713,6 +3787,7 @@ name = "vde-tasks"
 version = "0.1.0"
 dependencies = [
  "jiff",
+ "parking_lot 0.13.0",
  "rustix",
  "thiserror 2.0.28",
  "vde-core",
@@ -3723,6 +3798,7 @@ dependencies = [
  "vde-toolkit",
  "vde-words",
  "vde-words-build",
+ "vde-work",
  "zbus",
 ]
 
@@ -3923,6 +3999,7 @@ dependencies = [
  "unicode-normalization",
  "vde-config",
  "vde-core",
+ "vde-load",
  "vde-packing",
  "vde-programs",
  "vde-words",

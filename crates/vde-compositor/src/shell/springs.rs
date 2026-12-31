@@ -157,6 +157,12 @@ impl Look {
         }
     }
 
+    pub fn is_seen_by(self) -> f32 {
+        const HARDLY: f32 = 0.12;
+
+        ((self.opacity - HARDLY) / (1.0 - 2.0 * HARDLY)).clamp(0.0, 1.0)
+    }
+
     fn numbers(self) -> [f64; NUMBERS] {
         let Cut {
             left,
@@ -690,6 +696,15 @@ mod tests {
 
     fn millis(millis: u64) -> Duration {
         Duration::from_millis(millis)
+    }
+
+    #[test]
+    fn what_is_hardly_there_is_not_seen_and_what_is_hardly_gone_is_seen_whole() {
+        let seen = |opacity: f32| Look { opacity, ..THERE }.is_seen_by();
+
+        assert_eq!([0.0, 0.1, 0.9, 1.0].map(seen), [0.0, 0.0, 1.0, 1.0]);
+        assert!((seen(0.5) - 0.5).abs() < 0.001);
+        assert!(seen(0.3) < seen(0.7));
     }
 
     #[test]

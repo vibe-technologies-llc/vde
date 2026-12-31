@@ -1,12 +1,15 @@
 use vde_core::{Drawing, Picture, Pixels, Rgb};
 use vde_picture::decoded;
 
+pub const CALCULATOR: &str = "vde-calculator";
+pub const CAMERA: &str = "vde-camera";
 pub const DISKS: &str = "vde-disks";
 pub const EDITOR: &str = "vde-editor";
 pub const FILES: &str = "vde-files";
 pub const KEYRING: &str = "vde-keyring";
 pub const SETTINGS: &str = "vde-settings";
 pub const SHOT: &str = "vde-shot";
+pub const SPACE: &str = "vde-space";
 pub const TASKS: &str = "vde-tasks";
 pub const VIEW: &str = "vde-view";
 
@@ -43,13 +46,16 @@ macro_rules! own {
     };
 }
 
-static ALL: [OwnIcon; 8] = [
+static ALL: [OwnIcon; 11] = [
+    own!(CALCULATOR, "vde-calculator"),
+    own!(CAMERA, "vde-camera"),
     own!(DISKS, "vde-disks"),
     own!(EDITOR, "vde-editor"),
     own!(FILES, "vde-files"),
     own!(KEYRING, "vde-keyring"),
     own!(SETTINGS, "vde-settings"),
     own!(SHOT, "vde-shot"),
+    own!(SPACE, "vde-space"),
     own!(TASKS, "vde-tasks"),
     own!(VIEW, "vde-view"),
 ];

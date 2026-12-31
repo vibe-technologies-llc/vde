@@ -12,6 +12,7 @@ by-cable-without-internet = عبر الكابل، بدون إنترنت
 not-connected = غير متصل
 connecting = جارٍ الاتصال…
 needs-an-account = يتطلب حسابًا
+needs-a-certificate = يتطلب شهادة
 password = كلمة المرور
 password-hint = 8 أحرف على الأقل. Enter للاتصال، Esc للخروج.
 password-of = كلمة مرور { $name }

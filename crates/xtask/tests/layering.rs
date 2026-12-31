@@ -191,6 +191,8 @@ const ALLOWED: Allowed<'static> = &[
             "vde-programs",
             "vde-shares",
             "vde-vault",
+            "vde-words",
+            "vde-words-build",
             "vde-work",
         ],
     ),
@@ -210,12 +212,13 @@ const ALLOWED: Allowed<'static> = &[
         "vde-film",
         &[
             "vde-core",
-            "vde-reel",
+            "vde-filming",
             "vde-render",
             "vde-status",
             "vde-wayland",
         ],
     ),
+    ("vde-filming", &["vde-core", "vde-reel", "vde-status"]),
     ("vde-dates", &["vde-config", "vde-words"]),
     (
         "vde-scenery",
@@ -255,6 +258,20 @@ const ALLOWED: Allowed<'static> = &[
             "vde-toolkit",
             "vde-words",
             "vde-words-build",
+            "vde-work",
+        ],
+    ),
+    (
+        "vde-calculator",
+        &[
+            "vde-core",
+            "vde-dates",
+            "vde-picture",
+            "vde-programs",
+            "vde-sums",
+            "vde-toolkit",
+            "vde-words",
+            "vde-words-build",
         ],
     ),
     (
@@ -262,6 +279,34 @@ const ALLOWED: Allowed<'static> = &[
         &[
             "vde-core",
             "vde-drives",
+            "vde-picture",
+            "vde-programs",
+            "vde-status",
+            "vde-toolkit",
+            "vde-words",
+            "vde-words-build",
+            "vde-work",
+        ],
+    ),
+    (
+        "vde-camera",
+        &[
+            "vde-core",
+            "vde-filming",
+            "vde-picture",
+            "vde-programs",
+            "vde-status",
+            "vde-stream",
+            "vde-toolkit",
+            "vde-words",
+            "vde-words-build",
+            "vde-work",
+        ],
+    ),
+    (
+        "vde-space",
+        &[
+            "vde-core",
             "vde-picture",
             "vde-programs",
             "vde-status",
@@ -339,12 +384,13 @@ const ALLOWED: Allowed<'static> = &[
     ("vde-begin", &[]),
     ("vde-reel", &[]),
     ("vde-aloud", &[]),
-    ("vde-helper", &["vde-core", "vde-work"]),
+    ("vde-helper", &["vde-core", "vde-password", "vde-work"]),
     (
         "vde-work",
         &[
             "vde-config",
             "vde-core",
+            "vde-load",
             "vde-packing",
             "vde-programs",
             "vde-words",
@@ -516,10 +562,12 @@ fn the_graph_reaches_only_crates_it_places() {
     }
 }
 
-const PROCESSES: [&str; 29] = [
+const PROCESSES: [&str; 32] = [
     "vde-afar",
     "vde-askpass",
     "vde-begin",
+    "vde-calculator",
+    "vde-camera",
     "vde-cast",
     "vde-clipboard",
     "vde-compositor",
@@ -542,6 +590,7 @@ const PROCESSES: [&str; 29] = [
     "vde-session",
     "vde-settings",
     "vde-shot",
+    "vde-space",
     "vde-tasks",
     "vde-view",
     "vde-wallpaper",

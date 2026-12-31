@@ -312,6 +312,13 @@ impl Board {
         id
     }
 
+    pub fn is_of(&self, id: u32, sandbox: &str) -> bool {
+        self.pinned
+            .lock()
+            .known(id)
+            .is_some_and(|notice| notice.sandbox.as_deref() == Some(sandbox))
+    }
+
     pub fn miss(&self, notice: Notice, replaces: u32) -> u32 {
         let mut pinned = self.pinned.lock();
 

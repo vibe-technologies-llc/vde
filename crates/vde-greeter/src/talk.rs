@@ -15,17 +15,35 @@ pub struct Attempt {
     pub desktop: String,
 }
 
+#[derive(Clone, Debug)]
+pub enum Asked {
+    Attempt(Attempt),
+    Answer { step: u32, secret: Secret },
+    Cancel,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Told {
     Welcome(Welcome),
     Refused(Refusal),
+    Change {
+        step: u32,
+        said: Vec<String>,
+        prompt: String,
+    },
+    Changed {
+        said: Vec<String>,
+    },
+    Unchanged {
+        said: Vec<String>,
+    },
     NoSuchDesktop,
     Begins,
     Lost,
 }
 
 #[derive(Clone, Debug)]
-pub struct Talk(Sender<Attempt>);
+pub struct Talk(Sender<Asked>);
 
 impl Talk {
     pub fn begun(told: impl Fn(Told) + Send + 'static) -> Self {
@@ -46,24 +64,56 @@ impl Talk {
     }
 
     pub fn attempt(&self, attempt: Attempt) {
-        let _ = self.0.send(attempt);
+        let _ = self.0.send(Asked::Attempt(attempt));
+    }
+
+    pub fn answer(&self, step: u32, secret: Secret) {
+        let _ = self.0.send(Asked::Answer { step, secret });
+    }
+
+    pub fn cancel(&self) {
+        let _ = self.0.send(Asked::Cancel);
     }
 
     #[cfg(test)]
-    pub const fn heard_by(asks: Sender<Attempt>) -> Self {
+    pub const fn heard_by(asks: Sender<Asked>) -> Self {
         Self(asks)
     }
 }
 
 fn held(
     mut wire: Wire<impl Read + Write>,
-    asked: &Receiver<Attempt>,
+    asked: &Receiver<Asked>,
     told: &impl Fn(Told),
 ) -> Result<(), Error> {
     told(Told::Welcome(wire.hear()?));
 
-    for attempt in asked {
-        let answer = tried(&mut wire, attempt)?;
+    let mut questions = 0;
+
+    for asked in asked {
+        let mut answer = match asked {
+            Asked::Attempt(attempt) => tried(&mut wire, attempt)?,
+
+            Asked::Answer { step, secret } if step == questions => {
+                let reply = answer_to(&mut wire, &Request::Answer(secret))?;
+
+                told_of(reply)?
+            }
+
+            Asked::Answer { .. } => continue,
+
+            Asked::Cancel => {
+                questions += 1;
+                answer_to(&mut wire, &Request::Cancel)?;
+                continue;
+            }
+        };
+
+        if let Told::Change { step, .. } = &mut answer {
+            questions += 1;
+            *step = questions;
+        }
+
         let is_over = answer == Told::Begins;
 
         told(answer);
@@ -76,6 +126,11 @@ fn held(
     Ok(())
 }
 
+fn answer_to(wire: &mut Wire<impl Read + Write>, request: &Request) -> Result<Reply, Error> {
+    wire.say(request)?;
+    wire.hear::<Reply>()
+}
+
 fn tried(wire: &mut Wire<impl Read + Write>, attempt: Attempt) -> Result<Told, Error> {
     let Attempt {
         user,
@@ -83,36 +138,44 @@ fn tried(wire: &mut Wire<impl Read + Write>, attempt: Attempt) -> Result<Told, E
         desktop,
     } = attempt;
 
-    let mut answer_to = |request: &Request| {
-        wire.say(request)?;
-        wire.hear::<Reply>()
-    };
-
-    let mut reply = answer_to(&Request::Begin { user })?;
+    let mut reply = answer_to(wire, &Request::Begin { user })?;
 
     if matches!(reply, Reply::Ask { .. }) {
-        reply = answer_to(&Request::Answer(password))?;
+        reply = answer_to(wire, &Request::Answer(password))?;
     }
 
     if reply == Reply::Granted {
-        reply = answer_to(&Request::Start { desktop })?;
+        reply = answer_to(wire, &Request::Start { desktop })?;
     }
 
+    if reply == Reply::NoSuchDesktop {
+        answer_to(wire, &Request::Cancel)?;
+
+        return Ok(Told::NoSuchDesktop);
+    }
+
+    told_of(reply)
+}
+
+fn told_of(reply: Reply) -> Result<Told, Error> {
     match reply {
         Reply::Starting => Ok(Told::Begins),
         Reply::Refused(why) => Ok(Told::Refused(why)),
+        Reply::Change { said, prompt } => Ok(Told::Change {
+            step: 0,
+            said,
+            prompt,
+        }),
+        Reply::Changed { said } => Ok(Told::Changed { said }),
+        Reply::Unchanged { said } => Ok(Told::Unchanged { said }),
 
-        Reply::NoSuchDesktop => {
-            answer_to(&Request::Cancel)?;
-
-            Ok(Told::NoSuchDesktop)
-        }
-
-        Reply::Ask { .. } | Reply::Granted | Reply::Cancelled | Reply::OutOfTurn => {
-            Err(Error::Broken {
-                source: io::ErrorKind::InvalidData.into(),
-            })
-        }
+        Reply::Ask { .. }
+        | Reply::Granted
+        | Reply::NoSuchDesktop
+        | Reply::Cancelled
+        | Reply::OutOfTurn => Err(Error::Broken {
+            source: io::ErrorKind::InvalidData.into(),
+        }),
     }
 }
 
@@ -128,7 +191,7 @@ mod tests {
     use vde_core::Secret;
     use vde_greet::{Authenticator, Error, Launcher, Login, Refusal, Reply, Step, Welcome, Wire};
 
-    use super::{Attempt, Told, held};
+    use super::{Asked, Attempt, Told, held};
 
     const AGAIN: Refusal = Refusal::Wrong {
         again_in: Duration::ZERO,
@@ -147,14 +210,23 @@ mod tests {
         }
 
         fn answer(&mut self, secret: &Secret) -> Step {
-            if secret.reveal() == "right" {
-                Step::Granted
-            } else {
-                Step::Refused(AGAIN)
+            match secret.reveal() {
+                "right" => Step::Granted,
+                "run out" => asks("New password:"),
+                "newer" => asks("Retype new password:"),
+                "newer again" => Step::Changed { said: Vec::new() },
+                _ => Step::Refused(AGAIN),
             }
         }
 
         fn cancel(&mut self) {}
+    }
+
+    fn asks(prompt: &str) -> Step {
+        Step::Change {
+            said: Vec::new(),
+            prompt: prompt.to_owned(),
+        }
     }
 
     impl Launcher for OneDesktop {
@@ -163,7 +235,7 @@ mod tests {
         }
     }
 
-    fn at_a_door() -> (Sender<Attempt>, Receiver<Told>) {
+    fn at_a_door() -> (Sender<Asked>, Receiver<Told>) {
         let (ours, theirs) = UnixStream::pair().unwrap();
         let (asks, asked) = channel();
         let (tells, told) = channel();
@@ -191,12 +263,12 @@ mod tests {
         (asks, told)
     }
 
-    fn attempt(password: &str, desktop: &str) -> Attempt {
-        Attempt {
+    fn attempt(password: &str, desktop: &str) -> Asked {
+        Asked::Attempt(Attempt {
             user: "ada".to_owned(),
             password: Secret::of(password),
             desktop: desktop.to_owned(),
-        }
+        })
     }
 
     #[test]
@@ -213,5 +285,44 @@ mod tests {
 
             assert_eq!(told.recv().unwrap(), answer);
         }
+    }
+
+    #[test]
+    fn a_password_that_has_run_out_is_changed_question_by_question_and_one_can_give_up_in_between()
+    {
+        let (asks, told) = at_a_door();
+        let prompt = |step, prompt: &str| Told::Change {
+            step,
+            said: Vec::new(),
+            prompt: prompt.to_owned(),
+        };
+        let answer = |step, typed: &str| Asked::Answer {
+            step,
+            secret: Secret::of(typed),
+        };
+
+        asks.send(attempt("run out", "vde")).unwrap();
+
+        assert_eq!(told.recv().unwrap(), prompt(1, "New password:"));
+
+        asks.send(Asked::Cancel).unwrap();
+        asks.send(answer(1, "newer")).unwrap();
+        asks.send(attempt("run out", "vde")).unwrap();
+
+        assert_eq!(told.recv().unwrap(), prompt(3, "New password:"));
+
+        asks.send(answer(1, "newer")).unwrap();
+        asks.send(answer(3, "newer")).unwrap();
+
+        assert_eq!(told.recv().unwrap(), prompt(4, "Retype new password:"));
+
+        asks.send(answer(3, "newer")).unwrap();
+        asks.send(answer(4, "newer again")).unwrap();
+
+        assert_eq!(told.recv().unwrap(), Told::Changed { said: Vec::new() });
+
+        asks.send(attempt("right", "vde")).unwrap();
+
+        assert_eq!(told.recv().unwrap(), Told::Begins);
     }
 }

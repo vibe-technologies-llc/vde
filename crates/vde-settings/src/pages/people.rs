@@ -5,17 +5,20 @@ use std::{
     io,
     os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
-    process,
+    process::{self, Command, Stdio},
     rc::Rc,
     thread,
 };
 
 use vde_core::{Picture, Secret, Size, covering};
-use vde_password::{People as Known, administrators, picture_of};
+use vde_password::{
+    People as Known, administrators, may_log_in_by_themselves, picture_of,
+    who_logs_in_by_themselves,
+};
 use vde_status::{Account, AccountDeed, Asks, Served, accounts};
 use vde_toolkit::{
-    Desk, Dialog, Drawn, Element, Post, SecretTyping, Setting, Tone, Typing,
-    widgets::{Icon, Ink, Question, mixed},
+    Desk, Dialog, Drawn, Drops, Element, Post, SecretTyping, Setting, Tone, Typing,
+    widgets::{Entry, Icon, Ink, Question, mixed},
 };
 use vde_words::common;
 
@@ -51,12 +54,20 @@ pub enum Asked {
     AskToRemove(u32),
     Remove(u32, bool),
     Failed(String),
+    LogsInByItself(Option<String>),
 }
 
 #[derive(Clone, Debug, Default)]
 pub struct Local {
     pub me: Option<u32>,
     pub people: Vec<Account>,
+    pub by_itself: Option<ByItself>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ByItself {
+    pub named: Option<String>,
+    pub offered: Vec<String>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -220,6 +231,8 @@ impl People {
 
             Asked::Failed(told) => desk.say(told),
 
+            Asked::LogsInByItself(name) => asks_to_log_in_by_itself(name, desk.post()),
+
             Asked::AskToRemove(number) => {
                 if let Some(question) = self.removal(number) {
                     desk.ask(question);
@@ -367,7 +380,8 @@ impl People {
             | Asked::ChoosePicture
             | Asked::AskToRemove(_)
             | Asked::Confirm
-            | Asked::Failed(_) => {}
+            | Asked::Failed(_)
+            | Asked::LogsInByItself(_) => {}
         }
 
         None
@@ -681,9 +695,114 @@ pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {
         );
     }
 
+    if let Some(by_itself) = &page.local.by_itself {
+        sheet.group("", vec![row_of_by_itself(page, by_itself)]);
+        sheet.free(
+            "",
+            Element::prose(words::people_by_itself_means(), Tone::Faint),
+        );
+    }
+
     if matches!(page.service, Some(None)) {
         sheet.free("", Element::prose(words::people_no_service(), Tone::Faint));
     }
+}
+
+fn row_of_by_itself(page: &People, by_itself: &ByItself) -> Row {
+    let called = |name: &str| {
+        page.members()
+            .into_iter()
+            .find(|one| one.name == name)
+            .map_or_else(|| name.to_owned(), |one| one.called.clone())
+    };
+    let choice = |name: Option<&String>| Entry {
+        means: Message::People(Asked::LogsInByItself(name.cloned())),
+        icon: if name == by_itself.named.as_ref() {
+            Icon::Check
+        } else {
+            Icon::Blank
+        },
+        text: name.map_or_else(|| words::people_nobody().to_owned(), |name| called(name)),
+        about: String::new(),
+        chords: Vec::new(),
+        marked: None,
+    };
+    let entries: Vec<Entry<Message>> = std::iter::once(choice(None))
+        .chain(by_itself.offered.iter().map(|name| choice(Some(name))))
+        .collect();
+    let chosen = by_itself
+        .named
+        .as_deref()
+        .map_or_else(|| words::people_nobody().to_owned(), called);
+
+    row(
+        words::people_by_itself(),
+        words::people_by_itself_about(),
+        Setting::Drops {
+            text: chosen,
+            drops: Drops::Menu(Rc::new(move || vec![entries.clone()])),
+        },
+        None,
+    )
+}
+
+fn arguments_of_the_helper(name: Option<&str>) -> Vec<&str> {
+    std::iter::once("login").chain(name).collect()
+}
+
+fn asks_to_log_in_by_itself(name: Option<String>, post: Post<Message>) {
+    const DISMISSED: i32 = 126;
+
+    if cfg!(test) {
+        return;
+    }
+
+    thread::spawn(move || {
+        let ended = env::current_exe().and_then(|own| {
+            Command::new("pkexec")
+                .arg("--disable-internal-agent")
+                .arg(own.with_file_name("vde-helper"))
+                .args(arguments_of_the_helper(name.as_deref()))
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .status()
+        });
+        let is_told = ended
+            .as_ref()
+            .is_ok_and(|status| status.success() || status.code() == Some(DISMISSED));
+
+        if !is_told {
+            post.send(Message::People(Asked::Failed(
+                words::people_by_itself_failed().to_owned(),
+            )));
+        }
+
+        look_at_those_known(post);
+    });
+}
+
+fn by_itself_here() -> Option<ByItself> {
+    const DISPLAY_MANAGER: &str = "/etc/systemd/system/display-manager.service";
+
+    let is_ours = fs::read_link(DISPLAY_MANAGER)
+        .is_ok_and(|to| to.file_name().is_some_and(|name| name == "vde-dm.service"));
+
+    if !is_ours {
+        return None;
+    }
+
+    let offered = Known::here()
+        .ok()?
+        .who_may_log_in()
+        .filter(|person| may_log_in_by_themselves(person))
+        .map(|person| person.name.clone())
+        .collect();
+    let named = who_logs_in_by_themselves().unwrap_or_else(|error| {
+        eprintln!("vde-settings: {error}");
+        None
+    });
+
+    Some(ByItself { named, offered })
 }
 
 fn row(name: &str, about: &str, control: Setting<Message>, undo: Option<Message>) -> Row {
@@ -1049,6 +1168,7 @@ fn look_at_those_known(post: Post<Message>) {
         let local = Local {
             me: me.map(|me| me.number),
             people,
+            by_itself: by_itself_here(),
         };
 
         post.send(Message::People(Asked::Local(Box::new(local))));
@@ -1141,7 +1261,10 @@ mod tests {
     use vde_status::{Account, AccountDeed, NotDone, Served};
     use vde_toolkit::{Desk, Element, Setting};
 
-    use super::{Asked, Local, Meant, People, fill, made_small, suggested_name};
+    use super::{
+        Asked, ByItself, Local, Meant, People, arguments_of_the_helper, fill, made_small,
+        suggested_name,
+    };
     use crate::{
         SettingsApp,
         sheet::{Body, Sheet},
@@ -1168,6 +1291,7 @@ mod tests {
             local: Local {
                 me: Some(1000),
                 people: everybody(false),
+                by_itself: None,
             },
             service: Some(service),
             ..People::default()
@@ -1419,5 +1543,63 @@ mod tests {
         assert!(made_small(&folder.join("nothing.png"), Some(&folder)).is_err());
 
         fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn who_logs_in_by_themselves_is_chosen_from_those_who_can_and_only_where_that_is_ours_to_do() {
+        let row_name = "Log in without a password";
+        let chosen = |by_itself: Option<ByItself>| {
+            let mut people = page(Some(everybody(true)));
+
+            people.local.by_itself = by_itself;
+
+            let app = SettingsApp {
+                people,
+                ..SettingsApp::default()
+            };
+            let mut sheet = Sheet::of(&app.settings);
+
+            fill(&mut sheet, &app);
+            sheet
+                .groups
+                .into_iter()
+                .flat_map(|group| match group.body {
+                    Body::Rows(rows) => rows,
+                    Body::Free(_) => Vec::new(),
+                })
+                .find(|row| row.name == row_name)
+                .map(|row| match row.element {
+                    Element::Setting {
+                        control: Setting::Drops { text, .. },
+                        ..
+                    } => text,
+                    _ => panic!("the row is no list to choose from"),
+                })
+        };
+        let offered = vec!["zoe".to_owned()];
+
+        assert_eq!(chosen(None), None);
+        assert_eq!(
+            chosen(Some(ByItself {
+                named: None,
+                offered: offered.clone(),
+            }))
+            .as_deref(),
+            Some("Nobody")
+        );
+        assert_eq!(
+            chosen(Some(ByItself {
+                named: Some("zoe".to_owned()),
+                offered,
+            }))
+            .as_deref(),
+            Some("Zoe Adams")
+        );
+    }
+
+    #[test]
+    fn the_helper_is_told_who_and_nothing_where_it_is_nobody() {
+        assert_eq!(arguments_of_the_helper(Some("zoe")), ["login", "zoe"]);
+        assert_eq!(arguments_of_the_helper(None), ["login"]);
     }
 }

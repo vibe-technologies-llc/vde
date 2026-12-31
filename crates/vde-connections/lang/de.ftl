@@ -12,6 +12,7 @@ by-cable-without-internet = Per Kabel, ohne Internet
 not-connected = Nicht verbunden
 connecting = Verbindung wird hergestellt …
 needs-an-account = Benötigt ein Konto
+needs-a-certificate = Benötigt ein Zertifikat
 password = Passwort
 password-hint = Mindestens 8 Zeichen. Eingabe verbindet, Esc bricht ab.
 password-of = Das Passwort von { $name }

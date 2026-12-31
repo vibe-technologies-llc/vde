@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use vde_toolkit::{
-    Blank, Chip, Drawn, Element, Quick, Text, Tone,
+    Blank, Chip, Drawn, Element, Quick, Room, Row, Text, Tone,
     widgets::{Icon, Size},
 };
 
@@ -51,13 +51,65 @@ pub fn framed<M: Clone>(
     ])
 }
 
-pub fn said<M>(text: impl Into<String>, tone: Tone) -> Element<M> {
-    let prose = Element::Prose(Text {
+pub fn opened<M>(row: Row<M>, inside: Element<M>) -> Element<M> {
+    const ASIDE: f32 = 8.0;
+    const BELOW: f32 = 10.0;
+
+    let room = Room {
+        before: ASIDE,
+        after: ASIDE,
+        above: 2.0,
+        below: BELOW,
+    };
+
+    Quick::Opened(Element::stacked(vec![
+        Quick::Row(row).into(),
+        Element::Around(room, Box::new(inside)),
+    ]))
+    .into()
+}
+
+pub fn under_the_name<M>(trouble: Option<&str>, parts: Vec<Element<M>>) -> Element<M> {
+    let wrong = trouble.map(|why| {
+        Element::beside(vec![
+            where_the_sign_is(Some(Icon::Trouble)),
+            small(why, Tone::Danger),
+        ])
+    });
+    let hung = Element::beside(vec![where_the_sign_is(None), Element::column(parts)]);
+
+    Element::column(wrong.into_iter().chain([hung]).collect())
+}
+
+fn where_the_sign_is<M>(sign: Option<Icon>) -> Element<M> {
+    const WIDE: f32 = 17.0;
+    const TALL: f32 = 19.0;
+    const SIDE: f32 = 15.0;
+
+    Element::Drawn(Drawn {
+        wide: Some(WIDE),
+        tall: TALL,
+        draw: Rc::new(move |within, on| {
+            let (ink, ground) = (on.wear.danger, on.wear.raised);
+
+            if let Some(sign) = sign {
+                on.icon_within(within, SIDE, sign, ink, ground);
+            }
+        }),
+    })
+}
+
+pub fn small<M>(text: impl Into<String>, tone: Tone) -> Element<M> {
+    Element::Prose(Text {
         text: text.into(),
         size: Size::Small,
         tone,
         is_bold: false,
-    });
+    })
+}
+
+pub fn said<M>(text: impl Into<String>, tone: Tone) -> Element<M> {
+    let prose = small(text, tone);
     let said = if tone == Tone::Danger {
         Element::beside(vec![trouble(), prose])
     } else {

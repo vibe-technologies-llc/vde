@@ -1,12 +1,13 @@
 use std::{collections::HashMap, thread, time::Duration};
 
-use zbus::{MatchRule, Message, Variant, block_on, connection::Builder, message::Type};
+use zbus::{Connection, MatchRule, Message, Variant, block_on, connection::Builder, message::Type};
 
 use crate::signals::Ears;
 
 const NOTIFICATIONS: &str = "org.freedesktop.Notifications";
 const NOTIFICATIONS_AT: &str = "/org/freedesktop/Notifications";
 const DEFAULT: &str = "default";
+const DBUS: &str = "org.freedesktop.DBus";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Tidings {
@@ -42,17 +43,32 @@ impl Tidings {
         });
     }
 
+    pub fn left(&self, entry: &str, instead_of: u32) -> zbus::Result<u32> {
+        block_on(async { self.left_on(&session().await?, entry, instead_of).await })
+    }
+
+    async fn left_on(&self, bus: &Connection, entry: &str, instead_of: u32) -> zbus::Result<u32> {
+        until_somebody_shows_them(bus).await?;
+
+        self.shown_on(bus, entry, instead_of).await
+    }
+
     async fn told_and_awaited(&self, entry: &str) -> zbus::Result<Heeded> {
-        const LONGEST_ANSWER: Duration = Duration::from_secs(5);
+        let bus = session().await?;
+        let ears = Ears::open(&bus, [heard_from_them()?]).await?;
+        let number = self.shown_on(&bus, entry, 0).await?;
+
+        let heeded = awaited(ears, number).await;
+
+        drop(bus);
+        Ok(heeded)
+    }
+
+    async fn shown_on(&self, bus: &Connection, entry: &str, instead_of: u32) -> zbus::Result<u32> {
         const URGENT: u8 = 2;
         const USUAL: u8 = 1;
         const AS_USUAL: i32 = -1;
 
-        let bus = Builder::session()
-            .method_timeout(LONGEST_ANSWER)
-            .build()
-            .await?;
-        let ears = Ears::open(&bus, [heard_from_them()?]).await?;
         let hints = HashMap::from([
             ("desktop-entry", Variant::from(entry)),
             (
@@ -66,31 +82,25 @@ impl Tidings {
             &[DEFAULT, &self.does]
         };
 
-        let number = bus
-            .call_method(
-                Some(NOTIFICATIONS),
-                NOTIFICATIONS_AT,
-                Some(NOTIFICATIONS),
-                "Notify",
-                &(
-                    self.program.as_str(),
-                    0_u32,
-                    self.icon.as_str(),
-                    self.title.as_str(),
-                    self.body.as_str(),
-                    actions,
-                    hints,
-                    AS_USUAL,
-                ),
-            )
-            .await?
-            .body()
-            .deserialize()?;
-
-        let heeded = awaited(ears, number).await;
-
-        drop(bus);
-        Ok(heeded)
+        bus.call_method(
+            Some(NOTIFICATIONS),
+            NOTIFICATIONS_AT,
+            Some(NOTIFICATIONS),
+            "Notify",
+            &(
+                self.program.as_str(),
+                instead_of,
+                self.icon.as_str(),
+                self.title.as_str(),
+                self.body.as_str(),
+                actions,
+                hints,
+                AS_USUAL,
+            ),
+        )
+        .await?
+        .body()
+        .deserialize()
     }
 }
 
@@ -114,6 +124,48 @@ impl Awaited {
             _ => None,
         }
     }
+}
+
+async fn session() -> zbus::Result<Connection> {
+    const LONGEST_ANSWER: Duration = Duration::from_secs(5);
+
+    Builder::session()
+        .method_timeout(LONGEST_ANSWER)
+        .build()
+        .await
+}
+
+async fn until_somebody_shows_them(bus: &Connection) -> zbus::Result<()> {
+    let comes = MatchRule::builder()
+        .msg_type(Type::Signal)
+        .sender(DBUS)
+        .member("NameOwnerChanged")
+        .arg(0, NOTIFICATIONS)
+        .build()?;
+    let ears = Ears::open(bus, [comes]).await?;
+    let is_there: bool = bus
+        .call_method(
+            Some(DBUS),
+            "/org/freedesktop/DBus",
+            Some(DBUS),
+            "NameHasOwner",
+            &NOTIFICATIONS,
+        )
+        .await?
+        .body()
+        .deserialize()?;
+
+    if !is_there {
+        ears.hear(|message| {
+            message
+                .body()
+                .deserialize::<(String, String, String)>()
+                .map_or(true, |(_, _, owner)| owner.is_empty())
+        })
+        .await;
+    }
+
+    Ok(())
 }
 
 fn heard_from_them() -> zbus::Result<MatchRule<'static>> {
@@ -159,9 +211,35 @@ fn said_in(message: &Message) -> Option<(String, u32, String)> {
 
 #[cfg(test)]
 mod tests {
-    use zbus::Message;
+    use std::{collections::HashMap, sync::mpsc, thread, time::Duration};
 
-    use super::{Awaited, Heeded, NOTIFICATIONS, NOTIFICATIONS_AT, said_in};
+    use zbus::{Message, OwnedVariant, block_on, interface};
+
+    use super::{Awaited, Heeded, NOTIFICATIONS, NOTIFICATIONS_AT, Tidings, said_in};
+    use crate::private_bus::Bus;
+
+    struct Shows(mpsc::Sender<(u32, String, u8)>);
+
+    #[interface(name = "org.freedesktop.Notifications")]
+    impl Shows {
+        #[allow(clippy::too_many_arguments)]
+        fn notify(
+            &self,
+            _program: String,
+            instead_of: u32,
+            _icon: String,
+            title: String,
+            _body: String,
+            _actions: Vec<String>,
+            hints: HashMap<String, OwnedVariant>,
+            _lasts: i32,
+        ) -> u32 {
+            let urgency = u8::try_from(&hints["urgency"]).unwrap();
+
+            let _ = self.0.send((instead_of, title, urgency));
+            7
+        }
+    }
 
     fn heard(awaited: &mut Awaited, message: &Message) -> Option<Heeded> {
         let (member, number, said) = said_in(message).unwrap();
@@ -202,5 +280,43 @@ mod tests {
         };
 
         assert_eq!(heard(&mut awaited, &closed), Some(Heeded::PutAway));
+    }
+
+    #[test]
+    fn what_is_left_for_the_person_waits_for_somebody_who_shows_it() {
+        let bus = Bus::new("left");
+        let (says, said) = mpsc::channel();
+        let (numbers, number) = mpsc::channel();
+        let ours = bus.joined();
+
+        thread::spawn(move || {
+            let notice = Tidings {
+                title: "Look".to_owned(),
+                is_urgent: true,
+                ..Tidings::default()
+            };
+
+            numbers
+                .send(block_on(notice.left_on(&ours, "vde-lock", 4)).unwrap())
+                .unwrap();
+        });
+
+        assert!(number.recv_timeout(Duration::from_millis(300)).is_err());
+
+        let theirs = bus.joined();
+
+        block_on(async {
+            theirs
+                .object_server()
+                .at(NOTIFICATIONS_AT, Shows(says))
+                .await
+                .unwrap();
+            theirs.request_name(NOTIFICATIONS).await.unwrap();
+        });
+
+        let patience = Duration::from_secs(5);
+
+        assert_eq!(number.recv_timeout(patience).unwrap(), 7);
+        assert_eq!(said.try_recv().unwrap(), (4, "Look".to_owned(), 2));
     }
 }

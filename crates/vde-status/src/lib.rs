@@ -12,11 +12,13 @@ mod drives;
 mod emblems;
 mod guard;
 mod joining;
+mod kept_tunnel;
 mod leaving;
 mod listening;
 mod missed;
 mod network;
 mod ongoing;
+mod openvpn;
 mod patience;
 mod playing;
 #[cfg(test)]
@@ -26,6 +28,7 @@ mod profiles;
 mod progress;
 mod region;
 mod said;
+mod secret_agent;
 mod served;
 mod signals;
 mod sound;
@@ -52,16 +55,19 @@ pub use crate::{
     emblems::{Emblem, Emblems, MenuLine, OfEmblems},
     guard::{Guard, Guarded, Held},
     joining::{Joining, Login, Protection, Server, Way as EapWay},
+    kept_tunnel::{KeptPeer, KeptTunnel, PeerChange, Preshared, TunnelChange},
     leaving::Leaving,
     listening::Ear,
     missed::{Image, Missed, Notice, Notices, Said},
     network::{Link, Network, Radios},
     ongoing::{AllOngoing, AskedOfOngoing, Ongoing, TellsOngoing},
+    openvpn::{Fault as OpenVpnFault, NotAdded, NotImported, OpenVpn},
     playing::{Play, Players, Playing, Timeline},
     profile::{Family, Medium, Metered, Method, Profile, Proxy, Saved, Values, is_a_server},
     profiles::{PowerProfiles, Profiles},
     progress::Progress,
     region::{Region, RegionDeed, region},
+    secret_agent::{VpnReply, VpnSignIn, Wanted},
     served::{Asks, NotDone, Told as Served},
     signals::names_that_leave,
     sound::{Card, Device, Error as SoundError, Listener, Mixer, Of, Player, Sound, Way},

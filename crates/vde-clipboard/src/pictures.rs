@@ -1,7 +1,7 @@
 use std::{
     fs::{self, File},
     path::Path,
-    sync::Arc,
+    sync::{Arc, OnceLock},
     time::{Duration, SystemTime},
 };
 
@@ -188,11 +188,21 @@ fn files(paths: &[&str]) -> Arc<Copied> {
     })
 }
 
+fn pictures_copied() -> [Arc<Copied>; 2] {
+    static MADE_ONCE: OnceLock<[Arc<Copied>; 2]> = OnceLock::new();
+
+    MADE_ONCE
+        .get_or_init(|| [picture((1040, 672)), picture((1552, 720))])
+        .clone()
+}
+
 fn kept() -> Arc<Keeper> {
     let keeper = Arc::<Keeper>::default();
     let mut shelf = Shelf::with(Pinned::nowhere());
     let minutes = |minutes: u64| SystemTime::now().checked_sub(Duration::from_secs(60 * minutes));
     let long = files(&["/lake/North-shore-walking-map-with-every-path-and-bench-final-2.pdf"]);
+
+    let [jetty, hill] = pictures_copied();
 
     let all = [
         (
@@ -202,7 +212,7 @@ fn kept() -> Arc<Keeper> {
         ),
         (text("https://northtrails.example/lake-arden"), "heron", 2),
         (text("#C4A7E7"), "shot", 4),
-        (picture((1040, 672)), "shot", 9),
+        (jetty, "shot", 9),
         (text(SUNRISE), "editor", 22),
         (
             files(&["/lake/lake-map.pdf", "/lake/tides.ods", "/lake/jetty.jpg"]),
@@ -211,7 +221,7 @@ fn kept() -> Arc<Keeper> {
         ),
         (text(FERRY), "heron", 60),
         (text("NT-4471-QK"), "keyring", 90),
-        (picture((1552, 720)), "heron", 100),
+        (hill, "heron", 100),
         (text("tar -xzf lake-maps.tar.gz && ls"), "tasks", 180),
         (long, "files", 190),
         (text("€ 184.00"), "heron", 200),
@@ -263,32 +273,68 @@ fn kept() -> Arc<Keeper> {
     keeper
 }
 
+fn drawn(look: Look) {
+    fs::create_dir_all(INTO).unwrap();
+    vde_words::settle(Some(look.language));
+
+    Stage {
+        renderer: &Renderer::open_to_draw().unwrap(),
+        look,
+    }
+    .takes_all();
+}
+
 #[test]
 #[ignore = "needs a GPU"]
-fn every_state_is_drawn_to_look_at() {
-    let renderer = Renderer::open_to_draw().unwrap();
-    let look = |name, appearance, text, language| Look {
-        name,
-        appearance,
-        text,
-        language,
-    };
+fn every_state_is_drawn_to_look_at_while_it_is_dark() {
+    drawn(Look {
+        name: "dark",
+        appearance: Appearance::Dark,
+        text: 1.0,
+        language: Language::English,
+    });
+}
 
-    fs::create_dir_all(INTO).unwrap();
+#[test]
+#[ignore = "needs a GPU"]
+fn every_state_is_drawn_to_look_at_while_it_is_light() {
+    drawn(Look {
+        name: "light",
+        appearance: Appearance::Light,
+        text: 1.0,
+        language: Language::English,
+    });
+}
 
-    for look in [
-        look("dark", Appearance::Dark, 1.0, Language::English),
-        look("light", Appearance::Light, 1.0, Language::English),
-        look("large", Appearance::Dark, 1.5, Language::English),
-        look("german", Appearance::Dark, 1.0, Language::German),
-        look("arabic", Appearance::Dark, 1.0, Language::Arabic),
-    ] {
-        vde_words::settle(Some(look.language));
+#[test]
+#[ignore = "needs a GPU"]
+fn every_state_is_drawn_to_look_at_while_its_text_is_large() {
+    drawn(Look {
+        name: "large",
+        appearance: Appearance::Dark,
+        text: 1.5,
+        language: Language::English,
+    });
+}
 
-        Stage {
-            renderer: &renderer,
-            look,
-        }
-        .takes_all();
-    }
+#[test]
+#[ignore = "needs a GPU"]
+fn every_state_is_drawn_to_look_at_while_it_speaks_german() {
+    drawn(Look {
+        name: "german",
+        appearance: Appearance::Dark,
+        text: 1.0,
+        language: Language::German,
+    });
+}
+
+#[test]
+#[ignore = "needs a GPU"]
+fn every_state_is_drawn_to_look_at_while_it_speaks_arabic() {
+    drawn(Look {
+        name: "arabic",
+        appearance: Appearance::Dark,
+        text: 1.0,
+        language: Language::Arabic,
+    });
 }

@@ -3,10 +3,10 @@ use std::{process::ExitCode, rc::Rc, sync::Arc};
 use vde_core::{Chord, Key, Modifiers, Picture, Pixels, Rect, Rgb, Secret, Size};
 use vde_theme::Appearance;
 use vde_toolkit::{
-    App, Button, Canvas, Cell, Choice, Chosen, Column, Command, Crumb, Desk, Dialog, Drawn,
-    Element, Face, Fold, Folded, Footed, Greeting, Guest, Head, Item, Line, Many, Offer, Offers,
-    PasswordPill, Pick, Picks, Piece, Said, SecretTyping, Setting, Stepper, Stroke, Swatch, Tag,
-    Tone, Tried, Word,
+    App, Area, Button, Canvas, Cell, Choice, Chosen, Column, Command, Crumb, Desk, Dialog, Drawn,
+    Element, Face, Fold, Folded, Footed, Greeting, Ground, Guest, Head, Item, Line, Many, Offer,
+    Offers, PasswordPill, Pick, Picks, Piece, Ruled, Said, SecretTyping, Setting, Stepper, Stroke,
+    Swatch, Tag, Tone, Tried, Way, Wide, Word,
     document::{Action, Document},
     widgets::{Icon, Number, Question},
 };
@@ -119,6 +119,7 @@ impl Gallery {
                 gives: None,
             }),
             naming: None,
+            named: None,
         })
     }
 
@@ -129,7 +130,52 @@ impl Gallery {
             means: Message::Tab(place),
         };
 
-        Element::Segmented(vec![choice(0, "Look"), choice(1, "Words")], Some(self.tab))
+        let parts = Element::Segmented(vec![choice(0, "Look"), choice(1, "Words")], Some(self.tab));
+
+        Element::column(vec![parts, self.ruled_sheet()])
+    }
+
+    fn ruled_sheet(&self) -> Element<Message> {
+        const RAIL: f32 = 110.0;
+
+        let cell = |key: &str, ground, wide, inner| {
+            Element::from(Area {
+                ground: Ground::Ruled(ground),
+                wide,
+                around: (12.0, 4.0),
+                least: 36.0,
+                ..Area::of(key, inner)
+            })
+        };
+        let line = |key: &str, ground, typed: Element<Message>, answer: &str| {
+            Element::Several(
+                Way::Joined,
+                vec![
+                    cell(key, ground, Wide::Stretched, typed),
+                    cell(
+                        answer,
+                        Ruled::Rail,
+                        Wide::Fixed(RAIL),
+                        Element::text(answer),
+                    ),
+                ],
+            )
+        };
+        let field = Element::typing("ruled", &self.name, Message::Name);
+
+        Element::ruled(
+            RAIL,
+            Element::stacked(vec![
+                line("first", Ruled::Page, Element::text("2 400 / 12"), "200"),
+                line(
+                    "written",
+                    Ruled::Written,
+                    field.framed_by_what_holds_it(),
+                    "12",
+                ),
+                line("wrong", Ruled::Wrong, Element::text("42 / 0"), ""),
+            ]),
+        )
     }
 
     fn folding(&self) -> Element<Message> {
@@ -481,6 +527,15 @@ impl App for Gallery {
             Element::Crumbs(crumbs, Some(Message::Greet)),
             Element::Heads(heads),
             line,
+            Element::heading("A part that takes what is left"),
+            Element::row(vec![
+                Element::button("Beside it", Message::Greet),
+                Element::Filling(Rc::new(|rect, on| {
+                    let raised = on.wear.raised;
+
+                    on.fill(rect, raised, on.of(6.0));
+                })),
+            ]),
             Element::heading("A picture, zoomed with Ctrl and the wheel"),
             Element::Canvas(Canvas {
                 key: "shades".to_owned(),

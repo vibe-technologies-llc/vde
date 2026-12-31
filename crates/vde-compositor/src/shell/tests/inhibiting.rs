@@ -91,6 +91,10 @@ fn the_focused_window_fills_the_screen_and_all_are_put_away_and_come_back() {
 
     desk.shell.turn_the_focused(Placement::Fullscreen);
 
+    let waits_until = desk.shell.has_to_look_at().unwrap();
+
+    desk.at(waits_until);
+
     assert_ne!(desk.areas(), areas);
 
     desk.shell.turn_the_focused(Placement::Fullscreen);

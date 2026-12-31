@@ -23,6 +23,13 @@ type Unit = (
     OwnedObjectPath,
 );
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Whose {
+    #[default]
+    Yours,
+    TheSystems,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Standing {
     HasFailed,
@@ -32,6 +39,7 @@ pub enum Standing {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Service {
+    pub whose: Whose,
     pub unit: String,
     pub name: String,
     pub standing: Standing,
@@ -53,35 +61,49 @@ impl Service {
     }
 
     pub fn can_be_turned(&self) -> bool {
-        const NEEDED: [&str; 3] = ["dbus.service", "dbus-broker.service", "init.service"];
+        const NEEDED_BY_YOU: [&str; 3] = ["dbus.service", "dbus-broker.service", "init.service"];
 
-        !NEEDED.contains(&self.unit.as_str())
+        match self.whose {
+            Whose::Yours => !NEEDED_BY_YOU.contains(&self.unit.as_str()),
+            Whose::TheSystems => !vde_work::is_needed(&self.unit),
+        }
     }
 }
 
-pub fn are_asked_for(post: Post<Message>) {
-    thread::spawn(move || match block_on(all()) {
-        Ok(services) => post.send(Message::Services(services.into())),
+pub fn are_asked_for(whose: Whose, post: Post<Message>) {
+    if cfg!(test) {
+        return;
+    }
 
-        Err(error) => post.send(Message::NoServices(error.to_string())),
+    thread::spawn(move || match block_on(all(whose)) {
+        Ok(services) => post.send(Message::Services(whose, services.into())),
+
+        Err(error) => post.send(Message::NoServices(whose, error.to_string())),
     });
 }
 
 pub fn is_ordered(unit: String, order: Order, post: Post<Message>) {
+    if cfg!(test) {
+        return;
+    }
+
     thread::spawn(move || {
         if let Err(error) = block_on(ordered(&unit, order)) {
             post.send(Message::Failed(error.to_string()));
         }
 
-        are_asked_for(post);
+        are_asked_for(Whose::Yours, post);
     });
 }
 
-async fn all() -> zbus::Result<Vec<Service>> {
+async fn all(whose: Whose) -> zbus::Result<Vec<Service>> {
     const PATTERNS: [&str; 1] = ["*.service"];
     const ANY: [&str; 0] = [];
 
-    let bus = Connection::session().await?;
+    let bus = match whose {
+        Whose::Yours => Connection::session().await?,
+        Whose::TheSystems => Connection::system().await?,
+    };
     let manager = manager_on(&bus).await?;
     let units: Vec<Unit> = manager
         .call("ListUnitsByPatterns", &(&ANY[..], &PATTERNS[..]))
@@ -93,7 +115,7 @@ async fn all() -> zbus::Result<Vec<Service>> {
 
     let mut services: Vec<(Service, OwnedObjectPath)> = units
         .into_iter()
-        .filter_map(|unit| told(unit, &begin))
+        .filter_map(|unit| told(unit, &begin, whose))
         .collect();
 
     for (service, path) in &mut services {
@@ -123,7 +145,11 @@ fn beginning(files: &[(String, String)]) -> HashMap<&str, bool> {
         .collect()
 }
 
-fn told(unit: Unit, begin: &HashMap<&str, bool>) -> Option<(Service, OwnedObjectPath)> {
+fn told(
+    unit: Unit,
+    begin: &HashMap<&str, bool>,
+    whose: Whose,
+) -> Option<(Service, OwnedObjectPath)> {
     const OF_PROGRAMS: &str = "app-";
 
     let (unit, name, loaded, active, sub, _, path, ..) = unit;
@@ -141,6 +167,7 @@ fn told(unit: Unit, begin: &HashMap<&str, bool>) -> Option<(Service, OwnedObject
     is_worth_telling.then(|| {
         (
             Service {
+                whose,
                 name: if name.trim().is_empty() || name == unit {
                     named_by_its_unit(&unit).to_owned()
                 } else {
@@ -226,7 +253,7 @@ async fn manager_on(bus: &Connection) -> zbus::Result<Proxy<'static>> {
 mod tests {
     use zbus::block_on;
 
-    use super::{all, named_by_its_unit};
+    use super::{Whose, all, named_by_its_unit};
 
     #[test]
     fn a_service_without_a_name_is_called_as_its_unit_and_one_of_the_bus_as_it_is_called_there() {
@@ -242,7 +269,7 @@ mod tests {
     #[test]
     #[ignore = "reads what runs for whoever looks at it, and changes nothing"]
     fn the_services_of_this_session_are_listed() {
-        for service in block_on(all()).unwrap() {
+        for service in block_on(all(Whose::Yours)).unwrap() {
             println!("{service:?}");
         }
     }

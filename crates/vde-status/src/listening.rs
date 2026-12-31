@@ -16,16 +16,25 @@ use crate::sound::{Error, Line};
 pub enum Ear {
     Computer,
     Microphone,
+    Source(u32),
 }
 
 impl Ear {
     pub const RATE: u32 = 48_000;
     pub const CHANNELS: u8 = 2;
 
-    const fn source(self) -> &'static CStr {
+    const fn source(self) -> (Option<u32>, Option<&'static CStr>) {
         match self {
-            Self::Computer => c"@DEFAULT_MONITOR@",
-            Self::Microphone => DEFAULT_SOURCE,
+            Self::Computer => (None, Some(c"@DEFAULT_MONITOR@")),
+            Self::Microphone => (None, Some(DEFAULT_SOURCE)),
+            Self::Source(index) => (Some(index), None),
+        }
+    }
+
+    const fn heard_for(self) -> &'static CStr {
+        match self {
+            Self::Computer | Self::Microphone => c"Film of the screen",
+            Self::Source(_) => c"Film of the camera",
         }
     }
 
@@ -43,7 +52,9 @@ impl Line {
         let samples = Ear::RATE as usize * AT_ONCE.as_millis() as usize / 1000;
         let mut props = Props::new();
 
-        props.set(Prop::MediaName, c"Film of the screen");
+        props.set(Prop::MediaName, ear.heard_for());
+
+        let (source_index, source_name) = ear.source();
 
         let stream = self.asked::<CreateRecordStreamReply>(&Command::CreateRecordStream(
             RecordStreamParams {
@@ -53,7 +64,8 @@ impl Line {
                     sample_rate: Ear::RATE,
                 },
                 channel_map: ChannelMap::stereo(),
-                source_name: Some(ear.source().to_owned()),
+                source_index,
+                source_name: source_name.map(CStr::to_owned),
                 buffer_attr: BufferAttr {
                     max_length: u32::MAX,
                     fragment_size: (samples * usize::from(Ear::CHANNELS) * BYTES) as u32,

@@ -13,7 +13,7 @@ use rustix::{
     fs::{SealFlags, SeekFrom, fcntl_get_seals, seek},
     mm::{Advice, MapFlags, ProtFlags, madvise, mmap, munmap},
 };
-use vde_core::Maps;
+use vde_core::{Copies, Maps};
 
 const WORTH_HUGE_PAGES: usize = 2 << 20;
 
@@ -26,6 +26,8 @@ struct Mapping {
 
 struct Lent(Mapping);
 
+struct Watched(Mapping);
+
 struct Filled {
     mapping: Mapping,
     ahead: Option<JoinHandle<()>>,
@@ -35,6 +37,8 @@ unsafe impl Send for Lent {}
 
 unsafe impl Sync for Lent {}
 
+unsafe impl Send for Watched {}
+
 impl Mapping {
     fn of(
         file: &File,
@@ -43,7 +47,7 @@ impl Mapping {
         protection: ProtFlags,
         flags: MapFlags,
     ) -> io::Result<Self> {
-        if !fcntl_get_seals(file)?.contains(sealed) {
+        if !sealed.is_empty() && !fcntl_get_seals(file)?.contains(sealed) {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
 
@@ -104,6 +108,26 @@ impl AsRef<[u8]> for Lent {
     }
 }
 
+impl Copies for Watched {
+    fn copy_out(&self, from: usize, into: &mut [u8]) -> bool {
+        let is_within = from
+            .checked_add(into.len())
+            .is_some_and(|end| end <= self.0.length);
+
+        if is_within {
+            unsafe {
+                ptr::copy_nonoverlapping(
+                    self.0.at.as_ptr().add(from),
+                    into.as_mut_ptr(),
+                    into.len(),
+                );
+            }
+        }
+
+        is_within
+    }
+}
+
 impl Deref for Filled {
     type Target = [u8];
 
@@ -142,11 +166,23 @@ impl Maps for Pages {
 
         Ok(Box::new(Filled::made_ready_ahead(mapping)))
     }
+
+    fn watched(&self, file: &File, length: usize) -> io::Result<Box<dyn Copies>> {
+        let mapping = Mapping::of(
+            file,
+            length,
+            SealFlags::empty(),
+            ProtFlags::READ,
+            MapFlags::SHARED,
+        )?;
+
+        Ok(Box::new(Watched(mapping)))
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::fs::File;
+    use std::{fs::File, os::unix::fs::FileExt};
 
     use rustix::fs::{MemfdFlags, SealFlags, fcntl_add_seals, ftruncate, memfd_create};
     use vde_core::Maps;
@@ -163,6 +199,22 @@ mod tests {
 
     fn again(file: &File) -> File {
         file.try_clone().unwrap()
+    }
+
+    #[test]
+    fn what_another_writes_is_copied_out_as_it_is_now_and_never_past_its_end() {
+        let file = room(8192);
+        let watched = Pages.watched(&file, 8192).unwrap();
+        let mut taken = [0; 4];
+
+        assert!(Pages.watched(&file, 8193).is_err());
+
+        file.write_all_at(b"seen", 100).unwrap();
+
+        assert!(watched.copy_out(100, &mut taken));
+        assert_eq!(&taken, b"seen");
+        assert!(!watched.copy_out(8190, &mut taken));
+        assert!(!watched.copy_out(usize::MAX, &mut taken));
     }
 
     #[test]

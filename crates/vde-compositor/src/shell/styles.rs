@@ -5,6 +5,8 @@ use vde_core::{Edge, Point, Rect, Size};
 
 use super::springs::{By, Curve, Cut, Look, Moves};
 
+const HARDLY_PAST: f64 = 0.92;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Hinge {
     pub edge: Edge,
@@ -142,8 +144,16 @@ pub fn sizes(motion: &Motion) -> Option<Sizes> {
             By::spring(55.0),
             false,
         ),
-        Movement::Hinge => (By::spring(28.0).led(0.3), By::spring(42.0), true),
-        Movement::Depth => (By::spring(21.0).led(0.6), By::spring(30.0), true),
+        Movement::Hinge => (
+            By::spring(28.0).damped(HARDLY_PAST).led(0.3),
+            By::spring(60.0),
+            true,
+        ),
+        Movement::Depth => (
+            By::spring(24.0).damped(HARDLY_PAST).led(0.5),
+            By::spring(60.0),
+            true,
+        ),
         Movement::Calm => return None,
 
         Movement::Custom => {
@@ -170,8 +180,8 @@ pub fn spreads(motion: &Motion) -> By {
     match motion.style {
         _ if motion.is_reduced() => settles(Duration::ZERO),
         Movement::Flow => By::spring(24.0).damped(0.84).led(0.45),
-        Movement::Hinge => By::spring(28.0).led(0.3),
-        Movement::Depth => By::spring(21.0).led(0.6),
+        Movement::Hinge => By::spring(28.0).damped(HARDLY_PAST).led(0.3),
+        Movement::Depth => By::spring(24.0).damped(HARDLY_PAST).led(0.5),
         Movement::Calm | Movement::Custom => settles(motion.lasts(LASTS)),
     }
 }
@@ -368,8 +378,8 @@ fn flow(case: Case, Stand { goes, card, screen }: Stand, passage: Passage) -> Pl
 fn hinge(case: Case, Stand { goes, card, screen }: Stand, passage: Passage) -> Plan {
     const INK: By = By::spring(70.0).led(0.8);
     const SNAP: By = By::spring(42.0).led(0.7);
-    const DRAWER: By = By::spring(34.0).led(0.45);
-    const MOVE: By = By::spring(28.0).led(0.3);
+    const DRAWER: By = By::spring(34.0).damped(HARDLY_PAST).led(0.45);
+    const MOVE: By = By::spring(28.0).damped(HARDLY_PAST).led(0.3);
 
     match (case, passage) {
         (Case::Window { .. }, _) => {
@@ -476,9 +486,9 @@ fn hinge(case: Case, Stand { goes, card, screen }: Stand, passage: Passage) -> P
 }
 
 fn depth(case: Case, Stand { goes, card, screen }: Stand, passage: Passage) -> Plan {
-    const FADE: By = By::spring(34.0).led(0.8);
-    const NEAR: By = By::spring(30.0).led(0.6);
-    const FAR: By = By::spring(21.0).led(0.6);
+    const FADE: By = By::spring(50.0).led(0.8);
+    const NEAR: By = By::spring(30.0).damped(HARDLY_PAST).led(0.5);
+    const FAR: By = By::spring(24.0).damped(HARDLY_PAST).led(0.5);
 
     match (case, passage) {
         (Case::Window { .. }, _) => {
@@ -535,7 +545,7 @@ fn depth(case: Case, Stand { goes, card, screen }: Stand, passage: Passage) -> P
         (Case::Menu { about }, _) => {
             let (smaller, moves) = match passage {
                 Passage::Comes => (0.93, Moves::by(NEAR).fading(FADE)),
-                Passage::Goes => (0.96, Moves::by(NEAR).fading(By::spring(36.0).led(0.6))),
+                Passage::Goes => (0.96, Moves::by(NEAR).fading(FADE)),
             };
 
             Plan::of(Look::whole(scaled(goes, smaller, about)).unseen(), moves)

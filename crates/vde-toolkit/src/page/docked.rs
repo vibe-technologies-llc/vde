@@ -330,7 +330,7 @@ impl<M: Clone> Pen<'_, '_, M> {
             });
         }
 
-        self.areas.push((who, block.key.clone()));
+        self.note_the_area(who, &block.key, slot);
         self.cards.push((who, slot, Some(block.looked_at.clone())));
         self.ring_in(who, slot, radius);
 

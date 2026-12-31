@@ -4,6 +4,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use vde_load::{State, Thread, Who};
 use vde_picture::write_a_png;
 use vde_programs::own_icons;
 use vde_toolkit::{Offscreen, config::Settings, render::Renderer, theme::Appearance};
@@ -11,8 +12,10 @@ use vde_words::Language;
 
 use crate::{
     app::{Message, Page, Span, Tasks},
+    journal::{Failure, Line, Told},
     naming::Resource,
     roster::{Key, Seen},
+    services::{Service, Standing, Whose},
     tests::{seen, services},
 };
 
@@ -45,7 +48,11 @@ impl Stage<'_> {
         let mut window = Offscreen::of(Tasks::default(), &settings, measure);
 
         window.says(Message::Icons(sign(18), sign(128)));
-        window.says(Message::Services(services().into()));
+        window.says(Message::Services(Whose::Yours, services().into()));
+        window.says(Message::Services(
+            Whose::TheSystems,
+            system_services().into(),
+        ));
         window
     }
 
@@ -79,6 +86,242 @@ impl Stage<'_> {
         }
 
         self.takes(name, &mut window);
+    }
+
+    fn takes_what_needs_the_password(&self) {
+        let theirs = |mut seen: Seen| {
+            for task in &mut seen.tasks {
+                if task.key == Key::Program("heron".to_owned()) {
+                    for process in &mut task.processes {
+                        process.person = 0;
+                    }
+                }
+            }
+
+            seen
+        };
+        let tab = seen(Instant::now(), 0)
+            .processes()
+            .find(|process| process.who.pid == 4302)
+            .unwrap()
+            .who;
+
+        for (name, width, messages) in [
+            (
+                "23-theirs",
+                960,
+                vec![
+                    Message::Goes(Page::Task(Key::Program("heron".to_owned()))),
+                    Message::LaysOpen(tab),
+                ],
+            ),
+            (
+                "23-theirs-narrow",
+                480,
+                vec![Message::Goes(Page::Processes), Message::LaysOpen(tab)],
+            ),
+            (
+                "24-asked",
+                960,
+                vec![
+                    Message::Goes(Page::Task(Key::Program("heron".to_owned()))),
+                    Message::LaysOpen(tab),
+                    Message::EndsWhatIsChosen,
+                ],
+            ),
+            (
+                "25-system-services",
+                960,
+                vec![
+                    Message::Goes(Page::Services),
+                    Message::ShowsTheServices(Whose::TheSystems),
+                ],
+            ),
+            (
+                "25-system-services-narrow",
+                480,
+                vec![
+                    Message::Goes(Page::Services),
+                    Message::ShowsTheServices(Whose::TheSystems),
+                ],
+            ),
+        ] {
+            let mut window = self.open(theirs);
+
+            window.is_sized(width, 640);
+
+            for message in messages {
+                window.says(message);
+            }
+
+            self.takes(name, &mut window);
+        }
+    }
+
+    fn takes_the_threads(&self, tab: Who) {
+        let threads = || {
+            [
+                (4302, "heron", State::Runs, 0.011),
+                (4303, "Compositor", State::Rests, 0.004),
+                (4304, "IOThread", State::Rests, 0.0),
+                (4305, "Socket Thread", State::WaitsForADisk, 0.001),
+                (4310, "StyleThread#1", State::Rests, 0.0),
+                (4311, "Renderer", State::Runs, 0.002),
+            ]
+            .map(|(number, name, state, share)| Thread {
+                number,
+                name: name.to_owned(),
+                state,
+                processor: Some(share),
+            })
+            .to_vec()
+        };
+
+        for (name, width, height, page) in [
+            ("21-threads", 960, 640, Page::Processes),
+            ("21-threads-least", 480, 480, Page::Processes),
+            (
+                "22-threads-of-a-program",
+                960,
+                640,
+                Page::Task(Key::Program("heron".to_owned())),
+            ),
+        ] {
+            let mut window = self.open(|seen| seen);
+
+            window.is_sized(width, height);
+
+            for message in [
+                Message::Goes(page),
+                Message::LaysOpen(tab),
+                Message::ShowsTheThreads(tab),
+                Message::Threads(tab, threads()),
+            ] {
+                window.says(message);
+            }
+
+            self.takes(name, &mut window);
+        }
+    }
+
+    fn takes_the_log(&self) {
+        let services = || {
+            vec![Message::ShowsTheLog(
+                Whose::Yours,
+                "tidepool.service".to_owned(),
+            )]
+        };
+        let opened = |width, lines: Vec<Line>, messages: Vec<Message>| {
+            let mut window = self.open(|seen| seen);
+
+            window.is_sized(width, 640);
+
+            for message in services() {
+                window.says(message);
+            }
+
+            let opening = window.app().log.as_ref().unwrap().opening;
+
+            if !lines.is_empty() {
+                window.says(Message::Logged(opening, Told::Lines(lines)));
+            }
+
+            for message in messages {
+                window.says(message);
+            }
+
+            (window, opening)
+        };
+
+        for (name, width, lines, messages) in [
+            ("15-log", 960, log_lines(60), Vec::new()),
+            ("15-log-narrow", 480, log_lines(60), Vec::new()),
+            (
+                "16-log-line",
+                960,
+                log_lines(60),
+                vec![Message::LaysOpenALine(58)],
+            ),
+            (
+                "16-log-line-narrow",
+                480,
+                log_lines(60),
+                vec![Message::LaysOpenALine(58)],
+            ),
+            (
+                "17-log-sought",
+                960,
+                log_lines(60),
+                vec![Message::SearchesTheLog("sync".to_owned())],
+            ),
+            (
+                "18-log-not-found",
+                960,
+                log_lines(60),
+                vec![Message::SearchesTheLog("zzz".to_owned())],
+            ),
+            ("19-log-empty", 960, Vec::new(), Vec::new()),
+        ] {
+            let (mut window, _) = opened(width, lines, messages);
+
+            self.takes(name, &mut window);
+        }
+
+        let (mut window, opening) = opened(720, Vec::new(), Vec::new());
+
+        window.says(Message::Logged(
+            opening,
+            Told::Failed(Failure::Stopped { code: Some(1) }),
+        ));
+        self.takes("20-log-failed", &mut window);
+    }
+
+    fn takes_narrow(&self, widths: &[u32], tab: Who) {
+        let program = |id: &str| Key::Program(id.to_owned());
+        let states = [
+            ("machine", Vec::new()),
+            ("grown", vec![Message::Grows(Some(Resource::Graphics))]),
+            (
+                "cores",
+                vec![
+                    Message::Grows(Some(Resource::Processor)),
+                    Message::ShowsEachCore(true),
+                ],
+            ),
+            (
+                "program",
+                vec![
+                    Message::Goes(Page::Task(program("heron"))),
+                    Message::LaysOpen(tab),
+                ],
+            ),
+            ("services", vec![Message::Goes(Page::Services)]),
+            (
+                "processes",
+                vec![Message::Goes(Page::Processes), Message::LaysOpen(tab)],
+            ),
+            (
+                "by-disk",
+                vec![
+                    Message::Goes(Page::Processes),
+                    Message::SortsBy(Resource::Disk),
+                ],
+            ),
+        ];
+
+        for width in widths {
+            for (name, messages) in &states {
+                let mut window = self.open(|seen| seen);
+
+                window.is_sized(*width, 480);
+
+                for message in messages {
+                    window.says(message.clone());
+                }
+
+                self.takes(&format!("8-{width}-{name}"), &mut window);
+            }
+        }
     }
 
     fn takes_all(&self) {
@@ -142,10 +385,10 @@ impl Stage<'_> {
         })));
         self.takes("7-just-opened", &mut window);
 
-        let mut window = self.open(|seen| seen);
-
-        window.is_sized(720, 480);
-        self.takes("8-least", &mut window);
+        self.takes_narrow(&[720, 480], tab);
+        self.takes_the_log();
+        self.takes_the_threads(tab);
+        self.takes_what_needs_the_password();
 
         let mut window = self.open(|seen| seen);
 
@@ -154,6 +397,53 @@ impl Stage<'_> {
         window.says(Message::Goes(Page::Processes));
         self.takes("14-large-processes", &mut window);
     }
+}
+
+fn system_services() -> Vec<Service> {
+    let service = |unit: &str, name: &str, standing, begins| Service {
+        whose: Whose::TheSystems,
+        unit: format!("{unit}.service"),
+        name: name.to_owned(),
+        standing,
+        since: (standing == Standing::Runs).then_some(1_700_000_000_000_000),
+        begins_with_the_session: begins,
+    };
+
+    vec![
+        service("backup", "Nightly backup", Standing::HasFailed, Some(true)),
+        service("cups", "CUPS Scheduler", Standing::Runs, Some(true)),
+        service(
+            "systemd-logind",
+            "User Login Management",
+            Standing::Runs,
+            None,
+        ),
+        service("sshd", "OpenSSH Daemon", Standing::Rests, Some(true)),
+    ]
+}
+
+fn log_lines(many: u32) -> Vec<Line> {
+    const SAID: [(u8, &str); 6] = [
+        (6, "Started Tidepool sync."),
+        (6, "sync: 14 files compared, 2 sent, 0 received"),
+        (5, "watching /home/someone/Pictures for changes"),
+        (4, "sync: the server answered slowly, trying again in 30 s"),
+        (
+            3,
+            "sync: could not upload \"Night trains to the coast, spring timetable and fares for groups.pdf\": the connection was reset by the other side after 4.2 MB of 18.7 MB",
+        ),
+        (6, "sync: done"),
+    ];
+
+    (0..many)
+        .zip(SAID.into_iter().cycle())
+        .map(|(number, (priority, said))| Line {
+            at: Some(1_700_000_000_000_000 + u64::from(number) * 1_300_000),
+            from: "tidepool[902]".into(),
+            priority,
+            text: said.to_owned(),
+        })
+        .collect()
 }
 
 #[test]

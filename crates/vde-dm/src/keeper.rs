@@ -1,5 +1,6 @@
 use std::{
     collections::HashMap,
+    process::Command,
     sync::Arc,
     thread,
     time::{Duration, Instant},
@@ -7,7 +8,7 @@ use std::{
 
 use parking_lot::Mutex;
 use vde_greet::{Authenticator, Refusal, Secret, Step};
-use vde_password::{Checker, People, Standing, waits_after};
+use vde_password::{Changing, Checker, Person, Standing, Turn, waits_after};
 
 #[derive(Clone, Copy, Debug)]
 struct Guesses {
@@ -16,25 +17,35 @@ struct Guesses {
 }
 
 #[derive(Clone, Debug, Default)]
-pub struct Granted(Arc<Mutex<Secret>>);
+pub struct Granted(Arc<Mutex<Option<(Person, Secret)>>>);
 
 pub struct Keeper {
     checker: Checker,
-    known: fn() -> People,
+    known: fn(&str) -> vde_password::Result<Option<Person>>,
     asked_for: Option<String>,
     guesses: HashMap<Option<String>, Guesses>,
     wrong_takes: Duration,
     granted_by: Granted,
+    changes_by: fn(&str) -> Command,
+    changing: Option<Changing>,
 }
 
 impl Granted {
-    pub fn taken(&self) -> Secret {
-        std::mem::take(&mut self.0.lock())
+    pub fn person(&self) -> Option<Person> {
+        self.0.lock().as_ref().map(|(person, _)| person.clone())
+    }
+
+    pub fn taken(&self) -> Option<(Person, Secret)> {
+        self.0.lock().take()
     }
 }
 
 impl Keeper {
-    pub fn new(checker: Checker, known: fn() -> People) -> Self {
+    pub fn new(
+        checker: Checker,
+        known: fn(&str) -> vde_password::Result<Option<Person>>,
+        changes_by: fn(&str) -> Command,
+    ) -> Self {
         const WRONG_TAKES: Duration = Duration::from_millis(700);
 
         Self {
@@ -44,6 +55,8 @@ impl Keeper {
             guesses: HashMap::new(),
             wrong_takes: WRONG_TAKES,
             granted_by: Granted::default(),
+            changes_by,
+            changing: None,
         }
     }
 
@@ -70,11 +83,20 @@ impl Keeper {
         Refusal::Wrong { again_in }
     }
 
-    fn is_granted(&mut self, name: &str, secret: &Secret, now: Instant) -> Result<(), Refusal> {
-        let known = (self.known)()
-            .named(name)
-            .filter(|person| person.may_log_in())
-            .map(|person| person.name.clone());
+    fn is_granted(&mut self, name: &str, secret: &Secret, now: Instant) -> Result<Person, Refusal> {
+        let found = (self.known)(name)
+            .map_err(cannot_be_checked)?
+            .filter(Person::may_log_in);
+
+        if let Some(person) = found.as_ref().filter(|person| !person.is_checkable) {
+            tracing::warn!(
+                name = person.name,
+                "nobody can be let in whose password unix_chkpwd cannot check"
+            );
+        }
+
+        let person = found.filter(|person| person.is_checkable);
+        let known = person.as_ref().map(|person| person.name.clone());
         let again_in = self.guesses.get(&known).map_or(Duration::ZERO, |guesses| {
             guesses.again_at.saturating_duration_since(now)
         });
@@ -87,14 +109,18 @@ impl Keeper {
             .as_ref()
             .map_or(Ok(false), |name| self.checker.is_right(name, secret))
             .map_err(cannot_be_checked)?;
-        let Some(name) = known.clone().filter(|_| is_right) else {
+        let Some(person) = person.filter(|_| is_right) else {
             return Err(self.guessed_wrong(known, now));
         };
 
         self.guesses.remove(&known);
 
-        match self.checker.standing_of(&name).map_err(cannot_be_checked)? {
-            Standing::Open => Ok(()),
+        match self
+            .checker
+            .standing_of(&person.name)
+            .map_err(cannot_be_checked)?
+        {
+            Standing::Open => Ok(person),
             Standing::MustChangeThePassword => Err(Refusal::MustChangeThePassword),
             Standing::HasExpired => Err(Refusal::HasExpired),
 
@@ -106,8 +132,51 @@ impl Keeper {
     }
 }
 
+impl Keeper {
+    fn begins_to_change(&mut self, name: &str) -> Step {
+        self.changing = None;
+
+        match Changing::begun((self.changes_by)(name)) {
+            Ok(mut changing) => {
+                let turn = changing.turn();
+
+                self.changing = Some(changing);
+                self.stepped(turn)
+            }
+
+            Err(error) => {
+                tracing::error!(
+                    error = &error as &dyn std::error::Error,
+                    "the password that has run out cannot be changed"
+                );
+                Step::Refused(Refusal::MustChangeThePassword)
+            }
+        }
+    }
+
+    fn stepped(&mut self, turn: vde_password::Result<Turn>) -> Step {
+        let step = match turn {
+            Ok(Turn::Asks { said, prompt }) => return Step::Change { said, prompt },
+            Ok(Turn::Changed { said }) => Step::Changed { said },
+            Ok(Turn::Unchanged { said }) => Step::Unchanged { said },
+
+            Err(error) => {
+                tracing::error!(
+                    error = &error as &dyn std::error::Error,
+                    "the password is not changed"
+                );
+                Step::Unchanged { said: Vec::new() }
+            }
+        };
+
+        self.changing = None;
+        step
+    }
+}
+
 impl Authenticator for Keeper {
     fn begin(&mut self, user: &str) -> Step {
+        self.changing = None;
         self.asked_for = Some(user.to_owned());
         self.granted_by.taken();
 
@@ -119,13 +188,22 @@ impl Authenticator for Keeper {
 
     fn answer(&mut self, secret: &Secret) -> Step {
         let began = Instant::now();
+
+        if let Some(changing) = &mut self.changing {
+            let turn = changing.answer(secret);
+
+            return self.stepped(turn);
+        }
+
         let name = self.asked_for.take().unwrap_or_default();
 
         match self.is_granted(&name, secret, began) {
-            Ok(()) => {
-                *self.granted_by.0.lock() = secret.clone();
+            Ok(person) => {
+                *self.granted_by.0.lock() = Some((person, secret.clone()));
                 Step::Granted
             }
+
+            Err(Refusal::MustChangeThePassword) => self.begins_to_change(&name),
 
             Err(refusal) => {
                 if matches!(refusal, Refusal::Wrong { .. }) {
@@ -138,6 +216,7 @@ impl Authenticator for Keeper {
     }
 
     fn cancel(&mut self) {
+        self.changing = None;
         self.asked_for = None;
         self.granted_by.taken();
     }
@@ -157,14 +236,14 @@ mod tests {
         env, fs,
         os::unix::fs::PermissionsExt,
         path::PathBuf,
-        process,
+        process::{self, Command},
         time::{Duration, Instant},
     };
 
-    use vde_greet::{Authenticator, Refusal, Secret};
-    use vde_password::{Checker, People};
+    use vde_greet::{Authenticator, Refusal, Secret, Step};
+    use vde_password::{Checker, People, Person};
 
-    use super::Keeper;
+    use super::{Granted, Keeper};
 
     fn keeper(name: &str) -> (Keeper, PathBuf) {
         let folder = env::temp_dir().join(format!("vde-keeper-{name}-{}", process::id()));
@@ -185,16 +264,38 @@ esac
         .unwrap();
         fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
 
-        let known = || {
-            People::read(
+        let known: fn(&str) -> vde_password::Result<Option<Person>> = |name| {
+            if name == "away" {
+                return Err(vde_password::Error::NoDirectory);
+            }
+
+            let people = People::read(
                 "root:x:0:0::/root:/bin/sh\n\
                  ada:x:1000:1000::/home/ada:/bin/sh\n\
                  gone:x:1001:1001::/home/gone:/bin/sh\n\
-                 old:x:1002:1002::/home/old:/bin/sh\n",
-            )
+                 old:x:1002:1002::/home/old:/bin/sh\n\
+                 carl:*:1234567890:100::/home/carl:/bin/sh\n",
+            );
+
+            Ok(people.named(&name.to_lowercase()).cloned())
         };
 
-        (Keeper::new(Checker::with(program), known), folder)
+        let changes_by = |name: &str| {
+            let mut program = Command::new("/bin/sh");
+
+            program.args([
+                "-c",
+                r#"printf 'Current password of %s: ' "$0" >&2; read -r old; [ "$old" = right ] || exit 1
+                   printf 'New password: ' >&2; read -r new; echo "passwd: password updated successfully""#,
+                name,
+            ]);
+            program
+        };
+
+        (
+            Keeper::new(Checker::with(program), known, changes_by),
+            folder,
+        )
     }
 
     #[test]
@@ -204,11 +305,14 @@ esac
 
         let mut tried = |name: &str, typed: &str| keeper.is_granted(name, &Secret::of(typed), now);
 
-        assert_eq!(tried("ada", "right"), Ok(()));
+        assert_eq!(tried("ada", "right").map(|person| person.number), Ok(1000));
         assert!(matches!(tried("ada", "left"), Err(Refusal::Wrong { .. })));
         assert!(matches!(tried("root", "right"), Err(Refusal::Wrong { .. })));
-        assert_eq!(tried("gone", "right"), Err(Refusal::HasExpired));
-        assert_eq!(tried("old", "right"), Err(Refusal::MustChangeThePassword));
+        assert_eq!(tried("gone", "right").err(), Some(Refusal::HasExpired));
+        assert_eq!(
+            tried("old", "right").err(),
+            Some(Refusal::MustChangeThePassword)
+        );
         assert!(matches!(tried("gone", "left"), Err(Refusal::Wrong { .. })));
 
         fs::remove_dir_all(folder).unwrap();
@@ -235,12 +339,13 @@ esac
             Err(Refusal::TooSoon { .. })
         ));
         assert_eq!(
-            keeper.is_granted("old", &right, now),
-            Err(Refusal::MustChangeThePassword)
+            keeper.is_granted("old", &right, now).err(),
+            Some(Refusal::MustChangeThePassword)
         );
-        assert_eq!(
-            keeper.is_granted("ada", &right, now + Duration::from_secs(1)),
-            Ok(())
+        assert!(
+            keeper
+                .is_granted("ada", &right, now + Duration::from_secs(1))
+                .is_ok()
         );
         assert!(keeper.guesses.is_empty());
 
@@ -273,20 +378,100 @@ esac
 
         keeper.wrong_takes = Duration::ZERO;
 
-        for (typed, handed_on) in [("left", ""), ("right", "right")] {
-            keeper.begin("ada");
+        let handed_on = |granted_by: &Granted| {
+            granted_by
+                .taken()
+                .map(|(person, password)| (person.name, password.reveal().to_owned()))
+        };
+
+        for (typed, then) in [
+            ("left", None),
+            ("right", Some(("ada".to_owned(), "right".to_owned()))),
+        ] {
+            keeper.begin("Ada");
             keeper.answer(&Secret::of(typed));
 
-            assert_eq!(granted_by.taken().reveal(), handed_on);
+            assert_eq!(handed_on(&granted_by), then);
         }
 
-        assert!(granted_by.taken().is_empty());
+        assert!(handed_on(&granted_by).is_none());
 
         keeper.begin("ada");
         keeper.answer(&Secret::of("right"));
         keeper.cancel();
 
-        assert!(granted_by.taken().is_empty());
+        assert!(granted_by.taken().is_none());
+
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_password_that_has_run_out_is_changed_only_by_who_knew_it_and_lets_nobody_in_itself() {
+        let (mut keeper, folder) = keeper("change");
+        let granted_by = keeper.granted_by();
+        let asks = |step: Step| match step {
+            Step::Change { prompt, .. } => prompt,
+            other => panic!("{other:?}"),
+        };
+
+        keeper.wrong_takes = Duration::ZERO;
+        keeper.begin("old");
+
+        assert!(matches!(
+            keeper.answer(&Secret::of("left")),
+            Step::Refused(Refusal::Wrong { .. })
+        ));
+
+        keeper.begin("old");
+
+        assert_eq!(
+            asks(keeper.answer(&Secret::of("right"))),
+            "Current password of old:"
+        );
+        assert_eq!(asks(keeper.answer(&Secret::of("right"))), "New password:");
+        assert!(matches!(
+            keeper.answer(&Secret::of("newer")),
+            Step::Changed { .. }
+        ));
+        assert!(keeper.changing.is_none());
+        assert!(granted_by.taken().is_none());
+
+        keeper.begin("old");
+        keeper.answer(&Secret::of("right"));
+        keeper.cancel();
+
+        assert!(keeper.changing.is_none());
+
+        keeper.changes_by = |_| Command::new("/nowhere/passwd");
+        keeper.begin("old");
+
+        assert_eq!(
+            keeper.answer(&Secret::of("right")),
+            Step::Refused(Refusal::MustChangeThePassword)
+        );
+
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn whose_password_cannot_be_checked_is_told_what_a_stranger_is_told_and_a_silent_directory_is_said()
+     {
+        let (mut keeper, folder) = keeper("elsewhere");
+        let now = Instant::now();
+        let right = Secret::of("right");
+
+        for name in ["carl", "eve"] {
+            assert!(matches!(
+                keeper.is_granted(name, &right, now),
+                Err(Refusal::Wrong { .. })
+            ));
+        }
+
+        assert_eq!(keeper.guesses.len(), 1);
+        assert_eq!(
+            keeper.is_granted("away", &right, now).err(),
+            Some(Refusal::CannotBeChecked)
+        );
 
         fs::remove_dir_all(folder).unwrap();
     }

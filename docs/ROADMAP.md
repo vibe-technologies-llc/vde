@@ -37,21 +37,8 @@ the settings say so. For one in a sandbox it is a wall.
   it is instead (`shell/inhibiting.rs`, `learns_a_key`).
 - [S] What one program may hold in the compositor is bounded for surfaces and files alone. Doors for sandboxes, icons not yet given to a window (32 MiB each), the steps of a region and open
   sessions are bounded too, and a frame of `wlr-screencopy` is copied into once, as its protocol has it (`tally.rs`).
-- [S] The keyring: programs that cannot be told, such as `python -c`, all go by the name `?`, so each reads and changes what the others kept, and "always" said to one is said to all.
-  `?` is nobody: it is asked about each time, and always is not offered (`vde-vault`, `content.rs`; `vde-secrets`, `askers.rs`).
-- [S] `vde-portal`: beginning with the session is set for whoever asks on the bus, with any command, though nobody is asked. Only the portal may, as with pictures (`background.rs`).
-- [S] `vde-portal`: "Allow" on a notice about a refused permission is believed from anyone who says on the bus that it was pressed, and so is "Open" for a drive. Who sent it is looked
-  at, as `notification.rs` does (`refusals.rs`, `plugged.rs`). A hold that keeps the screen lit is let go of only by who has it (`awake.rs`).
-- [S] The portal is known by the name of its file and by its being root's, which a program in a mount namespace of its own can give to `python`. Its folder and namespace are looked at too, as
-  `kin.rs` does, tried with the units of several distributions (`vde-kin`, `is_the_portal`).
-- [S] The keyring: names and attributes of all entries, such as who logs in where, are read by every program on the bus and called out at each change, even by one that is refused all. They are not
-  called out, and a program that is refused is told nothing. What `libsecret` needs to find an entry is tried first.
-- [S] The keyring: any program renames a keyring or removes an empty one without a question, and one alone can fill all 200 places.
-- [S] `vde-keyring` can be looked into by the person's other programs for as long as the keeper does not answer, as it opens itself to be known and closes only after an answer. It closes
-  whatever comes of it (`keeper.rs`).
-- [S] A wallpaper that a program offers is copied whatever it is. Only a file, and of no more than a picture may have, and other questions do not wait for the copy (`vde-portal`, `wall.rs`).
-- [S] A program in a sandbox can write over and take away the notifications of others by their number, since nobody looks at whose they are. It gets only its own; a program outside one goes on
-  as now, as `notify-send -r` comes under a new name each time. Names of senders are kept without bound and the list read anew for each new one, once 200 are known.
+- [S] `vde-notifications` knows a sandbox on the bus only if it is Flatpak's. One of another maker replaces and takes away the notifications of others
+  by their number.
 - [S] Permissions seen to work with a panel, a dock and an automation tool of others, and which of them are so bound to a program that it is no use without them that they are
   asked for in one go.
 - [S] A program run by an interpreter is named by what its own words say, which it can change. Named by what the kernel knows instead, where there is a way.
@@ -65,6 +52,10 @@ the settings say so. For one in a sandbox it is a wall.
   any time is offered to nobody.
 - [S] A program that sends requests without a pause holds the compositor for as long as it does, since `wayland-backend` hears one program out before the next. Each
   heard for a share of a turn instead.
+- [S] `vde-files` closes itself to inspection once a password field is shown and connects to the keyring after that, so the password of a share is
+  kept by `?` and asked about when it is read. It connects while it can still be told (`shares.rs`).
+- [S] The keyring: a program that nobody was asked about yet reads the names and attributes of all entries, as `libsecret` loads them before it asks to
+  unlock. One that is refused still learns that an entry is there while all is locked, and from the answer when it keeps one of the same attributes.
 - [M] The keyring reviewed for its security by somebody who did not write it, before anyone relies on it: the file, the keys, who is let in and what is asked.
 - [M] What is still decoded in the program itself given to `vde_picture::outside` too: icons, the picture that `vde-shot` opens to mark, the faces that the panel
   and the settings show, the pictures of a question for a permission, and songs, sounds and archives, which are read by other decoders.
@@ -172,10 +163,12 @@ the settings say so. For one in a sandbox it is a wall.
   come from `vde-shot`.
 - [S] `vde-clipboard`: what is edited is written in the letters of the interface rather than in those of one width of the editor.
 - [S] The time of notifications stands still behind a lock of another program too, which does not tell logind that it locked.
-- [S] A VPN that asks for a password or a code as it is turned on, which needs an agent for the secrets of NetworkManager. It is told now that it could not be
-  turned on.
-- [S] A saved network with an account whose password changed, asked for the new one where it has to be forgotten and joined again now.
-- [S] Networks of WPA3 for accounts with keys of 192 bits, which are told as not supported.
+- [S] What a VPN asks as it is turned on, tried with real servers of OpenVPN and vpnc, a code from them among it.
+- [S] A VPN of OpenConnect signs in on a page of the web, which nothing of VDE shows, so it cannot be turned on.
+- [S] A password of a VPN that is set to be kept by the person's own agent kept in the keyring, as it is asked for each time now.
+- [S] A wired network with an account whose password changed cannot be given the new one, as it has no row that is pressed. Its page in the settings takes it.
+- [S] A hidden network of WPA3 with keys of 192 bits cannot be joined, as nothing says beforehand that it is one. None of this was tried with a real
+  one.
 - [S] Networks where no NetworkManager runs.
 - [S] The pointer captured apart from the screen, for programs that lay it over the picture themselves.
 - [M] The lock and the questions of polkit answered with a finger, a card or a security key (FIDO2) instead of a password, which always works too.
@@ -199,16 +192,16 @@ the settings say so. For one in a sandbox it is a wall.
 - [L] Passkeys kept by the machine itself, sealed by its TPM and given out only after a finger or the password, and those of a password manager offered
   beside them.
 - [M] Settings: passkeys and security keys: what is kept, taken away one by one, the PIN of a key set and changed, a key emptied, and fingers added.
-- [M] People who are not in `/etc/passwd`, such as those of `systemd-homed` or a company, unlock the session and are offered as administrators.
+- [M] People who are not in `/etc/passwd`, such as those of `systemd-homed` or a company, are offered as administrators.
 - [S] `vde-shot`: with or without the pointer, chosen in the tool before anything is taken, once the pointer can be captured apart from the screen.
 - [S] The language chosen for VDE handed to the other programs of the session too.
 - [S] The first day of the week chosen apart from the region of dates, which Linux has no setting of its own for.
 - [S] An icon of the panel carried by a finger, to put it behind the arrow, and VDE's own signs carried as programs' icons are.
 - [S] A part of the panel taken off by carrying it off the panel, while it is being arranged.
-- [M] Settings: an OpenVPN file (`.ovpn`) read. NetworkManager's plugin imports one only as a library inside the program that asks, never over D-Bus,
-  so VDE would read the file itself into what that plugin keeps.
-- [S] Settings → Network: a saved WireGuard tunnel opened and changed, and a second fixed address of a network, which is kept but not shown.
-- [S] Settings → People: logging in by oneself, once `vde-dm` can do it.
+- [S] A tunnel read from an OpenVPN file (`.ovpn`) tried with the plugin and real servers, with the files of the common providers. A file that
+  lists its servers in `<connection>` blocks is refused.
+- [S] Settings → Network: a saved OpenVPN tunnel opened and changed.
+- [S] Settings → Network: the port a saved WireGuard tunnel listens on and its MTU, which are kept as they are but not shown.
 - [S] One's own password changed without AccountsService, which would mean driving `passwd` by the words of whatever PAM asks.
 - [S] Settings → People: those who have never logged in here and are not in `/etc/passwd`, such as people of `systemd-homed` or of a company.
 - [M] Settings: printers.
@@ -247,14 +240,18 @@ the settings say so. For one in a sandbox it is a wall.
 
 ## 7. Logging in
 
-- [S] A session that cannot be locked, as its account has run out or is not in `/etc/passwd`, says so where the person sees it, and not only in the journal.
 - [M] Logging in with a security key or a finger, by VDE itself. The keyring still opens, or asks for the password once.
-- [M] People who are not in `/etc/passwd`, those of a directory or of systemd-homed.
-- [S] A password that has run out changed at the login screen.
+- [M] People whose password `unix_chkpwd` cannot check, such as those of `sssd`, `winbind` or Kerberos, log in and unlock, which takes PAM for them or
+  a way of our own to ask what knows it.
+- [S] People of `systemd-homed` and of a directory tried on real machines: listed or typed, the home unlocked at login and locked again at logout, the screen
+  unlocked, and a password that has run out.
+- [S] A password that has run out changed at the login screen, tried on a real system with shadow's `passwd` and `pam_pwquality`.
+- [S] The keyring opens by itself after a password was changed at the login screen, where it asks for the old one once now.
 - [M] Another person logs in while the session of the first one stays open, and one goes from one to the other.
-- [S] One person logged in without a password when the machine starts, for who wants that.
 - [S] The login screen in the colours and with the picture of who logged in last.
-- [S] Nothing of the console is seen between the login screen and the desktop.
+- [S] What the kernel says on the console is still seen between the login screen and the desktop where the machine lets it speak there. Keeping it off takes
+  `KD_GRAPHICS`, which is an `ioctl` that only `vde-vk` may make and that somebody has to take back after a crash.
+- [S] The handover between the login screen and the desktop watched on a real machine: that neither text nor cursor is seen, with `quiet` and without.
 - [M] A screen reader at the login screen. Its session starts the compositor and `vde-greeter` alone: it needs a key that begins a screen
   reader, speech and sound for the account `vde-greeter`. The screen would then be read and, as the lock, worked by keys alone.
 
@@ -295,14 +292,17 @@ the settings say so. For one in a sandbox it is a wall.
 - [L] `vde-archive`: a program that looks into archives by `vde-packing`, as Ark does, with files dragged out without unpacking the rest.
 - [S] `vde-packing`: RAR read, tar archives that hold files with holes (as `bsdtar` writes them) unpacked, ZIP entries squeezed by LZMA, xz or
   zstd read where they are locked too, and archives made with a password.
-- [M] `vde-space`: what fills a drive or a folder, as Filelight does: rings or blocks to go down into, counted while they are seen, and what
-  is found opened in `vde-files` or put in the bin.
+- [S] `vde-space`: smooth spring angle transitions when zooming into a ring wedge or when batches arrive mid-scan, and curved labels along outer Ring 2 arcs.
 - [S] `vde-disks`: partitions moved to another place, a drive erased by its own command, the thorough self-test offered beside the short one, and the
   numbers of a drive kept over the months, so that one that gets worse is told of.
 - [S] `vde-drives`: how fast a drive writes, measured in a file on it. A stick for Windows whose setup is packed as one piece larger than 4 GiB (`.esd`).
-- [M] `vde-tasks`: the network of each program, which the kernel tells nobody but root, so a helper has to count it.
-- [M] `vde-tasks`: processes and services of the system and of others ended and turned with the administrator's password, by way of `vde-helper`.
-- [S] `vde-tasks`: the threads of a process, the log of a service within the window instead of in a terminal, and a window narrower than 720.
+- [L] `vde-tasks`: the network of each program. Nothing read without root gives an honest number, so none is shown. The kernel counts the bytes of each TCP socket
+  (`sock_diag`, `tcp_info`, readable by anybody, and tied to one's own processes by their open files, which takes some milliseconds) and none of UDP, so QUIC, calls
+  and games would read as nothing, and the count of a connection goes with it when it closes. cgroups count no network, and systemd's `IPAccounting` is for services of
+  the system alone, not for the person's units, where programs are. It takes a helper that runs as root while it is looked at, with what that costs to be allowed: programs
+  in the kernel at each program's cgroup that count (eBPF, which `aya` loads without C) or a packet socket that reads the head of every packet. To be decided first.
+- [S] `vde-tasks`: ending and pausing what is another's and turning services of the system tried in a real session, with polkit asking and being said no to.
+- [S] `vde-tasks`: the priority of another's process changed with the administrator's password, and the services of other people's sessions.
 - [M] `vde-view`: JPEGs with a gain map, as phones take them, show their light. On an sRGB screen they look exactly as their base picture, and in between the map counts in part, so
   who reads the file has to know how much light the screen has, and reads again when that changes.
 - [S] `vde-view`: deep pictures that are still brought to eight bits: see-through ones, those with a grey profile or one of tables, animated PNGs in PQ or HLG (taken to reach 1000 nits), and what is
@@ -318,11 +318,12 @@ the settings say so. For one in a sandbox it is a wall.
   the place it was left at. Checked against known test films and measured, not by eye. Designs to choose from come first.
 - [S] How `vde-play` decodes, settled before it is begun: Vulkan Video is there already, but not on every card and for every format, and decoders by the processor for H.264, HEVC,
   VP9 and AV1 hardly exist in pure Rust. The person is asked before a C library is taken in.
-- [M] `vde-camera`: pictures and films from a webcam over the camera portal and PipeWire: which camera, its size and rate, a timer, the picture mirrored
-  or not, light and focus where the camera has them, and a microphone chosen for films.
-- [M] `vde-calculator`: sums typed as they are written, with what was reckoned before kept, a scientific and a programmer's side, units and currencies. What
-  is typed is reckoned by `vde-sums`, which knows units and no currencies.
-- [S] `vde-sums`: an answer is grouped as its language groups numbers, with a space in Polish, and not always by the mark that
-  does not mark the decimals.
+- [M] `vde-camera` tried with real cameras, built in and on USB: what its node tells of sizes, rates and controls, pictures in YUY2, NV12 and MJPEG, a camera
+  held by another program, one that is unplugged while it films, and a film heard with sound and picture together.
+- [S] `vde-camera`: a film is looked at in the window itself and played by the controls of `vde-play`, once there is one. It is opened in the person's player now.
+- [S] `vde-camera`: while it films, the bar goes down to the edge after 3 s without the pointer. The card grows out of its button, and a picture that was taken
+  glides into the corner.
+- [S] `vde-calculator`: amounts of money turned into other currencies, once rates can be had without asking the network.
+- [S] `vde-calculator` kept on top of other windows by Ctrl+T, which needs a way for a program to ask that for a window of its own.
 - [S] `vde-files`: Properties told of the version of programs that RPM or Snap installed, and of what an AppImage says inside itself.
 - [M] `vde-toolkit`: a dialog that is moved by its bar, or is a window of its own that stays while the window behind it is used.

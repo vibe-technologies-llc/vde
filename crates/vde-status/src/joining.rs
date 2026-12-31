@@ -10,11 +10,11 @@ use zbus::{Connection, ObjectPath, OwnedObjectPath, Variant, block_on};
 
 use crate::{
     address::Domain,
-    around::{Nearby, NotJoined, OF_THE_AIR, SECURITY, antennas, joined_anew, said_of},
+    around::{
+        ACCOUNT, Lock, Nearby, NotJoined, OF_THE_AIR, SECURITY, antennas, joined_anew, said_of,
+    },
     network::{MANAGER, MANAGER_AT},
 };
-
-const ACCOUNT: &str = "802-1x";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Way {
@@ -115,7 +115,10 @@ impl Joining {
         let way = match &self.protection {
             Protection::Open => return Ok(settings),
             Protection::Password(_) => "wpa-psk",
-            Protection::Account(_) => "wpa-eap",
+            Protection::Account(_) => match self.seen.as_ref().map(|seen| seen.lock) {
+                Some(Lock::StrongAccount) => "wpa-eap-suite-b-192",
+                _ => "wpa-eap",
+            },
         };
         let mut security = HashMap::from([("key-mgmt", Variant::from(way))]);
 
@@ -214,7 +217,7 @@ mod tests {
     use crate::{
         address::Domain,
         around::{
-            Around, NotJoined,
+            Around, Lock, Nearby, NotJoined,
             tests::{Done, Settings, WORKS, reached},
         },
     };
@@ -451,6 +454,37 @@ mod tests {
         block_on(joining.joined_over(&client)).unwrap();
 
         assert!(!done.added.lock()[0]["802-11-wireless"].contains_key("hidden"));
+    }
+
+    #[test]
+    fn a_network_with_keys_of_192_bits_is_joined_as_one() {
+        let done = Done::default();
+        let (client, _server, ..) = reached(&done);
+        let joining = Joining {
+            name: "Vault".to_owned(),
+            seen: Some(Box::new(Nearby::unknown("Vault", 80, Lock::StrongAccount))),
+            protection: login(
+                Way::Certificate {
+                    certificate: PathBuf::from("/c.pem"),
+                    key: PathBuf::from("/k.pem"),
+                    key_password: Secret::of(WORKS),
+                },
+                Server::System(domain()),
+            ),
+        };
+
+        block_on(joining.joined_over(&client)).unwrap();
+
+        let added = done.added.lock();
+
+        assert_eq!(
+            told(&added[0], "802-11-wireless-security", "key-mgmt").as_deref(),
+            Some("wpa-eap-suite-b-192")
+        );
+        assert_eq!(
+            Vec::<String>::try_from(added[0]["802-1x"]["eap"].clone()).unwrap(),
+            ["tls"]
+        );
     }
 
     #[test]

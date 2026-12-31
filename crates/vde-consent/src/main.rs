@@ -7,6 +7,7 @@ mod pictures;
 mod question;
 mod seeing;
 mod share;
+mod tunnel;
 mod words;
 
 use std::{
@@ -20,7 +21,7 @@ use std::{
 use rustix::process::{Signal, set_parent_process_death_signal};
 use vde_core::{Chord, Key, Modifiers, Picture, Secret};
 use vde_programs::Dress;
-use vde_status::{Consent, Heard, Person, Reply};
+use vde_status::{Consent, Heard, Person, Reply, VpnSignIn};
 use vde_toolkit::{
     App, Command, Desk, Element, Item, Place, Plea, Post, SecretTyping, Tone,
     config::Settings,
@@ -50,6 +51,11 @@ struct Asking {
     said: String,
     is_wrong: bool,
     is_over: bool,
+}
+
+enum Asked {
+    Polkit(Box<Consent>),
+    Vpn(Box<VpnSignIn>),
 }
 
 #[derive(Clone, Debug)]
@@ -413,12 +419,23 @@ fn done() -> Result<()> {
     }
 
     let (asks, asked) = channel();
+    let of_polkit = asks.clone();
 
-    Consent::watched(move |consent| asks.send(consent).is_ok());
+    Consent::watched(move |consent| of_polkit.send(Asked::Polkit(Box::new(consent))).is_ok());
+    VpnSignIn::watched(move |sign_in| asks.send(Asked::Vpn(Box::new(sign_in))).is_ok());
 
-    for consent in asked {
+    for asked in asked {
         vde_toolkit::config::speak();
-        vde_toolkit::run(Asking::new(consent))?;
+
+        match asked {
+            Asked::Polkit(consent) => vde_toolkit::run(Asking::new(*consent))?,
+
+            Asked::Vpn(sign_in) => {
+                if sign_in.over.try_recv().is_err() {
+                    vde_toolkit::run(tunnel::SigningIn::new(*sign_in))?;
+                }
+            }
+        }
     }
 
     Ok(())

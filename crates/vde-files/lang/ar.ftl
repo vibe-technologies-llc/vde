@@ -526,3 +526,4 @@ pack-many =
 pack-name = الاسم
 pack-done = ضغط
 pack-default-name = أرشيف
+menu-what-fills-it = ما الذي يملؤه

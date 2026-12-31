@@ -399,7 +399,7 @@ impl<M: Clone> Pen<'_, '_, M> {
         self.on
             .icon_within(caret, CARET, points, wear.faint, behind);
 
-        self.areas.push((pressed, fold.key.clone()));
+        self.note_the_area(pressed, &fold.key, rect);
         self.target(
             pressed,
             rect,

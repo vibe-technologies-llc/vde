@@ -18,7 +18,7 @@ use vde_words::common;
 
 use crate::{
     joining::{Field, Form, Told},
-    shared::{blank, framed, said},
+    shared::{blank, framed, opened, said, small, under_the_name},
     words,
 };
 
@@ -48,7 +48,11 @@ pub enum Asked {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Ending {
     Joined,
-    TurnedAway(String),
+    TurnedAway {
+        nearby: Box<Nearby>,
+        account: Option<String>,
+        why: String,
+    },
     Failed(String),
     TunnelFailed(String),
 }
@@ -59,6 +63,8 @@ pub struct Air {
     is_open: Arc<AtomicBool>,
     asks: Option<Nearby>,
     password: Secret,
+    tried: Secret,
+    account: Option<String>,
     shows_the_password: bool,
     joining: Option<Nearby>,
     failed: Option<String>,
@@ -154,7 +160,7 @@ impl Air {
                 self.join(*nearby, None, post);
             }
 
-            Asked::Join(nearby) if nearby.lock == Lock::Account => {
+            Asked::Join(nearby) if matches!(nearby.lock, Lock::Account | Lock::StrongAccount) => {
                 self.open(Form::of(*nearby));
             }
 
@@ -164,25 +170,39 @@ impl Air {
                 let password = std::mem::take(&mut self.password);
 
                 if let Some(nearby) = self.asks.take() {
-                    self.join(nearby, Some(password), post);
+                    self.join(nearby, Some(password.clone()), post);
+                    self.tried = password;
                 }
             }
 
-            Asked::Ended(Ending::Joined) => self.joining = None,
+            Asked::Ended(Ending::Joined) => {
+                self.tried.clear();
+                self.joining = None;
+            }
 
-            Asked::Ended(Ending::TurnedAway(why)) => {
-                let joining = self.joining.take();
+            Asked::Ended(Ending::TurnedAway {
+                nearby,
+                account,
+                why,
+            }) => {
+                let tried = std::mem::take(&mut self.tried);
+                let asks_again = account.is_some()
+                    || matches!(nearby.lock, Lock::Password | Lock::NewerPassword);
 
-                self.ask_for(
-                    joining.filter(|nearby| {
-                        matches!(nearby.lock, Lock::Password | Lock::NewerPassword)
-                    }),
-                );
+                self.joining = None;
+                self.ask_for(asks_again.then_some(*nearby));
+
+                if asks_again {
+                    self.password = tried;
+                    self.account = account;
+                }
+
                 self.failed = Some(why);
             }
 
             Asked::Ended(Ending::Failed(why)) => {
                 self.password.clear();
+                self.tried.clear();
                 self.joining = None;
                 self.failed = Some(why);
             }
@@ -193,6 +213,8 @@ impl Air {
 
     fn ask_for(&mut self, nearby: Option<Nearby>) {
         self.password.clear();
+        self.tried.clear();
+        self.account = None;
         self.shows_the_password = false;
         self.failed = None;
         self.asks = nearby;
@@ -235,17 +257,18 @@ impl Air {
             (Some(_), Ending::Joined) => self.ask_for(None),
             (None, Ending::Joined) => {}
 
-            (form, Ending::TurnedAway(why) | Ending::Failed(why) | Ending::TunnelFailed(why)) => {
-                match form {
-                    Some(form) => {
-                        form.is_joining = false;
-                        form.forget_the_secrets();
-                        form.failed = Some(why);
-                    }
-
-                    None => self.failed = Some(why),
+            (
+                form,
+                Ending::TurnedAway { why, .. } | Ending::Failed(why) | Ending::TunnelFailed(why),
+            ) => match form {
+                Some(form) => {
+                    form.is_joining = false;
+                    form.forget_the_secrets();
+                    form.failed = Some(why);
                 }
-            }
+
+                None => self.failed = Some(why),
+            },
         }
     }
 
@@ -259,11 +282,10 @@ impl Air {
 
         self.ask_for(None);
         self.joining = Some(nearby.clone());
-        nearby.join(password, move |done| {
+        nearby.clone().join(password, move |done| {
             let ending = match done {
                 Ok(()) => Ending::Joined,
-                Err(why @ NotJoined::TurnedAway { .. }) => Ending::TurnedAway(why.to_string()),
-                Err(why) => Ending::Failed(why.to_string()),
+                Err(why) => ending_of(&why, nearby),
             };
 
             post.send(M::from(Asked::Ended(ending)));
@@ -436,6 +458,10 @@ impl Air {
                 RowEnd::Told(words::needs_an_account().to_owned())
             }
 
+            Lock::StrongAccount if !nearby.is_known() => {
+                RowEnd::Told(words::needs_a_certificate().to_owned())
+            }
+
             Lock::Other if !nearby.is_known() => RowEnd::Told(words::not_supported().to_owned()),
             _ => RowEnd::Icon(Icon::Lock),
         };
@@ -454,8 +480,15 @@ impl Air {
         .into()
     }
 
+    fn can_be_right(&self) -> bool {
+        match self.account {
+            Some(_) => !self.password.is_empty(),
+            None => self.password.reveal().chars().count() >= SHORTEST_PASSWORD,
+        }
+    }
+
     fn box_for<M: Clone + From<Asked> + 'static>(&self, nearby: &Nearby) -> Element<M> {
-        let can_be_right = self.password.reveal().chars().count() >= SHORTEST_PASSWORD;
+        let can_be_right = self.can_be_right();
         let join = M::from(Asked::JoinWithThePassword);
 
         let button = vde_toolkit::Button {
@@ -464,11 +497,11 @@ impl Air {
             is_main: true,
             means: can_be_right.then(|| join.clone()),
         };
-        let name = Quick::Row(Row {
+        let name = Row {
+            about: self.account.clone().unwrap_or_default(),
             end: RowEnd::Icon(Icon::Lock),
             ..Row::of(icon_of(nearby.strength), &nearby.name)
-        })
-        .into();
+        };
         let typing = SecretTyping {
             key: "password".to_owned(),
             text: self.password.clone(),
@@ -481,25 +514,25 @@ impl Air {
             entered: can_be_right.then_some(join),
         };
 
-        let why = self.failed.as_ref().map(|why| said(why, Tone::Danger));
-        let password = Quick::Password(Password {
+        let password: Element<M> = Quick::Password(Password {
             typing,
             is_wrong: self.failed.is_some(),
             show: M::from(Asked::ShowThePassword),
         })
         .into();
-        let hint = self
-            .failed
-            .is_none()
-            .then(|| said(words::password_hint(), Tone::Faint));
+        let hint = (self.failed.is_none() && self.account.is_none())
+            .then(|| small(words::password_hint(), Tone::Faint));
         let buttons = Element::answers(vec![
             Element::button(common::not_now(), M::from(Asked::NotNow)),
             Element::Button(button),
         ]);
 
-        let parts = [Some(name), why, Some(password), hint, Some(buttons)];
+        let typed = Element::close([password].into_iter().chain(hint).collect());
 
-        Quick::Boxed(Element::close(parts.into_iter().flatten().collect())).into()
+        opened(
+            name,
+            under_the_name(self.failed.as_deref(), vec![typed, buttons]),
+        )
     }
 
     pub fn view<M: Clone + From<Asked> + 'static>(&self, network: Option<&Network>) -> Element<M> {
@@ -594,6 +627,10 @@ impl Air {
                     End::Told(words::needs_an_account().to_owned())
                 }
 
+                Lock::StrongAccount if !nearby.is_known() => {
+                    End::Told(words::needs_a_certificate().to_owned())
+                }
+
                 Lock::Other if !nearby.is_known() => End::Told(words::not_supported().to_owned()),
 
                 _ => End::Icon(Icon::Lock),
@@ -616,7 +653,11 @@ impl Air {
     }
 
     fn password_for<M: Clone + From<Asked> + 'static>(&self, nearby: &Nearby) -> [Element<M>; 3] {
-        let can_be_right = self.password.reveal().chars().count() >= SHORTEST_PASSWORD;
+        let can_be_right = self.can_be_right();
+        let of = match &self.account {
+            Some(identity) if !identity.is_empty() => identity,
+            _ => &nearby.name,
+        };
         let join = M::from(Asked::JoinWithThePassword);
         let mut button = vde_toolkit::Button {
             text: common::connect().to_owned(),
@@ -630,7 +671,7 @@ impl Air {
         }
 
         [
-            Element::text(words::password_of(&nearby.name)),
+            Element::text(words::password_of(of)),
             Element::Secret(SecretTyping {
                 key: "password".to_owned(),
                 text: self.password.clone(),
@@ -650,6 +691,20 @@ impl Air {
     }
 }
 
+fn ending_of(why: &NotJoined, nearby: Nearby) -> Ending {
+    let account = match why {
+        NotJoined::TurnedAway { .. } => None,
+        NotJoined::AccountTurnedAway { identity, .. } => Some(identity.clone()),
+        _ => return Ending::Failed(why.to_string()),
+    };
+
+    Ending::TurnedAway {
+        nearby: Box::new(nearby),
+        account,
+        why: why.to_string(),
+    }
+}
+
 fn title_of(form: &Form) -> String {
     match &form.seen {
         Some(seen) => seen.name.clone(),
@@ -658,7 +713,7 @@ fn title_of(form: &Form) -> String {
 }
 
 fn card_of<M: Clone + From<Asked> + 'static>(form: &Form) -> Element<M> {
-    let name = Quick::Row(Row {
+    let name = Row {
         end: RowEnd::Icon(Icon::Lock),
         ..Row::of(
             form.seen
@@ -666,9 +721,9 @@ fn card_of<M: Clone + From<Asked> + 'static>(form: &Form) -> Element<M> {
                 .map_or(Icon::Strong, |seen| icon_of(seen.strength)),
             title_of(form),
         )
-    });
+    };
 
-    Quick::Boxed(Element::close(vec![name.into(), form.view(false)])).into()
+    opened(name, under_the_name(None, vec![form.view(false)]))
 }
 
 pub const fn icon_of(strength: u8) -> Icon {
@@ -739,7 +794,7 @@ mod tests {
     fn told(element: &Element<Asked>, into: &mut Vec<String>) {
         match element {
             Element::Quick(quick) => match &**quick {
-                Quick::Boxed(inner) => told(inner, into),
+                Quick::Opened(inner) => told(inner, into),
                 Quick::Password(password) if password.is_wrong => into.push("wrong".to_owned()),
                 Quick::Password(_) => into.push("password".to_owned()),
                 _ => {}
@@ -758,6 +813,14 @@ mod tests {
         }
     }
 
+    fn turned_away(nearby: &Nearby, account: Option<&str>) -> Asked {
+        Asked::Ended(Ending::TurnedAway {
+            nearby: Box::new(nearby.clone()),
+            account: account.map(str::to_owned),
+            why: "That password was not taken".to_owned(),
+        })
+    }
+
     #[test]
     fn a_wrong_password_is_said_where_it_is_typed_and_asked_for_again() {
         let post = Desk::<Asked>::default().post();
@@ -769,11 +832,7 @@ mod tests {
         assert!(air.asks_something());
 
         air.take(Asked::NotNow, &post);
-        air.joining = Some(cabin.clone());
-        air.take(
-            Asked::Ended(Ending::TurnedAway("That password was not taken".to_owned())),
-            &post,
-        );
+        air.take(turned_away(&cabin, None), &post);
 
         let mut shown = Vec::new();
 
@@ -781,6 +840,67 @@ mod tests {
 
         assert!(air.asks_something());
         assert_eq!(shown, ["That password was not taken", "wrong"]);
+    }
+
+    #[test]
+    fn what_was_typed_stays_while_it_is_wrong_and_goes_once_the_network_is_left() {
+        let post = Desk::<Asked>::default().post();
+        let cabin = Nearby::unknown("Cabin", 80, Lock::Password);
+        let mut air = Air::default();
+
+        air.take(turned_away(&cabin, None), &post);
+        air.take(Asked::Typed(Secret::of("not this one")), &post);
+        air.take(Asked::JoinWithThePassword, &post);
+
+        assert!(air.password.is_empty() && !air.asks_something());
+
+        air.take(turned_away(&cabin, None), &post);
+
+        assert_eq!(air.password.reveal(), "not this one");
+        assert!(air.tried.is_empty());
+
+        air.take(Asked::NotNow, &post);
+
+        assert!(air.password.is_empty() && air.tried.is_empty());
+
+        air.take(turned_away(&cabin, None), &post);
+
+        assert!(air.password.is_empty());
+    }
+
+    #[test]
+    fn an_account_that_is_turned_away_is_asked_for_its_new_password_where_it_stands() {
+        let post = Desk::<Asked>::default().post();
+        let work = Nearby::unknown("eduroam", 70, Lock::Account);
+        let mut air = Air::default();
+
+        air.take(turned_away(&work, Some("person@example.edu")), &post);
+
+        assert!(air.asks_something() && air.form().is_none());
+        assert_eq!(air.account.as_deref(), Some("person@example.edu"));
+        assert!(!air.can_be_right());
+
+        air.take(Asked::Typed(Secret::of("short")), &post);
+
+        assert!(air.can_be_right());
+
+        air.take(Asked::NotNow, &post);
+
+        assert!(!air.asks_something() && air.account.is_none());
+    }
+
+    #[test]
+    fn a_network_that_asks_for_nothing_is_not_asked_about_again() {
+        let post = Desk::<Asked>::default().post();
+        let mut air = Air::default();
+
+        air.take(
+            turned_away(&Nearby::unknown("Cafe", 70, Lock::Open), None),
+            &post,
+        );
+
+        assert!(!air.asks_something());
+        assert!(air.failed.is_some());
     }
 
     #[test]
@@ -900,7 +1020,7 @@ mod tests {
     }
 
     #[test]
-    fn a_wireless_password_is_cleared_on_submit_wrong_cancel_and_close() {
+    fn a_wireless_password_is_cleared_on_submit_success_failure_cancel_and_close() {
         let post = Desk::<Asked>::default().post();
         let mut air = Air::default();
 
@@ -917,11 +1037,6 @@ mod tests {
         air.take(Asked::Typed(Secret::of("submitted")), &post);
         air.take(Asked::JoinWithThePassword, &post);
         air.take(Asked::Ended(Ending::Joined), &post);
-
-        assert!(air.password.is_empty());
-
-        air.take(Asked::Typed(Secret::of("turned-away")), &post);
-        air.take(Asked::Ended(Ending::TurnedAway("Wrong".to_owned())), &post);
 
         assert!(air.password.is_empty());
 

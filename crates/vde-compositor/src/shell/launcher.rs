@@ -31,6 +31,8 @@ pub struct Launchers {
     pub prefers: Way,
     all: Vec<Launcher>,
     is_on_its_way: bool,
+    asked_for: Way,
+    came: Option<(Way, SurfaceId)>,
     typed_ahead: Vec<(Input, Duration)>,
     pastes: Option<Paste>,
     walks: bool,
@@ -42,9 +44,23 @@ impl Default for Launchers {
             prefers: Way::Search,
             all: Vec::new(),
             is_on_its_way: false,
+            asked_for: Way::Search,
+            came: None,
             typed_ahead: Vec::new(),
             pastes: None,
             walks: false,
+        }
+    }
+}
+
+impl Launchers {
+    fn answers(&self, wanted: Way) -> Way {
+        let has = |way| self.all.iter().any(|launcher| launcher.way == way);
+
+        match wanted {
+            Way::Search if !has(Way::Search) && has(Way::Menu) => Way::Menu,
+            Way::Menu if !has(Way::Menu) && has(Way::Search) => Way::Search,
+            _ => wanted,
         }
     }
 }
@@ -93,7 +109,14 @@ impl Shell {
         self.leave_the_overview();
         self.launchers.walks = false;
 
-        if self.close_the_overlay() || self.close_the_menus_of_parts() {
+        let way = self.launchers.answers(way);
+        let is_the_same = self.launchers.is_on_its_way && self.launchers.asked_for == way
+            || self
+                .launchers
+                .came
+                .is_some_and(|(came, by)| came == way && self.what_is_open_of_parts() == Some(by));
+
+        if (self.close_the_overlay() || self.close_the_menus_of_parts()) && is_the_same {
             return;
         }
 
@@ -111,15 +134,13 @@ impl Shell {
             y: (pointer.at.y - free.origin.y).clamp(0, free.size.height.max(0)),
         });
         let caret = self.where_the_caret_is();
-        let is_of_programs = |way| matches!(way, Way::Search | Way::Menu);
         let Launchers {
-            all, is_on_its_way, ..
+            all,
+            is_on_its_way,
+            asked_for,
+            ..
         } = &mut self.launchers;
-
-        let asked = all.iter().find(|launcher| launcher.way == way).or_else(|| {
-            all.iter()
-                .find(|launcher| is_of_programs(way) && is_of_programs(launcher.way))
-        });
+        let asked = all.iter().find(|launcher| launcher.way == way);
 
         if let Some(launcher) = asked.filter(|_| !*is_on_its_way) {
             launcher.raw.over(over);
@@ -136,6 +157,7 @@ impl Shell {
 
             launcher.raw.asked(screen);
             *is_on_its_way = true;
+            *asked_for = way;
         }
     }
 
@@ -265,7 +287,15 @@ impl Shell {
         true
     }
 
-    pub(super) fn type_what_was_typed_ahead(&mut self) {
+    pub(super) fn has_come(&mut self, surface: SurfaceId) {
+        if self.launchers.is_on_its_way {
+            self.launchers.came = Some((self.launchers.asked_for, surface));
+        }
+
+        self.type_what_was_typed_ahead();
+    }
+
+    fn type_what_was_typed_ahead(&mut self) {
         for (input, at) in self.taken_from_the_launcher() {
             self.hear(input, at);
         }

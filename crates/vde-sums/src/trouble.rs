@@ -56,6 +56,8 @@ pub enum Trouble {
     },
     #[error("only a plain number can stand here")]
     NotPlain { at: Range<usize>, kind: Kind },
+    #[error("this does not fit in {bits} bits")]
+    TooWide { at: Range<usize>, bits: u32 },
 }
 
 impl Trouble {
@@ -79,7 +81,8 @@ impl Trouble {
             | Self::NotAShare { at }
             | Self::MixedKinds { at, .. }
             | Self::NoSuchKind { at, .. }
-            | Self::NotPlain { at, .. } => at.clone(),
+            | Self::NotPlain { at, .. }
+            | Self::TooWide { at, .. } => at.clone(),
         }
     }
 }

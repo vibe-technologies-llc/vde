@@ -9,15 +9,16 @@ mod written;
 
 use std::rc::Rc;
 
-use ash::vk;
+use ash::{prelude::VkResult, vk};
 use vde_core::{DmaBuf, Rect, Size};
 
 pub use crate::filming::{parted::Parted, parting::Parting};
 use crate::{
+    Depth,
     device::{Device, Opened, extent_of},
     error::{Error, Op, Result},
     filming::{coder::Coder, parter::Parter, pass::Part},
-    memory::Image,
+    memory::{For, Image, Mapped, WHOLE},
 };
 
 pub(crate) type State = (
@@ -40,10 +41,17 @@ pub struct Sheet {
     lent_to: u32,
 }
 
+struct Held {
+    sheet: Sheet,
+    sent: Mapped,
+    of: Size,
+}
+
 pub struct Filmer {
     parter: Parter,
     coder: Coder,
     of: Size,
+    held: Option<Held>,
     opened: Rc<Opened>,
 }
 
@@ -58,6 +66,7 @@ impl Filmer {
             parter: Parter::new(opened, coder.plan.coded, part_of(of, part, coder.plan.size))?,
             coder,
             of,
+            held: None,
             opened: Rc::clone(opened),
         })
     }
@@ -93,9 +102,51 @@ impl Filmer {
 
     pub fn film(&mut self, sheet: &Sheet, is_key: bool) -> Result<&[u8]> {
         self.parter
-            .parts(&sheet.image, self.coder.picture.raw)
+            .parts(&sheet.image, sheet.lent_to, self.coder.picture.raw)
             .map_err(Op::Filming.failed())?;
         self.coder.encodes(self.parter.done, is_key)
+    }
+
+    pub fn film_pixels(&mut self, pixels: &[u8], is_key: bool) -> Result<&[u8]> {
+        let of = self.of;
+        let extent = extent_of(of)?;
+
+        if pixels.len() != extent.width as usize * extent.height as usize * 4 {
+            return Err(Error::OtherSize);
+        }
+
+        let held = match self.held.take().filter(|held| held.of == of) {
+            Some(held) => held,
+            None => Held::of(&self.opened, of, pixels.len())?,
+        };
+        let held = self.held.insert(held);
+
+        held.sent.write(pixels);
+        fill(&self.opened, &held.sheet.image, held.sent.raw)
+            .map_err(Op::SendingAPicture.failed())?;
+        self.parter
+            .parts(
+                &held.sheet.image,
+                held.sheet.lent_to,
+                self.coder.picture.raw,
+            )
+            .map_err(Op::Filming.failed())?;
+        self.coder.encodes(self.parter.done, is_key)
+    }
+}
+
+impl Held {
+    fn of(opened: &Rc<Opened>, size: Size, length: usize) -> Result<Self> {
+        let image = Image::of_a_picture(opened, extent_of(size)?, Depth::Eight, false)?;
+
+        Ok(Self {
+            sheet: Sheet {
+                image,
+                lent_to: opened.family,
+            },
+            sent: Mapped::of(opened, length, For::Sending)?,
+            of: size,
+        })
     }
 }
 
@@ -106,6 +157,74 @@ impl Sheet {
             lent_to: vk::QUEUE_FAMILY_FOREIGN_EXT,
         })
     }
+}
+
+fn fill(opened: &Opened, image: &Image, from: vk::Buffer) -> VkResult<()> {
+    let nothing = (
+        vk::ImageLayout::UNDEFINED,
+        vk::PipelineStageFlags2::NONE,
+        vk::AccessFlags2::NONE,
+        opened.family,
+    );
+    let written = (
+        vk::ImageLayout::GENERAL,
+        vk::PipelineStageFlags2::COPY,
+        vk::AccessFlags2::TRANSFER_WRITE,
+        opened.family,
+    );
+    let change = |from, to| Change {
+        image: image.raw,
+        range: WHOLE,
+        from,
+        to,
+    };
+
+    at_once(opened, |raw, commands| {
+        turn(raw, commands, [change(nothing, written)]);
+
+        unsafe {
+            raw.cmd_copy_buffer_to_image(commands, from, image.raw, written.0, &[all_of(image)]);
+        }
+
+        turn(raw, commands, [change(written, left_to(opened.family))]);
+    })
+}
+
+fn all_of(image: &Image) -> vk::BufferImageCopy {
+    vk::BufferImageCopy::default()
+        .image_extent(image.extent.into())
+        .image_subresource(vk::ImageSubresourceLayers {
+            aspect_mask: vk::ImageAspectFlags::COLOR,
+            mip_level: 0,
+            base_array_layer: 0,
+            layer_count: 1,
+        })
+}
+
+fn at_once(opened: &Opened, records: impl FnOnce(&ash::Device, vk::CommandBuffer)) -> VkResult<()> {
+    let raw = &opened.raw;
+    let pool = vk::CommandPoolCreateInfo::default().queue_family_index(opened.family);
+
+    unsafe {
+        raw.device_wait_idle()?;
+
+        let pool = raw.create_command_pool(&pool, None)?;
+        let commands = vk::CommandBufferAllocateInfo::default()
+            .command_pool(pool)
+            .command_buffer_count(1);
+        let commands = raw.allocate_command_buffers(&commands)?[0];
+        let submitted = [vk::CommandBufferSubmitInfo::default().command_buffer(commands)];
+        let asked = [vk::SubmitInfo2::default().command_buffer_infos(&submitted)];
+
+        raw.begin_command_buffer(commands, &vk::CommandBufferBeginInfo::default())?;
+        records(raw, commands);
+        raw.end_command_buffer(commands)?;
+        raw.queue_submit2(opened.queue, &asked, vk::Fence::null())?;
+        raw.device_wait_idle()?;
+        raw.destroy_command_pool(pool, None);
+    }
+
+    Ok(())
 }
 
 const fn left_to(family: u32) -> State {
@@ -327,5 +446,33 @@ mod tests {
         if let Some(kept) = env::var_os("KEEPS_THE_PART") {
             fs::write(kept, [head, coded.concat()].concat()).unwrap();
         }
+    }
+
+    #[test]
+    #[ignore = "needs a GPU"]
+    fn pixels_of_our_own_are_filmed_in_the_size_they_were_begun_in() {
+        const WHOLE: u8 = 5;
+
+        let instance = Instance::open().unwrap();
+        let adapters = instance.adapters().unwrap();
+
+        let Some(device) = adapters
+            .iter()
+            .filter(|adapter| adapter.can_draw_the_desktop())
+            .find_map(|adapter| instance.device_that_films(adapter).ok())
+        else {
+            return;
+        };
+        let whole = Rect::new(0, 0, SCREEN.width, SCREEN.height);
+
+        let mut filmer = Filmer::new(&device, SCREEN, whole, 30).unwrap();
+        let pixels = vec![128; SCREEN.width as usize * SCREEN.height as usize * 4];
+
+        let first = filmer.film_pixels(&pixels, false).unwrap().to_vec();
+        let second = filmer.film_pixels(&pixels, false).unwrap().to_vec();
+
+        assert_eq!(kind_of(&first), WHOLE);
+        assert!(second.len() < first.len());
+        assert!(filmer.film_pixels(&pixels[4..], false).is_err());
     }
 }

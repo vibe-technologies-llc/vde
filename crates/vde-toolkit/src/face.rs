@@ -21,7 +21,7 @@ use std::{
 use parking_lot::Once;
 use rustix::process::{DumpableBehavior, set_dumpable_behavior};
 use vde_config::{Motion, Settings, TitleBars, TitleButtons, Windows};
-use vde_core::{Chord, Edge, Modifiers, Picture, Secret};
+use vde_core::{Chord, Edge, Key, KeyEvent, Modifiers, Picture, Secret};
 use vde_theme::{Appearance, Theme, Wear};
 use vde_wayland::{Can, SCALE_ONE, Sides, States};
 use vde_widgets::{
@@ -50,7 +50,7 @@ pub use self::{
 use crate::{
     about::{About, Shown},
     app::{App, Asking, Command, Heeded, Input, Place, SettingsTab, TabAsked, TitleButton},
-    desk::{Desk, Keys, Wish},
+    desk::{Desk, Keys, Put, Wish},
     editor::Viewports,
     element::{Element, ShownField, Shuffle, Turned},
     extent::Extent,
@@ -266,6 +266,7 @@ pub struct Face<A: App> {
     drags_at: Option<Instant>,
     holds_at: Option<(Instant, u64)>,
     regions: Regions,
+    ends: Regions,
     canvases: Canvases,
     marks: Vec<(String, vde_core::Rect)>,
     was_there: Vec<u64>,
@@ -422,6 +423,7 @@ impl<A: App> Face<A> {
             drags_at: None,
             holds_at: None,
             regions: Regions::new(),
+            ends: Regions::new(),
             canvases: Canvases::new(),
             marks: Vec::new(),
             was_there: Vec::new(),
@@ -608,6 +610,9 @@ impl<A: App> Face<A> {
             self.came_under = None;
         }
 
+        let is_seen = !extent.states.is_suspended;
+        let is_seen_anew = is_seen == self.extent.states.is_suspended;
+
         self.extent = extent;
         self.measure = measure.unwrap_or_else(|| self.measure.clone());
         self.is_stale = true;
@@ -615,7 +620,11 @@ impl<A: App> Face<A> {
 
         let (window, one) = (extent.window(), self.measure.of(1.0));
 
-        if self.app.is_fitted(window.width / one, window.height / one) {
+        if is_seen_anew {
+            self.app.comes_into_sight(is_seen, &mut self.desk);
+        }
+
+        if self.app.is_fitted(window.width / one, window.height / one) || is_seen_anew {
             self.take_back(Instant::now());
         }
     }
@@ -745,7 +754,7 @@ impl<A: App> Face<A> {
     }
 
     pub(super) fn tell_the_app(&mut self, input: Input<'_>, now: Instant) -> bool {
-        self.desk.keys = self.who_has_the_keys();
+        self.tell_the_desk_who_has_the_keys();
 
         let heeded = self
             .app
@@ -773,8 +782,8 @@ impl<A: App> Face<A> {
             return Keys::Nowhere;
         };
 
-        if let Some((_, key)) = self.page.areas.iter().find(|(known, _)| *known == who) {
-            return Keys::Area(key.clone());
+        if let Some(placed) = self.page.areas.iter().find(|placed| placed.who == who) {
+            return Keys::Area(placed.key.clone());
         }
 
         match self.page.of(who).map(|target| &target.deed) {
@@ -865,9 +874,66 @@ impl<A: App> Face<A> {
     }
 
     pub fn say(&mut self, message: A::Message, now: Instant) {
-        self.desk.keys = self.who_has_the_keys();
+        self.tell_the_desk_who_has_the_keys();
         self.app.update(message, &mut self.desk);
         self.take_back(now);
+    }
+
+    fn tell_the_desk_who_has_the_keys(&mut self) {
+        self.desk.keys = self.who_has_the_keys();
+        self.desk.is_marked = match &self.desk.keys {
+            Keys::Field(key) => match self.fields.get(key) {
+                Some(Field::Plain(field)) => field.selected_text().is_some(),
+                _ => false,
+            },
+            _ => false,
+        };
+        self.desk.is_covered = self.dialog.is_some();
+    }
+
+    fn write_what_is_wished(&mut self, now: Instant) {
+        let Some((key, put)) = self.desk.put_into.take() else {
+            return;
+        };
+        let mut shown = None;
+
+        self.view_in_use().each_field(&mut |field| {
+            if let ShownField::Plain(typing) = field
+                && typing.key == key
+            {
+                shown = Some((typing.text.clone(), typing.typed.clone()));
+            }
+        });
+
+        let Some((shown, typed)) = shown else {
+            return;
+        };
+        let field = self
+            .fields
+            .entry(key)
+            .or_insert_with(|| Field::Plain(TextField::default()));
+
+        let Field::Plain(written) = field else {
+            return;
+        };
+
+        if written.text != shown {
+            *written = TextField::with(&shown);
+        }
+
+        match put {
+            Put::Text(text) => written.insert(&text),
+
+            Put::Erasure => {
+                if !written.delete_selected() {
+                    written.typed(&KeyEvent::pressed(Key::Backspace, Modifiers::NONE));
+                }
+            }
+        }
+
+        let message = typed(written.text.clone());
+
+        self.say(message, now);
     }
 
     fn ask_for_a_tab(&mut self, asked: TabAsked, now: Instant) {
@@ -934,6 +1000,7 @@ impl<A: App> Face<A> {
         self.hand_the_keys_over();
         self.is_stale = true;
         self.do_the_looks(now);
+        self.write_what_is_wished(now);
     }
 
     fn turn_to(&mut self, page: String) {
@@ -1000,6 +1067,30 @@ impl<A: App> Face<A> {
         for region in &self.page.regions {
             self.regions.insert(region.key.clone(), region.scrolled);
         }
+    }
+
+    fn follows_the_ends(&mut self) -> bool {
+        const AS_GOOD_AS_THERE: f32 = 0.5;
+
+        let mut has_moved = false;
+
+        for region in &self.page.regions {
+            if !self.app.stays_at_the_end(&region.key) {
+                continue;
+            }
+
+            let was_at_the_end = self
+                .ends
+                .insert(region.key.clone(), region.most)
+                .is_none_or(|end| region.scrolled >= end - AS_GOOD_AS_THERE);
+
+            if was_at_the_end && region.scrolled < region.most {
+                self.regions.insert(region.key.clone(), region.most);
+                has_moved = true;
+            }
+        }
+
+        has_moved
     }
 
     pub fn asks_to_close(&mut self, now: Instant) {
@@ -1552,7 +1643,9 @@ impl<A: App> Face<A> {
                 self.tell_what_was_marked();
                 self.keep_where_input_is_taken();
 
-                let has_been_followed = self.follow_the_cursor() | self.shows_who_has_the_keys();
+                let has_been_followed = self.follow_the_cursor()
+                    | self.shows_who_has_the_keys()
+                    | self.follows_the_ends();
                 let has_been_kept = self.keeps_what_is_under_the_pointer();
 
                 if has_been_kept || self.shows_where_it_stands() || has_been_followed {

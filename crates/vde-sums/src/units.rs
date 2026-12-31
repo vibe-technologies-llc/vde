@@ -449,6 +449,15 @@ pub(crate) fn named(name: &str) -> Option<&'static Unit> {
     })
 }
 
+pub(crate) fn begins_a_name(start: &str) -> bool {
+    let start = start.to_lowercase();
+
+    UNITS
+        .iter()
+        .flat_map(|unit| unit.names)
+        .any(|name| name.to_lowercase().starts_with(&start))
+}
+
 pub(crate) fn of_factor(kind: Kind, factor: &Number) -> Option<&'static Unit> {
     let usual = match kind {
         Kind::Length => "m",

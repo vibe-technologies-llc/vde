@@ -1,0 +1,453 @@
+use std::{
+    io::{Read, Write},
+    path::PathBuf,
+    process::{Command, Stdio},
+    time::{Duration, Instant},
+};
+
+use serde::{Deserialize, Serialize};
+use vde_load::{Held, Who};
+
+use crate::{
+    error::Result,
+    helper::{asked_once, hear_secret, say},
+};
+
+pub const MOST_AT_ONCE: usize = 1024;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub enum Signal {
+    End,
+    Pause,
+    GoOn,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub enum Verb {
+    Start,
+    Stop,
+    Restart,
+    Enable,
+    Disable,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub struct Target {
+    pub pid: u32,
+    pub began: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub enum SystemErrand {
+    Signal(Signal, Vec<Target>),
+    Turn(Verb, String),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub enum Reached {
+    Done,
+    StillThere,
+    Gone,
+    Guarded,
+    Refused,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub enum SystemDone {
+    Signalled(Vec<Reached>),
+    Turned,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, thiserror::Error, Serialize)]
+pub enum SystemTrouble {
+    #[error("the password was not given")]
+    Dismissed,
+    #[error("this is not allowed")]
+    NotAllowed,
+    #[error("the helper could not be asked")]
+    NoHelper,
+    #[error("more than {MOST_AT_ONCE} processes at once")]
+    TooMany,
+    #[error("this is not the name of a service")]
+    NotAService,
+    #[error("the computer needs this service")]
+    IsNeeded,
+    #[error("systemctl could not be started")]
+    NoSystemctl,
+    #[error("systemd did not do it (exit code {code:?})")]
+    NotTurned { code: Option<i32> },
+}
+
+struct Machine {
+    systemctl: PathBuf,
+}
+
+impl Signal {
+    fn sent_to(self, held: &Held) -> vde_load::Result<()> {
+        match self {
+            Self::End => held.ends_it(),
+            Self::Pause => held.pauses_it(),
+            Self::GoOn => held.lets_it_go_on(),
+        }
+    }
+}
+
+impl Verb {
+    const fn word(self) -> &'static str {
+        match self {
+            Self::Start => "start",
+            Self::Stop => "stop",
+            Self::Restart => "restart",
+            Self::Enable => "enable",
+            Self::Disable => "disable",
+        }
+    }
+}
+
+impl From<Who> for Target {
+    fn from(Who { pid, began }: Who) -> Self {
+        Self { pid, began }
+    }
+}
+
+impl Machine {
+    fn serves(&self, mut from: impl Read, mut into: impl Write) -> Result<()> {
+        let done = self.does(hear_secret(&mut from)?);
+
+        say(&mut into, &done)
+    }
+
+    fn does(&self, errand: SystemErrand) -> std::result::Result<SystemDone, SystemTrouble> {
+        match errand {
+            SystemErrand::Signal(signal, targets) => {
+                signals(signal, &targets).map(SystemDone::Signalled)
+            }
+
+            SystemErrand::Turn(verb, unit) => self.turns(verb, &unit).map(|()| SystemDone::Turned),
+        }
+    }
+
+    fn turns(&self, verb: Verb, unit: &str) -> std::result::Result<(), SystemTrouble> {
+        if !is_a_service(unit) {
+            return Err(SystemTrouble::NotAService);
+        }
+
+        if verb != Verb::Start && verb != Verb::Enable && is_needed(unit) {
+            return Err(SystemTrouble::IsNeeded);
+        }
+
+        let ended = self
+            .command(verb, unit)
+            .status()
+            .map_err(|_| SystemTrouble::NoSystemctl)?;
+
+        if ended.success() {
+            Ok(())
+        } else {
+            Err(SystemTrouble::NotTurned { code: ended.code() })
+        }
+    }
+
+    fn command(&self, verb: Verb, unit: &str) -> Command {
+        let mut command = Command::new(&self.systemctl);
+
+        command
+            .args(["--system", "--no-ask-password", verb.word(), "--", unit])
+            .env_clear()
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        command
+    }
+}
+
+pub fn serve_system(from: impl Read, into: impl Write) -> Result<()> {
+    let machine = Machine {
+        systemctl: PathBuf::from("/usr/bin/systemctl"),
+    };
+
+    machine.serves(from, into)
+}
+
+pub fn system_does(errand: SystemErrand) -> std::result::Result<SystemDone, SystemTrouble> {
+    const DISMISSED: i32 = 126;
+    const REFUSED: i32 = 127;
+
+    match asked_once("system", errand) {
+        Ok((Ok(done), _)) => done,
+        Ok((Err(_), Some(DISMISSED))) => Err(SystemTrouble::Dismissed),
+        Ok((Err(_), Some(REFUSED))) => Err(SystemTrouble::NotAllowed),
+        _ => Err(SystemTrouble::NoHelper),
+    }
+}
+
+pub fn is_a_service(unit: &str) -> bool {
+    const ENDING: &str = ".service";
+    const LONGEST: usize = 255;
+    const BESIDE_LETTERS_AND_FIGURES: &str = ":_.-@\\";
+
+    unit.len() <= LONGEST
+        && unit.len() > ENDING.len()
+        && unit.ends_with(ENDING)
+        && !unit.starts_with(['-', '.'])
+        && unit.chars().all(|letter| {
+            letter.is_ascii_alphanumeric() || BESIDE_LETTERS_AND_FIGURES.contains(letter)
+        })
+}
+
+pub fn is_needed(unit: &str) -> bool {
+    const NEEDED: [&str; 7] = [
+        "dbus.service",
+        "dbus-broker.service",
+        "messagebus.service",
+        "polkit.service",
+        "systemd-logind.service",
+        "display-manager.service",
+        "vde-dm.service",
+    ];
+    const OF_A_PERSONS_SESSION: &str = "user@";
+
+    NEEDED.contains(&unit) || unit.starts_with(OF_A_PERSONS_SESSION)
+}
+
+fn signals(signal: Signal, targets: &[Target]) -> std::result::Result<Vec<Reached>, SystemTrouble> {
+    const PATIENCE: Duration = Duration::from_secs(3);
+
+    if targets.len() > MOST_AT_ONCE {
+        return Err(SystemTrouble::TooMany);
+    }
+
+    let own = std::process::id();
+    let sent: Vec<std::result::Result<Held, Reached>> = targets
+        .iter()
+        .map(|&Target { pid, began }| {
+            if pid <= 1 || pid == own {
+                return Err(Reached::Guarded);
+            }
+
+            let reached = |error| match error {
+                vde_load::Error::Gone { .. } => Reached::Gone,
+                _ => Reached::Refused,
+            };
+            let held = Held::of(Who { pid, began }).map_err(reached)?;
+
+            signal.sent_to(&held).map_err(reached)?;
+            Ok(held)
+        })
+        .collect();
+    let until = Instant::now() + PATIENCE;
+
+    Ok(sent
+        .into_iter()
+        .map(|sent| match sent {
+            Ok(held)
+                if signal == Signal::End
+                    && !held.has_ended_within(until.saturating_duration_since(Instant::now())) =>
+            {
+                Reached::StillThere
+            }
+
+            Ok(_) => Reached::Done,
+            Err(reached) => reached,
+        })
+        .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        ffi::OsStr,
+        fs, io,
+        path::PathBuf,
+        process::{Child, Command},
+        thread,
+        time::Duration,
+    };
+
+    use super::{
+        MOST_AT_ONCE, Machine, Reached, Signal, SystemDone, SystemErrand, SystemTrouble, Target,
+        Verb, is_a_service, is_needed, signals,
+    };
+    use crate::helper::{hear_secret, say_secret};
+
+    struct Sleeper(Child);
+
+    impl Sleeper {
+        fn begun() -> Self {
+            Self(Command::new("sleep").arg("60").spawn().unwrap())
+        }
+
+        fn told(&self) -> Vec<String> {
+            let told = fs::read_to_string(format!("/proc/{}/stat", self.0.id())).unwrap();
+            let (_, after) = told.rsplit_once(')').unwrap();
+
+            after.split_ascii_whitespace().map(str::to_owned).collect()
+        }
+
+        fn target(&self) -> Target {
+            Target {
+                pid: self.0.id(),
+                began: self.told()[19].parse().unwrap(),
+            }
+        }
+
+        fn comes_to(&self, letter: &str) -> bool {
+            (0..500).any(|_| {
+                thread::sleep(Duration::from_millis(5));
+                self.told()[0] == letter
+            })
+        }
+    }
+
+    impl Drop for Sleeper {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    fn standing_in(systemctl: &str) -> Machine {
+        Machine {
+            systemctl: PathBuf::from(systemctl),
+        }
+    }
+
+    #[test]
+    fn processes_that_the_test_began_are_paused_go_on_and_are_ended_as_asked() {
+        let sleeper = Sleeper::begun();
+        let target = sleeper.target();
+
+        assert_eq!(signals(Signal::Pause, &[target]), Ok(vec![Reached::Done]));
+        assert!(sleeper.comes_to("T"));
+        assert_eq!(signals(Signal::GoOn, &[target]), Ok(vec![Reached::Done]));
+        assert!(sleeper.comes_to("S"));
+        assert_eq!(signals(Signal::End, &[target]), Ok(vec![Reached::Done]));
+        assert!(sleeper.comes_to("Z"));
+        assert_eq!(signals(Signal::End, &[target]), Ok(vec![Reached::Gone]));
+    }
+
+    #[test]
+    fn a_number_that_another_process_got_and_what_must_not_be_reached_are_left_alone() {
+        let sleeper = Sleeper::begun();
+        let target = sleeper.target();
+        let another = Target {
+            began: target.began + 1,
+            ..target
+        };
+        let nobody = |pid| Target { pid, began: 0 };
+
+        assert_eq!(
+            signals(
+                Signal::End,
+                &[another, nobody(0), nobody(1), nobody(std::process::id())]
+            ),
+            Ok(vec![
+                Reached::Gone,
+                Reached::Guarded,
+                Reached::Guarded,
+                Reached::Guarded,
+            ])
+        );
+        assert!(sleeper.comes_to("S"));
+        assert_eq!(
+            signals(Signal::End, &vec![another; MOST_AT_ONCE + 1]),
+            Err(SystemTrouble::TooMany)
+        );
+    }
+
+    #[test]
+    fn only_the_name_of_a_service_is_taken_for_one() {
+        for name in [
+            "cups.service",
+            "getty@tty1.service",
+            "systemd-fsck@dev-disk-by\\x2duuid.service",
+        ] {
+            assert!(is_a_service(name), "{name}");
+        }
+
+        for name in [
+            "",
+            ".service",
+            "cups",
+            "cups.socket",
+            "-H.service",
+            "--now.service",
+            "../cups.service",
+            "/etc/cups.service",
+            "cups.service --now",
+            "cups.service\n",
+            "a*.service",
+            &format!("{}.service", "a".repeat(300)),
+        ] {
+            assert!(!is_a_service(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_service_is_turned_by_a_fixed_word_and_its_name_and_nothing_else() {
+        let command = standing_in("/usr/bin/systemctl").command(Verb::Disable, "cups.service");
+        let said: Vec<&OsStr> = command.get_args().collect();
+
+        assert_eq!(
+            said,
+            [
+                "--system",
+                "--no-ask-password",
+                "disable",
+                "--",
+                "cups.service"
+            ]
+        );
+    }
+
+    #[test]
+    fn what_cannot_be_turned_is_said_each_in_its_own_way() {
+        let turns = |systemctl: &str, verb, unit: &str| {
+            standing_in(systemctl).does(SystemErrand::Turn(verb, unit.to_owned()))
+        };
+
+        assert_eq!(
+            turns("true", Verb::Stop, "cups.service"),
+            Ok(SystemDone::Turned)
+        );
+        assert_eq!(
+            turns("false", Verb::Stop, "cups.service"),
+            Err(SystemTrouble::NotTurned { code: Some(1) })
+        );
+        assert_eq!(
+            turns("/nowhere/systemctl", Verb::Stop, "cups.service"),
+            Err(SystemTrouble::NoSystemctl)
+        );
+        assert_eq!(
+            turns("/nowhere/systemctl", Verb::Stop, "rm -rf"),
+            Err(SystemTrouble::NotAService)
+        );
+
+        for verb in [Verb::Stop, Verb::Restart, Verb::Disable] {
+            assert_eq!(
+                turns("/nowhere/systemctl", verb, "vde-dm.service"),
+                Err(SystemTrouble::IsNeeded)
+            );
+        }
+
+        assert_eq!(
+            turns("true", Verb::Start, "dbus.service"),
+            Ok(SystemDone::Turned)
+        );
+        assert!(is_needed("user@1000.service"));
+    }
+
+    #[test]
+    fn an_errand_goes_over_the_pipe_to_the_helper_and_its_answer_comes_back() {
+        let (requests, mut asks) = io::pipe().unwrap();
+        let (mut answers, says) = io::pipe().unwrap();
+        let errand = SystemErrand::Turn(Verb::Restart, "cups.service".to_owned());
+
+        say_secret(&mut asks, &errand).unwrap();
+        standing_in("true").serves(requests, says).unwrap();
+
+        let answer: Result<SystemDone, SystemTrouble> = hear_secret(&mut answers).unwrap();
+
+        assert_eq!(answer, Ok(SystemDone::Turned));
+    }
+}

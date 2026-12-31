@@ -68,9 +68,12 @@ fn a_window_grows_as_it_opens_and_is_clicked_where_it_will_be() {
 
     let area = desk.areas()[0];
 
+    desk.at(HALF_WAY / 2);
+
+    assert!(desk.opacities()[0] < 1.0);
+
     assert!(desk.at(HALF_WAY).is_on("DP-1"));
     assert!(desk.pictures()[0].size.width < area.size.width);
-    assert!(desk.opacities()[0] < 1.0);
     assert_eq!(desk.areas(), [area]);
 
     assert!(desk.at(AT_REST).is_on("DP-1"));
@@ -222,6 +225,57 @@ fn a_window_that_stops_filling_the_screen_glides_once_it_draws_itself_smaller() 
     desk.at(AT_REST * 2);
 
     assert_eq!(desk.pictures()[0].size.width, 400);
+}
+
+#[test]
+fn a_window_is_not_stretched_over_the_screen_before_it_drew_itself_to_fill_it() {
+    let mut desk = Desk::moving();
+
+    let mut program = desk.enter();
+
+    let pane = program.opened(&mut desk, 400, 300);
+
+    desk.at(Duration::ZERO);
+    desk.at(AT_REST);
+
+    let before = desk.pictures();
+
+    pane.toplevel.set_fullscreen(None);
+    desk.talk(&mut program);
+    desk.at(AT_REST + Duration::from_millis(50));
+
+    assert_eq!(desk.pictures(), before);
+
+    program.show(&pane, WHOLE.size.width, WHOLE.size.height);
+    desk.talk(&mut program);
+    desk.at(AT_REST * 2);
+    desk.at(AT_REST * 3);
+
+    assert_eq!(desk.pictures(), [WHOLE]);
+}
+
+#[test]
+fn a_window_that_draws_nothing_new_fills_the_screen_after_a_moment_all_the_same() {
+    let mut desk = Desk::moving();
+
+    let mut program = desk.enter();
+
+    let pane = program.opened(&mut desk, 400, 300);
+
+    desk.at(Duration::ZERO);
+    desk.at(AT_REST);
+
+    let before = desk.areas();
+
+    pane.toplevel.set_fullscreen(None);
+    desk.talk(&mut program);
+
+    let due = desk.shell.has_to_look_at().unwrap();
+
+    desk.at(due);
+    desk.at(due + AT_REST);
+
+    assert_ne!(desk.areas(), before);
 }
 
 #[test]

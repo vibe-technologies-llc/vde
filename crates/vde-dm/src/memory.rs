@@ -13,7 +13,7 @@ impl Memory {
         let text = fs::read_to_string(&path).unwrap_or_default();
         let last = text
             .lines()
-            .filter_map(|line| line.split_once(' '))
+            .filter_map(|line| line.rsplit_once(' '))
             .map(|(person, desktop)| (person.to_owned(), desktop.to_owned()))
             .collect();
 
@@ -25,6 +25,10 @@ impl Memory {
             .iter()
             .find(|(known, _)| known == person)
             .map(|(_, desktop)| desktop.as_str())
+    }
+
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        self.last.iter().map(|(person, _)| person.as_str())
     }
 
     pub fn place_of(&self, person: &str) -> usize {
@@ -75,6 +79,22 @@ mod tests {
             ["eve", "ben", "ada"].map(|person| memory.place_of(person)),
             [2, 1, 0]
         );
+
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn a_name_of_several_words_is_kept_whole() {
+        let path = env::temp_dir().join(format!("vde-dm-words-{}", process::id()));
+
+        Memory::kept_at(path.clone())
+            .keep("nora lee", "vde")
+            .unwrap();
+
+        let memory = Memory::kept_at(path.clone());
+
+        assert_eq!(memory.names().collect::<Vec<_>>(), ["nora lee"]);
+        assert_eq!(memory.desktop_of("nora lee"), Some("vde"));
 
         fs::remove_file(path).unwrap();
     }

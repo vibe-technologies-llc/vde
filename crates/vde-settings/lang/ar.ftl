@@ -769,14 +769,11 @@ network-prefix = طول جزء الشبكة
 network-prefix-about = مثل 24
 network-prefix-about-v6 = مثل 64
 network-gateway = البوابة
-network-more-addresses = { $count ->
-        [zero] لا عناوين أخرى محفوظة
-        [one] عنوان آخر محفوظ
-        [two] عنوانان آخران محفوظان
-        [few] { $count } عناوين أخرى محفوظة
-        [many] { $count } عنوانًا آخر محفوظًا
-       *[other] { $count } عنوان آخر محفوظ
-    }
+network-other-address = عنوان آخر
+network-add-address = أضف عنوانًا
+network-remove-address = أزل هذا العنوان
+network-bad-other-address = اكتبه مع طوله، مثل 192.168.1.41/24
+network-bad-other-address-v6 = اكتبه مع طوله، مثل fd00::41/64
 network-dns = خوادم DNS
 network-own-dns-only = تجاهل خوادم DNS الخاصة بالشبكة
 network-proxy = الوكيل
@@ -831,6 +828,30 @@ vpn-bad-endpoint = اكتب خادمًا ومنفذه، مثل vpn.example.com:5
 vpn-bad-number = رقم من 0 إلى 65535
 vpn-bad-dns = اكتب عناوين تفصل بينها فواصل
 vpn-key-failed = تعذّر إنشاء مفتاح
+vpn-change = تغيير
+vpn-your-keys = مفاتيحك
+vpn-server-number = الخادم { $number }
+vpn-key-kept = محفوظ. اكتب غيره ليحل محله
+vpn-show-key = أظهر مفتاحه الخاص
+vpn-hide-key = أخفِه
+vpn-key-not-kept = لا يحتفظ NetworkManager بهذا المفتاح
+vpn-drop-the-key = أزله
+vpn-keep-the-key = أبقِه
+vpn-add-server = أضف خادمًا
+vpn-remove-server = أزل هذا الخادم
+vpn-same-server = لخادم آخر هذا المفتاح
+vpn-bad-name = اكتب عناوين أو نطاقات، تفصل بينها فواصل
+vpn-saved-line = حُفظ. يسري من المرة التالية التي يُشغَّل فيها.
+vpn-choose-any = اختر ملف VPN
+vpn-files-any = ملفات VPN
+vpn-no-openvpn = إضافة OpenVPN الخاصة بـ NetworkManager غير مثبتة
+vpn-protocol = البروتوكول
+vpn-username = اسم المستخدم
+vpn-password = كلمة مرورك
+vpn-password-asked = إن تُركت فارغة طُلبت في كل مرة.
+vpn-key-asked = تُطلب كلمة مرور مفتاحه في كل مرة يُشغَّل فيها.
+vpn-left-out = لم يُؤخذ: { $names }
+vpn-left-password-file = لا يُقرأ ملف كلمة المرور الذي يذكره. اكتب الاسم وكلمة المرور هنا.
 choose-a-certificate = اختيار شهادة أو مفتاح
 certificate-files = الشهادات والمفاتيح
 no-file-chosen = لم يُختر ملف: { $error }
@@ -1083,3 +1104,8 @@ rules-says-refresh-always = معدل تحديث متغير دائمًا
 rules-says-refresh-never = دون معدل تحديث متغير
 rules-says-tearing = تمزق الصورة مسموح
 rules-says-no-tearing = دون تمزق
+people-by-itself = تسجيل الدخول بلا كلمة مرور
+people-by-itself-about = عند بدء تشغيل الحاسوب فقط
+people-by-itself-means = من يشغّل الحاسوب يدخل حساب هذا الشخص بلا كلمة مرور. وبعد تسجيل الخروج تُطلب كلمة المرور كالمعتاد. وتطلب حلقة المفاتيح كلمة مرورها عند أول حاجة إليها.
+people-nobody = لا أحد
+people-by-itself-failed = تعذّر تغيير من يسجّل الدخول بلا كلمة مرور

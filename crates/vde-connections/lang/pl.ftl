@@ -12,6 +12,7 @@ by-cable-without-internet = Przez kabel, bez internetu
 not-connected = Brak połączenia
 connecting = Łączenie…
 needs-an-account = Wymaga konta
+needs-a-certificate = Wymaga certyfikatu
 password = Hasło
 password-hint = Co najmniej 8 znaków. Enter łączy, Esc anuluje.
 password-of = Hasło sieci { $name }

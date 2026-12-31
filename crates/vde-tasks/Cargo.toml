@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 jiff.workspace = true
+parking_lot.workspace = true
 rustix = { workspace = true, features = ["process"] }
 thiserror.workspace = true
 vde-core.workspace = true
@@ -14,6 +15,7 @@ vde-load.workspace = true
 vde-programs.workspace = true
 vde-toolkit.workspace = true
 vde-words.workspace = true
+vde-work.workspace = true
 zbus.workspace = true
 
 [dev-dependencies]

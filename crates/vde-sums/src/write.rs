@@ -1,12 +1,5 @@
-use crate::{
-    natural::Natural,
-    number::Number,
-    ratio::Ratio,
-    units::Unit,
-    ways::{DecimalMark, Ways},
-};
+use crate::{natural::Natural, number::Number, ratio::Ratio, units::Unit, ways::Ways};
 
-const SHOWN_DIGITS: u32 = 12;
 const KEPT_DIGITS: u32 = 15;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,6 +23,8 @@ pub struct Answer {
     pub copied: String,
     pub precision: Precision,
     pub faces: Vec<Face>,
+    pub unit: Option<&'static str>,
+    pub pattern: Option<u64>,
 }
 
 struct Decimal {
@@ -37,6 +32,14 @@ struct Decimal {
     digits: String,
     exponent: i64,
     is_cut: bool,
+}
+
+impl Answer {
+    pub fn number(&self) -> &str {
+        self.unit
+            .and_then(|unit| self.shown.strip_suffix(unit))
+            .map_or(self.shown.as_str(), str::trim_end)
+    }
 }
 
 impl Decimal {
@@ -106,7 +109,7 @@ impl Decimal {
         Self::new(number < 0.0, digits, exponent, false)
     }
 
-    fn laid(&self, mark: DecimalMark, is_grouped: bool) -> String {
+    fn laid(&self, ways: &Ways, is_grouped: bool) -> String {
         const SMALLEST_PLAIN: i64 = -6;
         const LARGEST_PLAIN: i64 = 14;
 
@@ -129,14 +132,14 @@ impl Decimal {
 
         let sign = if self.is_negative { "-" } else { "" };
         let whole = if is_grouped {
-            grouped(whole, mark)
+            ways.grouped(whole)
         } else {
             whole.to_owned()
         };
         let part = if part.is_empty() {
             String::new()
         } else {
-            format!("{}{part}", mark.written())
+            format!("{}{part}", ways.decimal_mark.written())
         };
         let exponent = if is_plain {
             String::new()
@@ -148,35 +151,48 @@ impl Decimal {
     }
 }
 
-pub(crate) fn answered(number: &Number, unit: Option<&Unit>, ways: &Ways) -> Answer {
-    let mark = ways.decimal_mark;
+pub(crate) fn answered(
+    number: &Number,
+    unit: Option<&Unit>,
+    pattern: Option<u64>,
+    ways: &Ways,
+) -> Answer {
+    let significant = ways.room.significant.clamp(1, KEPT_DIGITS);
 
     let (shown, copied, precision) = match number {
-        Number::Exact(ratio) if ratio.is_whole() => whole(ratio, mark),
+        Number::Exact(ratio) if ratio.is_whole() => whole(ratio, ways),
 
         Number::Exact(ratio) => {
             let kept = Decimal::of_ratio(ratio, KEPT_DIGITS);
-            let (shown, precision) = if kept.is_cut {
-                let shown = Decimal::of_ratio(ratio, SHOWN_DIGITS);
+            let is_shown_whole = !kept.is_cut && significant >= Ways::USUAL.room.significant;
 
-                (shown.laid(mark, true), Precision::Rounded)
+            let (shown, precision) = if is_shown_whole {
+                (kept.laid(ways, true), Precision::Exact)
             } else {
-                (kept.laid(mark, true), Precision::Exact)
+                let shown = Decimal::of_ratio(ratio, significant);
+                let precision = if shown.is_cut {
+                    Precision::Rounded
+                } else {
+                    Precision::Exact
+                };
+
+                (shown.laid(ways, true), precision)
             };
 
-            (shown, kept.laid(mark, false), precision)
+            (shown, kept.laid(ways, false), precision)
         }
 
         Number::Near(near) => (
-            Decimal::of_float(*near, SHOWN_DIGITS).laid(mark, true),
-            Decimal::of_float(*near, KEPT_DIGITS).laid(mark, false),
+            Decimal::of_float(*near, significant).laid(ways, true),
+            Decimal::of_float(*near, KEPT_DIGITS).laid(ways, false),
             Precision::Approximate,
         ),
     };
 
-    let (shown, faces) = match unit {
-        Some(unit) if unit.symbol == "°" => (format!("{shown}°"), Vec::new()),
-        Some(unit) => (format!("{shown} {}", unit.symbol), Vec::new()),
+    let symbol = unit.map(|unit| unit.symbol);
+    let (shown, faces) = match symbol {
+        Some("°") => (format!("{shown}°"), Vec::new()),
+        Some(symbol) => (format!("{shown} {symbol}"), Vec::new()),
         None => (shown, faces(number)),
     };
 
@@ -185,31 +201,31 @@ pub(crate) fn answered(number: &Number, unit: Option<&Unit>, ways: &Ways) -> Ans
         copied,
         precision,
         faces,
+        unit: symbol,
+        pattern,
     }
 }
 
-fn whole(ratio: &Ratio, mark: DecimalMark) -> (String, String, Precision) {
-    const MOST_SHOWN_WHOLE: usize = 40;
-
+fn whole(ratio: &Ratio, ways: &Ways) -> (String, String, Precision) {
     let digits = ratio.top().written(10);
     let sign = if ratio.is_negative() { "-" } else { "" };
 
     let copied = format!("{sign}{digits}");
 
-    if digits.len() <= MOST_SHOWN_WHOLE {
-        let shown = format!("{sign}{}", grouped(&digits, mark));
+    if digits.len() <= ways.room.whole {
+        let shown = format!("{sign}{}", ways.grouped(&digits));
 
         return (shown, copied, Precision::Exact);
     }
 
-    let short = Decimal::of_ratio(ratio, SHOWN_DIGITS);
+    let short = Decimal::of_ratio(ratio, ways.room.significant.clamp(1, KEPT_DIGITS));
     let precision = if short.is_cut {
         Precision::Rounded
     } else {
         Precision::Exact
     };
 
-    (short.laid(mark, true), copied, precision)
+    (short.laid(ways, true), copied, precision)
 }
 
 fn faces(number: &Number) -> Vec<Face> {
@@ -247,20 +263,4 @@ fn faces(number: &Number) -> Vec<Face> {
 
         _ => Vec::new(),
     }
-}
-
-fn grouped(digits: &str, mark: DecimalMark) -> String {
-    const GROUP: usize = 3;
-
-    let mut written = String::with_capacity(digits.len() + digits.len() / GROUP);
-
-    for (place, digit) in digits.chars().enumerate() {
-        if place > 0 && (digits.len() - place).is_multiple_of(GROUP) {
-            written.push(mark.between_groups());
-        }
-
-        written.push(digit);
-    }
-
-    written
 }

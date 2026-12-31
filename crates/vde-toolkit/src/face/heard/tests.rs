@@ -148,6 +148,7 @@ impl App for Account {
                 gives: None,
             }),
             naming: None,
+            named: None,
         });
 
         Element::column(vec![

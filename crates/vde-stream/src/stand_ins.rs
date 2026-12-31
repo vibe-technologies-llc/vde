@@ -53,6 +53,8 @@ context.modules = [
 ]
 "#;
 
+pub mod lens;
+
 pub struct Daemon {
     folder: PathBuf,
     child: Child,
@@ -159,12 +161,17 @@ impl Daemon {
     }
 
     pub(crate) fn reached(&self) -> Connection {
+        Connection::over(self.socket())
+    }
+
+    #[must_use]
+    pub fn socket(&self) -> UnixStream {
         let at = self.folder.join("pipewire-0");
         let asked = Instant::now();
 
         loop {
             match UnixStream::connect(&at) {
-                Ok(socket) => return Connection::over(socket),
+                Ok(socket) => return socket,
                 Err(error) => assert!(asked.elapsed() < PATIENCE, "no daemon: {error}"),
             }
 

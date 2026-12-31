@@ -1,0 +1,20 @@
+[Desktop Entry]
+Type=Application
+Name=Camera
+Name[ar]=الكاميرا
+Name[de]=Kamera
+Name[pl]=Aparat
+GenericName=Camera
+GenericName[ar]=الكاميرا
+GenericName[de]=Kamera
+GenericName[pl]=Kamera
+Comment=Takes photos and films with your camera
+Comment[ar]=تلتقط الصور والأفلام بالكاميرا
+Comment[de]=Macht Fotos und Filme mit deiner Kamera
+Comment[pl]=Robi zdjęcia i filmy twoją kamerą
+Exec=/usr/lib/vde/vde-camera
+TryExec=/usr/lib/vde/vde-camera
+Icon=vde-camera
+Categories=AudioVideo;Video;
+OnlyShowIn=VDE;
+StartupNotify=true

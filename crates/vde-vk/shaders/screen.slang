@@ -34,6 +34,7 @@ static const uint FLAT = 0;
 static const uint EDGE = 1;
 static const uint SHADE = 2;
 static const uint LIGHT = 3;
+static const uint WEDGE = 4;
 
 static const uint QUARTER = 1;
 static const uint HALF = 2;
@@ -76,6 +77,28 @@ float distance_to_box(float2 from_center, float2 half_size, float radius)
     float2 outside = abs(from_center) - half_size + radius;
 
     return length(max(outside, 0.0)) + min(max(outside.x, outside.y), 0.0) - radius;
+}
+
+float wedge_distance(float2 from_center, float inner, float outer, float start, float sweep)
+{
+    static const float TAU = 6.28318530718;
+    float radius = length(from_center);
+    float radial = max(inner - radius, radius - outer);
+
+    if (sweep >= TAU - 0.0005)
+        return radial;
+
+    float half_sweep = sweep * 0.5;
+    float middle = start + half_sweep;
+    float2 axis = float2(sin(middle), -cos(middle));
+    float2 across = float2(cos(middle), sin(middle));
+    float2 folded = float2(abs(dot(from_center, across)), dot(from_center, axis));
+    float2 ray = float2(sin(half_sweep), cos(half_sweep));
+    float side = folded.x * ray.y - folded.y * ray.x;
+    float along = clamp(dot(folded, ray), inner, outer);
+    float edge = length(folded - ray * along);
+
+    return side <= 0.0 ? max(radial, -edge) : edge;
 }
 
 float3 hlg_decoded(float3 signal, float covered)
@@ -410,6 +433,40 @@ float4 quad_pixel(Corner corner) : SV_Target
 
         shown *= near * near * near;
         in_window = made.z > 0.0 ? 1.0 - in_window : in_window;
+    }
+    else if (kind == WEDGE)
+    {
+        static const float TAU = 6.28318530718;
+        float inner = made.x;
+        float outer = made.y;
+        float start = made.z;
+        float sweep = made.w;
+        float distance = wedge_distance(from_center, inner, outer, start, sweep);
+        float stroke = quad.origin.y;
+        float dash = quad.corner;
+
+        if (stroke > 0.0)
+        {
+            float rim = abs(distance + stroke * 0.5) - stroke * 0.5;
+
+            shown *= saturate(0.5 - rim);
+
+            if (dash > 0.0)
+            {
+                float radius = length(from_center);
+                float radial = max(inner - radius, radius - outer);
+                float angle = fmod(atan2(from_center.x, -from_center.y) - start + TAU * 2.0, TAU);
+                float along = abs(radial) <= abs(distance) + 0.5 ? angle * radius : radius;
+                float cycle = fmod(along, dash * 2.0);
+                float on_dash = min(cycle, dash - cycle);
+
+                shown *= saturate(on_dash + 0.5);
+            }
+        }
+        else
+        {
+            shown *= saturate(0.5 - distance);
+        }
     }
     else if (quad.corner > 0.0)
     {

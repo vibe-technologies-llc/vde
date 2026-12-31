@@ -1220,6 +1220,20 @@ fn the_others_are_shut_out_only_once_the_keeper_has_answered_this_program() {
 }
 
 #[test]
+fn the_others_are_shut_out_even_where_the_keeper_is_not_reached_or_does_not_answer() {
+    for (lines, told) in [
+        (vec![], vec!["connects", "shuts out"]),
+        (vec![vec![]], vec!["connects", "Stands", "shuts out"]),
+    ] {
+        let (mut hands, heard) = hands(lines);
+
+        hands.does(Errand::Looks);
+
+        assert_eq!(heard.try_iter().collect::<Vec<_>>(), told);
+    }
+}
+
+#[test]
 fn a_line_that_broke_and_was_opened_anew_shuts_the_others_out_again() {
     let standing = stands(false, false);
     let (mut hands, heard) = hands(vec![

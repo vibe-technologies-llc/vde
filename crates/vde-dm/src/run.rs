@@ -1,15 +1,19 @@
 use std::{
     ffi::{OsStr, OsString},
-    os::fd::AsFd,
+    fs::OpenOptions,
+    io::{self, Write},
+    os::{fd::AsFd, unix::fs::OpenOptionsExt},
     path::Path,
     process::{Child, Command, ExitStatus, Stdio},
 };
 
 use rustix::{
     event::{PollFd, PollFlags, poll},
+    fs::OFlags,
     process::{Pid, PidfdFlags, pidfd_open},
 };
-use vde_password::Person;
+use vde_core::Secret;
+use vde_password::{CHECKED_AT_LOGIN, Person};
 
 use crate::{
     desktops::Found,
@@ -19,6 +23,9 @@ use crate::{
 pub const CONSOLE: u32 = 7;
 pub const SCREEN: &str = "vde-greeter.service";
 pub const SESSION: &str = "vde-login.service";
+const PASSWORD: &str = "vde-password.service";
+const BLANK: &str = "\x1b[?25l\x1b[H\x1b[2J\x1b[3J";
+const BLANKS_ITS_CONSOLE: &str = r"printf '\033[?25l\033[H\033[2J\033[3J' 2>/dev/null >&0";
 
 #[derive(Debug)]
 pub struct Run {
@@ -45,18 +52,25 @@ impl Asked {
                 ("XDG_SESSION_CLASS", "greeter".to_owned()),
                 ("XDG_SESSION_TYPE", "wayland".to_owned()),
             ],
-            command: vec![session.into(), "--greeter".into()],
+            command: vec![
+                "/bin/sh".into(),
+                "-c".into(),
+                format!(r#"{BLANKS_ITS_CONSOLE}; exec "$0" "$@""#).into(),
+                session.into(),
+                "--greeter".into(),
+            ],
         }
     }
 
-    fn session(person: &Person, found: &Found) -> Self {
+    fn session(person: &Person, found: &Found, is_checked: bool) -> Self {
         let kind = if found.desktop.speaks_x11 {
             "x11"
         } else {
             "wayland"
         };
 
-        Self {
+        let checked = is_checked.then(|| (CHECKED_AT_LOGIN, person.name.clone()));
+        let mut asked = Self {
             unit: SESSION,
             person: person.name.clone(),
             rules: "vde-login",
@@ -68,7 +82,10 @@ impl Asked {
                 ("DESKTOP_SESSION", found.stem().to_owned()),
             ],
             command: begun_by(&person.shell, found),
-        }
+        };
+
+        asked.environment.extend(checked);
+        asked
     }
 
     fn arguments(&self) -> Vec<OsString> {
@@ -139,8 +156,8 @@ impl Run {
         Asked::screen(person, session).begun()
     }
 
-    pub fn session(person: &Person, found: &Found) -> Result<Self> {
-        Asked::session(person, found).begun()
+    pub fn session(person: &Person, found: &Found, is_checked: bool) -> Result<Self> {
+        Asked::session(person, found, is_checked).begun()
     }
 
     pub fn ended(mut self) -> Result<ExitStatus> {
@@ -149,6 +166,44 @@ impl Run {
             source,
         })
     }
+}
+
+pub fn password_change(name: &str) -> Command {
+    const BEGINS: &str = "systemd-run";
+
+    stop(PASSWORD);
+
+    let mut command = Command::new(BEGINS);
+
+    command.args(changes_the_password_of(name));
+    command
+}
+
+pub fn unlock_the_home(person: &Person, password: &Secret) {
+    if !person.has_a_home_of_homed() {
+        return;
+    }
+
+    let is_unlocked = activating(&person.name, password)
+        .stdin(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success());
+
+    if !is_unlocked {
+        tracing::warn!(
+            name = person.name,
+            "homectl did not unlock the home, which is fine where it was unlocked already"
+        );
+    }
+}
+
+fn activating(name: &str, password: &Secret) -> Command {
+    let mut command = Command::new("homectl");
+
+    command
+        .args(["activate", "--no-ask-password", "--", name])
+        .env("PASSWORD", password.reveal());
+    command
 }
 
 pub fn stop(unit: &str) {
@@ -194,6 +249,27 @@ pub fn wait_for_the_open(unit: &str) -> Result<()> {
     }
 }
 
+pub fn hand_over_the_console() {
+    if let Err(error) = blanked(Path::new(&format!("/dev/tty{CONSOLE}"))) {
+        tracing::debug!(
+            error = &error as &dyn std::error::Error,
+            "the console is not blanked"
+        );
+    }
+
+    show_the_console(CONSOLE);
+}
+
+fn blanked(console: &Path) -> io::Result<()> {
+    const NEVER_WAITED_FOR: OFlags = OFlags::NOCTTY.union(OFlags::NONBLOCK);
+
+    OpenOptions::new()
+        .write(true)
+        .custom_flags(NEVER_WAITED_FOR.bits() as i32)
+        .open(console)?
+        .write_all(BLANK.as_bytes())
+}
+
 pub fn show_the_console(number: u32) {
     let is_shown = Command::new("busctl")
         .args([
@@ -225,6 +301,29 @@ fn is_done_by_systemctl<const MANY: usize>(asked: [&str; MANY]) -> bool {
         .is_ok_and(|status| status.success())
 }
 
+fn changes_the_password_of(name: &str) -> Vec<String> {
+    const LASTS_AT_MOST: &str = "5min";
+
+    [
+        "--pipe",
+        "--wait",
+        "--collect",
+        "--quiet",
+        "--expand-environment=no",
+    ]
+    .map(str::to_owned)
+    .into_iter()
+    .chain([
+        format!("--unit={PASSWORD}"),
+        format!("--property=User={name}"),
+        "--property=WorkingDirectory=/".to_owned(),
+        format!("--property=RuntimeMaxSec={LASTS_AT_MOST}"),
+        "--".to_owned(),
+        "/usr/bin/passwd".to_owned(),
+    ])
+    .collect()
+}
+
 fn begun_by(shell: &Path, found: &Found) -> Vec<OsString> {
     const KNOW_A_LOGIN: [&str; 9] = [
         "ash", "bash", "dash", "fish", "ksh", "mksh", "nu", "sh", "zsh",
@@ -238,6 +337,7 @@ fn begun_by(shell: &Path, found: &Found) -> Vec<OsString> {
         .and_then(OsStr::to_str)
         .is_some_and(|name| KNOW_A_LOGIN.contains(&name));
     let as_a_login = knows_a_login.then(|| OsString::from("-l"));
+    let as_it_begins = format!("{BLANKS_ITS_CONSOLE}; {WITH_THE_PROGRAMS_OF_THE_SYSTEM}");
     let begins = if found.desktop.speaks_x11 {
         format!(
             "exec startx /usr/bin/env {} -- vt{CONSOLE} -keeptty -nolisten tcp",
@@ -247,7 +347,7 @@ fn begun_by(shell: &Path, found: &Found) -> Vec<OsString> {
         format!("exec {}", found.begins_with)
     };
 
-    ["/bin/sh", "-c", WITH_THE_PROGRAMS_OF_THE_SYSTEM]
+    ["/bin/sh", "-c", as_it_begins.as_str()]
         .into_iter()
         .chain(WITHOUT_THE_POWERS_OF_THE_LOGIN)
         .map(OsString::from)
@@ -259,12 +359,18 @@ fn begun_by(shell: &Path, found: &Found) -> Vec<OsString> {
 
 #[cfg(test)]
 mod tests {
-    use std::{path::Path, process::Command};
+    use std::{
+        env,
+        fs::{self, OpenOptions},
+        path::Path,
+        process::{self, Command, Stdio},
+    };
 
+    use vde_core::Secret;
     use vde_greet::Desktop;
     use vde_password::{People, Person};
 
-    use super::Asked;
+    use super::{Asked, BLANK, activating, blanked, changes_the_password_of};
     use crate::desktops::Found;
 
     fn person(shell: &str) -> Person {
@@ -292,7 +398,7 @@ mod tests {
 
     #[test]
     fn a_session_is_begun_as_its_person_after_their_login_shell_was_read() {
-        let asked = Asked::session(&person("/usr/bin/fish"), &plasma(false));
+        let asked = Asked::session(&person("/usr/bin/fish"), &plasma(false), true);
         let arguments = asked.arguments();
 
         for argument in [
@@ -313,9 +419,20 @@ mod tests {
     }
 
     #[test]
+    fn a_session_is_told_whose_password_was_checked_only_where_one_was() {
+        let told = "--setenv=VDE_PASSWORD_CHECKED_OF=ada";
+
+        for is_checked in [true, false] {
+            let asked = Asked::session(&person("/bin/sh"), &plasma(false), is_checked);
+
+            assert_eq!(has(&asked, told), is_checked);
+        }
+    }
+
+    #[test]
     fn a_shell_that_holds_a_person_back_is_begun_and_no_other_in_its_place() {
         for shell in ["/usr/bin/rbash", "/usr/bin/lshell"] {
-            let asked = Asked::session(&person(shell), &plasma(false));
+            let asked = Asked::session(&person(shell), &plasma(false), true);
 
             assert_eq!(
                 asked.command[6..],
@@ -326,7 +443,7 @@ mod tests {
 
     #[test]
     fn a_session_finds_the_programs_of_the_system_whatever_the_settings_of_the_machine_say() {
-        let asked = Asked::session(&person("/bin/sh"), &plasma(false));
+        let asked = Asked::session(&person("/bin/sh"), &plasma(false), true);
         let told = |path: &str| {
             let told = Command::new(&asked.command[0])
                 .args(&asked.command[1..3])
@@ -357,7 +474,7 @@ mod tests {
             begins_with: "grep -e ^CapInh -e ^CapAmb /proc/self/status".to_owned(),
             ..plasma(false)
         };
-        let asked = Asked::session(&person("/bin/sh"), &tells_its_powers);
+        let asked = Asked::session(&person("/bin/sh"), &tells_its_powers, true);
 
         let told = Command::new(&asked.command[0])
             .args(&asked.command[1..])
@@ -376,8 +493,79 @@ mod tests {
     }
 
     #[test]
+    fn a_password_is_changed_by_the_program_of_the_system_run_as_its_person_and_heard_over_pipes() {
+        let asked = changes_the_password_of("ada");
+
+        for argument in ["--pipe", "--wait", "--property=User=ada"] {
+            assert!(asked.iter().any(|known| known == argument), "{argument}");
+        }
+
+        assert_eq!(asked[asked.len() - 2..], ["--", "/usr/bin/passwd"]);
+    }
+
+    #[test]
+    fn a_home_of_homed_is_unlocked_with_the_password_said_in_the_environment_alone() {
+        let command = activating("nora", &Secret::of("it's me"));
+        let said: Vec<_> = command.get_args().collect();
+
+        assert_eq!(said, ["activate", "--no-ask-password", "--", "nora"]);
+        assert!(command.get_envs().any(|(name, value)| {
+            name == "PASSWORD" && value.is_some_and(|value| value == "it's me")
+        }));
+    }
+
+    #[test]
+    fn each_session_blanks_its_console_and_hides_the_cursor_before_anything_else_of_it_runs() {
+        let folder = env::temp_dir().join(format!("vde-console-{}", process::id()));
+
+        fs::create_dir_all(&folder).unwrap();
+
+        for (name, asked) in [
+            (
+                "screen",
+                Asked::screen("vde-greeter", Path::new("/bin/true")),
+            ),
+            (
+                "session",
+                Asked::session(&person("/bin/true"), &plasma(false), true),
+            ),
+        ] {
+            let console = folder.join(name);
+
+            fs::write(&console, "").unwrap();
+
+            let status = Command::new(&asked.command[0])
+                .args(&asked.command[1..])
+                .stdin(
+                    OpenOptions::new()
+                        .read(true)
+                        .write(true)
+                        .open(&console)
+                        .unwrap(),
+                )
+                .stdout(Stdio::null())
+                .status()
+                .unwrap();
+
+            assert!(status.success(), "{name}");
+            assert_eq!(fs::read_to_string(&console).unwrap(), BLANK, "{name}");
+        }
+
+        let console = folder.join("own");
+
+        fs::write(&console, "").unwrap();
+        blanked(&console).unwrap();
+
+        assert_eq!(fs::read_to_string(&console).unwrap(), BLANK);
+        assert!(blanked(&folder.join("none")).is_err());
+        assert!(!folder.join("none").exists());
+
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
     fn a_desktop_of_x11_gets_its_server_on_the_same_console() {
-        let asked = Asked::session(&person("/bin/bash"), &plasma(true));
+        let asked = Asked::session(&person("/bin/bash"), &plasma(true), true);
         let command = asked.command[9].to_string_lossy().into_owned();
 
         assert!(has(&asked, "--setenv=XDG_SESSION_TYPE=x11"));

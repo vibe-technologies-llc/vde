@@ -1,4 +1,4 @@
-pub const COMES: f32 = 21.0;
+pub const COMES: f32 = 26.0;
 pub const GOES: f32 = 32.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]

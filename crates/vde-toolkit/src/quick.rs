@@ -144,6 +144,7 @@ pub enum Quick<M> {
     Rounded(f32, Element<M>),
     Squares(f32, Vec<Square<M>>),
     Boxed(Element<M>),
+    Opened(Element<M>),
     Footed(Element<M>),
     Arriving(&'static str, Element<M>),
     Switch(Switch<M>),
@@ -196,6 +197,7 @@ impl<M> Quick<M> {
             Self::Rounded(..) => "Rounded",
             Self::Squares(..) => "Squares",
             Self::Boxed(_) => "Boxed",
+            Self::Opened(_) => "Opened",
             Self::Footed(_) => "Footed",
             Self::Arriving(name, _) => name,
             Self::Switch(toggle) => &toggle.name,
@@ -220,6 +222,7 @@ impl<M> Quick<M> {
 
             Self::Rounded(_, inner)
             | Self::Boxed(inner)
+            | Self::Opened(inner)
             | Self::Footed(inner)
             | Self::Arriving(_, inner) => done(inner),
 

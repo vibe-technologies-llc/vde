@@ -26,7 +26,7 @@ pub use crate::{
     geometry::{Edge, Point, Rect, Size},
     keys::{Held, Key, KeyEvent, Keypad, Media, Modifiers, Stroke},
     letters::{LetterSpan, columns, is_read_leftward},
-    maps::Maps,
+    maps::{Copies, Maps},
     outcome::outcome,
     pixels::{Bytes, Deep, Drawing, Picture, Pixels, Written},
     scale::Scale,

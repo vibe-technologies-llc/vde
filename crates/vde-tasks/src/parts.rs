@@ -31,6 +31,22 @@ pub fn title(name: impl Into<String>) -> View {
     text(name, Size::Large, Tone::Plain, true)
 }
 
+pub fn wrapping(words: impl Into<String>, tone: Tone) -> View {
+    Element::Prose(Text {
+        text: words.into(),
+        size: Size::Small,
+        tone,
+        is_bold: false,
+    })
+}
+
+pub fn at_the_end(all: Vec<View>) -> View {
+    let mut row = vec![Element::Spread];
+
+    row.extend(all);
+    Element::row(row)
+}
+
 pub fn fill(key: impl Into<String>, inner: View) -> View {
     Area::of(key, inner).into()
 }
@@ -100,6 +116,32 @@ pub fn dangerous(key: impl Into<String>, words: &str, means: Option<Message>) ->
     .into()
 }
 
+pub fn dangerous_with_the_password(
+    key: impl Into<String>,
+    words: &str,
+    means: Option<Message>,
+) -> View {
+    let tone = if means.is_some() {
+        Tone::Danger
+    } else {
+        Tone::Faint
+    };
+    let inner = Element::row(vec![
+        icon(Icon::Lock, 14.0, tone),
+        text(words, Size::Plain, tone, false),
+    ]);
+
+    Area {
+        ground: Ground::Button,
+        wide: Wide::Snug,
+        around: (12.0, 4.0),
+        least: 28.0,
+        means,
+        ..Area::of(key, inner)
+    }
+    .into()
+}
+
 pub fn drops(text: impl Into<String>, menu: Vec<Vec<Entry<Message>>>) -> View {
     let menu: Menus<Message> = Rc::new(move || menu.clone());
 
@@ -117,10 +159,14 @@ pub fn drops(text: impl Into<String>, menu: Vec<Vec<Entry<Message>>>) -> View {
 }
 
 pub fn more(told: &str, menu: Vec<Vec<Entry<Message>>>) -> View {
+    sign_drops(Icon::More, menu).told(told)
+}
+
+pub fn sign_drops(sign: Icon, menu: Vec<Vec<Entry<Message>>>) -> View {
     let menu: Menus<Message> = Rc::new(move || menu.clone());
 
     Element::BarButton(BarButton {
-        icon: Some(Icon::More),
+        icon: Some(sign),
         swatch: None,
         text: String::new(),
         is_chosen: false,
@@ -130,7 +176,6 @@ pub fn more(told: &str, menu: Vec<Vec<Entry<Message>>>) -> View {
         means: None,
         menu: Some(menu),
     })
-    .told(told)
 }
 
 pub fn entry(icon: Icon, text: impl Into<String>, means: Message) -> Entry<Message> {

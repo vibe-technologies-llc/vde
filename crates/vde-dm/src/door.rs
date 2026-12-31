@@ -13,8 +13,12 @@ use std::{
 
 use parking_lot::Mutex;
 use rustix::net::sockopt::socket_peercred;
-use vde_greet::{Ending, Error as NotHeard, Guest, Launcher, Login, Reply, Request, Welcome, Wire};
-use vde_password::{Checker, People, Person, picture_of};
+use vde_greet::{
+    Authenticator, Ending, Error as NotHeard, Guest, Launcher, Login, Reply, Request, Welcome, Wire,
+};
+use vde_password::{
+    Checker, Directory, People, Person, is_a_name, may_hold_others, person_named, picture_of,
+};
 
 use crate::{
     desktops::Desktops,
@@ -46,22 +50,21 @@ struct Chooses {
 }
 
 impl Launcher for Chooses {
-    fn start(&mut self, user: &str, desktop: &str) -> bool {
-        let person = known_here().named(user).cloned();
-        let found = self.desktops.named(desktop).cloned();
+    fn start(&mut self, _: &str, desktop: &str) -> bool {
+        let Some(found) = self.desktops.named(desktop).cloned() else {
+            return false;
+        };
 
-        match (person, found) {
-            (Some(person), Some(found)) => self.threshold.crossed(
+        self.granted_by.taken().is_some_and(|(person, password)| {
+            self.threshold.crossed(
                 self.turn,
                 Chosen {
                     person,
                     found,
-                    password: self.granted_by.taken(),
+                    password: Some(password),
                 },
-            ),
-
-            _ => false,
-        }
+            )
+        })
     }
 }
 
@@ -100,7 +103,7 @@ impl Door {
         } = self;
 
         thread::spawn(move || {
-            let mut keeper = Keeper::new(checker, known_here);
+            let mut keeper = Keeper::new(checker, person_named, run::password_change);
 
             for asking in listener.incoming() {
                 let asking = match asking {
@@ -123,7 +126,11 @@ impl Door {
                     continue;
                 }
 
-                if let Err(error) = host.attend(Wire::over(asking), &mut keeper) {
+                let attended = host.attend(Wire::over(asking), &mut keeper);
+
+                keeper.cancel();
+
+                if let Err(error) = attended {
                     tracing::info!(
                         why = &error as &dyn std::error::Error,
                         "the login screen left"
@@ -143,12 +150,18 @@ impl Host {
         let turn = self.threshold.asked_by(wire.stream().try_clone().ok());
         let (people, desktops) = (known_here(), Desktops::here());
 
-        wire.say(&welcome(
-            &people,
-            &desktops,
-            &self.memory,
-            self.last.lock().take(),
-        ))?;
+        let elsewhere = those_elsewhere(&people, &self.memory);
+
+        wire.say(&Welcome {
+            takes_a_name: may_hold_others(),
+            ..welcome(
+                &people,
+                &elsewhere,
+                &desktops,
+                &self.memory,
+                self.last.lock().take(),
+            )
+        })?;
 
         let granted_by = keeper.granted_by();
         let mut login = Login::new(
@@ -157,17 +170,13 @@ impl Host {
                 desktops,
                 threshold: self.threshold.clone(),
                 turn,
-                granted_by,
+                granted_by: granted_by.clone(),
             },
         );
-        let mut whose = String::new();
 
         loop {
             let request: Request = wire.hear()?;
-
-            if let Request::Begin { user } = &request {
-                whose.clone_from(user);
-            }
+            let whose = granted_by.person();
 
             let wished = match &request {
                 Request::Start { desktop } => Some(desktop.clone()),
@@ -175,8 +184,8 @@ impl Host {
             };
             let reply = login.told(request);
 
-            if let (Reply::Starting, Some(desktop)) = (&reply, wished)
-                && let Err(error) = self.memory.keep(&whose, &desktop)
+            if let (Reply::Starting, Some(desktop), Some(whose)) = (&reply, wished, whose)
+                && let Err(error) = self.memory.keep(&whose.name, &desktop)
             {
                 tracing::warn!(
                     error = &error as &dyn std::error::Error,
@@ -219,8 +228,58 @@ fn known_here() -> People {
     })
 }
 
-fn welcome(people: &People, desktops: &Desktops, memory: &Memory, last: Option<Ending>) -> Welcome {
-    let mut known: Vec<&Person> = people.who_may_log_in().collect();
+fn those_elsewhere(listed: &People, memory: &Memory) -> Vec<Person> {
+    const PATIENCE: Duration = Duration::from_secs(2);
+    const MOST_OF_THE_MACHINE: usize = 50;
+    const MOST_REMEMBERED: usize = 8;
+
+    let directory = match Directory::found() {
+        Ok(directory) => directory,
+        Err(error) => return nobody_elsewhere(&error),
+    };
+    let of_the_machine = directory.of_the_machine(PATIENCE).map_or_else(
+        |error| nobody_elsewhere(&error),
+        |found| {
+            found
+                .who_may_log_in()
+                .filter(|person| listed.named(&person.name).is_none())
+                .take(MOST_OF_THE_MACHINE)
+                .cloned()
+                .collect()
+        },
+    );
+    let remembered: Vec<&str> = memory
+        .names()
+        .filter(|name| listed.named(name).is_none())
+        .filter(|name| of_the_machine.iter().all(|person| person.name != *name))
+        .filter(|name| is_a_name(name))
+        .take(MOST_REMEMBERED)
+        .collect();
+
+    let remembered = directory.all_known(&remembered, PATIENCE).map_or_else(
+        |error| nobody_elsewhere(&error),
+        |found| found.who_may_log_in().cloned().collect(),
+    );
+
+    of_the_machine.into_iter().chain(remembered).collect()
+}
+
+fn nobody_elsewhere(error: &vde_password::Error) -> Vec<Person> {
+    tracing::warn!(
+        error = error as &dyn std::error::Error,
+        "who is not in /etc/passwd is not listed"
+    );
+    Vec::new()
+}
+
+fn welcome(
+    people: &People,
+    elsewhere: &[Person],
+    desktops: &Desktops,
+    memory: &Memory,
+    last: Option<Ending>,
+) -> Welcome {
+    let mut known: Vec<&Person> = people.who_may_log_in().chain(elsewhere).collect();
 
     known.sort_by_key(|person| memory.place_of(&person.name));
 
@@ -239,6 +298,7 @@ fn welcome(people: &People, desktops: &Desktops, memory: &Memory, last: Option<E
             .collect(),
         desktops: desktops.all().cloned().collect(),
         last,
+        takes_a_name: false,
     }
 }
 
@@ -253,10 +313,10 @@ mod tests {
     };
 
     use vde_greet::{Refusal, Reply, Request, Secret, Welcome, Wire};
-    use vde_password::Checker;
+    use vde_password::{Checker, People};
 
-    use super::{Door, Host};
-    use crate::{memory::Memory, threshold::Threshold};
+    use super::{Door, Host, welcome};
+    use crate::{desktops::Desktops, memory::Memory, threshold::Threshold};
 
     fn folder(name: &str) -> PathBuf {
         let folder = env::temp_dir().join(format!("vde-door-{name}-{}", process::id()));
@@ -329,6 +389,33 @@ mod tests {
         let mut wire = Wire::over(UnixStream::connect(folder.join("greeter")).unwrap());
 
         assert!(wire.hear::<Welcome>().is_err());
+
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn people_from_elsewhere_are_listed_among_the_others_and_who_was_last_comes_first() {
+        let folder = folder("elsewhere");
+        let mut memory = Memory::kept_at(folder.join("last"));
+        let listed = People::read("ada:x:1000:1000:Ada:/home/ada:/bin/sh\n");
+        let elsewhere = People::read("nora lee:x:60123:60123:Nora:/home/nora:/bin/sh\n");
+
+        memory.keep("nora lee", "vde").unwrap();
+
+        let welcome = welcome(
+            &listed,
+            &elsewhere.who_may_log_in().cloned().collect::<Vec<_>>(),
+            &Desktops::default(),
+            &memory,
+            None,
+        );
+        let names: Vec<&str> = welcome
+            .people
+            .iter()
+            .map(|guest| guest.name.as_str())
+            .collect();
+
+        assert_eq!(names, ["nora lee", "ada"]);
 
         fs::remove_dir_all(folder).unwrap();
     }

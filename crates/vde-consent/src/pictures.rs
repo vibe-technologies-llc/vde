@@ -1,15 +1,20 @@
 use std::{
     fs::{self, File},
     path::Path,
+    sync::mpsc::channel,
 };
 
 use vde_core::{Pixels, Secret, Size};
 use vde_picture::write_a_png;
-use vde_toolkit::{Offscreen, config::Settings, render::Renderer, theme::Appearance};
+use vde_status::{VpnReply, VpnSignIn, Wanted};
+use vde_toolkit::{App, Offscreen, config::Settings, render::Renderer, theme::Appearance};
 use vde_words::Language;
 use vde_work::{Asker, Missed, Question, WantsAnAnswer};
 
-use crate::question::{Answering, Message};
+use crate::{
+    question::{Answering, Message},
+    tunnel::{self, SigningIn},
+};
 
 const INTO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/look/askpass");
 const CELL: Size = Size {
@@ -23,6 +28,15 @@ struct State {
     name: &'static str,
     wants: WantsAnAnswer,
     typed: &'static str,
+}
+
+struct OfATunnel {
+    name: &'static str,
+    called: &'static str,
+    said: Option<&'static str>,
+    wanted: Vec<Wanted>,
+    is_again: bool,
+    typed: &'static [&'static str],
 }
 
 #[derive(Clone, Copy)]
@@ -154,9 +168,7 @@ fn states() -> Vec<State> {
     ]
 }
 
-fn drawn(renderer: &Renderer, look: Look, state: &State) -> Pixels {
-    const BEHIND: [u8; 3] = [0x6b, 0x55, 0x47];
-
+fn settings_of(look: Look) -> Settings {
     let mut settings = Settings {
         appearance: look.appearance,
         language: Some(look.language),
@@ -164,17 +176,11 @@ fn drawn(renderer: &Renderer, look: Look, state: &State) -> Pixels {
     };
 
     settings.text.size = look.text;
+    settings
+}
 
-    let measure = Offscreen::<Answering>::measure_of(renderer, &settings);
-    let asked = Answering::new(state.wants.clone(), |_| {});
-
-    let mut window = Offscreen::of(asked, &settings, measure);
-
-    window.is_sized(CELL.width as u32, CELL.height as u32);
-
-    if !state.typed.is_empty() {
-        window.says(Message::Typed(Secret::of(state.typed)));
-    }
+fn taken<A: App>(renderer: &Renderer, mut window: Offscreen<A>) -> Pixels {
+    const BEHIND: [u8; 3] = [0x6b, 0x55, 0x47];
 
     let mut pixels = window.pictured(renderer).unwrap();
 
@@ -189,6 +195,82 @@ fn drawn(renderer: &Renderer, look: Look, state: &State) -> Pixels {
     }
 
     pixels
+}
+
+fn drawn(renderer: &Renderer, look: Look, state: &State) -> Pixels {
+    let settings = settings_of(look);
+    let measure = Offscreen::<Answering>::measure_of(renderer, &settings);
+    let asked = Answering::new(state.wants.clone(), |_| {});
+
+    let mut window = Offscreen::of(asked, &settings, measure);
+
+    window.is_sized(CELL.width as u32, CELL.height as u32);
+
+    if !state.typed.is_empty() {
+        window.says(Message::Typed(Secret::of(state.typed)));
+    }
+
+    taken(renderer, window)
+}
+
+fn drawn_of_a_tunnel(renderer: &Renderer, look: Look, tunnel: &OfATunnel) -> Pixels {
+    let settings = settings_of(look);
+    let measure = Offscreen::<SigningIn>::measure_of(renderer, &settings);
+    let asked = SigningIn::new(VpnSignIn {
+        name: tunnel.called.to_owned(),
+        said: tunnel.said.map(str::to_owned),
+        wanted: tunnel.wanted.clone(),
+        is_again: tunnel.is_again,
+        reply: VpnReply::to_nobody(),
+        over: channel().1,
+    });
+
+    let mut window = Offscreen::of(asked, &settings, measure);
+
+    window.is_sized(CELL.width as u32, CELL.height as u32);
+
+    for (at, typed) in tunnel.typed.iter().enumerate() {
+        window.says(tunnel::Message::Typed(at, Secret::of(typed)));
+    }
+
+    taken(renderer, window)
+}
+
+fn tunnels() -> Vec<OfATunnel> {
+    vec![
+        OfATunnel {
+            name: "password",
+            called: "Studio Nordlicht",
+            said: None,
+            wanted: vec![Wanted::Password],
+            is_again: false,
+            typed: &[],
+        },
+        OfATunnel {
+            name: "refused",
+            called: "Studio Nordlicht",
+            said: None,
+            wanted: vec![Wanted::Password],
+            is_again: true,
+            typed: &["harbour"],
+        },
+        OfATunnel {
+            name: "code",
+            called: "Studio Nordlicht",
+            said: Some("Enter the code from your authenticator app"),
+            wanted: vec![Wanted::Code { is_shown: true }],
+            is_again: false,
+            typed: &["481 023"],
+        },
+        OfATunnel {
+            name: "two-passwords",
+            called: "A tunnel with a very long name that does not fit on one line at all",
+            said: None,
+            wanted: vec![Wanted::Password, Wanted::KeyPassword],
+            is_again: false,
+            typed: &["harbour"],
+        },
+    ]
 }
 
 fn sheet(pictures: &[Pixels]) -> Pixels {
@@ -257,5 +339,17 @@ fn every_question_of_a_program_is_drawn_to_look_at() {
             .collect();
 
         written(format!("{}-all", look.name), &sheet(&pictures));
+
+        let pictures: Vec<Pixels> = tunnels()
+            .iter()
+            .map(|tunnel| {
+                let pixels = drawn_of_a_tunnel(&renderer, look, tunnel);
+
+                written(format!("{}-tunnel-{}", look.name, tunnel.name), &pixels);
+                pixels
+            })
+            .collect();
+
+        written(format!("{}-tunnels", look.name), &sheet(&pictures));
     }
 }

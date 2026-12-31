@@ -1,0 +1,237 @@
+use std::{rc::Rc, sync::mpsc::Receiver, thread};
+
+use vde_core::{Chord, Key, Modifiers, Secret};
+use vde_status::{VpnReply, VpnSignIn, Wanted};
+use vde_toolkit::{
+    App, Command, Desk, Element, Place, Plea, SecretTyping, Tone, darkened,
+    widgets::{Icon, Rect, Sketch},
+};
+use vde_words::common;
+
+use crate::{keyring::in_the_middle, words};
+
+pub struct SigningIn {
+    name: String,
+    said: Option<String>,
+    wanted: Vec<Wanted>,
+    typed: Vec<Secret>,
+    is_again: bool,
+    reply: VpnReply,
+    over: Option<Receiver<()>>,
+}
+
+#[derive(Clone, Debug)]
+pub enum Message {
+    Typed(usize, Secret),
+    Answer,
+    NotNow,
+    Over,
+}
+
+impl SigningIn {
+    pub fn new(sign_in: VpnSignIn) -> Self {
+        Self {
+            name: sign_in.name,
+            said: sign_in.said,
+            typed: vec![Secret::default(); sign_in.wanted.len()],
+            wanted: sign_in.wanted,
+            is_again: sign_in.is_again,
+            reply: sign_in.reply,
+            over: Some(sign_in.over),
+        }
+    }
+
+    fn may_answer(&self) -> bool {
+        !self.typed.is_empty() && self.typed.iter().all(|typed| !typed.is_empty())
+    }
+
+    fn field(&self, at: usize, wanted: &Wanted) -> Element<Message> {
+        let label = label_of(wanted);
+        let is_alone = self.wanted.len() == 1;
+
+        let field = Element::Secret(SecretTyping {
+            key: format!("tunnel {at}"),
+            text: self.typed[at].clone(),
+            unless_typed: if is_alone {
+                label.clone()
+            } else {
+                String::new()
+            },
+            icon: Some(Icon::Lock),
+            takes_the_keys: at == 0,
+            is_wide: true,
+            is_hidden: !wanted.is_shown(),
+            typed: Rc::new(move |typed| Message::Typed(at, typed)),
+            entered: self.may_answer().then_some(Message::Answer),
+        });
+
+        if is_alone {
+            field
+        } else {
+            Element::close(vec![Element::label(label), field])
+        }
+    }
+
+    fn asked(&self) -> Element<Message> {
+        let fields = self
+            .wanted
+            .iter()
+            .enumerate()
+            .map(|(at, wanted)| self.field(at, wanted));
+        let wrong = self
+            .is_again
+            .then(|| Element::toned(words::that_was_not_it(), Tone::Danger));
+
+        Plea {
+            icon: Icon::Shield,
+            picture: None,
+            title: words::sign_in_to(&self.name),
+            about: self.said.iter().cloned().collect(),
+            within: fields.chain(wrong).collect(),
+            denies: (common::not_now().to_owned(), Message::NotNow),
+            also: None,
+            grants: (
+                common::connect().to_owned(),
+                self.may_answer().then_some(Message::Answer),
+            ),
+        }
+        .into()
+    }
+}
+
+impl App for SigningIn {
+    type Message = Message;
+
+    fn title(&self) -> String {
+        words::consent().to_owned()
+    }
+
+    fn place(&self) -> Place {
+        Place::Overlay
+    }
+
+    fn is_worked_by_screen_readers(&self) -> bool {
+        false
+    }
+
+    fn begin(&mut self, desk: &mut Desk<Message>) {
+        let post = desk.post();
+
+        if let Some(over) = self.over.take() {
+            thread::spawn(move || {
+                if over.recv().is_ok() {
+                    post.send(Message::Over);
+                }
+            });
+        }
+    }
+
+    fn draw_what_is_behind(&self, whole: Rect, on: &mut Sketch<'_>) {
+        darkened(whole, on);
+    }
+
+    fn view(&self) -> Element<Message> {
+        in_the_middle(self.asked())
+    }
+
+    fn commands(&self) -> Vec<Command<Message>> {
+        vec![
+            Command::new(Icon::Close, common::not_now(), Message::NotNow)
+                .on(Chord::new(Modifiers::NONE, Key::Escape)),
+        ]
+    }
+
+    fn update(&mut self, message: Message, desk: &mut Desk<Message>) {
+        match message {
+            Message::Typed(at, typed) => {
+                if let Some(field) = self.typed.get_mut(at) {
+                    *field = typed;
+                }
+            }
+
+            Message::Answer => {
+                if self.may_answer() {
+                    self.reply.give(std::mem::take(&mut self.typed));
+                    desk.close();
+                }
+            }
+
+            Message::NotNow | Message::Over => {
+                self.typed.clear();
+                desk.close();
+            }
+        }
+    }
+}
+
+fn label_of(wanted: &Wanted) -> String {
+    match wanted {
+        Wanted::Password => words::password().to_owned(),
+        Wanted::KeyPassword => words::password_of_the_key().to_owned(),
+        Wanted::ProxyPassword => words::password_of_the_proxy().to_owned(),
+        Wanted::Code { .. } => words::code().to_owned(),
+        Wanted::Named(name) => name.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc::channel;
+
+    use vde_core::Secret;
+    use vde_status::{VpnReply, VpnSignIn, Wanted};
+    use vde_toolkit::{App, Desk};
+
+    use super::{Message, SigningIn};
+
+    fn signing_in(wanted: Vec<Wanted>) -> (SigningIn, Desk<Message>) {
+        let sign_in = VpnSignIn {
+            name: "Office".to_owned(),
+            said: None,
+            wanted,
+            is_again: false,
+            reply: VpnReply::to_nobody(),
+            over: channel().1,
+        };
+
+        (SigningIn::new(sign_in), Desk::default())
+    }
+
+    #[test]
+    fn it_is_answered_only_once_every_field_has_something_and_keeps_nothing_after() {
+        let (mut asking, mut desk) =
+            signing_in(vec![Wanted::Password, Wanted::Code { is_shown: false }]);
+
+        asking.update(Message::Typed(0, Secret::of("opens")), &mut desk);
+
+        assert!(!asking.may_answer());
+
+        asking.update(Message::Answer, &mut desk);
+
+        assert_eq!(asking.typed[0].reveal(), "opens");
+
+        asking.update(Message::Typed(1, Secret::of("123456")), &mut desk);
+        asking.update(Message::Answer, &mut desk);
+
+        assert!(asking.typed.is_empty());
+    }
+
+    #[test]
+    fn what_was_typed_is_wiped_when_the_person_closes_it() {
+        for last in [Message::NotNow, Message::Over] {
+            let (mut asking, mut desk) = signing_in(vec![Wanted::Password]);
+
+            asking.update(Message::Typed(0, Secret::of("opens")), &mut desk);
+            asking.update(last, &mut desk);
+
+            assert!(asking.typed.is_empty());
+        }
+    }
+
+    #[test]
+    fn debug_of_what_is_typed_says_nothing_of_it() {
+        let shown = format!("{:?}", Message::Typed(0, Secret::of("hunter2")));
+
+        assert!(!shown.contains("hunter2"));
+    }
+}

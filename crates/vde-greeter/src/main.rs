@@ -1,6 +1,8 @@
 mod error;
 mod greeter;
 mod looks;
+#[cfg(test)]
+mod pictures;
 mod talk;
 mod words;
 

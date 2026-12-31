@@ -197,6 +197,9 @@ pub enum Icon {
     Flag,
     Crosshair,
     Grip,
+    Function,
+    Backspace,
+    UpAndDown,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -262,6 +265,7 @@ pub struct Coming {
     pub is_there: bool,
     pub is_there_with_what_holds_it: bool,
     pub hangs_from_its_end: bool,
+    pub takes_the_place_of_another: bool,
 }
 
 impl Coming {
@@ -278,6 +282,7 @@ impl Coming {
             is_there: false,
             is_there_with_what_holds_it: false,
             hangs_from_its_end: false,
+            takes_the_place_of_another: false,
         }
     }
 
@@ -447,6 +452,16 @@ pub enum Shape {
         radius: f32,
         width: f32,
     },
+    Wedge {
+        rect: Rect,
+        inner: f32,
+        outer: f32,
+        start: f32,
+        sweep: f32,
+        edge: f32,
+        dash: f32,
+        tint: Tint,
+    },
     Shadow {
         rect: Rect,
         reach: f32,
@@ -494,6 +509,7 @@ impl Shape {
             Self::Fill { tint, .. }
             | Self::Light { tint, .. }
             | Self::Border { tint, .. }
+            | Self::Wedge { tint, .. }
             | Self::Shadow { tint, .. }
             | Self::Text { tint, .. }
             | Self::Icon { tint, .. }

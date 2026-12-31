@@ -215,6 +215,7 @@ impl Panel {
                 Element::Brought(brought, Box::new(tile))
             }),
             naming: None,
+            named: None,
         })
     }
 

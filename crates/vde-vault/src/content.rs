@@ -9,6 +9,7 @@ use crate::{
 };
 
 pub const USUAL: &str = "login";
+pub const UNKNOWN_PROGRAM: &str = "?";
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default)]
@@ -28,6 +29,7 @@ pub struct Ring {
     pub label: String,
     pub made: u64,
     pub changed: u64,
+    pub by: String,
     pub items: Vec<Item>,
 }
 
@@ -132,7 +134,7 @@ impl Content {
             })
     }
 
-    pub fn adds_a_ring(&mut self, label: String, now: u64) -> &Ring {
+    pub fn adds_a_ring(&mut self, label: String, by: String, now: u64) -> &Ring {
         let id = format!("ring{}", self.numbered().0);
 
         self.rings.push(Ring {
@@ -140,6 +142,7 @@ impl Content {
             label,
             made: now,
             changed: now,
+            by,
             items: Vec::new(),
         });
         &self.rings[self.rings.len() - 1]
@@ -246,7 +249,7 @@ impl Content {
                 .collect();
             let to = match there {
                 Some(known) => known.id.clone(),
-                None => self.adds_a_ring(ring.label, now).id.clone(),
+                None => self.adds_a_ring(ring.label, ring.by, now).id.clone(),
             };
 
             for item in missing {
@@ -279,9 +282,24 @@ impl Content {
 
         match rule {
             Rule::Never => May::Never,
+            _ if program == UNKNOWN_PROGRAM => May::Ask,
             Rule::Always => May::Read,
             Rule::Ask if item.by == program || item.readers.contains_key(program) => May::Read,
             Rule::Ask => May::Ask,
+        }
+    }
+
+    pub fn is_ruled(&mut self, program: String, rule: Rule) {
+        let is_kept = match rule {
+            Rule::Ask => false,
+            Rule::Always => program != UNKNOWN_PROGRAM,
+            Rule::Never => true,
+        };
+
+        if is_kept {
+            self.rules.insert(program, rule);
+        } else {
+            self.rules.remove(&program);
         }
     }
 
@@ -345,7 +363,7 @@ fn is_missing(from: Option<&Ring>, item: &Item) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{Content, May, Outcome, Rule, USUAL};
+    use super::{Content, May, Outcome, Rule, UNKNOWN_PROGRAM, USUAL};
     use crate::{
         bytes::Bytes,
         error::Error,
@@ -436,6 +454,39 @@ mod tests {
     }
 
     #[test]
+    fn a_program_that_cannot_be_told_is_nobody_and_is_asked_about_even_for_what_one_like_it_kept() {
+        let mut content = Content::default();
+        let kept = Item {
+            by: UNKNOWN_PROGRAM.to_owned(),
+            ..item("ada", b"1")
+        };
+
+        let id = content.keeps(USUAL, kept, true, 1).unwrap();
+        let may = |content: &Content| content.may(UNKNOWN_PROGRAM, content.item(id).unwrap());
+
+        assert_eq!(may(&content), May::Ask);
+
+        content
+            .item_mut(id)
+            .unwrap()
+            .readers
+            .insert(UNKNOWN_PROGRAM.to_owned(), 2);
+        content
+            .rules
+            .insert(UNKNOWN_PROGRAM.to_owned(), Rule::Always);
+
+        assert_eq!(may(&content), May::Ask);
+
+        content.is_ruled(UNKNOWN_PROGRAM.to_owned(), Rule::Always);
+
+        assert!(content.rules.is_empty());
+
+        content.is_ruled(UNKNOWN_PROGRAM.to_owned(), Rule::Never);
+
+        assert_eq!(may(&content), May::Never);
+    }
+
+    #[test]
     fn what_was_read_is_told_once_a_minute_and_a_refusal_is_no_reading() {
         let mut content = Content::default();
 
@@ -481,7 +532,10 @@ mod tests {
         let kept = content.keeps(USUAL, item("ada", b"new"), true, 1).unwrap();
         let mut copy = Content::default();
 
-        let work = copy.adds_a_ring("Work".to_owned(), 1).id.clone();
+        let work = copy
+            .adds_a_ring("Work".to_owned(), "/usr/bin/git".to_owned(), 1)
+            .id
+            .clone();
 
         copy.keeps(USUAL, item("ada", b"old"), true, 1).unwrap();
         copy.keeps(USUAL, item("ben", b"2"), true, 1).unwrap();
@@ -494,6 +548,7 @@ mod tests {
         assert_eq!(content.item(kept).unwrap().value.reveal(), b"new");
         assert_eq!(content.rings.len(), 2);
         assert_eq!(content.rings[1].label, "Work");
+        assert_eq!(content.rings[1].by, "/usr/bin/git");
     }
 
     #[test]
@@ -513,7 +568,10 @@ mod tests {
     fn a_ring_goes_with_all_it_holds_and_is_the_usual_one_no_more() {
         let mut content = Content::default();
 
-        let work = content.adds_a_ring("Work".to_owned(), 5).id.clone();
+        let work = content
+            .adds_a_ring("Work".to_owned(), String::new(), 5)
+            .id
+            .clone();
 
         content.keeps(&work, item("ada", b"1"), true, 6).unwrap();
         content.usual = work.clone();

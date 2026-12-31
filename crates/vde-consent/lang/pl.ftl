@@ -70,3 +70,7 @@ do-not-connect = Nie łącz
 answer = Odpowiedz
 yes = Tak
 no = Nie
+sign-in-to = Logowanie do { $name }
+password-of-the-key = Hasło klucza
+password-of-the-proxy = Hasło serwera proxy
+code = Kod

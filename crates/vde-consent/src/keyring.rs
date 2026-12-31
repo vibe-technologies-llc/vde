@@ -9,7 +9,7 @@ use vde_toolkit::{
     darkened,
     widgets::{Icon, Rect, Sketch},
 };
-use vde_vault::{Line, Reply, Request, Stands};
+use vde_vault::{Line, Reply, Request, Stands, UNKNOWN_PROGRAM};
 use vde_words::common;
 use vde_work::{Given, KeptSecret, WantsSecrets, WantsTheKeyring};
 
@@ -97,6 +97,15 @@ impl Reading {
         }
     }
 
+    fn for_good(&self) -> Option<(String, Answer)> {
+        (self.wants.program != UNKNOWN_PROGRAM).then(|| {
+            (
+                words::always_allow().to_owned(),
+                Answer::Give(Given::Always),
+            )
+        })
+    }
+
     fn asked(&self) -> Element<Answer> {
         let known = |program: &str| self.programs.get(program).cloned().unwrap_or_default();
         let asker = known(&self.wants.program);
@@ -126,10 +135,7 @@ impl Reading {
             about: vec![words::would_see_the_secret().to_owned()],
             within: kept.collect(),
             denies: (words::do_not_allow().to_owned(), Answer::Deny),
-            also: Some((
-                words::always_allow().to_owned(),
-                Answer::Give(Given::Always),
-            )),
+            also: self.for_good(),
             grants: (
                 words::allow_once().to_owned(),
                 Some(Answer::Give(Given::Once)),
@@ -521,6 +527,7 @@ mod tests {
 
     use vde_core::Secret;
     use vde_toolkit::{App, Desk, Wish};
+    use vde_vault::UNKNOWN_PROGRAM;
     use vde_work::{Given, KeptSecret, WantsSecrets, WantsTheKeyring};
 
     use super::{Answer, Came, Message, Opening, Reading, Try, Typed};
@@ -568,6 +575,21 @@ mod tests {
 
         assert_eq!(said.try_recv(), Ok(Given::Always));
         assert_eq!(desk.wishes(), [Wish::Close, Wish::Close]);
+    }
+
+    #[test]
+    fn a_program_that_cannot_be_told_is_not_offered_to_read_for_good() {
+        let asking = |program: &str| {
+            let wants = WantsSecrets {
+                program: program.to_owned(),
+                kept: vec![KeptSecret::default()],
+            };
+
+            Reading::new(wants, |_| ()).for_good()
+        };
+
+        assert!(asking("/usr/bin/gh").is_some());
+        assert!(asking(UNKNOWN_PROGRAM).is_none());
     }
 
     #[test]

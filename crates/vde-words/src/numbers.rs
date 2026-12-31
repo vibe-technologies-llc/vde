@@ -41,6 +41,14 @@ impl Numbers {
         self.decimal_mark
     }
 
+    pub const fn between_groups(&self) -> &'static str {
+        self.between_groups
+    }
+
+    pub const fn groups(&self) -> &'static [i64] {
+        self.groups
+    }
+
     pub fn whole(&self, number: u64) -> String {
         self.grouped(&number.to_string())
     }

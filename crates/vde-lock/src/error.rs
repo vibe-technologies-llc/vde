@@ -6,6 +6,8 @@ pub enum Error {
     NotKnown { name: String, said: i32 },
     #[error("the account of {name} has run out, so its password opens nothing")]
     HasExpired { name: String },
+    #[error("the password of {name} is kept where unix_chkpwd cannot check it")]
+    NoPasswordToCheck { name: String },
     #[error("the lock was closed while the session is locked")]
     Closed,
     #[error(transparent)]

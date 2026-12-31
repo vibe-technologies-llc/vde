@@ -879,6 +879,76 @@ fn what_is_brought_into_view_leaves_the_keys_where_they_are() {
     assert!(face.scrolled > 3000.0);
 }
 
+#[derive(Default)]
+struct Growing {
+    lines: usize,
+}
+
+impl App for Growing {
+    type Message = usize;
+
+    fn title(&self) -> String {
+        "Growing".to_owned()
+    }
+
+    fn stays_at_the_end(&self, region: &str) -> bool {
+        region == "followed"
+    }
+
+    fn view(&self) -> Element<usize> {
+        let lines = (0..self.lines)
+            .map(|line| Element::text(format!("Line {line}")))
+            .collect();
+
+        Element::scrolled("followed", Element::column(lines))
+    }
+
+    fn update(&mut self, more: usize, _: &mut Desk<usize>) {
+        self.lines += more;
+    }
+}
+
+#[test]
+fn a_region_that_stays_at_its_end_follows_what_is_added_until_it_is_scrolled_away() {
+    let mut face = face(Growing::default());
+    let now = Instant::now();
+    let adds = |face: &mut Face<Growing>, lines| {
+        face.say(lines, now);
+        face.settle(now);
+    };
+    let place = |face: &Face<Growing>| (face.page.regions[0].scrolled, face.page.regions[0].most);
+
+    adds(&mut face, 100);
+
+    let (scrolled, most) = place(&face);
+
+    assert!(most > 0.0);
+    assert_eq!(scrolled, most);
+
+    adds(&mut face, 100);
+
+    let (scrolled, further) = place(&face);
+
+    assert!(further > most);
+    assert_eq!(scrolled, further);
+
+    face.regions.insert("followed".to_owned(), 40.0);
+    face.is_stale = true;
+    face.settle(now);
+    adds(&mut face, 100);
+
+    assert_eq!(place(&face).0, 40.0);
+
+    face.regions.insert("followed".to_owned(), place(&face).1);
+    face.is_stale = true;
+    face.settle(now);
+    adds(&mut face, 100);
+
+    let (scrolled, most) = place(&face);
+
+    assert_eq!(scrolled, most);
+}
+
 struct Places {
     chosen: usize,
 }
@@ -2054,6 +2124,37 @@ fn a_press_on_another_button_of_the_bar_closes_what_is_open_and_opens_its_own_at
 }
 
 #[test]
+fn a_press_on_another_button_of_the_same_leaf_closes_it_and_does_not_open_it_anew() {
+    let (mut face, now) = shelf();
+    let knob = (60.0, 20.0);
+
+    face.point(Pointed::Moved { x: 1.0, y: 1.0 }, now);
+
+    let time = face.page.targets.last().unwrap().rect;
+    let time = (
+        f64::from(time.x + time.width / 2.0),
+        f64::from(time.y + time.height / 2.0),
+    );
+
+    press_and_release(&mut face, knob, now);
+
+    assert!(face.to_raise().is_some());
+
+    press_and_release(&mut face, time, now);
+
+    assert_eq!(face.to_raise(), None);
+
+    press_and_release(&mut face, time, now + Duration::from_secs(1));
+
+    assert!(face.to_raise().is_some());
+
+    face.close_what_is_raised(now + Duration::from_secs(1));
+    press_and_release(&mut face, knob, now + Duration::from_secs(1));
+
+    assert_eq!(face.to_raise(), None);
+}
+
+#[test]
 fn what_a_tile_is_called_is_told_after_a_while_and_at_once_beside_it() {
     let (mut face, now) = shelf();
 
@@ -2152,6 +2253,7 @@ impl App for Rack {
                     menu: Some(menu(Pick::All)),
                 }),
                 naming: None,
+                named: None,
             })
             .takes(|_| Pick::Letter('l')),
         )
@@ -3628,6 +3730,7 @@ impl App for Table {
                 gives: Some(Rc::new(Carried::default)),
             }),
             naming: None,
+            named: None,
         });
 
         Element::framed(Frame {
@@ -3926,6 +4029,7 @@ impl App for Pair {
                     gives: None,
                 }),
                 naming: None,
+                named: None,
             })
         };
 

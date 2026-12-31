@@ -28,7 +28,8 @@ vde-dm                root: checks passwords, starts sessions
         ├── vde-portal          replaceable
         └── vde-x11             replaceable; starts Xwayland once a program wants it
 
-vde-editor, vde-files           applications like any other, as are vde-settings, vde-keyring, vde-disks, vde-tasks and vde-view
+vde-editor, vde-files           applications like any other, as are vde-settings, vde-keyring, vde-disks, vde-space, vde-tasks, vde-view,
+                                 vde-calculator and vde-camera
 vde-shot                        started for each picture of the screen, and to mark one
 vde-cast                        started for each screen or window that a program is shown
 vde-film                        started for each film of the screen
@@ -128,6 +129,7 @@ chooser that fails takes no other with it. It also tells D-Bus and systemd the d
 unless another desktop is on the same bus. An `xdg-desktop-portal` that began before that knows no desktop and offers
 neither films nor pictures of the screen, so it is begun anew. What a program asks for that the person has not allowed yet is put to them by
 `vde-consent`, one question after the other. No key grants it, as one may be under way to a window when a question comes.
+A picture offered as wallpaper has to be a regular file of at most 256 MiB, and is copied after the next question had its turn.
 
 **A program in a sandbox notifies and begins with the session by `vde-portal` too.** Its notifications are shown by
 `vde-notifications`, and the portal keeps its own names for them, a set for each program, so that none reaches those of
@@ -243,6 +245,12 @@ settled once and then opened without following a link anywhere on it, so that no
 machine to a file of its own. What the administrator throws away goes to the bin of the person who asked (`PKEXEC_UID`),
 below the home named in `/etc/passwd` (or that drive's own bin), never to root's: its folders and notes are opened
 without following links and given to that person, while the thrown-away file keeps its own owner and permissions.
+
+**What belongs to the system or to another person is ended, paused and turned by an errand of its own** (`vde-helper system`, `vde-work`'s `system.rs`), with
+its own action of polkit, which asks every time. It takes one errand and ends. It is typed and narrow: processes by their number and when they began, reached
+through a pidfd as one's own are, with end, pause or go on; or the name of a service, checked to be one, with start, stop, restart, enable or disable, carried out by
+`/usr/bin/systemctl`. No path and no text goes through it. It reaches neither the first process nor itself, and it does not stop what the desktop or the next
+errand needs (D-Bus, polkit, logind, the login screen, the sessions of people).
 
 **A program that holds a secret is closed to the others.** Once a password is typed into a program of the toolkit, or it
 holds the line to `vde-helper`, the kernel lets no other program of the same person read its memory or take its files.
@@ -593,15 +601,32 @@ seen by the link it is said in (`ZoneWatch` in `vde-dates`), so clocks and the n
 changed are changed, and it is written back with `Update2`: what VDE does not know stays, and as no secret is sent along,
 NetworkManager keeps those it has. A network with an account is joined with its server checked, by the certificates of the
 system together with the domain the server must have, or by a certificate file, unless the person switched that off with its
-warning beside it. A WireGuard file is read as a file of a stranger: bounded in size and in what it may list, and its `PostUp`
-and like lines are never run. A new key and its public one are made by X25519 on `crypto-bigint` (`x25519.rs`).
+warning beside it. One of WPA3 with keys of 192 bits is joined by a certificate alone, which only the settings can choose, so the panel leads
+there. A saved network that turns this computer away is asked for its new password where it stands, that of Wi-Fi or of the account it names, and
+only that is changed in what is kept. A WireGuard file is read as a file of a stranger: bounded in size and in what it may list, and its `PostUp`
+and like lines are never run. A new key and its public one are made by X25519 on `crypto-bigint` (`x25519.rs`). A saved tunnel is opened without its private key, which is
+asked of NetworkManager only when the person asks to see it. A save asks for the kept keys and sends them all back, as NetworkManager keeps the old ones
+only where it is sent none at all (`kept_tunnel.rs`).
+
+**What a VPN asks for as it is turned on is asked by `vde-consent`**, which is NetworkManager's secret agent (`secret_agent.rs` of `vde-status`). It hears
+NetworkManager alone, by who owns its name, asks only where it may and only for what is missing, a code with the words the server sent, and keeps nothing:
+what is kept of an answer is for NetworkManager to say by the tunnel's own flags. While a tunnel waits for the person it is not given up on.
+
+**An OpenVPN file is read by VDE itself** (`openvpn.rs`), as NetworkManager's plugin imports one only as a library inside the program that asks. It goes
+into the keys that plugin keeps, only where the plugin is installed. What would run a program is left out and named, and so is all that is not taken
+over. The certificates, those inside the file and those it names, are written to `~/.cert/nm-openvpn` for their owner alone, where SELinux lets OpenVPN
+read them, and go with the tunnel. A password file it names is never read, so that no file of a stranger sends another one to a server.
 
 **A password that is set leaves the settings only as a hash** of `yescrypt`, made on a thread of its own and handed to
 AccountsService, never on a command line and never to a log. The picture of a person is the one AccountsService keeps,
 which the login screen, the start menu and the settings all read.
 
 **Which programs have sent notifications is remembered in `$XDG_STATE_HOME/vde/notifiers`** so the settings can offer a switch for
-each; a silenced program's notices wait in the notification centre without appearing on the screen, except urgent ones.
+each; a silenced program's notices wait in the notification centre without appearing on the screen, except urgent ones. The list holds 200 names,
+is read once and then held in memory.
+
+**A Flatpak replaces and takes back only its own notifications**, however it reaches the service, as the proxy that carries its words says which it
+is. A number of another is given a new one. Programs outside a sandbox go on as the standard has it, as `notify-send -r` comes under a new name each time.
 
 **A notification is a card that the toolkit draws**, from the same `News`, `Level` and `Caption` on the screen and in the
 notification centre. The surface of the cards takes the pointer only where one lies. A card's time rests while the pointer
@@ -817,7 +842,8 @@ comes from and by which springs. What is cut is measured from outside its shadow
 of the panel knows the button it hangs on (`Hinge`) from the rectangle its popup was placed by. A program that is gone keeps
 its last picture until it has faded. So does a window that gets another size: its pieces from before (`Placed::is_former`) leave above it like those of a window
 that closed, drawn with the picture that `Graphics` kept back when one of another size came in its place. Under the hand nothing moves by itself, a screen is not lent to a game while
-something moves on it, and a locked screen shows nothing that was still leaving.
+something moves on it, and a locked screen shows nothing that was still leaving. The first and the last eighth of a fade are left out (`Look::is_seen_by`), as a
+spring creeps towards its end and what lies below would shine through for as long.
 
 **One connection is heard by many threads**, one for each screen and each who waits. Whoever hears
 says so first and looks at what has come afterwards (`Queue` in `vde-wayland`): the other way round
@@ -846,7 +872,8 @@ it looks. The kinds of files, how folders are sorted, fonts, themes, layouts and
 
 **The launcher waits with everything ready**, and is asked for by the Super key alone. What is typed
 before it is shown is kept and typed into it, and is lost if it never comes: it is never typed into the window
-below.
+below. Its key closes it again, and the key of another one, such as that of the emoji or of the clipboard, puts that one
+in its place: the compositor remembers which of them asked for what is open.
 
 **What is started for the person is nobody's child.** `vde-programs` starts every program that is not one of VDE's two
 applications through `setsid --fork`, so it loses its parent at once. It is no part of the shell, and no program of
@@ -923,6 +950,13 @@ there is a change to see, no sooner than the other wants one, and a still screen
 `vde-stream` speaks its protocol, and drives the graph so that who looks is woken by the picture and not by a clock. Its records
 are shared memory, read and written as a file, which needs no `unsafe`. What is filmed is told to the panel, where a click
 ends it.
+
+**A camera is read by a thread of its own, and let go of as soon as nobody looks.** `vde-camera` asks the camera portal, which hands it a
+PipeWire that shows cameras alone. One connection lists them with their sizes, rates and controls, another takes the pictures of the one in
+use, and the session manager links that one to the camera it names. Each picture is developed to BGRA on that thread, mirrored if it is
+shown so, and laid where the window takes the newest one; one that was not taken in time is replaced, and the window is told once. A window
+that is hidden closes the stream, unless a film is being made. A film is coded by the card from those pictures (`Filmer::film_pixels`), on
+a third thread that is passed by sooner than it holds anything up, and is written by `vde-filming` as films of the screen are.
 
 **A picture taken of the screen holds the codes that were drawn.** What is written in sRGB, in files and in films, is the signal for
 gamma 2.2, so a window that says nothing is captured code for code, and a file made of it says nothing either and is shown as it was.
@@ -1050,6 +1084,8 @@ as they say that they are of the file as it is now.
 **A password is checked by `unix_chkpwd`**, the small helper of PAM that may read the passwords, so neither the lock nor
 anything it is built of has to, and `vde-dm` asks it in the same way. The session is locked by Super+L, by logind, before the machine sleeps and once the screens
 went dark.
+Where `vde-lock` could let nobody back in, as the account has run out or is one it does not know, it keeps no lock. It says so in a notification
+that stays, and again each time a lock is wanted, which the compositor tells it and locks nothing.
 
 ## Logging in
 
@@ -1062,12 +1098,35 @@ begins locked and stays so to its end, as `vde-greeter` never opens it, so no wi
 and asks `vde-dm` over a socket that only its account may open, and which believes only that account. It says a name, a password and
 a desktop, and learns no more than whether that was right.
 
+**One person can be let in without a password as the machine starts**, named in `/etc/vde/autologin`, which `vde-helper` alone writes and only for
+the administrator. `vde-dm` obeys it on its first start since the boot: at every start it first writes down the kernel's id of the boot, so
+neither a logout, a crash nor a restart of its own begins a second one. An account that has run out, a password that has to be changed, a home of
+homed and a file that others could have written leave it to the login screen.
+
+**Who is not in `/etc/passwd` is asked for by `getent`**, which goes through NSS as every program does, so no C library of ours is loaded
+and a directory that does not answer is not waited for. People of `systemd-homed` are listed, those of a directory once they have been in, and
+where `nsswitch.conf` names a source of its own the login screen also takes a typed name. Their password is checked by `unix_chkpwd` like any
+other, so it will do only where that helper gets its hash: homed, and a directory that hands its hashes to root by way of a daemon of its own,
+as `vde-dm` may not reach the network. Where NSS shows `*` in place of one, as `sssd` and `winbind` do, nobody is let in and nothing is locked.
+A desktop begun by another display manager locks for such a person only if their home is of homed, as nothing has shown that it could let them
+back in; `vde-dm` tells the session whose password it checked.
+A home of homed is unlocked by `homectl` with the password before its session begins.
+
+**A password that has run out is changed by the system's `passwd`**, which `vde-dm` has systemd run as its person, over pipes, once
+`unix_chkpwd` has said that the password is right and has run out. Each thing PAM asks is shown at the login screen in its own words and answered
+there, so PAM's rules hold and nothing of ours writes a password. The change lets nobody in: the person signs in with the new one, and the
+keyring asks for the old one once.
+
 **Both sessions are units of systemd**, begun by `systemd-run` with `PAMName=`. So systemd opens the PAM session, logind
 knows it and it has a console of its own (7). A login screen lets one person in: what it granted is worth nothing once it is gone, and
 everything of its account is ended before the next one begins. Console 1 keeps its plain login,
 and is shown when the login screen fails five times in a row. `vde-dm` started anew finds a session that is open, and waits for it.
 `pam_systemd` gives a login `CAP_WAKE_ALARM`, and a unit hands that on to all it begins. `bwrap` refuses to run with it, and with it
 Steam and Flatpak, so `setpriv` takes it away before the shell of the person begins.
+
+**Console 7 is left blank and without a cursor** between the login screen and a desktop, by `vde-dm` before each handover and by each session
+before anything else of it runs. Only letters are written to it and it is put into no other mode, so whatever crashes leaves a console that
+shows text as ever.
 
 **A desktop is begun by the login shell of its person**, after `/etc/profile` was read, and with `/usr/bin` on its path whatever the
 machine's settings say. No other shell takes its place, so one that holds somebody back does so here too. A desktop of X11 gets its server by `startx`, and is offered only where that is installed. What each
@@ -1127,7 +1186,9 @@ vde-dates             days and times in the words of the person's language, and 
 vde-programs          desktop entries, icon themes, starting programs
   └── vde-picture         PNG, JPEG, GIF, WebP and SVG read, played and scaled
       └── vde-color           the curves and primaries their colours are brought into sRGB by
-vde-stream            PipeWire's own protocol: pictures handed to other programs, and the sound graph heard and tuned
+vde-stream            PipeWire's own protocol: pictures handed to other programs and taken from cameras, and the sound graph heard and tuned
+vde-filming           a film written as it is made, for vde-film and vde-camera: what is heard coded in Opus beside the pictures
+  └── vde-reel              MP4 written in parts, so that a film cut off still plays
 vde-core              geometry, scale, colour, shared memory, secrets, how a program ends
   └── vde-color           the colours a picture says it is written in
 xtask                 the checks
@@ -1155,9 +1216,11 @@ The start menu and the search over the whole screen ask the same `Search` in `vd
 
 ## Sums
 
-`vde-sums` reckons what a person typed, for the search and a calculator. It draws, reads and waits for nothing: `reckoned`
-takes the text and the `Ways` it is written in (the mark for decimals, degrees or radians), and `looks_like_a_sum` says
-whether there is anything to show at all, so that a name, a number or a word one searches for shows none.
+`vde-sums` reckons what a person typed, for the search and `vde-calculator`. It draws, reads and waits for nothing: `reckoned`
+takes the text and the `Ways` it is written in (the mark for decimals, how digits are grouped, degrees or radians, how many
+digits an answer may take, and the word of a programmer), and `looks_like_a_sum` says whether there is anything to show at all,
+so that a name, a number or a word one searches for shows none. `converted` turns an amount into another unit, and
+`is_unfinished` tells a sum that is still being typed from a wrong one.
 
 - **Exact where it can be.** Whole numbers and fractions are kept as such, with arithmetic of its own, so `0.1 + 0.2` is
   `0.3`. Roots, powers and logarithms stay exact where the result is a ratio. All else, and what would pass 16,384 bits,
@@ -1174,6 +1237,15 @@ whether there is anything to show at all, so that a name, a number or a word one
   decimals. Where the comma does, `;` or a comma before a space parts them.
 - A sum with units answers in the first one. Temperatures that are added count as degrees of the second scale, a month is
   a twelfth of a year of 365.2425 days, and a volume over a length (`l/100km`) is refused.
+- **In a word of 8, 16, 32 or 64 bits** every value is cut to the word after each step, so `>>` fills with what the sign
+  says, `^` parts bits instead of raising, and what is not whole is refused. A number that is typed and does not fit is
+  refused too, not cut.
+
+**The calculator is a sheet of sums.** The line that is typed into is a field of the toolkit without a frame
+(`framed_by_what_holds_it`), so that selecting, undoing and input methods are those of every field; a key of the tray
+writes where its cursor is (`Desk::write_into`). What was reckoned is kept in `$XDG_STATE_HOME/vde/calculator`, for the
+person alone, written whole by a thread of its own. Only what was typed and how it was read are written down: the answers
+are reckoned again when it is read, on another thread, after the window is there.
 
 ## Drives
 
@@ -1200,6 +1272,13 @@ followed through `holders` in `/sys/class/block` (`machine.rs`).
 - **It is tried on drives that are made up.** `cargo xtask drives-test` does all of this in a virtual machine. The tests are not even built without the feature
   `throwaway-drives`, and refuse to run anywhere else, since they empty drives.
 
+## What fills a drive
+
+`vde-space` shows what fills a drive or a folder as concentric GPU-drawn rings (`Shape::Wedge` / `Paint::Wedge`) beside a sorted breakdown list.
+
+- **Counting never holds up the window.** Worker threads read entries relative to open directory descriptors (`RawDir`, `statat` with `SYMLINK_NOFOLLOW`, `openat2` with `NO_SYMLINKS | BENEATH | NO_XDEV`), count disk blocks, count hard links once via sharded inode tracking, skip other filesystems unless asked for, record unreadable folders by count and name, fold small children to keep memory bounded, and send snapshots about four times a second.
+- **What is found can be acted on at once.** Drilled folders, "Show in Files" (`vde-files --show`), and undoable "Put in bin" (`vde-work::Work::Bin` / `Work::Undo`) work while scanning and once finished.
+
 ## What runs
 
 `vde-load` reads what each process uses, for `vde-tasks`. One look at 700 processes takes about 13 ms on a thread of its own, once a second while somebody looks. What a card does
@@ -1214,6 +1293,8 @@ is told by its driver, and where it tells nothing, by adding up what each progra
   seen and every 16th time after, as that is the slow part. NVIDIA's own driver tells nothing there.
 - **A process is a number and when it began.** It is ended, paused and given a priority through a pidfd that was opened and then compared with that, so a number
   that was given to another process is never hit.
+- **The threads** of a process are read from `/proc/<pid>/task` once a second on a thread of their own, only while their list is open and the window is
+  not put away. Their share of the processor is of the whole machine, as that of a process is.
 - **The past** is kept by the second for five minutes and by twelve seconds for an hour.
 - **The window never reads.** A thread looks (`watch.rs` of `vde-tasks`) and hands over what it saw, services are asked for on one of their own, and icons are
   looked for on another, so that it opens and is moved at once on a machine that hardly answers. Nothing is read while the window is put away.
@@ -1222,7 +1303,13 @@ is told by its driver, and where it tells nothing, by adding up what each progra
   and the parts of VDE and of the system are one row each.
 - **"Close" asks the windows to close, "End" stops every process of a program** at once and says first that work is lost. Neither is offered for the desktop itself
   or for what belongs to somebody else.
-- **Services** are those of the person's own systemd. One that failed is said first.
+- **Services** are those of the person's own systemd and, on a tab of their own, those of the system, which are read over its bus by anybody and changed with the
+  administrator's password. One that failed is said first. What needs the password is marked with a lock.
+- **The log of a service** is `journalctl --follow` in the export form, read on a thread of its own and handed over in batches, the newest 5000 lines kept. The
+  reader is ended once the page is left or the window put away. The list stays at its end while it is there (`App::stays_at_the_end`), so that one who
+  scrolled back to read is left where they are.
+- **A narrow window** (below 720, or wider with larger text) folds the side list to its signs, and a page lets go of what is worth least: columns of a
+  table as the name needs their room, always keeping the one sorted by, and what stood beside something goes below it. It goes down to 480.
 
 ## Drawing
 
@@ -1902,12 +1989,19 @@ those in a sandbox. No keyring of another desktop is started or asked.
   former one is asked for a single time.
 - **A program reads what it kept itself.** Another one is locked out of it, as the interface has it, until the person was asked: once, always or
   not. A program can be allowed all or nothing for good, and who read what is kept.
+- **A program that cannot be told is nobody** (`?`, such as `python -c`, or one that closed itself to inspection). It is asked about each time it comes,
+  even for what one like it kept, and nothing is offered to it or kept for it for good. Only the connection that kept an entry reads it back unasked.
 - **Programs built on Chromium are told of the keyring** when VDE begins them, as they take one only on desktops they know by name and otherwise keep
   passwords under a key everybody has. They are known by the files that lie beside them (`chromium.rs` in `vde-programs`), and what the person set instead stays.
 - **This holds back the curious and not the wicked.** A program is known by the file the kernel says it runs from, or by its sandbox. Outside a sandbox,
   one that runs as the person can start another's program and borrow its name. Only a sandbox is a wall.
-- **No program fills the keyring**: an entry takes at most 1 MiB, all of them 10,000 and 16 MiB, and of the sessions and questions of one program the oldest
-  go once there are too many.
+- **Names of entries are not called out.** A change is told to the programs that may read the entry, and the others hear no more than its number. A
+  program that was refused finds nothing, sees no entry listed and reads no name or attribute. A question that came to nothing ends with an empty result
+  of the kind that was waited for, as `libsecret` waits for ever on any other.
+- **No program fills the keyring**: an entry takes at most 1 MiB, all of them 10,000 and 16 MiB, one program makes at most 20 of the 200 keyrings, and of
+  the sessions and questions of one program the oldest go once there are too many.
+- **A keyring is renamed or removed once the person said so**, by one question that says what would become of it. Who made it does as they like with it,
+  and removes it unasked where they may read all that is in it. `libsecret` waits some 25 s for a new name; what is said later still counts.
 - **`vde-kin` tells the programs of VDE from all others** by who started them, for the compositor, the keyring,
   `vde-notifications` and `vde-dm` alike. Only they may change
   who reads what, or see everything.
@@ -2112,8 +2206,11 @@ mouse that moves over a program which hangs for a moment does not end it, and on
 
 **Only the portal is believed when it speaks for a program.** `vde-portal` and `vde-secrets` answer `xdg-desktop-portal`, which asked the person or knows
 the sandbox. Anybody on the bus can call them as well and claim that a picture was allowed, that a screen was shared before, or to be another Flatpak. So
-pictures, films, keys heard everywhere and the secret of a sandbox are given only to a process that runs root's own `xdg-desktop-portal`
-(`is_the_portal` in `vde-kin`). What only puts a question to the person is answered for everybody.
+pictures, films, keys heard everywhere, beginning with the session and the secret of a sandbox are given only to a process that runs root's own
+`xdg-desktop-portal` (`is_the_portal` in `vde-kin`), which lies where a distribution installs it (`/usr/lib`, `/usr/libexec` or a package of Nix) and
+sees the same mounts as who asks, as a program can give itself mounts in which any file has that name. A unit that was given mounts of its own, as by
+`PrivateTmp`, is therefore not believed; the units of the distributions have none. What only puts a question to the person is answered for everybody. A button of a notice of
+`vde-portal` is believed only from the service that shows the notice, and what keeps the screen lit is ended only by who has it.
 
 **This is no wall against a program without a sandbox.** It runs as the person and can do what the person can, such as
 starting VDE's own programs or changing the settings. The table keeps honest programs within bounds, and sandboxes out.

@@ -8,10 +8,12 @@ use xtask::{Error, Result};
 
 use crate::run::lay_the_pointers;
 
-pub const PROGRAMS: [&str; 28] = [
+pub const PROGRAMS: [&str; 31] = [
     "vde-afar",
     "vde-askpass",
     "vde-begin",
+    "vde-calculator",
+    "vde-camera",
     "vde-cast",
     "vde-clipboard",
     "vde-compositor",
@@ -33,12 +35,13 @@ pub const PROGRAMS: [&str; 28] = [
     "vde-session",
     "vde-settings",
     "vde-shot",
+    "vde-space",
     "vde-tasks",
     "vde-view",
     "vde-wallpaper",
     "vde-x11",
 ];
-const PLACES: [(&str, &str); 19] = [
+const PLACES: [(&str, &str); 22] = [
     ("LICENSE", "usr/share/licenses/vde"),
     (
         "crates/vde-widgets/assets/phosphor/LICENSE",
@@ -49,12 +52,15 @@ const PLACES: [(&str, &str); 19] = [
         "usr/share/licenses/vde/unicode",
     ),
     ("packaging/vde.desktop", "usr/share/wayland-sessions"),
+    ("packaging/vde-calculator.desktop", "usr/share/applications"),
+    ("packaging/vde-camera.desktop", "usr/share/applications"),
     ("packaging/vde-disks.desktop", "usr/share/applications"),
     ("packaging/vde-editor.desktop", "usr/share/applications"),
     ("packaging/vde-files.desktop", "usr/share/applications"),
     ("packaging/vde-keyring.desktop", "usr/share/applications"),
     ("packaging/vde-settings.desktop", "usr/share/applications"),
     ("packaging/vde-shot.desktop", "usr/share/applications"),
+    ("packaging/vde-space.desktop", "usr/share/applications"),
     ("packaging/vde-tasks.desktop", "usr/share/applications"),
     ("packaging/vde-view.desktop", "usr/share/applications"),
     ("packaging/vde-mimeapps.list", "usr/share/applications"),
@@ -88,13 +94,16 @@ const RENAMED: [(&str, &str, &str); 6] = [
     ),
 ];
 
-const HAVE_ICONS: [&str; 8] = [
+const HAVE_ICONS: [&str; 11] = [
+    "vde-calculator",
+    "vde-camera",
     "vde-disks",
     "vde-editor",
     "vde-files",
     "vde-keyring",
     "vde-settings",
     "vde-shot",
+    "vde-space",
     "vde-tasks",
     "vde-view",
 ];

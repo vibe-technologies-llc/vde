@@ -44,6 +44,12 @@ pub enum Wish {
     Stay(bool),
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Put {
+    Text(String),
+    Erasure,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Keys {
     #[default]
@@ -90,6 +96,9 @@ pub struct Desk<M> {
     pub(crate) brings_into_view: Option<String>,
     pub(crate) looks: Vec<(String, Looks<M>)>,
     pub(crate) keys: Keys,
+    pub(crate) is_marked: bool,
+    pub(crate) is_covered: bool,
+    pub(crate) put_into: Option<(String, Put)>,
     pub(crate) posted: Receiver<M>,
     post: Post<M>,
     adapter: Option<String>,
@@ -150,6 +159,9 @@ impl<M> Desk<M> {
             brings_into_view: None,
             looks: Vec::new(),
             keys: Keys::Nowhere,
+            is_marked: false,
+            is_covered: false,
+            put_into: None,
             posted,
             post: Post {
                 sender,
@@ -194,6 +206,14 @@ impl<M> Desk<M> {
         self.post.waker.clone()
     }
 
+    pub const fn has_marked_text(&self) -> bool {
+        self.is_marked
+    }
+
+    pub const fn has_a_dialog(&self) -> bool {
+        self.is_covered
+    }
+
     pub fn takes_the_keys(&mut self, wanted: bool) {
         self.wishes.push(Wish::TakeTheKeys(wanted));
     }
@@ -220,6 +240,10 @@ impl<M> Desk<M> {
 
     pub fn copy_files(&mut self, files: Files) {
         self.wishes.push(Wish::CopyFiles(files));
+    }
+
+    pub fn carry(&mut self, carried: Carried) {
+        self.wishes.push(Wish::Carry(carried));
     }
 
     pub fn paste_files(&mut self) {
@@ -256,6 +280,14 @@ impl<M> Desk<M> {
 
     pub fn give_the_keys_to_an_area(&mut self, key: impl Into<String>) {
         self.wanted = Some(Keys::Area(key.into()));
+    }
+
+    pub fn write_into(&mut self, field: impl Into<String>, text: impl Into<String>) {
+        self.put_into = Some((field.into(), Put::Text(text.into())));
+    }
+
+    pub fn erase_in(&mut self, field: impl Into<String>) {
+        self.put_into = Some((field.into(), Put::Erasure));
     }
 
     pub fn give_the_keys_to_a_field(&mut self, key: impl Into<String>) {

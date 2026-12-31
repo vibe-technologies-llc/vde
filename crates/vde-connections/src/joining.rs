@@ -4,7 +4,7 @@ use std::{
 };
 
 use vde_core::Secret;
-use vde_status::{Domain, EapWay, Joining, Login, Nearby, Protection, Server};
+use vde_status::{Domain, EapWay, Joining, Lock, Login, Nearby, Protection, Server};
 use vde_toolkit::{
     Button, Choice, Element, Password, Quick, SecretTyping, Setting, Tone, Typing, widgets::Icon,
 };
@@ -86,11 +86,23 @@ impl Form {
     }
 
     pub fn of(seen: Nearby) -> Self {
+        let way = match seen.lock {
+            Lock::StrongAccount => WayIn::Certificate,
+            _ => WayIn::default(),
+        };
+
         Self {
             seen: Some(Box::new(seen)),
             kind: Kind::Account,
+            way,
             ..Self::default()
         }
+    }
+
+    fn takes_only_a_certificate(&self) -> bool {
+        self.seen
+            .as_ref()
+            .is_some_and(|seen| seen.lock == Lock::StrongAccount)
     }
 
     pub fn name(&self) -> &str {
@@ -358,10 +370,13 @@ impl Form {
             ("TLS", WayIn::Certificate),
         ];
 
-        parts.push(labelled(
-            words::way_in(),
-            switcher(&ways, self.way, Told::WayIn),
-        ));
+        if !self.takes_only_a_certificate() {
+            parts.push(labelled(
+                words::way_in(),
+                switcher(&ways, self.way, Told::WayIn),
+            ));
+        }
+
         parts.push(self.field(words::anonymous_name(), Field::Anonymous, false));
         parts.push(Element::Rows(vec![Element::setting(
             words::do_not_check(),
@@ -624,6 +639,25 @@ mod tests {
         assert!(matches!(
             login.way,
             EapWay::Certificate { ref key_password, .. } if key_password.is_empty()
+        ));
+    }
+
+    #[test]
+    fn a_network_with_keys_of_192_bits_is_joined_with_a_certificate_alone() {
+        let mut form = Form::of(Nearby::unknown("Vault", 80, Lock::StrongAccount));
+
+        typed(&mut form, Field::Identity, "person@example.edu");
+        password(&mut form, "secret");
+
+        assert_eq!(form.way, WayIn::Certificate);
+        assert!(form.joining().is_none());
+
+        typed(&mut form, Field::Certificate, "/c.pem");
+        typed(&mut form, Field::Key, "/k.pem");
+
+        assert!(matches!(
+            form.joining().unwrap().protection,
+            Protection::Account(login) if matches!(login.way, EapWay::Certificate { .. })
         ));
     }
 

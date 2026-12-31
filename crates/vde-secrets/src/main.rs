@@ -8,6 +8,7 @@ mod portal;
 mod questions;
 mod safe;
 mod service;
+mod words;
 
 use std::{
     path::PathBuf,
@@ -39,6 +40,8 @@ fn main() -> ExitCode {
 }
 
 fn done() -> Result<()> {
+    vde_config::speak();
+
     if let Err(errno) = set_dumpable_behavior(DumpableBehavior::NotDumpable) {
         eprintln!("vde-secrets: other programs may look into it: {errno}");
     }
@@ -101,6 +104,7 @@ fn follows_the_settings(safe: &Mutex<Safe>) {
 
     while watch.wait().is_ok() {
         if let Ok(settings) = Settings::load() {
+            settings.speak();
             settled(safe, &settings);
         }
     }

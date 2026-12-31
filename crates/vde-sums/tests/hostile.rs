@@ -6,10 +6,12 @@ const WAYS: [Ways; 2] = [
     Ways {
         decimal_mark: DecimalMark::Point,
         angles: Angles::Degrees,
+        ..Ways::USUAL
     },
     Ways {
         decimal_mark: DecimalMark::Comma,
         angles: Angles::Radians,
+        ..Ways::USUAL
     },
 ];
 

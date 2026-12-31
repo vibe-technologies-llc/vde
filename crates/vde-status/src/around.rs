@@ -1,5 +1,6 @@
 use std::{
     collections::HashMap,
+    path::Path,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -14,6 +15,7 @@ use zbus::{Connection, ObjectPath, OwnedObjectPath, OwnedVariant, Variant, block
 
 use crate::{
     network::{MANAGER, MANAGER_AT, is_nothing, listen},
+    openvpn::{self, OpenVpn, certificates_folder, forget_the_files},
     profile::{Medium, Saved},
     said::{Said, taken},
     served::{NotDone, answered, called},
@@ -27,9 +29,11 @@ const DEVICE: &str = "org.freedesktop.NetworkManager.Device";
 const WIRELESS: &str = "org.freedesktop.NetworkManager.Device.Wireless";
 const POINT: &str = "org.freedesktop.NetworkManager.AccessPoint";
 const ACTIVE: &str = "org.freedesktop.NetworkManager.Connection.Active";
+const VPN_ACTIVE: &str = "org.freedesktop.NetworkManager.VPN.Connection";
 const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
 pub(crate) const OF_THE_AIR: &str = "802-11-wireless";
 pub(crate) const SECURITY: &str = "802-11-wireless-security";
+pub(crate) const ACCOUNT: &str = "802-1x";
 const BY_CABLE: &str = "802-3-ethernet";
 
 pub(crate) type Settings = HashMap<String, Said>;
@@ -41,6 +45,7 @@ pub enum Lock {
     Password,
     NewerPassword,
     Account,
+    StrongAccount,
     Other,
 }
 
@@ -60,6 +65,7 @@ pub struct Nearby {
 pub struct Tunnel {
     pub name: String,
     pub is_open: bool,
+    pub is_wireguard: bool,
     kept: OwnedObjectPath,
     active: Option<OwnedObjectPath>,
 }
@@ -71,6 +77,7 @@ pub struct Around {
     pub networks: Vec<Nearby>,
     pub tunnels: Vec<Tunnel>,
     pub saved: Vec<Saved>,
+    pub takes_openvpn: bool,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -83,6 +90,8 @@ pub enum NotJoined {
     Silent { name: String },
     #[error("{}", words::network_needs_an_account(.name))]
     NeedsAnAccount { name: String },
+    #[error("{}", words::network_account_turned_away(.name))]
+    AccountTurnedAway { name: String, identity: String },
     #[error("{}", words::network_no_antenna())]
     NoAntenna,
     #[error("{}", words::not_done_not_allowed())]
@@ -112,6 +121,7 @@ impl Lock {
         const ACCOUNT: u32 = 0x200;
         const NEWER_PASSWORD: u32 = 0x400;
         const ONLY_HIDDEN: u32 = 0x800;
+        const STRONG_ACCOUNT: u32 = 0x2000;
 
         let ways = older | newer;
 
@@ -121,6 +131,8 @@ impl Lock {
             Self::NewerPassword
         } else if ways & ACCOUNT != 0 {
             Self::Account
+        } else if ways & STRONG_ACCOUNT != 0 {
+            Self::StrongAccount
         } else if ways & !ONLY_HIDDEN == 0 && (flags & IS_PRIVATE == 0 || ways != 0) {
             Self::Open
         } else {
@@ -132,7 +144,7 @@ impl Lock {
         match self {
             Self::Password => Some("wpa-psk"),
             Self::NewerPassword => Some("sae"),
-            Self::Open | Self::Account | Self::Other => None,
+            Self::Open | Self::Account | Self::StrongAccount | Self::Other => None,
         }
     }
 }
@@ -155,6 +167,10 @@ impl Nearby {
 
     pub const fn is_known(&self) -> bool {
         self.kept.is_some()
+    }
+
+    pub const fn needs_a_certificate(&self) -> bool {
+        matches!(self.lock, Lock::StrongAccount) && !self.is_known()
     }
 
     pub fn join(
@@ -202,78 +218,112 @@ impl Nearby {
         connection: &Connection,
         password: Option<Secret>,
     ) -> Result<(), NotJoined> {
-        let active = match (&self.kept, password) {
-            (Some(kept), None) => self.activate(connection, kept).await?,
-
-            (Some(kept), Some(password)) => {
-                let mut settings: Settings = connection
-                    .call_method(Some(MANAGER), kept, Some(KEPT), "GetSettings", &())
-                    .await?
-                    .body()
-                    .deserialize()?;
-
-                if is_enterprise(&settings) || matches!(self.lock, Lock::Account | Lock::Other) {
-                    return Err(NotJoined::NeedsAnAccount {
-                        name: self.name.clone(),
-                    });
-                }
-
-                let security = settings.entry(SECURITY.to_owned()).or_default();
-                let keeps_way = taken::<String>(security, "key-mgmt")
-                    .is_some_and(|way| matches!(way.as_str(), "wpa-psk" | "sae"));
-
-                if !keeps_way && let Some(way) = self.lock.way() {
-                    security.insert(
-                        "key-mgmt".to_owned(),
-                        OwnedVariant::try_from(Variant::from(way))?,
-                    );
-                }
-
-                security.insert(
-                    "psk".to_owned(),
-                    OwnedVariant::try_from(Variant::from(password.reveal()))?,
-                );
-                security.remove("psk-flags");
-
-                let updated = connection
-                    .call_method(Some(MANAGER), kept, Some(KEPT), "Update", &(&settings,))
-                    .await;
-
-                drop(settings);
-                drop(password);
-                updated?;
-                self.activate(connection, kept).await?
-            }
-
-            (None, password) => {
-                let mut settings: HashMap<&str, HashMap<&str, Variant<'_>>> = HashMap::new();
-
-                if let (Some(way), Some(password)) = (self.lock.way(), &password) {
-                    settings.insert(
-                        SECURITY,
-                        HashMap::from([
-                            ("key-mgmt", Variant::from(way)),
-                            ("psk", Variant::from(password.reveal())),
-                        ]),
-                    );
-                }
-
-                let added = joined_anew(
-                    connection,
-                    &settings,
-                    (&self.device, &self.point),
-                    &self.name,
-                )
-                .await;
-
-                drop(settings);
-                drop(password);
-
-                return added;
-            }
+        let Some(kept) = &self.kept else {
+            return self.added_over(connection, password).await;
         };
 
-        awaited(connection, &active, &self.name).await
+        if let Some(password) = password {
+            self.renewed_over(connection, kept, password).await?;
+        }
+
+        let active = self.activate(connection, kept).await?;
+
+        match awaited(connection, &active, &self.name).await {
+            Err(NotJoined::TurnedAway { name }) => {
+                let settings = settings_at(connection, kept).await.unwrap_or_default();
+
+                Err(match account_in(&settings) {
+                    Some(identity) => NotJoined::AccountTurnedAway { name, identity },
+                    None => NotJoined::TurnedAway { name },
+                })
+            }
+
+            done => done,
+        }
+    }
+
+    async fn renewed_over(
+        &self,
+        connection: &Connection,
+        kept: &OwnedObjectPath,
+        password: Secret,
+    ) -> Result<(), NotJoined> {
+        let mut settings = settings_at(connection, kept).await?;
+
+        let is_of_an_account = account_in(&settings).is_some();
+
+        if !is_of_an_account
+            && (is_enterprise(&settings)
+                || matches!(self.lock, Lock::Account | Lock::StrongAccount | Lock::Other))
+        {
+            return Err(NotJoined::NeedsAnAccount {
+                name: self.name.clone(),
+            });
+        }
+
+        let (group, key) = if is_of_an_account {
+            (ACCOUNT, "password")
+        } else {
+            (SECURITY, "psk")
+        };
+        let group = settings.entry(group.to_owned()).or_default();
+
+        if !is_of_an_account {
+            let keeps_way = taken::<String>(group, "key-mgmt")
+                .is_some_and(|way| matches!(way.as_str(), "wpa-psk" | "sae"));
+
+            if !keeps_way && let Some(way) = self.lock.way() {
+                group.insert(
+                    "key-mgmt".to_owned(),
+                    OwnedVariant::try_from(Variant::from(way))?,
+                );
+            }
+        }
+
+        group.insert(
+            key.to_owned(),
+            OwnedVariant::try_from(Variant::from(password.reveal()))?,
+        );
+        group.remove(&format!("{key}-flags"));
+
+        let updated = connection
+            .call_method(Some(MANAGER), kept, Some(KEPT), "Update", &(&settings,))
+            .await;
+
+        drop(settings);
+        drop(password);
+        updated?;
+        Ok(())
+    }
+
+    async fn added_over(
+        &self,
+        connection: &Connection,
+        password: Option<Secret>,
+    ) -> Result<(), NotJoined> {
+        let mut settings: HashMap<&str, HashMap<&str, Variant<'_>>> = HashMap::new();
+
+        if let (Some(way), Some(password)) = (self.lock.way(), &password) {
+            settings.insert(
+                SECURITY,
+                HashMap::from([
+                    ("key-mgmt", Variant::from(way)),
+                    ("psk", Variant::from(password.reveal())),
+                ]),
+            );
+        }
+
+        let added = joined_anew(
+            connection,
+            &settings,
+            (&self.device, &self.point),
+            &self.name,
+        )
+        .await;
+
+        drop(settings);
+        drop(password);
+        added
     }
 
     async fn activate(
@@ -297,12 +347,21 @@ impl Nearby {
 
 impl Tunnel {
     pub fn unknown(name: impl Into<String>) -> Self {
+        Self::kept_at(name.into(), OwnedObjectPath::default())
+    }
+
+    pub(crate) fn kept_at(name: String, kept: OwnedObjectPath) -> Self {
         Self {
-            name: name.into(),
+            name,
             is_open: false,
-            kept: OwnedObjectPath::default(),
+            is_wireguard: false,
+            kept,
             active: None,
         }
+    }
+
+    pub(crate) const fn kept(&self) -> &OwnedObjectPath {
+        &self.kept
     }
 
     pub fn open_or_close(self, ended: impl FnOnce(Result<(), NotJoined>) + Send + 'static) {
@@ -367,13 +426,30 @@ impl Tunnel {
     }
 
     async fn removed_over(&self, connection: &Connection) -> Result<(), NotDone> {
+        self.removed_with(connection, certificates_folder().as_deref())
+            .await
+    }
+
+    async fn removed_with(
+        &self,
+        connection: &Connection,
+        folder: Option<&Path>,
+    ) -> Result<(), NotDone> {
+        let named = certificates_named(connection, &self.kept).await;
+
         called(
             connection,
             (MANAGER, self.kept.as_str(), KEPT),
             "Delete",
             &(),
         )
-        .await
+        .await?;
+
+        if let Some(folder) = folder {
+            forget_the_files(folder, named.iter());
+        }
+
+        Ok(())
     }
 }
 
@@ -445,6 +521,7 @@ impl Around {
             .map(|kept| Tunnel {
                 name: kept.name.clone(),
                 is_open: active.contains_key(&kept.path),
+                is_wireguard: kept.kind == "wireguard",
                 kept: kept.path.clone(),
                 active: active.get(&kept.path).cloned(),
             })
@@ -495,6 +572,7 @@ impl Around {
             networks: strongest_of_each(networks),
             tunnels,
             saved,
+            takes_openvpn: OpenVpn::is_installed(),
         })
     }
 }
@@ -691,7 +769,7 @@ pub(crate) async fn awaited(
     const JOINED: u32 = 2;
     const LEAVING: u32 = 3;
 
-    let until = Instant::now() + PATIENCE;
+    let mut until = Instant::now() + PATIENCE;
 
     while Instant::now() < until {
         let said = said_of(connection, active, ACTIVE)
@@ -707,13 +785,37 @@ pub(crate) async fn awaited(
                 });
             }
 
-            Some(_) => thread::sleep(LOOKS_EVERY),
+            Some(_) => {
+                if waits_for_the_person(connection, active, &said).await {
+                    until = Instant::now() + PATIENCE;
+                }
+
+                thread::sleep(LOOKS_EVERY);
+            }
         }
     }
 
     Err(NotJoined::Silent {
         name: name.to_owned(),
     })
+}
+
+async fn waits_for_the_person(
+    connection: &Connection,
+    active: &OwnedObjectPath,
+    said: &Said,
+) -> bool {
+    const NEEDS_SECRETS: u32 = 2;
+
+    if taken::<bool>(said, "Vpn") != Some(true) {
+        return false;
+    }
+
+    let vpn = said_of(connection, active, VPN_ACTIVE)
+        .await
+        .unwrap_or_default();
+
+    taken::<u32>(&vpn, "VpnState") == Some(NEEDS_SECRETS)
 }
 
 pub(crate) fn not_joined(why: NotDone, name: &str) -> NotJoined {
@@ -731,8 +833,38 @@ fn paths(said: &Said, key: &str) -> Vec<OwnedObjectPath> {
     taken(said, key).unwrap_or_default()
 }
 
+fn account_in(settings: &Settings) -> Option<String> {
+    const BY_PASSWORD: [&str; 4] = ["peap", "ttls", "pwd", "fast"];
+
+    let account = settings.get(ACCOUNT)?;
+    let ways: Vec<String> = taken(account, "eap")?;
+
+    ways.iter()
+        .any(|way| BY_PASSWORD.contains(&way.as_str()))
+        .then(|| taken(account, "identity").unwrap_or_default())
+}
+
+async fn settings_at(connection: &Connection, kept: &OwnedObjectPath) -> zbus::Result<Settings> {
+    connection
+        .call_method(Some(MANAGER), kept, Some(KEPT), "GetSettings", &())
+        .await?
+        .body()
+        .deserialize()
+}
+
+async fn certificates_named(connection: &Connection, kept: &OwnedObjectPath) -> Vec<String> {
+    let settings = settings_at(connection, kept).await.unwrap_or_default();
+
+    settings
+        .get("vpn")
+        .filter(|vpn| taken::<String>(vpn, "service-type").as_deref() == Some(openvpn::SERVICE))
+        .and_then(|vpn| taken::<HashMap<String, String>>(vpn, "data"))
+        .map(|data| data.into_values().collect())
+        .unwrap_or_default()
+}
+
 fn is_enterprise(settings: &Settings) -> bool {
-    settings.contains_key("802-1x")
+    settings.contains_key(ACCOUNT)
         || settings
             .get(SECURITY)
             .and_then(|security| taken::<String>(security, "key-mgmt"))
@@ -755,8 +887,13 @@ pub(crate) mod tests {
         block_on, connection::Builder, fdo, interface,
     };
 
-    use super::{Around, Lock, MANAGER_AT, NotJoined, SETTINGS_AT};
-    use crate::{profile::Medium, served::NotDone};
+    use super::{
+        Around, Lock, MANAGER_AT, NotJoined, SETTINGS_AT, Tunnel, said_of, waits_for_the_person,
+    };
+    use crate::{
+        profile::Medium,
+        served::{NotDone, tests::connected},
+    };
 
     pub(crate) const ANTENNA: &str = "/org/freedesktop/NetworkManager/Devices/3";
     const NEAR: &str = "/org/freedesktop/NetworkManager/AccessPoint/1";
@@ -770,7 +907,13 @@ pub(crate) mod tests {
     pub(crate) const WIRED: &str = "/org/freedesktop/NetworkManager/Settings/4";
     const NEW: &str = "/org/freedesktop/NetworkManager/Settings/9";
     const JOINING: &str = "/org/freedesktop/NetworkManager/ActiveConnection/9";
+    const NEW_TUNNEL: &str = "/org/freedesktop/NetworkManager/Settings/12";
     pub(crate) const WORKS: &str = "right password";
+    pub(crate) const PRIVATE: &str = "dwdtCnMYpX08FsFyUbJmRd9ML4frwJkqsXf7pR25LCo=";
+    pub(crate) const NEW_PRIVATE: &str = "XasIfmJKikt54X+Lg4AO5m87sSkmGLb9HC+LJ/+I4Os=";
+    pub(crate) const PEER_KEY: &str = "3p7bfXt9wbTTW2HC7OQ1Nz+DQ8hbeGdNrfx+FG+IK08=";
+    pub(crate) const OTHER_KEY: &str = "hSDwCYkwp1R0i33ctD73Wg2/Og0mOBr066SpjqqbTmo=";
+    pub(crate) const PRESHARED: &str = "/UwcSPg38hW/D9Y3tcS1FOV0K1wuURMbS0sesJEP5ak=";
     const SECRETS: [(&str, &str); 4] = [
         ("802-11-wireless-security", "psk"),
         ("802-1x", "password"),
@@ -860,6 +1003,10 @@ pub(crate) mod tests {
                 None => Ok(()),
             }
         }
+    }
+
+    fn peers_in(tunnel: &HashMap<String, OwnedVariant>) -> Vec<HashMap<String, OwnedVariant>> {
+        Vec::<HashMap<String, OwnedVariant>>::try_from(tunnel["peers"].clone()).unwrap()
     }
 
     fn secret_of(settings: &Settings, group: &str, key: &str) -> Option<String> {
@@ -999,7 +1146,50 @@ pub(crate) mod tests {
                 }
             }
 
+            if let Some(tunnel) = settings.get_mut("wireguard")
+                && tunnel.contains_key("peers")
+            {
+                let peers = peers_in(tunnel)
+                    .into_iter()
+                    .map(|mut peer| {
+                        peer.remove("preshared-key");
+                        peer
+                    })
+                    .collect();
+
+                tunnel.insert("peers".to_owned(), dict_list(peers));
+            }
+
             settings
+        }
+
+        fn get_secrets(&self, setting: String) -> fdo::Result<Settings> {
+            self.done.allows()?;
+            self.done.add(format!("secrets:{}", self.name));
+
+            let kept = self.settings.lock();
+            let Some(group) = kept.get(&setting) else {
+                return Ok(Settings::new());
+            };
+            let mut secrets = HashMap::new();
+
+            if let Some(key) = group.get("private-key") {
+                secrets.insert("private-key".to_owned(), key.clone());
+            }
+
+            if group.contains_key("peers") {
+                let peers = peers_in(group)
+                    .into_iter()
+                    .map(|mut peer| {
+                        peer.retain(|key, _| key == "public-key" || key == "preshared-key");
+                        peer
+                    })
+                    .collect();
+
+                secrets.insert("peers".to_owned(), dict_list(peers));
+            }
+
+            Ok(HashMap::from([(setting, secrets)]))
         }
 
         #[zbus(name = "Update2")]
@@ -1031,10 +1221,8 @@ pub(crate) mod tests {
         }
 
         fn update(&self, settings: Settings) {
-            if let Some(password) = settings
-                .get("802-11-wireless-security")
-                .and_then(|security| security.get("psk"))
-                .and_then(|value| String::try_from(value.clone()).ok())
+            if let Some(password) = secret_of(&settings, "802-11-wireless-security", "psk")
+                .or_else(|| secret_of(&settings, "802-1x", "password"))
             {
                 self.done.set_password(password.clone());
                 self.done.add(format!("update:{}:{password}", self.name));
@@ -1168,6 +1356,50 @@ pub(crate) mod tests {
         settings
     }
 
+    fn office_settings() -> Settings {
+        let mut settings = kept("Office", "wireguard");
+        let peer = HashMap::from([
+            ("public-key".to_owned(), said(PEER_KEY)),
+            ("preshared-key".to_owned(), said(PRESHARED)),
+            ("preshared-key-flags".to_owned(), said(0_u32)),
+            ("endpoint".to_owned(), said("vpn.example.com:51820")),
+            ("allowed-ips".to_owned(), said(vec!["10.8.0.0/24"])),
+            ("persistent-keepalive".to_owned(), said(25_u32)),
+            ("a-key-of-the-future".to_owned(), said(7_u32)),
+        ]);
+        let address = HashMap::from([
+            ("address".to_owned(), said("10.8.0.2")),
+            ("prefix".to_owned(), said(32_u32)),
+        ]);
+
+        settings.remove("802-11-wireless");
+        settings.insert(
+            "wireguard".to_owned(),
+            HashMap::from([
+                ("private-key".to_owned(), said(PRIVATE)),
+                ("listen-port".to_owned(), said(51820_u32)),
+                ("peers".to_owned(), dict_list(vec![peer])),
+            ]),
+        );
+        settings.insert(
+            "ipv4".to_owned(),
+            HashMap::from([
+                ("method".to_owned(), said("manual")),
+                ("address-data".to_owned(), dict_list(vec![address])),
+                (
+                    "dns".to_owned(),
+                    said(vec![u32::from_ne_bytes([10, 8, 0, 1])]),
+                ),
+                ("dns-search".to_owned(), said(vec!["corp.example"])),
+            ]),
+        );
+        settings.insert(
+            "ipv6".to_owned(),
+            HashMap::from([("method".to_owned(), said("disabled"))]),
+        );
+        settings
+    }
+
     fn work_settings() -> Settings {
         let mut settings = kept("Work", "802-11-wireless");
 
@@ -1255,7 +1487,7 @@ pub(crate) mod tests {
                     OFFICE,
                     Kept {
                         name: "office",
-                        settings: Arc::new(Mutex::new(kept("Office", "wireguard"))),
+                        settings: Arc::new(Mutex::new(office_settings())),
                         done: done.clone(),
                     },
                 )
@@ -1422,6 +1654,82 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn an_account_whose_password_changed_is_told_apart_and_given_the_new_one_in_place() {
+        let done = Done::default();
+        let (client, _server, _, work_kept) = reached(&done);
+
+        work_kept.lock().get_mut("802-1x").unwrap().extend([
+            ("eap".to_owned(), said(vec!["peap"])),
+            ("password-flags".to_owned(), said(2_u32)),
+        ]);
+
+        let around = block_on(Around::read(&client)).unwrap();
+        let work = around
+            .networks
+            .iter()
+            .find(|nearby| nearby.name == "Work")
+            .unwrap();
+        let is_of_the_account = |outcome| {
+            matches!(
+                outcome,
+                Err(NotJoined::AccountTurnedAway { name, identity })
+                    if name == "Work" && identity == "person@example"
+            )
+        };
+
+        assert!(is_of_the_account(block_on(work.joined_over(&client, None))));
+
+        done.clear();
+
+        assert!(is_of_the_account(block_on(
+            work.joined_over(&client, Some(Secret::of("wrong")))
+        )));
+        assert_eq!(
+            *done.events.lock(),
+            ["update:work:wrong", &format!("activate:{WORK_KEPT}")]
+        );
+
+        done.clear();
+        block_on(work.joined_over(&client, Some(Secret::of(WORKS)))).unwrap();
+
+        let kept = work_kept.lock().clone();
+
+        assert_eq!(
+            secret_of(&kept, "802-1x", "password").as_deref(),
+            Some(WORKS)
+        );
+        assert!(!kept["802-1x"].contains_key("password-flags"));
+        assert!(!kept["802-11-wireless-security"].contains_key("psk"));
+    }
+
+    #[test]
+    fn an_account_that_is_proved_by_a_certificate_is_asked_for_no_password() {
+        let done = Done::default();
+        let (client, _server, _, work_kept) = reached(&done);
+
+        work_kept
+            .lock()
+            .get_mut("802-1x")
+            .unwrap()
+            .insert("eap".to_owned(), said(vec!["tls"]));
+
+        let before = work_kept.lock().clone();
+        let around = block_on(Around::read(&client)).unwrap();
+        let work = around
+            .networks
+            .iter()
+            .find(|nearby| nearby.name == "Work")
+            .unwrap();
+
+        let turned_away = block_on(work.joined_over(&client, None));
+        let refused = block_on(work.joined_over(&client, Some(Secret::of("secret"))));
+
+        assert!(matches!(turned_away, Err(NotJoined::TurnedAway { .. })));
+        assert!(matches!(refused, Err(NotJoined::NeedsAnAccount { .. })));
+        assert_eq!(*work_kept.lock(), before);
+    }
+
+    #[test]
     fn what_is_saved_is_told_apart_from_the_tunnels() {
         let (client, _server, ..) = reached(&Done::default());
         let around = block_on(Around::read(&client)).unwrap();
@@ -1463,6 +1771,49 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_tunnel_of_openvpn_that_is_removed_takes_its_certificates_along() {
+        let done = Done::default();
+        let (client, server, ..) = reached(&done);
+        let folder = std::env::temp_dir().join(format!("vde-removed-{}", std::process::id()));
+
+        std::fs::create_dir_all(&folder).unwrap();
+
+        let ours = folder.join("vde-Office-key.pem");
+
+        std::fs::write(&ours, "key").unwrap();
+
+        let data = HashMap::from([("key".to_owned(), ours.display().to_string())]);
+        let vpn = HashMap::from([
+            (
+                "service-type".to_owned(),
+                said("org.freedesktop.NetworkManager.openvpn"),
+            ),
+            ("data".to_owned(), said(data)),
+        ]);
+        let kept = Kept {
+            name: "openvpn",
+            settings: Arc::new(Mutex::new(HashMap::from([("vpn".to_owned(), vpn)]))),
+            done: done.clone(),
+        };
+
+        block_on(server.object_server().at(NEW_TUNNEL, kept)).unwrap();
+
+        let tunnel = Tunnel::kept_at("Office".to_owned(), path(NEW_TUNNEL));
+
+        *done.refuses.lock() = Some("no");
+
+        assert!(block_on(tunnel.removed_with(&client, Some(&folder))).is_err());
+        assert!(ours.exists());
+
+        *done.refuses.lock() = None;
+        block_on(tunnel.removed_with(&client, Some(&folder))).unwrap();
+
+        assert!(!ours.exists());
+
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
     fn a_tunnel_that_does_not_come_up_is_said() {
         let done = Done::default();
         let (client, _server, ..) = reached(&done);
@@ -1474,6 +1825,47 @@ pub(crate) mod tests {
         assert_eq!(*done.events.lock(), [format!("activate:{OFFICE}")]);
     }
 
+    struct Activating {
+        is_vpn: bool,
+    }
+
+    struct Tunnelled(u32);
+
+    #[interface(name = "org.freedesktop.NetworkManager.Connection.Active")]
+    impl Activating {
+        #[zbus(property)]
+        fn vpn(&self) -> bool {
+            self.is_vpn
+        }
+    }
+
+    #[interface(name = "org.freedesktop.NetworkManager.VPN.Connection")]
+    impl Tunnelled {
+        #[zbus(property)]
+        fn vpn_state(&self) -> u32 {
+            self.0
+        }
+    }
+
+    #[test]
+    fn a_tunnel_that_waits_for_the_person_is_not_given_up_on() {
+        for (is_vpn, state, waits) in [(true, 2, true), (true, 3, false), (false, 2, false)] {
+            let (client, _server) = connected(move |served| {
+                served
+                    .serve_at(JOINING, Activating { is_vpn })
+                    .serve_at(JOINING, Tunnelled(state))
+            });
+            let active = path(JOINING);
+
+            let said = block_on(said_of(&client, &active, super::ACTIVE)).unwrap();
+
+            assert_eq!(
+                block_on(waits_for_the_person(&client, &active, &said)),
+                waits
+            );
+        }
+    }
+
     #[test]
     fn what_a_network_asks_for_is_told_by_its_flags() {
         assert_eq!(Lock::of(0, 0, 0), Lock::Open);
@@ -1482,7 +1874,9 @@ pub(crate) mod tests {
         assert_eq!(Lock::of(1, 0, 0x400), Lock::NewerPassword);
         assert_eq!(Lock::of(1, 0, 0x500), Lock::Password);
         assert_eq!(Lock::of(1, 0, 0x200), Lock::Account);
-        assert_eq!(Lock::of(1, 0, 0x2000), Lock::Other);
+        assert_eq!(Lock::of(1, 0, 0x2000), Lock::StrongAccount);
+        assert_eq!(Lock::of(1, 0, 0x2200), Lock::Account);
+        assert_eq!(Lock::of(1, 0, 0x4000), Lock::Other);
         assert_eq!(Lock::of(0, 0, 0x800), Lock::Open);
     }
 }

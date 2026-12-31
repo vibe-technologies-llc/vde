@@ -191,6 +191,9 @@ outlines! {
     Flag => "flag",
     Crosshair => "crosshair",
     Grip => "dots-six-vertical",
+    Function => "function",
+    Backspace => "backspace",
+    UpAndDown => "arrows-down-up",
 }
 
 impl Icon {
@@ -400,6 +403,9 @@ mod tests {
             Icon::Flag,
             Icon::Crosshair,
             Icon::Grip,
+            Icon::Function,
+            Icon::Backspace,
+            Icon::UpAndDown,
         ] {
             for side in [12, 14, 56] {
                 let pixels = icon.drawn(side);

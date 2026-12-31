@@ -1,30 +1,33 @@
 use std::{collections::HashMap, rc::Rc};
 
-use vde_load::{Process, Who};
+use vde_load::{Process, State, Thread, Who};
 use vde_toolkit::{
-    Area, Element, Ground, Many, Menus, Room, Tone, Typing, Way, Wide,
+    Area, BarButton, Element, Ground, Leads, Many, Menus, Room, Tone, Typing, Way, Wide,
     widgets::{Icon, Size},
 };
 use vde_words::{common, sized};
 
-use super::{AROUND, SIDEBAR};
+use super::{AROUND, has_room, room};
 use crate::{
     acting::Deed,
     app::{Message, Page, SEARCH, Sort, Tasks, is_paused, victim_of_a_process},
     listing::listed,
     naming::{Resource, called, priority_told},
     parts::{
-        View, button, cell, cell_with_a_sign, dangerous, drops, entry, fill, fixed, icon, line,
-        picture_of, small, text, title,
+        View, at_the_end, button, cell, cell_with_a_sign, dangerous, dangerous_with_the_password,
+        drops, entry, fill, fixed, icon, line, picture_of, small, text, title,
     },
     roster::Task,
+    threads::Watched,
     words,
 };
 
+const TALLEST_COMMAND: f32 = 80.0;
 const TALL: f32 = 32.0;
 const BESIDE: f32 = 8.0;
 const FACE: f32 = 18.0;
 const NAME_BESIDE_ITS_COMMAND: f32 = 250.0;
+const ROOM_FOR_ONE_ROW: f32 = 520.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Table {
@@ -43,31 +46,65 @@ impl Table {
     fn tells_the_command(self, app: &Tasks) -> bool {
         const ROOM_FOR_THE_COMMAND: f32 = 1000.0;
 
-        self == Self::OfAll && room_beside_the_sidebar(app) >= ROOM_FOR_THE_COMMAND
+        self == Self::OfAll && has_room(app, ROOM_FOR_THE_COMMAND)
     }
 
     fn columns(self, app: &Tasks) -> Vec<Column> {
-        const ROOM_FOR_THE_DISK: f32 = 560.0;
-        const ROOM_FOR_THE_PERSON: f32 = 760.0;
+        const LEFT_FOR_THE_NAME: f32 = 180.0;
 
-        let room = room_beside_the_sidebar(app);
-        let is_for_all = self == Self::OfAll;
+        let sorted = match app.sort {
+            Sort::By => Some(Column::Of(app.resource)),
+            Sort::Named => None,
+        };
+        let by_worth = [
+            Column::Of(Resource::Processor),
+            Column::Of(Resource::Memory),
+            Column::Of(Resource::Graphics),
+            Column::Number,
+            Column::Of(Resource::Disk),
+            Column::Person,
+        ];
+        let can_be_shown = |column: &Column| match column {
+            Column::Person => self == Self::OfAll,
+            Column::Of(Resource::Graphics) => app.has_graphics(),
+            Column::Of(Resource::Network) => false,
+            _ => true,
+        };
 
-        [
-            (Column::Number, true),
-            (Column::Person, is_for_all && room >= ROOM_FOR_THE_PERSON),
-            (Column::Of(Resource::Processor), true),
-            (Column::Of(Resource::Memory), true),
-            (Column::Of(Resource::Graphics), app.has_graphics()),
-            (Column::Of(Resource::Disk), room >= ROOM_FOR_THE_DISK),
-        ]
-        .into_iter()
-        .filter_map(|(column, is_shown)| is_shown.then_some(column))
-        .collect()
+        let mut left = room(app) - app.grown_by_the_text(LEFT_FOR_THE_NAME) - 2.0 * AROUND;
+
+        let mut shown: Vec<Column> = sorted
+            .into_iter()
+            .chain(
+                by_worth
+                    .into_iter()
+                    .filter(|column| Some(*column) != sorted),
+            )
+            .filter(can_be_shown)
+            .take_while(|column| {
+                left -= app.grown_by_the_text(column.wide());
+                left >= 0.0
+            })
+            .collect();
+
+        shown.sort_by_key(|column| column.place());
+        shown
     }
 }
 
 impl Column {
+    const fn place(self) -> u8 {
+        match self {
+            Self::Number => 0,
+            Self::Person => 1,
+            Self::Of(Resource::Processor) => 2,
+            Self::Of(Resource::Memory) => 3,
+            Self::Of(Resource::Graphics) => 4,
+            Self::Of(Resource::Disk) => 5,
+            Self::Of(Resource::Network) => 6,
+        }
+    }
+
     const fn wide(self) -> f32 {
         match self {
             Self::Number => 60.0,
@@ -80,24 +117,28 @@ impl Column {
 }
 
 pub fn view(app: &Tasks) -> View {
-    let head = Element::row(vec![
-        fill("title", title(words::all_processes())),
-        fixed(
-            "search-room",
-            app.grown_by_the_text(230.0),
-            Element::Typing(Typing {
-                key: SEARCH.to_owned(),
-                text: app.sought.clone(),
-                unless_typed: words::name_number_or_command().to_owned(),
-                icon: Some(Icon::Search),
-                takes_the_keys: false,
-                is_wide: false,
-                selects: None,
-                typed: Rc::new(Message::Searches),
-                entered: None,
-            }),
-        ),
-    ]);
+    let is_in_one_row = has_room(app, ROOM_FOR_ONE_ROW);
+    let search = Element::Typing(Typing {
+        key: SEARCH.to_owned(),
+        text: app.sought.clone(),
+        unless_typed: words::name_number_or_command().to_owned(),
+        icon: Some(Icon::Search),
+        takes_the_keys: false,
+        is_wide: !is_in_one_row,
+        selects: None,
+        typed: Rc::new(Message::Searches),
+        entered: None,
+    });
+    let name = title(words::all_processes());
+
+    let head = if is_in_one_row {
+        Element::row(vec![
+            fill("title", name),
+            fixed("search-room", app.grown_by_the_text(230.0), search),
+        ])
+    } else {
+        Element::close(vec![name, search])
+    };
 
     let tasks: HashMap<Who, &Task> = app
         .seen
@@ -129,6 +170,7 @@ pub fn view(app: &Tasks) -> View {
             made: Rc::new(move |at| made.get(at).cloned().unwrap_or(Element::Spread)),
             picks: None,
             naming: None,
+            named: None,
         }),
     );
 
@@ -173,41 +215,45 @@ pub fn heads(app: &Tasks, table: Table) -> View {
         row.push(name_of_the_names(app));
     }
 
-    row.extend(table.columns(app).into_iter().map(|column| match column {
-        Column::Number => fixed(
-            "head:number",
-            column.wide(),
-            cell(words::number().to_owned(), column.wide(), Tone::Faint, true),
-        ),
+    row.extend(table.columns(app).into_iter().map(|column| {
+        let wide = app.grown_by_the_text(column.wide());
 
-        Column::Person => fixed(
-            "head:person",
-            column.wide(),
-            Element::around(
-                12.0,
-                0.0,
-                text(words::person(), Size::Small, Tone::Faint, true),
+        match column {
+            Column::Number => fixed(
+                "head:number",
+                wide,
+                cell(words::number().to_owned(), wide, Tone::Faint, true),
             ),
-        ),
 
-        Column::Of(resource) => {
-            let is_chosen = app.sort == Sort::By && app.resource == resource;
+            Column::Person => fixed(
+                "head:person",
+                wide,
+                Element::around(
+                    12.0,
+                    0.0,
+                    text(words::person(), Size::Small, Tone::Faint, true),
+                ),
+            ),
 
-            Area {
-                wide: Wide::Fixed(column.wide()),
-                means: Some(Message::SortsBy(resource)),
-                ..Area::of(
-                    format!("head:{resource:?}"),
-                    cell_with_a_sign(
-                        resource.name().to_owned(),
-                        column.wide(),
-                        if is_chosen { Tone::Accent } else { Tone::Faint },
-                        true,
-                        is_chosen.then_some(Icon::Down),
-                    ),
-                )
+            Column::Of(resource) => {
+                let is_chosen = app.sort == Sort::By && app.resource == resource;
+
+                Area {
+                    wide: Wide::Fixed(wide),
+                    means: Some(Message::SortsBy(resource)),
+                    ..Area::of(
+                        format!("head:{resource:?}"),
+                        cell_with_a_sign(
+                            resource.name().to_owned(),
+                            wide,
+                            if is_chosen { Tone::Accent } else { Tone::Faint },
+                            true,
+                            is_chosen.then_some(Icon::Down),
+                        ),
+                    )
+                }
+                .into()
             }
-            .into()
         }
     }));
 
@@ -217,10 +263,6 @@ pub fn heads(app: &Tasks, table: Table) -> View {
         ..Area::of("heads", Element::row(row))
     }
     .into()
-}
-
-fn room_beside_the_sidebar(app: &Tasks) -> f32 {
-    app.width - app.grown_by_the_text(SIDEBAR)
 }
 
 fn name_of_the_names(app: &Tasks) -> View {
@@ -271,7 +313,7 @@ pub fn row(app: &Tasks, process: &Process, table: Table, task: Option<&Task>) ->
     }
 
     for column in table.columns(app) {
-        let wide = column.wide();
+        let wide = app.grown_by_the_text(column.wide());
 
         inner.push(match column {
             Column::Number => cell(who.pid.to_string(), wide, quiet, false),
@@ -334,7 +376,8 @@ fn menu_of(app: &Tasks, process: &Process, task: Option<&Task>) -> Menus<Message
     let command = command_of(process);
     let is_own = process.person == app.seen.person;
     let is_paused = is_paused(process);
-    let victim = victim_of_a_process(process);
+    let victim = victim_of_a_process(process, app.seen.person);
+    let can_be_reached = who.pid > 1;
     let task = task.map(|task| (task.name.clone(), task.key.clone()));
 
     Rc::new(move || {
@@ -354,17 +397,18 @@ fn menu_of(app: &Tasks, process: &Process, task: Option<&Task>) -> Menus<Message
 
         let mut groups = vec![about];
 
-        if is_own {
+        if is_own || can_be_reached {
             let (sign, name, deed) = if is_paused {
                 (Icon::Play, words::go_on(), Deed::GoesOn)
             } else {
                 (Icon::Pause, words::pause(), Deed::Pauses)
             };
+            let marked = |sign| if is_own { sign } else { Icon::Lock };
 
             groups.push(vec![
-                entry(sign, name, Message::Does(who, deed)),
+                entry(marked(sign), name, Message::Does(who, deed)),
                 entry(
-                    Icon::Prohibited,
+                    marked(Icon::Prohibited),
                     words::end(),
                     Message::AsksToEnd(victim.clone()),
                 ),
@@ -386,9 +430,11 @@ fn command_of(process: &Process) -> String {
 pub fn details(app: &Tasks, process: &Process, ground: Ground) -> View {
     let who = process.who;
     let command = command_of(process);
-    let can_be_changed = person_told(app, process) == words::you();
+    let is_own = !app.is_of_another(process);
 
-    let does = |deed| can_be_changed.then_some(Message::Does(who, deed));
+    let can_be_signalled = is_own || who.pid > 1;
+
+    let does = |deed| can_be_signalled.then_some(Message::Does(who, deed));
     let is_paused = is_paused(process);
 
     let priorities = [
@@ -408,26 +454,38 @@ pub fn details(app: &Tasks, process: &Process, ground: Ground) -> View {
         entry(sign, name, Message::Does(who, Deed::Gives(nice)))
     })
     .collect();
-    let priority = if can_be_changed {
+    let priority = if is_own {
         drops(priority_told(process), vec![priorities])
     } else {
         small(priority_told(process), Tone::Plain)
     };
 
+    let told = Element::no_taller_than(
+        TALLEST_COMMAND,
+        "command-told",
+        Element::prose(command.clone(), Tone::Plain),
+    );
     let first = Element::row(vec![
-        fill("command", Element::prose(command.clone(), Tone::Plain)),
+        fill("command", told),
         Element::bar_button(Icon::Copy, Some(Message::Copies(command))).told(common::copy()),
     ]);
-    let second = Element::row(vec![
+    let mut second = vec![
         small(words::priority(), Tone::Faint),
         priority,
-        small(
-            words::threads_count(u64::from(process.threads)),
-            Tone::Faint,
-        ),
+        threads_button(app, process),
         Element::Spread,
+    ];
+    let pauses_sign = match (is_own, is_paused) {
+        (false, _) => Icon::Lock,
+        (true, true) => Icon::Play,
+        (true, false) => Icon::Pause,
+    };
+    let ends =
+        can_be_signalled.then(|| Message::AsksToEnd(victim_of_a_process(process, app.seen.person)));
+
+    let buttons = vec![
         button(
-            Some(if is_paused { Icon::Play } else { Icon::Pause }),
+            Some(pauses_sign),
             if is_paused {
                 words::go_on()
             } else {
@@ -439,19 +497,128 @@ pub fn details(app: &Tasks, process: &Process, ground: Ground) -> View {
                 Deed::Pauses
             }),
         ),
-        dangerous(
-            "end-process",
-            words::end(),
-            can_be_changed.then(|| Message::AsksToEnd(victim_of_a_process(process))),
-        ),
-    ]);
+        if is_own {
+            dangerous("end-process", words::end(), ends)
+        } else {
+            dangerous_with_the_password("end-process", words::end(), ends)
+        },
+    ];
+    let mut rows = if has_room(app, ROOM_FOR_ONE_ROW) {
+        second.extend(buttons);
+        vec![first, Element::row(second)]
+    } else {
+        vec![first, Element::row(second), at_the_end(buttons)]
+    };
+
+    rows.extend(
+        app.threads
+            .as_ref()
+            .filter(|watched| watched.who == who)
+            .map(|watched| threads(app, watched)),
+    );
 
     Area {
         ground,
         around: (14.0, 8.0),
-        ..Area::of("details", Element::Several(Way::Close, vec![first, second]))
+        ..Area::of("details", Element::Several(Way::Close, rows))
     }
     .into()
+}
+
+fn threads_button(app: &Tasks, process: &Process) -> View {
+    let is_open = app.opened_threads == Some(process.who);
+
+    Element::BarButton(BarButton {
+        icon: Some(if is_open { Icon::Above } else { Icon::Below }),
+        swatch: None,
+        text: words::threads_count(u64::from(process.threads)),
+        is_chosen: is_open,
+        is_main: false,
+        is_small: true,
+        leads: Leads::Nowhere,
+        means: Some(Message::ShowsTheThreads(process.who)),
+        menu: None,
+    })
+}
+
+fn threads(app: &Tasks, watched: &Watched) -> View {
+    const TALL: f32 = 22.0;
+    const SHARE_OF_THE_WINDOW: f32 = 0.2;
+    const LEAST_AND_MOST: (f32, f32) = (66.0, 242.0);
+
+    let state_wide = app.grown_by_the_text(if has_room(app, ROOM_FOR_ONE_ROW) {
+        136.0
+    } else {
+        112.0
+    });
+    let share_wide = app.grown_by_the_text(72.0);
+
+    let line = move |name: View, state: View, share: View| {
+        Element::row(vec![
+            fill("thread-name", name),
+            fixed("thread-state", state_wide, state),
+            fixed("thread-share", share_wide, share),
+        ])
+    };
+    let head = |words: &str| text(words, Size::Small, Tone::Faint, true);
+
+    let heads = line(
+        head(words::thread()),
+        head(words::state()),
+        cell(
+            Resource::Processor.name().to_owned(),
+            share_wide,
+            Tone::Faint,
+            true,
+        ),
+    );
+    let all: Rc<[Thread]> = watched.threads.as_slice().into();
+    let list = Element::Many(Many {
+        count: all.len(),
+        wide: None,
+        tall: TALL,
+        is_a_table: true,
+        made: Rc::new(move |at| {
+            all.get(at).map_or(Element::Spread, |thread| {
+                let share = thread
+                    .processor
+                    .map(|share| Resource::Processor.told(share))
+                    .unwrap_or_default();
+                let inner = line(
+                    small(&thread.name, Tone::Plain),
+                    small(state_told(thread.state), Tone::Faint),
+                    cell(share, share_wide, Tone::Plain, false),
+                );
+
+                Area {
+                    least: TALL,
+                    ..Area::of(format!("thread:{}", thread.number), inner)
+                }
+                .into()
+            })
+        }),
+        picks: None,
+        naming: None,
+        named: None,
+    });
+    let (least, most) = LEAST_AND_MOST;
+
+    let tallest = (app.height * SHARE_OF_THE_WINDOW).clamp(least, most);
+
+    Element::stacked(vec![
+        heads,
+        Element::no_taller_than(tallest, format!("threads:{}", watched.who.pid), list),
+    ])
+}
+
+fn state_told(state: State) -> &'static str {
+    match state {
+        State::Runs => words::thread_runs(),
+        State::Rests => words::thread_waits(),
+        State::WaitsForADisk => words::thread_waits_for_a_drive(),
+        State::IsPaused => words::thread_paused(),
+        State::HasEnded => words::thread_ended(),
+    }
 }
 
 fn named(process: &Process) -> String {
@@ -473,5 +640,46 @@ fn person_told(app: &Tasks, process: &Process) -> String {
             .get(&process.person)
             .cloned()
             .unwrap_or_else(|| process.person.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Column, Table};
+    use crate::{
+        app::{Sort, Tasks},
+        naming::Resource,
+    };
+
+    const PROCESSOR: Column = Column::Of(Resource::Processor);
+    const MEMORY: Column = Column::Of(Resource::Memory);
+    const DISK: Column = Column::Of(Resource::Disk);
+
+    fn columns(width: f32, resource: Resource, sort: Sort) -> Vec<Column> {
+        let mut app = Tasks::default();
+
+        (app.width, app.resource, app.sort) = (width, resource, sort);
+        Table::OfAll.columns(&app)
+    }
+
+    #[test]
+    fn columns_give_way_in_order_of_worth_as_the_window_narrows() {
+        let at = |width| columns(width, Resource::Processor, Sort::By);
+
+        assert_eq!(
+            at(1400.0),
+            [Column::Number, Column::Person, PROCESSOR, MEMORY, DISK]
+        );
+        assert_eq!(at(720.0), [Column::Number, PROCESSOR, MEMORY]);
+        assert_eq!(at(480.0), [PROCESSOR, MEMORY]);
+    }
+
+    #[test]
+    fn the_column_that_is_sorted_by_stays_however_narrow_the_window_is() {
+        assert_eq!(columns(480.0, Resource::Disk, Sort::By), [PROCESSOR, DISK]);
+        assert_eq!(
+            columns(480.0, Resource::Disk, Sort::Named),
+            [PROCESSOR, MEMORY]
+        );
     }
 }

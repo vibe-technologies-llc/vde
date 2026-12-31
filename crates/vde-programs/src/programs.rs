@@ -50,7 +50,7 @@ struct Own {
     files: &'static str,
 }
 
-const OWN: [Own; 8] = [
+const OWN: [Own; 11] = [
     Own {
         program: "vde-editor",
         name: words::text_editor,
@@ -76,6 +76,16 @@ const OWN: [Own; 8] = [
         name: words::disks,
         about: words::drives_and_partitions,
         icon: own_icons::DISKS,
+        kind: Kind::Other,
+        group: Group::System,
+        opens: &[],
+        files: "",
+    },
+    Own {
+        program: "vde-space",
+        name: words::space,
+        about: words::what_fills_a_drive,
+        icon: own_icons::SPACE,
         kind: Kind::Other,
         group: Group::System,
         opens: &[],
@@ -122,6 +132,16 @@ const OWN: [Own; 8] = [
         files: " %f",
     },
     Own {
+        program: "vde-camera",
+        name: words::camera,
+        about: words::photos_and_films,
+        icon: own_icons::CAMERA,
+        kind: Kind::Other,
+        group: Group::Pictures,
+        opens: &[],
+        files: "",
+    },
+    Own {
         program: "vde-view",
         name: words::picture_viewer,
         about: words::pictures_looked_at,
@@ -130,6 +150,16 @@ const OWN: [Own; 8] = [
         group: Group::Pictures,
         opens: &PICTURES_SHOWN,
         files: " %f",
+    },
+    Own {
+        program: "vde-calculator",
+        name: words::calculator,
+        about: words::sums_and_units,
+        icon: own_icons::CALCULATOR,
+        kind: Kind::Other,
+        group: Group::Tools,
+        opens: &[],
+        files: "",
     },
 ];
 
@@ -414,7 +444,7 @@ mod tests {
             )
         );
         assert_eq!(own[1].1, "\"/usr/lib/vde/vde-files\" %f");
-        assert_eq!(own.len(), 8);
+        assert_eq!(own.len(), 11);
         assert_eq!(own_programs(|_| None).count(), 0);
     }
 

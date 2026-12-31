@@ -62,14 +62,15 @@ impl Notifiers {
         true
     }
 
-    pub fn remember_in(path: &Path, program: &str) -> io::Result<bool> {
-        let mut notifiers = Self::load_from(path);
+    pub fn remember_in(&mut self, path: &Path, program: &str) -> io::Result<bool> {
+        let mut more = self.clone();
 
-        if !notifiers.add(program) {
+        if !more.add(program) {
             return Ok(false);
         }
 
-        replaced(path, &notifiers.written())?;
+        replaced(path, &more.written())?;
+        *self = more;
         Ok(true)
     }
 
@@ -107,12 +108,14 @@ mod tests {
         ));
         let path = folder.join("vde/notifiers");
 
-        assert!(Notifiers::remember_in(&path, "Mail").unwrap());
-        assert!(Notifiers::remember_in(&path, "Chat").unwrap());
-        assert!(!Notifiers::remember_in(&path, "mail").unwrap());
-        assert!(!Notifiers::remember_in(&path, "bad\tname").unwrap());
-        assert!(!Notifiers::remember_in(&path, "   ").unwrap());
-        assert!(!Notifiers::remember_in(&path, &"long".repeat(100)).unwrap());
+        let mut known = Notifiers::default();
+
+        assert!(known.remember_in(&path, "Mail").unwrap());
+        assert!(known.remember_in(&path, "Chat").unwrap());
+        assert!(!known.remember_in(&path, "mail").unwrap());
+        assert!(!known.remember_in(&path, "bad\tname").unwrap());
+        assert!(!known.remember_in(&path, "   ").unwrap());
+        assert!(!known.remember_in(&path, &"long".repeat(100)).unwrap());
 
         let loaded = Notifiers::load_from(&path);
 
