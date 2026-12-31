@@ -1315,7 +1315,7 @@ fn lay_as(pieces: &[Placed], lies: Rect, look: Look, within: Option<Rect>, laid:
         pieces
             .iter()
             .map(|placed| Placed {
-                opacity: placed.opacity * look.opacity,
+                opacity: placed.opacity * look.is_seen_by(),
                 ..placed.carried(lies, look.area)
             })
             .filter_map(|placed| match shown {

@@ -104,6 +104,58 @@ fn a_launcher_is_asked_once_until_it_came_and_closed_when_it_is_asked_for_again(
     assert_eq!(launcher.heard.asked, 2);
 }
 
+#[test]
+fn what_is_asked_for_while_something_else_is_open_takes_its_place_at_once() {
+    let mut desk = Desk::new();
+
+    let mut search = launcher(&mut desk);
+    let mut picker = launcher_by(&mut desk, Way::Emoji);
+
+    desk.shell.pick_an_emoji();
+    desk.talk(&mut picker);
+
+    let _picker = picker.shown_part(&mut desk, overlay);
+
+    desk.shell.search();
+    desk.talk(&mut search);
+    desk.talk(&mut picker);
+
+    assert_eq!((picker.heard.asked, picker.heard.closed), (1, 1));
+    assert_eq!(search.heard.asked, 1);
+
+    let _search = search.shown_part(&mut desk, overlay);
+
+    desk.shell.search();
+    desk.talk(&mut search);
+
+    assert_eq!((search.heard.asked, search.heard.closed), (1, 1));
+}
+
+#[test]
+fn the_search_takes_the_place_of_a_leaf_that_the_panel_opened_by_itself() {
+    let mut desk = Desk::new();
+
+    let mut search = launcher(&mut desk);
+
+    desk.shell.search();
+    desk.talk(&mut search);
+
+    let shown = search.shown_part(&mut desk, overlay);
+
+    shown.raw.destroy();
+    desk.talk(&mut search);
+
+    let mut panel = desk.let_in(PART);
+
+    let _leaf = panel.shown_part(&mut desk, overlay);
+
+    desk.shell.search();
+    desk.talk(&mut panel);
+    desk.talk(&mut search);
+
+    assert_eq!((panel.heard.closed, search.heard.asked), (1, 2));
+}
+
 pub fn typed(program: &Program) -> Vec<(u32, bool)> {
     program
         .heard

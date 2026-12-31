@@ -68,9 +68,12 @@ fn a_window_grows_as_it_opens_and_is_clicked_where_it_will_be() {
 
     let area = desk.areas()[0];
 
+    desk.at(HALF_WAY / 2);
+
+    assert!(desk.opacities()[0] < 1.0);
+
     assert!(desk.at(HALF_WAY).is_on("DP-1"));
     assert!(desk.pictures()[0].size.width < area.size.width);
-    assert!(desk.opacities()[0] < 1.0);
     assert_eq!(desk.areas(), [area]);
 
     assert!(desk.at(AT_REST).is_on("DP-1"));

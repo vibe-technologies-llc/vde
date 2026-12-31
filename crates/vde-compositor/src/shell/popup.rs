@@ -157,7 +157,7 @@ impl Shell {
             self.focus();
 
             if is_a_menu && self.is_of_a_part(id) {
-                self.type_what_was_typed_ahead();
+                self.has_come(id);
             }
         }
     }
@@ -349,7 +349,7 @@ impl Shell {
         self.window_at(whole).or_else(|| self.window_framed_by(id))
     }
 
-    fn is_of_a_part(&self, id: SurfaceId) -> bool {
+    pub(super) fn is_of_a_part(&self, id: SurfaceId) -> bool {
         self.origin_of_a_part(self.root_of(id)).is_some()
     }
 

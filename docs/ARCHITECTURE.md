@@ -840,7 +840,8 @@ comes from and by which springs. What is cut is measured from outside its shadow
 of the panel knows the button it hangs on (`Hinge`) from the rectangle its popup was placed by. A program that is gone keeps
 its last picture until it has faded. So does a window that gets another size: its pieces from before (`Placed::is_former`) leave above it like those of a window
 that closed, drawn with the picture that `Graphics` kept back when one of another size came in its place. Under the hand nothing moves by itself, a screen is not lent to a game while
-something moves on it, and a locked screen shows nothing that was still leaving.
+something moves on it, and a locked screen shows nothing that was still leaving. The first and the last eighth of a fade are left out (`Look::is_seen_by`), as a
+spring creeps towards its end and what lies below would shine through for as long.
 
 **One connection is heard by many threads**, one for each screen and each who waits. Whoever hears
 says so first and looks at what has come afterwards (`Queue` in `vde-wayland`): the other way round
@@ -869,7 +870,8 @@ it looks. The kinds of files, how folders are sorted, fonts, themes, layouts and
 
 **The launcher waits with everything ready**, and is asked for by the Super key alone. What is typed
 before it is shown is kept and typed into it, and is lost if it never comes: it is never typed into the window
-below.
+below. Its key closes it again, and the key of another one, such as that of the emoji or of the clipboard, puts that one
+in its place: the compositor remembers which of them asked for what is open.
 
 **What is started for the person is nobody's child.** `vde-programs` starts every program that is not one of VDE's two
 applications through `setsid --fork`, so it loses its parent at once. It is no part of the shell, and no program of

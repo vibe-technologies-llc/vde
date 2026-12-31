@@ -837,7 +837,7 @@ impl Shell {
         }
 
         if has_come {
-            self.type_what_was_typed_ahead();
+            self.has_come(id);
         }
     }
 
@@ -919,6 +919,20 @@ impl Shell {
             self.tell_windows();
             self.focus();
         }
+    }
+
+    pub(super) fn what_is_open_of_parts(&self) -> Option<SurfaceId> {
+        let overlay = self
+            .parts
+            .iter()
+            .rfind(|part| part.station == Station::Overlay)
+            .map(|part| part.surface);
+
+        overlay.or_else(|| {
+            self.menu()
+                .map(|menu| menu.surface)
+                .filter(|menu| self.is_of_a_part(*menu))
+        })
     }
 
     pub(super) fn close_the_overlay(&mut self) -> bool {
