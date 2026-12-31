@@ -61,6 +61,7 @@ pub struct Folder {
     #[serde(with = "said::maybe_path")]
     pub bin: Option<PathBuf>,
     pub is_far_away: bool,
+    pub changed: i64,
     #[serde(skip)]
     pub gathered_from: Vec<PathBuf>,
 }
@@ -199,6 +200,8 @@ impl Folder {
             Vec::new()
         };
 
+        let changed = fs::metadata(&path).map_or(0, |about| about.mtime());
+
         match entries_of(&path, mimes) {
             Ok(mut entries) => {
                 for folder in &gathered_from {
@@ -235,6 +238,7 @@ impl Folder {
                         .find(|folder| bin::holds(folder))
                         .map(Path::to_path_buf),
                     is_far_away: is_far_away(&path),
+                    changed,
                     path,
                     entries,
                     kinds,
@@ -699,6 +703,7 @@ mod tests {
             space: None,
             bin: None,
             is_far_away: false,
+            changed: 0,
             gathered_from: Vec::new(),
         };
 

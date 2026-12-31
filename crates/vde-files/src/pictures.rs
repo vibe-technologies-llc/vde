@@ -1,13 +1,13 @@
 use std::{
     cell::RefCell,
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, OnceLock},
     thread,
 };
 
 use parking_lot::{Condvar, Mutex};
-use vde_core::Picture;
+use vde_core::{Picture, Pixels, Size};
 use vde_programs::{Dress, FOLDER, Mimes, Shelf};
 use vde_work::{Mounts, is_far_away};
 
@@ -54,6 +54,7 @@ struct Kept {
     known: HashMap<Wanted, Option<Picture>>,
     drawn_last: HashMap<Subject, Wanted>,
     shown_first: HashMap<Wanted, bool>,
+    on_their_way: HashSet<Wanted>,
     previews: VecDeque<(Wanted, usize)>,
     bytes: usize,
 }
@@ -80,6 +81,18 @@ impl Kept {
         let last = self.drawn_last.get(&wanted.subject())?;
 
         self.known.get(last)?.clone()
+    }
+
+    fn nothing_yet(&self, wanted: &Wanted) -> Option<Picture> {
+        static UNSEEN: OnceLock<Picture> = OnceLock::new();
+        const SIZE: Size = Size {
+            width: 1,
+            height: 1,
+        };
+
+        self.on_their_way
+            .contains(wanted)
+            .then(|| UNSEEN.get_or_init(|| Pixels::clear(SIZE).into()).clone())
     }
 
     fn counts_anew(&mut self, wanted: &Wanted, bytes: usize) {
@@ -164,6 +177,7 @@ impl Pictures {
                 .retain(|wanted, _| matches!(wanted, Wanted::Preview { .. }));
             kept.drawn_last
                 .retain(|subject, _| matches!(subject, Subject::Preview(..)));
+            kept.on_their_way.clear();
         }
     }
 
@@ -172,10 +186,18 @@ impl Pictures {
 
         if let Some(picture) = kept.known.get(&wanted).cloned() {
             self.ask_for_the_whole(&mut kept, &wanted);
-            return picture.or_else(|| kept.meanwhile(&wanted));
+            return picture
+                .or_else(|| kept.meanwhile(&wanted))
+                .or_else(|| kept.nothing_yet(&wanted));
         }
 
-        let meanwhile = kept.meanwhile(&wanted);
+        if matches!(wanted, Wanted::Icon { .. }) {
+            kept.on_their_way.insert(wanted.clone());
+        }
+
+        let meanwhile = kept
+            .meanwhile(&wanted)
+            .or_else(|| kept.nothing_yet(&wanted));
 
         kept.known.insert(wanted.clone(), None);
 
@@ -218,6 +240,8 @@ impl Pictures {
 
     pub fn learn(&self, wanted: Wanted, made: Made) {
         let mut kept = self.kept.borrow_mut();
+
+        kept.on_their_way.remove(&wanted);
 
         let (picture, follows_a_first) = match made {
             Made::First(picture) => {
@@ -552,22 +576,38 @@ mod tests {
             side: 1,
         };
         let drawn = Pixels::clear(Size {
-            width: 1,
-            height: 1,
+            width: 2,
+            height: 2,
         });
+        let width = |wanted| pictures.of(wanted).map(|picture| picture.size.width);
 
-        assert_eq!(pictures.of(icon.clone()), None);
-        assert_eq!(pictures.of(icon.clone()), None);
+        assert_eq!(width(icon.clone()), Some(1));
+        assert_eq!(width(icon.clone()), Some(1));
         assert_eq!(pictures.asked.0.lock().icons.len(), 1);
 
         pictures.learn(icon.clone(), Made::Whole(Some(drawn.into())));
 
-        assert!(pictures.of(icon.clone()).is_some());
+        assert_eq!(width(icon.clone()), Some(2));
 
         pictures.dress(Dress {
             theme: Some("other".to_owned()),
             ..Dress::default()
         });
+
+        assert_eq!(width(icon), Some(1));
+    }
+
+    #[test]
+    fn the_place_of_an_icon_stays_empty_until_it_is_known_that_there_is_none() {
+        let pictures = Pictures::default();
+        let icon = Wanted::Icon {
+            name: "nobody-has-this".to_owned(),
+            side: 32,
+        };
+
+        assert!(pictures.of(icon.clone()).is_some());
+
+        pictures.learn(icon.clone(), Made::Whole(None));
 
         assert_eq!(pictures.of(icon), None);
     }
@@ -588,12 +628,12 @@ mod tests {
         };
         let width = |wanted| pictures.of(wanted).map(|picture| picture.size.width);
 
-        assert_eq!(width(icon(1)), None);
+        assert_eq!(width(icon(4)), Some(1));
 
-        pictures.learn(icon(1), Made::Whole(Some(drawn(1))));
+        pictures.learn(icon(4), Made::Whole(Some(drawn(4))));
 
-        assert_eq!(width(icon(2)), Some(1));
-        assert_eq!(width(icon(2)), Some(1));
+        assert_eq!(width(icon(2)), Some(4));
+        assert_eq!(width(icon(2)), Some(4));
         assert_eq!(pictures.asked.0.lock().icons.len(), 2);
 
         pictures.learn(icon(2), Made::Whole(Some(drawn(2))));

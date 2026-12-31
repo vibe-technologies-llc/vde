@@ -265,6 +265,9 @@ not before. What is removed is held back in the window while Undo is offered, an
 tries the door without any right over the machine; only then does `vde-helper`, started for that one errand, have the
 kernel mount the share below `/run/vde/shares`, for that person alone and with nothing on it trusted as a program of root
 or a device. Every program sees the files, and the file manager needs no second way to copy them.
+A computer of Windows tells nothing over mDNS. It is asked for by WS-Discovery (`discovery.rs`), only once somebody is about to
+connect and for a few seconds, with a message that says nothing of this computer, and its name is asked for at the address it
+answered from and no other. What it sends is read by a small reader of our own (`envelope.rs`) that takes only so much.
 A password is kept only where the person ticked that, in the keyring over `org.freedesktop.secrets` and its sealed line
 (`keyring.rs` of `vde-shares`), and only once it proved right. It is tried where a guest is turned away, and forgotten once
 the computer says it is wrong.
@@ -284,6 +287,9 @@ order is asked for ahead, what is written is sent without waiting and a failure 
 a folder is listed with what each thing in it is. Where the line breaks, all that waits ends with an error, the next use
 connects once more if `ssh` needs nobody for it, and otherwise Files offers to connect again. While `ssh` asks, its window takes the
 keys, which closes the card of Files: `Desk::is_taken_away` tells that from a person who closed it, so it goes on without the card.
+SFTP tells of no change, so a window that comes to the front, with the keys and not hidden, reads the shown
+folder of another computer again, and while it stays there asks every ten seconds when the folder was changed, and no more
+(`glancing.rs`). What is added, taken away or renamed appears by that; a file that only grew shows it when the window is come back to.
 Of a picture that lies far away, on a share or through FUSE, the preview is the small one a camera wrote into the JPEG, read
 from its head, or from where the head says a larger one lies (MPF). It is taken only where it has the shape of the picture, which one
 left over from before a crop has not, and is large enough for the size shown. Black bars that fit it into another shape are cut
@@ -465,6 +471,11 @@ level by level, the folders that programs fill last, follows no link and enters 
 as `/proc/self/mountinfo` tells it, and stops at 5,000 results. Names are folded for case and accents (`sought.rs`), and files
 up to 8 MiB that are text are read where the person asks for it. What is found is an ordinary listing whose names are the way
 from the folder, so that all that can be done with a file can be done with a result.
+
+**Many small files are copied eight at once** (`copiers.rs` of `vde-work`): threads of their own take them while one walks the
+tree, large files one at a time, and a folder is given its rights and times once all that goes into it is there. Where a drive at
+either end spins, says nothing of itself or lies on a share they go one after the other, so that no head is sent back and forth
+and no line is asked for more at once.
 
 **A tab that is pulled off its window is dragged like anything else**, with a drag object of `xdg-toplevel-drag` beside it. Where
 the button is let go over nothing the compositor says that a drop was performed before it cancels, so that Esc is told apart from
@@ -746,7 +757,9 @@ something is told, logind is held back from sleeping by itself and from turning 
 The panel listens to these names, shows an icon with how far all of it is, and a leaf with each and its "Stop". Work of `vde-files`
 goes through a `Line` (`behind.rs`), which leads to its window for as long as there is one, and else to what is kept behind it: a
 process without a window stays for as long as somebody holds a `Stay` of its house. The next window takes up what goes on. What
-needs an answer is kept until the notice about it is pressed or put away. Copying begins at once, and what there is to copy is
+needs an answer is kept until the notice about it is pressed or put away. What was done meanwhile is what the next window
+undoes. Cut files that were brought are let go of by whichever window cut them, which takes its own offer back, as it need not
+have the keys for that. Copying begins at once, and what there is to copy is
 weighed beside it, so how far it is comes a moment later.
 
 **Nothing is cut off by leaving.** The start menu and the launcher ask about what is not finished before logging out, restarting and

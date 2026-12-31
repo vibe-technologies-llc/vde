@@ -7,7 +7,8 @@ use std::{
 use vde_core::Secret;
 use vde_shares::{
     Address, Arrived, CallOff, Computer, Error, Joined, Keyring, KeyringError, Knocked, Login,
-    Meant, Neighbour, Neighbours, Place, Share, Unreached, knocked, shares_of, try_the_door,
+    Meant, Neighbour, Neighbours, Place, Share, Unreached, knocked, look_for_windows_computers,
+    shares_of, try_the_door,
 };
 use vde_toolkit::{Desk, Post};
 use vde_work::{ToJoin, Trouble, Why};
@@ -20,6 +21,7 @@ use crate::{
 #[derive(Clone, Debug)]
 pub enum Net {
     Around(Vec<Neighbour>),
+    FoundWindows(Vec<Neighbour>, bool),
     Joined(Vec<Joined>),
     Connect,
     Visit(Address),
@@ -82,14 +84,30 @@ pub struct KeyringAt(pub fn() -> Result<Keyring, KeyringError>);
 #[derive(Clone, Copy, Debug)]
 pub struct ReachBy(pub fn(&Computer, &CallOff) -> Result<Arrived, Unreached>);
 
+#[derive(Clone, Copy, Debug)]
+pub struct LookBy(pub fn(CallOff, Post<Message>));
+
 #[derive(Debug, Default)]
 pub struct Shares {
     pub around: Vec<Neighbour>,
+    pub windows: Vec<Neighbour>,
+    pub look: LookBy,
+    looking: CallOff,
     pub joined: Vec<Joined>,
     pub visit: Option<Visit>,
     pub keyring: KeyringAt,
     pub reach: ReachBy,
     number: u64,
+}
+
+impl Default for LookBy {
+    fn default() -> Self {
+        Self(if cfg!(test) {
+            looks_nowhere
+        } else {
+            looks_over_the_network
+        })
+    }
 }
 
 impl Default for ReachBy {
@@ -189,7 +207,42 @@ impl Shares {
         }
     }
 
+    fn looks_for_windows_computers(&mut self, desk: &Desk<Message>) {
+        self.looking = CallOff::default();
+        (self.look.0)(self.looking.clone(), desk.post());
+    }
+
+    fn has_found(&mut self, found: Vec<Neighbour>, is_all: bool) {
+        if is_all {
+            self.windows = found;
+            return;
+        }
+
+        self.windows.extend(found);
+        self.windows.sort();
+        self.windows.dedup();
+    }
+
+    pub fn nearby(&self) -> Vec<Neighbour> {
+        let mut all = self.around.clone();
+
+        for found in &self.windows {
+            let known = all.iter_mut().find(|known| {
+                known.address == found.address || known.name.eq_ignore_ascii_case(&found.name)
+            });
+
+            match known {
+                Some(known) => known.shares = true,
+                None => all.push(found.clone()),
+            }
+        }
+
+        all
+    }
+
     fn drop_the_visit(&mut self) {
+        self.looking.call_off();
+
         if let Some(visit) = self.visit.take() {
             visit.call_off.call_off();
         }
@@ -204,6 +257,7 @@ impl Shares {
     pub fn called<'a>(&'a self, host: &'a str) -> &'a str {
         self.around
             .iter()
+            .chain(&self.windows)
             .find(|neighbour| neighbour.address == host)
             .map_or(host, |neighbour| &neighbour.name)
     }
@@ -267,11 +321,13 @@ impl Files {
     pub fn go_about_the_net(&mut self, net: Net, desk: &mut Desk<Message>) {
         match net {
             Net::Around(around) => self.shares.around = around,
+            Net::FoundWindows(found, is_all) => self.shares.has_found(found, is_all),
             Net::Joined(joined) => self.shares.joined = joined,
 
             Net::Connect => {
                 self.shares.drop_the_visit();
                 self.shares.visit = Some(Visit::new());
+                self.shares.looks_for_windows_computers(desk);
                 desk.raise(view::VISITING);
             }
 
@@ -743,18 +799,31 @@ fn let_go_of_a_computer(at: PathBuf) -> Result<PathBuf, Trouble> {
     }
 }
 
+fn looks_over_the_network(call_off: CallOff, post: Post<Message>) {
+    thread::spawn(move || {
+        let told = |found, is_all| post.send(Message::Net(Net::FoundWindows(found, is_all)));
+
+        if let Err(error) = look_for_windows_computers(&call_off, told) {
+            eprintln!("vde-files: computers of Windows are not looked for: {error}");
+        }
+    });
+}
+
+fn looks_nowhere(_: CallOff, _: Post<Message>) {}
+
 #[cfg(test)]
 mod tests {
     use std::{path::PathBuf, time::Duration};
 
+    use parking_lot::Mutex;
     use vde_core::Secret;
     use vde_shares::{
-        Address, Arrived, CallOff, Computer, Joined, Keyring, KeyringError, Login, Meant, Share,
-        Unreached,
+        Address, Arrived, CallOff, Computer, Joined, Keyring, KeyringError, Login, Meant,
+        Neighbour, Share, Unreached,
     };
-    use vde_toolkit::{App, Desk, Keys};
+    use vde_toolkit::{App, Desk, Keys, Post};
 
-    use super::{Field, KeyringAt, Net, ReachBy, Shut, Stage, Visit, meant};
+    use super::{Field, KeyringAt, LookBy, Net, ReachBy, Shares, Shut, Stage, Visit, meant};
     use crate::{
         doing::Deed,
         files::{Files, Message},
@@ -776,6 +845,91 @@ mod tests {
         visit.address = Some(Address::of_a_host("127.0.0.77"));
         visit.stage = stage;
         (files, desk)
+    }
+
+    #[test]
+    fn computers_of_windows_are_looked_for_once_somebody_wants_to_connect() {
+        static ASKED: Mutex<Vec<CallOff>> = Mutex::new(Vec::new());
+
+        fn answers(call_off: CallOff, post: Post<Message>) {
+            ASKED.lock().push(call_off);
+            post.send(Message::Net(Net::FoundWindows(
+                vec![sharing("TOWER", "10.0.0.7")],
+                true,
+            )));
+        }
+
+        let mut files = Files::new(PathBuf::from("/"));
+        let mut desk = Desk::default();
+
+        files.shares.look = LookBy(answers);
+
+        assert!(ASKED.lock().is_empty());
+
+        files.update(Message::Net(Net::Connect), &mut desk);
+
+        let message = desk.next_posted(Duration::from_secs(1)).unwrap();
+
+        files.update(message, &mut desk);
+
+        let leaf = view::visiting(&files).unwrap();
+
+        assert!(format!("{:?}", leaf.view).contains("TOWER"));
+        assert_eq!(files.shares.called("10.0.0.7"), "TOWER");
+        assert!(!ASKED.lock()[0].is_off());
+
+        files.does(Deed::NotNow, &mut desk);
+
+        assert!(ASKED.lock()[0].is_off());
+        assert_eq!(files.shares.nearby(), [sharing("TOWER", "10.0.0.7")]);
+    }
+
+    #[test]
+    fn a_computer_heard_of_both_ways_is_shown_once() {
+        let mut shares = Shares {
+            around: vec![
+                Neighbour {
+                    shares: false,
+                    ssh_port: Some(22),
+                    ..sharing("nas", "10.0.0.2")
+                },
+                sharing("box", "10.0.0.3"),
+            ],
+            ..Shares::default()
+        };
+
+        shares.has_found(vec![sharing("NAS", "10.0.0.2")], false);
+        shares.has_found(
+            vec![sharing("BOX", "10.0.1.3"), sharing("TOWER", "10.0.0.7")],
+            false,
+        );
+
+        assert_eq!(
+            shares.nearby(),
+            [
+                Neighbour {
+                    ssh_port: Some(22),
+                    ..sharing("nas", "10.0.0.2")
+                },
+                sharing("box", "10.0.0.3"),
+                sharing("TOWER", "10.0.0.7"),
+            ]
+        );
+
+        shares.has_found(vec![sharing("TOWER", "10.0.0.8")], true);
+
+        assert_eq!(shares.nearby().len(), 3);
+        assert_eq!(shares.called("10.0.0.8"), "TOWER");
+        assert_eq!(shares.called("10.0.0.7"), "10.0.0.7");
+    }
+
+    fn sharing(name: &str, address: &str) -> Neighbour {
+        Neighbour {
+            name: name.to_owned(),
+            address: address.to_owned(),
+            shares: true,
+            ssh_port: None,
+        }
     }
 
     #[test]

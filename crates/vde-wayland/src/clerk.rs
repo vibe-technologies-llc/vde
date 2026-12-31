@@ -131,6 +131,7 @@ pub(crate) struct Desk {
     writes: Writes,
     windows: Vec<Addressee>,
     copied: HashMap<Clipboard, Arc<Given>>,
+    holds: Option<WlDataSource>,
     offers: HashMap<Clipboard, (AnyOffer, Offered)>,
     arriving: HashMap<u32, Offered>,
     drop: Option<Drop>,
@@ -268,6 +269,7 @@ impl Clerk {
         }
 
         office.desk.copied.insert(Clipboard::Clipboard, given);
+        office.desk.holds = Some(source);
     }
 
     pub fn copy_as_primary(
@@ -314,6 +316,10 @@ impl Clerk {
 
             if let Some(data) = &desk.data {
                 data.set_selection(None, serial);
+            }
+
+            if let Some(source) = desk.holds.take() {
+                source.destroy();
             }
         }
     }

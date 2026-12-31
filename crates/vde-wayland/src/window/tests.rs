@@ -120,6 +120,7 @@ struct Server {
     grabs: Vec<u32>,
     selections: Vec<(bool, u32)>,
     primary_selections: Vec<(bool, u32)>,
+    withdrawn: usize,
     moves: Vec<u32>,
     resizes: Vec<u32>,
     window_menus: Vec<u32>,
@@ -866,6 +867,10 @@ impl Dispatch<WlDataSource, ()> for Server {
         _: &mut DataInit<'_, Self>,
     ) {
     }
+
+    fn destroyed(server: &mut Self, _: ClientId, _: &WlDataSource, (): &()) {
+        server.withdrawn += 1;
+    }
 }
 
 impl GlobalDispatch<ZwpPrimarySelectionDeviceManagerV1, ()> for Server {
@@ -1333,6 +1338,9 @@ fn copying_by_key_or_menu_entry_names_the_press_on_the_popup_not_release_or_focu
         are_cut: true,
     });
     window.forget_the_cut();
+    sync_pair(&mut window, &mut popup);
+
+    assert_eq!(desk.on(|server| server.withdrawn), 1);
 
     desk.on(|server| {
         server.touch_down(1, 41, 2, 40.0, 40.0);

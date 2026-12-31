@@ -51,6 +51,20 @@ pub enum Unreached {
 }
 
 #[derive(Debug, thiserror::Error)]
+pub enum NotLooked {
+    #[error("no socket to ask the network with")]
+    NoSocket {
+        #[source]
+        source: io::Error,
+    },
+    #[error("no number by chance to ask the network with")]
+    NoChance {
+        #[source]
+        source: getrandom::Error,
+    },
+}
+
+#[derive(Debug, thiserror::Error)]
 #[error("{}", words::not_let_go(at.display()))]
 pub struct NotLetGo {
     pub at: PathBuf,

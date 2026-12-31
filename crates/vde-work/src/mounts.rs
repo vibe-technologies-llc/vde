@@ -1,10 +1,12 @@
 use std::{
-    collections::{HashSet, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     ffi::OsString,
     fs,
-    os::unix::ffi::OsStringExt,
+    os::unix::{ffi::OsStringExt, fs::MetadataExt},
     path::{Component, Path, PathBuf},
 };
+
+use rustix::fs::{major, minor};
 
 pub const MOUNTED: &str = "/proc/self/mountinfo";
 
@@ -16,6 +18,7 @@ struct Mount {
     at: PathBuf,
     filesystem: Filesystem,
     format: String,
+    from: PathBuf,
 }
 
 #[derive(Debug)]
@@ -59,12 +62,15 @@ impl Mounts {
                 .filter_map(|line| {
                     let (mount, source) = line.split_once(" - ")?;
                     let mount: Vec<&str> = mount.split(' ').collect();
-                    let format = source.split(' ').next()?;
+                    let mut source = source.split(' ');
+
+                    let format = source.next()?;
 
                     Some(Mount {
                         at: unescaped(mount.get(PLACE)?),
                         filesystem: Filesystem((*mount.get(DEVICE)?).to_owned()),
                         format: format.to_owned(),
+                        from: unescaped(source.next()?),
                     })
                 })
                 .collect(),
@@ -131,6 +137,51 @@ impl Mounts {
         }
     }
 
+    pub(crate) fn hands_for(
+        &self,
+        paths: &[PathBuf],
+        into: &Path,
+        spins: impl Fn(&str, &Path) -> Option<bool>,
+    ) -> usize {
+        const SEVERAL: usize = 8;
+
+        let mut folders = HashMap::new();
+
+        let from: HashSet<PathBuf> = paths
+            .iter()
+            .filter_map(|path| {
+                let (folder, name) = path.parent().zip(path.file_name())?;
+                let settled = folders
+                    .entry(folder)
+                    .or_insert_with(|| self.settled(folder, link_at));
+
+                Some(settled.join(name))
+            })
+            .collect();
+
+        let into = self.settled(into, link_at);
+        let holding: Vec<&Mount> = folders
+            .values()
+            .chain([&into])
+            .filter_map(|folder| self.holding(folder))
+            .collect();
+
+        let below = self
+            .0
+            .iter()
+            .filter(|mount| mount.at.ancestors().any(|at| from.contains(at)));
+        let takes_several = |mount: &Mount| {
+            matches!(mount.format.as_str(), "tmpfs" | "ramfs")
+                || !mount.may_not_answer() && spins(&mount.filesystem.0, &mount.from) == Some(false)
+        };
+
+        if !holding.is_empty() && holding.into_iter().chain(below).all(takes_several) {
+            SEVERAL
+        } else {
+            1
+        }
+    }
+
     fn holding(&self, path: &Path) -> Option<&Mount> {
         self.0
             .iter()
@@ -189,6 +240,21 @@ impl Mounts {
 
         settled
     }
+}
+
+pub(crate) fn spins(device: &str, from: &Path) -> Option<bool> {
+    let of = |device: &str| {
+        ["queue/rotational", "../queue/rotational"]
+            .into_iter()
+            .find_map(|told| fs::read_to_string(format!("/sys/dev/block/{device}/{told}")).ok())
+            .map(|told| told.trim() != "0")
+    };
+
+    of(device).or_else(|| {
+        let node = fs::metadata(from).ok()?.rdev();
+
+        of(&format!("{}:{}", major(node), minor(node)))
+    })
 }
 
 pub fn unescaped(field: &str) -> PathBuf {
@@ -304,6 +370,39 @@ mod tests {
         names.sort();
 
         assert_eq!(names, ["photos", "sshfs"]);
+    }
+
+    #[test]
+    fn several_copy_at_once_only_where_no_drive_spins_and_nothing_is_far() {
+        let table = "\
+22 1 0:20 / / rw shared:1 - btrfs /dev/nvme0n1p2 rw\n\
+40 22 8:1 / /mnt/disk rw shared:9 - ext4 /dev/sda1 rw\n\
+41 22 0:30 / /tmp rw shared:10 - tmpfs tmpfs rw\n\
+50 22 0:44 / /mnt/box rw shared:20 - cifs //box/photos rw\n\
+52 22 8:17 / /mnt/stick rw shared:22 - vfat /dev/sdb1 rw\n\
+53 22 0:45 / /home/a/deep/disk rw shared:23 - ext4 /dev/sda2 rw\n";
+        let mounts = Mounts::read(table);
+        let hands = |paths: &[&str], into: &str| {
+            let paths: Vec<PathBuf> = paths.iter().map(PathBuf::from).collect();
+
+            mounts.hands_for(&paths, Path::new(into), |_, from| {
+                match from.to_str().unwrap() {
+                    "/dev/nvme0n1p2" => Some(false),
+                    "/dev/sdb1" => None,
+                    "//box/photos" => panic!("a share is asked of no drive"),
+                    _ => Some(true),
+                }
+            })
+        };
+
+        assert!(hands(&["/home/a/x", "/home/a/y"], "/home/b") > 1);
+        assert!(hands(&["/tmp/x"], "/home/b") > 1);
+        assert_eq!(hands(&["/home/a/x", "/mnt/disk/y"], "/home/b"), 1);
+        assert_eq!(hands(&["/home/a/x"], "/mnt/disk"), 1);
+        assert_eq!(hands(&["/home/a/x"], "/mnt/box"), 1);
+        assert_eq!(hands(&["/mnt/box/x"], "/home/b"), 1);
+        assert_eq!(hands(&["/home/a/x"], "/mnt/stick"), 1);
+        assert_eq!(hands(&["/home/a/deep"], "/home/b"), 1);
     }
 
     #[test]

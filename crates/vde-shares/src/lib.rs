@@ -2,6 +2,8 @@ mod address;
 mod afar;
 mod around;
 mod computer;
+mod discovery;
+mod envelope;
 mod error;
 mod joined;
 mod keyring;
@@ -13,7 +15,8 @@ pub use crate::{
     afar::{Arrived, CallOff, PROGRAM, SUBTYPE, folder_of_the_computers, let_go, reach, said},
     around::{Neighbour, Neighbours},
     computer::{Computer, Meant},
-    error::{Error, KeyringError, NotLetGo, Result, Unreached},
+    discovery::look_for_windows_computers,
+    error::{Error, KeyringError, NotLetGo, NotLooked, Result, Unreached},
     joined::Joined,
     keyring::{Keyring, Knocked, Place, Remembered, knocked},
     listed::{Login, Share, shares_of, try_the_door},

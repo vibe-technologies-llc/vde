@@ -63,6 +63,7 @@ pub enum Deed {
     Properties(Asked),
     LeaveAnyway,
     GoOnBehind,
+    CutIsBrought(Arc<Vec<PathBuf>>),
     NotNow,
 }
 
@@ -106,6 +107,7 @@ pub struct Running {
     was_stopped: bool,
     pub(crate) line: Line,
     pub(crate) goes_on_alone: bool,
+    pub(crate) is_remembered: bool,
 }
 
 #[derive(Default)]
@@ -147,7 +149,17 @@ impl Running {
             was_stopped: false,
             line,
             goes_on_alone: false,
+            is_remembered: false,
         }
+    }
+
+    pub(crate) fn brought_of_a_cut(&self, outcome: &Outcome) -> Option<&[PathBuf]> {
+        let cut = self.cut.as_ref()?;
+
+        let remaining = left_of(&cut.paths, outcome);
+        let is_over = !self.was_stopped() && outcome.failed.is_empty();
+
+        (is_over || remaining.len() < cut.paths.len()).then_some(&cut.paths)
     }
 
     pub fn is_by_the_helper(&self) -> bool {
@@ -236,9 +248,39 @@ impl Doing {
         self.running.len() < before
     }
 
+    #[cfg(test)]
+    pub(crate) fn remembered(&self) -> usize {
+        self.done.len()
+    }
+
     pub fn note_copied(&mut self) {
-        self.cut_number += 1;
+        self.cut_number = behind::next_number();
         self.cut = Rc::default();
+    }
+
+    pub(crate) fn remembers(&mut self, work: Option<&Work>, done: Vec<Done>) {
+        if done.is_empty() {
+            return;
+        }
+
+        let is_undone = matches!(work, Some(Work::Undo(_)));
+        let is_anew = !is_undone && !matches!(work, Some(Work::DoAgain(_)));
+
+        if is_anew {
+            self.undone.clear();
+        }
+
+        let remembered = if is_undone {
+            &mut self.undone
+        } else {
+            &mut self.done
+        };
+
+        remembered.push(done);
+
+        if remembered.len() > behind::REMEMBERED {
+            remembered.remove(0);
+        }
     }
 }
 
@@ -372,6 +414,16 @@ impl Files {
             Deed::GoOnBehind => {
                 self.doing.leaves_it_behind = true;
                 self.leave_it_behind_once_looked(desk);
+            }
+
+            Deed::CutIsBrought(paths) => {
+                let holds_it = self.doing.cut.len() == paths.len()
+                    && paths.iter().all(|path| self.doing.cut.contains(path));
+
+                if holds_it {
+                    self.doing.cut = Rc::default();
+                    desk.forget_the_cut();
+                }
             }
 
             Deed::NotNow => {
@@ -753,6 +805,7 @@ impl Files {
                 was_stopped: false,
                 line,
                 goes_on_alone: false,
+                is_remembered: false,
             };
 
             behind::is_begun(&running);
@@ -780,6 +833,7 @@ impl Files {
             was_stopped: false,
             line,
             goes_on_alone: false,
+            is_remembered: false,
         };
 
         behind::is_begun(&running);
@@ -801,8 +855,6 @@ impl Files {
     }
 
     fn is_done(&mut self, number: u64, outcome: &Outcome, desk: &mut Desk<Message>) {
-        const REMEMBERED: usize = 50;
-
         let finished = self
             .doing
             .running
@@ -812,6 +864,15 @@ impl Files {
         self.doing.tell_how_far_it_is();
 
         let was_stopped = finished.as_ref().is_some_and(Running::was_stopped);
+        let is_remembered = finished.as_ref().is_some_and(|one| one.is_remembered);
+
+        if let Some(paths) = finished
+            .as_ref()
+            .and_then(|one| one.brought_of_a_cut(outcome))
+        {
+            behind::the_cut_is_brought(paths);
+        }
+
         let (work, cut) = match finished {
             Some(running) => (Some(running.work), running.cut),
             None => (None, None),
@@ -866,25 +927,9 @@ impl Files {
             self.finish_cut(cut, outcome, was_stopped, desk);
         }
 
-        if !outcome.done.is_empty() {
-            let is_undone = matches!(finished, Some(Work::Undo(_)));
-            let is_anew = !is_undone && !matches!(finished, Some(Work::DoAgain(_)));
-
-            if is_anew {
-                self.doing.undone.clear();
-            }
-
-            let remembered = if is_undone {
-                &mut self.doing.undone
-            } else {
-                &mut self.doing.done
-            };
-
-            remembered.push(outcome.done.clone());
-
-            if remembered.len() > REMEMBERED {
-                remembered.remove(0);
-            }
+        if !is_remembered {
+            self.doing
+                .remembers(finished.as_ref(), outcome.done.clone());
         }
 
         if outcome
@@ -918,21 +963,7 @@ impl Files {
             return;
         }
 
-        let moved: HashSet<&Path> = outcome
-            .done
-            .iter()
-            .filter_map(|done| match done {
-                Done::Moved { from, .. } => Some(from.as_path()),
-                Done::Emptied { path, .. } => Some(path.as_path()),
-                _ => None,
-            })
-            .collect();
-        let remaining: Vec<PathBuf> = cut
-            .paths
-            .iter()
-            .filter(|path| !moved.contains(path.as_path()))
-            .cloned()
-            .collect();
+        let remaining = left_of(&cut.paths, outcome);
 
         if remaining.is_empty() || (!was_stopped && outcome.failed.is_empty()) {
             self.doing.cut = Rc::default();
@@ -941,7 +972,7 @@ impl Files {
         }
 
         if remaining.len() < cut.paths.len() && !self.doing.cut.is_empty() {
-            self.doing.cut_number += 1;
+            self.doing.cut_number = behind::next_number();
             self.doing.cut = Rc::new(remaining.iter().cloned().collect());
             desk.leave_cut(remaining);
         }
@@ -1105,7 +1136,7 @@ impl Files {
             return;
         }
 
-        self.doing.cut_number += 1;
+        self.doing.cut_number = behind::next_number();
         self.doing.cut = Rc::new(if are_cut {
             paths.iter().cloned().collect()
         } else {
@@ -1236,6 +1267,23 @@ impl Files {
             None => desk.say(words::redo_nothing()),
         }
     }
+}
+
+fn left_of(cut: &[PathBuf], outcome: &Outcome) -> Vec<PathBuf> {
+    let moved: HashSet<&Path> = outcome
+        .done
+        .iter()
+        .filter_map(|done| match done {
+            Done::Moved { from, .. } => Some(from.as_path()),
+            Done::Emptied { path, .. } => Some(path.as_path()),
+            _ => None,
+        })
+        .collect();
+
+    cut.iter()
+        .filter(|path| !moved.contains(path.as_path()))
+        .cloned()
+        .collect()
 }
 
 fn same_paths(one: &[PathBuf], other: &[PathBuf]) -> bool {

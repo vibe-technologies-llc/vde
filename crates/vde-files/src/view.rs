@@ -461,7 +461,7 @@ fn places(files: &Files) -> Element<Message> {
                 .joined
                 .iter()
                 .map(|joined| joined_of(files, joined))
-                .chain(files.shares.around.iter().filter_map(neighbour_of))
+                .chain(files.shares.nearby().iter().filter_map(neighbour_of))
                 .chain([Element::Spot(Spot::of(
                     Icon::Plus,
                     words::share_connect(),
@@ -625,7 +625,7 @@ pub fn visiting(files: &Files) -> Option<Leaf<Message>> {
     };
 
     let mut parts = match &visit.stage {
-        Stage::Address => vec![
+        Stage::Address => [
             Element::heading(words::share_connect()),
             field(
                 Field::Address,
@@ -633,7 +633,10 @@ pub fn visiting(files: &Files) -> Option<Leaf<Message>> {
                 words::share_address_hint(),
                 true,
             ),
-        ],
+        ]
+        .into_iter()
+        .chain(computers_nearby(files))
+        .collect(),
 
         Stage::Asking | Stage::Joining => vec![
             Element::heading(host),
@@ -707,6 +710,34 @@ pub fn visiting(files: &Files) -> Option<Leaf<Message>> {
         wide: 420.0,
         tallest: 440.0,
     })
+}
+
+fn computers_nearby(files: &Files) -> Option<Element<Message>> {
+    const SIX_ROWS: f32 = 6.0 * 34.0;
+
+    let rows: Vec<Element<Message>> = files
+        .shares
+        .nearby()
+        .into_iter()
+        .filter(|neighbour| neighbour.shares)
+        .map(|neighbour| {
+            let visits = Message::Net(Net::Visit(Address::of_a_host(&neighbour.address)));
+
+            Element::Item(Item {
+                icon: Some(Icon::Screen),
+                picture: None,
+                text: neighbour.name,
+                tone: Tone::Plain,
+                about: String::new(),
+                is_chosen: false,
+                means: Some(visits),
+                menu: None,
+            })
+        })
+        .collect();
+
+    (!rows.is_empty())
+        .then(|| Element::no_taller_than(SIX_ROWS, "computers nearby", Element::column(rows)))
 }
 
 pub fn unlocking(files: &Files) -> Option<Leaf<Message>> {

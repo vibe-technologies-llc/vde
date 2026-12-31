@@ -9,6 +9,7 @@ doctest = false
 
 [dependencies]
 futures-core.workspace = true
+getrandom.workspace = true
 parking_lot.workspace = true
 rustix.workspace = true
 smb2.workspace = true
