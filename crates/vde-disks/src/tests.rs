@@ -410,6 +410,26 @@ fn a_part_is_resized_between_what_it_holds_and_what_is_free_behind_it() {
 }
 
 #[test]
+fn an_unlocked_part_is_never_offered_a_size_its_lock_alone_would_fill() {
+    const HEAD: u64 = 16 << 20;
+
+    let mut seen = seen();
+    let unlocked = Part::imagined("e1", 1, MEGABYTE, 8 * GIGABYTE, files("ext4"));
+    let unlocked = unlocked.unlocked_behind(HEAD);
+
+    let of_unknown_use = Resizing::of(&unlocked, &seen).unwrap();
+
+    assert!(of_unknown_use.sizing.least > HEAD);
+
+    seen.used
+        .insert(unlocked.device.clone(), (GIGABYTE, 8 * GIGABYTE));
+
+    let of_known_use = Resizing::of(&unlocked, &seen).unwrap();
+
+    assert!(of_known_use.sizing.least > HEAD + GIGABYTE);
+}
+
+#[test]
 fn a_wrong_passphrase_is_asked_for_again() {
     let mut window = window();
     let vault = part_of("Boreal", 1);

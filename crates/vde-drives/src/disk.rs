@@ -240,6 +240,15 @@ impl Part {
             || matches!(&self.holds, Holds::More(pieces) if holds_the_machine(pieces))
     }
 
+    pub fn head(&self) -> u64 {
+        self.opened_size
+            .map_or(0, |opened| self.size.saturating_sub(opened))
+    }
+
+    pub(crate) fn room_at(&self, size: u64) -> Option<u64> {
+        size.checked_sub(self.head()).filter(|room| *room > 0)
+    }
+
     pub fn used(&self) -> Option<(u64, u64)> {
         let room = rustix::fs::statvfs(self.at.first()?).ok()?;
         let whole = room.f_blocks * room.f_frsize;

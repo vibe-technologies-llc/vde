@@ -210,8 +210,8 @@ impl Resizing {
         let used = seen.used.get(&part.device).map(|(used, _)| *used);
         let least = match used {
             _ if !can(format.shrinks) => part.size,
-            Some(used) => (used + used / 10 + LEAST).min(part.size),
-            None => LEAST.min(part.size),
+            Some(used) => (part.head() + used + used / 10 + LEAST).min(part.size),
+            None => (part.head() + LEAST).min(part.size),
         };
         let most = if can(format.grows) {
             part.size + free_after(part, seen)

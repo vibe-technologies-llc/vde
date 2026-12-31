@@ -53,6 +53,14 @@ impl Part {
             holds,
         }
     }
+
+    pub fn unlocked_behind(self, head: u64) -> Self {
+        Self {
+            is_encrypted: true,
+            opened_size: Some(self.size - head),
+            ..self
+        }
+    }
 }
 
 impl Health {

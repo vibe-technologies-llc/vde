@@ -16,9 +16,6 @@ seen answer sooner goes first.
 
 Found by reading the code, not by running it: each begins with a test that shows it.
 
-- [S] `vde-disks`: an unlocked encrypted partition made as small as is offered can lose all its files. Where that size is no more than the head of its lock, what is left for
-  the files comes out as 0, which UDisks takes for "as large as can be": nothing shrinks, and then the partition is cut. Refused in `vde-drives` (`deed.rs`, `resized`), and
-  the least that is offered counts the head in (`asking.rs`).
 - [M] `vde-disks`: the partitions below LVM and RAID, and those of ZFS, are not known to hold the system that runs, so formatting and removing them is offered, and only the kernel or UDisks may
   still refuse. What holds a mounted system or its swap is followed down through `/sys/class/block/*/holders` and what UDisks says, and its disk with it (`disk.rs`, `is_of_the_machine`).
 - [S] A film made smaller for its viewer (`film.slang`) mixes its texels before they are decoded, so fine detail comes out too dark in it.

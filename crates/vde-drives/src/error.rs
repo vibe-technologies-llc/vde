@@ -10,6 +10,8 @@ pub enum Error {
     Locked { device: PathBuf },
     #[error("{} holds nothing that can be done with this way", device.display())]
     DoesNotFit { device: PathBuf },
+    #[error("{size} bytes of {} leave no room for its files", device.display())]
+    LeavesNoRoom { device: PathBuf, size: u64 },
     #[error("the files on {} are damaged", device.display())]
     Damaged { device: PathBuf },
     #[error("it is not open")]

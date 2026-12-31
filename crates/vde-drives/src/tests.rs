@@ -224,6 +224,14 @@ fn an_encrypted_part_is_locked_unlocked_resized_and_given_another_passphrase() {
         .does(Deed::Close(Box::new(bench.part("Secret"))))
         .unwrap();
 
+    let before = bench.part("Secret");
+
+    assert!(matches!(
+        bench.resizes("Secret", before.head(), Some("another")),
+        Err(Error::LeavesNoRoom { .. })
+    ));
+    assert_eq!(bench.part("Secret").size, before.size);
+
     bench
         .resizes("Secret", 200 * MEBIBYTE, Some("another"))
         .unwrap();

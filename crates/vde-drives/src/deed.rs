@@ -452,15 +452,15 @@ async fn resized(
         });
     }
 
-    let head = part
-        .opened_size
-        .map_or(0, |inner| part.size.saturating_sub(inner));
-    let within = size.saturating_sub(head);
-
     if size < part.size {
+        let room = part.room_at(size).ok_or_else(|| Error::LeavesNoRoom {
+            device: part.device.clone(),
+            size,
+        })?;
+
         put_in_order(bus, part).await?;
-        of_the_files(within).await?;
-        of_the_lock(within).await?;
+        of_the_files(room).await?;
+        of_the_lock(room).await?;
         of_the_part().await
     } else {
         of_the_part().await?;

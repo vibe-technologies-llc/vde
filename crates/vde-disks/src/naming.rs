@@ -227,7 +227,11 @@ pub fn told_of_an_error(error: &Error) -> String {
     match error {
         Error::OfTheMachine { .. } => words::error_of_the_machine().to_owned(),
         Error::Locked { .. } => words::error_locked().to_owned(),
-        Error::DoesNotFit { .. } => words::error_does_not_fit().to_owned(),
+
+        Error::DoesNotFit { .. } | Error::LeavesNoRoom { .. } => {
+            words::error_does_not_fit().to_owned()
+        }
+
         Error::Damaged { .. } => words::is_damaged_about().to_owned(),
         Error::NotOpen => words::error_not_open().to_owned(),
         Error::Busy => words::error_busy().to_owned(),
