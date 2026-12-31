@@ -275,13 +275,13 @@ fn columns_for(cores: usize) -> usize {
         .unwrap_or(MOST)
 }
 
-pub fn cores(all: Vec<Core>) -> View {
+pub fn cores(all: Vec<Core>, most_columns: usize) -> View {
     const TALL: f32 = 224.0;
     const LEAST: f32 = 26.0;
     const TALLEST: f32 = 100.0;
     const BETWEEN: f32 = 6.0;
 
-    let columns = columns_for(all.len());
+    let columns = columns_for(all.len()).min(most_columns.max(1));
     let rows = all.len().div_ceil(columns).max(1);
     let gaps = BETWEEN * (rows - 1) as f32;
 
@@ -450,7 +450,7 @@ fn draw_the_moment(curve: &Curve, most: f32, told: &Told, within: Rect, on: &mut
     let left = if fits_after {
         x + away
     } else {
-        x - away - wide
+        (x - away - wide).max(within.x)
     };
     let top = (y - tall / 2.0).clamp(within.y, (within.bottom() - tall).max(within.y));
 

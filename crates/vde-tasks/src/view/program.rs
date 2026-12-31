@@ -4,13 +4,15 @@ use vde_toolkit::{
 };
 use vde_words::common;
 
-use super::{processes, warning};
+use super::{has_room, in_even_rows, processes, warning};
 use crate::{
     app::{Message, Tasks, victim_of_a_task},
     graph::{Curve, most_of, small as small_graph},
     listing::listed,
     naming::{Resource, began_at},
-    parts::{View, button, card, dangerous, fill, picture_of, small, text, title},
+    parts::{
+        View, at_the_end, button, card, dangerous, fill, picture_of, small, text, title, wrapping,
+    },
     roster::{Key, Pane, Task},
     words,
 };
@@ -20,6 +22,7 @@ pub fn view(app: &Tasks, task: &Task) -> View {
 
     if task.is_hung() && !app.is_waited_for(&task.key) {
         all.push(warning(
+            app,
             "hung",
             words::hung_title(task.name.clone()),
             words::hung_body().to_owned(),
@@ -42,7 +45,10 @@ pub fn view(app: &Tasks, task: &Task) -> View {
             Element::label(words::windows()),
             card(
                 "windows",
-                task.panes.iter().map(|pane| window(task, pane)).collect(),
+                task.panes
+                    .iter()
+                    .map(|pane| window(app, task, pane))
+                    .collect(),
             ),
         ]));
     }
@@ -55,6 +61,9 @@ pub fn view(app: &Tasks, task: &Task) -> View {
 }
 
 fn head(app: &Tasks, task: &Task) -> View {
+    const ROOM_FOR_THE_BUTTONS_BESIDE: f32 = 520.0;
+
+    let is_in_one_row = has_room(app, ROOM_FOR_THE_BUTTONS_BESIDE);
     let mut about = Vec::new();
 
     if !task.panes.is_empty() {
@@ -70,27 +79,28 @@ fn head(app: &Tasks, task: &Task) -> View {
             .map(|began| words::since(began_at(began, app.seen.on_for, &app.dates))),
     );
 
+    let about = about.join(" \u{b7} ");
+    let about = if is_in_one_row {
+        small(about, Tone::Faint)
+    } else {
+        wrapping(about, Tone::Faint)
+    };
     let mut row = vec![
         picture_of(task, 36.0),
         fill(
             "program-head",
-            Element::Several(
-                Way::Flush,
-                vec![
-                    title(&task.name),
-                    small(about.join(" \u{b7} "), Tone::Faint),
-                ],
-            ),
+            Element::Several(Way::Flush, vec![title(&task.name), about]),
         ),
     ];
+    let mut buttons = Vec::new();
 
     if matches!(task.key, Key::Program(_)) {
-        row.push(button(
+        buttons.push(button(
             None,
             common::close(),
             Some(Message::Closes(task.key.clone())),
         ));
-        row.push(dangerous(
+        buttons.push(dangerous(
             "end-program",
             words::end(),
             task.can_be_ended()
@@ -98,11 +108,17 @@ fn head(app: &Tasks, task: &Task) -> View {
         ));
     }
 
-    Element::row(row)
+    if is_in_one_row || buttons.is_empty() {
+        row.extend(buttons);
+        Element::row(row)
+    } else {
+        Element::close(vec![Element::row(row), at_the_end(buttons)])
+    }
 }
 
 fn tiles(app: &Tasks, task: &Task) -> View {
     const TALL: f32 = 24.0;
+    const NARROWEST: f32 = 140.0;
 
     let long = app.span.long();
     let past = app
@@ -112,7 +128,7 @@ fn tiles(app: &Tasks, task: &Task) -> View {
         .unwrap_or_default();
     let whole = app.seen.machine.memory.total as f32;
 
-    let tiles = [
+    let tiles: Vec<View> = [
         Resource::Processor,
         Resource::Memory,
         Resource::Graphics,
@@ -153,10 +169,12 @@ fn tiles(app: &Tasks, task: &Task) -> View {
     })
     .collect();
 
-    Element::row(tiles)
+    in_even_rows(app, NARROWEST, tiles)
 }
 
-fn window(task: &Task, pane: &Pane) -> View {
+fn window(app: &Tasks, task: &Task, pane: &Pane) -> View {
+    const ROOM_FOR_THE_DESKTOP: f32 = 500.0;
+
     let title = [&pane.title, &task.name]
         .into_iter()
         .find(|title| !title.trim().is_empty())
@@ -174,13 +192,15 @@ fn window(task: &Task, pane: &Pane) -> View {
         row.push(small(words::does_not_answer(), Tone::Warning));
     }
 
-    row.push(small(
-        pane.desk.map_or_else(
-            || words::on_all_desktops().to_owned(),
-            |desk| words::on_desktop(desk.to_string()),
-        ),
-        Tone::Faint,
-    ));
+    if has_room(app, ROOM_FOR_THE_DESKTOP) {
+        row.push(small(
+            pane.desk.map_or_else(
+                || words::on_all_desktops().to_owned(),
+                |desk| words::on_desktop(desk.to_string()),
+            ),
+            Tone::Faint,
+        ));
+    }
     row.push(button(
         Some(Icon::Open),
         words::show(),

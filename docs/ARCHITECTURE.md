@@ -1226,6 +1226,8 @@ is told by its driver, and where it tells nothing, by adding up what each progra
 - **"Close" asks the windows to close, "End" stops every process of a program** at once and says first that work is lost. Neither is offered for the desktop itself
   or for what belongs to somebody else.
 - **Services** are those of the person's own systemd. One that failed is said first.
+- **A narrow window** (below 720, or wider with larger text) folds the side list to its signs, and a page lets go of what is worth least: columns of a
+  table as the name needs their room, always keeping the one sorted by, and what stood beside something goes below it. It goes down to 480.
 
 ## Drawing
 

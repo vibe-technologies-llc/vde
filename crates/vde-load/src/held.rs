@@ -195,9 +195,11 @@ mod tests {
         let sleeper = Sleeper::begun();
         let held = Held::of(sleeper.who()).unwrap();
 
-        held.gives_it_the_priority(10).unwrap();
+        let behind = (sleeper.stat().nice + 1).clamp(10, 19);
 
-        assert_eq!(held.priority().unwrap(), 10);
-        assert_eq!(sleeper.stat().nice, 10);
+        held.gives_it_the_priority(behind).unwrap();
+
+        assert_eq!(held.priority().unwrap(), behind);
+        assert_eq!(sleeper.stat().nice, behind);
     }
 }

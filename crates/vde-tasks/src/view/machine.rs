@@ -7,32 +7,23 @@ use vde_toolkit::{
 };
 use vde_words::sized;
 
-use super::{SIDEBAR, warning};
+use super::{has_room, in_even_rows, room, warning};
 use crate::{
     app::{Message, Page, Span, Tasks},
     graph::{Core, Curve, Told, User, cores, large, most_of, small as small_graph},
     naming::{
         Resource, clock_ago, clock_told, engine_told, lasting, power_told, share_told, warmth_told,
     },
-    parts::{View, button, drops, entry, fill, fixed, picture_of, rail, small, text, title},
+    parts::{
+        View, button, drops, entry, fill, fixed, picture_of, rail, small, text, title, wrapping,
+    },
     words,
 };
 
+const NARROWEST_SHORT_CARD: f32 = 150.0;
+
 pub fn view(app: &Tasks) -> View {
-    const ROOM_FOR_ALL_OF_THE_HEAD: f32 = 520.0;
-
-    let has_room = app.width - app.grown_by_the_text(SIDEBAR) >= ROOM_FOR_ALL_OF_THE_HEAD;
-    let mut head = vec![fill("title", title(words::this_computer()))];
-
-    if !app.seen.on_for.is_zero() && has_room {
-        head.push(small(words::on_for(lasting(app.seen.on_for)), Tone::Faint));
-    }
-
-    if app.grown.is_none() {
-        head.push(spans(app));
-    }
-
-    let mut all = vec![Element::row(head)];
+    let mut all = vec![head(app)];
 
     all.extend(nearly_full(app));
 
@@ -43,13 +34,13 @@ pub fn view(app: &Tasks) -> View {
 
     match app.grown {
         Some(grown) => {
-            let others = there
+            let others: Vec<View> = there
                 .iter()
                 .filter(|resource| **resource != grown)
                 .map(|resource| short_card(app, *resource))
                 .collect();
 
-            all.push(Element::row(others));
+            all.push(in_even_rows(app, NARROWEST_SHORT_CARD, others));
             all.push(grown_card(app, grown));
             all.extend(using_the_most(app, grown));
         }
@@ -62,6 +53,31 @@ pub fn view(app: &Tasks) -> View {
     }
 
     Element::column(all)
+}
+
+fn head(app: &Tasks) -> View {
+    const ROOM_FOR_THE_SPANS_BESIDE: f32 = 420.0;
+    const ROOM_FOR_HOW_LONG_IT_IS_ON: f32 = 520.0;
+
+    let name = title(words::this_computer());
+    let spans = app.grown.is_none().then(|| spans(app));
+
+    if !has_room(app, ROOM_FOR_THE_SPANS_BESIDE) {
+        return Element::close(
+            std::iter::once(name)
+                .chain(spans.map(|spans| Element::row(vec![spans, Element::Spread])))
+                .collect(),
+        );
+    }
+
+    let mut row = vec![fill("title", name)];
+
+    if !app.seen.on_for.is_zero() && has_room(app, ROOM_FOR_HOW_LONG_IT_IS_ON) {
+        row.push(small(words::on_for(lasting(app.seen.on_for)), Tone::Faint));
+    }
+
+    row.extend(spans);
+    Element::row(row)
 }
 
 fn spans(app: &Tasks) -> View {
@@ -92,6 +108,7 @@ fn nearly_full(app: &Tasks) -> Option<View> {
         .filter(|_| is_full)?;
 
     Some(warning(
+        app,
         "nearly-full",
         words::memory_nearly_full().to_owned(),
         words::uses_the_most(most.name.clone()),
@@ -149,46 +166,49 @@ fn below_the_number(app: &Tasks, resource: Resource) -> String {
 
 fn card(app: &Tasks, resource: Resource) -> View {
     const TALL: f32 = 64.0;
+    const ROOM_FOR_WHO_USES_IT: f32 = 520.0;
 
     let curve = Curve::of(&past_of(app), resource, app.span.long());
     let most = most_of(resource, &curve, whole_of(app));
-    let beside = if resource == Resource::Network {
-        directions(app)
-    } else {
-        users(app, resource)
-    };
+    let mut row = vec![
+        fixed(
+            format!("number:{resource:?}"),
+            app.grown_by_the_text(150.0),
+            Element::Several(
+                Way::Flush,
+                vec![
+                    small(resource.name(), Tone::Faint),
+                    title(number_told(app, resource)),
+                    wrapping(below_the_number(app, resource), Tone::Faint),
+                ],
+            ),
+        ),
+        fill(
+            format!("graph:{resource:?}"),
+            small_graph(curve, most, TALL, true),
+        ),
+    ];
+
+    if has_room(app, ROOM_FOR_WHO_USES_IT) {
+        let beside = if resource == Resource::Network {
+            directions(app)
+        } else {
+            users(app, resource)
+        };
+
+        row.push(fixed(
+            format!("users:{resource:?}"),
+            app.grown_by_the_text(164.0),
+            beside,
+        ));
+    }
 
     Area {
         ground: Ground::Card,
         around: (14.0, 10.0),
         least: 90.0,
         means: Some(Message::Grows(Some(resource))),
-        ..Area::of(
-            format!("card:{resource:?}"),
-            Element::row(vec![
-                fixed(
-                    format!("number:{resource:?}"),
-                    app.grown_by_the_text(150.0),
-                    Element::Several(
-                        Way::Flush,
-                        vec![
-                            small(resource.name(), Tone::Faint),
-                            title(number_told(app, resource)),
-                            small(below_the_number(app, resource), Tone::Faint),
-                        ],
-                    ),
-                ),
-                fill(
-                    format!("graph:{resource:?}"),
-                    small_graph(curve, most, TALL, true),
-                ),
-                fixed(
-                    format!("users:{resource:?}"),
-                    app.grown_by_the_text(164.0),
-                    beside,
-                ),
-            ]),
-        )
+        ..Area::of(format!("card:{resource:?}"), Element::row(row))
     }
     .into()
 }
@@ -324,32 +344,6 @@ fn grown_card(app: &Tasks, resource: Resource) -> View {
         time_at: Rc::new(move |across| clock_ago(long.mul_f32((1.0 - across).max(0.0)), &dates)),
     };
 
-    let mut head = vec![text(resource.name(), Size::Plain, Tone::Plain, true)];
-
-    head.extend(cards_to_choose_from(app).filter(|_| resource == Resource::Graphics));
-    head.extend([
-        fill(
-            "grown-number",
-            small(told_beside_the_name(app, resource), Tone::Faint),
-        ),
-        spans(app),
-    ]);
-    head.extend(each_core_or_all(app).filter(|_| resource == Resource::Processor));
-    head.push(
-        Element::BarButton(BarButton {
-            icon: Some(Icon::Above),
-            swatch: None,
-            text: String::new(),
-            is_chosen: false,
-            is_main: false,
-            is_small: true,
-            leads: Leads::Nowhere,
-            means: Some(Message::Grows(None)),
-            menu: None,
-        })
-        .told(words::smaller()),
-    );
-
     let shows_each_core = resource == Resource::Processor && app.choices.shows_each_core;
     let axis = Element::row(vec![
         fixed(
@@ -370,7 +364,9 @@ fn grown_card(app: &Tasks, resource: Resource) -> View {
         large(curve, most, told)
     };
 
-    let mut all = vec![Element::row(head), Element::gap(2.0), graph, axis];
+    let mut all = head_of_the_grown(app, resource);
+
+    all.extend([Element::gap(2.0), graph, axis]);
 
     if let Some(facts) = facts_in_a_row(app, resource) {
         all.extend([Element::gap(6.0), facts]);
@@ -386,6 +382,51 @@ fn grown_card(app: &Tasks, resource: Resource) -> View {
         ..Area::of(format!("grown:{resource:?}"), Element::close(all))
     }
     .into()
+}
+
+fn head_of_the_grown(app: &Tasks, resource: Resource) -> Vec<View> {
+    const ROOM_FOR_ONE_ROW: f32 = 640.0;
+
+    let mut first = vec![text(resource.name(), Size::Plain, Tone::Plain, true)];
+
+    first.extend(cards_to_choose_from(app).filter(|_| resource == Resource::Graphics));
+
+    let mut buttons: Vec<View> = each_core_or_all(app)
+        .filter(|_| resource == Resource::Processor)
+        .into_iter()
+        .collect();
+
+    buttons.push(
+        Element::BarButton(BarButton {
+            icon: Some(Icon::Above),
+            swatch: None,
+            text: String::new(),
+            is_chosen: false,
+            is_main: false,
+            is_small: true,
+            leads: Leads::Nowhere,
+            means: Some(Message::Grows(None)),
+            menu: None,
+        })
+        .told(words::smaller()),
+    );
+
+    let told = told_beside_the_name(app, resource);
+
+    if has_room(app, ROOM_FOR_ONE_ROW) {
+        first.extend([fill("grown-number", small(told, Tone::Faint)), spans(app)]);
+        first.extend(buttons);
+        return vec![Element::row(first)];
+    }
+
+    first.push(Element::Spread);
+    first.extend(buttons);
+
+    vec![
+        Element::row(first),
+        wrapping(told, Tone::Faint),
+        Element::row(vec![spans(app), Element::Spread]),
+    ]
 }
 
 fn told_of_the_card(card: &Graphics) -> String {
@@ -426,7 +467,16 @@ fn each_core(app: &Tasks) -> View {
         })
         .collect();
 
-    cores(all)
+    cores(all, cores_beside_one_another(app))
+}
+
+fn cores_beside_one_another(app: &Tasks) -> usize {
+    const AROUND_THE_CORES: f32 = 60.0;
+    const NARROWEST: f32 = 48.0;
+
+    let across = room(app) - AROUND_THE_CORES;
+
+    (across / app.grown_by_the_text(NARROWEST)).max(1.0) as usize
 }
 
 fn each_core_or_all(app: &Tasks) -> Option<View> {
@@ -564,6 +614,8 @@ fn facts(app: &Tasks, resource: Resource) -> Vec<(&'static str, String)> {
 }
 
 fn facts_in_a_row(app: &Tasks, resource: Resource) -> Option<View> {
+    const NARROWEST: f32 = 120.0;
+
     let told: Vec<View> = facts(app, resource)
         .into_iter()
         .map(|(name, told)| {
@@ -580,10 +632,12 @@ fn facts_in_a_row(app: &Tasks, resource: Resource) -> Option<View> {
         })
         .collect();
 
-    (!told.is_empty()).then(|| Element::row(told))
+    (!told.is_empty()).then(|| in_even_rows(app, NARROWEST, told))
 }
 
 fn engines(app: &Tasks) -> Option<View> {
+    const NARROWEST: f32 = 110.0;
+
     let card = app.seen.machine.graphics.get(app.card)?;
     let all: Vec<View> = card
         .engines
@@ -609,11 +663,14 @@ fn engines(app: &Tasks) -> Option<View> {
         })
         .collect();
 
-    (!all.is_empty()).then(|| Element::row(all))
+    (!all.is_empty()).then(|| in_even_rows(app, NARROWEST, all))
 }
 
 fn using_the_most(app: &Tasks, resource: Resource) -> Vec<View> {
     const SHOWN: usize = 6;
+    const ROOM_FOR_THE_RAILS: f32 = 600.0;
+
+    let has_rails = has_room(app, ROOM_FOR_THE_RAILS);
 
     let using = app.using_most(resource, SHOWN);
 
@@ -627,33 +684,36 @@ fn using_the_most(app: &Tasks, resource: Resource) -> Vec<View> {
         .map(|task| {
             let used = resource.of(&task.numbers);
 
+            let mut row = vec![
+                picture_of(task, 20.0),
+                fill(
+                    format!("most-name:{:?}", task.key),
+                    Element::text(&task.name),
+                ),
+            ];
+
+            if has_rails {
+                row.push(fixed(
+                    format!("most-rail:{:?}", task.key),
+                    240.0,
+                    rail(used / whole),
+                ));
+            }
+
+            row.push(fixed(
+                format!("most-number:{:?}", task.key),
+                app.grown_by_the_text(84.0),
+                Element::row(vec![
+                    Element::Spread,
+                    small(resource.told(used), Tone::Faint),
+                ]),
+            ));
+
             Area {
                 around: (8.0, 2.0),
                 least: 32.0,
                 means: Some(Message::Goes(Page::Task(task.key.clone()))),
-                ..Area::of(
-                    format!("most:{:?}", task.key),
-                    Element::row(vec![
-                        picture_of(task, 20.0),
-                        fill(
-                            format!("most-name:{:?}", task.key),
-                            Element::text(&task.name),
-                        ),
-                        fixed(
-                            format!("most-rail:{:?}", task.key),
-                            240.0,
-                            rail(used / whole),
-                        ),
-                        fixed(
-                            format!("most-number:{:?}", task.key),
-                            84.0,
-                            Element::row(vec![
-                                Element::Spread,
-                                small(resource.told(used), Tone::Faint),
-                            ]),
-                        ),
-                    ]),
-                )
+                ..Area::of(format!("most:{:?}", task.key), Element::row(row))
             }
             .into()
         })

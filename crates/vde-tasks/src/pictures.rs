@@ -4,6 +4,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use vde_load::Who;
 use vde_picture::write_a_png;
 use vde_programs::own_icons;
 use vde_toolkit::{Offscreen, config::Settings, render::Renderer, theme::Appearance};
@@ -81,6 +82,54 @@ impl Stage<'_> {
         self.takes(name, &mut window);
     }
 
+    fn takes_narrow(&self, widths: &[u32], tab: Who) {
+        let program = |id: &str| Key::Program(id.to_owned());
+        let states = [
+            ("machine", Vec::new()),
+            ("grown", vec![Message::Grows(Some(Resource::Graphics))]),
+            (
+                "cores",
+                vec![
+                    Message::Grows(Some(Resource::Processor)),
+                    Message::ShowsEachCore(true),
+                ],
+            ),
+            (
+                "program",
+                vec![
+                    Message::Goes(Page::Task(program("heron"))),
+                    Message::LaysOpen(tab),
+                ],
+            ),
+            ("services", vec![Message::Goes(Page::Services)]),
+            (
+                "processes",
+                vec![Message::Goes(Page::Processes), Message::LaysOpen(tab)],
+            ),
+            (
+                "by-disk",
+                vec![
+                    Message::Goes(Page::Processes),
+                    Message::SortsBy(Resource::Disk),
+                ],
+            ),
+        ];
+
+        for width in widths {
+            for (name, messages) in &states {
+                let mut window = self.open(|seen| seen);
+
+                window.is_sized(*width, 480);
+
+                for message in messages {
+                    window.says(message.clone());
+                }
+
+                self.takes(&format!("8-{width}-{name}"), &mut window);
+            }
+        }
+    }
+
     fn takes_all(&self) {
         let program = |id: &str| Key::Program(id.to_owned());
         let task = |id: &str| Message::Goes(Page::Task(program(id)));
@@ -142,10 +191,7 @@ impl Stage<'_> {
         })));
         self.takes("7-just-opened", &mut window);
 
-        let mut window = self.open(|seen| seen);
-
-        window.is_sized(720, 480);
-        self.takes("8-least", &mut window);
+        self.takes_narrow(&[720, 480], tab);
 
         let mut window = self.open(|seen| seen);
 

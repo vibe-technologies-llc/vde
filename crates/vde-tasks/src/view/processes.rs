@@ -7,15 +7,15 @@ use vde_toolkit::{
 };
 use vde_words::{common, sized};
 
-use super::{AROUND, SIDEBAR};
+use super::{AROUND, has_room, room};
 use crate::{
     acting::Deed,
     app::{Message, Page, SEARCH, Sort, Tasks, is_paused, victim_of_a_process},
     listing::listed,
     naming::{Resource, called, priority_told},
     parts::{
-        View, button, cell, cell_with_a_sign, dangerous, drops, entry, fill, fixed, icon, line,
-        picture_of, small, text, title,
+        View, at_the_end, button, cell, cell_with_a_sign, dangerous, drops, entry, fill, fixed,
+        icon, line, picture_of, small, text, title,
     },
     roster::Task,
     words,
@@ -25,6 +25,7 @@ const TALL: f32 = 32.0;
 const BESIDE: f32 = 8.0;
 const FACE: f32 = 18.0;
 const NAME_BESIDE_ITS_COMMAND: f32 = 250.0;
+const ROOM_FOR_ONE_ROW: f32 = 520.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Table {
@@ -43,31 +44,64 @@ impl Table {
     fn tells_the_command(self, app: &Tasks) -> bool {
         const ROOM_FOR_THE_COMMAND: f32 = 1000.0;
 
-        self == Self::OfAll && room_beside_the_sidebar(app) >= ROOM_FOR_THE_COMMAND
+        self == Self::OfAll && has_room(app, ROOM_FOR_THE_COMMAND)
     }
 
     fn columns(self, app: &Tasks) -> Vec<Column> {
-        const ROOM_FOR_THE_DISK: f32 = 560.0;
-        const ROOM_FOR_THE_PERSON: f32 = 760.0;
+        const LEFT_FOR_THE_NAME: f32 = 180.0;
 
-        let room = room_beside_the_sidebar(app);
-        let is_for_all = self == Self::OfAll;
+        let sorted = match app.sort {
+            Sort::By => Some(Column::Of(app.resource)),
+            Sort::Named => None,
+        };
+        let by_worth = [
+            Column::Of(Resource::Processor),
+            Column::Of(Resource::Memory),
+            Column::Of(Resource::Graphics),
+            Column::Number,
+            Column::Of(Resource::Disk),
+            Column::Person,
+        ];
+        let can_be_shown = |column: &Column| match column {
+            Column::Person => self == Self::OfAll,
+            Column::Of(Resource::Graphics) => app.has_graphics(),
+            Column::Of(Resource::Network) => false,
+            _ => true,
+        };
 
-        [
-            (Column::Number, true),
-            (Column::Person, is_for_all && room >= ROOM_FOR_THE_PERSON),
-            (Column::Of(Resource::Processor), true),
-            (Column::Of(Resource::Memory), true),
-            (Column::Of(Resource::Graphics), app.has_graphics()),
-            (Column::Of(Resource::Disk), room >= ROOM_FOR_THE_DISK),
-        ]
-        .into_iter()
-        .filter_map(|(column, is_shown)| is_shown.then_some(column))
-        .collect()
+        let mut left = room(app) - app.grown_by_the_text(LEFT_FOR_THE_NAME) - 2.0 * AROUND;
+        let mut shown: Vec<Column> = sorted
+            .into_iter()
+            .chain(
+                by_worth
+                    .into_iter()
+                    .filter(|column| Some(*column) != sorted),
+            )
+            .filter(can_be_shown)
+            .take_while(|column| {
+                left -= app.grown_by_the_text(column.wide());
+                left >= 0.0
+            })
+            .collect();
+
+        shown.sort_by_key(|column| column.place());
+        shown
     }
 }
 
 impl Column {
+    const fn place(self) -> u8 {
+        match self {
+            Self::Number => 0,
+            Self::Person => 1,
+            Self::Of(Resource::Processor) => 2,
+            Self::Of(Resource::Memory) => 3,
+            Self::Of(Resource::Graphics) => 4,
+            Self::Of(Resource::Disk) => 5,
+            Self::Of(Resource::Network) => 6,
+        }
+    }
+
     const fn wide(self) -> f32 {
         match self {
             Self::Number => 60.0,
@@ -80,24 +114,27 @@ impl Column {
 }
 
 pub fn view(app: &Tasks) -> View {
-    let head = Element::row(vec![
-        fill("title", title(words::all_processes())),
-        fixed(
-            "search-room",
-            app.grown_by_the_text(230.0),
-            Element::Typing(Typing {
-                key: SEARCH.to_owned(),
-                text: app.sought.clone(),
-                unless_typed: words::name_number_or_command().to_owned(),
-                icon: Some(Icon::Search),
-                takes_the_keys: false,
-                is_wide: false,
-                selects: None,
-                typed: Rc::new(Message::Searches),
-                entered: None,
-            }),
-        ),
-    ]);
+    let is_in_one_row = has_room(app, ROOM_FOR_ONE_ROW);
+    let search = Element::Typing(Typing {
+        key: SEARCH.to_owned(),
+        text: app.sought.clone(),
+        unless_typed: words::name_number_or_command().to_owned(),
+        icon: Some(Icon::Search),
+        takes_the_keys: false,
+        is_wide: !is_in_one_row,
+        selects: None,
+        typed: Rc::new(Message::Searches),
+        entered: None,
+    });
+    let name = title(words::all_processes());
+    let head = if is_in_one_row {
+        Element::row(vec![
+            fill("title", name),
+            fixed("search-room", app.grown_by_the_text(230.0), search),
+        ])
+    } else {
+        Element::close(vec![name, search])
+    };
 
     let tasks: HashMap<Who, &Task> = app
         .seen
@@ -174,41 +211,45 @@ pub fn heads(app: &Tasks, table: Table) -> View {
         row.push(name_of_the_names(app));
     }
 
-    row.extend(table.columns(app).into_iter().map(|column| match column {
-        Column::Number => fixed(
-            "head:number",
-            column.wide(),
-            cell(words::number().to_owned(), column.wide(), Tone::Faint, true),
-        ),
+    row.extend(table.columns(app).into_iter().map(|column| {
+        let wide = app.grown_by_the_text(column.wide());
 
-        Column::Person => fixed(
-            "head:person",
-            column.wide(),
-            Element::around(
-                12.0,
-                0.0,
-                text(words::person(), Size::Small, Tone::Faint, true),
+        match column {
+            Column::Number => fixed(
+                "head:number",
+                wide,
+                cell(words::number().to_owned(), wide, Tone::Faint, true),
             ),
-        ),
 
-        Column::Of(resource) => {
-            let is_chosen = app.sort == Sort::By && app.resource == resource;
+            Column::Person => fixed(
+                "head:person",
+                wide,
+                Element::around(
+                    12.0,
+                    0.0,
+                    text(words::person(), Size::Small, Tone::Faint, true),
+                ),
+            ),
 
-            Area {
-                wide: Wide::Fixed(column.wide()),
-                means: Some(Message::SortsBy(resource)),
-                ..Area::of(
-                    format!("head:{resource:?}"),
-                    cell_with_a_sign(
-                        resource.name().to_owned(),
-                        column.wide(),
-                        if is_chosen { Tone::Accent } else { Tone::Faint },
-                        true,
-                        is_chosen.then_some(Icon::Down),
-                    ),
-                )
+            Column::Of(resource) => {
+                let is_chosen = app.sort == Sort::By && app.resource == resource;
+
+                Area {
+                    wide: Wide::Fixed(wide),
+                    means: Some(Message::SortsBy(resource)),
+                    ..Area::of(
+                        format!("head:{resource:?}"),
+                        cell_with_a_sign(
+                            resource.name().to_owned(),
+                            wide,
+                            if is_chosen { Tone::Accent } else { Tone::Faint },
+                            true,
+                            is_chosen.then_some(Icon::Down),
+                        ),
+                    )
+                }
+                .into()
             }
-            .into()
         }
     }));
 
@@ -218,10 +259,6 @@ pub fn heads(app: &Tasks, table: Table) -> View {
         ..Area::of("heads", Element::row(row))
     }
     .into()
-}
-
-fn room_beside_the_sidebar(app: &Tasks) -> f32 {
-    app.width - app.grown_by_the_text(SIDEBAR)
 }
 
 fn name_of_the_names(app: &Tasks) -> View {
@@ -272,7 +309,7 @@ pub fn row(app: &Tasks, process: &Process, table: Table, task: Option<&Task>) ->
     }
 
     for column in table.columns(app) {
-        let wide = column.wide();
+        let wide = app.grown_by_the_text(column.wide());
 
         inner.push(match column {
             Column::Number => cell(who.pid.to_string(), wide, quiet, false),
@@ -419,7 +456,7 @@ pub fn details(app: &Tasks, process: &Process, ground: Ground) -> View {
         fill("command", Element::prose(command.clone(), Tone::Plain)),
         Element::bar_button(Icon::Copy, Some(Message::Copies(command))).told(common::copy()),
     ]);
-    let second = Element::row(vec![
+    let mut second = vec![
         small(words::priority(), Tone::Faint),
         priority,
         small(
@@ -427,6 +464,8 @@ pub fn details(app: &Tasks, process: &Process, ground: Ground) -> View {
             Tone::Faint,
         ),
         Element::Spread,
+    ];
+    let buttons = vec![
         button(
             Some(if is_paused { Icon::Play } else { Icon::Pause }),
             if is_paused {
@@ -445,12 +484,18 @@ pub fn details(app: &Tasks, process: &Process, ground: Ground) -> View {
             words::end(),
             can_be_changed.then(|| Message::AsksToEnd(victim_of_a_process(process))),
         ),
-    ]);
+    ];
+    let rows = if has_room(app, ROOM_FOR_ONE_ROW) {
+        second.extend(buttons);
+        vec![first, Element::row(second)]
+    } else {
+        vec![first, Element::row(second), at_the_end(buttons)]
+    };
 
     Area {
         ground,
         around: (14.0, 8.0),
-        ..Area::of("details", Element::Several(Way::Close, vec![first, second]))
+        ..Area::of("details", Element::Several(Way::Close, rows))
     }
     .into()
 }
@@ -474,5 +519,46 @@ fn person_told(app: &Tasks, process: &Process) -> String {
             .get(&process.person)
             .cloned()
             .unwrap_or_else(|| process.person.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Column, Table};
+    use crate::{
+        app::{Sort, Tasks},
+        naming::Resource,
+    };
+
+    const PROCESSOR: Column = Column::Of(Resource::Processor);
+    const MEMORY: Column = Column::Of(Resource::Memory);
+    const DISK: Column = Column::Of(Resource::Disk);
+
+    fn columns(width: f32, resource: Resource, sort: Sort) -> Vec<Column> {
+        let mut app = Tasks::default();
+
+        (app.width, app.resource, app.sort) = (width, resource, sort);
+        Table::OfAll.columns(&app)
+    }
+
+    #[test]
+    fn columns_give_way_in_order_of_worth_as_the_window_narrows() {
+        let at = |width| columns(width, Resource::Processor, Sort::By);
+
+        assert_eq!(
+            at(1400.0),
+            [Column::Number, Column::Person, PROCESSOR, MEMORY, DISK]
+        );
+        assert_eq!(at(720.0), [Column::Number, PROCESSOR, MEMORY]);
+        assert_eq!(at(480.0), [PROCESSOR, MEMORY]);
+    }
+
+    #[test]
+    fn the_column_that_is_sorted_by_stays_however_narrow_the_window_is() {
+        assert_eq!(columns(480.0, Resource::Disk, Sort::By), [PROCESSOR, DISK]);
+        assert_eq!(
+            columns(480.0, Resource::Disk, Sort::Named),
+            [PROCESSOR, MEMORY]
+        );
     }
 }

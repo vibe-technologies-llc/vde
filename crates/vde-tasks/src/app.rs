@@ -540,7 +540,7 @@ impl App for Tasks {
 
     fn least_size(&self) -> vde_core::Size {
         vde_core::Size {
-            width: 720,
+            width: 480,
             height: 480,
         }
     }
@@ -628,7 +628,7 @@ impl App for Tasks {
             Input::Key(event) => self.hears_a_key(event, desk),
 
             Input::Pointed(at) => {
-                let edge = measure.of(self.grown_by_the_text(view::SIDEBAR));
+                let edge = measure.of(view::sidebar_wide(self));
 
                 self.is_over_the_list = at.is_some_and(|(x, _)| x < edge);
                 self.moved_at = at.map(|_| Instant::now());

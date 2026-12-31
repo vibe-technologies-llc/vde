@@ -5,26 +5,39 @@ use vde_toolkit::{
 };
 use vde_words::sized;
 
-use super::warning;
+use super::{has_room, warning};
 use crate::{
     app::{Message, Tasks},
     naming::at_the_microsecond,
-    parts::{View, button, card, entry, fill, fixed, icon, more, small, text, title},
+    parts::{View, button, card, entry, fill, fixed, icon, more, small, text, title, wrapping},
     services::{Order, Service, Standing},
     words,
 };
 
 pub fn view(app: &Tasks) -> View {
-    let mut all = vec![Element::row(vec![
-        fill("title", title(words::services())),
-        small(words::services_about(), Tone::Faint),
-    ])];
+    const ROOM_FOR_WHAT_THEY_ARE: f32 = 520.0;
+
+    let head = if has_room(app, ROOM_FOR_WHAT_THEY_ARE) {
+        Element::row(vec![
+            fill("title", title(words::services())),
+            small(words::services_about(), Tone::Faint),
+        ])
+    } else {
+        Element::Several(
+            Way::Flush,
+            vec![
+                title(words::services()),
+                wrapping(words::services_about(), Tone::Faint),
+            ],
+        )
+    };
+    let mut all = vec![head];
 
     all.extend(
         app.services
             .iter()
             .filter(|service| service.standing == Standing::HasFailed)
-            .map(has_failed),
+            .map(|service| has_failed(app, service)),
     );
 
     if app.has_no_services && app.services.is_empty() {
@@ -44,8 +57,9 @@ pub fn view(app: &Tasks) -> View {
     Element::column(all)
 }
 
-fn has_failed(service: &Service) -> View {
+fn has_failed(app: &Tasks, service: &Service) -> View {
     warning(
+        app,
         &format!("failed:{}", service.unit),
         words::has_stopped(service.name.clone()),
         service.short().to_owned(),
@@ -65,13 +79,19 @@ fn has_failed(service: &Service) -> View {
 }
 
 fn row(app: &Tasks, service: &Service) -> View {
+    const ROOM_FOR_HOW_IT_BEGINS: f32 = 420.0;
+    const ROOM_FOR_THE_MEMORY: f32 = 460.0;
+    const ROOM_FOR_SINCE_WHEN: f32 = 560.0;
+
     let is_running = service.standing == Standing::Runs;
     let since = service
         .since
+        .filter(|_| has_room(app, ROOM_FOR_SINCE_WHEN))
         .and_then(|since| at_the_microsecond(since, &app.dates))
         .map(words::since);
-    let begins = (service.begins_with_the_session == Some(true))
-        .then(|| words::starts_with_the_session().to_owned());
+    let begins = (service.begins_with_the_session == Some(true)
+        && has_room(app, ROOM_FOR_HOW_IT_BEGINS))
+    .then(|| words::starts_with_the_session().to_owned());
 
     let about: Vec<String> = [Some(service.short().to_owned()), begins, since]
         .into_iter()
@@ -128,7 +148,7 @@ fn row(app: &Tasks, service: &Service) -> View {
         ),
     ];
 
-    if memory > 0 {
+    if memory > 0 && has_room(app, ROOM_FOR_THE_MEMORY) {
         all.push(small(sized(memory), Tone::Faint));
     }
 
