@@ -335,8 +335,11 @@ the settings say so. For one in a sandbox it is a wall.
 - [M] `vde-tasks`: the network of each program, which the kernel tells nobody but root, so a helper has to count it.
 - [M] `vde-tasks`: processes and services of the system and of others ended and turned with the administrator's password, by way of `vde-helper`.
 - [S] `vde-tasks`: the threads of a process, the log of a service within the window instead of in a terminal, and a window narrower than 720.
-- [M] `vde-view` on a screen with more light or colours than sRGB: HDR pictures and those of ten bits and more keep their light, and colours go from the profile in the file to that of
-  the screen.
+- [M] `vde-view`: JPEGs with a gain map, as phones take them, show their light. On an sRGB screen they look exactly as their base picture, and in between the map counts in part, so
+  who reads the file has to know how much light the screen has, and reads again when that changes.
+- [S] `vde-view`: deep pictures that are still brought to eight bits: see-through ones, those with a grey profile or one of tables, animated PNGs in PQ or HLG (taken to reach 1000 nits), and what is
+  cropped out of a PNG in PQ or HLG, which is written in sRGB.
+- [S] `vde-view` with HDR and ten-bit pictures seen on a real HDR screen and on one without, and while the window is dragged from one to the other.
 - [S] `vde-view`: an animated PNG turned, and a GIF with a block of plain text, which are refused now.
 - [S] `vde-view`: a JPEG cropped without loss holds nothing at all of what was cut away, which takes the last block at the right and below
   being made anew where it reaches past the edge.
