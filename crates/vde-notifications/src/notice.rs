@@ -91,11 +91,15 @@ impl Notice {
         const MOST_ACTIONS: usize = 8;
         const LONGEST_NAME: usize = 40;
         const LONGEST_KEY: usize = 256;
+        const LONGEST_WITH_MARKUP: usize = 8192;
 
         Self {
             program: shortened(program.trim(), LONGEST_PROGRAM),
             summary: shortened(summary.trim(), LONGEST_SUMMARY),
-            body: shortened(plain(body).trim(), LONGEST_BODY),
+            body: shortened(
+                plain(&shortened(body, LONGEST_WITH_MARKUP)).trim(),
+                LONGEST_BODY,
+            ),
             actions: actions
                 .as_chunks()
                 .0
@@ -189,7 +193,7 @@ fn length_of_a_tag(text: &str) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     use super::{Notice, Urgency, plain};
 
@@ -213,6 +217,24 @@ mod tests {
         assert_eq!(notice.summary.chars().count(), 161);
         assert!(notice.summary.ends_with('…'));
         assert!(notice.body.chars().count() <= 481);
+    }
+
+    #[test]
+    fn a_body_of_nothing_but_opened_tags_is_read_at_once() {
+        let body = "<".repeat(500_000);
+        let started = Instant::now();
+
+        let notice = Notice::new("", "", &body, &[]);
+
+        assert!(started.elapsed() < Duration::from_secs(1));
+        assert_eq!(notice.body.chars().count(), 481);
+    }
+
+    #[test]
+    fn words_behind_a_long_address_are_still_read() {
+        let body = format!(r#"<a href="{}">this</a> is it"#, "x".repeat(4000));
+
+        assert_eq!(Notice::new("", "", &body, &[]).body, "this is it");
     }
 
     #[test]
