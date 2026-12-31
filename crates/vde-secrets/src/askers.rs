@@ -45,6 +45,17 @@ impl Askers {
         )
     }
 
+    pub fn all(&self) -> Vec<Asker> {
+        self.0
+            .lock()
+            .iter()
+            .map(|(name, program)| Asker {
+                name: name.clone(),
+                program: program.clone(),
+            })
+            .collect()
+    }
+
     pub fn is_gone(&self, name: &str) {
         self.0.lock().remove(name);
     }

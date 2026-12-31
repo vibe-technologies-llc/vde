@@ -261,6 +261,7 @@ impl Collection {
         &self,
         attributes: Attributes,
         #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] bus: &Connection,
     ) -> Result<Vec<OwnedObjectPath>> {
         let ring = self.ring(path_of(&header))?;
 
@@ -268,13 +269,12 @@ impl Collection {
             return Err(Refusal::Unreadable.into());
         }
 
-        Ok(self.0.looks(|safe| {
-            safe.with_all(&attributes)
-                .iter()
-                .filter(|place| place.ring == ring)
-                .map(paths::of)
-                .collect()
-        }))
+        let asker = asker(&self.0, &header, bus).await;
+        let mut found = self.0.looks(|safe| safe.with_all(&attributes));
+
+        found.retain(|place| place.ring == ring);
+
+        Ok(self.0.shown_to(&asker, found))
     }
 
     async fn create_item(
@@ -331,15 +331,21 @@ impl Collection {
     }
 
     #[zbus(property)]
-    fn items(
+    async fn items(
         &self,
+        #[zbus(header)] header: Option<Header<'_>>,
+        #[zbus(connection)] bus: &Connection,
         #[zbus(signal_emitter)] at: SignalEmitter<'_>,
     ) -> fdo::Result<Vec<OwnedObjectPath>> {
         let ring = self.ring(at.path().as_str())?;
 
-        Ok(self
-            .0
-            .looks(|safe| safe.within(&ring).iter().map(paths::of).collect()))
+        let Some(header) = header else {
+            return Ok(Vec::new());
+        };
+        let asker = asker(&self.0, &header, bus).await;
+        let within = self.0.looks(|safe| safe.within(&ring));
+
+        Ok(self.0.shown_to(&asker, within))
     }
 
     #[zbus(property)]
@@ -490,9 +496,15 @@ impl Item {
         Ok(self.0.looks(|safe| safe.may(&place, &asker).is_err()))
     }
 
-    #[zbus(property)]
-    fn attributes(&self, #[zbus(signal_emitter)] at: SignalEmitter<'_>) -> fdo::Result<Attributes> {
-        self.told(&at, |item| item.attributes.clone())
+    #[zbus(property(emits_changed_signal = "false"))]
+    async fn attributes(
+        &self,
+        #[zbus(header)] header: Option<Header<'_>>,
+        #[zbus(connection)] bus: &Connection,
+        #[zbus(signal_emitter)] at: SignalEmitter<'_>,
+    ) -> fdo::Result<Attributes> {
+        self.told(&at, header, bus, |item| item.attributes.clone())
+            .await
     }
 
     #[zbus(property)]
@@ -507,9 +519,14 @@ impl Item {
             .await
     }
 
-    #[zbus(property)]
-    fn label(&self, #[zbus(signal_emitter)] at: SignalEmitter<'_>) -> fdo::Result<String> {
-        self.told(&at, |item| item.label.clone())
+    #[zbus(property(emits_changed_signal = "false"))]
+    async fn label(
+        &self,
+        #[zbus(header)] header: Option<Header<'_>>,
+        #[zbus(connection)] bus: &Connection,
+        #[zbus(signal_emitter)] at: SignalEmitter<'_>,
+    ) -> fdo::Result<String> {
+        self.told(&at, header, bus, |item| item.label.clone()).await
     }
 
     #[zbus(property)]
@@ -525,18 +542,34 @@ impl Item {
     }
 
     #[zbus(property, name = "Type")]
-    fn schema(&self, #[zbus(signal_emitter)] at: SignalEmitter<'_>) -> fdo::Result<String> {
-        self.told(&at, |item| item.schema.clone())
+    async fn schema(
+        &self,
+        #[zbus(header)] header: Option<Header<'_>>,
+        #[zbus(connection)] bus: &Connection,
+        #[zbus(signal_emitter)] at: SignalEmitter<'_>,
+    ) -> fdo::Result<String> {
+        self.told(&at, header, bus, |item| item.schema.clone())
+            .await
     }
 
     #[zbus(property)]
-    fn created(&self, #[zbus(signal_emitter)] at: SignalEmitter<'_>) -> fdo::Result<u64> {
-        self.told(&at, |item| item.made)
+    async fn created(
+        &self,
+        #[zbus(header)] header: Option<Header<'_>>,
+        #[zbus(connection)] bus: &Connection,
+        #[zbus(signal_emitter)] at: SignalEmitter<'_>,
+    ) -> fdo::Result<u64> {
+        self.told(&at, header, bus, |item| item.made).await
     }
 
     #[zbus(property)]
-    fn modified(&self, #[zbus(signal_emitter)] at: SignalEmitter<'_>) -> fdo::Result<u64> {
-        self.told(&at, |item| item.changed)
+    async fn modified(
+        &self,
+        #[zbus(header)] header: Option<Header<'_>>,
+        #[zbus(connection)] bus: &Connection,
+        #[zbus(signal_emitter)] at: SignalEmitter<'_>,
+    ) -> fdo::Result<u64> {
+        self.told(&at, header, bus, |item| item.changed).await
     }
 }
 
@@ -547,16 +580,27 @@ impl Item {
             .ok_or_else(|| Refused::nothing_at(path))
     }
 
-    fn told<T: Default>(
+    async fn told<T: Default>(
         &self,
         at: &SignalEmitter<'_>,
+        header: Option<Header<'_>>,
+        bus: &Connection,
         of: impl FnOnce(&Kept) -> T,
     ) -> fdo::Result<T> {
         let place = self.place(at.path().as_str())?;
 
-        Ok(self
-            .0
-            .looks(|safe| safe.item(&place).map(of).unwrap_or_default()))
+        let Some(header) = header else {
+            return Ok(T::default());
+        };
+        let asker = asker(&self.0, &header, bus).await;
+
+        Ok(self.0.looks(|safe| {
+            safe.item(&place)
+                .ok()
+                .filter(|_| !safe.is_refused(&place, &asker))
+                .map(of)
+                .unwrap_or_default()
+        }))
     }
 
     async fn changes(
@@ -608,8 +652,12 @@ impl Prompt {
         let (host, bus) = (Arc::clone(&self.0), bus.clone());
 
         smol::spawn(async move {
+            let nothing = wish.comes_to_nothing_as();
             let done = host.fulfils(number, &asker, wish).await;
-            let told = answers(&host, &bus, &path, &asker, done).await;
+            let is_dismissed = done.is_none();
+
+            let result = done.map_or(nothing, Variant::from);
+            let told = answers(&host, &bus, &path, &asker, is_dismissed, result).await;
 
             if let Err(error) = told {
                 eprintln!("vde-secrets: {} was not answered: {error}", asker.program);
@@ -627,8 +675,10 @@ impl Prompt {
         let asker = asker(&self.0, &header, bus).await;
         let path = path_of(&header);
 
-        if self.0.dismisses(path, &asker)? {
-            answers(&self.0, bus, path, &asker, None).await?;
+        if let Some(wish) = self.0.dismisses(path, &asker)? {
+            let nothing = wish.comes_to_nothing_as();
+
+            answers(&self.0, bus, path, &asker, true, nothing).await?;
         }
 
         Ok(())
@@ -647,11 +697,9 @@ async fn answers(
     bus: &Connection,
     prompt: &str,
     asker: &Asker,
-    done: Option<OwnedVariant>,
+    is_dismissed: bool,
+    result: Variant<'_>,
 ) -> zbus::Result<()> {
-    let is_dismissed = done.is_none();
-    let result = done.map_or_else(|| Variant::from(""), Variant::from);
-
     if let Variant::Array(unlocked) = &result {
         for path in unlocked.iter() {
             let Variant::ObjectPath(path) = path else {
@@ -730,26 +778,23 @@ async fn tells(host: &Host, bus: &Connection, news: News) -> zbus::Result<()> {
         News::Changed(place) => {
             let told = host.looks(|safe| {
                 safe.item(&place)
-                    .map(|item| {
-                        [
-                            ("Label", Variant::from(item.label.clone())),
-                            ("Modified", Variant::from(item.changed)),
-                            (
-                                "Attributes",
-                                Variant::from(
-                                    item.attributes
-                                        .clone()
-                                        .into_iter()
-                                        .collect::<HashMap<String, String>>(),
-                                ),
-                            ),
-                        ]
-                    })
+                    .map(|item| (item.label.clone(), item.changed, item.attributes.clone()))
                     .ok()
             });
 
-            if let Some(told) = told {
-                changed(&at(paths::of(&place))?, ITEM, told).await?;
+            if let Some((label, modified, attributes)) = told {
+                let attributes: HashMap<String, String> = attributes.into_iter().collect();
+
+                for asker in host.who_may_read(&place) {
+                    let to_them = emitter_to(bus, paths::of(&place).to_string(), &asker)?;
+                    let now = [
+                        ("Label", Variant::from(label.clone())),
+                        ("Modified", Variant::from(modified)),
+                        ("Attributes", Variant::from(attributes.clone())),
+                    ];
+
+                    changed(&to_them, ITEM, now).await?;
+                }
             }
 
             Collection::item_changed(&at(paths::of_a_ring(&place.ring))?, paths::of(&place)).await
@@ -973,18 +1018,30 @@ pub async fn takes_its_names(bus: &Connection) {
 #[cfg(test)]
 mod tests {
     use std::{
-        collections::HashMap, env, fs, os::unix::net::UnixStream, path::PathBuf, process, sync::Arc,
+        collections::HashMap,
+        env, fs,
+        future::poll_fn,
+        io::{BufRead, BufReader, Write},
+        os::unix::net::UnixStream,
+        path::PathBuf,
+        pin::Pin,
+        process::{self, Child, Command, Stdio},
+        sync::Arc,
+        time::Duration,
     };
 
+    use futures_core::Stream;
     use parking_lot::Mutex;
     use vde_core::Secret;
     use vde_shares::{Keyring, KeyringError, Login, Place, knocked};
+    use vde_vault::{Bytes, Item as Kept, Rule, USUAL};
     use vde_work::{Asked, Given};
     use zbus::{
-        Connection, Guid, OwnedObjectPath, OwnedVariant, Variant, block_on, connection::Builder,
+        Connection, Guid, MatchRule, MessageStream, OwnedObjectPath, OwnedVariant, Variant,
+        block_on, connection::Builder, message::Type,
     };
 
-    use super::{Sent, offered};
+    use super::{COLLECTION, ITEM, NAME, Sent, offered, takes_its_names};
     use crate::{
         error::NotAsked,
         host::{Asks, Host, Wants},
@@ -1322,5 +1379,461 @@ mod tests {
         assert!(changed.was_wrong);
         assert!(changed.answer.is_err());
         assert_eq!(kept(&served, &music), None);
+    }
+
+    type Found = (Vec<OwnedObjectPath>, Vec<OwnedObjectPath>);
+
+    struct Bus {
+        daemon: Child,
+        address: String,
+        folder: PathBuf,
+    }
+
+    impl Bus {
+        fn new(name: &str) -> Self {
+            let folder = env::temp_dir().join(format!("vde-{name}-{}", process::id()));
+            let socket = folder.join("bus");
+            let rules = folder.join("bus.conf");
+
+            fs::create_dir_all(&folder).unwrap();
+            fs::write(
+                &rules,
+                format!(
+                    "<busconfig><type>session</type><listen>unix:path={}</listen>\
+                     <auth>EXTERNAL</auth><policy context=\"default\"><allow own=\"*\"/>\
+                     <allow send_destination=\"*\" eavesdrop=\"true\"/><allow eavesdrop=\"true\"/>\
+                     </policy></busconfig>",
+                    socket.display()
+                ),
+            )
+            .unwrap();
+
+            let mut daemon = Command::new("dbus-daemon")
+                .arg("--nofork")
+                .arg("--print-address")
+                .arg(format!("--config-file={}", rules.display()))
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let mut address = String::new();
+
+            BufReader::new(daemon.stdout.take().unwrap())
+                .read_line(&mut address)
+                .unwrap();
+
+            Self {
+                daemon,
+                address: address.trim().to_owned(),
+                folder,
+            }
+        }
+
+        fn joined(&self) -> Connection {
+            block_on(Builder::address(self.address.as_str()).build()).unwrap()
+        }
+
+        fn served(&self) -> (Connection, Arc<Mutex<Safe>>) {
+            let safe = Arc::new(Mutex::new(Safe::at(self.folder.join("secrets")).unwrap()));
+            let news = safe.lock().listens();
+            let host = Arc::new(Host::new(
+                Arc::clone(&safe),
+                Arc::new(Opens(Arc::clone(&safe))),
+            ));
+
+            let service = block_on(async {
+                let service = offered(Builder::address(self.address.as_str()), host, news)
+                    .await
+                    .unwrap();
+
+                takes_its_names(&service).await;
+                service
+            });
+
+            (service, safe)
+        }
+
+        fn secret_tool(&self, words: &[&str], typed: &str) -> (bool, String) {
+            let mut tool = Command::new("timeout")
+                .args(["20", "secret-tool"])
+                .args(words)
+                .env_clear()
+                .env("PATH", "/usr/bin")
+                .env("LANG", "C.UTF-8")
+                .env("HOME", &self.folder)
+                .env("XDG_RUNTIME_DIR", &self.folder)
+                .env("DBUS_SESSION_BUS_ADDRESS", &self.address)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+
+            tool.stdin
+                .take()
+                .unwrap()
+                .write_all(typed.as_bytes())
+                .unwrap();
+
+            let done = tool.wait_with_output().unwrap();
+
+            assert_ne!(done.status.code(), Some(124), "{words:?} never ended");
+
+            let said = [done.stdout, done.stderr].concat();
+
+            (
+                done.status.success(),
+                String::from_utf8_lossy(&said).into_owned(),
+            )
+        }
+    }
+
+    impl Drop for Bus {
+        fn drop(&mut self) {
+            let _ = self.daemon.kill();
+            let _ = self.daemon.wait();
+            let _ = fs::remove_dir_all(&self.folder);
+        }
+    }
+
+    fn all_of(
+        bus: &Connection,
+        service: Option<&str>,
+        path: &str,
+        interface: &str,
+    ) -> HashMap<String, OwnedVariant> {
+        block_on(bus.call_method(
+            service,
+            path,
+            Some("org.freedesktop.DBus.Properties"),
+            "GetAll",
+            &(interface,),
+        ))
+        .unwrap()
+        .body()
+        .deserialize()
+        .unwrap()
+    }
+
+    fn entry(label: &str, user: &str, by: &str) -> Kept {
+        Kept {
+            label: label.to_owned(),
+            attributes: [("user".to_owned(), user.to_owned())].into(),
+            value: Bytes::of(b"hunter2"),
+            by: by.to_owned(),
+            ..Kept::default()
+        }
+    }
+
+    fn opened(safe: &Mutex<Safe>) {
+        let mut safe = safe.lock();
+
+        let recipe = safe.stands().recipe;
+        let key = recipe.makes(&Secret::of("open")).unwrap();
+
+        safe.opens(recipe, &key, true).unwrap();
+    }
+
+    fn kept_by_git(safe: &Mutex<Safe>, label: &str, user: &str) -> crate::safe::Asker {
+        let git = crate::safe::Asker {
+            name: ":1.0".to_owned(),
+            program: "/usr/bin/git".to_owned(),
+        };
+
+        safe.lock()
+            .keeps(USUAL, entry(label, user, &git.program), true, &git)
+            .unwrap();
+        git
+    }
+
+    async fn heard_until_quiet(heard: &mut MessageStream) -> Vec<zbus::Message> {
+        const QUIET: Duration = Duration::from_millis(500);
+
+        let mut all = Vec::new();
+
+        loop {
+            let next = smol::future::or(
+                poll_fn(|context| Pin::new(&mut *heard).poll_next(context)),
+                async {
+                    smol::Timer::after(QUIET).await;
+                    None
+                },
+            )
+            .await;
+
+            match next {
+                Some(message) => all.push(message.unwrap()),
+                None => return all,
+            }
+        }
+    }
+
+    fn says(message: &zbus::Message, word: &str) -> bool {
+        message
+            .data()
+            .windows(word.len())
+            .any(|bytes| bytes == word.as_bytes())
+    }
+
+    #[test]
+    fn a_program_that_is_refused_finds_nothing_and_is_told_no_names() {
+        let served = Served::opening("told-nothing");
+        let bus = served.keyring.bus().clone();
+        let usual = format!("{SERVICE}/collection/{USUAL}");
+        let wanted = HashMap::from([("user", "ada")]);
+
+        opened(&served.safe);
+        kept_by_git(&served.safe, "Bank", "ada");
+
+        let found = || -> (Found, Vec<OwnedObjectPath>, usize) {
+            let of_all = block_on(asked(&bus, SERVICE, "Service.SearchItems", (&wanted,)));
+            let within = block_on(asked(&bus, &usual, "Collection.SearchItems", (&wanted,)));
+            let listed = all_of(&bus, None, &usual, COLLECTION)["Items"]
+                .try_clone()
+                .unwrap();
+
+            (
+                of_all.body().deserialize().unwrap(),
+                within.body().deserialize().unwrap(),
+                Vec::<OwnedObjectPath>::try_from(listed).unwrap().len(),
+            )
+        };
+        let ((_, locked), within, listed) = found();
+
+        assert_eq!((locked.len(), within.len(), listed), (1, 1, 1));
+
+        let told = || {
+            let told = all_of(&bus, None, locked[0].as_str(), ITEM);
+            let text = |name: &str| String::try_from(told[name].try_clone().unwrap()).unwrap();
+            let attributes = told["Attributes"].try_clone().unwrap();
+
+            (
+                text("Label"),
+                HashMap::<String, String>::try_from(attributes)
+                    .unwrap()
+                    .len(),
+            )
+        };
+
+        assert_eq!(told(), ("Bank".to_owned(), 1));
+
+        served
+            .safe
+            .lock()
+            .rules(|content| {
+                content.is_ruled("next to us".to_owned(), Rule::Never);
+            })
+            .unwrap();
+
+        let ((open, still_locked), within, listed) = found();
+
+        assert!(open.is_empty() && still_locked.is_empty() && within.is_empty());
+        assert_eq!(listed, 0);
+        assert_eq!(told(), (String::new(), 0));
+    }
+
+    #[test]
+    fn a_no_ends_the_question_with_a_result_of_the_kind_that_was_waited_for() {
+        let served = Served::new("said-no", |_| Arc::new(Refuses));
+        let bus = served.keyring.bus().clone();
+
+        opened(&served.safe);
+        kept_by_git(&served.safe, "Bank", "ada");
+
+        block_on(async {
+            let item =
+                OwnedObjectPath::try_from(format!("{SERVICE}/collection/{USUAL}/1")).unwrap();
+            let asked_to_unlock = asked(&bus, SERVICE, "Service.Unlock", (vec![item],)).await;
+            let (_, prompt): (Vec<OwnedObjectPath>, OwnedObjectPath) =
+                asked_to_unlock.body().deserialize().unwrap();
+            let mut heard = MessageStream::from(&bus);
+
+            asked(&bus, prompt.as_str(), "Prompt.Prompt", ("",)).await;
+
+            let completed = heard_until_quiet(&mut heard)
+                .await
+                .into_iter()
+                .find(|message| {
+                    message
+                        .header()
+                        .member()
+                        .is_some_and(|member| member == "Completed")
+                })
+                .unwrap();
+            let (is_dismissed, result): (bool, OwnedVariant) =
+                completed.body().deserialize().unwrap();
+
+            assert!(is_dismissed);
+            assert!(Vec::<OwnedObjectPath>::try_from(result).unwrap().is_empty());
+        });
+    }
+
+    #[test]
+    #[ignore = "needs dbus-daemon"]
+    fn a_change_is_called_out_only_to_who_may_read_the_entry() {
+        let bus = Bus::new("secrets-called-out");
+        let (_service, safe) = bus.served();
+        let (allowed, bystander) = (bus.joined(), bus.joined());
+
+        opened(&safe);
+
+        block_on(async {
+            let ask = async |path: &str, interface: &str, method: &str, told: &[&str]| {
+                allowed
+                    .call_method(
+                        Some(NAME),
+                        path,
+                        Some(interface),
+                        method,
+                        &(told[0], told[1], Variant::from("Savings".to_owned())),
+                    )
+                    .await
+            };
+            let session = allowed
+                .call_method(
+                    Some(NAME),
+                    SERVICE,
+                    Some("org.freedesktop.Secret.Service"),
+                    "OpenSession",
+                    &("plain", Variant::from("")),
+                )
+                .await
+                .unwrap();
+            let (_, session): (OwnedVariant, OwnedObjectPath) =
+                session.body().deserialize().unwrap();
+            let properties = HashMap::from([
+                ("org.freedesktop.Secret.Item.Label", Variant::from("Bank")),
+                (
+                    "org.freedesktop.Secret.Item.Attributes",
+                    Variant::from(HashMap::from([("user", "ada@example.org")])),
+                ),
+            ]);
+            let secret: Sent = (
+                session,
+                Vec::new(),
+                b"hunter2".to_vec(),
+                "text/plain".to_owned(),
+            );
+
+            let made = allowed
+                .call_method(
+                    Some(NAME),
+                    format!("{SERVICE}/collection/{USUAL}").as_str(),
+                    Some(COLLECTION),
+                    "CreateItem",
+                    &(properties, secret, false),
+                )
+                .await
+                .unwrap();
+            let (item, _): (OwnedObjectPath, OwnedObjectPath) = made.body().deserialize().unwrap();
+
+            let from_the_keyring = MatchRule::builder()
+                .msg_type(Type::Signal)
+                .sender(NAME)
+                .build()
+                .unwrap();
+            let mut overheard = MessageStream::for_match_rule(from_the_keyring, &bystander, None)
+                .await
+                .unwrap();
+            let mut answered = MessageStream::from(&allowed);
+
+            ask(
+                item.as_str(),
+                "org.freedesktop.DBus.Properties",
+                "Set",
+                &[ITEM, "Label"],
+            )
+            .await
+            .unwrap();
+
+            let overheard = heard_until_quiet(&mut overheard).await;
+            let answered = heard_until_quiet(&mut answered).await;
+
+            assert!(overheard.iter().any(|message| {
+                message
+                    .header()
+                    .member()
+                    .is_some_and(|member| member == "ItemChanged")
+            }));
+
+            for message in &overheard {
+                let header = message.header();
+                let is_of_the_entry = header
+                    .path()
+                    .is_some_and(|path| path.as_str() == item.as_str());
+
+                assert!(
+                    !is_of_the_entry
+                        && !says(message, "Savings")
+                        && !says(message, "ada@example.org"),
+                    "{message:?}"
+                );
+            }
+
+            assert!(
+                answered
+                    .iter()
+                    .any(|message| says(message, "Savings") && says(message, "ada@example.org"))
+            );
+        });
+    }
+
+    #[test]
+    #[ignore = "needs dbus-daemon and secret-tool"]
+    fn secret_tool_stores_finds_reads_and_clears_and_once_refused_finds_nothing() {
+        let bus = Bus::new("secrets-secret-tool");
+        let (_service, safe) = bus.served();
+        let tool = fs::canonicalize("/usr/bin/secret-tool").unwrap();
+        let ran = |words: &[&str]| bus.secret_tool(words, "");
+
+        let (is_stored, said) =
+            bus.secret_tool(&["store", "--label=Token", "user", "ada"], "hunter2");
+
+        assert!(is_stored, "{said}");
+        assert_eq!(
+            ran(&["lookup", "user", "ada"]),
+            (true, "hunter2".to_owned())
+        );
+
+        let (is_found, said) = ran(&["search", "--all", "user", "ada"]);
+
+        assert!(is_found, "{said}");
+        assert!(said.contains("label = Token"), "{said}");
+        assert!(said.contains("attribute.user = ada"), "{said}");
+        assert!(said.contains("secret = hunter2"), "{said}");
+
+        kept_by_git(&safe, "Forge", "ben");
+
+        let (_, said) = ran(&["search", "--all", "user", "ben"]);
+
+        assert!(said.contains("label = Forge"), "{said}");
+        assert!(!said.contains("hunter2"), "{said}");
+        assert!(!ran(&["lookup", "user", "ben"]).0);
+
+        safe.lock()
+            .rules(|content| {
+                content.is_ruled(tool.display().to_string(), Rule::Never);
+            })
+            .unwrap();
+
+        for user in ["ada", "ben"] {
+            let (_, said) = ran(&["search", "--all", "user", user]);
+
+            assert!(
+                ["label", "attribute", "hunter2", "Token", "Forge"]
+                    .iter()
+                    .all(|word| !said.contains(word)),
+                "{said}"
+            );
+            assert!(!ran(&["lookup", "user", user]).0);
+        }
+
+        safe.lock()
+            .rules(|content| content.is_ruled(tool.display().to_string(), Rule::Ask))
+            .unwrap();
+
+        let (is_cleared, said) = ran(&["clear", "user", "ada"]);
+
+        assert!(is_cleared, "{said}");
+        assert!(!ran(&["lookup", "user", "ada"]).0);
     }
 }

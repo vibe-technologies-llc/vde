@@ -1944,6 +1944,9 @@ those in a sandbox. No keyring of another desktop is started or asked.
   passwords under a key everybody has. They are known by the files that lie beside them (`chromium.rs` in `vde-programs`), and what the person set instead stays.
 - **This holds back the curious and not the wicked.** A program is known by the file the kernel says it runs from, or by its sandbox. Outside a sandbox,
   one that runs as the person can start another's program and borrow its name. Only a sandbox is a wall.
+- **Names of entries are not called out.** A change is told to the programs that may read the entry, and the others hear no more than its number. A
+  program that was refused finds nothing, sees no entry listed and reads no name or attribute. A question that came to nothing ends with an empty result
+  of the kind that was waited for, as `libsecret` waits for ever on any other.
 - **No program fills the keyring**: an entry takes at most 1 MiB, all of them 10,000 and 16 MiB, and of the sessions and questions of one program the oldest
   go once there are too many.
 - **`vde-kin` tells the programs of VDE from all others** by who started them, for the compositor, the keyring,

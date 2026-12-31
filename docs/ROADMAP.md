@@ -37,8 +37,6 @@ the settings say so. For one in a sandbox it is a wall.
   it is instead (`shell/inhibiting.rs`, `learns_a_key`).
 - [S] What one program may hold in the compositor is bounded for surfaces and files alone. Doors for sandboxes, icons not yet given to a window (32 MiB each), the steps of a region and open
   sessions are bounded too, and a frame of `wlr-screencopy` is copied into once, as its protocol has it (`tally.rs`).
-- [S] The keyring: names and attributes of all entries, such as who logs in where, are read by every program on the bus and called out at each change, even by one that is refused all. They are not
-  called out, and a program that is refused is told nothing. What `libsecret` needs to find an entry is tried first.
 - [S] The keyring: any program renames a keyring or removes an empty one without a question, and one alone can fill all 200 places.
 - [S] `vde-keyring` can be looked into by the person's other programs for as long as the keeper does not answer, as it opens itself to be known and closes only after an answer. It closes
   whatever comes of it (`keeper.rs`).
@@ -60,6 +58,8 @@ the settings say so. For one in a sandbox it is a wall.
   heard for a share of a turn instead.
 - [S] `vde-files` closes itself to inspection once a password field is shown and connects to the keyring after that, so the password of a share is
   kept by `?` and asked about when it is read. It connects while it can still be told (`shares.rs`).
+- [S] The keyring: a program that nobody was asked about yet reads the names and attributes of all entries, as `libsecret` loads them before it asks to
+  unlock. One that is refused still learns that an entry is there while all is locked, and from the answer when it keeps one of the same attributes.
 - [M] The keyring reviewed for its security by somebody who did not write it, before anyone relies on it: the file, the keys, who is let in and what is asked.
 - [M] What is still decoded in the program itself given to `vde_picture::outside` too: icons, the picture that `vde-shot` opens to mark, the faces that the panel
   and the settings show, the pictures of a question for a permission, and songs, sounds and archives, which are read by other decoders.

@@ -72,6 +72,19 @@ pub struct Host {
     turn: smol::lock::Mutex<()>,
 }
 
+impl Wish {
+    pub fn comes_to_nothing_as(&self) -> Variant<'static> {
+        match self {
+            Self::Unlocks(_) => Variant::from(Vec::<OwnedObjectPath>::new()),
+
+            Self::Keeps { .. }
+            | Self::Forgets(_)
+            | Self::AddsARing { .. }
+            | Self::RemovesTheRing(_) => Variant::from(paths::nowhere()),
+        }
+    }
+}
+
 impl Host {
     pub fn new(safe: Arc<Mutex<Safe>>, questions: Arc<dyn Asks>) -> Self {
         Self {
@@ -199,23 +212,20 @@ impl Host {
         paths::numbered(PROMPTS, number)
     }
 
-    pub fn dismisses(&self, prompt: &str, asker: &Asker) -> Result<bool, Refused> {
+    pub fn dismisses(&self, prompt: &str, asker: &Asker) -> Result<Option<Wish>, Refused> {
         let number = self.number_of(prompt, asker)?;
         let mut prompts = self.prompts.lock();
 
-        let has_not_begun = prompts
-            .get(&number)
-            .is_some_and(|waits| waits.wish.is_some());
-
-        if let Some(waits) = prompts.get(&number) {
+        let not_begun = prompts.get_mut(&number).and_then(|waits| {
             waits.stops();
-        }
+            waits.wish.take()
+        });
 
-        if has_not_begun {
+        if not_begun.is_some() {
             prompts.remove(&number);
         }
 
-        Ok(has_not_begun)
+        Ok(not_begun)
     }
 
     pub fn takes_up(&self, prompt: &str, asker: &Asker) -> Result<(u64, Wish), Refused> {
@@ -513,9 +523,30 @@ impl Host {
             let (open, locked): (Vec<Place>, Vec<Place>) = safe
                 .with_all(wanted)
                 .into_iter()
+                .filter(|place| !safe.is_refused(place, asker))
                 .partition(|place| safe.may(place, asker).is_ok());
 
             [open, locked].map(|places| places.iter().map(paths::of).collect())
+        })
+    }
+
+    pub fn shown_to(&self, asker: &Asker, places: Vec<Place>) -> Vec<OwnedObjectPath> {
+        self.looks(|safe| {
+            places
+                .iter()
+                .filter(|place| !safe.is_refused(place, asker))
+                .map(paths::of)
+                .collect()
+        })
+    }
+
+    pub fn who_may_read(&self, place: &Place) -> Vec<Asker> {
+        let all = self.askers.all();
+
+        self.looks(|safe| {
+            all.into_iter()
+                .filter(|asker| safe.may(place, asker).is_ok())
+                .collect()
         })
     }
 

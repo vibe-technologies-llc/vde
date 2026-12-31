@@ -8,7 +8,7 @@ use std::{
 use smol::channel::{Receiver, Sender, bounded, unbounded};
 use vde_vault::{
     Attributes, By, Bytes, Closed, Content, Error as VaultError, Id, Index, Item, Key, Listed, May,
-    Outcome, PASSING, Place, Recipe, Ring, Stands, UNKNOWN_PROGRAM, Vault,
+    Outcome, PASSING, Place, Recipe, Ring, Rule, Stands, UNKNOWN_PROGRAM, Vault,
 };
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
@@ -382,6 +382,11 @@ impl Safe {
 
     pub fn may(&self, place: &Place, asker: &Asker) -> Result<(), Refusal> {
         let item = self.item(place)?;
+
+        if self.rule_of(&asker.program) == Rule::Never {
+            return Err(Refusal::Never);
+        }
+
         let answers = self.answers.get(&asker.name);
         let has = |answered: fn(&Answers) -> &HashSet<Place>| {
             answers.is_some_and(|answers| answered(answers).contains(place))
@@ -394,6 +399,10 @@ impl Safe {
             May::Ask if has(|answers| &answers.refused) => Err(Refusal::Never),
             May::Ask => Err(Refusal::MustAsk),
         }
+    }
+
+    pub fn is_refused(&self, place: &Place, asker: &Asker) -> bool {
+        matches!(self.may(place, asker), Err(Refusal::Never))
     }
 
     pub fn reads(&mut self, place: &Place, asker: &Asker) -> Result<(Bytes, String), Refusal> {
@@ -429,9 +438,22 @@ impl Safe {
         let content = self.content_with(&place.ring)?;
 
         Ok(match content.may(&asker.program, self.item(place)?) {
+            _ if self.rule_of(&asker.program) == Rule::Never => Outcome::IsSetToNever,
             May::Never => Outcome::IsSetToNever,
             May::Read | May::Ask => Outcome::PersonSaidNo,
         })
+    }
+
+    fn rule_of(&self, program: &str) -> Rule {
+        match &self.state {
+            State::Open(vault) => vault
+                .content
+                .rules
+                .get(program)
+                .copied()
+                .unwrap_or_default(),
+            _ => Rule::Ask,
+        }
     }
 
     pub fn keeps(
@@ -1028,6 +1050,27 @@ mod tests {
         safe.is_gone(&second.name);
 
         assert!(matches!(safe.reads(&place, &second), Err(Refusal::MustAsk)));
+
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_program_that_is_set_to_never_reads_nothing_that_lasts_for_the_session_either() {
+        let path = at("never-passing");
+        let mut safe = Safe::at(path.clone()).unwrap();
+        let (git, other) = (asker("git"), asker("other"));
+
+        opens(&mut safe, "open", true).unwrap();
+
+        let place = safe.keeps(PASSING, item("ada", "git"), true, &git).unwrap();
+
+        safe.rules(|content| {
+            content.rules.insert(other.program.clone(), Rule::Never);
+        })
+        .unwrap();
+
+        assert!(safe.is_refused(&place, &other));
+        assert!(safe.reads(&place, &git).is_ok());
 
         fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
