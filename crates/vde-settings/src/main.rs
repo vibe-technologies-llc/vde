@@ -396,7 +396,7 @@ impl SettingsApp {
         match self.shortcuts.struck(wanted.clone(), chord, &self.settings) {
             Struck::Needed => desk.say(shortcuts::why_needed()),
             Struck::Always(fixed) => desk.say(shortcuts::why_always(fixed)),
-            Struck::Taken(question) => desk.ask(*question),
+            Struck::Taken(question) | Struck::Missed(question) => desk.ask(*question),
             Struck::Free => self.bind(&wanted, chord, desk),
         }
     }

@@ -410,7 +410,8 @@ closes or glides below it, and keys that something else moved meanwhile stay whe
 Super+Escape, which come before all others. Louder, brighter and the like are chords as well, and work whatever else is held
 unless that has a meaning of its own. Windows are switched for as long as what the chord holds is held, whichever chord that is. A chord is written by what is typed, `Bindings`, and looked up once as the place that has it
 on the layout in use, so that a key that is pressed is compared with numbers only. A chord does one thing: given to another it is
-taken from the first, after the settings have asked. What is held with a number is chosen for all ten at once, of which 0 is the last: they press a
+taken from the first, after the settings have asked. A key that types is refused without another held with it. One that
+only moves or takes away, such as Home or Delete, is given after the settings have asked, as no program hears it any more. What is held with a number is chosen for all ten at once, of which 0 is the last: they press a
 button of the panel or go to a desktop, and any chord of its own comes first. So Super+0 is the usual size of the magnifier, unless numbers with Super
 go to desktops, where it is the tenth and Super+Backspace takes its place (`Bindings::of`). A program that was given all keys by
 `keyboard-shortcuts-inhibit`, such as a virtual machine, has them until Super+Escape. What a key starts is started by the panel, as

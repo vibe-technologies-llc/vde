@@ -76,6 +76,7 @@ pub enum Struck {
     Needed,
     Always(Fixed),
     Taken(Box<Question<Message>>),
+    Missed(Box<Question<Message>>),
     Free,
 }
 
@@ -143,7 +144,7 @@ impl Shortcuts {
             return Struck::Free;
         };
 
-        if chord.is_needed_to_type() {
+        if chord.is_needed_to_type() && !chord.can_be_spared_when_typing() {
             return Struck::Needed;
         }
 
@@ -152,6 +153,17 @@ impl Shortcuts {
         }
 
         match keys.taken(chord) {
+            None if chord.can_be_spared_when_typing() => {
+                let question = Question::new(
+                    words::shortcuts_missed_title(keys_in_words(&chord.to_string())),
+                    words::shortcuts_missed_body().to_owned(),
+                    words::shortcuts_use_here(),
+                    Message::Bind(wanted, Some(chord)),
+                );
+
+                Struck::Missed(Box::new(question.or(words::shortcuts_leave_it())))
+            }
+
             None => Struck::Free,
             Some(Taken::Always(fixed)) => Struck::Always(fixed),
 
@@ -617,6 +629,10 @@ mod tests {
         ));
 
         assert!(matches!(struck(&settings, "super+k"), Struck::Free));
+        assert!(matches!(struck(&settings, "f7"), Struck::Free));
+        assert!(matches!(struck(&settings, "home"), Struck::Missed(_)));
+        assert!(matches!(struck(&settings, "super+home"), Struck::Free));
+        assert!(matches!(struck(&settings, "left"), Struck::Needed));
 
         wanted.change("super+k".parse().ok()).make(&mut settings);
 
@@ -635,5 +651,26 @@ mod tests {
         shortcuts.was_given(&wanted);
 
         assert!(shortcuts.adding.is_empty());
+    }
+
+    #[test]
+    fn a_key_that_is_missed_in_a_text_is_given_once_that_was_agreed_to() {
+        let mut settings = Settings::default();
+        let shortcuts = Shortcuts::default();
+        let home = "home".parse().ok();
+        let picture = Wanted::Does(Does::Picture);
+        let film = Wanted::Does(Does::Film);
+
+        picture.change(home).make(&mut settings);
+
+        assert_eq!(settings.keys.of(Does::Picture), Vec::from_iter(home));
+        assert!(matches!(
+            shortcuts.struck(picture, home, &settings),
+            Struck::Free
+        ));
+        assert!(matches!(
+            shortcuts.struck(film, home, &settings),
+            Struck::Taken(_)
+        ));
     }
 }

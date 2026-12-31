@@ -78,6 +78,14 @@ impl Chord {
             )
     }
 
+    pub fn can_be_spared_when_typing(self) -> bool {
+        self.is_needed_to_type()
+            && matches!(
+                self.key,
+                Key::Home | Key::End | Key::PageUp | Key::PageDown | Key::Insert | Key::Delete
+            )
+    }
+
     pub fn is_struck_by(self, event: &KeyEvent) -> bool {
         if event.stroke == Stroke::Release {
             return false;
@@ -284,6 +292,33 @@ mod tests {
             ("shift+volume-up", false),
         ] {
             assert_eq!(self::read(text).is_needed_to_type(), is_needed);
+        }
+    }
+
+    #[test]
+    fn only_a_key_that_writes_nothing_can_be_spared() {
+        for (text, can_be_spared) in [
+            ("home", true),
+            ("shift+end", true),
+            ("insert", true),
+            ("delete", true),
+            ("page-up", true),
+            ("page-down", true),
+            ("super+home", false),
+            ("f7", false),
+            ("a", false),
+            ("space", false),
+            ("enter", false),
+            ("tab", false),
+            ("backspace", false),
+            ("escape", false),
+            ("left", false),
+        ] {
+            assert_eq!(
+                self::read(text).can_be_spared_when_typing(),
+                can_be_spared,
+                "{text}"
+            );
         }
     }
 
