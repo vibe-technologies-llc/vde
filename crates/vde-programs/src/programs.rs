@@ -434,7 +434,7 @@ mod tests {
             )
         );
         assert_eq!(own[1].1, "\"/usr/lib/vde/vde-files\" %f");
-        assert_eq!(own.len(), 9);
+        assert_eq!(own.len(), 10);
         assert_eq!(own_programs(|_| None).count(), 0);
     }
 
