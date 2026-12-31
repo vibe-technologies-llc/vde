@@ -187,6 +187,24 @@ the settings say so. For one in a sandbox it is a wall.
 - [S] One's own password changed without AccountsService, which would mean driving `passwd` by the words of whatever PAM asks.
 - [S] Settings → People: those who have never logged in here and are not in `/etc/passwd`, such as people of `systemd-homed` or of a company.
 - [M] Settings: printers.
+- [M] Settings → System security, a page beside Security: how the machine itself is guarded, read without a password. Kernel lockdown, Secure Boot, signed modules, the security
+  modules that run, shadow stacks (`shstk`) and IBT, what the kernel says of each weakness of the processor, IOMMU, memory emptied as it is given out or back, and the `sysctl`
+  values below. Each says what holds now, what will hold after a restart, and where the kernel or the processor cannot do it, why. The items below make what is shown there changeable.
+- [M] System security, the way it is changed: an errand of its own in `vde-helper` with its own action of polkit. It takes the name of a known setting and one of its known values, never a
+  path or a text, writes only files that are VDE's own, whole or not at all, and one press gives everything back as the distribution had it. Where a file of the administrator's says
+  otherwise and wins, the page names that file and leaves it alone. A setting that can keep the machine from starting or programs from running says so before.
+- [M] System security: `sysctl` values, in a file of VDE's in `/etc/sysctl.d`, that hold at once and after a restart: who may trace whom (`kernel.yama.ptrace_scope`), addresses and messages of the
+  kernel hidden (`kptr_restrict`, `dmesg_restrict`), BPF and `perf` for the administrator alone, `kexec`, SysRq, links and pipes in shared folders guarded (`fs.protected_*`), core dumps of privileged
+  programs, and of the network redirects, source routes, `rp_filter` and SYN cookies. What cannot be taken back before a restart is said to be so, and what sandboxes of browsers and
+  Flatpak need (user namespaces) is not switched off without that warning.
+- [M] System security: kernel lockdown (integrity or confidentiality) whatever makes the initramfs and whatever starts the kernel: an early unit of systemd writes `/sys/kernel/security/lockdown`, so
+  neither `mkinitcpio`, `dracut` nor a boot loader is touched. It can only be raised while the machine runs, and lowered by a restart. What starts before the unit is not held by it, which the
+  page says. Before it is turned on the page names what stops: hibernation, and modules without a signature, those loaded now by name. Lockdown set on the kernel's command line is shown as that.
+- [S] System security: shadow stacks for programs, by `glibc.cpu.x86_shstk` in `/etc/tunables.conf` where glibc reads one (to be found out: since which version, and what `ldconfig` has to do after), shown for
+  the programs that run by `x86_Thread_features` in `/proc`. Whether one that is not built for it goes on without it or fails to load a library is tried first. Programs built without it are named.
+- [L] System security: what only the kernel's command line sets, such as lockdown from the first moment, `init_on_free`, `slab_nomerge`, `module.sig_enforce`, IOMMU and the mitigations of the processor. The
+  loader is recognised (systemd-boot, GRUB, Limine, rEFInd, a unified kernel image), changed by its own means, and the entry that started this time stays to go back to. Where the loader is
+  not known, the words to add are shown to be copied and nothing is written.
 - [S] Which of Shift, Ctrl, Alt and Super stick is shown on the screen, for who turned that on. It is only felt now.
 - [S] The Arabic, German and Polish of VDE read and mended by people who speak them, as a machine wrote them.
 - [S] Arabic looked at on a real screen in every program of VDE, with the pointer, a finger, popups and a change of language while they run: the turning is
