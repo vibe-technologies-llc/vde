@@ -92,7 +92,7 @@ const LINT_FOR_A_WINDOW: Step = Step {
         "clippy",
         "-p",
         "vde-compositor",
-        "--bins",
+        "--all-targets",
         "--features",
         "nested",
         "--",
