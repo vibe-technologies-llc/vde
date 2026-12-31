@@ -24,8 +24,6 @@ Found by reading the code, not by running it: each begins with a test that shows
 - [S] `vde-files`: numbering from a number beyond 2^64, or right below, stops the program or starts again at 0, as it is not checked (`renaming.rs`).
 - [S] `vde-view`: a picture cropped in place goes to the bin before the new one stands. If that fails the old one is brought back, a file that came there meanwhile is not written over,
   what was begun is taken away, and owner and extended attributes are kept, as turning does (`cropping.rs`, `turning/replacing.rs`).
-- [S] A notification with a picture on a drive that does not answer holds up all others for two seconds or more, and each leaves a thread behind until the picture is given up. It is
-  shown, and its picture put in when it comes, by a few threads and no more.
 - [S] `vde-clipboard`: a copied file is put into the list only once its small picture is made, so one on a slow drive, or a large film, holds up all that is copied after it. In the list at once,
   the picture later (`kind.rs`, `files_of`).
 - [S] `vde-clipboard`: "Undo" after clearing the list gives the old copy back even where a password was copied in between, which is then gone from the clipboard (`kept.rs`, `put_back`).

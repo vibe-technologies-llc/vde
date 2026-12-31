@@ -4,7 +4,8 @@ use std::{
 };
 
 use parking_lot::{Condvar, Mutex};
-use vde_toolkit::{Left, config::Notifications};
+use vde_core::Picture;
+use vde_toolkit::{Art, Left, config::Notifications};
 
 use crate::{
     error::{Error, Result},
@@ -159,7 +160,7 @@ impl Shown {
 }
 
 impl Pinned {
-    fn numbered(&mut self, notice: Notice, replaces: u32) -> Notice {
+    fn numbered(&mut self, mut notice: Notice, replaces: u32) -> Notice {
         let id = if replaces == 0 {
             let mut candidate = self.last.checked_add(1).unwrap_or(1);
 
@@ -174,7 +175,19 @@ impl Pinned {
             replaces
         };
 
+        if let Some(before) = self.known(id) {
+            notice.keeps_the_pictures_of(before);
+        }
+
         Notice { id, ..notice }
+    }
+
+    fn known(&self, id: u32) -> Option<&Notice> {
+        self.notices
+            .iter()
+            .map(|shown| &shown.notice)
+            .chain(&self.missed)
+            .find(|notice| notice.id == id)
     }
 
     const fn is_unseen(&self) -> bool {
@@ -310,6 +323,43 @@ impl Board {
 
         self.put_into_the_centre(&mut pinned, notice);
         id
+    }
+
+    pub fn puts_pictures(
+        &self,
+        id: u32,
+        ticket: u64,
+        picture: Option<Art>,
+        badge: Option<Picture>,
+    ) {
+        let mut pinned = self.pinned.lock();
+
+        let is_missed = pinned.missed.iter().any(|known| known.id == id);
+        let Pinned {
+            notices, missed, ..
+        } = &mut *pinned;
+
+        let Some(notice) = notices
+            .iter_mut()
+            .map(|shown| &mut shown.notice)
+            .chain(missed)
+            .find(|notice| notice.id == id && notice.awaits == Some(ticket))
+        else {
+            return;
+        };
+
+        notice.awaits = None;
+        notice.picture = picture.or_else(|| notice.picture.take());
+        notice.badge = badge.or_else(|| notice.badge.take());
+
+        if is_missed {
+            narrowed(notice);
+            self.count(&pinned);
+        } else {
+            pinned.keeps_few_wide_pictures();
+        }
+
+        self.tell(&pinned);
     }
 
     pub fn put_away(&self, id: u32) {
@@ -671,10 +721,7 @@ impl Board {
             gone.into_iter().partition(|notice| notice.is_passing);
 
         pinned.missed.extend(kept.into_iter().map(|mut notice| {
-            if let Some(art) = notice.picture.as_mut().filter(|art| art.is_wide) {
-                *art = picture::face_of(&art.picture.copied(), false);
-            }
-
+            narrowed(&mut notice);
             notice
         }));
 
@@ -707,6 +754,12 @@ impl Board {
         }
 
         self.is_changed.notify_all();
+    }
+}
+
+fn narrowed(notice: &mut Notice) {
+    if let Some(art) = notice.picture.as_mut().filter(|art| art.is_wide) {
+        *art = picture::face_of(&art.picture.copied(), false);
     }
 }
 

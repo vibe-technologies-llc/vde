@@ -2,6 +2,7 @@ mod board;
 mod cards;
 mod chime;
 mod error;
+mod fetching;
 mod notice;
 mod picture;
 mod service;

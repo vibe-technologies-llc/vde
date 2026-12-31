@@ -4,7 +4,7 @@ use vde_core::Picture;
 use vde_toolkit::Art;
 use vde_words::common;
 
-use crate::words;
+use crate::{fetching::Files, words};
 
 const LONGEST_SUMMARY: usize = 160;
 const LONGEST_BODY: usize = 480;
@@ -51,6 +51,8 @@ pub struct Notice {
     pub icon: String,
     pub from: Option<String>,
     pub window_of: String,
+    pub files: Files,
+    pub awaits: Option<u64>,
 }
 
 impl Share {
@@ -116,6 +118,16 @@ impl Notice {
                 })
                 .collect(),
             ..Self::default()
+        }
+    }
+
+    pub fn keeps_the_pictures_of(&mut self, before: &Self) {
+        if self.files.picture.is_some() && self.files.picture == before.files.picture {
+            self.picture.clone_from(&before.picture);
+        }
+
+        if self.files.badge.is_some() && self.files.badge == before.files.badge {
+            self.badge.clone_from(&before.badge);
         }
     }
 

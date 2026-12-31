@@ -1015,7 +1015,9 @@ writing its answer, memory that cannot be run, and threads; it opens no file, st
 It has a set measure of memory and of processor time, and twenty seconds for each answer. A picture that breaks a decoder or asks for
 all memory ends that process and nobody else, and the next picture gets another. One that makes previews lives on for ten seconds
 after its last picture, so that a folder of pictures starts one and not hundreds, and the memory that decoding took goes with it.
-A notification waits two seconds for its picture, which may lie on a share that is gone, and is shown without it then.
+A notification waits for no picture that lies in a file, which may be on a share that is gone: it is shown, and a few threads
+(`fetching.rs` of `vde-notifications`) put its picture in when it comes. One that replaces it and names the same file keeps it
+meanwhile.
 A program has to call `makes_pictures` first in its `main`; one that does not decodes by itself, as tests do.
 
 **What is looked at comes back without a copy.** The program makes memory by `memfd_create`, forbids it to grow or shrink and hands

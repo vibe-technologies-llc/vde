@@ -1,9 +1,10 @@
 use std::{
     collections::{HashMap, HashSet},
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::{
         Arc,
-        mpsc::{Receiver, channel},
+        atomic::{AtomicU64, Ordering},
+        mpsc::Receiver,
     },
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -28,6 +29,7 @@ use crate::{
     board::{Board, Said, Why, ends_at},
     chime::{LARGEST_FILE, Speaker, Wanted, is_a_sound_name},
     error::{Error, Result},
+    fetching::{Fetching, Files, Looks, Sought},
     notice::{DEFAULT, LONGEST_PROGRAM, Notice, Share, Urgency, shortened},
     picture::{self, BADGE, LARGEST, art_of, face_of},
 };
@@ -76,6 +78,8 @@ struct Service {
     notifiers: Option<PathBuf>,
     settings: SettingsFrom,
     rings: Box<dyn Fn(Wanted) + Send + Sync>,
+    fetching: Fetching,
+    tickets: AtomicU64,
 }
 
 struct Centre {
@@ -89,22 +93,8 @@ struct Desktop {
 }
 
 impl Service {
-    fn picture_for(&self, hints: &Hints, is_round: bool) -> Option<Art> {
+    fn picture_for(&self, hints: &Hints, is_round: bool) -> (Option<PathBuf>, Option<Art>) {
         let drawn = |name| sent(hints, name).map(|pixels| art_of(&pixels, is_round));
-        let named = || {
-            let name = ["image-path", "image_path"]
-                .into_iter()
-                .find_map(|name| said::<String>(hints, name))?;
-
-            if is_a_file(&name) {
-                self.icon(&name, LARGEST)
-                    .map(|picture| art_of(&picture.copied(), is_round))
-            } else {
-                self.icon(&name, LARGEST)
-                    .map(|picture| face_of(&picture.copied(), is_round))
-            }
-        };
-
         let encoded = || {
             let bytes = said::<Vec<u8>>(hints, "x-vde-image-bytes")
                 .filter(|bytes| bytes.len() <= LARGEST_FILE)?;
@@ -113,39 +103,46 @@ impl Service {
             Some(art_of(&small.pixels, is_round))
         };
 
-        ["image-data", "image_data"]
+        let inside = ["image-data", "image_data"]
             .into_iter()
             .find_map(drawn)
-            .or_else(encoded)
-            .or_else(named)
-            .or_else(|| drawn("icon_data"))
+            .or_else(encoded);
+
+        if inside.is_some() {
+            return (None, inside);
+        }
+
+        let name = ["image-path", "image_path"]
+            .into_iter()
+            .find_map(|name| said::<String>(hints, name))
+            .unwrap_or_default();
+        let themed = self
+            .themed(&name, LARGEST)
+            .map(|picture| face_of(&picture.copied(), is_round));
+
+        (file_of(&name), themed.or_else(|| drawn("icon_data")))
     }
 
-    fn badge_for(&self, app_icon: &str, program: &str, hints: &Hints) -> Option<Picture> {
-        self.icon(app_icon, BADGE)
-            .or_else(|| self.icon(&said::<String>(hints, "desktop-entry")?, BADGE))
-            .or_else(|| {
-                let guessed = program.to_lowercase();
+    fn badge_for(
+        &self,
+        app_icon: &str,
+        program: &str,
+        hints: &Hints,
+    ) -> (Option<PathBuf>, Option<Picture>) {
+        let entry = said::<String>(hints, "desktop-entry").unwrap_or_default();
+        let guessed = program.to_lowercase();
+        let guessed = if guessed.contains('/') { "" } else { &guessed };
 
-                (!guessed.contains('/'))
-                    .then(|| self.icon(&guessed, BADGE))
-                    .flatten()
-            })
+        let themed = [app_icon, &entry, guessed]
+            .into_iter()
+            .find_map(|name| self.themed(name, BADGE));
+
+        (file_of(app_icon), themed)
     }
 
-    fn icon(&self, name: &str, side: u32) -> Option<Picture> {
-        if name.is_empty() {
+    fn themed(&self, name: &str, side: u32) -> Option<Picture> {
+        if name.is_empty() || is_a_file(name) {
             return None;
-        }
-
-        if name.starts_with("file://") {
-            let path = path_of(name)?;
-
-            return pictured(&path, side);
-        }
-
-        if name.starts_with('/') {
-            return pictured(Path::new(name), side);
         }
 
         let settings = self.settings();
@@ -302,12 +299,25 @@ impl Service {
             .filter(|program| is_a_program(program))
             .unwrap_or_default();
 
+        let (picture_file, picture) = self.picture_for(&hints, is_of_a_person);
+        let (badge_file, badge) = if answers_the_person {
+            (None, None)
+        } else {
+            self.badge_for(app_icon, &sender, &hints)
+        };
+
+        let files = Files {
+            picture: picture_file,
+            badge: badge_file,
+        };
+        let awaits = (!files.is_empty()).then(|| self.tickets.fetch_add(1, Ordering::Relaxed));
+
         let notice = Notice {
             urgency,
-            picture: self.picture_for(&hints, is_of_a_person),
-            badge: (!answers_the_person)
-                .then(|| self.badge_for(app_icon, &sender, &hints))
-                .flatten(),
+            picture,
+            badge,
+            files: files.clone(),
+            awaits,
             reply,
             has_action_icons: said(&hints, "action-icons").unwrap_or(false),
             stays_after_an_action: said(&hints, "resident").unwrap_or(false),
@@ -329,8 +339,21 @@ impl Service {
         let is_silenced = self.board.is_kept_quiet_by(&settings) || settings.is_silenced(&sender);
         let is_kept_back = is_silenced && urgency != Urgency::Critical && !answers_the_person;
 
+        let sought = |id| {
+            if let Some(ticket) = awaits {
+                self.fetching.seek(Sought {
+                    id,
+                    ticket,
+                    files,
+                    is_round: is_of_a_person,
+                });
+            }
+
+            id
+        };
+
         if is_kept_back || said(&hints, "x-vde-tray").unwrap_or(false) {
-            return self.board.miss(notice, replaces_id);
+            return sought(self.board.miss(notice, replaces_id));
         }
 
         let is_heard = settings.sounds && (!is_silenced || urgency == Urgency::Critical);
@@ -345,7 +368,7 @@ impl Service {
         let usual = (settings.seconds > 0).then(|| Duration::from_secs(settings.seconds.into()));
         let ends = ends_at(Instant::now(), urgency.lasts(expire_timeout, usual));
 
-        self.board.pin(notice, replaces_id, ends)
+        sought(self.board.pin(notice, replaces_id, ends))
     }
 
     fn close_notification(&self, id: u32) {
@@ -488,6 +511,7 @@ pub fn offered(board: &Arc<Board>, said: Receiver<Said>) -> Result<()> {
         Notifiers::place(),
         move |sound| speaker.ring(sound),
         Callers::PartsOf(Box::new(Mutex::new(Session::of_this_process()))),
+        read_from_disk(),
     );
     let bus = block_on(builder.build()).map_err(|source| Error::NotOffered {
         source: Box::new(source),
@@ -517,6 +541,7 @@ fn served_with<'a>(
     notifiers: Option<PathBuf>,
     rings: impl Fn(Wanted) + Send + Sync + 'static,
     callers: Callers,
+    looks: Looks,
 ) -> Builder<'a> {
     let clock = Arc::clone(board);
 
@@ -537,6 +562,8 @@ fn served_with<'a>(
         notifiers,
         settings,
         rings: Box::new(rings),
+        fetching: Fetching::into_the(board, &looks),
+        tickets: AtomicU64::new(0),
     };
     let centre = Centre {
         board: Arc::clone(board),
@@ -675,21 +702,20 @@ fn tell_of(bus: &Connection, said: &Receiver<Said>, board: &Board, desktop: &Des
     }
 }
 
-fn pictured(path: &Path, side: u32) -> Option<Picture> {
-    let path = path.to_path_buf();
-
-    unless_it_takes_long(move || vde_picture::preview(&path, side, false).ok()).map(Picture::from)
+fn file_of(name: &str) -> Option<PathBuf> {
+    if name.starts_with("file://") {
+        path_of(name)
+    } else {
+        name.starts_with('/').then(|| PathBuf::from(name))
+    }
 }
 
-fn unless_it_takes_long<T: Send + 'static>(
-    made: impl FnOnce() -> Option<T> + Send + 'static,
-) -> Option<T> {
-    const PATIENCE: Duration = Duration::from_secs(2);
-
-    let (gives, given) = channel();
-
-    thread::spawn(move || gives.send(made()));
-    given.recv_timeout(PATIENCE).ok().flatten()
+fn read_from_disk() -> Looks {
+    Arc::new(|path, side| {
+        vde_picture::preview(path, side, false)
+            .ok()
+            .map(Picture::from)
+    })
 }
 
 fn is_a_file(name: &str) -> bool {
@@ -786,6 +812,7 @@ mod tests {
         process::{self, Command},
         sync::{
             Arc,
+            atomic::{AtomicUsize, Ordering},
             mpsc::{Receiver, channel},
         },
         thread,
@@ -795,7 +822,7 @@ mod tests {
     use futures_core::Stream;
     use parking_lot::Mutex;
     use rustix::process::Pid;
-    use vde_core::{Pixels, Size, address_of};
+    use vde_core::{Picture, Pixels, Size, address_of};
     use vde_kin::Session;
     use vde_toolkit::{
         Art,
@@ -807,12 +834,13 @@ mod tests {
     };
 
     use super::{
-        Board, CENTRE, Callers, Desktop, NAME, PLACE, Sent, SettingsFrom, laid_out, sent,
-        served_with, tell_of, unless_it_takes_long,
+        Board, CENTRE, Callers, Desktop, NAME, PLACE, Sent, SettingsFrom, laid_out, read_from_disk,
+        sent, served_with, tell_of,
     };
     use crate::{
         board::Said,
         chime::Wanted,
+        fetching::{HANDS, Looks},
         notice::{Notice, Urgency},
     };
 
@@ -851,13 +879,24 @@ mod tests {
         rings: impl Fn(Wanted) + Send + Sync + 'static,
         callers: Callers,
     ) -> (Connection, Connection) {
+        connected_looking(board, settings, notifiers, rings, callers, read_from_disk())
+    }
+
+    fn connected_looking(
+        board: &Arc<Board>,
+        settings: SettingsFrom,
+        notifiers: Option<std::path::PathBuf>,
+        rings: impl Fn(Wanted) + Send + Sync + 'static,
+        callers: Callers,
+        looks: Looks,
+    ) -> (Connection, Connection) {
         let (ours, theirs) = UnixStream::pair().unwrap();
         let board = Arc::clone(board);
 
         let server = thread::spawn(move || {
             let builder = Builder::unix_stream(theirs).server(Guid::generate()).p2p();
 
-            let served = served_with(builder, &board, settings, notifiers, rings, callers);
+            let served = served_with(builder, &board, settings, notifiers, rings, callers, looks);
 
             block_on(served.build()).unwrap()
         });
@@ -1097,17 +1136,64 @@ mod tests {
     }
 
     #[test]
-    fn a_picture_on_a_drive_that_does_not_answer_is_not_waited_for() {
+    fn a_picture_on_a_drive_that_does_not_answer_holds_up_no_notice_and_comes_later() {
+        const SOON: Duration = Duration::from_secs(1);
+        const SENT: usize = 6;
+
+        let (says, _said) = channel();
+        let board = Arc::new(Board::new(says));
+        let (answers, answered) = channel::<()>();
+        let answered = Mutex::new(answered);
+        let looking = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&looking);
+
+        let looks: Looks = Arc::new(move |_, _| {
+            counted.fetch_add(1, Ordering::SeqCst);
+
+            let _ = answered.lock().recv();
+
+            Some(Picture::from(Pixels::clear(Size {
+                width: 16,
+                height: 16,
+            })))
+        });
+        let (client, _server) = connected_looking(
+            &board,
+            SettingsFrom::Fixed(Box::default()),
+            None,
+            |_| {},
+            Callers::Anybody,
+            looks,
+        );
+        let hints = HashMap::from([("image-path", Variant::from("/far/away.png"))]);
         let began = Instant::now();
-        let (keeps_waiting, never) = channel::<()>();
 
-        let made = unless_it_takes_long(move || never.recv().ok());
+        for _ in 0..SENT {
+            notify(&client, 0, &hints, 0);
+        }
 
-        assert_eq!(made, None);
-        assert!(began.elapsed() < Duration::from_secs(10));
-        assert_eq!(unless_it_takes_long(|| Some(7)), Some(7));
+        assert!(began.elapsed() < SOON);
+        assert_eq!(board.notices().len() + board.how_many_were_missed(), SENT);
 
-        drop(keeps_waiting);
+        thread::sleep(SOON / 10);
+
+        assert!(looking.load(Ordering::SeqCst) <= HANDS);
+
+        drop(answers);
+
+        let all_came = || {
+            board
+                .notices()
+                .into_iter()
+                .chain(board.missed())
+                .all(|notice| notice.picture.is_some())
+        };
+
+        while !all_came() {
+            assert!(began.elapsed() < PATIENCE, "a picture never came");
+
+            thread::sleep(Duration::from_millis(10));
+        }
     }
 
     #[test]
@@ -1140,10 +1226,14 @@ mod tests {
 
         notify(&client, 0, &hints, 0);
 
-        let notices = board.notices();
+        let notices = once_fetched(&board);
 
         assert_eq!(notices.len(), 1);
         assert!(notices[0].picture.is_some());
+
+        notify(&client, notices[0].id, &hints, 0);
+
+        assert!(board.notices()[0].picture.is_some());
 
         let (done, waited) = channel();
         let pipe_path = pipe.to_string_lossy().into_owned();
@@ -1160,8 +1250,7 @@ mod tests {
         let _ = fs::remove_dir_all(&folder);
 
         let id = id.expect("notify hung on a named pipe");
-        let pipe_notice = board
-            .notices()
+        let pipe_notice = once_fetched(&board)
             .into_iter()
             .find(|notice| notice.id == id)
             .unwrap();
@@ -1372,6 +1461,22 @@ mod tests {
         let heard: Vec<Option<Vec<u8>>> = rung.try_iter().map(|wanted| wanted.data).collect();
 
         assert_eq!(heard, [Some(vec![1, 2, 3])]);
+    }
+
+    fn once_fetched(board: &Board) -> Vec<Notice> {
+        let began = Instant::now();
+
+        loop {
+            let notices = board.notices();
+
+            if notices.iter().all(|notice| notice.awaits.is_none()) {
+                return notices;
+            }
+
+            assert!(began.elapsed() < PATIENCE, "a picture never came");
+
+            thread::sleep(Duration::from_millis(10));
+        }
     }
 
     fn following(stream: &mut MessageStream) -> Option<zbus::Result<Message>> {
