@@ -2920,6 +2920,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "vde-calculator"
+version = "0.1.0"
+dependencies = [
+ "jiff",
+ "thiserror 2.0.28",
+ "vde-core",
+ "vde-dates",
+ "vde-picture",
+ "vde-programs",
+ "vde-sums",
+ "vde-toolkit",
+ "vde-words",
+ "vde-words-build",
+]
+
+[[package]]
 name = "vde-cast"
 version = "0.1.0"
 dependencies = [

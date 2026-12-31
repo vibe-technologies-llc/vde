@@ -13,9 +13,9 @@ mod write;
 
 pub use crate::{
     looks::looks_like_a_sum,
-    reckon::reckoned,
+    reckon::{converted, is_unfinished, reckoned},
     trouble::{Result, Trouble},
     units::Kind,
-    ways::{Angles, DecimalMark, Ways},
+    ways::{Angles, DecimalMark, Grouping, Room, Ways, Word},
     write::{Answer, Face, Precision},
 };

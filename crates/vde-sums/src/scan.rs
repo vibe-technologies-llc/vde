@@ -18,6 +18,10 @@ pub(crate) enum Sign {
     Times,
     Divide,
     Power,
+    Caret,
+    Pipe,
+    Ampersand,
+    Tilde,
     Open,
     Close,
     Percent,
@@ -138,7 +142,7 @@ impl Digits<'_> {
         let mut between = None;
 
         while let Some(sign) = self.next() {
-            let is_space = matches!(sign, ' ' | '\u{a0}' | '\u{202f}' | '\u{2009}');
+            let is_space = matches!(sign, ' ' | '\u{a0}' | '\u{202f}' | '\u{2009}' | '\'' | '’');
             let is_mark = sign == self.mark.between_groups() && !self.parts(sign);
 
             if !(is_space || is_mark) || between.is_some_and(|between| between != sign) {
@@ -300,7 +304,7 @@ pub(crate) fn scanned(text: &str, mark: DecimalMark) -> Result<Vec<Spotted<'_>>>
 }
 
 fn sign_at(rest: &str) -> Option<(Sign, usize)> {
-    const SIGNS: [(&str, Sign); 27] = [
+    const SIGNS: [(&str, Sign); 30] = [
         ("**", Sign::Power),
         ("<<", Sign::Up),
         (">>", Sign::Down),
@@ -316,7 +320,10 @@ fn sign_at(rest: &str) -> Option<(Sign, usize)> {
         ("/", Sign::Divide),
         ("÷", Sign::Divide),
         (":", Sign::Divide),
-        ("^", Sign::Power),
+        ("^", Sign::Caret),
+        ("|", Sign::Pipe),
+        ("&", Sign::Ampersand),
+        ("~", Sign::Tilde),
         ("(", Sign::Open),
         (")", Sign::Close),
         ("%", Sign::Percent),

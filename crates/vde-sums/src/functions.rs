@@ -43,35 +43,35 @@ pub(crate) enum Takes {
 }
 
 impl Function {
-    pub fn named(word: &str) -> Option<Self> {
-        const NAMES: [(&str, Function); 24] = [
-            ("sqrt", Function::Sqrt),
-            ("cbrt", Function::Cbrt),
-            ("root", Function::Root),
-            ("abs", Function::Abs),
-            ("round", Function::Round),
-            ("floor", Function::Floor),
-            ("ceil", Function::Ceil),
-            ("sin", Function::Sin),
-            ("cos", Function::Cos),
-            ("tan", Function::Tan),
-            ("asin", Function::Asin),
-            ("acos", Function::Acos),
-            ("atan", Function::Atan),
-            ("sinh", Function::Sinh),
-            ("cosh", Function::Cosh),
-            ("tanh", Function::Tanh),
-            ("ln", Function::Ln),
-            ("log", Function::Log),
-            ("log2", Function::Log2),
-            ("exp", Function::Exp),
-            ("min", Function::Min),
-            ("max", Function::Max),
-            ("gcd", Function::Gcd),
-            ("lcm", Function::Lcm),
-        ];
+    pub const NAMES: [(&str, Self); 24] = [
+        ("sqrt", Self::Sqrt),
+        ("cbrt", Self::Cbrt),
+        ("root", Self::Root),
+        ("abs", Self::Abs),
+        ("round", Self::Round),
+        ("floor", Self::Floor),
+        ("ceil", Self::Ceil),
+        ("sin", Self::Sin),
+        ("cos", Self::Cos),
+        ("tan", Self::Tan),
+        ("asin", Self::Asin),
+        ("acos", Self::Acos),
+        ("atan", Self::Atan),
+        ("sinh", Self::Sinh),
+        ("cosh", Self::Cosh),
+        ("tanh", Self::Tanh),
+        ("ln", Self::Ln),
+        ("log", Self::Log),
+        ("log2", Self::Log2),
+        ("exp", Self::Exp),
+        ("min", Self::Min),
+        ("max", Self::Max),
+        ("gcd", Self::Gcd),
+        ("lcm", Self::Lcm),
+    ];
 
-        NAMES
+    pub fn named(word: &str) -> Option<Self> {
+        Self::NAMES
             .iter()
             .find(|(name, _)| name.eq_ignore_ascii_case(word))
             .map(|(_, function)| *function)

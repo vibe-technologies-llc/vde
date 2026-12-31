@@ -9,6 +9,8 @@ use crate::{
     ways::DecimalMark,
 };
 
+const KEYWORDS: [&str; 9] = ["in", "to", "as", "of", "mod", "and", "or", "xor", "not"];
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Operator {
     Or,
@@ -59,20 +61,21 @@ struct Parser<'text> {
     next: usize,
     end: usize,
     depth: usize,
+    is_in_words: bool,
     steps: Vec<Step>,
 }
 
 impl Constant {
-    fn named(word: &str) -> Option<Self> {
-        const NAMES: [(&str, Constant); 5] = [
-            ("pi", Constant::Pi),
-            ("π", Constant::Pi),
-            ("tau", Constant::Tau),
-            ("τ", Constant::Tau),
-            ("e", Constant::E),
-        ];
+    const NAMES: [(&str, Self); 5] = [
+        ("pi", Self::Pi),
+        ("π", Self::Pi),
+        ("tau", Self::Tau),
+        ("τ", Self::Tau),
+        ("e", Self::E),
+    ];
 
-        NAMES
+    fn named(word: &str) -> Option<Self> {
+        Self::NAMES
             .iter()
             .find(|(name, _)| name.eq_ignore_ascii_case(word))
             .map(|(_, constant)| *constant)
@@ -205,7 +208,7 @@ impl<'text> Parser<'text> {
             (Some(Token::Sign(Sign::Raised(2))), _) => ("2", 1),
             (Some(Token::Sign(Sign::Raised(_))), _) => ("3", 1),
 
-            (Some(Token::Sign(Sign::Power)), Some(Token::Number(number))) => {
+            (Some(Token::Sign(Sign::Power | Sign::Caret)), Some(Token::Number(number))) => {
                 squared_or_cubed(number).map_or(("", 0), |written| (written, 2))
             }
 
@@ -299,6 +302,9 @@ impl<'text> Parser<'text> {
             Token::Sign(Sign::Minus) => Some((Operator::Minus, ADD)),
             Token::Sign(Sign::Times) => Some((Operator::Times, MULTIPLY)),
             Token::Sign(Sign::Divide) => Some((Operator::Divide, MULTIPLY)),
+            Token::Sign(Sign::Pipe) => Some((Operator::Or, EITHER)),
+            Token::Sign(Sign::Caret) if self.is_in_words => Some((Operator::Xor, ONE_OF)),
+            Token::Sign(Sign::Ampersand) => Some((Operator::And, BOTH)),
             Token::Sign(Sign::Up) => Some((Operator::Up, SHIFT)),
             Token::Sign(Sign::Down) => Some((Operator::Down, SHIFT)),
             Token::Sign(Sign::Open | Sign::Root) => Some((Operator::Implied, MULTIPLY)),
@@ -342,6 +348,7 @@ impl<'text> Parser<'text> {
         let action = match self.token(self.next) {
             Some(Token::Sign(Sign::Minus)) => Some(Action::Negate),
             Some(Token::Sign(Sign::Plus)) => None,
+            Some(Token::Sign(Sign::Tilde)) => Some(Action::Not),
             Some(Token::Word(word)) if word.eq_ignore_ascii_case("not") => Some(Action::Not),
             _ => return self.quantity(),
         };
@@ -387,7 +394,7 @@ impl<'text> Parser<'text> {
     fn power(&mut self) -> Result<()> {
         self.postfix()?;
 
-        if self.sign(self.next) == Some(Sign::Power) {
+        if self.raises_next() {
             let at = self.taken();
 
             self.deeper(Self::exponent)?;
@@ -395,6 +402,14 @@ impl<'text> Parser<'text> {
         }
 
         Ok(())
+    }
+
+    fn raises_next(&self) -> bool {
+        match self.sign(self.next) {
+            Some(Sign::Power) => true,
+            Some(Sign::Caret) => !self.is_in_words,
+            _ => false,
+        }
     }
 
     fn exponent(&mut self) -> Result<()> {
@@ -569,7 +584,7 @@ impl<'text> Parser<'text> {
     }
 }
 
-pub(crate) fn parsed(text: &str, mark: DecimalMark) -> Result<Vec<Step>> {
+pub(crate) fn parsed(text: &str, mark: DecimalMark, is_in_words: bool) -> Result<Vec<Step>> {
     let mut tokens = scanned(text, mark)?;
 
     tokens.pop_if(|last| matches!(last.token, Token::Sign(Sign::Equals)));
@@ -583,6 +598,7 @@ pub(crate) fn parsed(text: &str, mark: DecimalMark) -> Result<Vec<Step>> {
         next: 0,
         end: text.len(),
         depth: 0,
+        is_in_words,
         steps: Vec::new(),
     };
 
@@ -596,10 +612,19 @@ fn starts_a_factor(word: &str) -> bool {
 }
 
 fn is_known(word: &str) -> bool {
-    const KEYWORDS: [&str; 9] = ["in", "to", "as", "of", "mod", "and", "or", "xor", "not"];
-
     starts_a_factor(word)
         || KEYWORDS
             .iter()
             .any(|keyword| word.eq_ignore_ascii_case(keyword))
+}
+
+pub(crate) fn begins_a_word(start: &str) -> bool {
+    let start = start.to_lowercase();
+    let constants = Constant::NAMES.iter().map(|(name, _)| *name);
+    let functions = Function::NAMES.iter().map(|(name, _)| *name);
+
+    constants
+        .chain(functions)
+        .chain(KEYWORDS)
+        .any(|word| word.starts_with(&start))
 }

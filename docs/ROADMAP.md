@@ -326,9 +326,7 @@ the settings say so. For one in a sandbox it is a wall.
   VP9 and AV1 hardly exist in pure Rust. The person is asked before a C library is taken in.
 - [M] `vde-camera`: pictures and films from a webcam over the camera portal and PipeWire: which camera, its size and rate, a timer, the picture mirrored
   or not, light and focus where the camera has them, and a microphone chosen for films.
-- [M] `vde-calculator`: sums typed as they are written, with what was reckoned before kept, a scientific and a programmer's side, units and currencies. What
-  is typed is reckoned by `vde-sums`, which knows units and no currencies.
-- [S] `vde-sums`: an answer is grouped as its language groups numbers, with a space in Polish, and not always by the mark that
-  does not mark the decimals.
+- [S] `vde-calculator`: amounts of money turned into other currencies, once rates can be had without asking the network.
+- [S] `vde-calculator` kept on top of other windows by Ctrl+T, which needs a way for a program to ask that for a window of its own.
 - [S] `vde-files`: Properties told of the version of programs that RPM or Snap installed, and of what an AppImage says inside itself.
 - [M] `vde-toolkit`: a dialog that is moved by its bar, or is a window of its own that stays while the window behind it is used.

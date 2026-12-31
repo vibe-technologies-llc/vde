@@ -1,16 +1,22 @@
-use vde_sums::{Angles, DecimalMark, Face, Kind, Precision, Trouble, Ways, reckoned};
+use vde_sums::{
+    Angles, DecimalMark, Face, Grouping, Kind, Precision, Room, Trouble, Ways, Word, converted,
+    is_unfinished, reckoned,
+};
 
 const POINT: Ways = Ways {
     decimal_mark: DecimalMark::Point,
     angles: Angles::Degrees,
+    ..Ways::USUAL
 };
 const COMMA: Ways = Ways {
     decimal_mark: DecimalMark::Comma,
     angles: Angles::Degrees,
+    ..Ways::USUAL
 };
 const RADIANS: Ways = Ways {
     decimal_mark: DecimalMark::Point,
     angles: Angles::Radians,
+    ..Ways::USUAL
 };
 
 fn shows(ways: &Ways, sums: &[(&str, &str)]) {
@@ -636,4 +642,223 @@ fn a_sum_that_is_not_finished_misses_a_number_at_its_end() {
 
     assert!(matches!(trouble(""), Trouble::Empty { .. }));
     assert!(matches!(trouble("   "), Trouble::Empty { .. }));
+}
+
+const fn in_words(bits: u32, is_signed: bool) -> Ways {
+    Ways {
+        word: Some(Word { bits, is_signed }),
+        ..Ways::USUAL
+    }
+}
+
+#[test]
+fn an_answer_is_grouped_as_its_language_groups_numbers() {
+    let polish = Ways {
+        grouping: Some(Grouping {
+            between: "\u{202f}",
+            sizes: &[3, 3],
+        }),
+        ..COMMA
+    };
+    let indian = Ways {
+        grouping: Some(Grouping {
+            between: ",",
+            sizes: &[3, 2],
+        }),
+        ..POINT
+    };
+    let ungrouped = Ways {
+        grouping: Some(Grouping {
+            between: "",
+            sizes: &[-1],
+        }),
+        ..POINT
+    };
+
+    shows(&polish, &[("1234567 + 0,5", "1\u{202f}234\u{202f}567,5")]);
+    shows(&indian, &[("12345678", "1,23,45,678")]);
+    shows(&ungrouped, &[("12345678", "12345678")]);
+    shows(&polish, &[("1\u{202f}000 * 2", "2\u{202f}000")]);
+    shows(&POINT, &[("1'000 + 1", "1,001"), ("1’000 + 1", "1,001")]);
+}
+
+#[test]
+fn what_a_computer_usually_gets_wrong_is_reckoned_as_on_paper() {
+    shows(
+        &POINT,
+        &[
+            ("0.1 + 0.2", "0.3"),
+            ("0.3 - 0.1 - 0.2", "0"),
+            ("1.1 * 1.1", "1.21"),
+            ("1/3 * 3", "1"),
+            ("100 - 99.99", "0.01"),
+            ("4.35 * 100", "435"),
+            ("200 + 10%", "220"),
+            ("200 - 15%", "170"),
+            ("19.99 + 23%", "24.5877"),
+            ("12.5% of 640", "80"),
+            ("2^64", "18,446,744,073,709,551,616"),
+            ("99999999999999999999 + 1", "100,000,000,000,000,000,000"),
+            ("20!", "2,432,902,008,176,640,000"),
+            ("9007199254740993", "9,007,199,254,740,993"),
+            ("sqrt(2)^2 - 2", "0"),
+            ("sin 180", "0"),
+            ("sin 30 * 24", "12"),
+        ],
+    );
+}
+
+#[test]
+fn an_answer_takes_no_more_room_than_it_is_given() {
+    let narrow = Ways {
+        room: Room {
+            significant: 7,
+            whole: 12,
+        },
+        ..POINT
+    };
+
+    shows(
+        &narrow,
+        &[
+            ("2/3", "0.6666667"),
+            ("999999999999", "999,999,999,999"),
+            ("2^64", "1.844674e19"),
+            ("18044.6194226", "18,044.62"),
+        ],
+    );
+
+    let long = reckoned("2^64", &narrow).expect("a power");
+
+    assert_eq!(long.copied, "18446744073709551616");
+    assert_eq!(long.precision, Precision::Rounded);
+}
+
+#[test]
+fn a_programmers_number_stays_within_its_word() {
+    shows(
+        &in_words(16, false),
+        &[
+            ("0xFFFF + 1", "0"),
+            ("0 - 1", "65,535"),
+            ("NOT 0", "65,535"),
+            ("~0x00FF", "65,280"),
+            ("1 << 12", "4,096"),
+            ("1 << 16", "0"),
+            ("0xFF ^ 0x2A", "213"),
+            ("0x0A50 | 0x000F", "2,655"),
+            ("0xC4A7 >> 4", "3,146"),
+            ("0xF0F0 & 0x0FF0", "240"),
+            ("7 / 2", "3"),
+            ("-8 >> 1", "32,764"),
+            ("2 ** 10", "1,024"),
+            ("5 mod 3", "2"),
+        ],
+    );
+    shows(
+        &in_words(8, true),
+        &[
+            ("127 + 1", "-128"),
+            ("-8 >> 1", "-4"),
+            ("0xFF", "-1"),
+            ("-7 / 2", "-3"),
+            ("100 * 3", "44"),
+        ],
+    );
+    shows(
+        &in_words(64, false),
+        &[("0 - 1", "18,446,744,073,709,551,615")],
+    );
+}
+
+#[test]
+fn the_bits_of_a_programmers_number_are_told() {
+    let bits = |sum: &str, ways: &Ways| reckoned(sum, ways).map(|answer| answer.pattern);
+
+    assert_eq!(bits("-1", &in_words(16, true)), Ok(Some(0xFFFF)));
+    assert_eq!(bits("-1", &in_words(64, false)), Ok(Some(u64::MAX)));
+    assert_eq!(bits("5", &POINT), Ok(None));
+}
+
+#[test]
+fn what_no_word_holds_is_refused_and_not_cut_short() {
+    for sum in [
+        "0x10000", "70000", "1.5", "pi", "sqrt 2", "5 km", "10%", "1/0",
+    ] {
+        assert!(reckoned(sum, &in_words(16, false)).is_err(), "{sum}");
+    }
+
+    assert!(matches!(
+        reckoned("300", &in_words(8, false)),
+        Err(Trouble::TooWide { bits: 8, .. })
+    ));
+}
+
+#[test]
+fn the_caret_raises_in_a_sum_and_parts_the_bits_of_a_programmers_number() {
+    shows(&POINT, &[("2^3", "8"), ("6 & 3", "2"), ("6 | 1", "7")]);
+    shows(&in_words(32, false), &[("2^3", "1"), ("2**3", "8")]);
+}
+
+#[test]
+fn an_amount_is_turned_into_another_unit() {
+    let turned = |amount: &str, from: &str, to: &str| {
+        converted(amount, from, to, &POINT).map(|answer| (answer.number().to_owned(), answer.unit))
+    };
+
+    assert_eq!(
+        turned("5.5", "km", "m"),
+        Ok(("5,500".to_owned(), Some("m")))
+    );
+    assert_eq!(
+        turned("2 * 50", "°C", "°F"),
+        Ok(("212".to_owned(), Some("°F")))
+    );
+    assert_eq!(turned("-40", "C", "F"), Ok(("-40".to_owned(), Some("°F"))));
+    assert_eq!(
+        turned("1", "GiB", "MB"),
+        Ok(("1,073.741824".to_owned(), Some("MB")))
+    );
+    assert!(converted("1", "km", "kg", &POINT).is_err());
+    assert!(converted("1 kg", "km", "m", &POINT).is_err());
+    assert!(converted("1", "leagues", "m", &POINT).is_err());
+}
+
+#[test]
+fn a_sum_that_is_still_being_typed_is_no_mistake_yet() {
+    let is_waited_for = |sum: &str, ways: &Ways| {
+        reckoned(sum, ways).is_err_and(|trouble| is_unfinished(sum, &trouble))
+    };
+
+    for sum in [
+        "",
+        "240 +",
+        "240 + 35 *",
+        "2^",
+        "sin(",
+        "si",
+        "2 * p",
+        "12 kil",
+        "5 km i",
+        "root(2",
+        "max(1,",
+        "0x",
+        "5 and",
+    ] {
+        assert!(is_waited_for(sum, &POINT), "{sum}");
+    }
+
+    for sum in [
+        "42 / 0",
+        "2 + * 3",
+        "5 $ 2",
+        "1.2.3",
+        "3 bananas",
+        "ln(0)",
+        "root(8)",
+    ] {
+        assert!(!is_waited_for(sum, &POINT), "{sum}");
+    }
+
+    assert!(is_waited_for("0x1 <<", &in_words(16, false)));
 }

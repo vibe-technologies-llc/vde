@@ -197,6 +197,9 @@ pub enum Icon {
     Flag,
     Crosshair,
     Grip,
+    Function,
+    Backspace,
+    UpAndDown,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

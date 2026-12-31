@@ -50,7 +50,7 @@ struct Own {
     files: &'static str,
 }
 
-const OWN: [Own; 9] = [
+const OWN: [Own; 10] = [
     Own {
         program: "vde-editor",
         name: words::text_editor,
@@ -140,6 +140,16 @@ const OWN: [Own; 9] = [
         group: Group::Pictures,
         opens: &PICTURES_SHOWN,
         files: " %f",
+    },
+    Own {
+        program: "vde-calculator",
+        name: words::calculator,
+        about: words::sums_and_units,
+        icon: own_icons::CALCULATOR,
+        kind: Kind::Other,
+        group: Group::Tools,
+        opens: &[],
+        files: "",
     },
 ];
 

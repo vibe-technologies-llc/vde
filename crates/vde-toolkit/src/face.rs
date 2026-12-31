@@ -21,7 +21,7 @@ use std::{
 use parking_lot::Once;
 use rustix::process::{DumpableBehavior, set_dumpable_behavior};
 use vde_config::{Motion, Settings, TitleBars, TitleButtons, Windows};
-use vde_core::{Chord, Edge, Modifiers, Picture, Secret};
+use vde_core::{Chord, Edge, Key, KeyEvent, Modifiers, Picture, Secret};
 use vde_theme::{Appearance, Theme, Wear};
 use vde_wayland::{Can, SCALE_ONE, Sides, States};
 use vde_widgets::{
@@ -50,7 +50,7 @@ pub use self::{
 use crate::{
     about::{About, Shown},
     app::{App, Asking, Command, Heeded, Input, Place, SettingsTab, TabAsked, TitleButton},
-    desk::{Desk, Keys, Wish},
+    desk::{Desk, Keys, Put, Wish},
     editor::Viewports,
     element::{Element, ShownField, Shuffle, Turned},
     extent::Extent,
@@ -747,7 +747,7 @@ impl<A: App> Face<A> {
     }
 
     pub(super) fn tell_the_app(&mut self, input: Input<'_>, now: Instant) -> bool {
-        self.desk.keys = self.who_has_the_keys();
+        self.tell_the_desk_who_has_the_keys();
 
         let heeded = self
             .app
@@ -775,8 +775,8 @@ impl<A: App> Face<A> {
             return Keys::Nowhere;
         };
 
-        if let Some((_, key)) = self.page.areas.iter().find(|(known, _)| *known == who) {
-            return Keys::Area(key.clone());
+        if let Some(placed) = self.page.areas.iter().find(|placed| placed.who == who) {
+            return Keys::Area(placed.key.clone());
         }
 
         match self.page.of(who).map(|target| &target.deed) {
@@ -867,9 +867,66 @@ impl<A: App> Face<A> {
     }
 
     pub fn say(&mut self, message: A::Message, now: Instant) {
-        self.desk.keys = self.who_has_the_keys();
+        self.tell_the_desk_who_has_the_keys();
         self.app.update(message, &mut self.desk);
         self.take_back(now);
+    }
+
+    fn tell_the_desk_who_has_the_keys(&mut self) {
+        self.desk.keys = self.who_has_the_keys();
+        self.desk.is_marked = match &self.desk.keys {
+            Keys::Field(key) => match self.fields.get(key) {
+                Some(Field::Plain(field)) => field.selected_text().is_some(),
+                _ => false,
+            },
+            _ => false,
+        };
+        self.desk.is_covered = self.dialog.is_some();
+    }
+
+    fn write_what_is_wished(&mut self, now: Instant) {
+        let Some((key, put)) = self.desk.put_into.take() else {
+            return;
+        };
+        let mut shown = None;
+
+        self.view_in_use().each_field(&mut |field| {
+            if let ShownField::Plain(typing) = field
+                && typing.key == key
+            {
+                shown = Some((typing.text.clone(), typing.typed.clone()));
+            }
+        });
+
+        let Some((shown, typed)) = shown else {
+            return;
+        };
+        let field = self
+            .fields
+            .entry(key)
+            .or_insert_with(|| Field::Plain(TextField::default()));
+
+        let Field::Plain(written) = field else {
+            return;
+        };
+
+        if written.text != shown {
+            *written = TextField::with(&shown);
+        }
+
+        match put {
+            Put::Text(text) => written.insert(&text),
+
+            Put::Erasure => {
+                if !written.delete_selected() {
+                    written.typed(&KeyEvent::pressed(Key::Backspace, Modifiers::NONE));
+                }
+            }
+        }
+
+        let message = typed(written.text.clone());
+
+        self.say(message, now);
     }
 
     fn ask_for_a_tab(&mut self, asked: TabAsked, now: Instant) {
@@ -936,6 +993,7 @@ impl<A: App> Face<A> {
         self.hand_the_keys_over();
         self.is_stale = true;
         self.do_the_looks(now);
+        self.write_what_is_wished(now);
     }
 
     fn turn_to(&mut self, page: String) {

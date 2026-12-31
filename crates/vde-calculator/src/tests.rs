@@ -1,0 +1,529 @@
+use vde_core::{Key, KeyEvent, Modifiers, Stroke};
+use vde_sums::{Angles, Word};
+use vde_toolkit::{Offscreen, Wish, config::Settings, widgets::Measure};
+use vde_words::Language;
+
+use crate::{
+    app::{Calculator, Loaded, Message, Mode},
+    kept::{Choices, Kept},
+    programmer::Base,
+    sheet::{Book, Reading, Sum, Written},
+};
+
+struct Window {
+    face: Offscreen<Calculator>,
+}
+
+impl Window {
+    fn open() -> Self {
+        let mut face = Offscreen::of(
+            Calculator::default(),
+            &Settings::default(),
+            Measure::like(1.0, 8.0, 17.0),
+        );
+
+        face.is_sized(380, 500);
+        Self { face }
+    }
+
+    fn app(&self) -> &Calculator {
+        self.face.app()
+    }
+
+    fn says(&mut self, message: Message) {
+        self.face.says(message);
+    }
+
+    fn strikes(&mut self, key: Key, modifiers: Modifiers) {
+        let text = match key {
+            Key::Letter(letter) if (modifiers & !Modifiers::SHIFT).is_empty() => letter.to_string(),
+            _ => String::new(),
+        };
+        let event = KeyEvent {
+            key,
+            on_a_latin_layout: None,
+            modifiers,
+            text,
+            shifted: None,
+            stroke: Stroke::Press,
+        };
+
+        self.face.types(&event);
+    }
+
+    fn presses(&mut self, key: Key) {
+        self.strikes(key, Modifiers::NONE);
+    }
+
+    fn types(&mut self, text: &str) {
+        for letter in text.chars() {
+            self.presses(Key::Letter(letter));
+        }
+    }
+
+    fn reckons(&mut self, sum: &str) {
+        self.types(sum);
+        self.presses(Key::Enter);
+    }
+
+    fn line(&self) -> &str {
+        self.app().book().line()
+    }
+
+    fn lines(&self) -> Vec<&str> {
+        self.app()
+            .book()
+            .sums
+            .iter()
+            .map(|sum| sum.typed.as_str())
+            .collect()
+    }
+
+    fn answers(&self) -> Vec<String> {
+        self.app()
+            .book()
+            .sums
+            .iter()
+            .filter_map(|sum| self.app().shown_answer(sum))
+            .collect()
+    }
+
+    fn wishes(&mut self) -> Vec<Wish> {
+        self.face.wishes()
+    }
+
+    fn shows_above(&self, row: &str, below: &str) -> bool {
+        let row = self.face.lies_where(row).unwrap();
+        let below = self.face.lies_where(below).unwrap();
+
+        row.bottom() <= below.y
+    }
+}
+
+fn kept_sum(typed: &str, at: u64) -> Sum {
+    Sum {
+        typed: typed.to_owned(),
+        at,
+        written: Written::Plain(Angles::Degrees),
+        answer: None,
+    }
+}
+
+#[test]
+fn a_sum_is_answered_as_it_is_typed_and_kept_with_enter() {
+    let mut window = Window::open();
+
+    window.types("1480 - 325");
+
+    assert_eq!(window.app().live_answer().as_deref(), Some("1,155"));
+
+    window.presses(Key::Enter);
+
+    assert_eq!(window.lines(), ["1480 - 325"]);
+    assert_eq!(window.answers(), ["1,155"]);
+    assert_eq!(window.line(), "");
+}
+
+#[test]
+fn what_is_unfinished_or_wrong_is_not_kept_and_stays_as_typed() {
+    let mut window = Window::open();
+
+    window.reckons("240 + 35 *");
+
+    assert_eq!(window.app().live, Reading::Unfinished);
+    assert_eq!(window.line(), "240 + 35 *");
+
+    window.strikes(Key::Letter('a'), Modifiers::CONTROL);
+    window.reckons("42 / 0");
+
+    assert!(matches!(window.app().live, Reading::Mistake(_)));
+    assert_eq!(window.line(), "42 / 0");
+    assert!(window.lines().is_empty());
+}
+
+#[test]
+fn an_earlier_line_is_reached_by_the_arrows_and_changed_where_it_stands() {
+    let mut window = Window::open();
+
+    window.reckons("2 * 3");
+    window.reckons("10 + 1");
+    window.presses(Key::Up);
+    window.presses(Key::Up);
+
+    assert_eq!(window.line(), "2 * 3");
+
+    window.reckons("0");
+
+    assert_eq!(window.lines(), ["2 * 30", "10 + 1"]);
+    assert_eq!(window.answers(), ["60", "11"]);
+    assert_eq!(window.app().book().edited(), None);
+}
+
+#[test]
+fn an_emptied_line_is_taken_away_with_enter() {
+    let mut window = Window::open();
+
+    window.reckons("2 * 3");
+    window.presses(Key::Up);
+    window.strikes(Key::Letter('a'), Modifiers::CONTROL);
+    window.presses(Key::Backspace);
+    window.presses(Key::Enter);
+
+    assert!(window.lines().is_empty());
+}
+
+#[test]
+fn the_last_answer_is_inserted_where_the_cursor_is() {
+    let mut window = Window::open();
+
+    window.reckons("1 / 3");
+    window.types("*3");
+    window.presses(Key::Home);
+    window.strikes(Key::Letter('v'), Modifiers::CONTROL | Modifiers::SHIFT);
+
+    assert_eq!(window.line(), "(1/3)*3");
+    assert_eq!(window.app().live_answer().as_deref(), Some("1"));
+}
+
+#[test]
+fn control_and_enter_brings_an_earlier_answer_into_the_new_line() {
+    let mut window = Window::open();
+
+    window.reckons("6 * 7");
+    window.reckons("1 + 1");
+    window.types("100 - ");
+    window.presses(Key::Up);
+    window.presses(Key::Up);
+    window.strikes(Key::Enter, Modifiers::CONTROL);
+
+    assert_eq!(window.line(), "100 - 42");
+}
+
+#[test]
+fn control_c_copies_the_answer_but_what_is_selected_where_something_is() {
+    let mut window = Window::open();
+
+    window.types("1000 * 1000");
+    window.wishes();
+    window.strikes(Key::Letter('c'), Modifiers::CONTROL);
+
+    assert!(window.wishes().contains(&Wish::Copy("1000000".to_owned())));
+
+    window.strikes(Key::Letter('a'), Modifiers::CONTROL);
+    window.wishes();
+    window.strikes(Key::Letter('c'), Modifiers::CONTROL);
+
+    assert!(
+        window
+            .wishes()
+            .contains(&Wish::Copy("1000 * 1000".to_owned()))
+    );
+}
+
+#[test]
+fn escape_goes_one_step_back_and_then_closes_the_window() {
+    let mut window = Window::open();
+
+    window.says(Message::TogglesScience);
+    window.types("5");
+    window.presses(Key::Escape);
+
+    assert!(!window.app().choices.is_scientific);
+    assert_eq!(window.line(), "5");
+
+    window.presses(Key::Escape);
+
+    assert_eq!(window.line(), "");
+    assert!(!window.wishes().contains(&Wish::Close));
+
+    window.presses(Key::Escape);
+
+    assert!(window.wishes().contains(&Wish::Close));
+}
+
+#[test]
+fn a_key_of_the_tray_writes_and_erases_where_the_cursor_is() {
+    let mut window = Window::open();
+
+    window.types("2");
+    window.presses(Key::Home);
+    window.says(Message::Writes("√("));
+
+    assert_eq!(window.line(), "√(2");
+
+    window.says(Message::Erases);
+
+    assert_eq!(window.line(), "√2");
+}
+
+#[test]
+fn angles_are_read_as_the_toggle_says() {
+    let mut window = Window::open();
+
+    window.types("sin(30)");
+
+    assert_eq!(window.app().live_answer().as_deref(), Some("0.5"));
+
+    window.says(Message::TurnsAngles(Angles::Radians));
+
+    assert_ne!(window.app().live_answer().as_deref(), Some("0.5"));
+}
+
+#[test]
+fn a_figure_struck_while_a_button_has_the_keys_goes_into_the_line() {
+    let mut window = Window::open();
+
+    window.types("1");
+    window.strikes(Key::Tab, Modifiers::SHIFT);
+    window.types("2");
+
+    assert_eq!(window.line(), "12");
+}
+
+#[test]
+fn a_programmer_reckons_in_words_and_turns_single_bits_over() {
+    let mut window = Window::open();
+
+    window.strikes(Key::Letter('3'), Modifiers::CONTROL);
+    window.types("0xFF ^ 0x0F");
+
+    assert_eq!(window.app().mode, Mode::Programmer);
+    assert_eq!(window.app().live_answer().as_deref(), Some("0xF0"));
+    assert_eq!(window.app().pattern(), 0xF0);
+
+    window.says(Message::Flips(15));
+
+    assert_eq!(window.line(), "0x80F0");
+    assert_eq!(window.app().pattern(), 0x80F0);
+
+    window.says(Message::Shows(Base::Decimal));
+    window.says(Message::TogglesSigned);
+
+    assert_eq!(window.app().live_answer().as_deref(), Some("-32,528"));
+}
+
+#[test]
+fn an_operator_on_an_empty_line_goes_on_from_the_last_answer() {
+    let mut window = Window::open();
+
+    window.says(Message::Goes(Mode::Programmer));
+    window.reckons("200");
+    window.says(Message::Writes(" << "));
+    window.types("2");
+
+    assert_eq!(window.line(), "0xC8 << 2");
+    assert_eq!(window.app().live_answer().as_deref(), Some("0x320"));
+}
+
+#[test]
+fn the_sheet_and_the_programmer_keep_their_own_lines() {
+    let mut window = Window::open();
+
+    window.reckons("1 + 1");
+    window.strikes(Key::Letter('3'), Modifiers::CONTROL);
+    window.reckons("1 << 4");
+    window.strikes(Key::Letter('1'), Modifiers::CONTROL);
+
+    assert_eq!(window.lines(), ["1 + 1"]);
+}
+
+#[test]
+fn an_amount_is_turned_into_the_chosen_unit_as_it_is_typed() {
+    let mut window = Window::open();
+
+    window.strikes(Key::Letter('4'), Modifiers::CONTROL);
+    window.strikes(Key::Letter('a'), Modifiers::CONTROL);
+    window.types("5.5");
+
+    let (_, _, to) = window.app().category();
+    let shown = window
+        .app()
+        .measured(to)
+        .answer()
+        .map(|answer| answer.shown.clone());
+
+    assert_eq!(shown.as_deref(), Some("3.417542 mi"));
+
+    window.says(Message::Swaps);
+
+    let (_, from, to) = window.app().category();
+
+    assert_eq!((from, to), (4, 0));
+}
+
+#[test]
+fn choosing_the_unit_that_is_on_the_other_side_turns_the_two_round() {
+    let mut window = Window::open();
+
+    window.says(Message::Goes(Mode::Units));
+    window.says(Message::From(4));
+
+    let (_, from, to) = window.app().category();
+
+    assert_eq!((from, to), (4, 0));
+}
+
+#[test]
+fn a_cleared_sheet_can_be_put_back_and_its_sums_are_still_found() {
+    let mut window = Window::open();
+
+    window.reckons("640 * 12.5%");
+    window.says(Message::ClearsTheSheet);
+
+    assert_eq!(window.app().book().cleared, 1);
+
+    window.says(Message::PutsTheSheetBack);
+
+    assert_eq!(window.app().book().cleared, 0);
+
+    window.says(Message::ClearsTheSheet);
+    window.strikes(Key::Letter('f'), Modifiers::CONTROL);
+    window.types("80");
+
+    assert_eq!(window.app().found(), [0]);
+}
+
+#[test]
+fn clearing_the_history_asks_first() {
+    let mut window = Window::open();
+
+    window.reckons("1 + 1");
+    window.says(Message::AsksToClearHistory);
+
+    assert_eq!(window.lines(), ["1 + 1"]);
+
+    window.says(Message::ClearsHistory);
+
+    assert!(window.lines().is_empty());
+}
+
+#[test]
+fn what_was_kept_comes_back_with_its_answers_before_what_is_new() {
+    let mut window = Window::open();
+    let mut kept = Kept {
+        choices: Choices {
+            angles: Angles::Radians,
+            ..Choices::default()
+        },
+        sheet: Book {
+            sums: vec![kept_sum("2 + 2", 1)],
+            ..Book::default()
+        },
+        ..Kept::default()
+    };
+
+    kept.reckon(|written| window.app().ways(written));
+    window.reckons("3 + 3");
+    window.says(Message::Loaded(Loaded::Kept(Box::new(kept))));
+
+    assert_eq!(window.lines(), ["2 + 2", "3 + 3"]);
+    assert_eq!(window.answers(), ["4", "6"]);
+    assert_eq!(window.app().choices.angles, Angles::Radians);
+}
+
+#[test]
+fn what_is_kept_holds_the_sums_and_what_was_chosen() {
+    let mut window = Window::open();
+
+    window.reckons("2 + 2");
+    window.says(Message::Goes(Mode::Programmer));
+    window.says(Message::Sized(32));
+    window.reckons("5");
+
+    let read = Kept::read(&window.app().kept().written()).expect("a file that reads");
+
+    assert_eq!(read.sheet.sums[0].typed, "2 + 2");
+    assert_eq!(
+        read.program.sums[0].written,
+        Written::Word(Word {
+            bits: 32,
+            is_signed: false,
+        })
+    );
+}
+
+#[test]
+fn an_answer_is_grouped_as_the_language_groups_numbers() {
+    vde_words::settle(Some(Language::Polish));
+
+    let mut window = Window::open();
+
+    window.types("1234567 + 0,5");
+
+    assert_eq!(
+        window.app().live_answer().as_deref(),
+        Some("1\u{202f}234\u{202f}567,5")
+    );
+}
+
+#[test]
+fn the_rail_widens_for_a_long_answer_and_no_further_than_it_may() {
+    let mut window = Window::open();
+
+    window.types("1");
+
+    let usual = window.app().rail();
+
+    window.types("8446744073709551616");
+
+    assert!(window.app().rail() > usual);
+    assert!(window.app().rail() <= 380.0 * 0.6);
+}
+
+#[test]
+fn a_line_can_be_copied_and_taken_away_by_its_menu() {
+    let mut window = Window::open();
+
+    window.reckons("2 + 2");
+    window.reckons("3 + 3");
+    window.wishes();
+    window.says(Message::Copies(0));
+
+    assert!(window.wishes().contains(&Wish::Copy("4".to_owned())));
+
+    window.says(Message::Removes(0));
+
+    assert_eq!(window.lines(), ["3 + 3"]);
+}
+
+#[test]
+fn the_line_being_typed_and_what_is_wrong_with_it_stay_in_sight_as_the_sheet_fills() {
+    let mut window = Window::open();
+
+    for _ in 0..20 {
+        window.reckons("1 + 1");
+    }
+
+    assert!(window.shows_above("active", "foot"));
+
+    window.reckons("1 / 0");
+
+    assert!(window.shows_above("mistake", "foot"));
+}
+
+#[test]
+fn the_line_being_typed_stays_in_sight_when_the_bit_grid_grows() {
+    let mut window = Window::open();
+
+    window.says(Message::Goes(Mode::Programmer));
+
+    for _ in 0..3 {
+        window.reckons("1 + 1");
+    }
+
+    window.says(Message::Sized(64));
+
+    assert!(window.shows_above("active", "word"));
+}
+
+#[test]
+fn the_bit_grid_leaves_room_for_the_line_in_a_window_too_low_for_both() {
+    let mut window = Window::open();
+
+    window.face.is_sized(380, 420);
+    window.says(Message::Goes(Mode::Programmer));
+    window.says(Message::Sized(64));
+    window.reckons("1 + 1");
+
+    assert!(window.shows_above("active", "word"));
+}

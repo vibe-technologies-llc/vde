@@ -3,10 +3,10 @@ use std::ops::Range;
 use crate::{
     functions::{Function, of_an_angle, of_one},
     number::{Bitwise, Number, Reckoned, Snag},
-    parse::{Action, Operator, Step, parsed},
+    parse::{Action, Operator, Step, begins_a_word, parsed},
     trouble::{Result, Trouble},
-    units::{Kind, Unit, of_factor},
-    ways::Ways,
+    units::{Kind, Unit, begins_a_name, named, of_factor},
+    ways::{Ways, Word},
     write::{Answer, answered},
 };
 
@@ -87,6 +87,10 @@ impl Reckoner {
 
     fn take(&mut self, step: Step) -> Result<()> {
         let Step { action, at } = step;
+
+        if let Some(word) = self.ways.word {
+            fits(&action, &at, word)?;
+        }
 
         let value = match action {
             Action::Number(number) => Value::plain(number, at),
@@ -211,6 +215,14 @@ impl Reckoner {
                     at: span,
                 }
             }
+        };
+
+        let value = match self.ways.word {
+            Some(word) => Value {
+                number: wrapped(&value.number, word).map_err(|snag| snag.at(value.at.clone()))?,
+                ..value
+            },
+            None => value,
         };
 
         self.stack.push(value);
@@ -408,6 +420,7 @@ impl Reckoner {
             }
 
             (None, Some(_)) => return Err(no_such_kind),
+            _ if self.ways.word.is_some() => truncated(&left.number, &right.number),
             _ => left.number.divided(&right.number),
         };
 
@@ -574,8 +587,73 @@ impl Reckoner {
 }
 
 pub fn reckoned(text: &str, ways: &Ways) -> Result<Answer> {
-    let steps = parsed(text, ways.decimal_mark)?;
+    let steps = parsed(text, ways.decimal_mark, ways.word.is_some())?;
+    let value = valued(steps, ways, text.len())?;
 
+    let pattern = match ways.word {
+        Some(word) => {
+            Some(pattern_of(&value.number, word).map_err(|snag| snag.at(value.at.clone()))?)
+        }
+
+        None => None,
+    };
+
+    Ok(answered(&value.number, value.unit, pattern, ways))
+}
+
+pub fn converted(amount: &str, from: &str, to: &str, ways: &Ways) -> Result<Answer> {
+    let steps = parsed(amount, ways.decimal_mark, false)?;
+    let value = valued(steps, ways, amount.len())?;
+
+    let unit_named = |name: &str| {
+        named(name).ok_or(Trouble::UnknownWord {
+            at: amount.len()..amount.len(),
+        })
+    };
+    let (from, to) = (unit_named(from)?, unit_named(to)?);
+
+    let number = value.without_unit()?;
+    let mismatched = Trouble::MixedKinds {
+        at: value.at.clone(),
+        left: Some(from.kind),
+        right: Some(to.kind),
+    };
+
+    if from.kind != to.kind {
+        return Err(mismatched);
+    }
+
+    let number = from
+        .converted(number, to)
+        .map_err(|snag| snag.at(value.at.clone()))?;
+
+    Ok(answered(&number, Some(to), None, ways))
+}
+
+pub fn is_unfinished(text: &str, trouble: &Trouble) -> bool {
+    let end = text.trim_end().len();
+
+    match trouble {
+        Trouble::Empty { .. } => true,
+        Trouble::MissingNumber { at } | Trouble::MissingUnit { at } => at.start >= end,
+        Trouble::Arguments { wanted, found, .. } => found < wanted && !text[..end].ends_with(')'),
+
+        Trouble::UnknownWord { at } | Trouble::Digits { at } if at.end >= end => {
+            let word = &text[at.start..end.max(at.start)];
+            let is_a_prefix_of_digits = ["0x", "0b", "0o"]
+                .iter()
+                .any(|prefix| word.eq_ignore_ascii_case(prefix));
+
+            is_a_prefix_of_digits
+                || matches!(trouble, Trouble::UnknownWord { .. })
+                    && (begins_a_word(word) || begins_a_name(word))
+        }
+
+        _ => false,
+    }
+}
+
+fn valued(steps: Vec<Step>, ways: &Ways, length: usize) -> Result<Value> {
     let mut reckoner = Reckoner {
         ways: *ways,
         stack: Vec::new(),
@@ -586,9 +664,58 @@ pub fn reckoned(text: &str, ways: &Ways) -> Result<Answer> {
         reckoner.take(step)?;
     }
 
-    let value = reckoner.pop(&(0..text.len()))?;
+    reckoner.pop(&(0..length))
+}
 
-    Ok(answered(&value.number, value.unit, ways))
+fn fits(action: &Action, at: &Range<usize>, word: Word) -> Result<()> {
+    match action {
+        Action::Number(number) => {
+            let whole = number.exact_whole().map_err(|snag| snag.at(at.clone()))?;
+
+            if whole.bits() > u64::from(word.bits) {
+                Err(Trouble::TooWide {
+                    at: at.clone(),
+                    bits: word.bits,
+                })
+            } else {
+                Ok(())
+            }
+        }
+
+        Action::Unit(_) | Action::Convert(_) => Err(Trouble::Unexpected { at: at.clone() }),
+        _ => Ok(()),
+    }
+}
+
+fn pattern_of(number: &Number, word: Word) -> std::result::Result<u64, Snag> {
+    let low = number.bitwise(Bitwise::And, &Number::whole(word.mask().into()))?;
+
+    low.exact_whole()?
+        .top()
+        .to_u128()
+        .and_then(|low| u64::try_from(low).ok())
+        .ok_or(Snag::OutOfRange)
+}
+
+fn wrapped(number: &Number, word: Word) -> Reckoned {
+    let pattern = pattern_of(number, word)?;
+    let low = Number::whole(pattern.into());
+
+    if word.is_signed && pattern >> (word.bits - 1) == 1 {
+        low.minus(&Number::whole(1 << word.bits))
+    } else {
+        Ok(low)
+    }
+}
+
+fn truncated(dividend: &Number, divisor: &Number) -> Reckoned {
+    let quotient = dividend.divided(divisor)?;
+
+    if quotient.is_negative() {
+        quotient.ceiled()
+    } else {
+        quotient.floored()
+    }
 }
 
 fn combined(

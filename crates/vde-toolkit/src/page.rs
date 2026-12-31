@@ -286,6 +286,13 @@ pub struct Target<M> {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub struct Placed {
+    pub who: u64,
+    pub key: String,
+    pub rect: Rect,
+    pub region: Option<usize>,
+}
+
 pub struct Region {
     pub key: String,
     pub view: Rect,
@@ -312,7 +319,7 @@ pub struct Page<M> {
     pub holds: Vec<u64>,
     pub ticks: Vec<u64>,
     pub chosen_spots: Vec<u64>,
-    pub areas: Vec<(u64, String)>,
+    pub areas: Vec<Placed>,
     pub scrolled: f32,
     pub most: f32,
     pub bar: Option<Bar>,
@@ -340,9 +347,10 @@ struct Pen<'a, 'b, M> {
     marks: Vec<(String, Rect)>,
     miniatures: Vec<(String, Rect)>,
     zooms: Vec<(Rect, Turned<M, Zoom>)>,
-    areas: Vec<(u64, String)>,
+    areas: Vec<Placed>,
     is_in_a_table: bool,
     is_dimmed: bool,
+    is_bare: bool,
     is_told_beside: bool,
     is_in_a_block: bool,
     holds: Vec<u64>,
@@ -512,6 +520,7 @@ impl<M: Clone> Page<M> {
             areas: Vec::new(),
             is_in_a_table: false,
             is_dimmed: false,
+            is_bare: false,
             is_told_beside: false,
             is_in_a_block: false,
             holds: Vec::new(),
@@ -637,7 +646,7 @@ impl<M: Clone> Page<M> {
 
     pub fn shifted_to_show(&self, who: u64, margin: f32) -> Option<(&Region, f32)> {
         let region = self.scrolled_around(who, true)?;
-        let rect = self.of(who)?.rect;
+        let (rect, _) = self.lies(who)?;
 
         let before = region.view.x + margin - rect.x;
         let after = rect.right() + margin - region.view.right();
@@ -651,8 +660,18 @@ impl<M: Clone> Page<M> {
         Some((region, wanted.clamp(0.0, region.most)))
     }
 
+    fn lies(&self, who: u64) -> Option<(Rect, Option<usize>)> {
+        let target = self.of(who).map(|target| (target.rect, target.region));
+
+        target.or_else(|| {
+            let placed = self.areas.iter().find(|placed| placed.who == who)?;
+
+            Some((placed.rect, placed.region))
+        })
+    }
+
     fn scrolled_around(&self, who: u64, is_sideways: bool) -> Option<&Region> {
-        let innermost = self.of(who)?.region;
+        let (_, innermost) = self.lies(who)?;
 
         std::iter::successors(
             innermost.and_then(|place| self.regions.get(place)),
@@ -773,9 +792,14 @@ impl<M: Clone> Page<M> {
             ..target
         });
 
+        let areas = below.areas.into_iter().map(|placed| Placed {
+            region: Some(place),
+            ..placed
+        });
+
         self.targets.splice(0..0, targets);
         self.cards.splice(0..0, below.cards);
-        self.areas.splice(0..0, below.areas);
+        self.areas.splice(0..0, areas);
     }
 
     pub fn visible_raising(&self, name: &'static str) -> Option<(u64, Rect)> {
@@ -936,8 +960,8 @@ impl<M: Clone> Page<M> {
     }
 
     pub fn scrolled_to_show(&self, who: u64, margin: f32) -> f32 {
-        self.of(who).map_or(self.scrolled, |target| {
-            self.scrolled_to(who, target.rect, margin)
+        self.lies(who).map_or(self.scrolled, |(rect, _)| {
+            self.scrolled_to(who, rect, margin)
         })
     }
 
@@ -1379,6 +1403,15 @@ impl<M: Clone> Pen<'_, '_, M> {
 
             Element::Area(area) => self.draw_an_area(area, rect),
 
+            Element::Bare(inner) => {
+                let outer = std::mem::replace(&mut self.is_bare, true);
+
+                self.draw(inner, rect, who);
+                self.is_bare = outer;
+            }
+
+            Element::Ruled(rail, inner) => self.draw_a_ruled_sheet(*rail, inner, rect, who),
+
             Element::Brought(brought, inner) => {
                 self.draw_what_is_brought(brought, inner, rect, who);
             }
@@ -1537,6 +1570,15 @@ impl<M: Clone> Pen<'_, '_, M> {
         Ink::of(self.colour_of(text.tone), self.behind)
             .sized(text.size)
             .bold_if(text.is_bold)
+    }
+
+    fn note_the_area(&mut self, who: u64, key: &str, rect: Rect) {
+        self.areas.push(Placed {
+            who,
+            key: key.to_owned(),
+            rect,
+            region: self.region,
+        });
     }
 
     fn target(&mut self, who: u64, rect: Rect, deed: Deed<M>, menu: Option<Menus<M>>) {
@@ -2975,8 +3017,32 @@ impl<M: Clone> Pen<'_, '_, M> {
         self.take_what_is_secret(typing, rect, field);
     }
 
+    fn draw_a_ruled_sheet(&mut self, rail: f32, inner: &Element<M>, rect: Rect, who: u64) {
+        let (thin, line, bar) = (self.on.thin(), self.on.wear.line, self.on.wear.bar);
+        let width = self.on.of(rail).min(rect.width).round();
+
+        let beside = Rect {
+            x: rect.right() - width,
+            width,
+            ..rect
+        };
+
+        self.on.fill(beside, bar, 0.0);
+        self.on.fill(
+            Rect {
+                width: thin,
+                ..beside
+            },
+            line,
+            0.0,
+        );
+        self.draw(inner, rect, who);
+    }
+
     fn ground_of_a_field(&self) -> Rgb {
-        if self.behind == self.on.wear.raised {
+        if self.is_bare {
+            self.behind
+        } else if self.behind == self.on.wear.raised {
             self.on.wear.ground
         } else {
             self.on.wear.raised
@@ -2988,6 +3054,10 @@ impl<M: Clone> Pen<'_, '_, M> {
         let ground = self.ground_of_a_field();
         let radius = self.on.of(RADIUS);
         let aside = self.on.of(ASIDE);
+
+        if self.is_bare {
+            return rect;
+        }
 
         let mut field = Rect {
             x: rect.x + aside,
@@ -3422,6 +3492,7 @@ fn wide<M>(element: &Element<M>, measure: &Measure) -> f32 {
         | Element::Dimmed(inner)
         | Element::AboutBeside(inner)
         | Element::Gliding(_, inner)
+        | Element::Bare(inner)
         | Element::Turning(.., inner)
         | Element::Stroked(_, inner)
         | Element::Afloat(inner, _)
@@ -3561,6 +3632,7 @@ fn wide<M>(element: &Element<M>, measure: &Measure) -> f32 {
         | Element::Track(..)
         | Element::Editor(_)
         | Element::Spread
+        | Element::Ruled(..)
         | Element::Progress(_)
         | Element::Facts(_)
         | Element::Toggled(..)
@@ -3621,6 +3693,8 @@ fn tall<M>(element: &Element<M>, width: f32, measure: &Measure) -> f32 {
         | Element::Dimmed(inner)
         | Element::AboutBeside(inner)
         | Element::Gliding(_, inner)
+        | Element::Bare(inner)
+        | Element::Ruled(_, inner)
         | Element::Turning(.., inner)
         | Element::Stroked(_, inner)
         | Element::Afloat(inner, _)
@@ -3736,6 +3810,12 @@ fn tall<M>(element: &Element<M>, width: f32, measure: &Measure) -> f32 {
         Element::Setting { .. } => row(TOLD_ROW),
         Element::Drawn(Drawn { tall, .. }) => measure.of(*tall),
         Element::Picture(_, side) => measure.of(*side),
+
+        Element::Several(Way::Joined, all) => all
+            .iter()
+            .zip(laid_joined(all, Rect::new(0.0, 0.0, width, 0.0), measure))
+            .map(|(element, rect)| tall(element, rect.width, measure))
+            .fold(0.0, f32::max),
 
         Element::Several(way, all) => {
             let whole = Rect::new(0.0, 0.0, width, 0.0);
@@ -3932,6 +4012,7 @@ pub fn stretches<M>(element: &Element<M>) -> bool {
         Element::AtMost(_, inner)
         | Element::Page(_, inner)
         | Element::Middle(inner)
+        | Element::Ruled(_, inner)
         | Element::Around(_, inner) => stretches(inner),
 
         Element::Area(area) => stretches(&area.inner),

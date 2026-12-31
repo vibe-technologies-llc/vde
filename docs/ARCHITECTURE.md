@@ -28,7 +28,8 @@ vde-dm                root: checks passwords, starts sessions
         ├── vde-portal          replaceable
         └── vde-x11             replaceable; starts Xwayland once a program wants it
 
-vde-editor, vde-files           applications like any other, as are vde-settings, vde-keyring, vde-disks, vde-space, vde-tasks and vde-view
+vde-editor, vde-files           applications like any other, as are vde-settings, vde-keyring, vde-disks, vde-space, vde-tasks, vde-view
+                                and vde-calculator
 vde-shot                        started for each picture of the screen, and to mark one
 vde-cast                        started for each screen or window that a program is shown
 vde-film                        started for each film of the screen
@@ -1170,9 +1171,11 @@ The start menu and the search over the whole screen ask the same `Search` in `vd
 
 ## Sums
 
-`vde-sums` reckons what a person typed, for the search and a calculator. It draws, reads and waits for nothing: `reckoned`
-takes the text and the `Ways` it is written in (the mark for decimals, degrees or radians), and `looks_like_a_sum` says
-whether there is anything to show at all, so that a name, a number or a word one searches for shows none.
+`vde-sums` reckons what a person typed, for the search and `vde-calculator`. It draws, reads and waits for nothing: `reckoned`
+takes the text and the `Ways` it is written in (the mark for decimals, how digits are grouped, degrees or radians, how many
+digits an answer may take, and the word of a programmer), and `looks_like_a_sum` says whether there is anything to show at all,
+so that a name, a number or a word one searches for shows none. `converted` turns an amount into another unit, and
+`is_unfinished` tells a sum that is still being typed from a wrong one.
 
 - **Exact where it can be.** Whole numbers and fractions are kept as such, with arithmetic of its own, so `0.1 + 0.2` is
   `0.3`. Roots, powers and logarithms stay exact where the result is a ratio. All else, and what would pass 16,384 bits,
@@ -1189,6 +1192,15 @@ whether there is anything to show at all, so that a name, a number or a word one
   decimals. Where the comma does, `;` or a comma before a space parts them.
 - A sum with units answers in the first one. Temperatures that are added count as degrees of the second scale, a month is
   a twelfth of a year of 365.2425 days, and a volume over a length (`l/100km`) is refused.
+- **In a word of 8, 16, 32 or 64 bits** every value is cut to the word after each step, so `>>` fills with what the sign
+  says, `^` parts bits instead of raising, and what is not whole is refused. A number that is typed and does not fit is
+  refused too, not cut.
+
+**The calculator is a sheet of sums.** The line that is typed into is a field of the toolkit without a frame
+(`framed_by_what_holds_it`), so that selecting, undoing and input methods are those of every field; a key of the tray
+writes where its cursor is (`Desk::write_into`). What was reckoned is kept in `$XDG_STATE_HOME/vde/calculator`, for the
+person alone, written whole by a thread of its own. Only what was typed and how it was read are written down: the answers
+are reckoned again when it is read, on another thread, after the window is there.
 
 ## Drives
 

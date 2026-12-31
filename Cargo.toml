@@ -5,6 +5,7 @@ members = [
     "crates/vde-aloud",
     "crates/vde-askpass",
     "crates/vde-begin",
+    "crates/vde-calculator",
     "crates/vde-cast",
     "crates/vde-clipboard",
     "crates/vde-color",

@@ -11,7 +11,7 @@ pub fn looks_like_a_sum(text: &str) -> bool {
     !is_a_time_or_a_date(text)
         && [DecimalMark::Point, DecimalMark::Comma]
             .into_iter()
-            .find_map(|mark| parsed(text, mark).ok())
+            .find_map(|mark| parsed(text, mark, false).ok())
             .is_some_and(|steps| does_something(&steps))
 }
 

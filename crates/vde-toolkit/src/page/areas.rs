@@ -2,12 +2,13 @@ use vde_core::Rgb;
 use vde_widgets::{Entrance, Measure, Rect, Wear, mixed};
 
 use super::{Pen, RADIUS, named, tall, wide};
-use crate::element::{Area, Ground, Wide};
+use crate::element::{Area, Ground, Ruled, Wide};
 
 const CARD: f32 = 10.0;
 const BUTTON: f32 = 7.0;
 const WELL: f32 = 8.0;
 const INSIDE_A_ROW: f32 = 3.0;
+const EDGE_OF_WHAT_IS_WRITTEN: f32 = 3.0;
 
 fn ground_of(ground: Ground, wear: &Wear, behind: Rgb) -> Rgb {
     match ground {
@@ -25,6 +26,13 @@ fn ground_of(ground: Ground, wear: &Wear, behind: Rgb) -> Rgb {
         Ground::Card | Ground::Strip => wear.raised,
         Ground::Well => wear.ground,
         Ground::Warning => mixed(wear.ground, wear.warning, 0.13),
+        Ground::Ruled(Ruled::Page) => wear.ground,
+        Ground::Ruled(Ruled::Rail) => wear.bar,
+        Ground::Ruled(Ruled::Written) => wear.raised,
+
+        Ground::Ruled(Ruled::Wrong | Ruled::BesideTheWrong) => {
+            mixed(wear.ground, wear.danger, 0.12)
+        }
     }
 }
 
@@ -52,7 +60,7 @@ impl<M: Clone> Pen<'_, '_, M> {
         let is_held = is_pointed && self.look.held == Some(who);
         let radius = self.on.of(match area.ground {
             Ground::Clear => RADIUS + 1.0,
-            Ground::Bar => 0.0,
+            Ground::Bar | Ground::Ruled(_) => 0.0,
             Ground::Card | Ground::Strip => CARD,
             Ground::Well | Ground::Warning => WELL,
             Ground::Button => BUTTON,
@@ -69,6 +77,21 @@ impl<M: Clone> Pen<'_, '_, M> {
             mixed(rest, wear.text, 0.07)
         };
 
+        let filled = if matches!(
+            area.ground,
+            Ground::Ruled(Ruled::Rail | Ruled::BesideTheWrong)
+        ) {
+            let thin = self.on.thin();
+
+            Rect {
+                x: rect.x + thin,
+                width: rect.width - thin,
+                ..rect
+            }
+        } else {
+            rect
+        };
+
         let behind = if is_held {
             mixed(rest, wear.text, 0.13)
         } else if is_pointed && !area.is_chosen {
@@ -77,14 +100,14 @@ impl<M: Clone> Pen<'_, '_, M> {
             rest
         };
 
-        if rest != self.behind {
-            self.on.fill(rect, rest, radius);
+        if rest != self.behind || area.ground == Ground::Ruled(Ruled::Page) {
+            self.on.fill(filled, rest, radius);
         }
 
         if can_be_pressed {
             self.on.glow(
                 ("area", who),
-                rect,
+                filled,
                 over,
                 radius,
                 is_pointed && !area.is_chosen,
@@ -95,7 +118,26 @@ impl<M: Clone> Pen<'_, '_, M> {
             let held = mixed(rest, wear.text, 0.13);
 
             self.on
-                .glow(("held area", who), rect, held, radius, is_held);
+                .glow(("held area", who), filled, held, radius, is_held);
+        }
+
+        let edge_of_the_line = match area.ground {
+            Ground::Ruled(Ruled::Written) => Some(wear.accent),
+            Ground::Ruled(Ruled::Wrong) => Some(wear.danger),
+            _ => None,
+        };
+
+        if let Some(colour) = edge_of_the_line {
+            let wide = self.on.of(EDGE_OF_WHAT_IS_WRITTEN).round();
+
+            self.on.fill(
+                Rect {
+                    width: wide,
+                    ..rect
+                },
+                colour,
+                0.0,
+            );
         }
 
         if area.ground == Ground::Bar {
@@ -109,7 +151,7 @@ impl<M: Clone> Pen<'_, '_, M> {
             self.on.fill(edge, line, 0.0);
         }
 
-        self.areas.push((who, area.key.clone()));
+        self.note_the_area(who, &area.key, rect);
 
         if can_be_pressed || area.is_chosen {
             let deed = self.deed_of(area.means.as_ref(), area.menu.as_ref());

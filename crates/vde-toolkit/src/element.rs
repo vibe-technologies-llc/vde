@@ -385,6 +385,15 @@ pub enum Way {
     Joined,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ruled {
+    Page,
+    Rail,
+    Written,
+    Wrong,
+    BesideTheWrong,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Ground {
     #[default]
@@ -395,6 +404,7 @@ pub enum Ground {
     Strip,
     Warning,
     Button,
+    Ruled(Ruled),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -778,6 +788,8 @@ pub enum Element<M> {
         is_small: bool,
     },
     Keyed(String, Box<Self>),
+    Bare(Box<Self>),
+    Ruled(f32, Box<Self>),
     Area(Box<Area<M>>),
     Brought(Brought<M>, Box<Self>),
     Segmented(Vec<Choice<M>>, Option<usize>),
@@ -1003,6 +1015,8 @@ impl<M> fmt::Debug for Element<M> {
                 .field(key)
                 .field(inner)
                 .finish(),
+            Self::Bare(inner) => formatter.debug_tuple("Bare").field(inner).finish(),
+            Self::Ruled(_, inner) => formatter.debug_tuple("Ruled").field(inner).finish(),
             Self::Area(area) => formatter
                 .debug_tuple("Area")
                 .field(&area.key)
@@ -1313,6 +1327,15 @@ impl<M> Element<M> {
         Self::Sideways(key.into(), Box::new(inner))
     }
 
+    #[must_use]
+    pub fn framed_by_what_holds_it(self) -> Self {
+        Self::Bare(Box::new(self))
+    }
+
+    pub fn ruled(rail: f32, inner: Self) -> Self {
+        Self::Ruled(rail, Box::new(inner))
+    }
+
     pub fn told(self, about: impl Into<String>) -> Self {
         Self::Told(about.into(), Box::new(self))
     }
@@ -1378,6 +1401,7 @@ impl<M> Element<M> {
             | Self::Turning(.., inner)
             | Self::Copies(_, inner)
             | Self::Keyed(_, inner)
+            | Self::Bare(inner)
             | Self::LookedAt(_, inner)
             | Self::Shuffled(.., inner) => inner.bare(),
             _ => self,
@@ -1482,6 +1506,8 @@ impl<M> Element<M> {
             | Self::Floating(_, inner)
             | Self::Strip(inner)
             | Self::Keyed(_, inner)
+            | Self::Bare(inner)
+            | Self::Ruled(_, inner)
             | Self::LookedAt(_, inner)
             | Self::Shuffled(.., inner) => inner.each_part(done),
             Self::Quick(quick) => quick.each_inner(&mut |element| element.each_part(done)),
