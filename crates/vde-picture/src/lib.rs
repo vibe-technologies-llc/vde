@@ -5,6 +5,7 @@ mod cutting;
 mod deep;
 mod error;
 mod exposed;
+mod gain;
 mod levels;
 mod look;
 #[cfg(test)]
@@ -27,6 +28,7 @@ pub use crate::{
     colour::shown_in_srgb,
     cutting::{Coding, Grid, cut_out},
     error::{Error, Result},
+    gain::Headroom,
     levels::halvings,
     look::{Looked, look},
     moving::{Frame, Moving},

@@ -22,6 +22,11 @@ pub(crate) struct Halver {
     channels: [Channel; 3],
 }
 
+pub(crate) struct Encoder {
+    codes: Channel,
+    white: f32,
+}
+
 #[derive(Clone)]
 struct Channel {
     lights: Box<[f32]>,
@@ -59,14 +64,7 @@ pub(crate) fn laid_in_ten_bits(
     samples: Samples,
     correction: Option<&Correction>,
 ) -> Option<Deep> {
-    let written = match correction.filter(|correction| correction.suits(letters.are_grey())) {
-        Some(correction) => correction.said()?,
-
-        None => Colours {
-            primaries: Primaries::BT709,
-            signal: Signal::REFERENCE,
-        },
-    };
+    let written = colours_said(letters, correction)?;
     let is_kept = samples.is_worth_ten_bits(&written)
         && (samples == Samples::OfEightBits || is_finer_than_eight_bits(raw))
         && is_opaque(raw, letters, samples);
@@ -97,6 +95,17 @@ pub(crate) fn laid_in_ten_bits(
         colours,
         most_light: most_light_of_codes(into, &colours),
     })
+}
+
+pub(crate) fn colours_said(letters: Letters, correction: Option<&Correction>) -> Option<Colours> {
+    match correction.filter(|correction| correction.suits(letters.are_grey())) {
+        Some(correction) => correction.said(),
+
+        None => Some(Colours {
+            primaries: Primaries::BT709,
+            signal: Signal::REFERENCE,
+        }),
+    }
 }
 
 pub(crate) fn only_the_upper_bytes(raw: &[u8]) -> Vec<u8> {
@@ -231,6 +240,29 @@ impl Channel {
             .sum();
 
         self.codes[place_of(light / 4.0)]
+    }
+}
+
+impl Encoder {
+    pub(crate) fn in_pq() -> Self {
+        let lights = (0..CODES)
+            .map(|code| {
+                let signal = code as f64 / f64::from(Deep::MOST_CODE);
+
+                Signal::Pq.light_of_each([signal; 3])[0] as f32
+            })
+            .collect();
+        let nits = Signal::Pq.usual_nits();
+
+        Self {
+            codes: Channel::of(lights),
+            white: (nits.white / nits.most) as f32,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn code_of(&self, light: f32) -> u16 {
+        self.codes.codes[place_of(light * self.white)]
     }
 }
 

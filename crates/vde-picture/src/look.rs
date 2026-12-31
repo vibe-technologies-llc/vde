@@ -1,6 +1,6 @@
 use std::{
     fs::File,
-    io::{Read, Seek, SeekFrom},
+    io::{Cursor, Read, Seek, SeekFrom},
     ops::DerefMut,
     path::Path,
     sync::Arc,
@@ -11,12 +11,14 @@ use vde_core::{Pixels, Size, Written};
 use crate::{
     cutting::{Grid, grid_of_a_jpeg},
     error::{Error, Result},
+    gain::{GainMap, Headroom, Raised},
     moving::{self, Moving},
     raw::{MOST_CARRIED, Place, raw_in},
     read::{
-        Keeps, MOST_BYTES, copied_into, decoded_into, of_a_jpeg, of_a_jpeg_into, opened, owned,
-        turned_into, whole,
+        Keeps, MOST_BYTES, copied_into, decoded_into, length_of, of_a_jpeg, of_a_jpeg_into, opened,
+        owned, turned_into, whole,
     },
+    shot::shot_in,
     turn::Turn,
 };
 
@@ -34,12 +36,26 @@ pub(crate) struct Found {
     pub(crate) is_moving: bool,
     pub(crate) grid: Option<Grid>,
     pub(crate) is_only_looked_at: bool,
+    pub(crate) follows_the_light: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Sight {
+    pub(crate) side: u32,
+    pub(crate) with_colours: bool,
+    pub(crate) headroom: Headroom,
 }
 
 pub fn look(path: &Path, side: u32) -> Result<Looked> {
     let (mut file, length) = opened(path)?;
 
-    let (pixels, found) = looked_into(&mut file, path, length, side, false, |size, _| owned(size))?;
+    let sight = Sight {
+        side,
+        with_colours: false,
+        headroom: Headroom::NONE,
+    };
+
+    let (pixels, found) = looked_into(&mut file, path, length, sight, |size, _| owned(size))?;
 
     Ok(Looked {
         pixels,
@@ -53,8 +69,7 @@ pub(crate) fn looked_into<Held: DerefMut<Target = [u8]>>(
     file: &mut File,
     path: &Path,
     length: u64,
-    side: u32,
-    with_colours: bool,
+    sight: Sight,
     room: impl FnOnce(Size, bool) -> Result<Held>,
 ) -> Result<(Pixels<Held>, Found)> {
     let failed = |source| Error::Read {
@@ -70,7 +85,7 @@ pub(crate) fn looked_into<Held: DerefMut<Target = [u8]>>(
 
     let bytes = whole(file, path, length, MOST_BYTES)?;
 
-    looked_at_into(&bytes, side, with_colours, room)
+    looked_at_into(&bytes, sight, room)
 }
 
 fn looked_at_the_carried<Held: DerefMut<Target = [u8]>>(
@@ -116,16 +131,33 @@ fn looked_at_the_carried<Held: DerefMut<Target = [u8]>>(
 
 fn looked_at_into<Held: DerefMut<Target = [u8]>>(
     bytes: &[u8],
-    side: u32,
-    with_colours: bool,
+    sight: Sight,
     room: impl FnOnce(Size, bool) -> Result<Held>,
 ) -> Result<(Pixels<Held>, Found)> {
+    let Sight {
+        side,
+        with_colours,
+        headroom,
+    } = sight;
+
     if !moving::moves(bytes) {
         let keeps = Keeps::colours_and_depth(with_colours);
-        let (pixels, written) = decoded_into(bytes, side, keeps, |size| room(size, false))?;
+        let map = with_colours.then(|| GainMap::of(bytes)).flatten();
+        let raised = map.and_then(|map| map.raised(bytes, headroom));
+
+        let (pixels, written) = match raised {
+            Some(raised) => {
+                let turn = shot_in(&mut Cursor::new(bytes)).turn;
+
+                stood_up(&raised, turn, |size| room(size, false))?
+            }
+
+            None => decoded_into(bytes, side, keeps, |size| room(size, false))?,
+        };
         let found = Found {
             written,
             grid: grid_of_a_jpeg(bytes),
+            follows_the_light: map.is_some(),
             ..Found::default()
         };
 
@@ -145,18 +177,44 @@ fn looked_at_into<Held: DerefMut<Target = [u8]>>(
     Ok((pixels, found))
 }
 
+fn stood_up<Held: DerefMut<Target = [u8]>>(
+    raised: &Raised<'_>,
+    turn: Turn,
+    room: impl FnOnce(Size) -> Result<Held>,
+) -> Result<(Pixels<Held>, Written)> {
+    let size = raised.size();
+
+    if turn == Turn::default() {
+        let mut bytes = room(size)?;
+
+        let deep = raised.lay_into(&mut bytes[..length_of(size)])?;
+
+        Ok((Pixels { size, bytes }, Written::InTenBits(deep)))
+    } else {
+        let mut stored = Pixels {
+            size,
+            bytes: owned(size)?,
+        };
+
+        let deep = raised.lay_into(&mut stored.bytes)?;
+
+        Ok((turned_into(turn, &stored, room)?, Written::InTenBits(deep)))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;
 
     use vde_core::Size;
 
-    use super::{Looked, look, looked_at_into};
+    use super::{Looked, Sight, look, looked_at_into};
     use crate::{
         colour::tests::{
             DISPLAY_P3_UNDER_D50, SRGB_COLORANTS, gamma_curve, grey_profile, matrix_profile,
             srgb_curve,
         },
+        gain::Headroom,
         made::{
             WebPFrame, coloured, extended_header, lossless_chunk, moving_webp, painted, png_of,
             profile_segments, scratch, seen, segment, small_png, still_webp, webp_of, zlib,
@@ -172,7 +230,13 @@ mod tests {
     const AS_STORED: [u8; 4] = [50, 100, 200, 255];
 
     fn looked_at(bytes: &[u8], side: u32) -> crate::Result<Looked> {
-        let (pixels, found) = looked_at_into(bytes, side, false, |size, _| owned(size))?;
+        let sight = Sight {
+            side,
+            with_colours: false,
+            headroom: Headroom::NONE,
+        };
+
+        let (pixels, found) = looked_at_into(bytes, sight, |size, _| owned(size))?;
 
         Ok(Looked {
             pixels,

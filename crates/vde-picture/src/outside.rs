@@ -47,6 +47,7 @@ use crate::{
     bounds::may_only_reckon,
     cutting::Coding,
     error::{Error, Result},
+    gain::Headroom,
     preview::{Small, first_in, preview_in},
     read::{MOST_BYTES, decoded, opened, whole},
     round::in_a_circle,
@@ -78,13 +79,24 @@ enum Purpose {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Shape {
-    Whole { is_far_away: bool },
+    Whole {
+        is_far_away: bool,
+    },
     Cut(Cut),
     First,
-    Looked { apart: i32, with_colours: bool },
-    Read { with_colours: bool },
+    Looked {
+        apart: i32,
+        with_colours: bool,
+        headroom: Headroom,
+    },
+    Read {
+        with_colours: bool,
+    },
     Told,
-    Cropped { part: Rect, coding: Coding },
+    Cropped {
+        part: Rect,
+        coding: Coding,
+    },
     Turned(Side),
     Played,
     Advanced,
@@ -114,6 +126,7 @@ struct Said {
     is_moving: bool,
     is_only_looked_at: bool,
     is_deep: bool,
+    follows_the_light: bool,
     grid: Option<(Size, u16)>,
     size: Size,
     length: u64,
@@ -234,8 +247,10 @@ impl Order {
             Shape::Looked {
                 apart,
                 with_colours,
+                headroom,
             } => {
                 numbers[0] = apart;
+                numbers[1] = i32::from(headroom.hundredths());
                 (3, u8::from(with_colours))
             }
 
@@ -289,6 +304,7 @@ impl Order {
             3 => Shape::Looked {
                 apart: x,
                 with_colours: detail,
+                headroom: Headroom::from_hundredths(u16::try_from(y).ok()?),
             },
             4 => Shape::Read {
                 with_colours: detail,
@@ -380,7 +396,8 @@ impl Said {
         };
         written[1] = u8::from(self.is_moving)
             | u8::from(self.is_only_looked_at) << 1
-            | u8::from(self.is_deep) << 2;
+            | u8::from(self.is_deep) << 2
+            | u8::from(self.follows_the_light) << 3;
         written[2..4].copy_from_slice(&orientation.to_ne_bytes());
 
         for (number, into) in [self.size.width, self.size.height, block.width, block.height]
@@ -416,6 +433,7 @@ impl Said {
             is_moving: written[1] & 1 != 0,
             is_only_looked_at: written[1] & 2 != 0,
             is_deep: written[1] & 4 != 0,
+            follows_the_light: written[1] & 8 != 0,
             grid: (block != Size::default()).then_some((block, orientation)),
             size: Size {
                 width: number(4)?,
@@ -679,11 +697,13 @@ fn serve(talk: &mut File, rests_for: Option<&Timespec>, maps: &dyn Maps) -> io::
             Shape::Looked {
                 apart,
                 with_colours,
+                headroom,
             } => {
                 let (picture, kept) = (next_file()?, next_file()?);
                 let looking = showing::Looking {
                     apart,
                     with_colours,
+                    headroom,
                 };
 
                 showing::looked(talk, order, looking, picture, kept, files.next(), maps)?;
@@ -954,9 +974,11 @@ mod tests {
         colour::tests::p3_profile_that_says_what_it_is,
         cutting::Coding,
         error::Error,
+        gain::Headroom,
         made::{
-            GifFrame, coloured, extended_header, gif_of, lossless_chunk, png_header, png_of,
-            profile_segments, sixteen_bit_png, small_png, webp_of, zlib,
+            GifFrame, coloured, extended_header, gif_of, lossless_chunk, painted as painted_jpeg,
+            png_header, png_of, profile_segments, sixteen_bit_png, small_png, webp_of, with_a_map,
+            xmp_segment, zlib,
         },
         raw::tests::a_raw_file,
         turn::Side,
@@ -1091,6 +1113,67 @@ mod tests {
     }
 
     #[test]
+    fn a_gain_map_is_worked_in_by_the_one_that_decodes_and_only_for_a_screen_with_light_past_white()
+    {
+        let folder = folder("gain-map");
+        let path = folder.join("phone.jpg");
+        let base = painted_jpeg(16, 8, &[], |_, _| 255);
+        let map = painted_jpeg(
+            8,
+            8,
+            &[xmp_segment(
+                "hdrgm:Version=\"1.0\" hdrgm:GainMapMax=\"2\" hdrgm:HDRCapacityMax=\"2\"/>",
+            )],
+            |_, _| 255,
+        );
+        let (talk, held) = served();
+        let outside = outside(|_| well_behaved());
+
+        fs::write(&path, with_a_map(&base, &[], &map)).unwrap();
+
+        let looked = |headroom, with_colours| {
+            let wanted = Wanted {
+                side: 64,
+                apart: 4096,
+                with_the_large: false,
+                with_colours,
+                headroom,
+            };
+            let (file, length) = opened(&path).unwrap();
+            let shape = Shape::Looked {
+                apart: wanted.apart,
+                with_colours,
+                headroom,
+            };
+
+            outside
+                .asked_to_look(
+                    &talk,
+                    order(shape, wanted.side, length),
+                    &file,
+                    wanted,
+                    Instant::now() + PATIENCE,
+                )
+                .unwrap()
+                .unwrap()
+        };
+        let plain = looked(Headroom::NONE, true);
+        let raised = looked(Headroom::of(4.0), true);
+        let in_srgb = looked(Headroom::of(4.0), false);
+
+        assert!(plain.follows_the_light && raised.follows_the_light);
+        assert!(!in_srgb.follows_the_light);
+        assert!(!plain.kept[0].is_deep() && !in_srgb.kept[0].is_deep());
+        assert_eq!(plain.kept[0].bytes, in_srgb.kept[0].bytes);
+        assert_eq!(plain.kept[0].bytes[..4], [255; 4]);
+        assert!(raised.kept[0].is_deep());
+
+        drop(talk);
+        held.join().unwrap();
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
     fn a_picture_is_cut_to_a_square_or_a_circle() {
         let square = Cut::Square.made_of(&red(), 8);
         let round = Cut::Round.made_of(&red(), 8);
@@ -1111,6 +1194,7 @@ mod tests {
             Shape::Looked {
                 apart: 4096,
                 with_colours: true,
+                headroom: Headroom::NONE,
             },
             Shape::Read { with_colours: true },
             Shape::Told,
@@ -1226,6 +1310,7 @@ mod tests {
             apart: 600,
             with_the_large,
             with_colours: false,
+            headroom: Headroom::NONE,
         };
 
         let looked = |path: &Path, with_the_large| {
@@ -1234,6 +1319,7 @@ mod tests {
                 Shape::Looked {
                     apart: 600,
                     with_colours: false,
+                    headroom: Headroom::NONE,
                 },
                 64,
                 length,
@@ -1391,6 +1477,7 @@ mod tests {
                 apart: 4096,
                 with_the_large: false,
                 with_colours,
+                headroom: Headroom::NONE,
             };
 
             fs::write(&path, bytes).unwrap();
@@ -1478,6 +1565,7 @@ mod tests {
             apart: 4096,
             with_the_large: false,
             with_colours,
+            headroom: Headroom::NONE,
         };
 
         fs::write(&path, bytes).unwrap();
@@ -1635,6 +1723,7 @@ mod tests {
             apart: 4096,
             with_the_large: true,
             with_colours: true,
+            headroom: Headroom::NONE,
         };
 
         let looked = |bytes: &[u8]| {
@@ -1782,11 +1871,13 @@ mod tests {
             apart: 4096,
             with_the_large: false,
             with_colours,
+            headroom: Headroom::NONE,
         };
         let order = order(
             Shape::Looked {
                 apart: wanted.apart,
                 with_colours,
+                headroom: Headroom::NONE,
             },
             wanted.side,
             0,
@@ -1827,6 +1918,7 @@ mod tests {
             apart: 4096,
             with_the_large: true,
             with_colours: false,
+            headroom: Headroom::NONE,
         };
 
         let lies = [
@@ -1924,6 +2016,7 @@ mod tests {
             apart: 4096,
             with_the_large: false,
             with_colours: false,
+            headroom: Headroom::NONE,
         };
 
         let began = Instant::now();

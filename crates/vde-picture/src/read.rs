@@ -527,7 +527,7 @@ pub(crate) fn jpeg_size(bytes: &[u8]) -> Option<Size> {
     sized(width, height).ok()
 }
 
-fn jpeg_decoder(bytes: &[u8], colours: ColorSpace) -> JpegDecoder<ZCursor<&[u8]>> {
+pub(crate) fn jpeg_decoder(bytes: &[u8], colours: ColorSpace) -> JpegDecoder<ZCursor<&[u8]>> {
     let options = DecoderOptions::default()
         .jpeg_set_out_colorspace(colours)
         .set_max_width(MOST_ACROSS)

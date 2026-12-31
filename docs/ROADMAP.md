@@ -304,8 +304,8 @@ the settings say so. For one in a sandbox it is a wall.
   in the kernel at each program's cgroup that count (eBPF, which `aya` loads without C) or a packet socket that reads the head of every packet. To be decided first.
 - [S] `vde-tasks`: ending and pausing what is another's and turning services of the system tried in a real session, with polkit asking and being said no to.
 - [S] `vde-tasks`: the priority of another's process changed with the administrator's password, and the services of other people's sessions.
-- [M] `vde-view`: JPEGs with a gain map, as phones take them, show their light. On an sRGB screen they look exactly as their base picture, and in between the map counts in part, so
-  who reads the file has to know how much light the screen has, and reads again when that changes.
+- [S] `vde-view`: gain maps tried against photos that phones wrote, Apple's above all, whose curve is taken from what others measured of
+  it, as no such photo and no HDR screen were at hand.
 - [S] `vde-view`: deep pictures that are still brought to eight bits: see-through ones, those with a grey profile or one of tables, animated PNGs in PQ or HLG (taken to reach 1000 nits), and what is
   cropped out of a PNG in PQ or HLG, which is written in sRGB.
 - [S] `vde-view` with HDR and ten-bit pictures seen on a real HDR screen and on one without, and while the window is dragged from one to the other.

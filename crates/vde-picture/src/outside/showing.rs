@@ -13,8 +13,9 @@ use vde_core::{Bytes, Maps, Picture, Pixels, Size, Written};
 use crate::{
     cutting::Grid,
     error::{Error, Result},
+    gain::Headroom,
     levels::Layout,
-    look::{Found, looked_into},
+    look::{Found, Sight, looked_into},
     outside::{
         Call, LARGEST_SIDE, OUTSIDE, Order, Outside, Purpose, Said, Shape,
         colours::{MOST_BYTES_OF_COLOURS, all_of, deep_in, read_back},
@@ -32,12 +33,14 @@ pub struct Wanted {
     pub apart: i32,
     pub with_the_large: bool,
     pub with_colours: bool,
+    pub headroom: Headroom,
 }
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Looking {
     pub(super) apart: i32,
     pub(super) with_colours: bool,
+    pub(super) headroom: Headroom,
 }
 
 #[derive(Debug)]
@@ -48,6 +51,7 @@ pub struct Seen {
     pub is_moving: bool,
     pub grid: Option<Grid>,
     pub is_only_looked_at: bool,
+    pub follows_the_light: bool,
 }
 
 struct Laid {
@@ -68,6 +72,7 @@ impl Laid {
             is_moving: self.found.is_moving,
             grid: self.found.grid,
             is_only_looked_at: self.found.is_only_looked_at,
+            follows_the_light: self.found.follows_the_light,
         })
     }
 }
@@ -80,6 +85,7 @@ impl Outside {
                 shape: Shape::Looked {
                     apart: wanted.apart,
                     with_colours: wanted.with_colours,
+                    headroom: wanted.headroom,
                 },
                 side: wanted.side.clamp(1, LARGEST_SIDE),
                 length,
@@ -163,6 +169,7 @@ impl Outside {
                 is_moving: said.is_moving,
                 grid,
                 is_only_looked_at: said.is_only_looked_at,
+                follows_the_light: said.follows_the_light,
             },
             size,
         };
@@ -277,6 +284,7 @@ pub(super) fn looked(
                 is_moving: found.is_moving,
                 is_only_looked_at: found.is_only_looked_at,
                 is_deep: matches!(found.written, Written::InTenBits(_)),
+                follows_the_light: found.follows_the_light,
                 grid: found.grid.map(|grid| {
                     let (block, turn) = grid.parts();
 
@@ -362,24 +370,30 @@ fn laid_out<Held: DerefMut<Target = [u8]>>(
     let Looking {
         apart,
         with_colours,
+        headroom,
     } = looking;
+
+    let sight = Sight {
+        side,
+        with_colours,
+        headroom,
+    };
     let path = Path::new("");
     let mut other = None;
 
-    let (pixels, found) =
-        looked_into(file, path, length, side, with_colours, |size, is_moving| {
-            let layout = Layout::of(size, apart, is_moving);
-            let (large, kept) = rooms(layout.large_length(), layout.kept_length())?;
+    let (pixels, found) = looked_into(file, path, length, sight, |size, is_moving| {
+        let layout = Layout::of(size, apart, is_moving);
+        let (large, kept) = rooms(layout.large_length(), layout.kept_length())?;
 
-            let (first, second) = if layout.left_out > 0 {
-                (large, kept)
-            } else {
-                (kept, large)
-            };
+        let (first, second) = if layout.left_out > 0 {
+            (large, kept)
+        } else {
+            (kept, large)
+        };
 
-            other = Some((second, layout));
-            Ok(first)
-        })?;
+        other = Some((second, layout));
+        Ok(first)
+    })?;
     let (other, layout) = other.ok_or(Error::NoFrame)?;
 
     let (mut large, mut kept) = if layout.left_out > 0 {
@@ -409,6 +423,7 @@ fn seen_here(path: &Path, wanted: Wanted) -> Result<Seen> {
         Looking {
             apart: wanted.apart,
             with_colours: wanted.with_colours,
+            headroom: wanted.headroom,
         },
         |large, kept| Ok((vec![0; large], vec![0; kept])),
     )?;

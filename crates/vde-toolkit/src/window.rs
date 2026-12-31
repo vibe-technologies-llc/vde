@@ -994,7 +994,10 @@ impl<A: App> Window<A> {
                 self.face.tab_carried_over(self.wire.was_let_go(), now);
             }
 
-            Event::Recoloured => self.face.needs_a_frame(),
+            Event::Recoloured => {
+                self.face.app.is_lit(self.wire.light_shown().times_white());
+                self.face.needs_a_frame();
+            }
 
             Event::Focused(true) => self.face.took_the_keys(now),
             Event::Presented { .. } => {}

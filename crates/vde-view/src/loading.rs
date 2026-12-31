@@ -7,7 +7,7 @@ use std::{
 
 use parking_lot::{Condvar, Mutex};
 use vde_core::{Bytes, Picture, Pixels, Rect, Size};
-use vde_picture::{Call, Grid, Seen, Side, Wanted};
+use vde_picture::{Call, Grid, Headroom, Seen, Side, Wanted};
 use vde_toolkit::Piece;
 
 const HANDS: usize = 2;
@@ -20,6 +20,8 @@ pub struct Shown {
     pub is_moving: bool,
     pub grid: Option<Grid>,
     pub is_only_looked_at: bool,
+    pub follows_the_light: bool,
+    pub lit_for: Headroom,
     pub halvings: Arc<[Picture]>,
 }
 
@@ -49,6 +51,7 @@ struct Plan {
     being_written: HashSet<PathBuf>,
     closer: Option<(PathBuf, Vec<Piece>)>,
     changes: u64,
+    headroom: Headroom,
     is_over: bool,
 }
 
@@ -90,6 +93,10 @@ impl Shown {
         }
     }
 
+    fn is_lit_for(&self, headroom: Headroom) -> bool {
+        !self.follows_the_light || self.lit_for == headroom
+    }
+
     fn is_whole(&self) -> bool {
         self.halvings
             .first()
@@ -111,7 +118,11 @@ impl Plan {
 
         let wants_the_whole = match self.held.get(shown) {
             None => true,
-            Some(Held::Shown(held)) => !held.is_whole() && !has_closer(shown),
+
+            Some(Held::Shown(held)) => {
+                !held.is_lit_for(self.headroom) || !held.is_whole() && !has_closer(shown)
+            }
+
             Some(Held::Broken) => false,
         };
 
@@ -122,9 +133,17 @@ impl Plan {
         around
             .iter()
             .filter(is_free)
-            .find(|path| !self.held.contains_key(*path))
+            .find(|path| !self.is_ready(path))
             .cloned()
             .map(Job::Small)
+    }
+
+    fn is_ready(&self, path: &Path) -> bool {
+        match self.held.get(path) {
+            None => false,
+            Some(Held::Shown(held)) => held.is_lit_for(self.headroom),
+            Some(Held::Broken) => true,
+        }
     }
 
     fn calls_off(&self, is_off: impl Fn(&Path) -> bool) {
@@ -167,6 +186,24 @@ impl Loader {
 
         plan.calls_off(|path| !wanted.iter().any(|wanted| wanted == path));
         plan.wanted = wanted;
+        drop(plan);
+        changed.notify_all();
+    }
+
+    pub fn is_lit(&self, headroom: Headroom) {
+        let (plan, changed) = &*self.0;
+        let mut plan = plan.lock();
+
+        if std::mem::replace(&mut plan.headroom, headroom) == headroom {
+            return;
+        }
+
+        if let Some((path, _)) = &plan.closer
+            && !plan.is_ready(path)
+        {
+            plan.closer = None;
+        }
+
         drop(plan);
         changed.notify_all();
     }
@@ -227,7 +264,7 @@ fn work(shared: &(Mutex<Plan>, Condvar), told: &impl Fn(Told) -> bool) {
     let (plan, changed) = shared;
 
     loop {
-        let (job, before, call) = {
+        let (job, before, headroom, call) = {
             let mut plan = plan.lock();
 
             loop {
@@ -240,7 +277,7 @@ fn work(shared: &(Mutex<Plan>, Condvar), told: &impl Fn(Told) -> bool) {
                     let call = Call::default();
 
                     plan.in_hand.insert(path.clone(), call.clone());
-                    break (job, plan.changes, call);
+                    break (job, plan.changes, plan.headroom, call);
                 }
 
                 changed.wait(&mut plan);
@@ -249,7 +286,7 @@ fn work(shared: &(Mutex<Plan>, Condvar), told: &impl Fn(Told) -> bool) {
 
         let (Job::Whole(path) | Job::Small(path)) = &job;
 
-        do_the(&job, path, before, &call, plan, told);
+        do_the(&job, path, before, headroom, &call, plan, told);
         plan.lock().in_hand.remove(path);
         changed.notify_all();
     }
@@ -259,6 +296,7 @@ fn do_the(
     job: &Job,
     path: &Path,
     before: u64,
+    headroom: Headroom,
     call: &Call,
     plan: &Mutex<Plan>,
     told: &impl Fn(Told) -> bool,
@@ -270,6 +308,7 @@ fn do_the(
         apart: 2 * LEAST_LONG,
         with_the_large: matches!(job, Job::Whole(_)),
         with_colours: true,
+        headroom,
     };
     let Ok(Seen {
         size,
@@ -278,6 +317,7 @@ fn do_the(
         is_moving,
         grid,
         is_only_looked_at,
+        follows_the_light,
     }) = vde_picture::seen(path, wanted, call)
     else {
         if !call.is_off() && hold(plan, path, before, Held::Broken) {
@@ -293,11 +333,16 @@ fn do_the(
         is_moving,
         grid,
         is_only_looked_at,
+        follows_the_light,
+        lit_for: headroom,
         halvings: kept.iter().cloned().collect(),
     };
     let is_whole = shown.is_whole();
     let is_new = {
-        let is_held = matches!(plan.lock().held.get(path), Some(Held::Shown(_)));
+        let is_held = matches!(
+            plan.lock().held.get(path),
+            Some(Held::Shown(held)) if held.is_lit_for(headroom)
+        );
 
         !is_held && hold(plan, path, before, Held::Shown(shown))
     };
@@ -381,7 +426,7 @@ mod tests {
     use std::{
         env,
         os::fd::AsFd,
-        path::PathBuf,
+        path::{Path, PathBuf},
         process::Command,
         sync::{
             atomic::{AtomicUsize, Ordering},
@@ -392,7 +437,7 @@ mod tests {
     };
 
     use vde_core::{Rect, Size};
-    use vde_picture::{Call, Coding, Format, Playing, Side, Wanted};
+    use vde_picture::{Call, Coding, Format, Headroom, Playing, Side, Wanted};
     use vde_toolkit::render::Pages;
 
     use super::{Held, Job, LEAST_LONG, Loader, Plan, Told, cut_up};
@@ -550,6 +595,40 @@ mod tests {
     }
 
     #[test]
+    fn a_picture_with_a_gain_map_is_read_again_when_the_screen_has_another_light() {
+        let scratch = Scratch::new("lit");
+        let path = scratch.picture_with_a_map("phone.jpg", (40, 30));
+        let plain = scratch.picture("plain.png", (40, 30));
+
+        let (loader, heard) = loader();
+        let is_deep = |path: &Path| match loader.held(path) {
+            Some(Held::Shown(shown)) => shown.halvings[0].is_deep(),
+            _ => panic!("nothing is shown"),
+        };
+
+        loader.want(vec![path.clone()]);
+        next(&heard);
+
+        assert!(!is_deep(&path));
+
+        loader.is_lit(Headroom::of(4.0));
+        next(&heard);
+
+        assert!(is_deep(&path));
+
+        loader.is_lit(Headroom::NONE);
+        next(&heard);
+
+        assert!(!is_deep(&path));
+
+        loader.want(vec![plain]);
+        next(&heard);
+        loader.is_lit(Headroom::of(2.0));
+
+        assert!(heard.recv_timeout(Duration::from_millis(300)).is_err());
+    }
+
+    #[test]
     fn what_is_no_picture_is_told_to_be_broken() {
         let scratch = Scratch::new("broken");
         let path = scratch.at("broken.png");
@@ -675,6 +754,7 @@ mod tests {
             apart: 2 * LEAST_LONG,
             with_the_large,
             with_colours: false,
+            headroom: Headroom::NONE,
         };
 
         let here: Vec<_> = [&large, &small, &moving]

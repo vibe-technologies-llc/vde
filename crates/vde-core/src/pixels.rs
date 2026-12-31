@@ -44,6 +44,7 @@ pub struct Deep {
 impl Deep {
     pub const MOST_CODE: u16 = 1023;
 
+    #[inline]
     pub fn pixel_of([red, green, blue]: [u16; 3]) -> [u8; 4] {
         const OPAQUE: u32 = 3 << 30;
 
@@ -53,6 +54,7 @@ impl Deep {
         (OPAQUE | red << 20 | green << 10 | blue).to_ne_bytes()
     }
 
+    #[inline]
     pub const fn codes_of(pixel: [u8; 4]) -> [u16; 3] {
         let pixel = u32::from_ne_bytes(pixel);
         let most = Self::MOST_CODE as u32;

@@ -164,6 +164,47 @@ pub(crate) fn profile_segments(profile: &[u8], count: usize) -> Vec<Vec<u8>> {
         .collect()
 }
 
+pub(crate) fn xmp_segment(said: &str) -> Vec<u8> {
+    let xmp = format!("<x:xmpmeta><rdf:RDF><rdf:Description {said}</rdf:RDF></x:xmpmeta>");
+
+    segment(
+        0xe1,
+        &[&b"http://ns.adobe.com/xap/1.0/\0"[..], xmp.as_bytes()].concat(),
+    )
+}
+
+pub(crate) fn with_a_map(base: &[u8], before: &[Vec<u8>], map: &[u8]) -> Vec<u8> {
+    const INDEX: usize = 8 + 2 + 12 + 4;
+    const ENTRIES: usize = 32;
+
+    let head = before.concat();
+    let length_of_the_index = 4 + 4 + INDEX + ENTRIES;
+    let begins_at = 2 + head.len() + 4 + 4;
+
+    let primary = base.len() + head.len() + length_of_the_index;
+
+    let entry = |kind: u32, size: usize, offset: usize| {
+        [kind, size as u32, offset as u32, 0]
+            .map(u32::to_be_bytes)
+            .concat()
+    };
+    let index = [
+        &b"MPF\0MM\0*"[..],
+        &8_u32.to_be_bytes(),
+        &1_u16.to_be_bytes(),
+        &0xb002_u16.to_be_bytes(),
+        &7_u16.to_be_bytes(),
+        &(ENTRIES as u32).to_be_bytes(),
+        &(INDEX as u32).to_be_bytes(),
+        &0_u32.to_be_bytes(),
+        &entry(0x2003_0000, primary, 0),
+        &entry(0, map.len(), primary - begins_at),
+    ]
+    .concat();
+
+    [&base[..2], &head, &segment(0xe2, &index), &base[2..], map].concat()
+}
+
 pub(crate) fn zlib(data: &[u8]) -> Vec<u8> {
     let mut bytes = vec![0x78, 0x01];
     let mut blocks = data.chunks(usize::from(u16::MAX)).peekable();

@@ -582,6 +582,14 @@ so a see-through picture stays in eight bits, as does one whose profile `Profile
 Everyone else, the strip, the wallpaper, the lock and the login screen among them, gets eight bits, in which PQ and HLG
 are rolled off to white by BT.2390 rather than clipped. The frames of an APNG are too, from 1000 nits, as its light is not measured.
 
+**A JPEG with a gain map is as bright as the screen can** (`gain.rs` of `vde-picture`, for who asks with the screen's light past
+white). The map is found by the Multi-Picture index and read by ISO 21496-1, else Android's `hdrgm` XMP, else Apple's. By the first
+two, each channel is `(base + base offset) · 2^(W · mix(least, most, map^(1/gamma))) − bright offset`, where `W` is how far the
+screen's stops reach from the least to the most the map is made for. Apple's is `base · (1 + (H − 1) · map^2.2)`, where `H` is the
+headroom of the picture, from its XMP or the camera's notes, or that of the screen where that is less. The result is a deep picture
+in PQ. On a screen with no light past white the map is not decoded, and the base picture is shown as it always was. `vde-view` hears
+of the light by `App::is_lit` and reads such a picture again when it changes.
+
 **A picture is there before it is whole** (`vde-view`). Two threads have what is shown decoded, and then the two before and after it, so
 that a step shows what is ready. A large one is first shown from a halving of at most 4096 pixels, and what is closer comes in
 pieces of 512, each with its own halvings, of which the smallest that is large enough is drawn. Its small picture in the strip is

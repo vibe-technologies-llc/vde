@@ -54,6 +54,60 @@ impl Scratch {
         path
     }
 
+    pub fn picture_with_a_map(&self, name: &str, (width, height): (i32, i32)) -> PathBuf {
+        const SAID: &str =
+            "hdrgm:Version=\"1.0\" hdrgm:GainMapMax=\"2\" hdrgm:HDRCapacityMax=\"2\"";
+        const INDEX: usize = 8 + 2 + 12 + 4;
+        const ENTRIES: usize = 32;
+        const LENGTH_OF_THE_INDEX: usize = 4 + 4 + INDEX + ENTRIES;
+        const BEGINS_AT: usize = 2 + 4 + 4;
+
+        let path = self.at(name);
+        let base = Format::Jpeg.encoded(&shaded((width, height))).unwrap();
+        let plain_map = Format::Jpeg.encoded(&shaded((8, 8))).unwrap();
+
+        let segment = |kind: u8, body: &[u8]| {
+            let length = (body.len() as u16 + 2).to_be_bytes();
+
+            [&[0xff, kind], &length[..], body].concat()
+        };
+        let xmp = format!("http://ns.adobe.com/xap/1.0/\0<x {SAID}/>");
+
+        let map = [
+            &plain_map[..2],
+            &segment(0xe1, xmp.as_bytes()),
+            &plain_map[2..],
+        ]
+        .concat();
+        let primary = base.len() + LENGTH_OF_THE_INDEX;
+        let entry = |length: usize, offset: usize| {
+            [0, length as u32, offset as u32, 0]
+                .map(u32::to_be_bytes)
+                .concat()
+        };
+
+        let index = [
+            &b"MPF\0MM\0*"[..],
+            &8_u32.to_be_bytes(),
+            &1_u16.to_be_bytes(),
+            &0xb002_u16.to_be_bytes(),
+            &7_u16.to_be_bytes(),
+            &(ENTRIES as u32).to_be_bytes(),
+            &(INDEX as u32).to_be_bytes(),
+            &0_u32.to_be_bytes(),
+            &entry(primary, 0),
+            &entry(map.len(), primary - BEGINS_AT),
+        ]
+        .concat();
+
+        fs::write(
+            &path,
+            [&base[..2], &segment(0xe2, &index), &base[2..], &map].concat(),
+        )
+        .unwrap();
+        path
+    }
+
     pub fn deep_picture(&self, name: &str, (width, height): (u32, u32)) -> PathBuf {
         let path = self.at(name);
         let samples: Vec<u8> = (0..width * height)

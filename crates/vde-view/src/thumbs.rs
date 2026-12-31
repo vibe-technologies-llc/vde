@@ -275,7 +275,7 @@ fn rounded(mut square: Pixels) -> Pixels {
 mod tests {
     use std::{sync::mpsc::channel, time::Duration};
 
-    use vde_picture::{Call, Wanted};
+    use vde_picture::{Call, Headroom, Wanted};
 
     use super::{Side, Thumbs};
     use crate::scratch::Scratch;
@@ -322,6 +322,7 @@ mod tests {
                 apart: 4096,
                 with_the_large: false,
                 with_colours: true,
+                headroom: Headroom::NONE,
             },
             &Call::default(),
         )

@@ -10,6 +10,7 @@ use std::{
 
 use vde_core::{Chord, Key, Keypad, Modifiers, Picture, Rgb, Size};
 use vde_dates::Dates;
+use vde_picture::Headroom;
 use vde_programs::{Dress, Mimes, own_icons};
 use vde_toolkit::{
     About, App, Area, Canvas, Carried, Closer, Command, Desk, Drawn, Element, Gives, Ground, Hand,
@@ -1287,6 +1288,10 @@ impl App for Viewer {
         }
     }
 
+    fn is_lit(&mut self, times_white: f64) {
+        self.loader.is_lit(Headroom::of(times_white));
+    }
+
     fn pointer(&self) -> &'static str {
         self.crop.as_ref().map_or("default", Crop::pointer)
     }
@@ -1378,7 +1383,10 @@ impl App for Viewer {
 
     fn update(&mut self, message: Message, desk: &mut Desk<Message>) {
         match message {
-            Message::Told(Told::Held(path)) => self.see_small(&path),
+            Message::Told(Told::Held(path)) => {
+                self.closer.take_if(|(closer, _)| *closer == path);
+                self.see_small(&path);
+            }
 
             Message::Told(Told::Closer(path)) => {
                 if self.shown() == Some(&path)

@@ -217,6 +217,8 @@ pub trait App {
         false
     }
 
+    fn is_lit(&mut self, _times_white: f64) {}
+
     fn is_of_cards(&self, _leaf: &str) -> bool {
         false
     }

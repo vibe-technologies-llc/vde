@@ -230,11 +230,20 @@ fn thumbnail_in(exif: &[u8]) -> Option<Vec<u8>> {
 }
 
 fn larger_in(mpf: &[u8], begins_at: u64) -> Vec<Stored> {
+    const SHOWN_SMALL: [u32; 2] = [0x0001_0001, 0x0001_0002];
+
+    mpf_entries(mpf, begins_at)
+        .into_iter()
+        .filter(|(kind, stored)| SHOWN_SMALL.contains(kind) && stored.length <= MOST_STORED)
+        .map(|(_, stored)| stored)
+        .collect()
+}
+
+pub(crate) fn mpf_entries(mpf: &[u8], begins_at: u64) -> Vec<(u32, Stored)> {
     const ENTRIES: u16 = 0xb002;
     const EACH: usize = 16;
     const MOST_ENTRIES: usize = 16;
     const KIND: u32 = 0x00ff_ffff;
-    const SHOWN_SMALL: [u32; 2] = [0x0001_0001, 0x0001_0002];
 
     let Some((tiff, first)) = Tiff::of(mpf) else {
         return Vec::new();
@@ -260,12 +269,13 @@ fn larger_in(mpf: &[u8], begins_at: u64) -> Vec<Stored> {
                 u64::from(tiff.long(at.checked_add(8)?)?),
             );
 
-            let is_wanted = SHOWN_SMALL.contains(&kind) && offset > 0 && length <= MOST_STORED;
-
-            is_wanted.then_some(Stored {
-                at: begins_at + offset,
-                length,
-            })
+            (offset > 0).then_some((
+                kind,
+                Stored {
+                    at: begins_at + offset,
+                    length,
+                },
+            ))
         })
         .collect()
 }
