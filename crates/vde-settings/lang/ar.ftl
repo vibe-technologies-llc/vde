@@ -767,14 +767,11 @@ network-prefix = طول جزء الشبكة
 network-prefix-about = مثل 24
 network-prefix-about-v6 = مثل 64
 network-gateway = البوابة
-network-more-addresses = { $count ->
-        [zero] لا عناوين أخرى محفوظة
-        [one] عنوان آخر محفوظ
-        [two] عنوانان آخران محفوظان
-        [few] { $count } عناوين أخرى محفوظة
-        [many] { $count } عنوانًا آخر محفوظًا
-       *[other] { $count } عنوان آخر محفوظ
-    }
+network-other-address = عنوان آخر
+network-add-address = أضف عنوانًا
+network-remove-address = أزل هذا العنوان
+network-bad-other-address = اكتبه مع طوله، مثل 192.168.1.41/24
+network-bad-other-address-v6 = اكتبه مع طوله، مثل fd00::41/64
 network-dns = خوادم DNS
 network-own-dns-only = تجاهل خوادم DNS الخاصة بالشبكة
 network-proxy = الوكيل
@@ -829,6 +826,20 @@ vpn-bad-endpoint = اكتب خادمًا ومنفذه، مثل vpn.example.com:5
 vpn-bad-number = رقم من 0 إلى 65535
 vpn-bad-dns = اكتب عناوين تفصل بينها فواصل
 vpn-key-failed = تعذّر إنشاء مفتاح
+vpn-change = تغيير
+vpn-your-keys = مفاتيحك
+vpn-server-number = الخادم { $number }
+vpn-key-kept = محفوظ. اكتب غيره ليحل محله
+vpn-show-key = أظهر مفتاحه الخاص
+vpn-hide-key = أخفِه
+vpn-key-not-kept = لا يحتفظ NetworkManager بهذا المفتاح
+vpn-drop-the-key = أزله
+vpn-keep-the-key = أبقِه
+vpn-add-server = أضف خادمًا
+vpn-remove-server = أزل هذا الخادم
+vpn-same-server = لخادم آخر هذا المفتاح
+vpn-bad-name = اكتب عناوين أو نطاقات، تفصل بينها فواصل
+vpn-saved-line = حُفظ. يسري من المرة التالية التي يُشغَّل فيها.
 choose-a-certificate = اختيار شهادة أو مفتاح
 certificate-files = الشهادات والمفاتيح
 no-file-chosen = لم يُختر ملف: { $error }

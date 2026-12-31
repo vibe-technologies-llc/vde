@@ -19,9 +19,9 @@ use vde_dates::Place;
 use vde_picture::write_a_png;
 use vde_programs::{Entry, Group, Kind};
 use vde_status::{
-    Address, Around, Device, Family, Jack, Link, Lock, Medium, Method, Nearby, Network, NotJoined,
-    Player, Profile, Proxy, Radios, Saved, Shape, Sound, Sounding, Tuned, Tunnel, Values,
-    WireGuard, Wireless,
+    Address, Around, Device, Family, Jack, KeptPeer, KeptTunnel, Link, Lock, Medium, Method,
+    Nearby, Network, NotJoined, Player, Profile, Proxy, Radios, Saved, Shape, Sound, Sounding,
+    Tuned, Tunnel, Values, WireGuard, Wireless,
 };
 use vde_theme::{Appearance, Theme};
 use vde_toolkit::{
@@ -37,7 +37,10 @@ use crate::{
     pages::{
         appearance::Part,
         connections::Heard,
-        networks::{self, Networks, VpnLine},
+        networks::{
+            self, Networks, VpnLine,
+            tunnel::{self, Changing},
+        },
         panel::Remembered,
         screens::{Known, Screens},
         sound_quality::Quality,
@@ -149,13 +152,53 @@ fn around() -> Around {
             ),
             Nearby::unknown("Old printer", 20, Lock::Other),
         ],
-        tunnels: vec![Tunnel::unknown("Office"), Tunnel::unknown("Home server")],
+        tunnels: vec![a_tunnel("Office"), Tunnel::unknown("Home server")],
         saved: vec![
             Saved::unknown("Maple Street", Medium::Wireless, true),
             Saved::unknown("Wired connection 1", Medium::Wired, false),
             Saved::unknown("Station", Medium::Wireless, false),
         ],
     }
+}
+
+fn a_tunnel(name: &str) -> Tunnel {
+    let mut tunnel = Tunnel::unknown(name);
+
+    tunnel.is_wireguard = true;
+    tunnel
+}
+
+fn kept_tunnel() -> Networks {
+    let peer = |public_key: &str, endpoint: &str, has_a_preshared_key| KeptPeer {
+        public_key: public_key.to_owned(),
+        endpoint: endpoint.to_owned(),
+        allowed: vec!["10.8.0.0/24".to_owned()],
+        keepalive: 25,
+        has_a_preshared_key,
+    };
+    let read = KeptTunnel::unknown(
+        "Office",
+        Address::read("10.8.0.2/32").into_iter().collect(),
+        vec!["10.8.0.1".parse().unwrap()],
+        vec![
+            peer(
+                "3p7bfXt9wbTTW2HC7OQ1Nz+DQ8hbeGdNrfx+FG+IK08=",
+                "vpn.example.com:51820",
+                true,
+            ),
+            peer(
+                "hSDwCYkwp1R0i33ctD73Wg2/Og0mOBr066SpjqqbTmo=",
+                "backup.example.com:51820",
+                false,
+            ),
+        ],
+    );
+
+    Networks::changing(Changing::showing(a_tunnel("Office"), read))
+}
+
+fn of_the_tunnel(asked: tunnel::Asked) -> Message {
+    Message::Networks(networks::Asked::Tunnel(asked))
 }
 
 fn profile() -> Profile {
@@ -168,7 +211,7 @@ fn profile() -> Profile {
                 method: Method::Fixed,
                 address: Address::read("192.168.1.40/24"),
                 gateway: "192.168.1.1".parse().ok(),
-                more_addresses: 1,
+                other_addresses: Address::read("192.168.1.41/24").into_iter().collect(),
             },
             dns: vec!["9.9.9.9".to_owned(), "2620:fe::fe".to_owned()],
             ..Values::default()
@@ -488,6 +531,24 @@ fn scenes() -> Vec<Scene> {
             },
             Some(|| Networks::showing(profile(), false)),
         ),
+        ("tunnel", Vec::new, Some(kept_tunnel)),
+        (
+            "tunnel-wrong",
+            || {
+                vec![
+                    of_the_tunnel(tunnel::Asked::MakeAKey),
+                    of_the_tunnel(tunnel::Asked::Typed(
+                        tunnel::Line::Endpoint(0),
+                        "vpn.example.com".to_owned(),
+                    )),
+                    of_the_tunnel(tunnel::Asked::TheKey(
+                        0,
+                        Err("You may not do that".to_owned()),
+                    )),
+                ]
+            },
+            Some(kept_tunnel),
+        ),
         (
             "vpn-file",
             || {
@@ -545,9 +606,13 @@ fn the_page_of_the_network_is_drawn_in_every_look() {
             let measure = Offscreen::<Drawing>::measure_of(&renderer, &settings);
 
             let mut window = Offscreen::of(Drawing(app), &settings, measure);
-            let is_tall = scene.starts_with("vpn");
+            let height = match scene {
+                _ if scene.starts_with("vpn") => 900,
+                _ if scene.starts_with("tunnel") => 2000,
+                _ => 1500,
+            };
 
-            window.is_sized(width, if is_tall { 900 } else { 1500 });
+            window.is_sized(width, height);
             window.says(Message::Heard(Heard::Network(Some(Network {
                 link: Link::Wireless { strength: 88 },
                 name: "Maple Street".to_owned(),

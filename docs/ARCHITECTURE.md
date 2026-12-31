@@ -599,7 +599,9 @@ NetworkManager keeps those it has. A network with an account is joined with its 
 system together with the domain the server must have, or by a certificate file, unless the person switched that off with its
 warning beside it. A saved network that turns this computer away is asked for its new password where it stands, that of Wi-Fi or of the account it names, and
 only that is changed in what is kept. A WireGuard file is read as a file of a stranger: bounded in size and in what it may list, and its `PostUp`
-and like lines are never run. A new key and its public one are made by X25519 on `crypto-bigint` (`x25519.rs`).
+and like lines are never run. A new key and its public one are made by X25519 on `crypto-bigint` (`x25519.rs`). A saved tunnel is opened without its private key, which is
+asked of NetworkManager only when the person asks to see it. A save asks for the kept keys and sends them all back, as NetworkManager keeps the old ones
+only where it is sent none at all (`kept_tunnel.rs`).
 
 **What a VPN asks for as it is turned on is asked by `vde-consent`**, which is NetworkManager's secret agent (`secret_agent.rs` of `vde-status`). It hears
 NetworkManager alone, by who owns its name, asks only where it may and only for what is missing, a code with the words the server sent, and keeps nothing:

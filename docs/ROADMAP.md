@@ -208,7 +208,7 @@ the settings say so. For one in a sandbox it is a wall.
 - [S] A part of the panel taken off by carrying it off the panel, while it is being arranged.
 - [M] Settings: an OpenVPN file (`.ovpn`) read. NetworkManager's plugin imports one only as a library inside the program that asks, never over D-Bus,
   so VDE would read the file itself into what that plugin keeps.
-- [S] Settings → Network: a saved WireGuard tunnel opened and changed, and a second fixed address of a network, which is kept but not shown.
+- [S] Settings → Network: the port a saved WireGuard tunnel listens on and its MTU, which are kept as they are but not shown.
 - [S] Settings → People: logging in by oneself, once `vde-dm` can do it.
 - [S] One's own password changed without AccountsService, which would mean driving `passwd` by the words of whatever PAM asks.
 - [S] Settings → People: those who have never logged in here and are not in `/etc/passwd`, such as people of `systemd-homed` or of a company.

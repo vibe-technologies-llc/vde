@@ -26,7 +26,7 @@ const DNS_DATA: &str = "dns-data";
 const DNS_SEARCH: &str = "dns-search";
 const IGNORES_DNS: &str = "ignore-auto-dns";
 
-type Addresses = Vec<HashMap<String, OwnedVariant>>;
+pub(crate) type Addresses = Vec<HashMap<String, OwnedVariant>>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Medium {
@@ -71,7 +71,7 @@ pub struct Family {
     pub method: Method,
     pub address: Option<Address>,
     pub gateway: Option<IpAddr>,
-    pub more_addresses: usize,
+    pub other_addresses: Vec<Address>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -345,13 +345,12 @@ impl Family {
             Some("disabled") => Method::Off,
             Some(other) => Method::Other(other.to_owned()),
         };
-        let addresses = addresses_of(group, is_v4);
-        let first = addresses.first().and_then(|address| {
-            let ip = taken::<String>(address, "address")?.parse().ok()?;
-            let prefix = u8::try_from(taken::<u32>(address, "prefix")?).ok()?;
+        let mut addresses = addresses_of(group, is_v4).into_iter();
 
-            Some(Address { ip, prefix })
-        });
+        let first = addresses.next().and_then(|address| address_in(&address));
+        let others = addresses
+            .filter_map(|address| address_in(&address))
+            .collect();
         let gateway = taken::<String>(group, GATEWAY)
             .and_then(|gateway| gateway.parse().ok())
             .or_else(|| old_gateway(group, is_v4));
@@ -360,7 +359,7 @@ impl Family {
             method,
             address: first,
             gateway,
-            more_addresses: addresses.len().saturating_sub(1),
+            other_addresses: others,
         }
     }
 
@@ -388,37 +387,21 @@ impl Family {
             }
         }
 
-        let is_another_place = self.address != after.address || self.gateway != after.gateway;
+        let is_another_place = self.address != after.address
+            || self.gateway != after.gateway
+            || self.other_addresses != after.other_addresses;
 
         if after.method != Method::Fixed || !(is_another_method || is_another_place) {
             return Ok(());
         }
 
-        let mut addresses = addresses_of(group, is_v4);
-
-        if let Some(address) = after.address {
-            if addresses.is_empty() {
-                addresses.push(HashMap::new());
-            }
-
-            let first = &mut addresses[0];
-
-            put(first, "address", address.ip.to_string())?;
-            put(first, "prefix", u32::from(address.prefix))?;
-        }
-
-        let addresses: Vec<HashMap<String, Variant<'static>>> = addresses
+        let wanted: Vec<Address> = after
+            .address
             .into_iter()
-            .map(|address| {
-                address
-                    .into_iter()
-                    .map(|(key, value)| (key, Variant::from(value)))
-                    .collect()
-            })
+            .chain(after.other_addresses.iter().copied())
             .collect();
 
-        put(group, ADDRESS_DATA, addresses)?;
-        group.remove(ADDRESSES);
+        put_the_addresses(group, &wanted, is_v4)?;
 
         match after.gateway {
             Some(gateway) => put(group, GATEWAY, gateway.to_string())?,
@@ -430,6 +413,63 @@ impl Family {
 
         Ok(())
     }
+}
+
+pub(crate) fn address_in(entry: &HashMap<String, OwnedVariant>) -> Option<Address> {
+    let ip = taken::<String>(entry, "address")?.parse().ok()?;
+    let prefix = u8::try_from(taken::<u32>(entry, "prefix")?).ok()?;
+
+    Some(Address { ip, prefix })
+}
+
+pub(crate) fn put_the_addresses(
+    group: &mut Said,
+    wanted: &[Address],
+    is_v4: bool,
+) -> zbus::Result<()> {
+    let mut before: Vec<Option<HashMap<String, OwnedVariant>>> =
+        addresses_of(group, is_v4).into_iter().map(Some).collect();
+
+    let mut kept: Vec<Option<HashMap<String, OwnedVariant>>> = wanted
+        .iter()
+        .map(|address| {
+            before
+                .iter_mut()
+                .find(|entry| entry.as_ref().and_then(address_in) == Some(*address))
+                .and_then(Option::take)
+        })
+        .collect();
+
+    for (at, entry) in kept.iter_mut().enumerate() {
+        if entry.is_none() {
+            *entry = before.get_mut(at).and_then(Option::take);
+        }
+    }
+
+    let addresses = kept
+        .into_iter()
+        .zip(wanted)
+        .map(|(entry, address)| {
+            let mut entry = entry.unwrap_or_default();
+
+            put(&mut entry, "address", address.ip.to_string())?;
+            put(&mut entry, "prefix", u32::from(address.prefix))?;
+
+            Ok(entry
+                .into_iter()
+                .map(|(key, value)| (key, Variant::from(value)))
+                .collect())
+        })
+        .collect::<zbus::Result<Vec<HashMap<String, Variant<'static>>>>>()?;
+
+    group.remove(ADDRESSES);
+
+    if addresses.is_empty() {
+        group.remove(ADDRESS_DATA);
+        return Ok(());
+    }
+
+    put(group, ADDRESS_DATA, addresses)
 }
 
 pub fn is_a_server(text: &str) -> Option<bool> {
@@ -452,7 +492,7 @@ pub fn is_a_server(text: &str) -> Option<bool> {
         .map(|address| address.is_ipv4())
 }
 
-fn put<'a>(
+pub(crate) fn put<'a>(
     group: &mut HashMap<String, OwnedVariant>,
     key: &str,
     value: impl Into<Variant<'a>>,
@@ -461,7 +501,7 @@ fn put<'a>(
     Ok(())
 }
 
-fn servers_of(group: &Said, is_v4: bool) -> Vec<String> {
+pub(crate) fn servers_of(group: &Said, is_v4: bool) -> Vec<String> {
     if let Some(servers) = taken::<Vec<String>>(group, DNS_DATA) {
         return servers;
     }
@@ -482,7 +522,11 @@ fn servers_of(group: &Said, is_v4: bool) -> Vec<String> {
         .collect()
 }
 
-fn put_the_servers(group: &mut Said, servers: &[String], is_v4: bool) -> zbus::Result<()> {
+pub(crate) fn put_the_servers(
+    group: &mut Said,
+    servers: &[String],
+    is_v4: bool,
+) -> zbus::Result<()> {
     let has_data = group.contains_key(DNS_DATA);
     let are_plain = servers
         .iter()
@@ -518,7 +562,7 @@ fn put_the_servers(group: &mut Said, servers: &[String], is_v4: bool) -> zbus::R
     put(group, DNS, servers)
 }
 
-fn addresses_of(group: &Said, is_v4: bool) -> Addresses {
+pub(crate) fn addresses_of(group: &Said, is_v4: bool) -> Addresses {
     if let Some(addresses) = taken::<Addresses>(group, ADDRESS_DATA) {
         return addresses;
     }
@@ -606,6 +650,7 @@ mod tests {
     use crate::{
         address::Address,
         around::tests::{Done, HOME, Settings, WIRED, has_secrets, reached},
+        said::taken,
         served::NotDone,
     };
 
@@ -646,13 +691,13 @@ mod tests {
                     method: Method::Fixed,
                     address: address("10.0.0.2/24"),
                     gateway: None,
-                    more_addresses: 0,
+                    other_addresses: Vec::new(),
                 },
                 v6: Family {
                     method: Method::Fixed,
                     address: address("fd00::2/64"),
                     gateway: None,
-                    more_addresses: 0,
+                    other_addresses: Vec::new(),
                 },
                 dns: vec!["1.1.1.1".to_owned()],
                 ignores_the_networks_dns: false,
@@ -700,7 +745,7 @@ mod tests {
             method: Method::Fixed,
             address: address("192.168.1.20/24"),
             gateway: ip("192.168.1.1"),
-            more_addresses: 0,
+            other_addresses: Vec::new(),
         };
         values.dns = vec!["9.9.9.9".to_owned(), "2620:fe::fe".to_owned()];
         values.ignores_the_networks_dns = true;
@@ -809,7 +854,7 @@ mod tests {
 
         assert_eq!(values.v4.address, address("10.0.0.2/24"));
         assert_eq!(values.v4.gateway, ip("10.0.0.1"));
-        assert_eq!(values.v4.more_addresses, 1);
+        assert_eq!(values.v4.other_addresses, address("10.0.0.3/24").as_slice());
 
         let made = changed(&settings, |values| {
             values.v4.address = address("10.0.0.9/16")
@@ -818,8 +863,80 @@ mod tests {
 
         assert_eq!(read.v4.address, address("10.0.0.9/16"));
         assert_eq!(read.v4.gateway, ip("10.0.0.1"));
-        assert_eq!(read.v4.more_addresses, 1);
+        assert_eq!(read.v4.other_addresses, address("10.0.0.3/24").as_slice());
         assert!(!made["ipv4"].contains_key("addresses"));
+    }
+
+    #[test]
+    fn a_second_address_is_changed_added_and_taken_away_and_keeps_what_was_said_of_it() {
+        let entry = |text: &str, label: &str| {
+            let address = address(text).unwrap();
+            let mut entry = HashMap::from([
+                ("address".to_owned(), Variant::from(address.ip.to_string())),
+                (
+                    "prefix".to_owned(),
+                    Variant::from(u32::from(address.prefix)),
+                ),
+            ]);
+
+            if !label.is_empty() {
+                entry.insert("label".to_owned(), Variant::from(label.to_owned()));
+            }
+
+            entry
+        };
+        let settings = settings_of(vec![
+            ("method", value("manual")),
+            (
+                "address-data",
+                value(vec![
+                    entry("10.0.0.2/24", "first"),
+                    entry("10.0.0.3/24", "second"),
+                ]),
+            ),
+        ]);
+        let labels = |made: &Settings| -> Vec<(String, Option<String>)> {
+            super::addresses_of(&made["ipv4"], true)
+                .iter()
+                .map(|entry| {
+                    (
+                        super::address_in(entry).unwrap().to_string(),
+                        taken(entry, "label"),
+                    )
+                })
+                .collect()
+        };
+        let of = |text: &str, label: Option<&str>| (text.to_owned(), label.map(str::to_owned));
+
+        assert_eq!(
+            Values::of(&settings).v4.other_addresses,
+            address("10.0.0.3/24").as_slice()
+        );
+
+        let changed_and_added = changed(&settings, |values| {
+            values.v4.other_addresses = ["10.0.0.4/16", "10.0.0.5/32"]
+                .into_iter()
+                .filter_map(address)
+                .collect();
+        });
+
+        assert_eq!(
+            labels(&changed_and_added),
+            [
+                of("10.0.0.2/24", Some("first")),
+                of("10.0.0.4/16", Some("second")),
+                of("10.0.0.5/32", None),
+            ]
+        );
+
+        let taken_away = changed(&changed_and_added, |values| {
+            values.v4.other_addresses.remove(0);
+        });
+
+        assert_eq!(
+            labels(&taken_away),
+            [of("10.0.0.2/24", Some("first")), of("10.0.0.5/32", None),]
+        );
     }
 
     #[test]

@@ -759,10 +759,11 @@ network-prefix = Length of the network part
 network-prefix-about = Such as 24
 network-prefix-about-v6 = Such as 64
 network-gateway = Gateway
-network-more-addresses = { $count ->
-        [one] { $count } more address is kept
-       *[other] { $count } more addresses are kept
-    }
+network-other-address = Another address
+network-add-address = Add an address
+network-remove-address = Remove this address
+network-bad-other-address = Type it with its length, such as 192.168.1.41/24
+network-bad-other-address-v6 = Type it with its length, such as fd00::41/64
 network-dns = DNS servers
 network-own-dns-only = Ignore the network's DNS servers
 network-proxy = Proxy
@@ -817,6 +818,20 @@ vpn-bad-endpoint = Type a server and its port, such as vpn.example.com:51820
 vpn-bad-number = A number from 0 to 65535
 vpn-bad-dns = Type addresses, with commas between them
 vpn-key-failed = A key could not be made
+vpn-change = Change
+vpn-your-keys = Your keys
+vpn-server-number = Server { $number }
+vpn-key-kept = Kept. Type another to replace it
+vpn-show-key = Show the private key it has
+vpn-hide-key = Hide it
+vpn-key-not-kept = NetworkManager does not keep this key
+vpn-drop-the-key = Take it away
+vpn-keep-the-key = Keep it
+vpn-add-server = Add a server
+vpn-remove-server = Remove this server
+vpn-same-server = Another server has this key
+vpn-bad-name = Type addresses or domains, with commas between them
+vpn-saved-line = Saved. It counts from the next time it is turned on.
 choose-a-certificate = Choose a certificate or key
 certificate-files = Certificates and keys
 no-file-chosen = No file was chosen: { $error }

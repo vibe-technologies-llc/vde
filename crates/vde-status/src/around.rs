@@ -62,6 +62,7 @@ pub struct Nearby {
 pub struct Tunnel {
     pub name: String,
     pub is_open: bool,
+    pub is_wireguard: bool,
     kept: OwnedObjectPath,
     active: Option<OwnedObjectPath>,
 }
@@ -334,12 +335,21 @@ impl Nearby {
 
 impl Tunnel {
     pub fn unknown(name: impl Into<String>) -> Self {
+        Self::kept_at(name.into(), OwnedObjectPath::default())
+    }
+
+    pub(crate) fn kept_at(name: String, kept: OwnedObjectPath) -> Self {
         Self {
-            name: name.into(),
+            name,
             is_open: false,
-            kept: OwnedObjectPath::default(),
+            is_wireguard: false,
+            kept,
             active: None,
         }
+    }
+
+    pub(crate) const fn kept(&self) -> &OwnedObjectPath {
+        &self.kept
     }
 
     pub fn open_or_close(self, ended: impl FnOnce(Result<(), NotJoined>) + Send + 'static) {
@@ -482,6 +492,7 @@ impl Around {
             .map(|kept| Tunnel {
                 name: kept.name.clone(),
                 is_open: active.contains_key(&kept.path),
+                is_wireguard: kept.kind == "wireguard",
                 kept: kept.path.clone(),
                 active: active.get(&kept.path).cloned(),
             })
@@ -854,6 +865,11 @@ pub(crate) mod tests {
     const NEW: &str = "/org/freedesktop/NetworkManager/Settings/9";
     const JOINING: &str = "/org/freedesktop/NetworkManager/ActiveConnection/9";
     pub(crate) const WORKS: &str = "right password";
+    pub(crate) const PRIVATE: &str = "dwdtCnMYpX08FsFyUbJmRd9ML4frwJkqsXf7pR25LCo=";
+    pub(crate) const NEW_PRIVATE: &str = "XasIfmJKikt54X+Lg4AO5m87sSkmGLb9HC+LJ/+I4Os=";
+    pub(crate) const PEER_KEY: &str = "3p7bfXt9wbTTW2HC7OQ1Nz+DQ8hbeGdNrfx+FG+IK08=";
+    pub(crate) const OTHER_KEY: &str = "hSDwCYkwp1R0i33ctD73Wg2/Og0mOBr066SpjqqbTmo=";
+    pub(crate) const PRESHARED: &str = "/UwcSPg38hW/D9Y3tcS1FOV0K1wuURMbS0sesJEP5ak=";
     const SECRETS: [(&str, &str); 4] = [
         ("802-11-wireless-security", "psk"),
         ("802-1x", "password"),
@@ -943,6 +959,10 @@ pub(crate) mod tests {
                 None => Ok(()),
             }
         }
+    }
+
+    fn peers_in(tunnel: &HashMap<String, OwnedVariant>) -> Vec<HashMap<String, OwnedVariant>> {
+        Vec::<HashMap<String, OwnedVariant>>::try_from(tunnel["peers"].clone()).unwrap()
     }
 
     fn secret_of(settings: &Settings, group: &str, key: &str) -> Option<String> {
@@ -1082,7 +1102,50 @@ pub(crate) mod tests {
                 }
             }
 
+            if let Some(tunnel) = settings.get_mut("wireguard")
+                && tunnel.contains_key("peers")
+            {
+                let peers = peers_in(tunnel)
+                    .into_iter()
+                    .map(|mut peer| {
+                        peer.remove("preshared-key");
+                        peer
+                    })
+                    .collect();
+
+                tunnel.insert("peers".to_owned(), dict_list(peers));
+            }
+
             settings
+        }
+
+        fn get_secrets(&self, setting: String) -> fdo::Result<Settings> {
+            self.done.allows()?;
+            self.done.add(format!("secrets:{}", self.name));
+
+            let kept = self.settings.lock();
+            let Some(group) = kept.get(&setting) else {
+                return Ok(Settings::new());
+            };
+            let mut secrets = HashMap::new();
+
+            if let Some(key) = group.get("private-key") {
+                secrets.insert("private-key".to_owned(), key.clone());
+            }
+
+            if group.contains_key("peers") {
+                let peers = peers_in(group)
+                    .into_iter()
+                    .map(|mut peer| {
+                        peer.retain(|key, _| key == "public-key" || key == "preshared-key");
+                        peer
+                    })
+                    .collect();
+
+                secrets.insert("peers".to_owned(), dict_list(peers));
+            }
+
+            Ok(HashMap::from([(setting, secrets)]))
         }
 
         #[zbus(name = "Update2")]
@@ -1249,6 +1312,50 @@ pub(crate) mod tests {
         settings
     }
 
+    fn office_settings() -> Settings {
+        let mut settings = kept("Office", "wireguard");
+        let peer = HashMap::from([
+            ("public-key".to_owned(), said(PEER_KEY)),
+            ("preshared-key".to_owned(), said(PRESHARED)),
+            ("preshared-key-flags".to_owned(), said(0_u32)),
+            ("endpoint".to_owned(), said("vpn.example.com:51820")),
+            ("allowed-ips".to_owned(), said(vec!["10.8.0.0/24"])),
+            ("persistent-keepalive".to_owned(), said(25_u32)),
+            ("a-key-of-the-future".to_owned(), said(7_u32)),
+        ]);
+        let address = HashMap::from([
+            ("address".to_owned(), said("10.8.0.2")),
+            ("prefix".to_owned(), said(32_u32)),
+        ]);
+
+        settings.remove("802-11-wireless");
+        settings.insert(
+            "wireguard".to_owned(),
+            HashMap::from([
+                ("private-key".to_owned(), said(PRIVATE)),
+                ("listen-port".to_owned(), said(51820_u32)),
+                ("peers".to_owned(), dict_list(vec![peer])),
+            ]),
+        );
+        settings.insert(
+            "ipv4".to_owned(),
+            HashMap::from([
+                ("method".to_owned(), said("manual")),
+                ("address-data".to_owned(), dict_list(vec![address])),
+                (
+                    "dns".to_owned(),
+                    said(vec![u32::from_ne_bytes([10, 8, 0, 1])]),
+                ),
+                ("dns-search".to_owned(), said(vec!["corp.example"])),
+            ]),
+        );
+        settings.insert(
+            "ipv6".to_owned(),
+            HashMap::from([("method".to_owned(), said("disabled"))]),
+        );
+        settings
+    }
+
     fn work_settings() -> Settings {
         let mut settings = kept("Work", "802-11-wireless");
 
@@ -1336,7 +1443,7 @@ pub(crate) mod tests {
                     OFFICE,
                     Kept {
                         name: "office",
-                        settings: Arc::new(Mutex::new(kept("Office", "wireguard"))),
+                        settings: Arc::new(Mutex::new(office_settings())),
                         done: done.clone(),
                     },
                 )

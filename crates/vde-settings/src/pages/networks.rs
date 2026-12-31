@@ -1,3 +1,5 @@
+pub mod tunnel;
+
 use std::{
     env,
     net::{IpAddr, Ipv4Addr, Ipv6Addr},
@@ -32,6 +34,7 @@ pub enum Line {
     Address(Of),
     Prefix(Of),
     Gateway(Of),
+    Other(Of, usize),
     Dns,
     Pac,
 }
@@ -56,6 +59,8 @@ pub enum Asked {
     Metered(Metered),
     Method(Of, Method),
     Typed(Line, String),
+    AddAddress(Of),
+    RemoveAddress(Of, usize),
     OwnDnsOnly(bool),
     Proxy(bool),
     Save,
@@ -68,6 +73,8 @@ pub enum Asked {
     AskToRemove(Box<Tunnel>),
     Remove(Box<Tunnel>),
     Removed(Result<(), String>),
+    OpenTunnel(Box<Tunnel>),
+    Tunnel(tunnel::Asked),
     ChooseAVpnFile,
     ReadVpn(Box<Result<WireGuard, String>>),
     AddByHand,
@@ -87,6 +94,7 @@ struct EditedFamily {
     address: String,
     prefix: String,
     gateway: String,
+    others: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -139,6 +147,7 @@ struct Adding {
 #[derive(Default)]
 pub struct Networks {
     open: Option<Open>,
+    changing: Option<tunnel::Changing>,
     adding: Option<Adding>,
     failed: Option<String>,
     turn: u64,
@@ -166,6 +175,10 @@ impl Of {
     fn address(self, text: &str) -> Option<IpAddr> {
         text.trim().parse().ok().filter(|ip| self.is_of(*ip))
     }
+
+    fn other_address(self, text: &str) -> Option<Address> {
+        Address::read(text).filter(|address| text.contains('/') && self.is_of(address.ip))
+    }
 }
 
 impl EditedFamily {
@@ -184,6 +197,11 @@ impl EditedFamily {
                 .gateway
                 .map(|gateway| gateway.to_string())
                 .unwrap_or_default(),
+            others: family
+                .other_addresses
+                .iter()
+                .map(Address::to_string)
+                .collect(),
         }
     }
 
@@ -208,7 +226,12 @@ impl EditedFamily {
                 prefix: Address::prefix_of(ip, &self.prefix)?,
             }),
             gateway,
-            more_addresses: before.more_addresses,
+            other_addresses: self
+                .others
+                .iter()
+                .filter(|typed| !typed.trim().is_empty())
+                .map(|typed| of.other_address(typed))
+                .collect::<Option<_>>()?,
         })
     }
 }
@@ -250,8 +273,15 @@ impl Edited {
             Line::Dns,
             Line::Pac,
         ];
+        let others = [Of::V4, Of::V6]
+            .into_iter()
+            .flat_map(|of| (0..self.family(of).others.len()).map(move |at| Line::Other(of, at)));
 
-        if lines.into_iter().any(|line| self.trouble(line).is_some()) {
+        if lines
+            .into_iter()
+            .chain(others)
+            .any(|line| self.trouble(line).is_some())
+        {
             return None;
         }
 
@@ -289,6 +319,17 @@ impl Edited {
 
                 (is_fixed(of) && !typed.is_empty() && of.address(typed).is_none())
                     .then(|| words::network_bad_gateway().to_owned())
+            }
+
+            Line::Other(of, at) => {
+                let typed = self.family(of).others.get(at)?.trim();
+
+                (is_fixed(of) && !typed.is_empty() && of.other_address(typed).is_none()).then(
+                    || match of {
+                        Of::V4 => words::network_bad_other_address().to_owned(),
+                        Of::V6 => words::network_bad_other_address_v6().to_owned(),
+                    },
+                )
             }
 
             Line::Dns => listed(&self.dns).iter().find_map(|server| {
@@ -456,8 +497,17 @@ impl Networks {
         }
     }
 
+    #[cfg(test)]
+    pub fn changing(changing: tunnel::Changing) -> Self {
+        Self {
+            changing: Some(changing),
+            ..Self::default()
+        }
+    }
+
     pub fn leave(&mut self) {
         self.open = None;
+        self.changing = None;
         self.adding = None;
         self.failed = None;
         self.turn += 1;
@@ -475,6 +525,7 @@ impl Networks {
 
             Asked::Back => {
                 self.open = None;
+                self.changing = None;
                 self.turn += 1;
             }
 
@@ -555,7 +606,32 @@ impl Networks {
                 });
             }
 
-            Asked::Removed(done) => self.failed = done.err(),
+            Asked::Removed(done) => match (done, &mut self.changing) {
+                (Ok(()), _) => {
+                    self.changing = None;
+                    self.failed = None;
+                }
+
+                (Err(why), Some(changing)) => changing.fail(why),
+                (Err(why), None) => self.failed = Some(why),
+            },
+
+            Asked::OpenTunnel(of) => {
+                self.turn += 1;
+                self.failed = None;
+
+                let changing = tunnel::Changing::of(*of);
+
+                changing.read(self.turn, desk.post());
+                self.changing = Some(changing);
+            }
+
+            Asked::Tunnel(asked) => {
+                if let Some(changing) = &mut self.changing {
+                    changing.take(asked, self.turn, desk);
+                }
+            }
+
             Asked::ChooseAVpnFile => choose_a_vpn_file(desk.post()),
 
             Asked::ReadVpn(read) => match *read {
@@ -679,11 +755,25 @@ impl Networks {
                     Line::Address(of) => &mut of.family_of(edited).address,
                     Line::Prefix(of) => &mut of.family_of(edited).prefix,
                     Line::Gateway(of) => &mut of.family_of(edited).gateway,
+                    Line::Other(of, at) => match of.family_of(edited).others.get_mut(at) {
+                        Some(other) => other,
+                        None => return,
+                    },
                     Line::Dns => &mut edited.dns,
                     Line::Pac => &mut edited.pac,
                 };
 
                 *typed = text;
+            }
+
+            Asked::AddAddress(of) => of.family_of(edited).others.push(String::new()),
+
+            Asked::RemoveAddress(of, at) => {
+                let others = &mut of.family_of(edited).others;
+
+                if at < others.len() {
+                    others.remove(at);
+                }
             }
 
             _ => return,
@@ -856,6 +946,11 @@ fn removal(tunnel: Tunnel) -> Question<Message> {
 }
 
 pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {
+    if let Some(changing) = &app.networks.changing {
+        sheet.free("", changing.view());
+        return;
+    }
+
     if let Some(open) = &app.networks.open {
         sheet.free("", details(open));
         return;
@@ -942,9 +1037,17 @@ fn tunnel_row(tunnel: &Tunnel) -> Element<Message> {
         menu: Some(menu),
         ..Plate::of(sign, &tunnel.name)
     });
+    let change = if tunnel.is_wireguard {
+        let open = Message::Networks(Asked::OpenTunnel(Box::new(tunnel.clone())));
+
+        Element::icon(Icon::Pencil, Some(open)).told(words::vpn_change())
+    } else {
+        Element::icon(Icon::Blank, None)
+    };
 
     Element::row(vec![
         plate,
+        change,
         Element::icon(Icon::Trash, Some(remove)).told(words::vpn_remove()),
     ])
 }
@@ -959,7 +1062,7 @@ fn details(open: &Open) -> Element<Message> {
     ]);
     let mut parts = vec![head];
 
-    let profile = match &open.profile {
+    match &open.profile {
         None => {
             parts.push(Element::toned(words::network_reading(), Tone::Faint));
             return Element::column(parts);
@@ -970,8 +1073,9 @@ fn details(open: &Open) -> Element<Message> {
             return Element::column(parts);
         }
 
-        Some(Ok(profile)) => profile,
-    };
+        Some(Ok(_)) => {}
+    }
+
     let edited = &open.edited;
     let metered = [
         (words::network_as_it_says(), Metered::AsTheNetworkSays),
@@ -997,12 +1101,9 @@ fn details(open: &Open) -> Element<Message> {
         ),
     ]));
 
-    for (of, name, more) in [
-        (Of::V4, "IPv4", profile.values.v4.more_addresses),
-        (Of::V6, "IPv6", profile.values.v6.more_addresses),
-    ] {
+    for (of, name) in [(Of::V4, "IPv4"), (Of::V6, "IPv6")] {
         parts.push(Element::label(name));
-        parts.push(Element::Rows(family_rows(open, of, more)));
+        parts.push(Element::Rows(family_rows(open, of)));
     }
 
     parts.push(Element::label("DNS"));
@@ -1069,7 +1170,7 @@ fn details(open: &Open) -> Element<Message> {
     Element::column(parts)
 }
 
-fn family_rows(open: &Open, of: Of, more: usize) -> Vec<Element<Message>> {
+fn family_rows(open: &Open, of: Of) -> Vec<Element<Message>> {
     let edited = open.edited.family(of);
     let mut methods = vec![
         (words::network_automatic(), Method::Automatic),
@@ -1110,12 +1211,14 @@ fn family_rows(open: &Open, of: Of, more: usize) -> Vec<Element<Message>> {
             line_row(open, words::network_gateway(), "", Line::Gateway(of)),
         ]);
 
-        if more > 0 {
-            rows.push(Element::prose(
-                words::network_more_addresses(more),
-                Tone::Faint,
-            ));
-        }
+        rows.extend((0..edited.others.len()).map(|at| other_row(open, of, at)));
+        rows.push(Element::row(vec![
+            Element::Spread,
+            Element::button(
+                words::network_add_address(),
+                Message::Networks(Asked::AddAddress(of)),
+            ),
+        ]));
     }
 
     rows
@@ -1153,24 +1256,59 @@ fn drops<T: PartialEq + Clone + 'static>(
     }
 }
 
+fn other_row(open: &Open, of: Of, at: usize) -> Element<Message> {
+    let remove = Element::icon(
+        Icon::Trash,
+        Some(Message::Networks(Asked::RemoveAddress(of, at))),
+    )
+    .told(words::network_remove_address());
+    let row = line_row(
+        open,
+        words::network_other_address(),
+        "",
+        Line::Other(of, at),
+    );
+
+    Element::row(vec![row, remove])
+}
+
 fn line_row(open: &Open, name: &str, about: &str, line: Line) -> Element<Message> {
     let edited = &open.edited;
+    let other = |of: Of, at: usize| {
+        let key = match of {
+            Of::V4 => format!("v4 other {at}"),
+            Of::V6 => format!("v6 other {at}"),
+        };
+        let text = edited
+            .family(of)
+            .others
+            .get(at)
+            .cloned()
+            .unwrap_or_default();
+
+        (key, text)
+    };
+    let fixed = |key: &str, text: &String| (key.to_owned(), text.clone());
+
     let (key, text) = match line {
-        Line::Address(Of::V4) => ("v4 address", &edited.v4.address),
-        Line::Address(Of::V6) => ("v6 address", &edited.v6.address),
-        Line::Prefix(Of::V4) => ("v4 prefix", &edited.v4.prefix),
-        Line::Prefix(Of::V6) => ("v6 prefix", &edited.v6.prefix),
-        Line::Gateway(Of::V4) => ("v4 gateway", &edited.v4.gateway),
-        Line::Gateway(Of::V6) => ("v6 gateway", &edited.v6.gateway),
-        Line::Dns => ("dns servers", &edited.dns),
-        Line::Pac => ("pac address", &edited.pac),
+        Line::Other(of, at) => other(of, at),
+        Line::Address(Of::V4) => fixed("v4 address", &edited.v4.address),
+        Line::Address(Of::V6) => fixed("v6 address", &edited.v6.address),
+        Line::Prefix(Of::V4) => fixed("v4 prefix", &edited.v4.prefix),
+        Line::Prefix(Of::V6) => fixed("v6 prefix", &edited.v6.prefix),
+        Line::Gateway(Of::V4) => fixed("v4 gateway", &edited.v4.gateway),
+        Line::Gateway(Of::V6) => fixed("v6 gateway", &edited.v6.gateway),
+        Line::Dns => fixed("dns servers", &edited.dns),
+        Line::Pac => fixed("pac address", &edited.pac),
     };
     let field = Typing {
-        key: key.to_owned(),
-        text: text.clone(),
+        key,
+        text,
         unless_typed: match line {
             Line::Dns => "9.9.9.9, 2620:fe::fe".to_owned(),
             Line::Pac => words::network_pac_from_the_network().to_owned(),
+            Line::Other(Of::V4, _) => "192.168.1.41/24".to_owned(),
+            Line::Other(Of::V6, _) => "fd00::41/64".to_owned(),
             _ => String::new(),
         },
         icon: None,
@@ -1489,7 +1627,10 @@ mod tests {
                 method: Method::Fixed,
                 address: vde_status::Address::read("10.0.0.2/24"),
                 gateway: "10.0.0.1".parse().ok(),
-                more_addresses: 2,
+                other_addresses: ["10.0.0.3/24", "10.0.0.4/24"]
+                    .into_iter()
+                    .filter_map(vde_status::Address::read)
+                    .collect(),
             },
             v6: Family {
                 method: Method::Other("ignore".to_owned()),
@@ -1580,6 +1721,41 @@ mod tests {
             vde_status::Address::read("192.168.1.5/16")
         );
         assert_eq!(changed.v4.gateway, None);
+    }
+
+    #[test]
+    fn a_further_address_is_added_changed_and_taken_away_and_one_without_a_length_is_told() {
+        let mut page = opened(values());
+        let others = |page: &Networks| -> Vec<String> {
+            open(page)
+                .changed()
+                .unwrap()
+                .v4
+                .other_addresses
+                .iter()
+                .map(ToString::to_string)
+                .collect()
+        };
+
+        page.edit(Asked::RemoveAddress(Of::V4, 0));
+
+        assert_eq!(others(&page), ["10.0.0.4/24"]);
+
+        page.edit(Asked::AddAddress(Of::V4));
+
+        assert_eq!(others(&page), ["10.0.0.4/24"]);
+
+        for wrong in ["10.0.0.9", "fd00::9/64", "10.0.0.9/40"] {
+            typed(&mut page, Line::Other(Of::V4, 1), wrong);
+
+            assert!(trouble(&page, Line::Other(Of::V4, 1)).is_some(), "{wrong}");
+            assert_eq!(open(&page).changed(), None);
+        }
+
+        typed(&mut page, Line::Other(Of::V4, 1), "10.0.0.9/16");
+
+        assert!(trouble(&page, Line::Other(Of::V4, 1)).is_none());
+        assert_eq!(others(&page), ["10.0.0.4/24", "10.0.0.9/16"]);
     }
 
     #[test]

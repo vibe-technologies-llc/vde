@@ -1,0 +1,919 @@
+use std::{net::IpAddr, rc::Rc};
+
+use vde_core::Secret;
+use vde_status::{
+    Domain, KeptPeer, KeptTunnel, PeerChange, Preshared, Tunnel, TunnelChange, WireGuardKey,
+    endpoint,
+};
+use vde_toolkit::{
+    Button, Desk, Element, Post, SecretTyping, Tone, Typing,
+    widgets::{Icon, Size},
+};
+use vde_words::common;
+
+use super::{Asked as Network, addresses_of, labelled, listed, with_trouble};
+use crate::{Message, words};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Line {
+    Name,
+    Addresses,
+    Dns,
+    ServerKey(usize),
+    Endpoint(usize),
+    Allowed(usize),
+    Keepalive(usize),
+}
+
+#[derive(Clone, Debug)]
+pub enum Asked {
+    Read(u64, Box<Result<KeptTunnel, String>>),
+    Typed(Line, String),
+    PrivateKey(Secret),
+    MakeAKey,
+    ShowTheKey,
+    TheKey(u64, Result<Option<Secret>, String>),
+    HideTheKey,
+    CopyThePublicKey,
+    PresharedKey(usize, Secret),
+    DropThePresharedKey(usize, bool),
+    AddServer,
+    RemoveServer(usize),
+    Save,
+    Saved(u64, Box<Result<KeptTunnel, String>>),
+    UseNow,
+    Used(u64, Result<(), String>),
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct TypedPeer {
+    was: Option<String>,
+    public_key: String,
+    endpoint: String,
+    allowed: String,
+    keepalive: String,
+    preshared: Secret,
+    has_a_preshared_key: bool,
+    drops_the_preshared_key: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Typed {
+    name: String,
+    addresses: String,
+    dns: String,
+    private_key: Secret,
+    peers: Vec<TypedPeer>,
+}
+
+pub struct Changing {
+    tunnel: Tunnel,
+    read: Option<Result<KeptTunnel, String>>,
+    typed: Typed,
+    own_key: Option<Secret>,
+    public_key: Option<WireGuardKey>,
+    is_saving: bool,
+    is_saved: bool,
+    is_using: bool,
+    failed: Option<String>,
+}
+
+impl TypedPeer {
+    fn of(peer: &KeptPeer) -> Self {
+        Self {
+            was: Some(peer.public_key.clone()),
+            public_key: peer.public_key.clone(),
+            endpoint: peer.endpoint.clone(),
+            allowed: peer.allowed.join(", "),
+            keepalive: match peer.keepalive {
+                0 => String::new(),
+                seconds => seconds.to_string(),
+            },
+            preshared: Secret::default(),
+            has_a_preshared_key: peer.has_a_preshared_key,
+            drops_the_preshared_key: false,
+        }
+    }
+
+    fn change(&self) -> Option<PeerChange> {
+        let typed_endpoint = self.endpoint.trim();
+        let endpoint = match typed_endpoint {
+            "" => None,
+            typed => Some(endpoint(typed)?),
+        };
+        let allowed = match self.allowed.trim() {
+            "" => Vec::new(),
+            typed => addresses_of(typed)?,
+        };
+        let keepalive = match self.keepalive.trim() {
+            "" => 0,
+            typed => typed.parse().ok()?,
+        };
+        let preshared = match (self.drops_the_preshared_key, self.preshared.is_empty()) {
+            (true, _) => Preshared::Gone,
+            (false, true) => Preshared::AsItIs,
+            (false, false) => Preshared::Becomes(WireGuardKey::read(self.preshared.reveal())?),
+        };
+
+        Some(PeerChange {
+            was: self.was.clone(),
+            public_key: WireGuardKey::read(&self.public_key)?,
+            preshared,
+            endpoint,
+            allowed,
+            keepalive,
+        })
+    }
+}
+
+impl Typed {
+    fn of(tunnel: &KeptTunnel) -> Self {
+        let addresses: Vec<String> = tunnel.addresses.iter().map(ToString::to_string).collect();
+        let names: Vec<String> = tunnel
+            .dns
+            .iter()
+            .map(IpAddr::to_string)
+            .chain(tunnel.search.iter().cloned())
+            .collect();
+
+        Self {
+            name: tunnel.name.clone(),
+            addresses: addresses.join(", "),
+            dns: names.join(", "),
+            private_key: Secret::default(),
+            peers: tunnel.peers.iter().map(TypedPeer::of).collect(),
+        }
+    }
+
+    fn servers_and_names(&self) -> Option<(Vec<IpAddr>, Vec<String>)> {
+        let mut servers = Vec::new();
+        let mut names = Vec::new();
+
+        for one in listed(&self.dns) {
+            match one.parse() {
+                Ok(server) => servers.push(server),
+
+                Err(_) => {
+                    Domain::read(one.strip_prefix('~').unwrap_or(&one))?;
+                    names.push(one);
+                }
+            }
+        }
+
+        Some((servers, names))
+    }
+
+    fn trouble(&self, line: Line) -> Option<&'static str> {
+        let has = |typed: &str| !typed.trim().is_empty();
+        let peer = |at: usize| self.peers.get(at);
+
+        match line {
+            Line::Name => None,
+
+            Line::Addresses => (has(&self.addresses) && addresses_of(&self.addresses).is_none())
+                .then(words::vpn_bad_addresses),
+
+            Line::Dns => {
+                let Some((servers, _)) = self.servers_and_names() else {
+                    return Some(words::vpn_bad_name());
+                };
+                let addresses = addresses_of(&self.addresses)?;
+                let lacks = |server: &&IpAddr| {
+                    !addresses
+                        .iter()
+                        .any(|address| address.ip.is_ipv4() == server.is_ipv4())
+                };
+
+                servers.iter().find(lacks).map(|server| {
+                    if server.is_ipv4() {
+                        words::network_v4_is_off()
+                    } else {
+                        words::network_v6_is_off()
+                    }
+                })
+            }
+
+            Line::ServerKey(at) => {
+                let typed = peer(at)?.public_key.trim();
+                let is_taken = self.peers[..at]
+                    .iter()
+                    .any(|earlier| earlier.public_key.trim() == typed);
+
+                if !has(typed) {
+                    None
+                } else if WireGuardKey::read(typed).is_none() {
+                    Some(words::vpn_bad_key())
+                } else {
+                    is_taken.then(words::vpn_same_server)
+                }
+            }
+
+            Line::Endpoint(at) => {
+                let typed = &peer(at)?.endpoint;
+
+                (has(typed) && endpoint(typed).is_none()).then(words::vpn_bad_endpoint)
+            }
+
+            Line::Allowed(at) => {
+                let typed = &peer(at)?.allowed;
+
+                (has(typed) && addresses_of(typed).is_none()).then(words::vpn_bad_addresses)
+            }
+
+            Line::Keepalive(at) => {
+                let typed = &peer(at)?.keepalive;
+
+                (has(typed) && typed.trim().parse::<u16>().is_err()).then(words::vpn_bad_number)
+            }
+        }
+    }
+
+    fn private_key_trouble(&self) -> Option<&'static str> {
+        (!self.private_key.is_empty() && WireGuardKey::read(self.private_key.reveal()).is_none())
+            .then(words::vpn_bad_key)
+    }
+
+    fn preshared_key_trouble(peer: &TypedPeer) -> Option<&'static str> {
+        (!peer.preshared.is_empty() && WireGuardKey::read(peer.preshared.reveal()).is_none())
+            .then(words::vpn_bad_key)
+    }
+
+    fn change(&self) -> Option<TunnelChange> {
+        let has_trouble = [Line::Addresses, Line::Dns]
+            .into_iter()
+            .chain((0..self.peers.len()).map(Line::ServerKey))
+            .any(|line| self.trouble(line).is_some());
+        let name = self.name.trim();
+
+        if has_trouble || name.is_empty() {
+            return None;
+        }
+
+        let addresses = match self.addresses.trim() {
+            "" => Vec::new(),
+            typed => addresses_of(typed)?,
+        };
+        let private_key = match self.private_key.is_empty() {
+            true => None,
+            false => Some(WireGuardKey::read(self.private_key.reveal())?),
+        };
+        let (dns, search) = self.servers_and_names()?;
+
+        Some(TunnelChange {
+            name: name.to_owned(),
+            private_key,
+            addresses,
+            dns,
+            search,
+            peers: self
+                .peers
+                .iter()
+                .map(TypedPeer::change)
+                .collect::<Option<_>>()?,
+        })
+    }
+}
+
+impl Changing {
+    pub fn of(tunnel: Tunnel) -> Self {
+        Self {
+            tunnel,
+            read: None,
+            typed: Typed::default(),
+            own_key: None,
+            public_key: None,
+            is_saving: false,
+            is_saved: false,
+            is_using: false,
+            failed: None,
+        }
+    }
+
+    #[cfg(test)]
+    pub fn showing(tunnel: Tunnel, read: KeptTunnel) -> Self {
+        let mut changing = Self::of(tunnel);
+
+        changing.took(Ok(read));
+        changing
+    }
+
+    pub fn fail(&mut self, why: String) {
+        self.failed = Some(why);
+    }
+
+    pub fn read(&self, turn: u64, post: Post<Message>) {
+        self.tunnel.clone().read(move |read| {
+            let read = read.map_err(|why| why.to_string());
+
+            post.send(told(Asked::Read(turn, Box::new(read))));
+        });
+    }
+
+    pub fn take(&mut self, asked: Asked, turn: u64, desk: &mut Desk<Message>) {
+        match asked {
+            Asked::Read(of, read) if of == turn => self.took(*read),
+
+            Asked::Saved(of, saved) if of == turn => {
+                self.is_saving = false;
+
+                match *saved {
+                    Ok(saved) => {
+                        self.took(Ok(saved));
+                        self.is_saved = true;
+                    }
+
+                    Err(why) => self.failed = Some(why),
+                }
+            }
+
+            Asked::Used(of, done) if of == turn => {
+                self.is_using = false;
+
+                match done {
+                    Ok(()) => self.is_saved = false,
+                    Err(why) => self.failed = Some(why),
+                }
+            }
+
+            Asked::TheKey(of, key) if of == turn => match key {
+                Ok(Some(key)) => {
+                    self.own_key = Some(key);
+                    self.derive();
+                }
+
+                Ok(None) => self.failed = Some(words::vpn_key_not_kept().to_owned()),
+                Err(why) => self.failed = Some(why),
+            },
+
+            Asked::Read(..) | Asked::Saved(..) | Asked::Used(..) | Asked::TheKey(..) => {}
+
+            Asked::ShowTheKey => self.show_the_key(turn, desk.post()),
+
+            Asked::HideTheKey => {
+                self.own_key = None;
+                self.derive();
+            }
+
+            Asked::CopyThePublicKey => {
+                if let Some(key) = &self.public_key {
+                    desk.copy(key.reveal().to_owned());
+                    desk.say(words::copied());
+                }
+            }
+
+            Asked::MakeAKey => match WireGuardKey::made() {
+                Ok(key) => self.edit(Asked::PrivateKey(Secret::of(key.reveal()))),
+                Err(_) => desk.say(words::vpn_key_failed()),
+            },
+
+            Asked::Save => self.save(turn, desk.post()),
+            Asked::UseNow => self.use_now(turn, desk.post()),
+            asked => self.edit(asked),
+        }
+    }
+
+    fn took(&mut self, read: Result<KeptTunnel, String>) {
+        if let Ok(tunnel) = &read {
+            self.typed = Typed::of(tunnel);
+            self.own_key = None;
+            self.public_key = None;
+        }
+
+        self.read = Some(read);
+    }
+
+    fn edit(&mut self, asked: Asked) {
+        let typed = &mut self.typed;
+
+        match asked {
+            Asked::Typed(line, text) => {
+                let field = match line {
+                    Line::Name => Some(&mut typed.name),
+                    Line::Addresses => Some(&mut typed.addresses),
+                    Line::Dns => Some(&mut typed.dns),
+                    Line::ServerKey(at) => typed.peers.get_mut(at).map(|peer| &mut peer.public_key),
+                    Line::Endpoint(at) => typed.peers.get_mut(at).map(|peer| &mut peer.endpoint),
+                    Line::Allowed(at) => typed.peers.get_mut(at).map(|peer| &mut peer.allowed),
+                    Line::Keepalive(at) => typed.peers.get_mut(at).map(|peer| &mut peer.keepalive),
+                };
+
+                if let Some(field) = field {
+                    *field = text;
+                }
+            }
+
+            Asked::PrivateKey(key) => {
+                typed.private_key = key;
+                self.derive();
+            }
+
+            Asked::PresharedKey(at, key) => {
+                if let Some(peer) = typed.peers.get_mut(at) {
+                    peer.preshared = key;
+                }
+            }
+
+            Asked::DropThePresharedKey(at, drops) => {
+                if let Some(peer) = typed.peers.get_mut(at) {
+                    peer.drops_the_preshared_key = drops;
+                    peer.preshared.clear();
+                }
+            }
+
+            Asked::AddServer => typed.peers.push(TypedPeer::default()),
+
+            Asked::RemoveServer(at) => {
+                if at < typed.peers.len() {
+                    typed.peers.remove(at);
+                }
+            }
+
+            _ => return,
+        }
+
+        self.failed = None;
+        self.is_saved = false;
+    }
+
+    fn derive(&mut self) {
+        let of = match (&self.typed.private_key, &self.own_key) {
+            (typed, _) if !typed.is_empty() => Some(typed),
+            (_, own) => own.as_ref(),
+        };
+
+        self.public_key = of
+            .and_then(|key| WireGuardKey::read(key.reveal()))
+            .and_then(|key| key.public());
+    }
+
+    fn changed(&self) -> Option<TunnelChange> {
+        let Some(Ok(read)) = &self.read else {
+            return None;
+        };
+
+        self.typed
+            .change()
+            .filter(|_| self.typed != Typed::of(read) && !self.is_saving)
+    }
+
+    fn show_the_key(&mut self, turn: u64, post: Post<Message>) {
+        let Some(Ok(read)) = &self.read else {
+            return;
+        };
+
+        self.failed = None;
+
+        read.clone().private_key(move |key| {
+            let key = key
+                .map(|key| key.map(|key| Secret::of(key.reveal())))
+                .map_err(|why| why.to_string());
+
+            post.send(told(Asked::TheKey(turn, key)));
+        });
+    }
+
+    fn save(&mut self, turn: u64, post: Post<Message>) {
+        let (Some(change), Some(Ok(read))) = (self.changed(), &self.read) else {
+            return;
+        };
+        let read = read.clone();
+
+        self.is_saving = true;
+        self.failed = None;
+
+        read.save(change, move |saved| {
+            let saved = saved.map_err(|why| why.to_string());
+
+            post.send(told(Asked::Saved(turn, Box::new(saved))));
+        });
+    }
+
+    fn use_now(&mut self, turn: u64, post: Post<Message>) {
+        let Some(Ok(read)) = &self.read else {
+            return;
+        };
+
+        if self.is_using {
+            return;
+        }
+
+        self.is_using = true;
+        self.failed = None;
+
+        read.clone().use_now(move |done| {
+            let done = done.map_err(|why| why.to_string());
+
+            post.send(told(Asked::Used(turn, done)));
+        });
+    }
+
+    pub fn view(&self) -> Element<Message> {
+        let back = Element::icon(Icon::Back, Some(Message::Networks(Network::Back)))
+            .told(words::network_back());
+        let head = Element::row(vec![
+            back,
+            Element::heading(self.tunnel.name.clone()),
+            Element::Spread,
+        ]);
+        let mut parts = vec![head];
+
+        match &self.read {
+            None => parts.push(Element::toned(words::network_reading(), Tone::Faint)),
+            Some(Err(why)) => parts.push(Element::prose(why, Tone::Danger)),
+            Some(Ok(_)) => self.fields(&mut parts),
+        }
+
+        Element::column(parts)
+    }
+
+    fn fields(&self, parts: &mut Vec<Element<Message>>) {
+        let typed = &self.typed;
+
+        parts.push(card(vec![
+            self.field(common::name(), Line::Name, &typed.name, ""),
+            self.field(
+                words::vpn_address(),
+                Line::Addresses,
+                &typed.addresses,
+                "10.0.0.2/32",
+            ),
+            self.field(
+                words::network_dns(),
+                Line::Dns,
+                &typed.dns,
+                words::vpn_optional(),
+            ),
+        ]));
+        parts.push(Element::label(words::vpn_your_keys()));
+        parts.push(card(self.keys()));
+
+        for (at, peer) in typed.peers.iter().enumerate() {
+            let title = match typed.peers.len() {
+                1 => words::vpn_server().to_owned(),
+                _ => words::vpn_server_number(at + 1),
+            };
+
+            parts.push(Element::label(title));
+            parts.push(card(self.server(at, peer)));
+        }
+
+        parts.push(at_the_start(words::vpn_add_server(), Asked::AddServer));
+
+        if let Some(why) = &self.failed {
+            parts.push(Element::prose(why, Tone::Danger));
+        }
+
+        if self.is_saved {
+            let use_now = Element::Button(Button {
+                text: words::network_use_now().to_owned(),
+                icon: None,
+                is_main: true,
+                means: (!self.is_using).then(|| told(Asked::UseNow)),
+            });
+
+            parts.push(Element::prose(words::vpn_saved_line(), Tone::Faint));
+            parts.push(Element::answers(vec![use_now]));
+        }
+
+        let remove = Element::button(
+            words::vpn_remove(),
+            Message::Networks(Network::AskToRemove(Box::new(self.tunnel.clone()))),
+        );
+        let save = Element::Button(Button {
+            text: common::save().to_owned(),
+            icon: None,
+            is_main: !self.is_saved,
+            means: self.changed().map(|_| told(Asked::Save)),
+        });
+
+        parts.push(Element::row(vec![remove, Element::Spread, save]));
+    }
+
+    fn keys(&self) -> Vec<Element<Message>> {
+        let new_key = Element::close(vec![
+            secret(
+                "tunnel private key".to_owned(),
+                &self.typed.private_key,
+                words::vpn_key_kept(),
+                Asked::PrivateKey,
+            ),
+            at_the_start(words::vpn_make_a_key(), Asked::MakeAKey),
+        ]);
+        let new_key = with_trouble(
+            labelled(words::vpn_private_key(), new_key),
+            self.typed.private_key_trouble(),
+        );
+        let own_key = match &self.own_key {
+            Some(key) => Element::close(vec![
+                code(key.reveal()),
+                at_the_start(words::vpn_hide_key(), Asked::HideTheKey),
+            ]),
+
+            None => at_the_start(words::vpn_show_key(), Asked::ShowTheKey),
+        };
+
+        let mut keys = vec![new_key, own_key];
+
+        if let Some(public_key) = &self.public_key {
+            keys.push(Element::close(vec![
+                Element::label(words::vpn_public_key()),
+                code(public_key.reveal()),
+                Element::prose(words::vpn_public_key_about(), Tone::Faint),
+                at_the_start(common::copy(), Asked::CopyThePublicKey),
+            ]));
+        }
+
+        keys
+    }
+
+    fn server(&self, at: usize, peer: &TypedPeer) -> Vec<Element<Message>> {
+        let is_kept = peer.has_a_preshared_key && !peer.drops_the_preshared_key;
+        let mut preshared = vec![secret(
+            format!("tunnel preshared key {at}"),
+            &peer.preshared,
+            if is_kept {
+                words::vpn_key_kept()
+            } else {
+                words::vpn_optional()
+            },
+            move |key| Asked::PresharedKey(at, key),
+        )];
+
+        if peer.has_a_preshared_key {
+            let (text, drops) = if peer.drops_the_preshared_key {
+                (words::vpn_keep_the_key(), false)
+            } else {
+                (words::vpn_drop_the_key(), true)
+            };
+
+            preshared.push(at_the_start(text, Asked::DropThePresharedKey(at, drops)));
+        }
+
+        let preshared = with_trouble(
+            labelled(words::vpn_preshared(), Element::close(preshared)),
+            Typed::preshared_key_trouble(peer),
+        );
+        let mut server = vec![
+            self.field(
+                words::vpn_server_key(),
+                Line::ServerKey(at),
+                &peer.public_key,
+                "",
+            ),
+            self.field(
+                words::vpn_endpoint(),
+                Line::Endpoint(at),
+                &peer.endpoint,
+                "vpn.example.com:51820",
+            ),
+            self.field(
+                words::vpn_allowed(),
+                Line::Allowed(at),
+                &peer.allowed,
+                "0.0.0.0/0, ::/0",
+            ),
+            preshared,
+            self.field(
+                words::vpn_keepalive(),
+                Line::Keepalive(at),
+                &peer.keepalive,
+                words::vpn_keepalive_hint(),
+            ),
+        ];
+
+        if self.typed.peers.len() > 1 {
+            server.push(Element::row(vec![
+                Element::Spread,
+                Element::button(words::vpn_remove_server(), told(Asked::RemoveServer(at))),
+            ]));
+        }
+
+        server
+    }
+
+    fn field(&self, name: &str, line: Line, text: &str, unless_typed: &str) -> Element<Message> {
+        let typing = Element::Typing(Typing {
+            key: format!("tunnel {line:?}"),
+            text: text.to_owned(),
+            unless_typed: unless_typed.to_owned(),
+            icon: None,
+            takes_the_keys: false,
+            is_wide: true,
+            selects: None,
+            typed: Rc::new(move |text| told(Asked::Typed(line, text))),
+            entered: self.changed().map(|_| told(Asked::Save)),
+        });
+
+        with_trouble(labelled(name, typing), self.typed.trouble(line))
+    }
+}
+
+fn told(asked: Asked) -> Message {
+    Message::Networks(Network::Tunnel(asked))
+}
+
+fn card(parts: Vec<Element<Message>>) -> Element<Message> {
+    Element::card(Element::column(parts))
+}
+
+fn at_the_start(text: &str, asked: Asked) -> Element<Message> {
+    Element::row(vec![Element::button(text, told(asked)), Element::Spread])
+}
+
+fn code(text: &str) -> Element<Message> {
+    Element::Prose(vde_toolkit::Text {
+        text: text.to_owned(),
+        size: Size::Code,
+        ..vde_toolkit::Text::default()
+    })
+}
+
+fn secret(
+    key: String,
+    text: &Secret,
+    unless_typed: &str,
+    typed: impl Fn(Secret) -> Asked + 'static,
+) -> Element<Message> {
+    Element::Secret(SecretTyping {
+        key,
+        text: text.clone(),
+        unless_typed: unless_typed.to_owned(),
+        icon: Some(Icon::Key),
+        takes_the_keys: false,
+        is_wide: true,
+        is_hidden: true,
+        typed: Rc::new(move |secret| told(typed(secret))),
+        entered: None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use vde_core::Secret;
+    use vde_status::{Address, KeptPeer, KeptTunnel, Preshared, Tunnel};
+    use vde_toolkit::Desk;
+
+    use super::{Asked, Changing, Line};
+    use crate::Message;
+
+    const PRIVATE: &str = "dwdtCnMYpX08FsFyUbJmRd9ML4frwJkqsXf7pR25LCo=";
+    const PUBLIC: &str = "hSDwCYkwp1R0i33ctD73Wg2/Og0mOBr066SpjqqbTmo=";
+    const PEER: &str = "3p7bfXt9wbTTW2HC7OQ1Nz+DQ8hbeGdNrfx+FG+IK08=";
+
+    fn kept() -> KeptTunnel {
+        KeptTunnel::unknown(
+            "Office",
+            Address::read("10.8.0.2/32").into_iter().collect(),
+            vec!["10.8.0.1".parse().unwrap()],
+            vec![KeptPeer {
+                public_key: PEER.to_owned(),
+                endpoint: "vpn.example.com:51820".to_owned(),
+                allowed: vec!["0.0.0.0/0".to_owned()],
+                keepalive: 25,
+                has_a_preshared_key: true,
+            }],
+        )
+    }
+
+    fn page() -> Changing {
+        Changing::showing(Tunnel::unknown("Office"), kept())
+    }
+
+    fn typed(page: &mut Changing, line: Line, text: &str) {
+        page.edit(Asked::Typed(line, text.to_owned()));
+    }
+
+    #[test]
+    fn what_was_read_and_not_touched_is_nothing_to_save() {
+        let page = page();
+
+        assert_eq!(page.changed(), None);
+
+        let change = page.typed.change().unwrap();
+
+        assert_eq!(change.private_key, None);
+        assert_eq!(change.peers[0].preshared, Preshared::AsItIs);
+        assert_eq!(change.peers[0].was.as_deref(), Some(PEER));
+        assert_eq!(change.dns, kept().dns);
+    }
+
+    #[test]
+    fn every_field_is_checked_as_it_is_typed_and_nothing_wrong_is_saved() {
+        for (line, wrong) in [
+            (Line::Name, "  "),
+            (Line::Addresses, "house"),
+            (Line::Dns, "10.8.0.1, not a domain!"),
+            (Line::Dns, "fd00::1"),
+            (Line::ServerKey(0), "short"),
+            (Line::ServerKey(0), ""),
+            (Line::Endpoint(0), "vpn.example.com"),
+            (Line::Allowed(0), "house"),
+            (Line::Keepalive(0), "often"),
+        ] {
+            let mut page = page();
+
+            typed(&mut page, line, wrong);
+
+            assert_eq!(page.changed(), None, "{line:?} {wrong:?}");
+        }
+
+        let mut page = page();
+
+        typed(&mut page, Line::Dns, "10.8.0.1, corp.example, ~lab.example");
+
+        assert_eq!(
+            page.changed().unwrap().search,
+            ["corp.example", "~lab.example"]
+        );
+    }
+
+    #[test]
+    fn a_server_is_added_and_taken_away_and_two_have_not_one_key() {
+        let mut page = page();
+
+        page.edit(Asked::AddServer);
+
+        assert_eq!(page.changed(), None);
+
+        typed(&mut page, Line::ServerKey(1), PEER);
+
+        assert!(page.typed.trouble(Line::ServerKey(1)).is_some());
+        assert_eq!(page.changed(), None);
+
+        typed(&mut page, Line::ServerKey(1), PUBLIC);
+
+        let change = page.changed().unwrap();
+
+        assert_eq!(change.peers.len(), 2);
+        assert_eq!(change.peers[1].was, None);
+
+        page.edit(Asked::RemoveServer(0));
+
+        let change = page.changed().unwrap();
+
+        assert_eq!(change.peers.len(), 1);
+        assert_eq!(change.peers[0].public_key.reveal(), PUBLIC);
+    }
+
+    #[test]
+    fn keys_are_replaced_or_taken_away_only_where_that_is_said() {
+        let mut page = page();
+
+        page.edit(Asked::DropThePresharedKey(0, true));
+
+        assert_eq!(page.changed().unwrap().peers[0].preshared, Preshared::Gone);
+
+        page.edit(Asked::DropThePresharedKey(0, false));
+
+        assert_eq!(page.changed(), None);
+
+        page.edit(Asked::PresharedKey(0, Secret::of("nonsense")));
+
+        assert_eq!(page.changed(), None);
+
+        page.edit(Asked::PresharedKey(0, Secret::of("")));
+        page.edit(Asked::PrivateKey(Secret::of(PRIVATE)));
+
+        assert_eq!(
+            page.changed().unwrap().private_key.unwrap().reveal(),
+            PRIVATE
+        );
+        assert_eq!(page.public_key.as_ref().unwrap().reveal(), PUBLIC);
+    }
+
+    #[test]
+    fn the_private_key_it_has_is_shown_only_once_it_was_asked_for_and_is_gone_when_hidden() {
+        let mut page = page();
+        let mut desk = Desk::<Message>::default();
+
+        assert!(page.own_key.is_none() && page.public_key.is_none());
+        assert!(!format!("{:?}", page.view()).contains(PRIVATE));
+
+        page.take(
+            Asked::TheKey(3, Ok(Some(Secret::of(PRIVATE)))),
+            4,
+            &mut desk,
+        );
+
+        assert!(page.own_key.is_none(), "of a page that was left");
+
+        page.take(
+            Asked::TheKey(4, Ok(Some(Secret::of(PRIVATE)))),
+            4,
+            &mut desk,
+        );
+
+        assert!(format!("{:?}", page.view()).contains(PRIVATE));
+        assert_eq!(page.public_key.as_ref().unwrap().reveal(), PUBLIC);
+        assert_eq!(page.changed(), None);
+
+        page.take(Asked::HideTheKey, 4, &mut desk);
+
+        assert!(page.own_key.is_none() && page.public_key.is_none());
+        assert!(!format!("{:?}", page.view()).contains(PRIVATE));
+
+        page.take(Asked::TheKey(4, Ok(None)), 4, &mut desk);
+
+        assert!(page.failed.is_some());
+    }
+}
