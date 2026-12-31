@@ -69,9 +69,9 @@ impl Parter {
         })
     }
 
-    pub fn parts(&mut self, picture: &Image, into: vk::Image) -> VkResult<()> {
+    pub fn parts(&mut self, picture: &Image, lent_to: u32, into: vk::Image) -> VkResult<()> {
         self.pass.chooses(picture, &self.planes);
-        self.write(picture, into)?;
+        self.write(picture, lent_to, into)?;
 
         let commands = [vk::CommandBufferSubmitInfo::default().command_buffer(self.pass.commands)];
         let done = [vk::SemaphoreSubmitInfo::default()
@@ -89,11 +89,11 @@ impl Parter {
         }
     }
 
-    fn write(&self, picture: &Image, into: vk::Image) -> VkResult<()> {
+    fn write(&self, picture: &Image, lent_to: u32, into: vk::Image) -> VkResult<()> {
         let raw = &self.opened.raw;
         let commands = self.pass.commands;
         let (nothing, written) = (self.pass.forgets(), self.pass.writes());
-        let handed_over = left_to(self.opened.family_of_the_others());
+        let handed_over = left_to(lent_to);
         let sent = (
             vk::ImageLayout::GENERAL,
             vk::PipelineStageFlags2::COPY,

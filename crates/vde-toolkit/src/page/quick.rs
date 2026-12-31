@@ -1426,7 +1426,11 @@ pub fn wide_of<M>(quick: &Quick<M>, measure: &Measure) -> f32 {
 
         Quick::Chip(chip) => {
             let padding = if chip.is_flat { 16.0 } else { 20.0 };
-            let before_the_text = if chip.is_flat { TEXT_OF_A_ROW - 8.0 } else { 22.0 };
+            let before_the_text = if chip.is_flat {
+                TEXT_OF_A_ROW - 8.0
+            } else {
+                22.0
+            };
             let icon = chip.icon.map_or(0.0, |_| measure.of(before_the_text));
             let after = chip.after.map_or(0.0, |_| measure.of(18.0));
 

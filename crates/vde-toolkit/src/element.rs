@@ -743,6 +743,7 @@ pub enum Element<M> {
     Secret(SecretTyping<M>),
     Pill(SecretTyping<M>),
     Drawn(Drawn),
+    Filling(Pen),
     Canvas(Canvas<M>),
     Several(Way, Vec<Self>),
     Card(Box<Self>),
@@ -904,6 +905,7 @@ impl<M> fmt::Debug for Element<M> {
             Self::Secret(typing) => named("Secret", &typing.key),
             Self::Pill(typing) => named("Pill", &typing.key),
             Self::Drawn(_) => formatter.write_str("Drawn"),
+            Self::Filling(_) => formatter.write_str("Filling"),
             Self::Canvas(canvas) => named("Canvas", &canvas.key),
             Self::Several(way, all) => formatter
                 .debug_tuple("Several")

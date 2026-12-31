@@ -31,3 +31,5 @@ picture-viewer = Pictures
 pictures-looked-at = Looks at pictures, turns and crops them
 space = Space
 what-fills-a-drive = Disk usage
+camera = Camera
+photos-and-films = Photos and films

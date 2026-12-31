@@ -209,6 +209,8 @@ pub trait App {
 
     fn keys_left(&mut self, _desk: &mut Desk<Self::Message>) {}
 
+    fn comes_into_sight(&mut self, _is_in_sight: bool, _desk: &mut Desk<Self::Message>) {}
+
     fn is_fitted(&mut self, _width: f32, _height: f32) -> bool {
         false
     }

@@ -242,6 +242,10 @@ impl<M> Desk<M> {
         self.wishes.push(Wish::CopyFiles(files));
     }
 
+    pub fn carry(&mut self, carried: Carried) {
+        self.wishes.push(Wish::Carry(carried));
+    }
+
     pub fn paste_files(&mut self) {
         self.wishes.push(Wish::PasteFiles);
     }

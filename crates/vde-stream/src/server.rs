@@ -1,6 +1,9 @@
 use std::{
     collections::{BTreeMap, HashMap},
-    os::fd::{AsFd, BorrowedFd},
+    os::{
+        fd::{AsFd, BorrowedFd},
+        unix::net::UnixStream,
+    },
 };
 
 use crate::{
@@ -35,6 +38,13 @@ pub enum State {
     Suspended,
     Idle,
     Running,
+    Failed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Watching {
+    Sound,
+    Cameras,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -82,6 +92,7 @@ pub enum Event {
 #[derive(Debug)]
 pub struct Server {
     connection: Connection,
+    watching: Watching,
     numbered: u32,
     bound: HashMap<u32, (u32, Kind)>,
     settings: Option<u32>,
@@ -110,17 +121,28 @@ impl Kind {
         .find(|kind| kind.interface() == interface)
     }
 
-    fn is_wanted(self, props: &Dictionary) -> bool {
-        match self {
-            Self::Node => props
+    fn is_wanted(self, watching: Watching, props: &Dictionary) -> bool {
+        let is_a_camera = || {
+            props
+                .get("media.class")
+                .is_some_and(|class| class == "Video/Source")
+        };
+
+        match (watching, self) {
+            (Watching::Sound, Self::Node) => props
                 .get("media.class")
                 .is_some_and(|class| class.split('/').any(|part| part == "Audio")),
-            Self::Device => props.get("device.api").is_some_and(|api| api == "bluez5"),
-            Self::Metadata => props
+
+            (Watching::Sound, Self::Device) => {
+                props.get("device.api").is_some_and(|api| api == "bluez5")
+            }
+
+            (Watching::Sound, Self::Metadata) => props
                 .get("metadata.name")
                 .is_some_and(|name| name == "settings"),
-            Self::Client => true,
-            Self::Link => false,
+            (Watching::Sound, Self::Client) => true,
+            (Watching::Cameras, Self::Node) => is_a_camera(),
+            (Watching::Sound, Self::Link) | (Watching::Cameras, _) => false,
         }
     }
 }
@@ -133,15 +155,20 @@ impl AsFd for Server {
 
 impl Server {
     pub fn reached() -> Result<Self> {
-        Self::greeted(Connection::reached()?)
+        Self::greeted(Connection::reached()?, Watching::Sound)
     }
 
-    fn greeted(connection: Connection) -> Result<Self> {
+    pub fn watching_cameras(socket: UnixStream) -> Result<Self> {
+        Self::greeted(Connection::over(socket), Watching::Cameras)
+    }
+
+    fn greeted(connection: Connection, watching: Watching) -> Result<Self> {
         const OF_THE_PROTOCOL: i32 = 4;
         const OF_THE_REGISTRY: i32 = 3;
 
         let mut server = Self {
             connection,
+            watching,
             numbered: REGISTRY,
             bound: HashMap::new(),
             settings: None,
@@ -307,7 +334,13 @@ impl Server {
                 };
                 let props = dictionary(said).unwrap_or_default();
 
-                if kind.is_wanted(&props) {
+                let is_wanted = kind.is_wanted(self.watching, &props);
+
+                if !is_wanted && self.watching == Watching::Cameras {
+                    return Ok(Some(()));
+                }
+
+                if is_wanted {
                     self.numbered += 1;
 
                     let proxy = self.numbered;
@@ -325,6 +358,10 @@ impl Server {
                     self.bound.insert(proxy, (id, kind));
 
                     match kind {
+                        Kind::Node if self.watching == Watching::Cameras => {
+                            self.subscribe(proxy, [PROP_INFO, PROPS, ENUM_FORMAT])?;
+                        }
+
                         Kind::Node => self.subscribe(proxy, [PROPS, ENUM_FORMAT, FORMAT])?,
                         Kind::Device => self.subscribe(proxy, [PROP_INFO, PROPS])?,
                         Kind::Metadata => self.settings = Some(proxy),
@@ -485,6 +522,7 @@ fn node(id: u32, said: &mut Reader) -> Option<Event> {
     let state = (changed & STATE_CHANGED != 0).then_some(match state {
         3 => State::Running,
         2 => State::Idle,
+        -1 => State::Failed,
         _ => State::Suspended,
     });
 
@@ -500,7 +538,7 @@ fn node(id: u32, said: &mut Reader) -> Option<Event> {
 mod tests {
     use std::os::unix::net::UnixStream;
 
-    use super::{Dictionary, Event, Kind, PROP_INFO, PROPS, Server, State};
+    use super::{Dictionary, ENUM_FORMAT, Event, Kind, PROP_INFO, PROPS, Server, State, Watching};
     use crate::{pod::Pod, wire::Connection};
 
     fn said(of: &[(&str, &str)]) -> Dictionary {
@@ -531,7 +569,7 @@ mod tests {
     fn what_has_to_do_with_sound_is_bound_and_told_of_and_the_rest_is_left_alone() {
         let (ours, theirs) = UnixStream::pair().unwrap();
         let mut peer = Connection::over(theirs);
-        let mut server = Server::greeted(Connection::over(ours)).unwrap();
+        let mut server = Server::greeted(Connection::over(ours), Watching::Sound).unwrap();
 
         let greeting: Vec<(u32, u8)> = asked(&mut peer)
             .iter()
@@ -650,10 +688,45 @@ mod tests {
     }
 
     #[test]
+    fn who_looks_for_cameras_binds_them_alone_and_asks_what_they_can_do() {
+        let (ours, theirs) = UnixStream::pair().unwrap();
+        let mut peer = Connection::over(theirs);
+        let mut server = Server::watching_cameras(ours).unwrap();
+
+        asked(&mut peer);
+
+        let camera = [("media.class", "Video/Source")];
+        let speakers = [("media.class", "Audio/Sink")];
+        let settings = [("metadata.name", "settings")];
+
+        for said in [
+            appeared(40, "PipeWire:Interface:Node", &speakers),
+            appeared(41, "PipeWire:Interface:Node", &camera),
+            appeared(42, "PipeWire:Interface:Metadata", &settings),
+        ] {
+            peer.say(2, 0, said, &[]).unwrap();
+        }
+
+        let came = server.hear().unwrap();
+
+        assert!(matches!(came.as_slice(), [Event::Came { id: 41, .. }]));
+
+        let bound = asked(&mut peer);
+        let methods: Vec<(u32, u8)> = bound.iter().map(|(to, what, _)| (*to, *what)).collect();
+        let subscribed: Vec<u8> = [4, 3, PROP_INFO, PROPS, ENUM_FORMAT]
+            .into_iter()
+            .flat_map(u32::to_ne_bytes)
+            .collect();
+
+        assert_eq!(methods, [(2, 1), (3, 1)]);
+        assert_eq!(bound[1].2, Pod::Struct(vec![Pod::Other(13, subscribed)]));
+    }
+
+    #[test]
     fn a_bluetooth_device_is_bound_and_told_of_and_no_other_device() {
         let (ours, theirs) = UnixStream::pair().unwrap();
         let mut peer = Connection::over(theirs);
-        let mut server = Server::greeted(Connection::over(ours)).unwrap();
+        let mut server = Server::greeted(Connection::over(ours), Watching::Sound).unwrap();
 
         asked(&mut peer);
 

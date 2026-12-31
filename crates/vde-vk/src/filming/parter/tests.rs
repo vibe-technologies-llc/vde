@@ -95,7 +95,7 @@ mod drawn {
 
         let mut parter = Parter::new(opened, FILM, part_of(SCREEN, part, FILM)).unwrap();
 
-        parter.parts(&sheet.image, coded).unwrap();
+        parter.parts(&sheet.image, sheet.lent_to, coded).unwrap();
 
         let planes = [0, 1].map(|at| read_back(opened, &parter.planes[at], PLANES[at].2).unwrap());
 

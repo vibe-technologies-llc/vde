@@ -2,7 +2,7 @@ use std::{
     collections::VecDeque,
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU32, Ordering},
     },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
@@ -23,6 +23,8 @@ const RATE: usize = Ear::RATE as usize;
 const OF_A_PACKET: usize = RATE / 50;
 const WAITS_FOR_LATE_ONES: usize = RATE * 3 / 20;
 
+pub type Hears = Box<dyn FnOnce(&mut dyn FnMut(&[f32]) -> bool) + Send>;
+
 #[derive(Debug, Default)]
 struct Kept {
     samples: VecDeque<f32>,
@@ -39,10 +41,12 @@ struct Shared {
     desk: Mutex<Desk>,
     ends: Condvar,
     is_over: AtomicBool,
+    is_silent: AtomicBool,
+    loudness: AtomicU32,
 }
 
 pub struct Microphones {
-    ears: Vec<Ear>,
+    ears: Vec<Hears>,
     coder: OpusEncoder,
 }
 
@@ -95,7 +99,7 @@ impl Desk {
 }
 
 impl Microphones {
-    pub fn of(ears: Vec<Ear>) -> Result<Option<Self>> {
+    pub fn of(ears: Vec<Hears>) -> Result<Option<Self>> {
         const BITS_A_SECOND: i32 = 160_000;
 
         if ears.is_empty() {
@@ -123,13 +127,15 @@ impl Microphones {
             }),
             ends: Condvar::new(),
             is_over: AtomicBool::new(false),
+            is_silent: AtomicBool::new(false),
+            loudness: AtomicU32::new(0),
         });
 
         for (place, ear) in self.ears.into_iter().enumerate() {
             let shared = Arc::clone(&shared);
 
             thread::spawn(move || {
-                let heard = ear.listens(|samples| {
+                ear(&mut |samples| {
                     if !samples.is_empty() {
                         let mut desk = shared.desk.lock();
 
@@ -140,10 +146,6 @@ impl Microphones {
 
                     !shared.is_over.load(Ordering::Relaxed)
                 });
-
-                if let Err(error) = heard {
-                    eprintln!("vde-film: {ear:?} is not heard: {error}");
-                }
             });
         }
 
@@ -158,6 +160,14 @@ impl Microphones {
 }
 
 impl Sound {
+    pub fn is_silenced(&self, is_silent: bool) {
+        self.shared.is_silent.store(is_silent, Ordering::Relaxed);
+    }
+
+    pub fn loudness(&self) -> f32 {
+        f32::from_bits(self.shared.loudness.load(Ordering::Relaxed))
+    }
+
     pub fn ends(self, now: Instant) {
         self.shared.is_over.store(true, Ordering::Relaxed);
         self.shared.desk.lock().over = Some(samples_in(now.duration_since(self.begun)));
@@ -188,7 +198,15 @@ fn code(mut coder: OpusEncoder, shared: &Shared, begun: Instant, says: &Says) {
             }
         }
 
-        let mixed = desk.next();
+        let mut mixed = desk.next();
+
+        if shared.is_silent.load(Ordering::Relaxed) {
+            mixed.fill(0.0);
+        }
+
+        shared
+            .loudness
+            .store(peak_of(&mixed).to_bits(), Ordering::Relaxed);
 
         parking_lot::MutexGuard::unlocked(&mut desk, || {
             let coded = coder.encode(&mixed, OF_A_PACKET, &mut packet);
@@ -201,10 +219,16 @@ fn code(mut coder: OpusEncoder, shared: &Shared, begun: Instant, says: &Says) {
                     });
                 }
 
-                Err(error) => eprintln!("vde-film: a piece of the sound is lost: {error}"),
+                Err(error) => eprintln!("a piece of the sound of a film is lost: {error}"),
             }
         });
     }
+}
+
+fn peak_of(samples: &[f32]) -> f32 {
+    samples
+        .iter()
+        .fold(0.0, |peak, sample| sample.abs().max(peak))
 }
 
 const fn samples_in(time: Duration) -> usize {
@@ -217,7 +241,49 @@ const fn time_of(samples: usize) -> Duration {
 
 #[cfg(test)]
 mod tests {
-    use super::{CHANNELS, Desk, Kept, OF_A_PACKET, WAITS_FOR_LATE_ONES};
+    use std::{
+        sync::mpsc::sync_channel,
+        thread,
+        time::{Duration, Instant},
+    };
+
+    use super::{CHANNELS, Desk, Kept, Microphones, OF_A_PACKET, WAITS_FOR_LATE_ONES};
+    use crate::writer::Said;
+
+    #[test]
+    fn what_is_heard_is_coded_and_how_loud_it_was_is_told_until_it_is_silenced() {
+        let (says, said) = sync_channel(64);
+        let microphones = Microphones::of(vec![Box::new(|hears| {
+            while hears(&[0.5; OF_A_PACKET * CHANNELS]) {
+                thread::sleep(Duration::from_millis(20));
+            }
+        })])
+        .unwrap()
+        .unwrap();
+
+        let sound = microphones.begin(Instant::now(), says);
+        let next = || {
+            let heard = said.recv_timeout(Duration::from_secs(5)).unwrap();
+
+            assert!(matches!(heard, Said::Sound { samples: 960, .. }));
+        };
+
+        for _ in 0..4 {
+            next();
+        }
+
+        assert!(sound.loudness() > 0.4);
+
+        sound.is_silenced(true);
+
+        for _ in 0..3 {
+            next();
+        }
+
+        assert!(sound.loudness() < f32::EPSILON);
+
+        sound.ends(Instant::now());
+    }
 
     #[test]
     fn what_is_first_heard_late_lies_where_it_was_heard() {

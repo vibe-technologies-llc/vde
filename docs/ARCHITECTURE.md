@@ -28,8 +28,8 @@ vde-dm                root: checks passwords, starts sessions
         ├── vde-portal          replaceable
         └── vde-x11             replaceable; starts Xwayland once a program wants it
 
-vde-editor, vde-files           applications like any other, as are vde-settings, vde-keyring, vde-disks, vde-space, vde-tasks, vde-view
-                                and vde-calculator
+vde-editor, vde-files           applications like any other, as are vde-settings, vde-keyring, vde-disks, vde-space, vde-tasks, vde-view,
+                                 vde-calculator and vde-camera
 vde-shot                        started for each picture of the screen, and to mark one
 vde-cast                        started for each screen or window that a program is shown
 vde-film                        started for each film of the screen
@@ -949,6 +949,13 @@ there is a change to see, no sooner than the other wants one, and a still screen
 are shared memory, read and written as a file, which needs no `unsafe`. What is filmed is told to the panel, where a click
 ends it.
 
+**A camera is read by a thread of its own, and let go of as soon as nobody looks.** `vde-camera` asks the camera portal, which hands it a
+PipeWire that shows cameras alone. One connection lists them with their sizes, rates and controls, another takes the pictures of the one in
+use, and the session manager links that one to the camera it names. Each picture is developed to BGRA on that thread, mirrored if it is
+shown so, and laid where the window takes the newest one; one that was not taken in time is replaced, and the window is told once. A window
+that is hidden closes the stream, unless a film is being made. A film is coded by the card from those pictures (`Filmer::film_pixels`), on
+a third thread that is passed by sooner than it holds anything up, and is written by `vde-filming` as films of the screen are.
+
 **A picture taken of the screen holds the codes that were drawn.** What is written in sRGB, in files and in films, is the signal for
 gamma 2.2, so a window that says nothing is captured code for code, and a file made of it says nothing either and is shown as it was.
 In PipeWire it is told as sRGB, as there is no viewer that would know it by another name; one that takes it apart and puts it together by
@@ -1175,7 +1182,9 @@ vde-dates             days and times in the words of the person's language, and 
 vde-programs          desktop entries, icon themes, starting programs
   └── vde-picture         PNG, JPEG, GIF, WebP and SVG read, played and scaled
       └── vde-color           the curves and primaries their colours are brought into sRGB by
-vde-stream            PipeWire's own protocol: pictures handed to other programs, and the sound graph heard and tuned
+vde-stream            PipeWire's own protocol: pictures handed to other programs and taken from cameras, and the sound graph heard and tuned
+vde-filming           a film written as it is made, for vde-film and vde-camera: what is heard coded in Opus beside the pictures
+  └── vde-reel              MP4 written in parts, so that a film cut off still plays
 vde-core              geometry, scale, colour, shared memory, secrets, how a program ends
   └── vde-color           the colours a picture says it is written in
 xtask                 the checks

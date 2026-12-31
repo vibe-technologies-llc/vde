@@ -31,3 +31,5 @@ picture-viewer = Obrazy
 pictures-looked-at = Pokazuje obrazy, obraca je i przycina
 space = Miejsce
 what-fills-a-drive = Użycie dysku
+camera = Aparat
+photos-and-films = Zdjęcia i filmy

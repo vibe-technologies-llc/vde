@@ -1100,6 +1100,13 @@ impl<M: Clone> Pen<'_, '_, M> {
                 self.on.clip_to(outer);
             }
 
+            Element::Filling(draw) => {
+                let outer = self.on.clip_within(rect);
+
+                draw(rect, self.on);
+                self.on.clip_to(outer);
+            }
+
             Element::Canvas(canvas) => self.draw_a_canvas(canvas, rect, who),
 
             Element::Several(way, all) => {
@@ -3573,6 +3580,7 @@ fn wide<M>(element: &Element<M>, measure: &Measure) -> f32 {
         Element::Secret(typing) if typing.is_wide => f32::MAX,
         Element::Pill(_) => measure.of(plates::PILL_WIDE),
         Element::Typing(_) | Element::Secret(_) => measure.of(220.0),
+        Element::Filling(_) => f32::MAX,
         Element::Drawn(drawn) => drawn.wide.map_or(f32::MAX, |wide| measure.of(wide)),
 
         Element::Several(Way::Across | Way::Beside, all) => all
@@ -3808,6 +3816,7 @@ fn tall<M>(element: &Element<M>, width: f32, measure: &Measure) -> f32 {
         }
 
         Element::Setting { .. } => row(TOLD_ROW),
+        Element::Filling(_) => 0.0,
         Element::Drawn(Drawn { tall, .. }) => measure.of(*tall),
         Element::Picture(_, side) => measure.of(*side),
 
@@ -4004,6 +4013,7 @@ pub fn stretches<M>(element: &Element<M>) -> bool {
         | Element::Framed(_)
         | Element::Railed(_)
         | Element::Halves(_)
+        | Element::Filling(_)
         | Element::Canvas(_) => true,
 
         Element::Editor(editor) => editor.tall.is_none(),

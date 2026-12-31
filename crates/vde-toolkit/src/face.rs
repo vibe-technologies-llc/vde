@@ -610,6 +610,9 @@ impl<A: App> Face<A> {
             self.came_under = None;
         }
 
+        let is_seen = !extent.states.is_suspended;
+        let is_seen_anew = is_seen == self.extent.states.is_suspended;
+
         self.extent = extent;
         self.measure = measure.unwrap_or_else(|| self.measure.clone());
         self.is_stale = true;
@@ -617,7 +620,11 @@ impl<A: App> Face<A> {
 
         let (window, one) = (extent.window(), self.measure.of(1.0));
 
-        if self.app.is_fitted(window.width / one, window.height / one) {
+        if is_seen_anew {
+            self.app.comes_into_sight(is_seen, &mut self.desk);
+        }
+
+        if self.app.is_fitted(window.width / one, window.height / one) || is_seen_anew {
             self.take_back(Instant::now());
         }
     }

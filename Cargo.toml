@@ -6,6 +6,7 @@ members = [
     "crates/vde-askpass",
     "crates/vde-begin",
     "crates/vde-calculator",
+    "crates/vde-camera",
     "crates/vde-cast",
     "crates/vde-clipboard",
     "crates/vde-color",
@@ -24,6 +25,7 @@ members = [
     "crates/vde-emoji",
     "crates/vde-files",
     "crates/vde-film",
+    "crates/vde-filming",
     "crates/vde-greet",
     "crates/vde-greeter",
     "crates/vde-helper",
@@ -192,6 +194,7 @@ vde-drives = { version = "0.1.0", path = "crates/vde-drives" }
 vde-document = { version = "0.1.0", path = "crates/vde-document" }
 vde-edid = { version = "0.1.0", path = "crates/vde-edid" }
 vde-emoji = { version = "0.1.0", path = "crates/vde-emoji" }
+vde-filming = { version = "0.1.0", path = "crates/vde-filming" }
 vde-greet = { version = "0.1.0", path = "crates/vde-greet" }
 vde-input = { version = "0.1.0", path = "crates/vde-input" }
 vde-kin = { version = "0.1.0", path = "crates/vde-kin" }

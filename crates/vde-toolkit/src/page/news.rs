@@ -1201,8 +1201,28 @@ impl<M: Clone> Pen<'_, '_, M> {
         self.on.icon_within(sign, 28.0, icon, wear.off, self.behind);
         self.on
             .middle(title_line, title, Ink::of(wear.text, self.behind).bold());
-        self.on
-            .middle(about_line, about, Ink::of(wear.faint, self.behind).small());
+
+        const LINES: usize = 3;
+
+        let (lines, _) = clamped(
+            self.on.measure,
+            Size::Small,
+            false,
+            about,
+            about_line.width,
+            LINES,
+        );
+
+        for (place, line) in lines.iter().enumerate() {
+            let below = about_line.height * place as f32;
+            let at = Rect {
+                y: about_line.y + below,
+                ..about_line
+            };
+
+            self.on
+                .middle(at, line, Ink::of(wear.faint, self.behind).small());
+        }
     }
 }
 

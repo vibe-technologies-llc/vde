@@ -288,6 +288,47 @@ impl Graph {
         Ok(())
     }
 
+    pub fn was_woken_taking(
+        &mut self,
+        mut takes: impl FnMut(&Region, u32) -> Result<()>,
+    ) -> Result<()> {
+        let Some(transport) = &self.transport else {
+            return Ok(());
+        };
+        let record = &transport.record;
+
+        drain(&transport.woken)?;
+
+        if Status::of(record.word(STATUS)?) != Status::Triggered {
+            return Ok(());
+        }
+
+        let now = nanoseconds();
+        let cycle = match &self.position {
+            Some(position) => position.word(CLOCK_CYCLE)?,
+            None => 0,
+        };
+
+        record.put(STATUS, Status::Awake as u32)?;
+        record.put_long(AWOKE_AT, now)?;
+
+        for exchange in self.peers.iter().filter_map(|peer| peer.exchange.as_ref()) {
+            takes(exchange, cycle)?;
+        }
+
+        record.put(ANSWERED, NEEDS_DATA)?;
+        record.put(STATUS, Status::Finished as u32)?;
+        record.put_long(FINISHED_AT, nanoseconds())?;
+
+        if !self.drives()? {
+            for target in &self.targets {
+                target.trigger(now)?;
+            }
+        }
+
+        Ok(())
+    }
+
     fn drives(&self) -> Result<bool> {
         match (&self.clock, &self.position) {
             (Some(clock), Some(position)) => Ok(clock.word(CLOCK_ID)? == position.word(CLOCK_ID)?),

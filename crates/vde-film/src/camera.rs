@@ -11,6 +11,7 @@ use rustix::{
     io::Errno,
 };
 use vde_core::{DeviceNumber, Rect, Size};
+use vde_filming::{Hears, Microphones, Sound, Writer};
 use vde_render::{Filmer, Sheet, Studio};
 use vde_status::Ear;
 use vde_wayland::{Cast, CastNews, Depth, FilmFrame, Pace, Sheet as Lent, ToCast};
@@ -18,8 +19,6 @@ use vde_wayland::{Cast, CastNews, Depth, FilmFrame, Pace, Sheet as Lent, ToCast}
 use crate::{
     door::Door,
     error::{Error, Result},
-    sound::{Microphones, Sound},
-    writer::Writer,
 };
 
 const AT_MOST_A_SECOND: u32 = 60;
@@ -80,7 +79,7 @@ impl Camera {
     }
 
     pub fn films(mut self, path: &Path, ears: Vec<Ear>) -> Result<()> {
-        let microphones = Microphones::of(ears)?;
+        let microphones = Microphones::of(ears.into_iter().map(listening).collect())?;
         let writer = Writer::begin(
             path,
             self.filmer.size(),
@@ -109,7 +108,7 @@ impl Camera {
             return went.and(Err(Error::NothingSeen));
         }
 
-        went.and(written)
+        went.and(written.map_err(Error::from))
     }
 
     fn runs(&mut self, writer: &Writer) -> Result<()> {
@@ -279,6 +278,14 @@ impl Camera {
             }),
         }
     }
+}
+
+fn listening(ear: Ear) -> Hears {
+    Box::new(move |hears| {
+        if let Err(error) = ear.listens(hears) {
+            eprintln!("vde-film: {ear:?} is not heard: {error}");
+        }
+    })
 }
 
 const fn whole(size: Size) -> Rect {

@@ -48,6 +48,12 @@ impl Region {
         Ok(u64::from_ne_bytes(long))
     }
 
+    pub fn take(&self, at: u64, into: &mut [u8]) -> Result<()> {
+        self.memory
+            .read_exact_at(into, self.offset + at)
+            .map_err(|source| Error::NoMemory { source })
+    }
+
     pub fn put(&self, at: u64, word: u32) -> Result<()> {
         self.put_all(at, &word.to_ne_bytes())
     }

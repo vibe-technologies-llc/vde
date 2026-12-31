@@ -527,6 +527,15 @@ impl App for Gallery {
             Element::Crumbs(crumbs, Some(Message::Greet)),
             Element::Heads(heads),
             line,
+            Element::heading("A part that takes what is left"),
+            Element::row(vec![
+                Element::button("Beside it", Message::Greet),
+                Element::Filling(Rc::new(|rect, on| {
+                    let raised = on.wear.raised;
+
+                    on.fill(rect, raised, on.of(6.0));
+                })),
+            ]),
             Element::heading("A picture, zoomed with Ctrl and the wheel"),
             Element::Canvas(Canvas {
                 key: "shades".to_owned(),

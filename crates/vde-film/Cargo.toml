@@ -5,12 +5,10 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-opus-pure.workspace = true
-parking_lot.workspace = true
 rustix.workspace = true
 thiserror.workspace = true
 vde-core.workspace = true
-vde-reel.workspace = true
+vde-filming.workspace = true
 vde-render.workspace = true
 vde-status.workspace = true
 vde-wayland.workspace = true

@@ -2,6 +2,7 @@ use vde_core::{Drawing, Picture, Pixels, Rgb};
 use vde_picture::decoded;
 
 pub const CALCULATOR: &str = "vde-calculator";
+pub const CAMERA: &str = "vde-camera";
 pub const DISKS: &str = "vde-disks";
 pub const EDITOR: &str = "vde-editor";
 pub const FILES: &str = "vde-files";
@@ -45,8 +46,9 @@ macro_rules! own {
     };
 }
 
-static ALL: [OwnIcon; 10] = [
+static ALL: [OwnIcon; 11] = [
     own!(CALCULATOR, "vde-calculator"),
+    own!(CAMERA, "vde-camera"),
     own!(DISKS, "vde-disks"),
     own!(EDITOR, "vde-editor"),
     own!(FILES, "vde-files"),

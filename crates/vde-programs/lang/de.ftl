@@ -31,3 +31,5 @@ picture-viewer = Bilder
 pictures-looked-at = Zeigt Bilder, dreht und beschneidet sie
 space = Speicher
 what-fills-a-drive = Speicherbelegung
+camera = Kamera
+photos-and-films = Fotos und Filme

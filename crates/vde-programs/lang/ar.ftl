@@ -31,3 +31,5 @@ picture-viewer = الصور
 pictures-looked-at = يعرض الصور ويديرها ويقصّها
 space = المساحة
 what-fills-a-drive = استخدام القرص
+camera = الكاميرا
+photos-and-films = الصور والأفلام
