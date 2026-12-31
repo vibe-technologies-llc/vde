@@ -581,7 +581,8 @@ It is carried as ten bits a channel in the codes of its own curve, packed into t
 bits goes the way it always went. Half floats would double all of that, and ten bits are enough in a curve made for the eye: a linear
 or nearly linear one is written anew in gamma 2.2. Halvings are averaged in light by the picture's own curve. The reading process measures
 how bright it gets, with white at 1, and the program checks that as it checks corners and curve. There is no room for clearness,
-so a see-through picture stays in eight bits, as does one whose profile `Profile::described` does not take.
+so a see-through picture stays in eight bits. Where `Profile::described` does not take a profile, because it is grey or ten bits
+cannot say its curve, the samples are written anew in gamma 2.2 through the curve of the profile itself.
 Everyone else, the strip, the wallpaper, the lock and the login screen among them, gets eight bits, in which PQ and HLG
 are rolled off to white by BT.2390 rather than clipped. The frames of an APNG are too, from 1000 nits, as its light is not measured.
 
@@ -616,7 +617,8 @@ from the samples that stay and quantized again with the file's own tables, so th
 and a sample that stays may move by a few levels there. Only a sample of colour that stands for kept and cut pixels alike still
 holds both. Blocks wholly past the edge are blank. What the EXIF alone said of Adobe RGB is written into the new file again, as
 the samples are still in it. Arithmetic, 12-bit and lossless JPEGs, and any that is broken, are encoded anew.
-A PNG of 16 bits keeps its samples and what says what its colours mean, and nothing that could tell of the rest.
+A PNG of 16 bits, or of any depth in PQ or HLG, keeps its samples and what says what its colours mean, and nothing that could
+tell of the rest.
 
 **Which program opens a kind of file is kept in the person's own `mimeapps.list`**, read and edited by `Openers` in `vde-programs`
 for both the file manager and the settings, leaving everything else in the file untouched.

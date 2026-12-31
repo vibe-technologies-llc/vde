@@ -64,7 +64,17 @@ pub(crate) fn laid_in_ten_bits(
     samples: Samples,
     correction: Option<&Correction>,
 ) -> Option<Deep> {
-    let written = colours_said(letters, correction)?;
+    let bent = correction
+        .filter(|correction| correction.suits(letters.are_grey()))
+        .and_then(Correction::bent);
+    let written = match bent {
+        Some(bent) => Colours {
+            primaries: bent.primaries,
+            signal: Signal::REFERENCE,
+        },
+
+        None => colours_said(letters, correction)?,
+    };
     let is_kept = samples.is_worth_ten_bits(&written)
         && (samples == Samples::OfEightBits || is_finer_than_eight_bits(raw))
         && is_opaque(raw, letters, samples);
@@ -74,19 +84,29 @@ pub(crate) fn laid_in_ten_bits(
     }
 
     let colours = carried(&written);
-    let codes = codes_for(samples, written.signal, colours.signal);
+    let codes: [Box<[u16]>; 3] = match bent {
+        Some(bent) => array::from_fn(|channel| {
+            codes_of_the_light(samples, |signal| bent.light(channel, signal))
+        }),
+
+        None => {
+            let codes = codes_for(samples, written.signal, colours.signal);
+
+            [codes.clone(), codes.clone(), codes]
+        }
+    };
     let each = letters.count() * samples.bytes();
 
     in_bands(into.as_chunks_mut::<4>().0, 1, |first, band| {
         let raw = raw.get(first * each..).unwrap_or_default();
 
         for (pixel, raw) in band.iter_mut().zip(raw.chunks_exact(each)) {
-            let code = |place| codes[samples.at(raw, place)];
+            let code = |channel: usize, place| codes[channel][samples.at(raw, place)];
 
             *pixel = Deep::pixel_of(if letters.are_grey() {
-                [code(0); 3]
+                [code(0, 0), code(1, 0), code(2, 0)]
             } else {
-                [code(0), code(1), code(2)]
+                [code(0, 0), code(1, 1), code(2, 2)]
             });
         }
     });
@@ -191,6 +211,18 @@ fn carried(written: &Colours) -> Colours {
     };
 
     Colours { signal, ..*written }
+}
+
+fn codes_of_the_light(samples: Samples, light_of: impl Fn(f64) -> f64) -> Box<[u16]> {
+    let last = (samples.levels() - 1) as f64;
+
+    (0..samples.levels())
+        .map(|level| {
+            let signal = Transfer::REFERENCE.encoded(light_of(level as f64 / last));
+
+            (signal * f64::from(Deep::MOST_CODE)).round() as u16
+        })
+        .collect()
 }
 
 fn codes_for(samples: Samples, written: Signal, carried: Signal) -> Box<[u16]> {

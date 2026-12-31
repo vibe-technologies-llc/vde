@@ -49,7 +49,7 @@ pub(crate) fn cut_bytes(
     }
 
     let untouched = match kind {
-        Kind::Png => of_png::cut_in_sixteen_bits(&bytes, part)?,
+        Kind::Png => of_png::cut_with_its_samples(&bytes, part)?,
         Kind::Jpeg if coding == Coding::AsStored => of_jpeg::cut(&bytes, part),
         _ => None,
     };
@@ -143,7 +143,7 @@ mod tests {
     use super::{Coding, cut_out, grid_of_a_jpeg};
     use crate::{
         Error, decoded,
-        made::{painted, png_header, png_of, scratch, seen, segment, webp_of, zlib},
+        made::{painted, png_header, png_of, scratch, seen, segment, small_png, webp_of, zlib},
         parts::{self, PNG_SIGNATURE, append_to_a_png},
         shot::EXIF,
         shot_in,
@@ -392,6 +392,39 @@ mod tests {
 
             assert!(!cut.windows(8).any(|words| words == b"cut away"));
         }
+
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_png_of_eight_bits_in_pq_or_hlg_is_cut_with_its_samples_and_stays_what_it_was() {
+        let folder = scratch("cut-bright");
+        let path = folder.join("a.png");
+
+        for transfer in [16, 18] {
+            let code_points = (*b"cICP", vec![9, transfer, 0, 1]);
+            let bytes = small_png(std::slice::from_ref(&code_points), [40, 90, 200]);
+
+            fs::write(&path, &bytes).unwrap();
+
+            for coding in [Coding::AsStored, Coding::Anew] {
+                let cut = cut_out(&path, Rect::new(1, 0, 1, 1), coding).unwrap();
+
+                assert_eq!(raw_of(&cut).2, [40, 90, 200], "{transfer}");
+                assert!(
+                    parts::of_a_png(&cut)
+                        .any(|part| part.kind == code_points.0 && cut[part.body] == code_points.1)
+                );
+            }
+        }
+
+        let plain = small_png(&[(*b"cICP", vec![12, 13, 0, 1])], [40, 90, 200]);
+
+        fs::write(&path, plain).unwrap();
+
+        let cut = cut_out(&path, Rect::new(1, 0, 1, 1), Coding::AsStored).unwrap();
+
+        assert!(parts::of_a_png(&cut).all(|part| part.kind != *b"cICP"));
 
         fs::remove_dir_all(folder).unwrap();
     }

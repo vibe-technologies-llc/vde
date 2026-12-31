@@ -971,7 +971,10 @@ mod tests {
     };
     use crate::{
         bounds::may_only_reckon,
-        colour::tests::p3_profile_that_says_what_it_is,
+        colour::tests::{
+            a_curve_with_a_knee, gamma_curve, grey_profile, p3_profile_that_says_what_it_is,
+            p3_profile_with_the_curve, table_curve,
+        },
         cutting::Coding,
         error::Error,
         gain::Headroom,
@@ -1651,6 +1654,60 @@ mod tests {
 
             assert_eq!(deep.described(), Some(Described::SRGB));
             assert!(levels.len() > 1000, "{}", levels.len());
+        }
+
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_deep_picture_with_a_grey_profile_or_one_of_a_table_is_written_anew_in_ten_bits() {
+        let folder = folder("bent");
+        let profiled = |profile: Vec<u8>| {
+            let packed = zlib(&profile);
+
+            (*b"iCCP", [&b"bent\0\0"[..], &packed].concat())
+        };
+        let code = |light: f64| (Transfer::REFERENCE.encoded(light) * 1023.0).round() as u16;
+        let grey = sixteen_bit_png(
+            (3, 1),
+            &[profiled(grey_profile(gamma_curve(1.8)))],
+            |x, _| vec![x as u16 * 20_001],
+        );
+        let table = sixteen_bit_png(
+            (3, 1),
+            &[profiled(p3_profile_with_the_curve(table_curve(
+                a_curve_with_a_knee,
+            )))],
+            |x, _| vec![x as u16 * 20_001; 3],
+        );
+        let sample = |at: u16| f64::from(at * 20_001) / 65_535.0;
+
+        for (bytes, primaries, curve) in [
+            (
+                grey,
+                Primaries::BT709,
+                &(|signal: f64| signal.powf(1.8)) as &dyn Fn(f64) -> f64,
+            ),
+            (table, Primaries::DISPLAY_P3, &a_curve_with_a_knee),
+        ] {
+            let deep = seen_both_ways(&folder, &bytes, true);
+            let colours = deep.written();
+
+            let Written::InTenBits(Deep { colours, .. }) = colours else {
+                panic!("not deep");
+            };
+
+            assert_eq!(colours.signal, Signal::REFERENCE);
+            assert!(colours.primaries.are_near(&primaries));
+
+            for (at, pixel) in deep.bytes.as_chunks().0.iter().enumerate() {
+                let [red, green, blue] = Deep::codes_of(*pixel);
+                let wanted = code(curve(sample(at as u16)));
+
+                for seen in [red, green, blue] {
+                    assert!(seen.abs_diff(wanted) <= 2, "{at}: {seen} {wanted}");
+                }
+            }
         }
 
         fs::remove_dir_all(folder).unwrap();

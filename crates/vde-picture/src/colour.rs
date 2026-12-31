@@ -27,10 +27,17 @@ pub(crate) struct Correction {
     suits: Suits,
     wider: Option<Colours>,
     said: Option<Colours>,
+    bent: Option<Bent>,
     glare: Option<Glare>,
     light: Box<[[f32; 256]; 3]>,
     matrix: [[f32; 3]; 3],
     signal: Box<[u8; STEPS_TO_FULL_LIGHT]>,
+}
+
+pub(crate) struct Bent {
+    pub(crate) primaries: Primaries,
+    curves: [Curve; 3],
+    is_for_a_reference_display: bool,
 }
 
 struct Glare {
@@ -38,6 +45,33 @@ struct Glare {
     most_light: f64,
     shares: Option<Box<[f32]>>,
     into_srgb: [[f32; 3]; 3],
+}
+
+impl Bent {
+    fn of(profile: &Profile, is_for_a_reference_display: bool) -> Option<Self> {
+        let (primaries, curves) = match &profile.space {
+            Space::Grey(curve) => (
+                Primaries::BT709,
+                [curve.clone(), curve.clone(), curve.clone()],
+            ),
+
+            Space::Rgb(rgb) => (profile.primaries().ok()?, rgb.curves.clone()),
+        };
+
+        Some(Self {
+            primaries,
+            curves,
+            is_for_a_reference_display,
+        })
+    }
+
+    pub(crate) fn light(&self, channel: usize, signal: f64) -> f64 {
+        if self.is_for_a_reference_display {
+            Transfer::REFERENCE.decoded(signal)
+        } else {
+            self.curves[channel].light(signal)
+        }
+    }
 }
 
 impl Glare {
@@ -104,6 +138,10 @@ impl Correction {
                 described.signal
             },
         });
+        let bent = said
+            .is_none()
+            .then(|| Bent::of(&profile, is_for_a_reference_display))
+            .flatten();
         let lit_by = |curve: Curve| {
             lit(|signal| {
                 if is_for_a_reference_display {
@@ -134,7 +172,10 @@ impl Correction {
             }
         };
 
-        correction.map(|correction| correction.said_to_be_in(said))
+        correction.map(|correction| Self {
+            bent,
+            ..correction.said_to_be_in(said)
+        })
     }
 
     pub(crate) fn of_code_points(primaries: u8, transfer: u8) -> Option<Self> {
@@ -213,6 +254,7 @@ impl Correction {
             suits: Suits::Both,
             wider: None,
             said: Some(colours),
+            bent: None,
             glare: Some(Glare::up_to(colours.signal, described.most_light())?),
             light: Box::new(light),
             matrix: narrowed(&into_light),
@@ -254,6 +296,10 @@ impl Correction {
         }
     }
 
+    pub(crate) const fn bent(&self) -> Option<&Bent> {
+        self.bent.as_ref()
+    }
+
     pub(crate) const fn said(&self) -> Option<Colours> {
         self.said
     }
@@ -267,6 +313,7 @@ impl Correction {
             suits,
             wider: None,
             said: None,
+            bent: None,
             glare: None,
             light: Box::new(light),
             matrix: narrowed(&matrix),
@@ -419,13 +466,21 @@ pub(crate) mod tests {
         [&b"para\0\0\0\0\0\x03\0\0"[..], &numbers.map(fixed).concat()].concat()
     }
 
+    pub(crate) fn a_curve_with_a_knee(signal: f64) -> f64 {
+        if signal < 0.51 {
+            signal * 0.1
+        } else {
+            0.051 + (signal - 0.51) * (0.949 / 0.49)
+        }
+    }
+
     pub(crate) fn gamma_curve(gamma: f64) -> Vec<u8> {
         let gamma = ((gamma * 256.0).round() as u16).to_be_bytes();
 
         [&b"curv\0\0\0\0\0\0\0\x01"[..], &gamma].concat()
     }
 
-    fn table_curve(light: impl Fn(f64) -> f64) -> Vec<u8> {
+    pub(crate) fn table_curve(light: impl Fn(f64) -> f64) -> Vec<u8> {
         let values: Vec<u8> = (0..1024)
             .flat_map(|step| {
                 let value = (light(f64::from(step) / 1023.0) * 65535.0).round() as u16;
@@ -477,6 +532,10 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn p3_profile_that_says_what_it_is() -> Vec<u8> {
+        p3_profile_with_the_curve(srgb_curve())
+    }
+
+    pub(crate) fn p3_profile_with_the_curve(curve: Vec<u8>) -> Vec<u8> {
         let white = [
             &b"XYZ \0\0\0\0"[..],
             &[0.950_5, 1.0, 1.089_1].map(fixed).concat(),
@@ -484,7 +543,6 @@ pub(crate) mod tests {
         .concat();
         let [red, green, blue] = DISPLAY_P3_UNDER_D50
             .map(|colorant| [&b"XYZ \0\0\0\0"[..], &colorant.map(fixed).concat()].concat());
-        let curve = srgb_curve();
 
         let mut profile = profile_of(
             b"RGB ",

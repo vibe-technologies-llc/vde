@@ -6,15 +6,16 @@ use crate::{
     cutting::facts::{self, Samples},
     error::Result,
     parts::{self, PNG_SIGNATURE, append_to_a_png},
+    read::correction_of_a_png,
     shot::{EXIF, shot_in},
     turn::Turn,
     turning::of_png::{stored, with_sides_swapped},
 };
 
-pub(super) fn cut_in_sixteen_bits(bytes: &[u8], part: Rect) -> Result<Option<Vec<u8>>> {
+pub(super) fn cut_with_its_samples(bytes: &[u8], part: Rect) -> Result<Option<Vec<u8>>> {
     const DEPTH_AT: usize = 24;
 
-    if bytes.get(DEPTH_AT) != Some(&16) {
+    if bytes.get(DEPTH_AT) != Some(&16) && !is_bright(bytes) {
         return Ok(None);
     }
 
@@ -80,4 +81,12 @@ pub(super) fn cut_in_sixteen_bits(bytes: &[u8], part: Rect) -> Result<Option<Vec
 
     append_to_a_png(&mut cut, *b"IEND", &[]);
     Ok(Some(cut))
+}
+
+fn is_bright(bytes: &[u8]) -> bool {
+    png::Decoder::new(Cursor::new(bytes))
+        .read_info()
+        .ok()
+        .and_then(|reader| correction_of_a_png(reader.info())?.said())
+        .is_some_and(|said| said.signal.is_hdr())
 }
