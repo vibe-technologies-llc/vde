@@ -20,6 +20,7 @@ use crate::{
 
 #[derive(Clone, Debug)]
 pub enum Packs {
+    LookInside(PathBuf),
     Unpack(Vec<PathBuf>),
     UnpackTo(Vec<PathBuf>),
     UnpackInto(Vec<PathBuf>, PathBuf),
@@ -113,6 +114,20 @@ impl Packer {
 impl Files {
     pub fn packs(&mut self, said: Packs, desk: &mut Desk<Message>) {
         match said {
+            Packs::LookInside(archive) => {
+                thread::spawn(move || {
+                    let program = std::env::current_exe()
+                        .ok()
+                        .map(|exe| exe.with_file_name("vde-archive"))
+                        .filter(|path| path.is_file())
+                        .unwrap_or_else(|| PathBuf::from("vde-archive"));
+                    let _ = std::process::Command::new(program)
+                        .arg("--inside")
+                        .arg(archive)
+                        .spawn();
+                });
+            }
+
             Packs::Unpack(archives) => {
                 for archive in archives {
                     let into = archive

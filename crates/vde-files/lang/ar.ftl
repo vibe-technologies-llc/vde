@@ -505,6 +505,7 @@ side-open-here = فتح بجانب هذا المجلد
 side-turn = الانتقال إلى المجلد الآخر
 side-copy = نسخ إلى المجلد الآخر
 side-move = نقل إلى المجلد الآخر
+menu-look-inside = استعراض
 menu-unpack-here = فك الضغط هنا
 menu-unpack-to-more = فك الضغط إلى…
 menu-pack-more = ضغط…

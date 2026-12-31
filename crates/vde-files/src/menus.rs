@@ -201,6 +201,14 @@ pub fn of_what_is_chosen(files: &Around) -> Menu {
         .chosen_entries()
         .all(|entry| !entry.is_folder && is_an_archive(&entry.kind))
     {
+        if let [archive] = paths.as_slice() {
+            packed.push(entry(
+                Icon::Eye,
+                words::menu_look_inside(),
+                Message::Packs(Packs::LookInside(archive.clone())),
+            ));
+        }
+
         packed.extend([
             entry(
                 Icon::FolderOpen,

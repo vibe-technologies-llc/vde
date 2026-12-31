@@ -1,0 +1,20 @@
+[Desktop Entry]
+Type=Application
+Name=Archive
+Name[ar]=الأرشيف
+Name[de]=Archiv
+Name[pl]=Archiwum
+GenericName=Archive Manager
+GenericName[ar]=مدير الأرشيفات
+GenericName[de]=Archivverwaltung
+GenericName[pl]=Menedżer archiwów
+Comment=Opens, unpacks and makes archives
+Comment[ar]=يفتح الأرشيفات ويفك ضغطها وينشئها
+Comment[de]=Öffnet, entpackt und erstellt Archive
+Comment[pl]=Otwiera, rozpakowuje i tworzy archiwa
+Exec=/usr/lib/vde/vde-archive %f
+TryExec=/usr/lib/vde/vde-archive
+Icon=vde-archive
+Categories=Utility;Archiving;Compression;
+MimeType=application/zip;application/x-7z-compressed;application/x-tar;application/x-compressed-tar;application/x-xz-compressed-tar;application/x-zstd-compressed-tar;application/x-bzip-compressed-tar;application/x-bzip2-compressed-tar;application/x-bzip1-compressed-tar;application/gzip;application/x-xz;application/zstd;application/x-zstd;application/x-bzip;application/x-bzip2;
+StartupNotify=true

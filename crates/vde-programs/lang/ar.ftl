@@ -33,3 +33,5 @@ space = المساحة
 what-fills-a-drive = استخدام القرص
 camera = الكاميرا
 photos-and-films = الصور والأفلام
+archive = الأرشيف
+archives-opened = يفتح الأرشيفات ويفك ضغطها وينشئها

@@ -1136,6 +1136,17 @@ impl Window {
         self.carry(Given::of_files(files), seen.map(|pixels| (pixels, (0, 0))));
     }
 
+    pub fn carry_lazy_files(
+        &mut self,
+        make: std::sync::Arc<dyn Fn() -> Files + Send + Sync>,
+        seen: Option<&Pixels>,
+    ) {
+        self.carry(
+            Given::of_lazy_files(make),
+            seen.map(|pixels| (pixels, (0, 0))),
+        );
+    }
+
     pub fn carry_text(&mut self, text: &str, seen: Option<(&Pixels, (i32, i32))>) {
         self.carry(Given::of_text(text), seen);
     }

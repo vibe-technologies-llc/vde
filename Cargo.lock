@@ -2894,6 +2894,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "vde-archive"
+version = "0.1.0"
+dependencies = [
+ "jiff",
+ "parking_lot 0.13.0",
+ "rustix",
+ "serde",
+ "thiserror 2.0.28",
+ "toml",
+ "vde-core",
+ "vde-packing",
+ "vde-picture",
+ "vde-programs",
+ "vde-status",
+ "vde-toolkit",
+ "vde-words",
+ "vde-words-build",
+ "vde-work",
+]
+
+[[package]]
 name = "vde-askpass"
 version = "0.1.0"
 dependencies = [

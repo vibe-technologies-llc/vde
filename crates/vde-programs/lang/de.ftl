@@ -33,3 +33,5 @@ space = Speicher
 what-fills-a-drive = Speicherbelegung
 camera = Kamera
 photos-and-films = Fotos und Filme
+archive = Archiv
+archives-opened = Öffnet, entpackt und erstellt Archive

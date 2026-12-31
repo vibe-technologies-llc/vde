@@ -33,3 +33,5 @@ space = Space
 what-fills-a-drive = Disk usage
 camera = Camera
 photos-and-films = Photos and films
+archive = Archive
+archives-opened = Opens, unpacks and makes archives

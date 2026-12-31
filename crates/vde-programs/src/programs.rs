@@ -39,6 +39,24 @@ pub const PICTURES_SHOWN: [&str; 19] = [
     "image/x-samsung-srw",
 ];
 
+pub const ARCHIVES_OPENED: [&str; 15] = [
+    "application/zip",
+    "application/x-7z-compressed",
+    "application/x-tar",
+    "application/x-compressed-tar",
+    "application/x-xz-compressed-tar",
+    "application/x-zstd-compressed-tar",
+    "application/x-bzip-compressed-tar",
+    "application/x-bzip2-compressed-tar",
+    "application/x-bzip1-compressed-tar",
+    "application/gzip",
+    "application/x-xz",
+    "application/zstd",
+    "application/x-zstd",
+    "application/x-bzip",
+    "application/x-bzip2",
+];
+
 struct Own {
     program: &'static str,
     name: fn() -> &'static str,
@@ -50,7 +68,7 @@ struct Own {
     files: &'static str,
 }
 
-const OWN: [Own; 11] = [
+const OWN: [Own; 12] = [
     Own {
         program: "vde-editor",
         name: words::text_editor,
@@ -160,6 +178,16 @@ const OWN: [Own; 11] = [
         group: Group::Tools,
         opens: &[],
         files: "",
+    },
+    Own {
+        program: "vde-archive",
+        name: words::archive,
+        about: words::archives_opened,
+        icon: own_icons::ARCHIVE,
+        kind: Kind::Other,
+        group: Group::Tools,
+        opens: &ARCHIVES_OPENED,
+        files: " %f",
     },
 ];
 
@@ -444,7 +472,7 @@ mod tests {
             )
         );
         assert_eq!(own[1].1, "\"/usr/lib/vde/vde-files\" %f");
-        assert_eq!(own.len(), 11);
+        assert_eq!(own.len(), 12);
         assert_eq!(own_programs(|_| None).count(), 0);
     }
 

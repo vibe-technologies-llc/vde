@@ -1,10 +1,14 @@
 use std::{
+    fmt,
     path::PathBuf,
-    sync::mpsc::{Receiver, Sender, channel},
+    sync::{
+        Arc,
+        mpsc::{Receiver, Sender, channel},
+    },
     time::Duration,
 };
 
-use vde_core::{Edge, Secret};
+use vde_core::{Edge, Picture, Secret};
 use vde_wayland::{Files, Nameplate, Sides, Waker};
 use vde_widgets::{Entry, Question};
 
@@ -15,6 +19,12 @@ use crate::{
     picking::Carried,
 };
 
+#[derive(Clone)]
+pub struct DeferredCarry {
+    pub make: Arc<dyn Fn() -> Vec<PathBuf> + Send + Sync>,
+    pub seen: Option<Picture>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Wish {
     Copy(String),
@@ -22,6 +32,7 @@ pub enum Wish {
     ForgetTheCut,
     LeaveCut(Vec<PathBuf>),
     Carry(Carried),
+    CarryLater(DeferredCarry),
     CarryACard(String, Edge),
     CarryText(String),
     Paste,
@@ -104,6 +115,21 @@ pub struct Desk<M> {
     adapter: Option<String>,
     driver: Option<String>,
     pub(crate) door: Option<Door>,
+}
+
+impl fmt::Debug for DeferredCarry {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("DeferredCarry")
+            .field("seen", &self.seen)
+            .finish()
+    }
+}
+
+impl PartialEq for DeferredCarry {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.make, &other.make) && self.seen == other.seen
+    }
 }
 
 impl<M> Clone for Post<M> {
@@ -244,6 +270,17 @@ impl<M> Desk<M> {
 
     pub fn carry(&mut self, carried: Carried) {
         self.wishes.push(Wish::Carry(carried));
+    }
+
+    pub fn carry_files_later(
+        &mut self,
+        make: impl Fn() -> Vec<PathBuf> + Send + Sync + 'static,
+        seen: Option<Picture>,
+    ) {
+        self.wishes.push(Wish::CarryLater(DeferredCarry {
+            make: Arc::new(make),
+            seen,
+        }));
     }
 
     pub fn paste_files(&mut self) {

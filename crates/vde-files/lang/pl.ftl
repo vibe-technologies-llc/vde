@@ -462,6 +462,7 @@ side-open-here = Otwórz obok
 side-turn = Przejdź do drugiego folderu
 side-copy = Kopiuj do drugiego folderu
 side-move = Przenieś do drugiego folderu
+menu-look-inside = Zajrzyj do środka
 menu-unpack-here = Rozpakuj tutaj
 menu-unpack-to-more = Rozpakuj do…
 menu-pack-more = Spakuj…

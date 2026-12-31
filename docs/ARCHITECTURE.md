@@ -29,7 +29,7 @@ vde-dm                root: checks passwords, starts sessions
         └── vde-x11             replaceable; starts Xwayland once a program wants it
 
 vde-editor, vde-files           applications like any other, as are vde-settings, vde-keyring, vde-disks, vde-space, vde-tasks, vde-view,
-                                 vde-calculator and vde-camera
+                                vde-calculator, vde-camera and vde-archive
 vde-shot                        started for each picture of the screen, and to mark one
 vde-cast                        started for each screen or window that a program is shown
 vde-film                        started for each film of the screen
@@ -540,6 +540,8 @@ between extents; locked ZIP entries squeezed by LZMA, xz or zstd are decrypted a
 can be sealed with WinZip AES-256 (AE-2) or encrypted 7z headers, or changed by writing the new file beside the old. To unpack or pack is a work of `vde-work` like a copy: it is made under a
 hidden name beside its goal, moved there once it is whole, and undone by the bin. What an administrator unpacks is given to whom the folder
 belongs by descriptor, each folder after all it holds, so that nothing can be swapped for a link while root still writes.
+
+**`vde-archive` opens, looks inside, unpacks and makes archives.** Opening an archive first shows a compact card of what comes out, warnings for loose files, high growth or programs, and where it goes, with one press to unpack or look inside. Looking inside streams entries on a worker thread into a virtualised tree (`Element::Many`), previews a file without unpacking the rest, opens one into a private session folder, edits writable formats with bin-backed undo, and drags entries out lazily over Wayland so nothing is unpacked until dropped.
 
 **A picture is read the way it is meant** (`vde-picture`). It stands as the camera was held, and what a matrix profile,
 `cICP`, `gAMA` or `cHRM` says of its colours is brought into sRGB, clipped where sRGB ends; a profile of another kind is left

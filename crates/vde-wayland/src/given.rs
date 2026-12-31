@@ -1,4 +1,9 @@
-use std::{path::PathBuf, process, sync::Arc};
+use std::{
+    fmt,
+    path::PathBuf,
+    process,
+    sync::{Arc, OnceLock},
+};
 
 use vde_core::{Secret, address_of};
 
@@ -28,11 +33,38 @@ pub(crate) enum Said {
     Secret(Arc<Secret>),
 }
 
+pub(crate) struct LazyFiles {
+    make: Arc<dyn Fn() -> Files + Send + Sync>,
+    resolved: OnceLock<Files>,
+}
+
 #[derive(Debug)]
 pub(crate) struct Given {
     pub text: Said,
     pub files: Option<Files>,
     kinds: Vec<(String, Said)>,
+    lazy: Option<Arc<LazyFiles>>,
+}
+
+impl fmt::Debug for LazyFiles {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("LazyFiles")
+    }
+}
+
+impl LazyFiles {
+    fn new(make: Arc<dyn Fn() -> Files + Send + Sync>) -> Self {
+        Self {
+            make,
+            resolved: OnceLock::new(),
+        }
+    }
+
+    pub fn said_as(&self, kind: &str) -> Option<Said> {
+        let files = self.resolved.get_or_init(|| (self.make)());
+
+        Given::of_files(files).said_as(kind)
+    }
 }
 
 impl Said {
@@ -58,6 +90,7 @@ impl Given {
             kinds: of_text(&text).collect(),
             text,
             files: None,
+            lazy: None,
         }
     }
 
@@ -71,11 +104,32 @@ impl Given {
             kinds: of_text(&text).chain([mark]).collect(),
             text,
             files: None,
+            lazy: None,
         }
     }
 
     pub const fn is_a_secret(&self) -> bool {
         matches!(self.text, Said::Secret(_))
+    }
+
+    pub fn of_lazy_files(make: Arc<dyn Fn() -> Files + Send + Sync>) -> Self {
+        let empty = Said::Open(Arc::from(""));
+        let kinds = [FILES, FILES_AND_WHY, ARE_CUT]
+            .into_iter()
+            .map(|kind| (kind.to_owned(), empty.clone()))
+            .chain(of_text(&empty))
+            .collect();
+
+        Self {
+            text: empty,
+            files: None,
+            kinds,
+            lazy: Some(Arc::new(LazyFiles::new(make))),
+        }
+    }
+
+    pub fn lazy_files(&self) -> Option<Arc<LazyFiles>> {
+        self.lazy.clone()
     }
 
     pub fn of_files(files: &Files) -> Self {
@@ -110,6 +164,7 @@ impl Given {
                 .collect(),
             text,
             files: Some(files.clone()),
+            lazy: None,
         }
     }
 
@@ -180,5 +235,43 @@ mod tests {
         assert_eq!(said(ARE_CUT).as_deref(), Some("1"));
         assert_eq!(said("text/plain").as_deref(), Some("/a b\n/c"));
         assert_eq!(said("image/png"), None);
+    }
+
+    #[test]
+    fn lazy_files_are_built_only_once_when_asked_for() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+
+        let calls = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&calls);
+        let given = Given::of_lazy_files(Arc::new(move || {
+            counter.fetch_add(1, Ordering::Relaxed);
+            Files {
+                paths: vec![PathBuf::from("/tmp/unpacked.txt")],
+                are_cut: false,
+            }
+        }));
+
+        assert_eq!(calls.load(Ordering::Relaxed), 0);
+        assert!(given.kinds().any(|kind| kind == FILES));
+
+        let lazy = given.lazy_files().unwrap();
+
+        assert_eq!(calls.load(Ordering::Relaxed), 0);
+        assert_eq!(
+            lazy.said_as(FILES)
+                .map(|said| said.reveal().to_owned())
+                .as_deref(),
+            Some("file:///tmp/unpacked.txt\r\n")
+        );
+        assert_eq!(
+            lazy.said_as("text/plain")
+                .map(|said| said.reveal().to_owned())
+                .as_deref(),
+            Some("/tmp/unpacked.txt")
+        );
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
     }
 }

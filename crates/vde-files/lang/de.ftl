@@ -433,6 +433,7 @@ side-open-here = Daneben öffnen
 side-turn = Zum anderen Ordner wechseln
 side-copy = In den anderen Ordner kopieren
 side-move = In den anderen Ordner verschieben
+menu-look-inside = Reinschauen
 menu-unpack-here = Hier entpacken
 menu-unpack-to-more = Entpacken nach …
 menu-pack-more = Packen …

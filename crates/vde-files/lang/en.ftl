@@ -441,6 +441,7 @@ side-open-here = Open beside this folder
 side-turn = Go to the other folder
 side-copy = Copy to the other folder
 side-move = Move to the other folder
+menu-look-inside = Look inside
 menu-unpack-here = Unpack here
 menu-unpack-to-more = Unpack to…
 menu-pack-more = Pack…

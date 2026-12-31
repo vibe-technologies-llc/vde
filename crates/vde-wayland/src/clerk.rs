@@ -1009,7 +1009,13 @@ impl Dispatch<WlDataSource, Arc<Given>> for Desk {
     ) {
         match event {
             wl_data_source::Event::Send { mime_type, fd } => {
-                if let Some(said) = given.said_as(&mime_type) {
+                if let Some(lazy) = given.lazy_files() {
+                    std::thread::spawn(move || {
+                        if let Some(said) = lazy.said_as(&mime_type) {
+                            transfer::send(said, fd);
+                        }
+                    });
+                } else if let Some(said) = given.said_as(&mime_type) {
                     transfer::send(said, fd);
                 }
             }

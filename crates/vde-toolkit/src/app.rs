@@ -263,6 +263,10 @@ pub trait App {
 
     fn carrying_ends(&mut self, _is_dropped: bool, _desk: &mut Desk<Self::Message>) {}
 
+    fn carry_deferred(&mut self, _desk: &mut Desk<Self::Message>) -> bool {
+        false
+    }
+
     fn takes_a_card(&self, _leaf: &str) -> bool {
         false
     }

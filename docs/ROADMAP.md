@@ -287,7 +287,6 @@ the settings say so. For one in a sandbox it is a wall.
 - [S] `vde-files`: what is written in PDF documents found by the search, which reads plain text, office documents and e-books.
 - [S] `vde-work`: archives an administrator unpacks are read by a process without root, and what an administrator puts into a folder of another
   person refuses that person's links on the way there.
-- [L] `vde-archive`: a program that looks into archives by `vde-packing`, as Ark does, with files dragged out without unpacking the rest.
 - [S] `vde-packing`: RAR read once a sound pure Rust reader with a free licence exists.
 - [S] `vde-space`: smooth spring angle transitions when zooming into a ring wedge or when batches arrive mid-scan, and curved labels along outer Ring 2 arcs.
 - [S] `vde-disks`: partitions moved to another place, a drive erased by its own command, the thorough self-test offered beside the short one, and the

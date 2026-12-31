@@ -397,7 +397,12 @@ impl<A: App> Face<A> {
 
         if let Some(gives) = gives {
             self.holding = None;
-            self.wish(Wish::Carry(gives()));
+
+            let carried = gives();
+
+            if !carried.paths.is_empty() || !self.app.carry_deferred(&mut self.desk) {
+                self.wish(Wish::Carry(carried));
+            }
         }
     }
 }

@@ -33,3 +33,5 @@ space = Miejsce
 what-fills-a-drive = Użycie dysku
 camera = Aparat
 photos-and-films = Zdjęcia i filmy
+archive = Archiwum
+archives-opened = Otwiera, rozpakowuje i tworzy archiwa

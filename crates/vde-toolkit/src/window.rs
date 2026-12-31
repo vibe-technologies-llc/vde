@@ -1102,6 +1102,23 @@ impl<A: App> Window<A> {
                 Wish::ForgetTheCut => self.wire.forget_the_cut(),
                 Wish::LeaveCut(paths) => self.wire.leave_cut(paths),
 
+                Wish::CarryLater(deferred) => {
+                    let seen = deferred.seen.map(|seen| seen.copied());
+                    let make = deferred.make;
+                    let producer = std::sync::Arc::new(move || Files {
+                        paths: make(),
+                        are_cut: false,
+                    });
+
+                    if let Some(raised) = &mut self.raised
+                        && (raised.wire.is_pointed_at() || self.touch.on() == Some(Surface::Popup))
+                    {
+                        raised.wire.carry_lazy_files(producer, seen.as_ref());
+                    } else {
+                        self.wire.carry_lazy_files(producer, seen.as_ref());
+                    }
+                }
+
                 Wish::Carry(picking::Carried { paths, seen }) => {
                     let bundle = seen
                         .as_ref()

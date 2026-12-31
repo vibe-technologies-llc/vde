@@ -1,6 +1,7 @@
 use vde_core::{Drawing, Picture, Pixels, Rgb};
 use vde_picture::decoded;
 
+pub const ARCHIVE: &str = "vde-archive";
 pub const CALCULATOR: &str = "vde-calculator";
 pub const CAMERA: &str = "vde-camera";
 pub const DISKS: &str = "vde-disks";
@@ -46,7 +47,8 @@ macro_rules! own {
     };
 }
 
-static ALL: [OwnIcon; 11] = [
+static ALL: [OwnIcon; 12] = [
+    own!(ARCHIVE, "vde-archive"),
     own!(CALCULATOR, "vde-calculator"),
     own!(CAMERA, "vde-camera"),
     own!(DISKS, "vde-disks"),

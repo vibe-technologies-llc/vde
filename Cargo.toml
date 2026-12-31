@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/vde-afar",
     "crates/vde-aloud",
+    "crates/vde-archive",
     "crates/vde-askpass",
     "crates/vde-begin",
     "crates/vde-calculator",
