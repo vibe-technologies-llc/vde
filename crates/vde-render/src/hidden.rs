@@ -131,7 +131,10 @@ fn laid_of(items: &[Item]) -> Vec<Laid> {
                     ..Laid::default()
                 },
 
-                Item::Sketched(_) => Laid::default(),
+                Item::Sketched(_) => {
+                    within = None;
+                    Laid::default()
+                }
 
                 Item::Round(now) => {
                     round = *now;

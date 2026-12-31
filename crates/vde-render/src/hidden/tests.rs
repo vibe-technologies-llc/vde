@@ -275,11 +275,8 @@ fn what_is_kept_within_a_place_reaches_further_for_a_blur() {
     assert!(under(Some(Rect::new(30, 8, 4, 4))));
 }
 
-#[test]
-fn what_is_not_known_to_reach_a_certain_way_stays() {
-    let mut scene = Scene::default();
-
-    scene.sketched(Sketched {
+fn sketched() -> Sketched {
+    Sketched {
         shapes: vec![vde_widgets::Shape::Fill {
             rect: vde_widgets::Rect::new(0.0, 0.0, 1.0, 1.0),
             tint: vde_widgets::Tint::solid(vde_core::Rgb::new(0, 0, 0)),
@@ -288,7 +285,31 @@ fn what_is_not_known_to_reach_a_certain_way_stays() {
         from: (110.0, 110.0),
         scale: 1.0,
         stretched: (1.0, 1.0),
+    }
+}
+
+#[test]
+fn what_comes_after_the_bar_of_a_window_is_not_kept_within_that_bar() {
+    let bar = Rect::new(100, 80, 200, 20);
+    let list = Rect::new(400, 300, 200, 100);
+    let picture = Rect::new(410, 310, 50, 50);
+
+    let all = kept(|scene| {
+        scene.quad(quad(WINDOW));
+        scene.within(Some(bar));
+        scene.sketched(sketched());
+        scene.quad(quad(list));
+        scene.quad(quad(picture));
     });
+
+    assert_eq!(all, [WINDOW, list, picture]);
+}
+
+#[test]
+fn what_is_not_known_to_reach_a_certain_way_stays() {
+    let mut scene = Scene::default();
+
+    scene.sketched(sketched());
     scene.quad(quad(WINDOW));
     scene.leave_out_what_is_hidden();
 

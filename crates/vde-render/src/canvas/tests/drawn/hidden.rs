@@ -1,8 +1,9 @@
 use vde_color::{Described, Display, Stored};
-use vde_core::{Rect, Rgba, Seen, Size};
+use vde_core::{Rect, Rgb, Rgba, Seen, Size};
 use vde_vk::Onto;
+use vde_widgets::{Shape, Tint};
 
-use crate::{Blurred, Image, Picture, Quad, Renderer, Round, Scene};
+use crate::{Blurred, Image, Picture, Quad, Renderer, Round, Scene, Sketched};
 
 const SHOWN: Size = Size {
     width: 96,
@@ -168,7 +169,7 @@ impl Thing {
     fn is_put_into(mut self, scene: &mut Scene, pictures: &[Shown], sequence: Sequence) {
         let dice = &mut self.0;
 
-        match dice.below(15) {
+        match dice.below(16) {
             0 => scene.within(Some(dice.area())),
             1 => scene.within(None),
 
@@ -254,6 +255,28 @@ impl Thing {
                 scene.round(None);
 
                 put_a_blur(scene, dice, sequence);
+            }
+
+            15 => {
+                let bar = dice.area();
+                let colour = dice.colour();
+
+                scene.within(Some(bar));
+                scene.sketched(Sketched {
+                    shapes: vec![Shape::Fill {
+                        rect: vde_widgets::Rect::new(
+                            0.0,
+                            0.0,
+                            bar.size.width as f32,
+                            bar.size.height as f32,
+                        ),
+                        tint: Tint::solid(Rgb::new(colour.red, colour.green, colour.blue)),
+                        radius: 0.0,
+                    }],
+                    from: (bar.origin.x as f32, bar.origin.y as f32),
+                    scale: 1.0,
+                    stretched: (1.0, 1.0),
+                });
             }
 
             _ => {

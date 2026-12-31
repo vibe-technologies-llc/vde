@@ -1318,6 +1318,7 @@ is not measured, as for one that is off the screen. A flat rectangle without see
 program says it is opaque, only as far as the whole pixels it surely covers: a rounded window hides the two bands clear of its
 corners, and several things that hide something only together do not count. What a blur reads stays unless something between
 it and the blur hides it, and there a `Within` reaches to the whole blocks of four pixels that the small picture is drawn in.
+What a `Within` holds ends with the next sketch, here as for the painter.
 The result is the same to the bit, which a test does with random scenes. What a program is told about its frames does not change.
 
 **What is blurred is drawn small and kept.** A program that is seen through may ask for what lies behind it to be blurred, by
