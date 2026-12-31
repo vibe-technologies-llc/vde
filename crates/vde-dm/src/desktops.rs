@@ -101,7 +101,7 @@ impl Desktops {
         Self::among(&folders("wayland-sessions"), &of_x11)
     }
 
-    fn among(of_wayland: &[PathBuf], of_x11: &[PathBuf]) -> Self {
+    pub fn among(of_wayland: &[PathBuf], of_x11: &[PathBuf]) -> Self {
         let found = |folders: &[PathBuf], speaks_x11| {
             let mut found: Vec<Found> = Vec::new();
 

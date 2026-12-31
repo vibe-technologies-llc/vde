@@ -27,6 +27,20 @@ pub enum Error {
     Silent { waited: Duration },
     #[error("what was typed is more than one line")]
     NotOneLine,
+    #[error("who logs in by themselves cannot be read")]
+    AutologinNotRead {
+        #[source]
+        source: io::Error,
+    },
+    #[error("others than the administrator may write who logs in by themselves")]
+    AutologinNotTrusted,
+    #[error("who logs in by themselves was not written down")]
+    AutologinNotKept {
+        #[source]
+        source: io::Error,
+    },
+    #[error("{name} cannot be logged in by themselves")]
+    MayNotLogInByThemselves { name: String },
     #[error("getent, which knows people who are not in /etc/passwd, is not here")]
     NoDirectory,
     #[error("getent could not be asked")]

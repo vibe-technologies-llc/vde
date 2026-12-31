@@ -202,7 +202,6 @@ the settings say so. For one in a sandbox it is a wall.
   lists its servers in `<connection>` blocks is refused.
 - [S] Settings → Network: a saved OpenVPN tunnel opened and changed.
 - [S] Settings → Network: the port a saved WireGuard tunnel listens on and its MTU, which are kept as they are but not shown.
-- [S] Settings → People: logging in by oneself, once `vde-dm` can do it.
 - [S] One's own password changed without AccountsService, which would mean driving `passwd` by the words of whatever PAM asks.
 - [S] Settings → People: those who have never logged in here and are not in `/etc/passwd`, such as people of `systemd-homed` or of a company.
 - [M] Settings: printers.
@@ -249,7 +248,6 @@ the settings say so. For one in a sandbox it is a wall.
 - [S] A password that has run out changed at the login screen, tried on a real system with shadow's `passwd` and `pam_pwquality`.
 - [S] The keyring opens by itself after a password was changed at the login screen, where it asks for the old one once now.
 - [M] Another person logs in while the session of the first one stays open, and one goes from one to the other.
-- [S] One person logged in without a password when the machine starts, for who wants that.
 - [S] The login screen in the colours and with the picture of who logged in last.
 - [S] Nothing of the console is seen between the login screen and the desktop.
 - [M] A screen reader at the login screen. Its session starts the compositor and `vde-greeter` alone: it needs a key that begins a screen

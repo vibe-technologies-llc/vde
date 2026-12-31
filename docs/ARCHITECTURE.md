@@ -1089,6 +1089,11 @@ begins locked and stays so to its end, as `vde-greeter` never opens it, so no wi
 and asks `vde-dm` over a socket that only its account may open, and which believes only that account. It says a name, a password and
 a desktop, and learns no more than whether that was right.
 
+**One person can be let in without a password as the machine starts**, named in `/etc/vde/autologin`, which `vde-helper` alone writes and only for
+the administrator. `vde-dm` obeys it on its first start since the boot: at every start it first writes down the kernel's id of the boot, so
+neither a logout, a crash nor a restart of its own begins a second one. An account that has run out, a password that has to be changed, a home of
+homed and a file that others could have written leave it to the login screen.
+
 **Who is not in `/etc/passwd` is asked for by `getent`**, which goes through NSS as every program does, so no C library of ours is loaded
 and a directory that does not answer is not waited for. People of `systemd-homed` are listed, those of a directory once they have been in, and
 where `nsswitch.conf` names a source of its own the login screen also takes a typed name. Their password is checked by `unix_chkpwd` like any

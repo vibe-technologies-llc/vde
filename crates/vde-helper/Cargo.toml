@@ -5,7 +5,9 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+thiserror.workspace = true
 vde-core.workspace = true
+vde-password.workspace = true
 vde-work.workspace = true
 
 [lints]

@@ -1,3 +1,4 @@
+mod autologin;
 mod change;
 mod checker;
 mod directory;
@@ -5,6 +6,7 @@ mod error;
 mod people;
 
 pub use crate::{
+    autologin::{lets_log_in_by_themselves, may_log_in_by_themselves, who_logs_in_by_themselves},
     change::{Changing, Turn},
     checker::{Checker, Standing, waits_after},
     directory::{Directory, is_a_name, may_hold_others},
