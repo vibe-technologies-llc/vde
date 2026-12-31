@@ -150,7 +150,6 @@ the settings say so. For one in a sandbox it is a wall.
 
 ## 6. A shell
 
-- [S] What `vde-files` goes on with behind a closed window loses its place in "Undo", and something cut that was brought that way stays in the clipboard.
 - [S] `vde-files`: many small files to or from a share are still copied one after the other. Several at once would likely be much sooner, which wants
   measuring against a real one first.
 - [S] Settings → Window rules: the list scrolls along while a rule is dragged beyond what is seen of it. Alt with Up and Down moves it there already.

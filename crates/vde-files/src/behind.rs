@@ -11,7 +11,7 @@ use parking_lot::Mutex;
 use vde_status::{AskedOfOngoing, Heeded, Ongoing, TellsOngoing, Tidings};
 use vde_toolkit::{Desk, Door, Post, Stay};
 use vde_words::{common, sized};
-use vde_work::{Answer, Helper, Outcome, Told, Trouble, Way, Why, Work, name_of};
+use vde_work::{Answer, Done, Helper, Outcome, Told, Trouble, Way, Why, Work, name_of};
 
 use crate::{
     admin::Asking,
@@ -20,6 +20,7 @@ use crate::{
     words,
 };
 
+pub const REMEMBERED: usize = 50;
 const ITSELF: &str = "vde-files";
 
 static BEHIND: LazyLock<Behind> = LazyLock::new(Behind::default);
@@ -32,6 +33,14 @@ pub struct Line(Arc<Mutex<Option<Post<Message>>>>);
 struct Behind {
     left: Mutex<Vec<Left>>,
     shown: Mutex<Vec<Shown>>,
+    windows: Mutex<Vec<Post<Message>>>,
+    ended: Mutex<Vec<Recalled>>,
+}
+
+struct Recalled {
+    number: u64,
+    work: Work,
+    done: Vec<Done>,
 }
 
 struct Left {
@@ -181,6 +190,8 @@ impl Behind {
 
         if let Some((left, message)) = left.zip(message.take()) {
             for (running, outcome) in left.hears(message) {
+                self.recalls(&running, &outcome);
+
                 ended.push(Ended {
                     of: left.number,
                     tidings: tidings_of(&running, &outcome),
@@ -201,6 +212,28 @@ impl Behind {
 
         for ended in ended {
             ended.tells();
+        }
+    }
+
+    fn recalls(&self, running: &Running, outcome: &Outcome) {
+        if let Some(paths) = running.brought_of_a_cut(outcome) {
+            the_cut_is_brought(paths);
+        }
+
+        if outcome.done.is_empty() {
+            return;
+        }
+
+        let mut ended = self.ended.lock();
+
+        ended.push(Recalled {
+            number: running.number,
+            work: running.work.clone(),
+            done: outcome.done.clone(),
+        });
+
+        if ended.len() > REMEMBERED {
+            ended.remove(0);
         }
     }
 
@@ -379,6 +412,14 @@ impl Files {
     }
 
     pub fn takes_up_what_goes_on_behind(&mut self, desk: &Desk<Message>) {
+        BEHIND.windows.lock().push(desk.post());
+
+        let ended = std::mem::take(&mut *BEHIND.ended.lock());
+
+        for one in &ended {
+            self.doing.remembers(Some(&one.work), one.done.clone());
+        }
+
         let lines: Vec<(u64, Vec<Line>)> = BEHIND
             .left
             .lock()
@@ -416,14 +457,25 @@ impl Files {
                 self.admin.is_given(helper);
             }
 
-            for (running, outcome) in left.unsettled {
+            for (mut running, outcome) in left.unsettled {
                 let number = running.number;
+
+                running.is_remembered = ended.iter().any(|one| one.number == number);
 
                 self.doing.running.push(running);
                 desk.post().send(Message::Do(Deed::IsDone(number, outcome)));
             }
         }
     }
+}
+
+pub fn the_cut_is_brought(paths: &[PathBuf]) {
+    let paths = Arc::new(paths.to_vec());
+
+    BEHIND
+        .windows
+        .lock()
+        .retain(|window| window.send(Message::Do(Deed::CutIsBrought(Arc::clone(&paths)))));
 }
 
 pub fn next_number() -> u64 {
@@ -642,8 +694,8 @@ mod tests {
 
     use parking_lot::Mutex;
     use vde_status::{Heeded, Tidings};
-    use vde_toolkit::{App, Desk, Wish};
-    use vde_work::{Going, Outcome, Told, Trouble, Way, Why, Work, name_of};
+    use vde_toolkit::{App, Desk, Wish, wayland};
+    use vde_work::{Done, Going, Outcome, Told, Trouble, Way, Why, Work, name_of};
 
     use super::{BEHIND, Line, is_begun, next_number};
     use crate::{
@@ -892,6 +944,103 @@ mod tests {
         line.send(goes_on(number, 25));
 
         assert!(shown().about.contains("3 min left"), "{}", shown().about);
+    }
+
+    fn wait_for_tidings() {
+        const PATIENCE: Duration = Duration::from_secs(10);
+
+        let until = Instant::now() + PATIENCE;
+
+        while TOLD.lock().is_empty() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn what_was_moved_behind_a_closed_window_is_let_go_of_and_undone_in_the_next() {
+        let scratch = Scratch::new("undone-later");
+        let (film, into) = (scratch.0.join("film"), scratch.0.join("into"));
+        let mut owner = Window::at(&scratch.0);
+        let mut brings = Window::at(&into);
+
+        owner
+            .files
+            .take_paths(vec![film.clone()], true, &mut owner.desk);
+        owner.desk.take_wishes();
+
+        brings.files.bring(
+            wayland::Files {
+                paths: vec![film.clone()],
+                are_cut: true,
+            },
+            &mut brings.desk,
+        );
+        brings.files.does(Deed::GoOnBehind, &mut brings.desk);
+
+        while !brings.is_closed() {
+            let message = brings
+                .desk
+                .next_posted(Duration::from_secs(10))
+                .expect("an answer");
+
+            brings.files.update(message, &mut brings.desk);
+        }
+
+        drop(brings);
+        wait_for_tidings();
+
+        assert!(into.join("film").exists());
+
+        owner.hears();
+
+        assert!(owner.files.doing.cut.is_empty());
+        assert!(owner.desk.wishes().contains(&Wish::ForgetTheCut));
+
+        let mut next = Window::at(&into);
+
+        next.files.does(Deed::Undo, &mut next.desk);
+
+        let until = Instant::now() + Duration::from_secs(10);
+
+        while !film.exists() && Instant::now() < until {
+            next.hears();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+
+        assert_eq!(fs::read_to_string(film).unwrap(), "film");
+        assert!(!into.join("film").exists());
+    }
+
+    #[test]
+    fn what_could_partly_not_be_done_behind_is_remembered_once() {
+        let scratch = Scratch::new("remembered-once");
+
+        for is_put_away in [false, true] {
+            let mut window = Window::at(&scratch.0);
+
+            let (number, line, _) = window.copies(&scratch.0.join("film"), &scratch.0.join("into"));
+
+            window.files.does(Deed::GoOnBehind, &mut window.desk);
+            line.send(is_done(
+                number,
+                Outcome {
+                    done: vec![Done::Made(scratch.0.join("into/film"))],
+                    ..denied()
+                },
+            ));
+
+            let (_, heeded) = TOLD.lock().remove(0);
+
+            if is_put_away {
+                heeded(Heeded::PutAway);
+            }
+
+            let mut next = Window::at(&scratch.0);
+
+            next.hears();
+
+            assert_eq!(next.files.doing.remembered(), 1, "{is_put_away}");
+        }
     }
 
     #[test]

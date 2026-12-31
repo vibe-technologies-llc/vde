@@ -749,7 +749,9 @@ something is told, logind is held back from sleeping by itself and from turning 
 The panel listens to these names, shows an icon with how far all of it is, and a leaf with each and its "Stop". Work of `vde-files`
 goes through a `Line` (`behind.rs`), which leads to its window for as long as there is one, and else to what is kept behind it: a
 process without a window stays for as long as somebody holds a `Stay` of its house. The next window takes up what goes on. What
-needs an answer is kept until the notice about it is pressed or put away. Copying begins at once, and what there is to copy is
+needs an answer is kept until the notice about it is pressed or put away. What was done meanwhile is what the next window
+undoes. Cut files that were brought are let go of by whichever window cut them, which takes its own offer back, as it need not
+have the keys for that. Copying begins at once, and what there is to copy is
 weighed beside it, so how far it is comes a moment later.
 
 **Nothing is cut off by leaving.** The start menu and the launcher ask about what is not finished before logging out, restarting and
