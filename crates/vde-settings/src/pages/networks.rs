@@ -3,6 +3,7 @@ pub mod tunnel;
 use std::{
     env,
     net::{IpAddr, Ipv4Addr, Ipv6Addr},
+    path::Path,
     rc::Rc,
     thread,
 };
@@ -10,8 +11,8 @@ use std::{
 use vde_connections::network;
 use vde_core::Secret;
 use vde_status::{
-    Address, Domain, Family, Medium, Metered, Method, Profile, Proxy, Routes, Saved, Tunnel,
-    Values, WireGuard, WireGuardKey, WireGuardPeer, endpoint, is_a_server, longest_prefix,
+    Address, Domain, Family, Medium, Metered, Method, OpenVpn, Profile, Proxy, Routes, Saved,
+    Tunnel, Values, WireGuard, WireGuardKey, WireGuardPeer, endpoint, is_a_server, longest_prefix,
 };
 use vde_toolkit::{
     Button, Desk, Dialog, Drops, Element, End, Menus, Plate, Post, SecretTyping, Setting, Tone,
@@ -42,6 +43,7 @@ pub enum Line {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VpnLine {
     Name,
+    Username,
     Addresses,
     Dns,
     ServerKey,
@@ -75,8 +77,9 @@ pub enum Asked {
     Removed(Result<(), String>),
     OpenTunnel(Box<Tunnel>),
     Tunnel(tunnel::Asked),
-    ChooseAVpnFile,
-    ReadVpn(Box<Result<WireGuard, String>>),
+    ChooseAVpnFile(bool),
+    ReadVpn(Box<Result<VpnFile, String>>),
+    VpnPassword(Secret),
     AddByHand,
     TypedVpn(VpnLine, String),
     PrivateKey(Secret),
@@ -86,6 +89,19 @@ pub enum Asked {
     Add,
     Added(u64, Result<String, String>),
     Close,
+}
+
+#[derive(Clone, Debug)]
+pub enum VpnFile {
+    WireGuard(WireGuard),
+    OpenVpn(OpenVpn),
+}
+
+#[derive(Clone, Debug, Default)]
+struct OfOpenVpn {
+    read: OpenVpn,
+    username: String,
+    password: Secret,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -135,6 +151,7 @@ struct ByHand {
 
 enum What {
     OfAFile(Box<WireGuard>),
+    OfOpenVpn(Box<OfOpenVpn>),
     ByHand(Box<ByHand>),
 }
 
@@ -380,7 +397,7 @@ impl ByHand {
         let has = |typed: &str| !typed.trim().is_empty();
 
         match line {
-            VpnLine::Name => None,
+            VpnLine::Name | VpnLine::Username => None,
 
             VpnLine::Addresses => (has(&self.addresses) && addresses_of(&self.addresses).is_none())
                 .then(words::vpn_bad_addresses),
@@ -472,10 +489,20 @@ impl ByHand {
 }
 
 impl Adding {
-    fn made(&self) -> Option<WireGuard> {
+    fn made(&self) -> Option<VpnFile> {
         match &self.what {
-            What::OfAFile(read) => (!read.name.trim().is_empty()).then(|| (**read).clone()),
-            What::ByHand(by_hand) => by_hand.made(),
+            What::OfAFile(read) => {
+                (!read.name.trim().is_empty()).then(|| VpnFile::WireGuard((**read).clone()))
+            }
+
+            What::OfOpenVpn(of) => {
+                let is_named = !of.read.wants_a_name || !of.username.trim().is_empty();
+
+                (!of.read.name.trim().is_empty() && is_named)
+                    .then(|| VpnFile::OpenVpn(of.read.clone()))
+            }
+
+            What::ByHand(by_hand) => by_hand.made().map(VpnFile::WireGuard),
         }
     }
 }
@@ -632,10 +659,20 @@ impl Networks {
                 }
             }
 
-            Asked::ChooseAVpnFile => choose_a_vpn_file(desk.post()),
+            Asked::ChooseAVpnFile(takes_openvpn) => {
+                choose_a_vpn_file(takes_openvpn, desk.post());
+            }
 
             Asked::ReadVpn(read) => match *read {
-                Ok(read) => self.begin_to_add(What::OfAFile(Box::new(read))),
+                Ok(VpnFile::WireGuard(read)) => self.begin_to_add(What::OfAFile(Box::new(read))),
+
+                Ok(VpnFile::OpenVpn(read)) => {
+                    self.begin_to_add(What::OfOpenVpn(Box::new(OfOpenVpn {
+                        read,
+                        ..OfOpenVpn::default()
+                    })));
+                }
+
                 Err(why) => self.failed = Some(why),
             },
 
@@ -699,10 +736,17 @@ impl Networks {
         if let Some(adding) = &mut self.adding {
             match (asked, &mut adding.what) {
                 (Asked::TypedVpn(VpnLine::Name, name), What::OfAFile(read)) => read.name = name,
+                (Asked::TypedVpn(VpnLine::Name, name), What::OfOpenVpn(of)) => of.read.name = name,
+
+                (Asked::TypedVpn(VpnLine::Username, name), What::OfOpenVpn(of)) => {
+                    of.username = name;
+                }
+
+                (Asked::VpnPassword(password), What::OfOpenVpn(of)) => of.password = password,
 
                 (Asked::TypedVpn(line, text), What::ByHand(by_hand)) => {
                     let typed = match line {
-                        VpnLine::Name => &mut by_hand.name,
+                        VpnLine::Name | VpnLine::Username => &mut by_hand.name,
                         VpnLine::Addresses => &mut by_hand.addresses,
                         VpnLine::Dns => &mut by_hand.dns,
                         VpnLine::ServerKey => &mut by_hand.server_key,
@@ -790,7 +834,7 @@ impl Networks {
     fn by_hand(&mut self) -> Option<&mut ByHand> {
         match &mut self.adding.as_mut()?.what {
             What::ByHand(by_hand) => Some(by_hand),
-            What::OfAFile(_) => None,
+            What::OfAFile(_) | What::OfOpenVpn(_) => None,
         }
     }
 
@@ -888,11 +932,23 @@ impl Networks {
         adding.is_adding = true;
         adding.failed = None;
 
-        made.add(move |done| {
-            let done = done.map_err(|why| why.to_string());
-
+        let added = move |done: Result<String, String>| {
             post.send(Message::Networks(Asked::Added(turn, done)));
-        });
+        };
+
+        match (made, &adding.what) {
+            (VpnFile::OpenVpn(read), What::OfOpenVpn(of)) => read.add(
+                of.username.trim().to_owned(),
+                of.password.clone(),
+                move |done| added(done.map_err(|why| why.to_string())),
+            ),
+
+            (VpnFile::WireGuard(made), _) => {
+                made.add(move |done| added(done.map_err(|why| why.to_string())));
+            }
+
+            (VpnFile::OpenVpn(_), _) => {}
+        }
     }
 
     pub fn dialog(&self) -> Option<Dialog<Message>> {
@@ -902,6 +958,7 @@ impl Networks {
         let adding = self.adding.as_ref()?;
         let mut parts = match &adding.what {
             What::OfAFile(read) => of_a_file(read),
+            What::OfOpenVpn(of) => of_openvpn(of),
             What::ByHand(by_hand) => typed_by_hand(by_hand),
         };
 
@@ -984,7 +1041,7 @@ pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {
     rows.push(Element::row(vec![
         Element::button(
             words::vpn_from_a_file(),
-            Message::Networks(Asked::ChooseAVpnFile),
+            Message::Networks(Asked::ChooseAVpnFile(around.takes_openvpn)),
         ),
         Element::button(words::vpn_by_hand(), Message::Networks(Asked::AddByHand)),
         Element::Spread,
@@ -1403,6 +1460,74 @@ fn of_a_file(read: &WireGuard) -> Vec<Element<Message>> {
     parts
 }
 
+fn of_openvpn(of: &OfOpenVpn) -> Vec<Element<Message>> {
+    const SHOWN: usize = 4;
+
+    let read = &of.read;
+    let protocol = if read.server_is_reached_by_tcp() {
+        "TCP"
+    } else {
+        "UDP"
+    };
+    let server = |address: &str| (words::vpn_server().to_owned(), address.to_owned());
+
+    let mut facts: Vec<(String, String)> = read
+        .servers
+        .iter()
+        .take(SHOWN)
+        .map(|address| server(address))
+        .collect();
+
+    if read.servers.len() > SHOWN {
+        facts.push(server("…"));
+    }
+
+    facts.push((words::vpn_protocol().to_owned(), protocol.to_owned()));
+
+    let mut parts = name_parts(&read.name);
+
+    parts.push(Element::Facts(facts));
+
+    if read.wants_a_name {
+        let username = Element::Typing(vpn_typing(VpnLine::Username, &of.username, "", false));
+        let password = secret("vpn password", &of.password, Asked::VpnPassword);
+
+        parts.push(labelled(words::vpn_username(), username));
+        parts.push(Element::close(vec![
+            labelled(words::vpn_password(), password),
+            Element::prose(words::vpn_password_asked(), Tone::Faint),
+        ]));
+    }
+
+    if read.key_is_locked() {
+        parts.push(Element::prose(words::vpn_key_asked(), Tone::Faint));
+    }
+
+    if !read.commands.is_empty() {
+        let commands = read.commands.join(", ");
+
+        parts.push(Element::prose(
+            words::vpn_left_commands(commands),
+            Tone::Warning,
+        ));
+    }
+
+    if read.names_a_password_file {
+        parts.push(Element::prose(
+            words::vpn_left_password_file(),
+            Tone::Warning,
+        ));
+    }
+
+    if !read.left_out.is_empty() {
+        let names = read.left_out.join(", ");
+
+        parts.push(Element::prose(words::vpn_left_out(names), Tone::Warning));
+    }
+
+    parts
+}
+
 fn name_parts(name: &str) -> Vec<Element<Message>> {
     let typing = Element::Typing(vpn_typing(VpnLine::Name, name, "", true));
 
@@ -1421,6 +1546,7 @@ fn vpn_typing(
 ) -> Typing<Message> {
     let key = match line {
         VpnLine::Name => "vpn name",
+        VpnLine::Username => "vpn username",
         VpnLine::Addresses => "vpn addresses",
         VpnLine::Dns => "vpn dns",
         VpnLine::ServerKey => "vpn server key",
@@ -1543,22 +1669,35 @@ fn with_trouble(control: Element<Message>, trouble: Option<&'static str>) -> Ele
     }
 }
 
-fn choose_a_vpn_file(post: Post<Message>) {
+fn choose_a_vpn_file(takes_openvpn: bool, post: Post<Message>) {
     thread::spawn(move || {
+        let (title, name, patterns) = if takes_openvpn {
+            (
+                words::vpn_choose_any(),
+                words::vpn_files_any(),
+                vec!["*.conf", "*.ovpn"],
+            )
+        } else {
+            (words::vpn_choose(), words::vpn_files(), vec!["*.conf"])
+        };
+
         let chosen = chosen_by(&Choosing {
-            title: words::vpn_choose().to_owned(),
+            title: title.to_owned(),
             accept: Some(words::use_it().to_owned()),
             folder: env::home_dir(),
             sorts: vec![Sort {
-                name: words::vpn_files().to_owned(),
-                rules: vec![Rule::Named("*.conf".to_owned())],
+                name: name.to_owned(),
+                rules: patterns
+                    .into_iter()
+                    .map(|pattern| Rule::Named(pattern.to_owned()))
+                    .collect(),
             }],
             ..Choosing::default()
         });
 
         match chosen {
             Ok(Some(path)) => {
-                let read = WireGuard::read(&path).map_err(|why| why.to_string());
+                let read = read_a_vpn_file(&path, takes_openvpn);
 
                 post.send(Message::Networks(Asked::ReadVpn(Box::new(read))));
             }
@@ -1570,6 +1709,32 @@ fn choose_a_vpn_file(post: Post<Message>) {
             }
         }
     });
+}
+
+fn read_a_vpn_file(path: &Path, takes_openvpn: bool) -> Result<VpnFile, String> {
+    let is_of_openvpn = path
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("ovpn"));
+
+    if is_of_openvpn {
+        if !takes_openvpn {
+            return Err(words::vpn_no_openvpn().to_owned());
+        }
+
+        return OpenVpn::read(path)
+            .map(VpnFile::OpenVpn)
+            .map_err(|why| why.to_string());
+    }
+
+    WireGuard::read(path)
+        .map(VpnFile::WireGuard)
+        .or_else(|why| {
+            let as_openvpn = takes_openvpn.then(|| OpenVpn::read(path).ok()).flatten();
+
+            as_openvpn
+                .map(VpnFile::OpenVpn)
+                .ok_or_else(|| why.to_string())
+        })
 }
 
 fn listed(text: &str) -> Vec<String> {
@@ -1612,7 +1777,10 @@ mod tests {
     use vde_status::{Family, Medium, Metered, Method, Profile, Proxy, Saved, Values, WireGuard};
     use vde_toolkit::Desk;
 
-    use super::{Asked, Edited, Line, Networks, Of, Open, VpnLine, What, is_a_pac_address};
+    use super::{
+        Asked, Edited, Line, Networks, Of, Open, VpnFile, VpnLine, What, is_a_pac_address,
+        read_a_vpn_file,
+    };
     use crate::Message;
 
     const PRIVATE: &str = "dwdtCnMYpX08FsFyUbJmRd9ML4frwJkqsXf7pR25LCo=";
@@ -1872,7 +2040,9 @@ mod tests {
 
         assert_eq!(public(&mut page).as_deref(), Some(PUBLIC));
 
-        let tunnel = made(&page).unwrap();
+        let Some(VpnFile::WireGuard(tunnel)) = made(&page) else {
+            panic!("a tunnel of WireGuard");
+        };
 
         assert_eq!(tunnel.peers[0].allowed.len(), 2);
         assert_eq!(tunnel.private_key.reveal(), PRIVATE);
@@ -1927,7 +2097,7 @@ mod tests {
         let mut page = Networks::default();
 
         page.take(
-            Asked::ReadVpn(Box::new(Ok(read))),
+            Asked::ReadVpn(Box::new(Ok(VpnFile::WireGuard(read)))),
             &mut Desk::<Message>::default(),
         );
 
@@ -1944,6 +2114,64 @@ mod tests {
         fill(&mut page, VpnLine::Name, "  ");
 
         assert!(page.adding.as_ref().unwrap().made().is_none());
+    }
+
+    const OVPN: &str = "client\nremote vpn.example.com 1194\nauth-user-pass\nup /tmp/x.sh\n\
+                        sndbuf 1\n<ca>\nA\n</ca>\n";
+
+    fn read_of_openvpn() -> vde_status::OpenVpn {
+        vde_status::OpenVpn::parsed("Office", OVPN, std::path::Path::new("/nowhere")).unwrap()
+    }
+
+    #[test]
+    fn a_file_of_openvpn_is_added_once_the_name_it_asks_for_is_typed() {
+        let mut page = Networks::default();
+
+        page.take(
+            Asked::ReadVpn(Box::new(Ok(VpnFile::OpenVpn(read_of_openvpn())))),
+            &mut Desk::<Message>::default(),
+        );
+
+        let can_be_added = |page: &Networks| page.adding.as_ref().unwrap().made().is_some();
+
+        assert!(!can_be_added(&page));
+
+        fill(&mut page, VpnLine::Username, "nora");
+
+        assert!(can_be_added(&page));
+
+        page.edit(Asked::VpnPassword(Secret::of("hunter2")));
+
+        let shown = format!("{:?}", page.dialog().unwrap().view);
+
+        assert!(shown.contains("vpn.example.com:1194"));
+        assert!(shown.contains("up") && shown.contains("sndbuf"));
+        assert!(!shown.contains("hunter2") && !shown.contains("/tmp/x.sh"));
+
+        fill(&mut page, VpnLine::Name, "  ");
+
+        assert!(!can_be_added(&page));
+    }
+
+    #[test]
+    fn a_file_of_openvpn_is_read_only_where_its_plugin_is() {
+        let folder = std::env::temp_dir().join(format!("vde-ovpn-page-{}", std::process::id()));
+
+        std::fs::create_dir_all(&folder).unwrap();
+
+        for name in ["office.ovpn", "office.conf"] {
+            let path = folder.join(name);
+
+            std::fs::write(&path, OVPN).unwrap();
+
+            assert!(matches!(
+                read_a_vpn_file(&path, true),
+                Ok(VpnFile::OpenVpn(_))
+            ));
+            assert!(read_a_vpn_file(&path, false).is_err());
+        }
+
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

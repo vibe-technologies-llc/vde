@@ -20,8 +20,8 @@ use vde_picture::write_a_png;
 use vde_programs::{Entry, Group, Kind};
 use vde_status::{
     Address, Around, Device, Family, Jack, KeptPeer, KeptTunnel, Link, Lock, Medium, Method,
-    Nearby, Network, NotJoined, Player, Profile, Proxy, Radios, Saved, Shape, Sound, Sounding,
-    Tuned, Tunnel, Values, WireGuard, Wireless,
+    Nearby, Network, NotJoined, OpenVpn, Player, Profile, Proxy, Radios, Saved, Shape, Sound,
+    Sounding, Tuned, Tunnel, Values, WireGuard, Wireless,
 };
 use vde_theme::{Appearance, Theme};
 use vde_toolkit::{
@@ -38,7 +38,7 @@ use crate::{
         appearance::Part,
         connections::Heard,
         networks::{
-            self, Networks, VpnLine,
+            self, Networks, VpnFile, VpnLine,
             tunnel::{self, Changing},
         },
         panel::Remembered,
@@ -142,6 +142,7 @@ fn around() -> Around {
     Around {
         has_an_antenna: true,
         is_on: true,
+        takes_openvpn: true,
         networks: vec![
             Nearby::unknown("Maple Street", 88, Lock::Password),
             Nearby::unknown("eduroam", 71, Lock::Account),
@@ -227,6 +228,15 @@ fn wireguard() -> WireGuard {
                 AllowedIPs = 0.0.0.0/0, ::/0\nEndpoint = vpn.example.com:51820\n";
 
     WireGuard::parsed("Office", text).unwrap()
+}
+
+fn openvpn() -> OpenVpn {
+    let text = "client\nproto tcp\nremote vpn.studio-nordlicht.example 443\n\
+                remote backup.studio-nordlicht.example 443\nauth-user-pass\n\
+                script-security 2\nup /etc/openvpn/update-resolv-conf\nsndbuf 393216\n\
+                dhcp-option DNS 10.0.0.1\n<ca>\nCERTIFICATE\n</ca>\n";
+
+    OpenVpn::parsed("Studio Nordlicht", text, Path::new("/nowhere")).unwrap()
 }
 
 fn typed(field: Field, text: &str) -> Message {
@@ -553,8 +563,20 @@ fn scenes() -> Vec<Scene> {
             "vpn-file",
             || {
                 vec![Message::Networks(networks::Asked::ReadVpn(Box::new(Ok(
-                    wireguard(),
+                    VpnFile::WireGuard(wireguard()),
                 ))))]
+            },
+            None,
+        ),
+        (
+            "vpn-openvpn",
+            || {
+                vec![
+                    Message::Networks(networks::Asked::ReadVpn(Box::new(Ok(VpnFile::OpenVpn(
+                        openvpn(),
+                    ))))),
+                    a_vpn_line(VpnLine::Username, "nora"),
+                ]
             },
             None,
         ),

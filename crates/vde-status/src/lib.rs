@@ -18,6 +18,7 @@ mod listening;
 mod missed;
 mod network;
 mod ongoing;
+mod openvpn;
 mod patience;
 mod playing;
 #[cfg(test)]
@@ -60,6 +61,7 @@ pub use crate::{
     missed::{Image, Missed, Notice, Notices, Said},
     network::{Link, Network, Radios},
     ongoing::{AllOngoing, AskedOfOngoing, Ongoing, TellsOngoing},
+    openvpn::{Fault as OpenVpnFault, NotAdded, NotImported, OpenVpn},
     playing::{Play, Players, Playing, Timeline},
     profile::{Family, Medium, Metered, Method, Profile, Proxy, Saved, Values, is_a_server},
     profiles::{PowerProfiles, Profiles},

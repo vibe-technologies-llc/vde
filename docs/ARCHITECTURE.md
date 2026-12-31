@@ -607,6 +607,11 @@ only where it is sent none at all (`kept_tunnel.rs`).
 NetworkManager alone, by who owns its name, asks only where it may and only for what is missing, a code with the words the server sent, and keeps nothing:
 what is kept of an answer is for NetworkManager to say by the tunnel's own flags. While a tunnel waits for the person it is not given up on.
 
+**An OpenVPN file is read by VDE itself** (`openvpn.rs`), as NetworkManager's plugin imports one only as a library inside the program that asks. It goes
+into the keys that plugin keeps, only where the plugin is installed. What would run a program is left out and named, and so is all that is not taken
+over. The certificates, those inside the file and those it names, are written to `~/.cert/nm-openvpn` for their owner alone, where SELinux lets OpenVPN
+read them, and go with the tunnel. A password file it names is never read, so that no file of a stranger sends another one to a server.
+
 **A password that is set leaves the settings only as a hash** of `yescrypt`, made on a thread of its own and handed to
 AccountsService, never on a command line and never to a log. The picture of a person is the one AccountsService keeps,
 which the login screen, the start menu and the settings all read.

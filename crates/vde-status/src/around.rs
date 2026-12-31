@@ -1,5 +1,6 @@
 use std::{
     collections::HashMap,
+    path::Path,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -14,6 +15,7 @@ use zbus::{Connection, ObjectPath, OwnedObjectPath, OwnedVariant, Variant, block
 
 use crate::{
     network::{MANAGER, MANAGER_AT, is_nothing, listen},
+    openvpn::{self, OpenVpn, certificates_folder, forget_the_files},
     profile::{Medium, Saved},
     said::{Said, taken},
     served::{NotDone, answered, called},
@@ -74,6 +76,7 @@ pub struct Around {
     pub networks: Vec<Nearby>,
     pub tunnels: Vec<Tunnel>,
     pub saved: Vec<Saved>,
+    pub takes_openvpn: bool,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -414,13 +417,30 @@ impl Tunnel {
     }
 
     async fn removed_over(&self, connection: &Connection) -> Result<(), NotDone> {
+        self.removed_with(connection, certificates_folder().as_deref())
+            .await
+    }
+
+    async fn removed_with(
+        &self,
+        connection: &Connection,
+        folder: Option<&Path>,
+    ) -> Result<(), NotDone> {
+        let named = certificates_named(connection, &self.kept).await;
+
         called(
             connection,
             (MANAGER, self.kept.as_str(), KEPT),
             "Delete",
             &(),
         )
-        .await
+        .await?;
+
+        if let Some(folder) = folder {
+            forget_the_files(folder, named.iter());
+        }
+
+        Ok(())
     }
 }
 
@@ -543,6 +563,7 @@ impl Around {
             networks: strongest_of_each(networks),
             tunnels,
             saved,
+            takes_openvpn: OpenVpn::is_installed(),
         })
     }
 }
@@ -822,6 +843,17 @@ async fn settings_at(connection: &Connection, kept: &OwnedObjectPath) -> zbus::R
         .deserialize()
 }
 
+async fn certificates_named(connection: &Connection, kept: &OwnedObjectPath) -> Vec<String> {
+    let settings = settings_at(connection, kept).await.unwrap_or_default();
+
+    settings
+        .get("vpn")
+        .filter(|vpn| taken::<String>(vpn, "service-type").as_deref() == Some(openvpn::SERVICE))
+        .and_then(|vpn| taken::<HashMap<String, String>>(vpn, "data"))
+        .map(|data| data.into_values().collect())
+        .unwrap_or_default()
+}
+
 fn is_enterprise(settings: &Settings) -> bool {
     settings.contains_key(ACCOUNT)
         || settings
@@ -846,7 +878,9 @@ pub(crate) mod tests {
         block_on, connection::Builder, fdo, interface,
     };
 
-    use super::{Around, Lock, MANAGER_AT, NotJoined, SETTINGS_AT, said_of, waits_for_the_person};
+    use super::{
+        Around, Lock, MANAGER_AT, NotJoined, SETTINGS_AT, Tunnel, said_of, waits_for_the_person,
+    };
     use crate::{
         profile::Medium,
         served::{NotDone, tests::connected},
@@ -864,6 +898,7 @@ pub(crate) mod tests {
     pub(crate) const WIRED: &str = "/org/freedesktop/NetworkManager/Settings/4";
     const NEW: &str = "/org/freedesktop/NetworkManager/Settings/9";
     const JOINING: &str = "/org/freedesktop/NetworkManager/ActiveConnection/9";
+    const NEW_TUNNEL: &str = "/org/freedesktop/NetworkManager/Settings/12";
     pub(crate) const WORKS: &str = "right password";
     pub(crate) const PRIVATE: &str = "dwdtCnMYpX08FsFyUbJmRd9ML4frwJkqsXf7pR25LCo=";
     pub(crate) const NEW_PRIVATE: &str = "XasIfmJKikt54X+Lg4AO5m87sSkmGLb9HC+LJ/+I4Os=";
@@ -1724,6 +1759,49 @@ pub(crate) mod tests {
         block_on(office.removed_over(&client)).unwrap();
 
         assert_eq!(*done.events.lock(), ["deleted:office"]);
+    }
+
+    #[test]
+    fn a_tunnel_of_openvpn_that_is_removed_takes_its_certificates_along() {
+        let done = Done::default();
+        let (client, server, ..) = reached(&done);
+        let folder = std::env::temp_dir().join(format!("vde-removed-{}", std::process::id()));
+
+        std::fs::create_dir_all(&folder).unwrap();
+
+        let ours = folder.join("vde-Office-key.pem");
+
+        std::fs::write(&ours, "key").unwrap();
+
+        let data = HashMap::from([("key".to_owned(), ours.display().to_string())]);
+        let vpn = HashMap::from([
+            (
+                "service-type".to_owned(),
+                said("org.freedesktop.NetworkManager.openvpn"),
+            ),
+            ("data".to_owned(), said(data)),
+        ]);
+        let kept = Kept {
+            name: "openvpn",
+            settings: Arc::new(Mutex::new(HashMap::from([("vpn".to_owned(), vpn)]))),
+            done: done.clone(),
+        };
+
+        block_on(server.object_server().at(NEW_TUNNEL, kept)).unwrap();
+
+        let tunnel = Tunnel::kept_at("Office".to_owned(), path(NEW_TUNNEL));
+
+        *done.refuses.lock() = Some("no");
+
+        assert!(block_on(tunnel.removed_with(&client, Some(&folder))).is_err());
+        assert!(ours.exists());
+
+        *done.refuses.lock() = None;
+        block_on(tunnel.removed_with(&client, Some(&folder))).unwrap();
+
+        assert!(!ours.exists());
+
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

@@ -206,8 +206,9 @@ the settings say so. For one in a sandbox it is a wall.
 - [S] The first day of the week chosen apart from the region of dates, which Linux has no setting of its own for.
 - [S] An icon of the panel carried by a finger, to put it behind the arrow, and VDE's own signs carried as programs' icons are.
 - [S] A part of the panel taken off by carrying it off the panel, while it is being arranged.
-- [M] Settings: an OpenVPN file (`.ovpn`) read. NetworkManager's plugin imports one only as a library inside the program that asks, never over D-Bus,
-  so VDE would read the file itself into what that plugin keeps.
+- [S] A tunnel read from an OpenVPN file (`.ovpn`) tried with the plugin and real servers, with the files of the common providers. A file that
+  lists its servers in `<connection>` blocks is refused.
+- [S] Settings → Network: a saved OpenVPN tunnel opened and changed.
 - [S] Settings → Network: the port a saved WireGuard tunnel listens on and its MTU, which are kept as they are but not shown.
 - [S] Settings → People: logging in by oneself, once `vde-dm` can do it.
 - [S] One's own password changed without AccountsService, which would mean driving `passwd` by the words of whatever PAM asks.
