@@ -888,6 +888,10 @@ the GPU, parts them into light and colour with a shader (`film.slang`) and has t
 `vde-vk`), so that a film costs the processor next to nothing and no picture is copied by it. A still screen is written down once a second.
 The same pass (`filming/pass.rs`) makes the films `vde-cast` hands to other programs' encoders, NV12 through one entry of the shader and
 P010 through another. A test holds the very numbers `vde-film` is given, so a change made for the one shows in the other.
+A picture too large for its film is averaged in light and written by its curve again, as a screen averages one that is made
+smaller: its texels are decoded by the curve of the film they go into, sRGB for NV12 and PQ for P010. Mixed by their numbers,
+black and white rows by turns would come out with 21 parts in a hundred of the light of white and not half. A picture filmed at
+its own size is sampled as it stands.
 What the computer plays and what the microphone hears are laid over each other by the clock the pictures go by, and coded in Opus.
 `vde-reel` writes the MP4 in parts of a second, so that a film cut off by a crash still plays; at the end one table of the whole
 is added and the head of the file overwritten, after which it is a plain MP4. The film ends when the sign on the panel is clicked, when the
