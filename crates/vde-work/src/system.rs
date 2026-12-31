@@ -58,7 +58,7 @@ pub enum SystemDone {
     Turned,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, thiserror::Error)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, thiserror::Error, Serialize)]
 pub enum SystemTrouble {
     #[error("the password was not given")]
     Dismissed,

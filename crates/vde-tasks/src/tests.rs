@@ -522,6 +522,7 @@ fn the_busiest_thread_is_on_top_and_rows_move_only_now_and_then() {
 #[test]
 fn what_is_another_persons_needs_the_password_and_ones_own_does_not() {
     let mut mixed = seen(Instant::now(), 0);
+
     let heron = mixed
         .tasks
         .iter_mut()

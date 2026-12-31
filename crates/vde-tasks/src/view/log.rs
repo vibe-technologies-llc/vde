@@ -98,6 +98,7 @@ fn head(app: &Tasks, log: &Log, is_in_one_row: bool) -> View {
         typed: Rc::new(Message::SearchesTheLog),
         entered: None,
     });
+
     let mut row = vec![back, fill("title", title(name))];
 
     if is_in_one_row {
@@ -163,6 +164,7 @@ fn row(line: &Line, number: u64, time: String, is_chosen: bool) -> View {
             Message::Copies(copied.clone()),
         )]]
     });
+
     let inner = Element::row(vec![
         icon(sign.unwrap_or(Icon::Blank), SIGN, tone),
         text(time, Size::Fixed, quiet, false),

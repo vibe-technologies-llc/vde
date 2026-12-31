@@ -37,6 +37,7 @@ pub fn view(app: &Tasks) -> View {
         Page::Log(..) => app.page.clone(),
         _ => Page::Services,
     };
+
     let services = place(
         app,
         ("services", Icon::Settings, words::services()),

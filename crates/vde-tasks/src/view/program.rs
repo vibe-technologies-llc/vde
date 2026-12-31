@@ -217,6 +217,7 @@ fn window(app: &Tasks, task: &Task, pane: &Pane) -> View {
             Tone::Faint,
         ));
     }
+
     row.push(button(
         Some(Icon::Open),
         words::show(),

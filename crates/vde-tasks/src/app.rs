@@ -469,6 +469,7 @@ impl Tasks {
             Page::Log(..) => &Page::Services,
             page => page,
         };
+
         let at = stops
             .iter()
             .position(|page| page == here)
@@ -910,6 +911,7 @@ impl App for Tasks {
             }
 
             Message::AsksToEnd(victim) => asks_to_end(victim, desk),
+
             Message::Ends(victim) if victim.is_of_others => {
                 administrator::ends(victim, desk.post());
             }

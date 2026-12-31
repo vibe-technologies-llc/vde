@@ -47,6 +47,7 @@ fn in_even_rows(app: &Tasks, narrowest: f32, all: Vec<View>) -> View {
 
     let count = all.len();
     let is_in_one_row = has_room(app, (narrowest + BETWEEN) * count as f32 + 2.0 * AROUND);
+
     let most = if is_in_one_row {
         count
     } else {
@@ -102,6 +103,7 @@ fn warning(app: &Tasks, key: &str, title: String, about: String, buttons: Vec<Vi
             wrapping(about, Tone::Plain),
         )
     };
+
     let mut row = vec![
         icon(Icon::Warning, 18.0, Tone::Warning),
         fill(
@@ -109,6 +111,7 @@ fn warning(app: &Tasks, key: &str, title: String, about: String, buttons: Vec<Vi
             Element::Several(Way::Flush, vec![title, told]),
         ),
     ];
+
     let inner = if is_in_one_row {
         row.extend(buttons);
         Element::row(row)

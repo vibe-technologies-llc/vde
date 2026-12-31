@@ -170,6 +170,7 @@ fn card(app: &Tasks, resource: Resource) -> View {
 
     let curve = Curve::of(&past_of(app), resource, app.span.long());
     let most = most_of(resource, &curve, whole_of(app));
+
     let mut row = vec![
         fixed(
             format!("number:{resource:?}"),

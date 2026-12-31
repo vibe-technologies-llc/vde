@@ -72,6 +72,7 @@ impl Table {
         };
 
         let mut left = room(app) - app.grown_by_the_text(LEFT_FOR_THE_NAME) - 2.0 * AROUND;
+
         let mut shown: Vec<Column> = sorted
             .into_iter()
             .chain(
@@ -129,6 +130,7 @@ pub fn view(app: &Tasks) -> View {
         entered: None,
     });
     let name = title(words::all_processes());
+
     let head = if is_in_one_row {
         Element::row(vec![
             fill("title", name),
@@ -429,6 +431,7 @@ pub fn details(app: &Tasks, process: &Process, ground: Ground) -> View {
     let who = process.who;
     let command = command_of(process);
     let is_own = !app.is_of_another(process);
+
     let can_be_signalled = is_own || who.pid > 1;
 
     let does = |deed| can_be_signalled.then_some(Message::Does(who, deed));
@@ -479,6 +482,7 @@ pub fn details(app: &Tasks, process: &Process, ground: Ground) -> View {
     };
     let ends =
         can_be_signalled.then(|| Message::AsksToEnd(victim_of_a_process(process, app.seen.person)));
+
     let buttons = vec![
         button(
             Some(pauses_sign),
@@ -548,6 +552,7 @@ fn threads(app: &Tasks, watched: &Watched) -> View {
         112.0
     });
     let share_wide = app.grown_by_the_text(72.0);
+
     let line = move |name: View, state: View, share: View| {
         Element::row(vec![
             fill("thread-name", name),
@@ -556,6 +561,7 @@ fn threads(app: &Tasks, watched: &Watched) -> View {
         ])
     };
     let head = |words: &str| text(words, Size::Small, Tone::Faint, true);
+
     let heads = line(
         head(words::thread()),
         head(words::state()),
@@ -595,6 +601,7 @@ fn threads(app: &Tasks, watched: &Watched) -> View {
         naming: None,
     });
     let (least, most) = LEAST_AND_MOST;
+
     let tallest = (app.height * SHARE_OF_THE_WINDOW).clamp(least, most);
 
     Element::stacked(vec![

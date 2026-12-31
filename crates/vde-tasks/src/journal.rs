@@ -151,6 +151,7 @@ fn follows(mut command: Command, state: &Mutex<State>, tell: &impl Fn(Told) -> b
             return;
         }
     };
+
     let out = child.stdout.take();
 
     {
@@ -159,6 +160,7 @@ fn follows(mut command: Command, state: &Mutex<State>, tell: &impl Fn(Told) -> b
         if matches!(*state, State::IsLeft) {
             let _ = child.kill();
             let _ = child.wait();
+
             return;
         }
 
@@ -447,6 +449,7 @@ mod tests {
 
         while fs::metadata(format!("/proc/{pid}")).is_ok() {
             assert!(Instant::now() < until, "the reader is still there");
+
             std::thread::sleep(Duration::from_millis(5));
         }
 

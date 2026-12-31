@@ -197,12 +197,14 @@ mod tests {
     fn a_thread_of_this_very_process_is_found_by_its_name() {
         let pid = process::id();
         let stat = fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
+
         let who = Who {
             pid,
             began: Stat::told_by(&stat).unwrap().began,
         };
         let (ends, ended) = channel::<()>();
         let (begins, begun) = channel();
+
         let named = thread::Builder::new()
             .name("a-thread-of-ours".to_owned())
             .spawn(move || {

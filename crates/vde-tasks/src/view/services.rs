@@ -30,6 +30,7 @@ pub fn view(app: &Tasks) -> View {
             Element::row(vec![whose(app), Element::Spread]),
         ])
     };
+
     let mut all = vec![Element::close(vec![name, wrapping(about, Tone::Faint)])];
 
     all.extend(
