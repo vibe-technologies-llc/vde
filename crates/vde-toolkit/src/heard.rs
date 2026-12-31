@@ -16,6 +16,7 @@ pub(crate) struct Label {
     pub name: String,
     pub about: String,
     pub turned: Option<bool>,
+    pub is_partly: bool,
     pub is_unfolded: Option<bool>,
     pub is_chosen: bool,
     pub is_untold: bool,
@@ -64,6 +65,7 @@ pub(crate) struct Built {
     from: u64,
     sort: Sort,
     does: Option<Does>,
+    is_a_part_of_a_row: bool,
     children: Vec<Self>,
 }
 
@@ -124,6 +126,14 @@ impl Label {
     pub fn turned(self, is_on: bool) -> Self {
         Self {
             turned: Some(is_on),
+            ..self
+        }
+    }
+
+    #[must_use]
+    pub fn partly(self) -> Self {
+        Self {
+            is_partly: true,
             ..self
         }
     }
@@ -203,6 +213,7 @@ impl Built {
             from,
             sort: Sort::Leaf,
             does: None,
+            is_a_part_of_a_row: false,
             children: Vec::new(),
         }
     }
@@ -213,6 +224,7 @@ impl Built {
             node,
             sort: Sort::Group,
             does: None,
+            is_a_part_of_a_row: false,
             children,
         }
     }
@@ -223,6 +235,7 @@ impl Built {
             node,
             sort: Sort::Target,
             does: Some(does),
+            is_a_part_of_a_row: false,
             children: Vec::new(),
         }
     }
@@ -346,6 +359,7 @@ fn written_in(field: &TextField) -> Written {
 fn role_of<M>(deed: &Deed<M>) -> Option<Role> {
     Some(match deed {
         Deed::Say(_)
+        | Deed::Within { .. }
         | Deed::Peek
         | Deed::Preview { .. }
         | Deed::Raise(_)
@@ -453,7 +467,8 @@ fn node_of<M>(
         node.states = node
             .states
             .with(State::Checkable)
-            .with_if(is_on, State::Checked);
+            .with_if(is_on, State::Checked)
+            .with_if(label.is_partly, State::Indeterminate);
     }
 
     node.acts.focus = is_reached;
@@ -464,6 +479,7 @@ fn node_of<M>(
 
     match &target.deed {
         Deed::Say(_)
+        | Deed::Within { .. }
         | Deed::Repeat(_)
         | Deed::Peek
         | Deed::Preview { .. }
@@ -584,6 +600,7 @@ fn node_of<M>(
                 node,
                 sort: Sort::Target,
                 does: None,
+                is_a_part_of_a_row: false,
                 children,
             });
         }
@@ -606,7 +623,10 @@ fn node_of<M>(
         }
     }
 
-    Some(Built::doing(node, does))
+    Some(Built {
+        is_a_part_of_a_row: matches!(target.deed, Deed::Within { .. }),
+        ..Built::doing(node, does)
+    })
 }
 
 pub(crate) fn built<M>(
@@ -744,10 +764,11 @@ fn collapsed(mut built: Built) -> Built {
     }
 
     let is_an_item = built.node.role == Role::ListItem;
-    let own = built
-        .children
-        .iter()
-        .position(|child| child.sort == Sort::Target && (is_an_item || child.from == built.from));
+    let own = built.children.iter().position(|child| {
+        child.sort == Sort::Target
+            && !child.is_a_part_of_a_row
+            && (is_an_item || child.from == built.from)
+    });
 
     if let Some(own) = own {
         let child = built.children.remove(own);

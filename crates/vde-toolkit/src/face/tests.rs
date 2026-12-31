@@ -5,6 +5,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use vde_aloud::Node;
 use vde_config::Settings;
 use vde_core::{Chord, Edge, Key, KeyEvent, Keypad, Modifiers, Rgb, Size};
 use vde_theme::{Appearance, Theme, Wear};
@@ -33,6 +34,8 @@ use crate::{
     picking::{Carried, Chosen, Pick, Picks},
     touch::{Finger, Touch},
 };
+
+mod ticks;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Message {
@@ -584,6 +587,25 @@ pub fn point<A: App>(face: &mut Face<A>, (x, y): (f32, f32)) {
     };
 
     face.point(moved, Instant::now());
+}
+
+fn found<A: App>(face: &mut Face<A>, wanted: impl Fn(&Node) -> bool) -> Vec<Node> {
+    fn gather(node: Node, wanted: &dyn Fn(&Node) -> bool, into: &mut Vec<Node>) {
+        if wanted(&node) {
+            into.push(node.clone());
+        }
+
+        for child in node.children {
+            gather(child, wanted, into);
+        }
+    }
+
+    let mut all = Vec::new();
+
+    face.is_told_of_the_screen_reader(true);
+    face.settle(Instant::now());
+    gather(face.heard(true).window, &wanted, &mut all);
+    all
 }
 
 fn click(face: &mut Face<Sample>, at: (f32, f32), button: PointerButton) {

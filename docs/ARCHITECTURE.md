@@ -1540,6 +1540,8 @@ Its look is vibeterm's, and its parts can be taken one by one.
   numbers. The arrows go to the side that is pressed. A `TextField` keeps the steps back of what was typed, a run of typing as one and a
   paste as another; a `SecretField` keeps none, as each would be a copy of the secret. What is marked in a field goes to the primary
   selection and the middle button pastes it, never where a password is typed.
+- **A row of a list is chosen as a whole**, whatever in it is pressed, but for what does its own thing there (`Deed::Within`), such as a box to
+  tick. A right press on that still opens the menu of the row.
 - **A row has a name, so that it is known again.** The rows of a card, the named groups of a page and what is told beside a sign are
   groups of the `Mover`: one that comes slides out from under the one before it, the ones below make room, the card grows with them,
   and what was chosen in one never flies to another. A row of a setting is named after it, everything else by its place.

@@ -157,6 +157,8 @@ thin rails, and lie flat.
   the edge of the screen glides there as well.
 - **A tile** turns one thing on and off, two beside one another. Its chevron leads deeper, to a page that slides in at the same place.
 - **A switch** acts at once. There is no "Apply" where a change can simply be taken back.
+- **A box to tick** (`Element::Tick`) is for what is chosen now and done later, such as the files to unpack. It is ticked, not, or partly where only
+  some of what it stands for is. In a row of a list it is pressed on its own and the row stays unchosen.
 - **What can be pressed or typed into is seen without looking for it.** On a card a button is `lifted`, and a field is `raised` with a thin `line` round it.
 - **A page stays as wide as it is read with ease**, in the middle of a larger window (`Element::page`), so that a name and its switch stand together. Lists
   and tables of many columns take the whole width.

@@ -1632,6 +1632,20 @@ impl<A: App> Face<A> {
 
             (_, Deed::Picks(_)) => self.press_a_list(who, button, (x, y), now),
 
+            (PointerButton::Left, Deed::Within { means, .. }) => {
+                let means = means.clone();
+
+                self.say(means, now);
+            }
+
+            (_, Deed::Within { list, at, .. }) => {
+                let (list, at) = (*list, *at);
+
+                let row = self.page.item_of(list, at).unwrap_or(who);
+
+                self.press_an_item((row, list, at), button, ((x, y), true), is_again, now);
+            }
+
             (_, Deed::Edit { .. }) => self.press_an_editor(who, button, (x, y), at, now),
 
             (PointerButton::Middle, Deed::Preview { closed, .. }) => {
@@ -2042,6 +2056,7 @@ impl<A: App> Face<A> {
         match self.deed(who) {
             Some(
                 Deed::Say(means)
+                | Deed::Within { means, .. }
                 | Deed::Repeat(means)
                 | Deed::Preview { brought: means, .. }
                 | Deed::Card {

@@ -6,7 +6,7 @@ use vde_toolkit::{
     App, Area, Button, Canvas, Cell, Choice, Chosen, Column, Command, Crumb, Desk, Dialog, Drawn,
     Element, Face, Fold, Folded, Footed, Greeting, Ground, Guest, Head, Item, Line, Many, Offer,
     Offers, PasswordPill, Pick, Picks, Piece, Ruled, Said, SecretTyping, Setting, Stepper, Stroke,
-    Swatch, Tag, Tone, Tried, Way, Wide, Word,
+    Swatch, Tag, Ticked, Tone, Tried, Way, Wide, Word,
     document::{Action, Document},
     widgets::{Icon, Number, Question},
 };
@@ -35,6 +35,7 @@ struct Gallery {
     colour: usize,
     unfolded_row: Option<usize>,
     rows_off: [bool; 2],
+    box_ticked: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -61,9 +62,23 @@ enum Message {
     Colour(usize),
     UnfoldRow(usize),
     TurnRow(usize),
+    TickBox,
 }
 
 impl Gallery {
+    fn boxes(&self) -> Element<Message> {
+        let ticked = if self.box_ticked {
+            Ticked::Yes
+        } else {
+            Ticked::No
+        };
+
+        Element::row(vec![
+            Element::tick("A box to tick", ticked, Message::TickBox),
+            Element::tick("Partly", Ticked::Partly, Message::TickBox),
+        ])
+    }
+
     fn days(&self) -> Setting<Message> {
         let options = ["Mon", "Tue", "Wed"]
             .into_iter()
@@ -505,6 +520,7 @@ impl App for Gallery {
                 Element::setting("A time", "", self.time(), None),
                 Element::setting("A colour", "", self.colours(), None),
                 drawn,
+                self.boxes(),
             ])),
             Element::heading("The parts of a page"),
             self.parts_of_a_page(),
@@ -656,6 +672,8 @@ impl App for Gallery {
             Message::Colour(colour) => self.colour = colour,
             Message::TurnRow(row) => self.rows_off[row] = !self.rows_off[row],
 
+            Message::TickBox => self.box_ticked = !self.box_ticked,
+
             Message::UnfoldRow(row) => {
                 self.unfolded_row = (self.unfolded_row != Some(row)).then_some(row);
             }
@@ -711,6 +729,7 @@ fn main() -> ExitCode {
             colour: 0,
             unfolded_row: Some(0),
             rows_off: [false, true],
+            box_ticked: true,
         }),
     )
 }

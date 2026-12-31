@@ -21,6 +21,7 @@ mod sights;
 mod stepped;
 mod swatches;
 mod table;
+mod ticks;
 mod tools;
 
 use std::collections::{HashMap, HashSet};
@@ -193,6 +194,11 @@ pub enum Typed<M> {
 #[derive(Clone)]
 pub enum Deed<M> {
     Say(M),
+    Within {
+        means: M,
+        list: u64,
+        at: usize,
+    },
     Peek,
     Preview {
         brought: M,
@@ -1469,6 +1475,7 @@ impl<M: Clone> Pen<'_, '_, M> {
                 }
             }
 
+            Element::Tick(tick) => self.draw_a_tick(tick, rect, who),
             Element::Spread => {}
         }
 
@@ -3580,6 +3587,7 @@ fn wide<M>(element: &Element<M>, measure: &Measure) -> f32 {
         }
 
         Element::Cell(cell) => measure.of(cell.side * 2.0),
+        Element::Tick(tick) => ticks::wide_of_a_tick(tick, measure),
         Element::Choices(choices, _) => measure.of(CHOICE) * choices.len() as f32,
         Element::Scrolled(_, inner) | Element::Low(.., inner) => wide(inner, measure),
 
@@ -3902,6 +3910,7 @@ fn tall<M>(element: &Element<M>, width: f32, measure: &Measure) -> f32 {
         }
 
         Element::Spread => 0.0,
+        Element::Tick(tick) => ticks::tall_of_a_tick(tick, measure),
         Element::Canvas(canvas) => measure.of(canvas.tall),
         Element::Parting | Element::Rule => measure.of(BETWEEN),
         Element::Edge => measure.of(1.0).max(1.0),

@@ -76,6 +76,18 @@ impl<A: App> Offscreen<A> {
             .map(|target| target.rect)
     }
 
+    #[cfg(test)]
+    pub(crate) fn lies_at_target(&self, place: usize) -> Rect {
+        self.face.page.targets[place].rect
+    }
+
+    #[cfg(test)]
+    pub(crate) fn surface(&self) -> (i32, i32) {
+        let window = self.face.extent.window();
+
+        (window.width as i32, window.height as i32)
+    }
+
     pub fn on_the_surface(&self, (x, y): (f32, f32)) -> (f64, f64) {
         let margins = self.face.extent.margins();
 

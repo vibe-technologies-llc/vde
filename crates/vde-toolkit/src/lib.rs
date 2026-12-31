@@ -23,6 +23,8 @@ mod offscreen;
 mod own;
 mod page;
 mod picking;
+#[cfg(test)]
+mod pictures;
 mod plea;
 mod previews;
 mod quick;
@@ -61,8 +63,8 @@ pub use crate::{
         Crumb, Dialog, Drawn, Drops, Editor, Element, End, Fold, Folded, Footed, Frame, Ground,
         Halves, Hand, Head, Item, Leads, Leaf, Lettered, Line, Look, Many, Menus, Offer, Offers,
         Pen, Piece, Placing, Plate, Railed, Room, Ruled, Said, SecretTyping, Setting, Shown,
-        Shuffle, Sight, Sign, Spot, Stepper, Stretches, Stroke, Swatch, Takes, Text, Toggle, Tone,
-        Turned, Typing, Way, Wide, Written, Zoom,
+        Shuffle, Sight, Sign, Spot, Stepper, Stretches, Stroke, Swatch, Takes, Text, Tick, Ticked,
+        Toggle, Tone, Turned, Typing, Way, Wide, Written, Zoom,
     },
     error::{Error, Result},
     extent::Extent,

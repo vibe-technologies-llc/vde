@@ -68,6 +68,7 @@ pub enum State {
     Checkable,
     HasPopup,
     ReadOnly,
+    Indeterminate,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -234,7 +235,7 @@ impl Role {
 }
 
 impl State {
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 25] = [
         Self::Active,
         Self::Checked,
         Self::Collapsed,
@@ -259,6 +260,7 @@ impl State {
         Self::Checkable,
         Self::HasPopup,
         Self::ReadOnly,
+        Self::Indeterminate,
     ];
 
     pub const fn bit(self) -> u32 {
@@ -282,6 +284,7 @@ impl State {
             Self::Showing => 25,
             Self::SingleLine => 26,
             Self::Visible => 30,
+            Self::Indeterminate => 32,
             Self::InvalidEntry => 36,
             Self::SelectableText => 38,
             Self::Checkable => 41,
@@ -316,6 +319,7 @@ impl State {
             Self::Checkable => "checkable",
             Self::HasPopup => "has-popup",
             Self::ReadOnly => "read-only",
+            Self::Indeterminate => "indeterminate",
         }
     }
 }

@@ -31,6 +31,21 @@ pub enum Tone {
     Success,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Ticked {
+    #[default]
+    No,
+    Partly,
+    Yes,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Tick<M> {
+    pub ticked: Ticked,
+    pub text: String,
+    pub means: Option<M>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Text {
     pub text: String,
@@ -799,6 +814,7 @@ pub enum Element<M> {
     Folding(Vec<Fold<M>>),
     LookedAt(Turned<M, bool>, Box<Self>),
     Flowing(f32, Vec<Self>),
+    Tick(Tick<M>),
     Spread,
     Parting,
     Edge,
@@ -1037,6 +1053,7 @@ impl<M> fmt::Debug for Element<M> {
                 .finish(),
             Self::Flowing(_, all) => formatter.debug_tuple("Flowing").field(all).finish(),
             Self::LookedAt(_, inner) => formatter.debug_tuple("LookedAt").field(inner).finish(),
+            Self::Tick(tick) => named("Tick", &tick.text),
             Self::Spread => formatter.write_str("Spread"),
             Self::Parting => formatter.write_str("Parting"),
             Self::Edge => formatter.write_str("Edge"),
@@ -1138,6 +1155,14 @@ impl<M> Element<M> {
             leads: Leads::Nowhere,
             means,
             menu: None,
+        })
+    }
+
+    pub fn tick(text: impl Into<String>, ticked: Ticked, means: M) -> Self {
+        Self::Tick(Tick {
+            ticked,
+            text: text.into(),
+            means: Some(means),
         })
     }
 
