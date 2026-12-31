@@ -15,6 +15,8 @@ mod service;
 mod sharing;
 mod shots;
 mod shown;
+#[cfg(test)]
+mod strangers;
 mod surroundings;
 mod wall;
 mod wishes;
