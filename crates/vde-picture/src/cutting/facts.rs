@@ -1,9 +1,17 @@
-use crate::shot::{Tag, Tiff};
+use crate::shot::{ExifColours, Tag, Tiff};
 
 const MORE: u16 = 0x8769;
 const PLACE: u16 = 0x8825;
+const ASCII: u16 = 2;
+const SHORT: u16 = 3;
 const LONG: u16 = 4;
 const FIRST: usize = 8;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Samples {
+    Kept,
+    Converted,
+}
 
 struct Fact {
     number: u16,
@@ -12,7 +20,7 @@ struct Fact {
     value: Vec<u8>,
 }
 
-pub(super) fn kept(tiff: &[u8]) -> Option<Vec<u8>> {
+pub(super) fn kept(tiff: &[u8], samples: Samples) -> Option<Vec<u8>> {
     let (read, first) = Tiff::of(tiff)?;
 
     let main = read.tags(first);
@@ -21,7 +29,34 @@ pub(super) fn kept(tiff: &[u8]) -> Option<Vec<u8>> {
 
         read.whole(tag).map(|at| read.tags(at))
     };
-    let more = facts_of(&read, &within(MORE).unwrap_or_default(), is_kept_of_more);
+    let mut more = facts_of(&read, &within(MORE).unwrap_or_default(), is_kept_of_more);
+    let is_still_in_adobe_rgb =
+        samples == Samples::Kept && ExifColours::of(tiff) == Some(ExifColours::AdobeRgb);
+    let option = is_still_in_adobe_rgb.then(|| Fact {
+        number: ExifColours::INDEX,
+        kind: ASCII,
+        count: ExifColours::OF_ADOBE_RGB.len() as u32,
+        value: ExifColours::OF_ADOBE_RGB.to_vec(),
+    });
+
+    if option.is_some() {
+        const UNCALIBRATED: u16 = 0xffff;
+
+        more.push(Fact {
+            number: ExifColours::SPACE,
+            kind: SHORT,
+            count: 1,
+            value: read.short_bytes(UNCALIBRATED).to_vec(),
+        });
+        more.push(Fact {
+            number: ExifColours::INTEROPERABILITY,
+            kind: LONG,
+            count: 1,
+            value: vec![0; 4],
+        });
+        more.sort_by_key(|fact| fact.number);
+    }
+
     let place = facts_of(&read, &within(PLACE).unwrap_or_default(), is_kept_of_place);
     let mut main = facts_of(&read, &main, is_kept_of_main);
 
@@ -48,15 +83,24 @@ pub(super) fn kept(tiff: &[u8]) -> Option<Vec<u8>> {
     let mut at = FIRST + length_of(&main);
     let mut directories = Vec::new();
 
-    for (number, facts) in &parts {
-        let directory = directory(&read, facts, at)?;
+    for (number, mut facts) in parts {
+        point(&read, &mut main, number, at)?;
 
-        if let Some(pointer) = main.iter_mut().find(|fact| fact.number == *number) {
-            pointer.value = read.long_bytes(u32::try_from(at).ok()?).to_vec();
+        let mut beyond = Vec::new();
+
+        if number == MORE
+            && let Some(option) = &option
+        {
+            let after = at + length_of(&facts);
+
+            point(&read, &mut facts, ExifColours::INTEROPERABILITY, after)?;
+            beyond = directory(&read, std::slice::from_ref(option), after)?;
         }
 
-        at += directory.len();
-        directories.extend(directory);
+        let written = [directory(&read, &facts, at)?, beyond].concat();
+
+        at += written.len();
+        directories.extend(written);
     }
 
     Some(
@@ -68,6 +112,13 @@ pub(super) fn kept(tiff: &[u8]) -> Option<Vec<u8>> {
         ]
         .concat(),
     )
+}
+
+fn point(read: &Tiff, facts: &mut [Fact], number: u16, at: usize) -> Option<()> {
+    let value = read.long_bytes(u32::try_from(at).ok()?).to_vec();
+
+    facts.iter_mut().find(|fact| fact.number == number)?.value = value;
+    Some(())
 }
 
 const fn is_kept_of_main(number: u16) -> bool {

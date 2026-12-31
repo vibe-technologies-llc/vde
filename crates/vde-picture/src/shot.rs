@@ -34,6 +34,12 @@ pub struct Shot {
     pub(crate) turn: Turn,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ExifColours {
+    Srgb,
+    AdobeRgb,
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct Tiff<'a> {
     bytes: &'a [u8],
@@ -46,6 +52,42 @@ pub(crate) struct Tag {
     pub(crate) kind: u16,
     pub(crate) count: u32,
     value: [u8; 4],
+}
+
+impl ExifColours {
+    pub(crate) const SPACE: u16 = 0xa001;
+    pub(crate) const INTEROPERABILITY: u16 = 0xa005;
+    pub(crate) const INDEX: u16 = 0x0001;
+    pub(crate) const OF_ADOBE_RGB: &[u8] = b"R03\0";
+
+    pub(crate) fn said(space: Option<u32>, is_of_the_option_for_adobe_rgb: bool) -> Option<Self> {
+        const SRGB: u32 = 1;
+        const ADOBE_RGB: u32 = 2;
+
+        match space {
+            Some(ADOBE_RGB) => Some(Self::AdobeRgb),
+            Some(SRGB) => Some(Self::Srgb),
+            _ => is_of_the_option_for_adobe_rgb.then_some(Self::AdobeRgb),
+        }
+    }
+
+    pub(crate) fn of(exif: &[u8]) -> Option<Self> {
+        const MORE: u16 = 0x8769;
+
+        let (tiff, first) = Tiff::of(exif.strip_prefix(EXIF).unwrap_or(exif))?;
+
+        let find = |tags: Vec<Tag>, number| tags.into_iter().find(|tag| tag.number == number);
+        let more = find(tiff.tags(first), MORE).and_then(|tag| tiff.whole(&tag))?;
+
+        let space = find(tiff.tags(more), Self::SPACE).and_then(|tag| tiff.whole(&tag));
+
+        let is_of_the_option = find(tiff.tags(more), Self::INTEROPERABILITY)
+            .and_then(|tag| tiff.whole(&tag))
+            .and_then(|at| find(tiff.tags(at), Self::INDEX))
+            .is_some_and(|tag| tiff.raw(&tag) == Some(Self::OF_ADOBE_RGB));
+
+        Self::said(space, is_of_the_option)
+    }
 }
 
 impl Shot {

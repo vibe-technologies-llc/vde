@@ -11,11 +11,10 @@ use zune_core::colorspace::ColorSpace;
 
 use crate::{
     bands::in_bands,
-    colour::Correction,
     deep::{Encoder, colours_said},
     error::{Error, Result},
     preview::mpf_entries,
-    read::{Letters, jpeg_decoder, sized},
+    read::{Letters, Unsaid, correction_of_a_jpeg, jpeg_decoder, sized},
     shot::{EXIF, Tiff, walk_a_jpeg},
 };
 
@@ -278,10 +277,7 @@ impl<'a> GainMap<'a> {
             ColorSpace::YCbCr => Letters::Rgb,
             _ => return None,
         };
-        let correction = decoder
-            .icc_profile()
-            .as_deref()
-            .and_then(Correction::of_a_profile);
+        let correction = correction_of_a_jpeg(&decoder, Unsaid::Srgb);
 
         let colours = colours_said(letters, correction.as_ref())?;
 

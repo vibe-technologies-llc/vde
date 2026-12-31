@@ -3,7 +3,7 @@ use std::io::Cursor;
 use vde_core::Rect;
 
 use crate::{
-    cutting::facts,
+    cutting::facts::{self, Samples},
     error::Result,
     parts::{self, PNG_SIGNATURE, append_to_a_png},
     shot::{EXIF, shot_in},
@@ -66,7 +66,9 @@ pub(super) fn cut_in_sixteen_bits(bytes: &[u8], part: Rect) -> Result<Option<Vec
             }
 
             b"eXIf" => {
-                if let Some(facts) = facts::kept(body.strip_prefix(EXIF).unwrap_or(body)) {
+                if let Some(facts) =
+                    facts::kept(body.strip_prefix(EXIF).unwrap_or(body), Samples::Kept)
+                {
                     append_to_a_png(&mut cut, part.kind, &facts);
                 }
             }

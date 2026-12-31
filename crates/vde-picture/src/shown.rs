@@ -1,9 +1,10 @@
 use std::{fs, path::Path};
 
-use vde_core::{Pixels, Size, covering};
+use vde_core::{Pixels, Rect, Size, covering};
 
 use crate::{
     colour::tests::p3_profile_that_says_what_it_is,
+    cutting::{Coding, cut_out},
     decoded, look,
     made::{
         coloured, extended_header, lossless_chunk, profile_segments, scratch, segment, small_png,
@@ -12,6 +13,7 @@ use crate::{
     made_small, made_small_outside,
     outside::Cut,
     preview, preview_of, read, read_outside, round,
+    shot::ExifColours,
     turn::Turn,
     written::{Format, write_a_png},
 };
@@ -185,6 +187,73 @@ fn every_way_of_reading_a_picture_stands_it_as_the_camera_was_held() {
     }
 
     fs::remove_dir_all(folder).unwrap();
+}
+
+fn exif_of_adobe_rgb() -> Vec<u8> {
+    let entry = |number: u16, kind: u16, count: u32, value: [u8; 4]| {
+        [
+            &number.to_le_bytes()[..],
+            &kind.to_le_bytes(),
+            &count.to_le_bytes(),
+            &value,
+        ]
+        .concat()
+    };
+    let one = |entry: Vec<u8>| [&1_u16.to_le_bytes()[..], &entry, &[0; 4]].concat();
+
+    segment(
+        0xe1,
+        &[
+            &b"Exif\0\0II*\0"[..],
+            &8_u32.to_le_bytes(),
+            &one(entry(0x8769, 4, 1, 26_u32.to_le_bytes())),
+            &one(entry(0xa005, 4, 1, 44_u32.to_le_bytes())),
+            &one(entry(0x0001, 2, 4, *b"R03\0")),
+        ]
+        .concat(),
+    )
+}
+
+#[test]
+fn a_camera_jpeg_that_says_adobe_rgb_by_exif_alone_keeps_saying_it_when_cut_without_loss() {
+    let jpeg = coloured(32, 16, &[exif_of_adobe_rgb()], [124, 86, 182]);
+    let plain = coloured(32, 16, &[], [124, 86, 182]);
+    let folder = scratch("adobe-rgb-cut");
+    let path = folder.join("a.jpg");
+
+    fs::write(&path, &jpeg).unwrap();
+
+    let shown = decoded(&jpeg, SIDE).unwrap();
+
+    let whole = Rect::new(0, 0, 16, 16);
+    let kept = cut_out(&path, whole, Coding::AsStored).unwrap();
+    let anew = cut_out(&path, whole, Coding::Anew).unwrap();
+
+    assert_ne!(shown.bytes[..4], decoded(&plain, SIDE).unwrap().bytes[..4]);
+    assert_eq!(
+        ExifColours::of(&exif_in_a_jpeg(&kept)),
+        Some(ExifColours::AdobeRgb)
+    );
+    assert_eq!(decoded(&kept, SIDE).unwrap().bytes[..4], shown.bytes[..4]);
+    assert_eq!(ExifColours::of(&exif_in_a_jpeg(&anew)), None);
+
+    for (seen, wanted) in decoded(&anew, SIDE).unwrap().bytes[..4]
+        .iter()
+        .zip(&shown.bytes[..4])
+    {
+        assert!(seen.abs_diff(*wanted) <= 2);
+    }
+
+    fs::remove_dir_all(folder).unwrap();
+}
+
+fn exif_in_a_jpeg(jpeg: &[u8]) -> Vec<u8> {
+    let at = jpeg
+        .windows(6)
+        .position(|window| window == b"Exif\0\0")
+        .unwrap_or(jpeg.len());
+
+    jpeg[at..].to_vec()
 }
 
 #[test]

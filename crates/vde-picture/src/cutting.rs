@@ -64,7 +64,8 @@ pub(crate) fn cut_bytes(
     };
 
     let cut = pixels.cut(part.shared_with(&all).ok_or_else(cannot)?);
-    let facts = exif_in(&bytes, kind).and_then(|exif| facts::kept(&exif));
+    let facts =
+        exif_in(&bytes, kind).and_then(|exif| facts::kept(&exif, facts::Samples::Converted));
 
     match kind {
         Kind::Jpeg => a_jpeg(&cut, facts.as_deref()),

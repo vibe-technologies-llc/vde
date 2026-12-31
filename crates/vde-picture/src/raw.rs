@@ -4,8 +4,8 @@ use vde_core::{Pixels, Size};
 
 use crate::{
     preview::{Head, Small, Stored, fitting, head_of, shrunk},
-    read::{jpeg_size, of_a_jpeg},
-    shot::{Tag, Tiff, exactly},
+    read::{Unsaid, jpeg_size, of_a_jpeg},
+    shot::{ExifColours, Tag, Tiff, exactly},
     turn::Turn,
 };
 
@@ -23,6 +23,7 @@ pub(crate) struct Place {
     pub(crate) at: u64,
     pub(crate) length: u64,
     pub(crate) turn: Turn,
+    pub(crate) colours: Option<ExifColours>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -51,12 +52,15 @@ struct Carried {
 pub(crate) struct Raw {
     smallest_first: Vec<Carried>,
     turn: Turn,
+    colours: Option<ExifColours>,
 }
 
 #[derive(Debug, Default)]
 struct Found {
     stored: Vec<Stored>,
     turn: Option<Turn>,
+    space: Option<u32>,
+    is_of_the_option_for_adobe_rgb: bool,
     is_of_a_sensor: bool,
 }
 
@@ -93,6 +97,10 @@ struct Within<'a, R> {
 }
 
 impl Found {
+    fn colours(&self) -> Option<ExifColours> {
+        ExifColours::said(self.space, self.is_of_the_option_for_adobe_rgb)
+    }
+
     fn keep(&mut self, at: u64, length: u64) {
         const MOST_PICTURES: usize = 32;
 
@@ -117,6 +125,7 @@ impl Raw {
                     at: stored.at,
                     length: stored.length,
                     turn: self.turn,
+                    colours: self.colours,
                 }),
 
                 Bytes::Held(_) => None,
@@ -137,12 +146,12 @@ impl Raw {
                 .filter(|carried| longest(carried.size) >= needed)
         };
 
-        let fitted =
-            large_enough().find_map(|carried| shaped(&carried.read(from, most)?, whole, side));
+        let fitted = large_enough()
+            .find_map(|carried| shaped(&carried.read(from, most)?, whole, side, self.unsaid()));
         let pixels = fitted.or_else(|| {
             large_enough()
                 .rev()
-                .find_map(|carried| of_a_jpeg(&carried.read(from, most)?).ok())
+                .find_map(|carried| of_a_jpeg(&carried.read(from, most)?, self.unsaid()).ok())
         })?;
 
         Some(self.stood_up(pixels, whole, side))
@@ -161,14 +170,28 @@ impl Raw {
 
         let large_enough = quick()
             .filter(|carried| longest(carried.size) >= needed)
-            .find_map(|carried| shaped(&carried.read(from, MOST_CARRIED)?, whole, side));
+            .find_map(|carried| {
+                shaped(
+                    &carried.read(from, MOST_CARRIED)?,
+                    whole,
+                    side,
+                    self.unsaid(),
+                )
+            });
         let pixels = large_enough.or_else(|| {
-            quick()
-                .rev()
-                .find_map(|carried| shaped(&carried.read(from, MOST_CARRIED)?, whole, 1))
+            quick().rev().find_map(|carried| {
+                shaped(&carried.read(from, MOST_CARRIED)?, whole, 1, self.unsaid())
+            })
         })?;
 
         Some(self.stood_up(pixels, whole, side))
+    }
+
+    const fn unsaid(&self) -> Unsaid<'static> {
+        match self.colours {
+            Some(ExifColours::AdobeRgb) => Unsaid::AdobeRgb,
+            Some(ExifColours::Srgb) | None => Unsaid::Srgb,
+        }
     }
 
     fn stood_up(&self, pixels: Pixels, whole: Size, side: u32) -> Small {
@@ -313,6 +336,14 @@ impl<R: Read + Seek> Walk<'_, R> {
             }
         }
 
+        if let Some(space) = directory.number(ExifColours::SPACE) {
+            self.found.space = u32::try_from(space).ok();
+        }
+
+        if let Some(at) = directory.offset(ExifColours::INTEROPERABILITY) {
+            self.look_for_the_option(directory.ground, at);
+        }
+
         if depth >= DEEPEST {
             return;
         }
@@ -333,6 +364,16 @@ impl<R: Read + Seek> Walk<'_, R> {
         {
             self.look_into_a_maker_note(directory.ground, at);
         }
+    }
+
+    fn look_for_the_option(&mut self, ground: Ground, at: u64) {
+        let is_said = self.directory(ground, at).is_some_and(|directory| {
+            directory
+                .tag(ExifColours::INDEX)
+                .is_some_and(|tag| directory.values().raw(tag) == Some(ExifColours::OF_ADOBE_RGB))
+        });
+
+        self.found.is_of_the_option_for_adobe_rgb |= is_said;
     }
 
     fn places_in(&mut self, directory: &Directory, tag: &Tag) -> Vec<u64> {
@@ -501,6 +542,7 @@ pub(crate) fn raw_in(from: &mut (impl Read + Seek)) -> Option<Raw> {
 fn read_through(from: &mut (impl Read + Seek), found: &Found) -> Raw {
     let mut carried = Vec::new();
     let mut turn_of_the_largest = (0, Turn::default());
+    let mut colours_of_a_picture = None;
 
     for stored in &found.stored {
         let Some(head) = head_within(from, *stored) else {
@@ -509,6 +551,8 @@ fn read_through(from: &mut (impl Read + Seek), found: &Found) -> Raw {
         let Some(size) = head.size.filter(|_| head.can_be_drawn) else {
             continue;
         };
+
+        colours_of_a_picture = colours_of_a_picture.or(head.colours);
 
         let area = i64::from(size.width) * i64::from(size.height);
 
@@ -550,6 +594,7 @@ fn read_through(from: &mut (impl Read + Seek), found: &Found) -> Raw {
     Raw {
         smallest_first: carried,
         turn: found.turn.unwrap_or(turn_of_the_largest.1),
+        colours: found.colours().or(colours_of_a_picture),
     }
 }
 
@@ -644,6 +689,7 @@ fn of_a_cr3(from: &mut (impl Read + Seek)) -> Found {
                             for told in boxes_in(from, inner.begins + 16, inner.ends) {
                                 match &told.kind {
                                     b"CMT1" => found.turn = turn_in_a_box(from, told),
+                                    b"CMT2" => look_for_the_colours_in(from, told, &mut found),
                                     b"THMB" => keep_the_picture_in(from, told, &mut found),
                                     _ => {}
                                 }
@@ -708,6 +754,27 @@ fn boxes_in(from: &mut (impl Read + Seek), begins: u64, ends: u64) -> Vec<IsoBox
 }
 
 fn turn_in_a_box(from: &mut (impl Read + Seek), held: IsoBox) -> Option<Turn> {
+    walked_in_a_box(from, held, |_, directory| turn_said_in(directory))?
+}
+
+fn look_for_the_colours_in(from: &mut (impl Read + Seek), held: IsoBox, found: &mut Found) {
+    let colours = walked_in_a_box(from, held, |walk, directory| {
+        walk.look_into(directory, u8::MAX);
+
+        (walk.found.space, walk.found.is_of_the_option_for_adobe_rgb)
+    });
+
+    if let Some((space, is_of_the_option)) = colours {
+        found.space = space;
+        found.is_of_the_option_for_adobe_rgb = is_of_the_option;
+    }
+}
+
+fn walked_in_a_box<R: Read + Seek, T>(
+    from: &mut R,
+    held: IsoBox,
+    look: impl FnOnce(&mut Walk<'_, R>, &Directory) -> T,
+) -> Option<T> {
     let is_little = match &exactly::<2>(from, held.begins)? {
         b"II" => true,
         b"MM" => false,
@@ -724,7 +791,9 @@ fn turn_in_a_box(from: &mut (impl Read + Seek), held: IsoBox) -> Option<Turn> {
         found: Found::default(),
     };
 
-    turn_said_in(&walk.directory(ground, held.begins + u64::from(first))?)
+    let directory = walk.directory(ground, held.begins + u64::from(first))?;
+
+    Some(look(&mut walk, &directory))
 }
 
 fn keep_the_picture_in(from: &mut (impl Read + Seek), held: IsoBox, found: &mut Found) {
@@ -799,7 +868,7 @@ fn bytes_at(from: &mut (impl Read + Seek), at: u64, length: u64) -> Option<Vec<u
     (bytes.len() as u64 == length).then_some(bytes)
 }
 
-fn shaped(bytes: &[u8], of: Size, side: u32) -> Option<Pixels> {
+fn shaped(bytes: &[u8], of: Size, side: u32, unsaid: Unsaid<'_>) -> Option<Pixels> {
     const NEARLY: i64 = 32;
 
     let small = jpeg_size(bytes)?;
@@ -808,10 +877,10 @@ fn shaped(bytes: &[u8], of: Size, side: u32) -> Option<Pixels> {
     let down = i64::from(small.height) * i64::from(of.width);
 
     if (across - down).abs() * NEARLY <= across.max(down) {
-        return of_a_jpeg(bytes).ok();
+        return of_a_jpeg(bytes, unsaid).ok();
     }
 
-    fitting(bytes, of, side, None)
+    fitting(bytes, of, side, unsaid)
 }
 
 #[cfg(test)]
@@ -819,14 +888,20 @@ pub(crate) mod tests {
     use std::{
         fs,
         io::{self, Cursor, Read, Seek, SeekFrom},
+        path::Path,
     };
+
+    use vde_color::Primaries;
+    use vde_core::Picture;
 
     use super::{Place, Raw, raw_in};
     use crate::{
-        Error, look,
-        made::{painted, scratch, segment},
+        Call, Error, Headroom, Wanted, first_preview, look,
+        made::{coloured, painted, scratch, segment},
         preview,
         preview::Small,
+        read::{Unsaid, of_a_jpeg},
+        seen,
         turn::Turn,
     };
 
@@ -836,6 +911,7 @@ pub(crate) mod tests {
     const SENSOR: u8 = 250;
     const UPRIGHT: u16 = 1;
     const TURNED_RIGHT: u16 = 6;
+    const ASCII: u16 = 2;
     const SHORT: u16 = 3;
     const LONG: u16 = 4;
     const UNDEFINED: u16 = 7;
@@ -1424,6 +1500,116 @@ pub(crate) mod tests {
             what_is_shown(&older_orf(AS_A_CAMERA, UPRIGHT), 256),
             (256, 192, PREVIEW)
         );
+    }
+
+    const OF_A_COLOUR: [u8; 3] = [150, 54, 34];
+
+    fn said_in_a_directory(file: &mut Tiffed, space: u32, index: &[u8; 4]) -> u32 {
+        let index = u32::from_ne_bytes(*index);
+        let index = if file.is_little {
+            index.to_le()
+        } else {
+            index.to_be()
+        };
+        let option = file.directory(&[(0x0001, ASCII, 4, index)], 0);
+
+        file.directory(&[(0xa001, SHORT, 1, space), (0xa005, LONG, 1, option)], 0)
+    }
+
+    fn raw_that_says(space: u32, index: &[u8; 4], jpeg: &[u8]) -> Vec<u8> {
+        let mut file = Tiffed::new(b"II*\0");
+
+        let exif = said_in_a_directory(&mut file, space, index);
+        let sensor = file.sensor(&[7; 64]);
+        let [at, length] = file.picture(jpeg);
+
+        let first = file.directory(
+            &[
+                (0x014a, LONG, 1, sensor),
+                at,
+                length,
+                (0x8769, LONG, 1, exif),
+            ],
+            0,
+        );
+
+        file.begins_with(first)
+    }
+
+    fn cr3_that_says(index: &[u8; 4], jpeg: &[u8]) -> Vec<u8> {
+        let mut told = Tiffed::new(b"II*\0");
+
+        told.bytes.truncate(8);
+
+        let first = said_in_a_directory(&mut told, 0xffff, index);
+        let told = told.begins_with(first);
+        let of_canon = iso(
+            b"uuid",
+            &[
+                &CANON,
+                &iso(b"CMT2", &[&told]),
+                &iso(b"THMB", &[&[0; 16], jpeg]),
+            ],
+        );
+
+        [
+            iso(b"ftyp", &[b"crx \0\0\0\x01crx isom"]),
+            iso(b"moov", &[&of_canon]),
+        ]
+        .concat()
+    }
+
+    #[test]
+    fn a_raw_file_that_says_adobe_rgb_by_exif_alone_is_shown_in_those_colours() {
+        let jpeg = coloured(16, 8, &[], OF_A_COLOUR);
+        let as_srgb = of_a_jpeg(&jpeg, Unsaid::Srgb).unwrap();
+        let as_adobe = of_a_jpeg(&jpeg, Unsaid::AdobeRgb).unwrap();
+        let folder = scratch("raw-in-adobe-rgb");
+        let path = folder.join("a");
+
+        assert_ne!(as_srgb, as_adobe);
+
+        for (file, expected) in [
+            (raw_that_says(0xffff, b"R03\0", &jpeg), &as_adobe),
+            (raw_that_says(2, b"R98\0", &jpeg), &as_adobe),
+            (cr3_that_says(b"R03\0", &jpeg), &as_adobe),
+            (raw_that_says(1, b"R03\0", &jpeg), &as_srgb),
+            (raw_that_says(0xffff, b"R98\0", &jpeg), &as_srgb),
+            (cr3_that_says(b"R98\0", &jpeg), &as_srgb),
+        ] {
+            fs::write(&path, file).unwrap();
+
+            assert_eq!(&look(&path, 16).unwrap().pixels, expected);
+            assert_eq!(&preview(&path, 16, false).unwrap(), expected);
+            assert_eq!(&first_preview(&path, 16).unwrap(), expected);
+        }
+
+        fs::write(&path, raw_that_says(2, b"R03\0", &jpeg)).unwrap();
+
+        let wider = read_with_colours(&path);
+
+        assert_eq!(
+            wider.colours().map(|colours| colours.primaries),
+            Some(Primaries::ADOBE_RGB)
+        );
+        assert_eq!(
+            wider.bytes[..],
+            of_a_jpeg(&jpeg, Unsaid::Srgb).unwrap().bytes
+        );
+
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    fn read_with_colours(path: &Path) -> Picture {
+        let wanted = Wanted {
+            side: 16,
+            apart: 4096,
+            with_the_large: false,
+            with_colours: true,
+            headroom: Headroom::NONE,
+        };
+
+        seen(path, wanted, &Call::default()).unwrap().kept[0].clone()
     }
 
     #[test]

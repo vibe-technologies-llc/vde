@@ -24,7 +24,7 @@ use crate::{
     error::{Error, Result},
     moving,
     parts::PNG_SIGNATURE,
-    shot::shot_in,
+    shot::{ExifColours, shot_in},
     turn::Turn,
 };
 
@@ -54,6 +54,14 @@ pub(crate) enum Keeps {
     NothingOfItsOwn,
     Colours,
     ColoursAndDepth,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) enum Unsaid<'a> {
+    #[default]
+    Srgb,
+    AdobeRgb,
+    Profile(&'a [u8]),
 }
 
 pub(crate) struct StillWebP {
@@ -268,7 +276,7 @@ fn stored_into<Held: DerefMut<Target = [u8]>>(
 
     match Kind::of(bytes).ok_or(Error::Unknown)? {
         Kind::Png => of_a_png(bytes, keeps, room),
-        Kind::Jpeg => of_a_jpeg_into(bytes, keeps, room),
+        Kind::Jpeg => of_a_jpeg_into(bytes, Unsaid::Srgb, keeps, room),
         Kind::Gif => in_srgb(copied_into(&moving::first_frame(bytes)?, room)),
 
         Kind::WebP if moving::is_an_animated_webp(bytes) => {
@@ -421,28 +429,34 @@ pub(crate) fn correction_of_a_png(info: &png::Info) -> Option<Correction> {
     Correction::of_gamma_and_primaries(gamma, primaries)
 }
 
-pub(crate) fn of_a_jpeg(bytes: &[u8]) -> Result<Pixels> {
-    of_a_jpeg_into(bytes, Keeps::NothingOfItsOwn, owned).map(|(pixels, _)| pixels)
+pub(crate) fn of_a_jpeg(bytes: &[u8], unsaid: Unsaid<'_>) -> Result<Pixels> {
+    of_a_jpeg_into(bytes, unsaid, Keeps::NothingOfItsOwn, owned).map(|(pixels, _)| pixels)
 }
 
-pub(crate) fn of_a_jpeg_carried(
-    bytes: &[u8],
-    profile_of_the_whole: Option<&[u8]>,
-) -> Result<Pixels> {
-    jpeg_into(bytes, profile_of_the_whole, Keeps::NothingOfItsOwn, owned).map(|(pixels, _)| pixels)
+pub(crate) fn correction_of_a_jpeg(
+    decoder: &JpegDecoder<ZCursor<&[u8]>>,
+    unsaid: Unsaid<'_>,
+) -> Option<Correction> {
+    if let Some(profile) = decoder.icc_profile() {
+        return Correction::of_a_profile(&profile);
+    }
+
+    let exif = decoder.exif().and_then(|exif| ExifColours::of(exif));
+
+    match (exif, unsaid) {
+        (_, Unsaid::Profile(profile)) => Correction::of_a_profile(profile),
+
+        (Some(ExifColours::AdobeRgb), _) | (None, Unsaid::AdobeRgb) => {
+            Correction::of_gamma_and_primaries(None, Some(Primaries::ADOBE_RGB))
+        }
+
+        _ => None,
+    }
 }
 
 pub(crate) fn of_a_jpeg_into<Held: DerefMut<Target = [u8]>>(
     bytes: &[u8],
-    keeps: Keeps,
-    room: impl FnOnce(Size) -> Result<Held>,
-) -> Result<(Pixels<Held>, Written)> {
-    jpeg_into(bytes, None, keeps, room)
-}
-
-fn jpeg_into<Held: DerefMut<Target = [u8]>>(
-    bytes: &[u8],
-    profile_where_none_is_said: Option<&[u8]>,
+    unsaid: Unsaid<'_>,
     keeps: Keeps,
     room: impl FnOnce(Size) -> Result<Held>,
 ) -> Result<(Pixels<Held>, Written)> {
@@ -456,11 +470,7 @@ fn jpeg_into<Held: DerefMut<Target = [u8]>>(
     let (width, height) = decoder.dimensions().unwrap_or_default();
 
     let size = sized(width, height)?;
-    let said = decoder.icc_profile();
-    let correction = said
-        .as_deref()
-        .or(profile_where_none_is_said)
-        .and_then(Correction::of_a_profile);
+    let correction = correction_of_a_jpeg(&decoder, unsaid);
 
     match decoder.input_colorspace() {
         Some(ColorSpace::YCbCr) => {

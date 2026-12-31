@@ -4,7 +4,8 @@ use vde_core::{Rect, Size};
 
 use crate::{
     cutting::{
-        exif_in_a_jpeg, facts,
+        exif_in_a_jpeg,
+        facts::{self, Samples},
         grid::Grid,
         huffman::{BitWriter, Reading, Writing},
         scans::{Part, Plane, Scan, decoded},
@@ -651,7 +652,8 @@ fn segment_at(bytes: &[u8], mut at: usize) -> Option<Segment> {
 }
 
 fn kept_exif(bytes: &[u8], turn: Turn) -> Option<Vec<u8>> {
-    let facts = exif_in_a_jpeg(bytes).and_then(|held| facts::kept(held.strip_prefix(EXIF)?));
+    let facts =
+        exif_in_a_jpeg(bytes).and_then(|held| facts::kept(held.strip_prefix(EXIF)?, Samples::Kept));
 
     if turn == Turn::default() {
         facts

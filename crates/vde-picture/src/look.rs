@@ -15,10 +15,10 @@ use crate::{
     moving::{self, Moving},
     raw::{MOST_CARRIED, Place, raw_in},
     read::{
-        Keeps, MOST_BYTES, copied_into, decoded_into, length_of, of_a_jpeg, of_a_jpeg_into, opened,
+        Keeps, MOST_BYTES, Unsaid, copied_into, decoded_into, length_of, of_a_jpeg_into, opened,
         owned, turned_into, whole,
     },
-    shot::shot_in,
+    shot::{ExifColours, shot_in},
     turn::Turn,
 };
 
@@ -78,7 +78,9 @@ pub(crate) fn looked_into<Held: DerefMut<Target = [u8]>>(
     };
 
     if let Some(place) = raw_in(file).and_then(|raw| raw.largest()) {
-        return looked_at_the_carried(file, path, length, place, |size| room(size, false));
+        return looked_at_the_carried(file, path, length, place, sight.with_colours, |size| {
+            room(size, false)
+        });
     }
 
     file.seek(SeekFrom::Start(0)).map_err(failed)?;
@@ -93,6 +95,7 @@ fn looked_at_the_carried<Held: DerefMut<Target = [u8]>>(
     path: &Path,
     length: u64,
     place: Place,
+    with_colours: bool,
     room: impl FnOnce(Size) -> Result<Held>,
 ) -> Result<(Pixels<Held>, Found)> {
     let failed = |source| Error::Read {
@@ -116,12 +119,21 @@ fn looked_at_the_carried<Held: DerefMut<Target = [u8]>>(
     file.seek(SeekFrom::Start(place.at)).map_err(failed)?;
     file.read_exact(&mut bytes).map_err(failed)?;
 
-    let pixels = if place.turn == Turn::default() {
-        of_a_jpeg_into(&bytes, Keeps::NothingOfItsOwn, room)?.0
+    let unsaid = match place.colours {
+        Some(ExifColours::AdobeRgb) => Unsaid::AdobeRgb,
+        Some(ExifColours::Srgb) | None => Unsaid::Srgb,
+    };
+    let keeps = Keeps::colours(with_colours);
+
+    let (pixels, written) = if place.turn == Turn::default() {
+        of_a_jpeg_into(&bytes, unsaid, keeps, room)?
     } else {
-        turned_into(place.turn, &of_a_jpeg(&bytes)?, room)?
+        let (stored, written) = of_a_jpeg_into(&bytes, unsaid, keeps, owned)?;
+
+        (turned_into(place.turn, &stored, room)?, written)
     };
     let found = Found {
+        written,
         is_only_looked_at: true,
         ..Found::default()
     };

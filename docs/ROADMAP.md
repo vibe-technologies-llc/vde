@@ -255,7 +255,6 @@ the settings say so. For one in a sandbox it is a wall.
 - [S] `vde-files`: previews of films and PDF documents that no other program made one of, which needs decoders of our own.
 - [S] `vde-picture`: the raw files of cameras tried against ones that cameras wrote, as CR2, CR3, NEF, ARW, DNG, RAF, ORF, RW2 and PEF
   are read from their descriptions alone, and older ones such as CRW, 3FR and IIQ not at all.
-- [S] `vde-picture`: the picture a raw file carries in Adobe RGB, which is said by EXIF alone, shown in its own colours.
 - [S] `vde-files` and `vde-view`: what a camera wrote told of its raw files too, such as lens and exposure.
 - [S] `vde-keyring`: a saved copy brought back over a file that cannot be read, which the keeper refuses now, and such a file told of
   before a password is tried.

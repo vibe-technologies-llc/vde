@@ -568,8 +568,9 @@ in the file, and the colour taken from it for the accent is brought into sRGB fi
 are handed over as they are in the file, with corners and curve beside them (`Colours` of `vde-color`, carried by
 `vde_core::Picture`). What the reading process says of them is checked again by who asked (`are_plausible`) and dropped if no
 picture could have them. Who does not ask, and every other picture, gets sRGB as above. So do, even where asked, moving
-pictures and GIF, films, raw files and a profile that `Profile::described` does not take (not of a screen or a colour space, no
-white, or curves it cannot hold).
+pictures and GIF, films and a profile that `Profile::described` does not take (not of a screen or a colour space, no
+white, or curves it cannot hold). A JPEG without a profile may say Adobe RGB by its EXIF alone (`ColorSpace` 2, or the `R03` of
+DCF), as cameras write it, and is then read as Adobe RGB, as is what a raw file carries where only the raw file says so.
 
 **A picture of more than eight bits keeps them, and its light past white, for `vde-view`**, the one that looks at a
 picture with its colours (`Wanted::with_colours`). That is a PNG of sixteen bits that holds more than eight would, and one of any depth whose `cICP` says PQ or HLG.
@@ -607,7 +608,8 @@ over nothing: where that fails the old picture comes back from the bin, beside w
 **A JPEG is cropped without being encoded anew**: its coefficients are read, the blocks under the frame are kept and written
 with Huffman tables of their own, as one sequential scan, so every sample is the very one it was, and its colour profile and
 orientation stay. That only works from a block line on the two sides where the file begins, which the orientation may put right
-or below, so the frame keeps to those lines where the person sees it (`Grid`), until "Crop without loss" is taken off. On the
+or below, so the frame keeps to those lines where the person sees it (`Grid`), until "Crop without loss" is taken off. What the
+EXIF alone said of Adobe RGB is written into the new file again, as the samples are still in it. On the
 other two sides the last block is kept whole: up to seven samples of what was cut away lie past the edge, unseen but in the
 file, while blocks wholly past it are blanked. Arithmetic, 12-bit and lossless JPEGs, and any that is broken, are encoded anew.
 A PNG of 16 bits keeps its samples and what says what its colours mean, and nothing that could tell of the rest.

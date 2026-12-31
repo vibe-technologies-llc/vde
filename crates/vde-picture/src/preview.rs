@@ -10,8 +10,11 @@ use vde_core::{Pixels, Size};
 use crate::{
     error::{Error, Result},
     raw::{Raw, raw_in},
-    read::{jpeg_size, of_a_jpeg_carried, stored, whole},
-    shot::{EXIF, Shot, Tiff, exactly, frame_size, is_a_frame, shot_in, walk_a_jpeg, whole_part},
+    read::{Unsaid, jpeg_size, of_a_jpeg, stored, whole},
+    shot::{
+        EXIF, ExifColours, Shot, Tiff, exactly, frame_size, is_a_frame, shot_in, walk_a_jpeg,
+        whole_part,
+    },
     turn::Turn,
 };
 
@@ -30,6 +33,7 @@ pub(crate) struct Head {
     pub(crate) turn: Turn,
     pub(crate) thumbnail: Option<Vec<u8>>,
     pub(crate) profile: Option<Vec<u8>>,
+    pub(crate) colours: Option<ExifColours>,
     pub(crate) larger: Vec<Stored>,
 }
 
@@ -120,16 +124,20 @@ fn embedded(from: &mut (impl Read + Seek), needed: u32, side: u32) -> Option<Sma
 
     head.larger.sort_by_key(|stored| stored.length);
 
-    let profile = head.profile.as_deref();
+    let unsaid = match (&head.profile, head.colours) {
+        (Some(profile), _) => Unsaid::Profile(profile),
+        (None, Some(ExifColours::AdobeRgb)) => Unsaid::AdobeRgb,
+        (None, _) => Unsaid::Srgb,
+    };
 
     let small = head
         .thumbnail
-        .and_then(|bytes| fitting(&bytes, size, needed, profile))
+        .and_then(|bytes| fitting(&bytes, size, needed, unsaid))
         .or_else(|| {
             head.larger.iter().find_map(|stored| {
                 let bytes = whole_part(from, stored.at, stored.length)?;
 
-                fitting(&bytes, size, needed, profile)
+                fitting(&bytes, size, needed, unsaid)
             })
         })?;
 
@@ -180,6 +188,7 @@ pub(crate) fn head_of(from: &mut (impl Read + Seek)) -> Option<Head> {
             shot.read_exif(exif);
             has_exif = true;
             head.turn = shot.turn;
+            head.colours = ExifColours::of(exif);
             head.thumbnail = thumbnail_in(exif);
         }
 
@@ -280,12 +289,7 @@ pub(crate) fn mpf_entries(mpf: &[u8], begins_at: u64) -> Vec<(u32, Stored)> {
         .collect()
 }
 
-pub(crate) fn fitting(
-    bytes: &[u8],
-    of: Size,
-    side: u32,
-    profile_of_the_whole: Option<&[u8]>,
-) -> Option<Pixels> {
+pub(crate) fn fitting(bytes: &[u8], of: Size, side: u32, unsaid: Unsaid<'_>) -> Option<Pixels> {
     const MOST_ACROSS: i32 = 4096;
 
     let small = jpeg_size(bytes)?;
@@ -303,7 +307,7 @@ pub(crate) fn fitting(
 
     (is_large_enough && within.width > 0 && within.height > 0).then_some(())?;
 
-    let pixels = of_a_jpeg_carried(bytes, profile_of_the_whole).ok()?;
+    let pixels = of_a_jpeg(bytes, unsaid).ok()?;
 
     if bars == Size::default() {
         return Some(pixels);
@@ -402,7 +406,7 @@ mod tests {
         first_preview,
         made::{coloured, painted, profile_segments, segment},
         preview,
-        read::of_a_jpeg,
+        read::{Unsaid, of_a_jpeg},
     };
 
     const BRIGHT: u8 = 228;
@@ -582,8 +586,8 @@ mod tests {
             coloured(640, 480, &before, orange)
         };
 
-        let in_srgb = of_a_jpeg(&with_its_own).unwrap();
-        let as_stored = of_a_jpeg(&thumbnail).unwrap();
+        let in_srgb = of_a_jpeg(&with_its_own, Unsaid::Srgb).unwrap();
+        let as_stored = of_a_jpeg(&thumbnail, Unsaid::Srgb).unwrap();
         let taken = small(&large(&thumbnail), 160).unwrap();
         let taken_with_its_own = small(&large(&with_its_own), 160).unwrap();
 
