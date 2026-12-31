@@ -47,7 +47,10 @@ impl Stage<'_> {
         let (width, height) = self.look.screen;
 
         window.is_sized(width, height);
-        window.says(Message::Told(Told::Welcome(welcome(people))));
+        window.says(Message::Told(Told::Welcome(welcome(
+            people,
+            name.ends_with("elsewhere"),
+        ))));
 
         for message in messages {
             window.says(message);
@@ -123,6 +126,16 @@ impl Stage<'_> {
                 ],
             })],
         );
+        self.takes("09-people-elsewhere", THREE, Vec::new());
+        self.takes(
+            "10-name-elsewhere",
+            THREE,
+            vec![
+                Message::SomebodyElse,
+                Message::Naming(Secret::of("nora@example.org")),
+            ],
+        );
+        self.takes("11-nobody-listed-elsewhere", &[], Vec::new());
         self.takes(
             "07-account-run-out",
             ONE,
@@ -131,8 +144,9 @@ impl Stage<'_> {
     }
 }
 
-fn welcome(people: &[&str]) -> Welcome {
+fn welcome(people: &[&str], takes_a_name: bool) -> Welcome {
     Welcome {
+        takes_a_name,
         people: people
             .iter()
             .map(|called| Guest {

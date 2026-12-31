@@ -1089,6 +1089,13 @@ begins locked and stays so to its end, as `vde-greeter` never opens it, so no wi
 and asks `vde-dm` over a socket that only its account may open, and which believes only that account. It says a name, a password and
 a desktop, and learns no more than whether that was right.
 
+**Who is not in `/etc/passwd` is asked for by `getent`**, which goes through NSS as every program does, so no C library of ours is loaded
+and a directory that does not answer is not waited for. People of `systemd-homed` are listed, those of a directory once they have been in, and
+where `nsswitch.conf` names a source of its own the login screen also takes a typed name. Their password is checked by `unix_chkpwd` like any
+other, so it will do only where that helper gets its hash: homed, and a directory that hands its hashes to root by way of a daemon of its own,
+as `vde-dm` may not reach the network. Where NSS shows `*` in place of one, as `sssd` and `winbind` do, nobody is let in and nothing is locked.
+A home of homed is unlocked by `homectl` with the password before its session begins.
+
 **A password that has run out is changed by the system's `passwd`**, which `vde-dm` has systemd run as its person, over pipes, once
 `unix_chkpwd` has said that the password is right and has run out. Each thing PAM asks is shown at the login screen in its own words and answered
 there, so PAM's rules hold and nothing of ours writes a password. The change lets nobody in: the person signs in with the new one, and the

@@ -136,6 +136,7 @@ fn lived(chosen: Chosen) -> Result<Ending> {
     let began = Instant::now();
 
     run::show_the_console(CONSOLE);
+    run::unlock_the_home(&person, &password);
     tracing::info!(desktop = found.desktop.id, "a session begins");
 
     let handed = found

@@ -4,7 +4,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("nobody in /etc/passwd has the number {person}")]
+    #[error("nobody here has the number {person}")]
     Nobody { person: u32 },
     #[error("who has an account here is not known")]
     NoPeople {
@@ -27,6 +27,15 @@ pub enum Error {
     Silent { waited: Duration },
     #[error("what was typed is more than one line")]
     NotOneLine,
+    #[error("getent, which knows people who are not in /etc/passwd, is not here")]
+    NoDirectory,
+    #[error("getent could not be asked")]
+    NotLookedUp {
+        #[source]
+        source: io::Error,
+    },
+    #[error("who has an account elsewhere was not said within {waited:?}")]
+    DirectorySilent { waited: Duration },
 }
 
 #[cfg(test)]

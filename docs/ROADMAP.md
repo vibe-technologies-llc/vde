@@ -192,7 +192,7 @@ the settings say so. For one in a sandbox it is a wall.
 - [L] Passkeys kept by the machine itself, sealed by its TPM and given out only after a finger or the password, and those of a password manager offered
   beside them.
 - [M] Settings: passkeys and security keys: what is kept, taken away one by one, the PIN of a key set and changed, a key emptied, and fingers added.
-- [M] People who are not in `/etc/passwd`, such as those of `systemd-homed` or a company, unlock the session and are offered as administrators.
+- [M] People who are not in `/etc/passwd`, such as those of `systemd-homed` or a company, are offered as administrators.
 - [S] `vde-shot`: with or without the pointer, chosen in the tool before anything is taken, once the pointer can be captured apart from the screen.
 - [S] The language chosen for VDE handed to the other programs of the session too.
 - [S] The first day of the week chosen apart from the region of dates, which Linux has no setting of its own for.
@@ -242,7 +242,10 @@ the settings say so. For one in a sandbox it is a wall.
 ## 7. Logging in
 
 - [M] Logging in with a security key or a finger, by VDE itself. The keyring still opens, or asks for the password once.
-- [M] People who are not in `/etc/passwd`, those of a directory or of systemd-homed.
+- [M] People whose password `unix_chkpwd` cannot check, such as those of `sssd`, `winbind` or Kerberos, log in and unlock, which takes PAM for them or
+  a way of our own to ask what knows it.
+- [S] People of `systemd-homed` and of a directory tried on real machines: listed or typed, the home unlocked at login and locked again at logout, the screen
+  unlocked, and a password that has run out.
 - [S] A password that has run out changed at the login screen, tried on a real system with shadow's `passwd` and `pam_pwquality`.
 - [S] The keyring opens by itself after a password was changed at the login screen, where it asks for the old one once now.
 - [M] Another person logs in while the session of the first one stays open, and one goes from one to the other.

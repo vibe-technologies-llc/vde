@@ -1,9 +1,15 @@
 use std::{
     fs,
     path::{Path, PathBuf},
+    time::Duration,
 };
 
-use crate::error::{Error, Result};
+use crate::{
+    directory::{Directory, is_a_name},
+    error::{Error, Result},
+};
+
+const PATIENCE: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Person {
@@ -11,6 +17,7 @@ pub struct Person {
     pub called: String,
     pub shell: PathBuf,
     pub number: u32,
+    pub is_checkable: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -21,7 +28,8 @@ impl Person {
         let mut parts = line.split(':');
 
         let name = parts.next().filter(|name| !name.is_empty())?;
-        let number = parts.nth(1)?.parse().ok()?;
+        let kept = parts.next()?;
+        let number = parts.next()?.parse().ok()?;
         let called = parts.nth(1)?.split(',').next()?.trim();
         let shell = parts.nth(1)?.trim();
 
@@ -30,12 +38,19 @@ impl Person {
             called: if called.is_empty() { name } else { called }.to_owned(),
             shell: PathBuf::from(if shell.is_empty() { "/bin/sh" } else { shell }),
             number,
+            is_checkable: kept == "x" || kept.starts_with('$'),
         })
     }
 
+    pub fn has_a_home_of_homed(&self) -> bool {
+        const OF_HOMED: std::ops::RangeInclusive<u32> = 60_001..=60_513;
+
+        OF_HOMED.contains(&self.number)
+    }
+
     pub fn may_log_in(&self) -> bool {
-        const FIRST: u32 = 1000;
-        const LAST: u32 = 60_000;
+        const OF_PEOPLE: std::ops::RangeInclusive<u32> = 1000..=60_513;
+        const ABOVE_THOSE_OF_THE_SYSTEM: std::ops::Range<u32> = 65_536..u32::MAX;
         const SHELLS_OF_NOBODY: [&str; 4] = ["nologin", "false", "true", "git-shell"];
 
         let has_a_shell = self
@@ -44,8 +59,26 @@ impl Person {
             .and_then(|name| name.to_str())
             .is_some_and(|name| !SHELLS_OF_NOBODY.contains(&name));
 
-        (FIRST..=LAST).contains(&self.number) && has_a_shell
+        let is_of_a_person =
+            OF_PEOPLE.contains(&self.number) || ABOVE_THOSE_OF_THE_SYSTEM.contains(&self.number);
+
+        is_of_a_person && has_a_shell
     }
+}
+
+pub fn person_named(name: &str) -> Result<Option<Person>> {
+    if !is_a_name(name) {
+        return Ok(None);
+    }
+
+    if let Some(known) = People::here()?.named(name) {
+        return Ok(Some(known.clone()));
+    }
+
+    Ok(Directory::found()?
+        .all_known(&[name], PATIENCE)?
+        .first()
+        .cloned())
 }
 
 pub fn picture_of(name: &str) -> Option<PathBuf> {
@@ -77,9 +110,18 @@ pub fn administrators(groups: &str) -> impl Iterator<Item = &str> {
 
 impl People {
     pub fn here() -> Result<Self> {
-        fs::read("/etc/passwd")
-            .map(|known| Self::read(&String::from_utf8_lossy(&known)))
-            .map_err(|source| Error::NoPeople { source })
+        let known = fs::read("/etc/passwd").map_err(|source| Error::NoPeople { source })?;
+        let mut people = Self::read(&String::from_utf8_lossy(&known));
+
+        for person in &mut people.0 {
+            person.is_checkable = true;
+        }
+
+        Ok(people)
+    }
+
+    pub(crate) const fn of(people: Vec<Person>) -> Self {
+        Self(people)
     }
 
     pub fn read(known: &str) -> Self {
@@ -89,11 +131,23 @@ impl People {
     pub fn who_runs_this() -> Result<Person> {
         let person = rustix::process::getuid().as_raw();
 
-        Self::here()?
-            .0
-            .into_iter()
-            .find(|known| known.number == person)
+        if let Some(known) = Self::here()?.numbered(person) {
+            return Ok(known.clone());
+        }
+
+        Directory::found()?
+            .all_known(&[&person.to_string()], PATIENCE)?
+            .numbered(person)
+            .cloned()
             .ok_or(Error::Nobody { person })
+    }
+
+    pub fn first(&self) -> Option<&Person> {
+        self.0.first()
+    }
+
+    fn numbered(&self, number: u32) -> Option<&Person> {
+        self.0.iter().find(|person| person.number == number)
     }
 
     pub fn named(&self, name: &str) -> Option<&Person> {
@@ -133,6 +187,24 @@ mod tests {
                          git:x:1003:1003::/srv/git:/usr/bin/git-shell\n\
                          broken:x\n\
                          nobody:x:65534:65534::/:/usr/bin/sh\n";
+
+    #[test]
+    fn people_of_homes_and_directories_count_as_people_and_accounts_of_the_system_do_not() {
+        let may_log_in = |number: u32| {
+            People::read(&format!("a:x:{number}:1::/home/a:/bin/sh"))
+                .named("a")
+                .unwrap()
+                .may_log_in()
+        };
+
+        for number in [1000, 60_001, 60_513, 65_536, 1_234_567_890] {
+            assert!(may_log_in(number), "{number}");
+        }
+
+        for number in [0, 999, 61_184, 65_519, 65_534, 65_535, u32::MAX] {
+            assert!(!may_log_in(number), "{number}");
+        }
+    }
 
     #[test]
     fn a_person_is_called_by_their_name_or_else_by_that_of_their_account() {

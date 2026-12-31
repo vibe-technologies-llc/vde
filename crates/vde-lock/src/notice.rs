@@ -10,6 +10,7 @@ pub fn of(why: &Error) -> Tidings {
         Error::HasExpired { .. } => words::cannot_lock_run_out(),
         Error::Password(vde_password::Error::Nobody { .. }) => words::cannot_lock_unknown_account(),
         Error::Password(vde_password::Error::NoChecker) => words::cannot_lock_no_checker(),
+        Error::NoPasswordToCheck { .. } => words::cannot_lock_kept_elsewhere(),
         _ => words::cannot_lock_not_checked(),
     };
 
@@ -49,6 +50,9 @@ mod tests {
             },
             Error::Password(vde_password::Error::Nobody { person: 4242 }),
             Error::Password(vde_password::Error::NoChecker),
+            Error::NoPasswordToCheck {
+                name: "someone".to_owned(),
+            },
             Error::NotKnown {
                 name: "someone".to_owned(),
                 said: 10,

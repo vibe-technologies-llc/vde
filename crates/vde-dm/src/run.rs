@@ -9,6 +9,7 @@ use rustix::{
     event::{PollFd, PollFlags, poll},
     process::{Pid, PidfdFlags, pidfd_open},
 };
+use vde_core::Secret;
 use vde_password::Person;
 
 use crate::{
@@ -163,6 +164,33 @@ pub fn password_change(name: &str) -> Command {
     command
 }
 
+pub fn unlock_the_home(person: &Person, password: &Secret) {
+    if !person.has_a_home_of_homed() {
+        return;
+    }
+
+    let is_unlocked = activating(&person.name, password)
+        .stdin(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success());
+
+    if !is_unlocked {
+        tracing::warn!(
+            name = person.name,
+            "homectl did not unlock the home, which is fine where it was unlocked already"
+        );
+    }
+}
+
+fn activating(name: &str, password: &Secret) -> Command {
+    let mut command = Command::new("homectl");
+
+    command
+        .args(["activate", "--no-ask-password", "--", name])
+        .env("PASSWORD", password.reveal());
+    command
+}
+
 pub fn stop(unit: &str) {
     is_done_by_systemctl(["stop", unit]);
 }
@@ -293,10 +321,11 @@ fn begun_by(shell: &Path, found: &Found) -> Vec<OsString> {
 mod tests {
     use std::{path::Path, process::Command};
 
+    use vde_core::Secret;
     use vde_greet::Desktop;
     use vde_password::{People, Person};
 
-    use super::{Asked, changes_the_password_of};
+    use super::{Asked, activating, changes_the_password_of};
     use crate::desktops::Found;
 
     fn person(shell: &str) -> Person {
@@ -392,6 +421,17 @@ mod tests {
         }
 
         assert_eq!(asked[asked.len() - 2..], ["--", "/usr/bin/passwd"]);
+    }
+
+    #[test]
+    fn a_home_of_homed_is_unlocked_with_the_password_said_in_the_environment_alone() {
+        let command = activating("nora", &Secret::of("it's me"));
+        let said: Vec<_> = command.get_args().collect();
+
+        assert_eq!(said, ["activate", "--no-ask-password", "--", "nora"]);
+        assert!(command.get_envs().any(|(name, value)| {
+            name == "PASSWORD" && value.is_some_and(|value| value == "it's me")
+        }));
     }
 
     #[test]

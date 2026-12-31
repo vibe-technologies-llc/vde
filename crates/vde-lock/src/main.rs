@@ -360,6 +360,11 @@ fn done() -> Result<()> {
 
     let (checker, person) = match who_can_unlock() {
         Ok(found) => found,
+
+        Err(error @ Error::Password(vde_password::Error::DirectorySilent { .. })) => {
+            return Err(error);
+        }
+
         Err(error) => return says_why_not(&error),
     };
     let mut gate = Gate::kept()?;
@@ -423,7 +428,7 @@ fn says_why_not(why: &Error) -> Result<()> {
 
 fn who_can_unlock() -> Result<(Checker, Person)> {
     let checker = Checker::found()?;
-    let person = People::who_runs_this()?;
+    let person = checkable(People::who_runs_this()?)?;
 
     match checker.standing_of(&person.name)? {
         Standing::Open | Standing::MustChangeThePassword => Ok((checker, person)),
@@ -434,6 +439,14 @@ fn who_can_unlock() -> Result<(Checker, Person)> {
             name: person.name,
             said,
         }),
+    }
+}
+
+fn checkable(person: Person) -> Result<Person> {
+    if person.is_checkable {
+        Ok(person)
+    } else {
+        Err(Error::NoPasswordToCheck { name: person.name })
     }
 }
 
@@ -491,7 +504,8 @@ mod tests {
     use vde_password::{Checker, People};
     use vde_toolkit::{App, Desk};
 
-    use super::{Lock, Message, Way};
+    use super::{Lock, Message, Way, checkable};
+    use crate::error::Error;
 
     fn test_way(name: &str, script: &str) -> (Way, Arc<AtomicBool>, PathBuf) {
         let folder = std::env::temp_dir().join(format!("vde-lock-app-{name}-{}", process::id()));
@@ -518,6 +532,30 @@ mod tests {
         };
 
         (way, unlocked, folder)
+    }
+
+    #[test]
+    fn who_could_never_be_let_back_in_is_never_locked_out() {
+        let person = |kept: &str| {
+            People::read(&format!("carl:{kept}:1000:1000::/home/carl:/bin/sh"))
+                .named("carl")
+                .unwrap()
+                .clone()
+        };
+
+        for kept in ["x", "$y$j9T$salt$hash"] {
+            assert!(checkable(person(kept)).is_ok(), "{kept}");
+        }
+
+        for kept in ["*", "!*", "", "*NP*"] {
+            assert!(
+                matches!(
+                    checkable(person(kept)),
+                    Err(Error::NoPasswordToCheck { .. })
+                ),
+                "{kept}"
+            );
+        }
     }
 
     #[test]

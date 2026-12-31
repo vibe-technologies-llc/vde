@@ -22,3 +22,5 @@ share = { $share } %
 choose-a-new-password = Dein Passwort ist abgelaufen. Wähle ein neues
 password-changed = Das Passwort ist geändert. Melde dich mit dem neuen an
 password-unchanged = Das Passwort wurde nicht geändert
+somebody-else = Jemand anderes
+name = Name

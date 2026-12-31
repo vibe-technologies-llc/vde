@@ -41,6 +41,7 @@ pub struct Welcome {
     pub people: Vec<Guest>,
     pub desktops: Vec<Desktop>,
     pub last: Option<Ending>,
+    pub takes_a_name: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]

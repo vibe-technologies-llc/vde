@@ -22,3 +22,5 @@ share = { $share }٪
 choose-a-new-password = انتهت صلاحية كلمة المرور. اختر كلمة جديدة
 password-changed = تغيّرت كلمة المرور. سجّل الدخول بالجديدة
 password-unchanged = لم تتغيّر كلمة المرور
+somebody-else = شخص آخر
+name = الاسم

@@ -22,3 +22,5 @@ share = { $share }%
 choose-a-new-password = Twoje hasło wygasło. Wybierz nowe
 password-changed = Hasło zostało zmienione. Zaloguj się nowym
 password-unchanged = Hasło nie zostało zmienione
+somebody-else = Ktoś inny
+name = Nazwa użytkownika
