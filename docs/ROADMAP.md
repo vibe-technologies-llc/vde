@@ -119,7 +119,7 @@ the settings say so. For one in a sandbox it is a wall.
   as before (six windows of 4K: 1.6 ms on an RX 9070 XT, 0.6 before).
 - [S] The night light seen on real screens: its table on AMD, Intel and NVIDIA cards, with HDR, the pointer's plane and variable refresh, and that a
   console or another desktop gets its own colours back.
-- [S] VDE in several windows of another desktop: the pointer is placed as if all screens were upright, unscaled and in a row.
+- [S] VDE in windows of another desktop: while a program holds the pointer, its movement is neither turned nor scaled as the screen in the window is.
 - [S] The brightness of screens on a cable tried on many monitors, through docks and hubs, and what one does that says it hears and does not.
 - [S] Films drawn into dma-bufs in ten bits, half floats and with alpha (`BGRA`, of windows), seen on real cards: the software driver has no
   modifiers, so only films read back into shared memory are tested by their pixels.
