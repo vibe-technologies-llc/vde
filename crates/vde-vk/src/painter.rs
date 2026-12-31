@@ -4,8 +4,8 @@ use ash::{prelude::VkResult, vk};
 use vde_core::{DmaBuf, Rect, Seen, Size, Turn};
 
 use crate::{
-    blurring::{Asked, Blur, LIGHT_AS_IT_IS, Sight},
-    changed::{Areas, Content, Print, part_of},
+    blurring::{Asked, Blur, Shared, Sight},
+    changed::{Areas, Content, Print, joined, part_of},
     device::{Depth, Opened, extent_of},
     error::{Error, Op, Result},
     memory::{For, Image, Mapped, WHOLE},
@@ -52,15 +52,21 @@ impl From<Half> for Place {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pane {
+    pub area: [f32; 4],
+    pub around: [f32; 4],
+    pub shape: usize,
+    pub spread: f32,
+    pub grain: f32,
+    pub opacity: f32,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub enum Stroke<'a> {
     Quad(Quad),
     Within(Option<[i32; 4]>),
-    Blurred {
-        area: [f32; 4],
-        spread: f32,
-        opacity: f32,
-    },
+    Blurred(Pane),
     Round(Option<Round>),
     Picture {
         area: [f32; 4],
@@ -95,22 +101,12 @@ impl<'a> Stroke<'a> {
     }
 
     fn laid(&self, beside: &mut Beside<'_>) -> Option<Laid> {
+        let blur = beside.shared.next(self);
         let laid = match self {
             Self::Quad(quad) => Laid::quad(quad),
             Self::Within(_) => return None,
 
-            Self::Blurred { area, opacity, .. } => {
-                let seen = beside.blurs[beside.blurred].seen(*area);
-
-                beside.blurred += 1;
-                Laid::picture(
-                    *area,
-                    seen,
-                    *opacity,
-                    Stored::AS_USUAL,
-                    beside.place_of_colours(&LIGHT_AS_IT_IS),
-                )
-            }
+            Self::Blurred(pane) => Laid::pane(pane, beside.blurs[blur].seen(pane.area)),
 
             Self::Round(round) => {
                 beside.round = round.map_or(0, |round| beside.place_of_round(round));
@@ -160,17 +156,17 @@ impl<'a> Stroke<'a> {
         match self {
             Self::Within(_) | Self::Round(_) => [0.0; 4],
             Self::Quad(quad) => quad.area,
+            Self::Blurred(pane) => pane.area,
 
-            Self::Picture { area, .. }
-            | Self::Yuv { area, .. }
-            | Self::Letter { area, .. }
-            | Self::Blurred { area, .. } => *area,
+            Self::Picture { area, .. } | Self::Yuv { area, .. } | Self::Letter { area, .. } => {
+                *area
+            }
         }
     }
 
     pub(crate) fn shown(&self) -> Option<(u64, u64)> {
         match self {
-            Self::Quad(_) | Self::Within(_) | Self::Round(_) | Self::Blurred { .. } => None,
+            Self::Quad(_) | Self::Within(_) | Self::Round(_) | Self::Blurred(_) => None,
             Self::Letter { sheet, .. } => Some((sheet.number, 0)),
 
             Self::Picture {
@@ -219,7 +215,7 @@ impl<'a> Stroke<'a> {
 
     const fn texture(&self) -> Option<&'a Rc<Texture>> {
         match self {
-            Self::Quad(_) | Self::Within(_) | Self::Round(_) | Self::Blurred { .. } => None,
+            Self::Quad(_) | Self::Within(_) | Self::Round(_) | Self::Blurred(_) => None,
             Self::Picture { texture, .. } | Self::Yuv { texture, .. } => Some(*texture),
             Self::Letter { sheet, .. } => Some(*sheet),
         }
@@ -250,7 +246,7 @@ struct Beside<'a> {
     laid: Vec<Laid>,
     round: usize,
     blurs: &'a [Blur],
-    blurred: usize,
+    shared: Shared,
 }
 
 impl Beside<'_> {
@@ -728,7 +724,7 @@ impl Painter {
             laid: Vec::new(),
             round: 0,
             blurs: &self.blurs,
-            blurred: 0,
+            shared: Shared::default(),
         };
 
         let mut quads: Vec<Laid> = strokes
@@ -872,7 +868,11 @@ impl Painter {
 
         for (place, blur) in self.blurs.iter_mut().enumerate() {
             let asked = *blur.asked();
-            let lies = prints[asked.drawn_before].lies();
+            let lies = prints[asked.drawn_before..][..asked.pieces]
+                .iter()
+                .map(Print::lies)
+                .reduce(joined)
+                .unwrap_or_default();
             let before = known
                 .and_then(|known| known.prints.get(..*known.blurs.get(place)?))
                 .filter(|_| blur.is_made);
@@ -1361,7 +1361,7 @@ impl Painter {
 
     fn stroke(&self, strokes: &[Stroke<'_>], prints: &[Print], area: Rect, sight: Sight) {
         let mut at = 0;
-        let mut blurs = self.blurs.iter();
+        let mut shared = Shared::default();
 
         self.keep_within(sight.of(area));
 
@@ -1379,10 +1379,9 @@ impl Painter {
             }
 
             let first = at;
-            let blurred = matches!(alike[0], Stroke::Blurred { .. })
-                .then(|| blurs.next())
-                .flatten()
-                .map(|blur| blur.halves[0].set);
+            let blur = shared.next(&alike[0]);
+            let blurred =
+                matches!(alike[0], Stroke::Blurred(_)).then(|| self.blurs[blur].halves[0].set);
 
             at += alike.len();
 
@@ -1410,8 +1409,8 @@ impl Painter {
                 Stroke::Quad(_) | Stroke::Within(_) | Stroke::Round(_) => self.pipelines.quads,
                 Stroke::Picture {
                     colours: Some(_), ..
-                }
-                | Stroke::Blurred { .. } => self.pipelines.told_picture,
+                } => self.pipelines.told_picture,
+                Stroke::Blurred(_) => self.pipelines.panes,
                 Stroke::Picture { .. } => self.pipelines.picture,
                 Stroke::Yuv { .. } => self.pipelines.yuv,
                 Stroke::Letter { .. } => self.pipelines.letters,
@@ -1830,7 +1829,8 @@ mod tests {
         };
         use crate::{
             Adapter, Content, Correction, Cut, Depth, Error, Glass, Half, Instance, Onto, Paint,
-            Painter, Paper, Pipelines, Place, Priority, Quad, Round, Stored, Stroke, Texture, Yuv,
+            Painter, Pane, Paper, Pipelines, Place, Priority, Quad, Round, Stored, Stroke, Texture,
+            Yuv,
         };
 
         fn made(area: [f32; 4], corner: f32, paint: Paint) -> Stroke<'static> {
@@ -2053,11 +2053,14 @@ mod tests {
             let heavy = [
                 quad([0.0, 0.0, 64.0, 32.0], [1.0, 0.0, 0.0, 1.0], 0.0),
                 picture(8.0),
-                Stroke::Blurred {
+                Stroke::Blurred(Pane {
                     area: [0.0, 0.0, 64.0, 32.0],
+                    around: [0.0, 0.0, 64.0, 32.0],
+                    shape: 0,
                     spread: 8.0,
+                    grain: 0.0,
                     opacity: 1.0,
-                },
+                }),
             ];
             let first_strokes = [
                 quad([0.0, 0.0, 64.0, 32.0], [0.0, 1.0, 0.0, 1.0], 0.0),
@@ -2088,11 +2091,14 @@ mod tests {
 
             grown.push(quad([0.0, 0.0, 64.0, 32.0], [1.0, 0.0, 0.0, 1.0], 0.0));
             grown.push(picture(8.0));
-            grown.push(Stroke::Blurred {
+            grown.push(Stroke::Blurred(Pane {
                 area: [0.0, 0.0, 64.0, 32.0],
+                around: [0.0, 0.0, 64.0, 32.0],
+                shape: 0,
                 spread: 8.0,
+                grain: 0.0,
                 opacity: 1.0,
-            });
+            }));
             grown.extend((0..512).map(|at| {
                 quad(
                     [(at % 64) as f32, ((at / 64) % 32) as f32, 1.0, 1.0],
@@ -2197,11 +2203,14 @@ mod tests {
         fn what_lies_behind_is_blurred_within_its_area_and_made_anew_only_when_it_changed() {
             let mut painter = reader(&device_to_draw());
             let white = |width| quad([0.0, 0.0, width, 32.0], [1.0; 4], 0.0);
-            let blurred = Stroke::Blurred {
+            let blurred = Stroke::Blurred(Pane {
                 area: [0.0, 8.0, 64.0, 16.0],
+                around: [0.0, 8.0, 64.0, 16.0],
+                shape: 0,
                 spread: 4.0,
+                grain: 0.0,
                 opacity: 1.0,
-            };
+            });
             let above = |x| quad([x, 14.0, 2.0, 2.0], [0.0, 0.0, 1.0, 1.0], 0.0);
             let mut paint = |strokes: &[Stroke<'_>]| {
                 painter.paint_to_read(strokes, &AS_IT_IS, &WHOLE).unwrap();
@@ -2248,11 +2257,14 @@ mod tests {
                 [
                     quad([0.0, 28.0, 64.0, 4.0], colour, 0.0),
                     Stroke::Within(Some([0, 8, 64, shown_tall])),
-                    Stroke::Blurred {
+                    Stroke::Blurred(Pane {
                         area: [0.0, 8.0, 64.0, 16.0],
+                        around: [0.0, 8.0, 64.0, 16.0],
+                        shape: 0,
                         spread: 4.0,
+                        grain: 0.0,
                         opacity: 1.0,
-                    },
+                    }),
                 ]
             };
             let paint = |painter: &mut Painter, strokes: &[Stroke<'_>]| {

@@ -1,0 +1,422 @@
+use vde_core::Rgb;
+use vde_widgets::{Rect, Shape, Tint};
+
+const SOLID: f32 = 0.999;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pane {
+    pub rect: Rect,
+    pub radius: f32,
+}
+
+#[derive(Debug, Default)]
+pub struct Glazed {
+    pub shapes: Vec<Shape>,
+    pub panes: Vec<Pane>,
+}
+
+#[derive(Clone, Copy)]
+struct Ground {
+    rect: Rect,
+    colour: Option<Rgb>,
+    appears: [f32; 3],
+}
+
+impl Ground {
+    const fn of_a_picture(rect: Rect) -> Self {
+        Self {
+            rect,
+            colour: None,
+            appears: [0.0; 3],
+        }
+    }
+
+    fn wears(&self, tint: Tint) -> (Tint, [f32; 3]) {
+        const TOO_MUCH_FOR_A_VEIL: f32 = 0.42;
+
+        let plain = channels(tint.colour);
+        let solid = (tint, plain.map(light_of));
+        let Some(ground) = self.colour.map(channels) else {
+            return solid;
+        };
+
+        let shares = [0, 1, 2].map(|at| {
+            let by = plain[at] - ground[at];
+            let room = if by > 0.0 {
+                1.0 - ground[at]
+            } else {
+                ground[at]
+            };
+
+            if room > 0.0 { by.abs() / room } else { 0.0 }
+        });
+        let led_by = if shares[0] >= shares[1] && shares[0] >= shares[2] {
+            0
+        } else if shares[1] >= shares[2] {
+            1
+        } else {
+            2
+        };
+
+        let share = shares[led_by];
+
+        if share > TOO_MUCH_FOR_A_VEIL {
+            return solid;
+        }
+
+        if share <= 0.0 {
+            return (tint.faded(0.0), self.appears);
+        }
+
+        let veil =
+            [0, 1, 2].map(|at| (ground[at] + (plain[at] - ground[at]) / share).clamp(0.0, 1.0));
+        let was = self.appears[led_by];
+
+        let wanted = shown_of(was) + share * (veil[led_by] - shown_of(was));
+        let opacity = ((light_of(wanted) - was) / (light_of(veil[led_by]) - was)).clamp(0.0, 1.0);
+        let appears = [0, 1, 2]
+            .map(|at| self.appears[at] + opacity * (light_of(veil[at]) - self.appears[at]));
+
+        (
+            Tint {
+                colour: of_channels(veil),
+                opacity: tint.opacity * opacity,
+            },
+            appears,
+        )
+    }
+}
+
+pub fn glazed(shapes: &[Shape], seen_through: f32) -> Glazed {
+    let mut glazed = Glazed {
+        shapes: Vec::with_capacity(shapes.len()),
+        panes: Vec::new(),
+    };
+    let mut grounds: Vec<Ground> = Vec::new();
+    let mut shadow: Option<(Rect, f32)> = None;
+
+    for shape in shapes {
+        let shape = match shape {
+            Shape::Fill { rect, tint, radius } => {
+                let tint = match under(&grounds, *rect) {
+                    Some(ground) => {
+                        let (worn, appears) = ground.wears(*tint);
+
+                        if tint.opacity >= SOLID {
+                            grounds.push(Ground {
+                                rect: *rect,
+                                colour: Some(tint.colour),
+                                appears,
+                            });
+                        }
+
+                        worn
+                    }
+
+                    None => {
+                        let shaded = shadow
+                            .take_if(|(shadow, _)| is_the_same(shadow, rect))
+                            .map_or(0.0, |(_, opacity)| opacity);
+                        let (pane, appears) = pane_of(tint.colour, seen_through, shaded);
+
+                        glazed.panes.push(Pane {
+                            rect: *rect,
+                            radius: *radius,
+                        });
+                        grounds.push(Ground {
+                            rect: *rect,
+                            colour: Some(tint.colour),
+                            appears,
+                        });
+                        pane.faded(tint.opacity)
+                    }
+                };
+
+                Shape::Fill {
+                    rect: *rect,
+                    tint,
+                    radius: *radius,
+                }
+            }
+
+            Shape::Border {
+                rect,
+                tint,
+                radius,
+                width,
+            } => Shape::Border {
+                rect: *rect,
+                tint: under(&grounds, *rect).map_or(*tint, |ground| ground.wears(*tint).0),
+                radius: *radius,
+                width: *width,
+            },
+
+            Shape::Picture { rect, .. } => {
+                grounds.push(Ground::of_a_picture(*rect));
+                shape.clone()
+            }
+
+            Shape::Shadow { rect, tint, .. } => {
+                shadow = Some((*rect, tint.opacity));
+                shape.clone()
+            }
+
+            _ => shape.clone(),
+        };
+
+        if !is_unseen(&shape) {
+            glazed.shapes.push(shape);
+        }
+    }
+
+    glazed
+}
+
+const fn is_unseen(shape: &Shape) -> bool {
+    matches!(shape, Shape::Fill { tint, .. } | Shape::Border { tint, .. } if tint.opacity <= 0.0)
+}
+
+fn under(grounds: &[Ground], rect: Rect) -> Option<&Ground> {
+    let (across, down) = (rect.x + rect.width / 2.0, rect.y + rect.height / 2.0);
+
+    grounds
+        .iter()
+        .rev()
+        .find(|ground| ground.rect.holds(across, down))
+}
+
+fn is_the_same(one: &Rect, other: &Rect) -> bool {
+    const NEARLY: f32 = 1.0;
+
+    let apart = [
+        one.x - other.x,
+        one.y - other.y,
+        one.right() - other.right(),
+        one.bottom() - other.bottom(),
+    ];
+
+    apart.iter().all(|apart| apart.abs() <= NEARLY)
+}
+
+fn pane_of(colour: Rgb, seen_through: f32, shaded: f32) -> (Tint, [f32; 3]) {
+    const MIDDLE: f32 = 0.5;
+    const LEAST: f32 = 0.05;
+    const OF_A_BRIGHT_ONE: f32 = 0.6;
+
+    let plain = channels(colour);
+    let brightness = 0.2126 * plain[0] + 0.7152 * plain[1] + 0.0722 * plain[2];
+    let behind = light_of(MIDDLE);
+    let ground = light_of(brightness);
+    let share = if brightness > MIDDLE {
+        seen_through * OF_A_BRIGHT_ONE
+    } else {
+        seen_through
+    };
+
+    let wanted = light_of(brightness + (MIDDLE - brightness) * share);
+
+    let opacity = if (behind - ground).abs() < f32::EPSILON {
+        1.0 - share
+    } else {
+        1.0 - (wanted - ground) / (behind - ground)
+    };
+
+    let left_of_the_shadow = (1.0 - shaded).max(LEAST);
+    let own = (1.0 - (1.0 - opacity) / left_of_the_shadow).clamp(LEAST, 1.0);
+    let light = plain.map(|channel| light_of(channel) * opacity / own);
+
+    (
+        Tint {
+            colour: of_channels(light.map(shown_of)),
+            opacity: own,
+        },
+        plain.map(|channel| light_of(channel) * opacity + behind * (1.0 - opacity)),
+    )
+}
+
+fn channels(colour: Rgb) -> [f32; 3] {
+    [colour.red, colour.green, colour.blue].map(|channel| f32::from(channel) / 255.0)
+}
+
+fn of_channels(shown: [f32; 3]) -> Rgb {
+    let [red, green, blue] = shown.map(|channel| (channel.clamp(0.0, 1.0) * 255.0).round() as u8);
+
+    Rgb::new(red, green, blue)
+}
+
+fn light_of(shown: f32) -> f32 {
+    if shown <= 0.040_45 {
+        shown / 12.92
+    } else {
+        ((shown + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+fn shown_of(light: f32) -> f32 {
+    let light = light.clamp(0.0, 1.0);
+
+    if light <= 0.003_130_8 {
+        light * 12.92
+    } else {
+        1.055 * light.powf(1.0 / 2.4) - 0.055
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use vde_core::Rgb;
+    use vde_theme::{Appearance, Theme, Wear, contrast};
+    use vde_widgets::{Rect, Shape, Tint};
+
+    use super::{Glazed, Pane, channels, glazed, light_of, of_channels, shown_of};
+
+    const CARD: Rect = Rect::new(10.0, 10.0, 300.0, 200.0);
+    const ROW: Rect = Rect::new(20.0, 40.0, 280.0, 30.0);
+
+    fn fill(rect: Rect, colour: Rgb) -> Shape {
+        Shape::Fill {
+            rect,
+            tint: Tint::solid(colour),
+            radius: 8.0,
+        }
+    }
+
+    fn tints(glazed: &Glazed) -> Vec<Tint> {
+        glazed
+            .shapes
+            .iter()
+            .filter_map(|shape| match shape {
+                Shape::Fill { tint, .. } | Shape::Border { tint, .. } => Some(*tint),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn seen_over(behind: Rgb, tints: &[Tint]) -> Rgb {
+        let light = tints
+            .iter()
+            .fold(channels(behind).map(light_of), |light, tint| {
+                let own = channels(tint.colour).map(light_of);
+
+                [0, 1, 2].map(|at| light[at] + tint.opacity * (own[at] - light[at]))
+            });
+
+        of_channels(light.map(shown_of))
+    }
+
+    #[test]
+    fn the_card_lets_what_lies_behind_through_and_words_on_it_stay_legible() {
+        for appearance in [Appearance::Dark, Appearance::Light] {
+            let wear = Wear::of(Theme::of(appearance));
+            let seen = glazed(&[fill(CARD, wear.ground)], 0.25);
+
+            assert_eq!(
+                seen.panes,
+                [Pane {
+                    rect: CARD,
+                    radius: 8.0
+                }]
+            );
+
+            for behind in [Rgb::new(0, 0, 0), Rgb::new(255, 255, 255)] {
+                let ground = seen_over(behind, &tints(&seen));
+
+                assert!(contrast(wear.text, ground) >= 4.5, "{ground:?}");
+            }
+
+            assert_ne!(
+                seen_over(Rgb::new(0, 0, 0), &tints(&seen)),
+                seen_over(Rgb::new(255, 255, 255), &tints(&seen))
+            );
+        }
+    }
+
+    #[test]
+    fn a_row_is_told_apart_from_its_card_over_anything() {
+        for appearance in [Appearance::Dark, Appearance::Light] {
+            let wear = Wear::of(Theme::of(appearance));
+            let seen = tints(&glazed(
+                &[fill(CARD, wear.ground), fill(ROW, wear.lifted)],
+                0.3,
+            ));
+
+            assert!(seen[1].opacity < 0.5);
+
+            for behind in [0, 90, 180, 255].map(|grey| Rgb::new(grey, grey, grey)) {
+                let (card, row) = (seen_over(behind, &seen[..1]), seen_over(behind, &seen));
+
+                assert!(
+                    contrast(card, row) > 1.08,
+                    "{appearance:?} {behind:?}: {card:?} {row:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn what_is_strong_stays_solid_and_what_is_of_the_ground_is_left_out() {
+        let wear = Wear::of(Theme::of(Appearance::Dark));
+        let seen = tints(&glazed(
+            &[
+                fill(CARD, wear.ground),
+                fill(ROW, wear.accent),
+                fill(ROW.moved(0.0, 40.0), wear.ground),
+            ],
+            0.3,
+        ));
+
+        assert_eq!(seen.len(), 2);
+        assert_eq!(seen[1], Tint::solid(wear.accent));
+    }
+
+    #[test]
+    fn on_a_picture_nothing_is_seen_through() {
+        let picture = Shape::Picture {
+            rect: CARD,
+            picture: vde_core::Pixels::clear(vde_core::Size {
+                width: 1,
+                height: 1,
+            })
+            .into(),
+            opacity: 1.0,
+        };
+        let bar = Rgb::new(20, 20, 20);
+
+        let seen = glazed(&[picture, fill(ROW, bar)], 0.3);
+
+        assert!(seen.panes.is_empty());
+        assert_eq!(tints(&seen), [Tint::solid(bar)]);
+    }
+
+    #[test]
+    fn a_shadow_below_a_card_does_not_darken_what_is_seen_through_it() {
+        let ground = Rgb::new(15, 15, 17);
+        let shadow = Tint {
+            colour: Rgb::new(0, 0, 0),
+            opacity: 0.4,
+        };
+
+        let shaded = [
+            Shape::Shadow {
+                rect: CARD,
+                reach: 20.0,
+                tint: shadow,
+            },
+            fill(CARD, ground),
+        ];
+
+        let plain = tints(&glazed(&[fill(CARD, ground)], 0.3));
+        let below = tints(&glazed(&shaded, 0.3));
+
+        for grey in [0, 120, 255] {
+            let behind = Rgb::new(grey, grey, grey);
+            let [one, other] = [
+                seen_over(behind, &plain),
+                seen_over(behind, &[shadow, below[0]]),
+            ]
+            .map(|seen| i32::from(seen.green));
+
+            assert!((one - other).abs() <= 2, "{grey}: {one} {other}");
+        }
+    }
+}

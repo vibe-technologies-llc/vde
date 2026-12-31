@@ -733,7 +733,10 @@ fn a_film_is_blurred_behind_a_window_as_the_same_picture_in_rgb_is() {
         });
         scene.blurred(Blurred {
             area: Rect::new(4, 0, 17, SHOWN.height),
+            around: Rect::new(4, 0, 17, SHOWN.height),
+            shape: 0,
             spread: 6.0,
+            grain: 0.0,
             opacity: 1.0,
         });
         canvas.draw_to_read(&scene).unwrap();

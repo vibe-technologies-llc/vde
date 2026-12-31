@@ -20,7 +20,7 @@ use std::{
 
 use parking_lot::Once;
 use rustix::process::{DumpableBehavior, set_dumpable_behavior};
-use vde_config::{Motion, Settings, TitleBars, TitleButtons, Windows};
+use vde_config::{Motion, Pane, Settings, TitleBars, TitleButtons, Windows};
 use vde_core::{Chord, Edge, Key, KeyEvent, Modifiers, Picture, Secret};
 use vde_theme::{Appearance, Theme, Wear};
 use vde_wayland::{Can, SCALE_ONE, Sides, States};
@@ -1838,6 +1838,17 @@ impl<A: App> Face<A> {
 
     fn deed(&self, who: u64) -> Option<Deed<A::Message>> {
         self.page.of(who).map(|target| target.deed.clone())
+    }
+
+    pub fn pane(&self) -> Option<Pane> {
+        self.app.pane()
+    }
+
+    pub fn pane_of_what_is_raised(&self) -> Option<Pane> {
+        match (&self.over, self.app.place()) {
+            (Some(Over::Leaf(_)), Place::Panel { .. }) => Some(Pane::Card),
+            _ => Some(Pane::Menu),
+        }
     }
 
     pub fn is_see_through(&self) -> bool {

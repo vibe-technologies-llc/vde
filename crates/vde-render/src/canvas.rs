@@ -5,8 +5,8 @@ use vde_color::{
 };
 use vde_core::{DmaBuf, Rect, Rgba};
 use vde_vk::{
-    Colours, Correction, Curve, Cut, Glass, LightKept, Onto, Paint, Painter, Paper, Pipelines,
-    Place, Stroke, Texture,
+    Colours, Correction, Curve, Cut, Glass, LightKept, Onto, Paint, Painter, Pane, Paper,
+    Pipelines, Place, Stroke, Texture,
 };
 use vde_widgets::Shape;
 
@@ -266,11 +266,14 @@ impl Canvas {
                     steps.push(Step::Stroke(picture_of(image, item_colours.as_ref())));
                 }
 
-                Item::Blurred(blurred) => steps.push(Step::Stroke(Stroke::Blurred {
+                Item::Blurred(blurred) => steps.push(Step::Stroke(Stroke::Blurred(Pane {
                     area: sides_of(&blurred.area),
+                    around: sides_of(&blurred.around),
+                    shape: blurred.shape,
                     spread: blurred.spread,
+                    grain: blurred.grain,
                     opacity: blurred.opacity,
-                })),
+                }))),
 
                 Item::Sketched(sketched) => Drawing {
                     steps: &mut steps,

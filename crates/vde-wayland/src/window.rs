@@ -283,6 +283,10 @@ impl Window {
         }
     }
 
+    pub const fn can_blur(&self) -> bool {
+        self.state.can_blur
+    }
+
     pub const fn can_show_windows(&self) -> bool {
         self.miniatures.are_offered()
     }
@@ -512,7 +516,8 @@ impl Window {
             compositor,
             queue: handle,
             acknowledged: None,
-            blurred: None,
+            behind: Vec::new(),
+            blurred: Vec::new(),
             taking: None,
         };
 

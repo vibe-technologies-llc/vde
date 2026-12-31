@@ -27,7 +27,10 @@ fn round(corner: f32, opacity: f32, [x, y, width, height]: [f32; 4]) -> Option<R
 fn blurred(area: Rect) -> Blurred {
     Blurred {
         area,
+        around: area,
+        shape: 0,
         spread: 16.0,
+        grain: 0.0,
         opacity: 1.0,
     }
 }

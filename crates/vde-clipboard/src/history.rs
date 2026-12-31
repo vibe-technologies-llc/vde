@@ -1227,6 +1227,10 @@ impl App for History {
         Place::Overlay
     }
 
+    fn pane(&self) -> Option<vde_toolkit::config::Pane> {
+        Some(vde_toolkit::config::Pane::Search)
+    }
+
     fn view(&self) -> Element<Message> {
         const WIDE: f32 = 258.0;
 

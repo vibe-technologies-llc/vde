@@ -16,6 +16,7 @@ use crate::{
     ease::Ease,
     error::{Error, Result},
     films::Films,
+    glass::Glass,
     motion::Motion,
     night_light::NightLight,
     of_day::OfDay,
@@ -586,6 +587,7 @@ pub struct Settings {
     pub rules: Vec<Rule>,
     pub corners: Corners,
     pub motion: Motion,
+    pub glass: Glass,
     pub panel: Panel,
     #[serde(rename = "desktops")]
     pub desks: Desks,
@@ -1242,6 +1244,7 @@ impl Default for Settings {
             rules: Vec::new(),
             corners: Corners::default(),
             motion: Motion::default(),
+            glass: Glass::default(),
             panel: Panel::default(),
             desks: Desks::default(),
             start: Start::default(),

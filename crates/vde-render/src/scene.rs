@@ -33,7 +33,10 @@ pub struct Sketched {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Blurred {
     pub area: Rect,
+    pub around: Rect,
+    pub shape: usize,
     pub spread: f32,
+    pub grain: f32,
     pub opacity: f32,
 }
 

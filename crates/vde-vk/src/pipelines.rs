@@ -7,6 +7,7 @@ use crate::{
     device::{Depth, Device, Opened},
     error::{Op, Result},
     memory::LIGHT,
+    painter::Pane,
 };
 
 pub(crate) const SEEN_BY_BOTH: vk::ShaderStageFlags = vk::ShaderStageFlags::from_raw(
@@ -246,6 +247,30 @@ impl Laid {
         }
     }
 
+    pub const fn pane(pane: &Pane, seen: Seen) -> Self {
+        Self {
+            area: pane.area,
+            colour: [pane.grain, 0.0, 0.0, pane.opacity],
+            across_and_down: [seen.across, seen.down],
+            origin: seen.origin,
+            corner: 0.0,
+            round: 0.0,
+        }
+    }
+
+    pub const fn told_of_a_pane(pane: &Pane) -> Self {
+        let [x, y, width, height] = pane.around;
+
+        Self {
+            area: pane.area,
+            colour: [pane.grain, pane.spread, 0.0, pane.opacity],
+            across_and_down: [[x, y], [width, height]],
+            origin: [0.0; 2],
+            corner: 0.0,
+            round: 0.0,
+        }
+    }
+
     pub const fn yuv(yuv: &Yuv) -> Self {
         let [[a, b, c], [d, e, f], [g, h, i]] = yuv.rows;
         let [luma, blue, red] = yuv.lifted;
@@ -439,6 +464,7 @@ pub struct Pipelines {
     pub(crate) quads: vk::Pipeline,
     pub(crate) picture: vk::Pipeline,
     pub(crate) told_picture: vk::Pipeline,
+    pub(crate) panes: vk::Pipeline,
     pub(crate) yuv: vk::Pipeline,
     pub(crate) letters: vk::Pipeline,
     pub(crate) blurs: vk::Pipeline,
@@ -458,6 +484,7 @@ impl Pipelines {
             quads: vk::Pipeline::null(),
             picture: vk::Pipeline::null(),
             told_picture: vk::Pipeline::null(),
+            panes: vk::Pipeline::null(),
             yuv: vk::Pipeline::null(),
             letters: vk::Pipeline::null(),
             blurs: vk::Pipeline::null(),
@@ -564,9 +591,16 @@ impl Pipelines {
         };
 
         let [
-            [picture, told_picture, yuv],
-            [quads, letters, blurs],
-            [screen, deep_screen, half_screen],
+            picture,
+            told_picture,
+            yuv,
+            quads,
+            letters,
+            blurs,
+            panes,
+            screen,
+            deep_screen,
+            half_screen,
         ] = thread::scope(|scope| {
             let of_pictures = [c"picture_pixel", c"told_picture_pixel", c"yuv_pixel"]
                 .map(|pixel| scope.spawn(move || of_quads(pixel, laid_over)));
@@ -575,6 +609,7 @@ impl Pipelines {
                 of_quads(c"quad_pixel", laid_over),
                 of_quads(c"letter_pixel", laid_over),
                 of_quads(c"blurred_pixel", replaced),
+                of_quads(c"pane_pixel", laid_over),
             ];
             let screens = [
                 of_a_screen(Depth::Eight, c"screen_pixel"),
@@ -582,10 +617,22 @@ impl Pipelines {
                 of_a_screen(Depth::Half, c"half_screen_pixel"),
             ];
 
+            let [picture, told_picture, yuv] =
+                of_pictures.map(|built| built.join().unwrap_or(Err(vk::Result::ERROR_UNKNOWN)));
+            let [quads, letters, blurs, panes] = others;
+            let [screen, deep_screen, half_screen] = screens;
+
             [
-                of_pictures.map(|built| built.join().unwrap_or(Err(vk::Result::ERROR_UNKNOWN))),
-                others,
-                screens,
+                picture,
+                told_picture,
+                yuv,
+                quads,
+                letters,
+                blurs,
+                panes,
+                screen,
+                deep_screen,
+                half_screen,
             ]
         });
 
@@ -597,6 +644,7 @@ impl Pipelines {
         self.yuv = yuv.unwrap_or_default();
         self.letters = letters.unwrap_or_default();
         self.blurs = blurs.unwrap_or_default();
+        self.panes = panes.unwrap_or_default();
         self.screen = screen.unwrap_or_default();
         self.deep_screen = deep_screen.unwrap_or_default();
         self.half_screen = half_screen.unwrap_or_default();
@@ -607,6 +655,7 @@ impl Pipelines {
             .and(yuv)
             .and(letters)
             .and(blurs)
+            .and(panes)
             .and(screen)
             .and(deep_screen)
             .and(half_screen)
@@ -625,6 +674,7 @@ impl Drop for Pipelines {
             raw.destroy_pipeline(self.yuv, None);
             raw.destroy_pipeline(self.letters, None);
             raw.destroy_pipeline(self.blurs, None);
+            raw.destroy_pipeline(self.panes, None);
             raw.destroy_pipeline(self.screen, None);
             raw.destroy_pipeline(self.deep_screen, None);
             raw.destroy_pipeline(self.half_screen, None);

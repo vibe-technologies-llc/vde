@@ -7,23 +7,17 @@ use crate::{
     changed::pixels_around,
     error::Result,
     painter::Stroke,
-    pipelines::{Colours, Laid, Pipelines, Signal},
+    pipelines::{Laid, Pipelines},
     texture::Texture,
 };
 
 const ONE_IN: i32 = 4;
 
-pub(crate) const LIGHT_AS_IT_IS: Colours = Colours {
-    rows: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
-    signal: Signal::Linear,
-    rolls_off: None,
-};
-
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Asked {
     pub place: usize,
     pub drawn_before: usize,
-    area: [f32; 4],
+    pub pieces: usize,
     lies: Rect,
     seen_wide: i32,
     seen_tall: i32,
@@ -34,6 +28,12 @@ pub(crate) struct Asked {
 pub(crate) struct Sight {
     pub from: (i32, i32),
     pub one_in: i32,
+}
+
+#[derive(Default)]
+pub(crate) struct Shared {
+    begun: usize,
+    last: Option<usize>,
 }
 
 pub(crate) struct Spoiled {
@@ -47,14 +47,42 @@ pub(crate) struct Blur {
     pub halves: [Texture; 2],
 }
 
+impl Shared {
+    pub fn next(&mut self, stroke: &Stroke<'_>) -> usize {
+        match stroke {
+            Stroke::Within(_) | Stroke::Round(_) => {}
+
+            Stroke::Blurred(pane) => {
+                self.begun += usize::from(self.last != Some(pane.shape));
+                self.last = Some(pane.shape);
+            }
+
+            _ => self.last = None,
+        }
+
+        self.begun.saturating_sub(1)
+    }
+}
+
 impl Asked {
     pub fn all_of(strokes: &[Stroke<'_>], whole: Rect) -> Vec<Self> {
         let mut drawn_before = 0;
-        let mut all = Vec::new();
+        let mut shared = Shared::default();
+        let mut all: Vec<Self> = Vec::new();
 
         for (place, stroke) in strokes.iter().enumerate() {
-            if let Stroke::Blurred { area, spread, .. } = stroke {
-                all.push(Self::of(*area, *spread, whole, (place, drawn_before)));
+            let blur = shared.next(stroke);
+
+            if let Stroke::Blurred(pane) = stroke {
+                match all.get_mut(blur) {
+                    Some(asked) => asked.pieces += 1,
+                    None => all.push(Self::of(
+                        pane.around,
+                        pane.spread,
+                        whole,
+                        (place, drawn_before),
+                    )),
+                }
             }
 
             drawn_before += usize::from(stroke.is_drawn());
@@ -78,7 +106,7 @@ impl Asked {
         Self {
             place,
             drawn_before,
-            area,
+            pieces: 1,
             lies: Rect::new(left, top, right - left, bottom - top),
             seen_wide: seen(left, right, whole.right()),
             seen_tall: seen(top, bottom, whole.bottom()),
@@ -202,12 +230,10 @@ impl Blur {
 
         let blurred_across = texels_blurred_across(self.asked.spread) * ONE_IN;
         let remade = kept_within_in_a_blur(changed).inset(-blurred_across);
-        let read = remade.inset(-BESIDE_WHEN_ENLARGED);
-        let area = self.asked.area;
 
         Spoiled {
-            on_the_screen: with_the_edges_that_read(read, read, area),
-            in_a_blur_above: kept_within_in_a_blur(with_the_edges_that_read(remade, read, area)),
+            on_the_screen: remade.inset(-BESIDE_WHEN_ENLARGED),
+            in_a_blur_above: remade,
         }
     }
 
@@ -267,45 +293,6 @@ fn reach_of(spread: f32) -> i32 {
     (spread * SPREADS / ONE_IN as f32).ceil() as i32
 }
 
-fn with_the_edges_that_read(spoiled: Rect, read: Rect, [x, y, width, height]: [f32; 4]) -> Rect {
-    let (left, right) = with_the_ends_that_read(
-        (spoiled.origin.x, spoiled.right()),
-        (read.origin.x, read.right()),
-        (x, width),
-    );
-    let (top, bottom) = with_the_ends_that_read(
-        (spoiled.origin.y, spoiled.bottom()),
-        (read.origin.y, read.bottom()),
-        (y, height),
-    );
-
-    Rect::new(left, top, right - left, bottom - top)
-}
-
-fn with_the_ends_that_read(
-    (mut from, mut to): (i32, i32),
-    read: (i32, i32),
-    (start, length): (f32, f32),
-) -> (i32, i32) {
-    const HALF_A_TEXEL: f32 = ONE_IN as f32 / 2.0;
-
-    let inward = HALF_A_TEXEL.min(length / 2.0);
-    let end = start + length;
-    let is_read = |place: f32| (read.0 as f32) < place && place < read.1 as f32;
-
-    if is_read(start + inward) {
-        from = from.min(start.floor() as i32);
-        to = to.max((start + inward).ceil() as i32);
-    }
-
-    if is_read(end - inward) {
-        from = from.min((end - inward).floor() as i32);
-        to = to.max(end.ceil() as i32);
-    }
-
-    (from, to)
-}
-
 fn texels_blurred_across(spread: f32) -> i32 {
     const TEXELS_TAKEN_AT_ONCE: i32 = 2;
 
@@ -318,19 +305,25 @@ fn texels_blurred_across(spread: f32) -> i32 {
 mod tests {
     use vde_core::Rect;
 
-    use super::{Asked, Sight, reach_of, texels_blurred_across, with_the_ends_that_read};
-    use crate::painter::Stroke;
+    use super::{Asked, Sight, reach_of, texels_blurred_across};
+    use crate::{
+        Paint, Quad,
+        painter::{Pane, Stroke},
+    };
 
     const WHOLE: Rect = Rect::new(0, 0, 1366, 768);
 
     fn asked(area: [f32; 4]) -> Asked {
         let strokes = [
             Stroke::Within(None),
-            Stroke::Blurred {
+            Stroke::Blurred(Pane {
                 area,
+                around: area,
+                shape: 0,
                 spread: 16.0,
+                grain: 0.0,
                 opacity: 1.0,
-            },
+            }),
         ];
 
         Asked::all_of(&strokes, WHOLE)[0]
@@ -357,20 +350,46 @@ mod tests {
     }
 
     #[test]
+    fn pieces_of_one_shape_share_a_blur_until_another_or_something_between_them() {
+        let piece = |left: f32, shape| {
+            Stroke::Blurred(Pane {
+                area: [left, 0.0, 10.0, 10.0],
+                around: [0.0, 0.0, 40.0, 10.0],
+                shape,
+                spread: 16.0,
+                grain: 0.0,
+                opacity: 1.0,
+            })
+        };
+        let between = Stroke::Quad(Quad {
+            area: [0.0; 4],
+            colour: [0.0; 4],
+            corner: 0.0,
+            paint: Paint::Flat,
+        });
+
+        let strokes = [
+            piece(0.0, 0),
+            Stroke::Round(None),
+            piece(20.0, 0),
+            piece(20.0, 1),
+            between,
+            piece(30.0, 1),
+        ];
+        let asked = Asked::all_of(&strokes, WHOLE);
+        let told: Vec<_> = asked
+            .iter()
+            .map(|asked| (asked.place, asked.drawn_before, asked.pieces))
+            .collect();
+
+        assert_eq!(told, [(0, 0, 2), (3, 2, 1), (5, 4, 1)]);
+    }
+
+    #[test]
     fn the_blur_takes_its_texels_two_at_a_time() {
         let across = [1.0, 2.0, 4.0, 5.0, 16.0].map(texels_blurred_across);
 
         assert_eq!(across, [2, 2, 4, 4, 10]);
-    }
-
-    #[test]
-    fn an_end_of_a_blurred_area_reads_from_half_a_texel_inside_it() {
-        let ends = |read| with_the_ends_that_read(read, read, (13.0, 22.0));
-
-        assert_eq!(ends((14, 30)), (13, 30));
-        assert_eq!(ends((20, 34)), (20, 35));
-        assert_eq!(ends((15, 33)), (15, 33));
-        assert_eq!(ends((0, 15)), (0, 15));
     }
 
     #[test]

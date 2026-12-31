@@ -24,7 +24,7 @@ use wayland_server::{
 };
 
 use super::{
-    blurring::Blurring,
+    blurring::{Behind, Blurring},
     buffer::{Attached, Fence},
     density::Density,
     icons::WindowIcon,
@@ -270,6 +270,7 @@ pub struct Surface {
     pub opacity: f32,
     pub effect: Option<ExtBackgroundEffectSurfaceV1>,
     pub blurring: Option<Blurring>,
+    pub behind: Option<Behind>,
     pub coloured: Option<WpColorManagementSurfaceV1>,
     pub colours: Described,
     pub represented: Option<WpColorRepresentationSurfaceV1>,
@@ -318,6 +319,7 @@ impl Surface {
             opacity: 1.0,
             effect: None,
             blurring: None,
+            behind: None,
             coloured: None,
             colours: Described::SRGB,
             represented: None,
@@ -488,6 +490,8 @@ impl Surface {
     }
 
     pub fn take_on(&mut self, mut change: Change) -> Vec<(SurfaceId, Point)> {
+        let (was, asks_anew) = (self.size(), change.blurring.is_some());
+
         self.scale = change.scale.unwrap_or(self.scale);
         self.turned = change.turned.unwrap_or(self.turned);
         self.source = change.source.unwrap_or(self.source);
@@ -542,6 +546,13 @@ impl Surface {
 
         if let Some(opaque) = change.opaque {
             self.opaque = opaque;
+        }
+
+        if let Some(size) = self.size().filter(|size| asks_anew || Some(*size) != was) {
+            self.behind = self.blurring.as_ref().map(|blurring| Behind {
+                size,
+                parts: blurring.parts(size),
+            });
         }
 
         change.places

@@ -7,6 +7,7 @@ pub mod connections;
 pub mod date_and_time;
 pub mod defaults;
 mod ease;
+mod glass;
 pub mod keyboard;
 mod language;
 pub mod networks;

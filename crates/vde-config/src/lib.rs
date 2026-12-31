@@ -7,6 +7,7 @@ mod ease;
 mod error;
 mod films;
 mod first_start;
+mod glass;
 pub mod gtk;
 mod layouts;
 mod lock;
@@ -42,6 +43,7 @@ pub use crate::{
     error::{Error, Result},
     films::Films,
     first_start::FirstStart,
+    glass::{Glass, Pane},
     layouts::Layout,
     lock::Lock,
     motion::{Comes, Crosses, Motion, Movement},

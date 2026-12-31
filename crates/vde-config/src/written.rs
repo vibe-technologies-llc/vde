@@ -469,6 +469,42 @@ impl Settings {
                 unless_usual(&self.motion.notices_last, &usual.motion.notices_last),
             ),
             (
+                ["glass", "on"],
+                unless_usual(&self.glass.is_on, &usual.glass.is_on),
+            ),
+            (
+                ["glass", "blur"],
+                unless_usual(&self.glass.blur, &usual.glass.blur),
+            ),
+            (
+                ["glass", "see-through"],
+                unless_usual(&self.glass.see_through, &usual.glass.see_through),
+            ),
+            (
+                ["glass", "grain"],
+                unless_usual(&self.glass.grain, &usual.glass.grain),
+            ),
+            (
+                ["glass", "taskbar"],
+                unless_usual(&self.glass.taskbar, &usual.glass.taskbar),
+            ),
+            (
+                ["glass", "cards"],
+                unless_usual(&self.glass.cards, &usual.glass.cards),
+            ),
+            (
+                ["glass", "menus"],
+                unless_usual(&self.glass.menus, &usual.glass.menus),
+            ),
+            (
+                ["glass", "notifications"],
+                unless_usual(&self.glass.notifications, &usual.glass.notifications),
+            ),
+            (
+                ["glass", "search"],
+                unless_usual(&self.glass.search, &usual.glass.search),
+            ),
+            (
                 ["notifications", "corner"],
                 unless_usual(&self.notifications.corner, &usual.notifications.corner),
             ),
@@ -1491,14 +1527,14 @@ mod tests {
     use crate::{
         Afterwards, Arranged, AskedFor, Backing, Bindings, Buttons, Captures, Clicks, Clipboard,
         Codec, ColourRange, Colours, Comes, Corner, Corners, Crosses, Day, Depth, Desks, Detail,
-        DeviceSound, Does, Ease, Editor, Error, Files, Filling, Films, Fitting, Hiding, Hours,
-        Icons, InACorner, Keyboard, Keyring, LastPart, Lid, Marking, Motion, Movement, NightLight,
-        Notifications, Numbered, OfDay, Offered, OnDesktop, Opens, OpensAt, OwnText, Pace, Painted,
-        Panel, Part, PictureFile, Pictures, Pointer, Power, Powers, Preferences, ProgramSound,
-        Resampling, Rest, Rule, Ruled, Screen, ScreenWallpaper, Settings, SideBySide, Sorted,
-        Sound, Start, Strangers, Stroked, SuperAlone, SuperScroll, Switcher, Tasks, Text, Tiles,
-        Time, TitleBars, TitleButtons, Touchpad, Turns, Typing, Varies, Wallpaper, When, WhenEmpty,
-        Windows, X11Scale,
+        DeviceSound, Does, Ease, Editor, Error, Files, Filling, Films, Fitting, Glass, Hiding,
+        Hours, Icons, InACorner, Keyboard, Keyring, LastPart, Lid, Marking, Motion, Movement,
+        NightLight, Notifications, Numbered, OfDay, Offered, OnDesktop, Opens, OpensAt, OwnText,
+        Pace, Painted, Panel, Part, PictureFile, Pictures, Pointer, Power, Powers, Preferences,
+        ProgramSound, Resampling, Rest, Rule, Ruled, Screen, ScreenWallpaper, Settings, SideBySide,
+        Sorted, Sound, Start, Strangers, Stroked, SuperAlone, SuperScroll, Switcher, Tasks, Text,
+        Tiles, Time, TitleBars, TitleButtons, Touchpad, Turns, Typing, Varies, Wallpaper, When,
+        WhenEmpty, Windows, X11Scale,
     };
 
     struct Folder(PathBuf);
@@ -1691,6 +1727,17 @@ mod tests {
                 menus_last: 93,
                 notices: Crosses::AtOnce,
                 notices_last: 94,
+            },
+            glass: Glass {
+                is_on: false,
+                blur: 0.41,
+                see_through: 0.42,
+                grain: 0.43,
+                taskbar: false,
+                cards: false,
+                menus: false,
+                notifications: false,
+                search: false,
             },
             panel: Panel {
                 edge: Edge::Left,

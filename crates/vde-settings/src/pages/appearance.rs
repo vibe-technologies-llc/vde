@@ -14,7 +14,7 @@ use vde_toolkit::{
 
 use crate::{
     Choices, Message, SettingsApp,
-    pages::{accent, times::Moment, windows},
+    pages::{accent, glass, times::Moment, windows},
     sheet::{Body, Change, POINTS, Reach, Row, Sheet},
     words,
 };
@@ -36,6 +36,7 @@ const WALLS: [Painted; 4] = [
 pub enum Part {
     #[default]
     Look,
+    Glass,
     TextAndIcons,
     Windows,
 }
@@ -73,11 +74,12 @@ pub struct Packs {
 }
 
 impl Part {
-    pub const ALL: [Self; 3] = [Self::Look, Self::TextAndIcons, Self::Windows];
+    pub const ALL: [Self; 4] = [Self::Look, Self::Glass, Self::TextAndIcons, Self::Windows];
 
     fn name(self) -> &'static str {
         match self {
             Self::Look => words::appearance_tab_look(),
+            Self::Glass => words::glass_tab(),
             Self::TextAndIcons => words::appearance_tab_text(),
             Self::Windows => words::appearance_windows_and_pointer(),
         }
@@ -86,6 +88,7 @@ impl Part {
     pub const fn key(self) -> &'static str {
         match self {
             Self::Look => "appearance look",
+            Self::Glass => "appearance glass",
             Self::TextAndIcons => "appearance text and icons",
             Self::Windows => "appearance windows and pointer",
         }
@@ -378,6 +381,7 @@ pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {
 pub fn fill_part(sheet: &mut Sheet, app: &SettingsApp, part: Part, wanted: Wanted) {
     match part {
         Part::Look => of_the_look(sheet, app, wanted),
+        Part::Glass => glass::fill(sheet),
 
         Part::TextAndIcons => {
             sheet.free(words::icons(), packs(app));
@@ -1474,6 +1478,15 @@ mod tests {
                 "Dark from",
                 "Accent colour",
                 "Fit",
+                "Blur what lies behind",
+                "Strength",
+                "See-through",
+                "Noise",
+                "Taskbar",
+                "Start menu and cards of the taskbar",
+                "Menus",
+                "Notifications",
+                "Search, clipboard and emoji",
                 "Folder colour",
                 "All icons",
                 "Font",
@@ -1491,6 +1504,7 @@ mod tests {
         assert_eq!(found("wallpaper"), Some(Part::Look));
         assert_eq!(found("your own"), Some(Part::Look));
         assert_eq!(found("light from"), Some(Part::Look));
+        assert_eq!(found("noise"), Some(Part::Glass));
         assert_eq!(found("font"), Some(Part::TextAndIcons));
         assert_eq!(found("folder"), Some(Part::TextAndIcons));
         assert_eq!(found("pointer size"), Some(Part::Windows));
@@ -1528,10 +1542,11 @@ mod tests {
             struck(&mut app, Key::PageDown, Modifiers::CONTROL),
             Heeded::Anew
         );
-        assert_eq!(app.part, Part::TextAndIcons);
+        assert_eq!(app.part, Part::Glass);
 
-        struck(&mut app, Key::PageDown, Modifiers::CONTROL);
-        struck(&mut app, Key::PageDown, Modifiers::CONTROL);
+        for _ in 0..3 {
+            struck(&mut app, Key::PageDown, Modifiers::CONTROL);
+        }
 
         assert_eq!(app.part, Part::Windows);
         assert!(app.turned_from > 0.0);

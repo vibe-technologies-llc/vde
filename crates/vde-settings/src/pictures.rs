@@ -873,19 +873,28 @@ fn the_page_of_the_appearance_is_drawn_in_every_look() {
             ("with-the-sun", Part::Look, hours(true, Turns::Sun)),
             ("never", Part::Look, hours(false, Turns::Times)),
             ("text", Part::TextAndIcons, settings.clone()),
+            ("glass", Part::Glass, settings.clone()),
             ("windows", Part::Windows, settings.clone()),
         ] {
             let mut app = appearance_of(&settings, part);
 
-            app.walls.look(&settings, None, &Desk::default().post());
-            thread::sleep(Duration::from_millis(1500));
+            let takes_its_time = part == Part::Look;
+
+            if takes_its_time {
+                app.walls.look(&settings, None, &Desk::default().post());
+                thread::sleep(Duration::from_millis(1500));
+            }
 
             let measure = Offscreen::<Drawing>::measure_of(&renderer, &settings);
             let mut window = Offscreen::of(Drawing(app), &settings, measure);
 
             window.is_sized(width, height);
             window.says(Message::Ready);
-            window.waits(Duration::from_secs(2));
+            window.waits(Duration::from_millis(if takes_its_time {
+                2000
+            } else {
+                400
+            }));
 
             let pixels = window.pictured(&renderer).unwrap();
             let path = Path::new(INTO).join(format!("{look}-appearance-{scene}.png"));

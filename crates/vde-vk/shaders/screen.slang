@@ -863,6 +863,38 @@ float4 blurred_pixel(Corner corner) : SV_Target
     return found / whole;
 }
 
+float scattered(uint2 pixel)
+{
+    uint mixed = pixel.x * 1664525u + pixel.y * 1013904223u;
+
+    mixed = (mixed ^ (mixed >> 16)) * 0x45d9f3bu;
+    mixed = (mixed ^ (mixed >> 16)) * 0x45d9f3bu;
+
+    return float((mixed ^ (mixed >> 16)) & 0xffffu) / 32767.5 - 1.0;
+}
+
+[shader("fragment")]
+float4 pane_pixel(Corner corner) : SV_Target
+{
+    static const float OF_THE_LIGHT = 0.45;
+    static const float IN_THE_DARK = 0.004;
+
+    Quad quad = quads[corner.quad];
+    float2 place = (corner.pixel - quad.area.xy) / quad.area.zw;
+    float2 across = quad.across_and_down.xy;
+    float2 down = quad.across_and_down.zw;
+    float4 found = picture.SampleLevel(quad.origin + place.x * across + place.y * down, 0.0);
+
+    if (found.a <= 0.0)
+        return float4(0.0);
+
+    float3 light = found.rgb / found.a;
+    float grain = quad.colour.x * scattered(uint2(corner.pixel));
+
+    return shown_over(
+        max(light + grain * (light * OF_THE_LIGHT + IN_THE_DARK), 0.0), found.a, corner.pixel, quad);
+}
+
 [shader("vertex")]
 float4 screen_corner(uint vertex : SV_VulkanVertexID) : SV_Position
 {

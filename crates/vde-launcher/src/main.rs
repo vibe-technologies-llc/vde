@@ -227,6 +227,10 @@ impl App for Launcher {
         Place::Overlay
     }
 
+    fn pane(&self) -> Option<vde_toolkit::config::Pane> {
+        Some(vde_toolkit::config::Pane::Search)
+    }
+
     fn begin(&mut self, desk: &mut Desk<Message>) {
         let post = desk.post();
 

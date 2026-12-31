@@ -1,6 +1,6 @@
 use std::{env, rc::Rc, sync::mpsc::channel, thread};
 
-use vde_config::{Settings, state_file};
+use vde_config::{Pane, Settings, state_file};
 use vde_core::{Chord, DeviceNumber, Edge, KeyEvent, Modifiers, Picture, Size};
 use vde_render::Renderer;
 use vde_theme::{Appearance, Theme};
@@ -281,6 +281,15 @@ pub trait App {
 
     fn place(&self) -> Place {
         Place::Window
+    }
+
+    fn pane(&self) -> Option<Pane> {
+        match self.place() {
+            Place::Panel { .. } => Some(Pane::Taskbar),
+            Place::Notices => Some(Pane::Notice),
+            Place::List => Some(Pane::Search),
+            _ => None,
+        }
     }
 
     fn is_worked_by_screen_readers(&self) -> bool {

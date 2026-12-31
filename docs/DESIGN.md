@@ -70,6 +70,10 @@ States are mixed from these too:
 
 Colour never says something alone. An icon, a word or a place says it as well.
 
+**Glass.** The panel, what opens from it, menus, notifications and the searches are see-through, and what lies behind is blurred with a little grain. This is
+done for every surface at once, so nothing is drawn see-through by hand: draw solid, with the colours above. Windows and questions about rights or passwords stay solid. Everything must
+be legible over white and over black, and look finished with glass turned off (Settings → Appearance → Blur).
+
 ## Letters
 
 The font is the person's (`[text] font`, usually Inter), and every length goes through `Measure::of`, so that a surface grows with the text.
@@ -189,7 +193,7 @@ dragged it stays an arrow, with a plus where it would be copied, as a hand hides
 - Inside a window the toolkit moves things by springs (`Mover`): give a thing a lasting name and it glides, comes and goes by itself. There
   are no timers and no curves of one's own.
 - What the compositor moves goes by one of four styles, which the person chooses in Settings → Animations. Each is one material and one idea:
-  - **Depth**, the usual one: slow and even. Things come forward and sink back, and nothing crosses the screen. What lies behind an open leaf of the panel
+  - **Depth**, the usual one: slow and even. Things come forward and sink back, and nothing crosses the screen. What lies around an open leaf of the panel
     is neither darker nor blurred, in no style.
   - **Flow**: soft. A thing grows out of what was pressed and goes back into it, and a leaf of the panel is its button opened. Only what
     arrives may go past its goal, by a hair (windows 1 %, menus 3 %). The others are damped just enough to arrive without creeping, and pass it by less than a pixel or two.

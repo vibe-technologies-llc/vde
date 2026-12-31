@@ -10,6 +10,7 @@ use vde_widgets::{GrowsFrom, Moment, Mover, Shape, Stand, Tiles};
 
 use crate::{
     error::Result,
+    glazing::{Glazed, Pane, glazed},
     sheets::{Asked, Sheets},
 };
 
@@ -17,6 +18,7 @@ struct Drawing {
     at: usize,
     done: Option<OwnedFd>,
     shown: Shown,
+    behind: Vec<(vde_core::Rect, u32)>,
 }
 
 struct Showing {
@@ -37,6 +39,7 @@ pub struct Picture<'a> {
     pub only_fades: bool,
     pub pace: f32,
     pub shown: Shown,
+    pub seen_through: Option<f32>,
 }
 
 pub struct Stage {
@@ -119,6 +122,7 @@ impl Stage {
             only_fades,
             pace,
             shown,
+            seen_through,
         } = picture;
 
         let asked = asked_for(
@@ -161,18 +165,33 @@ impl Stage {
         self.mover.begin(tiles, moment);
         self.moves_at = self.mover.place(shapes.iter(), moment);
 
+        let Glazed { shapes, panes } = match seen_through {
+            Some(seen_through) => glazed(self.mover.placed(), seen_through),
+
+            None => Glazed {
+                shapes: self.mover.placed().to_vec(),
+                panes: Vec::new(),
+            },
+        };
+        let behind = panes
+            .iter()
+            .map(|pane| on_the_surface(pane, from, stand.scale))
+            .collect();
         let mut scene = Scene::default();
 
         scene.framed = framed;
         scene.sketched(Sketched {
-            shapes: self.mover.placed().to_vec(),
+            shapes,
             from,
             scale: stand.scale,
             stretched: (1.0, 1.0),
         });
-        self.drawing = sheets
-            .draw(&scene)?
-            .map(|(at, done)| Drawing { at, done, shown });
+        self.drawing = sheets.draw(&scene)?.map(|(at, done)| Drawing {
+            at,
+            done,
+            shown,
+            behind,
+        });
         Ok(true)
     }
 
@@ -184,9 +203,14 @@ impl Stage {
                 .is_none_or(|done| is_ready(done.as_fd()))
         };
 
-        if let (Some(Drawing { at, shown, .. }), Some(sheets)) =
-            (self.drawing.take_if(is_done), &self.sheets)
+        if let (
+            Some(Drawing {
+                at, shown, behind, ..
+            }),
+            Some(sheets),
+        ) = (self.drawing.take_if(is_done), &self.sheets)
         {
+            self.canvas.blurs_behind(behind);
             self.canvas.prepare(
                 &Shown {
                     serial: self.serial,
@@ -199,6 +223,23 @@ impl Stage {
             self.awaits_a_frame = true;
         }
     }
+}
+
+fn on_the_surface(pane: &Pane, from: (f32, f32), scale: f32) -> (vde_core::Rect, u32) {
+    let whole = |length: f32| (length / scale).round() as i32;
+    let rect = pane.rect.moved(from.0, from.1);
+
+    let (left, top) = (whole(rect.x), whole(rect.y));
+
+    (
+        vde_core::Rect::new(
+            left,
+            top,
+            whole(rect.right()) - left,
+            whole(rect.bottom()) - top,
+        ),
+        whole(pane.radius).unsigned_abs(),
+    )
 }
 
 fn asked_for(shapes: &[Shape], showing: &Showing) -> Asked {

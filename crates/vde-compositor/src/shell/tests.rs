@@ -155,6 +155,7 @@ struct Heard {
     bounds: Vec<(i32, i32)>,
     serial: Option<u32>,
     released: usize,
+    can_blur: Vec<bool>,
     done: Vec<u32>,
     screens: Vec<String>,
     keymap: Option<(OwnedFd, u32)>,

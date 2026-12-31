@@ -9,6 +9,7 @@ use std::{
 
 use rustix::fs::makedev;
 use vde_color::{Filter, looks_otherwise};
+use vde_config::Glass;
 use vde_core::{DeviceNumber, Layout, Point, Rect, Rgba, Scale, Seen, Size};
 use vde_edid::Edid;
 use vde_render::{Content, Framed, Image, Meter, Picture, Quad, Renderer, Scene};
@@ -31,7 +32,7 @@ use crate::{
     screen::best_mode,
     shapes::Shaped,
     shell::{
-        Attached, Beat, Blurred, Buffer, Drawn, Fill, Gpu, Haste, Head, HeadMode, HeadShown, Laid,
+        Attached, Beat, Behind, Buffer, Drawn, Fill, Gpu, Haste, Head, HeadMode, HeadShown, Laid,
         Look, Piece, Placed, Plate, Pointer, Rows, Shell, Stale, Subject, SurfaceId, View, Written,
     },
     stage::Stage,
@@ -1396,18 +1397,15 @@ impl Graphics {
                     && !placed.is_former
                     && !monitor.trouble.is_without_blur();
 
-                if is_blurred_behind {
-                    let blurred = shell.blurred_behind(surface);
-
-                    if !blurred.is_empty() {
-                        blur_behind(
-                            &blurred,
-                            (&placed, shell.size_of(surface).unwrap_or(area.size)),
-                            (cut, scale),
-                            on_screen,
-                            &mut scene,
-                        );
-                    }
+                if is_blurred_behind && let Some(behind) = shell.blurred_behind(surface) {
+                    blur_behind(
+                        behind,
+                        &placed,
+                        (cut, scale),
+                        shell.glass(),
+                        on_screen,
+                        &mut scene,
+                    );
                 }
 
                 let former = self.former.get(&surface).filter(|_| placed.is_former);
@@ -1918,45 +1916,60 @@ fn after_clear(outcome: &kms::Result<()>, tries: usize) -> AfterClear {
 }
 
 fn blur_behind(
-    blurred: &[Blurred],
-    (placed, size): (&Placed, Size),
+    Behind { size, parts }: &Behind,
+    placed: &Placed,
     (cut, scale): (Option<vde_render::Round>, Scale),
+    glass: &Glass,
     on_screen: impl Fn(Rect) -> Rect,
     scene: &mut Scene,
 ) {
-    const SPREAD: f64 = 18.0;
+    const COMES_BEFORE_ITS_CARD: i32 = 4;
 
     let Placed { area, opacity, .. } = placed;
     let along = |length: i32, of: i32, whole: i32| {
         (i64::from(length) * i64::from(of) / i64::from(whole.max(1))) as i32
     };
 
-    for part in blurred {
-        let left = along(part.area.origin.x, area.size.width, size.width);
-        let top = along(part.area.origin.y, area.size.height, size.height);
+    let shown = |part: Rect| {
+        let left = along(part.origin.x, area.size.width, size.width);
+        let top = along(part.origin.y, area.size.height, size.height);
 
-        let shown = on_screen(Rect::new(
+        on_screen(Rect::new(
             area.origin.x.saturating_add(left),
             area.origin.y.saturating_add(top),
-            along(part.area.right(), area.size.width, size.width) - left,
-            along(part.area.bottom(), area.size.height, size.height) - top,
-        ));
+            along(part.right(), area.size.width, size.width) - left,
+            along(part.bottom(), area.size.height, size.height) - top,
+        ))
+    };
+
+    let mut shape = scene.items().len();
+    let mut last_around = None;
+
+    for part in parts {
+        let area = shown(part.area);
         let own = (cut.is_none() && part.corner > 0).then(|| vde_render::Round {
             window: vde_widgets::Rect::new(
-                shown.origin.x as f32,
-                shown.origin.y as f32,
-                shown.size.width as f32,
-                shown.size.height as f32,
+                area.origin.x as f32,
+                area.origin.y as f32,
+                area.size.width as f32,
+                area.size.height as f32,
             ),
             corner: scale.to_physical(part.corner) as f32,
             opacity: 1.0,
         });
 
+        if last_around.replace(part.around) != Some(part.around) {
+            shape = scene.items().len();
+        }
+
         scene.round(own.or(cut));
         scene.blurred(vde_render::Blurred {
-            area: shown,
-            spread: (SPREAD * scale.factor()) as f32,
-            opacity: *opacity,
+            area,
+            around: shown(part.around),
+            shape,
+            spread: (glass.spreads() * scale.factor()) as f32,
+            grain: glass.grain(),
+            opacity: 1.0 - (1.0 - opacity).powi(COMES_BEFORE_ITS_CARD),
         });
     }
 

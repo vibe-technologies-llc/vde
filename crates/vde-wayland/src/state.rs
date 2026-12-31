@@ -33,7 +33,7 @@ use wayland_client::{
 };
 use wayland_protocols::{
     ext::background_effect::v1::client::{
-        ext_background_effect_manager_v1::ExtBackgroundEffectManagerV1,
+        ext_background_effect_manager_v1::{self, Capability, ExtBackgroundEffectManagerV1},
         ext_background_effect_surface_v1::ExtBackgroundEffectSurfaceV1,
     },
     wp::{
@@ -177,6 +177,7 @@ pub struct State {
     pub(crate) entered: Option<u32>,
     pub(crate) scale: u32,
     pub(crate) has_fractional_scale: bool,
+    pub(crate) can_blur: bool,
     pub(crate) is_configured: bool,
     pub(crate) main_device: Option<u64>,
     pub(crate) was_card_told_anew: bool,
@@ -224,6 +225,7 @@ impl State {
             entered: None,
             scale: SCALE_ONE,
             has_fractional_scale: false,
+            can_blur: false,
             is_configured: false,
             main_device: None,
             was_card_told_anew: false,
@@ -1063,6 +1065,26 @@ impl Dispatch<XdgActivationTokenV1, ()> for State {
     }
 }
 
+impl Dispatch<ExtBackgroundEffectManagerV1, ()> for State {
+    fn event(
+        state: &mut Self,
+        _: &ExtBackgroundEffectManagerV1,
+        event: ext_background_effect_manager_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        let ext_background_effect_manager_v1::Event::Capabilities { flags } = event else {
+            return;
+        };
+        let can_blur = matches!(flags, WEnum::Value(flags) if flags.contains(Capability::Blur));
+
+        if std::mem::replace(&mut state.can_blur, can_blur) != can_blur {
+            state.events.push(Event::Recoloured);
+        }
+    }
+}
+
 delegate_noop!(State: XdgWmDialogV1);
 delegate_noop!(State: ZwpKeyboardShortcutsInhibitManagerV1);
 delegate_noop!(State: ignore ZwpKeyboardShortcutsInhibitorV1);
@@ -1088,7 +1110,6 @@ delegate_noop!(State: WpAlphaModifierSurfaceV1);
 delegate_noop!(State: ExtBackgroundEffectSurfaceV1);
 delegate_noop!(State: XdgToplevelDragManagerV1);
 delegate_noop!(State: XdgToplevelDragV1);
-delegate_noop!(State: ignore ExtBackgroundEffectManagerV1);
 delegate_noop!(State: ignore WpPresentation);
 delegate_noop!(State: ignore ZwpLinuxDmabufV1);
 delegate_noop!(State: ignore ZwpLinuxBufferParamsV1);

@@ -4,7 +4,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use vde_color::Matrix;
 use vde_core::{Point, Rgb, Rgba, Seen, columns};
 use vde_text::{Family, Fonts, Line, Voice};
-use vde_vk::{Colours, Paint, Quad, Stroke};
+use vde_vk::{Colours, Paint, Pane, Quad, Stroke};
 use vde_widgets::{Icon, Lettered, Rect, Shape, Size, Tint, Word};
 
 use crate::{
@@ -96,7 +96,7 @@ impl Stretch {
                 Stroke::Picture { area, .. }
                 | Stroke::Yuv { area, .. }
                 | Stroke::Letter { area, .. }
-                | Stroke::Blurred { area, .. },
+                | Stroke::Blurred(Pane { area, .. }),
             ) => {
                 *area = self.applied_to(*area);
             }

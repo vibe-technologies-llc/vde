@@ -147,9 +147,14 @@ fn made_up(
 }
 
 fn put_a_blur(scene: &mut Scene, dice: &mut Dice, sequence: Sequence) {
+    let around = dice.area();
+    let Rect { origin, size } = around;
     let blurred = Blurred {
-        area: dice.area(),
+        area: around,
+        around,
+        shape: scene.items().len(),
         spread: 1.0 + dice.below(5) as f32,
+        grain: dice.below(2) as f32,
         opacity: if dice.below(3) == 0 {
             dice.share()
         } else {
@@ -157,8 +162,21 @@ fn put_a_blur(scene: &mut Scene, dice: &mut Dice, sequence: Sequence) {
         },
     };
 
+    let (wide, tall) = (size.width / 2, size.height / 3);
+
+    let pieces = if dice.below(2) == 0 {
+        vec![around]
+    } else {
+        vec![
+            Rect::new(origin.x, origin.y, size.width, tall),
+            Rect::new(origin.x, origin.y + tall, wide, size.height - tall),
+        ]
+    };
+
     if sequence != Sequence::InPartAndSharp {
-        scene.blurred(blurred);
+        for area in pieces {
+            scene.blurred(Blurred { area, ..blurred });
+        }
     }
 }
 

@@ -661,6 +661,10 @@ impl App for Picker {
         Place::Overlay
     }
 
+    fn pane(&self) -> Option<vde_toolkit::config::Pane> {
+        Some(vde_toolkit::config::Pane::Search)
+    }
+
     fn view(&self) -> Element<Message> {
         Element::Spread
     }

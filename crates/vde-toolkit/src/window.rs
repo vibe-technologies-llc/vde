@@ -5,7 +5,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use vde_config::Settings;
+use vde_config::{Glass, Pane, Settings};
 use vde_core::{DeviceNumber, Edge, Modifiers, Pixels, Secret};
 use vde_render::{Framed, Renderer, Writing};
 use vde_wayland::{
@@ -60,6 +60,7 @@ pub struct Window<A: App> {
     renderer: Rc<Renderer>,
     carrier: Option<Carrier>,
     growing: Option<Growing>,
+    glass: Glass,
 }
 
 impl<A: App> Window<A> {
@@ -137,6 +138,7 @@ impl<A: App> Window<A> {
             renderer,
             carrier: None,
             growing: None,
+            glass: Glass::default(),
         };
 
         window.desktop.hear_all(LONGEST);
@@ -188,6 +190,25 @@ impl<A: App> Window<A> {
         self.face.is_still = self.desktop.is_still() || !self.desktop.settings().motion.is_on;
         self.face.moves_as(&self.desktop.settings().motion);
         self.stand_as_wished();
+
+        let glass = self.desktop.settings().glass;
+
+        if std::mem::replace(&mut self.glass, glass) != glass {
+            self.face.needs_a_frame();
+            self.face.what_is_raised_needs_a_frame();
+        }
+    }
+
+    fn seen_through(&self, pane: Option<Pane>) -> Option<f32> {
+        let settings = self.desktop.settings();
+
+        pane.filter(|pane| {
+            settings.glass.is_behind(*pane)
+                && self.wire.can_blur()
+                && self.format == vde_core::DmaBuf::ARGB8888
+                && !settings.ease.is_in_high_contrast
+        })
+        .map(|_| settings.glass.seen_through())
     }
 
     fn stand_as_wished(&mut self) {
@@ -587,13 +608,20 @@ impl<A: App> Window<A> {
     fn draw(&mut self, now: Instant) -> Result<()> {
         self.fit_the_page();
 
+        let seen_through_when_raised = self.seen_through(self.face.pane_of_what_is_raised());
+
         if let Some(raised) = &mut self.raised
             && raised.stage.can_draw()
             && (self.face.has_news_of_what_is_raised() || raised.stage.moves_by(now))
         {
             self.face.settle(now);
 
-            if raised.draw(&self.face, &self.renderer, now, self.mirror.is_leftward)? {
+            if raised.draw(
+                &self.face,
+                &self.renderer,
+                now,
+                (self.mirror.is_leftward, seen_through_when_raised),
+            )? {
                 self.face.what_is_raised_is_seen();
             }
         }
@@ -659,6 +687,7 @@ impl<A: App> Window<A> {
             .then(|| self.mirror.shapes(&self.face.shapes, &self.face.measure));
         let shapes = turned_shapes.as_deref().unwrap_or(&self.face.shapes);
 
+        let seen_through = self.seen_through(self.face.pane());
         let picture = Picture {
             shapes,
             tiles: &self.face.tiles(),
@@ -686,9 +715,11 @@ impl<A: App> Window<A> {
                 scale: extent.scale,
                 is_opaque: real_margins == Margins::default()
                     && extent.logical_radius() == 0
-                    && !self.face.is_see_through(),
+                    && !self.face.is_see_through()
+                    && seen_through.is_none(),
                 blur_radius: None,
             },
+            seen_through,
         };
 
         if self

@@ -11,6 +11,7 @@ mod element;
 mod error;
 mod extent;
 mod face;
+mod glazing;
 mod greeting;
 mod heard;
 mod house;

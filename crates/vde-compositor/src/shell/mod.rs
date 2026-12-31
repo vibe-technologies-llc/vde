@@ -192,6 +192,7 @@ use self::{
     answering::Pulses,
     arranging::Exception,
     asked_keys::AskedKeys,
+    blurring::Panes,
     capture::Captures,
     clipboard::Clipboard,
     colours::Preferring,
@@ -243,7 +244,7 @@ use self::{
     x11::X11,
 };
 pub use self::{
-    blurring::Blurred,
+    blurring::Behind,
     buffer::{Attached, Buffer, Fence},
     capture::{Capture, Subject, View},
     drawn::{Drawn, Gpu},
@@ -385,6 +386,7 @@ pub struct Shell {
     miniatures: Miniatures,
     overview: Option<Overview>,
     moving: Moving,
+    panes: Panes,
     frames: Frames,
     icons: Icons,
     switchers: Vec<VdeSwitchingV1>,
@@ -583,6 +585,7 @@ impl Shell {
             miniatures: Miniatures::default(),
             overview: None,
             moving: Moving::default(),
+            panes: Panes::default(),
             frames: Frames::default(),
             icons: Icons::default(),
             switchers: Vec::new(),
@@ -746,6 +749,7 @@ impl Shell {
         });
 
         self.forgotten = held;
+        self.forgets_what_was_behind(&gone);
         gone
     }
 
@@ -1351,10 +1355,11 @@ impl Shell {
     fn forget(&mut self, id: SurfaceId) {
         self.take_out(id);
 
-        let Some(surface) = self.surfaces.remove(&id) else {
+        let Some(mut surface) = self.surfaces.remove(&id) else {
             return;
         };
 
+        self.keeps_what_is_behind(id, &mut surface);
         self.close_popup(id);
         self.dismiss_those_of(id);
         self.leave_a_part(id);

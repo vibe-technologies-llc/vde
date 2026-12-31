@@ -28,15 +28,6 @@ pub struct Shown {
     pub blur_radius: Option<u32>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct BlurRect {
-    left: i32,
-    top: i32,
-    width: i32,
-    height: i32,
-    radius: u32,
-}
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Margins {
     pub left: u32,
@@ -73,7 +64,8 @@ pub struct Canvas {
     pub(crate) compositor: wayland_client::protocol::wl_compositor::WlCompositor,
     pub(crate) queue: QueueHandle<State>,
     pub(crate) acknowledged: Option<u32>,
-    pub(crate) blurred: Option<BlurRect>,
+    pub(crate) behind: Vec<(Rect, u32)>,
+    pub(crate) blurred: Vec<(Rect, u32)>,
     pub(crate) taking: Option<Vec<vde_core::Rect>>,
 }
 
@@ -88,6 +80,10 @@ impl Canvas {
 
     pub fn takes_input_at(&mut self, parts: Option<Vec<vde_core::Rect>>) {
         self.taking = parts;
+    }
+
+    pub fn blurs_behind(&mut self, panes: Vec<(Rect, u32)>) {
+        self.behind = panes;
     }
 
     pub fn prepare(&mut self, shown: &Shown, wants_the_time: bool) {
@@ -162,30 +158,37 @@ impl Canvas {
         }
 
         if let Some(effect) = &self.background_effect {
-            let wanted = shown.blur_radius.map(|radius| BlurRect {
-                left: left as i32,
-                top: top as i32,
-                width: shown.width as i32,
-                height: shown.height as i32,
-                radius,
+            let of_the_window = shown.blur_radius.map(|radius| {
+                let window = Rect::new(
+                    left as i32,
+                    top as i32,
+                    shown.width as i32,
+                    shown.height as i32,
+                );
+
+                (window, radius)
             });
+            let wanted: Vec<(Rect, u32)> =
+                self.behind.iter().copied().chain(of_the_window).collect();
 
             if wanted != self.blurred {
-                match wanted {
-                    Some(blur) => {
-                        let region = self.region();
+                if wanted.is_empty() {
+                    effect.set_blur_region(None);
+                } else {
+                    let region = self.region();
+
+                    for (pane, radius) in &wanted {
+                        let Rect { origin, size } = *pane;
 
                         for (x, y, width, height) in
-                            rounded_rects(blur.left, blur.top, blur.width, blur.height, blur.radius)
+                            rounded_rects(origin.x, origin.y, size.width, size.height, *radius)
                         {
                             region.add(x, y, width, height);
                         }
-
-                        effect.set_blur_region(Some(&region));
-                        region.destroy();
                     }
 
-                    None => effect.set_blur_region(None),
+                    effect.set_blur_region(Some(&region));
+                    region.destroy();
                 }
 
                 self.blurred = wanted;

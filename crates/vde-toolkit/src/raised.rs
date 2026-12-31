@@ -118,7 +118,7 @@ impl Raised {
         face: &Face<A>,
         renderer: &Renderer,
         now: Instant,
-        is_leftward: bool,
+        (is_leftward, seen_through): (bool, Option<f32>),
     ) -> Result<bool> {
         if self.awaits_its_place {
             return Ok(false);
@@ -169,6 +169,7 @@ impl Raised {
                     is_opaque: false,
                     blur_radius: None,
                 },
+                seen_through,
             },
             renderer,
             &mut self.wire,

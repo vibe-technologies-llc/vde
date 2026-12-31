@@ -82,14 +82,7 @@ impl Print {
 
                 Stroke::Quad(quad) => (Laid::quad(quad), None),
 
-                Stroke::Blurred {
-                    area,
-                    spread,
-                    opacity,
-                } => (
-                    Laid::blurred(*area, [0.0; 2], (*spread, *opacity), [0.0; 2]),
-                    None,
-                ),
+                Stroke::Blurred(pane) => (Laid::told_of_a_pane(pane), None),
 
                 Stroke::Picture {
                     area,
@@ -302,7 +295,7 @@ fn shared(one: Rect, other: Rect) -> Rect {
     one.shared_with(&other).unwrap_or_default()
 }
 
-fn joined(one: Rect, other: Rect) -> Rect {
+pub fn joined(one: Rect, other: Rect) -> Rect {
     let left = one.origin.x.min(other.origin.x);
     let top = one.origin.y.min(other.origin.y);
 

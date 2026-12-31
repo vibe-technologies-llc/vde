@@ -1454,10 +1454,19 @@ The result is the same to the bit, which a test does with random scenes. What a 
 size, blurred across and then down, and kept in a picture of its own. It is made anew only where something below it has changed,
 so typing in a terminal over a blurred wallpaper costs nothing more. How far around such a change the screen is drawn anew follows
 from what the passes read: the whole blocks of four pixels the change touches, as far to each side as the blur takes its texels
-(two at a time, so always an even number of them), two pixels more for the enlarging, and the edge of the blurred area where that
-edge looks half a small pixel inward. A program that tells its rounded corners row by row, as most do, is understood as one card
-with round corners. A window that is captured alone, and its small picture in the overview, are shown without it: what lies behind
+(two at a time, so always an even number of them) and two pixels more for the enlarging. What is asked for is blurred there and nowhere
+else (`blurring.rs`): the rectangles of the region are laid out in rows, those that form a card with round corners, as most
+programs tell theirs, are one card with a smooth edge, and any other shape is drawn piece by piece out of one blur. How far it spreads and
+how much grain is strewn into it as it is enlarged are of the settings (`[glass]`), and hold for every program. Where it is turned off, all are told by
+`capabilities`, so that they can turn solid. While a thing fades, its blur is there sooner than the thing, so nothing sharp shines through, and
+what is closed keeps it for as long as its last picture is shown. A window that is captured alone, and its small picture in the overview, are shown without it: what lies behind
 is not theirs to give away.
+
+**Parts of VDE are of glass by one step** (`glazing.rs` of `vde-toolkit`), after all is placed and before it is drawn, so no program knows of it. The
+lowest ground of a surface lets through as much as is wished, and is blurred behind, wherever it is and as it moves. What lies on it in a
+shade of it becomes a thin veil of white, black or the accent that is told apart from the ground as before, and what is strong, such as a button in the
+accent, stays solid. The shares are worked out in light, as that is what the compositor mixes. On a picture, in high contrast and where nobody blurs,
+all stays solid.
 
 ## The toolkit
 
