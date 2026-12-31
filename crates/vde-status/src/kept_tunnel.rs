@@ -22,6 +22,8 @@ const PRESHARED_FLAGS: &str = "preshared-key-flags";
 const ENDPOINT: &str = "endpoint";
 const ALLOWED: &str = "allowed-ips";
 const KEEPALIVE: &str = "persistent-keepalive";
+const LISTEN_PORT: &str = "listen-port";
+const MTU: &str = "mtu";
 const DNS: &str = "dns";
 const DNS_DATA: &str = "dns-data";
 const DNS_SEARCH: &str = "dns-search";
@@ -45,6 +47,8 @@ pub struct KeptTunnel {
     pub dns: Vec<IpAddr>,
     pub search: Vec<String>,
     pub peers: Vec<KeptPeer>,
+    pub listen_port: u16,
+    pub mtu: u16,
     kept: OwnedObjectPath,
 }
 
@@ -74,6 +78,8 @@ pub struct TunnelChange {
     pub dns: Vec<IpAddr>,
     pub search: Vec<String>,
     pub peers: Vec<PeerChange>,
+    pub listen_port: u16,
+    pub mtu: u16,
 }
 
 impl KeptTunnel {
@@ -89,6 +95,8 @@ impl KeptTunnel {
             dns,
             search: Vec::new(),
             peers,
+            listen_port: 0,
+            mtu: 0,
             kept: OwnedObjectPath::default(),
         }
     }
@@ -170,6 +178,8 @@ impl KeptTunnel {
                 .iter()
                 .map(KeptPeer::of)
                 .collect(),
+            listen_port: number_of(group(WIREGUARD), LISTEN_PORT),
+            mtu: number_of(group(WIREGUARD), MTU),
             kept: kept.clone(),
         })
     }
@@ -204,6 +214,14 @@ impl KeptTunnel {
         let peers = changed_peers(&peers_of(tunnel), &peers_of(secrets), &change.peers)?;
 
         put(tunnel, PEERS, peers)?;
+
+        for (key, number) in [(LISTEN_PORT, change.listen_port), (MTU, change.mtu)] {
+            if number > 0 {
+                put(tunnel, key, u32::from(number))?;
+            } else {
+                tunnel.remove(key);
+            }
+        }
 
         self.change_the_families(&mut settings, change)?;
 
@@ -304,9 +322,7 @@ impl KeptPeer {
             public_key: taken(peer, PUBLIC_KEY).unwrap_or_default(),
             endpoint: taken(peer, ENDPOINT).unwrap_or_default(),
             allowed: taken(peer, ALLOWED).unwrap_or_default(),
-            keepalive: taken::<u32>(peer, KEEPALIVE)
-                .and_then(|seconds| u16::try_from(seconds).ok())
-                .unwrap_or(0),
+            keepalive: number_of(peer, KEEPALIVE),
             has_a_preshared_key: taken::<u32>(peer, PRESHARED_FLAGS)
                 .is_some_and(|flags| flags & NOT_REQUIRED == 0),
         }
@@ -345,6 +361,12 @@ async fn secrets_at(connection: &Connection, kept: &OwnedObjectPath) -> Result<S
     )
     .await?
     .ok_or(NotDone::NoService)
+}
+
+fn number_of(group: &Said, key: &str) -> u16 {
+    taken::<u32>(group, key)
+        .and_then(|number| u16::try_from(number).ok())
+        .unwrap_or(0)
 }
 
 fn peers_of(group: &Said) -> Peers {
@@ -467,6 +489,8 @@ mod tests {
             addresses: read.addresses.clone(),
             dns: read.dns.clone(),
             search: read.search.clone(),
+            listen_port: read.listen_port,
+            mtu: read.mtu,
             peers: read
                 .peers
                 .iter()
@@ -552,6 +576,34 @@ mod tests {
             crate::said::taken::<u32>(tunnel, "listen-port"),
             Some(51820)
         );
+    }
+
+    #[test]
+    fn the_port_listened_on_and_the_mtu_are_read_changed_and_left_to_networkmanager() {
+        let done = Done::default();
+        let (client, _server, ..) = reached(&done);
+        let read = block_on(KeptTunnel::read_over(&client, &path())).unwrap();
+
+        assert_eq!((read.listen_port, read.mtu), (51820, 0));
+
+        let mut change = unchanged(&read);
+
+        change.listen_port = 1234;
+        change.mtu = 1380;
+
+        let after = block_on(read.saved_over(&client, &change)).unwrap();
+
+        assert_eq!((after.listen_port, after.mtu), (1234, 1380));
+
+        change.listen_port = 0;
+        change.mtu = 0;
+
+        let after = block_on(after.saved_over(&client, &change)).unwrap();
+        let (sent, _) = done.updated.lock()[1].clone();
+
+        assert_eq!((after.listen_port, after.mtu), (0, 0));
+        assert!(!sent["wireguard"].contains_key("listen-port"));
+        assert!(!sent["wireguard"].contains_key("mtu"));
     }
 
     #[test]

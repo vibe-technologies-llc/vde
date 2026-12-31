@@ -19,6 +19,8 @@ pub enum Line {
     Name,
     Addresses,
     Dns,
+    Port,
+    Mtu,
     ServerKey(usize),
     Endpoint(usize),
     Allowed(usize),
@@ -62,6 +64,8 @@ struct Typed {
     name: String,
     addresses: String,
     dns: String,
+    listen_port: String,
+    mtu: String,
     private_key: Secret,
     peers: Vec<TypedPeer>,
 }
@@ -85,10 +89,7 @@ impl TypedPeer {
             public_key: peer.public_key.clone(),
             endpoint: peer.endpoint.clone(),
             allowed: peer.allowed.join(", "),
-            keepalive: match peer.keepalive {
-                0 => String::new(),
-                seconds => seconds.to_string(),
-            },
+            keepalive: typed_number(peer.keepalive),
             preshared: Secret::default(),
             has_a_preshared_key: peer.has_a_preshared_key,
             drops_the_preshared_key: false,
@@ -105,10 +106,7 @@ impl TypedPeer {
             "" => Vec::new(),
             typed => addresses_of(typed)?,
         };
-        let keepalive = match self.keepalive.trim() {
-            "" => 0,
-            typed => typed.parse().ok()?,
-        };
+        let keepalive = number_typed(&self.keepalive)?;
         let preshared = match (self.drops_the_preshared_key, self.preshared.is_empty()) {
             (true, _) => Preshared::Gone,
             (false, true) => Preshared::AsItIs,
@@ -140,6 +138,8 @@ impl Typed {
             name: tunnel.name.clone(),
             addresses: addresses.join(", "),
             dns: names.join(", "),
+            listen_port: typed_number(tunnel.listen_port),
+            mtu: typed_number(tunnel.mtu),
             private_key: Secret::default(),
             peers: tunnel.peers.iter().map(TypedPeer::of).collect(),
         }
@@ -220,11 +220,9 @@ impl Typed {
                 (has(typed) && addresses_of(typed).is_none()).then(words::vpn_bad_addresses)
             }
 
-            Line::Keepalive(at) => {
-                let typed = &peer(at)?.keepalive;
-
-                (has(typed) && typed.trim().parse::<u16>().is_err()).then(words::vpn_bad_number)
-            }
+            Line::Port => number_trouble(&self.listen_port),
+            Line::Mtu => number_trouble(&self.mtu),
+            Line::Keepalive(at) => number_trouble(&peer(at)?.keepalive),
         }
     }
 
@@ -265,6 +263,8 @@ impl Typed {
             addresses,
             dns,
             search,
+            listen_port: number_typed(&self.listen_port)?,
+            mtu: number_typed(&self.mtu)?,
             peers: self
                 .peers
                 .iter()
@@ -391,6 +391,8 @@ impl Changing {
                     Line::Name => Some(&mut typed.name),
                     Line::Addresses => Some(&mut typed.addresses),
                     Line::Dns => Some(&mut typed.dns),
+                    Line::Port => Some(&mut typed.listen_port),
+                    Line::Mtu => Some(&mut typed.mtu),
                     Line::ServerKey(at) => typed.peers.get_mut(at).map(|peer| &mut peer.public_key),
                     Line::Endpoint(at) => typed.peers.get_mut(at).map(|peer| &mut peer.endpoint),
                     Line::Allowed(at) => typed.peers.get_mut(at).map(|peer| &mut peer.allowed),
@@ -542,6 +544,18 @@ impl Changing {
                 Line::Dns,
                 &typed.dns,
                 words::vpn_optional(),
+            ),
+            self.field(
+                words::vpn_port(),
+                Line::Port,
+                &typed.listen_port,
+                words::vpn_port_hint(),
+            ),
+            self.field(
+                words::vpn_mtu(),
+                Line::Mtu,
+                &typed.mtu,
+                words::vpn_mtu_hint(),
             ),
         ]));
         parts.push(Element::label(words::vpn_your_keys()));
@@ -708,6 +722,24 @@ impl Changing {
     }
 }
 
+fn typed_number(number: u16) -> String {
+    match number {
+        0 => String::new(),
+        number => number.to_string(),
+    }
+}
+
+fn number_typed(typed: &str) -> Option<u16> {
+    match typed.trim() {
+        "" => Some(0),
+        typed => typed.parse().ok(),
+    }
+}
+
+fn number_trouble(typed: &str) -> Option<&'static str> {
+    number_typed(typed).is_none().then(words::vpn_bad_number)
+}
+
 fn told(asked: Asked) -> Message {
     Message::Networks(Network::Tunnel(asked))
 }
@@ -809,6 +841,8 @@ mod tests {
             (Line::Endpoint(0), "vpn.example.com"),
             (Line::Allowed(0), "house"),
             (Line::Keepalive(0), "often"),
+            (Line::Port, "70000"),
+            (Line::Mtu, "large"),
         ] {
             let mut page = page();
 
@@ -825,6 +859,29 @@ mod tests {
             page.changed().unwrap().search,
             ["corp.example", "~lab.example"]
         );
+    }
+
+    #[test]
+    fn the_port_and_the_mtu_are_shown_and_emptied_to_be_chosen_by_itself() {
+        let mut kept = kept();
+
+        kept.listen_port = 51820;
+        kept.mtu = 1420;
+
+        let mut page = Changing::showing(Tunnel::unknown("Office"), kept);
+
+        assert_eq!(
+            (page.typed.listen_port.as_str(), page.typed.mtu.as_str()),
+            ("51820", "1420")
+        );
+        assert_eq!(page.changed(), None);
+
+        typed(&mut page, Line::Port, "");
+        typed(&mut page, Line::Mtu, " 1380 ");
+
+        let change = page.changed().unwrap();
+
+        assert_eq!((change.listen_port, change.mtu), (0, 1380));
     }
 
     #[test]
