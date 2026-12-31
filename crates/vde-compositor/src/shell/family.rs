@@ -38,6 +38,12 @@ struct Imported {
     children: Vec<WindowId>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ParentsKnown {
+    said: Option<WindowId>,
+    taken: Option<WindowId>,
+}
+
 #[derive(Debug, Default)]
 pub struct Families {
     exported: Vec<Exported>,
@@ -48,6 +54,7 @@ pub struct Families {
 impl Shell {
     pub(super) fn belongs_to(&mut self, child: WindowId, parent: Option<WindowId>) {
         let parent = parent.filter(|parent| self.desktop.window(*parent).is_some());
+        let before = self.parents_known_of(child);
 
         if let Some(toplevel) = self.toplevels.get_mut(&child) {
             toplevel.parent = parent;
@@ -57,11 +64,21 @@ impl Shell {
 
         if self.desktop.window(child).is_some() {
             self.desktop.belongs_to(child, parent);
-            self.is_stale = true;
-            self.tell_windows();
+
+            if self.parents_known_of(child) != before {
+                self.is_stale = true;
+                self.tell_windows();
+            }
         }
 
         self.floats_if_it_must(child);
+    }
+
+    fn parents_known_of(&self, child: WindowId) -> ParentsKnown {
+        ParentsKnown {
+            said: self.toplevels.get(&child).and_then(|known| known.parent),
+            taken: self.desktop.window(child).and_then(|known| known.parent),
+        }
     }
 
     pub(super) fn area_of_the_parent(&self, child: WindowId) -> Option<Rect> {

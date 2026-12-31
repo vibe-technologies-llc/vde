@@ -1316,7 +1316,8 @@ whole, which a test does with 160 made up ones. At 3840 by 2160 a line that chan
 out a window is not worth saving: it takes 0.1 to 0.3 ms. The same parts are told to
 the screen (`FB_DAMAGE_CLIPS`), so that a panel that refreshes itself reads no more, and to who films it by `ext-image-copy-capture`.
 What a program says again as it already was is no change (`stale_once_applied`): a game whose window is committed after each of its
-pictures is shown once for each, and only on its own screen.
+pictures is shown once for each, and only on its own screen. So it is with a parent said again (`belongs_to`), which Wine does after each
+picture and which holds at once, without a commit.
 
 **What is hidden is not drawn.** Before a scene is drawn, what lies wholly behind one opaque thing above it is left out of it
 (`Scene::leave_out_what_is_hidden`), so a video behind another window costs no area, its buffer is not borrowed and its light

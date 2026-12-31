@@ -259,6 +259,56 @@ fn a_game_that_says_the_same_again_with_each_picture_is_drawn_once_and_on_its_sc
 }
 
 #[test]
+fn a_game_that_says_with_each_picture_that_it_has_no_parent_is_drawn_once_and_on_its_screen_only() {
+    let mut desk = Desk::new();
+
+    desk.shell
+        .show_on(vec![screen("DP-1", 1.0), screen("DP-2", 1.0)]);
+
+    let mut program = desk.enter();
+
+    let pane = filled(&mut desk, &mut program);
+
+    program.show(&pane, WHOLE.0, WHOLE.1);
+    pane.toplevel.set_parent(None);
+    desk.talk(&mut program);
+
+    let stale = settle(&mut desk);
+
+    assert!(stale.is_on("DP-1"));
+    assert!(!stale.is_on("DP-2"));
+
+    pane.toplevel.set_parent(None);
+    desk.talk(&mut program);
+
+    assert_eq!(settle(&mut desk), Stale::Nowhere);
+}
+
+#[test]
+fn a_window_is_drawn_anew_with_another_parent_and_not_when_it_says_the_same_one_again() {
+    let mut desk = Desk::new();
+
+    let mut program = desk.enter();
+
+    let parent = program.opened(&mut desk, 400, 300);
+    let child = program.opened(&mut desk, 40, 40);
+
+    settle(&mut desk);
+
+    for (said, stale) in [
+        (Some(&parent.toplevel), Stale::Everywhere),
+        (Some(&parent.toplevel), Stale::Nowhere),
+        (None, Stale::Everywhere),
+        (None, Stale::Nowhere),
+    ] {
+        child.toplevel.set_parent(said);
+        desk.talk(&mut program);
+
+        assert_eq!(settle(&mut desk), stale);
+    }
+}
+
+#[test]
 fn a_program_that_asks_when_to_draw_is_answered_though_nothing_changed() {
     let mut desk = Desk::new();
 
