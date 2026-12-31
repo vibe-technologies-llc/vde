@@ -1,17 +1,26 @@
 use std::{
+    cell::RefCell,
     fs::File,
     io::{self, BufReader, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
+    rc::Rc,
 };
 
+use aes::{
+    Aes128, Aes192, Aes256,
+    cipher::{BlockCipherEncrypt, KeyInit},
+};
+use hmac::{Hmac, Mac};
 use jiff::{civil, tz::TimeZone};
+use sha1::Sha1;
+use zeroize::Zeroizing;
 use zip::{CompressionMethod, ExtraField, ZipArchive, result::ZipError};
 
 use crate::{
     error::{Error, Result},
     names::{Splits, decoded, placed},
     streams::{Squeeze, squeezed},
-    tree::{MOST_MEMORY, Tree, Why},
+    tree::{MOST_MEMORY, PIECE, Tree, Why},
     unpacking::{Listed, Reading, Sort},
     watching::Followed,
 };
@@ -20,18 +29,70 @@ const KIND_OF_MODE: u32 = 0o170_000;
 const LINK_MODE: u32 = 0o120_000;
 const FOLDER_MODE: u32 = 0o040_000;
 const FILE_MODE: u32 = 0o100_000;
+const RUNS: u32 = 0o111;
+const LONGEST_TARGET: u64 = 4096;
+const AES_EXTRA_ID: u16 = 0x9901;
+const AES_AUTH_LEN: usize = 10;
+const AES_VERIFY_LEN: usize = 2;
+const AES_ITERATIONS: u32 = 1000;
+const ZIP_CRYPTO_HEADER_LEN: usize = 12;
 
 type Zipped<'a> = ZipArchive<BufReader<Followed<'a, File>>>;
+type HmacSha1 = Hmac<Sha1>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AesStrength {
+    Aes128,
+    Aes192,
+    Aes256,
+}
+
+enum AesCtrCipher {
+    Aes128(Box<Aes128>),
+    Aes192(Box<Aes192>),
+    Aes256(Box<Aes256>),
+}
+
+struct AesCtr {
+    cipher: AesCtrCipher,
+    counter: u128,
+    keystream: [u8; 16],
+    used: usize,
+}
+
+struct AesZipReader<R> {
+    raw: R,
+    left: u64,
+    ctr: AesCtr,
+    mac: Option<HmacSha1>,
+    verified: bool,
+}
+
+struct SharedAes<R>(Rc<RefCell<AesZipReader<R>>>);
+
+struct VerifiedAes<R, D> {
+    decoder: D,
+    aes: Rc<RefCell<AesZipReader<R>>>,
+}
+
+struct ZipCryptoReader<R> {
+    raw: R,
+    keys: [u32; 3],
+}
 
 struct About {
     name: String,
     size: u64,
+    packed_size: u64,
     changed: Option<i64>,
-    mode: Option<u32>,
+    runs: bool,
     sort: Sort,
     method: CompressionMethod,
     crc: u32,
+    dos_time: u16,
+    has_data_descriptor: bool,
     is_locked: bool,
+    aes: Option<(u16, AesStrength)>,
 }
 
 struct Checked<R> {
@@ -43,6 +104,260 @@ struct Checked<R> {
 #[derive(Debug, thiserror::Error)]
 #[error("what came out of the ZIP archive is not what went in")]
 struct Changed;
+
+impl AesStrength {
+    const fn salt_len(self) -> usize {
+        match self {
+            Self::Aes128 => 8,
+            Self::Aes192 => 12,
+            Self::Aes256 => 16,
+        }
+    }
+
+    const fn key_len(self) -> usize {
+        match self {
+            Self::Aes128 => 16,
+            Self::Aes192 => 24,
+            Self::Aes256 => 32,
+        }
+    }
+}
+
+impl AesCtr {
+    fn new(strength: AesStrength, key: &[u8]) -> Option<Self> {
+        let cipher = match strength {
+            AesStrength::Aes128 => {
+                AesCtrCipher::Aes128(Box::new(Aes128::new_from_slice(key).ok()?))
+            }
+
+            AesStrength::Aes192 => {
+                AesCtrCipher::Aes192(Box::new(Aes192::new_from_slice(key).ok()?))
+            }
+
+            AesStrength::Aes256 => {
+                AesCtrCipher::Aes256(Box::new(Aes256::new_from_slice(key).ok()?))
+            }
+        };
+
+        Some(Self {
+            cipher,
+            counter: 1,
+            keystream: [0; 16],
+            used: 16,
+        })
+    }
+
+    fn apply(&mut self, data: &mut [u8]) {
+        for byte in data {
+            if self.used == 16 {
+                let mut block = aes::Block::from(self.counter.to_le_bytes());
+
+                match &self.cipher {
+                    AesCtrCipher::Aes128(cipher) => cipher.encrypt_block(&mut block),
+                    AesCtrCipher::Aes192(cipher) => cipher.encrypt_block(&mut block),
+                    AesCtrCipher::Aes256(cipher) => cipher.encrypt_block(&mut block),
+                }
+
+                self.keystream.copy_from_slice(&block);
+                self.counter = self.counter.wrapping_add(1);
+                self.used = 0;
+            }
+
+            *byte ^= self.keystream[self.used];
+            self.used += 1;
+        }
+    }
+}
+
+impl<R: Read> AesZipReader<R> {
+    fn open(
+        path: &Path,
+        mut raw: R,
+        compressed_size: u64,
+        strength: AesStrength,
+        password: &[u8],
+    ) -> Result<Self> {
+        let salt_len = strength.salt_len();
+        let overhead = (salt_len + AES_VERIFY_LEN + AES_AUTH_LEN) as u64;
+        let damaged = |source| Error::damaged(path, source);
+
+        if compressed_size < overhead {
+            return Err(damaged(io::Error::from(io::ErrorKind::UnexpectedEof)));
+        }
+
+        let mut salt = vec![0; salt_len];
+        let mut verify = [0; AES_VERIFY_LEN];
+
+        raw.read_exact(&mut salt).map_err(damaged)?;
+        raw.read_exact(&mut verify).map_err(damaged)?;
+
+        let key_len = strength.key_len();
+        let mut derived = Zeroizing::new(vec![0; key_len * 2 + AES_VERIFY_LEN]);
+
+        pbkdf2_hmac_sha1(password, &salt, AES_ITERATIONS, &mut derived);
+
+        if !constant_time_eq(&derived[key_len * 2..], &verify) {
+            return Err(Error::WrongPassword {
+                path: path.to_path_buf(),
+            });
+        }
+
+        let ctr = AesCtr::new(strength, &derived[..key_len])
+            .ok_or_else(|| damaged(io::Error::from(io::ErrorKind::InvalidData)))?;
+        let mac = HmacSha1::new_from_slice(&derived[key_len..key_len * 2])
+            .map_err(|_| damaged(io::Error::from(io::ErrorKind::InvalidData)))?;
+
+        Ok(Self {
+            raw,
+            left: compressed_size - overhead,
+            ctr,
+            mac: Some(mac),
+            verified: false,
+        })
+    }
+
+    fn finish_auth(&mut self) -> io::Result<()> {
+        if self.verified {
+            return Ok(());
+        }
+
+        let mut tail = [0; 1024];
+
+        while self.left > 0 {
+            let wanted = usize::try_from(self.left)
+                .unwrap_or(usize::MAX)
+                .min(tail.len());
+            let read = self.raw.read(&mut tail[..wanted])?;
+
+            if read == 0 {
+                return Err(io::Error::from(io::ErrorKind::UnexpectedEof));
+            }
+
+            if let Some(mac) = &mut self.mac {
+                mac.update(&tail[..read]);
+            }
+
+            self.left -= read as u64;
+        }
+
+        let mut auth = [0; AES_AUTH_LEN];
+
+        self.raw.read_exact(&mut auth)?;
+
+        let expected = self
+            .mac
+            .take()
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, Changed))?
+            .finalize()
+            .into_bytes();
+
+        self.verified = true;
+
+        if !constant_time_eq(&expected[..AES_AUTH_LEN], &auth) {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, Changed));
+        }
+
+        Ok(())
+    }
+}
+
+impl<R: Read> Read for AesZipReader<R> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        if buffer.is_empty() {
+            return Ok(0);
+        }
+
+        if self.left == 0 {
+            self.finish_auth()?;
+            return Ok(0);
+        }
+
+        let wanted = usize::try_from(self.left)
+            .unwrap_or(usize::MAX)
+            .min(buffer.len());
+        let read = self.raw.read(&mut buffer[..wanted])?;
+
+        if read == 0 {
+            return Err(io::Error::from(io::ErrorKind::UnexpectedEof));
+        }
+
+        if let Some(mac) = &mut self.mac {
+            mac.update(&buffer[..read]);
+        }
+
+        self.ctr.apply(&mut buffer[..read]);
+        self.left -= read as u64;
+
+        if self.left == 0 {
+            self.finish_auth()?;
+        }
+
+        Ok(read)
+    }
+}
+
+impl<R: Read> Read for SharedAes<R> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        self.0.borrow_mut().read(buffer)
+    }
+}
+
+impl<R: Read, D: Read> Read for VerifiedAes<R, D> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        let read = self.decoder.read(buffer)?;
+
+        if read == 0 && !buffer.is_empty() {
+            self.aes.borrow_mut().finish_auth()?;
+        }
+
+        Ok(read)
+    }
+}
+
+impl<R: Read> ZipCryptoReader<R> {
+    fn open(path: &Path, mut raw: R, password: &[u8], check_byte: u8) -> Result<Self> {
+        let mut keys = [0x1234_5678_u32, 0x2345_6789, 0x3456_7890];
+
+        for byte in password {
+            zip_crypto_update(&mut keys, *byte);
+        }
+
+        let mut header = [0; ZIP_CRYPTO_HEADER_LEN];
+
+        raw.read_exact(&mut header)
+            .map_err(|source| Error::damaged(path, source))?;
+
+        for byte in &mut header {
+            let plain = *byte ^ zip_crypto_byte(&keys);
+
+            zip_crypto_update(&mut keys, plain);
+            *byte = plain;
+        }
+
+        if header[ZIP_CRYPTO_HEADER_LEN - 1] != check_byte {
+            return Err(Error::WrongPassword {
+                path: path.to_path_buf(),
+            });
+        }
+
+        Ok(Self { raw, keys })
+    }
+}
+
+impl<R: Read> Read for ZipCryptoReader<R> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        let read = self.raw.read(buffer)?;
+
+        for byte in &mut buffer[..read] {
+            let plain = *byte ^ zip_crypto_byte(&self.keys);
+
+            zip_crypto_update(&mut self.keys, plain);
+            *byte = plain;
+        }
+
+        Ok(read)
+    }
+}
 
 impl<R: Read> Read for Checked<R> {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
@@ -105,28 +420,174 @@ pub(crate) fn end_of_the_directory(file: &mut File) -> io::Result<Option<u64>> {
     Ok(Some(entries.max(u64::from_le_bytes(held))))
 }
 
-pub(crate) fn listed(path: &Path, file: File, reading: &Reading) -> Result<Vec<Listed>> {
+pub(crate) fn list_each(
+    path: &Path,
+    file: File,
+    reading: &Reading,
+    each: &mut dyn FnMut(Listed) -> bool,
+) -> Result<()> {
     let mut zip = opened(path, file, reading)?;
 
-    (0..zip.len())
-        .map(|at| {
-            let about = about(path, &mut zip, at)?;
+    for at in 0..zip.len() {
+        if reading.watching.is_stopped() {
+            return Err(Error::Stopped);
+        }
 
-            Ok(Listed {
-                name: PathBuf::from(about.name),
-                size: about.size,
-                changed: about.changed,
-                sort: about.sort,
-                is_locked: about.is_locked,
-            })
-        })
-        .collect()
+        let about = about(path, &mut zip, at)?;
+
+        let keep_going = each(Listed {
+            name: PathBuf::from(about.name),
+            size: about.size,
+            packed_size: Some(about.packed_size),
+            changed: about.changed,
+            sort: about.sort,
+            runs: about.runs,
+            is_locked: about.is_locked,
+        });
+
+        if !keep_going {
+            break;
+        }
+    }
+
+    Ok(())
 }
 
-pub(crate) fn unpack(tree: &mut Tree, path: &Path, file: File, reading: &Reading) -> Result<()> {
-    const RUNS: u32 = 0o111;
-    const LONGEST_TARGET: u64 = 4096;
+pub(crate) fn unpack(
+    tree: &mut Tree,
+    path: &Path,
+    file: File,
+    reading: &Reading,
+    wanted: Option<&dyn Fn(&Path) -> bool>,
+) -> Result<()> {
+    let mut zip = opened(path, file, reading)?;
 
+    let all: Vec<About> = (0..zip.len())
+        .map(|at| about(path, &mut zip, at))
+        .collect::<Result<_>>()?;
+
+    let mut chosen = Vec::with_capacity(all.len());
+
+    for (at, about) in all.iter().enumerate() {
+        let unsafe_name = || Error::UnsafeName {
+            path: path.to_path_buf(),
+            name: about.name.clone(),
+        };
+        let Some(place) =
+            placed(about.name.as_bytes(), Splits::AtBothSlashes).map_err(|_| unsafe_name())?
+        else {
+            if about.sort == Sort::Folder {
+                continue;
+            }
+
+            return Err(unsafe_name());
+        };
+
+        if wanted.is_none_or(|pred| pred(&place)) {
+            chosen.push((at, about, place));
+        }
+    }
+
+    if reading.password.is_none() && chosen.iter().any(|(_, about, _)| about.is_locked) {
+        return Err(Error::NeedsPassword {
+            path: path.to_path_buf(),
+        });
+    }
+
+    let whole = chosen
+        .iter()
+        .filter(|(_, about, _)| about.sort == Sort::File)
+        .fold(0_u64, |whole, (_, about, _)| {
+            whole.saturating_add(about.size)
+        });
+
+    reading.watching.expect(whole);
+
+    for (at, about, place) in chosen {
+        match about.sort {
+            Sort::Folder => tree.folder(&place, about.changed)?,
+            Sort::Other => tree.leave_out(&place, Why::Device)?,
+
+            Sort::Link => {
+                let is_zip_crypto = about.is_locked && about.aes.is_none();
+                let mut target = Vec::new();
+
+                entry_reader(path, &mut zip, at, about, reading)?
+                    .take(LONGEST_TARGET)
+                    .read_to_end(&mut target)
+                    .map_err(|source| failed_to_read(path, is_zip_crypto, source))?;
+                tree.link(place, target, about.changed)?;
+            }
+
+            Sort::File => {
+                let is_zip_crypto = about.is_locked && about.aes.is_none();
+                let source = entry_reader(path, &mut zip, at, about, reading)?;
+                let mut source = Followed::counting(source, reading.watching);
+
+                tree.file(&place, about.changed, about.runs, &mut source, &|source| {
+                    failed_to_read(path, is_zip_crypto, source)
+                })?;
+            }
+        }
+    }
+
+    Ok(())
+}
+
+pub(crate) fn read_entries(
+    path: &Path,
+    file: File,
+    wanted: &dyn Fn(&Path) -> bool,
+    reading: &Reading,
+    most_per_file: u64,
+    most_total: u64,
+) -> Result<Vec<(PathBuf, Vec<u8>)>> {
+    let mut zip = opened(path, file, reading)?;
+    let mut left_total = most_total;
+    let mut found = Vec::new();
+
+    for at in 0..zip.len() {
+        if reading.watching.is_stopped() {
+            return Err(Error::Stopped);
+        }
+
+        let about = about(path, &mut zip, at)?;
+
+        if about.sort != Sort::File {
+            continue;
+        }
+
+        let Ok(Some(place)) = placed(about.name.as_bytes(), Splits::AtBothSlashes) else {
+            continue;
+        };
+
+        if !wanted(&place) {
+            continue;
+        }
+
+        let cap = most_per_file.min(left_total);
+
+        if cap == 0 {
+            break;
+        }
+
+        let is_zip_crypto = about.is_locked && about.aes.is_none();
+        let reader = entry_reader(path, &mut zip, at, &about, reading)?;
+        let mut bytes = Vec::new();
+
+        reader
+            .take(cap)
+            .read_to_end(&mut bytes)
+            .map_err(|source| failed_to_read(path, is_zip_crypto, source))?;
+
+        left_total = left_total.saturating_sub(bytes.len() as u64);
+        found.push((place, bytes));
+    }
+
+    Ok(found)
+}
+
+pub(crate) fn test(path: &Path, file: File, reading: &Reading) -> Result<u64> {
     let mut zip = opened(path, file, reading)?;
 
     let all: Vec<About> = (0..zip.len())
@@ -146,50 +607,53 @@ pub(crate) fn unpack(tree: &mut Tree, path: &Path, file: File, reading: &Reading
 
     reading.watching.expect(whole);
 
+    let mut files = 0_u64;
+    let mut scratch = vec![0; PIECE];
+
     for (at, about) in all.iter().enumerate() {
+        if reading.watching.is_stopped() {
+            return Err(Error::Stopped);
+        }
+
         let unsafe_name = || Error::UnsafeName {
             path: path.to_path_buf(),
             name: about.name.clone(),
         };
-        let Some(place) =
-            placed(about.name.as_bytes(), Splits::AtBothSlashes).map_err(|_| unsafe_name())?
-        else {
-            if about.sort == Sort::Folder {
-                continue;
-            }
+        let place =
+            placed(about.name.as_bytes(), Splits::AtBothSlashes).map_err(|_| unsafe_name())?;
 
+        if place.is_none() && about.sort != Sort::Folder {
             return Err(unsafe_name());
-        };
+        }
 
-        match about.sort {
-            Sort::Folder => tree.folder(&place, about.changed)?,
-            Sort::Other => tree.leave_out(&place, Why::Device)?,
+        if matches!(about.sort, Sort::File | Sort::Link) {
+            let is_zip_crypto = about.is_locked && about.aes.is_none();
+            let mut source = Followed::counting(
+                entry_reader(path, &mut zip, at, about, reading)?,
+                reading.watching,
+            );
 
-            Sort::Link => {
-                let is_zip_crypto = about.is_locked && !is_aes(&mut zip, at);
-                let mut target = Vec::new();
+            loop {
+                if reading.watching.is_stopped() {
+                    return Err(Error::Stopped);
+                }
 
-                entry_reader(path, &mut zip, at, about, reading)?
-                    .take(LONGEST_TARGET)
-                    .read_to_end(&mut target)
+                let read = source
+                    .read(&mut scratch)
                     .map_err(|source| failed_to_read(path, is_zip_crypto, source))?;
-                tree.link(place, target, about.changed)?;
+
+                if read == 0 {
+                    break;
+                }
             }
 
-            Sort::File => {
-                let runs = about.mode.is_some_and(|mode| mode & RUNS != 0);
-                let is_zip_crypto = about.is_locked && !is_aes(&mut zip, at);
-                let source = entry_reader(path, &mut zip, at, about, reading)?;
-                let mut source = Followed::counting(source, reading.watching);
-
-                tree.file(&place, about.changed, runs, &mut source, &|source| {
-                    failed_to_read(path, is_zip_crypto, source)
-                })?;
+            if about.sort == Sort::File {
+                files += 1;
             }
         }
     }
 
-    Ok(())
+    Ok(files)
 }
 
 pub(crate) fn zip_fault(path: &Path, source: ZipError) -> Error {
@@ -224,12 +688,14 @@ fn opened<'a>(path: &Path, mut file: File, reading: &Reading<'a>) -> Result<Zipp
 
 fn about(path: &Path, zip: &mut Zipped, at: usize) -> Result<About> {
     const MARKED_AS_UTF8: u16 = 1 << 11;
+    const DATA_DESCRIPTOR: u16 = 1 << 3;
 
     let entry = zip
         .by_index_raw(at)
         .map_err(|source| zip_fault(path, source))?;
 
-    let is_marked = entry.flags().as_u16() & MARKED_AS_UTF8 != 0;
+    let flags = entry.flags().as_u16();
+    let is_marked = flags & MARKED_AS_UTF8 != 0;
     let name = decoded(entry.name_raw(), is_marked);
     let mode = entry.unix_mode();
     let is_folder = name.ends_with(['/', '\\']);
@@ -247,18 +713,57 @@ fn about(path: &Path, zip: &mut Zipped, at: usize) -> Result<About> {
             .map(|seconds| i64::from(seconds.cast_signed())),
         _ => None,
     });
-    let changed = kept.or_else(|| entry.last_modified().and_then(seconds_of));
+    let modified = entry.last_modified();
+
+    let changed = kept.or_else(|| modified.and_then(seconds_of));
+    let dos_time = modified.as_ref().map_or(0, zip::DateTime::timepart);
+    let aes = entry.extra_data().and_then(|extra| aes_extra(&extra));
 
     Ok(About {
         name,
         size: entry.size(),
+        packed_size: entry.compressed_size(),
         changed,
-        mode,
+        runs: mode.is_some_and(|mode| mode & RUNS != 0),
         sort,
         method: entry.compression(),
         crc: entry.crc32(),
+        dos_time,
+        has_data_descriptor: flags & DATA_DESCRIPTOR != 0,
         is_locked: entry.encrypted(),
+        aes,
     })
+}
+
+fn aes_extra(mut extra: &[u8]) -> Option<(u16, AesStrength)> {
+    while extra.len() >= 4 {
+        let id = u16::from_le_bytes([extra[0], extra[1]]);
+        let len = usize::from(u16::from_le_bytes([extra[2], extra[3]]));
+
+        extra = &extra[4..];
+
+        if extra.len() < len {
+            return None;
+        }
+
+        let body = &extra[..len];
+
+        extra = &extra[len..];
+
+        if id == AES_EXTRA_ID && body.len() >= 7 && &body[2..4] == b"AE" {
+            let version = u16::from_le_bytes([body[0], body[1]]);
+            let strength = match body[4] {
+                1 => AesStrength::Aes128,
+                2 => AesStrength::Aes192,
+                3 => AesStrength::Aes256,
+                _ => return None,
+            };
+
+            return Some((version, strength));
+        }
+    }
+
+    None
 }
 
 fn seconds_of(local: zip::DateTime) -> Option<i64> {
@@ -281,11 +786,6 @@ fn seconds_of(local: zip::DateTime) -> Option<i64> {
     )
 }
 
-fn is_aes(zip: &mut Zipped, at: usize) -> bool {
-    zip.get_aes_verification_key_and_salt(at)
-        .is_ok_and(|aes| aes.is_some())
-}
-
 fn failed_to_read(path: &Path, is_zip_crypto: bool, source: io::Error) -> Error {
     if is_zip_crypto && source.kind() != io::ErrorKind::OutOfMemory {
         return Error::WrongPassword {
@@ -304,18 +804,6 @@ fn entry_reader<'z>(
     reading: &Reading,
 ) -> Result<Box<dyn Read + 'z>> {
     let fault = |source| zip_fault(path, source);
-
-    if about.is_locked {
-        let password = reading.password.ok_or_else(|| Error::NeedsPassword {
-            path: path.to_path_buf(),
-        })?;
-        let entry = zip
-            .by_index_decrypt(at, password.reveal().as_bytes())
-            .map_err(fault)?;
-
-        return Ok(Box::new(entry));
-    }
-
     let method = about.method;
     let is_read_here = [
         CompressionMethod::LZMA,
@@ -324,26 +812,91 @@ fn entry_reader<'z>(
     ]
     .contains(&method);
 
+    if about.is_locked {
+        let password = reading.password.ok_or_else(|| Error::NeedsPassword {
+            path: path.to_path_buf(),
+        })?;
+
+        if !is_read_here {
+            let entry = zip
+                .by_index_decrypt(at, password.reveal().as_bytes())
+                .map_err(fault)?;
+
+            return Ok(Box::new(entry));
+        }
+
+        let raw = zip.by_index_raw(at).map_err(fault)?;
+
+        if let Some((version, strength)) = about.aes {
+            let aes = Rc::new(RefCell::new(AesZipReader::open(
+                path,
+                raw,
+                about.packed_size,
+                strength,
+                password.reveal().as_bytes(),
+            )?));
+            let decoded = decode_here(path, method, SharedAes(Rc::clone(&aes)), about.size)?;
+
+            let verified = VerifiedAes {
+                decoder: decoded,
+                aes,
+            };
+
+            if version == 2 {
+                return Ok(Box::new(verified));
+            }
+
+            return Ok(Box::new(Checked {
+                inner: verified,
+                seen: crc32fast::Hasher::new(),
+                wanted: about.crc,
+            }));
+        }
+
+        let check_byte = if about.has_data_descriptor {
+            (about.dos_time >> 8) as u8
+        } else {
+            (about.crc >> 24) as u8
+        };
+        let decrypted = ZipCryptoReader::open(path, raw, password.reveal().as_bytes(), check_byte)?;
+        let decoded = decode_here(path, method, decrypted, about.size)?;
+
+        return Ok(Box::new(Checked {
+            inner: decoded,
+            seen: crc32fast::Hasher::new(),
+            wanted: about.crc,
+        }));
+    }
+
     if !is_read_here {
         return Ok(Box::new(zip.by_index(at).map_err(fault)?));
     }
 
     let raw = zip.by_index_raw(at).map_err(fault)?;
-    let damaged = |source| Error::damaged(path, source);
-
-    let decoded: Box<dyn Read + 'z> = if method == CompressionMethod::LZMA {
-        Box::new(lzma(path, raw, about.size)?)
-    } else if method == CompressionMethod::XZ {
-        squeezed(Squeeze::Xz, raw).map_err(damaged)?
-    } else {
-        squeezed(Squeeze::Zstd, raw).map_err(damaged)?
-    };
+    let decoded = decode_here(path, method, raw, about.size)?;
 
     Ok(Box::new(Checked {
         inner: decoded,
         seen: crc32fast::Hasher::new(),
         wanted: about.crc,
     }))
+}
+
+fn decode_here<'z, R: Read + 'z>(
+    path: &Path,
+    method: CompressionMethod,
+    raw: R,
+    size: u64,
+) -> Result<Box<dyn Read + 'z>> {
+    let damaged = |source| Error::damaged(path, source);
+
+    if method == CompressionMethod::LZMA {
+        Ok(Box::new(lzma(path, raw, size)?))
+    } else if method == CompressionMethod::XZ {
+        squeezed(Squeeze::Xz, raw).map_err(damaged)
+    } else {
+        squeezed(Squeeze::Zstd, raw).map_err(damaged)
+    }
 }
 
 fn lzma<R: Read>(path: &Path, mut raw: R, size: u64) -> Result<lzma_rust2::LzmaReader<R>> {
@@ -365,4 +918,68 @@ fn lzma<R: Read>(path: &Path, mut raw: R, size: u64) -> Result<lzma_rust2::LzmaR
     }
 
     lzma_rust2::LzmaReader::new_with_props(raw, size, properties, dictionary, None).map_err(damaged)
+}
+
+fn pbkdf2_hmac_sha1(password: &[u8], salt: &[u8], iterations: u32, output: &mut [u8]) {
+    const HASH_LEN: usize = 20;
+
+    let Ok(base) = HmacSha1::new_from_slice(password) else {
+        return;
+    };
+
+    for (block_index, chunk) in output.chunks_mut(HASH_LEN).enumerate() {
+        let mut mac = base.clone();
+
+        mac.update(salt);
+        mac.update(&((block_index + 1) as u32).to_be_bytes());
+
+        let mut u = mac.finalize().into_bytes();
+
+        let mut acc = u;
+
+        for _ in 1..iterations {
+            let mut mac = base.clone();
+
+            mac.update(&u);
+            u = mac.finalize().into_bytes();
+
+            for (dst, src) in acc.iter_mut().zip(u.iter()) {
+                *dst ^= *src;
+            }
+        }
+
+        chunk.copy_from_slice(&acc[..chunk.len()]);
+    }
+}
+
+fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
+    if left.len() != right.len() {
+        return false;
+    }
+
+    left.iter()
+        .zip(right.iter())
+        .fold(0_u8, |diff, (a, b)| diff | (a ^ b))
+        == 0
+}
+
+fn zip_crypto_update(keys: &mut [u32; 3], byte: u8) {
+    let crc = |state: u32, input: u8| {
+        (0..8).fold(state ^ u32::from(input), |state, _| {
+            (state >> 1) ^ (0xedb8_8320 * (state & 1))
+        })
+    };
+
+    keys[0] = crc(keys[0], byte);
+    keys[1] = keys[1]
+        .wrapping_add(keys[0] & 0xff)
+        .wrapping_mul(134_775_813)
+        .wrapping_add(1);
+    keys[2] = crc(keys[2], (keys[1] >> 24) as u8);
+}
+
+fn zip_crypto_byte(keys: &[u32; 3]) -> u8 {
+    let mixed = (keys[2] | 2) & 0xffff;
+
+    ((mixed * (mixed ^ 1)) >> 8) as u8
 }

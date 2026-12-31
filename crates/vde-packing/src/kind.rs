@@ -72,6 +72,17 @@ impl Kind {
             Self::Zip | Self::SevenZip | Self::Tar | Self::Rar => None,
         }
     }
+
+    pub const fn can_edit(self) -> bool {
+        matches!(
+            self,
+            Self::Zip | Self::SevenZip | Self::Tar | Self::TarGzip | Self::TarXz | Self::TarBzip2
+        )
+    }
+
+    pub const fn supports_password(self) -> bool {
+        matches!(self, Self::Zip | Self::SevenZip)
+    }
 }
 
 fn first_block(source: impl Read) -> io::Result<Vec<u8>> {

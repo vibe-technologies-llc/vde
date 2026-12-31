@@ -126,9 +126,11 @@ pub fn told(error: &vde_packing::Error) -> String {
         Packing::Changed { path } => words::changed_while_packed(path.display()),
         Packing::NameNotText { path } => words::name_not_text(path.display()),
 
-        Packing::ZipNotWritten { path, .. } | Packing::SevenZipNotWritten { path, .. } => {
-            words::not_packed(path.display())
-        }
+        Packing::ZipNotWritten { path, .. }
+        | Packing::SevenZipNotWritten { path, .. }
+        | Packing::CannotEdit { path } => words::not_packed(path.display()),
+
+        Packing::PasswordNotSupported { .. } => words::not_packed(""),
 
         Packing::Read { path, .. } => words::could_not_read(path.display()),
         Packing::Written { path, .. } => words::could_not_write(path.display()),

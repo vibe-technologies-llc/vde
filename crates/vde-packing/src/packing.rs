@@ -2,7 +2,7 @@ use std::{
     collections::HashSet,
     ffi::{OsStr, OsString},
     fs::{self, File},
-    io::{self, BufWriter, Read, Write},
+    io::{self, BufReader, BufWriter, Read, Seek, Write},
     os::unix::{
         ffi::{OsStrExt, OsStringExt},
         fs::{MetadataExt, PermissionsExt},
@@ -10,20 +10,30 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use bzip2::{Compression as BzipLevel, write::BzEncoder};
 use flate2::{Compression, write::GzEncoder};
 use jiff::{Timestamp, tz::TimeZone};
 use lzma_rust2::{XzOptions, XzWriter};
 use rustix::fs::{CWD, Mode, OFlags, ResolveFlags, fchown, openat2};
 use serde::{Deserialize, Serialize};
-use sevenz_rust2::{ArchiveEntry, ArchiveWriter, NtTime};
-use zip::{CompressionMethod, ZipWriter, result::ZipError, write::FullFileOptions};
+use sevenz_rust2::{
+    ArchiveEntry, ArchiveReader, ArchiveWriter, EntryDecision, NtTime, Password,
+    encoder_options::{AesEncoderOptions, Lzma2Options},
+};
+use vde_core::Secret;
+use zip::{
+    AesMode, CompressionMethod, ZipArchive, ZipWriter, result::ZipError, write::FullFileOptions,
+};
 
 use crate::{
     error::{Error, Result},
-    tar::{TarEntry, TarSort, TarWriter},
-    tree::{LeftOut, PIECE, Why},
-    unpacking::Owner,
-    watching::{HeldUp, Watching},
+    kind::Kind,
+    names::{Splits, decoded, placed},
+    tar::{TarEntry, TarReader, TarSort, TarWriter},
+    tree::{LeftOut, MOST_MEMORY, PIECE, Why},
+    unpacking::{Owner, Reading, SparseReader, told, unsqueezed},
+    watching::{Followed, HeldUp, Unwatched, Watching},
+    zipped::{end_of_the_directory, zip_fault},
 };
 
 const LINK_MODE: u32 = 0o120_000;
@@ -37,6 +47,37 @@ pub enum Format {
     TarGzip,
     TarXz,
     SevenZip,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+pub enum Level {
+    Fast,
+    #[default]
+    Normal,
+    Small,
+}
+
+#[derive(Clone, Copy)]
+pub struct Packing<'a> {
+    pub format: Format,
+    pub level: Level,
+    pub password: Option<&'a Secret>,
+    pub owner: Option<Owner>,
+    pub watching: &'a dyn Watching,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Change {
+    Add {
+        sources: Vec<PathBuf>,
+        into: PathBuf,
+    },
+    Remove(Vec<PathBuf>),
+    Rename {
+        from: PathBuf,
+        to: PathBuf,
+    },
+    NewFolder(PathBuf),
 }
 
 #[derive(Debug)]
@@ -75,6 +116,21 @@ enum Fault {
     Read(io::Error),
 }
 
+struct Plan {
+    removed: Vec<PathBuf>,
+    renames: Vec<(PathBuf, PathBuf)>,
+    new_folders: Vec<PathBuf>,
+    additions: Vec<(Vec<PathBuf>, PathBuf)>,
+}
+
+struct EditJob<'a> {
+    archive: &'a Path,
+    to: &'a Path,
+    plan: &'a Plan,
+    reading: &'a Reading<'a>,
+    level: Level,
+}
+
 impl Format {
     pub const ALL: [Self; 4] = [Self::Zip, Self::TarGzip, Self::TarXz, Self::SevenZip];
 
@@ -85,6 +141,112 @@ impl Format {
             Self::TarXz => ".tar.xz",
             Self::SevenZip => ".7z",
         }
+    }
+
+    pub const fn supports_password(self) -> bool {
+        matches!(self, Self::Zip | Self::SevenZip)
+    }
+}
+
+impl Default for Packing<'_> {
+    fn default() -> Self {
+        Self {
+            format: Format::Zip,
+            level: Level::Normal,
+            password: None,
+            owner: None,
+            watching: &Unwatched,
+        }
+    }
+}
+
+impl Level {
+    const fn zip_level(self) -> i64 {
+        match self {
+            Self::Fast => 1,
+            Self::Normal => 6,
+            Self::Small => 9,
+        }
+    }
+
+    const fn gzip(self) -> Compression {
+        match self {
+            Self::Fast => Compression::fast(),
+            Self::Normal => Compression::new(6),
+            Self::Small => Compression::best(),
+        }
+    }
+
+    const fn xz_preset(self) -> u32 {
+        match self {
+            Self::Fast => 1,
+            Self::Normal => 6,
+            Self::Small => 9,
+        }
+    }
+
+    const fn bzip2(self) -> BzipLevel {
+        match self {
+            Self::Fast => BzipLevel::fast(),
+            Self::Normal => BzipLevel::new(6),
+            Self::Small => BzipLevel::best(),
+        }
+    }
+
+    const fn seven_level(self) -> u32 {
+        match self {
+            Self::Fast => 1,
+            Self::Normal => 5,
+            Self::Small => 9,
+        }
+    }
+}
+
+impl Plan {
+    fn of(changes: &[Change]) -> Self {
+        let mut plan = Self {
+            removed: Vec::new(),
+            renames: Vec::new(),
+            new_folders: Vec::new(),
+            additions: Vec::new(),
+        };
+
+        for change in changes {
+            match change {
+                Change::Remove(paths) => plan.removed.extend(paths.iter().cloned()),
+                Change::Rename { from, to } => plan.renames.push((from.clone(), to.clone())),
+                Change::NewFolder(folder) => plan.new_folders.push(folder.clone()),
+
+                Change::Add { sources, into } => {
+                    plan.additions.push((sources.clone(), into.clone()));
+                }
+            }
+        }
+
+        plan
+    }
+
+    fn is_removed(&self, place: &Path) -> bool {
+        self.removed
+            .iter()
+            .any(|removed| place == removed || place.starts_with(removed))
+    }
+
+    fn renamed(&self, place: &Path) -> Option<PathBuf> {
+        let mut current = place.to_path_buf();
+        let mut changed = false;
+
+        for (from, to) in &self.renames {
+            if current == *from {
+                current = to.clone();
+                changed = true;
+            } else if let Ok(rest) = current.strip_prefix(from) {
+                current = to.join(rest);
+                changed = true;
+            }
+        }
+
+        changed.then_some(current)
     }
 }
 
@@ -243,24 +405,104 @@ pub fn pack(
     owner: Option<Owner>,
     watching: &dyn Watching,
 ) -> Result<Vec<LeftOut>> {
+    pack_with(
+        sources,
+        to,
+        &Packing {
+            format,
+            level: Level::Normal,
+            password: None,
+            owner,
+            watching,
+        },
+    )
+}
+
+pub fn pack_with(sources: &[PathBuf], to: &Path, packing: &Packing) -> Result<Vec<LeftOut>> {
+    if packing.password.is_some() && !packing.format.supports_password() {
+        return Err(Error::PasswordNotSupported {
+            format: packing.format,
+        });
+    }
+
     let written = |source| Error::written(to, source);
     let made = File::create_new(to).map_err(written)?;
 
-    let given = match owner.map(Owner::ids) {
+    let given = match packing.owner.map(Owner::ids) {
         Some((person, group)) => {
             fchown(&made, person, group).map_err(|errno| written(errno.into()))
         }
 
         None => Ok(()),
     };
-    let packed = given.and_then(|()| packed_into(made, sources, to, format, watching));
+    let packed = given.and_then(|()| packed_into(made, sources, to, packing));
 
     if packed.is_err() {
         let _ = fs::remove_file(to);
     }
 
     packed.map_err(|error| {
-        if watching.is_stopped() {
+        if packing.watching.is_stopped() {
+            Error::Stopped
+        } else {
+            error
+        }
+    })
+}
+
+pub fn edit(
+    archive: &Path,
+    to: &Path,
+    changes: &[Change],
+    reading: &Reading,
+    level: Level,
+) -> Result<Vec<LeftOut>> {
+    let (file, kind) = told(archive)?;
+
+    if !kind.can_edit() {
+        return Err(Error::CannotEdit {
+            path: archive.to_path_buf(),
+        });
+    }
+
+    let written = |source| Error::written(to, source);
+    let made = File::create_new(to).map_err(written)?;
+
+    let given = match reading.owner.map(Owner::ids) {
+        Some((person, group)) => {
+            fchown(&made, person, group).map_err(|errno| written(errno.into()))
+        }
+
+        None => Ok(()),
+    };
+    let plan = Plan::of(changes);
+    let job = EditJob {
+        archive,
+        to,
+        plan: &plan,
+        reading,
+        level,
+    };
+
+    let edited = given.and_then(|()| match kind {
+        Kind::Zip => edit_zip(&job, file, made),
+        Kind::SevenZip => edit_seven(&job, file, made),
+
+        Kind::Tar | Kind::TarGzip | Kind::TarXz | Kind::TarBzip2 => {
+            edit_tar(&job, file, kind, made)
+        }
+
+        _ => Err(Error::CannotEdit {
+            path: archive.to_path_buf(),
+        }),
+    });
+
+    if edited.is_err() {
+        let _ = fs::remove_file(to);
+    }
+
+    edited.map_err(|error| {
+        if reading.watching.is_stopped() {
             Error::Stopped
         } else {
             error
@@ -272,8 +514,7 @@ fn packed_into(
     made: File,
     sources: &[PathBuf],
     to: &Path,
-    format: Format,
-    watching: &dyn Watching,
+    packing: &Packing,
 ) -> Result<Vec<LeftOut>> {
     let written = |source| Error::written(to, source);
     let about = made.metadata().map_err(written)?;
@@ -281,7 +522,7 @@ fn packed_into(
         items: Vec::new(),
         left_out: Vec::new(),
         made: (about.dev(), about.ino()),
-        watching,
+        watching: packing.watching,
     };
     let mut taken = HashSet::new();
 
@@ -292,28 +533,33 @@ fn packed_into(
         gathered.take(path, name)?;
     }
 
-    watching.expect(gathered.items.iter().map(|item| item.size).sum());
+    packing
+        .watching
+        .expect(gathered.items.iter().map(|item| item.size).sum());
 
     let items = &gathered.items;
 
-    match format {
-        Format::Zip => write_zip(items, made, to, watching)?,
-        Format::SevenZip => write_seven(items, made, to, watching)?,
+    match packing.format {
+        Format::Zip => write_zip(items, made, to, packing)?,
+        Format::SevenZip => write_seven(items, made, to, packing)?,
 
         Format::TarGzip => {
-            let squeezed = GzEncoder::new(BufWriter::new(made), Compression::default());
+            let squeezed = GzEncoder::new(BufWriter::new(made), packing.level.gzip());
 
-            write_tar(items, TarWriter::new(squeezed), to, watching)?
+            write_tar(items, TarWriter::new(squeezed), to, packing.watching)?
                 .finish()
                 .and_then(|mut file| file.flush())
                 .map_err(written)?;
         }
 
         Format::TarXz => {
-            let squeezed =
-                XzWriter::new(BufWriter::new(made), XzOptions::with_preset(6)).map_err(written)?;
+            let squeezed = XzWriter::new(
+                BufWriter::new(made),
+                XzOptions::with_preset(packing.level.xz_preset()),
+            )
+            .map_err(written)?;
 
-            write_tar(items, TarWriter::new(squeezed), to, watching)?
+            write_tar(items, TarWriter::new(squeezed), to, packing.watching)?
                 .finish()
                 .and_then(|mut file| file.flush())
                 .map_err(written)?;
@@ -321,6 +567,535 @@ fn packed_into(
     }
 
     Ok(gathered.left_out)
+}
+
+fn gather_additions(
+    made: &File,
+    to: &Path,
+    plan: &Plan,
+    existing: &mut HashSet<Vec<u8>>,
+    watching: &dyn Watching,
+) -> Result<(Vec<Item>, Vec<LeftOut>)> {
+    let about = made
+        .metadata()
+        .map_err(|source| Error::written(to, source))?;
+    let mut gathered = Gathered {
+        items: Vec::new(),
+        left_out: Vec::new(),
+        made: (about.dev(), about.ino()),
+        watching,
+    };
+
+    for (sources, into) in &plan.additions {
+        let prefix = normalized_prefix(into);
+
+        for source in sources {
+            let (path, name) = without_links_above(source)?;
+            let base = if prefix.is_empty() {
+                name
+            } else {
+                let mut combined = OsString::from(&prefix);
+
+                combined.push("/");
+                combined.push(&name);
+                combined
+            };
+            let free = free_name(&base, existing);
+
+            gathered.take(path, free)?;
+        }
+    }
+
+    Ok((gathered.items, gathered.left_out))
+}
+
+fn normalized_prefix(path: &Path) -> OsString {
+    let raw = path.as_os_str().as_bytes();
+    let trimmed = raw
+        .strip_prefix(b"/")
+        .unwrap_or(raw)
+        .strip_suffix(b"/")
+        .unwrap_or(raw.strip_prefix(b"/").unwrap_or(raw));
+
+    OsString::from_vec(trimmed.to_vec())
+}
+
+fn edit_zip(job: &EditJob<'_>, mut file: File, made: File) -> Result<Vec<LeftOut>> {
+    const MARKED_AS_UTF8: u16 = 1 << 11;
+
+    let (archive, to, plan, reading) = (job.archive, job.to, job.plan, job.reading);
+
+    let entries = end_of_the_directory(&mut file)
+        .and_then(|entries| file.seek(io::SeekFrom::Start(0)).map(|_| entries))
+        .map_err(|source| Error::read(archive, source))?;
+
+    if entries.is_some_and(|entries| entries > reading.limits.most_entries) {
+        return Err(Error::TooMany {
+            path: archive.to_path_buf(),
+            most: reading.limits.most_entries,
+        });
+    }
+
+    let mut src = ZipArchive::new(BufReader::new(Followed::stoppable(file, reading.watching)))
+        .map_err(|source| zip_fault(archive, source))?;
+    let mut existing = HashSet::new();
+    let mut keep = Vec::new();
+
+    for at in 0..src.len() {
+        let entry = src
+            .by_index_raw(at)
+            .map_err(|source| zip_fault(archive, source))?;
+        let is_marked = entry.flags().as_u16() & MARKED_AS_UTF8 != 0;
+
+        let name = decoded(entry.name_raw(), is_marked);
+        let is_folder = name.ends_with(['/', '\\']);
+        let unsafe_name = || Error::UnsafeName {
+            path: archive.to_path_buf(),
+            name: name.clone(),
+        };
+
+        let Some(place) =
+            placed(name.as_bytes(), Splits::AtBothSlashes).map_err(|_| unsafe_name())?
+        else {
+            if is_folder {
+                continue;
+            }
+
+            return Err(unsafe_name());
+        };
+
+        if plan.is_removed(&place) {
+            continue;
+        }
+
+        let renamed = plan.renamed(&place);
+        let final_place = renamed.as_deref().unwrap_or(&place);
+
+        existing.insert(final_place.as_os_str().as_bytes().to_vec());
+        keep.push((at, renamed, is_folder));
+    }
+
+    let (items, left_out) = gather_additions(&made, to, plan, &mut existing, reading.watching)?;
+
+    if reading.password.is_some() {
+        let mut writer = ZipWriter::new_stream(BufWriter::new(made));
+
+        write_zip_edits(job, &mut src, &mut writer, &keep, &items)?;
+        writer
+            .finish()
+            .map_err(|source| zip_not_written(to, source))?
+            .into_inner()
+            .flush()
+            .map_err(|source| Error::written(to, source))?;
+    } else {
+        let mut writer = ZipWriter::new(BufWriter::new(made));
+
+        write_zip_edits(job, &mut src, &mut writer, &keep, &items)?;
+        writer
+            .finish()
+            .map_err(|source| zip_not_written(to, source))?
+            .flush()
+            .map_err(|source| Error::written(to, source))?;
+    }
+
+    Ok(left_out)
+}
+
+fn write_zip_edits<R: Read + Seek, W: Write + Seek>(
+    job: &EditJob<'_>,
+    src: &mut ZipArchive<R>,
+    writer: &mut ZipWriter<W>,
+    keep: &[(usize, Option<PathBuf>, bool)],
+    items: &[Item],
+) -> Result<()> {
+    let (to, plan, reading) = (job.to, job.plan, job.reading);
+    let fault = |source| zip_not_written(to, source);
+
+    for (at, renamed, is_folder) in keep {
+        if reading.watching.is_stopped() {
+            return Err(Error::Stopped);
+        }
+
+        let raw = src
+            .by_index_raw(*at)
+            .map_err(|source| zip_not_written(to, source))?;
+
+        match renamed {
+            Some(new_place) => {
+                let mut new_name = new_place.to_string_lossy().into_owned();
+
+                if *is_folder && !new_name.ends_with('/') {
+                    new_name.push('/');
+                }
+
+                writer.raw_copy_file_rename(raw, new_name).map_err(fault)?;
+            }
+
+            None => writer.raw_copy_file(raw).map_err(fault)?,
+        }
+    }
+
+    for folder in &plan.new_folders {
+        let mut name = folder.to_string_lossy().into_owned();
+
+        if !name.ends_with('/') {
+            name.push('/');
+        }
+
+        let options = FullFileOptions::default()
+            .compression_method(CompressionMethod::Deflated)
+            .unix_permissions(0o755);
+
+        writer.add_directory(name, options).map_err(fault)?;
+    }
+
+    write_zip_items(
+        writer,
+        items,
+        to,
+        job.level,
+        reading.password,
+        reading.watching,
+    )
+}
+
+fn edit_tar(job: &EditJob<'_>, file: File, kind: Kind, made: File) -> Result<Vec<LeftOut>> {
+    let (archive, to, plan, reading, level) =
+        (job.archive, job.to, job.plan, job.reading, job.level);
+    let written = |source| Error::written(to, source);
+    let about = made.metadata().map_err(written)?;
+    let (dev, ino) = (about.dev(), about.ino());
+    let mut existing = HashSet::new();
+
+    let run = |writer: &mut dyn Write| -> Result<Vec<LeftOut>> {
+        let mut tar_out = TarWriter::new(writer);
+        let damaged = |source| Error::damaged(archive, source);
+        let mut tar_in = TarReader::new(unsqueezed(archive, file, kind, reading.watching)?);
+        let mut piece = vec![0; PIECE];
+
+        while let Some(entry) = tar_in.next_entry().map_err(damaged)? {
+            if reading.watching.is_stopped() {
+                return Err(Error::Stopped);
+            }
+
+            let unsafe_name = || Error::UnsafeName {
+                path: archive.to_path_buf(),
+                name: String::from_utf8_lossy(&entry.name).into_owned(),
+            };
+            let Some(place) = placed(&entry.name, Splits::AtSlashes).map_err(|_| unsafe_name())?
+            else {
+                if entry.sort == TarSort::Folder {
+                    continue;
+                }
+
+                return Err(unsafe_name());
+            };
+
+            if plan.is_removed(&place) {
+                continue;
+            }
+
+            let final_place = plan.renamed(&place).unwrap_or(place);
+            let mut out_name = final_place.as_os_str().as_bytes().to_vec();
+
+            if entry.sort == TarSort::Folder && !out_name.ends_with(b"/") {
+                out_name.push(b'/');
+            }
+
+            existing.insert(final_place.as_os_str().as_bytes().to_vec());
+
+            let out_entry = TarEntry {
+                name: out_name,
+                sort: entry.sort,
+                link: entry.link.clone(),
+                size: entry.size,
+                stored_size: entry.size,
+                mode: entry.mode,
+                changed: entry.changed,
+                sparse: None,
+            };
+
+            tar_out.begin(&out_entry).map_err(written)?;
+
+            if entry.sort == TarSort::File {
+                if let Some(sparse) = entry.sparse {
+                    let mut expanded = SparseReader::new(&mut tar_in, sparse);
+
+                    copy_checked(
+                        &mut expanded,
+                        &mut tar_out,
+                        &mut piece,
+                        archive,
+                        to,
+                        reading.watching,
+                    )?;
+                } else {
+                    copy_checked(
+                        &mut tar_in,
+                        &mut tar_out,
+                        &mut piece,
+                        archive,
+                        to,
+                        reading.watching,
+                    )?;
+                }
+
+                tar_out.pad(out_entry.size).map_err(written)?;
+            }
+        }
+
+        tar_in.drain().map_err(damaged)?;
+
+        let now = Timestamp::now().as_second();
+
+        for folder in &plan.new_folders {
+            let mut name = folder.as_os_str().as_bytes().to_vec();
+
+            if !name.ends_with(b"/") {
+                name.push(b'/');
+            }
+
+            tar_out
+                .begin(&TarEntry {
+                    name,
+                    sort: TarSort::Folder,
+                    link: Vec::new(),
+                    size: 0,
+                    stored_size: 0,
+                    mode: 0o755,
+                    changed: now,
+                    sparse: None,
+                })
+                .map_err(written)?;
+        }
+
+        let mut gathered = Gathered {
+            items: Vec::new(),
+            left_out: Vec::new(),
+            made: (dev, ino),
+            watching: reading.watching,
+        };
+
+        for (sources, into) in &plan.additions {
+            let prefix = normalized_prefix(into);
+
+            for source in sources {
+                let (path, name) = without_links_above(source)?;
+                let base = if prefix.is_empty() {
+                    name
+                } else {
+                    let mut combined = OsString::from(&prefix);
+
+                    combined.push("/");
+                    combined.push(&name);
+                    combined
+                };
+                let free = free_name(&base, &mut existing);
+
+                gathered.take(path, free)?;
+            }
+        }
+
+        write_tar(&gathered.items, tar_out, to, reading.watching)?;
+        Ok(gathered.left_out)
+    };
+
+    match kind {
+        Kind::Tar => {
+            let mut writer = BufWriter::new(made);
+
+            let left_out = run(&mut writer)?;
+
+            writer.flush().map_err(written)?;
+            Ok(left_out)
+        }
+
+        Kind::TarGzip => {
+            let mut writer = GzEncoder::new(BufWriter::new(made), level.gzip());
+
+            let left_out = run(&mut writer)?;
+
+            writer
+                .finish()
+                .and_then(|mut file| file.flush())
+                .map_err(written)?;
+            Ok(left_out)
+        }
+
+        Kind::TarXz => {
+            let mut writer = XzWriter::new(
+                BufWriter::new(made),
+                XzOptions::with_preset(level.xz_preset()),
+            )
+            .map_err(written)?;
+
+            let left_out = run(&mut writer)?;
+
+            writer
+                .finish()
+                .and_then(|mut file| file.flush())
+                .map_err(written)?;
+            Ok(left_out)
+        }
+
+        Kind::TarBzip2 => {
+            let mut writer = BzEncoder::new(BufWriter::new(made), level.bzip2());
+
+            let left_out = run(&mut writer)?;
+
+            writer
+                .finish()
+                .and_then(|mut file| file.flush())
+                .map_err(written)?;
+            Ok(left_out)
+        }
+
+        _ => Err(Error::CannotEdit {
+            path: archive.to_path_buf(),
+        }),
+    }
+}
+
+fn edit_seven(job: &EditJob<'_>, file: File, made: File) -> Result<Vec<LeftOut>> {
+    let (archive, to, plan, reading, level) =
+        (job.archive, job.to, job.plan, job.reading, job.level);
+    let password = reading
+        .password
+        .map_or_else(Password::empty, |secret| Password::new(secret.reveal()));
+    let memory = usize::try_from(MOST_MEMORY / 1024).unwrap_or(usize::MAX);
+
+    let mut reader = ArchiveReader::new_with_memory_limit(
+        Followed::stoppable(file, reading.watching),
+        password,
+        memory,
+    )
+    .map_err(|source| seven_read_fault(archive, reading.password.is_some(), source))?;
+
+    let is_locked =
+        (0..reader.archive().files.len()).any(|at| reader.archive().is_file_encrypted(at));
+
+    if is_locked && reading.password.is_none() {
+        return Err(Error::NeedsPassword {
+            path: archive.to_path_buf(),
+        });
+    }
+
+    let (items, left_out) = {
+        let mut existing = HashSet::new();
+
+        for entry in &reader.archive().files {
+            if let Ok(Some(place)) = placed(entry.name.as_bytes(), Splits::AtBothSlashes)
+                && !plan.is_removed(&place)
+            {
+                let final_place = plan.renamed(&place).unwrap_or(place);
+
+                existing.insert(final_place.as_os_str().as_bytes().to_vec());
+            }
+        }
+
+        gather_additions(&made, to, plan, &mut existing, reading.watching)?
+    };
+    let fault = |source| seven_not_written(to, source);
+    let mut writer = ArchiveWriter::new(made).map_err(fault)?;
+
+    configure_seven(&mut writer, level, reading.password.filter(|_| is_locked));
+
+    let mut failed = None;
+
+    reader
+        .for_each_entries_with_decision(|entry, data| {
+            if reading.watching.is_stopped() {
+                failed = Some(Error::Stopped);
+                return Ok(EntryDecision::Stop);
+            }
+
+            if entry.is_anti_item {
+                return Ok(EntryDecision::Continue);
+            }
+
+            let unsafe_name = || Error::UnsafeName {
+                path: archive.to_path_buf(),
+                name: entry.name.clone(),
+            };
+            let place = match placed(entry.name.as_bytes(), Splits::AtBothSlashes) {
+                Ok(Some(place)) => place,
+                Ok(None) if entry.is_directory => return Ok(EntryDecision::Continue),
+
+                Ok(None) | Err(_) => {
+                    failed = Some(unsafe_name());
+                    return Ok(EntryDecision::Stop);
+                }
+            };
+
+            if plan.is_removed(&place) {
+                return Ok(EntryDecision::Continue);
+            }
+
+            let mut out = entry.clone();
+
+            if let Some(renamed) = plan.renamed(&place) {
+                out.name = renamed.to_string_lossy().into_owned();
+            }
+
+            let pushed = if out.is_directory || !out.has_stream {
+                writer.push_archive_entry(out, None::<&[u8]>)
+            } else {
+                writer.push_archive_entry(out, Some(data))
+            };
+
+            if let Err(error) = pushed {
+                failed = Some(fault(error));
+                return Ok(EntryDecision::Stop);
+            }
+
+            Ok(EntryDecision::Continue)
+        })
+        .map_err(|source| seven_read_fault(archive, is_locked, source))?;
+
+    if let Some(error) = failed {
+        return Err(error);
+    }
+
+    for folder in &plan.new_folders {
+        let name = folder.to_string_lossy();
+        let entry = ArchiveEntry::new_directory(&name);
+
+        writer
+            .push_archive_entry(entry, None::<&[u8]>)
+            .map_err(fault)?;
+    }
+
+    write_seven_items(&mut writer, &items, to, reading.watching)?;
+    writer
+        .finish()
+        .map_err(|source| Error::written(to, source))?;
+    Ok(left_out)
+}
+
+fn copy_checked(
+    from: &mut dyn Read,
+    to_writer: &mut dyn Write,
+    piece: &mut [u8],
+    archive: &Path,
+    to: &Path,
+    watching: &dyn Watching,
+) -> Result<()> {
+    loop {
+        if watching.is_stopped() {
+            return Err(Error::Stopped);
+        }
+
+        let read = match from.read(piece) {
+            Ok(0) => return Ok(()),
+            Ok(read) => read,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(Error::damaged(archive, error)),
+        };
+
+        to_writer
+            .write_all(&piece[..read])
+            .map_err(|source| Error::written(to, source))?;
+    }
 }
 
 fn without_links_above(path: &Path) -> Result<(PathBuf, OsString)> {
@@ -337,11 +1112,16 @@ fn without_links_above(path: &Path) -> Result<(PathBuf, OsString)> {
 
 fn free_name(name: &OsStr, taken: &mut HashSet<Vec<u8>>) -> Vec<u8> {
     let bytes = name.as_bytes();
-    let ending = bytes
+    let slash = bytes
+        .iter()
+        .rposition(|byte| *byte == b'/')
+        .map_or(0, |at| at + 1);
+
+    let ending = bytes[slash..]
         .iter()
         .rposition(|byte| *byte == b'.')
         .filter(|at| *at > 0)
-        .unwrap_or(bytes.len());
+        .map_or(bytes.len(), |at| slash + at);
 
     let numbered = |number: u32| {
         let suffix = format!(" ({number})");
@@ -400,8 +1180,10 @@ fn write_tar<W: Write>(
             sort,
             link,
             size: item.size,
+            stored_size: item.size,
             mode: item.mode,
             changed: item.changed,
+            sparse: None,
         })
         .map_err(written)?;
 
@@ -430,15 +1212,27 @@ fn zip_not_written(to: &Path, source: ZipError) -> Error {
     }
 }
 
-fn zip_options(item: &Item, to: &Path) -> Result<FullFileOptions<'static, 'static>> {
+fn zip_options<'a>(
+    item: &Item,
+    to: &Path,
+    level: Level,
+    password: Option<&'a Secret>,
+) -> Result<FullFileOptions<'a, 'static>> {
     const EXTENDED_TIMESTAMP: u16 = 0x5455;
     const HOLDS_WHEN_CHANGED: u8 = 1;
     const NEEDS_LARGE: u64 = 0xf000_0000;
 
     let mut options = FullFileOptions::default()
         .compression_method(CompressionMethod::Deflated)
+        .compression_level(Some(level.zip_level()))
         .unix_permissions(item.mode)
         .large_file(item.size >= NEEDS_LARGE);
+
+    if let Some(secret) = password
+        && !matches!(item.what, What::Folder)
+    {
+        options = options.with_aes_encryption(AesMode::Aes256, secret.reveal());
+    }
 
     if let Some(time) = local_time(item.changed) {
         options = options.last_modified_time(time);
@@ -472,32 +1266,102 @@ fn local_time(changed: i64) -> Option<zip::DateTime> {
     .ok()
 }
 
-fn write_zip(items: &[Item], file: File, to: &Path, watching: &dyn Watching) -> Result<()> {
+fn write_zip(items: &[Item], file: File, to: &Path, packing: &Packing) -> Result<()> {
     let fault = |source| zip_not_written(to, source);
-    let mut zip = ZipWriter::new(file);
+
+    if let Some(password) = packing.password {
+        let mut zip = ZipWriter::new_stream(BufWriter::new(file));
+
+        write_zip_items(
+            &mut zip,
+            items,
+            to,
+            packing.level,
+            Some(password),
+            packing.watching,
+        )?;
+        zip.finish()
+            .map_err(fault)?
+            .into_inner()
+            .flush()
+            .map_err(|source| Error::written(to, source))?;
+    } else {
+        let mut zip = ZipWriter::new(file);
+
+        write_zip_items(&mut zip, items, to, packing.level, None, packing.watching)?;
+        zip.finish().map_err(fault)?;
+    }
+
+    Ok(())
+}
+
+fn write_zip_items<W: Write + Seek>(
+    zip: &mut ZipWriter<W>,
+    items: &[Item],
+    to: &Path,
+    level: Level,
+    password: Option<&Secret>,
+    watching: &dyn Watching,
+) -> Result<()> {
+    let fault = |source| zip_not_written(to, source);
 
     for item in items {
         let name = text_of(item, &item.name)?;
-        let options = zip_options(item, to)?;
+        let options = zip_options(item, to, level, password)?;
 
         match &item.what {
             What::Folder => zip.add_directory(name, options).map_err(fault)?,
+
             What::Link(target) => zip
                 .add_symlink(name, text_of(item, target)?, options)
                 .map_err(fault)?,
 
             What::File => {
                 zip.start_file(name, options).map_err(fault)?;
-                poured(item, &mut zip, to, watching)?;
+                poured(item, zip, to, watching)?;
             }
         }
     }
 
-    zip.finish().map_err(fault)?;
     Ok(())
 }
 
-fn write_seven(items: &[Item], file: File, to: &Path, watching: &dyn Watching) -> Result<()> {
+fn configure_seven<W: Write + Seek>(
+    seven: &mut ArchiveWriter<W>,
+    level: Level,
+    password: Option<&Secret>,
+) {
+    let lzma = Lzma2Options::from_level(level.seven_level());
+
+    if let Some(secret) = password {
+        seven.set_content_methods(vec![
+            AesEncoderOptions::new(Password::new(secret.reveal())).into(),
+            lzma.into(),
+        ]);
+        seven.set_encrypt_header(true);
+    } else {
+        seven.set_content_methods(vec![lzma.into()]);
+    }
+}
+
+fn write_seven(items: &[Item], file: File, to: &Path, packing: &Packing) -> Result<()> {
+    let fault = |source| seven_not_written(to, source);
+    let mut seven = ArchiveWriter::new(file).map_err(fault)?;
+
+    configure_seven(&mut seven, packing.level, packing.password);
+    write_seven_items(&mut seven, items, to, packing.watching)?;
+    seven
+        .finish()
+        .map_err(|source| Error::written(to, source))?;
+    Ok(())
+}
+
+fn write_seven_items<W: Write + Seek>(
+    seven: &mut ArchiveWriter<W>,
+    items: &[Item],
+    to: &Path,
+    watching: &dyn Watching,
+) -> Result<()> {
     const UNIX_ATTRIBUTES: u32 = 0x8000;
     const AS_A_FOLDER: u32 = 0x10;
     const AS_A_FILE: u32 = 0x20;
@@ -505,7 +1369,6 @@ fn write_seven(items: &[Item], file: File, to: &Path, watching: &dyn Watching) -
     const TICKS_A_SECOND: u64 = 10_000_000;
 
     let fault = |source| seven_not_written(to, source);
-    let mut seven = ArchiveWriter::new(file).map_err(fault)?;
 
     for item in items {
         let name = text_of(item, &item.name)?;
@@ -537,6 +1400,7 @@ fn write_seven(items: &[Item], file: File, to: &Path, watching: &dyn Watching) -
             What::Folder => seven
                 .push_archive_entry(entry, None::<&[u8]>)
                 .map_err(fault)?,
+
             What::Link(target) => seven
                 .push_archive_entry(entry, Some(target.as_slice()))
                 .map_err(fault)?,
@@ -565,9 +1429,6 @@ fn write_seven(items: &[Item], file: File, to: &Path, watching: &dyn Watching) -
         };
     }
 
-    seven
-        .finish()
-        .map_err(|source| Error::written(to, source))?;
     Ok(())
 }
 
@@ -576,6 +1437,31 @@ fn seven_not_written(to: &Path, source: sevenz_rust2::Error) -> Error {
         sevenz_rust2::Error::Io(source, _) => Error::written(to, source),
         source => Error::SevenZipNotWritten {
             path: to.to_path_buf(),
+            source: Box::new(source),
+        },
+    }
+}
+
+fn seven_read_fault(path: &Path, has_a_password: bool, source: sevenz_rust2::Error) -> Error {
+    use sevenz_rust2::Error as Fault;
+
+    let path = path.to_path_buf();
+
+    match source {
+        Fault::PasswordRequired => Error::NeedsPassword { path },
+
+        Fault::MaybeBadPassword(_) | Fault::ChecksumVerificationFailed if has_a_password => {
+            Error::WrongPassword { path }
+        }
+
+        Fault::UnsupportedCompressionMethod(_) | Fault::Unsupported(_) => {
+            Error::UnknownMethod { path }
+        }
+
+        Fault::MaxMemLimited { .. } => Error::TooMuchMemory { path },
+
+        source => Error::DamagedSevenZip {
+            path,
             source: Box::new(source),
         },
     }

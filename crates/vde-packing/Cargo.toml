@@ -8,17 +8,21 @@ license.workspace = true
 doctest = false
 
 [dependencies]
+aes.workspace = true
 bzip2.workspace = true
 crc32fast.workspace = true
 flate2.workspace = true
+hmac.workspace = true
 jiff.workspace = true
 lzma-rust2.workspace = true
 rustix.workspace = true
 ruzstd.workspace = true
 serde.workspace = true
 sevenz-rust2.workspace = true
+sha1.workspace = true
 thiserror.workspace = true
 vde-core.workspace = true
+zeroize.workspace = true
 zip.workspace = true
 
 [lints]

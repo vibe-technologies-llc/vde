@@ -3412,17 +3412,21 @@ version = "0.1.0"
 name = "vde-packing"
 version = "0.1.0"
 dependencies = [
+ "aes",
  "bzip2",
  "crc32fast",
  "flate2",
+ "hmac",
  "jiff",
  "lzma-rust2",
  "rustix",
  "ruzstd",
  "serde",
  "sevenz-rust2",
+ "sha1",
  "thiserror 2.0.28",
  "vde-core",
+ "zeroize",
  "zip",
 ]
 

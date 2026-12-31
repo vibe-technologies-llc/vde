@@ -1,6 +1,7 @@
 mod broken;
 mod hostile;
 mod made;
+mod more;
 
 use std::{
     collections::BTreeMap,
@@ -147,8 +148,10 @@ pub fn in_tar(name: &[u8], sort: TarSort, link: &[u8], data: &[u8]) -> (TarEntry
         sort,
         link: link.to_vec(),
         size: data.len() as u64,
+        stored_size: data.len() as u64,
         mode: 0o644,
         changed: 1_600_000_000,
+        sparse: None,
     };
 
     (entry, data.to_vec())

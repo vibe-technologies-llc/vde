@@ -3,7 +3,7 @@ use std::{
     collections::{BTreeMap, BTreeSet, HashMap, VecDeque},
     ffi::{OsStr, OsString},
     fs::{self, File},
-    io::{self, Read, Write},
+    io::{self, Read, Seek, SeekFrom, Write},
     os::{
         fd::OwnedFd,
         unix::ffi::{OsStrExt, OsStringExt},
@@ -23,6 +23,7 @@ use rustix::{
 
 use crate::{
     error::{Error, Result},
+    tar::Sparse,
     unpacking::{Owner, Reading},
     watching::Watching,
 };
@@ -202,6 +203,83 @@ impl<'a> Tree<'a> {
             into.write_all(&piece[..read])
                 .map_err(|source| self.not_written(place, source))?;
         }
+
+        if let Some((person, group)) = self.owner.map(Owner::ids) {
+            fchown(&into, person, group).map_err(|errno| self.not_written(place, errno.into()))?;
+        }
+
+        if let Some(changed) = changed {
+            futimens(&into, &times(changed))
+                .map_err(|errno| self.not_written(place, errno.into()))?;
+        }
+
+        Ok(())
+    }
+
+    pub(crate) fn sparse_file(
+        &mut self,
+        place: &Path,
+        changed: Option<i64>,
+        runs: bool,
+        sparse: &Sparse,
+        source: &mut dyn Read,
+        read_failed: &dyn Fn(io::Error) -> Error,
+    ) -> Result<()> {
+        const PLAIN: Mode = Mode::from_raw_mode(0o666);
+        const RUNNABLE: Mode = Mode::from_raw_mode(0o777);
+
+        self.count(place)?;
+
+        let (folder, name) = self.make_room_for(place)?;
+
+        self.watching.at(&name);
+
+        let opened = openat2(
+            &folder,
+            &name,
+            OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            if runs { RUNNABLE } else { PLAIN },
+            ONLY_BENEATH,
+        )
+        .map_err(|errno| self.not_written(place, errno.into()))?;
+        let mut into = File::from(opened);
+        let mut piece = vec![0; PIECE];
+
+        self.nodes.insert(place.to_path_buf(), Node::File);
+
+        for extent in &sparse.extents {
+            if extent.length == 0 {
+                continue;
+            }
+
+            into.seek(SeekFrom::Start(extent.offset))
+                .map_err(|source| self.not_written(place, source))?;
+
+            let mut left = extent.length;
+
+            while left > 0 {
+                self.goes_on()?;
+
+                let wanted = usize::try_from(left).unwrap_or(usize::MAX).min(piece.len());
+                let read = match source.read(&mut piece[..wanted]) {
+                    Ok(0) => {
+                        return Err(read_failed(io::Error::from(io::ErrorKind::UnexpectedEof)));
+                    }
+
+                    Ok(read) => read,
+                    Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(error) => return Err(read_failed(error)),
+                };
+
+                self.has_room(read as u64)?;
+                into.write_all(&piece[..read])
+                    .map_err(|source| self.not_written(place, source))?;
+                left -= read as u64;
+            }
+        }
+
+        into.set_len(sparse.real_size)
+            .map_err(|source| self.not_written(place, source))?;
 
         if let Some((person, group)) = self.owner.map(Owner::ids) {
             fchown(&into, person, group).map_err(|errno| self.not_written(place, errno.into()))?;

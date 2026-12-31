@@ -5,6 +5,8 @@ use std::{
 
 use zip::result::ZipError;
 
+use crate::packing::Format;
+
 pub type Result<T> = std::result::Result<T, Error>;
 
 #[derive(Debug, thiserror::Error)]
@@ -81,6 +83,10 @@ pub enum Error {
         #[source]
         source: Box<sevenz_rust2::Error>,
     },
+    #[error("{format:?} archives cannot be locked with a password")]
+    PasswordNotSupported { format: Format },
+    #[error("{} cannot be changed in place", path.display())]
+    CannotEdit { path: PathBuf },
 }
 
 impl Error {

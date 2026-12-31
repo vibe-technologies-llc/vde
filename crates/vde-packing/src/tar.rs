@@ -13,6 +13,16 @@ const SORT: usize = 156;
 const LINK: std::ops::Range<usize> = 157..257;
 const MAGIC: std::ops::Range<usize> = 257..265;
 const PREFIX: std::ops::Range<usize> = 345..500;
+const GNU_SPARSE_SLOTS: usize = 386;
+const GNU_HEADER_SLOTS: usize = 4;
+const GNU_EXT_SLOTS: usize = 21;
+const GNU_SLOT_BYTES: usize = 24;
+const GNU_HEADER_EXTENDED: usize = 482;
+const GNU_REALSIZE: std::ops::Range<usize> = 483..495;
+const GNU_EXT_EXTENDED: usize = 504;
+const MOST_SPARSE_EXTENTS: usize = 65_536;
+const MOST_SPARSE_BLOCKS: usize = 4_096;
+const MOST_SPARSE_MAP_BYTES: u64 = 2 << 20;
 const POSIX_MAGIC: &[u8; 8] = b"ustar\x0000";
 const LARGEST_IN_DIGITS: u64 = 0o77_777_777_777;
 
@@ -23,7 +33,18 @@ pub(crate) enum TarSort {
     Link,
     HardLink,
     Device,
-    Sparse,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SparseExtent {
+    pub offset: u64,
+    pub length: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Sparse {
+    pub real_size: u64,
+    pub extents: Vec<SparseExtent>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -32,8 +53,10 @@ pub(crate) struct TarEntry {
     pub sort: TarSort,
     pub link: Vec<u8>,
     pub size: u64,
+    pub stored_size: u64,
     pub mode: u32,
     pub changed: i64,
+    pub sparse: Option<Sparse>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -46,6 +69,8 @@ pub(crate) enum TarFault {
     BadNumber,
     #[error("an extended tar header is too long")]
     LongExtension,
+    #[error("a sparse tar format is not known")]
+    UnsupportedSparse,
 }
 
 #[derive(Default)]
@@ -54,7 +79,14 @@ struct Extended {
     link: Option<Vec<u8>>,
     size: Option<u64>,
     changed: Option<i64>,
-    is_sparse: bool,
+    sparse_name: Option<Vec<u8>>,
+    sparse_major: Option<u64>,
+    sparse_minor: Option<u64>,
+    sparse_size: Option<u64>,
+    sparse_numblocks: Option<u64>,
+    sparse_pending_offset: Option<u64>,
+    sparse_extents: Vec<SparseExtent>,
+    has_sparse_key: bool,
 }
 
 pub(crate) struct TarReader<R> {
@@ -68,6 +100,14 @@ pub(crate) struct TarWriter<W> {
 }
 
 impl Extended {
+    fn is_pax_sparse(&self) -> bool {
+        self.sparse_major.is_some()
+            || self.sparse_size.is_some()
+            || self.sparse_numblocks.is_some()
+            || !self.sparse_extents.is_empty()
+            || self.has_sparse_key
+    }
+
     fn take_records(&mut self, mut records: &[u8]) -> io::Result<()> {
         while !records.is_empty() {
             let space = records
@@ -103,11 +143,92 @@ impl Extended {
                     self.changed = parsed(whole);
                 }
 
-                key if key.starts_with(b"GNU.sparse.") => self.is_sparse = true,
+                b"GNU.sparse.name" => {
+                    self.has_sparse_key = true;
+                    self.sparse_name = Some(value.to_vec());
+                }
+
+                b"GNU.sparse.major" => {
+                    self.has_sparse_key = true;
+                    self.sparse_major =
+                        Some(parsed(value).ok_or_else(|| fault(TarFault::BadNumber))?);
+                }
+
+                b"GNU.sparse.minor" => {
+                    self.has_sparse_key = true;
+                    self.sparse_minor =
+                        Some(parsed(value).ok_or_else(|| fault(TarFault::BadNumber))?);
+                }
+
+                b"GNU.sparse.realsize" | b"GNU.sparse.size" => {
+                    self.has_sparse_key = true;
+                    self.sparse_size =
+                        Some(parsed(value).ok_or_else(|| fault(TarFault::BadNumber))?);
+                }
+
+                b"GNU.sparse.numblocks" => {
+                    self.has_sparse_key = true;
+                    self.sparse_numblocks =
+                        Some(parsed(value).ok_or_else(|| fault(TarFault::BadNumber))?);
+                }
+
+                b"GNU.sparse.offset" => {
+                    self.has_sparse_key = true;
+
+                    if self.sparse_pending_offset.is_some()
+                        || self.sparse_extents.len() >= MOST_SPARSE_EXTENTS
+                    {
+                        return Err(fault(TarFault::BadHeader));
+                    }
+
+                    self.sparse_pending_offset =
+                        Some(parsed(value).ok_or_else(|| fault(TarFault::BadNumber))?);
+                }
+
+                b"GNU.sparse.numbytes" => {
+                    self.has_sparse_key = true;
+
+                    let offset = self
+                        .sparse_pending_offset
+                        .take()
+                        .ok_or_else(|| fault(TarFault::BadHeader))?;
+                    let length = parsed(value).ok_or_else(|| fault(TarFault::BadNumber))?;
+
+                    self.sparse_extents.push(SparseExtent { offset, length });
+                }
+
+                b"GNU.sparse.map" => {
+                    self.has_sparse_key = true;
+                    self.take_sparse_map(value)?;
+                }
+
+                key if key.starts_with(b"GNU.sparse.") => self.has_sparse_key = true,
                 _ => {}
             }
 
             records = &records[length..];
+        }
+
+        Ok(())
+    }
+
+    fn take_sparse_map(&mut self, value: &[u8]) -> io::Result<()> {
+        if value.is_empty() {
+            return Ok(());
+        }
+
+        let mut parts = value.split(|byte| *byte == b',');
+
+        while let Some(raw_offset) = parts.next() {
+            if self.sparse_extents.len() >= MOST_SPARSE_EXTENTS {
+                return Err(fault(TarFault::BadHeader));
+            }
+
+            let raw_length = parts.next().ok_or_else(|| fault(TarFault::BadHeader))?;
+            let offset = parsed(raw_offset).ok_or_else(|| fault(TarFault::BadNumber))?;
+            let length = parsed(raw_length).ok_or_else(|| fault(TarFault::BadNumber))?;
+
+            self.sparse_extents.push(SparseExtent { offset, length });
         }
 
         Ok(())
@@ -174,43 +295,213 @@ impl<R: Read> TarReader<R> {
         extended: Extended,
         size: u64,
     ) -> io::Result<TarEntry> {
-        let name = extended.name.unwrap_or_else(|| name_in(header));
+        let name = extended
+            .sparse_name
+            .clone()
+            .or_else(|| extended.name.clone())
+            .unwrap_or_else(|| name_in(header));
         let link = extended
             .link
+            .clone()
             .unwrap_or_else(|| up_to_a_nul(&header[LINK]).to_vec());
-        let size = extended.size.unwrap_or(size);
-
-        let sort = match header[SORT] {
-            _ if extended.is_sparse => TarSort::Sparse,
-            b'\0' if name.ends_with(b"/") => TarSort::Folder,
-            b'1' => TarSort::HardLink,
-            b'2' => TarSort::Link,
-            b'3' | b'4' | b'6' => TarSort::Device,
-            b'5' | b'D' => TarSort::Folder,
-            b'S' => TarSort::Sparse,
-            _ => TarSort::File,
-        };
+        let stored_size = extended.size.unwrap_or(size);
         let changed = match extended.changed {
             Some(changed) => changed,
             None => signed(&header[CHANGED])?,
         };
         let mode = u32::try_from(number(&header[MODE])? & 0o7777).unwrap_or_default();
 
-        self.unread = size;
-        self.padding = padding_after(size);
+        if header[SORT] == b'S' {
+            let sparse = self.read_gnu_sparse(header, extended.sparse_size, stored_size)?;
+
+            self.unread = stored_size;
+            self.padding = padding_after(stored_size);
+
+            return Ok(TarEntry {
+                name,
+                sort: TarSort::File,
+                link,
+                size: sparse.real_size,
+                stored_size,
+                mode,
+                changed,
+                sparse: Some(sparse),
+            });
+        }
+
+        if extended.is_pax_sparse() {
+            let sparse = self.read_pax_sparse(extended, stored_size)?;
+
+            return Ok(TarEntry {
+                name,
+                sort: TarSort::File,
+                link,
+                size: sparse.real_size,
+                stored_size,
+                mode,
+                changed,
+                sparse: Some(sparse),
+            });
+        }
+
+        let sort = match header[SORT] {
+            b'\0' if name.ends_with(b"/") => TarSort::Folder,
+            b'1' => TarSort::HardLink,
+            b'2' => TarSort::Link,
+            b'3' | b'4' | b'6' => TarSort::Device,
+            b'5' | b'D' => TarSort::Folder,
+            _ => TarSort::File,
+        };
+
+        self.unread = stored_size;
+        self.padding = padding_after(stored_size);
 
         Ok(TarEntry {
             name,
             sort,
             link,
-            size,
+            size: stored_size,
+            stored_size,
             mode,
             changed,
+            sparse: None,
         })
     }
 
+    fn read_gnu_sparse(
+        &mut self,
+        header: &[u8; BLOCK],
+        pax_real_size: Option<u64>,
+        stored_size: u64,
+    ) -> io::Result<Sparse> {
+        let real_size = match pax_real_size {
+            Some(real_size) => real_size,
+            None => number(&header[GNU_REALSIZE])?,
+        };
+        let mut extents = Vec::new();
+
+        parse_gnu_slots(&header[GNU_SPARSE_SLOTS..], GNU_HEADER_SLOTS, &mut extents)?;
+
+        let mut is_extended = header[GNU_HEADER_EXTENDED] != 0;
+        let mut blocks = 0;
+
+        while is_extended {
+            blocks += 1;
+
+            if blocks > MOST_SPARSE_BLOCKS {
+                return Err(fault(TarFault::BadHeader));
+            }
+
+            let mut block = [0; BLOCK];
+
+            self.inner
+                .read_exact(&mut block)
+                .map_err(cut_short_at_the_end)?;
+            parse_gnu_slots(&block, GNU_EXT_SLOTS, &mut extents)?;
+            is_extended = block[GNU_EXT_EXTENDED] != 0;
+        }
+
+        validate_sparse(real_size, stored_size, extents)
+    }
+
+    fn read_pax_sparse(&mut self, extended: Extended, stored_size: u64) -> io::Result<Sparse> {
+        if let Some(major) = extended.sparse_major {
+            if (major, extended.sparse_minor) != (1, Some(0)) {
+                return Err(fault(TarFault::UnsupportedSparse));
+            }
+
+            let real_size = extended
+                .sparse_size
+                .ok_or_else(|| fault(TarFault::BadHeader))?;
+
+            self.unread = stored_size;
+            self.padding = padding_after(stored_size);
+
+            let extents = self.read_pax_inline_map()?;
+            let data_size = self.unread;
+
+            return validate_sparse(real_size, data_size, extents);
+        }
+
+        if extended.sparse_pending_offset.is_some() {
+            return Err(fault(TarFault::BadHeader));
+        }
+
+        let real_size = extended
+            .sparse_size
+            .ok_or_else(|| fault(TarFault::BadHeader))?;
+
+        if let Some(expected) = extended.sparse_numblocks
+            && extended.sparse_extents.len() as u64 != expected
+        {
+            return Err(fault(TarFault::BadHeader));
+        }
+
+        self.unread = stored_size;
+        self.padding = padding_after(stored_size);
+        validate_sparse(real_size, stored_size, extended.sparse_extents)
+    }
+
+    fn read_pax_inline_map(&mut self) -> io::Result<Vec<SparseExtent>> {
+        let mut consumed = 0_u64;
+        let mut block = [0; BLOCK];
+        let mut at = BLOCK;
+        let mut line = Vec::with_capacity(32);
+
+        let mut next_number = |reader: &mut Self| -> io::Result<u64> {
+            line.clear();
+
+            loop {
+                if at == BLOCK {
+                    if reader.unread < BLOCK as u64 || consumed >= MOST_SPARSE_MAP_BYTES {
+                        return Err(fault(TarFault::BadHeader));
+                    }
+
+                    reader
+                        .inner
+                        .read_exact(&mut block)
+                        .map_err(cut_short_at_the_end)?;
+                    reader.unread -= BLOCK as u64;
+                    consumed += BLOCK as u64;
+                    at = 0;
+                }
+
+                let byte = block[at];
+
+                at += 1;
+
+                if byte == b'\n' {
+                    return parsed(&line).ok_or_else(|| fault(TarFault::BadNumber));
+                }
+
+                if line.len() >= 32 {
+                    return Err(fault(TarFault::BadNumber));
+                }
+
+                line.push(byte);
+            }
+        };
+
+        let count = usize::try_from(next_number(self)?).map_err(|_| fault(TarFault::BadHeader))?;
+
+        if count > MOST_SPARSE_EXTENTS {
+            return Err(fault(TarFault::BadHeader));
+        }
+
+        let mut extents = Vec::with_capacity(count);
+
+        for _ in 0..count {
+            let offset = next_number(self)?;
+            let length = next_number(self)?;
+
+            extents.push(SparseExtent { offset, length });
+        }
+
+        Ok(extents)
+    }
+
     fn extension(&mut self, size: u64) -> io::Result<Vec<u8>> {
-        const LONGEST: u64 = 64 * 1024;
+        const LONGEST: u64 = 256 * 1024;
 
         if size > LONGEST {
             return Err(fault(TarFault::LongExtension));
@@ -298,7 +589,7 @@ impl<W: Write> TarWriter<W> {
             TarSort::Link => b'2',
             TarSort::HardLink => b'1',
             TarSort::Device => b'3',
-            TarSort::File | TarSort::Sparse => b'0',
+            TarSort::File => b'0',
         };
         let size = if entry.size > LARGEST_IN_DIGITS {
             0
@@ -371,6 +662,73 @@ pub(crate) fn is_start_of_one(block: &[u8]) -> bool {
     block
         .first_chunk::<BLOCK>()
         .is_some_and(|header| header[0] != 0 && adds_up(header))
+}
+
+pub(crate) fn is_unsupported_sparse(error: &io::Error) -> bool {
+    error
+        .get_ref()
+        .and_then(|source| source.downcast_ref::<TarFault>())
+        .is_some_and(|fault| matches!(fault, TarFault::UnsupportedSparse))
+}
+
+fn parse_gnu_slots(raw: &[u8], slots: usize, extents: &mut Vec<SparseExtent>) -> io::Result<()> {
+    for at in 0..slots {
+        let slot = &raw[at * GNU_SLOT_BYTES..(at + 1) * GNU_SLOT_BYTES];
+
+        if slot.iter().all(|byte| *byte == 0) {
+            break;
+        }
+
+        if extents.len() >= MOST_SPARSE_EXTENTS {
+            return Err(fault(TarFault::BadHeader));
+        }
+
+        let offset = number(&slot[..12])?;
+        let length = number(&slot[12..24])?;
+
+        extents.push(SparseExtent { offset, length });
+    }
+
+    Ok(())
+}
+
+fn validate_sparse(
+    real_size: u64,
+    data_size: u64,
+    extents: Vec<SparseExtent>,
+) -> io::Result<Sparse> {
+    if real_size > i64::MAX as u64 || extents.len() > MOST_SPARSE_EXTENTS {
+        return Err(fault(TarFault::BadHeader));
+    }
+
+    let mut prev_end = 0_u64;
+    let mut total_data = 0_u64;
+
+    for extent in &extents {
+        if extent.offset < prev_end {
+            return Err(fault(TarFault::BadHeader));
+        }
+
+        let end = extent
+            .offset
+            .checked_add(extent.length)
+            .ok_or_else(|| fault(TarFault::BadHeader))?;
+
+        if end > real_size {
+            return Err(fault(TarFault::BadHeader));
+        }
+
+        total_data = total_data
+            .checked_add(extent.length)
+            .ok_or_else(|| fault(TarFault::BadHeader))?;
+        prev_end = end;
+    }
+
+    if total_data != data_size {
+        return Err(fault(TarFault::BadHeader));
+    }
+
+    Ok(Sparse { real_size, extents })
 }
 
 fn fault(fault: TarFault) -> io::Error {
@@ -493,8 +851,10 @@ mod tests {
             sort: TarSort::File,
             link: Vec::new(),
             size,
+            stored_size: size,
             mode: 0o644,
             changed,
+            sparse: None,
         }
     }
 

@@ -19,9 +19,12 @@ pub use crate::{
     error::{Error, Result},
     kind::Kind,
     names::name_without_ending,
-    packing::{Format, pack},
+    packing::{Change, Format, Level, Packing, edit, pack, pack_with},
     parts::{Part, parts_of_a_zip},
     tree::{LeftOut, Limits, Top, Unpacked, Why},
-    unpacking::{Listed, Owner, Reading, Sort, list, poured_from, unpack},
+    unpacking::{
+        Listed, Owner, Reading, Sort, list, list_each, poured_from, read_entries, test, unpack,
+        unpack_chosen,
+    },
     watching::{Unwatched, Watching},
 };

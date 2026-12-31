@@ -535,7 +535,9 @@ where it is, and its version, is read from the databases of pacman and dpkg and 
 the whole archive. Everything is written below a descriptor of a new folder, with `openat2` that follows no link and goes no
 higher, and links are made after all files, each only where following it, through the other links, stays inside what was
 unpacked. Devices are left out, and owners and setuid bits are not taken. What fills memory or a drive is bounded by what is really
-read and written and never by what the archive claims. To unpack or pack is a work of `vde-work` like a copy: it is made under a
+read and written and never by what the archive claims. GNU and PAX sparse tar files are unpacked with their holes kept by seeking
+between extents; locked ZIP entries squeezed by LZMA, xz or zstd are decrypted and verified in constant memory; and new archives
+can be sealed with WinZip AES-256 (AE-2) or encrypted 7z headers, or changed by writing the new file beside the old. To unpack or pack is a work of `vde-work` like a copy: it is made under a
 hidden name beside its goal, moved there once it is whole, and undone by the bin. What an administrator unpacks is given to whom the folder
 belongs by descriptor, each folder after all it holds, so that nothing can be swapped for a link while root still writes.
 
