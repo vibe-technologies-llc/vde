@@ -445,7 +445,7 @@ impl Gauging {
             vk::ImageLayout::GENERAL,
             self.opened().stages_that_read_pictures(),
             vk::AccessFlags2::NONE,
-            vk::QUEUE_FAMILY_FOREIGN_EXT,
+            self.opened().family_of_the_others(),
         );
 
         let kept = |is_of_a_program| {

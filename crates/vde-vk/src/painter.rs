@@ -1071,13 +1071,13 @@ impl Painter {
             vk::ImageLayout::GENERAL,
             vk::PipelineStageFlags2::NONE,
             vk::AccessFlags2::NONE,
-            vk::QUEUE_FAMILY_FOREIGN_EXT,
+            self.opened().family_of_the_others(),
         );
         let lent = (
             vk::ImageLayout::GENERAL,
             self.opened().stages_that_read_pictures(),
             vk::AccessFlags2::NONE,
-            vk::QUEUE_FAMILY_FOREIGN_EXT,
+            self.opened().family_of_the_others(),
         );
         let sent = (
             vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
@@ -1523,7 +1523,7 @@ impl Painter {
             vk::ImageLayout::GENERAL,
             vk::PipelineStageFlags2::NONE,
             vk::AccessFlags2::NONE,
-            vk::QUEUE_FAMILY_FOREIGN_EXT,
+            opened.family_of_the_others(),
         );
         let read = (
             vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
