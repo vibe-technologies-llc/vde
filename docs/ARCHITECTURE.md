@@ -1066,6 +1066,8 @@ a desktop, and learns no more than whether that was right.
 knows it and it has a console of its own (7). A login screen lets one person in: what it granted is worth nothing once it is gone, and
 everything of its account is ended before the next one begins. Console 1 keeps its plain login,
 and is shown when the login screen fails five times in a row. `vde-dm` started anew finds a session that is open, and waits for it.
+`pam_systemd` gives a login `CAP_WAKE_ALARM`, and a unit hands that on to all it begins. `bwrap` refuses to run with it, and with it
+Steam and Flatpak, so `setpriv` takes it away before the shell of the person begins.
 
 **A desktop is begun by the login shell of its person**, after `/etc/profile` was read, and with `/usr/bin` on its path whatever the
 machine's settings say. No other shell takes its place, so one that holds somebody back does so here too. A desktop of X11 gets its server by `startx`, and is offered only where that is installed. What each
@@ -1939,7 +1941,7 @@ Every program lies in `/usr/lib/vde` beside the others, since they find each oth
 `packaging` holds what the rest of a system reads: the entry of the login screen, that of the portal, the entries of the
 two applications, the policy and `vde-session.target`, by which services of the person that belong to a graphical session
 begin and end with it. `cargo xtask pack` puts all of that in place below a folder, and nothing else knows where it lies.
-`vde-dm.service` lies there too and is off until somebody turns it on. `/etc/vde/protocols.toml` is the administrator's to write; VDE ships none. `setsid` of util-linux has to be there.
+`vde-dm.service` lies there too and is off until somebody turns it on. `/etc/vde/protocols.toml` is the administrator's to write; VDE ships none. `setsid` and `setpriv` of util-linux have to be there.
 
 Who sits at the machine opens a share without a password: `vde-helper` mounts it for that person alone, in a folder of
 theirs, without devices and without programs that gain rights. Work in the folders of the system asks for one.

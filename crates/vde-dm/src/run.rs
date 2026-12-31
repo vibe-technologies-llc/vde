@@ -230,6 +230,8 @@ fn begun_by(shell: &Path, found: &Found) -> Vec<OsString> {
         "ash", "bash", "dash", "fish", "ksh", "mksh", "nu", "sh", "zsh",
     ];
     const WITH_THE_PROGRAMS_OF_THE_SYSTEM: &str = r#"[ -r /etc/profile ] && . /etc/profile; case ":$PATH:" in *:/usr/bin:*) ;; *) export PATH="/usr/local/bin:/usr/bin${PATH:+:$PATH}" ;; esac; exec "$0" "$@""#;
+    const WITHOUT_THE_POWERS_OF_THE_LOGIN: [&str; 3] =
+        ["setpriv", "--ambient-caps=-all", "--inh-caps=-all"];
 
     let knows_a_login = shell
         .file_name()
@@ -246,8 +248,9 @@ fn begun_by(shell: &Path, found: &Found) -> Vec<OsString> {
     };
 
     ["/bin/sh", "-c", WITH_THE_PROGRAMS_OF_THE_SYSTEM]
-        .map(OsString::from)
         .into_iter()
+        .chain(WITHOUT_THE_POWERS_OF_THE_LOGIN)
+        .map(OsString::from)
         .chain([shell.into()])
         .chain(as_a_login)
         .chain(["-c".into(), begins.into()])
@@ -315,7 +318,7 @@ mod tests {
             let asked = Asked::session(&person(shell), &plasma(false));
 
             assert_eq!(
-                asked.command[3..],
+                asked.command[6..],
                 [shell, "-c", "exec /usr/bin/startplasma"]
             );
         }
@@ -349,9 +352,33 @@ mod tests {
     }
 
     #[test]
+    fn a_session_is_begun_without_the_powers_its_login_was_given() {
+        let tells_its_powers = Found {
+            begins_with: "grep -e ^CapInh -e ^CapAmb /proc/self/status".to_owned(),
+            ..plasma(false)
+        };
+        let asked = Asked::session(&person("/bin/sh"), &tells_its_powers);
+
+        let told = Command::new(&asked.command[0])
+            .args(&asked.command[1..])
+            .env("HOME", "/nonexistent")
+            .output()
+            .unwrap();
+        let told = String::from_utf8(told.stdout).unwrap();
+        let powers: Vec<u64> = told
+            .lines()
+            .filter(|line| line.starts_with("Cap"))
+            .filter_map(|line| line.split_whitespace().last())
+            .map(|power| u64::from_str_radix(power, 16).unwrap())
+            .collect();
+
+        assert_eq!(powers, [0, 0], "{told}");
+    }
+
+    #[test]
     fn a_desktop_of_x11_gets_its_server_on_the_same_console() {
         let asked = Asked::session(&person("/bin/bash"), &plasma(true));
-        let command = asked.command[6].to_string_lossy().into_owned();
+        let command = asked.command[9].to_string_lossy().into_owned();
 
         assert!(has(&asked, "--setenv=XDG_SESSION_TYPE=x11"));
         assert!(command.starts_with("exec startx /usr/bin/env /usr/bin/startplasma -- vt7 "));
