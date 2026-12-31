@@ -7,7 +7,7 @@ use vde_status::{Device, Ear, Mixer};
 use crate::{
     error::Result,
     eye::{Eye, Frame, Order, Sight, Surroundings},
-    filming::{Coders, on_the_card},
+    filming::{Coders, of_this_computer},
     portal::Portal,
 };
 
@@ -66,7 +66,7 @@ impl World for Real {
     }
 
     fn coders(&self) -> Coders {
-        Arc::clone(&on_the_card())
+        Arc::clone(&of_this_computer())
     }
 
     fn ears(&self, source: Option<u32>) -> Vec<Hears> {

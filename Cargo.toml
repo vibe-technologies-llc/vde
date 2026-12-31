@@ -10,6 +10,7 @@ members = [
     "crates/vde-camera",
     "crates/vde-cast",
     "crates/vde-clipboard",
+    "crates/vde-coding",
     "crates/vde-color",
     "crates/vde-compositor",
     "crates/vde-config",
@@ -186,6 +187,7 @@ unicode-segmentation = { version = "1.14.0", default-features = false }
 unicode-script = { version = "0.5.9", default-features = false }
 unicode-width = { version = "0.2.3", default-features = false }
 vde-aloud = { version = "0.1.0", path = "crates/vde-aloud" }
+vde-coding = { version = "0.1.0", path = "crates/vde-coding" }
 vde-color = { version = "0.1.0", path = "crates/vde-color" }
 vde-config = { version = "0.1.0", path = "crates/vde-config" }
 vde-connections = { version = "0.1.0", path = "crates/vde-connections" }
@@ -264,6 +266,9 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 opt-level = 2
+
+[profile.dev.package.vde-coding]
+opt-level = 3
 
 [profile.dev.package.vde-picture]
 opt-level = 2

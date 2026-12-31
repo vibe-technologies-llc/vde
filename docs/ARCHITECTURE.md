@@ -972,7 +972,7 @@ Whoever films over the older one and is stopped there gets no more pictures unti
 little less than half a step before it is due, so that a screen of 144 Hz gives 60 a second and not the 48 that waiting from picture to picture comes to.
 Each carries the time the screen showed it, not when it was handed over.
 
-**A film is coded by the graphics card.** `vde-film` takes pictures of a screen or a window as `vde-cast` does, straight into memory of
+**A film is coded by the graphics card where it can.** `vde-film` takes pictures of a screen or a window as `vde-cast` does, straight into memory of
 the GPU, parts them into light and colour with a shader (`film.slang`) and has the card write H.264 over Vulkan Video (`filming` in
 `vde-vk`), so that a film costs the processor next to nothing and no picture is copied by it. A still screen is written down once a second.
 The same pass (`filming/pass.rs`) makes the films `vde-cast` hands to other programs' encoders, NV12 through one entry of the shader and
@@ -990,6 +990,15 @@ picture that is taken, so it is not in the film even where the part reaches the 
 A window that is clicked is filmed for itself, wherever it goes and whatever lies above it, until its frame is changed by hand. The film keeps the size it began
 with: a larger window is made smaller, a smaller one lies in the middle on black. Its frame goes along with it, and is not seen while another window covers it.
 
+**Where the card codes no H.264, the processor does** (`vde-coding`, chosen in `filmer.rs` of `vde-render`). The card parts the
+picture as before and hands the planes back in memory. The coder writes Constrained Baseline, which everything plays, and is made
+for a screen: a block that is as it was costs a comparison, what scrolled is found by the rows and columns that moved and copied
+without being coded again, and the rest is shared over threads by slices. It has no filter against blocks, so text stays as sharp
+as it was coded and no slice waits for another. The quantiser is that of the card's films, finer for text, coarser for what is busy,
+and rises above 3600 bits a block each second. What was coarse is coded again once it stands still. The process then stands
+behind the others, a film has 30 pictures a second on fewer than eight threads, and fewer still while coding them takes too long.
+No film by the processor is larger than 4096 by 2304, as not every telephone decodes a larger one.
+
 **A screen is shared by a process of its own.** A program asks `vde-portal` for it, `vde-consent` shows the screens and windows
 there are, and `vde-cast` films what was chosen until the program lets go. It takes pictures from the compositor as a
 helper of the portal, so that turning captures off does not end a share the person agreed to, straight into memory of
@@ -1003,7 +1012,7 @@ ends it.
 PipeWire that shows cameras alone. One connection lists them with their sizes, rates and controls, another takes the pictures of the one in
 use, and the session manager links that one to the camera it names. Each picture is developed to BGRA on that thread, mirrored if it is
 shown so, and laid where the window takes the newest one; one that was not taken in time is replaced, and the window is told once. A window
-that is hidden closes the stream, unless a film is being made. A film is coded by the card from those pictures (`Filmer::film_pixels`), on
+that is hidden closes the stream, unless a film is being made. A film is coded from those pictures as one of the screen is (`Filmer::film_pixels`), on
 a third thread that is passed by sooner than it holds anything up, and is written by `vde-filming` as films of the screen are.
 
 **A picture taken of the screen holds the codes that were drawn.** What is written in sRGB, in files and in films, is the signal for
@@ -1186,6 +1195,7 @@ person used last is remembered. A desktop that closes within seconds is told of 
 vde-compositor        bin
   ├── vde-render          a scene, turned into what the GPU draws
   │     ├── vde-vk            Vulkan behind a safe API; the one crate with `unsafe`, so memory is mapped there too
+  │     ├── vde-coding        films coded as H.264 by the processor, where the GPU codes none
   │     └── vde-text          fonts found, text laid out, and letters shaped
   ├── vde-color           primaries, transfer curves, the conversion to a display
   ├── vde-dates           when it is light and when the night light is warm, by the clock or the sun

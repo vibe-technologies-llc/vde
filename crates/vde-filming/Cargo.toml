@@ -15,5 +15,8 @@ vde-core.workspace = true
 vde-reel.workspace = true
 vde-status.workspace = true
 
+[dev-dependencies]
+vde-coding = { workspace = true, features = ["stand-ins"] }
+
 [lints]
 workspace = true

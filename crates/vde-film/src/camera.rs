@@ -9,6 +9,7 @@ use std::{
 use rustix::{
     event::{PollFd, PollFlags, Timespec, poll},
     io::Errno,
+    process::nice,
 };
 use vde_core::{DeviceNumber, Rect, Size};
 use vde_filming::{Hears, Microphones, Sound, Writer};
@@ -38,6 +39,7 @@ pub struct Camera {
     under_way: Option<usize>,
     last: Option<usize>,
     pace: Pace,
+    pictures_a_second: u32,
     filmed_at: Option<Instant>,
     begun_at: Option<Instant>,
     reached: Duration,
@@ -48,12 +50,21 @@ pub struct Camera {
 
 impl Camera {
     pub fn before(what: &ToCast, part: Option<Rect>, has_the_pointer: bool) -> Result<Self> {
+        const BEHIND_THE_OTHERS: i32 = 10;
+
         let door = Door::open()?;
         let cast = Cast::of(what, has_the_pointer)?.ok_or(Error::NotThere)?;
         let studio = Studio::open(cast.device().map(DeviceNumber::of))?;
         let size = cast.size().ok_or(Error::NotThere)?;
 
         let filmer = studio.filmer(size, part.unwrap_or(whole(size)), AT_MOST_A_SECOND)?;
+
+        if filmer.is_by_the_processor() {
+            let _ = nice(BEHIND_THE_OTHERS)
+                .inspect_err(|error| eprintln!("vde-film: this stays ahead: {error}"));
+        }
+
+        let pace = Pace::of(Some(filmer.pictures_a_second()));
         let mut camera = Self {
             cast,
             studio,
@@ -65,7 +76,8 @@ impl Camera {
             sheets: Vec::new(),
             under_way: None,
             last: None,
-            pace: Pace::of(Some(AT_MOST_A_SECOND)),
+            pace,
+            pictures_a_second: AT_MOST_A_SECOND,
             filmed_at: None,
             begun_at: None,
             reached: Duration::ZERO,
@@ -130,8 +142,7 @@ impl Camera {
                         self.under_way = None;
                         taken = None;
                         self.filmer
-                            .looks_at(size, self.part.unwrap_or(whole(size)))
-                            .map_err(vde_render::Error::from)?;
+                            .looks_at(size, self.part.unwrap_or(whole(size)))?;
                         self.lay_the_sheets(size)?;
                     }
                 }
@@ -172,10 +183,7 @@ impl Camera {
         for _ in 0..SHEETS {
             let memory = self.studio.lend(size, self.cast.modifiers(Depth::Eight))?;
             let lent = self.cast.sheet_of_the_gpu(&memory).ok_or(Error::NoSheet)?;
-            let seen = self
-                .filmer
-                .sheet(&memory)
-                .map_err(vde_render::Error::from)?;
+            let seen = self.filmer.sheet(&memory)?;
 
             self.sheets.push((lent, seen));
         }
@@ -206,15 +214,13 @@ impl Camera {
         } else {
             self.time_of(shown).max(self.reached + AT_LEAST_APART)
         };
-        let coded = self
-            .filmer
-            .film(&self.sheets[at].1, false)
-            .map_err(vde_render::Error::from)?;
+        let coded = self.filmer.film(&self.sheets[at].1, false)?;
 
-        writer.picture(coded.to_vec(), when, self.pictures == 0)?;
+        writer.picture(coded.to_vec(), when, vde_filming::is_key(coded))?;
         self.filmed_at = Some(Instant::now());
         self.reached = when;
         self.pictures += 1;
+        self.keeps_up();
 
         if self.pictures == 1 {
             self.frame_what_is_filmed();
@@ -225,6 +231,15 @@ impl Camera {
         }
 
         Ok(())
+    }
+
+    fn keeps_up(&mut self) {
+        let pictures_a_second = self.filmer.pictures_a_second();
+
+        if pictures_a_second != self.pictures_a_second {
+            self.pictures_a_second = pictures_a_second;
+            self.pace = Pace::of(Some(pictures_a_second));
+        }
     }
 
     fn frame_what_is_filmed(&mut self) {

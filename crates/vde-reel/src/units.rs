@@ -1,3 +1,4 @@
+const KEY: u8 = 5;
 const SEQUENCE: u8 = 7;
 const PICTURES: u8 = 8;
 const KIND: u8 = 0b1_1111;
@@ -15,6 +16,10 @@ pub fn units(coded: &[u8]) -> impl Iterator<Item = &[u8]> {
         Some(&from[..end])
     })
     .filter(|unit| !unit.is_empty())
+}
+
+pub fn is_key(coded: &[u8]) -> bool {
+    units(coded).any(|unit| unit[0] & KIND == KEY)
 }
 
 pub fn heads(coded: &[u8]) -> Option<(&[u8], &[u8])> {
@@ -46,7 +51,7 @@ fn after_the_mark(coded: &[u8]) -> Option<&[u8]> {
 
 #[cfg(test)]
 mod tests {
-    use super::{heads, units, with_lengths};
+    use super::{heads, is_key, units, with_lengths};
 
     #[test]
     fn units_are_told_apart_by_marks_of_three_and_of_four_bytes() {
@@ -60,6 +65,7 @@ mod tests {
         );
         assert_eq!(heads(&coded), Some((&[0x67, 1, 2, 3][..], &[0x68, 9][..])));
         assert_eq!(with_lengths(&coded), [0, 0, 0, 4, 0x65, 5, 0, 7]);
+        assert!(is_key(&coded) && !is_key(&[0, 0, 1, 0x41, 9]));
         assert_eq!(units(&[1, 2]).count(), 0);
     }
 }

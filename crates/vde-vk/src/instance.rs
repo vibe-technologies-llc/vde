@@ -78,6 +78,13 @@ impl Instance {
         Device::open_to_film(&self.loaded, self.found(adapter)?, adapter)
     }
 
+    pub fn device_for_a_film(&self, adapter: &Adapter) -> Result<Device> {
+        match self.device_that_films(adapter) {
+            Err(Error::FilmsNothing { .. }) => self.device(adapter, Priority::Ordinary),
+            opened => opened,
+        }
+    }
+
     fn found(&self, adapter: &Adapter) -> Result<vk::PhysicalDevice> {
         for device in self.devices()? {
             if self.adapter(device)?.uuid == adapter.uuid {

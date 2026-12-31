@@ -1,5 +1,6 @@
 mod canvas;
 mod error;
+mod filmer;
 mod hidden;
 mod lender;
 mod letters;
@@ -12,13 +13,12 @@ mod sketched;
 mod studio;
 
 pub use vde_text::{Family, Fonts, Voice, Writing};
-pub use vde_vk::{
-    Content, Depth, Filmer, Glass, Half, Onto, Pages, Paper, Parted, Parting, Place, Sheet,
-};
+pub use vde_vk::{Content, Depth, Glass, Half, Onto, Pages, Paper, Parted, Parting, Place, Sheet};
 
 pub use crate::{
     canvas::Canvas,
     error::{Error, Result},
+    filmer::Filmer,
     lender::Lender,
     letters::Letters,
     meter::{Measuring, Meter},

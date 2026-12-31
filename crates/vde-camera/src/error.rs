@@ -49,9 +49,9 @@ pub enum Error {
     NothingSeen,
     #[error("there is no folder for pictures and films")]
     NoFolders,
-    #[error("this graphics card writes no films")]
+    #[error("no films can be made on this computer")]
     NoFilms(#[source] Box<vde_toolkit::render::Error>),
-    #[error("the card could not code the film")]
+    #[error("a picture of the film could not be coded")]
     NotCoded(#[source] Box<vde_toolkit::render::Error>),
     #[error(transparent)]
     Filming(#[from] vde_filming::Error),

@@ -3013,6 +3013,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "vde-coding"
+version = "0.1.0"
+dependencies = [
+ "rustix",
+ "thiserror 2.0.28",
+ "vde-core",
+]
+
+[[package]]
 name = "vde-color"
 version = "0.1.0"
 dependencies = [
@@ -3256,6 +3265,7 @@ dependencies = [
  "opus-pure",
  "parking_lot 0.13.0",
  "thiserror 2.0.28",
+ "vde-coding",
  "vde-core",
  "vde-reel",
  "vde-status",
@@ -3573,6 +3583,7 @@ dependencies = [
  "rustix",
  "thiserror 2.0.28",
  "unicode-segmentation",
+ "vde-coding",
  "vde-color",
  "vde-core",
  "vde-text",

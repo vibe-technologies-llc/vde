@@ -14,6 +14,7 @@ stand-ins = ["vde-vk/stand-ins"]
 parking_lot.workspace = true
 thiserror.workspace = true
 unicode-segmentation.workspace = true
+vde-coding.workspace = true
 vde-color.workspace = true
 vde-core.workspace = true
 vde-text.workspace = true
@@ -22,6 +23,7 @@ vde-widgets.workspace = true
 
 [dev-dependencies]
 rustix.workspace = true
+vde-coding = { workspace = true, features = ["stand-ins"] }
 vde-vk = { workspace = true, features = ["stand-ins"] }
 
 [lints]

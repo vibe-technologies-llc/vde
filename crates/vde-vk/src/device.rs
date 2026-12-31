@@ -499,6 +499,10 @@ impl Device {
         })
     }
 
+    pub fn codes_films(&self) -> bool {
+        self.opened.films.is_some()
+    }
+
     pub fn standing(&self) -> Standing {
         self.opened.standing
     }

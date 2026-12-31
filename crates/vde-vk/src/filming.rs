@@ -1,4 +1,5 @@
 mod coder;
+mod fetcher;
 mod parted;
 mod parter;
 mod parting;
@@ -12,12 +13,17 @@ use std::rc::Rc;
 use ash::{prelude::VkResult, vk};
 use vde_core::{DmaBuf, Rect, Size};
 
-pub use crate::filming::{parted::Parted, parting::Parting};
+pub use crate::filming::{fetcher::Fetcher, parted::Parted, parting::Parting};
 use crate::{
     Depth,
     device::{Device, Opened, extent_of},
     error::{Error, Op, Result},
-    filming::{coder::Coder, parter::Parter, pass::Part},
+    filming::{
+        coder::Coder,
+        parter::{Parter, Planes},
+        pass::Part,
+        written::Plan,
+    },
     memory::{For, Image, Mapped, WHOLE},
 };
 
@@ -47,52 +53,37 @@ struct Held {
     of: Size,
 }
 
-pub struct Filmer {
+struct Taken {
     parter: Parter,
-    coder: Coder,
     of: Size,
     held: Option<Held>,
     opened: Rc<Opened>,
 }
 
-impl Filmer {
-    pub fn new(device: &Device, of: Size, part: Rect, at_most_a_second: u32) -> Result<Self> {
-        let opened = &device.opened;
-        let part = within(of, part);
+pub struct Filmer {
+    taken: Taken,
+    coder: Coder,
+}
 
-        let coder = Coder::new(opened, extent_of(part.size)?, at_most_a_second)?;
-
+impl Taken {
+    fn new(opened: &Rc<Opened>, of: Size, part: Rect, plan: &Plan) -> Result<Self> {
         Ok(Self {
-            parter: Parter::new(opened, coder.plan.coded, part_of(of, part, coder.plan.size))?,
-            coder,
+            parter: Parter::new(opened, plan.coded, part_of(of, within(of, part), plan.size))?,
             of,
             held: None,
             opened: Rc::clone(opened),
         })
     }
 
-    pub fn looks_at(&mut self, of: Size, part: Rect) -> Result<()> {
+    fn looks_at(&mut self, of: Size, part: Rect, film: vk::Extent2D) -> Result<()> {
         let _ = extent_of(of)?;
 
         self.of = of;
-        self.parter.part = part_of(of, within(of, part), self.coder.plan.size);
+        self.parter.part = part_of(of, within(of, part), film);
         Ok(())
     }
 
-    pub fn size(&self) -> Size {
-        let vk::Extent2D { width, height } = self.coder.plan.size;
-
-        Size {
-            width: width.cast_signed(),
-            height: height.cast_signed(),
-        }
-    }
-
-    pub fn head(&self) -> &[u8] {
-        &self.coder.head
-    }
-
-    pub fn sheet(&self, picture: &DmaBuf) -> Result<Sheet> {
+    fn sheet(&self, picture: &DmaBuf) -> Result<Sheet> {
         if picture.size != self.of {
             return Err(Error::OtherSize);
         }
@@ -100,14 +91,13 @@ impl Filmer {
         Sheet::lent(&self.opened, picture)
     }
 
-    pub fn film(&mut self, sheet: &Sheet, is_key: bool) -> Result<&[u8]> {
+    fn parts(&mut self, sheet: &Sheet, into: Planes) -> Result<()> {
         self.parter
-            .parts(&sheet.image, sheet.lent_to, self.coder.picture.raw)
-            .map_err(Op::Filming.failed())?;
-        self.coder.encodes(self.parter.done, is_key)
+            .parts(&sheet.image, sheet.lent_to, into)
+            .map_err(Op::Filming.failed())
     }
 
-    pub fn film_pixels(&mut self, pixels: &[u8], is_key: bool) -> Result<&[u8]> {
+    fn parts_pixels(&mut self, pixels: &[u8], into: Planes) -> Result<()> {
         let of = self.of;
         let extent = extent_of(of)?;
 
@@ -125,13 +115,50 @@ impl Filmer {
         fill(&self.opened, &held.sheet.image, held.sent.raw)
             .map_err(Op::SendingAPicture.failed())?;
         self.parter
-            .parts(
-                &held.sheet.image,
-                held.sheet.lent_to,
-                self.coder.picture.raw,
-            )
-            .map_err(Op::Filming.failed())?;
-        self.coder.encodes(self.parter.done, is_key)
+            .parts(&held.sheet.image, held.sheet.lent_to, into)
+            .map_err(Op::Filming.failed())
+    }
+}
+
+impl Filmer {
+    pub fn new(device: &Device, of: Size, part: Rect, at_most_a_second: u32) -> Result<Self> {
+        let opened = &device.opened;
+        let part = within(of, part);
+
+        let coder = Coder::new(opened, extent_of(part.size)?, at_most_a_second)?;
+
+        Ok(Self {
+            taken: Taken::new(opened, of, part, &coder.plan)?,
+            coder,
+        })
+    }
+
+    pub fn looks_at(&mut self, of: Size, part: Rect) -> Result<()> {
+        self.taken.looks_at(of, part, self.coder.plan.size)
+    }
+
+    pub fn size(&self) -> Size {
+        size_of_extent(self.coder.plan.size)
+    }
+
+    pub fn head(&self) -> &[u8] {
+        &self.coder.head
+    }
+
+    pub fn sheet(&self, picture: &DmaBuf) -> Result<Sheet> {
+        self.taken.sheet(picture)
+    }
+
+    pub fn film(&mut self, sheet: &Sheet, is_key: bool) -> Result<&[u8]> {
+        self.taken
+            .parts(sheet, Planes::Coded(self.coder.picture.raw))?;
+        self.coder.encodes(self.taken.parter.done, is_key)
+    }
+
+    pub fn film_pixels(&mut self, pixels: &[u8], is_key: bool) -> Result<&[u8]> {
+        self.taken
+            .parts_pixels(pixels, Planes::Coded(self.coder.picture.raw))?;
+        self.coder.encodes(self.taken.parter.done, is_key)
     }
 }
 
@@ -242,6 +269,13 @@ fn within(of: Size, part: Rect) -> Rect {
     part.shared_with(&whole)
         .filter(|part| !part.is_empty())
         .unwrap_or(whole)
+}
+
+const fn size_of_extent(extent: vk::Extent2D) -> Size {
+    Size {
+        width: extent.width.cast_signed(),
+        height: extent.height.cast_signed(),
+    }
 }
 
 fn part_of(of: Size, part: Rect, film: vk::Extent2D) -> Part {

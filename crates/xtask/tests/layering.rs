@@ -218,7 +218,11 @@ const ALLOWED: Allowed<'static> = &[
             "vde-wayland",
         ],
     ),
-    ("vde-filming", &["vde-core", "vde-reel", "vde-status"]),
+    (
+        "vde-filming",
+        &["vde-coding", "vde-core", "vde-reel", "vde-status"],
+    ),
+    ("vde-coding", &["vde-core"]),
     ("vde-dates", &["vde-config", "vde-words"]),
     (
         "vde-scenery",
@@ -479,7 +483,14 @@ const ALLOWED: Allowed<'static> = &[
     ("vde-wayland", &["vde-color", "vde-core", "vde-protocol"]),
     (
         "vde-render",
-        &["vde-color", "vde-core", "vde-text", "vde-vk", "vde-widgets"],
+        &[
+            "vde-coding",
+            "vde-color",
+            "vde-core",
+            "vde-text",
+            "vde-vk",
+            "vde-widgets",
+        ],
     ),
     (
         "vde-config",

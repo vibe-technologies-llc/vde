@@ -102,3 +102,128 @@ fn written(mut reel: Reel<BufWriter<File>>, said: &Receiver<Said>, path: PathBuf
         .and_then(|file| file.sync_all())
         .map_err(not_written)
 }
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        env, fs,
+        path::Path,
+        process::Command,
+        thread,
+        time::{Duration, Instant},
+    };
+
+    use vde_coding::{
+        Coder, Nv12,
+        stand_in::{self, Scene},
+    };
+    use vde_core::Size;
+
+    use super::Writer;
+    use crate::{Microphones, is_key};
+
+    fn said_by(program: &str, asked: &[&str], path: &Path) -> Vec<u8> {
+        let said = Command::new(program)
+            .args(["-v", "error", "-i"])
+            .arg(path)
+            .args(asked)
+            .output()
+            .unwrap();
+
+        assert_eq!(String::from_utf8_lossy(&said.stderr), "");
+        assert!(said.status.success());
+        said.stdout
+    }
+
+    #[test]
+    #[ignore = "needs ffmpeg"]
+    fn a_film_coded_by_the_processor_is_read_back_with_its_silence_in_step() {
+        const PICTURES: u32 = 60;
+
+        let size = Size {
+            width: 322,
+            height: 182,
+        };
+        let path = env::temp_dir().join(format!("vde-filming-{}.mp4", std::process::id()));
+        let _ = fs::remove_file(&path);
+        let mut coder = Coder::new(size, 30, 2).unwrap();
+        let microphones = Microphones::of(vec![Box::new(|hears| {
+            while hears(&[0.0; 1920]) {
+                thread::sleep(Duration::from_millis(20));
+            }
+        })])
+        .unwrap()
+        .unwrap();
+
+        let writer = Writer::begin(&path, size, coder.head(), Some(microphones.track())).unwrap();
+        let begun = Instant::now();
+
+        let sound = microphones.begin(begun, writer.says());
+        let time_of = |at: u32| Duration::from_secs(1) * at / 30;
+
+        for at in 0..PICTURES {
+            thread::sleep((begun + time_of(at)).saturating_duration_since(Instant::now()));
+
+            let picture = stand_in::desktop(size, Scene::Typing, at);
+            let coded = coder
+                .code(
+                    Nv12 {
+                        luma: &picture.luma,
+                        chroma: &picture.chroma,
+                    },
+                    time_of(1),
+                    false,
+                )
+                .unwrap()
+                .to_vec();
+            let is_key = is_key(&coded);
+
+            writer.picture(coded, time_of(at), is_key).unwrap();
+        }
+
+        thread::sleep((begun + time_of(PICTURES)).saturating_duration_since(Instant::now()));
+        sound.ends(begun + time_of(PICTURES));
+        writer.ends(time_of(PICTURES)).unwrap();
+
+        let told = Command::new("ffprobe")
+            .args(["-v", "error", "-count_frames", "-show_entries"])
+            .arg("stream=codec_name,profile,width,height,nb_read_frames,duration")
+            .args(["-of", "default=noprint_wrappers=1"])
+            .arg(&path)
+            .output()
+            .unwrap();
+        let told = String::from_utf8_lossy(&told.stdout).into_owned();
+        let lasting: Vec<f64> = told
+            .lines()
+            .filter_map(|line| line.strip_prefix("duration=")?.parse().ok())
+            .collect();
+        let heard = said_by("ffmpeg", &["-map", "0:a", "-f", "f32le", "-"], &path);
+
+        said_by("ffmpeg", &["-xerror", "-f", "null", "-"], &path);
+        fs::remove_file(&path).unwrap();
+
+        for said in [
+            "codec_name=h264",
+            "profile=Constrained Baseline",
+            "width=322",
+            "height=182",
+            "nb_read_frames=60",
+            "codec_name=opus",
+        ] {
+            assert!(told.contains(said), "{said} is not in {told}");
+        }
+
+        assert_eq!(lasting.len(), 2, "{told}");
+        assert!(
+            lasting.iter().all(|seconds| (seconds - 2.0).abs() < 0.05),
+            "{lasting:?}"
+        );
+        assert!(
+            heard
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|sample| f32::from_le_bytes(*sample).abs() < 0.001)
+        );
+    }
+}

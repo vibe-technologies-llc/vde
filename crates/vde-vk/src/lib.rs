@@ -20,7 +20,7 @@ pub use crate::{
     changed::{Content, pixels_around},
     device::{Depth, Device},
     error::{Error, Op, Result},
-    filming::{Filmer, Parted, Parting, Sheet},
+    filming::{Fetcher, Filmer, Parted, Parting, Sheet},
     instance::Instance,
     measuring::{Gauge, Gauging, LIGHT_STEPS, MeasuredCurve, Written},
     pages::Pages,

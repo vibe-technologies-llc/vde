@@ -8,6 +8,8 @@ pub enum Error {
     NoCorrection,
     #[error(transparent)]
     Vulkan(#[from] vde_vk::Error),
+    #[error(transparent)]
+    Coding(#[from] vde_coding::Error),
 }
 
 impl Error {

@@ -166,7 +166,8 @@ the settings say so. For one in a sandbox it is a wall.
 - [S] Networks where no NetworkManager runs.
 - [S] The pointer captured apart from the screen, for programs that lay it over the picture themselves.
 - [M] The lock and the questions of polkit answered with a finger, a card or a security key (FIDO2) instead of a password, which always works too.
-- [M] Films of the screen on graphics cards that code no H.264 themselves, by the processor, which are not made at all now.
+- [S] Films coded by the processor, for cards that code no H.264, tried on such a computer with two cores: its speed was
+  measured on a faster one only.
 - [S] Films larger than the graphics card codes in H.264, often 4096 × 2176, in HEVC or AV1. They are made smaller now.
 - [S] Films of the screen tried on Intel and NVIDIA cards, at 4K, with real microphones, and opened by the programs people send them to.
 - [M] A screen that is shared also controlled from afar, by the portal for it and `libei`.

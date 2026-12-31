@@ -264,8 +264,10 @@ fn described(picture: Picture<'_>) -> Result<Vec<u8>> {
     const DOTS_OF_AN_INCH: u32 = 0x0048_0000;
     const COLOURS: u16 = 24;
     const BT_709: u16 = 1;
+    const HIGH_PROFILE: u8 = 100;
 
     let (sequence, pictures) = heads(picture.head).ok_or(Error::NoHead)?;
+    let says_its_samples = sequence[1] >= HIGH_PROFILE;
 
     Ok(Bytes::boxed(*b"avc1", |into| {
         into.nothing(6)
@@ -289,8 +291,11 @@ fn described(picture: Picture<'_>) -> Result<Vec<u8>> {
                 .raw(sequence)
                 .byte(1)
                 .short(pictures.len() as u16)
-                .raw(pictures)
-                .raw(&[0xfd, 0xf8, 0xf8, 0]);
+                .raw(pictures);
+
+            if says_its_samples {
+                into.raw(&[0xfd, 0xf8, 0xf8, 0]);
+            }
         });
         into.put(*b"colr", |into| {
             into.raw(b"nclx")
@@ -330,7 +335,7 @@ fn described_sound(sound: Sound) -> Vec<u8> {
 mod tests {
     use std::{io::Cursor, time::Duration};
 
-    use super::{Error, Picture, Reel, Sound};
+    use super::{Error, Picture, Reel, Sound, described};
 
     const HEAD: [u8; 18] = [
         0, 0, 0, 1, 0x67, 100, 0, 41, 7, 7, 0, 0, 0, 1, 0x68, 1, 2, 3,
@@ -441,6 +446,24 @@ mod tests {
 
         assert_eq!(kinds, ["ftyp", "free", "moov", "moof", "mdat"]);
         assert_eq!(within(&film, &["mdat"]), [0, 0, 0, 4, 0x65, 1, 2, 3]);
+    }
+
+    #[test]
+    fn only_a_high_profile_says_how_its_samples_are_kept() {
+        let simpler = [
+            0, 0, 0, 1, 0x67, 66, 192, 41, 7, 7, 0, 0, 0, 1, 0x68, 1, 2, 3,
+        ];
+        let told = |head| {
+            let picture = Picture {
+                width: 2,
+                height: 2,
+                head,
+            };
+
+            described(picture).unwrap().len()
+        };
+
+        assert_eq!(told(&HEAD), told(&simpler) + 4);
     }
 
     #[test]

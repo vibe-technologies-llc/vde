@@ -1,0 +1,29 @@
+[package]
+name = "vde-coding"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+doctest = false
+
+[features]
+stand-ins = []
+
+[dependencies]
+thiserror.workspace = true
+vde-core.workspace = true
+
+[[example]]
+name = "desktops"
+required-features = ["stand-ins"]
+
+[[test]]
+name = "ffmpeg"
+required-features = ["stand-ins"]
+
+[dev-dependencies]
+rustix.workspace = true
+
+[lints]
+workspace = true

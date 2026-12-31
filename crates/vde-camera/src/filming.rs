@@ -11,6 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use rustix::process::nice;
 use vde_core::{Picture, Pixels, Rect, Size};
 use vde_filming::{Hears, Microphones, Sound, Writer};
 use vde_toolkit::render::{Filmer, Studio};
@@ -31,6 +32,10 @@ pub trait Codes {
     fn head(&self) -> &[u8];
 
     fn code(&mut self, pixels: &[u8]) -> Result<&[u8]>;
+
+    fn is_by_the_processor(&self) -> bool {
+        false
+    }
 }
 
 pub type Coders = Arc<dyn Fn(Size) -> Result<Box<dyn Codes>> + Send + Sync>;
@@ -76,9 +81,9 @@ struct Reel {
     pictures: u64,
 }
 
-struct OnTheCard(Filmer);
+struct OfThisComputer(Filmer);
 
-impl Codes for OnTheCard {
+impl Codes for OfThisComputer {
     fn size(&self) -> Size {
         self.0.size()
     }
@@ -90,7 +95,11 @@ impl Codes for OnTheCard {
     fn code(&mut self, pixels: &[u8]) -> Result<&[u8]> {
         self.0
             .film_pixels(pixels, false)
-            .map_err(|error| Error::NotCoded(Box::new(error.into())))
+            .map_err(|error| Error::NotCoded(Box::new(error)))
+    }
+
+    fn is_by_the_processor(&self) -> bool {
+        self.0.is_by_the_processor()
     }
 }
 
@@ -132,10 +141,18 @@ impl Film {
         is_silent: &AtomicBool,
         told: &impl Fn(Reached),
     ) -> Result<Reached> {
+        const BEHIND_THE_OTHERS: i32 = 10;
+
         let Ok(first) = shown.recv() else {
             return Err(Error::NothingSeen);
         };
         let mut reel = self.begins(&first)?;
+
+        if reel.coder.is_by_the_processor() {
+            let _ = nice(BEHIND_THE_OTHERS)
+                .inspect_err(|error| eprintln!("vde-camera: the film stays ahead: {error}"));
+        }
+
         let mut is_out_of_room = false;
         let mut went = Ok(());
 
@@ -231,9 +248,10 @@ impl Reel {
             at.max(self.reached + AT_LEAST_APART)
         };
         let coded = self.coder.code(&pixels)?.to_vec();
+        let is_key = vde_filming::is_key(&coded);
 
         self.bytes += coded.len() as u64;
-        self.writer.picture(coded, at, self.pictures == 0)?;
+        self.writer.picture(coded, at, is_key)?;
         self.reached = at;
         self.pictures += 1;
         Ok(())
@@ -263,13 +281,13 @@ impl Reel {
     }
 }
 
-pub fn on_the_card() -> Coders {
+pub fn of_this_computer() -> Coders {
     Arc::new(|size| {
         let filmer = Studio::open(None)
             .and_then(|studio| studio.filmer(size, whole(size), AT_MOST_A_SECOND))
             .map_err(|error| Error::NoFilms(Box::new(error)))?;
 
-        Ok(Box::new(OnTheCard(filmer)))
+        Ok(Box::new(OfThisComputer(filmer)))
     })
 }
 

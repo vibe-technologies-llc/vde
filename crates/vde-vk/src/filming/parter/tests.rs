@@ -2,7 +2,7 @@ mod drawn {
     use ash::vk;
     use vde_core::{DmaBuf, Rect, Size};
 
-    use super::super::{PLANES, Parter};
+    use super::super::{PLANES, Parter, Planes};
     use crate::{
         Depth, Device, Instance, Parted,
         filming::{Change, Sheet, left_to, part_of, pass::Pass, stand_in::read_back, turn},
@@ -95,7 +95,9 @@ mod drawn {
 
         let mut parter = Parter::new(opened, FILM, part_of(SCREEN, part, FILM)).unwrap();
 
-        parter.parts(&sheet.image, sheet.lent_to, coded).unwrap();
+        parter
+            .parts(&sheet.image, sheet.lent_to, Planes::Coded(coded))
+            .unwrap();
 
         let planes = [0, 1].map(|at| read_back(opened, &parter.planes[at], PLANES[at].2).unwrap());
 

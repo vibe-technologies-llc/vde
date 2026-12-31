@@ -1,8 +1,9 @@
 use vde_core::{DeviceNumber, DmaBuf, Rect, Size};
-use vde_vk::{Depth, Device, Filmer, Instance};
+use vde_vk::{Depth, Device, Instance};
 
 use crate::{
     error::{Error, Result},
+    filmer::Filmer,
     renderer::preferred,
 };
 
@@ -19,7 +20,7 @@ impl Studio {
         let adapter = preferred(adapters, card).ok_or(Error::NoAdapter { found })?;
 
         Ok(Self {
-            device: instance.device_that_films(&adapter)?,
+            device: instance.device_for_a_film(&adapter)?,
         })
     }
 
@@ -31,6 +32,6 @@ impl Studio {
     }
 
     pub fn filmer(&self, of: Size, part: Rect, at_most_a_second: u32) -> Result<Filmer> {
-        Ok(Filmer::new(&self.device, of, part, at_most_a_second)?)
+        Filmer::new(&self.device, of, part, at_most_a_second)
     }
 }
