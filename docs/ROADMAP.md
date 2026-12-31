@@ -168,8 +168,6 @@ the settings say so. For one in a sandbox it is a wall.
   pointer's plane moves, and what they say written down.
 - [M] SDR drawn in ten bits where the screen and the card take it, so the night light and a measured profile, which lie in a table behind the picture,
   leave no bands. It has eight now.
-- [M] A picture drawn in part is not always the same as one drawn whole where something is blurred: single pixels are one level off. What a blur
-  spoils reaches 2 pixels too little (`Blur::spoiled_by`), and at least one more cause is left (84 of 48,000 made-up pictures).
 - [S] The third image seen on a real screen: frames drawn slower than a beat (integrated graphics, or a card held at its lowest clock) come at the
   card's own rate, `VDE_MEASURES` counts next to no missed beats, and nothing jumps as the image comes and goes.
 - [S] The overview measured on integrated graphics with large windows: pictures made smaller are mixed in light, which takes about three times as long
