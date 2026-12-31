@@ -476,10 +476,6 @@ fn shortened(text: String) -> String {
 #[cfg(test)]
 mod tests {
     use std::{
-        env, fs,
-        io::{BufRead, BufReader},
-        path::PathBuf,
-        process::{self, Child, Command, Stdio},
         sync::{
             Arc,
             mpsc::{Receiver, channel},
@@ -490,56 +486,15 @@ mod tests {
     use zbus::block_on;
 
     use super::{AllOngoing, AskedOfOngoing, Ongoing, TellsOngoing, joined, stopped_on};
+    use crate::private_bus::Bus;
 
     const PATIENCE: Duration = Duration::from_secs(5);
 
-    struct Bus {
-        daemon: Child,
-        address: String,
-        folder: PathBuf,
-    }
+    fn watched(bus: &Bus) -> (AllOngoing, Receiver<Vec<Ongoing>>) {
+        let (told, heard) = channel();
+        let all = AllOngoing::on(Some(bus.address.clone()), move |all| told.send(all).is_ok());
 
-    impl Bus {
-        fn new(name: &str) -> Self {
-            let folder = env::temp_dir().join(format!("vde-ongoing-{name}-{}", process::id()));
-
-            fs::create_dir_all(&folder).unwrap();
-
-            let mut daemon = Command::new("dbus-daemon")
-                .args(["--session", "--nofork", "--print-address"])
-                .arg(format!("--address=unix:path={}/bus", folder.display()))
-                .stdout(Stdio::piped())
-                .spawn()
-                .unwrap();
-            let mut address = String::new();
-
-            BufReader::new(daemon.stdout.take().unwrap())
-                .read_line(&mut address)
-                .unwrap();
-
-            Self {
-                daemon,
-                address: address.trim().to_owned(),
-                folder,
-            }
-        }
-
-        fn watched(&self) -> (AllOngoing, Receiver<Vec<Ongoing>>) {
-            let (told, heard) = channel();
-            let all = AllOngoing::on(Some(self.address.clone()), move |all| {
-                told.send(all).is_ok()
-            });
-
-            (all, heard)
-        }
-    }
-
-    impl Drop for Bus {
-        fn drop(&mut self) {
-            let _ = self.daemon.kill();
-            let _ = self.daemon.wait();
-            let _ = fs::remove_dir_all(&self.folder);
-        }
+        (all, heard)
     }
 
     fn copying(share: f32) -> Ongoing {
@@ -567,8 +522,8 @@ mod tests {
     #[test]
     #[ignore = "needs dbus-daemon"]
     fn what_goes_on_is_seen_by_others_is_stopped_from_there_and_is_gone_once_it_is_done() {
-        let bus = Bus::new("seen");
-        let (all, heard) = bus.watched();
+        let bus = Bus::new("ongoing-seen");
+        let (all, heard) = watched(&bus);
         let (asked, was_asked) = channel();
 
         let tells = TellsOngoing::on(
@@ -608,8 +563,8 @@ mod tests {
     #[test]
     #[ignore = "needs dbus-daemon"]
     fn all_is_stopped_and_waited_for_and_what_does_not_stop_is_told() {
-        let bus = Bus::new("stopped");
-        let (_all, heard) = bus.watched();
+        let bus = Bus::new("ongoing-stopped");
+        let (_all, heard) = watched(&bus);
         let (stops, told_to_stop) = channel();
 
         let tells = TellsOngoing::on(
@@ -643,8 +598,8 @@ mod tests {
     #[test]
     #[ignore = "needs dbus-daemon"]
     fn what_is_over_in_a_moment_is_never_told() {
-        let bus = Bus::new("short");
-        let (_all, heard) = bus.watched();
+        let bus = Bus::new("ongoing-short");
+        let (_all, heard) = watched(&bus);
         let tells = TellsOngoing::on(Some(bus.address.clone()), false, Arc::new(|_| {}));
 
         tells.goes_on(vec![copying(0.0)]);

@@ -19,6 +19,8 @@ mod network;
 mod ongoing;
 mod patience;
 mod playing;
+#[cfg(test)]
+mod private_bus;
 mod profile;
 mod profiles;
 mod progress;

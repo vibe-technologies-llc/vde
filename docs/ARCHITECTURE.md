@@ -750,7 +750,9 @@ one through NetworkManager and BlueZ and keeps in `$XDG_STATE_HOME/vde/aeroplane
 come back, after a restart too.
 
 **What plays is told by the players themselves** (`org.mpris.MediaPlayer2`), at the top of that surface and in a small capsule
-of the panel. The keys of a keyboard for it go to the one that plays, or to one that paused. A position is never asked for again
+of the panel. They are asked at once, each on a thread of its own and no more of them than are shown, so one that hangs holds up
+nothing: it is shown once it answers, one that did not is left for ever longer, and a press is sent without waiting for an
+answer. The keys of a keyboard for it go to the one that plays, or to one that paused. A position is never asked for again
 and again: it is worked out from what was last told and the time since, and drawn once a second only while it is in sight. A cover
 is shown where it lies in a file of bounded size in the places such files are written to; none is fetched from the network.
 

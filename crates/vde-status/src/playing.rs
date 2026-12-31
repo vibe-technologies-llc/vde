@@ -1,14 +1,19 @@
 use std::{
+    collections::BTreeMap,
     env, fs,
+    io::ErrorKind,
+    mem,
     path::{Component, Path, PathBuf},
-    sync::mpsc::{Receiver, Sender, channel},
+    sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel},
     thread,
     time::{Duration, Instant},
 };
 
 use zbus::{
-    Connection, MatchRule, OwnedObjectPath, block_on, connection::Builder, fdo::DBusProxy,
-    message::Type,
+    Connection, MatchRule, Message, OwnedObjectPath, block_on,
+    connection::Builder,
+    fdo::DBusProxy,
+    message::{Flags, Type},
 };
 
 use crate::{
@@ -24,6 +29,7 @@ const PLAYER: &str = "org.mpris.MediaPlayer2.Player";
 const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
 const NO_TRACK: &str = "/org/mpris/MediaPlayer2/TrackList/NoTrack";
 const USUAL_RATE: u32 = 1000;
+const MOST_PLAYERS: usize = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Play {
@@ -66,15 +72,38 @@ enum Ask {
     Do(Play, Option<String>),
     Seek(String, Duration),
     Changed,
+    Answered(String, Answer),
     Lost,
+}
+
+#[derive(Debug)]
+enum Answer {
+    Told(Option<Box<Playing>>),
+    Nothing,
+}
+
+#[derive(Debug, Default)]
+struct Roster(BTreeMap<String, Sought>);
+
+#[derive(Debug, Default)]
+struct Sought {
+    playing: Option<Playing>,
+    is_awaited: bool,
+    is_outdated: bool,
+    patience: Patience,
+    left_until: Option<Instant>,
 }
 
 impl Players {
     pub fn watched(told: impl Fn(Vec<Playing>) -> bool + Send + 'static) -> Self {
+        Self::on(None, told)
+    }
+
+    fn on(address: Option<String>, told: impl Fn(Vec<Playing>) -> bool + Send + 'static) -> Self {
         let (asks, asked) = channel();
         let players = Self { asks: asks.clone() };
 
-        thread::spawn(move || keep_up(&asks, &asked, &told));
+        thread::spawn(move || keep_up(address.as_deref(), &asks, &asked, &told));
         players
     }
 
@@ -180,6 +209,85 @@ impl Play {
     }
 }
 
+impl Roster {
+    fn who_is_asked(&mut self, mut names: Vec<String>, now: Instant) -> Vec<String> {
+        self.0.retain(|name, _| names.contains(name));
+
+        for sought in self.0.values_mut() {
+            sought.left_until = sought.left_until.filter(|until| *until > now);
+        }
+
+        names.retain(|name| {
+            self.0
+                .get(name)
+                .is_none_or(|sought| sought.left_until.is_none())
+        });
+        names.sort_by_key(|name| {
+            let sought = self.0.get(name);
+
+            (
+                !sought.is_some_and(|sought| sought.is_awaited),
+                !sought.is_some_and(|sought| sought.playing.is_some()),
+            )
+        });
+
+        for name in names.iter().skip(MOST_PLAYERS) {
+            if let Some(sought) = self.0.get_mut(name) {
+                sought.playing = None;
+            }
+        }
+
+        names.truncate(MOST_PLAYERS);
+        names.retain(|name| {
+            let sought = self.0.entry(name.clone()).or_default();
+
+            sought.is_outdated = sought.is_awaited;
+
+            !mem::replace(&mut sought.is_awaited, true)
+        });
+        names
+    }
+
+    fn is_to_be_asked_again(&mut self, player: &str, answer: Answer, now: Instant) -> bool {
+        let Some(sought) = self.0.get_mut(player) else {
+            return false;
+        };
+        let is_outdated = mem::take(&mut sought.is_outdated);
+
+        sought.is_awaited = false;
+
+        match answer {
+            Answer::Told(playing) => {
+                sought.playing = playing.map(|playing| *playing);
+                sought.patience = Patience::default();
+                sought.is_awaited = is_outdated;
+                is_outdated
+            }
+
+            Answer::Nothing => {
+                sought.playing = None;
+                sought.left_until = Some(now + sought.patience.waits());
+                false
+            }
+        }
+    }
+
+    fn next_due(&self) -> Option<Instant> {
+        self.0.values().filter_map(|sought| sought.left_until).min()
+    }
+
+    fn all(&self) -> Vec<Playing> {
+        let mut all: Vec<Playing> = self
+            .0
+            .values()
+            .filter_map(|sought| sought.playing.clone())
+            .collect();
+
+        all.sort_by_key(|playing| !playing.is_playing);
+        all
+    }
+}
+
 impl Playing {
     fn of(player: &str, itself: &Said, said: &Said) -> Option<Self> {
         let about: Said = taken(said, "Metadata").unwrap_or_default();
@@ -209,23 +317,29 @@ impl Playing {
     }
 }
 
-fn keep_up(asks: &Sender<Ask>, asked: &Receiver<Ask>, told: &impl Fn(Vec<Playing>) -> bool) {
+fn keep_up(
+    address: Option<&str>,
+    asks: &Sender<Ask>,
+    asked: &Receiver<Ask>,
+    told: &impl Fn(Vec<Playing>) -> bool,
+) {
     const LONGEST_ANSWER: Duration = Duration::from_secs(2);
 
     let mut patience = Patience::default();
 
     loop {
-        let reached = block_on(Builder::session().method_timeout(LONGEST_ANSWER).build());
+        let builder = address.map_or_else(Builder::session, Builder::address);
+        let reached = block_on(builder.method_timeout(LONGEST_ANSWER).build());
 
         if let Ok(connection) = reached {
-            let (asks, heard_on) = (asks.clone(), connection.clone());
+            let (hears, heard_on) = (asks.clone(), connection.clone());
 
             thread::spawn(move || {
-                let _ = block_on(listen(&heard_on, &asks));
-                let _ = asks.send(Ask::Lost);
+                let _ = block_on(listen(&heard_on, &hears));
+                let _ = hears.send(Ask::Lost);
             });
 
-            if !follow(&connection, asked, told) {
+            if !follow(&connection, asks, asked, told) {
                 return;
             }
         }
@@ -240,69 +354,123 @@ fn keep_up(asks: &Sender<Ask>, asked: &Receiver<Ask>, told: &impl Fn(Vec<Playing
 
 fn follow(
     connection: &Connection,
+    asks: &Sender<Ask>,
     asked: &Receiver<Ask>,
     told: &impl Fn(Vec<Playing>) -> bool,
 ) -> bool {
     const AT_REST: Duration = Duration::from_millis(50);
 
+    let mut roster = Roster::default();
     let mut known = Vec::new();
+    let mut looks_at = Some(Instant::now());
 
     loop {
-        let all = block_on(all_on(connection)).unwrap_or_default();
+        let first = match looks_at.into_iter().chain(roster.next_due()).min() {
+            Some(due) => asked.recv_timeout(due.saturating_duration_since(Instant::now())),
+            None => asked.recv().map_err(RecvTimeoutError::from),
+        };
+        let first = match first {
+            Ok(first) => Some(first),
+            Err(RecvTimeoutError::Timeout) => None,
+            Err(RecvTimeoutError::Disconnected) => return false,
+        };
+
+        let mut heard = first
+            .into_iter()
+            .chain(asked.try_iter())
+            .collect::<Vec<_>>()
+            .into_iter();
+
+        while let Some(ask) = heard.next() {
+            match ask {
+                Ask::Lost => return true,
+
+                Ask::Changed => {
+                    looks_at.get_or_insert_with(|| Instant::now() + AT_REST);
+                }
+
+                Ask::Answered(player, answer) => {
+                    if roster.is_to_be_asked_again(&player, answer, Instant::now()) {
+                        ask_aside(connection, asks, player);
+                    }
+                }
+
+                Ask::Seek(player, to) => {
+                    let track = known
+                        .iter()
+                        .find(|playing: &&Playing| playing.player == player)
+                        .and_then(|playing| playing.timeline.as_ref()?.track.as_ref());
+
+                    let is_overtaken = heard
+                        .as_slice()
+                        .iter()
+                        .any(|later| matches!(later, Ask::Seek(of, _) if *of == player));
+
+                    if let Some(track) = track.filter(|_| !is_overtaken) {
+                        let _ = block_on(set_position(connection, &player, track, to));
+                    }
+                }
+
+                Ask::Do(play, player) => {
+                    let player =
+                        player.or_else(|| known.first().map(|playing| playing.player.clone()));
+
+                    if let Some(player) = player {
+                        let _ = block_on(tell(connection, &player, play.method(), &()));
+                    }
+                }
+            }
+        }
+
+        let now = Instant::now();
+        let is_due = looks_at
+            .into_iter()
+            .chain(roster.next_due())
+            .any(|due| due <= now);
+
+        if is_due {
+            looks_at = None;
+
+            let names = block_on(players_on(connection)).unwrap_or_default();
+
+            for player in roster.who_is_asked(names, now) {
+                ask_aside(connection, asks, player);
+            }
+        }
+
+        let all = roster.all();
 
         if all != known && !told(all.clone()) {
             return false;
         }
 
         known = all;
-
-        let Ok(first) = asked.recv() else {
-            return false;
-        };
-
-        if matches!(first, Ask::Changed) {
-            thread::sleep(AT_REST);
-        }
-
-        let asks: Vec<Ask> = std::iter::once(first).chain(asked.try_iter()).collect();
-
-        for (place, ask) in asks.iter().enumerate() {
-            match ask {
-                Ask::Lost => return true,
-                Ask::Changed => {}
-
-                Ask::Seek(player, to) => {
-                    let is_overtaken = asks[place + 1..]
-                        .iter()
-                        .any(|later| matches!(later, Ask::Seek(of, _) if of == player));
-                    let track = known
-                        .iter()
-                        .find(|playing| playing.player == *player)
-                        .and_then(|playing| playing.timeline.as_ref()?.track.as_ref());
-
-                    if let Some(track) = track.filter(|_| !is_overtaken) {
-                        let _ = block_on(set_position(connection, player, track, *to));
-                    }
-                }
-
-                Ask::Do(play, player) => {
-                    let player = player
-                        .clone()
-                        .or_else(|| known.first().map(|playing| playing.player.clone()));
-
-                    if let Some(player) = player {
-                        let _ = block_on(connection.call_method(
-                            Some(player.as_str()),
-                            AT,
-                            Some(PLAYER),
-                            play.method(),
-                            &(),
-                        ));
-                    }
-                }
-            }
-        }
     }
+}
+
+fn ask_aside(connection: &Connection, asks: &Sender<Ask>, player: String) {
+    let (connection, asks) = (connection.clone(), asks.clone());
+
+    thread::spawn(move || {
+        let answer = block_on(answer_of(&connection, &player));
+
+        let _ = asks.send(Ask::Answered(player, answer));
+    });
+}
+
+async fn tell(
+    connection: &Connection,
+    player: &str,
+    method: &str,
+    with: &(impl serde::Serialize + zbus::DynamicType),
+) -> zbus::Result<()> {
+    let call = Message::method_call(AT, method)
+        .destination(player)
+        .interface(PLAYER)
+        .with_flags(Flags::NO_REPLY_EXPECTED)
+        .build(with)?;
+
+    connection.send(&call).await
 }
 
 async fn set_position(
@@ -313,50 +481,40 @@ async fn set_position(
 ) -> zbus::Result<()> {
     let micros = i64::try_from(to.as_micros()).unwrap_or(i64::MAX);
 
-    connection
-        .call_method(
-            Some(player),
-            AT,
-            Some(PLAYER),
-            "SetPosition",
-            &(track, micros),
-        )
-        .await?;
-
-    Ok(())
+    tell(connection, player, "SetPosition", &(track, micros)).await
 }
 
-async fn all_on(connection: &Connection) -> zbus::Result<Vec<Playing>> {
-    const MOST_PLAYERS: usize = 8;
-
+async fn players_on(connection: &Connection) -> zbus::Result<Vec<String>> {
     let names = DBusProxy::new(connection).await?.list_names().await?;
-    let mut all = Vec::new();
 
-    for name in names {
-        let is_a_player =
-            name.as_str().starts_with(FIRST_PART) && !name.as_str().ends_with(".playerctld");
+    Ok(names
+        .into_iter()
+        .map(|name| name.as_str().to_owned())
+        .filter(|name| name.starts_with(FIRST_PART) && !name.ends_with(".playerctld"))
+        .collect())
+}
 
-        if !is_a_player {
-            continue;
+async fn answer_of(connection: &Connection, player: &str) -> Answer {
+    let said = match said_of(connection, player, PLAYER).await {
+        Ok(said) => said,
+
+        Err(zbus::Error::InputOutput(error)) if error.kind() == ErrorKind::TimedOut => {
+            return Answer::Nothing;
         }
 
-        let itself = said_of(connection, name.as_str(), ITSELF)
-            .await
-            .unwrap_or_default();
+        Err(_) => return Answer::Told(None),
+    };
+    let itself = said_of(connection, player, ITSELF)
+        .await
+        .unwrap_or_default();
 
-        if let Ok(said) = said_of(connection, name.as_str(), PLAYER).await {
-            all.extend(Playing::of(name.as_str(), &itself, &said));
-        }
-    }
+    let mut playing = Playing::of(player, &itself, &said);
 
-    all.sort_by_key(|playing| !playing.is_playing);
-    all.truncate(MOST_PLAYERS);
-
-    for playing in &mut all {
+    if let Some(playing) = &mut playing {
         playing.cover = playing.cover.take().filter(|cover| may_be_shown(cover));
     }
 
-    Ok(all)
+    Answer::Told(playing.map(Box::new))
 }
 
 async fn said_of(connection: &Connection, player: &str, of: &str) -> zbus::Result<Said> {
@@ -466,15 +624,134 @@ mod tests {
         env, fs,
         os::unix::net::UnixStream,
         path::PathBuf,
-        process,
-        sync::mpsc::{Sender, channel},
+        process, slice,
+        sync::mpsc::{Receiver, Sender, channel},
         thread,
         time::{Duration, Instant},
     };
 
-    use zbus::{Guid, OwnedObjectPath, Variant, block_on, connection::Builder, interface};
+    use zbus::{
+        Connection, Guid, OwnedObjectPath, Variant, block_on, connection::Builder, interface,
+    };
 
-    use super::{AT, Playing, Said, Timeline, lies_in, plain, set_position, shortened};
+    use super::{
+        AT, Answer, Play, Players, Playing, Roster, Said, Timeline, lies_in, plain, set_position,
+        shortened,
+    };
+    use crate::private_bus::Bus;
+
+    struct Music(Sender<()>);
+
+    #[interface(name = "org.mpris.MediaPlayer2.Player")]
+    impl Music {
+        fn play_pause(&self) {
+            let _ = self.0.send(());
+        }
+
+        #[zbus(property)]
+        fn playback_status(&self) -> String {
+            "Playing".to_owned()
+        }
+    }
+
+    fn music(bus: &Bus, name: &str) -> (Connection, Receiver<()>) {
+        let (pressed, presses) = channel();
+        let connection = bus.joined();
+
+        block_on(connection.object_server().at(AT, Music(pressed))).unwrap();
+        block_on(connection.request_name(name)).unwrap();
+
+        (connection, presses)
+    }
+
+    fn hung(bus: &Bus, name: &str) -> Connection {
+        let connection = bus.joined();
+
+        block_on(connection.request_name(name)).unwrap();
+
+        connection
+    }
+
+    fn watched(bus: &Bus) -> (Players, Receiver<Vec<Playing>>) {
+        let (tells, told) = channel();
+        let players = Players::on(Some(bus.address.clone()), move |all| {
+            tells.send(all).is_ok()
+        });
+
+        (players, told)
+    }
+
+    #[test]
+    #[ignore = "needs dbus-daemon"]
+    fn a_player_that_hangs_holds_up_neither_what_is_shown_nor_a_press() {
+        const SOON: Duration = Duration::from_secs(1);
+
+        let bus = Bus::new("playing-hung");
+        let _hung = hung(&bus, "org.mpris.MediaPlayer2.hung");
+        let (_music, presses) = music(&bus, "org.mpris.MediaPlayer2.music");
+
+        let (players, told) = watched(&bus);
+        let shown = told.recv_timeout(SOON).unwrap();
+
+        assert_eq!(shown.len(), 1);
+
+        players.look();
+        thread::sleep(SOON / 4);
+        players.play(Play::PlayOrPause);
+
+        assert_eq!(presses.recv_timeout(SOON), Ok(()));
+    }
+
+    fn named(numbers: impl Iterator<Item = usize>) -> Vec<String> {
+        numbers
+            .map(|number| format!("org.mpris.MediaPlayer2.n{number:02}"))
+            .collect()
+    }
+
+    #[test]
+    fn no_more_players_are_asked_at_once_than_are_shown() {
+        let mut roster = Roster::default();
+        let now = Instant::now();
+
+        assert_eq!(roster.who_is_asked(named(0..20), now), named(0..8));
+        assert_eq!(roster.who_is_asked(named(0..20), now), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_player_that_did_not_answer_is_left_for_ever_longer() {
+        let mut roster = Roster::default();
+        let [hung] = named(0..1).try_into().unwrap();
+        let mut now = Instant::now();
+
+        for wait in [1, 2, 4].map(Duration::from_secs) {
+            assert_eq!(
+                roster.who_is_asked(vec![hung.clone()], now),
+                slice::from_ref(&hung)
+            );
+            assert!(!roster.is_to_be_asked_again(&hung, Answer::Nothing, now));
+            assert_eq!(roster.next_due(), Some(now + wait));
+            assert!(
+                roster
+                    .who_is_asked(vec![hung.clone()], now + wait / 2)
+                    .is_empty()
+            );
+
+            now += wait;
+        }
+    }
+
+    #[test]
+    fn what_changes_while_a_player_is_asked_is_asked_for_once_more() {
+        let mut roster = Roster::default();
+        let [player] = named(0..1).try_into().unwrap();
+        let now = Instant::now();
+
+        roster.who_is_asked(vec![player.clone()], now);
+        roster.who_is_asked(vec![player.clone()], now);
+
+        assert!(roster.is_to_be_asked_again(&player, Answer::Told(None), now));
+        assert!(!roster.is_to_be_asked_again(&player, Answer::Told(None), now));
+    }
 
     struct Player(Sender<(String, i64)>);
 
@@ -510,7 +787,10 @@ mod tests {
         ))
         .unwrap();
 
-        assert_eq!(heard.try_recv(), Ok(("/track/1".to_owned(), 90_000_000)));
+        assert_eq!(
+            heard.recv_timeout(Duration::from_secs(5)),
+            Ok(("/track/1".to_owned(), 90_000_000))
+        );
     }
 
     fn said(said: Vec<(&str, Variant<'static>)>) -> Said {

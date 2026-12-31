@@ -24,8 +24,6 @@ Found by reading the code, not by running it: each begins with a test that shows
 - [S] `vde-files`: numbering from a number beyond 2^64, or right below, stops the program or starts again at 0, as it is not checked (`renaming.rs`).
 - [S] `vde-view`: a picture cropped in place goes to the bin before the new one stands. If that fails the old one is brought back, a file that came there meanwhile is not written over,
   what was begun is taken away, and owner and extended attributes are kept, as turning does (`cropping.rs`, `turning/replacing.rs`).
-- [M] The media controls: players are asked one after the other, each for up to four seconds, so one that hangs holds up what is shown and every press of play and pause. They are asked at
-  once, no more of them than are shown, one that did not answer is left for a while, and a press waits for none (`vde-status`, `playing.rs`).
 - [S] The icons of programs in the panel: one that does not answer a press within two seconds is taken for good for one that has only a menu. Only an answer that it knows no `Activate`
   says so (`vde-status`, `emblems.rs`).
 - [M] The icons of programs in the panel: a program that hangs holds up the icons and menus of all others, as all are asked in turn on one thread, and a picture far larger than an icon is
