@@ -610,10 +610,12 @@ over nothing: where that fails the old picture comes back from the bin, beside w
 **A JPEG is cropped without being encoded anew**: its coefficients are read, the blocks under the frame are kept and written
 with Huffman tables of their own, as one sequential scan, so every sample is the very one it was, and its colour profile and
 orientation stay. That only works from a block line on the two sides where the file begins, which the orientation may put right
-or below, so the frame keeps to those lines where the person sees it (`Grid`), until "Crop without loss" is taken off. What the
-EXIF alone said of Adobe RGB is written into the new file again, as the samples are still in it. On the
-other two sides the last block is kept whole: up to seven samples of what was cut away lie past the edge, unseen but in the
-file, while blocks wholly past it are blanked. Arithmetic, 12-bit and lossless JPEGs, and any that is broken, are encoded anew.
+or below, so the frame keeps to those lines where the person sees it (`Grid`), until "Crop without loss" is taken off. On the
+other two sides a block that reaches past the new edge is the one exception (`remade.rs`): it is decoded, filled past the edge
+from the samples that stay and quantized again with the file's own tables, so that nothing that was cut away is left in the file,
+and a sample that stays may move by a few levels there. Only a sample of colour that stands for kept and cut pixels alike still
+holds both. Blocks wholly past the edge are blank. What the EXIF alone said of Adobe RGB is written into the new file again, as
+the samples are still in it. Arithmetic, 12-bit and lossless JPEGs, and any that is broken, are encoded anew.
 A PNG of 16 bits keeps its samples and what says what its colours mean, and nothing that could tell of the rest.
 
 **Which program opens a kind of file is kept in the person's own `mimeapps.list`**, read and edited by `Openers` in `vde-programs`

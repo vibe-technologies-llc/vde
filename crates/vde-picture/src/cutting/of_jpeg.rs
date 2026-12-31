@@ -8,6 +8,7 @@ use crate::{
         facts::{self, Samples},
         grid::Grid,
         huffman::{BitWriter, Reading, Writing},
+        remade::Remaking,
         scans::{Part, Plane, Scan, decoded},
     },
     read::sized,
@@ -396,7 +397,7 @@ impl Coefficients {
         }
     }
 
-    fn cut(&self, part: Rect) -> Vec<Plane> {
+    fn cut(&self, part: Rect) -> Option<Vec<Plane>> {
         let head = &self.head;
         let unit = head.unit();
         let (across, down) = head.units(part.size);
@@ -404,38 +405,68 @@ impl Coefficients {
             (part.origin.x / unit.width) as usize,
             (part.origin.y / unit.height) as usize,
         );
+        let (most_wide, most_tall) = head.most_sampled();
+        let is_cut_at_the_right = part.right() < head.size.width;
+        let is_cut_below = part.bottom() < head.size.height;
 
         head.components
             .iter()
             .zip(&self.planes)
-            .map(|(component, plane)| {
+            .zip(&self.quants)
+            .map(|((component, plane), quant)| {
                 let (wide, tall) = component.sampling;
                 let seen = head.blocks_seen(component, part.size);
+                let remaking = Remaking::with(quant)?;
 
-                let from = |column: usize, row: usize| {
-                    plane.blocks[(top * tall + row) * plane.across + left * wide + column]
+                let in_the_last = |length: i32, sampled: usize, most: usize, is_cut: bool| {
+                    let samples = (length.cast_unsigned() as usize * sampled).div_ceil(most);
+                    let left_over = samples % SIDE_OF_A_BLOCK;
+
+                    (is_cut && left_over > 0).then_some(left_over)
+                };
+                let at_the_right =
+                    in_the_last(part.size.width, wide, most_wide, is_cut_at_the_right);
+                let below = in_the_last(part.size.height, tall, most_tall, is_cut_below);
+
+                let kept = |column: usize, row: usize| {
+                    let block =
+                        plane.blocks[(top * tall + row) * plane.across + left * wide + column];
+                    let at_the_right = at_the_right.filter(|_| column + 1 == seen.0);
+                    let below = below.filter(|_| row + 1 == seen.1);
+
+                    if at_the_right.is_none() && below.is_none() {
+                        block
+                    } else {
+                        remaking.filled_from_what_stays(
+                            &block,
+                            (
+                                at_the_right.unwrap_or(SIDE_OF_A_BLOCK),
+                                below.unwrap_or(SIDE_OF_A_BLOCK),
+                            ),
+                        )
+                    }
                 };
 
                 let blocks = (0..down * tall)
                     .flat_map(|row| (0..across * wide).map(move |column| (column, row)))
                     .map(|(column, row)| {
                         if column < seen.0 && row < seen.1 {
-                            from(column, row)
+                            kept(column, row)
                         } else {
                             let mut flat = [0; 64];
 
-                            flat[0] = from(column.min(seen.0 - 1), row.min(seen.1 - 1))[0];
+                            flat[0] = kept(column.min(seen.0 - 1), row.min(seen.1 - 1))[0];
                             flat
                         }
                     })
                     .collect();
 
-                Plane {
+                Some(Plane {
                     across: across * wide,
                     seen,
                     sampling: component.sampling,
                     blocks,
-                }
+                })
             })
             .collect()
     }
@@ -592,7 +623,7 @@ pub(super) fn cut(bytes: &[u8], part: Rect) -> Option<Vec<u8>> {
     grid.takes(part, whole).then_some(())?;
 
     let part = turn.stored(part, stored);
-    let planes = coefficients.cut(part);
+    let planes = coefficients.cut(part)?;
 
     coefficients.written(&planes, part.size, bytes, kept_exif(bytes, turn).as_deref())
 }
@@ -855,12 +886,27 @@ mod tests {
                 let is_inside = (unit.width == 8 || (2..size.width - 4).contains(&x))
                     && (unit.height == 8 || (2..size.height - 4).contains(&y));
                 let compared = if is_inside { channels } else { 1 };
+                let is_made_anew = |at: i32, length: i32, unit: i32, end: i32, whole: i32| {
+                    end < whole && length % 8 != 0 && at + 2 >= length - length % unit
+                };
+                let may_differ =
+                    if is_made_anew(x, size.width, unit.width, part.right(), whole.width)
+                        || is_made_anew(y, size.height, unit.height, part.bottom(), whole.height)
+                    {
+                        24
+                    } else {
+                        0
+                    };
 
-                assert_eq!(
-                    after[is..is + compared],
-                    before[was..was + compared],
-                    "{told} at {x} {y}"
-                );
+                for (after, before) in after[is..is + compared]
+                    .iter()
+                    .zip(&before[was..was + compared])
+                {
+                    assert!(
+                        after.abs_diff(*before) <= may_differ,
+                        "{told} at {x} {y}: {after} {before}"
+                    );
+                }
             }
         }
     }
@@ -931,6 +977,76 @@ mod tests {
         }
     }
 
+    fn shown_whole_to_the_edge_of_its_blocks(jpeg: &[u8], (width, height): (u16, u16)) -> Vec<u8> {
+        let frame_at = jpeg
+            .windows(2)
+            .position(|mark| mark == [0xff, 0xc0])
+            .unwrap();
+        let mut revealed = jpeg.to_vec();
+
+        revealed[frame_at + 5..frame_at + 7].copy_from_slice(&height.to_be_bytes());
+        revealed[frame_at + 7..frame_at + 9].copy_from_slice(&width.to_be_bytes());
+        revealed
+    }
+
+    #[test]
+    fn nothing_of_what_was_cut_away_lies_past_the_edge() {
+        const STAYS: u8 = 128;
+
+        for sampling in [SamplingFactor::R_4_4_4, SamplingFactor::R_4_2_0] {
+            let (width, height) = (48_u16, 48_u16);
+
+            let data: Vec<u8> = (0..height)
+                .flat_map(|y| (0..width).map(move |x| (x, y)))
+                .flat_map(|(x, y)| {
+                    if x < 20 && y < 21 {
+                        [STAYS; 3]
+                    } else if (x + y) % 2 == 0 {
+                        [255, 0, 0]
+                    } else {
+                        [0, 0, 255]
+                    }
+                })
+                .collect();
+            let mut original = Vec::new();
+
+            let mut encoder = Encoder::new(&mut original, 100);
+
+            encoder.set_sampling_factor(sampling);
+            encoder
+                .encode(&data, width, height, ColorType::Rgb)
+                .unwrap();
+
+            let cut = cut(&original, Rect::new(0, 0, 20, 21)).unwrap();
+            let unit = Coefficients::read(&cut).unwrap().head.unit();
+            let whole = (
+                20_u16.next_multiple_of(unit.width as u16),
+                21_u16.next_multiple_of(unit.height as u16),
+            );
+
+            let revealed = shown_whole_to_the_edge_of_its_blocks(&cut, whole);
+            let (size, channels, samples) = samples(&revealed);
+
+            assert_eq!(
+                (size.width, size.height),
+                (i32::from(whole.0), i32::from(whole.1))
+            );
+
+            for y in 0..size.height as usize {
+                for x in 0..size.width as usize {
+                    let is_next_to_the_last_kept_colour =
+                        sampling == SamplingFactor::R_4_2_0 && (x == 19 || x == 20 || y >= 20);
+                    let luma = samples[(y * size.width as usize + x) * channels];
+
+                    assert!(
+                        luma.abs_diff(STAYS) <= 4 || is_next_to_the_last_kept_colour,
+                        "{sampling:?} at {x} {y}: {luma}"
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn a_jpeg_of_four_inks_keeps_its_coefficients() {
         let original = Written {
@@ -949,7 +1065,7 @@ mod tests {
         assert_eq!(after.quants, before.quants);
 
         for (was, is) in before.planes.iter().zip(&after.planes) {
-            for (column, row) in (0..4).flat_map(|row| (0..5).map(move |column| (column, row))) {
+            for (column, row) in (0..3).flat_map(|row| (0..5).map(move |column| (column, row))) {
                 assert_eq!(
                     is.blocks[row * is.across + column],
                     was.blocks[(row + 1) * was.across + column + 2]

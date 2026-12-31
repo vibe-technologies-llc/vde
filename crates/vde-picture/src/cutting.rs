@@ -3,6 +3,7 @@ mod grid;
 mod huffman;
 mod of_jpeg;
 mod of_png;
+mod remade;
 mod scans;
 
 use std::{fs::File, io::Cursor, ops::ControlFlow, path::Path};
