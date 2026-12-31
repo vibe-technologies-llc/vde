@@ -1,3 +1,4 @@
+mod log;
 mod machine;
 mod processes;
 mod program;
@@ -60,6 +61,11 @@ pub fn window(app: &Tasks) -> View {
         Page::Machine => scrolled("machine", machine::view(app)),
         Page::Services => scrolled("services", services::view(app)),
         Page::Processes => processes::view(app),
+
+        Page::Log(_) => app
+            .log
+            .as_ref()
+            .map_or(Element::Spread, |log| log::view(app, log)),
 
         Page::Task(key) => app.seen.task(key).map_or(Element::Spread, |task| {
             scrolled("program", program::view(app, task))

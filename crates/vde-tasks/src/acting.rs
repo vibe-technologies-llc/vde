@@ -4,7 +4,6 @@ use std::{
 };
 
 use vde_load::{Error, Held, Who};
-use vde_programs::Entry;
 use vde_toolkit::Post;
 
 use crate::app::Message;
@@ -76,14 +75,4 @@ pub fn does(who: Who, deed: Deed) -> Result<(), Error> {
         Deed::GoesOn => held.lets_it_go_on(),
         Deed::Gives(nice) => held.gives_it_the_priority(nice),
     }
-}
-
-pub fn shows_the_log_of(unit: &str) -> vde_programs::Result<()> {
-    let command = format!("journalctl --user --pager-end --unit={unit}");
-    let log = Entry {
-        is_in_a_terminal: true,
-        ..Entry::of_a_command(unit.to_owned(), command)
-    };
-
-    vde_programs::start(&log, &vde_toolkit::said_to_a_new_program())
 }

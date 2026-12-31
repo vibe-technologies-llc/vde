@@ -3730,6 +3730,7 @@ name = "vde-tasks"
 version = "0.1.0"
 dependencies = [
  "jiff",
+ "parking_lot 0.13.0",
  "rustix",
  "thiserror 2.0.28",
  "vde-core",

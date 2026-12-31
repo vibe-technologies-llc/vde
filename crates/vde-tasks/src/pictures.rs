@@ -12,6 +12,7 @@ use vde_words::Language;
 
 use crate::{
     app::{Message, Page, Span, Tasks},
+    journal::{Failure, Line, Told},
     naming::Resource,
     roster::{Key, Seen},
     tests::{seen, services},
@@ -80,6 +81,73 @@ impl Stage<'_> {
         }
 
         self.takes(name, &mut window);
+    }
+
+    fn takes_the_log(&self) {
+        let services = || vec![Message::ShowsTheLog("tidepool.service".to_owned())];
+        let opened = |width, lines: Vec<Line>, messages: Vec<Message>| {
+            let mut window = self.open(|seen| seen);
+
+            window.is_sized(width, 640);
+
+            for message in services() {
+                window.says(message);
+            }
+
+            let opening = window.app().log.as_ref().unwrap().opening;
+
+            if !lines.is_empty() {
+                window.says(Message::Logged(opening, Told::Lines(lines)));
+            }
+
+            for message in messages {
+                window.says(message);
+            }
+
+            (window, opening)
+        };
+
+        for (name, width, lines, messages) in [
+            ("15-log", 960, log_lines(60), Vec::new()),
+            ("15-log-narrow", 480, log_lines(60), Vec::new()),
+            (
+                "16-log-line",
+                960,
+                log_lines(60),
+                vec![Message::LaysOpenALine(58)],
+            ),
+            (
+                "16-log-line-narrow",
+                480,
+                log_lines(60),
+                vec![Message::LaysOpenALine(58)],
+            ),
+            (
+                "17-log-sought",
+                960,
+                log_lines(60),
+                vec![Message::SearchesTheLog("sync".to_owned())],
+            ),
+            (
+                "18-log-not-found",
+                960,
+                log_lines(60),
+                vec![Message::SearchesTheLog("zzz".to_owned())],
+            ),
+            ("19-log-empty", 960, Vec::new(), Vec::new()),
+        ] {
+            let (mut window, _) = opened(width, lines, messages);
+
+            self.takes(name, &mut window);
+        }
+
+        let (mut window, opening) = opened(720, Vec::new(), Vec::new());
+
+        window.says(Message::Logged(
+            opening,
+            Told::Failed(Failure::Stopped { code: Some(1) }),
+        ));
+        self.takes("20-log-failed", &mut window);
     }
 
     fn takes_narrow(&self, widths: &[u32], tab: Who) {
@@ -192,6 +260,7 @@ impl Stage<'_> {
         self.takes("7-just-opened", &mut window);
 
         self.takes_narrow(&[720, 480], tab);
+        self.takes_the_log();
 
         let mut window = self.open(|seen| seen);
 
@@ -200,6 +269,30 @@ impl Stage<'_> {
         window.says(Message::Goes(Page::Processes));
         self.takes("14-large-processes", &mut window);
     }
+}
+
+fn log_lines(many: u32) -> Vec<Line> {
+    const SAID: [(u8, &str); 6] = [
+        (6, "Started Tidepool sync."),
+        (6, "sync: 14 files compared, 2 sent, 0 received"),
+        (5, "watching /home/someone/Pictures for changes"),
+        (4, "sync: the server answered slowly, trying again in 30 s"),
+        (
+            3,
+            "sync: could not upload \"Night trains to the coast, spring timetable and fares for groups.pdf\": the connection was reset by the other side after 4.2 MB of 18.7 MB",
+        ),
+        (6, "sync: done"),
+    ];
+
+    (0..many)
+        .zip(SAID.into_iter().cycle())
+        .map(|(number, (priority, said))| Line {
+            at: Some(1_700_000_000_000_000 + u64::from(number) * 1_300_000),
+            from: "tidepool[902]".into(),
+            priority,
+            text: said.to_owned(),
+        })
+        .collect()
 }
 
 #[test]

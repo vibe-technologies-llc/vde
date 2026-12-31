@@ -879,6 +879,76 @@ fn what_is_brought_into_view_leaves_the_keys_where_they_are() {
     assert!(face.scrolled > 3000.0);
 }
 
+#[derive(Default)]
+struct Growing {
+    lines: usize,
+}
+
+impl App for Growing {
+    type Message = usize;
+
+    fn title(&self) -> String {
+        "Growing".to_owned()
+    }
+
+    fn stays_at_the_end(&self, region: &str) -> bool {
+        region == "followed"
+    }
+
+    fn view(&self) -> Element<usize> {
+        let lines = (0..self.lines)
+            .map(|line| Element::text(format!("Line {line}")))
+            .collect();
+
+        Element::scrolled("followed", Element::column(lines))
+    }
+
+    fn update(&mut self, more: usize, _: &mut Desk<usize>) {
+        self.lines += more;
+    }
+}
+
+#[test]
+fn a_region_that_stays_at_its_end_follows_what_is_added_until_it_is_scrolled_away() {
+    let mut face = face(Growing::default());
+    let now = Instant::now();
+    let adds = |face: &mut Face<Growing>, lines| {
+        face.say(lines, now);
+        face.settle(now);
+    };
+    let place = |face: &Face<Growing>| (face.page.regions[0].scrolled, face.page.regions[0].most);
+
+    adds(&mut face, 100);
+
+    let (scrolled, most) = place(&face);
+
+    assert!(most > 0.0);
+    assert_eq!(scrolled, most);
+
+    adds(&mut face, 100);
+
+    let (scrolled, further) = place(&face);
+
+    assert!(further > most);
+    assert_eq!(scrolled, further);
+
+    face.regions.insert("followed".to_owned(), 40.0);
+    face.is_stale = true;
+    face.settle(now);
+    adds(&mut face, 100);
+
+    assert_eq!(place(&face).0, 40.0);
+
+    face.regions.insert("followed".to_owned(), place(&face).1);
+    face.is_stale = true;
+    face.settle(now);
+    adds(&mut face, 100);
+
+    let (scrolled, most) = place(&face);
+
+    assert_eq!(scrolled, most);
+}
+
 struct Places {
     chosen: usize,
 }

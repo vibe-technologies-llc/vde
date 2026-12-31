@@ -217,6 +217,10 @@ pub trait App {
         false
     }
 
+    fn stays_at_the_end(&self, _region: &str) -> bool {
+        false
+    }
+
     fn stretches(&self, _leaf: &str) -> Option<Stretches<Self::Message>> {
         None
     }

@@ -33,10 +33,14 @@ pub fn view(app: &Tasks) -> View {
     }
 
     let stopped = app.stopped();
+    let services_page = match &app.page {
+        Page::Log(_) => app.page.clone(),
+        _ => Page::Services,
+    };
     let services = place(
         app,
         ("services", Icon::Settings, words::services()),
-        Page::Services,
+        services_page,
         (stopped > 0).then(|| (words::stopped_count(stopped as u64), Tone::Warning)),
     );
     let processes = place(

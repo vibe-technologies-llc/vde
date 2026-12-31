@@ -266,6 +266,7 @@ pub struct Face<A: App> {
     drags_at: Option<Instant>,
     holds_at: Option<(Instant, u64)>,
     regions: Regions,
+    ends: Regions,
     canvases: Canvases,
     marks: Vec<(String, vde_core::Rect)>,
     was_there: Vec<u64>,
@@ -422,6 +423,7 @@ impl<A: App> Face<A> {
             drags_at: None,
             holds_at: None,
             regions: Regions::new(),
+            ends: Regions::new(),
             canvases: Canvases::new(),
             marks: Vec::new(),
             was_there: Vec::new(),
@@ -1002,6 +1004,30 @@ impl<A: App> Face<A> {
         }
     }
 
+    fn follows_the_ends(&mut self) -> bool {
+        const AS_GOOD_AS_THERE: f32 = 0.5;
+
+        let mut has_moved = false;
+
+        for region in &self.page.regions {
+            if !self.app.stays_at_the_end(&region.key) {
+                continue;
+            }
+
+            let was_at_the_end = self
+                .ends
+                .insert(region.key.clone(), region.most)
+                .is_none_or(|end| region.scrolled >= end - AS_GOOD_AS_THERE);
+
+            if was_at_the_end && region.scrolled < region.most {
+                self.regions.insert(region.key.clone(), region.most);
+                has_moved = true;
+            }
+        }
+
+        has_moved
+    }
+
     pub fn asks_to_close(&mut self, now: Instant) {
         self.app.asked_to_close(&mut self.desk);
         self.take_back(now);
@@ -1552,7 +1578,9 @@ impl<A: App> Face<A> {
                 self.tell_what_was_marked();
                 self.keep_where_input_is_taken();
 
-                let has_been_followed = self.follow_the_cursor() | self.shows_who_has_the_keys();
+                let has_been_followed = self.follow_the_cursor()
+                    | self.shows_who_has_the_keys()
+                    | self.follows_the_ends();
                 let has_been_kept = self.keeps_what_is_under_the_pointer();
 
                 if has_been_kept || self.shows_where_it_stands() || has_been_followed {

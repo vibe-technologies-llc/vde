@@ -3,7 +3,9 @@ mod app;
 mod error;
 mod faces;
 mod graph;
+mod journal;
 mod listing;
+mod log;
 mod naming;
 mod parts;
 #[cfg(test)]

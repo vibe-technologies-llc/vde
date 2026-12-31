@@ -25,6 +25,8 @@ use vde_words::{common, sized};
 
 use crate::{
     acting::{self, Deed, Ended, Victim},
+    journal::Told,
+    log::Log,
     naming::{Resource, called},
     roster::{Key, Pane, Seen, Task},
     services::{self, Order, Service, Standing},
@@ -34,6 +36,7 @@ use crate::{
 };
 
 pub const SEARCH: &str = "search";
+pub const SEARCH_THE_LOG: &str = "search-the-log";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Page {
@@ -41,6 +44,7 @@ pub enum Page {
     Machine,
     Task(Key),
     Services,
+    Log(String),
     Processes,
 }
 
@@ -83,6 +87,10 @@ pub enum Message {
     Waits(Key),
     Orders(String, Order),
     ShowsTheLog(String),
+    Logged(u64, Told),
+    SearchesTheLog(String),
+    LaysOpenALine(u64),
+    CopiesTheLog,
     Copies(String),
     NoServices(String),
     AskedAgain(AskedAgain),
@@ -116,6 +124,9 @@ pub struct Tasks {
     pub card: usize,
     pub choices: config::Tasks,
     pub width: f32,
+    pub log: Option<Log>,
+    logs_opened: u64,
+    is_put_away: bool,
     keeps: Option<Resting<config::Tasks>>,
     moved_at: Option<Instant>,
     windows: Vec<OpenWindow>,
@@ -336,6 +347,30 @@ impl Tasks {
         (self.order, self.ranks) = (order, ranks);
     }
 
+    fn opens_the_log(&mut self, desk: &Desk<Message>) {
+        self.log = match &self.page {
+            Page::Log(unit) => {
+                self.logs_opened += 1;
+                Some(Log::of(unit.clone(), self.logs_opened))
+            }
+
+            _ => None,
+        };
+        self.follows_the_log(desk);
+    }
+
+    fn follows_the_log(&mut self, desk: &Desk<Message>) {
+        let Some(log) = &mut self.log else {
+            return;
+        };
+
+        if self.is_put_away {
+            log.rests();
+        } else {
+            log.follows(desk.post());
+        }
+    }
+
     fn asks_for_the_services(&mut self, desk: &Desk<Message>) {
         const WHILE_SHOWN: Duration = Duration::from_secs(3);
         const OTHERWISE: Duration = Duration::from_secs(30);
@@ -360,6 +395,7 @@ impl Tasks {
             self.laid_open = None;
             self.grown = None;
             desk.renew_the_commands();
+            self.opens_the_log(desk);
 
             if self.page == Page::Services {
                 self.asked_at = None;
@@ -382,9 +418,13 @@ impl Tasks {
 
     fn steps(&mut self, by: isize, desk: &mut Desk<Message>) -> Heeded {
         let stops = self.stops_on_the_way();
+        let here = match &self.page {
+            Page::Log(_) => &Page::Services,
+            page => page,
+        };
         let at = stops
             .iter()
-            .position(|page| *page == self.page)
+            .position(|page| page == here)
             .unwrap_or_default();
 
         let next = at.saturating_add_signed(by).min(stops.len() - 1);
@@ -419,7 +459,15 @@ impl Tasks {
     }
 
     fn steps_back(&mut self, desk: &mut Desk<Message>) -> Heeded {
-        if !self.sought.is_empty() {
+        if let Some(log) = &mut self.log {
+            if !log.sought.is_empty() {
+                log.sought.clear();
+            } else if log.chosen.is_some() {
+                log.chosen = None;
+            } else {
+                self.goes(Page::Services, desk);
+            }
+        } else if !self.sought.is_empty() {
             self.sought.clear();
         } else if self.laid_open.is_some() {
             self.laid_open = None;
@@ -494,7 +542,7 @@ impl Tasks {
         }
     }
 
-    fn hears_of_the_windows(&mut self, windows: Vec<OpenWindow>) {
+    fn hears_of_the_windows(&mut self, windows: Vec<OpenWindow>, desk: &Desk<Message>) {
         let own = process::id();
         let is_hidden = windows
             .iter()
@@ -505,6 +553,8 @@ impl Tasks {
             is_hidden,
         });
         self.windows = windows;
+        self.is_put_away = is_hidden;
+        self.follows_the_log(desk);
     }
 }
 
@@ -547,6 +597,10 @@ impl App for Tasks {
 
     fn page(&self) -> String {
         format!("{:?}:{:?}", self.page, self.grown)
+    }
+
+    fn stays_at_the_end(&self, region: &str) -> bool {
+        region.starts_with("log:")
     }
 
     fn view(&self) -> Element<Message> {
@@ -657,12 +711,14 @@ impl App for Tasks {
                 .on(Chord::new(Modifiers::SHIFT, Pressed::Delete))
         });
 
-        [Command::new(
-            Icon::Search,
-            words::search_processes(),
-            Message::BeginsToSearch,
-        )
-        .on(Chord::new(Modifiers::CONTROL, Pressed::Letter('f')))]
+        let sought = if self.log.is_some() {
+            words::search_the_log()
+        } else {
+            words::search_processes()
+        };
+
+        [Command::new(Icon::Search, sought, Message::BeginsToSearch)
+            .on(Chord::new(Modifiers::CONTROL, Pressed::Letter('f')))]
         .into_iter()
         .chain(closes)
         .chain(ends)
@@ -673,7 +729,7 @@ impl App for Tasks {
         match message {
             Message::Icons(small, large) => self.icons = (small, large),
             Message::Seen(seen) => self.sees(*seen, desk),
-            Message::Windows(windows) => self.hears_of_the_windows(windows),
+            Message::Windows(windows) => self.hears_of_the_windows(windows, desk),
 
             Message::Services(services) => {
                 self.services = services;
@@ -719,8 +775,12 @@ impl App for Tasks {
             Message::Searches(sought) => self.sought = sought,
 
             Message::BeginsToSearch => {
-                self.goes(Page::Processes, desk);
-                desk.give_the_keys_to_a_field(SEARCH);
+                if self.log.is_some() {
+                    desk.give_the_keys_to_a_field(SEARCH_THE_LOG);
+                } else {
+                    self.goes(Page::Processes, desk);
+                    desk.give_the_keys_to_a_field(SEARCH);
+                }
             }
 
             Message::Shows(identifier) => {
@@ -763,9 +823,36 @@ impl App for Tasks {
 
             Message::Orders(unit, order) => services::is_ordered(unit, order, desk.post()),
 
-            Message::ShowsTheLog(unit) => {
-                if let Err(error) = acting::shows_the_log_of(&unit) {
-                    desk.say(error.to_string());
+            Message::ShowsTheLog(unit) => self.goes(Page::Log(unit), desk),
+
+            Message::Logged(opening, told) => {
+                if let Some(log) = self.log.as_mut().filter(|log| log.opening == opening) {
+                    log.hears(told);
+                }
+            }
+
+            Message::SearchesTheLog(sought) => {
+                if let Some(log) = &mut self.log {
+                    log.sought = sought;
+                }
+            }
+
+            Message::LaysOpenALine(number) => {
+                if let Some(log) = &mut self.log {
+                    log.chosen = Some(number).filter(|number| log.chosen != Some(*number));
+                }
+            }
+
+            Message::CopiesTheLog => {
+                if let Some(log) = &self.log {
+                    let shown: Vec<String> = log
+                        .shown()
+                        .into_iter()
+                        .map(|(_, line)| line.text.clone())
+                        .collect();
+
+                    desk.copy(shown.join("\n"));
+                    desk.say(words::is_copied());
                 }
             }
 

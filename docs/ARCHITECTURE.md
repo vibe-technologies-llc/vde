@@ -1226,6 +1226,9 @@ is told by its driver, and where it tells nothing, by adding up what each progra
 - **"Close" asks the windows to close, "End" stops every process of a program** at once and says first that work is lost. Neither is offered for the desktop itself
   or for what belongs to somebody else.
 - **Services** are those of the person's own systemd. One that failed is said first.
+- **The log of a service** is `journalctl --follow` in the export form, read on a thread of its own and handed over in batches, the newest 5000 lines kept. The
+  reader is ended once the page is left or the window put away. The list stays at its end while it is there (`App::stays_at_the_end`), so that one who
+  scrolled back to read is left where they are.
 - **A narrow window** (below 720, or wider with larger text) folds the side list to its signs, and a page lets go of what is worth least: columns of a
   table as the name needs their room, always keeping the one sorted by, and what stood beside something goes below it. It goes down to 480.
 

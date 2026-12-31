@@ -9,9 +9,12 @@ use vde_load::{
     State, Who,
 };
 use vde_programs::Entry;
+use vde_toolkit::{App, Desk};
 
 use crate::{
+    app::{Message, Page, Tasks},
     graph::Curve,
+    journal::{Line, Told},
     listing::listed,
     naming::Resource,
     roster::{Group, Key, Pane, Seen, Task, grouped, numbers_of},
@@ -412,4 +415,45 @@ fn processes_are_listed_by_what_they_use_and_found_by_name_number_and_command() 
     assert_eq!(found("5"), [5]);
     assert_eq!(found("/usr/bin"), [9, 5, 1]);
     assert!(found("nothing of it").is_empty());
+}
+
+#[test]
+fn a_log_is_shown_within_the_window_and_is_given_up_once_it_is_left() {
+    let mut app = Tasks::default();
+    let mut desk = Desk::default();
+    let unit = "tidepool.service".to_owned();
+
+    app.update(Message::ShowsTheLog(unit.clone()), &mut desk);
+
+    let opening = app.log.as_ref().unwrap().opening;
+
+    assert_eq!(app.page, Page::Log(unit.clone()));
+    assert!(app.stays_at_the_end(&format!("log:{opening}")));
+
+    app.update(Message::Goes(Page::Services), &mut desk);
+
+    assert!(app.log.is_none());
+
+    app.update(Message::ShowsTheLog(unit), &mut desk);
+    app.update(
+        Message::Logged(opening, told("of the log that was left")),
+        &mut desk,
+    );
+
+    assert!(app.log.as_ref().unwrap().is_empty());
+
+    let opening = app.log.as_ref().unwrap().opening;
+
+    app.update(Message::Logged(opening, told("of this log")), &mut desk);
+
+    assert_eq!(app.log.as_ref().unwrap().shown()[0].1.text, "of this log");
+}
+
+fn told(text: &str) -> Told {
+    Told::Lines(vec![Line {
+        at: None,
+        from: "standin".into(),
+        priority: 6,
+        text: text.to_owned(),
+    }])
 }
