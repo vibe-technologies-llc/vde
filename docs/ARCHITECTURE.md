@@ -1156,6 +1156,8 @@ whether there is anything to show at all, so that a name, a number or a word one
 ## Drives
 
 `vde-drives` does what `vde-disks` shows. UDisks does the work and asks for permission. Nothing in it is run as root by VDE.
+What the system runs from is left alone. A partition below a lock, volumes, RAID or a pool of ZFS does not say so itself, so the way from it up to what is mounted or swapped to is
+followed through `holders` in `/sys/class/block` (`machine.rs`).
 
 - **What the system runs from is never touched.** A part that holds `/`, `/home`, `/boot` and the like, or swap that is used, is refused before UDisks is asked at all.
 - **What UDisks does goes on without a window**, as it is a service. Its jobs are read along with the drives (`job.rs`), whoever began them.

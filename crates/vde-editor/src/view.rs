@@ -285,7 +285,10 @@ fn said(key: &str, text: String, offer: Option<Element<Message>>) -> Element<Mes
     let mut parts = vec![Element::prose(text, Tone::Faint)];
 
     parts.extend(offer.map(|offer| Element::row(vec![offer, Element::Spread])));
-    Element::scrolled(key, Element::around(24.0, 24.0, Element::column(parts)))
+    Element::scrolled(
+        key,
+        Element::around(24.0, 24.0, Element::page(Element::column(parts))),
+    )
 }
 
 fn entry(icon: Icon, text: &str, key: &str, means: Message) -> Element<Message> {

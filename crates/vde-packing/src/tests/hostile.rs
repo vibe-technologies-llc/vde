@@ -342,6 +342,44 @@ fn absurdly_many_entries_stop_it_in_every_kind() {
 }
 
 #[test]
+fn a_zip_that_counts_one_entry_here_and_more_elsewhere_is_stopped_too() {
+    let scratch = Scratch::new("elsewhere");
+    let few = Limits {
+        most_entries: 3,
+        ..Limits::default()
+    };
+
+    let mut bytes = zip_of(&["a", "b", "c", "d"].map(|name| InZip::stored(name.as_bytes(), b"1")));
+
+    let mut end = bytes.split_off(bytes.len() - 22);
+
+    let size = u64::from(u32::from_le_bytes(end[12..16].try_into().unwrap()));
+    let begins = u64::from(u32::from_le_bytes(end[16..20].try_into().unwrap()));
+    let elsewhere = bytes.len() as u64;
+
+    bytes.extend(b"PK\x06\x06");
+    bytes.extend(44_u64.to_le_bytes());
+    bytes.extend([45, 0, 45, 0]);
+    bytes.extend([0; 8]);
+
+    for number in [4, 4, size, begins] {
+        bytes.extend(number.to_le_bytes());
+    }
+
+    bytes.extend(b"PK\x06\x07\0\0\0\0");
+    bytes.extend(elsewhere.to_le_bytes());
+    bytes.extend(1_u32.to_le_bytes());
+
+    end[8..12].copy_from_slice(&[1, 0, 1, 0]);
+    end[16..20].fill(0xff);
+    bytes.extend(end);
+
+    let error = refused(&scratch, &bytes, few);
+
+    assert!(matches!(error, Error::TooMany { most: 3, .. }), "{error:?}");
+}
+
+#[test]
 fn unpacking_stops_before_the_drive_runs_full() {
     let scratch = Scratch::new("full");
     let keeps_it_all = Limits {

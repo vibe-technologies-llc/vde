@@ -64,7 +64,6 @@ pub(crate) fn end_of_the_directory(file: &mut File) -> io::Result<Option<u64>> {
     const LONGEST_COMMENT: u64 = 65_535;
     const LOCATOR: &[u8] = b"PK\x06\x07";
     const LOCATOR_LENGTH: usize = 20;
-    const COUNTED_ELSEWHERE: u64 = 0xffff;
 
     let length = file.seek(SeekFrom::End(0))?;
     let from = length.saturating_sub(END_LENGTH + LONGEST_COMMENT + LOCATOR_LENGTH as u64);
@@ -85,7 +84,7 @@ pub(crate) fn end_of_the_directory(file: &mut File) -> io::Result<Option<u64>> {
 
     let locator = at
         .checked_sub(LOCATOR_LENGTH)
-        .filter(|locator| entries == COUNTED_ELSEWHERE && tail[*locator..].starts_with(LOCATOR));
+        .filter(|locator| tail[*locator..].starts_with(LOCATOR));
 
     let Some(locator) = locator else {
         return Ok(Some(entries));
@@ -103,7 +102,7 @@ pub(crate) fn end_of_the_directory(file: &mut File) -> io::Result<Option<u64>> {
     }
 
     held.copy_from_slice(&record[32..40]);
-    Ok(Some(u64::from_le_bytes(held)))
+    Ok(Some(entries.max(u64::from_le_bytes(held))))
 }
 
 pub(crate) fn listed(path: &Path, file: File, reading: &Reading) -> Result<Vec<Listed>> {

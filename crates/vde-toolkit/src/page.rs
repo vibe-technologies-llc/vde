@@ -1117,6 +1117,12 @@ impl<M: Clone> Pen<'_, '_, M> {
 
             Element::AtMost(_, inner) => self.draw(inner, rect, who),
 
+            Element::Page(most, inner) => {
+                let wide = self.on.of(*most).min(rect.width).round();
+
+                self.draw(inner, rect.centered(wide, rect.height), who);
+            }
+
             Element::Middle(inner) => {
                 let wide = wide(inner, self.on.measure).min(rect.width).round();
 
@@ -3497,7 +3503,7 @@ fn wide<M>(element: &Element<M>, measure: &Measure) -> f32 {
             news::width_of_a_card(element, measure).unwrap_or(f32::MAX)
         }
 
-        Element::AtMost(most, inner) => {
+        Element::AtMost(most, inner) | Element::Page(most, inner) => {
             let wanted = wide(inner, measure);
 
             if wanted < f32::MAX {
@@ -3723,6 +3729,7 @@ fn tall<M>(element: &Element<M>, width: f32, measure: &Measure) -> f32 {
         }
 
         Element::AtMost(_, inner) | Element::Middle(inner) => tall(inner, width, measure),
+        Element::Page(most, inner) => tall(inner, width.min(measure.of(*most)).round(), measure),
         Element::News(news) => news::tall_of_news(news, width, measure),
         Element::Level(_) => news::tall_of_a_level(measure),
         Element::Caption(caption) => news::tall_of_a_caption(caption, measure),
@@ -3900,9 +3907,10 @@ pub fn stretches<M>(element: &Element<M>) -> bool {
         Element::Editor(editor) => editor.tall.is_none(),
         Element::Several(_, all) => all.iter().any(stretches),
 
-        Element::AtMost(_, inner) | Element::Middle(inner) | Element::Around(_, inner) => {
-            stretches(inner)
-        }
+        Element::AtMost(_, inner)
+        | Element::Page(_, inner)
+        | Element::Middle(inner)
+        | Element::Around(_, inner) => stretches(inner),
 
         Element::Area(area) => stretches(&area.inner),
 
@@ -4158,6 +4166,17 @@ mod tests {
             },
             &mut sketch,
         )
+    }
+
+    #[test]
+    fn a_page_is_as_wide_as_can_be_read_and_lies_in_the_middle_of_what_is_wider() {
+        let root = Element::page_as_wide_as(300.0, Element::button("Save", 1));
+        let within = |width| page_as_wide_as(&root, width).targets[0].rect;
+        let (narrow, wide) = (within(260.0), within(1000.0));
+
+        assert_eq!(narrow.x, 0.0);
+        assert_eq!(wide.x, 350.0);
+        assert_eq!(wide.y, narrow.y);
     }
 
     fn fold(key: &str, place: u8, shows: Option<Vec<Folded<u8>>>) -> Fold<u8> {

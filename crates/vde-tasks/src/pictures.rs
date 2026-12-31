@@ -131,6 +131,11 @@ impl Stage<'_> {
 
         window.is_sized(720, 480);
         self.takes("8-least", &mut window);
+
+        let mut window = self.open(|seen| seen);
+
+        window.is_sized(1920, 1000);
+        self.takes("9-large", &mut window);
     }
 }
 

@@ -5,7 +5,7 @@ use vde_toolkit::{
 };
 use vde_words::{common, sized};
 
-use super::{AROUND, FOLDED, SIDEBAR, is_folded, title};
+use super::{AROUND, FOLDED, SIDEBAR, WIDEST, is_folded, title};
 use crate::{
     app::{Disks, Message, Page, Source},
     asking::{Asks, Erase, Erasing, Filling, Place, Resizing},
@@ -177,7 +177,8 @@ fn map(app: &Disks, disk: &Disk) -> View {
     };
     let gaps = BETWEEN * shown.len().saturating_sub(1) as f32;
 
-    let room = (app.width - sidebar - 2.0 * AROUND - gaps - 0.5).max(120.0);
+    let across = (app.width - sidebar - 2.0 * AROUND).min(app.grown(WIDEST));
+    let room = (across - gaps - 0.5).max(120.0);
     let widths = widths_of(&shown, room);
     let chosen = app.piece(disk).map(start_of);
 
@@ -435,7 +436,11 @@ fn details(app: &Disks, disk: &Disk, part: &Part) -> View {
         )],
     ));
 
-    if matches!(part.holds, Holds::Files(_)) && !part.is_of_the_machine() && !disk.is_plugged_in {
+    if matches!(part.holds, Holds::Files(_))
+        && part.can_begin_with_the_machine()
+        && !part.is_of_the_machine()
+        && !disk.is_plugged_in
+    {
         let is_on = part.begins.as_ref().is_some_and(|begins| begins.is_on);
 
         rows.push(

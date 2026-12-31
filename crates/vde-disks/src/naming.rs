@@ -171,10 +171,20 @@ pub fn told_of_the_end(finished: &Finished) -> Option<(String, String)> {
 
         (Outcome::Failed(error), _) => Some((words::did_not_work(what), told_of_an_error(error))),
 
-        (Outcome::Saved(saved, into), _) if saved.unreadable > 0 => Some((
-            words::image_is_saved(file_called(into)),
-            words::image_has_gaps(sized(saved.unreadable)),
-        )),
+        (Outcome::Saved(saved, into), _) if saved.unreadable > 0 => {
+            let size = sized(saved.unreadable);
+
+            Some(match &saved.beside_the_earlier {
+                Some(beside) => (
+                    words::image_is_saved(file_called(beside)),
+                    words::image_has_gaps_and_the_earlier_stays(file_called(into), size),
+                ),
+                None => (
+                    words::image_is_saved(file_called(into)),
+                    words::image_has_gaps(size),
+                ),
+            })
+        }
 
         (Outcome::Saved(_, into), _) => {
             Some((words::image_is_saved(file_called(into)), String::new()))
@@ -233,6 +243,7 @@ pub fn told_of_an_error(error: &Error) -> String {
         }
 
         Error::Damaged { .. } => words::is_damaged_about().to_owned(),
+        Error::GivesNothing { .. } => words::error_gives_nothing().to_owned(),
         Error::NotOpen => words::error_not_open().to_owned(),
         Error::Busy => words::error_busy().to_owned(),
         Error::NotAllowed => words::error_not_allowed().to_owned(),

@@ -12,6 +12,8 @@ pub enum Error {
     DoesNotFit { device: PathBuf },
     #[error("{size} bytes of {} leave no room for its files", device.display())]
     LeavesNoRoom { device: PathBuf, size: u64 },
+    #[error("{} gives nothing any more from byte {at} on", device.display())]
+    GivesNothing { device: PathBuf, at: u64 },
     #[error("the files on {} are damaged", device.display())]
     Damaged { device: PathBuf },
     #[error("it is not open")]

@@ -5,6 +5,7 @@ use zbus::OwnedObjectPath;
 use crate::{
     begins::{Begins, Item},
     health::Health,
+    machine::{Machine, is_of_the_machine},
     objects::{
         ATA, About, BLOCK, DRIVE, ENCRYPTED, FILESYSTEM, LOOP, NVME, Objects, PARTITION, SWAP,
         Said, TABLE, led_to, path_in, paths_in, taken, written,
@@ -91,14 +92,20 @@ pub struct Part {
     pub(crate) block: OwnedObjectPath,
     pub(crate) opened: Option<OwnedObjectPath>,
     pub(crate) opened_size: Option<u64>,
+    pub(crate) carries_the_machine: bool,
 }
 
 impl Disk {
     pub(crate) fn all_in(objects: &Objects) -> Vec<Self> {
+        let machine = Machine::that_runs();
         let mut all: Vec<Self> = objects
             .iter()
             .filter_map(|(path, about)| Self::of(path, about, objects))
             .collect();
+
+        for disk in &mut all {
+            mark_what_carries(&machine, &mut disk.pieces);
+        }
 
         all.sort_by_cached_key(|disk| (disk.is_plugged_in, disk.device.clone()));
         all
@@ -223,6 +230,7 @@ impl Part {
                 .is_some()
                 .then(|| taken(within_block, "Size"))
                 .flatten(),
+            carries_the_machine: false,
             opened,
         })
     }
@@ -235,7 +243,8 @@ impl Part {
     }
 
     pub fn is_of_the_machine(&self) -> bool {
-        self.at.iter().any(|at| is_of_the_machine(at))
+        self.carries_the_machine
+            || self.at.iter().any(|at| is_of_the_machine(at))
             || matches!(&self.holds, Holds::Swap { is_used: true })
             || matches!(&self.holds, Holds::More(pieces) if holds_the_machine(pieces))
     }
@@ -246,7 +255,12 @@ impl Part {
     }
 
     pub(crate) fn room_at(&self, size: u64) -> Option<u64> {
-        size.checked_sub(self.head()).filter(|room| *room > 0)
+        size.checked_sub(self.head())
+            .filter(|room| *room >= MEBIBYTE)
+    }
+
+    pub fn can_begin_with_the_machine(&self) -> bool {
+        self.begins.is_some() || is_an_identity(&self.uuid)
     }
 
     pub fn used(&self) -> Option<(u64, u64)> {
@@ -434,20 +448,34 @@ fn gathered<'a>(pieces: &'a [Piece], into: &mut Vec<&'a Part>) {
     }
 }
 
+fn mark_what_carries(machine: &Machine, pieces: &mut [Piece]) {
+    for piece in pieces {
+        let Piece::Part(part) = piece else {
+            continue;
+        };
+        let format = match &part.holds {
+            Holds::Files(format) | Holds::Other(format) => Some(format.as_str()),
+            _ => None,
+        };
+
+        part.carries_the_machine = machine.lies_on(&part.device, format);
+
+        if let Holds::More(pieces) = &mut part.holds {
+            mark_what_carries(machine, pieces);
+        }
+    }
+}
+
+fn is_an_identity(uuid: &str) -> bool {
+    !uuid.is_empty()
+        && uuid
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+}
+
 fn holds_the_machine(pieces: &[Piece]) -> bool {
     let mut parts = Vec::new();
 
     gathered(pieces, &mut parts);
     parts.iter().any(|part| part.is_of_the_machine())
-}
-
-fn is_of_the_machine(at: &Path) -> bool {
-    [
-        "/", "/home", "/usr", "/var", "/etc", "/nix", "/opt", "/srv", "/root",
-    ]
-    .map(Path::new)
-    .contains(&at)
-        || ["/boot", "/efi", "/var/log", "/var/cache"]
-            .iter()
-            .any(|above| at.starts_with(above))
 }

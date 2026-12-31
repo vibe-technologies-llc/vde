@@ -48,6 +48,7 @@ impl Part {
             block: block(device),
             opened: None,
             opened_size: None,
+            carries_the_machine: false,
             start,
             size,
             holds,

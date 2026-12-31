@@ -484,7 +484,12 @@ impl Stage<'_> {
     }
 
     fn takes_the_narrow_states(&mut self) {
-        for (name, width) in [("28-stacked", 900), ("29-folded", 640), ("30-least", 560)] {
+        for (name, width) in [
+            ("28-stacked", 900),
+            ("29-folded", 640),
+            ("30-least", 560),
+            ("32-large", 1920),
+        ] {
             let mut window = self.open();
 
             window.says(Message::Pressed(mail()));

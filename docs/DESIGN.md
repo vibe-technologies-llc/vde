@@ -109,6 +109,7 @@ Lengths are in logical pixels at a scale of 1.
 | Between arranged windows and around them: cards, with names, no gaps | 8, 6, 0 |
 | Icon in a row, of a program in a row | 14, 20 |
 | Width of a leaf of the panel | 360 to 390 |
+| Widest a page is drawn: rows and settings, columns beside each other | 840, 1000 |
 
 | Corner | For |
 | --- | --- |
@@ -150,6 +151,8 @@ thin rails, and lie flat.
 - **A tile** turns one thing on and off, two beside one another. Its chevron leads deeper, to a page that slides in at the same place.
 - **A switch** acts at once. There is no "Apply" where a change can simply be taken back.
 - **What can be pressed or typed into is seen without looking for it.** On a card a button is `lifted`, and a field is `raised` with a thin `line` round it.
+- **A page stays as wide as it is read with ease**, in the middle of a larger window (`Element::page`), so that a name and its switch stand together. Lists
+  and tables of many columns take the whole width.
 - **A row says its whole sentence.** Options that lie side by side are alike in width while there is room, and only as wide as their words before the text beside them is cut.
 - **What is chosen in a sidebar is in sight**, however the page was reached. The toolkit scrolls to it as it changes.
 - **Buttons**: one main button at most, last in the row, named after what it does ("Connect"). The way out stands before it and is quiet ("Not now").

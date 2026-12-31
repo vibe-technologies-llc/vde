@@ -16,6 +16,7 @@ use crate::{
 
 pub const SIDEBAR: f32 = 264.0;
 const AROUND: f32 = 16.0;
+const WIDEST: f32 = 1000.0;
 
 pub fn window(app: &Tasks) -> View {
     let page = match &app.page {
@@ -32,7 +33,10 @@ pub fn window(app: &Tasks) -> View {
 }
 
 fn scrolled(key: &str, inner: View) -> View {
-    Element::scrolled(key, Element::around(AROUND, AROUND, inner))
+    Element::scrolled(
+        key,
+        Element::around(AROUND, AROUND, Element::page_as_wide_as(WIDEST, inner)),
+    )
 }
 
 fn warning(key: &str, title: String, about: String, buttons: Vec<View>) -> View {

@@ -159,7 +159,7 @@ impl Stage<'_> {
         })));
         self.takes("10-not-reached", &mut window);
 
-        for (name, width) in [("11-folded", 700), ("12-least", 560)] {
+        for (name, width) in [("11-folded", 700), ("12-least", 560), ("14-large", 1920)] {
             let mut window = self.open();
 
             window.is_sized(width, 640);

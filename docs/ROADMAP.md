@@ -16,8 +16,6 @@ seen answer sooner goes first.
 
 Found by reading the code, not by running it: each begins with a test that shows it.
 
-- [M] `vde-disks`: the partitions below LVM and RAID, and those of ZFS, are not known to hold the system that runs, so formatting and removing them is offered, and only the kernel or UDisks may
-  still refuse. What holds a mounted system or its swap is followed down through `/sys/class/block/*/holders` and what UDisks says, and its disk with it (`disk.rs`, `is_of_the_machine`).
 - [S] A film made smaller for its viewer (`film.slang`) mixes its texels before they are decoded, so fine detail comes out too dark in it.
 - [S] `vde-files`: something that cannot be put into the bin is judged by the folder that is looked at and not by where it lies. While a share is shown, a file of this computer that needs
   the administrator is offered to be deleted for good, and the other way round (`doing.rs`).
@@ -25,14 +23,8 @@ Found by reading the code, not by running it: each begins with a test that shows
 - [S] `vde-files`: an address such as `smb://box/share/a%2f..%2f..%2fetc` leaves the share and opens a folder of this computer, as it is cut at `/` before its letters are read and not after
   (`vde-shares`, `address.rs`). `computer.rs` does it rightly.
 - [S] `vde-files`: numbering from a number beyond 2^64, or right below, stops the program or starts again at 0, as it is not checked (`renaming.rs`).
-- [S] `vde-disks`: a drive opened as the machine starts lies in `/mnt` under its name, unchecked: `..` leads out of `/mnt`, and two that are called alike, as Windows calls all its own "Basic data
-  partition", get one folder between them. Nothing without a UUID is written either (`begins.rs`).
-- [S] `vde-disks`: a drive saved with gaps takes the place of the earlier, whole picture of it at once. The new one stays beside it until the person has said so, and a drive that gives nothing any
-  more is given up instead of being filled with zeros to its end (`image.rs`).
 - [S] `vde-view`: a picture cropped in place goes to the bin before the new one stands. If that fails the old one is brought back, a file that came there meanwhile is not written over,
   what was begun is taken away, and owner and extended attributes are kept, as turning does (`cropping.rs`, `turning/replacing.rs`).
-- [S] A made-up ZIP that gives its number of entries as 1 and its place as "elsewhere" passes the limit on entries, as only the number is looked at (`vde-packing`, `zipped.rs`). A WIM that
-  gives the size of its table has up to that much memory set aside, of gigabytes (`vde-drives`, `wim.rs`).
 - [M] The media controls: players are asked one after the other, each for up to four seconds, so one that hangs holds up what is shown and every press of play and pause. They are asked at
   once, no more of them than are shown, one that did not answer is left for a while, and a press waits for none (`vde-status`, `playing.rs`).
 - [S] The icons of programs in the panel: one that does not answer a press within two seconds is taken for good for one that has only a menu. Only an answer that it knows no `Activate`

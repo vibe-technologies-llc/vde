@@ -742,6 +742,7 @@ pub enum Element<M> {
     Hollow(Icon, String, String),
     Pile(Pile<M>),
     AtMost(f32, Box<Self>),
+    Page(f32, Box<Self>),
     Middle(Box<Self>),
     Told(String, Box<Self>),
     Called(String, Box<Self>),
@@ -864,6 +865,7 @@ impl<M> fmt::Debug for Element<M> {
                 .field(&halves.first)
                 .field(&halves.second)
                 .finish(),
+            Self::Page(_, inner) => formatter.debug_tuple("Page").field(inner).finish(),
             Self::Around(_, inner) => formatter.debug_tuple("Around").field(inner).finish(),
             Self::Rows(all) => formatter.debug_tuple("Rows").field(all).finish(),
             Self::Snug(all) => formatter.debug_tuple("Snug").field(all).finish(),
@@ -1276,6 +1278,16 @@ impl<M> Element<M> {
         Self::AtMost(wide, Box::new(inner))
     }
 
+    pub fn page(inner: Self) -> Self {
+        const READ_WITH_EASE: f32 = 840.0;
+
+        Self::page_as_wide_as(READ_WITH_EASE, inner)
+    }
+
+    pub fn page_as_wide_as(most: f32, inner: Self) -> Self {
+        Self::Page(most, Box::new(inner))
+    }
+
     pub fn middle(inner: Self) -> Self {
         Self::Middle(Box::new(inner))
     }
@@ -1446,6 +1458,7 @@ impl<M> Element<M> {
 
             Self::Card(inner)
             | Self::AtMost(_, inner)
+            | Self::Page(_, inner)
             | Self::Middle(inner)
             | Self::Around(_, inner)
             | Self::Scrolled(_, inner)

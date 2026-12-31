@@ -17,6 +17,7 @@ use crate::{
 pub const SIDEBAR: f32 = 256.0;
 pub const FOLDED: f32 = 56.0;
 pub const AROUND: f32 = 16.0;
+pub const WIDEST: f32 = 1000.0;
 const FOLDS_BELOW: f32 = 740.0;
 
 pub fn is_folded(width: f32) -> bool {
@@ -42,7 +43,7 @@ pub fn window(app: &Disks) -> View {
 
     let scrolled = Element::scrolled(
         format!("{key}:{}", disk.id()),
-        Element::around(AROUND, AROUND, content),
+        Element::around(AROUND, AROUND, Element::page_as_wide_as(WIDEST, content)),
     );
 
     Element::Several(

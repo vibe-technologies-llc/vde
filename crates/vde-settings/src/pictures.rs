@@ -99,11 +99,12 @@ fn the_page_of_the_taskbar_is_drawn_in_every_look() {
 
     let renderer = Renderer::open_to_draw().unwrap();
 
-    for (name, appearance, language) in [
-        ("dark", Appearance::Dark, Language::English),
-        ("light", Appearance::Light, Language::English),
-        ("arabic", Appearance::Dark, Language::Arabic),
-        ("german", Appearance::Dark, Language::German),
+    for (name, appearance, language, width) in [
+        ("dark", Appearance::Dark, Language::English, 1060),
+        ("light", Appearance::Light, Language::English, 1060),
+        ("arabic", Appearance::Dark, Language::Arabic, 1060),
+        ("german", Appearance::Dark, Language::German, 1060),
+        ("large", Appearance::Dark, Language::English, 1920),
     ] {
         let mut settings = Settings {
             appearance,
@@ -125,7 +126,7 @@ fn the_page_of_the_taskbar_is_drawn_in_every_look() {
 
         let mut window = Offscreen::of(app, &settings, measure);
 
-        window.is_sized(1060, 1800);
+        window.is_sized(width, 1800);
 
         let pixels = window.pictured(&renderer).unwrap();
         let path = Path::new(INTO).join(format!("{name}-settings.png"));

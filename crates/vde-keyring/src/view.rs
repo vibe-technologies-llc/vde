@@ -26,6 +26,7 @@ use crate::{
 
 const SIDEBAR: f32 = 236.0;
 const FOLDED: f32 = 56.0;
+const WIDEST: f32 = 1000.0;
 const COLUMNS_STACK_BELOW: f32 = 960.0;
 const SIDEBAR_FOLDS_BELOW: f32 = 720.0;
 const PROGRAM_IN_THE_SIDEBAR: f32 = 18.0;
@@ -82,7 +83,11 @@ fn page(app: &Keyring) -> View {
 
     let scrolled = Element::scrolled(
         format!("page:{key}"),
-        Element::around(around.0, around.1, content),
+        Element::around(
+            around.0,
+            around.1,
+            Element::page_as_wide_as(WIDEST, content),
+        ),
     );
     let mut all = vec![scrolled];
     let strips = strips(app);

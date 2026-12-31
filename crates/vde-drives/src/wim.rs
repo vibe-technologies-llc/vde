@@ -86,6 +86,8 @@ impl Placed {
 
 impl Wim {
     pub fn open(path: &Path) -> Result<Self> {
+        const LARGEST_TABLE: u64 = 64 << 20;
+
         let unread = |source| Error::Read {
             path: path.to_path_buf(),
             source,
@@ -105,7 +107,11 @@ impl Wim {
         let is_read_plainly =
             table.size == table.unpacked && table.size.is_multiple_of(ENTRY as u64);
 
-        if &header[..8] != MAGIC || !is_whole || !is_read_plainly || table.size > length {
+        if &header[..8] != MAGIC
+            || !is_whole
+            || !is_read_plainly
+            || table.size > length.min(LARGEST_TABLE)
+        {
             return Err(cannot_be_split());
         }
 

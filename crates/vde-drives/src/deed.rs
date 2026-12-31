@@ -7,7 +7,7 @@ use vde_core::Secret;
 use zbus::{Connection, Fd, OwnedObjectPath, Variant};
 
 use crate::{
-    begins::{Change, change_of},
+    begins::{Change, change_of, is_taken_on_this_machine},
     disk::{Disk, Free, Holds, Kind, Part, Table},
     error::{Error, Result},
     job::Job,
@@ -192,21 +192,25 @@ impl Deed {
                 asked_of(bus, &part.block, (ENCRYPTED, "ChangePassphrase"), &both).await?;
             }
 
-            Self::BeginsAtStart(part, is_on) => match change_of(&part, is_on) {
-                Some(Change::Adds(item)) => {
-                    let added = (item, Options::new());
+            Self::BeginsAtStart(part, is_on) => {
+                match change_of(&part, is_on, is_taken_on_this_machine()) {
+                    Some(Change::Adds(item)) => {
+                        let added = (item, Options::new());
 
-                    asked_of(bus, part.inner(), (BLOCK, "AddConfigurationItem"), &added).await?;
+                        asked_of(bus, part.inner(), (BLOCK, "AddConfigurationItem"), &added)
+                            .await?;
+                    }
+
+                    Some(Change::Replaces { old, new }) => {
+                        let both = (old, new, Options::new());
+
+                        asked_of(bus, part.inner(), (BLOCK, "UpdateConfigurationItem"), &both)
+                            .await?;
+                    }
+
+                    None => {}
                 }
-
-                Some(Change::Replaces { old, new }) => {
-                    let both = (old, new, Options::new());
-
-                    asked_of(bus, part.inner(), (BLOCK, "UpdateConfigurationItem"), &both).await?;
-                }
-
-                None => {}
-            },
+            }
 
             Self::Clear {
                 disk,
@@ -453,10 +457,7 @@ async fn resized(
     }
 
     if size < part.size {
-        let room = part.room_at(size).ok_or_else(|| Error::LeavesNoRoom {
-            device: part.device.clone(),
-            size,
-        })?;
+        let room = room_within(part, size)?;
 
         put_in_order(bus, part).await?;
         of_the_files(room).await?;
@@ -467,6 +468,25 @@ async fn resized(
         of_the_lock(WHOLE).await?;
         of_the_files(WHOLE).await
     }
+}
+
+fn room_within(part: &Part, size: u64) -> Result<u64> {
+    if !matches!(part.holds, Holds::Files(_)) {
+        return Err(Error::DoesNotFit {
+            device: part.device.clone(),
+        });
+    }
+
+    if part.is_encrypted && part.opened_size.is_none() {
+        return Err(Error::Locked {
+            device: part.device.clone(),
+        });
+    }
+
+    part.room_at(size).ok_or_else(|| Error::LeavesNoRoom {
+        device: part.device.clone(),
+        size,
+    })
 }
 
 async fn put_in_order(bus: &Connection, part: &Part) -> Result<()> {
@@ -490,4 +510,53 @@ async fn looked_through(bus: &Connection, part: &Part, method: &str) -> Result<D
         .deserialize()?;
 
     Ok(if is_sound { Done::Sound } else { Done::Damaged })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::room_within;
+    use crate::{
+        disk::{Holds, MEBIBYTE, Part},
+        error::Error,
+    };
+
+    fn unlocked(size: u64, inner: Option<u64>) -> Part {
+        Part {
+            is_encrypted: true,
+            opened_size: inner,
+            ..Part::imagined("sdz1", 1, 0, size, Holds::Files("ext4".to_owned()))
+        }
+    }
+
+    #[test]
+    fn a_part_is_not_cut_to_the_head_of_its_lock() {
+        let part = unlocked(300 * MEBIBYTE, Some(284 * MEBIBYTE));
+
+        assert_eq!(room_within(&part, 80 * MEBIBYTE).unwrap(), 64 * MEBIBYTE);
+
+        for size in [0, 15 * MEBIBYTE, 16 * MEBIBYTE, 17 * MEBIBYTE - 1] {
+            assert!(matches!(
+                room_within(&part, size),
+                Err(Error::LeavesNoRoom { .. })
+            ));
+        }
+    }
+
+    #[test]
+    fn a_part_is_not_made_smaller_where_what_it_holds_does_not_shrink_with_it() {
+        let unknown = unlocked(300 * MEBIBYTE, None);
+        let volumes = Part {
+            holds: Holds::Other("LVM2_member".to_owned()),
+            ..unlocked(300 * MEBIBYTE, Some(284 * MEBIBYTE))
+        };
+
+        assert!(matches!(
+            room_within(&unknown, 80 * MEBIBYTE),
+            Err(Error::Locked { .. })
+        ));
+        assert!(matches!(
+            room_within(&volumes, 80 * MEBIBYTE),
+            Err(Error::DoesNotFit { .. })
+        ));
+    }
 }

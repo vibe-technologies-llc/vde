@@ -866,7 +866,7 @@ impl App for SettingsApp {
                 resized: Rc::new(Message::Widen),
             }),
             head: None,
-            body: Element::scrolled(key, Element::around(ROOM.0, ROOM.1, inner)),
+            body: Element::scrolled(key, Element::around(ROOM.0, ROOM.1, Element::page(inner))),
             foot: window_rules::foot(self)
                 .filter(|_| self.page == Page::WindowRules && sought.is_empty()),
         })

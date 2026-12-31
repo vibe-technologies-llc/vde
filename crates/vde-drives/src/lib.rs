@@ -6,12 +6,14 @@ mod drives;
 mod error;
 mod health;
 mod image;
-#[cfg(feature = "imagined-drives")]
+#[cfg(any(test, feature = "imagined-drives"))]
 mod imagined;
 mod job;
+mod machine;
 mod objects;
 mod speed;
 mod starting;
+mod table_of_files;
 #[cfg(all(test, feature = "throwaway-drives"))]
 mod tests;
 mod wim;
