@@ -320,10 +320,6 @@ impl Air {
             parts.push(said(why, Tone::Danger));
         }
 
-        if self.form.is_none() {
-            parts.extend(self.cabled_rows());
-        }
-
         let is_listing = is_on != Some(false) && around.is_some();
 
         match (is_on, around) {
@@ -376,10 +372,6 @@ impl Air {
         };
         let mut parts = vec![Quick::Title(title).into()];
         let tunnels = self.around.iter().flat_map(|around| &around.tunnels);
-        let has_no_antenna = self
-            .around
-            .as_ref()
-            .is_some_and(|around| !around.has_an_antenna);
 
         if let Some(why) = &self.tunnel_failed {
             parts.push(said(why, Tone::Danger));
@@ -431,15 +423,17 @@ impl Air {
             );
         }
 
-        if has_no_antenna {
-            parts.extend(self.cabled_rows());
-        }
+        parts.extend(self.cabled_rows());
 
         if parts.len() == above_the_rows {
             parts.push(said(words::not_connected(), Tone::Faint));
         }
 
         framed(parts, words::network_settings(), settings)
+    }
+
+    pub fn has_a_cable_waiting(&self) -> bool {
+        self.cabled().next().is_some()
     }
 
     fn cabled(&self) -> impl Iterator<Item = &Nearby> {
@@ -925,6 +919,15 @@ mod tests {
         }
     }
 
+    fn has_a_row(element: &Element<Asked>, name: &str) -> bool {
+        match element {
+            Element::Quick(quick) => matches!(&**quick, Quick::Row(row) if row.name == name),
+            Element::Several(_, parts) => parts.iter().any(|part| has_a_row(part, name)),
+            Element::Around(_, inner) => has_a_row(inner, name),
+            _ => false,
+        }
+    }
+
     fn turned_away(nearby: &Nearby, account: Option<&str>) -> Asked {
         Asked::Ended(Ending::TurnedAway {
             nearby: Box::new(nearby.clone()),
@@ -1028,6 +1031,15 @@ mod tests {
         );
 
         assert!(matches!(&presses(&air)[..], [Asked::Join(nearby)] if **nearby == desk));
+        assert!(air.has_a_cable_waiting());
+
+        let network = vde_status::Network::default();
+        let of_the_air = air.page(Some(&network), Asked::NotNow, Asked::NotNow);
+        let of_the_network =
+            air.tunnels_page(Some(&network), "Network", Asked::NotNow, Asked::NotNow);
+
+        assert!(!has_a_row(&of_the_air, "Desk"));
+        assert!(has_a_row(&of_the_network, "Desk"));
 
         air.take(turned_away(&desk, Some("person")), &post);
 

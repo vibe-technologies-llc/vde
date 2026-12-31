@@ -13,7 +13,7 @@ use vde_picture::write_a_png;
 use vde_search::Ending;
 use vde_status::{
     Around, Battery, Device, Drive, Emblem, Image, Link, Lock, Missed, Nearby, Network, NotJoined,
-    Notice, OfADrive, Ongoing, Power, Radios, Sound,
+    Notice, OfADrive, Ongoing, Power, Radios, Sound, Tunnel,
 };
 use vde_toolkit::{
     App, BESIDE_WHAT_IS_RAISED, Crew, Desk, Dock, Docked, Element, Leaf, Offscreen, Peek, Place,
@@ -24,7 +24,7 @@ use vde_toolkit::{
     wayland::{Bearing, Pointed, PointerButton},
     widgets::Icon,
 };
-use vde_words::Language;
+use vde_words::{Language, common};
 
 use crate::{Message, Panel, arranging, missed, ongoing, plugged, start, status::News, words};
 
@@ -911,6 +911,7 @@ fn the_notification_centre_is_drawn_in_every_look() {
 struct Card {
     air: Air,
     network: Network,
+    is_of_the_cable: bool,
 }
 
 impl App for Card {
@@ -921,6 +922,15 @@ impl App for Card {
     }
 
     fn view(&self) -> Element<network::Asked> {
+        if self.is_of_the_cable {
+            return self.air.tunnels_page(
+                Some(&self.network),
+                common::network(),
+                network::Asked::NotNow,
+                network::Asked::NotNow,
+            );
+        }
+
         self.air.page(
             Some(&self.network),
             network::Asked::NotNow,
@@ -955,6 +965,7 @@ fn the_card_of_the_network_is_drawn_in_every_look() {
             ),
         ],
         cabled: vec![Nearby::by_cable("Desk")],
+        tunnels: vec![Tunnel::unknown("Office")],
         ..Around::default()
     };
     let desk = Nearby::by_cable("Desk");
@@ -1050,6 +1061,7 @@ fn the_card_of_the_network_is_drawn_in_every_look() {
                     link: Link::Cut,
                     ..Network::default()
                 },
+                is_of_the_cable: scene == "cabled-again",
             };
             let measure = Offscreen::<Card>::measure_of(&renderer, &settings);
 

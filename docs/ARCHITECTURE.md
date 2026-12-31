@@ -620,7 +620,8 @@ system together with the domain the server must have, or by a certificate file, 
 warning beside it. One of WPA3 with keys of 192 bits is joined by a certificate alone, which only the settings can choose, so the panel leads
 there. A saved network that turns this computer away is asked for its new password where it stands, that of Wi-Fi or of the account it names, and
 only that is changed in what is kept. A wired connection with an account has no point in the air to be listed by, so it has a row of its own
-while a cable is in a port that nothing is joined on, and pressing it goes the same way. A WireGuard file is read as a file of a stranger: bounded in size and in what it may list, and its `PostUp`
+while a cable is in a port that nothing is joined on, and pressing it goes the same way. In the panel the row is on the page of the network, not on
+that of Wi-Fi, and a tile leads there while one waits. A WireGuard file is read as a file of a stranger: bounded in size and in what it may list, and its `PostUp`
 and like lines are never run. A new key and its public one are made by X25519 on `crypto-bigint` (`x25519.rs`). A saved tunnel is opened without its private key, which is
 asked of NetworkManager only when the person asks to see it. A save asks for the kept keys and sends them all back, as NetworkManager keeps the old ones
 only where it is sent none at all (`kept_tunnel.rs`). Of a saved OpenVPN tunnel the settings change its name, servers, port, protocol, user name and

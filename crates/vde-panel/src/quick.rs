@@ -262,7 +262,7 @@ impl Quick {
             )]),
 
             Page::Tunnels => {
-                let name = if antennas(seen).wifi.is_some() {
+                let name = if antennas(seen).wifi.is_some() && !seen.air.has_a_cable_waiting() {
                     "VPN"
                 } else {
                     common::network()
@@ -356,6 +356,10 @@ impl Quick {
             Some(is_on) => Some(self.wifi_tile(is_on, seen.network)),
             None => seen.network.map(cable_tile),
         };
+        let waiting_cable = seen
+            .network
+            .filter(|_| antennas.wifi.is_some() && seen.air.has_a_cable_waiting())
+            .map(cable_tile);
         let bluetooth = seen.teeth.state().map(|_| bluetooth_tile(seen.teeth));
         let tunnels = antennas.wifi.and_then(|_| tunnels_tile(seen.air));
         let aeroplane = antennas.are_any().then(|| {
@@ -390,6 +394,7 @@ impl Quick {
 
         [
             network_tile,
+            waiting_cable,
             bluetooth,
             tunnels,
             aeroplane,
@@ -719,16 +724,16 @@ mod tests {
     use jiff::civil::date;
     use vde_connections::{
         bluetooth::{self, Teeth},
-        network::Air,
+        network::{self, Air},
         sound,
     };
     use vde_dates::Dates;
     use vde_status::{
-        Bluetooth, Device, Light, Link, Listener, Network, Of, Playing, Radios, Sound, Timeline,
-        Told,
+        Around, Bluetooth, Device, Light, Link, Listener, Nearby, Network, Of, Playing, Radios,
+        Sound, Timeline, Told,
     };
     use vde_toolkit::{
-        Element, Quick as Part,
+        Desk, Element, Quick as Part,
         config::{Hours, NightLight, When},
         widgets::Icon,
     };
@@ -937,6 +942,29 @@ mod tests {
                 "Do not disturb"
             ]
         );
+    }
+
+    #[test]
+    fn a_cable_that_waits_has_a_tile_of_its_own_beside_the_one_of_wifi() {
+        let mut computer = Computer::bare();
+        let waiting = Around {
+            has_an_antenna: true,
+            cabled: vec![Nearby::by_cable("Desk")],
+            ..Around::default()
+        };
+
+        computer.network = Some(network(Link::Cut, "", Some(true)));
+        computer.air.take(
+            network::Asked::Heard(Some(waiting)),
+            &Desk::<network::Asked>::default().post(),
+        );
+
+        let names: Vec<String> = tiles(&Quick::default(), &computer)
+            .into_iter()
+            .map(|(name, ..)| name)
+            .collect();
+
+        assert_eq!(names[..2], ["Wi-Fi", "Network"]);
     }
 
     #[test]

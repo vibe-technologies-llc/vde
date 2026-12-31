@@ -1669,6 +1669,8 @@ impl Panel {
                 self.watch_the_air(false, desk);
             }
 
+            Page::Tunnels => self.air.leave_the_password(),
+
             _ => {}
         }
 
