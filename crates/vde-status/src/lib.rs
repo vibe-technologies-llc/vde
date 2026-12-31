@@ -12,6 +12,7 @@ mod drives;
 mod emblems;
 mod guard;
 mod joining;
+mod kept_openvpn;
 mod kept_tunnel;
 mod leaving;
 mod listening;
@@ -55,6 +56,7 @@ pub use crate::{
     emblems::{Emblem, Emblems, MenuLine, OfEmblems},
     guard::{Guard, Guarded, Held},
     joining::{Joining, Login, Protection, Server, Way as EapWay},
+    kept_openvpn::{KeptOpenVpn, OpenVpnChange, PasswordChange},
     kept_tunnel::{KeptPeer, KeptTunnel, PeerChange, Preshared, TunnelChange},
     leaving::Leaving,
     listening::Ear,

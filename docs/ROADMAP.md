@@ -194,7 +194,6 @@ the settings say so. For one in a sandbox it is a wall.
 - [S] A part of the panel taken off by carrying it off the panel, while it is being arranged.
 - [S] A tunnel read from an OpenVPN file (`.ovpn`) tried with the plugin and real servers, with the files of the common providers. A file that
   lists its servers in `<connection>` blocks is refused.
-- [S] Settings → Network: a saved OpenVPN tunnel opened and changed.
 - [S] One's own password changed without AccountsService, which would mean driving `passwd` by the words of whatever PAM asks.
 - [S] Settings → People: those who have never logged in here and are not in `/etc/passwd`, such as people of `systemd-homed` or of a company.
 - [M] Settings: printers.

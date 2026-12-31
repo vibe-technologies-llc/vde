@@ -67,6 +67,7 @@ pub struct Tunnel {
     pub name: String,
     pub is_open: bool,
     pub is_wireguard: bool,
+    pub is_openvpn: bool,
     kept: OwnedObjectPath,
     active: Option<OwnedObjectPath>,
 }
@@ -115,6 +116,7 @@ pub(crate) struct Kept {
     pub(crate) ssid: Vec<u8>,
     pub(crate) interface: String,
     account: Option<String>,
+    is_openvpn: bool,
 }
 
 impl Lock {
@@ -380,6 +382,7 @@ impl Tunnel {
             name,
             is_open: false,
             is_wireguard: false,
+            is_openvpn: false,
             kept,
             active: None,
         }
@@ -547,6 +550,7 @@ impl Around {
                 name: kept.name.clone(),
                 is_open: active.contains_key(&kept.path),
                 is_wireguard: kept.kind == "wireguard",
+                is_openvpn: kept.is_openvpn,
                 kept: kept.path.clone(),
                 active: active.get(&kept.path).cloned(),
             })
@@ -796,6 +800,10 @@ pub(crate) async fn kept(connection: &Connection) -> zbus::Result<Vec<Kept>> {
                 .unwrap_or_default(),
             interface: taken(about, "interface-name").unwrap_or_default(),
             account: account_in(&settings),
+            is_openvpn: settings
+                .get("vpn")
+                .and_then(|vpn| taken::<String>(vpn, "service-type"))
+                .is_some_and(|service| service == openvpn::SERVICE),
         });
     }
 
@@ -992,11 +1000,12 @@ pub(crate) mod tests {
     pub(crate) const PEER_KEY: &str = "3p7bfXt9wbTTW2HC7OQ1Nz+DQ8hbeGdNrfx+FG+IK08=";
     pub(crate) const OTHER_KEY: &str = "hSDwCYkwp1R0i33ctD73Wg2/Og0mOBr066SpjqqbTmo=";
     pub(crate) const PRESHARED: &str = "/UwcSPg38hW/D9Y3tcS1FOV0K1wuURMbS0sesJEP5ak=";
-    const SECRETS: [(&str, &str); 4] = [
+    const SECRETS: [(&str, &str); 5] = [
         ("802-11-wireless-security", "psk"),
         ("802-1x", "password"),
         ("802-1x", "private-key-password"),
         ("wireguard", "private-key"),
+        ("vpn", "secrets"),
     ];
 
     pub(crate) type Settings = HashMap<String, HashMap<String, OwnedVariant>>;
@@ -1271,8 +1280,10 @@ pub(crate) mod tests {
             };
             let mut secrets = HashMap::new();
 
-            if let Some(key) = group.get("private-key") {
-                secrets.insert("private-key".to_owned(), key.clone());
+            for name in ["private-key", "secrets"] {
+                if let Some(secret) = group.get(name) {
+                    secrets.insert(name.to_owned(), secret.clone());
+                }
             }
 
             if group.contains_key("peers") {
@@ -1367,6 +1378,48 @@ pub(crate) mod tests {
             ("connection".to_owned(), about),
             ("802-11-wireless".to_owned(), air),
         ])
+    }
+
+    pub(crate) fn openvpn_tunnel(server: &Connection, done: &Done) -> OwnedObjectPath {
+        let words = |pairs: &[(&str, &str)]| {
+            let words: HashMap<String, String> = pairs
+                .iter()
+                .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+                .collect();
+
+            said(words)
+        };
+        let data = words(&[
+            ("remote", "one.example.com, two.example.com"),
+            ("port", "443"),
+            ("proto-tcp", "yes"),
+            ("connection-type", "password"),
+            ("username", "nora"),
+            ("password-flags", "0"),
+            ("ca", "/a/ca.pem"),
+        ]);
+
+        let vpn = HashMap::from([
+            (
+                "service-type".to_owned(),
+                said("org.freedesktop.NetworkManager.openvpn"),
+            ),
+            ("data".to_owned(), data),
+            ("secrets".to_owned(), words(&[("password", "kept secret")])),
+        ]);
+        let about = HashMap::from([("id".to_owned(), said("Work"))]);
+
+        let kept = Kept {
+            name: "openvpn",
+            settings: Arc::new(Mutex::new(HashMap::from([
+                ("connection".to_owned(), about),
+                ("vpn".to_owned(), vpn),
+            ]))),
+            done: done.clone(),
+        };
+
+        block_on(server.object_server().at(NEW_TUNNEL, kept)).unwrap();
+        path(NEW_TUNNEL)
     }
 
     fn home_settings() -> Settings {

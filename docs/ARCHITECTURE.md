@@ -622,7 +622,9 @@ only that is changed in what is kept. A wired connection with an account has no 
 while a cable is in a port that nothing is joined on, and pressing it goes the same way. A WireGuard file is read as a file of a stranger: bounded in size and in what it may list, and its `PostUp`
 and like lines are never run. A new key and its public one are made by X25519 on `crypto-bigint` (`x25519.rs`). A saved tunnel is opened without its private key, which is
 asked of NetworkManager only when the person asks to see it. A save asks for the kept keys and sends them all back, as NetworkManager keeps the old ones
-only where it is sent none at all (`kept_tunnel.rs`).
+only where it is sent none at all (`kept_tunnel.rs`). Of a saved OpenVPN tunnel the settings change its name, servers, port, protocol, user name and
+password (`kept_openvpn.rs`). All else the plugin keeps of it, its certificates among it, goes back as it was read. A server written with a port or
+protocol of its own, as `host:443:tcp`, is shown and kept as it is written.
 
 **What a VPN asks for as it is turned on is asked by `vde-consent`**, which is NetworkManager's secret agent (`secret_agent.rs` of `vde-status`). It hears
 NetworkManager alone, by who owns its name, asks only where it may and only for what is missing, a code with the words the server sent, and keeps nothing:

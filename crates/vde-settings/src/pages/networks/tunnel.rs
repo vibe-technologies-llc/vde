@@ -571,7 +571,10 @@ impl Changing {
             parts.push(card(self.server(at, peer)));
         }
 
-        parts.push(at_the_start(words::vpn_add_server(), Asked::AddServer));
+        parts.push(at_the_start(
+            words::vpn_add_server(),
+            told(Asked::AddServer),
+        ));
 
         if let Some(why) = &self.failed {
             parts.push(Element::prose(why, Tone::Danger));
@@ -609,9 +612,9 @@ impl Changing {
                 "tunnel private key".to_owned(),
                 &self.typed.private_key,
                 words::vpn_key_kept(),
-                Asked::PrivateKey,
+                |key| told(Asked::PrivateKey(key)),
             ),
-            at_the_start(words::vpn_make_a_key(), Asked::MakeAKey),
+            at_the_start(words::vpn_make_a_key(), told(Asked::MakeAKey)),
         ]);
         let new_key = with_trouble(
             labelled(words::vpn_private_key(), new_key),
@@ -620,10 +623,10 @@ impl Changing {
         let own_key = match &self.own_key {
             Some(key) => Element::close(vec![
                 code(key.reveal()),
-                at_the_start(words::vpn_hide_key(), Asked::HideTheKey),
+                at_the_start(words::vpn_hide_key(), told(Asked::HideTheKey)),
             ]),
 
-            None => at_the_start(words::vpn_show_key(), Asked::ShowTheKey),
+            None => at_the_start(words::vpn_show_key(), told(Asked::ShowTheKey)),
         };
 
         let mut keys = vec![new_key, own_key];
@@ -633,7 +636,7 @@ impl Changing {
                 Element::label(words::vpn_public_key()),
                 code(public_key.reveal()),
                 Element::prose(words::vpn_public_key_about(), Tone::Faint),
-                at_the_start(common::copy(), Asked::CopyThePublicKey),
+                at_the_start(common::copy(), told(Asked::CopyThePublicKey)),
             ]));
         }
 
@@ -650,7 +653,7 @@ impl Changing {
             } else {
                 words::vpn_optional()
             },
-            move |key| Asked::PresharedKey(at, key),
+            move |key| told(Asked::PresharedKey(at, key)),
         )];
 
         if peer.has_a_preshared_key {
@@ -660,7 +663,10 @@ impl Changing {
                 (words::vpn_drop_the_key(), true)
             };
 
-            preshared.push(at_the_start(text, Asked::DropThePresharedKey(at, drops)));
+            preshared.push(at_the_start(
+                text,
+                told(Asked::DropThePresharedKey(at, drops)),
+            ));
         }
 
         let preshared = with_trouble(
@@ -722,21 +728,21 @@ impl Changing {
     }
 }
 
-fn typed_number(number: u16) -> String {
+pub(super) fn typed_number(number: u16) -> String {
     match number {
         0 => String::new(),
         number => number.to_string(),
     }
 }
 
-fn number_typed(typed: &str) -> Option<u16> {
+pub(super) fn number_typed(typed: &str) -> Option<u16> {
     match typed.trim() {
         "" => Some(0),
         typed => typed.parse().ok(),
     }
 }
 
-fn number_trouble(typed: &str) -> Option<&'static str> {
+pub(super) fn number_trouble(typed: &str) -> Option<&'static str> {
     number_typed(typed).is_none().then(words::vpn_bad_number)
 }
 
@@ -744,12 +750,12 @@ fn told(asked: Asked) -> Message {
     Message::Networks(Network::Tunnel(asked))
 }
 
-fn card(parts: Vec<Element<Message>>) -> Element<Message> {
+pub(super) fn card(parts: Vec<Element<Message>>) -> Element<Message> {
     Element::card(Element::column(parts))
 }
 
-fn at_the_start(text: &str, asked: Asked) -> Element<Message> {
-    Element::row(vec![Element::button(text, told(asked)), Element::Spread])
+pub(super) fn at_the_start(text: &str, means: Message) -> Element<Message> {
+    Element::row(vec![Element::button(text, means), Element::Spread])
 }
 
 fn code(text: &str) -> Element<Message> {
@@ -760,11 +766,11 @@ fn code(text: &str) -> Element<Message> {
     })
 }
 
-fn secret(
+pub(super) fn secret(
     key: String,
     text: &Secret,
     unless_typed: &str,
-    typed: impl Fn(Secret) -> Asked + 'static,
+    typed: impl Fn(Secret) -> Message + 'static,
 ) -> Element<Message> {
     Element::Secret(SecretTyping {
         key,
@@ -774,7 +780,7 @@ fn secret(
         takes_the_keys: false,
         is_wide: true,
         is_hidden: true,
-        typed: Rc::new(move |secret| told(typed(secret))),
+        typed: Rc::new(typed),
         entered: None,
     })
 }

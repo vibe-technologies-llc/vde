@@ -1,3 +1,4 @@
+pub mod openvpn;
 pub mod tunnel;
 
 use std::{
@@ -77,6 +78,7 @@ pub enum Asked {
     Removed(Result<(), String>),
     OpenTunnel(Box<Tunnel>),
     Tunnel(tunnel::Asked),
+    OpenVpnTunnel(openvpn::Asked),
     ChooseAVpnFile(bool),
     ReadVpn(Box<Result<VpnFile, String>>),
     VpnPassword(Secret),
@@ -161,13 +163,27 @@ struct Adding {
     failed: Option<String>,
 }
 
+enum Changed {
+    WireGuard(Box<tunnel::Changing>),
+    OpenVpn(Box<openvpn::Changing>),
+}
+
 #[derive(Default)]
 pub struct Networks {
     open: Option<Open>,
-    changing: Option<tunnel::Changing>,
+    changing: Option<Changed>,
     adding: Option<Adding>,
     failed: Option<String>,
     turn: u64,
+}
+
+impl Changed {
+    fn view(&self) -> Element<Message> {
+        match self {
+            Self::WireGuard(changing) => changing.view(),
+            Self::OpenVpn(changing) => changing.view(),
+        }
+    }
 }
 
 impl Of {
@@ -525,9 +541,17 @@ impl Networks {
     }
 
     #[cfg(test)]
+    pub fn changing_open_vpn(changing: openvpn::Changing) -> Self {
+        Self {
+            changing: Some(Changed::OpenVpn(Box::new(changing))),
+            ..Self::default()
+        }
+    }
+
+    #[cfg(test)]
     pub fn changing(changing: tunnel::Changing) -> Self {
         Self {
-            changing: Some(changing),
+            changing: Some(Changed::WireGuard(Box::new(changing))),
             ..Self::default()
         }
     }
@@ -639,7 +663,8 @@ impl Networks {
                     self.failed = None;
                 }
 
-                (Err(why), Some(changing)) => changing.fail(why),
+                (Err(why), Some(Changed::WireGuard(changing))) => changing.fail(why),
+                (Err(why), Some(Changed::OpenVpn(changing))) => changing.fail(why),
                 (Err(why), None) => self.failed = Some(why),
             },
 
@@ -647,14 +672,27 @@ impl Networks {
                 self.turn += 1;
                 self.failed = None;
 
-                let changing = tunnel::Changing::of(*of);
+                self.changing = Some(if of.is_openvpn {
+                    let changing = openvpn::Changing::of(*of);
 
-                changing.read(self.turn, desk.post());
-                self.changing = Some(changing);
+                    changing.read(self.turn, desk.post());
+                    Changed::OpenVpn(Box::new(changing))
+                } else {
+                    let changing = tunnel::Changing::of(*of);
+
+                    changing.read(self.turn, desk.post());
+                    Changed::WireGuard(Box::new(changing))
+                });
             }
 
             Asked::Tunnel(asked) => {
-                if let Some(changing) = &mut self.changing {
+                if let Some(Changed::WireGuard(changing)) = &mut self.changing {
+                    changing.take(asked, self.turn, desk);
+                }
+            }
+
+            Asked::OpenVpnTunnel(asked) => {
+                if let Some(Changed::OpenVpn(changing)) = &mut self.changing {
                     changing.take(asked, self.turn, desk);
                 }
             }
@@ -1094,7 +1132,7 @@ fn tunnel_row(tunnel: &Tunnel) -> Element<Message> {
         menu: Some(menu),
         ..Plate::of(sign, &tunnel.name)
     });
-    let change = if tunnel.is_wireguard {
+    let change = if tunnel.is_wireguard || tunnel.is_openvpn {
         let open = Message::Networks(Asked::OpenTunnel(Box::new(tunnel.clone())));
 
         Element::icon(Icon::Pencil, Some(open)).told(words::vpn_change())

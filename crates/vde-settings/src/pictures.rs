@@ -19,9 +19,9 @@ use vde_dates::Place;
 use vde_picture::write_a_png;
 use vde_programs::{Entry, Group, Kind};
 use vde_status::{
-    Address, Around, Device, Family, Jack, KeptPeer, KeptTunnel, Link, Lock, Medium, Method,
-    Nearby, Network, NotJoined, OpenVpn, Player, Profile, Proxy, Radios, Saved, Shape, Sound,
-    Sounding, Tuned, Tunnel, Values, WireGuard, Wireless,
+    Address, Around, Device, Family, Jack, KeptOpenVpn, KeptPeer, KeptTunnel, Link, Lock, Medium,
+    Method, Nearby, Network, NotJoined, OpenVpn, Player, Profile, Proxy, Radios, Saved, Shape,
+    Sound, Sounding, Tuned, Tunnel, Values, WireGuard, Wireless,
 };
 use vde_theme::{Appearance, Theme};
 use vde_toolkit::{
@@ -38,7 +38,7 @@ use crate::{
         appearance::Part,
         connections::Heard,
         networks::{
-            self, Networks, VpnFile, VpnLine,
+            self, Networks, VpnFile, VpnLine, openvpn as openvpn_page,
             tunnel::{self, Changing},
         },
         panel::Remembered,
@@ -200,8 +200,31 @@ fn kept_tunnel() -> Networks {
     Networks::changing(Changing::showing(a_tunnel("Office"), read))
 }
 
+fn kept_open_vpn() -> Networks {
+    let mut tunnel = Tunnel::unknown("Studio Nordlicht");
+    let mut read = KeptOpenVpn::unknown(
+        "Studio Nordlicht",
+        vec![
+            "vpn.studio-nordlicht.example".to_owned(),
+            "backup.studio-nordlicht.example".to_owned(),
+        ],
+    );
+
+    tunnel.is_openvpn = true;
+    read.port = 443;
+    read.is_over_tcp = true;
+    read.wants_a_name = true;
+    read.username = "nora".to_owned();
+    read.keeps_the_password = true;
+    Networks::changing_open_vpn(openvpn_page::Changing::showing(tunnel, read))
+}
+
 fn of_the_tunnel(asked: tunnel::Asked) -> Message {
     Message::Networks(networks::Asked::Tunnel(asked))
+}
+
+fn of_the_open_vpn(asked: openvpn_page::Asked) -> Message {
+    Message::Networks(networks::Asked::OpenVpnTunnel(asked))
 }
 
 fn profile() -> Profile {
@@ -560,6 +583,20 @@ fn scenes() -> Vec<Scene> {
             Some(|| Networks::showing(profile(), false)),
         ),
         ("tunnel", Vec::new, Some(kept_tunnel)),
+        ("openvpn", Vec::new, Some(kept_open_vpn)),
+        (
+            "openvpn-wrong",
+            || {
+                vec![
+                    of_the_open_vpn(openvpn_page::Asked::Typed(
+                        openvpn_page::Line::Port,
+                        "70000".to_owned(),
+                    )),
+                    of_the_open_vpn(openvpn_page::Asked::AskEachTime(true)),
+                ]
+            },
+            Some(kept_open_vpn),
+        ),
         (
             "tunnel-wrong",
             || {
