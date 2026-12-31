@@ -1,4 +1,4 @@
-use std::{ffi::CStr, io::Cursor, rc::Rc, sync::Arc};
+use std::{ffi::CStr, io::Cursor, rc::Rc, sync::Arc, thread};
 
 use ash::vk;
 use vde_core::{Seen, Turn};
@@ -420,6 +420,7 @@ pub struct Pipelines {
     pub(crate) layout: vk::PipelineLayout,
     pub(crate) quads: vk::Pipeline,
     pub(crate) picture: vk::Pipeline,
+    pub(crate) told_picture: vk::Pipeline,
     pub(crate) yuv: vk::Pipeline,
     pub(crate) letters: vk::Pipeline,
     pub(crate) blurs: vk::Pipeline,
@@ -438,6 +439,7 @@ impl Pipelines {
             layout: vk::PipelineLayout::null(),
             quads: vk::Pipeline::null(),
             picture: vk::Pipeline::null(),
+            told_picture: vk::Pipeline::null(),
             yuv: vk::Pipeline::null(),
             letters: vk::Pipeline::null(),
             blurs: vk::Pipeline::null(),
@@ -524,24 +526,56 @@ impl Pipelines {
         let replaced = vk::PipelineColorBlendAttachmentState::default()
             .color_write_mask(vk::ColorComponentFlags::RGBA);
 
-        let quads = self.built(module, [c"quad_corner", c"quad_pixel"], LIGHT, laid_over);
-        let picture = self.built(module, [c"quad_corner", c"picture_pixel"], LIGHT, laid_over);
-        let yuv = self.built(module, [c"quad_corner", c"yuv_pixel"], LIGHT, laid_over);
-        let letters = self.built(module, [c"quad_corner", c"letter_pixel"], LIGHT, laid_over);
-        let blurs = self.built(module, [c"quad_corner", c"blurred_pixel"], LIGHT, replaced);
-        let [screen, deep_screen, half_screen] = [
-            (Depth::Eight, c"screen_pixel"),
-            (Depth::Ten, c"deep_screen_pixel"),
-            (Depth::Half, c"half_screen_pixel"),
-        ]
-        .map(|(depth, pixel)| {
-            self.built(module, [c"screen_corner", pixel], depth.format(), replaced)
+        let of_quads = |pixel, blended| {
+            built(
+                (raw, self.layout),
+                module,
+                [c"quad_corner", pixel],
+                LIGHT,
+                blended,
+            )
+        };
+        let of_a_screen = |depth: Depth, pixel| {
+            built(
+                (raw, self.layout),
+                module,
+                [c"screen_corner", pixel],
+                depth.format(),
+                replaced,
+            )
+        };
+
+        let [
+            [picture, told_picture, yuv],
+            [quads, letters, blurs],
+            [screen, deep_screen, half_screen],
+        ] = thread::scope(|scope| {
+            let of_pictures = [c"picture_pixel", c"told_picture_pixel", c"yuv_pixel"]
+                .map(|pixel| scope.spawn(move || of_quads(pixel, laid_over)));
+
+            let others = [
+                of_quads(c"quad_pixel", laid_over),
+                of_quads(c"letter_pixel", laid_over),
+                of_quads(c"blurred_pixel", replaced),
+            ];
+            let screens = [
+                of_a_screen(Depth::Eight, c"screen_pixel"),
+                of_a_screen(Depth::Ten, c"deep_screen_pixel"),
+                of_a_screen(Depth::Half, c"half_screen_pixel"),
+            ];
+
+            [
+                of_pictures.map(|built| built.join().unwrap_or(Err(vk::Result::ERROR_UNKNOWN))),
+                others,
+                screens,
+            ]
         });
 
         unsafe { raw.destroy_shader_module(module, None) };
 
         self.quads = quads.unwrap_or_default();
         self.picture = picture.unwrap_or_default();
+        self.told_picture = told_picture.unwrap_or_default();
         self.yuv = yuv.unwrap_or_default();
         self.letters = letters.unwrap_or_default();
         self.blurs = blurs.unwrap_or_default();
@@ -551,6 +585,7 @@ impl Pipelines {
 
         quads
             .and(picture)
+            .and(told_picture)
             .and(yuv)
             .and(letters)
             .and(blurs)
@@ -558,64 +593,6 @@ impl Pipelines {
             .and(deep_screen)
             .and(half_screen)
             .map(drop)
-    }
-
-    fn built(
-        &self,
-        module: vk::ShaderModule,
-        [vertex, fragment]: [&CStr; 2],
-        format: vk::Format,
-        blended: vk::PipelineColorBlendAttachmentState,
-    ) -> ash::prelude::VkResult<vk::Pipeline> {
-        let stage = |stage, name| {
-            vk::PipelineShaderStageCreateInfo::default()
-                .stage(stage)
-                .module(module)
-                .name(name)
-        };
-        let stages = [
-            stage(vk::ShaderStageFlags::VERTEX, vertex),
-            stage(vk::ShaderStageFlags::FRAGMENT, fragment),
-        ];
-        let vertices = vk::PipelineVertexInputStateCreateInfo::default();
-        let assembly = vk::PipelineInputAssemblyStateCreateInfo::default()
-            .topology(vk::PrimitiveTopology::TRIANGLE_LIST);
-        let viewport = vk::PipelineViewportStateCreateInfo::default()
-            .viewport_count(1)
-            .scissor_count(1);
-        let raster = vk::PipelineRasterizationStateCreateInfo::default()
-            .polygon_mode(vk::PolygonMode::FILL)
-            .cull_mode(vk::CullModeFlags::NONE)
-            .line_width(1.0);
-        let samples = vk::PipelineMultisampleStateCreateInfo::default()
-            .rasterization_samples(vk::SampleCountFlags::TYPE_1);
-        let blended = [blended];
-        let blend = vk::PipelineColorBlendStateCreateInfo::default().attachments(&blended);
-        let dynamic = vk::PipelineDynamicStateCreateInfo::default()
-            .dynamic_states(&[vk::DynamicState::VIEWPORT, vk::DynamicState::SCISSOR]);
-        let formats = [format];
-        let mut rendering =
-            vk::PipelineRenderingCreateInfo::default().color_attachment_formats(&formats);
-
-        let asked = vk::GraphicsPipelineCreateInfo::default()
-            .stages(&stages)
-            .vertex_input_state(&vertices)
-            .input_assembly_state(&assembly)
-            .viewport_state(&viewport)
-            .rasterization_state(&raster)
-            .multisample_state(&samples)
-            .color_blend_state(&blend)
-            .dynamic_state(&dynamic)
-            .layout(self.layout)
-            .push_next(&mut rendering);
-
-        unsafe {
-            self.opened
-                .raw
-                .create_graphics_pipelines(vk::PipelineCache::null(), &[asked], None)
-        }
-        .map(|built| built[0])
-        .map_err(|(_, error)| error)
     }
 }
 
@@ -626,6 +603,7 @@ impl Drop for Pipelines {
         unsafe {
             raw.destroy_pipeline(self.quads, None);
             raw.destroy_pipeline(self.picture, None);
+            raw.destroy_pipeline(self.told_picture, None);
             raw.destroy_pipeline(self.yuv, None);
             raw.destroy_pipeline(self.letters, None);
             raw.destroy_pipeline(self.blurs, None);
@@ -638,4 +616,58 @@ impl Drop for Pipelines {
             raw.destroy_descriptor_set_layout(self.set_layout, None);
         }
     }
+}
+
+fn built(
+    (raw, layout): (&ash::Device, vk::PipelineLayout),
+    module: vk::ShaderModule,
+    [vertex, fragment]: [&CStr; 2],
+    format: vk::Format,
+    blended: vk::PipelineColorBlendAttachmentState,
+) -> ash::prelude::VkResult<vk::Pipeline> {
+    let stage = |stage, name| {
+        vk::PipelineShaderStageCreateInfo::default()
+            .stage(stage)
+            .module(module)
+            .name(name)
+    };
+    let stages = [
+        stage(vk::ShaderStageFlags::VERTEX, vertex),
+        stage(vk::ShaderStageFlags::FRAGMENT, fragment),
+    ];
+    let vertices = vk::PipelineVertexInputStateCreateInfo::default();
+    let assembly = vk::PipelineInputAssemblyStateCreateInfo::default()
+        .topology(vk::PrimitiveTopology::TRIANGLE_LIST);
+    let viewport = vk::PipelineViewportStateCreateInfo::default()
+        .viewport_count(1)
+        .scissor_count(1);
+    let raster = vk::PipelineRasterizationStateCreateInfo::default()
+        .polygon_mode(vk::PolygonMode::FILL)
+        .cull_mode(vk::CullModeFlags::NONE)
+        .line_width(1.0);
+    let samples = vk::PipelineMultisampleStateCreateInfo::default()
+        .rasterization_samples(vk::SampleCountFlags::TYPE_1);
+    let blended = [blended];
+    let blend = vk::PipelineColorBlendStateCreateInfo::default().attachments(&blended);
+    let dynamic = vk::PipelineDynamicStateCreateInfo::default()
+        .dynamic_states(&[vk::DynamicState::VIEWPORT, vk::DynamicState::SCISSOR]);
+    let formats = [format];
+    let mut rendering =
+        vk::PipelineRenderingCreateInfo::default().color_attachment_formats(&formats);
+
+    let asked = vk::GraphicsPipelineCreateInfo::default()
+        .stages(&stages)
+        .vertex_input_state(&vertices)
+        .input_assembly_state(&assembly)
+        .viewport_state(&viewport)
+        .rasterization_state(&raster)
+        .multisample_state(&samples)
+        .color_blend_state(&blend)
+        .dynamic_state(&dynamic)
+        .layout(layout)
+        .push_next(&mut rendering);
+
+    unsafe { raw.create_graphics_pipelines(vk::PipelineCache::null(), &[asked], None) }
+        .map(|built| built[0])
+        .map_err(|(_, error)| error)
 }

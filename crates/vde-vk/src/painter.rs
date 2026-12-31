@@ -1403,7 +1403,11 @@ impl Painter {
 
             let pipeline = match alike[0] {
                 Stroke::Quad(_) | Stroke::Within(_) | Stroke::Round(_) => self.pipelines.quads,
-                Stroke::Picture { .. } | Stroke::Blurred { .. } => self.pipelines.picture,
+                Stroke::Picture {
+                    colours: Some(_), ..
+                }
+                | Stroke::Blurred { .. } => self.pipelines.told_picture,
+                Stroke::Picture { .. } => self.pipelines.picture,
                 Stroke::Yuv { .. } => self.pipelines.yuv,
                 Stroke::Letter { .. } => self.pipelines.letters,
             };

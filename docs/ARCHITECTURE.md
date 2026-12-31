@@ -1552,7 +1552,10 @@ keys from the keyboard.
   light is rolled off is still found in BT.2020, as the measurement does. A canvas that goes to other corners draws all of its light anew.
 - **Every surface has a colour space**: what the client says over `color-management-v1`, that of an sRGB
   reference display where it says nothing. `Described` holds the corners, the curve and how bright white is, and takes a picture to the working space
-  so that white is 1 in all of them. Such a plain picture takes a shorter way through the shader.
+  so that white is 1 in all of them. A picture that says nothing has a pipeline of its own (`picture_pixel`), one that says
+  something another (`told_picture_pixel`), so that the long way of curves and tables weighs nothing on ordinary windows. In the
+  long one the conversion is written once, inside a loop over the looks and their texels: written out for each of them it
+  took a weak processor three seconds to compile, at each first start after an update of the driver. The shaders of pictures are compiled side by side.
 - **A picture that says nothing is what a reference display shows: gamma 2.2** (`Signal::REFERENCE`, `Described::SRGB`), VDE's own
   colours among them. IEC 61966-2-1 has a curve in two pieces to write sRGB and a reference display of gamma 2.2 to look at it, and
   `color-management-v1` lists that display under `gamma22`. Pictures are made by eye on such screens. Taken apart by the

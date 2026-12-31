@@ -59,6 +59,7 @@ struct Finger {
     is_down: bool,
     is_new: bool,
     is_a_palm: bool,
+    came_with_typing: bool,
     at: (f64, f64),
     before: (f64, f64),
     began: (f64, f64),
@@ -226,16 +227,26 @@ impl Touchpad {
             finger.is_new = false;
             finger.before = finger.at;
             finger.began = finger.at;
-            finger.is_a_palm |= is_typing || !(EDGE..=1.0 - EDGE).contains(&share);
+
+            let is_at_the_edge = !(EDGE..=1.0 - EDGE).contains(&share);
+
+            finger.came_with_typing = is_typing && !finger.is_a_palm && !is_at_the_edge;
+            finger.is_a_palm |= is_typing || is_at_the_edge;
         }
 
         for finger in &mut self.fingers {
             const LEAVES_THE_EDGE: f64 = 12.0;
+            const POINTS_WHILE_TYPING: f64 = 8.0;
+            const POINTS: f64 = 2.0;
 
-            if finger.is_a_palm
-                && !is_typing
-                && (finger.at.0 - finger.began.0).abs() > LEAVES_THE_EDGE
-            {
+            let went = (finger.at.0 - finger.began.0, finger.at.1 - finger.began.1);
+            let is_meant = match (finger.came_with_typing, is_typing) {
+                (true, true) => length(went) > POINTS_WHILE_TYPING,
+                (true, false) => length(went) > POINTS,
+                (false, _) => !is_typing && went.0.abs() > LEAVES_THE_EDGE,
+            };
+
+            if finger.is_a_palm && is_meant {
                 finger.is_a_palm = false;
                 finger.before = finger.at;
             }
@@ -877,6 +888,44 @@ mod tests {
 
         assert!(stand.moved().0 > 50.0);
         assert_eq!(stand.glided(), (0.0, 0.0));
+    }
+
+    #[test]
+    fn a_finger_that_goes_somewhere_is_heard_although_keys_are_struck() {
+        for by in [(5, 0), (0, 5)] {
+            let mut stand = Stand::new();
+
+            for _ in 0..3 {
+                let now = stand.at();
+
+                stand.pad.a_key_was_pressed(now);
+                stand.slide(&[(400, 300)], (0, 0), 3).lift(1).waits(100);
+            }
+
+            assert_eq!(stand.heard, []);
+
+            let now = stand.at();
+
+            stand.pad.a_key_was_pressed(now);
+            stand.slide(&[(400, 300)], by, 30);
+
+            let (right, down) = stand.moved();
+
+            assert!(right.max(down) > 50.0);
+        }
+    }
+
+    #[test]
+    fn a_finger_that_came_with_the_last_key_is_heard_once_the_hands_rest() {
+        let mut stand = Stand::new();
+
+        let now = stand.at();
+
+        stand.pad.a_key_was_pressed(now);
+        stand.slide(&[(400, 300)], (0, 0), 3).waits(500);
+        stand.slide(&[(400, 300)], (0, 4), 10);
+
+        assert!(stand.moved().1 > 10.0);
     }
 
     #[test]
