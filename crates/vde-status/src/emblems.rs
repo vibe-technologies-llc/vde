@@ -163,6 +163,10 @@ impl Watcher {
 
 impl Emblems {
     pub fn watched(told: impl Fn(OfEmblems) + Send + 'static) -> Self {
+        Self::on(None, told)
+    }
+
+    fn on(address: Option<String>, told: impl Fn(OfEmblems) + Send + 'static) -> Self {
         let (asks, asked) = channel();
         let emblems = Self {
             asks: asks.clone(),
@@ -171,7 +175,7 @@ impl Emblems {
         let all = Arc::clone(&emblems.all);
 
         thread::spawn(move || {
-            keep_up(&asks, &asked, |of| {
+            keep_up(address.as_deref(), &asks, &asked, |of| {
                 if let OfEmblems::All(emblems) = &of {
                     all.lock().clone_from(emblems);
                 }
@@ -393,15 +397,22 @@ impl MenuLine {
     }
 }
 
-fn keep_up(asks: &Sender<Ask>, asked: &Receiver<Ask>, told: impl Fn(OfEmblems)) {
+fn keep_up(
+    address: Option<&str>,
+    asks: &Sender<Ask>,
+    asked: &Receiver<Ask>,
+    told: impl Fn(OfEmblems),
+) {
     const LONGEST_ANSWER: Duration = Duration::from_secs(2);
 
     let mut patience = Patience::default();
 
     loop {
         let watcher = Watcher::default();
+        let builder = address.map_or_else(Builder::session, Builder::address);
+
         let reached = block_on(
-            Builder::session()
+            builder
                 .method_timeout(LONGEST_ANSWER)
                 .serve_at(WATCHER_AT, watcher.clone())
                 .build(),
@@ -524,11 +535,9 @@ async fn done(
 
             kept.lets_it_come_to_the_front(connection, token).await;
 
-            if kept
-                .of_the_item(connection, "Activate", &(0, 0))
-                .await
-                .is_err()
-            {
+            let activated = kept.of_the_item(connection, "Activate", &(0, 0)).await;
+
+            if activated.is_err_and(|error| knows_no_such_method(&error)) {
                 kept.emblem.is_a_menu = true;
                 told(OfEmblems::HasOnlyAMenu(key));
             }
@@ -636,6 +645,10 @@ fn ask_of(heard: &Message) -> Option<Ask> {
     }
 }
 
+fn knows_no_such_method(error: &zbus::Error) -> bool {
+    matches!(error, zbus::Error::FDO(error) if matches!(**error, fdo::Error::UnknownMethod(_)))
+}
+
 fn item_of(service: &str, sender: &str) -> String {
     const USUAL: &str = "/StatusNotifierItem";
 
@@ -698,11 +711,134 @@ fn image_of(pixmaps: Vec<Pixmap>) -> Option<Image> {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
+    use std::{
+        collections::HashMap,
+        future,
+        sync::mpsc::{Receiver, channel},
+        thread,
+        time::{Duration, Instant},
+    };
 
-    use zbus::{OwnedVariant, Variant};
+    use zbus::{Connection, OwnedVariant, Variant, block_on, interface};
 
-    use super::{Emblem, MenuLine, Said, Twig, image_of, item_of, without_the_letter_to_press};
+    use super::{
+        Emblem, Emblems, MenuLine, OfEmblems, Said, Twig, WATCHER, WATCHER_AT, image_of, item_of,
+        without_the_letter_to_press,
+    };
+    use crate::private_bus::Bus;
+
+    const ITEM_AT: &str = "/StatusNotifierItem";
+    const PATIENCE: Duration = Duration::from_secs(5);
+
+    struct SlowToAnswer;
+
+    #[interface(name = "org.kde.StatusNotifierItem")]
+    impl SlowToAnswer {
+        async fn activate(&self, _x: i32, _y: i32) {
+            future::pending::<()>().await;
+        }
+
+        #[zbus(property)]
+        fn id(&self) -> String {
+            "slow".to_owned()
+        }
+    }
+
+    struct MenuOnly;
+
+    #[interface(name = "org.kde.StatusNotifierItem")]
+    impl MenuOnly {
+        #[zbus(property)]
+        fn id(&self) -> String {
+            "menu".to_owned()
+        }
+    }
+
+    fn program(bus: &Bus, item: impl zbus::object_server::Interface) -> Connection {
+        let connection = bus.joined();
+
+        block_on(connection.object_server().at(ITEM_AT, item)).unwrap();
+        register(&connection);
+        connection
+    }
+
+    fn register(connection: &Connection) {
+        let until = Instant::now() + PATIENCE;
+
+        while block_on(connection.call_method(
+            Some(WATCHER),
+            WATCHER_AT,
+            Some(WATCHER),
+            "RegisterStatusNotifierItem",
+            &ITEM_AT,
+        ))
+        .is_err()
+        {
+            assert!(Instant::now() < until, "nobody watches");
+
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn watched(bus: &Bus) -> (Emblems, Receiver<OfEmblems>) {
+        let (tells, told) = channel();
+        let emblems = Emblems::on(Some(bus.address.clone()), move |of| {
+            let _ = tells.send(of);
+        });
+
+        (emblems, told)
+    }
+
+    fn until_all(told: &Receiver<OfEmblems>, is_so: impl Fn(&[Emblem]) -> bool) -> Vec<Emblem> {
+        loop {
+            if let OfEmblems::All(all) = told.recv_timeout(PATIENCE).unwrap()
+                && is_so(&all)
+            {
+                return all;
+            }
+        }
+    }
+
+    fn has_only_a_menu_within(told: &Receiver<OfEmblems>, patience: Duration) -> Option<String> {
+        let until = Instant::now() + patience;
+
+        loop {
+            match told.recv_timeout(until.saturating_duration_since(Instant::now())) {
+                Ok(OfEmblems::HasOnlyAMenu(key)) => return Some(key),
+                Ok(OfEmblems::All(_)) => {}
+                Err(_) => return None,
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "needs dbus-daemon"]
+    fn a_press_that_is_not_answered_in_time_does_not_make_a_program_one_with_only_a_menu() {
+        let bus = Bus::new("emblems-slow");
+        let (emblems, told) = watched(&bus);
+        let _program = program(&bus, SlowToAnswer);
+        let key = until_all(&told, |all| !all.is_empty()).remove(0).key;
+
+        emblems.press(key, None);
+
+        assert_eq!(has_only_a_menu_within(&told, PATIENCE), None);
+        assert!(!emblems.all()[0].is_a_menu);
+    }
+
+    #[test]
+    #[ignore = "needs dbus-daemon"]
+    fn a_program_that_knows_no_press_has_only_a_menu() {
+        let bus = Bus::new("emblems-menu");
+        let (emblems, told) = watched(&bus);
+        let _program = program(&bus, MenuOnly);
+        let key = until_all(&told, |all| !all.is_empty()).remove(0).key;
+
+        emblems.press(key.clone(), None);
+
+        assert_eq!(has_only_a_menu_within(&told, PATIENCE), Some(key));
+
+        until_all(&told, |all| all[0].is_a_menu);
+    }
 
     fn said(said: Vec<(&str, Variant<'static>)>) -> Said {
         said.into_iter()
