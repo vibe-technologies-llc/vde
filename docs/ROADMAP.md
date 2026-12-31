@@ -154,7 +154,6 @@ the settings say so. For one in a sandbox it is a wall.
   measuring against a real one first.
 - [S] Movement, Flow and Hinge: the rows of menus and leaves after one another, the icon in the taskbar that answers a window put away, and the lock's clock
   that rises.
-- [S] The picker of emoji opens by the window that is typed into where the text cursor is not known, as in programs of X11. It opens at the pointer now.
 - [S] `vde-clipboard`: a picture of the screen is said to come from the window that was typed into when it was copied, and should be said to
   come from `vde-shot`.
 - [S] `vde-clipboard`: what is edited is written in the letters of the interface rather than in those of one width of the editor.

@@ -518,6 +518,15 @@
       <arg name="width" type="int"/>
       <arg name="height" type="int"/>
     </event>
+    <event name="window">
+      <description summary="tells where the window that is typed into lies within the same, before it is asked">
+        Nothing is told where none is, or none of it lies there.
+      </description>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+    </event>
     <event name="asked">
       <description summary="asks for an overlay or a menu, and does not ask again before there was one"/>
       <arg name="screen" type="string" summary="the name of the output that is in use, empty without one"/>

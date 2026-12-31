@@ -198,6 +198,7 @@ struct Heard {
     asked_over: String,
     asked_at: (i32, i32),
     caret_at: Option<vde_core::Rect>,
+    window_at: Option<vde_core::Rect>,
     made_in: Vec<String>,
     turned: Vec<(vde_protocol::client::vde_knobs_v1::Knob, bool)>,
     windows: Vec<watcher::Told>,

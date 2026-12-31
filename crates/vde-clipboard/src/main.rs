@@ -305,9 +305,7 @@ fn shown_when_asked(keeper: &Arc<Keeper>) -> Result<()> {
                 remembered.clone(),
                 (!over.is_empty()).then(|| pasting_into(over)),
                 most,
-                summons
-                    .caret()
-                    .map_or(OpensAt::Pointer(summons.pointed()), OpensAt::Caret),
+                OpensAt::of(summons.caret(), summons.window(), summons.pointed()),
             ))?;
         } else {
             ready.run(History::new(

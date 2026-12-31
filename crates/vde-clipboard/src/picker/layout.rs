@@ -1,3 +1,4 @@
+use vde_core::Rect as Lies;
 use vde_toolkit::{
     wayland::Caret,
     widgets::{Measure, Rect},
@@ -22,6 +23,7 @@ const EDGE: f32 = 8.0;
 pub enum OpensAt {
     Pointer((i32, i32)),
     Caret(Caret),
+    Window(Lies),
 }
 
 #[derive(Debug)]
@@ -50,6 +52,13 @@ pub struct Laid {
 }
 
 impl OpensAt {
+    pub fn of(caret: Option<Caret>, window: Option<Lies>, pointed: (i32, i32)) -> Self {
+        caret
+            .map(Self::Caret)
+            .or_else(|| window.map(Self::Window))
+            .unwrap_or(Self::Pointer(pointed))
+    }
+
     fn card(self, whole: Rect, measure: &Measure) -> Rect {
         const BEFORE_THE_CARET: f32 = 30.0;
         const FROM_THE_LINE: f32 = 6.0;
@@ -58,6 +67,27 @@ impl OpensAt {
 
         match self {
             Self::Pointer(at) => hung(at, TALL, (WIDE, TALL), whole, measure),
+
+            Self::Window(Lies { origin, size }) => {
+                let edge = of(EDGE);
+                let (wide, tall) = (of(WIDE), of(TALL));
+                let across = whole.x + of(origin.x as f32 + size.width as f32 / 2.0);
+                let down = whole.y + of(origin.y as f32 + size.height as f32 / 2.0);
+                let middle = from_the_start(across, whole, vde_words::spoken().is_leftward());
+
+                Rect::new(
+                    (middle - wide / 2.0)
+                        .round()
+                        .min(whole.right() - edge - wide)
+                        .max(whole.x + edge),
+                    (down - tall / 2.0)
+                        .round()
+                        .min(whole.bottom() - edge - tall)
+                        .max(whole.y + edge),
+                    wide,
+                    tall,
+                )
+            }
 
             Self::Caret(Caret { x, y, height, .. }) => {
                 let edge = of(EDGE);

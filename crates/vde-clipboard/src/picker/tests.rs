@@ -515,6 +515,47 @@ fn it_hangs_below_the_text_cursor_and_above_it_where_there_is_no_room() {
 }
 
 #[test]
+fn where_the_text_cursor_is_not_known_it_lies_over_the_middle_of_the_window() {
+    let window = |x, y, width, height| Some(vde_core::Rect::new(x, y, width, height));
+    let card = |opens_at| {
+        Trial::of(&[], None, opens_at)
+            .picker
+            .laid(WHOLE, &measure())
+            .card
+    };
+
+    let caret = Caret {
+        x: 400,
+        y: 100,
+        width: 1,
+        height: 20,
+    };
+
+    assert_eq!(
+        OpensAt::of(Some(caret), window(0, 0, 600, 600), (1, 2)),
+        OpensAt::Caret(caret)
+    );
+    assert_eq!(OpensAt::of(None, None, (1, 2)), OpensAt::Pointer((1, 2)));
+
+    let middle = card(OpensAt::of(None, window(200, 100, 800, 600), (1, 2)));
+
+    assert_eq!(
+        (
+            middle.x + middle.width / 2.0,
+            middle.y + middle.height / 2.0
+        ),
+        (600.0, 400.5)
+    );
+
+    for (x, y, width, height) in [(-300, -300, 320, 320), (1100, 700, 400, 400)] {
+        let card = card(OpensAt::of(None, window(x, y, width, height), (600, 400)));
+
+        assert!(card.x >= 8.0 && card.right() <= WHOLE.right() - 8.0);
+        assert!(card.y >= 8.0 && card.bottom() <= WHOLE.bottom() - 8.0);
+    }
+}
+
+#[test]
 fn the_bar_beside_the_grid_is_dragged_to_any_place() {
     let mut trial = Trial::having_used(&["🎉"]);
 

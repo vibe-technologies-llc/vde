@@ -123,9 +123,8 @@ impl Shell {
         let screen = self
             .screen_in_use()
             .map_or_else(String::new, |screen| screen.shown.name.clone());
-        let over = self
-            .desktop
-            .focused()
+        let typed_in = self.desktop.focused();
+        let over = typed_in
             .and_then(|window| self.toplevels.get(&window.id))
             .map_or_else(String::new, |toplevel| toplevel.app_id.clone());
         let free = self.free_in_use();
@@ -134,6 +133,11 @@ impl Shell {
             y: (pointer.at.y - free.origin.y).clamp(0, free.size.height.max(0)),
         });
         let caret = self.where_the_caret_is();
+
+        let window = typed_in
+            .map(|window| self.area_of_window(window))
+            .filter(|window| window.shared_with(&free).is_some());
+
         let Launchers {
             all,
             is_on_its_way,
@@ -148,6 +152,15 @@ impl Shell {
 
             if let Some(Rect { origin, size }) = caret {
                 launcher.raw.caret(
+                    origin.x - free.origin.x,
+                    origin.y - free.origin.y,
+                    size.width,
+                    size.height,
+                );
+            }
+
+            if let Some(Rect { origin, size }) = window {
+                launcher.raw.window(
                     origin.x - free.origin.x,
                     origin.y - free.origin.y,
                     size.width,

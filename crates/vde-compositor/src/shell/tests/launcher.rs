@@ -33,6 +33,7 @@ impl Dispatch<VdeLauncherV1, ()> for Heard {
             vde_launcher_v1::Event::Over { app_id } => {
                 heard.asked_over = app_id;
                 heard.caret_at = None;
+                heard.window_at = None;
             }
 
             vde_launcher_v1::Event::Caret {
@@ -41,6 +42,13 @@ impl Dispatch<VdeLauncherV1, ()> for Heard {
                 width,
                 height,
             } => heard.caret_at = Some(Rect::new(x, y, width, height)),
+
+            vde_launcher_v1::Event::Window {
+                x,
+                y,
+                width,
+                height,
+            } => heard.window_at = Some(Rect::new(x, y, width, height)),
             vde_launcher_v1::Event::Pointed { x, y } => heard.asked_at = (x, y),
             _ => {}
         }
@@ -451,6 +459,39 @@ fn a_launcher_is_told_where_the_pointer_is_beside_the_panels() {
 
         desk.shell.forget_what_was_typed_ahead();
     }
+}
+
+#[test]
+fn a_launcher_is_told_where_the_window_typed_into_lies_beside_the_panels() {
+    let mut desk = Desk::new();
+
+    let mut program = desk.enter();
+    let mut launcher = launcher(&mut desk);
+
+    let _panel = launcher.shown_part(&mut desk, bottom_panel);
+    let free = desk.shell.free_in_use().origin;
+
+    desk.shell.open_the_launcher();
+    desk.talk(&mut launcher);
+
+    assert_eq!(launcher.heard.window_at, None);
+
+    desk.shell.forget_what_was_typed_ahead();
+
+    let _pane = program.opened(&mut desk, 300, 200);
+    let window = desk.shell.desktop.focused().unwrap();
+    let lies = desk.shell.area_of_window(window);
+
+    desk.shell.open_the_launcher();
+    desk.talk(&mut launcher);
+
+    let told = launcher.heard.window_at.unwrap();
+
+    assert_eq!(told.size, lies.size);
+    assert_eq!(
+        (told.origin.x + free.x, told.origin.y + free.y),
+        (lies.origin.x, lies.origin.y)
+    );
 }
 
 #[test]

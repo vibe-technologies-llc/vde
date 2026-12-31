@@ -1,3 +1,4 @@
+use vde_core::Rect;
 use vde_protocol::client::{
     vde_launcher_v1::{self, VdeLauncherV1},
     vde_shell_v1::{VdeShellV1, Way},
@@ -53,6 +54,7 @@ struct Asked {
     over: String,
     pointed: (i32, i32),
     caret: Option<Caret>,
+    window: Option<Rect>,
 }
 
 impl<S> Reached<S>
@@ -172,6 +174,10 @@ impl Summons {
         self.asked.caret
     }
 
+    pub const fn window(&self) -> Option<Rect> {
+        self.asked.window
+    }
+
     pub fn wait(&mut self) -> Result<Choosing> {
         loop {
             if let Some(choosing) = self.asked.how.take() {
@@ -214,7 +220,15 @@ impl Dispatch<VdeLauncherV1, Choosing> for Asked {
             vde_launcher_v1::Event::Over { app_id } => {
                 asked.over = app_id;
                 asked.caret = None;
+                asked.window = None;
             }
+
+            vde_launcher_v1::Event::Window {
+                x,
+                y,
+                width,
+                height,
+            } => asked.window = Some(Rect::new(x, y, width, height)),
 
             vde_launcher_v1::Event::Caret {
                 x,

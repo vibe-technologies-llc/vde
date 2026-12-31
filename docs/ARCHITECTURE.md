@@ -447,8 +447,9 @@ first, and ends with the latest; one passes another only once it was used oftene
 nothing moves under the hand. Where an emoji shows two people, the tones are a grid, one person's down and the other's across.
 
 **What is picked is written, or lent.** The picker is a second face of `vde-clipboard`, which is there already and is asked for both
-(`Choosing`). It hangs from the text cursor, which the compositor tells it (`vde_launcher_v1.caret`), and says what was picked by
-`vde_shell_v1.insert`. Once its window is gone the program below is asked for a sign of life; if a field is open by then
+(`Choosing`). It hangs from the text cursor, which the compositor tells it (`vde_launcher_v1.caret`). Where that is not known, as
+in programs of X11, it lies over the middle of the window that is typed into (`vde_launcher_v1.window`), and without one at the
+pointer. It says what was picked by `vde_shell_v1.insert`. Once its window is gone the program below is asked for a sign of life; if a field is open by then
 (`text-input-v3`) the text is written into it. If none is, the compositor itself stands in for what was copied: it offers the text,
 strikes the keys that paste, and shows the real copy again 300 ms after it was asked for last. That copy was never taken from its
 program, so nothing is lost and nothing gets into the history. Only a copy that an X11 program holds is lost to it by that, as X11 knows
