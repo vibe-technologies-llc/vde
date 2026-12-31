@@ -46,7 +46,7 @@ pub use crate::{
     error::{Error, Result},
     finding::{Finding, Found, MOST_FOUND, MOST_LOOKED_INSIDE, Stop, find},
     folder::{Entry, Folder, Space, UNKNOWN, is_far_away, name_of, title_of},
-    helper::{Answer, Helper, join, part_with, serve, serve_shares},
+    helper::{Answer, Helper, answer_in, join, part_with, serve, serve_shares},
     keyring::{Given, KeptSecret, WantsSecrets, WantsTheKeyring},
     keys::{GivenKeys, ToStrike, WantsKeys},
     leave::{Granted, Leave},

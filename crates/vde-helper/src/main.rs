@@ -3,7 +3,12 @@ mod login;
 use std::{env, io, process::ExitCode};
 
 fn main() -> ExitCode {
-    let asked = env::args().nth(1).unwrap_or_default();
+    let mut arguments = env::args().skip(1);
+
+    let asked = arguments.next().unwrap_or_default();
+
+    vde_work::answer_in(&arguments.next().unwrap_or_default());
+
     let served = match asked.as_str() {
         "files" => vde_work::serve(io::stdin(), io::stdout()),
         "shares" => vde_work::serve_shares(io::stdin(), io::stdout()),

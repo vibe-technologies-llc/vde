@@ -241,7 +241,8 @@ ask polkit, and `vde-consent` is where polkit asks the person: it shows what is 
 password to polkit's own helper. It is a process of its own that opens nothing until it is asked. A question that does not come from polkit
 itself is turned away unseen.
 Files of the machine itself are read and changed by `vde-helper`, which `pkexec` starts once the person agreed and which
-ends with the window that asked. It does what `vde-work` does for the window otherwise, and nothing else. A path is
+ends with the window that asked. It does what `vde-work` does for the window otherwise, and nothing else. It is started by
+root without the settings of anybody, so the one who asks names their language as it starts, and what it says of a failure is in that one. A path is
 settled once and then opened without following a link anywhere on it, so that nobody whose folder is worked in leads the
 machine to a file of its own. What the administrator throws away goes to the bin of the person who asked (`PKEXEC_UID`),
 below the home named in `/etc/passwd` (or that drive's own bin), never to root's: its folders and notes are opened

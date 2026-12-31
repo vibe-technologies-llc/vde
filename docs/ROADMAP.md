@@ -221,7 +221,6 @@ the settings say so. For one in a sandbox it is a wall.
   known from tests alone.
 - [S] Text written on a picture in `vde-shot` goes by whole letters and by what is seen from right to left, as fields of the toolkit do.
 - [S] The paper plane of an answer, `Icon::Send`, points the other way where the language is written from right to left.
-- [S] What `vde-helper` says of a failure is told in the language of the person who asked, as it is written in English now.
 - [S] The codec of a Bluetooth device tried with real headphones: changed, refused, from music to a call and back, taken back, and connected anew. No device was
   there when it was built.
 - [L] AirPods and the headphones like them at home in VDE, in place of LibrePods: how full each bud and the case are, noise cancelling, transparency and

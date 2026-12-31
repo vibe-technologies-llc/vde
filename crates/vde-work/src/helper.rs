@@ -15,6 +15,7 @@ use parking_lot::Mutex;
 use rustix::process::{DumpableBehavior, geteuid, set_dumpable_behavior};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use vde_programs::Mimes;
+use vde_words::Language;
 use zeroize::Zeroizing;
 
 use crate::{
@@ -57,7 +58,7 @@ pub struct Helper {
 
 impl Helper {
     pub fn started(told: impl Fn(Answer) -> bool + Send + 'static) -> Result<Self> {
-        let (mut child, into, from) = started_with(&["files"])?;
+        let (mut child, into, from) = started_with("files")?;
 
         let helper = Self::over(from, into, told);
 
@@ -209,7 +210,7 @@ pub(crate) fn asked_once<T: DeserializeOwned>(
     part: &str,
     errand: impl Serialize,
 ) -> Result<(Result<T>, Option<i32>)> {
-    let (mut child, mut into, mut from) = started_with(&[part])?;
+    let (mut child, mut into, mut from) = started_with(part)?;
 
     let sent = say_secret(&mut into, &errand);
 
@@ -221,7 +222,15 @@ pub(crate) fn asked_once<T: DeserializeOwned>(
     Ok((answer, ended))
 }
 
-fn started_with(arguments: &[&str]) -> Result<(Child, ChildStdin, ChildStdout)> {
+pub fn answer_in(language: &str) {
+    vde_words::settle(Language::coded(language));
+}
+
+fn asked_as(part: &str) -> [&str; 2] {
+    [part, vde_words::spoken().code()]
+}
+
+fn started_with(part: &str) -> Result<(Child, ChildStdin, ChildStdout)> {
     let refused = |source| Error::NotHelped { source };
 
     set_dumpable_behavior(DumpableBehavior::NotDumpable).map_err(|errno| refused(errno.into()))?;
@@ -232,7 +241,7 @@ fn started_with(arguments: &[&str]) -> Result<(Child, ChildStdin, ChildStdout)> 
     let mut child = Command::new("pkexec")
         .arg("--disable-internal-agent")
         .arg(program)
-        .args(arguments)
+        .args(asked_as(part))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -325,14 +334,36 @@ mod tests {
 
     use rustix::process::{getgid, getuid};
     use vde_core::Secret;
+    use vde_words::Language;
 
-    use super::{Answer, Errand, Helper, hear_secret, say_secret, serve, serve_with};
+    use super::{
+        Answer, Errand, Helper, answer_in, asked_as, hear_secret, say_secret, serve, serve_with,
+    };
     use crate::{
         bin::Bin,
+        error::Error,
         scratch::Scratch,
         share::ToJoin,
         work::{Done, Work},
     };
+
+    #[test]
+    fn what_the_helper_says_of_a_failure_is_in_the_language_of_the_one_who_asks() {
+        let told = || Error::NotAllowed.told();
+
+        vde_words::settle(Some(Language::German));
+
+        let ([part, language], in_german) = (asked_as("shares"), told());
+
+        vde_words::settle(Some(Language::English));
+
+        assert_eq!(part, "shares");
+        assert_ne!(told(), in_german);
+
+        answer_in(language);
+
+        assert_eq!(told(), in_german);
+    }
 
     #[test]
     fn a_share_to_join_goes_over_the_pipe_and_back_and_debug_hides_its_password() {
