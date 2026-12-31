@@ -23,6 +23,7 @@ pub(crate) const LIGHT_AS_IT_IS: Colours = Colours {
 pub(crate) struct Asked {
     pub place: usize,
     pub drawn_before: usize,
+    area: [f32; 4],
     lies: Rect,
     seen_wide: i32,
     seen_tall: i32,
@@ -33,6 +34,11 @@ pub(crate) struct Asked {
 pub(crate) struct Sight {
     pub from: (i32, i32),
     pub one_in: i32,
+}
+
+pub(crate) struct Spoiled {
+    pub on_the_screen: Rect,
+    pub in_a_blur_above: Rect,
 }
 
 pub(crate) struct Blur {
@@ -72,6 +78,7 @@ impl Asked {
         Self {
             place,
             drawn_before,
+            area,
             lies: Rect::new(left, top, right - left, bottom - top),
             seen_wide: seen(left, right, whole.right()),
             seen_tall: seen(top, bottom, whole.bottom()),
@@ -190,8 +197,18 @@ impl Blur {
         }
     }
 
-    pub fn spoiled_by(&self, area: Rect) -> Rect {
-        area.inset(-(reach_of(self.asked.spread) + 1) * ONE_IN)
+    pub fn spoiled_by(&self, changed: Rect) -> Spoiled {
+        const BESIDE_WHEN_ENLARGED: i32 = ONE_IN / 2;
+
+        let blurred_across = texels_blurred_across(self.asked.spread) * ONE_IN;
+        let remade = kept_within_in_a_blur(changed).inset(-blurred_across);
+        let read = remade.inset(-BESIDE_WHEN_ENLARGED);
+        let area = self.asked.area;
+
+        Spoiled {
+            on_the_screen: with_the_edges_that_read(read, read, area),
+            in_a_blur_above: kept_within_in_a_blur(with_the_edges_that_read(remade, read, area)),
+        }
     }
 
     pub fn seen(&self, [x, y, width, height]: [f32; 4]) -> Seen {
@@ -250,11 +267,58 @@ fn reach_of(spread: f32) -> i32 {
     (spread * SPREADS / ONE_IN as f32).ceil() as i32
 }
 
+fn with_the_edges_that_read(spoiled: Rect, read: Rect, [x, y, width, height]: [f32; 4]) -> Rect {
+    let (left, right) = with_the_ends_that_read(
+        (spoiled.origin.x, spoiled.right()),
+        (read.origin.x, read.right()),
+        (x, width),
+    );
+    let (top, bottom) = with_the_ends_that_read(
+        (spoiled.origin.y, spoiled.bottom()),
+        (read.origin.y, read.bottom()),
+        (y, height),
+    );
+
+    Rect::new(left, top, right - left, bottom - top)
+}
+
+fn with_the_ends_that_read(
+    (mut from, mut to): (i32, i32),
+    read: (i32, i32),
+    (start, length): (f32, f32),
+) -> (i32, i32) {
+    const HALF_A_TEXEL: f32 = ONE_IN as f32 / 2.0;
+
+    let inward = HALF_A_TEXEL.min(length / 2.0);
+    let end = start + length;
+    let is_read = |place: f32| (read.0 as f32) < place && place < read.1 as f32;
+
+    if is_read(start + inward) {
+        from = from.min(start.floor() as i32);
+        to = to.max((start + inward).ceil() as i32);
+    }
+
+    if is_read(end - inward) {
+        from = from.min((end - inward).floor() as i32);
+        to = to.max(end.ceil() as i32);
+    }
+
+    (from, to)
+}
+
+fn texels_blurred_across(spread: f32) -> i32 {
+    const TEXELS_TAKEN_AT_ONCE: i32 = 2;
+
+    let reach = reach_of(spread);
+
+    reach + reach % TEXELS_TAKEN_AT_ONCE
+}
+
 #[cfg(test)]
 mod tests {
     use vde_core::Rect;
 
-    use super::{Asked, Sight, reach_of};
+    use super::{Asked, Sight, reach_of, texels_blurred_across, with_the_ends_that_read};
     use crate::painter::Stroke;
 
     const WHOLE: Rect = Rect::new(0, 0, 1366, 768);
@@ -290,6 +354,23 @@ mod tests {
                 .unwrap()
         );
         assert_eq!((whole.seen_wide, whole.seen_tall), (341, 192));
+    }
+
+    #[test]
+    fn the_blur_takes_its_texels_two_at_a_time() {
+        let across = [1.0, 2.0, 4.0, 5.0, 16.0].map(texels_blurred_across);
+
+        assert_eq!(across, [2, 2, 4, 4, 10]);
+    }
+
+    #[test]
+    fn an_end_of_a_blurred_area_reads_from_half_a_texel_inside_it() {
+        let ends = |read| with_the_ends_that_read(read, read, (13.0, 22.0));
+
+        assert_eq!(ends((14, 30)), (13, 30));
+        assert_eq!(ends((20, 34)), (20, 35));
+        assert_eq!(ends((15, 33)), (15, 33));
+        assert_eq!(ends((0, 15)), (0, 15));
     }
 
     #[test]

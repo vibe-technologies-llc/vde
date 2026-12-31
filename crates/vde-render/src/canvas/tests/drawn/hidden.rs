@@ -156,7 +156,7 @@ fn put_a_blur(scene: &mut Scene, dice: &mut Dice, sequence: Sequence) {
         },
     };
 
-    if sequence == Sequence::DrawnAnewWithBlurs {
+    if sequence != Sequence::InPartAndSharp {
         scene.blurred(blurred);
     }
 }
@@ -279,8 +279,9 @@ impl Thing {
 
 #[derive(Clone, Copy, PartialEq)]
 enum Sequence {
-    DrawnAnewWithBlurs,
-    DrawnInPartWithoutThem,
+    AnewAndBlurred,
+    InPartAndSharp,
+    InPartAndBlurred,
 }
 
 fn draws_the_same_without_what_is_hidden(sequence: Sequence) -> usize {
@@ -340,7 +341,7 @@ fn draws_the_same_without_what_is_hidden(sequence: Sequence) -> usize {
 
         let mut anew = canvas();
 
-        if sequence == Sequence::DrawnAnewWithBlurs {
+        if sequence == Sequence::AnewAndBlurred {
             kept = canvas();
         }
 
@@ -361,7 +362,7 @@ fn draws_the_same_without_what_is_hidden(sequence: Sequence) -> usize {
 #[test]
 #[ignore = "needs a Vulkan driver"]
 fn what_is_drawn_without_what_is_hidden_is_what_is_drawn_with_it() {
-    let left_out = draws_the_same_without_what_is_hidden(Sequence::DrawnAnewWithBlurs);
+    let left_out = draws_the_same_without_what_is_hidden(Sequence::AnewAndBlurred);
 
     assert!(left_out > 400, "{left_out}");
 }
@@ -369,7 +370,15 @@ fn what_is_drawn_without_what_is_hidden_is_what_is_drawn_with_it() {
 #[test]
 #[ignore = "needs a Vulkan driver"]
 fn what_is_drawn_in_part_without_what_is_hidden_is_what_is_drawn_with_it() {
-    let left_out = draws_the_same_without_what_is_hidden(Sequence::DrawnInPartWithoutThem);
+    let left_out = draws_the_same_without_what_is_hidden(Sequence::InPartAndSharp);
+
+    assert!(left_out > 400, "{left_out}");
+}
+
+#[test]
+#[ignore = "needs a Vulkan driver"]
+fn what_is_blurred_and_drawn_in_part_is_what_is_drawn_whole() {
+    let left_out = draws_the_same_without_what_is_hidden(Sequence::InPartAndBlurred);
 
     assert!(left_out > 400, "{left_out}");
 }

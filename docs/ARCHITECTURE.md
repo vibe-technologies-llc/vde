@@ -1295,10 +1295,14 @@ it and the blur hides it, and there a `Within` reaches to the whole blocks of fo
 The result is the same to the bit, which a test does with random scenes. What a program is told about its frames does not change.
 
 **What is blurred is drawn small and kept.** A program that is seen through may ask for what lies behind it to be blurred, by
-`ext-background-effect-v1` or by the older way of KDE. All that lies below the asked area is drawn once more at a quarter of the size, blurred across
-and then down, and kept in a picture of its own. It is made anew only where something below it has changed, so typing in a terminal over a
-blurred wallpaper costs nothing more. A program that tells its rounded corners row by row, as most do, is understood as one card with
-round corners. A window that is captured alone, and its small picture in the overview, are shown without it: what lies behind is not theirs to give away.
+`ext-background-effect-v1` or by the older way of KDE. All that lies below the asked area is drawn once more at a quarter of the
+size, blurred across and then down, and kept in a picture of its own. It is made anew only where something below it has changed,
+so typing in a terminal over a blurred wallpaper costs nothing more. How far around such a change the screen is drawn anew follows
+from what the passes read: the whole blocks of four pixels the change touches, as far to each side as the blur takes its texels
+(two at a time, so always an even number of them), two pixels more for the enlarging, and the edge of the blurred area where that
+edge looks half a small pixel inward. A program that tells its rounded corners row by row, as most do, is understood as one card
+with round corners. A window that is captured alone, and its small picture in the overview, are shown without it: what lies behind
+is not theirs to give away.
 
 ## The toolkit
 

@@ -877,31 +877,36 @@ impl Painter {
                 .and_then(|known| known.prints.get(..*known.blurs.get(place)?))
                 .filter(|_| blur.is_made);
 
-            let spoiled = match before {
-                Some(before) => {
-                    let mut below = Areas::between(
-                        before,
-                        &prints[..asked.drawn_before],
-                        &strokes[..asked.place],
-                    );
+            let below = before.map(|before| {
+                let mut below = Areas::between(
+                    before,
+                    &prints[..asked.drawn_before],
+                    &strokes[..asked.place],
+                );
 
-                    below.add_all(&in_those_below);
-                    below
-                        .all()
-                        .iter()
-                        .filter(|area| area.meets(&blur.lies()))
-                        .filter_map(|area| blur.spoiled_by(*area).shared_with(&lies))
-                        .collect()
-                }
+                below.add_all(&in_those_below);
+                below
+                    .all()
+                    .iter()
+                    .copied()
+                    .filter(|area| area.meets(&blur.lies()))
+                    .collect::<Vec<_>>()
+            });
 
-                None => vec![lies],
+            blur.is_made = below.as_ref().is_some_and(Vec::is_empty);
+
+            let Some(below) = below else {
+                changed.add(lies);
+                in_those_below.add(lies);
+                continue;
             };
 
-            blur.is_made = spoiled.is_empty();
+            for area in below {
+                let spoiled = blur.spoiled_by(area);
+                let shown = |spoiled: Rect| spoiled.shared_with(&lies).unwrap_or_default();
 
-            for area in spoiled {
-                changed.add(area);
-                in_those_below.add(area);
+                changed.add(shown(spoiled.on_the_screen));
+                in_those_below.add(shown(spoiled.in_a_blur_above));
             }
         }
     }
@@ -2233,6 +2238,39 @@ mod tests {
             assert!((110..146).contains(&middle), "{middle}");
             assert_eq!(changed.len(), 1);
             assert_eq!(pixel(&moved, 60, 28), [0; 3]);
+        }
+
+        #[test]
+        #[ignore = "needs a Vulkan driver"]
+        fn a_blur_is_made_anew_for_a_change_it_does_not_show_yet() {
+            let device = device_to_draw();
+            let strokes = |colour, shown_tall| {
+                [
+                    quad([0.0, 28.0, 64.0, 4.0], colour, 0.0),
+                    Stroke::Within(Some([0, 8, 64, shown_tall])),
+                    Stroke::Blurred {
+                        area: [0.0, 8.0, 64.0, 16.0],
+                        spread: 4.0,
+                        opacity: 1.0,
+                    },
+                ]
+            };
+            let paint = |painter: &mut Painter, strokes: &[Stroke<'_>]| {
+                painter.paint_to_read(strokes, &AS_IT_IS, &WHOLE).unwrap();
+                painter.read().unwrap().unwrap().to_vec()
+            };
+            let mut kept = reader(&device);
+            let mut anew = reader(&device);
+
+            paint(&mut kept, &strokes([1.0; 4], 1));
+            paint(&mut kept, &strokes([0.0, 0.0, 0.0, 1.0], 1));
+
+            let shown_later = strokes([0.0, 0.0, 0.0, 1.0], 16);
+
+            assert_eq!(
+                paint(&mut kept, &shown_later),
+                paint(&mut anew, &shown_later)
+            );
         }
 
         #[test]
