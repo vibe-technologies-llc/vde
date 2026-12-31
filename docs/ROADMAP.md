@@ -62,6 +62,16 @@ the settings say so. For one in a sandbox it is a wall.
 
 - [S] Notifying, hanging up a wallpaper, running unseen and hearing keys everywhere are said for each program in one place with its other permissions, where each is
   asked for or set on its own now.
+- [S] A window rule that hides a dialog from pictures and films of the screen does nothing, as only the rule of the window it belongs to is looked at. Either of them hides it
+  (`shell/ruling.rs`, `is_kept_from_captures`).
+- [M] A program that is refused all keys, holding the pointer or keeping the screen lit after it had them keeps what it holds and may ask for more until it ends. What it holds is taken back and a new
+  request is refused, as with every other permission (`shell/inhibiting.rs`, `pointers.rs`, `idle.rs`, `offering.rs`).
+- [S] Super+Escape gives the shortcuts back to the desktop, until any program asks for all keys, even for a window behind: then a window that has them by a rule has them again. Only what
+  the window in front asks for counts, and one behind is not told that it has them (`shell/inhibiting.rs`).
+- [S] The window that learns a shortcut, and so is given the keys of volume, brightness and pictures too, is known by the name it gives itself, `vde-settings`, which any program can. It is known by who
+  it is instead (`shell/inhibiting.rs`, `learns_a_key`).
+- [S] What one program may hold in the compositor is bounded for surfaces and files alone. Doors for sandboxes, icons not yet given to a window (32 MiB each), the steps of a region and open
+  sessions are bounded too, and a frame of `wlr-screencopy` is copied into once, as its protocol has it (`tally.rs`).
 - [S] The keyring: programs that cannot be told, such as `python -c`, all go by the name `?`, so each reads and changes what the others kept, and "always" said to one is said to all.
   `?` is nobody: it is asked about each time, and always is not offered (`vde-vault`, `content.rs`; `vde-secrets`, `askers.rs`).
 - [S] `vde-portal`: beginning with the session is set for whoever asks on the bus, with any command, though nobody is asked. Only the portal may, as with pictures (`background.rs`).
