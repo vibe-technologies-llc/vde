@@ -31,6 +31,7 @@ use vde_input::{
 };
 use vde_protocol::server::vde_shell_v1::Way;
 use vde_render::Writing;
+use vde_seat::Permission;
 use vde_theme::Wear;
 use vde_widgets::Thickness;
 use vde_wm::Placement;
@@ -122,19 +123,58 @@ pub fn served() -> Result<()> {
         .map_err(|source| Error::Clients { source })?;
     let mut server = Server::over(Seat::current()?.controlled()?, door)?;
 
-    go_before_other_programs();
-
     while server.turn()? == Course::Stay {}
 
     server.wayland.shell.keep_the_sessions_now();
     Ok(())
 }
 
-fn go_before_other_programs() {
+fn permission_to_go_first() -> Option<Permission> {
+    if cfg!(feature = "nested") {
+        return None;
+    }
+
+    Permission::taken_up().unwrap_or_else(|error| {
+        tracing::warn!(
+            error = &error as &dyn std::error::Error,
+            "the compositor makes no use of its permission to go first"
+        );
+        None
+    })
+}
+
+fn go_before_other_programs(permission: Option<Permission>) {
     if cfg!(feature = "nested") {
         return;
     }
 
+    let Some(permission) = permission else {
+        return ask_to_go_before_other_programs();
+    };
+
+    let went = permission.goes_first();
+
+    if let Err(error) = permission.is_given_back() {
+        tracing::warn!(
+            error = &error as &dyn std::error::Error,
+            "the compositor keeps its permission to go first"
+        );
+    }
+
+    match went {
+        Ok(nice) => tracing::info!(nice, "the compositor goes before other programs"),
+
+        Err(error) => {
+            tracing::warn!(
+                error = &error as &dyn std::error::Error,
+                "the compositor asks another to let it go first"
+            );
+            ask_to_go_before_other_programs();
+        }
+    }
+}
+
+fn ask_to_go_before_other_programs() {
     let asking = thread::Builder::new()
         .name("priority".to_owned())
         .spawn(|| match vde_seat::go_first() {
@@ -197,9 +237,13 @@ impl Server {
         let wishes = wishes_of(&settings, profiles.measured(&settings.screens));
         let mut graphics = Vec::new();
 
+        let permission = permission_to_go_first();
+
         for path in cards()? {
             graphics.extend(graphics_on(&control, &path, &wishes));
         }
+
+        go_before_other_programs(permission);
 
         let mut rules = Rules::of_this_machine();
 

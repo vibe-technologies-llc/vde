@@ -5,7 +5,7 @@ use zbus::{Connection, block_on, connection::Builder, proxy, proxy::CachePropert
 
 use crate::error::{Raising, Result};
 
-const NICEST_ASKED: i32 = -11;
+pub(crate) const NICEST_ASKED: i32 = -11;
 const PATIENCE: Duration = Duration::from_secs(5);
 
 #[proxy(

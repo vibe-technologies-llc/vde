@@ -1780,9 +1780,18 @@ keys from the keyboard.
   game, the frame is planned anew with what drawing costs. A change that could not be known of may miss one beat, which
   widens no margin. The margin learns from both kinds, each frame by its own cost.
 - **The compositor goes before other programs**, so that a compile or a game that fills the machine does not make the desktop miss beats.
-  Once it runs, a thread of its own asks RealtimeKit to raise the main thread's nice to -11, or as far as the service goes (`vde-seat`),
-  and the loop waits for none of it. It is a high priority and not a realtime one, under which a thread that runs for 200 ms in one
-  turn is killed. RealtimeKit marks the thread reset-on-fork first, so what it starts later has the ordinary priority. The device that
+  The package gives it `CAP_SYS_NICE` for that and nothing else (`packaging/vde.install`), permitted but not in effect. It puts it into effect as
+  it begins, opens the cards, raises its main thread's nice to -11 and gives it back before it hears any program (`Permission` in `vde-seat`).
+  A program begun with a permission is hidden from the others of its person in `/proc`, so with it goes that too. What the login itself gave
+  stays and is in effect: systemd hands every session `CAP_WAKE_ALARM`, a program begun with a permission from its file loses that unless the file lets
+  it through (`all=i`), and Linux shows a program's `/proc/PID/exe` only to one that holds all it does. Without it the compositor would know none of
+  VDE's own helpers.
+  A thread the driver began by then
+  keeps its share, as Linux lets a thread give back only its own, and threads begun later have the higher priority too. All they could do with the permission is
+  to put work before other work. A card opened later, or anew after it was lost, is drawn on in turn.
+  Without the permission, as in a build of one's own, a thread asks RealtimeKit for the same nice, or as far as the service goes, and the loop waits
+  for none of it; RealtimeKit marks the thread reset-on-fork first, so what it starts later has the ordinary priority. It is a high priority
+  and not a realtime one, under which a thread that runs for 200 ms in one turn is killed. The device that
   draws the screens asks for a queue of high global priority (`Priority::High`), never a realtime one, and is made without where that
   is not permitted, as to a process without `CAP_SYS_NICE` by the AMD driver. Toolkit programs, films and captures made in programs
   ask for nothing, and neither does the nested build. Without RealtimeKit or permission all goes on in turn, and `doctor` says which

@@ -2,7 +2,7 @@ use vde_color::Primaries;
 use vde_input::openable;
 use vde_kms::{Card, Connector, cards};
 use vde_pace::Refresh;
-use vde_seat::Seat;
+use vde_seat::{Permission, Seat};
 use vde_vk::{Adapter, Instance, Priority, Standing};
 
 use crate::{
@@ -11,10 +11,12 @@ use crate::{
 };
 
 pub fn report() -> Result<()> {
+    let permission = Permission::taken_up();
+
     let checks = [seat(), adapters(), screens()];
 
     input();
-    priority();
+    priority(&permission);
 
     match checks.iter().filter(|passed| !**passed).count() {
         0 => Ok(()),
@@ -82,7 +84,16 @@ const fn told_of(standing: Standing) -> &'static str {
     }
 }
 
-fn priority() {
+fn priority(permission: &vde_seat::Result<Option<Permission>>) {
+    match permission {
+        Ok(Some(_)) => {
+            return println!("priority  the compositor is permitted to go first by itself");
+        }
+
+        Ok(None) => {}
+        Err(error) => println!("priority  {error}"),
+    }
+
     match vde_seat::nicest_offered() {
         Ok(nicest) => println!("priority  RealtimeKit answers, down to nice {nicest}"),
         Err(error) => println!("priority  {error}"),

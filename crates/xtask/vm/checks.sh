@@ -52,6 +52,20 @@ everyone_is_up() {
     done
 }
 
+goes_first() {
+    [ "$(ps -o ni= -p "$(process vde-compositor)" | tr -d ' ')" = -11 ]
+}
+
+has_given_its_permission_back() {
+    local now to_go_first permitted
+
+    now=/proc/$(process vde-compositor)
+    to_go_first=$((1 << 23))
+    permitted=$((16#$(awk '/^CapPrm:/ { print $2 }' "$now/status")))
+
+    [ $((permitted & to_go_first)) = 0 ] && [ "$(stat -c %u "$now")" != 0 ]
+}
+
 everyone_is_another() {
     for part in $parts; do
         case $part in vde-consent | vde-portal | vde-clipboard) continue ;; esac
@@ -157,6 +171,8 @@ mountpoint -q /sys/kernel/debug || mount -t debugfs debugfs /sys/kernel/debug
 check "the screen is lit" is_shown_by vde-compositor
 check "a screen that refuses its picture is dark alone" is_dark 1
 check "every part is up" everyone_is_up
+check "the compositor goes before other programs" goes_first
+check "it has given back what let it" has_given_its_permission_back
 
 chvt 2
 check "another console is given the screen" is_shown_by '\[fbcon\]'

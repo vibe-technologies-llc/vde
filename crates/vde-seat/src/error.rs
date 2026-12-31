@@ -1,5 +1,7 @@
 use std::{fmt, io, path::PathBuf};
 
+use rustix::io::Errno;
+
 pub type Result<T> = std::result::Result<T, Error>;
 
 #[derive(Debug, thiserror::Error)]
@@ -36,6 +38,12 @@ pub enum Error {
         step: Raising,
         #[source]
         source: Box<zbus::Error>,
+    },
+    #[error("the kernel failed while {step}")]
+    Permission {
+        step: Permitting,
+        #[source]
+        source: Errno,
     },
 }
 
@@ -93,6 +101,33 @@ impl fmt::Display for Raising {
             Self::Connecting => "being connected to",
             Self::AskingHowFar => "being asked how far it goes",
             Self::Asking => "being asked for a higher priority",
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Permitting {
+    Reading,
+    TakingUp,
+    GoingFirst,
+    GivingBack,
+    BeingSeenAgain,
+}
+
+impl Permitting {
+    pub(crate) fn failed(self) -> impl FnOnce(Errno) -> Error {
+        move |source| Error::Permission { step: self, source }
+    }
+}
+
+impl fmt::Display for Permitting {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::Reading => "saying what is permitted",
+            Self::TakingUp => "putting the permission to go first into effect",
+            Self::GoingFirst => "raising the priority",
+            Self::GivingBack => "taking the permission to go first back",
+            Self::BeingSeenAgain => "letting other programs see what this one is",
         })
     }
 }

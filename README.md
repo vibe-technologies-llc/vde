@@ -68,6 +68,8 @@ makepkg -si
 
 makes a package of it for Arch Linux and installs that. `pacman -R vde` takes all of it away again. Elsewhere
 `cargo xtask pack /some/folder` builds everything for good and lays it into that folder as a system wants it.
+There `setcap 'all=i cap_sys_nice+p' /usr/lib/vde/vde-compositor`, as root and after each update, lets the desktop go before other programs on a busy
+machine, as the package does by itself. `vde-compositor doctor` says whether it may.
 What a session says of itself is in the journal or the log of the login screen.
 
 The login screen of VDE comes with it and is off until you turn it on. It takes the place of the one you have:

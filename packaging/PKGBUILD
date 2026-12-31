@@ -4,11 +4,11 @@ pkgrel=1
 pkgdesc='A desktop environment: Wayland compositor, shell and applications, drawn with Vulkan'
 arch=('x86_64')
 license=('AGPL-3.0-or-later')
-depends=('gcc-libs' 'glibc' 'pam' 'papirus-icon-theme' 'systemd' 'util-linux' 'vulkan-driver' 'xkeyboard-config')
+depends=('gcc-libs' 'glibc' 'libcap' 'pam' 'papirus-icon-theme' 'systemd' 'util-linux' 'vulkan-driver' 'xkeyboard-config')
 makedepends=('cargo' 'shader-slang')
 optdepends=(
   'pipewire: sound and the sharing of screens'
-  'rtkit: the compositor goes before other programs on a busy machine'
+  'rtkit: the compositor goes before other programs where its own permission is not kept'
   'sound-theme-freedesktop: sounds of notifications'
   'networkmanager: networks'
   'bluez: Bluetooth'
@@ -23,6 +23,7 @@ optdepends=(
   'xdg-desktop-portal-gtk: what the portal of VDE leaves to others'
 )
 backup=('etc/pam.d/vde-login' 'etc/pam.d/vde-greeter')
+install=vde.install
 options=('!debug' '!lto' '!strip')
 
 build() {

@@ -151,7 +151,7 @@ resvg = { version = "0.51.0", default-features = false }
 rustix = {
     version = "1.1.7",
     default-features = false,
-    features = ["event", "fs", "mount", "net", "pipe", "process", "std", "time"]
+    features = ["event", "fs", "mount", "net", "pipe", "process", "std", "thread", "time"]
 }
 ruzstd = { version = "0.9.1", default-features = false, features = ["hash", "std"] }
 seccompiler = { version = "0.5.0", default-features = false }

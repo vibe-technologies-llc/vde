@@ -59,6 +59,12 @@ mount -t overlay overlay -o lowerdir=/etc,upperdir=$root/upper,workdir=$root/wor
 mount --bind /proc/self/fd/8 $root/vde/scripts
 mount --bind /proc/self/fd/9 $root/vde/programs
 
+if [ "$task" = test ]; then
+    strip -o $root/vde/vde-compositor $root/vde/programs/vde-compositor
+    setcap 'all=i cap_sys_nice+p' $root/vde/vde-compositor
+    mount --bind $root/vde/vde-compositor $root/vde/programs/vde-compositor
+fi
+
 rm -rf $root/etc/systemd/system
 rm -f $root/etc/{fstab,crypttab,machine-id,shadow}
 mkdir -p $root/etc/systemd/{system,journald.conf.d}

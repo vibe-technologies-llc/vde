@@ -1,0 +1,8 @@
+post_install() {
+  setcap 'all=i cap_sys_nice+p' usr/lib/vde/vde-compositor ||
+    echo 'vde: the compositor takes its turn with other programs, as its permission to go first could not be kept'
+}
+
+post_upgrade() {
+  post_install
+}

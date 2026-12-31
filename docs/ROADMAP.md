@@ -137,8 +137,8 @@ the settings say so. For one in a sandbox it is a wall.
   for all, a cable that carries no more than eight bits, and a cable that is only just good enough at the higher clock.
 - [S] HDR seen on a real screen: its signal, its white, SDR windows beside HDR ones and the pointer over both.
 - [S] A measured ICC profile, `vcgt` and a chosen white seen on real screens and measured there.
-- [S] The compositor seen to go before other programs on a busy machine: with `rtkit` installed, and with a card that grants a queue of high priority.
-  AMD's driver grants it only with `CAP_SYS_NICE`.
+- [S] The compositor seen to go before other programs on a busy machine: from the package, whose permission AMD's driver takes for a queue of high priority, and from a build without it
+  with `rtkit` installed.
 - [S] A picture scaled by the screen's own plane seen on real cards: that a change of size needs no modeset and does not flicker, that the pointer
   keeps its plane over it, that flips at once go on after the first, and how it looks beside the shader's.
 - [S] Variable refresh without a flicker as the pace changes, seen on real screens.
