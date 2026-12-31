@@ -243,6 +243,12 @@ machine to a file of its own. What the administrator throws away goes to the bin
 below the home named in `/etc/passwd` (or that drive's own bin), never to root's: its folders and notes are opened
 without following links and given to that person, while the thrown-away file keeps its own owner and permissions.
 
+**What belongs to the system or to another person is ended, paused and turned by an errand of its own** (`vde-helper system`, `vde-work`'s `system.rs`), with
+its own action of polkit, which asks every time. It takes one errand and ends. It is typed and narrow: processes by their number and when they began, reached
+through a pidfd as one's own are, with end, pause or go on; or the name of a service, checked to be one, with start, stop, restart, enable or disable, carried out by
+`/usr/bin/systemctl`. No path and no text goes through it. It reaches neither the first process nor itself, and it does not stop what the desktop or the next
+errand needs (D-Bus, polkit, logind, the login screen, the sessions of people).
+
 **A program that holds a secret is closed to the others.** Once a password is typed into a program of the toolkit, or it
 holds the line to `vde-helper`, the kernel lets no other program of the same person read its memory or take its files.
 
@@ -1227,7 +1233,8 @@ is told by its driver, and where it tells nothing, by adding up what each progra
   and the parts of VDE and of the system are one row each.
 - **"Close" asks the windows to close, "End" stops every process of a program** at once and says first that work is lost. Neither is offered for the desktop itself
   or for what belongs to somebody else.
-- **Services** are those of the person's own systemd. One that failed is said first.
+- **Services** are those of the person's own systemd and, on a tab of their own, those of the system, which are read over its bus by anybody and changed with the
+  administrator's password. One that failed is said first. What needs the password is marked with a lock.
 - **The log of a service** is `journalctl --follow` in the export form, read on a thread of its own and handed over in batches, the newest 5000 lines kept. The
   reader is ended once the page is left or the window put away. The list stays at its end while it is there (`App::stays_at_the_end`), so that one who
   scrolled back to read is left where they are.

@@ -12,13 +12,13 @@ use vde_programs::Entry;
 use vde_toolkit::{App, Desk};
 
 use crate::{
-    app::{Message, Page, Tasks},
+    app::{Message, Page, Tasks, victim_of_a_task},
     graph::Curve,
     journal::{Line, Told},
     listing::listed,
     naming::Resource,
     roster::{Group, Key, Pane, Seen, Task, grouped, numbers_of},
-    services::{Service, Standing},
+    services::{Service, Standing, Whose},
     threads::Watched,
     words,
 };
@@ -254,6 +254,7 @@ pub fn seen(at: Instant, second: u32) -> Seen {
 
 pub fn services() -> Vec<Service> {
     let service = |unit: &str, name: &str, standing, begins| Service {
+        whose: Whose::Yours,
         unit: format!("{unit}.service"),
         name: name.to_owned(),
         standing,
@@ -424,18 +425,18 @@ fn a_log_is_shown_within_the_window_and_is_given_up_once_it_is_left() {
     let mut desk = Desk::default();
     let unit = "tidepool.service".to_owned();
 
-    app.update(Message::ShowsTheLog(unit.clone()), &mut desk);
+    app.update(Message::ShowsTheLog(Whose::Yours, unit.clone()), &mut desk);
 
     let opening = app.log.as_ref().unwrap().opening;
 
-    assert_eq!(app.page, Page::Log(unit.clone()));
+    assert_eq!(app.page, Page::Log(Whose::Yours, unit.clone()));
     assert!(app.stays_at_the_end(&format!("log:{opening}")));
 
     app.update(Message::Goes(Page::Services), &mut desk);
 
     assert!(app.log.is_none());
 
-    app.update(Message::ShowsTheLog(unit), &mut desk);
+    app.update(Message::ShowsTheLog(Whose::Yours, unit), &mut desk);
     app.update(
         Message::Logged(opening, told("of the log that was left")),
         &mut desk,
@@ -516,4 +517,41 @@ fn the_busiest_thread_is_on_top_and_rows_move_only_now_and_then() {
     watched.hears(told([0.9, 0.0, 0.0]));
 
     assert_eq!(order(&watched), [1, 2, 3]);
+}
+
+#[test]
+fn what_is_another_persons_needs_the_password_and_ones_own_does_not() {
+    let mut mixed = seen(Instant::now(), 0);
+    let heron = mixed
+        .tasks
+        .iter_mut()
+        .find(|task| task.key == program("heron"))
+        .unwrap();
+
+    heron.processes[1].person = 0;
+
+    let victim = victim_of_a_task(mixed.task(&program("heron")).unwrap(), mixed.person);
+    let own = victim_of_a_task(mixed.task(&program("darkroom")).unwrap(), mixed.person);
+
+    assert!(victim.is_of_others);
+    assert_eq!(victim.processes.len(), 3);
+    assert!(!own.is_of_others);
+}
+
+#[test]
+fn a_service_the_computer_needs_is_offered_no_switch() {
+    let service = |whose, unit: &str| Service {
+        whose,
+        unit: unit.to_owned(),
+        name: String::new(),
+        standing: Standing::Runs,
+        since: None,
+        begins_with_the_session: None,
+    };
+
+    assert!(!service(Whose::TheSystems, "systemd-logind.service").can_be_turned());
+    assert!(!service(Whose::TheSystems, "vde-dm.service").can_be_turned());
+    assert!(service(Whose::TheSystems, "cups.service").can_be_turned());
+    assert!(!service(Whose::Yours, "dbus-broker.service").can_be_turned());
+    assert!(service(Whose::Yours, "pipewire.service").can_be_turned());
 }

@@ -14,8 +14,8 @@ use crate::{
     listing::listed,
     naming::{Resource, called, priority_told},
     parts::{
-        View, at_the_end, button, cell, cell_with_a_sign, dangerous, drops, entry, fill, fixed,
-        icon, line, picture_of, small, text, title,
+        View, at_the_end, button, cell, cell_with_a_sign, dangerous, dangerous_with_the_password,
+        drops, entry, fill, fixed, icon, line, picture_of, small, text, title,
     },
     roster::Task,
     threads::Watched,
@@ -374,7 +374,8 @@ fn menu_of(app: &Tasks, process: &Process, task: Option<&Task>) -> Menus<Message
     let command = command_of(process);
     let is_own = process.person == app.seen.person;
     let is_paused = is_paused(process);
-    let victim = victim_of_a_process(process);
+    let victim = victim_of_a_process(process, app.seen.person);
+    let can_be_reached = who.pid > 1;
     let task = task.map(|task| (task.name.clone(), task.key.clone()));
 
     Rc::new(move || {
@@ -394,17 +395,18 @@ fn menu_of(app: &Tasks, process: &Process, task: Option<&Task>) -> Menus<Message
 
         let mut groups = vec![about];
 
-        if is_own {
+        if is_own || can_be_reached {
             let (sign, name, deed) = if is_paused {
                 (Icon::Play, words::go_on(), Deed::GoesOn)
             } else {
                 (Icon::Pause, words::pause(), Deed::Pauses)
             };
+            let marked = |sign| if is_own { sign } else { Icon::Lock };
 
             groups.push(vec![
-                entry(sign, name, Message::Does(who, deed)),
+                entry(marked(sign), name, Message::Does(who, deed)),
                 entry(
-                    Icon::Prohibited,
+                    marked(Icon::Prohibited),
                     words::end(),
                     Message::AsksToEnd(victim.clone()),
                 ),
@@ -426,9 +428,10 @@ fn command_of(process: &Process) -> String {
 pub fn details(app: &Tasks, process: &Process, ground: Ground) -> View {
     let who = process.who;
     let command = command_of(process);
-    let can_be_changed = person_told(app, process) == words::you();
+    let is_own = !app.is_of_another(process);
+    let can_be_signalled = is_own || who.pid > 1;
 
-    let does = |deed| can_be_changed.then_some(Message::Does(who, deed));
+    let does = |deed| can_be_signalled.then_some(Message::Does(who, deed));
     let is_paused = is_paused(process);
 
     let priorities = [
@@ -448,7 +451,7 @@ pub fn details(app: &Tasks, process: &Process, ground: Ground) -> View {
         entry(sign, name, Message::Does(who, Deed::Gives(nice)))
     })
     .collect();
-    let priority = if can_be_changed {
+    let priority = if is_own {
         drops(priority_told(process), vec![priorities])
     } else {
         small(priority_told(process), Tone::Plain)
@@ -469,9 +472,16 @@ pub fn details(app: &Tasks, process: &Process, ground: Ground) -> View {
         threads_button(app, process),
         Element::Spread,
     ];
+    let pauses_sign = match (is_own, is_paused) {
+        (false, _) => Icon::Lock,
+        (true, true) => Icon::Play,
+        (true, false) => Icon::Pause,
+    };
+    let ends =
+        can_be_signalled.then(|| Message::AsksToEnd(victim_of_a_process(process, app.seen.person)));
     let buttons = vec![
         button(
-            Some(if is_paused { Icon::Play } else { Icon::Pause }),
+            Some(pauses_sign),
             if is_paused {
                 words::go_on()
             } else {
@@ -483,11 +493,11 @@ pub fn details(app: &Tasks, process: &Process, ground: Ground) -> View {
                 Deed::Pauses
             }),
         ),
-        dangerous(
-            "end-process",
-            words::end(),
-            can_be_changed.then(|| Message::AsksToEnd(victim_of_a_process(process))),
-        ),
+        if is_own {
+            dangerous("end-process", words::end(), ends)
+        } else {
+            dangerous_with_the_password("end-process", words::end(), ends)
+        },
     ];
     let mut rows = if has_room(app, ROOM_FOR_ONE_ROW) {
         second.extend(buttons);

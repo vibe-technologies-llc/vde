@@ -9,6 +9,8 @@ use std::{
 
 use parking_lot::Mutex;
 
+use crate::services::Whose;
+
 pub const LINES_AT_FIRST: usize = 2000;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -112,7 +114,7 @@ impl Entry {
     }
 }
 
-pub fn of_a_service(unit: &str) -> Command {
+pub fn of_a_service(whose: Whose, unit: &str) -> Command {
     if cfg!(test) {
         return Command::new("true");
     }
@@ -120,8 +122,11 @@ pub fn of_a_service(unit: &str) -> Command {
     let mut command = Command::new("journalctl");
 
     command
+        .arg(match whose {
+            Whose::Yours => "--user",
+            Whose::TheSystems => "--system",
+        })
         .args([
-            "--user",
             "--follow",
             "--quiet",
             "--output=export",

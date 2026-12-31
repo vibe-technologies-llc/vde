@@ -15,6 +15,7 @@ vde-load.workspace = true
 vde-programs.workspace = true
 vde-toolkit.workspace = true
 vde-words.workspace = true
+vde-work.workspace = true
 zbus.workspace = true
 
 [dev-dependencies]

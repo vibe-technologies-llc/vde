@@ -6,12 +6,14 @@ use vde_words::common;
 
 use super::{has_room, in_even_rows, processes, warning};
 use crate::{
+    acting::Victim,
     app::{Message, Tasks, victim_of_a_task},
     graph::{Curve, most_of, small as small_graph},
     listing::listed,
     naming::{Resource, began_at},
     parts::{
-        View, at_the_end, button, card, dangerous, fill, picture_of, small, text, title, wrapping,
+        View, at_the_end, button, card, dangerous, dangerous_with_the_password, fill, picture_of,
+        small, text, title, wrapping,
     },
     roster::{Key, Pane, Task},
     words,
@@ -28,12 +30,7 @@ pub fn view(app: &Tasks, task: &Task) -> View {
             words::hung_body().to_owned(),
             vec![
                 button(None, words::wait(), Some(Message::Waits(task.key.clone()))),
-                dangerous(
-                    "end-it",
-                    words::end_it(),
-                    task.can_be_ended()
-                        .then(|| Message::Ends(victim_of_a_task(task))),
-                ),
+                end_button(app, task, "end-it", words::end_it(), Message::Ends),
             ],
         ));
     }
@@ -58,6 +55,24 @@ pub fn view(app: &Tasks, task: &Task) -> View {
     }
 
     Element::column(all)
+}
+
+fn end_button(
+    app: &Tasks,
+    task: &Task,
+    key: &str,
+    words: &str,
+    means: fn(Victim) -> Message,
+) -> View {
+    let victim = victim_of_a_task(task, app.seen.person);
+    let needs_the_password = victim.is_of_others;
+    let means = task.can_be_ended().then(|| means(victim));
+
+    if needs_the_password {
+        dangerous_with_the_password(key, words, means)
+    } else {
+        dangerous(key, words, means)
+    }
 }
 
 fn head(app: &Tasks, task: &Task) -> View {
@@ -100,11 +115,12 @@ fn head(app: &Tasks, task: &Task) -> View {
             common::close(),
             Some(Message::Closes(task.key.clone())),
         ));
-        buttons.push(dangerous(
+        buttons.push(end_button(
+            app,
+            task,
             "end-program",
             words::end(),
-            task.can_be_ended()
-                .then(|| Message::AsksToEnd(victim_of_a_task(task))),
+            Message::AsksToEnd,
         ));
     }
 

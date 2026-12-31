@@ -22,14 +22,16 @@ use vde_toolkit::{
     widgets::{Icon, Measure, Question, Rect},
 };
 use vde_words::{common, sized};
+use vde_work::Signal;
 
 use crate::{
     acting::{self, Deed, Ended, Victim},
+    administrator,
     journal::Told,
     log::Log,
     naming::{Resource, called},
     roster::{Key, Pane, Seen, Task},
-    services::{self, Order, Service, Standing},
+    services::{self, Order, Service, Standing, Whose},
     threads::Watched,
     view,
     watch::{self, Nudge},
@@ -45,7 +47,7 @@ pub enum Page {
     Machine,
     Task(Key),
     Services,
-    Log(String),
+    Log(Whose, String),
     Processes,
 }
 
@@ -69,7 +71,8 @@ pub enum Message {
     Icons(Option<Picture>, Option<Picture>),
     Seen(Box<Seen>),
     Windows(Vec<OpenWindow>),
-    Services(Arc<[Service]>),
+    Services(Whose, Arc<[Service]>),
+    ShowsTheServices(Whose),
     Goes(Page),
     SortsBy(Resource),
     SortsByName,
@@ -88,14 +91,14 @@ pub enum Message {
     Does(Who, Deed),
     Ended(Ended),
     Waits(Key),
-    Orders(String, Order),
-    ShowsTheLog(String),
+    Orders(Whose, String, Order),
+    ShowsTheLog(Whose, String),
     Logged(u64, Told),
     SearchesTheLog(String),
     LaysOpenALine(u64),
     CopiesTheLog,
     Copies(String),
-    NoServices(String),
+    NoServices(Whose, String),
     AskedAgain(AskedAgain),
     Failed(String),
     EndsWhatIsChosen,
@@ -110,6 +113,9 @@ pub struct Tasks {
     pub page: Page,
     pub services: Arc<[Service]>,
     pub has_no_services: bool,
+    pub system_services: Arc<[Service]>,
+    pub has_no_system_services: bool,
+    pub whose: Whose,
     pub sort: Sort,
     pub resource: Resource,
     pub grown: Option<Resource>,
@@ -139,6 +145,7 @@ pub struct Tasks {
     waits_for: HashSet<Key>,
     sorted_at: Option<Instant>,
     asked_at: Option<Instant>,
+    asked_the_system_at: Option<Instant>,
     is_over_the_list: bool,
     text_share: f32,
     nudges: Option<Sender<Nudge>>,
@@ -223,6 +230,17 @@ impl Tasks {
         });
         using.truncate(most);
         using
+    }
+
+    pub fn is_of_another(&self, process: &Process) -> bool {
+        process.person != self.seen.person
+    }
+
+    pub fn services_of(&self, whose: Whose) -> &[Service] {
+        match whose {
+            Whose::Yours => &self.services,
+            Whose::TheSystems => &self.system_services,
+        }
     }
 
     pub fn stopped(&self) -> usize {
@@ -355,9 +373,9 @@ impl Tasks {
 
     fn opens_the_log(&mut self, desk: &Desk<Message>) {
         self.log = match &self.page {
-            Page::Log(unit) => {
+            Page::Log(whose, unit) => {
                 self.logs_opened += 1;
-                Some(Log::of(unit.clone(), self.logs_opened))
+                Some(Log::of(*whose, unit.clone(), self.logs_opened))
             }
 
             _ => None,
@@ -401,7 +419,18 @@ impl Tasks {
 
         if is_worth_asking && self.asked_at.is_none_or(|at| at.elapsed() >= every) {
             self.asked_at = Some(Instant::now());
-            services::are_asked_for(desk.post());
+            services::are_asked_for(Whose::Yours, desk.post());
+        }
+
+        let are_the_systems_shown = self.page == Page::Services && self.whose == Whose::TheSystems;
+
+        if are_the_systems_shown
+            && self
+                .asked_the_system_at
+                .is_none_or(|at| at.elapsed() >= WHILE_SHOWN)
+        {
+            self.asked_the_system_at = Some(Instant::now());
+            services::are_asked_for(Whose::TheSystems, desk.post());
         }
     }
 
@@ -416,6 +445,7 @@ impl Tasks {
 
             if self.page == Page::Services {
                 self.asked_at = None;
+                self.asked_the_system_at = None;
                 self.asks_for_the_services(desk);
             }
         }
@@ -436,7 +466,7 @@ impl Tasks {
     fn steps(&mut self, by: isize, desk: &mut Desk<Message>) -> Heeded {
         let stops = self.stops_on_the_way();
         let here = match &self.page {
-            Page::Log(_) => &Page::Services,
+            Page::Log(..) => &Page::Services,
             page => page,
         };
         let at = stops
@@ -502,7 +532,7 @@ impl Tasks {
 
     fn victim_among_the_chosen(&self) -> Option<Victim> {
         if let Some(process) = self.laid_open.and_then(|who| self.seen.process(who)) {
-            return Some(victim_of_a_process(process));
+            return Some(victim_of_a_process(process, self.seen.person));
         }
 
         let Page::Task(key) = &self.page else {
@@ -512,7 +542,7 @@ impl Tasks {
         self.seen
             .task(key)
             .filter(|task| task.can_be_ended())
-            .map(victim_of_a_task)
+            .map(|task| victim_of_a_task(task, self.seen.person))
     }
 
     fn closes(&self, key: &Key, desk: &Desk<Message>) {
@@ -540,7 +570,22 @@ impl Tasks {
     }
 
     fn does(&self, who: Who, deed: Deed, desk: &Desk<Message>) {
-        let name = self.seen.process(who).map(called).unwrap_or_default();
+        let process = self.seen.process(who);
+        let name = process.map(called).unwrap_or_default();
+        let signal = match deed {
+            Deed::Pauses => Some(Signal::Pause),
+            Deed::GoesOn => Some(Signal::GoOn),
+            Deed::AsksToEnd | Deed::Gives(_) => None,
+        };
+
+        if let Some(signal) = signal
+            && let Some(process) = process.filter(|process| self.is_of_another(process))
+        {
+            let victim = victim_of_a_process(process, self.seen.person);
+
+            administrator::signals(signal, victim, desk.post());
+            return;
+        }
 
         match acting::does(who, deed) {
             Ok(()) | Err(Error::Gone { .. }) => {}
@@ -639,7 +684,7 @@ impl App for Tasks {
         self.nudges = Some(nudges);
         self.nudge(Nudge::Dressed(self.dress.clone()));
         watch::begins(desk.post(), heard);
-        services::are_asked_for(desk.post());
+        services::are_asked_for(Whose::Yours, desk.post());
         self.asked_at = Some(Instant::now());
 
         let windows = desk.post();
@@ -728,8 +773,14 @@ impl App for Tasks {
             Command::new(Icon::Close, common::close(), Message::ClosesWhatIsChosen)
                 .on(Chord::new(Modifiers::NONE, Pressed::Delete))
         });
-        let ends = victim.map(|_| {
-            Command::new(Icon::Prohibited, words::end(), Message::EndsWhatIsChosen)
+        let ends = victim.map(|victim| {
+            let sign = if victim.is_of_others {
+                Icon::Lock
+            } else {
+                Icon::Prohibited
+            };
+
+            Command::new(sign, words::end(), Message::EndsWhatIsChosen)
                 .on(Chord::new(Modifiers::SHIFT, Pressed::Delete))
         });
 
@@ -753,17 +804,33 @@ impl App for Tasks {
             Message::Seen(seen) => self.sees(*seen, desk),
             Message::Windows(windows) => self.hears_of_the_windows(windows, desk),
 
-            Message::Services(services) => {
+            Message::Services(Whose::Yours, services) => {
                 self.services = services;
                 self.has_no_services = false;
+            }
+
+            Message::Services(Whose::TheSystems, services) => {
+                self.system_services = services;
+                self.has_no_system_services = false;
+            }
+
+            Message::ShowsTheServices(whose) => {
+                self.whose = whose;
+                self.asked_the_system_at = None;
+                self.asks_for_the_services(desk);
             }
 
             Message::AskedAgain(AskedAgain { token, .. }) => {
                 desk.come_forward(token.unwrap_or_default());
             }
 
-            Message::NoServices(why) => {
-                if !std::mem::replace(&mut self.has_no_services, true) {
+            Message::NoServices(whose, why) => {
+                let has_none = match whose {
+                    Whose::Yours => &mut self.has_no_services,
+                    Whose::TheSystems => &mut self.has_no_system_services,
+                };
+
+                if !std::mem::replace(has_none, true) {
                     eprintln!("vde-tasks: the services could not be listed: {why}");
                 }
             }
@@ -843,6 +910,10 @@ impl App for Tasks {
             }
 
             Message::AsksToEnd(victim) => asks_to_end(victim, desk),
+            Message::Ends(victim) if victim.is_of_others => {
+                administrator::ends(victim, desk.post());
+            }
+
             Message::Ends(victim) => acting::ends(victim, desk.post()),
             Message::Does(who, deed) => self.does(who, deed, desk),
 
@@ -856,9 +927,21 @@ impl App for Tasks {
                 self.waits_for.insert(key);
             }
 
-            Message::Orders(unit, order) => services::is_ordered(unit, order, desk.post()),
+            Message::Orders(Whose::Yours, unit, order) => {
+                services::is_ordered(unit, order, desk.post());
+            }
 
-            Message::ShowsTheLog(unit) => self.goes(Page::Log(unit), desk),
+            Message::Orders(Whose::TheSystems, unit, order) => {
+                let name = self
+                    .system_services
+                    .iter()
+                    .find(|service| service.unit == unit)
+                    .map_or_else(|| unit.clone(), |service| service.name.clone());
+
+                administrator::turns(unit, name, order, desk.post());
+            }
+
+            Message::ShowsTheLog(whose, unit) => self.goes(Page::Log(whose, unit), desk),
 
             Message::Logged(opening, told) => {
                 if let Some(log) = self.log.as_mut().filter(|log| log.opening == opening) {
@@ -901,19 +984,24 @@ impl App for Tasks {
     }
 }
 
-pub fn victim_of_a_task(task: &Task) -> Victim {
+pub fn victim_of_a_task(task: &Task, person: u32) -> Victim {
     Victim {
         name: task.name.clone(),
         processes: task.processes.iter().map(|process| process.who).collect(),
         memory: task.numbers.memory as u64,
+        is_of_others: task
+            .processes
+            .iter()
+            .any(|process| process.person != person),
     }
 }
 
-pub fn victim_of_a_process(process: &Process) -> Victim {
+pub fn victim_of_a_process(process: &Process, person: u32) -> Victim {
     Victim {
         name: called(process),
         processes: vec![process.who],
         memory: process.memory,
+        is_of_others: process.person != person,
     }
 }
 
@@ -930,10 +1018,16 @@ fn all_gain(pasts: &mut Vec<Past>, at: Instant, moments: impl ExactSizeIterator<
 }
 
 fn asks_to_end(victim: Victim, desk: &mut Desk<Message>) {
+    let body = if victim.is_of_others {
+        words::end_system_body()
+    } else {
+        words::end_body()
+    };
+
     desk.ask(
         Question::new(
             words::end_title(victim.name.clone()),
-            words::end_body().to_owned(),
+            body.to_owned(),
             words::end(),
             Message::Ends(victim),
         )

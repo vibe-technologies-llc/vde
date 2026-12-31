@@ -19,6 +19,24 @@
     <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/vde/vde-helper</annotate>
     <annotate key="org.freedesktop.policykit.exec.argv1">files</annotate>
   </action>
+  <action id="vde.helper.system">
+    <description>End processes and turn services of the system</description>
+    <description xml:lang="ar">إنهاء العمليات وتشغيل خدمات النظام وإيقافها</description>
+    <description xml:lang="de">Prozesse beenden und Dienste des Systems schalten</description>
+    <description xml:lang="pl">Kończenie procesów i przełączanie usług systemu</description>
+    <message>A password is needed to change what belongs to the system</message>
+    <message xml:lang="ar">تلزم كلمة المرور لتغيير ما يخص النظام</message>
+    <message xml:lang="de">Um etwas zu ändern, das dem System gehört, ist ein Passwort nötig</message>
+    <message xml:lang="pl">Do zmiany tego, co należy do systemu, potrzebne jest hasło</message>
+    <icon_name>utilities-system-monitor</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/vde/vde-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">system</annotate>
+  </action>
   <action id="vde.helper.shares">
     <description>Open and leave shares of the network</description>
     <description xml:lang="ar">فتح المجلدات المشتركة على الشبكة ومغادرتها</description>

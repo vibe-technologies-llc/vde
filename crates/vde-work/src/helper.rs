@@ -199,7 +199,17 @@ fn run(errand: Errand) -> std::result::Result<PathBuf, Trouble> {
     const DISMISSED: i32 = 126;
     const REFUSED: i32 = 127;
 
-    let (mut child, mut into, mut from) = started_with(&["shares"])?;
+    match asked_once("shares", errand)? {
+        (Err(_), Some(DISMISSED | REFUSED)) => Err(Error::NotAllowed.into()),
+        (answer, _) => answer?,
+    }
+}
+
+pub(crate) fn asked_once<T: DeserializeOwned>(
+    part: &str,
+    errand: impl Serialize,
+) -> Result<(Result<T>, Option<i32>)> {
+    let (mut child, mut into, mut from) = started_with(&[part])?;
 
     let sent = say_secret(&mut into, &errand);
 
@@ -208,10 +218,7 @@ fn run(errand: Errand) -> std::result::Result<PathBuf, Trouble> {
     let answer = sent.and_then(|()| hear(&mut from));
     let ended = child.wait().ok().and_then(|ended| ended.code());
 
-    match (answer, ended) {
-        (Err(_), Some(DISMISSED | REFUSED)) => Err(Error::NotAllowed.into()),
-        (answer, _) => answer?,
-    }
+    Ok((answer, ended))
 }
 
 fn started_with(arguments: &[&str]) -> Result<(Child, ChildStdin, ChildStdout)> {
@@ -238,7 +245,7 @@ fn started_with(arguments: &[&str]) -> Result<(Child, ChildStdin, ChildStdout)> 
     }
 }
 
-fn say_secret(into: &mut impl Write, said: &impl Serialize) -> Result<()> {
+pub(crate) fn say_secret(into: &mut impl Write, said: &impl Serialize) -> Result<()> {
     let size = postcard::experimental::serialized_size(said)
         .map_err(|source| Error::NotUnderstood { source })?;
     let mut bytes = Zeroizing::new(vec![0_u8; size]);
@@ -253,7 +260,7 @@ fn say_secret(into: &mut impl Write, said: &impl Serialize) -> Result<()> {
         .map_err(|source| Error::NotHelped { source })
 }
 
-fn hear_secret<T: DeserializeOwned>(from: &mut impl Read) -> Result<T> {
+pub(crate) fn hear_secret<T: DeserializeOwned>(from: &mut impl Read) -> Result<T> {
     const MOST: u64 = 1 << 20;
 
     let lost = |source| Error::NotHelped { source };
@@ -273,7 +280,7 @@ fn hear_secret<T: DeserializeOwned>(from: &mut impl Read) -> Result<T> {
     postcard::from_bytes(&bytes).map_err(|source| Error::NotUnderstood { source })
 }
 
-fn say(into: &mut impl Write, said: &impl Serialize) -> Result<()> {
+pub(crate) fn say(into: &mut impl Write, said: &impl Serialize) -> Result<()> {
     let bytes = postcard::to_stdvec(said).map_err(|source| Error::NotUnderstood { source })?;
     let length = (bytes.len() as u64).to_le_bytes();
 

@@ -14,6 +14,7 @@ use crate::{
     journal::{Failure, Line},
     log::Log,
     parts::{View, entry, fill, fixed, icon, line, small, text, title, wrapping},
+    services::Whose,
     words,
 };
 
@@ -50,7 +51,12 @@ pub fn view(app: &Tasks, log: &Log) -> View {
         let (name, about) = if log.failure.is_some() {
             (words::log_not_read(), "")
         } else if log.is_empty() {
-            (words::log_is_empty(), words::log_is_empty_about())
+            let about = match log.whose {
+                Whose::Yours => words::log_is_empty_about(),
+                Whose::TheSystems => words::log_is_empty_about_the_system(),
+            };
+
+            (words::log_is_empty(), about)
         } else {
             (words::no_line_matches(), "")
         };
@@ -73,7 +79,7 @@ pub fn view(app: &Tasks, log: &Log) -> View {
 
 fn head(app: &Tasks, log: &Log, is_in_one_row: bool) -> View {
     let name = app
-        .services
+        .services_of(log.whose)
         .iter()
         .find(|service| service.unit == log.unit)
         .map_or_else(|| log.unit.clone(), |service| service.name.clone());

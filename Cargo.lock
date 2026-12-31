@@ -3741,6 +3741,7 @@ dependencies = [
  "vde-toolkit",
  "vde-words",
  "vde-words-build",
+ "vde-work",
  "zbus",
 ]
 
@@ -3941,6 +3942,7 @@ dependencies = [
  "unicode-normalization",
  "vde-config",
  "vde-core",
+ "vde-load",
  "vde-packing",
  "vde-programs",
  "vde-words",

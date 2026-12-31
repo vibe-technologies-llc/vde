@@ -5,12 +5,14 @@ use vde_toolkit::Post;
 use crate::{
     app::Message,
     journal::{self, Failure, Following, Line, Told},
+    services::Whose,
 };
 
 pub const MOST_KEPT: usize = 5000;
 
 #[derive(Debug, Default)]
 pub struct Log {
+    pub whose: Whose,
     pub unit: String,
     pub opening: u64,
     pub sought: String,
@@ -22,8 +24,9 @@ pub struct Log {
 }
 
 impl Log {
-    pub fn of(unit: String, opening: u64) -> Self {
+    pub fn of(whose: Whose, unit: String, opening: u64) -> Self {
         Self {
+            whose,
             unit,
             opening,
             ..Self::default()
@@ -41,7 +44,10 @@ impl Log {
         self.dropped += self.lines.len() as u64;
         self.lines.clear();
         self.failure = None;
-        self.following = Some(Following::of(journal::of_a_service(&self.unit), told));
+        self.following = Some(Following::of(
+            journal::of_a_service(self.whose, &self.unit),
+            told,
+        ));
     }
 
     pub fn rests(&mut self) {
@@ -91,7 +97,10 @@ impl Log {
 #[cfg(test)]
 mod tests {
     use super::{Log, MOST_KEPT};
-    use crate::journal::{Line, Told};
+    use crate::{
+        journal::{Line, Told},
+        services::Whose,
+    };
 
     fn lines(texts: impl IntoIterator<Item = String>) -> Told {
         Told::Lines(
@@ -116,7 +125,7 @@ mod tests {
 
     #[test]
     fn a_log_keeps_its_newest_lines_and_each_keeps_its_number() {
-        let mut log = Log::of("standin.service".to_owned(), 1);
+        let mut log = Log::of(Whose::Yours, "standin.service".to_owned(), 1);
 
         log.hears(lines((0..MOST_KEPT + 3).map(|number| number.to_string())));
 
@@ -130,7 +139,7 @@ mod tests {
 
     #[test]
     fn a_log_is_searched_by_what_is_said_and_by_who_says_it_whatever_the_case() {
-        let mut log = Log::of("standin.service".to_owned(), 1);
+        let mut log = Log::of(Whose::Yours, "standin.service".to_owned(), 1);
 
         log.hears(lines(
             ["Started", "Failed to open", "Stopped"].map(str::to_owned),

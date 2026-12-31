@@ -1,4 +1,5 @@
 mod acting;
+mod administrator;
 mod app;
 mod error;
 mod faces;

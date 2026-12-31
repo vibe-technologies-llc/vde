@@ -116,6 +116,32 @@ pub fn dangerous(key: impl Into<String>, words: &str, means: Option<Message>) ->
     .into()
 }
 
+pub fn dangerous_with_the_password(
+    key: impl Into<String>,
+    words: &str,
+    means: Option<Message>,
+) -> View {
+    let tone = if means.is_some() {
+        Tone::Danger
+    } else {
+        Tone::Faint
+    };
+    let inner = Element::row(vec![
+        icon(Icon::Lock, 14.0, tone),
+        text(words, Size::Plain, tone, false),
+    ]);
+
+    Area {
+        ground: Ground::Button,
+        wide: Wide::Snug,
+        around: (12.0, 4.0),
+        least: 28.0,
+        means,
+        ..Area::of(key, inner)
+    }
+    .into()
+}
+
 pub fn drops(text: impl Into<String>, menu: Vec<Vec<Entry<Message>>>) -> View {
     let menu: Menus<Message> = Rc::new(move || menu.clone());
 

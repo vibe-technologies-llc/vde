@@ -13,6 +13,7 @@ pub struct Victim {
     pub name: String,
     pub processes: Vec<Who>,
     pub memory: u64,
+    pub is_of_others: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,6 +39,7 @@ pub fn ends(victim: Victim, post: Post<Message>) {
             name,
             processes,
             memory,
+            ..
         } = victim;
 
         let mut held = Vec::with_capacity(processes.len());

@@ -15,6 +15,7 @@ use crate::{
     journal::{Failure, Line, Told},
     naming::Resource,
     roster::{Key, Seen},
+    services::{Service, Standing, Whose},
     tests::{seen, services},
 };
 
@@ -47,7 +48,11 @@ impl Stage<'_> {
         let mut window = Offscreen::of(Tasks::default(), &settings, measure);
 
         window.says(Message::Icons(sign(18), sign(128)));
-        window.says(Message::Services(services().into()));
+        window.says(Message::Services(Whose::Yours, services().into()));
+        window.says(Message::Services(
+            Whose::TheSystems,
+            system_services().into(),
+        ));
         window
     }
 
@@ -81,6 +86,76 @@ impl Stage<'_> {
         }
 
         self.takes(name, &mut window);
+    }
+
+    fn takes_what_needs_the_password(&self) {
+        let theirs = |mut seen: Seen| {
+            for task in &mut seen.tasks {
+                if task.key == Key::Program("heron".to_owned()) {
+                    for process in &mut task.processes {
+                        process.person = 0;
+                    }
+                }
+            }
+
+            seen
+        };
+        let tab = seen(Instant::now(), 0)
+            .processes()
+            .find(|process| process.who.pid == 4302)
+            .unwrap()
+            .who;
+
+        for (name, width, messages) in [
+            (
+                "23-theirs",
+                960,
+                vec![
+                    Message::Goes(Page::Task(Key::Program("heron".to_owned()))),
+                    Message::LaysOpen(tab),
+                ],
+            ),
+            (
+                "23-theirs-narrow",
+                480,
+                vec![Message::Goes(Page::Processes), Message::LaysOpen(tab)],
+            ),
+            (
+                "24-asked",
+                960,
+                vec![
+                    Message::Goes(Page::Task(Key::Program("heron".to_owned()))),
+                    Message::LaysOpen(tab),
+                    Message::EndsWhatIsChosen,
+                ],
+            ),
+            (
+                "25-system-services",
+                960,
+                vec![
+                    Message::Goes(Page::Services),
+                    Message::ShowsTheServices(Whose::TheSystems),
+                ],
+            ),
+            (
+                "25-system-services-narrow",
+                480,
+                vec![
+                    Message::Goes(Page::Services),
+                    Message::ShowsTheServices(Whose::TheSystems),
+                ],
+            ),
+        ] {
+            let mut window = self.open(theirs);
+
+            window.is_sized(width, 640);
+
+            for message in messages {
+                window.says(message);
+            }
+
+            self.takes(name, &mut window);
+        }
     }
 
     fn takes_the_threads(&self, tab: Who) {
@@ -130,7 +205,12 @@ impl Stage<'_> {
     }
 
     fn takes_the_log(&self) {
-        let services = || vec![Message::ShowsTheLog("tidepool.service".to_owned())];
+        let services = || {
+            vec![Message::ShowsTheLog(
+                Whose::Yours,
+                "tidepool.service".to_owned(),
+            )]
+        };
         let opened = |width, lines: Vec<Line>, messages: Vec<Message>| {
             let mut window = self.open(|seen| seen);
 
@@ -308,6 +388,7 @@ impl Stage<'_> {
         self.takes_narrow(&[720, 480], tab);
         self.takes_the_log();
         self.takes_the_threads(tab);
+        self.takes_what_needs_the_password();
 
         let mut window = self.open(|seen| seen);
 
@@ -316,6 +397,29 @@ impl Stage<'_> {
         window.says(Message::Goes(Page::Processes));
         self.takes("14-large-processes", &mut window);
     }
+}
+
+fn system_services() -> Vec<Service> {
+    let service = |unit: &str, name: &str, standing, begins| Service {
+        whose: Whose::TheSystems,
+        unit: format!("{unit}.service"),
+        name: name.to_owned(),
+        standing,
+        since: (standing == Standing::Runs).then_some(1_700_000_000_000_000),
+        begins_with_the_session: begins,
+    };
+
+    vec![
+        service("backup", "Nightly backup", Standing::HasFailed, Some(true)),
+        service("cups", "CUPS Scheduler", Standing::Runs, Some(true)),
+        service(
+            "systemd-logind",
+            "User Login Management",
+            Standing::Runs,
+            None,
+        ),
+        service("sshd", "OpenSSH Daemon", Standing::Rests, Some(true)),
+    ]
 }
 
 fn log_lines(many: u32) -> Vec<Line> {

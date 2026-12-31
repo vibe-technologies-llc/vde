@@ -26,6 +26,7 @@ mod setting;
 mod share;
 mod sharing;
 mod sought;
+mod system;
 mod trouble;
 mod watch;
 mod words;
@@ -57,6 +58,10 @@ pub use crate::{
     share::{ToJoin, is_a_joined_share},
     sharing::{Seen, Shared, Sharing, ToShare},
     sought::{Sought, folded},
+    system::{
+        MOST_AT_ONCE, Reached, Signal, SystemDone, SystemErrand, SystemTrouble, Target, Verb,
+        is_a_service, is_needed, serve_system, system_does,
+    },
     trouble::{Trouble, Why},
     watch::Watch,
     work::{Done, NewName, Outcome, Way, Work, is_on_the_same_drive},

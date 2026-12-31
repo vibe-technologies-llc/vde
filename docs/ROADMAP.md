@@ -300,7 +300,8 @@ the settings say so. For one in a sandbox it is a wall.
   numbers of a drive kept over the months, so that one that gets worse is told of.
 - [S] `vde-drives`: how fast a drive writes, measured in a file on it. A stick for Windows whose setup is packed as one piece larger than 4 GiB (`.esd`).
 - [M] `vde-tasks`: the network of each program, which the kernel tells nobody but root, so a helper has to count it.
-- [M] `vde-tasks`: processes and services of the system and of others ended and turned with the administrator's password, by way of `vde-helper`.
+- [S] `vde-tasks`: ending and pausing what is another's and turning services of the system tried in a real session, with polkit asking and being said no to.
+- [S] `vde-tasks`: the priority of another's process changed with the administrator's password, and the services of other people's sessions.
 - [M] `vde-view`: JPEGs with a gain map, as phones take them, show their light. On an sRGB screen they look exactly as their base picture, and in between the map counts in part, so
   who reads the file has to know how much light the screen has, and reads again when that changes.
 - [S] `vde-view`: deep pictures that are still brought to eight bits: see-through ones, those with a grey profile or one of tables, animated PNGs in PQ or HLG (taken to reach 1000 nits), and what is

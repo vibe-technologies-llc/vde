@@ -62,7 +62,7 @@ pub fn window(app: &Tasks) -> View {
         Page::Services => scrolled("services", services::view(app)),
         Page::Processes => processes::view(app),
 
-        Page::Log(_) => app
+        Page::Log(..) => app
             .log
             .as_ref()
             .map_or(Element::Spread, |log| log::view(app, log)),

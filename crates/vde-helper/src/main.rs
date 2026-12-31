@@ -5,9 +5,10 @@ fn main() -> ExitCode {
     let served = match asked.as_str() {
         "files" => vde_work::serve(io::stdin(), io::stdout()),
         "shares" => vde_work::serve_shares(io::stdin(), io::stdout()),
+        "system" => vde_work::serve_system(io::stdin(), io::stdout()),
 
         _ => {
-            eprintln!("vde-helper: it helps with files or with shares");
+            eprintln!("vde-helper: it helps with files, shares or the system");
             return ExitCode::FAILURE;
         }
     };

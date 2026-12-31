@@ -34,7 +34,7 @@ pub fn view(app: &Tasks) -> View {
 
     let stopped = app.stopped();
     let services_page = match &app.page {
-        Page::Log(_) => app.page.clone(),
+        Page::Log(..) => app.page.clone(),
         _ => Page::Services,
     };
     let services = place(
