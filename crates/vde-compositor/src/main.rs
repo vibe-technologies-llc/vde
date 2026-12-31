@@ -4,6 +4,7 @@ mod captures;
 mod doctor;
 mod dusk;
 mod error;
+mod fineness;
 mod graphics;
 mod images;
 mod lens;

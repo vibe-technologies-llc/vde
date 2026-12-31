@@ -292,6 +292,16 @@ impl Output {
         Ok(())
     }
 
+    pub const fn takes_ten_bits(&self) -> bool {
+        false
+    }
+
+    pub const fn dithers_for_the_cable(&self) -> bool {
+        false
+    }
+
+    pub const fn deepens(&mut self, _: bool) {}
+
     pub const fn has_range(&self) -> bool {
         false
     }
@@ -363,6 +373,10 @@ impl Output {
 
     pub const fn has_only_the_picture_to_change(&self, _: &Picture) -> bool {
         self.is_lit
+    }
+
+    pub const fn is_written_otherwise(&self, _: &Picture) -> bool {
+        false
     }
 
     pub const fn show_at_once(&self, _: Laid<'_>) -> Result<()> {

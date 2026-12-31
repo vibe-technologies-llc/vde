@@ -18,6 +18,7 @@ use vde_render::{Canvas, Depth, Glass, Half, Onto, Place, Quad, Renderer, Scene}
 use crate::{
     above::{Above, Next, Pointed},
     error::{Error, Result},
+    fineness::{Fineness, Offered},
     images::Images,
     outside::kms::{self, Crtc, Glow, Laid, Layers, Output, Picture, Pointing, Raised},
     raised::{Pace, Raise, Raising, Refusals, Spot, Up},
@@ -124,11 +125,17 @@ struct Easel {
 }
 
 impl Easel {
-    fn on(output: &Output, renderer: &Renderer, display: &Display, turn: Turn) -> Result<Self> {
-        let (depth, modifiers) = if display.is_hdr() {
-            (Depth::Ten, &output.deep_modifiers)
-        } else {
-            (Depth::Eight, &output.modifiers)
+    fn on(
+        output: &Output,
+        renderer: &Renderer,
+        display: &Display,
+        turn: Turn,
+        fineness: Fineness,
+    ) -> Result<Self> {
+        let depth = fineness.depth(display.is_hdr());
+        let modifiers = match depth {
+            Depth::Ten => &output.deep_modifiers,
+            Depth::Eight | Depth::Half => &output.modifiers,
         };
         let onto = Onto {
             size: output.size(),
@@ -145,6 +152,32 @@ impl Easel {
             third: None,
             canvas,
         })
+    }
+
+    fn as_fine_as_it_gets(
+        output: &Output,
+        renderer: &Renderer,
+        display: &Display,
+        turn: Turn,
+        fineness: Fineness,
+    ) -> Result<(Self, Fineness)> {
+        match Self::on(output, renderer, display, turn, fineness) {
+            Ok(easel) => Ok((easel, fineness)),
+
+            Err(error) if !display.is_hdr() && fineness == Fineness::Ten => {
+                tracing::warn!(
+                    screen = output.connector.name,
+                    error = &error as &dyn std::error::Error,
+                    "the screen is not drawn in ten bits a colour"
+                );
+
+                let easel = Self::on(output, renderer, display, turn, Fineness::Eight)?;
+
+                Ok((easel, Fineness::Eight))
+            }
+
+            Err(error) => Err(error),
+        }
     }
 
     fn picture(&self, place: Place) -> Result<&Picture> {
@@ -196,6 +229,7 @@ pub enum Course {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Blamed {
+    Depth,
     Table,
     Hdr,
     Range,
@@ -206,11 +240,13 @@ enum Blamed {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Tried {
+    depth: bool,
     table: bool,
     hdr: bool,
     range: bool,
     pointer: bool,
     varying: bool,
+    another_format: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -274,6 +310,8 @@ pub struct Monitor {
     filter: Filter,
     glass: Option<Glass>,
     lent: Option<Table>,
+    fineness: Fineness,
+    was_depth_refused: bool,
     was_table_refused: bool,
     takes_otherwise: bool,
     was_varying_refused: bool,
@@ -287,7 +325,8 @@ pub struct Monitor {
 }
 
 impl Blamed {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 6] = [
+        Self::Depth,
         Self::Table,
         Self::Hdr,
         Self::Range,
@@ -297,6 +336,8 @@ impl Blamed {
 
     const fn is_told(self) -> &'static str {
         match self {
+            Self::Depth => "the screen goes without ten bits a colour from now on",
+
             Self::Table => {
                 "the night light and a calibration are drawn with the pictures from now on"
             }
@@ -313,6 +354,7 @@ impl Blamed {
 impl Tried {
     fn blamed(self) -> Option<Blamed> {
         let is_to_blame = |blamed: &Blamed| match blamed {
+            Blamed::Depth => self.depth,
             Blamed::Table => self.table,
             Blamed::Hdr => self.hdr,
             Blamed::Range => self.range,
@@ -321,7 +363,10 @@ impl Tried {
             Blamed::Raised => false,
         };
 
-        Blamed::ALL.into_iter().find(is_to_blame)
+        Blamed::ALL
+            .into_iter()
+            .find(is_to_blame)
+            .or_else(|| self.another_format.then_some(Blamed::Depth))
     }
 }
 
@@ -345,7 +390,12 @@ impl Patience {
 }
 
 impl Monitor {
-    pub fn on(mut output: Output, renderer: &Renderer, wishes: &Wishes) -> Result<Self> {
+    pub fn on(
+        mut output: Output,
+        renderer: &Renderer,
+        wishes: &Wishes,
+        may_be_deep: bool,
+    ) -> Result<Self> {
         let mode = output.mode();
         let screen = Screen::on(&output.connector, mode).ok_or(Error::NoRefresh)?;
         let wished = wishes.on(&output.connector.name);
@@ -374,7 +424,26 @@ impl Monitor {
             None
         });
 
-        let easel = Easel::on(&output, renderer, &drawn, turn)?;
+        let wanted = if may_be_deep {
+            Fineness::of(Offered {
+                bits_of_the_screen: screen.bits_of_a_colour,
+                is_sent_by_the_card: output.takes_ten_bits(),
+                is_drawn: is_drawn_in_ten_bits(&output, renderer),
+                is_dithered_by_the_card: output.dithers_for_the_cable(),
+            })
+        } else {
+            Fineness::Eight
+        };
+        let (easel, fineness) = Easel::as_fine_as_it_gets(&output, renderer, &drawn, turn, wanted)?;
+
+        output.deepens(fineness.is_deep_over_the_cable());
+        tracing::debug!(
+            screen = output.connector.name,
+            bits_of_the_screen = screen.bits_of_a_colour,
+            ?fineness,
+            "how finely colours go to a screen"
+        );
+
         let stage = Stage::own(&output.connector.name, turn.size(output.size()), scale);
 
         let mut monitor = Self {
@@ -426,6 +495,8 @@ impl Monitor {
             filter: Filter::default(),
             glass: None,
             lent: None,
+            fineness,
+            was_depth_refused: false,
             was_table_refused: false,
             takes_otherwise: false,
             was_varying_refused: false,
@@ -478,9 +549,8 @@ impl Monitor {
     pub fn is_drawn_by(&mut self, renderer: &Renderer) -> Result<()> {
         let filter = self.filter_to_draw();
         let display = self.drawn_display();
-        let mut easel = Easel::on(&self.output, renderer, &display, self.turn)?;
 
-        easel.canvas.corrects_for(&display, filter)?;
+        let (easel, fineness) = self.easel_for(renderer, &display, filter)?;
 
         let above = match &self.above {
             Some(_) => Above::on(&self.output, renderer, &display, self.turn)?,
@@ -488,9 +558,8 @@ impl Monitor {
         };
 
         self.darken()?;
-        self.easel = easel;
+        self.is_drawn_on(easel, fineness);
         self.is_without_an_easel = false;
-        self.images = Images::new();
         self.above = above;
         self.above_at_rest = None;
         self.shapes.forget_what_is_drawn();
@@ -501,6 +570,26 @@ impl Monitor {
 
         self.has_changed();
         Ok(())
+    }
+
+    fn easel_for(
+        &self,
+        renderer: &Renderer,
+        display: &Display,
+        filter: Filter,
+    ) -> Result<(Easel, Fineness)> {
+        let (mut easel, fineness) =
+            Easel::as_fine_as_it_gets(&self.output, renderer, display, self.turn, self.fineness)?;
+
+        easel.canvas.corrects_for(display, filter)?;
+        Ok((easel, fineness))
+    }
+
+    fn is_drawn_on(&mut self, easel: Easel, fineness: Fineness) {
+        self.easel = easel;
+        self.images = Images::new();
+        self.fineness = fineness;
+        self.output.deepens(fineness.is_deep_over_the_cable());
     }
 
     pub const fn is_without_an_easel(&self) -> bool {
@@ -662,6 +751,41 @@ impl Monitor {
         }
 
         gives_in
+    }
+
+    pub fn is_deep_without_being_asked(&self) -> bool {
+        self.fineness.is_deep_over_the_cable() && !self.colouring.display.is_hdr()
+    }
+
+    pub fn goes_without_a_refused_depth(&mut self, renderer: &Renderer) {
+        if mem::take(&mut self.was_depth_refused) {
+            self.gives_up_ten_bits(renderer);
+        }
+    }
+
+    pub fn gives_up_ten_bits(&mut self, renderer: &Renderer) {
+        if !self.is_deep_without_being_asked() {
+            return;
+        }
+
+        let was_drawn_in = mem::replace(&mut self.fineness, Fineness::Eight).depth(false);
+        let shallower = (was_drawn_in != self.fineness.depth(false))
+            .then(|| self.easel_for(renderer, &self.drawn_display(), self.filter_to_draw()))
+            .transpose();
+
+        match self.darken().and(shallower) {
+            Ok(Some((easel, fineness))) => self.is_drawn_on(easel, fineness),
+            Ok(None) => {}
+
+            Err(error) => tracing::warn!(
+                screen = self.name(),
+                error = &error as &dyn std::error::Error,
+                "the screen is drawn in ten bits a colour and sent in eight"
+            ),
+        }
+
+        self.output.deepens(false);
+        self.has_changed();
     }
 
     fn correct_for(&mut self, colouring: Colouring, renderer: &Renderer) {
@@ -1210,6 +1334,9 @@ impl Monitor {
             },
         };
 
+        let is_written_otherwise =
+            laid.is_some_and(|laid| self.output.is_written_otherwise(laid.picture));
+
         let tried_at_once = laid
             .filter(|laid| {
                 self.rhythm.is_in_haste()
@@ -1276,7 +1403,7 @@ impl Monitor {
                     self.was_refused_what_waited(place, now);
                 }
 
-                let blamed = self.blamed(has_moved);
+                let blamed = self.blamed(has_moved, is_written_otherwise);
 
                 return match self.patience.after(self.was_ever_lit, blamed) {
                     Then::TryAgain => {
@@ -1387,8 +1514,12 @@ impl Monitor {
         }
     }
 
-    fn blamed(&self, has_moved: bool) -> Option<Blamed> {
+    fn blamed(&self, has_moved: bool, is_written_otherwise: bool) -> Option<Blamed> {
+        let is_deep = self.is_deep_without_being_asked();
+
         Tried {
+            depth: is_deep && !self.output.is_lit(),
+            another_format: is_deep && is_written_otherwise,
             table: self.output.has_new_table(),
             hdr: self.colouring.display.is_hdr(),
             range: !self.output.is_lit() && self.output.has_range(),
@@ -1407,6 +1538,11 @@ impl Monitor {
         );
 
         match blamed {
+            Blamed::Depth => {
+                self.was_depth_refused = true;
+                self.has_changed();
+            }
+
             Blamed::Table => {
                 self.was_table_refused = true;
                 self.takes_otherwise = true;
@@ -1654,15 +1790,10 @@ struct Recolouring<'a> {
 }
 
 impl Recoloured for Recolouring<'_> {
-    type Easel = Easel;
+    type Easel = (Easel, Fineness);
 
-    fn easel_in(&mut self, display: &Display, filter: Filter) -> Result<Easel> {
-        let Monitor { output, turn, .. } = &*self.monitor;
-
-        let mut easel = Easel::on(output, self.renderer, display, *turn)?;
-
-        easel.canvas.corrects_for(display, filter)?;
-        Ok(easel)
+    fn easel_in(&mut self, display: &Display, filter: Filter) -> Result<Self::Easel> {
+        self.monitor.easel_for(self.renderer, display, filter)
     }
 
     fn darkens(&mut self) -> Result<()> {
@@ -1686,10 +1817,19 @@ impl Recoloured for Recolouring<'_> {
         Ok(self.monitor.output.glows(glow.as_ref())?)
     }
 
-    fn takes(&mut self, easel: Easel) {
-        self.monitor.easel = easel;
-        self.monitor.images = Images::new();
+    fn takes(&mut self, (easel, fineness): Self::Easel) {
+        self.monitor.is_drawn_on(easel, fineness);
     }
+}
+
+fn is_drawn_in_ten_bits(output: &Output, renderer: &Renderer) -> bool {
+    renderer
+        .modifiers_in(output.size(), Depth::Ten)
+        .is_ok_and(|drawn| {
+            drawn
+                .iter()
+                .any(|layout| output.deep_modifiers.contains(layout))
+        })
 }
 
 const fn range_of(range: ColourRange) -> kms::ColourRange {
@@ -1980,10 +2120,13 @@ mod tests {
     struct Fails {
         at: Option<Step>,
         shows: Shows,
+        steps: Vec<Step>,
     }
 
     impl Fails {
         fn at(&mut self, step: Step) -> Result<()> {
+            self.steps.push(step);
+
             match self.at.take_if(|at| *at == step) {
                 Some(_) => Err(Error::Render(vde_render::Error::NoCorrection)),
                 None => Ok(()),
@@ -2060,6 +2203,7 @@ mod tests {
                 let mut screen = Fails {
                     at: Some(step),
                     shows: shows_all(was),
+                    steps: Vec::new(),
                 };
 
                 let outcome = recoloured(&mut screen, (was, is), Filter::default());
@@ -2085,11 +2229,92 @@ mod tests {
         let mut screen = Fails {
             at: None,
             shows: shows_all(&TOLD),
+            steps: Vec::new(),
         };
 
         recoloured(&mut screen, (&TOLD, &hdr), Filter::default()).unwrap();
 
         assert_eq!(screen.shows, shows_all(&hdr));
+
+        recoloured(&mut screen, (&hdr, &TOLD), Filter::default()).unwrap();
+
+        assert_eq!(screen.shows, shows_all(&TOLD));
+    }
+
+    #[test]
+    fn a_profile_and_a_warm_light_come_and_go_without_another_lighting() {
+        let folder = Folder::new("not-lit-anew");
+
+        fs::write(folder.0.join("panel.icc"), profile(2.4, Some(0.8))).unwrap();
+
+        let measured = colouring_of(&folder, naming("panel.icc"), None).display;
+        let warm = Filter {
+            warmth: Some(3400.0),
+            ..Filter::default()
+        };
+        let mut screen = Fails {
+            at: None,
+            shows: shows_all(&TOLD),
+            steps: Vec::new(),
+        };
+
+        for (was, is) in [(&TOLD, &measured), (&measured, &TOLD)] {
+            for filter in [Filter::default(), warm] {
+                recoloured(&mut screen, (was, is), filter).unwrap();
+            }
+        }
+
+        for lights_anew in [Step::Easel, Step::Dark, Step::Glow] {
+            assert!(!screen.steps.contains(&lights_anew), "{lights_anew:?}");
+        }
+    }
+
+    #[test]
+    fn ten_bits_are_given_up_before_anything_that_was_asked_for() {
+        let asked_for = Tried {
+            table: true,
+            hdr: true,
+            range: true,
+            pointer: true,
+            varying: true,
+            ..Tried::default()
+        };
+        let all = Tried {
+            depth: true,
+            ..asked_for
+        };
+
+        assert_eq!(all.blamed(), Some(Blamed::Depth));
+        assert_eq!(asked_for.blamed(), Some(Blamed::Table));
+
+        let mut patience = Patience::default();
+
+        assert_eq!(
+            patience.after(false, all.blamed()),
+            Then::GoWithout(Blamed::Depth)
+        );
+        assert_eq!(patience.after(true, all.blamed()), Then::TryAgain);
+        assert_eq!(patience.after(true, all.blamed()), Then::TryAgain);
+        assert_eq!(
+            patience.after(true, all.blamed()),
+            Then::GoWithout(Blamed::Depth)
+        );
+    }
+
+    #[test]
+    fn a_lit_screen_is_blamed_for_its_ten_bits_last_and_only_after_another_format() {
+        let after_a_program = Tried {
+            another_format: true,
+            ..Tried::default()
+        };
+        let with_a_new_table = Tried {
+            table: true,
+            ..after_a_program
+        };
+
+        assert_eq!(after_a_program.blamed(), Some(Blamed::Depth));
+        assert_eq!(with_a_new_table.blamed(), Some(Blamed::Table));
+        assert_eq!(Tried::default().blamed(), None);
     }
 
     #[test]
@@ -2139,6 +2364,8 @@ mod tests {
 
         let raised = [(); 6].map(|()| patience.after(true, Some(Blamed::Raised)));
         let blamed_for_all_else = Tried {
+            depth: true,
+            another_format: true,
             table: true,
             hdr: true,
             range: true,
@@ -2161,7 +2388,11 @@ mod tests {
         use vde_render::Renderer;
 
         use super::{super::Monitor, wishes};
-        use crate::{measured::Profiles, screen::best_mode};
+        use crate::{
+            fineness::Fineness,
+            measured::Profiles,
+            screen::{Screen, best_mode},
+        };
 
         #[test]
         #[ignore = "needs a GPU"]
@@ -2175,9 +2406,20 @@ mod tests {
                 for output in card.outputs(&fastest).unwrap().outputs {
                     let name = output.connector.name.clone();
                     let wishes = wishes(BTreeMap::new(), &mut Profiles::over(None));
-                    let monitor = Monitor::on(output, &renderer, &wishes);
+                    let screen = Screen::on(&output.connector, output.mode()).unwrap();
+                    let is_deep = screen.bits_of_a_colour >= 10 && output.takes_ten_bits();
+                    let is_drawn_deep = is_deep && output.dithers_for_the_cable();
 
-                    assert!(monitor.is_ok(), "{name}: {:?}", monitor.err());
+                    let deep = Monitor::on(output, &renderer, &wishes, true);
+
+                    assert!(deep.is_ok(), "{name}: {:?}", deep.err());
+
+                    let fineness = deep.unwrap().fineness;
+
+                    println!("{name}: {fineness:?}");
+
+                    assert_eq!(fineness.is_deep_over_the_cable(), is_deep, "{name}");
+                    assert_eq!(fineness == Fineness::Ten, is_drawn_deep, "{name}");
                 }
             }
         }

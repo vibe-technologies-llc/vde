@@ -814,6 +814,7 @@ mod tests {
         mod hidden;
         mod measured;
         mod shrunk;
+        mod warm;
         mod yuv;
 
         use std::{any::Any, rc::Rc, sync::Arc};

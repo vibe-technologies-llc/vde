@@ -48,9 +48,15 @@ impl PlanarBuffer for Laid {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct LaidAs {
+    pub size: Size,
+    pub format: u32,
+}
+
 pub struct Picture {
     pub(crate) handle: framebuffer::Handle,
-    pub(crate) size: Size,
+    pub(crate) laid_as: LaidAs,
     node: Rc<Node>,
 }
 
@@ -68,6 +74,10 @@ impl Picture {
         let refused = |source| Error::Picture {
             path: node.path.clone(),
             source,
+        };
+        let laid_as = LaidAs {
+            size: buffer.size,
+            format,
         };
         let format = DrmFourcc::try_from(format).map_err(|_| Error::Format { format })?;
         let (Ok(width), Ok(height)) = (
@@ -104,7 +114,7 @@ impl Picture {
 
         Ok(Self {
             handle: made.map_err(refused)?,
-            size: buffer.size,
+            laid_as,
             node: Rc::clone(node),
         })
     }

@@ -1,10 +1,14 @@
-use crate::edid::{BLOCK, HdrLight, Refreshes};
+use crate::{
+    bits::USUAL_BITS,
+    edid::{BLOCK, HdrLight, Refreshes},
+};
 
 const DATA_BLOCKS: usize = 4;
 const VENDOR: u8 = 3;
 const EXTENDED: u8 = 7;
 const HDR_STATIC_METADATA: u8 = 6;
 const HDMI_FORUM_SINK_CAPABILITY: u8 = 0x79;
+const HDMI_OUI: [u8; 3] = [0x03, 0x0c, 0x00];
 const AMD_OUI: [u8; 3] = [0x1a, 0x00, 0x00];
 const HDMI_FORUM_OUI: [u8; 3] = [0xd8, 0x5d, 0xc4];
 
@@ -13,6 +17,7 @@ pub(crate) struct Parsed {
     pub hdr: Option<HdrLight>,
     pub amd: Option<Refreshes>,
     pub hdmi_forum: Option<Refreshes>,
+    pub hdmi_bits: Option<u8>,
 }
 
 impl Parsed {
@@ -21,6 +26,7 @@ impl Parsed {
             hdr: self.hdr.or(other.hdr),
             amd: self.amd.or(other.amd),
             hdmi_forum: self.hdmi_forum.or(other.hdmi_forum),
+            hdmi_bits: self.hdmi_bits.or(other.hdmi_bits),
         }
     }
 
@@ -36,6 +42,8 @@ impl Parsed {
                         self.amd = self.amd.or_else(|| amd_in(payload));
                     } else if let Some(payload) = data.strip_prefix(&HDMI_FORUM_OUI) {
                         self.hdmi_forum = self.hdmi_forum.or_else(|| hdmi_forum_in(payload));
+                    } else if let Some(payload) = data.strip_prefix(&HDMI_OUI) {
+                        self.hdmi_bits = self.hdmi_bits.or_else(|| Some(hdmi_bits_in(payload)));
                     }
                 }
 
@@ -88,6 +96,26 @@ fn light_in(data: &[u8]) -> Option<HdrLight> {
         average_nits,
         least_nits,
     })
+}
+
+fn hdmi_bits_in(payload: &[u8]) -> u8 {
+    const DEEP_COLOURS: usize = 2;
+    const TEN: u8 = 1 << 4;
+    const TWELVE: u8 = 1 << 5;
+    const SIXTEEN: u8 = 1 << 6;
+
+    let said = payload.get(DEEP_COLOURS).copied().unwrap_or_default();
+    let takes = |bits: u8| said & bits == bits;
+
+    if takes(TEN | TWELVE | SIXTEEN) {
+        16
+    } else if takes(TEN | TWELVE) {
+        12
+    } else if takes(TEN) {
+        10
+    } else {
+        USUAL_BITS
+    }
 }
 
 fn hdmi_forum_in(payload: &[u8]) -> Option<Refreshes> {

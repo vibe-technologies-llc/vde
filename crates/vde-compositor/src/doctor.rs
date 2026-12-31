@@ -120,6 +120,7 @@ fn describe(connector: &str, screen: &Screen) {
         colours,
         hdr,
         scale,
+        bits_of_a_colour,
     } = screen;
     let model = model.as_deref().unwrap_or("unnamed");
 
@@ -158,6 +159,8 @@ fn describe(connector: &str, screen: &Screen) {
             println!("          {red:8.4} {green:8.4} {blue:8.4}");
         }
     }
+
+    println!("          takes {bits_of_a_colour} bits a colour");
 
     if let Some(hdr) = hdr.filter(|hdr| hdr.takes_pq) {
         match hdr.most_nits {

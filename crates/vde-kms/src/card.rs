@@ -1,4 +1,5 @@
 use std::{
+    ffi::OsStr,
     fs::{self, OpenOptions},
     io,
     os::fd::{AsFd, BorrowedFd, OwnedFd},
@@ -258,6 +259,10 @@ impl Card {
             .node
             .get_driver_capability(DriverCapability::AtomicASyncPageFlip)
             .is_ok_and(|takes| takes != NOTHING);
+        let dithers = self
+            .node
+            .get_driver()
+            .is_ok_and(|driver| dithers_for_the_cable(driver.name()));
 
         for ((screen, mode), place) in screens.into_iter().zip(modes).zip(paired(&possible)) {
             let mode = mode.and_then(|at| Some((at, screen.info.modes().get(at)?)));
@@ -293,6 +298,7 @@ impl Card {
                         .unwrap_or_default(),
                     as_they_are: self.taken_as_they_are_by(plane)?,
                     at_once,
+                    dithers,
                 },
                 pointer.map(|plane| self.pointer_on(plane)).transpose()?,
                 rises
@@ -573,6 +579,12 @@ impl Timing {
     }
 }
 
+fn dithers_for_the_cable(driver: &OsStr) -> bool {
+    const THAT_DO: [&str; 2] = ["amdgpu", "nvidia-drm"];
+
+    THAT_DO.into_iter().any(|name| driver == name)
+}
+
 fn is_primary_node(name: &str) -> bool {
     name.strip_prefix(PRIMARY_NODE).is_some_and(|number| {
         !number.is_empty() && number.chars().all(|digit| digit.is_ascii_digit())
@@ -591,13 +603,24 @@ mod tests {
     use rustix::event::{PollFd, PollFlags, Timespec, poll};
     use vde_core::{DmaBuf, PlaneLayout, Rect, Size};
 
-    use super::{Card, Timing, is_primary_node};
+    use super::{Card, Timing, dithers_for_the_cable, is_primary_node};
     use crate::{
         cards,
         node::Properties,
         output::{Laid, Layers, Output, Raised},
         stacking::Rises,
     };
+
+    #[test]
+    fn only_a_driver_known_to_dither_for_the_cable_is_trusted_to() {
+        for driver in ["amdgpu", "nvidia-drm"] {
+            assert!(dithers_for_the_cable(driver.as_ref()), "{driver}");
+        }
+
+        for driver in ["i915", "xe", "virtio_gpu", "vkms", ""] {
+            assert!(!dithers_for_the_cable(driver.as_ref()), "{driver}");
+        }
+    }
 
     const PLACE: Rect = Rect::new(100, 60, 320, 200);
 

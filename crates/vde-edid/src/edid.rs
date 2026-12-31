@@ -1,4 +1,5 @@
 use crate::{
+    bits::Bits,
     cta, displayid,
     error::{Error, Result},
 };
@@ -46,6 +47,7 @@ pub struct Edid {
     pub red_green_blue_white: [(f64, f64); 4],
     pub refreshes: Option<Refreshes>,
     pub hdr: Option<HdrLight>,
+    pub bits: Bits,
 }
 
 impl Edid {
@@ -91,6 +93,7 @@ impl Edid {
             hdr,
             amd,
             hdmi_forum,
+            hdmi_bits,
         } = extension.or(in_displayid);
 
         let refreshes = described(base, RANGES)
@@ -106,6 +109,7 @@ impl Edid {
             red_green_blue_white: chromaticities_in(base),
             refreshes,
             hdr,
+            bits: Bits::said_in(base, hdmi_bits),
         })
     }
 }
@@ -172,7 +176,7 @@ fn refreshes_in(descriptor: &[u8]) -> Option<Refreshes> {
 #[cfg(test)]
 mod tests {
     use super::{BLOCK, Edid, HEADER, HdrLight, Refreshes};
-    use crate::Error;
+    use crate::{Cable, Error};
 
     const SRGB_CHROMATICITIES: [u8; 10] =
         [0xee, 0x91, 0xa3, 0x54, 0x4c, 0x99, 0x26, 0x0f, 0x50, 0x54];
@@ -369,6 +373,128 @@ mod tests {
 
         block.extend(payload);
         block
+    }
+
+    fn base_saying(revision: u8, input: u8) -> [u8; BLOCK] {
+        let mut block = base_without_range();
+
+        block[18..21].copy_from_slice(&[1, revision, input]);
+        summed(block)
+    }
+
+    fn hdmi_vsdb(deep_colours: u8) -> Vec<u8> {
+        cta_data_block(3, &[0x03, 0x0c, 0x00, 0x10, 0x00, deep_colours, 60])
+    }
+
+    fn bits_over(blocks: &[[u8; BLOCK]]) -> [u8; 3] {
+        let edid = Edid::parsed(&blocks.concat()).unwrap();
+
+        [Cable::DisplayPort, Cable::Hdmi, Cable::Dvi].map(|cable| edid.bits.over(cable))
+    }
+
+    #[test]
+    fn a_display_on_displayport_takes_the_bits_a_colour_its_first_block_says() {
+        const ON_DISPLAYPORT: u8 = 0x80 | 5;
+
+        let ways = [
+            (0, 8),
+            (1, 6),
+            (2, 8),
+            (3, 10),
+            (4, 12),
+            (5, 14),
+            (6, 16),
+            (7, 8),
+        ];
+
+        for (said, bits) in ways {
+            let base = base_saying(4, ON_DISPLAYPORT | said << 4);
+
+            assert_eq!(bits_over(&[base])[0], bits, "{said}");
+        }
+
+        assert_eq!(
+            bits_over(&[base_saying(4, ON_DISPLAYPORT & 0x7f | 3 << 4)])[0],
+            8
+        );
+        assert_eq!(bits_over(&[base_saying(3, ON_DISPLAYPORT | 3 << 4)])[0], 8);
+        assert_eq!(bits_over(&[base_without_range()]), [8; 3]);
+    }
+
+    #[test]
+    fn over_hdmi_only_the_deep_colours_of_its_own_block_count_and_over_dvi_none() {
+        const DIGITAL: u8 = 0x80;
+
+        let over_hdmi = |deep_colours| {
+            bits_over(&[
+                base_saying(3, DIGITAL),
+                cta_block(&[&hdmi_vsdb(deep_colours)]),
+            ])
+        };
+
+        assert_eq!(over_hdmi(0b0001_1000), [10, 10, 8]);
+        assert_eq!(over_hdmi(0b0011_1000), [12, 12, 8]);
+        assert_eq!(over_hdmi(0b0111_0000), [16, 16, 8]);
+        assert_eq!(over_hdmi(0b0000_1000), [8; 3]);
+        assert_eq!(over_hdmi(0b0010_0000), [8; 3]);
+
+        let too_short = cta_data_block(3, &[0x03, 0x0c, 0x00, 0x10, 0x00]);
+        let without_a_word = bits_over(&[base_saying(3, DIGITAL), cta_block(&[&too_short])]);
+
+        assert_eq!(without_a_word, [8; 3]);
+    }
+
+    #[test]
+    fn a_display_with_both_kinds_of_cable_is_read_by_the_one_it_hangs_on() {
+        const TEN: u8 = 0x80 | 3 << 4;
+        const ON_HDMI: u8 = 2;
+        const ON_DISPLAYPORT: u8 = 5;
+
+        let shallow = cta_block(&[&hdmi_vsdb(0)]);
+        let deep = cta_block(&[&hdmi_vsdb(0b0001_0000)]);
+
+        assert_eq!(
+            bits_over(&[base_saying(4, TEN | ON_DISPLAYPORT), shallow]),
+            [10, 8, 8]
+        );
+        assert_eq!(
+            bits_over(&[base_saying(4, TEN | ON_HDMI), shallow]),
+            [8, 8, 8]
+        );
+        assert_eq!(
+            bits_over(&[base_saying(4, TEN | ON_HDMI), deep]),
+            [10, 10, 8]
+        );
+        assert_eq!(bits_over(&[base_saying(4, TEN | ON_HDMI)]), [8, 8, 8]);
+        assert_eq!(
+            bits_over(&[base_saying(4, 0x80 | 2 << 4 | ON_HDMI), deep]),
+            [8, 8, 8]
+        );
+        assert_eq!(
+            bits_over(&[base_saying(4, 0x80 | ON_HDMI), deep]),
+            [10, 10, 8]
+        );
+    }
+
+    #[test]
+    fn deep_colours_in_a_damaged_block_are_not_believed() {
+        let base = base_saying(3, 0x80);
+        let sound = cta_block(&[&hdmi_vsdb(0b0001_0000)]);
+        let mut flipped = sound;
+        let mut lying = sound;
+
+        flipped[40] ^= 1;
+        lying[4] = (3 << 5) | 30;
+        lying[2] = 12;
+
+        assert_eq!(bits_over(&[base, sound])[1], 10);
+        assert_eq!(bits_over(&[base, flipped])[1], 8);
+        assert_eq!(bits_over(&[base, summed(lying)])[1], 8);
+        assert_eq!(bits_over(&[base, flipped, sound])[1], 10);
+
+        let inside = displayid_block(0x20, &[&displayid_cta_block(&[&hdmi_vsdb(0b0001_0000)])]);
+
+        assert_eq!(bits_over(&[base, inside])[1], 10);
     }
 
     fn extension() -> [u8; BLOCK] {
@@ -720,6 +846,7 @@ mod tests {
             &amd_vsdb_v3(48, 360),
             &hdmi_forum_vsdb(48, 360),
             &hdmi_forum_scdb(48, 0),
+            &hdmi_vsdb(0b0011_1000),
         ]);
         let displayid_v1 = displayid_block(0x13, &[&displayid_v1_range_block(48, 144)]);
         let displayid_v2 = displayid_block(

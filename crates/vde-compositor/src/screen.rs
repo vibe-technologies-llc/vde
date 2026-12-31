@@ -1,7 +1,7 @@
 use vde_color::{Chromaticity, Display};
 use vde_config::WishedMode;
 use vde_core::{Scale, Size};
-use vde_edid::{Edid, HdrLight};
+use vde_edid::{Cable, Edid, HdrLight};
 use vde_kms::{Connector, Mode};
 use vde_pace::Refresh;
 
@@ -11,6 +11,7 @@ pub struct Screen {
     pub refresh: Refresh,
     pub colours: Colours,
     pub hdr: Option<HdrLight>,
+    pub bits_of_a_colour: u8,
     pub scale: Scale,
 }
 
@@ -82,6 +83,16 @@ pub fn best_mode(modes: &[Mode], wished: Option<WishedMode>, refused: &[Mode]) -
         .map(|(at, _)| at)
 }
 
+fn cable_of(connector: &str) -> Cable {
+    if connector.starts_with("HDMI") {
+        Cable::Hdmi
+    } else if connector.starts_with("DVI") {
+        Cable::Dvi
+    } else {
+        Cable::DisplayPort
+    }
+}
+
 impl Screen {
     pub fn on(connector: &Connector, mode: Mode) -> Option<Self> {
         let edid = connector.edid.as_deref().map(Edid::parsed);
@@ -100,8 +111,15 @@ impl Screen {
                 Refresh::variable(range.least.into(), most)
             });
 
+        const USUAL_BITS: u8 = 8;
+
+        let bits_of_a_colour = edid
+            .as_ref()
+            .map_or(USUAL_BITS, |edid| edid.bits.over(cable_of(&connector.name)));
+
         Some(Self {
             mode,
+            bits_of_a_colour,
             refresh: variable.or_else(|| Refresh::fixed(mode.period))?,
             colours,
             hdr: edid.as_ref().and_then(|edid| edid.hdr),
@@ -201,6 +219,38 @@ mod tests {
         let screen = Screen::on(&connector, mode).unwrap();
 
         assert_eq!(Some(screen.refresh), Refresh::variable(48, 144));
+    }
+
+    #[test]
+    fn a_screen_takes_the_bits_a_colour_its_edid_says_over_the_cable_it_hangs_on() {
+        let mut base = [0; 128];
+
+        base[..8].copy_from_slice(&[0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00]);
+        base[18..21].copy_from_slice(&[1, 4, 0x80 | 3 << 4]);
+        base[127] = base
+            .iter()
+            .copied()
+            .fold(0, u8::wrapping_add)
+            .wrapping_neg();
+
+        let bits_on = |name: &str, edid| {
+            let connector = Connector {
+                name: name.to_owned(),
+                ..connector(edid)
+            };
+
+            Screen::on(&connector, connector.modes[0])
+                .unwrap()
+                .bits_of_a_colour
+        };
+        let deep = Some(base.to_vec());
+
+        assert_eq!(bits_on("DP-1", deep.clone()), 10);
+        assert_eq!(bits_on("eDP-1", deep.clone()), 10);
+        assert_eq!(bits_on("HDMI-A-1", deep.clone()), 8);
+        assert_eq!(bits_on("DVI-D-1", deep), 8);
+        assert_eq!(bits_on("DP-1", None), 8);
+        assert_eq!(bits_on("DP-1", Some(vec![0; 128])), 8);
     }
 
     #[test]

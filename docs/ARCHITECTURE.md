@@ -1662,8 +1662,25 @@ keys from the keyboard.
   - Pictures taken of the screen use the answer there is, and none is measured for them, so what no screen draws is taken at that guess.
   - A card that cannot do the pass, or fails at it once, goes on at that guess.
 - **How deep the colours go over the cable is said with every lighting.** Where a connector offers `max bpc`, it is set to ten
-  bits for HDR and to eight without, within what the connector takes, so that a screen another desktop left at six does not stay
-  there. It is not raised further without HDR, which would cost bandwidth.
+  bits for HDR and for a screen that takes them without, and to eight for any other, within what the connector takes, so that a
+  screen another desktop left at six does not stay there. It is never raised past ten, which would cost bandwidth for nothing seen.
+- **A screen without HDR gets ten bits a colour where all that lies on the way has them** (`fineness.rs`), so that the night light and a
+  measured profile, which lie in a table behind the picture, leave no bands. The EDID has to say ten or more over the cable the screen
+  hangs on (`Bits` in `vde-edid`): over DisplayPort by byte 20 of an EDID 1.4, over HDMI by the deep colours of HDMI's own block, never
+  over DVI. One that says nothing has eight. What DisplayID says of it is left out, as Linux does not go by it and would send eight. The
+  plane has to take ten-bit pictures in a layout the renderer draws, and `max bpc` must not end below ten. It is chosen as a screen is
+  lit, and neither the night light nor a profile lights it anew.
+  - `max bpc` is an upper bound. amdgpu tries the depths from there down until the link carries one, i915 goes down as the clock of the cable
+    or the rate of the link asks, and Nvidia's driver has no `max bpc` and takes the most the link carries. A user program can read what became
+    of it only in debugfs, as root, so it is not known.
+  - So where the cable carries eight all the same, the card has to dither. amdgpu does, after its table and in space (`SPATIAL8`), and so does
+    Nvidia's driver up to ten bits. i915 dithers for six bits alone, and would cut a picture dithered in ten-bit steps into bands wider than
+    those of eight. A driver not known to dither is therefore sent ten bits over the cable while the picture stays in eight, as it was:
+    the table then has finer steps to end in, and over a cable of eight all is as before.
+  - Ten bits are nobody's wish, so they cost nobody anything. A refused lighting is blamed on them before HDR, the range, the table or the
+    refresh, and the screen goes on in eight for as long as it is there. Screens behind one DisplayPort hub (`PATH`) share its link, which amdgpu
+    refuses to overfill rather than go lower, so they stay in eight. Should another screen still find no room, as over a dock whose link no
+    program is told of, all go to eight bits before it loses its mode, and stay there until the desktop starts anew.
 - **The range of colours over a cable can be chosen per screen.** Where a connector offers KMS's `Broadcast RGB`,
   every commit that lights it sets the chosen range (`Automatic`, `Full` or `Limited 16:235`), bringing back whatever
   another desktop left there. A driver that refuses it goes on without it, and changing it is confirmed before it stays.
@@ -1781,7 +1798,8 @@ keys from the keyboard.
   does, the pointer moves with the pictures of that window and does not break their pace.
 - **A game that asks for it does not wait for the beat** (`tearing-control-v1`). While it fills the screen its picture is
   shown the moment it is done, where the card can and the settings do not forbid it. Only the picture may change then: a
-  pointer that moved, or a card that refuses, has that one picture wait as any other. After eight refusals in a row the
+  pointer that moved, or a card that refuses, has that one picture wait as any other. So does the first picture in another format, as a game's
+  in eight bits after the desktop's in ten: amdgpu and i915 refuse to change the format in such a flip, so it is not tried and counts as no refusal. After eight refusals in a row the
   beat is kept until something else fills the screen.
 - **Nothing is drawn when nothing changed**, and only on the screens where something did. What lies below a window that
   fills a screen, or was put away, changes nothing there.

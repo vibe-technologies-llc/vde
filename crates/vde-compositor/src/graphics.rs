@@ -103,6 +103,7 @@ pub struct Graphics {
     missed: HashMap<SurfaceId, Rc<Attached>>,
     may_still_be_read: Vec<AsItIs>,
     failed_with: Option<Error>,
+    are_all_in_eight_bits: bool,
 }
 
 struct Unset {
@@ -642,13 +643,21 @@ impl Graphics {
         }
 
         let before = self.monitors.len();
+        let all_deep = self
+            .monitors
+            .iter()
+            .filter(|monitor| monitor.is_deep_without_being_asked())
+            .count();
         let mut kept = Vec::new();
+        let mut must_give_way = false;
 
         for mut monitor in std::mem::take(&mut self.monitors) {
             if self.darkened.contains(monitor.name()) {
                 kept.push(monitor);
                 continue;
             }
+
+            let others_deep = all_deep - usize::from(monitor.is_deep_without_being_asked());
 
             if monitor.trouble.blurs_again(now) {
                 monitor.has_changed();
@@ -673,6 +682,8 @@ impl Graphics {
                 Ok(())
             };
             let is_due = starts && !monitor.is_left_to_the_flip();
+
+            monitor.goes_without_a_refused_depth(&self.renderer);
 
             let went_without_hdr = monitor.goes_without_hdr(&self.renderer);
 
@@ -714,13 +725,19 @@ impl Graphics {
                         .or_default()
                         .are_too_many(now);
 
-                    if !monitor.was_ever_lit() || fails_all_the_time {
-                        refuse(
+                    let may_be_of_the_mode = error.is_for_want_of_another_mode();
+                    let has_to_change = !monitor.was_ever_lit() || fails_all_the_time;
+
+                    match given_up_for(has_to_change, may_be_of_the_mode, others_deep) {
+                        GivenUp::Nothing => {}
+                        GivenUp::TenBitsOfTheOthers => must_give_way = true,
+
+                        GivenUp::Mode => refuse(
                             self.refused.entry(monitor.name().to_owned()).or_default(),
                             mode,
                             &monitor.output().connector.modes,
-                            error.is_for_want_of_another_mode(),
-                        );
+                            may_be_of_the_mode,
+                        ),
                     }
 
                     self.may_still_be_read.extend(monitor.all_lent());
@@ -749,11 +766,24 @@ impl Graphics {
 
         self.monitors = kept;
 
+        if must_give_way {
+            self.leaves_room_for_another_screen();
+        }
+
         if !self.is_ours {
             self.was_given_up();
         } else if self.monitors.len() < before {
             self.clear_tries = 0;
             self.clear();
+        }
+    }
+
+    fn leaves_room_for_another_screen(&mut self) {
+        tracing::warn!("no screen is sent more than eight bits a colour, so that another has room");
+        self.are_all_in_eight_bits = true;
+
+        for monitor in &mut self.monitors {
+            monitor.gives_up_ten_bits(&self.renderer);
         }
     }
 
@@ -1515,7 +1545,7 @@ impl Graphics {
             } else {
                 has_changed = true;
 
-                match monitor_on(output, &self.renderer, wishes) {
+                match monitor_on(output, &self.renderer, wishes, !self.are_all_in_eight_bits) {
                     Ok(monitor) => self.monitors.push(monitor),
                     Err(screen) => unset.push(*screen),
                 }
@@ -1655,7 +1685,7 @@ impl Graphics {
         );
 
         for output in outputs {
-            match monitor_on(output, &renderer, wishes) {
+            match monitor_on(output, &renderer, wishes, true) {
                 Ok(monitor) => monitors.push(monitor),
                 Err(screen) => unset.push(*screen),
             }
@@ -1688,6 +1718,7 @@ impl Graphics {
             missed: HashMap::new(),
             may_still_be_read: Vec::new(),
             failed_with: None,
+            are_all_in_eight_bits: false,
         };
 
         graphics.tries_other_modes(unset);
@@ -1795,11 +1826,12 @@ fn monitor_on(
     output: Output,
     renderer: &Renderer,
     wishes: &Wishes,
+    may_be_deep: bool,
 ) -> std::result::Result<Monitor, Box<Unset>> {
     let connector = output.connector.clone();
     let mode = output.mode();
 
-    match Monitor::on(output, renderer, wishes) {
+    match Monitor::on(output, renderer, wishes, may_be_deep) {
         Ok(monitor) => {
             tracing::info!(screen = connector.name, "a screen is found");
             Ok(monitor)
@@ -1819,6 +1851,25 @@ fn monitor_on(
                 error,
             }))
         }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum GivenUp {
+    Nothing,
+    TenBitsOfTheOthers,
+    Mode,
+}
+
+const fn given_up_for(
+    has_to_change: bool,
+    may_be_of_the_mode: bool,
+    others_deep: usize,
+) -> GivenUp {
+    match (has_to_change, may_be_of_the_mode, others_deep) {
+        (false, ..) => GivenUp::Nothing,
+        (true, true, 1..) => GivenUp::TenBitsOfTheOthers,
+        (true, ..) => GivenUp::Mode,
     }
 }
 
@@ -1919,7 +1970,7 @@ mod tests {
     use vde_kms::Mode;
     use vde_pace::Refresh;
 
-    use super::{Failures, Fate, MOST_TRIES, refuse};
+    use super::{Failures, Fate, GivenUp, MOST_TRIES, given_up_for, refuse};
     use crate::{error::Error as Failed, rhythm::Rhythm, shell::Haste};
 
     #[test]
@@ -1980,6 +2031,14 @@ mod tests {
             period: Duration::from_secs(1) / 60,
             blank: Duration::ZERO,
         }
+    }
+
+    #[test]
+    fn a_screen_loses_its_mode_only_once_no_other_has_ten_bits_to_give_up() {
+        assert_eq!(given_up_for(true, true, 2), GivenUp::TenBitsOfTheOthers);
+        assert_eq!(given_up_for(true, true, 0), GivenUp::Mode);
+        assert_eq!(given_up_for(true, false, 2), GivenUp::Mode);
+        assert_eq!(given_up_for(false, true, 2), GivenUp::Nothing);
     }
 
     #[test]

@@ -15,13 +15,15 @@ use crate::{
     error::{Error, Result},
     glow::Glow,
     node::{HEIGHT, NOTHING, Node, Properties},
-    picture::Picture,
+    picture::{LaidAs, Picture},
 };
 
 const METADATA: &str = "HDR_OUTPUT_METADATA";
 const SPACE: &str = "Colorspace";
 const BROADCAST_RGB: &str = "Broadcast RGB";
 const LINK: &str = "link-status";
+const BEHIND_A_HUB: &str = "PATH";
+const TEN_BITS: u64 = 10;
 const BITS_OF_A_COLOUR: &str = "max bpc";
 const TABLE: &str = "GAMMA_LUT";
 const CHANGED: &str = "FB_DAMAGE_CLIPS";
@@ -96,6 +98,7 @@ pub(crate) struct Read {
     pub deeply: Vec<u64>,
     pub as_they_are: Vec<(u32, u64)>,
     pub at_once: bool,
+    pub dithers: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -123,7 +126,7 @@ struct Bright {
 }
 
 #[derive(Clone, Copy, Debug, Default)]
-struct LaidAcross(Size);
+struct LaidAcross(LaidAs);
 
 pub struct Output {
     pub connector: Connector,
@@ -148,6 +151,8 @@ pub struct Output {
     has_one_raised: bool,
     bright: Option<Bright>,
     bits_it_takes: Option<(u64, u64)>,
+    is_deep: bool,
+    dithers: bool,
     range: Option<u64>,
     table: u64,
     has_new_table: bool,
@@ -174,6 +179,8 @@ impl Output {
             modifiers: read.usually.unwrap_or_else(|| vec![DmaBuf::LINEAR]),
             of_connector,
             bits_it_takes,
+            is_deep: false,
+            dithers: read.dithers,
             of_crtc: Properties::of(node, route.crtc)?,
             of_plane: Properties::of(node, route.plane)?,
             deep_modifiers: read.deeply,
@@ -304,6 +311,23 @@ impl Output {
 
     fn wide_space(&self) -> Option<u64> {
         self.of_connector.choice(&self.node, SPACE, c"BT2020_RGB")
+    }
+
+    pub fn takes_ten_bits(&self) -> bool {
+        let shares_its_cable = self.of_connector.value(BEHIND_A_HUB) != NOTHING;
+
+        !self.deep_modifiers.is_empty() && !shares_its_cable && reaches_ten(self.bits_it_takes)
+    }
+
+    pub const fn dithers_for_the_cable(&self) -> bool {
+        self.dithers
+    }
+
+    pub const fn deepens(&mut self, is_deep: bool) {
+        if self.is_deep != is_deep {
+            self.is_deep = is_deep;
+            self.is_lit = false;
+        }
     }
 
     pub const fn has_range(&self) -> bool {
@@ -440,7 +464,14 @@ impl Output {
             ..Rect::default()
         };
 
-        lay(&self.of_plane, request, crtc, laid, laid.picture.size, area)
+        lay(
+            &self.of_plane,
+            request,
+            crtc,
+            laid,
+            laid.picture.laid_as.size,
+            area,
+        )
     }
 
     fn raise(&self, request: &mut AtomicModeReq, laid: Laid<'_>, area: Rect) -> Result<()> {
@@ -449,7 +480,14 @@ impl Output {
         let above = self.above.as_ref().ok_or(Error::NoPlaneAbove)?;
         let crtc = u64::from(u32::from(self.route.crtc));
 
-        lay(&above.told, request, crtc, laid, laid.picture.size, area)?;
+        lay(
+            &above.told,
+            request,
+            crtc,
+            laid,
+            laid.picture.laid_as.size,
+            area,
+        )?;
         above.told.set_if_known(
             request,
             &[
@@ -555,7 +593,7 @@ impl Output {
         self.is_lit = true;
 
         if let Some(laid) = whole {
-            self.across.was_laid(laid.picture.size);
+            self.across.was_laid(laid.picture.laid_as);
         }
 
         self.has_one_raised = match raised {
@@ -585,11 +623,15 @@ impl Output {
         self.takes_flips_at_once
     }
 
+    pub fn is_written_otherwise(&self, next: &Picture) -> bool {
+        self.across.0.format != next.laid_as.format
+    }
+
     pub fn has_only_the_picture_to_change(&self, next: &Picture) -> bool {
         self.is_lit
             && self.varies.is_none()
             && !self.has_new_table
-            && self.across.is_kept_by(next.size)
+            && self.across.is_kept_by(next.laid_as)
     }
 
     pub fn show_at_once(&self, Laid { picture, ready, .. }: Laid<'_>) -> Result<()> {
@@ -637,7 +679,9 @@ impl Output {
         self.of_connector
             .set_if_known(request, &[(LINK, WHOLE_LINK)]);
 
-        if let Some(bits) = bits_of_a_colour(self.bits_it_takes, self.bright.is_some()) {
+        let is_deep = self.is_deep || self.bright.is_some();
+
+        if let Some(bits) = bits_of_a_colour(self.bits_it_takes, is_deep) {
             self.of_connector
                 .set_if_known(request, &[(BITS_OF_A_COLOUR, bits)]);
         }
@@ -665,12 +709,12 @@ impl Output {
 }
 
 impl LaidAcross {
-    fn is_kept_by(self, next: Size) -> bool {
+    fn is_kept_by(self, next: LaidAs) -> bool {
         self.0 == next
     }
 
-    const fn was_laid(&mut self, size: Size) {
-        self.0 = size;
+    const fn was_laid(&mut self, laid_as: LaidAs) {
+        self.0 = laid_as;
     }
 }
 
@@ -678,13 +722,16 @@ fn told_already(bright: Option<&Bright>, glow: Option<&Glow>) -> bool {
     bright.map(|bright| &bright.glow) == glow
 }
 
-fn bits_of_a_colour(taken: Option<(u64, u64)>, is_hdr: bool) -> Option<u64> {
-    const DEEP: u64 = 10;
+fn bits_of_a_colour(taken: Option<(u64, u64)>, is_deep: bool) -> Option<u64> {
     const USUAL: u64 = 8;
 
-    let wanted = if is_hdr { DEEP } else { USUAL };
+    let wanted = if is_deep { TEN_BITS } else { USUAL };
 
     taken.map(|(least, most)| wanted.max(least).min(most))
+}
+
+fn reaches_ten(taken: Option<(u64, u64)>) -> bool {
+    taken.is_none_or(|(_, most)| most >= TEN_BITS)
 }
 
 const fn sides_of(Rect { origin, size }: Rect) -> [i32; 4] {
@@ -837,20 +884,30 @@ pub(crate) fn clear_for(node: &Node, outputs: &[&Output]) -> Result<()> {
 mod tests {
     use std::ffi::CStr;
 
-    use vde_core::Size;
+    use vde_core::{DmaBuf, Size};
 
-    use super::{Bright, ColourRange, LaidAcross, bits_of_a_colour, told_already};
-    use crate::{glow::Glow, node::chosen_from};
+    use super::{Bright, ColourRange, LaidAcross, bits_of_a_colour, reaches_ten, told_already};
+    use crate::{glow::Glow, node::chosen_from, picture::LaidAs};
 
     #[test]
-    fn a_picture_of_another_size_waits_for_the_beat_once_and_the_next_of_that_size_does_not() {
-        let screen = Size {
-            width: 1920,
-            height: 1080,
+    fn a_picture_of_another_size_or_format_waits_for_the_beat_once_and_the_next_like_it_does_not() {
+        let screen = LaidAs {
+            size: Size {
+                width: 1920,
+                height: 1080,
+            },
+            format: DmaBuf::XRGB2101010,
         };
-        let smaller = Size {
-            width: 1280,
-            height: 720,
+        let smaller = LaidAs {
+            size: Size {
+                width: 1280,
+                height: 720,
+            },
+            ..screen
+        };
+        let shallower = LaidAs {
+            format: DmaBuf::XRGB8888,
+            ..screen
         };
         let mut across = LaidAcross::default();
 
@@ -858,15 +915,21 @@ mod tests {
 
         assert!(across.is_kept_by(screen));
         assert!(!across.is_kept_by(smaller));
+        assert!(!across.is_kept_by(shallower));
 
         across.was_laid(smaller);
 
         assert!(across.is_kept_by(smaller));
         assert!(!across.is_kept_by(screen));
+
+        across.was_laid(shallower);
+
+        assert!(across.is_kept_by(shallower));
+        assert!(!across.is_kept_by(screen));
     }
 
     #[test]
-    fn a_screen_without_hdr_is_brought_back_to_eight_bits_where_another_left_it_lower() {
+    fn a_screen_is_sent_ten_bits_or_brought_back_to_eight_within_what_its_connector_takes() {
         assert_eq!(bits_of_a_colour(Some((6, 12)), false), Some(8));
         assert_eq!(bits_of_a_colour(Some((6, 16)), true), Some(10));
         assert_eq!(bits_of_a_colour(Some((6, 8)), true), Some(8));
@@ -874,6 +937,17 @@ mod tests {
         assert_eq!(bits_of_a_colour(Some((10, 12)), false), Some(10));
         assert_eq!(bits_of_a_colour(None, false), None);
         assert_eq!(bits_of_a_colour(None, true), None);
+    }
+
+    #[test]
+    fn ten_bits_are_sent_unless_the_connector_ends_below_them() {
+        for taken in [None, Some((6, 10)), Some((8, 12)), Some((8, 16))] {
+            assert!(reaches_ten(taken), "{taken:?}");
+        }
+
+        for taken in [(6, 6), (6, 8), (8, 8)] {
+            assert!(!reaches_ten(Some(taken)), "{taken:?}");
+        }
     }
 
     #[test]
