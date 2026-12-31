@@ -660,6 +660,14 @@ impl Settings {
                 unless_usual(&self.editor.uses_spaces, &usual.editor.uses_spaces),
             ),
             (
+                ["tasks", "each-core"],
+                unless_usual(&self.tasks.shows_each_core, &usual.tasks.shows_each_core),
+            ),
+            (
+                ["tasks", "tree"],
+                unless_usual(&self.tasks.is_a_tree, &usual.tasks.is_a_tree),
+            ),
+            (
                 ["pictures", "adjusted"],
                 unless_usual(&self.pictures.is_adjusted, &usual.pictures.is_adjusted),
             ),
@@ -1489,8 +1497,8 @@ mod tests {
         Notifications, Numbered, OfDay, Offered, OnDesktop, Opens, OpensAt, OwnText, Pace, Painted,
         Panel, Part, PictureFile, Pictures, Pointer, Power, Powers, Preferences, ProgramSound,
         Resampling, Rest, Rule, Ruled, Screen, ScreenWallpaper, Settings, SideBySide, Sorted,
-        Sound, Start, Strangers, Stroked, SuperAlone, SuperScroll, Switcher, Text, Tiles, Time,
-        TitleBars, TitleButtons, Touchpad, Turns, Typing, Varies, Wallpaper, When, WhenEmpty,
+        Sound, Start, Strangers, Stroked, SuperAlone, SuperScroll, Switcher, Tasks, Text, Tiles,
+        Time, TitleBars, TitleButtons, Touchpad, Turns, Typing, Varies, Wallpaper, When, WhenEmpty,
         Windows, X11Scale,
     };
 
@@ -1773,6 +1781,10 @@ mod tests {
                 zoom: 150,
                 tab_width: 8,
                 uses_spaces: false,
+            },
+            tasks: Tasks {
+                shows_each_core: true,
+                is_a_tree: true,
             },
             pictures: Pictures {
                 is_adjusted: false,

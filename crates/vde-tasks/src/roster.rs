@@ -90,8 +90,9 @@ impl Seen {
             graphics: self
                 .machine
                 .graphics
-                .and_then(|graphics| graphics.busy)
-                .unwrap_or_default(),
+                .iter()
+                .filter_map(|graphics| graphics.busy)
+                .fold(0.0, f32::max),
             disk: (self.machine.disk.inward + self.machine.disk.outward) as f32,
             network: (self.machine.network.inward + self.machine.network.outward) as f32,
         }

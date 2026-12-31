@@ -21,6 +21,14 @@ pub struct User {
     pub curve: Curve,
 }
 
+#[derive(Clone, Debug)]
+pub struct Core {
+    pub name: String,
+    pub number: String,
+    pub busy: String,
+    pub curve: Curve,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Row {
     top: i32,
@@ -251,6 +259,102 @@ pub fn large(curve: Curve, most: f32, told: Told) -> View {
     })
 }
 
+fn columns_for(cores: usize) -> usize {
+    const WIDTHS: [usize; 8] = [1, 2, 3, 4, 6, 8, 12, 16];
+    const MOST: usize = 16;
+
+    let wide_enough = || {
+        WIDTHS
+            .into_iter()
+            .filter(|columns| columns * columns >= cores)
+    };
+
+    wide_enough()
+        .find(|columns| cores.is_multiple_of(*columns))
+        .or_else(|| wide_enough().next())
+        .unwrap_or(MOST)
+}
+
+pub fn cores(all: Vec<Core>) -> View {
+    const TALL: f32 = 224.0;
+    const LEAST: f32 = 26.0;
+    const TALLEST: f32 = 100.0;
+    const BETWEEN: f32 = 6.0;
+
+    let columns = columns_for(all.len());
+    let rows = all.len().div_ceil(columns).max(1);
+    let gaps = BETWEEN * (rows - 1) as f32;
+
+    let each = ((TALL - gaps) / rows as f32).clamp(LEAST, TALLEST).floor();
+
+    let said = all
+        .iter()
+        .map(|core| format!("{} {}", core.name, core.busy))
+        .collect::<Vec<_>>()
+        .join(", ");
+
+    Element::Drawn(Drawn {
+        wide: None,
+        tall: each * rows as f32 + gaps,
+        draw: Rc::new(move |rect, on| {
+            let between = on.of(BETWEEN);
+            let wide = (rect.width + between) / columns as f32 - between;
+            let tall = on.of(each);
+
+            for (at, core) in all.iter().enumerate() {
+                let (row, column) = (at / columns, at % columns);
+                let left = rect.x + (wide + between) * column as f32;
+                let top = rect.y + (tall + between) * row as f32;
+
+                let place = Rect::new(
+                    left.round(),
+                    top.round(),
+                    (left + wide).round() - left.round(),
+                    tall.round(),
+                );
+
+                draw_a_core(core, place, on);
+            }
+        }),
+    })
+    .spoken(said)
+}
+
+fn draw_a_core(core: &Core, place: Rect, on: &mut Sketch<'_>) {
+    const WORDS: f32 = 18.0;
+    const BESIDE: f32 = 8.0;
+    const ROOM_FOR_BOTH: f32 = 72.0;
+
+    let (ground, line, faint, ink) = (on.wear.ground, on.wear.line, on.wear.faint, on.wear.text);
+    let (words, beside) = (on.of(WORDS), on.of(BESIDE));
+
+    on.fill(place, line, on.of(6.0));
+    on.fill(place.inset(on.thin()), ground, on.of(5.0));
+
+    let is_told_above = place.height >= 2.0 * words;
+    let graph = Rect::new(
+        place.x + on.of(4.0),
+        place.y + if is_told_above { words } else { on.of(3.0) },
+        place.width - on.of(8.0),
+        place.height - if is_told_above { words } else { on.of(3.0) } - on.of(4.0),
+    );
+
+    draw(&core.curve, 1.0, graph, on);
+
+    let told = Rect::new(
+        place.x + beside,
+        place.y + if is_told_above { on.of(2.0) } else { 0.0 },
+        place.width - 2.0 * beside,
+        if is_told_above { words } else { place.height },
+    );
+
+    on.right(told, &core.busy, Ink::of(ink, ground).small());
+
+    if place.width >= on.of(ROOM_FOR_BOTH) {
+        on.left(told, &core.number, Ink::of(faint, ground).small());
+    }
+}
+
 fn draw(curve: &Curve, most: f32, rect: Rect, on: &mut Sketch<'_>) {
     const THICK: f32 = 1.75;
     const BELOW: f32 = 0.05;
@@ -422,7 +526,7 @@ fn told_in_a_line(
 
 #[cfg(test)]
 mod tests {
-    use super::{Curve, Row, Stroke};
+    use super::{Curve, Row, Stroke, columns_for};
 
     fn covered(stroke: &Stroke) -> f32 {
         stroke
@@ -460,5 +564,18 @@ mod tests {
 
         assert!((covered(&slanted) - 2.0 * 2.0_f32.sqrt()).abs() < 0.2);
         assert!(slanted.rows.len() >= 3);
+    }
+
+    #[test]
+    fn cores_lie_in_even_rows_whatever_their_number() {
+        let rows = |cores: usize| (columns_for(cores), cores.div_ceil(columns_for(cores)));
+
+        assert_eq!(rows(1), (1, 1));
+        assert_eq!(rows(4), (2, 2));
+        assert_eq!(rows(8), (4, 2));
+        assert_eq!(rows(10), (4, 3));
+        assert_eq!(rows(16), (4, 4));
+        assert_eq!(rows(24), (6, 4));
+        assert_eq!(rows(128), (16, 8));
     }
 }

@@ -7,11 +7,7 @@ use std::{
 };
 
 use super::{Load, Reader};
-use crate::{
-    belongs::Belongs,
-    machine::{Flow, Graphics},
-    process::Process,
-};
+use crate::{belongs::Belongs, graphics::Engine, machine::Flow, process::Process};
 
 struct Made {
     root: PathBuf,
@@ -29,7 +25,7 @@ impl Made {
         fs::create_dir_all(root.join("sys")).unwrap();
 
         let mut made = Self {
-            reader: Reader::below(root.join("proc"), root.join("sys")),
+            reader: Reader::below(["proc", "sys", "share"].map(|name| root.join(name))),
             root,
             begun: Instant::now(),
         };
@@ -53,6 +49,17 @@ impl Made {
             "proc/stat",
             &format!("cpu {busy} 0 0 {idle}\ncpu0 {busy} 0 0 {idle}\n"),
         );
+    }
+
+    fn has_a_card(&mut self, name: &str, address: &str) {
+        let (card, device) = (
+            self.root.join("sys/class/drm").join(name),
+            self.root.join("sys/devices").join(address),
+        );
+
+        fs::create_dir_all(&card).unwrap();
+        fs::create_dir_all(&device).unwrap();
+        symlink(device, card.join("device")).unwrap();
     }
 
     fn has_a_process(&mut self, pid: u32, name: &str, ticks: u64) {
@@ -185,7 +192,7 @@ fn what_a_program_draws_is_found_a_moment_after_it_is_first_seen() {
         made.puts(
             "proc/5/fdinfo/9",
             &format!(
-                "drm-client-id: 4\ndrm-pdev: 0\ndrm-resident-vram: 8 KiB\ndrm-engine-gfx: {spent} ns\n"
+                "drm-client-id: 4\ndrm-pdev: 0000:03:00.0\ndrm-resident-vram: 8 KiB\ndrm-engine-gfx: {spent} ns\n"
             ),
         );
     };
@@ -195,8 +202,9 @@ fn what_a_program_draws_is_found_a_moment_after_it_is_first_seen() {
     fs::create_dir_all(made.root.join("proc/5/fd")).unwrap();
     symlink("/dev/dri/renderD128", made.root.join("proc/5/fd/9")).unwrap();
     symlink("/dev/null", made.root.join("proc/5/fd/0")).unwrap();
-    made.puts("sys/class/drm/card1/device/mem_info_vram_used", "7\n");
-    made.puts("sys/class/drm/card1/device/mem_info_vram_total", "70\n");
+    made.has_a_card("card1", "0000:03:00.0");
+    made.puts("sys/devices/0000:03:00.0/mem_info_vram_used", "7\n");
+    made.puts("sys/devices/0000:03:00.0/mem_info_vram_total", "70\n");
     made.puts(
         "sys/class/drm/card1-DP-1/device/mem_info_vram_total",
         "900\n",
@@ -210,14 +218,86 @@ fn what_a_program_draws_is_found_a_moment_after_it_is_first_seen() {
     let load = made.read_after(2);
 
     assert_eq!(of(&load, 5).graphics.unwrap().busy, 0.25);
+
+    let [card] = &load.machine.graphics[..] else {
+        panic!("{:?}", load.machine.graphics);
+    };
+
     assert_eq!(
-        load.machine.graphics,
-        Some(Graphics {
-            busy: Some(0.25),
-            used: Some(7),
-            total: Some(70),
-        })
+        (card.busy, card.used, card.total),
+        (Some(0.25), Some(7), Some(70))
     );
+    assert_eq!(card.engines[0], (Engine::Drawing, 0.25));
+    assert_eq!(card.engines.len(), Engine::ALL.len());
+}
+
+#[test]
+fn a_card_tells_its_warmth_and_one_that_sleeps_is_not_woken_to_be_asked() {
+    let mut made = Made::new("cards");
+
+    made.has_a_card("card0", "0000:01:00.0");
+    made.has_a_card("card1", "0000:03:00.0");
+    made.puts("sys/devices/0000:01:00.0/vendor", "0x10de\n");
+    made.puts(
+        "sys/devices/0000:01:00.0/power/runtime_status",
+        "suspended\n",
+    );
+    made.puts("sys/devices/0000:01:00.0/mem_info_vram_total", "900\n");
+    made.puts("sys/devices/0000:03:00.0/vendor", "0x1002\n");
+    made.puts("sys/devices/0000:03:00.0/device", "0x7480\n");
+    made.puts("sys/devices/0000:03:00.0/revision", "0xcf\n");
+    made.puts("sys/devices/0000:03:00.0/gpu_busy_percent", "40\n");
+    made.puts("sys/devices/0000:03:00.0/mem_info_vram_total", "70\n");
+    made.puts(
+        "sys/devices/0000:03:00.0/hwmon/hwmon4/temp1_input",
+        "43000\n",
+    );
+    made.puts(
+        "sys/devices/0000:03:00.0/hwmon/hwmon4/power1_average",
+        "22500000\n",
+    );
+    made.puts(
+        "sys/devices/0000:03:00.0/hwmon/hwmon4/freq1_input",
+        "2400000000\n",
+    );
+    made.puts(
+        "share/libdrm/amdgpu.ids",
+        "7480,\tCF,\tAMD Radeon RX 7600\n",
+    );
+
+    let cards = made.read_after(0).machine.graphics;
+
+    assert_eq!(&*cards[0].name, "AMD Radeon RX 7600");
+    assert_eq!(cards[0].busy, Some(0.4));
+    assert_eq!(cards[0].warmth, Some(43.0));
+    assert_eq!(cards[0].power, Some(22.5));
+    assert_eq!(cards[0].clock, Some(2_400_000_000));
+    assert_eq!(&*cards[1].name, "NVIDIA");
+    assert!(cards[1].is_asleep);
+    assert_eq!(cards[1].total, None);
+}
+
+#[test]
+fn a_processor_tells_how_fast_and_how_warm_it_is() {
+    let mut made = Made::new("chip");
+
+    made.puts(
+        "proc/cpuinfo",
+        "model name\t: AMD Ryzen 7 7800X3D 8-Core Processor\n",
+    );
+    made.puts(
+        "sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq",
+        "4200000\n",
+    );
+    made.puts("sys/class/hwmon/hwmon1/name", "nvme\n");
+    made.puts("sys/class/hwmon/hwmon2/name", "k10temp\n");
+    made.puts("sys/class/hwmon/hwmon2/temp1_input", "51250\n");
+
+    let machine = made.read_after(0).machine;
+
+    assert_eq!(&*machine.processor_name, "AMD Ryzen 7 7800X3D");
+    assert_eq!(machine.clock, Some(4_200_000_000));
+    assert_eq!(machine.warmth, Some(51.25));
 }
 
 #[test]

@@ -5,16 +5,18 @@ use std::{
 };
 
 use vde_load::{
-    Belongs, Drawn, Flow, Graphics, Key as Led, Load, Machine, Memory, Process, Program, State, Who,
+    Belongs, Drawn, Engine, Flow, Graphics, Key as Led, Load, Machine, Memory, Process, Program,
+    State, Who,
 };
 use vde_programs::Entry;
 
 use crate::{
+    app::Tasks,
     graph::Curve,
     naming::Resource,
     roster::{Group, Key, Pane, Seen, Task, grouped, numbers_of},
     services::{Service, Standing},
-    tree::rows_of,
+    tree::{as_a_tree, listed},
     words,
 };
 
@@ -203,17 +205,33 @@ pub fn seen(at: Instant, second: u32) -> Seen {
         is_measured: true,
         machine: Machine {
             processor: whole.processor,
-            cores: vec![0.3; 8],
+            cores: (0..16)
+                .map(|core| (0.6 * wave(3.0 + core as f32 * 0.7)).powi(2) + 0.02)
+                .collect(),
             memory: Memory {
                 used: 9_800_000_000 + (wave(20.0) * 4e8) as u64,
                 total: 16 * GIGABYTE,
                 ..Memory::default()
             },
-            graphics: Some(Graphics {
+            processor_name: Arc::from("Arden 7 8-Core"),
+            clock: Some(4_200_000_000),
+            warmth: Some(54.0),
+            graphics: vec![Graphics {
+                name: Arc::from("Lumen RX 76"),
                 busy: Some(0.22 * (0.5 + wave(7.0))),
                 used: Some(31 * GIGABYTE / 10),
                 total: Some(8 * GIGABYTE),
-            }),
+                warmth: Some(43.0),
+                clock: Some(2_400_000_000),
+                power: Some(64.0),
+                engines: vec![
+                    (Engine::Drawing, 0.22 * (0.5 + wave(7.0))),
+                    (Engine::Video, 0.08),
+                    (Engine::Computing, 0.0),
+                    (Engine::Copying, 0.01),
+                ],
+                ..Graphics::default()
+            }],
             disk: Flow {
                 inward: f64::from(48e6 * wave(2.3)),
                 outward: 3e6,
@@ -362,8 +380,13 @@ fn the_tree_shows_children_below_their_parent_until_it_is_folded() {
     let ranks: HashMap<Who, usize> = HashMap::from([(all[1].who, 0), (all[3].who, 1)]);
 
     let shown = |folded: &HashSet<Who>, sought: &str| -> Vec<(u32, usize)> {
-        rows_of(&processes, &ranks, folded, sought)
-            .into_iter()
+        let rows = if sought.is_empty() {
+            as_a_tree(&processes, &ranks, folded)
+        } else {
+            listed(&processes, &ranks, sought)
+        };
+
+        rows.into_iter()
             .map(|row| (row.who.pid, row.depth))
             .collect()
     };
@@ -403,4 +426,30 @@ fn a_program_is_kept_together_by_what_the_engine_found() {
     let found = programs(vec![of("heron", process(10, 1, "heron"))]);
 
     assert_eq!(found[0].key, Led::Group("/heron".to_owned()));
+}
+
+#[test]
+fn processes_are_listed_by_what_they_use_until_the_tree_is_asked_for() {
+    let seen = seen(Instant::now(), 0);
+    let all: Vec<&Process> = seen.processes().collect();
+    let ranks = all
+        .iter()
+        .rev()
+        .enumerate()
+        .map(|(rank, process)| (process.who, rank))
+        .collect();
+    let backwards: Vec<Who> = all.iter().rev().map(|process| process.who).collect();
+    let mut app = Tasks::default();
+
+    app.ranks = ranks;
+
+    let rows = app.rows_among(&all, "");
+
+    assert_eq!(rows.iter().map(|row| row.who).collect::<Vec<_>>(), backwards);
+    assert!(rows.iter().all(|row| row.depth == 0 && !row.has_children));
+
+    app.choices.is_a_tree = true;
+
+    assert!(app.rows_among(&all, "").iter().any(|row| row.depth > 0));
+    assert!(app.rows_among(&all, "fish").iter().all(|row| row.depth == 0));
 }

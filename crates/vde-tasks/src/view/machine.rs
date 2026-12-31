@@ -1,25 +1,30 @@
 use std::{rc::Rc, time::Duration};
 
-use vde_load::Moment;
+use vde_load::{Graphics, Moment};
 use vde_toolkit::{
     Area, Choice, Element, Ground, Tone, Way,
     widgets::{Icon, Size},
 };
 use vde_words::sized;
 
-use super::warning;
+use super::{SIDEBAR, warning};
 use crate::{
     app::{Message, Page, Span, Tasks},
-    graph::{Curve, Told, User, large, most_of, small as small_graph},
-    naming::{Resource, clock_ago, lasting},
-    parts::{View, button, fill, fixed, picture_of, rail, small, text, title},
+    graph::{Core, Curve, Told, User, cores, large, most_of, small as small_graph},
+    naming::{
+        Resource, clock_ago, clock_told, engine_told, lasting, power_told, share_told, warmth_told,
+    },
+    parts::{View, button, drops, entry, fill, fixed, picture_of, rail, small, text, title},
     words,
 };
 
 pub fn view(app: &Tasks) -> View {
+    const ROOM_FOR_ALL_OF_THE_HEAD: f32 = 520.0;
+
+    let has_room = app.width - app.grown_by_the_text(SIDEBAR) >= ROOM_FOR_ALL_OF_THE_HEAD;
     let mut head = vec![fill("title", title(words::this_computer()))];
 
-    if !app.seen.on_for.is_zero() {
+    if !app.seen.on_for.is_zero() && has_room {
         head.push(small(words::on_for(lasting(app.seen.on_for)), Tone::Faint));
     }
 
@@ -33,7 +38,7 @@ pub fn view(app: &Tasks) -> View {
 
     let there: Vec<Resource> = Resource::ALL
         .into_iter()
-        .filter(|resource| *resource != Resource::Graphics || app.seen.machine.graphics.is_some())
+        .filter(|resource| *resource != Resource::Graphics || app.has_graphics())
         .collect();
 
     match app.grown {
@@ -128,8 +133,8 @@ fn below_the_number(app: &Tasks, resource: Resource) -> String {
 
         Resource::Graphics => machine
             .graphics
-            .and_then(|graphics| Some((graphics.used?, graphics.total?)))
-            .map(|(used, total)| words::used_of(sized(used), sized(total)))
+            .get(app.card)
+            .map(told_of_the_card)
             .unwrap_or_default(),
 
         Resource::Disk => app
@@ -288,7 +293,12 @@ fn grown_card(app: &Tasks, resource: Resource) -> View {
     const USERS: usize = 12;
 
     let long = app.span.long();
-    let curve = Curve::of(&past_of(app), resource, long);
+    let past = match (resource, app.cards.get(app.card)) {
+        (Resource::Graphics, Some(card)) => card.of_the_last(long, app.seen.at),
+        _ => past_of(app),
+    };
+
+    let curve = Curve::of(&past, resource, long);
     let most = most_of(resource, &curve, whole_of(app));
 
     let users: Vec<User> = app
@@ -321,6 +331,7 @@ fn grown_card(app: &Tasks, resource: Resource) -> View {
             small(
                 [number_told(app, resource), below_the_number(app, resource)]
                     .into_iter()
+                    .take(if resource == Resource::Graphics { 1 } else { 2 })
                     .filter(|told| !told.is_empty())
                     .collect::<Vec<_>>()
                     .join(if resource == Resource::Memory {
@@ -334,8 +345,13 @@ fn grown_card(app: &Tasks, resource: Resource) -> View {
         spans(app),
         Element::bar_button(Icon::Above, Some(Message::Grows(None))).told(words::smaller()),
     ]);
+    let shows_each_core = resource == Resource::Processor && app.choices.shows_each_core;
     let axis = Element::row(vec![
-        fixed("axis-room", 56.0, Element::gap(1.0)),
+        fixed(
+            "axis-room",
+            if shows_each_core { 1.0 } else { 56.0 },
+            Element::gap(1.0),
+        ),
         fill(
             "axis-begin",
             small(words::ago(app.span.name()), Tone::Faint),
@@ -343,15 +359,248 @@ fn grown_card(app: &Tasks, resource: Resource) -> View {
         small(words::now(), Tone::Faint),
     ]);
 
+    let graph = if shows_each_core {
+        each_core(app)
+    } else {
+        large(curve, most, told)
+    };
+
+    let mut all = vec![head];
+
+    all.extend(what_it_is(app, resource));
+    all.extend([Element::gap(4.0), graph, axis]);
+
+    if let Some(facts) = facts_in_a_row(app, resource) {
+        all.extend([Element::gap(6.0), facts]);
+    }
+
+    if let Some(engines) = engines(app).filter(|_| resource == Resource::Graphics) {
+        all.extend([Element::gap(4.0), engines]);
+    }
+
     Area {
         ground: Ground::Card,
         around: (14.0, 10.0),
-        ..Area::of(
-            format!("grown:{resource:?}"),
-            Element::close(vec![head, large(curve, most, told), axis]),
-        )
+        ..Area::of(format!("grown:{resource:?}"), Element::close(all))
     }
     .into()
+}
+
+fn told_of_the_card(card: &Graphics) -> String {
+    if card.is_asleep {
+        return words::is_asleep().to_owned();
+    }
+
+    let used = card.used.zip(card.total);
+
+    used.map(|(used, total)| words::used_of(sized(used), sized(total)))
+        .into_iter()
+        .chain(card.warmth.map(warmth_told))
+        .collect::<Vec<_>>()
+        .join(" \u{b7} ")
+}
+
+fn each_core(app: &Tasks) -> View {
+    let long = app.span.long();
+
+    let all = app
+        .cores
+        .iter()
+        .zip(&app.seen.machine.cores)
+        .enumerate()
+        .map(|(at, (past, busy))| Core {
+            name: words::core_numbered(at.to_string()),
+            number: at.to_string(),
+            busy: if app.seen.is_measured {
+                share_told(*busy)
+            } else {
+                String::new()
+            },
+            curve: Curve::of(
+                &past.of_the_last(long, app.seen.at),
+                Resource::Processor,
+                long,
+            ),
+        })
+        .collect();
+
+    cores(all)
+}
+
+fn what_it_is(app: &Tasks, resource: Resource) -> Option<View> {
+    let machine = &app.seen.machine;
+
+    match resource {
+        Resource::Processor => {
+            let choices = [
+                (words::all_cores_together(), false),
+                (words::each_core(), true),
+            ]
+            .map(|(name, shows_each)| Choice {
+                text: name.to_owned(),
+                tone: Tone::Plain,
+                means: Message::ShowsEachCore(shows_each),
+            })
+            .into();
+
+            Some(Element::row(vec![
+                fill(
+                    "processor-name",
+                    small(&*machine.processor_name, Tone::Faint),
+                ),
+                fixed(
+                    "each-core",
+                    app.grown_by_the_text(196.0),
+                    Element::Segmented(choices, Some(usize::from(app.choices.shows_each_core))),
+                ),
+            ]))
+        }
+
+        Resource::Graphics if machine.graphics.len() > 1 => {
+            let cards = machine
+                .graphics
+                .iter()
+                .enumerate()
+                .map(|(at, card)| {
+                    let sign = if at == app.card {
+                        Icon::Check
+                    } else {
+                        Icon::Blank
+                    };
+
+                    entry(sign, &*card.name, Message::ShowsTheCard(at))
+                })
+                .collect();
+            let shown = machine.graphics.get(app.card)?;
+
+            Some(Element::row(vec![
+                drops(&*shown.name, vec![cards]),
+                Element::Spread,
+            ]))
+        }
+
+        Resource::Graphics => machine
+            .graphics
+            .first()
+            .filter(|card| !card.name.is_empty())
+            .map(|card| small(&*card.name, Tone::Faint)),
+
+        _ => None,
+    }
+}
+
+fn facts(app: &Tasks, resource: Resource) -> Vec<(&'static str, String)> {
+    let machine = &app.seen.machine;
+    let flow = |amount: f64| resource.told(amount as f32);
+    let known = |all: Vec<(&'static str, Option<String>)>| {
+        all.into_iter()
+            .filter_map(|(name, told)| Some((name, told?)))
+            .collect()
+    };
+
+    match resource {
+        Resource::Processor => known(vec![
+            (words::speed(), machine.clock.map(clock_told)),
+            (words::temperature(), machine.warmth.map(warmth_told)),
+        ]),
+
+        Resource::Memory => {
+            let memory = machine.memory;
+
+            known(vec![
+                (
+                    words::available(),
+                    Some(sized(memory.total.saturating_sub(memory.used))),
+                ),
+                (
+                    words::in_swap(),
+                    (memory.swap > 0)
+                        .then(|| words::used_of(sized(memory.swapped), sized(memory.swap))),
+                ),
+            ])
+        }
+
+        Resource::Graphics => machine
+            .graphics
+            .get(app.card)
+            .map_or_else(Vec::new, |card| {
+                known(vec![
+                    (
+                        words::memory_of_the_card(),
+                        card.used
+                            .zip(card.total)
+                            .map(|(used, total)| words::used_of(sized(used), sized(total))),
+                    ),
+                    (
+                        words::speed(),
+                        card.clock.filter(|clock| *clock > 0).map(clock_told),
+                    ),
+                    (words::temperature(), card.warmth.map(warmth_told)),
+                    (words::power_drawn(), card.power.map(power_told)),
+                ])
+            }),
+
+        Resource::Disk if app.seen.is_measured => vec![
+            (words::reading(), flow(machine.disk.inward)),
+            (words::writing(), flow(machine.disk.outward)),
+        ],
+
+        Resource::Network if app.seen.is_measured => vec![
+            (words::received(), flow(machine.network.inward)),
+            (words::sent(), flow(machine.network.outward)),
+        ],
+
+        Resource::Disk | Resource::Network => Vec::new(),
+    }
+}
+
+fn facts_in_a_row(app: &Tasks, resource: Resource) -> Option<View> {
+    let told: Vec<View> = facts(app, resource)
+        .into_iter()
+        .map(|(name, told)| {
+            fill(
+                format!("fact:{name}"),
+                Element::Several(
+                    Way::Flush,
+                    vec![
+                        small(name, Tone::Faint),
+                        text(told, Size::Plain, Tone::Plain, true),
+                    ],
+                ),
+            )
+        })
+        .collect();
+
+    (!told.is_empty()).then(|| Element::row(told))
+}
+
+fn engines(app: &Tasks) -> Option<View> {
+    let card = app.seen.machine.graphics.get(app.card)?;
+    let all: Vec<View> = card
+        .engines
+        .iter()
+        .map(|(engine, busy)| {
+            let name = engine_told(*engine);
+
+            fill(
+                format!("engine:{engine:?}"),
+                Element::Several(
+                    Way::Flush,
+                    vec![
+                        Element::row(vec![
+                            fill(format!("engine-name:{engine:?}"), small(name, Tone::Faint)),
+                            small(share_told(*busy), Tone::Plain),
+                        ]),
+                        Element::gap(2.0),
+                        rail(*busy),
+                        Element::gap(4.0),
+                    ],
+                ),
+            )
+        })
+        .collect();
+
+    (!all.is_empty()).then(|| Element::row(all))
 }
 
 fn using_the_most(app: &Tasks, resource: Resource) -> Vec<View> {

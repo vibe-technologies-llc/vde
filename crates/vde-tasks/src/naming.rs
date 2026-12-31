@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
 use vde_dates::Dates;
-use vde_load::{Moment, Process};
+use vde_load::{Engine, Moment, Process};
 use vde_words::{common, numbers, sized};
 
 use crate::words;
@@ -75,6 +75,27 @@ impl Resource {
         } else {
             self.told(amount)
         }
+    }
+}
+
+pub fn clock_told(hertz: u64) -> String {
+    words::gigahertz(numbers().decimal(hertz as f64 / 1e9, 1))
+}
+
+pub fn warmth_told(degrees: f32) -> String {
+    words::degrees(numbers().decimal(degrees.into(), 0))
+}
+
+pub fn power_told(watts: f32) -> String {
+    words::watts(numbers().decimal(watts.into(), 0))
+}
+
+pub fn engine_told(engine: Engine) -> &'static str {
+    match engine {
+        Engine::Drawing => words::drawing(),
+        Engine::Video => words::video(),
+        Engine::Computing => words::computing(),
+        Engine::Copying => words::copying(),
     }
 }
 

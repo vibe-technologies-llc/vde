@@ -207,6 +207,11 @@ pub fn rail(share: f32) -> View {
             let full = (rect.width * share.clamp(0.0, 1.0)).max(rect.height);
 
             on.fill(rect, ground, round);
+
+            if share <= 0.0 {
+                return;
+            }
+
             on.fill(
                 Rect {
                     width: full,
@@ -220,7 +225,19 @@ pub fn rail(share: f32) -> View {
 }
 
 pub fn cell(told: String, wide: f32, tone: Tone, is_bold: bool) -> View {
+    cell_with_a_sign(told, wide, tone, is_bold, None)
+}
+
+pub fn cell_with_a_sign(
+    told: String,
+    wide: f32,
+    tone: Tone,
+    is_bold: bool,
+    sign: Option<Icon>,
+) -> View {
     const TALL: f32 = 20.0;
+    const SIGN: f32 = 12.0;
+    const BETWEEN: f32 = 4.0;
 
     let said = told.clone();
 
@@ -228,11 +245,23 @@ pub fn cell(told: String, wide: f32, tone: Tone, is_bold: bool) -> View {
         wide: Some(wide),
         tall: TALL,
         draw: Rc::new(move |rect, on| {
-            let ink = Ink::of(colour_of(tone, on.wear), on.wear.raised)
-                .small()
-                .bold_if(is_bold);
+            let (colour, behind) = (colour_of(tone, on.wear), on.wear.raised);
 
-            on.right(rect, &told, ink);
+            let ink = Ink::of(colour, behind).small().bold_if(is_bold);
+
+            let taken = on.right(rect, &told, ink);
+
+            if let Some(sign) = sign {
+                let side = on.of(SIGN);
+                let beside = Rect::new(
+                    rect.right() - taken - on.of(BETWEEN) - side,
+                    rect.y,
+                    side,
+                    rect.height,
+                );
+
+                on.icon_within(beside, SIGN, sign, colour, behind);
+            }
         }),
     })
     .spoken(said)

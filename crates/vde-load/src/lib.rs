@@ -1,4 +1,6 @@
 mod belongs;
+mod cards;
+mod chip;
 mod error;
 mod graphics;
 mod held;
@@ -11,7 +13,7 @@ mod reader;
 pub use crate::{
     belongs::Belongs,
     error::{Error, Result},
-    graphics::Drawn,
+    graphics::{Drawn, Engine},
     held::Held,
     machine::{Flow, Graphics, Machine, Memory},
     past::{Moment, Past},

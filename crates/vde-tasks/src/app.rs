@@ -11,11 +11,11 @@ use std::{
 
 use vde_core::{Chord, Key as Pressed, KeyEvent, Modifiers, Picture};
 use vde_dates::Dates;
-use vde_load::{Error, Past, Process, State, Who};
+use vde_load::{Error, Moment, Past, Process, State, Who};
 use vde_programs::{Dress, own_icons};
 use vde_toolkit::{
-    About, Alone, App, AskedAgain, Command, Desk, Element, Heeded, Input,
-    config::Settings,
+    About, Alone, App, AskedAgain, Command, Desk, Element, Heeded, Input, Resting,
+    config::{self, Settings},
     own_name,
     theme::Appearance,
     wayland::{OpenWindow, tell_of_the_open_windows},
@@ -28,6 +28,7 @@ use crate::{
     naming::{Resource, called},
     roster::{Key, Pane, Seen, Task},
     services::{self, Order, Service, Standing},
+    tree::{Row, as_a_tree, listed},
     view,
     watch::{self, Nudge},
     words,
@@ -70,6 +71,9 @@ pub enum Message {
     SortsByName,
     Grows(Option<Resource>),
     Lasts(Span),
+    ShowsEachCore(bool),
+    ShowsTheCard(usize),
+    IsATree(bool),
     Folds(Who),
     LaysOpen(Who),
     Searches(String),
@@ -111,6 +115,13 @@ pub struct Tasks {
     pub dates: Dates,
     pub past: Past,
     pub pasts: HashMap<Key, Past>,
+    pub cores: Vec<Past>,
+    pub cards: Vec<Past>,
+    pub card: usize,
+    pub choices: config::Tasks,
+    pub width: f32,
+    keeps: Option<Resting<config::Tasks>>,
+    moved_at: Option<Instant>,
     windows: Vec<OpenWindow>,
     waits_for: HashSet<Key>,
     sorted_at: Option<Instant>,
@@ -147,6 +158,26 @@ impl Tasks {
         Self {
             alone,
             ..Self::default()
+        }
+    }
+
+    pub const fn has_graphics(&self) -> bool {
+        !self.seen.machine.graphics.is_empty()
+    }
+
+    pub fn rows_among(&self, processes: &[&Process], sought: &str) -> Vec<Row> {
+        if self.choices.is_a_tree && sought.trim().is_empty() {
+            as_a_tree(processes, &self.ranks, &self.folded)
+        } else {
+            listed(processes, &self.ranks, sought)
+        }
+    }
+
+    fn chooses(&mut self, choices: config::Tasks) {
+        self.choices = choices;
+
+        if let Some(keeps) = &self.keeps {
+            keeps.keep(choices);
         }
     }
 
@@ -227,6 +258,20 @@ impl Tasks {
         self.past.gains(seen.at, seen.numbers());
         self.pasts.retain(|key, _| seen.task(key).is_some());
 
+        let machine = &seen.machine;
+        let cores = machine.cores.iter().map(|busy| Moment {
+            processor: *busy,
+            ..Moment::default()
+        });
+        let cards = machine.graphics.iter().map(|card| Moment {
+            graphics: card.busy.unwrap_or_default(),
+            ..Moment::default()
+        });
+
+        all_gain(&mut self.cores, seen.at, cores);
+        all_gain(&mut self.cards, seen.at, cards);
+        self.card = self.card.min(self.cards.len().saturating_sub(1));
+
         for task in &seen.tasks {
             self.pasts
                 .entry(task.key.clone())
@@ -237,6 +282,7 @@ impl Tasks {
 
     fn sorts_now_and_then(&mut self) {
         const EVERY: Duration = Duration::from_secs(5);
+        const STILL_FOR: Duration = Duration::from_secs(2);
 
         let there: HashSet<&Key> = self.seen.tasks.iter().map(|task| &task.key).collect();
 
@@ -257,7 +303,9 @@ impl Tasks {
             .sorted_at
             .is_none_or(|at| self.seen.at.saturating_duration_since(at) >= EVERY);
 
-        if is_due && !self.is_over_the_list {
+        let is_being_pointed_at = self.moved_at.is_some_and(|at| at.elapsed() < STILL_FOR);
+
+        if is_due && !self.is_over_the_list && !is_being_pointed_at {
             self.sorts();
             self.sorted_at = self.seen.is_measured.then_some(self.seen.at);
         }
@@ -534,6 +582,19 @@ impl App for Tasks {
         self.asked_at = Some(Instant::now());
 
         let windows = desk.post();
+
+        self.keeps = (!cfg!(test)).then(|| {
+            Resting::after(Duration::from_millis(100), |choices: Vec<config::Tasks>| {
+                let Some(latest) = choices.last().copied() else {
+                    return;
+                };
+
+                if let Err(error) = Settings::change(|settings| settings.tasks = latest) {
+                    eprintln!("vde-tasks: the settings are not written: {error}");
+                }
+            })
+        });
+
         let is_told =
             tell_of_the_open_windows(move |open| windows.send(Message::Windows(open.windows)));
 
@@ -553,6 +614,7 @@ impl App for Tasks {
 
     fn settled(&mut self, settings: &Settings, _: &mut Desk<Message>) {
         self.text_share = settings.text_of(&own_name()).share() as f32;
+        self.choices = settings.tasks;
         self.dates = Dates::of_the_person(settings.time.hours);
         self.dress = Dress {
             theme: settings.icons.theme.clone(),
@@ -561,6 +623,10 @@ impl App for Tasks {
             accent: Some(settings.accent_on_dark()),
         };
         self.nudge(Nudge::Dressed(self.dress.clone()));
+    }
+
+    fn is_fitted(&mut self, width: f32, _: f32) -> bool {
+        std::mem::replace(&mut self.width, width) != width
     }
 
     fn hears(
@@ -577,6 +643,7 @@ impl App for Tasks {
                 let edge = measure.of(self.grown_by_the_text(view::SIDEBAR));
 
                 self.is_over_the_list = at.is_some_and(|(x, _)| x < edge);
+                self.moved_at = at.map(|_| Instant::now());
                 self.pointed = at.filter(|_| !self.is_over_the_list);
 
                 if self.grown.is_some() {
@@ -649,6 +716,18 @@ impl App for Tasks {
 
             Message::Grows(resource) => self.grown = resource,
             Message::Lasts(span) => self.span = span,
+
+            Message::ShowsEachCore(shows_each_core) => self.chooses(config::Tasks {
+                shows_each_core,
+                ..self.choices
+            }),
+
+            Message::IsATree(is_a_tree) => self.chooses(config::Tasks {
+                is_a_tree,
+                ..self.choices
+            }),
+
+            Message::ShowsTheCard(card) => self.card = card,
 
             Message::Folds(who) => {
                 if !self.folded.remove(&who) {
@@ -742,6 +821,14 @@ pub fn victim_of_a_process(process: &Process) -> Victim {
 
 pub fn is_paused(process: &Process) -> bool {
     process.state == State::IsPaused
+}
+
+fn all_gain(pasts: &mut Vec<Past>, at: Instant, moments: impl ExactSizeIterator<Item = Moment>) {
+    pasts.resize_with(moments.len(), Past::default);
+
+    for (past, moment) in pasts.iter_mut().zip(moments) {
+        past.gains(at, moment);
+    }
 }
 
 fn asks_to_end(victim: Victim, desk: &mut Desk<Message>) {

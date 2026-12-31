@@ -12,18 +12,35 @@ pub struct Row {
     pub is_folded: bool,
 }
 
-pub fn rows_of(
+pub fn listed(processes: &[&Process], ranks: &HashMap<Who, usize>, sought: &str) -> Vec<Row> {
+    let sought = sought.trim().to_lowercase();
+    let mut found: Vec<&&Process> = processes
+        .iter()
+        .filter(|process| sought.is_empty() || is_found_by(process, &sought))
+        .collect();
+
+    found.sort_by_key(|process| {
+        (
+            ranks.get(&process.who).copied().unwrap_or(usize::MAX),
+            process.who,
+        )
+    });
+    found
+        .into_iter()
+        .map(|process| Row {
+            who: process.who,
+            depth: 0,
+            has_children: false,
+            is_folded: false,
+        })
+        .collect()
+}
+
+pub fn as_a_tree(
     processes: &[&Process],
     ranks: &HashMap<Who, usize>,
     folded: &HashSet<Who>,
-    sought: &str,
 ) -> Vec<Row> {
-    let sought = sought.trim().to_lowercase();
-
-    if !sought.is_empty() {
-        return found_among(processes, ranks, &sought);
-    }
-
     let there: HashSet<u32> = processes.iter().map(|process| process.who.pid).collect();
     let mut below: HashMap<u32, Vec<&Process>> = HashMap::new();
     let mut tops: Vec<&Process> = Vec::new();
@@ -71,32 +88,11 @@ pub fn rows_of(
     rows
 }
 
-fn found_among(processes: &[&Process], ranks: &HashMap<Who, usize>, sought: &str) -> Vec<Row> {
-    let mut found: Vec<&&Process> = processes
-        .iter()
-        .filter(|process| {
-            called(process).to_lowercase().contains(sought)
-                || process.who.pid.to_string().starts_with(sought)
-                || process
-                    .command
-                    .iter()
-                    .any(|word| word.to_lowercase().contains(sought))
-        })
-        .collect();
-
-    found.sort_by_key(|process| {
-        (
-            ranks.get(&process.who).copied().unwrap_or(usize::MAX),
-            process.who,
-        )
-    });
-    found
-        .into_iter()
-        .map(|process| Row {
-            who: process.who,
-            depth: 0,
-            has_children: false,
-            is_folded: false,
-        })
-        .collect()
+fn is_found_by(process: &Process, sought: &str) -> bool {
+    called(process).to_lowercase().contains(sought)
+        || process.who.pid.to_string().starts_with(sought)
+        || process
+            .command
+            .iter()
+            .any(|word| word.to_lowercase().contains(sought))
 }

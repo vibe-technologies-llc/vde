@@ -1,4 +1,6 @@
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
+
+use crate::graphics::Engine;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Flow {
@@ -14,19 +16,28 @@ pub struct Memory {
     pub swap: u64,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Graphics {
+    pub name: Arc<str>,
+    pub is_asleep: bool,
     pub busy: Option<f32>,
     pub used: Option<u64>,
     pub total: Option<u64>,
+    pub warmth: Option<f32>,
+    pub clock: Option<u64>,
+    pub power: Option<f32>,
+    pub engines: Vec<(Engine, f32)>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Machine {
     pub processor: f32,
+    pub processor_name: Arc<str>,
     pub cores: Vec<f32>,
+    pub clock: Option<u64>,
+    pub warmth: Option<f32>,
     pub memory: Memory,
-    pub graphics: Option<Graphics>,
+    pub graphics: Vec<Graphics>,
     pub disk: Flow,
     pub network: Flow,
 }

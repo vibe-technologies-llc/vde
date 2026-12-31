@@ -12,7 +12,6 @@ use crate::{
     naming::{Resource, began_at},
     parts::{View, button, card, dangerous, fill, picture_of, small, text, title},
     roster::{Key, Pane, Task},
-    tree::rows_of,
     words,
 };
 
@@ -120,7 +119,7 @@ fn tiles(app: &Tasks, task: &Task) -> View {
         Resource::Disk,
     ]
     .into_iter()
-    .filter(|resource| *resource != Resource::Graphics || app.seen.machine.graphics.is_some())
+    .filter(|resource| *resource != Resource::Graphics || app.has_graphics())
     .map(|resource| {
         let curve = Curve::of(&past, resource, long);
         let most = match resource {
@@ -198,11 +197,11 @@ fn window(task: &Task, pane: &Pane) -> View {
 
 fn table(app: &Tasks, task: &Task) -> View {
     let own: Vec<&Process> = task.processes.iter().collect();
-    let rows = rows_of(&own, &app.ranks, &app.folded, "");
+    let rows = app.rows_among(&own, "");
 
     let mut all = vec![
         Element::label(words::processes()),
-        processes::heads(app, processes::Columns::Few),
+        processes::heads(app, processes::Table::OfAProgram),
     ];
     let mut table = Vec::with_capacity(rows.len());
 
@@ -211,7 +210,13 @@ fn table(app: &Tasks, task: &Task) -> View {
             continue;
         };
 
-        table.push(processes::row(app, process, row, processes::Columns::Few));
+        table.push(processes::row(
+            app,
+            process,
+            row,
+            processes::Table::OfAProgram,
+            None,
+        ));
 
         if app.laid_open == Some(row.who) {
             table.push(processes::details(app, process, Ground::Well));

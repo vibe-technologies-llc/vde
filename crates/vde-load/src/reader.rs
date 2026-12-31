@@ -1,4 +1,5 @@
 use std::{
+    cmp::Reverse,
     collections::{HashMap, HashSet},
     fs::{self, File},
     io::Read,
@@ -17,7 +18,9 @@ use rustix::{
 
 use crate::{
     belongs::Belongs,
-    graphics::{Client, Drawn, drawn_by},
+    cards::Card,
+    chip::{Chip, clock_of},
+    graphics::{Client, Drawn, Engine, drawn_by, engines_of},
     machine::{
         Graphics, Machine, Moved, Ticks, memory_in, moved_by_disks, moved_by_networks, share,
         ticks_in,
@@ -37,6 +40,7 @@ pub struct Load {
 pub struct Reader {
     proc: PathBuf,
     sys: PathBuf,
+    shared: PathBuf,
     text: Vec<u8>,
     page: u64,
     person: u32,
@@ -46,7 +50,10 @@ pub struct Reader {
     of_the_kernel: HashSet<u32>,
     is_swapped: bool,
     disks: HashMap<String, bool>,
-    cards: HashMap<String, bool>,
+    networks: HashMap<String, bool>,
+    chip: Option<Chip>,
+    cards: Vec<Card>,
+    engines: HashMap<(String, Engine), f32>,
 }
 
 #[derive(Debug)]
@@ -80,13 +87,14 @@ struct Since {
 
 impl Reader {
     pub fn of_this_machine() -> Self {
-        Self::below(PathBuf::from("/proc"), PathBuf::from("/sys"))
+        Self::below(["/proc", "/sys", "/usr/share"].map(PathBuf::from))
     }
 
-    fn below(proc: PathBuf, sys: PathBuf) -> Self {
+    fn below([proc, sys, shared]: [PathBuf; 3]) -> Self {
         Self {
             proc,
             sys,
+            shared,
             text: Vec::new(),
             page: page_size() as u64,
             person: getuid().as_raw(),
@@ -96,7 +104,10 @@ impl Reader {
             of_the_kernel: HashSet::new(),
             is_swapped: false,
             disks: HashMap::new(),
-            cards: HashMap::new(),
+            networks: HashMap::new(),
+            chip: None,
+            cards: Vec::new(),
+            engines: HashMap::new(),
         }
     }
 
@@ -104,11 +115,7 @@ impl Reader {
         let (mut machine, since) = self.read_the_machine(now);
         let processes = self.read_the_processes(since);
 
-        if let Some(graphics) = &mut machine.graphics
-            && graphics.busy.is_none()
-        {
-            graphics.busy = busy_by_what_each_draws(&processes);
-        }
+        machine.graphics = self.read_the_graphics();
 
         self.readings = self.readings.wrapping_add(1);
 
@@ -128,9 +135,18 @@ impl Reader {
             is_a_device(&mut self.disks, &sys.join("block"), name)
         });
         let network = moved_by_networks(&networks, |name| {
-            is_a_device(&mut self.cards, &sys.join("class/net"), name)
+            is_a_device(&mut self.networks, &sys.join("class/net"), name)
         });
-        let graphics = self.read_the_graphics();
+
+        let sys = &self.sys;
+        let text = &mut self.text;
+
+        let chip = self
+            .chip
+            .get_or_insert_with(|| Chip::of(&self.proc, sys, text));
+        let warmth = chip.warmth(text);
+        let clock = clock_of(sys, cores.len(), text);
+        let processor_name = Arc::clone(&chip.name);
 
         let before = self.before.replace(Before {
             at: now,
@@ -141,7 +157,9 @@ impl Reader {
         });
         let mut machine = Machine {
             memory,
-            graphics,
+            warmth,
+            clock,
+            processor_name,
             cores: vec![0.0; cores.len()],
             ..Machine::default()
         };
@@ -170,36 +188,26 @@ impl Reader {
         (machine, since)
     }
 
-    fn read_the_graphics(&mut self) -> Option<Graphics> {
-        let cards = fs::read_dir(self.sys.join("class/drm")).ok()?;
+    fn read_the_graphics(&mut self) -> Vec<Graphics> {
+        const LOOKS_FOR_NEW_ONES_EVERY: u32 = 60;
 
-        cards
-            .flatten()
-            .filter(|card| {
-                card.file_name()
-                    .to_str()
-                    .and_then(|name| name.strip_prefix("card"))
-                    .is_some_and(|number| number.bytes().all(|byte| byte.is_ascii_digit()))
-            })
-            .map(|card| {
-                let device = card.path().join("device");
-                let mut number = |name: &str| {
-                    short_text_of(&device.join(name), &mut self.text)?
-                        .trim()
-                        .parse()
-                        .ok()
-                };
+        if self.readings.is_multiple_of(LOOKS_FOR_NEW_ONES_EVERY) {
+            self.cards = Card::all_in(&self.sys, &self.shared, &mut self.text);
+        }
 
-                Graphics {
-                    busy: number("gpu_busy_percent").map(|percent: u64| share(percent, 100)),
-                    used: number("mem_info_vram_used"),
-                    total: number("mem_info_vram_total"),
-                }
-            })
-            .max_by_key(|graphics| graphics.total)
+        let mut all: Vec<Graphics> = self
+            .cards
+            .iter()
+            .map(|card| card.read(&self.engines, &mut self.text))
+            .collect();
+
+        all.sort_by_key(|graphics| Reverse(graphics.total));
+        all
     }
 
     fn read_the_processes(&mut self, since: Since) -> Vec<Process> {
+        self.engines.clear();
+
         let Ok(entries) = fs::read_dir(&self.proc) else {
             return Vec::new();
         };
@@ -265,7 +273,15 @@ impl Reader {
             .and_then(|told| moved_in(&told))
             .map(|moved| moved.since(known.moved.replace(moved).unwrap_or(moved), since.gone));
         let graphics = is_own
-            .then(|| known.draws(&folder, (age, turn), since, &mut self.text))
+            .then(|| {
+                known.draws(
+                    &folder,
+                    (age, turn),
+                    since,
+                    &mut self.engines,
+                    &mut self.text,
+                )
+            })
             .flatten();
 
         Some(Process {
@@ -326,6 +342,7 @@ impl Known {
         folder: &Path,
         (age, turn): (u32, u32),
         since: Since,
+        engines: &mut HashMap<(String, Engine), f32>,
         text: &mut Vec<u8>,
     ) -> Option<Drawn> {
         const LOOKS_AT: [u32; 2] = [1, 3];
@@ -347,20 +364,15 @@ impl Known {
             }
         }
 
+        for (engine, share) in engines_of(&clients, &self.clients, since.gone) {
+            *engines.entry(engine).or_default() += share;
+        }
+
         let drawn = drawn_by(&clients, &self.clients, since.gone);
 
         self.clients = clients;
         drawn
     }
-}
-
-fn busy_by_what_each_draws(processes: &[Process]) -> Option<f32> {
-    processes
-        .iter()
-        .filter_map(|process| process.graphics)
-        .map(|drawn| drawn.busy)
-        .reduce(|sum, busy| sum + busy)
-        .map(|busy| busy.min(1.0))
 }
 
 fn is_a_device(known: &mut HashMap<String, bool>, among: &Path, name: &str) -> bool {
@@ -426,7 +438,7 @@ fn bytes_of<'a>(path: &Path, text: &'a mut Vec<u8>) -> Option<&'a [u8]> {
     Some(text)
 }
 
-fn short_text_of(path: &Path, text: &mut Vec<u8>) -> Option<String> {
+pub(crate) fn short_text_of(path: &Path, text: &mut Vec<u8>) -> Option<String> {
     const LONGEST: usize = 8192;
 
     text.resize(LONGEST, 0);

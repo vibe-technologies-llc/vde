@@ -1184,7 +1184,8 @@ followed through `holders` in `/sys/class/block` (`machine.rs`).
 
 ## What runs
 
-`vde-load` reads what each process uses, for `vde-tasks`. One look at 700 processes takes about 13 ms on a thread of its own, once a second while somebody looks.
+`vde-load` reads what each process uses, for `vde-tasks`. One look at 700 processes takes about 13 ms on a thread of its own, once a second while somebody looks. What a card does
+is told by its driver, and where it tells nothing, by adding up what each program had it do. A card that sleeps is asked nothing but whether it does, as a question would wake it.
 
 - **A program is where it was begun**: the scope or service of systemd its processes are in, which `vde-begin`, Flatpak and other desktops name after it. What is in none
   goes with the first program above it, or stands for itself.

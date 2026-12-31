@@ -469,6 +469,15 @@ pub struct Editor {
     pub uses_spaces: bool,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct Tasks {
+    #[serde(rename = "each-core")]
+    pub shows_each_core: bool,
+    #[serde(rename = "tree")]
+    pub is_a_tree: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct Clipboard {
@@ -593,6 +602,7 @@ pub struct Settings {
     pub powers: Powers,
     pub files: Files,
     pub editor: Editor,
+    pub tasks: Tasks,
     pub pictures: Pictures,
     pub films: Films,
     pub sound: Sound,
@@ -1247,6 +1257,7 @@ impl Default for Settings {
             powers: Powers::default(),
             files: Files::default(),
             editor: Editor::default(),
+            tasks: Tasks::default(),
             pictures: Pictures::default(),
             films: Films::default(),
             sound: Sound::default(),

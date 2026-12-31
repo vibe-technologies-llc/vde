@@ -8,6 +8,14 @@ pub struct Drawn {
     pub memory: u64,
 }
 
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+pub enum Engine {
+    Drawing,
+    Video,
+    Computing,
+    Copying,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Client {
     card: String,
@@ -22,6 +30,21 @@ struct Spent {
     cycles: Option<u64>,
     all_cycles: Option<u64>,
     alike: Option<u64>,
+}
+
+impl Engine {
+    pub const ALL: [Self; 4] = [Self::Drawing, Self::Video, Self::Computing, Self::Copying];
+
+    fn called(name: &str) -> Option<Self> {
+        match name {
+            "gfx" | "render" | "rcs" => Some(Self::Drawing),
+            "compute" | "ccs" => Some(Self::Computing),
+            "dma" | "copy" | "bcs" => Some(Self::Copying),
+            "dec" | "jpeg" | "video" | "video-enhance" | "vcs" | "vecs" => Some(Self::Video),
+            name if name.starts_with("enc") => Some(Self::Video),
+            _ => None,
+        }
+    }
 }
 
 impl Client {
@@ -91,11 +114,11 @@ impl Spent {
     }
 }
 
-pub(crate) fn drawn_by(now: &[Client], before: &[Client], gone: Duration) -> Option<Drawn> {
-    if now.is_empty() {
-        return None;
-    }
-
+fn shares_of<'a>(
+    now: &'a [Client],
+    before: &[Client],
+    gone: Duration,
+) -> HashMap<(&'a str, &'a str), f32> {
     let mut shares: HashMap<(&str, &str), f32> = HashMap::new();
 
     for client in now {
@@ -110,8 +133,37 @@ pub(crate) fn drawn_by(now: &[Client], before: &[Client], gone: Duration) -> Opt
         }
     }
 
+    shares
+}
+
+pub(crate) fn engines_of(
+    now: &[Client],
+    before: &[Client],
+    gone: Duration,
+) -> Vec<((String, Engine), f32)> {
+    let shares = shares_of(now, before, gone);
+    let known = |engine| {
+        now.iter()
+            .map(move |client| ((client.card.clone(), engine), 0.0))
+    };
+
+    shares
+        .into_iter()
+        .filter_map(|((card, name), share)| Some(((card.to_owned(), Engine::called(name)?), share)))
+        .chain(Engine::ALL.into_iter().flat_map(known))
+        .collect()
+}
+
+pub(crate) fn drawn_by(now: &[Client], before: &[Client], gone: Duration) -> Option<Drawn> {
+    if now.is_empty() {
+        return None;
+    }
+
     Some(Drawn {
-        busy: shares.into_values().fold(0.0, f32::max).min(1.0),
+        busy: shares_of(now, before, gone)
+            .into_values()
+            .fold(0.0, f32::max)
+            .min(1.0),
         memory: now.iter().map(|client| client.memory).sum(),
     })
 }

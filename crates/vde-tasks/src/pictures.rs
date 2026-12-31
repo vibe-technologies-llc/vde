@@ -106,6 +106,25 @@ impl Stage<'_> {
         window.says(Message::Lasts(Span::Minute));
         self.takes("3-grown", &mut window);
 
+        for (name, resource) in [
+            ("10-processor", Resource::Processor),
+            ("12-graphics", Resource::Graphics),
+        ] {
+            self.after(name, vec![Message::Grows(Some(resource))]);
+        }
+
+        self.after(
+            "11-cores",
+            vec![
+                Message::Grows(Some(Resource::Processor)),
+                Message::ShowsEachCore(true),
+            ],
+        );
+        self.after(
+            "13-tree",
+            vec![Message::Goes(Page::Processes), Message::IsATree(true)],
+        );
+
         let mut window = self.open(|mut seen| {
             for task in &mut seen.tasks {
                 if task.key == Key::Program("darkroom".to_owned()) {
@@ -136,6 +155,8 @@ impl Stage<'_> {
 
         window.is_sized(1920, 1000);
         self.takes("9-large", &mut window);
+        window.says(Message::Goes(Page::Processes));
+        self.takes("14-large-processes", &mut window);
     }
 }
 
