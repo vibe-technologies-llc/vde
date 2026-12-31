@@ -12,16 +12,16 @@ use vde_config::{
 };
 use vde_connections::{
     joining::{Field, Told},
-    network::Asked,
+    network::{Asked, Ending},
 };
 use vde_core::{Picture, Pixels, Secret, Size};
 use vde_dates::Place;
 use vde_picture::write_a_png;
 use vde_programs::{Entry, Group, Kind};
 use vde_status::{
-    Address, Around, Device, Family, Jack, Link, Lock, Medium, Method, Nearby, Network, Player,
-    Profile, Proxy, Radios, Saved, Shape, Sound, Sounding, Tuned, Tunnel, Values, WireGuard,
-    Wireless,
+    Address, Around, Device, Family, Jack, Link, Lock, Medium, Method, Nearby, Network, NotJoined,
+    Player, Profile, Proxy, Radios, Saved, Shape, Sound, Sounding, Tuned, Tunnel, Values,
+    WireGuard, Wireless,
 };
 use vde_theme::{Appearance, Theme};
 use vde_toolkit::{
@@ -389,11 +389,42 @@ fn the_quality_of_sound_is_drawn_in_every_look() {
     }
 }
 
+fn refused(name: &str, lock: Lock, account: Option<&str>) -> Vec<Message> {
+    let nearby = Nearby::unknown(name, 71, lock);
+    let name = nearby.name.clone();
+    let why = match account {
+        Some(identity) => NotJoined::AccountTurnedAway {
+            name,
+            identity: identity.to_owned(),
+        },
+        None => NotJoined::TurnedAway { name },
+    };
+
+    vec![
+        Message::Network(Asked::Ended(Ending::TurnedAway {
+            nearby: Box::new(nearby),
+            account: account.map(str::to_owned),
+            why: why.to_string(),
+        })),
+        Message::Network(Asked::Typed(Secret::of("a password"))),
+    ]
+}
+
 type Scene = (&'static str, fn() -> Vec<Message>, Option<fn() -> Networks>);
 
 fn scenes() -> Vec<Scene> {
     vec![
         ("page", Vec::new, None),
+        (
+            "password-again",
+            || refused("Maple Street", Lock::Password, None),
+            None,
+        ),
+        (
+            "account-again",
+            || refused("eduroam", Lock::Account, Some("a.person@example.edu")),
+            None,
+        ),
         (
             "hidden",
             || {

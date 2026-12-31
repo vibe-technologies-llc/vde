@@ -2,6 +2,7 @@ network-unreached = Nie udało się połączyć z siecią
 network-turned-away = Sieć { $name } nie wpuściła tego komputera. Hasło może być błędne
 network-silent = Sieć { $name } nie odpowiedziała
 network-needs-an-account = Sieć { $name } wymaga konta, a nie samego hasła
+network-account-turned-away = Sieć { $name } nie przyjęła hasła do Twojego konta
 service-unknown = coś, czego ten komputer nie zna
 service-sound = dźwięk
 service-input = sterowanie

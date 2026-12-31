@@ -10,11 +10,9 @@ use zbus::{Connection, ObjectPath, OwnedObjectPath, Variant, block_on};
 
 use crate::{
     address::Domain,
-    around::{Nearby, NotJoined, OF_THE_AIR, SECURITY, antennas, joined_anew, said_of},
+    around::{ACCOUNT, Nearby, NotJoined, OF_THE_AIR, SECURITY, antennas, joined_anew, said_of},
     network::{MANAGER, MANAGER_AT},
 };
-
-const ACCOUNT: &str = "802-1x";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Way {

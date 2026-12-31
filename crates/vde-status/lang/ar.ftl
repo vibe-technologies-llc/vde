@@ -2,6 +2,7 @@ network-unreached = تعذّر الوصول إلى الشبكة
 network-turned-away = لم تسمح { $name } لهذا الحاسوب بالدخول. ربما كانت كلمة المرور خاطئة
 network-silent = لم ترد { $name }
 network-needs-an-account = تحتاج { $name } إلى حساب، لا إلى كلمة مرور
+network-account-turned-away = لم تقبل { $name } كلمة مرور حسابك
 service-unknown = شيء لا يعرفه هذا الحاسوب
 service-sound = الصوت
 service-input = الإدخال

@@ -30,6 +30,7 @@ const ACTIVE: &str = "org.freedesktop.NetworkManager.Connection.Active";
 const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
 pub(crate) const OF_THE_AIR: &str = "802-11-wireless";
 pub(crate) const SECURITY: &str = "802-11-wireless-security";
+pub(crate) const ACCOUNT: &str = "802-1x";
 const BY_CABLE: &str = "802-3-ethernet";
 
 pub(crate) type Settings = HashMap<String, Said>;
@@ -83,6 +84,8 @@ pub enum NotJoined {
     Silent { name: String },
     #[error("{}", words::network_needs_an_account(.name))]
     NeedsAnAccount { name: String },
+    #[error("{}", words::network_account_turned_away(.name))]
+    AccountTurnedAway { name: String, identity: String },
     #[error("{}", words::network_no_antenna())]
     NoAntenna,
     #[error("{}", words::not_done_not_allowed())]
@@ -202,78 +205,111 @@ impl Nearby {
         connection: &Connection,
         password: Option<Secret>,
     ) -> Result<(), NotJoined> {
-        let active = match (&self.kept, password) {
-            (Some(kept), None) => self.activate(connection, kept).await?,
-
-            (Some(kept), Some(password)) => {
-                let mut settings: Settings = connection
-                    .call_method(Some(MANAGER), kept, Some(KEPT), "GetSettings", &())
-                    .await?
-                    .body()
-                    .deserialize()?;
-
-                if is_enterprise(&settings) || matches!(self.lock, Lock::Account | Lock::Other) {
-                    return Err(NotJoined::NeedsAnAccount {
-                        name: self.name.clone(),
-                    });
-                }
-
-                let security = settings.entry(SECURITY.to_owned()).or_default();
-                let keeps_way = taken::<String>(security, "key-mgmt")
-                    .is_some_and(|way| matches!(way.as_str(), "wpa-psk" | "sae"));
-
-                if !keeps_way && let Some(way) = self.lock.way() {
-                    security.insert(
-                        "key-mgmt".to_owned(),
-                        OwnedVariant::try_from(Variant::from(way))?,
-                    );
-                }
-
-                security.insert(
-                    "psk".to_owned(),
-                    OwnedVariant::try_from(Variant::from(password.reveal()))?,
-                );
-                security.remove("psk-flags");
-
-                let updated = connection
-                    .call_method(Some(MANAGER), kept, Some(KEPT), "Update", &(&settings,))
-                    .await;
-
-                drop(settings);
-                drop(password);
-                updated?;
-                self.activate(connection, kept).await?
-            }
-
-            (None, password) => {
-                let mut settings: HashMap<&str, HashMap<&str, Variant<'_>>> = HashMap::new();
-
-                if let (Some(way), Some(password)) = (self.lock.way(), &password) {
-                    settings.insert(
-                        SECURITY,
-                        HashMap::from([
-                            ("key-mgmt", Variant::from(way)),
-                            ("psk", Variant::from(password.reveal())),
-                        ]),
-                    );
-                }
-
-                let added = joined_anew(
-                    connection,
-                    &settings,
-                    (&self.device, &self.point),
-                    &self.name,
-                )
-                .await;
-
-                drop(settings);
-                drop(password);
-
-                return added;
-            }
+        let Some(kept) = &self.kept else {
+            return self.added_over(connection, password).await;
         };
 
-        awaited(connection, &active, &self.name).await
+        if let Some(password) = password {
+            self.renewed_over(connection, kept, password).await?;
+        }
+
+        let active = self.activate(connection, kept).await?;
+
+        match awaited(connection, &active, &self.name).await {
+            Err(NotJoined::TurnedAway { name }) => {
+                let settings = settings_at(connection, kept).await.unwrap_or_default();
+
+                Err(match account_in(&settings) {
+                    Some(identity) => NotJoined::AccountTurnedAway { name, identity },
+                    None => NotJoined::TurnedAway { name },
+                })
+            }
+
+            done => done,
+        }
+    }
+
+    async fn renewed_over(
+        &self,
+        connection: &Connection,
+        kept: &OwnedObjectPath,
+        password: Secret,
+    ) -> Result<(), NotJoined> {
+        let mut settings = settings_at(connection, kept).await?;
+
+        let is_of_an_account = account_in(&settings).is_some();
+
+        if !is_of_an_account
+            && (is_enterprise(&settings) || matches!(self.lock, Lock::Account | Lock::Other))
+        {
+            return Err(NotJoined::NeedsAnAccount {
+                name: self.name.clone(),
+            });
+        }
+
+        let (group, key) = if is_of_an_account {
+            (ACCOUNT, "password")
+        } else {
+            (SECURITY, "psk")
+        };
+        let group = settings.entry(group.to_owned()).or_default();
+
+        if !is_of_an_account {
+            let keeps_way = taken::<String>(group, "key-mgmt")
+                .is_some_and(|way| matches!(way.as_str(), "wpa-psk" | "sae"));
+
+            if !keeps_way && let Some(way) = self.lock.way() {
+                group.insert(
+                    "key-mgmt".to_owned(),
+                    OwnedVariant::try_from(Variant::from(way))?,
+                );
+            }
+        }
+
+        group.insert(
+            key.to_owned(),
+            OwnedVariant::try_from(Variant::from(password.reveal()))?,
+        );
+        group.remove(&format!("{key}-flags"));
+
+        let updated = connection
+            .call_method(Some(MANAGER), kept, Some(KEPT), "Update", &(&settings,))
+            .await;
+
+        drop(settings);
+        drop(password);
+        updated?;
+        Ok(())
+    }
+
+    async fn added_over(
+        &self,
+        connection: &Connection,
+        password: Option<Secret>,
+    ) -> Result<(), NotJoined> {
+        let mut settings: HashMap<&str, HashMap<&str, Variant<'_>>> = HashMap::new();
+
+        if let (Some(way), Some(password)) = (self.lock.way(), &password) {
+            settings.insert(
+                SECURITY,
+                HashMap::from([
+                    ("key-mgmt", Variant::from(way)),
+                    ("psk", Variant::from(password.reveal())),
+                ]),
+            );
+        }
+
+        let added = joined_anew(
+            connection,
+            &settings,
+            (&self.device, &self.point),
+            &self.name,
+        )
+        .await;
+
+        drop(settings);
+        drop(password);
+        added
     }
 
     async fn activate(
@@ -731,8 +767,27 @@ fn paths(said: &Said, key: &str) -> Vec<OwnedObjectPath> {
     taken(said, key).unwrap_or_default()
 }
 
+fn account_in(settings: &Settings) -> Option<String> {
+    const BY_PASSWORD: [&str; 4] = ["peap", "ttls", "pwd", "fast"];
+
+    let account = settings.get(ACCOUNT)?;
+    let ways: Vec<String> = taken(account, "eap")?;
+
+    ways.iter()
+        .any(|way| BY_PASSWORD.contains(&way.as_str()))
+        .then(|| taken(account, "identity").unwrap_or_default())
+}
+
+async fn settings_at(connection: &Connection, kept: &OwnedObjectPath) -> zbus::Result<Settings> {
+    connection
+        .call_method(Some(MANAGER), kept, Some(KEPT), "GetSettings", &())
+        .await?
+        .body()
+        .deserialize()
+}
+
 fn is_enterprise(settings: &Settings) -> bool {
-    settings.contains_key("802-1x")
+    settings.contains_key(ACCOUNT)
         || settings
             .get(SECURITY)
             .and_then(|security| taken::<String>(security, "key-mgmt"))
@@ -1031,10 +1086,8 @@ pub(crate) mod tests {
         }
 
         fn update(&self, settings: Settings) {
-            if let Some(password) = settings
-                .get("802-11-wireless-security")
-                .and_then(|security| security.get("psk"))
-                .and_then(|value| String::try_from(value.clone()).ok())
+            if let Some(password) = secret_of(&settings, "802-11-wireless-security", "psk")
+                .or_else(|| secret_of(&settings, "802-1x", "password"))
             {
                 self.done.set_password(password.clone());
                 self.done.add(format!("update:{}:{password}", self.name));
@@ -1418,6 +1471,82 @@ pub(crate) mod tests {
 
         assert!(matches!(refused, Err(NotJoined::NeedsAnAccount { name }) if name == "Work"));
         assert!(done.events.lock().is_empty());
+        assert_eq!(*work_kept.lock(), before);
+    }
+
+    #[test]
+    fn an_account_whose_password_changed_is_told_apart_and_given_the_new_one_in_place() {
+        let done = Done::default();
+        let (client, _server, _, work_kept) = reached(&done);
+
+        work_kept.lock().get_mut("802-1x").unwrap().extend([
+            ("eap".to_owned(), said(vec!["peap"])),
+            ("password-flags".to_owned(), said(2_u32)),
+        ]);
+
+        let around = block_on(Around::read(&client)).unwrap();
+        let work = around
+            .networks
+            .iter()
+            .find(|nearby| nearby.name == "Work")
+            .unwrap();
+        let is_of_the_account = |outcome| {
+            matches!(
+                outcome,
+                Err(NotJoined::AccountTurnedAway { name, identity })
+                    if name == "Work" && identity == "person@example"
+            )
+        };
+
+        assert!(is_of_the_account(block_on(work.joined_over(&client, None))));
+
+        done.clear();
+
+        assert!(is_of_the_account(block_on(
+            work.joined_over(&client, Some(Secret::of("wrong")))
+        )));
+        assert_eq!(
+            *done.events.lock(),
+            ["update:work:wrong", &format!("activate:{WORK_KEPT}")]
+        );
+
+        done.clear();
+        block_on(work.joined_over(&client, Some(Secret::of(WORKS)))).unwrap();
+
+        let kept = work_kept.lock().clone();
+
+        assert_eq!(
+            secret_of(&kept, "802-1x", "password").as_deref(),
+            Some(WORKS)
+        );
+        assert!(!kept["802-1x"].contains_key("password-flags"));
+        assert!(!kept["802-11-wireless-security"].contains_key("psk"));
+    }
+
+    #[test]
+    fn an_account_that_is_proved_by_a_certificate_is_asked_for_no_password() {
+        let done = Done::default();
+        let (client, _server, _, work_kept) = reached(&done);
+
+        work_kept
+            .lock()
+            .get_mut("802-1x")
+            .unwrap()
+            .insert("eap".to_owned(), said(vec!["tls"]));
+
+        let before = work_kept.lock().clone();
+        let around = block_on(Around::read(&client)).unwrap();
+        let work = around
+            .networks
+            .iter()
+            .find(|nearby| nearby.name == "Work")
+            .unwrap();
+
+        let turned_away = block_on(work.joined_over(&client, None));
+        let refused = block_on(work.joined_over(&client, Some(Secret::of("secret"))));
+
+        assert!(matches!(turned_away, Err(NotJoined::TurnedAway { .. })));
+        assert!(matches!(refused, Err(NotJoined::NeedsAnAccount { .. })));
         assert_eq!(*work_kept.lock(), before);
     }
 

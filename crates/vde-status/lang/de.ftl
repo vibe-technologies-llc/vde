@@ -2,6 +2,7 @@ network-unreached = Das Netzwerk war nicht erreichbar
 network-turned-away = { $name } hat diesen Computer nicht hineingelassen. Vielleicht ist das Passwort falsch
 network-silent = { $name } hat nicht geantwortet
 network-needs-an-account = { $name } braucht ein Konto, kein Passwort
+network-account-turned-away = { $name } hat das Passwort deines Kontos nicht angenommen
 service-unknown = etwas, das dieser Computer nicht kennt
 service-sound = Ton
 service-input = Eingabe

@@ -6,14 +6,14 @@ use std::{
 
 use vde_connections::{
     joining::{Field, Told},
-    network::{self, Air},
+    network::{self, Air, Ending as Joined},
 };
 use vde_core::{Edge, Picture, Pixels, Secret, Size};
 use vde_picture::write_a_png;
 use vde_search::Ending;
 use vde_status::{
-    Around, Battery, Device, Drive, Emblem, Image, Link, Lock, Missed, Nearby, Network, Notice,
-    OfADrive, Ongoing, Power, Radios, Sound,
+    Around, Battery, Device, Drive, Emblem, Image, Link, Lock, Missed, Nearby, Network, NotJoined,
+    Notice, OfADrive, Ongoing, Power, Radios, Sound,
 };
 use vde_toolkit::{
     App, BESIDE_WHAT_IS_RAISED, Crew, Desk, Dock, Docked, Element, Leaf, Offscreen, Peek, Place,
@@ -958,6 +958,14 @@ fn the_card_of_the_network_is_drawn_in_every_look() {
     let eduroam = Nearby::unknown("eduroam", 71, Lock::Account);
     let typed = |field, text: &str| network::Asked::Told(Told::Typed(field, text.to_owned()));
     let password = || network::Asked::Told(Told::Password(Secret::of("a password")));
+    let refused = |nearby: &Nearby, account: Option<&str>, why: &str| {
+        network::Asked::Ended(Joined::TurnedAway {
+            nearby: Box::new(nearby.clone()),
+            account: account.map(str::to_owned),
+            why: why.to_owned(),
+        })
+    };
+    let maple = Nearby::unknown("Maple Street", 88, Lock::Password);
 
     for (look, appearance, language) in [
         ("dark", Appearance::Dark, Language::English),
@@ -973,8 +981,34 @@ fn the_card_of_the_network_is_drawn_in_every_look() {
 
         vde_words::settle(settings.language);
 
+        let of_the_password = NotJoined::TurnedAway {
+            name: maple.name.clone(),
+        };
+        let of_the_account = NotJoined::AccountTurnedAway {
+            name: eduroam.name.clone(),
+            identity: String::new(),
+        };
+
         for (scene, asked) in [
             ("list", Vec::new()),
+            (
+                "password-again",
+                vec![
+                    refused(&maple, None, &of_the_password.to_string()),
+                    network::Asked::Typed(Secret::of("a password")),
+                ],
+            ),
+            (
+                "account-again",
+                vec![
+                    refused(
+                        &eduroam,
+                        Some("a.person@example.edu"),
+                        &of_the_account.to_string(),
+                    ),
+                    network::Asked::Typed(Secret::of("a password")),
+                ],
+            ),
             (
                 "hidden",
                 vec![

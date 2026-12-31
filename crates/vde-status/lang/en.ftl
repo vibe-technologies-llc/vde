@@ -2,6 +2,7 @@ network-unreached = The network could not be reached
 network-turned-away = { $name } did not let this computer in. The password may be wrong
 network-silent = { $name } did not answer
 network-needs-an-account = { $name } needs an account, not a password
+network-account-turned-away = { $name } did not take the password of your account
 service-unknown = something this computer does not know
 service-sound = sound
 service-input = input
