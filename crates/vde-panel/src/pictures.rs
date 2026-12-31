@@ -993,6 +993,10 @@ fn the_card_of_the_network_is_drawn_in_every_look() {
         for (scene, asked) in [
             ("list", Vec::new()),
             (
+                "password",
+                vec![network::Asked::Join(Box::new(maple.clone()))],
+            ),
+            (
                 "password-again",
                 vec![
                     refused(&maple, None, &of_the_password.to_string()),

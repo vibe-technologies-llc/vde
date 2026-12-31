@@ -10,7 +10,7 @@ use vde_toolkit::{
 use vde_words::common;
 
 use crate::{
-    shared::{blank, framed, heading, said},
+    shared::{blank, framed, heading, opened, said},
     words,
 };
 
@@ -421,17 +421,13 @@ impl Teeth {
             words::asks_to_pair()
         };
 
-        let head = Quick::Row(Row {
+        let head = Row {
             about: about.to_owned(),
             end: RowEnd::Working,
             ..Row::of(icon_of(sort), name)
-        })
-        .into();
-        let parts: Vec<Element<M>> = std::iter::once(head)
-            .chain(self.asked(question, known))
-            .collect();
+        };
 
-        Quick::Boxed(Element::column(parts)).into()
+        opened(head, Element::column(self.asked(question, known)))
     }
 
     fn name_in<'a>(&'a self, question: &'a Question) -> Option<&'a str> {
@@ -725,7 +721,7 @@ mod tests {
         match element {
             Element::Quick(quick) => match &**quick {
                 Quick::Centred(text) => out.push(text.clone()),
-                Quick::Boxed(inner) => collect_prose(inner, out),
+                Quick::Opened(inner) => collect_prose(inner, out),
                 _ => {}
             },
 

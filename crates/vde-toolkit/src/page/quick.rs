@@ -26,6 +26,7 @@ const DEEPER: f32 = 22.0;
 const LEVEL: f32 = 34.0;
 const SEEK: f32 = 18.0;
 const ROW_OF_ONE: f32 = 34.0;
+const TEXT_OF_A_ROW: f32 = 35.0;
 const ROW_OF_TWO: f32 = 46.0;
 const TITLE: f32 = 34.0;
 const HEADING: f32 = 28.0;
@@ -66,7 +67,8 @@ impl<M: Clone> Pen<'_, '_, M> {
             Quick::Pairs(all) => self.draw_the_pairs(all, rect, who),
             Quick::Rounded(radius, inner) => self.draw_what_is_rounded(*radius, inner, rect, who),
             Quick::Squares(side, all) => self.draw_the_squares(*side, all, rect, who),
-            Quick::Boxed(inner) => self.draw_what_is_boxed(inner, rect, who),
+            Quick::Boxed(inner) => self.draw_what_is_boxed(inner, BOXED, rect, who),
+            Quick::Opened(inner) => self.draw_what_is_boxed(inner, 0.0, rect, who),
             Quick::Footed(inner) => self.draw_the_foot(inner, rect, who),
 
             Quick::Arriving(name, inner) => {
@@ -173,7 +175,7 @@ impl<M: Clone> Pen<'_, '_, M> {
         }
     }
 
-    fn draw_what_is_boxed(&mut self, inner: &Element<M>, rect: Rect, who: u64) {
+    fn draw_what_is_boxed(&mut self, inner: &Element<M>, around: f32, rect: Rect, who: u64) {
         let wear = *self.on.wear;
         let radius = self.on.of(RADIUS + 2.0);
         let thin = self.on.thin();
@@ -181,7 +183,7 @@ impl<M: Clone> Pen<'_, '_, M> {
 
         self.on.fill(rect, wear.raised, radius);
         self.on.border(rect, wear.line, radius, thin);
-        self.draw(inner, rect.inset(self.on.of(BOXED)), named((who, "boxed")));
+        self.draw(inner, rect.inset(self.on.of(around)), named((who, "boxed")));
         self.behind = behind;
     }
 
@@ -922,10 +924,10 @@ impl<M: Clone> Pen<'_, '_, M> {
             }
 
             self.ring(who, at);
-            left = at.right() + self.on.of(8.0);
+            left = rect.x + self.on.of(TEXT_OF_A_ROW);
         }
 
-        let mut right = rect.right() - self.on.of(6.0);
+        let mut right = rect.right() - self.on.of(8.0);
 
         if let Some((is_on, means)) = &title.turned {
             let who = named((who, "switch"));
@@ -1053,7 +1055,11 @@ impl<M: Clone> Pen<'_, '_, M> {
             };
 
             self.on.icon_within(at, 16.0, icon, ink, under);
-            left = at.right() + between;
+            left = if chip.is_flat {
+                rect.x + self.on.of(TEXT_OF_A_ROW)
+            } else {
+                at.right() + between
+            };
         }
 
         let written = self.on.left(
@@ -1420,7 +1426,8 @@ pub fn wide_of<M>(quick: &Quick<M>, measure: &Measure) -> f32 {
 
         Quick::Chip(chip) => {
             let padding = if chip.is_flat { 16.0 } else { 20.0 };
-            let icon = chip.icon.map_or(0.0, |_| measure.of(22.0));
+            let before_the_text = if chip.is_flat { TEXT_OF_A_ROW - 8.0 } else { 22.0 };
+            let icon = chip.icon.map_or(0.0, |_| measure.of(before_the_text));
             let after = chip.after.map_or(0.0, |_| measure.of(18.0));
 
             measure.width_in(Size::Small, &chip.text).ceil() + icon + after + measure.of(padding)
@@ -1457,7 +1464,7 @@ pub fn tall_of<M>(quick: &Quick<M>, width: f32, measure: &Measure) -> f32 {
         }
 
         Quick::Footed(_) => measure.of(FOOT),
-        Quick::Arriving(_, inner) => tall(inner, width, measure),
+        Quick::Arriving(_, inner) | Quick::Opened(inner) => tall(inner, width, measure),
         Quick::Switch(_) => measure.of(TOGGLE).max(text + measure.of(8.0)),
         Quick::Slider(_) => measure.of(LEVEL),
         Quick::Seek(_) => measure.of(SEEK).max(measure.small.height),

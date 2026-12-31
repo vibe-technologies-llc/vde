@@ -18,7 +18,7 @@ use vde_words::common;
 
 use crate::{
     joining::{Field, Form, Told},
-    shared::{blank, framed, said},
+    shared::{blank, framed, opened, said, small, under_the_name},
     words,
 };
 
@@ -497,12 +497,11 @@ impl Air {
             is_main: true,
             means: can_be_right.then(|| join.clone()),
         };
-        let name = Quick::Row(Row {
+        let name = Row {
             about: self.account.clone().unwrap_or_default(),
             end: RowEnd::Icon(Icon::Lock),
             ..Row::of(icon_of(nearby.strength), &nearby.name)
-        })
-        .into();
+        };
         let typing = SecretTyping {
             key: "password".to_owned(),
             text: self.password.clone(),
@@ -515,23 +514,25 @@ impl Air {
             entered: can_be_right.then_some(join),
         };
 
-        let why = self.failed.as_ref().map(|why| said(why, Tone::Danger));
-        let password = Quick::Password(Password {
+        let password: Element<M> = Quick::Password(Password {
             typing,
             is_wrong: self.failed.is_some(),
             show: M::from(Asked::ShowThePassword),
         })
         .into();
         let hint = (self.failed.is_none() && self.account.is_none())
-            .then(|| said(words::password_hint(), Tone::Faint));
+            .then(|| small(words::password_hint(), Tone::Faint));
         let buttons = Element::answers(vec![
             Element::button(common::not_now(), M::from(Asked::NotNow)),
             Element::Button(button),
         ]);
 
-        let parts = [Some(name), why, Some(password), hint, Some(buttons)];
+        let typed = Element::close([password].into_iter().chain(hint).collect());
 
-        Quick::Boxed(Element::close(parts.into_iter().flatten().collect())).into()
+        opened(
+            name,
+            under_the_name(self.failed.as_deref(), vec![typed, buttons]),
+        )
     }
 
     pub fn view<M: Clone + From<Asked> + 'static>(&self, network: Option<&Network>) -> Element<M> {
@@ -712,7 +713,7 @@ fn title_of(form: &Form) -> String {
 }
 
 fn card_of<M: Clone + From<Asked> + 'static>(form: &Form) -> Element<M> {
-    let name = Quick::Row(Row {
+    let name = Row {
         end: RowEnd::Icon(Icon::Lock),
         ..Row::of(
             form.seen
@@ -720,9 +721,9 @@ fn card_of<M: Clone + From<Asked> + 'static>(form: &Form) -> Element<M> {
                 .map_or(Icon::Strong, |seen| icon_of(seen.strength)),
             title_of(form),
         )
-    });
+    };
 
-    Quick::Boxed(Element::close(vec![name.into(), form.view(false)])).into()
+    opened(name, under_the_name(None, vec![form.view(false)]))
 }
 
 pub const fn icon_of(strength: u8) -> Icon {
@@ -793,7 +794,7 @@ mod tests {
     fn told(element: &Element<Asked>, into: &mut Vec<String>) {
         match element {
             Element::Quick(quick) => match &**quick {
-                Quick::Boxed(inner) => told(inner, into),
+                Quick::Opened(inner) => told(inner, into),
                 Quick::Password(password) if password.is_wrong => into.push("wrong".to_owned()),
                 Quick::Password(_) => into.push("password".to_owned()),
                 _ => {}
