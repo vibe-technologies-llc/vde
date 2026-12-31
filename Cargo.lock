@@ -3504,7 +3504,6 @@ name = "vde-scenery"
 version = "0.1.0"
 dependencies = [
  "parking_lot 0.13.0",
- "vde-color",
  "vde-core",
  "vde-picture",
  "vde-toolkit",

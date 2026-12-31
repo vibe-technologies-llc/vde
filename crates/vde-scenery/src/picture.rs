@@ -1,7 +1,6 @@
-use std::{ops::Deref, path::PathBuf, sync::Arc, thread};
+use std::{path::PathBuf, sync::Arc, thread};
 
 use parking_lot::Mutex;
-use vde_color::Colours;
 use vde_core::{Bytes, Picture, Pixels, Rgb, Size};
 use vde_toolkit::{
     config::{Fitting, Painted},
@@ -85,17 +84,17 @@ impl Hung {
             let longest = size.width.max(size.height).unsigned_abs();
             let (seen, accent) = match &hung.source {
                 Source::Painted(painted) => {
-                    let pixels = painted_as(*painted, size);
-                    let accent = accent_of(&pixels, None);
+                    let picture = painted_as(*painted, size).into();
+                    let accent = accent_of(&picture);
 
-                    (Seen::Whole(pixels.into()), Some(accent))
+                    (Seen::Whole(picture), Some(accent))
                 }
 
                 Source::File(path, fitting) => {
                     match vde_picture::read_outside(path, longest, hung.keeps_colours) {
                         Ok(picture) => {
                             let colours = picture.colours();
-                            let accent = accent_of(&picture, colours);
+                            let accent = accent_of(&picture);
                             let placed = match fitting {
                                 Fitting::Filled => vde_core::covering(&*picture, size),
                                 Fitting::Fitted => vde_core::fitting(&*picture, size),
@@ -132,11 +131,11 @@ impl Hung {
     }
 }
 
-fn accent_of<Held: Deref<Target = [u8]>>(pixels: &Pixels<Held>, colours: Option<Colours>) -> Rgb {
+fn accent_of(picture: &Picture) -> Rgb {
     const ENOUGH: usize = 6000;
 
-    let shown = vde_picture::shown_in_srgb(colours);
-    let (pixels, _) = pixels.bytes.as_chunks::<4>();
+    let shown = vde_picture::shown_in_srgb(picture.colours());
+    let (pixels, _) = picture.bytes.as_chunks::<4>();
     let step = (pixels.len() / ENOUGH).max(1) | 1;
 
     most_seen_in(pixels.iter().step_by(step).map(|[blue, green, red, _]| {
