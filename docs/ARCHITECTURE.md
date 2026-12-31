@@ -125,7 +125,8 @@ Every window of the toolkit has a name for that (`Post::name_of_the_window`), wh
 the screen, the wallpaper, what a program may do, and how the desktop looks. It stands behind
 `xdg-desktop-portal` and draws nothing. Files are chosen in a `vde-files` of its own, asked over its standard input, so a
 chooser that fails takes no other with it. It also tells D-Bus and systemd the display, for the programs they start,
-unless another desktop is on the same bus. What a program asks for that the person has not allowed yet is put to them by
+unless another desktop is on the same bus. An `xdg-desktop-portal` that began before that knows no desktop and offers
+neither films nor pictures of the screen, so it is begun anew. What a program asks for that the person has not allowed yet is put to them by
 `vde-consent`, one question after the other. No key grants it, as one may be under way to a window when a question comes.
 
 **A program in a sandbox notifies and begins with the session by `vde-portal` too.** Its notifications are shown by
