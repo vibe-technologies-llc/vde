@@ -3,6 +3,7 @@ mod asking;
 mod bin;
 mod checksum;
 mod choosing;
+mod copiers;
 mod copying;
 mod documents;
 mod error;

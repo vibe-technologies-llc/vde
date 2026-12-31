@@ -27,6 +27,7 @@ use rustix::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
+    copiers::{Copiers, Job},
     error::{Error, Result},
     held::{Held, Owner, opened, without_links_above},
 };
@@ -58,6 +59,7 @@ pub struct Told {
 
 pub struct Going {
     is_stopped: AtomicBool,
+    large_in_turn: Mutex<()>,
     done: AtomicU64,
     whole: AtomicU64,
     name: Mutex<String>,
@@ -69,6 +71,7 @@ impl Going {
     pub fn new(says: impl Fn(Told) + Send + Sync + 'static) -> Self {
         Self {
             is_stopped: AtomicBool::new(false),
+            large_in_turn: Mutex::default(),
             done: AtomicU64::new(0),
             whole: AtomicU64::new(0),
             name: Mutex::default(),
@@ -128,6 +131,31 @@ impl Going {
                 name: self.name.lock().clone(),
             });
         }
+    }
+}
+
+struct Folder {
+    from: PathBuf,
+    to: PathBuf,
+    about: Metadata,
+}
+
+impl Folder {
+    fn dressed(&self, source: &File, keeps: Keeps) -> Result<()> {
+        let written = |source| Error::written(&self.to, source);
+        let into = opened(&self.to, OFlags::RDONLY | OFlags::DIRECTORY).map_err(written)?;
+
+        dress(source, &into, &self.about, keeps).map_err(written)?;
+
+        let _ = keeps.owner.takes(&self.to, &self.about);
+        Ok(())
+    }
+
+    fn dressed_later(&self, keeps: Keeps) -> Result<()> {
+        let source = opened(&self.from, OFlags::RDONLY | OFlags::DIRECTORY)
+            .map_err(|source| Error::read(&self.from, source))?;
+
+        self.dressed(&source, keeps)
     }
 }
 
@@ -311,18 +339,32 @@ fn moved_within(
     }
 }
 
-pub fn brought(
+pub(crate) fn brought(
     from: &Path,
     to: &Path,
     (overwrites, keeps): (bool, Keeps),
-    going: &Going,
+    (going, copiers): (&Going, Option<&Copiers>),
     failed: &mut Vec<Error>,
 ) -> Result<()> {
     let from = &without_links_above(from).map_err(|source| Error::read(from, source))?;
     let to = &without_links_above(to).map_err(|source| Error::written(to, source))?;
     let part = part_in(to.parent().unwrap_or(Path::new("/")));
+    let mut unfinished = Vec::new();
 
-    let brought = copied(from, &part, keeps, going, failed).and_then(|()| {
+    let mut copied = copied(
+        from,
+        &part,
+        keeps,
+        (going, copiers),
+        &mut unfinished,
+        failed,
+    );
+
+    if let Some(copiers) = copiers {
+        copied = all_in(copiers, copied, unfinished, keeps, failed);
+    }
+
+    let brought = copied.and_then(|()| {
         if overwrites {
             moved_over(&part, to)
         } else {
@@ -338,11 +380,58 @@ pub fn brought(
     brought
 }
 
-fn copied(
+fn all_in(
+    copiers: &Copiers,
+    walked: Result<()>,
+    mut unfinished: Vec<Folder>,
+    keeps: Keeps,
+    failed: &mut Vec<Error>,
+) -> Result<()> {
+    let mut ending = None;
+
+    for ended in copiers.settled() {
+        failed.extend(ended.failed);
+
+        match ended.done {
+            Err(Error::Stopped) | Ok(()) => {}
+            Err(error) if error.ends_it_all() => ending = Some(error),
+            Err(error) => failed.push(error),
+        }
+    }
+
+    if let Some(error) = ending {
+        return Err(error);
+    }
+
+    walked?;
+
+    let outermost = unfinished.pop();
+
+    for folder in unfinished {
+        if let Err(error) = folder.dressed_later(keeps) {
+            failed.push(error);
+        }
+    }
+
+    outermost.map_or(Ok(()), |folder| folder.dressed_later(keeps))
+}
+
+pub(crate) fn copied_alone(
     from: &Path,
     to: &Path,
     keeps: Keeps,
     going: &Going,
+    failed: &mut Vec<Error>,
+) -> Result<()> {
+    copied(from, to, keeps, (going, None), &mut Vec::new(), failed)
+}
+
+fn copied(
+    from: &Path,
+    to: &Path,
+    keeps: Keeps,
+    (going, copiers): (&Going, Option<&Copiers>),
+    unfinished: &mut Vec<Folder>,
     failed: &mut Vec<Error>,
 ) -> Result<()> {
     going.goes_on()?;
@@ -367,20 +456,36 @@ fn copied(
             let entry = entry.map_err(|source| Error::read(from, source))?;
             let name = entry.file_name();
 
-            match copied(&from.join(&name), &to.join(&name), keeps, going, failed) {
+            let (from, to) = (from.join(&name), to.join(&name));
+
+            let done = match copiers {
+                Some(copiers) if entry.file_type().is_ok_and(|kind| !kind.is_dir()) => {
+                    going.goes_on()?;
+                    copiers.takes(Job::Within { from, to, keeps })
+                }
+
+                _ => copied(&from, &to, keeps, (going, copiers), unfinished, failed),
+            };
+
+            match done {
                 Err(error) if error.ends_it_all() => return Err(error),
                 Err(error) => failed.push(error),
                 Ok(()) => {}
             }
         }
 
-        let into = opened(to, OFlags::RDONLY | OFlags::DIRECTORY)
-            .map_err(|source| Error::written(to, source))?;
+        let folder = Folder {
+            from: from.to_path_buf(),
+            to: to.to_path_buf(),
+            about,
+        };
 
-        dress(&source, &into, &about, keeps).map_err(|source| Error::written(to, source))?;
-
-        let _ = keeps.owner.takes(to, &about);
-        Ok(())
+        if copiers.is_some() {
+            unfinished.push(folder);
+            Ok(())
+        } else {
+            folder.dressed(&source, keeps)
+        }
     } else if kind.is_symlink() {
         let aim = fs::read_link(from).map_err(|source| Error::read(from, source))?;
 
@@ -460,6 +565,10 @@ fn is_our_comm(comm: &str) -> bool {
 }
 
 fn pour(from: &Path, to: &Path, about: &Metadata, keeps: Keeps, going: &Going) -> Result<()> {
+    const LARGE: u64 = 1 << 20;
+
+    let _in_turn = (about.len() > LARGE).then(|| going.large_in_turn.lock());
+
     let mut source = opened(from, OFlags::RDONLY | OFlags::NONBLOCK)
         .map_err(|source| Error::read(from, source))?;
     let mut into = opened(to, OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL)
@@ -605,7 +714,6 @@ fn pour_range(
                 Err(Errno::XDEV | Errno::INVAL | Errno::NOSYS | Errno::NOTSUP | Errno::PERM)
                 | Ok(0) => {
                     *is_by_the_kernel = false;
-                    held.resize(BY_HAND, 0);
                     continue;
                 }
 
@@ -613,11 +721,11 @@ fn pour_range(
                 poured => poured.map_err(|source| Error::written(to, source.into()))?,
             }
         } else {
-            if held.is_empty() {
-                held.resize(BY_HAND, 0);
-            }
+            let want = left.min(BY_HAND);
 
-            let want = left.min(held.len());
+            if held.len() < want {
+                held.resize(want, 0);
+            }
 
             match source.read_at(&mut held[..want], at) {
                 Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
@@ -794,18 +902,19 @@ mod tests {
         fs::{self, File},
         os::unix::{
             ffi::{OsStrExt, OsStringExt},
-            fs::{FileExt, MetadataExt, symlink},
+            fs::{FileExt, MetadataExt, PermissionsExt, symlink},
         },
         path::Path,
+        thread,
     };
 
     use rustix::fs::{SeekFrom, XattrFlags, fgetxattr, fsetxattr, seek};
 
     use super::{
-        Going, Keeps, another_name, brought, is_a_part_of, is_our_comm, moved_past_no_links,
-        part_in, part_owner, pour_pieces,
+        Copiers, Going, Keeps, another_name, brought, is_a_part_of, is_our_comm,
+        moved_past_no_links, part_in, part_owner, pour_pieces,
     };
-    use crate::{held::Owner, scratch::Scratch};
+    use crate::{error::Error, held::Owner, scratch::Scratch};
 
     fn make_sparse(path: &Path) {
         const MIB: u64 = 1 << 20;
@@ -976,7 +1085,14 @@ mod tests {
             let going = Going::new(|_| {});
 
             going.expect(1);
-            brought(proc_version, &to, (false, keeps), &going, &mut Vec::new()).unwrap();
+            brought(
+                proc_version,
+                &to,
+                (false, keeps),
+                (&going, None),
+                &mut Vec::new(),
+            )
+            .unwrap();
 
             let copied = fs::read_to_string(&to).unwrap();
 
@@ -993,7 +1109,7 @@ mod tests {
                 smaller_than_said,
                 &to,
                 (false, keeps),
-                &Going::new(|_| {}),
+                (&Going::new(|_| {}), None),
                 &mut Vec::new(),
             )
             .unwrap();
@@ -1040,6 +1156,126 @@ mod tests {
         drop((source, into));
 
         assert_eq!(fs::read(&shrunk_to).unwrap(), b"tiny");
+    }
+
+    #[test]
+    fn a_folder_copied_by_several_at_once_arrives_as_it_was() {
+        const FOLDERS: usize = 6;
+        const FILES: usize = 40;
+
+        let scratch = Scratch::new("several");
+        let (from, to) = (scratch.at("from"), scratch.at("to"));
+
+        for folder in 0..FOLDERS {
+            let folder = from.join(format!("{folder}/deeper"));
+
+            fs::create_dir_all(&folder).unwrap();
+
+            for file in 0..FILES {
+                fs::write(folder.join(file.to_string()), file.to_string().repeat(file)).unwrap();
+            }
+        }
+
+        make_sparse(&from.join("0/holes"));
+        symlink("nowhere", from.join("1/link")).unwrap();
+        fs::set_permissions(from.join("2/deeper/3"), fs::Permissions::from_mode(0o751)).unwrap();
+        fs::write(from.join("3/secret"), "secret").unwrap();
+        fs::set_permissions(from.join("3/secret"), fs::Permissions::from_mode(0o0)).unwrap();
+        fs::set_permissions(from.join("4/deeper"), fs::Permissions::from_mode(0o500)).unwrap();
+
+        let keeps = Keeps {
+            owner: Owner::WhoeverCopies,
+            everything: false,
+        };
+        let going = Going::new(|_| {});
+        let mut failed = Vec::new();
+
+        thread::scope(|scope| {
+            let copiers = Copiers::begin(scope, 4, &going);
+
+            brought(
+                &from,
+                &to,
+                (false, keeps),
+                (&going, Some(&copiers)),
+                &mut failed,
+            )
+            .unwrap();
+        });
+
+        let may_read_all = File::open(from.join("3/secret")).is_ok();
+
+        assert_eq!(failed.len(), usize::from(!may_read_all), "{failed:?}");
+        assert_eq!(to.join("3/secret").exists(), may_read_all);
+
+        for folder in 0..FOLDERS {
+            for file in 0..FILES {
+                let name = format!("{folder}/deeper/{file}");
+
+                assert_eq!(
+                    fs::read(to.join(&name)).unwrap(),
+                    fs::read(from.join(&name)).unwrap()
+                );
+            }
+        }
+
+        for name in [".", "0", "0/holes", "4/deeper", "2/deeper/3", "5/deeper"] {
+            let [was, is] = [&from, &to].map(|root| fs::metadata(root.join(name)).unwrap());
+
+            assert_eq!(is.modified().unwrap(), was.modified().unwrap(), "{name}");
+            assert_eq!(is.permissions(), was.permissions(), "{name}");
+        }
+
+        assert_eq!(
+            fs::read(to.join("0/holes")).unwrap(),
+            fs::read(from.join("0/holes")).unwrap()
+        );
+        assert_eq!(
+            fs::read_link(to.join("1/link")).unwrap(),
+            Path::new("nowhere")
+        );
+
+        for root in [&from, &to] {
+            fs::set_permissions(root.join("4/deeper"), fs::Permissions::from_mode(0o700)).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_folder_that_is_stopped_while_several_copy_it_leaves_nothing() {
+        let scratch = Scratch::new("several-stopped");
+        let (from, into) = (scratch.at("from"), scratch.at("into"));
+
+        fs::create_dir_all(&from).unwrap();
+        fs::create_dir(&into).unwrap();
+
+        for file in 0..200 {
+            fs::write(from.join(file.to_string()), "x").unwrap();
+        }
+
+        let keeps = Keeps {
+            owner: Owner::WhoeverCopies,
+            everything: false,
+        };
+        let going = Going::new(|_| {});
+
+        thread::scope(|scope| {
+            let copiers = Copiers::begin(scope, 4, &going);
+
+            going.stop();
+
+            assert!(matches!(
+                brought(
+                    &from,
+                    &into.join("from"),
+                    (false, keeps),
+                    (&going, Some(&copiers)),
+                    &mut Vec::new(),
+                ),
+                Err(Error::Stopped)
+            ));
+        });
+
+        assert_eq!(fs::read_dir(into).unwrap().count(), 0);
     }
 
     #[test]
@@ -1114,7 +1350,7 @@ mod tests {
             &from,
             &to,
             (false, keeps),
-            &Going::new(|_| {}),
+            (&Going::new(|_| {}), None),
             &mut Vec::new(),
         )
         .unwrap();

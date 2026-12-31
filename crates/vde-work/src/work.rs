@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     ffi::{OsStr, OsString},
     fs::{self, File},
     io,
@@ -17,11 +17,13 @@ use vde_packing::Format;
 use crate::{
     about::Allowed,
     bin::{self, Bin, Binned},
+    copiers::{Copiers, Job},
     copying::{
         Clash, Going, Keeps, another_name, brought, checked_name, gone, is_there, moved, weight_of,
     },
     error::{Error, Result},
     held::{Held, Owner, without_links_above},
+    mounts::{self, Mounts},
     packed::{self, Made},
     said,
     trouble::{Trouble, Why},
@@ -133,6 +135,8 @@ struct Worker<'a> {
     bin: &'a Bin,
     going: &'a Going,
     outcome: Outcome,
+    copiers: Option<Copiers>,
+    on_their_way: HashSet<PathBuf>,
 }
 
 impl Work {
@@ -194,6 +198,8 @@ impl Work {
             bin,
             going,
             outcome: Outcome::default(),
+            copiers: None,
+            on_their_way: HashSet::new(),
         };
 
         match self {
@@ -506,13 +512,22 @@ impl Worker<'_> {
             Way::Link => self.bring_each(paths, into, way, clash),
 
             Way::Move => {
-                let leaving = paths
+                let leaving: Vec<&PathBuf> = paths
                     .iter()
                     .filter(|path| !is_on_the_same_drive(path, into))
+                    .collect();
+
+                let weight = leaving
+                    .iter()
                     .map(|path| weight_of(path, &|| !going.is_stopped()));
 
-                going.expect(leaving.sum());
-                self.bring_each(paths, into, way, clash);
+                going.expect(weight.sum());
+
+                if leaving.is_empty() {
+                    self.bring_each(paths, into, way, clash);
+                } else {
+                    self.bring_each_by_several(paths, into, way, clash);
+                }
             }
 
             Way::Copy => {
@@ -527,11 +542,63 @@ impl Worker<'_> {
                             going.expect(weight);
                         }
                     });
-                    self.bring_each(paths, into, way, clash);
+                    self.bring_each_by_several(paths, into, way, clash);
                     is_over.store(true, Ordering::Relaxed);
                 });
             }
         }
+    }
+
+    fn bring_each_by_several(&mut self, paths: &[PathBuf], into: &Path, way: Way, clash: Clash) {
+        let going = self.going;
+        let hands = Mounts::now().hands_for(paths, into, mounts::spins);
+
+        thread::scope(|scope| {
+            self.copiers = (hands > 1).then(|| Copiers::begin(scope, hands, going));
+            self.bring_each(paths, into, way, clash);
+            self.settle();
+            self.copiers = None;
+        });
+    }
+
+    fn settle(&mut self) {
+        let Some(copiers) = &self.copiers else {
+            return;
+        };
+
+        for ended in copiers.settled() {
+            self.outcome
+                .failed
+                .extend(ended.failed.into_iter().map(Trouble::from));
+
+            match ended.done {
+                Ok(()) => {
+                    self.outcome.done.push(Done::Made(ended.to.clone()));
+                    self.outcome.shows.push(ended.to);
+                }
+
+                Err(error) => self.note(Err(error)),
+            }
+        }
+
+        self.on_their_way.clear();
+    }
+
+    fn settle_what_goes_to(&mut self, to: &Path) {
+        if self.on_their_way.contains(to) {
+            self.settle();
+        }
+    }
+
+    fn free_name(&mut self, into: &Path, name: &OsStr) -> PathBuf {
+        let free = another_name(into, name);
+
+        if !self.on_their_way.contains(&free) {
+            return free;
+        }
+
+        self.settle();
+        another_name(into, name)
     }
 
     fn bring_each(&mut self, paths: &[PathBuf], into: &Path, way: Way, clash: Clash) {
@@ -558,6 +625,8 @@ impl Worker<'_> {
             });
         }
 
+        self.settle_what_goes_to(&to);
+
         let is_where_it_was = is_the_same(path, &to);
         let mut overwrites = false;
 
@@ -567,8 +636,8 @@ impl Worker<'_> {
 
         if is_there(&to) {
             match clash {
-                _ if is_where_it_was => to = another_name(into, name),
-                Clash::KeepBoth => to = another_name(into, name),
+                _ if is_where_it_was => to = self.free_name(into, name),
+                Clash::KeepBoth => to = self.free_name(into, name),
 
                 _ if way != Way::Link && is_a_folder(path) && is_a_folder(&to) => {
                     return self.merge(path, &to, way, clash);
@@ -607,9 +676,30 @@ impl Worker<'_> {
                     owner: self.owner_in(into),
                     everything: false,
                 };
+
+                if let Some(copiers) = &self.copiers
+                    && !is_a_folder(path)
+                {
+                    self.on_their_way.insert(to.clone());
+                    return copiers.takes(Job::Whole {
+                        from: path.to_path_buf(),
+                        to,
+                        overwrites,
+                        keeps,
+                    });
+                }
+
+                self.settle();
+
                 let mut failed = Vec::new();
 
-                let done = brought(path, &to, (overwrites, keeps), self.going, &mut failed);
+                let done = brought(
+                    path,
+                    &to,
+                    (overwrites, keeps),
+                    (self.going, self.copiers.as_ref()),
+                    &mut failed,
+                );
 
                 self.outcome
                     .failed
@@ -685,7 +775,14 @@ impl Worker<'_> {
         };
         let mut failed = Vec::new();
 
-        brought(from, to, (overwrites, keeps), self.going, &mut failed)?;
+        self.settle();
+        brought(
+            from,
+            to,
+            (overwrites, keeps),
+            (self.going, self.copiers.as_ref()),
+            &mut failed,
+        )?;
 
         if let Some(first) = failed.pop() {
             let _ = gone(to);
@@ -987,6 +1084,47 @@ mod tests {
 
         assert_eq!(desk.said("into/a (2).txt"), None);
         assert_eq!(desk.said("from/a.txt").as_deref(), Some("a"));
+    }
+
+    #[test]
+    fn files_copied_side_by_side_never_take_each_others_names() {
+        let desk = Desk::new("side-by-side");
+
+        for (file, said) in [
+            ("from/a (2).txt", "second"),
+            ("from/b/a.txt", "deeper"),
+            ("from/b/e.txt", "e"),
+        ] {
+            fs::write(desk.scratch.at(file), said).unwrap();
+        }
+
+        let outcome = desk.does(Work::Bring {
+            paths: [
+                "from/a (2).txt",
+                "from/a.txt",
+                "from/b/a.txt",
+                "from/b/e.txt",
+            ]
+            .map(|file| desk.scratch.at(file))
+            .to_vec(),
+            into: desk.scratch.at("into"),
+            way: Way::Copy,
+            clash: Clash::KeepBoth,
+        });
+
+        assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
+        assert_eq!(
+            ["a.txt", "a (2).txt", "a (3).txt", "a (4).txt", "e.txt"]
+                .map(|file| desk.said(&format!("into/{file}")).unwrap()),
+            ["old", "second", "a", "deeper", "e"]
+        );
+        assert_eq!(outcome.shows.len(), 4);
+        assert_eq!(outcome.done.len(), 4);
+
+        desk.undoes(outcome);
+
+        assert_eq!(desk.said("into/a (4).txt"), None);
+        assert_eq!(desk.said("into/a.txt").as_deref(), Some("old"));
     }
 
     #[test]

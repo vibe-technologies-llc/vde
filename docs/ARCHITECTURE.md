@@ -464,6 +464,11 @@ as `/proc/self/mountinfo` tells it, and stops at 5,000 results. Names are folded
 up to 8 MiB that are text are read where the person asks for it. What is found is an ordinary listing whose names are the way
 from the folder, so that all that can be done with a file can be done with a result.
 
+**Many small files are copied eight at once** (`copiers.rs` of `vde-work`): threads of their own take them while one walks the
+tree, large files one at a time, and a folder is given its rights and times once all that goes into it is there. Where a drive at
+either end spins, says nothing of itself or lies on a share they go one after the other, so that no head is sent back and forth
+and no line is asked for more at once.
+
 **A tab that is pulled off its window is dragged like anything else**, with a drag object of `xdg-toplevel-drag` beside it. Where
 the button is let go over nothing the compositor says that a drop was performed before it cancels, so that Esc is told apart from
 it; a window that is attached only then opens where the pointer was. A window that is carried is put back by Esc, and is seen
