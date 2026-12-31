@@ -1,4 +1,5 @@
 mod answering;
+mod arranging;
 mod asked_keys;
 mod beating;
 mod blurring;
@@ -8,6 +9,7 @@ mod clipboard;
 mod colours;
 mod corners;
 mod desks;
+mod dressing;
 mod family;
 mod filling;
 mod following;

@@ -7,7 +7,8 @@ use std::{
 
 use vde_config::{
     Codec, ColourRange, Depth, DeviceSound, OfDay, Page, ProgramSound, Resampling, Screen,
-    ScreenWallpaper, SeenIcon, Settings, Shows, Sound as SoundSettings, Turns,
+    ScreenWallpaper, SeenIcon, Settings, Shows, SideBySide, Sound as SoundSettings, Tiles, Turns,
+    Typing,
 };
 use vde_connections::{
     joining::{Field, Told},
@@ -831,5 +832,59 @@ fn the_page_of_the_screens_is_drawn_with_colour_range() {
         let path = Path::new(INTO).join(format!("{name}-screens-range.png"));
 
         write_a_png(&pixels, File::create(path).unwrap()).unwrap();
+    }
+}
+
+#[test]
+#[ignore = "draws with a graphics card and is looked at by a person"]
+fn the_pages_of_windows_and_keys_are_drawn_while_windows_are_arranged() {
+    fs::create_dir_all(INTO).unwrap();
+
+    let renderer = Renderer::open(None).unwrap();
+
+    for (look, appearance, language, tiles) in [
+        ("dark", Appearance::Dark, Language::English, Tiles::Cards),
+        ("light", Appearance::Light, Language::English, Tiles::NoGaps),
+        ("arabic", Appearance::Dark, Language::Arabic, Tiles::Cards),
+        ("german", Appearance::Dark, Language::German, Tiles::NoGaps),
+        (
+            "polish",
+            Appearance::Light,
+            Language::Polish,
+            Tiles::WithNames,
+        ),
+    ] {
+        let mut settings = Settings {
+            appearance,
+            language: Some(language),
+            side_by_side: SideBySide::of(tiles),
+            ..Settings::default()
+        };
+
+        settings.windows.are_arranged = true;
+        settings.windows.typing = Typing::Follows;
+        vde_words::settle(settings.language);
+
+        for (name, page, height) in [
+            ("windows", Page::Windows, 1380),
+            ("shortcuts", Page::Shortcuts, 2000),
+        ] {
+            let app = SettingsApp {
+                page,
+                settings: settings.clone(),
+                ..SettingsApp::default()
+            };
+            let measure = Offscreen::<SettingsApp>::measure_of(&renderer, &settings);
+
+            let mut window = Offscreen::of(Drawing(app), &settings, measure);
+
+            window.is_sized(1000, height);
+            window.waits(std::time::Duration::from_secs(2));
+
+            let pixels = window.pictured(&renderer).unwrap();
+            let path = Path::new(INTO).join(format!("{look}-{name}.png"));
+
+            write_a_png(&pixels, File::create(path).unwrap()).unwrap();
+        }
     }
 }

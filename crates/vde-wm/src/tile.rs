@@ -2,7 +2,7 @@ use std::{fmt, str::FromStr};
 
 use vde_core::{Edge, Point, Rect, Size};
 
-use crate::window::Placement;
+use crate::{share::Share, window::Placement};
 
 const NAMES: [(Tile, &str); 8] = [
     (Tile::of(Span::First, Span::Whole), "left"),
@@ -31,8 +31,8 @@ pub struct Tile {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Split {
-    across: u32,
-    down: u32,
+    across: Share,
+    down: Share,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,36 +53,23 @@ impl Default for Split {
 }
 
 impl Split {
-    const WHOLE: u32 = 100_000;
-
     pub const HALVES: Self = Self {
-        across: Self::WHOLE / 2,
-        down: Self::WHOLE / 2,
+        across: Share::HALF,
+        down: Share::HALF,
     };
 
     pub fn with_lines_at(lines: Point, free: Rect) -> Self {
-        let share = |line: i32, length: i32| {
-            let line = u64::from(line.clamp(0, length.max(0)).unsigned_abs());
-            let length = u64::from(length.max(1).unsigned_abs());
-
-            (line * u64::from(Self::WHOLE)).div_ceil(length) as u32
-        };
-
         Self {
-            across: share(lines.x, free.size.width),
-            down: share(lines.y, free.size.height),
+            across: Share::with_a_line_at(lines.x, free.size.width),
+            down: Share::with_a_line_at(lines.y, free.size.height),
         }
     }
 
     pub const fn lines(self, free: Rect) -> Point {
         Point {
-            x: Self::first(self.across, free.size.width),
-            y: Self::first(self.down, free.size.height),
+            x: self.across.of(free.size.width),
+            y: self.down.of(free.size.height),
         }
-    }
-
-    const fn first(share: u32, length: i32) -> i32 {
-        (length as i64 * share as i64 / Self::WHOLE as i64) as i32
     }
 }
 
@@ -164,7 +151,7 @@ impl Tile {
 impl Placement {
     pub fn stepped(self, toward: Edge) -> Step {
         match (self, toward) {
-            (Self::Fullscreen, _) | (Self::Maximized, Edge::Top) => Step::Stay,
+            (Self::Fullscreen | Self::Arranged, _) | (Self::Maximized, Edge::Top) => Step::Stay,
             (Self::Tiled(tile), _) => tile.stepped(toward),
             (_, Edge::Left) => Step::Put(Self::Tiled(Tile::LEFT)),
             (_, Edge::Right) => Step::Put(Self::Tiled(Tile::RIGHT)),

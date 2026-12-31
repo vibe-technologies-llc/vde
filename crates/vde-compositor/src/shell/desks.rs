@@ -255,11 +255,25 @@ impl Shell {
     }
 
     fn go_with(&mut self, window: Option<WindowId>, desk: u32, screen: &str) {
-        if let Some(window) = window {
-            self.desktop.send(window, Some(desk));
+        let Some(window) = window.map(|window| self.desktop.head_of(window)) else {
+            self.go_to_the_desk(desk, screen);
+            return;
+        };
+
+        if !self.follows_the_window {
+            self.send_to_the_desk(window, Some(desk));
+            return;
         }
 
+        let was_arranged = self.may_be_arranged(window);
+
+        self.desktop.send(window, Some(desk));
         self.go_to_the_desk(desk, screen);
+        self.settles_where_it_came(window, was_arranged);
+    }
+
+    pub const fn goes_along_with_a_window(&mut self, follows: bool) {
+        self.follows_the_window = follows;
     }
 
     pub(super) fn drop_on_the_desk(&mut self, window: WindowId, desk: u32, screen: &str) {
@@ -278,9 +292,14 @@ impl Shell {
     }
 
     pub(super) fn send_to_the_desk(&mut self, window: WindowId, desk: Option<u32>) {
+        let head = self.desktop.head_of(window);
+        let was_arranged = self.may_be_arranged(head);
+
         self.desktop.send(window, desk);
         self.is_stale = true;
         self.tell_windows();
+        self.floats_if_it_must(window);
+        self.settles_where_it_came(head, was_arranged);
         self.look_below_the_pointer(0);
     }
 

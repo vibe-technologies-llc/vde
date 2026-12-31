@@ -253,13 +253,21 @@ impl Shell {
     }
 
     fn ask_for_icons_on_the_bars(&mut self) {
-        let Some(thickness) = self.thickness_of_the_bars() else {
+        let looks = self.looks_with_an_icon();
+
+        if looks.is_empty() {
             return;
-        };
+        }
+
         let sides: Vec<u32> = self
             .screens
             .iter()
-            .map(|screen| thickness.side_of_an_icon(screen.shown.scale.factor() as f32) as u32)
+            .map(|screen| screen.shown.scale.factor() as f32)
+            .flat_map(|scale| {
+                looks
+                    .iter()
+                    .map(move |look| look.side_of_an_icon(scale) as u32)
+            })
             .collect();
         let titled = self
             .toplevels

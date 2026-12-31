@@ -41,6 +41,9 @@ pub enum Command {
     MaximizeTheWindow,
     FillTheScreen,
     StayOnTop,
+    FloatTheWindow,
+    TurnTheSplit,
+    ArrangeTheDesk,
     ShowTheDesk,
     ShowAllWindows,
     OpenTheFiles,
@@ -253,7 +256,7 @@ impl Shortcuts {
     }
 
     fn numbered_by(&self, held: Modifiers, key: KeyCode) -> Option<Command> {
-        const NUMBERS: [KeyCode; 9] = [
+        const NUMBERS: [KeyCode; 10] = [
             KeyCode::KEY_1,
             KeyCode::KEY_2,
             KeyCode::KEY_3,
@@ -263,6 +266,7 @@ impl Shortcuts {
             KeyCode::KEY_7,
             KeyCode::KEY_8,
             KeyCode::KEY_9,
+            KeyCode::KEY_0,
         ];
 
         let place = NUMBERS.iter().position(|known| *known == key)?;

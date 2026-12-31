@@ -130,7 +130,7 @@ delegate_noop!(Heard: XdgActivationV1);
 delegate_noop!(Heard: ZxdgDecorationManagerV1);
 delegate_noop!(Heard: ZxdgOutputManagerV1);
 
-fn token(desk: &mut Desk, program: &mut Program) -> String {
+pub(super) fn token(desk: &mut Desk, program: &mut Program) -> String {
     let token = program
         .global::<XdgActivationV1>()
         .get_activation_token(&program.handle, ());

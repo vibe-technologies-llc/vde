@@ -87,13 +87,12 @@ impl Shell {
 
     pub(super) fn shares_the_line_with(&self, one: WindowId, other: WindowId) -> bool {
         let shared = |id| {
-            let window = self
-                .desktop
-                .window(id)
-                .filter(|window| matches!(window.placement, Placement::Tiled(_)))?;
+            let window = self.desktop.window(id).filter(|window| {
+                matches!(window.placement, Placement::Tiled(_) | Placement::Arranged)
+            })?;
             let Shared { screen, desk, .. } = self.shared_by(window)?;
 
-            Some((screen, desk))
+            Some((screen, desk, window.placement == Placement::Arranged))
         };
 
         shared(one).is_some_and(|here| shared(other) == Some(here))
@@ -104,6 +103,10 @@ impl Shell {
 
         if self.is_locked() || self.is_seen_from_above() {
             return None;
+        }
+
+        if let Some(found) = self.branch_below(at) {
+            return Some(found);
         }
 
         let screen = self.screens.iter().find(|screen| screen.area.holds(at))?;
@@ -314,6 +317,9 @@ impl Shell {
 const fn tile_of(window: &Window) -> Option<Tile> {
     match window.placement {
         Placement::Tiled(tile) => Some(tile),
-        Placement::Floating | Placement::Maximized | Placement::Fullscreen => None,
+        Placement::Floating
+        | Placement::Arranged
+        | Placement::Maximized
+        | Placement::Fullscreen => None,
     }
 }

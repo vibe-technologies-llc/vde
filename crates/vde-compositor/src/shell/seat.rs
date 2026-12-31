@@ -34,6 +34,7 @@ use wayland_server::{
 
 use super::{
     Placed, Shell,
+    arranging::Held,
     offering::Audience,
     sharing::Lines,
     styles::Landed,
@@ -73,6 +74,7 @@ pub enum Grab {
         before: Point,
         started: Point,
         is_stuck: bool,
+        is_from_a_tree: bool,
     },
     Resizes {
         window: WindowId,
@@ -84,6 +86,11 @@ pub enum Grab {
         window: WindowId,
         lines: Lines,
         from: Point,
+        started: Point,
+    },
+    Branches {
+        window: WindowId,
+        held: [Option<Held>; 2],
         started: Point,
     },
 }
@@ -162,7 +169,7 @@ pub struct Seat {
     pointed_to: Option<(f64, f64)>,
     pub(super) look: Look,
     pub(super) grab: Option<Grab>,
-    line: Option<(WindowId, Lines)>,
+    pub line: Option<(WindowId, Lines)>,
     is_asleep: bool,
     is_hidden: bool,
     looks_again_at: Option<Duration>,
@@ -249,6 +256,18 @@ const fn source_of(by: Drives) -> AxisSource {
     match by {
         Drives::Fingers => AxisSource::Finger,
         Drives::Button => AxisSource::Continuous,
+    }
+}
+
+pub(super) const fn edges_beside(at: Point, area: Rect, lines: Lines) -> Edges {
+    let is_right = at.x - area.origin.x >= area.size.width / 2;
+    let is_low = at.y - area.origin.y >= area.size.height / 2;
+
+    Edges {
+        top: lines.level && !is_low,
+        bottom: lines.level && is_low,
+        left: lines.upright && !is_right,
+        right: lines.upright && is_right,
     }
 }
 
@@ -615,9 +634,14 @@ impl Shell {
                 },
             ) => grabbed == window,
 
-            Some(Grab::Shares {
-                window: grabbed, ..
-            }) => self.shares_the_line_with(grabbed, window),
+            Some(
+                Grab::Shares {
+                    window: grabbed, ..
+                }
+                | Grab::Branches {
+                    window: grabbed, ..
+                },
+            ) => self.shares_the_line_with(grabbed, window),
         };
 
         is_grabbed || self.is_dragging()
@@ -723,7 +747,10 @@ impl Shell {
                 })
             });
 
-        std::mem::replace(&mut self.seat.line, line) != line
+        let is_another = std::mem::replace(&mut self.seat.line, line) != line;
+
+        self.is_stale |= is_another;
+        is_another
     }
 
     fn look_as_the_line_wants(&mut self) {
@@ -746,10 +773,18 @@ impl Shell {
             return false;
         };
 
-        if code == LEFT && self.is_clicked_again(window) {
-            self.lay_the_line_in_the_middle(window, lines);
-        } else if code == LEFT {
-            self.hold_the_line(window, lines, at);
+        let branches = self
+            .desktop
+            .window(window)
+            .filter(|known| known.placement == Placement::Arranged)
+            .map(|known| edges_beside(at, self.area_of_window(known), lines));
+
+        match (code, self.is_clicked_again(window), branches) {
+            (LEFT, true, Some(edges)) => self.halve_the_branches(window, edges),
+            (LEFT, false, Some(edges)) => self.hold_the_branches(window, edges, at),
+            (LEFT, true, None) => self.lay_the_line_in_the_middle(window, lines),
+            (LEFT, false, None) => self.hold_the_line(window, lines, at),
+            _ => {}
         }
 
         true
@@ -783,6 +818,7 @@ impl Shell {
             before: known.floating.origin,
             started,
             is_stuck: known.placement != Placement::Floating,
+            is_from_a_tree: false,
         });
         self.look_below_the_pointer(0);
     }
@@ -797,6 +833,12 @@ impl Shell {
         let Some((started, known)) = self.grabbed(window) else {
             return;
         };
+
+        if known.placement == Placement::Arranged {
+            self.hold_the_branches(window, edges, started);
+            return;
+        }
+
         let lines = match known.placement {
             Placement::Tiled(tile) => Lines::held_by(edges, tile),
             _ => None,
@@ -810,7 +852,7 @@ impl Shell {
         let floating = match known.placement {
             Placement::Floating => known.floating,
             Placement::Tiled(_) => self.area_of_window(&known),
-            Placement::Maximized | Placement::Fullscreen => return,
+            Placement::Arranged | Placement::Maximized | Placement::Fullscreen => return,
         };
 
         if known.placement != Placement::Floating {
@@ -853,6 +895,7 @@ impl Shell {
                 Grab::Moves { window: grabbed, .. }
                 | Grab::Resizes { window: grabbed, .. }
                 | Grab::Shares { window: grabbed, .. }
+                | Grab::Branches { window: grabbed, .. }
             ) if grabbed == window
         );
 
@@ -898,7 +941,7 @@ impl Shell {
                 }
             }
 
-            Some(Grab::Shares { window, .. }) => {
+            Some(Grab::Shares { window, .. } | Grab::Branches { window, .. }) => {
                 self.seat.look = Look::ARROW;
                 self.seat.line = None;
                 self.are_resized_together(window, false);
@@ -1263,8 +1306,11 @@ impl Shell {
             before,
             started: at,
             is_stuck: false,
+            is_from_a_tree: self.desktop.is_rooted(window),
         });
+        self.desktop.uproot(window);
         self.lies_now(window, Placement::Floating);
+        self.look_where_it_lands(window, at);
     }
 
     fn take_hold_of_the_window(&mut self, code: u16) -> bool {
@@ -1305,7 +1351,10 @@ impl Shell {
             Some(Placement::Tiled(tile)) if Lines::held_by(corner, tile).is_none() => Edges::ALL,
 
             Some(Placement::Maximized) => {
-                self.desktop.lies_at(window, area);
+                if self.placement_instead_of(window, Placement::Floating) == Placement::Floating {
+                    self.desktop.lies_at(window, area);
+                }
+
                 self.lies_now(window, Placement::Floating);
                 corner
             }
@@ -1384,6 +1433,12 @@ impl Shell {
                     },
                 );
             }
+
+            Grab::Branches {
+                window,
+                held,
+                started,
+            } => self.lay_the_branches(window, held, Some(by(started))),
 
             Grab::Resizes {
                 window,

@@ -61,6 +61,7 @@ struct Actor {
 pub struct Cast {
     actors: Vec<Actor>,
     pub placed: Vec<Placed>,
+    pub is_undressed: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -307,6 +308,13 @@ impl Actor {
 }
 
 impl Cast {
+    pub fn undressed() -> Self {
+        Self {
+            is_undressed: true,
+            ..Self::default()
+        }
+    }
+
     pub fn enters(
         &mut self,
         (who, kind): (Who, Kind),
@@ -1196,7 +1204,8 @@ impl Shell {
             || self.is_the_landing_moving()
             || self.is_what_is_carried_fading()
             || self.is_an_unused_one_fading()
-            || self.is_a_film_frame_fading();
+            || self.is_a_film_frame_fading()
+            || self.is_anything_paling();
 
         if is_moving || self.moving.was_moving {
             self.stale.join(Stale::Everywhere);
@@ -1312,7 +1321,7 @@ fn uncovered(placed: Placed, shown: Rect) -> Option<Placed> {
     };
 
     match (placed.piece, placed.round) {
-        (Piece::Bar, _) => clipped(placed, shown),
+        (Piece::Bar | Piece::Crown | Piece::Handle, _) => clipped(placed, shown),
 
         (Piece::Picture, round) => {
             let round = round.map_or(
@@ -1332,7 +1341,7 @@ fn uncovered(placed: Placed, shown: Rect) -> Option<Placed> {
             )
         }
 
-        (Piece::Line | Piece::Shade | Piece::Shadow, round) => {
+        (Piece::Line | Piece::Seam | Piece::Ring | Piece::Shade | Piece::Shadow, round) => {
             let whole = round?;
             let rest = cut(whole);
             let around = (placed.area.size.width - whole.area.size.width) / 2;

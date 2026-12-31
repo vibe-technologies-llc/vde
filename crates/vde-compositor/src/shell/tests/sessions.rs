@@ -86,7 +86,7 @@ impl Program {
         )
     }
 
-    fn uncommitted(&self) -> Pane {
+    pub(super) fn uncommitted(&self) -> Pane {
         let surface = self.surface();
         let shell = self
             .global::<XdgWmBase>()
@@ -117,6 +117,11 @@ fn desk_keeping_at(folder: &Folder) -> Desk {
 }
 
 fn started(desk: &mut Desk, reason: Reason, known: Option<&str>) -> Started {
+    started_as("", desk, reason, known)
+}
+
+fn started_as(program: &str, desk: &mut Desk, reason: Reason, known: Option<&str>) -> Started {
+    let app_id = program.to_owned();
     let mut program = desk.enter();
 
     let session = program.session_asked_for(reason, known);
@@ -124,6 +129,7 @@ fn started(desk: &mut Desk, reason: Reason, known: Option<&str>) -> Started {
 
     let window = session.restore_toplevel(&pane.toplevel, MAIN.to_owned(), &program.handle, ());
 
+    pane.toplevel.set_app_id(app_id);
     pane.surface.commit();
     desk.talk(&mut program);
     Started {
@@ -492,4 +498,54 @@ fn a_program_that_breaks_the_rules_of_sessions_is_cut_off() {
         assert!(!desk.is_heard_by(&mut broken.program));
         assert_eq!(broken.program.fault(), Some((interface.to_owned(), code)));
     }
+}
+
+#[test]
+fn a_program_that_floated_before_is_arranged_when_it_is_launched_and_floats_when_it_is_restored() {
+    for (reason, placement) in [
+        (Reason::Launch, Placement::Arranged),
+        (Reason::SessionRestore, Placement::Floating),
+    ] {
+        let folder = Folder::new(&format!("arranged-{reason:?}"));
+        let id = left_behind(&folder, |_, _| {});
+        let mut desk = desk_keeping_at(&folder);
+
+        desk.shell.arranges_windows(true);
+
+        let mut again = started(&mut desk, reason, Some(&id));
+
+        let (width, height, _) = last_told(&again);
+
+        let window = shown(&mut desk, &mut again, (width, height));
+
+        assert_eq!(
+            desk.shell.desktop.window(window).unwrap().placement,
+            placement
+        );
+        assert_eq!(
+            desk.areas(),
+            [if placement == Placement::Arranged {
+                Rect::new(0, 0, 1000, 800)
+            } else {
+                LIES
+            }]
+        );
+    }
+}
+
+#[test]
+fn a_window_that_was_arranged_floats_where_nothing_is_arranged_any_more() {
+    let folder = Folder::new("no-longer-arranged");
+    let id = left_behind(&folder, |desk, _| desk.shell.arranges_windows(true));
+
+    let mut desk = desk_keeping_at(&folder);
+
+    let mut again = started(&mut desk, Reason::Launch, Some(&id));
+
+    let window = shown(&mut desk, &mut again, (300, 200));
+
+    assert_eq!(
+        desk.shell.desktop.window(window).unwrap().placement,
+        Placement::Floating
+    );
 }

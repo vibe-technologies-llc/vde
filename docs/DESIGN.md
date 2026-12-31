@@ -105,18 +105,24 @@ Lengths are in logical pixels at a scale of 1.
 | A field or drop-down | 30 to 34 |
 | A button | 28 |
 | A title bar | 34 |
+| The name on an arranged window, its icon | 24, 14 |
+| Between arranged windows and around them: cards, with names, no gaps | 8, 6, 0 |
 | Icon in a row, of a program in a row | 14, 20 |
 | Width of a leaf of the panel | 360 to 390 |
 
 | Corner | For |
 | --- | --- |
 | 12 | what floats: a leaf, a dialog, a notification |
-| 9 to 10 | a menu, a card or a tile |
+| 9 to 10 | a menu, a card or a tile, an arranged window |
 | 7 to 8 | a row, a button, a field |
 | 5 to 6 | the smallest things: a chip, a key, a button inside a field |
 
 A corner within a corner is smaller by about the space between them. What floats has an outline of 1 in `line` and one soft shadow, both from
 `Sketch::card`. What does not float has neither.
+
+Arranged windows cast no shadow, as none lies over another. The one that is typed into is marked in `accent`: by a line of 2 around it, by a bar of
+3 along its top where there are no gaps, or by its name on 19 % of `accent`. The others are seen by 86 %, or 80 % without gaps. One alone has
+no gap, corner, line or mark. The line between two that is pointed at or held is 4 wide, in `accent`.
 
 Scrollbars are thin (4, and 7 when pointed at), keep clear of what they scroll and are gone once left alone. Sliders and progress are
 thin rails, and lie flat.

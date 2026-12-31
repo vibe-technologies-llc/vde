@@ -393,10 +393,7 @@ impl SettingsApp {
     }
 
     fn strike(&mut self, wanted: Wanted, chord: Option<Chord>, desk: &mut Desk<Message>) {
-        match self
-            .shortcuts
-            .struck(wanted.clone(), chord, &self.settings.keys)
-        {
+        match self.shortcuts.struck(wanted.clone(), chord, &self.settings) {
             Struck::Needed => desk.say(shortcuts::why_needed()),
             Struck::Always(fixed) => desk.say(shortcuts::why_always(fixed)),
             Struck::Taken(question) => desk.ask(*question),

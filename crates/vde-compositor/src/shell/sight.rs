@@ -149,7 +149,7 @@ impl Shell {
             size: shown.size,
         };
 
-        if surface.opacity < 1.0 {
+        if surface.opacity < 1.0 || self.is_pale(window) {
             return Cover {
                 lies,
                 hides: Vec::new(),

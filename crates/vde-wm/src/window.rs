@@ -10,6 +10,7 @@ pub enum Placement {
     #[default]
     Floating,
     Tiled(Tile),
+    Arranged,
     Maximized,
     Fullscreen,
 }
@@ -29,7 +30,7 @@ pub struct Window {
 impl Placement {
     pub const fn area(self, output: Rect, free: Rect, split: Split) -> Option<Rect> {
         match self {
-            Self::Floating => None,
+            Self::Floating | Self::Arranged => None,
             Self::Tiled(tile) => Some(tile.area(free, split)),
             Self::Maximized => Some(free),
             Self::Fullscreen => Some(output),

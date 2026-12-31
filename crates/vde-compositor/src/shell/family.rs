@@ -60,6 +60,8 @@ impl Shell {
             self.is_stale = true;
             self.tell_windows();
         }
+
+        self.floats_if_it_must(child);
     }
 
     pub(super) fn area_of_the_parent(&self, child: WindowId) -> Option<Rect> {
@@ -78,6 +80,8 @@ impl Shell {
         if let Some(known) = self.desktop.window_mut(window) {
             known.is_modal = is_modal;
         }
+
+        self.floats_if_it_must(window);
     }
 
     fn window_made_of(&self, surface: &WlSurface) -> Option<WindowId> {

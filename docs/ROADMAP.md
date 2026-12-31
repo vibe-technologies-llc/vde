@@ -51,6 +51,12 @@ the settings say so. For one in a sandbox it is a wall.
   it small on a scaled screen.
 - [S] Each screen's own scale told to X11 programs that understand one for each output, which now all draw for the densest.
 - [S] An X11 program that grabs the keys with a window that places itself, as some old viewers cover a screen with one, keeps the desktop's shortcuts.
+- [S] A line between arranged windows stops where one of them can be no smaller, which is cut now, and pictures that are late keep to the side that does not move.
+- [S] A window thrown to the edge of the screen or beside another by a finger or a pen lands in the tree as it does by the mouse, tried on real hardware.
+- [S] A maximized window that lies behind arranged ones is not seen through their gaps and through those that are paler.
+- [S] An arranged window without a title bar says on itself that its program does not answer, which only the panel tells.
+- [S] The compositor comes before other work of the machine (realtime or a lower nice value), as frames are late while all cores are busy, such as during a build.
+- [S] Arranged windows tried for days in a real session, with browsers, terminals, games and Wine.
 - [M] Steam, real games, Wine and older tools that speak X11 tried for hours in a real session. A small SDL game does all it should.
 - [S] Desktops of each screen on their own seen on two real screens, and which one each screen shows kept for the compositor that comes after one that failed.
 - [M] A picture drawn by one GPU shown on the screens of another, where it is left out for now.

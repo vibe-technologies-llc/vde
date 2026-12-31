@@ -20,8 +20,8 @@ use rustix::{
 use vde_color::{Filter, Measured, Sight};
 use vde_config::{
     Bindings, Clicks, Colours, Console, Does, Keyboard, NightLight, Numbered, Opens, Pace, Pointer,
-    Settings, Stands, SuperAlone, THE_SECOND_SCREEN, THE_TASK_MANAGER, Text, TitleBars,
-    TitleButtons, Trial, Varies, Watch, When, WishedMode, X11Scale, repeated_by,
+    Settings, Stands, SuperAlone, SuperScroll, THE_SECOND_SCREEN, THE_TASK_MANAGER, Text,
+    TitleBars, TitleButtons, Trial, Varies, Watch, When, WishedMode, X11Scale, repeated_by,
 };
 use vde_core::{Edge, Scale};
 use vde_dates::{Place, ZoneWatch, warmth_changes_after};
@@ -102,6 +102,7 @@ struct Server {
     looks_at: Option<Duration>,
     dusk: Dusk,
     lens: Lens,
+    scrolled_by: f64,
     steady: Steady,
     alarm: Option<Alarm>,
     measures: Option<Measures>,
@@ -238,6 +239,7 @@ impl Server {
             looks_at: None,
             dusk,
             lens: Lens::default(),
+            scrolled_by: 0.0,
             steady: Steady::default(),
             alarm: Alarm::new()
                 .inspect_err(|error| {
@@ -1145,6 +1147,7 @@ impl Server {
         shell.repeats(self.settings.keyboard.repeats());
         shell.is_typed_into_by(
             self.settings.windows.typing,
+            self.settings.windows.rests_before_typing(),
             self.settings.windows.comes_forward,
         );
         shell.darkens_the_unused(self.settings.windows.darkens_unused);
@@ -1154,6 +1157,9 @@ impl Server {
             self.settings.desks.there_are(),
             self.settings.desks.are_apart,
         );
+        shell.goes_along_with_a_window(self.settings.desks.follows_the_window);
+        shell.dresses_the_arranged(self.settings.side_by_side);
+        shell.arranges_windows(self.settings.windows.are_arranged);
         shell.asks_before_a_capture(self.settings.captures.asks);
         shell.sharpens_x11(self.settings.windows.x11_scale == X11Scale::Sharp);
         shell.put_notices_in(self.settings.notifications.corner);
@@ -1503,6 +1509,9 @@ impl Server {
                 }
 
                 Some(Command::StayOnTop) => self.wayland.shell.keep_the_focused_on_top_or_not(),
+                Some(Command::FloatTheWindow) => self.wayland.shell.float_the_focused_or_not(),
+                Some(Command::TurnTheSplit) => self.wayland.shell.turn_the_focused_around(),
+                Some(Command::ArrangeTheDesk) => self.wayland.shell.arrange_the_desk_or_not(),
                 Some(Command::ShowTheDesk) => self.wayland.shell.show_the_desk_or_the_windows(),
 
                 Some(Command::ShowAllWindows) => {
@@ -1623,7 +1632,12 @@ impl Server {
         const AS_FAR_AS_A_NOTCH: f64 = 40.0;
 
         if !self.shortcuts.holds_super_alone() || self.wayland.shell.takes_all_keys() {
+            self.scrolled_by = 0.0;
             return false;
+        }
+
+        if self.settings.keys.super_scroll == SuperScroll::Desktops {
+            return self.has_scrolled_to_a_desk(input);
         }
 
         match input {
@@ -1641,6 +1655,33 @@ impl Server {
 
             _ => false,
         }
+    }
+
+    fn has_scrolled_to_a_desk(&mut self, input: Input) -> bool {
+        const A_NOTCH: f64 = 120.0;
+        const AS_FAR_AS_A_DESK: f64 = 80.0;
+
+        let by = match input {
+            Input::Scrolled { down, .. } if down != 0 => f64::from(down) / A_NOTCH,
+            Input::Glided { down, .. } if down != 0.0 => down / AS_FAR_AS_A_DESK,
+            _ => return false,
+        };
+
+        if by.signum() != self.scrolled_by.signum() {
+            self.scrolled_by = 0.0;
+        }
+
+        self.scrolled_by += by;
+
+        if self.scrolled_by.abs() >= 1.0 {
+            if !self.wayland.shell.is_locked() {
+                self.wayland.shell.step_the_desk(by < 0.0, false);
+            }
+
+            self.scrolled_by = 0.0;
+        }
+
+        true
     }
 
     fn find_inputs(&mut self) -> Result<()> {
@@ -1858,6 +1899,9 @@ const fn command_of(does: Does) -> Command {
         Does::Maximize => Command::MaximizeTheWindow,
         Does::FillTheScreen => Command::FillTheScreen,
         Does::StayOnTop => Command::StayOnTop,
+        Does::Float => Command::FloatTheWindow,
+        Does::TurnTheSplit => Command::TurnTheSplit,
+        Does::ArrangeTheDesktop => Command::ArrangeTheDesk,
         Does::StepLeft => Command::StepTheWindow { toward: Edge::Left },
         Does::StepRight => Command::StepTheWindow {
             toward: Edge::Right,

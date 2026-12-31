@@ -788,6 +788,21 @@ pub fn desk_with_its_bar(edge: Edge, is_on_dark: bool) -> Pen {
     })
 }
 
+pub fn wall_that_hangs(app: &SettingsApp) -> Option<Scenery> {
+    let hangs = app.settings.wallpaper.for_screen(None);
+
+    if hangs.picture.is_some() {
+        return Some(app.walls.own.clone());
+    }
+
+    app.walls
+        .painted
+        .iter()
+        .zip(WALLS)
+        .find(|(_, kind)| *kind == hangs.painted)
+        .map(|(scenery, _)| scenery.clone())
+}
+
 fn walls(app: &SettingsApp) -> Element<Message> {
     const TALL: f32 = 84.0;
     const LEAST_WIDE: f32 = 96.0;

@@ -4,6 +4,7 @@ use std::{
 };
 
 use rustix::fs::{MemfdFlags, memfd_create};
+use vde_config::{SideBySide, Tiles};
 use vde_core::{Point, Rect, Size};
 use vde_protocol::client::{
     vde_icons_v1::{self, VdeIconsV1},
@@ -31,7 +32,7 @@ use wayland_protocols::xdg::{
     },
 };
 
-use super::{Desk, Heard, LEFT, Look, MENU, Pane, Program, watcher::watching};
+use super::{Desk, Heard, LEFT, Look, MENU, Pane, Program, arranging::Shown, watcher::watching};
 use crate::shell::{Bars, Guest, Order, Piece, Placed, Shape};
 
 const HIGH: i32 = 40;
@@ -247,6 +248,49 @@ fn a_window_with_a_bar_is_told_the_room_below_it() {
 
     assert_ne!(bar, titled.bar);
     assert_eq!(titled.program.heard.bounds.last(), Some(&(1000, 800 - bar)));
+}
+
+#[test]
+fn an_arranged_window_has_no_bar_or_a_strip_with_its_name_beside_others() {
+    let mut titled = titled(300, 200);
+
+    titled.desk.shell.arranges_windows(true);
+    titled.desk.talk(&mut titled.program);
+
+    assert_eq!(titled.told(), (1000, 800));
+
+    titled
+        .desk
+        .shell
+        .dresses_the_arranged(SideBySide::of(Tiles::WithNames));
+    titled.desk.talk(&mut titled.program);
+
+    assert_eq!(titled.told(), (1000, 800));
+
+    let _other = Shown::on(&mut titled.desk);
+
+    titled.desk.talk(&mut titled.program);
+
+    let (width, height) = titled.told();
+
+    assert_eq!((width, height), (491, 788 - 24));
+
+    titled.program.show(&titled.pane, width, height);
+    titled.desk.talk(&mut titled.program);
+
+    assert!(
+        titled
+            .pieces()
+            .contains(&(Piece::Bar, Rect::new(6, 6, 491, 24)))
+    );
+
+    titled.desk.shell.dresses_the_arranged(SideBySide {
+        has_title_bars: true,
+        ..SideBySide::default()
+    });
+    titled.desk.talk(&mut titled.program);
+
+    assert_eq!(titled.told(), (488, 784 - titled.bar));
 }
 
 #[test]

@@ -38,7 +38,7 @@ impl Two {
     fn beside_each_other(typing: Typing, comes_forward: bool) -> Self {
         let mut desk = Desk::new();
 
-        desk.shell.is_typed_into_by(typing, comes_forward);
+        desk.shell.is_typed_into_by(typing, ms(120), comes_forward);
 
         let mut left = desk.enter();
         let mut right = desk.enter();
@@ -141,6 +141,47 @@ fn the_window_the_pointer_rests_on_is_typed_into_after_a_moment() {
     );
     assert_eq!(two.desk.shell.has_to_look_at(), None);
     assert_eq!(two.is_on_top(), two.ids[1]);
+}
+
+#[test]
+fn how_long_the_pointer_rests_first_is_the_persons_choice() {
+    let mut two = Two::following();
+
+    two.desk
+        .shell
+        .is_typed_into_by(Typing::Follows, ms(300), true);
+    two.point_at(ON_THE_LEFT);
+    two.rests_until(299);
+
+    assert_eq!(two.has_the_keys(), two.ids[1]);
+
+    two.rests_until(300);
+
+    assert_eq!(two.has_the_keys(), two.ids[0]);
+    assert_eq!(two.is_on_top(), two.ids[1]);
+    assert_eq!(two.desk.shell.has_to_look_at(), Some(ms(680)));
+
+    two.rests_until(680);
+
+    assert_eq!(two.is_on_top(), two.ids[0]);
+}
+
+#[test]
+fn a_window_is_typed_into_at_once_where_the_pointer_need_not_rest() {
+    let mut two = Two::following();
+
+    two.desk
+        .shell
+        .is_typed_into_by(Typing::Follows, ms(0), false);
+    two.point_at(ON_THE_LEFT);
+    two.rests_until(0);
+
+    assert_eq!(two.has_the_keys(), two.ids[0]);
+
+    two.point_at(ON_THE_RIGHT);
+    two.rests_until(0);
+
+    assert_eq!(two.has_the_keys(), two.ids[1]);
 }
 
 #[test]

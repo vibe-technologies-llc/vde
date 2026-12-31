@@ -670,6 +670,14 @@ impl Shell {
         })
     }
 
+    pub(super) fn lies_on_the_ground(&self, surface: SurfaceId) -> bool {
+        let root = self.root_of(surface);
+
+        self.parts.iter().any(|part| {
+            part.surface == root && matches!(part.station.layer(), Layer::Ground | Layer::Below)
+        })
+    }
+
     pub(super) fn is_our_wallpaper(&self, surface: SurfaceId) -> bool {
         self.parts
             .iter()

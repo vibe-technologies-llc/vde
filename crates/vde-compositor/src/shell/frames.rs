@@ -13,8 +13,8 @@ use wayland_server::{
 };
 
 use super::{
-    Look, Placed, Shape, Shell, overview::moved, seat::Edges, shifted, surface::SurfaceId,
-    window::Toplevel,
+    Look, Placed, Shape, Shell, arranging::cut_to, overview::moved, seat::Edges, shifted,
+    surface::SurfaceId, window::Toplevel,
 };
 
 pub const REACH_OF_A_SHADOW: i32 = 24;
@@ -29,6 +29,10 @@ pub enum Piece {
     Bar,
     Shade,
     Line,
+    Seam,
+    Ring,
+    Crown,
+    Handle,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -146,10 +150,20 @@ impl Bars {
     }
 
     pub fn height(&self) -> i32 {
-        let look = ChromeLook {
+        self.height_of(ChromeLook {
             thickness: self.thickness,
             ..ChromeLook::default()
-        };
+        })
+    }
+
+    pub fn height_of_a_strip(&self) -> i32 {
+        self.height_of(ChromeLook {
+            is_a_strip: true,
+            ..ChromeLook::default()
+        })
+    }
+
+    fn height_of(&self, look: ChromeLook) -> i32 {
         let nowhere = vde_widgets::Rect::new(0.0, 0.0, 0.0, 0.0);
 
         Chrome::titled(nowhere, &self.measure, look)
@@ -176,17 +190,6 @@ impl Edges {
             (_, _, _, true) => Shape::EResize,
             _ => Shape::Default,
         }
-    }
-}
-
-fn is_round(window: &Window, toplevel: &Toplevel) -> bool {
-    toplevel.is_bare && matches!(window.placement, Placement::Floating | Placement::Tiled(_))
-}
-
-const fn round_at(area: Rect, is_round: bool) -> Round {
-    Round {
-        area,
-        corner: if is_round { CORNER } else { 0.0 },
     }
 }
 
@@ -230,12 +233,25 @@ impl Shell {
         self.frames.bars.as_ref().map_or(0, Bars::height)
     }
 
-    pub(super) fn thickness_of_the_bars(&self) -> Option<Thickness> {
-        self.frames
-            .bars
-            .as_ref()
-            .filter(|bars| bars.shows_icons)
-            .map(|bars| bars.thickness)
+    pub(super) const fn bars(&self) -> Option<&Bars> {
+        self.frames.bars.as_ref()
+    }
+
+    pub(super) fn looks_with_an_icon(&self) -> Vec<ChromeLook> {
+        let Some(bars) = self.bars().filter(|bars| bars.shows_icons) else {
+            return Vec::new();
+        };
+        let with = |is_a_strip| ChromeLook {
+            thickness: bars.thickness,
+            is_a_strip,
+            ..ChromeLook::default()
+        };
+
+        if self.dress.by.has_strips() {
+            vec![with(false), with(true)]
+        } else {
+            vec![with(false)]
+        }
     }
 
     pub(super) fn frame_the_window(&mut self, window: WindowId) {
@@ -304,14 +320,22 @@ impl Shell {
         let Some(lies) = self.where_a_window_lies(window) else {
             return;
         };
+        let place = (window.placement == Placement::Arranged)
+            .then(|| self.area_of_window(window))
+            .filter(|place| !place.contains(&lies));
+        let whole = lies;
+        let lies = place
+            .and_then(|place| lies.shared_with(&place))
+            .unwrap_or(lies);
         let bar = toplevel.bar();
-        let is_round = is_round(window, toplevel);
+        let is_arranged = window.placement == Placement::Arranged;
+        let is_round = self.is_round(window, toplevel);
 
-        let round = round_at(lies, is_round);
+        let round = self.round_at(window, lies, is_round);
         let of_the_frame = |piece, area| Placed::of_a_frame(toplevel.frame, piece, area, round);
         let before = placed.len();
 
-        if is_round {
+        if is_round && !is_arranged {
             placed.push(of_the_frame(
                 Piece::Shadow,
                 lies.inset(-2 * REACH_OF_A_SHADOW),
@@ -322,9 +346,18 @@ impl Shell {
 
         self.place(
             toplevel.surface,
-            shifted(lies.origin, toplevel.geometry),
+            shifted(whole.origin, toplevel.geometry),
             placed,
         );
+
+        if let Some(place) = place {
+            let cut: Vec<Placed> = placed
+                .drain(first..)
+                .filter_map(|placed| cut_to(placed, place))
+                .collect();
+
+            placed.extend(cut);
+        }
 
         if is_round {
             for placed in &mut placed[first..] {
@@ -357,11 +390,29 @@ impl Shell {
         }
     }
 
+    fn is_round(&self, window: &Window, toplevel: &Toplevel) -> bool {
+        match window.placement {
+            Placement::Arranged => self.is_dressed(window),
+            Placement::Floating | Placement::Tiled(_) => toplevel.is_bare,
+            _ => false,
+        }
+    }
+
+    fn round_at(&self, window: &Window, area: Rect, is_round: bool) -> Round {
+        let corner = match (is_round, window.placement) {
+            (true, Placement::Arranged) => self.dress.by.corner(),
+            (true, _) => CORNER,
+            (false, _) => 0.0,
+        };
+
+        Round { area, corner }
+    }
+
     pub(super) fn round_of_a_window(&self, window: &Window) -> Option<Round> {
         let toplevel = self.toplevels.get(&window.id)?;
         let lies = self.where_a_window_lies(window)?;
 
-        Some(round_at(lies, is_round(window, toplevel)))
+        Some(self.round_at(window, lies, self.is_round(window, toplevel)))
     }
 
     pub(super) fn window_framed_by(&self, frame: SurfaceId) -> Option<WindowId> {
@@ -379,11 +430,23 @@ impl Shell {
         let toplevel = self.toplevels.get(&window)?;
         let known = self.desktop.window(window)?;
         let bars = self.frames.bars.as_ref()?;
+        let drawn = toplevel.geometry?.size;
+
+        let size = if known.placement == Placement::Arranged {
+            let place = self.area_of_window(known).size;
+
+            Size {
+                width: drawn.width.min(place.width),
+                height: drawn.height.min(place.height),
+            }
+        } else {
+            drawn
+        };
 
         Some(Frame {
             title: toplevel.title.clone(),
             app_id: toplevel.app_id.clone(),
-            size: toplevel.geometry?.size,
+            size,
             look: ChromeLook {
                 can_minimize: toplevel.parent.is_none(),
                 can_maximize: toplevel.can_be_resized(),
@@ -394,6 +457,8 @@ impl Shell {
                     .is_some_and(|focused| focused.id == window),
                 thickness: bars.thickness,
                 has_an_icon: bars.shows_icons && self.may_have_an_icon(toplevel),
+                is_a_strip: self.wears_a_strip(known),
+                is_tinted: self.is_tinted(known),
                 ..ChromeLook::default()
             },
             pointed: self.frames.pointed.and_then(|(pointed, spot)| match spot {
@@ -427,7 +492,16 @@ impl Shell {
                         .is_some_and(|window| self.is_resized_from_around(window))
             }
 
-            (Piece::Shadow | Piece::Shade | Piece::Line, _) => false,
+            (
+                Piece::Shadow
+                | Piece::Shade
+                | Piece::Line
+                | Piece::Seam
+                | Piece::Ring
+                | Piece::Crown
+                | Piece::Handle,
+                _,
+            ) => false,
         }
     }
 

@@ -394,7 +394,13 @@ impl Shell {
             .and_then(|id| self.window_of(*id))
             .map(|window| self.desktop.head_of(window));
 
-        if let Some(toplevel) = window.and_then(|window| self.toplevels.get_mut(&window)) {
+        if let Some(window) = window {
+            self.asks_for_a_look(window);
+        }
+    }
+
+    pub(super) fn asks_for_a_look(&mut self, window: WindowId) {
+        if let Some(toplevel) = self.toplevels.get_mut(&window) {
             toplevel.asks_to_be_seen = true;
             self.tell_the_watchers();
         }

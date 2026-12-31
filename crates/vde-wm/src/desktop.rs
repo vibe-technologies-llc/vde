@@ -1,6 +1,7 @@
 use vde_core::{Point, Rect, Size};
 
 use crate::{
+    groves::Groves,
     tile::Split,
     window::{Placement, Window, WindowId},
 };
@@ -18,6 +19,8 @@ pub struct Desktop {
     used_last: Vec<WindowId>,
     away: Vec<Away>,
     parted: Vec<Parted>,
+    pub(crate) groves: Groves,
+    pub(crate) gap: i32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -63,6 +66,8 @@ impl Default for Desktop {
             used_last: Vec::new(),
             away: Vec::new(),
             parted: Vec::new(),
+            groves: Groves::default(),
+            gap: 0,
         }
     }
 }
@@ -332,6 +337,7 @@ impl Desktop {
         }
 
         self.used_last.retain(|used| *used != id);
+        self.groves.without(id);
 
         Some(self.lowest_first.remove(at))
     }
@@ -468,7 +474,7 @@ impl Desktop {
         self.used_last.push(id);
     }
 
-    fn keep_the_families_together(&mut self) {
+    pub(crate) fn keep_the_families_together(&mut self) {
         let mut left = std::mem::take(&mut self.lowest_first);
 
         while !left.is_empty() {
@@ -499,7 +505,7 @@ impl Desktop {
                     .is_some_and(|head| head.stays_on_top)
             });
 
-        self.lowest_first = [below, on_top].concat();
+        self.lowest_first = [self.floating_above(below), self.floating_above(on_top)].concat();
     }
 
     pub fn screens_changed(&mut self, before: &[Place<'_>], after: &[Place<'_>], free: &[Rect]) {
@@ -621,7 +627,7 @@ impl Desktop {
         self.gone = known;
     }
 
-    fn name_of_the_screen_below(&self, window: &Window) -> Option<String> {
+    pub(crate) fn name_of_the_screen_below(&self, window: &Window) -> Option<String> {
         self.screen_at(window.floating)
             .map(|at| self.screens[at].name.clone())
     }
@@ -731,6 +737,10 @@ impl Desktop {
 
         here.retain(|(window, _)| self.is_here(*window));
         here
+    }
+
+    pub(crate) fn windows_used_last(&self) -> impl DoubleEndedIterator<Item = &Window> {
+        self.used_last.iter().filter_map(|id| self.window(*id))
     }
 
     pub fn window_mut(&mut self, id: WindowId) -> Option<&mut Window> {

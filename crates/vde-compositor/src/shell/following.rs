@@ -15,38 +15,31 @@ enum Next {
 struct Rest {
     window: WindowId,
     had_the_keys: Option<WindowId>,
-    since: Duration,
     next: Next,
+    due: Duration,
 }
 
 #[derive(Debug, Default)]
 pub struct Following {
     typing: Typing,
+    keys_after: Duration,
     comes_forward: bool,
     rest: Option<Rest>,
 }
 
-impl Rest {
-    fn due(self) -> Duration {
-        const BEFORE_THE_KEYS: Duration = Duration::from_millis(120);
-        const BEFORE_IT_COMES_FORWARD: Duration = Duration::from_millis(500);
-
-        self.since
-            + match self.next {
-                Next::TakesTheKeys => BEFORE_THE_KEYS,
-                Next::ComesForward => BEFORE_IT_COMES_FORWARD,
-            }
-    }
-}
-
 impl Shell {
-    pub fn is_typed_into_by(&mut self, typing: Typing, comes_forward: bool) {
-        if (self.following.typing, self.following.comes_forward) == (typing, comes_forward) {
+    pub fn is_typed_into_by(&mut self, typing: Typing, keys_after: Duration, comes_forward: bool) {
+        let before = &self.following;
+
+        if (before.typing, before.keys_after, before.comes_forward)
+            == (typing, keys_after, comes_forward)
+        {
             return;
         }
 
         self.following = Following {
             typing,
+            keys_after,
             comes_forward,
             rest: None,
         };
@@ -65,8 +58,8 @@ impl Shell {
         self.following.rest = window.map(|window| Rest {
             window,
             had_the_keys: self.window_with_the_keys(),
-            since: self.now,
             next: Next::TakesTheKeys,
+            due: self.now + self.following.keys_after,
         });
     }
 
@@ -75,11 +68,13 @@ impl Shell {
     }
 
     pub(super) fn follows_the_pointer_at(&self) -> Option<Duration> {
-        self.following.rest.map(Rest::due)
+        self.following.rest.map(|rest| rest.due)
     }
 
     pub(super) fn follow_the_pointer_once_it_rested(&mut self) {
-        let Some(rest) = self.following.rest.take_if(|rest| rest.due() <= self.now) else {
+        const FROM_THE_KEYS_TO_THE_FRONT: Duration = Duration::from_millis(380);
+
+        let Some(rest) = self.following.rest.take_if(|rest| rest.due <= self.now) else {
             return;
         };
         let is_still_so = self.may_follow_the_pointer()
@@ -98,6 +93,7 @@ impl Shell {
                     self.following.rest = Some(Rest {
                         had_the_keys: self.window_with_the_keys(),
                         next: Next::ComesForward,
+                        due: rest.due + FROM_THE_KEYS_TO_THE_FRONT,
                         ..rest
                     });
                 }

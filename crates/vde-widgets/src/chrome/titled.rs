@@ -1,15 +1,22 @@
 use super::{
     Chrome, ChromeLook, Part, beside, draw_button, own_buttons, parts_from_the_right, window_parts,
 };
-use crate::{Ink, Measure, Rect, Size, Sketch};
+use crate::{Ink, Measure, Rect, Size, Sketch, mixed};
 
 const BUTTON: f32 = 28.0;
 const TALL: f32 = 26.0;
 const GAP: f32 = 2.0;
+const CHOSEN: f32 = 0.19;
 const ASIDE: f32 = 14.0;
+
+pub(super) const ICON_OF_A_STRIP: f32 = 14.0;
 
 impl Chrome {
     pub fn titled(window: Rect, measure: &Measure, look: ChromeLook) -> Self {
+        if look.is_a_strip {
+            return Self::a_strip(window, measure, look);
+        }
+
         let height = beside::height(measure, look.thickness);
         let button = (
             measure.of(BUTTON + look.thickness.more_of_a_button()),
@@ -54,6 +61,45 @@ impl Chrome {
         }
     }
 
+    fn a_strip(window: Rect, measure: &Measure, look: ChromeLook) -> Self {
+        const TALL: f32 = 24.0;
+        const AROUND_THE_NAME: f32 = 6.0;
+        const ASIDE: f32 = 9.0;
+        const BESIDE_THE_ICON: f32 = 7.0;
+
+        let height = measure
+            .of(TALL)
+            .max((measure.small.height + measure.of(AROUND_THE_NAME)).ceil());
+        let side = look.side_of_an_icon(measure.scale);
+
+        let icon = look
+            .has_an_icon
+            .then(|| Rect::new(measure.of(ASIDE), 0.0, side, height).centered(side, side));
+        let left = icon.map_or(measure.of(ASIDE), |icon| {
+            icon.right() + measure.of(BESIDE_THE_ICON)
+        });
+        let right = window.width - measure.of(ASIDE);
+
+        Self {
+            whole: Rect { height, ..window },
+            body: Rect {
+                y: height,
+                height: (window.height - height).max(1.0),
+                ..window
+            },
+            strip: Rect::new(left, 0.0, (right - left).max(0.0), height),
+            tabs: Vec::new(),
+            parts: icon.map(|icon| (Part::Icon, icon)).into_iter().collect(),
+            settings: None,
+            held: None,
+            awaited: None,
+            divider: None,
+            is_leftward: false,
+            is_cut: (false, false),
+            signs: Vec::new(),
+        }
+    }
+
     pub fn draw_titled(
         &self,
         title: &str,
@@ -62,7 +108,11 @@ impl Chrome {
         on: &mut Sketch<'_>,
     ) {
         let wear = *on.wear;
-        let ground = wear.bar;
+        let ground = if look.is_tinted {
+            mixed(wear.ground, wear.accent, CHOSEN)
+        } else {
+            wear.bar
+        };
         let colour = if look.is_active {
             wear.text
         } else {
@@ -71,7 +121,11 @@ impl Chrome {
 
         on.fill(self.whole, ground, 0.0);
 
-        let ink = Ink::of(colour, ground).bold();
+        let ink = if look.is_a_strip {
+            Ink::of(colour, ground).small().bold_if(look.is_active)
+        } else {
+            Ink::of(colour, ground).bold()
+        };
 
         if self.is_leftward {
             on.right(self.strip, title, ink);
@@ -187,6 +241,27 @@ mod tests {
 
         assert_eq!(turned.part_at(15.0, 15.0), Some(Part::Close));
         assert_eq!(turned.part_at(200.0, 15.0), Some(Part::Empty));
+    }
+
+    #[test]
+    fn a_strip_holds_the_icon_and_the_name_and_no_button() {
+        let look = ChromeLook {
+            can_maximize: true,
+            can_minimize: true,
+            has_an_icon: true,
+            is_a_strip: true,
+            ..ChromeLook::default()
+        };
+        let window = Rect::new(0.0, 0.0, 400.0, 300.0);
+
+        let chrome = Chrome::titled(window, &Measure::like(1.0, 8.0, 17.0), look);
+        let icon = chrome.part_rect(Part::Icon).unwrap();
+
+        assert_eq!(chrome.whole.height, 24.0);
+        assert_eq!((icon.width, icon.height), (14.0, 14.0));
+        assert_eq!(chrome.part_rect(Part::Close), None);
+        assert_eq!(chrome.part_at(390.0, 12.0), Some(Part::Empty));
+        assert_eq!(chrome.strip.right(), 391.0);
     }
 
     #[test]

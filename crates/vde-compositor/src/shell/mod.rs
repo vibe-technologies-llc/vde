@@ -1,4 +1,5 @@
 mod answering;
+mod arranging;
 mod asked_keys;
 mod beating;
 mod blurring;
@@ -13,6 +14,7 @@ mod density;
 mod desks;
 mod dragging;
 mod drawn;
+mod dressing;
 mod family;
 mod filling;
 mod filmed;
@@ -188,6 +190,7 @@ use wayland_server::{
 
 use self::{
     answering::Pulses,
+    arranging::Exception,
     asked_keys::AskedKeys,
     capture::Captures,
     clipboard::Clipboard,
@@ -196,6 +199,7 @@ use self::{
     desks::Pager,
     dragging::Dragging,
     drawn::{Advised, Assembled},
+    dressing::Dress,
     family::Families,
     filmed::FilmFrame,
     following::Following,
@@ -403,6 +407,10 @@ pub struct Shell {
     desktop: Desktop,
     screens: Vec<Screen>,
     arranged: Vec<String>,
+    arranges_windows: bool,
+    dress: Dress,
+    arranged_otherwise: Vec<Exception>,
+    follows_the_window: bool,
     gone: Vec<(Duration, GlobalId)>,
     drawn_with: Option<GlobalId>,
     timelines: Option<Timelines>,
@@ -596,6 +604,10 @@ impl Shell {
             desktop: Desktop::default(),
             screens: Vec::new(),
             arranged: Vec::new(),
+            arranges_windows: false,
+            dress: Dress::default(),
+            arranged_otherwise: Vec::new(),
+            follows_the_window: true,
             gone: Vec::new(),
             drawn_with: None,
             timelines: None,
@@ -685,6 +697,7 @@ impl Shell {
             self.sessions_have_moved();
             self.tell_x11_where_windows_lie();
             self.tell_the_input_popups_where_the_text_is();
+            self.let_the_others_pale();
             self.look_which_are_unused();
             self.set_in_motion();
         }
@@ -745,18 +758,18 @@ impl Shell {
     }
 
     pub fn placed_of(&self, subject: Subject) -> Vec<Placed> {
-        let mut placed = match subject {
-            Subject::Window(window) => self.placed_off_show(window),
-            Subject::AllAsItMoves | Subject::AllAtRest => None,
-        }
-        .unwrap_or_else(|| self.placed());
+        let Subject::Window(window) = subject else {
+            return self.placed();
+        };
+        let mut placed = self
+            .placed_off_show(window)
+            .unwrap_or_else(|| self.cast_onto(Cast::undressed()).placed);
 
-        if let Subject::Window(window) = subject {
-            placed.retain(|placed| {
-                placed.piece != Piece::Shade && self.window_of(placed.surface) == Some(window)
-            });
-        }
-
+        placed.retain(|placed| {
+            !placed.is_a_miniature
+                && placed.piece != Piece::Shade
+                && self.window_of(placed.surface) == Some(window)
+        });
         placed
     }
 
@@ -765,10 +778,9 @@ impl Shell {
             .desktop
             .window(id)
             .filter(|window| !self.is_locked() && !self.desktop.is_seen(window))?;
-        let mut cast = Cast::default();
+        let mut cast = Cast::undressed();
 
         self.cast_a_window(window, &mut cast);
-        cast.placed.retain(|placed| !placed.is_a_miniature);
 
         Some(cast.placed)
     }
@@ -781,8 +793,10 @@ impl Shell {
     }
 
     fn cast(&self) -> Cast {
-        let mut cast = Cast::default();
+        self.cast_onto(Cast::default())
+    }
 
+    fn cast_onto(&self, mut cast: Cast) -> Cast {
         if self.is_locked() {
             self.cast_parts(Layer::Lock, &mut cast);
             return cast;
@@ -844,14 +858,22 @@ impl Shell {
             is_still: toplevel.ruled.animated == Some(false),
         };
         let screen = self.screen_area_below(area);
+        let is_dressed = !cast.is_undressed;
 
         cast.enters(
             (Who::Window(window.id), kind),
             (lies, if is_nearly_so { lies } else { area }),
             screen,
             |placed| {
+                let first = placed.len();
+
                 self.place_a_window(window, placed);
-                self.darken_if_unused(window, placed);
+
+                if is_dressed {
+                    self.darken_if_unused(window, placed);
+                    self.dress_the_window(window, placed, first);
+                    self.place_the_line_in_hand(window, placed);
+                }
             },
         );
 

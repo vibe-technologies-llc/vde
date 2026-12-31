@@ -65,6 +65,8 @@ pub struct ChromeLook {
     pub has_plain_tabs: bool,
     pub own_buttons: usize,
     pub hides_the_tabs: bool,
+    pub is_a_strip: bool,
+    pub is_tinted: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -137,6 +139,16 @@ impl Thickness {
         let side = self.side_of_an_icon(measure.scale);
 
         Rect::new(measure.of(10.0), 0.0, side, height).centered(side, side)
+    }
+}
+
+impl ChromeLook {
+    pub fn side_of_an_icon(&self, scale: f32) -> f32 {
+        if self.is_a_strip {
+            (titled::ICON_OF_A_STRIP * scale).round()
+        } else {
+            self.thickness.side_of_an_icon(scale)
+        }
     }
 }
 
@@ -786,6 +798,8 @@ mod tests {
         has_plain_tabs: false,
         own_buttons: 0,
         hides_the_tabs: false,
+        is_a_strip: false,
+        is_tinted: false,
     };
 
     fn measure() -> Measure {

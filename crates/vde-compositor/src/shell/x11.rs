@@ -426,6 +426,7 @@ impl Shell {
         );
         self.describe(window, true);
         self.opens_by_its_rule(window);
+        self.decide_whether_it_is_arranged(window);
         self.tell(window);
         self.frame_the_window(window);
         self.settle(window);

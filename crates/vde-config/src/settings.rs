@@ -81,6 +81,8 @@ pub struct Desks {
     pub count: u32,
     #[serde(rename = "each-screen-its-own")]
     pub are_apart: bool,
+    #[serde(rename = "follow-the-window")]
+    pub follows_the_window: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -195,9 +197,43 @@ pub struct Windows {
     pub switcher: Switcher,
     pub x11_scale: X11Scale,
     pub typing: Typing,
+    pub typing_after: u32,
     pub comes_forward: bool,
     pub come_back: bool,
+    #[serde(rename = "arranged")]
+    pub are_arranged: bool,
     pub darkens_unused: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Tiles {
+    #[default]
+    Cards,
+    NoGaps,
+    WithNames,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(from = "WishedSideBySide")]
+pub struct SideBySide {
+    pub look: Tiles,
+    pub gap: u32,
+    pub corners: u32,
+    pub marks_the_used: bool,
+    pub others_are_paler_by: u32,
+    pub has_title_bars: bool,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+struct WishedSideBySide {
+    look: Tiles,
+    gap: Option<u32>,
+    corners: Option<u32>,
+    marked: Option<bool>,
+    paler: Option<u32>,
+    title_bars: Option<bool>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -539,6 +575,7 @@ pub struct Settings {
     pub pointer: Pointer,
     pub touchpad: Touchpad,
     pub windows: Windows,
+    pub side_by_side: SideBySide,
     pub rules: Vec<Rule>,
     pub corners: Corners,
     pub motion: Motion,
@@ -669,6 +706,14 @@ impl Default for Icons {
     }
 }
 
+impl Windows {
+    pub const LONGEST_REST: u32 = 1000;
+
+    pub fn rests_before_typing(&self) -> Duration {
+        Duration::from_millis(self.typing_after.min(Self::LONGEST_REST).into())
+    }
+}
+
 impl Default for Windows {
     fn default() -> Self {
         Self {
@@ -678,10 +723,72 @@ impl Default for Windows {
             x11_scale: X11Scale::Sharp,
             switcher: Switcher::Pictures,
             typing: Typing::Click,
+            typing_after: 120,
             comes_forward: false,
             come_back: false,
+            are_arranged: false,
             darkens_unused: false,
         }
+    }
+}
+
+impl From<WishedSideBySide> for SideBySide {
+    fn from(wished: WishedSideBySide) -> Self {
+        let usual = Self::of(wished.look);
+
+        Self {
+            look: wished.look,
+            gap: wished.gap.unwrap_or(usual.gap),
+            corners: wished.corners.unwrap_or(usual.corners),
+            marks_the_used: wished.marked.unwrap_or(usual.marks_the_used),
+            others_are_paler_by: wished.paler.unwrap_or(usual.others_are_paler_by),
+            has_title_bars: wished.title_bars.unwrap_or(usual.has_title_bars),
+        }
+    }
+}
+
+impl Default for SideBySide {
+    fn default() -> Self {
+        Self::of(Tiles::default())
+    }
+}
+
+impl SideBySide {
+    pub const WIDEST: u32 = 40;
+    pub const ROUNDEST: u32 = 24;
+    pub const PALEST: u32 = 60;
+
+    pub const fn of(look: Tiles) -> Self {
+        let (gap, corners, others_are_paler_by) = match look {
+            Tiles::Cards => (8, 10, 14),
+            Tiles::NoGaps => (0, 0, 20),
+            Tiles::WithNames => (6, 10, 0),
+        };
+
+        Self {
+            look,
+            gap,
+            corners,
+            marks_the_used: true,
+            others_are_paler_by,
+            has_title_bars: false,
+        }
+    }
+
+    pub fn has_strips(&self) -> bool {
+        self.look == Tiles::WithNames && !self.has_title_bars
+    }
+
+    pub fn gap(&self) -> i32 {
+        self.gap.min(Self::WIDEST) as i32
+    }
+
+    pub fn corner(&self) -> f32 {
+        self.corners.min(Self::ROUNDEST) as f32
+    }
+
+    pub fn others_are_seen_by(&self) -> f32 {
+        1.0 - self.others_are_paler_by.min(Self::PALEST) as f32 / 100.0
     }
 }
 
@@ -802,7 +909,7 @@ impl Files {
 }
 
 impl Desks {
-    pub const MOST: u32 = 9;
+    pub const MOST: u32 = 10;
 
     pub fn there_are(&self) -> u32 {
         self.count.clamp(1, Self::MOST)
@@ -814,6 +921,7 @@ impl Default for Desks {
         Self {
             count: 4,
             are_apart: false,
+            follows_the_window: true,
         }
     }
 }
@@ -1122,6 +1230,7 @@ impl Default for Settings {
             pointer: Pointer::default(),
             touchpad: Touchpad::default(),
             windows: Windows::default(),
+            side_by_side: SideBySide::default(),
             rules: Vec::new(),
             corners: Corners::default(),
             motion: Motion::default(),
@@ -1216,8 +1325,8 @@ mod tests {
     use vde_theme::Appearance;
 
     use super::{
-        Buttons, Fitting, Lid, Painted, Panel, Part, Rest, Settings, Shows, Text, VERSION, Wall,
-        WhenEmpty,
+        Buttons, Fitting, Lid, Painted, Panel, Part, Rest, Settings, Shows, SideBySide, Text,
+        Tiles, VERSION, Wall, WhenEmpty,
     };
     use crate::Error;
 
@@ -1419,6 +1528,20 @@ mod tests {
                 picture: Some("/a.png".into()),
                 painted: Painted::Hills,
                 fitting: Fitting::Centred,
+            }
+        );
+    }
+
+    #[test]
+    fn a_look_that_is_written_alone_brings_all_that_belongs_to_it() {
+        let read = |text: &str| -> Settings { toml::from_str(text).unwrap() };
+
+        assert_eq!(read("").side_by_side, SideBySide::of(Tiles::Cards));
+        assert_eq!(
+            read("[side-by-side]\nlook = \"no-gaps\"\npaler = 0").side_by_side,
+            SideBySide {
+                others_are_paler_by: 0,
+                ..SideBySide::of(Tiles::NoGaps)
             }
         );
     }

@@ -71,6 +71,7 @@ impl Shell {
         self.keep_moving();
         self.look_below_the_pointer_when_due();
         self.follow_the_pointer_once_it_rested();
+        self.wait_no_longer_for_owed_pictures();
         self.enlarge_the_pointer();
         self.do_what_the_corner_does();
         self.stop_waiting_for_those_that_filled();
@@ -120,6 +121,7 @@ impl Shell {
             .chain(self.paces_what_is_out_of_sight_next())
             .chain(self.looks_below_the_pointer_again_at())
             .chain(self.follows_the_pointer_at())
+            .chain(self.waits_for_an_owed_picture_until())
             .chain(self.enlarges_the_pointer_next())
             .chain(self.does_what_the_corner_does_at())
             .chain(self.stops_waiting_for_one_that_filled_at())

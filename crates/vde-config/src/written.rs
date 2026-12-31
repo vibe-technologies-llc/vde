@@ -14,7 +14,8 @@ use vde_core::{Edge, Turn};
 use vde_theme::Appearance;
 
 use crate::{
-    Codec, DeviceSound, Does, Numbered, Numbers, OwnText, Power, Rule, Settings, VERSION,
+    Codec, DeviceSound, Does, Numbered, Numbers, OwnText, Power, Rule, Settings, SideBySide,
+    VERSION,
     error::{Error, Result},
     lock::Lock,
     screens::{ColourRange, Screen, Varies, turning},
@@ -53,6 +54,7 @@ impl Settings {
             source: Box::new(source),
         })?;
         let usual = Self::default();
+        let of_its_look = SideBySide::of(self.side_by_side.look);
         let keyboard = &self.keyboard;
         let said = |text: &str| (!text.is_empty()).then(|| Value::from(text));
 
@@ -116,12 +118,53 @@ impl Settings {
                 unless_usual(&self.windows.typing, &usual.windows.typing),
             ),
             (
+                ["windows", "typing-after"],
+                unless_usual(&self.windows.typing_after, &usual.windows.typing_after),
+            ),
+            (
                 ["windows", "comes-forward"],
                 unless_usual(&self.windows.comes_forward, &usual.windows.comes_forward),
             ),
             (
                 ["windows", "come-back"],
                 unless_usual(&self.windows.come_back, &usual.windows.come_back),
+            ),
+            (
+                ["windows", "arranged"],
+                unless_usual(&self.windows.are_arranged, &usual.windows.are_arranged),
+            ),
+            (
+                ["side-by-side", "look"],
+                unless_usual(&self.side_by_side.look, &usual.side_by_side.look),
+            ),
+            (
+                ["side-by-side", "gap"],
+                unless_usual(&self.side_by_side.gap, &of_its_look.gap),
+            ),
+            (
+                ["side-by-side", "corners"],
+                unless_usual(&self.side_by_side.corners, &of_its_look.corners),
+            ),
+            (
+                ["side-by-side", "marked"],
+                unless_usual(
+                    &self.side_by_side.marks_the_used,
+                    &of_its_look.marks_the_used,
+                ),
+            ),
+            (
+                ["side-by-side", "paler"],
+                unless_usual(
+                    &self.side_by_side.others_are_paler_by,
+                    &of_its_look.others_are_paler_by,
+                ),
+            ),
+            (
+                ["side-by-side", "title-bars"],
+                unless_usual(
+                    &self.side_by_side.has_title_bars,
+                    &of_its_look.has_title_bars,
+                ),
             ),
             (
                 ["windows", "darkens-unused"],
@@ -222,6 +265,13 @@ impl Settings {
             (
                 ["desktops", "each-screen-its-own"],
                 unless_usual(&self.desks.are_apart, &usual.desks.are_apart),
+            ),
+            (
+                ["desktops", "follow-the-window"],
+                unless_usual(
+                    &self.desks.follows_the_window,
+                    &usual.desks.follows_the_window,
+                ),
             ),
             (
                 ["start", "opens"],
@@ -433,6 +483,10 @@ impl Settings {
             (
                 ["keys", "super-alone"],
                 unless_usual(&self.keys.super_alone, &usual.keys.super_alone),
+            ),
+            (
+                ["keys", "super-scroll"],
+                unless_usual(&self.keys.super_scroll, &usual.keys.super_scroll),
             ),
             (
                 ["notifications", "quiet"],
@@ -1434,9 +1488,10 @@ mod tests {
         Icons, InACorner, Keyboard, Keyring, LastPart, Lid, Marking, Motion, Movement, NightLight,
         Notifications, Numbered, OfDay, Offered, OnDesktop, Opens, OpensAt, OwnText, Pace, Painted,
         Panel, Part, PictureFile, Pictures, Pointer, Power, Powers, Preferences, ProgramSound,
-        Resampling, Rest, Rule, Ruled, Screen, ScreenWallpaper, Settings, Sorted, Sound, Start,
-        Strangers, Stroked, SuperAlone, Switcher, Text, Time, TitleBars, TitleButtons, Touchpad,
-        Turns, Typing, Varies, Wallpaper, When, WhenEmpty, Windows, X11Scale,
+        Resampling, Rest, Rule, Ruled, Screen, ScreenWallpaper, Settings, SideBySide, Sorted,
+        Sound, Start, Strangers, Stroked, SuperAlone, SuperScroll, Switcher, Text, Tiles, Time,
+        TitleBars, TitleButtons, Touchpad, Turns, Typing, Varies, Wallpaper, When, WhenEmpty,
+        Windows, X11Scale,
     };
 
     struct Folder(PathBuf);
@@ -1489,6 +1544,7 @@ mod tests {
                 keys.change(Does::Search, Vec::new());
                 keys.begin("kate".to_owned(), "super+k".parse().unwrap());
                 keys.super_alone = SuperAlone::Nothing;
+                keys.super_scroll = SuperScroll::Desktops;
                 keys.ask(
                     "org.example.Talk",
                     "talk",
@@ -1561,9 +1617,19 @@ mod tests {
                 x11_scale: X11Scale::Stretched,
                 switcher: Switcher::Icons,
                 typing: Typing::Follows,
+                typing_after: 40,
                 comes_forward: true,
                 come_back: true,
+                are_arranged: true,
                 darkens_unused: true,
+            },
+            side_by_side: SideBySide {
+                look: Tiles::WithNames,
+                gap: 3,
+                corners: 4,
+                marks_the_used: false,
+                others_are_paler_by: 20,
+                has_title_bars: true,
             },
             rules: vec![
                 Rule {
@@ -1623,6 +1689,7 @@ mod tests {
             desks: Desks {
                 count: 2,
                 are_apart: true,
+                follows_the_window: false,
             },
             start: Start {
                 opens: Opens::Search,

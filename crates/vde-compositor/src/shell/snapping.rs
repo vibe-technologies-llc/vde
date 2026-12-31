@@ -1,9 +1,10 @@
 use vde_core::{Edge, Point, Rect};
-use vde_wm::{Placement, Step, Tile, WindowId};
+use vde_wm::{Placement, Span, Spot, Step, Tile, WindowId};
 
 use super::{
     Fill, Laid, Plate, Shell,
     screens::Screen,
+    seat::Grab,
     springs::{Course, Look, Moves, Start},
     styles::{self, Landed},
 };
@@ -12,6 +13,7 @@ use super::{
 pub struct Landing {
     screen: String,
     placement: Placement,
+    spot: Option<Spot>,
     pub(super) area: Rect,
 }
 
@@ -29,6 +31,24 @@ impl Shell {
         let Some(known) = self.desktop.window(window).copied() else {
             return;
         };
+        let is_arranged = self
+            .desktop
+            .home_of(&known)
+            .is_some_and(|(screen, desk)| self.arranges_on(&screen, desk));
+
+        match known.placement {
+            Placement::Maximized if is_arranged && toward != Edge::Top => {
+                self.put(window, Placement::Floating);
+                return;
+            }
+
+            Placement::Floating | Placement::Arranged if is_arranged => {
+                self.go_to_the_window_beside(window, known.floating, toward);
+                return;
+            }
+
+            _ => {}
+        }
 
         match known.placement.stepped(toward) {
             Step::Stay => {}
@@ -48,6 +68,17 @@ impl Shell {
         }
     }
 
+    fn go_to_the_window_beside(&mut self, window: WindowId, floating: Rect, toward: Edge) {
+        let beyond = || {
+            self.screen_beyond(floating, toward)
+                .and_then(|screen| self.window_used_last_on(screen))
+        };
+
+        if let Some(beside) = self.window_beside(window, toward).or_else(beyond) {
+            self.bring(beside);
+        }
+    }
+
     pub fn send_the_focused(&mut self, toward: Edge) {
         let Some(window) = self.head_that_is_used() else {
             return;
@@ -56,9 +87,22 @@ impl Shell {
             return;
         };
 
-        if let Some(screen) = self.screen_beyond(known.floating, toward).map(name_of) {
-            self.put_there(window, Some(screen), known.placement);
+        let beside = (known.placement == Placement::Arranged)
+            .then(|| self.window_beside(window, toward))
+            .flatten();
+
+        if let Some(beside) = beside {
+            self.exchange_with(window, beside);
+        } else if let Some(screen) = self.screen_beyond(known.floating, toward).map(name_of) {
+            self.goes_over_to(window, screen, known.placement);
         }
+    }
+
+    fn goes_over_to(&mut self, window: WindowId, screen: String, placement: Placement) {
+        let was_arranged = self.may_be_arranged(window);
+
+        self.put_there(window, Some(screen), placement);
+        self.settles_where_it_came(window, was_arranged);
     }
 
     pub(super) fn tile(&mut self, window: WindowId, tile: Tile) {
@@ -74,7 +118,7 @@ impl Shell {
 
     pub(super) fn move_to(&mut self, window: WindowId, screen: String) {
         if let Some(placement) = self.desktop.window(window).map(|known| known.placement) {
-            self.put_there(window, Some(screen), placement);
+            self.goes_over_to(window, screen, placement);
             self.bring(window);
         }
     }
@@ -129,6 +173,13 @@ impl Shell {
 
     pub(super) fn look_where_it_lands(&mut self, window: WindowId, at: Point) {
         let landing = self.screen_in_use().and_then(|screen| {
+            let name = &screen.shown.name;
+            let desk = self.desktop.shown_on(name);
+
+            if self.may_be_dropped_into(window, name, desk) {
+                return self.landing_in_the_tree(window, at, screen, desk);
+            }
+
             let placement = Placement::beside(at, screen.area)?;
             let (_, split) = self.split_with(window, placement, screen);
 
@@ -137,6 +188,7 @@ impl Shell {
             self.fits(window, area).then(|| Landing {
                 screen: name_of(screen),
                 placement,
+                spot: None,
                 area,
             })
         });
@@ -183,9 +235,61 @@ impl Shell {
         self.landing = landing;
     }
 
+    fn landing_in_the_tree(
+        &self,
+        window: WindowId,
+        at: Point,
+        screen: &Screen,
+        desk: u32,
+    ) -> Option<Landing> {
+        let free = self.free_on(screen);
+        let home = (screen.shown.name.as_str(), desk);
+        let is_from_a_tree = matches!(
+            self.grabs(),
+            Some(Grab::Moves {
+                is_from_a_tree: true,
+                ..
+            })
+        );
+        let within = Point {
+            x: at.x.min(free.right() - 1).max(free.origin.x),
+            y: at.y.min(free.bottom() - 1).max(free.origin.y),
+        };
+
+        let spot = match Placement::beside(at, screen.area) {
+            Some(Placement::Tiled(tile)) => Spot::Along(if tile.across == Span::Second {
+                Edge::Right
+            } else {
+                Edge::Left
+            }),
+
+            Some(placement) => {
+                return Some(Landing {
+                    screen: name_of(screen),
+                    placement,
+                    spot: None,
+                    area: free,
+                });
+            }
+
+            None if is_from_a_tree => self.desktop.spot_at(within, window, home, free),
+            None => return None,
+        };
+
+        Some(Landing {
+            screen: name_of(screen),
+            placement: Placement::Arranged,
+            spot: Some(spot),
+            area: self.desktop.area_at_the_spot(spot, window, home, free),
+        })
+    }
+
     pub(super) fn land(&mut self, window: WindowId, from: Point) {
         let Some(Landing {
-            screen, placement, ..
+            screen,
+            placement,
+            spot,
+            ..
         }) = self.landing.take()
         else {
             return;
@@ -203,7 +307,13 @@ impl Shell {
             );
         }
 
-        self.put_there(window, Some(screen), placement);
+        if let Some(spot) = spot {
+            self.put_there(window, Some(screen), Placement::Floating);
+            self.desktop.takes_the_spot(window, spot);
+            self.put(window, placement);
+        } else {
+            self.put_there(window, Some(screen), placement);
+        }
     }
 
     pub(super) fn put_there(
@@ -251,7 +361,7 @@ impl Shell {
             .is_some_and(|toplevel| toplevel.bounded(area.size) == area.size)
     }
 
-    fn head_that_is_used(&self) -> Option<WindowId> {
+    pub(super) fn head_that_is_used(&self) -> Option<WindowId> {
         self.desktop
             .focused()
             .map(|window| self.desktop.head_of(window.id))

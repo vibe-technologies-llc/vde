@@ -132,11 +132,10 @@ impl Shell {
         let last = self.desktop.desks().saturating_sub(1);
 
         match to {
-            Some(OnDesktop::All) => self.desktop.send(window, None),
+            Some(OnDesktop::All) => self.send_to_the_desk(window, None),
 
             Some(OnDesktop::One(desk)) => {
-                self.desktop
-                    .send(window, Some(desk.saturating_sub(1).min(last)));
+                self.send_to_the_desk(window, Some(desk.saturating_sub(1).min(last)));
             }
 
             None => {}

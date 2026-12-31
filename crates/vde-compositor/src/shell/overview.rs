@@ -771,7 +771,6 @@ fn rounded_from_above(
 fn is_drawn_on_a_desk(placed: &Placed, desk: Rect) -> bool {
     match (placed.piece, placed.round) {
         (Piece::Picture | Piece::Bar, _) => true,
-        (Piece::Shadow | Piece::Shade, _) | (Piece::Line, None) => false,
 
         (Piece::Line, Some(Round { area, .. })) => {
             area.origin.x >= desk.origin.x
@@ -779,6 +778,8 @@ fn is_drawn_on_a_desk(placed: &Placed, desk: Rect) -> bool {
                 && area.right() <= desk.right()
                 && area.bottom() <= desk.bottom()
         }
+
+        _ => false,
     }
 }
 

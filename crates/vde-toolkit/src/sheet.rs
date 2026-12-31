@@ -167,6 +167,10 @@ impl<M: From<Change> + Clone + 'static> Sheet<M> {
         lens(&mut self.now).clone()
     }
 
+    pub fn is_usually<T: Kept>(&mut self, lens: impl Lens<T>, usual: T) {
+        *lens(&mut self.usual) = usual;
+    }
+
     fn undo<T: Kept>(&mut self, lens: impl Lens<T>) -> Option<M> {
         let usual = lens(&mut self.usual).clone();
 
@@ -312,6 +316,30 @@ impl<M: From<Change> + Clone + 'static> Sheet<M> {
                 is_said_at_the_end: false,
             },
             slid: Rc::new(move |value| Change::to(changed.clone(), value.round() as u32).into()),
+        };
+
+        self.row((name, about), control, lens)
+    }
+
+    pub fn percent(&mut self, name: &str, about: &str, most: u32, lens: impl Lens<u32>) -> Row<M> {
+        const WHOLE: f64 = 100.0;
+
+        let value = self.now(lens.clone()).min(most);
+        let changed = lens.clone();
+        let control = Setting::Slider {
+            number: Number {
+                value: f64::from(value) / WHOLE,
+                least: 0.0,
+                most: f64::from(most) / WHOLE,
+                step: 1.0 / WHOLE,
+                unit: "%",
+                is_whole: false,
+                is_slid: true,
+                is_said_at_the_end: false,
+            },
+            slid: Rc::new(move |value| {
+                Change::to(changed.clone(), (value * WHOLE).round() as u32).into()
+            }),
         };
 
         self.row((name, about), control, lens)

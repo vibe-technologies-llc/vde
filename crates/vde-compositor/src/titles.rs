@@ -87,7 +87,9 @@ impl Titles {
                 corner: 0,
             }),
 
-            Piece::Line => self.draw_the_line(placed, whole, scale, scene),
+            Piece::Line | Piece::Seam | Piece::Ring | Piece::Crown | Piece::Handle => {
+                self.draw_the_line(placed, whole, scale, scene);
+            }
 
             Piece::Bar => {
                 let mut drawn = self.drawn.borrow_mut();
@@ -103,7 +105,7 @@ impl Titles {
                         },
                         _ => frame,
                     };
-                    let side = frame.look.thickness.side_of_an_icon(scale.factor() as f32);
+                    let side = frame.look.side_of_an_icon(scale.factor() as f32);
                     let icon = shell.icon_of_frame(placed.surface, side as u32);
 
                     if known.is_none_or(|known| (&known.frame, &known.icon) != (&frame, &icon)) {
@@ -154,7 +156,58 @@ impl Titles {
         let thin = on.thin();
         let corner = placed.round.map_or(0.0, |round| round.corner) * scale.factor() as f32;
 
-        on.border(rect_of(whole), self.head.wear.line, corner, thin);
+        let (line, accent) = (self.head.wear.line, self.head.wear.accent);
+        let within = rect_of(whole);
+
+        match placed.piece {
+            Piece::Seam => {
+                on.fill(
+                    vde_widgets::Rect {
+                        x: within.right() - thin,
+                        width: thin,
+                        ..within
+                    },
+                    line,
+                    0.0,
+                );
+                on.fill(
+                    vde_widgets::Rect {
+                        y: within.bottom() - thin,
+                        height: thin,
+                        ..within
+                    },
+                    line,
+                    0.0,
+                );
+            }
+
+            Piece::Ring => {
+                let beyond_the_cut = vde_widgets::Rect::new(
+                    within.x - thin,
+                    within.y - thin,
+                    within.width + 2.0 * thin,
+                    within.height + 2.0 * thin,
+                );
+                let width = on.of(2.0) + thin;
+
+                on.border(beyond_the_cut, accent, corner + thin, width);
+            }
+
+            Piece::Crown => {
+                let height = on.of(3.0);
+
+                on.fill(vde_widgets::Rect { height, ..within }, accent, 0.0);
+            }
+
+            Piece::Handle => {
+                let round = within.width.min(within.height) / 2.0;
+
+                on.fill(within, accent, round);
+            }
+
+            _ => on.border(within, line, corner, thin),
+        }
+
         scene.sketched(Sketched {
             shapes: on.shapes,
             from: (0.0, 0.0),

@@ -1,6 +1,8 @@
 use std::rc::Rc;
 
-use vde_config::{AskedFor, Bindings, Does, Fixed, Numbered, Settings, SuperAlone, Taken};
+use vde_config::{
+    AskedFor, Bindings, Does, Fixed, Numbered, Settings, SuperAlone, SuperScroll, Taken,
+};
 use vde_core::{Chord, Holding};
 use vde_programs::Entry;
 use vde_toolkit::{
@@ -135,7 +137,8 @@ impl Shortcuts {
         }
     }
 
-    pub fn struck(&self, wanted: Wanted, chord: Option<Chord>, keys: &Bindings) -> Struck {
+    pub fn struck(&self, wanted: Wanted, chord: Option<Chord>, settings: &Settings) -> Struck {
+        let keys = &settings.keys;
         let Some(chord) = chord else {
             return Struck::Free;
         };
@@ -155,7 +158,7 @@ impl Shortcuts {
             Some(taken) => {
                 let question = Question::new(
                     words::shortcuts_taken_title(keys_in_words(&chord.to_string())),
-                    words::shortcuts_taken_body(self.told(&taken)),
+                    words::shortcuts_taken_body(self.told(&taken, settings.windows.are_arranged)),
                     words::shortcuts_use_here(),
                     Message::Bind(wanted, Some(chord)),
                 );
@@ -165,12 +168,12 @@ impl Shortcuts {
         }
     }
 
-    fn told(&self, taken: &Taken) -> String {
+    fn told(&self, taken: &Taken, are_arranged: bool) -> String {
         match taken {
             Taken::Always(fixed) => told_of_the_fixed(*fixed).0.to_owned(),
 
             Taken::Does(does) => {
-                let (group, name) = told(*does);
+                let (group, name) = (told(*does).0, name_of(*does, are_arranged));
 
                 if matches!(group, Group::Windows | Group::Desktops) {
                     format!("{}: {}", group.name(), name)
@@ -281,6 +284,18 @@ pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {
             );
         }
 
+        if group == Group::Desktops {
+            rows.push(sheet.choice(
+                words::shortcuts_super_scroll(),
+                "",
+                &[
+                    (words::shortcuts_scroll_magnifies(), SuperScroll::Magnifies),
+                    (words::shortcuts_scroll_desktops(), SuperScroll::Desktops),
+                ],
+                |settings| &mut settings.keys.super_scroll,
+            ));
+        }
+
         if group == Group::Programs {
             let alone = [
                 (words::shortcuts_start_menu(), SuperAlone::Menu),
@@ -331,9 +346,14 @@ pub fn row_of(sheet: &mut Sheet, keys: &Bindings, does: Does) -> Row {
         .unless_usual(does)
         .map(|_| back_to_the_usual(does).into());
 
-    sheet.chords(told(does).1, keys.of(does), undo, move |chord| {
-        Message::Strike(Wanted::Does(does), chord)
-    })
+    let are_arranged = sheet.now(|settings| &mut settings.windows.are_arranged);
+
+    sheet.chords(
+        name_of(does, are_arranged),
+        keys.of(does),
+        undo,
+        move |chord| Message::Strike(Wanted::Does(does), chord),
+    )
 }
 
 fn back_to_the_usual(does: Does) -> Change {
@@ -443,7 +463,7 @@ fn with_a_number(keys: &Bindings, numbered: Numbered) -> Row {
         if held.0.is_empty() {
             common::none().to_owned()
         } else {
-            format!("{} + 1 … 9", keys_in_words(&held.to_string()))
+            format!("{} + 1 … 9, 0", keys_in_words(&held.to_string()))
         }
     };
     let now = keys.numbers.of(numbered);
@@ -498,6 +518,20 @@ fn told_of_the_fixed(fixed: Fixed) -> (&'static str, &'static str) {
     }
 }
 
+fn name_of(does: Does, are_arranged: bool) -> &'static str {
+    match does {
+        Does::StepLeft if are_arranged => words::does_focus_left(),
+        Does::StepRight if are_arranged => words::does_focus_right(),
+        Does::StepUp if are_arranged => words::does_focus_up(),
+        Does::StepDown if are_arranged => words::does_focus_down(),
+        Does::SendLeft if are_arranged => words::does_move_left(),
+        Does::SendRight if are_arranged => words::does_move_right(),
+        Does::SendUp if are_arranged => words::does_move_up(),
+        Does::SendDown if are_arranged => words::does_move_down(),
+        _ => told(does).1,
+    }
+}
+
 fn told(does: Does) -> (Group, &'static str) {
     match does {
         Does::SwitchWindows => (Group::Windows, words::does_switch_windows()),
@@ -507,6 +541,9 @@ fn told(does: Does) -> (Group, &'static str) {
         Does::Maximize => (Group::Windows, words::does_maximize()),
         Does::FillTheScreen => (Group::Windows, words::does_fill_screen()),
         Does::StayOnTop => (Group::Windows, words::does_stay_on_top()),
+        Does::Float => (Group::Windows, words::does_float()),
+        Does::TurnTheSplit => (Group::Windows, words::does_turn_split()),
+        Does::ArrangeTheDesktop => (Group::Desktops, words::does_arrange_desktop()),
         Does::StepLeft => (Group::Windows, words::does_step_left()),
         Does::StepRight => (Group::Windows, words::does_step_right()),
         Does::StepUp => (Group::Windows, words::does_step_up()),
@@ -568,7 +605,7 @@ mod tests {
         shortcuts.add("org.kde.kate.desktop".to_owned());
 
         let struck = |settings: &Settings, chord: &str| {
-            shortcuts.struck(wanted.clone(), chord.parse().ok(), &settings.keys)
+            shortcuts.struck(wanted.clone(), chord.parse().ok(), settings)
         };
 
         assert!(matches!(struck(&settings, "k"), Struck::Needed));
