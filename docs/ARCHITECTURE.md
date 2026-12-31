@@ -28,7 +28,7 @@ vde-dm                root: checks passwords, starts sessions
         ├── vde-portal          replaceable
         └── vde-x11             replaceable; starts Xwayland once a program wants it
 
-vde-editor, vde-files           applications like any other, as are vde-settings, vde-keyring, vde-disks, vde-tasks and vde-view
+vde-editor, vde-files           applications like any other, as are vde-settings, vde-keyring, vde-disks, vde-space, vde-tasks and vde-view
 vde-shot                        started for each picture of the screen, and to mark one
 vde-cast                        started for each screen or window that a program is shown
 vde-film                        started for each film of the screen
@@ -1195,6 +1195,13 @@ followed through `holders` in `/sys/class/block` (`machine.rs`).
 - **A drive counts as worth watching** when it says so itself, when the life it was rated for is used up, or when it had errors.
 - **It is tried on drives that are made up.** `cargo xtask drives-test` does all of this in a virtual machine. The tests are not even built without the feature
   `throwaway-drives`, and refuse to run anywhere else, since they empty drives.
+
+## What fills a drive
+
+`vde-space` shows what fills a drive or a folder as concentric GPU-drawn rings (`Shape::Wedge` / `Paint::Wedge`) beside a sorted breakdown list.
+
+- **Counting never holds up the window.** Worker threads read entries relative to open directory descriptors (`RawDir`, `statat` with `SYMLINK_NOFOLLOW`, `openat2` with `NO_SYMLINKS | BENEATH | NO_XDEV`), count disk blocks, count hard links once via sharded inode tracking, skip other filesystems unless asked for, record unreadable folders by count and name, fold small children to keep memory bounded, and send snapshots about four times a second.
+- **What is found can be acted on at once.** Drilled folders, "Show in Files" (`vde-files --show`), and undoable "Put in bin" (`vde-work::Work::Bin` / `Work::Undo`) work while scanning and once finished.
 
 ## What runs
 

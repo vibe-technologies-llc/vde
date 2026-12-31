@@ -449,6 +449,16 @@ pub enum Shape {
         radius: f32,
         width: f32,
     },
+    Wedge {
+        rect: Rect,
+        inner: f32,
+        outer: f32,
+        start: f32,
+        sweep: f32,
+        edge: f32,
+        dash: f32,
+        tint: Tint,
+    },
     Shadow {
         rect: Rect,
         reach: f32,
@@ -496,6 +506,7 @@ impl Shape {
             Self::Fill { tint, .. }
             | Self::Light { tint, .. }
             | Self::Border { tint, .. }
+            | Self::Wedge { tint, .. }
             | Self::Shadow { tint, .. }
             | Self::Text { tint, .. }
             | Self::Icon { tint, .. }

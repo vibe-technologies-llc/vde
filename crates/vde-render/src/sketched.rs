@@ -72,8 +72,24 @@ impl Stretch {
             Step::Ink(inked) => inked.stretch = self,
 
             Step::Stroke(Stroke::Quad(quad)) => {
+                let scale = self.by.0.min(self.by.1);
+
                 quad.area = self.applied_to(quad.area);
-                quad.corner *= self.by.0.min(self.by.1);
+                quad.corner *= scale;
+
+                if let Paint::Wedge {
+                    inner,
+                    outer,
+                    edge,
+                    dash,
+                    ..
+                } = &mut quad.paint
+                {
+                    *inner *= scale;
+                    *outer *= scale;
+                    *edge *= scale;
+                    *dash *= scale;
+                }
             }
 
             Step::Stroke(
@@ -175,6 +191,33 @@ impl<'a> Drawing<'_, 'a> {
                     radius,
                     width,
                 } => self.quad(placed(rect), *tint, *radius, Paint::Edge { width: *width }),
+
+                Shape::Wedge {
+                    rect,
+                    inner,
+                    outer,
+                    start,
+                    sweep,
+                    edge,
+                    dash,
+                    tint,
+                } => {
+                    if *sweep > 0.0 && *outer > *inner {
+                        self.quad(
+                            placed(rect),
+                            *tint,
+                            0.0,
+                            Paint::Wedge {
+                                inner: *inner,
+                                outer: *outer,
+                                start: *start,
+                                sweep: *sweep,
+                                edge: *edge,
+                                dash: *dash,
+                            },
+                        );
+                    }
+                }
 
                 Shape::Light {
                     rect,

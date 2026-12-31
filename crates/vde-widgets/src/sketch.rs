@@ -94,6 +94,38 @@ impl<'a> Sketch<'a> {
         });
     }
 
+    pub fn wedge(
+        &mut self,
+        center: (f32, f32),
+        radii: (f32, f32),
+        angles: (f32, f32),
+        colour: Rgb,
+    ) {
+        self.wedge_styled(center, radii, angles, (0.0, 0.0), Tint::solid(colour));
+    }
+
+    pub fn wedge_styled(
+        &mut self,
+        (cx, cy): (f32, f32),
+        (inner, outer): (f32, f32),
+        (start, sweep): (f32, f32),
+        (edge, dash): (f32, f32),
+        tint: Tint,
+    ) {
+        let reach = outer + 1.0;
+
+        self.shapes.push(Shape::Wedge {
+            rect: Rect::new(cx - reach, cy - reach, reach * 2.0, reach * 2.0),
+            inner,
+            outer,
+            start,
+            sweep,
+            edge,
+            dash,
+            tint,
+        });
+    }
+
     pub fn ring(&mut self, who: Glider, rect: Rect, radius: f32) {
         let away = self.of(3.0);
         let around = rect.inset(-away);

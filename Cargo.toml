@@ -55,6 +55,7 @@ members = [
     "crates/vde-shares",
     "crates/vde-shot",
     "crates/vde-settings",
+    "crates/vde-space",
     "crates/vde-status",
     "crates/vde-stream",
     "crates/vde-sums",

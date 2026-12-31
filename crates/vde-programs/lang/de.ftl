@@ -27,3 +27,5 @@ no-folder-for-settings = Weder XDG_CONFIG_HOME noch HOME gibt an, wo Einstellung
 not-written = { $path } konnte nicht geschrieben werden: { $source }
 picture-viewer = Bilder
 pictures-looked-at = Zeigt Bilder, dreht und beschneidet sie
+space = Speicher
+what-fills-a-drive = Speicherbelegung

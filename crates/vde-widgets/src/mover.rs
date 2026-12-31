@@ -165,6 +165,7 @@ impl Offset {
             Shape::Fill { rect, tint, .. }
             | Shape::Light { rect, tint, .. }
             | Shape::Border { rect, tint, .. }
+            | Shape::Wedge { rect, tint, .. }
             | Shape::Shadow { rect, tint, .. }
             | Shape::Icon { rect, tint, .. } => {
                 *rect = self.rect(*rect);

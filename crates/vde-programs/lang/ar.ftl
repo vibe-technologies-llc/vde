@@ -27,3 +27,5 @@ no-folder-for-settings = لا XDG_CONFIG_HOME ولا HOME يحدد مكان حف
 not-written = تعذرت الكتابة إلى { $path }: { $source }
 picture-viewer = الصور
 pictures-looked-at = يعرض الصور ويديرها ويقصّها
+space = المساحة
+what-fills-a-drive = استخدام القرص

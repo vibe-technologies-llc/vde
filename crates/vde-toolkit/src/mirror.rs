@@ -354,6 +354,34 @@ fn turn_shape(shape: &Shape, axis: f32, shift: Option<f32>, measure: &Measure) -
             width: *width,
         },
 
+        Shape::Wedge {
+            rect: r,
+            inner,
+            outer,
+            start,
+            sweep,
+            edge,
+            dash,
+            tint,
+        } => {
+            let start = if shift.is_some() {
+                *start
+            } else {
+                (std::f32::consts::TAU - (*start + *sweep)).rem_euclid(std::f32::consts::TAU)
+            };
+
+            Shape::Wedge {
+                rect: rect(*r),
+                inner: *inner,
+                outer: *outer,
+                start,
+                sweep: *sweep,
+                edge: *edge,
+                dash: *dash,
+                tint: *tint,
+            }
+        }
+
         Shape::Shadow {
             rect: r,
             reach,

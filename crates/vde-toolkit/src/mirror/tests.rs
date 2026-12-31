@@ -193,6 +193,16 @@ fn sample_shapes() -> Vec<Shape> {
             Coming::from(Entrance::Menu, (16.0, 8.0)).at((4.0, 2.0)),
         )),
         Shape::Moving(Moving::Entered),
+        Shape::Wedge {
+            rect: Rect::new(20.0, 20.0, 80.0, 80.0),
+            inner: 15.0,
+            outer: 38.0,
+            start: 0.0,
+            sweep: std::f32::consts::PI,
+            edge: 0.0,
+            dash: 0.0,
+            tint,
+        },
     ]
 }
 

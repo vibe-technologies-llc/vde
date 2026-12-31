@@ -7,6 +7,7 @@ pub const FILES: &str = "vde-files";
 pub const KEYRING: &str = "vde-keyring";
 pub const SETTINGS: &str = "vde-settings";
 pub const SHOT: &str = "vde-shot";
+pub const SPACE: &str = "vde-space";
 pub const TASKS: &str = "vde-tasks";
 pub const VIEW: &str = "vde-view";
 
@@ -43,13 +44,14 @@ macro_rules! own {
     };
 }
 
-static ALL: [OwnIcon; 8] = [
+static ALL: [OwnIcon; 9] = [
     own!(DISKS, "vde-disks"),
     own!(EDITOR, "vde-editor"),
     own!(FILES, "vde-files"),
     own!(KEYRING, "vde-keyring"),
     own!(SETTINGS, "vde-settings"),
     own!(SHOT, "vde-shot"),
+    own!(SPACE, "vde-space"),
     own!(TASKS, "vde-tasks"),
     own!(VIEW, "vde-view"),
 ];

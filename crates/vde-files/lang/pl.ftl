@@ -481,3 +481,4 @@ pack-many =
 pack-name = Nazwa
 pack-done = Spakuj
 pack-default-name = Archiwum
+menu-what-fills-it = Co zajmuje miejsce

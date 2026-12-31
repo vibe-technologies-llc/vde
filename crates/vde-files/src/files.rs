@@ -91,6 +91,7 @@ pub enum Message {
     ChooseAProgram(Vec<PathBuf>),
     OpenWith(String, Vec<PathBuf>),
     OpenATerminal(PathBuf),
+    OpenSpace(PathBuf),
     MakeItUsual(bool),
     Arrange(Arranging),
     TypeAPath,
@@ -1357,6 +1358,7 @@ impl App for Files {
             Message::ChooseAProgram(files) => self.choose_a_program(files, desk),
             Message::OpenWith(id, files) => self.open_with(&id, &files, desk),
             Message::OpenATerminal(folder) => open_a_terminal(folder, desk),
+            Message::OpenSpace(folder) => open_space(folder, desk),
             Message::MakeItUsual(is_usual) => self.opening.is_usual = is_usual,
             Message::Arrange(arranging) => self.arrange(arranging, desk),
             Message::Typed(typed) => self.typed = Some(typed),
@@ -1680,6 +1682,31 @@ fn open_a_terminal(folder: PathBuf, desk: &Desk<Message>) {
 
         if let Err(error) = vde_programs::open_a_terminal(Some(&folder), &environment) {
             post.send(Message::Say(told(&error)));
+        }
+    });
+}
+
+fn open_space(folder: PathBuf, desk: &Desk<Message>) {
+    let post = desk.post();
+
+    thread::spawn(move || {
+        let program = env::current_exe().map(|exe| exe.with_file_name("vde-space"));
+        let begun = program.and_then(|space| {
+            std::process::Command::new(space)
+                .arg(&folder)
+                .envs(vde_toolkit::said_to_a_new_program())
+                .stdin(std::process::Stdio::null())
+                .spawn()
+        });
+
+        match begun {
+            Ok(mut child) => {
+                let _ = child.wait();
+            }
+
+            Err(error) => {
+                post.send(Message::Say(error.to_string()));
+            }
         }
     });
 }

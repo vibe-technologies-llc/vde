@@ -1180,6 +1180,16 @@ mod tests {
                     radius: 4.0,
                     width: 1.0,
                 },
+                Shape::Wedge {
+                    rect: vde_widgets::Rect::new(20.0, 0.0, 80.0, 80.0),
+                    inner: 14.0,
+                    outer: 36.0,
+                    start: 0.0,
+                    sweep: std::f32::consts::TAU,
+                    edge: 0.0,
+                    dash: 0.0,
+                    tint: white,
+                },
                 Shape::Shadow {
                     rect,
                     reach: 8.0,

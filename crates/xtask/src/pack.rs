@@ -8,7 +8,7 @@ use xtask::{Error, Result};
 
 use crate::run::lay_the_pointers;
 
-pub const PROGRAMS: [&str; 28] = [
+pub const PROGRAMS: [&str; 29] = [
     "vde-afar",
     "vde-askpass",
     "vde-begin",
@@ -33,12 +33,13 @@ pub const PROGRAMS: [&str; 28] = [
     "vde-session",
     "vde-settings",
     "vde-shot",
+    "vde-space",
     "vde-tasks",
     "vde-view",
     "vde-wallpaper",
     "vde-x11",
 ];
-const PLACES: [(&str, &str); 19] = [
+const PLACES: [(&str, &str); 20] = [
     ("LICENSE", "usr/share/licenses/vde"),
     (
         "crates/vde-widgets/assets/phosphor/LICENSE",
@@ -55,6 +56,7 @@ const PLACES: [(&str, &str); 19] = [
     ("packaging/vde-keyring.desktop", "usr/share/applications"),
     ("packaging/vde-settings.desktop", "usr/share/applications"),
     ("packaging/vde-shot.desktop", "usr/share/applications"),
+    ("packaging/vde-space.desktop", "usr/share/applications"),
     ("packaging/vde-tasks.desktop", "usr/share/applications"),
     ("packaging/vde-view.desktop", "usr/share/applications"),
     ("packaging/vde-mimeapps.list", "usr/share/applications"),
@@ -88,13 +90,14 @@ const RENAMED: [(&str, &str, &str); 6] = [
     ),
 ];
 
-const HAVE_ICONS: [&str; 8] = [
+const HAVE_ICONS: [&str; 9] = [
     "vde-disks",
     "vde-editor",
     "vde-files",
     "vde-keyring",
     "vde-settings",
     "vde-shot",
+    "vde-space",
     "vde-tasks",
     "vde-view",
 ];

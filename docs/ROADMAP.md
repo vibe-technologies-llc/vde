@@ -295,8 +295,7 @@ the settings say so. For one in a sandbox it is a wall.
 - [L] `vde-archive`: a program that looks into archives by `vde-packing`, as Ark does, with files dragged out without unpacking the rest.
 - [S] `vde-packing`: RAR read, tar archives that hold files with holes (as `bsdtar` writes them) unpacked, ZIP entries squeezed by LZMA, xz or
   zstd read where they are locked too, and archives made with a password.
-- [M] `vde-space`: what fills a drive or a folder, as Filelight does: rings or blocks to go down into, counted while they are seen, and what
-  is found opened in `vde-files` or put in the bin.
+- [S] `vde-space`: smooth spring angle transitions when zooming into a ring wedge or when batches arrive mid-scan, and curved labels along outer Ring 2 arcs.
 - [S] `vde-disks`: partitions moved to another place, a drive erased by its own command, the thorough self-test offered beside the short one, and the
   numbers of a drive kept over the months, so that one that gets worse is told of.
 - [S] `vde-drives`: how fast a drive writes, measured in a file on it. A stick for Windows whose setup is packed as one piece larger than 4 GiB (`.esd`).

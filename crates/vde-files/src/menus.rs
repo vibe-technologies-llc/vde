@@ -119,6 +119,7 @@ pub fn of_what_is_chosen(files: &Around) -> Menu {
         ));
         opened.push(beside(folder.clone()));
         opened.push(terminal_in(folder.clone()));
+        opened.push(what_fills_it(folder.clone()));
     }
 
     let is_known_by_a_program = paths.first().is_some_and(|first| {
@@ -268,6 +269,7 @@ pub fn of_the_folder(files: &Around) -> Menu {
         vec![entry(Icon::Plus, words::menu_new_tab(), Message::NewTab).on(keys::NEW_TAB)];
 
     about_the_folder.extend(has_a_terminal.then(|| terminal_in(path.clone())));
+    about_the_folder.extend(has_a_terminal.then(|| what_fills_it(path.clone())));
     about_the_folder.extend([
         entry(
             Icon::Copy,
@@ -432,6 +434,7 @@ pub fn of_a_drive(drive: &Drive) -> Menu {
                 Message::GoInATab(at.clone()),
             ),
             beside(at.clone()),
+            what_fills_it(at.clone()),
         ]);
     }
 
@@ -510,6 +513,14 @@ fn terminal_in(folder: PathBuf) -> Entry<Message> {
         Icon::Terminal,
         words::menu_open_a_terminal(),
         Message::OpenATerminal(folder),
+    )
+}
+
+fn what_fills_it(folder: PathBuf) -> Entry<Message> {
+    entry(
+        Icon::Look,
+        words::menu_what_fills_it(),
+        Message::OpenSpace(folder),
     )
 }
 
