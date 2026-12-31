@@ -955,6 +955,11 @@ impl Monitor {
         let Some(spot) = self.scaled_spot(theirs) else {
             return true;
         };
+
+        if self.scaled_on_the_plane() == Some(spot) {
+            return true;
+        }
+
         let laid = Laid {
             picture: &theirs.picture,
             ready: None,
