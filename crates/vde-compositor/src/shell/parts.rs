@@ -117,6 +117,10 @@ impl Raw {
         }
     }
 
+    fn is_of_the_program_of(&self, other: &Self) -> bool {
+        self.id().same_client_as(&other.id())
+    }
+
     fn close(&self) {
         match self {
             Self::Own(raw) => raw.closed(),
@@ -184,6 +188,16 @@ impl From<ZwlrLayerSurfaceV1> for Raw {
 }
 
 impl ShellPart {
+    const fn takes_all_keys(&self) -> bool {
+        matches!(
+            self.station,
+            Station::Layered(Layered {
+                wants: Wants::AllKeys,
+                ..
+            })
+        )
+    }
+
     fn accept(&mut self, serial: u32) -> bool {
         let Some(at) = self.told.iter().position(|(told, _)| *told == serial) else {
             return false;
@@ -296,7 +310,39 @@ impl Shell {
         self.parts
             .iter()
             .rfind(|part| part.is_shown && self.gets_the_keys(part))
-            .map(|part| part.surface)
+            .map(|part| self.one_in_use_beside(part).surface)
+    }
+
+    fn one_in_use_beside<'a>(&'a self, part: &'a ShellPart) -> &'a ShellPart {
+        if !part.takes_all_keys() {
+            return part;
+        }
+
+        let beside = || {
+            self.parts.iter().filter(|other| {
+                other.is_shown
+                    && other.takes_all_keys()
+                    && other.station.layer() == part.station.layer()
+                    && other.raw.is_of_the_program_of(&part.raw)
+            })
+        };
+        let in_use = self.screen_in_use().map(|screen| &screen.shown.name);
+
+        beside()
+            .find(|other| self.clicked == Some(other.surface))
+            .or_else(|| beside().find(|other| Some(&other.screen) == in_use))
+            .unwrap_or(part)
+    }
+
+    pub(super) fn keys_follow_to_the_part_in_use(&mut self) {
+        let is_elsewhere = !self.is_locked()
+            && self
+                .overlay()
+                .is_some_and(|overlay| self.seat.typed_into != Some(overlay));
+
+        if is_elsewhere {
+            self.focus();
+        }
     }
 
     fn lock_that_is_typed_into(&self) -> Option<SurfaceId> {
@@ -376,6 +422,7 @@ impl Shell {
             self.parts.iter().any(|part| {
                 part.surface == *root
                     && (part.wants_keys
+                        || part.takes_all_keys()
                         || matches!(
                             part.station,
                             Station::Layered(Layered {

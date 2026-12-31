@@ -61,6 +61,7 @@ const EDIT: &str = "edit";
 const FILMED: &str = "filmed";
 const TELL: &str = "--tell";
 const SEES: &str = "--sees";
+const ON: &str = "--on";
 const WAIT: &str = "wait";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,6 +79,7 @@ struct Asked {
     is_told: bool,
     window: Option<String>,
     seen: Vec<SeenWindow>,
+    screen: Option<String>,
     can_ask: bool,
 }
 
@@ -95,6 +97,7 @@ impl Asked {
             is_told: false,
             window: None,
             seen: Vec::new(),
+            screen: None,
             can_ask: false,
         };
 
@@ -107,6 +110,7 @@ impl Asked {
                 "film" => asked.wish = Wish::AFilm,
                 "of" => asked.window = Some(arguments.next().ok_or(Error::NothingChosen)?),
                 TELL => asked.is_told = true,
+                ON => asked.screen = arguments.next(),
                 SeenWindow::CAN_BE_ASKED_FOR => asked.can_ask = true,
                 SEES => asked
                     .seen
@@ -232,7 +236,9 @@ fn done() -> Result<()> {
                 }
             }
 
-            Wish::TheScreen | Wish::TheWindow => Some(at_once(&shown, asked.wish)),
+            Wish::TheScreen | Wish::TheWindow => {
+                Some(at_once(&shown, asked.wish, asked.screen.as_deref()))
+            }
         };
 
         break (shown, take);
@@ -364,7 +370,7 @@ fn once_it_is_in(mut keeper: Command) -> io::Result<()> {
     Ok(())
 }
 
-fn at_once(shown: &[Shown], wish: Wish) -> Take {
+fn at_once(shown: &[Shown], wish: Wish, in_use: Option<&str>) -> Take {
     let active = shown.iter().enumerate().find_map(|(screen, shown)| {
         shown
             .windows
@@ -374,7 +380,13 @@ fn at_once(shown: &[Shown], wish: Wish) -> Take {
     });
     let (screen, share) = match (active, wish) {
         (Some(active), Wish::TheWindow) => active,
-        (active, _) => (active.map_or(0, |(screen, _)| screen), Share::WHOLE),
+
+        (active, _) => {
+            let names = shown.iter().map(|shown| shown.taken.name.as_str());
+            let of_the_window = active.map(|(screen, _)| screen);
+
+            (whole_one(names, in_use, of_the_window), Share::WHOLE)
+        }
     };
 
     Take {
@@ -384,6 +396,17 @@ fn at_once(shown: &[Shown], wish: Wish) -> Take {
         marked: None,
         how: How::AsUsual,
     }
+}
+
+fn whole_one<'a>(
+    mut names: impl Iterator<Item = &'a str>,
+    in_use: Option<&str>,
+    of_the_window: Option<usize>,
+) -> usize {
+    in_use
+        .and_then(|in_use| names.position(|name| name == in_use))
+        .or(of_the_window)
+        .unwrap_or_default()
 }
 
 fn part_chosen(
@@ -507,7 +530,7 @@ mod tests {
     use vde_core::Rect;
     use vde_toolkit::wayland::SeenWindow;
 
-    use super::{Asked, Error, SEES, TELL, Wish, once_it_is_in};
+    use super::{Asked, Error, ON, SEES, TELL, Wish, once_it_is_in, whole_one};
 
     #[test]
     fn the_keeper_is_waited_for_until_it_says_that_it_is_in() {
@@ -532,6 +555,15 @@ mod tests {
     }
 
     #[test]
+    fn the_whole_screen_is_the_one_the_pointer_is_on_and_not_the_one_of_the_active_window() {
+        let names = || ["DP-1", "DP-2"].into_iter();
+
+        assert_eq!(whole_one(names(), Some("DP-2"), Some(0)), 1);
+        assert_eq!(whole_one(names(), Some("DP-3"), Some(1)), 1);
+        assert_eq!(whole_one(names(), None, None), 0);
+    }
+
+    #[test]
     fn what_is_asked_for_is_read_from_the_command() {
         let window = SeenWindow {
             screen: "DP 1".to_owned(),
@@ -544,10 +576,11 @@ mod tests {
 
         assert_eq!(asked(&[]).unwrap().wish, Wish::APart);
 
-        let told = asked(&["window", TELL, SEES, &window.to_string()]).unwrap();
+        let told = asked(&["window", TELL, ON, "DP-2", SEES, &window.to_string()]).unwrap();
 
         assert!(told.is_told);
         assert!(!told.can_ask);
+        assert_eq!(told.screen.as_deref(), Some("DP-2"));
         assert!(asked(&[SeenWindow::CAN_BE_ASKED_FOR]).unwrap().can_ask);
         assert_eq!(told.wish, Wish::TheWindow);
         assert_eq!(told.seen, [window]);

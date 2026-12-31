@@ -448,6 +448,10 @@ impl Shell {
             );
         }
 
+        if let Some(screen) = self.screen_in_use() {
+            to.in_use(screen.shown.name.clone());
+        }
+
         to.done();
     }
 

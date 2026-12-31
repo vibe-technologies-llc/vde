@@ -746,6 +746,7 @@ impl Shell {
         self.look_as_the_line_wants();
         self.look_at_the_frame();
         self.hold_the_pointer();
+        self.keys_follow_to_the_part_in_use();
     }
 
     fn look_at_the_line(&mut self, place: Option<(f64, f64)>) -> bool {

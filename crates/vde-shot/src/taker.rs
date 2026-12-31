@@ -85,6 +85,7 @@ pub enum Message {
     Films(bool),
     Wish(Films),
     Take(How),
+    TakeWhatIsChosen(How),
     Again(u32),
     Leave,
     StepBack,
@@ -295,6 +296,12 @@ impl Taker {
         } else {
             how
         };
+
+        if self.frame.is_none() && self.is_chosen_elsewhere {
+            self.tell_the_others(&Message::TakeWhatIsChosen(how));
+            return;
+        }
+
         let area = self.frame.unwrap_or(self.whole());
         let marked = self.drawing.board.as_mut().and_then(|board| {
             board.look_at(area);
@@ -1108,6 +1115,8 @@ impl App for Taker {
             }
 
             Message::Take(how) => self.take(how, desk),
+            Message::TakeWhatIsChosen(how) if self.frame.is_some() => self.take(how, desk),
+            Message::TakeWhatIsChosen(_) => {}
 
             Message::Again(delay) => {
                 let films = self.films;
@@ -1401,9 +1410,12 @@ fn draw_the_tag(part: widgets::Rect, screen: widgets::Rect, on: &mut Sketch<'_>,
 
 #[cfg(test)]
 mod tests {
-    use std::sync::{
-        Arc,
-        mpsc::{Receiver, channel},
+    use std::{
+        sync::{
+            Arc,
+            mpsc::{Receiver, channel},
+        },
+        time::Duration,
     };
 
     use vde_core::{Chord, Key, Modifiers, Rect, Size};
@@ -1509,6 +1521,34 @@ mod tests {
 
         assert_eq!((take.screen, take.area), (1, Rect::new(29, 30, 121, 70)));
         assert!(take.marked.is_none());
+    }
+
+    #[test]
+    fn keys_that_come_to_another_screen_take_what_was_chosen_and_not_that_screen() {
+        let pictures = Pictures::default();
+        let (mut chosen_on, said) = taker(&pictures);
+        let (mut heard_by, said_by_the_other) = taker(&pictures);
+        let mut desk = Desk::default();
+
+        heard_by.screen = 0;
+        heard_by.others = Arc::clone(&chosen_on.others);
+        chosen_on.others.lock().push((1, desk.post()));
+        dragged(&mut chosen_on, (20.0, 20.0), (120.0, 80.0));
+        told(
+            &mut heard_by,
+            [Message::Elsewhere, Message::Take(How::Copy)],
+        );
+
+        assert!(said_by_the_other.try_recv().is_err());
+
+        let handed_on = desk.next_posted(Duration::ZERO).unwrap();
+
+        chosen_on.update(handed_on, &mut desk);
+
+        let take = taken(&said);
+
+        assert_eq!((take.screen, take.area), (1, Rect::new(20, 20, 100, 60)));
+        assert_eq!(take.how, How::Copy);
     }
 
     #[test]

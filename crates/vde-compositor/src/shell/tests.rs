@@ -209,6 +209,7 @@ struct Heard {
     switched: Vec<String>,
     pings: Vec<(XdgWmBase, u32)>,
     seen: Vec<(String, [i32; 4], bool, String)>,
+    screen_in_use: Option<String>,
     taken: Vec<capture::Taken>,
     capture_shm: Vec<Format>,
     capture_damage: Vec<Rect>,

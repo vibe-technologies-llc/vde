@@ -76,7 +76,7 @@ pub use crate::{
     popup::{Along, Spot},
     screens::{ModeHere, ScreenHere, screens_here},
     seeing::{Answering, Seer, Seers},
-    seen_windows::{SeenWindow, windows_seen},
+    seen_windows::{SeenWindow, Sight, what_is_seen, windows_seen},
     state::{LINES_A_NOTCH, PIXELS_A_LINE},
     station::{Bearing, Hides, Screen, Station},
     summons::{Bell, Caret, Choosing, Summons},

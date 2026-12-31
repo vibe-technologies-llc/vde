@@ -1,14 +1,15 @@
 use vde_core::Rect;
 use vde_input::Input;
 use wayland_client::{
-    Connection, Dispatch, QueueHandle, delegate_noop, protocol::wl_surface::WlSurface,
+    Connection, Dispatch, QueueHandle, delegate_noop,
+    protocol::{wl_output::WlOutput, wl_surface::WlSurface},
 };
 use wayland_protocols_wlr::layer_shell::v1::client::{
     zwlr_layer_shell_v1::{Layer, ZwlrLayerShellV1},
     zwlr_layer_surface_v1::{self, Anchor, KeyboardInteractivity, ZwlrLayerSurfaceV1},
 };
 
-use super::{Desk, Heard, LEFT, LETTER, Program, Typed};
+use super::{Desk, Heard, LEFT, LETTER, Program, Typed, screen};
 
 pub struct Layered {
     pub surface: WlSurface,
@@ -40,10 +41,14 @@ delegate_noop!(Heard: ZwlrLayerShellV1);
 
 impl Program {
     pub fn layered(&self, layer: Layer) -> Layered {
+        self.layered_on(None, layer)
+    }
+
+    fn layered_on(&self, output: Option<&WlOutput>, layer: Layer) -> Layered {
         let surface = self.surface();
         let raw = self.global::<ZwlrLayerShellV1>().get_layer_surface(
             &surface,
-            None,
+            output,
             layer,
             "test".to_owned(),
             &self.handle,
@@ -208,4 +213,67 @@ fn a_surface_that_is_nowhere_as_wide_as_it_says_is_cut_off() {
 
     assert!(!desk.is_heard_by(&mut other));
     assert_eq!(other.fault(), Some(("zwlr_layer_surface_v1".to_owned(), 1)));
+}
+
+#[test]
+fn of_covers_on_several_screens_the_one_in_use_has_the_keys() {
+    let mut desk = Desk::new();
+
+    desk.shell
+        .show_on(vec![screen("DP-1", 1.0), screen("DP-2", 1.0)]);
+
+    let mut program = desk.enter();
+
+    let _seat = program.seat();
+
+    desk.point_at(500, 400);
+
+    let covers = [0, 1].map(|place| {
+        let output = program.nth_global::<WlOutput>(place);
+        let cover = program.layered_on(Some(&output), Layer::Overlay);
+
+        cover.raw.set_size(0, 0);
+        cover.raw.set_anchor(Anchor::all());
+        cover.raw.set_exclusive_zone(-1);
+        cover
+            .raw
+            .set_keyboard_interactivity(KeyboardInteractivity::Exclusive);
+        program.show_layered(&mut desk, &cover);
+        cover
+    });
+    let assert_typed_into = |desk: &mut Desk, program: &mut Program, place: usize| {
+        desk.talk(program);
+
+        let typed_into = desk
+            .shell
+            .seat
+            .typed_into
+            .and_then(|id| desk.shell.parts.iter().find(|part| part.surface == id))
+            .map(|part| part.screen.clone());
+
+        assert_eq!(typed_into.as_deref(), Some(["DP-1", "DP-2"][place]));
+    };
+
+    assert_typed_into(&mut desk, &mut program, 0);
+
+    desk.hear(Input::moved(1000.0, 0.0));
+    assert_typed_into(&mut desk, &mut program, 1);
+
+    desk.press(LEFT);
+    desk.release(LEFT);
+    desk.point_at(500, 400);
+    assert_typed_into(&mut desk, &mut program, 1);
+
+    desk.press(LEFT);
+    desk.release(LEFT);
+    assert_typed_into(&mut desk, &mut program, 0);
+
+    for cover in covers {
+        cover.raw.destroy();
+        cover.surface.destroy();
+    }
+
+    desk.talk(&mut program);
+
+    assert_eq!(desk.shell.overlay(), None);
 }

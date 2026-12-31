@@ -26,9 +26,15 @@ pub struct SeenWindow {
     pub identifier: String,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Sight {
+    pub windows: Vec<SeenWindow>,
+    pub screen_in_use: Option<String>,
+}
+
 #[derive(Debug, Default)]
 struct Told {
-    windows: Vec<SeenWindow>,
+    sight: Sight,
     is_all: bool,
 }
 
@@ -104,6 +110,10 @@ impl SeenWindow {
 }
 
 pub fn windows_seen() -> Result<Vec<SeenWindow>> {
+    what_is_seen().map(|sight| sight.windows)
+}
+
+pub fn what_is_seen() -> Result<Sight> {
     let Looking {
         mut queue, lookout, ..
     } = Looking::out()?;
@@ -121,7 +131,7 @@ pub fn windows_seen() -> Result<Vec<SeenWindow>> {
 
     seen.destroy();
     lookout.destroy();
-    Ok(told.windows)
+    Ok(told.sight)
 }
 
 impl Dispatch<WlRegistry, Offers> for Told {
@@ -158,13 +168,17 @@ impl Dispatch<VdeWindowsSeenV1, ()> for Told {
                 is_active,
                 program,
                 identifier,
-            } => told.windows.push(SeenWindow {
+            } => told.sight.windows.push(SeenWindow {
                 screen,
                 area: Rect::new(x, y, width, height),
                 is_active: is_active != 0,
                 program,
                 identifier,
             }),
+
+            vde_windows_seen_v1::Event::InUse { screen } => {
+                told.sight.screen_in_use = Some(screen);
+            }
 
             vde_windows_seen_v1::Event::Done => told.is_all = true,
             _ => {}

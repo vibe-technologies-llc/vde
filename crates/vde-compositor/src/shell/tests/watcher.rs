@@ -212,6 +212,7 @@ impl Dispatch<VdeWindowsSeenV1, ()> for Heard {
             } => heard
                 .seen
                 .push((screen, [x, y, width, height], is_active == 1, program)),
+            vde_windows_seen_v1::Event::InUse { screen } => heard.screen_in_use = Some(screen),
             vde_windows_seen_v1::Event::Done => heard.news += 1,
             _ => {}
         }
@@ -422,6 +423,7 @@ fn the_windows_that_are_seen_are_told_highest_first_and_where_they_are() {
 
     assert_eq!(areas.len(), 2);
     assert_eq!(panel.heard.seen, seen);
+    assert_eq!(panel.heard.screen_in_use.as_deref(), Some("DP-1"));
     assert_eq!(panel.heard.news, 1);
 }
 

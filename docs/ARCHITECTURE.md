@@ -153,7 +153,9 @@ captures every screen as any program could, lays each picture over its own scree
 the window that is clicked. Where the windows are only parts of the shell are told, and they hand it on. The picture is
 a file and lies in the clipboard, which a process of its own keeps until something else is copied. A wait chosen in the
 tool takes it off the screens, waits and captures them anew. The windows were told once, at its start, so after a wait
-only parts are dragged.
+only parts are dragged. Of covers that one program lays over several screens and that all want the keys, the one
+pressed last has them, and before any press the one under the pointer (`one_in_use_beside`), so a key is meant for the screen that
+is looked at. The whole screen that a key takes is the one the pointer is on.
 
 **What is dragged over stays until it is taken.** `Taker` lies over every screen with the picture that was taken. The frame can
 be moved and sized by its handles or the arrows, and what the editor marks with is there too, drawn by the same `Drawing`

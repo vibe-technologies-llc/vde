@@ -11,7 +11,7 @@ use vde_status::{Device, Said};
 use vde_toolkit::{
     Crew,
     config::Settings,
-    wayland::{Knob, Knobs, OpenWindow, SeenWindow, Struck, windows_seen},
+    wayland::{Knob, Knobs, OpenWindow, SeenWindow, Sight, Struck, what_is_seen, windows_seen},
 };
 use vde_words::common;
 
@@ -97,13 +97,19 @@ pub fn film_or_stop() {
 }
 
 fn shoot_what_is_seen(what: &str) {
-    let seen = windows_seen().unwrap_or_default();
-    let seen = seen
+    let Sight {
+        windows,
+        screen_in_use,
+    } = what_is_seen().unwrap_or_default();
+    let on = screen_in_use.map(|screen| ["--on".to_owned(), screen]);
+    let seen = windows
         .iter()
         .flat_map(|window| ["--sees".to_owned(), window.to_string()]);
+
     let arguments = [what, SeenWindow::CAN_BE_ASKED_FOR]
         .map(str::to_owned)
         .into_iter()
+        .chain(on.into_iter().flatten())
         .chain(seen);
 
     let begun = shot(arguments)

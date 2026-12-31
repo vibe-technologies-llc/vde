@@ -1,6 +1,6 @@
 use std::{collections::HashMap, io};
 
-use vde_wayland::SeenWindow;
+use vde_wayland::Sight;
 use vde_work::{Asked, answered_by};
 use zbus::Variant;
 
@@ -67,12 +67,18 @@ impl Shot {
         )]))
     }
 
-    pub fn taken(self, seen: &[SeenWindow], asked: &Asked) -> io::Result<Option<String>> {
-        let seen = seen
+    pub fn taken(self, sight: Sight, asked: &Asked) -> io::Result<Option<String>> {
+        let on = sight
+            .screen_in_use
+            .map(|screen| ["--on".to_owned(), screen]);
+        let seen = sight
+            .windows
             .iter()
             .flat_map(|window| ["--sees".to_owned(), window.to_string()]);
+
         let arguments = [self.argument().to_owned(), "--tell".to_owned()]
             .into_iter()
+            .chain(on.into_iter().flatten())
             .chain(seen);
         let said = answered_by("vde-shot", arguments, &[], asked)?;
 

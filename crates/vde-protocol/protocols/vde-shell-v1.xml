@@ -641,6 +641,10 @@
     <event name="done">
       <description summary="says that all were told"/>
     </event>
+    <event name="in_use">
+      <description summary="tells which output the pointer is on, before all were told"/>
+      <arg name="screen" type="string" summary="the name of the output"/>
+    </event>
   </interface>
   <interface name="vde_windows_v1" version="1">
     <description summary="the windows that are open">
