@@ -1278,8 +1278,10 @@ impl Shell {
         }
 
         self.is_stale |= self.origin_of(id) != before;
-        self.is_stale |= matches!(role, Some(Role::Toplevel { .. } | Role::ShellPart))
-            && self.size_of(id) != former;
+        self.is_stale |= matches!(
+            role,
+            Some(Role::Toplevel { .. } | Role::ShellPart | Role::Part(_))
+        ) && self.size_of(id) != former;
         self.stale.join(stale);
         self.captures.has_something_new |= !self.is_locked()
             && self

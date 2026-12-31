@@ -1311,6 +1311,8 @@ a window of the toolkit go through it alike, of a client the rows are known that
 whole, which a test does with 160 made up ones. At 3840 by 2160 a line that changes takes a ninth of the time of the whole. Laying
 out a window is not worth saving: it takes 0.1 to 0.3 ms. The same parts are told to
 the screen (`FB_DAMAGE_CLIPS`), so that a panel that refreshes itself reads no more, and to who films it by `ext-image-copy-capture`.
+What a program says again as it already was is no change (`stale_once_applied`): a game whose window is committed after each of its
+pictures is shown once for each, and only on its own screen.
 
 **What is hidden is not drawn.** Before a scene is drawn, what lies wholly behind one opaque thing above it is left out of it
 (`Scene::leave_out_what_is_hidden`), so a video behind another window costs no area, its buffer is not borrowed and its light

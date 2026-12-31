@@ -1,10 +1,13 @@
 use std::time::Duration;
 
 use vde_core::DmaBuf;
-use wayland_client::protocol::{wl_compositor::WlCompositor, wl_region::WlRegion};
+use wayland_client::protocol::{
+    wl_compositor::WlCompositor, wl_region::WlRegion, wl_subcompositor::WlSubcompositor,
+};
 use wayland_protocols::wp::{
     linux_dmabuf::zv1::client::zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1,
     presentation_time::client::wp_presentation::WpPresentation,
+    viewporter::client::wp_viewporter::WpViewporter,
 };
 
 use super::{Desk, Pane, Program, Stale, screen};
@@ -183,6 +186,102 @@ fn a_new_picture_says_that_it_alone_changed_and_anything_else_says_that_all_did(
     desk.talk(&mut program);
 
     assert_eq!(settle(&mut desk).is_only_in("DP-1"), None);
+}
+
+#[test]
+fn a_game_that_says_the_same_again_with_each_picture_is_drawn_once_and_on_its_screen_only() {
+    const FROM_THE_CORNER: [f64; 4] = [0.0, 0.0, 500.0, 400.0];
+
+    let mut desk = Desk::new();
+
+    desk.shell
+        .show_on(vec![screen("DP-1", 1.0), screen("DP-2", 1.0)]);
+
+    let mut program = desk.enter();
+
+    let pane = filled(&mut desk, &mut program);
+    let part = program
+        .global::<WlCompositor>()
+        .create_surface(&program.handle, ());
+
+    let place = program.global::<WlSubcompositor>().get_subsurface(
+        &part,
+        &pane.surface,
+        &program.handle,
+        (),
+    );
+    let viewport = program
+        .global::<WpViewporter>()
+        .get_viewport(&part, &program.handle, ());
+
+    let says = |at: (i32, i32), size: (i32, i32)| {
+        let [x, y, width, height] = FROM_THE_CORNER;
+
+        place.set_position(at.0, at.1);
+        place.place_above(&pane.surface);
+        viewport.set_source(x, y, width, height);
+        viewport.set_destination(size.0, size.1);
+        part.commit();
+        pane.shell.set_window_geometry(0, 0, WHOLE.0, WHOLE.1);
+        pane.surface.commit();
+    };
+
+    place.set_desync();
+    part.attach(Some(&program.buffer(WHOLE.0, WHOLE.1)), 0, 0);
+    says((0, 0), WHOLE);
+    desk.talk(&mut program);
+
+    assert_eq!(settle(&mut desk), Stale::Everywhere);
+
+    part.attach(Some(&program.buffer(WHOLE.0, WHOLE.1)), 0, 0);
+    part.commit();
+    desk.talk(&mut program);
+
+    let stale = settle(&mut desk);
+
+    assert!(stale.is_on("DP-1"));
+    assert!(!stale.is_on("DP-2"));
+
+    says((0, 0), WHOLE);
+    desk.talk(&mut program);
+
+    assert_eq!(settle(&mut desk), Stale::Nowhere);
+
+    says((5, 0), WHOLE);
+    desk.talk(&mut program);
+
+    assert_eq!(settle(&mut desk), Stale::Everywhere);
+
+    says((5, 0), (500, 400));
+    desk.talk(&mut program);
+
+    assert_eq!(settle(&mut desk), Stale::Everywhere);
+}
+
+#[test]
+fn a_program_that_asks_when_to_draw_is_answered_though_nothing_changed() {
+    let mut desk = Desk::new();
+
+    desk.shell
+        .show_on(vec![screen("DP-1", 1.0), screen("DP-2", 1.0)]);
+
+    let mut program = desk.enter();
+
+    let pane = filled(&mut desk, &mut program);
+
+    pane.surface.commit();
+    desk.talk(&mut program);
+
+    assert_eq!(settle(&mut desk), Stale::Nowhere);
+
+    pane.surface.frame(&program.handle, ());
+    pane.surface.commit();
+    desk.talk(&mut program);
+
+    let stale = settle(&mut desk);
+
+    assert!(stale.is_on("DP-1"));
+    assert!(!stale.is_on("DP-2"));
 }
 
 #[test]

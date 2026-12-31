@@ -188,6 +188,10 @@ pub struct Change {
     pub miniatures: Option<Vec<Miniature>>,
 }
 
+pub fn is_as_before<T: PartialEq>(said: Option<&T>, before: &T) -> bool {
+    said.is_none_or(|said| said == before)
+}
+
 impl Change {
     pub fn said_over(&self, before: Said) -> Said {
         Said {
@@ -473,6 +477,14 @@ impl Surface {
             Some(Role::Part(part)) => Some(part),
             _ => None,
         }
+    }
+
+    pub fn lies_as_before(&self, change: &Change) -> bool {
+        is_as_before(change.scale.as_ref(), &self.scale)
+            && is_as_before(change.turned.as_ref(), &self.turned)
+            && is_as_before(change.source.as_ref(), &self.source)
+            && is_as_before(change.destination.as_ref(), &self.destination)
+            && is_as_before(change.touched.as_ref(), &self.touched)
     }
 
     pub fn take_on(&mut self, mut change: Change) -> Vec<(SurfaceId, Point)> {

@@ -5,7 +5,7 @@ use vde_wm::Placement;
 
 use super::{
     Shell,
-    surface::{Change, Role, Surface, SurfaceId},
+    surface::{Change, Damage, Role, Surface, SurfaceId, is_as_before},
 };
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -134,8 +134,16 @@ impl Shell {
             };
         }
 
-        if is_dragged || surface.on.is_empty() || !surface.only_its_picture_changes(change) {
+        let is_all_else_as_before = surface.only_its_picture_changes(change)
+            && !self.are_parts_moved_by(change)
+            && !self.is_shown_otherwise_by(surface, change);
+
+        if is_dragged || surface.on.is_empty() || !is_all_else_as_before {
             return Stale::Everywhere;
+        }
+
+        if surface.stays_as_it_is(change) {
+            return Stale::Nowhere;
         }
 
         let screens = surface
@@ -150,6 +158,27 @@ impl Shell {
             .collect();
 
         Stale::On(screens)
+    }
+
+    fn is_shown_otherwise_by(&self, surface: &Surface, change: &Change) -> bool {
+        let before = match surface.role {
+            Some(Role::Toplevel { window }) => {
+                self.toplevels.get(&window).and_then(|known| known.shown)
+            }
+
+            _ => None,
+        };
+
+        change.geometry.is_some() && change.geometry != before
+    }
+
+    fn are_parts_moved_by(&self, change: &Change) -> bool {
+        change.places.iter().any(|(part, to)| {
+            self.surfaces
+                .get(part)
+                .and_then(Surface::part)
+                .is_none_or(|part| part.at != *to)
+        })
     }
 }
 
@@ -176,20 +205,26 @@ impl Surface {
         is_as_large
             && is_as_opaque
             && is_written_alike
-            && change.scale.is_none()
-            && change.turned.is_none()
-            && change.source.is_none()
-            && change.destination.is_none()
-            && change.geometry.is_none()
-            && change.stack.is_none()
-            && change.places.is_empty()
-            && change.touched.is_none()
-            && change.opaque.is_none()
-            && change.opacity.is_none()
-            && change.colours.is_none_or(|colours| colours == self.colours)
+            && self.lies_as_before(change)
+            && is_as_before(change.stack.as_ref(), &self.stack)
+            && is_as_before(change.opaque.as_ref(), &self.opaque)
+            && is_as_before(change.opacity.as_ref(), &self.opacity)
+            && is_as_before(change.colours.as_ref(), &self.colours)
             && change.said_over(self.said) == self.said
             && change.moved == Point::default()
             && change.miniatures.is_none()
+    }
+
+    fn stays_as_it_is(&self, change: &Change) -> bool {
+        let asks_for_a_beat =
+            change.sets_a_beat || !change.callbacks.is_empty() || !change.feedbacks.is_empty();
+
+        change.attached.is_none()
+            && change.damage == Damage::default()
+            && !asks_for_a_beat
+            && is_as_before(change.content.as_ref(), &self.content)
+            && is_as_before(change.haste.as_ref(), &self.haste)
+            && is_as_before(change.blurring.as_ref(), &self.blurring)
     }
 
     pub(super) fn is_opaque(&self) -> bool {
