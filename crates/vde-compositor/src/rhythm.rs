@@ -5,6 +5,13 @@ use vde_pace::{Clock, Frame, Refresh, Underway};
 use crate::shell::Haste;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Begun {
+    shown: Duration,
+    frame: Underway,
+    cost: Option<Duration>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Step {
     Stale {
         can_wait: bool,
@@ -14,12 +21,12 @@ enum Step {
         can_wait: bool,
     },
     Awaited {
-        shown: Duration,
+        begun: Begun,
         haste: Haste,
-        frame: Underway,
         counted_from: Duration,
         is_done: bool,
     },
+    Drawn(Begun),
     Fresh,
 }
 
@@ -29,19 +36,36 @@ pub struct Rhythm {
     clock: Clock,
     step: Step,
     began: Option<Duration>,
-    cost: Option<Duration>,
+    ahead: Option<Begun>,
+    may_go_ahead: bool,
     missed: Option<Step>,
 }
 
+impl Begun {
+    fn follows(self, before: Duration, period: Duration) -> Self {
+        let first = before + period;
+
+        Self {
+            shown: self.shown.max(first),
+            frame: Underway {
+                beat: self.frame.beat.map(|beat| beat.max(first)),
+                ..self.frame
+            },
+            ..self
+        }
+    }
+}
+
 impl Rhythm {
-    pub const fn new(refresh: Refresh, blank: Duration) -> Self {
+    pub fn new(refresh: Refresh, blank: Duration) -> Self {
         Self {
             refresh,
             haste: Haste::AtTheBeat,
             clock: Clock::new(refresh, blank),
             step: Step::Stale { can_wait: false },
             began: None,
-            cost: None,
+            ahead: None,
+            may_go_ahead: false,
             missed: None,
         }
     }
@@ -103,7 +127,7 @@ impl Rhythm {
                 self.step = NOW
             }
 
-            Step::Awaited { .. } => self.missed = Some(NOW),
+            Step::Awaited { .. } | Step::Drawn(_) => self.missed = Some(NOW),
             Step::Stale { .. } | Step::Planned { .. } => {}
         }
     }
@@ -114,7 +138,7 @@ impl Rhythm {
         match self.step {
             Step::Fresh => self.step = AT_LEISURE,
 
-            Step::Awaited { .. } => {
+            Step::Awaited { .. } | Step::Drawn(_) => {
                 self.missed.get_or_insert(AT_LEISURE);
             }
 
@@ -139,26 +163,104 @@ impl Rhythm {
 
         match self.step {
             Step::Planned { frame, .. } => Some(frame.starts),
+            Step::Drawn(begun) => Some(begun.frame.began),
             _ => None,
         }
     }
 
-    pub fn next_beat(&self, now: Duration) -> Duration {
-        match self.step {
-            Step::Planned {
-                frame,
-                can_wait: false,
-            } => frame.shown,
-            Step::Awaited { shown, .. } => self.clock.next(now.max(shown)).shown,
-            Step::Stale { .. } | Step::Planned { .. } | Step::Fresh => self.clock.next(now).shown,
+    pub const fn may_go_ahead(&mut self, may: bool) {
+        self.may_go_ahead = may;
+    }
+
+    pub fn goes_ahead(&self) -> bool {
+        self.may_go_ahead && self.haste == Haste::AtTheBeat && self.clock.is_behind()
+    }
+
+    pub fn starts_ahead(&self, now: Duration) -> Option<Duration> {
+        let is_free = matches!(
+            self.step,
+            Step::Awaited {
+                haste: Haste::AtTheBeat,
+                is_done: true,
+                ..
+            }
+        ) && self.ahead.is_none();
+        let is_wanted = self.missed == Some(Step::Stale { can_wait: false });
+
+        (is_free && is_wanted && self.goes_ahead()).then_some(now)
+    }
+
+    pub fn begins_ahead(&mut self, now: Duration) {
+        let shown = self.next_beat(now);
+
+        self.began = Some(now);
+        self.missed = None;
+        self.ahead = Some(Begun {
+            shown,
+            frame: Underway {
+                began: now,
+                beat: Some(shown),
+                refresh: self.refresh,
+            },
+            cost: None,
+        });
+    }
+
+    pub const fn has_one_ahead(&self) -> bool {
+        self.ahead.is_some()
+    }
+
+    pub const fn was_taken(&mut self, now: Duration, haste: Haste) {
+        if let Step::Drawn(begun) = self.step {
+            self.step = Step::Awaited {
+                begun,
+                haste,
+                counted_from: now,
+                is_done: false,
+            };
         }
     }
 
-    pub const fn shows_at(&self, now: Duration) -> Duration {
-        match self.step {
-            Step::Awaited { shown, .. } => shown,
-            Step::Fresh | Step::Stale { .. } | Step::Planned { .. } => now,
+    fn latest(&self) -> Option<&Begun> {
+        self.ahead.as_ref().or(match &self.step {
+            Step::Awaited { begun, .. } | Step::Drawn(begun) => Some(begun),
+            Step::Stale { .. } | Step::Planned { .. } | Step::Fresh => None,
+        })
+    }
+
+    fn is_known_to_cost(&mut self, cost: Duration) {
+        let latest = self.ahead.as_mut().or(match &mut self.step {
+            Step::Awaited { begun, .. } | Step::Drawn(begun) => Some(begun),
+            Step::Stale { .. } | Step::Planned { .. } | Step::Fresh => None,
+        });
+
+        if let Some(latest) = latest {
+            latest.cost = Some(cost);
         }
+    }
+
+    pub fn next_beat(&self, now: Duration) -> Duration {
+        match (self.latest(), self.step) {
+            (Some(latest), _) if self.goes_ahead() => {
+                self.clock.next_after(latest.shown, now).shown
+            }
+
+            (Some(latest), _) => self.clock.next(now.max(latest.shown)).shown,
+
+            (
+                None,
+                Step::Planned {
+                    frame,
+                    can_wait: false,
+                },
+            ) => frame.shown,
+
+            (None, _) => self.clock.next(now).shown,
+        }
+    }
+
+    pub fn shows_at(&self, now: Duration) -> Duration {
+        self.latest().map_or(now, |latest| latest.shown)
     }
 
     pub fn begins(&mut self, now: Duration, haste: Haste) {
@@ -177,15 +279,17 @@ impl Rhythm {
         };
 
         self.began = Some(now);
-        self.cost = None;
         self.step = Step::Awaited {
-            shown: self.next_beat(now),
-            haste,
-            frame: Underway {
-                began: now,
-                beat,
-                refresh: self.refresh,
+            begun: Begun {
+                shown: self.next_beat(now),
+                frame: Underway {
+                    began: now,
+                    beat,
+                    refresh: self.refresh,
+                },
+                cost: None,
             },
+            haste,
             counted_from: now,
             is_done: false,
         };
@@ -206,7 +310,7 @@ impl Rhythm {
     pub fn is_overdue_at(&self, comes_within: Option<Duration>) -> Option<Duration> {
         match self.step {
             Step::Awaited { counted_from, .. } => comes_within.map(|within| counted_from + within),
-            Step::Fresh | Step::Stale { .. } | Step::Planned { .. } => None,
+            Step::Fresh | Step::Stale { .. } | Step::Planned { .. } | Step::Drawn(_) => None,
         }
     }
 
@@ -240,8 +344,8 @@ impl Rhythm {
 
     pub const fn under_way(&self) -> Option<Underway> {
         match self.step {
-            Step::Awaited { frame, .. } => Some(frame),
-            Step::Fresh | Step::Stale { .. } | Step::Planned { .. } => None,
+            Step::Awaited { begun, .. } => Some(begun.frame),
+            Step::Fresh | Step::Stale { .. } | Step::Planned { .. } | Step::Drawn(_) => None,
         }
     }
 
@@ -250,8 +354,9 @@ impl Rhythm {
     }
 
     pub const fn had_a_failed_frame(&mut self) {
-        if let Step::Planned { .. } = self.step {
+        if let Step::Planned { .. } | Step::Drawn(_) = self.step {
             self.step = Step::Stale { can_wait: false };
+            self.missed = None;
         }
     }
 
@@ -259,7 +364,7 @@ impl Rhythm {
         let cost = now.saturating_sub(self.began.take()?);
 
         self.clock.was_drawn_in(cost);
-        self.cost = Some(cost);
+        self.is_known_to_cost(cost);
         Some(cost)
     }
 
@@ -268,24 +373,28 @@ impl Rhythm {
             let cost = now.saturating_sub(began);
 
             self.clock.was_passed_in(cost);
-            self.cost = Some(cost);
+            self.is_known_to_cost(cost);
         }
     }
 
     pub fn was_shown(&mut self, at: Duration) -> Option<Haste> {
-        let Step::Awaited { haste, frame, .. } = self.step else {
+        let Step::Awaited { haste, begun, .. } = self.step else {
             return None;
         };
+        let Begun { frame, cost, .. } = begun;
 
         if haste == Haste::AtTheBeat || self.refresh.varies() {
             self.clock.was_shown(at);
         }
 
-        if let (Some(beat), Some(cost)) = (frame.beat, self.cost) {
+        if let (Some(beat), Some(cost)) = (frame.beat, cost) {
             self.clock.was_aimed_at(beat, frame.began + cost, at);
         }
 
-        self.step = self.missed.take().unwrap_or(Step::Fresh);
+        self.step = match self.ahead.take() {
+            Some(ahead) => Step::Drawn(ahead.follows(at, self.refresh.shortest())),
+            None => self.missed.take().unwrap_or(Step::Fresh),
+        };
         Some(haste)
     }
 
@@ -850,5 +959,352 @@ mod tests {
             frame(&mut rhythm, 141, None),
             PASSED_LEAD + Duration::from_micros(500)
         );
+    }
+
+    const PERIOD: Duration = ms(10);
+    const TICK: Duration = Duration::from_micros(50);
+    const BEATS: u32 = 1000;
+
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    struct ShownOnce {
+        began: Duration,
+        at: Duration,
+        missed: u64,
+    }
+
+    struct StandIn {
+        rhythm: Rhythm,
+        has_a_third: bool,
+        drawn_at: Option<Duration>,
+        comes: Option<Duration>,
+        ahead: Option<Duration>,
+        shown: Vec<ShownOnce>,
+        turns: usize,
+    }
+
+    impl StandIn {
+        fn new(has_a_third: bool) -> Self {
+            Self {
+                rhythm: Rhythm::new(
+                    Refresh::Fixed { period: PERIOD },
+                    Duration::from_micros(400),
+                ),
+                has_a_third,
+                drawn_at: None,
+                comes: None,
+                ahead: None,
+                shown: Vec::new(),
+                turns: 0,
+            }
+        }
+
+        fn is_told_what_was_drawn(&mut self, now: Duration) {
+            if self.drawn_at.take_if(|at| *at <= now).is_some() {
+                if self.ahead.is_none() {
+                    self.rhythm.was_done(now);
+                }
+
+                self.rhythm.was_drawn(now);
+            }
+        }
+
+        fn flips(&mut self, now: Duration) {
+            const BLANK: Duration = Duration::from_micros(400);
+
+            let is_a_beat = now.as_nanos().is_multiple_of(PERIOD.as_nanos());
+
+            if is_a_beat && self.comes.take_if(|done| *done + BLANK <= now).is_some() {
+                let frame = self.rhythm.under_way().unwrap();
+                let mut tally = Tally::default();
+
+                self.rhythm.was_shown(now);
+                tally.was_shown(frame, now);
+                self.shown.push(ShownOnce {
+                    began: frame.began,
+                    at: now,
+                    missed: tally.summed().unwrap().missed,
+                });
+            }
+        }
+
+        fn draws(&mut self, now: Duration, cost: Duration) {
+            if self.rhythm.starts(now).is_some_and(|starts| starts <= now) {
+                if let Some(done) = self.ahead.take() {
+                    self.rhythm.was_taken(now, Haste::AtTheBeat);
+                    self.comes = Some(done);
+
+                    if self.drawn_at.is_none() {
+                        self.rhythm.was_done(now);
+                    }
+                } else {
+                    self.rhythm.begins(now, Haste::AtTheBeat);
+                    self.drawn_at = Some(now + cost);
+                    self.comes = self.drawn_at;
+                }
+            }
+
+            if self.rhythm.starts_ahead(now).is_some() {
+                assert_eq!((self.drawn_at, self.ahead), (None, None));
+
+                self.rhythm.begins_ahead(now);
+                self.drawn_at = Some(now + cost);
+                self.ahead = self.drawn_at;
+            }
+        }
+
+        fn goes_on(&mut self, from: u32, cost: impl Fn(usize) -> Duration) {
+            let mut now = PERIOD * from;
+            let mut begun = 0;
+
+            while now < PERIOD * (from + BEATS) {
+                let went_ahead = self.rhythm.goes_ahead();
+
+                self.rhythm.may_go_ahead(self.has_a_third);
+                self.flips(now);
+                self.is_told_what_was_drawn(now);
+                self.turns += usize::from(self.rhythm.goes_ahead() != went_ahead);
+                self.rhythm.has_changed();
+
+                let was_drawing = self.drawn_at.is_some();
+
+                self.draws(now, cost(begun));
+                begun += usize::from(!was_drawing && self.drawn_at.is_some());
+                now += TICK;
+            }
+        }
+
+        fn over(has_a_third: bool, cost: Duration) -> Self {
+            let mut card = Self::new(has_a_third);
+
+            card.goes_on(1, |_| cost);
+            card
+        }
+
+        fn lag(&self) -> Duration {
+            let last = self.shown.last().unwrap();
+
+            last.at - last.began
+        }
+    }
+
+    #[test]
+    fn with_a_third_image_frames_come_as_fast_as_the_card_draws_them() {
+        for (tenths, with_two, with_three) in [(11, 500, 890), (15, 500, 660), (19, 500, 515)] {
+            let cost = ms(tenths);
+
+            let two = StandIn::over(false, cost).shown.len();
+            let three = StandIn::over(true, cost).shown.len();
+
+            assert!(two <= with_two, "{tenths}: {two}");
+            assert!(three >= with_three, "{tenths}: {three}");
+        }
+    }
+
+    #[test]
+    fn frames_drawn_ahead_miss_no_beat_they_were_planned_for() {
+        for tenths in [11, 15] {
+            let card = StandIn::over(true, ms(tenths));
+
+            assert!(card.shown.iter().all(|shown| shown.missed == 0), "{tenths}");
+            assert!(card.lag() <= PERIOD * 3, "{tenths}: {:?}", card.lag());
+        }
+    }
+
+    #[test]
+    fn where_frames_fit_a_beat_a_third_image_changes_nothing() {
+        for cost in [ms(1), ms(5), ms(8), ms(9)] {
+            let card = StandIn::over(true, cost);
+
+            assert_eq!(card.shown, StandIn::over(false, cost).shown, "{cost:?}");
+            assert!(card.shown.len() > 990);
+        }
+    }
+
+    #[test]
+    fn once_frames_fit_again_they_are_shown_as_soon_as_ever() {
+        let mut card = StandIn::over(true, ms(11));
+
+        assert!(card.rhythm.goes_ahead());
+
+        card.goes_on(1 + BEATS, |_| ms(8));
+
+        assert!(!card.rhythm.goes_ahead());
+        assert_eq!(card.lag(), StandIn::over(true, ms(8)).lag());
+        assert_eq!(card.turns, 2);
+    }
+
+    #[test]
+    fn frames_that_are_slow_by_turns_do_not_have_the_images_come_and_go() {
+        for every in 2..=8 {
+            let mut card = StandIn::new(true);
+
+            card.goes_on(1, |at| {
+                if at.is_multiple_of(every) {
+                    ms(11)
+                } else {
+                    ms(8)
+                }
+            });
+
+            assert!(card.turns <= 1, "{every}: {}", card.turns);
+        }
+    }
+
+    fn behind() -> Rhythm {
+        let mut rhythm = rhythm();
+
+        rhythm.may_go_ahead(true);
+
+        for at in 0..10 {
+            begins_slowly(&mut rhythm, 100 + 20 * at);
+            rhythm.was_shown(ms(120 + 20 * at));
+        }
+
+        begins_slowly(&mut rhythm, 300);
+        rhythm
+    }
+
+    fn begins_slowly(rhythm: &mut Rhythm, now: u64) {
+        rhythm.begins(ms(now), Haste::AtTheBeat);
+        rhythm.was_done(ms(now + 11));
+        rhythm.was_drawn(ms(now + 11));
+    }
+
+    #[test]
+    fn a_frame_is_drawn_ahead_only_once_the_card_is_free_and_only_for_what_cannot_wait() {
+        let mut rhythm = behind();
+
+        assert_eq!(rhythm.starts_ahead(ms(311)), None);
+
+        rhythm.has_changed_a_little();
+
+        assert_eq!(rhythm.starts_ahead(ms(311)), None);
+
+        rhythm.has_changed();
+
+        assert_eq!(rhythm.starts(ms(311)), None);
+        assert_eq!(rhythm.starts_ahead(ms(311)), Some(ms(311)));
+
+        rhythm.begins_ahead(ms(311));
+        rhythm.has_changed();
+
+        assert_eq!(rhythm.starts_ahead(ms(312)), None);
+
+        rhythm.was_shown(ms(320));
+
+        assert_eq!(rhythm.starts_ahead(ms(320)), None);
+
+        rhythm.was_taken(ms(320), Haste::AtTheBeat);
+
+        assert_eq!(rhythm.starts_ahead(ms(321)), None);
+
+        rhythm.was_done(ms(322));
+
+        assert_eq!(rhythm.starts_ahead(ms(322)), Some(ms(322)));
+    }
+
+    #[test]
+    fn nothing_is_drawn_ahead_in_haste_or_where_the_refresh_varies_or_where_it_may_not_be() {
+        let ways: [fn(&mut Rhythm); 3] = [
+            |rhythm| rhythm.may_go_ahead(false),
+            |rhythm| rhythm.hurries(Haste::AtOnce),
+            |rhythm| {
+                rhythm.turns_to(Refresh::Variable {
+                    shortest: ms(10),
+                    longest: ms(40),
+                });
+            },
+        ];
+
+        for falls_back in ways {
+            let mut rhythm = behind();
+
+            rhythm.has_changed();
+            falls_back(&mut rhythm);
+
+            assert_eq!(rhythm.starts_ahead(ms(311)), None);
+
+            rhythm.was_shown(ms(320));
+
+            assert!(rhythm.starts(ms(320)).is_some());
+        }
+    }
+
+    #[test]
+    fn a_change_after_a_frame_was_drawn_ahead_is_drawn_once_after_it() {
+        let mut rhythm = behind();
+
+        rhythm.has_changed();
+        rhythm.begins_ahead(ms(311));
+        rhythm.was_drawn(ms(322));
+        rhythm.was_shown(ms(320));
+        rhythm.has_changed();
+
+        assert!(
+            rhythm
+                .starts(ms(322))
+                .is_some_and(|starts| starts <= ms(322))
+        );
+
+        rhythm.was_taken(ms(322), Haste::AtTheBeat);
+
+        assert_eq!(rhythm.under_way().unwrap().began, ms(311));
+
+        rhythm.was_shown(ms(330));
+
+        assert!(!rhythm.is_at_rest());
+        assert!(rhythm.starts(ms(330)).is_some());
+
+        rhythm.begins(ms(331), Haste::AtTheBeat);
+        rhythm.was_shown(ms(350));
+
+        assert!(rhythm.is_at_rest());
+    }
+
+    #[test]
+    fn a_waiting_picture_that_was_refused_is_drawn_anew_once_and_as_any_other() {
+        let mut rhythm = behind();
+
+        rhythm.has_changed();
+        rhythm.begins_ahead(ms(311));
+        rhythm.was_shown(ms(320));
+        rhythm.has_changed();
+        rhythm.had_a_failed_frame();
+
+        assert_eq!(rhythm.under_way(), None);
+        assert!(!rhythm.is_at_rest());
+        assert!(rhythm.starts(ms(322)).is_some());
+
+        rhythm.begins(ms(330), Haste::AtTheBeat);
+
+        assert_eq!(rhythm.under_way().unwrap().began, ms(330));
+
+        rhythm.was_shown(ms(350));
+
+        assert!(rhythm.is_at_rest());
+    }
+
+    #[test]
+    fn a_screen_taken_away_forgets_what_was_drawn_ahead() {
+        let mut rhythm = behind();
+
+        rhythm.has_changed();
+        rhythm.begins_ahead(ms(311));
+        rhythm.was_taken_away();
+
+        assert!(!rhythm.has_one_ahead());
+        assert_eq!(rhythm.was_shown(ms(320)), None);
+        assert_eq!(rhythm.starts(ms(400)), Some(ms(400)));
+    }
+
+    #[test]
+    fn a_lost_flip_is_given_up_while_another_picture_is_drawn_ahead() {
+        let mut rhythm = behind();
+
+        rhythm.has_changed();
+        rhythm.begins_ahead(ms(312));
+
+        assert_eq!(rhythm.is_overdue_at(WITHIN), Some(ms(5311)));
+        assert!(rhythm.was_never_shown(WITHIN, ms(5311), || false));
     }
 }

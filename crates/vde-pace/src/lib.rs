@@ -1,5 +1,6 @@
 mod clock;
 mod refresh;
+mod strain;
 mod tally;
 
 pub use crate::{

@@ -1193,7 +1193,8 @@ EGL, nor libwayland is linked, and VDE decides when a frame is shown rather than
 
 **A card is drawn for by its own GPU**, and by the one that wakes least where that GPU cannot draw.
 
-**A screen has two images**: one is shown while the other is drawn. What the KMS state held before VDE, a colour
+**A screen has two images**: one is shown while the other is drawn. A third is made only while frames take longer than a beat
+(see Frames). What the KMS state held before VDE, a colour
 table or a cursor of another desktop among it, is cleared when a card is taken.
 
 **A painter owns only the images it draws into.** A screen or a toolkit window owns two exportable images, one shown
@@ -1261,7 +1262,7 @@ of each being the frame itself.
 
 **Only what changed is drawn.** The painter remembers what it laid down for the last picture and compares: what moved, came,
 went or shows something else makes up at most four areas, and only those are cleared and laid anew, in the picture of light and
-in the half that is shown, which also catches up with what it missed while the other was. That is one place for all: a screen and
+in the image that is shown, which also catches up with what it missed while the others were, each keeping its own account of that. That is one place for all: a screen and
 a window of the toolkit go through it alike, of a client the rows are known that it damaged in each of its last eight commits
 (`Content`), and the toolkit tells the compositor its areas. A picture drawn in part is the same, to the bit, as one drawn as a
 whole, which a test does with 160 made up ones. At 3840 by 2160 a line that changes takes a ninth of the time of the whole. Laying
@@ -1691,6 +1692,24 @@ keys from the keyboard.
   front of that line. The margin is 0.5 ms at first. A frame drawn in time and shown more than half a period late widens
   it by 0.5 ms, up to a quarter of the shortest period, and every ten seconds without one narrows it by 0.1 ms. A
   new mode starts over. A nested window has no blank.
+- **Frames that take longer than a beat are drawn ahead, into a third image** (`Rhythm`, `Images`). With two images a frame of
+  1.1 beats is shown every second beat, as the next one starts only at the flip. With three it starts as soon as the card is done
+  with the last, while that one still waits for its flip, so frames come as fast as the card draws them.
+  - The kernel takes one commit at a time for a screen, so what is drawn ahead is handed over once the flip before it is told,
+    with its fence if the card is not done yet. The pointer's plane is moved with that commit and not while drawing. One picture
+    at most waits, and the GPU has one frame of a screen at a time, so nothing blocks.
+  - Such a frame starts at once and not as late as it can: any wait would let it slip a beat, and the rate would halve again.
+    That costs up to a beat of age, and is why a card that keeps up never does it.
+  - It begins once frames do not fit: one whose cost, margin and blank pass the period adds 4 to a weight, any other takes 1 off
+    (`Strain`). At 32 the card is behind, at 0 it no longer is, so eight slow frames in a row begin it, 32 quick ones end it, and
+    slow frames by turns do not have it come and go. The third image is made for the first frame that needs it and let go of once
+    none was drawn ahead for ten seconds.
+  - A program is told by its frame callback that it may draw again as soon as its picture is drawn, not only once it is shown, or one
+    that waits for that would hold the rate at half. `presentation-time` and the lock still wait for the flip.
+  - All else has two images: a picture shown at once, a refresh that varies (it shows a frame when it is ready, so a third
+    gains nothing), and a picture shown as it is or on the plane above the rest. If one could go there, the next frame waits for the flip.
+    A screen that goes dark, is taken away or gets other images forgets what waited. A refused commit of it is
+    drawn anew as any other, without the third image for a minute if it lay there, as when no memory is left for one.
 - **A frame that draws nothing has a cost of its own**: a picture shown as it is, or a change of planes alone, costs
   what passed from its start to the commit, not what the program drew it in. Its costs and those of drawn frames are
   kept apart, and the next frame is planned by the kind of the last one, so that a game begins late however slow the

@@ -261,6 +261,10 @@ impl<Lent: Clone> Raising<Lent> {
         is_taken
     }
 
+    pub fn has_refused(&self, spot: &Spot) -> bool {
+        self.refused.contains(spot)
+    }
+
     fn remembers(&mut self, refused: Spot) {
         const MOST_REFUSED: usize = 16;
 

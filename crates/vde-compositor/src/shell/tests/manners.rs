@@ -28,7 +28,7 @@ use wayland_protocols::{
 };
 
 use super::{Desk, Heard, Program, parts::PART, screen, written};
-use crate::shell::Haste;
+use crate::shell::{Due, Haste};
 
 pub type Decorated = Mode;
 
@@ -166,6 +166,57 @@ fn a_program_hears_when_each_of_its_pictures_was_seen_and_which_never_were() {
     desk.talk(&mut program);
 
     assert_eq!(program.heard.presented, [None, Some(1_500_000_000)]);
+}
+
+#[test]
+fn a_program_may_draw_again_before_its_picture_is_seen_and_hears_of_each_once() {
+    let mut desk = Desk::new();
+
+    let mut program = desk.enter();
+
+    let pane = program.opened(&mut desk, 4, 4);
+    let times: WpPresentation = program.global();
+
+    let takes_a_picture = |desk: &mut Desk, program: &mut Program| {
+        times.feedback(&pane.surface, &program.handle, ());
+        pane.surface.frame(&program.handle, ());
+        pane.surface.commit();
+        desk.talk(program);
+        desk.shell.due_on("DP-1")
+    };
+    let shown_at = |due: &mut Due, at| {
+        due.was_shown(
+            Duration::from_millis(at),
+            Duration::from_millis(10),
+            Haste::AtTheBeat,
+        );
+    };
+
+    let mut comes = takes_a_picture(&mut desk, &mut program);
+    let before = program.heard.done.len();
+
+    comes.may_draw_again(Duration::from_millis(11));
+    desk.talk(&mut program);
+
+    assert_eq!(program.heard.done.len(), before + 1);
+    assert_eq!(program.heard.presented, []);
+
+    let mut ahead = takes_a_picture(&mut desk, &mut program);
+
+    shown_at(&mut comes, 20);
+    desk.talk(&mut program);
+
+    assert_eq!(program.heard.done.len(), before + 1);
+    assert_eq!(program.heard.presented, [Some(20_000_000)]);
+
+    shown_at(&mut ahead, 30);
+    desk.talk(&mut program);
+
+    assert_eq!(program.heard.done.len(), before + 2);
+    assert_eq!(
+        program.heard.presented,
+        [Some(20_000_000), Some(30_000_000)]
+    );
 }
 
 #[test]

@@ -5,8 +5,8 @@ use vde_color::{
 };
 use vde_core::{DmaBuf, Rect, Rgba};
 use vde_vk::{
-    Colours, Correction, Curve, Cut, Glass, Half, LightKept, Onto, Paint, Painter, Paper,
-    Pipelines, Stroke, Texture,
+    Colours, Correction, Curve, Cut, Glass, LightKept, Onto, Paint, Painter, Paper, Pipelines,
+    Place, Stroke, Texture,
 };
 use vde_widgets::Shape;
 
@@ -121,11 +121,21 @@ impl Canvas {
         self.borrowed.clear();
     }
 
-    pub fn exported(&self, half: Half) -> Result<DmaBuf> {
-        Ok(self.painter.exported(half)?)
+    pub fn exported(&self, place: impl Into<Place>) -> Result<DmaBuf> {
+        Ok(self.painter.exported(place)?)
     }
 
-    pub fn draw(&mut self, scene: &Scene, onto: Half) -> Result<Option<OwnedFd>> {
+    pub fn gets_a_third(&mut self) -> Result<()> {
+        Ok(self.painter.gets_a_third()?)
+    }
+
+    pub fn lets_go_of_the_third(&mut self) -> Result<()> {
+        Ok(self.painter.lets_go_of_the_third()?)
+    }
+
+    pub fn draw(&mut self, scene: &Scene, onto: impl Into<Place>) -> Result<Option<OwnedFd>> {
+        let onto = onto.into();
+
         self.draw_with(scene, |painter, strokes, correction, cut| {
             painter.paint(strokes, correction, cut, onto)
         })
@@ -1253,6 +1263,43 @@ mod tests {
             canvas.draw_to_read(&Scene::default()).unwrap();
 
             assert_eq!(Rc::strong_count(&lender), 1);
+        }
+
+        #[test]
+        #[ignore = "needs a Vulkan driver"]
+        fn of_frames_in_a_row_only_the_last_holds_what_it_was_lent() {
+            let renderer = Renderer::open_to_draw().unwrap();
+            let picture = renderer.picture(SIZE, true).unwrap();
+            let lenders = [(); 5].map(|()| Rc::new(()));
+
+            let mut canvas = renderer
+                .canvas_to_read(Onto::plain(SIZE), &Display::SRGB)
+                .unwrap();
+
+            for (at, lender) in lenders.iter().enumerate() {
+                let mut scene = Scene::default();
+
+                scene.image(Image {
+                    area: Rect::new(0, 0, 4, 4),
+                    seen: Seen::WHOLE,
+                    picture: picture.lent_by(Rc::clone(lender) as Rc<dyn Any>),
+                    opacity: 1.0,
+                    colours: Described::SRGB,
+                    stored: Stored::default(),
+                    is_opaque: false,
+                });
+                canvas.draw_to_read(&scene).unwrap();
+                drop(scene);
+
+                let held: Vec<usize> = lenders
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, lender)| Rc::strong_count(lender) > 1)
+                    .map(|(held, _)| held)
+                    .collect();
+
+                assert_eq!(held, [at]);
+            }
         }
 
         #[test]

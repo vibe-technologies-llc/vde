@@ -249,6 +249,7 @@ impl Graphics {
                     .chain(turns)
                     .chain(sharpens)
                     .chain(monitor.is_overdue_at())
+                    .chain(monitor.lets_go_of_the_third_at())
                     .min()
             })
             .chain(settles)
@@ -653,15 +654,25 @@ impl Graphics {
                 monitor.has_changed();
             }
 
-            let is_due = monitor.starts(now).is_some_and(|starts| starts <= now);
+            if let Err(error) = monitor.lets_go_of_the_third(now) {
+                self.is_lost |= error.is_of_a_lost_device();
+            }
 
-            let drawn = if is_due {
+            let starts = monitor.starts(now).is_some_and(|starts| starts <= now);
+            let was_drawn_before = monitor.has_one_waiting();
+
+            let drawn = if starts {
                 let pointed = self.pointed_on(&mut monitor, shell, now);
 
-                self.draw_on(&mut monitor, shell, pointed.as_ref(), now)
+                if monitor.rhythm.under_way().is_some() {
+                    self.draw_ahead_on(&mut monitor, shell, pointed.as_ref(), now)
+                } else {
+                    self.draw_on(&mut monitor, shell, pointed.as_ref(), now)
+                }
             } else {
                 Ok(())
             };
+            let is_due = starts && !monitor.is_left_to_the_flip();
 
             let went_without_hdr = monitor.goes_without_hdr(&self.renderer);
 
@@ -669,7 +680,7 @@ impl Graphics {
                 tell_of(&monitor, shell);
             }
 
-            if is_due || monitor.rhythm.is_at_rest() {
+            if is_due && !was_drawn_before || monitor.rhythm.is_at_rest() {
                 self.take_a_picture(&mut monitor, shell, now);
             }
 
@@ -893,6 +904,38 @@ impl Graphics {
         }
     }
 
+    fn draw_ahead_on(
+        &mut self,
+        monitor: &mut Monitor,
+        shell: &mut Shell,
+        pointed: Option<&Pointed>,
+        now: Duration,
+    ) -> Result<()> {
+        let is_above = monitor.is_whole_without_the_pointer(pointed);
+        let drawn_in = pointed.filter(|_| !is_above);
+
+        let is_left_to_the_flip = drawn_in.is_none()
+            && self.shown_as_it_is(monitor, shell).is_some()
+            || self.has_one_to_raise(monitor, shell, drawn_in.map(|pointed| pointed.area), now)
+            || !monitor.has_a_third_image(now);
+
+        if is_left_to_the_flip {
+            monitor.leaves_the_next_to_the_flip();
+            return Ok(());
+        }
+
+        let scene = self.scene_on(monitor, shell, drawn_in);
+
+        monitor.draw_ahead(
+            &scene,
+            shell.due_on(monitor.name()),
+            drawn_in.is_some(),
+            now,
+        )?;
+        self.measure_the_light(monitor, shell, &scene, now);
+        Ok(())
+    }
+
     fn draw_on(
         &mut self,
         monitor: &mut Monitor,
@@ -902,6 +945,11 @@ impl Graphics {
     ) -> Result<()> {
         if monitor.is_without_an_easel() {
             monitor.is_drawn_by(&self.renderer)?;
+        }
+
+        if monitor.has_one_waiting() {
+            monitor.draw(Some(Whole::DrawnBefore), Raise::AsBefore, pointed, now)?;
+            return Ok(());
         }
 
         let needs_the_whole = monitor.needs_the_whole(pointed);
@@ -975,6 +1023,62 @@ impl Graphics {
         pointed: Option<Rect>,
         now: Duration,
     ) -> Option<Up<AsItIs>> {
+        let (surface, lender, spot) = self.chosen_to_raise(monitor, shell, pointed, now)?;
+
+        shell.may_be_raised(monitor.name(), surface);
+
+        let drawn = lender.drawn()?;
+        let picture = self
+            .to_raise
+            .entry(drawn.number)
+            .or_insert_with(|| {
+                monitor
+                    .output()
+                    .picture_to_raise(&drawn.memory)
+                    .ok()
+                    .map(Rc::new)
+            })
+            .clone()?;
+        let lent = AsItIs {
+            surface,
+            picture,
+            lender,
+        };
+
+        monitor
+            .may_raise(spot, &lent, (self.paces.get(&surface)?, now))
+            .then_some(Up {
+                surface,
+                spot,
+                lent,
+            })
+    }
+
+    fn has_one_to_raise(
+        &self,
+        monitor: &Monitor,
+        shell: &Shell,
+        pointed: Option<Rect>,
+        now: Duration,
+    ) -> bool {
+        self.chosen_to_raise(monitor, shell, pointed, now)
+            .is_some_and(|(_, lender, spot)| {
+                let is_refused = lender
+                    .drawn()
+                    .and_then(|drawn| self.to_raise.get(&drawn.number))
+                    .is_some_and(Option::is_none);
+
+                !is_refused && !monitor.raising().has_refused(&spot)
+            })
+    }
+
+    fn chosen_to_raise(
+        &self,
+        monitor: &Monitor,
+        shell: &Shell,
+        pointed: Option<Rect>,
+        now: Duration,
+    ) -> Option<(SurfaceId, Rc<Attached>, Spot)> {
         let is_at_rest = monitor.can_raise()
             && monitor.stage.area.size == monitor.size()
             && self.may_anything_be_raised(monitor, now)
@@ -990,41 +1094,16 @@ impl Graphics {
                 .raising()
                 .chosen(&open, |surface| self.paces.get(&surface), now)?;
 
-        shell.may_be_raised(monitor.name(), surface);
-
         let lender = self.kept.get(&surface)?.attached.clone()?;
         let drawn = lender.drawn()?;
-        let picture = self
-            .to_raise
-            .entry(drawn.number)
-            .or_insert_with(|| {
-                monitor
-                    .output()
-                    .picture_to_raise(&drawn.memory)
-                    .ok()
-                    .map(Rc::new)
-            })
-            .clone()?;
-
         let spot = Spot {
             format: DmaBuf::opaque(drawn.memory.format),
             modifier: drawn.memory.modifier,
             pixels: drawn.memory.size,
             area,
         };
-        let lent = AsItIs {
-            surface,
-            picture,
-            lender,
-        };
 
-        monitor
-            .may_raise(spot, &lent, (self.paces.get(&surface)?, now))
-            .then_some(Up {
-                surface,
-                spot,
-                lent,
-            })
+        Some((surface, lender, spot))
     }
 
     fn may_anything_be_raised(&self, monitor: &Monitor, now: Duration) -> bool {

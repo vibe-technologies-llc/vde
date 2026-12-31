@@ -87,6 +87,8 @@ pub enum Error {
     NoCommonLayout,
     #[error("the painter owns no halves to draw into or export")]
     NoHalves,
+    #[error("the painter has no third image now")]
+    NoThird,
     #[error("the painter does not read pictures back")]
     NotReading,
     #[error("the painter does not draw onto papers")]

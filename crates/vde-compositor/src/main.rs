@@ -5,6 +5,7 @@ mod doctor;
 mod dusk;
 mod error;
 mod graphics;
+mod images;
 mod lens;
 mod lights;
 mod measured;

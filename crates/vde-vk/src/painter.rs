@@ -36,6 +36,22 @@ impl Half {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    First,
+    Second,
+    Third,
+}
+
+impl From<Half> for Place {
+    fn from(half: Half) -> Self {
+        match half {
+            Half::First => Self::First,
+            Half::Second => Self::Second,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub enum Stroke<'a> {
     Quad(Quad),
@@ -354,16 +370,16 @@ impl Paper {
 
 #[derive(Clone, Copy)]
 enum Target<'a> {
-    Half(Half),
+    Shown(Place),
     Read,
     Paper(&'a Rc<Paper>),
 }
 
 enum Sheets {
-    Halves {
-        halves: [Image; 2],
-        behind: [Behind; 2],
-        painted: Option<Half>,
+    Shown {
+        images: Vec<Image>,
+        behind: Vec<Behind>,
+        painted: Option<Place>,
     },
     Read {
         image: Image,
@@ -375,9 +391,17 @@ enum Sheets {
 }
 
 impl Sheets {
+    fn showing(images: Vec<Image>) -> Self {
+        Self::Shown {
+            behind: images.iter().map(|_| Behind::default()).collect(),
+            images,
+            painted: None,
+        }
+    }
+
     const fn count(&self) -> usize {
         match self {
-            Self::Halves { .. } => 2,
+            Self::Shown { images, .. } => images.len(),
             Self::Read { .. } => 1,
             Self::Papers => 0,
         }
@@ -385,7 +409,7 @@ impl Sheets {
 
     fn forget(&mut self) {
         match self {
-            Self::Halves { behind, .. } => *behind = [Behind::default(), Behind::default()],
+            Self::Shown { behind, .. } => behind.fill_with(Behind::default),
             Self::Read { behind, .. } => *behind = Behind::default(),
             Self::Papers => {}
         }
@@ -459,17 +483,13 @@ impl Painter {
         let opened = &pipelines.opened;
         let extent = extent_of(onto.size)?;
 
-        let half = || Image::to_show(opened, extent, modifiers, onto.depth);
+        let image = || Image::to_show(opened, extent, modifiers, onto.depth);
 
         Self::with_sheets(
             pipelines,
             onto,
             extent,
-            Sheets::Halves {
-                halves: [half()?, half()?],
-                behind: [Behind::default(), Behind::default()],
-                painted: None,
-            },
+            Sheets::showing(vec![image()?, image()?]),
         )
     }
 
@@ -537,12 +557,51 @@ impl Painter {
         self.sheets.count()
     }
 
-    pub fn exported(&self, half: Half) -> Result<DmaBuf> {
-        let Sheets::Halves { halves, .. } = &self.sheets else {
+    pub fn exported(&self, place: impl Into<Place>) -> Result<DmaBuf> {
+        self.shown_at(place.into())?
+            .exported(self.onto.size, self.onto.depth)
+    }
+
+    fn shown_at(&self, place: Place) -> Result<&Image> {
+        let Sheets::Shown { images, .. } = &self.sheets else {
             return Err(Error::NoHalves);
         };
 
-        halves[half as usize].exported(self.onto.size, self.onto.depth)
+        images.get(place as usize).ok_or(Error::NoThird)
+    }
+
+    pub fn gets_a_third(&mut self) -> Result<()> {
+        let modifier = self.shown_at(Place::First)?.modifier()?;
+        let third = Image::to_show(self.opened(), self.extent, &[modifier], self.onto.depth)?;
+
+        self.takes_a_third(third);
+        Ok(())
+    }
+
+    fn takes_a_third(&mut self, third: Image) {
+        if let Sheets::Shown { images, behind, .. } = &mut self.sheets
+            && images.len() == Place::Third as usize
+        {
+            images.push(third);
+            behind.push(Behind::default());
+        }
+    }
+
+    pub fn lets_go_of_the_third(&mut self) -> Result<()> {
+        self.wait()?;
+
+        if let Sheets::Shown {
+            images,
+            behind,
+            painted,
+        } = &mut self.sheets
+        {
+            images.truncate(Place::Third as usize);
+            behind.truncate(Place::Third as usize);
+            painted.take_if(|painted| *painted == Place::Third);
+        }
+
+        Ok(())
     }
 
     pub fn paint(
@@ -550,15 +609,15 @@ impl Painter {
         strokes: &[Stroke<'_>],
         correction: &Correction,
         cut: &Cut,
-        onto: Half,
+        onto: impl Into<Place>,
     ) -> Result<Option<OwnedFd>> {
-        if !matches!(self.sheets, Sheets::Halves { .. }) {
-            return Err(Error::NoHalves);
-        }
+        let onto = onto.into();
 
-        let done = self.paint_on(strokes, correction, cut, Target::Half(onto))?;
+        self.shown_at(onto)?;
 
-        if let Sheets::Halves { painted, .. } = &mut self.sheets {
+        let done = self.paint_on(strokes, correction, cut, Target::Shown(onto))?;
+
+        if let Sheets::Shown { painted, .. } = &mut self.sheets {
             *painted = Some(onto);
         }
 
@@ -626,7 +685,7 @@ impl Painter {
             Sheets::Read {
                 is_drawn: false, ..
             } => Ok(None),
-            Sheets::Halves { .. } | Sheets::Papers => Err(Error::NotReading),
+            Sheets::Shown { .. } | Sheets::Papers => Err(Error::NotReading),
         }
     }
 
@@ -693,7 +752,7 @@ impl Painter {
         self.hold(&quads)?;
         self.held = held;
         self.paper = match onto {
-            Target::Half(_) | Target::Read => None,
+            Target::Shown(_) | Target::Read => None,
             Target::Paper(paper) => Some(Rc::clone(paper)),
         };
 
@@ -714,7 +773,7 @@ impl Painter {
         self.spoil_the_blurs(known.as_ref(), &prints, strokes, &mut changed);
 
         match &mut self.sheets {
-            Sheets::Halves { behind, .. } => {
+            Sheets::Shown { behind, .. } => {
                 for behind in behind {
                     behind.areas.add_all(&changed);
                 }
@@ -725,7 +784,7 @@ impl Painter {
         }
 
         let behind = match (&self.sheets, onto) {
-            (Sheets::Halves { behind, .. }, Target::Half(half)) => Some(&behind[half as usize]),
+            (Sheets::Shown { behind, .. }, Target::Shown(place)) => Some(&behind[place as usize]),
             (Sheets::Read { behind, .. }, Target::Read) => Some(behind),
             _ => None,
         };
@@ -772,8 +831,8 @@ impl Painter {
         };
 
         match (&mut self.sheets, onto) {
-            (Sheets::Halves { behind, .. }, Target::Half(half)) => {
-                behind[half as usize] = Behind {
+            (Sheets::Shown { behind, .. }, Target::Shown(place)) => {
+                behind[place as usize] = Behind {
                     areas: Areas::default(),
                     correction: Some(correction.clone()),
                 };
@@ -852,7 +911,7 @@ impl Painter {
     }
 
     pub fn pixels(&mut self) -> Result<Option<Vec<u8>>> {
-        let Sheets::Halves { painted, .. } = &self.sheets else {
+        let Sheets::Shown { painted, .. } = &self.sheets else {
             return Err(Error::NoHalves);
         };
         let Some(painted) = *painted else {
@@ -1022,8 +1081,8 @@ impl Painter {
             family,
         );
         let (shown, seen, read_into, is_external) = match (&self.sheets, onto) {
-            (Sheets::Halves { halves, .. }, Target::Half(half)) => {
-                let image = &halves[half as usize];
+            (Sheets::Shown { images, .. }, Target::Shown(place)) => {
+                let image = &images[place as usize];
 
                 (image.raw, image.view, None, true)
             }
@@ -1445,12 +1504,12 @@ impl Painter {
         );
     }
 
-    fn copy(&mut self, half: Half, into: &Mapped) -> VkResult<()> {
-        let Sheets::Halves { halves, .. } = &self.sheets else {
+    fn copy(&mut self, place: Place, into: &Mapped) -> VkResult<()> {
+        let Sheets::Shown { images, .. } = &self.sheets else {
             unreachable!();
         };
         let opened = self.opened();
-        let image = halves[half as usize].raw;
+        let image = images[place as usize].raw;
         let shown = (
             vk::ImageLayout::GENERAL,
             vk::PipelineStageFlags2::NONE,
@@ -1527,10 +1586,10 @@ mod tests {
 
     use vde_core::{DmaBuf, Size};
 
-    use super::{BYTES_OF_A_PIXEL, Half, Onto, Painter, Paper, Stroke};
+    use super::{BYTES_OF_A_PIXEL, Half, Onto, Painter, Paper, Sheets, Stroke};
     use crate::{
         Correction, Curve, Cut, Depth, Device, Error, Instance, Kind, LightKept, Pipelines,
-        Priority, Quad, Texture,
+        Priority, Quad, Texture, device::extent_of, memory::Image,
     };
 
     const SIZE: Size = Size {
@@ -1600,6 +1659,22 @@ mod tests {
 
     fn reader_with(pipelines: &Rc<Pipelines>) -> Painter {
         Painter::to_read(pipelines, Onto::plain(SIZE)).unwrap()
+    }
+
+    fn shown_plainly(pipelines: &Rc<Pipelines>, images: usize) -> Painter {
+        let onto = Onto::plain(SIZE);
+        let extent = extent_of(SIZE).unwrap();
+
+        let image = |_| Image::to_read(&pipelines.opened, extent, onto.depth).unwrap();
+
+        let sheets = Sheets::showing((0..images.min(2)).map(image).collect());
+        let mut painter = Painter::with_sheets(pipelines, onto, extent, sheets).unwrap();
+
+        if images > 2 {
+            painter.takes_a_third(image(2));
+        }
+
+        painter
     }
 
     fn pixel(pixels: &[u8], x: usize, y: usize) -> [u8; 3] {
@@ -1742,11 +1817,11 @@ mod tests {
 
         use super::{
             AS_IT_IS, BYTES_OF_A_PIXEL, SIZE, WHOLE, device_to_draw, pixel, quad, reader,
-            reader_with, texture,
+            reader_with, shown_plainly, texture,
         };
         use crate::{
             Adapter, Content, Correction, Cut, Depth, Error, Glass, Half, Instance, Onto, Paint,
-            Painter, Paper, Pipelines, Priority, Quad, Round, Stored, Stroke, Texture, Yuv,
+            Painter, Paper, Pipelines, Place, Priority, Quad, Round, Stored, Stroke, Texture, Yuv,
         };
 
         fn made(area: [f32; 4], corner: f32, paint: Paint) -> Stroke<'static> {
@@ -2704,6 +2779,39 @@ mod tests {
 
         #[test]
         #[ignore = "needs a Vulkan driver"]
+        fn a_third_image_is_drawn_into_only_while_there_is_one_and_begins_whole() {
+            let pipelines = Pipelines::new(&device_to_draw()).unwrap();
+            let mut painter = shown_plainly(&pipelines, 3);
+            let strokes = [quad([8.0, 8.0, 4.0, 4.0], [1.0; 4], 0.0)];
+
+            let paint =
+                |painter: &mut Painter, place| painter.paint(&strokes, &AS_IT_IS, &WHOLE, place);
+
+            for place in [Place::First, Place::Second, Place::Third] {
+                paint(&mut painter, place).unwrap();
+            }
+
+            let third = painter.pixels().unwrap().unwrap();
+
+            assert_eq!(painter.owned_images(), 3);
+            assert_eq!(pixel(&third, 9, 9), [255; 3]);
+
+            painter.lets_go_of_the_third().unwrap();
+
+            assert_eq!(painter.owned_images(), 2);
+            assert_eq!(painter.pixels().unwrap(), None);
+            assert!(matches!(
+                paint(&mut painter, Place::Third),
+                Err(Error::NoThird)
+            ));
+
+            paint(&mut painter, Place::Second).unwrap();
+
+            assert!(painter.pixels().unwrap().unwrap() == third);
+        }
+
+        #[test]
+        #[ignore = "needs a Vulkan driver"]
         fn what_is_drawn_in_part_is_what_is_drawn_as_a_whole() {
             const ENLARGED: Correction = Correction {
                 glass: Some(Glass {
@@ -2721,11 +2829,14 @@ mod tests {
                 corner: 6.0,
                 is_see_through: true,
             };
+            const PLACES: [Place; 3] = [Place::First, Place::Second, Place::Third];
 
             let device = device_to_draw();
             let pipelines = Pipelines::new(&device).unwrap();
+            let turned_to = [0, 1, 0, 1, 2, 0, 1, 2, 1, 0, 2];
 
             let mut kept = reader_with(&pipelines);
+            let mut shown = [2, 3].map(|images| shown_plainly(&pipelines, images));
             let mut dice = Dice(7);
 
             let mut strokes: Vec<Stroke<'_>> = (0..14).map(|_| dice.stroke()).collect();
@@ -2774,6 +2885,17 @@ mod tests {
                 );
 
                 assert!(found == wanted, "round {round} is not the same");
+
+                for (painter, images) in shown.iter_mut().zip([2, 3]) {
+                    let place = PLACES[turned_to[round % turned_to.len()] % images];
+
+                    painter.paint(&strokes, correction, cut, place).unwrap();
+
+                    assert!(
+                        painter.pixels().unwrap().unwrap() == wanted,
+                        "round {round} is not the same in {place:?} of {images}"
+                    );
+                }
 
                 if let Some(before) = before.replace(found.clone()) {
                     let wide = kept.extent.width as usize;

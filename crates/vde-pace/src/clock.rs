@@ -1,6 +1,6 @@
 use std::{collections::VecDeque, time::Duration};
 
-use crate::refresh::Refresh;
+use crate::{refresh::Refresh, strain::Strain};
 
 const REMEMBERED: usize = 32;
 const MARGIN: Duration = Duration::from_micros(500);
@@ -33,6 +33,10 @@ impl Costs {
         self.0.push_back(cost);
     }
 
+    fn latest(&self) -> Duration {
+        self.0.back().copied().unwrap_or_default()
+    }
+
     fn slowest(&self) -> Duration {
         self.0.iter().max().copied().unwrap_or_default()
     }
@@ -48,10 +52,11 @@ pub struct Clock {
     expects: Work,
     drawn: Costs,
     passed: Costs,
+    strain: Strain,
 }
 
 impl Clock {
-    pub const fn new(refresh: Refresh, blank: Duration) -> Self {
+    pub fn new(refresh: Refresh, blank: Duration) -> Self {
         Self {
             refresh,
             blank,
@@ -59,8 +64,9 @@ impl Clock {
             calm_since: None,
             last_shown: None,
             expects: Work::Drawing,
-            drawn: Costs(VecDeque::new()),
-            passed: Costs(VecDeque::new()),
+            drawn: Costs::default(),
+            passed: Costs::default(),
+            strain: Strain::default(),
         }
     }
 
@@ -71,6 +77,7 @@ impl Clock {
     pub fn turns_to(&mut self, refresh: Refresh) {
         self.refresh = refresh;
         self.margin = self.margin.min(self.widest_margin());
+        self.strain = Strain::default();
     }
 
     pub fn next_at_leisure(&self, now: Duration) -> Frame {
@@ -118,8 +125,15 @@ impl Clock {
     }
 
     pub fn was_drawn_in(&mut self, cost: Duration) {
+        let fits_a_beat = self.lead_of(cost) <= self.refresh.shortest();
+
         self.draws();
         self.drawn.take(cost);
+        self.strain.had_a_frame(fits_a_beat);
+    }
+
+    pub fn is_behind(&self) -> bool {
+        self.strain.is_behind() && !self.refresh.varies()
     }
 
     pub fn was_passed_in(&mut self, cost: Duration) {
@@ -132,8 +146,7 @@ impl Clock {
             Work::Drawing => &self.drawn,
             Work::Passing => &self.passed,
         };
-        let slowest = costs.slowest();
-        let lead = slowest + self.margin + self.blank;
+        let lead = self.lead_of(costs.slowest());
         let ready = now + lead;
 
         let shown = match (self.refresh, self.last_shown) {
@@ -146,6 +159,20 @@ impl Clock {
             starts: shown - lead,
             shown,
         }
+    }
+
+    pub fn next_after(&self, shown: Duration, now: Duration) -> Frame {
+        let period = self.refresh.shortest();
+        let ready = now + self.lead_of(self.drawn.latest());
+
+        Frame {
+            starts: now,
+            shown: next_beat(shown, period, ready),
+        }
+    }
+
+    fn lead_of(&self, cost: Duration) -> Duration {
+        cost + self.margin + self.blank
     }
 
     fn narrows(&mut self, now: Duration) {
@@ -271,6 +298,43 @@ mod tests {
         clock.draws();
 
         assert_eq!(clock.next(ms(1001)).starts, ms(1004) - MARGIN);
+    }
+
+    #[test]
+    fn a_frame_drawn_after_another_starts_at_once_and_is_shown_a_beat_after_it_or_later() {
+        let mut clock = clock(Refresh::Fixed { period: ms(10) });
+
+        clock.was_drawn_in(ms(11));
+
+        let after = |now| clock.next_after(ms(1020), ms(now));
+
+        assert_eq!(after(1011).starts, ms(1011));
+        assert_eq!(after(1011).shown, ms(1030));
+        assert_eq!(after(1000).shown, ms(1030));
+        assert_eq!(after(1019).shown, ms(1040));
+    }
+
+    #[test]
+    fn a_card_is_behind_only_while_its_frames_do_not_fit_a_beat_that_stands_still() {
+        let behind_after = |refresh, cost| {
+            let mut clock = clock(refresh);
+
+            for _ in 0..100 {
+                clock.was_drawn_in(ms(cost));
+            }
+
+            clock.is_behind()
+        };
+        let fixed = Refresh::Fixed { period: ms(10) };
+        let variable = Refresh::Variable {
+            shortest: ms(10),
+            longest: ms(40),
+        };
+
+        assert!(!behind_after(fixed, 8));
+        assert!(!behind_after(fixed, 9));
+        assert!(behind_after(fixed, 10));
+        assert!(!behind_after(variable, 15));
     }
 
     const BLANK: Duration = Duration::from_nanos(666_666);

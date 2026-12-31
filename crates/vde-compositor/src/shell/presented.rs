@@ -77,11 +77,14 @@ impl Due {
         }
     }
 
-    pub fn was_never_shown(&mut self, at: Duration) {
+    pub fn may_draw_again(&mut self, at: Duration) {
         for callback in self.callbacks.drain(..) {
             callback.done(at.as_millis() as u32);
         }
+    }
 
+    pub fn was_never_shown(&mut self, at: Duration) {
+        self.may_draw_again(at);
         discard(self.feedbacks.drain(..).map(|(_, feedback, _)| feedback));
     }
 }

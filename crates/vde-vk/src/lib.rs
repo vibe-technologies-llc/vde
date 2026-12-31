@@ -24,7 +24,7 @@ pub use crate::{
     instance::Instance,
     measuring::{Gauge, Gauging, LIGHT_STEPS, MeasuredCurve, Written},
     pages::Pages,
-    painter::{Half, Onto, Painter, Paper, Stroke},
+    painter::{Half, Onto, Painter, Paper, Place, Stroke},
     pipelines::{
         Alpha, Colours, Correction, Curve, Cut, ENCODING_POINTS, Glass, LightKept, Paint,
         Parametric, Pipelines, Quad, Round, Signal, Stored, Yuv,

@@ -13,11 +13,12 @@ use vde_config::{Allowed, ColourRange, Screen as Wished, Stands, Varies};
 use vde_core::{Rect, Rgba, Scale, Size, Turn};
 use vde_edid::HdrLight;
 use vde_pace::{Refresh, Underway};
-use vde_render::{Canvas, Depth, Glass, Half, Onto, Quad, Renderer, Scene};
+use vde_render::{Canvas, Depth, Glass, Half, Onto, Place, Quad, Renderer, Scene};
 
 use crate::{
     above::{Above, Next, Pointed},
     error::{Error, Result},
+    images::Images,
     outside::kms::{self, Crtc, Glow, Laid, Layers, Output, Picture, Pointing, Raised},
     raised::{Pace, Raise, Raising, Spot, Up},
     rhythm::Rhythm,
@@ -112,10 +113,14 @@ impl Wishes {
     }
 }
 
+const THIRD_IS_KEPT_FOR: Duration = Duration::from_secs(10);
+const THIRD_IS_TRIED_AGAIN_AFTER: Duration = Duration::from_secs(60);
+
 struct Easel {
     canvas: Canvas,
     first: Picture,
     second: Picture,
+    third: Option<Picture>,
 }
 
 impl Easel {
@@ -137,8 +142,31 @@ impl Easel {
         Ok(Self {
             first: picture(Half::First)?,
             second: picture(Half::Second)?,
+            third: None,
             canvas,
         })
+    }
+
+    fn picture(&self, place: Place) -> Result<&Picture> {
+        match place {
+            Place::First => Ok(&self.first),
+            Place::Second => Ok(&self.second),
+            Place::Third => self
+                .third
+                .as_ref()
+                .ok_or_else(|| vde_render::Error::from(vde_vk::Error::NoThird).into()),
+        }
+    }
+
+    fn gets_a_third(&mut self, output: &Output) -> Result<()> {
+        self.canvas.gets_a_third()?;
+        self.third = Some(output.picture(&self.canvas.exported(Place::Third)?)?);
+        Ok(())
+    }
+
+    fn lets_go_of_the_third(&mut self) -> Result<()> {
+        self.third = None;
+        Ok(self.canvas.lets_go_of_the_third()?)
     }
 }
 
@@ -156,6 +184,7 @@ pub struct AsItIs {
 
 pub enum Whole<'a> {
     Drawn(&'a Scene),
+    DrawnBefore,
     AsItIs(AsItIs),
 }
 
@@ -208,7 +237,10 @@ pub struct Monitor {
     was_ever_lit: bool,
     stands: Option<Stands>,
     is_main: bool,
-    front: Half,
+    images: Images,
+    third_drawn_at: Duration,
+    has_no_third_until: Duration,
+    is_left_to_the_flip: bool,
     ground: Rgba,
     accent: Rgba,
     fitting: Scale,
@@ -222,11 +254,13 @@ pub struct Monitor {
     refused_at_once: u8,
     varies_now: Option<bool>,
     waiting: Due,
+    waiting_ahead: Due,
     drawing: Option<OwnedFd>,
     unready: Vec<Fence>,
     above: Option<Above>,
     is_stale: bool,
     holds_the_pointer: bool,
+    holds_it_ahead: bool,
     comes: Option<Comes>,
     follows_what_was_drawn: bool,
     shown: Option<AsItIs>,
@@ -354,7 +388,10 @@ impl Monitor {
             was_ever_lit: false,
             stands: wished.stands,
             is_main: wished.is_main,
-            front: Half::default(),
+            images: Images::new(),
+            third_drawn_at: Duration::ZERO,
+            has_no_third_until: Duration::ZERO,
+            is_left_to_the_flip: false,
             ground: wishes.ground,
             accent: wishes.accent,
             fitting: screen.scale,
@@ -368,11 +405,13 @@ impl Monitor {
             refused_at_once: 0,
             varies_now: None,
             waiting: Due::default(),
+            waiting_ahead: Due::default(),
             drawing: None,
             unready: Vec::new(),
             above,
             is_stale: true,
             holds_the_pointer: false,
+            holds_it_ahead: false,
             comes: None,
             follows_what_was_drawn: false,
             shown: None,
@@ -449,7 +488,7 @@ impl Monitor {
         self.darken()?;
         self.easel = easel;
         self.is_without_an_easel = false;
-        self.front = Half::default();
+        self.images = Images::new();
         self.above = above;
         self.above_at_rest = None;
         self.shapes.forget_what_is_drawn();
@@ -480,10 +519,95 @@ impl Monitor {
             self.rhythm.draws();
         }
 
+        self.rhythm.may_go_ahead(self.may_go_ahead(now));
+
         match self.trouble.waits_until(now) {
             Some(tries_at) => (!self.rhythm.is_at_rest()).then_some(tries_at),
-            None => self.rhythm.starts(now),
+            None => self.rhythm.starts(now).or_else(|| self.starts_ahead(now)),
         }
+    }
+
+    fn may_go_ahead(&self, now: Duration) -> bool {
+        matches!(self.comes, Some(Comes::Drawn))
+            && self.raising.surface().is_none()
+            && self.output.is_lit()
+            && !self.is_without_an_easel
+            && self.has_no_third_until <= now
+    }
+
+    fn starts_ahead(&self, now: Duration) -> Option<Duration> {
+        let has_to_be_drawn = self.is_stale || self.holds_the_pointer || self.above.is_none();
+
+        self.rhythm
+            .starts_ahead(now)
+            .filter(|_| has_to_be_drawn && !self.is_left_to_the_flip)
+    }
+
+    pub const fn is_left_to_the_flip(&self) -> bool {
+        self.is_left_to_the_flip
+    }
+
+    pub const fn leaves_the_next_to_the_flip(&mut self) {
+        self.is_left_to_the_flip = true;
+    }
+
+    pub const fn has_one_waiting(&self) -> bool {
+        self.images.waits().is_some()
+    }
+
+    pub fn has_a_third_image(&mut self, now: Duration) -> bool {
+        if self.easel.third.is_some() {
+            return true;
+        }
+
+        match self.easel.gets_a_third(&self.output) {
+            Ok(()) => {
+                tracing::debug!(
+                    screen = self.name(),
+                    "frames take longer than a beat and are drawn into three images"
+                );
+                true
+            }
+
+            Err(error) => {
+                tracing::warn!(
+                    screen = self.name(),
+                    error = &error as &dyn std::error::Error,
+                    "frames that take longer than a beat are shown every second beat"
+                );
+                self.goes_without_a_third(now);
+                false
+            }
+        }
+    }
+
+    fn goes_without_a_third(&mut self, now: Duration) {
+        self.has_no_third_until = now + THIRD_IS_TRIED_AGAIN_AFTER;
+
+        if let Err(error) = self.easel.lets_go_of_the_third() {
+            tracing::debug!(
+                screen = self.name(),
+                error = &error as &dyn std::error::Error,
+                "a third image is kept until the screen is drawn anew"
+            );
+        }
+    }
+
+    pub fn lets_go_of_the_third_at(&self) -> Option<Duration> {
+        let is_free = self.easel.third.is_some()
+            && self.output.is_lit()
+            && self.rhythm.under_way().is_none()
+            && !self.images.is_used(Place::Third);
+
+        is_free.then(|| self.third_drawn_at + THIRD_IS_KEPT_FOR)
+    }
+
+    pub fn lets_go_of_the_third(&mut self, now: Duration) -> Result<()> {
+        if self.lets_go_of_the_third_at().is_some_and(|at| at <= now) {
+            self.easel.lets_go_of_the_third()?;
+        }
+
+        Ok(())
     }
 
     pub fn is_overdue_at(&self) -> Option<Duration> {
@@ -521,6 +645,7 @@ impl Monitor {
     pub fn missed_a_frame(&mut self, now: Duration) -> bool {
         self.follows_what_was_drawn = false;
         self.is_stale = true;
+        self.images.was_refused();
         self.rhythm.had_a_failed_frame();
         self.trouble.failed(now)
     }
@@ -912,6 +1037,27 @@ impl Monitor {
         self.waiting.join(due);
     }
 
+    pub fn draw_ahead(
+        &mut self,
+        scene: &Scene,
+        due: Due,
+        holds_the_pointer: bool,
+        now: Duration,
+    ) -> Result<()> {
+        self.waiting_ahead.join(due);
+
+        let place = self.images.free();
+
+        self.easel.canvas.is_seen_through(self.glass);
+        self.drawing = self.easel.canvas.draw(scene, place)?;
+        self.images.is_drawn_ahead(place);
+        self.holds_it_ahead = holds_the_pointer;
+        self.is_stale = false;
+        self.third_drawn_at = now;
+        self.rhythm.begins_ahead(now);
+        Ok(())
+    }
+
     pub fn answer_the_cursors(&mut self, mut due: Due, now: Duration) {
         if self.rhythm.under_way().is_some() {
             self.waiting.join(due);
@@ -928,8 +1074,18 @@ impl Monitor {
         now: Duration,
     ) -> Result<Course> {
         let raise = self.raising.step(raise);
-        let is_above = self.is_whole_without_the_pointer(pointed);
+        let was_drawn_before = matches!(whole, Some(Whole::DrawnBefore));
+        let has_room_above = self.is_whole_without_the_pointer(pointed);
+
+        let is_above = if was_drawn_before {
+            !self.holds_it_ahead
+        } else {
+            has_room_above
+        };
         let is_told_anew = !self.output.is_lit();
+
+        let leaves_the_pointer =
+            was_drawn_before && is_above && pointed.is_some() && !has_room_above && !is_told_anew;
 
         if is_told_anew {
             self.varies_now = None;
@@ -939,8 +1095,13 @@ impl Monitor {
         }
 
         let next = match &mut self.above {
-            Some(above) => Some(above.next(pointed.filter(|_| is_above), is_told_anew)?),
-            None => None,
+            Some(above) if !leaves_the_pointer => {
+                let pointed = pointed.filter(|_| is_above && has_room_above);
+
+                Some(above.next(pointed, is_told_anew)?)
+            }
+
+            Some(_) | None => None,
         };
         let has_moved = next.as_ref().is_some_and(Next::has_changed);
 
@@ -951,29 +1112,32 @@ impl Monitor {
             return Ok(Course::Taken);
         }
 
-        let back = self.front.other();
-        let ready = match &whole {
+        let place = self.images.waits().unwrap_or_else(|| self.images.free());
+
+        match &whole {
             Some(Whole::Drawn(scene)) => {
                 self.easel.canvas.is_seen_through(self.glass);
-                self.easel.canvas.draw(scene, back)?
+                self.drawing = self.easel.canvas.draw(scene, place)?;
             }
 
-            Some(Whole::AsItIs(_)) | None => None,
-        };
+            Some(Whole::DrawnBefore) => {}
+            Some(Whole::AsItIs(_)) | None => self.drawing = None,
+        }
 
         let follows = mem::take(&mut self.follows_what_was_drawn);
         let changed = match &whole {
-            Some(Whole::Drawn(_)) if follows => self.easel.canvas.changed(),
+            Some(Whole::Drawn(_) | Whole::DrawnBefore) if follows => self.easel.canvas.changed(),
             _ => &[],
         };
 
-        let laid = whole.as_ref().map(|whole| Laid {
-            picture: match (whole, back) {
-                (Whole::AsItIs(theirs), _) => &theirs.picture,
-                (Whole::Drawn(_), Half::First) => &self.easel.first,
-                (Whole::Drawn(_), Half::Second) => &self.easel.second,
-            },
-            ready: ready.as_ref().map(AsFd::as_fd),
+        let picture = match &whole {
+            Some(Whole::AsItIs(theirs)) => Some(&*theirs.picture),
+            Some(Whole::Drawn(_) | Whole::DrawnBefore) => Some(self.easel.picture(place)?),
+            None => None,
+        };
+        let laid = picture.map(|picture| Laid {
+            picture,
+            ready: self.drawing.as_ref().map(AsFd::as_fd),
             changed,
         });
         let pointing = self
@@ -1037,6 +1201,10 @@ impl Monitor {
             }
 
             Err(error) => {
+                if was_drawn_before {
+                    self.was_refused_what_waited(place, now);
+                }
+
                 let blamed = self.blamed(has_moved);
 
                 return match self.patience.after(self.was_ever_lit, blamed) {
@@ -1067,7 +1235,7 @@ impl Monitor {
 
         let lent_whole = match &whole {
             Some(Whole::AsItIs(theirs)) => Some(theirs),
-            Some(Whole::Drawn(_)) | None => None,
+            Some(Whole::Drawn(_) | Whole::DrawnBefore) | None => None,
         };
         let lent_above = match &raise {
             Raise::Picture(up) => Some(&up.lent),
@@ -1082,24 +1250,35 @@ impl Monitor {
             .collect();
 
         if let Some(whole) = &whole {
-            self.holds_the_pointer =
-                matches!(whole, Whole::Drawn(_)) && !is_above && pointed.is_some();
+            self.holds_the_pointer = match whole {
+                Whole::Drawn(_) => !is_above && pointed.is_some(),
+                Whole::DrawnBefore => self.holds_it_ahead,
+                Whole::AsItIs(_) => false,
+            };
         }
 
         self.follows_what_was_drawn = match &whole {
-            Some(whole) => matches!(whole, Whole::Drawn(_)),
+            Some(whole) => matches!(whole, Whole::Drawn(_) | Whole::DrawnBefore),
             None => follows,
         };
         self.comes = whole.map(|whole| match whole {
-            Whole::Drawn(_) => Comes::Drawn,
+            Whole::Drawn(_) | Whole::DrawnBefore => Comes::Drawn,
             Whole::AsItIs(theirs) => Comes::AsItIs(theirs),
         });
         self.was_ever_lit = true;
-        self.is_stale &= self.comes.is_none();
+        self.is_stale &= self.comes.is_none() || was_drawn_before;
         self.is_the_raised_stale &= keeps_the_raised && self.comes.is_none();
         self.raising.was_taken(raise);
-        self.rhythm.begins(now, haste);
-        self.drawing = ready;
+
+        if matches!(self.comes, Some(Comes::Drawn)) {
+            self.images.was_taken(place);
+        }
+
+        if was_drawn_before {
+            self.rhythm.was_taken(now, haste);
+        } else {
+            self.rhythm.begins(now, haste);
+        }
 
         if matches!(self.comes, Some(Comes::Drawn)) {
             self.rhythm.draws();
@@ -1109,6 +1288,16 @@ impl Monitor {
 
         self.may_be_done(serve::now());
         Ok(Course::Taken)
+    }
+
+    fn was_refused_what_waited(&mut self, place: Place, now: Duration) {
+        self.images.was_refused();
+        self.rhythm.had_a_failed_frame();
+        self.is_stale = true;
+
+        if place == Place::Third {
+            self.goes_without_a_third(now);
+        }
     }
 
     fn lowers(&mut self, raise: &Raise<AsItIs>, error: &kms::Error) {
@@ -1184,6 +1373,7 @@ impl Monitor {
     }
 
     fn gets_another_chance(&mut self) {
+        self.has_no_third_until = Duration::ZERO;
         self.patience = Patience::default();
         self.patience_with_the_raised = Patience::default();
         self.above = self.above.take().or_else(|| self.above_at_rest.take());
@@ -1206,6 +1396,17 @@ impl Monitor {
     pub fn was_drawn(&mut self, now: Duration) -> Option<Duration> {
         self.drawing = None;
         self.may_be_done(now);
+
+        if self.rhythm.goes_ahead() {
+            let due = if self.rhythm.has_one_ahead() {
+                &mut self.waiting_ahead
+            } else {
+                &mut self.waiting
+            };
+
+            due.may_draw_again(now);
+        }
+
         self.rhythm.was_drawn(now)
     }
 
@@ -1221,6 +1422,8 @@ impl Monitor {
         let had_one_raised = self.raising.shown().is_some();
         let has_raised = self.raising.was_shown();
         let has_one_raised = self.raising.shown().is_some();
+
+        self.is_left_to_the_flip = false;
 
         if had_one_raised != has_one_raised {
             tracing::debug!(
@@ -1243,7 +1446,7 @@ impl Monitor {
                     self.easel.canvas.gives_back_what_was_lent();
                 }
 
-                self.front = self.front.other();
+                self.images.was_shown();
                 None
             }
 
@@ -1268,6 +1471,7 @@ impl Monitor {
 
         self.waiting.are_shown_as_they_are(as_they_are);
         self.waiting.was_shown(at, self.period, haste);
+        self.waiting = mem::take(&mut self.waiting_ahead);
         frame
     }
 
@@ -1279,6 +1483,9 @@ impl Monitor {
 
     pub fn was_taken_away(&mut self) {
         self.gets_another_chance();
+        self.waiting.join(mem::take(&mut self.waiting_ahead));
+        self.images.was_taken_away();
+        self.is_left_to_the_flip = false;
         self.drawing = None;
         self.unready.clear();
         self.is_stale = true;
@@ -1410,7 +1617,7 @@ impl Recoloured for Recolouring<'_> {
 
     fn takes(&mut self, easel: Easel) {
         self.monitor.easel = easel;
-        self.monitor.front = Half::default();
+        self.monitor.images = Images::new();
     }
 }
 
@@ -1441,6 +1648,7 @@ fn glow_of(display: &Display, hdr: Option<HdrLight>) -> Option<Glow> {
 impl Drop for Monitor {
     fn drop(&mut self) {
         self.waiting.was_never_shown(now());
+        self.waiting_ahead.was_never_shown(now());
 
         if let Err(error) = self.output.takes_the_table_off() {
             tracing::debug!(
