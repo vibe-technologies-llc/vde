@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use vde_core::{Picture, Pixels, Rgb, Size, path_of};
-use vde_toolkit::{syntax::Language, wayland::Copied};
+use vde_toolkit::{syntax::Language, wayland::Copied, widgets::Icon};
 use vde_words::common;
 
 use crate::words;
@@ -28,6 +28,16 @@ pub enum Sort {
     Link,
     Colour(Rgb),
     Code(Language),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Filter {
+    Text,
+    Links,
+    Pictures,
+    Files,
+    Colours,
+    Code,
 }
 
 #[derive(Clone, Debug)]
@@ -61,6 +71,53 @@ pub enum What {
     Other {
         kind: String,
     },
+}
+
+impl Filter {
+    pub const ALL: [Self; 6] = [
+        Self::Text,
+        Self::Links,
+        Self::Pictures,
+        Self::Files,
+        Self::Colours,
+        Self::Code,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Text => words::kind_text(),
+            Self::Links => words::links(),
+            Self::Pictures => words::pictures(),
+            Self::Files => common::files(),
+            Self::Colours => words::colours(),
+            Self::Code => words::kind_code(),
+        }
+    }
+
+    pub const fn icon(self) -> Icon {
+        match self {
+            Self::Text => Icon::Letters,
+            Self::Links => Icon::Link,
+            Self::Pictures => Icon::Image,
+            Self::Files => Icon::File,
+            Self::Colours => Icon::Palette,
+            Self::Code => Icon::Code,
+        }
+    }
+
+    pub const fn holds(self, what: &What) -> bool {
+        match what {
+            What::Text(written) => match written.sort {
+                Sort::Short | Sort::Long => matches!(self, Self::Text),
+                Sort::Link => matches!(self, Self::Links),
+                Sort::Colour(_) => matches!(self, Self::Colours),
+                Sort::Code(_) => matches!(self, Self::Code),
+            },
+            What::Files { .. } => matches!(self, Self::Files),
+            What::Picture { .. } => matches!(self, Self::Pictures),
+            What::Other { .. } => false,
+        }
+    }
 }
 
 impl Written {

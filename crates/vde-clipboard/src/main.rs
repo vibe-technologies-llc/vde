@@ -6,6 +6,8 @@ mod kept;
 mod kind;
 mod layout;
 mod picker;
+#[cfg(test)]
+mod pictures;
 mod pinned;
 mod signs;
 mod words;

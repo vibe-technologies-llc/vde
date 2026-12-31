@@ -235,7 +235,7 @@ the settings say so. For one in a sandbox it is a wall.
 - [S] Arabic looked at on a real screen in every program of VDE, with the pointer, a finger, popups and a change of language while they run: the turning is
   known from tests alone.
 - [S] Text written on a picture in `vde-shot` goes by whole letters and by what is seen from right to left, as fields of the toolkit do.
-- [S] The buttons beside a copy in `vde-clipboard` are walked through with Left where they are laid out from right to left, and the paper plane of an answer, `Icon::Send`, points the other way there.
+- [S] The paper plane of an answer, `Icon::Send`, points the other way where the language is written from right to left.
 - [S] What `vde-helper` says of a failure is told in the language of the person who asked, as it is written in English now.
 - [S] The codec of a Bluetooth device tried with real headphones: changed, refused, from music to a call and back, taken back, and connected anew. No device was
   there when it was built.

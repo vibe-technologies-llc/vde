@@ -14,13 +14,13 @@ use vde_toolkit::{
     wayland::{Copied, Pasting, PointerButton},
     widgets::{Entry, Icon, Measure, Rect, Sketch, TextField},
 };
-use vde_words::common;
+use vde_words::{common, spoken};
 
 use crate::{
     Keeper,
     deeds::{opens, saves},
     kept::{Cleared, Kept},
-    kind::{self, Sort, What},
+    kind::{self, Filter, Sort, What},
     layout::{self, EditorPlace},
     signs::Signs,
     words,
@@ -32,21 +32,33 @@ pub const UNDOES_FOR: Duration = Duration::from_secs(8);
 pub enum Deed {
     Paste,
     PastePlain,
+    Copy,
     Pin,
     Edit,
     OpenTheLink,
     SaveThePicture,
+    Look,
     Remove,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Quick {
+    Pin,
+    Remove,
+    Open,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
     Card,
     Row(usize),
+    Quick(usize, Quick),
+    Button(usize),
+    Filter,
     Sweep,
+    Keep,
+    ClearNow,
     Undo,
-    Bar(usize),
-    BesideTheBar,
     Preview,
     PreviewPaste,
     PreviewPlain,
@@ -57,21 +69,31 @@ pub enum Part {
     Outside,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Answer {
+    Keep,
+    Clear,
+}
+
 #[derive(Clone, Debug)]
 pub enum Message {
     Does(Deed, Arc<Copied>),
     Written(Action),
     Seen(Arc<Copied>, Picture),
+    ShowsOnly(Option<Filter>),
+    OffersTheKinds,
+    Answers(Answer),
     UndoIsOver(u64),
     Saved(bool),
     ThereIsMore,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Look {
+    pub copied: Arc<Copied>,
     pub is_by_rest: bool,
     pub scrolled: f32,
-    pub large: Option<(Arc<Copied>, Picture)>,
+    pub large: Option<Picture>,
 }
 
 #[derive(Debug)]
@@ -105,7 +127,12 @@ pub struct History {
     pub is_ringed: bool,
     pub pointed: Option<Part>,
     pub pressed: Option<Part>,
-    pub bar: Option<Option<usize>>,
+    pointed_since: Option<(usize, Instant)>,
+    pub ringed: Option<usize>,
+    pub is_folded: bool,
+    pub is_scrolled_by_hand: bool,
+    pub kind: Option<Filter>,
+    pub asking: Option<Answer>,
     pub look: Option<Look>,
     pub edit: Option<Edit>,
     pub cleared: Option<Undo>,
@@ -119,10 +146,12 @@ impl Deed {
         match self {
             Self::Paste => Icon::Paste,
             Self::PastePlain => Icon::Font,
+            Self::Copy => Icon::Copy,
             Self::Pin => Icon::Pin,
             Self::Edit => Icon::Pencil,
             Self::OpenTheLink => Icon::Open,
             Self::SaveThePicture => Icon::Fetch,
+            Self::Look => Icon::Eye,
             Self::Remove => Icon::Trash,
         }
     }
@@ -131,30 +160,34 @@ impl Deed {
         match self {
             Self::Paste => common::paste(),
             Self::PastePlain => words::paste_plain(),
+            Self::Copy => common::copy(),
             Self::Pin if is_pinned => words::unpin(),
             Self::Pin => words::pin(),
             Self::Edit => words::edit(),
             Self::OpenTheLink => words::open_the_link(),
             Self::SaveThePicture => words::save_the_picture(),
+            Self::Look => words::look(),
             Self::Remove => words::remove(),
         }
     }
 
-    pub const fn chord(self) -> &'static str {
+    pub fn chord(self) -> &'static str {
         match self {
             Self::Paste => "Enter",
             Self::PastePlain => "Shift+Enter",
+            Self::Copy => "Ctrl+C",
             Self::Pin => "Ctrl+Enter",
             Self::Edit => "Ctrl+E",
             Self::OpenTheLink => "Ctrl+O",
             Self::SaveThePicture => "Ctrl+S",
+            Self::Look => words::key_space(),
             Self::Remove => "Delete",
         }
     }
 
     pub fn can_be_done_with(self, kept: &Kept) -> bool {
         match self {
-            Self::Paste | Self::Pin | Self::Remove => true,
+            Self::Paste | Self::Copy | Self::Pin | Self::Look | Self::Remove => true,
             Self::PastePlain => match &*kept.what {
                 What::Text(_) | What::Files { .. } => true,
                 What::Picture { .. } | What::Other { .. } => kind::text_of(&kept.copied).is_some(),
@@ -196,7 +229,12 @@ impl History {
             is_ringed: false,
             pointed: None,
             pressed: None,
-            bar: None,
+            pointed_since: None,
+            ringed: None,
+            is_folded: false,
+            is_scrolled_by_hand: false,
+            kind: None,
+            asking: None,
             look: None,
             edit: None,
             cleared: None,
@@ -206,7 +244,7 @@ impl History {
         };
 
         history.arrange();
-        history.opening = history.unsought_tall(1.0);
+        history.opening = history.guessed_tall();
         history
     }
 
@@ -242,16 +280,27 @@ impl History {
         pinned
     }
 
+    pub fn name_of_the_kind(&self) -> &'static str {
+        self.kind.map_or(words::all_of_them(), Filter::name)
+    }
+
     fn arrange(&mut self) {
         let words = self.words();
+        let kind = self.kind;
+        let is_shown = |at: &usize| kind.is_none_or(|kind| kind.holds(&self.kept[*at].what));
 
         if words.is_empty() {
-            self.recent = self.unpinned().collect();
-            self.pinned = self.pinned_in_order();
+            self.recent = self.unpinned().filter(is_shown).collect();
+            self.pinned = self
+                .pinned_in_order()
+                .into_iter()
+                .filter(is_shown)
+                .collect();
         } else {
             let whole = self.query().trim().to_lowercase();
 
             self.recent = (0..self.kept.len())
+                .filter(is_shown)
                 .filter(|at| {
                     let what = &self.kept[*at].what;
 
@@ -281,7 +330,7 @@ impl History {
             .map(|at| &self.kept[*at])
     }
 
-    fn row_of(&self, copied: &Arc<Copied>) -> Option<usize> {
+    pub fn row_of(&self, copied: &Arc<Copied>) -> Option<usize> {
         (0..self.count()).find(|row| self.at(*row).is_some_and(|kept| kept.copied == *copied))
     }
 
@@ -290,21 +339,22 @@ impl History {
     }
 
     pub fn deeds(&self, row: usize) -> Vec<Deed> {
-        const IN_THE_BAR: [Deed; 7] = [
-            Deed::Paste,
+        const UNDER_WHAT_IS_OPEN: [Deed; 8] = [
+            Deed::Remove,
             Deed::PastePlain,
-            Deed::Pin,
             Deed::Edit,
+            Deed::Pin,
+            Deed::Copy,
             Deed::OpenTheLink,
             Deed::SaveThePicture,
-            Deed::Remove,
+            Deed::Paste,
         ];
 
         let Some(kept) = self.at(row) else {
             return Vec::new();
         };
 
-        IN_THE_BAR
+        UNDER_WHAT_IS_OPEN
             .into_iter()
             .filter(|deed| deed.can_be_done_with(kept))
             .collect()
@@ -312,12 +362,13 @@ impl History {
 
     fn menu_of(&self, row: usize) -> Vec<Vec<Entry<Message>>> {
         const GROUPS: [&[Deed]; 3] = [
-            &[Deed::Paste, Deed::PastePlain],
+            &[Deed::Paste, Deed::PastePlain, Deed::Copy],
             &[
                 Deed::OpenTheLink,
                 Deed::SaveThePicture,
                 Deed::Edit,
                 Deed::Pin,
+                Deed::Look,
             ],
             &[Deed::Remove],
         ];
@@ -345,13 +396,36 @@ impl History {
             .collect()
     }
 
+    fn menu_of_kinds(&self) -> Vec<Vec<Entry<Message>>> {
+        let entry = |kind: Option<Filter>| Entry {
+            means: Message::ShowsOnly(kind),
+            icon: if kind == self.kind {
+                Icon::Check
+            } else {
+                kind.map_or(Icon::Paste, Filter::icon)
+            },
+            text: kind.map_or(words::all_kinds(), Filter::name).to_owned(),
+            about: String::new(),
+            chords: Vec::new(),
+            marked: None,
+        };
+
+        vec![
+            [None]
+                .into_iter()
+                .chain(Filter::ALL.map(Some))
+                .map(entry)
+                .collect(),
+        ]
+    }
+
     fn reload(&mut self) {
         self.kept = self.keeper.shelf.lock().all();
         self.arrange();
     }
 
     fn forget_what_is_by_a_row(&mut self) {
-        self.bar = None;
+        self.ringed = None;
         self.look = None;
         self.pressed = None;
         self.pointed = None;
@@ -369,6 +443,7 @@ impl History {
         let what = Arc::clone(&kept.what);
 
         self.note = None;
+        self.asking = None;
 
         match deed {
             Deed::Paste => self.take(copied, Arc::clone(copied), desk),
@@ -379,15 +454,28 @@ impl History {
                 }
             }
 
+            Deed::Copy => {
+                self.keeper.shelf.lock().takes_out(copied);
+                self.keeper.give(copied);
+                desk.close();
+            }
+
+            Deed::Look => self.open_the_look(copied, false, desk),
+
             Deed::Pin => {
+                let chosen = self.chosen_copy();
                 let done = self.keeper.shelf.lock().turn_the_pin(copied);
 
                 tell_of(done);
                 self.reload();
-                self.follow(copied);
+
+                if let Some(chosen) = chosen {
+                    self.follow(&chosen);
+                }
             }
 
             Deed::Remove => {
+                let chosen = self.chosen_copy().filter(|chosen| chosen != copied);
                 let done = self.keeper.shelf.lock().takes_away(copied);
 
                 if matches!(done, Ok(true)) {
@@ -397,11 +485,16 @@ impl History {
                 tell_of(done.map(drop));
                 self.forget_what_is_by_a_row();
                 self.reload();
+
+                if let Some(chosen) = chosen {
+                    self.follow(&chosen);
+                }
             }
 
             Deed::Edit => {
                 if let Some(text) = kind::text_of(copied) {
                     self.forget_what_is_by_a_row();
+                    self.follow(copied);
                     self.edit = Some(Edit {
                         copied: Arc::clone(copied),
                         document: Document::of(Rope::from(text.as_str()), Ending::Lf),
@@ -425,7 +518,6 @@ impl History {
             self.chosen = row;
         }
 
-        self.bar = self.bar.filter(|focused| focused.is_some());
         self.pointed = None;
     }
 
@@ -450,6 +542,28 @@ impl History {
         self.unpinned().next().is_some()
     }
 
+    fn ask_before_clearing(&mut self) {
+        self.asking = match self.asking {
+            None if self.can_be_swept() => Some(Answer::Keep),
+            _ => None,
+        };
+        self.look = None;
+        self.ringed = None;
+    }
+
+    fn answers(&mut self, answer: Answer, desk: &mut Desk<Message>) {
+        self.asking = None;
+
+        if answer == Answer::Clear {
+            self.clear(desk);
+        }
+    }
+
+    fn shows_only(&mut self, kind: Option<Filter>) {
+        self.kind = kind;
+        self.seeks();
+    }
+
     fn clear(&mut self, desk: &mut Desk<Message>) {
         if !self.can_be_swept() {
             return;
@@ -472,6 +586,8 @@ impl History {
         });
         self.forget_what_is_by_a_row();
         self.note = None;
+        self.asking = None;
+        self.kind = None;
         self.field = TextField::default();
         self.chosen = 0;
         self.scrolled = 0.0;
@@ -526,14 +642,14 @@ impl History {
         self.follow(&changed);
     }
 
-    pub fn has_more_to_show(&self, row: usize, whole: Rect, measure: &Measure) -> bool {
+    pub fn has_more_to_show(&self, row: usize, measure: &Measure) -> bool {
         let Some(kept) = self.at(row) else {
             return false;
         };
 
         match &*kept.what {
             What::Text(written) => {
-                written.lines > 1 || self.is_cut(row, whole, measure) || written.sort == Sort::Link
+                written.lines > 1 || self.is_cut(row, measure) || written.sort == Sort::Link
             }
 
             What::Files { count, seen, .. } => *count > 1 || seen.is_some(),
@@ -542,34 +658,54 @@ impl History {
         }
     }
 
-    fn open_the_look(&mut self, is_by_rest: bool, desk: &mut Desk<Message>) {
-        let Some(kept) = self.at(self.chosen) else {
-            return;
-        };
+    fn has_more_than_is_open(&self, whole: Rect, measure: &Measure) -> bool {
+        self.laid(whole, measure)
+            .open
+            .is_some_and(|open| open.contents.is_cut)
+    }
 
-        if kept.what.seen().is_some() && kind::picture_bytes(&kept.copied).is_some() {
-            looked_at_closer(Arc::clone(&kept.copied), desk);
+    fn open_the_look(&mut self, copied: &Arc<Copied>, is_by_rest: bool, desk: &mut Desk<Message>) {
+        let is_a_picture = self
+            .kept
+            .iter()
+            .any(|kept| kept.copied == *copied && kept.what.seen().is_some());
+
+        if is_a_picture && kind::picture_bytes(copied).is_some() {
+            looked_at_closer(Arc::clone(copied), desk);
         }
 
         self.look = Some(Look {
+            copied: Arc::clone(copied),
             is_by_rest,
-            ..Look::default()
+            scrolled: 0.0,
+            large: None,
         });
-        self.bar = None;
+        self.ringed = None;
     }
 
     fn choose(&mut self, row: usize, whole: Rect, measure: &Measure) {
         self.chosen = row;
         self.is_ringed = true;
-        self.pointed = None;
-
-        if let Some(look) = &mut self.look {
-            look.scrolled = 0.0;
-            look.large = None;
-        }
-
-        self.bar = None;
+        self.is_folded = false;
+        self.is_scrolled_by_hand = false;
+        self.look = None;
+        self.ringed = None;
         self.keep_in_sight(whole, measure);
+    }
+
+    fn unfolds_or_looks(&mut self, whole: Rect, measure: &Measure, desk: &mut Desk<Message>) {
+        if self.look.is_some() {
+            self.look = None;
+        } else if self.is_folded {
+            self.choose(self.chosen, whole, measure);
+        } else if self.has_more_than_is_open(whole, measure) {
+            if let Some(copied) = self.chosen_copy() {
+                self.open_the_look(&copied, false, desk);
+            }
+        } else {
+            self.is_folded = true;
+            self.ringed = None;
+        }
     }
 
     fn step(&mut self, by: isize, whole: Rect, measure: &Measure) {
@@ -592,6 +728,7 @@ impl History {
         desk: &mut Desk<Message>,
     ) {
         const A_PAGE: usize = 10;
+        const FIRST_HARMLESS: usize = 1;
 
         let key = match event.key {
             Key::Keypad(Keypad::Enter) => Key::Enter,
@@ -599,8 +736,16 @@ impl History {
         };
         let held = event.modifiers.without_locks();
         let is_at_the_end = self.field.before_the_cursor() == self.field.text;
-        let focused = self.bar.flatten();
         let last = self.count().saturating_sub(1);
+        let (onward, back) = if spoken().is_leftward() {
+            (Key::Left, Key::Right)
+        } else {
+            (Key::Right, Key::Left)
+        };
+
+        if !matches!(key, Key::Held(_)) && self.is_answered_by(key, held, desk) {
+            return;
+        }
 
         match key {
             Key::Held(_) => {}
@@ -618,7 +763,14 @@ impl History {
             }
 
             Key::Escape if self.look.is_some() => self.look = None,
-            Key::Escape if focused.is_some() => self.bar = None,
+            Key::Escape if self.ringed.is_some() => self.ringed = None,
+
+            Key::Escape if !self.field.text.is_empty() => {
+                self.field = TextField::default();
+                self.seeks();
+            }
+
+            Key::Escape if self.kind.is_some() => self.shows_only(None),
             Key::Escape => desk.close(),
 
             Key::Up | Key::Keypad(Keypad::Up) => self.step(-1, whole, measure),
@@ -641,8 +793,8 @@ impl History {
                     Some(Deed::PastePlain)
                 } else if held == Modifiers::CONTROL {
                     Some(Deed::Pin)
-                } else if let Some(focused) = focused {
-                    self.deeds(self.chosen).get(focused).copied()
+                } else if let Some(ringed) = self.ringed {
+                    self.deeds(self.chosen).get(ringed).copied()
                 } else {
                     Some(Deed::Paste)
                 };
@@ -652,23 +804,28 @@ impl History {
                 }
             }
 
-            Key::Right if held.is_empty() && is_at_the_end && self.count() > 0 => {
-                let buttons = self.deeds(self.chosen).len();
-                let next = focused.map_or(0, |focused| (focused + 1).min(buttons - 1));
+            key if key == onward && held.is_empty() && is_at_the_end && self.count() > 0 => {
+                let last = self.deeds(self.chosen).len() - 1;
+                let next = self
+                    .ringed
+                    .map_or(FIRST_HARMLESS, |ringed| (ringed + 1).min(last));
 
-                self.look = None;
-                self.bar = Some(Some(next));
-                self.is_ringed = true;
-                self.keep_in_sight(whole, measure);
+                self.choose(self.chosen, whole, measure);
+                self.ringed = Some(next);
             }
 
             Key::Left if held.is_empty() && self.look.is_some() => self.look = None,
 
-            Key::Left if held.is_empty() && focused.is_some() => {
-                self.bar = focused.and_then(|focused| focused.checked_sub(1)).map(Some);
+            key if key == back && held.is_empty() && self.ringed.is_some() => {
+                self.ringed = self
+                    .ringed
+                    .and_then(|ringed| ringed.checked_sub(1))
+                    .filter(|ringed| *ringed >= FIRST_HARMLESS);
             }
 
-            Key::Delete if held == Modifiers::CONTROL | Modifiers::SHIFT => self.clear(desk),
+            Key::Delete if held == Modifiers::CONTROL | Modifiers::SHIFT => {
+                self.ask_before_clearing();
+            }
 
             Key::Delete if held.is_empty() && is_at_the_end => {
                 if let Some(copied) = self.chosen_copy() {
@@ -692,14 +849,18 @@ impl History {
                 }
             }
 
+            Key::Letter('c') if held == Modifiers::CONTROL => {
+                if let Some(marked) = self.field.selected_text() {
+                    desk.copy(marked);
+                } else if let Some(copied) = self.chosen_copy() {
+                    self.does(Deed::Copy, &copied, desk);
+                }
+            }
+
             Key::Letter('v') if held == Modifiers::CONTROL => desk.paste(),
 
             Key::Letter(' ') if self.field.text.is_empty() && held.is_empty() => {
-                if self.look.is_some() {
-                    self.look = None;
-                } else {
-                    self.open_the_look(false, desk);
-                }
+                self.unfolds_or_looks(whole, measure, desk);
             }
 
             _ => {
@@ -714,6 +875,35 @@ impl History {
                 }
             }
         }
+    }
+
+    fn is_answered_by(&mut self, key: Key, held: Modifiers, desk: &mut Desk<Message>) -> bool {
+        let Some(answer) = self.asking else {
+            return false;
+        };
+
+        match key {
+            Key::Escape => self.asking = None,
+            Key::Enter => self.answers(answer, desk),
+
+            Key::Delete if held == Modifiers::CONTROL | Modifiers::SHIFT => {
+                self.answers(Answer::Clear, desk);
+            }
+
+            Key::Left | Key::Right | Key::Tab => {
+                self.asking = Some(match answer {
+                    Answer::Keep => Answer::Clear,
+                    Answer::Clear => Answer::Keep,
+                });
+            }
+
+            _ => {
+                self.asking = None;
+                return false;
+            }
+        }
+
+        true
     }
 
     fn takes_a_number(&mut self, event: &KeyEvent, desk: &mut Desk<Message>) -> bool {
@@ -745,10 +935,13 @@ impl History {
     fn seeks(&mut self) {
         self.forget_what_is_by_a_row();
         self.note = None;
+        self.asking = None;
         self.chosen = 0;
         self.scrolled = 0.0;
         self.pinned_scrolled = 0.0;
         self.is_ringed = false;
+        self.is_folded = false;
+        self.is_scrolled_by_hand = false;
         self.arrange();
     }
 
@@ -759,46 +952,31 @@ impl History {
             return Heeded::AsBefore;
         }
 
-        if self.edit.is_some() {
-            self.pointed = part;
-            return Heeded::Anew;
-        }
-
-        let is_focused = self.bar.flatten().is_some();
-
         self.pointed = part;
 
-        match part {
-            Some(Part::Row(row)) => {
-                if row != self.chosen && self.look.as_ref().is_some_and(|look| look.is_by_rest) {
-                    self.look = None;
-                }
+        let row = part.and_then(|part| self.row_under(part));
 
-                if row != self.chosen
-                    && let Some(look) = &mut self.look
-                {
-                    look.scrolled = 0.0;
-                    look.large = None;
-                }
+        if self.pointed_since.map(|(row, _)| row) != row {
+            self.pointed_since = row.map(|row| (row, Instant::now()));
+        }
 
-                self.chosen = row;
-                self.is_ringed = false;
-                self.bar = self.look.is_none().then_some(None);
+        let is_looked_at = self.look.as_ref().is_some_and(|look| {
+            let row = self.row_of(&look.copied);
+
+            match part {
+                Some(Part::Row(at) | Part::Quick(at, _)) => row == Some(at),
+                Some(Part::Button(_)) => row == Some(self.chosen),
+
+                Some(
+                    Part::Preview | Part::PreviewPaste | Part::PreviewPlain | Part::PreviewClose,
+                ) => true,
+
+                _ => false,
             }
+        });
 
-            Some(Part::Card | Part::Sweep | Part::Undo) if !is_focused => self.bar = None,
-
-            Some(Part::Outside) | None => {
-                if !is_focused {
-                    self.bar = None;
-                }
-
-                if self.look.as_ref().is_some_and(|look| look.is_by_rest) {
-                    self.look = None;
-                }
-            }
-
-            _ => {}
+        if !is_looked_at {
+            self.look.take_if(|look| look.is_by_rest);
         }
 
         Heeded::Anew
@@ -812,17 +990,22 @@ impl History {
         measure: &Measure,
         desk: &mut Desk<Message>,
     ) -> Heeded {
-        let part = self.laid(whole, measure).part_at(x, y);
+        let part = match self.laid(whole, measure).part_at(x, y) {
+            Part::Quick(row, _) if !self.has_shown_what_is_quick(row) => Part::Row(row),
+            part => part,
+        };
 
         match (part, button) {
             (Part::Editor, _) => return Heeded::Not,
             (Part::Outside, _) if self.edit.is_some() => self.edit = None,
+            (Part::Outside, _) if self.asking.is_some() => self.asking = None,
             (Part::Outside, _) => desk.close(),
 
-            (Part::Row(row), PointerButton::Right) if self.edit.is_none() => {
-                self.chosen = row;
-                self.is_ringed = false;
-                self.bar = None;
+            (part, PointerButton::Right)
+                if self.edit.is_none() && self.row_under(part).is_some() =>
+            {
+                let row = self.row_under(part).unwrap_or(self.chosen);
+
                 self.look = None;
                 desk.offer_at(
                     self.menu_of(row),
@@ -835,6 +1018,43 @@ impl History {
         }
 
         Heeded::Anew
+    }
+
+    fn has_shown_what_is_quick(&self, row: usize) -> bool {
+        const LONG_ENOUGH_TO_BE_SEEN: Duration = Duration::from_millis(80);
+
+        self.pointed_since
+            .is_some_and(|(at, since)| at == row && since.elapsed() >= LONG_ENOUGH_TO_BE_SEEN)
+    }
+
+    pub const fn row_under(&self, part: Part) -> Option<usize> {
+        match part {
+            Part::Row(row) | Part::Quick(row, _) => Some(row),
+            Part::Button(_) => Some(self.chosen),
+            _ => None,
+        }
+    }
+
+    fn does_at_once(
+        &mut self,
+        (row, quick): (usize, Quick),
+        whole: Rect,
+        measure: &Measure,
+        desk: &mut Desk<Message>,
+    ) {
+        let Some(copied) = self.at(row).map(|kept| Arc::clone(&kept.copied)) else {
+            return;
+        };
+
+        match quick {
+            Quick::Pin => self.does(Deed::Pin, &copied, desk),
+            Quick::Remove => self.does(Deed::Remove, &copied, desk),
+
+            Quick::Open => {
+                self.choose(row, whole, measure);
+                self.is_ringed = false;
+            }
+        }
     }
 
     fn is_let_go_at(
@@ -855,14 +1075,20 @@ impl History {
             return Heeded::Not;
         }
 
-        if self.pressed.take() != Some(part) {
-            return Heeded::Anew;
-        }
+        let part = match (self.pressed.take(), part) {
+            (Some(Part::Row(pressed)), Part::Quick(row, _)) if pressed == row => Part::Row(row),
+            (Some(pressed), part) if pressed == part => part,
+            _ => return Heeded::Anew,
+        };
 
         match part {
             Part::Row(row) if self.edit.is_none() => self.paste_the(row, desk),
 
-            Part::Bar(place) => {
+            Part::Quick(row, quick) if self.edit.is_none() => {
+                self.does_at_once((row, quick), whole, measure, desk);
+            }
+
+            Part::Button(place) => {
                 let deed = self.deeds(self.chosen).get(place).copied();
 
                 if let Some((deed, copied)) = deed.zip(self.chosen_copy()) {
@@ -870,7 +1096,10 @@ impl History {
                 }
             }
 
-            Part::Sweep => self.clear(desk),
+            Part::Filter if self.edit.is_none() => self.offers_the_kinds(whole, measure, desk),
+            Part::Sweep if self.edit.is_none() => self.ask_before_clearing(),
+            Part::Keep => self.answers(Answer::Keep, desk),
+            Part::ClearNow => self.answers(Answer::Clear, desk),
             Part::Undo => self.undo(),
 
             Part::PreviewPaste | Part::PreviewPlain => {
@@ -880,7 +1109,7 @@ impl History {
                     Deed::PastePlain
                 };
 
-                if let Some(copied) = self.chosen_copy() {
+                if let Some(copied) = self.look.as_ref().map(|look| Arc::clone(&look.copied)) {
                     self.does(deed, &copied, desk);
                 }
             }
@@ -914,11 +1143,16 @@ impl History {
             if let Some(look) = &mut self.look {
                 look.scrolled = (preview.scrolled + by).clamp(0.0, preview.most);
             }
-        } else if laid.pinned_view.holds(x, y) {
-            self.pinned_scrolled = (laid.pinned_scrolled + by).clamp(0.0, laid.pinned_most);
+        } else if let Some(list) = laid.pinned.filter(|list| list.card.holds(x, y)) {
+            self.pinned_scrolled = (list.scrolled + by).clamp(0.0, list.most);
+            self.is_scrolled_by_hand = true;
+            self.pointed = None;
+            self.is_pointed_at(Some((x, y)), whole, measure);
         } else if laid.card.holds(x, y) {
-            self.scrolled = (laid.scrolled + by).clamp(0.0, laid.most);
-            self.bar = None;
+            let list = laid.recent.unwrap_or_default();
+
+            self.scrolled = (list.scrolled + by).clamp(0.0, list.most);
+            self.is_scrolled_by_hand = true;
             self.pointed = None;
             self.is_pointed_at(Some((x, y)), whole, measure);
         } else {
@@ -939,14 +1173,36 @@ impl History {
             return Heeded::AsBefore;
         };
 
-        if self.look.is_some() || self.edit.is_some() || !self.has_more_to_show(row, whole, measure)
-        {
-            return Heeded::AsBefore;
-        }
+        let has_more = if self.is_open(row) {
+            self.has_more_than_is_open(whole, measure)
+        } else {
+            self.has_more_to_show(row, measure)
+        };
+        let copied = self
+            .at(row)
+            .filter(|_| has_more && self.look.is_none() && self.edit.is_none())
+            .map(|kept| Arc::clone(&kept.copied));
 
-        self.chosen = row;
-        self.open_the_look(true, desk);
+        let Some(copied) = copied else {
+            return Heeded::AsBefore;
+        };
+
+        self.open_the_look(&copied, true, desk);
         Heeded::Anew
+    }
+
+    fn offers_the_kinds(&self, whole: Rect, measure: &Measure, desk: &mut Desk<Message>) {
+        let Some(filter) = self.laid(whole, measure).filter else {
+            return;
+        };
+
+        desk.offer_at(
+            self.menu_of_kinds(),
+            (
+                (filter.x / measure.scale) as i32,
+                (filter.bottom() / measure.scale) as i32 + 4,
+            ),
+        );
     }
 
     fn is_held_down(&mut self, held: Modifiers, desk: &mut Desk<Message>) -> Heeded {
@@ -972,25 +1228,24 @@ impl App for History {
     }
 
     fn view(&self) -> Element<Message> {
-        const BESIDE: f32 = 16.0;
+        const WIDE: f32 = 258.0;
 
         let Some(edit) = &self.edit else {
             return Element::Spread;
         };
         let at = EditorPlace::of(self);
-        let tall = layout::EDITOR - 2.0 * BESIDE;
 
         let mut editor = Element::editor("what is changed", edit.document.snapshot(), |action| {
             Message::Written(action)
         });
 
         if let Element::Editor(editor) = &mut editor {
-            editor.tall = Some(tall);
+            editor.tall = Some(layout::EDITOR);
         }
 
         Element::Spread.under(vec![Afloat {
             place: Rc::new(move |whole, _, measure| at.corner(whole, measure)),
-            inner: Element::at_most(layout::PREVIEW_WIDE - 2.0 * BESIDE, editor),
+            inner: Element::at_most(WIDE, editor),
         }])
     }
 
@@ -1051,7 +1306,62 @@ impl App for History {
                 words: words.to_owned(),
             });
 
-        field.into_iter().chain(rows).chain(said).collect()
+        let buttons = laid.open.iter().flat_map(|open| {
+            let kept = self.at(open.row);
+            let of = open.buttons.len();
+
+            open.buttons
+                .iter()
+                .enumerate()
+                .filter_map(move |(place, (deed, rect))| {
+                    let kept = kept?;
+
+                    Some(Voiced::Item {
+                        rect: *rect,
+                        name: deed.name(kept.is_pinned()).to_owned(),
+                        about: kept.what.name(),
+                        place: (place, of),
+                        is_chosen: self.ringed == Some(place),
+                        means: Message::Does(*deed, Arc::clone(&kept.copied)),
+                    })
+                })
+        });
+        let filter = laid.filter.map(|rect| Voiced::Item {
+            rect,
+            name: self
+                .kind
+                .map_or(words::all_kinds(), Filter::name)
+                .to_owned(),
+            about: String::new(),
+            place: (0, 1),
+            is_chosen: false,
+            means: Message::OffersTheKinds,
+        });
+        let answers = laid.asked.iter().flat_map(|asked| {
+            [
+                (asked.keep, words::keep_them(), Answer::Keep),
+                (asked.clear, words::clear_all(), Answer::Clear),
+            ]
+            .into_iter()
+            .enumerate()
+            .map(|(place, (rect, name, answer))| Voiced::Item {
+                rect,
+                name: name.to_owned(),
+                about: words::clear_count(self.unpinned().count()),
+                place: (place, 2),
+                is_chosen: self.asking == Some(answer),
+                means: Message::Answers(answer),
+            })
+        });
+
+        field
+            .into_iter()
+            .chain(filter)
+            .chain(answers)
+            .chain(rows)
+            .chain(buttons)
+            .chain(said)
+            .collect()
     }
 
     fn hears(
@@ -1111,9 +1421,16 @@ impl App for History {
             }
 
             Message::Seen(copied, picture) => {
-                if let Some(look) = &mut self.look {
-                    look.large = Some((copied, picture));
+                if let Some(look) = self.look.as_mut().filter(|look| look.copied == copied) {
+                    look.large = Some(picture);
                 }
+            }
+
+            Message::ShowsOnly(kind) => self.shows_only(kind),
+            Message::Answers(answer) => self.answers(answer, desk),
+
+            Message::OffersTheKinds => {
+                desk.offer(self.menu_of_kinds());
             }
 
             Message::ThereIsMore => {
@@ -1193,7 +1510,10 @@ pub fn digit_of(event: &KeyEvent) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
-    use std::{sync::Arc, time::Duration};
+    use std::{
+        sync::Arc,
+        time::{Duration, Instant},
+    };
 
     use parking_lot::Mutex;
     use vde_core::{Key, KeyEvent, Modifiers};
@@ -1204,10 +1524,11 @@ mod tests {
         widgets::{Measure, Rect},
     };
 
-    use super::{Deed, History, Message, Part};
+    use super::{Answer, Deed, History, Message, Part, Quick};
     use crate::{
         Gives, Keeper,
         kept::{Heard, Shelf, tests::text},
+        kind::Filter,
         pinned::Pinned,
     };
 
@@ -1282,6 +1603,33 @@ mod tests {
             }
 
             self.hears(Input::Key(&event));
+        }
+
+        fn clears(&mut self) {
+            for _ in 0..2 {
+                self.strikes(Key::Delete, Modifiers::CONTROL | Modifiers::SHIFT);
+            }
+        }
+
+        fn rests_on(&mut self, row: usize) {
+            let at = self.row_at(row);
+
+            self.hears(Input::Pointed(Some(at)));
+            self.history.pointed_since = Some((
+                row,
+                Instant::now().checked_sub(Duration::from_secs(1)).unwrap(),
+            ));
+        }
+
+        fn part_of(&self, wanted: Part) -> (f32, f32) {
+            let laid = self.history.laid(WHOLE, &measure());
+
+            (0..WHOLE.height as i32)
+                .step_by(2)
+                .flat_map(|y| (0..WHOLE.width as i32).step_by(2).map(move |x| (x, y)))
+                .map(|(x, y)| (x as f32, y as f32))
+                .find(|(x, y)| laid.part_at(*x, *y) == wanted)
+                .unwrap()
         }
 
         fn types(&mut self, said: &str) {
@@ -1416,7 +1764,7 @@ mod tests {
         assert_eq!(clipboard.shown(), ["one", "three", "two"]);
         assert_eq!(clipboard.history.chosen, 2);
 
-        clipboard.strikes(Key::Delete, Modifiers::CONTROL | Modifiers::SHIFT);
+        clipboard.clears();
 
         assert_eq!(clipboard.shown(), ["two"]);
         assert_eq!(clipboard.given(), [None]);
@@ -1431,7 +1779,7 @@ mod tests {
     fn undo_is_over_once_its_time_is() {
         let mut clipboard = Clipboard::words(&["one"]);
 
-        clipboard.strikes(Key::Delete, Modifiers::CONTROL | Modifiers::SHIFT);
+        clipboard.clears();
         clipboard
             .history
             .update(Message::UndoIsOver(1), &mut clipboard.desk);
@@ -1475,30 +1823,142 @@ mod tests {
     }
 
     #[test]
-    fn the_right_arrow_brings_the_bar_which_the_arrows_walk() {
+    fn the_right_arrow_goes_to_the_buttons_and_never_to_the_one_that_removes() {
         let mut clipboard = Clipboard::words(&["one", "two"]);
 
-        clipboard.strikes(Key::Right, Modifiers::NONE);
-        clipboard.strikes(Key::Right, Modifiers::NONE);
-        clipboard.strikes(Key::Right, Modifiers::NONE);
+        for _ in 0..3 {
+            clipboard.strikes(Key::Right, Modifiers::NONE);
+        }
 
-        assert_eq!(clipboard.history.deeds(0)[2], Deed::Pin);
+        assert_eq!(clipboard.history.deeds(0)[3], Deed::Pin);
 
         clipboard.strikes(Key::Enter, Modifiers::NONE);
 
         assert_eq!(clipboard.shown(), ["two", "one"]);
 
-        clipboard.strikes(Key::Left, Modifiers::NONE);
-        clipboard.strikes(Key::Left, Modifiers::NONE);
-        clipboard.strikes(Key::Left, Modifiers::NONE);
+        for _ in 0..3 {
+            clipboard.strikes(Key::Left, Modifiers::NONE);
+        }
 
-        assert_eq!(clipboard.history.bar, None);
+        assert_eq!(clipboard.history.ringed, None);
         assert!(!clipboard.is_closed());
+
+        for _ in 0..20 {
+            clipboard.strikes(Key::Right, Modifiers::NONE);
+        }
+
+        clipboard.strikes(Key::Enter, Modifiers::NONE);
+
+        assert_eq!(clipboard.given(), [some("one")]);
+    }
+
+    #[test]
+    fn clearing_is_asked_about_and_the_keys_begin_on_keeping() {
+        let mut clipboard = Clipboard::words(&["one", "two"]);
+        let asks = |clipboard: &mut Clipboard| {
+            clipboard.strikes(Key::Delete, Modifiers::CONTROL | Modifiers::SHIFT);
+
+            assert_eq!(clipboard.history.asking, Some(Answer::Keep));
+        };
+
+        for key in [Key::Enter, Key::Escape] {
+            asks(&mut clipboard);
+            clipboard.strikes(key, Modifiers::NONE);
+
+            assert_eq!(clipboard.shown(), ["one", "two"]);
+            assert!(!clipboard.is_closed());
+        }
+
+        let sweep = clipboard.part_of(Part::Sweep);
+
+        clipboard.presses(sweep, PointerButton::Left);
+
+        let clear = clipboard.part_of(Part::ClearNow);
+
+        clipboard.presses(clear, PointerButton::Left);
+
+        assert!(clipboard.shown().is_empty());
+
+        clipboard.strikes(Key::Letter('z'), Modifiers::CONTROL);
+
+        assert_eq!(clipboard.shown(), ["one", "two"]);
+    }
+
+    #[test]
+    fn control_and_c_copy_without_pasting_and_what_is_marked_in_the_search_first() {
+        let mut clipboard = Clipboard::words(&["one", "two"]);
+
+        clipboard.strikes(Key::Down, Modifiers::NONE);
+        clipboard.strikes(Key::Letter('c'), Modifiers::CONTROL);
+
+        assert_eq!(clipboard.given(), [some("two")]);
+        assert!(clipboard.is_closed());
+
+        clipboard.types("tw");
+        clipboard.strikes(Key::Letter('a'), Modifiers::CONTROL);
+        clipboard.strikes(Key::Letter('c'), Modifiers::CONTROL);
+
+        assert_eq!(clipboard.desk.take_wishes(), [Wish::Copy("tw".to_owned())]);
+    }
+
+    #[test]
+    fn one_kind_is_shown_alone_and_escape_goes_back_a_step_at_a_time() {
+        let mut clipboard = Clipboard::words(&["one", "https://example.com/ferry", "#C4A7E7"]);
+
+        clipboard
+            .history
+            .update(Message::ShowsOnly(Some(Filter::Links)), &mut clipboard.desk);
+
+        assert_eq!(clipboard.shown(), ["example.com/ferry"]);
+
+        clipboard.types("one");
+
+        assert!(clipboard.shown().is_empty());
+
+        clipboard.strikes(Key::Escape, Modifiers::NONE);
+
+        assert_eq!(clipboard.shown(), ["example.com/ferry"]);
+
+        clipboard.strikes(Key::Escape, Modifiers::NONE);
+
+        assert_eq!(clipboard.shown().len(), 3);
+        assert!(!clipboard.is_closed());
+
+        clipboard.strikes(Key::Escape, Modifiers::NONE);
+
+        assert!(clipboard.is_closed());
+    }
+
+    #[test]
+    fn the_space_bar_shuts_what_is_open_and_opens_it_again_and_an_arrow_opens_too() {
+        let mut clipboard = Clipboard::words(&["one", "two"]);
+        let opened = |clipboard: &Clipboard| {
+            clipboard
+                .history
+                .laid(WHOLE, &measure())
+                .open
+                .map(|open| open.row)
+        };
+
+        assert_eq!(opened(&clipboard), Some(0));
+
+        clipboard.strikes(Key::Letter(' '), Modifiers::NONE);
+
+        assert_eq!(opened(&clipboard), None);
+
+        clipboard.strikes(Key::Letter(' '), Modifiers::NONE);
+
+        assert_eq!(opened(&clipboard), Some(0));
+
+        clipboard.strikes(Key::Letter(' '), Modifiers::NONE);
+        clipboard.strikes(Key::Down, Modifiers::NONE);
+
+        assert_eq!(opened(&clipboard), Some(1));
     }
 
     #[test]
     fn escape_leaves_what_is_open_before_it_closes() {
-        let mut clipboard = Clipboard::words(&["one\ntwo"]);
+        let mut clipboard = Clipboard::words(&["1\n2\n3\n4\n5\n6\n7"]);
 
         clipboard.strikes(Key::Letter(' '), Modifiers::NONE);
 
@@ -1590,23 +2050,40 @@ mod tests {
     }
 
     #[test]
-    fn the_bar_hangs_by_the_row_under_the_pointer_and_stays_on_the_way_to_it() {
-        let mut clipboard = Clipboard::words(&["one", "two"]);
+    fn the_pointer_opens_nothing_by_itself_and_the_row_under_it_has_buttons_of_its_own() {
+        let mut clipboard = Clipboard::words(&["one", "two", "three"]);
 
         let second = clipboard.row_at(1);
+        let before = clipboard.history.laid(WHOLE, &measure()).rows;
 
         clipboard.hears(Input::Pointed(Some(second)));
 
-        let laid = clipboard.history.laid(WHOLE, &measure());
-        let bar = laid.bar.unwrap();
+        assert_eq!(clipboard.history.chosen, 0);
+        assert_eq!(clipboard.history.laid(WHOLE, &measure()).rows, before);
 
-        assert!(bar.rect.x > laid.card.right());
+        let opens = clipboard.part_of(Part::Quick(1, Quick::Open));
 
-        clipboard.hears(Input::Pointed(Some((laid.card.right() + 3.0, second.1))));
+        clipboard.rests_on(1);
+        clipboard.presses(opens, PointerButton::Left);
 
-        assert_eq!(clipboard.history.pointed, Some(Part::BesideTheBar));
-        assert!(clipboard.history.bar.is_some());
         assert_eq!(clipboard.history.chosen, 1);
+        assert!(clipboard.given().is_empty());
+
+        let removes = clipboard.part_of(Part::Quick(0, Quick::Remove));
+
+        clipboard.rests_on(0);
+        clipboard.presses(removes, PointerButton::Left);
+
+        assert_eq!(clipboard.shown(), ["two", "three"]);
+        assert_eq!(clipboard.history.chosen, 0);
+
+        let unseen = clipboard.part_of(Part::Quick(1, Quick::Remove));
+
+        clipboard.hears(Input::Pointed(Some(unseen)));
+        clipboard.presses(unseen, PointerButton::Left);
+
+        assert_eq!(clipboard.shown(), ["two", "three"]);
+        assert_eq!(clipboard.given().last(), Some(&some("three")));
     }
 
     #[test]
@@ -1633,14 +2110,14 @@ mod tests {
         for (at, left, top) in [
             ((100, 100), 100.0, 100.0),
             ((1150, 100), 810.0, 100.0),
-            ((100, 790), 100.0, 790.0 - 140.0),
-            ((1190, 800), 850.0, 792.0 - 140.0),
+            ((100, 790), 100.0, 790.0 - 158.0),
+            ((1190, 800), 850.0, 792.0 - 158.0),
             ((0, 0), 8.0, 8.0),
         ] {
             let clipboard = Clipboard::at(&[text("one")], at);
             let card = clipboard.history.laid(WHOLE, &measure()).card;
 
-            assert_eq!(card.height, 44.0 + 33.0 + 30.0, "{at:?}");
+            assert_eq!(card.height, 46.0 + 12.0 + 96.0 + 6.0, "{at:?}");
             assert!(card.right() <= 1192.0 && card.bottom() <= 792.0, "{at:?}");
             assert!((card.x - left).abs() <= 40.0, "{at:?} {card:?}");
             assert!((card.y - top).abs() <= 40.0, "{at:?} {card:?}");
@@ -1660,6 +2137,6 @@ mod tests {
         let laid = clipboard.history.laid(WHOLE, &measure());
         let last = laid.rows.iter().find(|row| row.row == 24).unwrap();
 
-        assert!(last.rect.bottom() <= laid.recent_view.bottom() + 0.5);
+        assert!(last.rect.bottom() <= laid.recent.unwrap().view.bottom() + 0.5);
     }
 }

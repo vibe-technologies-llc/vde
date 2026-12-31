@@ -65,6 +65,24 @@ sought-colour = لون ألوان
 sought-code = شيفرة
 sought-files = ملف ملفات
 sought-picture = صورة صور
+keep-them = إبقاء
+clear-count = إزالة { $count }؟
+pinned-stay = تبقى المثبّتة.
+all-of-them = الكل
+all-kinds = كل الأنواع
+links = روابط
+pictures = صور
+colours = ألوان
+found-count = عُثر على { $count }
+more-files =
+    { $count ->
+        [zero] و{ $count } ملف آخر
+        [one] وملف آخر
+        [two] وملفان آخران
+        [few] و{ $count } ملفات أخرى
+        [many] و{ $count } ملفًا آخر
+       *[other] و{ $count } ملف آخر
+    }
 copied-picture = صورة منسوخة
 copied-picture-numbered = صورة منسوخة { $number }
 emoji-and-symbols = الرموز التعبيرية والرموز

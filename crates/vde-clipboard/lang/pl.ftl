@@ -56,6 +56,21 @@ sought-colour = kolor kolory
 sought-code = kod
 sought-files = plik pliki
 sought-picture = obraz obrazy zdjęcie zdjęcia
+keep-them = Zachowaj
+clear-count = Usunąć { $count }?
+pinned-stay = Przypięte zostają.
+all-of-them = Wszystko
+all-kinds = Wszystkie rodzaje
+links = Odnośniki
+pictures = Obrazy
+colours = Kolory
+found-count = Znaleziono: { $count }
+more-files =
+    { $count ->
+        [one] i jeszcze { $count } plik
+        [few] i jeszcze { $count } pliki
+       *[other] i jeszcze { $count } plików
+    }
 copied-picture = Skopiowany obraz
 copied-picture-numbered = Skopiowany obraz { $number }
 emoji-and-symbols = Emoji i symbole

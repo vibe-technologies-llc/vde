@@ -1,126 +1,309 @@
-use vde_core::Picture;
+mod look;
+mod open;
+
 use vde_toolkit::widgets::{Measure, Rect, Size};
 use vde_words::{common, spoken};
 
+pub use self::{
+    look::{AROUND, Body, LINE as LINE_OF_A_LOOK, Preview},
+    open::{
+        BESIDE_THE_TEXT, Contents, EDITOR, NAME, NAME_AFTER_ITS_ICON, Open, SWATCH, Shows, WELL,
+        WELL_BESIDE, line_tall, tall_of_a_name,
+    },
+};
 use crate::{
-    history::{Deed, History, Part},
+    history::{History, Part, Quick},
     kind::{Sort, What},
     words,
 };
 
 pub const WIDE: f32 = 340.0;
 pub const TALLEST: f32 = 598.0;
-pub const HEAD: f32 = 44.0;
-pub const FOOT: f32 = 30.0;
-pub const ROW: f32 = 33.0;
+pub const HEAD: f32 = 46.0;
+pub const ROW: f32 = 34.0;
 pub const PICTURE_ROW: f32 = 52.0;
-pub const LARGE_PICTURE_ROW: f32 = 60.0;
 pub const EMPTY_WIDE: f32 = 300.0;
 pub const EMPTY_TALL: f32 = 190.0;
-pub const PREVIEW_WIDE: f32 = 372.0;
-pub const PREVIEW_HEAD: f32 = 34.0;
-pub const PREVIEW_FOOT: f32 = 46.0;
-pub const PREVIEW_LINE: f32 = 21.0;
-pub const PREVIEW_AROUND: f32 = 12.0;
-pub const EDITOR: f32 = 220.0;
-const RULE: f32 = 9.0;
-const UNDO: f32 = 47.0;
-const UNDER_THE_ROWS: f32 = 5.0;
-const SPARE: f32 = 50.0;
+pub const NOTHING: f32 = 104.0;
+pub const PINNED_HEAD: f32 = 24.0;
+const AROUND_THE_OPEN: f32 = 2.0;
+const AROUND_THE_ROWS: f32 = 6.0;
+const ASKED: f32 = 52.0;
+const FOUND: f32 = 22.0;
+const UNDO: f32 = 40.0;
+const NOTE: f32 = 18.0;
+const BESIDE: f32 = 6.0;
+const BELOW: f32 = 6.0;
 const PINNED_ROWS: f32 = 5.0;
-const MOST_LINES: usize = 200;
-const LONGEST_LINE: usize = 200;
 const EDGE: f32 = 8.0;
-const EDGE_OF_A_PANEL: f32 = 16.0;
 const BETWEEN: f32 = 6.0;
+const BETWEEN_CARDS: f32 = 8.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Row {
     pub row: usize,
     pub rect: Rect,
+    pub quick: [(Quick, Rect); 3],
 }
 
-#[derive(Debug)]
-pub struct Bar {
+#[derive(Clone, Copy, Debug)]
+pub struct Asked {
     pub rect: Rect,
-    pub buttons: Vec<(Deed, Rect)>,
+    pub keep: Rect,
+    pub clear: Rect,
 }
 
-#[derive(Debug)]
-pub enum Body {
-    Words(Vec<String>),
-    Code(Vec<String>),
-    Names(Vec<String>),
-    Picture(Picture),
-    Colour,
-    Editor,
-}
-
-#[derive(Debug)]
-pub struct Preview {
+#[derive(Clone, Copy, Debug, Default)]
+pub struct List {
     pub card: Rect,
-    pub head: Rect,
-    pub body: Rect,
-    pub foot: Rect,
-    pub content: Body,
+    pub view: Rect,
     pub scrolled: f32,
     pub most: f32,
-    pub paste: Rect,
-    pub plain: Option<Rect>,
-    pub close: Option<Rect>,
 }
 
 #[derive(Debug)]
 pub struct Layout {
     pub card: Rect,
     pub field: Option<Rect>,
+    pub filter: Option<Rect>,
     pub sweep: Option<Rect>,
-    pub recent_view: Rect,
-    pub pinned_view: Rect,
+    pub asked: Option<Asked>,
+    pub found: Option<Rect>,
+    pub nothing: Option<Rect>,
+    pub recent: Option<List>,
+    pub pinned: Option<List>,
     pub rows: Vec<Row>,
-    pub rule: Option<Rect>,
-    pub foot: Option<Rect>,
+    pub open: Option<Open>,
     pub undo: Option<(Rect, Rect)>,
-    pub bar: Option<Bar>,
+    pub note: Option<Rect>,
     pub preview: Option<Preview>,
-    pub scrolled: f32,
-    pub most: f32,
-    pub pinned_scrolled: f32,
-    pub pinned_most: f32,
 }
 
-#[derive(Clone, Copy, Debug)]
-pub struct EditorPlace {
+#[derive(Clone, Debug)]
+pub struct Frame {
     hangs_at: (i32, i32),
     opening: f32,
-    tall: f32,
-    row_middle: f32,
+    recent: Vec<f32>,
+    pinned: Vec<f32>,
+    is_asked: bool,
+    is_searching: bool,
+    is_undoable: bool,
+    is_noted: bool,
+    scrolled: f32,
+    pinned_scrolled: f32,
+    edited: Option<usize>,
+}
+
+struct Placed {
+    card: Rect,
+    asked: Option<Rect>,
+    found: Option<Rect>,
+    nothing: Option<Rect>,
+    recent: Option<List>,
+    pinned: Option<List>,
+    undo: Option<Rect>,
+    note: Option<Rect>,
+}
+
+#[derive(Clone, Debug)]
+pub struct EditorPlace {
+    frame: Frame,
+    chosen: usize,
+}
+
+impl List {
+    fn of((card, above): (Rect, f32), whole: f32, scrolled: f32, measure: &Measure) -> Self {
+        let around = measure.of(AROUND_THE_ROWS).round();
+        let view = Rect::new(
+            card.x + around,
+            card.y + above,
+            card.width - 2.0 * around,
+            (card.height - above - around).max(0.0),
+        );
+        let most = (whole - view.height).max(0.0) / measure.scale;
+
+        Self {
+            card,
+            view,
+            scrolled: scrolled.clamp(0.0, most),
+            most,
+        }
+    }
+}
+
+impl Frame {
+    fn placed(&self, whole: Rect, measure: &Measure) -> Placed {
+        const LEAST_RECENT: f32 = 3.0;
+
+        let of = |length: f32| measure.of(length).round();
+        let sum = |rows: &[f32]| rows.iter().map(|tall| of(*tall)).sum::<f32>();
+        let when = |is_there: bool, tall: f32| if is_there { of(tall) } else { 0.0 };
+
+        let (recent, pinned) = (sum(&self.recent), sum(&self.pinned));
+
+        let (has_recent, has_pinned) = (recent > 0.0, pinned > 0.0);
+        let largest = self.pinned.iter().copied().fold(0.0, f32::max);
+        let most_pinned = pinned.min((of(ROW) * PINNED_ROWS).max(of(largest) + of(ROW)));
+
+        let above = of(HEAD)
+            + when(self.is_asked, ASKED + BETWEEN_CARDS)
+            + when(self.is_searching && (has_recent || has_pinned), FOUND);
+        let below = when(self.is_undoable, BETWEEN + UNDO)
+            + when(self.is_noted, BETWEEN_CARDS + NOTE)
+            + of(BELOW);
+        let around = when(has_recent, 2.0 * AROUND_THE_ROWS)
+            + when(has_pinned, PINNED_HEAD + AROUND_THE_ROWS)
+            + when(has_recent && has_pinned, BETWEEN_CARDS)
+            + when(!has_recent && !has_pinned, NOTHING);
+
+        let wanted = above + around + recent + most_pinned + below;
+        let tall = fitting(wanted / measure.scale, whole, measure);
+        let card = hung(self.hangs_at, self.opening, (WIDE, tall), whole, measure);
+
+        let room = (card.height - above - around - below).max(0.0);
+        let least_recent = recent.min(of(ROW) * LEAST_RECENT);
+
+        let pinned_shown = most_pinned.min((room - least_recent).max(0.0));
+        let recent_shown = recent.min((room - pinned_shown).max(0.0));
+
+        let within = Rect::new(
+            card.x + of(BESIDE),
+            card.y + of(HEAD),
+            card.width - 2.0 * of(BESIDE),
+            0.0,
+        );
+        let mut top = within.y;
+
+        let mut takes = |tall: f32, after: f32| {
+            let rect = Rect {
+                y: top,
+                height: tall,
+                ..within
+            };
+
+            top += tall + after;
+            rect
+        };
+
+        let asked = self.is_asked.then(|| takes(of(ASKED), of(BETWEEN_CARDS)));
+        let found =
+            (self.is_searching && (has_recent || has_pinned)).then(|| takes(of(FOUND), 0.0));
+        let nothing = (!has_recent && !has_pinned).then(|| takes(of(NOTHING), 0.0));
+        let recent = has_recent.then(|| {
+            let around = of(AROUND_THE_ROWS);
+            let after = when(has_pinned, BETWEEN_CARDS);
+
+            let card = takes(recent_shown + 2.0 * around, after);
+
+            List::of((card, around), recent, self.scrolled, measure)
+        });
+        let pinned = has_pinned.then(|| {
+            let tall = of(PINNED_HEAD) + pinned_shown + of(AROUND_THE_ROWS);
+
+            List::of(
+                (takes(tall, 0.0), of(PINNED_HEAD)),
+                pinned,
+                self.pinned_scrolled,
+                measure,
+            )
+        });
+
+        takes(0.0, when(self.is_undoable, BETWEEN));
+
+        let undo = self.is_undoable.then(|| takes(of(UNDO), 0.0));
+
+        takes(0.0, when(self.is_noted, BETWEEN_CARDS));
+
+        let note = self.is_noted.then(|| takes(of(NOTE), 0.0));
+
+        let mut placed = Placed {
+            card,
+            asked,
+            found,
+            nothing,
+            recent,
+            pinned,
+            undo,
+            note,
+        };
+
+        if let Some(row) = self.edited {
+            self.brings_into_sight(row, &mut placed, measure);
+        }
+
+        placed
+    }
+
+    fn brings_into_sight(&self, row: usize, placed: &mut Placed, measure: &Measure) {
+        const FADED: f32 = 30.0;
+
+        let Some(rect) = self.row_in(row, placed, measure) else {
+            return;
+        };
+        let list = if row < self.recent.len() {
+            &mut placed.recent
+        } else {
+            &mut placed.pinned
+        };
+
+        if let Some(list) = list {
+            let above = (rect.y - list.view.y) / measure.scale + list.scrolled;
+            let below = above + rect.height / measure.scale;
+            let seen = list.view.height / measure.scale;
+
+            list.scrolled = list
+                .scrolled
+                .clamp((below + FADED - seen).min(above).max(0.0), above)
+                .min(list.most);
+        }
+    }
+
+    fn row_in(&self, row: usize, placed: &Placed, measure: &Measure) -> Option<Rect> {
+        let of = |length: f32| measure.of(length).round();
+
+        let (list, rows, row) = match row.checked_sub(self.recent.len()) {
+            None => (placed.recent?, &self.recent, row),
+            Some(row) => (placed.pinned?, &self.pinned, row),
+        };
+
+        let above: f32 = rows[..row].iter().map(|tall| of(*tall)).sum();
+
+        Some(Rect {
+            y: list.view.y + above - of(list.scrolled),
+            height: of(rows[row]),
+            ..list.view
+        })
+    }
 }
 
 impl EditorPlace {
     pub fn of(history: &History) -> Self {
-        let before: f32 = (0..history.chosen).map(|row| history.row_tall(row)).sum();
+        let open = history
+            .at(history.chosen)
+            .map_or(0.0, |_| whole_tall_of_an_editor());
 
         Self {
-            hangs_at: history.hangs_at,
-            opening: history.opening,
-            tall: history.wanted_tall(1.0),
-            row_middle: HEAD + before - history.scrolled + history.row_tall(history.chosen) / 2.0,
+            frame: history.frame(Some(open)),
+            chosen: history.chosen,
         }
     }
 
-    pub fn corner(&self, whole: Rect, measure: &Measure) -> (f32, f32) {
-        let tall = fitting(self.tall, whole, measure);
-        let card = hung(self.hangs_at, self.opening, (WIDE, tall), whole, measure);
-        let panel = beside_the_card(
-            card,
-            card.y + measure.of(self.row_middle),
-            preview_tall(EDITOR),
-            whole,
-            measure,
-        );
+    pub fn corner(&self, page: Rect, measure: &Measure) -> (f32, f32) {
+        const AROUND_A_PAGE: f32 = 16.0;
 
-        (panel.x, panel.y + measure.of(PREVIEW_HEAD + 1.0))
+        let of = |length: f32| measure.of(length).round();
+        let whole = page.inset(-measure.of(AROUND_A_PAGE));
+
+        let placed = self.frame.placed(whole, measure);
+        let row = self
+            .frame
+            .row_in(self.chosen, &placed, measure)
+            .unwrap_or(placed.card);
+
+        (
+            row.x + of(BESIDE_THE_TEXT),
+            row.y + of(AROUND_THE_OPEN) + of(open::TOP),
+        )
     }
 }
 
@@ -129,125 +312,102 @@ impl History {
         self.kept.is_empty() && self.cleared.is_none()
     }
 
-    pub fn row_tall(&self, row: usize) -> f32 {
-        let is_pictured = |row: usize| self.at(row).is_some_and(|kept| kept.what.seen().is_some());
+    pub const fn is_open(&self, row: usize) -> bool {
+        row == self.chosen && (!self.is_folded || self.edit.is_some())
+    }
 
-        if !is_pictured(row) {
-            ROW
-        } else if self.is_searching() && (0..self.count()).all(is_pictured) {
-            LARGE_PICTURE_ROW
-        } else {
-            PICTURE_ROW
+    fn row_tall(&self, row: usize) -> f32 {
+        let is_pictured = self.at(row).is_some_and(|kept| kept.what.seen().is_some());
+
+        if is_pictured { PICTURE_ROW } else { ROW }
+    }
+
+    fn frame(&self, open: Option<f32>) -> Frame {
+        let tall_of = |row: usize| match open.filter(|_| self.is_open(row)) {
+            Some(open) => open + 2.0 * AROUND_THE_OPEN,
+            None => self.row_tall(row),
+        };
+
+        Frame {
+            hangs_at: self.hangs_at,
+            opening: self.opening,
+            recent: (0..self.recent.len()).map(tall_of).collect(),
+            pinned: (self.recent.len()..self.count()).map(tall_of).collect(),
+            is_asked: self.asking.is_some(),
+            is_searching: self.is_searching(),
+            is_undoable: self.cleared.is_some() && !self.is_searching(),
+            is_noted: self.note.is_some(),
+            scrolled: self.scrolled,
+            pinned_scrolled: self.pinned_scrolled,
+            edited: self.edit.is_some().then_some(self.chosen),
         }
     }
 
-    pub fn unsought_tall(&self, scale: f32) -> f32 {
-        if self.is_empty_handed() {
-            return EMPTY_TALL;
-        }
+    pub fn guessed_tall(&self) -> f32 {
+        const OF_WORDS: f32 = 60.0;
+        const OF_A_PICTURE: f32 = 230.0;
 
-        let of = |at: usize| {
-            let tall = if self.kept[at].what.seen().is_some() {
-                PICTURE_ROW
-            } else {
-                ROW
-            };
+        let rows: f32 = (0..self.count()).map(|row| self.row_tall(row)).sum();
+        let is_a_picture = self
+            .at(self.chosen)
+            .is_some_and(|kept| matches!(*kept.what, What::Picture { .. }));
 
-            whole_pixels(tall, scale) / scale
-        };
-        let recent: f32 = self.unpinned().map(of).sum();
-        let pinned: f32 = self.pinned_in_order().into_iter().map(of).sum();
-        let pinned = pinned.min(PINNED_ROWS * whole_pixels(ROW, scale) / scale);
-
-        let rule = if recent > 0.0 && pinned > 0.0 {
-            RULE
-        } else {
-            0.0
-        };
-
-        HEAD + recent + rule + pinned + FOOT
+        HEAD + rows + if is_a_picture { OF_A_PICTURE } else { OF_WORDS }
     }
 
-    pub fn wanted_tall(&self, scale: f32) -> f32 {
-        if self.cleared.is_some() && !self.is_searching() {
-            let rows: f32 = (0..self.count())
-                .map(|row| whole_pixels(self.row_tall(row), scale) / scale)
-                .sum();
+    fn contents(&self, measure: &Measure) -> Option<Contents> {
+        let kept = self.at(self.chosen).filter(|_| self.is_open(self.chosen))?;
+        let of = |length: f32| measure.of(length).round();
 
-            HEAD + rows + SPARE + UNDO
-        } else {
-            self.unsought_tall(scale)
-        }
-    }
-
-    fn placed(&self, whole: Rect, measure: &Measure) -> Rect {
-        let wide = if self.is_empty_handed() {
-            EMPTY_WIDE
-        } else {
-            WIDE
-        };
-        let tall = fitting(self.wanted_tall(measure.scale), whole, measure);
-
-        hung(self.hangs_at, self.opening, (wide, tall), whole, measure)
+        Some(Contents::of(
+            self,
+            kept,
+            of(WIDE) - 2.0 * of(BESIDE) - 2.0 * of(AROUND_THE_ROWS),
+            measure,
+        ))
     }
 
     pub fn laid(&self, whole: Rect, measure: &Measure) -> Layout {
         let of = |length: f32| measure.of(length).round();
 
-        let card = self.placed(whole, measure);
-        let nothing = Rect::new(card.x, card.y, 0.0, 0.0);
-
         let mut laid = Layout {
-            card,
+            card: Rect::default(),
             field: None,
+            filter: None,
             sweep: None,
-            recent_view: nothing,
-            pinned_view: nothing,
+            asked: None,
+            found: None,
+            nothing: None,
+            recent: None,
+            pinned: None,
             rows: Vec::new(),
-            rule: None,
-            foot: None,
+            open: None,
             undo: None,
-            bar: None,
+            note: None,
             preview: None,
-            scrolled: 0.0,
-            most: 0.0,
-            pinned_scrolled: 0.0,
-            pinned_most: 0.0,
         };
 
         if self.is_empty_handed() {
+            let size = (EMPTY_WIDE, EMPTY_TALL);
+
+            laid.card = hung(self.hangs_at, EMPTY_TALL, size, whole, measure);
             return laid;
         }
 
-        let head = Rect::new(
-            card.x + of(7.0),
-            card.y + of(7.0),
-            card.width - of(14.0),
-            of(32.0),
-        );
+        let contents = self.contents(measure);
+        let frame = self.frame(contents.as_ref().map(Contents::whole_tall));
+        let placed = frame.placed(whole, measure);
 
-        laid.sweep = (self.field.text.is_empty() && self.can_be_swept()).then(|| {
-            let wide = of(9.0 + 13.0 + 6.0 + 9.0)
-                + measure.width_in(Size::Small, words::clear_all()).ceil();
+        laid.card = placed.card;
+        laid.found = placed.found;
+        laid.nothing = placed.nothing;
+        laid.recent = placed.recent;
+        laid.pinned = placed.pinned;
+        laid.note = placed.note;
+        self.lay_the_head(&mut laid, measure);
 
-            Rect::new(head.right() - wide, head.y, wide, head.height)
-        });
-        laid.field = Some(Rect {
-            width: head.width - laid.sweep.map_or(0.0, |sweep| sweep.width + of(6.0)),
-            ..head
-        });
-
-        let is_undoable = self.cleared.is_some() && !self.is_searching();
-
-        laid.foot = (!is_undoable && (!self.is_searching() || self.note.is_some()))
-            .then(|| Rect::new(card.x, card.bottom() - of(FOOT), card.width, of(FOOT)));
-        laid.undo = is_undoable.then(|| {
-            let strip = Rect::new(
-                card.x + of(7.0),
-                card.bottom() - of(47.0),
-                card.width - of(14.0),
-                of(40.0),
-            );
+        laid.asked = placed.asked.map(|rect| asked_in(rect, measure));
+        laid.undo = placed.undo.map(|strip| {
             let wide = of(9.0 + 13.0 + 6.0 + 6.0 + 9.0 + 8.0)
                 + measure.width_in(Size::Small, common::undo()).ceil()
                 + measure.width_in(Size::Code, "Ctrl+Z").ceil();
@@ -262,319 +422,111 @@ impl History {
             (strip, button)
         });
 
-        let reserved = if laid.undo.is_some() {
-            of(UNDO)
-        } else if laid.foot.is_some() {
-            of(FOOT)
-        } else {
-            of(UNDER_THE_ROWS)
-        };
-        let top = card.y + of(HEAD);
+        for row in 0..self.count() {
+            let list = if row < self.recent.len() {
+                placed.recent
+            } else {
+                placed.pinned
+            };
+            let Some((rect, list)) = frame.row_in(row, &placed, measure).zip(list) else {
+                continue;
+            };
 
-        let room = (card.bottom() - reserved - top).max(0.0);
-        let tall_of = |row: usize| whole_pixels(self.row_tall(row), measure.scale);
-        let recent: f32 = (0..self.recent.len()).map(tall_of).sum();
-        let pinned: f32 = (self.recent.len()..self.count()).map(tall_of).sum();
-
-        let rule = if recent > 0.0 && pinned > 0.0 {
-            of(RULE)
-        } else {
-            0.0
-        };
-        let most_pinned = if recent > 0.0 {
-            (PINNED_ROWS * whole_pixels(ROW, measure.scale)).min((room - rule - of(ROW)).max(0.0))
-        } else {
-            room
-        };
-        let pinned_shown = pinned.min(most_pinned);
-
-        let recent_shown = recent.min((room - rule - pinned_shown).max(0.0));
-
-        laid.recent_view = Rect::new(card.x + of(5.0), top, card.width - of(10.0), recent_shown);
-        laid.rule = (rule > 0.0).then(|| {
-            Rect::new(
-                laid.recent_view.x + of(6.0),
-                laid.recent_view.bottom() + of(4.0),
-                laid.recent_view.width - of(12.0),
-                of(1.0).max(1.0),
-            )
-        });
-        laid.pinned_view = Rect {
-            y: laid.recent_view.bottom() + rule,
-            height: pinned_shown,
-            ..laid.recent_view
-        };
-        laid.most = (recent - recent_shown).max(0.0) / measure.scale;
-        laid.pinned_most = (pinned - pinned_shown).max(0.0) / measure.scale;
-        laid.scrolled = self.scrolled.clamp(0.0, laid.most);
-        laid.pinned_scrolled = self.pinned_scrolled.clamp(0.0, laid.pinned_most);
-
-        for (rows, view, scrolled) in [
-            (0..self.recent.len(), laid.recent_view, laid.scrolled),
-            (
-                self.recent.len()..self.count(),
-                laid.pinned_view,
-                laid.pinned_scrolled,
-            ),
-        ] {
-            let mut y = view.y - of(scrolled);
-
-            for row in rows {
-                let rect = Rect::new(view.x, y, view.width, tall_of(row));
-
-                y = rect.bottom();
-
-                if rect.bottom() > view.y && rect.y < view.bottom() {
-                    laid.rows.push(Row { row, rect });
-                }
+            if rect.bottom() <= list.view.y || rect.y >= list.view.bottom() {
+                continue;
             }
+
+            let rect = if self.is_open(row) {
+                Rect {
+                    y: rect.y + of(AROUND_THE_OPEN),
+                    height: rect.height - 2.0 * of(AROUND_THE_OPEN),
+                    ..rect
+                }
+            } else {
+                rect
+            };
+
+            laid.rows.push(Row {
+                row,
+                rect,
+                quick: quick_in(rect, measure),
+            });
         }
 
-        let row_middle = laid
-            .rows
-            .iter()
-            .find(|row| row.row == self.chosen)
-            .map(|row| row.rect.y + row.rect.height / 2.0);
+        let open = laid.rows.iter().find(|row| self.is_open(row.row));
 
-        if self.look.is_some() || self.edit.is_some() {
-            laid.preview = self.preview_beside(card, row_middle, whole, measure);
-        } else if self.bar.is_some()
-            && let Some(row_middle) = row_middle
-        {
-            laid.bar = self.bar_beside(card, row_middle, whole, measure);
-        }
-
+        laid.open = open
+            .zip(contents)
+            .map(|(row, contents)| Open::laid(self, (row.row, row.rect), contents, measure));
+        laid.preview = self.looked_at_beside(laid.card, &laid.rows, whole, measure);
         laid
     }
 
-    fn bar_beside(
-        &self,
-        card: Rect,
-        row_middle: f32,
-        whole: Rect,
-        measure: &Measure,
-    ) -> Option<Bar> {
+    fn lay_the_head(&self, laid: &mut Layout, measure: &Measure) {
         let of = |length: f32| measure.of(length).round();
 
-        let deeds = self.deeds(self.chosen);
-
-        if deeds.is_empty() {
-            return None;
-        }
-
-        let wide = of(6.0) + of(32.0) * deeds.len() as f32;
-        let tall = of(38.0);
-        let x = if card.right() + of(BETWEEN) + wide <= whole.right() - of(EDGE) {
-            card.right() + of(BETWEEN)
-        } else {
-            card.x - of(BETWEEN) - wide
-        };
-
-        let rect = Rect::new(
-            x,
-            (row_middle - tall / 2.0)
-                .round()
-                .min(whole.bottom() - of(EDGE) - tall),
-            wide,
-            tall,
-        );
-        let buttons = deeds
-            .into_iter()
-            .enumerate()
-            .map(|(place, deed)| {
-                let button = Rect::new(
-                    rect.x + of(4.0) + of(32.0) * place as f32,
-                    rect.y + of(4.0),
-                    of(30.0),
-                    of(30.0),
-                );
-
-                (deed, button)
-            })
-            .collect();
-
-        Some(Bar { rect, buttons })
-    }
-
-    fn preview_beside(
-        &self,
-        card: Rect,
-        row_middle: Option<f32>,
-        whole: Rect,
-        measure: &Measure,
-    ) -> Option<Preview> {
-        const TALLEST_BODY: f32 = 248.0;
-        const SHORTEST_BODY: f32 = 60.0;
-        const COLOUR: f32 = 110.0;
-
-        let of = |length: f32| measure.of(length).round();
-
-        let kept = self.at(self.chosen)?;
-        let across = of(PREVIEW_WIDE - 2.0 * PREVIEW_AROUND);
-        let lines_tall = |count: usize| count as f32 * PREVIEW_LINE + 2.0 * PREVIEW_AROUND;
-        let pictured = |picture: &Picture| {
-            let (width, height) = (
-                picture.size.width.max(1) as f32,
-                picture.size.height.max(1) as f32,
-            );
-
-            let scale = (across / width)
-                .min(of(TALLEST_BODY - 2.0 * PREVIEW_AROUND) / height)
-                .min(measure.scale);
-
-            height * scale / measure.scale + 2.0 * PREVIEW_AROUND
-        };
-        let larger = self
-            .look
-            .as_ref()
-            .and_then(|look| look.large.as_ref())
-            .filter(|(copied, _)| *copied == kept.copied)
-            .map(|(_, picture)| picture);
-
-        let (content, wanted) = if self.edit.is_some() {
-            (Body::Editor, EDITOR)
-        } else if let Some(seen) = kept.what.seen() {
-            let picture = larger.unwrap_or(&seen.large);
-
-            (Body::Picture(picture.clone()), pictured(picture))
-        } else {
-            match &*kept.what {
-                What::Text(written) => match written.sort {
-                    Sort::Code(_) => {
-                        let lines: Vec<String> = written
-                            .whole
-                            .lines()
-                            .take(MOST_LINES)
-                            .map(|line| line.chars().take(LONGEST_LINE).collect())
-                            .collect();
-                        let tall = lines_tall(lines.len());
-
-                        (Body::Code(lines), tall)
-                    }
-
-                    Sort::Colour(_) => (Body::Colour, COLOUR),
-
-                    Sort::Short | Sort::Long | Sort::Link => {
-                        let lines = wrapped_lines(&written.whole, across, measure);
-                        let tall = lines_tall(lines.len());
-
-                        (Body::Words(lines), tall)
-                    }
-                },
-
-                What::Files { names, .. } => (Body::Names(names.clone()), lines_tall(names.len())),
-
-                What::Picture { .. } | What::Other { .. } => {
-                    let lines = vec![kept.what.name()];
-
-                    (Body::Words(lines), lines_tall(1))
-                }
-            }
-        };
-        let shown = if self.edit.is_some() {
-            EDITOR
-        } else {
-            wanted.clamp(SHORTEST_BODY, TALLEST_BODY)
-        };
-
-        let panel = beside_the_card(
-            card,
-            row_middle.unwrap_or(card.y + card.height / 2.0),
-            preview_tall(shown),
-            whole,
-            measure,
-        );
-        let head = Rect::new(panel.x, panel.y, panel.width, of(PREVIEW_HEAD));
-
-        let body = Rect::new(panel.x, head.bottom() + of(1.0), panel.width, of(shown));
-        let foot = Rect::new(
-            panel.x,
-            body.bottom() + of(1.0),
-            panel.width,
-            of(PREVIEW_FOOT),
+        let head = Rect::new(
+            laid.card.x + of(BESIDE),
+            laid.card.y + of(7.0),
+            laid.card.width - 2.0 * of(BESIDE),
+            of(32.0),
         );
 
-        let (first, second) = if self.edit.is_some() {
-            (common::save(), Some(common::cancel()))
-        } else {
-            (
-                common::paste(),
-                Deed::PastePlain
-                    .can_be_done_with(kept)
-                    .then_some(words::plain_text()),
-            )
-        };
-        let button = |name: &str, x: f32| {
-            let wide = measure.width_as(Size::Plain, true, name).ceil() + of(26.0);
+        laid.sweep = (self.field.text.is_empty() && self.can_be_swept()).then(|| {
+            let wide = of(10.0 + 13.0 + 6.0 + 10.0)
+                + measure.width_in(Size::Small, words::clear_all()).ceil();
 
-            Rect::new(x, foot.y + of(8.0), wide, of(30.0))
-        };
-
-        let paste = button(first, foot.x + of(8.0));
-        let plain = second.map(|name| button(name, paste.right() + of(8.0)));
-        let close = self.edit.is_none().then(|| {
-            let wide = measure.width_in(Size::Small, words::left_closes()).ceil() + of(8.0);
-
-            Rect::new(
-                foot.right() - of(4.0) - wide,
-                foot.y + of(8.0),
-                wide,
-                of(30.0),
-            )
+            Rect::new(head.right() - wide, head.y, wide, head.height)
         });
-        let most = if self.edit.is_some() {
-            0.0
-        } else {
-            (wanted - shown).max(0.0)
-        };
 
-        Some(Preview {
-            card: panel,
-            head,
-            body,
-            foot,
-            content,
-            scrolled: self
-                .look
-                .as_ref()
-                .map_or(0.0, |look| look.scrolled.clamp(0.0, most)),
-            most,
-            paste,
-            plain,
-            close,
-        })
+        let field = Rect {
+            width: head.width - laid.sweep.map_or(0.0, |sweep| sweep.width + of(6.0)),
+            ..head
+        };
+        let wide = of(9.0 + 4.0 + 11.0 + 7.0)
+            + measure
+                .width_in(Size::Small, self.name_of_the_kind())
+                .ceil();
+
+        laid.filter = Some(Rect::new(
+            field.right() - of(3.0) - wide,
+            field.y + of(3.0),
+            wide,
+            field.height - 2.0 * of(3.0),
+        ));
+        laid.field = Some(field);
     }
 
     pub fn keep_in_sight(&mut self, whole: Rect, measure: &Measure) {
-        let is_pinned = self.chosen >= self.recent.len();
-        let first = if is_pinned { self.recent.len() } else { 0 };
-        let above: f32 = (first..self.chosen).map(|row| self.row_tall(row)).sum();
-        let below = above + self.row_tall(self.chosen);
-        let laid = self.laid(whole, measure);
+        let contents = self.contents(measure);
+        let frame = self.frame(contents.as_ref().map(Contents::whole_tall));
+        let mut placed = frame.placed(whole, measure);
 
-        let (view, scrolled) = if is_pinned {
-            (laid.pinned_view, &mut self.pinned_scrolled)
+        frame.brings_into_sight(self.chosen, &mut placed, measure);
+
+        let (list, scrolled) = if self.chosen < self.recent.len() {
+            (placed.recent, &mut self.scrolled)
         } else {
-            (laid.recent_view, &mut self.scrolled)
+            (placed.pinned, &mut self.pinned_scrolled)
         };
-        let seen = view.height / measure.scale;
 
-        *scrolled = scrolled.clamp((below - seen).min(above).max(0.0), above);
+        if let Some(list) = list {
+            *scrolled = list.scrolled;
+        }
     }
 
-    pub fn is_cut(&self, row: usize, whole: Rect, measure: &Measure) -> bool {
-        const BESIDE_THE_TEXT: f32 = 100.0;
+    pub fn is_cut(&self, row: usize, measure: &Measure) -> bool {
+        const BESIDE_THE_LINE: f32 = 100.0;
 
         let Some(kept) = self.at(row) else {
             return false;
         };
-        let across = self.laid(whole, measure).recent_view.width - measure.of(BESIDE_THE_TEXT);
         let size = match &*kept.what {
             What::Text(written) if matches!(written.sort, Sort::Code(_)) => Size::Code,
             _ => Size::Plain,
         };
 
-        measure.width_in(size, &kept.what.name()) > across
+        measure.width_in(size, &kept.what.name()) > measure.of(WIDE - BESIDE_THE_LINE)
     }
 }
 
@@ -583,30 +535,16 @@ impl Layout {
         let is_on = |rect: Option<Rect>| rect.is_some_and(|rect| rect.holds(x, y));
 
         if let Some(preview) = &self.preview {
-            let is_edited = matches!(preview.content, Body::Editor);
-
             if preview.paste.holds(x, y) {
-                return if is_edited {
-                    Part::Save
-                } else {
-                    Part::PreviewPaste
-                };
+                return Part::PreviewPaste;
             }
 
             if is_on(preview.plain) {
-                return if is_edited {
-                    Part::Cancel
-                } else {
-                    Part::PreviewPlain
-                };
+                return Part::PreviewPlain;
             }
 
-            if is_on(preview.close) {
+            if preview.close.holds(x, y) {
                 return Part::PreviewClose;
-            }
-
-            if is_edited && preview.body.holds(x, y) {
-                return Part::Editor;
             }
 
             if preview.card.holds(x, y) {
@@ -614,13 +552,13 @@ impl Layout {
             }
         }
 
-        if let Some(bar) = &self.bar {
-            if let Some(place) = bar.buttons.iter().position(|(_, rect)| rect.holds(x, y)) {
-                return Part::Bar(place);
+        if let Some(asked) = &self.asked {
+            if asked.keep.holds(x, y) {
+                return Part::Keep;
             }
 
-            if bar.rect.holds(x, y) {
-                return Part::BesideTheBar;
+            if asked.clear.holds(x, y) {
+                return Part::ClearNow;
             }
         }
 
@@ -628,26 +566,16 @@ impl Layout {
             return Part::Undo;
         }
 
+        if is_on(self.filter) {
+            return Part::Filter;
+        }
+
         if is_on(self.sweep) {
             return Part::Sweep;
         }
 
-        let in_a_view = self.recent_view.holds(x, y) || self.pinned_view.holds(x, y);
-
-        if in_a_view && let Some(row) = self.rows.iter().find(|row| row.rect.holds(x, y)) {
-            return Part::Row(row.row);
-        }
-
-        if let Some(bar) = &self.bar {
-            let (from, to) = if bar.rect.x >= self.card.right() {
-                (self.card.right() - 8.0, bar.rect.x)
-            } else {
-                (bar.rect.right(), self.card.x + 8.0)
-            };
-
-            if Rect::new(from, bar.rect.y, to - from, bar.rect.height).holds(x, y) {
-                return Part::BesideTheBar;
-            }
+        if let Some(part) = self.part_of_a_row(x, y) {
+            return part;
         }
 
         if self.card.holds(x, y) {
@@ -668,10 +596,80 @@ impl Layout {
 
         Part::Outside
     }
+
+    fn part_of_a_row(&self, x: f32, y: f32) -> Option<Part> {
+        let is_in_a_view = [self.recent, self.pinned]
+            .into_iter()
+            .flatten()
+            .any(|list| list.view.holds(x, y));
+        let row = self
+            .rows
+            .iter()
+            .find(|row| is_in_a_view && row.rect.holds(x, y))?;
+        let Some(open) = self.open.as_ref().filter(|open| open.row == row.row) else {
+            let quick = row.quick.iter().find(|(_, rect)| rect.holds(x, y));
+
+            return Some(quick.map_or(Part::Row(row.row), |(quick, _)| {
+                Part::Quick(row.row, *quick)
+            }));
+        };
+
+        if let Some((cancel, save)) = open.answers {
+            return Some(if cancel.holds(x, y) {
+                Part::Cancel
+            } else if save.holds(x, y) {
+                Part::Save
+            } else if open.body.holds(x, y) {
+                Part::Editor
+            } else {
+                Part::Card
+            });
+        }
+
+        let button = open.buttons.iter().position(|(_, rect)| rect.holds(x, y));
+
+        Some(button.map_or(Part::Row(row.row), Part::Button))
+    }
 }
 
-fn whole_pixels(length: f32, scale: f32) -> f32 {
-    (length * scale).floor()
+fn whole_tall_of_an_editor() -> f32 {
+    Contents::of_an_editor().whole_tall()
+}
+
+fn quick_in(row: Rect, measure: &Measure) -> [(Quick, Rect); 3] {
+    const SIDE: f32 = 28.0;
+    const FROM_THE_END: f32 = 2.0;
+
+    let side = measure.of(SIDE).round();
+    let end = row.right() - measure.of(FROM_THE_END).round();
+
+    [(Quick::Pin, 3.0), (Quick::Remove, 2.0), (Quick::Open, 1.0)].map(|(quick, from_the_end)| {
+        let rect = Rect {
+            x: end - side * from_the_end,
+            width: side,
+            ..row
+        };
+
+        (quick, rect.centered(side, side))
+    })
+}
+
+fn asked_in(rect: Rect, measure: &Measure) -> Asked {
+    let of = |length: f32| measure.of(length).round();
+
+    let (tall, end) = (of(28.0), of(8.0));
+    let top = (rect.y + (rect.height - tall) / 2.0).round();
+
+    let clear =
+        of(10.0 + 13.0 + 6.0 + 10.0) + measure.width_in(Size::Small, words::clear_all()).ceil();
+    let keep = 2.0 * of(12.0) + measure.width_in(Size::Small, words::keep_them()).ceil();
+    let clear = Rect::new(rect.right() - end - clear, top, clear, tall);
+
+    Asked {
+        rect,
+        keep: Rect::new(clear.x - of(4.0) - keep, top, keep, tall),
+        clear,
+    }
 }
 
 fn fitting(tall: f32, whole: Rect, measure: &Measure) -> f32 {
@@ -712,59 +710,4 @@ pub fn hung(
         wide,
         tall,
     )
-}
-
-fn preview_tall(body: f32) -> f32 {
-    PREVIEW_HEAD + body + PREVIEW_FOOT + 2.0
-}
-
-fn beside_the_card(card: Rect, middle: f32, tall: f32, whole: Rect, measure: &Measure) -> Rect {
-    let of = |length: f32| measure.of(length).round();
-
-    let edge = of(EDGE_OF_A_PANEL);
-    let wide = of(PREVIEW_WIDE).min(whole.width - 2.0 * edge);
-    let tall = of(tall);
-
-    let x = if card.right() + of(BETWEEN) + wide <= whole.right() - edge {
-        card.right() + of(BETWEEN)
-    } else {
-        card.x - of(BETWEEN) - wide
-    };
-
-    Rect::new(
-        x.max(whole.x + edge),
-        (middle - tall / 2.0)
-            .round()
-            .min(whole.bottom() - edge - tall)
-            .max(whole.y + edge),
-        wide,
-        tall,
-    )
-}
-
-fn wrapped_lines(text: &str, across: f32, measure: &Measure) -> Vec<String> {
-    const MOST_LOOKED_AT: usize = 3000;
-
-    let end = text
-        .char_indices()
-        .nth(MOST_LOOKED_AT)
-        .map_or(text.len(), |(end, _)| end);
-    let mut lines = Vec::new();
-
-    for line in text[..end].lines() {
-        if lines.len() >= MOST_LINES {
-            break;
-        }
-
-        let left = MOST_LINES - lines.len();
-        let wrapped = measure.wrapped(Size::Plain, line, across, left);
-
-        if wrapped.is_empty() {
-            lines.push(String::new());
-        } else {
-            lines.extend(wrapped);
-        }
-    }
-
-    lines
 }

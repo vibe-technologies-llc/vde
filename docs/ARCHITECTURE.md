@@ -142,8 +142,12 @@ small picture and put it in afterwards, so that one on a slow drive holds up not
 once the overlay is gone it strikes the keys for the window below, as soon as that has answered a ping, since many programs
 hear no key before they know that they are typed into.
 
-**The list of what was copied opens where the pointer is**, one line for each, and is drawn by `vde-clipboard` itself, as
-it is like nothing the toolkit has. With what is copied the compositor says which program was typed into, over
+**The list of what was copied opens where the pointer is**, one line for each and the chosen one unfolded into a card with
+its contents and what can be done with it, and is drawn by `vde-clipboard` itself, as it is like nothing the toolkit has.
+What was copied and what is pinned are two lists with one row chosen in both together. One ground glides to the chosen row
+and grows to its card, and what the card holds is clipped to it, so nothing stands where the card has not come yet. A press
+on one of the buttons that appear beside a row counts only once the pointer was over the row long enough to see them.
+With what is copied the compositor says which program was typed into, over
 `vde_copies_v1` and so to parts of the shell alone, and nothing where none was. Which program and when are held in memory,
 and of what is pinned only when that was is written down. While Super has been held since Super+V, V is typed into the list
 rather than closing it, and letting go of Super pastes what was walked to.

@@ -14,10 +14,11 @@ impl<M: Clone> Pen<'_, '_, M> {
         island: Option<Rect>,
         who: u64,
     ) {
-        let is_its_own_card = matches!(
-            afloat.inner.bare(),
-            Element::Bar(_) | Element::Zoom(_) | Element::Floating(..)
-        );
+        let is_its_own_card = match afloat.inner.bare() {
+            Element::Bar(_) | Element::Zoom(_) | Element::Floating(..) => true,
+            Element::AtMost(_, inner) => matches!(inner.bare(), Element::Editor(_)),
+            _ => false,
+        };
         let around = if is_its_own_card {
             0.0
         } else {
