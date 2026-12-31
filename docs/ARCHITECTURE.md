@@ -1807,6 +1807,8 @@ those in a sandbox. No keyring of another desktop is started or asked.
 - **It is one sealed file**, `~/.local/share/vde/secrets`: XChaCha20-Poly1305 under a key of chance, and that key under one made from the password by
   Argon2id. All keyrings in it open and lock together. In front of what is sealed stand only numbers and keyed marks of what the entries are
   found by, so that a program that looks for its password while all is locked learns that it is there and waits, and does not make a new one.
+  The key of the marks lies beside them, as it has to be there before the password is. So who has the file can count the entries and try out whether one is kept for
+  an address or a name they guess, but learns no secret by it.
 - **It is written whole beside the old one**, brought to the disk and then put in its place. The file of the day before stays next to it. One that is
   damaged, or of a newer VDE, is never written over.
 - **The password of the login opens it.** `vde-dm` holds that password for two minutes at most and hands over not it but the key made of it, once,

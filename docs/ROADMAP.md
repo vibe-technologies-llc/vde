@@ -16,7 +16,26 @@ seen answer sooner goes first.
 
 Found by reading the code, not by running it: each begins with a test that shows it.
 
+- [S] `vde-disks`: an unlocked encrypted partition made as small as is offered can lose all its files. Where that size is no more than the head of its lock, what is left for
+  the files comes out as 0, which UDisks takes for "as large as can be": nothing shrinks, and then the partition is cut. Refused in `vde-drives` (`deed.rs`, `resized`), and
+  the least that is offered counts the head in (`asking.rs`).
+- [M] `vde-disks`: the partitions below LVM and RAID, and those of ZFS, are not known to hold the system that runs, so formatting and removing them is offered, and only the kernel or UDisks may
+  still refuse. What holds a mounted system or its swap is followed down through `/sys/class/block/*/holders` and what UDisks says, and its disk with it (`disk.rs`, `is_of_the_machine`).
 - [S] A film made smaller for its viewer (`film.slang`) mixes its texels before they are decoded, so fine detail comes out too dark in it.
+- [S] `vde-files`: something that cannot be put into the bin is judged by the folder that is looked at and not by where it lies. While a share is shown, a file of this computer that needs
+  the administrator is offered to be deleted for good, and the other way round (`doing.rs`).
+- [S] `vde-files`: of two copies begun one right after the other that both find files of the same names, the second is dropped without a word while the first is asked about. It waits its turn.
+- [S] `vde-files`: an address such as `smb://box/share/a%2f..%2f..%2fetc` leaves the share and opens a folder of this computer, as it is cut at `/` before its letters are read and not after
+  (`vde-shares`, `address.rs`). `computer.rs` does it rightly.
+- [S] `vde-files`: numbering from a number beyond 2^64, or right below, stops the program or starts again at 0, as it is not checked (`renaming.rs`).
+- [S] `vde-disks`: a drive opened as the machine starts lies in `/mnt` under its name, unchecked: `..` leads out of `/mnt`, and two that are called alike, as Windows calls all its own "Basic data
+  partition", get one folder between them. Nothing without a UUID is written either (`begins.rs`).
+- [S] `vde-disks`: a drive saved with gaps takes the place of the earlier, whole picture of it at once. The new one stays beside it until the person has said so, and a drive that gives nothing any
+  more is given up instead of being filled with zeros to its end (`image.rs`).
+- [S] `vde-view`: a picture cropped in place goes to the bin before the new one stands. If that fails the old one is brought back, a file that came there meanwhile is not written over,
+  what was begun is taken away, and owner and extended attributes are kept, as turning does (`cropping.rs`, `turning/replacing.rs`).
+- [S] A made-up ZIP that gives its number of entries as 1 and its place as "elsewhere" passes the limit on entries, as only the number is looked at (`vde-packing`, `zipped.rs`). A WIM that
+  gives the size of its table has up to that much memory set aside, of gigabytes (`vde-drives`, `wim.rs`).
 - [M] The media controls: players are asked one after the other, each for up to four seconds, so one that hangs holds up what is shown and every press of play and pause. They are asked at
   once, no more of them than are shown, one that did not answer is left for a while, and a press waits for none (`vde-status`, `playing.rs`).
 - [S] The icons of programs in the panel: one that does not answer a press within two seconds is taken for good for one that has only a menu. Only an answer that it knows no `Activate`
@@ -43,6 +62,19 @@ the settings say so. For one in a sandbox it is a wall.
 
 - [S] Notifying, hanging up a wallpaper, running unseen and hearing keys everywhere are said for each program in one place with its other permissions, where each is
   asked for or set on its own now.
+- [S] The keyring: programs that cannot be told, such as `python -c`, all go by the name `?`, so each reads and changes what the others kept, and "always" said to one is said to all.
+  `?` is nobody: it is asked about each time, and always is not offered (`vde-vault`, `content.rs`; `vde-secrets`, `askers.rs`).
+- [S] `vde-portal`: beginning with the session is set for whoever asks on the bus, with any command, though nobody is asked. Only the portal may, as with pictures (`background.rs`).
+- [S] `vde-portal`: "Allow" on a notice about a refused permission is believed from anyone who says on the bus that it was pressed, and so is "Open" for a drive. Who sent it is looked
+  at, as `notification.rs` does (`refusals.rs`, `plugged.rs`). A hold that keeps the screen lit is let go of only by who has it (`awake.rs`).
+- [S] The portal is known by the name of its file and by its being root's, which a program in a mount namespace of its own can give to `python`. Its folder and namespace are looked at too, as
+  `kin.rs` does, tried with the units of several distributions (`vde-kin`, `is_the_portal`).
+- [S] The keyring: names and attributes of all entries, such as who logs in where, are read by every program on the bus and called out at each change, even by one that is refused all. They are not
+  called out, and a program that is refused is told nothing. What `libsecret` needs to find an entry is tried first.
+- [S] The keyring: any program renames a keyring or removes an empty one without a question, and one alone can fill all 200 places.
+- [S] `vde-keyring` can be looked into by the person's other programs for as long as the keeper does not answer, as it opens itself to be known and closes only after an answer. It closes
+  whatever comes of it (`keeper.rs`).
+- [S] A wallpaper that a program offers is copied whatever it is. Only a file, and of no more than a picture may have, and other questions do not wait for the copy (`vde-portal`, `wall.rs`).
 - [S] A program in a sandbox can write over and take away the notifications of others by their number, since nobody looks at whose they are. It gets only its own; a program outside one goes on
   as now, as `notify-send -r` comes under a new name each time. Names of senders are kept without bound and the list read anew for each new one, once 200 are known.
 - [S] Permissions seen to work with a panel, a dock and an automation tool of others, and which of them are so bound to a program that it is no use without them that they are
