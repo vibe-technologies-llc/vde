@@ -1,13 +1,12 @@
 use std::{
-    fs::{self, File, OpenOptions},
-    io::{self, Write},
-    os::unix::fs::OpenOptionsExt,
+    fs, io,
     path::{Path, PathBuf},
     process,
+    sync::atomic::{AtomicU64, Ordering},
 };
 
 use vde_core::Rect;
-use vde_picture::Coding;
+use vde_picture::{Coding, written_like};
 use vde_work::{Bin, Done, Going, Work};
 
 use crate::{
@@ -51,7 +50,7 @@ fn beside(path: &Path, picture: &[u8]) -> Result<PathBuf> {
 
         let copy = path.with_file_name(file_name);
 
-        match written(&copy, picture, path) {
+        match written_like(&copy, path, picture) {
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
             Err(source) => return Err(Error::NotWritten { path: copy, source }),
             Ok(()) => return Ok(copy),
@@ -70,51 +69,50 @@ fn in_place_of(path: &Path, picture: &[u8], bin: &Bin) -> Result<Saved> {
         source,
     };
     let aim = fs::canonicalize(path).map_err(failed)?;
-    let part = aim.with_file_name(format!(".vde-crop-{}", process::id()));
+    let part = part_beside(&aim);
 
-    written(&part, picture, &aim).map_err(failed)?;
+    written_like(&part, &aim, picture).map_err(failed)?;
 
-    let outcome = Work::Bin(vec![aim.clone()]).done_by(bin, &Going::new(|_| {}));
+    let binned = Work::Bin(vec![aim.clone()]).done_by(bin, &Going::new(|_| {}));
 
-    if let Some(trouble) = outcome.failed.into_iter().next() {
+    if let Some(trouble) = binned.failed.into_iter().next() {
         let _ = fs::remove_file(&part);
 
         return Err(Error::NotBinned { trouble });
     }
 
-    fs::hard_link(&part, &aim)
-        .and_then(|()| fs::remove_file(&part))
-        .or_else(|_| fs::rename(&part, &aim))
-        .map_err(failed)?;
+    put_where_it_was(&part, &aim, &binned.done, bin)?;
 
     Ok(Saved {
         path: path.to_path_buf(),
-        before: Some(outcome.done),
+        before: Some(binned.done),
     })
 }
 
-fn written(path: &Path, picture: &[u8], like: &Path) -> io::Result<()> {
-    const ONLY_THE_OWNER: u32 = 0o600;
-
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(ONLY_THE_OWNER)
-        .open(path)?;
-
-    let put = fill(&mut file, picture, like);
-
-    if put.is_err() {
-        let _ = fs::remove_file(path);
+fn put_where_it_was(part: &Path, aim: &Path, binned: &[Done], bin: &Bin) -> Result<()> {
+    let put = Work::Rename {
+        path: part.to_path_buf(),
+        name: aim.file_name().unwrap_or_default().to_owned(),
     }
+    .done_by(bin, &Going::new(|_| {}));
 
-    put
+    let Some(trouble) = put.failed.into_iter().next() else {
+        return Ok(());
+    };
+
+    Work::Undo(binned.to_vec()).done_by(bin, &Going::new(|_| {}));
+
+    let _ = fs::remove_file(part);
+
+    Err(Error::NotPutInPlace { trouble })
 }
 
-fn fill(file: &mut File, picture: &[u8], like: &Path) -> io::Result<()> {
-    file.write_all(picture)?;
-    file.set_permissions(fs::metadata(like)?.permissions())?;
-    file.sync_all()
+fn part_beside(aim: &Path) -> PathBuf {
+    static NUMBER: AtomicU64 = AtomicU64::new(0);
+
+    let number = NUMBER.fetch_add(1, Ordering::Relaxed);
+
+    aim.with_file_name(format!(".vde-crop-{}-{number}", process::id()))
 }
 
 #[cfg(test)]
@@ -125,7 +123,7 @@ mod tests {
     use vde_picture::Coding;
     use vde_work::{Bin, Going, Work};
 
-    use super::saved;
+    use super::{put_where_it_was, saved};
     use crate::{crop::Keeps, scratch::Scratch};
 
     fn size_of(path: &std::path::Path) -> Option<(u32, u32)> {
@@ -176,5 +174,29 @@ mod tests {
                 .count(),
             0
         );
+    }
+    #[test]
+    fn a_picture_that_cannot_be_put_in_place_brings_the_old_one_back_and_spares_what_came_there() {
+        let scratch = Scratch::new("crop-spares");
+        let aim = scratch.picture("wide.png", (40, 20));
+        let part = scratch.picture(".vde-crop-part", (10, 8));
+        let bin = Bin::at(scratch.at("bin"));
+
+        let binned = Work::Bin(vec![aim.clone()]).done_by(&bin, &Going::new(|_| {}));
+
+        fs::write(&aim, "came meanwhile").unwrap();
+
+        let put = put_where_it_was(&part, &aim, &binned.done, &bin);
+        let pictures: Vec<_> = fs::read_dir(scratch.at(""))
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.is_file() && *path != aim)
+            .collect();
+
+        assert!(put.is_err());
+        assert_eq!(fs::read(&aim).unwrap(), b"came meanwhile");
+        assert!(!part.exists());
+        assert_eq!(pictures.len(), 1, "{pictures:?}");
+        assert_eq!(size_of(&pictures[0]), Some((40, 20)));
     }
 }

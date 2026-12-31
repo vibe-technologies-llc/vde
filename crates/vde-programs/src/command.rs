@@ -21,6 +21,31 @@ use crate::{
 
 const APART: [&str; 3] = ["/usr/bin/setsid", "--fork", "--"];
 
+enum Given<'a> {
+    Files(&'a [PathBuf]),
+    Address(&'a str),
+}
+
+impl Given<'_> {
+    const fn files(&self) -> &[PathBuf] {
+        match self {
+            Self::Files(files) => files,
+            Self::Address(_) => &[],
+        }
+    }
+
+    fn addresses(&self) -> Vec<OsString> {
+        match self {
+            Self::Files(files) => files
+                .iter()
+                .map(|file| OsString::from(address_of(file)))
+                .collect(),
+
+            Self::Address(address) => vec![OsString::from(address)],
+        }
+    }
+}
+
 pub fn start(entry: &Entry, environment: &[(&str, String)]) -> Result<()> {
     open(entry, &[], environment)
 }
@@ -89,17 +114,7 @@ pub fn open_the_drive(device: &Path, environment: &[(&str, String)]) -> Result<(
 }
 
 pub fn visit(entry: &Entry, address: &str, environment: &[(&str, String)]) -> Result<()> {
-    let takes_an_address = entry.command.contains("%u") || entry.command.contains("%U");
-    let command = if takes_an_address {
-        entry.command.clone()
-    } else {
-        format!("{} %u", entry.command)
-    };
-    let mut words = words_of(&command, &entry.name, &[]);
-
-    words.push(OsString::from(address));
-
-    let mut child = spawned(entry, words, environment)?;
+    let mut child = spawned(entry, words_to_visit(entry, address), environment)?;
     let id = entry.id.clone();
 
     thread::spawn(move || {
@@ -107,6 +122,17 @@ pub fn visit(entry: &Entry, address: &str, environment: &[(&str, String)]) -> Re
         child.wait()
     });
     Ok(())
+}
+
+fn words_to_visit(entry: &Entry, address: &str) -> Vec<OsString> {
+    let given = Given::Address(address);
+    let takes_an_address = entry.command.contains("%u") || entry.command.contains("%U");
+
+    if takes_an_address {
+        words_given(&entry.command, &entry.name, &given)
+    } else {
+        words_given(&format!("{} %u", entry.command), &entry.name, &given)
+    }
 }
 
 fn begun(entry: &Entry, files: &[PathBuf], environment: &[(&str, String)]) -> Result<Child> {
@@ -230,6 +256,10 @@ fn folder_for(entry: &Entry) -> Option<PathBuf> {
 }
 
 pub(crate) fn words_of(command: &str, name: &str, files: &[PathBuf]) -> Vec<OsString> {
+    words_given(command, name, &Given::Files(files))
+}
+
+fn words_given(command: &str, name: &str, given: &Given<'_>) -> Vec<OsString> {
     let mut words: Vec<OsString> = Vec::new();
     let mut word: Option<String> = None;
     let mut is_quoted = false;
@@ -254,16 +284,10 @@ pub(crate) fn words_of(command: &str, name: &str, files: &[PathBuf]) -> Vec<OsSt
             '%' if !is_quoted => match letters.next() {
                 Some('%') => word.get_or_insert_default().push('%'),
                 Some('c') => word.get_or_insert_default().push_str(name),
-                Some('f') => words.extend(files.first().map(OsString::from)),
-                Some('F') => words.extend(files.iter().map(OsString::from)),
-
-                Some('u') => {
-                    words.extend(files.first().map(|file| OsString::from(address_of(file))))
-                }
-
-                Some('U') => {
-                    words.extend(files.iter().map(|file| OsString::from(address_of(file))))
-                }
+                Some('f') => words.extend(given.files().first().map(OsString::from)),
+                Some('F') => words.extend(given.files().iter().map(OsString::from)),
+                Some('u') => words.extend(given.addresses().into_iter().next()),
+                Some('U') => words.extend(given.addresses()),
 
                 _ => {}
             },
@@ -283,7 +307,7 @@ mod tests {
         time::Duration,
     };
 
-    use super::{begun, found, words_of};
+    use super::{begun, found, words_of, words_to_visit};
     use crate::{
         entry::{Entry, Group, Kind},
         error::Error,
@@ -359,6 +383,23 @@ mod tests {
                 OsString::from(&raw),
             ]
         );
+    }
+
+    #[test]
+    fn an_address_stands_where_the_command_has_room_for_it_and_else_at_its_end() {
+        const ADDRESS: &str = "https://example.org/a b";
+
+        for (command, words) in [
+            (
+                "flatpak run org.example.App @@u %u @@",
+                vec!["flatpak", "run", "org.example.App", "@@u", ADDRESS, "@@"],
+            ),
+            ("browser %U --new", vec!["browser", ADDRESS, "--new"]),
+            ("browser --new", vec!["browser", "--new", ADDRESS]),
+            ("browser %f", vec!["browser", ADDRESS]),
+        ] {
+            assert_eq!(words_to_visit(&entry(command), ADDRESS), words, "{command}");
+        }
     }
 
     #[test]

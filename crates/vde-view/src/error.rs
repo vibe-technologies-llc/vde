@@ -36,6 +36,8 @@ pub enum Error {
     },
     #[error("{}", trouble.told)]
     NotBinned { trouble: vde_work::Trouble },
+    #[error("{}", trouble.told)]
+    NotPutInPlace { trouble: vde_work::Trouble },
     #[error("{}", words::could_not_turn())]
     NotTurned {
         #[source]

@@ -21,7 +21,7 @@ use futures_core::Stream;
 use parking_lot::Mutex;
 use vde_aloud::{Act, Aloud, Node, Program, Role};
 use vde_core::{Key, Modifiers, Secret};
-use vde_widgets::{Measure, Rect};
+use vde_widgets::{Measure, Question, Rect};
 use zbus::{
     Connection, Message as Sent, MessageStream, OwnedObjectPath, OwnedVariant, Variant, block_on,
     connection::Builder,
@@ -31,10 +31,10 @@ use zbus::{
 
 use crate::{
     app::{App, Voiced},
-    desk::Desk,
+    desk::{Desk, Wish},
     element::{Element, Item, Many, SecretTyping, Tone},
     face::{
-        Face,
+        Face, Over,
         tests::{face, press},
     },
     listening::Listening,
@@ -922,4 +922,45 @@ fn what_is_hushed_is_on_the_screen_and_is_said_as_something_else() {
 
     assert!(told.contains("Shown, not told"), "{told}");
     assert!(!told.contains("Zq7"), "{told}");
+}
+
+#[test]
+fn the_title_bar_is_out_of_reach_while_a_question_lies_over_the_window() {
+    let mut face = face(Account::default());
+
+    face.is_told_of_the_screen_reader(true);
+    face.settle(Instant::now());
+
+    let close_of = |face: &Face<Account>| {
+        let heard = face.heard(true);
+        let bar = every_node(&heard.window)
+            .into_iter()
+            .find(|node| node.role == Role::ToolBar)
+            .unwrap();
+        let close = bar.children.last().unwrap();
+
+        (close.acts.press, heard.does.get(&close.id).copied())
+    };
+    let (can_be_pressed, does) = close_of(&face);
+    let does = does.unwrap();
+
+    assert!(can_be_pressed);
+
+    face.over = Some(Over::Question(Question::new(
+        "Sure?".to_owned(),
+        String::new(),
+        "Yes",
+        Told::Save,
+    )));
+
+    assert_eq!(close_of(&face), (false, None));
+
+    face.does(does, Act::Press, Instant::now());
+
+    assert!(!face.wishes().contains(&Wish::Close));
+
+    face.over = None;
+    face.does(does, Act::Press, Instant::now());
+
+    assert!(face.wishes().contains(&Wish::Close));
 }

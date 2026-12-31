@@ -33,16 +33,20 @@ impl Address {
             Some((person, host)) => (person.split(':').next(), host),
             None => (None, host),
         };
-        let mut parts = path.split('/').filter(|part| !part.is_empty());
 
-        let share = parts.next().map(plain);
-        let below: PathBuf = parts.map(plain).filter(|part| part != "..").collect();
+        let path = plain(path);
+        let mut parts = path
+            .split('/')
+            .filter(|part| !matches!(*part, "" | "." | ".."));
+
+        let share = parts.next().map(str::to_owned);
+        let below: PathBuf = parts.collect();
         let is_a_host = !host.is_empty()
             && host
                 .chars()
                 .all(|letter| letter.is_alphanumeric() || "-._:[]".contains(letter));
 
-        is_a_host.then(|| Self {
+        (is_a_host && !path.contains('\0')).then(|| Self {
             host: host.to_owned(),
             share,
             below,
@@ -125,13 +129,21 @@ mod tests {
             "smb:///share",
             "smb://a b/c",
             "ftp://box",
+            "smb://box/share/a%00b",
         ] {
             assert_eq!(Address::read(text), None, "{text}");
         }
 
-        assert_eq!(
-            Address::read("smb://box/s/../../etc").unwrap().below,
-            PathBuf::from("etc")
-        );
+        for text in [
+            "smb://box/s/../../etc",
+            "smb://box/s/%2e%2e/./etc",
+            "smb://box/s/..%2f..%2fetc",
+            "smb://box/s%2F..%2F%2Fetc",
+        ] {
+            let read = Address::read(text).unwrap();
+
+            assert_eq!(read.share.as_deref(), Some("s"), "{text}");
+            assert_eq!(read.below, PathBuf::from("etc"), "{text}");
+        }
     }
 }

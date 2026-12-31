@@ -316,6 +316,10 @@ impl<A: App> Face<A> {
             .flatten(),
         );
 
+        if self.is_covered() {
+            all.iter_mut().for_each(Built::is_made_inert);
+        }
+
         let mut bar = Node::of(named("the title bar"), Role::ToolBar).named(words::title_bar());
 
         bar.bounds = bounds_of(chrome.whole);
@@ -582,9 +586,12 @@ impl<A: App> Face<A> {
             Does::Deed(who) => self.does_on_a_target(who, act, now),
             Does::Choice(who, place) => self.does_on_a_choice(who, place, &act, now),
             Does::Item(list, at) => self.does_on_an_item(list, at, &act, now),
-            Does::Part(part) if act == Act::Press => self.does_on_a_part(part, now),
 
-            Does::Tab(tab) if act == Act::Press => {
+            Does::Part(part) if act == Act::Press && !self.is_covered() => {
+                self.does_on_a_part(part, now);
+            }
+
+            Does::Tab(tab) if act == Act::Press && !self.is_covered() => {
                 self.ask_for_a_tab(TabAsked::Focus(tab), now);
             }
 

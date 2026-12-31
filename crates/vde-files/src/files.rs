@@ -1271,7 +1271,7 @@ impl App for Files {
             _ if is_open => {}
             view::NAMING => self.doing.naming = None,
             view::RENAMING => self.doing.renaming = None,
-            view::CLASHING => self.doing.clashing = None,
+            view::CLASHING => self.ask_about_the_next_clash(desk),
             view::UNLOCKING => self.plugged.close_the_lock(),
             view::VISITING if desk.is_taken_away() => self.shares.put_the_visit_aside(),
             view::VISITING => self.shares.close_the_door(),

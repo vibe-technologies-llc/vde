@@ -41,6 +41,6 @@ pub use crate::{
     round::round,
     shot::{Shot, Taken, shot, shot_in},
     turn::Side,
-    turning::turn_the_file,
+    turning::{turn_the_file, written_like},
     written::{Format, write_a_png, write_an_opaque_png},
 };

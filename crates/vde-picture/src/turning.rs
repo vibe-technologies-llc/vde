@@ -10,6 +10,7 @@ use std::{
     path::Path,
 };
 
+pub use self::replacing::written_like;
 use crate::{
     error::{Error, Result},
     outside,

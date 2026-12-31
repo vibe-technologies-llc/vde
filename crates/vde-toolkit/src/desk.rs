@@ -347,6 +347,10 @@ impl<M> Desk<M> {
         self.asked.is_some()
     }
 
+    pub const fn question(&self) -> Option<&Question<M>> {
+        self.asked.as_ref()
+    }
+
     pub fn wishes(&self) -> &[Wish] {
         &self.wishes
     }

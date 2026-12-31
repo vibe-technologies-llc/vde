@@ -16,18 +16,7 @@ seen answer sooner goes first.
 
 Found by reading the code, not by running it: each begins with a test that shows it.
 
-- [S] `vde-files`: something that cannot be put into the bin is judged by the folder that is looked at and not by where it lies. While a share is shown, a file of this computer that needs
-  the administrator is offered to be deleted for good, and the other way round (`doing.rs`).
-- [S] `vde-files`: of two copies begun one right after the other that both find files of the same names, the second is dropped without a word while the first is asked about. It waits its turn.
-- [S] `vde-files`: an address such as `smb://box/share/a%2f..%2f..%2fetc` leaves the share and opens a folder of this computer, as it is cut at `/` before its letters are read and not after
-  (`vde-shares`, `address.rs`). `computer.rs` does it rightly.
-- [S] `vde-files`: numbering from a number beyond 2^64, or right below, stops the program or starts again at 0, as it is not checked (`renaming.rs`).
-- [S] `vde-view`: a picture cropped in place goes to the bin before the new one stands. If that fails the old one is brought back, a file that came there meanwhile is not written over,
-  what was begun is taken away, and owner and extended attributes are kept, as turning does (`cropping.rs`, `turning/replacing.rs`).
-- [S] A screen reader can press the buttons and tabs of the title bar while a question or a menu lies over the window, which the pointer cannot, and so close a tab behind the question
-  (`face/heard.rs`, `Does::Part` and `Does::Tab`). They are said to be out of reach then.
-- [S] A link opened by a program whose `Exec` has words after `%u`, as all of Flatpak do (`@@u %u @@`), is put at the end instead of where `%u` stands (`vde-programs`, `visit`).
-- [S] What VDE keeps in files of its own is written anew with the usual permissions, so settings a person closed to others are open again after the next change (`vde-config`, `replaced`).
+Nothing is known now.
 
 ## 2. What programs may do
 

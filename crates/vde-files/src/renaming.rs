@@ -148,9 +148,11 @@ impl Renaming {
     fn name_them(&mut self) {
         let [one, other] = &self.typed[self.by as usize];
 
+        const LARGEST: f64 = 1e15;
+
         let first = numbers()
             .read(other)
-            .filter(|first| *first >= 0.0 && first.fract() == 0.0)
+            .filter(|first| (0.0..=LARGEST).contains(first) && first.fract() == 0.0)
             .map(|first| first as u64);
         let digits = first.map_or(0, |first| {
             (first + self.named.len().saturating_sub(1) as u64)
@@ -501,6 +503,31 @@ mod tests {
         renaming.is_typed(1, "x".to_owned());
 
         assert!(!renaming.is_ready());
+    }
+
+    #[test]
+    fn a_number_too_large_to_count_on_from_is_not_taken() {
+        let mut renaming = Renaming::of(&listing(&["b.jpg", "a.png"], 2));
+
+        renaming.is_by(By::Numbering);
+        renaming.is_typed(0, "Sea".to_owned());
+
+        for number in [
+            "18446744073709551615",
+            "18446744073709551616",
+            &"9".repeat(40),
+        ] {
+            renaming.is_typed(1, number.to_owned());
+
+            assert!(!renaming.is_ready(), "{number}");
+        }
+
+        renaming.is_typed(1, "999999999999999".to_owned());
+
+        assert_eq!(
+            named(&renaming),
+            ["Sea 0999999999999999.jpg", "Sea 1000000000000000.png"]
+        );
     }
 
     #[test]

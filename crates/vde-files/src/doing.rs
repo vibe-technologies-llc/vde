@@ -1,5 +1,5 @@
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, VecDeque},
     ffi::{OsStr, OsString},
     os::unix::ffi::{OsStrExt, OsStringExt},
     path::{Path, PathBuf},
@@ -113,6 +113,7 @@ pub struct Doing {
     pub running: Vec<Running>,
     pub looking: Vec<Looking>,
     pub clashing: Option<Clashing>,
+    clashing_next: VecDeque<Clashing>,
     pub naming: Option<Naming>,
     pub renaming: Option<Renaming>,
     pub is_named_in_place: bool,
@@ -352,6 +353,7 @@ impl Files {
             Deed::LeaveAnyway => {
                 self.doing.leaves = true;
                 self.doing.looking.clear();
+                self.doing.clashing_next.clear();
 
                 let numbers: Vec<u64> = self
                     .doing
@@ -599,8 +601,9 @@ impl Files {
 
         self.doing
             .clashing
-            .as_ref()
-            .is_some_and(|clashing| matches(&clashing.cut))
+            .iter()
+            .chain(&self.doing.clashing_next)
+            .any(|clashing| matches(&clashing.cut))
             || self
                 .doing
                 .looking
@@ -672,14 +675,33 @@ impl Files {
             return;
         }
 
-        if self.doing.clashing.is_some() {
-            return;
+        let is_asked_about = self
+            .doing
+            .clashing
+            .iter()
+            .chain(&self.doing.clashing_next)
+            .any(|clashing| clashing.work == work);
+
+        if !is_asked_about {
+            self.doing
+                .clashing_next
+                .push_back(Clashing { work, cut, there });
         }
 
-        self.doing.clashing = Some(Clashing { work, cut, there });
+        if self.doing.clashing.is_none() {
+            self.ask_about_the_next_clash(desk);
+        }
+
         self.leave_it_behind_once_looked(desk);
-        desk.answer_a_press();
-        desk.raise(view::CLASHING);
+    }
+
+    pub fn ask_about_the_next_clash(&mut self, desk: &mut Desk<Message>) {
+        self.doing.clashing = self.doing.clashing_next.pop_front();
+
+        if self.doing.clashing.is_some() {
+            desk.answer_a_press();
+            desk.raise(view::CLASHING);
+        }
     }
 
     fn decide(&mut self, clash: Clash, desk: &mut Desk<Message>) {
@@ -802,21 +824,32 @@ impl Files {
                 .iter()
                 .all(|trouble| trouble.why == Why::Denied);
 
-        let is_on_a_share = self.shares.hold(self.shown().path());
+        let is_on_a_share = work.as_ref().is_some_and(|work| {
+            work.touches()
+                .into_iter()
+                .any(|path| self.shares.hold(path))
+        });
 
         if let Some(Work::Bin(paths)) = &work
             && is_denied
             && is_on_a_share
         {
-            let unbinned: Vec<Trouble> = paths
+            let failed: Vec<Trouble> = paths
                 .iter()
-                .map(|path| Trouble {
-                    told: String::new(),
-                    why: Why::NotBinned(path.clone()),
+                .zip(&outcome.failed)
+                .map(|(path, trouble)| {
+                    if self.shares.hold(path) {
+                        Trouble {
+                            told: String::new(),
+                            why: Why::NotBinned(path.clone()),
+                        }
+                    } else {
+                        trouble.clone()
+                    }
                 })
                 .collect();
 
-            self.tell_what_failed(&unbinned, desk);
+            self.tell_what_failed(&failed, desk);
             self.leave_once_done(desk);
             return;
         }
@@ -1292,13 +1325,16 @@ mod tests {
         time::Duration,
     };
 
+    use vde_shares::Joined;
     use vde_toolkit::{App, Desk, Pick, Wish, wayland};
+    use vde_words::common;
     use vde_work::{Clash, Done, Folder, Outcome, Told, Trouble, Why, Work};
 
     use super::{Deed, Doing, Naming, Running, typed_name};
     use crate::{
+        behind::Line,
         files::{Files, Message},
-        view,
+        view, words,
     };
 
     struct Temp(PathBuf);
@@ -1840,6 +1876,101 @@ mod tests {
         files.does(Deed::IsDone(second, Arc::new(second_outcome)), &mut desk);
 
         assert!(!desk.wishes().contains(&Wish::ForgetTheCut));
+    }
+
+    #[test]
+    fn of_two_copies_that_find_the_same_names_the_second_waits_until_the_first_is_answered() {
+        let folder = Temp::new("two-clashes");
+        let dst = folder.0.join("dst");
+        let sources = [folder.0.join("one"), folder.0.join("two")];
+
+        for place in sources.iter().chain([&dst]) {
+            fs::create_dir_all(place).unwrap();
+            fs::write(place.join("a.txt"), "text").unwrap();
+        }
+
+        let [one, two] = sources.map(|source| wayland::Files {
+            paths: vec![source.join("a.txt")],
+            are_cut: false,
+        });
+        let mut files = Files::new(dst);
+        let mut desk = Desk::default();
+
+        for pasted in [&one, &two, &two] {
+            files.bring(pasted.clone(), &mut desk);
+            looked(&mut files, &mut desk);
+        }
+
+        let asked_about = |files: &Files| {
+            files
+                .doing
+                .clashing
+                .as_ref()
+                .map(|clashing| match &clashing.work {
+                    Work::Bring { paths, .. } => paths.clone(),
+                    other => panic!("{other:?}"),
+                })
+        };
+
+        assert_eq!(asked_about(&files), Some(one.paths));
+
+        files.does(Deed::Decide(Clash::KeepBoth), &mut desk);
+        files.leaf_turned(view::CLASHING, false, &mut desk);
+
+        assert_eq!(files.doing.running.len(), 1);
+        assert_eq!(asked_about(&files), Some(two.paths));
+
+        files.does(Deed::NotNow, &mut desk);
+        files.leaf_turned(view::CLASHING, false, &mut desk);
+
+        assert_eq!(files.doing.running.len(), 1);
+        assert_eq!(asked_about(&files), None);
+    }
+
+    #[test]
+    fn what_cannot_be_binned_is_judged_by_where_it_lies_and_not_by_what_is_shown() {
+        let share = PathBuf::from("/run/user/1000/share");
+        let denied = |told: &str| Trouble {
+            told: told.to_owned(),
+            why: Why::Denied,
+        };
+
+        let asked_after = |shown: &Path, paths: &[PathBuf]| {
+            let mut files = Files::new(shown.to_path_buf());
+            let mut desk = Desk::default();
+
+            files.shares.joined = vec![Joined::Share {
+                host: "box".to_owned(),
+                share: "share".to_owned(),
+                at: share.clone(),
+            }];
+            files.doing.running.push(Running::of(
+                7,
+                Work::Bin(paths.to_vec()),
+                None,
+                Line::to(desk.post()),
+            ));
+
+            let outcome = Outcome {
+                failed: paths
+                    .iter()
+                    .map(|path| denied(&path.to_string_lossy()))
+                    .collect(),
+                ..Outcome::default()
+            };
+
+            files.does(Deed::IsDone(7, Arc::new(outcome)), &mut desk);
+            desk.question().map(|question| question.yes.clone())
+        };
+        let (here, there) = (PathBuf::from("/etc/hosts"), share.join("a"));
+
+        let offered = asked_after(&share, std::slice::from_ref(&here));
+        let deleted = asked_after(Path::new("/"), std::slice::from_ref(&there));
+        let mixed = asked_after(Path::new("/"), &[here, there]);
+
+        assert_eq!(offered.as_deref(), Some(words::admin_begin()));
+        assert_eq!(deleted.as_deref(), Some(common::delete()));
+        assert_eq!(mixed.as_deref(), Some(common::delete()));
     }
 
     #[test]

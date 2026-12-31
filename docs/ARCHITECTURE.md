@@ -295,7 +295,8 @@ shown as a folder, without its date, owner and rights.
 
 **The bins of all drives are one.** Where the bin of the person is read, that of every mounted drive that answers is read with it,
 as the trash specification lays them out (`bin.rs` of `vde-work`), and what lies on one is listed by its whole path, so that it is
-put back, deleted and emptied like the rest. None of them is reached through a link, and a note on a drive can name no place off
+put back, deleted and emptied like the rest. What no bin takes is judged by where it lies and not by the folder that is shown: on a
+share it is offered to be deleted, on this computer the administrator is offered. None of them is reached through a link, and a note on a drive can name no place off
 that drive.
 
 **A program in a sandbox is offered less.** What runs a sandbox, such as Flatpak, opens a door of its own for it by
@@ -551,7 +552,8 @@ It steps through a folder in the order `vde-files` shows it: both read the order
 `Orders` of `vde-work`, and the list is made on a thread of its own, anew when the folder or either order changes.
 Cropped (`cut_out` in `vde-picture`), a picture is written anew, upright and in sRGB. Of what the camera wrote only what is known to
 be harmless is copied, field by field, since previews and the notes of the maker would still show what was cut away. The new
-file is whole before the old one goes to the bin.
+file is whole before the old one goes to the bin, and has its owner, rights and attributes. It is put in place by a rename that goes
+over nothing: where that fails the old picture comes back from the bin, beside whatever came there meanwhile.
 
 **A JPEG is cropped without being encoded anew**: its coefficients are read, the blocks under the frame are kept and written
 with Huffman tables of their own, as one sequential scan, so every sample is the very one it was, and its colour profile and

@@ -1445,8 +1445,9 @@ pub fn replaced(path: &Path, text: &str) -> io::Result<()> {
 
     let mut file = File::create(&beside)?;
 
-    let done = file
-        .write_all(text.as_bytes())
+    let done = fs::metadata(path)
+        .map_or(Ok(()), |before| file.set_permissions(before.permissions()))
+        .and_then(|()| file.write_all(text.as_bytes()))
         .and_then(|()| file.sync_all())
         .and_then(|()| fs::rename(&beside, path));
 
@@ -1479,7 +1480,9 @@ const fn name_of_an_edge(edge: Edge) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use std::{collections::BTreeMap, env, fs, path::PathBuf, process};
+    use std::{
+        collections::BTreeMap, env, fs, os::unix::fs::PermissionsExt, path::PathBuf, process,
+    };
 
     use vde_core::{Edge, Rgb, Turn};
     use vde_theme::{Accent, Appearance};
@@ -1513,6 +1516,24 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn a_file_that_was_closed_to_others_is_closed_to_them_once_it_is_written_anew() {
+        const ONLY_THE_OWNER: u32 = 0o600;
+
+        let folder = Folder::new("closed");
+        let path = folder.0.join("config.toml");
+
+        fs::write(&path, "before").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(ONLY_THE_OWNER)).unwrap();
+
+        super::replaced(&path, "after").unwrap();
+
+        let mode = fs::metadata(&path).unwrap().permissions().mode();
+
+        assert_eq!(fs::read_to_string(&path).unwrap(), "after");
+        assert_eq!(mode & 0o777, ONLY_THE_OWNER);
     }
 
     fn everything() -> Settings {

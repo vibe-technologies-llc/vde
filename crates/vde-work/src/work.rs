@@ -154,6 +154,28 @@ impl Work {
         }
     }
 
+    pub fn touches(&self) -> Vec<&Path> {
+        match self {
+            Self::Bring { paths, into, .. } | Self::Pack { paths, into, .. } => {
+                paths.iter().chain([into]).map(PathBuf::as_path).collect()
+            }
+
+            Self::Bin(paths)
+            | Self::PutBack(paths)
+            | Self::Delete(paths)
+            | Self::Allow { paths, .. } => paths.iter().map(PathBuf::as_path).collect(),
+
+            Self::Rename { path, .. } | Self::MakeAFolder(path) | Self::MakeAFile(path) => {
+                vec![path]
+            }
+
+            Self::RenameAll(names) => names.iter().map(|named| named.path.as_path()).collect(),
+            Self::Unpack { archive, into, .. } => vec![archive, into],
+
+            Self::Undo(done) | Self::DoAgain(done) => done.iter().flat_map(Done::touches).collect(),
+        }
+    }
+
     pub fn clashes(&self) -> Vec<PathBuf> {
         match self {
             Self::Bring { paths, into, .. } => paths
@@ -232,6 +254,20 @@ impl Work {
         }
 
         worker.outcome
+    }
+}
+
+impl Done {
+    fn touches(&self) -> Vec<&Path> {
+        match self {
+            Self::Moved { from, to } => vec![from, to],
+            Self::Binned(Binned { file, was_at }) => vec![file, was_at],
+
+            Self::Made(path)
+            | Self::Emptied { path, .. }
+            | Self::MadeAgain { path, .. }
+            | Self::Allowed { path, .. } => vec![path],
+        }
     }
 }
 
