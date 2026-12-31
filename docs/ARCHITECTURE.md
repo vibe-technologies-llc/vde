@@ -1111,6 +1111,10 @@ knows it and it has a console of its own (7). A login screen lets one person in:
 everything of its account is ended before the next one begins. Console 1 keeps its plain login,
 and is shown when the login screen fails five times in a row. `vde-dm` started anew finds a session that is open, and waits for it.
 
+**Console 7 is left blank and without a cursor** between the login screen and a desktop, by `vde-dm` before each handover and by each session
+before anything else of it runs. Only letters are written to it and it is put into no other mode, so whatever crashes leaves a console that
+shows text as ever.
+
 **A desktop is begun by the login shell of its person**, after `/etc/profile` was read, and with `/usr/bin` on its path whatever the
 machine's settings say. No other shell takes its place, so one that holds somebody back does so here too. A desktop of X11 gets its server by `startx`, and is offered only where that is installed. What each
 person used last is remembered. A desktop that closes within seconds is told of at the login screen.

@@ -27,7 +27,7 @@ use crate::{
     error::{Error, Result},
     handing::Handing,
     memory::Memory,
-    run::{CONSOLE, Run, SCREEN, SESSION},
+    run::{Run, SCREEN, SESSION},
     threshold::{Chosen, Threshold},
 };
 
@@ -146,7 +146,7 @@ fn until_somebody_is_in(begins: &Path, screen: u32, threshold: &Threshold) -> Re
 
         run::end_all_of(screen);
         threshold.awaits_one();
-        run::show_the_console(CONSOLE);
+        run::hand_over_the_console();
 
         let status = Run::screen(DRAWS_THE_SCREEN, begins)?.ended()?;
 
@@ -177,7 +177,7 @@ fn lived(chosen: Chosen) -> Result<Ending> {
     } = chosen;
     let began = Instant::now();
 
-    run::show_the_console(CONSOLE);
+    run::hand_over_the_console();
     run::unlock_the_home(&person, &password);
     tracing::info!(desktop = found.desktop.id, "a session begins");
 

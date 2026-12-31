@@ -249,7 +249,9 @@ the settings say so. For one in a sandbox it is a wall.
 - [S] The keyring opens by itself after a password was changed at the login screen, where it asks for the old one once now.
 - [M] Another person logs in while the session of the first one stays open, and one goes from one to the other.
 - [S] The login screen in the colours and with the picture of who logged in last.
-- [S] Nothing of the console is seen between the login screen and the desktop.
+- [S] What the kernel says on the console is still seen between the login screen and the desktop where the machine lets it speak there. Keeping it off takes
+  `KD_GRAPHICS`, which is an `ioctl` that only `vde-vk` may make and that somebody has to take back after a crash.
+- [S] The handover between the login screen and the desktop watched on a real machine: that neither text nor cursor is seen, with `quiet` and without.
 - [M] A screen reader at the login screen. Its session starts the compositor and `vde-greeter` alone: it needs a key that begins a screen
   reader, speech and sound for the account `vde-greeter`. The screen would then be read and, as the lock, worked by keys alone.
 

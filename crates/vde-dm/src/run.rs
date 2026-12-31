@@ -1,12 +1,15 @@
 use std::{
     ffi::{OsStr, OsString},
-    os::fd::AsFd,
+    fs::OpenOptions,
+    io::{self, Write},
+    os::{fd::AsFd, unix::fs::OpenOptionsExt},
     path::Path,
     process::{Child, Command, ExitStatus, Stdio},
 };
 
 use rustix::{
     event::{PollFd, PollFlags, poll},
+    fs::OFlags,
     process::{Pid, PidfdFlags, pidfd_open},
 };
 use vde_core::Secret;
@@ -21,6 +24,8 @@ pub const CONSOLE: u32 = 7;
 pub const SCREEN: &str = "vde-greeter.service";
 pub const SESSION: &str = "vde-login.service";
 const PASSWORD: &str = "vde-password.service";
+const BLANK: &str = "\x1b[?25l\x1b[H\x1b[2J\x1b[3J";
+const BLANKS_ITS_CONSOLE: &str = r"printf '\033[?25l\033[H\033[2J\033[3J' 2>/dev/null >&0";
 
 #[derive(Debug)]
 pub struct Run {
@@ -47,7 +52,13 @@ impl Asked {
                 ("XDG_SESSION_CLASS", "greeter".to_owned()),
                 ("XDG_SESSION_TYPE", "wayland".to_owned()),
             ],
-            command: vec![session.into(), "--greeter".into()],
+            command: vec![
+                "/bin/sh".into(),
+                "-c".into(),
+                format!(r#"{BLANKS_ITS_CONSOLE}; exec "$0" "$@""#).into(),
+                session.into(),
+                "--greeter".into(),
+            ],
         }
     }
 
@@ -234,6 +245,27 @@ pub fn wait_for_the_open(unit: &str) -> Result<()> {
     }
 }
 
+pub fn hand_over_the_console() {
+    if let Err(error) = blanked(Path::new(&format!("/dev/tty{CONSOLE}"))) {
+        tracing::debug!(
+            error = &error as &dyn std::error::Error,
+            "the console is not blanked"
+        );
+    }
+
+    show_the_console(CONSOLE);
+}
+
+fn blanked(console: &Path) -> io::Result<()> {
+    const NEVER_WAITED_FOR: OFlags = OFlags::NOCTTY.union(OFlags::NONBLOCK);
+
+    OpenOptions::new()
+        .write(true)
+        .custom_flags(NEVER_WAITED_FOR.bits() as i32)
+        .open(console)?
+        .write_all(BLANK.as_bytes())
+}
+
 pub fn show_the_console(number: u32) {
     let is_shown = Command::new("busctl")
         .args([
@@ -299,6 +331,7 @@ fn begun_by(shell: &Path, found: &Found) -> Vec<OsString> {
         .and_then(OsStr::to_str)
         .is_some_and(|name| KNOW_A_LOGIN.contains(&name));
     let as_a_login = knows_a_login.then(|| OsString::from("-l"));
+    let as_it_begins = format!("{BLANKS_ITS_CONSOLE}; {WITH_THE_PROGRAMS_OF_THE_SYSTEM}");
     let begins = if found.desktop.speaks_x11 {
         format!(
             "exec startx /usr/bin/env {} -- vt{CONSOLE} -keeptty -nolisten tcp",
@@ -308,7 +341,7 @@ fn begun_by(shell: &Path, found: &Found) -> Vec<OsString> {
         format!("exec {}", found.begins_with)
     };
 
-    ["/bin/sh", "-c", WITH_THE_PROGRAMS_OF_THE_SYSTEM]
+    ["/bin/sh", "-c", as_it_begins.as_str()]
         .map(OsString::from)
         .into_iter()
         .chain([shell.into()])
@@ -319,13 +352,18 @@ fn begun_by(shell: &Path, found: &Found) -> Vec<OsString> {
 
 #[cfg(test)]
 mod tests {
-    use std::{path::Path, process::Command};
+    use std::{
+        env,
+        fs::{self, OpenOptions},
+        path::Path,
+        process::{self, Command, Stdio},
+    };
 
     use vde_core::Secret;
     use vde_greet::Desktop;
     use vde_password::{People, Person};
 
-    use super::{Asked, activating, changes_the_password_of};
+    use super::{Asked, BLANK, activating, blanked, changes_the_password_of};
     use crate::desktops::Found;
 
     fn person(shell: &str) -> Person {
@@ -432,6 +470,55 @@ mod tests {
         assert!(command.get_envs().any(|(name, value)| {
             name == "PASSWORD" && value.is_some_and(|value| value == "it's me")
         }));
+    }
+
+    #[test]
+    fn each_session_blanks_its_console_and_hides_the_cursor_before_anything_else_of_it_runs() {
+        let folder = env::temp_dir().join(format!("vde-console-{}", process::id()));
+
+        fs::create_dir_all(&folder).unwrap();
+
+        for (name, asked) in [
+            (
+                "screen",
+                Asked::screen("vde-greeter", Path::new("/bin/true")),
+            ),
+            (
+                "session",
+                Asked::session(&person("/bin/true"), &plasma(false)),
+            ),
+        ] {
+            let console = folder.join(name);
+
+            fs::write(&console, "").unwrap();
+
+            let status = Command::new(&asked.command[0])
+                .args(&asked.command[1..])
+                .stdin(
+                    OpenOptions::new()
+                        .read(true)
+                        .write(true)
+                        .open(&console)
+                        .unwrap(),
+                )
+                .stdout(Stdio::null())
+                .status()
+                .unwrap();
+
+            assert!(status.success(), "{name}");
+            assert_eq!(fs::read_to_string(&console).unwrap(), BLANK, "{name}");
+        }
+
+        let console = folder.join("own");
+
+        fs::write(&console, "").unwrap();
+        blanked(&console).unwrap();
+
+        assert_eq!(fs::read_to_string(&console).unwrap(), BLANK);
+        assert!(blanked(&folder.join("none")).is_err());
+        assert!(!folder.join("none").exists());
+
+        fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]
