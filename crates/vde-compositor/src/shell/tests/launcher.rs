@@ -8,8 +8,10 @@ use vde_protocol::client::{
     vde_shell_v1::{Pasting, VdeShellV1, Way},
 };
 use wayland_client::{Connection, Dispatch, QueueHandle};
+use wayland_protocols::ext::data_control::v1::client::ext_data_control_manager_v1::ExtDataControlManagerV1;
 
 use super::{
+    super::sandbox::Guest,
     BUTTON, Desk, Heard, LETTER, MENU, Program, SHIFT, TEXT, Typed,
     clipboard::read,
     parts::{PART, bottom_panel, overlay, panel},
@@ -659,4 +661,37 @@ fn a_part_is_told_in_which_program_what_is_copied_was_copied() {
     desk.talk(&mut keeps);
 
     assert_eq!(keeps.heard.made_in, ["org.kde.konsole"]);
+}
+
+#[test]
+fn what_one_of_our_own_copies_without_a_window_is_said_to_come_from_it() {
+    let mut desk = Desk::new();
+
+    let mut program = desk.enter();
+    let mut keeps = desk.let_in(PART);
+    let mut helper = desk.let_in(Guest::Helper);
+
+    keeps.global::<VdeShellV1>().get_copies(&keeps.handle, ());
+    desk.talk(&mut keeps);
+
+    let pane = program.opened(&mut desk, 100, 100);
+
+    pane.toplevel.set_app_id("org.kde.konsole".to_owned());
+    desk.talk(&mut program);
+
+    let manager: ExtDataControlManagerV1 = helper.global();
+    let device = manager.get_data_device(&helper.global(), &helper.handle, ());
+    let source = manager.create_data_source(&helper.handle, ());
+
+    source.offer(TEXT.to_owned());
+    device.set_selection(Some(&source));
+    desk.talk(&mut helper);
+    desk.talk(&mut keeps);
+
+    let own = std::env::current_exe().unwrap();
+
+    assert_eq!(
+        keeps.heard.made_in,
+        [own.file_name().unwrap().to_str().unwrap()]
+    );
 }

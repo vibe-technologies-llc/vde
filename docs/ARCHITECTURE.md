@@ -151,7 +151,8 @@ What was copied and what is pinned are two lists with one row chosen in both tog
 and grows to its card, and what the card holds is clipped to it, so nothing stands where the card has not come yet. A press
 on one of the buttons that appear beside a row counts only once the pointer was over the row long enough to see them.
 With what is copied the compositor says which program was typed into, over
-`vde_copies_v1` and so to parts of the shell alone, and nothing where none was. Which program and when are held in memory,
+`vde_copies_v1` and so to parts of the shell alone, and nothing where none was. A helper of VDE's own that has no window, as what
+keeps a picture of the screen, is named by its program instead. Which program and when are held in memory,
 and of what is pinned only when that was is written down. While Super has been held since Super+V, V is typed into the list
 rather than closing it, and letting go of Super pastes what was walked to.
 

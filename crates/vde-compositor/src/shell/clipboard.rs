@@ -1,11 +1,13 @@
 use std::{
     collections::HashMap,
     os::fd::{AsFd, BorrowedFd, OwnedFd},
+    path::Path,
     sync::Arc,
     time::Duration,
 };
 
 use rustix::fs::OFlags;
+use vde_kin::of_a_process;
 use vde_protocol::server::vde_copies_v1::{self, VdeCopiesV1};
 use wayland_protocols::{
     ext::data_control::v1::server::{
@@ -38,7 +40,7 @@ use wayland_server::{
     },
 };
 
-use super::{Shell, dragging::Offered, surface::SurfaceId};
+use super::{Shell, dragging::Offered, sandbox::Guest, surface::SurfaceId};
 
 const PRIMARY_SINCE: u32 = 2;
 const NOT_TO_BE_KEPT: &str = "x-kde-passwordManagerHint";
@@ -127,6 +129,16 @@ impl Source {
             Self::Control(source) => source.is_alive(),
             Self::OlderControl(source) => source.is_alive(),
             Self::Lent(_) => true,
+        }
+    }
+
+    fn client(&self) -> Option<Client> {
+        match self {
+            Self::Data(source) => source.client(),
+            Self::Primary(source) => source.client(),
+            Self::Control(source) => source.client(),
+            Self::OlderControl(source) => source.client(),
+            Self::Lent(_) => None,
         }
     }
 
@@ -488,15 +500,35 @@ impl Shell {
 
     fn tell_where_it_was_copied(&self) {
         let Some(app_id) = self
-            .program_typed_into()
+            .helper_that_copied()
+            .or_else(|| self.program_typed_into().map(str::to_owned))
             .filter(|app_id| !app_id.is_empty())
         else {
             return;
         };
 
         for listener in &self.clipboard.heard_where_from {
-            listener.made_in(app_id.to_owned());
+            listener.made_in(app_id.clone());
         }
+    }
+
+    fn helper_that_copied(&self) -> Option<String> {
+        let source = self.clipboard.copied.as_ref()?;
+        let client = source.client()?;
+        let has_a_window = self.toplevels.values().any(|toplevel| {
+            self.surfaces
+                .get(&toplevel.surface)
+                .is_some_and(|surface| source.is_of(&surface.raw))
+        });
+
+        if Guest::of(&client) != Some(Guest::Helper) || has_a_window {
+            return None;
+        }
+
+        let process = client.get_credentials(&self.handle).ok()?.pid;
+        let program = of_a_process(u32::try_from(process).ok()?)?;
+
+        Some(Path::new(&program).file_name()?.to_str()?.to_owned())
     }
 
     fn program_typed_into(&self) -> Option<&str> {

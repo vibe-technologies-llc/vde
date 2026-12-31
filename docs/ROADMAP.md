@@ -154,9 +154,10 @@ the settings say so. For one in a sandbox it is a wall.
   measuring against a real one first.
 - [S] Movement, Flow and Hinge: the rows of menus and leaves after one another, the icon in the taskbar that answers a window put away, and the lock's clock
   that rises.
-- [S] `vde-clipboard`: a picture of the screen is said to come from the window that was typed into when it was copied, and should be said to
-  come from `vde-shot`.
-- [S] `vde-clipboard`: what is edited is written in the letters of the interface rather than in those of one width of the editor.
+- [M] `vde-clipboard`: what is edited is written in the letters of the interface rather than in those of one width of the editor. The
+  many-lines element of the toolkit lays text out in cells of one width: where a row breaks, where the cursor and a selection stand and what a
+  press hits are counted in columns (`Board` of `vde-toolkit`, `Rows` of `vde-document`), so letters of their own widths need a second way of
+  laying rows out.
 - [S] The time of notifications stands still behind a lock of another program too, which does not tell logind that it locked.
 - [S] What a VPN asks as it is turned on, tried with real servers of OpenVPN and vpnc, a code from them among it.
 - [S] A VPN of OpenConnect signs in on a page of the web, which nothing of VDE shows, so it cannot be turned on.
