@@ -1,19 +1,17 @@
-use std::{collections::HashMap, env, os::fd::OwnedFd as Fd, sync::Arc, thread, time::Duration};
+use std::{env, os::fd::OwnedFd as Fd, sync::Arc, thread, time::Duration};
 
 use futures_core::Stream;
 use zbus::{
-    Connection, MatchRule, Message, MessageStream, OwnedFd, OwnedObjectPath, OwnedVariant,
-    block_on, message::Type,
+    Connection, MatchRule, Message, MessageStream, OwnedFd, OwnedObjectPath, block_on,
+    message::Type,
 };
 
-use crate::{patience::Patience, words};
+use crate::words;
 
 const LOGIND: &str = "org.freedesktop.login1";
 const LOGIND_AT: &str = "/org/freedesktop/login1";
 const MANAGER: &str = "org.freedesktop.login1.Manager";
 const SESSION: &str = "org.freedesktop.login1.Session";
-const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
-const LOCKED_HINT: &str = "LockedHint";
 
 #[derive(Clone, Debug)]
 pub enum Guarded {
@@ -34,16 +32,6 @@ impl Guard {
 
             while !matches!(block_on(watch(&told)), Ok(false)) {
                 thread::sleep(BETWEEN_TRIES);
-            }
-        });
-    }
-
-    pub fn lock_watched(told: impl Fn(bool) -> bool + Send + 'static) {
-        thread::spawn(move || {
-            let mut patience = Patience::default();
-
-            while !matches!(block_on(watch_the_lock(&told)), Ok(false)) {
-                thread::sleep(patience.waits());
             }
         });
     }
@@ -94,54 +82,6 @@ async fn watch(told: &impl Fn(Guarded) -> bool) -> zbus::Result<bool> {
     }
 
     Ok(true)
-}
-
-async fn watch_the_lock(told: &impl Fn(bool) -> bool) -> zbus::Result<bool> {
-    let connection = Connection::system().await?;
-    let session = session_on(&connection).await?;
-    let rule = MatchRule::builder()
-        .msg_type(Type::Signal)
-        .sender(LOGIND)
-        .path(session.as_ref())
-        .interface(PROPERTIES)
-        .member("PropertiesChanged")
-        .build()?;
-
-    let mut heard = MessageStream::for_match_rule(rule, &connection, None).await?;
-    let now: OwnedVariant = connection
-        .call_method(
-            Some(LOGIND),
-            &*session,
-            Some(PROPERTIES),
-            "Get",
-            &(SESSION, LOCKED_HINT),
-        )
-        .await?
-        .body()
-        .deserialize()?;
-
-    if !told(bool::try_from(now)?) {
-        return Ok(false);
-    }
-
-    while let Some(message) =
-        std::future::poll_fn(|context| std::pin::Pin::new(&mut heard).poll_next(context)).await
-    {
-        if let Some(is_locked) = lock_in(&message?)
-            && !told(is_locked)
-        {
-            return Ok(false);
-        }
-    }
-
-    Ok(true)
-}
-
-fn lock_in(changed: &Message) -> Option<bool> {
-    let (_, properties, _): (String, HashMap<String, OwnedVariant>, Vec<String>) =
-        changed.body().deserialize().ok()?;
-
-    bool::try_from(properties.get(LOCKED_HINT)?.try_clone().ok()?).ok()
 }
 
 async fn hold(connection: &Connection) -> zbus::Result<Held> {
@@ -198,33 +138,4 @@ async fn hint(is_locked: bool) -> zbus::Result<()> {
         )
         .await?;
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use std::collections::HashMap;
-
-    use zbus::{Message, Variant};
-
-    use super::{PROPERTIES, SESSION, lock_in};
-
-    fn changed(name: &str, value: bool) -> Message {
-        let properties = HashMap::from([(name, Variant::from(value))]);
-        let gone = Vec::<String>::new();
-
-        Message::signal(
-            "/org/freedesktop/login1/session/_1",
-            PROPERTIES,
-            "PropertiesChanged",
-        )
-        .build(&(SESSION, properties, gone))
-        .unwrap()
-    }
-
-    #[test]
-    fn a_change_of_the_session_says_whether_the_screen_is_locked_only_where_that_changed() {
-        assert_eq!(lock_in(&changed("LockedHint", true)), Some(true));
-        assert_eq!(lock_in(&changed("LockedHint", false)), Some(false));
-        assert_eq!(lock_in(&changed("IdleHint", true)), None);
-    }
 }

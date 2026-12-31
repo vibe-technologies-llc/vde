@@ -651,8 +651,8 @@ by `NotificationReplied`, as KDE does it. From the notification centre too, whic
 asked is still on the bus.
 
 **A card waits to be seen.** Its time stands still while it waits for room behind those that are shown, while nobody has
-touched anything for half a minute and no window keeps the screens lit (`ext-idle-notify-v1`), and while the screen is locked
-(`LockedHint` of logind, which `vde-lock` sets). While the notification centre is open, what comes goes into it and not
+touched anything for half a minute and no window keeps the screens lit (`ext-idle-notify-v1`), and while the session is locked, by
+whichever program, as the compositor tells it over `vde_windows_v1`. While the notification centre is open, what comes goes into it and not
 over it: the panel says when it looks (`Gather`) and when it looks away (`LookAway`), and one that leaves the bus looks no
 more. A card dragged toward the panel is carried as a drag of a kind of its own with nothing to read. The bell only says
 that it takes it, and `vde-notifications`, which began the drag, puts the card into the centre, so no program learns

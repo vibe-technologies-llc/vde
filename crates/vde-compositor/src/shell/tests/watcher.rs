@@ -111,6 +111,7 @@ impl Dispatch<VdeWindowsV1, ()> for Heard {
                 heard.menus_of_the_desktop.push((output, x, y));
             }
 
+            vde_windows_v1::Event::Locked { state } => heard.told_locked.push(state != 0),
             vde_windows_v1::Event::Done => heard.news += 1,
             _ => {}
         }

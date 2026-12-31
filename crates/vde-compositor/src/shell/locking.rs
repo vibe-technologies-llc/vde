@@ -203,6 +203,7 @@ impl Shell {
         self.close_the_overlay();
         self.is_stale = true;
         self.focus();
+        self.tell_the_watchers();
         self.look_below_the_pointer(0);
         self.look_who_is_seen();
     }
@@ -216,8 +217,7 @@ impl Shell {
         self.is_stale = true;
         self.focus();
         self.tell_the_controllers();
-        self.tell_the_listeners();
-        self.tell_the_pagers();
+        self.tell_the_watchers();
         self.look_below_the_pointer(0);
         self.look_who_is_seen();
     }

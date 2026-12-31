@@ -61,6 +61,7 @@ struct Desks {
 struct Beside<'a> {
     kept_lit_by: Option<&'a String>,
     films: u32,
+    is_locked: bool,
     desks: &'a [Desks],
 }
 
@@ -70,6 +71,7 @@ pub struct Watcher {
     known: Vec<Known>,
     kept_lit_by: Option<String>,
     films: u32,
+    is_locked: bool,
     desks: Vec<Desks>,
 }
 
@@ -147,6 +149,7 @@ impl Watcher {
         Beside {
             kept_lit_by,
             films,
+            is_locked,
             desks,
         }: Beside<'_>,
         handle: &DisplayHandle,
@@ -178,6 +181,12 @@ impl Watcher {
         if films != self.films {
             self.raw.films(films);
             self.films = films;
+            is_news = true;
+        }
+
+        if is_locked != self.is_locked {
+            self.raw.locked(is_locked.into());
+            self.is_locked = is_locked;
             is_news = true;
         }
 
@@ -287,12 +296,14 @@ impl Shell {
             known: Vec::new(),
             kept_lit_by: None,
             films: 0,
+            is_locked: false,
             desks: Vec::new(),
         };
         let (open, desks) = (self.said_of_the_windows(), self.desks_told());
         let beside = Beside {
             kept_lit_by: self.idle.kept_lit_by.as_ref(),
             films: self.captures.films,
+            is_locked: self.is_locked(),
             desks: &desks,
         };
 
@@ -314,6 +325,7 @@ impl Shell {
         let beside = Beside {
             kept_lit_by: self.idle.kept_lit_by.as_ref(),
             films: self.captures.films,
+            is_locked: self.is_locked(),
             desks: &desks,
         };
 

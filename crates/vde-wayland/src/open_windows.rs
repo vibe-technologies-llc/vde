@@ -62,6 +62,7 @@ pub struct Open {
     pub windows: Vec<OpenWindow>,
     pub kept_lit_by: Option<String>,
     pub films: u32,
+    pub is_locked: bool,
     pub desks: Vec<Desks>,
     pub menu: Option<WantedMenu>,
 }
@@ -340,6 +341,7 @@ impl Dispatch<VdeWindowsV1, ()> for Heard {
                 connection: heard.connection.clone(),
             }),
             vde_windows_v1::Event::Films { count } => heard.open.films = count,
+            vde_windows_v1::Event::Locked { state } => heard.open.is_locked = state != 0,
 
             vde_windows_v1::Event::Desks {
                 screen,

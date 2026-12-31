@@ -695,6 +695,12 @@
       <description summary="says which program keeps the screens lit, when that is another than before"/>
       <arg name="program" type="string" summary="its app id or name, empty while none does"/>
     </event>
+    <event name="locked">
+      <description summary="says whether the session is locked, by whichever program, when that changes">
+        It is not locked until told otherwise.
+      </description>
+      <arg name="state" type="uint" summary="1 while it is"/>
+    </event>
     <event name="menu">
       <description summary="asks a panel to open the menu of the desktop, as a place without a window was pressed"/>
       <arg name="output" type="string" summary="the one with the panel that is asked"/>

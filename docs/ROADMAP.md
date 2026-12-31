@@ -158,7 +158,6 @@ the settings say so. For one in a sandbox it is a wall.
   many-lines element of the toolkit lays text out in cells of one width: where a row breaks, where the cursor and a selection stand and what a
   press hits are counted in columns (`Board` of `vde-toolkit`, `Rows` of `vde-document`), so letters of their own widths need a second way of
   laying rows out.
-- [S] The time of notifications stands still behind a lock of another program too, which does not tell logind that it locked.
 - [S] What a VPN asks as it is turned on, tried with real servers of OpenVPN and vpnc, a code from them among it.
 - [S] A VPN of OpenConnect signs in on a page of the web, which nothing of VDE shows, so it cannot be turned on.
 - [S] A password of a VPN that is set to be kept by the person's own agent kept in the keyring, as it is asked for each time now.

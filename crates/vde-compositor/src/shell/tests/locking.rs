@@ -490,6 +490,42 @@ fn a_locker_of_others_locks_and_unlocks_and_a_second_one_is_turned_away() {
 }
 
 #[test]
+fn who_watches_the_windows_is_told_that_a_locker_of_others_locked_and_unlocked() {
+    let mut desk = Desk::new();
+
+    let mut panel = desk.let_in(PART);
+    let mut theirs = desk.enter();
+
+    panel.global::<VdeShellV1>().get_windows(&panel.handle, ());
+    desk.talk(&mut panel);
+
+    let (lock, surface, cover) = lock_with(&mut theirs, &mut desk);
+
+    desk.talk(&mut panel);
+
+    assert_eq!(panel.heard.told_locked, [true]);
+
+    let mut late = desk.let_in(PART);
+
+    late.global::<VdeShellV1>().get_windows(&late.handle, ());
+    desk.talk(&mut late);
+
+    assert_eq!(late.heard.told_locked, [true]);
+
+    cover.ack_configure(theirs.heard.told_sizes[0].0);
+    surface.attach(Some(&theirs.buffer(1000, 800)), 0, 0);
+    surface.commit();
+    desk.talk(&mut theirs);
+    shown(&mut desk);
+    desk.talk(&mut theirs);
+    lock.unlock_and_destroy();
+    desk.talk(&mut theirs);
+    desk.talk(&mut panel);
+
+    assert_eq!(panel.heard.told_locked, [true, false]);
+}
+
+#[test]
 fn a_locker_of_others_that_unlocks_too_soon_or_leaves_opens_nothing() {
     let mut desk = Desk::new();
 

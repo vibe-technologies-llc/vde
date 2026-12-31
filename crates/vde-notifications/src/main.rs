@@ -17,7 +17,6 @@ use std::{
 };
 
 use vde_core::{Edge, Size};
-use vde_status::Guard;
 use vde_toolkit::{
     App, Desk, Element, Lies, Lifting, Pile, Place, Ready,
     config::{Corner, Part, Settings},
@@ -319,13 +318,7 @@ fn bell(settings: &Settings) -> Option<Edge> {
 fn see_to_who_is_here(board: &Arc<Board>) -> Option<Idle> {
     const AWAY_AFTER: Duration = Duration::from_secs(30);
 
-    let locked = Arc::clone(board);
     let away = Arc::clone(board);
-
-    Guard::lock_watched(move |is_locked| {
-        locked.screen_is_locked(is_locked);
-        true
-    });
 
     let idle = Idle::watched(move |is_away| {
         away.person_is_away(is_away);
@@ -343,6 +336,7 @@ fn see_what_the_screen_shows(board: &Arc<Board>) {
 
     match OpenWindows::watched() {
         Ok(windows) => windows.tell(move |open| {
+            board.screen_is_locked(open.is_locked);
             board.screen_shows(open.films > 0, open.is_filled());
             true
         }),
