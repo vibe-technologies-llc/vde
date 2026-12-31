@@ -1320,8 +1320,10 @@ pictures is shown once for each, and only on its own screen. So it is with a par
 picture and which holds at once, without a commit.
 
 **What is hidden is not drawn.** Before a scene is drawn, what lies wholly behind one opaque thing above it is left out of it
-(`Scene::leave_out_what_is_hidden`), so a video behind another window costs no area, its buffer is not borrowed and its light
-is not measured, as for one that is off the screen. A flat rectangle without see-through hides, and so does a picture whose
+(`Scene::leave_out_what_is_hidden`), and so is what lies beside the screen, so a video behind another window or on another screen
+costs no area, its buffer is not borrowed and its light is not measured. A screen that borrowed a buffer of a window it does not
+show would keep it until it is drawn anew, which nothing of that window has it do, and a program that waits for the buffer would
+stand still. A flat rectangle without see-through hides, and so does a picture whose
 program says it is opaque, only as far as the whole pixels it surely covers: a rounded window hides the two bands clear of its
 corners, and several things that hide something only together do not count. What a blur reads stays unless something between
 it and the blur hides it, and there a `Within` reaches to the whole blocks of four pixels that the small picture is drawn in.

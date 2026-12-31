@@ -1,4 +1,4 @@
-use vde_core::Rect;
+use vde_core::{Rect, Size};
 use vde_vk::{Stroke, kept_within_in_a_blur, pixels_around, read_by_a_blur};
 
 use crate::{
@@ -57,17 +57,23 @@ impl Above {
 }
 
 impl Scene {
-    pub fn leave_out_what_is_hidden(&mut self) {
+    pub fn leave_out_what_is_hidden(&mut self, on: Size) {
         if self.framed.is_some_and(|framed| framed.corner > 0.0) {
             return;
         }
 
+        let screen = Rect {
+            size: on,
+            ..Rect::default()
+        };
         let laid = laid_of(self.items());
         let mut above = Above::default();
         let mut is_kept = vec![true; laid.len()];
 
         for (laid, is_kept) in laid.iter().zip(&mut is_kept).rev() {
-            *is_kept = !laid.reaches.is_some_and(|reach| above.hides(reach));
+            *is_kept = laid
+                .reaches
+                .is_none_or(|reach| reach.in_a_blur.meets(&screen) && !above.hides(reach));
 
             if *is_kept {
                 above.add(laid);

@@ -359,7 +359,7 @@ fn draws_the_same_without_what_is_hidden(sequence: Sequence) -> usize {
 
         let mut culled = whole.clone();
 
-        culled.leave_out_what_is_hidden();
+        culled.leave_out_what_is_hidden(SHOWN);
         left_out += whole.items().len() - culled.items().len();
 
         let mut anew = canvas();
@@ -437,7 +437,7 @@ fn a_covered_picture_that_changes_draws_nothing_anew() {
         }
 
         if is_left_out {
-            scene.leave_out_what_is_hidden();
+            scene.leave_out_what_is_hidden(SHOWN);
         }
 
         canvas.draw_to_read(&scene).unwrap();

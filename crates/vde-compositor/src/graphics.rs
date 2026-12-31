@@ -1451,7 +1451,7 @@ impl Graphics {
         }
 
         stage.darken_around(monitor.size(), &mut scene);
-        scene.leave_out_what_is_hidden();
+        scene.leave_out_what_is_hidden(view.area.size);
         scene
     }
 

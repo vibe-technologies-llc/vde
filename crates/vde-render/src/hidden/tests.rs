@@ -1,8 +1,12 @@
-use vde_core::{Rect, Rgba};
+use vde_core::{Rect, Rgba, Size};
 
 use crate::{Blurred, Framed, Item, Quad, Round, Scene, Sketched};
 
 const WINDOW: Rect = Rect::new(100, 100, 200, 100);
+const SCREEN: Size = Size {
+    width: 1000,
+    height: 1000,
+};
 
 fn quad(area: Rect) -> Quad {
     Quad {
@@ -32,7 +36,7 @@ fn kept(build: impl FnOnce(&mut Scene)) -> Vec<Rect> {
     let mut scene = Scene::default();
 
     build(&mut scene);
-    scene.leave_out_what_is_hidden();
+    scene.leave_out_what_is_hidden(SCREEN);
     scene
         .items()
         .iter()
@@ -69,6 +73,32 @@ fn what_is_only_half_behind_stays() {
         Rect::new(99, 100, 200, 100),
         quad(WINDOW)
     ));
+}
+
+#[test]
+fn what_lies_beside_the_screen_is_left_out_and_what_reaches_onto_it_stays() {
+    let beside = [
+        Rect::new(-200, 100, 200, 100),
+        Rect::new(1000, 100, 200, 100),
+        Rect::new(100, -100, 200, 100),
+        Rect::new(100, 1000, 200, 100),
+    ];
+    let onto = [
+        Rect::new(-199, 100, 200, 100),
+        Rect::new(999, 100, 200, 100),
+        Rect::new(100, -99, 200, 100),
+        Rect::new(100, 999, 200, 100),
+    ];
+
+    let all = kept(|scene| {
+        for area in beside.into_iter().chain(onto) {
+            scene.quad(quad(area));
+        }
+
+        scene.blurred(blurred(beside[0]));
+    });
+
+    assert_eq!(all, onto);
 }
 
 #[test]
@@ -311,7 +341,7 @@ fn what_is_not_known_to_reach_a_certain_way_stays() {
 
     scene.sketched(sketched());
     scene.quad(quad(WINDOW));
-    scene.leave_out_what_is_hidden();
+    scene.leave_out_what_is_hidden(SCREEN);
 
     assert_eq!(scene.items().len(), 2);
 }
@@ -325,7 +355,7 @@ fn a_shadow_is_left_out_only_when_all_of_it_is_hidden() {
         scene.shadow(10.0);
         scene.round(None);
         scene.quad(quad(cover));
-        scene.leave_out_what_is_hidden();
+        scene.leave_out_what_is_hidden(SCREEN);
         scene
             .items()
             .iter()
@@ -348,7 +378,7 @@ fn a_scene_cut_round_as_a_whole_is_left_as_it_is() {
     });
     scene.quad(quad(WINDOW));
     scene.quad(quad(WINDOW));
-    scene.leave_out_what_is_hidden();
+    scene.leave_out_what_is_hidden(SCREEN);
 
     assert_eq!(scene.items().len(), 2);
 }
