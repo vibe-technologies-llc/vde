@@ -905,6 +905,7 @@ rules-pick-about = Then click it on the screen
 rules-pick-here = A click makes a rule for { $program } · Esc stops
 rules-pick-point = Click a window · Esc stops
 rules-pick-failed = The window could not be picked: { $error }
+rules-windows-unseen = Settings was started from a terminal, so it cannot see which windows are open. Close it and open it from the start menu to pick one.
 rules-which = Which program?
 rules-open-now = Open now
 rules-all-programs = All programs

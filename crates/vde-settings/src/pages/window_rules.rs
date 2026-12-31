@@ -15,7 +15,7 @@ use vde_toolkit::{Command, Desk, Heeded, Keys, Resting, Shuffle, widgets::Icon};
 use self::things::Now;
 pub use self::{
     leaves::{leaf, opens_above},
-    running::Running,
+    running::{Running, Sighting},
     things::Thing,
     view::{foot, page},
 };
@@ -57,7 +57,7 @@ pub enum Asked {
     Rename(Id, String),
     Pick,
     Picked(Result<Option<Box<Running>>, String>),
-    Looked(Vec<Running>),
+    Looked(Sighting),
 }
 
 #[derive(Clone, Debug)]
@@ -90,6 +90,7 @@ pub struct WindowRules {
     waiting: Option<Waiting>,
     rest: Option<Resting<()>>,
     pub running: Vec<Running>,
+    pub is_unsighted: bool,
     carried: Option<Carried>,
     deleted: Option<Deleted>,
     pointed: Option<Thing>,
@@ -295,8 +296,12 @@ impl SettingsApp {
             Asked::Picked(Ok(None)) => {}
             Asked::Picked(Err(error)) => desk.say(words::rules_pick_failed(error)),
 
-            Asked::Looked(running) => {
-                self.window_rules.running = running;
+            Asked::Looked(sighting) => {
+                self.window_rules.is_unsighted = matches!(sighting, Sighting::Withheld);
+                self.window_rules.running = match sighting {
+                    Sighting::Windows(running) => running,
+                    Sighting::Withheld => Vec::new(),
+                };
                 self.open_what_was_wanted(desk);
             }
         }

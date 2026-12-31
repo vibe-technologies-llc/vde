@@ -907,6 +907,7 @@ rules-pick-about = Potem kliknij je na ekranie
 rules-pick-here = Kliknięcie tworzy regułę dla programu { $program } · Esc przerywa
 rules-pick-point = Kliknij okno · Esc przerywa
 rules-pick-failed = Nie udało się wybrać okna: { $error }
+rules-windows-unseen = Ustawienia uruchomiono z terminala, więc nie widzą otwartych okien. Aby wybrać któreś, zamknij je i otwórz z menu start.
 rules-which = Który program?
 rules-open-now = Teraz otwarte
 rules-all-programs = Wszystkie programy

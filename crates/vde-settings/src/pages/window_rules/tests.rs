@@ -15,16 +15,18 @@ use vde_theme::{Appearance, Theme};
 use vde_toolkit::{
     App, Command, Desk, Element, Heeded, Input, Leaf, Offscreen,
     render::Renderer,
-    wayland::{Pointed, PointerButton},
+    wayland::{self, Pointed, PointerButton},
     widgets::{Measure, Rect as Within},
 };
 use vde_words::Language;
 
 use super::{
-    Asked, CHOOSING, Edit, Id, MORE, OPENING, Running, Thing, says,
+    Asked, CHOOSING, Edit, Id, MORE, OPENING, Running, Thing,
+    running::{self, Sighting},
+    says,
     view::{key_of_the_sign, name_of},
 };
-use crate::{Message, SettingsApp, pages::screens::Known};
+use crate::{Message, SettingsApp, pages::screens::Known, words};
 
 const PICTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/h/pictures/rules");
 const FIREFOX: &str = "org.mozilla.firefox";
@@ -636,6 +638,30 @@ fn a_rule_dragged_below_what_is_seen_goes_on_down_the_list() {
 }
 
 #[test]
+fn where_the_open_windows_are_not_told_none_is_offered_to_be_picked() {
+    let mut window = window(Vec::new());
+    let reads = |window: &mut Offscreen<Stage>, words: &str| {
+        window.reads_aloud().iter().any(|read| read == words)
+    };
+    let withheld = running::sighting(Err(wayland::Error::NotOffered {
+        interface: "vde_lookout_v1",
+    }));
+
+    assert!(reads(&mut window, words::rules_pick()));
+
+    asks(&mut window, Asked::Looked(withheld));
+
+    assert!(window.app().0.window_rules.running.is_empty());
+    assert!(!reads(&mut window, words::rules_pick()));
+    assert!(reads(&mut window, words::rules_windows_unseen()));
+
+    asks(&mut window, Asked::Looked(Sighting::Windows(Vec::new())));
+
+    assert!(reads(&mut window, words::rules_pick()));
+    assert!(!reads(&mut window, words::rules_windows_unseen()));
+}
+
+#[test]
 fn a_new_rule_goes_to_the_end_and_one_the_program_already_has_is_opened_instead() {
     let mut window = window(six_rules());
 
@@ -667,7 +693,7 @@ fn the_rules_asked_for_from_a_window_are_opened_with_what_it_has_now_and_nothing
 
     let open = window.app().0.window_rules.running.clone();
 
-    asks(&mut window, Asked::Looked(open));
+    asks(&mut window, Asked::Looked(Sighting::Windows(open)));
 
     assert_eq!(programs_of(&window), [FIREFOX]);
     assert!(rules(&window)[0].ruled.is_empty());
@@ -885,8 +911,21 @@ fn the_page_of_the_window_rules_is_drawn_in_every_state() {
         let open = window.app().0.window_rules.running.clone();
 
         window.app_mut().0.window_rules.wanted = Some(open[1].identifier.clone());
-        asks(&mut window, Asked::Looked(open));
+        asks(&mut window, Asked::Looked(Sighting::Windows(open)));
         keep(&mut window, "from-window");
+
+        let mut window = drawn(six_rules(), 760);
+
+        asks(&mut window, Asked::Looked(Sighting::Withheld));
+        keep(&mut window, "unseen");
+
+        window.says(Message::WindowRules(Asked::Choose));
+        keep(&mut window, "unseen-choose");
+
+        let mut window = drawn(Vec::new(), 760);
+
+        asks(&mut window, Asked::Looked(Sighting::Withheld));
+        keep(&mut window, "unseen-empty");
 
         let mut window = drawn(vec![rule(FIREFOX, everything())], 1500);
 

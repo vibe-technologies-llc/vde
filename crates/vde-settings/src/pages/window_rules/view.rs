@@ -27,17 +27,16 @@ const WIDE_CONTROL: f32 = 230.0;
 
 pub fn page(app: &SettingsApp) -> Element<Message> {
     if app.settings.rules.is_empty() {
-        return empty();
+        return empty(app.window_rules.is_unsighted);
     }
 
     let state = &app.window_rules;
     let new = new_rule(state.open.is_none());
 
-    let mut parts = vec![
-        title_row(Some(new)),
-        Element::prose(Page::WindowRules.about(), Tone::Faint),
-        list(app),
-    ];
+    let mut parts = vec![title_row(Some(new))];
+
+    parts.extend(about(state.is_unsighted));
+    parts.push(list(app));
 
     if state.carried.is_some() {
         parts.push(Element::prose(words::rules_order(), Tone::Faint));
@@ -111,16 +110,28 @@ fn new_rule(is_main: bool) -> Element<Message> {
     .raises(CHOOSING)
 }
 
-fn empty() -> Element<Message> {
+fn about(is_unsighted: bool) -> Vec<Element<Message>> {
+    let mut parts = vec![Element::prose(Page::WindowRules.about(), Tone::Faint)];
+
+    if is_unsighted {
+        parts.push(Element::prose(words::rules_windows_unseen(), Tone::Warning));
+    }
+
+    parts
+}
+
+fn empty(is_unsighted: bool) -> Element<Message> {
     const ABOVE: f32 = 130.0;
     const LARGE_SIGN: f32 = 40.0;
     const MOST: f32 = 380.0;
 
-    let pick = Element::Button(Button {
-        text: words::rules_pick().to_owned(),
-        icon: Some(Icon::Crosshair),
-        is_main: false,
-        means: Some(asked(Asked::Pick)),
+    let pick = (!is_unsighted).then(|| {
+        Element::Button(Button {
+            text: words::rules_pick().to_owned(),
+            icon: Some(Icon::Crosshair),
+            is_main: false,
+            means: Some(asked(Asked::Pick)),
+        })
     });
     let sign = Element::Drawn(Drawn {
         wide: Some(LARGE_SIGN),
@@ -142,24 +153,26 @@ fn empty() -> Element<Message> {
         ..Text::default()
     });
 
-    Element::column(vec![
-        title_row(None),
-        Element::prose(Page::WindowRules.about(), Tone::Faint),
-        Element::around(
-            0.0,
-            ABOVE,
-            Element::column(vec![
-                Element::Middle(Box::new(sign)),
-                none,
-                Element::row(vec![
-                    Element::Spread,
-                    Element::at_most(MOST, said),
-                    Element::Spread,
-                ]),
-                Element::Middle(Box::new(Element::row(vec![pick, new_rule(true)]))),
+    let buttons = pick.into_iter().chain([new_rule(true)]).collect();
+    let mut parts = vec![title_row(None)];
+
+    parts.extend(about(is_unsighted));
+    parts.push(Element::around(
+        0.0,
+        ABOVE,
+        Element::column(vec![
+            Element::Middle(Box::new(sign)),
+            none,
+            Element::row(vec![
+                Element::Spread,
+                Element::at_most(MOST, said),
+                Element::Spread,
             ]),
-        ),
-    ])
+            Element::Middle(Box::new(Element::row(buttons))),
+        ]),
+    ));
+
+    Element::column(parts)
 }
 
 fn list(app: &SettingsApp) -> Element<Message> {

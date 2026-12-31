@@ -913,6 +913,7 @@ rules-pick-about = ثم انقر عليها على الشاشة
 rules-pick-here = النقر ينشئ قاعدة للبرنامج { $program } · Esc للإيقاف
 rules-pick-point = انقر على نافذة · Esc للإيقاف
 rules-pick-failed = تعذر اختيار النافذة: { $error }
+rules-windows-unseen = بدأت الإعدادات من طرفية، فلا ترى النوافذ المفتوحة. أغلقها ثم افتحها من قائمة البدء لاختيار نافذة.
 rules-which = أي برنامج؟
 rules-open-now = المفتوحة الآن
 rules-all-programs = كل البرامج

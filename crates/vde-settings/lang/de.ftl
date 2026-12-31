@@ -905,6 +905,7 @@ rules-pick-about = Klick es dann auf dem Bildschirm an
 rules-pick-here = Ein Klick erstellt eine Regel für { $program } · Esc bricht ab
 rules-pick-point = Klick ein Fenster an · Esc bricht ab
 rules-pick-failed = Das Fenster konnte nicht gewählt werden: { $error }
+rules-windows-unseen = Die Einstellungen wurden aus einem Terminal gestartet und sehen deshalb nicht, welche Fenster offen sind. Schließ sie und öffne sie über das Startmenü, um eines auszuwählen.
 rules-which = Welches Programm?
 rules-open-now = Gerade offen
 rules-all-programs = Alle Programme

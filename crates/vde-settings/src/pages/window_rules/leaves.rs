@@ -163,7 +163,9 @@ fn chooser(app: &SettingsApp, renamed: Option<Id>) -> Leaf<Message> {
     };
     let mut rows = Vec::new();
 
-    if renamed.is_none() && is_found(&[words::rules_pick(), words::rules_pick_about()], &sought) {
+    let can_pick = renamed.is_none() && !app.window_rules.is_unsighted;
+
+    if can_pick && is_found(&[words::rules_pick(), words::rules_pick_about()], &sought) {
         rows.push(pick_row());
     }
 

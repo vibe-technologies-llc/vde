@@ -32,6 +32,16 @@ struct Within<'a> {
 }
 
 impl<A: App> Offscreen<A> {
+    pub fn reads_aloud(&mut self) -> Vec<String> {
+        self.face.is_told_of_the_screen_reader(true);
+        self.face.settle(Instant::now());
+
+        let mut names = Vec::new();
+
+        names_of(&self.face.heard(true).window, &mut names);
+        names
+    }
+
     pub fn walks_by_keys(&mut self) -> Walked {
         const STEPS: usize = 600;
 
@@ -72,6 +82,16 @@ impl<A: App> Offscreen<A> {
             nameless: said(|one| one.is_nameless),
             unreached: said(|one| one.is_worked && !one.is_reached),
         }
+    }
+}
+
+fn names_of(node: &Node, names: &mut Vec<String>) {
+    if !node.name.is_empty() {
+        names.push(node.name.clone());
+    }
+
+    for child in &node.children {
+        names_of(child, names);
     }
 }
 

@@ -9,7 +9,7 @@ use vde_config::{Large, OnDesktop};
 use vde_core::Rect;
 use vde_toolkit::{
     Desk, Post, own_name,
-    wayland::{OpenWindow, open_windows_now, windows_seen},
+    wayland::{self, OpenWindow, open_windows_now, windows_seen},
 };
 
 use super::{Asked, things::Now};
@@ -28,6 +28,12 @@ pub struct Running {
     pub desktop: Option<u32>,
     pub screen: String,
     pub area: Option<Rect>,
+}
+
+#[derive(Clone, Debug)]
+pub enum Sighting {
+    Windows(Vec<Running>),
+    Withheld,
 }
 
 impl Running {
@@ -61,11 +67,7 @@ impl Running {
         }
     }
 
-    fn all() -> Vec<Self> {
-        let windows = open_windows_now().unwrap_or_else(|error| {
-            eprintln!("vde-settings: the open windows are not known: {error}");
-            Vec::new()
-        });
+    fn all(windows: Vec<OpenWindow>) -> Vec<Self> {
         let seen = windows_seen().unwrap_or_else(|error| {
             eprintln!("vde-settings: where the windows are is not known: {error}");
             Vec::new()
@@ -102,7 +104,23 @@ impl Running {
 }
 
 pub fn look(post: Post<Message>) {
-    thread::spawn(move || post.send(Message::WindowRules(Asked::Looked(Running::all()))));
+    thread::spawn(move || post.send(Message::WindowRules(Asked::Looked(sighted()))));
+}
+
+pub fn sighting(windows: wayland::Result<Vec<OpenWindow>>) -> Sighting {
+    match windows {
+        Ok(windows) => Sighting::Windows(Running::all(windows)),
+        Err(wayland::Error::NotOffered { .. }) => Sighting::Withheld,
+
+        Err(error) => {
+            eprintln!("vde-settings: the open windows are not known: {error}");
+            Sighting::Windows(Vec::new())
+        }
+    }
+}
+
+fn sighted() -> Sighting {
+    sighting(open_windows_now())
 }
 
 pub fn pick(desk: &mut Desk<Message>) {
@@ -118,7 +136,11 @@ pub fn pick(desk: &mut Desk<Message>) {
 
         come_back();
 
-        let running = Running::all();
+        let sighting = sighted();
+        let running = match &sighting {
+            Sighting::Windows(running) => running.as_slice(),
+            Sighting::Withheld => &[],
+        };
         let picked = picked
             .map(|identifier| {
                 let found = running
@@ -129,7 +151,7 @@ pub fn pick(desk: &mut Desk<Message>) {
             })
             .map_err(|error| error.to_string());
 
-        post.send(Message::WindowRules(Asked::Looked(running)));
+        post.send(Message::WindowRules(Asked::Looked(sighting)));
         post.send(Message::WindowRules(Asked::Picked(picked)));
     });
 }

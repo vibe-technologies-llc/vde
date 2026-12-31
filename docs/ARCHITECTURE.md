@@ -842,7 +842,8 @@ Where windows are arranged, one that opens as normal by its rule floats, until i
 desktops floats for as long as it does. A half or a quarter of the screen means nothing there: such a window takes a place where there is room, like any other.
 
 The page of the settings changes the rules where they are written: each rule keeps its own table, so that what a person wrote beside it, and keys the page
-does not know, stay with it. The settings are a helper and no part of the shell, so they learn of the open windows through `vde_lookout_v1`. "Pick a window" is a
+does not know, stay with it. The settings are a helper and no part of the shell, so they learn of the open windows through `vde_lookout_v1`. Begun by hand from a
+terminal they are a program like any other, which is not offered it: the page then says so and offers no window to pick. "Pick a window" is a
 second run of them (`vde-settings --pick-window`) that lies over every screen and prints the identifier of the window that is clicked; the settings step aside
 for it and come back however it ends. It ends by itself after two minutes, or once the settings are gone.
 
