@@ -428,6 +428,10 @@ pub fn dress_of(settings: &Settings) -> Dress {
 }
 
 fn main() -> ExitCode {
+    if let Some(made) = vde_picture::makes_pictures(&vde_toolkit::render::Pages) {
+        return made;
+    }
+
     vde_toolkit::config::speak();
     vde_core::outcome("vde-consent", done())
 }

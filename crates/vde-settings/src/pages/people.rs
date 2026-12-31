@@ -10,7 +10,7 @@ use std::{
     thread,
 };
 
-use vde_core::{Picture, Secret, Size, covering};
+use vde_core::{Picture, Secret};
 use vde_password::{
     People as Known, administrators, may_log_in_by_themselves, picture_of,
     who_logs_in_by_themselves,
@@ -1181,11 +1181,12 @@ fn faces_of(names: Vec<String>) -> HashMap<String, Picture> {
     names
         .into_iter()
         .filter_map(|name| {
-            let read = vde_picture::round(&picture_of(&name)?, SIDE)
-                .inspect_err(|error| {
-                    eprintln!("vde-settings: a picture of a person is not shown: {error}");
-                })
-                .ok()?;
+            let read =
+                vde_picture::made_small_outside(&picture_of(&name)?, SIDE, vde_picture::Cut::Round)
+                    .inspect_err(|error| {
+                        eprintln!("vde-settings: a picture of a person is not shown: {error}");
+                    })
+                    .ok()?;
 
             Some((name, read.into()))
         })
@@ -1216,13 +1217,9 @@ fn choose_a_picture(post: Post<Message>) {
 }
 
 fn made_small(chosen: &Path, folder: Option<&Path>) -> Result<PathBuf, Unmade> {
-    const SIDE: i32 = 256;
+    const SIDE: u32 = 256;
 
-    let square = Size {
-        width: SIDE,
-        height: SIDE,
-    };
-    let read = vde_picture::read(chosen, SIDE.unsigned_abs())
+    let read = vde_picture::made_small_outside(chosen, SIDE, vde_picture::Cut::Square)
         .map_err(|source| Unmade::NotRead { source })?;
     let made = folder
         .ok_or(Unmade::NoPlace)?
@@ -1237,7 +1234,7 @@ fn made_small(chosen: &Path, folder: Option<&Path>) -> Result<PathBuf, Unmade> {
         .open(&made)
         .map_err(written)?;
 
-    vde_picture::write_a_png(&covering(&read, square), file).map_err(written)?;
+    vde_picture::write_a_png(&read, file).map_err(written)?;
 
     Ok(made)
 }

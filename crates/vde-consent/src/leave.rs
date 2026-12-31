@@ -27,7 +27,7 @@ impl Asking {
         const SIDE: u32 = 800;
 
         let picture = leave.picture.as_deref().and_then(|path| {
-            vde_picture::read(path, SIDE)
+            vde_picture::preview(path, SIDE, false)
                 .inspect_err(|error| eprintln!("vde-consent: {}: {error}", path.display()))
                 .ok()
         });

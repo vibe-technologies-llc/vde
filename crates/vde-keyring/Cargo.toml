@@ -11,15 +11,13 @@ thiserror.workspace = true
 vde-core.workspace = true
 vde-dates.workspace = true
 vde-password.workspace = true
+vde-picture.workspace = true
 vde-programs.workspace = true
 vde-toolkit.workspace = true
 vde-vault.workspace = true
 vde-wallets.workspace = true
 vde-words.workspace = true
 vde-work.workspace = true
-
-[dev-dependencies]
-vde-picture.workspace = true
 
 [build-dependencies]
 vde-words-build.workspace = true

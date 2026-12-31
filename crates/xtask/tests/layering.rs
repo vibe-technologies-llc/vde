@@ -100,6 +100,7 @@ const ALLOWED: Allowed<'static> = &[
         "vde-launcher",
         &[
             "vde-core",
+            "vde-picture",
             "vde-programs",
             "vde-search",
             "vde-status",
@@ -148,6 +149,7 @@ const ALLOWED: Allowed<'static> = &[
     (
         "vde-notifications",
         &[
+            "vde-apart",
             "vde-core",
             "vde-kin",
             "vde-picture",
@@ -239,6 +241,7 @@ const ALLOWED: Allowed<'static> = &[
     (
         "vde-files",
         &[
+            "vde-apart",
             "vde-core",
             "vde-dates",
             "vde-picture",
@@ -283,6 +286,7 @@ const ALLOWED: Allowed<'static> = &[
     (
         "vde-archive",
         &[
+            "vde-apart",
             "vde-core",
             "vde-packing",
             "vde-picture",
@@ -409,6 +413,7 @@ const ALLOWED: Allowed<'static> = &[
     (
         "vde-work",
         &[
+            "vde-apart",
             "vde-config",
             "vde-core",
             "vde-load",
@@ -424,6 +429,7 @@ const ALLOWED: Allowed<'static> = &[
             "vde-core",
             "vde-dates",
             "vde-document",
+            "vde-picture",
             "vde-programs",
             "vde-toolkit",
             "vde-words",
@@ -523,7 +529,8 @@ const ALLOWED: Allowed<'static> = &[
     ("vde-edid", &[]),
     ("vde-pace", &[]),
     ("vde-packing", &["vde-core"]),
-    ("vde-picture", &["vde-color", "vde-core"]),
+    ("vde-apart", &["vde-core"]),
+    ("vde-picture", &["vde-apart", "vde-color", "vde-core"]),
     ("vde-seat", &[]),
     ("vde-greet", &["vde-core"]),
     ("vde-vault", &["vde-core"]),

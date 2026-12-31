@@ -2894,6 +2894,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "vde-apart"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "parking_lot 0.13.0",
+ "rustix",
+ "seccompiler",
+ "thiserror 2.0.28",
+ "vde-core",
+]
+
+[[package]]
 name = "vde-archive"
 version = "0.1.0"
 dependencies = [
@@ -3211,6 +3223,7 @@ dependencies = [
  "thiserror 2.0.28",
  "vde-core",
  "vde-dates",
+ "vde-picture",
  "vde-programs",
  "vde-toolkit",
  "vde-words",
@@ -3369,6 +3382,7 @@ dependencies = [
  "parking_lot 0.13.0",
  "thiserror 2.0.28",
  "vde-core",
+ "vde-picture",
  "vde-programs",
  "vde-search",
  "vde-status",
@@ -3504,13 +3518,12 @@ dependencies = [
  "gif",
  "image-webp",
  "jpeg-encoder",
- "libc",
  "parking_lot 0.13.0",
  "png",
  "resvg",
  "rustix",
- "seccompiler",
  "thiserror 2.0.28",
+ "vde-apart",
  "vde-color",
  "vde-core",
  "zune-core",

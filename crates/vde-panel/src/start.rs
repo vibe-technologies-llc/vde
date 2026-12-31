@@ -674,7 +674,7 @@ impl Who {
             }
         };
         let picture = picture_of(&me.name).and_then(|path| {
-            vde_picture::round(&path, SIDE)
+            vde_picture::made_small_outside(&path, SIDE, vde_picture::Cut::Round)
                 .inspect_err(|error| {
                     eprintln!("vde-panel: the picture of who is here is not shown: {error}");
                 })

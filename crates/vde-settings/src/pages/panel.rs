@@ -215,7 +215,7 @@ fn remembered(list: &Path) -> Vec<Remembered> {
     SeenIcon::load_from(list)
         .into_iter()
         .map(|seen| {
-            let picture = vde_picture::read(&SeenIcon::picture_beside(list, &seen.id), SIDE)
+            let picture = vde_picture::icon(&SeenIcon::picture_beside(list, &seen.id), SIDE)
                 .ok()
                 .map(Picture::from);
 

@@ -40,8 +40,18 @@ const ALWAYS: &[c_long] = &[
 ];
 const UNLESS_IT_CAN_BE_RUN: [c_long; 2] = [libc::SYS_mmap, libc::SYS_mprotect];
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Besides {
+    Nothing,
+    AskingAboutFiles,
+}
+
 pub fn may_only_reckon() -> Result<()> {
-    for program in [old_threads_alone(), bounds()] {
+    is_shut_in(Besides::Nothing)
+}
+
+pub fn is_shut_in(besides: Besides) -> Result<()> {
+    for program in [old_threads_alone(), bounds(besides)] {
         let program = program.map_err(|source| Error::NotBound {
             source: Box::new(source.into()),
         })?;
@@ -64,19 +74,28 @@ fn old_threads_alone() -> std::result::Result<BpfProgram, BackendError> {
     .try_into()
 }
 
-fn bounds() -> std::result::Result<BpfProgram, BackendError> {
+fn bounds(besides: Besides) -> std::result::Result<BpfProgram, BackendError> {
     const FLAGS: u8 = 0;
     const PROTECTION: u8 = 2;
     const COMMAND: u8 = 1;
 
     let cannot_be_run = given(PROTECTION, PROT_EXEC, false)?;
+    let mut commands = vec![is(COMMAND, libc::F_GET_SEALS)?];
+    let mut asked_about: Vec<c_long> = Vec::new();
+
+    if besides == Besides::AskingAboutFiles {
+        commands.push(is(COMMAND, libc::F_DUPFD_CLOEXEC)?);
+        asked_about.extend([libc::SYS_fstat, libc::SYS_statx, libc::SYS_newfstatat]);
+    }
+
     let allowed: BTreeMap<i64, Vec<SeccompRule>> = ALWAYS
         .iter()
+        .chain(&asked_about)
         .map(|call| (*call, Vec::new()))
         .chain(UNLESS_IT_CAN_BE_RUN.map(|call| (call, vec![cannot_be_run.clone()])))
         .chain([
             (libc::SYS_clone, vec![given(FLAGS, CLONE_THREAD, true)?]),
-            (libc::SYS_fcntl, vec![is(COMMAND, libc::F_GET_SEALS)?]),
+            (libc::SYS_fcntl, commands),
         ])
         .collect();
 

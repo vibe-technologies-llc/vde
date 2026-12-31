@@ -27,6 +27,10 @@ use vde_toolkit::Started;
 use crate::{app::Tasks, error::Result};
 
 fn main() -> ExitCode {
+    if let Some(made) = vde_picture::makes_pictures(&vde_toolkit::render::Pages) {
+        return made;
+    }
+
     vde_toolkit::config::speak();
     vde_core::outcome("vde-tasks", done())
 }

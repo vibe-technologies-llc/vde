@@ -338,7 +338,9 @@ fn as_a_png(path: &Path) -> Result<Vec<u8>> {
         });
     }
 
-    Ok(Format::Png.encoded(&vde_picture::read(path, 0)?)?)
+    let picture = vde_picture::read_outside(path, 0, false)?;
+
+    Ok(Format::Png.encoded(&picture.copied())?)
 }
 
 fn keep_in_the_clipboard(bytes: Vec<u8>, address: &str) -> Result<()> {

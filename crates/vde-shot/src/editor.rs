@@ -779,7 +779,9 @@ pub fn run(path: PathBuf) -> Result<()> {
 fn opened(path: &Path) -> Result<Opened> {
     const SIDE_OF_A_DRAWING: u32 = 4096;
 
-    Ok(Opened::of(&vde_picture::read(path, SIDE_OF_A_DRAWING)?))
+    let picture = vde_picture::read_outside(path, SIDE_OF_A_DRAWING, false)?;
+
+    Ok(Opened::of(&picture.copied()))
 }
 
 #[cfg(test)]

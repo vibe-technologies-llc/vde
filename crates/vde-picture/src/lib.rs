@@ -1,5 +1,4 @@
 mod bands;
-mod bounds;
 mod colour;
 mod cutting;
 mod deep;
@@ -33,14 +32,13 @@ pub use crate::{
     look::{Looked, look},
     moving::{Frame, Moving},
     outside::{
-        Call, Cut, Playing, Seen, Wanted, first_preview, made_small, made_small_outside,
+        Call, Cut, Playing, Seen, Wanted, first_preview, icon, made_small, made_small_outside,
         made_until_left_by, makes_pictures, makes_pictures_by, preview, preview_of, read_outside,
         seen, warms_up,
     },
     parts::said_in_a_png,
     preview::Small,
     read::{decoded, opened, read},
-    round::round,
     shot::{Shot, Taken, shot, shot_in},
     turn::Side,
     turning::{turn_the_file, written_like},

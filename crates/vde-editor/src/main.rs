@@ -23,6 +23,10 @@ use vde_toolkit::{Alone, Arrival, Started};
 use crate::{app::Editor, error::Result, kept::Safekeeping};
 
 fn main() -> ExitCode {
+    if let Some(made) = vde_picture::makes_pictures(&vde_toolkit::render::Pages) {
+        return made;
+    }
+
     vde_toolkit::config::speak();
     vde_core::outcome("vde-editor", done())
 }

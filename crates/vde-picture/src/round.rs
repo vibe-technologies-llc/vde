@@ -1,18 +1,4 @@
-use std::path::Path;
-
-use vde_core::{Pixels, Size, covering};
-
-use crate::{error::Result, read::read};
-
-pub fn round(path: &Path, side: u32) -> Result<Pixels> {
-    let across = i32::try_from(side).unwrap_or(i32::MAX);
-    let square = Size {
-        width: across,
-        height: across,
-    };
-
-    Ok(in_a_circle(covering(&read(path, side)?, square)))
-}
+use vde_core::Pixels;
 
 pub(crate) fn in_a_circle(mut pixels: Pixels) -> Pixels {
     let (width, height) = (

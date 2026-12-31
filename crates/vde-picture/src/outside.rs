@@ -35,6 +35,7 @@ use rustix::{
         Pid, PidfdFlags, Resource, Rlimit, Signal, nice, pidfd_open, pidfd_send_signal, setrlimit,
     },
 };
+use vde_apart::{is_of_the_system, may_only_reckon};
 use vde_core::{Maps, Pixels, Rect, Size, covering};
 
 pub(crate) use crate::outside::telling::{cut, told, turned};
@@ -44,7 +45,6 @@ pub use crate::outside::{
     showing::{Seen, Wanted, read_outside, seen},
 };
 use crate::{
-    bounds::may_only_reckon,
     cutting::Coding,
     error::{Error, Result},
     gain::Headroom,
@@ -84,6 +84,7 @@ enum Shape {
     },
     Cut(Cut),
     First,
+    Drawn,
     Looked {
         apart: i32,
         with_colours: bool,
@@ -271,6 +272,7 @@ impl Order {
             Shape::Played => (8, 0),
             Shape::Advanced => (9, 0),
             Shape::Frame => (10, 0),
+            Shape::Drawn => (11, 0),
         };
         let mut written = [0; Self::LENGTH];
 
@@ -322,6 +324,7 @@ impl Order {
             8 => Shape::Played,
             9 => Shape::Advanced,
             10 => Shape::Frame,
+            11 => Shape::Drawn,
             _ => return None,
         };
 
@@ -350,6 +353,7 @@ impl Order {
             }
 
             Shape::First => first_in(file, path, self.side),
+            Shape::Drawn => drawn_no_larger(file, path, self.length, self.side),
             _ => Err(Error::Unknown),
         }
     }
@@ -358,7 +362,10 @@ impl Order {
         let fits = |length: i32| (1..=self.side.cast_signed()).contains(&length);
 
         match self.shape {
-            Shape::Whole { .. } | Shape::First => fits(size.width) && fits(size.height),
+            Shape::Whole { .. } | Shape::First | Shape::Drawn => {
+                fits(size.width) && fits(size.height)
+            }
+
             Shape::Cut(_) => size == square(self.side),
             _ => false,
         }
@@ -660,7 +667,9 @@ fn made_until_left(purpose: Purpose, maps: &dyn Maps) -> Result<()> {
     let _ = fs::write("/proc/self/comm", NAMED);
 
     purpose.is_held_back().map_err(failed)?;
-    may_only_reckon()?;
+    may_only_reckon().map_err(|source| Error::NotBound {
+        source: Box::new(source),
+    })?;
     serve(&mut File::from(talk), purpose.rests_for().as_ref(), maps).map_err(failed)
 }
 
@@ -683,7 +692,7 @@ fn serve(talk: &mut File, rests_for: Option<&Timespec>, maps: &dyn Maps) -> io::
         let mut next_file = || files.next().ok_or(io::ErrorKind::InvalidData);
 
         match order.shape {
-            Shape::Whole { .. } | Shape::Cut(_) | Shape::First => {
+            Shape::Whole { .. } | Shape::Cut(_) | Shape::First | Shape::Drawn => {
                 match order.made_of(next_file()?, Path::new("")) {
                     Ok(made) => {
                         talk.write_all(&said_of(made.pixels.size, made.whole))?;
@@ -867,6 +876,17 @@ fn taken(talk: &File) -> io::Result<Option<(Order, Vec<File>)>> {
         .ok_or_else(|| io::ErrorKind::InvalidData.into())
 }
 
+pub fn icon(path: &Path, side: u32) -> Result<Pixels> {
+    let side = side.clamp(1, LARGEST_SIDE);
+    let (file, length) = opened(path)?;
+
+    if is_of_the_system(&file) {
+        drawn_no_larger(file, path, length, side).map(|small| small.pixels)
+    } else {
+        made(path, side, Shape::Drawn).map(|small| small.pixels)
+    }
+}
+
 pub fn made_small_outside(path: &Path, side: u32, cut: Cut) -> Result<Pixels> {
     made(path, side, Shape::Cut(cut)).map(|small| small.pixels)
 }
@@ -926,6 +946,38 @@ fn made_from(path: &Path, side: u32, shape: Shape, opened: Opener<'_>) -> Result
     }
 }
 
+fn drawn_no_larger(file: File, path: &Path, length: u64, side: u32) -> Result<Small> {
+    let bytes = whole(file, path, length, MOST_BYTES)?;
+
+    let drawn = decoded(&bytes, side)?;
+
+    let whole = drawn.size;
+    let longest = whole.width.max(whole.height);
+    let most = side.cast_signed();
+
+    if longest <= most {
+        return Ok(Small {
+            pixels: drawn,
+            whole,
+        });
+    }
+
+    let narrowed = |length: i32| {
+        let length = i64::from(length) * i64::from(most) / i64::from(longest);
+
+        i32::try_from(length.max(1)).unwrap_or(most)
+    };
+    let to = Size {
+        width: narrowed(whole.width),
+        height: narrowed(whole.height),
+    };
+
+    Ok(Small {
+        pixels: vde_core::scaled(&drawn, to),
+        whole,
+    })
+}
+
 fn this_program(purpose: Purpose) -> Command {
     let mut program = Command::new("/proc/self/exe");
 
@@ -962,15 +1014,15 @@ mod tests {
         time::{Duration, Instant},
     };
 
+    use vde_apart::may_only_reckon;
     use vde_color::{Chromaticity, Colours, Described, Primaries, RollOff, Signal, Transfer};
     use vde_core::{Deep, Maps, Picture, Pixels, Rect, Size, Written};
 
     use super::{
-        Call, Cut, Order, Outside, Purpose, Seen, Shape, Small, Wanted, asked, colours, opened,
-        serve,
+        Call, Cut, Order, Outside, Purpose, Seen, Shape, Small, Wanted, asked, colours, icon,
+        opened, serve,
     };
     use crate::{
-        bounds::may_only_reckon,
         colour::tests::{
             a_curve_with_a_knee, gamma_curve, grey_profile, p3_profile_that_says_what_it_is,
             p3_profile_with_the_curve, table_curve,
@@ -1407,6 +1459,36 @@ mod tests {
         assert!(told_by(&FOUR_BY_FOUR, whole(3)).is_err());
         assert!(told_by(&FOUR_BY_FOUR[..79], square(4)).is_err());
         assert!(told_by(&[0xff; 80], whole(4)).is_err());
+    }
+
+    #[test]
+    fn an_icon_is_drawn_apart_or_here_alike_and_is_no_larger_than_it_was_asked() {
+        const DRAWING: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="3" height="2">
+            <rect width="3" height="2" fill="#ff0000"/></svg>"##;
+
+        let folder = folder("icons");
+        let (drawing, painted) = (folder.join("drawing.svg"), folder.join("painted.png"));
+        let lying = folder.join("lying.png");
+
+        fs::write(&drawing, DRAWING).unwrap();
+        write_a_png(&large(), File::create(&painted).unwrap()).unwrap();
+        fs::write(&lying, "no picture").unwrap();
+
+        let outside = outside(|_| well_behaved());
+        let apart = |path: &Path| outside.made(path, 30, Shape::Drawn, &|| opened(path));
+
+        for (path, size) in [(&drawing, (30, 20)), (&painted, (30, 20))] {
+            let made = apart(path).unwrap().pixels;
+            let here = icon(path, 30).unwrap();
+
+            assert_eq!((made.size.width, made.size.height), size);
+            assert_eq!(made, here);
+        }
+
+        assert!(matches!(apart(&lying), Err(Error::NotMadeSmall { .. })));
+
+        outside.small.at_rest.lock().clear();
+        fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

@@ -5,7 +5,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use vde_core::{Picture, Pixels, Rgb, Size};
+use vde_core::{Picture, Pixels, Rgb};
 
 use crate::{folders::of_data, own_icons};
 
@@ -548,23 +548,7 @@ fn said_of_the_theme<'text>(text: &'text str, key: &str) -> Option<&'text str> {
 }
 
 fn picture_of(path: &Path, size: u32) -> Option<Picture> {
-    let pixels = vde_picture::read(path, size).ok()?;
-    let Size { width, height } = pixels.size;
-
-    let longest = width.max(height);
-    let side = i32::try_from(size).ok()?;
-
-    if longest <= side {
-        return Some(pixels.into());
-    }
-
-    let narrowed = |length: i32| (i64::from(length) * i64::from(side) / i64::from(longest)).max(1);
-    let to = Size {
-        width: i32::try_from(narrowed(width)).ok()?,
-        height: i32::try_from(narrowed(height)).ok()?,
-    };
-
-    Some(vde_core::scaled(&pixels, to).into())
+    vde_picture::icon(path, size).ok().map(Picture::from)
 }
 
 fn folders_in(text: &str) -> Vec<(String, Fits)> {

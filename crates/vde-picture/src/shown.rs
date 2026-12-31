@@ -12,7 +12,7 @@ use crate::{
     },
     made_small, made_small_outside,
     outside::Cut,
-    preview, preview_of, read, read_outside, round,
+    preview, preview_of, read, read_outside,
     shot::ExifColours,
     turn::Turn,
     written::{Format, write_a_png},
@@ -105,7 +105,7 @@ fn every_way_of_reading_a_picture_shows_it_in_srgb() {
         }
 
         let cut = made_small_outside(&path, SIDE, Cut::Square).unwrap();
-        let in_a_circle = round(&path, SIDE).unwrap();
+        let in_a_circle = made_small_outside(&path, SIDE, Cut::Round).unwrap();
         let middle = (SIDE * SIDE / 2 + SIDE / 2) as usize * 4;
 
         for (way, pixels) in [("cut", cut), ("round", in_a_circle)] {

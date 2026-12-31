@@ -1,0 +1,19 @@
+[package]
+name = "vde-apart"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+libc.workspace = true
+parking_lot.workspace = true
+rustix.workspace = true
+seccompiler.workspace = true
+thiserror.workspace = true
+vde-core.workspace = true
+
+[lints]
+workspace = true

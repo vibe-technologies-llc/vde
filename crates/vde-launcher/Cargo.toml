@@ -8,6 +8,7 @@ license.workspace = true
 parking_lot.workspace = true
 thiserror.workspace = true
 vde-core.workspace = true
+vde-picture.workspace = true
 vde-programs.workspace = true
 vde-search.workspace = true
 vde-status.workspace = true

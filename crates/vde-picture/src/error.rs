@@ -87,7 +87,7 @@ pub enum Error {
     #[error("the program that makes pictures small could not be shut in")]
     NotBound {
         #[source]
-        source: Box<seccompiler::Error>,
+        source: Box<vde_apart::Error>,
     },
     #[error("{} carries no picture that can be shown", path.display())]
     NoPictureCarried { path: PathBuf },
