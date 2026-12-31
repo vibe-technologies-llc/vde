@@ -284,6 +284,7 @@ impl Hands {
             None => {
                 let keeper = self.reach.opens_the_door().map_err(|error| {
                     eprintln!("vde-keyring: {error}");
+                    self.reach.shuts_out_the_others();
                     Refusal::Unreached
                 })?;
 
@@ -292,17 +293,17 @@ impl Hands {
             }
         };
 
-        let reply = keeper.asks(request).map_err(|error| {
-            eprintln!("vde-keyring: {error}");
-            self.keeper = None;
-            Refusal::Unreached
-        })?;
+        let reply = keeper.asks(request);
 
         if !std::mem::replace(&mut self.is_shut, true) {
             self.reach.shuts_out_the_others();
         }
 
-        Ok(reply)
+        reply.map_err(|error| {
+            eprintln!("vde-keyring: {error}");
+            self.keeper = None;
+            Refusal::Unreached
+        })
     }
 
     fn stands(&mut self) -> Result<Stands, Refusal> {
