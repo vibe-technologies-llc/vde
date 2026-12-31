@@ -599,6 +599,7 @@ fn threads(app: &Tasks, watched: &Watched) -> View {
         }),
         picks: None,
         naming: None,
+        named: None,
     });
     let (least, most) = LEAST_AND_MOST;
 

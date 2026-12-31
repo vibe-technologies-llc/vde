@@ -148,6 +148,7 @@ fn lines(app: &Tasks, log: &Log, shown: Vec<(u64, Rc<Line>)>) -> View {
             }),
             picks: None,
             naming: None,
+            named: None,
         }),
     )
 }

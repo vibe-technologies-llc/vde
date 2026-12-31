@@ -515,6 +515,7 @@ impl Files {
 
         let shown = self.shown();
         let is_the_same = shown.path() == path && shown.search.is_none() && shown.sought.is_none();
+
         let mut seen = if is_the_same {
             Seen::beside(shown)
         } else {
@@ -813,6 +814,7 @@ impl Files {
             Arranging::FoldersFirst(puts) => self.by.puts_folders_first = puts,
             Arranging::Hidden(shows) => self.by.shows_hidden = shows,
             Arranging::Previews(shows) => self.by.shows_previews = shows,
+
             Arranging::As(arranged) => {
                 const BELOW: f32 = 14.0;
 
@@ -822,6 +824,7 @@ impl Files {
                     seen.comes_from = (0.0, BELOW);
                 }
             }
+
             Arranging::Size(size) => sizes::keep(&mut self.by, size),
 
             Arranging::Zoom(zoom) => {
