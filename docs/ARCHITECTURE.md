@@ -127,7 +127,8 @@ the screen, the wallpaper, what a program may do, and how the desktop looks. It 
 `xdg-desktop-portal` and draws nothing. Files are chosen in a `vde-files` of its own, asked over its standard input, so a
 chooser that fails takes no other with it. It also tells D-Bus and systemd the display, for the programs they start,
 unless another desktop is on the same bus. What a program asks for that the person has not allowed yet is put to them by
-`vde-consent`, one question after the other. No key grants it, as one may be under way to a window when a question comes.
+`vde-consent`, one question after the other. No key grants it, as one may be under way to a window when a question comes. A picture offered as wallpaper
+has to be a regular file of at most 256 MiB, and is copied after the next question had its turn.
 
 **A program in a sandbox notifies and begins with the session by `vde-portal` too.** Its notifications are shown by
 `vde-notifications`, and the portal keeps its own names for them, a set for each program, so that none reaches those of

@@ -3456,6 +3456,7 @@ version = "0.1.0"
 dependencies = [
  "futures-core",
  "parking_lot 0.13.0",
+ "rustix",
  "smol",
  "thiserror 2.0.28",
  "vde-config",

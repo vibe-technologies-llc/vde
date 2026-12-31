@@ -272,9 +272,18 @@ impl Wallpaper {
             return Answered::Failed as u32;
         }
 
-        let done = done_in_turn(server, handle, move |closed| {
-            wall::hung(&app_id, &uri, closed)
-        });
+        let done = async {
+            let picture = smol::unblock(move || wall::picture_at(&uri)).await?;
+            let shown = picture.clone();
+
+            wall::kept_once_wanted(
+                server,
+                handle,
+                move |closed| wall::is_wanted(&app_id, &shown, closed),
+                move || wall::hung(&picture),
+            )
+            .await
+        };
 
         answered(done.await.map(|is_hung| is_hung.then(Results::new))).0
     }
