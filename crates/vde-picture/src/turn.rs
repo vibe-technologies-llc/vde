@@ -90,6 +90,16 @@ impl Turn {
         Rect::new(left, top, right - left, bottom - top)
     }
 
+    pub(crate) fn seen(self, part: Rect, stored: Size) -> Rect {
+        let back = match self.orientation() {
+            6 => 8,
+            8 => 6,
+            kept => kept,
+        };
+
+        Self::of(back.into()).stored(part, self.size_of(stored))
+    }
+
     pub(crate) fn size_of(self, size: Size) -> Size {
         if self.swaps_sides {
             Size {

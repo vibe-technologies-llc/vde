@@ -558,9 +558,10 @@ itself without its profile. Any other curve is taken as it is. A moving GIF, APN
 holds the file, the picture as it stands and what the last frame has to put back. A broken one is played as far as it goes.
 The frames of a moving WebP are put together here and decoded as still pictures, as the decoder's own animation trusts sizes
 that a file may lie about. Turning a file (`turn_the_file`) writes the orientation into the EXIF of a JPEG or WebP, so nothing
-is lost; a PNG has its pixels turned and keeps depth, colour type and what else it holds. A GIF keeps every block as it is, but
-for the size of its screen and the place and pixels of each frame, which are turned and packed again, so that timing, loops,
-palettes and comments stay. The new file is written beside the old, synced and renamed over it.
+is lost; a PNG has its pixels turned and keeps depth, colour type and what else it holds, and an animated one has every frame
+turned and moved to where it is then seen. A GIF keeps every block as it is, but for the size of its screen and the place and
+pixels of each frame, which are turned and packed again, so that timing, loops, palettes and comments stay. A block of plain
+text, which nobody draws, has its grid moved with the rest and its letters left as they are. The new file is written beside the old, synced and renamed over it.
 
 **A still picture that reaches past sRGB keeps its colours for who asks**: `vde-view` (`Wanted::with_colours`), and the
 wallpaper with the lock and the login screen, which hang it by the same code (`Scenery::in_its_own_colours`). The small

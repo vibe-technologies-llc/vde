@@ -31,6 +31,7 @@ struct Image {
 enum Block {
     Kept(Range<usize>),
     Image(Image),
+    Text(Range<usize>),
 }
 
 #[derive(Debug)]
@@ -75,7 +76,7 @@ pub(super) fn turned(bytes: &[u8], side: Side) -> Result<Option<Vec<u8>>> {
     };
     let Some(first) = blocks.all.iter().find_map(|block| match block {
         Block::Image(image) => Some(image.area),
-        Block::Kept(_) => None,
+        Block::Kept(_) | Block::Text(_) => None,
     }) else {
         return Ok(None);
     };
@@ -109,6 +110,13 @@ pub(super) fn turned(bytes: &[u8], side: Side) -> Result<Option<Vec<u8>>> {
     for block in &blocks.all {
         match block {
             Block::Kept(range) => turned.extend(&bytes[range.clone()]),
+
+            Block::Text(range) => {
+                let start = turned.len();
+
+                turned.extend(&bytes[range.clone()]);
+                turn_the_grid(&mut turned[start..], side, canvas);
+            }
 
             Block::Image(image) => {
                 let Image {
@@ -178,11 +186,13 @@ fn blocks_of(bytes: &[u8]) -> Option<Blocks> {
     while let Some(&kind) = bytes.get(at) {
         match kind {
             EXTENSION => {
-                (*bytes.get(at + 1)? != PLAIN_TEXT).then_some(())?;
-
                 let end = after_the_parts(bytes, at + 2)?;
 
-                all.push(Block::Kept(at..end));
+                all.push(if *bytes.get(at + 1)? == PLAIN_TEXT {
+                    Block::Text(at..end)
+                } else {
+                    Block::Kept(at..end)
+                });
                 at = end;
             }
 
@@ -210,6 +220,35 @@ fn blocks_of(bytes: &[u8]) -> Option<Blocks> {
     }
 
     Some(Blocks { all, trailer: at })
+}
+
+fn turn_the_grid(block: &mut [u8], side: Side, canvas: Size) {
+    const LENGTH_OF_THE_GRID: u8 = 12;
+
+    let Some([_, _, LENGTH_OF_THE_GRID, grid @ ..]) = block.first_chunk_mut::<11>() else {
+        return;
+    };
+    let number = |at: usize| usize::from(u16::from_le_bytes([grid[at], grid[at + 1]]));
+    let area = Area {
+        left: number(0),
+        top: number(2),
+        width: number(4),
+        height: number(6),
+    };
+
+    let Some(area) = area.within(canvas) else {
+        return;
+    };
+    let turned = area.turned(side, canvas);
+
+    for (into, number) in grid.as_chunks_mut::<2>().0.iter_mut().zip([
+        turned.left,
+        turned.top,
+        turned.width,
+        turned.height,
+    ]) {
+        *into = (number as u16).to_le_bytes();
+    }
 }
 
 fn after_the_parts(bytes: &[u8], mut at: usize) -> Option<usize> {

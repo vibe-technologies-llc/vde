@@ -65,7 +65,7 @@ mod tests {
     };
 
     use gif::{DisposalMethod, Repeat};
-    use vde_core::{Pixels, Size};
+    use vde_core::{Pixels, Rect, Size};
 
     use super::{of_gif, turn_the_file};
     use crate::{
@@ -903,32 +903,237 @@ mod tests {
         fs::remove_dir_all(folder).unwrap();
     }
 
+    fn animated_png(
+        colour: png::ColorType,
+        depth: png::BitDepth,
+        separate_default: bool,
+    ) -> Vec<u8> {
+        const WIDE: u32 = 5;
+        const TALL: u32 = 3;
+
+        let mut bytes = Vec::new();
+        let samples = colour.samples() * depth as usize;
+        let line = |width: u32| (width as usize * samples).div_ceil(8);
+        let data = |width: u32, height: u32, from: u8| -> Vec<u8> {
+            (0..line(width) * height as usize)
+                .map(|at| {
+                    let value = from.wrapping_add((at as u8).wrapping_mul(37));
+
+                    if colour == png::ColorType::Indexed {
+                        value % 4
+                    } else {
+                        value
+                    }
+                })
+                .collect()
+        };
+        let mut encoder = png::Encoder::new(&mut bytes, WIDE, TALL);
+
+        encoder.set_color(colour);
+        encoder.set_depth(depth);
+        encoder.set_animated(3, 0).unwrap();
+        encoder.set_sep_def_img(separate_default).unwrap();
+
+        if colour == png::ColorType::Indexed {
+            encoder.set_palette(vec![255, 0, 0, 0, 255, 0, 0, 0, 255, 9, 9, 9]);
+        }
+
+        let mut writer = encoder.write_header().unwrap();
+
+        if separate_default {
+            writer.write_image_data(&data(WIDE, TALL, 3)).unwrap();
+        }
+
+        writer.set_frame_delay(1, 10).unwrap();
+        writer.write_image_data(&data(WIDE, TALL, 11)).unwrap();
+
+        for (width, height, x, y, from) in [(2, 1, 3, 1, 80), (3, 2, 1, 0, 140)] {
+            writer.reset_frame_position().unwrap();
+            writer.set_frame_dimension(width, height).unwrap();
+            writer.set_frame_position(x, y).unwrap();
+            writer.set_blend_op(png::BlendOp::Over).unwrap();
+            writer.set_dispose_op(png::DisposeOp::Previous).unwrap();
+            writer.write_image_data(&data(width, height, from)).unwrap();
+        }
+
+        writer.finish().unwrap();
+        bytes
+    }
+
+    fn frames_of(bytes: &[u8]) -> Vec<(Pixels, Duration)> {
+        let mut moving = Moving::of(bytes.into()).unwrap();
+
+        std::iter::from_fn(|| moving.next().unwrap())
+            .take(8)
+            .map(|frame| (frame.pixels, frame.lasts))
+            .collect()
+    }
+
+    #[test]
+    fn every_frame_of_an_animated_png_is_turned_to_where_it_belongs() {
+        use png::{BitDepth, ColorType};
+
+        for (colour, depth) in [
+            (ColorType::Rgba, BitDepth::Eight),
+            (ColorType::Rgb, BitDepth::Sixteen),
+            (ColorType::Indexed, BitDepth::Eight),
+            (ColorType::Grayscale, BitDepth::One),
+        ] {
+            for separate_default in [false, true] {
+                let whole = animated_png(colour, depth, separate_default);
+                let before = frames_of(&whole);
+
+                assert!(before.len() > 3, "{colour:?}");
+
+                for side in SIDES {
+                    let turned = turned_bytes(&whole, side);
+                    let after = frames_of(&turned);
+                    let expected: Vec<_> = before
+                        .iter()
+                        .map(|(pixels, lasts)| (side.applied(pixels), *lasts))
+                        .collect();
+
+                    assert_eq!(after, expected, "{colour:?} {depth:?} {separate_default}");
+                    assert_eq!(frames_of(&turned_bytes(&turned, side_back(side))), before);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_frame_is_found_where_it_is_seen_in_every_way_a_camera_is_held() {
+        let stored = Size {
+            width: 7,
+            height: 4,
+        };
+        let part = Rect::new(2, 1, 3, 2);
+        let pixels = Pixels {
+            size: stored,
+            bytes: (0..28_u8)
+                .flat_map(|at| [at, at, at, 255])
+                .collect::<Vec<_>>(),
+        };
+
+        for orientation in 1..=8 {
+            let turn = Turn::of(orientation);
+            let seen = turn.seen(part, stored);
+
+            assert_eq!(
+                turn.applied(pixels.clone()).cut(seen),
+                turn.applied(pixels.cut(part)),
+                "{orientation}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_png_that_moves_and_is_cut_off_or_spoilt_anywhere_is_turned_or_refused_without_a_fault() {
+        let whole = animated_png(png::ColorType::Rgb, png::BitDepth::Eight, false);
+        let folder = scratch("turn-spoilt-apng");
+
+        for length in 0..whole.len() {
+            let path = put(&folder, "a", &whole[..length]);
+            let _ = turn_the_file(&path, Side::Right);
+        }
+
+        for place in 0..whole.len() {
+            for spoilt in [0x00, 0x7f, 0x80, 0xff] {
+                let mut bytes = whole.clone();
+
+                bytes[place] = spoilt;
+
+                let path = put(&folder, "a", &bytes);
+                let _ = turn_the_file(&path, Side::Right);
+            }
+        }
+
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_gif_with_a_block_of_written_text_is_turned_and_its_place_with_it() {
+        let mut whole = gif_of(
+            (6, 4),
+            Repeat::Infinite,
+            &[GifFrame {
+                at: (0, 0),
+                size: (1, 1),
+                indices: &[0],
+                delay: 1,
+                dispose: DisposalMethod::Keep,
+                is_interlaced: false,
+            }],
+        );
+        let text = [
+            &[0x21, 0x01, 12][..],
+            &[1, 0, 2, 0, 3, 0, 1, 0],
+            &[8, 8, 1, 0],
+            &[2, b'h', b'i', 0],
+        ]
+        .concat();
+
+        whole.pop();
+        whole.extend(&text);
+        whole.push(b';');
+
+        let turned = turned_bytes(&whole, Side::Right);
+        let at = turned
+            .windows(3)
+            .position(|window| window == [0x21, 0x01, 12])
+            .unwrap();
+
+        assert_eq!(
+            turned[at..at + text.len()],
+            [
+                &[0x21, 0x01, 12][..],
+                &[1, 0, 1, 0, 1, 0, 3, 0],
+                &text[11..],
+            ]
+            .concat()
+        );
+        assert_eq!(turned_bytes(&turned, Side::Left), {
+            let folder = scratch("turn-text-twice");
+            let path = put(&folder, "a", &whole);
+
+            turn_the_file(&path, Side::Right).unwrap();
+            turn_the_file(&path, Side::Left).unwrap();
+
+            let twice = fs::read(&path).unwrap();
+
+            fs::remove_dir_all(folder).unwrap();
+            twice
+        });
+    }
+
+    fn side_back(side: Side) -> Side {
+        match side {
+            Side::Right => Side::Left,
+            Side::Left => Side::Right,
+        }
+    }
+
     #[test]
     fn what_cannot_be_turned_is_told_and_left_alone() {
         let folder = scratch("turn-refused");
-        let gif_with_written_text = {
-            let mut bytes = gif_of(
-                (1, 1),
-                Repeat::Infinite,
-                &[GifFrame {
-                    at: (0, 0),
-                    size: (1, 1),
-                    indices: &[0],
-                    delay: 1,
-                    dispose: DisposalMethod::Keep,
-                    is_interlaced: false,
-                }],
-            );
-
-            bytes.pop();
-            bytes.extend([0x21, 0x01, 1, 0, 0, b';']);
-            bytes
-        };
         let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>"#.to_vec();
-        let moving_png = small_png(&[(*b"acTL", [0, 0, 0, 1, 0, 0, 0, 0].to_vec())], [1, 2, 3]);
+        let frame_beyond = {
+            let control = [0_u32, 2, 1, 1, 0]
+                .iter()
+                .flat_map(|number| number.to_be_bytes())
+                .chain([0, 1, 0, 10, 0, 0])
+                .collect();
+
+            small_png(
+                &[
+                    (*b"acTL", [0, 0, 0, 1, 0, 0, 0, 0].to_vec()),
+                    (*b"fcTL", control),
+                ],
+                [1, 2, 3],
+            )
+        };
         let unknown_critical = small_png(&[(*b"NEeD", Vec::new())], [1, 2, 3]);
 
-        for whole in [gif_with_written_text, svg, moving_png, unknown_critical] {
+        for whole in [svg, frame_beyond, unknown_critical] {
             let path = put(&folder, "a", &whole);
 
             assert!(matches!(
