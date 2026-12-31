@@ -496,6 +496,7 @@ impl History {
         self.forget_what_is_by_a_row();
         self.chosen = 0;
         self.reload();
+        self.keeper.seeks_pictures(&self.kept);
     }
 
     fn save_the_edit(&mut self) {

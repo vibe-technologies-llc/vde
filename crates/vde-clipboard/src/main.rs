@@ -10,7 +10,15 @@ mod pinned;
 mod signs;
 mod words;
 
-use std::{process::ExitCode, sync::Arc, thread, time::Duration};
+use std::{
+    process::ExitCode,
+    sync::{
+        Arc,
+        mpsc::{Receiver, SyncSender, sync_channel},
+    },
+    thread,
+    time::Duration,
+};
 
 use parking_lot::Mutex;
 use vde_emoji::Book;
@@ -25,10 +33,13 @@ use vde_toolkit::{
 use crate::{
     error::Result,
     history::{History, Message},
-    kept::{Heard, Shelf},
+    kept::{Heard, Kept, Shelf},
+    kind::Seen,
     picker::{OpensAt, Picker, Remembered},
     signs::{Finder, Signs},
 };
+
+type Looks = Arc<dyn Fn(&Copied) -> Option<Seen> + Send + Sync>;
 
 pub trait Gives: Send {
     fn give(&self, copied: &Arc<Copied>);
@@ -47,6 +58,7 @@ pub struct Keeper {
     finder: Mutex<Finder>,
     giver: Mutex<Option<Box<dyn Gives>>>,
     shown: Mutex<Option<Post<Message>>>,
+    sought: Mutex<Option<SyncSender<Arc<Copied>>>>,
 }
 
 impl Gives for Giver {
@@ -92,6 +104,65 @@ impl Keeper {
         }
     }
 
+    fn looks_at_files(self: &Arc<Self>, looks: &Looks) {
+        const HANDS: usize = 3;
+        const MOST_WAITING: usize = 64;
+
+        let (sought, taken) = sync_channel(MOST_WAITING);
+        let taken = Arc::new(Mutex::new(taken));
+
+        for _ in 0..HANDS {
+            let (keeper, taken, looks) = (Arc::clone(self), Arc::clone(&taken), Arc::clone(looks));
+
+            thread::spawn(move || keeper.pictures_what_is_sought(&taken, &looks));
+        }
+
+        *self.sought.lock() = Some(sought);
+    }
+
+    fn pictures_what_is_sought(&self, taken: &Mutex<Receiver<Arc<Copied>>>, looks: &Looks) {
+        loop {
+            let next = taken.lock().recv();
+            let Ok(copied) = next else {
+                return;
+            };
+
+            if !self.shelf.lock().holds(&copied) {
+                continue;
+            }
+
+            let Some(picture) = looks(&copied) else {
+                continue;
+            };
+
+            if self.shelf.lock().shows(&copied, picture) {
+                self.tells_who_looks();
+            }
+        }
+    }
+
+    pub fn seeks_pictures(&self, of: &[Kept]) {
+        if let Some(sought) = &*self.sought.lock() {
+            for kept in of.iter().filter(|kept| kept.what.lacks_a_file_picture()) {
+                let _ = sought.try_send(Arc::clone(&kept.copied));
+            }
+        }
+    }
+
+    fn hears(&self, heard: Heard, most: usize) -> Option<Arc<Copied>> {
+        let new = match &heard {
+            Heard::Copied(kept) => Some(kept.clone()),
+            Heard::NotToBeKept | Heard::Gone => None,
+        };
+        let again = self.shelf.lock().hears(heard, most);
+
+        if let Some(kept) = new {
+            self.seeks_pictures(&[kept]);
+        }
+
+        again
+    }
+
     pub fn is_looked_at(&self, by: Post<Message>) {
         *self.shown.lock() = Some(by);
     }
@@ -117,9 +188,7 @@ impl Keeper {
             let most = Settings::load().unwrap_or_default().clipboard.keeps;
             let heard = Heard::of(news, made_in);
 
-            let again = keeper.shelf.lock().hears(heard, most as usize);
-
-            if let Some(copied) = again {
+            if let Some(copied) = keeper.hears(heard, most as usize) {
                 keeper.give(&copied);
             }
 
@@ -167,6 +236,13 @@ fn done() -> Result<()> {
 
     let keeper = Arc::<Keeper>::default();
     let keeps = Arc::clone(&keeper);
+    let looks: Looks = Arc::new(kind::seen_of_the_file);
+
+    keeper.looks_at_files(&looks);
+
+    let kept = keeper.shelf.lock().all();
+
+    keeper.seeks_pictures(&kept);
 
     thread::spawn(move || {
         loop {
@@ -242,5 +318,90 @@ fn shown_when_asked(keeper: &Arc<Keeper>) -> Result<()> {
                 summons.pointed(),
             ))?;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        sync::{Arc, mpsc::channel},
+        thread,
+        time::{Duration, Instant},
+    };
+
+    use parking_lot::Mutex;
+    use vde_core::{Pixels, Size};
+    use vde_toolkit::wayland::{Copied, News};
+
+    use super::{Keeper, Looks};
+    use crate::{
+        kept::{Heard, Shelf},
+        kind::{FILES, SMALL, Seen},
+        pinned::Pinned,
+    };
+
+    fn file(path: &str) -> Arc<Copied> {
+        Arc::new(Copied {
+            kinds: vec![(FILES.to_owned(), format!("file://{path}").into_bytes())],
+        })
+    }
+
+    fn heard(copied: &Arc<Copied>) -> Heard {
+        Heard::of(News::Copied(Arc::clone(copied)), None)
+    }
+
+    #[test]
+    fn a_file_on_a_drive_that_does_not_answer_holds_up_nothing_that_is_copied() {
+        const PATIENCE: Duration = Duration::from_secs(5);
+
+        let keeper = Arc::<Keeper>::default();
+        let (answers, answered) = channel::<()>();
+        let answered = Mutex::new(answered);
+        let looks: Looks = Arc::new(move |_| {
+            let _ = answered.lock().recv();
+            let small = Pixels::clear(SMALL);
+            let large = Pixels::clear(Size {
+                width: 4,
+                height: 4,
+            });
+
+            Some(Seen {
+                small: small.into(),
+                large: large.into(),
+            })
+        });
+
+        *keeper.shelf.lock() = Shelf::with(Pinned::nowhere());
+        keeper.looks_at_files(&looks);
+
+        let (far, near) = (file("/far/film.mkv"), file("/near/film.mkv"));
+        let began = Instant::now();
+
+        keeper.hears(heard(&far), 25);
+        keeper.hears(heard(&near), 25);
+
+        let kept = keeper.shelf.lock().all();
+
+        assert!(began.elapsed() < Duration::from_secs(1));
+        assert_eq!(kept.len(), 2);
+        assert!(kept.iter().all(|kept| kept.what.seen().is_none()));
+
+        drop(answers);
+
+        while !keeper
+            .shelf
+            .lock()
+            .all()
+            .iter()
+            .all(|kept| kept.what.seen().is_some())
+        {
+            assert!(began.elapsed() < PATIENCE, "a picture never came");
+
+            thread::sleep(Duration::from_millis(10));
+        }
+
+        keeper.hears(heard(&far), 25);
+
+        assert!(keeper.shelf.lock().all()[0].what.seen().is_some());
     }
 }

@@ -2,7 +2,10 @@ use std::{collections::VecDeque, io, sync::Arc, time::SystemTime};
 
 use vde_toolkit::wayland::{Copied, News};
 
-use crate::{kind::What, pinned::Pinned};
+use crate::{
+    kind::{Seen, What},
+    pinned::Pinned,
+};
 
 #[derive(Clone, Debug)]
 pub struct Kept {
@@ -120,11 +123,17 @@ impl Shelf {
     }
 
     fn put(&mut self, kept: Kept) {
-        let pinned_at = self
-            .taken_out(&kept.copied)
-            .and_then(|known| known.pinned_at);
+        let known = self.taken_out(&kept.copied);
+        let pinned_at = known.as_ref().and_then(|known| known.pinned_at);
+        let what = known
+            .filter(|known| kept.what.seen().is_none() && known.what.seen().is_some())
+            .map_or(kept.what, |known| known.what);
 
-        self.latest_first.push_front(Kept { pinned_at, ..kept });
+        self.latest_first.push_front(Kept {
+            pinned_at,
+            what,
+            ..kept
+        });
     }
 
     fn taken_out(&mut self, copied: &Arc<Copied>) -> Option<Kept> {
@@ -136,6 +145,19 @@ impl Shelf {
         self.latest_first
             .iter()
             .position(|kept| kept.copied == *copied)
+    }
+
+    pub fn holds(&self, copied: &Arc<Copied>) -> bool {
+        self.place_of(copied).is_some()
+    }
+
+    pub fn shows(&mut self, copied: &Arc<Copied>, picture: Seen) -> bool {
+        let Some(at) = self.place_of(copied) else {
+            return false;
+        };
+
+        Arc::make_mut(&mut self.latest_first[at].what).shows(picture);
+        true
     }
 
     pub fn holds_at_most(&mut self, count: usize) {

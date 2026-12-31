@@ -191,6 +191,16 @@ impl What {
         }
     }
 
+    pub const fn lacks_a_file_picture(&self) -> bool {
+        matches!(self, Self::Files { seen: None, .. })
+    }
+
+    pub fn shows(&mut self, picture: Seen) {
+        if let Self::Files { seen, .. } = self {
+            *seen = Some(picture);
+        }
+    }
+
     pub fn link(&self) -> Option<String> {
         let Self::Text(Written {
             whole,
@@ -262,7 +272,11 @@ fn files_of(copied: &Copied) -> Option<What> {
     const MOST_NAMES: usize = 40;
 
     let paths = paths_of(copied);
-    let first = paths.first()?;
+
+    if paths.is_empty() {
+        return None;
+    }
+
     let names: Vec<String> = paths
         .iter()
         .take(MOST_NAMES)
@@ -278,12 +292,15 @@ fn files_of(copied: &Copied) -> Option<What> {
         sought: names.join("\n").to_lowercase(),
         names,
         count: paths.len(),
-        seen: seen_in(copied).map(|(seen, _)| seen).or_else(|| {
-            let small = vde_picture::preview(first, LARGE_ENOUGH, false).ok()?;
-
-            Some(seen_of(&small))
-        }),
+        seen: seen_in(copied).map(|(seen, _)| seen),
     })
+}
+
+pub fn seen_of_the_file(copied: &Copied) -> Option<Seen> {
+    let first = paths_of(copied).into_iter().next()?;
+    let small = vde_picture::preview(&first, LARGE_ENOUGH, false).ok()?;
+
+    Some(seen_of(&small))
 }
 
 fn seen_in(copied: &Copied) -> Option<(Seen, Size)> {
@@ -628,10 +645,12 @@ fn is_a_command(line: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use vde_core::{Pixels, Rgb, Size};
+    use std::{env, fs, process};
+
+    use vde_core::{Pixels, Rgb, Size, address_of};
     use vde_toolkit::{syntax::Language, wayland::Copied};
 
-    use super::{SMALL, Sort, What, Written, plain_of, thumbnail_of};
+    use super::{FILES, SMALL, Sort, What, Written, plain_of, thumbnail_of};
 
     fn copied(kinds: &[(&str, &str)]) -> Copied {
         Copied {
@@ -729,5 +748,26 @@ mod tests {
         assert_eq!(alpha_at(0, 0), 0);
         assert_eq!(alpha_at(SMALL.width - 1, SMALL.height - 1), 0);
         assert_eq!(alpha_at(SMALL.width / 2, 0), 255);
+    }
+
+    #[test]
+    fn a_copied_file_is_known_before_its_picture_is_made() {
+        const SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8">
+            <rect width="8" height="8" fill="#00ff00"/></svg>"##;
+
+        let folder = env::temp_dir().join(format!("vde-copied-{}", process::id()));
+        let picture = folder.join("green.svg");
+
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(&picture, SVG).unwrap();
+
+        let what = What::of(&Copied {
+            kinds: vec![(FILES.to_owned(), address_of(&picture).into_bytes())],
+        });
+
+        fs::remove_dir_all(&folder).unwrap();
+
+        assert_eq!(what.name(), "green.svg");
+        assert!(what.seen().is_none());
     }
 }
