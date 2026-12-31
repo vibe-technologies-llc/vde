@@ -13,10 +13,12 @@ use crate::{
 pub const KEPT: usize = 32;
 
 const FIRST_LINE: &str = "vde-emoji\t1";
+const COUNTED_NO_FURTHER: u32 = 100;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Lately {
     latest_first: Vec<String>,
+    most_used_first: Vec<(String, u32)>,
     on_every: Option<Tones>,
     on_each: BTreeMap<String, Option<Tones>>,
 }
@@ -66,10 +68,27 @@ impl Lately {
         self.latest_first.retain(|used| used != text);
         self.latest_first.insert(0, text.to_owned());
         self.latest_first.truncate(KEPT);
+        self.count(text);
     }
 
     pub fn latest(&self) -> impl Iterator<Item = &str> {
         self.latest_first.iter().map(String::as_str)
+    }
+
+    pub fn often_then_latest(&self, places: usize) -> Vec<&str> {
+        const LEFT_FOR_THE_LATEST: usize = 2;
+        const IS_OFTEN: u32 = 2;
+
+        let often: Vec<&str> = self
+            .most_used_first
+            .iter()
+            .take_while(|(_, times)| *times >= IS_OFTEN)
+            .take(places.saturating_sub(LEFT_FOR_THE_LATEST))
+            .map(|(used, _)| used.as_str())
+            .collect();
+        let others = self.latest().filter(|used| !often.contains(used));
+
+        often.iter().copied().chain(others).take(places).collect()
     }
 
     pub fn tones_of(&self, text: &str) -> Option<Tones> {
@@ -91,6 +110,35 @@ impl Lately {
         self.on_each.clear();
     }
 
+    fn count(&mut self, text: &str) {
+        let latest = &self.latest_first;
+
+        self.most_used_first
+            .retain(|(used, _)| latest.contains(used));
+
+        let mut place = self
+            .most_used_first
+            .iter()
+            .position(|(used, _)| used == text)
+            .unwrap_or_else(|| {
+                self.most_used_first.push((text.to_owned(), 0));
+                self.most_used_first.len() - 1
+            });
+
+        self.most_used_first[place].1 += 1;
+
+        while place > 0 && self.most_used_first[place - 1].1 < self.most_used_first[place].1 {
+            self.most_used_first.swap(place - 1, place);
+            place -= 1;
+        }
+
+        if self.most_used_first[place].1 >= COUNTED_NO_FURTHER {
+            for (_, times) in &mut self.most_used_first {
+                *times = times.div_ceil(2);
+            }
+        }
+    }
+
     fn read(text: &str) -> std::result::Result<Self, usize> {
         let mut lines = text.split_inclusive('\n').zip(1..);
         let mut lately = Self::default();
@@ -107,6 +155,12 @@ impl Lately {
 
                 ["used", used] if !used.is_empty() => {
                     lately.latest_first.push(used.to_owned());
+                }
+
+                ["times", used, times] if !used.is_empty() => {
+                    let times = times.parse().map_err(|_| number)?;
+
+                    lately.most_used_first.push((used.to_owned(), times));
                 }
 
                 ["each", used, tones] if !used.is_empty() => {
@@ -128,6 +182,10 @@ impl Lately {
 
         for used in &self.latest_first {
             let _ = writeln!(written, "used\t{used}");
+        }
+
+        for (used, times) in &self.most_used_first {
+            let _ = writeln!(written, "times\t{used}\t{times}");
         }
 
         for (used, tones) in &self.on_each {
@@ -222,6 +280,69 @@ mod tests {
     }
 
     #[test]
+    fn what_is_used_often_comes_first_and_the_latest_keep_two_places() {
+        let mut lately = Lately::default();
+
+        for used in ["a", "b", "c", "d"] {
+            lately.add(used);
+        }
+
+        assert_eq!(lately.often_then_latest(4), ["d", "c", "b", "a"]);
+
+        for used in ["b", "a", "a", "c", "e", "f"] {
+            lately.add(used);
+        }
+
+        assert_eq!(lately.often_then_latest(5), ["a", "b", "c", "f", "e"]);
+        assert_eq!(lately.often_then_latest(4), ["a", "b", "f", "e"]);
+    }
+
+    #[test]
+    fn using_one_again_does_not_move_it_past_one_used_as_often() {
+        let mut lately = Lately::default();
+
+        for used in ["a", "a", "a", "b", "b", "b"] {
+            lately.add(used);
+        }
+
+        assert_eq!(lately.often_then_latest(4)[..2], ["a", "b"]);
+
+        lately.add("b");
+
+        assert_eq!(lately.often_then_latest(4)[..2], ["b", "a"]);
+
+        lately.add("a");
+
+        assert_eq!(lately.often_then_latest(4)[..2], ["b", "a"]);
+    }
+
+    #[test]
+    fn counts_are_halved_before_they_grow_without_end() {
+        let mut lately = Lately::default();
+
+        for _ in 0..3 * super::COUNTED_NO_FURTHER {
+            lately.add("a");
+        }
+
+        assert!(lately.most_used_first[0].1 < super::COUNTED_NO_FURTHER);
+    }
+
+    #[test]
+    fn what_is_no_longer_kept_is_counted_no_more() {
+        let mut lately = Lately::default();
+
+        lately.add("a");
+        lately.add("a");
+
+        for number in 0..KEPT {
+            lately.add(&number.to_string());
+        }
+
+        assert_eq!(lately.most_used_first.len(), KEPT);
+        assert!(!lately.often_then_latest(8).contains(&"a"));
+    }
+
+    #[test]
     fn a_tone_is_remembered_for_one_or_for_all() {
         let mut lately = Lately::default();
         let dark = Some(Tones::Both(Tone::Dark));
@@ -278,6 +399,7 @@ mod tests {
             (b"vde-emoji\t1\nused\ta\nused\tb", 3),
             (b"vde-emoji\t1\nevery\t9\n", 2),
             (b"vde-emoji\t1\nevery\t0\neach\ta\n", 3),
+            (b"vde-emoji\t1\ntimes\ta\tmany\n", 2),
         ] {
             fs::write(&path, bytes).unwrap();
 

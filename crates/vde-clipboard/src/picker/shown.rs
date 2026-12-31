@@ -175,11 +175,11 @@ impl Shown {
     }
 
     fn add_those_used(&mut self, book: &Book, lately: &Lately) {
-        for known in lately.latest().filter_map(|used| book.known(used)) {
-            if self.cells.len() == NUMBERED {
-                break;
-            }
-
+        for known in lately
+            .often_then_latest(NUMBERED)
+            .into_iter()
+            .filter_map(|used| book.known(used))
+        {
             let cell = Cell::of(known.item, lately, self.cells.len());
             let text = known.item.capital().filter(|_| known.is_capital);
 

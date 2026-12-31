@@ -441,8 +441,10 @@ of the language in use and the English one, for the search, are read. They are m
 that holds `emoji-test.txt` and `license.txt` of [unicode.org](https://www.unicode.org/Public/) (`license.txt` lies at its root, outside
 `Public`) and `annotations/` and `annotationsDerived/` with `en.xml`, `de.xml`, `pl.xml` and `ar.xml` as CLDR has them in
 [`common/`](https://github.com/unicode-org/cldr/tree/main/common). What CLDR does not name stands in `crates/vde-emoji/lang`.
-What was used lately and which tones are worn is a file in `$XDG_STATE_HOME/vde/emoji` (`Lately`), read and written by whoever
-draws the picker on a thread of its own.
+What was used lately, how often, and which tones are worn is a file in `$XDG_STATE_HOME/vde/emoji` (`Lately`), read and written by
+whoever draws the picker on a thread of its own. The row of those used lately begins with those used more than once, the most used
+first, and ends with the latest; one passes another only once it was used oftener, and the row is made as the picker opens, so
+nothing moves under the hand. Where an emoji shows two people, the tones are a grid, one person's down and the other's across.
 
 **What is picked is written, or lent.** The picker is a second face of `vde-clipboard`, which is there already and is asked for both
 (`Choosing`). It hangs from the text cursor, which the compositor tells it (`vde_launcher_v1.caret`), and says what was picked by

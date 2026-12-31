@@ -4,7 +4,7 @@ use vde_toolkit::{
 };
 
 use super::{
-    Part, Picker, TONES,
+    Choice, Part, Picker, choices,
     shown::{COLUMNS, Line, Tab},
 };
 use crate::layout::{from_the_start, hung};
@@ -27,7 +27,7 @@ pub enum OpensAt {
 #[derive(Debug)]
 pub struct TonesLaid {
     pub card: Rect,
-    pub tones: [Rect; TONES.len()],
+    pub tones: Vec<Rect>,
     pub switch: Rect,
 }
 
@@ -192,7 +192,9 @@ impl Picker {
         laid.tones = self.toning.as_ref().and_then(|toning| {
             let (_, cell) = laid.cells.iter().find(|(at, _)| *at == toning.cell)?;
 
-            Some(tones_beside(*cell, &laid, measure))
+            let takes = self.cell(toning.cell)?.takes;
+
+            Some(tones_beside(*cell, &choices(takes), &laid, measure))
         });
         laid
     }
@@ -243,37 +245,49 @@ impl Laid {
     }
 }
 
-fn tones_beside(cell: Rect, laid: &Laid, measure: &Measure) -> TonesLaid {
-    const TALL_CARD: f32 = 80.0;
+fn tones_beside(cell: Rect, choices: &[Choice], laid: &Laid, measure: &Measure) -> TonesLaid {
+    const ABOVE_THE_TONES: f32 = 4.0;
+    const UNDER_THE_TONES: f32 = 36.0;
     const TONE: f32 = 52.0;
     const INSIDE: f32 = 5.0;
 
     let of = |length: f32| measure.of(length).round();
 
-    let above = cell.y - of(TALL_CARD);
-    let card = Rect::new(
-        laid.field.x - of(1.0),
-        if above >= laid.view.y {
-            above
-        } else {
-            cell.bottom()
-        },
-        of(322.0),
-        of(TALL_CARD),
-    );
-    let tones = std::array::from_fn(|tone| {
-        Rect::new(
-            card.x + of(INSIDE + TONE * tone as f32),
-            card.y + of(4.0),
-            of(TONE),
-            of(CELL),
-        )
-    });
-    let top = card.y + of(4.0 + CELL + 1.0);
+    let rows = choices
+        .iter()
+        .map(|choice| choice.row + 1)
+        .max()
+        .unwrap_or(1);
+    let grid = CELL * rows as f32;
+    let tall = of(ABOVE_THE_TONES + grid + UNDER_THE_TONES);
+    let (above, below) = (cell.y - tall, cell.bottom());
+
+    let top = if above >= laid.view.y {
+        above
+    } else if rows == 1 || below + tall <= laid.card.bottom() {
+        below
+    } else if above >= laid.card.y {
+        above
+    } else {
+        laid.card.bottom() - of(INSIDE) - tall
+    };
+    let card = Rect::new(laid.field.x - of(1.0), top, of(322.0), tall);
+    let tones = choices
+        .iter()
+        .map(|choice| {
+            Rect::new(
+                card.x + of(INSIDE + TONE * choice.column as f32),
+                card.y + of(ABOVE_THE_TONES + CELL * choice.row as f32),
+                of(TONE),
+                of(CELL),
+            )
+        })
+        .collect();
+    let switch = card.y + of(ABOVE_THE_TONES + grid + 1.0);
 
     TonesLaid {
         card,
         tones,
-        switch: Rect::new(card.x, top, card.width, card.bottom() - top),
+        switch: Rect::new(card.x, switch, card.width, card.bottom() - switch),
     }
 }

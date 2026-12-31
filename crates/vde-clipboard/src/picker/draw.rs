@@ -10,7 +10,7 @@ use vde_toolkit::{
 use vde_words::common;
 
 use super::{
-    Part, Picker, Toning,
+    Part, Picker, Toning, choices,
     layout::{Laid, TonesLaid},
     shown::{Cell, Line, Tab},
 };
@@ -327,7 +327,7 @@ impl Picker {
         on.enter(Entrance::Of(named(("tones", toning.cell))), (0.0, 6.0));
         on.card(laid.card, colours.raised, radius);
 
-        for (tone, rect) in laid.tones.iter().enumerate() {
+        for (tone, (choice, rect)) in choices(cell.takes).iter().zip(&laid.tones).enumerate() {
             let is_chosen = tone == toning.chosen;
             let is_pointed = self.pointed == Some(Part::Tone(tone));
 
@@ -345,7 +345,7 @@ impl Picker {
 
             let ink = Ink::of(colours.ink, behind).sized(Size::Large);
 
-            on.middle(*rect, &self.in_a_tone(cell, tone), ink);
+            on.middle(*rect, &self.in_tones(cell, choice.tones), ink);
         }
 
         self.draw_the_switch(toning, laid.switch, colours, on);

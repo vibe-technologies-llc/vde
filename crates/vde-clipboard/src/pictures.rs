@@ -6,6 +6,7 @@ use std::{
 };
 
 use vde_core::{Key, KeyEvent, Modifiers, Pixels, Size};
+use vde_emoji::Book;
 use vde_picture::write_a_png;
 use vde_programs::own_icons;
 use vde_toolkit::{
@@ -22,6 +23,7 @@ use crate::{
     history::{History, Message, Part, Quick},
     kept::{Heard, Kept, Shelf, tests::text},
     kind::{FILES, Filter},
+    picker::{OpensAt, Picker, Remembered},
     pinned::Pinned,
     signs::Program,
 };
@@ -149,6 +151,76 @@ impl Stage<'_> {
         let path = Path::new(INTO).join(format!("{}-17-one-kind.png", self.look.name));
 
         write_a_png(&pixels, File::create(path).unwrap()).unwrap();
+
+        self.takes_the_picker();
+    }
+
+    fn picker(&self) -> Offscreen<Picker> {
+        let mut settings = Settings {
+            appearance: self.look.appearance,
+            ..Settings::default()
+        };
+
+        settings.text.size = self.look.text;
+
+        let remembered = Remembered::default();
+        let book = Arc::new(Book::in_language(self.look.language));
+        let opens_at = OpensAt::Pointer((60, 40));
+
+        remembered.uses(&["🎉", "😂", "👍", "🔥", "🎉", "👍", "🎉", "→", "🤝", "❤️"]);
+
+        let picker = Picker::new(kept(), book, remembered, Some(Pasting::Usual), 25, opens_at);
+        let measure = Offscreen::<Picker>::measure_of(self.renderer, &settings);
+
+        let mut window = Offscreen::of(picker, &settings, measure);
+
+        window.is_sized(720, 680);
+        window
+    }
+
+    fn shows_the_picker(&self, name: &str, keys: &[(Key, Modifiers)]) {
+        let mut window = self.picker();
+
+        for (key, modifiers) in keys {
+            let mut event = KeyEvent::pressed(*key, *modifiers);
+
+            if let Key::Letter(letter) = key
+                && modifiers.is_empty()
+            {
+                event.text = letter.to_string();
+            }
+
+            window.types(&event);
+        }
+
+        window.waits(Duration::from_secs(1));
+
+        let pixels = window.pictured(self.renderer).unwrap();
+        let path = Path::new(INTO).join(format!("{}-picker-{name}.png", self.look.name));
+
+        write_a_png(&pixels, File::create(path).unwrap()).unwrap();
+    }
+
+    fn takes_the_picker(&self) {
+        let tones = |moves: &[Key]| -> Vec<_> {
+            "handshake"
+                .chars()
+                .map(|letter| (Key::Letter(letter), Modifiers::NONE))
+                .chain([(Key::Enter, Modifiers::SHIFT)])
+                .chain(moves.iter().map(|key| (*key, Modifiers::NONE)))
+                .collect()
+        };
+
+        self.shows_the_picker("usual", &[]);
+        self.shows_the_picker(
+            "tones-of-one",
+            &[
+                (Key::Right, Modifiers::NONE),
+                (Key::Enter, Modifiers::SHIFT),
+            ],
+        );
+        self.shows_the_picker("tones-of-two", &tones(&[Key::Down, Key::Right, Key::Right]));
+        self.shows_the_picker("switch-of-two", &tones(&[Key::Tab]));
     }
 }
 

@@ -23,15 +23,6 @@ use self::{
 };
 use crate::{Keeper, history::digit_of, kept::Heard, kind, words};
 
-const TONES: [Option<Tone>; 6] = [
-    None,
-    Some(Tone::Light),
-    Some(Tone::MediumLight),
-    Some(Tone::Medium),
-    Some(Tone::MediumDark),
-    Some(Tone::Dark),
-];
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
     Card,
@@ -49,6 +40,13 @@ pub enum Message {
     Insert(usize),
     Copy(usize),
     ShowTones(usize),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Choice {
+    pub tones: Option<Tones>,
+    pub row: usize,
+    pub column: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -304,40 +302,50 @@ impl Picker {
         let Some(cell) = self.cell(at).filter(|cell| cell.takes != Takes::Nothing) else {
             return;
         };
-        let worn = self.lately.tones_of(cell.plain).map(Tones::first);
+        let worn = self
+            .lately
+            .tones_of(cell.plain)
+            .map(|worn| match cell.takes {
+                Takes::Two => worn,
+                _ => Tones::Both(worn.first()),
+            });
+
+        let chosen = choices(cell.takes)
+            .iter()
+            .position(|choice| choice.tones == worn)
+            .unwrap_or(0);
 
         self.toning = Some(Toning {
             cell: at,
-            chosen: TONES.iter().position(|tone| *tone == worn).unwrap_or(0),
+            chosen,
             is_on_the_switch: false,
             is_for_every: false,
         });
         self.choose(at);
     }
 
-    fn in_a_tone(&self, cell: &Cell, tone: usize) -> String {
-        let tones = TONES[tone].map(Tones::Both);
-
+    fn in_tones(&self, cell: &Cell, tones: Option<Tones>) -> String {
         self.book.known(cell.plain).map_or_else(
             || cell.plain.to_owned(),
             |known| known.item.toned(tones).into_owned(),
         )
     }
 
-    fn wear(&mut self, tone: usize, stays: bool, desk: &mut Desk<Message>) {
+    fn wear(&mut self, chosen: usize, stays: bool, desk: &mut Desk<Message>) {
         let Some(toning) = self.toning.take() else {
             return;
         };
         let Some(cell) = self.cell(toning.cell).cloned() else {
             return;
         };
-        let text = self.in_a_tone(&cell, tone);
+        let Some(choice) = choices(cell.takes).get(chosen).copied() else {
+            return;
+        };
 
-        self.remembered.wears(
-            cell.plain,
-            TONES[tone].map(Tones::Both),
-            toning.is_for_every,
-        );
+        let text = self.in_tones(&cell, choice.tones);
+
+        self.remembered
+            .wears(cell.plain, choice.tones, toning.is_for_every);
         self.gathers((text, cell.plain), stays, desk);
 
         if stays {
@@ -357,21 +365,46 @@ impl Picker {
     }
 
     fn typed_among_the_tones(&mut self, key: Key, stays: bool, desk: &mut Desk<Message>) {
+        let takes = self
+            .toning
+            .as_ref()
+            .and_then(|toning| self.cell(toning.cell))
+            .map_or(Takes::Nothing, |cell| cell.takes);
+        let choices = choices(takes);
         let Some(toning) = &mut self.toning else {
             return;
         };
 
         match key {
             Key::Escape => self.toning = None,
-            Key::Down | Key::Tab => toning.is_on_the_switch = true,
-            Key::Up => toning.is_on_the_switch = false,
+            Key::Tab => toning.is_on_the_switch = true,
+            Key::Up if toning.is_on_the_switch => toning.is_on_the_switch = false,
 
-            Key::Left if !toning.is_on_the_switch => {
-                toning.chosen = toning.chosen.saturating_sub(1);
+            Key::Up => {
+                if let Some(above) = in_the_row_beside(&choices, toning.chosen, false) {
+                    toning.chosen = above;
+                }
             }
 
-            Key::Right if !toning.is_on_the_switch => {
-                toning.chosen = (toning.chosen + 1).min(TONES.len() - 1);
+            Key::Down => match in_the_row_beside(&choices, toning.chosen, true) {
+                Some(below) => toning.chosen = below,
+                None => toning.is_on_the_switch = true,
+            },
+
+            Key::Left | Key::Right if !toning.is_on_the_switch => {
+                let next = if key == Key::Left {
+                    toning.chosen.checked_sub(1)
+                } else {
+                    Some(toning.chosen + 1)
+                };
+                let is_in_the_same_row = |next: &usize| {
+                    choices.get(*next).map(|choice| choice.row)
+                        == choices.get(toning.chosen).map(|choice| choice.row)
+                };
+
+                if let Some(next) = next.filter(is_in_the_same_row) {
+                    toning.chosen = next;
+                }
             }
 
             Key::Enter | Key::Letter(' ') if toning.is_on_the_switch => {
@@ -379,9 +412,9 @@ impl Picker {
             }
 
             Key::Enter => {
-                let tone = toning.chosen;
+                let chosen = toning.chosen;
 
-                self.wear(tone, stays, desk);
+                self.wear(chosen, stays, desk);
             }
 
             _ => {}
@@ -724,6 +757,47 @@ impl App for Picker {
             Message::ShowTones(at) => self.show_the_tones(at),
         }
     }
+}
+
+fn choices(takes: Takes) -> Vec<Choice> {
+    let choice = |tones, row, column| Choice { tones, row, column };
+    let toned: Vec<Choice> = match takes {
+        Takes::Nothing => Vec::new(),
+
+        Takes::One => Tone::ALL
+            .into_iter()
+            .zip(1..)
+            .map(|(tone, column)| choice(Some(Tones::Both(tone)), 0, column))
+            .collect(),
+
+        Takes::Two => Tone::ALL
+            .into_iter()
+            .enumerate()
+            .flat_map(|(row, first)| {
+                Tone::ALL.into_iter().zip(1..).map(move |(second, column)| {
+                    choice(Some(Tones::of(first, second)), row, column)
+                })
+            })
+            .collect(),
+    };
+
+    [choice(None, 0, 0)].into_iter().chain(toned).collect()
+}
+
+fn in_the_row_beside(choices: &[Choice], from: usize, is_below: bool) -> Option<usize> {
+    let here = choices.get(from)?;
+    let row = if is_below {
+        here.row.checked_add(1)?
+    } else {
+        here.row.checked_sub(1)?
+    };
+
+    choices
+        .iter()
+        .enumerate()
+        .filter(|(_, choice)| choice.row == row)
+        .min_by_key(|(_, choice)| choice.column.abs_diff(here.column))
+        .map(|(place, _)| place)
 }
 
 fn as_seen(key: Key, is_leftward: bool) -> Key {

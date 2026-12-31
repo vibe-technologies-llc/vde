@@ -339,6 +339,92 @@ fn a_tone_is_chosen_put_in_and_worn_from_then_on_by_one_or_by_all() {
 }
 
 #[test]
+fn each_of_two_people_gets_a_tone_of_their_own() {
+    let apart = Some(Tones::Each(Tone::Light, Tone::Dark));
+    let mut trial = Trial::having_used(&["🤝"]);
+
+    trial.strikes(Key::Enter, Modifiers::SHIFT);
+
+    let laid = trial.picker.laid(WHOLE, &measure()).tones.unwrap();
+
+    assert_eq!(laid.tones.len(), 26);
+    assert!(laid.tones.iter().all(|tone| {
+        tone.x >= laid.card.x && tone.right() <= laid.card.right() && tone.bottom() <= laid.switch.y
+    }));
+
+    trial.clicks(Part::Tone(5), PointerButton::Left);
+
+    assert_eq!(trial.inserted(), ["🫱🏻\u{200d}🫲🏿"]);
+    assert_eq!(trial.remembered.now().tones_of("🤝"), apart);
+
+    let mut again = Trial::having_used(&["🤝"]);
+
+    again.remembered.wears("🤝", apart, false);
+    again.picker.look_again();
+    again.strikes(Key::Enter, Modifiers::SHIFT);
+
+    assert_eq!(again.picker.toning.as_ref().unwrap().chosen, 5);
+}
+
+#[test]
+fn the_tones_of_two_people_are_walked_as_a_grid_by_keys() {
+    let mut trial = Trial::having_used(&["🤝"]);
+    let chosen = |trial: &Trial| trial.picker.toning.as_ref().unwrap().chosen;
+
+    trial.strikes(Key::Enter, Modifiers::SHIFT);
+    trial.strike(Key::Left);
+    trial.strike(Key::Up);
+
+    assert_eq!(chosen(&trial), 0);
+
+    trial.strike(Key::Down);
+
+    assert_eq!(chosen(&trial), 6);
+
+    trial.strike(Key::Left);
+
+    assert_eq!(chosen(&trial), 6);
+
+    for _ in 0..3 {
+        trial.strike(Key::Down);
+    }
+
+    assert_eq!(chosen(&trial), 21);
+    assert!(!trial.picker.toning.as_ref().unwrap().is_on_the_switch);
+
+    trial.strike(Key::Down);
+
+    assert!(trial.picker.toning.as_ref().unwrap().is_on_the_switch);
+
+    trial.strike(Key::Up);
+    trial.strike(Key::Right);
+    trial.strike(Key::Enter);
+
+    assert_eq!(
+        trial.remembered.now().tones_of("🤝"),
+        Some(Tones::Each(Tone::Dark, Tone::MediumLight))
+    );
+}
+
+#[test]
+fn what_is_used_often_leads_the_row_and_takes_the_first_numbers() {
+    let mut trial = Trial::having_used(&["🎉", "🔥", "🎉", "😂", "👍"]);
+
+    let first: Vec<&str> = trial.picker.shown().cells[..4]
+        .iter()
+        .map(|cell| cell.plain)
+        .collect();
+
+    assert_eq!(first, ["🎉", "👍", "😂", "🔥"]);
+
+    trial.strikes(Key::Enter, Modifiers::SHIFT);
+    trial.strike(Key::Escape);
+    trial.strikes(Key::Letter('2'), Modifiers::NONE);
+
+    assert_eq!(trial.inserted(), ["👍"]);
+}
+
+#[test]
 fn a_letter_goes_in_large_with_shift_and_is_remembered_so() {
     let mut trial = Trial::having_used(&[]);
 
