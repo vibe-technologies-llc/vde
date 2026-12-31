@@ -161,7 +161,6 @@ the settings say so. For one in a sandbox it is a wall.
 - [S] What a VPN asks as it is turned on, tried with real servers of OpenVPN and vpnc, a code from them among it.
 - [S] A VPN of OpenConnect signs in on a page of the web, which nothing of VDE shows, so it cannot be turned on.
 - [S] A password of a VPN that is set to be kept by the person's own agent kept in the keyring, as it is asked for each time now.
-- [S] A wired network with an account whose password changed cannot be given the new one, as it has no row that is pressed. Its page in the settings takes it.
 - [S] A hidden network of WPA3 with keys of 192 bits cannot be joined, as nothing says beforehand that it is one. None of this was tried with a real
   one.
 - [S] Networks where no NetworkManager runs.

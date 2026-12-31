@@ -154,6 +154,7 @@ fn around() -> Around {
             ),
             Nearby::unknown("Old printer", 20, Lock::Other),
         ],
+        cabled: vec![Nearby::by_cable("Desk")],
         tunnels: vec![a_tunnel("Office"), Tunnel::unknown("Home server")],
         saved: vec![
             Saved::unknown("Maple Street", Medium::Wireless, true),

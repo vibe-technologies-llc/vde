@@ -954,8 +954,10 @@ fn the_card_of_the_network_is_drawn_in_every_look() {
                 Lock::Open,
             ),
         ],
+        cabled: vec![Nearby::by_cable("Desk")],
         ..Around::default()
     };
+    let desk = Nearby::by_cable("Desk");
     let eduroam = Nearby::unknown("eduroam", 71, Lock::Account);
     let typed = |field, text: &str| network::Asked::Told(Told::Typed(field, text.to_owned()));
     let password = || network::Asked::Told(Told::Password(Secret::of("a password")));
@@ -989,6 +991,10 @@ fn the_card_of_the_network_is_drawn_in_every_look() {
             name: eduroam.name.clone(),
             identity: String::new(),
         };
+        let of_the_cable = NotJoined::AccountTurnedAway {
+            name: desk.name.clone(),
+            identity: String::new(),
+        };
 
         for (scene, asked) in [
             ("list", Vec::new()),
@@ -1011,6 +1017,13 @@ fn the_card_of_the_network_is_drawn_in_every_look() {
                         Some("a.person@example.edu"),
                         &of_the_account.to_string(),
                     ),
+                    network::Asked::Typed(Secret::of("a password")),
+                ],
+            ),
+            (
+                "cabled-again",
+                vec![
+                    refused(&desk, Some("a.person"), &of_the_cable.to_string()),
                     network::Asked::Typed(Secret::of("a password")),
                 ],
             ),

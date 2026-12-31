@@ -59,6 +59,7 @@ pub struct Nearby {
     pub(crate) device: OwnedObjectPath,
     pub(crate) point: OwnedObjectPath,
     kept: Option<OwnedObjectPath>,
+    by_cable: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -75,6 +76,7 @@ pub struct Around {
     pub has_an_antenna: bool,
     pub is_on: bool,
     pub networks: Vec<Nearby>,
+    pub cabled: Vec<Nearby>,
     pub tunnels: Vec<Tunnel>,
     pub saved: Vec<Saved>,
     pub takes_openvpn: bool,
@@ -112,6 +114,7 @@ pub(crate) struct Kept {
     pub(crate) kind: String,
     pub(crate) ssid: Vec<u8>,
     pub(crate) interface: String,
+    account: Option<String>,
 }
 
 impl Lock {
@@ -162,7 +165,29 @@ impl Nearby {
             device: OwnedObjectPath::default(),
             point: OwnedObjectPath::default(),
             kept: None,
+            by_cable: false,
         }
+    }
+
+    pub fn by_cable(name: impl Into<String>) -> Self {
+        Self::cabled_at(
+            name.into(),
+            OwnedObjectPath::default(),
+            OwnedObjectPath::default(),
+        )
+    }
+
+    fn cabled_at(name: String, kept: OwnedObjectPath, device: OwnedObjectPath) -> Self {
+        Self {
+            kept: Some(kept),
+            device,
+            by_cable: true,
+            ..Self::unknown(name, 0, Lock::Account)
+        }
+    }
+
+    pub const fn is_by_cable(&self) -> bool {
+        self.by_cable
     }
 
     pub const fn is_known(&self) -> bool {
@@ -570,6 +595,7 @@ impl Around {
             has_an_antenna: !antennas.is_empty(),
             is_on: taken(&manager, "WirelessEnabled").unwrap_or(false),
             networks: strongest_of_each(networks),
+            cabled: cabled(connection, &manager, &kept).await,
             tunnels,
             saved,
             takes_openvpn: OpenVpn::is_installed(),
@@ -619,7 +645,57 @@ fn nearby(
             .find(|kept| kept.kind == OF_THE_AIR && kept.ssid == ssid)
             .map(|kept| kept.path.clone()),
         ssid,
+        by_cable: false,
     })
+}
+
+async fn cabled(connection: &Connection, manager: &Said, kept: &[Kept]) -> Vec<Nearby> {
+    const BY_WIRE: u32 = 1;
+    const HAS_A_CABLE: u32 = 30;
+    const JOINED: u32 = 100;
+
+    let with_an_account: Vec<&Kept> = kept
+        .iter()
+        .filter(|kept| kept.kind == BY_CABLE && kept.account.is_some())
+        .collect();
+    let mut cabled: Vec<Nearby> = Vec::new();
+
+    if with_an_account.is_empty() {
+        return cabled;
+    }
+
+    for device in paths(manager, "Devices") {
+        let said = said_of(connection, &device, DEVICE)
+            .await
+            .unwrap_or_default();
+        let state = taken::<u32>(&said, "State").unwrap_or(0);
+
+        if taken::<u32>(&said, "DeviceType") != Some(BY_WIRE)
+            || state < HAS_A_CABLE
+            || state == JOINED
+        {
+            continue;
+        }
+
+        let interface = taken::<String>(&said, "Interface").unwrap_or_default();
+
+        for kept in &with_an_account {
+            let is_for_here = kept.interface.is_empty() || kept.interface == interface;
+            let is_listed = cabled
+                .iter()
+                .any(|nearby| nearby.kept.as_ref() == Some(&kept.path));
+
+            if is_for_here && !is_listed {
+                cabled.push(Nearby::cabled_at(
+                    kept.name.clone(),
+                    kept.path.clone(),
+                    device.clone(),
+                ));
+            }
+        }
+    }
+
+    cabled
 }
 
 fn strongest_of_each(mut networks: Vec<Nearby>) -> Vec<Nearby> {
@@ -719,6 +795,7 @@ pub(crate) async fn kept(connection: &Connection) -> zbus::Result<Vec<Kept>> {
                 .and_then(|air| taken(air, "ssid"))
                 .unwrap_or_default(),
             interface: taken(about, "interface-name").unwrap_or_default(),
+            account: account_in(&settings),
         });
     }
 
@@ -905,6 +982,7 @@ pub(crate) mod tests {
     pub(crate) const OFFICE: &str = "/org/freedesktop/NetworkManager/Settings/2";
     pub(crate) const WORK_KEPT: &str = "/org/freedesktop/NetworkManager/Settings/3";
     pub(crate) const WIRED: &str = "/org/freedesktop/NetworkManager/Settings/4";
+    const CABLE: &str = "/org/freedesktop/NetworkManager/Devices/2";
     const NEW: &str = "/org/freedesktop/NetworkManager/Settings/9";
     const JOINING: &str = "/org/freedesktop/NetworkManager/ActiveConnection/9";
     const NEW_TUNNEL: &str = "/org/freedesktop/NetworkManager/Settings/12";
@@ -930,10 +1008,12 @@ pub(crate) mod tests {
         pub(crate) added: Arc<Mutex<Vec<Settings>>>,
         pub(crate) updated: Arc<Mutex<Vec<(Settings, u32)>>>,
         pub(crate) refuses: Arc<Mutex<Option<&'static str>>>,
+        cable_state: Arc<Mutex<u32>>,
     }
 
     struct Manager(Done);
     struct Antenna;
+    struct Cable(Done);
     struct Air;
 
     struct Kept {
@@ -1025,7 +1105,7 @@ pub(crate) mod tests {
     impl Manager {
         #[zbus(property)]
         fn devices(&self) -> Vec<OwnedObjectPath> {
-            vec![path(ANTENNA)]
+            vec![path(ANTENNA), path(CABLE)]
         }
 
         #[zbus(property)]
@@ -1077,6 +1157,24 @@ pub(crate) mod tests {
         #[zbus(property)]
         fn device_type(&self) -> u32 {
             2
+        }
+    }
+
+    #[interface(name = "org.freedesktop.NetworkManager.Device")]
+    impl Cable {
+        #[zbus(property)]
+        fn device_type(&self) -> u32 {
+            1
+        }
+
+        #[zbus(property)]
+        fn state(&self) -> u32 {
+            *self.0.cable_state.lock()
+        }
+
+        #[zbus(property)]
+        fn interface(&self) -> &str {
+            "enp1s0"
         }
     }
 
@@ -1421,6 +1519,7 @@ pub(crate) mod tests {
         settings.insert(
             "802-1x".to_owned(),
             HashMap::from([
+                ("eap".to_owned(), said(vec!["peap"])),
                 ("identity".to_owned(), said("desk")),
                 ("password".to_owned(), said("kept secret")),
             ]),
@@ -1470,6 +1569,7 @@ pub(crate) mod tests {
                 .serve_at(SETTINGS_AT, List(done.clone()))
                 .serve_at(ANTENNA, Antenna)
                 .serve_at(ANTENNA, Air)
+                .serve_at(CABLE, Cable(done.clone()))
                 .serve_at(NEAR, point("Home", 80, 0x100))
                 .serve_at(FAR, point("Home", 20, 0x100))
                 .serve_at(OTHER, point("Cafe", 90, 0))
@@ -1553,6 +1653,46 @@ pub(crate) mod tests {
         );
         assert_eq!(around.tunnels.len(), 1);
         assert_eq!(around.tunnels[0].name, "Office");
+    }
+
+    #[test]
+    fn a_wired_account_is_offered_while_a_cable_is_in_and_given_its_new_password() {
+        let done = Done::default();
+        let (client, _server, ..) = reached(&done);
+        let read = || block_on(Around::read(&client)).unwrap().cabled;
+
+        for (state, is_offered) in [
+            (20, false),
+            (30, true),
+            (60, true),
+            (100, false),
+            (120, true),
+        ] {
+            *done.cable_state.lock() = state;
+
+            assert_eq!(read().len(), usize::from(is_offered), "{state}");
+        }
+
+        let desk = read().remove(0);
+
+        assert_eq!(
+            (desk.name.as_str(), desk.lock, desk.is_joined),
+            ("Desk", Lock::Account, false)
+        );
+        assert!(desk.is_known() && desk.is_by_cable());
+
+        assert!(matches!(
+            block_on(desk.joined_over(&client, None)),
+            Err(NotJoined::AccountTurnedAway { identity, .. }) if identity == "desk"
+        ));
+
+        done.clear();
+        block_on(desk.joined_over(&client, Some(Secret::of(WORKS)))).unwrap();
+
+        assert_eq!(
+            *done.events.lock(),
+            [format!("update:desk:{WORKS}"), format!("activate:{WIRED}")]
+        );
     }
 
     #[test]

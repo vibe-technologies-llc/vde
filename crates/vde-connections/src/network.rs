@@ -320,6 +320,10 @@ impl Air {
             parts.push(said(why, Tone::Danger));
         }
 
+        if self.form.is_none() {
+            parts.extend(self.cabled_rows());
+        }
+
         let is_listing = is_on != Some(false) && around.is_some();
 
         match (is_on, around) {
@@ -372,10 +376,20 @@ impl Air {
         };
         let mut parts = vec![Quick::Title(title).into()];
         let tunnels = self.around.iter().flat_map(|around| &around.tunnels);
+        let has_no_antenna = self
+            .around
+            .as_ref()
+            .is_some_and(|around| !around.has_an_antenna);
 
         if let Some(why) = &self.tunnel_failed {
             parts.push(said(why, Tone::Danger));
         }
+
+        if let Some(why) = self.failed.as_ref().filter(|_| self.asks.is_none()) {
+            parts.push(said(why, Tone::Danger));
+        }
+
+        let above_the_rows = parts.len();
 
         parts.extend(tunnels.map(|tunnel| {
             let icon = if tunnel.is_open {
@@ -417,11 +431,93 @@ impl Air {
             );
         }
 
-        if parts.len() == 1 + usize::from(self.tunnel_failed.is_some()) {
+        if has_no_antenna {
+            parts.extend(self.cabled_rows());
+        }
+
+        if parts.len() == above_the_rows {
             parts.push(said(words::not_connected(), Tone::Faint));
         }
 
         framed(parts, words::network_settings(), settings)
+    }
+
+    fn cabled(&self) -> impl Iterator<Item = &Nearby> {
+        let listed = self.around.iter().flat_map(|around| &around.cabled);
+        let asked_but_gone = self.asks.as_ref().filter(|asks| {
+            asks.is_by_cable()
+                && !self
+                    .around
+                    .iter()
+                    .flat_map(|around| &around.cabled)
+                    .any(|nearby| is_the_same(nearby, asks))
+        });
+
+        listed.chain(asked_but_gone)
+    }
+
+    fn cabled_rows<M: Clone + From<Asked> + 'static>(&self) -> Vec<Element<M>> {
+        self.cabled()
+            .map(|nearby| {
+                if self
+                    .asks
+                    .as_ref()
+                    .is_some_and(|asks| is_the_same(asks, nearby))
+                {
+                    return self.box_for(nearby);
+                }
+
+                let is_joining = self
+                    .joining
+                    .as_ref()
+                    .is_some_and(|joining| is_the_same(joining, nearby));
+                let about = if is_joining {
+                    words::connecting()
+                } else {
+                    words::by_cable()
+                };
+                let end = if is_joining {
+                    RowEnd::Working
+                } else {
+                    RowEnd::Icon(Icon::Lock)
+                };
+                let can_be_joined = self.joining.is_none();
+
+                Quick::Row(Row {
+                    about: about.to_owned(),
+                    end,
+                    means: can_be_joined.then(|| M::from(Asked::Join(Box::new(nearby.clone())))),
+                    menu: menu_of(nearby),
+                    ..Row::of(Icon::Cable, &nearby.name)
+                })
+                .into()
+            })
+            .collect()
+    }
+
+    fn cabled_plates<M: Clone + From<Asked> + 'static>(&self) -> Vec<Element<M>> {
+        self.cabled()
+            .map(|nearby| {
+                let is_joining = self
+                    .joining
+                    .as_ref()
+                    .is_some_and(|joining| is_the_same(joining, nearby));
+                let end = if is_joining {
+                    End::Told(words::connecting().to_owned())
+                } else {
+                    End::Icon(Icon::Lock)
+                };
+                let can_be_joined = self.joining.is_none();
+
+                Element::Plate(Plate {
+                    about: words::by_cable().to_owned(),
+                    end,
+                    means: can_be_joined.then(|| M::from(Asked::Join(Box::new(nearby.clone())))),
+                    menu: menu_of(nearby),
+                    ..Plate::of(Icon::Cable, &nearby.name)
+                })
+            })
+            .collect()
     }
 
     fn row_of<M: Clone + From<Asked> + 'static>(
@@ -432,7 +528,7 @@ impl Air {
         if self
             .asks
             .as_ref()
-            .is_some_and(|asks| asks.name == nearby.name)
+            .is_some_and(|asks| is_the_same(asks, nearby))
         {
             return self.box_for(nearby);
         }
@@ -440,7 +536,7 @@ impl Air {
         let is_joining = self
             .joining
             .as_ref()
-            .is_some_and(|joining| joining.name == nearby.name);
+            .is_some_and(|joining| is_the_same(joining, nearby));
         let reaches = network.is_some_and(|network| network.reaches_the_internet);
 
         let about = match (nearby.is_joined, is_joining) {
@@ -500,7 +596,7 @@ impl Air {
         let name = Row {
             about: self.account.clone().unwrap_or_default(),
             end: RowEnd::Icon(Icon::Lock),
-            ..Row::of(icon_of(nearby.strength), &nearby.name)
+            ..Row::of(sign_of(nearby), &nearby.name)
         };
         let typing = SecretTyping {
             key: "password".to_owned(),
@@ -573,6 +669,10 @@ impl Air {
             parts.push(Element::prose(why, Tone::Danger));
         }
 
+        if self.form.is_none() && self.asks.is_none() {
+            parts.extend(self.cabled_plates());
+        }
+
         if let Some(around) = &self.around {
             let is_listing = around.is_on && around.has_an_antenna;
 
@@ -610,7 +710,7 @@ impl Air {
             let is_joining = self
                 .joining
                 .as_ref()
-                .is_some_and(|joining| joining.name == nearby.name);
+                .is_some_and(|joining| is_the_same(joining, nearby));
             let about = if !nearby.is_joined {
                 ""
             } else if network.reaches_the_internet {
@@ -726,6 +826,18 @@ fn card_of<M: Clone + From<Asked> + 'static>(form: &Form) -> Element<M> {
     opened(name, under_the_name(None, vec![form.view(false)]))
 }
 
+fn is_the_same(one: &Nearby, other: &Nearby) -> bool {
+    one.name == other.name && one.is_by_cable() == other.is_by_cable()
+}
+
+fn sign_of(nearby: &Nearby) -> Icon {
+    if nearby.is_by_cable() {
+        Icon::Cable
+    } else {
+        icon_of(nearby.strength)
+    }
+}
+
 pub const fn icon_of(strength: u8) -> Icon {
     match strength {
         0..=33 => Icon::Faint,
@@ -785,7 +897,7 @@ fn menu_of<M: Clone + From<Asked> + 'static>(nearby: &Nearby) -> Option<Menus<M>
 #[cfg(test)]
 mod tests {
     use vde_core::Secret;
-    use vde_status::{Lock, Nearby};
+    use vde_status::{Around, Lock, Nearby};
     use vde_toolkit::{Desk, Element, Quick};
 
     use super::{Air, Asked, Ending};
@@ -887,6 +999,53 @@ mod tests {
         air.take(Asked::NotNow, &post);
 
         assert!(!air.asks_something() && air.account.is_none());
+    }
+
+    #[test]
+    fn a_wired_account_has_a_row_that_is_pressed_and_asks_there_for_the_new_password() {
+        let post = Desk::<Asked>::default().post();
+        let desk = Nearby::by_cable("Desk");
+        let mut air = Air::default();
+        let presses = |air: &Air| {
+            air.cabled_rows::<Asked>()
+                .iter()
+                .filter_map(|row| match row {
+                    Element::Quick(quick) => match &**quick {
+                        Quick::Row(row) => row.means.clone(),
+                        _ => None,
+                    },
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+
+        air.take(
+            Asked::Heard(Some(Around {
+                cabled: vec![desk.clone()],
+                ..Around::default()
+            })),
+            &post,
+        );
+
+        assert!(matches!(&presses(&air)[..], [Asked::Join(nearby)] if **nearby == desk));
+
+        air.take(turned_away(&desk, Some("person")), &post);
+
+        let mut shown = Vec::new();
+
+        for row in air.cabled_rows() {
+            told(&row, &mut shown);
+        }
+
+        assert_eq!(shown, ["That password was not taken", "wrong"]);
+
+        air.take(Asked::Heard(Some(Around::default())), &post);
+
+        assert_eq!(air.cabled_rows::<Asked>().len(), 1);
+
+        air.take(Asked::NotNow, &post);
+
+        assert!(air.cabled_rows::<Asked>().is_empty());
     }
 
     #[test]
