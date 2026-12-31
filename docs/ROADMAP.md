@@ -17,6 +17,22 @@ seen answer sooner goes first.
 Found by reading the code, not by running it: each begins with a test that shows it.
 
 - [S] A film made smaller for its viewer (`film.slang`) mixes its texels before they are decoded, so fine detail comes out too dark in it.
+- [M] The media controls: players are asked one after the other, each for up to four seconds, so one that hangs holds up what is shown and every press of play and pause. They are asked at
+  once, no more of them than are shown, one that did not answer is left for a while, and a press waits for none (`vde-status`, `playing.rs`).
+- [S] The icons of programs in the panel: one that does not answer a press within two seconds is taken for good for one that has only a menu. Only an answer that it knows no `Activate`
+  says so (`vde-status`, `emblems.rs`).
+- [M] The icons of programs in the panel: a program that hangs holds up the icons and menus of all others, as all are asked in turn on one thread, and a picture far larger than an icon is
+  kept as it is and copied over and over, where it should be made small once.
+- [S] A notification whose text is hundreds of thousands of `<` holds up the notifications for seconds, since each looks through all that follows and only then is the text cut. Cut first.
+- [S] A notification with a picture on a drive that does not answer holds up all others for two seconds or more, and each leaves a thread behind until the picture is given up. It is
+  shown, and its picture put in when it comes, by a few threads and no more.
+- [S] `vde-clipboard`: a copied file is put into the list only once its small picture is made, so one on a slow drive, or a large film, holds up all that is copied after it. In the list at once,
+  the picture later (`kind.rs`, `files_of`).
+- [S] `vde-clipboard`: "Undo" after clearing the list gives the old copy back even where a password was copied in between, which is then gone from the clipboard (`kept.rs`, `put_back`).
+- [S] A screen reader can press the buttons and tabs of the title bar while a question or a menu lies over the window, which the pointer cannot, and so close a tab behind the question
+  (`face/heard.rs`, `Does::Part` and `Does::Tab`). They are said to be out of reach then.
+- [S] A link opened by a program whose `Exec` has words after `%u`, as all of Flatpak do (`@@u %u @@`), is put at the end instead of where `%u` stands (`vde-programs`, `visit`).
+- [S] What VDE keeps in files of its own is written anew with the usual permissions, so settings a person closed to others are open again after the next change (`vde-config`, `replaced`).
 
 ## 2. What programs may do
 
@@ -27,6 +43,8 @@ the settings say so. For one in a sandbox it is a wall.
 
 - [S] Notifying, hanging up a wallpaper, running unseen and hearing keys everywhere are said for each program in one place with its other permissions, where each is
   asked for or set on its own now.
+- [S] A program in a sandbox can write over and take away the notifications of others by their number, since nobody looks at whose they are. It gets only its own; a program outside one goes on
+  as now, as `notify-send -r` comes under a new name each time. Names of senders are kept without bound and the list read anew for each new one, once 200 are known.
 - [S] Permissions seen to work with a panel, a dock and an automation tool of others, and which of them are so bound to a program that it is no use without them that they are
   asked for in one go.
 - [S] A program run by an interpreter is named by what its own words say, which it can change. Named by what the kernel knows instead, where there is a way.
