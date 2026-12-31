@@ -28,6 +28,7 @@ const MAKES_ROOM: f32 = 54.0;
 const LEADS: f32 = 1.55;
 const FOLLOWS: f32 = 0.8;
 const DEEP: f32 = 1e5;
+const READABLE: f32 = 0.4;
 const RESTING_SQUARE: f32 = 0.3;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -76,6 +77,7 @@ struct Group {
     waits: f32,
     from: (f32, f32),
     fades: bool,
+    takes_the_place_of_another: bool,
     parent: Option<Entrance>,
     is_new: bool,
     clip: Option<Rect>,
@@ -130,6 +132,8 @@ pub struct Mover {
     tiling: Tiling,
     gliding: HashMap<Glider, Gliding>,
     glowing: HashMap<u64, Glowing>,
+    unlit: HashSet<u64>,
+    were_unlit: HashSet<u64>,
     groups: HashMap<Entrance, Group>,
     here: HashSet<Entrance>,
     leaving: Vec<Leaving>,
@@ -361,6 +365,8 @@ impl Mover {
         self.leaving
             .iter_mut()
             .for_each(|leaving| leaving.is_laid = false);
+        mem::swap(&mut self.unlit, &mut self.were_unlit);
+        self.unlit.clear();
         self.part_with_those_gone(shapes.clone());
 
         let mut level = Level {
@@ -458,12 +464,36 @@ impl Mover {
         let gone: Vec<(Entrance, Group)> =
             groups.extract_if(|who, _| !here.contains(who)).collect();
 
+        let gone_as = |who: Entrance| {
+            gone.iter()
+                .find(|(gone, _)| *gone == who)
+                .map(|(_, group)| group)
+        };
+
+        leaving.retain(|leaving| {
+            let mut holds = leaving.parent.and_then(gone_as);
+
+            while let Some(group) = holds {
+                if group.takes_the_place_of_another {
+                    return false;
+                }
+
+                holds = group.parent.and_then(gone_as);
+            }
+
+            true
+        });
+
         for (who, group) in &gone {
             let goes_with_another = group
                 .parent
                 .is_some_and(|parent| gone.iter().any(|(who, _)| *who == parent));
 
-            if !group.fades || goes_with_another || group.presence.at <= NEARLY_THERE {
+            if !group.fades
+                || group.takes_the_place_of_another
+                || goes_with_another
+                || group.presence.at <= NEARLY_THERE
+            {
                 continue;
             }
 
@@ -594,6 +624,7 @@ impl Mover {
             is_there,
             is_there_with_what_holds_it,
             hangs_from_its_end,
+            takes_the_place_of_another,
         } = *coming;
         let from = if self.only_fades { (0.0, 0.0) } else { from };
 
@@ -612,14 +643,17 @@ impl Mover {
                 (leaving.presence, leaving.width)
             });
 
+        let seen_at_first = match (is_there, takes_the_place_of_another) {
+            (true, _) => 1.0,
+            (false, true) => READABLE,
+            (false, false) => 0.0,
+        };
         let is_new = !self.groups.contains_key(&who);
+
         let group = self.groups.entry(who).or_insert_with(|| Group {
             x: Spring::resting(at.0),
             y: Spring::resting(at.1),
-            presence: come_back.map_or(
-                Spring::resting(f32::from(u8::from(is_there))),
-                |(presence, _)| presence,
-            ),
+            presence: come_back.map_or(Spring::resting(seen_at_first), |(presence, _)| presence),
             width: width.map(|_| {
                 come_back
                     .and_then(|(_, width)| width)
@@ -630,6 +664,7 @@ impl Mover {
             moved: (0.0, 0.0),
             from,
             fades,
+            takes_the_place_of_another,
             parent: None,
             is_new,
             clip: None,
@@ -639,6 +674,7 @@ impl Mover {
         group.is_new = is_new;
         group.from = from;
         group.fades = fades;
+        group.takes_the_place_of_another = takes_the_place_of_another;
         group.parent = level.who;
         group.clip = self.clip;
 
@@ -1211,14 +1247,19 @@ impl Mover {
     }
 
     fn glowed(&mut self, who: u64, tint: Tint, is_on: bool, now: Instant) -> Option<Tint> {
+        if !is_on {
+            self.unlit.insert(who);
+        }
+
         if !is_on && !self.glowing.contains_key(&who) {
             return None;
         }
 
+        let was_unlit = self.were_unlit.contains(&who);
         let step = self.step;
         let to = f32::from(u8::from(is_on));
         let glowing = self.glowing.entry(who).or_insert(Glowing {
-            strength: Spring::resting(0.0),
+            strength: Spring::resting(if was_unlit { 0.0 } else { 1.0 }),
             tint,
             is_seen: true,
         });
@@ -1327,7 +1368,7 @@ mod tests {
 
     use vde_core::Rgb;
 
-    use super::{GrowsFrom, Moment, Mover, Seen, Stand, Tiles};
+    use super::{GrowsFrom, Moment, Mover, READABLE, Seen, Stand, Tiles};
     use crate::{Along, Coming, Entrance, Glider, Moving, Rect, Shape, Tint};
 
     const FRAME: Duration = Duration::from_millis(16);
@@ -1411,12 +1452,67 @@ mod tests {
         }
     }
 
+    fn glow(is_on: bool) -> [Shape; 1] {
+        [Shape::Moving(Moving::Glow {
+            who: 7,
+            rect: Rect::new(0.0, 0.0, 10.0, 10.0),
+            tint: TINT,
+            radius: 0.0,
+            is_on,
+        })]
+    }
+
     fn within(coming: Coming, shapes: Vec<Shape>) -> Vec<Shape> {
         let mut all = vec![Shape::Moving(Moving::Enter(coming))];
 
         all.extend(shapes);
         all.push(Shape::Moving(Moving::Entered));
         all
+    }
+
+    #[test]
+    fn what_takes_the_place_of_another_is_readable_at_once_and_the_other_is_gone() {
+        let page = |who| {
+            within(
+                Coming {
+                    takes_the_place_of_another: true,
+                    ..Coming::from(Entrance::Of(who), (0.0, 10.0))
+                },
+                within(
+                    Coming {
+                        is_there_with_what_holds_it: true,
+                        ..Coming::from(Entrance::Of(who + 10), (0.0, 0.0))
+                    },
+                    vec![fill(who as f32, 0.0)],
+                ),
+            )
+        };
+        let mut watched = Watched::new();
+
+        for frame in 1..40 {
+            watched.at(frame, &page(1));
+        }
+
+        let (first, moves) = watched.at(40, &page(2));
+        let seen: Vec<f32> = first.iter().map(|(rect, _)| rect.x).collect();
+
+        assert_eq!(seen, [2.0]);
+        assert!(moves);
+
+        let (rect, opacity) = first[0];
+
+        assert!(opacity >= READABLE, "{opacity}");
+        assert!(rect.y > 0.0);
+    }
+
+    #[test]
+    fn what_is_lit_as_it_first_comes_is_lit_from_the_start() {
+        let mut watched = Watched::new();
+
+        let (first, moves) = watched.at(1, &glow(true));
+
+        assert_eq!(first[0].1, TINT.opacity);
+        assert!(!moves);
     }
 
     #[test]
@@ -1816,15 +1912,6 @@ mod tests {
     #[test]
     fn a_glow_fades_in_and_out_and_then_nothing_is_kept_of_it() {
         let mut watched = Watched::new();
-        let glow = |is_on: bool| {
-            [Shape::Moving(Moving::Glow {
-                who: 7,
-                rect: Rect::new(0.0, 0.0, 10.0, 10.0),
-                tint: TINT,
-                radius: 0.0,
-                is_on,
-            })]
-        };
 
         assert!(watched.at(1, &glow(false)).0.is_empty());
 

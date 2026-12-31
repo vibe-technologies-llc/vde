@@ -755,7 +755,7 @@ pub enum Element<M> {
     Dimmed(Box<Self>),
     AboutBeside(Box<Self>),
     Gliding(String, Box<Self>),
-    Turning(String, f32, Box<Self>),
+    Turning(String, (f32, f32), Box<Self>),
     Stroked(Turned<M, Stroke>, Box<Self>),
     Shuffled(String, Turned<M, Shuffle>, Box<Self>),
     Afloat(Box<Self>, Vec<Afloat<M>>),
@@ -1304,7 +1304,7 @@ impl<M> Element<M> {
         Self::Gliding(key.into(), Box::new(inner))
     }
 
-    pub fn turning(key: impl Into<String>, from: f32, inner: Self) -> Self {
+    pub fn turning(key: impl Into<String>, from: (f32, f32), inner: Self) -> Self {
         Self::Turning(key.into(), from, Box::new(inner))
     }
 

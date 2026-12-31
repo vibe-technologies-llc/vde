@@ -71,7 +71,11 @@ pub struct Wear {
 
 impl Wear {
     pub fn on_the_way_to(&self, to: &Self, share: f32) -> Self {
+        const TURNS_IN_A: f32 = 5.0;
+
+        let turned = ((share - 0.5) * TURNS_IN_A + 0.5).clamp(0.0, 1.0);
         let between = |colour: fn(&Self) -> Rgb| mixed(colour(self), colour(to), share);
+        let ink = |colour: fn(&Self) -> Rgb| mixed(colour(self), colour(to), turned);
 
         Self {
             ground: between(|wear| wear.ground),
@@ -81,17 +85,17 @@ impl Wear {
             lifted: between(|wear| wear.lifted),
             line: between(|wear| wear.line),
             off: between(|wear| wear.off),
-            text: between(|wear| wear.text),
-            faint: between(|wear| wear.faint),
-            dim: between(|wear| wear.dim),
+            text: ink(|wear| wear.text),
+            faint: ink(|wear| wear.faint),
+            dim: ink(|wear| wear.dim),
             accent: between(|wear| wear.accent),
-            accent_ink: between(|wear| wear.accent_ink),
-            on_accent: between(|wear| wear.on_accent),
-            together: between(|wear| wear.together),
-            danger: between(|wear| wear.danger),
-            warning: between(|wear| wear.warning),
-            success: between(|wear| wear.success),
-            info: between(|wear| wear.info),
+            accent_ink: ink(|wear| wear.accent_ink),
+            on_accent: ink(|wear| wear.on_accent),
+            together: ink(|wear| wear.together),
+            danger: ink(|wear| wear.danger),
+            warning: ink(|wear| wear.warning),
+            success: ink(|wear| wear.success),
+            info: ink(|wear| wear.info),
         }
     }
 

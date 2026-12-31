@@ -610,7 +610,7 @@ impl App for Welcome {
 
         let page = Element::turning(
             format!("page:{:?}", self.step),
-            self.comes_from,
+            (self.comes_from, 0.0),
             Element::column(vec![Element::around(BESIDE_A_ROW, 8.0, head), body]),
         );
         let card = Element::card(Element::column(vec![page, self.foot()]));

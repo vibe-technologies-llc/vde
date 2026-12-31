@@ -225,6 +225,57 @@ fn a_window_that_stops_filling_the_screen_glides_once_it_draws_itself_smaller() 
 }
 
 #[test]
+fn a_window_is_not_stretched_over_the_screen_before_it_drew_itself_to_fill_it() {
+    let mut desk = Desk::moving();
+
+    let mut program = desk.enter();
+
+    let pane = program.opened(&mut desk, 400, 300);
+
+    desk.at(Duration::ZERO);
+    desk.at(AT_REST);
+
+    let before = desk.pictures();
+
+    pane.toplevel.set_fullscreen(None);
+    desk.talk(&mut program);
+    desk.at(AT_REST + Duration::from_millis(50));
+
+    assert_eq!(desk.pictures(), before);
+
+    program.show(&pane, WHOLE.size.width, WHOLE.size.height);
+    desk.talk(&mut program);
+    desk.at(AT_REST * 2);
+    desk.at(AT_REST * 3);
+
+    assert_eq!(desk.pictures(), [WHOLE]);
+}
+
+#[test]
+fn a_window_that_draws_nothing_new_fills_the_screen_after_a_moment_all_the_same() {
+    let mut desk = Desk::moving();
+
+    let mut program = desk.enter();
+
+    let pane = program.opened(&mut desk, 400, 300);
+
+    desk.at(Duration::ZERO);
+    desk.at(AT_REST);
+
+    let before = desk.areas();
+
+    pane.toplevel.set_fullscreen(None);
+    desk.talk(&mut program);
+
+    let due = desk.shell.has_to_look_at().unwrap();
+
+    desk.at(due);
+    desk.at(due + AT_REST);
+
+    assert_ne!(desk.areas(), before);
+}
+
+#[test]
 fn a_window_that_began_by_filling_the_screen_chooses_its_size_once_it_no_longer_does() {
     let mut desk = Desk::new();
 

@@ -31,6 +31,7 @@ const CAPABILITIES_SINCE: u32 = 5;
 const TILED_SINCE: u32 = 2;
 const SUSPENDED_SINCE: u32 = 6;
 const DRAWS_ITSELF_SMALLER_WITHIN: Duration = Duration::from_secs(1);
+const DRAWS_ITSELF_TO_FILL_WITHIN: Duration = Duration::from_millis(100);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Told {
@@ -84,6 +85,7 @@ pub struct Toplevel {
     pub wanted_on: Option<String>,
     pub stays_loose: bool,
     before_it_filled: Placement,
+    began_filling: Option<Duration>,
     stopped_filling: Option<Duration>,
     drawn_as: Placement,
     has_no_size_of_its_own: bool,
@@ -148,6 +150,7 @@ impl Toplevel {
             wanted_on: None,
             stays_loose: false,
             before_it_filled: Placement::Floating,
+            began_filling: None,
             stopped_filling: None,
             drawn_as: Placement::Floating,
             has_no_size_of_its_own: false,
@@ -163,6 +166,16 @@ impl Toplevel {
         self.stopped_filling
             .is_some_and(|since| now < since + DRAWS_ITSELF_SMALLER_WITHIN)
             && self.drawn_as == Placement::Fullscreen
+    }
+
+    fn does_not_fill_yet(&self, now: Duration) -> bool {
+        self.began_filling
+            .is_some_and(|since| now < since + DRAWS_ITSELF_TO_FILL_WITHIN)
+            && self.drawn_as != Placement::Fullscreen
+    }
+
+    fn shown_as(&self, now: Duration) -> Option<Placement> {
+        (self.still_fills(now) || self.does_not_fill_yet(now)).then_some(self.drawn_as)
     }
 
     pub fn ask_to_close(&self) {
@@ -926,17 +939,13 @@ impl Shell {
     }
 
     pub(super) fn as_it_is_shown(&self, window: &Window) -> Window {
-        let still_fills = self
+        let shown_as = self
             .toplevels
             .get(&window.id)
-            .is_some_and(|toplevel| toplevel.still_fills(self.now));
+            .and_then(|toplevel| toplevel.shown_as(self.now));
 
         Window {
-            placement: if still_fills {
-                Placement::Fullscreen
-            } else {
-                window.placement
-            },
+            placement: shown_as.unwrap_or(window.placement),
             ..*window
         }
     }
@@ -944,7 +953,13 @@ impl Shell {
     pub(super) fn stops_waiting_for_one_that_filled_at(&self) -> Option<Duration> {
         self.toplevels
             .values()
-            .filter_map(|toplevel| Some(toplevel.stopped_filling? + DRAWS_ITSELF_SMALLER_WITHIN))
+            .flat_map(|toplevel| {
+                [
+                    (toplevel.stopped_filling, DRAWS_ITSELF_SMALLER_WITHIN),
+                    (toplevel.began_filling, DRAWS_ITSELF_TO_FILL_WITHIN),
+                ]
+            })
+            .filter_map(|(since, within)| Some(since? + within))
             .min()
     }
 
@@ -952,8 +967,16 @@ impl Shell {
         for toplevel in self.toplevels.values_mut() {
             let is_over = toplevel.stopped_filling.is_some() && !toplevel.still_fills(self.now);
 
+            let fills_now =
+                toplevel.began_filling.is_some() && !toplevel.does_not_fill_yet(self.now);
+
             if is_over {
                 toplevel.stopped_filling = None;
+                self.is_stale = true;
+            }
+
+            if fills_now {
+                toplevel.began_filling = None;
                 self.is_stale = true;
             }
         }
@@ -1015,7 +1038,12 @@ impl Shell {
 
         if placement == Placement::Fullscreen {
             toplevel.stopped_filling = None;
+
+            if toplevel.wanted != placement {
+                toplevel.began_filling = Some(self.now);
+            }
         } else if toplevel.wanted == Placement::Fullscreen {
+            toplevel.began_filling = None;
             toplevel.stopped_filling = Some(self.now);
         }
 

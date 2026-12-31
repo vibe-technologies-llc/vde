@@ -187,14 +187,20 @@ dragged it stays an arrow, with a plus where it would be copied, as a hand hides
   - **Depth**, the usual one: slow and even. Things come forward and sink back, and nothing crosses the screen. What lies behind an open leaf of the panel
     is neither darker nor blurred, in no style.
   - **Flow**: soft. A thing grows out of what was pressed and goes back into it, and a leaf of the panel is its button opened. Only what
-    arrives may go past its goal, by a hair (windows 1 %, menus 3 %).
+    arrives may go past its goal, by a hair (windows 1 %, menus 3 %). The others are damped just enough to arrive without creeping, and pass it by less than a pixel or two.
   - **Hinge**: quick and exact. Everything is hinged to an edge and unrolls or slides from there, solid all the way. A new size is uncovered, never stretched.
   - **Calm**: for who feels sick from movement. Nothing changes its place: things fade in and out where they are, a new size is there at once, and inside windows
     nothing glides either. Only what the hand moves moves. Programs are told to do the same (`reduced-motion`).
 - "Custom" is the fifth choice: windows (200 ms), sizes (220), desktops (260), menus (130) and notifications (220) by timed curves, each to be changed or
   turned off.
-- A window that gets another size is seen as it was until that has faded: Flow stretches both pictures to where the window is by then, Depth and Hinge show each at its
-  own size, so that no letter is ever squeezed.
+- A window that gets another size is seen as it was until that has faded, which takes three pictures: Flow stretches both to where the window is by then, Depth and Hinge
+  show each at its own size, so that no letter is ever squeezed. It is not moved before its program drew it anew, for a tenth of a second at most.
+- **What takes the place of another** (a page, a part, a folder, what was found) is there at once: the old one is gone in the same picture, and the new one can be read from
+  the first, a little pale, and glides the last 14 or 24 into place (`Element::turning`). It comes from the side it lies on: from below what is further down the list, from the
+  right what is deeper or the next part. Two pages are never seen through one another. While words are typed to search for, what is found is simply there.
+- What is on as it comes into sight is on from the first picture. Only a change that is made is shown as one.
+- An icon stays until another is there to take its place, whatever is looked up anew.
+- As light becomes dark, the grounds go over evenly and the words turn in the middle, quickly, so that they can be read before and after.
 - For who turns it on, the windows that are not used are 28 % darker, which goes over from one to the next in 180 ms. One that fills the screen never is.
 - The numbers of a style are springs (`styles.rs`): how quick, how damped, how much of its speed it starts with, and after how long. What turns back half way
   keeps its place and its speed. A new surface gets a plan in each style, not a movement of its own.

@@ -1334,10 +1334,12 @@ impl<M: Clone> Pen<'_, '_, M> {
 
             Element::Turning(key, from, inner) => {
                 let who = self.alone(named(("turning", key)));
+                let (across, down) = *from;
 
                 self.on.come(Coming {
-                    is_there: *from == 0.0,
-                    ..Coming::from(Entrance::Of(who), (self.on.of(*from), 0.0))
+                    is_there: *from == (0.0, 0.0),
+                    takes_the_place_of_another: true,
+                    ..Coming::from(Entrance::Of(who), (self.on.of(across), self.on.of(down)))
                 });
                 self.draw(inner, rect, who);
                 self.on.entered();

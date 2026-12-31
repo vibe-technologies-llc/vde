@@ -55,7 +55,14 @@ pub struct Faces {
     known: HashMap<String, Known>,
     drawings: HashMap<Drawing, Option<Picture>>,
     awaited: HashSet<String>,
+    former: Former,
     asks: Sender<Ask>,
+}
+
+#[derive(Debug, Default)]
+struct Former {
+    known: HashMap<String, Known>,
+    drawings: HashMap<Drawing, Option<Picture>>,
 }
 
 impl Known {
@@ -97,12 +104,45 @@ impl Faces {
             known,
             drawings,
             awaited: HashSet::new(),
+            former: Former::default(),
             asks,
         }
     }
 
+    #[must_use]
+    pub fn shown_until_found(self, former: Option<Self>) -> Self {
+        let former = former.map_or_else(Former::default, |former| {
+            let mut known = former.former.known;
+            let mut drawings = former.former.drawings;
+
+            known.extend(
+                former
+                    .known
+                    .into_iter()
+                    .filter(|(program, _)| !former.awaited.contains(program)),
+            );
+            drawings.extend(
+                former
+                    .drawings
+                    .into_iter()
+                    .filter(|(_, picture)| picture.is_some()),
+            );
+
+            Former { known, drawings }
+        });
+
+        Self { former, ..self }
+    }
+
     pub fn of(&self, program: &str) -> Option<&Known> {
-        self.known.get(program)
+        let known = self
+            .known
+            .get(program)
+            .filter(|_| !self.is_awaited(program));
+
+        known
+            .or_else(|| self.former.known.get(program))
+            .or_else(|| self.known.get(program))
     }
 
     pub fn is_awaited(&self, program: &str) -> bool {
@@ -138,7 +178,11 @@ impl Faces {
     }
 
     pub fn drawn(&self, drawing: &Drawing) -> Option<Picture> {
-        self.drawings.get(drawing)?.clone()
+        let drawn = self.drawings.get(drawing).and_then(Option::as_ref);
+
+        drawn
+            .or_else(|| self.former.drawings.get(drawing)?.as_ref())
+            .cloned()
     }
 
     pub fn learn_a_drawing(&mut self, drawing: Drawing, picture: Option<Picture>) {
@@ -147,6 +191,7 @@ impl Faces {
             .lock()
             .drawings
             .insert(drawing.clone(), picture.clone());
+        self.former.drawings.remove(&drawing);
         self.drawings.insert(drawing, picture);
     }
 
@@ -161,6 +206,7 @@ impl Faces {
             .known
             .insert(program.clone(), known.clone());
         self.awaited.remove(&program);
+        self.former.known.remove(&program);
         self.known.insert(program, known);
     }
 }
@@ -233,7 +279,9 @@ fn look_up(asked: &Receiver<Ask>, dress: &Dress, told: impl Fn(Found) -> bool) {
 mod tests {
     use std::{sync::mpsc::channel, time::Duration};
 
-    use super::{Dress, Faces, Found, Known, Memory};
+    use vde_core::{Picture, Pixels, Size};
+
+    use super::{Drawing, Dress, Faces, Found, Known, Memory};
 
     #[test]
     fn a_program_is_looked_up_once() {
@@ -274,5 +322,48 @@ mod tests {
 
         assert!(after(Dress::default()).of("no.such.program").is_some());
         assert!(after(light).of("no.such.program").is_none());
+    }
+
+    #[test]
+    fn what_was_found_for_another_look_is_shown_until_it_is_found_anew() {
+        const PROGRAM: &str = "no.such.program";
+
+        let picture = || {
+            Picture::from(Pixels {
+                size: Size {
+                    width: 1,
+                    height: 1,
+                },
+                bytes: vec![0; 4],
+            })
+        };
+        let (old, new) = (picture(), picture());
+        let known = |picture: &Picture| Known {
+            entry: None,
+            picture: Some(picture.clone()),
+        };
+        let sign = Drawing {
+            name: "sign".to_owned(),
+            folder: None,
+        };
+        let faces = || Faces::found_by(Dress::default(), Memory::default(), |_| true);
+        let mut dark = faces();
+
+        dark.learn(PROGRAM.to_owned(), known(&old));
+        dark.learn_a_drawing(sign.clone(), Some(old.clone()));
+
+        let mut light = faces().shown_until_found(Some(dark));
+
+        light.look_for([PROGRAM]);
+        light.look_for_drawings([sign.clone()]);
+
+        assert_eq!(light.of(PROGRAM), Some(&known(&old)));
+        assert_eq!(light.drawn(&sign), Some(old));
+
+        light.learn(PROGRAM.to_owned(), known(&new));
+        light.learn_a_drawing(sign.clone(), None);
+
+        assert_eq!(light.of(PROGRAM), Some(&known(&new)));
+        assert_eq!(light.drawn(&sign), None);
     }
 }

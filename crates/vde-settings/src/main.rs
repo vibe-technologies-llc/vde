@@ -97,6 +97,7 @@ pub struct SettingsApp {
     shown_first: String,
     part: Part,
     turned_from: f32,
+    page_comes_from: f32,
     sought: String,
     sought_in_the_leaf: String,
     beginning: Beginning,
@@ -418,6 +419,7 @@ impl SettingsApp {
             self.leave_the_window_rules(desk);
         }
 
+        self.page_comes_from = self.side_of(page);
         self.page = page;
         self.turned_from = 0.0;
         self.marked = None;
@@ -473,6 +475,18 @@ impl SettingsApp {
                 appearance::part_with(self, |group, row| group == of && row.name == name)
         {
             self.part = part;
+        }
+    }
+
+    fn side_of(&self, page: Page) -> f32 {
+        const FROM: f32 = 14.0;
+
+        let place = |sought: Page| Page::all().position(|page| page == sought);
+
+        match place(page).cmp(&place(self.page)) {
+            Ordering::Less => -FROM,
+            Ordering::Greater => FROM,
+            Ordering::Equal => 0.0,
         }
     }
 
@@ -582,7 +596,11 @@ impl SettingsApp {
             let shown = Element::column(groups.collect());
 
             parts.push(appearance::parts(self.part));
-            parts.push(Element::turning(self.part.key(), self.turned_from, shown));
+            parts.push(Element::turning(
+                self.part.key(),
+                (self.turned_from, 0.0),
+                shown,
+            ));
         } else {
             parts.push(Element::prose(self.page.about(), Tone::Faint));
             parts.extend(groups);
@@ -854,9 +872,19 @@ impl App for SettingsApp {
             .map(str::to_lowercase)
             .collect();
         let (key, inner) = if sought.is_empty() {
-            (self.page.name(), self.body())
+            let from = (0.0, self.page_comes_from);
+
+            (
+                self.page.name(),
+                Element::turning(self.page.id(), from, self.body()),
+            )
         } else {
-            ("Found", self.found(&sought))
+            let found = format!("found {}", sought.join(" "));
+
+            (
+                "Found",
+                Element::turning(found, (0.0, 0.0), self.found(&sought)),
+            )
         };
 
         Element::framed(Frame {

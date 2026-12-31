@@ -262,6 +262,7 @@ pub struct Coming {
     pub is_there: bool,
     pub is_there_with_what_holds_it: bool,
     pub hangs_from_its_end: bool,
+    pub takes_the_place_of_another: bool,
 }
 
 impl Coming {
@@ -278,6 +279,7 @@ impl Coming {
             is_there: false,
             is_there_with_what_holds_it: false,
             hangs_from_its_end: false,
+            takes_the_place_of_another: false,
         }
     }
 

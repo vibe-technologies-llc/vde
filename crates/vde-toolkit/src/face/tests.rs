@@ -2054,6 +2054,37 @@ fn a_press_on_another_button_of_the_bar_closes_what_is_open_and_opens_its_own_at
 }
 
 #[test]
+fn a_press_on_another_button_of_the_same_leaf_closes_it_and_does_not_open_it_anew() {
+    let (mut face, now) = shelf();
+    let knob = (60.0, 20.0);
+
+    face.point(Pointed::Moved { x: 1.0, y: 1.0 }, now);
+
+    let time = face.page.targets.last().unwrap().rect;
+    let time = (
+        f64::from(time.x + time.width / 2.0),
+        f64::from(time.y + time.height / 2.0),
+    );
+
+    press_and_release(&mut face, knob, now);
+
+    assert!(face.to_raise().is_some());
+
+    press_and_release(&mut face, time, now);
+
+    assert_eq!(face.to_raise(), None);
+
+    press_and_release(&mut face, time, now + Duration::from_secs(1));
+
+    assert!(face.to_raise().is_some());
+
+    face.close_what_is_raised(now + Duration::from_secs(1));
+    press_and_release(&mut face, knob, now + Duration::from_secs(1));
+
+    assert_eq!(face.to_raise(), None);
+}
+
+#[test]
 fn what_a_tile_is_called_is_told_after_a_while_and_at_once_beside_it() {
     let (mut face, now) = shelf();
 

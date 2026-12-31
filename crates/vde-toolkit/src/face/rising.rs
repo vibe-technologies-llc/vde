@@ -270,8 +270,17 @@ impl<A: App> Face<A> {
 
     pub(super) fn has_just_closed(&mut self, who: u64, now: Instant) -> bool {
         self.has_closed.take().is_some_and(|(closed, at)| {
-            closed == who && now.saturating_duration_since(at) < AGAIN_WITHIN
+            self.raises_the_same(closed, who) && now.saturating_duration_since(at) < AGAIN_WITHIN
         })
+    }
+
+    pub(super) fn raises_the_same(&self, one: u64, other: u64) -> bool {
+        let leaf_of = |who| match self.page.of(who).map(|target| &target.deed) {
+            Some(Deed::Raise(leaf)) => Some(*leaf),
+            _ => None,
+        };
+
+        one == other || leaf_of(one).is_some_and(|leaf| leaf_of(other) == Some(leaf))
     }
 
     pub(super) fn begin_to_rise(&mut self) {

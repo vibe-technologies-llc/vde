@@ -1333,7 +1333,7 @@ impl<A: App> Face<A> {
 
         self.page
             .at(x, y)
-            .is_some_and(|target| Some(target.who) != opened_by)
+            .is_some_and(|target| !opened_by.is_some_and(|by| self.raises_the_same(by, target.who)))
     }
 
     pub(super) fn take(&mut self, picked: Picked<Meant<A::Message>>, now: Instant) {
