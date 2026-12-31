@@ -38,13 +38,23 @@ struct Heard(Vec<Gated>);
 
 impl Gate {
     pub fn kept() -> Result<Self> {
+        Self::as_locker(|shell, handle| shell.get_locker(handle, ()))
+    }
+
+    pub fn unable() -> Result<Self> {
+        Self::as_locker(|shell, handle| shell.get_unable_locker(handle, ()))
+    }
+
+    fn as_locker(
+        asked_for: impl FnOnce(&VdeShellV1, &QueueHandle<Heard>) -> VdeLockerV1,
+    ) -> Result<Self> {
         let Reached {
             connection,
             queue,
             shell,
         } = Reached::new()?;
 
-        let locker = shell.get_locker(&queue.handle(), ());
+        let locker = asked_for(&shell, &queue.handle());
 
         Ok(Self {
             latch: Latch {

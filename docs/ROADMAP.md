@@ -241,7 +241,6 @@ the settings say so. For one in a sandbox it is a wall.
 
 ## 7. Logging in
 
-- [S] A session that cannot be locked, as its account has run out or is not in `/etc/passwd`, says so where the person sees it, and not only in the journal.
 - [M] Logging in with a security key or a finger, by VDE itself. The keyring still opens, or asks for the password once.
 - [M] People who are not in `/etc/passwd`, those of a directory or of systemd-homed.
 - [S] A password that has run out changed at the login screen.

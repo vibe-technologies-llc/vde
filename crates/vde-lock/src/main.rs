@@ -1,6 +1,7 @@
 mod around;
 mod error;
 mod keyring;
+mod notice;
 mod words;
 
 use std::{
@@ -9,6 +10,7 @@ use std::{
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicU32, Ordering},
+        mpsc,
     },
     thread,
 };
@@ -358,14 +360,7 @@ fn done() -> Result<()> {
 
     let (checker, person) = match who_can_unlock() {
         Ok(found) => found,
-
-        Err(error) => {
-            eprintln!("vde-lock: the session cannot be locked: {error}");
-
-            loop {
-                thread::park();
-            }
-        }
+        Err(error) => return says_why_not(&error),
     };
     let mut gate = Gate::kept()?;
     let sleeps: Arc<Mutex<Option<Held>>> = Arc::default();
@@ -400,6 +395,29 @@ fn done() -> Result<()> {
                 }
             }
         }
+    }
+}
+
+fn says_why_not(why: &Error) -> Result<()> {
+    eprintln!("vde-lock: the session cannot be locked: {why}");
+
+    let mut gate = Gate::unable()?;
+
+    let latch = gate.latch();
+    let (again, is_wanted) = mpsc::channel();
+    let notice = notice::of(why);
+
+    thread::spawn(move || notice::is_left(&notice, &is_wanted));
+
+    Guard::watched(move |_| {
+        latch.locks();
+        true
+    });
+
+    loop {
+        let _ = again.send(());
+
+        gate.wait()?;
     }
 }
 

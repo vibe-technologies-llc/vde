@@ -1075,6 +1075,8 @@ as they say that they are of the file as it is now.
 **A password is checked by `unix_chkpwd`**, the small helper of PAM that may read the passwords, so neither the lock nor
 anything it is built of has to, and `vde-dm` asks it in the same way. The session is locked by Super+L, by logind, before the machine sleeps and once the screens
 went dark.
+Where `vde-lock` could let nobody back in, as the account has run out or is one it does not know, it keeps no lock. It says so in a notification
+that stays, and again each time a lock is wanted, which the compositor tells it and locks nothing.
 
 ## Logging in
 

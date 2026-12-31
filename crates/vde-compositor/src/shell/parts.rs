@@ -1247,6 +1247,12 @@ impl Dispatch<VdeShellV1, ()> for Shell {
                 shell.let_lock(locker);
             }
 
+            vde_shell_v1::Request::GetUnableLocker { id } => {
+                let locker = data.init(id, ());
+
+                shell.let_say_why_not(locker);
+            }
+
             vde_shell_v1::Request::Lock => shell.ask_to_lock(),
 
             vde_shell_v1::Request::GetNotices {

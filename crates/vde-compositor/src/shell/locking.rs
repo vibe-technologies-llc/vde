@@ -34,6 +34,7 @@ pub struct Told(Holder);
 pub struct Locking {
     is_locked: bool,
     locker: Option<VdeLockerV1>,
+    unable: Option<VdeLockerV1>,
     holder: Option<Holder>,
     untold: Vec<(String, Rc<Told>)>,
     open_while_at: Option<PathBuf>,
@@ -118,6 +119,11 @@ impl Shell {
         let Some(locker) = self.locking.locker.clone() else {
             tracing::warn!("the session is locked as soon as something here can unlock it");
             self.locking.is_wished = true;
+
+            if let Some(unable) = &self.locking.unable {
+                unable.asked();
+            }
+
             return;
         };
 
@@ -146,6 +152,14 @@ impl Shell {
         } else if self.locking.is_wished {
             self.ask_to_lock();
         }
+    }
+
+    pub(super) fn let_say_why_not(&mut self, unable: VdeLockerV1) {
+        if self.locking.is_wished {
+            unable.asked();
+        }
+
+        self.locking.unable = Some(unable);
     }
 
     pub(super) fn told_on(&mut self, screen: &str) -> Option<Rc<Told>> {
@@ -242,6 +256,7 @@ impl Dispatch<VdeLockerV1, ()> for Shell {
 
     fn destroyed(shell: &mut Self, _: ClientId, raw: &VdeLockerV1, (): &()) {
         shell.locking.locker.take_if(|locker| locker == raw);
+        shell.locking.unable.take_if(|unable| unable == raw);
         shell.lose_the_holder(&Holder::Ours(raw.clone()));
     }
 }

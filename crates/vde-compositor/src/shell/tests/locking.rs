@@ -292,6 +292,62 @@ fn a_session_nobody_could_unlock_is_locked_once_somebody_can() {
 }
 
 #[test]
+fn who_can_let_nobody_in_is_told_of_each_wish_for_a_lock_and_the_session_stays_open() {
+    let mut desk = Desk::new();
+
+    let mut unable = desk.let_in(PART);
+
+    let raw = unable
+        .global::<VdeShellV1>()
+        .get_unable_locker(&unable.handle, ());
+
+    desk.talk(&mut unable);
+
+    assert_eq!(unable.heard.locks, []);
+
+    desk.shell.ask_to_lock();
+    desk.shell.ask_to_lock();
+    desk.shell.lock_once_at_rest();
+    desk.talk(&mut unable);
+
+    assert!(!desk.shell.is_locked());
+    assert_eq!(unable.heard.locks, [Locked::Asked, Locked::Asked]);
+
+    raw.unlock();
+    desk.talk(&mut unable);
+
+    assert!(!desk.shell.is_locked());
+
+    let next = Locker::enters(&mut desk);
+
+    assert!(desk.shell.is_locked());
+    assert_eq!(next.program.heard.locks, [Locked::Asked]);
+}
+
+#[test]
+fn who_can_let_nobody_in_opens_nothing_that_is_locked() {
+    let mut desk = Desk::new();
+
+    let locker = Locker::enters(&mut desk);
+
+    desk.shell.ask_to_lock();
+    drop(locker);
+
+    let mut unable = desk.let_in(PART);
+
+    let raw = unable
+        .global::<VdeShellV1>()
+        .get_unable_locker(&unable.handle, ());
+
+    desk.talk(&mut unable);
+    raw.unlock();
+    desk.talk(&mut unable);
+
+    assert!(desk.shell.is_locked());
+    assert_eq!(unable.heard.locks, []);
+}
+
+#[test]
 fn a_stranger_never_takes_over_a_lock_that_ours_let_fall() {
     let mut desk = Desk::new();
 
