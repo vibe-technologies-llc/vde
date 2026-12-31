@@ -37,8 +37,6 @@ the settings say so. For one in a sandbox it is a wall.
   it is instead (`shell/inhibiting.rs`, `learns_a_key`).
 - [S] What one program may hold in the compositor is bounded for surfaces and files alone. Doors for sandboxes, icons not yet given to a window (32 MiB each), the steps of a region and open
   sessions are bounded too, and a frame of `wlr-screencopy` is copied into once, as its protocol has it (`tally.rs`).
-- [S] `vde-portal`: "Allow" on a notice about a refused permission is believed from anyone who says on the bus that it was pressed, and so is "Open" for a drive. Who sent it is looked
-  at, as `notification.rs` does (`refusals.rs`, `plugged.rs`). A hold that keeps the screen lit is let go of only by who has it (`awake.rs`).
 - [S] The portal is known by the name of its file and by its being root's, which a program in a mount namespace of its own can give to `python`. Its folder and namespace are looked at too, as
   `kin.rs` does, tried with the units of several distributions (`vde-kin`, `is_the_portal`).
 - [S] The keyring: names and attributes of all entries, such as who logs in where, are read by every program on the bus and called out at each change, even by one that is refused all. They are not

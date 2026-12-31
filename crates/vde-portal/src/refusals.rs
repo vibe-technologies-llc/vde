@@ -12,7 +12,7 @@ use zbus::{Connection, Message, Variant, block_on};
 
 use crate::{
     error::Result,
-    notification::{DEFAULT, SERVICE, SERVICE_AT, listens_to_notices},
+    notification::{DEFAULT, SERVICE, SERVICE_AT, listens_to_notices, posted},
     words,
 };
 
@@ -30,6 +30,7 @@ enum Pressed {
 struct Notice {
     program: String,
     powers: Asked,
+    service: Option<String>,
     token: Option<String>,
 }
 
@@ -67,8 +68,11 @@ impl Held {
         is_first
     }
 
-    fn says(&mut self, member: &str, id: u32, said: &str) -> Option<Pressed> {
-        let notice = self.notices.get_mut(&id)?;
+    fn says(&mut self, from: Option<&str>, member: &str, id: u32, said: &str) -> Option<Pressed> {
+        let notice = self
+            .notices
+            .get_mut(&id)
+            .filter(|notice| notice.service.as_deref() == from)?;
 
         match (member, said) {
             ("ActivationToken", _) => {
@@ -129,12 +133,13 @@ impl Refusals {
         self.keeps(&program, &powers, false);
 
         match block_on(self.posts(&program, &powers)) {
-            Ok(id) => {
+            Ok((id, service)) => {
                 self.held.lock().notices.insert(
                     id,
                     Notice {
                         program,
                         powers,
+                        service,
                         token: None,
                     },
                 );
@@ -162,7 +167,7 @@ impl Refusals {
         }
     }
 
-    async fn posts(&self, program: &str, powers: &Asked) -> zbus::Result<u32> {
+    async fn posts(&self, program: &str, powers: &Asked) -> zbus::Result<(u32, Option<String>)> {
         const LOW: u8 = 0;
         const AS_USUAL: i32 = -1;
 
@@ -201,21 +206,23 @@ impl Refusals {
             AS_USUAL,
         );
 
-        self.bus
+        let reply = self
+            .bus
             .call_method(Some(SERVICE), SERVICE_AT, Some(SERVICE), "Notify", &notice)
-            .await?
-            .body()
-            .deserialize()
+            .await?;
+
+        posted(&reply)
     }
 
     fn hears(&self, message: &Message) {
         let header = message.header();
+        let from = header.sender().map(|sender| sender.as_str());
         let member = header.member().map_or("", |member| member.as_str());
         let Ok((id, said)) = message.body().deserialize::<(u32, String)>() else {
             return;
         };
 
-        let pressed = self.held.lock().says(member, id, &said);
+        let pressed = self.held.lock().says(from, member, id, &said);
 
         match pressed {
             Some(Pressed::Allow(program, powers)) => self.keeps(&program, &powers, true),
@@ -279,7 +286,7 @@ mod tests {
     }
 
     #[test]
-    fn a_notice_allows_once_and_leads_to_the_settings() {
+    fn a_notice_allows_once_and_only_who_shows_it_is_believed() {
         let mut held = Held::default();
         let powers = Asked::from([Power::Overlay]);
 
@@ -288,20 +295,28 @@ mod tests {
             Notice {
                 program: BAR.to_owned(),
                 powers: powers.clone(),
+                service: Some(":1.2".to_owned()),
                 token: None,
             },
         );
 
-        assert_eq!(held.says("ActionInvoked", 8, ALLOW), None);
-        assert_eq!(held.says("ActivationToken", 7, "token"), None);
+        let theirs = Some(":1.2");
+
+        for stranger in [Some(":1.66"), None] {
+            assert_eq!(held.says(stranger, "ActivationToken", 7, "stolen"), None);
+            assert_eq!(held.says(stranger, "ActionInvoked", 7, ALLOW), None);
+        }
+
+        assert_eq!(held.says(theirs, "ActionInvoked", 8, ALLOW), None);
+        assert_eq!(held.says(theirs, "ActivationToken", 7, "token"), None);
         assert_eq!(
-            held.says("ActionInvoked", 7, DEFAULT),
+            held.says(theirs, "ActionInvoked", 7, DEFAULT),
             Some(Pressed::Look(Some("token".to_owned())))
         );
         assert_eq!(
-            held.says("ActionInvoked", 7, ALLOW),
+            held.says(theirs, "ActionInvoked", 7, ALLOW),
             Some(Pressed::Allow(BAR.to_owned(), powers))
         );
-        assert_eq!(held.says("ActionInvoked", 7, ALLOW), None);
+        assert_eq!(held.says(theirs, "ActionInvoked", 7, ALLOW), None);
     }
 }

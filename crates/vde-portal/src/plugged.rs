@@ -7,13 +7,14 @@ use zbus::{Connection, Message, Variant, block_on};
 
 use crate::{
     error::Result,
-    notification::{DEFAULT, SERVICE, SERVICE_AT, listens_to_notices},
+    notification::{DEFAULT, SERVICE, SERVICE_AT, listens_to_notices, posted},
     words,
 };
 
 #[derive(Debug)]
 struct Notice {
     drive: Drive,
+    service: Option<String>,
     token: Option<String>,
 }
 
@@ -65,8 +66,11 @@ impl Held {
         (comers, gone)
     }
 
-    fn says(&mut self, member: &str, id: u32, said: &str) -> Option<Notice> {
-        let notice = self.notices.get_mut(&id)?;
+    fn says(&mut self, from: Option<&str>, member: &str, id: u32, said: &str) -> Option<Notice> {
+        let notice = self
+            .notices
+            .get_mut(&id)
+            .filter(|notice| notice.service.as_deref() == from)?;
 
         match (member, said) {
             ("ActivationToken", _) => {
@@ -105,11 +109,15 @@ impl Plugged {
 
         for drive in comers {
             match block_on(self.posts(&drive)) {
-                Ok(id) => {
-                    self.held
-                        .lock()
-                        .notices
-                        .insert(id, Notice { drive, token: None });
+                Ok((id, service)) => {
+                    self.held.lock().notices.insert(
+                        id,
+                        Notice {
+                            drive,
+                            service,
+                            token: None,
+                        },
+                    );
                 }
 
                 Err(error) => eprintln!("vde-portal: nobody was told of a drive: {error}"),
@@ -117,7 +125,7 @@ impl Plugged {
         }
     }
 
-    async fn posts(&self, drive: &Drive) -> zbus::Result<u32> {
+    async fn posts(&self, drive: &Drive) -> zbus::Result<(u32, Option<String>)> {
         const AS_USUAL: i32 = -1;
 
         let body = words::was_plugged_in(sized(drive.size));
@@ -138,11 +146,12 @@ impl Plugged {
             AS_USUAL,
         );
 
-        self.bus
+        let reply = self
+            .bus
             .call_method(Some(SERVICE), SERVICE_AT, Some(SERVICE), "Notify", &notice)
-            .await?
-            .body()
-            .deserialize()
+            .await?;
+
+        posted(&reply)
     }
 
     async fn withdraws(&self, id: u32) -> zbus::Result<()> {
@@ -160,14 +169,15 @@ impl Plugged {
 
     fn hears(&self, message: &Message) {
         let header = message.header();
+        let from = header.sender().map(|sender| sender.as_str());
         let member = header.member().map_or("", |member| member.as_str());
         let Ok((id, said)) = message.body().deserialize::<(u32, String)>() else {
             return;
         };
 
-        let pressed = self.held.lock().says(member, id, &said);
+        let pressed = self.held.lock().says(from, member, id, &said);
 
-        if let Some(Notice { drive, token }) = pressed {
+        if let Some(Notice { drive, token, .. }) = pressed {
             opens(&drive.device, token);
         }
     }
@@ -206,34 +216,42 @@ mod tests {
             7,
             Notice {
                 drive: new,
+                service: None,
                 token: None,
             },
         );
 
-        assert!(held.says("ActivationToken", 7, "token").is_none());
+        assert!(held.says(None, "ActivationToken", 7, "token").is_none());
         assert_eq!(held.become_known(vec![here]), (vec![], vec![7]));
-        assert!(held.says("ActionInvoked", 7, DEFAULT).is_none());
+        assert!(held.says(None, "ActionInvoked", 7, DEFAULT).is_none());
     }
 
     #[test]
-    fn a_press_opens_the_drive_it_was_told_of_once() {
+    fn a_press_opens_the_drive_once_and_only_when_who_shows_the_notice_says_it() {
         let mut held = Held::default();
 
         held.notices.insert(
             7,
             Notice {
                 drive: Drive::stick("/dev/sdb1", 8),
+                service: Some(":1.2".to_owned()),
                 token: None,
             },
         );
 
-        assert!(held.says("ActivationToken", 7, "token").is_none());
-        assert!(held.says("ActionInvoked", 8, DEFAULT).is_none());
+        let theirs = Some(":1.2");
 
-        let pressed = held.says("ActionInvoked", 7, DEFAULT).unwrap();
+        for stranger in [Some(":1.66"), None] {
+            assert!(held.says(stranger, "ActionInvoked", 7, DEFAULT).is_none());
+        }
+
+        assert!(held.says(theirs, "ActivationToken", 7, "token").is_none());
+        assert!(held.says(theirs, "ActionInvoked", 8, DEFAULT).is_none());
+
+        let pressed = held.says(theirs, "ActionInvoked", 7, DEFAULT).unwrap();
 
         assert_eq!(pressed.token.as_deref(), Some("token"));
         assert_eq!(pressed.drive.device.to_str(), Some("/dev/sdb1"));
-        assert!(held.says("ActionInvoked", 7, DEFAULT).is_none());
+        assert!(held.says(theirs, "ActionInvoked", 7, DEFAULT).is_none());
     }
 }

@@ -623,6 +623,10 @@ async fn notify(
         .call_method(service, SERVICE_AT, Some(SERVICE), "Notify", &said)
         .await?;
 
+    Ok(posted(&reply)?)
+}
+
+pub fn posted(reply: &Message) -> zbus::Result<(u32, Option<String>)> {
     let service = reply.header().sender().map(ToString::to_string);
 
     Ok((reply.body().deserialize()?, service))
