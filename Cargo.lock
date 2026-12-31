@@ -3490,6 +3490,7 @@ name = "vde-render"
 version = "0.1.0"
 dependencies = [
  "parking_lot 0.13.0",
+ "rustix",
  "thiserror 2.0.28",
  "unicode-segmentation",
  "vde-color",

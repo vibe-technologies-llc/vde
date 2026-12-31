@@ -162,6 +162,9 @@ Those that also need a GPU with dma-bufs and modifiers run with all of the above
 cargo nextest run -p vde-vk -p vde-render -p vde-compositor --run-ignored all
 ```
 
+The one that gives a film to the card's own encoder needs FFmpeg and GStreamer with its VA-API plugins besides, and does
+nothing without them.
+
 That a shared screen keeps its colours is tried against a `pipewire` daemon, which the test starts in a
 folder of its own and leaves the one of the desktop alone:
 

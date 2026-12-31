@@ -1246,6 +1246,11 @@ has no modifiers, so tests fill such pictures from memory, behind the feature `s
 Films the GPU writes and lends (`filming/parted.rs`) are two such pictures over one memory as well, and `Parting` holds
 them, and the picture they are made of, until the GPU is done. The colour begins with a whole
 row, as Intel's media driver counts its place in rows. Modifiers that ask for a memory of their own for each picture are left out.
+That is asked of the layout (`DEDICATED_ONLY`). RADV asks for one nonetheless when it is asked of the picture itself
+(`requiresDedicatedAllocation`), which the validation layers report and `Parted` does not heed: one memory holds both, and what
+is read from it on a Radeon RX 9070 XT is what was written, in every layout. On a card with dma-buf, drawn tests of
+`vde-render` draw and part into lent memory in every layout, take it back and compare every pixel, and give the planes to the
+card's own encoder through GStreamer.
 
 **No frame waits for a program.** A commit is taken on once its picture is drawn, which the kernel tells by a
 timeline of the program's or by the memory itself. Until then the window shows what it showed, and later commits

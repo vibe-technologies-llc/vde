@@ -21,6 +21,7 @@ vde-vk.workspace = true
 vde-widgets.workspace = true
 
 [dev-dependencies]
+rustix.workspace = true
 vde-vk = { workspace = true, features = ["stand-ins"] }
 
 [lints]
