@@ -29,16 +29,43 @@ pub fn of_a_process(process: u32) -> Option<String> {
 
 pub fn is_the_portal(process: u32) -> bool {
     const ROOT: u32 = 0;
+
+    let told = PathBuf::from(format!("/proc/{process}"));
+    let at = told.join("exe");
+    let is_installed_so = fs::read_link(&at)
+        .is_ok_and(|program| is_where_the_portal_is_installed(Path::new(&named(&program))));
+
+    is_installed_so
+        && fs::metadata(&at).is_ok_and(|program| program.uid() == ROOT)
+        && is_in_our_mounts(&told)
+}
+
+fn is_where_the_portal_is_installed(program: &Path) -> bool {
     const NAMES: [&str; 2] = ["xdg-desktop-portal", ".xdg-desktop-portal-wrapped"];
+    const FOLDERS: [&str; 4] = [
+        "/usr/libexec",
+        "/usr/lib",
+        "/usr/local/libexec",
+        "/usr/local/lib",
+    ];
+    const STORE: &str = "/nix/store";
+    const WITHIN_A_PACKAGE: &str = "libexec";
 
-    let at = PathBuf::from(format!("/proc/{process}/exe"));
-    let is_named_so = fs::read_link(&at).is_ok_and(|program| {
-        let program = named(&program);
+    let (Some(name), Some(folder)) = (program.file_name(), program.parent()) else {
+        return false;
+    };
+    let is_of_a_package = folder.ends_with(WITHIN_A_PACKAGE)
+        && folder.parent().and_then(Path::parent) == Some(Path::new(STORE));
 
-        NAMES.contains(&program.rsplit('/').next().unwrap_or_default())
-    });
+    NAMES.iter().any(|known| name == *known)
+        && (is_of_a_package || FOLDERS.iter().any(|known| folder == Path::new(known)))
+}
 
-    is_named_so && fs::metadata(&at).is_ok_and(|program| program.uid() == ROOT)
+fn is_in_our_mounts(told: &Path) -> bool {
+    let mounts = |told: &Path| fs::metadata(told.join("ns/mnt")).map(|mounts| mounts.ino());
+
+    mounts(told)
+        .is_ok_and(|theirs| mounts(Path::new("/proc/self")).is_ok_and(|ours| ours == theirs))
 }
 
 fn flatpak_in(about: &str) -> Option<String> {
@@ -159,9 +186,37 @@ fn whole(path: &Path) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
+    use std::{
+        fs,
+        path::Path,
+        process::{Child, Command, Stdio},
+        thread,
+        time::{Duration, Instant},
+    };
 
-    use super::{flatpak_in, is_an_interpreter, is_the_portal, named, of_a_process, script_in};
+    use super::{
+        flatpak_in, is_an_interpreter, is_in_our_mounts, is_the_portal,
+        is_where_the_portal_is_installed, named, of_a_process, script_in,
+    };
+
+    fn once_it_runs(mut child: Child, program: &str) -> Child {
+        const PATIENCE: Duration = Duration::from_secs(10);
+
+        let at = format!("/proc/{}/exe", child.id());
+        let began = Instant::now();
+
+        while fs::read_link(&at).ok().as_deref() != Some(Path::new(program)) {
+            assert!(
+                child.try_wait().unwrap().is_none(),
+                "{program} did not begin"
+            );
+            assert!(began.elapsed() < PATIENCE, "{program} did not begin");
+
+            thread::sleep(Duration::from_millis(10));
+        }
+
+        child
+    }
 
     #[test]
     fn a_program_keeps_its_name_when_it_is_updated_or_mounted_elsewhere() {
@@ -203,22 +258,98 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("vde-portal-{}", std::process::id()));
         let pretends = folder.join("xdg-desktop-portal");
 
-        std::fs::create_dir_all(&folder).unwrap();
-        std::fs::copy("/usr/bin/sleep", &pretends).unwrap();
+        fs::create_dir_all(&folder).unwrap();
+        fs::copy("/bin/sh", &pretends).unwrap();
 
-        let mut child = std::process::Command::new(&pretends)
-            .arg("30")
+        let spawned = Command::new(&pretends)
+            .args(["-c", "read answer"])
+            .stdin(Stdio::piped())
             .spawn()
             .unwrap();
+        let mut child = once_it_runs(spawned, pretends.to_str().unwrap());
 
         let is_believed = is_the_portal(child.id());
 
         child.kill().unwrap();
         child.wait().unwrap();
-        std::fs::remove_dir_all(folder).unwrap();
+        fs::remove_dir_all(folder).unwrap();
 
         assert!(!is_believed);
         assert!(!is_the_portal(std::process::id()));
+    }
+
+    #[test]
+    fn the_portal_is_looked_for_where_distributions_install_it() {
+        for program in [
+            "/usr/lib/xdg-desktop-portal",
+            "/usr/libexec/xdg-desktop-portal",
+            "/usr/local/libexec/xdg-desktop-portal",
+            "/nix/store/0c4n-xdg-desktop-portal-1.20.3/libexec/xdg-desktop-portal",
+            "/nix/store/0c4n-xdg-desktop-portal-1.20.3/libexec/.xdg-desktop-portal-wrapped",
+        ] {
+            assert!(
+                is_where_the_portal_is_installed(Path::new(program)),
+                "{program}"
+            );
+        }
+
+        for program in [
+            "/usr/bin/xdg-desktop-portal",
+            "/usr/lib/python3/xdg-desktop-portal",
+            "/tmp/usr/lib/xdg-desktop-portal",
+            "/home/ada/.local/libexec/xdg-desktop-portal",
+            "/run/user/1000/doc/libexec/xdg-desktop-portal",
+            "/nix/store/xdg-desktop-portal",
+            "/nix/store/0c4n-portal/bin/xdg-desktop-portal",
+            "/nix/store/0c4n-portal/share/libexec/xdg-desktop-portal",
+            "/usr/lib/xdg-desktop-portal-gtk",
+            "appimage:Portal/usr/lib/xdg-desktop-portal",
+            "xdg-desktop-portal",
+        ] {
+            assert!(
+                !is_where_the_portal_is_installed(Path::new(program)),
+                "{program}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_process_that_cannot_be_looked_at_is_in_no_mounts_of_ours() {
+        let ours = format!("/proc/{}", std::process::id());
+
+        assert!(is_in_our_mounts(Path::new(&ours)));
+        assert!(!is_in_our_mounts(Path::new("/proc/0")));
+    }
+
+    #[test]
+    #[ignore = "needs unshare with user namespaces and an installed xdg-desktop-portal"]
+    fn a_program_that_takes_the_place_of_the_portal_in_mounts_of_its_own_is_not_it() {
+        const INSTALLED: [&str; 2] = [
+            "/usr/lib/xdg-desktop-portal",
+            "/usr/libexec/xdg-desktop-portal",
+        ];
+
+        let place = INSTALLED
+            .into_iter()
+            .find(|place| Path::new(place).is_file())
+            .unwrap();
+        let takes_its_place =
+            format!("mount --bind /bin/sh {place} && exec {place} -c 'read answer'");
+        let child = Command::new("unshare")
+            .args(["--user", "--map-root-user", "--mount", "sh", "-c"])
+            .arg(takes_its_place)
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+
+        let mut child = once_it_runs(child, place);
+
+        let is_believed = is_the_portal(child.id());
+
+        child.kill().unwrap();
+        child.wait().unwrap();
+
+        assert!(!is_believed);
     }
 
     #[test]

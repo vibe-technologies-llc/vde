@@ -2151,7 +2151,9 @@ mouse that moves over a program which hangs for a moment does not end it, and on
 **Only the portal is believed when it speaks for a program.** `vde-portal` and `vde-secrets` answer `xdg-desktop-portal`, which asked the person or knows
 the sandbox. Anybody on the bus can call them as well and claim that a picture was allowed, that a screen was shared before, or to be another Flatpak. So
 pictures, films, keys heard everywhere, beginning with the session and the secret of a sandbox are given only to a process that runs root's own
-`xdg-desktop-portal` (`is_the_portal` in `vde-kin`). What only puts a question to the person is answered for everybody. A button of a notice of
+`xdg-desktop-portal` (`is_the_portal` in `vde-kin`), which lies where a distribution installs it (`/usr/lib`, `/usr/libexec` or a package of Nix) and
+sees the same mounts as who asks, as a program can give itself mounts in which any file has that name. A unit that was given mounts of its own, as by
+`PrivateTmp`, is therefore not believed; the units of the distributions have none. What only puts a question to the person is answered for everybody. A button of a notice of
 `vde-portal` is believed only from the service that shows the notice, and what keeps the screen lit is ended only by who has it.
 
 **This is no wall against a program without a sandbox.** It runs as the person and can do what the person can, such as
