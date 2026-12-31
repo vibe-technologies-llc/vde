@@ -273,7 +273,14 @@ the settings say so. For one in a sandbox it is a wall.
 - [S] `vde-keyring`: rows that glide when they are searched or removed, and an entry that grows open while those below it make room.
 - [S] `vde-files`: the finding of Windows computers tried with real ones. A firewall that lets no answer in hides them, as do answers that come
   over IPv6 from a link-local address alone, which are passed over.
-- [M] `vde-files`: shares over NFS.
+- [M] `vde-files`: shares over NFS. Looked into, and nothing of it tried. Without root a program sends from a port above 1024, which a Linux server
+  refuses unless the export says `insecure` (`secure` is what holds, exports(5)), TrueNAS unless "Allow non-root mount" is on, FreeBSD unless
+  `mountd` was begun with `-n`, and Synology unless a box of the rule is ticked, which seems not to be by itself. A client of our own would so be
+  turned away by most servers as they are set up. There are some in pure Rust: `nfs3_client` (NFSv3, can run on `smol`, Unlicense) and `nfs-rs`
+  (v3 and v4, Tokio, Apache-2.0), and either would want a side of FUSE as `vde-afar` has. Shorter is the way of the shares there are:
+  `vde-helper` has the kernel mount them, which sends from a reserved port, makes the mount call of NFSv3 itself and speaks v4. Ours to do is
+  then to find the computers (`_nfs._tcp` over mDNS) and to list what they export, by `EXPORT` of MOUNT for v3 and by reading the root of the
+  server for v4. A server goes by the numbers of who asks (`AUTH_SYS`), so what may not be written has to be said plainly.
 - [S] `vde-files`: a folder of a share of the network is not watched for what somebody else changes there, as that of another computer over
   SSH now is.
 - [S] Screen readers: tried with Orca itself. What `vde-aloud` says was only read by a stand-in in the tests.
