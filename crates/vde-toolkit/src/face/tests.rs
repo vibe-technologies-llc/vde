@@ -3964,6 +3964,99 @@ fn a_drag_from_beside_a_name_draws_a_band_and_one_from_the_name_carries_the_chos
     assert_eq!(face.chosen(), [1, 2, 3, 4]);
 }
 
+#[derive(Default)]
+struct Ordered {
+    order: Vec<usize>,
+}
+
+impl App for Ordered {
+    type Message = (usize, Shuffle);
+
+    fn title(&self) -> String {
+        "Ordered".to_owned()
+    }
+
+    fn view(&self) -> Element<(usize, Shuffle)> {
+        let row = |number: &usize| {
+            let number = *number;
+
+            Element::button(format!("Row {number}"), (number, Shuffle::LetGo))
+                .shuffled(format!("row {number}"), move |shuffle| (number, shuffle))
+        };
+
+        Element::column(self.order.iter().map(row).collect())
+    }
+
+    fn update(&mut self, (number, shuffle): (usize, Shuffle), _: &mut Desk<(usize, Shuffle)>) {
+        if let Shuffle::To(place) = shuffle {
+            self.order.retain(|other| *other != number);
+            self.order.insert(place, number);
+        }
+    }
+}
+
+#[test]
+fn what_is_carried_past_the_edge_of_a_long_list_takes_the_list_along() {
+    let mut face = face(Ordered {
+        order: (0..60).collect(),
+    });
+
+    let extent = Extent {
+        width: 1000,
+        height: 600,
+        states: States {
+            is_full_screen: true,
+            ..States::default()
+        },
+        ..face.extent
+    };
+
+    face.fits(extent, None);
+    face.settle(Instant::now());
+
+    let from = middle(face.page.targets[0].rect);
+    let now = Instant::now();
+
+    point(&mut face, from);
+    face.point(
+        Pointed::Pressed {
+            button: PointerButton::Left,
+            at: 0,
+        },
+        now,
+    );
+    point(&mut face, (from.0, 700.0));
+
+    let at_first = face.app.order.iter().position(|number| *number == 0);
+
+    for tick in 1..=300 {
+        face.go_on(now + Duration::from_millis(20 * tick));
+    }
+
+    assert!(at_first.unwrap() < 30);
+    assert_eq!(face.app.order.last(), Some(&0));
+    assert!(face.scrolled > 0.0);
+
+    point(&mut face, (from.0, -100.0));
+
+    for tick in 301..=600 {
+        face.go_on(now + Duration::from_millis(20 * tick));
+    }
+
+    assert_eq!(face.app.order.first(), Some(&0));
+    assert_eq!(face.scrolled, 0.0);
+
+    face.point(
+        Pointed::Released {
+            button: PointerButton::Left,
+        },
+        now,
+    );
+    face.go_on(now + Duration::from_secs(20));
+
+    assert_eq!(face.edge_due, None);
+}
+
 #[test]
 fn a_band_held_at_the_edge_goes_on_scrolling_by_itself() {
     let mut face = table(100);

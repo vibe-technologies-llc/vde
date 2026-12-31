@@ -152,7 +152,6 @@ the settings say so. For one in a sandbox it is a wall.
 
 - [S] `vde-files`: many small files to or from a share are still copied one after the other. Several at once would likely be much sooner, which wants
   measuring against a real one first.
-- [S] Settings → Window rules: the list scrolls along while a rule is dragged beyond what is seen of it. Alt with Up and Down moves it there already.
 - [S] Settings → Window rules: when the settings are started by hand from a terminal and by no part of the shell, they are not told which windows are open,
   and the page says nothing about it: "Open now" is missing and "Pick a window" picks nothing.
 - [S] Movement, Flow and Hinge: the rows of menus and leaves after one another, the icon in the taskbar that answers a window put away, and the lock's clock

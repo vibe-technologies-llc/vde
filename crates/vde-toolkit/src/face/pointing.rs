@@ -1032,12 +1032,11 @@ impl<A: App> Face<A> {
         }
     }
 
-    fn shuffle(&mut self, (x, y): (f32, f32), now: Instant) {
+    pub(super) fn shuffle(&mut self, (x, y): (f32, f32), now: Instant) {
         let far = self.measure_for_the_page().of(SHUFFLES_AFTER);
         let Some(Holding::Shuffled {
             who,
             from,
-            place,
             has_moved,
             ..
         }) = &mut self.holding
@@ -1049,22 +1048,33 @@ impl<A: App> Face<A> {
 
         *has_moved |= has_begun;
 
+        let (who, has_moved) = (*who, *has_moved);
+        let view = self.view_of_a_list(who);
+
+        let pulled = has_moved && self.pull_of_the_edge(who, y) != 0.0;
+
+        self.edge_due = pulled.then(|| self.edge_due.unwrap_or(now));
+
         let is_away = !self.room.window.holds(x, y)
             && self
                 .page
-                .of(*who)
+                .of(who)
                 .and_then(|target| target.among)
                 .is_some_and(|among| among.is_brought);
         let said = if is_away {
             Shuffle::Away
         } else {
-            Shuffle::To(self.page.place_in_the_order(*who, (x, y)))
+            let seen = y.clamp(view.y, view.bottom());
+
+            Shuffle::To(self.page.place_in_the_order(who, (x, seen)))
         };
 
-        if *has_moved && (*place != Some(said) || has_begun) {
-            *place = (!has_begun).then_some(said);
+        let Some(Holding::Shuffled { place, .. }) = &mut self.holding else {
+            return;
+        };
 
-            let who = *who;
+        if has_moved && (*place != Some(said) || has_begun) {
+            *place = (!has_begun).then_some(said);
 
             self.tell_of_the_shuffle(who, said, now);
         }

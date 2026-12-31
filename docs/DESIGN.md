@@ -222,7 +222,8 @@ dragged it stays an arrow, with a plus where it would be copied, as a hand hides
 - Where a tab was closed, the next one's cross comes to lie. Widths are kept until the pointer leaves the bar.
 - Springs go at the speed chosen in the settings, as all motion does. In a pile, what stays closes up and what comes waits until there is room.
 - Words that a mark glides over change their colour where the mark is, not all at once (`on_what_glides`).
-- What is dragged or slid is under the finger in the same frame, without a spring. The place it would take is shown and glides.
+- What is dragged or slid is under the finger in the same frame, without a spring. The place it would take is shown and glides. A list scrolls along
+  while something carried in it is held at its edge or beyond it, the faster the further.
 - Only what works moves by itself (`Working`), and only while it is seen. At rest nothing draws.
 
 ## Words

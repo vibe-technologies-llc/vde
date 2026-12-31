@@ -607,6 +607,35 @@ fn a_rule_that_is_dragged_past_another_is_written_where_it_is_let_go() {
 }
 
 #[test]
+fn a_rule_dragged_below_what_is_seen_goes_on_down_the_list() {
+    let many = (0..40)
+        .map(|number| rule(&format!("program {number}"), everything()))
+        .collect();
+    let mut window = window(many);
+
+    let first = lies(&window, &id(&window, 0).key());
+    let across = first.x + first.width / 3.0;
+
+    moves_to(&mut window, (across, first.y + first.height / 2.0));
+    window.points(Pointed::Pressed {
+        button: PointerButton::Left,
+        at: 0,
+    });
+    moves_to(&mut window, (across, 900.0));
+
+    for tick in 1..=400 {
+        window.waits(std::time::Duration::from_millis(20 * tick));
+    }
+
+    window.points(Pointed::Released {
+        button: PointerButton::Left,
+    });
+
+    assert_eq!(rules(&window).last().unwrap().program, "program 0");
+    assert_eq!(rules(&window)[0].program, "program 1");
+}
+
+#[test]
 fn a_new_rule_goes_to_the_end_and_one_the_program_already_has_is_opened_instead() {
     let mut window = window(six_rules());
 

@@ -232,13 +232,13 @@ impl<A: App> Face<A> {
         }
     }
 
-    fn view_of_a_list(&self, list: u64) -> Rect {
+    pub(super) fn view_of_a_list(&self, list: u64) -> Rect {
         self.page
             .region_of(list)
             .map_or(self.page.view, |region| region.view)
     }
 
-    fn pull_of_the_edge(&self, list: u64, y: f32) -> f32 {
+    pub(super) fn pull_of_the_edge(&self, list: u64, y: f32) -> f32 {
         const NEAR_THE_EDGE: f32 = 20.0;
         const MOST: f32 = 120.0;
 
@@ -262,17 +262,33 @@ impl<A: App> Face<A> {
 
         self.edge_due = None;
 
-        let (Some(Holding::Band(band)), Some((x, y))) = (self.holding, self.pointed) else {
+        let Some((x, y)) = self.pointed else {
             return;
         };
+        let list = match self.holding {
+            Some(Holding::Band(band)) => band.list,
 
-        let pull = self.pull_of_the_edge(band.list, y);
+            Some(Holding::Shuffled {
+                who,
+                has_moved: true,
+                ..
+            }) => who,
+
+            _ => return,
+        };
+
+        let pull = self.pull_of_the_edge(list, y);
         let by = (pull * PART_OF_THE_PULL).abs().ceil().copysign(pull);
 
-        if by != 0.0 && self.scroll_a_list(band.list, by) {
+        if by != 0.0 && self.scroll_a_list(list, by) {
             self.is_stale = true;
             self.settle(now);
-            self.stretch(band, (x, y), now);
+
+            match self.holding {
+                Some(Holding::Band(band)) => self.stretch(band, (x, y), now),
+                _ => self.shuffle((x, y), now),
+            }
+
             self.edge_due = Some(now + EVERY);
         }
     }
