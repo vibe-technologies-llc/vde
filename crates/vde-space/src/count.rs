@@ -544,7 +544,11 @@ impl Walk {
             source: io::Error::from(errno),
         })?;
         let space = fstatvfs(&root_fd).ok().map(|vfs| {
-            let unit = vfs.f_frsize.max(vfs.f_bsize);
+            let unit = if vfs.f_frsize > 0 {
+                vfs.f_frsize
+            } else {
+                vfs.f_bsize
+            };
 
             DiskSpace {
                 free: vfs.f_bavail.saturating_mul(unit),

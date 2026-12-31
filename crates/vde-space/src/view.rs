@@ -362,6 +362,9 @@ fn right_pane_width(app: &SpaceApp) -> f32 {
 }
 
 fn left_pane(app: &SpaceApp, current: &Node, rows: &[DisplayRow]) -> View {
+    const BELOW_THE_RINGS: f32 = 138.0;
+    const UNDO_STRIP: f32 = 56.0;
+
     if current.is_empty_folder() {
         let mut empty_parts = vec![Element::Hollow(
             Icon::Folder,
@@ -395,7 +398,12 @@ fn left_pane(app: &SpaceApp, current: &Node, rows: &[DisplayRow]) -> View {
     let ring_cache = Rc::clone(&app.ring_cache);
     let spoken = app.ring_spoken(current, rows);
 
-    let ring_tall = (app.height - 138.0).clamp(240.0, MAX_RING_DIAMETER + 12.0);
+    let below = if app.undo.is_some() {
+        BELOW_THE_RINGS + UNDO_STRIP
+    } else {
+        BELOW_THE_RINGS
+    };
+    let ring_tall = (app.height - below).clamp(240.0, MAX_RING_DIAMETER + 12.0);
     let ring = Element::Stroked(
         Rc::new(Message::RingStroke),
         Box::new(Element::Drawn(Drawn {

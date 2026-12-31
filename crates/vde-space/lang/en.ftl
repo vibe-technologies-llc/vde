@@ -16,14 +16,14 @@ size-and-share = Size · Share
 go-inside = Go inside
 show-in-files = Show in Files
 put-in-bin = Put in bin
-hover-hint = Hover a ring to inspect · Click to go inside
+hover-hint = Point at a part to see what it is · Click to go inside
 counting = Counting…
 counting-summary =
     { $count ->
         [one] Counting… { $size } · { $count } file
        *[other] Counting… { $size } · { $count } files
     }
-scanning-path = Scanning { $path }…
+scanning-path = Counting { $path }…
 stopped-summary =
     { $count ->
         [one] Stopped · { $size } · { $count } item
