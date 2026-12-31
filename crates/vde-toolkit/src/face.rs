@@ -1801,6 +1801,13 @@ impl<A: App> Face<A> {
         (self.app.place() == Place::Notices || self.is_afloat()).then_some(&self.takes)
     }
 
+    pub fn took_the_keys(&mut self, now: Instant) {
+        if self.app.place() == Place::Window {
+            self.app.keys_came(&mut self.desk);
+            self.take_back(now);
+        }
+    }
+
     pub fn left_the_keys(&mut self, now: Instant) {
         match self.app.place() {
             Place::Notices => self.focused = None,

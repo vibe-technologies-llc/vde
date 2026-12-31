@@ -286,6 +286,9 @@ order is asked for ahead, what is written is sent without waiting and a failure 
 a folder is listed with what each thing in it is. Where the line breaks, all that waits ends with an error, the next use
 connects once more if `ssh` needs nobody for it, and otherwise Files offers to connect again. While `ssh` asks, its window takes the
 keys, which closes the card of Files: `Desk::is_taken_away` tells that from a person who closed it, so it goes on without the card.
+SFTP tells of no change, so a window that comes to the front, with the keys and not hidden, reads the shown
+folder of another computer again, and while it stays there asks every ten seconds when the folder was changed, and no more
+(`glancing.rs`). What is added, taken away or renamed appears by that; a file that only grew shows it when the window is come back to.
 Of a picture that lies far away, on a share or through FUSE, the preview is the small one a camera wrote into the JPEG, read
 from its head, or from where the head says a larger one lies (MPF). It is taken only where it has the shape of the picture, which one
 left over from before a crop has not, and is large enough for the size shown. Black bars that fit it into another shape are cut

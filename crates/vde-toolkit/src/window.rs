@@ -965,7 +965,8 @@ impl<A: App> Window<A> {
 
             Event::Recoloured => self.face.needs_a_frame(),
 
-            Event::Presented { .. } | Event::Focused(true) => {}
+            Event::Focused(true) => self.face.took_the_keys(now),
+            Event::Presented { .. } => {}
         }
 
         self.do_what_is_wished();

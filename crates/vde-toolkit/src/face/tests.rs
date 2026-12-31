@@ -1907,6 +1907,43 @@ fn closing_a_leaf_with_a_secret_field_drops_its_editing_state() {
 }
 
 #[derive(Default)]
+struct Watched {
+    heard: Vec<&'static str>,
+}
+
+impl App for Watched {
+    type Message = ();
+
+    fn title(&self) -> String {
+        "Watched".to_owned()
+    }
+
+    fn view(&self) -> Element<()> {
+        Element::label("Watched")
+    }
+
+    fn keys_came(&mut self, _: &mut Desk<()>) {
+        self.heard.push("came");
+    }
+
+    fn keys_left(&mut self, _: &mut Desk<()>) {
+        self.heard.push("left");
+    }
+
+    fn update(&mut self, (): (), _: &mut Desk<()>) {}
+}
+
+#[test]
+fn a_window_is_told_of_the_keys_as_they_come_and_as_they_go() {
+    let mut face = face(Watched::default());
+
+    face.took_the_keys(Instant::now());
+    face.left_the_keys(Instant::now());
+
+    assert_eq!(face.app.heard, ["came", "left"]);
+}
+
+#[derive(Default)]
 struct Shelf {
     said: Vec<u8>,
 }

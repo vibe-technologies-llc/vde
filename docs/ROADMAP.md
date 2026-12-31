@@ -274,8 +274,8 @@ the settings say so. For one in a sandbox it is a wall.
 - [S] `vde-files`: the finding of Windows computers tried with real ones. A firewall that lets no answer in hides them, as do answers that come
   over IPv6 from a link-local address alone, which are passed over.
 - [M] `vde-files`: shares over NFS.
-- [S] `vde-files`: a folder of another computer over SSH is not watched, so what somebody else changes there shows only once
-  it is read again.
+- [S] `vde-files`: a folder of a share of the network is not watched for what somebody else changes there, as that of another computer over
+  SSH now is.
 - [S] Screen readers: tried with Orca itself. What `vde-aloud` says was only read by a stand-in in the tests.
 - [M] Screen readers: the compositor offers no `org.freedesktop.a11y.KeyboardMonitor`, so Orca's own keys do nothing and what is typed is not
   echoed by key.

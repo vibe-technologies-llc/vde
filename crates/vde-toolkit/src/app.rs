@@ -207,6 +207,8 @@ pub trait App {
         false
     }
 
+    fn keys_came(&mut self, _desk: &mut Desk<Self::Message>) {}
+
     fn keys_left(&mut self, _desk: &mut Desk<Self::Message>) {}
 
     fn comes_into_sight(&mut self, _is_in_sight: bool, _desk: &mut Desk<Self::Message>) {}

@@ -122,6 +122,7 @@ impl Seen {
                 space: as_read.space,
                 bin: as_read.bin.clone(),
                 is_far_away: as_read.is_far_away,
+                changed: as_read.changed,
                 gathered_from: as_read.gathered_from.clone(),
             },
             by,
@@ -176,6 +177,7 @@ impl Seen {
             space: shown.space,
             bin: shown.bin.clone(),
             is_far_away: shown.is_far_away,
+            changed: shown.changed,
             gathered_from: shown.gathered_from.clone(),
         };
 

@@ -34,6 +34,7 @@ use crate::{
     drive,
     error::Error,
     finding::{self, Scope},
+    glancing::Glances,
     keeper::{Keeper, Kept},
     keys, menus,
     packing::{self, Packer, Packs},
@@ -152,6 +153,7 @@ pub struct Files {
     pub doing: Doing,
     pub plugged: Plugged,
     pub shares: Shares,
+    pub glances: Glances,
     pub packer: Packer,
     pub admin: Admin,
     pub chooser: Option<Chooser>,
@@ -211,6 +213,7 @@ impl Files {
             doing: Doing::default(),
             plugged: Plugged::default(),
             shares: Shares::default(),
+            glances: Glances::default(),
             packer: Packer::default(),
             admin: Admin::default(),
             chooser: None,
@@ -490,7 +493,7 @@ impl Files {
         }
     }
 
-    fn read_again(&mut self, folder: &Path, desk: &Desk<Message>) {
+    pub(crate) fn read_again(&mut self, folder: &Path, desk: &Desk<Message>) {
         let tabs: Vec<TabId> = self
             .seen
             .iter()
@@ -1321,6 +1324,21 @@ impl App for Files {
         self.leave(desk);
     }
 
+    fn keys_came(&mut self, desk: &mut Desk<Message>) {
+        self.glances.has_the_keys = true;
+        self.comes_to_the_front_or_leaves_it(desk);
+    }
+
+    fn keys_left(&mut self, desk: &mut Desk<Message>) {
+        self.glances.has_the_keys = false;
+        self.comes_to_the_front_or_leaves_it(desk);
+    }
+
+    fn comes_into_sight(&mut self, is_in_sight: bool, desk: &mut Desk<Message>) {
+        self.glances.is_hidden = !is_in_sight;
+        self.comes_to_the_front_or_leaves_it(desk);
+    }
+
     fn update(&mut self, message: Message, desk: &mut Desk<Message>) {
         match message {
             Message::Begun(orders) => self.read_the_first_folder(orders, desk),
@@ -1459,6 +1477,7 @@ impl App for Files {
         }
 
         self.mark_the_tabs_that_are_read();
+        self.glance_at_what_lies_far(desk);
     }
 
     fn commands(&self) -> Vec<Command<Message>> {
