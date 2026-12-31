@@ -537,11 +537,16 @@ higher, and links are made after all files, each only where following it, throug
 unpacked. Devices are left out, and owners and setuid bits are not taken. What fills memory or a drive is bounded by what is really
 read and written and never by what the archive claims. GNU and PAX sparse tar files are unpacked with their holes kept by seeking
 between extents; locked ZIP entries squeezed by LZMA, xz or zstd are decrypted and verified in constant memory; and new archives
-can be sealed with WinZip AES-256 (AE-2) or encrypted 7z headers, or changed by writing the new file beside the old. To unpack or pack is a work of `vde-work` like a copy: it is made under a
+can be sealed with WinZip AES-256 (AE-2) or encrypted 7z headers, or changed by writing the new file beside the old. A change keeps the file's rights, the holes of a
+tar and the lock of what it adds to, and is refused where it would leave the folder or give two things one name. A listing is refused
+for the same names that unpacking refuses, and names each entry as unpacking asks for it. To unpack or pack is a work of `vde-work` like a copy: it is made under a
 hidden name beside its goal, moved there once it is whole, and undone by the bin. What an administrator unpacks is given to whom the folder
 belongs by descriptor, each folder after all it holds, so that nothing can be swapped for a link while root still writes.
 
-**`vde-archive` opens, looks inside, unpacks and makes archives.** Opening an archive first shows a compact card of what comes out, warnings for loose files, high growth or programs, and where it goes, with one press to unpack or look inside. Looking inside streams entries on a worker thread into a virtualised tree (`Element::Many`), previews a file without unpacking the rest, opens one into a private session folder, edits writable formats with bin-backed undo, and drags entries out lazily over Wayland so nothing is unpacked until dropped.
+**`vde-archive` opens, looks inside, unpacks and makes archives.** Opening an archive first shows a compact card of what comes out, warnings for loose files, high growth or programs, and where it goes, with one press to unpack or look inside. Looking inside streams entries on a worker thread into a virtualised tree (`Element::Many`), previews a file without unpacking the rest, opens one into a private session folder, edits writable formats with bin-backed undo, and drags entries out lazily over Wayland so nothing is unpacked until dropped. Such a drag says that its files are only made when
+asked for, so that who takes the drop waits for them longer than for files that are there. What is opened from inside loses the right
+to run, and what is started by its ending or is a binary program is not opened at all. Undo moves the changed archive to the bin
+before the former one comes back.
 
 **A picture is read the way it is meant** (`vde-picture`). It stands as the camera was held, and what a matrix profile,
 `cICP`, `gAMA` or `cHRM` says of its colours is brought into sRGB, clipped where sRGB ends; a profile of another kind is left

@@ -166,6 +166,43 @@ pub fn list_each(
     each: &mut dyn FnMut(Listed) -> bool,
 ) -> Result<()> {
     let (file, kind) = told(path)?;
+    let splits = match kind {
+        Kind::Zip | Kind::SevenZip => Splits::AtBothSlashes,
+        _ => Splits::AtSlashes,
+    };
+    let mut named = 0_u64;
+    let mut refused = None;
+
+    let each = &mut |mut entry: Listed| {
+        let raw = entry.name.as_os_str().as_bytes();
+
+        named = named.saturating_add(raw.len() as u64);
+
+        if named > reading.limits.longest_names {
+            refused = Some(Error::TooMany {
+                path: path.to_path_buf(),
+                most: reading.limits.most_entries,
+            });
+            return false;
+        }
+
+        match placed(raw, splits) {
+            Ok(Some(place)) => {
+                entry.name = place;
+                each(entry)
+            }
+
+            Ok(None) if entry.sort == Sort::Folder => true,
+
+            Ok(None) | Err(_) => {
+                refused = Some(Error::UnsafeName {
+                    path: path.to_path_buf(),
+                    name: String::from_utf8_lossy(raw).into_owned(),
+                });
+                false
+            }
+        }
+    };
 
     let listed = match kind {
         Kind::Zip => zipped::list_each(path, file, reading, each),
@@ -184,7 +221,9 @@ pub fn list_each(
         }),
     };
 
-    listed.map_err(|error| unless_stopped(error, reading.watching))
+    listed
+        .and_then(|()| refused.map_or(Ok(()), Err))
+        .map_err(|error| unless_stopped(error, reading.watching))
 }
 
 pub fn unpack(path: &Path, into: &Path, reading: &Reading) -> Result<Unpacked> {

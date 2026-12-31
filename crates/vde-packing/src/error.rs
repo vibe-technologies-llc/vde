@@ -59,6 +59,8 @@ pub enum Error {
     WrongPassword { path: PathBuf },
     #[error("{} names a file outside itself: {name:?}", path.display())]
     UnsafeName { path: PathBuf, name: String },
+    #[error("{} already holds {}", path.display(), name.display())]
+    NameTaken { path: PathBuf, name: PathBuf },
     #[error("{} uses {} as a file and as a folder", path.display(), name.display())]
     Twice { path: PathBuf, name: PathBuf },
     #[error("{} holds more than {most} files and folders", path.display())]

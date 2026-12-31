@@ -3,12 +3,15 @@ use std::{
     os::unix::fs::{MetadataExt, symlink},
 };
 
+use vde_core::Secret;
+
 use super::{
     Heard, InZip, everything_below, file_in_tar, folder_in_tar, gzipped, in_tar, link_in_tar,
-    seven_of, tar_of, xzipped, zip_of,
+    more::zip_with_aes_method, seven_of, tar_of, xzipped, zip_of,
 };
 use crate::{
-    Error, LeftOut, Limits, Owner, Reading, Top, Why, list, scratch::Scratch, tar::TarSort, unpack,
+    Error, LeftOut, Limits, Owner, Reading, Top, Why, list, read_entries, scratch::Scratch,
+    tar::TarSort, unpack, unpack_chosen,
 };
 
 fn refused(scratch: &Scratch, bytes: &[u8], limits: Limits) -> Error {
@@ -531,4 +534,104 @@ fn what_an_administrator_unpacks_is_given_away_and_goes_past_no_link() {
 
     assert!(matches!(error, Error::Written { .. }), "{error:?}");
     assert_eq!(fs::read_dir(scratch.at("elsewhere")).unwrap().count(), 0);
+}
+
+#[test]
+fn what_is_listed_is_named_as_selective_unpacking_asks_for_it() {
+    let scratch = Scratch::new("listed-names");
+    let archives = [
+        scratch.written("a.zip", &zip_of(&[InZip::stored(b"in\\a", b"a")])),
+        scratch.written(
+            "a.tar",
+            &tar_of(&[folder_in_tar("./"), file_in_tar("./in//a", "a")]),
+        ),
+        scratch.written("a.7z", &seven_of(&[("in\\a", b"a")])),
+    ];
+
+    for (at, archive) in archives.iter().enumerate() {
+        let listed = list(archive, &Reading::default()).unwrap();
+
+        assert_eq!(listed.len(), 1, "{listed:?}");
+        assert_eq!(listed[0].name.as_os_str(), "in/a");
+
+        let out = scratch.at(&format!("out-{at}"));
+
+        unpack_chosen(archive, &out, &Reading::default(), &|path| {
+            path == listed[0].name
+        })
+        .unwrap();
+
+        assert_eq!(fs::read_to_string(out.join("in/a")).unwrap(), "a");
+    }
+}
+
+#[test]
+fn a_listing_is_refused_for_names_that_lead_outside_go_too_deep_or_fill_the_memory() {
+    let scratch = Scratch::new("listed-hostile");
+    let deep = "a/".repeat(100_000);
+    let few = Limits {
+        longest_names: 64,
+        ..Limits::default()
+    };
+    let long = "n".repeat(100);
+
+    for name in ["../up", "/top", deep.as_str()] {
+        let archive = scratch.written("a.tar", &tar_of(&[file_in_tar(name, "a")]));
+        let listed = list(&archive, &Reading::default());
+
+        assert!(matches!(listed, Err(Error::UnsafeName { .. })));
+    }
+
+    let archive = scratch.written("a.tar", &tar_of(&[file_in_tar(&long, "a")]));
+    let listed = list(
+        &archive,
+        &Reading {
+            limits: few,
+            ..Reading::default()
+        },
+    );
+
+    assert!(matches!(listed, Err(Error::TooMany { .. })), "{listed:?}");
+}
+
+#[test]
+fn a_locked_entry_that_was_tampered_with_is_neither_shown_nor_kept() {
+    const AT_THE_DATA: usize = 30 + 5 + 11 + 16 + 2;
+
+    let scratch = Scratch::new("tampered");
+    let words = b"pay the ferry man ten coins";
+    let mut deflated = vec![1, u8::try_from(words.len()).unwrap(), 0];
+
+    deflated.extend([!u8::try_from(words.len()).unwrap(), 0xff]);
+    deflated.extend(words);
+
+    let secret = Secret::of("pass");
+    let reading = Reading {
+        password: Some(&secret),
+        ..Reading::default()
+    };
+
+    for (method, packed, skips) in [(0, words.to_vec(), 0), (8, deflated, 5)] {
+        let mut bytes = zip_with_aes_method(
+            b"a.txt",
+            method,
+            &packed,
+            u32::try_from(words.len()).unwrap(),
+            0,
+            "pass",
+            2,
+        );
+
+        bytes[AT_THE_DATA + skips] ^= 1;
+
+        let archive = scratch.written("a.zip", &bytes);
+        let shown = read_entries(&archive, &|_| true, &reading, 8, 8);
+
+        assert!(shown.is_err(), "method {method} showed {shown:?}");
+
+        let out = scratch.at("out");
+
+        assert!(unpack(&archive, &out, &reading).is_err(), "method {method}");
+        assert!(!out.exists());
+    }
 }

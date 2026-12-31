@@ -18,7 +18,7 @@ use vde_core::{path_of, without_percents};
 
 use crate::{
     Clipboard, Waker,
-    given::{ARE_CUT, FILES, FILES_AND_WHY, TEXT},
+    given::{ARE_CUT, FILES, FILES_AND_WHY, MADE_WHEN_ASKED, TEXT},
 };
 
 const MOST_BYTES: usize = 64 << 20;
@@ -118,6 +118,19 @@ pub(crate) fn pipe() -> Option<(OwnedFd, OwnedFd)> {
     pipe_with(PipeFlags::CLOEXEC).ok()
 }
 
+pub(crate) fn patience_for(offered: &[String]) -> Bounds {
+    const LONGEST_WAIT_FOR_MAKING: Duration = Duration::from_secs(60 * 60);
+
+    if offered.iter().any(|kind| kind == MADE_WHEN_ASKED) {
+        Bounds {
+            longest_silence: LONGEST_WAIT_FOR_MAKING,
+            ..Bounds::default()
+        }
+    } else {
+        Bounds::default()
+    }
+}
+
 pub(crate) fn send(bytes: impl Bytes, into: OwnedFd) {
     send_within(bytes, into, Bounds::default());
 }
@@ -161,7 +174,7 @@ pub(crate) fn receive(
     );
 }
 
-fn receive_within(
+pub(crate) fn receive_within(
     reading: Reading,
     source: Source,
     arrived: Sender<Arrived>,

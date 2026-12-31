@@ -1,6 +1,8 @@
 use std::{
     collections::HashMap,
+    ffi::OsString,
     path::{Component, Path, PathBuf},
+    rc::Rc,
 };
 
 use vde_packing::{Listed, Sort};
@@ -41,6 +43,7 @@ pub enum FileKind {
 pub struct Node {
     pub id: usize,
     pub name: String,
+    pub folded: String,
     pub path: PathBuf,
     pub parent: Option<usize>,
     pub children: Vec<usize>,
@@ -88,13 +91,14 @@ pub struct Warnings {
 
 #[derive(Clone, Debug)]
 pub struct ArchiveTree {
-    pub nodes: Vec<Node>,
+    pub nodes: Rc<Vec<Rc<Node>>>,
     pub roots: Vec<usize>,
-    pub visible: Vec<VisibleRow>,
+    pub visible: Rc<Vec<VisibleRow>>,
     pub sort_by: SortBy,
     pub descending: bool,
     pub summary: Summary,
-    lookup: HashMap<(Option<usize>, String), usize>,
+    lookup: HashMap<(Option<usize>, OsString), usize>,
+    shown_nodes: usize,
 }
 
 impl Default for ArchiveTree {
@@ -112,22 +116,24 @@ impl Warnings {
 impl ArchiveTree {
     pub fn new() -> Self {
         Self {
-            nodes: Vec::new(),
+            nodes: Rc::default(),
             roots: Vec::new(),
-            visible: Vec::new(),
+            visible: Rc::default(),
             sort_by: SortBy::Name,
             descending: false,
             summary: Summary::default(),
             lookup: HashMap::new(),
+            shown_nodes: 0,
         }
     }
 
     pub fn clear(&mut self) {
-        self.nodes.clear();
+        self.nodes = Rc::default();
         self.roots.clear();
-        self.visible.clear();
+        self.visible = Rc::default();
         self.summary = Summary::default();
         self.lookup.clear();
+        self.shown_nodes = 0;
     }
 
     pub fn insert_batch(&mut self, batch: Vec<Listed>) {
@@ -149,8 +155,14 @@ impl ArchiveTree {
         self.rebuild_visible(query);
     }
 
+    pub fn is_worth_showing_anew(&self) -> bool {
+        self.nodes.len() >= self.shown_nodes.saturating_mul(2).max(1)
+    }
+
     pub fn rebuild_visible(&mut self, query: &str) {
-        self.visible.clear();
+        let mut visible = Vec::new();
+
+        self.shown_nodes = self.nodes.len();
 
         let trimmed = query.trim();
 
@@ -160,14 +172,14 @@ impl ArchiveTree {
             self.sort_ids(&mut roots);
 
             for id in roots {
-                self.push_visible(id, 0);
+                self.push_visible(&mut visible, id, 0);
             }
         } else {
             let needle = trimmed.to_lowercase();
             let mut matches: Vec<usize> = self
                 .nodes
                 .iter()
-                .filter(|node| node.name.to_lowercase().contains(&needle))
+                .filter(|node| node.folded.contains(&needle))
                 .map(|node| node.id)
                 .collect();
 
@@ -180,13 +192,15 @@ impl ArchiveTree {
                     .filter(|parent| !parent.as_os_str().is_empty())
                     .map(|parent| parent.to_string_lossy().into_owned());
 
-                self.visible.push(VisibleRow {
+                visible.push(VisibleRow {
                     node_id: id,
                     depth: 0,
                     parent_label,
                 });
             }
         }
+
+        self.visible = Rc::new(visible);
     }
 
     pub fn expand_first_level(&mut self) {
@@ -194,13 +208,13 @@ impl ArchiveTree {
             let root = self.roots[0];
 
             if self.nodes[root].is_folder {
-                self.nodes[root].expanded = true;
+                self.node_mut(root).expanded = true;
             }
         }
     }
 
     pub fn toggle_expand(&mut self, node_id: usize, query: &str) -> bool {
-        let Some(node) = self.nodes.get_mut(node_id) else {
+        let Some(node) = self.nodes.get(node_id) else {
             return false;
         };
 
@@ -208,13 +222,15 @@ impl ArchiveTree {
             return false;
         }
 
-        node.expanded = !node.expanded;
+        let expanded = !node.expanded;
+
+        self.node_mut(node_id).expanded = expanded;
         self.rebuild_visible(query);
         true
     }
 
     pub fn set_expanded(&mut self, node_id: usize, expanded: bool, query: &str) -> bool {
-        let Some(node) = self.nodes.get_mut(node_id) else {
+        let Some(node) = self.nodes.get(node_id) else {
             return false;
         };
 
@@ -222,7 +238,7 @@ impl ArchiveTree {
             return false;
         }
 
-        node.expanded = expanded;
+        self.node_mut(node_id).expanded = expanded;
         self.rebuild_visible(query);
         true
     }
@@ -249,22 +265,18 @@ impl ArchiveTree {
                 .all(|id| self.nodes[*id].tick == Tick::All);
         let target = if all_ticked { Tick::Empty } else { Tick::All };
 
-        for node in &mut self.nodes {
-            node.tick = target;
-        }
+        self.tick_every_node(target);
     }
 
     pub fn untick_all(&mut self) {
-        for node in &mut self.nodes {
-            node.tick = Tick::Empty;
-        }
+        self.tick_every_node(Tick::Empty);
     }
 
     pub fn chosen_summary(&self) -> (u64, u64) {
         let mut count = 0_u64;
         let mut bytes = 0_u64;
 
-        for node in &self.nodes {
+        for node in self.nodes.iter() {
             if !node.is_folder && node.tick == Tick::All {
                 count += 1;
                 bytes = bytes.saturating_add(node.size);
@@ -312,11 +324,11 @@ impl ArchiveTree {
     }
 
     fn insert_entry(&mut self, entry: Listed) {
-        let parts: Vec<String> = entry
+        let parts: Vec<&std::ffi::OsStr> = entry
             .name
             .components()
             .filter_map(|part| match part {
-                Component::Normal(text) => Some(text.to_string_lossy().into_owned()),
+                Component::Normal(part) => Some(part),
                 _ => None,
             })
             .collect();
@@ -333,11 +345,12 @@ impl ArchiveTree {
             built.push(part);
 
             let is_last = index + 1 == parts.len();
-            let key = (parent, part.clone());
+            let key = (parent, part.to_os_string());
+            let part = part.to_string_lossy().into_owned();
 
             if let Some(&existing) = self.lookup.get(&key) {
                 if is_last {
-                    let node = &mut self.nodes[existing];
+                    let node = self.node_mut(existing);
 
                     node.changed = entry.changed;
                     node.is_locked |= entry.is_locked;
@@ -348,14 +361,14 @@ impl ArchiveTree {
             }
 
             let node_is_folder = !is_last || is_folder;
-            let is_program = !node_is_folder && is_program_name(part, entry.runs);
+            let is_program = !node_is_folder && is_program_name(&part, entry.runs);
 
             let kind = if node_is_folder {
                 FileKind::Folder
             } else if is_program {
                 FileKind::Program
             } else {
-                classify_file(part)
+                classify_file(&part)
             };
             let id = self.nodes.len();
             let size = if is_last && !node_is_folder {
@@ -364,9 +377,10 @@ impl ArchiveTree {
                 0
             };
 
-            self.nodes.push(Node {
+            Rc::make_mut(&mut self.nodes).push(Rc::new(Node {
                 id,
                 name: part.clone(),
+                folded: part.to_lowercase(),
                 path: built.clone(),
                 parent,
                 children: Vec::new(),
@@ -379,11 +393,11 @@ impl ArchiveTree {
                 file_count: u64::from(!node_is_folder),
                 expanded: false,
                 tick: Tick::Empty,
-            });
+            }));
             self.lookup.insert(key, id);
 
             if let Some(above) = parent {
-                self.nodes[above].children.push(id);
+                self.node_mut(above).children.push(id);
             } else {
                 self.roots.push(id);
             }
@@ -418,9 +432,11 @@ impl ArchiveTree {
                 let mut ancestor = parent;
 
                 while let Some(up) = ancestor {
-                    self.nodes[up].size = self.nodes[up].size.saturating_add(size);
-                    self.nodes[up].file_count += 1;
-                    ancestor = self.nodes[up].parent;
+                    let node = self.node_mut(up);
+
+                    node.size = node.size.saturating_add(size);
+                    node.file_count += 1;
+                    ancestor = node.parent;
                 }
             }
 
@@ -458,22 +474,21 @@ impl ArchiveTree {
 
             let order = match sort_by {
                 SortBy::Name => left
-                    .name
-                    .to_lowercase()
-                    .cmp(&right.name.to_lowercase())
+                    .folded
+                    .cmp(&right.folded)
                     .then_with(|| left.name.cmp(&right.name)),
                 SortBy::Size => left
                     .size
                     .cmp(&right.size)
-                    .then_with(|| left.name.to_lowercase().cmp(&right.name.to_lowercase())),
+                    .then_with(|| left.folded.cmp(&right.folded)),
             };
 
             if descending { order.reverse() } else { order }
         });
     }
 
-    fn push_visible(&mut self, id: usize, depth: usize) {
-        self.visible.push(VisibleRow {
+    fn push_visible(&self, visible: &mut Vec<VisibleRow>, id: usize, depth: usize) {
+        visible.push(VisibleRow {
             node_id: id,
             depth,
             parent_label: None,
@@ -488,7 +503,19 @@ impl ArchiveTree {
         self.sort_ids(&mut children);
 
         for child in children {
-            self.push_visible(child, depth + 1);
+            self.push_visible(visible, child, depth + 1);
+        }
+    }
+
+    fn node_mut(&mut self, id: usize) -> &mut Node {
+        Rc::make_mut(&mut Rc::make_mut(&mut self.nodes)[id])
+    }
+
+    fn tick_every_node(&mut self, target: Tick) {
+        for node in Rc::make_mut(&mut self.nodes) {
+            if node.tick != target {
+                Rc::make_mut(node).tick = target;
+            }
         }
     }
 
@@ -496,7 +523,7 @@ impl ArchiveTree {
         let mut stack = vec![root];
 
         while let Some(id) = stack.pop() {
-            self.nodes[id].tick = target;
+            self.node_mut(id).tick = target;
 
             for &child in &self.nodes[id].children {
                 stack.push(child);
@@ -515,7 +542,7 @@ impl ArchiveTree {
                 .iter()
                 .all(|child| self.nodes[*child].tick == Tick::Empty);
 
-            self.nodes[id].tick = if all {
+            self.node_mut(id).tick = if all {
                 Tick::All
             } else if none {
                 Tick::Empty

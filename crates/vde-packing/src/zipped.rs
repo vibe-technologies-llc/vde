@@ -13,6 +13,7 @@ use aes::{
 use hmac::{Hmac, Mac};
 use jiff::{civil, tz::TimeZone};
 use sha1::Sha1;
+use vde_core::Secret;
 use zeroize::Zeroizing;
 use zip::{CompressionMethod, ExtraField, ZipArchive, result::ZipError};
 
@@ -37,7 +38,7 @@ const AES_VERIFY_LEN: usize = 2;
 const AES_ITERATIONS: u32 = 1000;
 const ZIP_CRYPTO_HEADER_LEN: usize = 12;
 
-type Zipped<'a> = ZipArchive<BufReader<Followed<'a, File>>>;
+pub(crate) type Zipped<'a> = ZipArchive<BufReader<Followed<'a, File>>>;
 type HmacSha1 = Hmac<Sha1>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -572,6 +573,9 @@ pub(crate) fn read_entries(
         }
 
         let is_zip_crypto = about.is_locked && about.aes.is_none();
+
+        prove_untouched(path, &mut zip, at, &about, reading)?;
+
         let reader = entry_reader(path, &mut zip, at, &about, reading)?;
         let mut bytes = Vec::new();
 
@@ -654,6 +658,66 @@ pub(crate) fn test(path: &Path, file: File, reading: &Reading) -> Result<u64> {
     }
 
     Ok(files)
+}
+
+pub(crate) fn prove_the_password<'a>(
+    path: &Path,
+    zip: &mut Zipped,
+    reading: &Reading<'a>,
+) -> Result<&'a Secret> {
+    let password = reading.password.ok_or_else(|| Error::NeedsPassword {
+        path: path.to_path_buf(),
+    })?;
+    let mut smallest: Option<(usize, About)> = None;
+
+    for at in 0..zip.len() {
+        let about = about(path, zip, at)?;
+        let is_smaller = smallest
+            .as_ref()
+            .is_none_or(|(_, smallest)| about.packed_size < smallest.packed_size);
+
+        if about.is_locked && matches!(about.sort, Sort::File | Sort::Link) && is_smaller {
+            smallest = Some((at, about));
+        }
+    }
+
+    if let Some((at, about)) = smallest {
+        let is_zip_crypto = about.aes.is_none();
+
+        io::copy(
+            &mut entry_reader(path, zip, at, &about, reading)?,
+            &mut io::sink(),
+        )
+        .map_err(|source| failed_to_read(path, is_zip_crypto, source))?;
+    }
+
+    Ok(password)
+}
+
+fn prove_untouched(
+    path: &Path,
+    zip: &mut Zipped,
+    at: usize,
+    about: &About,
+    reading: &Reading,
+) -> Result<()> {
+    let (Some((_, strength)), Some(password)) = (about.aes, reading.password) else {
+        return Ok(());
+    };
+
+    let raw = zip
+        .by_index_raw(at)
+        .map_err(|source| zip_fault(path, source))?;
+    let mut sealed = AesZipReader::open(
+        path,
+        raw,
+        about.packed_size,
+        strength,
+        password.reveal().as_bytes(),
+    )?;
+
+    io::copy(&mut sealed, &mut io::sink()).map_err(|source| Error::damaged(path, source))?;
+    Ok(())
 }
 
 pub(crate) fn zip_fault(path: &Path, source: ZipError) -> Error {

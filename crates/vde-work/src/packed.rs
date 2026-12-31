@@ -128,6 +128,7 @@ pub fn told(error: &vde_packing::Error) -> String {
 
         Packing::ZipNotWritten { path, .. }
         | Packing::SevenZipNotWritten { path, .. }
+        | Packing::NameTaken { path, .. }
         | Packing::CannotEdit { path } => words::not_packed(path.display()),
 
         Packing::PasswordNotSupported { .. } => words::not_packed(""),

@@ -235,6 +235,13 @@ status-removed = Aus dem Archiv entfernt
 status-renamed = Im Archiv umbenannt
 status-folder-made = Ordner hinzugefügt
 status-open-failed = { $name } konnte nicht geöffnet werden
+status-name-taken = Im Archiv gibt es bereits etwas mit dem Namen { $name }
+status-program-not-opened = Programme werden nicht aus einem Archiv heraus gestartet: { $name }
 status-edit-failed = Das Archiv konnte nicht geändert werden
 status-bin-failed = Das Archiv konnte nicht in den Papierkorb gelegt werden
 status-undo-failed = Das Archiv konnte nicht wiederhergestellt werden
+left-out =
+    { $count ->
+        [one] { $count } Element wurde ausgelassen, etwa ein Verweis nach außen
+       *[other] { $count } Elemente wurden ausgelassen, etwa Verweise nach außen
+    }

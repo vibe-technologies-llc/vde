@@ -288,6 +288,11 @@ the settings say so. For one in a sandbox it is a wall.
 - [S] `vde-work`: archives an administrator unpacks are read by a process without root, and what an administrator puts into a folder of another
   person refuses that person's links on the way there.
 - [S] `vde-packing`: RAR read once a sound pure Rust reader with a free licence exists.
+- [S] `vde-packing`: an edited tar archive keeps who its files belong to, their extended attributes, and what devices and pipes are, all of which are
+  dropped now, and an edited ZIP archive keeps every entry of a name that is in it twice.
+- [S] `vde-packing`: the passwords and keys that the 7z, ZIP and HMAC readers copy for themselves are wiped from memory.
+- [S] `vde-archive`: searching and sorting a very large listing, and reading the settings and the default folder at the start, are done off the thread that draws.
+- [S] `vde-archive`: what was unpacked for a drag or for opening one file is removed too where the window closes while it is unpacked or the program is killed.
 - [S] `vde-space`: smooth spring angle transitions when zooming into a ring wedge or when batches arrive mid-scan, and curved labels along outer Ring 2 arcs.
 - [S] `vde-disks`: partitions moved to another place, a drive erased by its own command, the thorough self-test offered beside the short one, and the
   numbers of a drive kept over the months, so that one that gets worse is told of.

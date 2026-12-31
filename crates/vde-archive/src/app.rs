@@ -1,5 +1,6 @@
 use std::{
     collections::HashSet,
+    ffi::OsStr,
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -9,12 +10,13 @@ use std::{
     time::Duration,
 };
 
+use parking_lot::Mutex;
 use vde_core::{Chord, Key, KeyEvent, Modifiers, Picture, Secret, Size, Stroke};
 use vde_packing::{Change, Format, Kind, Level, Listed, name_without_ending};
 use vde_programs::{Dress, Openers, open, own_folder, own_icons};
 use vde_toolkit::{
     About, App, Chosen, Command, Desk, Dialog, Element, Heeded, Input, Keys, Leaf, OwnAsked,
-    OwnSettings, Pick, Setting, SettingsTab, TabAsked,
+    OwnSettings, Pick, Setting, SettingsTab, Stay, TabAsked,
     config::Settings,
     is_leftward_now,
     sheet::{Body, Change as SheetChange, Group, Row as SheetRow},
@@ -22,9 +24,10 @@ use vde_toolkit::{
     widgets::{Entry, Icon, Measure, Rect},
 };
 use vde_words::{common, sized};
-use vde_work::{Asked, Choosing, Done, Rule, Sort as FileSort, Wanted, name_of};
+use vde_work::{Asked, Bin, Choosing, Done, Rule, Sort as FileSort, Wanted, is_a_name, name_of};
 
 use crate::{
+    error::Failure,
     prefs::Prefs,
     tree::{ArchiveTree, SortBy, Tick},
     view, words,
@@ -79,7 +82,7 @@ pub enum Stage {
     Fault,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub enum FaultKind {
     Damaged,
     UnsafeNames,
@@ -87,7 +90,7 @@ pub enum FaultKind {
     Rar,
     NotAnArchive,
     UnknownMethod,
-    Other(String),
+    Other(Arc<Failure>),
 }
 
 #[derive(Clone, Debug, Default)]
@@ -127,6 +130,7 @@ pub struct DoneState {
     pub into: PathBuf,
     pub files: u64,
     pub size: u64,
+    pub left_out: u64,
     pub binned_archive: Option<Vec<Done>>,
     pub can_bin_archive: bool,
 }
@@ -244,6 +248,9 @@ pub struct ArchiveApp {
     pub icons: Icons,
     pub app_icon: Option<Picture>,
     pub last_undo: Option<(Vec<Done>, PathBuf)>,
+    pub bin: Bin,
+    dragged_out: Arc<Mutex<Vec<PathBuf>>>,
+    pub(crate) preview_stop: Option<Arc<AtomicBool>>,
     pub width: f32,
     pub height: f32,
     pub turn_from: (f32, f32),
@@ -303,6 +310,9 @@ impl ArchiveApp {
             icons: Icons::default(),
             app_icon: own_icons::drawn(own_icons::ARCHIVE, 32, None),
             last_undo: None,
+            bin: Bin::of_the_person(),
+            dragged_out: Arc::default(),
+            preview_stop: None,
             width: 460.0,
             height: 450.0,
             turn_from: (0.0, 0.0),
@@ -350,6 +360,14 @@ impl ArchiveApp {
             .as_ref()
             .filter(|locked| !locked.secret.is_empty())
             .map(|locked| locked.secret.clone())
+    }
+
+    fn was_dragged_out(&self, paths: &[PathBuf]) -> bool {
+        let folders = self.dragged_out.lock();
+
+        paths
+            .iter()
+            .all(|path| folders.iter().any(|folder| path.starts_with(folder)))
     }
 
     pub fn focused_node_id(&self) -> Option<usize> {
@@ -469,16 +487,14 @@ impl ArchiveApp {
 
         self.scan_id += 1;
 
-        let target = path
-            .parent()
-            .filter(|parent| parent.is_dir())
-            .map_or_else(default_folder, Path::to_path_buf);
+        let target = path.parent().map_or_else(default_folder, Path::to_path_buf);
 
         self.path = Some(path.clone());
         self.kind = None;
         self.archive_bytes = 0;
         self.target_folder = target.clone();
-        self.free_bytes = worker::free_space(&target);
+        self.free_bytes = 0;
+        self.close_preview();
         self.tree.clear();
         self.chosen = Chosen::default();
         self.search.clear();
@@ -486,7 +502,6 @@ impl ArchiveApp {
         self.locked = None;
         self.done = None;
         self.fault = None;
-        self.preview = None;
         self.scanning = true;
         self.open_inside_requested = inside || self.prefs.open_inside;
         self.set_stage(if self.open_inside_requested {
@@ -538,7 +553,6 @@ impl ArchiveApp {
         let save_in = sources
             .first()
             .and_then(|path| path.parent())
-            .filter(|parent| parent.is_dir())
             .map_or_else(default_folder, Path::to_path_buf);
         let default_name = match sources.as_slice() {
             [only] => {
@@ -582,6 +596,10 @@ impl ArchiveApp {
             return;
         };
 
+        if self.working.is_some() {
+            return;
+        }
+
         if let Some(locked) = &self.locked
             && locked.secret.is_empty()
         {
@@ -606,12 +624,9 @@ impl ArchiveApp {
         let number = worker::next_work_number();
         let stop = Arc::new(AtomicBool::new(false));
         let behind = Arc::new(AtomicBool::new(false));
-        let stay = desk
-            .door()
-            .and_then(|door| door.stays_without_a_window())
-            .map(Arc::new);
+        let stay = stay_of(desk);
         let return_stage = self.stage;
-        let move_to_bin = self.prefs.move_to_bin && chosen.is_none();
+        let move_to_bin = (self.prefs.move_to_bin && chosen.is_none()).then(|| self.bin.clone());
 
         self.working = Some(WorkingState {
             number,
@@ -653,10 +668,7 @@ impl ArchiveApp {
         let number = worker::next_work_number();
         let stop = Arc::new(AtomicBool::new(false));
         let behind = Arc::new(AtomicBool::new(false));
-        let stay = desk
-            .door()
-            .and_then(|door| door.stays_without_a_window())
-            .map(Arc::new);
+        let stay = stay_of(desk);
 
         self.working = Some(WorkingState {
             number,
@@ -688,7 +700,7 @@ impl ArchiveApp {
             return;
         };
 
-        if !self.can_edit() {
+        if !self.can_edit() || self.working.is_some() {
             return;
         }
 
@@ -712,8 +724,10 @@ impl ArchiveApp {
             changes,
             self.active_password(),
             summary,
+            self.bin.clone(),
             stop,
             behind,
+            stay_of(desk),
             desk.post(),
         );
     }
@@ -771,12 +785,14 @@ impl ArchiveApp {
     }
 
     fn toggle_preview_for(&mut self, entry: PathBuf, desk: &Desk<Message>) {
-        if self
+        let is_shown = self
             .preview
             .as_ref()
-            .is_some_and(|preview| preview.path == entry)
-        {
-            self.preview = None;
+            .is_some_and(|preview| preview.path == entry);
+
+        self.close_preview();
+
+        if is_shown {
             return;
         }
 
@@ -795,7 +811,26 @@ impl ArchiveApp {
             loading: true,
             content: PreviewContent::Unavailable,
         });
-        worker::load_preview(id, archive, entry, self.active_password(), desk.post());
+
+        let stop = Arc::new(AtomicBool::new(false));
+
+        self.preview_stop = Some(Arc::clone(&stop));
+        worker::load_preview(
+            id,
+            archive,
+            entry,
+            self.active_password(),
+            stop,
+            desk.post(),
+        );
+    }
+
+    fn close_preview(&mut self) -> bool {
+        if let Some(stop) = self.preview_stop.take() {
+            stop.store(true, Ordering::Relaxed);
+        }
+
+        self.preview.take().is_some()
     }
 
     fn handle_key(&mut self, event: &KeyEvent, desk: &mut Desk<Message>) -> Heeded {
@@ -832,12 +867,12 @@ impl ArchiveApp {
                     return Heeded::Anew;
                 }
 
-                Key::Letter('o') => {
+                Key::Letter('o') if self.working.is_none() => {
                     self.update(Message::OpenArchiveChooser, desk);
                     return Heeded::Anew;
                 }
 
-                Key::Letter('n') => {
+                Key::Letter('n') if self.working.is_none() => {
                     self.update(Message::StartNewArchiveChooser, desk);
                     return Heeded::Anew;
                 }
@@ -891,7 +926,7 @@ impl ArchiveApp {
                         return Heeded::AsBefore;
                     }
 
-                    if self.preview.take().is_some() {
+                    if self.close_preview() {
                         return Heeded::Anew;
                     }
 
@@ -1358,7 +1393,6 @@ impl App for ArchiveApp {
             return;
         }
 
-        worker::cleanup_session_dir();
         desk.close();
     }
 
@@ -1389,11 +1423,22 @@ impl App for ArchiveApp {
 
         let password = self.active_password();
         let icon = self.icons.folder_small.clone();
+        let dragged_out = Arc::clone(&self.dragged_out);
+        let post = desk.post();
 
         desk.carry_files_later(
             move || {
-                worker::extract_for_session(&archive, &dragged_paths, password.as_ref())
-                    .unwrap_or_default()
+                let unpacked = worker::next_item_folder()
+                    .map_err(|source| Failure::written(&archive, source))
+                    .and_then(|folder| {
+                        dragged_out.lock().push(folder.clone());
+                        worker::extract_into(&folder, &archive, &dragged_paths, password.as_ref())
+                    });
+
+                unpacked.unwrap_or_else(|failure| {
+                    post.send(Message::Status(failure.to_string()));
+                    Vec::new()
+                })
             },
             icon,
         );
@@ -1475,7 +1520,9 @@ impl App for ArchiveApp {
                     self.tree.expand_first_level();
                 }
 
-                self.tree.rebuild_visible(&self.search);
+                if self.tree.is_worth_showing_anew() {
+                    self.tree.rebuild_visible(&self.search);
+                }
             }
 
             Message::ScanFinished(id, outcome) if id == self.scan_id => {
@@ -1621,7 +1668,7 @@ impl App for ArchiveApp {
             }
 
             Message::BackToCard => {
-                self.preview = None;
+                self.close_preview();
                 self.set_stage(Stage::Card);
             }
 
@@ -1707,7 +1754,7 @@ impl App for ArchiveApp {
             }
 
             Message::ClosePreview => {
-                self.preview = None;
+                self.close_preview();
             }
 
             Message::CopyPath(path) => {
@@ -1731,7 +1778,7 @@ impl App for ArchiveApp {
                 if let Some(ActiveDialog::NewFolder(name)) = self.dialog.take() {
                     let trimmed = name.trim();
 
-                    if !trimmed.is_empty() && !trimmed.contains('/') {
+                    if can_be_a_name(trimmed) {
                         let folder = self.current_drop_folder().join(trimmed);
 
                         self.start_edit_work(
@@ -1762,7 +1809,7 @@ impl App for ArchiveApp {
                 if let Some(ActiveDialog::Rename { from, name }) = self.dialog.take() {
                     let trimmed = name.trim();
 
-                    if !trimmed.is_empty() && !trimmed.contains('/') {
+                    if can_be_a_name(trimmed) {
                         let to = from
                             .parent()
                             .map_or_else(|| PathBuf::from(trimmed), |parent| parent.join(trimmed));
@@ -1807,18 +1854,24 @@ impl App for ArchiveApp {
                 }
             }
 
-            Message::DropOnEmpty(paths) => {
-                if let [only] = paths.as_slice()
-                    && Kind::of(only).ok().flatten().is_some()
-                {
-                    self.open_archive(only.clone(), false, desk);
-                } else if !paths.is_empty() {
-                    self.begin_new_archive(paths, desk);
+            Message::DropOnEmpty(paths) => match <[PathBuf; 1]>::try_from(paths) {
+                Ok([only]) => {
+                    let post = desk.post();
+
+                    thread::spawn(move || {
+                        if Kind::of(&only).ok().flatten().is_some() {
+                            post.send(Message::ArchiveChosen(only));
+                        } else {
+                            post.send(Message::NewArchiveSourcesChosen(vec![only]));
+                        }
+                    });
                 }
-            }
+
+                Err(paths) => self.begin_new_archive(paths, desk),
+            },
 
             Message::DropOnInside(paths) => {
-                if !paths.is_empty() && self.can_edit() {
+                if !paths.is_empty() && !self.was_dragged_out(&paths) && self.can_edit() {
                     let into = self.current_drop_folder();
 
                     self.start_edit_work(
@@ -1909,6 +1962,11 @@ impl App for ArchiveApp {
                 let Some(archive) = self.path.clone() else {
                     return;
                 };
+
+                if self.working.is_some() {
+                    return;
+                }
+
                 let number = worker::next_work_number();
                 let stop = Arc::new(AtomicBool::new(false));
                 let behind = Arc::new(AtomicBool::new(false));
@@ -1928,6 +1986,7 @@ impl App for ArchiveApp {
                     self.active_password(),
                     stop,
                     behind,
+                    stay_of(desk),
                     desk.post(),
                 );
             }
@@ -1952,6 +2011,7 @@ impl App for ArchiveApp {
                         result_path,
                         into,
                         files,
+                        left_out,
                         binned_archive,
                     } => {
                         let can_bin_archive = binned_archive.is_none() && self.path.is_some();
@@ -1962,6 +2022,7 @@ impl App for ArchiveApp {
                             into,
                             files,
                             size: 0,
+                            left_out,
                             binned_archive,
                             can_bin_archive,
                         });
@@ -1972,6 +2033,7 @@ impl App for ArchiveApp {
                         archive,
                         into,
                         size,
+                        left_out,
                     } => {
                         self.new_archive = None;
                         self.done = Some(DoneState {
@@ -1980,6 +2042,7 @@ impl App for ArchiveApp {
                             into,
                             files: 0,
                             size,
+                            left_out,
                             binned_archive: None,
                             can_bin_archive: false,
                         });
@@ -1996,9 +2059,16 @@ impl App for ArchiveApp {
                         undo,
                         summary,
                     } => {
+                        let locked = self.locked.take();
+
                         self.last_undo = Some((undo, archive.clone()));
                         desk.say(summary);
                         self.open_archive(archive, true, desk);
+
+                        if locked.is_some() {
+                            self.locked = locked;
+                            self.rescan_with_password(desk);
+                        }
                     }
 
                     WorkOutcome::WrongPassword => {
@@ -2041,6 +2111,11 @@ impl App for ArchiveApp {
                         self.set_stage(Stage::Fault);
                     }
 
+                    WorkOutcome::NameTaken(name) => {
+                        desk.say(words::status_name_taken(name));
+                        self.set_stage(working.return_stage);
+                    }
+
                     WorkOutcome::Stopped => {
                         self.set_stage(working.return_stage);
                     }
@@ -2075,7 +2150,6 @@ impl App for ArchiveApp {
                     working.stop.store(true, Ordering::Relaxed);
                 }
 
-                worker::cleanup_session_dir();
                 desk.close();
             }
 
@@ -2084,13 +2158,13 @@ impl App for ArchiveApp {
             }
 
             Message::ShowInFiles(path) => {
-                let target = if path.is_dir() {
-                    path
-                } else {
-                    path.parent().map_or(path.clone(), Path::to_path_buf)
-                };
-
                 thread::spawn(move || {
+                    let target = if path.is_dir() {
+                        path
+                    } else {
+                        path.parent().map_or(path.clone(), Path::to_path_buf)
+                    };
+
                     if let Some(files) = vde_programs::own("vde-files") {
                         let _ = open(&files, &[target], &[]);
                     } else {
@@ -2112,7 +2186,7 @@ impl App for ArchiveApp {
 
             Message::MoveArchiveToBin => {
                 if let Some(path) = self.path.clone() {
-                    worker::bin_archive(path, desk.post());
+                    worker::bin_archive(path, self.bin.clone(), desk.post());
                 }
             }
 
@@ -2132,9 +2206,9 @@ impl App for ArchiveApp {
                     && let Some(done) = state.binned_archive.take()
                 {
                     state.can_bin_archive = true;
-                    worker::undo_bin(done, None, desk.post());
+                    worker::undo_bin(done, None, self.bin.clone(), desk.post());
                 } else if let Some((done, archive)) = self.last_undo.take() {
-                    worker::undo_bin(done, Some(archive), desk.post());
+                    worker::undo_bin(done, Some(archive), self.bin.clone(), desk.post());
                 }
             }
 
@@ -2147,7 +2221,6 @@ impl App for ArchiveApp {
             }
 
             Message::CloseWindow => {
-                worker::cleanup_session_dir();
                 desk.close();
             }
 
@@ -2159,6 +2232,16 @@ impl App for ArchiveApp {
             Message::Sheet(change) => self.own.update(OwnAsked::Change(change), desk),
         }
     }
+}
+
+pub fn can_be_a_name(name: &str) -> bool {
+    is_a_name(OsStr::new(name)) && !name.contains('\\')
+}
+
+fn stay_of(desk: &mut Desk<Message>) -> Option<Arc<Stay>> {
+    desk.door()
+        .and_then(|door| door.stays_without_a_window())
+        .map(Arc::new)
 }
 
 fn stage_depth(stage: Stage) -> i32 {

@@ -315,6 +315,17 @@ status-removed = أُزيل من الأرشيف
 status-renamed = أُعيدت التسمية داخل الأرشيف
 status-folder-made = أُضيف المجلد
 status-open-failed = تعذر فتح { $name }
+status-name-taken = يوجد في الأرشيف بالفعل ما يحمل الاسم { $name }
+status-program-not-opened = لا تُشغَّل البرامج من داخل الأرشيف: { $name }
 status-edit-failed = تعذر تعديل الأرشيف
 status-bin-failed = تعذر نقل الأرشيف إلى سلة المهملات
 status-undo-failed = تعذر استعادة الأرشيف
+left-out =
+    { $count ->
+        [zero] لم يُترك شيء
+        [one] تُرك عنصر واحد، كرابط يشير إلى الخارج
+        [two] تُرك عنصران، كرابط يشير إلى الخارج
+        [few] تُركت { $count } عناصر، كروابط تشير إلى الخارج
+        [many] تُرك { $count } عنصرًا، كروابط تشير إلى الخارج
+       *[other] تُرك { $count } عنصر، كروابط تشير إلى الخارج
+    }

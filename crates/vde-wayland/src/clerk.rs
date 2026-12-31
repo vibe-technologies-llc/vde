@@ -902,13 +902,17 @@ impl Desk {
         let kind = offered
             .as_ref()
             .and_then(|offered| transfer::preferred_for_a_drop(&offered.kinds));
+        let patience = offered
+            .as_ref()
+            .map(|offered| transfer::patience_for(&offered.kinds))
+            .unwrap_or_default();
 
         if let Some(kind) = kind
             && let Some(window) = self.window_of(&surface)
             && let Some((from, into)) = transfer::pipe()
         {
             offer.receive(kind.to_owned(), into.as_fd());
-            transfer::receive(
+            transfer::receive_within(
                 Reading::of(from, kind == FILES),
                 Source::Dropped {
                     x: x as i32,
@@ -916,6 +920,7 @@ impl Desk {
                 },
                 window.arrived.clone(),
                 window.waker.clone(),
+                patience,
                 move |is_whole| {
                     if is_whole {
                         offer.finish();

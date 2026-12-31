@@ -1,3 +1,5 @@
+mod guarded;
+
 use std::{
     env, fs,
     path::{Path, PathBuf},
@@ -41,6 +43,13 @@ impl Scratch {
 
     fn at(&self, name: &str) -> PathBuf {
         self.0.join(name)
+    }
+
+    fn written(&self, name: &str, text: &str) -> PathBuf {
+        let path = self.at(name);
+
+        fs::write(&path, text).unwrap();
+        path
     }
 }
 
@@ -314,6 +323,7 @@ pub fn demo_done_app() -> ArchiveApp {
         into: PathBuf::from("/Downloads"),
         files: 63,
         size: 0,
+        left_out: 0,
         binned_archive: None,
         can_bin_archive: true,
     });

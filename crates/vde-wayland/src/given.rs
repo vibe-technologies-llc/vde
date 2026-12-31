@@ -13,6 +13,7 @@ pub(crate) const FILES: &str = "text/uri-list";
 pub(crate) const FILES_AND_WHY: &str = "x-special/gnome-copied-files";
 pub(crate) const SECRET: &str = "x-kde-passwordManagerHint";
 pub(crate) const ARE_CUT: &str = "application/x-kde-cutselection";
+pub(crate) const MADE_WHEN_ASKED: &str = "application/x-vde-made-when-asked";
 pub(crate) const TEXT: [&str; 5] = [
     "text/plain;charset=utf-8",
     "UTF8_STRING",
@@ -61,6 +62,16 @@ impl LazyFiles {
     }
 
     pub fn said_as(&self, kind: &str) -> Option<Said> {
+        if kind == ARE_CUT {
+            return Some(Said::Open(Arc::from("0")));
+        }
+
+        let holds_the_files = [FILES, FILES_AND_WHY].contains(&kind) || TEXT.contains(&kind);
+
+        if !holds_the_files {
+            return None;
+        }
+
         let files = self.resolved.get_or_init(|| (self.make)());
 
         Given::of_files(files).said_as(kind)
@@ -114,7 +125,7 @@ impl Given {
 
     pub fn of_lazy_files(make: Arc<dyn Fn() -> Files + Send + Sync>) -> Self {
         let empty = Said::Open(Arc::from(""));
-        let kinds = [FILES, FILES_AND_WHY, ARE_CUT]
+        let kinds = [FILES, FILES_AND_WHY, ARE_CUT, MADE_WHEN_ASKED]
             .into_iter()
             .map(|kind| (kind.to_owned(), empty.clone()))
             .chain(of_text(&empty))
@@ -198,6 +209,7 @@ mod tests {
     use vde_core::Secret;
 
     use super::{ARE_CUT, FILES, FILES_AND_WHY, Files, Given, SECRET, TEXT};
+    use crate::transfer::{Bounds, patience_for};
 
     #[test]
     fn a_secret_is_given_as_text_with_the_mark_that_keeps_it_out_of_the_history() {
@@ -273,5 +285,45 @@ mod tests {
             Some("/tmp/unpacked.txt")
         );
         assert_eq!(calls.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn what_is_only_made_when_asked_is_waited_for_longer() {
+        let made_later = Given::of_lazy_files(std::sync::Arc::new(Files::default));
+        let at_hand = Given::of_files(&Files::default());
+        let patience = |given: &Given| patience_for(&given.kinds().collect::<Vec<_>>());
+
+        assert!(patience(&made_later).longest_silence >= std::time::Duration::from_secs(600));
+        assert_eq!(
+            patience(&at_hand).longest_silence,
+            Bounds::default().longest_silence
+        );
+    }
+
+    #[test]
+    fn nothing_is_made_for_a_kind_that_does_not_hold_the_files() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+
+        let calls = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&calls);
+        let lazy = Given::of_lazy_files(Arc::new(move || {
+            counter.fetch_add(1, Ordering::Relaxed);
+            Files::default()
+        }))
+        .lazy_files()
+        .unwrap();
+
+        assert_eq!(
+            lazy.said_as(ARE_CUT)
+                .map(|said| said.reveal().to_owned())
+                .as_deref(),
+            Some("0")
+        );
+        assert!(lazy.said_as(&super::kind_of_ours()).is_none());
+        assert!(lazy.said_as("image/png").is_none());
+        assert_eq!(calls.load(Ordering::Relaxed), 0);
     }
 }

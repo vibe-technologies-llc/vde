@@ -235,6 +235,13 @@ status-removed = Removed from the archive
 status-renamed = Renamed inside the archive
 status-folder-made = Folder added
 status-open-failed = Could not open { $name }
+status-name-taken = There is already something called { $name } in the archive
+status-program-not-opened = Programs are not started from inside an archive: { $name }
 status-edit-failed = Could not change the archive
 status-bin-failed = Could not move the archive to the bin
 status-undo-failed = Could not restore the archive
+left-out =
+    { $count ->
+        [one] { $count } thing was left out, such as a link that leads outside
+       *[other] { $count } things were left out, such as links that lead outside
+    }

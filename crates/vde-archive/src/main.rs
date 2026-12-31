@@ -35,11 +35,12 @@ fn main() -> ExitCode {
 fn done() -> Result<()> {
     let launch = parse_args(env::args_os().skip(1))?;
 
-    vde_toolkit::run_in_a_house(None, String::new(), move |_| {
+    let ran = vde_toolkit::run_in_a_house(None, String::new(), move |_| {
         ArchiveApp::new(launch.clone())
-    })?;
+    });
+
     worker::cleanup_session_dir();
-    Ok(())
+    Ok(ran?)
 }
 
 fn parse_args(args: impl Iterator<Item = std::ffi::OsString>) -> Result<Launch> {

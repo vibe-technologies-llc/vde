@@ -22,7 +22,7 @@ const GNU_REALSIZE: std::ops::Range<usize> = 483..495;
 const GNU_EXT_EXTENDED: usize = 504;
 const MOST_SPARSE_EXTENTS: usize = 65_536;
 const MOST_SPARSE_BLOCKS: usize = 4_096;
-const MOST_SPARSE_MAP_BYTES: u64 = 2 << 20;
+const MOST_SPARSE_MAP_BYTES: u64 = 3 << 20;
 const POSIX_MAGIC: &[u8; 8] = b"ustar\x0000";
 const LARGEST_IN_DIGITS: u64 = 0o77_777_777_777;
 
@@ -554,7 +554,50 @@ impl<W: Write> TarWriter<W> {
     }
 
     pub(crate) fn begin(&mut self, entry: &TarEntry) -> io::Result<()> {
+        self.begin_with(Vec::new(), entry)
+    }
+
+    pub(crate) fn begin_sparse(&mut self, entry: &TarEntry, sparse: &Sparse) -> io::Result<()> {
+        const STANDS_FOR_IT: &[u8] = b"GNUSparseFile.0/sparse";
+
+        let mut map = format!("{}\n", sparse.extents.len()).into_bytes();
+        let mut stored = 0;
+
+        for extent in &sparse.extents {
+            map.extend(format!("{}\n{}\n", extent.offset, extent.length).into_bytes());
+            stored += extent.length;
+        }
+
+        map.resize(map.len().next_multiple_of(BLOCK), 0);
+
         let mut records = Vec::new();
+
+        record(&mut records, "GNU.sparse.major", b"1");
+        record(&mut records, "GNU.sparse.minor", b"0");
+        record(&mut records, "GNU.sparse.name", &entry.name);
+        record(
+            &mut records,
+            "GNU.sparse.realsize",
+            sparse.real_size.to_string().as_bytes(),
+        );
+
+        let size = map.len() as u64 + stored;
+        let stand_in = TarEntry {
+            name: STANDS_FOR_IT.to_vec(),
+            sort: TarSort::File,
+            link: Vec::new(),
+            size,
+            stored_size: size,
+            mode: entry.mode,
+            changed: entry.changed,
+            sparse: None,
+        };
+
+        self.begin_with(records, &stand_in)?;
+        self.inner.write_all(&map)
+    }
+
+    fn begin_with(&mut self, mut records: Vec<u8>, entry: &TarEntry) -> io::Result<()> {
         let is_long = |text: &[u8]| text.len() > NAME.len();
         let changed = u64::try_from(entry.changed)
             .ok()

@@ -163,7 +163,7 @@ fn pbkdf2_sha1(password: &[u8], salt: &[u8], out: &mut [u8]) {
     }
 }
 
-fn zip_with_aes_method(
+pub(super) fn zip_with_aes_method(
     name: &[u8],
     method: u16,
     compressed: &[u8],

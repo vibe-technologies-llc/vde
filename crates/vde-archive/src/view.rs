@@ -13,7 +13,8 @@ use vde_work::name_of;
 use crate::{
     app::{
         ArchiveApp, DoneState, FaultKind, LockedState, Message, NewArchiveState, PreviewState,
-        Stage, WorkingState, card_facts_line, format_left, inside_facts_line, kind_summary_line,
+        Stage, WorkingState, can_be_a_name, card_facts_line, format_left, inside_facts_line,
+        kind_summary_line,
     },
     tree::{FileKind, Node, SortBy, Tick, VisibleRow, Warnings},
     words,
@@ -45,8 +46,7 @@ pub fn page(app: &ArchiveApp) -> Element<Message> {
 }
 
 pub fn new_folder_dialog(name: &str) -> Element<Message> {
-    let trimmed = name.trim();
-    let valid = !trimmed.is_empty() && !trimmed.contains('/');
+    let valid = can_be_a_name(name.trim());
     let done = valid.then_some(Message::ConfirmNewFolder);
 
     Element::around(
@@ -79,8 +79,7 @@ pub fn new_folder_dialog(name: &str) -> Element<Message> {
 }
 
 pub fn rename_dialog(name: &str) -> Element<Message> {
-    let trimmed = name.trim();
-    let valid = !trimmed.is_empty() && !trimmed.contains('/');
+    let valid = can_be_a_name(name.trim());
     let done = valid.then_some(Message::ConfirmRename);
 
     Element::around(
@@ -641,8 +640,8 @@ fn inside_body(app: &ArchiveApp) -> Element<Message> {
             ),
         )
     } else {
-        let rows: Rc<Vec<VisibleRow>> = Rc::new(app.tree.visible.clone());
-        let nodes: Rc<Vec<Node>> = Rc::new(app.tree.nodes.clone());
+        let rows: Rc<Vec<VisibleRow>> = Rc::clone(&app.tree.visible);
+        let nodes: Rc<Vec<Rc<Node>>> = Rc::clone(&app.tree.nodes);
         let icons: Rc<worker::Icons> = Rc::new(app.icons.clone());
         let chosen_state = Rc::new(app.chosen.clone());
         let can_edit = app.can_edit();
@@ -699,8 +698,8 @@ fn inside_body(app: &ArchiveApp) -> Element<Message> {
         }
     };
 
-    Element::stacked(vec![
-        heads,
+    Element::close(vec![
+        Element::around(8.0, 4.0, heads),
         Element::turning(format!("search-{}", app.search), (0.0, 0.0), list_body),
     ])
 }
@@ -919,7 +918,7 @@ fn inside_foot(app: &ArchiveApp) -> Element<Message> {
 fn preview_overlay(preview: &PreviewState) -> Afloat<Message> {
     let body = if preview.loading {
         Element::around(
-            24.0,
+            0.0,
             24.0,
             Element::Waiting(1, words::preview_loading().to_owned()),
         )
@@ -932,38 +931,32 @@ fn preview_overlay(preview: &PreviewState) -> Afloat<Message> {
             PreviewContent::Text(text) => Element::no_taller_than(
                 280.0,
                 "archive-preview-text",
-                Element::around(
-                    10.0,
-                    8.0,
-                    Element::Prose(Text {
-                        text: text.clone(),
-                        size: Size::Code,
-                        tone: Tone::Plain,
-                        is_bold: false,
-                    }),
-                ),
+                Element::Prose(Text {
+                    text: text.clone(),
+                    size: Size::Code,
+                    tone: Tone::Plain,
+                    is_bold: false,
+                }),
             ),
             PreviewContent::Unavailable => Element::around(
-                20.0,
+                0.0,
                 20.0,
                 Element::toned(words::preview_unavailable(), Tone::Faint),
             ),
         }
     };
-    let card = Element::Floating(
-        460.0,
-        Box::new(Element::column(vec![
-            Element::heading(&preview.name),
-            body,
-            Element::answers(vec![
-                Element::button(common::close(), Message::ClosePreview),
-                Element::main_button(
-                    words::preview_open(),
-                    Message::OpenEntry(preview.path.clone()),
-                ),
-            ]),
-        ])),
-    );
+    let content = Element::column(vec![
+        Element::heading(&preview.name),
+        body,
+        Element::answers(vec![
+            Element::button(common::close(), Message::ClosePreview),
+            Element::main_button(
+                words::preview_open(),
+                Message::OpenEntry(preview.path.clone()),
+            ),
+        ]),
+    ]);
+    let card = Element::Floating(460.0, Box::new(Element::around(10.0, 10.0, content)));
 
     Afloat {
         place: Rc::new(|bounds, (width, height), _| {
@@ -1012,7 +1005,7 @@ fn new_archive_form(app: &ArchiveApp, state: &NewArchiveState) -> Element<Messag
         ]),
     ]);
 
-    let valid_name = !state.name.trim().is_empty() && !state.name.contains('/');
+    let valid_name = can_be_a_name(state.name.trim());
     let pack_means = valid_name.then_some(Message::ConfirmPack);
 
     let name_field = Element::row(vec![
@@ -1346,15 +1339,18 @@ fn done_card(app: &ArchiveApp, done: &DoneState) -> Element<Message> {
         means: Some(Message::ShowInFiles(done.result_path.clone())),
     }));
 
-    Element::around(
-        CARD_PAD,
-        CARD_PAD,
-        Element::column(vec![
-            Element::row(head_row),
-            result_row,
-            Element::answers(buttons),
-        ]),
-    )
+    let mut parts = vec![Element::row(head_row), result_row];
+
+    if done.left_out > 0 {
+        parts.push(Element::prose(
+            words::left_out(done.left_out),
+            Tone::Warning,
+        ));
+    }
+
+    parts.push(Element::answers(buttons));
+
+    Element::around(CARD_PAD, CARD_PAD, Element::column(parts))
 }
 
 fn tested_view(app: &ArchiveApp) -> Element<Message> {
@@ -1426,9 +1422,12 @@ fn fault_view(app: &ArchiveApp) -> Element<Message> {
             false,
         ),
 
-        Some(FaultKind::Other(why)) => {
-            (words::damaged_title().to_owned(), why.clone(), false, false)
-        }
+        Some(FaultKind::Other(failure)) => (
+            words::damaged_title().to_owned(),
+            failure.to_string(),
+            false,
+            false,
+        ),
 
         None => (
             words::damaged_title().to_owned(),

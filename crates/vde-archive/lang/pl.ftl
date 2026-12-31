@@ -275,6 +275,15 @@ status-removed = Usunięto z archiwum
 status-renamed = Zmieniono nazwę w archiwum
 status-folder-made = Dodano folder
 status-open-failed = Nie udało się otworzyć { $name }
+status-name-taken = W archiwum jest już coś o nazwie { $name }
+status-program-not-opened = Programy nie są uruchamiane z wnętrza archiwum: { $name }
 status-edit-failed = Nie udało się zmienić archiwum
 status-bin-failed = Nie udało się przenieść archiwum do kosza
 status-undo-failed = Nie udało się przywrócić archiwum
+left-out =
+    { $count ->
+        [one] Pominięto { $count } element, na przykład dowiązanie prowadzące na zewnątrz
+        [few] Pominięto { $count } elementy, na przykład dowiązania prowadzące na zewnątrz
+        [many] Pominięto { $count } elementów, na przykład dowiązania prowadzące na zewnątrz
+       *[other] Pominięto { $count } elementu, na przykład dowiązania prowadzące na zewnątrz
+    }
