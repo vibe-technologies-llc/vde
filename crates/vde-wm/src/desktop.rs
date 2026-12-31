@@ -435,7 +435,10 @@ impl Desktop {
         let is_its_own_elder =
             parent.is_some_and(|parent| self.elders(parent).any(|elder| elder == id));
 
-        if !is_its_own_elder && let Some(window) = self.window_mut(id) {
+        if !is_its_own_elder
+            && let Some(window) = self.window_mut(id)
+            && window.parent != parent
+        {
             window.parent = parent;
             self.keep_the_families_together();
         }
@@ -838,7 +841,7 @@ mod tests {
     use vde_core::{Rect, Size};
 
     use super::Desktop;
-    use crate::window::{Window, WindowId};
+    use crate::window::{Placement, Window, WindowId};
 
     const LEFT: Rect = Rect::new(0, 0, 1000, 800);
     const RIGHT: Rect = Rect::new(1000, 0, 1000, 800);
@@ -953,6 +956,26 @@ mod tests {
         desktop.raise(WindowId(3));
 
         assert_eq!(seen(&desktop), [2, 4, 3]);
+    }
+
+    #[test]
+    fn a_window_that_says_its_parent_again_leaves_all_windows_where_they_are() {
+        let mut desktop = with_windows([1, 2, 3, 4]);
+
+        desktop.belongs_to(WindowId(2), Some(WindowId(1)));
+        desktop.window_mut(WindowId(1)).unwrap().placement = Placement::Arranged;
+        desktop.raise(WindowId(3));
+        desktop.raise(WindowId(2));
+
+        let order = seen(&desktop);
+
+        desktop.belongs_to(WindowId(4), None);
+
+        assert_eq!(seen(&desktop), order);
+
+        desktop.belongs_to(WindowId(2), Some(WindowId(1)));
+
+        assert_eq!(seen(&desktop), order);
     }
 
     #[test]
