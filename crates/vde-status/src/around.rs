@@ -45,6 +45,7 @@ pub enum Lock {
     Password,
     NewerPassword,
     Account,
+    StrongAccount,
     Other,
 }
 
@@ -120,6 +121,7 @@ impl Lock {
         const ACCOUNT: u32 = 0x200;
         const NEWER_PASSWORD: u32 = 0x400;
         const ONLY_HIDDEN: u32 = 0x800;
+        const STRONG_ACCOUNT: u32 = 0x2000;
 
         let ways = older | newer;
 
@@ -129,6 +131,8 @@ impl Lock {
             Self::NewerPassword
         } else if ways & ACCOUNT != 0 {
             Self::Account
+        } else if ways & STRONG_ACCOUNT != 0 {
+            Self::StrongAccount
         } else if ways & !ONLY_HIDDEN == 0 && (flags & IS_PRIVATE == 0 || ways != 0) {
             Self::Open
         } else {
@@ -140,7 +144,7 @@ impl Lock {
         match self {
             Self::Password => Some("wpa-psk"),
             Self::NewerPassword => Some("sae"),
-            Self::Open | Self::Account | Self::Other => None,
+            Self::Open | Self::Account | Self::StrongAccount | Self::Other => None,
         }
     }
 }
@@ -163,6 +167,10 @@ impl Nearby {
 
     pub const fn is_known(&self) -> bool {
         self.kept.is_some()
+    }
+
+    pub const fn needs_a_certificate(&self) -> bool {
+        matches!(self.lock, Lock::StrongAccount) && !self.is_known()
     }
 
     pub fn join(
@@ -245,7 +253,8 @@ impl Nearby {
         let is_of_an_account = account_in(&settings).is_some();
 
         if !is_of_an_account
-            && (is_enterprise(&settings) || matches!(self.lock, Lock::Account | Lock::Other))
+            && (is_enterprise(&settings)
+                || matches!(self.lock, Lock::Account | Lock::StrongAccount | Lock::Other))
         {
             return Err(NotJoined::NeedsAnAccount {
                 name: self.name.clone(),
@@ -1865,7 +1874,9 @@ pub(crate) mod tests {
         assert_eq!(Lock::of(1, 0, 0x400), Lock::NewerPassword);
         assert_eq!(Lock::of(1, 0, 0x500), Lock::Password);
         assert_eq!(Lock::of(1, 0, 0x200), Lock::Account);
-        assert_eq!(Lock::of(1, 0, 0x2000), Lock::Other);
+        assert_eq!(Lock::of(1, 0, 0x2000), Lock::StrongAccount);
+        assert_eq!(Lock::of(1, 0, 0x2200), Lock::Account);
+        assert_eq!(Lock::of(1, 0, 0x4000), Lock::Other);
         assert_eq!(Lock::of(0, 0, 0x800), Lock::Open);
     }
 }

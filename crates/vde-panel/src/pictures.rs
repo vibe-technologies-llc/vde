@@ -947,6 +947,7 @@ fn the_card_of_the_network_is_drawn_in_every_look() {
         networks: vec![
             Nearby::unknown("Maple Street", 88, Lock::Password),
             Nearby::unknown("eduroam", 71, Lock::Account),
+            Nearby::unknown("Research lab", 62, Lock::StrongAccount),
             Nearby::unknown(
                 "Guest of the café on the corner with a long name",
                 44,

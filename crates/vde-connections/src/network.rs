@@ -160,7 +160,7 @@ impl Air {
                 self.join(*nearby, None, post);
             }
 
-            Asked::Join(nearby) if nearby.lock == Lock::Account => {
+            Asked::Join(nearby) if matches!(nearby.lock, Lock::Account | Lock::StrongAccount) => {
                 self.open(Form::of(*nearby));
             }
 
@@ -458,6 +458,10 @@ impl Air {
                 RowEnd::Told(words::needs_an_account().to_owned())
             }
 
+            Lock::StrongAccount if !nearby.is_known() => {
+                RowEnd::Told(words::needs_a_certificate().to_owned())
+            }
+
             Lock::Other if !nearby.is_known() => RowEnd::Told(words::not_supported().to_owned()),
             _ => RowEnd::Icon(Icon::Lock),
         };
@@ -620,6 +624,10 @@ impl Air {
 
                 Lock::Account if !nearby.is_known() => {
                     End::Told(words::needs_an_account().to_owned())
+                }
+
+                Lock::StrongAccount if !nearby.is_known() => {
+                    End::Told(words::needs_a_certificate().to_owned())
                 }
 
                 Lock::Other if !nearby.is_known() => End::Told(words::not_supported().to_owned()),

@@ -1443,6 +1443,10 @@ impl Panel {
 
             Message::Strike(place) => self.strike(place, desk),
 
+            Message::Network(network::Asked::Join(nearby)) if nearby.needs_a_certificate() => {
+                Self::open_the_settings("Network", None, desk);
+            }
+
             Message::Network(asked) => {
                 let is_heard = matches!(asked, network::Asked::Heard(_));
 

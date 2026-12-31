@@ -146,6 +146,7 @@ fn around() -> Around {
         networks: vec![
             Nearby::unknown("Maple Street", 88, Lock::Password),
             Nearby::unknown("eduroam", 71, Lock::Account),
+            Nearby::unknown("Research lab", 62, Lock::StrongAccount),
             Nearby::unknown(
                 "Guest of the café on the corner with a long name",
                 44,
@@ -499,6 +500,22 @@ fn scenes() -> Vec<Scene> {
                         Lock::Account,
                     )))),
                     typed(Field::Identity, "a.person@example.edu"),
+                    Message::Network(Asked::Told(Told::ShowMore(true))),
+                ]
+            },
+            None,
+        ),
+        (
+            "certificate",
+            || {
+                vec![
+                    Message::Network(Asked::Join(Box::new(Nearby::unknown(
+                        "Research lab",
+                        62,
+                        Lock::StrongAccount,
+                    )))),
+                    typed(Field::Identity, "a.person@example.edu"),
+                    typed(Field::Certificate, "/home/nora/lab/nora.pem"),
                     Message::Network(Asked::Told(Told::ShowMore(true))),
                 ]
             },
