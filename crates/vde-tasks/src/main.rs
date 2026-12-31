@@ -3,6 +3,7 @@ mod app;
 mod error;
 mod faces;
 mod graph;
+mod listing;
 mod naming;
 mod parts;
 #[cfg(test)]
@@ -11,7 +12,6 @@ mod roster;
 mod services;
 #[cfg(test)]
 mod tests;
-mod tree;
 mod view;
 mod watch;
 mod words;

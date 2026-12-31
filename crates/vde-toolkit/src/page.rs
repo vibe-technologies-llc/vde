@@ -83,7 +83,7 @@ const CHOICE: f32 = 24.0;
 const RADIUS: f32 = 7.0;
 const UNDO: f32 = 22.0;
 const ICON_OPTION: f32 = 42.0;
-const SEGMENTED: f32 = 32.0;
+const SEGMENTED: f32 = 28.0;
 const NARROWEST_DROP: f32 = 150.0;
 const LEAD: f32 = 16.0;
 const AFTER_THE_LEAD: f32 = 8.0;
@@ -2231,7 +2231,7 @@ impl<M: Clone> Pen<'_, '_, M> {
         let is_on_what_is_raised = self.behind == wear.raised;
         let stands_out = is_on_what_is_raised || self.behind == ground_of_a_card(&wear);
 
-        let (rest, over, ink) = match (button.is_main, is_an_icon) {
+        let (rest, over, ink) = match (button.is_main && can_be_pressed, is_an_icon) {
             (true, _) => (
                 wear.accent,
                 mixed(wear.accent, wear.on_accent, OVER_THE_MAIN_ONE),
@@ -2765,6 +2765,8 @@ impl<M: Clone> Pen<'_, '_, M> {
         rect: Rect,
         who: u64,
     ) {
+        const LOOSEST: f32 = 1.25;
+
         let wear = *self.on.wear;
         let style = Style {
             ground: self.behind,
@@ -2772,6 +2774,14 @@ impl<M: Clone> Pen<'_, '_, M> {
             ..Style::of(&wear, self.on.measure)
         };
         let names: Vec<&str> = choices.iter().map(|choice| choice.text.as_str()).collect();
+        let wanted: f32 = widths_of_options(names.iter().copied(), self.on.measure)
+            .iter()
+            .sum();
+        let rect = Rect {
+            width: rect.width.min((wanted * LOOSEST).round()),
+            ..rect
+        };
+
         let parts = parts_of_a_choice(&names, rect, self.on.measure);
         let pointed = self
             .look
@@ -3249,10 +3259,9 @@ fn widths_of_options<'a>(names: impl Iterator<Item = &'a str>, measure: &Measure
 
 fn parts_of_a_choice(names: &[&str], within: Rect, measure: &Measure) -> Vec<Rect> {
     let widths = widths_of_options(names.iter().copied(), measure);
-    let widest = widths.iter().copied().fold(0.0, f32::max);
     let spare = within.width - widths.iter().sum::<f32>();
 
-    if spare < 0.0 || widest * names.len() as f32 <= within.width {
+    if spare < 0.0 {
         return options_in(names.len(), within);
     }
 
@@ -3273,18 +3282,6 @@ fn parts_of_a_choice(names: &[&str], within: Rect, measure: &Measure) -> Vec<Rec
             }
         })
         .collect()
-}
-
-fn as_wide_as_the_widest<'a>(
-    names: impl ExactSizeIterator<Item = &'a str>,
-    measure: &Measure,
-) -> f32 {
-    let count = names.len() as f32;
-    let widest = widths_of_options(names, measure)
-        .into_iter()
-        .fold(0.0, f32::max);
-
-    widest * count
 }
 
 fn is_below_its_name<M>(
@@ -3337,13 +3334,13 @@ fn size_of<M>(control: &Setting<M>, measure: &Measure) -> (f32, f32) {
         Setting::Choice { options, .. } => {
             let names = options.iter().map(|(name, _)| name.as_str());
 
-            (as_wide_as_the_widest(names, measure), tall)
+            (widths_of_options(names, measure).iter().sum(), tall)
         }
 
         Setting::Several { options } => {
             let names = options.iter().map(|(name, ..)| name.as_str());
 
-            (as_wide_as_the_widest(names, measure), tall)
+            (widths_of_options(names, measure).iter().sum(), tall)
         }
 
         Setting::Icons { options, .. } => (measure.of(ICON_OPTION) * options.len() as f32, tall),
@@ -4473,7 +4470,7 @@ mod tests {
     }
 
     #[test]
-    fn options_are_alike_where_there_is_room_and_as_wide_as_their_words_where_there_is_none() {
+    fn options_are_as_wide_as_their_words_and_close_to_each_other() {
         let widths = |about: &str| {
             let options = [("No", 0), ("When a window is near", 1), ("Yes", 2)]
                 .map(|(name, means)| (name.to_owned(), means));
@@ -4502,9 +4499,8 @@ mod tests {
         let roomy = widths("");
         let tight = widths("It comes back at the edge of the screen");
 
-        assert!((roomy[0] - roomy[1]).abs() <= 1.0);
-        assert!(tight[1] > 2.0 * tight[0]);
-        assert!(tight.iter().sum::<f32>() < roomy.iter().sum::<f32>());
+        assert_eq!(roomy, tight);
+        assert!(roomy[1] > 2.0 * roomy[0]);
     }
 
     #[test]

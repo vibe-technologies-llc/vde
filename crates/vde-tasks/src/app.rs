@@ -28,7 +28,6 @@ use crate::{
     naming::{Resource, called},
     roster::{Key, Pane, Seen, Task},
     services::{self, Order, Service, Standing},
-    tree::{Row, as_a_tree, listed},
     view,
     watch::{self, Nudge},
     words,
@@ -73,8 +72,6 @@ pub enum Message {
     Lasts(Span),
     ShowsEachCore(bool),
     ShowsTheCard(usize),
-    IsATree(bool),
-    Folds(Who),
     LaysOpen(Who),
     Searches(String),
     Shows(String),
@@ -108,7 +105,6 @@ pub struct Tasks {
     pub span: Span,
     pub order: Vec<Key>,
     pub ranks: HashMap<Who, usize>,
-    pub folded: HashSet<Who>,
     pub laid_open: Option<Who>,
     pub sought: String,
     pub pointed: Option<(f32, f32)>,
@@ -163,14 +159,6 @@ impl Tasks {
 
     pub const fn has_graphics(&self) -> bool {
         !self.seen.machine.graphics.is_empty()
-    }
-
-    pub fn rows_among(&self, processes: &[&Process], sought: &str) -> Vec<Row> {
-        if self.choices.is_a_tree && sought.trim().is_empty() {
-            as_a_tree(processes, &self.ranks, &self.folded)
-        } else {
-            listed(processes, &self.ranks, sought)
-        }
     }
 
     fn chooses(&mut self, choices: config::Tasks) {
@@ -717,23 +705,11 @@ impl App for Tasks {
             Message::Grows(resource) => self.grown = resource,
             Message::Lasts(span) => self.span = span,
 
-            Message::ShowsEachCore(shows_each_core) => self.chooses(config::Tasks {
-                shows_each_core,
-                ..self.choices
-            }),
-
-            Message::IsATree(is_a_tree) => self.chooses(config::Tasks {
-                is_a_tree,
-                ..self.choices
-            }),
+            Message::ShowsEachCore(shows_each_core) => {
+                self.chooses(config::Tasks { shows_each_core });
+            }
 
             Message::ShowsTheCard(card) => self.card = card,
-
-            Message::Folds(who) => {
-                if !self.folded.remove(&who) {
-                    self.folded.insert(who);
-                }
-            }
 
             Message::LaysOpen(who) => {
                 self.laid_open = Some(who).filter(|who| self.laid_open != Some(*who));

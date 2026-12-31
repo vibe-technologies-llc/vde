@@ -29,6 +29,53 @@ impl Style {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct ChoiceBar {
+    pub colour: Rgb,
+    pub tint: Rgb,
+    pub radius: f32,
+    rect: Rect,
+    inset: f32,
+}
+
+impl ChoiceBar {
+    pub fn below(rect: Rect, style: &Style, on: &mut Sketch<'_>) -> Self {
+        const TALLEST: f32 = 26.0;
+        const AROUND_THE_MARK: f32 = 2.0;
+        const SEEN_BY: f32 = 0.45;
+        const TINTED_BY: f32 = 0.2;
+
+        let tall = rect.height.min(on.of(TALLEST)).round();
+        let rect = Rect {
+            y: rect.y + ((rect.height - tall) / 2.0).round(),
+            height: tall,
+            ..rect
+        };
+
+        let colour = mixed(style.ground, style.inset, SEEN_BY);
+        let inset = on.of(AROUND_THE_MARK);
+
+        on.fill(rect, colour, style.radius);
+
+        Self {
+            tint: mixed(colour, on.wear.accent, TINTED_BY),
+            radius: (style.radius - inset).max(0.0),
+            colour,
+            rect,
+            inset,
+        }
+    }
+
+    pub fn marked(&self, part: Rect) -> Rect {
+        Rect {
+            x: part.x + self.inset,
+            y: self.rect.y + self.inset,
+            width: (part.width - 2.0 * self.inset).max(0.0),
+            height: (self.rect.height - 2.0 * self.inset).max(0.0),
+        }
+    }
+}
+
 pub fn options_in(count: usize, rect: Rect) -> Vec<Rect> {
     let each = rect.width / count as f32;
 
@@ -415,8 +462,8 @@ pub fn draw_choice_in(
     on: &mut Sketch<'_>,
 ) {
     let wear = *on.wear;
-
-    on.fill(rect, style.inset, style.radius);
+    let track = ChoiceBar::below(rect, style, on);
+    let thumb = thumb_of(key);
 
     for (place, (name, part)) in names.iter().zip(parts).enumerate() {
         let ink = if pointed == Some(place) {
@@ -425,7 +472,7 @@ pub fn draw_choice_in(
             wear.faint
         };
 
-        on.middle(*part, name, Ink::of(ink, style.inset).small());
+        on.middle(*part, name, Ink::of(ink, track.colour).small());
     }
 
     let Some(chosen) = chosen else {
@@ -433,15 +480,15 @@ pub fn draw_choice_in(
     };
 
     on.gliding(
-        thumb_of(key),
+        thumb,
         Along::Across,
-        parts[chosen],
-        wear.accent,
-        style.radius,
+        track.marked(parts[chosen]),
+        track.tint,
+        track.radius,
     );
-    on.on_what_glides(thumb_of(key), |on| {
+    on.on_what_glides(thumb, |on| {
         for (name, part) in names.iter().zip(parts) {
-            on.middle(*part, name, Ink::of(wear.on_accent, wear.accent).small());
+            on.middle(*part, name, Ink::of(wear.accent_ink, track.tint).small());
         }
     });
 }

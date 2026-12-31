@@ -7,15 +7,16 @@ use crate::{
     heard::Label,
 };
 
-pub const SWITCHER: f32 = 34.0;
+pub const SWITCHER: f32 = 30.0;
 pub const DROP_DOWN: f32 = 196.0;
 pub const TALL_DROP_DOWN: f32 = 34.0;
 
-const AROUND_THE_TABS: f32 = 3.0;
+const AROUND_THE_TABS: f32 = 2.0;
+const SEEN_BY: f32 = 0.45;
 const BETWEEN_TABS: f32 = 2.0;
-const ROUND_THE_TABS: f32 = 9.0;
 const ROUND_A_TAB: f32 = 6.0;
-const CHOSEN_SHARE: f32 = 0.22;
+const ROUND_THE_TABS: f32 = 8.0;
+const CHOSEN_SHARE: f32 = 0.2;
 const PICTURE: f32 = 18.0;
 const AFTER_THE_PICTURE: f32 = 8.0;
 const CHEVRON: f32 = 13.0;
@@ -37,9 +38,10 @@ impl<M: Clone> Pen<'_, '_, M> {
         who: u64,
     ) {
         let wear = *self.on.wear;
-        let track = mixed(self.behind, wear.raised, 0.8);
+        let track = mixed(self.behind, wear.lifted, SEEN_BY);
 
         let tint = mixed(track, wear.accent, CHOSEN_SHARE);
+
         let within = rect.inset(self.on.of(AROUND_THE_TABS));
         let radius = self.on.of(ROUND_A_TAB);
         let apart = self.on.of(BETWEEN_TABS) / 2.0;
@@ -79,7 +81,7 @@ impl<M: Clone> Pen<'_, '_, M> {
                 .gliding(marked, Along::Across, parts[chosen], tint, radius);
             self.on.on_what_glides(marked, |on| {
                 for (choice, part) in choices.iter().zip(parts) {
-                    on.middle(part, &choice.text, Ink::of(wear.text, tint).bold());
+                    on.middle(part, &choice.text, Ink::of(wear.accent_ink, tint).bold());
                 }
             });
         }

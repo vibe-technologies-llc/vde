@@ -1,4 +1,3 @@
-use vde_load::Process;
 use vde_toolkit::{
     Area, Element, Ground, Tone, Way,
     widgets::{Icon, Size},
@@ -9,6 +8,7 @@ use super::{processes, warning};
 use crate::{
     app::{Message, Tasks, victim_of_a_task},
     graph::{Curve, most_of, small as small_graph},
+    listing::listed,
     naming::{Resource, began_at},
     parts::{View, button, card, dangerous, fill, picture_of, small, text, title},
     roster::{Key, Pane, Task},
@@ -196,29 +196,21 @@ fn window(task: &Task, pane: &Pane) -> View {
 }
 
 fn table(app: &Tasks, task: &Task) -> View {
-    let own: Vec<&Process> = task.processes.iter().collect();
-    let rows = app.rows_among(&own, "");
-
     let mut all = vec![
         Element::label(words::processes()),
         processes::heads(app, processes::Table::OfAProgram),
     ];
-    let mut table = Vec::with_capacity(rows.len());
+    let mut table = Vec::with_capacity(task.processes.len());
 
-    for row in &rows {
-        let Some(process) = app.seen.process(row.who) else {
-            continue;
-        };
-
+    for process in listed(task.processes.iter(), &app.ranks, "") {
         table.push(processes::row(
             app,
             process,
-            row,
             processes::Table::OfAProgram,
             None,
         ));
 
-        if app.laid_open == Some(row.who) {
+        if app.laid_open == Some(process.who) {
             table.push(processes::details(app, process, Ground::Well));
         }
     }

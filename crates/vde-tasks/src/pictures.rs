@@ -120,10 +120,6 @@ impl Stage<'_> {
                 Message::ShowsEachCore(true),
             ],
         );
-        self.after(
-            "13-tree",
-            vec![Message::Goes(Page::Processes), Message::IsATree(true)],
-        );
 
         let mut window = self.open(|mut seen| {
             for task in &mut seen.tasks {

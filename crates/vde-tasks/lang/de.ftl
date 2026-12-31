@@ -23,7 +23,6 @@ cores-count =
         [one] { $count } Kern
        *[other] { $count } Kerne
     }
-all-cores-together = Zusammen
 each-core = Jeder Kern
 core-numbered = Kern { $number }
 speed = Takt
@@ -42,8 +41,6 @@ copying = Kopieren
 gigahertz = { $number } GHz
 degrees = { $degrees } °C
 watts = { $number } W
-as-a-list = Liste
-as-a-tree = Baum
 go-to = Zu { $program }
 command = Befehl
 copy-the-command = Befehl kopieren

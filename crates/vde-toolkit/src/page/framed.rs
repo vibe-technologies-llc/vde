@@ -1,7 +1,8 @@
 use vde_aloud::Role;
 use vde_core::Rgb;
 use vde_widgets::{
-    Along, Glider, Icon, Ink, Measure, Moving, Rect, Size, Style, Tint, mixed, named, options_in,
+    Along, ChoiceBar, Glider, Icon, Ink, Measure, Moving, Rect, Size, Style, Tint, mixed, named,
+    options_in,
 };
 
 use super::{
@@ -496,8 +497,7 @@ impl<M: Clone> Pen<'_, '_, M> {
     ) -> Deed<M> {
         let wear = *self.on.wear;
         let parts = options_in(options.len(), rect);
-
-        self.on.fill(rect, style.inset, style.radius);
+        let track = ChoiceBar::below(rect, style, self.on);
 
         for ((icon, _), part) in options.iter().zip(&parts) {
             let ink = if self.is_pointed(*part) {
@@ -506,7 +506,7 @@ impl<M: Clone> Pen<'_, '_, M> {
                 wear.faint
             };
 
-            self.on.icon_within(*part, ICON, *icon, ink, style.inset);
+            self.on.icon_within(*part, ICON, *icon, ink, track.colour);
         }
 
         if let Some(chosen) = chosen {
@@ -515,13 +515,13 @@ impl<M: Clone> Pen<'_, '_, M> {
             self.on.gliding(
                 thumb,
                 Along::Across,
-                parts[chosen],
-                wear.accent,
-                style.radius,
+                track.marked(parts[chosen]),
+                track.tint,
+                track.radius,
             );
             self.on.on_what_glides(thumb, |on| {
                 for ((icon, _), part) in options.iter().zip(parts) {
-                    on.icon_within(part, ICON, *icon, wear.on_accent, wear.accent);
+                    on.icon_within(part, ICON, *icon, wear.accent_ink, track.tint);
                 }
             });
         }
@@ -534,13 +534,13 @@ impl<M: Clone> Pen<'_, '_, M> {
     }
 
     pub(super) fn draw_several(&mut self, options: &[(String, bool, M)], rect: Rect, who: u64) {
-        const BETWEEN: f32 = 2.0;
-
         let wear = *self.on.wear;
-        let radius = self.on.of(RADIUS);
-        let between = self.on.of(BETWEEN);
-
-        self.on.fill(rect, wear.lifted, radius);
+        let style = Style {
+            ground: self.behind,
+            inset: wear.lifted,
+            ..Style::of(&wear, self.on.measure)
+        };
+        let track = ChoiceBar::below(rect, &style, self.on);
 
         for (place, ((name, is_chosen, means), part)) in options
             .iter()
@@ -550,14 +550,13 @@ impl<M: Clone> Pen<'_, '_, M> {
             let who = named((who, place));
             let is_pointed = self.is_pointed(part);
             let (behind, ink) = match (is_chosen, is_pointed) {
-                (true, _) => (wear.accent, wear.on_accent),
-                (false, true) => (wear.lifted, wear.text),
-                (false, false) => (wear.lifted, wear.faint),
+                (true, _) => (track.tint, wear.accent_ink),
+                (false, true) => (track.colour, wear.text),
+                (false, false) => (track.colour, wear.faint),
             };
 
             if *is_chosen {
-                self.on
-                    .fill(part.inset(between / 2.0), behind, radius - between / 2.0);
+                self.on.fill(track.marked(part), behind, track.radius);
             }
 
             self.on.middle(part, name, Ink::of(ink, behind).small());

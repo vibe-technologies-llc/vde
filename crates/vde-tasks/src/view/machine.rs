@@ -2,7 +2,7 @@ use std::{rc::Rc, time::Duration};
 
 use vde_load::{Graphics, Moment};
 use vde_toolkit::{
-    Area, Choice, Element, Ground, Tone, Way,
+    Area, BarButton, Choice, Element, Ground, Leads, Tone, Way,
     widgets::{Icon, Size},
 };
 use vde_words::sized;
@@ -75,7 +75,7 @@ fn spans(app: &Tasks) -> View {
 
     fixed(
         "spans",
-        app.grown_by_the_text(196.0),
+        app.grown_by_the_text(180.0),
         Element::Segmented(choices, Span::ALL.iter().position(|span| *span == app.span)),
     )
 }
@@ -324,27 +324,32 @@ fn grown_card(app: &Tasks, resource: Resource) -> View {
         time_at: Rc::new(move |across| clock_ago(long.mul_f32((1.0 - across).max(0.0)), &dates)),
     };
 
-    let head = Element::row(vec![
-        text(resource.name(), Size::Plain, Tone::Plain, true),
+    let mut head = vec![text(resource.name(), Size::Plain, Tone::Plain, true)];
+
+    head.extend(cards_to_choose_from(app).filter(|_| resource == Resource::Graphics));
+    head.extend([
         fill(
             "grown-number",
-            small(
-                [number_told(app, resource), below_the_number(app, resource)]
-                    .into_iter()
-                    .take(if resource == Resource::Graphics { 1 } else { 2 })
-                    .filter(|told| !told.is_empty())
-                    .collect::<Vec<_>>()
-                    .join(if resource == Resource::Memory {
-                        " "
-                    } else {
-                        " \u{b7} "
-                    }),
-                Tone::Faint,
-            ),
+            small(told_beside_the_name(app, resource), Tone::Faint),
         ),
         spans(app),
-        Element::bar_button(Icon::Above, Some(Message::Grows(None))).told(words::smaller()),
     ]);
+    head.extend(each_core_or_all(app).filter(|_| resource == Resource::Processor));
+    head.push(
+        Element::BarButton(BarButton {
+            icon: Some(Icon::Above),
+            swatch: None,
+            text: String::new(),
+            is_chosen: false,
+            is_main: false,
+            is_small: true,
+            leads: Leads::Nowhere,
+            means: Some(Message::Grows(None)),
+            menu: None,
+        })
+        .told(words::smaller()),
+    );
+
     let shows_each_core = resource == Resource::Processor && app.choices.shows_each_core;
     let axis = Element::row(vec![
         fixed(
@@ -365,10 +370,7 @@ fn grown_card(app: &Tasks, resource: Resource) -> View {
         large(curve, most, told)
     };
 
-    let mut all = vec![head];
-
-    all.extend(what_it_is(app, resource));
-    all.extend([Element::gap(4.0), graph, axis]);
+    let mut all = vec![Element::row(head), Element::gap(2.0), graph, axis];
 
     if let Some(facts) = facts_in_a_row(app, resource) {
         all.extend([Element::gap(6.0), facts]);
@@ -427,66 +429,73 @@ fn each_core(app: &Tasks) -> View {
     cores(all)
 }
 
-fn what_it_is(app: &Tasks, resource: Resource) -> Option<View> {
+fn each_core_or_all(app: &Tasks) -> Option<View> {
+    let is_shown = app.choices.shows_each_core;
+
+    (app.seen.machine.cores.len() > 1).then(|| {
+        Element::BarButton(BarButton {
+            icon: Some(Icon::Grid),
+            swatch: None,
+            text: String::new(),
+            is_chosen: is_shown,
+            is_main: false,
+            is_small: true,
+            leads: Leads::Nowhere,
+            means: Some(Message::ShowsEachCore(!is_shown)),
+            menu: None,
+        })
+        .told(words::each_core())
+    })
+}
+
+fn cards_to_choose_from(app: &Tasks) -> Option<View> {
+    let all = &app.seen.machine.graphics;
+    let shown = all.get(app.card).filter(|_| all.len() > 1)?;
+    let cards = all
+        .iter()
+        .enumerate()
+        .map(|(at, card)| {
+            let sign = if at == app.card {
+                Icon::Check
+            } else {
+                Icon::Blank
+            };
+
+            entry(sign, &*card.name, Message::ShowsTheCard(at))
+        })
+        .collect();
+
+    Some(drops(&*shown.name, vec![cards]))
+}
+
+fn told_beside_the_name(app: &Tasks, resource: Resource) -> String {
     let machine = &app.seen.machine;
+    let number = number_told(app, resource);
 
-    match resource {
-        Resource::Processor => {
-            let choices = [
-                (words::all_cores_together(), false),
-                (words::each_core(), true),
-            ]
-            .map(|(name, shows_each)| Choice {
-                text: name.to_owned(),
-                tone: Tone::Plain,
-                means: Message::ShowsEachCore(shows_each),
-            })
-            .into();
+    let told = match resource {
+        Resource::Processor => vec![
+            number,
+            below_the_number(app, resource),
+            machine.processor_name.to_string(),
+        ],
 
-            Some(Element::row(vec![
-                fill(
-                    "processor-name",
-                    small(&*machine.processor_name, Tone::Faint),
-                ),
-                fixed(
-                    "each-core",
-                    app.grown_by_the_text(196.0),
-                    Element::Segmented(choices, Some(usize::from(app.choices.shows_each_core))),
-                ),
-            ]))
-        }
+        Resource::Graphics => match &machine.graphics[..] {
+            [only] => vec![number, only.name.to_string()],
+            _ => vec![number],
+        },
 
-        Resource::Graphics if machine.graphics.len() > 1 => {
-            let cards = machine
-                .graphics
-                .iter()
-                .enumerate()
-                .map(|(at, card)| {
-                    let sign = if at == app.card {
-                        Icon::Check
-                    } else {
-                        Icon::Blank
-                    };
+        _ => vec![number, below_the_number(app, resource)],
+    };
+    let between = if resource == Resource::Memory {
+        " "
+    } else {
+        " \u{b7} "
+    };
 
-                    entry(sign, &*card.name, Message::ShowsTheCard(at))
-                })
-                .collect();
-            let shown = machine.graphics.get(app.card)?;
-
-            Some(Element::row(vec![
-                drops(&*shown.name, vec![cards]),
-                Element::Spread,
-            ]))
-        }
-
-        Resource::Graphics => machine
-            .graphics
-            .first()
-            .filter(|card| !card.name.is_empty())
-            .map(|card| small(&*card.name, Tone::Faint)),
-
-        _ => None,
-    }
+    told.into_iter()
+        .filter(|told| !told.is_empty())
+        .collect::<Vec<_>>()
+        .join(between)
 }
 
 fn facts(app: &Tasks, resource: Resource) -> Vec<(&'static str, String)> {

@@ -26,7 +26,6 @@ cores-count =
         [many] { $count } نواة
        *[other] { $count } نواة
     }
-all-cores-together = معًا
 each-core = كل نواة
 core-numbered = النواة { $number }
 speed = السرعة
@@ -45,8 +44,6 @@ copying = النسخ
 gigahertz = { $number } GHz
 degrees = { $degrees } °C
 watts = { $number } W
-as-a-list = قائمة
-as-a-tree = شجرة
 go-to = انتقل إلى { $program }
 command = الأمر
 copy-the-command = نسخ الأمر

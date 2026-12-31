@@ -2,7 +2,7 @@ use std::{collections::HashMap, rc::Rc};
 
 use vde_load::{Process, Who};
 use vde_toolkit::{
-    Area, Choice, Element, Ground, Many, Menus, Room, Tone, Typing, Way, Wide,
+    Area, Element, Ground, Many, Menus, Room, Tone, Typing, Way, Wide,
     widgets::{Icon, Size},
 };
 use vde_words::{common, sized};
@@ -11,19 +11,18 @@ use super::{AROUND, SIDEBAR};
 use crate::{
     acting::Deed,
     app::{Message, Page, SEARCH, Sort, Tasks, is_paused, victim_of_a_process},
+    listing::listed,
     naming::{Resource, called, priority_told},
     parts::{
         View, button, cell, cell_with_a_sign, dangerous, drops, entry, fill, fixed, icon, line,
         picture_of, small, text, title,
     },
     roster::Task,
-    tree::Row,
     words,
 };
 
 const TALL: f32 = 32.0;
 const BESIDE: f32 = 8.0;
-const FOLDS: f32 = 18.0;
 const FACE: f32 = 18.0;
 const NAME_BESIDE_ITS_COMMAND: f32 = 250.0;
 
@@ -81,23 +80,8 @@ impl Column {
 }
 
 pub fn view(app: &Tasks) -> View {
-    let all: Vec<&Process> = app.seen.processes().collect();
-    let rows = app.rows_among(&all, &app.sought);
-
-    let kinds = [(words::as_a_list(), false), (words::as_a_tree(), true)]
-        .map(|(name, is_a_tree)| Choice {
-            text: name.to_owned(),
-            tone: Tone::Plain,
-            means: Message::IsATree(is_a_tree),
-        })
-        .into();
     let head = Element::row(vec![
         fill("title", title(words::all_processes())),
-        fixed(
-            "kinds",
-            app.grown_by_the_text(132.0),
-            Element::Segmented(kinds, Some(usize::from(app.choices.is_a_tree))),
-        ),
         fixed(
             "search-room",
             app.grown_by_the_text(230.0),
@@ -115,26 +99,22 @@ pub fn view(app: &Tasks) -> View {
         ),
     ]);
 
-    let found: HashMap<Who, (&Task, &Process)> = app
+    let tasks: HashMap<Who, &Task> = app
         .seen
         .tasks
         .iter()
         .flat_map(|task| {
             task.processes
                 .iter()
-                .map(move |process| (process.who, (task, process)))
+                .map(move |process| (process.who, task))
         })
         .collect();
-    let made: Rc<[View]> = rows
-        .iter()
-        .filter_map(|row| {
-            let (task, process) = found.get(&row.who)?;
+    let made: Rc<[View]> = listed(app.seen.processes(), &app.ranks, &app.sought)
+        .into_iter()
+        .map(|process| {
+            let task = tasks.get(&process.who).copied();
 
-            Some(Element::around(
-                BESIDE,
-                0.0,
-                self::row(app, process, row, Table::OfAll, Some(task)),
-            ))
+            Element::around(BESIDE, 0.0, row(app, process, Table::OfAll, task))
         })
         .collect();
     let count = made.len();
@@ -262,17 +242,13 @@ fn name_of_the_names(app: &Tasks) -> View {
     .into()
 }
 
-pub fn row(app: &Tasks, process: &Process, row: &Row, table: Table, task: Option<&Task>) -> View {
+pub fn row(app: &Tasks, process: &Process, table: Table, task: Option<&Task>) -> View {
     let is_chosen = app.laid_open == Some(process.who);
     let tone = if is_chosen { Tone::Accent } else { Tone::Plain };
     let quiet = if is_chosen { Tone::Accent } else { Tone::Faint };
     let who = process.who;
 
     let mut inner = Vec::new();
-
-    if app.choices.is_a_tree && app.sought.trim().is_empty() {
-        inner.extend(branch(row, quiet));
-    }
 
     inner.extend(task.map(|task| picture_of(task, FACE)));
     inner.push(fill(
@@ -324,41 +300,6 @@ pub fn row(app: &Tasks, process: &Process, row: &Row, table: Table, task: Option
         ..Area::of(format!("process:{who:?}"), Element::row(inner))
     }
     .into()
-}
-
-fn branch(row: &Row, tone: Tone) -> Vec<View> {
-    const DEEPER: f32 = 16.0;
-    const DEEPEST: usize = 12;
-
-    let who = row.who;
-    let mut parts = Vec::new();
-
-    if row.depth > 0 {
-        parts.push(fixed(
-            format!("deeper:{who:?}"),
-            DEEPER * row.depth.min(DEEPEST) as f32,
-            Element::gap(1.0),
-        ));
-    }
-
-    parts.push(if row.has_children {
-        let sign = match (row.is_folded, vde_words::spoken().is_leftward()) {
-            (false, _) => Icon::Down,
-            (true, false) => Icon::Right,
-            (true, true) => Icon::Left,
-        };
-
-        Area {
-            wide: Wide::Fixed(FOLDS),
-            means: Some(Message::Folds(who)),
-            ..Area::of(format!("folds:{who:?}"), icon(sign, 14.0, tone))
-        }
-        .into()
-    } else {
-        fixed(format!("no-folds:{who:?}"), FOLDS, Element::gap(14.0))
-    });
-
-    parts
 }
 
 fn amount_told(process: &Process, resource: Resource) -> (String, bool) {

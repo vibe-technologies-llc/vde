@@ -664,10 +664,6 @@ impl Settings {
                 unless_usual(&self.tasks.shows_each_core, &usual.tasks.shows_each_core),
             ),
             (
-                ["tasks", "tree"],
-                unless_usual(&self.tasks.is_a_tree, &usual.tasks.is_a_tree),
-            ),
-            (
                 ["pictures", "adjusted"],
                 unless_usual(&self.pictures.is_adjusted, &usual.pictures.is_adjusted),
             ),
@@ -1784,7 +1780,6 @@ mod tests {
             },
             tasks: Tasks {
                 shows_each_core: true,
-                is_a_tree: true,
             },
             pictures: Pictures {
                 is_adjusted: false,

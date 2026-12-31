@@ -24,7 +24,6 @@ cores-count =
         [few] { $count } rdzenie
        *[other] { $count } rdzeni
     }
-all-cores-together = Razem
 each-core = Każdy rdzeń
 core-numbered = Rdzeń { $number }
 speed = Taktowanie
@@ -43,8 +42,6 @@ copying = Kopiowanie
 gigahertz = { $number } GHz
 degrees = { $degrees } °C
 watts = { $number } W
-as-a-list = Lista
-as-a-tree = Drzewo
 go-to = Przejdź do { $program }
 command = Polecenie
 copy-the-command = Kopiuj polecenie

@@ -474,8 +474,6 @@ pub struct Editor {
 pub struct Tasks {
     #[serde(rename = "each-core")]
     pub shows_each_core: bool,
-    #[serde(rename = "tree")]
-    pub is_a_tree: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]

@@ -11,12 +11,11 @@ use vde_load::{
 use vde_programs::Entry;
 
 use crate::{
-    app::Tasks,
     graph::Curve,
+    listing::listed,
     naming::Resource,
     roster::{Group, Key, Pane, Seen, Task, grouped, numbers_of},
     services::{Service, Standing},
-    tree::{as_a_tree, listed},
     words,
 };
 
@@ -368,42 +367,6 @@ fn no_process_is_lost_or_counted_twice() {
 }
 
 #[test]
-fn the_tree_shows_children_below_their_parent_until_it_is_folded() {
-    let all = [
-        process(1, 0, "init"),
-        process(5, 1, "shell"),
-        process(9, 5, "make"),
-        process(3, 1, "sound"),
-        process(2, 2, "own parent"),
-    ];
-    let processes: Vec<&Process> = all.iter().collect();
-    let ranks: HashMap<Who, usize> = HashMap::from([(all[1].who, 0), (all[3].who, 1)]);
-
-    let shown = |folded: &HashSet<Who>, sought: &str| -> Vec<(u32, usize)> {
-        let rows = if sought.is_empty() {
-            as_a_tree(&processes, &ranks, folded)
-        } else {
-            listed(&processes, &ranks, sought)
-        };
-
-        rows.into_iter()
-            .map(|row| (row.who.pid, row.depth))
-            .collect()
-    };
-
-    assert_eq!(
-        shown(&HashSet::new(), ""),
-        [(1, 0), (5, 1), (9, 2), (3, 1), (2, 0)]
-    );
-    assert_eq!(
-        shown(&HashSet::from([all[1].who]), ""),
-        [(1, 0), (5, 1), (3, 1), (2, 0)]
-    );
-    assert_eq!(shown(&HashSet::from([all[0].who]), "MAKE"), [(9, 0)]);
-    assert_eq!(shown(&HashSet::new(), "5"), [(5, 0)]);
-}
-
-#[test]
 fn a_graph_knows_what_was_at_any_moment_and_nothing_of_before_it_began() {
     let moment = |memory| vde_load::Moment {
         memory,
@@ -429,34 +392,24 @@ fn a_program_is_kept_together_by_what_the_engine_found() {
 }
 
 #[test]
-fn processes_are_listed_by_what_they_use_until_the_tree_is_asked_for() {
-    let seen = seen(Instant::now(), 0);
-    let all: Vec<&Process> = seen.processes().collect();
-    let ranks = all
-        .iter()
-        .rev()
-        .enumerate()
-        .map(|(rank, process)| (process.who, rank))
-        .collect();
-    let backwards: Vec<Who> = all.iter().rev().map(|process| process.who).collect();
-    let mut app = Tasks::default();
+fn processes_are_listed_by_what_they_use_and_found_by_name_number_and_command() {
+    let all = [
+        process(1, 0, "init"),
+        process(5, 1, "shell"),
+        process(9, 5, "make"),
+    ];
+    let ranks = HashMap::from([(all[2].who, 0), (all[1].who, 1)]);
 
-    app.ranks = ranks;
+    let found = |sought: &str| -> Vec<u32> {
+        listed(all.iter(), &ranks, sought)
+            .into_iter()
+            .map(|process| process.who.pid)
+            .collect()
+    };
 
-    let rows = app.rows_among(&all, "");
-
-    assert_eq!(
-        rows.iter().map(|row| row.who).collect::<Vec<_>>(),
-        backwards
-    );
-    assert!(rows.iter().all(|row| row.depth == 0 && !row.has_children));
-
-    app.choices.is_a_tree = true;
-
-    assert!(app.rows_among(&all, "").iter().any(|row| row.depth > 0));
-    assert!(
-        app.rows_among(&all, "fish")
-            .iter()
-            .all(|row| row.depth == 0)
-    );
+    assert_eq!(found(""), [9, 5, 1]);
+    assert_eq!(found("MAKE"), [9]);
+    assert_eq!(found("5"), [5]);
+    assert_eq!(found("/usr/bin"), [9, 5, 1]);
+    assert!(found("nothing of it").is_empty());
 }
