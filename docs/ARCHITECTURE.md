@@ -1947,8 +1947,10 @@ those in a sandbox. No keyring of another desktop is started or asked.
 - **Names of entries are not called out.** A change is told to the programs that may read the entry, and the others hear no more than its number. A
   program that was refused finds nothing, sees no entry listed and reads no name or attribute. A question that came to nothing ends with an empty result
   of the kind that was waited for, as `libsecret` waits for ever on any other.
-- **No program fills the keyring**: an entry takes at most 1 MiB, all of them 10,000 and 16 MiB, and of the sessions and questions of one program the oldest
-  go once there are too many.
+- **No program fills the keyring**: an entry takes at most 1 MiB, all of them 10,000 and 16 MiB, one program makes at most 20 of the 200 keyrings, and of
+  the sessions and questions of one program the oldest go once there are too many.
+- **A keyring is renamed or removed once the person said so**, by one question that says what would become of it. Who made it does as they like with it,
+  and removes it unasked where they may read all that is in it. `libsecret` waits some 25 s for a new name; what is said later still counts.
 - **`vde-kin` tells the programs of VDE from all others** by who started them, for the compositor, the keyring,
   `vde-notifications` and `vde-dm` alike. Only they may change
   who reads what, or see everything.

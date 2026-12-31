@@ -16,12 +16,20 @@ use crate::{
     askers::{self, Askers},
     error::{NotAsked, Refused},
     paths::{self, PROMPTS, SESSIONS},
-    safe::{Asker, Refusal, Safe},
+    safe::{Asker, Deed, Refusal, Safe},
 };
 
 pub struct Wants {
     pub program: String,
     pub items: Vec<Item>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reshaping {
+    pub program: String,
+    pub called: String,
+    pub is_empty: bool,
+    pub deed: Deed,
 }
 
 trait OfSomebody {
@@ -32,6 +40,8 @@ pub trait Asks: Send + Sync {
     fn to_open(&self, program: &str, asked: &Asked) -> Result<(), NotAsked>;
 
     fn for_leave(&self, wants: &Wants, asked: &Asked) -> Result<Option<Given>, NotAsked>;
+
+    fn to_reshape(&self, wants: &Reshaping, asked: &Asked) -> Result<bool, NotAsked>;
 }
 
 pub enum Wish {
@@ -331,19 +341,21 @@ impl Host {
                     .and_then(|()| path(paths::nowhere()))
             }
 
-            Wish::AddsARing { label, is_usual } => self
-                .does(move |safe| safe.adds_a_ring(&label, is_usual))
-                .await
-                .map_err(told)
-                .ok()
-                .and_then(|ring| path(paths::of_a_ring(&ring))),
+            Wish::AddsARing { label, is_usual } => {
+                let by = asker.program.clone();
+
+                self.does(move |safe| safe.adds_a_ring(&label, is_usual, &by))
+                    .await
+                    .map_err(told)
+                    .ok()
+                    .and_then(|ring| path(paths::of_a_ring(&ring)))
+            }
 
             Wish::RemovesTheRing(ring) => {
-                let within = self.looks(|safe| safe.within(&ring));
-
-                if !self.are_allowed(asker, &within, asked).await.is_empty() {
-                    return None;
-                }
+                self.is_let_reshape(asker, &ring, Deed::Removes, asked)
+                    .await
+                    .map_err(told)
+                    .ok()?;
 
                 self.does(move |safe| safe.removes_the_ring(&ring))
                     .await
@@ -510,6 +522,56 @@ impl Host {
         }
 
         refused
+    }
+
+    pub async fn is_let_reshape(
+        &self,
+        asker: &Asker,
+        ring: &str,
+        deed: Deed,
+        asked: &Asked,
+    ) -> Result<(), Refusal> {
+        let turn = self.turn.lock().await;
+
+        match self.looks(|safe| safe.may_reshape(ring, asker, &deed)) {
+            Err(Refusal::MustAsk) => {}
+            settled => return settled,
+        }
+
+        let wants = self.looks(|safe| {
+            safe.ring(ring).map(|known| Reshaping {
+                program: asker.program.clone(),
+                called: Some(known.label.clone())
+                    .filter(|label| !label.is_empty())
+                    .unwrap_or_else(|| ring.to_owned()),
+                is_empty: known.items.is_empty(),
+                deed,
+            })
+        })?;
+        let (questions, question) = (Arc::clone(&self.questions), asked.clone());
+
+        let answer = smol::unblock(move || questions.to_reshape(&wants, &question)).await;
+
+        drop(turn);
+
+        if asked.is_stopped() {
+            return Err(Refusal::Never);
+        }
+
+        let is_let = answer.unwrap_or_else(|error| {
+            eprintln!("vde-secrets: {error}");
+            false
+        });
+
+        if is_let {
+            return Ok(());
+        }
+
+        let (ring, asker) = (ring.to_owned(), asker.clone());
+
+        self.does(move |safe| safe.is_kept_as_it_is(&ring, &asker))
+            .await;
+        Err(Refusal::Never)
     }
 
     pub async fn waits_until_open(&self, program: &str) -> bool {

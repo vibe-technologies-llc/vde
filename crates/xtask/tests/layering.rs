@@ -191,6 +191,8 @@ const ALLOWED: Allowed<'static> = &[
             "vde-programs",
             "vde-shares",
             "vde-vault",
+            "vde-words",
+            "vde-words-build",
             "vde-work",
         ],
     ),

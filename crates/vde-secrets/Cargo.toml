@@ -16,9 +16,13 @@ vde-core.workspace = true
 vde-kin.workspace = true
 vde-programs.workspace = true
 vde-vault.workspace = true
+vde-words.workspace = true
 vde-work.workspace = true
 zbus = { workspace = true, features = ["service"] }
 zeroize.workspace = true
+
+[build-dependencies]
+vde-words-build.workspace = true
 
 [dev-dependencies]
 vde-shares.workspace = true

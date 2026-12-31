@@ -3568,6 +3568,8 @@ dependencies = [
  "vde-programs",
  "vde-shares",
  "vde-vault",
+ "vde-words",
+ "vde-words-build",
  "vde-work",
  "zbus",
  "zeroize",

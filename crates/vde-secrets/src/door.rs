@@ -112,7 +112,7 @@ pub fn answer(safe: &mut Safe, request: Request, locks_with_the_screen: fn() -> 
             .map(|item| Reply::Revealed(item.value.clone())),
 
         Request::Changes { place, change } => changed(safe, &place, change).map(|()| Reply::Done),
-        Request::AddsARing { label } => safe.adds_a_ring(&label, false).map(|_| Reply::Done),
+        Request::AddsARing { label } => safe.adds_a_ring(&label, false, "").map(|_| Reply::Done),
 
         Request::ChangesTheRing { ring, change } => match change {
             RingChange::Label(label) => safe.names_the_ring(&ring, &label),

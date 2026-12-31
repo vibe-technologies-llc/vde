@@ -37,7 +37,6 @@ the settings say so. For one in a sandbox it is a wall.
   it is instead (`shell/inhibiting.rs`, `learns_a_key`).
 - [S] What one program may hold in the compositor is bounded for surfaces and files alone. Doors for sandboxes, icons not yet given to a window (32 MiB each), the steps of a region and open
   sessions are bounded too, and a frame of `wlr-screencopy` is copied into once, as its protocol has it (`tally.rs`).
-- [S] The keyring: any program renames a keyring or removes an empty one without a question, and one alone can fill all 200 places.
 - [S] `vde-keyring` can be looked into by the person's other programs for as long as the keeper does not answer, as it opens itself to be known and closes only after an answer. It closes
   whatever comes of it (`keeper.rs`).
 - [S] A wallpaper that a program offers is copied whatever it is. Only a file, and of no more than a picture may have, and other questions do not wait for the copy (`vde-portal`, `wall.rs`).

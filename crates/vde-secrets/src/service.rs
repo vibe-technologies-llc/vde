@@ -2,6 +2,7 @@ use std::{collections::HashMap, sync::Arc};
 
 use smol::channel::Receiver;
 use vde_vault::{Attributes, Item as Kept, Place, Sealing};
+use vde_work::Asked;
 use zbus::{
     Connection, ObjectPath, OwnedObjectPath, OwnedVariant, Variant,
     connection::Builder,
@@ -12,11 +13,12 @@ use zbus::{
 };
 
 use crate::{
+    askers,
     error::{Error, Refused},
     host::{Host, Wish},
     paths::{self, ALIASES, COLLECTIONS, PROMPTS, SERVICE, SESSIONS},
     portal::{self, Portal},
-    safe::{Asker, News, Refusal},
+    safe::{Asker, Deed, News, Refusal},
 };
 
 const NAME: &str = "org.freedesktop.secrets";
@@ -90,10 +92,11 @@ impl Service {
             return Ok((there, paths::nowhere()));
         }
 
-        let wished = label.clone();
+        let asker = asker(&self.0, &header, bus).await;
+        let (wished, by) = (label.clone(), asker.program.clone());
         let made = self
             .0
-            .does(move |safe| safe.adds_a_ring(&label, is_usual))
+            .does(move |safe| safe.adds_a_ring(&label, is_usual, &by))
             .await;
 
         match made {
@@ -105,10 +108,7 @@ impl Service {
                     is_usual,
                 };
 
-                Ok((
-                    paths::nowhere(),
-                    self.0.puts_off(&asker(&self.0, &header, bus).await, wish),
-                ))
+                Ok((paths::nowhere(), self.0.puts_off(&asker, wish)))
             }
 
             Err(refusal) => Err(refusal.into()),
@@ -365,9 +365,30 @@ impl Collection {
     async fn set_label(
         &self,
         label: String,
+        #[zbus(header)] header: Option<Header<'_>>,
+        #[zbus(connection)] bus: &Connection,
         #[zbus(signal_emitter)] at: SignalEmitter<'_>,
     ) -> fdo::Result<()> {
         let ring = self.ring(at.path().as_str())?;
+        let Some(header) = header else {
+            return Err(fdo::Error::AccessDenied("nobody asks for it".to_owned()));
+        };
+        let asker = asker(&self.0, &header, bus).await;
+        let asked = Asked::default();
+        let deed = Deed::Renames(label.clone());
+
+        let is_let = self.0.is_let_reshape(&asker, &ring, deed, &asked);
+        let is_gone = async {
+            if askers::is_gone(&asker.name, bus).await.is_ok() {
+                asked.stop();
+            }
+
+            std::future::pending().await
+        };
+
+        smol::future::or(is_let, is_gone)
+            .await
+            .map_err(Refused::from)?;
 
         self.0
             .does(move |safe| safe.names_the_ring(&ring, &label))
@@ -1026,7 +1047,10 @@ mod tests {
         path::PathBuf,
         pin::Pin,
         process::{self, Child, Command, Stdio},
-        sync::Arc,
+        sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        },
         time::Duration,
     };
 
@@ -1044,9 +1068,9 @@ mod tests {
     use super::{COLLECTION, ITEM, NAME, Sent, offered, takes_its_names};
     use crate::{
         error::NotAsked,
-        host::{Asks, Host, Wants},
+        host::{Asks, Host, Reshaping, Wants},
         paths::SERVICE,
-        safe::Safe,
+        safe::{Deed, Safe},
     };
 
     struct Opens(Arc<Mutex<Safe>>);
@@ -1064,6 +1088,31 @@ mod tests {
 
         fn for_leave(&self, _: &Wants, _: &Asked) -> Result<Option<Given>, NotAsked> {
             Ok(None)
+        }
+
+        fn to_reshape(&self, _: &Reshaping, _: &Asked) -> Result<bool, NotAsked> {
+            Ok(false)
+        }
+    }
+
+    #[derive(Default)]
+    struct Answering {
+        says_yes: AtomicBool,
+        asked: Mutex<Vec<Reshaping>>,
+    }
+
+    impl Asks for Arc<Answering> {
+        fn to_open(&self, _: &str, _: &Asked) -> Result<(), NotAsked> {
+            Ok(())
+        }
+
+        fn for_leave(&self, _: &Wants, _: &Asked) -> Result<Option<Given>, NotAsked> {
+            Ok(None)
+        }
+
+        fn to_reshape(&self, wants: &Reshaping, _: &Asked) -> Result<bool, NotAsked> {
+            self.asked.lock().push(wants.clone());
+            Ok(self.says_yes.load(Ordering::Relaxed))
         }
     }
 
@@ -1172,6 +1221,10 @@ mod tests {
         fn for_leave(&self, _: &Wants, _: &Asked) -> Result<Option<Given>, NotAsked> {
             Ok(None)
         }
+
+        fn to_reshape(&self, _: &Reshaping, _: &Asked) -> Result<bool, NotAsked> {
+            Ok(false)
+        }
     }
 
     struct Served {
@@ -1182,7 +1235,7 @@ mod tests {
     }
 
     impl Served {
-        fn new(name: &str, asks: fn(Arc<Mutex<Safe>>) -> Arc<dyn Asks>) -> Self {
+        fn new(name: &str, asks: impl FnOnce(Arc<Mutex<Safe>>) -> Arc<dyn Asks>) -> Self {
             let folder = env::temp_dir().join(format!("vde-secrets-{name}-{}", process::id()));
             let safe = Arc::new(Mutex::new(Safe::at(folder.join("secrets")).unwrap()));
             let news = safe.lock().listens();
@@ -1665,6 +1718,69 @@ mod tests {
             assert!(is_dismissed);
             assert!(Vec::<OwnedObjectPath>::try_from(result).unwrap().is_empty());
         });
+    }
+
+    #[test]
+    fn a_keyring_is_renamed_or_removed_only_once_the_person_said_so() {
+        let answering = Arc::<Answering>::default();
+        let asks = Arc::clone(&answering);
+        let served = Served::new("reshaped", move |_| Arc::new(asks));
+        let bus = served.keyring.bus().clone();
+        let usual = format!("{SERVICE}/collection/{USUAL}");
+
+        opened(&served.safe);
+
+        let work = served.safe.lock().adds_a_ring("Work", false, "").unwrap();
+        let work_at = format!("{SERVICE}/collection/{work}");
+        let renames = || {
+            block_on(bus.call_method(
+                None::<&str>,
+                usual.as_str(),
+                Some("org.freedesktop.DBus.Properties"),
+                "Set",
+                &(COLLECTION, "Label", Variant::from("Mine now")),
+            ))
+        };
+        let called = || served.safe.lock().ring(USUAL).unwrap().label.clone();
+        let removes = || {
+            block_on(async {
+                let deleted = asked(&bus, &work_at, "Collection.Delete", ()).await;
+                let prompt: OwnedObjectPath = deleted.body().deserialize().unwrap();
+                let mut heard = MessageStream::from(&bus);
+
+                asked(&bus, prompt.as_str(), "Prompt.Prompt", ("",)).await;
+                heard_until_quiet(&mut heard).await;
+            });
+        };
+
+        assert!(renames().is_err());
+        assert!(renames().is_err());
+        assert_eq!(called(), "");
+        assert_eq!(answering.asked.lock().len(), 1);
+
+        removes();
+
+        assert!(served.safe.lock().has_the_ring(&work));
+        assert_eq!(answering.asked.lock().len(), 2);
+
+        answering.says_yes.store(true, Ordering::Relaxed);
+        served.safe.lock().is_gone("next to us");
+
+        assert!(renames().is_ok());
+        assert_eq!(called(), "Mine now");
+
+        removes();
+
+        assert!(!served.safe.lock().has_the_ring(&work));
+
+        let asked = answering.asked.lock();
+
+        assert_eq!(asked.len(), 4);
+        assert_eq!(asked[0].deed, Deed::Renames("Mine now".to_owned()));
+        assert_eq!(
+            (asked[3].called.as_str(), asked[3].is_empty, &asked[3].deed),
+            ("Work", true, &Deed::Removes)
+        );
     }
 
     #[test]

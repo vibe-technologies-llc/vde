@@ -29,6 +29,7 @@ pub struct Ring {
     pub label: String,
     pub made: u64,
     pub changed: u64,
+    pub by: String,
     pub items: Vec<Item>,
 }
 
@@ -133,7 +134,7 @@ impl Content {
             })
     }
 
-    pub fn adds_a_ring(&mut self, label: String, now: u64) -> &Ring {
+    pub fn adds_a_ring(&mut self, label: String, by: String, now: u64) -> &Ring {
         let id = format!("ring{}", self.numbered().0);
 
         self.rings.push(Ring {
@@ -141,6 +142,7 @@ impl Content {
             label,
             made: now,
             changed: now,
+            by,
             items: Vec::new(),
         });
         &self.rings[self.rings.len() - 1]
@@ -247,7 +249,7 @@ impl Content {
                 .collect();
             let to = match there {
                 Some(known) => known.id.clone(),
-                None => self.adds_a_ring(ring.label, now).id.clone(),
+                None => self.adds_a_ring(ring.label, ring.by, now).id.clone(),
             };
 
             for item in missing {
@@ -530,7 +532,10 @@ mod tests {
         let kept = content.keeps(USUAL, item("ada", b"new"), true, 1).unwrap();
         let mut copy = Content::default();
 
-        let work = copy.adds_a_ring("Work".to_owned(), 1).id.clone();
+        let work = copy
+            .adds_a_ring("Work".to_owned(), "/usr/bin/git".to_owned(), 1)
+            .id
+            .clone();
 
         copy.keeps(USUAL, item("ada", b"old"), true, 1).unwrap();
         copy.keeps(USUAL, item("ben", b"2"), true, 1).unwrap();
@@ -543,6 +548,7 @@ mod tests {
         assert_eq!(content.item(kept).unwrap().value.reveal(), b"new");
         assert_eq!(content.rings.len(), 2);
         assert_eq!(content.rings[1].label, "Work");
+        assert_eq!(content.rings[1].by, "/usr/bin/git");
     }
 
     #[test]
@@ -562,7 +568,10 @@ mod tests {
     fn a_ring_goes_with_all_it_holds_and_is_the_usual_one_no_more() {
         let mut content = Content::default();
 
-        let work = content.adds_a_ring("Work".to_owned(), 5).id.clone();
+        let work = content
+            .adds_a_ring("Work".to_owned(), String::new(), 5)
+            .id
+            .clone();
 
         content.keeps(&work, item("ada", b"1"), true, 6).unwrap();
         content.usual = work.clone();
