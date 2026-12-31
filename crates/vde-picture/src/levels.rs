@@ -1,9 +1,8 @@
 use std::iter;
 
-use vde_color::Colours;
-use vde_core::{Bytes, Picture, Pixels, Size};
+use vde_core::{Bytes, Picture, Pixels, Size, Written};
 
-use crate::read::length_of;
+use crate::{deep::Halver, read::length_of};
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Layout {
@@ -50,7 +49,7 @@ impl Layout {
             .sum()
     }
 
-    pub(crate) fn halve_through(&self, large: &mut [u8], kept: &mut [u8]) {
+    pub(crate) fn halve_through(&self, large: &mut [u8], kept: &mut [u8], written: Written) {
         let (large_sizes, kept_sizes) = self.sizes.split_at(self.left_out);
         let mut levels: Vec<&mut [u8]> = Vec::with_capacity(self.sizes.len());
 
@@ -63,6 +62,11 @@ impl Layout {
             }
         }
 
+        let halver = match written {
+            Written::InTenBits(deep) if levels.len() > 1 => Some(Halver::of(&deep.colours)),
+            _ => None,
+        };
+
         for below in 1..levels.len() {
             let (above, rest) = levels.split_at_mut(below);
             let source = Pixels {
@@ -70,16 +74,19 @@ impl Layout {
                 bytes: &*above[below - 1],
             };
 
-            source.halved_into(rest[0]);
+            match &halver {
+                Some(halver) => halver.halve(&source, rest[0]),
+                None => source.halved_into(rest[0]),
+            }
         }
     }
 
-    pub(crate) fn large_in(&self, room: &Bytes, colours: Option<Colours>) -> Option<Vec<Picture>> {
-        cut_into(&self.sizes[..self.left_out], room, colours)
+    pub(crate) fn large_in(&self, room: &Bytes, written: Written) -> Option<Vec<Picture>> {
+        cut_into(&self.sizes[..self.left_out], room, written)
     }
 
-    pub(crate) fn kept_in(&self, room: &Bytes, colours: Option<Colours>) -> Option<Vec<Picture>> {
-        cut_into(&self.sizes[self.left_out..], room, colours)
+    pub(crate) fn kept_in(&self, room: &Bytes, written: Written) -> Option<Vec<Picture>> {
+        cut_into(&self.sizes[self.left_out..], room, written)
     }
 }
 
@@ -88,12 +95,14 @@ pub fn halvings(pixels: Pixels) -> Vec<Picture> {
     let mut room = pixels.bytes;
 
     room.resize(layout.kept_length(), 0);
-    layout.halve_through(&mut [], &mut room);
+    layout.halve_through(&mut [], &mut room, Written::default());
 
-    layout.kept_in(&Bytes::from(room), None).unwrap_or_default()
+    layout
+        .kept_in(&Bytes::from(room), Written::default())
+        .unwrap_or_default()
 }
 
-fn cut_into(sizes: &[Size], room: &Bytes, colours: Option<Colours>) -> Option<Vec<Picture>> {
+fn cut_into(sizes: &[Size], room: &Bytes, written: Written) -> Option<Vec<Picture>> {
     let mut start = 0;
 
     sizes
@@ -108,14 +117,14 @@ fn cut_into(sizes: &[Size], room: &Bytes, colours: Option<Colours>) -> Option<Ve
                 bytes: room.part(part)?,
             };
 
-            Some(Picture::written_in(pixels, colours))
+            Some(Picture::written_in(pixels, written))
         })
         .collect()
 }
 
 #[cfg(test)]
 mod tests {
-    use vde_core::{Pixels, Size};
+    use vde_core::{Pixels, Size, Written};
 
     use super::{Layout, halvings};
 
@@ -137,7 +146,7 @@ mod tests {
         let mut kept = vec![0; layout.kept_length()];
 
         large.resize(layout.large_length(), 0);
-        layout.halve_through(&mut large, &mut kept);
+        layout.halve_through(&mut large, &mut kept, Written::default());
 
         let levels = halvings(pixels.clone());
         let joined: Vec<u8> = levels

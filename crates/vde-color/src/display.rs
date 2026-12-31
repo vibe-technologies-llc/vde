@@ -51,10 +51,14 @@ impl Display {
     }
 
     pub const fn linear(primaries: Primaries) -> Self {
+        Self::linear_up_to(primaries, f64::INFINITY)
+    }
+
+    pub const fn linear_up_to(primaries: Primaries, most_light: f64) -> Self {
         Self {
             primaries,
             transfer: Transfer::Linear,
-            most_nits: Self::NITS_WITHOUT_HDR,
+            most_nits: Self::NITS_WITHOUT_HDR * most_light,
             least_nits: Self::DARKEST_WITHOUT_HDR,
             panel: primaries,
             white: None,
@@ -215,7 +219,7 @@ impl Display {
     pub fn room(&self) -> f64 {
         match self.transfer {
             Transfer::Pq { white_nits } => (self.most_nits / white_nits).max(1.0),
-            Transfer::Linear => f64::INFINITY,
+            Transfer::Linear => (self.most_nits / Self::NITS_WITHOUT_HDR).max(1.0),
             Transfer::Srgb | Transfer::Gamma(_) | Transfer::Table(_) => 1.0,
         }
     }

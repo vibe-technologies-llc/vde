@@ -2,7 +2,7 @@ use std::{collections::VecDeque, time::Duration};
 
 use crate::{
     described::{NITS_OF_A_WHITE, PQ_PEAK_NITS},
-    transfer::pq_decoded,
+    transfer::{pq_decoded, pq_encoded},
 };
 
 pub const LIGHT_STEPS: usize = 512;
@@ -25,6 +25,18 @@ pub struct FollowedLight {
 
 impl LightCounts {
     pub const fn new(counts: Box<[u32; LIGHT_STEPS]>) -> Self {
+        Self(counts)
+    }
+
+    pub fn of(lights: impl IntoIterator<Item = f64>) -> Self {
+        let mut counts = Box::new([0; LIGHT_STEPS]);
+
+        for light in lights {
+            let signal = pq_encoded(light * NITS_OF_A_WHITE / PQ_PEAK_NITS);
+
+            counts[((signal * LIGHT_STEPS as f64) as usize).min(LIGHT_STEPS - 1)] += 1;
+        }
+
         Self(counts)
     }
 

@@ -234,7 +234,7 @@ impl Canvas {
 
     fn attach(&self, buffer: &Buffer) {
         if let Some(painted) = &self.painted {
-            painted.describes(buffer.is_linear_light);
+            painted.describes(buffer.light);
         }
 
         self.surface.attach(Some(&buffer.raw), 0, 0);

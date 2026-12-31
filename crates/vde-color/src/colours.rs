@@ -13,16 +13,24 @@ pub struct Colours {
 
 impl Colours {
     pub fn are_plausible(&self) -> bool {
+        self.have_plausible_corners() && is_a_curve_of_a_picture(self.signal)
+    }
+
+    pub fn are_plausible_in_ten_bits(&self) -> bool {
+        self.have_plausible_corners()
+            && (self.signal.is_hdr() || is_a_curve_of_a_picture(self.signal))
+    }
+
+    fn have_plausible_corners(&self) -> bool {
         self.primaries.are_plausible()
             && self.primaries.conversion_to(&Primaries::WORKING).is_some()
-            && is_a_curve_of_a_picture(self.signal)
     }
 
     pub fn described(&self) -> Described {
         Described {
             primaries: self.primaries,
             signal: self.signal,
-            nits: Signal::Srgb.usual_nits(),
+            nits: self.signal.usual_nits(),
             brightest: None,
             target: None,
         }
@@ -169,6 +177,7 @@ mod tests {
             Signal::Table([[0; TABLE_POINTS]; 3]),
         ] {
             assert!(!of(hostile).are_plausible(), "{hostile:?}");
+            assert_eq!(of(hostile).are_plausible_in_ten_bits(), hostile.is_hdr());
         }
 
         let nowhere = Colours {
@@ -183,5 +192,6 @@ mod tests {
         };
 
         assert!(!nowhere.are_plausible());
+        assert!(!nowhere.are_plausible_in_ten_bits());
     }
 }

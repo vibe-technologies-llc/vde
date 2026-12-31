@@ -54,6 +54,24 @@ impl Scratch {
         path
     }
 
+    pub fn deep_picture(&self, name: &str, (width, height): (u32, u32)) -> PathBuf {
+        let path = self.at(name);
+        let samples: Vec<u8> = (0..width * height)
+            .flat_map(|at| (at as u16).wrapping_mul(7).to_be_bytes())
+            .collect();
+
+        let mut encoder = png::Encoder::new(File::create(&path).unwrap(), width, height);
+
+        encoder.set_color(png::ColorType::Grayscale);
+        encoder.set_depth(png::BitDepth::Sixteen);
+        encoder
+            .write_header()
+            .unwrap()
+            .write_image_data(&samples)
+            .unwrap();
+        path
+    }
+
     pub fn raw(&self, name: &str, (width, height): (i32, i32)) -> PathBuf {
         const HEADER: u32 = 8;
         const LONG: u16 = 4;

@@ -8,7 +8,7 @@ use std::{
 };
 
 use vde_color::Colours;
-use vde_core::{Bytes, Maps, Picture, Pixels, Size};
+use vde_core::{Bytes, Maps, Picture, Pixels, Size, Written};
 
 use crate::{
     cutting::Grid,
@@ -17,12 +17,12 @@ use crate::{
     look::{Found, looked_into},
     outside::{
         Call, LARGEST_SIDE, OUTSIDE, Order, Outside, Purpose, Said, Shape,
-        colours::{MOST_BYTES_OF_COLOURS, read_back, written},
+        colours::{MOST_BYTES_OF_COLOURS, all_of, deep_in, read_back},
         hand_over, hears_said,
         room::{Held, Room},
         telling::followed_by,
     },
-    read::{MOST_BYTES, decoded_into, length_of, opened, owned, sized, whole},
+    read::{Keeps, MOST_BYTES, decoded_into, length_of, opened, owned, sized, whole},
     turn::Turn,
 };
 
@@ -61,10 +61,10 @@ impl Laid {
         Some(Seen {
             size: self.size,
             large: match large {
-                Some(large) => self.layout.large_in(large, self.found.colours)?,
+                Some(large) => self.layout.large_in(large, self.found.written)?,
                 None => Vec::new(),
             },
-            kept: self.layout.kept_in(kept, self.found.colours)?,
+            kept: self.layout.kept_in(kept, self.found.written)?,
             is_moving: self.found.is_moving,
             grid: self.found.grid,
             is_only_looked_at: self.found.is_only_looked_at,
@@ -144,7 +144,8 @@ impl Outside {
             return Ok(None);
         };
 
-        let colours = colours_told(talk, said, wanted.with_colours, until)?;
+        let keeps = Keeps::colours_and_depth(wanted.with_colours);
+        let written = told_to_be_written(talk, said, keeps, until)?;
 
         let layout = Layout::of(size, wanted.apart, said.is_moving);
         let kept = kept.lent(layout.kept_length(), self.maps)?;
@@ -158,7 +159,7 @@ impl Outside {
         let laid = Laid {
             layout,
             found: Found {
-                colours,
+                written,
                 is_moving: said.is_moving,
                 grid,
                 is_only_looked_at: said.is_only_looked_at,
@@ -185,24 +186,33 @@ impl Outside {
         let Some((size, _)) = checked(said)? else {
             return Ok(None);
         };
-        let colours = colours_told(talk, said, with_colours, until)?;
+        let written = told_to_be_written(talk, said, Keeps::colours(with_colours), until)?;
         let bytes = room.lent(length_of(size), self.maps)?;
 
-        Ok(Some(Picture::written_in(Pixels { size, bytes }, colours)))
+        Ok(Some(Picture::written_in(Pixels { size, bytes }, written)))
     }
 }
 
-fn colours_told(
+fn told_to_be_written(
     talk: &UnixStream,
     said: Said,
-    with_colours: bool,
+    keeps: Keeps,
     until: Instant,
-) -> io::Result<Option<Colours>> {
+) -> io::Result<Written> {
     let told = followed_by(talk, said, MOST_BYTES_OF_COLOURS, until)?;
 
-    Ok(read_back(&told)
+    if said.is_deep {
+        return deep_in(&told)
+            .filter(|_| keeps == Keeps::ColoursAndDepth && !said.is_moving)
+            .map(Written::InTenBits)
+            .ok_or_else(|| io::ErrorKind::InvalidData.into());
+    }
+
+    let colours = read_back(&told)
         .filter(Colours::are_plausible)
-        .filter(|_| with_colours))
+        .filter(|_| keeps != Keeps::NothingOfItsOwn);
+
+    Ok(Written::InEightBits(colours))
 }
 
 pub fn seen(path: &Path, wanted: Wanted, call: &Call) -> Result<Seen> {
@@ -221,13 +231,14 @@ pub fn read_outside(path: &Path, side: u32, with_colours: bool) -> Result<Pictur
 
             let bytes = whole(file, path, length, MOST_BYTES)?;
 
-            let (pixels, colours) = decoded_into(&bytes, side, with_colours, owned)?;
+            let (pixels, written) =
+                decoded_into(&bytes, side, Keeps::colours(with_colours), owned)?;
             let pixels = Pixels {
                 size: pixels.size,
                 bytes: Bytes::from(pixels.bytes),
             };
 
-            Ok(Picture::written_in(pixels, colours))
+            Ok(Picture::written_in(pixels, written))
         }
     }
 }
@@ -259,12 +270,13 @@ pub(super) fn looked(
         |(Laid { found, size, .. }, large, kept)| {
             drop((large, kept));
 
-            told = found.colours.as_ref().map(written).unwrap_or_default();
+            told = all_of(&found.written);
 
             Said {
                 length: told.len() as u64,
                 is_moving: found.is_moving,
                 is_only_looked_at: found.is_only_looked_at,
+                is_deep: matches!(found.written, Written::InTenBits(_)),
                 grid: found.grid.map(|grid| {
                     let (block, turn) = grid.parts();
 
@@ -288,7 +300,7 @@ pub(super) fn read(
     maps: &dyn Maps,
 ) -> io::Result<()> {
     let decoded = whole(picture, Path::new(""), order.length, MOST_BYTES).and_then(|bytes| {
-        decoded_into(&bytes, order.side, with_colours, |size| {
+        decoded_into(&bytes, order.side, Keeps::colours(with_colours), |size| {
             Held::in_room(room, length_of(size), maps)
         })
     });
@@ -296,8 +308,8 @@ pub(super) fn read(
 
     let said = decoded.map_or_else(
         |_| Said::default(),
-        |(pixels, colours)| {
-            told = colours.as_ref().map(written).unwrap_or_default();
+        |(pixels, written)| {
+            told = all_of(&written);
 
             Said {
                 length: told.len() as u64,
@@ -376,7 +388,7 @@ fn laid_out<Held: DerefMut<Target = [u8]>>(
         (other, pixels.bytes)
     };
 
-    layout.halve_through(&mut large, &mut kept);
+    layout.halve_through(&mut large, &mut kept, found.written);
 
     let laid = Laid {
         layout,

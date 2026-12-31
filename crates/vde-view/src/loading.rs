@@ -76,7 +76,7 @@ impl Shown {
         let halvings: Arc<[Picture]> = self
             .halvings
             .iter()
-            .map(|level| in_the_colours_of(level, side.applied(level)))
+            .map(|level| written_like(level, side.applied(level)))
             .collect();
 
         Self {
@@ -347,7 +347,7 @@ fn cut_up(levels: &[Picture]) -> Vec<Piece> {
                 .iter()
                 .enumerate()
                 .map(|(halved, level)| {
-                    in_the_colours_of(level, level.cut(halved_so_often(at, halved, level.size)))
+                    written_like(level, level.cut(halved_so_often(at, halved, level.size)))
                 })
                 .collect();
 
@@ -356,13 +356,13 @@ fn cut_up(levels: &[Picture]) -> Vec<Piece> {
         .collect()
 }
 
-fn in_the_colours_of(level: &Picture, Pixels { size, bytes }: Pixels) -> Picture {
+fn written_like(level: &Picture, Pixels { size, bytes }: Pixels) -> Picture {
     let pixels = Pixels {
         size,
         bytes: Bytes::from(bytes),
     };
 
-    Picture::written_in(pixels, level.colours())
+    Picture::written_in(pixels, level.written())
 }
 
 fn halved_so_often(at: Rect, halved: usize, within: Size) -> Rect {
@@ -506,6 +506,46 @@ mod tests {
                 .halvings
                 .iter()
                 .all(|level| level.colours() == colours)
+        );
+    }
+
+    #[test]
+    fn a_deep_picture_stays_deep_in_every_piece_and_when_it_is_turned() {
+        let scratch = Scratch::new("deep");
+        let path = scratch.deep_picture("deep.png", (2 * LEAST_LONG as u32 + 100, 300));
+
+        let (loader, heard) = loader();
+
+        loader.want(vec![path.clone()]);
+        next(&heard);
+        next(&heard);
+
+        let Some(Held::Shown(shown)) = loader.held(&path) else {
+            panic!("nothing is shown");
+        };
+        let written = shown.halvings[0].written();
+        let pieces = loader.closer(&path).unwrap();
+
+        assert!(shown.halvings[0].is_deep() && !shown.is_see_through);
+        assert!(
+            pieces
+                .iter()
+                .flat_map(|piece| piece.halvings.iter())
+                .all(|level| level.written() == written)
+        );
+
+        loader.is_being_turned(&path, Side::Right);
+
+        let Some(Held::Shown(turned)) = loader.held(&path) else {
+            panic!("nothing is shown");
+        };
+
+        assert_eq!(turned.size.height, shown.size.width);
+        assert!(
+            turned
+                .halvings
+                .iter()
+                .all(|level| level.written() == written)
         );
     }
 

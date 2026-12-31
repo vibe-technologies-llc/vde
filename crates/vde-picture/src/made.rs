@@ -376,3 +376,32 @@ pub(crate) fn still_webp(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
         .unwrap();
     bytes
 }
+
+pub(crate) fn sixteen_bit_png(
+    (width, height): (u32, u32),
+    extra: &[([u8; 4], Vec<u8>)],
+    colour_of: impl Fn(u32, u32) -> Vec<u16>,
+) -> Vec<u8> {
+    let kind = match colour_of(0, 0).len() {
+        1 => 0,
+        2 => 4,
+        3 => 2,
+        _ => 6,
+    };
+    let rows: Vec<u8> = (0..height)
+        .flat_map(|y| {
+            let samples = (0..width).flat_map(|x| colour_of(x, y));
+
+            [vec![0], samples.flat_map(u16::to_be_bytes).collect()].concat()
+        })
+        .collect();
+
+    png_of(
+        &[
+            &[png_header(width, height, 16, kind)][..],
+            extra,
+            &[(*b"IDAT", zlib(&rows)), (*b"IEND", Vec::new())],
+        ]
+        .concat(),
+    )
+}

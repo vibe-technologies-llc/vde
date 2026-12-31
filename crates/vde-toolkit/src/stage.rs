@@ -4,16 +4,25 @@ use std::{
 };
 
 use vde_core::Size;
-use vde_render::{Depth, Framed, Renderer, Scene, Sketched};
-use vde_wayland::{Canvas, Shown, is_ready};
+use vde_render::{Framed, Renderer, Scene, Sketched};
+use vde_wayland::{Brightness, Canvas, Shown, is_ready};
 use vde_widgets::{GrowsFrom, Moment, Mover, Shape, Stand, Tiles};
 
-use crate::{error::Result, sheets::Sheets};
+use crate::{
+    error::Result,
+    sheets::{Asked, Sheets},
+};
 
 struct Drawing {
     at: usize,
     done: Option<OwnedFd>,
     shown: Shown,
+}
+
+struct Showing {
+    takes_linear_light: bool,
+    shows_more_than_srgb: bool,
+    light: Brightness,
 }
 
 pub struct Picture<'a> {
@@ -112,12 +121,19 @@ impl Stage {
             shown,
         } = picture;
 
-        let depth = depth_of(shapes, wire.shows_more_than_srgb());
+        let asked = asked_for(
+            shapes,
+            &Showing {
+                takes_linear_light: wire.takes_linear_light(),
+                shows_more_than_srgb: wire.shows_more_than_srgb(),
+                light: wire.light_shown(),
+            },
+        );
 
         if self
             .sheets
             .as_ref()
-            .is_some_and(|sheets| sheets.size != size || sheets.asked != depth)
+            .is_some_and(|sheets| sheets.size != size || sheets.asked != asked)
         {
             self.former.extend(self.sheets.take());
         }
@@ -126,7 +142,7 @@ impl Stage {
             Some(sheets) => sheets,
             None => self
                 .sheets
-                .insert(Sheets::new(renderer, wire, size, self.format, depth)?),
+                .insert(Sheets::new(renderer, wire, size, self.format, asked)?),
         };
 
         if !sheets.has_a_free_one() {
@@ -185,26 +201,34 @@ impl Stage {
     }
 }
 
-fn depth_of(shapes: &[Shape], shows_more_than_srgb: bool) -> Depth {
-    let reaches_past_srgb = |shape: &Shape| matches!(shape, Shape::Picture { picture, .. } if picture.colours().is_some());
+fn asked_for(shapes: &[Shape], showing: &Showing) -> Asked {
+    let needs_more = |shape: &Shape| match shape {
+        Shape::Picture { picture, .. } if picture.is_deep() => showing.takes_linear_light,
 
-    if shows_more_than_srgb && shapes.iter().any(reaches_past_srgb) {
-        Depth::Half
+        Shape::Picture { picture, .. } => {
+            showing.shows_more_than_srgb && picture.colours().is_some()
+        }
+
+        _ => false,
+    };
+
+    if shapes.iter().any(needs_more) {
+        Asked::InLight(showing.light)
     } else {
-        Depth::Eight
+        Asked::Plain
     }
 }
 
 #[cfg(test)]
 mod tests {
     use vde_color::{Colours, Primaries, Signal};
-    use vde_core::{Bytes, Picture, Pixels, Size};
-    use vde_render::Depth;
+    use vde_core::{Bytes, Deep, Picture, Pixels, Size, Written};
+    use vde_wayland::Brightness;
     use vde_widgets::{Rect, Shape};
 
-    use super::depth_of;
+    use super::{Asked, Showing, asked_for};
 
-    fn shown(colours: Option<Colours>) -> Shape {
+    fn shown(written: impl Into<Written>) -> Shape {
         let pixels = Pixels {
             size: Size {
                 width: 1,
@@ -215,8 +239,16 @@ mod tests {
 
         Shape::Picture {
             rect: Rect::new(0.0, 0.0, 1.0, 1.0),
-            picture: Picture::written_in(pixels, colours),
+            picture: Picture::written_in(pixels, written),
             opacity: 1.0,
+        }
+    }
+
+    fn on_a_screen(takes_linear_light: bool, shows_more_than_srgb: bool) -> Showing {
+        Showing {
+            takes_linear_light,
+            shows_more_than_srgb,
+            light: Brightness::UP_TO_WHITE,
         }
     }
 
@@ -229,9 +261,26 @@ mod tests {
         let wide = [shown(None), shown(Some(in_display_p3))];
         let usual = [shown(None)];
 
-        assert_eq!(depth_of(&wide, true), Depth::Half);
-        assert_eq!(depth_of(&wide, false), Depth::Eight);
-        assert_eq!(depth_of(&usual, true), Depth::Eight);
-        assert_eq!(depth_of(&[], true), Depth::Eight);
+        let in_light = Asked::InLight(Brightness::UP_TO_WHITE);
+
+        assert_eq!(asked_for(&wide, &on_a_screen(true, true)), in_light);
+        assert_eq!(asked_for(&wide, &on_a_screen(true, false)), Asked::Plain);
+        assert_eq!(asked_for(&usual, &on_a_screen(true, true)), Asked::Plain);
+        assert_eq!(asked_for(&[], &on_a_screen(true, true)), Asked::Plain);
+    }
+
+    #[test]
+    fn a_deep_picture_is_in_half_floats_wherever_the_compositor_takes_them() {
+        let deep = [shown(Written::InTenBits(Deep {
+            colours: Colours {
+                primaries: Primaries::BT709,
+                signal: Signal::REFERENCE,
+            },
+            most_light: 1.0,
+        }))];
+        let in_light = Asked::InLight(Brightness::UP_TO_WHITE);
+
+        assert_eq!(asked_for(&deep, &on_a_screen(true, false)), in_light);
+        assert_eq!(asked_for(&deep, &on_a_screen(false, false)), Asked::Plain);
     }
 }

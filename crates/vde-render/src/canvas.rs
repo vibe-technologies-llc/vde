@@ -313,7 +313,7 @@ impl Canvas {
             .flatten()
             .filter_map(|shape| match shape {
                 Shape::Picture { picture, .. } => {
-                    let colours = self.colours_of(&picture.colours()?.described())?;
+                    let colours = self.colours_of(&picture.described()?)?;
 
                     Some((picture.number(), colours))
                 }

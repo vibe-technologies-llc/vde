@@ -1,8 +1,13 @@
 use std::array;
 
 use vde_color::{Chromaticity, Colours, Parametric, Primaries, Signal, TABLE_POINTS};
+use vde_core::{Deep, Written};
 
-pub(super) const MOST_BYTES_OF_COLOURS: u64 = 1 + 8 * 8 + 3 * 2 * TABLE_POINTS as u64;
+pub(super) const MOST_BYTES_OF_COLOURS: u64 =
+    BYTES_OF_THE_LIGHT as u64 + 1 + 8 * 8 + 3 * 2 * TABLE_POINTS as u64;
+
+const BYTES_OF_THE_LIGHT: usize = 8;
+const MOST_LIGHT_OF_ANY: f64 = 50.0;
 
 const SRGB: u8 = 0;
 const LINEAR: u8 = 1;
@@ -11,6 +16,31 @@ const PARAMETRIC: u8 = 3;
 const TABLE: u8 = 4;
 const PQ: u8 = 5;
 const HLG: u8 = 6;
+
+pub(super) fn all_of(told: &Written) -> Vec<u8> {
+    match told {
+        Written::InEightBits(colours) => colours.as_ref().map(written).unwrap_or_default(),
+
+        Written::InTenBits(Deep {
+            colours,
+            most_light,
+        }) => [&most_light.to_ne_bytes()[..], &written(colours)].concat(),
+    }
+}
+
+pub(super) fn deep_in(told: &[u8]) -> Option<Deep> {
+    let (light, colours) = told.split_first_chunk::<BYTES_OF_THE_LIGHT>()?;
+
+    let deep = Deep {
+        colours: read_back(colours)?,
+        most_light: f64::from_ne_bytes(*light),
+    };
+
+    let is_believed = deep.colours.are_plausible_in_ten_bits()
+        && (1.0..=MOST_LIGHT_OF_ANY).contains(&deep.most_light);
+
+    is_believed.then_some(deep)
+}
 
 pub(super) fn written(colours: &Colours) -> Vec<u8> {
     let Primaries {
@@ -148,8 +178,46 @@ fn taken<const N: usize>(rest: &mut &[u8]) -> Option<[u8; N]> {
 #[cfg(test)]
 mod tests {
     use vde_color::{Colours, Parametric, Primaries, Signal, TABLE_POINTS};
+    use vde_core::{Deep, Written};
 
-    use super::{MOST_BYTES_OF_COLOURS, read_back, written};
+    use super::{MOST_BYTES_OF_COLOURS, all_of, deep_in, read_back, written};
+
+    #[test]
+    fn the_light_of_a_deep_picture_is_told_beside_its_colours_and_believed_only_if_it_can_be() {
+        let deep = |signal, most_light| Deep {
+            colours: Colours {
+                primaries: Primaries::BT2020,
+                signal,
+            },
+            most_light,
+        };
+        let told_back = |deep| deep_in(&all_of(&Written::InTenBits(deep)));
+
+        for fine in [
+            deep(Signal::Pq, 10_000.0 / 203.0),
+            deep(Signal::Hlg, 1.0),
+            deep(
+                Signal::Table([std::array::from_fn(|at| at as u16 * 1000); 3]),
+                1.0,
+            ),
+        ] {
+            assert_eq!(told_back(fine), Some(fine));
+            assert!(all_of(&Written::InTenBits(fine)).len() as u64 <= MOST_BYTES_OF_COLOURS);
+        }
+
+        for hostile in [
+            deep(Signal::Pq, f64::NAN),
+            deep(Signal::Pq, f64::INFINITY),
+            deep(Signal::Pq, 0.0),
+            deep(Signal::Pq, 1e9),
+            deep(Signal::Gamma(-1.0), 1.0),
+        ] {
+            assert_eq!(told_back(hostile), None, "{hostile:?}");
+        }
+
+        assert_eq!(deep_in(&[]), None);
+        assert_eq!(deep_in(&[0; 8]), None);
+    }
 
     #[test]
     fn colours_are_read_back_as_they_were_written_and_nothing_cut_or_longer_is() {

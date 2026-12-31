@@ -7,7 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use vde_core::{Maps, Picture, Pixels, Size};
+use vde_core::{Maps, Picture, Pixels, Size, Written};
 
 use crate::{
     error::{Error, Result},
@@ -130,7 +130,7 @@ impl Apart {
         let layout = Layout::of(self.size, i32::MAX, true);
         let bytes = room.lent(layout.kept_length(), self.outside.maps)?;
 
-        layout.kept_in(&bytes, None).ok_or_else(lies)
+        layout.kept_in(&bytes, Written::default()).ok_or_else(lies)
     }
 
     fn failed(&self) -> Error {
@@ -256,7 +256,7 @@ impl Played {
                 let mut kept = maps.filled(room, layout.kept_length())?;
 
                 kept[..standing.bytes.len()].copy_from_slice(&standing.bytes);
-                layout.halve_through(&mut [], &mut kept);
+                layout.halve_through(&mut [], &mut kept, Written::default());
 
                 Said::made(standing.size)
             }

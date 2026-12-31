@@ -46,7 +46,7 @@ mod window;
 pub use crate::{
     asked_keys::{AskedKey, AskedKeys, Listening},
     awake::{Awake, lock_the_session, rest_the_screens, wake_the_screens},
-    buffer::Buffer,
+    buffer::{Brightness, Buffer},
     canvas::{Canvas, Margins, Shown},
     carrying::{Carried, Carrier, Dragged, Hung},
     casting::{

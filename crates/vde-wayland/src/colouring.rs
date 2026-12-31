@@ -1,7 +1,4 @@
-use std::sync::{
-    Arc, OnceLock,
-    atomic::{AtomicBool, Ordering},
-};
+use std::sync::{Arc, OnceLock};
 
 use parking_lot::Mutex;
 use vde_color::{Chromaticity, Primaries};
@@ -17,7 +14,7 @@ use wayland_protocols::wp::color_management::v1::client::{
     wp_image_description_v1::{self, WpImageDescriptionV1},
 };
 
-use crate::{event::Event, hearing::Globals, state::State};
+use crate::{buffer::Brightness, event::Event, hearing::Globals, state::State};
 
 pub const LINEAR_LIGHT: Primaries = Primaries::BT2020;
 
@@ -41,13 +38,22 @@ struct Offered {
     is_parametric: bool,
     curve: Option<Curve>,
     corners: Option<Corners>,
+    has_a_target: bool,
+    goes_past_white: bool,
+}
+
+#[derive(Debug)]
+struct Bright {
+    light: Brightness,
+    linear: WpImageDescriptionV1,
 }
 
 #[derive(Debug)]
 pub(crate) struct Painted {
     surface: WpColorManagementSurfaceV1,
     linear: OnceLock<WpImageDescriptionV1>,
-    is_linear: AtomicBool,
+    bright: Mutex<Option<Bright>>,
+    described: Mutex<Option<Brightness>>,
 }
 
 #[derive(Debug)]
@@ -59,36 +65,48 @@ pub(crate) struct Colouring {
     linear: Option<WpImageDescriptionV1>,
     asked: u32,
     prefers_more: bool,
+    prefers_light: Brightness,
+    bright: Option<Bright>,
 }
 
 #[derive(Debug)]
 pub(crate) enum Sought {
     Linear,
+    Bright(Brightness),
     Preferred { asked: u32 },
 }
 
 #[derive(Debug, Default)]
-struct Corned {
+struct Told {
     own: Option<Primaries>,
     target: Option<Primaries>,
+    white_nits: Option<u32>,
+    most_nits: Option<u32>,
 }
 
 #[derive(Debug)]
 pub(crate) struct Telling {
     asked: u32,
-    told: Mutex<Corned>,
+    told: Mutex<Told>,
 }
 
 impl Painted {
-    pub(crate) fn describes(&self, wants_linear: bool) {
-        let linear = self.linear.get().filter(|_| wants_linear);
+    pub(crate) fn describes(&self, light: Option<Brightness>) {
+        let bright = self.bright.lock();
 
-        if self.is_linear.swap(linear.is_some(), Ordering::Relaxed) == linear.is_some() {
+        let bright = bright.as_ref().filter(|bright| light == Some(bright.light));
+        let linear = bright
+            .map(|bright| (bright.light, &bright.linear))
+            .or_else(|| Some((Brightness::UP_TO_WHITE, self.linear.get()?)))
+            .filter(|_| light.is_some());
+        let now = linear.map(|(light, _)| light);
+
+        if std::mem::replace(&mut *self.described.lock(), now) == now {
             return;
         }
 
         match linear {
-            Some(linear) => self
+            Some((_, linear)) => self
                 .surface
                 .set_image_description(linear, RenderIntent::Perceptual),
 
@@ -107,7 +125,8 @@ impl Colouring {
         let painted = Painted {
             surface: manager.get_surface(surface, queue, ()),
             linear: OnceLock::new(),
-            is_linear: AtomicBool::new(false),
+            bright: Mutex::default(),
+            described: Mutex::default(),
         };
 
         Some(Self {
@@ -117,6 +136,8 @@ impl Colouring {
             linear: None,
             asked: 0,
             prefers_more: false,
+            prefers_light: Brightness::UP_TO_WHITE,
+            bright: None,
             manager,
         })
     }
@@ -125,13 +146,32 @@ impl Colouring {
         Arc::clone(&self.painted)
     }
 
+    pub(crate) fn takes_linear_light(&self) -> bool {
+        self.painted.linear.get().is_some()
+    }
+
     pub(crate) fn shows_more_than_srgb(&self) -> bool {
-        self.prefers_more && self.painted.linear.get().is_some()
+        self.prefers_more && self.takes_linear_light()
+    }
+
+    pub(crate) fn light_shown(&self) -> Brightness {
+        self.painted
+            .bright
+            .lock()
+            .as_ref()
+            .map_or(Brightness::UP_TO_WHITE, |bright| bright.light)
     }
 
     pub(crate) fn farewell(&self) {
         if let Some(linear) = self.painted.linear.get().or(self.linear.as_ref()) {
             linear.destroy();
+        }
+
+        for bright in [&self.bright, &*self.painted.bright.lock()]
+            .into_iter()
+            .flatten()
+        {
+            bright.linear.destroy();
         }
 
         self.painted.surface.destroy();
@@ -144,15 +184,26 @@ impl Colouring {
             is_parametric,
             curve,
             corners,
+            ..
         } = self.offered;
 
         curve.zip(corners).filter(|_| is_parametric)
     }
 
     fn makes_the_linear(&mut self, queue: &QueueHandle<State>) {
-        let Some((curve, corners)) = self.can_be_linear() else {
-            return;
-        };
+        self.linear = self.a_linear_one(Brightness::UP_TO_WHITE, Sought::Linear, queue);
+        self.asks_what_is_preferred(queue);
+    }
+
+    fn a_linear_one(
+        &self,
+        light: Brightness,
+        sought: Sought,
+        queue: &QueueHandle<State>,
+    ) -> Option<WpImageDescriptionV1> {
+        const DARKEST: u32 = 2000;
+
+        let (curve, corners) = self.can_be_linear()?;
         let creator = self.manager.create_parametric_creator(queue, ());
 
         match curve {
@@ -176,8 +227,52 @@ impl Colouring {
             }
         }
 
-        self.linear = Some(creator.create(queue, Sought::Linear));
-        self.asks_what_is_preferred(queue);
+        if light != Brightness::UP_TO_WHITE {
+            creator.set_mastering_luminance(DARKEST, light.most_nits);
+            creator.set_max_cll(light.most_nits);
+        }
+
+        Some(creator.create(queue, sought))
+    }
+
+    fn prefers_the_light(&mut self, light: Brightness, queue: &QueueHandle<State>) {
+        let can_be_said = self.offered.has_a_target && self.offered.goes_past_white;
+
+        let light = if can_be_said {
+            light
+        } else {
+            Brightness::UP_TO_WHITE
+        };
+
+        if std::mem::replace(&mut self.prefers_light, light) == light {
+            return;
+        }
+
+        if let Some(former) = self.bright.take() {
+            former.linear.destroy();
+        }
+
+        if light == Brightness::UP_TO_WHITE {
+            if let Some(former) = self.painted.bright.lock().take() {
+                former.linear.destroy();
+            }
+
+            return;
+        }
+
+        self.bright = self
+            .a_linear_one(light, Sought::Bright(light), queue)
+            .map(|linear| Bright { light, linear });
+    }
+
+    fn is_bright_as_asked(&mut self, light: Brightness) {
+        let Some(bright) = self.bright.take_if(|bright| bright.light == light) else {
+            return;
+        };
+
+        if let Some(former) = self.painted.bright.lock().replace(bright) {
+            former.linear.destroy();
+        }
     }
 
     fn asks_what_is_preferred(&mut self, queue: &QueueHandle<State>) {
@@ -217,11 +312,14 @@ impl State {
         let Some(colouring) = &mut self.colouring else {
             return;
         };
-        let before = colouring.shows_more_than_srgb();
+        let shows =
+            |colouring: &Colouring| (colouring.shows_more_than_srgb(), colouring.light_shown());
+
+        let before = shows(colouring);
 
         change(colouring);
 
-        if colouring.shows_more_than_srgb() != before {
+        if shows(colouring) != before {
             self.events.push(Event::Recoloured);
         }
     }
@@ -254,6 +352,9 @@ impl Dispatch<WpColorManagerV1, ()> for State {
                 Feature::SetPrimaries => {
                     offered.corners.get_or_insert(Corners::Numbers);
                 }
+
+                Feature::SetMasteringDisplayPrimaries => offered.has_a_target = true,
+                Feature::ExtendedTargetVolume => offered.goes_past_white = true,
 
                 _ => {}
             },
@@ -322,6 +423,18 @@ impl Dispatch<WpImageDescriptionV1, Sought> for State {
                 }
             }
 
+            Sought::Bright(light) if is_ready => {
+                state.is_recoloured(|colouring| colouring.is_bright_as_asked(light));
+            }
+
+            Sought::Bright(light) => {
+                if let Some(colouring) = &mut state.colouring
+                    && let Some(refused) = colouring.bright.take_if(|bright| bright.light == light)
+                {
+                    refused.linear.destroy();
+                }
+            }
+
             Sought::Preferred { asked } if is_ready => {
                 let telling = Telling {
                     asked,
@@ -344,7 +457,7 @@ impl Dispatch<WpImageDescriptionInfoV1, Telling> for State {
         event: wp_image_description_info_v1::Event,
         telling: &Telling,
         _: &Connection,
-        _: &QueueHandle<Self>,
+        queue: &QueueHandle<Self>,
     ) {
         match event {
             wp_image_description_info_v1::Event::Primaries {
@@ -377,16 +490,35 @@ impl Dispatch<WpImageDescriptionInfoV1, Telling> for State {
                 telling.told.lock().target = Some(corners);
             }
 
+            wp_image_description_info_v1::Event::Luminances { reference_lum, .. } => {
+                telling.told.lock().white_nits = Some(reference_lum);
+            }
+
+            wp_image_description_info_v1::Event::TargetLuminance { max_lum, .. } => {
+                telling.told.lock().most_nits = Some(max_lum);
+            }
+
             wp_image_description_info_v1::Event::Done => {
-                let Corned { own, target } = std::mem::take(&mut *telling.told.lock());
+                let Told {
+                    own,
+                    target,
+                    white_nits,
+                    most_nits,
+                } = std::mem::take(&mut *telling.told.lock());
 
                 let prefers_more = target
                     .or(own)
                     .is_some_and(|corners| corners.reaches_past_srgb());
+                let light = most_nits
+                    .zip(white_nits)
+                    .map_or(Brightness::UP_TO_WHITE, |(most, white)| {
+                        Brightness::of_a_screen(most, white)
+                    });
 
                 state.is_recoloured(|colouring| {
                     if colouring.asked == telling.asked {
                         colouring.prefers_more = prefers_more;
+                        colouring.prefers_the_light(light, queue);
                     }
                 });
             }

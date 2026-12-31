@@ -4,7 +4,7 @@ use std::{
     sync::Arc,
 };
 
-use vde_color::Colours;
+use vde_color::{Colours, Described};
 
 use crate::{Rect, Size};
 
@@ -26,7 +26,65 @@ pub struct Picture(Arc<Shown>);
 struct Shown {
     pixels: Pixels<Bytes>,
     drawing: Option<Drawing>,
-    colours: Option<Colours>,
+    written: Written,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Written {
+    InEightBits(Option<Colours>),
+    InTenBits(Deep),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Deep {
+    pub colours: Colours,
+    pub most_light: f64,
+}
+
+impl Deep {
+    pub const MOST_CODE: u16 = 1023;
+
+    pub fn pixel_of([red, green, blue]: [u16; 3]) -> [u8; 4] {
+        const OPAQUE: u32 = 3 << 30;
+
+        let [red, green, blue] =
+            [red, green, blue].map(|code| u32::from(code.min(Self::MOST_CODE)));
+
+        (OPAQUE | red << 20 | green << 10 | blue).to_ne_bytes()
+    }
+
+    pub const fn codes_of(pixel: [u8; 4]) -> [u16; 3] {
+        let pixel = u32::from_ne_bytes(pixel);
+        let most = Self::MOST_CODE as u32;
+
+        [
+            (pixel >> 20 & most) as u16,
+            (pixel >> 10 & most) as u16,
+            (pixel & most) as u16,
+        ]
+    }
+
+    pub fn described(&self) -> Described {
+        let described = self.colours.described();
+
+        if self.colours.signal.is_hdr() {
+            described.reaching(self.most_light)
+        } else {
+            described
+        }
+    }
+}
+
+impl Default for Written {
+    fn default() -> Self {
+        Self::InEightBits(None)
+    }
+}
+
+impl From<Option<Colours>> for Written {
+    fn from(colours: Option<Colours>) -> Self {
+        Self::InEightBits(colours)
+    }
 }
 
 pub struct Drawing {
@@ -244,19 +302,41 @@ impl fmt::Debug for Picture {
 
 impl Picture {
     pub fn of_bytes(pixels: Pixels<Bytes>) -> Self {
-        Self::written_in(pixels, None)
+        Self::written_in(pixels, Written::default())
     }
 
-    pub fn written_in(pixels: Pixels<Bytes>, colours: Option<Colours>) -> Self {
+    pub fn written_in(pixels: Pixels<Bytes>, written: impl Into<Written>) -> Self {
         Self(Arc::new(Shown {
             pixels,
             drawing: None,
-            colours,
+            written: written.into(),
         }))
     }
 
+    pub fn written(&self) -> Written {
+        self.0.written
+    }
+
     pub fn colours(&self) -> Option<Colours> {
-        self.0.colours
+        match self.0.written {
+            Written::InEightBits(colours) => colours,
+            Written::InTenBits(deep) => Some(deep.colours),
+        }
+    }
+
+    pub fn described(&self) -> Option<Described> {
+        match self.0.written {
+            Written::InEightBits(colours) => Some(colours?.described()),
+            Written::InTenBits(deep) => Some(deep.described()),
+        }
+    }
+
+    pub fn is_deep(&self) -> bool {
+        matches!(self.0.written, Written::InTenBits(_))
+    }
+
+    pub fn is_opaque(&self) -> bool {
+        self.is_deep() || self.0.pixels.is_opaque()
     }
 
     pub fn of_a_drawing(side: i32, drawing: Drawing) -> Option<Self> {
@@ -268,7 +348,7 @@ impl Picture {
                 bytes: Bytes::from(drawn.bytes),
             },
             drawing: Some(drawing),
-            colours: None,
+            written: Written::default(),
         })))
     }
 
@@ -309,7 +389,7 @@ impl Picture {
 mod tests {
     use vde_color::{Colours, Primaries, Signal};
 
-    use super::{Bytes, Drawing, Picture, Pixels};
+    use super::{Bytes, Deep, Drawing, Picture, Pixels, Written};
     use crate::Size;
 
     #[test]
@@ -359,6 +439,37 @@ mod tests {
         assert_eq!(plain.colours(), None);
         assert_eq!(written.colours(), Some(wide));
         assert_eq!(written.clone().colours(), Some(wide));
+    }
+
+    #[test]
+    fn a_picture_in_ten_bits_keeps_its_codes_and_is_opaque_whatever_its_bytes_look_like() {
+        let deep = Deep {
+            colours: Colours {
+                primaries: Primaries::BT2020,
+                signal: Signal::Pq,
+            },
+            most_light: 5.0,
+        };
+        let pixels = Pixels {
+            size: Size {
+                width: 1,
+                height: 1,
+            },
+            bytes: Bytes::from(Deep::pixel_of([0, 1023, 512]).to_vec()),
+        };
+        let eight = Picture::of_bytes(pixels.clone());
+
+        let ten = Picture::written_in(pixels, Written::InTenBits(deep));
+
+        assert_eq!(
+            Deep::codes_of(*ten.bytes.first_chunk().unwrap()),
+            [0, 1023, 512]
+        );
+        assert_eq!(Deep::codes_of(Deep::pixel_of([2000, 3, 4])), [1023, 3, 4]);
+        assert!(ten.is_deep() && ten.is_opaque());
+        assert!(!eight.is_deep() && !eight.is_opaque());
+        assert!((ten.described().unwrap().most_light() - 5.0).abs() < 1e-9);
+        assert_eq!(ten.colours(), Some(deep.colours));
     }
 
     #[test]

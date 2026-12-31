@@ -87,26 +87,25 @@ impl Signal {
         Nits { least, most, white }
     }
 
-    pub fn decoded(self, [red, green, blue]: [f64; 3]) -> [f64; 3] {
+    pub fn decoded(self, signal: [f64; 3]) -> [f64; 3] {
+        self.seen_together(self.light_of_each(signal))
+    }
+
+    pub const fn is_hdr(self) -> bool {
+        matches!(self, Self::Pq | Self::Hlg)
+    }
+
+    pub fn light_of_each(self, [red, green, blue]: [f64; 3]) -> [f64; 3] {
         let each = |decoded: fn(f64) -> f64| [red, green, blue].map(decoded);
 
         match self {
             Self::Linear => [red, green, blue],
             Self::Srgb => each(|signal| mirrored(signal, |signal| Transfer::Srgb.decoded(signal))),
             Self::Pq => each(pq_decoded),
+            Self::Hlg => each(hlg_scene_light),
 
             Self::Gamma(gamma) => {
                 [red, green, blue].map(|signal| mirrored(signal, |signal| signal.powf(gamma)))
-            }
-
-            Self::Hlg => {
-                const OOTF_GAMMA: f64 = 1.2;
-                const BRIGHTNESS: [f64; 3] = [0.2627, 0.6780, 0.0593];
-
-                let scene = each(hlg_scene_light);
-                let brightness: f64 = scene.iter().zip(BRIGHTNESS).map(|(a, b)| a * b).sum();
-
-                scene.map(|light| light * brightness.powf(OOTF_GAMMA - 1.0))
             }
 
             Self::Parametric([r, g, b]) => [r.decoded(red), g.decoded(green), b.decoded(blue)],
@@ -117,6 +116,19 @@ impl Signal {
                 table_decoded(&b, blue),
             ],
         }
+    }
+
+    pub fn seen_together(self, light: [f64; 3]) -> [f64; 3] {
+        const OOTF_GAMMA: f64 = 1.2;
+        const BRIGHTNESS: [f64; 3] = [0.2627, 0.6780, 0.0593];
+
+        if self != Self::Hlg {
+            return light;
+        }
+
+        let brightness: f64 = light.iter().zip(BRIGHTNESS).map(|(a, b)| a * b).sum();
+
+        light.map(|light| light * brightness.powf(OOTF_GAMMA - 1.0))
     }
 }
 

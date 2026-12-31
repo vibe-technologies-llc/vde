@@ -6,8 +6,7 @@ use std::{
     sync::Arc,
 };
 
-use vde_color::Colours;
-use vde_core::{Pixels, Size};
+use vde_core::{Pixels, Size, Written};
 
 use crate::{
     cutting::{Grid, grid_of_a_jpeg},
@@ -15,7 +14,7 @@ use crate::{
     moving::{self, Moving},
     raw::{MOST_CARRIED, Place, raw_in},
     read::{
-        MOST_BYTES, copied_into, decoded_into, of_a_jpeg, of_a_jpeg_into, opened, owned,
+        Keeps, MOST_BYTES, copied_into, decoded_into, of_a_jpeg, of_a_jpeg_into, opened, owned,
         turned_into, whole,
     },
     turn::Turn,
@@ -31,7 +30,7 @@ pub struct Looked {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct Found {
-    pub(crate) colours: Option<Colours>,
+    pub(crate) written: Written,
     pub(crate) is_moving: bool,
     pub(crate) grid: Option<Grid>,
     pub(crate) is_only_looked_at: bool,
@@ -103,7 +102,7 @@ fn looked_at_the_carried<Held: DerefMut<Target = [u8]>>(
     file.read_exact(&mut bytes).map_err(failed)?;
 
     let pixels = if place.turn == Turn::default() {
-        of_a_jpeg_into(&bytes, false, room)?.0
+        of_a_jpeg_into(&bytes, Keeps::NothingOfItsOwn, room)?.0
     } else {
         turned_into(place.turn, &of_a_jpeg(&bytes)?, room)?
     };
@@ -122,9 +121,10 @@ fn looked_at_into<Held: DerefMut<Target = [u8]>>(
     room: impl FnOnce(Size, bool) -> Result<Held>,
 ) -> Result<(Pixels<Held>, Found)> {
     if !moving::moves(bytes) {
-        let (pixels, colours) = decoded_into(bytes, side, with_colours, |size| room(size, false))?;
+        let keeps = Keeps::colours_and_depth(with_colours);
+        let (pixels, written) = decoded_into(bytes, side, keeps, |size| room(size, false))?;
         let found = Found {
-            colours,
+            written,
             grid: grid_of_a_jpeg(bytes),
             ..Found::default()
         };

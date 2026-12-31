@@ -1,7 +1,7 @@
 use std::{cell::RefCell, collections::HashMap, ops::Deref, rc::Rc};
 
 use vde_core::{Picture as Pixels, Pixels as Raw, Size, scaled};
-use vde_vk::Pipelines;
+use vde_vk::{Depth, Pipelines};
 use vde_widgets::{Rect, Shape};
 
 use crate::{
@@ -38,7 +38,7 @@ impl Sent {
         let is_made_to_fit = if pixels.is_a_drawing() {
             shown.width == shown.height
         } else {
-            is_shrunk && is_small
+            is_shrunk && is_small && !pixels.is_deep()
         };
 
         Self {
@@ -96,10 +96,12 @@ impl Pictures {
                     continue;
                 }
 
-                let made = if wanted.size == pixels.size {
-                    self.sent_over(pixels)?
+                let made = if pixels.is_deep() {
+                    self.sent_over(pixels, Depth::Ten)?
+                } else if wanted.size == pixels.size {
+                    self.sent_over(pixels, Depth::Eight)?
                 } else {
-                    self.sent_over(&wanted.made_from(pixels))?
+                    self.sent_over(&wanted.made_from(pixels), Depth::Eight)?
                 };
 
                 sent.insert(wanted, (pixels.clone(), made.clone()));
@@ -114,8 +116,13 @@ impl Pictures {
         Ok(shown)
     }
 
-    fn sent_over<Held: Deref<Target = [u8]>>(&self, pixels: &Raw<Held>) -> Result<Picture> {
-        let made = Picture::new(&self.pipelines, pixels.size, true)?;
+    fn sent_over<Held: Deref<Target = [u8]>>(
+        &self,
+        pixels: &Raw<Held>,
+        depth: Depth,
+    ) -> Result<Picture> {
+        let has_alpha = depth == Depth::Eight;
+        let made = Picture::in_depth(&self.pipelines, pixels.size, depth, has_alpha)?;
         let stride = pixels.size.width.unsigned_abs() * Raw::BYTES_OF_ONE as u32;
 
         made.fill(stride, |room| {
@@ -129,7 +136,8 @@ impl Pictures {
 
 #[cfg(test)]
 mod tests {
-    use vde_core::{Drawing, Picture, Pixels, Size};
+    use vde_color::{Colours, Primaries, Signal};
+    use vde_core::{Bytes, Deep, Drawing, Picture, Pixels, Size, Written};
     use vde_widgets::Rect;
 
     use super::Sent;
@@ -156,6 +164,27 @@ mod tests {
         assert_eq!(sent_side(&icon, 64.0), 64);
         assert_eq!(sent_side(&icon, 90.0), 64);
         assert_eq!(sent_side(&photo, 23.0), 1024);
+    }
+
+    #[test]
+    fn a_deep_picture_is_never_made_smaller_as_one_of_eight_bits_would_be() {
+        let Pixels { size, bytes } = square(64);
+
+        let deep = Picture::written_in(
+            Pixels {
+                size,
+                bytes: Bytes::from(bytes),
+            },
+            Written::InTenBits(Deep {
+                colours: Colours {
+                    primaries: Primaries::BT2020,
+                    signal: Signal::Pq,
+                },
+                most_light: 5.0,
+            }),
+        );
+
+        assert_eq!(sent_side(&deep, 23.0), 64);
     }
 
     #[test]

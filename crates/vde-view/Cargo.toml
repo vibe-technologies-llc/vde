@@ -18,6 +18,7 @@ vde-work.workspace = true
 
 [dev-dependencies]
 gif.workspace = true
+png.workspace = true
 
 [build-dependencies]
 vde-words-build.workspace = true

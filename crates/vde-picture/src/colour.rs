@@ -1,12 +1,15 @@
 use std::{array, iter};
 
 use vde_color::{
-    Colours, Matrix, Primaries, Signal, Transfer,
+    Colours, Matrix, Primaries, RollOff, Signal, Transfer,
     icc::{Curve, Profile, Space},
     is_past_srgb,
 };
 
+use crate::{deep::most_light_in, read::Letters};
+
 const STEPS_TO_FULL_LIGHT: usize = 1 << 12;
+const WHITE_OF_A_SCREEN: f64 = 1.0;
 const SRGB_UNDER_D50: Matrix = Matrix([
     [0.436_066, 0.385_147, 0.143_066],
     [0.222_488, 0.716_873, 0.060_608],
@@ -23,9 +26,69 @@ enum Suits {
 pub(crate) struct Correction {
     suits: Suits,
     wider: Option<Colours>,
+    said: Option<Colours>,
+    glare: Option<Glare>,
     light: Box<[[f32; 256]; 3]>,
     matrix: [[f32; 3]; 3],
     signal: Box<[u8; STEPS_TO_FULL_LIGHT]>,
+}
+
+struct Glare {
+    signal: Signal,
+    most_light: f64,
+    shares: Option<Box<[f32]>>,
+    into_srgb: [[f32; 3]; 3],
+}
+
+impl Glare {
+    const STEPS: usize = 1 << 12;
+
+    fn up_to(signal: Signal, most_light: f64) -> Option<Self> {
+        let into_srgb = Primaries::WORKING.conversion_to(&Primaries::BT709)?;
+        let shares = RollOff::between(most_light, WHITE_OF_A_SCREEN).map(|rolls| {
+            (0..Self::STEPS)
+                .map(|step| {
+                    let root = step.max(1) as f64 / (Self::STEPS - 1) as f64;
+                    let light = root * root * most_light;
+
+                    (rolls.rolled(light) / light) as f32
+                })
+                .collect()
+        });
+
+        Some(Self {
+            signal,
+            most_light,
+            shares,
+            into_srgb: narrowed(&into_srgb),
+        })
+    }
+
+    fn dimmed(&self, light: [f32; 3]) -> [f32; 3] {
+        if self.signal == Signal::Hlg {
+            self.signal
+                .seen_together(light.map(f64::from))
+                .map(|light| light as f32)
+        } else {
+            light
+        }
+    }
+
+    fn brought_in(&self, working: [f32; 3]) -> [f32; 3] {
+        let share = self.shares.as_ref().map_or(1.0, |shares| {
+            let brightest = working.into_iter().fold(0.0, f32::max);
+            let at = (brightest / self.most_light as f32).sqrt() * (Self::STEPS - 1) as f32;
+
+            let below = (at as usize).min(Self::STEPS - 2);
+            let along = (at - below as f32).min(1.0);
+
+            let within = shares[below] + (shares[below + 1] - shares[below]) * along;
+
+            within.min(brightest.max(f32::MIN_POSITIVE).recip())
+        });
+
+        applied(&self.into_srgb, working.map(|light| light * share))
+    }
 }
 
 impl Correction {
@@ -86,6 +149,11 @@ impl Correction {
             12 => Primaries::DISPLAY_P3,
             _ => return None,
         };
+
+        if let Some(signal) = hdr_signal_of(transfer) {
+            return Self::of_a_bright_signal(Colours { primaries, signal });
+        }
+
         let curve = match transfer {
             1 | 4 | 6 | 13 | 14 | 15 => Transfer::REFERENCE,
             5 => Transfer::Gamma(2.8),
@@ -133,11 +201,61 @@ impl Correction {
         Self::new([light; 3], matrix, Suits::Both).map(|correction| correction.said_to_be_in(said))
     }
 
-    fn said_to_be_in(self, colours: Option<Colours>) -> Self {
-        let wider = colours
-            .filter(|colours| colours.are_plausible() && colours.primaries.reaches_past_srgb());
+    fn of_a_bright_signal(colours: Colours) -> Option<Self> {
+        let described = colours.described();
 
-        Self { wider, ..self }
+        let into_light = described.into_light()?;
+        let light = array::from_fn(|channel| {
+            lit(|signal| colours.signal.light_of_each([signal; 3])[channel])
+        });
+
+        Some(Self {
+            suits: Suits::Both,
+            wider: None,
+            said: Some(colours),
+            glare: Some(Glare::up_to(colours.signal, described.most_light())?),
+            light: Box::new(light),
+            matrix: narrowed(&into_light),
+            signal: signals_of_light()?,
+        })
+    }
+
+    pub(crate) fn heeding_the_light_in(self, raw: &[u8], letters: Letters) -> Self {
+        let (Some(said), Some(glare)) = (self.said, &self.glare) else {
+            return self;
+        };
+        let each = letters.count();
+
+        let most_light = most_light_in(&said, raw.len() / each, |at| {
+            let pixel = &raw[at * each..][..each];
+
+            let colour = match letters {
+                Letters::Grey | Letters::GreyAlpha => [pixel[0]; 3],
+                Letters::Rgb | Letters::Rgba => [pixel[0], pixel[1], pixel[2]],
+            };
+            let is_seen = !letters.have_alpha() || pixel[each - 1] > 0;
+
+            is_seen.then(|| colour.map(|part| f64::from(part) / 255.0))
+        });
+
+        Self {
+            glare: Glare::up_to(glare.signal, most_light),
+            ..self
+        }
+    }
+
+    fn said_to_be_in(self, colours: Option<Colours>) -> Self {
+        let said = colours.filter(Colours::are_plausible);
+
+        Self {
+            wider: said.filter(|colours| colours.primaries.reaches_past_srgb()),
+            said,
+            ..self
+        }
+    }
+
+    pub(crate) const fn said(&self) -> Option<Colours> {
+        self.said
     }
 
     pub(crate) const fn wider_colours(&self) -> Option<Colours> {
@@ -145,19 +263,14 @@ impl Correction {
     }
 
     fn new(light: [[f32; 256]; 3], matrix: Matrix, suits: Suits) -> Option<Self> {
-        let signal: Box<[u8]> = (0..STEPS_TO_FULL_LIGHT)
-            .map(|step| {
-                let root = step as f64 / (STEPS_TO_FULL_LIGHT - 1) as f64;
-
-                (Transfer::REFERENCE.encoded(root * root) * 255.0).round() as u8
-            })
-            .collect();
         let correction = Self {
             suits,
             wider: None,
+            said: None,
+            glare: None,
             light: Box::new(light),
-            matrix: matrix.0.map(|row| row.map(|part| part as f32)),
-            signal: signal.try_into().ok()?,
+            matrix: narrowed(&matrix),
+            signal: signals_of_light()?,
         };
 
         (!correction.changes_nothing()).then_some(correction)
@@ -197,13 +310,16 @@ impl Correction {
 
     #[inline]
     fn in_srgb_light(&self, [red, green, blue]: [u8; 3]) -> [f32; 3] {
-        let [red, green, blue] = [
+        let light = [
             self.light[0][usize::from(red)],
             self.light[1][usize::from(green)],
             self.light[2][usize::from(blue)],
         ];
 
-        self.matrix.map(|[a, b, c]| a * red + b * green + c * blue)
+        match &self.glare {
+            None => applied(&self.matrix, light),
+            Some(glare) => glare.brought_in(applied(&self.matrix, glare.dimmed(light))),
+        }
     }
 
     #[inline]
@@ -231,6 +347,35 @@ pub fn shown_in_srgb(colours: Option<Colours>) -> impl Fn([u8; 3]) -> [u8; 3] {
             .as_ref()
             .map_or(colour, |correction| correction.corrected(colour))
     }
+}
+
+const fn hdr_signal_of(transfer: u8) -> Option<Signal> {
+    match transfer {
+        16 => Some(Signal::Pq),
+        18 => Some(Signal::Hlg),
+        _ => None,
+    }
+}
+
+fn narrowed(matrix: &Matrix) -> [[f32; 3]; 3] {
+    matrix.0.map(|row| row.map(|part| part as f32))
+}
+
+#[inline]
+fn applied(matrix: &[[f32; 3]; 3], [red, green, blue]: [f32; 3]) -> [f32; 3] {
+    matrix.map(|[a, b, c]| a * red + b * green + c * blue)
+}
+
+fn signals_of_light() -> Option<Box<[u8; STEPS_TO_FULL_LIGHT]>> {
+    let signals: Box<[u8]> = (0..STEPS_TO_FULL_LIGHT)
+        .map(|step| {
+            let root = step as f64 / (STEPS_TO_FULL_LIGHT - 1) as f64;
+
+            (Transfer::REFERENCE.encoded(root * root) * 255.0).round() as u8
+        })
+        .collect();
+
+    signals.try_into().ok()
 }
 
 fn signal_of(curve: &Transfer) -> Option<Signal> {
@@ -485,7 +630,8 @@ pub(crate) mod tests {
 
         assert!(Correction::of_a_profile(&printed).is_none());
         assert!(Correction::of_a_profile(&profile_of(b"RGB ", &[])).is_none());
-        assert!(Correction::of_code_points(9, 16).is_none());
+        assert!(Correction::of_code_points(9, 17).is_none());
+        assert!(Correction::of_code_points(3, 16).is_none());
 
         for length in 0..whole.len() {
             assert!(Correction::of_a_profile(&whole[..length]).is_none());

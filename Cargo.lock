@@ -3798,6 +3798,7 @@ dependencies = [
  "gif",
  "jiff",
  "parking_lot 0.13.0",
+ "png",
  "thiserror 2.0.28",
  "vde-core",
  "vde-dates",

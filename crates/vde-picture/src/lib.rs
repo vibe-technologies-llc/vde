@@ -2,6 +2,7 @@ mod bands;
 mod bounds;
 mod colour;
 mod cutting;
+mod deep;
 mod error;
 mod exposed;
 mod levels;

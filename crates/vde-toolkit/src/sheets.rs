@@ -3,7 +3,7 @@ use std::os::fd::OwnedFd;
 use vde_color::Display;
 use vde_core::{DmaBuf, Rect, Size};
 use vde_render::{Canvas, Depth, Half, Onto, Renderer, Scene};
-use vde_wayland::{Buffer, LINEAR_LIGHT, Window};
+use vde_wayland::{Brightness, Buffer, LINEAR_LIGHT, Window};
 
 use crate::error::{Error, Result};
 
@@ -13,9 +13,15 @@ struct Sheet {
     buffer: Buffer,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Asked {
+    Plain,
+    InLight(Brightness),
+}
+
 pub struct Sheets {
     pub size: Size,
-    pub asked: Depth,
+    pub asked: Asked,
     sheets: [Sheet; 2],
     canvas: Canvas,
 }
@@ -33,15 +39,16 @@ impl Sheets {
         wire: &mut Window,
         size: Size,
         format: u32,
-        asked: Depth,
+        asked: Asked,
     ) -> Result<Self> {
-        let in_half_floats = (asked == Depth::Half)
-            .then(|| in_half_floats(format))
-            .flatten()
-            .and_then(|format| Self::made(renderer, wire, size, format, Depth::Half).ok());
+        let in_half_floats = match asked {
+            Asked::Plain => None,
+            Asked::InLight(_) => in_half_floats(format)
+                .and_then(|format| Self::made(renderer, wire, size, format, asked).ok()),
+        };
         let made = match in_half_floats {
             Some(made) => made,
-            None => Self::made(renderer, wire, size, format, Depth::Eight)?,
+            None => Self::made(renderer, wire, size, format, Asked::Plain)?,
         };
 
         Ok(Self { asked, ..made })
@@ -52,8 +59,9 @@ impl Sheets {
         wire: &mut Window,
         size: Size,
         format: u32,
-        depth: Depth,
+        asked: Asked,
     ) -> Result<Self> {
+        let depth = asked.depth();
         let taken = wire.layouts(format);
         let mut common = renderer.modifiers_in(size, depth)?;
 
@@ -67,7 +75,7 @@ impl Sheets {
             depth,
             ..Onto::plain(size)
         };
-        let canvas = renderer.canvas_onto(onto, &common, &display_of(depth))?;
+        let canvas = renderer.canvas_onto(onto, &common, &asked.display())?;
         let mut sheet = |half| {
             let drawn = DmaBuf {
                 format,
@@ -78,16 +86,16 @@ impl Sheets {
             Ok::<_, Error>(Sheet {
                 half,
                 is_free: true,
-                buffer: match depth {
-                    Depth::Half => buffer.in_linear_light(),
-                    Depth::Eight | Depth::Ten => buffer,
+                buffer: match asked {
+                    Asked::InLight(light) => buffer.in_linear_light(light),
+                    Asked::Plain => buffer,
                 },
             })
         };
 
         Ok(Self {
             size,
-            asked: depth,
+            asked,
             sheets: [sheet(Half::First)?, sheet(Half::Second)?],
             canvas,
         })
@@ -126,10 +134,19 @@ impl Sheets {
     }
 }
 
-pub fn display_of(depth: Depth) -> Display {
-    match depth {
-        Depth::Half => Display::linear(LINEAR_LIGHT),
-        Depth::Eight | Depth::Ten => Display::SRGB,
+impl Asked {
+    const fn depth(self) -> Depth {
+        match self {
+            Self::Plain => Depth::Eight,
+            Self::InLight(_) => Depth::Half,
+        }
+    }
+
+    fn display(self) -> Display {
+        match self {
+            Self::Plain => Display::SRGB,
+            Self::InLight(light) => Display::linear_up_to(LINEAR_LIGHT, light.times_white()),
+        }
     }
 }
 
@@ -159,12 +176,15 @@ mod tests {
     }
 
     mod drawn {
-        use vde_color::{Colours, Primaries, Signal, Transfer};
-        use vde_core::{Bytes, Picture, Pixels, Rgb, Size};
-        use vde_render::{Depth, Framed, Onto, Renderer, Scene, Sketched};
+        use std::collections::HashSet;
+
+        use vde_color::{Colours, Primaries, RollOff, Signal, Transfer};
+        use vde_core::{Bytes, Deep, Picture, Pixels, Rgb, Size};
+        use vde_render::{Framed, Onto, Renderer, Scene, Sketched};
+        use vde_wayland::Brightness;
         use vde_widgets::{Rect, Shape, Size as Written, Tint};
 
-        use super::super::display_of;
+        use super::super::Asked;
 
         const WINDOW: Size = Size {
             width: 128,
@@ -256,14 +276,18 @@ mod tests {
             scene
         }
 
-        fn read_back(renderer: &Renderer, depth: Depth) -> Vec<u8> {
+        fn read_back(renderer: &Renderer, asked: Asked) -> Vec<u8> {
+            read_back_the(&scene(), renderer, asked)
+        }
+
+        fn read_back_the(scene: &Scene, renderer: &Renderer, asked: Asked) -> Vec<u8> {
             let onto = Onto {
-                depth,
+                depth: asked.depth(),
                 ..Onto::plain(WINDOW)
             };
-            let mut canvas = renderer.canvas_to_read(onto, &display_of(depth)).unwrap();
+            let mut canvas = renderer.canvas_to_read(onto, &asked.display()).unwrap();
 
-            canvas.draw_to_read(&scene()).unwrap();
+            canvas.draw_to_read(scene).unwrap();
             canvas.read().unwrap().unwrap().to_vec()
         }
 
@@ -313,13 +337,149 @@ mod tests {
             [blue, green, red, alpha * 255.0]
         }
 
+        fn deep_scene(
+            picture: Size,
+            shown: Rect,
+            deep: Deep,
+            codes_at: impl Fn(i32, i32) -> [u16; 3],
+        ) -> Scene {
+            let bytes: Vec<u8> = (0..picture.height)
+                .flat_map(|y| (0..picture.width).map(move |x| (x, y)))
+                .flat_map(|(x, y)| Deep::pixel_of(codes_at(x, y)))
+                .collect();
+            let pixels = Pixels {
+                size: picture,
+                bytes: Bytes::from(bytes),
+            };
+
+            let mut scene = Scene::default();
+
+            scene.sketched(Sketched {
+                shapes: vec![Shape::Picture {
+                    rect: shown,
+                    picture: Picture::written_in(pixels, vde_core::Written::InTenBits(deep)),
+                    opacity: 1.0,
+                }],
+                from: (0.0, 0.0),
+                scale: 1.0,
+                stretched: (1.0, 1.0),
+            });
+            scene
+        }
+
+        #[test]
+        #[ignore = "needs a Vulkan driver"]
+        fn patches_in_pq_are_light_with_white_at_one_and_rolled_off_to_what_a_screen_shows() {
+            const PATCHES: [f64; 3] = [100.0, 203.0, 1000.0];
+            const MOST: f64 = 1000.0 / 203.0;
+            const A_SMALL_STEP: f64 = 0.01;
+
+            let renderer = Renderer::open_to_draw().unwrap();
+            let pq = Transfer::Pq { white_nits: 203.0 };
+            let side = 32;
+            let deep = Deep {
+                colours: Colours {
+                    primaries: Primaries::BT2020,
+                    signal: Signal::Pq,
+                },
+                most_light: MOST,
+            };
+            let whole = Rect::new(0.0, 0.0, 96.0, 32.0);
+            let as_large = Size {
+                width: 3 * side,
+                height: side,
+            };
+            let twice_as_large = Size {
+                width: 6 * side,
+                height: 2 * side,
+            };
+
+            for size in [as_large, twice_as_large] {
+                let scene = deep_scene(size, whole, deep, |x, _| {
+                    let nits = PATCHES[(3 * x / size.width) as usize];
+
+                    [(pq.encoded(nits / 203.0) * 1023.0).round() as u16; 3]
+                });
+                let eight = read_back_the(&scene, &renderer, Asked::Plain);
+
+                for screen in [
+                    Brightness::of_a_screen(1200, 203),
+                    Brightness::of_a_screen(600, 203),
+                    Brightness::UP_TO_WHITE,
+                ] {
+                    let half = read_back_the(&scene, &renderer, Asked::InLight(screen));
+                    let rolls = RollOff::between(MOST, screen.times_white());
+
+                    for (patch, nits) in (0..).zip(PATCHES) {
+                        let light = nits / 203.0;
+                        let wanted = rolls.map_or(light, |rolls| rolls.rolled(light));
+
+                        let found = light_at(&half, patch * side + side / 2, side / 2);
+
+                        for channel in &found[..3] {
+                            assert!(
+                                (channel / wanted - 1.0).abs() < A_SMALL_STEP,
+                                "{nits} nits on {screen:?}: {channel} is not {wanted}"
+                            );
+                        }
+
+                        assert!((found[3] - 1.0).abs() < 1e-9);
+                    }
+                }
+
+                let rolls = RollOff::between(MOST, 1.0).unwrap();
+
+                for (patch, nits) in (0..).zip(PATCHES) {
+                    let shade = Transfer::REFERENCE.encoded(rolls.rolled(nits / 203.0)) * 255.0;
+
+                    let found = eight_at(&eight, patch * side + side / 2, side / 2);
+
+                    for channel in &found[..3] {
+                        assert!(
+                            (f64::from(*channel) - shade).abs() <= 1.5,
+                            "{nits}: {found:?}"
+                        );
+                    }
+                }
+            }
+        }
+
+        #[test]
+        #[ignore = "needs a Vulkan driver"]
+        fn a_gradient_of_ten_bits_keeps_more_than_the_levels_of_eight_into_the_sheet() {
+            let renderer = Renderer::open_to_draw().unwrap();
+            let deep = Deep {
+                colours: Colours {
+                    primaries: Primaries::BT709,
+                    signal: Signal::REFERENCE,
+                },
+                most_light: 1.0,
+            };
+            let rows = 8;
+            let size = Size {
+                width: WINDOW.width,
+                height: rows,
+            };
+            let whole = Rect::new(0.0, 0.0, size.width as f32, size.height as f32);
+
+            let scene = deep_scene(size, whole, deep, |x, y| [(y * size.width + x) as u16; 3]);
+
+            let half = read_back_the(&scene, &renderer, Asked::InLight(Brightness::UP_TO_WHITE));
+            let levels: HashSet<u64> = (0..rows)
+                .flat_map(|y| (0..size.width).map(move |x| (x, y)))
+                .map(|(x, y)| light_at(&half, x, y)[1].to_bits())
+                .collect();
+
+            assert!(levels.len() > 1000, "{}", levels.len());
+        }
+
         #[test]
         #[ignore = "needs a Vulkan driver"]
         fn in_half_floats_a_wide_colour_is_itself_and_the_rest_of_the_window_as_in_eight_bits() {
             let renderer = Renderer::open_to_draw().unwrap();
 
-            let half = read_back(&renderer, Depth::Half);
-            let eight = read_back(&renderer, Depth::Eight);
+            let half = read_back(&renderer, Asked::InLight(Brightness::UP_TO_WHITE));
+            let eight = read_back(&renderer, Asked::Plain);
 
             let (left, top) = WIDE_AT;
             let into_p3 = Primaries::BT2020

@@ -28,7 +28,7 @@ pub use crate::{
     letters::{LetterSpan, columns, is_read_leftward},
     maps::Maps,
     outcome::outcome,
-    pixels::{Bytes, Drawing, Picture, Pixels},
+    pixels::{Bytes, Deep, Drawing, Picture, Pixels, Written},
     scale::Scale,
     scaled::{centred, covering, fitting, scaled, tiled},
     secret::Secret,

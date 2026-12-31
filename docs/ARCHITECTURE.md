@@ -528,6 +528,17 @@ picture could have them. Who does not ask, and every other picture, gets sRGB as
 pictures and GIF, films, raw files and a profile that `Profile::described` does not take (not of a screen or a colour space, no
 white, or curves it cannot hold).
 
+**A picture of more than eight bits keeps them, and its light past white, for `vde-view`**, the one that looks at a
+picture with its colours (`Wanted::with_colours`). That is a PNG of sixteen bits that holds more than eight would, and one of any depth whose `cICP` says PQ or HLG.
+It is carried as ten bits a channel in the codes of its own curve, packed into the four bytes a pixel of eight bits takes
+(`Deep` of `vde-core`, `deep.rs` in `vde-picture`), so memory, limits, cuts and turns are those of every picture, and one of eight
+bits goes the way it always went. Half floats would double all of that, and ten bits are enough in a curve made for the eye: a linear
+or nearly linear one is written anew in gamma 2.2. Halvings are averaged in light by the picture's own curve. The reading process measures
+how bright it gets, with white at 1, and the program checks that as it checks corners and curve. There is no room for clearness,
+so a see-through picture stays in eight bits, as does one whose profile `Profile::described` does not take.
+Everyone else, the strip, the wallpaper, the lock and the login screen among them, gets eight bits, in which PQ and HLG
+are rolled off to white by BT.2390 rather than clipped. The frames of an APNG are too, from 1000 nits, as its light is not measured.
+
 **A picture is there before it is whole** (`vde-view`). Two threads have what is shown decoded, and then the two before and after it, so
 that a step shows what is ready. A large one is first shown from a halving of at most 4096 pixels, and what is closer comes in
 pieces of 512, each with its own halvings, of which the smallest that is large enough is drawn. Its small picture in the strip is
@@ -1580,10 +1591,14 @@ keys from the keyboard.
   which clients wait in the order they came. At most 64 profiles of a client wait, as each holds a file open, and only
   one past that is told `failed(operating_system)`; a description destroyed, or whose client is gone, leaves the queue
   unread. The next is started on the compositor's thread as a result is delivered, never by a worker.
-- **A window of VDE's own goes into half floats for a wide picture, and only then.** While a picture with colours of its own
-  is in what a window draws, and the compositor says over `color-management-v1` that the surface prefers corners past sRGB,
-  its sheets are half floats in linear BT.2020 with white at 1 (`vde-wayland/src/colouring.rs`, `depth_of` in
-  `vde-toolkit/src/stage.rs`). That takes parametric descriptions, the curve `ext_linear` or a power of 1, BT.2020 by name or
+- **A window of VDE's own goes into half floats for a wide picture or a deep one, and only then.** While a picture with colours of
+  its own is in what a window draws, and the compositor says over `color-management-v1` that the surface prefers corners past sRGB,
+  its sheets are half floats in linear BT.2020 with white at 1 (`vde-wayland/src/colouring.rs`, `asked_for` in
+  `vde-toolkit/src/stage.rs`). For a deep picture they are on any screen, as only the compositor knows how many bits the screen
+  takes, and dithers once. What is brighter than the screen shows is rolled off as the window draws, to the brightest light of the
+  description the compositor prefers over its white (`Brightness`), and the surface says that light (MaxCLL) with the buffer that was
+  drawn for it, so the compositor need not measure nor roll off again. Where it takes no such description, that is up to white.
+  Linear light takes parametric descriptions, the curve `ext_linear` or a power of 1, BT.2020 by name or
   by numbers, and a half-float layout that both the GPU draws and the compositor takes. Otherwise the GPU brings the picture
   to sRGB as it draws, clipped. A buffer says that it is in linear light (`Buffer::in_linear_light`), and the surface is
   described or no longer described in the commit that attaches it, so no frame has the wrong colours. The same shapes drawn

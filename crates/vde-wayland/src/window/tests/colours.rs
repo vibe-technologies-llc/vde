@@ -29,7 +29,7 @@ use wayland_server::{
 };
 
 use super::{Desk, Server};
-use crate::{Buffer, Event, Opening, Window};
+use crate::{Brightness, Buffer, Event, Opening, Window};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Said {
@@ -42,6 +42,7 @@ pub(super) enum Said {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Offers {
     ByName,
+    WithATarget,
     ByNumbers,
     WithoutParametric,
 }
@@ -52,12 +53,15 @@ enum Asked {
     CurveByPower(u32),
     CornersByName,
     CornersByNumbers([i32; 8]),
+    MasteredUpTo(u32),
+    Brightest(u32),
 }
 
 #[derive(Debug, Default)]
 pub(super) struct Painting {
     offers: Option<Offers>,
     prefers: Option<Primaries>,
+    nits: Option<(u32, u32)>,
     said: Vec<Said>,
     asked: Vec<Asked>,
     feedbacks: Vec<WpColorManagementSurfaceFeedbackV1>,
@@ -84,6 +88,12 @@ impl Painting {
 
             information.primaries(r_x, r_y, g_x, g_y, b_x, b_y, w_x, w_y);
             information.target_primaries(r_x, r_y, g_x, g_y, b_x, b_y, w_x, w_y);
+
+            if let Some((most, white)) = self.nits {
+                information.luminances(50, 10_000, white);
+                information.target_luminance(50, most);
+            }
+
             information.done();
         }
     }
@@ -121,9 +131,14 @@ impl GlobalDispatch<WpColorManagerV1, ()> for Server {
         manager.supported_tf_named(TransferFunction::Gamma22);
 
         match offers {
-            Offers::ByName | Offers::WithoutParametric => {
-                if offers == Offers::ByName {
+            Offers::ByName | Offers::WithATarget | Offers::WithoutParametric => {
+                if offers != Offers::WithoutParametric {
                     manager.supported_feature(Feature::Parametric);
+                }
+
+                if offers == Offers::WithATarget {
+                    manager.supported_feature(Feature::SetMasteringDisplayPrimaries);
+                    manager.supported_feature(Feature::ExtendedTargetVolume);
                 }
 
                 manager.supported_tf_named(TransferFunction::ExtLinear);
@@ -249,6 +264,14 @@ impl Dispatch<WpImageDescriptionCreatorParamsV1, ()> for Server {
             } => server.painting.asked.push(Asked::CornersByNumbers([
                 r_x, r_y, g_x, g_y, b_x, b_y, w_x, w_y,
             ])),
+
+            Request::SetMasteringLuminance { max_lum, .. } => {
+                server.painting.asked.push(Asked::MasteredUpTo(max_lum));
+            }
+
+            Request::SetMaxCll { max_cll } => {
+                server.painting.asked.push(Asked::Brightest(max_cll));
+            }
 
             Request::Create { image_description } => {
                 let described = data.init(image_description, None);
@@ -436,7 +459,7 @@ fn a_picture_and_what_describes_it_go_there_and_back_in_one_commit_each() {
     assert!(heard.contains(&Event::Recoloured));
 
     let plain = buffer(&mut window);
-    let linear = buffer(&mut window).in_linear_light();
+    let linear = buffer(&mut window).in_linear_light(Brightness::UP_TO_WHITE);
     let canvas = window.canvas();
 
     canvas.show(&plain);
@@ -486,6 +509,67 @@ fn a_move_to_a_screen_of_srgb_and_back_is_told_each_time_it_changes_something() 
 }
 
 #[test]
+fn a_screen_brighter_than_white_is_told_how_bright_a_window_gets_and_only_where_it_can_be() {
+    use Said::{Attached, Committed, Described};
+
+    let hdr = |offers| {
+        let (desk, mut window, _) = opened(offers, Primaries::DISPLAY_P3);
+
+        desk.on(|server| {
+            server.painting.asked.clear();
+            server.painting.nits = Some((600, 200));
+            server.painting.prefers_anew(Primaries::DISPLAY_P3);
+        });
+
+        let told = heard(&mut window);
+
+        (desk, window, told)
+    };
+
+    let (desk, mut window, told) = hdr(Offers::WithATarget);
+    let light = window.light_shown();
+
+    assert_eq!(told, [Event::Recoloured]);
+    assert!((light.times_white() - 3.0).abs() < 1e-9);
+    assert_eq!(
+        desk.on(|server| std::mem::take(&mut server.painting.asked)),
+        [
+            Asked::CurveByName,
+            Asked::CornersByName,
+            Asked::MasteredUpTo(240),
+            Asked::Brightest(240),
+        ]
+    );
+
+    let bright = buffer(&mut window).in_linear_light(light);
+    let former = buffer(&mut window).in_linear_light(Brightness::UP_TO_WHITE);
+
+    window.canvas().show(&bright);
+    window.canvas().show(&bright);
+    window.canvas().show(&former);
+
+    assert_eq!(
+        said(&desk, &mut window),
+        [
+            Described, Attached, Committed, Attached, Committed, Described, Attached, Committed,
+        ]
+    );
+
+    desk.on(|server| {
+        server.painting.nits = Some((80, 80));
+        server.painting.prefers_anew(Primaries::DISPLAY_P3);
+    });
+
+    assert_eq!(heard(&mut window), [Event::Recoloured]);
+    assert_eq!(window.light_shown(), Brightness::UP_TO_WHITE);
+
+    let (_, window, told) = hdr(Offers::ByName);
+
+    assert_eq!(told, []);
+    assert_eq!(window.light_shown(), Brightness::UP_TO_WHITE);
+}
+
+#[test]
 fn a_curve_of_power_one_and_corners_in_numbers_will_do_where_neither_has_a_name() {
     let (desk, window, _) = opened(Offers::ByNumbers, Primaries::DISPLAY_P3);
 
@@ -506,7 +590,7 @@ fn a_curve_of_power_one_and_corners_in_numbers_will_do_where_neither_has_a_name(
 #[test]
 fn without_parametric_descriptions_a_surface_is_never_described() {
     let (desk, mut window, heard) = opened(Offers::WithoutParametric, Primaries::DISPLAY_P3);
-    let linear = buffer(&mut window).in_linear_light();
+    let linear = buffer(&mut window).in_linear_light(Brightness::UP_TO_WHITE);
 
     window.canvas().show(&linear);
 

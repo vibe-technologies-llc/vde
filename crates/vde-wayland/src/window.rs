@@ -55,7 +55,7 @@ use wayland_protocols::{
 
 use crate::{
     Arrived, Buffer, Canvas, Carrier, Clipboard, Error, Event, Files, Hung, Result, Sides, Waker,
-    buffer::Maker,
+    buffer::{Brightness, Maker},
     carrying::{OfACard, OfATab, Seen, kind_of_a_card, kind_of_a_tab},
     clerk::{Addressee, Clerk, Writes},
     colouring::Colouring,
@@ -613,6 +613,20 @@ impl Window {
         let maker = self.maker.as_mut()?;
 
         Some(maker.made(drawn, &self.canvas.queue))
+    }
+
+    pub fn takes_linear_light(&self) -> bool {
+        self.state
+            .colouring
+            .as_ref()
+            .is_some_and(Colouring::takes_linear_light)
+    }
+
+    pub fn light_shown(&self) -> Brightness {
+        self.state
+            .colouring
+            .as_ref()
+            .map_or(Brightness::UP_TO_WHITE, Colouring::light_shown)
     }
 
     pub fn shows_more_than_srgb(&self) -> bool {
