@@ -19,3 +19,6 @@ those-before = Die davor
 more-people = Weitere Personen
 last-used = Zuletzt benutzt
 share = { $share } %
+choose-a-new-password = Dein Passwort ist abgelaufen. Wähle ein neues
+password-changed = Das Passwort ist geändert. Melde dich mit dem neuen an
+password-unchanged = Das Passwort wurde nicht geändert

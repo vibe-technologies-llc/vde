@@ -19,3 +19,6 @@ those-before = Poprzednie osoby
 more-people = Więcej osób
 last-used = Ostatnio używane
 share = { $share }%
+choose-a-new-password = Twoje hasło wygasło. Wybierz nowe
+password-changed = Hasło zostało zmienione. Zaloguj się nowym
+password-unchanged = Hasło nie zostało zmienione

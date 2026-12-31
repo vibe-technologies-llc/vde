@@ -19,3 +19,6 @@ those-before = Those before them
 more-people = More people
 last-used = Last used
 share = { $share } %
+choose-a-new-password = Your password has run out. Choose a new one
+password-changed = The password is changed. Sign in with the new one
+password-unchanged = The password was not changed

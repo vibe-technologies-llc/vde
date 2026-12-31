@@ -243,7 +243,8 @@ the settings say so. For one in a sandbox it is a wall.
 
 - [M] Logging in with a security key or a finger, by VDE itself. The keyring still opens, or asks for the password once.
 - [M] People who are not in `/etc/passwd`, those of a directory or of systemd-homed.
-- [S] A password that has run out changed at the login screen.
+- [S] A password that has run out changed at the login screen, tried on a real system with shadow's `passwd` and `pam_pwquality`.
+- [S] The keyring opens by itself after a password was changed at the login screen, where it asks for the old one once now.
 - [M] Another person logs in while the session of the first one stays open, and one goes from one to the other.
 - [S] One person logged in without a password when the machine starts, for who wants that.
 - [S] The login screen in the colours and with the picture of who logged in last.

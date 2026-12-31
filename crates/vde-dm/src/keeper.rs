@@ -1,5 +1,6 @@
 use std::{
     collections::HashMap,
+    process::Command,
     sync::Arc,
     thread,
     time::{Duration, Instant},
@@ -7,7 +8,7 @@ use std::{
 
 use parking_lot::Mutex;
 use vde_greet::{Authenticator, Refusal, Secret, Step};
-use vde_password::{Checker, People, Standing, waits_after};
+use vde_password::{Changing, Checker, People, Standing, Turn, waits_after};
 
 #[derive(Clone, Copy, Debug)]
 struct Guesses {
@@ -25,6 +26,8 @@ pub struct Keeper {
     guesses: HashMap<Option<String>, Guesses>,
     wrong_takes: Duration,
     granted_by: Granted,
+    changes_by: fn(&str) -> Command,
+    changing: Option<Changing>,
 }
 
 impl Granted {
@@ -34,7 +37,7 @@ impl Granted {
 }
 
 impl Keeper {
-    pub fn new(checker: Checker, known: fn() -> People) -> Self {
+    pub fn new(checker: Checker, known: fn() -> People, changes_by: fn(&str) -> Command) -> Self {
         const WRONG_TAKES: Duration = Duration::from_millis(700);
 
         Self {
@@ -44,6 +47,8 @@ impl Keeper {
             guesses: HashMap::new(),
             wrong_takes: WRONG_TAKES,
             granted_by: Granted::default(),
+            changes_by,
+            changing: None,
         }
     }
 
@@ -106,6 +111,48 @@ impl Keeper {
     }
 }
 
+impl Keeper {
+    fn begins_to_change(&mut self, name: &str) -> Step {
+        self.changing = None;
+
+        match Changing::begun((self.changes_by)(name)) {
+            Ok(mut changing) => {
+                let turn = changing.turn();
+
+                self.changing = Some(changing);
+                self.stepped(turn)
+            }
+
+            Err(error) => {
+                tracing::error!(
+                    error = &error as &dyn std::error::Error,
+                    "the password that has run out cannot be changed"
+                );
+                Step::Refused(Refusal::MustChangeThePassword)
+            }
+        }
+    }
+
+    fn stepped(&mut self, turn: vde_password::Result<Turn>) -> Step {
+        let step = match turn {
+            Ok(Turn::Asks { said, prompt }) => return Step::Change { said, prompt },
+            Ok(Turn::Changed { said }) => Step::Changed { said },
+            Ok(Turn::Unchanged { said }) => Step::Unchanged { said },
+
+            Err(error) => {
+                tracing::error!(
+                    error = &error as &dyn std::error::Error,
+                    "the password is not changed"
+                );
+                Step::Unchanged { said: Vec::new() }
+            }
+        };
+
+        self.changing = None;
+        step
+    }
+}
+
 impl Authenticator for Keeper {
     fn begin(&mut self, user: &str) -> Step {
         self.asked_for = Some(user.to_owned());
@@ -119,6 +166,13 @@ impl Authenticator for Keeper {
 
     fn answer(&mut self, secret: &Secret) -> Step {
         let began = Instant::now();
+
+        if let Some(changing) = &mut self.changing {
+            let turn = changing.answer(secret);
+
+            return self.stepped(turn);
+        }
+
         let name = self.asked_for.take().unwrap_or_default();
 
         match self.is_granted(&name, secret, began) {
@@ -126,6 +180,8 @@ impl Authenticator for Keeper {
                 *self.granted_by.0.lock() = secret.clone();
                 Step::Granted
             }
+
+            Err(Refusal::MustChangeThePassword) => self.begins_to_change(&name),
 
             Err(refusal) => {
                 if matches!(refusal, Refusal::Wrong { .. }) {
@@ -138,6 +194,7 @@ impl Authenticator for Keeper {
     }
 
     fn cancel(&mut self) {
+        self.changing = None;
         self.asked_for = None;
         self.granted_by.taken();
     }
@@ -157,11 +214,11 @@ mod tests {
         env, fs,
         os::unix::fs::PermissionsExt,
         path::PathBuf,
-        process,
+        process::{self, Command},
         time::{Duration, Instant},
     };
 
-    use vde_greet::{Authenticator, Refusal, Secret};
+    use vde_greet::{Authenticator, Refusal, Secret, Step};
     use vde_password::{Checker, People};
 
     use super::Keeper;
@@ -194,7 +251,22 @@ esac
             )
         };
 
-        (Keeper::new(Checker::with(program), known), folder)
+        let changes_by = |name: &str| {
+            let mut program = Command::new("/bin/sh");
+
+            program.args([
+                "-c",
+                r#"printf 'Current password of %s: ' "$0" >&2; read -r old; [ "$old" = right ] || exit 1
+                   printf 'New password: ' >&2; read -r new; echo "passwd: password updated successfully""#,
+                name,
+            ]);
+            program
+        };
+
+        (
+            Keeper::new(Checker::with(program), known, changes_by),
+            folder,
+        )
     }
 
     #[test]
@@ -287,6 +359,54 @@ esac
         keeper.cancel();
 
         assert!(granted_by.taken().is_empty());
+
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_password_that_has_run_out_is_changed_only_by_who_knew_it_and_lets_nobody_in_itself() {
+        let (mut keeper, folder) = keeper("change");
+        let granted_by = keeper.granted_by();
+        let asks = |step: Step| match step {
+            Step::Change { prompt, .. } => prompt,
+            other => panic!("{other:?}"),
+        };
+
+        keeper.wrong_takes = Duration::ZERO;
+        keeper.begin("old");
+
+        assert!(matches!(
+            keeper.answer(&Secret::of("left")),
+            Step::Refused(Refusal::Wrong { .. })
+        ));
+
+        keeper.begin("old");
+
+        assert_eq!(
+            asks(keeper.answer(&Secret::of("right"))),
+            "Current password of old:"
+        );
+        assert_eq!(asks(keeper.answer(&Secret::of("right"))), "New password:");
+        assert!(matches!(
+            keeper.answer(&Secret::of("newer")),
+            Step::Changed { .. }
+        ));
+        assert!(keeper.changing.is_none());
+        assert!(granted_by.taken().is_empty());
+
+        keeper.begin("old");
+        keeper.answer(&Secret::of("right"));
+        keeper.cancel();
+
+        assert!(keeper.changing.is_none());
+
+        keeper.changes_by = |_| Command::new("/nowhere/passwd");
+        keeper.begin("old");
+
+        assert_eq!(
+            keeper.answer(&Secret::of("right")),
+            Step::Refused(Refusal::MustChangeThePassword)
+        );
 
         fs::remove_dir_all(folder).unwrap();
     }

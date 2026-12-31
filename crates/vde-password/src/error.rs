@@ -1,4 +1,4 @@
-use std::io;
+use std::{io, time::Duration};
 
 pub type Result<T> = std::result::Result<T, Error>;
 
@@ -18,6 +18,15 @@ pub enum Error {
         #[source]
         source: io::Error,
     },
+    #[error("what changes a password did not start or cannot be waited for")]
+    NotStarted {
+        #[source]
+        source: io::Error,
+    },
+    #[error("what changes a password said nothing for {waited:?}")]
+    Silent { waited: Duration },
+    #[error("what was typed is more than one line")]
+    NotOneLine,
 }
 
 #[cfg(test)]

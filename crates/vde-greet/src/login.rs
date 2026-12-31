@@ -7,6 +7,9 @@ pub enum Step {
     Ask { prompt: String, is_hidden: bool },
     Granted,
     Refused(Refusal),
+    Change { said: Vec<String>, prompt: String },
+    Changed { said: Vec<String> },
+    Unchanged { said: Vec<String> },
 }
 
 pub trait Authenticator {
@@ -119,6 +122,15 @@ impl<A: Authenticator, L: Launcher> Login<A, L> {
             }
 
             Step::Refused(why) => Reply::Refused(why),
+
+            Step::Change { said, prompt } => {
+                self.state = State::Asking { user };
+
+                Reply::Change { said, prompt }
+            }
+
+            Step::Changed { said } => Reply::Changed { said },
+            Step::Unchanged { said } => Reply::Unchanged { said },
         }
     }
 }
@@ -221,6 +233,62 @@ mod tests {
             assert_eq!(login.told(start()), Reply::OutOfTurn, "{way:?}");
             assert!(login.launcher.0.is_empty(), "{way:?}");
         }
+    }
+
+    struct HasRunOut(Vec<Step>);
+
+    impl Authenticator for HasRunOut {
+        fn begin(&mut self, _: &str) -> Step {
+            Step::Ask {
+                prompt: "Password".to_owned(),
+                is_hidden: true,
+            }
+        }
+
+        fn answer(&mut self, _: &Secret) -> Step {
+            self.0.remove(0)
+        }
+
+        fn cancel(&mut self) {
+            self.0.clear();
+        }
+    }
+
+    #[test]
+    fn a_password_that_is_being_changed_starts_no_session_whatever_becomes_of_it() {
+        let asks = || Step::Change {
+            said: Vec::new(),
+            prompt: "New password:".to_owned(),
+        };
+        let ends = [
+            Step::Changed { said: Vec::new() },
+            Step::Unchanged { said: Vec::new() },
+        ];
+
+        for end in ends {
+            let mut login = Login::new(HasRunOut(vec![asks(), asks(), end]), Started::default());
+
+            login.told(begin());
+
+            for typed in ["old", "new"] {
+                assert!(matches!(login.told(answer(typed)), Reply::Change { .. }));
+            }
+
+            assert!(matches!(
+                login.told(answer("new")),
+                Reply::Changed { .. } | Reply::Unchanged { .. }
+            ));
+            assert_eq!(login.told(start()), Reply::OutOfTurn);
+            assert!(login.launcher.0.is_empty());
+        }
+
+        let mut login = Login::new(HasRunOut(vec![asks()]), Started::default());
+
+        login.told(begin());
+        login.told(answer("old"));
+
+        assert_eq!(login.told(start()), Reply::OutOfTurn);
+        assert!(login.authenticator.0.is_empty());
     }
 
     #[test]

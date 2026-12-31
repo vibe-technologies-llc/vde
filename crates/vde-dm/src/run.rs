@@ -19,6 +19,7 @@ use crate::{
 pub const CONSOLE: u32 = 7;
 pub const SCREEN: &str = "vde-greeter.service";
 pub const SESSION: &str = "vde-login.service";
+const PASSWORD: &str = "vde-password.service";
 
 #[derive(Debug)]
 pub struct Run {
@@ -151,6 +152,17 @@ impl Run {
     }
 }
 
+pub fn password_change(name: &str) -> Command {
+    const BEGINS: &str = "systemd-run";
+
+    stop(PASSWORD);
+
+    let mut command = Command::new(BEGINS);
+
+    command.args(changes_the_password_of(name));
+    command
+}
+
 pub fn stop(unit: &str) {
     is_done_by_systemctl(["stop", unit]);
 }
@@ -225,6 +237,29 @@ fn is_done_by_systemctl<const MANY: usize>(asked: [&str; MANY]) -> bool {
         .is_ok_and(|status| status.success())
 }
 
+fn changes_the_password_of(name: &str) -> Vec<String> {
+    const LASTS_AT_MOST: &str = "5min";
+
+    [
+        "--pipe",
+        "--wait",
+        "--collect",
+        "--quiet",
+        "--expand-environment=no",
+    ]
+    .map(str::to_owned)
+    .into_iter()
+    .chain([
+        format!("--unit={PASSWORD}"),
+        format!("--property=User={name}"),
+        "--property=WorkingDirectory=/".to_owned(),
+        format!("--property=RuntimeMaxSec={LASTS_AT_MOST}"),
+        "--".to_owned(),
+        "/usr/bin/passwd".to_owned(),
+    ])
+    .collect()
+}
+
 fn begun_by(shell: &Path, found: &Found) -> Vec<OsString> {
     const KNOW_A_LOGIN: [&str; 9] = [
         "ash", "bash", "dash", "fish", "ksh", "mksh", "nu", "sh", "zsh",
@@ -261,7 +296,7 @@ mod tests {
     use vde_greet::Desktop;
     use vde_password::{People, Person};
 
-    use super::Asked;
+    use super::{Asked, changes_the_password_of};
     use crate::desktops::Found;
 
     fn person(shell: &str) -> Person {
@@ -346,6 +381,17 @@ mod tests {
                 "{told}"
             );
         }
+    }
+
+    #[test]
+    fn a_password_is_changed_by_the_program_of_the_system_run_as_its_person_and_heard_over_pipes() {
+        let asked = changes_the_password_of("ada");
+
+        for argument in ["--pipe", "--wait", "--property=User=ada"] {
+            assert!(asked.iter().any(|known| known == argument), "{argument}");
+        }
+
+        assert_eq!(asked[asked.len() - 2..], ["--", "/usr/bin/passwd"]);
     }
 
     #[test]

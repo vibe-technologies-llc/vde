@@ -13,7 +13,9 @@ use std::{
 
 use parking_lot::Mutex;
 use rustix::net::sockopt::socket_peercred;
-use vde_greet::{Ending, Error as NotHeard, Guest, Launcher, Login, Reply, Request, Welcome, Wire};
+use vde_greet::{
+    Authenticator, Ending, Error as NotHeard, Guest, Launcher, Login, Reply, Request, Welcome, Wire,
+};
 use vde_password::{Checker, People, Person, picture_of};
 
 use crate::{
@@ -100,7 +102,7 @@ impl Door {
         } = self;
 
         thread::spawn(move || {
-            let mut keeper = Keeper::new(checker, known_here);
+            let mut keeper = Keeper::new(checker, known_here, run::password_change);
 
             for asking in listener.incoming() {
                 let asking = match asking {
@@ -123,7 +125,11 @@ impl Door {
                     continue;
                 }
 
-                if let Err(error) = host.attend(Wire::over(asking), &mut keeper) {
+                let attended = host.attend(Wire::over(asking), &mut keeper);
+
+                keeper.cancel();
+
+                if let Err(error) = attended {
                     tracing::info!(
                         why = &error as &dyn std::error::Error,
                         "the login screen left"

@@ -1089,6 +1089,11 @@ begins locked and stays so to its end, as `vde-greeter` never opens it, so no wi
 and asks `vde-dm` over a socket that only its account may open, and which believes only that account. It says a name, a password and
 a desktop, and learns no more than whether that was right.
 
+**A password that has run out is changed by the system's `passwd`**, which `vde-dm` has systemd run as its person, over pipes, once
+`unix_chkpwd` has said that the password is right and has run out. Each thing PAM asks is shown at the login screen in its own words and answered
+there, so PAM's rules hold and nothing of ours writes a password. The change lets nobody in: the person signs in with the new one, and the
+keyring asks for the old one once.
+
 **Both sessions are units of systemd**, begun by `systemd-run` with `PAMName=`. So systemd opens the PAM session, logind
 knows it and it has a console of its own (7). A login screen lets one person in: what it granted is worth nothing once it is gone, and
 everything of its account is ended before the next one begins. Console 1 keeps its plain login,

@@ -19,3 +19,6 @@ those-before = الأشخاص السابقون
 more-people = المزيد من الأشخاص
 last-used = آخر استخدام
 share = { $share }٪
+choose-a-new-password = انتهت صلاحية كلمة المرور. اختر كلمة جديدة
+password-changed = تغيّرت كلمة المرور. سجّل الدخول بالجديدة
+password-unchanged = لم تتغيّر كلمة المرور
