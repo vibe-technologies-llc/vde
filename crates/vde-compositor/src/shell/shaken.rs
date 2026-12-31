@@ -57,7 +57,14 @@ impl Shaken {
 
     fn step(&mut self, now: Duration, moves: bool) -> bool {
         let before = self.grown;
-        let gone = now.saturating_sub(self.stepped_at).as_secs_f64();
+        let turned_back_at = self
+            .last_at
+            .map(|at| at + Self::STAYS_FOR)
+            .filter(|at| *at <= now)
+            .unwrap_or_default();
+        let gone = now
+            .saturating_sub(self.stepped_at.max(turned_back_at))
+            .as_secs_f64();
         let by = if moves {
             gone / Self::GROWS_FOR.as_secs_f64()
         } else {
@@ -224,6 +231,23 @@ mod tests {
 
         assert_eq!(shaken.larger(), 1.0);
         assert_eq!(shaken.steps_at(began + ms(900)), None);
+    }
+
+    #[test]
+    fn it_glides_back_although_nothing_moved_while_it_was_large() {
+        let mut shaken = moved_through(to_and_fro(14), 30);
+
+        let began = shaken.last_at.unwrap();
+
+        shaken.stepped_at = began;
+        shaken.step(began + ms(200), true);
+
+        for after in [600, 640, 680] {
+            shaken.step(began + ms(after), true);
+        }
+
+        assert!(shaken.larger() > 1.0 && shaken.larger() < Shaken::LARGEST);
+        assert_eq!(shaken.steps_at(began + ms(680)), Some(began + ms(687)));
     }
 
     #[test]

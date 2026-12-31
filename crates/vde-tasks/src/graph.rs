@@ -21,6 +21,19 @@ pub struct User {
     pub curve: Curve,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Row {
+    top: i32,
+    tall: i32,
+    covered: f32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Stroke {
+    middle: f32,
+    rows: Vec<Row>,
+}
+
 #[derive(Clone)]
 pub struct Told {
     pub resource: Resource,
@@ -49,6 +62,26 @@ impl Curve {
             .fold(0.0, f32::max)
     }
 
+    fn slope_at(&self, at: usize) -> f32 {
+        let between = |one: usize, other: usize| {
+            let ((from, low), (to, high)) = (self.points[one], self.points[other]);
+
+            (high - low) / (to - from).max(f32::EPSILON)
+        };
+
+        if at == 0 || at + 1 >= self.points.len() {
+            return 0.0;
+        }
+
+        let (before, after) = (between(at - 1, at), between(at, at + 1));
+
+        if before * after <= 0.0 {
+            0.0
+        } else {
+            2.0 * before * after / (before + after)
+        }
+    }
+
     pub fn at(&self, across: f32) -> Option<f32> {
         const HOLDS_FOR: f32 = 0.05;
 
@@ -58,14 +91,82 @@ impl Curve {
 
         match (before, after) {
             (Some((from, low)), Some((to, high))) => {
-                let share = (across - from) / (to - from).max(f32::EPSILON);
+                let wide = (to - from).max(f32::EPSILON);
+                let share = ((across - from) / wide).clamp(0.0, 1.0);
+                let (leaves, arrives) = (self.slope_at(next - 1), self.slope_at(next));
+                let rest = 1.0 - share;
 
-                Some(low + (high - low) * share)
+                Some(
+                    low * (1.0 + 2.0 * share) * rest * rest
+                        + leaves * wide * share * rest * rest
+                        + high * share * share * (3.0 - 2.0 * share)
+                        - arrives * wide * share * share * rest,
+                )
             }
 
             (Some((from, last)), None) => (across - from < HOLDS_FOR).then_some(*last),
             _ => None,
         }
+    }
+}
+
+impl Stroke {
+    fn through(column: f32, thick: f32, height_at: impl Fn(f32) -> Option<f32>) -> Option<Self> {
+        const LOOKS: usize = 8;
+        const STEEPEST: f32 = 12.0;
+        const SHADES: f32 = 32.0;
+
+        let middle = height_at(column + 0.5)?;
+        let mut spans = [(0.0, 0.0); LOOKS];
+
+        for (at, span) in spans.iter_mut().enumerate() {
+            let (from, to) = (
+                column + at as f32 / LOOKS as f32,
+                column + (at + 1) as f32 / LOOKS as f32,
+            );
+            let before = height_at(from).unwrap_or(middle);
+            let after = height_at(to).unwrap_or(middle);
+
+            let steep = ((after - before) * LOOKS as f32).clamp(-STEEPEST, STEEPEST);
+            let reach = thick / 2.0 * steep.hypot(1.0);
+
+            let amid = (before + after) / 2.0;
+
+            *span = (amid - reach, amid + reach);
+        }
+
+        let (top, bottom) = spans
+            .iter()
+            .fold((f32::MAX, f32::MIN), |(top, bottom), (from, to)| {
+                (top.min(*from), bottom.max(*to))
+            });
+        let mut rows: Vec<Row> = Vec::new();
+
+        for row in top.floor() as i32..bottom.ceil() as i32 {
+            let (above, below) = (row as f32, row as f32 + 1.0);
+
+            let covered: f32 = spans
+                .iter()
+                .map(|(from, to)| (to.min(below) - from.max(above)).max(0.0))
+                .sum();
+            let covered = (covered / LOOKS as f32 * SHADES).round() / SHADES;
+
+            match rows.last_mut() {
+                Some(last) if last.covered == covered => last.tall += 1,
+                _ if covered == 0.0 => {}
+
+                _ => rows.push(Row {
+                    top: row,
+                    tall: 1,
+                    covered,
+                }),
+            }
+        }
+
+        Some(Self {
+            middle: middle.round(),
+            rows,
+        })
     }
 }
 
@@ -151,52 +252,46 @@ pub fn large(curve: Curve, most: f32, told: Told) -> View {
 }
 
 fn draw(curve: &Curve, most: f32, rect: Rect, on: &mut Sketch<'_>) {
-    const THICK: f32 = 1.5;
+    const THICK: f32 = 1.75;
     const BELOW: f32 = 0.05;
-    const ALIKE: f32 = 0.05;
 
     let (accent, thick) = (on.wear.accent, on.of(THICK).max(1.0));
     let columns = rect.width.floor() as usize;
-    let height_at = |column: usize| {
-        let share = curve.at(column as f32 / rect.width.max(1.0))? / most.max(f32::EPSILON);
+    let height_at = |across: f32| {
+        let share = curve.at(across / rect.width.max(1.0))? / most.max(f32::EPSILON);
 
-        Some(rect.bottom() - thick - (rect.height - thick) * share.clamp(0.0, 1.0))
+        Some(rect.bottom() - thick / 2.0 - (rect.height - thick) * share.clamp(0.0, 1.0))
     };
-    let mut begun: Option<(usize, f32)> = None;
+    let mut begun: Option<(usize, Stroke)> = None;
 
     for column in 0..=columns {
-        let here = height_at(column).filter(|_| column < columns);
-        let goes_on = matches!((begun, here), (Some((_, y)), Some(now)) if (y - now).abs() < ALIKE);
+        let here = (column < columns)
+            .then(|| Stroke::through(column as f32, thick, height_at))
+            .flatten();
+        let goes_on = matches!((&begun, &here), (Some((_, before)), Some(now)) if before == now);
 
         if goes_on {
             continue;
         }
 
-        if let Some((from, y)) = begun {
-            let wide = (column - from) as f32;
-            let next = here.unwrap_or(y);
-            let (top, bottom) = (y.min(next), y.max(next) + thick);
-            let left = rect.x + from as f32;
+        if let Some((from, stroke)) = begun {
+            let (left, wide) = (rect.x.round() + from as f32, (column - from) as f32);
 
-            on.faded(
-                Rect::new(left, y + thick, wide, (rect.bottom() - y - thick).max(0.0)),
-                accent,
-                BELOW,
-                0.0,
-            );
+            let below = Rect::new(left, stroke.middle, wide, rect.bottom() - stroke.middle);
 
-            if wide > 1.0 {
-                on.fill(Rect::new(left, y, wide - 1.0, thick), accent, 0.0);
+            on.faded(below, accent, BELOW, 0.0);
+
+            for Row { top, tall, covered } in stroke.rows {
+                on.faded(
+                    Rect::new(left, top as f32, wide, tall as f32),
+                    accent,
+                    covered,
+                    0.0,
+                );
             }
-
-            on.fill(
-                Rect::new(left + wide - 1.0, top, 1.0, bottom - top),
-                accent,
-                0.0,
-            );
         }
 
-        begun = here.map(|y| (column, y));
+        begun = here.map(|stroke| (column, stroke));
     }
 }
 
@@ -323,4 +418,47 @@ fn told_in_a_line(
         name,
         Ink::of(ink, behind).small(),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Curve, Row, Stroke};
+
+    fn covered(stroke: &Stroke) -> f32 {
+        stroke
+            .rows
+            .iter()
+            .map(|row| row.covered * row.tall as f32)
+            .sum()
+    }
+
+    #[test]
+    fn a_curve_bends_from_point_to_point_and_never_beyond_them() {
+        let curve = Curve {
+            points: vec![(0.0, 1.0), (0.25, 1.0), (0.5, 9.0), (0.75, 9.0), (1.0, 4.0)],
+        };
+        let all: Vec<f32> = (1..=100)
+            .map(|at| curve.at(at as f32 / 100.0).unwrap())
+            .collect();
+
+        assert!(all.iter().all(|value| (0.999..=9.001).contains(value)));
+        assert!(all[24..50].is_sorted());
+        assert!((all[49] - 9.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn a_line_covers_as_much_of_each_pixel_as_it_lies_on() {
+        let level = Stroke::through(4.0, 2.0, |_| Some(10.5)).unwrap();
+        let part = |top, tall, covered| Row { top, tall, covered };
+
+        assert_eq!(
+            level.rows,
+            [part(9, 1, 0.5), part(10, 1, 1.0), part(11, 1, 0.5)]
+        );
+
+        let slanted = Stroke::through(4.0, 2.0, Some).unwrap();
+
+        assert!((covered(&slanted) - 2.0 * 2.0_f32.sqrt()).abs() < 0.2);
+        assert!(slanted.rows.len() >= 3);
+    }
 }
