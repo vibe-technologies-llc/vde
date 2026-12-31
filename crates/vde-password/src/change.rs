@@ -195,10 +195,16 @@ impl Lines {
 
 fn keep(said: &mut Vec<String>, line: &[u8]) {
     const MOST: usize = 6;
+    const IS_SEEN_ANYWAY: [&str; 3] = [
+        "Changing password for ",
+        "passwd: password unchanged",
+        "passwd: password updated",
+    ];
 
     let line = readable(line);
+    let is_seen_anyway = IS_SEEN_ANYWAY.iter().any(|known| line.starts_with(known));
 
-    if !line.is_empty() {
+    if !line.is_empty() && !is_seen_anyway {
         said.push(line);
 
         if said.len() > MOST {
@@ -297,13 +303,7 @@ mod tests {
 
         let done = typed(&mut changing, "new one");
 
-        assert!(matches!(done, Turn::Changed { .. }), "{done:?}");
-        assert!(
-            said(&done)
-                .iter()
-                .any(|line| line == "passwd: password updated successfully"),
-            "{done:?}"
-        );
+        assert_eq!(done, Turn::Changed { said: Vec::new() });
     }
 
     #[test]
