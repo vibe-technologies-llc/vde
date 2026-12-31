@@ -1,5 +1,5 @@
 use std::{
-    collections::BTreeSet,
+    iter,
     path::PathBuf,
     sync::{
         Arc,
@@ -10,6 +10,7 @@ use std::{
 };
 
 use parking_lot::Mutex;
+use vde_core::{Pixels, Size};
 use zbus::{
     Connection, MatchRule, Message, OwnedObjectPath, OwnedVariant, Proxy, Variant, block_on,
     connection::Builder,
@@ -31,6 +32,7 @@ const ITEM: &str = "org.kde.StatusNotifierItem";
 const MENU: &str = "com.canonical.dbusmenu";
 const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
 const WHOLE: i32 = 0;
+const MOST_EMBLEMS: usize = 64;
 
 type Pixmap = (i32, i32, Vec<u8>);
 type Twig = (i32, Said, Vec<OwnedVariant>);
@@ -81,17 +83,39 @@ enum Ask {
     Went(String),
     Changed(String),
     MenuChanged(String),
+    Shows(u64, Box<Emblem>),
+    TurnedOutToBeAMenu(u64),
+    NotFound(u64),
     WatchedAnew,
     Lost,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Job {
+    Read,
+    ReadTheMenu,
+    Press(Option<String>),
+    Turn(i32),
+    LookAtTheMenu,
+    Choose(i32, Option<String>),
 }
 
 #[derive(Debug)]
 struct Kept {
     emblem: Emblem,
     bus: String,
-    owner: String,
     path: OwnedObjectPath,
     menu_at: Option<OwnedObjectPath>,
+}
+
+#[derive(Debug)]
+struct Held {
+    serial: u64,
+    key: String,
+    bus: String,
+    owner: String,
+    jobs: Sender<Job>,
+    emblem: Option<Emblem>,
 }
 
 #[derive(Clone, Default)]
@@ -208,26 +232,46 @@ impl Emblems {
 }
 
 impl Kept {
-    async fn found(connection: &Connection, key: &str) -> Option<Self> {
-        let at = key.find('/')?;
-        let (bus, path) = key.split_at(at);
-        let names = fdo::DBusProxy::new(connection).await.ok()?;
+    async fn does(&mut self, job: &Job, connection: &Connection) -> bool {
+        const A_NOTCH: i32 = 120;
 
-        let owner = names.get_name_owner(bus.try_into().ok()?).await.ok()?;
-        let mut kept = Self {
-            emblem: Emblem {
-                key: key.to_owned(),
-                ..Emblem::default()
-            },
-            bus: bus.to_owned(),
-            owner: owner.to_string(),
-            path: path.try_into().ok()?,
-            menu_at: None,
-        };
+        match job {
+            Job::Read => {
+                let _ = self.read(connection).await;
+            }
 
-        kept.read(connection).await.ok()?;
-        kept.look_at_the_menu(connection).await;
-        Some(kept)
+            Job::ReadTheMenu => self.read_the_menu(connection).await,
+
+            Job::Press(token) => {
+                self.lets_it_come_to_the_front(connection, token.as_deref())
+                    .await;
+
+                let activated = self.of_the_item(connection, "Activate", &(0, 0)).await;
+
+                if activated.is_err_and(|error| knows_no_such_method(&error)) {
+                    self.emblem.is_a_menu = true;
+                    return true;
+                }
+            }
+
+            Job::Turn(down) => {
+                let _ = self
+                    .of_the_item(connection, "Scroll", &(-down * A_NOTCH, "vertical"))
+                    .await;
+            }
+
+            Job::LookAtTheMenu => {
+                if self.menu_at.is_none() {
+                    let _ = self.of_the_item(connection, "ContextMenu", &(0, 0)).await;
+                }
+
+                self.look_at_the_menu(connection).await;
+            }
+
+            Job::Choose(line, token) => self.choose(connection, *line, token.as_deref()).await,
+        }
+
+        false
     }
 
     async fn read(&mut self, connection: &Connection) -> zbus::Result<()> {
@@ -312,7 +356,7 @@ impl Kept {
             .await
     }
 
-    async fn lets_it_come_to_the_front(&self, connection: &Connection, token: Option<String>) {
+    async fn lets_it_come_to_the_front(&self, connection: &Connection, token: Option<&str>) {
         if let Some(token) = token {
             let _ = self
                 .of_the_item(connection, "ProvideXdgActivationToken", &(token,))
@@ -320,7 +364,7 @@ impl Kept {
         }
     }
 
-    async fn choose(&self, connection: &Connection, line: i32, token: Option<String>) {
+    async fn choose(&self, connection: &Connection, line: i32, token: Option<&str>) {
         const NOTHING_ELSE: i32 = 0;
         const NOW: u32 = 0;
 
@@ -406,6 +450,7 @@ fn keep_up(
     const LONGEST_ANSWER: Duration = Duration::from_secs(2);
 
     let mut patience = Patience::default();
+    let mut serials = 0;
 
     loop {
         let watcher = Watcher::default();
@@ -419,14 +464,14 @@ fn keep_up(
         );
 
         if let Ok(connection) = reached {
-            let (asks, heard_on) = (asks.clone(), connection.clone());
+            let (hears, heard_on) = (asks.clone(), connection.clone());
 
             thread::spawn(move || {
-                let _ = block_on(listen(&heard_on, &asks));
-                let _ = asks.send(Ask::Lost);
+                let _ = block_on(listen(&heard_on, &hears));
+                let _ = hears.send(Ask::Lost);
             });
 
-            if !follow(&connection, &watcher, asked, &told) {
+            if !follow(&connection, &watcher, asks, asked, &mut serials, &told) {
                 return;
             }
         }
@@ -439,43 +484,60 @@ fn keep_up(
 fn follow(
     connection: &Connection,
     watcher: &Watcher,
+    asks: &Sender<Ask>,
     asked: &Receiver<Ask>,
+    serials: &mut u64,
     told: &impl Fn(OfEmblems),
 ) -> bool {
-    let mut all: Vec<Kept> = Vec::new();
+    let mut all: Vec<Held> = Vec::new();
     let mut known: Vec<Emblem> = Vec::new();
 
     while let Ok(first) = asked.recv() {
-        let mut changed = BTreeSet::new();
-        let mut menus_changed = BTreeSet::new();
-
-        for ask in std::iter::once(first).chain(asked.try_iter()) {
+        for ask in iter::once(first).chain(asked.try_iter()) {
             match ask {
                 Ask::Lost => return true,
 
-                Ask::Changed(owner) => {
-                    changed.insert(owner);
+                Ask::WatchedAnew => {
+                    let items = block_on(registered(connection));
+
+                    all.retain(|held| items.contains(&held.key));
+
+                    for item in items {
+                        hold(connection, asks, &mut all, serials, item);
+                    }
                 }
 
-                Ask::MenuChanged(owner) => {
-                    menus_changed.insert(owner);
+                Ask::Came(key) => hold(connection, asks, &mut all, serials, key),
+
+                Ask::Went(name) => {
+                    all.retain(|held| held.owner != name && held.bus != name);
+                    block_on(forget(connection, watcher, &name));
                 }
 
-                ask => block_on(done(ask, connection, watcher, &mut all, told)),
+                Ask::Changed(owner) => give_all_of(&all, &owner, || Job::Read),
+                Ask::MenuChanged(owner) => give_all_of(&all, &owner, || Job::ReadTheMenu),
+                Ask::Press(key, token) => give(&all, &key, Job::Press(token)),
+                Ask::Turn(key, down) => give(&all, &key, Job::Turn(down)),
+                Ask::LookAtTheMenu(key) => give(&all, &key, Job::LookAtTheMenu),
+                Ask::Choose(key, line, token) => give(&all, &key, Job::Choose(line, token)),
+
+                Ask::Shows(serial, emblem) => {
+                    if let Some(held) = all.iter_mut().find(|held| held.serial == serial) {
+                        held.emblem = Some(*emblem);
+                    }
+                }
+
+                Ask::TurnedOutToBeAMenu(serial) => {
+                    if let Some(held) = all.iter().find(|held| held.serial == serial) {
+                        told(OfEmblems::HasOnlyAMenu(held.key.clone()));
+                    }
+                }
+
+                Ask::NotFound(serial) => all.retain(|held| held.serial != serial),
             }
         }
 
-        for kept in &mut all {
-            if changed.contains(&kept.owner) {
-                let _ = block_on(kept.read(connection));
-            }
-
-            if menus_changed.contains(&kept.owner) {
-                block_on(kept.read_the_menu(connection));
-            }
-        }
-
-        let now: Vec<Emblem> = all.iter().map(|kept| kept.emblem.clone()).collect();
+        let now: Vec<Emblem> = all.iter().filter_map(|held| held.emblem.clone()).collect();
 
         if now != known {
             told(OfEmblems::All(now.clone()));
@@ -486,90 +548,124 @@ fn follow(
     false
 }
 
-async fn done(
-    ask: Ask,
+async fn registered(connection: &Connection) -> Vec<String> {
+    match Proxy::new(connection, WATCHER, WATCHER_AT, WATCHER).await {
+        Ok(watcher) => watcher
+            .get_property("RegisteredStatusNotifierItems")
+            .await
+            .unwrap_or_default(),
+
+        Err(_) => Vec::new(),
+    }
+}
+
+async fn owner_of(connection: &Connection, bus: &str) -> Option<String> {
+    let names = fdo::DBusProxy::new(connection).await.ok()?;
+    let owner = names.get_name_owner(bus.try_into().ok()?).await.ok()?;
+
+    Some(owner.to_string())
+}
+
+fn hold(
     connection: &Connection,
-    watcher: &Watcher,
-    all: &mut Vec<Kept>,
-    told: &impl Fn(OfEmblems),
+    asks: &Sender<Ask>,
+    all: &mut Vec<Held>,
+    serials: &mut u64,
+    key: String,
 ) {
-    let place = |all: &[Kept], key: &str| all.iter().position(|kept| kept.emblem.key == key);
+    if all.len() >= MOST_EMBLEMS || all.iter().any(|held| held.key == key) {
+        return;
+    }
 
-    match ask {
-        Ask::Lost | Ask::Changed(_) | Ask::MenuChanged(_) => {}
+    let Some((bus, path)) = key.find('/').map(|at| key.split_at(at)) else {
+        return;
+    };
+    let Ok(path) = OwnedObjectPath::try_from(path) else {
+        return;
+    };
+    let Some(owner) = block_on(owner_of(connection, bus)) else {
+        return;
+    };
+    let bus = bus.to_owned();
 
-        Ask::WatchedAnew => {
-            let items: Vec<String> =
-                match Proxy::new(connection, WATCHER, WATCHER_AT, WATCHER).await {
-                    Ok(watcher) => watcher
-                        .get_property("RegisteredStatusNotifierItems")
-                        .await
-                        .unwrap_or_default(),
-                    Err(_) => Vec::new(),
-                };
+    let kept = Kept {
+        emblem: Emblem {
+            key: key.clone(),
+            ..Emblem::default()
+        },
+        bus: bus.clone(),
+        path,
+        menu_at: None,
+    };
 
-            all.retain(|kept| items.contains(&kept.emblem.key));
+    *serials += 1;
 
-            for item in items {
-                if place(all, &item).is_none() {
-                    all.extend(Kept::found(connection, &item).await);
-                }
+    let serial = *serials;
+    let (jobs, given) = channel();
+    let (connection, asks) = (connection.clone(), asks.clone());
+
+    thread::spawn(move || serve(kept, &connection, serial, &given, &asks));
+    all.push(Held {
+        serial,
+        key,
+        bus,
+        owner,
+        jobs,
+        emblem: None,
+    });
+}
+
+fn serve(
+    mut kept: Kept,
+    connection: &Connection,
+    serial: u64,
+    given: &Receiver<Job>,
+    asks: &Sender<Ask>,
+) {
+    if block_on(kept.read(connection)).is_err() {
+        let _ = asks.send(Ask::NotFound(serial));
+
+        return;
+    }
+
+    block_on(kept.look_at_the_menu(connection));
+
+    let shows = |kept: &Kept| {
+        asks.send(Ask::Shows(serial, Box::new(kept.emblem.clone())))
+            .is_ok()
+    };
+
+    if !shows(&kept) {
+        return;
+    }
+
+    while let Ok(first) = given.recv() {
+        let waiting: Vec<Job> = iter::once(first).chain(given.try_iter()).collect();
+
+        for (place, job) in waiting.iter().enumerate() {
+            let is_asked_again =
+                matches!(job, Job::Read | Job::ReadTheMenu) && waiting[place + 1..].contains(job);
+
+            if !is_asked_again && block_on(kept.does(job, connection)) {
+                let _ = asks.send(Ask::TurnedOutToBeAMenu(serial));
             }
         }
 
-        Ask::Came(key) => {
-            if place(all, &key).is_none() {
-                all.extend(Kept::found(connection, &key).await);
-            }
+        if !shows(&kept) {
+            return;
         }
+    }
+}
 
-        Ask::Went(name) => {
-            all.retain(|kept| kept.owner != name && kept.bus != name);
-            forget(connection, watcher, &name).await;
-        }
+fn give(all: &[Held], key: &str, job: Job) {
+    if let Some(held) = all.iter().find(|held| held.key == key) {
+        let _ = held.jobs.send(job);
+    }
+}
 
-        Ask::Press(key, token) => {
-            let Some(kept) = place(all, &key).map(|place| &mut all[place]) else {
-                return;
-            };
-
-            kept.lets_it_come_to_the_front(connection, token).await;
-
-            let activated = kept.of_the_item(connection, "Activate", &(0, 0)).await;
-
-            if activated.is_err_and(|error| knows_no_such_method(&error)) {
-                kept.emblem.is_a_menu = true;
-                told(OfEmblems::HasOnlyAMenu(key));
-            }
-        }
-
-        Ask::Turn(key, down) => {
-            const A_NOTCH: i32 = 120;
-
-            if let Some(place) = place(all, &key) {
-                let _ = all[place]
-                    .of_the_item(connection, "Scroll", &(-down * A_NOTCH, "vertical"))
-                    .await;
-            }
-        }
-
-        Ask::LookAtTheMenu(key) => {
-            let Some(kept) = place(all, &key).map(|place| &mut all[place]) else {
-                return;
-            };
-
-            if kept.menu_at.is_none() {
-                let _ = kept.of_the_item(connection, "ContextMenu", &(0, 0)).await;
-            }
-
-            kept.look_at_the_menu(connection).await;
-        }
-
-        Ask::Choose(key, line, token) => {
-            if let Some(place) = place(all, &key) {
-                all[place].choose(connection, line, token).await;
-            }
-        }
+fn give_all_of(all: &[Held], owner: &str, job: impl Fn() -> Job) {
+    for held in all.iter().filter(|held| held.owner == owner) {
+        let _ = held.jobs.send(job());
     }
 }
 
@@ -702,11 +798,40 @@ fn image_of(pixmaps: Vec<Pixmap>) -> Option<Image> {
         })
         .collect();
 
-    Some(Image {
-        width,
-        height,
+    Some(no_larger_than_an_icon(Pixels {
+        size: Size { width, height },
         bytes,
-    })
+    }))
+}
+
+fn no_larger_than_an_icon(pixels: Pixels) -> Image {
+    const LARGEST_DRAWN: i32 = 48 * 3;
+
+    let Size { width, height } = pixels.size;
+
+    let longest = width.max(height);
+    let made_small = |side: i32| {
+        let side = i64::from(side) * i64::from(LARGEST_DRAWN) / i64::from(longest);
+
+        (side as i32).max(1)
+    };
+
+    let pixels = if longest > LARGEST_DRAWN {
+        let to = Size {
+            width: made_small(width),
+            height: made_small(height),
+        };
+
+        vde_core::scaled(&pixels, to)
+    } else {
+        pixels
+    };
+
+    Image {
+        width: pixels.size.width,
+        height: pixels.size.height,
+        bytes: pixels.bytes,
+    }
 }
 
 #[cfg(test)]
@@ -714,7 +839,7 @@ mod tests {
     use std::{
         collections::HashMap,
         future,
-        sync::mpsc::{Receiver, channel},
+        sync::mpsc::{Receiver, Sender, channel},
         thread,
         time::{Duration, Instant},
     };
@@ -944,5 +1069,63 @@ mod tests {
         assert_eq!(image.bytes[..4], [128, 0, 100, 128]);
         assert_eq!(image_of(vec![of(16, 1), of(22, 2)]).unwrap().width, 22);
         assert_eq!(image_of(Vec::new()), None);
+    }
+
+    struct Pressed(Sender<()>);
+
+    #[interface(name = "org.kde.StatusNotifierItem")]
+    impl Pressed {
+        fn activate(&self, _x: i32, _y: i32) {
+            let _ = self.0.send(());
+        }
+
+        #[zbus(property)]
+        fn id(&self) -> String {
+            "quick".to_owned()
+        }
+    }
+
+    #[test]
+    #[ignore = "needs dbus-daemon"]
+    fn a_program_that_hangs_holds_up_neither_the_icons_nor_the_presses_of_others() {
+        const SOON: Duration = Duration::from_secs(1);
+
+        let bus = Bus::new("emblems-hung");
+        let (emblems, told) = watched(&bus);
+        let _slow = program(&bus, SlowToAnswer);
+        let slow = until_all(&told, |all| !all.is_empty()).remove(0).key;
+        let hung = bus.joined();
+        let (pressed, presses) = channel();
+
+        emblems.press(slow, None);
+        register(&hung);
+
+        let started = Instant::now();
+        let _quick = program(&bus, Pressed(pressed));
+        let quick = until_all(&told, |all| all.iter().any(|emblem| emblem.id == "quick"))
+            .into_iter()
+            .find(|emblem| emblem.id == "quick")
+            .unwrap();
+
+        emblems.press(quick.key, None);
+
+        assert_eq!(presses.recv_timeout(SOON), Ok(()));
+        assert!(started.elapsed() < SOON);
+    }
+
+    #[test]
+    fn a_picture_far_larger_than_an_icon_is_made_small_once() {
+        let of = |width: i32, height: i32| {
+            let bytes = [255, 200, 120, 40].repeat((width * height) as usize);
+
+            image_of(vec![(width, height, bytes)]).unwrap()
+        };
+
+        let large = of(1024, 512);
+
+        assert_eq!((large.width, large.height), (144, 72));
+        assert_eq!(large.bytes.len(), 144 * 72 * 4);
+        assert_eq!(large.bytes[..4], [40, 120, 200, 255]);
+        assert_eq!((of(144, 144).width, of(4096, 8).height), (144, 1));
     }
 }

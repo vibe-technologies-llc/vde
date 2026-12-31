@@ -759,8 +759,9 @@ is shown where it lies in a file of bounded size in the places such files are wr
 **Notifications close up instead of jumping** (`Element::Pile`). Where a card lies is told from the end the pile grows from, so a surface that grows or
 shrinks at its other end moves none of them (`GrowsFrom`). It grows at once for a card that comes, and gets smaller only once all of them rest.
 
-**Emblems of programs lie in the panel** (`StatusNotifierItem`), which is also the watcher they ask for. One thread for all panels
-speaks with them and waits two seconds at most for any. Their menus are read before they are asked for, so that one opens at once;
+**Emblems of programs lie in the panel** (`StatusNotifierItem`), which is also the watcher they ask for. Each program's is spoken with
+by a thread of its own, which waits two seconds at most for any answer, so one that hangs holds up its own alone, and no more
+than 64 are taken. A picture far larger than an icon is made small as it comes. Their menus are read before they are asked for, so that one opens at once;
 opening it tells the program, whose changes are seen as they come. An emblem that has only a menu opens it by either button.
 One that is put away is known by its `Id`, lies behind an arrow and comes out by itself while it asks to be seen.
 

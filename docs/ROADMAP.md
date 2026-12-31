@@ -24,8 +24,6 @@ Found by reading the code, not by running it: each begins with a test that shows
 - [S] `vde-files`: numbering from a number beyond 2^64, or right below, stops the program or starts again at 0, as it is not checked (`renaming.rs`).
 - [S] `vde-view`: a picture cropped in place goes to the bin before the new one stands. If that fails the old one is brought back, a file that came there meanwhile is not written over,
   what was begun is taken away, and owner and extended attributes are kept, as turning does (`cropping.rs`, `turning/replacing.rs`).
-- [M] The icons of programs in the panel: a program that hangs holds up the icons and menus of all others, as all are asked in turn on one thread, and a picture far larger than an icon is
-  kept as it is and copied over and over, where it should be made small once.
 - [S] A notification whose text is hundreds of thousands of `<` holds up the notifications for seconds, since each looks through all that follows and only then is the text cut. Cut first.
 - [S] A notification with a picture on a drive that does not answer holds up all others for two seconds or more, and each leaves a thread behind until the picture is given up. It is
   shown, and its picture put in when it comes, by a few threads and no more.
