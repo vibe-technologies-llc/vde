@@ -311,6 +311,10 @@ pub trait App {
         false
     }
 
+    fn waits_for_an_answer(&self) -> bool {
+        self.is_a_question()
+    }
+
     fn pane(&self) -> Option<Pane> {
         match self.place() {
             Place::Panel { .. } => Some(Pane::Taskbar),

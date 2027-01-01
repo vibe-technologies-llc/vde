@@ -700,6 +700,7 @@ impl Shell {
     }
 
     pub(super) fn take_from_above(&mut self, window: WindowId) {
+        self.turns_away_from_what_waits();
         self.bring(window);
         self.leave_the_overview();
     }

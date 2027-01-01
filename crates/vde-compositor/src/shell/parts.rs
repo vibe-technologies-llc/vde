@@ -350,7 +350,11 @@ impl Shell {
             return self.lock_that_is_typed_into();
         }
 
-        self.a_question_is_shown().or_else(|| {
+        let question = self
+            .a_question_is_shown()
+            .filter(|question| !self.is_turned_away_from(*question));
+
+        question.or_else(|| {
             self.parts
                 .iter()
                 .rfind(|part| part.is_shown && self.gets_the_keys(part))
@@ -448,7 +452,7 @@ impl Shell {
 
     fn gets_the_keys(&self, part: &ShellPart) -> bool {
         match part.station {
-            Station::Overlay => true,
+            Station::Overlay => !self.is_turned_away_from(part.surface),
             Station::Wallpaper
             | Station::Panel { .. }
             | Station::Level
@@ -1063,7 +1067,7 @@ impl Shell {
         let overlay = self
             .parts
             .iter()
-            .rfind(|part| part.station == Station::Overlay)
+            .rfind(|part| part.station == Station::Overlay && !self.asking.waits(part.surface))
             .map(|part| part.surface);
 
         overlay.or_else(|| {
@@ -1074,11 +1078,10 @@ impl Shell {
     }
 
     pub(super) fn close_the_overlay(&mut self) -> bool {
-        let Some(at) = self
-            .parts
-            .iter()
-            .rposition(|part| part.station == Station::Overlay)
-        else {
+        let Some(at) = self.parts.iter().rposition(|part| {
+            part.station == Station::Overlay
+                && (self.is_locked() || !self.asking.waits(part.surface))
+        }) else {
             return false;
         };
 

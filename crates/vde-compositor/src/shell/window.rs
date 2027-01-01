@@ -643,6 +643,7 @@ impl Shell {
             self.minimize(window);
         } else {
             self.close_the_overlay();
+            self.turns_away_from_what_waits();
             self.bring(window);
         }
     }

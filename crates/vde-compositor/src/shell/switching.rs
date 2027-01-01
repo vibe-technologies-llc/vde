@@ -146,6 +146,7 @@ impl Shell {
                 .filter(|window| self.desktop.head_of(*window) == head);
 
             self.moving.are_there_at_once(family);
+            self.turns_away_from_what_waits();
             self.desktop.arrange(switching.with_the_chosen_in_front());
             self.tell_windows();
         }

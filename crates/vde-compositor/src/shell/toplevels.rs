@@ -557,6 +557,7 @@ impl Dispatch<ZwlrForeignToplevelHandleV1, WindowId> for Shell {
 
             zwlr_foreign_toplevel_handle_v1::Request::Activate { .. } => {
                 shell.close_the_overlay();
+                shell.turns_away_from_what_waits();
                 shell.bring(*window);
             }
 

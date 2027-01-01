@@ -93,9 +93,13 @@ impl Shell {
     }
 
     pub fn walks_what_was_copied(&self) -> bool {
-        let is_there = self.launchers.is_on_its_way || self.overlay().is_some();
+        let is_there = self.launchers.is_on_its_way || self.a_launcher_is_open();
 
         self.launchers.walks && is_there
+    }
+
+    fn a_launcher_is_open(&self) -> bool {
+        self.overlay().is_some() && self.prompt_that_has_the_keys().is_none()
     }
 
     fn is_super_held(&self) -> bool {
@@ -193,7 +197,7 @@ impl Shell {
     }
 
     fn leaves_it_to_the_panel(&mut self, way: Way) -> bool {
-        if way != Way::Menu || self.overlay().is_some() {
+        if way != Way::Menu || self.a_launcher_is_open() {
             return false;
         }
 
@@ -276,6 +280,14 @@ impl Shell {
             self.lend_as_if_copied(text);
         }
 
+        if self.prompt_that_has_the_keys() == Some(window) {
+            if let Some(paste) = self.launchers.pastes.take() {
+                self.pastes_now(paste.inserted, paste.pasting);
+            }
+
+            return;
+        }
+
         let awaited = self.asks_for_a_sign_of_life(window);
 
         if let Some(paste) = &mut self.launchers.pastes {
@@ -291,14 +303,14 @@ impl Shell {
 
     fn window_to_paste_into(&self) -> Option<SurfaceId> {
         self.typed_into().filter(|surface| {
-            self.window_of(*surface).is_some() && self.overlay().is_none() && !self.is_locked()
+            let is_a_window = self.window_of(*surface).is_some() && self.overlay().is_none();
+
+            !self.is_locked() && (is_a_window || self.prompt_that_has_the_keys() == Some(*surface))
         })
     }
 
     pub(super) fn paste_once_it_is_awake(&mut self, serial: u32) {
         const PATIENCE: Duration = Duration::from_secs(1);
-        const CONTROL: u16 = 29;
-        const SHIFT: u16 = 42;
 
         let window = self.window_to_paste_into();
         let Some(Paste {
@@ -318,6 +330,13 @@ impl Shell {
         if !is_there || self.now.saturating_sub(since) > PATIENCE {
             return;
         }
+
+        self.pastes_now(inserted, pasting);
+    }
+
+    fn pastes_now(&mut self, inserted: Option<Arc<str>>, pasting: Pasting) {
+        const CONTROL: u16 = 29;
+        const SHIFT: u16 = 42;
 
         if let Some(text) = inserted {
             if self.writes(&text) {

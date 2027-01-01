@@ -14,6 +14,13 @@ struct Appeared {
 #[derive(Debug, Default)]
 pub struct Asking {
     questions: HashMap<SurfaceId, Appeared>,
+    waiting: HashMap<SurfaceId, Turned>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Turned {
+    ToIt,
+    Away,
 }
 
 impl Appeared {
@@ -50,6 +57,11 @@ impl Asking {
 
     pub fn forget(&mut self, surface: SurfaceId) {
         self.questions.remove(&surface);
+        self.waiting.remove(&surface);
+    }
+
+    pub fn waits(&self, surface: SurfaceId) -> bool {
+        self.waiting.contains_key(&surface)
     }
 }
 
@@ -79,6 +91,37 @@ impl Shell {
         for appeared in self.asking.questions.values_mut() {
             *appeared = Appeared::at(self.now);
         }
+    }
+
+    pub(super) fn is_turned_away_from(&self, surface: SurfaceId) -> bool {
+        self.asking.waiting.get(&surface) == Some(&Turned::Away) && self.desktop.focused().is_some()
+    }
+
+    pub(super) fn turns_away_from_what_waits(&mut self) {
+        for turned in self.asking.waiting.values_mut() {
+            *turned = Turned::Away;
+        }
+    }
+
+    pub(super) fn turns_by_a_press(&mut self, below: SurfaceId) {
+        let root = self.root_of(below);
+
+        if let Some(turned) = self.asking.waiting.get_mut(&root) {
+            *turned = Turned::ToIt;
+            self.focus();
+        } else if self.window_of(below).is_some() {
+            self.turns_away_from_what_waits();
+        }
+    }
+
+    pub(super) fn prompt_that_has_the_keys(&self) -> Option<SurfaceId> {
+        self.overlay()
+            .filter(|overlay| !self.is_locked() && self.asking.waits(*overlay))
+    }
+
+    fn waits_for_an_answer_on(&mut self, surface: SurfaceId) {
+        self.asking.waiting.entry(surface).or_insert(Turned::ToIt);
+        self.focus();
     }
 
     fn asks_the_person_on(&mut self, surface: SurfaceId) {
@@ -119,10 +162,20 @@ impl Dispatch<VdeAskingV1, ()> for Shell {
         _: &DisplayHandle,
         _: &mut DataInit<'_, Self>,
     ) {
-        if let vde_asking_v1::Request::Ask { surface } = request
-            && let Some(id) = surface.data::<SurfaceId>().copied()
-        {
-            shell.asks_the_person_on(id);
+        match request {
+            vde_asking_v1::Request::Ask { surface } => {
+                if let Some(id) = surface.data::<SurfaceId>() {
+                    shell.asks_the_person_on(*id);
+                }
+            }
+
+            vde_asking_v1::Request::Wait { surface } => {
+                if let Some(id) = surface.data::<SurfaceId>() {
+                    shell.waits_for_an_answer_on(*id);
+                }
+            }
+
+            _ => {}
         }
     }
 }

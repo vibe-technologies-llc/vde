@@ -146,6 +146,10 @@ impl<A: App> Window<A> {
             wire.asks_the_person();
         }
 
+        if app.waits_for_an_answer() {
+            wire.waits_for_an_answer();
+        }
+
         let format = Sheets::format_for(&wire)?;
         let adapter = renderer.adapter();
         let desk = Desk::woken_by(Some(wire.waker()))

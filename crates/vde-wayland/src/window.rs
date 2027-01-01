@@ -19,7 +19,7 @@ use vde_protocol::{
     session_management::client::xdg_session_manager_v1::Reason,
 };
 use wayland_client::{
-    Connection,
+    Connection, Proxy,
     backend::WaylandError,
     protocol::{
         wl_compositor::WlCompositor,
@@ -906,13 +906,27 @@ impl Window {
     }
 
     pub fn asks_the_person(&self) {
+        self.with_what_is_asked(|asking, surface| asking.ask(surface));
+    }
+
+    pub fn waits_for_an_answer(&self) {
+        const WAITS: u32 = 2;
+
+        self.with_what_is_asked(|asking, surface| {
+            if asking.version() >= WAITS {
+                asking.wait(surface);
+            }
+        });
+    }
+
+    fn with_what_is_asked(&self, tells: impl FnOnce(&VdeAskingV1, &WlSurface)) {
         let handle = self.queue.handle();
         let Ok((globals, _queue)) = Globals::offered::<State>(&self.connection) else {
             return;
         };
 
-        if let Ok(asking) = globals.bind::<VdeAskingV1, _, _>(&handle, 1..=1, ()) {
-            asking.ask(&self.canvas.surface);
+        if let Ok(asking) = globals.bind::<VdeAskingV1, _, _>(&handle, 1..=2, ()) {
+            tells(&asking, &self.canvas.surface);
             asking.destroy();
         }
     }

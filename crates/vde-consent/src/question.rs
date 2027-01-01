@@ -343,6 +343,10 @@ impl App for Answering {
         Place::Overlay
     }
 
+    fn waits_for_an_answer(&self) -> bool {
+        true
+    }
+
     fn is_a_question(&self) -> bool {
         Shown::of(&self.wants.question, self.program())
             .field

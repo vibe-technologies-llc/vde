@@ -346,7 +346,7 @@
       <description summary="lets the screens go dark again once nobody is here"/>
     </request>
   </interface>
-  <interface name="vde_asking_v1" version="1">
+  <interface name="vde_asking_v1" version="2">
     <description summary="says which surfaces put a question to the person">
       Offered to VDE's own programs alone. Such a surface lies above everything but the lock and has the keys. In the moment it
       appears it takes no click, tap or key but Escape, and while it is there what programs type and point with goes nowhere.
@@ -356,6 +356,13 @@
     </request>
     <request name="ask">
       <description summary="marks a surface as a question, until the surface is gone"/>
+      <arg name="surface" type="object" interface="wl_surface"/>
+    </request>
+    <request name="wait" since="2">
+      <description summary="leaves the other windows usable while the surface waits for its answer">
+        The surface has the keys as it appears, and lets them go once the person turns to a window. A press on it takes them back,
+        and it has them too while no window could. Opening the start menu, switching windows and going to another desktop leave it open.
+      </description>
       <arg name="surface" type="object" interface="wl_surface"/>
     </request>
   </interface>

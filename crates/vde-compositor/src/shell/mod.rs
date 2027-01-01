@@ -521,6 +521,7 @@ impl Shell {
         const MANNERS: u32 = 1;
         const SCALES: u32 = 1;
         const PARTS: u32 = 1;
+        const ASKING: u32 = 2;
         const SHELL: u32 = 2;
         const IDLE: u32 = 2;
         const INHIBITS: u32 = 1;
@@ -577,7 +578,7 @@ impl Shell {
         offering.offer::<ZwlrOutputPowerManagerV1>(&handle, INHIBITS);
         offering.offer::<ZwlrGammaControlManagerV1>(&handle, INHIBITS);
         offering.offer::<VdeShellV1>(&handle, SHELL);
-        offering.offer::<VdeAskingV1>(&handle, PARTS);
+        offering.offer::<VdeAskingV1>(&handle, ASKING);
         offering.offer::<VdeFilmFramesV1>(&handle, PARTS);
         offering.offer::<VdeLookoutV1>(&handle, PARTS);
         offering.offer::<VdePassesV1>(&handle, PARTS);

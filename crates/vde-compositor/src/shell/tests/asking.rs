@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+use vde_input::Input;
 use vde_protocol::client::vde_asking_v1::VdeAskingV1;
 use wayland_client::{delegate_noop, protocol::wl_surface::WlSurface};
 use wayland_protocols_wlr::{
@@ -16,7 +17,6 @@ use super::{
     parts::{PART, overlay},
     writing::{keymap_of, strikes, types_keymap},
 };
-
 const ESCAPE: u16 = 1;
 
 delegate_noop!(Heard: VdeAskingV1);
@@ -232,6 +232,99 @@ fn what_programs_type_and_point_with_goes_nowhere_while_a_question_is_there() {
     desk.talk(&mut driver);
 
     assert!(desk.shell.seat.is_pressed());
+}
+
+fn taps_the_letter(desk: &mut Desk, programs: [&mut Program; 2]) -> [bool; 2] {
+    let before = programs.each_ref().map(|program| keys_of(program).len());
+
+    for is_pressed in [true, false] {
+        desk.hear(Input::Key {
+            code: LETTER,
+            is_pressed,
+        });
+    }
+
+    let mut heard = [false; 2];
+
+    for ((program, before), heard) in programs.into_iter().zip(before).zip(&mut heard) {
+        desk.talk(program);
+        *heard = keys_of(program).len() > before;
+    }
+
+    heard
+}
+
+#[test]
+fn a_prompt_that_waits_lets_the_person_use_a_window_and_come_back_to_it() {
+    let mut desk = Desk::new();
+
+    let mut program = desk.enter();
+    let mut ours = desk.let_in(PART);
+
+    let _keys = (program.seat(), ours.seat());
+    let _window = program.opened(&mut desk, 900, 600);
+    let prompt = ours.shown_part(&mut desk, overlay);
+
+    ours.global::<VdeAskingV1>().wait(&prompt.surface);
+    desk.talk(&mut ours);
+
+    assert_eq!(
+        taps_the_letter(&mut desk, [&mut program, &mut ours]),
+        [false, true]
+    );
+
+    desk.shell.pick_an_emoji();
+
+    assert!(desk.shell.overlay().is_some());
+
+    let window = desk.shell.desktop.focused().unwrap().id;
+    let screen = desk.shell.name_of_the_screen_in_use();
+
+    desk.shell.turns_away_from_what_waits();
+    desk.shell.bring(window);
+    desk.shell.focus();
+
+    assert_eq!(
+        taps_the_letter(&mut desk, [&mut program, &mut ours]),
+        [true, false]
+    );
+
+    let whole = desk.shell.area_of(&screen).unwrap();
+
+    desk.point_at(whole.size.width / 2, whole.size.height / 2);
+    desk.press(LEFT);
+    desk.release(LEFT);
+
+    assert_eq!(
+        taps_the_letter(&mut desk, [&mut program, &mut ours]),
+        [false, true]
+    );
+}
+
+#[test]
+fn a_prompt_has_the_keys_again_once_no_window_could_take_them() {
+    let mut desk = Desk::new();
+
+    let mut program = desk.enter();
+    let mut ours = desk.let_in(PART);
+
+    let _keys = (program.seat(), ours.seat());
+    let _window = program.opened(&mut desk, 900, 600);
+    let prompt = ours.shown_part(&mut desk, overlay);
+
+    ours.global::<VdeAskingV1>().wait(&prompt.surface);
+    desk.talk(&mut ours);
+    desk.shell.turns_away_from_what_waits();
+    desk.shell.focus();
+
+    let window = desk.shell.desktop.focused().unwrap().id;
+
+    desk.shell.minimize(window);
+
+    assert_eq!(
+        taps_the_letter(&mut desk, [&mut program, &mut ours]),
+        [false, true]
+    );
 }
 
 #[test]

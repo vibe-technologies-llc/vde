@@ -406,6 +406,10 @@ impl App for Opening {
         Place::Overlay
     }
 
+    fn waits_for_an_answer(&self) -> bool {
+        true
+    }
+
     fn is_worked_by_screen_readers(&self) -> bool {
         false
     }

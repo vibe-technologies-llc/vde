@@ -300,6 +300,11 @@ too, by a small program (`examples/headset.rs`).
 ask polkit, and `vde-consent` is where polkit asks the person: it shows what is wanted over every window, and hands the
 password to polkit's own helper. It is a process of its own that opens nothing until it is asked. A question that does not come from polkit
 itself is turned away unseen.
+
+**A prompt leaves the rest of the desktop usable** (`vde_asking_v1.wait`, `App::waits_for_an_answer`, `shell/asking.rs`). It has the keys as it appears and
+keeps them from windows that open by themselves, so that no password is typed into one. A press on a window, the taskbar, Alt+Tab or the overview turns the
+keys to that window while the prompt stays above it; a press on the prompt takes them back, and it has them while no window is there to take them. What closes
+a launcher leaves a prompt alone; only the lock closes it. What is chosen in the clipboard history is pasted into the prompt when that has the keys.
 Files of the machine itself are read and changed by `vde-helper`, which `pkexec` starts once the person agreed and which
 ends with the window that asked. It does what `vde-work` does for the window otherwise, and nothing else. It is started by
 root without the settings of anybody, so the one who asks names their language as it starts, and what it says of a failure is in that one. A path is
