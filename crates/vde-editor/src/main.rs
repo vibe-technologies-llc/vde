@@ -3,6 +3,8 @@ mod disk;
 mod error;
 mod keeper;
 mod kept;
+#[cfg(test)]
+mod pictures;
 mod recent;
 mod remembered;
 mod seeker;

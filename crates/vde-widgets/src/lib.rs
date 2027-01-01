@@ -24,9 +24,12 @@ pub use vde_theme::{Wear, contrast, mixed};
 
 pub use crate::{
     aloud::{Aloud, Kind, Row},
+    caret::{Caret, Walk, runs_of},
     chrome::{Chrome, ChromeLook, Folds, Part, TabSign, TabStyle, Thickness},
     field::{SecretField, TextField},
-    geometry::{HUGE_BY_LARGE, Letters, Measure, POINTS_OF_A_CELL, Rect, Ruler, Size, wrapped},
+    geometry::{
+        HUGE_BY_LARGE, Letters, Measure, POINTS_OF_A_CELL, Rect, RowFont, Ruler, Size, wrapped,
+    },
     host::Host,
     keycaps::{draw_chords, keys_in_words, width_of_chords},
     mover::{COMES, GrowsFrom, Moment, Mover, Seen, Spring, Stand, Tile, Tiled, Tiles},
@@ -44,8 +47,8 @@ pub use crate::{
     progress::{Meter, Track},
     scrollbar::{Position, Scrollbar, ScrollbarShown, Stirred},
     shape::{
-        Along, Coming, Entrance, Gaps, Glider, Hop, Icon, Joint, Lettered, Moving, Shape, Tint,
-        Word,
+        Along, Coming, Entrance, Gaps, Glider, Hop, Icon, Joint, Lettered, Moving, SetLine, Shape,
+        Tint, Word,
     },
     sketch::{Ink, Sketch, named},
     split::{Divider, Landing, Parted, Side, Split, SplitShape},

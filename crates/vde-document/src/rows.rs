@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::{cell::RefCell, fmt};
 
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -8,6 +8,11 @@ use crate::{
 };
 
 const PIECE: usize = 4096;
+const PARTS: usize = 256;
+
+pub trait Advances: fmt::Debug {
+    fn advances(&self, piece: &str) -> Option<Vec<f32>>;
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Row {
@@ -26,7 +31,8 @@ struct Cut {
 #[derive(Debug)]
 pub struct Rows<'a> {
     pub text: &'a Rope,
-    wraps_at: Option<usize>,
+    wraps_at: Option<f32>,
+    measured: Option<&'a dyn Advances>,
     last: RefCell<Cut>,
 }
 
@@ -34,12 +40,25 @@ impl<'a> Rows<'a> {
     pub fn new(text: &'a Rope, wraps_at: Option<usize>) -> Self {
         Self {
             text,
-            wraps_at,
+            wraps_at: wraps_at.map(|columns| columns as f32),
+            measured: None,
             last: RefCell::default(),
         }
     }
 
+    #[must_use]
+    pub fn measured_by(self, measured: &'a dyn Advances, wraps_at: Option<f32>) -> Self {
+        Self {
+            wraps_at,
+            measured: Some(measured),
+            last: RefCell::default(),
+            ..self
+        }
+    }
+
     pub fn of(&self, at: usize) -> Row {
+        const OF_ROUNDING: f32 = 0.01;
+
         let line = self.text.line_of(at);
         let (from, to) = (self.text.line_start(line), self.text.line_end(line));
 
@@ -69,10 +88,23 @@ impl<'a> Rows<'a> {
         let mut last = self.last.borrow_mut();
 
         if last.rows.is_empty() || (last.start, last.end) != (start, end) {
+            let held = self.text.slice(start..end);
+            let each = self.measured.and_then(|measured| measured.advances(&held));
+
+            let parts: Option<Vec<usize>> = each.map(|each| {
+                each.into_iter()
+                    .map(|advance| (advance * PARTS as f32).round() as usize)
+                    .collect()
+            });
+            let width = match parts {
+                Some(_) => ((columns + OF_ROUNDING) * PARTS as f32) as usize,
+                None => columns as usize,
+            };
+
             *last = Cut {
                 start,
                 end,
-                rows: wrapped(&self.text.slice(start..end), columns, self.text.tab_stop()),
+                rows: wrapped(&held, width, self.text.tab_stop(), parts.as_deref()),
             };
         }
 
@@ -155,39 +187,65 @@ fn advanced_over(column: usize, text: &str, stop: TabStop) -> usize {
         .fold(column, |column, letter| advanced(column, letter, stop))
 }
 
-fn wrapped(text: &str, columns: usize, stop: TabStop) -> Vec<usize> {
-    let columns = columns.max(1);
+fn reached_after(
+    column: usize,
+    letter: &str,
+    stop: TabStop,
+    parts: Option<&[usize]>,
+    nth: usize,
+) -> usize {
+    match parts {
+        None => advanced_over(column, letter, stop),
+        Some(_) if letter == "\t" => stop.next_after(column / PARTS) * PARTS,
+        Some(parts) => column + parts.get(nth).copied().unwrap_or(0),
+    }
+}
+
+fn wrapped(text: &str, width: usize, stop: TabStop, parts: Option<&[usize]>) -> Vec<usize> {
+    let width = width.max(1);
     let mut starts = vec![0];
     let mut row = 0;
-    let mut after_a_space = 0;
+    let (mut after_a_space, mut after_a_space_from) = (0, 0);
     let mut reached = 0;
+    let mut nth = 0;
 
     for (at, letter) in text.grapheme_indices(true) {
         let is_blank = letter.chars().all(char::is_whitespace);
-        let mut next = advanced_over(reached, letter, stop);
+        let mut next = match parts {
+            None => advanced_over(reached, letter, stop),
+            Some(_) => reached_after(reached, letter, stop, parts, nth),
+        };
 
-        if next > columns && at > row && !is_blank {
-            row = if after_a_space > row {
-                after_a_space
+        if next > width && at > row && !is_blank {
+            let from;
+
+            (row, from) = if after_a_space > row {
+                (after_a_space, after_a_space_from)
             } else {
-                at
+                (at, nth)
             };
-            reached = advanced_over(0, &text[row..at], stop);
-            next = advanced_over(reached, letter, stop);
+            reached = 0;
 
-            if next > columns && at > row {
+            for (along, letter) in text[row..at].graphemes(true).enumerate() {
+                reached = reached_after(reached, letter, stop, parts, from + along);
+            }
+
+            next = reached_after(reached, letter, stop, parts, nth);
+
+            if next > width && at > row {
                 starts.push(row);
                 row = at;
-                next = advanced_over(0, letter, stop);
+                next = reached_after(0, letter, stop, parts, nth);
             }
 
             starts.push(row);
         }
 
         reached = next;
+        nth += 1;
 
         if is_blank {
-            after_a_space = at + letter.len();
+            (after_a_space, after_a_space_from) = (at + letter.len(), nth);
         }
     }
 
@@ -196,7 +254,7 @@ fn wrapped(text: &str, columns: usize, stop: TabStop) -> Vec<usize> {
 
 #[cfg(test)]
 mod tests {
-    use super::{PIECE, Row, Rows, wrapped};
+    use super::{Advances, PIECE, Row, Rows, wrapped};
     use crate::{rope::Rope, span::TabStop};
 
     fn all(rows: &Rows<'_>) -> Vec<Row> {
@@ -231,11 +289,36 @@ mod tests {
             ]
         );
 
-        let eight = |text, columns| wrapped(text, columns, TabStop::Eight);
+        let eight = |text, columns| wrapped(text, columns, TabStop::Eight, None);
 
         assert_eq!(eight("ab cdefghij", 7), [0, 3, 10]);
         assert_eq!(eight("a       b", 4), [0, 8]);
         assert_eq!(eight("\t\tx", 4), [0, 2]);
+    }
+
+    #[test]
+    fn letters_of_their_own_widths_are_broken_where_they_fill_the_row() {
+        #[derive(Debug)]
+        struct WideM;
+
+        impl Advances for WideM {
+            fn advances(&self, piece: &str) -> Option<Vec<f32>> {
+                Some(
+                    piece
+                        .chars()
+                        .map(|letter| if letter == 'm' { 2.5 } else { 0.5 })
+                        .collect(),
+                )
+            }
+        }
+
+        let text = Rope::from("mm mm iiii iiii mmmmm\tm");
+        let rows = Rows::new(&text, Some(3)).measured_by(&WideM, Some(6.0));
+
+        assert_eq!(
+            shown(&rows),
+            ["mm ", "mm ", "iiii iiii ", "mm", "mm", "m\t", "m"]
+        );
     }
 
     #[test]

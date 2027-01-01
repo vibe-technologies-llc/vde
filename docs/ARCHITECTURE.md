@@ -1553,8 +1553,18 @@ Its look is vibeterm's, and its parts can be taken one by one.
 - **`Element::editor` is text of many lines**, the whole of what is left of a window, or with `Element::lines` a field of a
   height. The application keeps a `Document` of `vde-document` and is told each `Action` to apply, and the element is handed
   only a snapshot. Where it is scrolled to stays with the toolkit, as that of a page does. Only the rows in sight are read
-  and drawn, in cells of one width, and the scrolling position is a row and the pixels into it, so that no row above it has
+  and drawn, most in cells of one width, and the scrolling position is a row and the pixels into it, so that no row above it has
   to be wrapped or counted.
+- **A row of an editor that needs it is set as a whole** (`editor/set.rs`): one with letters of a joining script or one read
+  from the right, an emoji made of several, or a direction mark (`stands_in_columns` of `vde-core` says which do not). Every other
+  row, Latin with its marks, Greek, Cyrillic and Chinese among them, is written letter by letter into cells. A row that is set
+  goes through `line_in_columns` of `vde-text`, so that letters join and go from right to left as in a field, and the cursor, a press, what is marked and the arrows go by the letters
+  as they are seen. Plain letters are then put back into their columns, so that indentation stays in step with the rows beside;
+  Arabic, Indic and other such letters keep their own widths, and an emoji takes the room of what is drawn. Where a row breaks
+  is told by the widths of its words, each shaped once. A line begins at the right where its first letter is read from there,
+  but never in a file of a programming language. Direction marks that override or set apart are shown as dots and change no
+  order, so that no code reads otherwise than it is. `vde-clipboard` sets every row this way in the letters of the interface,
+  with their own widths.
 - **A field goes by letters as they are seen**, grapheme clusters, and its cursor, a click and what is marked go by where each of
   them stands in the shaped line (`LetterSpan`, worked out once for a line), so that they land right in Arabic mixed with Latin and
   numbers. The arrows go to the side that is pressed. A `TextField` keeps the steps back of what was typed, a run of typing as one and a

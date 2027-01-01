@@ -154,10 +154,6 @@ the settings say so. For one in a sandbox it is a wall.
   measuring against a real one first.
 - [S] Movement, Flow and Hinge: the rows of menus and leaves after one another, the icon in the taskbar that answers a window put away, and the lock's clock
   that rises.
-- [M] `vde-clipboard`: what is edited is written in the letters of the interface rather than in those of one width of the editor. The
-  many-lines element of the toolkit lays text out in cells of one width: where a row breaks, where the cursor and a selection stand and what a
-  press hits are counted in columns (`Board` of `vde-toolkit`, `Rows` of `vde-document`), so letters of their own widths need a second way of
-  laying rows out.
 - [S] What a VPN asks as it is turned on, tried with real servers of OpenVPN and vpnc, a code from them among it.
 - [S] A VPN of OpenConnect signs in on a page of the web, which nothing of VDE shows, so it cannot be turned on.
 - [S] A password of a VPN that is set to be kept by the person's own agent kept in the keyring, as it is asked for each time now.
@@ -253,8 +249,12 @@ the settings say so. For one in a sandbox it is a wall.
 
 ## 8. Applications
 
-- [M] `vde-editor`: text from right to left and scripts that join their letters. The many-lines element writes letter after letter into
-  cells now, leaves the room of all its parts behind an emoji of several people, and lets ✌ lie over what follows once it has a tone.
+- [S] `vde-editor`: a line of more than 8 KiB that is not wrapped is written letter by letter into cells, so that Arabic in it is not
+  joined, nothing in it goes from right to left, and an emoji of several people leaves the room of all its parts.
+- [S] `vde-editor`: a Markdown heading with Arabic, Hebrew or other letters of their own widths is not written bold.
+- [S] `vde-editor`: every row that is set is worked out again for each key. In a debug build that was 5 ms where every line in sight had
+  Arabic, Hebrew or joined emoji (2.8 ms before they were shaped), and 15 ms near the start of a very long wrapped line of Arabic, where
+  each key moves the letters of every row. Rows kept while they do not change, and put together from words shaped once, would cost less.
 - [S] `vde-editor`: colours past the first 16 KiB of a line, and what such a line opens carried to the lines below.
 - [S] `vde-files`: the one Bin still lacks what lies in the bins of shares and FUSE drives, and in that of a subvolume that is not mounted by
   itself, and a search below it looks into the bin of the home folder alone.

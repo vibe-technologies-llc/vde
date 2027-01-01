@@ -20,5 +20,8 @@ vde-work.workspace = true
 [build-dependencies]
 vde-words-build.workspace = true
 
+[dev-dependencies]
+vde-picture.workspace = true
+
 [lints]
 workspace = true

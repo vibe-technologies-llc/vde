@@ -3,7 +3,10 @@ use std::{collections::VecDeque, fmt, ops::Range, sync::Arc};
 use unicode_segmentation::UnicodeSegmentation;
 use vde_core::{Key, KeyEvent, Modifiers, Secret, Stroke};
 
-use crate::{Measure, Rect, caret::Caret};
+use crate::{
+    Measure, Rect,
+    caret::{Caret, Walk},
+};
 
 const HIDDEN: char = '•';
 
@@ -25,11 +28,6 @@ struct Step {
 struct History {
     done: VecDeque<Step>,
     undone: Vec<Step>,
-}
-
-enum Walk {
-    To(Caret),
-    By(Key),
 }
 
 #[derive(Clone, Debug, Default)]
@@ -243,7 +241,14 @@ impl TextField {
     pub fn typed_as_seen(&mut self, event: &KeyEvent, measure: &Measure) -> bool {
         let event = &*event.on_the_main_keys();
 
-        match walk_as_seen(&self.text, self.caret(), self.selected(), event, measure) {
+        let walk = self.caret().walks(
+            &self.text,
+            || measure.letter_spans(&self.text),
+            self.selected(),
+            event,
+        );
+
+        match walk {
             Some(Walk::To(caret)) => {
                 self.put_the_caret(caret, false);
                 true
@@ -551,13 +556,13 @@ impl SecretField {
     pub fn typed_as_seen(&mut self, event: &KeyEvent, measure: &Measure) -> bool {
         let event = &*event.on_the_main_keys();
 
-        match walk_as_seen(
-            self.text.reveal(),
-            self.caret(),
-            self.selected(),
-            event,
-            measure,
-        ) {
+        let text = self.text.reveal();
+
+        let walk = self
+            .caret()
+            .walks(text, || measure.letter_spans(text), self.selected(), event);
+
+        match walk {
             Some(Walk::To(caret)) => {
                 self.put_the_caret(caret, false);
                 true
@@ -684,65 +689,6 @@ fn goes_back_or_on(event: &KeyEvent) -> Option<bool> {
         'y' if held == Modifiers::CONTROL => Some(false),
         _ => None,
     }
-}
-
-fn walk_as_seen(
-    text: &str,
-    caret: Caret,
-    selected: Option<Range<usize>>,
-    event: &KeyEvent,
-    measure: &Measure,
-) -> Option<Walk> {
-    let held = event.modifiers.without_locks();
-
-    let (is_leftwards, the_other_way) = match event.key {
-        Key::Left => (true, Key::Right),
-        Key::Right => (false, Key::Left),
-        _ => return None,
-    };
-
-    if event.stroke == Stroke::Release
-        || !(held & !(Modifiers::SHIFT | Modifiers::CONTROL)).is_empty()
-    {
-        return None;
-    }
-
-    let spans = measure.letter_spans(text);
-
-    if !spans.iter().any(|span| span.is_leftward) {
-        return None;
-    }
-
-    if held.has(Modifiers::SHIFT) {
-        let is_read_leftwards = spans
-            .iter()
-            .find(|span| text[span.start..].starts_with(char::is_alphabetic))
-            .is_some_and(|span| span.is_leftward);
-
-        return is_read_leftwards.then_some(Walk::By(the_other_way));
-    }
-
-    if held.has(Modifiers::CONTROL) {
-        let is_among_leftward_ones = caret.leaning_on(&spans)?.is_leftward;
-
-        return is_among_leftward_ones.then_some(Walk::By(the_other_way));
-    }
-
-    if let Some(range) = selected {
-        let (start, end) = (Caret::ahead_of(range.start), Caret::behind(range.end));
-
-        let is_the_start_further_left = start.x_among(&spans) < end.x_among(&spans);
-
-        return Some(Walk::To(if is_leftwards == is_the_start_further_left {
-            start
-        } else {
-            end
-        }));
-    }
-
-    let beside = Caret::beside(&spans, caret.x_among(&spans), is_leftwards);
-
-    Some(Walk::To(beside.unwrap_or(caret)))
 }
 
 fn hidden_of(text: &str, cursor: usize, anchor: Option<usize>) -> TextField {

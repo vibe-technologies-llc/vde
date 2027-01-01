@@ -1,0 +1,532 @@
+use std::{sync::Arc, time::Instant};
+
+use vde_config::Settings;
+use vde_core::{Columns, Key, KeyEvent, LetterSpan, Modifiers, Secret, columns};
+use vde_document::{Action, Document, Ending, Needle, Rope, Selection};
+use vde_syntax::{Colouring, Language};
+use vde_wayland::{Pointed, PointerButton};
+use vde_widgets::{Letters, Measure, Rect, RowFont, Ruler, Shape, Size};
+
+use super::Face;
+use crate::{app::App, desk::Desk, editor::Board, element::Element, page::Deed};
+
+const CELL: f32 = 8.0;
+const FAMILY: &str = "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}";
+
+#[derive(Debug)]
+struct Typesetter;
+
+struct Reader {
+    document: Document,
+    colouring: Option<Colouring>,
+    marked: Option<Needle>,
+    wraps: bool,
+    is_written_as_the_interface: bool,
+}
+
+impl Ruler for Typesetter {
+    fn cells_at(&self, _: f32) -> Option<Letters> {
+        Some(Letters {
+            width: CELL,
+            height: 17.0,
+            baseline: 13.0,
+            capital: 9.0,
+        })
+    }
+
+    fn width_of(&self, text: &str, _: Size, _: bool) -> f32 {
+        text.chars().map(columns).sum::<usize>() as f32 * CELL
+    }
+
+    fn spans_in_columns(
+        &self,
+        text: &str,
+        _: RowFont,
+        set_in: Columns,
+    ) -> Option<Arc<[LetterSpan]>> {
+        let rope = Rope::from(text);
+        let letters: Vec<(usize, &str)> =
+            std::iter::successors(Some(0), |at| Some(rope.next_letter(*at)))
+                .take_while(|at| *at < text.len())
+                .map(|at| (at, &text[at..rope.next_letter(at)]))
+                .collect();
+        let strong: Vec<Option<bool>> = letters
+            .iter()
+            .map(|(_, letter)| {
+                let first = letter.chars().next()?;
+
+                if ('\u{590}'..='\u{5ff}').contains(&first) {
+                    Some(true)
+                } else {
+                    first.is_alphanumeric().then_some(false)
+                }
+            })
+            .collect();
+        let base = set_in.is_leftward;
+
+        let ways: Vec<bool> = (0..letters.len())
+            .map(|at| {
+                strong[at].unwrap_or_else(|| {
+                    let before = strong[..at].iter().rev().flatten().next();
+                    let after = strong[at..].iter().flatten().next();
+
+                    match (before, after) {
+                        (Some(before), Some(after)) if before == after => *before,
+                        _ => base,
+                    }
+                })
+            })
+            .collect();
+
+        let mut runs: Vec<Vec<usize>> = Vec::new();
+
+        for at in 0..letters.len() {
+            match runs.last_mut() {
+                Some(run) if ways[run[0]] == ways[at] => run.push(at),
+                _ => runs.push(vec![at]),
+            }
+        }
+
+        if base {
+            runs.reverse();
+        }
+
+        let mut spans: Vec<LetterSpan> = letters
+            .iter()
+            .map(|(start, letter)| LetterSpan {
+                start: *start,
+                end: start + letter.len(),
+                left: 0.0,
+                right: 0.0,
+                is_leftward: false,
+            })
+            .collect();
+        let mut left = 0.0;
+
+        for mut run in runs {
+            if ways[run[0]] {
+                run.reverse();
+            }
+
+            for at in run {
+                let letter = letters[at].1;
+                let wide = match letter {
+                    "\t" => {
+                        let stop = set_in.tab as f32 * set_in.width;
+
+                        ((left / stop).floor() + 1.0) * stop - left
+                    }
+
+                    "m" if !set_in.are_kept => 12.0,
+                    "i" if !set_in.are_kept => 4.0,
+                    _ if letter.contains('\u{200d}') => 2.0 * set_in.width,
+                    _ => letter.chars().next().map_or(0, columns) as f32 * set_in.width,
+                };
+
+                spans[at].left = left;
+                left += wide;
+                spans[at].right = left;
+                spans[at].is_leftward = ways[at];
+            }
+        }
+
+        Some(spans.into())
+    }
+}
+
+impl App for Reader {
+    type Message = Action;
+
+    fn title(&self) -> String {
+        "Reader".to_owned()
+    }
+
+    fn view(&self) -> Element<Action> {
+        let mut element = Element::editor("text", self.document.snapshot(), |action| action);
+
+        if let Element::Editor(editor) = &mut element {
+            editor.wraps = self.wraps;
+            editor.colouring = self.colouring.clone();
+            editor.marked = self.marked.clone();
+            editor.is_written_as_the_interface = self.is_written_as_the_interface;
+        }
+
+        element
+    }
+
+    fn update(&mut self, action: Action, _: &mut Desk<Action>) {
+        self.document.apply(action);
+    }
+}
+
+fn read(text: &str, change: impl FnOnce(&mut Reader)) -> Face<Reader> {
+    let mut app = Reader {
+        document: Document::of(Rope::from(text), Ending::Lf),
+        colouring: None,
+        marked: None,
+        wraps: true,
+        is_written_as_the_interface: false,
+    };
+
+    change(&mut app);
+
+    let measure = Measure {
+        ruler: Some(Arc::new(Typesetter)),
+        ..Measure::like(1.0, CELL, 17.0)
+    };
+    let mut face = Face::new(app, &Settings::default(), Desk::default(), measure);
+
+    face.is_still = true;
+    face.settle(Instant::now());
+    face
+}
+
+fn walk(face: &mut Face<Reader>, key: Key) {
+    face.typed(&KeyEvent::pressed(key, Modifiers::NONE), Instant::now());
+    face.settle(Instant::now());
+}
+
+fn board(face: &mut Face<Reader>) -> Board {
+    face.settle(Instant::now());
+
+    face.page
+        .targets
+        .iter()
+        .find_map(|target| match &target.deed {
+            Deed::Edit { board, .. } => Some(board.clone()),
+            _ => None,
+        })
+        .unwrap()
+}
+
+fn head(face: &Face<Reader>) -> usize {
+    face.app.document.selection().head
+}
+
+fn caret(face: &mut Face<Reader>) -> (f32, f32) {
+    let board = board(face);
+    let view = face.editors["text"];
+    let shown = face.app.document.snapshot();
+
+    let caret = board
+        .caret_of(&view, &shown.text, shown.selection.head)
+        .unwrap();
+
+    (
+        caret.x - board.text.x,
+        ((caret.y - board.text.y) / board.row).round(),
+    )
+}
+
+fn point_at(face: &mut Face<Reader>, x: f32, row: usize) {
+    let board = board(face);
+    let margins = face.extent.margins();
+
+    let moved = Pointed::Moved {
+        x: f64::from(board.text.x + x) + f64::from(margins.left),
+        y: f64::from(board.text.y + (row as f32 + 0.5) * board.row) + f64::from(margins.top),
+    };
+    let button = PointerButton::Left;
+    let now = Instant::now();
+
+    face.clicked = None;
+    face.point(moved, now);
+    face.point(Pointed::Pressed { button, at: 0 }, now);
+    face.point(Pointed::Released { button }, now);
+    face.settle(now);
+}
+
+fn lit(face: &mut Face<Reader>, row: usize) -> Vec<(f32, f32)> {
+    let board = board(face);
+    let top = (board.text.y + row as f32 * board.row).round();
+
+    face.shapes
+        .iter()
+        .filter_map(|shape| match shape {
+            Shape::Fill { rect, .. } => Some(*rect),
+            _ => None,
+        })
+        .filter(|rect| rect.y == top && rect.height == board.row && rect.width < board.area.width)
+        .map(|rect: Rect| (rect.x - board.text.x, rect.x + rect.width - board.text.x))
+        .collect()
+}
+
+fn lines_set(face: &Face<Reader>) -> Vec<&str> {
+    face.shapes
+        .iter()
+        .filter_map(|shape| match shape {
+            Shape::Line { line, .. } => Some(&*line.text),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn only_what_needs_it_is_set_as_a_line_and_the_rest_stays_in_cells() {
+    let face = read(
+        "plain\n\tcode();\nza\u{17c}\u{f3}\u{142}\u{107} \u{6f22}\u{5b57}\nab \u{5d0}",
+        |_| {},
+    );
+
+    assert_eq!(lines_set(&face), ["ab \u{5d0}"]);
+}
+
+#[test]
+fn the_arrows_go_to_the_side_that_is_pressed_and_on_to_the_next_line_at_the_edge() {
+    let mut face = read("ab \u{5d0}\u{5d1}\u{5d2} cd\nx", |_| {});
+
+    let onward: Vec<f32> = (0..9)
+        .map(|_| {
+            walk(&mut face, Key::Right);
+            caret(&mut face).0 / CELL
+        })
+        .collect();
+
+    assert_eq!(onward, [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0]);
+    assert_eq!(head(&face), 12);
+
+    walk(&mut face, Key::Right);
+
+    assert_eq!(caret(&mut face), (0.0, 1.0));
+
+    walk(&mut face, Key::Left);
+
+    assert_eq!(caret(&mut face), (9.0 * CELL, 0.0));
+
+    let back: Vec<f32> = (0..9)
+        .map(|_| {
+            walk(&mut face, Key::Left);
+            caret(&mut face).0 / CELL
+        })
+        .collect();
+
+    assert_eq!(back, [8.0, 7.0, 6.0, 5.0, 4.0, 3.0, 2.0, 1.0, 0.0]);
+    assert_eq!(head(&face), 0);
+}
+
+#[test]
+fn a_press_lands_by_what_is_seen() {
+    let mut face = read("ab \u{5d0}\u{5d1}\u{5d2} cd", |_| {});
+
+    point_at(&mut face, 3.2 * CELL, 0);
+
+    assert_eq!(head(&face), 9);
+    assert_eq!(caret(&mut face).0, 3.0 * CELL);
+
+    point_at(&mut face, 5.8 * CELL, 0);
+
+    assert_eq!(head(&face), 3);
+    assert_eq!(caret(&mut face).0, 6.0 * CELL);
+}
+
+#[test]
+fn what_is_chosen_and_what_is_found_are_lit_where_they_stand() {
+    let mut face = read("ab \u{5d0}\u{5d1}\u{5d2} cd", |_| {});
+
+    face.say(
+        Action::Select {
+            selection: Selection { anchor: 1, head: 5 },
+            follows: true,
+        },
+        Instant::now(),
+    );
+
+    assert_eq!(
+        lit(&mut face, 0),
+        [(CELL, 3.0 * CELL), (5.0 * CELL, 6.0 * CELL)]
+    );
+
+    let mut face = read("ab \u{5d0}\u{5d1}\u{5d2} cd \u{5d1}", |reader| {
+        reader.marked = Needle::of("\u{5d1}", false);
+    });
+
+    assert_eq!(
+        lit(&mut face, 0),
+        [(4.0 * CELL, 5.0 * CELL), (10.0 * CELL, 11.0 * CELL)]
+    );
+}
+
+#[test]
+fn up_and_down_keep_the_place_that_is_seen() {
+    let mut face = read("abcdef\nx \u{5d0}\u{5d1}\u{5d2} y\nabcdef", |_| {});
+
+    point_at(&mut face, 4.0 * CELL, 0);
+    walk(&mut face, Key::Down);
+
+    assert_eq!(caret(&mut face), (4.0 * CELL, 1.0));
+
+    walk(&mut face, Key::Down);
+
+    assert_eq!(caret(&mut face), (4.0 * CELL, 2.0));
+    assert_eq!(head(&face), face.app.document.text().line_start(2) + 4);
+}
+
+#[test]
+fn a_line_begun_from_the_right_stands_at_the_right_unless_it_is_of_a_program() {
+    let hebrew = "\u{5d0}\u{5d1}\u{5d2}";
+    let mut face = read(hebrew, |_| {});
+
+    let room = board(&mut face).text.width - board(&mut face).spacing;
+
+    walk(&mut face, Key::Home);
+
+    assert_eq!(caret(&mut face).0, room);
+
+    walk(&mut face, Key::End);
+
+    assert_eq!(caret(&mut face).0, room - 3.0 * CELL);
+
+    let mut face = read(hebrew, |reader| {
+        reader.colouring = Some(Colouring::new(Language::Rust, |_| {}));
+    });
+
+    walk(&mut face, Key::Home);
+
+    assert_eq!(caret(&mut face).0, 3.0 * CELL);
+
+    walk(&mut face, Key::End);
+
+    assert_eq!(caret(&mut face).0, 0.0);
+}
+
+#[test]
+fn an_emoji_of_several_people_takes_the_room_of_one() {
+    let mut face = read(&format!("{FAMILY}x"), |_| {});
+
+    walk(&mut face, Key::End);
+
+    assert_eq!(caret(&mut face).0, 3.0 * CELL);
+
+    point_at(&mut face, 1.9 * CELL, 0);
+
+    assert_eq!(head(&face), FAMILY.len());
+
+    walk(&mut face, Key::Left);
+
+    assert_eq!(head(&face), 0);
+}
+
+#[test]
+fn rows_are_broken_by_the_room_the_letters_take_as_they_are_set() {
+    let mut face = read(&FAMILY.repeat(200), |_| {});
+
+    let board = board(&mut face);
+    let shown = face.app.document.snapshot();
+
+    let first = board.rows(&shown.text).of(0);
+    let in_a_row = board.columns.unwrap() / 2;
+
+    assert_eq!(first.end, in_a_row * FAMILY.len());
+}
+
+#[test]
+fn what_is_composed_stands_among_the_letters_and_the_cursor_after_it() {
+    let mut face = read("\u{5d0} ab", |reader| {
+        reader.colouring = Some(Colouring::new(Language::Rust, |_| {}));
+    });
+
+    walk(&mut face, Key::End);
+
+    face.extent.states.is_full_screen = true;
+    face.focused = Some(face.page.targets[0].who);
+    face.composing = Secret::of("cd");
+    face.is_stale = true;
+    face.settle(Instant::now());
+
+    assert_eq!(lines_set(&face), ["\u{5d0} abcd"]);
+    assert_eq!(
+        face.typed_at.map(|rect| rect.x - board(&mut face).text.x),
+        Some(4.0 * CELL)
+    );
+}
+
+#[test]
+fn an_editor_in_the_letters_of_the_interface_gives_each_letter_its_width() {
+    let mut face = read("mmii", |reader| reader.is_written_as_the_interface = true);
+
+    walk(&mut face, Key::End);
+
+    assert_eq!(caret(&mut face).0, 32.0);
+
+    point_at(&mut face, 25.0, 0);
+
+    assert_eq!(head(&face), 2);
+
+    let mut face = read(&"m".repeat(300), |reader| {
+        reader.is_written_as_the_interface = true;
+    });
+
+    let board = board(&mut face);
+    let shown = face.app.document.snapshot();
+
+    let first = board.rows(&shown.text).of(0);
+
+    assert_eq!(first.end, (board.text.width / 12.0) as usize);
+}
+
+#[test]
+fn a_long_line_that_is_not_wrapped_is_scrolled_to_where_its_letters_end() {
+    let text = format!("{}x", FAMILY.repeat(100));
+    let mut face = read(&text, |reader| reader.wraps = false);
+
+    walk(&mut face, Key::End);
+
+    let board = board(&mut face);
+    let across = face.editors["text"].across;
+
+    assert!(across > 0.0);
+    assert!(201.0 * CELL - across <= board.text.width);
+}
+
+#[test]
+fn a_step_by_words_goes_the_way_that_is_pressed_among_letters_read_from_the_right() {
+    let text = "ab \u{5d0}\u{5d1}\u{5d2} \u{5d3}\u{5d4}\u{5d5} cd";
+    let mut face = read(text, |_| {});
+
+    face.say(
+        Action::Select {
+            selection: Selection::at(9),
+            follows: true,
+        },
+        Instant::now(),
+    );
+    face.settle(Instant::now());
+
+    let mut by_a_word = |key| {
+        let before = caret(&mut face).0;
+
+        face.typed(&KeyEvent::pressed(key, Modifiers::CONTROL), Instant::now());
+        face.settle(Instant::now());
+        caret(&mut face).0 - before
+    };
+
+    assert!(by_a_word(Key::Left) < 0.0);
+    assert!(by_a_word(Key::Right) > 0.0);
+}
+
+#[test]
+fn a_drag_chooses_from_the_letter_pressed_to_the_letter_reached() {
+    let mut face = read("ab \u{5d0}\u{5d1}\u{5d2} cd", |_| {});
+
+    let board = board(&mut face);
+    let margins = face.extent.margins();
+
+    let at = |column: f32| Pointed::Moved {
+        x: f64::from(board.text.x + column * CELL) + f64::from(margins.left),
+        y: f64::from(board.text.y + board.row / 2.0) + f64::from(margins.top),
+    };
+    let button = PointerButton::Left;
+    let now = Instant::now();
+
+    face.point(at(1.0), now);
+    face.point(Pointed::Pressed { button, at: 0 }, now);
+    face.point(at(5.2), now);
+    face.point(Pointed::Released { button }, now);
+    face.settle(now);
+
+    assert_eq!(
+        face.app.document.selection(),
+        Selection { anchor: 1, head: 5 }
+    );
+    assert_eq!(caret(&mut face).0, 5.0 * CELL);
+}

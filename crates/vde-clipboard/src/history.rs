@@ -1245,6 +1245,7 @@ impl App for History {
 
         if let Element::Editor(editor) = &mut editor {
             editor.tall = Some(layout::EDITOR);
+            editor.is_written_as_the_interface = true;
         }
 
         Element::Spread.under(vec![Afloat {

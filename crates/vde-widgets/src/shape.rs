@@ -1,8 +1,8 @@
-use std::{sync::Arc, time::Instant};
+use std::{ops::Range, sync::Arc, time::Instant};
 
-use vde_core::{Picture, Rgb};
+use vde_core::{Columns, Picture, Rgb};
 
-use crate::{PaneId, Rect, Size, TabId};
+use crate::{PaneId, Rect, RowFont, Size, TabId};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Tint {
@@ -316,6 +316,16 @@ pub struct Lettered {
     pub joins: bool,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct SetLine {
+    pub text: Arc<str>,
+    pub font: RowFont,
+    pub columns: Columns,
+    pub colour: Rgb,
+    pub inks: Vec<(Range<usize>, Rgb)>,
+    pub is_bold: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Word {
     pub row: usize,
@@ -496,6 +506,12 @@ pub enum Shape {
         behind: Rgb,
         opacity: f32,
     },
+    Line {
+        rect: Rect,
+        line: SetLine,
+        behind: Rgb,
+        opacity: f32,
+    },
     ClipTo(Option<Rect>),
     Island(Option<Rect>),
     Mainland(Rect),
@@ -505,7 +521,9 @@ pub enum Shape {
 impl Shape {
     pub fn fade(&mut self, by: f32) {
         match self {
-            Self::Picture { opacity, .. } | Self::Specimen { opacity, .. } => *opacity *= by,
+            Self::Picture { opacity, .. }
+            | Self::Specimen { opacity, .. }
+            | Self::Line { opacity, .. } => *opacity *= by,
 
             Self::Fill { tint, .. }
             | Self::Light { tint, .. }

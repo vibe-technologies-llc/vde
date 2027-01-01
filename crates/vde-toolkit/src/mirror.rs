@@ -459,6 +459,18 @@ fn turn_shape(shape: &Shape, axis: f32, shift: Option<f32>, measure: &Measure) -
             opacity: *opacity,
         },
 
+        Shape::Line {
+            rect: r,
+            line,
+            behind,
+            opacity,
+        } => Shape::Line {
+            rect: rect(*r),
+            line: line.clone(),
+            behind: *behind,
+            opacity: *opacity,
+        },
+
         Shape::ClipTo(within) => Shape::ClipTo(within.map(rect)),
         Shape::Island(within) => Shape::Island(within.map(rect)),
         Shape::Mainland(within) => Shape::Mainland(rect(*within)),

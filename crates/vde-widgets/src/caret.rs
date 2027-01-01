@@ -1,25 +1,31 @@
-use std::ops::Range;
+use std::{ops::Range, sync::Arc};
 
-use vde_core::{LetterSpan, is_read_leftward};
+use vde_core::{Key, KeyEvent, LetterSpan, Modifiers, Stroke, is_read_leftward};
 use vde_words::spoken;
 
 use crate::{Measure, Rect};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Caret {
+pub struct Caret {
     pub place: usize,
     pub leans_ahead: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Walk {
+    To(Caret),
+    By(Key),
+}
+
 impl Caret {
-    pub fn ahead_of(place: usize) -> Self {
+    pub const fn ahead_of(place: usize) -> Self {
         Self {
             place,
             leans_ahead: true,
         }
     }
 
-    pub fn behind(place: usize) -> Self {
+    pub const fn behind(place: usize) -> Self {
         Self {
             place,
             leans_ahead: false,
@@ -110,6 +116,65 @@ impl Caret {
         }
     }
 
+    pub fn walks(
+        self,
+        text: &str,
+        spans: impl FnOnce() -> Arc<[LetterSpan]>,
+        selected: Option<Range<usize>>,
+        event: &KeyEvent,
+    ) -> Option<Walk> {
+        let held = event.modifiers.without_locks();
+
+        let (is_leftwards, the_other_way) = match event.key {
+            Key::Left => (true, Key::Right),
+            Key::Right => (false, Key::Left),
+            _ => return None,
+        };
+
+        if event.stroke == Stroke::Release
+            || !(held & !(Modifiers::SHIFT | Modifiers::CONTROL)).is_empty()
+        {
+            return None;
+        }
+
+        let spans = spans();
+
+        if !spans.iter().any(|span| span.is_leftward) {
+            return None;
+        }
+
+        if held.has(Modifiers::SHIFT) {
+            let is_read_leftwards = spans
+                .iter()
+                .find(|span| text[span.start..].starts_with(char::is_alphabetic))
+                .is_some_and(|span| span.is_leftward);
+
+            return is_read_leftwards.then_some(Walk::By(the_other_way));
+        }
+
+        if held.has(Modifiers::CONTROL) {
+            let is_among_leftward_ones = self.leaning_on(&spans)?.is_leftward;
+
+            return is_among_leftward_ones.then_some(Walk::By(the_other_way));
+        }
+
+        if let Some(range) = selected {
+            let (start, end) = (Self::ahead_of(range.start), Self::behind(range.end));
+
+            let is_the_start_further_left = start.x_among(&spans) < end.x_among(&spans);
+
+            return Some(Walk::To(if is_leftwards == is_the_start_further_left {
+                start
+            } else {
+                end
+            }));
+        }
+
+        let beside = Self::beside(&spans, self.x_among(&spans), is_leftwards);
+
+        Some(Walk::To(beside.unwrap_or(self)))
+    }
+
     fn letter_ahead(self, spans: &[LetterSpan]) -> Option<&LetterSpan> {
         spans.iter().find(|span| span.start == self.place)
     }
@@ -141,7 +206,7 @@ pub(crate) fn scrolled_to_show(
     (whole + caret - rect.width).min(caret_at)
 }
 
-pub(crate) fn runs_of(spans: &[LetterSpan], within: Range<usize>, mut run: impl FnMut(f32, f32)) {
+pub fn runs_of(spans: &[LetterSpan], within: Range<usize>, mut run: impl FnMut(f32, f32)) {
     const TOUCHING: f32 = 0.5;
 
     let mut open: Option<(f32, f32)> = None;

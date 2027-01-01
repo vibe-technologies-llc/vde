@@ -7,11 +7,12 @@ use std::{
 };
 
 use parking_lot::Mutex;
-use vde_core::{LetterSpan, Point, Rect, Seen, Size, Turned};
+use vde_core::{Columns, LetterSpan, Point, Rect, Seen, Size, Turned};
 use vde_text::{Family, Fonts, GlyphId, Shape, Voice, Writing};
 use vde_vk::{Pipelines, Texture};
 use vde_widgets::{
-    HUGE_BY_LARGE, Icon, Letters as Metrics, Measure, POINTS_OF_A_CELL, Ruler, Size as Written,
+    HUGE_BY_LARGE, Icon, Letters as Metrics, Measure, POINTS_OF_A_CELL, RowFont, Ruler,
+    Size as Written,
 };
 
 use crate::error::Result;
@@ -190,6 +191,18 @@ impl Ruler for Ruling {
         Some(line.letter_spans(text))
     }
 
+    fn spans_in_columns(
+        &self,
+        text: &str,
+        font: RowFont,
+        columns: Columns,
+    ) -> Option<Arc<[LetterSpan]>> {
+        let voice = voice_of_a_row(font, self.scale);
+        let line = self.fonts.lock().line_in_columns(text, &voice, columns);
+
+        Some(line.letter_spans(text))
+    }
+
     fn cells_at(&self, share: f32) -> Option<Metrics> {
         let pixels = pixels_of(POINTS_OF_A_CELL * share, self.scale);
         let metrics = self.fonts.lock().metrics(&Voice::of(Family::Fixed, pixels));
@@ -318,6 +331,16 @@ pub(crate) fn voice_of(size: Written, is_bold: bool, scale: f32) -> Voice {
     };
 
     Voice::of(family, pixels * scale).bold_if(is_bold)
+}
+
+pub(crate) fn voice_of_a_row(font: RowFont, scale: f32) -> Voice {
+    match font {
+        RowFont::Cells(share) => {
+            Voice::of(Family::Fixed, pixels_of(POINTS_OF_A_CELL * share, scale))
+        }
+
+        RowFont::Interface => voice_of(Written::Plain, false, scale),
+    }
 }
 
 fn shape_of(mark: Mark, fonts: &mut Fonts) -> Option<Shape> {

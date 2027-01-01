@@ -1,7 +1,7 @@
 use std::{fmt, sync::Arc};
 
 use unicode_segmentation::UnicodeSegmentation;
-use vde_core::{LetterSpan, columns};
+use vde_core::{Columns, LetterSpan, columns};
 
 pub const HUGE_BY_LARGE: f32 = 3.6;
 pub const POINTS_OF_A_CELL: f32 = 9.75;
@@ -92,6 +92,12 @@ impl Size {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum RowFont {
+    Cells(f32),
+    Interface,
+}
+
 pub trait Ruler: fmt::Debug + Send + Sync {
     fn width_of(&self, text: &str, size: Size, is_bold: bool) -> f32;
 
@@ -100,6 +106,15 @@ pub trait Ruler: fmt::Debug + Send + Sync {
     }
 
     fn letter_spans(&self, _text: &str, _size: Size, _is_bold: bool) -> Option<Arc<[LetterSpan]>> {
+        None
+    }
+
+    fn spans_in_columns(
+        &self,
+        _text: &str,
+        _font: RowFont,
+        _columns: Columns,
+    ) -> Option<Arc<[LetterSpan]>> {
         None
     }
 }

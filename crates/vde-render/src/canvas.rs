@@ -826,9 +826,11 @@ mod tests {
             Alpha, Chromaticity, Described, Display, Filter, Measured, Nits, Primaries, Range,
             RollOff, Signal, Stored, Transfer,
         };
-        use vde_core::{Rect, Rgb, Rgba, Seen, Size};
+        use vde_core::{Columns, Rect, Rgb, Rgba, Seen, Size};
         use vde_vk::{Depth, Onto};
-        use vde_widgets::{Gaps, Icon, Lettered, Shape, Size as Written, Tint, Word};
+        use vde_widgets::{
+            Gaps, Icon, Lettered, RowFont, SetLine, Shape, Size as Written, Tint, Word,
+        };
 
         use super::{COLOURS, SIZE, drawn_by};
         use crate::{Image, Quad, Renderer, Scene, Sketched};
@@ -1209,6 +1211,24 @@ mod tests {
                     family: Arc::clone(&family),
                     tint: white,
                     behind,
+                },
+                Shape::Line {
+                    rect,
+                    line: SetLine {
+                        text: Arc::from("a line set as a whole"),
+                        font: RowFont::Cells(1.0),
+                        columns: Columns {
+                            width: 8.0,
+                            tab: 4,
+                            are_kept: true,
+                            is_leftward: false,
+                        },
+                        colour: white.colour,
+                        inks: Vec::new(),
+                        is_bold: false,
+                    },
+                    behind,
+                    opacity: 1.0,
                 },
                 Shape::Specimen {
                     rect,

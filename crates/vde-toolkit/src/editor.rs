@@ -1,7 +1,12 @@
-use std::{collections::HashMap, ops::Range};
+use std::{collections::HashMap, ops::Range, sync::Arc};
 
+use vde_core::stands_in_columns;
 use vde_document::{Rope, Row, Rows};
-use vde_widgets::{Measure, Rect};
+use vde_widgets::{Measure, Rect, Ruler};
+
+pub use self::set::SetRow;
+
+mod set;
 
 const ASIDE: f32 = 14.0;
 const ABOVE: f32 = 6.0;
@@ -15,14 +20,15 @@ pub struct Viewport {
     pub top: usize,
     pub below: f32,
     pub across: f32,
-    pub goal: Option<usize>,
+    pub goal: Option<f32>,
+    pub leans_ahead: Option<usize>,
     pub followed: Option<u64>,
     pub pushed: f32,
     pub kept_from: Option<Rect>,
     pub landing: Option<usize>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct Board {
     pub area: Rect,
     pub gutter: f32,
@@ -33,6 +39,10 @@ pub struct Board {
     pub columns: Option<usize>,
     pub digits: usize,
     pub covered: Option<Rect>,
+    pub share: f32,
+    pub is_code: bool,
+    pub is_of_the_interface: bool,
+    pub ruler: Option<Arc<dyn Ruler>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -82,6 +92,34 @@ impl Board {
             columns: wraps.then(|| (text.width / cell).floor().max(1.0) as usize),
             digits,
             covered: None,
+            share,
+            is_code: false,
+            is_of_the_interface: false,
+            ruler: measure.ruler.clone(),
+        }
+    }
+
+    #[must_use]
+    pub fn of_code(self, is_code: bool) -> Self {
+        Self { is_code, ..self }
+    }
+
+    #[must_use]
+    pub fn in_the_letters_of_the_interface(self, measure: &Measure) -> Self {
+        if self.ruler.is_none() {
+            return self;
+        }
+
+        let cell = measure.plain.width.max(1.0);
+
+        Self {
+            cell,
+            row: (measure.plain.height + self.spacing).max(1.0),
+            columns: self
+                .columns
+                .map(|_| (self.text.width / cell).floor().max(1.0) as usize),
+            is_of_the_interface: true,
+            ..self
         }
     }
 
@@ -97,8 +135,44 @@ impl Board {
         }
     }
 
-    pub fn rows<'a>(&self, text: &'a Rope) -> Rows<'a> {
-        Rows::new(text, self.columns)
+    pub fn rows<'a>(&'a self, text: &'a Rope) -> Rows<'a> {
+        let rows = Rows::new(text, self.columns);
+
+        if self.ruler.is_none() {
+            return rows;
+        }
+
+        let wraps_at = self.columns.map(|columns| {
+            if self.is_of_the_interface {
+                self.text.width / self.cell
+            } else {
+                columns as f32
+            }
+        });
+
+        rows.measured_by(self, wraps_at)
+    }
+
+    pub fn x_of(&self, rows: &Rows<'_>, row: Row, at: usize, leans_ahead: bool) -> f32 {
+        match self.set(rows.text, row, (at, "")) {
+            Some(set) => set.x_of(at, leans_ahead),
+            None => rows.column_of(row, at) as f32 * self.cell,
+        }
+    }
+
+    pub fn place_in(&self, rows: &Rows<'_>, row: Row, x: f32) -> (usize, bool) {
+        let Some(set) = self.set(rows.text, row, (row.start, "")) else {
+            let column = (x / self.cell).round().max(0.0);
+
+            return (rows.at_column(row, column as usize), false);
+        };
+        let (place, leans_ahead) = set.place_at(x);
+
+        if place >= row.end && row.end < rows.text.line_end(row.line) {
+            (rows.end_of(row), true)
+        } else {
+            (place, leans_ahead)
+        }
     }
 
     pub fn rows_in_sight(&self) -> usize {
@@ -129,11 +203,38 @@ impl Board {
         )
     }
 
-    pub fn furthest_across(&self, text: &Rope) -> f32 {
-        match self.columns {
-            Some(_) => 0.0,
-            None => ((text.widest() + 1) as f32 * self.cell - self.text.width).max(0.0),
+    pub fn furthest_across(&self, view: &Viewport, text: &Rope) -> f32 {
+        if self.columns.is_some() {
+            return 0.0;
         }
+
+        let counted = (text.widest() + 1) as f32 * self.cell;
+        let widest = if self.is_plain_in_sight(view, text) {
+            counted
+        } else {
+            self.rows_shown(view, text)
+                .1
+                .into_iter()
+                .filter_map(|row| self.set(text, row, (row.start, "")))
+                .fold(counted, |widest, set| widest.max(set.right() + self.cell))
+        };
+
+        (widest - self.text.width).max(0.0)
+    }
+
+    fn is_plain_in_sight(&self, view: &Viewport, text: &Rope) -> bool {
+        const LOOKED_AT: usize = 64 * 1024;
+
+        if self.is_of_the_interface {
+            return false;
+        }
+
+        let top = view.top.min(text.len());
+        let last = (text.line_of(top) + self.rows_in_sight() + 2).min(text.lines() - 1);
+
+        let end = text.line_end(last).max(top);
+
+        end - top <= LOOKED_AT && text.chunks(top..end).all(stands_in_columns)
     }
 
     pub fn row_at(&self, view: &Viewport, text: &Rope, y: f32) -> (Row, f32) {
@@ -162,13 +263,14 @@ impl Board {
         (row, top)
     }
 
-    pub fn place_at(&self, view: &Viewport, text: &Rope, (x, y): (f32, f32)) -> usize {
+    pub fn caret_at(&self, view: &Viewport, text: &Rope, (x, y): (f32, f32)) -> (usize, bool) {
         let (row, _) = self.row_at(view, text, y);
-        let column = ((x - self.text.x + view.across) / self.cell)
-            .round()
-            .max(0.0);
 
-        self.rows(text).at_column(row, column as usize)
+        self.place_in(&self.rows(text), row, x - self.text.x + view.across)
+    }
+
+    pub fn place_at(&self, view: &Viewport, text: &Rope, point: (f32, f32)) -> usize {
+        self.caret_at(view, text, point).0
     }
 
     pub fn rows_shown(&self, view: &Viewport, text: &Rope) -> (f32, Vec<Row>) {
@@ -194,7 +296,7 @@ impl Board {
     }
 
     pub fn shown_of(&self, view: &Viewport, rows: &Rows<'_>, row: Row) -> Range<usize> {
-        if self.columns.is_some() {
+        if self.columns.is_some() || self.set(rows.text, row, (row.start, "")).is_some() {
             return row.start..row.end;
         }
 
@@ -214,8 +316,10 @@ impl Board {
 
         let place = shown.iter().position(|row| row.start == wanted.start)?;
 
+        let x = self.x_of(&rows, wanted, at, view.leans_ahead == Some(at));
+
         Some(Rect::new(
-            self.text.x + rows.column_of(wanted, at) as f32 * self.cell - view.across,
+            self.text.x + x - view.across,
             top + place as f32 * self.row,
             self.cell,
             self.row,
@@ -276,7 +380,7 @@ impl Board {
     }
 
     pub fn bar_across(&self, view: &Viewport, text: &Rope, measure: &Measure) -> Option<Bar> {
-        let furthest = self.furthest_across(text);
+        let furthest = self.furthest_across(view, text);
 
         if furthest <= 0.0 {
             return None;
@@ -305,6 +409,11 @@ impl Board {
 }
 
 impl Viewport {
+    pub const fn forgets_its_way(&mut self) {
+        self.goal = None;
+        self.leans_ahead = None;
+    }
+
     pub fn settle(&mut self, board: &Board, text: &Rope) -> bool {
         let before = *self;
         let start = board.rows(text).of(self.top.min(text.len())).start;
@@ -318,7 +427,9 @@ impl Viewport {
             self.below = self.below.clamp(0.0, board.row);
         }
 
-        self.across = self.across.clamp(0.0, board.furthest_across(text));
+        if self.across != 0.0 {
+            self.across = self.across.clamp(0.0, board.furthest_across(self, text));
+        }
 
         *self != before
     }
@@ -358,7 +469,7 @@ impl Viewport {
     }
 
     pub fn scroll_across(&mut self, board: &Board, text: &Rope, by: f32) {
-        self.across = (self.across + by).clamp(0.0, board.furthest_across(text));
+        self.across = (self.across + by).clamp(0.0, board.furthest_across(self, text));
     }
 
     pub fn drag_down(&mut self, board: &Board, text: &Rope, share: f32) {
@@ -390,7 +501,7 @@ impl Viewport {
     }
 
     pub fn drag_across(&mut self, board: &Board, text: &Rope, share: f32) {
-        self.across = share.clamp(0.0, 1.0) * board.furthest_across(text);
+        self.across = share.clamp(0.0, 1.0) * board.furthest_across(self, text);
     }
 
     pub fn keep_uncovered(&mut self, board: &Board, text: &Rope, shown: Range<usize>) -> bool {
@@ -406,7 +517,7 @@ impl Viewport {
         };
 
         let (left, right) = if first.y == last.y {
-            (first.x, last.x)
+            (first.x.min(last.x), first.x.max(last.x))
         } else {
             (board.text.x, board.text.right())
         };
@@ -498,7 +609,7 @@ impl Viewport {
         }
 
         if board.columns.is_none() {
-            let left = rows.column_of(wanted, at) as f32 * board.cell;
+            let left = board.x_of(&rows, wanted, at, self.leans_ahead == Some(at));
             let room = (BESIDE * board.cell).min(board.text.width / 4.0);
 
             if left < self.across {
@@ -631,6 +742,6 @@ mod tests {
 
         view.drag_across(&board, &text, 1.0);
 
-        assert_eq!(view.across, board.furthest_across(&text));
+        assert_eq!(view.across, board.furthest_across(&view, &text));
     }
 }

@@ -5,11 +5,11 @@ use vde_color::Matrix;
 use vde_core::{Point, Rgb, Rgba, Seen, columns};
 use vde_text::{Family, Fonts, Line, Voice};
 use vde_vk::{Colours, Paint, Pane, Quad, Stroke};
-use vde_widgets::{Icon, Lettered, Rect, Shape, Size, Tint, Word};
+use vde_widgets::{Icon, Lettered, Rect, SetLine, Shape, Size, Tint, Word};
 
 use crate::{
     canvas::{light_of, plain_light_of},
-    letters::{Mark, pixels_of, voice_of},
+    letters::{Mark, pixels_of, voice_of, voice_of_a_row},
     picture::Picture,
     pictures::Sent,
     scene::Sketched,
@@ -309,6 +309,13 @@ impl<'a> Drawing<'_, 'a> {
                     (*behind, *opacity, *scale),
                 ),
 
+                Shape::Line {
+                    rect,
+                    line,
+                    behind,
+                    opacity,
+                } => self.write_a_line(placed(rect), line, (*behind, *opacity, *scale)),
+
                 Shape::Icon {
                     rect,
                     icon,
@@ -428,6 +435,37 @@ impl<'a> Drawing<'_, 'a> {
             let voice = if word.is_bold { &bold } else { &voice };
 
             self.write_in_cells(&word.text, at, voice, width, ink);
+        }
+    }
+
+    fn write_a_line(
+        &mut self,
+        rect: Rect,
+        line: &SetLine,
+        (behind, opacity, scale): (Rgb, f32, f32),
+    ) {
+        let voice = voice_of_a_row(line.font, scale).bold_if(line.is_bold);
+        let baseline = rect.y.round() + self.fonts.metrics(&voice).baseline;
+        let set = self.fonts.line_in_columns(&line.text, &voice, line.columns);
+
+        for glyph in set.glyphs_from(rect.x.round(), baseline) {
+            let after = line
+                .inks
+                .partition_point(|(part, _)| part.end <= glyph.from);
+            let colour = line
+                .inks
+                .get(after)
+                .filter(|(part, _)| part.contains(&glyph.from))
+                .map_or(line.colour, |(_, colour)| *colour);
+            let ink = self.ink(Tint::solid(colour).faded(opacity), behind);
+
+            self.steps.push(Step::Ink(Inked {
+                mark: Mark::Glyph(glyph.id),
+                at: glyph.at,
+                colour: ink.colour,
+                behind: ink.behind,
+                stretch: Stretch::NONE,
+            }));
         }
     }
 

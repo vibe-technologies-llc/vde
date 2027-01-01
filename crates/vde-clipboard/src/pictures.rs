@@ -12,6 +12,7 @@ use vde_programs::own_icons;
 use vde_toolkit::{
     Offscreen,
     config::Settings,
+    document::{Action, Selection},
     render::Renderer,
     theme::Appearance,
     wayland::{Copied, Pasting},
@@ -36,6 +37,10 @@ const FERRY: &str = "The first ferry crosses before the mist lifts. From the jet
 const SUNRISE: &str = "fn sunrise(day: Day) -> Time {\n    let late = day.after(21);\n\n    \
                        match late {\n        0..=6 => Time::at(8, 5),\n        _ => \
                        Time::at(8, 2),\n    }\n}";
+
+const MANY_SCRIPTS: &str = "Meet me at the jetty, العبارة تغادر في السابعة.\n\
+                            שלום וברוכים הבאים to the lake.\n\
+                            फ़ेरी सुबह चलती है 👨‍👩‍👧 ✌🏽 🇵🇱 minimum illumination";
 
 struct Look {
     name: &'static str,
@@ -132,6 +137,7 @@ impl Stage<'_> {
             nothing,
         );
         self.after("10-code", &down(4), nothing);
+
         self.after("11-files", &down(5), nothing);
         self.after("12-colour", &down(2), nothing);
         self.after(
@@ -152,7 +158,40 @@ impl Stage<'_> {
 
         write_a_png(&pixels, File::create(path).unwrap()).unwrap();
 
+        self.takes_many_scripts();
         self.takes_the_picker();
+    }
+
+    fn takes_many_scripts(&self) {
+        let mut window = self.popup();
+        let mut opens = vec![(Key::Down, Modifiers::NONE); 6];
+
+        opens.push((Key::Letter('e'), Modifiers::CONTROL));
+
+        for (key, modifiers) in opens {
+            window.types(&KeyEvent::pressed(key, modifiers));
+        }
+
+        for action in [
+            Action::SelectAll,
+            Action::Type(MANY_SCRIPTS.to_owned()),
+            Action::Select {
+                selection: Selection {
+                    anchor: MANY_SCRIPTS.find("jetty").unwrap(),
+                    head: MANY_SCRIPTS.find("تغادر").unwrap(),
+                },
+                follows: true,
+            },
+        ] {
+            window.says(Message::Written(action));
+        }
+
+        window.waits(Duration::from_secs(1));
+
+        let pixels = window.pictured(self.renderer).unwrap();
+        let path = Path::new(INTO).join(format!("{}-18-many-scripts.png", self.look.name));
+
+        write_a_png(&pixels, File::create(path).unwrap()).unwrap();
     }
 
     fn picker(&self) -> Offscreen<Picker> {

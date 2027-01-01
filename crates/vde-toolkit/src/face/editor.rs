@@ -1,12 +1,13 @@
 use std::{
     ops::Range,
+    sync::Arc,
     time::{Duration, Instant},
 };
 
 use vde_core::{Key, KeyEvent, Keypad, Modifiers};
-use vde_document::{Action, Dropped, Rope, Selection};
+use vde_document::{Action, Dropped, Rope, Row, Rows, Selection};
 use vde_wayland::PointerButton;
-use vde_widgets::named;
+use vde_widgets::{Walk, named};
 
 use super::{Face, Holding, Over};
 use crate::{
@@ -46,6 +47,12 @@ pub(super) struct CarriedText {
 struct Writing<M> {
     editor: Editor<M>,
     board: Board,
+}
+
+#[derive(Clone, Copy)]
+enum AsSeen {
+    To(usize, bool),
+    By(Key),
 }
 
 impl Unit {
@@ -127,7 +134,7 @@ impl<A: App> Face<A> {
             let who = named(("editor", &editor.key));
 
             if let Some(Deed::Edit { board, .. }) = self.page.of(who).map(|target| &target.deed) {
-                there.push((editor.key.clone(), editor.shown.clone(), *board));
+                there.push((editor.key.clone(), editor.shown.clone(), board.clone()));
             }
         });
 
@@ -192,7 +199,7 @@ impl<A: App> Face<A> {
         if held == Modifiers::ALT {
             let is_up = event.key == Key::Up;
 
-            self.viewport(&editor).goal = None;
+            self.viewport(&editor).forgets_its_way();
             self.act(&editor, Action::MoveLines { is_up }, now);
             return true;
         }
@@ -203,18 +210,11 @@ impl<A: App> Face<A> {
         }
 
         if is_a_way(event.key) {
-            self.walk_the_text(
-                &editor,
-                &board,
-                event.key,
-                is_with_control,
-                is_with_shift,
-                now,
-            );
+            self.walk_the_text(&editor, &board, event, now);
             return true;
         }
 
-        self.viewport(&editor).goal = None;
+        self.viewport(&editor).forgets_its_way();
 
         match event.key {
             Key::Insert if is_with_control => {
@@ -301,49 +301,60 @@ impl<A: App> Face<A> {
         &mut self,
         editor: &Editor<A::Message>,
         board: &Board,
-        way: Key,
-        is_with_control: bool,
-        keeps_the_other_end: bool,
+        event: &KeyEvent,
         now: Instant,
     ) {
+        let way = event.key;
+        let held = event.modifiers.without_locks();
+        let is_with_control = held.has(Modifiers::CONTROL);
+        let keeps_the_other_end = held.has(Modifiers::SHIFT);
+
         let text = &editor.shown.text;
         let selection = editor.shown.selection;
         let chosen = selection.range();
         let head = selection.head;
         let rows = board.rows(text);
+        let view = *self.viewport(editor);
 
         let row = rows.of(head);
+        let leans_ahead = view.leans_ahead == Some(head);
         let collapses = !keeps_the_other_end && !chosen.is_empty() && !is_with_control;
         let page = board.rows_in_sight().saturating_sub(1).max(1);
+
+        let as_seen = walked_as_seen(board, &rows, row, selection, leans_ahead, event);
+        let way = match as_seen {
+            Some(AsSeen::By(key)) => key,
+            _ => way,
+        };
         let mut goal = None;
 
-        let target = match way {
-            Key::Left if collapses => chosen.start,
-            Key::Right if collapses => chosen.end,
-            Key::Left if is_with_control => text.previous_word(head),
-            Key::Right if is_with_control => text.next_word(head),
-            Key::Left => text.previous_letter(head),
-            Key::Right => text.next_letter(head),
-            Key::Home if is_with_control => 0,
-            Key::End if is_with_control => text.len(),
+        let (target, leans_ahead) = match way {
+            _ if let Some(AsSeen::To(place, leans_ahead)) = as_seen => (place, leans_ahead),
+            Key::Left if collapses => (chosen.start, false),
+            Key::Right if collapses => (chosen.end, false),
+            Key::Left if is_with_control => (text.previous_word(head), false),
+            Key::Right if is_with_control => (text.next_word(head), false),
+            Key::Left => (text.previous_letter(head), false),
+            Key::Right => (text.next_letter(head), false),
+            Key::Home if is_with_control => (0, true),
+            Key::End if is_with_control => (text.len(), false),
 
             Key::Home => {
                 let indented = text.start_of_the_text_in(row.line).min(row.end);
 
                 if rows.is_the_first_of_its_line(row) && head != indented {
-                    indented
+                    (indented, true)
                 } else {
-                    row.start
+                    (row.start, true)
                 }
             }
 
-            Key::End => rows.end_of(row),
+            Key::End => (rows.end_of(row), false),
 
             _ => {
-                let column = self
-                    .viewport(editor)
+                let x = view
                     .goal
-                    .unwrap_or_else(|| rows.column_of(row, head));
+                    .unwrap_or_else(|| board.x_of(&rows, row, head, leans_ahead));
                 let count = match way {
                     Key::PageUp | Key::PageDown => page,
                     _ => 1,
@@ -366,7 +377,7 @@ impl<A: App> Face<A> {
                     walked += 1;
                 }
 
-                goal = Some(column);
+                goal = Some(x);
 
                 if matches!(way, Key::PageUp | Key::PageDown) {
                     let by = walked as f32 * board.row;
@@ -376,16 +387,19 @@ impl<A: App> Face<A> {
                 }
 
                 if walked > 0 {
-                    rows.at_column(reached, column)
+                    board.place_in(&rows, reached, x)
                 } else if is_up {
-                    0
+                    (0, true)
                 } else {
-                    text.len()
+                    (text.len(), false)
                 }
             }
         };
 
-        self.viewport(editor).goal = goal;
+        let view = self.viewport(editor);
+
+        view.goal = goal;
+        view.leans_ahead = leans_ahead.then_some(target);
 
         let anchor = if keeps_the_other_end {
             selection.anchor
@@ -411,7 +425,7 @@ impl<A: App> Face<A> {
             return false;
         };
 
-        self.viewport(&editor).goal = None;
+        self.viewport(&editor).forgets_its_way();
         self.act(&editor, action, now);
         true
     }
@@ -478,9 +492,13 @@ impl<A: App> Face<A> {
             return;
         }
 
-        self.viewport(&editor).goal = None;
+        let (place, leans_ahead) = board.caret_at(&view, &text, (x, y));
 
-        let place = board.place_at(&view, &text, (x, y));
+        let kept = self.viewport(&editor);
+
+        kept.goal = None;
+        kept.leans_ahead = leans_ahead.then_some(place);
+
         let is_of_the_numbers = x < board.area.x + board.gutter;
 
         match button {
@@ -723,7 +741,7 @@ impl<A: App> Face<A> {
             y.clamp(board.text.y, board.area.bottom() - 1.0),
         );
 
-        let place = board.place_at(&view, text, within);
+        let (place, leans_ahead) = board.caret_at(&view, text, within);
         let around = unit.around(text, place);
         let (start, end) = from;
 
@@ -735,6 +753,7 @@ impl<A: App> Face<A> {
         let selection = editor.shown.selection;
 
         if chosen != (selection.anchor, selection.head) {
+            self.viewport(&editor).leans_ahead = leans_ahead.then_some(place);
             self.select(&editor, chosen, false, now);
         }
     }
@@ -911,6 +930,61 @@ impl<A: App> Face<A> {
     }
 }
 
+fn walked_as_seen(
+    board: &Board,
+    rows: &Rows<'_>,
+    row: Row,
+    selection: Selection,
+    leans_ahead: bool,
+    event: &KeyEvent,
+) -> Option<AsSeen> {
+    if !matches!(event.key, Key::Left | Key::Right) {
+        return None;
+    }
+
+    let set = board.set(rows.text, row, (row.start, ""))?;
+
+    if !set.has_leftward_letters() {
+        return None;
+    }
+
+    let chosen = selection.range();
+    let is_within_the_row = chosen.start >= row.start && chosen.end <= row.end;
+    let collapses = !chosen.is_empty() && event.modifiers.without_locks().is_empty();
+
+    if collapses && !is_within_the_row {
+        return None;
+    }
+
+    let selected = collapses.then(|| set.shown_at(chosen.start)..set.shown_to(chosen.end));
+    let caret = set.caret(selection.head, leans_ahead);
+
+    let walk = caret.walks(&set.text, || Arc::clone(&set.spans), selected, event)?;
+
+    Some(match walk {
+        Walk::By(key) => AsSeen::By(key),
+
+        Walk::To(next) if collapses || next != caret => {
+            let (place, leans_ahead) = set.place_from(next);
+
+            AsSeen::To(place, leans_ahead)
+        }
+
+        Walk::To(_) => {
+            let is_onward = (event.key == Key::Right) != set.columns.is_leftward;
+            let beyond = if is_onward {
+                rows.after(row).map(|next| (next.start, true))
+            } else {
+                rows.before(row)
+                    .map(|previous| (rows.end_of(previous), false))
+            };
+            let (place, leans_ahead) = beyond.unwrap_or((selection.head, leans_ahead));
+
+            AsSeen::To(place, leans_ahead)
+        }
+    })
+}
+
 fn is_a_way(key: Key) -> bool {
     matches!(
         key,
@@ -961,6 +1035,9 @@ pub(super) fn is_for_an_editor(event: &KeyEvent) -> bool {
         _ => !is_with_control,
     }
 }
+
+#[cfg(test)]
+mod scripts;
 
 #[cfg(test)]
 mod tests {
@@ -1064,8 +1141,8 @@ mod tests {
         face.page
             .targets
             .iter()
-            .find_map(|target| match target.deed {
-                Deed::Edit { board, .. } => Some(board),
+            .find_map(|target| match &target.deed {
+                Deed::Edit { board, .. } => Some(board.clone()),
                 _ => None,
             })
             .unwrap()

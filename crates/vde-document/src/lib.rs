@@ -18,6 +18,6 @@ pub use crate::{
     needle::{Needle, Tally},
     one_byte::OneByte,
     rope::Rope,
-    rows::{Row, Rows},
+    rows::{Advances, Row, Rows},
     span::{TabStop, advanced},
 };

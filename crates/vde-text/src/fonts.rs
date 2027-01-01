@@ -10,13 +10,15 @@ use cosmic_text::{
     Metrics as Lines, Shaping, SwashCache, SwashContent, Weight, Wrap, fontdb::Database,
 };
 use unicode_segmentation::UnicodeSegmentation;
-use vde_core::{LetterSpan, Point, Rect, Size};
+use vde_core::{Columns, LetterSpan, Point, Rect, Size};
 
 use crate::{
     faces::{Faces, Look},
     installed::Installed,
     voice::{Family, Metrics, Voice},
 };
+
+mod columns;
 
 const PREFERRED: [&str; 7] = [
     "Inter",
@@ -35,6 +37,7 @@ pub struct GlyphId(CacheKey);
 pub struct Glyph {
     pub id: GlyphId,
     pub at: Point,
+    pub from: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -57,6 +60,15 @@ struct Spoken {
     pixels: u32,
     weight: u16,
     features: Arc<[([u8; 4], u16)]>,
+    set_in: Option<SetIn>,
+}
+
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+struct SetIn {
+    width: u32,
+    tab: usize,
+    are_kept: bool,
+    is_leftward: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -82,6 +94,7 @@ pub struct Fonts {
     lines: HashMap<Spoken, HashMap<Box<str>, Arc<Line>>>,
     measured: HashMap<Spoken, Metrics>,
     kept: usize,
+    kept_bytes: usize,
 }
 
 impl Default for Writing {
@@ -101,6 +114,18 @@ impl From<&Voice> for Spoken {
             pixels: voice.pixels.to_bits(),
             weight: voice.weight,
             features: Arc::clone(&voice.features),
+            set_in: None,
+        }
+    }
+}
+
+impl From<Columns> for SetIn {
+    fn from(columns: Columns) -> Self {
+        Self {
+            width: columns.width.to_bits(),
+            tab: columns.tab,
+            are_kept: columns.are_kept,
+            is_leftward: columns.is_leftward,
         }
     }
 }
@@ -120,6 +145,7 @@ impl Line {
                     x: placed.x,
                     y: placed.y,
                 },
+                from: glyph.start,
             }
         })
     }
@@ -163,6 +189,7 @@ impl Default for Fonts {
             lines: HashMap::new(),
             measured: HashMap::new(),
             kept: 0,
+            kept_bytes: 0,
         }
     }
 }
@@ -183,9 +210,8 @@ impl Fonts {
             fixed: known(writing.fixed_font.as_ref(), &self.usual.fixed),
         };
         self.writing = writing.clone();
-        self.lines.clear();
+        self.forget_the_lines();
         self.measured.clear();
-        self.kept = 0;
         true
     }
 
@@ -205,23 +231,37 @@ impl Fonts {
         self.faces.families(true)
     }
 
-    pub fn line(&mut self, text: &str, voice: &Voice) -> Arc<Line> {
-        const MOST_KEPT: usize = 4096;
+    fn forget_the_lines(&mut self) {
+        self.lines.clear();
+        self.kept = 0;
+        self.kept_bytes = 0;
+    }
 
-        let spoken = Spoken::from(voice);
+    pub fn line(&mut self, text: &str, voice: &Voice) -> Arc<Line> {
+        self.kept_line(Spoken::from(voice), text, |fonts| fonts.set(text, voice))
+    }
+
+    fn kept_line(
+        &mut self,
+        spoken: Spoken,
+        text: &str,
+        set: impl FnOnce(&mut Self) -> Line,
+    ) -> Arc<Line> {
+        const MOST_KEPT: usize = 4096;
+        const MOST_BYTES_KEPT: usize = 256 * 1024;
 
         if let Some(known) = self.lines.get(&spoken).and_then(|lines| lines.get(text)) {
             return Arc::clone(known);
         }
 
-        if self.kept >= MOST_KEPT {
-            self.lines.clear();
-            self.kept = 0;
+        if self.kept >= MOST_KEPT || self.kept_bytes >= MOST_BYTES_KEPT {
+            self.forget_the_lines();
         }
 
-        let line = Arc::new(self.set(text, voice));
+        let line = Arc::new(set(self));
 
         self.kept += 1;
+        self.kept_bytes += text.len();
         self.lines
             .entry(spoken)
             .or_default()
@@ -620,6 +660,19 @@ mod tests {
 
         assert!((metrics.capital - tall).abs() <= 1.0, "{metrics:?} {tall}");
         assert!(metrics.capital < metrics.baseline && metrics.baseline < metrics.height);
+    }
+
+    #[test]
+    fn long_lines_are_not_all_kept_however_many_are_set() {
+        let mut fonts = Fonts::default();
+        let long = "word ".repeat(800);
+
+        for nth in 0..200 {
+            fonts.line(&format!("{nth} {long}"), &plain());
+        }
+
+        assert!(fonts.kept < 70, "{}", fonts.kept);
+        assert!(fonts.kept_bytes < 260 * 1024, "{}", fonts.kept_bytes);
     }
 
     #[test]

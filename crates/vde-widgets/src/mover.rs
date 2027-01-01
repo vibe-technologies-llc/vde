@@ -183,7 +183,9 @@ impl Offset {
                 *tint = self.tint(*tint);
             }
 
-            Shape::Specimen { rect, opacity, .. } | Shape::Picture { rect, opacity, .. } => {
+            Shape::Specimen { rect, opacity, .. }
+            | Shape::Picture { rect, opacity, .. }
+            | Shape::Line { rect, opacity, .. } => {
                 *rect = self.rect(*rect);
                 *opacity *= self.opacity;
             }

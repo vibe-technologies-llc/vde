@@ -1,14 +1,14 @@
 use std::{ops::Range, sync::Arc};
 
 use vde_core::Rgb;
-use vde_document::{Row, Rows, TabStop, advanced};
-use vde_syntax::{Kind, Span, is_in_prose, matching_bracket};
+use vde_document::{Row, TabStop, advanced};
+use vde_syntax::{Kind, Language, Span, is_in_prose, matching_bracket};
 use vde_theme::CodeColours;
-use vde_widgets::{Lettered, POINTS_OF_A_CELL, Rect, Shape, Word, mixed, named};
+use vde_widgets::{Lettered, POINTS_OF_A_CELL, Rect, SetLine, Shape, Word, mixed, named};
 
 use super::{Deed, Pen, RADIUS};
 use crate::{
-    editor::{Board, Viewport},
+    editor::{Board, SetRow, Viewport},
     element::Editor,
     heard::Label,
 };
@@ -27,13 +27,15 @@ struct Coloured {
     colours: Option<CodeColours>,
 }
 
-struct Laid<'a> {
-    rows: &'a Rows<'a>,
-    row: Row,
-    shown: Range<usize>,
-    at: Rect,
-    cell: f32,
+#[derive(Default)]
+struct Written {
+    fills: Vec<(Rect, Rgb)>,
+    lines: Vec<Shape>,
+    underlines: Vec<Rect>,
+    caret: Option<(Rect, Rect)>,
 }
+
+type Marks = Vec<(Range<usize>, Rgb)>;
 
 impl Coloured {
     fn of_the_line(&self, line: usize) -> &[Span] {
@@ -181,6 +183,9 @@ impl Line {
 impl<M: Clone> Pen<'_, '_, M> {
     pub(super) fn draw_editor(&mut self, editor: &Editor<M>, rect: Rect) {
         let who = named(("editor", &editor.key));
+        let is_code = editor.colouring.as_ref().is_some_and(|colouring| {
+            !matches!(colouring.language(), Language::Plain | Language::Markdown)
+        });
         let board = Board::laid_out(
             rect,
             self.on.measure,
@@ -188,7 +193,13 @@ impl<M: Clone> Pen<'_, '_, M> {
             editor.wraps,
             editor.is_numbered,
             editor.shown.text.lines(),
-        );
+        )
+        .of_code(is_code);
+        let board = if editor.is_written_as_the_interface {
+            board.in_the_letters_of_the_interface(self.on.measure)
+        } else {
+            board
+        };
         let view = self
             .look
             .editors
@@ -259,10 +270,7 @@ impl<M: Clone> Pen<'_, '_, M> {
         let selection = snapshot.selection;
         let chosen = selection.range();
 
-        let is_found = editor
-            .marked
-            .as_ref()
-            .is_some_and(|needle| needle.is_at(text, chosen.clone()));
+        let is_found = is_found(editor);
         let head_line = text.line_of(selection.head);
         let head_row = rows.of(selection.head);
         let composing = if is_focused { self.on.composing } else { "" };
@@ -282,10 +290,8 @@ impl<M: Clone> Pen<'_, '_, M> {
             },
             Line::default(),
         );
-        let mut fills = Vec::new();
+        let mut marks = Written::default();
         let mut lit_words = Vec::new();
-        let mut caret = None;
-        let mut underline = None;
 
         for (place, row) in shown.iter().copied().enumerate() {
             let y = top + place as f32 * board.row;
@@ -313,16 +319,53 @@ impl<M: Clone> Pen<'_, '_, M> {
                 );
             }
 
+            let has_the_caret = row.start == head_row.start && row.line == head_row.line;
+            let typed = if has_the_caret { composing } else { "" };
+
+            if let Some(set) = board.set(text, row, (selection.head, typed)) {
+                let at = (board.text.x - across, y);
+                let lean = view.leans_ahead == Some(selection.head);
+
+                self.write_a_set_row(editor, board, &set, (&coloured, at), &mut marks);
+
+                if has_the_caret && is_focused {
+                    self.mark_the_caret_of_a_set_row(board, &set, at, lean, &mut marks, editor);
+                }
+
+                continue;
+            }
+
             let shown = board.shown_of(view, &rows, row);
-            let laid = Laid {
-                rows: &rows,
-                row,
-                shown: shown.clone(),
-                at: Rect::new(board.text.x - across, y, 0.0, board.row),
-                cell: board.cell,
+            let base = rows.column_of(row, shown.start);
+            let held = text.slice(shown.clone());
+
+            let column_of = |place: usize| {
+                held[..place - shown.start]
+                    .chars()
+                    .fold(base, |column, letter| advanced(column, letter, stop))
+            };
+            let mut lay = |from: usize, to: usize, colour: Rgb| {
+                if to > from {
+                    let fill = Rect::new(
+                        board.text.x - across + from as f32 * board.cell,
+                        y,
+                        (to - from) as f32 * board.cell,
+                        board.row,
+                    );
+
+                    marks.fills.push((fill, colour));
+                }
             };
 
-            self.lie_below(editor, &laid, &mut fills);
+            for (range, colour) in self.marked_in(editor, row, &shown) {
+                lay(column_of(range.start), column_of(range.end), colour);
+            }
+
+            if let Some(colour) = self.marked_break(editor, row, &shown) {
+                let end = column_of(row.end);
+
+                lay(end, end + 1, colour);
+            }
 
             let lit = chosen.start.max(shown.start)..chosen.end.min(shown.end);
 
@@ -332,8 +375,6 @@ impl<M: Clone> Pen<'_, '_, M> {
                 lit_words.push((place, column_of(lit.start)..column_of(lit.end)));
             }
 
-            let base = rows.column_of(row, shown.start);
-            let has_the_caret = row.start == head_row.start && row.line == head_row.line;
             let cut = if has_the_caret {
                 selection.head.clamp(shown.start, shown.end)
             } else {
@@ -365,7 +406,7 @@ impl<M: Clone> Pen<'_, '_, M> {
 
                 if !composing.is_empty() {
                     next = reached(next, composing);
-                    underline = Some(Rect::new(
+                    marks.underlines.push(Rect::new(
                         x,
                         y + board.row - self.on.thin() - 1.0,
                         (next - caret_column) as f32 * board.cell,
@@ -375,13 +416,9 @@ impl<M: Clone> Pen<'_, '_, M> {
                 }
 
                 if is_focused {
-                    let wide = self.on.of(2.0).max(1.0);
                     let end = board.text.x + next as f32 * board.cell - across;
 
-                    caret = Some((
-                        Rect::new(end.round(), y + 1.0, wide, board.row - 2.0),
-                        Rect::new(x.round(), y + 1.0, wide, board.row - 2.0),
-                    ));
+                    marks.caret = Some(self.caret_at((end, x), y, board));
                 }
             }
 
@@ -406,7 +443,7 @@ impl<M: Clone> Pen<'_, '_, M> {
         );
         let outer = self.on.clip_within(text_area);
 
-        for (rect, colour) in fills {
+        for (rect, colour) in marks.fills {
             self.on.fill(rect, colour, 0.0);
         }
 
@@ -415,12 +452,13 @@ impl<M: Clone> Pen<'_, '_, M> {
         }
 
         self.write_in_cells(written.words, board, editor.share, (origin, top));
+        self.on.shapes.append(&mut marks.lines);
 
-        if let Some(underline) = underline {
+        for underline in marks.underlines {
             self.on.fill(underline, wear.accent_ink, 0.0);
         }
 
-        if let Some((caret, typed_at)) = caret {
+        if let Some((caret, typed_at)) = marks.caret {
             self.on.typed_at = Some(typed_at);
             self.on.fill(caret, wear.accent_ink, 0.0);
         }
@@ -500,12 +538,30 @@ impl<M: Clone> Pen<'_, '_, M> {
             else {
                 continue;
             };
-            let column = rows.column_of(shown[place], at);
+            let row = shown[place];
+            let origin = board.text.x - view.across.round();
+            let mut span = None;
+
+            match board.set(text, row, (row.start, "")) {
+                Some(set) => set.runs(at..text.next_letter(at), |left, right| {
+                    span = Some((origin + left, right - left));
+                }),
+
+                None => {
+                    let column = rows.column_of(row, at);
+
+                    span = Some((origin + column as f32 * board.cell, board.cell));
+                }
+            }
+
+            let Some((x, width)) = span else {
+                continue;
+            };
 
             let rect = Rect::new(
-                (board.text.x + column as f32 * board.cell - view.across.round()).round(),
+                x.round(),
                 top + place as f32 * board.row,
-                board.cell.round(),
+                width.round(),
                 board.row,
             );
 
@@ -514,38 +570,18 @@ impl<M: Clone> Pen<'_, '_, M> {
         }
     }
 
-    fn lie_below(&self, editor: &Editor<M>, laid: &Laid<'_>, fills: &mut Vec<(Rect, Rgb)>) {
-        let Laid {
-            rows,
-            row,
-            ref shown,
-            at,
-            cell,
-        } = *laid;
+    fn caret_at(&self, (at, typed_at): (f32, f32), y: f32, board: &Board) -> (Rect, Rect) {
+        let wide = self.on.of(2.0).max(1.0);
+        let caret = |x: f32| Rect::new(x.round(), y + 1.0, wide, board.row - 2.0);
+
+        (caret(at), caret(typed_at))
+    }
+
+    fn marked_in(&self, editor: &Editor<M>, row: Row, shown: &Range<usize>) -> Marks {
         let wear = self.on.wear;
-        let text = rows.text;
+        let text = &editor.shown.text;
         let chosen = editor.shown.selection.range();
-
-        let base = rows.column_of(row, shown.start);
-        let held = text.slice(shown.clone());
-        let stop = text.tab_stop();
-
-        let column_of = |place: usize| {
-            held[..place - shown.start]
-                .chars()
-                .fold(base, |column, letter| advanced(column, letter, stop))
-        };
-        let mut lay = |from: usize, to: usize, colour: Rgb| {
-            if to > from {
-                let fill = Rect {
-                    x: at.x + from as f32 * cell,
-                    width: (to - from) as f32 * cell,
-                    ..at
-                };
-
-                fills.push((fill, colour));
-            }
-        };
+        let mut marks = Vec::new();
 
         if let Some(needle) = &editor.marked {
             const BYTES_OF_A_LETTER: usize = 4;
@@ -566,38 +602,151 @@ impl<M: Clone> Pen<'_, '_, M> {
                 let to = (start + found.end).min(shown.end);
 
                 if from < to && !is_chosen {
-                    lay(column_of(from), column_of(to), marked);
+                    marks.push((from..to, marked));
                 }
             }
         }
 
-        if chosen.is_empty() {
-            return;
-        }
-
-        let is_found = editor
-            .marked
-            .as_ref()
-            .is_some_and(|needle| needle.is_at(text, chosen.clone()));
-        let selected = if is_found {
-            wear.accent
-        } else {
-            mixed(self.behind, wear.accent, 0.35)
-        };
         let from = chosen.start.clamp(shown.start, shown.end);
         let to = chosen.end.clamp(shown.start, shown.end);
 
         if from < to {
-            lay(column_of(from), column_of(to), selected);
+            marks.push((from..to, self.selected_colour(editor)));
         }
 
-        let breaks_after = row.end == text.line_end(row.line) && shown.end == row.end;
+        marks
+    }
 
-        if breaks_after && chosen.start <= row.end && chosen.end > row.end {
-            let end = column_of(row.end);
+    fn marked_break(&self, editor: &Editor<M>, row: Row, shown: &Range<usize>) -> Option<Rgb> {
+        let chosen = editor.shown.selection.range();
 
-            lay(end, end + 1, selected);
+        let breaks_after = chosen.start <= row.end
+            && chosen.end > row.end
+            && shown.end == row.end
+            && row.end == editor.shown.text.line_end(row.line);
+
+        breaks_after.then(|| self.selected_colour(editor))
+    }
+
+    fn selected_colour(&self, editor: &Editor<M>) -> Rgb {
+        let wear = self.on.wear;
+
+        if is_found(editor) {
+            wear.accent
+        } else {
+            mixed(self.behind, wear.accent, 0.35)
         }
+    }
+
+    fn write_a_set_row(
+        &mut self,
+        editor: &Editor<M>,
+        board: &Board,
+        set: &SetRow,
+        (coloured, (x, y)): (&Coloured, (f32, f32)),
+        marks: &mut Written,
+    ) {
+        let wear = *self.on.wear;
+        let row = set.row;
+        let text = &editor.shown.text;
+        let shown = row.start..row.end;
+
+        let mut fill = |left: f32, right: f32, colour: Rgb| {
+            marks
+                .fills
+                .push((Rect::new(x + left, y, right - left, board.row), colour));
+        };
+
+        for (range, colour) in self.marked_in(editor, row, &shown) {
+            set.runs(range, |left, right| fill(left, right, colour));
+        }
+
+        if let Some(colour) = self.marked_break(editor, row, &shown) {
+            let end = if set.columns.is_leftward {
+                set.left() - board.cell
+            } else {
+                set.right()
+            };
+
+            fill(end, end + board.cell, colour);
+        }
+
+        let line_start = text.line_start(row.line);
+        let head = editor.shown.selection.head;
+        let spans = coloured.of_the_line(row.line);
+        let mut inks = Vec::new();
+
+        for span in spans {
+            let start = (line_start + span.start).max(row.start);
+            let end = (line_start + span.end).min(row.end);
+
+            let cut = head.clamp(start, end.max(start));
+
+            for part in [start..cut, cut..end] {
+                if !part.is_empty() {
+                    let colour = coloured.colour_of(span.kind, wear.text);
+
+                    inks.push((set.shown_at(part.start)..set.shown_to(part.end), colour));
+                }
+            }
+        }
+
+        let chosen = editor.shown.selection.range();
+        let lit = chosen.start.max(row.start)..chosen.end.min(row.end);
+
+        if is_found(editor) && !lit.is_empty() {
+            let lit = set.shown_at(lit.start)..set.shown_to(lit.end);
+
+            inks = overlaid(inks, lit, wear.on_accent);
+        }
+
+        let thin = self.on.thin();
+
+        set.runs_shown(set.composed.clone(), |left, right| {
+            let below = Rect::new(x + left, y + board.row - thin - 1.0, right - left, thin);
+
+            marks.underlines.push(below);
+        });
+
+        let is_a_heading = spans.iter().any(|span| span.kind == Kind::Heading);
+
+        marks.lines.push(Shape::Line {
+            rect: Rect::new(
+                x + set.offset,
+                y + (board.spacing / 2.0).floor(),
+                set.right() - set.offset,
+                board.row,
+            ),
+            line: SetLine {
+                text: Arc::clone(&set.text),
+                font: board.font(),
+                columns: set.columns,
+                colour: wear.text,
+                inks,
+                is_bold: is_a_heading && set.keeps_to_columns(),
+            },
+            behind: self.behind,
+            opacity: 1.0,
+        });
+    }
+
+    fn mark_the_caret_of_a_set_row(
+        &self,
+        board: &Board,
+        set: &SetRow,
+        (x, y): (f32, f32),
+        leans_ahead: bool,
+        marks: &mut Written,
+        editor: &Editor<M>,
+    ) {
+        let at = x + set.x_of(editor.shown.selection.head, leans_ahead);
+        let typed_at = if set.composed.is_empty() {
+            at
+        } else {
+            x + set.x_where_it_is_composed()
+        };
+
+        marks.caret = Some(self.caret_at((at, typed_at), y, board));
     }
 
     fn write_in_cells(&mut self, words: Vec<Word>, board: &Board, share: f32, (x, y): (f32, f32)) {
@@ -644,4 +793,28 @@ impl<M: Clone> Pen<'_, '_, M> {
             self.on.fill(bar.thumb, colour, radius);
         }
     }
+}
+
+fn is_found<M>(editor: &Editor<M>) -> bool {
+    editor
+        .marked
+        .as_ref()
+        .is_some_and(|needle| needle.is_at(&editor.shown.text, editor.shown.selection.range()))
+}
+
+fn overlaid(inks: Marks, over: Range<usize>, colour: Rgb) -> Marks {
+    let mut laid: Marks = inks
+        .into_iter()
+        .flat_map(|(part, ink)| {
+            [
+                (part.start..part.end.min(over.start), ink),
+                (part.start.max(over.end)..part.end, ink),
+            ]
+        })
+        .filter(|(part, _)| !part.is_empty())
+        .chain([(over.clone(), colour)])
+        .collect();
+
+    laid.sort_unstable_by_key(|(part, _)| part.start);
+    laid
 }
