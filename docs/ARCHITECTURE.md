@@ -2180,6 +2180,9 @@ a session without such programs pays for a socket.
 - **A menu of X11 may take the keys, a window may not.** Steam gives its menus the keys as they open and closes them once they lose them. So only
   a window that is not in front has them taken back, and where a menu is gone and nobody has them, which the root window is told, they go to
   the window in front again.
+- **A menu that only thinks it has the keys loses them too.** SDL, and Steam with it, notes the keys as the menu's while the X server leaves them with the window, closes
+  the menu once the window is told it has them, and does not let its window be dragged until then. So with a menu of its program open, a press on the window, and another
+  window coming in front, takes the keys from it and gives them back, which it hears, and says its state once more (`takes_the_keys_anew`).
 - **Things are dragged both ways**, and each side only speaks its own language. What a Wayland program drags over an X11 window is
   told to `vde-x11`, which owns the selection and speaks XDND to that window, a new place only once the last one was answered.
   Whoever drags in X11 grabs the pointer, so the pointer stays with the X server until the button is let go, and the compositor
