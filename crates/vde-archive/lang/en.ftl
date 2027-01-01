@@ -55,8 +55,8 @@ kind-photos =
     }
 kind-films =
     { $count ->
-        [one] { $count } film
-       *[other] { $count } films
+        [one] { $count } video
+       *[other] { $count } videos
     }
 kind-music =
     { $count ->
@@ -76,9 +76,9 @@ kind-other =
 
 new-folder-in = New folder in { $folder } · { $free } free
 into-folder = Into { $folder } · { $free } free
-move-afterwards = Move the archive to the bin afterwards
-move-archive-to-bin = Move archive to the bin
-move-to-bin = Move to the bin
+move-afterwards = Move the archive to the trash afterward
+move-archive-to-bin = Move archive to the trash
+move-to-bin = Move to the trash
 
 warn-loose-title =
     { $count ->
@@ -132,7 +132,7 @@ packed-summary = { $name } in { $folder } · { $size }
 drag-where-you-want = Drag it where you want it
 
 damaged-title = This archive is damaged
-damaged-about = Its end is missing, as when a download stops half way. Get it again.
+damaged-about = Its end is missing, as when a download stops halfway. Get it again.
 unsafe-title = This archive will not be unpacked
 unsafe-about = One of its names leads outside the folder. Nothing was written.
 no-room-title = There is not enough room
@@ -174,7 +174,7 @@ squeeze-label = Squeeze
 squeeze-fast = Fast
 squeeze-normal = Normal
 squeeze-small = Small
-squeeze-media-hint = Photos and films hardly get smaller.
+squeeze-media-hint = Photos and videos hardly get smaller.
 save-in = Save in
 password-label = Password
 
@@ -220,7 +220,7 @@ settings-open-how = Open archives
 settings-open-how-about = Choose whether an archive asks to unpack or opens inside first
 settings-ask = Ask to unpack
 settings-inside = Look inside
-settings-bin-about = Put the archive in the bin once unpacking finishes
+settings-bin-about = Put the archive in the trash once unpacking finishes
 
 choose-archive-title = Open an archive
 choose-folder-title = Choose a folder
@@ -228,7 +228,7 @@ choose-files-title = Add files to the archive
 filter-archives = Archives
 
 status-copied-path = Path copied
-status-binned = Moved to the bin
+status-binned = Moved to the trash
 status-undone = Archive restored
 status-added = Added to the archive
 status-removed = Removed from the archive
@@ -238,7 +238,7 @@ status-open-failed = Could not open { $name }
 status-name-taken = There is already something called { $name } in the archive
 status-program-not-opened = Programs are not started from inside an archive: { $name }
 status-edit-failed = Could not change the archive
-status-bin-failed = Could not move the archive to the bin
+status-bin-failed = Could not move the archive to the trash
 status-undo-failed = Could not restore the archive
 left-out =
     { $count ->

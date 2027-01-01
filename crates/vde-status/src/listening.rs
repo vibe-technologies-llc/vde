@@ -33,8 +33,8 @@ impl Ear {
 
     const fn heard_for(self) -> &'static CStr {
         match self {
-            Self::Computer | Self::Microphone => c"Film of the screen",
-            Self::Source(_) => c"Film of the camera",
+            Self::Computer | Self::Microphone => c"Recording of the screen",
+            Self::Source(_) => c"Recording of the camera",
         }
     }
 

@@ -38,7 +38,7 @@ fn places() -> Places {
             place("Home", Icon::House),
             place("Documents", Icon::File),
             place("Downloads", Icon::Fetch),
-            place("Bin", Icon::Trash),
+            place("Trash", Icon::Trash),
         ],
         favourites: vec![place("Development", Icon::Folder)],
     }

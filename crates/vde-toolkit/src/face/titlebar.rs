@@ -788,7 +788,7 @@ mod tests {
         face.take(Picked::Taken(Meant::TheAbout), Instant::now());
         face.settle(Instant::now());
 
-        for wanted in ["About", "Titled", "Is tried.", "Licence"] {
+        for wanted in ["About", "Titled", "Is tried.", "License"] {
             assert!(is_written(&face, wanted), "{wanted}");
         }
 
@@ -800,7 +800,7 @@ mod tests {
         );
         face.settle(Instant::now());
 
-        assert!(!is_written(&face, "Licence"));
+        assert!(!is_written(&face, "License"));
         assert_eq!(face.app.said, []);
     }
 

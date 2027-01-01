@@ -1476,7 +1476,7 @@ mod tests {
                 "Change by itself",
                 "Light from",
                 "Dark from",
-                "Accent colour",
+                "Accent color",
                 "Fit",
                 "Blur what lies behind",
                 "Strength",
@@ -1487,7 +1487,7 @@ mod tests {
                 "Menus",
                 "Notifications",
                 "Search, clipboard and emoji",
-                "Folder colour",
+                "Folder color",
                 "All icons",
                 "Font",
                 "Font for code",
@@ -1497,7 +1497,7 @@ mod tests {
                 "Program icon in the title bar",
                 "Pointer",
                 "Pointer size",
-                "Other programs in these colours",
+                "Other programs in these colors",
             ]
         );
         assert_eq!(found("accent colour"), Some(Part::Look));

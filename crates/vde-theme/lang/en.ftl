@@ -6,6 +6,6 @@ accent-yellow = Yellow
 accent-orange = Orange
 accent-red = Red
 accent-pink = Pink
-accent-grey = Grey
+accent-grey = Gray
 accent-own = Your own
 accent-wallpaper = As the wallpaper

@@ -1,5 +1,5 @@
 calculator = Calculator
-about-sentence = Sums as they are written, with what was reckoned before kept
+about-sentence = Calculations as they are written, with past ones kept
 
 sheet = Sheet
 programmer = Programmer
@@ -7,7 +7,7 @@ units = Units
 text = Text
 figures = Figures of programmers
 
-type-a-sum = Type a sum
+type-a-sum = Type a calculation
 change-sum = Change { $typed }
 insert-answer = Insert { $answer }
 copy-this-answer = Copy this answer
@@ -22,20 +22,20 @@ more = More
 find-in-history = Find in history
 search-history = Search history
 nothing-found = Nothing found
-nothing-found-about = No sum that is kept says this
+nothing-found-about = No calculation that is kept says this
 sums-kept =
     { $count ->
-        [one] { $count } sum kept
-       *[other] { $count } sums kept
+        [one] { $count } calculation kept
+       *[other] { $count } calculations kept
     }
 clear-history = Clear history
 clear-history-asked = Clear history?
 clear-history-about = This cannot be undone.
 clear-sheet = Clear the sheet
 sheet-cleared = Sheet cleared
-history-damaged = The kept sums were damaged and put aside
-history-not-read = The kept sums could not be read
-history-not-kept = The sums could not be kept
+history-damaged = The kept calculations were damaged and put aside
+history-not-read = The kept calculations could not be read
+history-not-kept = The calculations could not be kept
 
 scientific-functions = Scientific functions
 degrees = Deg
@@ -94,10 +94,10 @@ temperature = Temp
 data = Data
 time = Time
 speed = Speed
-kilometres = Kilometres
-metres = Metres
-centimetres = Centimetres
-millimetres = Millimetres
+kilometres = Kilometers
+metres = Meters
+centimetres = Centimeters
+millimetres = Millimeters
 miles = Miles
 feet = Feet
 yards = Yards
@@ -106,7 +106,7 @@ nautical-miles = Nautical miles
 kilograms = Kilograms
 grams = Grams
 milligrams = Milligrams
-tonnes = Tonnes
+tonnes = Metric tons
 pounds = Pounds
 ounces = Ounces
 stones = Stones
@@ -129,19 +129,19 @@ days = Days
 weeks = Weeks
 years = Years
 milliseconds = Milliseconds
-kilometres-an-hour = Kilometres an hour
-miles-an-hour = Miles an hour
-metres-a-second = Metres a second
+kilometres-an-hour = Kilometers per hour
+miles-an-hour = Miles per hour
+metres-a-second = Meters per second
 knots = Knots
 
 missing-number = A number is missing.
 missing-unit = A unit is missing.
 divided-by-zero = Cannot divide by zero.
 out-of-range = The number is too large or too small.
-too-long = The sum is too long.
+too-long = The calculation is too long.
 too-deep = Too many brackets inside one another.
-too-much-work = This takes too long to reckon.
-unknown-sign = { $sign } means nothing in a sum.
+too-much-work = This takes too long to calculate.
+unknown-sign = { $sign } means nothing in a calculation.
 unknown-word = “{ $word }” is not known.
 no-number = “{ $word }” is no number.
 unexpected = “{ $word }” does not belong here.

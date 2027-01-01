@@ -629,14 +629,20 @@ mod tests {
         let (the_bin, inside) = (read(bin.join("files")), read(bin.join("files/kept")));
 
         assert!(the_bin.is_a_bin());
-        assert_eq!(the_bin.title(), "Bin");
+        assert_eq!(the_bin.title(), "Trash");
         assert!(!inside.is_a_bin());
         assert_eq!(inside.bin, Some(bin.join("files")));
-        assert_eq!(inside.title_of(&bin.join("files")), "Bin");
+        assert_eq!(inside.title_of(&bin.join("files")), "Trash");
         assert!(!read(scratch.at(".")).is_a_bin());
         assert_eq!(title_of(&bin.join("files")), "files");
-        assert_eq!(title_of(&PathBuf::from("/mnt/a/.Trash-1000/files")), "Bin");
-        assert_eq!(title_of(&PathBuf::from("/mnt/a/.Trash/1000/files")), "Bin");
+        assert_eq!(
+            title_of(&PathBuf::from("/mnt/a/.Trash-1000/files")),
+            "Trash"
+        );
+        assert_eq!(
+            title_of(&PathBuf::from("/mnt/a/.Trash/1000/files")),
+            "Trash"
+        );
     }
 
     #[test]

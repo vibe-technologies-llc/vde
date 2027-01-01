@@ -941,7 +941,7 @@ mod tests {
             names(&computer),
             [
                 "Wi-Fi",
-                "Aeroplane",
+                "Airplane",
                 "Night light",
                 "Do not disturb",
                 "Keep the screen on"
@@ -960,7 +960,7 @@ mod tests {
             [
                 "Wi-Fi",
                 "Bluetooth",
-                "Aeroplane",
+                "Airplane",
                 "Night light",
                 "Do not disturb",
                 "Keep the screen on"

@@ -1,5 +1,5 @@
 error-no-home = no folder was named, and HOME does not name one
-error-not-kept = the favourites could not be kept
+error-not-kept = the favorites could not be kept
 error-view-not-kept = how files are shown could not be remembered
 error-orders-not-kept = the order of this folder could not be remembered
 error-not-asked = what is to be chosen was not understood
@@ -23,7 +23,7 @@ place-pictures = Pictures
 place-videos = Videos
 place-public = Public
 place-home = Home
-place-bin = Bin
+place-bin = Trash
 place-this-computer = This computer
 
 drive-let-go = { $name } is let go
@@ -64,7 +64,7 @@ menu-put-back = Put back
 menu-delete-for-good-more = Delete for good…
 menu-rename-more = Give it another name…
 menu-rename-all-more = Give them other names…
-menu-move-to-bin = Move to the bin
+menu-move-to-bin = Move to the trash
 menu-copy-paths =
     { $count ->
         [one] Copy the path
@@ -72,7 +72,7 @@ menu-copy-paths =
     }
 menu-copy-folder-path = Copy the path of this folder
 menu-properties = Properties
-menu-empty-bin-more = Empty the bin…
+menu-empty-bin-more = Empty the trash…
 menu-new-folder-more = New folder…
 menu-new-file-more = New file…
 menu-new-tab = New tab
@@ -88,8 +88,8 @@ menu-how-shown = How files are shown
 menu-other-way-around = The other way around
 menu-folders-first = Folders first
 menu-sort-own = Sort this folder on its own
-menu-add-favourite = Add to the favourites
-menu-remove-favourite = Take from the favourites
+menu-add-favourite = Add to the favorites
+menu-remove-favourite = Remove from the favorites
 
 sort-name = Name
 sort-size = Size
@@ -122,13 +122,13 @@ toolbar-forward = Forward
 toolbar-folder-above = The folder above
 
 group-places = Places
-group-favourites = Favourites
+group-favourites = Favorites
 group-drives = Drives
 
 folder-none-found = Nothing here is called that
 folder-empty = This folder is empty
 folder-empty-about = Drag files here, or make something with a right click
-bin-empty = The bin is empty
+bin-empty = The trash is empty
 bin-empty-about = What you throw away waits here until you empty it
 folder-only-hidden = This folder holds only hidden files
 folder-only-hidden-about = Ctrl+H shows them
@@ -142,7 +142,7 @@ status-chosen-size = { $chosen-count } of { $whole-count } chosen · { $size }
 status-free = { $size } free
 status-used-of = { $used } of { $whole }
 properties-used = Used
-status-empty-bin = Empty the bin
+status-empty-bin = Empty the trash
 taken-copied =
     { $count ->
         [one] { $count } item copied
@@ -171,7 +171,7 @@ command-show-icons = Show icons
 command-show-list = Show a list
 command-larger = Larger
 command-smaller = Smaller
-command-usual-size = The usual size
+command-usual-size = Default size
 command-complete-path = Complete the path
 command-stop-typing = Stop typing
 command-choose-nothing = Choose nothing
@@ -222,7 +222,7 @@ renaming-taken =
 clashing-one = { $name } is there already
 clashing-many = { $count } of these are there already
 clashing-and-more = and { $count } more
-clashing-about = Folders are joined unless both are kept. What is replaced goes to the bin.
+clashing-about = Folders are joined unless both are kept. What is replaced goes to the trash.
 clashing-leave =
     { $count ->
         [one] Leave it
@@ -268,12 +268,12 @@ behind-left-a-moment = Less than a minute left
 behind-left-minutes = { $count } min left
 behind-left-hours = { $count } h left
 
-unbinned-one = { $name } cannot be put in the bin
-unbinned-many = { $count } things cannot be put in the bin
+unbinned-one = { $name } cannot be put in the trash
+unbinned-many = { $count } things cannot be put in the trash
 unbinned-about = Delete it for good instead? This cannot be undone.
 
-no-bin-one = There is no bin for the { $name } that is there
-no-bin-many = There is no bin for { $count } of those that are there
+no-bin-one = There is no trash for the { $name } that is there
+no-bin-many = There is no trash for { $count } of those that are there
 no-bin-about = Replace it for good? What was there cannot be brought back.
 
 choose-choose = Choose
@@ -370,7 +370,7 @@ properties-picture = Picture
 properties-artist = Artist
 properties-album = Album
 properties-length = Length
-properties-film = Film
+properties-film = Video
 properties-music = Music
 properties-program = Program
 properties-version = Version

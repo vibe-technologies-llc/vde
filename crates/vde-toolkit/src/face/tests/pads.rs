@@ -106,7 +106,7 @@ fn a_pad_is_told_as_a_slider_and_can_be_set() {
     let sliders = found(&mut face, |node: &Node| node.role == Role::Slider);
 
     assert_eq!(sliders.len(), 2);
-    assert_eq!(sliders[0].name, "Colour");
+    assert_eq!(sliders[0].name, "Color");
     assert_eq!(sliders[0].description, "Strength 100 %, brightness 50 %");
     assert_eq!(sliders[1].name, "Hue");
 

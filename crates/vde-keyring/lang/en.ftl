@@ -119,8 +119,8 @@ nothing-refused = Nothing was refused
 
 the-usual-keyring =
     { $count ->
-        [one] The usual keyring · { $count } thing
-       *[other] The usual keyring · { $count } things
+        [one] The default keyring · { $count } thing
+       *[other] The default keyring · { $count } things
     }
 a-keyring =
     { $count ->
@@ -136,11 +136,11 @@ a-locked-copy-about = One file with every keyring, which opens only with a passw
 save-ellipsis = Save…
 bring-back-ellipsis = Bring back…
 this-keyring = This keyring
-usual-keyring = Usual keyring
+usual-keyring = Default keyring
 programs-keep-new-things-here = Programs keep new things here
 gone-at-log-out = What is kept here is gone once you log out, and is never written down.
 remove-keyring = Remove keyring…
-make-it-the-usual-one = Make it the usual one
+make-it-the-usual-one = Make it the default
 
 found-count =
     { $count ->

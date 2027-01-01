@@ -2,7 +2,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum Error {
-    #[error("`{text}` is not a colour written as #rrggbb")]
+    #[error("`{text}` is not a color written as #rrggbb")]
     NotAColour { text: String },
     #[error("`{text}` is not a key with what is held, such as ctrl+shift+c")]
     NotAChord { text: String },

@@ -4,8 +4,8 @@ neither-file-nor-folder = { $path } is neither a file nor a folder
 into-itself = { $path } cannot be put into itself
 not-a-name = { $name } is no name for a file
 name-too-long = { $name } is too long for a file name
-not-binned = { $path } could not be put in the bin
-not-replaced = { $path } could not be put in the bin, so it was not replaced
+not-binned = { $path } could not be put in the trash
+not-replaced = { $path } could not be put in the trash, so it was not replaced
 not-known-where = nothing says where { $path } was
 was-stopped = it was stopped
 not-joined = { $share } of { $host } could not be opened
@@ -13,7 +13,7 @@ not-parted = { $path } could not be let go
 not-a-share = { $path } is no share opened here
 nobody-asks = nobody asks for this
 not-known-person = nobody in /etc/passwd has the number { $person }
-unsafe-bin = the bin at { $path } cannot be used safely
+unsafe-bin = the trash at { $path } cannot be used safely
 link-of-another = { $path } is a link of another person, so nothing was put there
 not-allowed = it was not allowed
 helper-not-started = the helper could not be started
@@ -34,7 +34,7 @@ may-change = Can view and change
 copying = Copying { $name }
 moving = Moving { $name }
 linking = Linking { $name }
-binning = Moving to the bin { $name }
+binning = Moving to the trash { $name }
 putting-back = Putting back { $name }
 deleting = Deleting { $name }
 renaming = Renaming { $name }
@@ -66,6 +66,6 @@ left-out =
         [one] One thing in { $name } was left out: a device, or a link that leads elsewhere
        *[other] { $count } things in { $name } were left out: devices, or links that lead elsewhere
     }
-title-bin = Bin
+title-bin = Trash
 title-this-computer = This computer
 title-home = Home

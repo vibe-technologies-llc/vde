@@ -296,7 +296,7 @@ mod tests {
         assert_eq!(rows.len(), Kind::ALL.len() + 2);
 
         for word in [
-            "web", "mail", "text", "pictures", "films", "music", "pdf", "folders", "archives",
+            "web", "mail", "text", "pictures", "videos", "music", "pdf", "folders", "archives",
             "terminal",
         ] {
             let sought = [word.to_owned()];

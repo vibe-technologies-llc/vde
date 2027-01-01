@@ -850,7 +850,7 @@ mod tests {
         let shown: Vec<&str> = entries.iter().map(|entry| entry.text.as_str()).collect();
 
         assert_eq!(text, "AAC");
-        assert_eq!(shown, ["As usual", "SBC", "LDAC", "AAC"]);
+        assert_eq!(shown, ["Default", "SBC", "LDAC", "AAC"]);
 
         let Message::Change(change) = &entries[2].means else {
             panic!("choosing a codec changes the settings");
