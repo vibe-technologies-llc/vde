@@ -313,6 +313,20 @@ the settings say so. For one in a sandbox it is a wall.
   the place it was left at. Checked against known test films and measured, not by eye. Designs to choose from come first.
 - [S] How `vde-play` decodes, settled before it is begun: Vulkan Video is there already, but not on every card and for every format, and decoders by the processor for H.264, HEVC,
   VP9 and AV1 hardly exist in pure Rust. The person is asked before a C library is taken in.
+- [L] `vde-fetch`: a download manager that is measurably faster and safer than aria2, with a window that is pleasant to use. Designs to choose from come first.
+  - Speed: a file comes over several connections at once, and a connection that is done takes half of what the slowest still has to do, so that the end does
+    not wait for one. How many there are follows what the server and the line give, not a fixed number. HTTP/1.1, HTTP/2 and HTTP/3, several mirrors at once
+    (Metalink), FTP and SFTP, BitTorrent and magnet links (v1 and v2, DHT, peers of the same house). Measured against aria2c in the VM: one large file, many small
+    ones, a slow mirror, a line that loses packets, processor and memory at 10 Gbit/s.
+  - Safety: a download goes on after a lost line, a sleep or a crash from the bytes that are really on the disk, and only if the server still has the same file
+    (`ETag`, `Last-Modified`, length). Checksums are compared by themselves where the server or the person gives one. A file has its own name only once it is whole.
+    Names a server gives cannot leave the folder, and certificates are always checked.
+  - Use: a list with speed, time left and a picture of the parts; pause, resume, order by dragging, limits of speed for all, for one and by the hour, folders by kind,
+    a whole list of links pasted at once, sign-ins kept in the keyring. Progress on the button in the taskbar and one notification at the end. Downloads go on with the
+    window closed, and the computer does not sleep meanwhile.
+  - Where links come from: dragged or pasted in, `magnet:` and `.torrent` opened from anywhere, an extension for Firefox and Chromium that hands a download over with its
+    cookies, a command line, and aria2's JSON-RPC, so that what speaks to aria2 works with it.
+  - In pure Rust (`rustls`), the part that downloads apart from the window and allowed nothing but the network and its folder.
 - [M] `vde-camera` tried with real cameras, built in and on USB: what its node tells of sizes, rates and controls, pictures in YUY2, NV12 and MJPEG, a camera
   held by another program, one that is unplugged while it films, and a film heard with sound and picture together.
 - [S] `vde-camera`: a film is looked at in the window itself and played by the controls of `vde-play`, once there is one. It is opened in the person's player now.
