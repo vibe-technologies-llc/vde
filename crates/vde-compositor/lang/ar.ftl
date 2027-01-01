@@ -1,2 +1,10 @@
 a-program = برنامج
 desktop-numbered = سطح المكتب { $number }
+title-bar = شريط العنوان
+window-menu = قائمة النافذة
+minimize = تصغير
+maximize = تكبير
+restore = استعادة
+switch-windows = التبديل بين النوافذ
+all-windows = كل النوافذ
+minimized = مصغرة

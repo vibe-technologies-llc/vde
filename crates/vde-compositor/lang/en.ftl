@@ -1,2 +1,10 @@
 a-program = A program
 desktop-numbered = Desktop { $number }
+title-bar = Title bar
+window-menu = Window menu
+minimize = Minimize
+maximize = Maximize
+restore = Restore
+switch-windows = Switch windows
+all-windows = All windows
+minimized = Minimized

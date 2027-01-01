@@ -11,6 +11,7 @@ const ALLOWED: Allowed<'static> = &[
     (
         "vde-compositor",
         &[
+            "vde-aloud",
             "vde-color",
             "vde-config",
             "vde-core",

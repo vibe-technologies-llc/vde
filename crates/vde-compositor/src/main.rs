@@ -20,6 +20,7 @@ mod screen;
 mod serve;
 mod shapes;
 mod shell;
+mod speaking;
 mod stage;
 mod titles;
 mod trouble;

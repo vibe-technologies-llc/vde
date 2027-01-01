@@ -1,2 +1,10 @@
 a-program = Ein Programm
 desktop-numbered = Arbeitsfläche { $number }
+title-bar = Titelleiste
+window-menu = Fenstermenü
+minimize = Minimieren
+maximize = Maximieren
+restore = Wiederherstellen
+switch-windows = Fenster wechseln
+all-windows = Alle Fenster
+minimized = Minimiert

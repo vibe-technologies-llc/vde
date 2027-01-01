@@ -30,6 +30,8 @@ const ARROWS: [(u16, Edge); 4] = [
     (108, Edge::Bottom),
 ];
 
+pub type SeenFromAbove = (Vec<(WindowId, Rect, bool)>, Option<WindowId>);
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Fill {
     Desk,
@@ -676,7 +678,20 @@ impl Shell {
         }
     }
 
-    fn take_from_above(&mut self, window: WindowId) {
+    pub(super) fn windows_from_above(&self) -> Option<SeenFromAbove> {
+        let overview = self
+            .overview
+            .as_ref()
+            .filter(|_| self.is_seen_from_above())?;
+        let windows = self
+            .all_spots()
+            .map(|spot| (spot.window, spot.goes, spot.is_put_away))
+            .collect();
+
+        Some((windows, overview.chosen))
+    }
+
+    pub(super) fn take_from_above(&mut self, window: WindowId) {
         self.bring(window);
         self.leave_the_overview();
     }

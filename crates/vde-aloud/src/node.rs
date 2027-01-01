@@ -133,7 +133,7 @@ pub struct Written {
     pub caret: usize,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Node {
     pub id: u64,
     pub role: Role,

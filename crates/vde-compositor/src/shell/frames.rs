@@ -77,6 +77,13 @@ struct Click {
     place: Point,
 }
 
+#[derive(Debug)]
+pub struct BarOfAWindow {
+    pub area: Rect,
+    pub parts: Vec<(Part, Rect)>,
+    pub is_maximized: bool,
+}
+
 #[derive(Debug, Default)]
 pub struct Frames {
     bars: Option<Bars>,
@@ -650,13 +657,60 @@ impl Shell {
             return;
         }
 
+        self.presses_on_the_bar(window, part);
+    }
+
+    pub(super) fn presses_on_the_bar(&mut self, window: WindowId, part: Part) {
         match part {
             Part::Minimize => self.minimize(window),
             Part::Maximize => self.turn_if_it_can(window),
 
             Part::Close => self.ask_to_close(window),
+
+            Part::Icon => {
+                if let Some(bar) = self.bar_of_a_window(window)
+                    && let Some((_, icon)) = bar.parts.iter().find(|(part, _)| *part == Part::Icon)
+                {
+                    let within = Point {
+                        x: icon.origin.x - bar.area.origin.x,
+                        y: icon.bottom() - bar.area.origin.y,
+                    };
+
+                    self.show_the_menu_of(window, within);
+                }
+            }
+
             _ => {}
         }
+    }
+
+    pub(super) fn bar_of_a_window(&self, window: WindowId) -> Option<BarOfAWindow> {
+        let toplevel = self
+            .toplevels
+            .get(&window)
+            .filter(|toplevel| toplevel.bar() > 0)?;
+        let origin = self.area_of_window(self.desktop.window(window)?).origin;
+        let frame = self.frame_around(window)?;
+        let chrome = self.bars()?.chrome(&frame);
+        let placed = |rect: vde_widgets::Rect| {
+            Rect::new(
+                origin.x + rect.x.round() as i32,
+                origin.y + rect.y.round() as i32,
+                rect.width.round() as i32,
+                rect.height.round() as i32,
+            )
+        };
+
+        let parts = [Part::Icon, Part::Minimize, Part::Maximize, Part::Close]
+            .into_iter()
+            .filter_map(|part| Some((part, placed(chrome.part_rect(part)?))))
+            .collect();
+
+        Some(BarOfAWindow {
+            area: Rect::new(origin.x, origin.y, frame.size.width, toplevel.bar()),
+            parts,
+            is_maximized: frame.look.is_maximized,
+        })
     }
 
     fn show_the_menu_where_it_is_pointed(&self, window: WindowId) {

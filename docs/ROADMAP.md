@@ -276,8 +276,6 @@ the settings say so. For one in a sandbox it is a wall.
 - [S] Screen readers: Orca is told the keys of a password that nothing says is one, such as at the prompt of a terminal, in a program of X11
   or in one that does not tell its field over `text-input`.
 - [S] Screen readers: `org.freedesktop.a11y.PointerLocator` is not offered, so Orca does not read what the pointer is on.
-- [M] Screen readers: what the compositor draws itself is not told: the title bars of windows that draw none, with their buttons, the window
-  switcher and the overview. It can tell them over `vde-aloud`, one window of its own for each, as they are shown and gone.
 - [S] Screen readers: text by the rows it is wrapped into and the place of each letter. A line is a line as written, and every letter lies
   where its whole field does.
 - [S] Screen readers: what only a pointer does: picking a colour of one's own, arranging screens, choosing the area of a picture of the

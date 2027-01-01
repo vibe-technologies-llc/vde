@@ -1,2 +1,10 @@
 a-program = Program
 desktop-numbered = Pulpit { $number }
+title-bar = Pasek tytułu
+window-menu = Menu okna
+minimize = Zminimalizuj
+maximize = Zmaksymalizuj
+restore = Przywróć
+switch-windows = Przełączanie okien
+all-windows = Wszystkie okna
+minimized = Zminimalizowane

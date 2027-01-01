@@ -1600,6 +1600,10 @@ Its look is vibeterm's, and its parts can be taken one by one.
   `hushed` keeps words back, and an `App` that paints itself lists what it painted in `voiced`. `vde-aloud` keeps the last tree on a thread
   of its own, answers from it and sends only what differs, so the drawing thread never waits for the bus. With nobody listening nothing is
   noted, built or sent, and a frame costs one look at a flag. It speaks AT-SPI2 with `zbus` itself: AccessKit wants a second `zbus`.
+- **What the compositor draws itself, it tells itself.** The bar above a window that draws none, with its buttons, the windows that are
+  switched between and all windows seen from above are each a window of their own over `vde-aloud`, there for as long as they are seen
+  and never while the session is locked (`shell/voiced.rs`, sent by `speaking.rs`). A button pressed there does what a click does. While
+  nothing listens, a turn of the compositor costs one look at a flag.
 - **A screen reader is begun and hears the keys only where the person turned it on** (`screen-reader` under `[ease]`, Super+Alt+S).
   `vde-portal` then starts Orca and offers `org.freedesktop.a11y.KeyboardMonitor`, as KWin and Mutter do (`reading.rs`). It asks
   the compositor for what Orca wants of the keyboard over `vde_reader_v1`, which only a part of the shell can have, and the compositor

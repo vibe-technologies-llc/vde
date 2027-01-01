@@ -84,7 +84,7 @@ struct Titled {
     bar: i32,
 }
 
-fn with_bars() -> (Desk, i32) {
+pub fn with_bars() -> (Desk, i32) {
     let mut desk = Desk::new();
 
     desk.shell.has_bars(Bars {

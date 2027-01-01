@@ -116,6 +116,37 @@ impl Shell {
         }
     }
 
+    pub(super) fn windows_switched(&self) -> Option<(Vec<WindowId>, usize)> {
+        let switching = self.switching.as_ref()?;
+        let windows = switching
+            .latest_first
+            .iter()
+            .map(|(window, _)| *window)
+            .collect();
+
+        Some((windows, switching.at))
+    }
+
+    pub(super) fn takes_the_switched(&mut self, window: WindowId) {
+        let Some(switching) = &mut self.switching else {
+            return;
+        };
+        let Some(at) = switching
+            .latest_first
+            .iter()
+            .position(|(known, _)| *known == window)
+        else {
+            return;
+        };
+
+        switching.at = at;
+
+        let arranged = switching.arranged(Some(at));
+
+        self.rearrange(arranged);
+        self.stop_switching(true);
+    }
+
     pub fn close_the_focused(&mut self) {
         if let Some(window) = self.desktop.focused().map(|window| window.id) {
             self.ask_to_close(window);

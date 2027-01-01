@@ -16,6 +16,7 @@ rustix.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+vde-aloud.workspace = true
 vde-color.workspace = true
 vde-config.workspace = true
 vde-core.workspace = true
@@ -46,6 +47,8 @@ xcursor.workspace = true
 vde-words-build.workspace = true
 
 [dev-dependencies]
+futures-core.workspace = true
+zbus.workspace = true
 vde-protocol = { workspace = true, features = ["client"] }
 vde-render = { workspace = true, features = ["stand-ins"] }
 wayland-client.workspace = true

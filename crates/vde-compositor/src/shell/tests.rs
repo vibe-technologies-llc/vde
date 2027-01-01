@@ -47,6 +47,7 @@ mod tablets;
 mod toplevels;
 mod touching;
 mod unused;
+mod voiced;
 mod watcher;
 mod writing;
 mod x11;

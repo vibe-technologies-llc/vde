@@ -73,6 +73,7 @@ mod toplevels;
 mod touching;
 mod typed;
 mod unused;
+mod voiced;
 mod watcher;
 mod window;
 mod writing;
@@ -264,6 +265,7 @@ pub use self::{
     shaken::Shaken,
     shm::Buffer as Written,
     surface::{Rows, SurfaceId, Unread},
+    voiced::Voiced,
 };
 
 macro_rules! offered {

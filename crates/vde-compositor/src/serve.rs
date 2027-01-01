@@ -53,6 +53,7 @@ use crate::{
     rules::Rules,
     shapes::Pointers,
     shell::{Bars, Order, Repeating, Stale, Unread},
+    speaking::Speaking,
     stage::Stage,
     titles::Letterhead,
     trouble,
@@ -74,6 +75,7 @@ enum Source {
     Profiles,
     Fence,
     Plugs,
+    Speaking,
     Card { device: DeviceId },
     Drawing { card: DeviceId, monitor: usize },
     Input { device: DeviceId },
@@ -108,6 +110,7 @@ struct Server {
     alarm: Option<Alarm>,
     measures: Option<Measures>,
     profiles: Profiles,
+    speaking: Option<Speaking>,
 }
 
 pub fn served() -> Result<()> {
@@ -295,6 +298,14 @@ impl Server {
                 .ok(),
             measures: Measures::asked_for(env::var_os("VDE_MEASURES"), now()),
             profiles,
+            speaking: Speaking::on_the_session_bus()
+                .inspect_err(|error| {
+                    tracing::warn!(
+                        error = error as &dyn std::error::Error,
+                        "a screen reader is not told of title bars and window lists"
+                    );
+                })
+                .ok(),
         };
 
         server.set_the_alarm(place.as_ref());
@@ -374,9 +385,16 @@ impl Server {
         self.warm_the_screens();
         self.look_through_the_lens();
         self.darken_what_was_never_shown(now);
+        self.tell_the_screen_reader();
         self.draw()?;
         self.wayland.answer();
         Ok(Course::Stay)
+    }
+
+    fn tell_the_screen_reader(&mut self) {
+        if let Some(speaking) = &mut self.speaking {
+            speaking.tells(&mut self.wayland.shell);
+        }
     }
 
     #[cfg(feature = "nested")]
@@ -914,6 +932,10 @@ impl Server {
             sources.push((Source::Alarm, alarm.as_fd()));
         }
 
+        if let Some(speaking) = &self.speaking {
+            sources.push((Source::Speaking, speaking.bell()));
+        }
+
         if let Some(plugs) = &self.plugs {
             sources.push((Source::Plugs, plugs.as_fd()));
         }
@@ -988,6 +1010,13 @@ impl Server {
             Source::Alarm => self.strike_the_hour(),
             Source::Profiles => self.wayland.shell.answers_what_was_asked_of_colours(),
             Source::Plugs => self.hear_what_is_plugged_in()?,
+
+            Source::Speaking => {
+                if let Some(speaking) = &self.speaking {
+                    speaking.is_woken();
+                }
+            }
+
             Source::Fence => {}
 
             Source::Card { device } => self.hear_a_card(device),
