@@ -1,4 +1,6 @@
-use wayland_client::{Connection, Dispatch, QueueHandle, delegate_noop};
+use wayland_client::{
+    Connection, Dispatch, QueueHandle, delegate_noop, protocol::wl_compositor::WlCompositor,
+};
 use wayland_protocols::xdg::{
     dialog::v1::client::{xdg_dialog_v1::XdgDialogV1, xdg_wm_dialog_v1::XdgWmDialogV1},
     foreign::zv2::client::{
@@ -139,4 +141,33 @@ fn a_handle_nobody_gave_belongs_to_nothing() {
     desk.talk(&mut program);
 
     assert!(program.heard.is_orphaned);
+}
+
+#[test]
+fn a_program_that_gives_a_handle_to_what_is_no_window_goes_on_and_the_handle_leads_nowhere() {
+    let mut desk = Desk::new();
+
+    let mut program = desk.enter();
+
+    let pane = program.opened(&mut desk, 300, 200);
+    let compositor: WlCompositor = program.global();
+    let exporter: ZxdgExporterV2 = program.global();
+    let importer: ZxdgImporterV2 = program.global();
+    let bare = compositor.create_surface(&program.handle, ());
+
+    let _exported = exporter.export_toplevel(&bare, &program.handle, ());
+
+    desk.talk(&mut program);
+
+    let handle = program.heard.tokens.pop().unwrap();
+    let imported = importer.import_toplevel(handle, &program.handle, ());
+
+    imported.set_parent_of(&bare);
+    desk.talk(&mut program);
+
+    assert!(program.heard.is_orphaned);
+    assert_eq!(desk.areas().len(), 1);
+
+    pane.toplevel.set_title("still here".to_owned());
+    desk.talk(&mut program);
 }

@@ -60,7 +60,7 @@ impl Desk {
 }
 
 #[test]
-fn windows_are_gone_through_from_the_one_used_last_and_the_taken_one_comes_first() {
+fn windows_are_gone_through_from_the_one_used_last_and_only_the_taken_one_comes_forward() {
     let mut desk = Desk::new();
 
     let mut panel = watching(&mut desk);
@@ -69,14 +69,13 @@ fn windows_are_gone_through_from_the_one_used_last_and_the_taken_one_comes_first
     let _panes = ["First", "Second", "Third"].map(|name| program.named(&mut desk, name));
 
     desk.shell.switch_windows(false);
-
-    assert_eq!(desk.active(&mut panel), ["Second"]);
-
     desk.shell.switch_windows(false);
 
-    assert_eq!(desk.active(&mut panel), ["First"]);
+    assert_eq!(desk.active(&mut panel), ["Third"]);
 
     desk.shell.stop_switching(true);
+
+    assert_eq!(desk.active(&mut panel), ["First"]);
 
     desk.shell.switch_windows(false);
     desk.shell.stop_switching(true);
@@ -84,16 +83,18 @@ fn windows_are_gone_through_from_the_one_used_last_and_the_taken_one_comes_first
     assert_eq!(desk.active(&mut panel), ["Third"]);
 
     desk.shell.switch_windows(true);
-
-    assert_eq!(desk.active(&mut panel), ["Second"]);
-
     desk.shell.stop_switching(false);
 
     assert_eq!(desk.active(&mut panel), ["Third"]);
+
+    desk.shell.switch_windows(true);
+    desk.shell.stop_switching(true);
+
+    assert_eq!(desk.active(&mut panel), ["Second"]);
 }
 
 #[test]
-fn a_minimized_window_is_shown_while_it_is_chosen_and_put_away_when_it_is_not_taken() {
+fn a_minimized_window_stays_put_away_until_it_is_taken() {
     let mut desk = Desk::new();
 
     let mut panel = watching(&mut desk);
@@ -105,13 +106,16 @@ fn a_minimized_window_is_shown_while_it_is_chosen_and_put_away_when_it_is_not_ta
     first.toplevel.set_minimized();
     desk.talk(&mut program);
     desk.shell.switch_windows(false);
-
-    assert_eq!(desk.active(&mut panel), ["First"]);
-
     desk.shell.stop_switching(false);
 
     assert_eq!(desk.active(&mut panel), ["Second"]);
     assert_eq!(desk.areas().len(), 1);
+
+    desk.shell.switch_windows(false);
+    desk.shell.stop_switching(true);
+
+    assert_eq!(desk.active(&mut panel), ["First"]);
+    assert_eq!(desk.areas().len(), 2);
 }
 
 #[test]

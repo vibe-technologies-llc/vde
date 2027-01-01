@@ -174,6 +174,14 @@ pub fn sizes(motion: &Motion) -> Option<Sizes> {
     })
 }
 
+pub const fn pulled_loose() -> Sizes {
+    Sizes {
+        moves: Moves::by(By::spring(38.0).led(0.5)),
+        fades: By::spring(60.0),
+        is_uncovered: false,
+    }
+}
+
 pub fn spreads(motion: &Motion) -> By {
     const LASTS: u32 = 220;
 
@@ -350,6 +358,7 @@ fn flow(case: Case, Stand { goes, card, screen }: Stand, passage: Passage) -> Pl
                 Look::whole(moved(goes, toward(edge, FROM))).unseen(),
                 Moves::by(POP).fading(INK),
             )
+            .within(screen)
         }
 
         (Case::Notice(edge), Passage::Goes) => {
@@ -359,6 +368,7 @@ fn flow(case: Case, Stand { goes, card, screen }: Stand, passage: Passage) -> Pl
                 Look::whole(moved(goes, toward(edge, TO))).unseen(),
                 Moves::by(By::spring(30.0).led(0.3)).fading(By::spring(34.0).after(0.03)),
             )
+            .within(screen)
         }
 
         (Case::Panel(edge), _) => Plan::of(
@@ -475,7 +485,8 @@ fn hinge(case: Case, Stand { goes, card, screen }: Stand, passage: Passage) -> P
                 Passage::Comes => DRAWER,
                 Passage::Goes => By::spring(40.0).led(0.4),
             }),
-        ),
+        )
+        .within(screen),
 
         (Case::Ground | Case::Lock, _) => Plan::of(
             Look::whole(moved(goes, out_of_sight(Edge::Top, goes.size))),
@@ -560,7 +571,7 @@ fn depth(case: Case, Stand { goes, card, screen }: Stand, passage: Passage) -> P
             };
             let area = scaled(goes, SMALLER, middle_of(goes));
 
-            Plan::of(Look::whole(moved(area, toward(edge, by))).unseen(), moves)
+            Plan::of(Look::whole(moved(area, toward(edge, by))).unseen(), moves).within(screen)
         }
 
         (Case::Panel(edge), _) => Plan::of(

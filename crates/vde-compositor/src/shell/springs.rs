@@ -1,6 +1,6 @@
 use std::{ops::Range, time::Duration};
 
-use vde_core::{Rect, Size};
+use vde_core::{Point, Rect, Size};
 
 const NUMBERS: usize = 9;
 const LEFT: usize = 0;
@@ -561,6 +561,14 @@ impl Course {
             within: None,
             rests_cut: to.cut,
             comes_out_of_a_button: false,
+        }
+    }
+
+    pub fn carried_by(&mut self, by: Point) {
+        for (sides, by) in [([LEFT, RIGHT], by.x), ([TOP, BOTTOM], by.y)] {
+            for side in sides {
+                self.tracks[side].from += f64::from(by);
+            }
         }
     }
 

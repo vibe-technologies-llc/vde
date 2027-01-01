@@ -11,6 +11,7 @@ use wayland_server::{Client, DataInit, Dispatch, DisplayHandle, Resource, backen
 use super::{Shell, surface::SurfaceId, window::Toplevel};
 
 const SUPERS: [u16; 2] = [125, 126];
+const IS_LOST_AFTER: Duration = Duration::from_secs(1);
 
 #[derive(Debug)]
 struct Launcher {
@@ -32,6 +33,7 @@ pub struct Launchers {
     all: Vec<Launcher>,
     is_on_its_way: bool,
     asked_for: Way,
+    asked_at: Duration,
     came: Option<(Way, SurfaceId)>,
     typed_ahead: Vec<(Input, Duration)>,
     pastes: Option<Paste>,
@@ -45,6 +47,7 @@ impl Default for Launchers {
             all: Vec::new(),
             is_on_its_way: false,
             asked_for: Way::Search,
+            asked_at: Duration::ZERO,
             came: None,
             typed_ahead: Vec::new(),
             pastes: None,
@@ -110,6 +113,17 @@ impl Shell {
         self.launchers.walks = false;
 
         let way = self.launchers.answers(way);
+
+        if self.launchers.is_on_its_way
+            && self.now.saturating_sub(self.launchers.asked_at) > IS_LOST_AFTER
+        {
+            self.forget_what_was_typed_ahead();
+        }
+
+        if self.leaves_it_to_the_panel(way) {
+            return;
+        }
+
         let is_the_same = self.launchers.is_on_its_way && self.launchers.asked_for == way
             || self
                 .launchers
@@ -142,6 +156,7 @@ impl Shell {
             all,
             is_on_its_way,
             asked_for,
+            asked_at,
             ..
         } = &mut self.launchers;
         let asked = all.iter().find(|launcher| launcher.way == way);
@@ -171,7 +186,57 @@ impl Shell {
             launcher.raw.asked(screen);
             *is_on_its_way = true;
             *asked_for = way;
+            *asked_at = self.now;
         }
+    }
+
+    fn leaves_it_to_the_panel(&mut self, way: Way) -> bool {
+        if way != Way::Menu || self.overlay().is_some() {
+            return false;
+        }
+
+        let of_the_panel = self.launchers.all.iter().find(|known| known.way == way);
+        let Some(panel) = of_the_panel.map(|launcher| launcher.raw.clone()) else {
+            return false;
+        };
+
+        let on = self
+            .what_is_open_of_parts()
+            .filter(|open| self.is_of_the_same_process(*open, &panel))
+            .and_then(|open| self.screen_named_by(open));
+        let is_still_coming = self.launchers.is_on_its_way && self.launchers.asked_for == way;
+
+        let Some(screen) = on.or_else(|| {
+            is_still_coming
+                .then(|| self.screen_in_use().map(|screen| screen.shown.name.clone()))
+                .flatten()
+        }) else {
+            return false;
+        };
+
+        self.forget_what_was_typed_ahead();
+        panel.asked(screen);
+        true
+    }
+
+    fn screen_named_by(&self, open: SurfaceId) -> Option<String> {
+        let root = self.root_of(open);
+
+        self.parts
+            .iter()
+            .find(|part| part.surface == root)
+            .map(|part| part.screen.clone())
+    }
+
+    fn is_of_the_same_process(&self, surface: SurfaceId, other: &impl Resource) -> bool {
+        let process =
+            |client: Option<Client>| Some(client?.get_credentials(&self.handle).ok()?.pid);
+        let of_the_surface = self
+            .surfaces
+            .get(&surface)
+            .and_then(|surface| process(surface.raw.client()));
+
+        of_the_surface.is_some() && of_the_surface == process(other.client())
     }
 
     pub(super) fn pastes_once_it_is_typed_into(&mut self, pasting: Pasting) {

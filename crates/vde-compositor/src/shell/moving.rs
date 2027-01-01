@@ -250,6 +250,23 @@ impl Actor {
         self.shows_windows() && before.shows_windows() && self.goes == before.goes
     }
 
+    fn was_carried_from(&self, before: &Self) -> Option<Point> {
+        let is_carried = self.kind.is_led_by_hand()
+            && self.goes.size == before.goes.size
+            && self.kind.placement() == before.kind.placement();
+
+        is_carried.then_some(Point {
+            x: self.goes.origin.x - before.goes.origin.x,
+            y: self.goes.origin.y - before.goes.origin.y,
+        })
+    }
+
+    fn is_pulled_loose(&self, before: &Self) -> bool {
+        self.kind.is_led_by_hand()
+            && self.kind.placement() == Some(Placement::Floating)
+            && self.kind.placement() != before.kind.placement()
+    }
+
     fn keeps_its_placement(&self, before: &Self) -> bool {
         self.kind.placement() == before.kind.placement()
             && self.kind.placement() != Some(Placement::Floating)
@@ -398,6 +415,12 @@ impl Cast {
 }
 
 impl Gone {
+    fn is_carried_by(&mut self, by: Point) {
+        self.course.carried_by(by);
+        self.to.area.origin.x += by.x;
+        self.to.area.origin.y += by.y;
+    }
+
     fn is_the_former(&self, who: Who) -> bool {
         self.actor.who == who && self.placed.iter().any(|placed| placed.is_former)
     }
@@ -692,6 +715,26 @@ impl Moving {
                 .filter(|_| actor.kind.has_a_desk());
 
             if let Some(before) = self.cast.of(actor.who) {
+                let sizes = sizes.map(|sizes| {
+                    if actor.is_pulled_loose(before) {
+                        styles::pulled_loose()
+                    } else {
+                        sizes
+                    }
+                });
+
+                if let Some(by) = actor.was_carried_from(before) {
+                    if let Some(course) = self.courses.get_mut(&actor.who) {
+                        course.carried_by(by);
+                    }
+
+                    for gone in &mut self.gone {
+                        if gone.is_the_former(actor.who) {
+                            gone.is_carried_by(by);
+                        }
+                    }
+                }
+
                 if actor.kind.is_led_by_hand() && actor.kind.placement() == before.kind.placement()
                 {
                     self.courses

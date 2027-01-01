@@ -405,10 +405,11 @@ impl Shell {
                     .map_or(known.floating.origin, |screen| {
                         self.desktop.place_for(size, self.free_on(screen)).origin
                     });
-                let floating = held.map_or(Rect { origin, size }, |(edges, from)| Rect {
-                    origin: edges.origin(from, size),
-                    size,
-                });
+                let origin = held.map_or_else(
+                    || self.stays_below_the_hand(window, size).unwrap_or(origin),
+                    |(edges, from)| edges.origin(from, size),
+                );
+                let floating = Rect { origin, size };
 
                 self.desktop.lies_at(window, floating);
             }

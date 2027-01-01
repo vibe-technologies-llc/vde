@@ -591,6 +591,34 @@ fn a_menu_of_a_panel_is_typed_into_from_before_it_came_and_closed_when_asked_for
 }
 
 #[test]
+fn the_panel_alone_decides_whether_its_menu_opens_or_closes_however_it_was_opened() {
+    let mut desk = Desk::new();
+
+    let mut shell = launcher_by(&mut desk, Way::Menu);
+
+    let _keys = shell.seat();
+    let part = shell.shown_part(&mut desk, panel);
+    let positioner = shell.positioner(BUTTON, MENU);
+
+    let menu = shell.menu_of_a_part(&part.raw, &positioner);
+
+    desk.talk(&mut shell);
+    shell.show_the_menu(&menu);
+    desk.talk(&mut shell);
+    desk.shell.open_the_launcher();
+    desk.talk(&mut shell);
+
+    assert_eq!(shell.heard.asked, 1);
+    assert!(desk.shell.what_is_open_of_parts().is_some());
+
+    desk.shell.open_the_launcher();
+    desk.shell.open_the_launcher();
+    desk.talk(&mut shell);
+
+    assert_eq!(shell.heard.asked, 3);
+}
+
+#[test]
 fn super_held_since_what_was_copied_was_asked_for_walks_it_until_it_is_let_go_of() {
     const SUPER: u16 = 125;
 

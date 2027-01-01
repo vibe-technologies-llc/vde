@@ -33,8 +33,11 @@ use wayland_protocols_wlr::virtual_pointer::v1::client::{
 };
 
 use super::{
-    Crossed, Desk, Guest, Heard, LEFT, Look, Pane, Pointed, Program, Stale, gestures::Glided,
-    locking::Locker, screen,
+    Crossed, Desk, Guest, Heard, LEFT, Look, Pane, Pointed, Program, Stale,
+    gestures::Glided,
+    locking::Locker,
+    parts::{PART, notices},
+    screen,
 };
 use crate::shell::Shape;
 
@@ -176,6 +179,73 @@ fn a_pointer_that_is_locked_stays_and_its_movement_is_told() {
     game.moves(1.0, 1.0);
 
     assert_eq!(game.place(), [311.0, 221.0]);
+}
+
+#[test]
+fn what_appears_over_a_game_takes_neither_the_pointer_nor_its_movement_from_it() {
+    let mut game = game();
+
+    let relatives: ZwpRelativePointerManagerV1 = game.program.global();
+    let _relative = relatives.get_relative_pointer(&game.pointer, &game.program.handle, ());
+    let _lock = game.holds.lock_pointer(
+        &game.pane.surface,
+        &game.pointer,
+        None,
+        Lifetime::Persistent,
+        &game.program.handle,
+        (),
+    );
+
+    game.desk.talk(&mut game.program);
+
+    let mut part = game.desk.let_in(PART);
+
+    let _notices = part.shown_part(&mut game.desk, notices);
+    let covers = *game.desk.areas().last().unwrap();
+    let under = (covers.origin.x + 5, covers.origin.y + 5);
+
+    assert!(covers.size.width > 10 && covers.size.height > 10);
+
+    game.desk
+        .shell
+        .point_at((f64::from(under.0), f64::from(under.1)), 0);
+    game.moves(5.0, 6.0);
+
+    assert_eq!(game.program.heard.held, [Held::Begins, Held::By(5.0, 6.0)]);
+    assert!(game.desk.shell.is_the_pointer_held());
+}
+
+#[test]
+fn a_game_that_is_typed_into_again_has_the_pointer_back_from_wherever_it_went() {
+    let mut game = game();
+
+    let _lock = game.holds.lock_pointer(
+        &game.pane.surface,
+        &game.pointer,
+        None,
+        Lifetime::Persistent,
+        &game.program.handle,
+        (),
+    );
+
+    game.desk.talk(&mut game.program);
+
+    let mut other = game.desk.enter();
+
+    let window = other.opened(&mut game.desk, 100, 100);
+
+    game.desk.talk(&mut game.program);
+    game.desk.point_at(20, 20);
+    window.toplevel.destroy();
+    window.surface.destroy();
+    game.desk.talk(&mut other);
+    game.desk.talk(&mut game.program);
+
+    assert_eq!(game.place(), [500.0, 400.0]);
+    assert_eq!(
+        game.program.heard.held,
+        [Held::Begins, Held::Ends, Held::Begins]
+    );
 }
 
 #[test]

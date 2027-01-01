@@ -12,15 +12,15 @@ pub struct Switching {
 }
 
 impl Switching {
-    fn arranged(&self, chosen: Option<usize>) -> Vec<(WindowId, bool)> {
-        let chosen = chosen.map(|at| (self.latest_first[at].0, false));
+    fn with_the_chosen_in_front(&self) -> Vec<(WindowId, bool)> {
+        let (chosen, _) = self.latest_first[self.at];
 
         self.latest_first
             .iter()
             .rev()
             .copied()
-            .filter(|(window, _)| chosen.is_none_or(|(chosen, _)| chosen != *window))
-            .chain(chosen)
+            .filter(|(window, _)| *window != chosen)
+            .chain([(chosen, false)])
             .collect()
     }
 }
@@ -60,7 +60,6 @@ impl Shell {
             } % count;
         }
 
-        let arranged = switching.arranged(Some(switching.at));
         let at = switching.at as u32;
 
         if begins {
@@ -71,7 +70,8 @@ impl Shell {
             switcher.chosen(at);
         }
 
-        self.rearrange(arranged);
+        self.is_stale = true;
+        self.focus();
     }
 
     fn tell_what_there_is_to_switch_to(&mut self) {
@@ -80,6 +80,13 @@ impl Shell {
         let Some(switching) = &self.switching else {
             return;
         };
+
+        self.to_be_listed = switching
+            .latest_first
+            .iter()
+            .map(|(window, _)| *window)
+            .collect();
+
         let room = self.screen_in_use().map_or(Size::default(), |screen| {
             screen.shown.scale.covered(self.free_on(screen).size)
         });
@@ -109,11 +116,13 @@ impl Shell {
         }
 
         if takes_the_window {
-            self.focus();
-            self.look_who_is_seen();
-        } else {
-            self.rearrange(switching.arranged(None));
+            self.desktop.arrange(switching.with_the_chosen_in_front());
+            self.tell_windows();
         }
+
+        self.is_stale = true;
+        self.focus();
+        self.look_who_is_seen();
     }
 
     pub(super) fn windows_switched(&self) -> Option<(Vec<WindowId>, usize)> {
@@ -140,10 +149,6 @@ impl Shell {
         };
 
         switching.at = at;
-
-        let arranged = switching.arranged(Some(at));
-
-        self.rearrange(arranged);
         self.stop_switching(true);
     }
 
@@ -163,14 +168,9 @@ impl Shell {
     }
 
     fn lists(&mut self, at: usize, place: Rect) {
-        let window = self
-            .switching
-            .as_ref()
-            .and_then(|switching| switching.latest_first.get(at));
-
-        if let Some((window, _)) = window {
-            self.listed.retain(|(listed, _)| listed != window);
-            self.listed.push((*window, place));
+        if let Some(window) = self.to_be_listed.get(at).copied() {
+            self.listed.retain(|(listed, _)| *listed != window);
+            self.listed.push((window, place));
             self.is_stale = true;
             self.look_who_is_seen();
         }
@@ -199,12 +199,6 @@ impl Shell {
                     .filter_map(|placed| clipped(placed, within)),
             );
         }
-    }
-
-    fn rearrange(&mut self, lowest_first: Vec<(WindowId, bool)>) {
-        self.desktop.arrange(lowest_first);
-        self.is_stale = true;
-        self.tell_windows();
     }
 }
 

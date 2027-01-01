@@ -563,21 +563,13 @@ impl Shell {
     }
 
     fn free_of_all_screens(&self) -> Rect {
-        let mut free = self.screens.iter().map(|screen| self.free_on(screen));
+        let screens: Vec<(Rect, Rect)> = self
+            .screens
+            .iter()
+            .map(|screen| (screen.area, self.free_on(screen)))
+            .collect();
 
-        let first = free.next().unwrap_or_default();
-
-        free.fold(first, |all, one| {
-            let left = all.origin.x.min(one.origin.x);
-            let top = all.origin.y.min(one.origin.y);
-
-            Rect::new(
-                left,
-                top,
-                all.right().max(one.right()) - left,
-                all.bottom().max(one.bottom()) - top,
-            )
-        })
+        free_within_the_rim(&screens)
     }
 
     fn tell_x11_what_is_free(&mut self) {
@@ -730,7 +722,9 @@ impl Shell {
             .focused()
             .is_none_or(|focused| self.x11.window(focused.id).is_some());
 
-        if is_of_the_same_kind && self.may_come_forward(window) {
+        let may_ask = is_of_the_same_kind || self.has_just_begun_a_program();
+
+        if may_ask && self.may_come_forward(window) {
             self.bring(window);
         } else if let Some(raw) = self
             .toplevels
@@ -778,6 +772,36 @@ impl Shell {
             .backend_handle()
             .kill_client(server.id(), DisconnectReason::ConnectionClosed);
     }
+}
+
+pub fn free_within_the_rim(screens: &[(Rect, Rect)]) -> Rect {
+    let first = screens.first().map(|(area, _)| *area).unwrap_or_default();
+
+    let desk = screens.iter().fold(first, |all, (one, _)| {
+        between(
+            all.origin.x.min(one.origin.x),
+            all.origin.y.min(one.origin.y),
+            all.right().max(one.right()),
+            all.bottom().max(one.bottom()),
+        )
+    });
+    let at_the_rim = |edge: i32, rim: i32, free: i32| if edge == rim { free } else { rim };
+
+    screens.iter().fold(desk, |free, (area, left)| {
+        let first = |edge, rim, left, free: i32| free.max(at_the_rim(edge, rim, left));
+        let last = |edge, rim, left, free: i32| free.min(at_the_rim(edge, rim, left));
+
+        between(
+            first(area.origin.x, desk.origin.x, left.origin.x, free.origin.x),
+            first(area.origin.y, desk.origin.y, left.origin.y, free.origin.y),
+            last(area.right(), desk.right(), left.right(), free.right()),
+            last(area.bottom(), desk.bottom(), left.bottom(), free.bottom()),
+        )
+    })
+}
+
+const fn between(left: i32, top: i32, right: i32, bottom: i32) -> Rect {
+    Rect::new(left, top, right - left, bottom - top)
 }
 
 fn tell_what_is_free(manager: &VdeX11V1, free: Rect) {

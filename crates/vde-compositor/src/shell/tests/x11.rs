@@ -44,6 +44,7 @@ use crate::shell::{
     density::Density,
     frames::{Bars, Order},
     surface::SurfaceId,
+    x11::free_within_the_rim,
 };
 
 const SERIAL: u32 = 7;
@@ -506,6 +507,25 @@ fn the_x_server_is_told_of_a_scaled_screen_in_pixels_and_other_programs_in_lengt
     assert_eq!(new.heard.logical, [(500, 400)]);
     assert_eq!(modes(&old.server), ["1000x800@100000"]);
     assert_eq!(old.part.heard.of_x11.densities, [240]);
+}
+
+#[test]
+fn a_panel_at_the_rim_of_the_desk_is_left_free_for_programs_of_x11_and_one_within_is_not() {
+    const FIRST: Rect = Rect::new(0, 0, 2560, 1440);
+    const SECOND: Rect = Rect::new(2560, 360, 1920, 1080);
+
+    let below = Rect::new(0, 0, 2560, 1394);
+    let beside_the_second = Rect::new(0, 0, 2514, 1440);
+
+    assert_eq!(
+        free_within_the_rim(&[(FIRST, below), (SECOND, SECOND)]),
+        Rect::new(0, 0, 4480, 1394)
+    );
+    assert_eq!(
+        free_within_the_rim(&[(FIRST, beside_the_second), (SECOND, SECOND)]),
+        Rect::new(0, 0, 4480, 1440)
+    );
+    assert_eq!(free_within_the_rim(&[]), Rect::default());
 }
 
 #[test]

@@ -5,11 +5,42 @@ use wayland_server::{Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, 
 
 use super::{Audience, Shell, surface::SurfaceId};
 
-const BEFORE_IT_TAKES_A_PRESS: Duration = Duration::from_millis(700);
+#[derive(Clone, Copy, Debug)]
+struct Appeared {
+    first: Duration,
+    takes_presses_from: Duration,
+}
 
 #[derive(Debug, Default)]
 pub struct Asking {
-    questions: HashMap<SurfaceId, Option<Duration>>,
+    questions: HashMap<SurfaceId, Appeared>,
+}
+
+impl Appeared {
+    fn at(now: Duration) -> Self {
+        const BEFORE_IT_TAKES_A_PRESS: Duration = Duration::from_millis(400);
+
+        Self {
+            first: now,
+            takes_presses_from: now + BEFORE_IT_TAKES_A_PRESS,
+        }
+    }
+
+    fn is_pressed_too_soon(&mut self, now: Duration) -> bool {
+        const BETWEEN_HASTY_PRESSES: Duration = Duration::from_millis(250);
+        const AT_MOST: Duration = Duration::from_millis(900);
+
+        let is_too_soon = now < self.takes_presses_from;
+
+        if is_too_soon {
+            self.takes_presses_from = self
+                .takes_presses_from
+                .max(now + BETWEEN_HASTY_PRESSES)
+                .min(self.first + AT_MOST);
+        }
+
+        is_too_soon
+    }
 }
 
 impl Asking {
@@ -31,27 +62,22 @@ impl Shell {
         let root = self.root_of(surface);
         let now = self.now;
 
-        match self.asking.questions.get_mut(&root) {
-            Some(Some(appeared)) if now < *appeared + BEFORE_IT_TAKES_A_PRESS => {
-                *appeared = now;
-                true
-            }
-
-            Some(appeared) => appeared.is_none(),
-            None => false,
-        }
+        self.asking
+            .questions
+            .get_mut(&root)
+            .is_some_and(|appeared| appeared.is_pressed_too_soon(now))
     }
 
     pub(super) fn a_question_appears(&mut self, surface: SurfaceId) {
         if let Some(appeared) = self.asking.questions.get_mut(&surface) {
-            *appeared = Some(self.now);
+            *appeared = Appeared::at(self.now);
             self.heed_the_gates_of_remotes();
         }
     }
 
     pub(super) fn the_questions_appear_anew(&mut self) {
         for appeared in self.asking.questions.values_mut() {
-            *appeared = Some(self.now);
+            *appeared = Appeared::at(self.now);
         }
     }
 
@@ -59,7 +85,7 @@ impl Shell {
         self.asking
             .questions
             .entry(surface)
-            .or_insert(Some(self.now));
+            .or_insert(Appeared::at(self.now));
         self.is_stale = true;
         self.heed_the_gates_of_remotes();
         self.focus();

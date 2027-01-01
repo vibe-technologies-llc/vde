@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::{collections::HashSet, time::Duration};
 
 use vde_core::{Point, Rect};
 use wayland_protocols::wp::{
@@ -75,6 +75,7 @@ struct VirtualPointer {
 pub struct Pointers {
     relatives: Vec<ZwpRelativePointerV1>,
     holds: Vec<Hold>,
+    have_locked: HashSet<SurfaceId>,
     virtuals: Vec<VirtualPointer>,
 }
 
@@ -131,6 +132,48 @@ impl Shell {
             .any(|hold| hold.is_active && matches!(hold.by, Holder::Locks(_)))
     }
 
+    pub(super) fn what_locks_the_pointer(&self) -> Option<SurfaceId> {
+        self.pointers
+            .holds
+            .iter()
+            .filter(|hold| hold.is_active && matches!(hold.by, Holder::Locks(_)))
+            .map(|hold| hold.surface)
+            .find(|surface| {
+                self.is_typed_into_beside(*surface) && self.where_is(*surface).is_some()
+            })
+    }
+
+    fn is_typed_into_beside(&self, surface: SurfaceId) -> bool {
+        self.seat
+            .typed_into
+            .is_some_and(|typed_into| self.root_of(typed_into) == self.root_of(surface))
+    }
+
+    pub(super) fn bring_the_pointer_back_to_who_locks_it(&mut self) {
+        let locker = self
+            .pointers
+            .have_locked
+            .iter()
+            .copied()
+            .find(|surface| self.is_typed_into_beside(*surface));
+        let Some(area) = locker.and_then(|surface| self.where_is(surface)) else {
+            return;
+        };
+        let is_elsewhere = self
+            .pointer()
+            .is_some_and(|pointer| !area.holds(pointer.at));
+
+        if is_elsewhere && !self.seat.is_pressed() {
+            self.seat.put((
+                f64::from(area.origin.x) + f64::from(area.size.width) / 2.0,
+                f64::from(area.origin.y) + f64::from(area.size.height) / 2.0,
+            ));
+            self.has_the_pointer_moved = true;
+            self.is_stale = true;
+            self.look_below_the_pointer(0);
+        }
+    }
+
     pub(super) fn frame_the_pointers(&self) {
         if let Some(surface) = self.seat.pointed_at.and_then(|id| self.surfaces.get(&id)) {
             self.pointers_of(&surface.raw).for_each(finish);
@@ -168,10 +211,8 @@ impl Shell {
         let mut left_at = None;
 
         for hold in &mut holds {
-            let is_wanted = pointed_at == Some(hold.surface)
-                && self.seat.typed_into.is_some_and(|typed_into| {
-                    self.root_of(typed_into) == self.root_of(hold.surface)
-                });
+            let is_wanted =
+                pointed_at == Some(hold.surface) && self.is_typed_into_beside(hold.surface);
 
             if hold.is_active && !is_wanted {
                 hold.is_active = false;
@@ -183,6 +224,7 @@ impl Shell {
                 hold.by.begins();
 
                 if matches!(hold.by, Holder::Locks(_)) {
+                    self.pointers.have_locked.insert(hold.surface);
                     self.has_locked_the_pointer(hold.surface);
                 }
             }
@@ -325,6 +367,7 @@ impl Shell {
 
     pub(super) fn holds_without(&mut self, gone: SurfaceId) {
         self.pointers.holds.retain(|hold| hold.surface != gone);
+        self.pointers.have_locked.remove(&gone);
     }
 
     fn region_of(&self, region: Option<&WlRegion>) -> Option<Region> {

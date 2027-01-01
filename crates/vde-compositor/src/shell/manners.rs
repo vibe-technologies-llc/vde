@@ -3,6 +3,7 @@ use std::{
     fs::File,
     io::Read,
     sync::atomic::{AtomicBool, Ordering},
+    time::Duration,
 };
 
 use wayland_protocols::{
@@ -39,6 +40,7 @@ const NAMED_SINCE: u32 = 2;
 #[derive(Debug, Default)]
 pub struct Tokens {
     given: VecDeque<String>,
+    last_began: Option<Duration>,
 }
 
 #[derive(Debug, Default)]
@@ -73,6 +75,14 @@ impl Tokens {
 }
 
 impl Shell {
+    pub(super) fn has_just_begun_a_program(&self) -> bool {
+        const JUST: Duration = Duration::from_secs(5);
+
+        self.tokens
+            .last_began
+            .is_some_and(|began| self.now.saturating_sub(began) < JUST)
+    }
+
     fn may_bring_windows(&self, client: &Client) -> bool {
         let process = |client: &Client| {
             client
@@ -266,6 +276,10 @@ impl Dispatch<XdgActivationTokenV1, Token> for Shell {
             );
         } else if is_committed {
             let is_trusted = shell.may_bring_windows(client);
+
+            if Guest::is_a_part(client) {
+                shell.tokens.last_began = Some(shell.now);
+            }
 
             raw.done(shell.tokens.give(is_trusted));
         }

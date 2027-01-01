@@ -305,7 +305,15 @@ impl Shell {
             .filter(|part| {
                 part.is_shown && part.screen == screen && part.station.layer() == Layer::Edge
             })
-            .any(|part| self.gets_the_keys(part) || self.has_a_menu(part))
+            .any(|part| self.gets_the_keys(part) || self.has_a_menu(part) || self.is_pressed(part))
+    }
+
+    fn is_pressed(&self, part: &ShellPart) -> bool {
+        self.seat.is_pressed()
+            && self
+                .seat
+                .pointed_at
+                .is_some_and(|below| self.root_of(below) == part.surface)
     }
 
     pub(super) fn has_a_menu(&self, part: &ShellPart) -> bool {

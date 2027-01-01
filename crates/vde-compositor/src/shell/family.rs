@@ -143,7 +143,7 @@ impl Dispatch<ZxdgExporterV2, ()> for Shell {
     fn request(
         shell: &mut Self,
         _: &Client,
-        raw: &ZxdgExporterV2,
+        _: &ZxdgExporterV2,
         request: zxdg_exporter_v2::Request,
         (): &(),
         _: &DisplayHandle,
@@ -153,23 +153,19 @@ impl Dispatch<ZxdgExporterV2, ()> for Shell {
             return;
         };
         let exported = data.init(id, ());
-        let Some(window) = shell.window_made_of(&surface) else {
-            raw.post_error(
-                zxdg_exporter_v2::Error::InvalidSurface,
-                "the surface is no window",
-            );
-            return;
-        };
         let Some(handle) = made_up() else {
             return;
         };
 
         exported.handle(handle.clone());
-        shell.families.exported.push(Exported {
-            raw: exported,
-            window,
-            handle,
-        });
+
+        if let Some(window) = shell.window_made_of(&surface) {
+            shell.families.exported.push(Exported {
+                raw: exported,
+                window,
+                handle,
+            });
+        }
     }
 }
 
@@ -245,10 +241,6 @@ impl Dispatch<ZxdgImportedV2, ()> for Shell {
             return;
         };
         let Some(child) = shell.window_made_of(&surface) else {
-            raw.post_error(
-                zxdg_imported_v2::Error::InvalidSurface,
-                "the surface is no window",
-            );
             return;
         };
         let known = shell

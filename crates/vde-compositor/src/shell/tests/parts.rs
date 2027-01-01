@@ -15,7 +15,7 @@ use wayland_client::{
 };
 use wayland_protocols::xdg::shell::client::xdg_positioner::ConstraintAdjustment;
 
-use super::{BUTTON, Desk, Guest, Heard, LEFT, LETTER, MENU, Program, Typed, screen};
+use super::{BUTTON, Desk, Guest, Heard, LEFT, LETTER, MENU, Pointed, Program, Typed, screen};
 use crate::shell::toplevels::identifier_of;
 
 pub const PART: Guest = Guest::Part;
@@ -108,7 +108,7 @@ pub fn wallpaper(
     shell.get_wallpaper(surface, output, handle, ())
 }
 
-fn notices(
+pub fn notices(
     shell: &VdeShellV1,
     surface: &WlSurface,
     output: &WlOutput,
@@ -514,6 +514,48 @@ fn a_panel_comes_over_a_window_that_fills_the_screen_while_its_menu_is_open() {
     desk.shell.was_stale(Duration::ZERO);
 
     assert_eq!(desk.areas(), [WHOLE]);
+}
+
+#[test]
+fn a_panel_that_is_pressed_stays_over_what_fills_the_screen_until_it_is_let_go_of() {
+    let mut desk = Desk::new();
+
+    let mut shell = desk.let_in(PART);
+    let mut program = desk.enter();
+
+    let _seats = (shell.seat(), program.seat());
+    let panel = shell.shown_part(&mut desk, bottom_panel);
+    let pane = program.opened(&mut desk, 100, 100);
+
+    pane.toplevel.set_fullscreen(None);
+    desk.talk(&mut program);
+    program.show(&pane, 1000, 800);
+    desk.talk(&mut program);
+
+    let positioner = shell.positioner(BUTTON, MENU);
+    let menu = shell.menu_of_a_part(&panel.raw, &positioner);
+
+    desk.talk(&mut shell);
+    shell.show_the_menu(&menu);
+    desk.talk(&mut shell);
+    desk.point_at(500, 780);
+    desk.press(LEFT);
+    desk.talk(&mut shell);
+    menu.popup.destroy();
+    desk.talk(&mut shell);
+    desk.point_at(501, 781);
+    desk.talk(&mut shell);
+
+    assert_eq!(
+        shell.heard.pointed.last(),
+        Some(&Pointed::Motion { x: 501.0, y: 13.0 })
+    );
+
+    desk.release(LEFT);
+    desk.talk(&mut shell);
+    desk.shell.was_stale(Duration::ZERO);
+
+    assert_eq!(desk.areas(), [Rect::new(0, 0, 1000, 800)]);
 }
 
 #[test]

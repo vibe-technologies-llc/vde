@@ -1,13 +1,16 @@
 use std::time::Duration;
 
 use vde_config::{Motion, Movement};
-use vde_core::{Rect, Size};
+use vde_core::{Edge, Rect, Size};
 use wayland_protocols_wlr::layer_shell::v1::client::{
     zwlr_layer_shell_v1::Layer, zwlr_layer_surface_v1::Anchor,
 };
 
 use super::{Desk, Guest, LEFT, Menu, Pane, Program, Stale, locking::Locker, parts};
-use crate::shell::{Fill, Laid, Subject};
+use crate::shell::{
+    Fill, Laid, Subject,
+    styles::{self, Case, Passage, Stand},
+};
 
 const HALF_WAY: Duration = Duration::from_millis(50);
 const AT_REST: Duration = Duration::from_secs(2);
@@ -874,5 +877,101 @@ fn nothing_is_laid_over_what_lies_behind_an_open_leaf() {
         desk.at(AT_REST * 2);
 
         assert!(desk.plates(|_| true).is_empty(), "{style:?}");
+    }
+}
+
+#[test]
+fn a_maximized_window_pulled_loose_shrinks_about_the_hand_that_holds_it() {
+    const SHARES: [i32; 4] = [0, 20, 40, 80];
+
+    let mut desk = Desk::moving();
+
+    let mut program = desk.enter();
+
+    let pane = program.opened(&mut desk, 400, 300);
+
+    desk.at(Duration::ZERO);
+    desk.at(AT_REST);
+    pane.toplevel.set_maximized();
+    desk.talk(&mut program);
+    program.show(&pane, 1000, 800);
+    desk.talk(&mut program);
+    desk.at(AT_REST);
+    desk.at(AT_REST * 2);
+
+    desk.point_at(750, 10);
+    desk.press(LEFT);
+    pane.toplevel._move(&program.global(), 0);
+    desk.talk(&mut program);
+    desk.point_at(750, 40);
+    program.show(&pane, 400, 300);
+    desk.talk(&mut program);
+
+    for after in SHARES {
+        let x = 750 - after * 2;
+
+        desk.point_at(x, 40 + after);
+        desk.at(AT_REST * 2 + Duration::from_millis(after.unsigned_abs().into()));
+
+        for picture in desk.pictures() {
+            let share = f64::from(x - picture.origin.x) / f64::from(picture.size.width);
+
+            assert!((share - 0.75).abs() < 0.02, "{after} ms: {picture:?}");
+        }
+    }
+}
+
+#[test]
+fn a_notice_goes_away_without_a_look_at_the_other_screen() {
+    for style in [Movement::Flow, Movement::Hinge, Movement::Depth] {
+        let plan = |passage| {
+            let goes = Rect::new(1700, 900, 200, 100);
+
+            styles::plan(
+                style,
+                Case::Notice(Edge::Right),
+                Stand {
+                    goes,
+                    card: goes,
+                    screen: Rect::new(0, 0, 1920, 1080),
+                },
+                passage,
+            )
+        };
+
+        for passage in [Passage::Comes, Passage::Goes] {
+            assert_eq!(plan(passage).within, Some(Rect::new(0, 0, 1920, 1080)));
+        }
+    }
+}
+
+#[test]
+fn a_window_that_closes_over_another_is_seen_going_above_it() {
+    for style in STYLES {
+        let mut desk = Desk::moving_as(style);
+
+        let mut behind = desk.enter();
+        let mut program = desk.enter();
+
+        let below = behind.opened(&mut desk, 800, 600);
+        let above = program.opened(&mut desk, 400, 300);
+
+        desk.at(Duration::ZERO);
+        desk.at(AT_REST);
+
+        above.toplevel.destroy();
+        above.shell.destroy();
+        above.surface.destroy();
+        desk.talk(&mut program);
+        desk.at(AT_REST);
+        behind.show(&below, 800, 600);
+        desk.talk(&mut behind);
+        desk.at(AT_REST + HALF_WAY / 2);
+
+        let pictures = desk.pictures();
+
+        assert_eq!(pictures.len(), 2, "{style:?}");
+        assert!(pictures[1].size.width <= 400, "{style:?}: {pictures:?}");
+        assert!(desk.opacities()[1] > 0.0, "{style:?}");
     }
 }

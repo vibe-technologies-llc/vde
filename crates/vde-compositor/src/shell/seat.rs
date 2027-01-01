@@ -627,6 +627,7 @@ impl Shell {
         }
 
         self.write_where_it_is_typed();
+        self.bring_the_pointer_back_to_who_locks_it();
         self.hold_the_pointer();
         self.paste_where_it_is_typed();
         self.focus_the_pads();
@@ -729,6 +730,10 @@ impl Shell {
             .and_then(|place| self.below(place))
             .map(|placed| placed.surface)
             .filter(|below| !self.is_kept_out_by_a_menu(*below));
+        let below = self
+            .what_locks_the_pointer()
+            .filter(|_| !self.seat.is_asleep && !is_taken)
+            .or(below);
 
         if below == self.seat.pointed_at {
             if is_at_another_line {
@@ -1377,6 +1382,36 @@ impl Shell {
         self.desktop.uproot(window);
         self.lies_now(window, Placement::Floating);
         self.look_where_it_lands(window, at);
+    }
+
+    pub(super) fn stays_below_the_hand(&mut self, window: WindowId, size: Size) -> Option<Point> {
+        let at = self.pointer()?.at;
+        let before = self.desktop.window(window)?.floating;
+
+        let Some(Grab::Moves {
+            window: held,
+            from,
+            is_stuck: false,
+            ..
+        }) = &mut self.seat.grab
+        else {
+            return None;
+        };
+
+        if *held != window || before.size == size {
+            return None;
+        }
+
+        let share = f64::from(at.x - before.origin.x) / f64::from(before.size.width.max(1));
+        let origin = Point {
+            x: at.x - (share * f64::from(size.width)) as i32,
+            y: before.origin.y.max(at.y - size.height),
+        };
+
+        from.x += origin.x - before.origin.x;
+        from.y += origin.y - before.origin.y;
+
+        Some(origin)
     }
 
     fn take_hold_of_the_window(&mut self, code: u16) -> bool {
