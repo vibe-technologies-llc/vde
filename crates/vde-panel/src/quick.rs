@@ -71,6 +71,7 @@ pub enum Asked {
     Lit(Vec<Light>),
     Fly(bool),
     NotFlown(u64),
+    NotLetFly(String),
     Warm(bool),
     Takes(Knob),
     Stands(Option<Place>),

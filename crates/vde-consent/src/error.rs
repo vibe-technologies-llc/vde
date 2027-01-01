@@ -9,6 +9,18 @@ pub enum Error {
         #[source]
         source: io::Error,
     },
+    #[error("this program does not know where it lies")]
+    NotFound {
+        #[source]
+        source: io::Error,
+    },
+    #[error("no browser is installed")]
+    NoBrowser,
+    #[error("the browser does not open")]
+    NotOpened {
+        #[from]
+        source: vde_programs::Error,
+    },
     #[error(transparent)]
     Toolkit(#[from] vde_toolkit::Error),
 }

@@ -748,7 +748,7 @@ changed are changed, and it is written back with `Update2`: what VDE does not kn
 NetworkManager keeps those it has. A network with an account is joined with its server checked, by the certificates of the
 system together with the domain the server must have, or by a certificate file, unless the person switched that off with its
 warning beside it. One of WPA3 with keys of 192 bits is joined by a certificate alone, which only the settings can choose, so the panel leads
-there. A saved network that turns this computer away is asked for its new password where it stands, that of Wi-Fi or of the account it names, and
+there. Nothing says beforehand that a hidden one is of that kind, so the person says it in its form. A saved network that turns this computer away is asked for its new password where it stands, that of Wi-Fi or of the account it names, and
 only that is changed in what is kept. A wired connection with an account has no point in the air to be listed by, so it has a row of its own
 while a cable is in a port that nothing is joined on, and pressing it goes the same way. In the panel the row is on the page of the network, not on
 that of Wi-Fi, and a tile leads there while one waits. A WireGuard file is read as a file of a stranger: bounded in size and in what it may list, and its `PostUp`
@@ -759,8 +759,17 @@ password (`kept_openvpn.rs`). All else the plugin keeps of it, its certificates 
 protocol of its own, as `host:443:tcp`, is shown and kept as it is written.
 
 **What a VPN asks for as it is turned on is asked by `vde-consent`**, which is NetworkManager's secret agent (`secret_agent.rs` of `vde-status`). It hears
-NetworkManager alone, by who owns its name, asks only where it may and only for what is missing, a code with the words the server sent, and keeps nothing:
-what is kept of an answer is for NetworkManager to say by the tunnel's own flags. While a tunnel waits for the person it is not given up on.
+NetworkManager alone, by who owns its name, asks only where it may and only for what is missing, and a code with the words the server sent. What is
+kept of an answer is for NetworkManager to say by the tunnel's own flags. Where they leave a password to the person's own agent, it lies in the keyring, by the
+names GNOME gives it, and is taken from there until the server refuses it. A code never is, nor what is to be asked each time. A keyring that is locked is only
+asked to open where the person may be asked. While a tunnel waits for the person it is not given up on, and its switch calls it off.
+
+**A VPN of OpenConnect is signed in to in the person's own browser** (`web_sign_in.rs`). The agent runs `openconnect --authenticate` without rights, which
+listens for what the browser brings back, and hands its session to NetworkManager. The program it is given as a browser is `vde-consent` itself, which opens a page of
+`https` in the usual browser and nothing else, as the address comes from the server. A certificate that does not fit ends it, and nothing a server asks in a form of its own is answered.
+
+**A network is joined, and a tunnel open, only once NetworkManager says that it is activated.** What is on its way there is told apart (`is_joining`, `is_opening`),
+whoever began it, so the panel and the settings show the same work.
 
 **An OpenVPN file is read by VDE itself** (`openvpn.rs`), as NetworkManager's plugin imports one only as a library inside the program that asks. It goes
 into the keys that plugin keeps, only where the plugin is installed. What would run a program is left out and named, and so is all that is not taken
@@ -1488,7 +1497,7 @@ vde-dm, vde-greeter   bins
 vde-secrets           bin: the keyring, for programs and for VDE's own
   └── vde-vault           the sealed file, who may read what, and the words spoken at its door
 vde-askpass           bin: what ssh, git and sudo ask, put to the person or answered from the keyring
-  └── vde-secrets-client      a keyring asked over org.freedesktop.secrets, for vde-shares too
+  └── vde-secrets-client      a keyring asked over org.freedesktop.secrets, for vde-shares and vde-consent too
 vde-afar              bin: a folder of another computer, served over SFTP
   └── vde-shares              addresses, computers found on the network, and what is mounted
 vde-wallets                 lib: reads what KDE and GNOME keep, for vde-keyring

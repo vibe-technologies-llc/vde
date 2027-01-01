@@ -257,19 +257,19 @@ impl Changing {
         &self.tunnel.name
     }
 
-    pub fn view(&self) -> Element<Message> {
+    pub fn view(&self, is_removed: bool) -> Element<Message> {
         let mut parts = Vec::new();
 
         match &self.read {
             None => parts.push(Element::toned(words::network_reading(), Tone::Faint)),
             Some(Err(why)) => parts.push(Element::prose(why, Tone::Danger)),
-            Some(Ok(read)) => self.fields(read, &mut parts),
+            Some(Ok(read)) => self.fields(read, &mut parts, is_removed),
         }
 
         Element::column(parts)
     }
 
-    fn fields(&self, read: &KeptOpenVpn, parts: &mut Vec<Element<Message>>) {
+    fn fields(&self, read: &KeptOpenVpn, parts: &mut Vec<Element<Message>>, is_removed: bool) {
         let typed = &self.typed;
         let protocols = [("UDP", false), ("TCP", true)];
 
@@ -305,7 +305,11 @@ impl Changing {
 
         if self.is_saved {
             let use_now = Element::Button(Button {
-                text: words::network_use_now().to_owned(),
+                text: if self.is_using {
+                    words::network_connecting().to_owned()
+                } else {
+                    words::network_use_now().to_owned()
+                },
                 icon: None,
                 is_main: true,
                 means: (!self.is_using).then(|| told(Asked::UseNow)),
@@ -315,12 +319,23 @@ impl Changing {
             parts.push(Element::answers(vec![use_now]));
         }
 
-        let remove = Element::button(
-            words::vpn_remove(),
-            Message::Networks(Network::AskToRemove(Box::new(self.tunnel.clone()))),
-        );
+        let asks_to_remove = Message::Networks(Network::AskToRemove(Box::new(self.tunnel.clone())));
+        let remove = Element::Button(Button {
+            text: if is_removed {
+                words::vpn_removing().to_owned()
+            } else {
+                words::vpn_remove().to_owned()
+            },
+            icon: None,
+            is_main: false,
+            means: (!is_removed).then_some(asks_to_remove),
+        });
         let save = Element::Button(Button {
-            text: common::save().to_owned(),
+            text: if self.is_saving {
+                words::network_saving().to_owned()
+            } else {
+                common::save().to_owned()
+            },
             icon: None,
             is_main: !self.is_saved,
             means: self.changed().map(|_| told(Asked::Save)),

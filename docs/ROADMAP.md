@@ -127,10 +127,9 @@ the settings say so. For one in a sandbox it is a wall.
 - [S] Movement, Flow and Hinge: the rows of menus and leaves after one another, the icon in the taskbar that answers a window put away, and the lock's clock
   that rises.
 - [S] What a VPN asks as it is turned on, tried with real servers of OpenVPN and vpnc, a code from them among it.
-- [S] A VPN of OpenConnect signs in on a page of the web, which nothing of VDE shows, so it cannot be turned on.
-- [S] A password of a VPN that is set to be kept by the person's own agent kept in the keyring, as it is asked for each time now.
-- [S] A hidden network of WPA3 with keys of 192 bits cannot be joined, as nothing says beforehand that it is one. None of this was tried with a real
-  one.
+- [S] A VPN of OpenConnect tried with a real server that signs in on the web. Only what OpenConnect itself opens in a browser works, which is the way of
+  AnyConnect: a server that asks for a name and a password in a form of its own, and the web pages of GlobalProtect and others, are still told as not supported.
+- [S] A hidden network of WPA3 with keys of 192 bits, and one that is seen, tried with a real one.
 - [S] Networks where no NetworkManager runs.
 - [M] The questions of polkit answered by a security key, and the lock and those questions by a smart card.
 - [S] The lock's security key tried with real keys: of several makers, with a PIN, with a finger on the key and with neither, plugged in while

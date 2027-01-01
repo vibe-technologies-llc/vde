@@ -40,6 +40,10 @@ pub fn fill(sheet: &mut Sheet, open: &Open, in_use: Option<&InUse>) {
     }
 
     let edited = &open.edited;
+    let is_metered_anew = open.is_saving
+        && open
+            .read_values()
+            .is_some_and(|read| read.metered != edited.metered);
     let metered = [
         (words::network_as_it_says(), Metered::AsTheNetworkSays),
         (words::network_yes(), Metered::Yes),
@@ -56,15 +60,19 @@ pub fn fill(sheet: &mut Sheet, open: &Open, in_use: Option<&InUse>) {
                     Element::setting(
                         words::network_join_by_itself(),
                         words::network_join_by_itself_about(),
-                        Setting::Switch {
-                            is_on: edited.joins_by_itself,
-                            turned: Message::Networks(Asked::JoinByItself(!edited.joins_by_itself)),
-                        },
+                        open.joining_by_itself
+                            .switch(edited.joins_by_itself, |joins| {
+                                Message::Networks(Asked::JoinByItself(joins))
+                            }),
                         None,
                     ),
                     Element::setting(
                         words::network_metered(),
-                        words::network_metered_about(),
+                        if is_metered_anew {
+                            words::network_saving()
+                        } else {
+                            words::network_metered_about()
+                        },
                         drops(&metered, &edited.metered, Asked::Metered),
                         None,
                     ),
@@ -96,7 +104,11 @@ pub fn fill(sheet: &mut Sheet, open: &Open, in_use: Option<&InUse>) {
 
     if open.is_touched() {
         let save = Element::Button(Button {
-            text: common::save().to_owned(),
+            text: if open.is_saving {
+                words::network_saving().to_owned()
+            } else {
+                common::save().to_owned()
+            },
             icon: None,
             is_main: true,
             means: open.changed().map(|_| Message::Networks(Asked::Save)),
@@ -106,7 +118,11 @@ pub fn fill(sheet: &mut Sheet, open: &Open, in_use: Option<&InUse>) {
         sheet.free("", Element::answers(vec![cancel, save]));
     } else if open.is_saved {
         let use_now = Element::Button(Button {
-            text: words::network_use_now().to_owned(),
+            text: if open.is_using {
+                words::network_connecting().to_owned()
+            } else {
+                words::network_use_now().to_owned()
+            },
             icon: None,
             is_main: true,
             means: (!open.is_using).then_some(Message::Networks(Asked::UseNow)),

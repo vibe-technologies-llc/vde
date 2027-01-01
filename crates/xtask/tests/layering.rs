@@ -152,6 +152,7 @@ const ALLOWED: Allowed<'static> = &[
             "vde-password",
             "vde-picture",
             "vde-programs",
+            "vde-secrets-client",
             "vde-status",
             "vde-toolkit",
             "vde-vault",

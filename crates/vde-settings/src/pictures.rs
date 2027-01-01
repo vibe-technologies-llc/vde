@@ -11,7 +11,7 @@ use vde_config::{
     Sound as SoundSettings, Strangers, Tiles, Turns, Typing,
 };
 use vde_connections::{
-    joining::{Field, Told},
+    joining::{Field, Kind as Secured, Told},
     network::{Asked, Ending},
 };
 use vde_core::{Picture, Pixels, Secret, Size};
@@ -1101,6 +1101,49 @@ fn scenes() -> Vec<Scene> {
                     typed(Field::Name, "Cellar"),
                     Message::Network(Asked::Told(Told::Password(Secret::of("a password")))),
                 ]
+            },
+            None,
+        ),
+        (
+            "hidden-long-keys",
+            || {
+                vec![
+                    Message::Network(Asked::JoinHidden),
+                    typed(Field::Name, "Vault"),
+                    Message::Network(Asked::Told(Told::Kind(Secured::AccountWithLongKeys))),
+                    typed(Field::Identity, "a.person@example.edu"),
+                ]
+            },
+            None,
+        ),
+        (
+            "connecting",
+            || {
+                let mut birch = Nearby::known("Birch and Sons", 62, Lock::Password);
+
+                birch.is_joining = true;
+                hears(Around {
+                    networks: vec![birch],
+                    ..by_cable_only()
+                })
+            },
+            None,
+        ),
+        (
+            "tunnel-waits",
+            || {
+                let mut office = Tunnel::unknown("Office");
+
+                office.is_opening = true;
+                office.waits_for_the_person = true;
+
+                let mut said = hears(Around {
+                    tunnels: vec![office],
+                    ..around()
+                });
+
+                said.push(Message::Networks(networks::Asked::Go(networks::Place::Vpn)));
+                said
             },
             None,
         ),

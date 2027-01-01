@@ -9,7 +9,9 @@ mod question;
 mod seeing;
 mod share;
 mod tunnel;
+mod vpn_secrets;
 mod wanting;
+mod web;
 mod words;
 
 use std::{
@@ -24,7 +26,7 @@ use rustix::process::{Signal, set_parent_process_death_signal};
 use vde_core::{Chord, Key, Modifiers, Picture, Secret};
 use vde_password::Pam;
 use vde_programs::Dress;
-use vde_status::{Consent, Heard, Person, Reply, VpnSignIn};
+use vde_status::{Consent, Heard, Person, Reply, VpnSignIn, WebSignIn};
 use vde_toolkit::{
     Answer, App, Area, Command, Desk, Drawn, Element, Emblem, Ground, Heeded, Input, Menus, Place,
     Plea, Post, Room, SecretTyping, Text, Tone,
@@ -637,6 +639,10 @@ fn main() -> ExitCode {
 }
 
 fn done() -> Result<()> {
+    if let Some(address) = env::args().nth(1).filter(|said| web::is_a_page(said)) {
+        return web::opens(&address);
+    }
+
     if env::args().nth(1).as_deref() == Some(Leave::ASKED_BY) {
         let leave =
             Leave::heard(io::stdin().lock()).map_err(|source| Error::NotAsked { source })?;
@@ -736,11 +742,16 @@ fn done() -> Result<()> {
         return Ok(vde_toolkit::run(question::Answering::new(wants, says))?);
     }
 
+    let this_program = env::current_exe().map_err(|source| Error::NotFound { source })?;
     let (asks, asked) = channel();
     let of_polkit = asks.clone();
 
     Consent::watched(move |consent| of_polkit.send(Asked::Polkit(Box::new(consent))).is_ok());
-    VpnSignIn::watched(move |sign_in| asks.send(Asked::Vpn(Box::new(sign_in))).is_ok());
+    VpnSignIn::watched(
+        move |sign_in| asks.send(Asked::Vpn(Box::new(sign_in))).is_ok(),
+        vpn_secrets::InTheKeyring,
+        WebSignIn::opened_by(this_program),
+    );
 
     for asked in asked {
         vde_toolkit::config::speak();

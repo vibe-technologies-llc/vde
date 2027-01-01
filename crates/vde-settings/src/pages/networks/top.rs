@@ -1,3 +1,4 @@
+use vde_connections::network::{self, Air};
 use vde_status::{Around, Band, InUse, Medium, Security, Through, Tunnel};
 use vde_toolkit::{
     Element, Room, Tone,
@@ -28,7 +29,7 @@ pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {
     };
     let (air, is_narrow) = (app.connections.air(), app.is_narrow());
 
-    let in_use = rows_in_use((around, is_narrow), air.cabled_in_a_card(is_narrow));
+    let in_use = rows_in_use((around, air, is_narrow), air.cabled_in_a_card(is_narrow));
 
     if !in_use.is_empty() {
         sheet.free("", in_a_card::card("networks in use", in_use));
@@ -36,6 +37,8 @@ pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {
 
     if let Some(list) = air.list(is_narrow) {
         sheet.headed("Wi-Fi", air.switch(), list);
+    } else if let Some(why) = air.failed() {
+        sheet.free("", Element::prose(why, Tone::Danger));
     }
 
     sheet.card(words::network_more(), None, further(app, around));
@@ -96,7 +99,7 @@ pub fn signal_fact(strength: u8) -> Element<Message> {
 }
 
 fn rows_in_use(
-    (around, is_narrow): (&Around, bool),
+    (around, air, is_narrow): (&Around, &Air, bool),
     waiting: Vec<Element<Message>>,
 ) -> Vec<Element<Message>> {
     let has_a_way_out = !around.in_use.is_empty() || !waiting.is_empty();
@@ -110,7 +113,12 @@ fn rows_in_use(
         .iter()
         .enumerate()
         .map(|(place, used)| match used.through {
-            Through::Air { strength, .. } => over_the_air((used, is_narrow), strength),
+            Through::Air { strength, .. } => {
+                let is_left = air.parting(&used.saved.name).is_some();
+
+                over_the_air((used, is_narrow), strength, is_left)
+            }
+
             Through::Cable if place == 0 => by_cable_first(used),
             Through::Cable => by_cable_too(used),
         })
@@ -159,18 +167,26 @@ fn opens(used: &InUse) -> Message {
     Message::Networks(Asked::Open(Box::new(used.saved.clone())))
 }
 
-fn over_the_air((used, is_narrow): (&InUse, bool), strength: u8) -> Element<Message> {
+fn over_the_air(
+    (used, is_narrow): (&InUse, bool),
+    strength: u8,
+    is_left: bool,
+) -> Element<Message> {
     const BEFORE_THE_FACTS: f32 = 48.0;
     const ABOVE_THE_FACTS: f32 = 14.0;
 
     let leave = in_a_card::button(
         format!("leave {}", used.saved.name),
-        common::disconnect(),
+        if is_left {
+            words::network_disconnecting()
+        } else {
+            common::disconnect()
+        },
         (Tone::Plain, None),
-        Some(Message::LeaveTheNetwork(Box::new(used.clone()))),
+        (!is_left).then(|| Message::Network(network::Asked::Disconnect(Box::new(used.clone())))),
     );
     let named = vec![
-        in_a_card::dot(vde_connections::network::icon_of(strength), true),
+        in_a_card::dot(network::icon_of(strength), true),
         in_a_card::bold_words(&used.saved.name, told_about(used)),
     ];
     let pressed = vec![leave, details_of(used)];

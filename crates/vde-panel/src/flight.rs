@@ -89,13 +89,18 @@ impl Flight {
     }
 
     pub fn gives_up(&mut self, attempt: u64, now: Antennas) -> bool {
-        if !self
+        let has_failed = self
             .awaited
-            .fail(attempt, words::aeroplane_not_responding())
-        {
-            return false;
-        }
+            .fail(attempt, words::aeroplane_not_responding());
 
+        has_failed && self.goes_back(now)
+    }
+
+    pub fn is_refused(&mut self, why: String, now: Antennas) -> bool {
+        self.awaited.fail_now(why) && self.goes_back(now)
+    }
+
+    fn goes_back(&mut self, now: Antennas) -> bool {
         self.is_taking_off = false;
 
         let before = self.left.take().or(self.before);
@@ -326,5 +331,19 @@ mod tests {
         assert!(!flight.is_on(off));
         assert!(flight.gives_up(3, off));
         assert!(flight.is_on(off));
+    }
+
+    #[test]
+    fn a_refusal_is_said_at_once_and_only_while_something_is_waited_for() {
+        let on = antennas(true, true);
+        let mut flight = Flight::default();
+
+        assert!(!flight.is_refused("Not allowed".to_owned(), on));
+
+        flight.turn(true, on, drop);
+
+        assert!(flight.is_refused("Not allowed".to_owned(), on));
+        assert_eq!(flight.awaited().failed(), Some("Not allowed"));
+        assert!(!flight.is_on(on));
     }
 }

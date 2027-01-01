@@ -19,7 +19,7 @@ use vde_status::{
     Values, WireGuard, WireGuardKey, WireGuardPeer, endpoint, is_a_server, longest_prefix,
 };
 use vde_toolkit::{
-    Button, Desk, Dialog, Element, Post, SecretTyping, Tone, Typing, in_a_card,
+    Awaited, Button, Desk, Dialog, Element, Post, SecretTyping, Tone, Typing, in_a_card,
     widgets::{Icon, Question},
 };
 use vde_words::common;
@@ -91,7 +91,7 @@ pub enum Asked {
     Forgot(u64, String, Result<(), String>),
     AskToRemove(Box<Tunnel>),
     Remove(Box<Tunnel>),
-    Removed(u64, Result<(), String>),
+    Removed(u64, String, Result<(), String>),
     OpenTunnel(Box<Tunnel>),
     Tunnel(tunnel::Asked),
     OpenVpnTunnel(openvpn::Asked),
@@ -151,6 +151,8 @@ struct Open {
     is_saving: bool,
     is_saved: bool,
     is_using: bool,
+    is_forgotten: bool,
+    joining_by_itself: Awaited,
     failed: Option<String>,
 }
 
@@ -192,6 +194,7 @@ pub struct Networks {
     open: Option<Open>,
     changing: Option<Changed>,
     adding: Option<Adding>,
+    removed: Vec<String>,
     failed: Option<String>,
     turn: u64,
 }
@@ -204,10 +207,10 @@ impl Changed {
         }
     }
 
-    fn view(&self) -> Element<Message> {
+    fn view(&self, is_removed: bool) -> Element<Message> {
         match self {
-            Self::WireGuard(changing) => changing.view(),
-            Self::OpenVpn(changing) => changing.view(),
+            Self::WireGuard(changing) => changing.view(is_removed),
+            Self::OpenVpn(changing) => changing.view(is_removed),
         }
     }
 }
@@ -585,6 +588,8 @@ impl Networks {
                 is_saving: false,
                 is_saved,
                 is_using: false,
+                is_forgotten: false,
+                joining_by_itself: Awaited::default(),
                 failed: None,
             }),
             ..Self::default()
@@ -605,6 +610,10 @@ impl Networks {
             changing: Some(Changed::WireGuard(Box::new(changing))),
             ..Self::default()
         }
+    }
+
+    pub fn removes(&self, tunnel: &str) -> bool {
+        self.removed.iter().any(|removed| removed == tunnel)
     }
 
     pub fn is_deeper(&self) -> bool {
@@ -680,6 +689,12 @@ impl Networks {
             }
 
             Asked::JoinByItself(_) | Asked::Metered(_) => {
+                if let (Asked::JoinByItself(joins), Some(open)) = (&asked, &mut self.open)
+                    && let Some(is_on) = open.read_values().map(|read| read.joins_by_itself)
+                {
+                    open.joining_by_itself.begin(*joins, is_on);
+                }
+
                 self.edit(asked);
                 self.save_at_once(desk.post());
             }
@@ -692,6 +707,7 @@ impl Networks {
                         Ok(profile) => {
                             let was_metered = open.read_values().map(|read| read.metered);
 
+                            open.joining_by_itself.hear(profile.values.joins_by_itself);
                             open.is_saved |= was_metered != Some(profile.values.metered);
                             open.profile = Some(Ok(profile));
                             self.save_at_once(desk.post());
@@ -703,6 +719,7 @@ impl Networks {
                                 open.edited.metered = read.metered;
                             }
 
+                            open.joining_by_itself.fail_now(why.clone());
                             open.failed = Some(why);
                         }
                     }
@@ -767,7 +784,11 @@ impl Networks {
                 }
 
                 Err(why) => match self.open_in(turn) {
-                    Some(open) => open.failed = Some(why),
+                    Some(open) => {
+                        open.is_forgotten = false;
+                        open.failed = Some(why);
+                    }
+
                     None => desk.say(why),
                 },
             },
@@ -779,28 +800,35 @@ impl Networks {
 
             Asked::Remove(tunnel) => {
                 let (turn, post) = (self.turn, desk.post());
+                let name = tunnel.name.clone();
+
+                self.removed.push(name.clone());
 
                 tunnel.remove(move |done| {
                     let done = done.map_err(|why| why.to_string());
 
-                    post.send(Message::Networks(Asked::Removed(turn, done)));
+                    post.send(Message::Networks(Asked::Removed(turn, name, done)));
                 });
             }
 
-            Asked::Removed(turn, done) => match (done, &mut self.changing) {
-                (Ok(()), _) if turn != self.turn => {}
-                (Err(why), _) if turn != self.turn => desk.say(why),
+            Asked::Removed(turn, name, done) => {
+                self.removed.retain(|removed| *removed != name);
 
-                (Ok(()), _) => {
-                    self.comes_from = -DEEPER;
-                    self.changing = None;
-                    self.failed = None;
+                match (done, &mut self.changing) {
+                    (Ok(()), _) if turn != self.turn => {}
+                    (Err(why), _) if turn != self.turn => desk.say(why),
+
+                    (Ok(()), _) => {
+                        self.comes_from = -DEEPER;
+                        self.changing = None;
+                        self.failed = None;
+                    }
+
+                    (Err(why), Some(Changed::WireGuard(changing))) => changing.fail(why),
+                    (Err(why), Some(Changed::OpenVpn(changing))) => changing.fail(why),
+                    (Err(why), None) => self.failed = Some(why),
                 }
-
-                (Err(why), Some(Changed::WireGuard(changing))) => changing.fail(why),
-                (Err(why), Some(Changed::OpenVpn(changing))) => changing.fail(why),
-                (Err(why), None) => self.failed = Some(why),
-            },
+            }
 
             Asked::OpenTunnel(of) => {
                 self.comes_from = DEEPER;
@@ -1022,6 +1050,8 @@ impl Networks {
             is_saving: false,
             is_saved: false,
             is_using: false,
+            is_forgotten: false,
+            joining_by_itself: Awaited::default(),
             failed: None,
         });
 
@@ -1092,11 +1122,14 @@ impl Networks {
 
     fn forget(&mut self, post: Post<Message>) {
         let turn = self.turn;
-        let Some(open) = &self.open else {
+        let Some(open) = self.open.as_mut().filter(|open| !open.is_forgotten) else {
             return;
         };
         let saved = open.saved.clone();
         let name = saved.name.clone();
+
+        open.is_forgotten = true;
+        open.failed = None;
 
         saved.forget(move |done| {
             let done = done.map_err(|why| why.to_string());
@@ -1162,7 +1195,11 @@ impl Networks {
         }
 
         let add = Element::Button(Button {
-            text: words::vpn_add().to_owned(),
+            text: if adding.is_adding {
+                words::vpn_adding().to_owned()
+            } else {
+                words::vpn_add().to_owned()
+            },
             icon: None,
             is_main: true,
             means: (!adding.is_adding && adding.made().is_some())
@@ -1201,7 +1238,7 @@ pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {
     let page = &app.networks;
 
     if let Some(changing) = &page.changing {
-        sheet.free("", changing.view());
+        sheet.free("", changing.view(page.removes(changing.name())));
         return;
     }
 
@@ -1239,9 +1276,13 @@ pub fn head(page: &Networks) -> Option<Element<Message>> {
     if let Some(open) = &page.open {
         let forget = in_a_card::button(
             "forget the network",
-            words::network_forget(),
+            if open.is_forgotten {
+                words::network_forgetting()
+            } else {
+                words::network_forget()
+            },
             (Tone::Danger, None),
-            Some(Message::Networks(Asked::AskToForget)),
+            (!open.is_forgotten).then_some(Message::Networks(Asked::AskToForget)),
         );
 
         return Some(back(&open.saved.name, Some(forget)));
@@ -1645,7 +1686,7 @@ fn is_a_pac_address(url: &str) -> bool {
 mod tests {
     use vde_core::Secret;
     use vde_status::{Family, Medium, Metered, Method, Profile, Proxy, Saved, Values, WireGuard};
-    use vde_toolkit::Desk;
+    use vde_toolkit::{Awaited, Desk};
 
     use super::{
         Asked, Edited, Line, Networks, Of, Open, VpnFile, VpnLine, What, is_a_pac_address,
@@ -1694,6 +1735,8 @@ mod tests {
                 is_saving: false,
                 is_saved: false,
                 is_using: false,
+                is_forgotten: false,
+                joining_by_itself: Awaited::default(),
                 failed: None,
             }),
             ..Networks::default()
@@ -1874,6 +1917,77 @@ mod tests {
         page.edit(Asked::JoinByItself(false));
 
         assert!(!open(&page).is_saved);
+    }
+
+    #[test]
+    fn a_switch_works_until_it_is_saved_and_goes_back_where_that_was_refused() {
+        let mut page = opened(Values {
+            joins_by_itself: true,
+            ..Values::default()
+        });
+        let mut desk = Desk::<Message>::default();
+        let turns_off = |page: &mut Networks| {
+            page.edit(Asked::JoinByItself(false));
+
+            let open = page.open.as_mut().unwrap();
+
+            open.is_saving = true;
+            open.joining_by_itself.begin(false, true);
+        };
+
+        turns_off(&mut page);
+
+        assert!(open(&page).joining_by_itself.is_working());
+
+        page.take(
+            Asked::SavedAtOnce(page.turn, Box::new(Err("no".to_owned()))),
+            &mut desk,
+        );
+
+        assert!(!open(&page).joining_by_itself.is_working());
+        assert!(open(&page).edited.joins_by_itself);
+        assert_eq!(open(&page).failed.as_deref(), Some("no"));
+
+        turns_off(&mut page);
+
+        let mut profile = match &open(&page).profile {
+            Some(Ok(profile)) => profile.clone(),
+            _ => unreachable!(),
+        };
+
+        profile.values.joins_by_itself = false;
+        page.take(
+            Asked::SavedAtOnce(page.turn, Box::new(Ok(profile))),
+            &mut desk,
+        );
+
+        assert!(!open(&page).joining_by_itself.is_working());
+        assert!(!open(&page).edited.joins_by_itself);
+        assert_eq!(open(&page).failed, None);
+    }
+
+    #[test]
+    fn what_is_forgotten_or_removed_says_so_until_an_answer_comes() {
+        let mut page = opened(Values::default());
+        let mut desk = Desk::<Message>::default();
+
+        page.open.as_mut().unwrap().is_forgotten = true;
+        page.take(
+            Asked::Forgot(page.turn, "Home".to_owned(), Err("no".to_owned())),
+            &mut desk,
+        );
+
+        assert!(!open(&page).is_forgotten);
+        assert_eq!(open(&page).failed.as_deref(), Some("no"));
+
+        page.removed = vec!["Office".to_owned(), "Work".to_owned()];
+        page.take(
+            Asked::Removed(page.turn, "Office".to_owned(), Err("no".to_owned())),
+            &mut desk,
+        );
+
+        assert!(!page.removes("Office") && page.removes("Work"));
+        assert_eq!(page.failed.as_deref(), Some("no"));
     }
 
     fn by_hand() -> Networks {

@@ -1506,8 +1506,13 @@ impl Panel {
 
             Message::Network(asked) => {
                 let is_heard = matches!(asked, network::Asked::Heard(_));
+                let is_refused = matches!(asked, network::Asked::NotTurned(..));
 
                 self.air.take(asked, &desk.post());
+
+                if is_refused && let Some(why) = self.air.wifi().failed().map(str::to_owned) {
+                    self.is_not_let_fly(why);
+                }
 
                 if is_heard && self.open_leaf != Some(quick::NAME) {
                     self.air.end();
@@ -1783,6 +1788,8 @@ impl Panel {
                 }
             }
 
+            quick::Asked::NotLetFly(why) => self.is_not_let_fly(why),
+
             quick::Asked::Takes(knob) => {
                 const UNTIL_THE_MENU_IS_GONE: Duration = Duration::from_millis(250);
 
@@ -1827,9 +1834,29 @@ impl Panel {
         for (antenna, is_on) in turned {
             match antenna {
                 Antenna::Wifi => self.air.take(network::Asked::Turn(is_on), &post),
-                Antenna::Broadband => Around::turn_broadband(is_on),
+
+                Antenna::Broadband => {
+                    let post = post.clone();
+
+                    Around::turn_broadband(is_on, move |done| {
+                        if let Err(why) = done {
+                            let refused = quick::Asked::NotLetFly(why.to_string());
+
+                            post.send(Message::Quick(refused));
+                        }
+                    });
+                }
+
                 Antenna::Bluetooth => self.teeth.take(bluetooth::Asked::Turn(is_on)),
             }
+        }
+    }
+
+    fn is_not_let_fly(&mut self, why: String) {
+        let antennas = quick::antennas(&self.seen());
+
+        if self.quick.flight.is_refused(why, antennas) {
+            keep_the_flight(self.quick.flight.to_be_kept());
         }
     }
 

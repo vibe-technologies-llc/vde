@@ -6,11 +6,12 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
+    thread,
     time::Duration,
 };
 
 use vde_core::Secret;
-use vde_status::{Around, Link, Lock, Nearby, Network, NotJoined, Tunnel};
+use vde_status::{Around, InUse, Link, Lock, Nearby, Network, NotJoined, Tunnel};
 use vde_toolkit::{
     Awaited, Element, Ground, Menus, Password, Post, Quick, Room, Row, RowEnd, SecretTyping,
     Ticked, Title, Tone,
@@ -25,13 +26,17 @@ use crate::{
     words,
 };
 
+const PATIENCE_WITH_A_TUNNEL: Duration = Duration::from_secs(60);
+
 #[derive(Clone, Debug)]
 pub enum Asked {
     Heard(Option<Around>),
     Turn(bool),
     Join(Box<Nearby>),
     Leave(Box<Nearby>),
+    Disconnect(Box<InUse>),
     Forget(Box<Nearby>),
+    Parted(String, u64, Result<(), String>),
     Typed(Secret),
     JoinByItself(bool),
     JoinWithThePassword,
@@ -61,8 +66,22 @@ pub enum Ending {
     Failed(String),
     TunnelFailed {
         name: String,
+        attempt: u64,
         why: String,
     },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Parting {
+    Leaves,
+    Forgets,
+}
+
+#[derive(Debug)]
+struct Going {
+    parting: Parting,
+    attempt: u64,
+    is_done: bool,
 }
 
 #[derive(Debug, Default)]
@@ -79,8 +98,36 @@ pub struct Air {
     tunnel_failed: Option<String>,
     wifi: Awaited,
     tunnels: HashMap<String, Awaited>,
+    partings: HashMap<String, Going>,
     form: Option<Form>,
     attempt: u64,
+    attempts: u64,
+}
+
+impl Parting {
+    fn word(self) -> &'static str {
+        match self {
+            Self::Leaves => words::disconnecting(),
+            Self::Forgets => words::forgetting(),
+        }
+    }
+
+    fn has_happened(self, name: &str, around: &Around) -> bool {
+        let mut nearby = around
+            .networks
+            .iter()
+            .chain(&around.cabled)
+            .filter(|nearby| nearby.name == name);
+
+        match self {
+            Self::Forgets => !nearby.any(Nearby::is_known),
+
+            Self::Leaves => {
+                !nearby.any(|nearby| nearby.is_joined)
+                    && !around.in_use.iter().any(|used| used.saved.name == name)
+            }
+        }
+    }
 }
 
 impl Air {
@@ -115,6 +162,10 @@ impl Air {
         self.form.as_ref()
     }
 
+    pub fn failed(&self) -> Option<&str> {
+        self.failed.as_deref().filter(|_| self.asks.is_none())
+    }
+
     pub fn tunnel_failed(&self) -> Option<&str> {
         self.tunnel_failed.as_deref()
     }
@@ -143,12 +194,21 @@ impl Air {
                     .flat_map(|around| &mut around.tunnels);
 
                 if let Some(tunnel) = tunnels.find(|tunnel| tunnel.name == name) {
-                    tunnel.is_open = is_open;
+                    tunnel.is_heard_to_be(is_open);
                 }
 
                 if let Some(awaited) = self.tunnels.get_mut(&name) {
                     awaited.hear(is_open);
                 }
+            }
+
+            Asked::TunnelNotTurned(name, attempt) if self.waits_for_the_person(&name) => {
+                let post = post.clone();
+
+                thread::spawn(move || {
+                    thread::sleep(PATIENCE_WITH_A_TUNNEL);
+                    post.send(M::from(Asked::TunnelNotTurned(name, attempt)));
+                });
             }
 
             Asked::TunnelNotTurned(name, attempt) => {
@@ -161,8 +221,26 @@ impl Air {
                 }
             }
 
-            Asked::Leave(nearby) => nearby.leave(),
-            Asked::Forget(nearby) => nearby.forget(),
+            Asked::Leave(nearby) => {
+                if let Some(ended) = self.parts(Parting::Leaves, &nearby.name, post) {
+                    nearby.leave(ended);
+                }
+            }
+
+            Asked::Disconnect(used) => {
+                if let Some(ended) = self.parts(Parting::Leaves, &used.saved.name, post) {
+                    used.leave(ended);
+                }
+            }
+
+            Asked::Forget(nearby) => {
+                if let Some(ended) = self.parts(Parting::Forgets, &nearby.name, post) {
+                    nearby.forget(ended);
+                }
+            }
+
+            Asked::Parted(name, attempt, done) => self.parted(&name, attempt, done),
+
             Asked::Typed(password) => self.password = password,
 
             Asked::Turned(tunnel) => self.turn_a_tunnel(*tunnel, post),
@@ -245,12 +323,12 @@ impl Air {
                 self.failed = Some(why);
             }
 
-            Asked::Ended(Ending::TunnelFailed { name, why }) => {
-                if let Some(tunnel) = self.tunnels.get_mut(&name) {
-                    tunnel.fail_now(why.clone());
+            Asked::Ended(Ending::TunnelFailed { name, attempt, why }) => {
+                if let Some(tunnel) = self.tunnels.get_mut(&name)
+                    && tunnel.fail(attempt, why.clone())
+                {
+                    self.tunnel_failed = Some(why);
                 }
-
-                self.tunnel_failed = Some(why);
             }
         }
     }
@@ -271,7 +349,97 @@ impl Air {
     }
 
     pub fn tunnel(&self, name: &str) -> Awaited {
-        self.tunnels.get(name).cloned().unwrap_or_default()
+        let begun_here = self.tunnels.get(name).cloned().unwrap_or_default();
+        let is_opening = self.tunnel_around(name).is_some_and(|one| one.is_opening);
+
+        if begun_here.is_working() || !is_opening {
+            return begun_here;
+        }
+
+        let mut begun_elsewhere = Awaited::default();
+
+        begun_elsewhere.begin(true, false);
+        begun_elsewhere
+    }
+
+    pub fn waits_for_the_person(&self, name: &str) -> bool {
+        self.tunnel_around(name)
+            .is_some_and(|tunnel| tunnel.waits_for_the_person)
+    }
+
+    pub fn parting(&self, name: &str) -> Option<Parting> {
+        self.partings.get(name).map(|going| going.parting)
+    }
+
+    pub fn parts<M: From<Asked> + Send + 'static>(
+        &mut self,
+        parting: Parting,
+        name: &str,
+        post: &Post<M>,
+    ) -> Option<impl FnOnce(Result<(), NotJoined>) + Send + 'static + use<M>> {
+        const PATIENCE: Duration = Duration::from_secs(60);
+
+        if self.parting(name).is_some() {
+            return None;
+        }
+
+        let (says, tells) = (post.clone(), post.clone());
+        let (silent, ended) = (name.to_owned(), name.to_owned());
+
+        self.attempts += 1;
+
+        let attempt = self.attempts;
+
+        thread::spawn(move || {
+            thread::sleep(PATIENCE);
+
+            let why = words::not_responding(&silent);
+
+            says.send(M::from(Asked::Parted(silent, attempt, Err(why))));
+        });
+        self.failed = None;
+        self.partings.insert(
+            name.to_owned(),
+            Going {
+                parting,
+                attempt,
+                is_done: false,
+            },
+        );
+
+        Some(move |done: Result<(), NotJoined>| {
+            let done = done.map_err(|why| why.to_string());
+
+            tells.send(M::from(Asked::Parted(ended, attempt, done)));
+        })
+    }
+
+    fn parted(&mut self, name: &str, attempt: u64, done: Result<(), String>) {
+        let Some(going) = self
+            .partings
+            .get_mut(name)
+            .filter(|going| going.attempt == attempt)
+        else {
+            return;
+        };
+
+        match done {
+            Ok(()) => going.is_done = true,
+
+            Err(_) if going.is_done => {}
+
+            Err(why) => {
+                self.partings.remove(name);
+                self.failed = Some(why);
+            }
+        }
+    }
+
+    fn tunnel_around(&self, name: &str) -> Option<&Tunnel> {
+        self.around
+            .iter()
+            .flat_map(|around| &around.tunnels)
+            .find(|tunnel| tunnel.name == name)
     }
 
     pub fn hear_of_the_wifi(&mut self, is_on: Option<bool>) {
@@ -288,9 +456,14 @@ impl Air {
                     return false;
                 };
 
-                awaited.hear(tunnel.is_open);
+                if !tunnel.is_opening {
+                    awaited.hear(tunnel.is_open);
+                }
+
                 awaited.is_working() || awaited.failed().is_some()
             });
+            self.partings
+                .retain(|name, going| !going.is_done && !going.parting.has_happened(name, around));
         }
 
         self.around = around;
@@ -315,28 +488,32 @@ impl Air {
     }
 
     fn turn_a_tunnel<M: From<Asked> + Send + 'static>(&mut self, tunnel: Tunnel, post: &Post<M>) {
-        const PATIENCE: Duration = Duration::from_secs(60);
-
+        let opens = !tunnel.is_turned_on();
         let awaited = self.tunnels.entry(tunnel.name.clone()).or_default();
 
-        if awaited.is_working() {
+        let is_called_off = !opens && awaited.is_on(false);
+
+        if awaited.is_working() && !is_called_off {
             return;
         }
 
         let (says, tells) = (post.clone(), post.clone());
         let (name, called) = (tunnel.name.clone(), tunnel.name.clone());
-        let opens = !tunnel.is_open;
 
         self.tunnel_failed = None;
-        awaited.begin_and_wait((opens, tunnel.is_open), PATIENCE, move |attempt| {
-            says.send(M::from(Asked::TunnelNotTurned(name, attempt)));
-        });
+
+        let attempt =
+            awaited.begin_and_wait((opens, !opens), PATIENCE_WITH_A_TUNNEL, move |attempt| {
+                says.send(M::from(Asked::TunnelNotTurned(name, attempt)));
+            });
+
         tunnel.open_or_close(move |done| {
             let asked = match done {
                 Ok(()) => Asked::TunnelTurned(called, opens),
 
                 Err(why) => Asked::Ended(Ending::TunnelFailed {
                     name: called,
+                    attempt,
                     why: why.to_string(),
                 }),
             };
@@ -460,7 +637,7 @@ impl Air {
             parts.push(said(why, Tone::Danger));
         }
 
-        if let Some(why) = self.failed.as_ref().filter(|_| self.asks.is_none()) {
+        if let Some(why) = self.failed() {
             parts.push(said(why, Tone::Danger));
         }
 
@@ -522,7 +699,7 @@ impl Air {
             parts.push(said(why, Tone::Danger));
         }
 
-        if let Some(why) = self.failed.as_ref().filter(|_| self.asks.is_none()) {
+        if let Some(why) = self.failed() {
             parts.push(said(why, Tone::Danger));
         }
 
@@ -538,6 +715,7 @@ impl Air {
             };
 
             let about = match (awaited.is_working(), is_open) {
+                (true, true) if tunnel.waits_for_the_person => words::waiting_for_sign_in(),
                 (true, true) => words::connecting(),
                 (true, false) => words::disconnecting(),
                 (false, true) => words::connected(),
@@ -610,24 +788,15 @@ impl Air {
                     return self.box_for(nearby);
                 }
 
-                let is_joining = self
-                    .joining
-                    .as_ref()
-                    .is_some_and(|joining| is_the_same(joining, nearby));
-                let about = if is_joining {
-                    words::connecting()
-                } else {
-                    words::by_cable()
+                let working = self.word_of_work(nearby);
+                let end = match working {
+                    Some(_) => RowEnd::Working,
+                    None => RowEnd::Icon(Icon::Lock),
                 };
-                let end = if is_joining {
-                    RowEnd::Working
-                } else {
-                    RowEnd::Icon(Icon::Lock)
-                };
-                let can_be_joined = self.joining.is_none();
+                let can_be_joined = self.joining.is_none() && working.is_none();
 
                 Quick::Row(Row {
-                    about: about.to_owned(),
+                    about: working.unwrap_or_else(words::by_cable).to_owned(),
                     end,
                     means: can_be_joined.then(|| M::from(Asked::Join(Box::new(nearby.clone())))),
                     menu: menu_of(nearby),
@@ -651,20 +820,17 @@ impl Air {
             return self.box_for(nearby);
         }
 
-        let is_joining = self
-            .joining
-            .as_ref()
-            .is_some_and(|joining| is_the_same(joining, nearby));
+        let working = self.word_of_work(nearby);
         let reaches = network.is_some_and(|network| network.reaches_the_internet);
 
-        let about = match (nearby.is_joined, is_joining) {
-            (_, true) => words::connecting(),
+        let about = match (nearby.is_joined, working) {
+            (_, Some(working)) => working,
             (false, _) => "",
             (true, _) if reaches => words::connected(),
             (true, _) => words::connected_without_internet(),
         };
         let end = match nearby.lock {
-            _ if is_joining => RowEnd::Working,
+            _ if working.is_some() => RowEnd::Working,
             _ if nearby.is_joined => RowEnd::Icon(Icon::Check),
             Lock::Open => RowEnd::Nothing,
 
@@ -681,6 +847,7 @@ impl Air {
         };
         let can_be_joined = !nearby.is_joined
             && self.joining.is_none()
+            && working.is_none()
             && (nearby.is_known() || nearby.lock != Lock::Other);
 
         Quick::Row(Row {
@@ -692,6 +859,16 @@ impl Air {
             ..Row::of(icon_of(nearby.strength), &nearby.name)
         })
         .into()
+    }
+
+    fn word_of_work(&self, nearby: &Nearby) -> Option<&'static str> {
+        let is_joining = self
+            .joining
+            .as_ref()
+            .is_some_and(|joining| is_the_same(joining, nearby));
+        let parting = self.parting(&nearby.name).map(Parting::word);
+
+        parting.or_else(|| (is_joining || nearby.is_joining).then(words::connecting))
     }
 
     fn can_be_right(&self) -> bool {
@@ -806,8 +983,7 @@ impl Air {
 
     pub fn list<M: Clone + From<Asked> + 'static>(&self, is_narrow: bool) -> Option<Element<M>> {
         let list = self.what_is_in_range(is_narrow)?;
-        let of_the_list = self.failed.as_deref().filter(|_| self.asks.is_none());
-        let failed = self.wifi.failed().into_iter().chain(of_the_list);
+        let failed = self.wifi.failed().into_iter().chain(self.failed());
 
         let parts = failed
             .flat_map(|why| {
@@ -915,12 +1091,9 @@ impl Air {
     }
 
     fn row_in_range<M: Clone + From<Asked> + 'static>(&self, nearby: &Nearby) -> Element<M> {
-        let is_joining = self
-            .joining
-            .as_ref()
-            .is_some_and(|joining| is_the_same(joining, nearby));
+        let working = self.word_of_work(nearby);
         let about = match nearby.lock {
-            _ if is_joining => words::connecting(),
+            _ if let Some(working) = working => working,
             _ if nearby.is_known() => words::saved(),
             Lock::Open => words::open_network(),
             Lock::Account => words::needs_an_account(),
@@ -928,10 +1101,11 @@ impl Air {
             Lock::Other => words::not_supported(),
             Lock::Password | Lock::NewerPassword => "",
         };
-        let can_be_joined =
-            self.joining.is_none() && (nearby.is_known() || nearby.lock != Lock::Other);
+        let can_be_joined = self.joining.is_none()
+            && working.is_none()
+            && (nearby.is_known() || nearby.lock != Lock::Other);
         let sign = match nearby.lock {
-            _ if is_joining => Some(in_a_card::working(13.0)),
+            _ if working.is_some() => Some(in_a_card::working(13.0)),
             Lock::Open => None,
             _ => Some(in_a_card::small_sign(Icon::Lock, Tone::Faint)),
         };
@@ -969,16 +1143,16 @@ impl Air {
                     return self.opened_password(is_narrow, nearby);
                 }
 
-                let is_joining = is_it(&self.joining);
-                let (told, sign) = if is_joining {
-                    (words::connecting(), in_a_card::working(13.0))
-                } else {
-                    (
+                let working = self.word_of_work(nearby);
+                let (told, sign) = match working {
+                    Some(working) => (working, in_a_card::working(13.0)),
+
+                    None => (
                         words::needs_an_account(),
                         in_a_card::small_sign(Icon::Lock, Tone::Faint),
-                    )
+                    ),
                 };
-                let can_be_joined = self.joining.is_none();
+                let can_be_joined = self.joining.is_none() && working.is_none();
 
                 CardRow {
                     least: CardRow::<M>::TWO_LINES,
@@ -1268,10 +1442,10 @@ fn menu_of<M: Clone + From<Asked> + 'static>(nearby: &Nearby) -> Option<Menus<M>
 #[cfg(test)]
 mod tests {
     use vde_core::Secret;
-    use vde_status::{Around, Lock, Nearby};
+    use vde_status::{Around, Lock, Nearby, Tunnel};
     use vde_toolkit::{Desk, Element, Quick};
 
-    use super::{Air, Asked, Ending};
+    use super::{Air, Asked, Ending, Parting};
     use crate::joining::{Field, Kind, Told};
 
     fn told(element: &Element<Asked>, into: &mut Vec<String>) {
@@ -1597,7 +1771,8 @@ mod tests {
         let post = Desk::<Asked>::default().post();
         let mut air = Air::default();
 
-        air.tunnels
+        let attempt = air
+            .tunnels
             .entry("Work".to_owned())
             .or_default()
             .begin(true, false);
@@ -1607,6 +1782,7 @@ mod tests {
         air.take(
             Asked::Ended(Ending::TunnelFailed {
                 name: "Work".to_owned(),
+                attempt,
                 why: "No".to_owned(),
             }),
             &post,
@@ -1621,9 +1797,16 @@ mod tests {
         let post = Desk::<Asked>::default().post();
         let mut air = Air::default();
 
+        let attempt = air
+            .tunnels
+            .entry("Work".to_owned())
+            .or_default()
+            .begin(true, false);
+
         air.take(
             Asked::Ended(Ending::TunnelFailed {
                 name: "Work".to_owned(),
+                attempt,
                 why: "No".to_owned(),
             }),
             &post,
@@ -1631,6 +1814,157 @@ mod tests {
 
         assert_eq!(air.tunnel_failed(), Some("No"));
         assert_eq!(air.failed, None);
+    }
+
+    fn hears_of(tunnel: Tunnel) -> Asked {
+        Asked::Heard(Some(Around {
+            tunnels: vec![tunnel],
+            ..Around::default()
+        }))
+    }
+
+    #[test]
+    fn a_tunnel_that_comes_up_works_until_it_is_up_whoever_turned_it_on() {
+        let post = Desk::<Asked>::default().post();
+        let opening = || {
+            let mut tunnel = Tunnel::unknown("Work");
+
+            tunnel.is_opening = true;
+            tunnel
+        };
+        let mut open = Tunnel::unknown("Work");
+        let mut air = Air::default();
+
+        open.is_open = true;
+        air.take(hears_of(opening()), &post);
+
+        assert!(air.tunnel("Work").is_working() && air.tunnel("Work").is_on(false));
+
+        air.tunnels
+            .entry("Work".to_owned())
+            .or_default()
+            .begin(true, false);
+        air.take(hears_of(opening()), &post);
+
+        assert!(air.tunnel("Work").is_working());
+
+        air.take(hears_of(open), &post);
+
+        assert!(!air.tunnel("Work").is_working());
+    }
+
+    #[test]
+    fn a_tunnel_that_waits_for_the_person_is_not_said_to_be_silent() {
+        let post = Desk::<Asked>::default().post();
+        let mut waiting = Tunnel::unknown("Work");
+        let mut air = Air::default();
+
+        let attempt = air
+            .tunnels
+            .entry("Work".to_owned())
+            .or_default()
+            .begin(true, false);
+
+        waiting.is_opening = true;
+        waiting.waits_for_the_person = true;
+        air.take(hears_of(waiting.clone()), &post);
+        air.take(Asked::TunnelNotTurned("Work".to_owned(), attempt), &post);
+
+        assert!(air.tunnel("Work").is_working() && air.tunnel_failed().is_none());
+
+        waiting.waits_for_the_person = false;
+        air.take(hears_of(waiting), &post);
+        air.take(Asked::TunnelNotTurned("Work".to_owned(), attempt), &post);
+
+        assert!(air.tunnel_failed().is_some());
+    }
+
+    #[test]
+    fn what_an_attempt_that_was_called_off_ends_with_is_not_said() {
+        let post = Desk::<Asked>::default().post();
+        let mut air = Air::default();
+
+        let awaited = air.tunnels.entry("Work".to_owned()).or_default();
+        let first = awaited.begin(true, false);
+
+        awaited.begin(false, true);
+        air.take(
+            Asked::Ended(Ending::TunnelFailed {
+                name: "Work".to_owned(),
+                attempt: first,
+                why: "No".to_owned(),
+            }),
+            &post,
+        );
+
+        assert!(air.tunnel("Work").is_working());
+        assert_eq!(air.tunnel_failed(), None);
+    }
+
+    #[test]
+    fn a_network_that_is_left_or_forgotten_says_so_until_it_is_and_says_why_it_was_not() {
+        let post = Desk::<Asked>::default().post();
+        let home = |is_joined| {
+            let mut home = Nearby::known("Home", 80, Lock::Password);
+
+            home.is_joined = is_joined;
+            home
+        };
+        let hears = |nearby: Nearby| {
+            Asked::Heard(Some(Around {
+                networks: vec![nearby],
+                ..Around::default()
+            }))
+        };
+
+        for (parting, word, before, after) in [
+            (Parting::Leaves, "Disconnecting…", home(true), home(false)),
+            (
+                Parting::Forgets,
+                "Forgetting…",
+                home(false),
+                Nearby::unknown("Home", 80, Lock::Password),
+            ),
+        ] {
+            let mut air = Air::default();
+
+            air.take(hears(before.clone()), &post);
+
+            assert!(air.parts(parting, "Home", &post).is_some());
+            assert!(air.parts(parting, "Home", &post).is_none());
+            assert_eq!(air.word_of_work(&before), Some(word));
+
+            air.take(hears(before.clone()), &post);
+
+            assert_eq!(air.parting("Home"), Some(parting));
+
+            air.take(hears(after), &post);
+
+            assert_eq!(air.parting("Home"), None);
+
+            let _ = air.parts(parting, "Home", &post);
+            let attempt = air.attempts;
+            let refused =
+                |attempt| Asked::Parted("Home".to_owned(), attempt, Err("Not allowed".to_owned()));
+
+            air.take(refused(attempt - 1), &post);
+
+            assert_eq!(air.failed, None);
+
+            air.take(refused(attempt), &post);
+
+            assert_eq!(air.parting("Home"), None);
+            assert_eq!(air.failed.as_deref(), Some("Not allowed"));
+        }
+    }
+
+    #[test]
+    fn a_network_this_computer_joins_by_itself_says_that_it_connects() {
+        let mut home = Nearby::known("Home", 80, Lock::Password);
+
+        home.is_joining = true;
+
+        assert_eq!(Air::default().word_of_work(&home), Some("Connecting…"));
     }
 
     #[test]

@@ -37,9 +37,7 @@ use vde_core::{Chord, Key, Modifiers, Picture, Size, is_found_in};
 use vde_dates::Place;
 use vde_input::PluggedIn;
 use vde_programs::{Dress, SoundTheme, own_icons};
-use vde_status::{
-    Battery, Fprint, InUse, Leaving, Light, Peer, PowerProfiles, Profiles, has_a_lid,
-};
+use vde_status::{Battery, Fprint, Leaving, Light, Peer, PowerProfiles, Profiles, has_a_lid};
 use vde_theme::{Accent, Appearance, Theme};
 use vde_toolkit::{
     Alone, App, Aside, AskedAgain, Command, Desk, Dialog, Element, Frame, Heeded, Input, Item,
@@ -186,7 +184,6 @@ pub enum Message {
     Kept(usize, std::result::Result<Box<Settings>, String>),
     Pack(String, Vec<Picture>),
     Network(network::Asked),
-    LeaveTheNetwork(Box<InUse>),
     Networks(networks::Asked),
     Bluetooth(bluetooth::Asked),
     Headphones(Box<Peer>),
@@ -1381,7 +1378,6 @@ impl App for SettingsApp {
             }
 
             Message::Level(side, level) => self.levels.hear(side, level),
-            Message::LeaveTheNetwork(used) => Connections::leave_the_network(*used),
             Message::Headphones(peer) => self.connections.connect_the_headphones(*peer),
 
             Message::Heard(heard) => {

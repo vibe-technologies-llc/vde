@@ -49,6 +49,7 @@ struct OfATunnel {
     said: Option<&'static str>,
     wanted: Vec<Wanted>,
     is_again: bool,
+    trouble: Option<&'static str>,
     typed: &'static [&'static str],
 }
 
@@ -234,6 +235,7 @@ fn drawn_of_a_tunnel(renderer: &Renderer, look: Look, tunnel: &OfATunnel) -> Pix
         said: tunnel.said.map(str::to_owned),
         wanted: tunnel.wanted.clone(),
         is_again: tunnel.is_again,
+        trouble: tunnel.trouble.map(str::to_owned),
         reply: VpnReply::to_nobody(),
         over: channel().1,
     });
@@ -271,6 +273,7 @@ fn tunnels() -> Vec<OfATunnel> {
             said: None,
             wanted: vec![Wanted::Password],
             is_again: false,
+            trouble: None,
             typed: &[],
         },
         OfATunnel {
@@ -279,6 +282,7 @@ fn tunnels() -> Vec<OfATunnel> {
             said: None,
             wanted: vec![Wanted::Password],
             is_again: true,
+            trouble: None,
             typed: &["harbour"],
         },
         OfATunnel {
@@ -287,6 +291,7 @@ fn tunnels() -> Vec<OfATunnel> {
             said: Some("Enter the code from your authenticator app"),
             wanted: vec![Wanted::Code { is_shown: true }],
             is_again: false,
+            trouble: None,
             typed: &["481 023"],
         },
         OfATunnel {
@@ -295,7 +300,19 @@ fn tunnels() -> Vec<OfATunnel> {
             said: None,
             wanted: vec![Wanted::Password, Wanted::KeyPassword],
             is_again: false,
+            trouble: None,
             typed: &["harbour"],
+        },
+        OfATunnel {
+            name: "web-failed",
+            called: "Studio Nordlicht",
+            said: None,
+            wanted: Vec::new(),
+            is_again: false,
+            trouble: Some(
+                "The sign-in was not completed, or this server does not support signing in with a browser.",
+            ),
+            typed: &[],
         },
     ]
 }

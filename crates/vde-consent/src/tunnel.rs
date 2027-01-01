@@ -16,6 +16,7 @@ pub struct SigningIn {
     typed: Vec<Secret>,
     is_again: bool,
     is_revealed: bool,
+    trouble: Option<String>,
     reply: VpnReply,
     over: Option<Receiver<()>>,
 }
@@ -38,13 +39,15 @@ impl SigningIn {
             wanted: sign_in.wanted,
             is_again: sign_in.is_again,
             is_revealed: false,
+            trouble: sign_in.trouble,
             reply: sign_in.reply,
             over: Some(sign_in.over),
         }
     }
 
     fn may_answer(&self) -> bool {
-        !self.typed.is_empty() && self.typed.iter().all(|typed| !typed.is_empty())
+        self.trouble.is_some()
+            || !self.typed.is_empty() && self.typed.iter().all(|typed| !typed.is_empty())
     }
 
     fn field(&self, at: usize, wanted: &Wanted) -> Element<Message> {
@@ -93,14 +96,20 @@ impl SigningIn {
             icon: Icon::Shield,
             heading: words::vpn().to_owned(),
             emblem: Emblem::Sign(Icon::Shield),
-            title: words::sign_in_to(&self.name),
-            about: self.said.iter().cloned().collect(),
+            title: match &self.trouble {
+                Some(_) => words::not_signed_in_to(&self.name),
+                None => words::sign_in_to(&self.name),
+            },
+            about: self.said.iter().chain(&self.trouble).cloned().collect(),
             within: fields.chain(wrong).collect(),
             tick: None,
             answers: vec![
                 Answer::quiet(common::cancel(), Message::NotNow),
                 Answer::main(
-                    common::connect(),
+                    match &self.trouble {
+                        Some(_) => words::try_again(),
+                        None => common::connect(),
+                    },
                     self.may_answer().then_some(Message::Answer),
                 ),
             ],
@@ -142,10 +151,14 @@ impl App for SigningIn {
     }
 
     fn commands(&self) -> Vec<Command<Message>> {
-        vec![
-            Command::new(Icon::Close, common::cancel(), Message::NotNow)
-                .on(Chord::new(Modifiers::NONE, Key::Escape)),
-        ]
+        let close = Command::new(Icon::Close, common::cancel(), Message::NotNow)
+            .on(Chord::new(Modifiers::NONE, Key::Escape));
+        let again = self.trouble.is_some().then(|| {
+            Command::new(Icon::TurnBack, words::try_again(), Message::Answer)
+                .on(Chord::new(Modifiers::NONE, Key::Enter))
+        });
+
+        again.into_iter().chain([close]).collect()
     }
 
     fn update(&mut self, message: Message, desk: &mut Desk<Message>) {
@@ -206,6 +219,7 @@ mod tests {
             said: None,
             wanted,
             is_again: false,
+            trouble: None,
             reply: VpnReply::to_nobody(),
             over: channel().1,
         };
@@ -230,6 +244,18 @@ mod tests {
         asking.update(Message::Answer, &mut desk);
 
         assert!(asking.typed.is_empty());
+    }
+
+    #[test]
+    fn a_sign_in_on_the_web_that_did_not_work_can_be_tried_again_without_typing() {
+        let (mut asking, _) = signing_in(Vec::new());
+
+        assert!(!asking.may_answer());
+
+        asking.trouble = Some("The sign-in was not completed".to_owned());
+
+        assert!(asking.may_answer());
+        assert_eq!(asking.commands().len(), 2);
     }
 
     #[test]

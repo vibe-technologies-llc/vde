@@ -51,6 +51,7 @@ pub enum Protection {
     Open,
     Password(Secret),
     Account(Box<Login>),
+    AccountWithLongKeys(Box<Login>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -94,6 +95,8 @@ impl Joining {
     }
 
     fn settings(&self) -> Result<Made<'_>, NotJoined> {
+        const WITH_LONG_KEYS: &str = "wpa-eap-suite-b-192";
+
         let ssid = self
             .seen
             .as_ref()
@@ -115,8 +118,10 @@ impl Joining {
         let way = match &self.protection {
             Protection::Open => return Ok(settings),
             Protection::Password(_) => "wpa-psk",
+            Protection::AccountWithLongKeys(_) => WITH_LONG_KEYS,
+
             Protection::Account(_) => match self.seen.as_ref().map(|seen| seen.lock) {
-                Some(Lock::StrongAccount) => "wpa-eap-suite-b-192",
+                Some(Lock::StrongAccount) => WITH_LONG_KEYS,
                 _ => "wpa-eap",
             },
         };
@@ -129,7 +134,7 @@ impl Joining {
                 security.insert("psk", Variant::from(password.reveal()));
             }
 
-            Protection::Account(login) => {
+            Protection::Account(login) | Protection::AccountWithLongKeys(login) => {
                 settings.insert(ACCOUNT, login.settings());
             }
         }
@@ -483,6 +488,33 @@ mod tests {
         );
         assert_eq!(
             Vec::<String>::try_from(added[0]["802-1x"]["eap"].clone()).unwrap(),
+            ["tls"]
+        );
+    }
+
+    #[test]
+    fn a_hidden_network_with_keys_of_192_bits_is_joined_as_the_person_says_it_is() {
+        let certificate = Way::Certificate {
+            certificate: PathBuf::from("/c.pem"),
+            key: PathBuf::from("/k.pem"),
+            key_password: Secret::of(WORKS),
+        };
+        let Protection::Account(login) = login(certificate, Server::System(domain())) else {
+            panic!("an account");
+        };
+
+        let settings = sent(Protection::AccountWithLongKeys(login));
+
+        assert_eq!(
+            told(&settings, "802-11-wireless-security", "key-mgmt").as_deref(),
+            Some("wpa-eap-suite-b-192")
+        );
+        assert_eq!(
+            bool::try_from(settings["802-11-wireless"]["hidden"].clone()),
+            Ok(true)
+        );
+        assert_eq!(
+            Vec::<String>::try_from(settings["802-1x"]["eap"].clone()).unwrap(),
             ["tls"]
         );
     }

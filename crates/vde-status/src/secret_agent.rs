@@ -28,6 +28,7 @@ use crate::{
     patience::Patience,
     said::{Said, taken},
     signals::{Ears, is_owner},
+    web_sign_in::{NotSignedIn, WebSignIn, has_a_gateway, is_signed_in},
 };
 
 const AGENT_AT: &str = "/org/freedesktop/NetworkManager/SecretAgent";
@@ -36,6 +37,9 @@ const AGENTS: &str = "org.freedesktop.NetworkManager.AgentManager";
 const VPN: &str = "vpn";
 const SECRETS: &str = "secrets";
 const OPENVPN: &str = "org.freedesktop.NetworkManager.openvpn";
+const OPENCONNECT: &str = "org.freedesktop.NetworkManager.openconnect";
+const OF_THE_PERSON: u32 = 0x1;
+const NOT_KEPT: u32 = 0x2;
 
 type Words = HashMap<String, String>;
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -53,25 +57,51 @@ pub struct VpnSignIn {
     pub said: Option<String>,
     pub wanted: Vec<Wanted>,
     pub is_again: bool,
+    pub trouble: Option<String>,
     pub reply: VpnReply,
     pub over: Receiver<()>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VpnSecret {
+    pub uuid: String,
+    pub tunnel: String,
+    pub key: String,
+}
+
+#[derive(Clone, Copy, Debug, thiserror::Error)]
+#[error("the keyring stayed closed")]
+pub struct KeyringStayedClosed;
+
+pub trait KeepsVpnSecrets: Send + Sync + 'static {
+    fn kept(
+        &self,
+        secret: &VpnSecret,
+        may_ask: bool,
+    ) -> Result<Option<Secret>, KeyringStayedClosed>;
+
+    fn keeps(&self, secret: &VpnSecret, value: &Secret);
+
+    fn forgets(&self, uuid: &str);
+}
+
 #[derive(Debug)]
-pub struct VpnReply(Pending);
+pub struct VpnReply(Pending<Outcome>);
 
-#[derive(Clone, Debug, Default)]
-struct Pending(Arc<Mutex<Waiting>>);
+#[derive(Debug)]
+struct Pending<T>(Arc<Mutex<Waiting<T>>>);
 
-#[derive(Debug, Default)]
-struct Waiting {
-    outcome: Option<Outcome>,
+#[derive(Debug)]
+struct Waiting<T> {
+    outcome: Option<T>,
     waker: Option<Waker>,
 }
 
 #[derive(Debug)]
 enum Outcome {
     Given(Vec<Secret>),
+    SignedIn(Words),
+    NotSignedIn(NotSignedIn),
     Closed,
     Withdrawn,
 }
@@ -87,10 +117,12 @@ enum Refused {
     AgentCanceled(String),
 }
 
-type Open = Arc<Mutex<HashMap<OwnedObjectPath, (Pending, Sender<()>)>>>;
+type Open = Arc<Mutex<HashMap<OwnedObjectPath, (Pending<Outcome>, Sender<()>)>>>;
 
-struct Agent<T> {
+struct Agent<T, K> {
     asks: T,
+    keyring: Arc<K>,
+    web: WebSignIn,
     open: Open,
 }
 
@@ -99,6 +131,7 @@ struct Request {
     known: Words,
     said: Option<String>,
     is_again: bool,
+    of_the_keyring: Vec<String>,
 }
 
 impl Wanted {
@@ -166,8 +199,23 @@ impl Drop for VpnReply {
     }
 }
 
-impl Pending {
-    fn comes(&self, outcome: Outcome) {
+impl<T> Clone for Pending<T> {
+    fn clone(&self) -> Self {
+        Self(Arc::clone(&self.0))
+    }
+}
+
+impl<T> Default for Pending<T> {
+    fn default() -> Self {
+        Self(Arc::new(Mutex::new(Waiting {
+            outcome: None,
+            waker: None,
+        })))
+    }
+}
+
+impl<T> Pending<T> {
+    fn comes(&self, outcome: T) {
         let waker = {
             let mut waiting = self.0.lock();
 
@@ -180,7 +228,7 @@ impl Pending {
         }
     }
 
-    async fn awaited(&self) -> Outcome {
+    async fn awaited(&self) -> T {
         poll_fn(|context| {
             let mut waiting = self.0.lock();
 
@@ -237,18 +285,183 @@ impl Request {
                     .any(|wanted| matches!(wanted, Wanted::Code { .. }))
             })
             .map(plain);
+        let of_the_keyring = wanted
+            .iter()
+            .filter(|wanted| !matches!(wanted, Wanted::Code { .. }))
+            .map(Wanted::key)
+            .filter(|key| is_of_the_keyring(&data, key))
+            .map(str::to_owned)
+            .collect();
 
         Self {
             wanted,
             known,
             said,
             is_again: is_again || was_refused,
+            of_the_keyring,
+        }
+    }
+
+    fn takes_over(&mut self, found: Words) {
+        self.wanted
+            .retain(|wanted| !found.contains_key(wanted.key()));
+        self.known.extend(found);
+    }
+}
+
+impl<T: Fn(VpnSignIn) -> bool + Send + Sync + 'static, K: KeepsVpnSecrets> Agent<T, K> {
+    fn begins_to_ask(&self, of: &OwnedObjectPath) -> (Pending<Outcome>, Receiver<()>) {
+        let pending = Pending::default();
+        let (ends, over) = channel();
+
+        let replaced = self.open.lock().insert(of.clone(), (pending.clone(), ends));
+
+        if let Some((older, ends)) = replaced {
+            withdraw(&older, &ends);
+        }
+
+        (pending, over)
+    }
+
+    fn has_asked(&self, pending: &Pending<Outcome>) {
+        self.open
+            .lock()
+            .retain(|_, (open, _)| !Arc::ptr_eq(&open.0, &pending.0));
+    }
+
+    async fn asked(&self, sign_in: VpnSignIn, pending: &Pending<Outcome>) -> Outcome {
+        if !(self.asks)(sign_in) {
+            pending.comes(Outcome::Closed);
+        }
+
+        let outcome = pending.awaited().await;
+
+        self.has_asked(pending);
+        outcome
+    }
+
+    async fn found_in_the_keyring(
+        &self,
+        request: &Request,
+        (uuid, tunnel): (&str, &str),
+        may_ask: bool,
+    ) -> Result<Words, KeyringStayedClosed> {
+        if request.is_again || request.of_the_keyring.is_empty() || uuid.is_empty() {
+            return Ok(Words::new());
+        }
+
+        let keyring = Arc::clone(&self.keyring);
+        let secrets: Vec<VpnSecret> = request
+            .of_the_keyring
+            .iter()
+            .map(|key| VpnSecret::of((uuid, tunnel), key))
+            .collect();
+
+        beside(move || {
+            let mut found = Words::new();
+
+            for secret in secrets {
+                if let Some(value) = keyring.kept(&secret, may_ask)? {
+                    found.insert(secret.key, value.reveal().to_owned());
+                }
+            }
+
+            Ok(found)
+        })
+        .await
+    }
+
+    fn keeps(&self, of: (&str, &str), secrets: Vec<(String, Secret)>) {
+        if of.0.is_empty() || secrets.is_empty() {
+            return;
+        }
+
+        let keyring = Arc::clone(&self.keyring);
+        let secrets: Vec<(VpnSecret, Secret)> = secrets
+            .into_iter()
+            .map(|(key, value)| (VpnSecret::of(of, &key), value))
+            .collect();
+
+        thread::spawn(move || {
+            for (secret, value) in secrets {
+                keyring.keeps(&secret, &value);
+            }
+        });
+    }
+
+    async fn signed_in_on_the_web(
+        &self,
+        connection: &Settings,
+        of: &OwnedObjectPath,
+    ) -> Result<Settings, Refused> {
+        let data: Words = connection
+            .get(VPN)
+            .and_then(|vpn| taken(vpn, "data"))
+            .unwrap_or_default();
+
+        if !has_a_gateway(&data) {
+            return Err(Refused::NoSecrets("it names no server".to_owned()));
+        }
+
+        loop {
+            let (pending, _over) = self.begins_to_ask(of);
+            let told = pending.clone();
+
+            let running = self.web.begin(&data, move |done| {
+                told.comes(match done {
+                    Ok(secrets) => Outcome::SignedIn(secrets),
+                    Err(why) => Outcome::NotSignedIn(why),
+                });
+            });
+            let outcome = pending.awaited().await;
+
+            self.has_asked(&pending);
+            drop(running);
+
+            let why = match outcome {
+                Outcome::SignedIn(secrets) => return answer(secrets),
+                Outcome::NotSignedIn(why) => why,
+
+                Outcome::Given(_) | Outcome::Closed | Outcome::Withdrawn => {
+                    return Err(called_off());
+                }
+            };
+
+            eprintln!("vde-status: nobody signed in on the web: {why:?}");
+
+            let (pending, over) = self.begins_to_ask(of);
+
+            let sign_in = VpnSignIn {
+                name: name_of(connection),
+                said: None,
+                wanted: Vec::new(),
+                is_again: false,
+                trouble: Some(why.to_string()),
+                reply: VpnReply(pending.clone()),
+                over,
+            };
+
+            match self.asked(sign_in, &pending).await {
+                Outcome::Given(_) => {}
+                Outcome::Withdrawn => return Err(called_off()),
+                _ => return Err(closed()),
+            }
+        }
+    }
+}
+
+impl VpnSecret {
+    fn of((uuid, tunnel): (&str, &str), key: &str) -> Self {
+        Self {
+            uuid: uuid.to_owned(),
+            tunnel: tunnel.to_owned(),
+            key: key.to_owned(),
         }
     }
 }
 
 #[interface(name = "org.freedesktop.NetworkManager.SecretAgent")]
-impl<T: Fn(VpnSignIn) -> bool + Send + Sync + 'static> Agent<T> {
+impl<T: Fn(VpnSignIn) -> bool + Send + Sync + 'static, K: KeepsVpnSecrets> Agent<T, K> {
     #[allow(clippy::too_many_arguments)]
     async fn get_secrets(
         &self,
@@ -272,7 +485,19 @@ impl<T: Fn(VpnSignIn) -> bool + Send + Sync + 'static> Agent<T> {
             return Err(no_secrets());
         }
 
-        let request = Request::of(&connection, &hints, flags & ASKED_AGAIN != 0);
+        let may_ask = flags & MAY_ASK != 0;
+        let mut request = Request::of(&connection, &hints, flags & ASKED_AGAIN != 0);
+
+        if kind_of(&connection) == OPENCONNECT {
+            return if is_signed_in(&request.known) && !request.is_again {
+                answer(request.known)
+            } else if may_ask {
+                self.signed_in_on_the_web(&connection, &connection_path)
+                    .await
+            } else {
+                Err(no_secrets())
+            };
+        }
 
         if request.wanted.is_empty() {
             return if request.known.is_empty() || request.is_again {
@@ -282,54 +507,64 @@ impl<T: Fn(VpnSignIn) -> bool + Send + Sync + 'static> Agent<T> {
             };
         }
 
-        if flags & MAY_ASK == 0 {
-            return Err(no_secrets());
+        let (uuid, name) = (told_of(&connection, "uuid"), name_of(&connection));
+
+        let of = (uuid.as_str(), name.as_str());
+        let asking = may_ask.then(|| self.begins_to_ask(&connection_path));
+        let found = self.found_in_the_keyring(&request, of, may_ask).await;
+        let is_keyring_open = found.is_ok();
+
+        request.takes_over(found.unwrap_or_default());
+
+        let Some((pending, over)) = asking else {
+            return if request.wanted.is_empty() {
+                answer(request.known)
+            } else {
+                Err(no_secrets())
+            };
+        };
+
+        if request.wanted.is_empty() {
+            self.has_asked(&pending);
+            return answer(request.known);
         }
 
-        let pending = Pending::default();
-        let (ends, over) = channel();
-        let about = Said::new();
-        let about = connection.get("connection").unwrap_or(&about);
-
         let sign_in = VpnSignIn {
-            name: plain(&taken::<String>(about, "id").unwrap_or_default()),
-            said: request.said,
+            name: name.clone(),
+            said: request.said.take(),
             wanted: request.wanted.clone(),
             is_again: request.is_again,
+            trouble: None,
             reply: VpnReply(pending.clone()),
             over,
         };
-        let replaced = self
-            .open
-            .lock()
-            .insert(connection_path.clone(), (pending.clone(), ends));
 
-        if let Some((older, ends)) = replaced {
-            withdraw(&older, &ends);
-        }
-
-        if !(self.asks)(sign_in) {
-            pending.comes(Outcome::Closed);
-        }
-
-        let outcome = pending.awaited().await;
-
-        self.open
-            .lock()
-            .retain(|_, (open, _)| !Arc::ptr_eq(&open.0, &pending.0));
-
-        match outcome {
+        match self.asked(sign_in, &pending).await {
             Outcome::Given(secrets) => {
-                let typed =
-                    request.wanted.iter().zip(&secrets).map(|(wanted, secret)| {
-                        (wanted.key().to_owned(), secret.reveal().to_owned())
-                    });
+                let typed: Vec<(String, Secret)> = request
+                    .wanted
+                    .iter()
+                    .map(|wanted| wanted.key().to_owned())
+                    .zip(secrets)
+                    .collect();
+                let to_keep = typed
+                    .iter()
+                    .filter(|(key, _)| is_keyring_open && request.of_the_keyring.contains(key))
+                    .cloned()
+                    .collect();
+
+                self.keeps(of, to_keep);
+
+                let typed = typed
+                    .into_iter()
+                    .map(|(key, secret)| (key, secret.reveal().to_owned()));
 
                 answer(request.known.into_iter().chain(typed).collect())
             }
 
-            Outcome::Closed => Err(Refused::UserCanceled("the person closed it".to_owned())),
-            Outcome::Withdrawn => Err(Refused::AgentCanceled("it was called off".to_owned())),
+            Outcome::Withdrawn => Err(called_off()),
+
+            Outcome::Closed | Outcome::SignedIn(_) | Outcome::NotSignedIn(_) => Err(closed()),
         }
     }
 
@@ -353,33 +588,73 @@ impl<T: Fn(VpnSignIn) -> bool + Send + Sync + 'static> Agent<T> {
 
     async fn save_secrets(
         &self,
-        _connection: Settings,
+        connection: Settings,
         _connection_path: OwnedObjectPath,
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] bus: &Connection,
     ) -> Result<(), Refused> {
-        from_the_manager(&header, bus).await
+        from_the_manager(&header, bus).await?;
+
+        let nothing = Said::new();
+        let vpn = connection.get(VPN).unwrap_or(&nothing);
+        let data: Words = taken(vpn, "data").unwrap_or_default();
+        let secrets: Words = taken(vpn, SECRETS).unwrap_or_default();
+
+        let to_keep = secrets
+            .into_iter()
+            .filter(|(key, _)| is_of_the_keyring(&data, key))
+            .map(|(key, value)| (key, Secret::of(&value)))
+            .collect();
+
+        self.keeps(
+            (&told_of(&connection, "uuid"), &name_of(&connection)),
+            to_keep,
+        );
+        Ok(())
     }
 
     async fn delete_secrets(
         &self,
-        _connection: Settings,
+        connection: Settings,
         _connection_path: OwnedObjectPath,
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] bus: &Connection,
     ) -> Result<(), Refused> {
-        from_the_manager(&header, bus).await
+        from_the_manager(&header, bus).await?;
+
+        let uuid = told_of(&connection, "uuid");
+
+        if connection.contains_key(VPN) && !uuid.is_empty() {
+            let keyring = Arc::clone(&self.keyring);
+
+            thread::spawn(move || keyring.forgets(&uuid));
+        }
+
+        Ok(())
     }
 }
 
 impl VpnSignIn {
-    pub fn watched(asks: impl Fn(Self) -> bool + Send + Sync + Clone + 'static) {
+    pub fn watched(
+        asks: impl Fn(Self) -> bool + Send + Sync + Clone + 'static,
+        keyring: impl KeepsVpnSecrets,
+        web: WebSignIn,
+    ) {
+        let keyring = Arc::new(keyring);
+
         thread::spawn(move || {
             let mut patience = Patience::default();
 
             loop {
+                let agent = Agent {
+                    asks: asks.clone(),
+                    keyring: Arc::clone(&keyring),
+                    web: web.clone(),
+                    open: Open::default(),
+                };
+
                 if let Ok(connection) = block_on(Builder::system().build())
-                    && block_on(serve(&connection, asks.clone())).is_ok()
+                    && block_on(serve(&connection, agent)).is_ok()
                 {
                     patience = Patience::default();
                 }
@@ -390,15 +665,12 @@ impl VpnSignIn {
     }
 }
 
-async fn serve(
-    connection: &Connection,
-    asks: impl Fn(VpnSignIn) -> bool + Send + Sync + 'static,
-) -> zbus::Result<()> {
-    let open = Open::default();
-    let agent = Agent {
-        asks,
-        open: Arc::clone(&open),
-    };
+async fn serve<T, K>(connection: &Connection, agent: Agent<T, K>) -> zbus::Result<()>
+where
+    T: Fn(VpnSignIn) -> bool + Send + Sync + 'static,
+    K: KeepsVpnSecrets,
+{
+    let open = Arc::clone(&agent.open);
     let comes_or_goes = MatchRule::builder()
         .msg_type(Type::Signal)
         .sender("org.freedesktop.DBus")
@@ -456,10 +728,48 @@ async fn from_the_manager(header: &Header<'_>, bus: &Connection) -> Result<(), R
     }
 }
 
-fn withdraw(pending: &Pending, ends: &Sender<()>) {
+fn withdraw(pending: &Pending<Outcome>, ends: &Sender<()>) {
     pending.comes(Outcome::Withdrawn);
 
     let _ = ends.send(());
+}
+
+async fn beside<T: Send + 'static>(does: impl FnOnce() -> T + Send + 'static) -> T {
+    let pending = Pending::default();
+    let told = pending.clone();
+
+    thread::spawn(move || told.comes(does()));
+    pending.awaited().await
+}
+
+fn closed() -> Refused {
+    Refused::UserCanceled("the person closed it".to_owned())
+}
+
+fn called_off() -> Refused {
+    Refused::AgentCanceled("it was called off".to_owned())
+}
+
+fn told_of(connection: &Settings, key: &str) -> String {
+    connection
+        .get("connection")
+        .and_then(|about| taken(about, key))
+        .unwrap_or_default()
+}
+
+fn name_of(connection: &Settings) -> String {
+    plain(&told_of(connection, "id"))
+}
+
+fn kind_of(connection: &Settings) -> String {
+    connection
+        .get(VPN)
+        .and_then(|vpn| taken(vpn, "service-type"))
+        .unwrap_or_default()
+}
+
+fn is_of_the_keyring(data: &Words, secret: &str) -> bool {
+    flags_of(data, secret) & (OF_THE_PERSON | NOT_KEPT) == OF_THE_PERSON
 }
 
 fn answer(secrets: Words) -> Result<Settings, Refused> {
@@ -497,7 +807,7 @@ fn wanted_by_openvpn(data: &Words) -> Vec<Wanted> {
 }
 
 fn wanted_by_flags(kind: &str, data: &Words) -> Vec<Wanted> {
-    const ASKED_OF_AN_AGENT: u32 = 0x1 | 0x2;
+    const ASKED_OF_AN_AGENT: u32 = OF_THE_PERSON | NOT_KEPT;
     const NOT_REQUIRED: u32 = 0x4;
 
     let mut flagged: Vec<&str> = data
@@ -517,7 +827,6 @@ fn wanted_by_flags(kind: &str, data: &Words) -> Vec<Wanted> {
     }
 
     match kind.rsplit('.').next() {
-        Some("openconnect") => Vec::new(),
         Some("vpnc") => vec![Wanted::of("Xauth password"), Wanted::of("IPSec secret")],
         _ => vec![Wanted::Password],
     }
@@ -567,22 +876,103 @@ fn plain(text: &str) -> String {
 mod tests {
     use std::{
         collections::HashMap,
-        sync::mpsc::{Receiver, channel},
+        sync::{
+            Arc,
+            mpsc::{Receiver, channel},
+        },
         thread,
-        time::Duration,
+        time::{Duration, Instant},
     };
 
+    use parking_lot::Mutex;
     use vde_core::Secret;
     use zbus::{Connection, OwnedObjectPath, OwnedVariant, Variant, block_on, fdo, interface};
 
-    use super::{AGENT_AT, AGENTS_AT, VPN, VpnSignIn, Wanted, serve};
-    use crate::{around::Settings, network::MANAGER, private_bus::Bus, said::Said};
+    use super::{
+        AGENT_AT, AGENTS_AT, Agent, KeepsVpnSecrets, KeyringStayedClosed, Open, VPN, VpnSecret,
+        VpnSignIn, Wanted, serve,
+    };
+    use crate::{
+        around::Settings,
+        network::MANAGER,
+        private_bus::Bus,
+        said::Said,
+        web_sign_in::{WebSignIn, tests::Stage},
+    };
 
     const PATIENCE: Duration = Duration::from_secs(10);
     const AGENT: &str = "org.freedesktop.NetworkManager.SecretAgent";
     const KEPT_AT: &str = "/org/freedesktop/NetworkManager/Settings/7";
     const MAY_ASK: u32 = 0x1;
     const ASKED_AGAIN: u32 = 0x2;
+    const UUID: &str = "6f0c1c55-3a0e-4f8a-9d3f-0d6d0c7c2b11";
+
+    #[derive(Clone, Debug, Default)]
+    struct Shelf(Arc<Mutex<Kept>>);
+
+    #[derive(Debug, Default)]
+    struct Kept {
+        secrets: HashMap<(String, String), String>,
+        stays_closed: bool,
+        asked: Vec<bool>,
+    }
+
+    impl KeepsVpnSecrets for Shelf {
+        fn kept(
+            &self,
+            secret: &VpnSecret,
+            may_ask: bool,
+        ) -> Result<Option<Secret>, KeyringStayedClosed> {
+            let mut kept = self.0.lock();
+
+            kept.asked.push(may_ask);
+
+            if kept.stays_closed {
+                return Err(KeyringStayedClosed);
+            }
+
+            let of = (secret.uuid.clone(), secret.key.clone());
+
+            Ok(kept.secrets.get(&of).map(|value| Secret::of(value)))
+        }
+
+        fn keeps(&self, secret: &VpnSecret, value: &Secret) {
+            self.0.lock().secrets.insert(
+                (secret.uuid.clone(), secret.key.clone()),
+                value.reveal().to_owned(),
+            );
+        }
+
+        fn forgets(&self, uuid: &str) {
+            self.0.lock().secrets.retain(|(of, _), _| of != uuid);
+        }
+    }
+
+    impl Shelf {
+        fn holds(&self, key: &str, value: Option<&str>) {
+            let until = Instant::now() + PATIENCE;
+            let of = (UUID.to_owned(), key.to_owned());
+
+            while self.0.lock().secrets.get(&of).map(String::as_str) != value {
+                assert!(Instant::now() < until, "{key} never became {value:?}");
+
+                thread::sleep(Duration::from_millis(5));
+            }
+        }
+    }
+
+    fn agent<T>(asks: T, keyring: Shelf, web: WebSignIn) -> Agent<T, Shelf> {
+        Agent {
+            asks,
+            keyring: Arc::new(keyring),
+            web,
+            open: Open::default(),
+        }
+    }
+
+    fn no_web() -> WebSignIn {
+        WebSignIn::with("/nowhere/openconnect".into(), "/nowhere/browser".into())
+    }
 
     struct Agents(std::sync::mpsc::Sender<(String, u32, String)>);
 
@@ -607,10 +997,15 @@ mod tests {
         agent: String,
         registered: Receiver<(String, u32, String)>,
         asked: Receiver<VpnSignIn>,
+        keyring: Shelf,
     }
 
     impl Stood {
         fn up(name: &str) -> Self {
+            Self::with(name, no_web())
+        }
+
+        fn with(name: &str, web: WebSignIn) -> Self {
             let bus = Bus::new(name);
             let manager = bus.joined();
             let (registers, registered) = channel();
@@ -621,11 +1016,14 @@ mod tests {
 
             let connection = bus.joined();
 
-            thread::spawn(move || {
-                let _ = block_on(serve(&connection, move |sign_in| {
-                    asks.send(sign_in).is_ok()
-                }));
-            });
+            let keyring = Shelf::default();
+            let agent = agent(
+                move |sign_in| asks.send(sign_in).is_ok(),
+                keyring.clone(),
+                web,
+            );
+
+            thread::spawn(move || block_on(serve(&connection, agent)));
 
             let (identifier, capabilities, agent) = registered.recv_timeout(PATIENCE).unwrap();
 
@@ -637,7 +1035,19 @@ mod tests {
                 agent,
                 registered,
                 asked,
+                keyring,
             }
+        }
+
+        fn tells(&self, method: &'static str, connection: &Settings) {
+            block_on(self.manager.call_method(
+                Some(self.agent.as_str()),
+                AGENT_AT,
+                Some(AGENT),
+                method,
+                &(connection, path()),
+            ))
+            .unwrap();
         }
 
         fn wants(
@@ -730,7 +1140,10 @@ mod tests {
         HashMap::from([
             (
                 "connection".to_owned(),
-                Said::from([("id".to_owned(), said("Office"))]),
+                Said::from([
+                    ("id".to_owned(), said("Office")),
+                    ("uuid".to_owned(), said(UUID)),
+                ]),
             ),
             (VPN.to_owned(), vpn),
         ])
@@ -874,13 +1287,205 @@ mod tests {
         );
     }
 
+    fn kept_by_the_person() -> Settings {
+        vpn(
+            "openvpn",
+            &[("connection-type", "password"), ("password-flags", "1")],
+            &[],
+        )
+    }
+
+    #[test]
+    fn a_password_the_agent_is_to_keep_is_asked_once_and_given_from_the_keyring_after() {
+        let stood = Stood::up("secret-of-the-keyring");
+
+        let waits = stood.wants(kept_by_the_person(), VPN, &[], MAY_ASK);
+        let sign_in = stood.asked.recv_timeout(PATIENCE).unwrap();
+
+        sign_in.reply.give(vec![Secret::of("opens")]);
+        waits.join().unwrap().unwrap();
+        stood.keyring.holds("password", Some("opens"));
+
+        for flags in [0, MAY_ASK] {
+            let waits = stood.wants(kept_by_the_person(), VPN, &[], flags);
+
+            assert_eq!(
+                signed(&waits.join().unwrap().unwrap()),
+                words(&[("password", "opens")])
+            );
+        }
+
+        assert!(stood.asked.try_recv().is_err());
+        assert_eq!(stood.keyring.0.lock().asked, [true, false, true]);
+
+        let waits = stood.wants(kept_by_the_person(), VPN, &[], MAY_ASK | ASKED_AGAIN);
+        let sign_in = stood.asked.recv_timeout(PATIENCE).unwrap();
+
+        assert!(sign_in.is_again);
+
+        sign_in.reply.give(vec![Secret::of("newer")]);
+        waits.join().unwrap().unwrap();
+        stood.keyring.holds("password", Some("newer"));
+    }
+
+    #[test]
+    fn a_keyring_that_stays_closed_is_not_asked_to_keep_what_is_typed_then() {
+        let stood = Stood::up("secret-closed-keyring");
+
+        stood.keyring.0.lock().stays_closed = true;
+
+        let waits = stood.wants(kept_by_the_person(), VPN, &[], MAY_ASK);
+        let sign_in = stood.asked.recv_timeout(PATIENCE).unwrap();
+
+        sign_in.reply.give(vec![Secret::of("opens")]);
+
+        assert_eq!(
+            signed(&waits.join().unwrap().unwrap()),
+            words(&[("password", "opens")])
+        );
+
+        thread::sleep(Duration::from_millis(100));
+
+        assert!(stood.keyring.0.lock().secrets.is_empty());
+    }
+
+    #[test]
+    fn what_is_asked_each_time_and_a_code_never_reach_the_keyring() {
+        let stood = Stood::up("secret-never-kept");
+        let each_time = vpn(
+            "openvpn",
+            &[("connection-type", "password"), ("password-flags", "3")],
+            &[],
+        );
+        let of_the_system = by_password();
+        let code = ["x-dynamic-challenge:challenge-response"];
+
+        for (connection, hints) in [
+            (each_time, &[][..]),
+            (of_the_system, &[]),
+            (kept_by_the_person(), &code),
+        ] {
+            let waits = stood.wants(connection, VPN, hints, MAY_ASK);
+            let sign_in = stood.asked.recv_timeout(PATIENCE).unwrap();
+
+            sign_in.reply.give(vec![Secret::of("once")]);
+            waits.join().unwrap().unwrap();
+        }
+
+        thread::sleep(Duration::from_millis(100));
+
+        let kept = stood.keyring.0.lock();
+
+        assert!(kept.secrets.is_empty() && kept.asked.is_empty());
+    }
+
+    #[test]
+    fn what_network_manager_says_to_keep_is_kept_and_goes_with_the_tunnel() {
+        let stood = Stood::up("secret-saved");
+        let saved = vpn(
+            "openvpn",
+            &[("password-flags", "1"), ("cert-pass-flags", "2")],
+            &[("password", "opens"), ("cert-pass", "once")],
+        );
+
+        stood.tells("SaveSecrets", &saved);
+        stood.keyring.holds("password", Some("opens"));
+
+        assert_eq!(stood.keyring.0.lock().secrets.len(), 1);
+
+        stood.tells("DeleteSecrets", &saved);
+        stood.keyring.holds("password", None);
+    }
+
+    fn of_openconnect() -> Settings {
+        vpn(
+            "openconnect",
+            &[
+                ("gateway", "vpn.example.com"),
+                ("cookie-flags", "2"),
+                ("gateway-flags", "2"),
+                ("gwcert-flags", "2"),
+            ],
+            &[],
+        )
+    }
+
+    #[test]
+    fn a_tunnel_of_openconnect_is_signed_in_to_in_the_browser_without_a_window_of_ours() {
+        let stage = Stage::new("secret-web-stage");
+        let web = stage.says(
+            "echo \"COOKIE='c'\"\n\
+             echo \"CONNECT_URL='https://vpn.example.com/'\"\n\
+             echo \"FINGERPRINT='f'\"",
+        );
+        let stood = Stood::with("secret-web", web);
+
+        let waits = stood.wants(of_openconnect(), VPN, &[], 0);
+
+        assert_eq!(waits.join().unwrap(), Err("NoSecrets".to_owned()));
+        assert!(!stage.path("browser.visited").exists());
+
+        let waits = stood.wants(of_openconnect(), VPN, &[], MAY_ASK);
+
+        assert_eq!(
+            signed(&waits.join().unwrap().unwrap()),
+            words(&[
+                ("cookie", "c"),
+                ("gateway", "https://vpn.example.com/"),
+                ("gwcert", "f"),
+            ])
+        );
+        assert!(stage.path("browser.visited").exists());
+        assert!(stood.asked.try_recv().is_err());
+    }
+
+    #[test]
+    fn a_web_sign_in_that_did_not_work_is_said_and_tried_again_only_when_the_person_wants() {
+        let stage = Stage::new("secret-web-failed-stage");
+        let stood = Stood::with("secret-web-failed", stage.says("exit 1"));
+
+        let waits = stood.wants(of_openconnect(), VPN, &[], MAY_ASK);
+        let first = stood.asked.recv_timeout(PATIENCE).unwrap();
+
+        assert!(first.trouble.is_some() && first.wanted.is_empty());
+        assert_eq!(first.name, "Office");
+
+        first.reply.give(Vec::new());
+
+        let second = stood.asked.recv_timeout(PATIENCE).unwrap();
+
+        drop(second);
+
+        assert_eq!(waits.join().unwrap(), Err("UserCanceled".to_owned()));
+    }
+
+    #[test]
+    fn a_web_sign_in_that_is_called_off_ends_without_a_word() {
+        let stage = Stage::new("secret-web-off-stage");
+        let stood = Stood::with("secret-web-off", stage.says("exec sleep 60"));
+        let until = Instant::now() + PATIENCE;
+
+        let waits = stood.wants(of_openconnect(), VPN, &[], MAY_ASK);
+
+        while !stage.path("browser.visited").exists() {
+            assert!(Instant::now() < until, "the browser was never opened");
+
+            thread::sleep(Duration::from_millis(5));
+        }
+
+        stood.calls_off();
+
+        assert_eq!(waits.join().unwrap(), Err("AgentCanceled".to_owned()));
+        assert!(stood.asked.try_recv().is_err());
+    }
+
     #[test]
     fn a_network_manager_that_comes_back_is_registered_with_anew() {
         let stood = Stood::up("secret-anew");
-        let asks = |_| false;
+        let agent = agent(|_| false, Shelf::default(), no_web());
         let connection = stood.bus.joined();
 
-        let serves = thread::spawn(move || block_on(serve(&connection, asks)));
+        let serves = thread::spawn(move || block_on(serve(&connection, agent)));
 
         stood.registered.recv_timeout(PATIENCE).unwrap();
         block_on(stood.manager.release_name(MANAGER)).unwrap();

@@ -111,3 +111,6 @@ wants-a-permission = { $program } requests a permission
 once = Once
 until-it-closes = While running
 always = Always
+not-signed-in-to = Could not sign in to { $name }
+try-again = Try again
+vpn-password-of = VPN password for { $name }

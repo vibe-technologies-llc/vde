@@ -20,6 +20,8 @@ pub enum NotDone {
     NoService,
     #[error("{}", words::not_done_kept_by_the_network())]
     KeptByTheNetwork,
+    #[error("{}", words::not_done_switched_off_outside())]
+    SwitchedOffOutside,
     #[error("{}", words::not_done_password_not_set(name))]
     PasswordNotSet {
         name: String,

@@ -44,7 +44,14 @@ pub fn fill_the_tunnels(sheet: &mut Sheet, app: &SettingsApp) {
             .iter()
             .enumerate()
             .map(|(place, tunnel)| {
-                row_of_a_tunnel(place, tunnel, &app.connections.tunnel(&tunnel.name))
+                let is_removed = app.networks.removes(&tunnel.name);
+
+                row_of_a_tunnel(
+                    place,
+                    tunnel,
+                    &app.connections.tunnel(&tunnel.name),
+                    is_removed,
+                )
             })
             .collect();
 
@@ -90,7 +97,12 @@ fn row_of_a_saved((place, saved): (usize, &Saved)) -> Element<Message> {
     .view()
 }
 
-fn row_of_a_tunnel(place: usize, tunnel: &Tunnel, awaited: &Awaited) -> Element<Message> {
+fn row_of_a_tunnel(
+    place: usize,
+    tunnel: &Tunnel,
+    awaited: &Awaited,
+    is_removed: bool,
+) -> Element<Message> {
     let turned = Message::Network(network::Asked::Turned(Box::new(tunnel.clone())));
     let remove = Message::Networks(Asked::AskToRemove(Box::new(tunnel.clone())));
     let of_the_menu = remove.clone();
@@ -117,12 +129,20 @@ fn row_of_a_tunnel(place: usize, tunnel: &Tunnel, awaited: &Awaited) -> Element<
         (false, _, true) => "OpenVPN",
         (false, false, false) => "",
     };
-    let about = awaited.word_or_what_failed().unwrap_or(at_rest);
+    let about = if is_removed {
+        words::vpn_removing()
+    } else if tunnel.waits_for_the_person && awaited.is_on(false) {
+        words::vpn_waiting_for_sign_in()
+    } else {
+        awaited.word_or_what_failed().unwrap_or(at_rest)
+    };
     let switch = Element::setting("", "", awaited.switch(tunnel.is_open, |_| turned), None)
         .called(&tunnel.name);
 
     let can_be_changed = tunnel.is_wireguard || tunnel.is_openvpn;
-    let end = if can_be_changed {
+    let end = if is_removed {
+        in_a_card::working(13.0)
+    } else if can_be_changed {
         in_a_card::small_sign(Icon::Right, Tone::Faint)
     } else {
         at_the_place_of_a_small_sign(
@@ -139,9 +159,9 @@ fn row_of_a_tunnel(place: usize, tunnel: &Tunnel, awaited: &Awaited) -> Element<
     CardRow {
         least: CardRow::<Message>::TWO_LINES,
         named: Some(tunnel.name.clone()),
-        means: can_be_changed
+        means: (can_be_changed && !is_removed)
             .then(|| Message::Networks(Asked::OpenTunnel(Box::new(tunnel.clone())))),
-        menu: Some(menu),
+        menu: (!is_removed).then_some(menu),
         ..CardRow::of(format!("tunnel {place} {}", tunnel.name), parts)
     }
     .view()

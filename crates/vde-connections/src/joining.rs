@@ -26,6 +26,7 @@ pub enum Kind {
     #[default]
     Password,
     Account,
+    AccountWithLongKeys,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -104,9 +105,12 @@ impl Form {
     }
 
     fn takes_only_a_certificate(&self) -> bool {
-        self.seen
+        let is_seen_to = self
+            .seen
             .as_ref()
-            .is_some_and(|seen| seen.lock == Lock::StrongAccount)
+            .is_some_and(|seen| seen.lock == Lock::StrongAccount);
+
+        is_seen_to || self.kind == Kind::AccountWithLongKeys
     }
 
     pub fn name(&self) -> &str {
@@ -115,7 +119,18 @@ impl Form {
 
     pub fn take(&mut self, told: Told) {
         match told {
-            Told::Kind(kind) => self.kind = kind,
+            Told::Kind(kind) => {
+                let had_to_be_a_certificate = self.takes_only_a_certificate();
+
+                self.kind = kind;
+
+                if self.takes_only_a_certificate() {
+                    self.way = WayIn::Certificate;
+                } else if had_to_be_a_certificate {
+                    self.way = WayIn::default();
+                }
+            }
+
             Told::WayIn(way) => self.way = way,
             Told::Typed(field, text) => self.typed(field, text),
             Told::Password(password) => self.password = password,
@@ -240,6 +255,8 @@ impl Form {
                 .then(|| Protection::Password(self.password.clone()))?,
 
             Kind::Account => Protection::Account(Box::new(self.login()?)),
+
+            Kind::AccountWithLongKeys => Protection::AccountWithLongKeys(Box::new(self.login()?)),
         };
 
         Some(Joining {
@@ -269,7 +286,7 @@ impl Form {
         match self.kind {
             Kind::Open => {}
             Kind::Password => parts.push(self.secret(words::password(), true)),
-            Kind::Account => self.account(&mut parts),
+            Kind::Account | Kind::AccountWithLongKeys => self.account(&mut parts),
         }
 
         if let Some(why) = &self.failed {
@@ -329,6 +346,10 @@ impl Form {
                 (common::none(), Kind::Open),
                 (words::by_a_password(), Kind::Password),
                 (words::by_an_account(), Kind::Account),
+                (
+                    words::by_an_account_with_long_keys(),
+                    Kind::AccountWithLongKeys,
+                ),
             ];
 
             lines.push(self.typed_line(is_narrow, words::network_name(), Field::Name, true));
@@ -342,7 +363,10 @@ impl Form {
         match self.kind {
             Kind::Open => {}
             Kind::Password => lines.push(self.secret_line(is_narrow, words::password())),
-            Kind::Account => self.lines_of_an_account(is_narrow, &mut lines),
+
+            Kind::Account | Kind::AccountWithLongKeys => {
+                self.lines_of_an_account(is_narrow, &mut lines);
+            }
         }
 
         if let Some(why) = &self.failed {
@@ -480,7 +504,7 @@ impl Form {
     const fn room_for_a_name(&self) -> f32 {
         match self.kind {
             Kind::Open | Kind::Password => 104.0,
-            Kind::Account => 144.0,
+            Kind::Account | Kind::AccountWithLongKeys => 144.0,
         }
     }
 
@@ -663,7 +687,8 @@ impl Form {
         &self,
         takes_the_keys: bool,
     ) -> (SecretTyping<M>, bool) {
-        let is_of_the_key = self.kind == Kind::Account && self.way == WayIn::Certificate;
+        let is_of_the_key = matches!(self.kind, Kind::Account | Kind::AccountWithLongKeys)
+            && self.way == WayIn::Certificate;
         let (key, text, typed): (_, _, fn(Secret) -> Told) = if is_of_the_key {
             ("join key password", &self.key_password, Told::KeyPassword)
         } else {
@@ -914,6 +939,35 @@ mod tests {
             form.joining().unwrap().protection,
             Protection::Account(login) if matches!(login.way, EapWay::Certificate { .. })
         ));
+    }
+
+    #[test]
+    fn a_hidden_network_with_keys_of_192_bits_is_joined_once_both_files_are_there() {
+        let mut form = Form::hidden();
+
+        typed(&mut form, Field::Name, "Vault");
+        form.take(Told::Kind(Kind::AccountWithLongKeys));
+        typed(&mut form, Field::Identity, "person@example.edu");
+        password(&mut form, "secret");
+
+        assert_eq!(form.way, WayIn::Certificate);
+        assert!(form.takes_only_a_certificate() && form.joining().is_none());
+
+        typed(&mut form, Field::Certificate, "/c.pem");
+        typed(&mut form, Field::Key, "/k.pem");
+
+        let joining = form.joining().unwrap();
+
+        assert!(joining.seen.is_none());
+        assert!(matches!(
+            joining.protection,
+            Protection::AccountWithLongKeys(login)
+                if matches!(login.way, EapWay::Certificate { .. })
+        ));
+
+        form.take(Told::Kind(Kind::Account));
+
+        assert_eq!(form.way, WayIn::Peap);
     }
 
     #[test]

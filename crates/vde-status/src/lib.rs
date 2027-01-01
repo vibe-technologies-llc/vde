@@ -43,6 +43,7 @@ mod tidings;
 mod timedate;
 mod tuning;
 mod uevent;
+mod web_sign_in;
 mod wireguard;
 mod words;
 mod x25519;
@@ -82,7 +83,7 @@ pub use crate::{
     profiles::{PowerProfiles, Profiles},
     progress::Progress,
     region::{Region, RegionDeed, region},
-    secret_agent::{VpnReply, VpnSignIn, Wanted},
+    secret_agent::{KeepsVpnSecrets, KeyringStayedClosed, VpnReply, VpnSecret, VpnSignIn, Wanted},
     security_keys::{
         Enrolling, KeyFault, KeyStands, KeyWink, Keyholes, KeysEnrolment, KeysWatching, Proves,
     },
@@ -94,6 +95,7 @@ pub use crate::{
     tidings::{Heeded, Tidings},
     timedate::{ClockDeed, TimeAndDate, timedate},
     tuning::{Jack, Shape, Sounding, Tuned, Tuner, Wireless, is_called},
+    web_sign_in::WebSignIn,
     wireguard::{Key as WireGuardKey, NotRead, Peer as WireGuardPeer, Routes, WireGuard, endpoint},
 };
 #[cfg(any(test, feature = "stand-in"))]

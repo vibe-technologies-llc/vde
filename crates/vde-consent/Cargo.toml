@@ -12,6 +12,7 @@ vde-core.workspace = true
 vde-password.workspace = true
 vde-picture.workspace = true
 vde-programs.workspace = true
+vde-secrets-client.workspace = true
 vde-status.workspace = true
 vde-toolkit.workspace = true
 vde-vault.workspace = true

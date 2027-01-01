@@ -5,7 +5,7 @@ use vde_connections::{
 };
 #[cfg(test)]
 use vde_status::Told;
-use vde_status::{Around, Bluetooth, InUse, Link, Mixer, Network, Of, Peer, Sound};
+use vde_status::{Around, Bluetooth, Link, Mixer, Network, Of, Peer, Sound};
 use vde_toolkit::{Awaited, Element, Post};
 
 use crate::Message;
@@ -159,10 +159,6 @@ impl Connections {
 
     pub const fn has_no_network_service(&self) -> bool {
         self.is_network_known && self.network.is_none()
-    }
-
-    pub fn leave_the_network(used: InUse) {
-        used.leave();
     }
 
     pub fn connect_the_headphones(&mut self, peer: Peer) {
