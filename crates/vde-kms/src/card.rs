@@ -24,12 +24,14 @@ use crate::{
     node::{NOTHING, Node, Properties},
     output::{Output, PointerPlane, RaisedPlane, Read, Route, clear_for},
     pairing::paired,
+    pipeline::Chain,
     stacking::{Height, Rises, Stacked, raised_for_each},
     timeline::Timelines,
 };
 
 const FOLDER: &str = "/dev/dri";
 const PRIMARY_NODE: &str = "card";
+const PLANES_CHANGE_COLOURS: u64 = 7;
 const AS_THEY_ARE: [u32; 6] = [
     DmaBuf::XRGB8888,
     DmaBuf::XBGR8888,
@@ -112,7 +114,7 @@ pub struct Found {
 }
 
 pub struct Card {
-    node: Rc<Node>,
+    pub(crate) node: Rc<Node>,
 }
 
 impl AsFd for Card {
@@ -190,6 +192,8 @@ impl Card {
                 })?;
         }
 
+        let _ = drm_ffi::set_capability(self.node.as_fd(), PLANES_CHANGE_COLOURS, true);
+
         self.found_outputs(chosen)
             .map_err(self.node.connectors_failed())
     }
@@ -259,10 +263,13 @@ impl Card {
             .node
             .get_driver_capability(DriverCapability::AtomicASyncPageFlip)
             .is_ok_and(|takes| takes != NOTHING);
-        let dithers = self
-            .node
-            .get_driver()
-            .is_ok_and(|driver| dithers_for_the_cable(driver.name()));
+        let (dithers, recolours_the_pointer) =
+            self.node.get_driver().map_or((false, true), |driver| {
+                (
+                    dithers_for_the_cable(driver.name()),
+                    recolours_the_pointer(driver.name()),
+                )
+            });
 
         for ((screen, mode), place) in screens.into_iter().zip(modes).zip(paired(&possible)) {
             let mode = mode.and_then(|at| Some((at, screen.info.modes().get(at)?)));
@@ -299,6 +306,8 @@ impl Card {
                     as_they_are: self.taken_as_they_are_by(plane)?,
                     at_once,
                     dithers,
+                    recolours_the_pointer,
+                    chains: Chain::all_of(&self.node, plane),
                 },
                 pointer.map(|plane| self.pointer_on(plane)).transpose()?,
                 rises
@@ -419,6 +428,7 @@ impl Card {
             height_of_the_pointer: pointer.and_then(|pointer| stack.height_told_of(pointer)),
             takes,
             takes_modifiers,
+            chains: Chain::all_of(&self.node, plane),
         })
     }
 
@@ -587,6 +597,12 @@ fn dithers_for_the_cable(driver: &OsStr) -> bool {
     THAT_DO.into_iter().any(|name| driver == name)
 }
 
+fn recolours_the_pointer(driver: &OsStr) -> bool {
+    const THAT_DO_NOT: [&str; 3] = ["i915", "xe", "vkms"];
+
+    !THAT_DO_NOT.into_iter().any(|name| driver == name)
+}
+
 fn is_primary_node(name: &str) -> bool {
     name.strip_prefix(PRIMARY_NODE).is_some_and(|number| {
         !number.is_empty() && number.chars().all(|digit| digit.is_ascii_digit())
@@ -594,7 +610,7 @@ fn is_primary_node(name: &str) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::time::Duration;
 
     use drm::{
@@ -605,7 +621,7 @@ mod tests {
     use rustix::event::{PollFd, PollFlags, Timespec, poll};
     use vde_core::{DmaBuf, PlaneLayout, Rect, Size};
 
-    use super::{Card, Timing, dithers_for_the_cable, is_primary_node};
+    use super::{Card, Timing, dithers_for_the_cable, is_primary_node, recolours_the_pointer};
     use crate::{
         cards,
         node::Properties,
@@ -621,6 +637,17 @@ mod tests {
 
         for driver in ["i915", "xe", "virtio_gpu", "vkms", ""] {
             assert!(!dithers_for_the_cable(driver.as_ref()), "{driver}");
+        }
+    }
+
+    #[test]
+    fn a_pointer_keeps_its_colours_only_over_cards_known_to_leave_them() {
+        for driver in ["i915", "xe", "vkms"] {
+            assert!(!recolours_the_pointer(driver.as_ref()), "{driver}");
+        }
+
+        for driver in ["amdgpu", "nvidia-drm", ""] {
+            assert!(recolours_the_pointer(driver.as_ref()), "{driver}");
         }
     }
 
@@ -657,7 +684,7 @@ mod tests {
         }
     }
 
-    fn waits_for_the_flip(card: &Card, output: &Output) {
+    pub(crate) fn waits_for_the_flip(card: &Card, output: &Output) {
         let patience = Timespec {
             tv_sec: 5,
             tv_nsec: 0,
@@ -670,6 +697,41 @@ mod tests {
 
         assert_eq!(flips.len(), 1);
         assert_eq!(flips[0].crtc, output.crtc());
+    }
+
+    pub(crate) fn with_a_plane_above() -> (Card, Output) {
+        let path = cards().unwrap().pop().unwrap();
+        let card = Card::open(&path).unwrap();
+
+        card.node.acquire_master_lock().unwrap();
+
+        let mut output = card.outputs(&|_| Some(0)).unwrap().outputs.remove(0);
+        let handles = card.node.resource_handles().unwrap();
+        let stack = card.stack(&handles).unwrap();
+        let at = |kind| {
+            stack
+                .stacked
+                .iter()
+                .position(|plane| plane.kind == kind && plane.lies_on.contains(&0))
+                .unwrap()
+        };
+        let overlay = at(PlaneType::Overlay);
+
+        println!("the planes are {:?}", stack.stacked);
+
+        if stack.stacked[overlay].height.is_none() {
+            assert!(output.above.is_none());
+
+            let rises = Rises {
+                plane: overlay,
+                to: 1,
+            };
+            let below = (stack.planes[at(PlaneType::Primary)], None);
+
+            output.above = Some(card.raised_plane(rises, &stack, below).unwrap());
+        }
+
+        (card, output)
     }
 
     const FULL_HD: Timing = Timing {
@@ -731,36 +793,7 @@ mod tests {
     #[test]
     #[ignore = "needs a card with overlay planes that nobody uses, such as vkms"]
     fn a_picture_goes_above_the_rest_changes_alone_and_comes_down_again() {
-        let path = cards().unwrap().pop().unwrap();
-        let card = Card::open(&path).unwrap();
-
-        card.node.acquire_master_lock().unwrap();
-
-        let mut output = card.outputs(&|_| Some(0)).unwrap().outputs.remove(0);
-        let handles = card.node.resource_handles().unwrap();
-        let stack = card.stack(&handles).unwrap();
-        let at = |kind| {
-            stack
-                .stacked
-                .iter()
-                .position(|plane| plane.kind == kind && plane.lies_on.contains(&0))
-                .unwrap()
-        };
-        let overlay = at(PlaneType::Overlay);
-
-        println!("the planes are {:?}", stack.stacked);
-
-        if stack.stacked[overlay].height.is_none() {
-            assert!(output.above.is_none());
-
-            let rises = Rises {
-                plane: overlay,
-                to: 1,
-            };
-            let below = (stack.planes[at(PlaneType::Primary)], None);
-
-            output.above = Some(card.raised_plane(rises, &stack, below).unwrap());
-        }
+        let (card, mut output) = with_a_plane_above();
 
         let above = output.above.as_ref().unwrap().plane;
         let lies_on = |plane: plane::Handle| {
@@ -777,6 +810,7 @@ mod tests {
         let (first, second) = (first.unwrap(), second.unwrap());
         let laid = |picture| Laid {
             picture,
+            pipeline: None,
             ready: None,
             changed: &[],
         };
@@ -880,8 +914,8 @@ mod tests {
             waits_for_the_flip(&card, &output);
 
             assert_eq!(seen_across(), u64::try_from(half.width).unwrap());
-            assert!(output.has_only_the_picture_to_change(&smaller));
-            assert!(!output.has_only_the_picture_to_change(&scene));
+            assert!(output.has_only_the_picture_to_change(laid(&smaller)));
+            assert!(!output.has_only_the_picture_to_change(laid(&scene)));
         } else {
             assert_eq!(seen_across(), whole);
         }

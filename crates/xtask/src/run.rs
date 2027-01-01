@@ -1,6 +1,6 @@
 use std::{
-    io,
-    path::Path,
+    fs, io,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
 };
 
@@ -56,6 +56,47 @@ pub fn lay_the_pointers(programs: &Path, icons: &Path) -> Result<()> {
     }
 }
 
+pub fn lay_the_tests_of_the_planes(programs: &Path) -> Result<()> {
+    const PACKAGE: &str = "vde-kms";
+
+    println!("== build the tests of the planes");
+
+    let built = Command::new("cargo")
+        .args(["test", "--package", PACKAGE, "--lib", "--no-run"])
+        .arg("--message-format=json-render-diagnostics")
+        .stderr(Stdio::inherit())
+        .output()
+        .map_err(|source| Error::Spawn {
+            program: "cargo",
+            source,
+        })?;
+
+    if !built.status.success() {
+        return Err(Error::StepFailed {
+            step: "build the tests of the planes",
+            code: built.status.code(),
+        });
+    }
+
+    let tests = executable_in(&String::from_utf8_lossy(&built.stdout))
+        .ok_or(Error::NoTests { package: PACKAGE })?;
+    let path = programs.join("vm-planes");
+
+    fs::copy(tests, &path)
+        .map(|_| ())
+        .map_err(|source| Error::Write { path, source })
+}
+
+fn executable_in(messages: &str) -> Option<PathBuf> {
+    const NAMED: &str = "\"executable\":\"";
+
+    messages
+        .lines()
+        .filter_map(|message| message.split_once(NAMED)?.1.split_once('"'))
+        .map(|(path, _)| PathBuf::from(path))
+        .next_back()
+}
+
 fn installed(tool: Tool) -> Result<()> {
     let (program, args): (_, &[&str]) = match tool {
         Tool::Formatter => ("rust-formatter", &["--version"]),
@@ -76,5 +117,29 @@ fn installed(tool: Tool) -> Result<()> {
         Ok(_) => Err(Error::ToolMissing { tool }),
         Err(source) if source.kind() == io::ErrorKind::NotFound => Err(Error::ToolMissing { tool }),
         Err(source) => Err(Error::Spawn { program, source }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::executable_in;
+
+    #[test]
+    fn a_program_cargo_built_is_found_in_what_it_says() {
+        let messages = concat!(
+            r#"{"reason":"compiler-artifact","executable":null}"#,
+            "\n",
+            r#"{"reason":"compiler-artifact","executable":"/target/debug/tests","fresh":true}"#,
+            "\n",
+            r#"{"reason":"build-finished","success":true}"#,
+        );
+
+        assert_eq!(
+            executable_in(messages).as_deref(),
+            Some(Path::new("/target/debug/tests"))
+        );
+        assert_eq!(executable_in(r#"{"executable":null}"#), None);
     }
 }

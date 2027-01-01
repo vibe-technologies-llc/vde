@@ -553,8 +553,11 @@ const ALLOWED: Allowed<'static> = &[
     ("vde-kin", &[]),
     ("vde-load", &[]),
     ("vde-drives", &["vde-core", "vde-packing"]),
-    ("vde-kms", &["vde-core"]),
-    ("vde-nested", &["vde-core", "vde-input", "vde-kms"]),
+    ("vde-kms", &["vde-color", "vde-core"]),
+    (
+        "vde-nested",
+        &["vde-color", "vde-core", "vde-input", "vde-kms"],
+    ),
     ("vde-vk", &["vde-core"]),
     ("vde-vt-pictures", &["vde-core"]),
     ("vde-vt", &["vde-core", "vde-vt-pictures"]),

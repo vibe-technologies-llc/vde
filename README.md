@@ -184,7 +184,7 @@ cargo nextest run -p vde-cast --run-ignored all
 
 `cargo xtask vm-test` runs a whole session in the virtual machine, without a window, in seconds: it kills every
 part in turn, opens windows and kills their programs, types and clicks in one, switches the console and
-leaves by the keyboard. It is no part of the gate either.
+leaves by the keyboard. Before that it holds the colours a card's planes show to those that are drawn. It is no part of the gate either.
 
 `cargo xtask drives-test` does the same for what changes drives, on drives that are made up. No drive of this machine is touched.
 

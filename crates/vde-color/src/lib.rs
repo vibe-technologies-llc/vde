@@ -1,4 +1,5 @@
 mod calibration;
+mod chain;
 mod colours;
 mod described;
 mod display;
@@ -15,6 +16,7 @@ mod yuv;
 
 pub use crate::{
     calibration::Calibration,
+    chain::{Ability, Conversion, FixedCurve, Link, NoPlan, Plan, Setting, half_a_step_of},
     colours::{Colours, is_past_srgb},
     described::{Described, Nits, Parametric, RollOff, Signal, TABLE_POINTS},
     display::Display,

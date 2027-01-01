@@ -43,6 +43,8 @@ pub enum Error {
     },
     #[error("could not tell where the programs were built")]
     NoPrograms,
+    #[error("cargo did not say where it built the tests of {package}")]
+    NoTests { package: &'static str },
     #[error("there is no kernel at {}; start the computer anew after an update", path.display())]
     NoKernel { path: PathBuf },
     #[error("a virtual machine cannot be told of {}, whose path has a space in it", path.display())]

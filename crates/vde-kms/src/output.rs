@@ -8,6 +8,7 @@ use std::{
 use drm::control::{
     AtomicCommitFlags, Device as ControlDevice, atomic::AtomicModeReq, connector, crtc, plane,
 };
+use vde_color::Conversion;
 use vde_core::{DmaBuf, Point, Rect, Size};
 
 use crate::{
@@ -16,6 +17,7 @@ use crate::{
     glow::Glow,
     node::{HEIGHT, NOTHING, Node, Properties},
     picture::{LaidAs, Picture},
+    pipeline::{Chain, PIPELINE, Pipeline},
 };
 
 const METADATA: &str = "HDR_OUTPUT_METADATA";
@@ -55,11 +57,19 @@ pub(crate) struct RaisedPlane {
     pub height_of_the_pointer: Option<u64>,
     pub takes: Vec<(u32, u64)>,
     pub takes_modifiers: bool,
+    pub chains: Vec<Chain>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Level {
+    Screen,
+    Above,
 }
 
 #[derive(Clone, Copy)]
 pub struct Laid<'a> {
     pub picture: &'a Picture,
+    pub pipeline: Option<&'a Rc<Pipeline>>,
     pub ready: Option<BorrowedFd<'a>>,
     pub changed: &'a [Rect],
 }
@@ -99,6 +109,8 @@ pub(crate) struct Read {
     pub as_they_are: Vec<(u32, u64)>,
     pub at_once: bool,
     pub dithers: bool,
+    pub recolours_the_pointer: bool,
+    pub chains: Vec<Chain>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -125,8 +137,11 @@ struct Bright {
     space: u64,
 }
 
-#[derive(Clone, Copy, Debug, Default)]
-struct LaidAcross(LaidAs);
+#[derive(Default)]
+struct LaidAcross {
+    laid_as: LaidAs,
+    pipeline: Option<Rc<Pipeline>>,
+}
 
 pub struct Output {
     pub connector: Connector,
@@ -149,10 +164,13 @@ pub struct Output {
     pointer: Option<PointerPlane>,
     pub(crate) above: Option<RaisedPlane>,
     has_one_raised: bool,
+    is_the_raised_recoloured: bool,
     bright: Option<Bright>,
     bits_it_takes: Option<(u64, u64)>,
     is_deep: bool,
     dithers: bool,
+    recolours_the_pointer: bool,
+    chains: Vec<Chain>,
     range: Option<u64>,
     table: u64,
     has_new_table: bool,
@@ -181,6 +199,8 @@ impl Output {
             bits_it_takes,
             is_deep: false,
             dithers: read.dithers,
+            recolours_the_pointer: read.recolours_the_pointer,
+            chains: read.chains,
             of_crtc: Properties::of(node, route.crtc)?,
             of_plane: Properties::of(node, route.plane)?,
             deep_modifiers: read.deeply,
@@ -198,6 +218,7 @@ impl Output {
             pointer,
             above,
             has_one_raised: false,
+            is_the_raised_recoloured: false,
             bright: None,
             range: None,
             table: NOTHING,
@@ -249,6 +270,29 @@ impl Output {
         }
 
         Picture::of_format(&self.node, buffer, format, above.takes_modifiers)
+    }
+
+    pub fn changes_colours(&self, level: Level) -> bool {
+        !self.chains_on(level).is_empty()
+    }
+
+    pub fn pipeline(&self, level: Level, conversion: &Conversion, within: f64) -> Result<Pipeline> {
+        Pipeline::on(&self.node, self.chains_on(level), conversion, within)
+    }
+
+    fn chains_on(&self, level: Level) -> &[Chain] {
+        match level {
+            Level::Screen => &self.chains,
+            Level::Above => self
+                .above
+                .as_ref()
+                .map(|above| above.chains.as_slice())
+                .unwrap_or_default(),
+        }
+    }
+
+    pub const fn recolours_the_pointer(&self) -> bool {
+        self.recolours_the_pointer
     }
 
     pub fn largest_pointer(&self) -> Option<Size> {
@@ -398,8 +442,16 @@ impl Output {
         self.has_new_table = false;
     }
 
-    pub fn takes_the_table_off(&mut self) -> Result<()> {
-        if self.table == NOTHING || !self.is_lit {
+    pub fn leaves_no_colours(&mut self) -> Result<()> {
+        if !self.is_lit {
+            return Ok(());
+        }
+
+        if self.across.pipeline.is_some() || self.is_the_raised_recoloured {
+            self.darken()?;
+        }
+
+        if self.table == NOTHING {
             return Ok(());
         }
 
@@ -409,6 +461,18 @@ impl Output {
         self.node.commit(AtomicCommitFlags::empty(), request)?;
         self.forgets_the_table();
         Ok(())
+    }
+
+    fn lets_go_of_the_pipelines(&self, request: &mut AtomicModeReq) {
+        let whole = self.across.pipeline.is_some().then_some(&self.of_plane);
+        let above = self
+            .above
+            .as_ref()
+            .filter(|_| self.is_the_raised_recoloured);
+
+        for plane in whole.into_iter().chain(above.map(|above| &above.told)) {
+            plane.set_if_known(request, &[(PIPELINE, NOTHING)]);
+        }
     }
 
     pub fn is_the_same_as(&self, other: &Self) -> bool {
@@ -428,9 +492,11 @@ impl Output {
         self.varies = Some(varies);
     }
 
-    pub const fn was_taken_away(&mut self) {
+    pub fn was_taken_away(&mut self) {
         self.is_lit = false;
         self.has_one_raised = false;
+        self.is_the_raised_recoloured = false;
+        self.across.pipeline = None;
     }
 
     pub fn would_raise(&self, laid: Laid<'_>, area: Rect) -> bool {
@@ -593,13 +659,13 @@ impl Output {
         self.is_lit = true;
 
         if let Some(laid) = whole {
-            self.across.was_laid(laid.picture.laid_as);
+            self.across.was_laid(laid);
         }
 
-        self.has_one_raised = match raised {
-            Raised::AsBefore => self.has_one_raised,
-            Raised::Nowhere => false,
-            Raised::At { .. } => true,
+        (self.has_one_raised, self.is_the_raised_recoloured) = match raised {
+            Raised::AsBefore => (self.has_one_raised, self.is_the_raised_recoloured),
+            Raised::Nowhere => (false, false),
+            Raised::At { laid, .. } => (true, laid.pipeline.is_some()),
         };
         self.varies = None;
         self.has_new_table = false;
@@ -624,14 +690,14 @@ impl Output {
     }
 
     pub fn is_written_otherwise(&self, next: &Picture) -> bool {
-        self.across.0.format != next.laid_as.format
+        self.across.laid_as.format != next.laid_as.format
     }
 
-    pub fn has_only_the_picture_to_change(&self, next: &Picture) -> bool {
+    pub fn has_only_the_picture_to_change(&self, next: Laid<'_>) -> bool {
         self.is_lit
             && self.varies.is_none()
             && !self.has_new_table
-            && self.across.is_kept_by(next.laid_as)
+            && self.across.is_kept_by(next.picture.laid_as, next.pipeline)
     }
 
     pub fn show_at_once(&self, Laid { picture, ready, .. }: Laid<'_>) -> Result<()> {
@@ -654,6 +720,7 @@ impl Output {
         let mut request = AtomicModeReq::new();
 
         self.of_crtc.set(&mut request, &[("ACTIVE", NOTHING)])?;
+        self.lets_go_of_the_pipelines(&mut request);
 
         if let Some(above) = self.above.as_ref().filter(|_| self.has_one_raised) {
             take_off(&above.told, &mut request)?;
@@ -709,12 +776,19 @@ impl Output {
 }
 
 impl LaidAcross {
-    fn is_kept_by(self, next: LaidAs) -> bool {
-        self.0 == next
+    fn is_kept_by(&self, next: LaidAs, pipeline: Option<&Rc<Pipeline>>) -> bool {
+        let has_the_same_colours = match (&self.pipeline, pipeline) {
+            (None, None) => true,
+            (Some(now), Some(next)) => Rc::ptr_eq(now, next),
+            (None, Some(_)) | (Some(_), None) => false,
+        };
+
+        self.laid_as == next && has_the_same_colours
     }
 
-    const fn was_laid(&mut self, laid_as: LaidAs) {
-        self.0 = laid_as;
+    fn was_laid(&mut self, laid: Laid<'_>) {
+        self.laid_as = laid.picture.laid_as;
+        self.pipeline = laid.pipeline.cloned();
     }
 }
 
@@ -744,14 +818,21 @@ const fn sides_of(Rect { origin, size }: Rect) -> [i32; 4] {
 }
 
 fn take_off(plane: &Properties, request: &mut AtomicModeReq) -> Result<()> {
-    plane.set(request, &[("FB_ID", NOTHING), ("CRTC_ID", NOTHING)])
+    plane.set(request, &[("FB_ID", NOTHING), ("CRTC_ID", NOTHING)])?;
+    plane.set_if_known(request, &[(PIPELINE, NOTHING)]);
+    Ok(())
 }
 
 fn lay(
     onto: &Properties,
     request: &mut AtomicModeReq,
     crtc: u64,
-    Laid { picture, ready, .. }: Laid<'_>,
+    Laid {
+        picture,
+        pipeline,
+        ready,
+        ..
+    }: Laid<'_>,
     seen: Size,
     Rect { origin, size }: Rect,
 ) -> Result<()> {
@@ -779,6 +860,12 @@ fn lay(
             ("CRTC_H", height),
         ],
     )?;
+
+    match pipeline {
+        Some(pipeline) => pipeline.laid_on(onto, request),
+        None => onto.set_if_known(request, &[(PIPELINE, NOTHING)]),
+    }
+
     change(onto, request, picture, ready)
 }
 
@@ -867,8 +954,12 @@ pub(crate) fn clear_for(node: &Node, outputs: &[&Output]) -> Result<()> {
             .iter()
             .any(|(crtc, kept)| *kept == plane && u64::from(u32::from(*crtc)) == lies_on);
 
-        if told.value("FB_ID") != NOTHING && !stays {
-            told.set(&mut request, &[("FB_ID", NOTHING), ("CRTC_ID", NOTHING)])?;
+        let has_something = [told.value("FB_ID"), told.value(PIPELINE)]
+            .into_iter()
+            .any(|value| value != NOTHING);
+
+        if has_something && !stays {
+            take_off(&told, &mut request)?;
             is_empty = false;
         }
     }
@@ -882,12 +973,17 @@ pub(crate) fn clear_for(node: &Node, outputs: &[&Output]) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use std::ffi::CStr;
+    use std::{ffi::CStr, fs::File, path::PathBuf, rc::Rc};
 
     use vde_core::{DmaBuf, Size};
 
     use super::{Bright, ColourRange, LaidAcross, bits_of_a_colour, reaches_ten, told_already};
-    use crate::{glow::Glow, node::chosen_from, picture::LaidAs};
+    use crate::{
+        glow::Glow,
+        node::{Node, chosen_from},
+        picture::LaidAs,
+        pipeline::Pipeline,
+    };
 
     #[test]
     fn a_picture_of_another_size_or_format_waits_for_the_beat_once_and_the_next_like_it_does_not() {
@@ -909,23 +1005,42 @@ mod tests {
             format: DmaBuf::XRGB8888,
             ..screen
         };
-        let mut across = LaidAcross::default();
 
-        across.was_laid(screen);
+        let all = [screen, smaller, shallower];
 
-        assert!(across.is_kept_by(screen));
-        assert!(!across.is_kept_by(smaller));
-        assert!(!across.is_kept_by(shallower));
+        for laid_as in all {
+            let across = LaidAcross {
+                laid_as,
+                pipeline: None,
+            };
 
-        across.was_laid(smaller);
+            for next in all {
+                assert_eq!(across.is_kept_by(next, None), next == laid_as);
+            }
+        }
+    }
 
-        assert!(across.is_kept_by(smaller));
-        assert!(!across.is_kept_by(screen));
+    #[test]
+    fn a_picture_in_other_colours_waits_for_the_beat_once_and_the_next_like_it_does_not() {
+        let node = Rc::new(Node {
+            path: PathBuf::default(),
+            fd: File::open("/dev/null").unwrap().into(),
+        });
+        let laid_as = LaidAs::default();
 
-        across.was_laid(shallower);
+        let [one, other] = [1, 2].map(|first| Rc::new(Pipeline::empty(&node, first)));
+        let as_written = LaidAcross::default();
+        let recoloured = LaidAcross {
+            laid_as,
+            pipeline: Some(Rc::clone(&one)),
+        };
 
-        assert!(across.is_kept_by(shallower));
-        assert!(!across.is_kept_by(screen));
+        assert!(as_written.is_kept_by(laid_as, None));
+        assert!(!as_written.is_kept_by(laid_as, Some(&one)));
+
+        assert!(recoloured.is_kept_by(laid_as, Some(&one)));
+        assert!(!recoloured.is_kept_by(laid_as, Some(&other)));
+        assert!(!recoloured.is_kept_by(laid_as, None));
     }
 
     #[test]

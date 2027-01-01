@@ -9,7 +9,7 @@ use std::{
 };
 
 use rustix::fs::makedev;
-use vde_color::{Filter, looks_otherwise};
+use vde_color::{Described, Filter, looks_otherwise};
 use vde_config::Glass;
 use vde_core::{DeviceNumber, Layout, Point, Rect, Rgba, Scale, Seen, Size};
 use vde_edid::Edid;
@@ -26,9 +26,10 @@ use crate::{
     measures::Measures,
     monitor::{AsItIs, Course, Monitor, Whole, Wishes},
     outside::{
-        kms::{self, Card, Connector, Found, Mode, Output, Picture as Shown},
+        kms::{self, Card, Connector, Found, Level, Mode, Output, Picture as Shown},
         seat::{Control, DeviceId, Taken},
     },
+    planned::Way,
     raised::{Covers, Layer, Pace, Raise, Rounded, Spot, Up, drawn_in_order, in_the_open},
     screen::best_mode,
     shapes::Shaped,
@@ -111,6 +112,19 @@ pub struct Graphics {
 
 #[derive(Default)]
 struct LaidOnce(OnceCell<Vec<Laid>>);
+
+#[derive(Clone, Copy)]
+struct PointerOver<'a> {
+    pointed: Option<&'a Pointed>,
+    drawn_in: Option<&'a Pointed>,
+}
+
+struct Chosen {
+    surface: SurfaceId,
+    lender: Rc<Attached>,
+    spot: Spot,
+    way: Way,
+}
 
 struct Unset {
     connector: Connector,
@@ -308,11 +322,15 @@ impl Graphics {
         }
     }
 
-    pub fn look_at_what_fills(&mut self, shell: &Shell) {
+    pub fn look_at_what_fills(&mut self, shell: &mut Shell) {
         for monitor in &mut self.monitors {
             let filling = shell.what_fills(&monitor.stage.of);
 
-            monitor.is_filled(filling.map(|surface| shell.how_it_fills(surface)));
+            monitor.is_filled(
+                filling.map(|surface| shell.how_it_fills(surface)),
+                filling.and_then(|surface| shell.colours_of(surface)),
+            );
+            tell_what_fills(monitor, shell);
         }
     }
 
@@ -981,11 +999,11 @@ impl Graphics {
 
         let laid = LaidOnce::default();
         let is_left_to_the_flip = drawn_in.is_none()
-            && self.shown_as_it_is(monitor, shell).is_some()
+            && self.shown_as_it_is(monitor, shell, pointed).is_some()
             || self.has_one_to_raise(
                 monitor,
                 (shell, &laid),
-                drawn_in.map(|pointed| pointed.area),
+                PointerOver { pointed, drawn_in },
                 now,
             )
             || !monitor.has_a_third_image(now);
@@ -1038,13 +1056,13 @@ impl Graphics {
         monitor.wait_with(shell.due_on(monitor.name()));
 
         if (is_above || pointed.is_none())
-            && let Some(theirs) = self.shown_as_it_is(monitor, shell)
+            && let Some(theirs) = self.shown_as_it_is(monitor, shell, pointed)
             && monitor.takes_whole(&theirs)
         {
             let drawn = theirs
                 .lender
                 .drawn()
-                .filter(|_| monitor.scaled_spot(&theirs).is_none())
+                .filter(|_| monitor.spot_to_ask(&theirs).is_none())
                 .map(|drawn| drawn.number);
             let surface = theirs.surface;
 
@@ -1069,7 +1087,7 @@ impl Graphics {
             .raised_on(
                 monitor,
                 (shell, &laid),
-                drawn_in.map(|pointed| pointed.area),
+                PointerOver { pointed, drawn_in },
                 now,
             )
             .map(|up| {
@@ -1103,11 +1121,20 @@ impl Graphics {
         &mut self,
         monitor: &mut Monitor,
         (shell, laid): (&mut Shell, &LaidOnce),
-        pointed: Option<Rect>,
+        pointer: PointerOver<'_>,
         now: Duration,
     ) -> Option<Up<AsItIs>> {
-        let (surface, lender, spot) = self.chosen_to_raise(monitor, (shell, laid), pointed, now)?;
+        let Chosen {
+            surface,
+            lender,
+            spot,
+            way,
+        } = self.chosen_to_raise(monitor, (shell, laid), pointer, now)?;
 
+        shell.shows_above(
+            monitor.name(),
+            taken_of(&monitor.output().taken_above, Some(&way)),
+        );
         shell.may_be_raised(monitor.name(), surface);
 
         let drawn = lender.drawn()?;
@@ -1126,6 +1153,7 @@ impl Graphics {
             surface,
             picture,
             lender,
+            recoloured: way.recoloured(),
         };
 
         monitor
@@ -1141,11 +1169,11 @@ impl Graphics {
         &self,
         monitor: &Monitor,
         (shell, laid): (&Shell, &LaidOnce),
-        pointed: Option<Rect>,
+        pointer: PointerOver<'_>,
         now: Duration,
     ) -> bool {
-        self.chosen_to_raise(monitor, (shell, laid), pointed, now)
-            .is_some_and(|(_, lender, spot)| {
+        self.chosen_to_raise(monitor, (shell, laid), pointer, now)
+            .is_some_and(|Chosen { lender, spot, .. }| {
                 let is_refused = lender
                     .drawn()
                     .and_then(|drawn| self.to_raise.get(&drawn.number))
@@ -1159,9 +1187,9 @@ impl Graphics {
         &self,
         monitor: &Monitor,
         (shell, laid): (&Shell, &LaidOnce),
-        pointed: Option<Rect>,
+        pointer: PointerOver<'_>,
         now: Duration,
-    ) -> Option<(SurfaceId, Rc<Attached>, Spot)> {
+    ) -> Option<Chosen> {
         let is_at_rest = monitor.can_raise()
             && monitor.stage.area.size == monitor.size()
             && self.may_anything_be_raised(monitor, now)
@@ -1174,7 +1202,7 @@ impl Graphics {
         let open = in_the_open(
             &self.layers_on(monitor, shell, laid.on(shell)),
             monitor.size(),
-            pointed,
+            pointer.drawn_in.map(|pointed| pointed.area),
         );
         let (surface, area) =
             monitor
@@ -1183,9 +1211,28 @@ impl Graphics {
 
         let lender = self.kept.get(&surface)?.attached.clone()?;
         let drawn = lender.drawn()?;
-        let spot = Spot::of(&drawn.memory, area);
+        let way = monitor
+            .way_of(Level::Above, &shell.colours_of(surface)?)
+            .filter(|way| way.takes(drawn.memory.format))?;
 
-        Some((surface, lender, spot))
+        let would_recolour_the_pointer = matches!(way, Way::Recoloured(_))
+            && monitor.output().recolours_the_pointer()
+            && pointer
+                .pointed
+                .is_some_and(|pointed| pointed.area.meets(&area));
+
+        if would_recolour_the_pointer {
+            return None;
+        }
+
+        let spot = Spot::of(&drawn.memory, area).in_colours(way.as_recoloured());
+
+        Some(Chosen {
+            surface,
+            spot,
+            way,
+            lender,
+        })
     }
 
     fn may_anything_be_raised(&self, monitor: &Monitor, now: Duration) -> bool {
@@ -1252,16 +1299,17 @@ impl Graphics {
         is_plain
             && is_lent
             && placed.stored.is_as_a_screen_takes_it()
-            && placed.colours.is_written_like(&screen)
             && !placed.colours.is_said_to_be_brighter_than(&screen)
+            && monitor.way_of(Level::Above, &placed.colours).is_some()
             && shell.is_an_opaque_window(placed.surface)
     }
 
-    fn shown_as_it_is(&mut self, monitor: &Monitor, shell: &Shell) -> Option<AsItIs> {
-        if !monitor.takes_pictures_as_they_are() {
-            return None;
-        }
-
+    fn shown_as_it_is(
+        &mut self,
+        monitor: &Monitor,
+        shell: &Shell,
+        pointed: Option<&Pointed>,
+    ) -> Option<AsItIs> {
         let stage = &monitor.stage;
         let filling = shell
             .what_fills(&stage.of)
@@ -1274,19 +1322,31 @@ impl Graphics {
 
         let is_as_taken = shell.stored_of(filling)?.is_as_a_screen_takes_it();
 
-        if !written.is_written_like(&screen) || is_too_bright || !is_as_taken {
+        if is_too_bright || !is_as_taken {
             return None;
         }
 
         let lender = self.kept.get(&filling)?.attached.clone()?;
         let drawn = lender.drawn()?;
+        let recoloured = monitor
+            .way_of(Level::Screen, &written)
+            .filter(|way| way.takes(drawn.memory.format))?
+            .recoloured();
+        let would_recolour_the_pointer =
+            recoloured.is_some() && pointed.is_some() && monitor.output().recolours_the_pointer();
+
+        if would_recolour_the_pointer {
+            return None;
+        }
 
         let whole = Rect {
             size: monitor.output().size(),
             ..Rect::default()
         };
 
-        if !monitor.may_fill_with(&Spot::of(&drawn.memory, whole)) {
+        let spot = Spot::of(&drawn.memory, whole).in_colours(recoloured.as_ref());
+
+        if !monitor.may_fill_with(&spot) {
             return None;
         }
 
@@ -1306,6 +1366,7 @@ impl Graphics {
             surface: filling,
             picture,
             lender,
+            recoloured,
         })
     }
 
@@ -1967,21 +2028,42 @@ fn refuse(refused: &mut Vec<Mode>, mode: Mode, modes: &[Mode], may_another_do: b
 }
 
 fn tell_of(monitor: &Monitor, shell: &mut Shell) {
-    let layouts: &[(u32, u64)] = if monitor.takes_pictures_as_they_are() {
-        &monitor.output().taken_as_they_are
-    } else {
-        &[]
-    };
+    let raised = monitor
+        .raising()
+        .surface()
+        .and_then(|raised| shell.colours_of(raised))
+        .unwrap_or(Described::SRGB);
+    let above = monitor.way_of(Level::Above, &raised);
 
-    let above: &[(u32, u64)] = if monitor.takes_pictures_as_they_are() {
-        &monitor.output().taken_above
-    } else {
-        &[]
-    };
-
-    shell.shows_as_they_are(monitor.name(), layouts);
-    shell.shows_above(monitor.name(), above);
+    tell_what_fills(monitor, shell);
+    shell.shows_above(
+        monitor.name(),
+        taken_of(&monitor.output().taken_above, above.as_ref()),
+    );
     shell.shows_colours(monitor.name(), monitor.described());
+}
+
+fn tell_what_fills(monitor: &Monitor, shell: &mut Shell) {
+    let written = shell
+        .what_fills(&monitor.stage.of)
+        .and_then(|filling| shell.colours_of(filling))
+        .unwrap_or(Described::SRGB);
+    let way = monitor.way_of(Level::Screen, &written);
+
+    shell.shows_as_they_are(
+        monitor.name(),
+        taken_of(&monitor.output().taken_as_they_are, way.as_ref()),
+    );
+}
+
+fn taken_of<'a>(
+    layouts: &'a [(u32, u64)],
+    way: Option<&'a Way>,
+) -> impl Iterator<Item = (u32, u64)> + Clone + 'a {
+    layouts
+        .iter()
+        .copied()
+        .filter(move |(format, _)| way.is_some_and(|way| way.takes(*format)))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -1,5 +1,7 @@
 use std::{io, path::PathBuf};
 
+use vde_color::NoPlan;
+
 pub type Result<T> = std::result::Result<T, Error>;
 
 #[derive(Debug, thiserror::Error)]
@@ -54,6 +56,16 @@ pub enum Error {
     },
     #[error("{} did not keep the colour table of a screen", path.display())]
     Table {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+    #[error("a plane of the screen cannot change colours")]
+    NoPipeline,
+    #[error("no plane of the screen makes the colours right")]
+    Plan(#[source] NoPlan),
+    #[error("{} did not keep how a plane changes colours", path.display())]
+    Pipeline {
         path: PathBuf,
         #[source]
         source: io::Error,

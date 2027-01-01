@@ -127,6 +127,7 @@ cosmic-text = { version = "0.19.0", default-features = false, features = ["std",
 crc32fast = { version = "1.5.6", default-features = false, features = ["std"] }
 crypto-bigint = { version = "0.7.12", default-features = false, features = ["zeroize"] }
 drm = { version = "0.15.0", default-features = false }
+drm-ffi = { version = "0.9.1", default-features = false }
 encoding_rs = { version = "0.8.44", default-features = false, features = ["alloc"] }
 evdev = { version = "0.13.2", default-features = false }
 flate2 = { version = "1.2.0", default-features = false, features = ["rust_backend"] }

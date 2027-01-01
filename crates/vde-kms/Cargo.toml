@@ -9,8 +9,10 @@ doctest = false
 
 [dependencies]
 drm.workspace = true
+drm-ffi.workspace = true
 rustix.workspace = true
 thiserror.workspace = true
+vde-color.workspace = true
 vde-core.workspace = true
 
 [lints]

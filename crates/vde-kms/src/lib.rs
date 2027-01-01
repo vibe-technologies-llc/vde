@@ -6,6 +6,9 @@ mod node;
 mod output;
 mod pairing;
 mod picture;
+mod pipeline;
+#[cfg(test)]
+mod readback;
 mod stacking;
 mod timeline;
 
@@ -15,7 +18,8 @@ pub use crate::{
     card::{A_FLIP_COMES_WITHIN, Card, Connector, Flip, Found, Mode, cards},
     error::{Error, Result},
     glow::Glow,
-    output::{ColourRange, Laid, Layers, Output, Pointing, Raised},
+    output::{ColourRange, Laid, Layers, Level, Output, Pointing, Raised},
     picture::Picture,
+    pipeline::Pipeline,
     timeline::{Timeline, Timelines},
 };

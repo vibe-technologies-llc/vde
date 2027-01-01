@@ -10,6 +10,7 @@ doctest = false
 [dependencies]
 rustix.workspace = true
 thiserror.workspace = true
+vde-color.workspace = true
 vde-core.workspace = true
 vde-input.workspace = true
 vde-kms.workspace = true

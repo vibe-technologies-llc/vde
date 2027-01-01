@@ -7,9 +7,10 @@ use std::{
 };
 
 use rustix::fs::stat;
+use vde_color::Conversion;
 use vde_core::{DeviceNumber, DmaBuf, Point, Rect, Size};
 use vde_input::ScreenWindow;
-pub use vde_kms::{ColourRange, Connector, Glow, Mode, Timeline, Timelines};
+pub use vde_kms::{ColourRange, Connector, Glow, Level, Mode, Timeline, Timelines};
 use wayland_client::protocol::wl_buffer::WlBuffer;
 use wayland_protocols::wp::linux_dmabuf::zv1::client::zwp_linux_buffer_params_v1::Flags;
 
@@ -32,6 +33,8 @@ pub enum Error {
     Format { format: u32 },
     #[error("a window has nothing above the rest")]
     NoPlaneAbove,
+    #[error("a window does not change colours")]
+    NoPipeline,
     #[error("a window shows nothing before the desktop is ready for it")]
     NeverAtOnce,
 }
@@ -45,9 +48,12 @@ pub struct Found {
 
 pub struct Picture(WlBuffer);
 
+pub enum Pipeline {}
+
 #[derive(Clone, Copy)]
 pub struct Laid<'a> {
     pub picture: &'a Picture,
+    pub pipeline: Option<&'a Rc<Pipeline>>,
     pub ready: Option<BorrowedFd<'a>>,
     pub changed: &'a [Rect],
 }
@@ -271,6 +277,18 @@ impl Output {
         false
     }
 
+    pub const fn changes_colours(&self, _: Level) -> bool {
+        false
+    }
+
+    pub const fn pipeline(&self, _: Level, _: &Conversion, _: f64) -> Result<Pipeline> {
+        Err(Error::NoPipeline)
+    }
+
+    pub const fn recolours_the_pointer(&self) -> bool {
+        false
+    }
+
     pub const fn largest_pointer(&self) -> Option<Size> {
         None
     }
@@ -322,7 +340,7 @@ impl Output {
 
     pub const fn forgets_the_table(&mut self) {}
 
-    pub const fn takes_the_table_off(&mut self) -> Result<()> {
+    pub const fn leaves_no_colours(&mut self) -> Result<()> {
         Ok(())
     }
 
@@ -371,7 +389,7 @@ impl Output {
         false
     }
 
-    pub const fn has_only_the_picture_to_change(&self, _: &Picture) -> bool {
+    pub const fn has_only_the_picture_to_change(&self, _: Laid<'_>) -> bool {
         self.is_lit
     }
 

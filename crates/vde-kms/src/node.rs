@@ -1,6 +1,6 @@
 use std::{
     collections::HashMap,
-    ffi::CStr,
+    ffi::{CStr, CString},
     io,
     os::fd::{AsFd, BorrowedFd, OwnedFd},
     path::PathBuf,
@@ -79,20 +79,51 @@ impl Properties {
     }
 
     pub fn choice(&self, node: &Node, name: &str, wanted: &CStr) -> Option<u64> {
-        let (property, _) = self.known.get(name)?;
-        let told = node.get_property(*property).ok()?;
-        let ValueType::Enum(choices) = told.value_type() else {
-            return None;
-        };
+        let choices = self.choices(node, name);
 
         chosen_from(
             choices
+                .iter()
+                .map(|(name, value)| (name.as_c_str(), *value)),
+            wanted,
+        )
+    }
+
+    pub fn choices(&self, node: &Node, name: &str) -> Vec<(CString, u64)> {
+        let told = self
+            .known
+            .get(name)
+            .and_then(|(property, _)| node.get_property(*property).ok());
+
+        match told.as_ref().map(property::Info::value_type) {
+            Some(ValueType::Enum(choices)) => choices
                 .values()
                 .1
                 .iter()
-                .map(|choice| (choice.name(), choice.value())),
-            wanted,
-        )
+                .map(|choice| (choice.name().to_owned(), choice.value()))
+                .collect(),
+
+            _ => Vec::new(),
+        }
+    }
+
+    pub fn chosen(&self, node: &Node, name: &str) -> Option<CString> {
+        let now = self.value(name);
+
+        self.choices(node, name)
+            .into_iter()
+            .find(|(_, value)| *value == now)
+            .map(|(name, _)| name)
+    }
+
+    pub fn written(
+        &self,
+        name: &str,
+        value: u64,
+    ) -> Option<(RawResourceHandle, property::Handle, u64)> {
+        let (property, _) = self.known.get(name)?;
+
+        Some((self.object, *property, value))
     }
 
     pub fn range(&self, node: &Node, name: &str) -> Option<(u64, u64)> {

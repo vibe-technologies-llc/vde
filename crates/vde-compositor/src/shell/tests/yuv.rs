@@ -222,7 +222,8 @@ fn a_program_is_offered_both_ways_to_write_yuv_but_never_to_show_them_as_they_ar
 
     assert_eq!(program.heard.told, told);
 
-    desk.shell.shows_as_they_are("DP-1", &as_they_are);
+    desk.shell
+        .shows_as_they_are("DP-1", as_they_are.into_iter());
 
     let pane = program.opened(&mut desk, 10, 10);
 

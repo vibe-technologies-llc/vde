@@ -2,7 +2,7 @@ use std::{collections::VecDeque, mem, time::Duration};
 
 use vde_core::{DmaBuf, Rect, Size};
 
-use crate::{monitor::Course, shell::SurfaceId};
+use crate::{monitor::Course, planned::Planned, shell::SurfaceId};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Spot {
@@ -10,6 +10,7 @@ pub struct Spot {
     pub modifier: u64,
     pub pixels: Size,
     pub area: Rect,
+    pub recoloured: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -98,6 +99,14 @@ impl Spot {
             modifier: memory.modifier,
             pixels: memory.size,
             area,
+            recoloured: None,
+        }
+    }
+
+    pub fn in_colours(self, recoloured: Option<&Planned>) -> Self {
+        Self {
+            recoloured: recoloured.map(|recoloured| recoloured.number),
+            ..self
         }
     }
 }
@@ -151,8 +160,8 @@ impl Refusals {
 
     pub fn may_fill_with(&self, whole: &Spot, is_lit: bool) -> bool {
         match Fit::of(whole.pixels, whole.area.size) {
-            Fit::PixelForPixel => true,
-            Fit::Scaled => is_lit && !self.contains(whole),
+            Fit::PixelForPixel if whole.recoloured.is_none() => true,
+            Fit::PixelForPixel | Fit::Scaled => is_lit && !self.contains(whole),
             Fit::Otherwise => false,
         }
     }
@@ -262,7 +271,7 @@ impl<Lent: Clone> Raising<Lent> {
         self.is_given_up
     }
 
-    fn latest(&self) -> Option<&Up<Lent>> {
+    pub fn latest(&self) -> Option<&Up<Lent>> {
         self.comes.as_ref().unwrap_or(&self.shown).as_ref()
     }
 
@@ -440,6 +449,7 @@ mod tests {
             modifier: DmaBuf::LINEAR,
             pixels: area.size,
             area,
+            recoloured: None,
         }
     }
 
@@ -659,6 +669,10 @@ mod tests {
         }));
         assert!(is_asked(Spot {
             pixels: SCREEN,
+            ..refused
+        }));
+        assert!(is_asked(Spot {
+            recoloured: Some(1),
             ..refused
         }));
         assert!(!is_asked(refused));
@@ -1066,6 +1080,30 @@ mod tests {
             &Spot {
                 modifier: 7,
                 ..scaled
+            },
+            true
+        ));
+    }
+
+    #[test]
+    fn a_picture_in_other_colours_is_tried_only_on_a_lit_screen_that_has_not_refused_them() {
+        let mut refusals = Refusals::new();
+        let recoloured = Spot {
+            recoloured: Some(1),
+            ..filling(1920, 1080)
+        };
+
+        assert!(!refusals.may_fill_with(&recoloured, false));
+        assert!(refusals.may_fill_with(&recoloured, true));
+
+        refusals.remembers(recoloured);
+
+        assert!(!refusals.may_fill_with(&recoloured, true));
+        assert!(refusals.may_fill_with(&filling(1920, 1080), true));
+        assert!(refusals.may_fill_with(
+            &Spot {
+                recoloured: Some(2),
+                ..recoloured
             },
             true
         ));

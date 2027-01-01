@@ -45,7 +45,11 @@ fn done() -> Result<()> {
         Task::Nested => nested::shown(&program),
         Task::Vm => vm::shown(&program),
         Task::VmLogin => vm::logged_in(),
-        Task::VmTest => vm::tested(),
+
+        Task::VmTest => {
+            run::lay_the_tests_of_the_planes(&vm::programs()?).and_then(|()| vm::tested())
+        }
+
         Task::DrivesTest => drives::tested(),
         Task::Pack => pack::packed(program.first().map(String::as_str)),
         Task::Emoji => emoji::made(program.first().map(String::as_str)),

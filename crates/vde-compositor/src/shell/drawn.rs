@@ -399,13 +399,24 @@ impl Dispatch<ZwpLinuxDmabufFeedbackV1, ()> for Shell {
 }
 
 impl Shell {
-    pub fn shows_as_they_are(&mut self, screen: &str, layouts: &[(u32, u64)]) {
-        self.shown_as_they_are
-            .insert(screen.to_owned(), layouts.to_vec());
+    pub fn shows_as_they_are(
+        &mut self,
+        screen: &str,
+        layouts: impl Iterator<Item = (u32, u64)> + Clone,
+    ) {
+        if is_told_anew(&mut self.shown_as_they_are, screen, layouts) {
+            let filling = self.filling.get(screen).copied();
+
+            self.advise(|known| Some(known) == filling);
+        }
     }
 
-    pub fn shows_above(&mut self, screen: &str, layouts: &[(u32, u64)]) {
-        self.shown_above.insert(screen.to_owned(), layouts.to_vec());
+    pub fn shows_above(&mut self, screen: &str, layouts: impl Iterator<Item = (u32, u64)> + Clone) {
+        if is_told_anew(&mut self.shown_above, screen, layouts) {
+            let raised = self.raised.get(screen).copied();
+
+            self.advise(|known| Some(known) == raised);
+        }
     }
 
     pub fn may_be_raised(&mut self, screen: &str, surface: SurfaceId) {
@@ -616,4 +627,20 @@ impl Dispatch<ZwpLinuxBufferParamsV1, Arc<Gpu>> for Shell {
     fn destroyed(shell: &mut Self, _: ClientId, raw: &ZwpLinuxBufferParamsV1, _: &Arc<Gpu>) {
         shell.assembled.remove(raw);
     }
+}
+
+fn is_told_anew(
+    told: &mut HashMap<String, Vec<(u32, u64)>>,
+    screen: &str,
+    layouts: impl Iterator<Item = (u32, u64)> + Clone,
+) -> bool {
+    let is_known = told
+        .get(screen)
+        .is_some_and(|known| known.iter().copied().eq(layouts.clone()));
+
+    if !is_known {
+        told.insert(screen.to_owned(), layouts.collect());
+    }
+
+    !is_known
 }

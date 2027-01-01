@@ -26,7 +26,16 @@ layout=$(. /etc/vconsole.conf 2> /dev/null; echo "${XKBLAYOUT:-${KEYMAP%%-*}}")
 modprobe -a overlay virtio_gpu
 
 if [ "$task" = test ]; then
-    modprobe vkms
+    modprobe vkms enable_overlay=1 enable_plane_pipeline=1 enable_writeback=1
+
+    name="a card's planes show pictures in the colours of the screen"
+
+    if "$programs/vm-planes" --ignored --test-threads=1 --nocapture a_picture_ > /dev/ttyS0 2>&1; then
+        echo "vm: ok      $name" > /dev/ttyS1
+    else
+        echo "vm: FAILED  $name" > /dev/ttyS1
+        sleep 10
+    fi
 fi
 
 packaging=$scripts/../../../packaging

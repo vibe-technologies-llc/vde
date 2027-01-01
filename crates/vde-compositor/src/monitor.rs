@@ -1,5 +1,6 @@
 use std::{
     borrow::Cow,
+    cell::RefCell,
     collections::BTreeMap,
     mem,
     os::fd::{AsFd, BorrowedFd, OwnedFd},
@@ -8,7 +9,9 @@ use std::{
     time::Duration,
 };
 
-use vde_color::{Calibration, Described, Display, Filter, Measured, Primaries};
+use vde_color::{
+    Calibration, Conversion, Described, Display, Filter, Measured, Primaries, half_a_step_of,
+};
 use vde_config::{Allowed, ColourRange, Screen as Wished, Stands, Varies};
 use vde_core::{Rect, Rgba, Scale, Size, Turn};
 use vde_edid::HdrLight;
@@ -20,7 +23,8 @@ use crate::{
     error::{Error, Result},
     fineness::{Fineness, Offered},
     images::Images,
-    outside::kms::{self, Crtc, Glow, Laid, Layers, Output, Picture, Pointing, Raised},
+    outside::kms::{self, Crtc, Glow, Laid, Layers, Level, Output, Picture, Pointing, Raised},
+    planned::{Planned, Plans, Way},
     raised::{Pace, Raise, Raising, Refusals, Spot, Up},
     rhythm::Rhythm,
     screen::Screen,
@@ -213,6 +217,21 @@ pub struct AsItIs {
     pub surface: SurfaceId,
     pub picture: Rc<Picture>,
     pub lender: Rc<Attached>,
+    pub recoloured: Option<Planned>,
+}
+
+impl AsItIs {
+    fn laid(&self) -> Laid<'_> {
+        Laid {
+            picture: &self.picture,
+            pipeline: self
+                .recoloured
+                .as_ref()
+                .map(|recoloured| &recoloured.through),
+            ready: None,
+            changed: &[],
+        }
+    }
 }
 
 pub enum Whole<'a> {
@@ -286,6 +305,7 @@ pub struct Monitor {
     variable: Option<Refresh>,
     varies: Varies,
     filled: Option<Filling>,
+    filled_in: Option<Described>,
     tears: bool,
     refused_at_once: u8,
     varies_now: Option<bool>,
@@ -319,6 +339,7 @@ pub struct Monitor {
     patience: Patience,
     raising: Raising<AsItIs>,
     refused_whole: Refusals,
+    plans: RefCell<Plans>,
     is_the_raised_stale: bool,
     patience_with_the_raised: Patience,
     output: Output,
@@ -471,6 +492,7 @@ impl Monitor {
             variable: Some(screen.refresh).filter(|refresh| refresh.varies()),
             varies: wished.varies,
             filled: None,
+            filled_in: None,
             tears: wished.tears,
             refused_at_once: 0,
             varies_now: None,
@@ -504,6 +526,7 @@ impl Monitor {
             patience: Patience::default(),
             raising: Raising::new(),
             refused_whole: Refusals::new(),
+            plans: RefCell::default(),
             is_the_raised_stale: false,
             patience_with_the_raised: Patience::default(),
             output,
@@ -602,7 +625,11 @@ impl Monitor {
     }
 
     fn is_known_to_need_drawing(&self) -> bool {
-        self.is_stale && (self.filled.is_none() || !self.takes_pictures_as_they_are())
+        let may_show_what_fills = self
+            .filled_in
+            .is_some_and(|written| self.way_of(Level::Screen, &written).is_some());
+
+        self.is_stale && !may_show_what_fills
     }
 
     pub fn starts(&mut self, now: Duration) -> Option<Duration> {
@@ -830,13 +857,75 @@ impl Monitor {
         self.drawn_display().room()
     }
 
-    pub fn takes_pictures_as_they_are(&self) -> bool {
-        let has_table = self.table_length().is_some();
+    fn lets_pictures_through(&self) -> bool {
+        self.turn == Turn::Upright && self.filter_to_draw().is_none() && self.glass.is_none()
+    }
 
-        self.turn == Turn::Upright
-            && self.colouring.takes_pictures_as_written(has_table)
-            && self.filter_to_draw().is_none()
-            && self.glass.is_none()
+    fn takes_pictures_as_written(&self) -> bool {
+        self.colouring
+            .takes_pictures_as_written(self.table_length().is_some())
+    }
+
+    fn may_take_any(&self, level: Level) -> bool {
+        self.lets_pictures_through()
+            && (self.takes_pictures_as_written() || self.output.changes_colours(level))
+    }
+
+    pub fn way_of(&self, level: Level, written: &Described) -> Option<Way> {
+        if !self.may_take_any(level) {
+            return None;
+        }
+
+        if self.takes_pictures_as_written() && written.is_written_like(&self.described()) {
+            return Some(Way::AsWritten);
+        }
+
+        if !self.output.changes_colours(level) {
+            return None;
+        }
+
+        let bits = self.bits_it_is_drawn_in();
+        let conversion = Conversion::between(written, &self.drawn_display()).ok()?;
+
+        self.plans
+            .borrow_mut()
+            .for_the(level, conversion, bits, |conversion| {
+                self.output
+                    .pipeline(level, conversion, half_a_step_of(bits))
+                    .inspect_err(|error| {
+                        tracing::debug!(
+                            screen = self.name(),
+                            ?level,
+                            error = error as &dyn std::error::Error,
+                            "a program's picture is drawn for its colours"
+                        );
+                    })
+                    .ok()
+            })
+            .map(Way::Recoloured)
+    }
+
+    fn bits_it_is_drawn_in(&self) -> u32 {
+        match self.fineness.depth(self.colouring.display.is_hdr()) {
+            Depth::Eight => 8,
+            Depth::Ten | Depth::Half => 10,
+        }
+    }
+
+    pub fn recolours(&self, pointed: Option<&Pointed>) -> bool {
+        let Some(pointed) = pointed.filter(|_| self.output.recolours_the_pointer()) else {
+            return false;
+        };
+
+        let is_recoloured_beneath = self
+            .what_fills_the_plane()
+            .is_some_and(|theirs| theirs.recoloured.is_some());
+        let is_recoloured_above = self
+            .raising
+            .latest()
+            .is_some_and(|up| up.lent.recoloured.is_some() && up.spot.area.meets(&pointed.area));
+
+        is_recoloured_beneath || is_recoloured_above
     }
 
     pub fn is_seen_through(&mut self, glass: Option<Glass>) -> bool {
@@ -844,11 +933,11 @@ impl Monitor {
             return false;
         }
 
-        let took_them_as_they_are = self.takes_pictures_as_they_are();
+        let let_them_through = self.lets_pictures_through();
 
         self.glass = glass;
         self.has_changed();
-        took_them_as_they_are != self.takes_pictures_as_they_are()
+        let_them_through != self.lets_pictures_through()
     }
 
     pub fn filter(&mut self, filter: Filter) -> bool {
@@ -856,7 +945,7 @@ impl Monitor {
             return false;
         }
 
-        let took_them_as_they_are = self.takes_pictures_as_they_are();
+        let let_them_through = self.lets_pictures_through();
         let drawn = self.filter_to_draw();
 
         self.filter = filter;
@@ -868,7 +957,7 @@ impl Monitor {
             self.has_changed_over_the_pictures();
         }
 
-        took_them_as_they_are != self.takes_pictures_as_they_are()
+        let_them_through != self.lets_pictures_through()
     }
 
     pub fn takes_otherwise(&mut self) -> bool {
@@ -959,12 +1048,13 @@ impl Monitor {
         self.has_changed();
     }
 
-    pub fn is_filled(&mut self, filled: Option<Filling>) {
+    pub fn is_filled(&mut self, filled: Option<Filling>, written: Option<Described>) {
         if self.filled != filled {
             self.refused_at_once = 0;
         }
 
         self.filled = filled;
+        self.filled_in = written;
         self.choose_a_refresh();
     }
 
@@ -1035,7 +1125,7 @@ impl Monitor {
             && self.output.is_lit()
             && !self.raising.is_given_up()
             && !self.rhythm.is_in_haste()
-            && self.takes_pictures_as_they_are()
+            && self.may_take_any(Level::Above)
     }
 
     pub const fn raising(&self) -> &Raising<AsItIs> {
@@ -1048,15 +1138,9 @@ impl Monitor {
         theirs: &AsItIs,
         (pace, now): (&Pace, Duration),
     ) -> bool {
-        let laid = Laid {
-            picture: &theirs.picture,
-            ready: None,
-            changed: &[],
-        };
-
         self.raising
             .may_raise(theirs.surface, spot, (pace, now), || {
-                self.output.would_raise(laid, spot.area)
+                self.output.would_raise(theirs.laid(), spot.area)
             })
     }
 
@@ -1065,43 +1149,42 @@ impl Monitor {
             .may_fill_with(whole, self.output.is_lit())
     }
 
-    pub fn scaled_spot(&self, theirs: &AsItIs) -> Option<Spot> {
+    pub fn spot_to_ask(&self, theirs: &AsItIs) -> Option<Spot> {
         let area = Rect {
             size: self.output.size(),
             ..Rect::default()
         };
         let drawn = theirs.lender.drawn()?;
 
-        (drawn.memory.size != area.size).then(|| Spot::of(&drawn.memory, area))
+        let spot = Spot::of(&drawn.memory, area).in_colours(theirs.recoloured.as_ref());
+
+        (spot.pixels != area.size || spot.recoloured.is_some()).then_some(spot)
     }
 
     pub fn takes_whole(&mut self, theirs: &AsItIs) -> bool {
-        let Some(spot) = self.scaled_spot(theirs) else {
+        let Some(spot) = self.spot_to_ask(theirs) else {
             return true;
         };
 
-        if self.scaled_on_the_plane() == Some(spot) {
+        if self.asked_for_on_the_plane() == Some(spot) {
             return true;
         }
 
-        let laid = Laid {
-            picture: &theirs.picture,
-            ready: None,
-            changed: &[],
-        };
-
         self.refused_whole
-            .asks(spot, || self.output.would_fill(laid))
+            .asks(spot, || self.output.would_fill(theirs.laid()))
     }
 
-    fn scaled_on_the_plane(&self) -> Option<Spot> {
-        let theirs = match &self.comes {
+    const fn what_fills_the_plane(&self) -> Option<&AsItIs> {
+        match &self.comes {
             Some(Comes::AsItIs(theirs)) => Some(theirs),
             Some(Comes::Drawn) => None,
             None => self.shown.as_ref(),
-        };
+        }
+    }
 
-        theirs.and_then(|theirs| self.scaled_spot(theirs))
+    fn asked_for_on_the_plane(&self) -> Option<Spot> {
+        self.what_fills_the_plane()
+            .and_then(|theirs| self.spot_to_ask(theirs))
     }
 
     pub const fn is_whole_without_the_pointer(&self, pointed: Option<&Pointed>) -> bool {
@@ -1113,11 +1196,12 @@ impl Monitor {
         }
     }
 
-    pub const fn needs_the_whole(&self, pointed: Option<&Pointed>) -> bool {
+    pub fn needs_the_whole(&self, pointed: Option<&Pointed>) -> bool {
         self.is_stale
             || self.holds_the_pointer
             || !self.output.is_lit()
             || !self.is_whole_without_the_pointer(pointed)
+            || self.recolours(pointed)
     }
 
     pub const fn output(&self) -> &Output {
@@ -1304,16 +1388,18 @@ impl Monitor {
             _ => &[],
         };
 
-        let picture = match &whole {
-            Some(Whole::AsItIs(theirs)) => Some(&*theirs.picture),
-            Some(Whole::Drawn(_) | Whole::DrawnBefore) => Some(self.easel.picture(place)?),
+        let laid = match &whole {
+            Some(Whole::AsItIs(theirs)) => Some(theirs.laid()),
+
+            Some(Whole::Drawn(_) | Whole::DrawnBefore) => Some(Laid {
+                picture: self.easel.picture(place)?,
+                pipeline: None,
+                ready: self.drawing.as_ref().map(AsFd::as_fd),
+                changed,
+            }),
+
             None => None,
         };
-        let laid = picture.map(|picture| Laid {
-            picture,
-            ready: self.drawing.as_ref().map(AsFd::as_fd),
-            changed,
-        });
         let pointing = self
             .above
             .as_ref()
@@ -1325,11 +1411,7 @@ impl Monitor {
             Raise::Nothing => Raised::Nowhere,
 
             Raise::Picture(Up { spot, lent, .. }) => Raised::At {
-                laid: Laid {
-                    picture: &lent.picture,
-                    ready: None,
-                    changed: &[],
-                },
+                laid: lent.laid(),
                 area: spot.area,
             },
         };
@@ -1340,7 +1422,7 @@ impl Monitor {
         let tried_at_once = laid
             .filter(|laid| {
                 self.rhythm.is_in_haste()
-                    && self.output.has_only_the_picture_to_change(laid.picture)
+                    && self.output.has_only_the_picture_to_change(*laid)
                     && matches!(pointing, Pointing::AsBefore)
                     && matches!(raised, Raised::AsBefore)
             })
@@ -1372,7 +1454,7 @@ impl Monitor {
             Err(error) if error.is_for_want_of_the_screen() => return Err(error.into()),
 
             Err(_) if let Some(Whole::AsItIs(theirs)) = &whole => {
-                if let Some(spot) = self.scaled_spot(theirs) {
+                if let Some(spot) = self.spot_to_ask(theirs) {
                     self.refused_whole.remembers(spot);
                 }
 
@@ -1381,12 +1463,12 @@ impl Monitor {
 
             Err(error)
                 if whole.is_none()
-                    && let Some(spot) = self.scaled_on_the_plane() =>
+                    && let Some(spot) = self.asked_for_on_the_plane() =>
             {
                 tracing::debug!(
                     screen = self.name(),
                     error = &error as &dyn std::error::Error,
-                    "a program's picture is not scaled by the screen's plane"
+                    "a program's picture does not stay on the screen's plane"
                 );
                 self.refused_whole.remembers(spot);
                 self.is_stale = true;
@@ -1862,11 +1944,11 @@ impl Drop for Monitor {
         self.waiting.was_never_shown(now());
         self.waiting_ahead.was_never_shown(now());
 
-        if let Err(error) = self.output.takes_the_table_off() {
+        if let Err(error) = self.output.leaves_no_colours() {
             tracing::debug!(
                 screen = self.name(),
                 error = &error as &dyn std::error::Error,
-                "the warm colours stay on a screen that is let go of"
+                "the colours stay on a screen that is let go of"
             );
         }
     }

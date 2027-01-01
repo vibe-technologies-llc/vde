@@ -1425,6 +1425,7 @@ vde-compositor        bin
   ├── vde-wm              windows and menus, their order and their places; no Wayland, no GPU
   ├── vde-kin             who began a process: the session, a program of ours, or another
   ├── vde-kms             cards, connectors, modes, and what is shown on them
+  │     └── vde-color         (above)
   ├── vde-nested          windows of another desktop in place of screens, for trying VDE; never in a usual build
   ├── vde-input           input devices
   ├── vde-seat            the session's right to the devices, from logind, and to go before others, from RealtimeKit
@@ -2236,8 +2237,23 @@ keys from the keyboard.
   screen goes dark for them, and take the old ones' place last. Where any step fails, what was corrected already is put back, so
   the screen goes on showing the old colours, and only those.
 - **The last step knows the display.** `Display::correction` takes the working space to the primaries the EDID
-  or a measured profile gives, and `Transfer` encodes by its curve. It runs once, in one shader, or in the display
-  hardware where the plane or CRTC can do it *(open)*. A test holds the shader to what `vde-color` says.
+  or a measured profile gives, and `Transfer` encodes by its curve. It runs once, in one shader, or for a program's picture in the plane
+  it lies on. A test holds the shader to what `vde-color` says.
+- **A plane makes the same correction or none** (`chain.rs`). Linux lets a plane turn its picture through a chain of steps, `COLOR_PIPELINE`:
+  curves known by name, tables, a matrix for light, a multiplier. `vde-color` knows nothing of KMS. It is told what each step can do, plans the way
+  from the signal into light, through the matrix and out again, and passes every other step by. Then it runs the plan as the hardware would,
+  with the points and the straight lines of each table and the matrix as the kernel keeps it, over some 11,000 colours, and compares with the exact
+  correction. More than half a step off, of eight bits or of ten as the screen is drawn, and there is no plan: no plan, no plane, and the
+  picture is drawn.
+  - Of the ways out of light the exact curve goes first, then a curve with the table after it put right for the screen (a gamma of its own, a
+    profile, a calibration no table of the card holds), then a table alone. A table over light alone is too coarse near black: with 4096 points
+    it is more than a step off, and Intel's of 32 points more than ten. So AMD's planes hold it where they have a 3D table, which itself
+    is passed by, and Intel's do not.
+  - What is not planned: a picture that has to be rolled off, light itself and half floats, which go past the ends, HLG, whose channels depend on each
+    other, YUV, and colours past the corners of the screen. Nobody says what a curve does with light below nothing, and `vkms` wraps it around.
+  - The last table of the screen comes after its planes, so the night light and a calibration in it hold for both ways alike.
+  - The steps of the CRTC (`DEGAMMA_LUT`, `CTM`) are not used. They would change the pointer and all else on that screen too, which is drawn
+    in the screen's own colours already, and they share the table with the night light. They are set to nothing as a screen is lit.
 - **An EDID is not trusted, it is checked.** Many are wrong. One that is damaged, or whose colours no panel
   could have, is taken for sRGB, and `Assumption` says why, so that `doctor` and the settings can show it. One that says no gamma
   has 2.2.
@@ -2362,10 +2378,18 @@ keys from the keyboard.
   beat is kept until something else fills the screen.
 - **Nothing is drawn when nothing changed**, and only on the screens where something did. What lies below a window that
   fills a screen, or was put away, changes nothing there.
-- **What fills a screen is shown as it is**, without being drawn again, where its colours are already written as the screen reads them and the plane
-  can read it. Its program is told which layouts those are. A picture the plane refuses is drawn as any other, and so is a film that is said to be
+- **What fills a screen is shown as it is**, without being drawn again, where its colours are already written as the screen reads them, or the plane
+  can make them so, and the plane can read it. Its program is told which layouts those are. A picture the plane refuses is drawn as any other, and so is a film that is said to be
   brighter than the screen, to be rolled off, unless its program wants its pictures at once as games do. Nothing is shown as it is past a correction
-  it needs: a chosen white, with HDR too, or a calibration the card's table cannot hold.
+  it needs and the plane cannot make, nor through a filter for the eyes or the magnifier.
+  - A plan (`planned.rs`) is made once for each plane, depth and change of colours, and its tables and matrix are given back with it.
+    Every commit that lays a picture says how its colours change or that they do not, so that the desktop's own pictures, which go on the same
+    plane, never pass through what was set for a program's, nor through what another desktop left. It is cleared in the commit that darkens a
+    screen and where a plane is emptied. A screen let go of with it set goes dark first. The card is asked first, as for another size, and what it refused is kept
+    with the plan. A flip that does not wait for the beat cannot change it, so the first picture in other colours goes with the beat.
+  - amdgpu sends the pointer through the plane beneath it. So on any card not known to leave it alone (Intel's and `vkms` are) a picture whose colours
+    the plane changes is drawn while the pointer is over it.
+  - The layouts a program is told are those its own colours leave it, and it is told again when they change.
   - A picture of another size, as that of a game in a lower resolution, is laid on the screen's own plane and scaled there, where its
     shape is that of the screen within a pixel, as the plane would stretch it otherwise. The card is asked first (`TEST_ONLY`), never with
     a modeset and never on a dark screen. What it refused, there or in earnest, is kept by layout and size (`Refusals`, as for the plane
@@ -2375,7 +2399,7 @@ keys from the keyboard.
     which is accepted; pictures taken of the screen are drawn as ever. A nested window scales nothing.
 - **A picture that does not fill the screen may lie on a plane of its own above the rest**, one for each screen (`raised.rs`): the largest opaque,
   upright picture of a window that lies wholly on the screen with nothing over it but the pointer on its plane, neither a line nor a round
-  corner, while nothing moves there and its colours are written as the screen reads them. It has to change often: four pictures within
+  corner, while nothing moves there and its colours are written as the screen reads them or that plane can make them so. It has to change often: four pictures within
   half a second in the same place bring it up, and only a frame drawn after two still seconds takes it down, so a still window never
   goes on and off. A game that does not wait for the beat is drawn, as such a plane always waits.
   - `vde-kms` gives every CRTC at most one overlay plane, for good, whichever screens are lit, so that screens that come and go never
@@ -2391,7 +2415,10 @@ keys from the keyboard.
     another takes its place, so that a menu over it does not have it make its buffers anew. `presentation-time` says `zero_copy` for what
     is shown as it is, on either plane, and for nothing else.
   - The commits are tried by an ignored test of `vde-kms` on any card with overlay planes that nobody uses, such as `vkms` in a
-    virtual machine (which says no `zpos`, so the test chooses the plane itself).
+    virtual machine (which says no `zpos`, so the test chooses the plane itself). Another shows a picture on either plane with its colours changed,
+    reads the screen back (`WRITEBACK_FB_ID`) and holds every pixel to half a step of eight bits from `vde-color`. `cargo xtask vm-test` runs both
+    before its session starts. `vkms` knows the curve in two pieces alone, so a picture for a reference display, which would be eight steps
+    off, is not tried there.
 - **A program whose window nobody can see is told to rest** (`suspended` of `xdg-shell` 6): put away, on a desktop that is not shown,
   off every screen, or while the screens are locked or dark or another console is shown at once, and covered by opaque windows once that has lasted a second.
   It is told otherwise in the same message that brings it back. What is filmed on its own, or shown in the list of windows or

@@ -3608,8 +3608,10 @@ name = "vde-kms"
 version = "0.1.0"
 dependencies = [
  "drm",
+ "drm-ffi",
  "rustix",
  "thiserror 2.0.30",
+ "vde-color",
  "vde-core",
 ]
 
@@ -3665,6 +3667,7 @@ version = "0.1.0"
 dependencies = [
  "rustix",
  "thiserror 2.0.30",
+ "vde-color",
  "vde-core",
  "vde-input",
  "vde-kms",

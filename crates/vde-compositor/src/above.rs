@@ -168,6 +168,7 @@ impl Above {
 
             Some(origin) => Pointing::At {
                 laid: Laid {
+                    pipeline: None,
                     picture: match next.front {
                         Half::First => &self.first,
                         Half::Second => &self.second,

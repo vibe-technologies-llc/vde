@@ -122,7 +122,7 @@ fn what_fills_a_screen_is_told_which_pictures_are_shown_as_they_are() {
     let mut program = desk.enter();
 
     desk.shell
-        .shows_as_they_are("DP-1", &[(DmaBuf::XRGB8888, DmaBuf::LINEAR)]);
+        .shows_as_they_are("DP-1", [(DmaBuf::XRGB8888, DmaBuf::LINEAR)].into_iter());
 
     let pane = program.opened(&mut desk, 10, 10);
 
@@ -152,6 +152,42 @@ fn what_fills_a_screen_is_told_which_pictures_are_shown_as_they_are() {
     settle(&mut desk);
     desk.talk(&mut program);
 
+    assert_eq!(program.heard.is_direct, [false, true, false, false]);
+}
+
+#[test]
+fn what_fills_a_screen_is_told_once_when_other_pictures_are_shown_as_they_are() {
+    const PLAIN: (u32, u64) = (DmaBuf::XRGB8888, DmaBuf::LINEAR);
+
+    let mut desk = Desk::with_a_gpu(None);
+
+    let mut program = desk.enter();
+
+    let pane = filled(&mut desk, &mut program);
+
+    program
+        .global::<ZwpLinuxDmabufV1>()
+        .get_surface_feedback(&pane.surface, &program.handle, ());
+    desk.talk(&mut program);
+
+    let first = program.heard.is_direct.clone();
+
+    desk.shell.shows_as_they_are("DP-1", [PLAIN].into_iter());
+    desk.talk(&mut program);
+
+    let told = program.heard.is_direct.clone();
+
+    desk.shell.shows_as_they_are("DP-1", [PLAIN].into_iter());
+    desk.talk(&mut program);
+
+    let told_the_same = program.heard.is_direct.clone();
+
+    desk.shell.shows_as_they_are("DP-1", [PLAIN; 0].into_iter());
+    desk.talk(&mut program);
+
+    assert_eq!(first, [false]);
+    assert_eq!(told, [false, true, false]);
+    assert_eq!(told_the_same, told);
     assert_eq!(program.heard.is_direct, [false, true, false, false]);
 }
 
@@ -354,7 +390,7 @@ fn a_picture_that_may_be_raised_is_told_its_layouts_once_until_another_takes_its
 
     assert_eq!(program.heard.is_direct, [false]);
 
-    desk.shell.shows_above("DP-1", &PLAIN);
+    desk.shell.shows_above("DP-1", PLAIN.into_iter());
 
     for _ in 0..3 {
         desk.shell.may_be_raised("DP-1", film);
