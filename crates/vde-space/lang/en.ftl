@@ -5,7 +5,6 @@ this-computer = This computer
 choose-folder = Choose folder…
 choose-folder-title = Choose a folder to inspect
 places = Places
-drives = Drives
 back = Back
 up = Go up
 rescan = Rescan

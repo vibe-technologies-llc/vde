@@ -2,19 +2,38 @@ mod painted;
 mod picture;
 mod words;
 
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread,
+    time::Duration,
+};
+
 use vde_core::Rgb;
 use vde_toolkit::{
     config::{Painted, Wall},
-    widgets::{Rect, Sketch, mixed},
+    widgets::{Entrance, Rect, Sketch, mixed, named},
 };
 
 use crate::picture::{Hung, Seen, Source};
+
+const COVERS_WITHIN: Duration = Duration::from_millis(900);
 
 #[derive(Clone, Default)]
 pub struct Scenery {
     wall: Wall,
     hung: Option<Hung>,
     keeps_colours: bool,
+    changed: u64,
+    former: Option<Former>,
+}
+
+#[derive(Clone)]
+struct Former {
+    scenery: Box<Scenery>,
+    is_covered: Arc<AtomicBool>,
 }
 
 impl Scenery {
@@ -33,17 +52,58 @@ impl Scenery {
                 (None, painted) => Some(Source::Painted(painted)),
             };
 
-            self.wall = wall.clone();
-            self.hung = source.map(|source| {
-                let hung = Hung::from(source, is_ready);
+            let is_covered = Arc::new(AtomicBool::default());
+            let covers = {
+                let is_covered = Arc::clone(&is_covered);
 
-                if self.keeps_colours {
+                move || {
+                    let goes_on = is_ready();
+
+                    thread::sleep(COVERS_WITHIN);
+                    is_covered.store(true, Ordering::Relaxed);
+                    goes_on && is_ready()
+                }
+            };
+
+            self.former = self.what_is_covered(is_covered);
+            self.wall = wall.clone();
+            self.changed += 1;
+
+            if let Some(source) = source {
+                let hung = Hung::from(source, covers);
+
+                self.hung = Some(if self.keeps_colours {
                     hung.keeping_colours()
                 } else {
                     hung
-                }
-            });
+                });
+            } else {
+                self.hung = None;
+                thread::spawn(covers);
+            }
         }
+    }
+
+    fn what_is_covered(&mut self, is_covered: Arc<AtomicBool>) -> Option<Former> {
+        let former = self.former.take();
+
+        if self.changed == 0 {
+            return None;
+        }
+
+        let scenery = match former {
+            Some(former) if !self.is_there() => former.scenery,
+            _ => Box::new(self.clone()),
+        };
+
+        Some(Former {
+            scenery,
+            is_covered,
+        })
+    }
+
+    fn is_there(&self) -> bool {
+        self.hung.as_ref().is_none_or(Hung::is_there)
     }
 
     pub const fn is_of_the_theme(&self) -> bool {
@@ -55,6 +115,21 @@ impl Scenery {
     }
 
     pub fn draw(&self, screen: Rect, on: &mut Sketch<'_>) {
+        let former = self
+            .former
+            .as_ref()
+            .filter(|former| !former.is_covered.load(Ordering::Relaxed));
+
+        if let Some(former) = former {
+            former.scenery.draw(screen, on);
+        }
+
+        on.enter(Entrance::Of(named(("scenery", self.changed))), (0.0, 0.0));
+        self.draw_what_hangs(screen, on);
+        on.entered();
+    }
+
+    fn draw_what_hangs(&self, screen: Rect, on: &mut Sketch<'_>) {
         match self.hung.as_ref().map(|hung| hung.seen(screen)) {
             Some(Seen::Whole(picture)) => {
                 on.fill(screen, on.wear.floor, 0.0);
@@ -62,7 +137,11 @@ impl Scenery {
             }
 
             Some(Seen::NotYet) => {}
-            Some(Seen::Broken) | None => draw_the_hills(screen, on),
+
+            Some(Seen::Broken) | None => {
+                on.fill(screen, on.wear.floor, 0.0);
+                draw_the_hills(screen, on);
+            }
         }
     }
 }
@@ -87,5 +166,69 @@ fn draw_the_hills(screen: Rect, on: &mut Sketch<'_>) {
         );
 
         on.fill(hill, mixed(wear.floor, wear.accent, share), side / 2.0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{sync::mpsc::channel, time::Duration};
+
+    use vde_toolkit::{
+        config::{Painted, Wall},
+        theme::{Appearance, Theme, Wear},
+        widgets::{Measure, Moving, Rect, Shape, Sketch},
+    };
+
+    use super::Scenery;
+
+    const PATIENCE: Duration = Duration::from_secs(10);
+    const SCREEN: Rect = Rect::new(0.0, 0.0, 30.0, 20.0);
+
+    fn layers(scenery: &Scenery) -> usize {
+        let (wear, measure) = (
+            Wear::of(Theme::of(Appearance::Dark)),
+            Measure::like(1.0, 8.0, 17.0),
+        );
+
+        let mut on = Sketch::new(&wear, &measure);
+
+        scenery.draw(SCREEN, &mut on);
+        on.shapes
+            .iter()
+            .filter(|shape| matches!(shape, Shape::Moving(Moving::Enter(_))))
+            .count()
+    }
+
+    #[test]
+    fn the_former_wallpaper_stays_until_the_next_one_covers_it() {
+        let (sender, told) = channel();
+        let mut scenery = Scenery::default();
+        let shows = |scenery: &mut Scenery, painted| {
+            let sender = sender.clone();
+            let wall = Wall {
+                painted,
+                ..Wall::default()
+            };
+
+            scenery.show(&wall, move || sender.send(()).is_ok());
+        };
+
+        shows(&mut scenery, Painted::Ember);
+
+        assert_eq!(layers(&scenery), 1);
+
+        for _ in 0..2 {
+            told.recv_timeout(PATIENCE).unwrap();
+        }
+
+        shows(&mut scenery, Painted::Hills);
+
+        assert_eq!(layers(&scenery), 2);
+
+        for _ in 0..2 {
+            told.recv_timeout(PATIENCE).unwrap();
+        }
+
+        assert_eq!(layers(&scenery), 1);
     }
 }

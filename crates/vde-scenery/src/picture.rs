@@ -73,6 +73,10 @@ impl Hung {
         wall.seen.clone()
     }
 
+    pub fn is_there(&self) -> bool {
+        self.wall.lock().seen != Seen::NotYet
+    }
+
     pub fn accent(&self) -> Option<Rgb> {
         self.wall.lock().accent
     }

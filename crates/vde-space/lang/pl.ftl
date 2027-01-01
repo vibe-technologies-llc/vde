@@ -5,7 +5,6 @@ this-computer = Ten komputer
 choose-folder = Wybierz folder…
 choose-folder-title = Wybierz folder do sprawdzenia
 places = Miejsca
-drives = Dyski
 back = Wstecz
 up = W górę
 rescan = Zlicz ponownie

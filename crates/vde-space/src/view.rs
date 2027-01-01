@@ -26,6 +26,7 @@ const LIST_HEADER_HEIGHT: f32 = 36.0;
 const ROW_HEIGHT: f32 = 36.0;
 const ACTION_BAR_HEIGHT: f32 = 52.0;
 const NAV_HEIGHT: f32 = 44.0;
+const CAPTION_HEIGHT: f32 = 24.0;
 
 pub fn window(app: &SpaceApp) -> View {
     if app.own.is_in_front() {
@@ -50,84 +51,59 @@ pub fn window(app: &SpaceApp) -> View {
 }
 
 pub fn places_leaf(app: &SpaceApp) -> Leaf<Message> {
-    let mut items = Vec::new();
     let home = app.home_path().to_path_buf();
-    let home_chosen = app.root == home;
+    let drives = app.drives.iter().filter_map(|drive| {
+        let at = drive.at.as_ref()?;
+        let sign = match drive.make {
+            vde_status::Make::Stick => Icon::Usb,
+            vde_status::Make::BuiltIn | vde_status::Make::Disc => Icon::Drive,
+        };
+        let size = (drive.size > 0).then(|| sized(drive.size));
 
-    items.push(place_row(
-        "place:home",
+        Some(place(
+            sign,
+            drive.called(),
+            size,
+            app.root == *at,
+            Message::Scan(at.clone()),
+        ))
+    });
+
+    let places = std::iter::once(place(
         Icon::House,
-        words::home(),
-        String::new(),
-        home_chosen,
+        words::home().to_owned(),
+        None,
+        app.root == home,
         Message::Scan(home),
-    ));
-
-    let mounted: Vec<_> = app
-        .drives
-        .iter()
-        .filter_map(|drive| Some((drive, drive.at.as_ref()?)))
-        .collect();
-
-    if !mounted.is_empty() {
-        items.push(Element::gap(4.0));
-        items.push(rule());
-        items.push(Element::gap(4.0));
-        items.push(
-            Area {
-                around: (10.0, 2.0),
-                ..Area::of(
-                    "places-drives-head",
-                    small_bold(words::drives(), Tone::Faint),
-                )
-            }
-            .into(),
-        );
-
-        for (index, (drive, mount_path)) in mounted.iter().enumerate() {
-            let sign = match drive.make {
-                vde_status::Make::Stick => Icon::Usb,
-                vde_status::Make::BuiltIn | vde_status::Make::Disc => Icon::Drive,
-            };
-            let is_chosen = app.root == **mount_path;
-            let about = if drive.size > 0 {
-                sized(drive.size)
-            } else {
-                String::new()
-            };
-
-            items.push(place_row(
-                &format!("place:drive:{index}"),
-                sign,
-                &drive.called(),
-                about,
-                is_chosen,
-                Message::Scan((*mount_path).clone()),
-            ));
-        }
-    }
-
-    items.push(Element::gap(4.0));
-    items.push(rule());
-    items.push(Element::gap(4.0));
-    items.push(place_row(
-        "place:choose",
-        Icon::FolderOpen,
-        words::choose_folder(),
-        String::new(),
-        false,
-        Message::ChooseFolder,
-    ));
+    ))
+    .chain(drives)
+    .chain([
+        Element::Rule,
+        place(
+            Icon::FolderOpen,
+            words::choose_folder().to_owned(),
+            None,
+            false,
+            Message::ChooseFolder,
+        ),
+    ]);
 
     Leaf {
-        view: Area {
-            around: (6.0, 6.0),
-            ..Area::of("places-leaf", Element::Several(Way::Close, items))
-        }
-        .into(),
+        view: Element::column(places.collect()),
         wide: 268.0,
         tallest: 380.0,
     }
+}
+
+fn place(sign: Icon, name: String, size: Option<String>, is_chosen: bool, means: Message) -> View {
+    Element::Entry(Entry {
+        means,
+        icon: if is_chosen { Icon::Check } else { sign },
+        text: name,
+        about: String::new(),
+        chords: size.into_iter().collect(),
+        marked: None,
+    })
 }
 
 pub fn unreadable_dialog(app: &SpaceApp) -> Dialog<Message> {
@@ -176,46 +152,6 @@ pub fn unreadable_dialog(app: &SpaceApp) -> Dialog<Message> {
         tall: 320.0,
         closed: Message::ToggleUnreadable(false),
     }
-}
-
-fn place_row(
-    key: &str,
-    sign: Icon,
-    name: &str,
-    about: String,
-    is_chosen: bool,
-    means: Message,
-) -> View {
-    let tone = if is_chosen { Tone::Accent } else { Tone::Plain };
-    let mut parts = vec![
-        icon(
-            sign,
-            15.0,
-            if is_chosen { Tone::Accent } else { Tone::Faint },
-        ),
-        fill(
-            format!("{key}:name"),
-            if is_chosen {
-                bold_toned(name, tone)
-            } else {
-                plain(name)
-            },
-        ),
-    ];
-
-    if !about.is_empty() {
-        parts.push(snug(format!("{key}:about"), faint(about)));
-    }
-
-    Area {
-        around: (10.0, 0.0),
-        least: 32.0,
-        is_chosen,
-        means: Some(means),
-        told: Some(name.to_owned()),
-        ..Area::of(key, Element::row(parts))
-    }
-    .into()
 }
 
 fn nav_strip(app: &SpaceApp, current: &Node) -> View {
@@ -429,7 +365,11 @@ fn left_pane(app: &SpaceApp, current: &Node, rows: &[DisplayRow]) -> View {
     )
     .spoken(spoken);
 
-    let mut column = vec![fill("ring-canvas", ring), footer_caption(app, rows)];
+    let caption = Area {
+        least: CAPTION_HEIGHT,
+        ..Area::of("caption", footer_caption(app, rows))
+    };
+    let mut column = vec![fill("ring-canvas", ring), caption.into()];
 
     if let Some(strip) = undo_strip(app) {
         column.push(Element::gap(8.0));
@@ -473,7 +413,7 @@ fn footer_caption(app: &SpaceApp, rows: &[DisplayRow]) -> View {
             Area {
                 wide: Wide::Snug,
                 around: (8.0, 2.0),
-                least: 24.0,
+                least: CAPTION_HEIGHT,
                 means: Some(Message::ToggleUnreadable(true)),
                 told: Some(words::unreadable_title().to_owned()),
                 ..Area::of(

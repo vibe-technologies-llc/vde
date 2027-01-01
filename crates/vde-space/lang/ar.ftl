@@ -5,7 +5,6 @@ this-computer = هذا الحاسوب
 choose-folder = اختيار مجلد…
 choose-folder-title = اختيار مجلد للفحص
 places = الأماكن
-drives = الأقراص
 back = رجوع
 up = للأعلى
 rescan = إعادة العد

@@ -5,7 +5,6 @@ this-computer = Dieser Computer
 choose-folder = Ordner wählen …
 choose-folder-title = Ordner zum Prüfen wählen
 places = Orte
-drives = Laufwerke
 back = Zurück
 up = Hochgehen
 rescan = Neu zählen
