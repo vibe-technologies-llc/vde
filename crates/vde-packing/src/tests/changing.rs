@@ -12,7 +12,7 @@ use super::{InZip, everything_below, file_in_tar, gzipped, in_tar, link_in_tar, 
 use crate::{
     Change, Error, Format, Level, Packing, Reading, Unwatched, edit, list, pack_with,
     scratch::Scratch,
-    tar::{Kept, Special, TarReader, TarSort},
+    tar::{Kept, Special, TarReader, TarSort, TarWriter},
     unpack,
 };
 
@@ -60,6 +60,34 @@ fn unpacked(scratch: &Scratch, archive: &Path) -> PathBuf {
 
     unpack(archive, &out, &Reading::default()).unwrap();
     out
+}
+
+fn all_in_a_zip(bytes: &[u8]) -> Vec<(String, String)> {
+    let short = |at: usize| usize::from(u16::from_le_bytes([bytes[at], bytes[at + 1]]));
+    let long = |at: usize| short(at) | short(at + 2) << 16;
+    let text = |at: usize, length| String::from_utf8_lossy(&bytes[at..at + length]).into_owned();
+
+    let end = bytes
+        .windows(4)
+        .rposition(|four| four == b"PK\x05\x06")
+        .unwrap();
+    let mut at = long(end + 16);
+    let mut all = Vec::new();
+
+    for _ in 0..short(end + 10) {
+        let name = text(at + 46, short(at + 28));
+        let local = long(at + 42);
+        let past_the_name = local + 30 + short(local + 26);
+
+        let data = text(past_the_name + short(local + 28), long(at + 20));
+
+        assert_eq!(text(local + 30, short(local + 26)), name);
+
+        all.push((name, data));
+        at += 46 + short(at + 28) + short(at + 30) + short(at + 32);
+    }
+
+    all
 }
 
 fn adding(path: PathBuf) -> [Change; 1] {
@@ -324,6 +352,135 @@ fn holes_live_through_a_change(scratch: &Scratch, source: &Path, format: &str, r
         String::from_utf8_lossy(&listed.stdout),
         "holes.bin\nmore.txt\n"
     );
+}
+
+#[test]
+fn a_changed_zip_keeps_every_entry_of_a_name_that_is_in_it_twice() {
+    let scratch = Scratch::new("edit-twice");
+    let archive = scratch.written(
+        "a.zip",
+        &zip_of(&[
+            InZip::stored(b"x", b"oldest"),
+            InZip::stored(b"in/", b""),
+            InZip::stored(b"in/letter", b"first draft"),
+            InZip::stored(b"x", b"middle"),
+            InZip::stored(b"in/", b""),
+            InZip::stored(b"in/letter", b"last draft"),
+            InZip::stored(b"x", b"newest"),
+        ]),
+    );
+    let more = scratch.written("more.txt", b"more");
+
+    let held = |changes: &[Change]| {
+        let to = changed(&scratch, &archive, changes, None).unwrap();
+
+        all_in_a_zip(&fs::read(to).unwrap())
+    };
+    let is = |found: Vec<(String, String)>, wanted: &[(&str, &str)]| {
+        let found: Vec<_> = found
+            .iter()
+            .map(|(name, data)| (name.as_str(), data.as_str()))
+            .collect();
+
+        assert_eq!(found, wanted);
+    };
+
+    let added = held(&adding(more));
+
+    assert_eq!(added[7].0, "more.txt");
+
+    is(
+        added[..7].to_vec(),
+        &[
+            ("x", "oldest"),
+            ("in/", ""),
+            ("in/letter", "first draft"),
+            ("x", "middle"),
+            ("in/", ""),
+            ("in/letter", "last draft"),
+            ("x", "newest"),
+        ],
+    );
+
+    let renamed = Change::Rename {
+        from: "in".into(),
+        to: "löse".into(),
+    };
+    let removed = Change::Remove(vec!["x".into()]);
+
+    is(
+        held(&[renamed, removed]),
+        &[
+            ("löse/", ""),
+            ("löse/letter", "first draft"),
+            ("löse/", ""),
+            ("löse/letter", "last draft"),
+        ],
+    );
+
+    let out = unpacked(&scratch, &scratch.at("changed"));
+
+    assert_eq!(
+        fs::read_to_string(out.join("löse/letter")).unwrap(),
+        "last draft"
+    );
+}
+
+#[test]
+fn a_zip_with_a_short_name_in_it_more_often_than_can_be_told_apart_is_not_changed() {
+    let scratch = Scratch::new("edit-often");
+    let archive = scratch.written("a.zip", &zip_of(&vec![InZip::stored(b"x", b"data"); 40]));
+
+    let error = changed(&scratch, &archive, &[], None).unwrap_err();
+
+    assert!(matches!(error, Error::CannotEdit { .. }), "{error:?}");
+    assert!(!scratch.at("changed").exists());
+}
+
+#[test]
+fn an_edited_tar_keeps_what_is_said_for_all_its_files_and_what_is_added_is_not_taken_for_one() {
+    let scratch = Scratch::new("edit-for-all");
+    let records = b"22 comment=5f3a9c1e77\n17 uname=builder\n20 mtime=1234567890\n";
+    let mut tar = TarWriter::new(Vec::new());
+
+    for (entry, data) in [file_in_tar("first", "1"), file_in_tar("second", "2")] {
+        if entry.name == b"second" {
+            tar.says_for_all(records).unwrap();
+        }
+
+        TarWriter::new(&mut tar).begin(&entry).unwrap();
+        tar.write_all(&data).unwrap();
+        tar.pad(data.len() as u64).unwrap();
+    }
+
+    let archive = scratch.written("a.tar", &tar.finish().unwrap());
+    let more = scratch.written("more.txt", b"more");
+    let removed = Change::Remove(vec!["first".into()]);
+    let [added] = adding(more);
+
+    let to = changed(&scratch, &archive, &[removed, added], None).unwrap();
+
+    let mut tar = TarReader::keeping_what_is_said_for_all(File::open(&to).unwrap());
+
+    let second = tar.next_entry().unwrap().unwrap();
+
+    assert_eq!(tar.said_for_all(), [records.to_vec()]);
+    assert_eq!(second.name, b"second");
+    assert_eq!(second.changed, 1_234_567_890);
+    assert_eq!(second.kept.owner_name, b"builder");
+
+    let told = std::process::Command::new("tar")
+        .args(["--utc", "--full-time", "-tvf"])
+        .arg(&to)
+        .output()
+        .unwrap();
+    let told = String::from_utf8_lossy(&told.stdout);
+    let lines: Vec<&str> = told.lines().collect();
+
+    assert!(lines[0].contains("builder/"), "{told}");
+    assert!(lines[0].contains("2009-02-13 23:31:30"), "{told}");
+    assert!(!lines[1].contains("builder/"), "{told}");
+    assert!(!lines[1].contains("2009-02-13"), "{told}");
 }
 
 #[test]

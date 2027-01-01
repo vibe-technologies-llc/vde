@@ -284,7 +284,7 @@ pub(crate) fn all<K>(
     all_of(pipes, Bounds::default(), is_still_wanted)
 }
 
-fn all_of<K>(
+pub(crate) fn all_of<K>(
     pipes: Vec<(K, OwnedFd)>,
     bounds: Bounds,
     mut is_still_wanted: impl FnMut() -> bool,
@@ -438,13 +438,13 @@ fn is_ready(file: &File, wanted: PollFlags, longest_silence: Duration) -> bool {
     .is_ok_and(|ready| ready > 0)
 }
 
-fn files_in(list: &str) -> Vec<PathBuf> {
+pub(crate) fn files_in(list: &str) -> Vec<PathBuf> {
     list.lines()
         .filter_map(|line| path_of(line.trim()))
         .collect()
 }
 
-fn paths_in(list: &str) -> String {
+pub(crate) fn paths_in(list: &str) -> String {
     list.lines()
         .map(str::trim)
         .filter(|line| !line.is_empty() && !line.starts_with('#'))

@@ -61,9 +61,9 @@ use crate::{
     dock::THE_PARTS,
     editor::{Board, Viewports},
     element::{
-        Before, Brought, Button, Cell, Choice, Crumb, Drawn, Drops, Element, Item, Many, Menus,
-        Offers, SecretTyping, Setting, Shuffle, Sign, Steer, Stroke, Takes, Text, Tone, Turned,
-        Typing, Way, Written, Zoom,
+        Before, Brought, Button, Cell, Choice, Crumb, Drawn, Drops, Element, Item, Keeps, Many,
+        Menus, Offers, SecretTyping, Setting, Shuffle, Sign, Steer, Stroke, Takes, Text, Tone,
+        Turned, Typing, Way, Written, Zoom,
     },
     face::Band,
     heard::{Hearing, Label, said_and_chord},
@@ -323,6 +323,7 @@ pub struct Target<M> {
     pub wheeled: Option<Turned<M, i32>>,
     pub told: Option<String>,
     pub takes: Option<Takes<M>>,
+    pub keeps: Option<Keeps<M>>,
     pub opens: Option<M>,
     pub shuffled: Option<Turned<M, Shuffle>>,
     pub among: Option<Among>,
@@ -812,6 +813,7 @@ impl<M: Clone> Page<M> {
             wheeled: None,
             told: None,
             takes: None,
+            keeps: None,
             opens: None,
             shuffled: None,
             among: None,
@@ -1378,6 +1380,19 @@ impl<M: Clone> Pen<'_, '_, M> {
                 self.draw_what_takes(takes, who);
             }
 
+            Element::Keeps(keeps, inner) => {
+                self.draw(inner, rect, who);
+
+                if let Some(target) = self
+                    .targets
+                    .iter_mut()
+                    .rev()
+                    .find(|target| target.who == who)
+                {
+                    target.keeps = Some(keeps.clone());
+                }
+            }
+
             Element::OpensWhenHeld(means, inner) => {
                 self.draw(inner, rect, who);
 
@@ -1747,6 +1762,7 @@ impl<M: Clone> Pen<'_, '_, M> {
             wheeled: None,
             told: None,
             takes: None,
+            keeps: None,
             opens: None,
             shuffled: None,
             among: None,
@@ -2419,6 +2435,7 @@ impl<M: Clone> Pen<'_, '_, M> {
             wheeled: sign.wheeled.clone(),
             told: None,
             takes: None,
+            keeps: None,
             opens: None,
             shuffled: None,
             among: None,
@@ -3701,6 +3718,7 @@ fn wide<M>(element: &Element<M>, measure: &Measure) -> f32 {
         | Element::Hushed(_, inner)
         | Element::Raises(_, inner)
         | Element::Takes(_, inner)
+        | Element::Keeps(_, inner)
         | Element::OpensWhenHeld(_, inner)
         | Element::Zooms(_, inner)
         | Element::Dimmed(inner)
@@ -3908,6 +3926,7 @@ fn tall<M>(element: &Element<M>, width: f32, measure: &Measure) -> f32 {
         | Element::Hushed(_, inner)
         | Element::Raises(_, inner)
         | Element::Takes(_, inner)
+        | Element::Keeps(_, inner)
         | Element::OpensWhenHeld(_, inner)
         | Element::Zooms(_, inner)
         | Element::Dimmed(inner)

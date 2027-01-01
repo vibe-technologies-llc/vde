@@ -14,6 +14,7 @@ use wayland_protocols::xdg::decoration::zv1::client::{
 
 use super::{
     Desk, LEFT, Pane, Program,
+    answering::types_a_letter,
     arranging::{Shown, arranging},
 };
 use crate::{
@@ -170,6 +171,87 @@ fn the_line_is_seen_and_taken_in_the_gap() {
     desk.point_at(100, 300);
 
     assert_eq!(handles(&desk), []);
+}
+
+#[test]
+fn a_maximized_window_behind_arranged_ones_is_seen_in_its_own_place_alone() {
+    for placement in [Placement::Maximized, Placement::Fullscreen] {
+        let mut desk = dressed(Tiles::Cards);
+
+        let [first, mut second] = two_on(&mut desk);
+        let seen = |desk: &Desk, window: WindowId| -> Vec<Rect> {
+            desk.shell
+                .placed()
+                .iter()
+                .filter(|placed| desk.shell.window_of(placed.surface) == Some(window))
+                .map(|placed| placed.area)
+                .collect()
+        };
+
+        desk.shell.put(second.window, placement);
+        second.follows(&mut desk);
+
+        assert_eq!(seen(&desk, second.window), [Rect::new(0, 0, 1000, 800)]);
+
+        desk.shell.bring(first.window);
+
+        assert_eq!(seen(&desk, second.window), [RIGHT_CARD]);
+
+        desk.shell.bring(second.window);
+
+        assert_eq!(seen(&desk, second.window), [Rect::new(0, 0, 1000, 800)]);
+    }
+}
+
+#[test]
+fn a_window_without_a_title_bar_says_on_itself_that_its_program_does_not_answer() {
+    let mut desk = dressed(Tiles::Cards);
+
+    desk.shell.has_bars(Bars {
+        measure: Measure::like(1.0, 8.0, 17.0),
+        thickness: Thickness::Usual,
+        shows_icons: false,
+        order: Order::default(),
+    });
+
+    let [_first, mut second] = two_on(&mut desk);
+    let bars = |desk: &Desk| -> Vec<(Rect, String)> {
+        desk.shell
+            .placed()
+            .iter()
+            .filter(|placed| placed.piece == Piece::Bar)
+            .map(|placed| {
+                let frame = desk.shell.frame_of(placed.surface).unwrap();
+
+                (placed.area, frame.title)
+            })
+            .collect()
+    };
+
+    second.program.seat();
+    second.pane.toplevel.set_title("Letters".to_owned());
+    desk.talk(&mut second.program);
+    types_a_letter(&mut desk, 1);
+    desk.talk(&mut second.program);
+
+    assert_eq!(bars(&desk), []);
+
+    desk.shell.time_is(Duration::from_secs(20));
+
+    let (area, title) = bars(&desk).remove(0);
+
+    assert_eq!(bars(&desk).len(), 1);
+    assert_eq!(
+        (area.origin, area.size.width),
+        (RIGHT_CARD.origin, RIGHT_CARD.size.width)
+    );
+    assert!((10..40).contains(&area.size.height), "{area:?}");
+    assert_eq!(title, "Not responding \u{2013} Letters");
+    assert!(desk.shell.was_stale(Duration::from_secs(20)).is_on("DP-1"));
+
+    second.program.answers(&mut desk);
+
+    assert_eq!(bars(&desk), []);
 }
 
 fn paleness(desk: &Desk, window: WindowId) -> f32 {

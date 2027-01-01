@@ -242,7 +242,7 @@ use self::{
     screens::Screen,
     seat::Seat,
     sessions::Sessions,
-    snapping::{Indicator, Landing},
+    snapping::{Hovering, Indicator, Landing},
     sticking::Sticking,
     surface::{Change, Part, Queued, Region, Role, Surface},
     switching::Switching,
@@ -396,11 +396,12 @@ pub struct Shell {
     pub is_left: bool,
     corner: Corner,
     landing: Option<Landing>,
+    hovering: Option<Hovering>,
     indicator: Option<Indicator>,
     ruling: Ruling,
     film_frames: Vec<FilmFrame>,
     buttons: HashMap<(WindowId, String), Rect>,
-    buttons_elsewhere: HashMap<WindowId, (SurfaceId, Rect)>,
+    buttons_elsewhere: HashMap<(WindowId, SurfaceId), Rect>,
     switching: Option<Switching>,
     listed: Vec<(WindowId, Rect)>,
     to_be_listed: Vec<WindowId>,
@@ -604,6 +605,7 @@ impl Shell {
             is_left: false,
             corner: Corner::default(),
             landing: None,
+            hovering: None,
             indicator: None,
             ruling: Ruling::default(),
             film_frames: Vec::new(),
@@ -910,6 +912,7 @@ impl Shell {
                 self.place_a_window(window, placed);
 
                 if is_dressed {
+                    self.keep_to_its_place_behind_the_arranged(window, placed, first);
                     self.darken_if_unused(window, placed);
                     self.dress_the_window(window, placed, first);
                     self.place_the_line_in_hand(window, placed);

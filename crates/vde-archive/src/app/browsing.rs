@@ -12,10 +12,7 @@ use vde_toolkit::{Desk, Pick, Ticked};
 use vde_work::name_of;
 
 use super::{ArchiveApp, Message, PreviewState, Stage};
-use crate::{
-    error::Failure,
-    worker::{self, PreviewContent},
-};
+use crate::worker::{self, PreviewContent};
 
 impl ArchiveApp {
     pub(super) fn show_in_files(path: PathBuf) {
@@ -71,12 +68,12 @@ impl ArchiveApp {
 
         desk.carry_files_later(
             move || {
-                let unpacked = worker::next_item_folder()
-                    .map_err(|source| Failure::written(&archive, source))
-                    .and_then(|folder| {
-                        dragged_out.lock().push(folder.clone());
-                        worker::extract_into(&folder, &archive, &dragged_paths, password.as_ref())
-                    });
+                let unpacked = worker::unpacked_for_now(
+                    &archive,
+                    &dragged_paths,
+                    password.as_ref(),
+                    &|folder| dragged_out.lock().push(folder.to_path_buf()),
+                );
 
                 unpacked.unwrap_or_else(|failure| {
                     post.send(Message::Status(failure.to_string()));
@@ -101,7 +98,8 @@ impl ArchiveApp {
                     let path = self.tree.nodes[node_id].path.clone();
 
                     if is_folder {
-                        self.tree.toggle_expand(node_id, &self.search);
+                        self.tree.toggle_expand(node_id);
+                        self.arrange(desk);
                     } else {
                         self.open_single_entry(path, desk);
                     }

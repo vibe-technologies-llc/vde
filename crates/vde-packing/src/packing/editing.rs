@@ -33,8 +33,9 @@ use crate::{
     error::{Error, Result},
     kind::Kind,
     names::{Splits, decoded, placed},
-    tar::{Kept, TarEntry, TarReader, TarSort, TarWriter},
+    tar::{self, TarEntry, TarReader, TarSort, TarWriter},
     tree::{LeftOut, MOST_MEMORY, PIECE},
+    twice::StandIns,
     unpacking::{Owner, Reading, opened, told_of, unsqueezed},
     watching::{Followed, Watching},
     zipped::{self, prove_the_password, zip_fault},
@@ -78,6 +79,12 @@ struct HardLinks {
 struct Heir {
     was: PathBuf,
     name: PathBuf,
+}
+
+struct Kept {
+    at: usize,
+    renamed: Option<PathBuf>,
+    is_folder: bool,
 }
 
 struct EditJob<'a> {
@@ -453,6 +460,7 @@ pub fn edit(
 
     let written = |source| Error::written(to, source);
     let made = File::options()
+        .read(true)
         .write(true)
         .create_new(true)
         .mode(0o600)
@@ -680,7 +688,15 @@ fn edit_zip(job: &EditJob<'_>, file: File, made: File, supply: &mut Fed<'_>) -> 
 
     let (archive, to, plan, reading) = (job.archive, job.to, job.plan, job.reading);
 
-    let mut src = zipped::opened(archive, file, reading)?;
+    let (mut src, mut stand_ins) = zipped::opened_with_all_of_a_name(archive, file, reading)?;
+
+    if stand_ins.ran_out() {
+        return Err(too_often(archive));
+    }
+
+    let again = made
+        .try_clone()
+        .map_err(|source| Error::written(to, source))?;
     let mut members = Vec::new();
     let mut is_locked = false;
 
@@ -690,7 +706,7 @@ fn edit_zip(job: &EditJob<'_>, file: File, made: File, supply: &mut Fed<'_>) -> 
             .map_err(|source| zip_fault(archive, source))?;
         let is_marked = entry.flags().as_u16() & MARKED_AS_UTF8 != 0;
 
-        let name = decoded(entry.name_raw(), is_marked);
+        let name = decoded(stand_ins.real(entry.name_raw()), is_marked);
         let is_folder = name.ends_with(['/', '\\']);
         let unsafe_name = || Error::UnsafeName {
             path: archive.to_path_buf(),
@@ -717,7 +733,11 @@ fn edit_zip(job: &EditJob<'_>, file: File, made: File, supply: &mut Fed<'_>) -> 
     let keep: Vec<_> = members
         .into_iter()
         .filter(|(_, place, _)| !plan.is_removed(place))
-        .map(|(at, place, is_folder)| (at, plan.renamed(&place), is_folder))
+        .map(|(at, place, is_folder)| Kept {
+            at,
+            renamed: plan.renamed(&place),
+            is_folder,
+        })
         .collect();
 
     supply.taken = std::mem::take(&mut existing);
@@ -735,7 +755,14 @@ fn edit_zip(job: &EditJob<'_>, file: File, made: File, supply: &mut Fed<'_>) -> 
         writer
             .set_raw_comment(comment)
             .map_err(|source| zip_not_written(to, source))?;
-        write_zip_edits(job, &mut src, &mut writer, &keep, supply, password)?;
+        write_zip_edits(
+            job,
+            &mut src,
+            &mut writer,
+            (&keep, &mut stand_ins),
+            supply,
+            password,
+        )?;
         writer
             .finish()
             .map_err(|source| zip_not_written(to, source))?
@@ -748,7 +775,14 @@ fn edit_zip(job: &EditJob<'_>, file: File, made: File, supply: &mut Fed<'_>) -> 
         writer
             .set_raw_comment(comment)
             .map_err(|source| zip_not_written(to, source))?;
-        write_zip_edits(job, &mut src, &mut writer, &keep, supply, None)?;
+        write_zip_edits(
+            job,
+            &mut src,
+            &mut writer,
+            (&keep, &mut stand_ins),
+            supply,
+            None,
+        )?;
         writer
             .finish()
             .map_err(|source| zip_not_written(to, source))?
@@ -756,21 +790,34 @@ fn edit_zip(job: &EditJob<'_>, file: File, made: File, supply: &mut Fed<'_>) -> 
             .map_err(|source| Error::written(to, source))?;
     }
 
-    Ok(())
+    stand_ins
+        .give_way(&again)
+        .map_err(|source| zip_not_written(to, source))
+}
+
+fn too_often(archive: &Path) -> Error {
+    Error::CannotEdit {
+        path: archive.to_path_buf(),
+    }
 }
 
 fn write_zip_edits<R: Read + Seek, W: Write + Seek>(
     job: &EditJob<'_>,
     src: &mut ZipArchive<R>,
     writer: &mut ZipWriter<W>,
-    keep: &[(usize, Option<PathBuf>, bool)],
+    (keep, stand_ins): (&[Kept], &mut StandIns),
     supply: &mut Fed<'_>,
     password: Option<&Secret>,
 ) -> Result<()> {
     let (to, plan, reading) = (job.to, job.plan, job.reading);
     let fault = |source| zip_not_written(to, source);
 
-    for (at, renamed, is_folder) in keep {
+    for Kept {
+        at,
+        renamed,
+        is_folder,
+    } in keep
+    {
         if reading.watching.is_stopped() {
             return Err(Error::Stopped);
         }
@@ -786,6 +833,10 @@ fn write_zip_edits<R: Read + Seek, W: Write + Seek>(
                 if *is_folder && !new_name.ends_with('/') {
                     new_name.push('/');
                 }
+
+                let new_name = stand_ins
+                    .renamed_to(&new_name)
+                    .ok_or_else(|| too_often(job.archive))?;
 
                 writer.raw_copy_file_rename(raw, new_name).map_err(fault)?;
             }
@@ -866,12 +917,21 @@ fn edit_tar(
     let run = |writer: &mut dyn Write| -> Result<()> {
         let mut tar_out = TarWriter::new(writer);
         let damaged = |source| Error::damaged(archive, source);
-        let mut tar_in = TarReader::new(unsqueezed(archive, file, kind, reading.watching)?);
+        let mut tar_in = TarReader::keeping_what_is_said_for_all(unsqueezed(
+            archive,
+            file,
+            kind,
+            reading.watching,
+        )?);
         let mut piece = vec![0; PIECE];
 
         while let Some(entry) = tar_in.next_entry().map_err(damaged)? {
             if reading.watching.is_stopped() {
                 return Err(Error::Stopped);
+            }
+
+            for records in tar_in.said_for_all() {
+                tar_out.says_for_all(&records).map_err(written)?;
             }
 
             let unsafe_name = || Error::UnsafeName {
@@ -959,6 +1019,10 @@ fn edit_tar(
             }
         }
 
+        for records in tar_in.said_for_all() {
+            tar_out.says_for_all(&records).map_err(written)?;
+        }
+
         tar_in.drain().map_err(damaged)?;
 
         let now = Timestamp::now().as_second();
@@ -977,7 +1041,7 @@ fn edit_tar(
                     mode: 0o755,
                     changed: now,
                     sparse: None,
-                    kept: Kept::default(),
+                    kept: tar::Kept::default(),
                 })
                 .map_err(written)?;
         }

@@ -4,6 +4,7 @@ use std::{
     os::{
         fd::{AsFd, OwnedFd},
         unix::{
+            ffi::OsStrExt,
             fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
             net::UnixListener,
         },
@@ -12,7 +13,12 @@ use std::{
     process,
 };
 
-use rustix::{fs::OFlags, io::Errno, process::Pid};
+use rustix::{
+    fs::OFlags,
+    io::Errno,
+    net::{AddressFamily, SocketAddrUnix, SocketFlags, SocketType, bind, socket_with},
+    process::Pid,
+};
 
 use crate::error::{Error, Result};
 
@@ -24,6 +30,7 @@ pub struct X11Door {
     listener: UnixListener,
     socket: PathBuf,
     lock: PathBuf,
+    _name_kept_from_others: OwnedFd,
 }
 
 impl X11Door {
@@ -78,6 +85,19 @@ impl X11Door {
             return Ok(None);
         }
 
+        let kept = match name_kept_from_others(socket) {
+            Ok(kept) => kept,
+
+            Err(error) => {
+                let _ = fs::remove_file(lock);
+
+                return match error.kind() {
+                    io::ErrorKind::AddrInUse => Ok(None),
+                    _ => Err(error),
+                };
+            }
+        };
+
         let listener = match fs::remove_file(socket) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
             _ => UnixListener::bind(socket),
@@ -93,6 +113,7 @@ impl X11Door {
                 listener,
                 socket: socket.to_path_buf(),
                 lock: lock.to_path_buf(),
+                _name_kept_from_others: kept,
             })),
 
             Err(error) => {
@@ -112,6 +133,19 @@ impl Drop for X11Door {
         let _ = fs::remove_file(&self.socket);
         let _ = fs::remove_file(&self.lock);
     }
+}
+
+fn name_kept_from_others(socket: &Path) -> io::Result<OwnedFd> {
+    let name = SocketAddrUnix::new_abstract_name(socket.as_os_str().as_bytes())?;
+    let kept = socket_with(
+        AddressFamily::UNIX,
+        SocketType::STREAM,
+        SocketFlags::CLOEXEC,
+        None,
+    )?;
+
+    bind(&kept, &name)?;
+    Ok(kept)
 }
 
 fn is_there_for_all(sockets: &Path) -> io::Result<()> {
@@ -194,6 +228,7 @@ fn is_still_held(lock: &Path) -> bool {
 mod tests {
     use std::{
         env, fs,
+        io::ErrorKind,
         os::unix::{
             fs::{PermissionsExt, symlink},
             net::UnixStream,
@@ -204,7 +239,7 @@ mod tests {
 
     use rustix::fs::{CWD, FileType, Mode, mknodat};
 
-    use super::X11Door;
+    use super::{X11Door, name_kept_from_others};
 
     struct Folder(PathBuf);
 
@@ -236,6 +271,20 @@ mod tests {
 
         assert!(!folder.0.join(".X0-lock").exists());
         assert_eq!(X11Door::opened_in(&folder.0).unwrap().name(), ":0");
+    }
+
+    #[test]
+    fn the_name_by_which_other_servers_look_for_a_free_number_is_kept_from_them() {
+        let folder = Folder::new("kept");
+        let door = X11Door::opened_in(&folder.0).unwrap();
+        let socket = folder.0.join(".X11-unix/X0");
+        let taken = || name_kept_from_others(&socket).map(drop);
+
+        assert_eq!(taken().unwrap_err().kind(), ErrorKind::AddrInUse);
+
+        drop(door);
+
+        assert!(taken().is_ok());
     }
 
     #[test]

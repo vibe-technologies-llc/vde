@@ -4,12 +4,12 @@ use std::{
     thread,
 };
 
-use vde_programs::{DoubleClickRuns, Entry, Error, holds_text, run_a_file};
+use vde_programs::{DoubleClickRuns, Entry, Error, Mimes, Openers, holds_text, run_a_file};
 use vde_toolkit::Desk;
 
 use crate::{
     files::{Files, Message, told},
-    words,
+    keeping, words,
 };
 
 const TEXT: &str = "text/plain";
@@ -25,7 +25,7 @@ impl ProgramFile {
     fn open(
         &self,
         runs: Option<&DoubleClickRuns>,
-        mimes: &vde_programs::Mimes,
+        mimes: &Mimes,
         environment: &[(&str, String)],
     ) -> Option<String> {
         let path = std::slice::from_ref(&self.path);
@@ -63,9 +63,10 @@ impl Files {
             .into_iter()
             .map(|(path, kind)| self.program_file(path, kind))
             .collect();
-        let (runs, mimes, post) = (
+        let (runs, mimes, openers, post) = (
             self.double_click_runs(),
             Arc::clone(&self.mimes),
+            Arc::clone(&self.openers),
             desk.post(),
         );
 
@@ -73,6 +74,16 @@ impl Files {
             let environment = vde_toolkit::said_to_a_new_program();
 
             for program in programs {
+                if let Some(address) = keeping::address_in(&program.path) {
+                    let said = visited(&address, &openers, &mimes, &environment);
+
+                    if let Some(said) = said {
+                        post.send(Message::Say(said));
+                    }
+
+                    continue;
+                }
+
                 if let Some(said) = program.open(runs.as_ref(), &mimes, &environment) {
                     post.send(Message::Say(said));
                 }
@@ -129,6 +140,26 @@ impl Files {
             editor,
             runner,
         }
+    }
+}
+
+fn visited(
+    address: &str,
+    openers: &Openers,
+    mimes: &Mimes,
+    environment: &[(&str, String)],
+) -> Option<String> {
+    let (scheme, _) = address.split_once(':')?;
+    let scheme = scheme.to_lowercase();
+
+    match openers
+        .of(&format!("x-scheme-handler/{scheme}"), mimes)
+        .first()
+    {
+        Some(program) => vde_programs::visit(program, address, environment)
+            .err()
+            .map(|error| told(&error)),
+        None => Some(words::nothing_opens_links().to_owned()),
     }
 }
 

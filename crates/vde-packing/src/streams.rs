@@ -132,6 +132,10 @@ impl<R: BufRead> Read for Zstd<R> {
     }
 }
 
+pub fn unzipped(source: impl Read) -> impl Read {
+    flate2::read::MultiGzDecoder::new(source)
+}
+
 pub(crate) fn squeezed<'a>(
     squeeze: Squeeze,
     source: impl Read + 'a,

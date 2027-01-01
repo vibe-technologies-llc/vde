@@ -1,4 +1,5 @@
 a-program = An app
+not-responding = Not responding – { $title }
 desktop-numbered = Desktop { $number }
 title-bar = Title bar
 window-menu = Window menu

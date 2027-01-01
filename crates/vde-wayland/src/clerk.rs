@@ -30,8 +30,9 @@ use wayland_protocols::wp::{
 };
 
 use crate::{
-    Arrived, Clipboard, Dragged, Error, Event, Result, Source, Waker,
+    Arrived, Clipboard, Dragged, Error, Event, Gift, Result, Source, Waker,
     carrying::{kind_of_a_card, kind_of_a_tab},
+    gift::{self, Bringing},
     given::{ARE_CUT, FILES, Files, Given, kind_of_ours},
     hearing::Queue,
     transfer::{self, Kind, Reading},
@@ -119,6 +120,14 @@ pub(crate) struct Addressee {
     pub arrived: Sender<Arrived>,
     pub waker: Waker,
     pub takes_cards: bool,
+    pub brings: Option<Sender<Gift>>,
+}
+
+impl Addressee {
+    fn would_take<'a>(&self, kinds: &'a [String]) -> Option<&'a str> {
+        transfer::preferred_for_a_drop(kinds)
+            .or_else(|| gift::kind_to_keep(kinds).filter(|_| self.brings.is_some()))
+    }
 }
 
 #[derive(Debug, Default)]
@@ -195,6 +204,18 @@ impl Clerk {
                 window.takes_cards = true;
             }
         }
+    }
+
+    pub fn keeps_what_is_brought(&self, on: &WlSurface, brings: &Sender<Gift>) {
+        for window in &mut self.office.lock().desk.windows {
+            if window.surface == *on {
+                window.brings = Some(brings.clone());
+            }
+        }
+    }
+
+    pub fn is_brought_something_to_keep(&self, on: &WlSurface) -> bool {
+        gift::kind_to_keep(self.office.lock().desk.kinds_brought(on)).is_some()
     }
 
     pub fn is_brought_a_card(&self, on: &WlSurface) -> bool {
@@ -563,7 +584,13 @@ impl Desk {
     }
 
     fn take_what_hangs(&mut self, on: &WlSurface, takes: bool) {
-        let Self { drop, arriving, .. } = self;
+        let Self {
+            drop,
+            arriving,
+            windows,
+            ..
+        } = self;
+        let window = windows.iter().find(|window| window.surface == *on);
         let Some(drop) = drop
             .as_mut()
             .filter(|drop| drop.surface == *on && drop.is_wanted && drop.is_accepted != takes)
@@ -573,7 +600,8 @@ impl Desk {
 
         let kind = arriving
             .get(&drop.offer.id().protocol_id())
-            .and_then(|offered| transfer::preferred_for_a_drop(&offered.kinds))
+            .zip(window)
+            .and_then(|(offered, window)| window.would_take(&offered.kinds))
             .filter(|_| takes)
             .map(str::to_owned);
         let (actions, preferred) = if takes {
@@ -659,24 +687,23 @@ impl Dispatch<WlDataDevice, ()> for Desk {
                     .get(&offer.id().protocol_id())
                     .map(|offered| offered.kinds.as_slice())
                     .unwrap_or_default();
-                let takes_cards = desk
-                    .window_of(&surface)
-                    .is_some_and(|window| window.takes_cards);
+                let window = desk.window_of(&surface);
 
+                let takes_cards = window.is_some_and(|window| window.takes_cards);
+                let wanted = match window {
+                    Some(window) => window.would_take(kinds),
+                    None => transfer::preferred_for_a_drop(kinds),
+                };
                 let hanging = Hanging::of(kinds, takes_cards);
 
-                let is_wanted =
-                    hanging == Hanging::Other && transfer::preferred_for_a_drop(kinds).is_some();
+                let is_wanted = hanging == Hanging::Other && wanted.is_some();
 
                 if hanging == Hanging::Other {
                     if is_wanted {
                         offer.set_actions(DndAction::Copy | DndAction::Move, DndAction::Copy);
                     }
 
-                    offer.accept(
-                        serial,
-                        transfer::preferred_for_a_drop(kinds).map(str::to_owned),
-                    );
+                    offer.accept(serial, wanted.map(str::to_owned));
                 }
 
                 let drop = Drop {
@@ -899,6 +926,10 @@ impl Desk {
         self.dropped_on = Some(surface.clone());
         self.tell(&surface, Event::Offered { at: None });
 
+        let at = Source::Dropped {
+            x: x as i32,
+            y: y as i32,
+        };
         let kind = offered
             .as_ref()
             .and_then(|offered| transfer::preferred_for_a_drop(&offered.kinds));
@@ -906,6 +937,48 @@ impl Desk {
             .as_ref()
             .map(|offered| transfer::patience_for(&offered.kinds))
             .unwrap_or_default();
+        let finished = {
+            let offer = offer.clone();
+
+            move |is_whole| {
+                if is_whole {
+                    offer.finish();
+                }
+
+                offer.destroy();
+            }
+        };
+
+        if let Some(window) = self.window_of(&surface)
+            && let Some(brings) = &window.brings
+            && let Some(offered) = &offered
+            && gift::kind_to_keep(&offered.kinds)
+                .or(kind.filter(|kind| *kind == FILES))
+                .is_some()
+        {
+            let pipes = gift::pieces_of(&offered.kinds)
+                .into_iter()
+                .filter_map(|(piece, kind)| {
+                    let (from, into) = transfer::pipe()?;
+
+                    offer.receive(kind.to_owned(), into.as_fd());
+                    Some((piece, from))
+                })
+                .collect();
+
+            gift::receive(
+                pipes,
+                Bringing {
+                    at,
+                    arrived: window.arrived.clone(),
+                    brings: brings.clone(),
+                    waker: window.waker.clone(),
+                },
+                patience,
+                finished,
+            );
+            return;
+        }
 
         if let Some(kind) = kind
             && let Some(window) = self.window_of(&surface)
@@ -914,20 +987,11 @@ impl Desk {
             offer.receive(kind.to_owned(), into.as_fd());
             transfer::receive_within(
                 Reading::of(from, kind == FILES),
-                Source::Dropped {
-                    x: x as i32,
-                    y: y as i32,
-                },
+                at,
                 window.arrived.clone(),
                 window.waker.clone(),
                 patience,
-                move |is_whole| {
-                    if is_whole {
-                        offer.finish();
-                    }
-
-                    offer.destroy();
-                },
+                finished,
             );
         } else {
             offer.destroy();

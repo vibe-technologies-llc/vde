@@ -595,12 +595,14 @@ impl Shell {
         self.heed_the_gates_of_remotes();
         self.dismiss_strays();
 
+        let is_awake = !self.seat.is_asleep && !self.is_locked();
         let window = self
             .desktop
             .focused()
-            .filter(|_| !self.seat.is_asleep && !self.is_locked())
+            .filter(|_| is_awake)
             .and_then(|window| self.toplevels.get(&window.id))
             .map(|toplevel| toplevel.surface);
+        let cover = self.cover_that_grabbed_the_keys().filter(|_| is_awake);
         let overlay = self.overlay().filter(|_| !self.seat.is_asleep);
 
         let wanted = self
@@ -608,6 +610,7 @@ impl Shell {
             .filter(|_| !self.is_locked())
             .map(|menu| menu.surface)
             .or(overlay)
+            .or(cover)
             .or(window)
             .filter(|_| self.switching.is_none() && !self.is_seen_from_above())
             .filter(|_| !self.is_sent_elsewhere());
@@ -988,9 +991,8 @@ impl Shell {
     }
 
     fn drop_the_grab(&mut self) {
-        if self.landing.take().is_some() {
-            self.stop_indicating(Landed::Elsewhere);
-        }
+        self.landing = None;
+        self.stop_indicating(Landed::Elsewhere);
 
         match self.seat.grab.take() {
             None | Some(Grab::Moves { .. }) => {}
@@ -1402,7 +1404,7 @@ impl Shell {
         };
         let (area, size) = (self.area_of_window(known), known.floating.size);
         let Size { width, height } = size;
-        let before = known.floating.origin;
+        let (before, placement) = (known.floating.origin, known.placement);
         let share = f64::from(started.x - area.origin.x) / f64::from(area.size.width.max(1));
 
         let origin = Point {
@@ -1422,6 +1424,7 @@ impl Shell {
         });
         self.desktop.uproot(window);
         self.lies_now(window, Placement::Floating);
+        self.is_pulled_off(placement, at);
         self.look_where_it_lands(window, at);
     }
 

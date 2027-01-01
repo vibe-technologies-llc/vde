@@ -73,6 +73,7 @@ pub struct Toplevel {
     pub rests_at: Size,
     pub sight: Sight,
     pub found: Option<Found>,
+    pub has_hung: bool,
     pub title: String,
     pub app_id: String,
     pub icon: Option<WindowIcon>,
@@ -133,6 +134,7 @@ impl Toplevel {
             },
             sight: Sight::Seen,
             found: None,
+            has_hung: false,
             title: String::new(),
             app_id: String::new(),
             icon: None,
@@ -527,6 +529,7 @@ impl Shell {
             self.desktop.raise(self.desktop.head_of(window));
         }
 
+        self.lies_below_those_it_lay_below(window);
         self.lies_as_it_did();
         self.move_the_dragged_window();
         self.lands_where_it_was_let_go(window);
@@ -1087,7 +1090,7 @@ impl Shell {
         self.family_without(window);
 
         if let Some(toplevel) = self.toplevels.remove(&window)
-            && toplevel.bar() > 0
+            && (toplevel.bar() > 0 || toplevel.has_hung)
         {
             self.forgotten.push(toplevel.frame);
         }

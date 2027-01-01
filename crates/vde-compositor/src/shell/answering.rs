@@ -176,6 +176,7 @@ impl Shell {
         pulse.awaited = None;
 
         if std::mem::take(&mut pulse.is_hung) {
+            self.is_stale = true;
             self.tell_the_watchers();
         }
     }
@@ -191,6 +192,20 @@ impl Shell {
         }
 
         if is_news {
+            let hung: Vec<WindowId> = self
+                .toplevels
+                .keys()
+                .copied()
+                .filter(|window| self.is_unanswering(*window))
+                .collect();
+
+            for window in hung {
+                if let Some(toplevel) = self.toplevels.get_mut(&window) {
+                    toplevel.has_hung = true;
+                }
+            }
+
+            self.is_stale = true;
             self.tell_the_watchers();
         }
     }

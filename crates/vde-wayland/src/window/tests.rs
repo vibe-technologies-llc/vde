@@ -1,4 +1,5 @@
 mod colours;
+mod places;
 
 use std::{
     collections::HashMap,
@@ -20,9 +21,12 @@ use rustix::{
     pipe::{PipeFlags, pipe_with},
 };
 use vde_core::{Edge, Rect, Size};
-use vde_protocol::server::{
-    vde_shell_surface_v1::{self, VdeShellSurfaceV1},
-    vde_shell_v1::{self, VdeShellV1},
+use vde_protocol::{
+    server::{
+        vde_shell_surface_v1::{self, VdeShellSurfaceV1},
+        vde_shell_v1::{self, VdeShellV1},
+    },
+    session_management::server::xdg_session_manager_v1::{Reason, XdgSessionManagerV1},
 };
 use wayland_protocols::{
     wp::{
@@ -133,6 +137,7 @@ struct Server {
     enables: usize,
     purposes: Vec<ContentPurpose>,
     painting: colours::Painting,
+    sessions: Vec<(Reason, Option<String>)>,
 }
 
 impl Server {
@@ -298,6 +303,7 @@ fn run_server(stream: UnixStream, wake: OwnedFd, incoming: Receiver<Command>, xd
     handle.create_global::<Server, ZxdgExporterV2, _>(1, ());
     handle.create_global::<Server, WpColorManagerV1, _>(3, ());
     handle.create_global::<Server, ZwpLinuxDmabufV1, _>(4, ());
+    handle.create_global::<Server, XdgSessionManagerV1, _>(1, ());
     handle.insert_client(stream, Arc::new(Guest)).unwrap();
 
     let mut server = Server::default();

@@ -19,6 +19,7 @@ pub enum Page {
     Bluetooth,
     Network,
     Security,
+    SystemSecurity,
     Pictures,
     Rest,
     People,
@@ -56,6 +57,7 @@ impl Page {
             &[
                 Self::Rest,
                 Self::Security,
+                Self::SystemSecurity,
                 Self::People,
                 Self::Ease,
                 Self::Defaults,
@@ -98,6 +100,7 @@ impl Page {
             Self::Bluetooth => "Bluetooth",
             Self::Network => "Network",
             Self::Security => "Security",
+            Self::SystemSecurity => "System security",
             Self::Rest => "Power and lock",
             Self::People => "People",
             Self::DateAndTime => "Date and time",
@@ -135,6 +138,12 @@ impl Page {
             Self::Bluetooth => (words::page_bluetooth, words::page_bluetooth_about),
             Self::Network => (words::page_network, words::page_network_about),
             Self::Security => (words::page_security, words::page_security_about),
+
+            Self::SystemSecurity => (
+                words::page_system_security,
+                words::page_system_security_about,
+            ),
+
             Self::Rest => (words::page_rest, words::page_rest_about),
             Self::People => (words::page_people, words::page_people_about),
             Self::DateAndTime => (words::page_date_and_time, words::page_date_and_time_about),
@@ -185,6 +194,7 @@ mod tests {
                 "Animations",
                 "Power and lock",
                 "Security",
+                "System security",
                 "People",
                 "Accessibility",
                 "Default programs",

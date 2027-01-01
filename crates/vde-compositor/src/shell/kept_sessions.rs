@@ -28,6 +28,7 @@ pub struct Place {
     pub placement: Placement,
     pub is_minimized: bool,
     pub desk: u32,
+    pub above: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -77,7 +78,7 @@ impl Place {
         let Rect { origin, size } = self.floating;
 
         format!(
-            "{}\t{}\t{}\t{}\t{}\t{}\t{}",
+            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
             origin.x,
             origin.y,
             size.width,
@@ -85,6 +86,7 @@ impl Place {
             name_of_a_placement(self.placement),
             self.is_minimized,
             self.desk,
+            self.above,
         )
     }
 
@@ -93,7 +95,17 @@ impl Place {
         const LARGEST: i32 = 1 << 15;
         const MOST_DESKS: u32 = 64;
 
-        let &[x, y, width, height, placement, is_minimized, desk] = parts else {
+        let &[
+            x,
+            y,
+            width,
+            height,
+            placement,
+            is_minimized,
+            desk,
+            ref above @ ..,
+        ] = parts
+        else {
             return None;
         };
         let within = |text: &str, least: i32, most: i32| {
@@ -112,6 +124,11 @@ impl Place {
             placement: placement_named(placement)?,
             is_minimized: is_minimized.parse().ok()?,
             desk: desk.parse().ok().filter(|desk| *desk < MOST_DESKS)?,
+            above: match above {
+                [] => 0,
+                [above] => above.parse().ok()?,
+                _ => return None,
+            },
         })
     }
 }
@@ -430,6 +447,7 @@ mod tests {
         placement: Placement::Maximized,
         is_minimized: true,
         desk: 2,
+        above: 3,
     };
 
     fn id(number: usize) -> SessionId {
@@ -473,6 +491,8 @@ mod tests {
             "window\t6\t1\t2\t3\t4\tfloating\tfalse\t0",
             "window\t61\t1\t2\t3\t4\tfloating\tfalse\t999",
             "window\t61\t1\t2\t3\t4",
+            "window\t61\t1\t2\t3\t4\tfloating\tfalse\t0\thigh",
+            "window\t61\t1\t2\t3\t4\tfloating\tfalse\t0\t1\t2",
         ] {
             let text = format!("{HEADER}\nsession\t{:032x}\n{broken}\n", 1);
 

@@ -43,6 +43,8 @@ fn main() -> ExitCode {
 fn done() -> Result<()> {
     let launch = parse_args(env::args_os().skip(1))?;
 
+    worker::clear_what_was_left();
+
     let ran = vde_toolkit::run_in_a_house(None, String::new(), move |_| {
         ArchiveApp::new(launch.clone())
     });

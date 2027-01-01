@@ -8,6 +8,7 @@ use super::{
     Placed, Round, Shell,
     carried::Fade,
     frames::Piece,
+    overview::clipped,
     seat::{Grab, edges_beside},
     sharing::Lines,
 };
@@ -130,6 +131,47 @@ impl Shell {
 
             placed.push(mark);
         }
+    }
+
+    fn lies_behind_the_arranged(&self, window: &Window) -> bool {
+        let covers_its_screen = matches!(
+            window.placement,
+            Placement::Maximized | Placement::Fullscreen
+        );
+        let mut arranged_above = self
+            .desktop
+            .lowest_first()
+            .rev()
+            .take_while(|other| other.id != window.id)
+            .filter(|other| other.placement == Placement::Arranged);
+
+        covers_its_screen
+            && arranged_above
+                .any(|other| self.desktop.home_of(other) == self.desktop.home_of(window))
+    }
+
+    pub(super) fn keep_to_its_place_behind_the_arranged(
+        &self,
+        window: &Window,
+        placed: &mut Vec<Placed>,
+        first: usize,
+    ) {
+        if !self.lies_behind_the_arranged(window) {
+            return;
+        }
+
+        let place = self.desktop.is_rooted(window.id).then(|| {
+            self.area_of_window(&Window {
+                placement: Placement::Arranged,
+                ..*window
+            })
+        });
+        let kept: Vec<Placed> = placed
+            .drain(first..)
+            .filter_map(|placed| clipped(placed, place?))
+            .collect();
+
+        placed.extend(kept);
     }
 
     fn paleness_at_rest(&self, window: &Window) -> f32 {

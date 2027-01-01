@@ -72,6 +72,7 @@ use crate::{
         security_keys, sheet_of,
         shortcuts::{self, Shortcuts, Struck, Wanted},
         sound_quality::{self, Quality},
+        system_security::{self, SystemSecurity},
         times::Moment,
         window_rules::{self, WindowRules},
     },
@@ -109,6 +110,7 @@ pub struct SettingsApp {
     people: People,
     fingers: Fingers,
     security_keys: security_keys::Keys,
+    system_security: SystemSecurity,
     about: About,
     notifiers: Notifiers,
     remembered: Vec<Remembered>,
@@ -189,6 +191,7 @@ pub enum Message {
     People(people::Asked),
     Fingers(fingers::Asked),
     SecurityKeys(security_keys::Asked),
+    SystemSecurity(system_security::Asked),
     About(Box<About>),
     CopyAbout,
     Notifiers(Notifiers),
@@ -451,6 +454,7 @@ impl SettingsApp {
             Page::Language => self.regions.look(&desk.post()),
             Page::People => self.people.look(&desk.post()),
             Page::Security => self.look_at_what_is_guarded(desk),
+            Page::SystemSecurity => self.system_security.look(&desk.post()),
             Page::Appearance => self.look_at_what_is_shown(desk),
             Page::WindowRules => self.look_at_the_windows(desk),
             Page::Screens if self.is_kept => self.screens.look_at_the_lights(&desk.post()),
@@ -1064,6 +1068,7 @@ impl App for SettingsApp {
                     self.date_and_time.look(&desk.post());
                     self.regions.look(&desk.post());
                     self.people.look(&desk.post());
+                    self.system_security.look(&desk.post());
 
                     if self.is_kept {
                         self.permitting.look(&desk.post());
@@ -1242,6 +1247,7 @@ impl App for SettingsApp {
             Message::People(asked) => self.people.take(asked, desk),
             Message::Fingers(asked) => self.fingers.take(asked, desk),
             Message::SecurityKeys(asked) => self.security_keys.take(asked, desk),
+            Message::SystemSecurity(asked) => self.system_security.take(asked, desk),
 
             Message::About(about) => self.about = *about,
 
@@ -1478,6 +1484,7 @@ fn done() -> Result<()> {
         screens: Screens::with_profiles_in(profiles_folder().ok()),
         fingers: Fingers::through(Fprint::of_the_system()),
         security_keys: security_keys::Keys::of_the_machine(),
+        system_security: SystemSecurity::of_the_machine(),
         ..SettingsApp::default()
     })?)
 }
@@ -1485,6 +1492,7 @@ fn done() -> Result<()> {
 fn list() -> Result<()> {
     let app = SettingsApp {
         settings: Settings::load()?,
+        system_security: SystemSecurity::seen_at_once(),
         ..SettingsApp::default()
     };
 

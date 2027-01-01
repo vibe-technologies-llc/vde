@@ -55,7 +55,24 @@ impl KnownPlace {
         })
     }
 
+    pub(crate) fn held_on(&self) -> Option<Self> {
+        let file = self
+            .file
+            .try_clone()
+            .inspect_err(|error| {
+                eprintln!("vde: this window will not be found where it was: {error}");
+            })
+            .ok()?;
+
+        Some(Self {
+            file,
+            session: self.session.clone(),
+        })
+    }
+
     fn is_known_as(&mut self, session: &str) {
+        self.session = Some(session.to_owned());
+
         let written = self
             .file
             .rewind()
@@ -69,6 +86,7 @@ impl KnownPlace {
 
     pub(crate) fn asked_for(
         &self,
+        reason: Reason,
         top: &XdgToplevel,
         globals: &Globals,
         handle: &QueueHandle<State>,
@@ -76,7 +94,7 @@ impl KnownPlace {
         const NAME: &str = "window";
 
         let manager: XdgSessionManagerV1 = globals.bind(handle, 1..=1, ()).ok()?;
-        let session = manager.get_session(Reason::Launch, self.session.clone(), handle, ());
+        let session = manager.get_session(reason, self.session.clone(), handle, ());
         let window = session.restore_toplevel(top, NAME.to_owned(), handle, ());
 
         Some(move || {
@@ -140,6 +158,26 @@ mod tests {
         let second = KnownPlace::free_in(&folder, "files").unwrap();
 
         assert_eq!(second.session.as_deref(), Some("two"));
+
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_window_that_opens_again_keeps_its_place_and_the_name_it_was_given() {
+        let folder = env::temp_dir().join(format!("vde-places-again-{}", process::id()));
+
+        let mut first = KnownPlace::free_in(&folder, "files").unwrap();
+
+        first.is_known_as("one");
+
+        let again = first.held_on().unwrap();
+
+        drop(first);
+
+        let other = KnownPlace::free_in(&folder, "files").unwrap();
+
+        assert_eq!(again.session.as_deref(), Some("one"));
+        assert_eq!(other.session, None);
 
         fs::remove_dir_all(folder).unwrap();
     }

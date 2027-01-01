@@ -21,6 +21,12 @@ pub enum Spot {
     Along(Edge),
 }
 
+#[derive(Clone, Copy)]
+pub struct There<'a> {
+    pub is_there: &'a dyn Fn(WindowId) -> bool,
+    pub least: &'a dyn Fn(WindowId) -> Size,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Step {
     line: Line,
@@ -153,7 +159,7 @@ impl Fork {
         }
     }
 
-    fn lay_the_line(&mut self, at: i32, area: Rect) {
+    fn lay_the_line(&mut self, at: Option<i32>, area: Rect, there: &There<'_>) {
         const NARROWEST: i32 = 160;
 
         let length = self.line.length(area);
@@ -162,13 +168,27 @@ impl Fork {
             self.second.side_by_side(self.line),
         );
 
-        let least = NARROWEST.min(length / (2 * (before + behind)));
-        let line = at
-            .saturating_sub(self.line.start(area))
-            .min(length - least * behind)
-            .max(least * before);
+        let narrowest = NARROWEST.min(length / (2 * (before + behind)));
+        let (narrow, narrow_behind) = (narrowest * before, narrowest * behind);
+        let first = narrow.max(self.first.least_length(self.line, there));
+        let second = narrow_behind.max(self.second.least_length(self.line, there));
 
-        self.share = Share::with_a_line_at(line, length);
+        let (first, second) = if first.saturating_add(second) <= length {
+            (first, second)
+        } else {
+            (narrow, narrow_behind)
+        };
+
+        let line = at
+            .map_or(length / 2, |at| at.saturating_sub(self.line.start(area)))
+            .min(length - second)
+            .max(first);
+
+        self.share = if at.is_none() && line == Share::HALF.of(length) {
+            Share::HALF
+        } else {
+            Share::with_a_line_at(line, length)
+        };
     }
 }
 
@@ -201,6 +221,30 @@ impl Node {
                     first + second
                 } else {
                     first.max(second)
+                }
+            }
+        }
+    }
+
+    fn least_length(&self, line: Line, there: &There<'_>) -> i32 {
+        match self {
+            Self::Window(id) => line.length(Rect {
+                size: (there.least)(*id),
+                ..Rect::default()
+            }),
+
+            Self::Fork(fork) => {
+                let of_those_there = |node: &Self| {
+                    node.holds_any(there.is_there)
+                        .then(|| node.least_length(line, there))
+                };
+
+                match (of_those_there(&fork.first), of_those_there(&fork.second)) {
+                    (Some(first), Some(second)) if fork.line == line => {
+                        fork.share.least_whole_of(first, second)
+                    }
+
+                    (first, second) => first.max(second).unwrap_or_default(),
                 }
             }
         }
@@ -443,7 +487,7 @@ impl Node {
         edge: Edge,
         at: Option<i32>,
         area: Rect,
-        is_there: &dyn Fn(WindowId) -> bool,
+        there: &There<'_>,
     ) -> bool {
         let Self::Fork(fork) = self else {
             return false;
@@ -457,21 +501,18 @@ impl Node {
             (&mut fork.second, second, &fork.first)
         };
 
-        if !other.holds_any(is_there) {
-            return node.lay_the_line(window, edge, at, area, is_there);
+        if !other.holds_any(there.is_there) {
+            return node.lay_the_line(window, edge, at, area, there);
         }
 
-        if node.lay_the_line(window, edge, at, part, is_there) {
+        if node.lay_the_line(window, edge, at, part, there) {
             return true;
         }
 
         let is_its_own = fork.line == Line::at(edge) && is_first == is_first_at(edge);
 
         if is_its_own {
-            match at {
-                Some(at) => fork.lay_the_line(at, area),
-                None => fork.share = Share::HALF,
-            }
+            fork.lay_the_line(at, area, there);
         }
 
         is_its_own
@@ -711,12 +752,12 @@ impl Tree {
         edge: Edge,
         at: Option<i32>,
         free: Rect,
-        is_there: &dyn Fn(WindowId) -> bool,
+        there: &There<'_>,
     ) -> bool {
         self.root
             .as_mut()
             .filter(|root| root.holds(window))
-            .is_some_and(|root| root.lay_the_line(window, edge, at, free, is_there))
+            .is_some_and(|root| root.lay_the_line(window, edge, at, free, there))
     }
 }
 
@@ -724,10 +765,17 @@ impl Tree {
 mod tests {
     use vde_core::{Edge, Point, Rect, Size};
 
-    use super::{NoPath, Path, Spot, Tree};
+    use super::{NoPath, Path, Spot, There, Tree};
     use crate::window::WindowId;
 
     const WIDE: Rect = Rect::new(100, 40, 3440, 1400);
+
+    fn anywhere() -> There<'static> {
+        There {
+            is_there: &|_| true,
+            least: &|_| Size::default(),
+        }
+    }
 
     fn put(tree: &mut Tree, id: u64, beside: u64) {
         put_in(tree, id, beside, WIDE);
@@ -823,15 +871,19 @@ mod tests {
 
         for id in 1..=12 {
             put_in(&mut tree, id, id / 2, odd);
-            tree.lay_the_line(WindowId(id), Edge::Left, Some(id as i32 * 97), odd, &|_| {
-                true
-            });
+            tree.lay_the_line(
+                WindowId(id),
+                Edge::Left,
+                Some(id as i32 * 97),
+                odd,
+                &anywhere(),
+            );
             tree.lay_the_line(
                 WindowId(id),
                 Edge::Bottom,
                 Some(id as i32 * 53),
                 odd,
-                &|_| true,
+                &anywhere(),
             );
             assert_it_is_filled(&tree, odd);
         }
@@ -900,7 +952,7 @@ mod tests {
         assert_eq!(beside(&tree, 1, Edge::Left), Vec::<u64>::new());
         assert_eq!(beside(&tree, 9, Edge::Left), Vec::<u64>::new());
 
-        tree.lay_the_line(WindowId(3), Edge::Bottom, Some(500), WIDE, &|_| true);
+        tree.lay_the_line(WindowId(3), Edge::Bottom, Some(500), WIDE, &anywhere());
 
         assert_eq!(beside(&tree, 2, Edge::Right), [4, 3]);
     }
@@ -950,27 +1002,97 @@ mod tests {
         assert_eq!(line(&tree, 9, Edge::Left), None);
 
         for at in [2100, 2333, 3001] {
-            assert!(tree.lay_the_line(WindowId(4), Edge::Left, Some(at), WIDE, &|_| true));
+            assert!(tree.lay_the_line(WindowId(4), Edge::Left, Some(at), WIDE, &anywhere()));
             assert_eq!(line(&tree, 3, Edge::Left), Some(at));
             assert_eq!(line(&tree, 1, Edge::Right), Some(1820));
         }
 
-        assert!(!tree.lay_the_line(WindowId(1), Edge::Left, Some(500), WIDE, &|_| true));
-        assert!(!tree.lay_the_line(WindowId(9), Edge::Left, Some(500), WIDE, &|_| true));
+        assert!(!tree.lay_the_line(WindowId(1), Edge::Left, Some(500), WIDE, &anywhere()));
+        assert!(!tree.lay_the_line(WindowId(9), Edge::Left, Some(500), WIDE, &anywhere()));
     }
 
     #[test]
     fn a_line_leaves_room_for_every_window_on_both_sides() {
         let mut tree = spiral(4);
 
-        tree.lay_the_line(WindowId(1), Edge::Right, Some(10_000), WIDE, &|_| true);
+        tree.lay_the_line(WindowId(1), Edge::Right, Some(10_000), WIDE, &anywhere());
 
         assert_eq!(area(&tree, 2).size.width, 160);
         assert_eq!(area(&tree, 3).size.width, 160);
 
-        tree.lay_the_line(WindowId(1), Edge::Right, Some(-10_000), WIDE, &|_| true);
+        tree.lay_the_line(WindowId(1), Edge::Right, Some(-10_000), WIDE, &anywhere());
 
         assert_eq!(area(&tree, 1).size.width, 160);
+    }
+
+    #[test]
+    fn a_line_stops_where_a_window_on_either_side_can_be_no_smaller() {
+        let least = |window: WindowId| Size {
+            width: if window.0 == 3 { 700 } else { 400 },
+            height: 100,
+        };
+        let there = There {
+            is_there: &|_| true,
+            least: &least,
+        };
+        let mut tree = spiral(4);
+
+        tree.lay_the_line(WindowId(1), Edge::Right, Some(10_000), WIDE, &there);
+
+        assert_eq!(area(&tree, 1).size.width, 3440 - 1399);
+        assert_eq!(area(&tree, 2).size.width, 699);
+        assert_eq!(area(&tree, 3).size.width, 700);
+
+        tree.lay_the_line(WindowId(1), Edge::Right, Some(-10_000), WIDE, &there);
+
+        assert_eq!(area(&tree, 1).size.width, 400);
+
+        tree.lay_the_line(WindowId(2), Edge::Right, Some(10_000), WIDE, &there);
+
+        assert_eq!(area(&tree, 3).size.width, 700);
+        assert_eq!(area(&tree, 1).size.width, 400);
+
+        tree.lay_the_line(WindowId(1), Edge::Right, Some(10_000), WIDE, &there);
+
+        for id in [2, 3] {
+            assert!(area(&tree, id).size.width >= least(WindowId(id)).width);
+        }
+    }
+
+    #[test]
+    fn windows_that_need_more_than_there_is_do_not_hold_their_line() {
+        let there = There {
+            is_there: &|_| true,
+            least: &|_| Size {
+                width: 3000,
+                height: 100,
+            },
+        };
+        let mut tree = spiral(2);
+
+        tree.lay_the_line(WindowId(1), Edge::Right, Some(900), WIDE, &there);
+
+        assert_eq!(area(&tree, 1).size.width, 800);
+
+        tree.lay_the_line(WindowId(1), Edge::Right, None, WIDE, &there);
+
+        assert_eq!(area(&tree, 1).size.width, 1720);
+    }
+
+    #[test]
+    fn a_window_that_is_put_away_does_not_hold_a_line() {
+        let there = There {
+            is_there: &|window| window.0 != 3,
+            least: &|window| Size {
+                width: if window.0 == 3 { 1500 } else { 200 },
+                height: 100,
+            },
+        };
+        let mut tree = spiral(4);
+
+        tree.lay_the_line(WindowId(1), Edge::Right, Some(10_000), WIDE, &there);
+
+        assert_eq!(area(&tree, 1).size.width, 3440 - 400);
     }
 
     #[test]
@@ -1010,7 +1132,7 @@ mod tests {
     fn a_tree_grows_again_from_the_paths_to_its_windows() {
         let mut tree = spiral(5);
 
-        tree.lay_the_line(WindowId(1), Edge::Right, Some(2222), WIDE, &|_| true);
+        tree.lay_the_line(WindowId(1), Edge::Right, Some(2222), WIDE, &anywhere());
         tree.turn_around(WindowId(3), &|_| true);
 
         let mut leaves: Vec<(Path, WindowId)> = (1..=5)

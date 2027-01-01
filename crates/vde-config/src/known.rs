@@ -1,21 +1,14 @@
-use serde::{
-    Deserialize, Deserializer,
-    de::{IntoDeserializer, value},
-};
+use serde::{Deserialize, Deserializer};
 
 pub fn each_once<'de, D, Known>(deserializer: D) -> Result<Vec<Known>, D::Error>
 where
     D: Deserializer<'de>,
-    Known: for<'name> Deserialize<'name> + PartialEq,
+    Known: Deserialize<'de> + PartialEq,
 {
     let mut known: Vec<Known> = Vec::new();
 
-    for name in Vec::<String>::deserialize(deserializer)? {
-        let told: Result<Known, value::Error> = Known::deserialize(name.into_deserializer());
-
-        if let Ok(one) = told
-            && !known.contains(&one)
-        {
+    for one in Vec::<Known>::deserialize(deserializer)? {
+        if !known.contains(&one) {
             known.push(one);
         }
     }

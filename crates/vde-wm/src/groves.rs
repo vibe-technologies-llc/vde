@@ -1,8 +1,8 @@
-use vde_core::{Edge, Point, Rect};
+use vde_core::{Edge, Point, Rect, Size};
 
 use crate::{
     desktop::{Desktop, Place},
-    tree::{Path, Spot, Tree},
+    tree::{Path, Spot, There, Tree},
     window::{Placement, Window, WindowId},
 };
 
@@ -372,13 +372,55 @@ impl Desktop {
         edge: Edge,
         at: Option<i32>,
         free: Rect,
+        least: &dyn Fn(WindowId) -> Size,
     ) -> bool {
-        let there = self.those_with_room(window);
-        let free = self.ground(free);
+        let with_room = self.those_with_room(window);
+        let (free, gap) = (self.ground(free), self.gap);
 
-        self.tree_around_mut(window).is_some_and(|tree| {
-            tree.lay_the_line(window, edge, at, free, &|other| there.contains(&other))
-        })
+        let there = There {
+            is_there: &|other| with_room.contains(&other),
+            least: &|other| {
+                let Size { width, height } = least(other);
+
+                Size {
+                    width: width.saturating_add(gap),
+                    height: height.saturating_add(gap),
+                }
+            },
+        };
+
+        self.tree_around_mut(window)
+            .is_some_and(|tree| tree.lay_the_line(window, edge, at, free, &there))
+    }
+
+    pub fn is_led_from_its_far_edge(
+        &self,
+        led: WindowId,
+        (window, edge): (WindowId, Edge),
+        free: Rect,
+    ) -> bool {
+        let Some((tree, with_room)) = self.tree_around(window) else {
+            return false;
+        };
+        let is_there = |other| with_room.contains(&other);
+        let ground = self.ground(free);
+
+        let parted = tree.line_and_what_it_parts(window, edge, ground, &is_there);
+
+        parted
+            .zip(tree.area_of(led, ground, &is_there))
+            .is_some_and(|((at, parted), area)| {
+                parted.contains(&area)
+                    && match edge {
+                        Edge::Left | Edge::Right => {
+                            area.origin.x >= at && area.right() == parted.right()
+                        }
+
+                        Edge::Top | Edge::Bottom => {
+                            area.origin.y >= at && area.bottom() == parted.bottom()
+                        }
+                    }
+            })
     }
 
     fn tree_around(&self, window: WindowId) -> Option<(&Tree, Vec<WindowId>)> {
@@ -466,7 +508,7 @@ impl Desktop {
 
 #[cfg(test)]
 mod tests {
-    use vde_core::{Edge, Point, Rect};
+    use vde_core::{Edge, Point, Rect, Size};
 
     use super::Root;
     use crate::{
@@ -709,11 +751,37 @@ mod tests {
 
         assert_eq!(desktop.line_at(WindowId(3), Edge::Top, LEFT), None);
         assert_eq!(desktop.line_at(WindowId(3), Edge::Left, LEFT), Some(500));
-        assert!(desktop.lay_the_line(WindowId(3), Edge::Left, Some(700), LEFT));
+        assert!(desktop.lay_the_line(
+            WindowId(3),
+            Edge::Left,
+            Some(700),
+            LEFT,
+            &|_| Size::default()
+        ));
         assert_eq!(area(&desktop, 3), Rect::new(700, 0, 300, 800));
-        assert!(desktop.lay_the_line(WindowId(3), Edge::Left, None, LEFT));
+        assert!(desktop.lay_the_line(WindowId(3), Edge::Left, None, LEFT, &|_| Size::default()));
         assert!(desktop.turn_around(WindowId(3)));
         assert_eq!(area(&desktop, 3), Rect::new(0, 400, 1000, 400));
+    }
+
+    #[test]
+    fn what_lies_behind_a_line_up_to_the_end_is_led_from_there() {
+        let mut desktop = with_windows([1, 2, 3]);
+
+        let is_led = |desktop: &Desktop, id, edge| {
+            desktop.is_led_from_its_far_edge(WindowId(id), (WindowId(1), edge), LEFT)
+        };
+
+        assert!(!is_led(&desktop, 1, Edge::Right));
+        assert!(is_led(&desktop, 2, Edge::Right));
+        assert!(is_led(&desktop, 3, Edge::Right));
+        assert!(!is_led(&desktop, 3, Edge::Left));
+
+        desktop.turn_around(WindowId(3));
+
+        let halves = [2, 3].map(|id| is_led(&desktop, id, Edge::Right));
+
+        assert_eq!(halves, [false, true]);
     }
 
     #[test]

@@ -1,4 +1,4 @@
-use std::{collections::HashMap, mem};
+use std::mem;
 
 use vde_config::Corner;
 use vde_core::{Edge, Point, Rect, Scale, Size};
@@ -25,7 +25,7 @@ use super::{
     Placed, Shell,
     asked_keys::AskedKeys,
     layer::{Layered, Wants},
-    moving::{Cast, Kind, Who},
+    moving::{Cast, Goal, Kind, Who},
     offering::Audience,
     panels::Bearing,
     screens::Screen,
@@ -666,32 +666,11 @@ impl Shell {
         const NEAR: i32 = 24;
         const SIDE: i32 = 40;
 
-        let (panel, edge) = self.parts.iter().find_map(|part| {
-            let Station::Panel { edge, thickness } = part.station else {
-                return None;
-            };
-            let is_here = self.area_of(&part.screen) == Some(screen) && !part.bearing.is_away;
-            let size = self.size_of(part.surface).filter(|_| is_here)?;
-
-            let bar = match edge {
-                Edge::Left | Edge::Right => Size {
-                    width: thickness,
-                    ..size
-                },
-                Edge::Top | Edge::Bottom => Size {
-                    height: thickness,
-                    ..size
-                },
-            };
-
-            Some((
-                Rect {
-                    origin: along_the(edge, bar, screen),
-                    size: bar,
-                },
-                edge,
-            ))
-        })?;
+        let (edge, panel) = self
+            .parts
+            .iter()
+            .filter(|part| !part.bearing.is_away && self.area_of(&part.screen) == Some(screen))
+            .find_map(|part| self.bar_of_a_panel(part, screen))?;
 
         let (line, away) = match edge {
             Edge::Left => (panel.right(), card.origin.x - panel.right()),
@@ -719,45 +698,89 @@ impl Shell {
         (away.abs() <= NEAR).then_some(Hinge { edge, line, button })
     }
 
-    pub(super) fn buttons_of_the_windows(&self) -> HashMap<WindowId, Rect> {
-        let on_other_panels =
+    fn bar_of_a_panel(&self, part: &ShellPart, screen: Rect) -> Option<(Edge, Rect)> {
+        let Station::Panel { edge, thickness } = part.station else {
+            return None;
+        };
+        let size = self.size_of(part.surface)?;
+
+        let bar = match edge {
+            Edge::Left | Edge::Right => Size {
+                width: thickness,
+                ..size
+            },
+            Edge::Top | Edge::Bottom => Size {
+                height: thickness,
+                ..size
+            },
+        };
+
+        Some((
+            edge,
+            Rect {
+                origin: along_the(edge, bar, screen),
+                size: bar,
+            },
+        ))
+    }
+
+    pub(super) fn goal_of(&self, window: WindowId) -> Goal {
+        let listed = self.desktop.head_of(window);
+        let Some(screen) = self
+            .desktop
+            .window(window)
+            .and_then(|known| self.screen_below(known.floating))
+        else {
+            return Goal::default();
+        };
+        let panel = self.parts.iter().find(|part| {
+            matches!(part.station, Station::Panel { .. }) && part.screen == screen.shown.name
+        });
+
+        let on_ours = || {
+            let panel = panel?.surface;
+            let button = [screen.shown.name.clone(), String::new()]
+                .into_iter()
+                .find_map(|told| self.buttons.get(&(listed, told)))?;
+
+            self.button_on(panel, *button, screen.area)
+        };
+        let on_another = || {
             self.buttons_elsewhere
                 .iter()
-                .filter_map(|(window, (panel, button))| {
-                    Some((*window, moved_by(*button, self.origin_of(*panel)?)))
-                });
+                .filter(|((window, _), _)| *window == listed)
+                .filter_map(|((_, panel), button)| {
+                    Some((panel.0, self.button_on(*panel, *button, screen.area)?))
+                })
+                .max_by_key(|(panel, _)| *panel)
+                .map(|(_, button)| button)
+        };
 
-        let on_ours = self
-            .buttons
-            .iter()
-            .filter_map(|((window, screen), button)| {
-                let known = self.desktop.window(*window)?;
-                let on = &self.screen_below(known.floating)?.shown.name;
-                let panel = self.parts.iter().find(|part| {
-                    matches!(part.station, Station::Panel { .. }) && part.screen == *on
-                })?;
+        Goal {
+            button: on_ours().or_else(on_another),
+            panel: panel.and_then(|panel| self.bar_of_a_panel(panel, screen.area)),
+        }
+    }
 
-                let origin = self
-                    .origin_of_a_part(panel.surface)
-                    .filter(|_| screen == on || screen.is_empty())?;
+    fn button_on(&self, panel: SurfaceId, button: Rect, screen: Rect) -> Option<Rect> {
+        let whole = Rect {
+            size: self.size_of(panel)?,
+            ..Rect::default()
+        };
+        let placed = moved_by(button, self.origin_of(panel)?);
 
-                Some((*window, moved_by(*button, origin)))
-            });
-
-        on_other_panels.chain(on_ours).collect()
+        (whole.meets(&button) && screen.meets(&placed)).then_some(placed)
     }
 
     pub(super) fn has_its_button_at(&mut self, window: WindowId, screen: String, at: Rect) {
-        self.buttons
-            .retain(|(known, _), _| self.toplevels.contains_key(known));
+        self.buttons.retain(|(known, told), _| {
+            let is_told_anew =
+                *known == window && (*told == screen || told.is_empty() != screen.is_empty());
 
-        if at.is_empty() {
-            self.buttons.remove(&(window, screen));
-        } else if self.toplevels.contains_key(&window) {
-            if !screen.is_empty() {
-                self.buttons.remove(&(window, String::new()));
-            }
+            self.toplevels.contains_key(known) && !is_told_anew
+        });
 
+        if !at.is_empty() && self.toplevels.contains_key(&window) {
             self.buttons.insert((window, screen), at);
         }
     }
@@ -768,13 +791,14 @@ impl Shell {
         panel: SurfaceId,
         at: Rect,
     ) {
-        self.buttons_elsewhere
-            .retain(|known, _| self.toplevels.contains_key(known));
+        self.buttons_elsewhere.retain(|(known, panel), _| {
+            self.toplevels.contains_key(known) && self.surfaces.contains_key(panel)
+        });
 
         if at.is_empty() {
-            self.buttons_elsewhere.remove(&window);
+            self.buttons_elsewhere.remove(&(window, panel));
         } else if self.toplevels.contains_key(&window) {
-            self.buttons_elsewhere.insert(window, (panel, at));
+            self.buttons_elsewhere.insert((window, panel), at);
         }
     }
 

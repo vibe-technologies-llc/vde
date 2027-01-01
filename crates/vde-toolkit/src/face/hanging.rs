@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use vde_wayland::{Arrived, Files, Source};
+use vde_wayland::{Arrived, Files, Gift, Source};
 use vde_widgets::{Menu, Part, Rect, TabId};
 
 use super::{Face, Over, all_by_the_app};
@@ -57,7 +57,11 @@ impl<A: App> Face<A> {
             .pointed
             .filter(|_| !self.is_covered())
             .and_then(|(x, y)| self.page.taking_at(x, y))
-            .filter(|target| self.is_brought_files || target.takes_text())
+            .filter(|target| {
+                self.is_brought_files
+                    || target.takes_text()
+                    || (self.is_brought_something_to_keep && target.keeps.is_some())
+            })
             .map(|target| target.who);
 
         if hung != self.hung {
@@ -108,6 +112,14 @@ impl<A: App> Face<A> {
 
     pub const fn is_brought_files(&mut self, is_brought_files: bool) {
         self.is_brought_files = is_brought_files;
+    }
+
+    pub const fn is_brought_something_to_keep(&mut self, is_brought: bool) {
+        self.is_brought_something_to_keep = is_brought;
+    }
+
+    pub fn is_given(&mut self, brought: Option<Gift>) {
+        self.given = brought;
     }
 
     pub(super) fn hung_in_light(&self) -> Option<u64> {
@@ -268,7 +280,10 @@ impl<A: App> Face<A> {
             return;
         };
 
+        let given = self.given.take();
+
         self.is_brought_files = !arrived.files.is_empty();
+        self.is_brought_something_to_keep = given.is_some();
         self.hangs(Some((x.into(), y.into())), now);
         self.held_over = None;
         self.pulled = None;
@@ -286,19 +301,25 @@ impl<A: App> Face<A> {
         match self
             .page
             .of(who)
-            .map(|target| (&target.deed, &target.takes))
+            .map(|target| (&target.deed, &target.takes, &target.keeps))
         {
-            Some((Deed::Type { .. }, _)) => {
+            Some((Deed::Type { .. }, ..)) => {
                 self.drop_into_a_field(who, &arrived.text, now);
             }
 
-            Some((_, Some(takes))) if !arrived.files.is_empty() => {
+            Some((_, Some(takes), _)) if !arrived.files.is_empty() => {
                 let message = takes(arrived.files);
 
                 self.say(message, now);
             }
 
-            Some((Deed::Edit { .. }, _)) => {
+            Some((_, _, Some(keeps))) if let Some(given) = given => {
+                let message = keeps(given);
+
+                self.say(message, now);
+            }
+
+            Some((Deed::Edit { .. }, ..)) => {
                 self.drop_into_an_editor(who, &arrived.text, now);
             }
 

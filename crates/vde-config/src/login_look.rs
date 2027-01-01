@@ -81,7 +81,7 @@ impl Settings {
             .read_to_string(&mut text)
             .map_err(unread)?;
 
-        let mut look = Self::parsed(&at, &text)?;
+        let (mut look, _) = Self::parsed(&at, &text)?;
 
         for picture in pictures_of(&mut look.wallpaper) {
             let is_theirs = picture.parent() == Some(folder) && a_plain_file(picture).is_ok();

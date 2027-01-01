@@ -450,6 +450,15 @@ impl Shell {
             return;
         };
 
+        let nothing = Size::default();
+        let toplevels = &self.toplevels;
+
+        let least = |window| {
+            toplevels
+                .get(&window)
+                .map_or(nothing, |toplevel| toplevel.bounded(nothing))
+        };
+
         for Held { edge, from } in held.into_iter().flatten() {
             let at = by.map(|by| {
                 from.saturating_add(match edge {
@@ -458,7 +467,7 @@ impl Shell {
                 })
             });
 
-            self.desktop.lay_the_line(window, edge, at, free);
+            self.desktop.lay_the_line(window, edge, at, free, &least);
         }
 
         self.is_stale = true;
@@ -610,9 +619,16 @@ impl Shell {
     }
 }
 
-pub(super) fn cut_to(placed: Placed, place: Rect) -> Option<Placed> {
-    let left = placed.area.origin.x.min(place.origin.x);
-    let top = placed.area.origin.y.min(place.origin.y);
+pub(super) fn cut_to(placed: Placed, place: Rect, lies: Rect) -> Option<Placed> {
+    let from = |placed: i32, place: i32, lies: i32| {
+        if lies < place {
+            place
+        } else {
+            placed.min(place)
+        }
+    };
+    let left = from(placed.area.origin.x, place.origin.x, lies.origin.x);
+    let top = from(placed.area.origin.y, place.origin.y, lies.origin.y);
 
     clipped(
         placed,

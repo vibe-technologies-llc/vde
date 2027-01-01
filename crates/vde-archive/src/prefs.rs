@@ -1,7 +1,10 @@
-use std::{fs, path::PathBuf, thread};
+use std::{fs, path::PathBuf, sync::mpsc::sync_channel, thread, time::Duration};
 
 use serde::{Deserialize, Serialize};
-use vde_toolkit::config::state_file;
+use vde_programs::own_folder;
+use vde_toolkit::{Post, config::state_file};
+
+use crate::app::Message;
 
 const STATE_NAME: &str = "vde/archive.toml";
 
@@ -12,8 +15,35 @@ pub struct Prefs {
     pub open_inside: bool,
 }
 
+#[derive(Clone, Debug)]
+pub struct AtTheStart {
+    pub prefs: Prefs,
+    pub folder: PathBuf,
+}
+
+impl AtTheStart {
+    pub fn read_apart(post: Post<Message>) -> Option<Self> {
+        const MOST_WAITED: Duration = Duration::from_millis(50);
+
+        let (tells, told) = sync_channel(0);
+
+        thread::spawn(move || {
+            let read = Self {
+                prefs: Prefs::load(),
+                folder: default_folder(),
+            };
+
+            if let Err(unheard) = tells.send(read) {
+                post.send(Message::ReadAtTheStart(unheard.0));
+            }
+        });
+
+        told.recv_timeout(MOST_WAITED).ok()
+    }
+}
+
 impl Prefs {
-    pub fn load() -> Self {
+    fn load() -> Self {
         let Some(path) = state_path() else {
             return Self::default();
         };
@@ -33,6 +63,13 @@ impl Prefs {
             let _ = write_to(&path, self);
         });
     }
+}
+
+fn default_folder() -> PathBuf {
+    own_folder("XDG_DOWNLOAD_DIR", "Downloads")
+        .filter(|path| path.is_dir())
+        .or_else(std::env::home_dir)
+        .unwrap_or_else(|| PathBuf::from("/"))
 }
 
 fn state_path() -> Option<PathBuf> {

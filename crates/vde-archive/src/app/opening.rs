@@ -10,10 +10,35 @@ use vde_core::Secret;
 use vde_packing::Listed;
 use vde_toolkit::{Chosen, Desk};
 
-use super::{ArchiveApp, FaultKind, LockedState, Message, Stage, default_folder};
-use crate::worker::{self, ArchiveMeta, ScanOutcome};
+use super::{ArchiveApp, FaultKind, Launch, LockedState, Message, Stage};
+use crate::{
+    prefs::AtTheStart,
+    worker::{self, ArchiveMeta, ScanOutcome},
+};
 
 impl ArchiveApp {
+    pub(super) fn starts(&mut self, read: AtTheStart, desk: &Desk<Message>) {
+        let launch = std::mem::replace(&mut self.launch, Launch::Empty);
+
+        self.prefs = read.prefs;
+        self.default_folder = read.folder.clone();
+
+        if self.stage != Stage::Empty {
+            return;
+        }
+
+        self.target_folder = read.folder;
+
+        match launch {
+            Launch::Empty => {}
+            Launch::Open { path, inside } => self.open_archive(path, inside, desk),
+            Launch::Pack(sources) => self.begin_new_archive(sources, desk),
+
+            #[cfg(test)]
+            Launch::MadeUp => {}
+        }
+    }
+
     pub(super) fn open_archive(&mut self, path: PathBuf, inside: bool, desk: &Desk<Message>) {
         if let Some(stop) = self.scan_stop.take() {
             stop.store(true, Ordering::Relaxed);
@@ -21,7 +46,9 @@ impl ArchiveApp {
 
         self.scan_id += 1;
 
-        let target = path.parent().map_or_else(default_folder, Path::to_path_buf);
+        let target = path
+            .parent()
+            .map_or_else(|| self.default_folder.clone(), Path::to_path_buf);
 
         self.path = Some(path.clone());
         self.kind = None;
@@ -29,6 +56,7 @@ impl ArchiveApp {
         self.target_folder = target.clone();
         self.free_bytes = 0;
         self.close_preview();
+        self.forget_the_arranging();
         self.tree.clear();
         self.chosen = Chosen::default();
         self.search.clear();
@@ -60,6 +88,7 @@ impl ArchiveApp {
         }
 
         self.scan_id += 1;
+        self.forget_the_arranging();
         self.tree.clear();
         self.chosen = Chosen::default();
         self.thumbs.clear();
@@ -85,7 +114,7 @@ impl ArchiveApp {
         self.free_bytes = meta.free_bytes;
     }
 
-    pub(super) fn more_was_listed(&mut self, batch: Vec<Listed>) {
+    pub(super) fn more_was_listed(&mut self, batch: Vec<Listed>, desk: &Desk<Message>) {
         let was_empty = self.tree.nodes.is_empty();
 
         self.tree.insert_batch(batch);
@@ -95,11 +124,11 @@ impl ArchiveApp {
         }
 
         if self.tree.is_worth_showing_anew() {
-            self.tree.rebuild_visible(&self.search);
+            self.arrange(desk);
         }
     }
 
-    pub(super) fn listing_finished(&mut self, outcome: ScanOutcome) {
+    pub(super) fn listing_finished(&mut self, outcome: ScanOutcome, desk: &Desk<Message>) {
         self.scanning = false;
         self.scan_stop = None;
 
@@ -107,7 +136,7 @@ impl ArchiveApp {
             ScanOutcome::Done { thumbs } => {
                 self.thumbs = thumbs;
                 self.tree.expand_first_level();
-                self.tree.rebuild_visible(&self.search);
+                self.arrange(desk);
 
                 if self.tree.summary.has_locked_entries && self.active_password().is_none() {
                     self.locked = Some(LockedState {

@@ -69,6 +69,7 @@ impl Shell {
         self.keep_the_windows();
         self.keep_the_sessions_when_due();
         self.move_the_overview();
+        self.indicate_where_it_lands_when_due();
         self.keep_moving();
         self.look_below_the_pointer_when_due();
         self.follow_the_pointer_once_it_rested();
@@ -125,6 +126,7 @@ impl Shell {
             .chain(self.waits_for_an_owed_picture_until())
             .chain(self.enlarges_the_pointer_next())
             .chain(self.does_what_the_corner_does_at())
+            .chain(self.indicates_where_it_lands_at())
             .chain(self.stops_waiting_for_one_that_filled_at())
             .chain(self.brings_what_is_held_over_at())
             .chain(self.what_stays_goes_at())

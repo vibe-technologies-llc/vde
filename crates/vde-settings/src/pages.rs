@@ -28,6 +28,7 @@ pub mod security_keys;
 pub mod shortcuts;
 pub mod sound_quality;
 mod start;
+pub mod system_security;
 pub mod times;
 pub mod window_rules;
 mod windows;
@@ -54,6 +55,7 @@ pub const fn icon_of(page: Page) -> Icon {
         Page::Bluetooth => Icon::Bluetooth,
         Page::Network => Icon::Strong,
         Page::Security => Icon::Shield,
+        Page::SystemSecurity => Icon::Sliders,
         Page::Rest => Icon::Lock,
         Page::People => Icon::Person,
         Page::DateAndTime => Icon::Clock,
@@ -102,6 +104,7 @@ pub fn sheet_of(page: Page, app: &SettingsApp) -> Sheet {
             security::fill(&mut sheet, app);
         }
 
+        Page::SystemSecurity => system_security::fill(&mut sheet, &app.system_security),
         Page::Rest => rest::fill(&mut sheet, app),
         Page::People => people::fill(&mut sheet, app),
         Page::DateAndTime => date_and_time::fill(&mut sheet, app),

@@ -7,11 +7,14 @@ use std::{
     },
     path::{Path, PathBuf},
     rc::Rc,
-    sync::atomic::Ordering,
+    sync::{Arc, atomic::Ordering, mpsc::channel},
+    thread,
 };
 
 use vde_core::Secret;
-use vde_packing::{Format, Level, Listed, Packing, Reading, Sort, Unwatched, list, pack_with};
+use vde_packing::{
+    Format, Level, Listed, Packing, Reading, Sort, Unwatched, Watching, list, pack_with,
+};
 use vde_programs::Mimes;
 use vde_toolkit::{App, Desk, Wish};
 use vde_work::Bin;
@@ -20,7 +23,10 @@ use super::{Scratch, pump_until};
 use crate::{
     app::{ActiveDialog, ArchiveApp, Launch, Message, Stage},
     tree::ArchiveTree,
-    worker::{move_to_free, opened_as, private_folder_below, without_the_right_to_run},
+    worker::{
+        Session, clear_what_was_left_in, move_to_free, opened_as, private_folder_below,
+        without_the_right_to_run,
+    },
 };
 
 fn packed(scratch: &Scratch) -> PathBuf {
@@ -256,8 +262,9 @@ fn the_private_folder_is_new_and_for_its_owner_alone() {
     fs::set_permissions(&elsewhere, fs::Permissions::from_mode(0o755)).unwrap();
     symlink(&elsewhere, &taken).unwrap();
 
-    let folder = private_folder_below(&scratch.at(".")).unwrap();
-    let about = fs::symlink_metadata(&folder).unwrap();
+    let held = private_folder_below(&scratch.at(".")).unwrap();
+    let folder = &held.path;
+    let about = fs::symlink_metadata(folder).unwrap();
 
     assert_ne!(folder.file_name(), taken.file_name());
     assert!(about.is_dir());
@@ -323,7 +330,7 @@ fn the_page_is_drawn_from_the_listing_itself_and_no_copy_of_it() {
     let (app, _desk) = looked_into(&archive);
     let _page = app.view();
 
-    assert!(Rc::strong_count(&app.tree.nodes) > 1);
+    assert!(Arc::strong_count(&app.tree.nodes) > 1);
     assert!(Rc::strong_count(&app.tree.visible) > 1);
 }
 
@@ -396,4 +403,75 @@ fn a_locked_archive_that_was_changed_is_not_asked_for_its_password_again() {
     assert_eq!(app.stage, Stage::Inside);
     assert_eq!(app.tree.nodes.len(), 2);
     assert!(app.active_password().is_some());
+}
+
+#[test]
+fn what_is_unpacked_for_now_is_gone_where_the_window_closes_meanwhile() {
+    let scratch = Scratch::new("closes");
+    let archive = packed(&scratch);
+    let base = scratch.at("base");
+    let entries = [PathBuf::from("box/keep.txt")];
+
+    fs::create_dir(&base).unwrap();
+
+    let session = Session::new();
+    let unpacked = |begun: &dyn Fn(&Path)| {
+        session.unpacked(&base, (&archive, entries.as_slice()), None, begun)
+    };
+    let first = unpacked(&|_| {}).unwrap();
+
+    assert_eq!(fs::read_to_string(&first[0]).unwrap(), "keep");
+
+    let (tells, told) = channel();
+
+    thread::scope(|scope| {
+        let unpacks = scope.spawn(|| {
+            unpacked(&|_| {
+                tells.send(()).unwrap();
+
+                while !session.is_stopped() {
+                    thread::yield_now();
+                }
+            })
+        });
+
+        told.recv().unwrap();
+        session.ends();
+
+        assert!(unpacks.join().unwrap().is_err());
+    });
+
+    assert!(unpacked(&|_| {}).is_err());
+    assert_eq!(fs::read_dir(&base).unwrap().count(), 0);
+}
+
+#[test]
+fn what_a_killed_program_unpacked_is_cleared_and_what_another_one_holds_is_not() {
+    let scratch = Scratch::new("killed");
+    let base = scratch.at("base");
+    let elsewhere = scratch.at("elsewhere");
+    let left = base.join("vde-archive-4194305-1");
+
+    fs::create_dir_all(left.join("item-1")).unwrap();
+    fs::create_dir_all(base.join("vde-archive-notes")).unwrap();
+    fs::create_dir_all(&elsewhere).unwrap();
+    fs::write(left.join("item-1/letter.txt"), "left").unwrap();
+    fs::write(elsewhere.join("kept.txt"), "kept").unwrap();
+    symlink(&elsewhere, base.join("vde-archive-7")).unwrap();
+
+    let held = private_folder_below(&base).unwrap();
+
+    clear_what_was_left_in(&base);
+
+    assert!(!left.exists());
+    assert!(held.path.exists());
+    assert!(base.join("vde-archive-notes").exists());
+    assert!(elsewhere.join("kept.txt").exists());
+
+    let path = held.path.clone();
+
+    drop(held);
+    clear_what_was_left_in(&base);
+
+    assert!(!path.exists());
 }

@@ -5,17 +5,15 @@ use vde_config::{Settings, Watch, gtk};
 use x11rb::{
     CURRENT_TIME,
     connection::Connection as _,
-    cursor::Handle as Cursors,
     protocol::xproto::{
-        AtomEnum, ChangeWindowAttributesAux, ClientMessageEvent, ConnectionExt as _, EventMask,
-        PropMode, Window,
+        Atom, AtomEnum, ChangeWindowAttributesAux, ClientMessageEvent, ConnectionExt as _,
+        EventMask, PropMode, Window,
     },
-    resource_manager::Database,
     rust_connection::RustConnection,
     wrapper::ConnectionExt as _,
 };
 
-use crate::{atoms::Atoms, error::Result};
+use crate::{atoms::Atoms, error::Result, pointers::Pointers};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Value {
@@ -34,6 +32,7 @@ pub struct Dress {
     watch: Option<Watch>,
     settings: Settings,
     worn: Option<Looks>,
+    pointers: Pointers,
     serial: u32,
 }
 
@@ -89,6 +88,22 @@ impl Looks {
                 ("Xcursor.size", format!("{pointer_size}")),
             ],
         }
+    }
+
+    fn pointers(&self) -> Pointers {
+        let said = |wanted: &str| {
+            self.resources
+                .iter()
+                .find(|(name, _)| *name == wanted)
+                .map(|(_, value)| value.clone())
+                .unwrap_or_default()
+        };
+
+        Pointers::worn(
+            self.resources_over(&[]),
+            said("Xcursor.theme"),
+            said("Xcursor.size").parse().unwrap_or_default(),
+        )
     }
 
     fn xsettings(&self, serial: u32) -> Vec<u8> {
@@ -178,6 +193,7 @@ impl Dress {
             watch,
             settings: loaded().unwrap_or_default(),
             worn: None,
+            pointers: Pointers::default(),
             serial: 0,
         }
     }
@@ -229,6 +245,7 @@ impl Dress {
         density: u32,
     ) -> Result<()> {
         self.puts_on(x11, atoms, root, sign, density)?;
+        Pointers::are_heard_of(x11, root)?;
         x11.set_selection_owner(sign, atoms._XSETTINGS_S0, CURRENT_TIME)?;
 
         let message = ClientMessageEvent::new(
@@ -294,20 +311,21 @@ impl Dress {
             atoms._XSETTINGS_SETTINGS,
             &looks.xsettings(self.serial),
         )?;
-        shows_an_arrow(x11, root, &looks)?;
+        self.pointers = looks.pointers();
+        shows_an_arrow(x11, root, &self.pointers)?;
         self.worn = Some(looks);
         Ok(())
     }
+
+    pub fn a_pointer_is_shown(&mut self, x11: &RustConnection, name: Atom) -> Result<()> {
+        self.pointers.is_shown(x11, name)
+    }
 }
 
-fn shows_an_arrow(x11: &RustConnection, root: Window, looks: &Looks) -> Result<()> {
+fn shows_an_arrow(x11: &RustConnection, root: Window, pointers: &Pointers) -> Result<()> {
     const ARROW: &str = "left_ptr";
-    const THE_ONLY_SCREEN: usize = 0;
 
-    let resources = Database::new_from_data(&looks.resources_over(&[]));
-    let arrow = Cursors::new(x11, THE_ONLY_SCREEN, &resources)?
-        .reply()?
-        .load_cursor(x11, ARROW)?;
+    let arrow = pointers.load(x11, ARROW)?;
 
     x11.change_window_attributes(root, &ChangeWindowAttributesAux::new().cursor(arrow))?;
     x11.free_cursor(arrow)?;

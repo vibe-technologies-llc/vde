@@ -28,6 +28,7 @@ use crate::{
     rules::Rule,
     screens::Screen,
     sound::Sound,
+    understood::{Skipped, understood},
 };
 
 pub const VERSION: u32 = 1;
@@ -1413,10 +1414,18 @@ impl Settings {
         Self::read(&place()?)
     }
 
+    pub fn load_as_far_as_understood() -> Result<(Self, Vec<Skipped>)> {
+        Self::read_as_far_as_understood(&place()?)
+    }
+
     pub fn read(path: &Path) -> Result<Self> {
+        Self::read_as_far_as_understood(path).map(|(settings, _)| settings)
+    }
+
+    fn read_as_far_as_understood(path: &Path) -> Result<(Self, Vec<Skipped>)> {
         match fs::read_to_string(path) {
             Ok(text) => Self::parsed(path, &text),
-            Err(source) if source.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(source) if source.kind() == io::ErrorKind::NotFound => Ok(Default::default()),
             Err(source) => Err(Error::Read {
                 path: path.to_path_buf(),
                 source,
@@ -1424,10 +1433,10 @@ impl Settings {
         }
     }
 
-    pub(crate) fn parsed(path: &Path, text: &str) -> Result<Self> {
-        let settings: Self = toml::from_str(text).map_err(|source| Error::Parse {
+    pub(crate) fn parsed(path: &Path, text: &str) -> Result<(Self, Vec<Skipped>)> {
+        let (settings, skipped): (Self, _) = understood(text).map_err(|source| Error::Parse {
             path: path.to_path_buf(),
-            source: Box::new(source),
+            source,
         })?;
 
         if settings.version > VERSION {
@@ -1438,7 +1447,7 @@ impl Settings {
             });
         }
 
-        Ok(settings)
+        Ok((settings, skipped))
     }
 }
 
@@ -1476,7 +1485,7 @@ mod tests {
     use crate::{Error, QuickPart, QuickTile};
 
     fn parsed(text: &str) -> crate::Result<Settings> {
-        Settings::parsed(Path::new("settings.toml"), text)
+        Settings::parsed(Path::new("settings.toml"), text).map(|(settings, _)| settings)
     }
 
     #[test]
@@ -1581,7 +1590,10 @@ mod tests {
         let settings = parsed("[panel]\nedge = \"left\"").unwrap();
 
         assert_eq!(settings.panel.edge, Edge::Left);
-        assert!(parsed("[panel]\nedge = \"middle\"").is_err());
+        assert_eq!(
+            parsed("[panel]\nedge = \"middle\"").unwrap().panel.edge,
+            Settings::default().panel.edge
+        );
     }
 
     #[test]

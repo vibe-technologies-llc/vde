@@ -2,6 +2,8 @@ use std::io::{self, Read, Write};
 
 use serde::{Deserialize, Serialize};
 
+use crate::plain::Stored;
+
 pub(crate) const BLOCK: usize = 512;
 
 const NAME: std::ops::Range<usize> = 0..100;
@@ -84,6 +86,12 @@ pub(crate) struct TarEntry {
     pub kept: Kept,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Within {
+    pub at: u64,
+    pub length: u64,
+}
+
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum TarFault {
     #[error("the tar archive ends before its end")]
@@ -125,13 +133,30 @@ pub(crate) struct TarReader<R> {
     inner: R,
     unread: u64,
     padding: u64,
+    for_all: Option<ForAll>,
+}
+
+#[derive(Default)]
+struct ForAll {
+    unwritten: Vec<Vec<u8>>,
+    said: Extended,
 }
 
 pub(crate) struct TarWriter<W> {
     inner: W,
+    for_all: Extended,
 }
 
 impl Extended {
+    fn or_as_for_all(mut self, all: &Self) -> Self {
+        self.changed = self.changed.or(all.changed);
+        self.owner = self.owner.or(all.owner);
+        self.group = self.group.or(all.group);
+        self.owner_name = self.owner_name.or_else(|| all.owner_name.clone());
+        self.group_name = self.group_name.or_else(|| all.group_name.clone());
+        self
+    }
+
     fn is_pax_sparse(&self) -> bool {
         self.sparse_major.is_some()
             || self.sparse_size.is_some()
@@ -284,7 +309,22 @@ impl<R: Read> TarReader<R> {
             inner,
             unread: 0,
             padding: 0,
+            for_all: None,
         }
+    }
+
+    pub(crate) fn keeping_what_is_said_for_all(inner: R) -> Self {
+        Self {
+            for_all: Some(ForAll::default()),
+            ..Self::new(inner)
+        }
+    }
+
+    pub(crate) fn said_for_all(&mut self) -> Vec<Vec<u8>> {
+        self.for_all
+            .as_mut()
+            .map(|all| std::mem::take(&mut all.unwritten))
+            .unwrap_or_default()
     }
 
     pub(crate) fn next_entry(&mut self) -> io::Result<Option<TarEntry>> {
@@ -332,8 +372,26 @@ impl<R: Read> TarReader<R> {
                     extended.take_records(&records)?;
                 }
 
+                b'g' if self.for_all.is_some() => {
+                    let records = self.held(size)?;
+
+                    if let Some(all) = &mut self.for_all {
+                        let _ = all.said.take_records(&records);
+
+                        all.unwritten.push(records);
+                    }
+                }
+
                 b'g' | b'V' => self.pass_over(size.saturating_add(padding_after(size)))?,
-                _ => return self.entry_of(&header, extended, size).map(Some),
+
+                _ => {
+                    let extended = match &self.for_all {
+                        Some(all) => extended.or_as_for_all(&all.said),
+                        None => extended,
+                    };
+
+                    return self.entry_of(&header, extended, size).map(Some);
+                }
             }
         }
     }
@@ -565,6 +623,10 @@ impl<R: Read> TarReader<R> {
             return Err(fault(TarFault::LongExtension));
         }
 
+        self.held(size)
+    }
+
+    fn held(&mut self, size: u64) -> io::Result<Vec<u8>> {
         let mut held = vec![0; usize::try_from(size).unwrap_or_default()];
 
         self.inner
@@ -582,6 +644,19 @@ impl<R: Read> TarReader<R> {
         }
 
         Ok(())
+    }
+}
+
+impl<R: Stored> TarReader<R> {
+    pub(crate) fn lends(&mut self) -> io::Result<Option<Within>> {
+        let length = self.unread;
+        let at = self.inner.lends(length)?;
+
+        if at.is_some() {
+            self.unread = 0;
+        }
+
+        Ok(at.map(|at| Within { at, length }))
     }
 }
 
@@ -608,7 +683,19 @@ impl<R: Read> Read for TarReader<R> {
 
 impl<W: Write> TarWriter<W> {
     pub(crate) fn new(inner: W) -> Self {
-        Self { inner }
+        Self {
+            inner,
+            for_all: Extended::default(),
+        }
+    }
+
+    pub(crate) fn says_for_all(&mut self, records: &[u8]) -> io::Result<()> {
+        let size = records.len() as u64;
+        let _ = self.for_all.take_records(records);
+
+        self.header(&before_others(b"pax_global_header", size), b'g', size, 0)?;
+        self.inner.write_all(records)?;
+        self.pad(size)
     }
 
     pub(crate) fn begin(&mut self, entry: &TarEntry) -> io::Result<()> {
@@ -674,23 +761,36 @@ impl<W: Write> TarWriter<W> {
             record(&mut records, "size", entry.size.to_string().as_bytes());
         }
 
-        if changed.is_none() {
+        if changed.is_none() || self.for_all.changed.is_some() {
             record(&mut records, "mtime", entry.changed.to_string().as_bytes());
         }
 
         let kept = &entry.kept;
 
-        for (key, id) in [("uid", kept.owner), ("gid", kept.group)] {
-            if id > LARGEST_IN_FEW_DIGITS {
+        for (key, id, is_said_for_all) in [
+            ("uid", kept.owner, self.for_all.owner.is_some()),
+            ("gid", kept.group, self.for_all.group.is_some()),
+        ] {
+            if id > LARGEST_IN_FEW_DIGITS || is_said_for_all {
                 record(&mut records, key, id.to_string().as_bytes());
             }
         }
 
-        for (key, name, field) in [
-            ("uname", &kept.owner_name, OWNER_NAME),
-            ("gname", &kept.group_name, GROUP_NAME),
+        for (key, name, field, for_all) in [
+            (
+                "uname",
+                &kept.owner_name,
+                OWNER_NAME,
+                &self.for_all.owner_name,
+            ),
+            (
+                "gname",
+                &kept.group_name,
+                GROUP_NAME,
+                &self.for_all.group_name,
+            ),
         ] {
-            if name.len() > field.len() {
+            if name.len() > field.len() || for_all.is_some() {
                 record(&mut records, key, name);
             }
         }
@@ -702,19 +802,7 @@ impl<W: Write> TarWriter<W> {
         if !records.is_empty() {
             let size = records.len() as u64;
 
-            let plain = TarEntry {
-                name: b"PaxHeader".to_vec(),
-                sort: TarSort::File,
-                link: Vec::new(),
-                size,
-                stored_size: size,
-                mode: 0o644,
-                changed: 0,
-                sparse: None,
-                kept: Kept::default(),
-            };
-
-            self.header(&plain, b'x', size, 0)?;
+            self.header(&before_others(b"PaxHeader", size), b'x', size, 0)?;
             self.inner.write_all(&records)?;
             self.pad(size)?;
         }
@@ -870,6 +958,24 @@ pub(crate) fn validate_sparse(
     }
 
     Ok(Sparse { real_size, extents })
+}
+
+pub(crate) fn cut_short() -> io::Error {
+    fault(TarFault::CutShort)
+}
+
+fn before_others(name: &[u8], size: u64) -> TarEntry {
+    TarEntry {
+        name: name.to_vec(),
+        sort: TarSort::File,
+        link: Vec::new(),
+        size,
+        stored_size: size,
+        mode: 0o644,
+        changed: 0,
+        sparse: None,
+        kept: Kept::default(),
+    }
 }
 
 fn fault(fault: TarFault) -> io::Error {

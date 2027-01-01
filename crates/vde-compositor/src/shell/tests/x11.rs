@@ -946,6 +946,66 @@ fn a_grab_of_a_menu_of_x11_leaves_the_keys_of_the_desktop_alone() {
 }
 
 #[test]
+fn a_loose_window_of_x11_that_covers_the_screen_and_grabs_the_keys_has_them_all() {
+    let mut old = Old::new();
+
+    let mut new = old.desk.enter();
+
+    let _below = new.opened(&mut old.desk, 300, 200);
+    let below = old.desk.shell.typed_into();
+
+    let viewer = old.manager.get_loose(&old.part.handle, ());
+
+    describe(&viewer, SERIAL, Rect::new(0, 0, 1000, 800), Manner::empty());
+
+    let surface = old.drawn(SERIAL);
+
+    old.shows(&surface, 1000, 800);
+    old.talk();
+
+    let cover = old.surface_of_the_picture();
+
+    assert_eq!(old.desk.shell.typed_into(), below);
+
+    let grab = old.grabs(&surface);
+
+    old.talk();
+
+    assert_eq!(old.desk.shell.typed_into(), Some(cover));
+    assert!(old.desk.shell.takes_all_keys());
+
+    old.desk.shell.hear_the_shortcuts_again();
+
+    assert!(!old.desk.shell.takes_all_keys());
+
+    let _another = new.opened(&mut old.desk, 100, 100);
+
+    assert_ne!(old.desk.shell.typed_into(), Some(cover));
+    assert_ne!(old.desk.shell.typed_into(), below);
+
+    old.desk.shell.minimize_the_focused();
+
+    assert_eq!(old.desk.shell.typed_into(), Some(cover));
+
+    viewer.lies(0, 0, 500, 400);
+    viewer.done();
+    old.talk();
+
+    assert_eq!(old.desk.shell.typed_into(), below);
+
+    viewer.lies(0, 0, 1000, 800);
+    viewer.done();
+    old.talk();
+
+    assert_eq!(old.desk.shell.typed_into(), Some(cover));
+
+    grab.destroy();
+    old.talk();
+
+    assert_eq!(old.desk.shell.typed_into(), below);
+}
+
+#[test]
 fn only_the_x_server_can_grab_the_keys() {
     let mut old = Old::new();
 

@@ -93,7 +93,7 @@ pub fn fill(sheet: &mut Sheet) {
                 words::start_forget_recent(),
                 words::start_forget_recent_about(),
                 Setting::Press {
-                    text: common::forget().to_owned(),
+                    text: common::clear().to_owned(),
                     means: Some(Message::ForgetRecentFiles),
                 },
                 None,

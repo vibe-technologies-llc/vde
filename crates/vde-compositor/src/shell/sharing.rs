@@ -292,7 +292,56 @@ impl Shell {
         )
     }
 
+    fn is_led_from_its_far_sides(&self, window: &Window) -> (bool, bool) {
+        let Some(Grab::Branches {
+            window: of_the_line,
+            held,
+            ..
+        }) = self.grabs()
+        else {
+            return (false, false);
+        };
+
+        if !self.shares_the_line_with(of_the_line, window.id) {
+            return (false, false);
+        }
+
+        let free = self
+            .screen_below(window.floating)
+            .map(|screen| self.free_on(screen))
+            .unwrap_or_default();
+        let [across, down] = held.map(|held| {
+            held.is_some_and(|held| {
+                self.desktop
+                    .is_led_from_its_far_edge(window.id, (of_the_line, held.edge()), free)
+            })
+        });
+
+        (across, down)
+    }
+
     pub(super) fn pinned_while_shared(&self, window: &Window, area: Rect, size: Size) -> Point {
+        if size == area.size {
+            return area.origin;
+        }
+
+        if window.placement == Placement::Arranged {
+            let (across, down) = self.is_led_from_its_far_sides(window);
+
+            return Point {
+                x: if across {
+                    area.right().saturating_sub(size.width)
+                } else {
+                    area.origin.x
+                },
+                y: if down {
+                    area.bottom().saturating_sub(size.height)
+                } else {
+                    area.origin.y
+                },
+            };
+        }
+
         let is_shared = matches!(
             self.grabs(),
             Some(Grab::Shares { window: held, .. }) if self.shares_the_line_with(held, window.id)

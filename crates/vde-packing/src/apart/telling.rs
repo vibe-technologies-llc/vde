@@ -14,7 +14,7 @@ use super::{
 };
 use crate::{
     error::{Error, Result},
-    tar::Sparse,
+    tar::{Sparse, Within},
     tree::{PIECE, Why},
     watching::Watching,
 };
@@ -211,6 +211,34 @@ impl<'a> Teller<'a> {
             sparse: sparse.clone(),
         })?;
         self.pour(source, Some(stored), read_failed)?;
+        self.tell(Told::Ends)
+    }
+
+    pub(crate) fn stored_file(
+        &mut self,
+        place: &Path,
+        changed: Option<i64>,
+        runs: bool,
+        sparse: Option<Sparse>,
+        Within { at, length }: Within,
+    ) -> Result<()> {
+        let place = bytes_of(place);
+
+        self.tell(match sparse {
+            Some(sparse) => Told::Sparse {
+                place,
+                changed,
+                runs,
+                sparse,
+            },
+
+            None => Told::File {
+                place,
+                changed,
+                runs,
+            },
+        })?;
+        self.tell(Told::Within { at, length })?;
         self.tell(Told::Ends)
     }
 

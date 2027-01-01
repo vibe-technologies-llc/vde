@@ -62,12 +62,9 @@ impl Panel {
                 Part::AllWindows => docked.push(all_windows()),
                 Part::StaysLit => docked.push(stays_lit()),
 
-                Part::Keyboard => docked.extend(
-                    (layouts_of(&self.settings).len() > 1)
-                        .then(|| keyboard(&self.settings, self.layout)),
-                ),
+                Part::Keyboard | Part::Clipboard if stands_among_the_signs(following) => {}
 
-                Part::Clipboard if following.first() == Some(&Part::Signs) => {}
+                Part::Keyboard => docked.extend(self.keyboard()),
 
                 Part::Clipboard => {
                     let arrow = self.arrow();
@@ -82,16 +79,24 @@ impl Panel {
                     let clocks = how_many_clocks(following);
                     let clock = self.clock(&following[..clocks]);
                     let arrow = self.arrow();
-                    let has_the_clipboard = place > 0
-                        && parts.get(place - 1) == Some(&Part::Clipboard)
-                        && arrow.shows(OwnSign::Clipboard.id(), false);
+                    let among = parts[..place]
+                        .iter()
+                        .rposition(|part| !is_a_small_one(*part))
+                        .map_or(0, |last| last + 1);
 
                     docked.extend(self.alerts());
                     docked.extend(
                         self.shelf
                             .signs(&arrow, |drawing| self.faces.as_ref()?.drawn(drawing)),
                     );
-                    docked.extend(has_the_clipboard.then(clipboard));
+
+                    for part in &parts[among..place] {
+                        docked.extend(match part {
+                            Part::Keyboard => self.keyboard(),
+                            _ => arrow.shows(OwnSign::Clipboard.id(), false).then(clipboard),
+                        });
+                    }
+
                     docked.extend(self.music());
                     docked.push(Docked::Halves(self.halves(clock)));
                     place += clocks;
@@ -172,6 +177,10 @@ impl Panel {
         .flatten()
         .chain(what_sticks(self.stuck, is_upright(&self.settings)))
         .map(|small| Docked::Small(Box::new(small)))
+    }
+
+    fn keyboard(&self) -> Option<Docked<Message>> {
+        (layouts_of(&self.settings).len() > 1).then(|| keyboard(&self.settings, self.layout))
     }
 
     fn music(&self) -> Option<Docked<Message>> {
@@ -607,6 +616,14 @@ fn names_of(modifiers: Modifiers) -> Vec<&'static str> {
         .filter(|(modifier, _)| modifiers.has(*modifier))
         .map(|(_, name)| name)
         .collect()
+}
+
+const fn is_a_small_one(part: Part) -> bool {
+    matches!(part, Part::Keyboard | Part::Clipboard)
+}
+
+fn stands_among_the_signs(following: &[Part]) -> bool {
+    following.iter().find(|part| !is_a_small_one(**part)) == Some(&Part::Signs)
 }
 
 fn how_many_clocks(parts: &[Part]) -> usize {

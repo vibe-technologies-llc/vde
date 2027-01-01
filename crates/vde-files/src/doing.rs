@@ -26,6 +26,7 @@ use crate::{
     behind::{self, Line},
     checksum::Sums,
     files::{Files, Message},
+    keeping,
     properties::{Asked, Properties},
     renaming::{Renames, Renaming},
     seen::Step,
@@ -47,6 +48,7 @@ pub enum Deed {
     Take(bool),
     Paste,
     Drop(Vec<PathBuf>, PathBuf),
+    Keep(Arc<wayland::Gift>, PathBuf),
     LookedAt(u64, Vec<PathBuf>),
     Dropped(Vec<PathBuf>, PathBuf, Between),
     Found(Box<About>, Vec<String>),
@@ -316,6 +318,7 @@ impl Files {
             Deed::Take(are_cut) => self.take_with(are_cut, desk),
             Deed::Paste => desk.paste_files(),
             Deed::Drop(paths, into) => Self::look_between(paths, into, desk),
+            Deed::Keep(gift, into) => keeping::keep(gift, into, desk),
             Deed::LookedAt(number, there) => self.looked_at(number, there, desk),
 
             Deed::Dropped(paths, into, between) => {
@@ -937,6 +940,7 @@ impl Files {
             .iter()
             .any(|done| matches!(done, Done::Binned(_)))
         {
+            self.keep_their_bins_in_mind(outcome);
             self.read_the_bin_again(desk);
         }
 
@@ -950,6 +954,20 @@ impl Files {
         }
 
         self.leave_once_done(desk);
+    }
+
+    fn keep_their_bins_in_mind(&self, outcome: &Outcome) {
+        if self.admin.helper().is_none() {
+            return;
+        }
+
+        let bin = Bin::of_the_person();
+
+        for done in &outcome.done {
+            if let Done::Binned(binned) = done {
+                bin.keep_in_mind(binned);
+            }
+        }
     }
 
     fn finish_cut(

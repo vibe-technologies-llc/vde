@@ -1,6 +1,8 @@
 use std::{
+    collections::HashMap,
     ffi::{OsStr, OsString},
     fs::{self, File, OpenOptions},
+    hash::{BuildHasher, RandomState},
     io::{self, Read},
     os::unix::{
         ffi::OsStrExt,
@@ -18,9 +20,10 @@ use crate::{
     error::{Error, Result},
     kind::Kind,
     names::{Splits, name_without_ending, placed},
+    plain::{Plain, Stored},
     seven,
     streams::squeezed,
-    tar::{Sparse, TarReader, TarSort, is_unsupported_sparse, validate_sparse},
+    tar::{Sparse, TarEntry, TarReader, TarSort, is_unsupported_sparse, validate_sparse},
     tree::{Limits, PIECE, Tree, Unpacked, Why, discard},
     watching::{Followed, Unwatched, Watching},
     zipped,
@@ -66,6 +69,12 @@ struct PouredImage<'a> {
     has_ended: bool,
 }
 
+#[derive(Default)]
+struct SizesInATar {
+    hashes: RandomState,
+    held: HashMap<u64, u64>,
+}
+
 pub(crate) struct SparseReader<'a, R> {
     inner: &'a mut R,
     sparse: Sparse,
@@ -80,6 +89,41 @@ impl Owner {
             Some(Uid::from_raw(self.person)),
             Some(Gid::from_raw(self.group)),
         )
+    }
+}
+
+impl SizesInATar {
+    fn of(&mut self, entry: &TarEntry) -> u64 {
+        let key = |name: &[u8]| {
+            let place = placed(name, Splits::AtSlashes).ok().flatten()?;
+
+            Some(self.hashes.hash_one(place))
+        };
+        let Some(place) = key(&entry.name) else {
+            return entry.size;
+        };
+
+        match entry.sort {
+            TarSort::File => {
+                self.held.insert(place, entry.size);
+                entry.size
+            }
+
+            TarSort::HardLink => {
+                let taken = key(&entry.link)
+                    .filter(|target| *target != place)
+                    .and_then(|target| self.held.get(&target).copied());
+
+                let before = match taken {
+                    Some(size) => self.held.insert(place, size),
+                    None => self.held.get(&place).copied(),
+                };
+
+                before.map_or(entry.size, |before| taken.unwrap_or(before))
+            }
+
+            TarSort::Folder | TarSort::Link | TarSort::Device => entry.size,
+        }
     }
 }
 
@@ -646,8 +690,29 @@ fn unpack_tar(
     reading: &Reading,
     wanted: Option<&dyn Fn(&Path) -> bool>,
 ) -> Result<()> {
+    if kind == Kind::Tar {
+        let plain =
+            Plain::over(file, reading.watching).map_err(|source| Error::read(path, source))?;
+
+        return tells_a_tar(tree, path, plain, wanted);
+    }
+
+    tells_a_tar(
+        tree,
+        path,
+        unsqueezed(path, file, kind, reading.watching)?,
+        wanted,
+    )
+}
+
+fn tells_a_tar(
+    tree: &mut Teller,
+    path: &Path,
+    source: impl Stored,
+    wanted: Option<&dyn Fn(&Path) -> bool>,
+) -> Result<()> {
     let damaged = |source| tar_fault(path, source);
-    let mut tar = TarReader::new(unsqueezed(path, file, kind, reading.watching)?);
+    let mut tar = TarReader::new(source);
 
     while let Some(entry) = tar.next_entry().map_err(damaged)? {
         let unsafe_name = || Error::UnsafeName {
@@ -674,7 +739,9 @@ fn unpack_tar(
             TarSort::File => {
                 let runs = entry.mode & RUNS != 0;
 
-                if let Some(sparse) = entry.sparse {
+                if let Some(within) = tar.lends().map_err(damaged)? {
+                    tree.stored_file(&place, changed, runs, entry.sparse, within)?;
+                } else if let Some(sparse) = entry.sparse {
                     tree.sparse_file(&place, changed, runs, &sparse, &mut tar, &damaged)?;
                 } else {
                     tree.file(&place, changed, runs, &mut tar, &damaged)?;
@@ -729,6 +796,7 @@ fn listed_tar(
     let damaged = |source| tar_fault(path, source);
     let mut tar = TarReader::new(unsqueezed(path, file, kind, reading.watching)?);
     let mut seen = 0_u64;
+    let mut sizes = SizesInATar::default();
 
     while let Some(entry) = tar.next_entry().map_err(damaged)? {
         if seen >= reading.limits.most_entries {
@@ -742,7 +810,7 @@ fn listed_tar(
 
         let keep_going = each(Listed {
             name: PathBuf::from(OsStr::from_bytes(&entry.name)),
-            size: entry.size,
+            size: sizes.of(&entry),
             packed_size: (kind == Kind::Tar).then_some(entry.stored_size),
             changed: Some(entry.changed),
             sort: match entry.sort {

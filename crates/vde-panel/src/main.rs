@@ -2121,7 +2121,7 @@ mod tests {
     use vde_core::{Edge, Key, KeyEvent, Modifiers};
     use vde_status::{Answer, Asking, Bluetooth, Emblem, Lock, Nearby, Question, Told};
     use vde_toolkit::{
-        App, Desk, Offscreen, Place,
+        App, Desk, Docked, Offscreen, Place,
         config::{Buttons, Part, Settings},
         wayland::{Pointed, PointerButton},
         widgets::Measure,
@@ -2351,6 +2351,48 @@ mod tests {
         panel.leaf_turned(quick::NAME, false, &mut desk);
 
         assert_eq!(panel.page(), "home");
+    }
+
+    #[test]
+    fn the_keyboard_and_the_clipboard_stand_after_the_icons_of_programs() {
+        let small_ones = |parts: Vec<Part>| {
+            let mut settings = Settings::default();
+
+            settings.keyboard.layout = Some("us,it".to_owned());
+            settings.panel.parts = parts;
+
+            let mut panel = Panel::new(settings, Crew::default(), None, None, None);
+            let chat = Emblem {
+                key: "chat".to_owned(),
+                id: "chat".to_owned(),
+                ..Emblem::default()
+            };
+
+            panel.shelf.learn(vec![chat]);
+
+            panel
+                .bar()
+                .parts
+                .into_iter()
+                .filter_map(|part| match part {
+                    Docked::Small(small) => Some(small.key),
+                    _ => None,
+                })
+                .collect::<Vec<String>>()
+        };
+
+        assert_eq!(
+            small_ones(vec![Part::Clipboard, Part::Keyboard, Part::Signs]),
+            ["chat", "clipboard", "keyboard"]
+        );
+        assert_eq!(
+            small_ones(vec![Part::Keyboard, Part::Clipboard, Part::Signs]),
+            ["chat", "keyboard", "clipboard"]
+        );
+        assert_eq!(
+            small_ones(vec![Part::Keyboard, Part::Space, Part::Signs]),
+            ["keyboard", "chat"]
+        );
     }
 
     #[test]

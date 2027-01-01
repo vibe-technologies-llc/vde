@@ -105,27 +105,22 @@ impl<M: Clone> Pen<'_, '_, M> {
             ..beside
         };
 
-        let squared = [
-            Rect {
-                width: (within.width - radius).max(0.0),
-                ..within
-            },
-            Rect {
-                height: (within.height - radius).max(0.0),
-                ..within
-            },
-        ];
+        let round_at_its_last_corner = Rect {
+            x: within.x - radius,
+            y: within.y - radius,
+            width: within.width + radius,
+            height: within.height + radius,
+        };
         let inner = Rect {
             height: foot.y - beside.y,
             ..beside
         };
         let behind = std::mem::replace(&mut self.behind, ground);
 
-        self.on.fill(within, ground, radius);
+        let outer = self.on.clip_within(within);
 
-        for rect in squared {
-            self.on.fill(rect, ground, 0.0);
-        }
+        self.on.fill(round_at_its_last_corner, ground, radius);
+        self.on.clip_to(outer);
 
         for rect in [
             Rect {

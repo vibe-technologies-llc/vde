@@ -35,12 +35,32 @@ struct Open {
     _counted: Option<Counted>,
 }
 
+#[derive(Clone, Debug)]
+struct Back {
+    window: WindowId,
+    above: u32,
+    session: SessionId,
+    process: Option<i32>,
+    is_launched: bool,
+    at: Duration,
+}
+
 #[derive(Debug, Default)]
 pub struct Sessions {
     store: Option<Store>,
     kept: Kept,
     open: Vec<Open>,
+    back: Vec<Back>,
     keeps_at: Option<Duration>,
+}
+
+impl Back {
+    fn comes_with(&self, other: &Self) -> bool {
+        let is_of_the_program = self.process.is_some() && self.process == other.process;
+
+        self.session == other.session
+            || is_of_the_program && !self.is_launched && !other.is_launched
+    }
 }
 
 impl Sessions {
@@ -76,7 +96,7 @@ impl Shell {
         let mut is_news = false;
 
         for window in windows {
-            is_news |= self.remember_in_the_sessions(window);
+            is_news |= self.remember_in_the_sessions(window, false);
         }
 
         if is_news {
@@ -111,7 +131,7 @@ impl Shell {
     pub(super) fn keep_where_it_was(&mut self, window: WindowId) {
         self.remember_its_place(window);
 
-        if self.remember_in_the_sessions(window) {
+        if self.remember_in_the_sessions(window, true) {
             self.sessions.write();
         }
     }
@@ -124,7 +144,7 @@ impl Shell {
         }
     }
 
-    fn remember_in_the_sessions(&mut self, window: WindowId) -> bool {
+    fn remember_in_the_sessions(&mut self, window: WindowId, is_leaving: bool) -> bool {
         let Some(known) = self.desktop.window(window) else {
             return false;
         };
@@ -133,6 +153,7 @@ impl Shell {
             placement: known.placement,
             is_minimized: known.is_minimized,
             desk: self.desktop.desk_of(window).unwrap_or_default(),
+            above: self.desktop.those_below(window),
         };
 
         let Sessions { kept, open, .. } = &mut self.sessions;
@@ -140,7 +161,12 @@ impl Shell {
 
         for open in open {
             for named in open.windows.iter().filter(|named| named.window == window) {
-                is_news |= kept.keep(&open.id, &named.name, place);
+                let above = kept
+                    .place_of(&open.id, &named.name)
+                    .filter(|_| is_leaving)
+                    .map_or(place.above, |before| before.above);
+
+                is_news |= kept.keep(&open.id, &named.name, Place { above, ..place });
             }
         }
 
@@ -158,13 +184,26 @@ impl Shell {
 
             let place = self.sessions.kept.place_of(&open.id, &named.name)?;
 
-            Some((named.raw.clone(), place, open.reason))
+            Some((named.raw.clone(), place, open.reason, open.id.clone()))
         });
-        let Some((raw, place, reason)) = found else {
+        let Some((raw, place, reason, session)) = found else {
             return;
         };
 
+        let process = self
+            .toplevels
+            .get(&window)
+            .and_then(|toplevel| self.process_of(toplevel.surface));
+
         raw.restored();
+        self.sessions.back.push(Back {
+            window,
+            above: place.above,
+            session,
+            process,
+            is_launched: reason == Reason::Launch,
+            at: self.now,
+        });
 
         let is_on_a_screen = self
             .screens
@@ -204,6 +243,33 @@ impl Shell {
         });
     }
 
+    pub(super) fn lies_below_those_it_lay_below(&mut self, window: WindowId) {
+        const TOGETHER: Duration = Duration::from_secs(10);
+
+        if self.sessions.back.is_empty() {
+            return;
+        }
+
+        let now = self.now;
+
+        self.sessions
+            .back
+            .retain(|back| now.saturating_sub(back.at) < TOGETHER);
+
+        let back = &self.sessions.back;
+        let Some(own) = back.iter().find(|back| back.window == window) else {
+            return;
+        };
+
+        let above: Vec<WindowId> = back
+            .iter()
+            .filter(|other| other.above > own.above && own.comes_with(other))
+            .map(|other| other.window)
+            .collect();
+
+        self.desktop.goes_below(window, &above);
+    }
+
     fn holds_a_name_for(&self, client: &XdgSessionV1, window: WindowId) -> bool {
         self.sessions
             .open
@@ -226,7 +292,7 @@ impl Shell {
         let mut is_news = false;
 
         for window in windows {
-            is_news |= self.remember_in_the_sessions(window);
+            is_news |= self.remember_in_the_sessions(window, true);
         }
 
         if is_news {

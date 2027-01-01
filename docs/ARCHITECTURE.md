@@ -83,7 +83,9 @@ own; the least used make way beyond 256 sessions or 1024 windows, and a line tha
 on the desktop that is shown; one that is restored goes to its own. Two that ask under one name are one after the other, as the
 protocol has it: the earlier one is told and does nothing more. Files, the editor, the settings and the keyring ask for it (`places.rs` of `vde-wayland`): each window
 takes the first number that no other window of its program has, by a lock on a small file under `vde/windows` in the state folder, so a second one is never put
-right over the first. One that hung over the edge of the screen when it was closed opens whole.
+right over the first. One that hung over the edge of the screen when it was closed opens whole. How many windows each lay above is kept too, so that those a
+program finds together within ten seconds lie on top of one another as before; one that is opened later comes to the front like any other. A window of the toolkit
+that comes back to another compositor asks for its place again (`Reason::Recover`), so it is followed on from there.
 
 **A screen that fails is one screen.** Where a card refuses what is to be shown on one, that one goes dark and
 the others go on. A card that refuses to be cleared of what it showed before is drawn on all the same and asked a few times more, and
@@ -255,9 +257,10 @@ Files of the machine itself are read and changed by `vde-helper`, which `pkexec`
 ends with the window that asked. It does what `vde-work` does for the window otherwise, and nothing else. It is started by
 root without the settings of anybody, so the one who asks names their language as it starts, and what it says of a failure is in that one. A path is
 settled once and then opened without following a link anywhere on it, so that nobody whose folder is worked in leads the
-machine to a file of its own. Where something is put into a folder, the walk there follows a link only where root or the one
-who asked made it (`held.rs`), so that no link of another person leads what is copied, moved, made or unpacked elsewhere, and
-the folder is then reached without following any. What the administrator throws away goes to the bin of the person who asked (`PKEXEC_UID`),
+machine to a file of its own. Where something is put into a folder, taken out of it, deleted or given other rights or another owner, the walk
+there follows a link only where root or the one who asked made it (`held.rs`), so that no link of another person leads it elsewhere. The folder
+is then opened without following any and held open (`Spot`): what is made, moved or deleted in it is named from there, and a new file gets its owner
+through the handle it was made with, so that a folder swapped for a link meanwhile leads nowhere. What the administrator throws away goes to the bin of the person who asked (`PKEXEC_UID`),
 below the home named in `/etc/passwd` (or that drive's own bin), never to root's: its folders and notes are opened
 without following links and given to that person, while the thrown-away file keeps its own owner and permissions.
 
@@ -266,6 +269,15 @@ its own action of polkit, which asks every time. It takes one errand and ends. I
 through a pidfd as one's own are, with end, pause or go on; or the name of a service, checked to be one, with start, stop, restart, enable or disable, carried out by
 `/usr/bin/systemctl`. No path and no text goes through it. It reaches neither the first process nor itself, and it does not stop what the desktop or the next
 errand needs (D-Bus, polkit, logind, the login screen, the sessions of people).
+
+**How the machine itself is guarded is read by anybody and changed by an errand of its own** (Settings → System security, `vde-helper system-security`, `vde-work`'s
+`guarding`), with its own action of polkit, which asks every time. Reading takes no right: Secure Boot, lockdown, modules, weaknesses of the processor, IOMMU and
+whether memory is emptied come from `/sys`, `/proc` and how the kernel was built. The errand takes a setting out of a fixed list and one of its known values, and the helper
+looks both up again. It writes `/etc/sysctl.d/90-vde.conf` alone, whole or not at all, then tells the kernel, and where the kernel refuses a value the file is put
+back. Files are weighed as `systemd-sysctl` does it: by name over all folders, the last one wins, and a name without a star goes before one with it. So ours wins over what
+distributions ship, and where a later file says otherwise the page names it and nothing is written. What held before is noted in our file, and is given back where no other file
+says a value. Settings of each network are written for `all`, `default` and every one there is, and the weakest of them is what the page shows. `kexec` and BPF cannot be opened
+again before a restart, which the page says. Who else may trace, user namespaces and `kexec` are asked about first, as they stop programs or cannot be taken back.
 
 **A program that holds a secret is closed to the others.** Once a password is typed into a program of the toolkit, or it
 holds the line to `vde-helper`, the kernel lets no other program of the same person read its memory or take its files.
@@ -330,11 +342,18 @@ others, and none are added while it does. Which filesystem a path is on is looke
 no longer shown is dropped. Reading a folder that has a share mounted right inside it asks nothing of that one either: it is
 shown as a folder, without its date, owner and rights.
 
-**The bins of all drives are one.** Where the bin of the person is read, that of every mounted drive that answers is read with it,
+**The bins of all drives are one.** Where the bin of the person is read, that of every mounted drive is read with it,
 as the trash specification lays them out (`bin.rs` of `vde-work`), and what lies on one is listed by its whole path, so that it is
 put back, deleted and emptied like the rest. What no bin takes is judged by where it lies and not by the folder that is shown: on a
 share it is offered to be deleted, on this computer the administrator is offered. None of them is reached through a link, and a note on a drive can name no place off
-that drive.
+that drive. Shares and FUSE drives are each asked by a thread of their own: what none of them says for a second is not waited for, and one that
+never answers is left alone after four tries. A subvolume that is not mounted by itself has a bin that no list of mounts tells of, so its
+folder is written to `bins` in the state folder when something is put there.
+
+**What a browser lets go over Files is kept as a file.** A drag that names no file is read whole only by a window that asked for it
+(`keeps_what_is_brought`, `gift.rs` of `vde-wayland`): the bytes of a picture, the address, the title and the name. Files calls a picture by the
+name it came with and ends it as what its first bytes say it is, and writes a link as a `.desktop` file of the type `Link` (`keeping.rs`), which
+opens only pages and letters. Nothing is fetched from the network.
 
 **A program in a sandbox is offered less.** What runs a sandbox, such as Flatpak, opens a door of its own for it by
 `security-context-v1`. Who comes in there is not even told of what takes pictures of the screen, lists windows, reads the
@@ -414,7 +433,8 @@ takes half of the window used last, along its longer side, and is told that size
 seen on every desktop float, and lie above. One that is maximized, over the whole screen or put away keeps its leaf: put away, the others take
 its room until it is back. One that is dragged off, closed or sent elsewhere loses it. `Desktop::keeps_the_trees` makes the trees
 fit the windows each time these are told of themselves, so nothing else has to think of it, and leaves those of a screen that is gone as
-they were until it is back. A window that cannot be as small as its place is cut there on the right and below, its menus are not. One of
+they were until it is back. A line stops where a window beside it can be no smaller. A window that cannot be as small as its place is cut there on the right and below, its menus are not,
+and while a line is dragged a picture that is late keeps to the side that does not move. One of
 X11 is shown at whatever size it draws first, as such programs may never draw the size they are told.
 
 A key turns that around for one desktop of one screen (`arranged_otherwise`), which is written down with the places of windows for the next
@@ -429,7 +449,8 @@ over the whole screen stays covered by none of them while another screen is used
 How they are seen is `[side-by-side]`: a look, and what differs from what that look brings (`SideBySide::of`). The places in a tree leave no gap;
 a window is its place without half a gap on each side, and what is free is made as much smaller, so that lines are found and dragged in the gap too.
 `dressing.rs` adds the mark, the paleness and the line in hand only to what is shown on the screen: miniatures, the overview and a film of one
-window have none of them. One that is pale hides nothing below it.
+window have none of them. One that is pale hides nothing below it. One that is maximized or fills the screen and lies behind arranged ones is seen in its own place alone, so nothing
+of it shows through gaps and pale windows. Where a program does not answer, its title bar says so, and an arranged window without one wears a strip that does.
 
 **Where the person chose so, the keys follow the pointer** (`following.rs`): to the window it rested on for as long as
 `typing-after` says, 120 ms unless chosen otherwise and at once with 0, which comes to
@@ -562,7 +583,8 @@ unpacked. Devices are left out, and owners and setuid bits are not taken. What f
 read and written and never by what the archive claims. GNU and PAX sparse tar files are unpacked with their holes kept by seeking
 between extents; locked ZIP entries squeezed by LZMA, xz or zstd are decrypted and verified in constant memory; and new archives
 can be sealed with WinZip AES-256 (AE-2) or encrypted 7z headers, or changed by writing the new file beside the old. A change keeps the file's rights, the holes of a
-tar, whose each thing in it is, its extended attributes and its devices and pipes, and the lock of what it adds to, and is refused where it would leave the folder or give two things one name. A listing is refused
+tar, what it says for all its files, whose each thing in it is, its extended attributes and its devices and pipes, every entry of a ZIP
+whose name is in it twice (`twice.rs`), and the lock of what it adds to, and is refused where it would leave the folder or give two things one name. A listing is refused
 for the same names that unpacking refuses, and names each entry as unpacking asks for it. To unpack or pack is a work of `vde-work` like a copy: it is made under a
 hidden name beside its goal, moved there once it is whole, and undone by the bin. What an administrator unpacks is given to whom the folder
 belongs by descriptor, each folder after all it holds, so that nothing can be swapped for a link while root still writes.
@@ -570,7 +592,10 @@ belongs by descriptor, each folder after all it holds, so that nothing can be sw
 **`vde-archive` opens, looks inside, unpacks and makes archives.** Opening an archive first shows a compact card of what comes out, warnings for loose files, high growth or programs, and where it goes, with one press to unpack or look inside. Looking inside streams entries on a worker thread into a virtualised tree (`Element::Many`), previews a file without unpacking the rest, opens one into a private session folder, edits writable formats with bin-backed undo, and drags entries out lazily over Wayland so nothing is unpacked until dropped. Such a drag says that its files are only made when
 asked for, so that who takes the drop waits for them longer than for files that are there. What is opened from inside loses the right
 to run, and what is started by its ending or is a binary program is not opened at all. Undo moves the changed archive to the bin
-before the former one comes back.
+before the former one comes back. A listing of more than two thousand entries is searched and sorted on a thread of its own, and the
+rows stay as they are until that is done. What is unpacked for a drag or to be opened lies in a folder that the running program
+holds a lock on. It goes with the last window, which first stops what is still being unpacked, and after a program that was killed
+the next start takes away every such folder that nobody holds.
 
 **A picture is read the way it is meant** (`vde-picture`). It stands as the camera was held, and what a matrix profile,
 `cICP`, `gAMA` or `cHRM` says of its colours is brought into sRGB, clipped where sRGB ends; a profile of another kind is left
@@ -1218,8 +1243,9 @@ above. It rests for ten seconds and reads the next one. A program names what it 
 as above; the one that an administrator's helper starts runs as `nobody`. It finds the kind, checks the password and decodes, and
 tells what lies inside over a pipe, entry by entry. What is more than a little of a file goes through a ring of memory that the
 program made and sealed against growing (`ring.rs`), out of which `sendfile` carries it to the file, and reader and writer work at
-once: with cores to spare it is no slower than a program that reads by itself, on one core a few percent, and a plain tar half as
-long again. The program believes none of what it is told: it takes a name only if it stays inside, counts entries, names,
+once: with cores to spare it is no slower than a program that reads by itself, and on one core a few percent. Of a file of a
+megabyte and more in a plain tar the reader only says where in the archive it lies, and the program copies it from there
+(`plain.rs`), which takes half the work; smaller ones are done sooner by two at once. The program believes none of what it is told: it takes a name only if it stays inside, counts entries, names,
 bytes and room itself, lays out the holes of a sparse file only where they add up, makes links by its own rules and takes nothing
 that was not asked for. A reader that ends early, says nothing for two minutes or says what cannot be true fails the work with a
 message of its own, and what was being made is taken away. To change an archive the reader is also handed the new file, which the
@@ -1898,6 +1924,9 @@ a session without such programs pays for a socket.
   Many games keep no such counter, and the X server paints a window black that it makes larger. There the X Present extension tells
   when frames were shown, and the second after the new size is taken for one drawn at it. A window that shows none is waited for
   once, a fifth of a second long.
+- **No other X server takes the place of ours.** One that looks for a free number by itself (`-displayfd`, as `xvfb-run` and nested desktops do) removes
+  the socket of a number whose abstract name is free, without looking whether anybody listens there, and no program reaches X11 from then on. So
+  `vde-session` holds the abstract name too (`name_kept_from_others`), and never listens on it, as programs in a sandbox would reach it.
 - **A game that sets a lower resolution gets one, and the screen keeps its own.** Xwayland writes what the program set each screen to on its
   windows (`_XWAYLAND_RANDR_EMU_MONITOR_RECTS`). A window that fills such a screen is made that large by `vde-x11`, Xwayland
   has it scaled up to the whole screen, and the compositor knows only the whole. A window that fills the screen is told that nothing is above
@@ -1913,18 +1942,22 @@ a session without such programs pays for a socket.
   scale, its surfaces count as that dense, and `shell/density.rs` turns every place and size that goes to it or comes from it,
   over `vde-x11-v1` too; `vde-x11` only ever sees pixels. What a program chose is rounded up to whole lengths, never down,
   so that no window is made smaller than it asked, and a menu or a pointer is drawn pixel for pixel on the screen it was made
-  for. `x11-scale = "stretched"` under `[windows]` makes the density one for programs that draw no larger.
+  for. `x11-scale = "stretched"` under `[windows]` makes the density one for programs that draw no larger. No screen has a scale of its own there: each lies on that desk in pixels of the
+  densest, so a program that drew by a sparser screen's own scale would come out too small on it.
 - **Programs are told how large to draw, and how to look**, by `vde-x11`: `Xft.dpi` and the pointer in `RESOURCE_MANAGER`,
   and an XSETTINGS manager of its own for the scale, the theme of GTK, the letters and the pointer. It reads the settings file
   itself, and has written both before it says that it manages windows, which is when the X server lets the first program in.
 - **The arrow is ours.** An X server on its own shows no pointer where a program chose none, so `vde-x11` gives its root window the arrow of the theme.
+  A program that draws its pointer with Xlib takes its size from `XCURSOR_SIZE`, which knows nothing of the density. So `vde-x11` hears of each pointer that is shown by its
+  name (XFixes) and, where it is smaller than the theme has it for this density, exchanges all of that name for the larger one (`pointers.rs`).
 - **A menu below the pointer is entered a moment after the button.** The X server passes on a new place of the pointer before a button it was told of
   earlier, and GTK takes a menu entered twice for one the person chose from. So where the button was let go over X11, what lies below is looked at
   20 ms later, or as soon as the pointer moves.
 - **A grab of the keys is honoured for the window that has them.** Xwayland alone is offered
   `xwayland-keyboard-grab-v1`, and what it grabs for a virtual machine or a remote screen counts like a shortcuts inhibitor:
   only while that window is typed into, only where programs may take the keys of the desktop, and the shortcut that gives the
-  keys back, leaving and going to another console still work. A menu's grab changes nothing.
+  keys back, leaving and going to another console still work. A menu's grab changes nothing. A window that places itself and covers a whole screen
+  is typed into for as long as it holds a grab and no other window is used than the one it came above.
 - **The clipboard goes both ways**, copied only when somebody pastes, and a program may read what was copied elsewhere only
   while an X11 window has the keys.
 - **A menu of X11 may take the keys, a window may not.** Steam gives its menus the keys as they open and closes them once they lose them. So only

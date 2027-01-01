@@ -5,25 +5,36 @@ use std::{
     fs::{self, File, Metadata, Permissions},
     io,
     os::{
-        fd::{AsRawFd, OwnedFd},
+        fd::{AsFd, AsRawFd, OwnedFd},
         unix::{
             ffi::OsStringExt,
             fs::{MetadataExt, PermissionsExt},
         },
     },
     path::{self, Component, Path, PathBuf},
+    sync::Arc,
 };
 
 use rustix::{
     fs::{
-        AtFlags, CWD, FileType, Gid, Mode, OFlags, ResolveFlags, Uid, chownat, fstat, mkdirat,
-        openat, openat2, readlinkat, symlinkat, unlinkat,
+        AtFlags, CWD, FileType, Gid, Mode, OFlags, RenameFlags, ResolveFlags, Uid, chownat, fstat,
+        mkdirat, openat, openat2, readlinkat, renameat, renameat_with, symlinkat, unlinkat,
     },
     io::Errno,
     process::geteuid,
 };
 
+const ONLY_THEIRS: Mode = Mode::RUSR.union(Mode::WUSR);
+const IN_THE_WAY: OFlags = OFlags::PATH.union(OFlags::NOFOLLOW).union(OFlags::CLOEXEC);
+const NEW_FILE: OFlags = OFlags::WRONLY.union(OFlags::CREATE).union(OFlags::EXCL);
+
 pub struct Held(File);
+
+#[derive(Clone)]
+pub struct Spot {
+    folder: Arc<File>,
+    path: PathBuf,
+}
 
 #[derive(Debug, thiserror::Error)]
 #[error("{} is a link of another person", .0.display())]
@@ -45,6 +56,10 @@ impl Held {
         file.try_clone().map(Self)
     }
 
+    pub fn within(&self, name: &OsStr) -> io::Result<Self> {
+        held_within(&self.0, name)
+    }
+
     pub fn about(&self) -> io::Result<Metadata> {
         self.0.metadata()
     }
@@ -64,19 +79,143 @@ impl Held {
         fs::set_permissions(reached(&self.0), Permissions::from_mode(mode))
     }
 
+    pub fn aim(&self) -> io::Result<PathBuf> {
+        aim_of(&self.0)
+    }
+
     pub fn entries(&self) -> io::Result<fs::ReadDir> {
         fs::read_dir(reached(&self.0))
     }
 }
 
+impl Spot {
+    pub fn at(path: &Path) -> io::Result<Self> {
+        let (folder, _) = path
+            .parent()
+            .zip(path.file_name())
+            .ok_or(io::ErrorKind::InvalidInput)?;
+
+        Ok(Self {
+            folder: Arc::new(opened(folder, OFlags::PATH | OFlags::DIRECTORY)?),
+            path: path.to_path_buf(),
+        })
+    }
+
+    pub fn within(folder: &Arc<File>, path: PathBuf) -> Self {
+        Self {
+            folder: Arc::clone(folder),
+            path,
+        }
+    }
+
+    pub fn beside(&self, path: PathBuf) -> Self {
+        Self::within(&self.folder, path)
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn name(&self) -> &OsStr {
+        self.path.file_name().unwrap_or_default()
+    }
+
+    pub fn folder(&self) -> &File {
+        &self.folder
+    }
+
+    pub fn held(&self) -> io::Result<Held> {
+        held_within(&self.folder, self.name())
+    }
+
+    pub fn opened(&self, flags: OFlags) -> io::Result<File> {
+        self.opened_as(flags, Mode::empty())
+    }
+
+    pub fn makes_a_folder(&self) -> io::Result<File> {
+        mkdirat(&self.folder, self.name(), Mode::from_raw_mode(0o777))?;
+        self.opened(OFlags::RDONLY | OFlags::DIRECTORY)
+    }
+
+    pub fn makes_a_file(&self) -> io::Result<File> {
+        self.opened_as(NEW_FILE, Mode::from_raw_mode(0o666))
+    }
+
+    pub fn makes_a_file_of_ones_own(&self) -> io::Result<File> {
+        self.opened_as(NEW_FILE, ONLY_THEIRS)
+    }
+
+    pub fn makes_a_link(&self, aim: &Path) -> io::Result<Held> {
+        symlinkat(aim, &self.folder, self.name())?;
+        self.held()
+    }
+
+    pub fn moves_to(&self, to: &Self) -> io::Result<()> {
+        let moved = renameat_with(
+            &self.folder,
+            self.name(),
+            &to.folder,
+            to.name(),
+            RenameFlags::NOREPLACE,
+        );
+
+        match moved {
+            Err(Errno::INVAL | Errno::NOSYS | Errno::NOTSUP) if to.held().is_err() => {
+                self.moves_over(to)
+            }
+
+            Err(Errno::INVAL | Errno::NOSYS | Errno::NOTSUP) => {
+                Err(io::ErrorKind::AlreadyExists.into())
+            }
+
+            moved => moved.map_err(io::Error::from),
+        }
+    }
+
+    pub fn moves_over(&self, to: &Self) -> io::Result<()> {
+        Ok(renameat(&self.folder, self.name(), &to.folder, to.name())?)
+    }
+
+    pub fn removes_the_file(&self) -> io::Result<()> {
+        Ok(unlinkat(&self.folder, self.name(), AtFlags::empty())?)
+    }
+
+    pub fn removes_the_empty_folder(&self) -> io::Result<()> {
+        Ok(unlinkat(&self.folder, self.name(), AtFlags::REMOVEDIR)?)
+    }
+
+    pub fn removes_it_all(&self) -> io::Result<()> {
+        if self.held()?.about()?.is_dir() {
+            fs::remove_dir_all(reached(&self.folder).join(self.name()))
+        } else {
+            self.removes_the_file()
+        }
+    }
+
+    fn opened_as(&self, flags: OFlags, mode: Mode) -> io::Result<File> {
+        let opened = openat2(
+            &self.folder,
+            self.name(),
+            flags | OFlags::CLOEXEC,
+            mode,
+            ResolveFlags::NO_SYMLINKS | ResolveFlags::BENEATH,
+        )?;
+
+        Ok(opened.into())
+    }
+}
+
 impl Owner {
-    pub fn takes(self, path: &Path, before: &Metadata) -> io::Result<()> {
+    pub fn takes(self, held: &Held, before: &Metadata) -> io::Result<()> {
         let (person, group) = match self {
             Self::WhoeverCopies => return Ok(()),
             Self::AsBefore => (before.uid(), before.gid()),
             Self::These { person, group } => (person, group),
         };
-        let held = Held::new(path)?;
+
+        if held.about()?.file_type() != before.file_type() {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
 
         held.give(Some(person), Some(group))?;
 
@@ -89,8 +228,6 @@ impl Owner {
 }
 
 pub fn opened(path: &Path, flags: OFlags) -> io::Result<File> {
-    const ONLY_THEIRS: Mode = Mode::RUSR.union(Mode::WUSR);
-
     let mode = if flags.contains(OFlags::CREATE) {
         ONLY_THEIRS
     } else {
@@ -115,14 +252,7 @@ pub fn settled_past_the_links_of_others(
     const MOST_FOLLOWED: u32 = 40;
     const PLAIN: Mode = Mode::from_raw_mode(0o777);
 
-    let found_in = |folder: &OwnedFd, name: &OsStr| {
-        openat(
-            folder,
-            name,
-            OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-            Mode::empty(),
-        )
-    };
+    let found_in = |folder: &OwnedFd, name: &OsStr| openat(folder, name, IN_THE_WAY, Mode::empty());
     let root = OwnedFd::from(opened(Path::new("/"), OFlags::PATH | OFlags::DIRECTORY)?);
     let mut ahead: VecDeque<OsString> = parts_of(&path::absolute(folder)?).collect();
     let mut passed: Vec<(OwnedFd, OsString)> = Vec::new();
@@ -165,8 +295,7 @@ pub fn settled_past_the_links_of_others(
             return Err(Errno::LOOP.into());
         }
 
-        let aim = readlinkat(&found, "", Vec::new())?.into_bytes();
-        let aim = PathBuf::from(OsString::from_vec(aim));
+        let aim = aim_of(&found)?;
 
         if aim.is_absolute() {
             passed.clear();
@@ -202,53 +331,23 @@ pub fn without_others_links_above(path: &Path) -> io::Result<PathBuf> {
     }
 }
 
-pub fn made_folder(path: &Path) -> io::Result<()> {
-    let (folder, name) = held_folder(path)?;
-
-    Ok(mkdirat(folder, name, Mode::from_raw_mode(0o777))?)
-}
-
-pub fn made_file(path: &Path) -> io::Result<()> {
-    let (folder, name) = held_folder(path)?;
-
-    openat(
-        folder,
-        name,
-        OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-        Mode::from_raw_mode(0o666),
-    )?;
-    Ok(())
-}
-
-pub fn made_link(aim: &Path, path: &Path) -> io::Result<()> {
-    let (folder, name) = held_folder(path)?;
-
-    Ok(symlinkat(aim, folder, name)?)
-}
-
-pub fn removed_folder(path: &Path) -> io::Result<()> {
-    let (folder, name) = held_folder(path)?;
-
-    Ok(unlinkat(folder, name, AtFlags::REMOVEDIR)?)
-}
-
-pub fn held_folder(path: &Path) -> io::Result<(File, &Path)> {
-    let (folder, name) = path
-        .parent()
-        .zip(path.file_name())
-        .ok_or(io::ErrorKind::InvalidInput)?;
-
-    Ok((
-        opened(folder, OFlags::PATH | OFlags::DIRECTORY)?,
-        Path::new(name),
-    ))
-}
-
 pub fn without_links_above(path: &Path) -> io::Result<PathBuf> {
     match (path.parent(), path.file_name()) {
         (Some(folder), Some(name)) => Ok(fs::canonicalize(folder)?.join(name)),
         _ => fs::canonicalize(path),
     }
+}
+
+fn held_within(folder: &File, name: &OsStr) -> io::Result<Held> {
+    let held = openat(folder, name, IN_THE_WAY, Mode::empty())?;
+
+    Ok(Held(held.into()))
+}
+
+fn aim_of(link: impl AsFd) -> io::Result<PathBuf> {
+    let aim = readlinkat(link, "", Vec::new())?.into_bytes();
+
+    Ok(PathBuf::from(OsString::from_vec(aim)))
 }
 
 fn parts_of(path: &Path) -> impl DoubleEndedIterator<Item = OsString> {
@@ -280,8 +379,7 @@ mod tests {
     use rustix::{fs::OFlags, process::getuid};
 
     use super::{
-        AnothersLink, Held, made_folder, opened, settled_past_the_links_of_others,
-        without_links_above,
+        AnothersLink, Held, Spot, opened, settled_past_the_links_of_others, without_links_above,
     };
     use crate::scratch::Scratch;
 
@@ -322,7 +420,7 @@ mod tests {
             settled_past_the_links_of_others(&kept.join("whole/new/deeper"), &own, true).unwrap(),
             kept.join("real/new/deeper")
         );
-        assert!(made_folder(&kept.join("whole/under")).is_err());
+        assert!(Spot::at(&kept.join("whole/under")).is_err());
         assert!(!kept.join("real/under").exists());
     }
 
@@ -351,5 +449,63 @@ mod tests {
         file.allow(0o640).unwrap();
 
         assert_eq!(file.about().unwrap().permissions().mode() & 0o777, 0o640);
+    }
+
+    #[test]
+    fn a_folder_held_open_is_worked_in_though_a_link_stands_in_for_it_by_then() {
+        let scratch = Scratch::new("swapped");
+        let kept = fs::canonicalize(scratch.at(".")).unwrap();
+        let listed = |folder: &str| {
+            let mut names: Vec<_> = fs::read_dir(kept.join(folder))
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name())
+                .collect();
+
+            names.sort();
+            names
+        };
+
+        for folder in ["theirs", "secret"] {
+            fs::create_dir_all(kept.join(folder).join("tree/deep")).unwrap();
+            fs::write(kept.join(folder).join("tree/deep/a"), folder).unwrap();
+            fs::write(kept.join(folder).join("file"), folder).unwrap();
+        }
+
+        let spots =
+            ["tree", "file", "folder", "new", "link"].map(|name| kept.join("theirs").join(name));
+        let [tree, file, folder, new, link] = spots.map(|path| Spot::at(&path).unwrap());
+
+        fs::rename(kept.join("theirs"), kept.join("aside")).unwrap();
+        symlink("secret", kept.join("theirs")).unwrap();
+
+        tree.removes_it_all().unwrap();
+        file.removes_it_all().unwrap();
+        folder.makes_a_folder().unwrap();
+        new.makes_a_file().unwrap();
+        link.makes_a_link(&kept).unwrap();
+        new.moves_to(&new.beside(kept.join("theirs/renamed")))
+            .unwrap();
+
+        assert_eq!(listed("secret"), ["file", "tree"]);
+        assert_eq!(listed("aside"), ["folder", "link", "renamed"]);
+        assert!(Spot::at(&kept.join("theirs/file")).is_err());
+    }
+
+    #[test]
+    fn a_link_is_removed_and_not_what_it_leads_to() {
+        let scratch = Scratch::new("link-removed");
+        let kept = fs::canonicalize(scratch.at(".")).unwrap();
+
+        fs::create_dir(kept.join("real")).unwrap();
+        fs::write(kept.join("real/a"), "a").unwrap();
+        symlink("real", kept.join("link")).unwrap();
+
+        Spot::at(&kept.join("link"))
+            .unwrap()
+            .removes_it_all()
+            .unwrap();
+
+        assert!(!kept.join("link").is_symlink());
+        assert!(kept.join("real/a").is_file());
     }
 }

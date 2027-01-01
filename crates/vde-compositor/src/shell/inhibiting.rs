@@ -1,3 +1,4 @@
+use vde_wm::WindowId;
 use wayland_protocols::{
     wp::keyboard_shortcuts_inhibit::zv1::server::{
         zwp_keyboard_shortcuts_inhibit_manager_v1::{self, ZwpKeyboardShortcutsInhibitManagerV1},
@@ -15,7 +16,10 @@ use super::{Shell, Visitor, surface::SurfaceId};
 #[derive(Debug)]
 enum Asked {
     ByAProgram(ZwpKeyboardShortcutsInhibitorV1),
-    ByAGrab(ZwpXwaylandKeyboardGrabV1),
+    ByAGrab {
+        raw: ZwpXwaylandKeyboardGrabV1,
+        above: Option<WindowId>,
+    },
 }
 
 #[derive(Debug)]
@@ -31,6 +35,30 @@ impl Shell {
             .iter()
             .any(|inhibitor| inhibitor.is_active && Some(inhibitor.surface) == self.typed_into())
             || self.gives_all_keys_by_a_rule()
+    }
+
+    pub(super) fn cover_that_grabbed_the_keys(&self) -> Option<SurfaceId> {
+        let focused = || self.desktop.focused().map(|window| window.id);
+
+        self.inhibitors
+            .iter()
+            .rev()
+            .find(|inhibitor| {
+                matches!(inhibitor.by, Asked::ByAGrab { above, .. } if above == focused())
+                    && self.covers_a_screen_loosely(inhibitor.surface)
+            })
+            .map(|inhibitor| inhibitor.surface)
+    }
+
+    pub(super) fn heed_the_covers(&mut self) {
+        let has_a_grab = self
+            .inhibitors
+            .iter()
+            .any(|inhibitor| matches!(inhibitor.by, Asked::ByAGrab { .. }));
+
+        if has_a_grab {
+            self.focus();
+        }
     }
 
     fn gives_all_keys_by_a_rule(&self) -> bool {
@@ -76,7 +104,7 @@ impl Shell {
             all.into_iter().partition(|inhibitor| {
                 match &inhibitor.by {
                     Asked::ByAProgram(raw) => raw.client(),
-                    Asked::ByAGrab(raw) => raw.client(),
+                    Asked::ByAGrab { raw, .. } => raw.client(),
                 }
                 .is_some_and(|client| self.lets::<ZwpKeyboardShortcutsInhibitManagerV1>(&client))
             });
@@ -200,10 +228,14 @@ impl Dispatch<ZwpXwaylandKeyboardGrabManagerV1, ()> for Shell {
         }
 
         shell.inhibitors.push(Inhibitor {
-            by: Asked::ByAGrab(made),
+            by: Asked::ByAGrab {
+                raw: made,
+                above: shell.desktop.focused().map(|window| window.id),
+            },
             surface,
             is_active: false,
         });
+        shell.focus();
 
         if shell.typed_into() == Some(surface) {
             shell.gives_all_keys_to(surface);
@@ -224,8 +256,9 @@ impl Dispatch<ZwpXwaylandKeyboardGrabV1, ()> for Shell {
     }
 
     fn destroyed(shell: &mut Self, _: ClientId, raw: &ZwpXwaylandKeyboardGrabV1, (): &()) {
-        shell
-            .inhibitors
-            .retain(|inhibitor| !matches!(&inhibitor.by, Asked::ByAGrab(known) if known == raw));
+        shell.inhibitors.retain(
+            |inhibitor| !matches!(&inhibitor.by, Asked::ByAGrab { raw: known, .. } if known == raw),
+        );
+        shell.focus();
     }
 }

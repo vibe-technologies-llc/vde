@@ -5,12 +5,13 @@ use parking_lot::{Condvar, Mutex};
 use crate::{
     copying::{self, Going, Keeps},
     error::{Error, Result},
+    held::Spot,
 };
 
 pub(crate) enum Job {
     Within {
-        from: PathBuf,
-        to: PathBuf,
+        from: Spot,
+        to: Spot,
         keeps: Keeps,
     },
     Whole {
@@ -54,7 +55,7 @@ impl Job {
         let (done, to) = match self {
             Self::Within { from, to, keeps } => (
                 copying::copied_alone(&from, &to, keeps, going, &mut failed),
-                to,
+                to.path().to_path_buf(),
             ),
 
             Self::Whole {
@@ -170,19 +171,25 @@ impl Drop for Copiers {
 
 #[cfg(test)]
 mod tests {
-    use std::{io, path::PathBuf, thread};
+    use std::{
+        io,
+        path::{Path, PathBuf},
+        thread,
+    };
 
     use super::{Copiers, Ended, Job};
     use crate::{
         copying::{Going, Keeps},
         error::Error,
-        held::Owner,
+        held::{Owner, Spot},
     };
 
     fn of_a_folder(name: &str) -> Job {
+        let spot = Spot::at(&Path::new("/").join(name)).unwrap();
+
         Job::Within {
-            from: PathBuf::from(name),
-            to: PathBuf::from(name),
+            from: spot.clone(),
+            to: spot,
             keeps: Keeps {
                 owner: Owner::WhoeverCopies,
                 everything: false,
@@ -257,12 +264,12 @@ mod tests {
 
                 copiers
                     .0
-                    .ends(number, true, ended(to.to_str().unwrap(), Ok(())));
+                    .ends(number, true, ended(to.path().to_str().unwrap(), Ok(())));
             }
 
             let order: Vec<PathBuf> = copiers.settled().into_iter().map(|one| one.to).collect();
 
-            assert_eq!(order, ["a", "b", "c"].map(PathBuf::from));
+            assert_eq!(order, ["/a", "/b", "/c"].map(PathBuf::from));
         });
     }
 }

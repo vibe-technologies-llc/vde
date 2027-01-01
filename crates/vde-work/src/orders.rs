@@ -1,10 +1,12 @@
 use std::{
-    env, fs, io,
+    fs, io,
     path::{Path, PathBuf},
 };
 
 use vde_config::{Files, Sorted};
 use vde_core::{address_of, path_of};
+
+use crate::state;
 
 const NAMED: [(&str, Sorted); 7] = [
     ("name", Sorted::Name),
@@ -43,15 +45,7 @@ impl Orders {
     const MOST: usize = 200;
 
     pub fn place() -> Option<PathBuf> {
-        let absolute = |name| {
-            env::var_os(name)
-                .map(PathBuf::from)
-                .filter(|path| path.is_absolute())
-        };
-
-        absolute("XDG_STATE_HOME")
-            .or_else(|| absolute("HOME").map(|home| home.join(".local/state")))
-            .map(|folder| folder.join("vde/folder-orders"))
+        state::place_of("folder-orders")
     }
 
     pub fn of_the_person() -> Self {
@@ -97,14 +91,7 @@ impl Orders {
     }
 
     pub fn write_to(&self, path: &Path) -> io::Result<()> {
-        if let Some(folder) = path.parent() {
-            fs::create_dir_all(folder)?;
-        }
-
-        let beside = path.with_added_extension("new");
-
-        fs::write(&beside, self.written())?;
-        fs::rename(&beside, path)
+        state::keep(path, &self.written())
     }
 
     fn read(text: &str) -> Self {

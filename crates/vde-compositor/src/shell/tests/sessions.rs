@@ -550,3 +550,85 @@ fn a_window_that_was_arranged_floats_where_nothing_is_arranged_any_more() {
         Placement::Floating
     );
 }
+
+#[test]
+fn windows_that_a_program_finds_again_lie_on_top_of_one_another_as_before() {
+    let names = ["first", "second", "third"];
+
+    for reason in [Reason::Launch, Reason::SessionRestore, Reason::Recover] {
+        let folder = Folder::new(&format!("order-{reason:?}"));
+        let titles = |desk: &Desk| -> Vec<String> {
+            desk.shell
+                .desktop
+                .lowest_first()
+                .map(|window| desk.shell.toplevels[&window.id].title.clone())
+                .collect()
+        };
+        let opened = |desk: &mut Desk, program: &mut Program, session: &XdgSessionV1| {
+            names.map(|name| {
+                let pane = program.uncommitted();
+                let named =
+                    session.restore_toplevel(&pane.toplevel, name.to_owned(), &program.handle, ());
+
+                pane.toplevel.set_title(name.to_owned());
+                pane.surface.commit();
+                desk.talk(program);
+                program.show(&pane, 300, 200);
+                desk.talk(program);
+                (pane, named)
+            })
+        };
+
+        let mut desk = desk_keeping_at(&folder);
+
+        let mut program = desk.enter();
+
+        let session = program.session_asked_for(Reason::Launch, None);
+        let _panes = opened(&mut desk, &mut program, &session);
+
+        assert_eq!(titles(&desk), names);
+
+        let lowest = desk.shell.desktop.lowest_first().next().unwrap().id;
+
+        desk.shell.bring(lowest);
+        desk.shell.keep_the_sessions_now();
+
+        let Some(Told::Created(id)) = program.heard.sessions.first() else {
+            panic!("no session was made");
+        };
+        let id = id.clone();
+
+        drop(desk);
+
+        let mut desk = desk_keeping_at(&folder);
+
+        let mut program = desk.enter();
+
+        let session = program.session_asked_for(reason, Some(&id));
+        let _panes = opened(&mut desk, &mut program, &session);
+
+        assert_eq!(titles(&desk), ["second", "third", "first"]);
+
+        let focused = desk.shell.desktop.focused().unwrap().id;
+
+        assert_eq!(desk.shell.toplevels[&focused].title, "first");
+    }
+}
+
+#[test]
+fn a_window_that_is_opened_long_after_the_others_comes_to_the_front() {
+    let folder = Folder::new("later");
+    let id = left_behind(&folder, |_, _| {});
+
+    let mut desk = desk_keeping_at(&folder);
+
+    let mut other = started(&mut desk, Reason::Launch, None);
+
+    shown(&mut desk, &mut other, (300, 200));
+
+    let mut again = started(&mut desk, Reason::Launch, Some(&id));
+
+    let window = shown(&mut desk, &mut again, (300, 200));
+
+    assert_eq!(desk.shell.desktop.focused().unwrap().id, window);
+}

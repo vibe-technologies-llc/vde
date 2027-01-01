@@ -1,7 +1,7 @@
 use std::{
     fs::File,
     io::{self, Write},
-    os::unix::ffi::OsStrExt,
+    os::unix::{ffi::OsStrExt, fs::FileExt},
     path::{Path, PathBuf},
 };
 
@@ -26,11 +26,14 @@ enum Piece {
     None,
     Inline(usize),
     Lent { at: u64, left: usize },
+    Within { at: u64, left: u64 },
 }
 
 pub(crate) struct Heard<'a> {
     poured: Poured,
     ring: Option<Ring>,
+    whole: Option<File>,
+    copied: Vec<u8>,
     held: Vec<u8>,
     start: usize,
     end: usize,
@@ -74,6 +77,14 @@ impl<'a> Heard<'a> {
 
         postcard::to_slice(&asked, &mut said).map_err(unsaid)?;
 
+        let whole = match asked.job {
+            Job::Unpack { .. } => Some(
+                read.try_clone()
+                    .map_err(|source| Error::read(archive, source))?,
+            ),
+
+            Job::Pour | Job::Test | Job::Edit(_) => None,
+        };
         let ring = match asked.job {
             Job::Unpack { .. } | Job::Pour => Some(
                 Ring::made()
@@ -95,7 +106,14 @@ impl<'a> Heard<'a> {
         let mut heard = Self::over(poured, archive, goal, watching);
 
         heard.ring = ring;
+        heard.whole = whole;
         Ok(heard)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn lending(mut self, whole: File) -> Self {
+        self.whole = Some(whole);
+        self
     }
 
     pub(crate) fn over(
@@ -107,6 +125,8 @@ impl<'a> Heard<'a> {
         Self {
             poured,
             ring: None,
+            whole: None,
+            copied: Vec::new(),
             held: vec![0; 2 * READ_AHEAD],
             start: 0,
             end: 0,
@@ -171,6 +191,7 @@ impl<'a> Heard<'a> {
         loop {
             match self.piece {
                 Piece::Inline(left) | Piece::Lent { left, .. } => return Ok(left),
+                Piece::Within { left, .. } => return Ok(left.min(PIECE as u64) as usize),
                 Piece::None => {}
             }
 
@@ -190,6 +211,10 @@ impl<'a> Heard<'a> {
                         at,
                         left: length as usize,
                     };
+                }
+
+                Told::Within { at, length } if length > 0 && self.has_within(at, length) => {
+                    self.piece = Piece::Within { at, left: length };
                 }
 
                 Told::Ends => return Ok(0),
@@ -223,6 +248,13 @@ impl<'a> Heard<'a> {
                     self.took(held).map_err(Moving::NotRead)?;
                 }
 
+                Piece::Within { at, .. } => {
+                    let copied = self.copied(into, at, left)?;
+
+                    left -= copied;
+                    self.took(copied).map_err(Moving::NotRead)?;
+                }
+
                 Piece::Lent { at, .. } => {
                     let sent = self.sent(into, at, left)?;
 
@@ -251,6 +283,8 @@ impl<'a> Heard<'a> {
                 most
             }
 
+            Piece::Within { .. } => return Err(self.garbled()),
+
             Piece::Inline(_) | Piece::None => {
                 if self.start == self.end {
                     self.fills()?;
@@ -268,6 +302,14 @@ impl<'a> Heard<'a> {
         Ok(read)
     }
 
+    fn has_within(&self, at: u64, length: u64) -> bool {
+        self.whole
+            .as_ref()
+            .and_then(|whole| whole.metadata().ok())
+            .zip(at.checked_add(length))
+            .is_some_and(|(about, past)| past <= about.len())
+    }
+
     fn sent(
         &self,
         mut into: &File,
@@ -279,7 +321,7 @@ impl<'a> Heard<'a> {
         };
         let most = match self.piece {
             Piece::Lent { left, .. } => left.min(most),
-            Piece::Inline(_) | Piece::None => 0,
+            Piece::Inline(_) | Piece::Within { .. } | Piece::None => 0,
         };
 
         match ring.sends(into, &mut at, most) {
@@ -300,6 +342,32 @@ impl<'a> Heard<'a> {
         }
     }
 
+    fn copied(
+        &mut self,
+        mut into: &File,
+        at: u64,
+        most: usize,
+    ) -> std::result::Result<usize, Moving> {
+        let Some(whole) = &self.whole else {
+            return Err(Moving::NotRead(self.garbled()));
+        };
+        let most = most.min(PIECE);
+
+        self.copied.resize(PIECE, 0);
+
+        whole
+            .read_exact_at(&mut self.copied[..most], at)
+            .map_err(|source| {
+                Moving::NotRead(match source.kind() {
+                    io::ErrorKind::UnexpectedEof => Error::damaged(&self.archive, source),
+                    _ => Error::read(&self.archive, source),
+                })
+            })?;
+        into.write_all(&self.copied[..most])
+            .map_err(Moving::NotWritten)?;
+        Ok(most)
+    }
+
     fn took(&mut self, taken: usize) -> Result<()> {
         match self.piece {
             Piece::None => {}
@@ -308,6 +376,19 @@ impl<'a> Heard<'a> {
                 self.piece = match left.saturating_sub(taken) {
                     0 => Piece::None,
                     left => Piece::Inline(left),
+                };
+            }
+
+            Piece::Within { at, left } => {
+                let taken = taken as u64;
+
+                self.watching.advance(taken);
+                self.piece = match left.saturating_sub(taken) {
+                    0 => Piece::None,
+                    left => Piece::Within {
+                        at: at + taken,
+                        left,
+                    },
                 };
             }
 

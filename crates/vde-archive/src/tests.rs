@@ -21,6 +21,7 @@ use crate::{
         ArchiveApp, DoneState, FaultKind, Launch, LockedState, Message, NewArchiveState,
         PreviewState, Stage, WorkingState,
     },
+    prefs::{AtTheStart, Prefs},
     tree::{ArchiveTree, SortBy},
     words,
     worker::{ArchiveMeta, PreviewContent, SourceProbe, WorkProgress},
@@ -183,7 +184,7 @@ pub fn demo_harbour_app(inside: bool) -> ArchiveApp {
             .find(|node| node.name == "Clips")
             .map(|node| node.id)
         {
-            app.tree.toggle_expand(clips, "");
+            app.tree.toggle_expand(clips);
             app.tree.toggle_tick(clips);
         }
 
@@ -418,7 +419,7 @@ fn a_hundred_thousand_entries_load_sort_search_and_tick_smoothly() {
     assert_eq!(tree.nodes[root].tick, Ticked::Partly);
     assert_eq!(tree.chosen_summary().0, 99_500);
 
-    tree.set_sort(SortBy::Size, "");
+    tree.set_sort(SortBy::Size);
 
     assert_eq!(tree.sort_by, SortBy::Size);
 
@@ -427,6 +428,69 @@ fn a_hundred_thousand_entries_load_sort_search_and_tick_smoothly() {
     assert_eq!(tree.visible.len(), 1);
     assert_eq!(tree.nodes[tree.visible[0].node_id].name, "file-099999.txt");
     assert_eq!(tree.visible[0].parent_label.as_deref(), Some("pkg/dir-199"));
+}
+
+#[test]
+fn a_very_large_listing_is_searched_and_sorted_apart_while_the_window_goes_on() {
+    let mut app = ArchiveApp::new(Launch::MadeUp);
+    let mut desk = Desk::default();
+    let names = |app: &ArchiveApp| -> Vec<String> {
+        app.tree
+            .visible
+            .iter()
+            .map(|row| app.tree.nodes[row.node_id].name.clone())
+            .collect()
+    };
+
+    app.stage = Stage::Inside;
+    app.tree.insert_batch(
+        (0..5_000_u32)
+            .map(|number| entry(&format!("{number:04}"), u64::from(number), false, false))
+            .collect(),
+    );
+    app.tree.rebuild_visible("");
+    app.update(Message::Picked(Pick::Only(1)), &mut desk);
+    app.update(Message::Sort(SortBy::Size), &mut desk);
+
+    assert_eq!(names(&app)[0], "0000");
+
+    pump_until(&mut app, &mut desk, |app| names(app)[0] == "4999");
+
+    assert_eq!(app.chosen.stands_at(), Some(4_998));
+
+    app.update(Message::SearchTyped("49".to_owned()), &mut desk);
+    app.update(Message::SearchTyped("4990".to_owned()), &mut desk);
+
+    assert_eq!(names(&app).len(), 5_000);
+
+    pump_until(&mut app, &mut desk, |app| names(app).len() < 5_000);
+
+    assert_eq!(names(&app), ["4990"]);
+}
+
+#[test]
+fn what_is_read_at_the_start_decides_how_the_first_archive_is_shown() {
+    let scratch = Scratch::new("start");
+    let archive = scratch.written("a.zip", "");
+    let mut app = ArchiveApp::new(Launch::Open {
+        path: archive.clone(),
+        inside: false,
+    });
+    let mut desk = Desk::default();
+
+    let read = AtTheStart {
+        prefs: Prefs {
+            move_to_bin: true,
+            open_inside: true,
+        },
+        folder: scratch.at("."),
+    };
+
+    app.update(Message::ReadAtTheStart(read), &mut desk);
+
+    assert_eq!(app.stage, Stage::Inside);
+    assert_eq!(app.path, Some(archive));
+    assert!(app.prefs.move_to_bin);
 }
 
 #[test]

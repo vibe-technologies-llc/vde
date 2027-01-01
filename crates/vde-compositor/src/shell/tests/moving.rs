@@ -1,7 +1,9 @@
 use std::time::Duration;
 
 use vde_config::{Motion, Movement};
-use vde_core::{Edge, Rect, Size};
+use vde_core::{Edge, Point, Rect, Size};
+use vde_protocol::client::vde_shell_v1::{self, VdeShellV1};
+use vde_wm::{Placement, WindowId};
 use wayland_protocols_wlr::layer_shell::v1::client::{
     zwlr_layer_shell_v1::Layer, zwlr_layer_surface_v1::Anchor,
 };
@@ -9,11 +11,13 @@ use wayland_protocols_wlr::layer_shell::v1::client::{
 use super::{Desk, Guest, LEFT, Menu, Pane, Program, Stale, locking::Locker, parts, screen};
 use crate::shell::{
     Fill, Laid, Subject,
+    moving::Goal,
     styles::{self, Case, Passage, Stand},
 };
 
 const HALF_WAY: Duration = Duration::from_millis(50);
 const AT_REST: Duration = Duration::from_secs(2);
+const RESTED: Duration = Duration::from_millis(100);
 const WHOLE: Rect = Rect::new(0, 0, 1000, 800);
 const LEAF: Size = Size {
     width: 300,
@@ -493,6 +497,241 @@ fn a_window_put_away_goes_into_its_button_and_comes_back_out_of_it() {
     assert_eq!(seen(&desk), before);
 }
 
+struct TwoPanels {
+    desk: Desk,
+    _panels: Program,
+    _program: Program,
+    window: WindowId,
+}
+
+impl TwoPanels {
+    fn new() -> Self {
+        let mut desk = Desk::moving();
+
+        desk.shell
+            .show_on(vec![screen("DP-1", 1.0), screen("DP-2", 1.0)]);
+
+        let mut panels = desk.let_in(Guest::Part);
+        let mut program = desk.enter();
+
+        for place in 0..2 {
+            let surface = panels.surface();
+            let raw = panels.global::<VdeShellV1>().get_panel(
+                &surface,
+                Some(&panels.nth_global(place)),
+                vde_shell_v1::Edge::Top,
+                32,
+                &panels.handle,
+                (),
+            );
+
+            surface.commit();
+            desk.talk(&mut panels);
+
+            let (serial, width, height) = *panels.heard.told_sizes.last().unwrap();
+
+            panels.show_part(
+                &parts::Part { surface, raw },
+                serial,
+                (width as i32, height as i32),
+            );
+            desk.talk(&mut panels);
+        }
+
+        program.opened(&mut desk, 400, 300);
+
+        Self {
+            window: desk.shell.desktop.focused().unwrap().id,
+            desk,
+            _panels: panels,
+            _program: program,
+        }
+    }
+
+    fn lies_on_the_screen(&mut self, place: i32) {
+        self.desk
+            .shell
+            .desktop
+            .lies_at(self.window, Rect::new(1000 * place + 200, 100, 400, 300));
+    }
+
+    fn goes_on(&mut self, place: i32) -> Goal {
+        self.lies_on_the_screen(place);
+        self.desk.shell.goal_of(self.window)
+    }
+
+    fn button_on(&mut self, place: i32) -> Option<Rect> {
+        self.goes_on(place).button
+    }
+}
+
+#[test]
+fn a_window_goes_into_its_button_on_the_screen_where_it_lies() {
+    let mut two = TwoPanels::new();
+
+    let window = two.window;
+    let (first, second) = (Rect::new(100, 0, 32, 32), Rect::new(300, 0, 32, 32));
+
+    for (name, at) in [("DP-1", first), ("DP-2", second)] {
+        two.desk
+            .shell
+            .has_its_button_at(window, name.to_owned(), at);
+    }
+
+    assert_eq!(two.button_on(0), Some(first));
+    assert_eq!(two.button_on(1), Some(Rect::new(1300, 0, 32, 32)));
+    assert_eq!(
+        two.goes_on(1).panel,
+        Some((Edge::Top, Rect::new(1000, 0, 1000, 32)))
+    );
+
+    two.desk
+        .shell
+        .has_its_button_at(window, "DP-2".to_owned(), Rect::default());
+
+    assert_eq!(two.button_on(0), Some(first));
+    assert_eq!(two.button_on(1), None);
+}
+
+#[test]
+fn a_button_told_for_any_screen_and_one_told_for_a_certain_one_never_stand_beside_each_other() {
+    let mut two = TwoPanels::new();
+
+    let window = two.window;
+    let (before, after) = (Rect::new(0, 0, 32, 32), Rect::new(500, 0, 32, 32));
+
+    for (former, latter) in [("DP-1", ""), ("", "DP-1")] {
+        two.desk
+            .shell
+            .has_its_button_at(window, former.to_owned(), before);
+        two.desk
+            .shell
+            .has_its_button_at(window, latter.to_owned(), after);
+
+        assert_eq!(two.button_on(0), Some(after));
+
+        two.desk
+            .shell
+            .has_its_button_at(window, latter.to_owned(), Rect::default());
+
+        assert_eq!(two.button_on(0), None);
+    }
+}
+
+#[test]
+fn of_the_docks_of_others_the_one_on_the_screen_of_the_window_counts() {
+    let mut two = TwoPanels::new();
+
+    let window = two.window;
+    let docks: Vec<_> = two
+        .desk
+        .shell
+        .parts
+        .iter()
+        .map(|part| part.surface)
+        .collect();
+    let button = Rect::new(100, 0, 32, 32);
+
+    two.desk
+        .shell
+        .has_its_button_elsewhere(window, docks[0], button);
+    two.desk
+        .shell
+        .has_its_button_elsewhere(window, docks[1], button);
+
+    assert_eq!(two.button_on(0), Some(button));
+    assert_eq!(two.button_on(1), Some(Rect::new(1100, 0, 32, 32)));
+
+    two.desk
+        .shell
+        .has_its_button_elsewhere(window, docks[1], Rect::default());
+
+    assert_eq!(two.button_on(1), None);
+}
+
+#[test]
+fn a_button_that_lies_off_its_panel_is_none() {
+    let mut two = TwoPanels::new();
+
+    let window = two.window;
+
+    for at in [Rect::new(1400, 0, 32, 32), Rect::new(0, -900, 32, 32)] {
+        two.desk
+            .shell
+            .has_its_button_at(window, "DP-1".to_owned(), at);
+
+        assert_eq!(two.button_on(0), None);
+    }
+}
+
+#[test]
+fn a_window_without_a_button_goes_into_the_panel_beside_it_and_never_off_its_screen() {
+    let mut two = TwoPanels::new();
+
+    let window = two.window;
+
+    two.desk
+        .shell
+        .desktop
+        .lies_at(window, Rect::new(1900, 300, 400, 300));
+    two.desk.at(Duration::ZERO);
+    two.desk.at(AT_REST);
+    two.desk.shell.minimize(window);
+    two.desk.at(AT_REST);
+    two.desk.at(AT_REST + Duration::from_millis(290));
+
+    let nearly_gone = *two
+        .desk
+        .pictures()
+        .iter()
+        .find(|area| area.size.height != 32)
+        .unwrap();
+    let middle = nearly_gone.origin.x + nearly_gone.size.width / 2;
+
+    assert!((1900..=2010).contains(&middle), "{nearly_gone:?}");
+    assert!(nearly_gone.origin.y < 60, "{nearly_gone:?}");
+}
+
+#[test]
+fn a_dialog_goes_into_the_button_of_its_window() {
+    const BUTTON: Rect = Rect::new(900, 0, 32, 32);
+
+    let mut desk = Desk::moving();
+
+    let mut panel = desk.let_in(Guest::Part);
+    let mut program = desk.enter();
+
+    panel.shown_part(&mut desk, parts::panel);
+
+    let pane = program.opened(&mut desk, 400, 300);
+    let window = desk.shell.desktop.focused().unwrap().id;
+    let dialog = program.pane();
+
+    dialog.toplevel.set_parent(Some(&pane.toplevel));
+    desk.talk(&mut program);
+    program.show(&dialog, 200, 100);
+    desk.talk(&mut program);
+    desk.shell
+        .has_its_button_at(window, "DP-1".to_owned(), BUTTON);
+    desk.at(Duration::ZERO);
+    desk.at(AT_REST);
+    desk.shell.minimize(window);
+    desk.at(AT_REST);
+    desk.at(AT_REST + Duration::from_millis(290));
+
+    let leaving: Vec<Rect> = desk
+        .pictures()
+        .into_iter()
+        .filter(|area| area.size.width < 1000)
+        .collect();
+
+    assert_eq!(leaving.len(), 2);
+    assert!(
+        leaving.iter().all(|area| BUTTON.inset(-20).meets(area)),
+        "{leaving:?}"
+    );
+}
+
 #[test]
 fn a_window_let_go_of_at_an_edge_glides_there_and_so_does_what_shows_where_it_lands() {
     let mut desk = Desk::moving();
@@ -503,7 +742,7 @@ fn a_window_let_go_of_at_an_edge_glides_there_and_so_does_what_shows_where_it_la
     let shown = |desk: &Desk| desk.plates(|fill| fill == Fill::Landing);
 
     desk.at(Duration::ZERO);
-    desk.at(AT_REST);
+    desk.at(AT_REST - RESTED);
 
     let before = desk.areas()[0];
 
@@ -512,6 +751,9 @@ fn a_window_let_go_of_at_an_edge_glides_there_and_so_does_what_shows_where_it_la
     pane.toplevel._move(&program.global(), 0);
     desk.talk(&mut program);
     desk.point_at(2, 400);
+
+    assert_eq!(shown(&desk), []);
+
     desk.at(AT_REST);
 
     assert!(desk.at(AT_REST + HALF_WAY).is_on("DP-1"));
@@ -536,6 +778,68 @@ fn a_window_let_go_of_at_an_edge_glides_there_and_so_does_what_shows_where_it_la
     desk.at(AT_REST * 3 + HALF_WAY);
 
     assert_eq!(shown(&desk), []);
+}
+
+#[test]
+fn a_window_carried_quickly_past_an_edge_shows_no_landing_but_lands_when_let_go_of() {
+    let mut desk = Desk::moving();
+
+    let mut program = desk.enter();
+
+    let pane = program.opened(&mut desk, 200, 100);
+    let shown = |desk: &Desk| desk.plates(|fill| fill == Fill::Landing);
+    let before = desk.areas()[0];
+
+    desk.at(Duration::ZERO);
+    desk.point_at(before.origin.x + 100, before.origin.y + 10);
+    desk.press(LEFT);
+    pane.toplevel._move(&program.global(), 0);
+    desk.talk(&mut program);
+
+    for step in 0..10 {
+        desk.at(AT_REST + Duration::from_millis(40) * step);
+        desk.point_at(2, 200 + 40 * step as i32);
+
+        assert_eq!(shown(&desk), []);
+    }
+
+    desk.release(LEFT);
+
+    assert_eq!(
+        desk.shell.desktop.focused().unwrap().placement,
+        Placement::beside(Point { x: 2, y: 560 }, WHOLE).unwrap()
+    );
+}
+
+#[test]
+fn a_maximized_window_pulled_off_the_top_shows_no_landing_before_it_has_left_it() {
+    let mut desk = Desk::moving();
+
+    let mut program = desk.enter();
+
+    let pane = program.opened(&mut desk, 200, 100);
+    let shown = |desk: &Desk| desk.plates(|fill| fill == Fill::Landing);
+
+    pane.toplevel.set_maximized();
+    desk.talk(&mut program);
+    program.show(&pane, 1000, 800);
+    desk.talk(&mut program);
+    desk.at(Duration::ZERO);
+    desk.at(AT_REST);
+    desk.point_at(500, 1);
+    desk.press(LEFT);
+    pane.toplevel._move(&program.global(), 0);
+    desk.talk(&mut program);
+    desk.point_at(530, 1);
+    desk.at(AT_REST + RESTED);
+
+    assert_eq!(shown(&desk), []);
+
+    desk.point_at(530, 300);
+    desk.point_at(530, 1);
+    desk.at(AT_REST + RESTED * 2);
+
+    assert_eq!(shown(&desk).len(), 1);
 }
 
 #[test]

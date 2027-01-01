@@ -1,5 +1,4 @@
 use std::{
-    collections::HashSet,
     env,
     ffi::{OsStr, OsString},
     fs::{self, File},
@@ -9,6 +8,7 @@ use std::{
 };
 
 use jiff::{ZonedDateTime, civil::DateTime, tz::TimeZone};
+use parking_lot::Mutex;
 use rustix::{
     fs::{
         AtFlags, CWD, FileType, Gid, Mode, OFlags, RenameFlags, ResolveFlags, Uid, chownat,
@@ -23,9 +23,9 @@ use vde_core::{address_of, path_of};
 use crate::{
     copying::{LONGEST_NAME, fitted_name, numbered_names},
     error::{Error, Result},
-    held::{Held, opened, without_links_above},
+    held::{Held, Spot, opened, without_links_above},
     mounts::Mounts,
-    said,
+    said, state,
 };
 
 const FILES: &str = "files";
@@ -58,6 +58,7 @@ enum Place {
 pub struct Bin {
     place: Place,
     person: u32,
+    remembers: Option<PathBuf>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -66,6 +67,12 @@ pub struct Binned {
     pub file: PathBuf,
     #[serde(with = "said::path")]
     pub was_at: PathBuf,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Lies {
+    pub files: PathBuf,
+    pub known_by: (u64, u64),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -82,13 +89,18 @@ impl Bin {
             .unwrap_or_default()
             .join("Trash");
 
-        Self::at(home)
+        Self::at(home).remembering(state::place_of("bins"))
+    }
+
+    pub(crate) fn remembering(self, remembers: Option<PathBuf>) -> Self {
+        Self { remembers, ..self }
     }
 
     pub fn at(home: PathBuf) -> Self {
         Self {
             place: Place::Own { home },
             person: getuid().as_raw(),
+            remembers: None,
         }
     }
 
@@ -98,6 +110,7 @@ impl Bin {
         Self {
             place: Place::Theirs { home, trash, group },
             person,
+            remembers: None,
         }
     }
 
@@ -124,6 +137,7 @@ impl Bin {
         Self {
             place: Place::Nobody,
             person: 0,
+            remembers: None,
         }
     }
 
@@ -131,6 +145,7 @@ impl Bin {
         Self {
             place: Place::NotKnown,
             person,
+            remembers: None,
         }
     }
 
@@ -142,32 +157,72 @@ impl Bin {
         }
     }
 
-    pub(crate) fn on_drives(&self, mounts: &Mounts) -> Vec<PathBuf> {
-        if !matches!(self.place, Place::Own { .. }) {
-            return Vec::new();
+    pub(crate) fn is_one_with_those_of_drives(&self) -> bool {
+        matches!(self.place, Place::Own { .. })
+    }
+
+    pub(crate) fn on_the_drive(&self, top: &Path) -> Vec<Lies> {
+        let person = self.person.to_string();
+
+        [
+            top.join(".Trash").join(&person),
+            top.join(format!(".Trash-{person}")),
+        ]
+        .into_iter()
+        .filter_map(|root| {
+            let (files, _) = self.open_existing_mount_bin(top, &root).ok()?;
+            let about = files.metadata().ok()?;
+
+            (about.uid() == self.person).then(|| Lies {
+                files: root.join(FILES),
+                known_by: (about.dev(), about.ino()),
+            })
+        })
+        .collect()
+    }
+
+    pub(crate) fn tops_in_mind(&self) -> Vec<PathBuf> {
+        self.remembers
+            .as_deref()
+            .and_then(|known| fs::read_to_string(known).ok())
+            .unwrap_or_default()
+            .lines()
+            .filter_map(path_of)
+            .collect()
+    }
+
+    pub fn keep_in_mind(&self, binned: &Binned) {
+        const MOST: usize = 200;
+        static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+
+        let root = binned.file.parent().and_then(Path::parent);
+
+        let (Some(known), Some(top)) = (
+            &self.remembers,
+            root.filter(|root| is_of_a_drive(root)).and_then(top_of),
+        ) else {
+            return;
+        };
+
+        if Mounts::now().is_mounted_at(top) {
+            return;
         }
 
-        let person = self.person.to_string();
-        let mut met = HashSet::new();
+        let _alone = ONE_AT_A_TIME.lock();
+        let mut tops = self.tops_in_mind();
 
-        mounts
-            .that_answer()
-            .flat_map(|top| {
-                [
-                    top.join(".Trash").join(&person),
-                    top.join(format!(".Trash-{person}")),
-                ]
-                .map(|root| (top, root))
-            })
-            .filter_map(|(top, root)| {
-                let (files, _) = self.open_existing_mount_bin(top, &root).ok()?;
-                let about = files.metadata().ok()?;
-                let is_theirs_and_new =
-                    about.uid() == self.person && met.insert((about.dev(), about.ino()));
+        if tops.iter().any(|known| known == top) {
+            return;
+        }
 
-                is_theirs_and_new.then(|| root.join(FILES))
-            })
-            .collect()
+        tops.push(top.to_path_buf());
+
+        let text: String = tops[tops.len().saturating_sub(MOST)..]
+            .iter()
+            .map(|top| format!("{}\n", address_of(top)))
+            .collect();
+
+        let _ = state::keep(known, &text);
     }
 
     pub fn prepare(&self) -> Result<()> {
@@ -182,43 +237,51 @@ impl Bin {
     }
 
     pub fn take(&self, path: &Path) -> Result<Binned> {
+        let settled = without_links_above(path).map_err(|source| Error::NotBinned {
+            path: path.to_path_buf(),
+            source,
+        })?;
+
+        self.take_from(path, &settled)
+    }
+
+    pub(crate) fn take_from(&self, path: &Path, settled: &Path) -> Result<Binned> {
         let refused = |source| Error::NotBinned {
             path: path.to_path_buf(),
             source,
         };
-        let settled = without_links_above(path).map_err(refused)?;
+        let source = Spot::at(settled).map_err(refused)?;
 
-        let name = settled
-            .file_name()
-            .ok_or_else(|| refused(io::ErrorKind::InvalidInput.into()))?;
-        let is_a_folder = fs::symlink_metadata(&settled).map_err(refused)?.is_dir();
-        let (root, below, files_fd, info_fd) = self.root_for(&settled, path)?;
+        let about = source
+            .held()
+            .and_then(|held| held.about())
+            .map_err(refused)?;
+        let (root, below, files_fd, info_fd) = self.root_for(settled, about.dev(), path)?;
 
         let (target_name, info_name) = self
-            .claimed(&files_fd, &info_fd, name, is_a_folder, path, below)
+            .claimed(
+                &files_fd,
+                &info_fd,
+                source.name(),
+                about.is_dir(),
+                path,
+                below,
+            )
             .map_err(refused)?;
-        let parent = settled.parent().unwrap_or(Path::new("/"));
 
-        let source_dir = match opened(parent, OFlags::RDONLY | OFlags::DIRECTORY) {
-            Ok(dir) => dir,
-
-            Err(source) => {
-                let _ = unlinkat(&info_fd, &info_name, AtFlags::empty());
-
-                return Err(refused(source));
-            }
-        };
-
-        if let Err(source) = move_between(&source_dir, name, &files_fd, &target_name) {
+        if let Err(source) = move_between(source.folder(), source.name(), &files_fd, &target_name) {
             let _ = unlinkat(&info_fd, &info_name, AtFlags::empty());
 
             return Err(refused(source));
         }
 
-        Ok(Binned {
+        let binned = Binned {
             file: root.join(FILES).join(target_name),
             was_at: path.to_path_buf(),
-        })
+        };
+
+        self.keep_in_mind(&binned);
+        Ok(binned)
     }
 
     pub fn about(&self, file: &Path) -> Result<About> {
@@ -404,13 +467,13 @@ impl Bin {
     fn root_for<'a>(
         &self,
         settled: &'a Path,
+        device: u64,
         path: &Path,
     ) -> Result<(PathBuf, Option<&'a Path>, File, File)> {
         let refused = |source| Error::NotBinned {
             path: path.to_path_buf(),
             source,
         };
-        let device = fs::symlink_metadata(settled).map_err(refused)?.dev();
         let wrap = |error: Error| match error {
             Error::Written { source, .. } => refused(source),
             other => other,

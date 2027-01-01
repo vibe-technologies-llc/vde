@@ -3,6 +3,7 @@ use std::{
     env,
     path::{Path, PathBuf},
     rc::Rc,
+    sync::Arc,
 };
 
 use jiff::ZonedDateTime;
@@ -17,6 +18,7 @@ use vde_toolkit::{
     Typing, Wide,
     config::{self, Arranged, Detail, InTheMenu, Settings, SidePart},
     sheet::{Change, Reach, Row, Sheet},
+    wayland::Gift,
     widgets::{Icon, Size, TabId, named as item_of},
 };
 use vde_words::{common, mid_sentence, numbers, sized};
@@ -508,6 +510,7 @@ fn places(files: &Files) -> Element<Message> {
             ..Spot::of(place.sign, &place.name, Message::Go(place.path.clone()))
         })
         .takes(move |paths| Message::Do(Deed::Drop(paths, into.clone())))
+        .keeps(kept_in(place.path.clone()))
         .opens_when_held(held)
     };
     let Places { own, favourites } = &*files.places;
@@ -639,6 +642,10 @@ fn this_computer(files: &Files) -> Element<Message> {
     .opens_when_held(held)
 }
 
+fn kept_in(folder: PathBuf) -> impl Fn(Gift) -> Message {
+    move |gift| Message::Do(Deed::Keep(Arc::new(gift), folder.clone()))
+}
+
 fn how_full(files: &Files, at: &Path) -> Option<f32> {
     files
         .plugged
@@ -679,7 +686,10 @@ fn drive_of(files: &Files, drive: &Drive) -> Element<Message> {
         Some(into) => {
             let held = Message::OpenWhileCarrying(into.clone());
 
+            let keeps = kept_in(into.clone());
+
             spot.takes(move |paths| Message::Do(Deed::Drop(paths, into.clone())))
+                .keeps(keeps)
                 .opens_when_held(held)
         }
 
@@ -709,6 +719,7 @@ fn joined_of(files: &Files, joined: &Joined) -> Element<Message> {
         )
     })
     .takes(move |paths| Message::Do(Deed::Drop(paths, into.clone())))
+    .keeps(kept_in(at))
     .opens_when_held(held)
     .told(name_of_a_joined(files, joined))
 }
@@ -1010,6 +1021,8 @@ fn contents(files: &Files, side: Side, (beside, above): (f32, f32)) -> Element<M
 
     let seen = &files.seen[&side.id];
     let into = seen.path().to_path_buf();
+    let keeps = kept_in(into.clone());
+    let keeps = move |gift| side.says(keeps(gift));
     let drops = move |paths| side.says(Message::Do(Deed::Drop(paths, into.clone())));
     let key = format!(
         "{:?} {} {}",
@@ -1040,7 +1053,8 @@ fn contents(files: &Files, side: Side, (beside, above): (f32, f32)) -> Element<M
                     naming: None,
                     named: None,
                 })
-                .takes(drops),
+                .takes(drops)
+                .keeps(keeps),
                 Element::around(beside, ABOVE_THE_WORDS, instead_of_files(files, side)),
             ]),
         );
@@ -1101,7 +1115,8 @@ fn contents(files: &Files, side: Side, (beside, above): (f32, f32)) -> Element<M
             item_of(listing.entry(place).map(|entry| &entry.name))
         })),
     })
-    .takes(drops);
+    .takes(drops)
+    .keeps(keeps);
 
     let shown = Element::turning(turned, seen.comes_from, many);
 
@@ -1209,9 +1224,11 @@ impl Shown {
             let into = self.listing.folder.path.join(&entry.name);
             let held = self.side.says(Message::OpenWhileCarrying(into.clone()));
             let side = self.side;
+            let keeps = kept_in(into.clone());
 
             shown
                 .takes(move |paths| side.says(Message::Do(Deed::Drop(paths, into.clone()))))
+                .keeps(move |gift| side.says(keeps(gift)))
                 .opens_when_held(held)
         } else {
             shown

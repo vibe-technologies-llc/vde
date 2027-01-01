@@ -16,6 +16,7 @@ mod files;
 mod finding;
 mod glancing;
 mod keeper;
+mod keeping;
 mod keys;
 mod media;
 mod menus;

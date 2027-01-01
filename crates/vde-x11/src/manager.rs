@@ -539,6 +539,10 @@ impl Manager {
                     .is_owned(&self.x11, &self.atoms, desktop, &owned, self.root)?;
             }
 
+            Event::XfixesCursorNotify(shown) => {
+                self.dress.a_pointer_is_shown(&self.x11, shown.name)?;
+            }
+
             Event::SelectionRequest(asked) => {
                 self.selections.is_wanted_by_x11(
                     &self.x11,

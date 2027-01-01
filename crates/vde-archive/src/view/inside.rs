@@ -1,4 +1,4 @@
-use std::rc::Rc;
+use std::{rc::Rc, sync::Arc};
 
 use vde_toolkit::{
     BarButton, Branch, Button, Carried, Element, Frame, Head, Leads, Many, Picks, Quick, Text,
@@ -119,13 +119,13 @@ pub(super) fn inside_body(app: &ArchiveApp) -> Element<Message> {
         )
     } else {
         let rows: Rc<Vec<VisibleRow>> = Rc::clone(&app.tree.visible);
-        let nodes: Rc<Vec<Rc<Node>>> = Rc::clone(&app.tree.nodes);
+        let nodes: Arc<Vec<Arc<Node>>> = Arc::clone(&app.tree.nodes);
         let icons: Rc<worker::Icons> = Rc::new(app.icons.clone());
         let chosen_state = Rc::new(app.chosen.clone());
         let can_edit = app.can_edit();
         let rows_for_menu = Rc::clone(&rows);
         let rows_for_name = Rc::clone(&rows);
-        let nodes_for_menu = Rc::clone(&nodes);
+        let nodes_for_menu = Arc::clone(&nodes);
         let chosen_for_menu = Rc::clone(&chosen_state);
 
         let many = Element::Many(Many {

@@ -75,6 +75,10 @@ pub(crate) enum Told {
     },
     Bytes(u32),
     Held(u32),
+    Within {
+        at: u64,
+        length: u64,
+    },
     Ends,
     Link {
         place: Vec<u8>,

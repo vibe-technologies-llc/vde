@@ -29,6 +29,7 @@ mod seen;
 mod settings;
 mod sound;
 mod trial;
+mod understood;
 mod watch;
 mod words;
 mod written;
@@ -74,6 +75,7 @@ pub use crate::{
     },
     sound::{Codec, Depth, DeviceSound, ProgramSound, Resampling, Sound},
     trial::Trial,
+    understood::Skipped,
     watch::Watch,
     written::{replaced, state_file},
 };

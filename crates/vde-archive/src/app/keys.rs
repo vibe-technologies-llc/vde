@@ -104,7 +104,7 @@ impl ArchiveApp {
 
                     if self.stage == Stage::Inside && !self.search.is_empty() {
                         self.search.clear();
-                        self.tree.rebuild_visible("");
+                        self.arrange(desk);
                         return Heeded::Anew;
                     }
 

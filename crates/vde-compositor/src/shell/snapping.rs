@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use vde_core::{Edge, Point, Rect};
 use vde_wm::{Placement, Span, Spot, Step, Tile, WindowId};
 
@@ -15,6 +17,14 @@ pub struct Landing {
     placement: Placement,
     spot: Option<Spot>,
     pub(super) area: Rect,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Hovering {
+    at: Point,
+    since: Duration,
+    is_indicated: bool,
+    pulled_off: Option<Placement>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -159,7 +169,62 @@ impl Shell {
         self.is_stale = true;
     }
 
+    pub(super) fn is_pulled_off(&mut self, placement: Placement, at: Point) {
+        self.hovering = Some(Hovering {
+            at,
+            since: self.now,
+            is_indicated: false,
+            pulled_off: (placement != Placement::Arranged).then_some(placement),
+        });
+    }
+
+    pub(super) fn indicates_where_it_lands_at(&self) -> Option<Duration> {
+        const SLOWS_DOWN_FOR: Duration = Duration::from_millis(90);
+
+        self.landing.as_ref()?;
+        self.hovering
+            .filter(|hovering| !hovering.is_indicated && hovering.pulled_off.is_none())
+            .map(|hovering| hovering.since + SLOWS_DOWN_FOR)
+    }
+
+    pub(super) fn indicate_where_it_lands_when_due(&mut self) {
+        let is_due = self
+            .indicates_where_it_lands_at()
+            .is_some_and(|due| due <= self.now);
+
+        if is_due
+            && let Some(hovering) = &mut self.hovering
+            && let Some(area) = self.landing.as_ref().map(|landing| landing.area)
+        {
+            hovering.is_indicated = true;
+            self.indicate_the_landing(area);
+        }
+    }
+
+    fn indicate_the_landing(&mut self, area: Rect) {
+        let wished = self.moving.wished();
+        let before = self.before_it_is_indicated(area);
+
+        self.indicate(before, Look::whole(area), &styles::indicates(&wished));
+    }
+
+    fn before_it_is_indicated(&self, landing: Rect) -> Look {
+        let screen = self
+            .screen_below(landing)
+            .map_or(landing, |screen| screen.area);
+        let lies = match self.grabs() {
+            Some(Grab::Moves { window, .. }) => self.desktop.window(window),
+            _ => None,
+        }
+        .map(|known| self.area_of_window(known))
+        .unwrap_or_default();
+
+        styles::before_it_is_indicated(self.moving.wished().style, lies, landing, screen)
+    }
+
     pub(super) fn stop_indicating(&mut self, landed: Landed) {
+        self.hovering = None;
+
         if let Some(indicator) = self.indicator {
             let to = indicator.to.unseen();
 
@@ -193,46 +258,57 @@ impl Shell {
             })
         });
 
+        let hovering = self.hovers_at(at, landing.as_ref());
+
         if landing == self.landing {
             return;
         }
 
-        let lies = self
-            .desktop
-            .window(window)
-            .map(|known| self.area_of_window(known))
-            .unwrap_or_default();
-
-        let wished = self.moving.wished();
-        let before = |landing: Rect| {
-            let screen = self
-                .screen_below(landing)
-                .map_or(landing, |screen| screen.area);
-
-            styles::before_it_is_indicated(wished.style, lies, landing, screen)
-        };
-
         match (&landing, &self.landing) {
-            (Some(landing), _) => self.indicate(
-                before(landing.area),
-                Look::whole(landing.area),
-                &styles::indicates(&wished),
-            ),
+            (Some(landing), _) if hovering.is_indicated => self.indicate_the_landing(landing.area),
 
             (None, Some(left)) => {
-                let away = before(left.area);
+                let away = self.before_it_is_indicated(left.area);
 
-                self.indicate(
-                    away,
-                    away.unseen(),
-                    &styles::stops_indicating(&wished, Landed::Elsewhere),
-                );
+                if self.indicator.is_some() {
+                    self.indicate(
+                        away,
+                        away.unseen(),
+                        &styles::stops_indicating(&self.moving.wished(), Landed::Elsewhere),
+                    );
+                }
             }
 
-            (None, None) => {}
+            _ => {}
         }
 
         self.landing = landing;
+    }
+
+    fn hovers_at(&mut self, at: Point, landing: Option<&Landing>) -> Hovering {
+        const A_STEP: i32 = 12;
+
+        let anew = Hovering {
+            at,
+            since: self.now,
+            is_indicated: false,
+            pulled_off: None,
+        };
+        let before = self.hovering.unwrap_or(anew);
+
+        let has_moved_on = (at.x - before.at.x).abs() + (at.y - before.at.y).abs() > A_STEP
+            || self.landing.is_none();
+
+        let hovering = Hovering {
+            pulled_off: before
+                .pulled_off
+                .filter(|off| landing.is_some_and(|landing| landing.placement == *off)),
+            is_indicated: before.is_indicated && landing.is_some(),
+            ..if has_moved_on { anew } else { before }
+        };
+
+        self.hovering = Some(hovering);
+        hovering
     }
 
     fn landing_in_the_tree(

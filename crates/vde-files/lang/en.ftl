@@ -234,6 +234,9 @@ drop-move = Move here
 drop-copy = Copy here
 drop-link = Create link here
 drop-nothing = Cancel
+drop-picture = Picture
+drop-not-kept = This item cannot be saved as a file
+nothing-opens-links = No app is installed that opens links
 
 delete-one = Permanently delete { $name }?
 delete-many = Permanently delete { $count } items?

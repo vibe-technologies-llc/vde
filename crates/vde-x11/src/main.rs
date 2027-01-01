@@ -5,6 +5,7 @@ mod error;
 mod looks;
 mod manager;
 mod pace;
+mod pointers;
 mod selections;
 mod server;
 mod told;

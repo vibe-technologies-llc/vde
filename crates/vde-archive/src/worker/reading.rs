@@ -24,7 +24,7 @@ use super::{
 use crate::{
     app::Message,
     error::Failure,
-    tree::{FileKind, classify_file, is_photo_previewable, is_text_previewable},
+    tree::{Arranging, FileKind, classify_file, is_photo_previewable, is_text_previewable},
 };
 
 pub(super) const FIRST_BATCH: usize = 200;
@@ -187,6 +187,14 @@ pub fn load_preview(
                 preview_id,
                 content.unwrap_or(PreviewContent::Unavailable),
             ));
+        }
+    });
+}
+
+pub fn arrange(id: u64, arranging: Arranging, stop: Arc<AtomicBool>, post: Post<Message>) {
+    thread::spawn(move || {
+        if let Some(rows) = arranging.rows(&stop) {
+            post.send(Message::Arranged(id, rows));
         }
     });
 }

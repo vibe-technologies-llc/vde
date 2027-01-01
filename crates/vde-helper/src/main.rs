@@ -19,6 +19,7 @@ fn main() -> ExitCode {
         "files" => vde_work::serve(io::stdin(), io::stdout()),
         "shares" => vde_work::serve_shares(io::stdin(), io::stdout()),
         "system" => vde_work::serve_system(io::stdin(), io::stdout()),
+        "system-security" => vde_work::serve_hardening(io::stdin(), io::stdout()),
 
         "login" => {
             return vde_core::outcome("vde-helper", login::by_itself(env::args().nth(2)));
@@ -38,8 +39,8 @@ fn main() -> ExitCode {
 
         _ => {
             eprintln!(
-                "vde-helper: it helps with files, shares, the system, who logs in, a finger or a \
-                 security key"
+                "vde-helper: it helps with files, shares, the system, system security, who logs \
+                 in, a finger or a security key"
             );
             return ExitCode::FAILURE;
         }

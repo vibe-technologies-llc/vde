@@ -1,4 +1,11 @@
-use std::{fmt, rc::Rc, sync::Arc};
+use std::{
+    any::{Any, TypeId},
+    cell::RefCell,
+    collections::HashMap,
+    fmt,
+    rc::Rc,
+    sync::Arc,
+};
 
 use vde_config::{Settings, Text};
 use vde_core::{Chord, Rgb};
@@ -425,75 +432,53 @@ impl<M: From<Change> + Clone + 'static> Sheet<M> {
 
     pub fn in_order<T: Kept>(&mut self, all: &[(T, &str)], lens: impl Lens<Vec<T>>) -> Vec<Row<M>> {
         let shown = self.now(lens.clone());
-        let name_of = |part: &T| {
-            all.iter()
-                .find(|(known, _)| known == part)
-                .map(|(_, name)| *name)
-        };
+        let every: Vec<T> = all.iter().map(|(part, _)| part.clone()).collect();
 
-        let becomes = |parts: Vec<T>| M::from(Change::to(lens.clone(), parts));
-        let goes = |from: usize, to: Option<usize>| {
+        let order = as_last_seen(&lens, &shown, &every);
+
+        let swapped = |from: usize, to: Option<usize>| {
             let to = to.filter(|to| *to < shown.len())?;
             let mut parts = shown.clone();
 
             parts.swap(from, to);
-            Some(becomes(parts))
+            Some(M::from(Change::to(lens.clone(), parts)))
         };
 
-        let row = |name: &str, place: Option<usize>, turned: Vec<T>| {
-            let up = place.and_then(|place| goes(place, place.checked_sub(1)));
-            let down = place.and_then(|place| goes(place, place.checked_add(1)));
-            let switch = Setting::Switch {
-                is_on: place.is_some(),
-                turned: becomes(turned),
-            };
-
-            Row::of(
-                name,
-                "",
-                Element::row(vec![
-                    Element::icon(Icon::Up, up).told(common::move_up()),
-                    Element::icon(Icon::Down, down).told(common::move_down()),
-                    Element::setting(name, "", switch, None),
-                ]),
-            )
-        };
-
-        let on = shown.iter().enumerate().filter_map(|(place, part)| {
-            let others = shown.iter().filter(|other| *other != part).cloned();
-
-            Some(row(name_of(part)?, Some(place), others.collect()))
-        });
-        let off = all
+        order
             .iter()
-            .filter(|(part, _)| !shown.contains(part))
-            .map(|(part, name)| {
-                let with_it = shown.iter().cloned().chain([part.clone()]);
+            .filter_map(|part| {
+                let (_, name) = all.iter().find(|(known, _)| known == part)?;
+                let place = shown.iter().position(|one| one == part);
+                let up = place.and_then(|place| swapped(place, place.checked_sub(1)));
+                let down = place.and_then(|place| swapped(place, place.checked_add(1)));
+                let switch = Setting::Switch {
+                    is_on: place.is_some(),
+                    turned: turned(&lens, part, place.is_none(), &order).into(),
+                };
 
-                row(name, None, with_it.collect())
-            });
-
-        on.chain(off).collect()
+                Some(Row::of(
+                    name,
+                    "",
+                    Element::row(vec![
+                        Element::icon(Icon::Up, up).told(common::move_up()),
+                        Element::icon(Icon::Down, down).told(common::move_down()),
+                        Element::setting(*name, "", switch, None),
+                    ]),
+                ))
+            })
+            .collect()
     }
 
     pub fn some_of<T: Kept>(&mut self, all: &[(T, &str)], lens: impl Lens<Vec<T>>) -> Vec<Row<M>> {
         let shown = self.now(lens.clone());
+        let every: Vec<T> = all.iter().map(|(part, _)| part.clone()).collect();
 
         all.iter()
             .map(|(part, name)| {
-                let parts: Vec<T> = all
-                    .iter()
-                    .map(|(other, _)| other)
-                    .filter(|other| shown.contains(other) != (*other == part))
-                    .cloned()
-                    .collect();
-                let turned = Change::to(lens.clone(), parts).into();
+                let is_on = shown.contains(part);
+                let turned = turned(&lens, part, !is_on, &every).into();
 
-                Row::of(
-                    name,
-                    "",
-                    Element::switch(*name, shown.contains(part), turned),
-                )
+                Row::of(name, "", Element::switch(*name, is_on, turned))
             })
             .collect()
     }
@@ -596,11 +581,175 @@ pub fn search<M>(
     })
 }
 
+fn turned<T: Kept>(lens: &impl Lens<Vec<T>>, part: &T, is_on: bool, order: &[T]) -> Change {
+    let (lens, part, order) = (lens.clone(), part.clone(), order.to_vec());
+
+    Change::by(move |settings| {
+        let shown = lens(settings);
+
+        shown.retain(|one| *one != part);
+
+        if is_on {
+            let before = order.iter().take_while(|one| **one != part);
+            let place = before
+                .filter_map(|one| shown.iter().position(|other| other == one))
+                .max()
+                .map_or(0, |last| last + 1);
+
+            shown.insert(place, part.clone());
+        }
+    })
+}
+
+fn as_last_seen<T: Kept, L: Lens<Vec<T>>>(_: &L, shown: &[T], every: &[T]) -> Vec<T> {
+    thread_local! {
+        static SEEN: RefCell<HashMap<TypeId, Box<dyn Any>>> = RefCell::default();
+    }
+
+    SEEN.with_borrow_mut(|seen| {
+        let list = TypeId::of::<L>();
+        let before = seen
+            .get(&list)
+            .and_then(|order| order.downcast_ref::<Vec<T>>());
+        let order = match before {
+            Some(before) => in_the_same_places(before, shown),
+            None => among_their_neighbors(shown, every),
+        };
+
+        seen.insert(list, Box::new(order.clone()));
+        order
+    })
+}
+
+fn in_the_same_places<T: Kept>(before: &[T], shown: &[T]) -> Vec<T> {
+    let mut next = shown.iter();
+
+    let mut order: Vec<T> = before
+        .iter()
+        .filter_map(|part| {
+            if shown.contains(part) {
+                next.next().cloned()
+            } else {
+                Some(part.clone())
+            }
+        })
+        .collect();
+
+    order.extend(next.cloned());
+    order
+}
+
+fn among_their_neighbors<T: Kept>(shown: &[T], every: &[T]) -> Vec<T> {
+    let mut order = shown.to_vec();
+
+    for (at, part) in every.iter().enumerate() {
+        if order.contains(part) {
+            continue;
+        }
+
+        let place = at
+            .checked_sub(1)
+            .and_then(|before| order.iter().position(|one| *one == every[before]))
+            .map_or(0, |before| before + 1);
+
+        order.insert(place, part.clone());
+    }
+
+    order
+}
+
 #[cfg(test)]
 mod tests {
-    use vde_config::Settings;
+    use vde_config::{Settings, StartPlace};
 
-    use super::{Change, Sheet};
+    use super::{Change, Row, Sheet};
+    use crate::element::{Element, Setting};
+
+    const EVERY: [(StartPlace, &str); 4] = [
+        (StartPlace::Home, "Home"),
+        (StartPlace::Music, "Music"),
+        (StartPlace::Videos, "Videos"),
+        (StartPlace::Settings, "Settings"),
+    ];
+
+    fn places(settings: &Settings) -> Vec<(String, bool, Change)> {
+        let switched = |row: Row<Change>| {
+            let Element::Several(_, parts) = row.element else {
+                return None;
+            };
+
+            parts.into_iter().find_map(|part| match part {
+                Element::Setting {
+                    control: Setting::Switch { is_on, turned },
+                    ..
+                } => Some((row.name.clone(), is_on, turned)),
+                _ => None,
+            })
+        };
+
+        Sheet::of(settings)
+            .in_order(&EVERY, |settings: &mut Settings| &mut settings.start.places)
+            .into_iter()
+            .filter_map(switched)
+            .collect()
+    }
+
+    fn names(settings: &Settings) -> Vec<String> {
+        places(settings)
+            .into_iter()
+            .map(|(name, ..)| name)
+            .collect()
+    }
+
+    #[test]
+    fn a_row_stays_where_it_is_while_it_is_turned_off_and_on() {
+        let mut settings = Settings::default();
+
+        settings.start.places = vec![StartPlace::Settings, StartPlace::Home, StartPlace::Music];
+
+        let order = ["Settings", "Home", "Music", "Videos"];
+
+        assert_eq!(names(&settings), order);
+
+        for at in [0, 1, 0, 3, 2, 1, 3, 2, 0] {
+            let (_, was_on, turned) = places(&settings).swap_remove(at);
+
+            turned.make(&mut settings);
+
+            assert_eq!(names(&settings), order);
+            assert_eq!(places(&settings)[at].1, !was_on);
+        }
+    }
+
+    #[test]
+    fn a_row_that_is_moved_passes_those_that_are_off() {
+        let mut settings = Settings::default();
+
+        settings.start.places = vec![StartPlace::Home, StartPlace::Settings];
+
+        assert_eq!(names(&settings), ["Home", "Music", "Videos", "Settings"]);
+
+        settings.start.places.swap(0, 1);
+
+        assert_eq!(names(&settings), ["Settings", "Music", "Videos", "Home"]);
+    }
+
+    #[test]
+    fn two_switches_turned_before_the_page_is_made_anew_both_hold() {
+        let mut settings = Settings::default();
+
+        settings.start.places = vec![StartPlace::Home];
+
+        let page = places(&settings);
+
+        page[1].2.make(&mut settings);
+        page[3].2.make(&mut settings);
+
+        assert_eq!(
+            settings.start.places,
+            [StartPlace::Home, StartPlace::Music, StartPlace::Settings]
+        );
+    }
 
     #[test]
     fn a_row_changes_what_it_shows_and_offers_the_usual_once_it_is_another() {

@@ -1,3 +1,4 @@
+mod arranging;
 mod browsing;
 mod changing;
 mod choosing;
@@ -19,7 +20,7 @@ use std::{
 use parking_lot::Mutex;
 use vde_core::{Chord, Key, Modifiers, Picture, Secret, Size};
 use vde_packing::{Format, Kind, Level, Listed, name_without_ending};
-use vde_programs::{Dress, own_folder, own_icons};
+use vde_programs::{Dress, own_icons};
 use vde_toolkit::{
     About, App, Chosen, Command, Desk, Dialog, Element, Heeded, Input, Leaf, OwnAsked, OwnSettings,
     Pick, Setting, SettingsTab, TabAsked,
@@ -34,8 +35,8 @@ use vde_work::{Bin, Done, name_of};
 pub use self::changing::can_be_a_name;
 use crate::{
     error::Failure,
-    prefs::Prefs,
-    tree::{ArchiveTree, SortBy},
+    prefs::{AtTheStart, Prefs},
+    tree::{ArchiveTree, SortBy, VisibleRow},
     view, words,
     worker::{
         self, ArchiveMeta, Icons, PreviewContent, ScanOutcome, SourceProbe, WorkOutcome,
@@ -146,6 +147,7 @@ pub enum ActiveDialog {
 
 #[derive(Clone, Debug)]
 pub enum Message {
+    ReadAtTheStart(AtTheStart),
     IconsLoaded(Box<Icons>),
     ScanMeta(u64, ArchiveMeta),
     ScanBatch(u64, Vec<Listed>),
@@ -167,6 +169,7 @@ pub enum Message {
     ToggleTick(usize),
     ToggleExpand(usize),
     Sort(SortBy),
+    Arranged(u64, Vec<VisibleRow>),
     SearchTyped(String),
     OpenEntry(PathBuf),
     ShowPreview(PathBuf),
@@ -251,6 +254,9 @@ pub struct ArchiveApp {
     pub turn_from: (f32, f32),
     scan_id: u64,
     scan_stop: Option<Arc<AtomicBool>>,
+    arranging_id: u64,
+    arranging_stop: Option<Arc<AtomicBool>>,
+    default_folder: PathBuf,
     preview_id: u64,
     open_inside_requested: bool,
     launch: Launch,
@@ -277,15 +283,12 @@ impl Default for ArchiveApp {
 
 impl ArchiveApp {
     pub fn new(launch: Launch) -> Self {
-        let prefs = Prefs::load();
-        let target_folder = default_folder();
-
         Self {
             stage: Stage::Empty,
             path: None,
             kind: None,
             archive_bytes: 0,
-            target_folder,
+            target_folder: PathBuf::from("/"),
             free_bytes: 0,
             tree: ArchiveTree::new(),
             chosen: Chosen::default(),
@@ -300,7 +303,7 @@ impl ArchiveApp {
             fault: None,
             preview: None,
             dialog: None,
-            prefs,
+            prefs: Prefs::default(),
             own: OwnSettings::new(),
             icons: Icons::default(),
             app_icon: own_icons::drawn(own_icons::ARCHIVE, 32, None),
@@ -313,6 +316,9 @@ impl ArchiveApp {
             turn_from: (0.0, 0.0),
             scan_id: 0,
             scan_stop: None,
+            arranging_id: 0,
+            arranging_stop: None,
+            default_folder: PathBuf::from("/"),
             preview_id: 0,
             open_inside_requested: false,
             launch,
@@ -606,21 +612,10 @@ impl App for ArchiveApp {
 
         worker::load_icons(self.dress.clone(), desk.post());
 
-        match launch {
-            Launch::Empty => {
-                self.stage = Stage::Empty;
-            }
+        self.launch = launch;
 
-            Launch::Open { path, inside } => {
-                self.open_archive(path, inside, desk);
-            }
-
-            Launch::Pack(sources) => {
-                self.begin_new_archive(sources, desk);
-            }
-
-            #[cfg(test)]
-            Launch::MadeUp => {}
+        if let Some(read) = AtTheStart::read_apart(desk.post()) {
+            self.starts(read, desk);
         }
     }
 
@@ -739,16 +734,20 @@ impl App for ArchiveApp {
 
     fn update(&mut self, message: Self::Message, desk: &mut Desk<Self::Message>) {
         match message {
+            Message::ReadAtTheStart(read) => self.starts(read, desk),
+
             Message::IconsLoaded(icons) => {
                 self.icons = *icons;
             }
 
             Message::ScanMeta(id, meta) if id == self.scan_id => self.learnt_about(meta),
 
-            Message::ScanBatch(id, batch) if id == self.scan_id => self.more_was_listed(batch),
+            Message::ScanBatch(id, batch) if id == self.scan_id => {
+                self.more_was_listed(batch, desk)
+            }
 
             Message::ScanFinished(id, outcome) if id == self.scan_id => {
-                self.listing_finished(outcome)
+                self.listing_finished(outcome, desk)
             }
 
             Message::ScanMeta(..) | Message::ScanBatch(..) | Message::ScanFinished(..) => {}
@@ -832,17 +831,22 @@ impl App for ArchiveApp {
             }
 
             Message::ToggleExpand(node_id) => {
-                self.tree.toggle_expand(node_id, &self.search);
+                self.tree.toggle_expand(node_id);
+                self.arrange(desk);
             }
 
             Message::Sort(by) => {
-                self.tree.set_sort(by, &self.search);
+                self.tree.set_sort(by);
+                self.arrange(desk);
             }
+
+            Message::Arranged(id, rows) if id == self.arranging_id => self.are_arranged(rows),
+            Message::Arranged(..) => {}
 
             Message::SearchTyped(text) => {
                 self.search = text;
-                self.tree.rebuild_visible(&self.search);
                 self.chosen = Chosen::default();
+                self.arrange(desk);
             }
 
             Message::OpenEntry(path) => self.open_single_entry(path, desk),
@@ -1091,11 +1095,4 @@ fn stage_depth(stage: Stage) -> i32 {
         Stage::Working => 3,
         Stage::Done | Stage::Tested => 4,
     }
-}
-
-pub fn default_folder() -> PathBuf {
-    own_folder("XDG_DOWNLOAD_DIR", "Downloads")
-        .filter(|path| path.is_dir())
-        .or_else(std::env::home_dir)
-        .unwrap_or_else(|| PathBuf::from("/"))
 }

@@ -14,6 +14,7 @@ mod error;
 mod event;
 mod film_frame;
 mod gate;
+mod gift;
 mod given;
 mod hearing;
 mod icons;
@@ -66,6 +67,7 @@ pub use crate::{
     event::{Can, Clipboard, Configured, Event, Pointed, PointerButton, Sides, States, Touched},
     film_frame::FilmFrame,
     gate::{Gate, Gated, Latch},
+    gift::Gift,
     given::Files,
     icons::{IconsLookElse, IconsWanted, KnowsPrograms},
     idle::Idle,

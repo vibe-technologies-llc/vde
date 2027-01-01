@@ -1189,6 +1189,10 @@ impl App for Files {
         self.chooser.is_none()
     }
 
+    fn keeps_what_is_brought(&self) -> bool {
+        self.chooser.is_none()
+    }
+
     fn title(&self) -> String {
         if self.own.is_in_front() {
             return common::files().to_owned();

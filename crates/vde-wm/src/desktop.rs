@@ -403,6 +403,33 @@ impl Desktop {
         self.keep_the_families_together();
     }
 
+    pub fn those_below(&self, id: WindowId) -> u32 {
+        self.at(id).unwrap_or_default() as u32
+    }
+
+    pub fn goes_below(&mut self, id: WindowId, others: &[WindowId]) {
+        let first_of = |all: &[WindowId]| {
+            let own = all.iter().position(|known| *known == id)?;
+            let first = all.iter().position(|known| others.contains(known))?;
+
+            (first < own).then_some((own, first))
+        };
+        let Order {
+            lowest_first,
+            used_last,
+        } = self.order();
+
+        if let Some((own, first)) = first_of(&lowest_first) {
+            self.lowest_first[first..=own].rotate_right(1);
+        }
+
+        if let Some((own, first)) = first_of(&used_last) {
+            self.used_last[first..=own].rotate_right(1);
+        }
+
+        self.keep_the_families_together();
+    }
+
     fn goes_with(&self, id: WindowId) -> Option<(u32, String)> {
         let head = self.window(self.head_of(id))?;
         let screen = self
@@ -895,6 +922,22 @@ mod tests {
         desktop.close(WindowId(4));
 
         assert_eq!(focused(&desktop), Some(WindowId(3)));
+    }
+
+    #[test]
+    fn a_window_goes_below_those_it_lay_below_and_leaves_the_keys_to_them() {
+        let mut desktop = with_windows([1, 2, 3, 4]);
+
+        desktop.goes_below(WindowId(4), &[WindowId(3), WindowId(2)]);
+
+        assert_eq!(seen(&desktop), [1, 4, 2, 3]);
+        assert_eq!(focused(&desktop), Some(WindowId(3)));
+
+        desktop.goes_below(WindowId(1), &[WindowId(3)]);
+        desktop.goes_below(WindowId(3), &[]);
+        desktop.goes_below(WindowId(9), &[WindowId(1)]);
+
+        assert_eq!(seen(&desktop), [1, 4, 2, 3]);
     }
 
     #[test]

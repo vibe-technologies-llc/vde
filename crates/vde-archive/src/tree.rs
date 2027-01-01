@@ -3,6 +3,10 @@ use std::{
     ffi::OsString,
     path::{Component, Path, PathBuf},
     rc::Rc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 use vde_packing::{Listed, Sort};
@@ -86,7 +90,7 @@ pub struct Warnings {
 
 #[derive(Clone, Debug)]
 pub struct ArchiveTree {
-    pub nodes: Rc<Vec<Rc<Node>>>,
+    pub nodes: Arc<Vec<Arc<Node>>>,
     pub roots: Vec<usize>,
     pub visible: Rc<Vec<VisibleRow>>,
     pub sort_by: SortBy,
@@ -94,6 +98,14 @@ pub struct ArchiveTree {
     pub summary: Summary,
     lookup: HashMap<(Option<usize>, OsString), usize>,
     shown_nodes: usize,
+}
+
+pub struct Arranging {
+    nodes: Arc<Vec<Arc<Node>>>,
+    roots: Vec<usize>,
+    sort_by: SortBy,
+    descending: bool,
+    query: String,
 }
 
 impl Default for ArchiveTree {
@@ -123,7 +135,7 @@ impl Summary {
 impl ArchiveTree {
     pub fn new() -> Self {
         Self {
-            nodes: Rc::default(),
+            nodes: Arc::default(),
             roots: Vec::new(),
             visible: Rc::default(),
             sort_by: SortBy::Name,
@@ -135,7 +147,7 @@ impl ArchiveTree {
     }
 
     pub fn clear(&mut self) {
-        self.nodes = Rc::default();
+        self.nodes = Arc::default();
         self.roots.clear();
         self.visible = Rc::default();
         self.summary = Summary::default();
@@ -151,64 +163,36 @@ impl ArchiveTree {
         self.refresh_top_summary();
     }
 
-    pub fn set_sort(&mut self, by: SortBy, query: &str) {
+    pub fn set_sort(&mut self, by: SortBy) {
         if self.sort_by == by {
             self.descending = !self.descending;
         } else {
             self.sort_by = by;
             self.descending = by == SortBy::Size;
         }
-
-        self.rebuild_visible(query);
     }
 
     pub fn is_worth_showing_anew(&self) -> bool {
         self.nodes.len() >= self.shown_nodes.saturating_mul(2).max(1)
     }
 
-    pub fn rebuild_visible(&mut self, query: &str) {
-        let mut visible = Vec::new();
-
+    pub fn arranging(&mut self, query: &str) -> Arranging {
         self.shown_nodes = self.nodes.len();
 
-        let trimmed = query.trim();
-
-        if trimmed.is_empty() {
-            let mut roots = self.roots.clone();
-
-            self.sort_ids(&mut roots);
-
-            for id in roots {
-                self.push_visible(&mut visible, id, None);
-            }
-        } else {
-            let needle = trimmed.to_lowercase();
-            let mut matches: Vec<usize> = self
-                .nodes
-                .iter()
-                .filter(|node| node.folded.contains(&needle))
-                .map(|node| node.id)
-                .collect();
-
-            self.sort_ids(&mut matches);
-
-            for id in matches {
-                let parent_label = self.nodes[id]
-                    .path
-                    .parent()
-                    .filter(|parent| !parent.as_os_str().is_empty())
-                    .map(|parent| parent.to_string_lossy().into_owned());
-
-                visible.push(VisibleRow {
-                    node_id: id,
-                    depth: 0,
-                    parent: None,
-                    parent_label,
-                });
-            }
+        Arranging {
+            nodes: Arc::clone(&self.nodes),
+            roots: self.roots.clone(),
+            sort_by: self.sort_by,
+            descending: self.descending,
+            query: query.trim().to_lowercase(),
         }
+    }
 
-        self.visible = Rc::new(visible);
+    #[cfg(test)]
+    pub fn rebuild_visible(&mut self, query: &str) {
+        if let Some(rows) = self.arranging(query).rows(&AtomicBool::new(false)) {
+            self.visible = Rc::new(rows);
+        }
     }
 
     pub fn expand_first_level(&mut self) {
@@ -221,7 +205,7 @@ impl ArchiveTree {
         }
     }
 
-    pub fn toggle_expand(&mut self, node_id: usize, query: &str) -> bool {
+    pub fn toggle_expand(&mut self, node_id: usize) -> bool {
         let Some(node) = self.nodes.get(node_id) else {
             return false;
         };
@@ -233,7 +217,6 @@ impl ArchiveTree {
         let expanded = !node.expanded;
 
         self.node_mut(node_id).expanded = expanded;
-        self.rebuild_visible(query);
         true
     }
 
@@ -368,7 +351,7 @@ impl ArchiveTree {
             let is_program = !node_is_folder && is_program_name(&part, entry.runs);
             let id = self.nodes.len();
 
-            Rc::make_mut(&mut self.nodes).push(Rc::new(Node {
+            Arc::make_mut(&mut self.nodes).push(Arc::new(Node {
                 id,
                 folded: part.to_lowercase(),
                 path: built.clone(),
@@ -529,65 +512,14 @@ impl ArchiveTree {
         }
     }
 
-    fn sort_ids(&self, ids: &mut [usize]) {
-        let sort_by = self.sort_by;
-        let descending = self.descending;
-
-        ids.sort_by(|&a, &b| {
-            let left = &self.nodes[a];
-            let right = &self.nodes[b];
-
-            if left.is_folder != right.is_folder {
-                return right.is_folder.cmp(&left.is_folder);
-            }
-
-            let order = match sort_by {
-                SortBy::Name => left
-                    .folded
-                    .cmp(&right.folded)
-                    .then_with(|| left.name.cmp(&right.name)),
-                SortBy::Size => left
-                    .size
-                    .cmp(&right.size)
-                    .then_with(|| left.folded.cmp(&right.folded)),
-            };
-
-            if descending { order.reverse() } else { order }
-        });
-    }
-
-    fn push_visible(&self, visible: &mut Vec<VisibleRow>, id: usize, parent: Option<usize>) {
-        let place = visible.len();
-        let depth = parent.map_or(0, |parent| visible[parent].depth + 1);
-
-        visible.push(VisibleRow {
-            node_id: id,
-            depth,
-            parent,
-            parent_label: None,
-        });
-
-        if !self.nodes[id].is_folder || !self.nodes[id].expanded {
-            return;
-        }
-
-        let mut children = self.nodes[id].children.clone();
-
-        self.sort_ids(&mut children);
-
-        for child in children {
-            self.push_visible(visible, child, Some(place));
-        }
-    }
-
     fn node_mut(&mut self, id: usize) -> &mut Node {
-        Rc::make_mut(&mut Rc::make_mut(&mut self.nodes)[id])
+        Arc::make_mut(&mut Arc::make_mut(&mut self.nodes)[id])
     }
 
     fn tick_every_node(&mut self, target: Ticked) {
-        for node in Rc::make_mut(&mut self.nodes) {
+        for node in Arc::make_mut(&mut self.nodes) {
             if node.tick != target {
-                Rc::make_mut(node).tick = target;
+                Arc::make_mut(node).tick = target;
             }
         }
     }
@@ -625,6 +557,120 @@ impl ArchiveTree {
             parent = self.nodes[id].parent;
         }
     }
+}
+
+impl Arranging {
+    pub fn rows(&self, stop: &AtomicBool) -> Option<Vec<VisibleRow>> {
+        let mut visible = Vec::new();
+
+        if self.query.is_empty() {
+            let mut roots = self.roots.clone();
+
+            self.sort_ids(&mut roots);
+
+            for id in roots {
+                self.push_visible(&mut visible, id, None, stop)?;
+            }
+
+            return Some(visible);
+        }
+
+        let mut matches = Vec::new();
+
+        for node in self.nodes.iter() {
+            goes_on(stop)?;
+
+            if node.folded.contains(&self.query) {
+                matches.push(node.id);
+            }
+        }
+
+        self.sort_ids(&mut matches);
+
+        for id in matches {
+            goes_on(stop)?;
+
+            let parent_label = self.nodes[id]
+                .path
+                .parent()
+                .filter(|parent| !parent.as_os_str().is_empty())
+                .map(|parent| parent.to_string_lossy().into_owned());
+
+            visible.push(VisibleRow {
+                node_id: id,
+                depth: 0,
+                parent: None,
+                parent_label,
+            });
+        }
+
+        Some(visible)
+    }
+
+    fn sort_ids(&self, ids: &mut [usize]) {
+        let sort_by = self.sort_by;
+        let descending = self.descending;
+
+        ids.sort_by(|&a, &b| {
+            let left = &self.nodes[a];
+            let right = &self.nodes[b];
+
+            if left.is_folder != right.is_folder {
+                return right.is_folder.cmp(&left.is_folder);
+            }
+
+            let order = match sort_by {
+                SortBy::Name => left
+                    .folded
+                    .cmp(&right.folded)
+                    .then_with(|| left.name.cmp(&right.name)),
+                SortBy::Size => left
+                    .size
+                    .cmp(&right.size)
+                    .then_with(|| left.folded.cmp(&right.folded)),
+            };
+
+            if descending { order.reverse() } else { order }
+        });
+    }
+
+    fn push_visible(
+        &self,
+        visible: &mut Vec<VisibleRow>,
+        id: usize,
+        parent: Option<usize>,
+        stop: &AtomicBool,
+    ) -> Option<()> {
+        goes_on(stop)?;
+
+        let place = visible.len();
+        let depth = parent.map_or(0, |parent| visible[parent].depth + 1);
+
+        visible.push(VisibleRow {
+            node_id: id,
+            depth,
+            parent,
+            parent_label: None,
+        });
+
+        if !self.nodes[id].is_folder || !self.nodes[id].expanded {
+            return Some(());
+        }
+
+        let mut children = self.nodes[id].children.clone();
+
+        self.sort_ids(&mut children);
+
+        for child in children {
+            self.push_visible(visible, child, Some(place), stop)?;
+        }
+
+        Some(())
+    }
+}
+
+fn goes_on(stop: &AtomicBool) -> Option<()> {
+    (!stop.load(Ordering::Relaxed)).then_some(())
 }
 
 pub fn is_program_name(name: &str, runs: bool) -> bool {

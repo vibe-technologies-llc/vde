@@ -10,6 +10,7 @@ mod echoes;
 mod error;
 mod finding;
 mod folder;
+mod guarding;
 mod held;
 mod helper;
 mod keyring;
@@ -28,6 +29,7 @@ mod setting;
 mod share;
 mod sharing;
 mod sought;
+mod state;
 mod system;
 mod trouble;
 mod wanting;
@@ -49,6 +51,10 @@ pub use crate::{
     error::{Error, Result},
     finding::{Finding, Found, MOST_FOUND, MOST_LOOKED_INSIDE, Stop, find},
     folder::{Entry, Folder, Space, UNKNOWN, is_far_away, name_of, title_of},
+    guarding::{
+        Hardening, HardeningErrand, HardeningTrouble, Iommu, Lockdown, Machine, SecureBoot, Stance,
+        Standing, Sysctl, Weakness, hardening_does, serve_hardening,
+    },
     helper::{Answer, Helper, answer_in, join, part_with, serve, serve_shares},
     keyring::{Given, KeptSecret, WantsSecrets, WantsTheKeyring},
     keys::{GivenKeys, ToStrike, WantsKeys},

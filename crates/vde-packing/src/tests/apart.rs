@@ -18,6 +18,8 @@ use crate::{
     unpacking::unpacked_by,
 };
 
+const HELD_IN_THE_ARCHIVE: &[u8] = b"zero one two three";
+
 static STAND_IN: Pourer = Pourer {
     asked: "--stands-in",
     prepares: || {},
@@ -50,6 +52,16 @@ impl Script {
             runs: false,
         })
         .pours(bytes)
+        .says(Told::Ends)
+    }
+
+    fn lent(self, at: u64, length: u64) -> Self {
+        self.says(Told::File {
+            place: "lent".into(),
+            changed: None,
+            runs: false,
+        })
+        .says(Told::Within { at, length })
         .says(Told::Ends)
     }
 
@@ -87,7 +99,7 @@ impl Script {
         reading: &Reading,
         chosen: Option<&[PathBuf]>,
     ) -> Result<Unpacked> {
-        let archive = scratch.written("said.bin", b"");
+        let archive = scratch.written("said.bin", HELD_IN_THE_ARCHIVE);
         let into = scratch.at("out");
         let said = postcard::to_stdvec(&(&self.sent, self.then_hangs)).unwrap();
         let file = File::open(&archive).unwrap();
@@ -95,12 +107,10 @@ impl Script {
         let asks = || {
             let poured = poured_shut_in(&STAND_IN, &file, None, &said).unwrap();
 
-            Ok(Heard::over(
-                poured,
-                &archive,
-                Path::new(""),
-                reading.watching,
-            ))
+            Ok(
+                Heard::over(poured, &archive, Path::new(""), reading.watching)
+                    .lending(file.try_clone().unwrap()),
+            )
         };
 
         unpacked_by(asks, &archive, &into, reading, chosen)
@@ -246,6 +256,31 @@ fn sizes_that_lie_are_caught() {
         assert!(
             matches!(error, Error::ReaderGarbled { .. }),
             "{number}: {error:?}"
+        );
+    }
+}
+
+#[test]
+fn what_lies_in_the_archive_as_it_is_is_copied_out_of_it_and_nothing_beyond_its_end() {
+    let scratch = Scratch::new("stand-in-lent");
+    let reading = Reading::default();
+
+    Script::default()
+        .lent(5, 7)
+        .says(Told::Done(0))
+        .unpacked(&scratch, &reading)
+        .unwrap();
+
+    assert_eq!(fs::read(scratch.at("out/lent")).unwrap(), b"one two");
+
+    let whole = HELD_IN_THE_ARCHIVE.len() as u64;
+
+    for (at, length) in [(0, whole + 1), (whole, 1), (3, 0), (u64::MAX, 2)] {
+        let error = refused(&Script::default().lent(at, length), Limits::default());
+
+        assert!(
+            matches!(error, Error::ReaderGarbled { .. }),
+            "{at} {length} {error:?}"
         );
     }
 }

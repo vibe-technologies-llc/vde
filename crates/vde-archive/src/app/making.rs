@@ -4,7 +4,7 @@ use vde_core::Secret;
 use vde_packing::{Format, Level};
 use vde_toolkit::Desk;
 
-use super::{ArchiveApp, Message, NewArchiveState, Stage, default_folder};
+use super::{ArchiveApp, Message, NewArchiveState, Stage};
 use crate::{
     words,
     worker::{self, SourceProbe},
@@ -19,7 +19,7 @@ impl ArchiveApp {
         let save_in = sources
             .first()
             .and_then(|path| path.parent())
-            .map_or_else(default_folder, Path::to_path_buf);
+            .map_or_else(|| self.default_folder.clone(), Path::to_path_buf);
         let default_name = match sources.as_slice() {
             [only] => {
                 let name = only.file_name().unwrap_or_default();

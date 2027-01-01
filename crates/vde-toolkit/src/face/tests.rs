@@ -10,7 +10,8 @@ use vde_config::Settings;
 use vde_core::{Chord, Edge, Key, KeyEvent, Keypad, Modifiers, Rgb, Size};
 use vde_theme::{Appearance, Theme, Wear};
 use vde_wayland::{
-    Arrived, Bearing, LINES_A_NOTCH, Pointed, PointerButton, PointerShape, Sides, Source, States,
+    Arrived, Bearing, Gift, LINES_A_NOTCH, Pointed, PointerButton, PointerShape, Sides, Source,
+    States,
 };
 use vde_widgets::{
     Asked, Book, Control, Entrance, Entry, Field, GrowsFrom, Icon, Measure, Moment, Mover, Moving,
@@ -5665,6 +5666,7 @@ impl App for Porch {
         let folder = |name: &'static str| {
             Element::button(name, "pressed")
                 .takes(|_| "dropped")
+                .keeps(|_| "kept")
                 .opens_when_held(name)
         };
 
@@ -5718,6 +5720,46 @@ fn porch(tabs: Option<Tabs>) -> (Face<Porch>, Instant, Vec<(f64, f64)>) {
         .collect();
 
     (face, now, rows)
+}
+
+#[test]
+fn a_link_that_names_no_file_is_kept_only_where_something_keeps_it() {
+    let (mut face, now, rows) = porch(None);
+    let let_go_over = |face: &mut Face<Porch>, (x, y): (f64, f64)| {
+        face.is_given(Some(Gift {
+            address: Some("https://example.org/".to_owned()),
+            ..Gift::default()
+        }));
+        face.dropped(
+            Arrived {
+                from: Source::Dropped {
+                    x: x as i32,
+                    y: y as i32,
+                },
+                text: "https://example.org/".to_owned(),
+                files: Vec::new(),
+                are_cut: false,
+            },
+            now,
+        );
+    };
+
+    face.is_brought_files(false);
+
+    assert!(!face.hangs(Some(rows[0]), now));
+
+    face.is_brought_something_to_keep(true);
+
+    assert!(face.hangs(Some(rows[0]), now));
+    assert!(!face.hangs(Some(rows[2]), now));
+
+    let_go_over(&mut face, rows[2]);
+
+    assert!(face.app.opened.is_empty());
+
+    let_go_over(&mut face, rows[0]);
+
+    assert_eq!(face.app.opened, ["kept"]);
 }
 
 #[test]

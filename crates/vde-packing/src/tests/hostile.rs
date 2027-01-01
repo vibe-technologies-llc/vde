@@ -1,6 +1,7 @@
 use std::{
     fs,
     os::unix::fs::{MetadataExt, symlink},
+    path::Path,
     slice,
 };
 
@@ -273,6 +274,51 @@ fn hard_links_reach_only_files_that_were_unpacked() {
             .all(|left| left.why == Why::HardLinkOutside)
     );
     assert_eq!(fs::metadata(scratch.at("outside")).unwrap().nlink(), 1);
+}
+
+#[test]
+fn a_hard_link_that_takes_a_name_again_is_listed_with_the_size_of_what_is_unpacked() {
+    let scratch = Scratch::new("hard-again");
+    let hard = |name: &str, target: &str| {
+        in_tar(name.as_bytes(), TarSort::HardLink, target.as_bytes(), b"")
+    };
+
+    let archive = scratch.written(
+        "a.tar",
+        &tar_of(&[
+            file_in_tar("real", "seven b"),
+            file_in_tar("taken", "one"),
+            file_in_tar("itself", "four"),
+            file_in_tar("lost", "fiver"),
+            hard("./taken", "real"),
+            hard("itself", "itself"),
+            hard("lost", "nowhere"),
+            hard("twin", "real"),
+        ]),
+    );
+    let out = scratch.at("out");
+
+    unpack(&archive, &out, &Reading::default()).unwrap();
+
+    let listed = list(&archive, &Reading::default()).unwrap();
+    let size = |name: &str| {
+        listed
+            .iter()
+            .rfind(|entry| entry.name == Path::new(name))
+            .unwrap()
+            .size
+    };
+
+    for (name, wanted) in [("taken", 7), ("itself", 4), ("lost", 5)] {
+        assert_eq!(size(name), wanted, "{name}");
+        assert_eq!(
+            fs::metadata(out.join(name)).unwrap().len(),
+            wanted,
+            "{name}"
+        );
+    }
+
+    assert_eq!(size("twin"), 0);
 }
 
 #[test]

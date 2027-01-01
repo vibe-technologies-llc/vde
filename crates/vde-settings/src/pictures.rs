@@ -49,6 +49,7 @@ use crate::{
         screens::{Known, Screens},
         security_keys,
         sound_quality::Quality,
+        system_security::{self, SystemSecurity},
     },
 };
 
@@ -1288,6 +1289,45 @@ fn the_page_of_security_is_drawn_with_a_program_chosen() {
 
         let pixels = window.pictured(&renderer).unwrap();
         let path = Path::new(INTO).join(format!("{name}-security.png"));
+
+        write_a_png(&pixels, File::create(path).unwrap()).unwrap();
+    }
+}
+
+#[test]
+#[ignore = "draws with a graphics card and is looked at by a person"]
+fn the_page_of_system_security_is_drawn_in_every_look() {
+    fs::create_dir_all(INTO).unwrap();
+
+    let renderer = Renderer::open_to_draw().unwrap();
+
+    for (look, appearance, grown, width) in [
+        ("dark", Appearance::Dark, 1.0, 1060),
+        ("light", Appearance::Light, 1.0, 1060),
+        ("large", Appearance::Dark, 1.5, 1060),
+        ("narrow", Appearance::Dark, 1.0, 640),
+    ] {
+        let mut settings = Settings {
+            appearance,
+            ..Settings::default()
+        };
+
+        settings.text.size *= grown;
+
+        let app = SettingsApp {
+            page: Page::SystemSecurity,
+            settings: settings.clone(),
+            system_security: SystemSecurity::having(system_security::tests::found()),
+            ..SettingsApp::default()
+        };
+        let measure = Offscreen::<SettingsApp>::measure_of(&renderer, &settings);
+
+        let mut window = Offscreen::of(Drawing(app), &settings, measure);
+
+        window.is_sized(width, 2500);
+
+        let pixels = window.pictured(&renderer).unwrap();
+        let path = Path::new(INTO).join(format!("{look}-system-security.png"));
 
         write_a_png(&pixels, File::create(path).unwrap()).unwrap();
     }

@@ -3,24 +3,24 @@ use std::{
     fs::{self, File, FileTimes, Metadata, Permissions},
     io::{self, Read, Write},
     iter,
-    os::{
-        fd::{AsFd, BorrowedFd},
-        unix::{
-            ffi::{OsStrExt, OsStringExt},
-            fs::{FileExt, PermissionsExt},
-        },
+    os::unix::{
+        ffi::{OsStrExt, OsStringExt},
+        fs::{FileExt, PermissionsExt},
     },
     path::{Path, PathBuf},
     process,
-    sync::atomic::{AtomicBool, AtomicU64, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
     time::{Duration, Instant},
 };
 
 use parking_lot::Mutex;
 use rustix::{
     fs::{
-        OFlags, RenameFlags, SeekFrom, XattrFlags, copy_file_range, fgetxattr, fgetxattr_query,
-        flistxattr, flistxattr_query, fsetxattr, ioctl_ficlone, renameat, renameat_with, seek,
+        OFlags, SeekFrom, XattrFlags, copy_file_range, fgetxattr, fgetxattr_query, flistxattr,
+        flistxattr_query, fsetxattr, ioctl_ficlone, seek,
     },
     io::Errno,
 };
@@ -29,10 +29,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     copiers::{Copiers, Job},
     error::{Error, Result},
-    held::{
-        Held, Owner, held_folder, made_folder, made_link, opened, without_links_above,
-        without_others_links_above,
-    },
+    held::{Held, Owner, Spot, opened, without_links_above, without_others_links_above},
 };
 
 const PART: &str = ".vde-part-";
@@ -144,21 +141,21 @@ struct Folder {
 }
 
 impl Folder {
-    fn dressed(&self, source: &File, keeps: Keeps) -> Result<()> {
-        let written = |source| Error::written(&self.to, source);
-        let into = opened(&self.to, OFlags::RDONLY | OFlags::DIRECTORY).map_err(written)?;
+    fn dressed(&self, source: &File, into: &File, keeps: Keeps) -> Result<()> {
+        dress(source, into, &self.about, keeps)
+            .map_err(|source| Error::written(&self.to, source))?;
 
-        dress(source, &into, &self.about, keeps).map_err(written)?;
-
-        let _ = keeps.owner.takes(&self.to, &self.about);
+        let _ = Held::from(into).and_then(|held| keeps.owner.takes(&held, &self.about));
         Ok(())
     }
 
     fn dressed_later(&self, keeps: Keeps) -> Result<()> {
         let source = opened(&self.from, OFlags::RDONLY | OFlags::DIRECTORY)
             .map_err(|source| Error::read(&self.from, source))?;
+        let into = opened(&self.to, OFlags::RDONLY | OFlags::DIRECTORY)
+            .map_err(|source| Error::written(&self.to, source))?;
 
-        self.dressed(&source, keeps)
+        self.dressed(&source, &into, keeps)
     }
 }
 
@@ -301,37 +298,7 @@ fn shortened(bytes: &[u8], limit: usize) -> &[u8] {
 }
 
 pub fn moved_past_no_links(from: &Path, to: &Path) -> io::Result<()> {
-    let ((from_folder, from_name), (to_folder, to_name)) = (held_folder(from)?, held_folder(to)?);
-
-    moved_within(
-        (from_folder.as_fd(), from_name),
-        (to_folder.as_fd(), to_name),
-        to,
-    )
-}
-
-pub(crate) fn moved_over(from: &Path, to: &Path) -> io::Result<()> {
-    let ((from_folder, from), (to_folder, to)) = (held_folder(from)?, held_folder(to)?);
-
-    Ok(renameat(from_folder, from, to_folder, to)?)
-}
-
-fn moved_within(
-    (from_folder, from): (BorrowedFd<'_>, &Path),
-    (to_folder, to): (BorrowedFd<'_>, &Path),
-    goal: &Path,
-) -> io::Result<()> {
-    match renameat_with(from_folder, from, to_folder, to, RenameFlags::NOREPLACE) {
-        Err(Errno::INVAL | Errno::NOSYS | Errno::NOTSUP) if !is_there(goal) => {
-            Ok(renameat(from_folder, from, to_folder, to)?)
-        }
-
-        Err(Errno::INVAL | Errno::NOSYS | Errno::NOTSUP) => {
-            Err(io::ErrorKind::AlreadyExists.into())
-        }
-
-        moved => moved.map_err(io::Error::from),
-    }
+    Spot::at(from)?.moves_to(&Spot::at(to)?)
 }
 
 pub(crate) fn brought(
@@ -341,9 +308,24 @@ pub(crate) fn brought(
     (going, copiers): (&Going, Option<&Copiers>),
     failed: &mut Vec<Error>,
 ) -> Result<()> {
-    let from = &without_links_above(from).map_err(|source| Error::read(from, source))?;
-    let to = &without_others_links_above(to).map_err(|source| Error::settling(to, source))?;
-    let part = part_in(to.parent().unwrap_or(Path::new("/")));
+    let from = without_links_above(from)
+        .and_then(|settled| Spot::at(&settled))
+        .map_err(|source| Error::read(from, source))?;
+
+    brought_from(&from, to, (overwrites, keeps), (going, copiers), failed)
+}
+
+pub(crate) fn brought_from(
+    from: &Spot,
+    to: &Path,
+    (overwrites, keeps): (bool, Keeps),
+    (going, copiers): (&Going, Option<&Copiers>),
+    failed: &mut Vec<Error>,
+) -> Result<()> {
+    let settled = without_others_links_above(to).map_err(|source| Error::settling(to, source))?;
+    let to = &Spot::at(&settled).map_err(|source| Error::written(&settled, source))?;
+
+    let part = to.beside(part_in(settled.parent().unwrap_or(Path::new("/"))));
     let mut unfinished = Vec::new();
 
     let mut copied = copied(
@@ -361,15 +343,15 @@ pub(crate) fn brought(
 
     let brought = copied.and_then(|()| {
         if overwrites {
-            moved_over(&part, to)
+            part.moves_over(to)
         } else {
-            moved_past_no_links(&part, to)
+            part.moves_to(to)
         }
-        .map_err(|source| Error::written(to, source))
+        .map_err(|source| Error::written(to.path(), source))
     });
 
     if brought.is_err() {
-        let _ = gone(&part);
+        let _ = part.removes_it_all();
     }
 
     brought
@@ -412,8 +394,8 @@ fn all_in(
 }
 
 pub(crate) fn copied_alone(
-    from: &Path,
-    to: &Path,
+    from: &Spot,
+    to: &Spot,
     keeps: Keeps,
     going: &Going,
     failed: &mut Vec<Error>,
@@ -422,97 +404,120 @@ pub(crate) fn copied_alone(
 }
 
 fn copied(
-    from: &Path,
-    to: &Path,
+    from: &Spot,
+    to: &Spot,
     keeps: Keeps,
     (going, copiers): (&Going, Option<&Copiers>),
     unfinished: &mut Vec<Folder>,
     failed: &mut Vec<Error>,
 ) -> Result<()> {
-    going.goes_on()?;
-    going.at(from.file_name().unwrap_or_default());
+    let unread = |source| Error::read(from.path(), source);
+    let unwritten = |source| Error::written(to.path(), source);
 
-    let about = Held::new(from)
-        .and_then(|held| held.about())
-        .map_err(|source| Error::read(from, source))?;
+    going.goes_on()?;
+    going.at(from.name());
+
+    let about = from.held().and_then(|held| held.about()).map_err(unread)?;
     let kind = about.file_type();
 
     if kind.is_dir() {
-        let source = opened(from, OFlags::RDONLY | OFlags::DIRECTORY)
-            .map_err(|source| Error::read(from, source))?;
-        let entries = Held::from(&source)
-            .and_then(|held| held.entries())
-            .map_err(|source| Error::read(from, source))?;
+        return copied_folder(from, to, keeps, (going, copiers), unfinished, failed);
+    }
 
-        made_folder(to).map_err(|source| Error::written(to, source))?;
-        going.advance(1);
+    if kind.is_symlink() {
+        let aim = from.held().and_then(|held| held.aim()).map_err(unread)?;
+        let link = to.makes_a_link(&aim).map_err(unwritten)?;
 
-        for entry in entries {
-            let entry = entry.map_err(|source| Error::read(from, source))?;
-            let name = entry.file_name();
-
-            let (from, to) = (from.join(&name), to.join(&name));
-
-            let done = match copiers {
-                Some(copiers) if entry.file_type().is_ok_and(|kind| !kind.is_dir()) => {
-                    going.goes_on()?;
-                    copiers.takes(Job::Within { from, to, keeps })
-                }
-
-                _ => copied(&from, &to, keeps, (going, copiers), unfinished, failed),
-            };
-
-            match done {
-                Err(error) if error.ends_it_all() => return Err(error),
-                Err(error) => failed.push(error),
-                Ok(()) => {}
-            }
-        }
-
-        let folder = Folder {
-            from: from.to_path_buf(),
-            to: to.to_path_buf(),
-            about,
-        };
-
-        if copiers.is_some() {
-            unfinished.push(folder);
-            Ok(())
-        } else {
-            folder.dressed(&source, keeps)
-        }
-    } else if kind.is_symlink() {
-        let aim = fs::read_link(from).map_err(|source| Error::read(from, source))?;
-
-        made_link(&aim, to).map_err(|source| Error::written(to, source))?;
-
-        let _ = keeps.owner.takes(to, &about);
+        let _ = keeps.owner.takes(&link, &about);
 
         going.advance(about.len().max(1));
         Ok(())
     } else if kind.is_file() {
-        let poured = pour(from, to, &about, keeps, going);
+        let poured = pour(from, to, about.len(), keeps, going);
 
-        if poured.is_ok() {
-            let _ = keeps.owner.takes(to, &about);
-        } else {
-            let _ = fs::remove_file(to);
+        if poured.is_err() {
+            let _ = to.removes_the_file();
         }
 
         poured
     } else {
         Err(Error::NotAFile {
-            path: from.to_path_buf(),
+            path: from.path().to_path_buf(),
         })
     }
 }
 
-pub fn gone(path: &Path) -> io::Result<()> {
-    if fs::symlink_metadata(path)?.is_dir() {
-        fs::remove_dir_all(path)
-    } else {
-        fs::remove_file(path)
+fn copied_folder(
+    from: &Spot,
+    to: &Spot,
+    keeps: Keeps,
+    (going, copiers): (&Going, Option<&Copiers>),
+    unfinished: &mut Vec<Folder>,
+    failed: &mut Vec<Error>,
+) -> Result<()> {
+    let unread = |source| Error::read(from.path(), source);
+    let unwritten = |source| Error::written(to.path(), source);
+
+    let source = from
+        .opened(OFlags::RDONLY | OFlags::DIRECTORY)
+        .map(Arc::new)
+        .map_err(unread)?;
+    let about = source.metadata().map_err(unread)?;
+    let entries: Vec<(OsString, bool)> = Held::from(&source)
+        .and_then(|held| held.entries())
+        .and_then(|entries| {
+            entries
+                .map(|entry| {
+                    let entry = entry?;
+                    let is_a_folder = entry.file_type().map_or(true, |kind| kind.is_dir());
+
+                    Ok((entry.file_name(), is_a_folder))
+                })
+                .collect()
+        })
+        .map_err(unread)?;
+    let into = to.makes_a_folder().map(Arc::new).map_err(unwritten)?;
+
+    going.advance(1);
+
+    for (name, is_a_folder) in entries {
+        let (from, to) = (
+            Spot::within(&source, from.path().join(&name)),
+            Spot::within(&into, to.path().join(&name)),
+        );
+
+        let done = match copiers {
+            Some(copiers) if !is_a_folder => {
+                going.goes_on()?;
+                copiers.takes(Job::Within { from, to, keeps })
+            }
+
+            _ => copied(&from, &to, keeps, (going, copiers), unfinished, failed),
+        };
+
+        match done {
+            Err(error) if error.ends_it_all() => return Err(error),
+            Err(error) => failed.push(error),
+            Ok(()) => {}
+        }
     }
+
+    let folder = Folder {
+        from: from.path().to_path_buf(),
+        to: to.path().to_path_buf(),
+        about,
+    };
+
+    if copiers.is_some() {
+        unfinished.push(folder);
+        Ok(())
+    } else {
+        folder.dressed(&source, &into, keeps)
+    }
+}
+
+pub fn gone(path: &Path) -> io::Result<()> {
+    Spot::at(path)?.removes_it_all()
 }
 
 pub(crate) fn part_in(folder: &Path) -> PathBuf {
@@ -559,27 +564,47 @@ fn is_our_comm(comm: &str) -> bool {
     comm.starts_with("vde-")
 }
 
-fn pour(from: &Path, to: &Path, about: &Metadata, keeps: Keeps, going: &Going) -> Result<()> {
+fn pour(from: &Spot, to: &Spot, length: u64, keeps: Keeps, going: &Going) -> Result<()> {
     const LARGE: u64 = 1 << 20;
 
-    let _in_turn = (about.len() > LARGE).then(|| going.large_in_turn.lock());
+    let _in_turn = (length > LARGE).then(|| going.large_in_turn.lock());
 
-    let mut source = opened(from, OFlags::RDONLY | OFlags::NONBLOCK)
-        .map_err(|source| Error::read(from, source))?;
-    let mut into = opened(to, OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL)
-        .map_err(|source| Error::written(to, source))?;
+    let mut source = from
+        .opened(OFlags::RDONLY | OFlags::NONBLOCK)
+        .map_err(|source| Error::read(from.path(), source))?;
+    let about = source
+        .metadata()
+        .map_err(|source| Error::read(from.path(), source))?;
+
+    if !about.is_file() {
+        return Err(Error::NotAFile {
+            path: from.path().to_path_buf(),
+        });
+    }
+
+    let mut into = to
+        .makes_a_file_of_ones_own()
+        .map_err(|source| Error::written(to.path(), source))?;
 
     if ioctl_ficlone(&into, &source).is_ok() {
         going.advance(about.len().max(1));
     } else {
-        pour_by_the_piece((from, &mut source), (to, &mut into), about.len(), going)?;
+        pour_by_the_piece(
+            (from.path(), &mut source),
+            (to.path(), &mut into),
+            about.len(),
+            going,
+        )?;
 
         if about.len() == 0 {
             going.advance(1);
         }
     }
 
-    dress(&source, &into, about, keeps).map_err(|source| Error::written(to, source))
+    dress(&source, &into, &about, keeps).map_err(|source| Error::written(to.path(), source))?;
+
+    let _ = Held::from(&into).and_then(|held| keeps.owner.takes(&held, &about));
+    Ok(())
 }
 
 fn pour_by_the_piece(

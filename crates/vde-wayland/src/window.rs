@@ -11,7 +11,10 @@ use rustix::{
     io::Errno,
 };
 use vde_core::{DmaBuf, Pixels, Rect, Secret};
-use vde_protocol::client::{vde_asking_v1::VdeAskingV1, vde_shell_v1::VdeShellV1};
+use vde_protocol::{
+    client::{vde_asking_v1::VdeAskingV1, vde_shell_v1::VdeShellV1},
+    session_management::client::xdg_session_manager_v1::Reason,
+};
 use wayland_client::{
     Connection,
     backend::WaylandError,
@@ -54,7 +57,8 @@ use wayland_protocols::{
 };
 
 use crate::{
-    Arrived, Buffer, Canvas, Carrier, Clipboard, Error, Event, Files, Hung, Result, Sides, Waker,
+    Arrived, Buffer, Canvas, Carrier, Clipboard, Error, Event, Files, Gift, Hung, Result, Sides,
+    Waker,
     buffer::{Brightness, Maker},
     carrying::{OfACard, OfATab, Seen, kind_of_a_card, kind_of_a_tab},
     clerk::{Addressee, Clerk, Writes},
@@ -195,7 +199,7 @@ impl Wire {
 }
 
 enum Role<'a> {
-    Window(Option<KnownPlace>),
+    Window(Option<(KnownPlace, Reason)>),
     Station(Station, Option<Screen>),
     Popup(&'a Window, Spot),
 }
@@ -213,6 +217,7 @@ pub struct Window {
     pointer: Option<Pointer>,
     pointer_shape: Option<(PointerShape, u32, u32)>,
     arriving: Receiver<Arrived>,
+    brought: Option<Receiver<Gift>>,
     connection: Connection,
     carriers: Option<XdgToplevelDragManagerV1>,
     shm: Option<WlShm>,
@@ -235,11 +240,20 @@ impl Window {
         opening: Opening<'_>,
         place: Option<KnownPlace>,
     ) -> Result<Self> {
+        let place = place.map(|place| (place, Reason::Launch));
+
         Self::open_as(wire, opening, Role::Window(place), None)
     }
 
-    pub fn open_anew(wire: &Wire, opening: Opening<'_>, wakes: Waker) -> Result<Self> {
-        Self::open_as(wire, opening, Role::Window(None), Some(wakes))
+    pub fn opened_again(&self, wire: &Wire, opening: Opening<'_>) -> Result<Self> {
+        let place = self
+            .state
+            .known_place
+            .as_ref()
+            .and_then(KnownPlace::held_on)
+            .map(|place| (place, Reason::Recover));
+
+        Self::open_as(wire, opening, Role::Window(place), Some(self.waker()))
     }
 
     pub fn station(
@@ -422,8 +436,8 @@ impl Window {
                     hung.from.hang(&top, hung.at);
                 }
 
-                if let Some(place) = place {
-                    if let Some(leaves) = place.asked_for(&top, &globals, &handle) {
+                if let Some((place, reason)) = place {
+                    if let Some(leaves) = place.asked_for(reason, &top, &globals, &handle) {
                         farewell.push(Box::new(leaves));
                     }
 
@@ -534,6 +548,7 @@ impl Window {
                 arrived: state.arrived.clone(),
                 waker: state.waker.clone(),
                 takes_cards: false,
+                brings: None,
             },
             &seat,
             &data_manager,
@@ -575,6 +590,7 @@ impl Window {
             pointer,
             pointer_shape: None,
             arriving,
+            brought: None,
             connection,
             carriers,
             shm,
@@ -993,6 +1009,27 @@ impl Window {
 
     pub fn takes_cards(&self) {
         self.state.clerk.takes_cards(self.surface());
+    }
+
+    pub fn keeps_what_is_brought(&mut self) {
+        let (brings, brought) = channel();
+
+        self.state
+            .clerk
+            .keeps_what_is_brought(self.surface(), &brings);
+        self.brought = Some(brought);
+    }
+
+    pub fn is_brought_something_to_keep(&self) -> bool {
+        self.brought.is_some()
+            && self
+                .state
+                .clerk
+                .is_brought_something_to_keep(self.surface())
+    }
+
+    pub fn what_was_brought(&self) -> Option<Gift> {
+        self.brought.as_ref()?.try_iter().last()
     }
 
     pub fn is_brought_a_card(&self) -> bool {

@@ -278,6 +278,10 @@ pub trait App {
         false
     }
 
+    fn keeps_what_is_brought(&self) -> bool {
+        false
+    }
+
     fn page(&self) -> String {
         String::new()
     }

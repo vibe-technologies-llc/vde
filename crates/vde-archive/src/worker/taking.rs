@@ -1,16 +1,22 @@
 use std::{
-    fs::{self, DirBuilder},
+    ffi::OsStr,
+    fs::{self, DirBuilder, File},
     io,
-    os::unix::fs::{DirBuilderExt, PermissionsExt},
+    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
     process,
-    sync::LazyLock,
+    sync::atomic::{AtomicBool, Ordering},
     thread,
+    time::Duration,
 };
 
-use parking_lot::Mutex;
+use parking_lot::{Mutex, RwLock};
+use rustix::{
+    fs::{FlockOperation, OFlags, flock},
+    process::geteuid,
+};
 use vde_core::Secret;
-use vde_packing::{Limits, Reading, unpack_chosen};
+use vde_packing::{Limits, Reading, Watching, unpack_chosen};
 use vde_programs::{Mimes, Openers, open};
 use vde_toolkit::Post;
 use vde_work::name_of;
@@ -18,47 +24,164 @@ use vde_work::name_of;
 use super::next_work_number;
 use crate::{app::Message, error::Failure, words};
 
-pub(super) static SESSION_DIR: LazyLock<Mutex<Option<PathBuf>>> =
-    LazyLock::new(|| Mutex::new(None));
+const FOLDER_NAME: &str = "vde-archive-";
+
+static SESSION: Session = Session::new();
+
+pub struct Session {
+    folder: Mutex<Option<Held>>,
+    unpacking: RwLock<()>,
+    has_ended: AtomicBool,
+}
+
+pub struct Held {
+    pub path: PathBuf,
+    _locked: File,
+}
+
+impl Session {
+    pub const fn new() -> Self {
+        Self {
+            folder: Mutex::new(None),
+            unpacking: RwLock::new(()),
+            has_ended: AtomicBool::new(false),
+        }
+    }
+
+    pub fn ends(&self) {
+        const MOST_WAITED: Duration = Duration::from_secs(5);
+
+        self.has_ended.store(true, Ordering::Relaxed);
+
+        let _nothing_is_unpacked = self.unpacking.try_write_for(MOST_WAITED);
+
+        if let Some(held) = self.folder.lock().take() {
+            let _ = fs::remove_dir_all(&held.path);
+        }
+    }
+
+    pub fn unpacked(
+        &self,
+        base: &Path,
+        (archive, entries): (&Path, &[PathBuf]),
+        password: Option<&Secret>,
+        begun: &dyn Fn(&Path),
+    ) -> Result<Vec<PathBuf>, Failure> {
+        let _unpacks = self.unpacking.read();
+
+        if self.is_stopped() {
+            return Err(vde_packing::Error::Stopped.into());
+        }
+
+        let folder = self
+            .folder_below(base)
+            .map_err(|source| Failure::written(archive, source))?
+            .join(format!("item-{}", next_work_number()));
+
+        begun(&folder);
+
+        let reading = Reading {
+            owner: None,
+            password,
+            limits: Limits::default(),
+            watching: self,
+        };
+
+        unpack_chosen(archive, &folder, &reading, entries)?;
+
+        Ok(entries
+            .iter()
+            .map(|entry| folder.join(entry))
+            .filter(|path| fs::symlink_metadata(path).is_ok())
+            .collect())
+    }
+
+    fn folder_below(&self, base: &Path) -> io::Result<PathBuf> {
+        let mut folder = self.folder.lock();
+
+        if let Some(held) = folder.as_ref()
+            && fs::symlink_metadata(&held.path).is_ok_and(|about| about.is_dir())
+        {
+            return Ok(held.path.clone());
+        }
+
+        let held = private_folder_below(base)?;
+        let path = held.path.clone();
+
+        *folder = Some(held);
+        Ok(path)
+    }
+}
+
+impl Watching for Session {
+    fn expect(&self, _: u64) {}
+
+    fn advance(&self, _: u64) {}
+
+    fn at(&self, _: &OsStr) {}
+
+    fn is_stopped(&self) -> bool {
+        self.has_ended.load(Ordering::Relaxed)
+    }
+}
 
 pub fn cleanup_session_dir() {
-    if let Some(dir) = SESSION_DIR.lock().take() {
-        let _ = fs::remove_dir_all(dir);
+    SESSION.ends();
+}
+
+pub fn clear_what_was_left() {
+    thread::spawn(|| clear_what_was_left_in(&folder_for_now()));
+}
+
+pub fn clear_what_was_left_in(base: &Path) {
+    let is_number = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
+    let Ok(all) = fs::read_dir(base) else {
+        return;
+    };
+
+    for one in all.flatten() {
+        let is_of_a_session = one
+            .file_name()
+            .to_str()
+            .and_then(|name| name.strip_prefix(FOLDER_NAME))
+            .is_some_and(|rest| rest.splitn(2, '-').all(is_number));
+
+        if is_of_a_session && let Ok(_nobody_has_it) = locked(&one.path()) {
+            let _ = fs::remove_dir_all(one.path());
+        }
     }
 }
 
-pub fn session_dir() -> io::Result<PathBuf> {
-    let mut guard = SESSION_DIR.lock();
-
-    if let Some(dir) = guard.as_ref()
-        && fs::symlink_metadata(dir).is_ok_and(|about| about.is_dir())
-    {
-        return Ok(dir.clone());
-    }
-
-    let base = std::env::var_os("XDG_RUNTIME_DIR")
-        .map(PathBuf::from)
-        .filter(|path| path.is_dir())
-        .unwrap_or_else(std::env::temp_dir);
-    let dir = private_folder_below(&base)?;
-
-    *guard = Some(dir.clone());
-    Ok(dir)
+pub fn unpacked_for_now(
+    archive: &Path,
+    entries: &[PathBuf],
+    password: Option<&Secret>,
+    begun: &dyn Fn(&Path),
+) -> Result<Vec<PathBuf>, Failure> {
+    SESSION.unpacked(&folder_for_now(), (archive, entries), password, begun)
 }
 
-pub fn private_folder_below(base: &Path) -> io::Result<PathBuf> {
+pub fn private_folder_below(base: &Path) -> io::Result<Held> {
     const MOST_TRIED: u32 = 100;
 
-    let name = format!("vde-archive-{}", process::id());
+    let name = format!("{FOLDER_NAME}{}", process::id());
 
     for number in 0..MOST_TRIED {
-        let folder = match number {
+        let path = match number {
             0 => base.join(&name),
             _ => base.join(format!("{name}-{number}")),
         };
 
-        match DirBuilder::new().mode(0o700).create(&folder) {
-            Ok(()) => return Ok(folder),
+        match DirBuilder::new().mode(0o700).create(&path) {
+            Ok(()) => {
+                if let Ok(locked) = locked(&path) {
+                    return Ok(Held {
+                        path,
+                        _locked: locked,
+                    });
+                }
+            }
+
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
             Err(error) => return Err(error),
         }
@@ -70,16 +193,12 @@ pub fn private_folder_below(base: &Path) -> io::Result<PathBuf> {
 pub fn open_entry(archive: PathBuf, entry: PathBuf, password: Option<Secret>, post: Post<Message>) {
     thread::spawn(move || {
         let not_opened = || post.send(Message::Status(words::status_open_failed(name_of(&entry))));
-        let extracted = next_item_folder()
-            .map_err(|source| Failure::written(&archive, source))
-            .and_then(|folder| {
-                extract_into(
-                    &folder,
-                    &archive,
-                    std::slice::from_ref(&entry),
-                    password.as_ref(),
-                )
-            });
+        let extracted = unpacked_for_now(
+            &archive,
+            std::slice::from_ref(&entry),
+            password.as_ref(),
+            &|_| {},
+        );
         let extracted = match extracted {
             Ok(paths) => paths,
 
@@ -183,28 +302,32 @@ pub fn opened_as(path: &Path, mimes: &Mimes) -> Option<String> {
     Some(mime)
 }
 
-pub fn next_item_folder() -> io::Result<PathBuf> {
-    Ok(session_dir()?.join(format!("item-{}", next_work_number())))
+fn folder_for_now() -> PathBuf {
+    std::env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .filter(|path| path.is_dir())
+        .unwrap_or_else(std::env::temp_dir)
 }
 
-pub fn extract_into(
-    folder: &Path,
-    archive: &Path,
-    entries: &[PathBuf],
-    password: Option<&Secret>,
-) -> Result<Vec<PathBuf>, Failure> {
-    let reading = Reading {
-        owner: None,
-        password,
-        limits: Limits::default(),
-        watching: &vde_packing::Unwatched,
-    };
+fn locked(folder: &Path) -> io::Result<File> {
+    let only_a_folder = OFlags::DIRECTORY | OFlags::NOFOLLOW;
+    let opened = File::options()
+        .read(true)
+        .custom_flags(only_a_folder.bits().cast_signed())
+        .open(folder)?;
+    let about = opened.metadata()?;
 
-    unpack_chosen(archive, folder, &reading, entries)?;
+    if about.uid() != geteuid().as_raw() {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
 
-    Ok(entries
-        .iter()
-        .map(|entry| folder.join(entry))
-        .filter(|path| fs::symlink_metadata(path).is_ok())
-        .collect())
+    flock(&opened, FlockOperation::NonBlockingLockExclusive)?;
+
+    let now = fs::symlink_metadata(folder)?;
+
+    if (now.dev(), now.ino()) != (about.dev(), about.ino()) {
+        return Err(io::ErrorKind::NotFound.into());
+    }
+
+    Ok(opened)
 }

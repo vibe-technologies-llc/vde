@@ -129,6 +129,24 @@ impl Mounts {
         })
     }
 
+    pub(crate) fn that_may_be_silent(&self) -> impl Iterator<Item = &Path> {
+        self.0.iter().map(|mount| mount.at.as_path()).filter(|at| {
+            let waits_to_be_mounted = self
+                .holding(at)
+                .is_some_and(|mount| mount.format == "autofs");
+
+            !waits_to_be_mounted
+                && at.ancestors().any(|folder| {
+                    self.holding(folder)
+                        .is_some_and(|mount| mount.may_not_answer())
+                })
+        })
+    }
+
+    pub(crate) fn is_mounted_at(&self, path: &Path) -> bool {
+        self.0.iter().any(|mount| mount.at == path)
+    }
+
     pub(crate) fn can_be_asked(&self, path: &Path) -> bool {
         self.holding(&self.settled(path, link_at))
             .is_none_or(|mount| !mount.may_not_answer())

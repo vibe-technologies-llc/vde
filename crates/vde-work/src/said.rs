@@ -40,6 +40,20 @@ pub mod maybe_path {
     }
 }
 
+pub mod bytes {
+    use std::sync::Arc;
+
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub fn serialize<S: Serializer>(bytes: &Arc<[u8]>, into: S) -> Result<S::Ok, S::Error> {
+        bytes.as_ref().serialize(into)
+    }
+
+    pub fn deserialize<'a, D: Deserializer<'a>>(from: D) -> Result<Arc<[u8]>, D::Error> {
+        Vec::deserialize(from).map(Arc::from)
+    }
+}
+
 pub mod paths {
     use std::{
         ffi::{OsStr, OsString},

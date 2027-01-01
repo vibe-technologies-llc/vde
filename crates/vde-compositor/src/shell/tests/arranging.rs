@@ -1005,3 +1005,70 @@ fn a_window_whose_way_through_the_tree_cannot_be_read_comes_back_all_the_same() 
 
     fs::remove_file(path).unwrap();
 }
+
+#[test]
+fn a_line_stops_where_a_window_beside_it_can_be_no_smaller() {
+    let mut desk = arranging();
+
+    let mut first = Shown::on(&mut desk);
+    let mut second = Shown::on(&mut desk);
+
+    first.pane.toplevel.set_min_size(430, 100);
+    second.pane.toplevel.set_min_size(300, 100);
+
+    for window in [&mut first, &mut second] {
+        window.pane.surface.commit();
+        window.follows(&mut desk);
+    }
+
+    desk.point_at(498, 300);
+    desk.press(LEFT);
+
+    for (x, width) in [(100, 430), (980, 700), (600, 602)] {
+        desk.point_at(x, 300);
+
+        assert_eq!(first.area(&desk), Rect::new(0, 0, width, 800));
+    }
+}
+
+#[test]
+fn a_picture_that_is_late_keeps_to_the_side_that_does_not_move() {
+    let mut desk = arranging();
+
+    let mut first = Shown::on(&mut desk);
+    let mut second = Shown::on(&mut desk);
+
+    first.follows(&mut desk);
+    second.follows(&mut desk);
+    desk.point_at(498, 300);
+    desk.press(LEFT);
+
+    let pictures = |desk: &Desk| -> Vec<(Rect, Option<Rect>)> {
+        desk.shell
+            .placed()
+            .iter()
+            .filter(|placed| placed.piece == Piece::Picture)
+            .map(|placed| (placed.area, placed.uncut))
+            .collect()
+    };
+
+    desk.point_at(598, 300);
+
+    assert_eq!(
+        pictures(&desk),
+        [
+            (LEFT_HALF, None),
+            (Rect::new(600, 0, 400, 800), Some(RIGHT_HALF))
+        ]
+    );
+
+    desk.point_at(398, 300);
+
+    assert_eq!(
+        pictures(&desk),
+        [
+            (Rect::new(0, 0, 400, 800), Some(LEFT_HALF)),
+            (RIGHT_HALF, None)
+        ]
+    );
+}

@@ -2,10 +2,13 @@ use std::{
     collections::{HashMap, HashSet},
     ffi::{OsStr, OsString},
     fs::{self, File},
-    io,
+    io::{self, Write},
     os::unix::fs::{MetadataExt, PermissionsExt},
     path::{Path, PathBuf},
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     thread,
 };
 
@@ -19,14 +22,10 @@ use crate::{
     bin::{self, Bin, Binned},
     copiers::{Copiers, Job},
     copying::{
-        Clash, Going, Keeps, another_name, brought, checked_name, gone, is_there, moved_over,
-        moved_past_no_links, weight_of,
+        Clash, Going, Keeps, another_name, brought, brought_from, checked_name, is_there, weight_of,
     },
     error::{Error, Result},
-    held::{
-        Held, Owner, made_file, made_folder, made_link, removed_folder,
-        settled_past_the_links_of_others, trusted_by_the_machine, without_links_above,
-    },
+    held::{Held, Owner, Spot, settled_past_the_links_of_others, trusted_by_the_machine},
     mounts::{self, Mounts},
     packed::{self, Made},
     said,
@@ -64,6 +63,13 @@ pub enum Work {
     RenameAll(Vec<NewName>),
     MakeAFolder(#[serde(with = "said::path")] PathBuf),
     MakeAFile(#[serde(with = "said::path")] PathBuf),
+    Keep {
+        #[serde(with = "said::path")]
+        into: PathBuf,
+        name: OsString,
+        #[serde(with = "said::bytes")]
+        holds: Arc<[u8]>,
+    },
     Allow {
         #[serde(with = "said::paths")]
         paths: Vec<PathBuf>,
@@ -154,7 +160,7 @@ impl Work {
             Self::PutBack(_) => words::putting_back(name),
             Self::Delete(_) => words::deleting(name),
             Self::Rename { .. } | Self::RenameAll(_) => words::renaming(name),
-            Self::MakeAFolder(_) | Self::MakeAFile(_) => words::making(name),
+            Self::MakeAFolder(_) | Self::MakeAFile(_) | Self::Keep { .. } => words::making(name),
             Self::Allow { .. } => words::changing_allowed(name),
             Self::Unpack { .. } => words::unpacking(name),
             Self::Pack { .. } => words::packing(name),
@@ -178,6 +184,7 @@ impl Work {
                 vec![path]
             }
 
+            Self::Keep { into, .. } => vec![into],
             Self::RenameAll(names) => names.iter().map(|named| named.path.as_path()).collect(),
             Self::Unpack { archive, into, .. } => vec![archive, into],
 
@@ -259,15 +266,21 @@ impl Work {
             Self::RenameAll(names) => worker.rename_all(names),
 
             Self::MakeAFolder(path) => {
-                let made = worker.make(&path, made_folder);
+                let made = worker.make(&path, Spot::makes_a_folder);
 
                 worker.note(made);
             }
 
             Self::MakeAFile(path) => {
-                let made = worker.make(&path, made_file);
+                let made = worker.make(&path, Spot::makes_a_file);
 
                 worker.note(made);
+            }
+
+            Self::Keep { into, name, holds } => {
+                let kept = worker.keep(&into, &name, &holds);
+
+                worker.note(kept);
             }
         }
 
@@ -316,7 +329,10 @@ impl Worker<'_> {
     }
 
     fn throw_away(&mut self, path: &Path) -> Result<()> {
-        let binned = self.bin.take(path)?;
+        let binned = match &self.trusts {
+            Some(_) => self.bin.take_from(path, &self.settled(path)?)?,
+            None => self.bin.take(path)?,
+        };
 
         self.outcome.done.push(Done::Binned(binned));
         Ok(())
@@ -344,23 +360,29 @@ impl Worker<'_> {
         })
     }
 
-    fn settled_folder(&self, folder: &Path) -> Result<PathBuf> {
+    fn settled_whole(&self, path: &Path) -> Result<PathBuf> {
         match &self.trusts {
-            Some(trusted) => settled_past_the_links_of_others(folder, trusted, false),
-            None => fs::canonicalize(folder),
+            Some(trusted) => settled_past_the_links_of_others(path, trusted, false),
+            None => fs::canonicalize(path),
         }
-        .map_err(|source| Error::settling(folder, source))
+        .map_err(|source| Error::settling(path, source))
     }
 
     fn settled(&self, path: &Path) -> Result<PathBuf> {
         match (path.parent(), path.file_name()) {
-            (Some(folder), Some(name)) => Ok(self.settled_folder(folder)?.join(name)),
+            (Some(folder), Some(name)) => Ok(self.settled_whole(folder)?.join(name)),
             _ => Ok(path.to_path_buf()),
         }
     }
 
+    fn spot(&self, path: &Path) -> Result<Spot> {
+        Spot::at(&self.settled(path)?).map_err(|source| Error::written(path, source))
+    }
+
     fn delete(&mut self, path: &Path) -> Result<()> {
-        gone(path).map_err(|source| Error::written(path, source))?;
+        self.spot(path)?
+            .removes_it_all()
+            .map_err(|source| Error::written(path, source))?;
 
         if path.parent().is_some_and(bin::holds) {
             self.bin.forget(path);
@@ -469,10 +491,8 @@ impl Worker<'_> {
     fn take_back(&mut self, since: usize) -> Result<()> {
         while self.outcome.done.len() > since {
             if let Some(Done::Moved { from, to }) = self.outcome.done.last() {
-                let there = self.settled(from)?;
-
-                without_links_above(to)
-                    .and_then(|to| moved_past_no_links(&to, &there))
+                self.spot(to)?
+                    .moves_to(&self.spot(from)?)
                     .map_err(|source| Error::written(from, source))?;
             }
 
@@ -483,10 +503,8 @@ impl Worker<'_> {
     }
 
     fn rename_there(&mut self, from: &Path, to: &Path) -> Result<()> {
-        let there = self.settled(to)?;
-
-        without_links_above(from)
-            .and_then(|from| moved_past_no_links(&from, &there))
+        self.spot(from)?
+            .moves_to(&self.spot(to)?)
             .map_err(|source| Error::written(to, source))?;
         self.outcome.done.push(Done::Moved {
             from: from.to_path_buf(),
@@ -495,7 +513,7 @@ impl Worker<'_> {
         Ok(())
     }
 
-    fn make(&mut self, wanted: &Path, made: fn(&Path) -> io::Result<()>) -> Result<()> {
+    fn make(&mut self, wanted: &Path, made: impl FnOnce(&Spot) -> io::Result<File>) -> Result<()> {
         let name = wanted.file_name().unwrap_or_default();
 
         checked_name(name)?;
@@ -506,17 +524,35 @@ impl Worker<'_> {
             wanted.to_path_buf()
         };
 
-        let there = self.settled(&path)?;
+        let there = self.spot(&path)?;
 
-        made(&there).map_err(|source| Error::written(&path, source))?;
-        self.give_to_the_folder(&there);
+        made(&there)
+            .and_then(|made| Held::from(&made))
+            .map_err(|source| Error::written(&path, source))
+            .map(|made| self.give_to_the_folder(&there, &made))?;
         self.outcome.shows.push(path.clone());
         self.outcome.done.push(Done::Made(path));
         Ok(())
     }
 
+    fn keep(&mut self, into: &Path, name: &OsStr, holds: &[u8]) -> Result<()> {
+        checked_name(name)?;
+
+        self.make(&into.join(name), |there| {
+            let mut file = there.makes_a_file()?;
+
+            if let Err(error) = file.write_all(holds) {
+                let _ = there.removes_the_file();
+
+                return Err(error);
+            }
+
+            Ok(file)
+        })
+    }
+
     fn unpack(&mut self, archive: &Path, into: &Path, password: Option<&Secret>) {
-        let unpacked = self.settled_folder(into).and_then(|folder| {
+        let unpacked = self.settled_whole(into).and_then(|folder| {
             let owner = self.owner_for(&folder);
 
             packed::unpacked(archive, (into, &folder), password, owner, self.going)
@@ -526,7 +562,7 @@ impl Worker<'_> {
     }
 
     fn pack(&mut self, paths: &[PathBuf], into: &Path, name: &OsStr, format: Format) {
-        let packed = self.settled_folder(into).and_then(|folder| {
+        let packed = self.settled_whole(into).and_then(|folder| {
             let owner = self.owner_for(&folder);
 
             packed::packed(paths, (into, &folder), name, format, owner, self.going)
@@ -536,7 +572,7 @@ impl Worker<'_> {
     }
 
     fn owner_for(&self, folder: &Path) -> Option<vde_packing::Owner> {
-        match self.owner_in(folder) {
+        match self.owner_like(Held::new(folder).and_then(|folder| folder.about())) {
             Owner::These { person, group } => Some(vde_packing::Owner { person, group }),
             Owner::WhoeverCopies | Owner::AsBefore => None,
         }
@@ -720,7 +756,9 @@ impl Worker<'_> {
                     overwrites = !is_a_folder(&to) && !is_a_folder(path);
 
                     if !overwrites {
-                        gone(&self.settled(&to)?).map_err(|source| Error::written(&to, source))?;
+                        self.spot(&to)?
+                            .removes_it_all()
+                            .map_err(|source| Error::written(&to, source))?;
                     }
                 }
             }
@@ -728,12 +766,12 @@ impl Worker<'_> {
 
         self.going.at(name);
 
-        let there = self.settled(&to)?;
+        let there = self.spot(&to)?;
 
         match way {
             Way::Copy => {
                 let keeps = Keeps {
-                    owner: self.owner_in(there.parent().unwrap_or(into)),
+                    owner: self.owner_like(there.folder().metadata()),
                     everything: false,
                 };
 
@@ -771,8 +809,11 @@ impl Worker<'_> {
             Way::Move => self.move_there(path, &to, overwrites)?,
 
             Way::Link => {
-                made_link(path, &there).map_err(|source| Error::written(&to, source))?;
-                self.give_to_the_folder(&there);
+                let link = there
+                    .makes_a_link(path)
+                    .map_err(|source| Error::written(&to, source))?;
+
+                self.give_to_the_folder(&there, &link);
                 self.outcome.done.push(Done::Made(to.clone()));
             }
         }
@@ -781,8 +822,8 @@ impl Worker<'_> {
         Ok(())
     }
 
-    fn owner_in(&self, folder: &Path) -> Owner {
-        match fs::metadata(folder) {
+    fn owner_like(&self, folder: io::Result<fs::Metadata>) -> Owner {
+        match folder {
             Ok(about) if self.is_the_machine => Owner::These {
                 person: about.uid(),
                 group: about.gid(),
@@ -791,31 +832,28 @@ impl Worker<'_> {
         }
     }
 
-    fn give_to_the_folder(&self, path: &Path) {
-        if let Some(folder) = path.parent()
-            && let Ok(path) = without_links_above(path)
-            && let Ok(about) = fs::symlink_metadata(&path)
-        {
-            let _ = self.owner_in(folder).takes(&path, &about);
+    fn give_to_the_folder(&self, there: &Spot, made: &Held) {
+        if let Ok(about) = made.about() {
+            let _ = self
+                .owner_like(there.folder().metadata())
+                .takes(made, &about);
         }
     }
 
     fn move_there(&mut self, from: &Path, to: &Path, overwrites: bool) -> Result<()> {
-        let there = self.settled(to)?;
+        let (source, there) = (self.spot(from)?, self.spot(to)?);
 
-        let done = without_links_above(from).and_then(|from| {
-            if overwrites {
-                moved_over(&from, &there)
-            } else {
-                moved_past_no_links(&from, &there)
-            }
-        });
+        let done = if overwrites {
+            source.moves_over(&there)
+        } else {
+            source.moves_to(&there)
+        };
 
         match done {
             Ok(()) => {}
 
             Err(error) if error.kind() == io::ErrorKind::CrossesDevices => {
-                self.move_across(from, to, overwrites)?;
+                self.move_across(&source, to, overwrites)?;
             }
 
             Err(source) => return Err(Error::written(to, source)),
@@ -828,7 +866,7 @@ impl Worker<'_> {
         Ok(())
     }
 
-    fn move_across(&mut self, from: &Path, to: &Path, overwrites: bool) -> Result<()> {
+    fn move_across(&mut self, from: &Spot, to: &Path, overwrites: bool) -> Result<()> {
         let keeps = Keeps {
             owner: if self.is_the_machine {
                 Owner::AsBefore
@@ -840,7 +878,7 @@ impl Worker<'_> {
         let mut failed = Vec::new();
 
         self.settle();
-        brought(
+        brought_from(
             from,
             to,
             (overwrites, keeps),
@@ -849,7 +887,7 @@ impl Worker<'_> {
         )?;
 
         if let Some(first) = failed.pop() {
-            let _ = gone(to);
+            let _ = self.spot(to).map(|there| there.removes_it_all());
 
             self.outcome
                 .failed
@@ -860,7 +898,8 @@ impl Worker<'_> {
         File::open(to.parent().unwrap_or(to))
             .and_then(|folder| Ok(syncfs(folder)?))
             .map_err(|source| Error::written(to, source))?;
-        gone(from).map_err(|source| Error::written(from, source))
+        from.removes_it_all()
+            .map_err(|source| Error::written(from.path(), source))
     }
 
     fn merge(&mut self, from: &Path, into: &Path, way: Way, clash: Clash) -> Result<()> {
@@ -879,10 +918,14 @@ impl Worker<'_> {
         }
 
         if way == Way::Move {
-            let mode = fs::metadata(from).map(|about| about.permissions().mode() & EVERY_MODE);
+            let emptied = self.spot(from)?;
+            let mode = emptied
+                .held()
+                .and_then(|folder| folder.about())
+                .map(|about| about.permissions().mode() & EVERY_MODE);
 
             if let Ok(mode) = mode
-                && fs::remove_dir(from).is_ok()
+                && emptied.removes_the_empty_folder().is_ok()
             {
                 self.outcome.done.push(Done::Emptied {
                     path: from.to_path_buf(),
@@ -896,13 +939,19 @@ impl Worker<'_> {
     }
 
     fn allow(&mut self, path: &Path, allowed: &[Allowed], goes_inside: bool) {
-        match fs::canonicalize(path) {
-            Ok(path) => self.allow_all(&path, allowed, goes_inside),
-            Err(source) => self.note(Err(Error::read(path, source))),
+        let held = self.settled_whole(path).and_then(|path| {
+            let held = Held::new(&path).map_err(|source| Error::read(&path, source))?;
+
+            Ok((path, held))
+        });
+
+        match held {
+            Ok((path, held)) => self.allow_all((&path, held), allowed, goes_inside),
+            Err(error) => self.note(Err(error)),
         }
     }
 
-    fn allow_all(&mut self, path: &Path, allowed: &[Allowed], goes_inside: bool) {
+    fn allow_all(&mut self, (path, held): (&Path, Held), allowed: &[Allowed], goes_inside: bool) {
         if self.going.is_stopped() {
             return;
         }
@@ -910,29 +959,36 @@ impl Worker<'_> {
         self.going.expect(1);
         self.going.at(path.file_name().unwrap_or_default());
 
-        let done = self.allow_one(path, allowed);
+        let done = self.allow_one((path, &held), allowed);
 
         self.note(done);
         self.going.advance(1);
 
-        if goes_inside && is_a_folder(path) {
-            let entries = match Held::new(path).and_then(|held| held.entries()) {
-                Ok(entries) => entries.flatten(),
-                Err(source) => return self.note(Err(Error::read(path, source))),
-            };
+        if !goes_inside || !held.about().is_ok_and(|about| about.is_dir()) {
+            return;
+        }
 
-            for entry in
-                entries.filter(|entry| entry.file_type().is_ok_and(|kind| !kind.is_symlink()))
-            {
-                self.allow_all(&path.join(entry.file_name()), allowed, goes_inside);
+        let names: Vec<OsString> = match held.entries() {
+            Ok(entries) => entries
+                .flatten()
+                .filter(|entry| entry.file_type().is_ok_and(|kind| !kind.is_symlink()))
+                .map(|entry| entry.file_name())
+                .collect(),
+            Err(source) => return self.note(Err(Error::read(path, source))),
+        };
+
+        for name in names {
+            let path = path.join(&name);
+
+            match held.within(&name) {
+                Ok(within) => self.allow_all((&path, within), allowed, goes_inside),
+                Err(source) => self.note(Err(Error::read(&path, source))),
             }
         }
     }
 
-    fn allow_one(&mut self, path: &Path, allowed: &[Allowed]) -> Result<()> {
-        let about = Held::new(path)
-            .and_then(|held| held.about())
-            .map_err(|source| Error::read(path, source))?;
+    fn allow_one(&mut self, (path, held): (&Path, &Held), allowed: &[Allowed]) -> Result<()> {
+        let about = held.about().map_err(|source| Error::read(path, source))?;
         let before = about.permissions().mode() & EVERY_MODE;
 
         let mode = allowed.iter().fold(before, |mode, allowed| {
@@ -949,11 +1005,15 @@ impl Worker<'_> {
 
         let owners = (owner.unwrap_or(about.uid()), group.unwrap_or(about.gid()));
 
-        self.allow_as(path, mode, owners)
+        self.allow_as((path, held), mode, owners)
     }
 
-    fn allow_as(&mut self, path: &Path, mode: u32, owners: (u32, u32)) -> Result<()> {
-        let held = Held::new(path).map_err(|source| Error::read(path, source))?;
+    fn allow_as(
+        &mut self,
+        (path, held): (&Path, &Held),
+        mode: u32,
+        owners: (u32, u32),
+    ) -> Result<()> {
         let about = held.about().map_err(|source| Error::read(path, source))?;
         let before = about.permissions().mode() & EVERY_MODE;
 
@@ -996,15 +1056,19 @@ impl Worker<'_> {
                     mode,
                     owner,
                     group,
-                } => self.allow_as(&path, mode, (owner, group)),
-                Done::Emptied { path, mode } => self.settled(&path).and_then(|there| {
-                    made_folder(&there)
-                        .and_then(|()| Held::new(&there)?.allow(mode))
+                } => Held::new(&path)
+                    .map_err(|source| Error::read(&path, source))
+                    .and_then(|held| self.allow_as((&path, &held), mode, (owner, group))),
+                Done::Emptied { path, mode } => self.spot(&path).and_then(|there| {
+                    there
+                        .makes_a_folder()
+                        .and_then(|folder| Held::from(&folder)?.allow(mode))
                         .map_err(|source| Error::written(&path, source))
                         .map(|()| self.outcome.done.push(Done::MadeAgain { path, mode }))
                 }),
-                Done::MadeAgain { path, mode } => self.settled(&path).and_then(|there| {
-                    removed_folder(&there)
+                Done::MadeAgain { path, mode } => self.spot(&path).and_then(|there| {
+                    there
+                        .removes_the_empty_folder()
                         .map_err(|source| Error::written(&path, source))
                         .map(|()| self.outcome.done.push(Done::Emptied { path, mode }))
                 }),
@@ -1586,6 +1650,28 @@ mod tests {
     }
 
     #[test]
+    fn what_is_kept_takes_a_free_name_and_is_undone() {
+        let desk = Desk::new("kept");
+        let keeps = |name: &str| Work::Keep {
+            into: desk.scratch.at("into"),
+            name: name.into(),
+            holds: Arc::from(*b"new"),
+        };
+
+        let kept = desk.does(keeps("a.txt"));
+
+        assert!(kept.failed.is_empty(), "{:?}", kept.failed);
+        assert_eq!(kept.shows, [desk.scratch.at("into/a (2).txt")]);
+        assert_eq!(desk.said("into/a.txt").as_deref(), Some("old"));
+        assert_eq!(desk.said("into/a (2).txt").as_deref(), Some("new"));
+
+        desk.undoes(kept);
+
+        assert_eq!(desk.said("into/a (2).txt"), None);
+        assert_eq!(desk.does(keeps("../a.txt")).failed.len(), 1);
+    }
+
+    #[test]
     fn what_the_machine_puts_somewhere_goes_through_no_link_of_another_person() {
         let scratch = Scratch::new("theirs");
         let kept = fs::canonicalize(scratch.at(".")).unwrap();
@@ -1680,5 +1766,89 @@ mod tests {
         }
 
         assert_eq!(listed(), ["file", "folder", "old"]);
+    }
+
+    #[test]
+    fn what_the_machine_takes_away_or_changes_is_reached_through_no_link_of_another_person() {
+        let scratch = Scratch::new("theirs-taken");
+        let kept = fs::canonicalize(scratch.at(".")).unwrap();
+        let bin = Bin::at(kept.join("Trash"));
+        let way = kept.join("theirs/way");
+
+        fs::create_dir_all(kept.join("elsewhere/folder")).unwrap();
+        fs::create_dir_all(kept.join("theirs")).unwrap();
+        fs::create_dir_all(kept.join("into/folder")).unwrap();
+        fs::create_dir_all(kept.join("Trash")).unwrap();
+        fs::write(kept.join("elsewhere/old"), "old").unwrap();
+        fs::write(kept.join("elsewhere/folder/inner"), "inner").unwrap();
+        fs::set_permissions(
+            kept.join("elsewhere/old"),
+            fs::Permissions::from_mode(0o600),
+        )
+        .unwrap();
+        symlink(kept.join("elsewhere"), &way).unwrap();
+
+        let allows = |path: PathBuf| Work::Allow {
+            paths: vec![path],
+            allowed: vec![Allowed::To(Whose::Others, May::Change)],
+            goes_inside: true,
+        };
+        let moves = |name: &str| Work::Bring {
+            paths: vec![way.join(name)],
+            into: kept.join("into"),
+            way: Way::Move,
+            clash: Clash::KeepBoth,
+        };
+
+        let works = || {
+            [
+                Work::Delete(vec![way.join("old")]),
+                Work::Delete(vec![way.join("folder")]),
+                Work::Bin(vec![way.join("old")]),
+                Work::Undo(vec![Done::Made(way.join("old"))]),
+                allows(way.join("old")),
+                allows(way.clone()),
+                moves("old"),
+                moves("folder"),
+            ]
+        };
+
+        for work in works() {
+            let told = format!("{work:?}");
+            let outcome = work.done_trusting(&bin, &Going::new(|_| {}), Some(Vec::new()));
+            let about = fs::metadata(kept.join("elsewhere/old")).unwrap();
+
+            assert!(outcome.done.is_empty(), "{told}");
+            assert!(
+                outcome.failed[0].told.contains(&way.display().to_string()),
+                "{told}: {}",
+                outcome.failed[0].told
+            );
+            assert_eq!(about.permissions().mode() & 0o777, 0o600, "{told}");
+            assert!(kept.join("elsewhere/folder/inner").is_file(), "{told}");
+        }
+
+        let own = Some(vec![rustix::process::getuid().as_raw()]);
+
+        for work in [allows(way.join("old")), moves("old")] {
+            let outcome = work.done_trusting(&bin, &Going::new(|_| {}), own.clone());
+
+            assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
+        }
+
+        for work in [
+            Work::Bin(vec![way.join("folder/inner")]),
+            Work::Delete(vec![way.join("folder"), way.clone()]),
+        ] {
+            let outcome = work.done_trusting(&bin, &Going::new(|_| {}), own.clone());
+
+            assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
+        }
+
+        assert!(kept.join("into/old").is_file());
+        assert!(kept.join("Trash/files/inner").is_file());
+        assert!(!kept.join("elsewhere/folder").exists());
+        assert!(!way.is_symlink());
+        assert!(kept.join("elsewhere").is_dir());
     }
 }

@@ -20,7 +20,12 @@ use super::{
     Heard, InZip, bzipped, everything_below, file_in_tar, gzipped, seven_of, tar_of, xzipped,
     zip_of, zstded,
 };
-use crate::{Error, Format, Kind, Reading, Sort, Top, Why, list, pack, scratch::Scratch, unpack};
+use crate::{
+    Error, Format, Kind, Reading, Sort, Top, Why, list, pack,
+    scratch::Scratch,
+    tar::{Sparse, SparseExtent, TarWriter},
+    unpack, unpack_chosen,
+};
 
 const CHANGED: u64 = 1_500_000_000;
 
@@ -187,6 +192,101 @@ fn tars_squeezed_in_every_way_are_unpacked() {
         assert_eq!(fs::read_to_string(out.join("dir/a")).unwrap(), "first");
         assert_eq!(fs::read_to_string(out.join("b")).unwrap(), "second");
     }
+}
+
+#[test]
+fn large_files_of_a_plain_tar_come_out_whole_and_all_of_it_is_counted() {
+    let scratch = Scratch::new("plain-tar");
+    let text = |from: u32, length: usize| -> String {
+        (from..)
+            .flat_map(|number| number.to_string().into_bytes())
+            .map(char::from)
+            .take(length)
+            .collect()
+    };
+    let files = [
+        ("first", text(1, 3_000_001)),
+        ("small", text(7, 700)),
+        ("folder/second", text(1000, 40_000)),
+        ("empty", String::new()),
+        ("folder/third", text(5, 1 << 20)),
+    ];
+    let whole = tar_of(&files.each_ref().map(|(name, text)| file_in_tar(name, text)));
+
+    let archive = scratch.written("whole.tar", &whole);
+    let heard = Heard::default();
+    let reading = Reading {
+        watching: &heard,
+        ..Reading::default()
+    };
+    let out = scratch.at("out");
+
+    unpack(&archive, &out, &reading).unwrap();
+
+    for (name, text) in &files {
+        assert!(
+            fs::read_to_string(out.join(name)).unwrap() == *text,
+            "{name}"
+        );
+    }
+
+    assert_eq!(heard.expected.into_inner(), whole.len() as u64);
+    assert_eq!(heard.done.into_inner(), whole.len() as u64);
+
+    let chosen = scratch.at("chosen");
+
+    unpack_chosen(
+        &archive,
+        &chosen,
+        &Reading::default(),
+        &["folder/third".into()],
+    )
+    .unwrap();
+
+    let found: Vec<_> = everything_below(&chosen).into_keys().collect();
+
+    assert_eq!(found, ["folder", "folder/third"].map(PathBuf::from));
+
+    let cut = scratch.written("cut.tar", &whole[..2_000_000]);
+    let error = unpack(&cut, &scratch.at("nothing"), &Reading::default()).unwrap_err();
+
+    assert!(matches!(error, Error::Damaged { .. }), "{error:?}");
+    assert!(!scratch.at("nothing").exists());
+}
+
+#[test]
+fn large_files_with_holes_come_out_of_a_plain_tar_with_their_holes() {
+    const PART: usize = 700_000;
+
+    let scratch = Scratch::new("plain-holes");
+    let (entry, _) = file_in_tar("holes", "");
+    let extents = [(0, PART as u64), (40 << 20, PART as u64)]
+        .map(|(offset, length)| SparseExtent { offset, length })
+        .to_vec();
+    let sparse = Sparse {
+        real_size: 64 << 20,
+        extents,
+    };
+    let mut tar = TarWriter::new(Vec::new());
+
+    tar.begin_sparse(&entry, &sparse).unwrap();
+    tar.write_all(&[b'a'; PART]).unwrap();
+    tar.write_all(&[b'b'; PART]).unwrap();
+    tar.pad(2 * PART as u64).unwrap();
+
+    let archive = scratch.written("holes.tar", &tar.finish().unwrap());
+    let out = scratch.at("out");
+
+    unpack(&archive, &out, &Reading::default()).unwrap();
+
+    let found = fs::read(out.join("holes")).unwrap();
+    let about = fs::metadata(out.join("holes")).unwrap();
+
+    assert_eq!(found.len(), 64 << 20);
+    assert!(about.blocks() * 512 < 16 << 20);
+    assert!(found[..PART].iter().all(|byte| *byte == b'a'));
+    assert!(found[PART..40 << 20].iter().all(|byte| *byte == 0));
+    assert!(found[40 << 20..][..PART].iter().all(|byte| *byte == b'b'));
 }
 
 #[test]

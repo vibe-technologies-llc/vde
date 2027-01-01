@@ -53,14 +53,7 @@ the settings say so. For one in a sandbox it is a wall.
 
 ## 3. A window
 
-- [S] An X11 program that draws its pointer with Xlib alone and was started with `XCURSOR_SIZE`, which a chosen pointer size sets for every program, draws
-  it small on a scaled screen.
-- [S] Each screen's own scale told to X11 programs that understand one for each output, which now all draw for the densest.
-- [S] An X11 program that grabs the keys with a window that places itself, as some old viewers cover a screen with one, keeps the desktop's shortcuts.
-- [S] A line between arranged windows stops where one of them can be no smaller, which is cut now, and pictures that are late keep to the side that does not move.
 - [S] A window thrown to the edge of the screen or beside another by a finger or a pen lands in the tree as it does by the mouse, tried on real hardware.
-- [S] A maximized window that lies behind arranged ones is not seen through their gaps and through those that are paler.
-- [S] An arranged window without a title bar says on itself that its program does not answer, which only the panel tells.
 - [S] Arranged windows tried for days in a real session, with browsers, terminals, games and Wine.
 - [M] Steam, real games, Wine and older tools that speak X11 tried for hours in a real session. A small SDL game does all it should.
 - [S] Desktops of each screen on their own seen on two real screens, and which one each screen shows kept for the compositor that comes after one that failed.
@@ -76,22 +69,16 @@ the settings say so. For one in a sandbox it is a wall.
 - [S] Pads with a mode on the left and another on the right, of which only the first is followed now.
 - [M] Input methods tried in a real session: fcitx5, ibus, squeekboard and wtype, what programs that do not speak
   `text-input-v3` need to be told by the session, and one that stops answering while it holds the keys.
-- [S] Files made, moved and deleted for the administrator by folders that are held open, as they are read already, so that
-  nobody swaps a folder of theirs for a link while that goes on.
 - [M] A headset for virtual reality lent to a program by `drm-lease-v1`.
 - [S] The stick of a laptop's keyboard, which scrolls while the middle button is held, felt on a real one.
 - [S] The screen a touchscreen belongs to chosen in the settings, where it is not the built-in one.
 - [S] Fingers that rest on a touchpad told to programs, which stop a page that coasts by it.
 - [S] The pointer's plane used in virtual machines too, which want to know where its tip is.
 - [S] Pictures taken over `wlr-screencopy-v1` of a screen that is turned, given the way the screen itself lies.
-- [S] Pictures and links dragged out of a browser, which names no file, kept by Files where they are dropped.
 - [S] `vde-toolkit`: a tab pulled off its window by a finger, which stays where it was now, as a finger cannot start that drag.
 - [S] Tabs dragged out of Files, the editor, Firefox and Chromium tried in a real session, on a scaled screen and on two screens.
 
 ## 4. Nothing brings it down
-
-- [S] The order of windows on top of one another kept for a program that finds them where they were, and a window of `vde-toolkit` followed on after the
-  compositor was started again, which is found where it was before that.
 
 ## 5. Right colours, on time
 
@@ -188,16 +175,6 @@ the settings say so. For one in a sandbox it is a wall.
 - [S] One's own password changed without AccountsService, which would mean driving `passwd` by the words of whatever PAM asks.
 - [S] Settings → People: those who have never logged in here and are not in `/etc/passwd`, such as people of `systemd-homed` or of a company.
 - [M] Settings: printers.
-- [M] Settings → System security, a page beside Security: how the machine itself is guarded, read without a password. Kernel lockdown, Secure Boot, signed modules, the security
-  modules that run, shadow stacks (`shstk`) and IBT, what the kernel says of each weakness of the processor, IOMMU, memory emptied as it is given out or back, and the `sysctl`
-  values below. Each says what holds now, what will hold after a restart, and where the kernel or the processor cannot do it, why. The items below make what is shown there changeable.
-- [M] System security, the way it is changed: an errand of its own in `vde-helper` with its own action of polkit. It takes the name of a known setting and one of its known values, never a
-  path or a text, writes only files that are VDE's own, whole or not at all, and one press gives everything back as the distribution had it. Where a file of the administrator's says
-  otherwise and wins, the page names that file and leaves it alone. A setting that can keep the machine from starting or programs from running says so before.
-- [M] System security: `sysctl` values, in a file of VDE's in `/etc/sysctl.d`, that hold at once and after a restart: who may trace whom (`kernel.yama.ptrace_scope`), addresses and messages of the
-  kernel hidden (`kptr_restrict`, `dmesg_restrict`), BPF and `perf` for the administrator alone, `kexec`, SysRq, links and pipes in shared folders guarded (`fs.protected_*`), core dumps of privileged
-  programs, and of the network redirects, source routes, `rp_filter` and SYN cookies. What cannot be taken back before a restart is said to be so, and what sandboxes of browsers and
-  Flatpak need (user namespaces) is not switched off without that warning.
 - [M] System security: kernel lockdown (integrity or confidentiality) whatever makes the initramfs and whatever starts the kernel: an early unit of systemd writes `/sys/kernel/security/lockdown`, so
   neither `mkinitcpio`, `dracut` nor a boot loader is touched. It can only be raised while the machine runs, and lowered by a restart. What starts before the unit is not held by it, which the
   page says. Before it is turned on the page names what stops: hibernation, and modules without a signature, those loaded now by name. Lockdown set on the kernel's command line is shown as that.
@@ -241,8 +218,6 @@ the settings say so. For one in a sandbox it is a wall.
   Arabic, Hebrew or joined emoji (2.8 ms before they were shaped), and 15 ms near the start of a very long wrapped line of Arabic, where
   each key moves the letters of every row. Rows kept while they do not change, and put together from words shaped once, would cost less.
 - [S] `vde-editor`: colours past the first 16 KiB of a line, and what such a line opens carried to the lines below.
-- [S] `vde-files`: the one Bin still lacks what lies in the bins of shares and FUSE drives, and in that of a subvolume that is not mounted by
-  itself, and a search below it looks into the bin of the home folder alone.
 - [S] `vde-files`: previews of films and PDF documents that no other program made one of, which needs decoders of our own.
 - [S] `vde-picture`: the raw files of cameras tried against ones that cameras wrote, as CR2, CR3, NEF, ARW, DNG, RAF, ORF, RW2 and PEF
   are read from their descriptions alone, and older ones such as CRW, 3FR and IIQ not at all.
@@ -276,17 +251,9 @@ the settings say so. For one in a sandbox it is a wall.
 - [S] Screen readers: a number of settings shown from a `Book` cannot be set by the screen reader, as a slider elsewhere can, and what a book draws at
   the head of a page is not told.
 - [S] `vde-files`: what is written in PDF documents found by the search, which reads plain text, office documents and e-books.
-- [S] `vde-work`: what an administrator deletes, throws away or gives other rights or another owner is reached through no link of another person
-  either, as what is put somewhere is.
-- [S] `vde-packing`: the files of a plain tar are copied by the program out of the archive, at the place its reader names, rather than through the
-  reader, which takes half as long again on one core.
 - [S] `vde-packing`: RAR read once a sound pure Rust reader with a free licence exists.
-- [S] `vde-packing`: an edited ZIP archive keeps every entry of a name that is in it twice.
-- [S] `vde-packing`: an edited tar archive keeps its global headers, which are dropped now.
 - [S] `vde-packing`: what the `zip` crate works out of a password for the old ZIP lock, and what it and `sevenz-rust2` leave on the stack, is wiped from
   memory once those crates do it.
-- [S] `vde-archive`: searching and sorting a very large listing, and reading the settings and the default folder at the start, are done off the thread that draws.
-- [S] `vde-archive`: what was unpacked for a drag or for opening one file is removed too where the window closes while it is unpacked or the program is killed.
 - [S] `vde-space`: smooth spring angle transitions when zooming into a ring wedge or when batches arrive mid-scan, and curved labels along outer Ring 2 arcs.
 - [S] `vde-disks`: partitions moved to another place, a drive erased by its own command, the thorough self-test offered beside the short one, and the
   numbers of a drive kept over the months, so that one that gets worse is told of.

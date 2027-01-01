@@ -16,6 +16,7 @@ use super::{
     Look, Placed, Shape, Shell, arranging::cut_to, overview::moved, seat::Edges, shifted,
     surface::SurfaceId, window::Toplevel,
 };
+use crate::words;
 
 pub const REACH_OF_A_SHADOW: i32 = 24;
 
@@ -336,7 +337,10 @@ impl Shell {
         let lies = place
             .and_then(|place| lies.shared_with(&place))
             .unwrap_or(lies);
-        let bar = toplevel.bar();
+        let bar = match toplevel.bar() {
+            0 if toplevel.has_hung => self.height_of_what_says_that_it_hangs(window),
+            bar => bar,
+        };
         let is_arranged = window.placement == Placement::Arranged;
         let is_round = self.is_round(window, toplevel);
 
@@ -362,7 +366,7 @@ impl Shell {
         if let Some(place) = place {
             let cut: Vec<Placed> = placed
                 .drain(first..)
-                .filter_map(|placed| cut_to(placed, place))
+                .filter_map(|placed| cut_to(placed, place, whole))
                 .collect();
 
             placed.extend(cut);
@@ -396,6 +400,14 @@ impl Shell {
 
         for placed in &mut placed[before..] {
             placed.opacity *= seen_through;
+        }
+    }
+
+    fn height_of_what_says_that_it_hangs(&self, window: &Window) -> i32 {
+        if window.placement == Placement::Arranged && self.is_unanswering(window.id) {
+            self.bars().map_or(0, Bars::height_of_a_strip)
+        } else {
+            0
         }
     }
 
@@ -439,7 +451,15 @@ impl Shell {
         let toplevel = self.toplevels.get(&window)?;
         let known = self.desktop.window(window)?;
         let bars = self.frames.bars.as_ref()?;
-        let drawn = toplevel.geometry?.size;
+        let is_hung = toplevel.has_hung && self.is_unanswering(window);
+
+        let says_only_that_it_hangs = is_hung && toplevel.bar() == 0;
+
+        let drawn = match toplevel.geometry {
+            Some(geometry) => geometry.size,
+            None if says_only_that_it_hangs => self.size_of(toplevel.surface)?,
+            None => return None,
+        };
 
         let size = if known.placement == Placement::Arranged {
             let place = self.area_of_window(known).size;
@@ -453,7 +473,11 @@ impl Shell {
         };
 
         Some(Frame {
-            title: toplevel.title.clone(),
+            title: if is_hung {
+                words::not_responding(toplevel.title.as_str())
+            } else {
+                toplevel.title.clone()
+            },
             app_id: toplevel.app_id.clone(),
             size,
             look: ChromeLook {
@@ -466,7 +490,7 @@ impl Shell {
                     .is_some_and(|focused| focused.id == window),
                 thickness: bars.thickness,
                 has_an_icon: bars.shows_icons && self.may_have_an_icon(toplevel),
-                is_a_strip: self.wears_a_strip(known),
+                is_a_strip: says_only_that_it_hangs || self.wears_a_strip(known),
                 is_tinted: self.is_tinted(known),
                 ..ChromeLook::default()
             },

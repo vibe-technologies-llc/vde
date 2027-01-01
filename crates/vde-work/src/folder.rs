@@ -1,21 +1,25 @@
 use std::{
     cmp::{Ordering, Reverse},
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     env,
     ffi::{OsStr, OsString},
     fs::{self, Metadata},
     io,
     os::unix::fs::{MetadataExt, PermissionsExt},
     path::{Path, PathBuf},
+    sync::mpsc::{Sender, channel},
+    thread,
+    time::{Duration, Instant},
 };
 
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use vde_config::{Files, Sorted};
 use vde_programs::{FOLDER, Mimes};
 
 use crate::{
     about::{Names, made_at},
-    bin::{self, About, Bin},
+    bin::{self, About, Bin, Lies},
     copying::is_a_part,
     error::{Error, Result},
     mounts::Mounts,
@@ -64,6 +68,24 @@ pub struct Folder {
     pub changed: i64,
     #[serde(skip)]
     pub gathered_from: Vec<PathBuf>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Patience {
+    with_silence: Duration,
+    with_all: Duration,
+}
+
+struct Thrown {
+    name: OsString,
+    about: Option<Metadata>,
+    is_link: bool,
+    note: Option<About>,
+}
+
+enum Heard {
+    Bin(Lies),
+    Holds(PathBuf, Box<Thrown>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -179,6 +201,46 @@ impl Entry {
     }
 }
 
+impl Thrown {
+    fn in_folder(folder: &Path) -> impl Iterator<Item = Self> {
+        fs::read_dir(folder)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|entry| !is_a_part(&entry.file_name()))
+            .map(|entry| Self {
+                note: bin::about(&entry.path()),
+                about: entry.metadata().ok(),
+                is_link: entry.file_type().is_ok_and(|kind| kind.is_symlink()),
+                name: entry.file_name(),
+            })
+    }
+
+    fn shown_from(self, folder: &Path, mimes: &Mimes) -> Entry {
+        let Self {
+            name,
+            about,
+            is_link,
+            note,
+        } = self;
+
+        let mut entry = if is_link {
+            Entry::unasked_link(name, mimes)
+        } else {
+            Entry::new(name, about.as_ref(), false, mimes)
+        };
+
+        entry.changed = about.map_or(0, |about| about.mtime());
+
+        if let Some(note) = note {
+            entry.is_in_the_bin(note);
+        }
+
+        entry.name = folder.join(&entry.name).into_os_string();
+        entry
+    }
+}
+
 impl Folder {
     pub fn read(path: PathBuf, mimes: &Mimes) -> Result<Self> {
         Self::read_with(path, mimes, &Bin::of_the_person())
@@ -200,25 +262,16 @@ impl Folder {
             bin.prepare()?;
         }
 
-        let gathered_from = if is_the_bin {
-            bin.on_drives(&mounts())
+        let (gathered_from, gathered) = if is_the_bin && bin.is_one_with_those_of_drives() {
+            gathered_from_drives(bin, &mounts(), mimes)
         } else {
-            Vec::new()
+            Default::default()
         };
 
         let changed = fs::metadata(&path).map_or(0, |about| about.mtime());
 
         match entries_of(&path, mimes) {
             Ok(mut entries) => {
-                for folder in &gathered_from {
-                    let held = entries_of(folder, mimes).unwrap_or_default();
-
-                    entries.extend(held.into_iter().map(|entry| Entry {
-                        name: folder.join(&entry.name).into_os_string(),
-                        ..entry
-                    }));
-                }
-
                 if bin::holds(&path) {
                     for entry in &mut entries {
                         if let Some(about) = bin::about(&path.join(&entry.name)) {
@@ -226,6 +279,8 @@ impl Folder {
                         }
                     }
                 }
+
+                entries.extend(gathered);
 
                 let mut kinds = HashMap::new();
 
@@ -377,6 +432,139 @@ pub fn is_far_away(path: &Path) -> bool {
     rustix::fs::statfs(path).is_ok_and(|about| FAR.contains(&(about.f_type & 0xffff_ffff)))
 }
 
+fn gathered_from_drives(bin: &Bin, mounts: &Mounts, mimes: &Mimes) -> (Vec<PathBuf>, Vec<Entry>) {
+    const PATIENCE: Patience = Patience {
+        with_silence: Duration::from_millis(1000),
+        with_all: Duration::from_secs(4),
+    };
+
+    let (near_in_mind, far_in_mind): (Vec<PathBuf>, Vec<PathBuf>) = bin
+        .tops_in_mind()
+        .into_iter()
+        .partition(|top| mounts.can_be_asked(top));
+    let near = mounts
+        .that_answer()
+        .map(Path::to_path_buf)
+        .chain(near_in_mind);
+    let far: Vec<PathBuf> = mounts
+        .that_may_be_silent()
+        .map(Path::to_path_buf)
+        .chain(far_in_mind)
+        .collect();
+
+    let mut met = HashSet::new();
+    let mut folders = Vec::new();
+    let mut entries = Vec::new();
+
+    for lies in near.flat_map(|top| bin.on_the_drive(&top)) {
+        if met.insert(lies.known_by) {
+            let held = entries_of(&lies.files, mimes).unwrap_or_default();
+
+            entries.extend(held.into_iter().map(|mut entry| {
+                let path = lies.files.join(&entry.name);
+
+                if let Some(about) = bin::about(&path) {
+                    entry.is_in_the_bin(about);
+                }
+
+                entry.name = path.into_os_string();
+                entry
+            }));
+            folders.push(lies.files);
+        }
+    }
+
+    let bin = bin.clone();
+    let heard = heard_in_time(far, PATIENCE, move |top, tells| {
+        for lies in bin.on_the_drive(top) {
+            let files = lies.files.clone();
+
+            if tells.send(Heard::Bin(lies)).is_err() {
+                return;
+            }
+
+            for thrown in Thrown::in_folder(&files) {
+                if tells
+                    .send(Heard::Holds(files.clone(), Box::new(thrown)))
+                    .is_err()
+                {
+                    return;
+                }
+            }
+        }
+    });
+
+    for heard in heard {
+        match heard {
+            Heard::Bin(lies) if met.insert(lies.known_by) => folders.push(lies.files),
+
+            Heard::Holds(folder, thrown) if folders.contains(&folder) => {
+                entries.push(thrown.shown_from(&folder, mimes));
+            }
+
+            Heard::Bin(_) | Heard::Holds(..) => {}
+        }
+    }
+
+    (folders, entries)
+}
+
+fn heard_in_time<T: Send + 'static>(
+    tops: Vec<PathBuf>,
+    patience: Patience,
+    asks: impl Fn(&Path, &Sender<T>) + Clone + Send + 'static,
+) -> Vec<T> {
+    const MOST_UNANSWERED: usize = 4;
+    static UNANSWERED: Mutex<BTreeMap<PathBuf, usize>> = Mutex::new(BTreeMap::new());
+
+    let (tells, told) = channel();
+
+    for top in tops.into_iter().collect::<HashSet<PathBuf>>() {
+        {
+            let mut unanswered = UNANSWERED.lock();
+
+            let asked = unanswered.entry(top.clone()).or_default();
+
+            if *asked >= MOST_UNANSWERED {
+                continue;
+            }
+
+            *asked += 1;
+        }
+
+        let (asks, tells) = (asks.clone(), tells.clone());
+
+        thread::spawn(move || {
+            asks(&top, &tells);
+
+            let mut unanswered = UNANSWERED.lock();
+
+            if let Some(asked) = unanswered.get_mut(&top) {
+                *asked -= 1;
+
+                if *asked == 0 {
+                    unanswered.remove(&top);
+                }
+            }
+        });
+    }
+
+    drop(tells);
+
+    let until = Instant::now() + patience.with_all;
+    let mut heard = Vec::new();
+
+    while let Ok(one) = told.recv_timeout(
+        patience
+            .with_silence
+            .min(until.saturating_duration_since(Instant::now())),
+    ) {
+        heard.push(one);
+    }
+
+    heard
+}
+
 fn entries_of(path: &Path, mimes: &Mimes) -> io::Result<Vec<Entry>> {
     entries_of_with(path, mimes, is_a_part, &Mounts::now())
 }
@@ -480,16 +668,23 @@ mod tests {
         os::unix::fs::{PermissionsExt, symlink},
         path::{Path, PathBuf},
         process::{self, Command},
+        sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering as AtomicOrdering},
+            mpsc::{Sender, channel},
+        },
+        time::{Duration, Instant},
     };
 
+    use parking_lot::Mutex;
     use rustix::process::getuid;
     use vde_config::{Files, Sorted};
     use vde_programs::{FOLDER, Mimes};
 
-    use super::{Entry, Folder, entries_of_with, title_of};
+    use super::{Entry, Folder, Patience, entries_of_with, heard_in_time, title_of};
     use crate::{
         about::Names,
-        bin::Bin,
+        bin::{Bin, Binned},
         copying::{Clash, Going, is_a_part_of},
         mounts::Mounts,
         scratch::Scratch,
@@ -867,7 +1062,7 @@ mod tests {
         }
 
         fn bin(&self) -> Bin {
-            Bin::at(self.at("Trash"))
+            Bin::at(self.at("Trash")).remembering(Some(self.at("state/bins")))
         }
 
         fn shown(&self) -> Folder {
@@ -941,8 +1136,11 @@ mod tests {
 
         let folder = drives.shown();
 
-        assert_eq!(shown_names(&folder), ["a b.txt", "c.txt", "home.txt"]);
-        assert_eq!(folder.gathered_from.len(), 2);
+        assert_eq!(
+            shown_names(&folder),
+            ["a b.txt", "c.txt", "far.txt", "home.txt", "under.txt"]
+        );
+        assert_eq!(folder.gathered_from.len(), 4);
         assert!(folder.is_a_bin());
 
         let entry = folder
@@ -953,6 +1151,83 @@ mod tests {
 
         assert_eq!(folder.path.join(&entry.name), of_the_plain);
         assert!(entry.changed > 1_700_000_000);
+
+        let sought = folder.order(&Files::default(), "far");
+
+        assert_eq!(sought.len(), 1);
+        assert_eq!(
+            folder.path.join(&folder.entries[sought[0]].name),
+            share.join(own_name()).join("files/far.txt")
+        );
+    }
+
+    #[test]
+    fn a_bin_in_a_subvolume_that_is_not_mounted_is_kept_in_mind_and_shown() {
+        let drives = Drives::new("in-mind");
+        let root = drives.at("sub volume").join(own_name());
+        let file = thrown(&root, "a.txt", "a.txt");
+
+        fs::create_dir_all(drives.at("Trash/files")).unwrap();
+
+        assert!(drives.shown().entries.is_empty());
+
+        let binned = Binned {
+            file: file.clone(),
+            was_at: drives.at("sub volume/a.txt"),
+        };
+
+        for _ in 0..2 {
+            drives.bin().keep_in_mind(&binned);
+        }
+
+        drives.bin().keep_in_mind(&Binned {
+            file: drives.at("Trash/files/b"),
+            was_at: drives.at("b"),
+        });
+
+        let folder = drives.shown();
+
+        assert_eq!(drives.bin().tops_in_mind(), [drives.at("sub volume")]);
+        assert_eq!(shown_names(&folder), ["a.txt"]);
+        assert_eq!(folder.path.join(&folder.entries[0].name), file);
+
+        fs::remove_dir_all(drives.at("sub volume")).unwrap();
+
+        assert!(drives.shown().entries.is_empty());
+    }
+
+    #[test]
+    fn a_share_that_falls_silent_holds_up_neither_the_others_nor_the_bin() {
+        let patience = Patience {
+            with_silence: Duration::from_millis(300),
+            with_all: Duration::from_secs(2),
+        };
+        let tops = ["/silent", "/quick", "/silent"].map(PathBuf::from).to_vec();
+        let begun = Instant::now();
+        let asked = Arc::new(AtomicUsize::new(0));
+        let counts = Arc::clone(&asked);
+        let (_keeps, silence) = channel::<()>();
+        let silence = Arc::new(Mutex::new(silence));
+
+        let asks = move |top: &Path, tells: &Sender<PathBuf>| {
+            if top == Path::new("/silent") {
+                counts.fetch_add(1, AtomicOrdering::Relaxed);
+
+                let _ = silence.lock().recv();
+            }
+
+            let _ = tells.send(top.to_path_buf());
+        };
+
+        for _ in 0..6 {
+            assert_eq!(
+                heard_in_time(tops.clone(), patience, asks.clone()),
+                [PathBuf::from("/quick")]
+            );
+        }
+
+        assert!(begun.elapsed() < Duration::from_secs(10));
+        assert_eq!(asked.load(AtomicOrdering::Relaxed), 4);
     }
 
     #[test]

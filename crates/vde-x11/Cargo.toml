@@ -17,6 +17,7 @@ vde-seat.workspace = true
 wayland-client.workspace = true
 wayland-protocols = { workspace = true, features = ["client", "staging"] }
 x11rb.workspace = true
+xcursor.workspace = true
 
 [lints]
 workspace = true

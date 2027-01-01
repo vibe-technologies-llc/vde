@@ -22,14 +22,16 @@ use vde_work::Done;
 pub use self::{
     apart::ARCHIVES,
     placing::{bin_archive, undo_bin},
-    reading::{load_icons, load_preview, probe_sources, scan_archive},
-    taking::{cleanup_session_dir, extract_into, next_item_folder, open_entry},
+    reading::{arrange, load_icons, load_preview, probe_sources, scan_archive},
+    taking::{cleanup_session_dir, clear_what_was_left, open_entry, unpacked_for_now},
     working::{start_edit, start_pack, start_test, start_unpack},
 };
 #[cfg(test)]
 pub use self::{
     placing::move_to_free,
-    taking::{opened_as, private_folder_below, without_the_right_to_run},
+    taking::{
+        Session, clear_what_was_left_in, opened_as, private_folder_below, without_the_right_to_run,
+    },
 };
 use crate::{error::Failure, tree::FileKind};
 

@@ -66,7 +66,7 @@ pub struct Window<A: App> {
 impl<A: App> Window<A> {
     pub fn new(
         app: A,
-        wire: vde_wayland::Window,
+        mut wire: vde_wayland::Window,
         renderer: Rc<Renderer>,
         desktop: Rc<Desktop>,
         door: Option<Door>,
@@ -86,6 +86,10 @@ impl<A: App> Window<A> {
 
         if matches!(stands, Place::Panel { .. }) {
             wire.takes_cards();
+        }
+
+        if app.keeps_what_is_brought() {
+            wire.keeps_what_is_brought();
         }
 
         if app.is_a_question() {
@@ -412,11 +416,7 @@ impl<A: App> Window<A> {
             hung: None,
         };
 
-        Ok(vde_wayland::Window::open_anew(
-            &reached()?,
-            opening,
-            self.wire.waker(),
-        )?)
+        Ok(self.wire.opened_again(&reached()?, opening)?)
     }
 
     fn is_shown_by(&mut self, wire: vde_wayland::Window) {
@@ -947,6 +947,7 @@ impl<A: App> Window<A> {
                     };
                 }
 
+                self.face.is_given(self.wire.what_was_brought());
                 self.face.dropped(arrived, now);
             }
 
@@ -955,6 +956,8 @@ impl<A: App> Window<A> {
 
                 if at.is_some() {
                     self.face.is_brought_files(self.wire.is_brought_files());
+                    self.face
+                        .is_brought_something_to_keep(self.wire.is_brought_something_to_keep());
 
                     if !self.wire.is_brought_what_it_gave() {
                         self.face.forget_what_it_carried();

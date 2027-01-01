@@ -32,7 +32,7 @@ impl Program {
     }
 }
 
-fn types_a_letter(desk: &mut Desk, at: u64) {
+pub fn types_a_letter(desk: &mut Desk, at: u64) {
     desk.shell.time_is(Duration::from_secs(at));
     desk.shell.hear(
         Input::Key {

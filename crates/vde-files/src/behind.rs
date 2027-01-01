@@ -616,7 +616,11 @@ fn items_of(work: &Work) -> usize {
         Work::RenameAll(all) => all.len(),
         Work::Undo(done) | Work::DoAgain(done) => done.len(),
 
-        Work::Rename { .. } | Work::MakeAFolder(_) | Work::MakeAFile(_) | Work::Unpack { .. } => 1,
+        Work::Rename { .. }
+        | Work::MakeAFolder(_)
+        | Work::MakeAFile(_)
+        | Work::Keep { .. }
+        | Work::Unpack { .. } => 1,
     }
 }
 
@@ -627,9 +631,10 @@ fn folder_of(work: &Work) -> PathBuf {
     };
 
     match work {
-        Work::Bring { into, .. } | Work::Unpack { into, .. } | Work::Pack { into, .. } => {
-            into.clone()
-        }
+        Work::Bring { into, .. }
+        | Work::Unpack { into, .. }
+        | Work::Pack { into, .. }
+        | Work::Keep { into, .. } => into.clone(),
 
         Work::Bin(paths)
         | Work::PutBack(paths)
@@ -663,6 +668,7 @@ fn called(work: &Work) -> String {
         }
 
         Work::Unpack { archive, .. } => name_of(archive),
+        Work::Keep { name, .. } => name.to_string_lossy().into_owned(),
         work => words::behind_items(items_of(work) as u64),
     }
 }

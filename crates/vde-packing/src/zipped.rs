@@ -23,6 +23,7 @@ use crate::{
     names::{Splits, decoded, placed},
     streams::{Squeeze, squeezed},
     tree::{MOST_MEMORY, PIECE, Why},
+    twice::StandIns,
     unpacking::{Listed, Reading, Sort},
     watching::Followed,
 };
@@ -50,6 +51,8 @@ pub(crate) struct Tallied<R> {
 struct Tally {
     entries: Cell<u64>,
     most: Cell<u64>,
+    name_ahead: Cell<usize>,
+    stand_ins: Option<RefCell<StandIns>>,
 }
 
 pub(crate) enum Unopened {
@@ -132,6 +135,14 @@ impl Tally {
     fn is_over(&self) -> bool {
         self.entries.get() > self.most.get()
     }
+
+    fn knows_the_names(&self, buffer: &mut [u8]) {
+        let is_a_name = self.name_ahead.take() == buffer.len() && !buffer.is_empty();
+
+        if let Some(stand_ins) = self.stand_ins.as_ref().filter(|_| is_a_name) {
+            stand_ins.borrow_mut().listed(buffer);
+        }
+    }
 }
 
 impl<R: Read> Read for Tallied<R> {
@@ -144,8 +155,12 @@ impl<R: Read> Read for Tallied<R> {
         const ENTRY_LENGTH: usize = 46;
 
         self.inner.read_exact(buffer)?;
+        self.tally.knows_the_names(buffer);
 
         if buffer.len() == ENTRY_LENGTH && buffer.starts_with(ENTRY) {
+            let name_length = u16::from_le_bytes([buffer[28], buffer[29]]);
+
+            self.tally.name_ahead.set(usize::from(name_length));
             self.tally.entries.update(|entries| entries + 1);
 
             if self.tally.is_over() {
@@ -815,9 +830,19 @@ pub(crate) fn with_at_most<R: Read + Seek>(
     most: u64,
     inner: R,
 ) -> std::result::Result<ZipArchive<Tallied<R>>, Unopened> {
+    tallied(most, inner, None).map(|(zip, _)| zip)
+}
+
+fn tallied<R: Read + Seek>(
+    most: u64,
+    inner: R,
+    stand_ins: Option<StandIns>,
+) -> std::result::Result<(ZipArchive<Tallied<R>>, StandIns), Unopened> {
     let tally = Rc::new(Tally {
         entries: Cell::new(0),
         most: Cell::new(most),
+        name_ahead: Cell::new(0),
+        stand_ins: stand_ins.map(RefCell::new),
     });
     let tallied = Tallied {
         inner,
@@ -831,10 +856,34 @@ pub(crate) fn with_at_most<R: Read + Seek>(
     }
 
     tally.most.set(u64::MAX);
-    zip.map_err(Unopened::Faulty)
+
+    let stand_ins = tally
+        .stand_ins
+        .as_ref()
+        .map(RefCell::take)
+        .unwrap_or_default();
+
+    zip.map(|zip| (zip, stand_ins)).map_err(Unopened::Faulty)
 }
 
-pub(crate) fn opened<'a>(path: &Path, mut file: File, reading: &Reading<'a>) -> Result<Zipped<'a>> {
+pub(crate) fn opened<'a>(path: &Path, file: File, reading: &Reading<'a>) -> Result<Zipped<'a>> {
+    opened_by(path, file, reading, None).map(|(zip, _)| zip)
+}
+
+pub(crate) fn opened_with_all_of_a_name<'a>(
+    path: &Path,
+    file: File,
+    reading: &Reading<'a>,
+) -> Result<(Zipped<'a>, StandIns)> {
+    opened_by(path, file, reading, Some(StandIns::default()))
+}
+
+fn opened_by<'a>(
+    path: &Path,
+    mut file: File,
+    reading: &Reading<'a>,
+    stand_ins: Option<StandIns>,
+) -> Result<(Zipped<'a>, StandIns)> {
     let entries = end_of_the_directory(&mut file)
         .and_then(|entries| file.seek(SeekFrom::Start(0)).map(|_| entries))
         .map_err(|source| Error::read(path, source))?;
@@ -850,7 +899,7 @@ pub(crate) fn opened<'a>(path: &Path, mut file: File, reading: &Reading<'a>) -> 
 
     let followed = Followed::stoppable(file, reading.watching);
 
-    with_at_most(most, BufReader::new(followed)).map_err(|unopened| match unopened {
+    tallied(most, BufReader::new(followed), stand_ins).map_err(|unopened| match unopened {
         Unopened::TooMany => too_many(),
         Unopened::Faulty(source) => zip_fault(path, source),
     })

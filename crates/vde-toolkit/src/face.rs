@@ -24,7 +24,7 @@ use rustix::process::{DumpableBehavior, set_dumpable_behavior};
 use vde_config::{Motion, Pane, Settings, TitleBars, TitleButtons, Windows};
 use vde_core::{Chord, Edge, Key, KeyEvent, Modifiers, Picture, Secret};
 use vde_theme::{Appearance, Theme, Wear};
-use vde_wayland::{Can, SCALE_ONE, Sides, States};
+use vde_wayland::{Can, Gift, SCALE_ONE, Sides, States};
 use vde_widgets::{
     Around, Asked, Beside, Chrome, ChromeLook, Entry, Folds, GrowsFrom, Icon, Measure, Menu,
     Message, Palette, Panel, Part, Question, Rect, Room, SecretField, Seen, Shape, Sketch,
@@ -302,6 +302,8 @@ pub struct Face<A: App> {
     lifted: Option<(u64, Lift<A::Message>)>,
     takes_a_card_at: Option<&'static str>,
     is_brought_files: bool,
+    is_brought_something_to_keep: bool,
+    given: Option<Gift>,
     carried_text: Option<CarriedText>,
     lands_in_a_field: Option<(u64, usize)>,
     held_over: Option<(HeldOver, Option<Instant>)>,
@@ -465,6 +467,8 @@ impl<A: App> Face<A> {
             lifted: None,
             takes_a_card_at: None,
             is_brought_files: true,
+            is_brought_something_to_keep: false,
+            given: None,
             carried_text: None,
             lands_in_a_field: None,
             held_over: None,

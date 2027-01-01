@@ -225,7 +225,7 @@ impl Server {
                 );
             })
             .ok();
-        let settings = Settings::load().unwrap_or_else(|error| {
+        let settings = understood_settings().unwrap_or_else(|error| {
             tracing::warn!(
                 error = &error as &dyn std::error::Error,
                 "the settings are left aside"
@@ -1086,7 +1086,7 @@ impl Server {
             return Ok(());
         }
 
-        let settings = match Settings::load() {
+        let settings = match understood_settings() {
             Ok(settings) => settings,
 
             Err(error) => {
@@ -1870,6 +1870,16 @@ impl Server {
 
         Ok(())
     }
+}
+
+fn understood_settings() -> vde_config::Result<Settings> {
+    let (settings, skipped) = Settings::load_as_far_as_understood()?;
+
+    for setting in &skipped {
+        tracing::warn!(%setting, "a setting says nothing that is known, and the usual one is used");
+    }
+
+    Ok(settings)
 }
 
 fn graphics_on(control: &Control, path: &Path, wishes: &Wishes) -> Option<Graphics> {

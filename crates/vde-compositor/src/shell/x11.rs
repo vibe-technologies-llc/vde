@@ -372,6 +372,16 @@ impl Shell {
         }
     }
 
+    pub(super) fn covers_a_screen_loosely(&self, id: SurfaceId) -> bool {
+        self.x11.loose().any(|(known, surface)| {
+            surface == id
+                && self
+                    .screens
+                    .iter()
+                    .any(|screen| known.now.lies.contains(&screen.area))
+        })
+    }
+
     pub(super) fn origin_of_the_loose(&self, id: SurfaceId) -> Option<Point> {
         self.x11
             .loose()
@@ -390,6 +400,8 @@ impl Shell {
         for (_, known) in &mut self.x11.windows {
             known.surface.take_if(|known| *known == surface);
         }
+
+        self.heed_the_covers();
     }
 
     fn meet(&mut self, serial: u64) {
@@ -430,6 +442,7 @@ impl Shell {
         if is_loose {
             drawn.role = Some(Role::Loose);
             self.is_stale = true;
+            self.heed_the_covers();
             return;
         }
 
@@ -468,6 +481,11 @@ impl Shell {
                 .find(|screen| screen.shared_with(&now.lies) == Some(now.lies))
                 .or_else(|| known.kept_within.filter(|_| !is_led_by_hand));
             self.is_stale |= before.lies.origin != now.lies.origin;
+
+            if before.lies != now.lies {
+                self.heed_the_covers();
+            }
+
             return;
         }
 
@@ -795,6 +813,7 @@ impl Shell {
 
         if known.is_loose {
             self.is_stale = true;
+            self.heed_the_covers();
         } else {
             self.close(window);
         }

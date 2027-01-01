@@ -20,6 +20,7 @@ use crate::{
     lock::Lock,
     screens::{ColourRange, Screen, Varies, turning},
     settings::place,
+    understood::{keep_what_was_skipped, understood},
 };
 
 impl Settings {
@@ -49,10 +50,24 @@ impl Settings {
     }
 
     pub(crate) fn edited(&self, path: &Path, text: &str) -> Result<String> {
-        let mut file: DocumentMut = text.parse().map_err(|source| Error::Edit {
+        let written: DocumentMut = text.parse().map_err(|source| Error::Edit {
             path: path.to_path_buf(),
             source: Box::new(source),
         })?;
+        let mut changed = self.put_into(written.clone());
+
+        if let Ok((before, skipped)) = understood::<Self>(text)
+            && !skipped.is_empty()
+        {
+            let untouched = before.put_into(written.clone());
+
+            keep_what_was_skipped(&skipped, &written, &untouched, &mut changed);
+        }
+
+        Ok(changed.to_string())
+    }
+
+    fn put_into(&self, mut file: DocumentMut) -> DocumentMut {
         let usual = Self::default();
         let of_its_look = SideBySide::of(self.side_by_side.look);
         let keyboard = &self.keyboard;
@@ -935,7 +950,7 @@ impl Settings {
             ),
         ];
 
-        if text.trim().is_empty() {
+        if file.to_string().trim().is_empty() {
             file["version"] = toml_edit::value(i64::from(VERSION));
         }
 
@@ -1023,7 +1038,7 @@ impl Settings {
             }
         }
 
-        Ok(file.to_string())
+        file
     }
 
     fn write_the_rules(&self, file: &mut Table) {
@@ -1441,7 +1456,7 @@ fn rules_written_in(item: Option<&Item>) -> Vec<(Table, Rule)> {
     tables
         .into_iter()
         .filter_map(|table| {
-            let rule = toml::from_str(&DocumentMut::from(table.clone()).to_string()).ok()?;
+            let (rule, _) = understood(&DocumentMut::from(table.clone()).to_string()).ok()?;
 
             Some((table, rule))
         })
@@ -1613,7 +1628,11 @@ const fn name_of_an_edge(edge: Edge) -> &'static str {
 #[cfg(test)]
 mod tests {
     use std::{
-        collections::BTreeMap, env, fs, os::unix::fs::PermissionsExt, path::PathBuf, process,
+        collections::BTreeMap,
+        env, fs,
+        os::unix::fs::PermissionsExt,
+        path::{Path, PathBuf},
+        process,
     };
 
     use vde_core::{Edge, Rgb, Turn};
@@ -1650,6 +1669,38 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn a_value_of_a_later_version_outlives_a_change_of_another_one() {
+        let before = "accent = \"pink\" # mine\n\n[panel]\nthickness = 46\n# as I like it\nparts \
+                      = [\"start\", \"of-tomorrow\", \"day\"] # all\n\n[[rules]]\nprogram = \
+                      \"resolve\"\ntitle-bar = \"sideways\"\n";
+        let path = Path::new("settings.toml");
+
+        let (mut settings, _) = Settings::parsed(path, before).unwrap();
+
+        settings.panel.thickness = 50;
+
+        assert_eq!(
+            settings.edited(path, before).unwrap(),
+            before.replace("46", "50")
+        );
+    }
+
+    #[test]
+    fn a_value_of_a_later_version_gives_way_to_what_is_chosen_anew() {
+        let before = "[panel]\nparts = [\"start\", \"of-tomorrow\"]\n";
+        let path = Path::new("settings.toml");
+
+        let (mut settings, _) = Settings::parsed(path, before).unwrap();
+
+        settings.panel.parts = vec![Part::Start, Part::Day];
+
+        assert_eq!(
+            settings.edited(path, before).unwrap(),
+            "[panel]\nparts = [\"start\", \"day\"]\n"
+        );
     }
 
     #[test]

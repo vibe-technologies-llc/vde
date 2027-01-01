@@ -5,6 +5,7 @@ use vde_core::{Chord, Picture, Rgb, Secret};
 use vde_dates::Dates;
 use vde_document::{Action, Needle, Snapshot};
 use vde_syntax::Colouring;
+use vde_wayland::Gift;
 use vde_widgets::{Entry, Icon, Measure, Number, Rect, Size, Sketch, TextField};
 use vde_words::common;
 
@@ -22,6 +23,7 @@ use crate::{
 pub type Menus<M> = Rc<dyn Fn() -> Vec<Vec<Entry<M>>>>;
 pub type Turned<M, T> = Rc<dyn Fn(T) -> M>;
 pub type Takes<M> = Turned<M, Vec<PathBuf>>;
+pub type Keeps<M> = Turned<M, Gift>;
 pub type Placing = Rc<dyn Fn(Rect, (f32, f32), &Measure) -> (f32, f32)>;
 pub type Pen = Rc<dyn Fn(Rect, &mut Sketch<'_>)>;
 
@@ -870,6 +872,7 @@ pub enum Element<M> {
     Hushed(String, Box<Self>),
     Raises(&'static str, Box<Self>),
     Takes(Takes<M>, Box<Self>),
+    Keeps(Keeps<M>, Box<Self>),
     OpensWhenHeld(M, Box<Self>),
     Zooms(Turned<M, Zoom>, Box<Self>),
     Dimmed(Box<Self>),
@@ -1070,6 +1073,7 @@ impl<M> fmt::Debug for Element<M> {
                 .field(inner)
                 .finish(),
             Self::Takes(_, inner) => formatter.debug_tuple("Takes").field(inner).finish(),
+            Self::Keeps(_, inner) => formatter.debug_tuple("Keeps").field(inner).finish(),
 
             Self::OpensWhenHeld(_, inner) => {
                 formatter.debug_tuple("OpensWhenHeld").field(inner).finish()
@@ -1618,6 +1622,11 @@ impl<M> Element<M> {
     }
 
     #[must_use]
+    pub fn keeps(self, gift: impl Fn(Gift) -> M + 'static) -> Self {
+        Self::Keeps(Rc::new(gift), Box::new(self))
+    }
+
+    #[must_use]
     pub fn opens_when_held(self, means: M) -> Self {
         Self::OpensWhenHeld(means, Box::new(self))
     }
@@ -1645,6 +1654,7 @@ impl<M> Element<M> {
             | Self::Hushed(_, inner)
             | Self::Raises(_, inner)
             | Self::Takes(_, inner)
+            | Self::Keeps(_, inner)
             | Self::OpensWhenHeld(_, inner)
             | Self::Afloat(inner, _)
             | Self::Lettered(_, inner)
@@ -1752,6 +1762,7 @@ impl<M> Element<M> {
             | Self::Hushed(_, inner)
             | Self::Raises(_, inner)
             | Self::Takes(_, inner)
+            | Self::Keeps(_, inner)
             | Self::OpensWhenHeld(_, inner)
             | Self::Lettered(_, inner)
             | Self::Zooms(_, inner)
