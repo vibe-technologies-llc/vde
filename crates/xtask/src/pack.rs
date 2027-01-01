@@ -8,7 +8,7 @@ use xtask::{Error, Result};
 
 use crate::run::lay_the_pointers;
 
-pub const PROGRAMS: [&str; 32] = [
+pub const PROGRAMS: [&str; 33] = [
     "vde-afar",
     "vde-archive",
     "vde-askpass",
@@ -38,11 +38,12 @@ pub const PROGRAMS: [&str; 32] = [
     "vde-shot",
     "vde-space",
     "vde-tasks",
+    "vde-terminal",
     "vde-view",
     "vde-wallpaper",
     "vde-x11",
 ];
-const PLACES: [(&str, &str); 23] = [
+const PLACES: [(&str, &str); 24] = [
     ("LICENSE", "usr/share/licenses/vde"),
     (
         "crates/vde-widgets/assets/phosphor/LICENSE",
@@ -64,6 +65,7 @@ const PLACES: [(&str, &str); 23] = [
     ("packaging/vde-shot.desktop", "usr/share/applications"),
     ("packaging/vde-space.desktop", "usr/share/applications"),
     ("packaging/vde-tasks.desktop", "usr/share/applications"),
+    ("packaging/vde-terminal.desktop", "usr/share/applications"),
     ("packaging/vde-view.desktop", "usr/share/applications"),
     ("packaging/vde-mimeapps.list", "usr/share/applications"),
     (
@@ -96,7 +98,7 @@ const RENAMED: [(&str, &str, &str); 6] = [
     ),
 ];
 
-const HAVE_ICONS: [&str; 12] = [
+const HAVE_ICONS: [&str; 13] = [
     "vde-archive",
     "vde-calculator",
     "vde-camera",
@@ -108,6 +110,7 @@ const HAVE_ICONS: [&str; 12] = [
     "vde-shot",
     "vde-space",
     "vde-tasks",
+    "vde-terminal",
     "vde-view",
 ];
 const SIZES_OF_ICONS: [(&str, &str); 4] = [

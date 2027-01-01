@@ -16,8 +16,8 @@ use vde_status::{
     Tunnel, Values, WireGuard, WireGuardKey, WireGuardPeer, endpoint, is_a_server, longest_prefix,
 };
 use vde_toolkit::{
-    Button, Desk, Dialog, Drops, Element, End, Menus, Plate, Post, SecretTyping, Setting, Tone,
-    Typing,
+    Awaited, Button, Desk, Dialog, Drops, Element, End, Menus, Plate, Post, SecretTyping, Setting,
+    Tone, Typing,
     widgets::{Entry, Icon, Question},
 };
 use vde_words::common;
@@ -1068,7 +1068,11 @@ pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {
         sheet.free(words::network_saved(), Element::column(rows));
     }
 
-    let mut rows: Vec<Element<Message>> = around.tunnels.iter().map(tunnel_row).collect();
+    let mut rows: Vec<Element<Message>> = around
+        .tunnels
+        .iter()
+        .map(|tunnel| tunnel_row(tunnel, &app.connections.tunnel(&tunnel.name)))
+        .collect();
 
     for why in app
         .connections
@@ -1110,7 +1114,7 @@ fn saved_plate(saved: &Saved) -> Element<Message> {
     })
 }
 
-fn tunnel_row(tunnel: &Tunnel) -> Element<Message> {
+fn tunnel_row(tunnel: &Tunnel, awaited: &Awaited) -> Element<Message> {
     let turned = Message::Network(network::Asked::Turned(Box::new(tunnel.clone())));
     let remove = Message::Networks(Asked::AskToRemove(Box::new(tunnel.clone())));
     let of_the_menu = remove.clone();
@@ -1124,14 +1128,15 @@ fn tunnel_row(tunnel: &Tunnel) -> Element<Message> {
             marked: None,
         }]]
     });
-    let sign = if tunnel.is_open {
+    let sign = if awaited.is_on(tunnel.is_open) {
         Icon::Shield
     } else {
         Icon::Unshielded
     };
 
     let plate = Element::Plate(Plate {
-        end: End::Switch(tunnel.is_open, turned),
+        about: awaited.word().unwrap_or_default().to_owned(),
+        end: awaited.end_of_a_plate(tunnel.is_open, turned),
         menu: Some(menu),
         ..Plate::of(sign, &tunnel.name)
     });

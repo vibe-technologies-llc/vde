@@ -13,6 +13,7 @@ use crate::{
     calendar::months_between,
     dock::Dock,
     greeting::Greeting,
+    grid::Grid,
     news::{Caption, Level, News, Pile},
     picking::{Gives, Picks},
     previews::Previews,
@@ -380,6 +381,7 @@ pub enum End<M> {
     Icon(Icon),
     Press(String, M),
     Switch(bool, M),
+    Turning(bool, M),
 }
 
 #[derive(Clone)]
@@ -563,6 +565,10 @@ pub struct Before<M> {
 #[derive(Clone)]
 pub enum Setting<M> {
     Switch {
+        is_on: bool,
+        turned: M,
+    },
+    Turning {
         is_on: bool,
         turned: M,
     },
@@ -895,6 +901,7 @@ pub enum Element<M> {
     Afloat(Box<Self>, Vec<Afloat<M>>),
     Lettered(Lettered<M>, Box<Self>),
     Editor(Editor<M>),
+    Grid(Box<Grid<M>>),
     Quick(Box<Quick<M>>),
     Dock(Box<Dock<M>>),
     Previews(Box<Previews<M>>),
@@ -1126,6 +1133,7 @@ impl<M> fmt::Debug for Element<M> {
                 .field(inner)
                 .finish(),
             Self::Editor(editor) => named("Editor", &editor.key),
+            Self::Grid(grid) => named("Grid", &grid.key),
             Self::Quick(quick) => named("Quick", quick.name()),
             Self::Dock(dock) => formatter
                 .debug_tuple("Dock")
@@ -1871,6 +1879,14 @@ impl<M> Element<M> {
         self.each_part(&mut |part| {
             if let Self::Editor(editor) = part {
                 done(editor);
+            }
+        });
+    }
+
+    pub(crate) fn each_grid(&self, done: &mut impl FnMut(&Grid<M>)) {
+        self.each_part(&mut |part| {
+            if let Self::Grid(grid) = part {
+                done(grid);
             }
         });
     }

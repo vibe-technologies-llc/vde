@@ -1,0 +1,37 @@
+[package]
+name = "vde-vt"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+autobenches = false
+autotests = false
+
+[lib]
+doctest = false
+
+[[test]]
+name = "suite"
+path = "tests/suite.rs"
+
+[[bench]]
+name = "keeping"
+harness = false
+
+[[bench]]
+name = "parsing"
+harness = false
+
+[[bench]]
+name = "picturing"
+harness = false
+
+[dependencies]
+regex.workspace = true
+simdutf8.workspace = true
+unicode-segmentation.workspace = true
+unicode-width.workspace = true
+vde-core.workspace = true
+vde-vt-pictures.workspace = true
+
+[lints]
+workspace = true

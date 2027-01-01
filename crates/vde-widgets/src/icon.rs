@@ -143,6 +143,7 @@ outlines! {
     More => "dots-three",
     Timer => "timer",
     Filled => "square-fill",
+    TrashFull => "trash-fill",
     HalfFilled => "square-half",
     Bold => "text-b",
     Backed => "highlighter-circle",

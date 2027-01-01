@@ -178,6 +178,10 @@ pub trait App {
 
     fn view(&self) -> Element<Self::Message>;
 
+    fn catches_up(&mut self) -> bool {
+        false
+    }
+
     fn draw_what_is_behind(&self, _whole: Rect, _on: &mut Sketch<'_>) {}
 
     fn hears(

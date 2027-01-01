@@ -226,6 +226,13 @@ impl Dates {
         )
     }
 
+    pub fn day_in_two_lines(&self, date: Date) -> [String; 2] {
+        [
+            self.short_days[of_the_week(date)].to_owned(),
+            date.day().to_string(),
+        ]
+    }
+
     pub fn day_and_month_in_short(&self, date: Date) -> String {
         self.day_and_month(date, self.short_months, " ")
     }

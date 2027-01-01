@@ -1,8 +1,8 @@
 use std::{path::PathBuf, rc::Rc};
 
 use vde_toolkit::{
-    Afloat, Button, Drawn, Element, End, Leaf, Menus, OwnAsked, Plate, Rows, Sign, Text, Toggle,
-    Tone, Typing, config,
+    Afloat, Button, Dialog, Drawn, Element, End, Leaf, Menus, OwnAsked, Plate, Rows, Sign, Text,
+    Toggle, Tone, Typing, config,
     document::{Encoding, Ending, Indentation, OneByte, Snapshot, TabStop},
     sheet::{Change, POINTS, Reach, Sheet as Page},
     syntax::Language,
@@ -34,10 +34,6 @@ pub fn of(editor: &Editor) -> Element<Message> {
 
     let sheet = editor.sheet();
     let mut parts = Vec::new();
-
-    if editor.closing == Some(editor.focused()) {
-        parts.push(asks_to_save(sheet));
-    }
 
     parts.extend(sheet.warning.as_ref().map(warns));
 
@@ -165,14 +161,30 @@ fn strip(row: Vec<Element<Message>>) -> Element<Message> {
     Element::Strip(Box::new(Element::row(row)))
 }
 
-fn asks_to_save(sheet: &Sheet) -> Element<Message> {
-    strip(vec![
-        Element::toned(words::save_changes_in(sheet.name()), Tone::Warning),
-        Element::Spread,
-        bare(words::do_not_close(), Message::DoNotClose),
+pub fn asks_to_save(editor: &Editor) -> Option<Dialog<Message>> {
+    let sheet = editor
+        .closing
+        .filter(|closing| *closing == editor.focused())
+        .map(|_| editor.sheet())?;
+
+    let answers = vec![
+        Element::button(common::not_now(), Message::DoNotClose),
         Element::button(words::close_without_saving(), Message::CloseWithoutSaving),
         Element::main_button(common::save(), Message::SaveAndClose),
-    ])
+    ];
+
+    Some(Dialog {
+        title: words::unsaved_changes().to_owned(),
+        icon: Icon::Save,
+        view: Element::column(vec![
+            Element::heading(words::save_changes_in(sheet.name())),
+            Element::prose(words::changes_are_lost(), Tone::Faint),
+            Element::answers(answers),
+        ]),
+        wide: 440.0,
+        tall: 0.0,
+        closed: Message::DoNotClose,
+    })
 }
 
 fn asks_the_encoding(sheet: &Sheet, foreign: &Foreign, chosen: OneByte) -> Element<Message> {

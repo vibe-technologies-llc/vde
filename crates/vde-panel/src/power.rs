@@ -17,6 +17,7 @@ pub fn page(
         name: words::power().to_owned(),
         back: Some(back),
         turned: None,
+        working: None,
     };
     let mut parts = vec![Quick::Title(title).into()];
 

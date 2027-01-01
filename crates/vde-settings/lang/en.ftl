@@ -177,7 +177,8 @@ appearance-folder-colour = Folder color
 appearance-all-icons = All icons
 appearance-font = Font
 appearance-font-for-code = Monospace font
-appearance-text-size = Text size
+appearance-text-size = Font size
+appearance-size-for-code = Monospace font size
 appearance-pointer = Pointer
 appearance-pointer-size = Pointer size
 appearance-as-delivered = { $name } (default)
@@ -231,6 +232,7 @@ keyboard-group-layouts = Layouts
 keyboard-group-special = Special keys
 keyboard-group-held = Key repeat
 keyboard-start-with-it = Make default
+keyboard-last-layout = The last layout cannot be removed. Add another one first.
 keyboard-layout-search = layout
 
 night-light = Night light

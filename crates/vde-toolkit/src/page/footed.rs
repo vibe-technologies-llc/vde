@@ -1,6 +1,6 @@
 use vde_core::Rgb;
 use vde_widgets::{
-    Along, Coming, Entrance, Glider, Icon, Ink, Measure, Moving, Rect, Size, Tint, named,
+    Along, Coming, Entrance, Glider, Icon, Ink, Measure, Moving, Rect, Size, Tint, mixed, named,
 };
 
 use super::{Deed, Pen, ground_of_a_card, natural_width, tall};
@@ -125,7 +125,8 @@ impl<M: Clone> Pen<'_, '_, M> {
         const DIMMED: f32 = 0.22;
 
         let outer = self.on.clip_within(drawn);
-        let is_pointed = one.word.is_some() && self.is_pointed(pressed);
+        let is_pointed = self.is_pointed(pressed);
+        let ink = self.on.wear.text;
         let black = Rgb::new(0, 0, 0);
 
         (one.picture)(drawn, self.on);
@@ -134,8 +135,14 @@ impl<M: Clone> Pen<'_, '_, M> {
             rect: drawn,
             tint: Tint::solid(black).faded(DIMMED),
             radius: 0.0,
-            is_on: is_pointed,
+            is_on: is_pointed && one.word.is_some(),
         });
+        self.light_a_picture(
+            who,
+            (drawn, pressed),
+            (ink, 0.0),
+            one.word.is_none() || self.look.held == Some(who),
+        );
 
         if let Some(word) = one.word.as_deref().filter(|_| is_pointed) {
             self.draw_the_word_over(one.icon, word, drawn, who);
@@ -234,6 +241,7 @@ impl<M: Clone> Pen<'_, '_, M> {
     fn draw_the_tick(&mut self, one: &Footed<M>, foot: Rect, who: u64) {
         const SIDE: f32 = 22.0;
         const SIGN: f32 = 13.0;
+        const POINTED: f32 = 0.1;
 
         let wear = *self.on.wear;
         let side = self.on.of(SIDE);
@@ -251,7 +259,9 @@ impl<M: Clone> Pen<'_, '_, M> {
                 .icon_within(at, SIGN, Icon::Check, wear.on_accent, wear.accent);
         } else {
             let thick = self.on.of(EDGE);
+            let over = mixed(self.behind, wear.text, POINTED);
 
+            self.light(who, at, (self.behind, over), side / 2.0, true);
             self.on.border(at, wear.off, side / 2.0, thick);
         }
 

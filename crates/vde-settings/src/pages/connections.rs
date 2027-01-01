@@ -4,7 +4,7 @@ use vde_connections::{
     sound,
 };
 use vde_status::{Around, Link, Mixer, Network, Sound};
-use vde_toolkit::{Element, Post};
+use vde_toolkit::{Awaited, Element, Post};
 
 use crate::Message;
 
@@ -106,6 +106,10 @@ impl Connections {
         self.air.around()
     }
 
+    pub fn tunnel(&self, name: &str) -> Awaited {
+        self.air.tunnel(name)
+    }
+
     pub fn tunnel_failed(&self) -> Option<&str> {
         self.air.tunnel_failed()
     }
@@ -128,7 +132,12 @@ impl Connections {
     pub fn hear(&mut self, heard: Heard) {
         match heard {
             Heard::Sound(sound) => self.sound = sound,
-            Heard::Network(network) => self.network = network,
+
+            Heard::Network(network) => {
+                self.air
+                    .hear_of_the_wifi(network.as_ref().and_then(|network| network.radios.wifi));
+                self.network = network;
+            }
         }
     }
 

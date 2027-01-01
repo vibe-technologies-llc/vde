@@ -1,4 +1,4 @@
-use std::{any::Any, collections::HashMap, os::fd::OwnedFd, rc::Rc, sync::Arc};
+use std::{any::Any, cell::RefCell, collections::HashMap, os::fd::OwnedFd, rc::Rc, sync::Arc};
 
 use vde_color::{
     Alpha, Described, Display, Filter, Matrix, Primaries, Range, RollOff, Signal, Stored, Transfer,
@@ -11,6 +11,7 @@ use vde_vk::{
 use vde_widgets::Shape;
 
 use crate::{
+    cells::{KeptCells, RowAt},
     error::{Error, Result},
     letters::{Letters, Mark, Sheet},
     picture::Picture,
@@ -182,14 +183,11 @@ impl Canvas {
             .collect();
         let coloured = self.coloured_pictures_of(scene);
 
-        let steps = self.steps_of(scene, &pictures, &colours, &coloured);
-        let marks: Vec<Mark> = steps
+        let letters = Rc::clone(&self.letters);
+        let steps = self.steps_of(scene, &pictures, (&colours, &coloured), &letters.cells);
+        let writes = steps
             .iter()
-            .filter_map(|step| match step {
-                Step::Ink(inked) => Some(inked.mark),
-                Step::Stroke(_) => None,
-            })
-            .collect();
+            .any(|step| matches!(step, Step::Ink(_) | Step::Row(_)));
         let cut = scene.framed.map_or_else(Cut::default, |framed| {
             let Framed { window, corner, .. } = framed;
 
@@ -200,29 +198,29 @@ impl Canvas {
             }
         });
 
-        let letters = Rc::clone(&self.letters);
-        let inked = letters.sheet_with(&marks, |sheet| {
-            paint(
-                &mut self.painter,
-                &with_ink(&steps, sheet),
-                &self.correction,
-                &cut,
-            )
-        })?;
-        let done = match inked {
-            Some(done) => done?,
+        let done = if writes {
+            letters.sheet_with(
+                marks_in(&steps, letters.era_of_the_sheet()),
+                || marks_in(&steps, None),
+                |sheet| {
+                    paint(
+                        &mut self.painter,
+                        &with_ink(&steps, sheet),
+                        &self.correction,
+                        &cut,
+                    )
+                },
+            )??
+        } else {
+            let strokes: Vec<Stroke<'_>> = steps
+                .iter()
+                .filter_map(|step| match step {
+                    Step::Stroke(stroke) => Some(*stroke),
+                    Step::Ink(_) | Step::Row(_) => None,
+                })
+                .collect();
 
-            None => {
-                let strokes: Vec<Stroke<'_>> = steps
-                    .iter()
-                    .filter_map(|step| match step {
-                        Step::Stroke(stroke) => Some(*stroke),
-                        Step::Ink(_) => None,
-                    })
-                    .collect();
-
-                paint(&mut self.painter, &strokes, &self.correction, &cut)?
-            }
+            paint(&mut self.painter, &strokes, &self.correction, &cut)?
         };
 
         drop(steps);
@@ -247,8 +245,8 @@ impl Canvas {
         &self,
         scene: &'a Scene,
         pictures: &'a HashMap<Sent, Picture>,
-        colours: &'a [Option<Colours>],
-        coloured: &'a HashMap<usize, Colours>,
+        (colours, coloured): (&'a [Option<Colours>], &'a HashMap<usize, Colours>),
+        cells: &'a RefCell<HashMap<usize, KeptCells>>,
     ) -> Vec<Step<'a>> {
         let mut round = None;
         let mut steps: Vec<Step<'_>> = scene
@@ -281,6 +279,8 @@ impl Canvas {
                     into_light: &self.kept.from_plain,
                     pictures,
                     coloured,
+                    cells,
+                    placed: scene.placed_cells(),
                     is_cut_round: round.is_some(),
                 }
                 .draw(sketched),
@@ -427,14 +427,87 @@ pub(crate) fn narrowed(matrix: &Matrix) -> [[f32; 3]; 3] {
     matrix.0.map(|row| row.map(|value| value as f32))
 }
 
+fn marks_in(steps: &[Step<'_>], known_in: Option<u64>) -> Vec<Mark> {
+    let mut marks = Vec::new();
+
+    for step in steps {
+        match step {
+            Step::Ink(inked) => marks.push(inked.mark),
+
+            Step::Row(RowAt { row, .. }) => {
+                if known_in.is_none_or(|sheet| !row.is_found_in(sheet)) {
+                    marks.extend(row.inks.iter().map(|ink| ink.mark));
+                }
+            }
+
+            Step::Stroke(_) => {}
+        }
+    }
+
+    marks
+}
+
 fn with_ink<'a>(steps: &[Step<'a>], sheet: &'a Sheet) -> Vec<Stroke<'a>> {
-    steps
-        .iter()
-        .filter_map(|step| match step {
-            Step::Stroke(stroke) => Some(*stroke),
-            Step::Ink(inked) => stroke_of(inked, sheet),
-        })
-        .collect()
+    let mut strokes = Vec::with_capacity(steps.len());
+
+    for step in steps {
+        match step {
+            Step::Stroke(stroke) => strokes.push(*stroke),
+            Step::Ink(inked) => strokes.extend(stroke_of(inked, sheet)),
+            Step::Row(row) => strokes_of_a_row(row, sheet, &mut strokes),
+        }
+    }
+
+    strokes
+}
+
+fn strokes_of_a_row<'a>(placed: &RowAt, sheet: &'a Sheet, strokes: &mut Vec<Stroke<'a>>) {
+    let RowAt {
+        row,
+        at,
+        opacity,
+        under_the_cursor,
+        stretch,
+    } = placed;
+    let texture = sheet.texture();
+
+    for (ink, spot) in row.inks.iter().zip(&*row.spots_in(sheet)) {
+        let Some(spot) = spot else {
+            continue;
+        };
+        let worn = under_the_cursor
+            .as_ref()
+            .filter(|(columns, _)| columns.contains(&ink.column))
+            .map_or(ink.ink, |(_, ink)| *ink);
+
+        let [red, green, blue, alpha] = worn.colour;
+        let area = stretch.applied_to([
+            (at.x + ink.at.x + spot.area.origin.x) as f32,
+            (at.y + ink.at.y + spot.area.origin.y) as f32,
+            spot.area.size.width as f32,
+            spot.area.size.height as f32,
+        ]);
+
+        strokes.push(if spot.is_coloured {
+            Stroke::Picture {
+                area,
+                seen: spot.seen,
+                opacity: alpha * opacity,
+                stored: vde_vk::Stored::AS_USUAL,
+                colours: None,
+                texture,
+                content: None,
+            }
+        } else {
+            Stroke::Letter {
+                area,
+                seen: spot.seen,
+                colour: [red, green, blue, alpha * opacity],
+                behind: worn.behind,
+                sheet: texture,
+            }
+        });
+    }
 }
 
 fn stroke_of<'a>(inked: &Inked, sheet: &'a Sheet) -> Option<Stroke<'a>> {
@@ -815,6 +888,7 @@ mod tests {
     }
 
     mod drawn {
+        mod celled;
         mod hidden;
         mod measured;
         mod shrunk;

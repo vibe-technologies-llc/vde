@@ -689,7 +689,10 @@ impl<A: App> Face<A> {
 
         match act {
             Act::Press | Act::Open => match deed {
-                Deed::Type { .. } | Deed::Edit { .. } => self.takes_the_keys_to(who, now),
+                Deed::Type { .. } | Deed::Edit { .. } | Deed::Cells => {
+                    self.takes_the_keys_to(who, now);
+                }
+
                 _ if who == titlebar::who_of_the_icon() => self.open_the_menu_of_the_program(),
                 _ => self.do_the_deed(who, now),
             },

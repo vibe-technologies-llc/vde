@@ -1,0 +1,762 @@
+mod moving;
+#[cfg(test)]
+mod tests;
+
+use std::{collections::HashMap, sync::Arc, thread};
+
+use vde_core::{Chord, Key, Modifiers, Picture, Size};
+use vde_programs::{Dress as IconDress, own_icons};
+use vde_toolkit::{
+    About, App, Command, Desk, Element, GridSaid, Leaf, Neighbour, OwnAsked, OwnSettings, Parcel,
+    Post, SettingsTab, TabAsked, TitleButton,
+    config::{self, Settings},
+    sheet::Change,
+    theme::{Appearance, Wear},
+    widgets::{
+        Closed, Icon, Lettered, Name, POINTS_OF_A_CELL, Pane as Place, PaneId, Question, Tab,
+        TabId, TabSign, Tabs,
+    },
+};
+use vde_vt::{Clipboard, Event, Scroll};
+use vde_words::common;
+
+pub use self::moving::Moved;
+use crate::{
+    asked::Start,
+    cells::Dress,
+    pane::{Manner, Pane, Wanted},
+    schemes::colours_for,
+    shell::{News, Tell},
+    view, words,
+};
+
+const ZOOM_STEP: u32 = 10;
+
+#[derive(Clone, Debug)]
+pub enum Message {
+    Grid(PaneId, GridSaid),
+    News(PaneId, News),
+    Drawn(Option<Picture>, Option<Picture>),
+    Own(OwnAsked),
+    NewTab,
+    NewWindow,
+    CloseTheTab,
+    CloseForSure(TabId),
+    LeaveForSure,
+    NextTab,
+    PreviousTab,
+    Copy,
+    Paste,
+    PastePrimary,
+    PasteForSure(PaneId, String),
+    SelectAll,
+    ClearTheScrollback,
+    Scroll(Scroll),
+    Zoom(i32),
+    UsualZoom,
+    About,
+}
+
+pub struct Terminals {
+    pub own: OwnSettings,
+    pub tabs: Tabs,
+    pub panes: HashMap<PaneId, Pane>,
+    dress: Dress,
+    manner: Manner,
+    post: Option<Post<Message>>,
+    arriving: Option<Moved>,
+    has_the_keys: bool,
+    icon: Option<Picture>,
+    big_icon: Option<Picture>,
+}
+
+impl From<OwnAsked> for Message {
+    fn from(asked: OwnAsked) -> Self {
+        Self::Own(asked)
+    }
+}
+
+impl From<Change> for Message {
+    fn from(change: Change) -> Self {
+        Self::Own(change.into())
+    }
+}
+
+impl Terminals {
+    pub fn starting(start: Start) -> Self {
+        let settings = Settings::default();
+        let dress = dress_of(&settings);
+        let tab = Tab::of(Place::new(title_of(&start)));
+
+        let pane = Pane::starting(tab.focused(), start, &dress);
+
+        Self {
+            own: OwnSettings::new(),
+            panes: HashMap::from([(pane.id, pane)]),
+            tabs: Tabs::with(tab),
+            dress,
+            manner: Manner::of(&settings.terminal),
+            post: None,
+            arriving: None,
+            has_the_keys: false,
+            icon: None,
+            big_icon: None,
+        }
+    }
+
+    pub fn focused(&self) -> Option<&Pane> {
+        self.panes.get(&self.tabs.focused().focused())
+    }
+
+    fn focused_mut(&mut self) -> Option<&mut Pane> {
+        self.panes.get_mut(&self.tabs.focused().focused())
+    }
+
+    fn tell_of(&self, pane: PaneId) -> Tell {
+        let post = self.post.clone();
+
+        Arc::new(move |news| {
+            if let Some(post) = &post {
+                post.send(Message::News(pane, news));
+            }
+        })
+    }
+
+    fn opens_a_tab(&mut self, start: Start) {
+        let tab = Tab::of(Place::new(title_of(&start)));
+        let pane = Pane::starting(tab.focused(), start, &self.dress);
+
+        self.own.step_back();
+        self.panes.insert(pane.id, pane);
+        self.tabs.open_beside_the_focused(tab);
+        self.turned_to_another();
+    }
+
+    fn like_the_focused(&self) -> Start {
+        Start {
+            folder: self
+                .focused()
+                .and_then(Pane::shell)
+                .and_then(|shell| shell.folder()),
+            command: Vec::new(),
+        }
+    }
+
+    fn turned_to_another(&mut self) {
+        self.tells_the_focus();
+
+        if let Some(pane) = self.focused_mut() {
+            pane.is_touched();
+        }
+    }
+
+    fn tells_the_focus(&mut self) {
+        let focused = self.tabs.focused().focused();
+        let has_the_keys = self.has_the_keys && !self.own.is_in_front();
+
+        for (id, pane) in &mut self.panes {
+            pane.is_typed_into(has_the_keys && *id == focused);
+        }
+    }
+
+    fn running_in(&self, tab: &Tab) -> Vec<String> {
+        tab.panes()
+            .iter()
+            .filter_map(|place| self.panes.get(&place.id)?.shell()?.running())
+            .collect()
+    }
+
+    fn closes(&mut self, tab: TabId, desk: &mut Desk<Message>) {
+        let running = self
+            .tabs
+            .tab(tab)
+            .map(|tab| self.running_in(tab))
+            .unwrap_or_default();
+
+        if running.is_empty() {
+            self.closes_for_sure(tab, desk);
+            return;
+        }
+
+        desk.ask(
+            Question::new(
+                words::close_the_tab_asked().to_owned(),
+                still_running(&running),
+                common::close(),
+                Message::CloseForSure(tab),
+            )
+            .or(words::cancel()),
+        );
+    }
+
+    fn closes_for_sure(&mut self, tab: TabId, desk: &mut Desk<Message>) {
+        let gone: Vec<PaneId> = self
+            .tabs
+            .tab(tab)
+            .map(|tab| tab.panes().iter().map(|place| place.id).collect())
+            .unwrap_or_default();
+
+        self.panes.retain(|id, _| !gone.contains(id));
+
+        match self.tabs.close(tab) {
+            Closed::OneOfSeveral => self.turned_to_another(),
+            Closed::TheLast => desk.close(),
+            Closed::NotOpen => {}
+        }
+    }
+
+    fn closes_what_ended(&mut self, pane: PaneId, desk: &mut Desk<Message>) {
+        let Some(tab) = self.tabs.tab_of(pane) else {
+            return;
+        };
+        let has_others = self
+            .tabs
+            .tab_mut(tab)
+            .is_some_and(|tab| tab.take_out(pane).is_some());
+
+        if has_others {
+            self.panes.remove(&pane);
+            self.turned_to_another();
+        } else {
+            self.closes_for_sure(tab, desk);
+        }
+    }
+
+    fn heard(&mut self, pane: PaneId, news: News, desk: &mut Desk<Message>) {
+        match news {
+            News::Touched => {
+                if let Some(pane) = self.panes.get_mut(&pane) {
+                    pane.is_touched();
+                }
+            }
+
+            News::Ended => self.closes_what_ended(pane, desk),
+            News::Said(event) => self.heard_from_a_program(pane, event, desk),
+        }
+    }
+
+    fn heard_from_a_program(&mut self, pane: PaneId, event: Event, desk: &mut Desk<Message>) {
+        match event {
+            Event::Titled(title) => self.is_titled(pane, &title),
+
+            Event::Copied { to, text } => match to {
+                Clipboard::Clipboard => desk.copy(text),
+                Clipboard::Primary => desk.copy_as_primary(text),
+            },
+
+            Event::Pointed(pointer) => {
+                if let Some(pane) = self.panes.get_mut(&pane) {
+                    pane.points_as(pointer);
+                }
+            }
+
+            Event::Rang
+            | Event::Notified(_)
+            | Event::NotificationClosed { .. }
+            | Event::Progressed(_)
+            | Event::StatusChanged(_)
+            | Event::CommandEnded { .. } => {}
+        }
+    }
+
+    fn is_titled(&mut self, pane: PaneId, title: &str) {
+        let program = self
+            .panes
+            .get(&pane)
+            .and_then(Pane::shell)
+            .map(|shell| shell.program.clone())
+            .unwrap_or_default();
+        let Some(place) = self.tabs.pane_mut(pane) else {
+            return;
+        };
+        let title = if title.trim().is_empty() {
+            &program
+        } else {
+            title
+        };
+
+        place.title = title.to_owned();
+        place.name = Name::of(title, &program, "");
+    }
+
+    fn do_what_is_wanted(&mut self, pane: PaneId, wanted: Wanted, desk: &mut Desk<Message>) {
+        match wanted {
+            Wanted::PastePrimary => desk.paste_the_primary(),
+            Wanted::CopyAsPrimary(text) => desk.copy_as_primary(text),
+            Wanted::Larger(steps) => self.zooms(steps, desk),
+
+            Wanted::Menu => {
+                let has_a_selection = self.focused().is_some_and(Pane::has_a_selection);
+
+                desk.offer(view::menu(has_a_selection));
+            }
+
+            Wanted::AskToPaste(text, pasting) => {
+                let about = if pasting.runs_at_once {
+                    words::lines_run_at_once()
+                } else {
+                    words::has_hidden_letters()
+                };
+                let lines: Vec<String> = text.lines().map(vde_vt::laid_bare).collect();
+
+                desk.ask(
+                    Question::new(
+                        words::paste_lines_asked(pasting.lines),
+                        about.to_owned(),
+                        common::paste(),
+                        Message::PasteForSure(pane, text),
+                    )
+                    .or(words::cancel())
+                    .showing(lines.into_iter()),
+                );
+            }
+        }
+    }
+
+    fn zooms(&mut self, steps: i32, desk: &mut Desk<Message>) {
+        self.changes(
+            move |terminal| {
+                terminal.zoom = terminal
+                    .zoomed()
+                    .saturating_add_signed(steps.saturating_mul(ZOOM_STEP as i32))
+                    .clamp(config::Terminal::SMALLEST, config::Terminal::LARGEST);
+            },
+            desk,
+        );
+    }
+
+    fn changes(
+        &mut self,
+        change: impl Fn(&mut config::Terminal) + Send + Sync + 'static,
+        desk: &mut Desk<Message>,
+    ) {
+        let change = Change::by(move |settings| change(&mut settings.terminal));
+
+        self.own.update(change.into(), desk);
+        self.is_dressed_anew();
+    }
+
+    fn is_dressed_anew(&mut self) {
+        let settings = self.own.now();
+        let (dress, manner) = (dress_of(settings), Manner::of(&settings.terminal));
+
+        if dress == self.dress && manner == self.manner {
+            return;
+        }
+
+        let was = self.manner;
+
+        self.dress = dress;
+        self.manner = manner;
+
+        for pane in self.panes.values_mut() {
+            pane.is_dressed(&self.dress, manner, Some(was));
+        }
+    }
+
+    fn handle(&mut self, message: Message, desk: &mut Desk<Message>) {
+        match message {
+            Message::Grid(pane, GridSaid::Fits(fit)) => {
+                let tell = self.tell_of(pane);
+
+                if let Some(pane) = self.panes.get_mut(&pane) {
+                    pane.fits(fit, &self.dress, self.manner, tell);
+                }
+            }
+
+            Message::Grid(pane, said) => {
+                let wanted = self.panes.get_mut(&pane).and_then(|pane| pane.hears(said));
+
+                if let Some(wanted) = wanted {
+                    self.do_what_is_wanted(pane, wanted, desk);
+                }
+            }
+
+            Message::News(pane, news) => self.heard(pane, news, desk),
+
+            Message::Drawn(icon, big_icon) => {
+                self.icon = icon;
+                self.big_icon = big_icon;
+            }
+
+            Message::Own(asked) => {
+                self.own.update(asked, desk);
+                self.is_dressed_anew();
+                self.tells_the_focus();
+            }
+
+            Message::NewTab => self.opens_a_tab(self.like_the_focused()),
+
+            Message::NewWindow => {
+                let said = self.like_the_focused().said();
+
+                if let Some(door) = desk.door() {
+                    door.opens(said, None);
+                }
+            }
+
+            Message::CloseTheTab => {
+                if self.own.is_in_front() {
+                    self.own.leave();
+                    self.turned_to_another();
+                } else {
+                    self.closes(self.tabs.focused().id, desk);
+                }
+            }
+
+            Message::CloseForSure(tab) => self.closes_for_sure(tab, desk),
+
+            Message::LeaveForSure => {
+                self.panes.clear();
+                desk.close();
+            }
+
+            Message::NextTab => self.turns(Neighbour::Next),
+            Message::PreviousTab => self.turns(Neighbour::Previous),
+
+            Message::Copy => {
+                if let Some(text) = self.focused().and_then(Pane::selected) {
+                    desk.copy(text);
+                }
+            }
+
+            Message::Paste => desk.paste(),
+            Message::PastePrimary => desk.paste_the_primary(),
+
+            Message::PasteForSure(pane, text) => {
+                if let Some(pane) = self.panes.get_mut(&pane) {
+                    pane.pastes(&text);
+                }
+            }
+
+            Message::SelectAll => self.with_the_focused(Pane::selects_all),
+            Message::ClearTheScrollback => self.with_the_focused(Pane::forgets_the_scrollback),
+            Message::Scroll(by) => self.with_the_focused(|pane| pane.scroll(by)),
+            Message::Zoom(steps) => self.zooms(steps, desk),
+
+            Message::UsualZoom => {
+                self.changes(|terminal| terminal.zoom = config::Terminal::USUAL, desk);
+            }
+
+            Message::About => desk.show_the_about(),
+        }
+    }
+
+    fn with_the_focused(&mut self, done: impl FnOnce(&mut Pane)) {
+        if let Some(pane) = self.focused_mut() {
+            done(pane);
+        }
+    }
+
+    fn turns(&mut self, neighbour: Neighbour) {
+        self.own.turn(&mut self.tabs, neighbour);
+        self.turned_to_another();
+    }
+}
+
+impl App for Terminals {
+    type Message = Message;
+
+    fn is_found_where_it_was(&self) -> bool {
+        true
+    }
+
+    fn title(&self) -> String {
+        if self.own.is_in_front() {
+            words::terminal().to_owned()
+        } else {
+            self.tabs.focused().title().to_owned()
+        }
+    }
+
+    fn about(&self) -> Option<About> {
+        Some(About {
+            name: words::terminal(),
+            sentence: words::about_sentence(),
+            picture: self.big_icon.clone(),
+        })
+    }
+
+    fn settings_tab(&self) -> SettingsTab {
+        self.own.tab()
+    }
+
+    fn opens_its_settings(&self) -> Option<Message> {
+        (!self.own.is_in_front()).then_some(Message::Own(OwnAsked::Open))
+    }
+
+    fn title_buttons(&self) -> Vec<TitleButton<Message>> {
+        if self.own.is_in_front() {
+            return Vec::new();
+        }
+
+        vec![view::more()]
+    }
+
+    fn page(&self) -> String {
+        if self.own.is_in_front() {
+            return "settings".to_owned();
+        }
+
+        format!("{:?}", self.tabs.focused().id)
+    }
+
+    fn size(&self) -> Size {
+        Size {
+            width: 880,
+            height: 560,
+        }
+    }
+
+    fn least_size(&self) -> Size {
+        Size {
+            width: 320,
+            height: 160,
+        }
+    }
+
+    fn icon(&self) -> Option<Picture> {
+        self.icon.clone()
+    }
+
+    fn begin(&mut self, desk: &mut Desk<Message>) {
+        const SIDE: u32 = 32;
+        const BIG_SIDE: u32 = 96;
+
+        let drawn = desk.post();
+
+        self.post = Some(desk.post());
+        thread::spawn(move || {
+            let settings = Settings::load().unwrap_or_default();
+            let dress = IconDress {
+                theme: settings.icons.theme.clone(),
+                folders: None,
+                is_on_dark: settings.appearance == Appearance::Dark,
+                accent: Some(settings.accent_on_dark()),
+            };
+
+            drawn.send(Message::Drawn(
+                vde_programs::icon_of(own_icons::TERMINAL, &dress, SIDE),
+                vde_programs::icon_of(own_icons::TERMINAL, &dress, BIG_SIDE),
+            ))
+        });
+
+        if let Some(moved) = self.arriving.take() {
+            self.takes_in(moved, 0);
+        }
+    }
+
+    fn settled(&mut self, settings: &Settings, _: &mut Desk<Message>) {
+        self.own.settled(settings);
+        self.is_dressed_anew();
+    }
+
+    fn catches_up(&mut self) -> bool {
+        if self.own.is_in_front() {
+            return false;
+        }
+
+        let shown = self.tabs.focused().panes().iter().map(|place| place.id);
+        let mut has_changed = false;
+
+        for id in shown {
+            if let Some(pane) = self.panes.get_mut(&id) {
+                has_changed |= pane.catches_up(&self.dress);
+            }
+        }
+
+        has_changed
+    }
+
+    fn view(&self) -> Element<Message> {
+        view::of(self)
+    }
+
+    fn leaf(&self, name: &str) -> Option<Leaf<Message>> {
+        self.own.leaf(name)
+    }
+
+    fn is_a_list(&self, _: &str) -> bool {
+        true
+    }
+
+    fn leaf_turned(&mut self, _: &'static str, _: bool, _: &mut Desk<Message>) {
+        self.own.leaf_turned();
+    }
+
+    fn update(&mut self, message: Message, desk: &mut Desk<Message>) {
+        self.handle(message, desk);
+    }
+
+    fn keys_came(&mut self, _: &mut Desk<Message>) {
+        self.has_the_keys = true;
+        self.turned_to_another();
+    }
+
+    fn keys_left(&mut self, _: &mut Desk<Message>) {
+        self.has_the_keys = false;
+        self.turned_to_another();
+    }
+
+    fn asked_to_close(&mut self, desk: &mut Desk<Message>) {
+        let running: Vec<String> = self
+            .tabs
+            .open()
+            .iter()
+            .flat_map(|tab| self.running_in(tab))
+            .collect();
+
+        if running.is_empty() {
+            self.handle(Message::LeaveForSure, desk);
+            return;
+        }
+
+        desk.ask(
+            Question::new(
+                words::close_the_window_asked().to_owned(),
+                still_running(&running),
+                common::close(),
+                Message::LeaveForSure,
+            )
+            .or(words::cancel()),
+        );
+    }
+
+    fn commands(&self) -> Vec<Command<Message>> {
+        let control = |key| Chord::new(Modifiers::CONTROL, key);
+        let both = |key| Chord::new(Modifiers::CONTROL | Modifiers::SHIFT, key);
+        let shift = |key| Chord::new(Modifiers::SHIFT, key);
+        let letter = Key::Letter;
+        let new = Command::new;
+
+        vec![
+            new(Icon::Plus, words::new_tab(), Message::NewTab).on(both(letter('t'))),
+            new(Icon::Window, words::new_window(), Message::NewWindow).on(both(letter('n'))),
+            new(Icon::Close, words::close_tab(), Message::CloseTheTab).on(both(letter('w'))),
+            new(Icon::Arrow, words::next_tab(), Message::NextTab).on(control(Key::PageDown)),
+            new(Icon::Left, words::previous_tab(), Message::PreviousTab).on(control(Key::PageUp)),
+            new(Icon::Copy, common::copy(), Message::Copy).on(both(letter('c'))),
+            new(Icon::Paste, common::paste(), Message::Paste).on(both(letter('v'))),
+            new(Icon::Paste, words::paste_selection(), Message::PastePrimary)
+                .on(shift(Key::Insert)),
+            new(Icon::List, common::select_all(), Message::SelectAll).on(both(letter('a'))),
+            new(
+                Icon::Broom,
+                words::clear_scrollback(),
+                Message::ClearTheScrollback,
+            )
+            .on(both(letter('k'))),
+            new(
+                Icon::Up,
+                words::scroll_up(),
+                Message::Scroll(Scroll::PageUp),
+            )
+            .on(shift(Key::PageUp)),
+            new(
+                Icon::Down,
+                words::scroll_down(),
+                Message::Scroll(Scroll::PageDown),
+            )
+            .on(shift(Key::PageDown)),
+            new(
+                Icon::Up,
+                words::scroll_to_the_top(),
+                Message::Scroll(Scroll::ToTheTop),
+            )
+            .on(shift(Key::Home)),
+            new(
+                Icon::Down,
+                words::scroll_to_the_bottom(),
+                Message::Scroll(Scroll::ToTheBottom),
+            )
+            .on(shift(Key::End)),
+            new(Icon::Plus, words::larger_text(), Message::Zoom(1)).on(control(letter('+'))),
+            new(Icon::Minus, words::smaller_text(), Message::Zoom(-1)).on(control(letter('-'))),
+            new(Icon::Font, words::text_of_usual_size(), Message::UsualZoom)
+                .on(control(letter('0'))),
+        ]
+    }
+
+    fn tabs(&self) -> Option<&Tabs> {
+        Some(&self.tabs)
+    }
+
+    fn sign_of_tab(&self, _: TabId) -> Option<TabSign> {
+        Some(TabSign::Icon(Icon::Terminal))
+    }
+
+    fn can_give_away(&self, tab: TabId) -> bool {
+        self.may_move(tab)
+    }
+
+    fn tab_leaves(&mut self, tab: TabId, _: &mut Desk<Message>) -> Option<Parcel> {
+        self.gives_away(tab).map(Parcel::of)
+    }
+
+    fn tab_arrives(&mut self, parcel: Parcel, place: usize, _: &mut Desk<Message>) {
+        match parcel.opened() {
+            Some(moved) => self.takes_in(moved, place),
+            None => eprintln!("vde-terminal: what arrived is not a tab of a terminal"),
+        }
+    }
+
+    fn tab_asked(&mut self, asked: TabAsked, desk: &mut Desk<Message>) {
+        self.own.tab_asked(asked, desk);
+
+        match asked {
+            TabAsked::Open => self.handle(Message::NewTab, desk),
+            TabAsked::Close(tab) => self.closes(tab, desk),
+            TabAsked::Move(tab, place) => self.tabs.move_to(tab, place),
+
+            TabAsked::Focus(tab) => {
+                if self.tabs.focus(tab) {
+                    self.turned_to_another();
+                }
+            }
+
+            TabAsked::OpenTheSettings => self.tells_the_focus(),
+            TabAsked::LeaveTheSettings => self.turned_to_another(),
+        }
+    }
+}
+
+fn title_of(start: &Start) -> String {
+    start.command.first().map_or_else(
+        || words::terminal().to_owned(),
+        |program| {
+            let program = program.to_string_lossy();
+
+            program.rsplit('/').next().unwrap_or_default().to_owned()
+        },
+    )
+}
+
+fn still_running(running: &[String]) -> String {
+    match running {
+        [one] => words::still_running(one),
+        several => words::several_still_running(several.len()),
+    }
+}
+
+fn dress_of(settings: &Settings) -> Dress {
+    const WHOLE: f32 = 100.0;
+
+    let text = settings.text_of("vde-terminal");
+    let zoom = settings.terminal.zoomed() as f32 / WHOLE;
+
+    Dress {
+        colours: colours_for(settings),
+        wear: Wear::of(settings.theme()),
+        lettered: Lettered {
+            family: Arc::from(text.fixed_font.unwrap_or_default()),
+            points: POINTS_OF_A_CELL * zoom,
+            weight: 400,
+            bold_weight: 700,
+            bold: None,
+            features: Arc::default(),
+            letter_spacing: 0.0,
+            line_spacing: 0.0,
+            joins: false,
+        },
+    }
+}

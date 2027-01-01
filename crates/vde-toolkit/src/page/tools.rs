@@ -1,9 +1,7 @@
-use vde_widgets::{Icon, Ink, Measure, Rect, mixed, named};
+use vde_widgets::{Icon, Ink, Measure, Rect, Touch, mixed, named};
 use vde_words::numbers;
 
-use super::{
-    Deed, OVER_THE_MAIN_ONE, Pen, canvas::Easel, heard::name_of_a_colour, pressed, tall, wide,
-};
+use super::{Deed, OVER_THE_MAIN_ONE, Pen, canvas::Easel, heard::name_of_a_colour, tall, wide};
 use crate::{
     element::{BarButton, Element, Leads},
     heard::Label,
@@ -71,8 +69,8 @@ impl<M: Clone> Pen<'_, '_, M> {
         let radius = self.on.of(ROUND);
         let deed = self.deed_of(button.means.as_ref(), button.menu.as_ref());
         let can_be_pressed = !matches!(deed, Deed::Nothing);
-        let is_pointed = can_be_pressed && self.is_pointed(rect);
-        let is_held = is_pointed && self.look.held == Some(who);
+        let is_held = can_be_pressed && self.touch_of(who, rect) == Touch::Held;
+
         let (rest, over, ink) = if button.is_main {
             (
                 wear.accent,
@@ -88,21 +86,12 @@ impl<M: Clone> Pen<'_, '_, M> {
         };
 
         let ink = if can_be_pressed { ink } else { wear.dim };
-        let behind = if is_held {
-            pressed(over, &wear)
-        } else if is_pointed {
-            over
-        } else {
-            rest
-        };
 
         if rest != self.behind {
             self.on.fill(rect, rest, radius);
         }
 
-        self.on
-            .glow(("bar button", who), rect, over, radius, is_pointed);
-        self.press(who, rect, over, radius, is_held);
+        let behind = self.light(who, rect, (rest, over), radius, can_be_pressed);
 
         if let Some(colour) = button.swatch {
             let side = self.on.of(SIGN).round();
@@ -231,11 +220,7 @@ impl<M: Clone> Pen<'_, '_, M> {
 
         for (place, (part, icon, notches)) in parts.into_iter().enumerate() {
             let who = named((who, place));
-            let is_pointed = self.is_pointed(part);
-            let behind = if is_pointed { wear.lifted } else { wear.bar };
-
-            self.on
-                .glow(("zoom", who), part, wear.lifted, radius, is_pointed);
+            let behind = self.light(who, part, (wear.bar, wear.lifted), radius, true);
 
             match (icon, &share) {
                 (Some(icon), _) => self.on.icon_within(part, CHEVRON, icon, wear.text, behind),

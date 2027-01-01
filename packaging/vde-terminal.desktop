@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Terminal
+GenericName=Terminal
+Comment=Work with commands in a shell
+Exec=/usr/lib/vde/vde-terminal
+TryExec=/usr/lib/vde/vde-terminal
+Icon=vde-terminal
+Categories=System;TerminalEmulator;
+Keywords=shell;prompt;command;commandline;console;
+StartupNotify=true
+X-TerminalArgExec=-e
+X-TerminalArgDir=--working-directory=

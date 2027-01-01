@@ -3,6 +3,8 @@ use std::{fmt, sync::Arc};
 use unicode_segmentation::UnicodeSegmentation;
 use vde_core::{Columns, LetterSpan, columns};
 
+use crate::shape::Lettered;
+
 pub const HUGE_BY_LARGE: f32 = 3.6;
 pub const POINTS_OF_A_CELL: f32 = 9.75;
 
@@ -105,6 +107,10 @@ pub trait Ruler: fmt::Debug + Send + Sync {
         None
     }
 
+    fn cells_of(&self, _lettered: &Lettered) -> Option<Letters> {
+        None
+    }
+
     fn letter_spans(&self, _text: &str, _size: Size, _is_bold: bool) -> Option<Arc<[LetterSpan]>> {
         None
     }
@@ -197,6 +203,13 @@ impl Measure {
             .as_ref()
             .and_then(|ruler| ruler.cells_at(share))
             .unwrap_or_else(|| self.fixed.larger(share))
+    }
+
+    pub fn cells_of(&self, lettered: &Lettered) -> Letters {
+        self.ruler
+            .as_ref()
+            .and_then(|ruler| ruler.cells_of(lettered))
+            .unwrap_or_else(|| self.fixed.larger(lettered.points / POINTS_OF_A_CELL))
     }
 
     pub fn letters(&self, size: Size) -> Letters {

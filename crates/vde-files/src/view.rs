@@ -14,7 +14,7 @@ use vde_shares::{Address, Joined, Neighbour};
 use vde_status::{Drive, Make};
 use vde_toolkit::{
     Area, Aside, Button, Carried, Cell, Column, Crumb, Element, Frame, Ground, Halves, Head, Item,
-    Leaf, Line, Many, Menus, OwnAsked, Picks, Rows, SecretTyping, Setting, Spot, Text, Tone,
+    Leaf, Line, Many, Menus, OwnAsked, Picks, Room, Rows, SecretTyping, Setting, Spot, Text, Tone,
     Typing, Wide,
     config::{self, Arranged, Detail, InTheMenu, Settings, SidePart},
     sheet::{Change, Reach, Row, Sheet},
@@ -498,16 +498,26 @@ fn places(files: &Files) -> Element<Message> {
         let key = side::key_of(place);
 
         let held = Message::OpenWhileCarrying(place.path.clone());
+        let (is_the_bin, is_full) = (place.sign == Icon::Trash, files.is_the_bin_full);
+
+        let sign = if is_the_bin && is_full {
+            Icon::TrashFull
+        } else {
+            place.sign
+        };
 
         Element::Spot(Spot {
             is_chosen: files.shown().path() == place.path,
             menu: Some(Rc::new(move || {
-                menus::of_what_is_beside(
-                    menus::of_a_place(path.clone(), is_a_favourite),
-                    key.clone(),
-                )
+                let menu = if is_the_bin {
+                    menus::of_the_bin(path.clone(), is_full)
+                } else {
+                    menus::of_a_place(path.clone(), is_a_favourite)
+                };
+
+                menus::of_what_is_beside(menu, key.clone())
             })),
-            ..Spot::of(place.sign, &place.name, Message::Go(place.path.clone()))
+            ..Spot::of(sign, &place.name, Message::Go(place.path.clone()))
         })
         .takes(move |paths| Message::Do(Deed::Drop(paths, into.clone())))
         .keeps(kept_in(place.path.clone()))
@@ -1422,14 +1432,27 @@ fn told_below(files: &Files) -> Element<Message> {
 
     let mut parts = vec![summary, Element::Spread, small(at_the_end)];
 
-    if files.is_in_the_bin() && !seen.listing.order.is_empty() {
+    let can_be_emptied = files.is_in_the_bin() && !seen.listing.order.is_empty();
+
+    if can_be_emptied {
         parts.push(Element::button(
             words::status_empty_bin(),
             Message::Do(Deed::EmptyTheBin),
         ));
     }
 
-    Element::around(BESIDE_WHAT_IS_TOLD, 0.0, Element::row(parts))
+    let room = Room {
+        before: BESIDE_WHAT_IS_TOLD,
+        after: if can_be_emptied {
+            0.0
+        } else {
+            BESIDE_WHAT_IS_TOLD
+        },
+        above: 0.0,
+        below: 0.0,
+    };
+
+    Element::with_room(room, Element::row(parts))
 }
 
 fn going(running: &Running) -> Option<Element<Message>> {

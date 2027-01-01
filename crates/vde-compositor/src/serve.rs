@@ -1965,6 +1965,7 @@ fn writing_of(settings: &Settings) -> Writing {
         font: font.clone(),
         fixed_font: fixed_font.clone(),
         share: settings.text.share() as f32,
+        fixed_share: settings.text.fixed_share() as f32,
     }
 }
 

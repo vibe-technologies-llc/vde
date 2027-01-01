@@ -84,23 +84,24 @@ pub fn letters(settings: &Settings) -> String {
     const OF_THE_SMALL: f64 = 8.0;
     const REST: &str = "-1,5,400,0,0,0,0,0,0,0,0,0,0,1";
 
-    let share = settings.text.share();
+    let (share, fixed_share) = (settings.text.share(), settings.text.fixed_share());
+
     let kinds = [
-        (&settings.text.font, "font", POINTS),
-        (&settings.text.font, "menuFont", POINTS),
-        (&settings.text.font, "toolBarFont", POINTS),
-        (&settings.text.font, "smallestReadableFont", OF_THE_SMALL),
-        (&settings.text.fixed_font, "fixed", POINTS),
+        (&settings.text.font, "font", POINTS * share),
+        (&settings.text.font, "menuFont", POINTS * share),
+        (&settings.text.font, "toolBarFont", POINTS * share),
+        (
+            &settings.text.font,
+            "smallestReadableFont",
+            OF_THE_SMALL * share,
+        ),
+        (&settings.text.fixed_font, "fixed", POINTS * fixed_share),
     ];
     let mut text = "[General]\n".to_owned();
 
     for (family, name, points) in kinds {
         if let Some(family) = family {
-            let _ = writeln!(
-                text,
-                "{name}[$i]={family},{},{REST}",
-                (points * share).round()
-            );
+            let _ = writeln!(text, "{name}[$i]={family},{},{REST}", points.round());
         }
     }
 

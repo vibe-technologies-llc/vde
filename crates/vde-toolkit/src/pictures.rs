@@ -4,6 +4,7 @@ mod months;
 mod panes;
 mod spins;
 mod ticks;
+mod touched;
 mod trees;
 
 use std::{
@@ -158,7 +159,7 @@ impl Camera {
 
         let pixels = crate::offscreen::drawn(
             &self.renderer,
-            &shapes,
+            (&shapes, &[]),
             &vde_widgets::Tiles::NONE,
             (0.0, 0.0),
             surface,

@@ -1,16 +1,18 @@
 use std::{
+    collections::HashMap,
     path::PathBuf,
     rc::Rc,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
+    time::Duration,
 };
 
 use vde_core::Secret;
 use vde_status::{Around, Link, Lock, Nearby, Network, NotJoined, Tunnel};
 use vde_toolkit::{
-    Element, End, Menus, Password, Plate, Post, Quick, Row, RowEnd, SecretTyping, Setting, Title,
+    Awaited, Element, End, Menus, Password, Plate, Post, Quick, Row, RowEnd, SecretTyping, Title,
     Tone,
     widgets::{Entry, Icon},
 };
@@ -41,6 +43,9 @@ pub enum Asked {
     Choose(Field),
     Chosen(Field, PathBuf),
     FormEnded(u64, Ending),
+    NotTurned(u64, String),
+    TunnelNotTurned(String, u64),
+    TunnelTurned(String, bool),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -52,7 +57,10 @@ pub enum Ending {
         why: String,
     },
     Failed(String),
-    TunnelFailed(String),
+    TunnelFailed {
+        name: String,
+        why: String,
+    },
 }
 
 #[derive(Debug, Default)]
@@ -67,6 +75,8 @@ pub struct Air {
     joining: Option<Nearby>,
     failed: Option<String>,
     tunnel_failed: Option<String>,
+    wifi: Awaited,
+    tunnels: HashMap<String, Awaited>,
     form: Option<Form>,
     attempt: u64,
 }
@@ -113,25 +123,43 @@ impl Air {
 
     pub fn take<M: From<Asked> + Send + 'static>(&mut self, asked: Asked, post: &Post<M>) {
         match asked {
-            Asked::Heard(around) => self.around = around,
-            Asked::Turn(is_on) => Around::turn(is_on),
+            Asked::Heard(around) => self.heard(around),
+            Asked::Turn(is_on) => self.turn_the_wifi(is_on, post),
+
+            Asked::NotTurned(attempt, why) => {
+                self.wifi.fail(attempt, why);
+            }
+
+            Asked::TunnelTurned(name, is_open) => {
+                let mut tunnels = self
+                    .around
+                    .iter_mut()
+                    .flat_map(|around| &mut around.tunnels);
+
+                if let Some(tunnel) = tunnels.find(|tunnel| tunnel.name == name) {
+                    tunnel.is_open = is_open;
+                }
+
+                if let Some(awaited) = self.tunnels.get_mut(&name) {
+                    awaited.hear(is_open);
+                }
+            }
+
+            Asked::TunnelNotTurned(name, attempt) => {
+                let why = words::not_responding(&name);
+
+                if let Some(tunnel) = self.tunnels.get_mut(&name)
+                    && tunnel.fail(attempt, why.clone())
+                {
+                    self.tunnel_failed = Some(why);
+                }
+            }
+
             Asked::Leave(nearby) => nearby.leave(),
             Asked::Forget(nearby) => nearby.forget(),
             Asked::Typed(password) => self.password = password,
 
-            Asked::Turned(tunnel) => {
-                let post = post.clone();
-
-                self.tunnel_failed = None;
-
-                tunnel.open_or_close(move |done| {
-                    if let Err(why) = done {
-                        let ending = Ending::TunnelFailed(why.to_string());
-
-                        post.send(M::from(Asked::Ended(ending)));
-                    }
-                });
-            }
+            Asked::Turned(tunnel) => self.turn_a_tunnel(*tunnel, post),
 
             Asked::NotNow => self.ask_for(None),
             Asked::ShowThePassword => self.shows_the_password = !self.shows_the_password,
@@ -205,8 +233,93 @@ impl Air {
                 self.failed = Some(why);
             }
 
-            Asked::Ended(Ending::TunnelFailed(why)) => self.tunnel_failed = Some(why),
+            Asked::Ended(Ending::TunnelFailed { name, why }) => {
+                if let Some(tunnel) = self.tunnels.get_mut(&name) {
+                    tunnel.fail_now(why.clone());
+                }
+
+                self.tunnel_failed = Some(why);
+            }
         }
+    }
+
+    pub const fn wifi(&self) -> &Awaited {
+        &self.wifi
+    }
+
+    pub fn tunnel(&self, name: &str) -> Awaited {
+        self.tunnels.get(name).cloned().unwrap_or_default()
+    }
+
+    pub fn hear_of_the_wifi(&mut self, is_on: Option<bool>) {
+        if let Some(is_on) = is_on {
+            self.wifi.hear(is_on);
+        }
+    }
+
+    fn heard(&mut self, around: Option<Around>) {
+        if let Some(around) = &around {
+            self.wifi.hear(around.is_on);
+            self.tunnels.retain(|name, awaited| {
+                let Some(tunnel) = around.tunnels.iter().find(|tunnel| tunnel.name == *name) else {
+                    return false;
+                };
+
+                awaited.hear(tunnel.is_open);
+                awaited.is_working() || awaited.failed().is_some()
+            });
+        }
+
+        self.around = around;
+    }
+
+    fn turn_the_wifi<M: From<Asked> + Send + 'static>(&mut self, is_on: bool, post: &Post<M>) {
+        let (says, tells) = (post.clone(), post.clone());
+
+        let attempt =
+            self.wifi
+                .begin_and_wait((is_on, !is_on), Awaited::PATIENCE, move |attempt| {
+                    let why = words::not_responding("Wi-Fi");
+
+                    says.send(M::from(Asked::NotTurned(attempt, why)));
+                });
+
+        Around::turn(is_on, move |done| {
+            if let Err(why) = done {
+                tells.send(M::from(Asked::NotTurned(attempt, why.to_string())));
+            }
+        });
+    }
+
+    fn turn_a_tunnel<M: From<Asked> + Send + 'static>(&mut self, tunnel: Tunnel, post: &Post<M>) {
+        const PATIENCE: Duration = Duration::from_secs(60);
+
+        let awaited = self.tunnels.entry(tunnel.name.clone()).or_default();
+
+        if awaited.is_working() {
+            return;
+        }
+
+        let (says, tells) = (post.clone(), post.clone());
+        let (name, called) = (tunnel.name.clone(), tunnel.name.clone());
+        let opens = !tunnel.is_open;
+
+        self.tunnel_failed = None;
+        awaited.begin_and_wait((opens, tunnel.is_open), PATIENCE, move |attempt| {
+            says.send(M::from(Asked::TunnelNotTurned(name, attempt)));
+        });
+        tunnel.open_or_close(move |done| {
+            let asked = match done {
+                Ok(()) => Asked::TunnelTurned(called, opens),
+
+                Err(why) => Asked::Ended(Ending::TunnelFailed {
+                    name: called,
+                    why: why.to_string(),
+                }),
+            };
+
+            tells.send(M::from(asked));
+        });
     }
 
     fn ask_for(&mut self, nearby: Option<Nearby>) {
@@ -257,7 +370,9 @@ impl Air {
 
             (
                 form,
-                Ending::TurnedAway { why, .. } | Ending::Failed(why) | Ending::TunnelFailed(why),
+                Ending::TurnedAway { why, .. }
+                | Ending::Failed(why)
+                | Ending::TunnelFailed { why, .. },
             ) => match form {
                 Some(form) => {
                     form.is_joining = false;
@@ -300,12 +415,16 @@ impl Air {
 
         let around = self.around.as_ref().filter(|around| around.has_an_antenna);
         let wifi = network.and_then(|network| network.radios.wifi);
-        let is_on = around.map(|around| around.is_on).or(wifi);
+        let is_on = around
+            .map(|around| around.is_on)
+            .or(wifi)
+            .map(|is_on| self.wifi.is_on(is_on));
 
         let title = Title {
             name: "Wi-Fi".to_owned(),
             back: Some(back),
             turned: is_on.map(|is_on| (is_on, M::from(Asked::Turn(!is_on)))),
+            working: self.wifi.word().map(str::to_owned),
         };
         let mut parts = vec![Quick::Title(title).into()];
 
@@ -314,11 +433,15 @@ impl Air {
             return framed(parts, words::network_settings(), settings);
         }
 
+        if let Some(why) = self.wifi.failed() {
+            parts.push(said(why, Tone::Danger));
+        }
+
         if let Some(why) = self.failed.as_ref().filter(|_| self.asks.is_none()) {
             parts.push(said(why, Tone::Danger));
         }
 
-        let is_listing = is_on != Some(false) && around.is_some();
+        let is_listing = is_on != Some(false) && around.is_some() && !self.wifi.is_working();
 
         match (is_on, around) {
             (Some(false), _) => {
@@ -367,6 +490,7 @@ impl Air {
             name: name.to_owned(),
             back: Some(back),
             turned: None,
+            working: None,
         };
         let mut parts = vec![Quick::Title(title).into()];
         let tunnels = self.around.iter().flat_map(|around| &around.tunnels);
@@ -382,22 +506,26 @@ impl Air {
         let above_the_rows = parts.len();
 
         parts.extend(tunnels.map(|tunnel| {
-            let icon = if tunnel.is_open {
+            let awaited = self.tunnel(&tunnel.name);
+            let is_open = awaited.is_on(tunnel.is_open);
+            let icon = if is_open {
                 Icon::Shield
             } else {
                 Icon::Unshielded
             };
-            let about = if tunnel.is_open {
-                words::connected()
-            } else {
-                ""
+
+            let about = match (awaited.is_working(), is_open) {
+                (true, true) => words::connecting(),
+                (true, false) => words::disconnecting(),
+                (false, true) => words::connected(),
+                (false, false) => "",
             };
             let turned = M::from(Asked::Turned(Box::new(tunnel.clone())));
 
             Quick::Row(Row {
                 about: about.to_owned(),
-                is_chosen: tunnel.is_open,
-                end: RowEnd::Switch(tunnel.is_open, turned),
+                is_chosen: is_open,
+                end: awaited.end_of_a_row(tunnel.is_open, turned),
                 ..Row::of(icon, &tunnel.name)
             })
             .into()
@@ -631,11 +759,9 @@ impl Air {
             .map(|around| {
                 Element::Rows(vec![Element::setting(
                     "Wi-Fi",
-                    "",
-                    Setting::Switch {
-                        is_on: around.is_on,
-                        turned: M::from(Asked::Turn(!around.is_on)),
-                    },
+                    self.wifi.word().unwrap_or_default(),
+                    self.wifi
+                        .switch(around.is_on, |is_on| M::from(Asked::Turn(is_on))),
                     None,
                 )])
             });
@@ -657,7 +783,7 @@ impl Air {
             parts.push(by_cable(network));
         }
 
-        if let Some(why) = &self.failed {
+        for why in self.wifi.failed().into_iter().chain(self.failed.as_deref()) {
             parts.push(Element::prose(why, Tone::Danger));
         }
 
@@ -666,7 +792,7 @@ impl Air {
         }
 
         if let Some(around) = &self.around {
-            let is_listing = around.is_on && around.has_an_antenna;
+            let is_listing = around.is_on && around.has_an_antenna && !self.wifi.is_working();
 
             if let Some(form) = &self.form {
                 parts.push(Element::heading(title_of(form)));
@@ -1178,11 +1304,77 @@ mod tests {
     }
 
     #[test]
+    fn wifi_stands_where_it_is_wished_until_it_comes_and_says_why_it_did_not() {
+        let post = Desk::<Asked>::default().post();
+        let around = |is_on| {
+            Asked::Heard(Some(Around {
+                has_an_antenna: true,
+                is_on,
+                ..Around::default()
+            }))
+        };
+        let mut air = Air::default();
+
+        air.take(around(false), &post);
+
+        let attempt = air.wifi.begin(true, false);
+
+        air.take(around(false), &post);
+
+        assert!(air.wifi().is_working() && air.wifi().is_on(false));
+
+        air.take(around(true), &post);
+
+        assert!(!air.wifi().is_working());
+
+        air.take(Asked::NotTurned(attempt, "Too late".to_owned()), &post);
+
+        assert_eq!(air.wifi().failed(), None);
+
+        let attempt = air.wifi.begin(false, true);
+
+        air.take(Asked::NotTurned(attempt, "Not allowed".to_owned()), &post);
+
+        assert!(air.wifi().is_on(true));
+        assert_eq!(air.wifi().failed(), Some("Not allowed"));
+    }
+
+    #[test]
+    fn a_tunnel_goes_back_once_it_failed() {
+        let post = Desk::<Asked>::default().post();
+        let mut air = Air::default();
+
+        air.tunnels
+            .entry("Work".to_owned())
+            .or_default()
+            .begin(true, false);
+
+        assert!(air.tunnel("Work").is_on(false));
+
+        air.take(
+            Asked::Ended(Ending::TunnelFailed {
+                name: "Work".to_owned(),
+                why: "No".to_owned(),
+            }),
+            &post,
+        );
+
+        assert!(!air.tunnel("Work").is_working());
+        assert_eq!(air.tunnel_failed(), Some("No"));
+    }
+
+    #[test]
     fn a_tunnel_that_did_not_come_up_is_said_with_the_tunnels_and_not_with_wifi() {
         let post = Desk::<Asked>::default().post();
         let mut air = Air::default();
 
-        air.take(Asked::Ended(Ending::TunnelFailed("No".to_owned())), &post);
+        air.take(
+            Asked::Ended(Ending::TunnelFailed {
+                name: "Work".to_owned(),
+                why: "No".to_owned(),
+            }),
+            &post,
+        );
 
         assert_eq!(air.tunnel_failed(), Some("No"));
         assert_eq!(air.failed, None);

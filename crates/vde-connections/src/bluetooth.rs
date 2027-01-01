@@ -1,9 +1,9 @@
-use std::rc::Rc;
+use std::{fmt, rc::Rc, sync::Arc};
 
 use vde_core::Secret;
 use vde_status::{Answer, Asking, Bluetooth, Peer, Question, Radio, Sort, Told};
 use vde_toolkit::{
-    Beside, Button, Element, End, Menus, Plate, Post, Quick, Row, RowEnd, SecretTyping, Setting,
+    Awaited, Beside, Button, Element, End, Menus, Plate, Post, Quick, Row, RowEnd, SecretTyping,
     Sign, Title, Tone,
     widgets::{Entry, Icon},
 };
@@ -24,6 +24,25 @@ pub enum Asked {
     Typed(Secret),
     Answer(bool),
     Unfold(Box<Peer>),
+    NotTurned(u64),
+}
+
+struct Tells(Arc<dyn Fn(Asked) + Send + Sync>);
+
+impl Tells {
+    fn by<M: From<Asked> + Send + 'static>(post: &Post<M>) -> Self {
+        let post = post.clone();
+
+        Self(Arc::new(move |asked| {
+            post.send(M::from(asked));
+        }))
+    }
+}
+
+impl fmt::Debug for Tells {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("Tells")
+    }
 }
 
 #[derive(Debug, Default)]
@@ -35,7 +54,8 @@ pub struct Teeth {
     typed: Secret,
     failed: Option<String>,
     unfolded: Option<String>,
-    turning: Option<bool>,
+    turning: Awaited,
+    tells: Option<Tells>,
     is_open: bool,
 }
 
@@ -43,6 +63,7 @@ impl Teeth {
     pub fn watch<M: From<Asked> + Send + 'static>(&mut self, post: &Post<M>) {
         let post = post.clone();
 
+        self.tells = Some(Tells::by(&post));
         self.radio = Some(Radio::watched(move |told| {
             post.send(M::from(Asked::Heard(told)))
         }));
@@ -51,6 +72,7 @@ impl Teeth {
     pub fn watch_as_default<M: From<Asked> + Send + 'static>(&mut self, post: &Post<M>) {
         let post = post.clone();
 
+        self.tells = Some(Tells::by(&post));
         self.radio = Some(Radio::watched_as_default(move |told| {
             post.send(M::from(Asked::Heard(told)))
         }));
@@ -64,13 +86,14 @@ impl Teeth {
         self.state.as_ref()
     }
 
-    pub const fn turning(&self) -> Option<bool> {
-        self.turning
+    pub const fn turning(&self) -> &Awaited {
+        &self.turning
     }
 
     pub fn turned(&mut self, is_open: bool) {
         self.is_open = is_open;
         self.failed = None;
+        self.turning.forget_what_failed();
         self.unfolded = None;
 
         if !is_open {
@@ -95,9 +118,11 @@ impl Teeth {
             }
 
             Asked::Heard(Told::Failed(why)) => {
-                self.failed = Some(why);
+                if !self.turning.fail_now(why.clone()) {
+                    self.failed = Some(why);
+                }
+
                 self.joining = None;
-                self.turning = None;
                 self.typed.clear();
                 self.question = None;
             }
@@ -111,12 +136,14 @@ impl Teeth {
                 self.unfolded = (!is_unfolded).then(|| peer.name.clone());
             }
 
+            Asked::NotTurned(attempt) => {
+                self.turning
+                    .fail(attempt, words::not_responding(common::bluetooth()));
+            }
+
             Asked::Turn(is_on) => {
-                self.turning = self
-                    .state
-                    .as_ref()
-                    .filter(|state| state.is_on != is_on)
-                    .map(|_| is_on);
+                self.failed = None;
+                self.begin_to_turn(is_on);
 
                 if let Some(radio) = &self.radio {
                     radio.turn(is_on);
@@ -151,12 +178,35 @@ impl Teeth {
         }
     }
 
+    fn begin_to_turn(&mut self, wanted: bool) {
+        let is_on = self.state.as_ref().map_or(wanted, |state| state.is_on);
+
+        match &self.tells {
+            Some(Tells(tells)) => {
+                let tells = Arc::clone(tells);
+
+                self.turning
+                    .begin_and_wait((wanted, is_on), Awaited::PATIENCE, move |attempt| {
+                        tells(Asked::NotTurned(attempt));
+                    });
+            }
+
+            None => {
+                self.turning.begin(wanted, is_on);
+            }
+        }
+    }
+
+    fn what_failed(&self) -> Option<&str> {
+        self.failed.as_deref().or_else(|| self.turning.failed())
+    }
+
     fn heard(&mut self, state: Option<Bluetooth>) {
         let was_on = self.state.as_ref().is_some_and(|state| state.is_on);
         let is_on = state.as_ref().is_some_and(|state| state.is_on);
 
         self.state = state;
-        self.turning = self.turning.filter(|turning| *turning != is_on);
+        self.turning.hear(is_on);
 
         if is_on && !was_on && self.is_open {
             self.look(true);
@@ -274,15 +324,17 @@ impl Teeth {
         let turned = self
             .state
             .as_ref()
-            .map(|state| (state.is_on, M::from(Asked::Turn(!state.is_on))));
+            .map(|state| self.turning.is_on(state.is_on))
+            .map(|is_on| (is_on, M::from(Asked::Turn(!is_on))));
         let title = Title {
             name: common::bluetooth().to_owned(),
             back: Some(back),
             turned,
+            working: self.turning.word().map(str::to_owned),
         };
         let mut parts = vec![Quick::Title(title).into()];
 
-        if let Some(why) = &self.failed {
+        if let Some(why) = self.what_failed() {
             parts.push(said(why, Tone::Danger));
         }
 
@@ -292,7 +344,7 @@ impl Teeth {
             Some(state) => {
                 if let Some(question) = &self.question {
                     parts.push(self.box_for(question));
-                } else if state.is_on {
+                } else if self.turning.is_on(state.is_on) {
                     parts.push(Element::no_taller_than(
                         TALLEST_LIST,
                         "devices",
@@ -540,11 +592,9 @@ impl Teeth {
         };
         let switch = Element::setting(
             common::bluetooth(),
-            "",
-            Setting::Switch {
-                is_on: state.is_on,
-                turned: M::from(Asked::Turn(!state.is_on)),
-            },
+            self.turning.word().unwrap_or_default(),
+            self.turning
+                .switch(state.is_on, |is_on| M::from(Asked::Turn(is_on))),
             None,
         );
 
@@ -560,14 +610,13 @@ impl Teeth {
             );
         };
         let failed = self
-            .failed
-            .as_ref()
+            .what_failed()
             .map(|why| Element::prose(why, Tone::Danger));
         let rest = if let Some(question) = &self.question {
             let name = self.name_in(question);
 
             self.asked(question, name)
-        } else if state.is_on {
+        } else if self.turning.is_on(state.is_on) {
             self.peers(state)
         } else {
             vec![Element::toned(words::turned_off(), Tone::Faint)]
@@ -766,6 +815,37 @@ mod tests {
 
             _ => None,
         }
+    }
+
+    #[test]
+    fn bluetooth_stands_where_it_is_wished_and_goes_back_with_the_reason() {
+        let heard = |is_on| {
+            let mut state = Bluetooth::default();
+
+            state.is_on = is_on;
+            Asked::Heard(Told::State(Some(state)))
+        };
+        let mut teeth = Teeth::default();
+
+        teeth.take(heard(false));
+        teeth.take(Asked::Turn(true));
+
+        assert!(teeth.turning().is_working() && teeth.turning().is_on(false));
+
+        teeth.take(heard(false));
+
+        assert!(teeth.turning().is_working());
+
+        teeth.take(Asked::Heard(Told::Failed("Blocked".to_owned())));
+
+        assert!(!teeth.turning().is_on(false));
+        assert_eq!(teeth.what_failed(), Some("Blocked"));
+
+        teeth.take(Asked::Turn(true));
+        teeth.take(heard(true));
+
+        assert!(!teeth.turning().is_working());
+        assert_eq!(teeth.what_failed(), None);
     }
 
     #[test]

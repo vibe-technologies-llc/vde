@@ -300,7 +300,7 @@ impl Card {
 
         let pixels = drawn(
             renderer,
-            &shapes,
+            (&shapes, &[]),
             &Tiles::NONE,
             (0.0, 0.0),
             (size.width, size.height),

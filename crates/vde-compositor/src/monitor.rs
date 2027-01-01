@@ -1912,6 +1912,7 @@ mod tests {
                     font: None,
                     fixed_font: None,
                     share: 1.0,
+                    fixed_share: 1.0,
                 },
                 order: Order::default(),
             },

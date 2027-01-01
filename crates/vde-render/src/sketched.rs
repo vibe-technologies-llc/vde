@@ -1,4 +1,4 @@
-use std::{collections::HashMap, sync::Arc};
+use std::{cell::RefCell, collections::HashMap, sync::Arc};
 
 use unicode_segmentation::UnicodeSegmentation;
 use vde_color::Matrix;
@@ -9,13 +9,14 @@ use vde_widgets::{Icon, Lettered, Rect, SetLine, Shape, Size, Tint, Word};
 
 use crate::{
     canvas::{light_of, plain_light_of},
+    cells::{KeptCells, PlacedCells, RowAt},
     letters::{Mark, pixels_of, voice_of, voice_of_a_row},
     picture::Picture,
     pictures::Sent,
     scene::Sketched,
 };
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct Stretch {
     from: (f32, f32),
     by: (f32, f32),
@@ -32,12 +33,13 @@ pub(crate) struct Inked {
 pub(crate) enum Step<'a> {
     Stroke(Stroke<'a>),
     Ink(Inked),
+    Row(RowAt),
 }
 
-#[derive(Clone, Copy)]
-struct Ink {
-    colour: [f32; 4],
-    behind: f32,
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Ink {
+    pub colour: [f32; 4],
+    pub behind: f32,
 }
 
 pub(crate) struct Drawing<'s, 'a> {
@@ -46,11 +48,13 @@ pub(crate) struct Drawing<'s, 'a> {
     pub into_light: &'s Matrix,
     pub pictures: &'a HashMap<Sent, Picture>,
     pub coloured: &'a HashMap<usize, Colours>,
+    pub cells: &'a RefCell<HashMap<usize, KeptCells>>,
+    pub placed: &'a HashMap<usize, PlacedCells>,
     pub is_cut_round: bool,
 }
 
 impl Stretch {
-    const NONE: Self = Self {
+    pub const NONE: Self = Self {
         from: (0.0, 0.0),
         by: (1.0, 1.0),
     };
@@ -71,6 +75,7 @@ impl Stretch {
     fn stretches(self, step: &mut Step<'_>) {
         match step {
             Step::Ink(inked) => inked.stretch = self,
+            Step::Row(row) => row.stretch = self,
 
             Step::Stroke(Stroke::Quad(quad)) => {
                 let scale = self.by.0.min(self.by.1);
@@ -142,6 +147,14 @@ impl<'a> Drawing<'_, 'a> {
         for (at, shape) in shapes.iter().enumerate() {
             match shape {
                 Shape::Moving(_) | Shape::Island(_) | Shape::Mainland(_) => {}
+
+                Shape::Picture {
+                    rect,
+                    picture,
+                    opacity,
+                } if let Some(cells) = self.placed.get(&picture.number()) => {
+                    self.draw_cells(cells, placed(rect), *opacity, *scale);
+                }
 
                 Shape::Picture {
                     rect,
@@ -361,7 +374,7 @@ impl<'a> Drawing<'_, 'a> {
         self.steps.push(Step::Stroke(Stroke::Round(round)));
     }
 
-    fn quad(&mut self, rect: Rect, tint: Tint, radius: f32, paint: Paint) {
+    pub(crate) fn quad(&mut self, rect: Rect, tint: Tint, radius: f32, paint: Paint) {
         if rect.width <= 0.0 || rect.height <= 0.0 || tint.opacity <= 0.0 {
             return;
         }
@@ -374,13 +387,13 @@ impl<'a> Drawing<'_, 'a> {
         })));
     }
 
-    fn light(&self, tint: Tint) -> [f32; 4] {
+    pub(crate) fn light(&self, tint: Tint) -> [f32; 4] {
         let [red, green, blue] = light_of(self.into_light, Rgba::from(tint.colour));
 
         [red, green, blue, tint.opacity.clamp(0.0, 1.0)]
     }
 
-    fn ink(&self, tint: Tint, behind: Rgb) -> Ink {
+    pub(crate) fn ink(&self, tint: Tint, behind: Rgb) -> Ink {
         const BRIGHTNESS_OF_PLAIN_LIGHT: [f64; 3] = [0.2126, 0.7152, 0.0722];
 
         let light = plain_light_of(Rgba::from(behind));
@@ -439,6 +452,7 @@ impl<'a> Drawing<'_, 'a> {
             family: family(&lettered.family),
             pixels: pixels_of(lettered.points, scale),
             weight: lettered.weight,
+            is_slanted: false,
             features: lettered.features.clone(),
         };
 

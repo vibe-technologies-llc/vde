@@ -499,6 +499,18 @@ pub fn of_a_place(path: PathBuf, is_a_favourite: bool) -> Menu {
     std::iter::once(opened).chain(kept).collect()
 }
 
+pub fn of_the_bin(path: PathBuf, is_full: bool) -> Menu {
+    let emptied = is_full.then(|| {
+        vec![entry(
+            Icon::Trash,
+            words::menu_empty_bin_more(),
+            Message::Do(Deed::EmptyTheBin),
+        )]
+    });
+
+    of_a_place(path, false).into_iter().chain(emptied).collect()
+}
+
 pub fn of_a_drive(drive: &Drive) -> Menu {
     let plug = |icon, text: &str, plug| entry(icon, text, Message::Plug(plug));
     let mut opened = vec![plug(Icon::Open, common::open(), Plug::Open(drive.clone()))];

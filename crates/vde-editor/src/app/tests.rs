@@ -318,12 +318,15 @@ fn closing_what_was_not_saved_asks_first() {
     trial.typed("new ");
     trial.say(Message::CloseTheTab);
 
+    let asked = trial.editor.dialog().expect("a dialog asks");
+
     assert_eq!(trial.editor.closing, Some(trial.editor.focused()));
     assert!(!trial.is_closed());
 
-    trial.say(Message::DoNotClose);
+    trial.say(asked.closed);
 
     assert_eq!(trial.editor.closing, None);
+    assert!(trial.editor.dialog().is_none());
     assert_eq!(trial.text(), "new kept");
 
     trial.say(Message::CloseTheTab);
@@ -827,7 +830,7 @@ fn tabs_or_spaces_are_taken_from_the_file_and_changed_by_hand() {
     );
     assert!(matches!(
         kept.try_recv(),
-        Ok(Keep::Settings(choice)) if choice.tab_width == 8 && !choice.uses_spaces
+        Ok(Keep::Settings { now: choice, .. }) if choice.tab_width == 8 && !choice.uses_spaces
     ));
 
     let mut settings = Settings::default();

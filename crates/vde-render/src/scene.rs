@@ -1,8 +1,10 @@
+use std::collections::HashMap;
+
 use vde_color::{Described, Stored};
 use vde_core::{Rect, Rgba, Seen, Size};
 use vde_widgets::Shape;
 
-use crate::picture::Picture;
+use crate::{cells::PlacedCells, picture::Picture};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Quad {
@@ -80,6 +82,7 @@ pub struct Scene {
     pub framed: Option<Framed>,
     items: Vec<Item>,
     round: Option<Round>,
+    cells: HashMap<usize, PlacedCells>,
 }
 
 impl Scene {
@@ -122,6 +125,14 @@ impl Scene {
         if !sketched.shapes.is_empty() {
             self.items.push(Item::Sketched(sketched));
         }
+    }
+
+    pub fn cells(&mut self, placed: PlacedCells) {
+        self.cells.insert(placed.place.picture().number(), placed);
+    }
+
+    pub const fn placed_cells(&self) -> &HashMap<usize, PlacedCells> {
+        &self.cells
     }
 
     pub fn items(&self) -> &[Item] {

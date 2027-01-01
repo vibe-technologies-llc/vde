@@ -498,12 +498,21 @@ fn row_of(page: &SystemSecurity, hardening: Hardening, stance: Option<&Stance>) 
         .then_some(Message::SystemSecurity(Asked::Do(HardeningErrand::Reset(
             hardening,
         ))));
-    let element = Element::setting(name, &about, control(hardening, stance, shown), reset);
+    let element = Element::setting(
+        name,
+        &about,
+        control(hardening, stance, (shown, wanted.is_some())),
+        reset,
+    );
 
     Row::of(name, &about, element)
 }
 
-fn control(hardening: Hardening, stance: &Stance, shown: Option<i64>) -> Setting<Message> {
+fn control(
+    hardening: Hardening,
+    stance: &Stance,
+    (shown, is_awaited): (Option<i64>, bool),
+) -> Setting<Message> {
     let text = shown.map_or_else(
         || words::hardening_unknown().to_owned(),
         |value| said::value(hardening, value),
@@ -525,9 +534,12 @@ fn control(hardening: Hardening, stance: &Stance, shown: Option<i64>) -> Setting
             weaker
         };
 
-        return Setting::Switch {
-            is_on,
-            turned: chooses(other),
+        let turned = chooses(other);
+
+        return if is_awaited {
+            Setting::Turning { is_on, turned }
+        } else {
+            Setting::Switch { is_on, turned }
         };
     }
 

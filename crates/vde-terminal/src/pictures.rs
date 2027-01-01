@@ -1,0 +1,81 @@
+use std::{
+    fs::{self, File},
+    path::Path,
+    thread,
+    time::{Duration, Instant},
+};
+
+use vde_picture::write_a_png;
+use vde_toolkit::{Offscreen, OwnAsked, config::Settings, render::Renderer, theme::Appearance};
+
+use crate::{
+    app::{Message, Terminals},
+    asked::Start,
+};
+
+const INTO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/look/terminal");
+const SHOWN: &str = r#"
+printf '\033[1;34m~/lake\033[0m \033[35mmain\033[0m \033[32m❯\033[0m ls --color\r\n'
+printf '\033[1;34mboats\033[0m  \033[32mferry.sh\033[0m  timetable.txt\r\n'
+printf 'plain \033[1mbold\033[0m \033[3mitalic\033[0m \033[2mdim\033[0m \033[7minverse\033[0m '
+printf '\033[4monce\033[0m \033[4:2mtwice\033[0m \033[4:3mwavy\033[0m \033[9mstruck\033[0m\r\n'
+for n in 0 1 2 3 4 5 6 7; do printf "\033[4${n}m  \033[10${n}m  \033[0m"; done; printf '\r\n'
+printf '╭────────┬───────╮\r\n│ 湖の北岸│ 👋🏽 🇵🇱 │\r\n╰────────┴───────╯\r\n'
+printf '▁▂▃▄▅▆▇█ ░▒▓ ⠋⠙⠹ \r\n'
+printf '\033[32m❯\033[0m '
+read word
+"#;
+
+fn drawn(name: &str, settings: &Settings, asked: Option<Message>) {
+    fs::create_dir_all(INTO).unwrap();
+
+    let start = Start {
+        folder: None,
+        command: ["/bin/sh", "-c", SHOWN].map(Into::into).to_vec(),
+    };
+    let renderer = Renderer::open_to_draw().unwrap();
+    let measure = Offscreen::<Terminals>::measure_of(&renderer, settings);
+
+    let mut window = Offscreen::of(Terminals::starting(start), settings, measure);
+    let begun = Instant::now();
+
+    window.is_sized(760, 420);
+
+    while begun.elapsed() < Duration::from_millis(600) {
+        window.hears_what_is_posted();
+        thread::sleep(Duration::from_millis(5));
+    }
+
+    if let Some(message) = asked {
+        window.says(message);
+        window.waits(Duration::from_secs(1));
+        window.hears_what_is_posted();
+    }
+
+    let pixels = window.pictured(&renderer).unwrap();
+    let into = Path::new(INTO).join(format!("{name}.png"));
+
+    write_a_png(&pixels, File::create(into).unwrap()).unwrap();
+}
+
+#[test]
+#[ignore = "draws pictures to look at"]
+fn the_terminal_is_drawn_to_be_looked_at() {
+    let light = Settings {
+        appearance: Appearance::Light,
+        ..Settings::default()
+    };
+    let mut chosen = Settings::default();
+
+    chosen.terminal.colours = Some("catppuccin-mocha".to_owned());
+    chosen.terminal.zoom = 140;
+
+    drawn("dark", &Settings::default(), None);
+    drawn("light", &light, None);
+    drawn("chosen", &chosen, Some(Message::SelectAll));
+    drawn(
+        "settings",
+        &Settings::default(),
+        Some(Message::Own(OwnAsked::Open)),
+    );
+}

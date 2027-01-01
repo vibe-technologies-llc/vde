@@ -14,7 +14,10 @@ use crate::{recent::Recent, remembered::Remembered, words};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Keep {
-    Settings(config::Editor),
+    Settings {
+        before: config::Editor,
+        now: config::Editor,
+    },
     Language {
         path: PathBuf,
         language: Option<Language>,
@@ -38,11 +41,13 @@ impl Keeper {
 
         thread::spawn(move || {
             while let Ok(first) = to_keep.recv() {
-                let mut editor = None;
+                let mut editor: Option<(config::Editor, config::Editor)> = None;
 
                 for keep in iter::once(first).chain(to_keep.try_iter()) {
                     match keep {
-                        Keep::Settings(latest) => editor = Some(latest),
+                        Keep::Settings { before, now } => {
+                            editor = Some((editor.map_or(before, |(first, _)| first), now));
+                        }
 
                         Keep::Language { path, language } => {
                             let Some(place) = &remembered_at else {
@@ -72,8 +77,11 @@ impl Keeper {
                     }
                 }
 
-                let kept =
-                    editor.map(|editor| Settings::change(|settings| settings.editor = editor));
+                let kept = editor.map(|(before, now)| {
+                    Settings::change(|settings| {
+                        settings.editor = with_what_changed(settings.editor, before, now);
+                    })
+                });
 
                 if let Some(Err(error)) = kept {
                     failed(words::this_not_kept(error));
@@ -91,5 +99,48 @@ impl Keeper {
 
     pub fn keep(&self, keep: Keep) -> bool {
         self.0.send(keep).is_ok()
+    }
+}
+
+fn with_what_changed(
+    kept: config::Editor,
+    before: config::Editor,
+    now: config::Editor,
+) -> config::Editor {
+    fn newest<T: PartialEq>(kept: T, before: &T, now: T) -> T {
+        if now == *before { kept } else { now }
+    }
+
+    config::Editor {
+        wraps: newest(kept.wraps, &before.wraps, now.wraps),
+        is_numbered: newest(kept.is_numbered, &before.is_numbered, now.is_numbered),
+        zoom: newest(kept.zoom, &before.zoom, now.zoom),
+        tab_width: newest(kept.tab_width, &before.tab_width, now.tab_width),
+        uses_spaces: newest(kept.uses_spaces, &before.uses_spaces, now.uses_spaces),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use vde_toolkit::config;
+
+    use super::with_what_changed;
+
+    #[test]
+    fn a_window_that_knows_an_older_size_does_not_take_back_the_new_one() {
+        let usual = config::Editor::default();
+        let larger = config::Editor { zoom: 150, ..usual };
+        let wrapped = config::Editor {
+            wraps: !usual.wraps,
+            ..usual
+        };
+
+        assert_eq!(
+            with_what_changed(larger, usual, wrapped),
+            config::Editor {
+                zoom: 150,
+                ..wrapped
+            }
+        );
     }
 }

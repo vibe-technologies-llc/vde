@@ -51,6 +51,7 @@ members = [
     "crates/vde-portal",
     "crates/vde-programs",
     "crates/vde-protocol",
+    "crates/vde-pty",
     "crates/vde-reel",
     "crates/vde-render",
     "crates/vde-scenery",
@@ -69,12 +70,15 @@ members = [
     "crates/vde-supervisor",
     "crates/vde-syntax",
     "crates/vde-tasks",
+    "crates/vde-terminal",
     "crates/vde-text",
     "crates/vde-theme",
     "crates/vde-toolkit",
     "crates/vde-vault",
     "crates/vde-view",
     "crates/vde-vk",
+    "crates/vde-vt",
+    "crates/vde-vt-pictures",
     "crates/vde-wallpaper",
     "crates/vde-wallets",
     "crates/vde-wayland",
@@ -103,6 +107,7 @@ disallowed_types = "deny"
 argon2 = { version = "0.6.0", default-features = false, features = ["alloc", "zeroize"] }
 aes = { version = "0.9.4", default-features = false, features = ["zeroize"] }
 ash = { version = "0.38.0", default-features = false, features = ["loaded", "std"] }
+base64 = { version = "0.23.1", default-features = false, features = ["std"] }
 bitflags = { version = "2.13.4", default-features = false }
 blake3 = { version = "1.8.9", default-features = false, features = ["pure"] }
 bzip2 = "0.6.1"
@@ -155,12 +160,30 @@ parking_lot = { version = "0.13.0", default-features = false }
 postcard = { version = "1.2.0", default-features = false, features = ["use-std"] }
 png = { version = "0.18.1", default-features = false }
 pure-rust-locales = "0.8.2"
+pty-process = { version = "0.5.4", default-features = false }
 pulseaudio = { version = "0.3.2", default-features = false }
+regex = {
+    version = "1.13.2",
+    default-features = false,
+    features = ["perf", "std", "unicode-case", "unicode-perl"]
+}
 resvg = { version = "0.51.0", default-features = false }
 rustix = {
     version = "1.1.7",
     default-features = false,
-    features = ["event", "fs", "mount", "net", "pipe", "process", "std", "thread", "time"]
+    features = [
+        "event",
+        "fs",
+        "mount",
+        "net",
+        "pipe",
+        "process",
+        "std",
+        "system",
+        "termios",
+        "thread",
+        "time"
+    ]
 }
 ruzstd = { version = "0.9.1", default-features = false, features = ["hash", "std"] }
 seccompiler = { version = "0.5.0", default-features = false }
@@ -174,6 +197,7 @@ sevenz-rust2 = {
 sha1 = { version = "0.11.0", default-features = false, features = ["zeroize"] }
 sha2 = { version = "0.11.3", default-features = false }
 signal-hook = { version = "0.4.7", default-features = false }
+simdutf8 = { version = "0.1.5", default-features = false, features = ["std"] }
 smb2 = { version = "0.46.2", default-features = false, features = ["smol"] }
 smol = { version = "2.0.2", default-features = false }
 thiserror = { version = "2.0.30", default-features = false, features = ["std"] }
@@ -214,6 +238,7 @@ vde-packing = { version = "0.1.0", path = "crates/vde-packing" }
 vde-password = { version = "0.1.0", path = "crates/vde-password" }
 vde-picture = { version = "0.1.0", path = "crates/vde-picture" }
 vde-programs = { version = "0.1.0", path = "crates/vde-programs" }
+vde-pty = { version = "0.1.0", path = "crates/vde-pty" }
 vde-protocol = { version = "0.1.0", path = "crates/vde-protocol" }
 vde-reel = { version = "0.1.0", path = "crates/vde-reel" }
 vde-render = { version = "0.1.0", path = "crates/vde-render" }
@@ -232,6 +257,8 @@ vde-theme = { version = "0.1.0", path = "crates/vde-theme" }
 vde-toolkit = { version = "0.1.0", path = "crates/vde-toolkit" }
 vde-vault = { version = "0.1.0", path = "crates/vde-vault" }
 vde-vk = { version = "0.1.0", path = "crates/vde-vk" }
+vde-vt = { version = "0.1.0", path = "crates/vde-vt" }
+vde-vt-pictures = { version = "0.1.0", path = "crates/vde-vt-pictures" }
 vde-wallets = { version = "0.1.0", path = "crates/vde-wallets" }
 vde-wayland = { version = "0.1.0", path = "crates/vde-wayland" }
 vde-widgets = { version = "0.1.0", path = "crates/vde-widgets" }
@@ -283,6 +310,12 @@ opt-level = 2
 
 [profile.dev.package.vde-view]
 opt-level = 2
+
+[profile.dev.package.vde-vt]
+opt-level = 1
+
+[profile.dev.package.vde-vt-pictures]
+opt-level = 1
 
 [profile.release]
 opt-level = 3

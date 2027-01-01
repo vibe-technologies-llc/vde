@@ -157,6 +157,19 @@ impl Bin {
         }
     }
 
+    pub fn holds_something(&self) -> bool {
+        let holds = |folder: &Path| fs::read_dir(folder).is_ok_and(|mut all| all.next().is_some());
+
+        let holds_on_a_drive = || {
+            Mounts::now()
+                .that_answer()
+                .flat_map(|top| self.on_the_drive(top))
+                .any(|lies| holds(&lies.files))
+        };
+
+        holds(&self.files()) || self.is_one_with_those_of_drives() && holds_on_a_drive()
+    }
+
     pub(crate) fn is_one_with_those_of_drives(&self) -> bool {
         matches!(self.place, Place::Own { .. })
     }

@@ -89,7 +89,7 @@ pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {
     let mut layouts: Vec<Row> = used
         .iter()
         .enumerate()
-        .map(|(place, used)| row_of(place, used, &app.choices.layouts))
+        .map(|(place, one)| row_of(place, one, used.len() > 1, &app.choices.layouts))
         .collect();
     let of_the_machine = if used.is_empty() {
         words::keyboard_of_machine()
@@ -183,17 +183,19 @@ pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {
     sheet.group(words::clipboard(), clipboard);
 }
 
-fn row_of(place: usize, used: &(String, String), known: &[Layout]) -> Row {
-    let name = name_of(used, known);
-    let remove = Change::by(move |settings| {
+fn without(place: usize) -> Change {
+    Change::by(move |settings| {
         let mut used = settings.keyboard.layouts();
 
-        if place < used.len() {
+        if used.len() > 1 && place < used.len() {
             used.remove(place);
+            use_these(&mut settings.keyboard, &used);
         }
+    })
+}
 
-        use_these(&mut settings.keyboard, &used);
-    });
+fn row_of(place: usize, used: &(String, String), can_be_removed: bool, known: &[Layout]) -> Row {
+    let name = name_of(used, known);
     let first = Change::by(move |settings| {
         let mut used = settings.keyboard.layouts();
 
@@ -212,7 +214,14 @@ fn row_of(place: usize, used: &(String, String), known: &[Layout]) -> Row {
         ));
     }
 
-    parts.push(Element::icon(Icon::Trash, Some(remove.into())).told(words::take_it_away()));
+    let told = if can_be_removed {
+        words::take_it_away()
+    } else {
+        words::keyboard_last_layout()
+    };
+    let remove = can_be_removed.then(|| without(place).into());
+
+    parts.push(Element::icon(Icon::Trash, remove).told(told));
     Row::of(&name, words::keyboard_layout_search(), Element::row(parts))
 }
 
@@ -257,7 +266,29 @@ fn option(
 mod tests {
     use vde_config::{Layout, Settings};
 
-    use super::{added, first};
+    use super::{added, first, row_of, without};
+    use crate::words;
+
+    #[test]
+    fn the_last_layout_stays_and_its_button_says_why() {
+        let mut settings = Settings::default();
+
+        settings.keyboard.layout = Some("us,pl".to_owned());
+        without(1).make(&mut settings);
+
+        assert_eq!(settings.keyboard.layout.as_deref(), Some("us"));
+
+        without(0).make(&mut settings);
+
+        assert_eq!(settings.keyboard.layout.as_deref(), Some("us"));
+
+        let layout = ("us".to_owned(), String::new());
+        let last = format!("{:?}", row_of(0, &layout, false, &[]).element);
+        let one_of_two = format!("{:?}", row_of(0, &layout, true, &[]).element);
+
+        assert!(last.contains(words::keyboard_last_layout()));
+        assert!(one_of_two.contains(words::take_it_away()));
+    }
 
     #[test]
     fn layouts_are_listed_by_name_and_added_with_their_variant() {

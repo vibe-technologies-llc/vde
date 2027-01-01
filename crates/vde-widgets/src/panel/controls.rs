@@ -18,6 +18,32 @@ pub struct Style {
     pub is_slid: bool,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Touch {
+    #[default]
+    Rest,
+    Pointed,
+    Held,
+}
+
+impl Touch {
+    pub const fn of(is_pointed: bool) -> Self {
+        if is_pointed {
+            Self::Pointed
+        } else {
+            Self::Rest
+        }
+    }
+
+    const fn is_near(self) -> bool {
+        !matches!(self, Self::Rest)
+    }
+
+    const fn is_held(self) -> bool {
+        matches!(self, Self::Held)
+    }
+}
+
 impl Style {
     pub fn of(wear: &Wear, measure: &Measure) -> Self {
         Self {
@@ -63,6 +89,36 @@ impl ChoiceBar {
             colour,
             rect,
             inset,
+        }
+    }
+
+    pub fn lit(
+        &self,
+        (key, place): (&str, usize),
+        part: Rect,
+        touch: Touch,
+        on: &mut Sketch<'_>,
+    ) -> Rgb {
+        const POINTED: f32 = 0.09;
+        const HELD: f32 = 0.18;
+
+        let at = self.marked(part);
+        let over = mixed(self.colour, on.wear.text, POINTED);
+        let pushed = mixed(self.colour, on.wear.text, HELD);
+
+        on.glow(("part", key, place), at, over, self.radius, touch.is_near());
+        on.glow(
+            ("held part", key, place),
+            at,
+            pushed,
+            self.radius,
+            touch.is_held(),
+        );
+
+        match touch {
+            Touch::Rest => self.colour,
+            Touch::Pointed => over,
+            Touch::Held => pushed,
         }
     }
 
@@ -118,6 +174,60 @@ fn thumb_of(key: &str) -> Glider {
     Glider::Of(named(("thumb", key)))
 }
 
+fn light_around(key: &str, rect: Rect, colour: Rgb, touch: Touch, on: &mut Sketch<'_>) {
+    const POINTED: f32 = 0.24;
+    const HELD: f32 = 0.2;
+
+    let lights = [
+        ("around", POINTED, touch.is_near()),
+        ("held around", HELD, touch.is_held()),
+    ];
+
+    for (part, seen_by, is_on) in lights {
+        on.moving(Moving::Glow {
+            who: named((part, key)),
+            rect,
+            tint: Tint::solid(colour).faded(seen_by),
+            radius: rect.height / 2.0,
+            is_on,
+        });
+    }
+}
+
+fn light_over(
+    key: &str,
+    (rect, radius): (Rect, f32),
+    (ground, ink): (Rgb, Rgb),
+    touch: Touch,
+    on: &mut Sketch<'_>,
+) {
+    const POINTED: f32 = 0.14;
+    const HELD: f32 = 0.12;
+    const LIGHT_IS_SEEN_BY: f32 = 0.4;
+
+    let brightness =
+        |colour: Rgb| u16::from(colour.red) + u16::from(colour.green) + u16::from(colour.blue);
+    let share = if brightness(ink) > brightness(ground) {
+        LIGHT_IS_SEEN_BY
+    } else {
+        1.0
+    };
+    let lights = [
+        ("lit", POINTED * share, touch.is_near()),
+        ("held", HELD * share, touch.is_held()),
+    ];
+
+    for (part, seen_by, is_on) in lights {
+        on.moving(Moving::Glow {
+            who: named((part, key)),
+            rect,
+            tint: Tint::solid(ink).faded(seen_by),
+            radius,
+            is_on,
+        });
+    }
+}
+
 pub fn draw_undo(key: &str, rect: Rect, ground: Rgb, is_pointed: bool, on: &mut Sketch<'_>) {
     draw_a_sign_before((key, Icon::Undo), rect, ground, is_pointed, on);
 }
@@ -129,15 +239,45 @@ pub fn draw_a_sign_before(
     is_pointed: bool,
     on: &mut Sketch<'_>,
 ) {
+    draw_a_touched_sign_before((key, icon), rect, ground, Touch::of(is_pointed), on);
+}
+
+pub fn draw_a_touched_sign_before(
+    (key, icon): (&str, Icon),
+    rect: Rect,
+    ground: Rgb,
+    touch: Touch,
+    on: &mut Sketch<'_>,
+) {
+    const POINTED: f32 = 0.14;
+    const HELD: f32 = 0.24;
+    const SIDE: f32 = 13.0;
+    const DIPS_BY: f32 = 2.0;
+
     let wear = *on.wear;
-    let (behind, colour) = if is_pointed {
-        (mixed(ground, wear.text, 0.14), wear.text)
+    let over = mixed(ground, wear.text, POINTED);
+    let pushed = mixed(ground, wear.text, HELD);
+
+    let (behind, colour) = match touch {
+        Touch::Rest => (ground, wear.faint),
+        Touch::Pointed => (over, wear.text),
+        Touch::Held => (pushed, wear.text),
+    };
+    let side = if touch.is_held() {
+        SIDE - DIPS_BY
     } else {
-        (ground, wear.faint)
+        SIDE
     };
 
-    on.glow(("undo", key), rect, behind, on.of(6.0), is_pointed);
-    on.icon_within(rect, 13.0, icon, colour, behind);
+    on.glow(("undo", key), rect, over, on.of(6.0), touch.is_near());
+    on.glow(
+        ("held undo", key),
+        rect,
+        pushed,
+        on.of(6.0),
+        touch.is_held(),
+    );
+    on.icon_within(rect, side, icon, colour, behind);
 }
 
 pub fn draw_control(
@@ -151,7 +291,9 @@ pub fn draw_control(
     let rect = item.control;
 
     match &field.control {
-        Control::Switch { is_on, .. } => draw_switch(&field.key, *is_on, rect, on),
+        Control::Switch { is_on, .. } => {
+            draw_a_touched_switch(&field.key, *is_on, rect, Touch::of(hover.is_some()), on);
+        }
 
         Control::Choice(..) | Control::Kinds(..) | Control::Ticks(_) => draw_choice(
             &field.key,
@@ -195,7 +337,20 @@ pub fn draw_control(
 
             let typed = number_typed(field, doing);
 
-            draw_slider(&field.key, number, rect, typed.is_none(), style, on);
+            let touch = if style.is_slid {
+                Touch::Held
+            } else {
+                Touch::of(hover.is_some())
+            };
+
+            draw_a_touched_slider(
+                (&field.key, number),
+                rect,
+                typed.is_none(),
+                style,
+                touch,
+                on,
+            );
 
             if let Some(typed) = typed {
                 draw_a_number_typed(typed, value, style, on);
@@ -427,24 +582,49 @@ pub fn draw_bound(
 }
 
 pub fn draw_switch(key: &str, is_on: bool, rect: Rect, on: &mut Sketch<'_>) {
+    draw_a_touched_switch(key, is_on, rect, Touch::Rest, on);
+}
+
+pub fn draw_a_touched_switch(
+    key: &str,
+    is_on: bool,
+    rect: Rect,
+    touch: Touch,
+    on: &mut Sketch<'_>,
+) {
+    const AROUND: f32 = 3.0;
+    const STRETCHES_BY: f32 = 3.0;
+
     let wear = *on.wear;
     let gap = on.of(3.0);
     let side = rect.height - 2.0 * gap;
+    let long = if touch.is_held() {
+        side + on.of(STRETCHES_BY)
+    } else {
+        side
+    };
 
     let knob = if is_on { wear.on_accent } else { wear.ground };
     let left = if is_on {
-        rect.right() - gap - side
+        rect.right() - gap - long
     } else {
         rect.x + gap
     };
     let round = rect.height / 2.0;
+    let (ground, ink) = if is_on {
+        (wear.accent, wear.on_accent)
+    } else {
+        (wear.off, wear.text)
+    };
 
+    light_around(key, rect.inset(-on.of(AROUND)), ground, touch, on);
     on.fill(rect, wear.off, round);
     on.glow(("track", key), rect, wear.accent, round, is_on);
+    light_over(key, (rect, round), (ground, ink), touch, on);
     on.gliding(
         thumb_of(key),
         Along::Across,
-        Rect::new(left, rect.y + gap, side, side),
+        Rect::new(left, rect.y + gap, long, side),
         knob,
         side / 2.0,
     );
@@ -471,18 +651,35 @@ pub fn draw_choice_in(
     style: &Style,
     on: &mut Sketch<'_>,
 ) {
+    let touched = pointed.map(|place| (place, Touch::Pointed));
+
+    draw_a_touched_choice(key, (names, chosen), (rect, parts), touched, style, on);
+}
+
+pub fn draw_a_touched_choice(
+    key: &str,
+    (names, chosen): (&[&str], Option<usize>),
+    (rect, parts): (Rect, &[Rect]),
+    touched: Option<(usize, Touch)>,
+    style: &Style,
+    on: &mut Sketch<'_>,
+) {
     let wear = *on.wear;
     let track = ChoiceBar::below(rect, style, on);
     let thumb = thumb_of(key);
 
     for (place, (name, part)) in names.iter().zip(parts).enumerate() {
-        let ink = if pointed == Some(place) {
+        let touch = touched
+            .filter(|(at, _)| *at == place && chosen != Some(place))
+            .map_or(Touch::Rest, |(_, touch)| touch);
+        let behind = track.lit((key, place), *part, touch, on);
+        let ink = if touch.is_near() {
             wear.text
         } else {
             wear.faint
         };
 
-        on.middle(*part, name, Ink::of(ink, track.colour).small());
+        on.middle(*part, name, Ink::of(ink, behind).small());
     }
 
     let Some(chosen) = chosen else {
@@ -511,6 +708,29 @@ pub fn draw_slider(
     style: &Style,
     on: &mut Sketch<'_>,
 ) {
+    let touch = if style.is_slid {
+        Touch::Held
+    } else {
+        Touch::Rest
+    };
+
+    draw_a_touched_slider((key, number), rect, has_its_value, style, touch, on);
+}
+
+pub fn light_around_a_knob(key: &str, knob: Rect, colour: Rgb, touch: Touch, on: &mut Sketch<'_>) {
+    const AROUND: f32 = 5.0;
+
+    light_around(key, knob.inset(-on.of(AROUND)), colour, touch, on);
+}
+
+pub fn draw_a_touched_slider(
+    (key, number): (&str, &Number),
+    rect: Rect,
+    has_its_value: bool,
+    style: &Style,
+    touch: Touch,
+    on: &mut Sketch<'_>,
+) {
     let wear = *on.wear;
     let track = track_of(rect, on.measure);
     let share = number.share();
@@ -527,6 +747,7 @@ pub fn draw_slider(
     );
 
     on.fill(track, wear.off, round);
+    light_around_a_knob(key, knob, wear.accent, touch, on);
 
     let filled = Rect {
         width: done,

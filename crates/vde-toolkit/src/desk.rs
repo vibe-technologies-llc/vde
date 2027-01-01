@@ -322,6 +322,14 @@ impl<M> Desk<M> {
         self.wishes.push(Wish::Paste);
     }
 
+    pub fn copy_as_primary(&mut self, text: impl Into<String>) {
+        self.wishes.push(Wish::CopyPrimary(text.into()));
+    }
+
+    pub fn paste_the_primary(&mut self) {
+        self.wishes.push(Wish::PastePrimary);
+    }
+
     pub fn copy_a_secret(&mut self, secret: Secret) {
         self.wishes.push(Wish::CopySecret(secret));
     }

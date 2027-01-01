@@ -9,12 +9,16 @@ use vde_dates::Dates;
 use vde_theme::Appearance;
 use vde_toolkit::{
     App, Area, Branch, Button, Calendar, Canvas, Cell, Choice, Chosen, Column, Command, Crumb,
-    Desk, Dialog, Drawn, Element, Face, Fold, Folded, Footed, Gathered, Greeting, Ground, Guest,
-    Head, Item, Line, Many, Mixer, MixerPart, Offer, Offers, PasswordPill, Pick, Picks, Piece,
-    Ruled, Said, SecretTyping, Setting, Sign, Stepper, Stroke, Swatch, Tag, Ticked, Tone, Tried,
-    Way, Wide, Word,
+    Desk, Dialog, Drawn, Element, Face, Fold, Folded, Footed, Gathered, Greeting, Grid, GridScroll,
+    Ground, Guest, Head, Item, Line, Many, Mixer, MixerPart, Offer, Offers, PasswordPill, Pick,
+    Picks, Piece, Ruled, Said, SecretTyping, Setting, Sign, Stepper, Stroke, Swatch, Tag, Ticked,
+    Tone, Tried, Way, Wide, Word,
     document::{Action, Document},
-    widgets::{Icon, Number, Question},
+    render::{
+        CellCursor, CellCursorShape, CellLetter, CellLine, CellPlace, CellRow, CellText, Cells,
+        Underlined,
+    },
+    widgets::{Icon, Lettered, Number, POINTS_OF_A_CELL, Question},
 };
 
 const MANY: usize = 14;
@@ -48,6 +52,7 @@ struct Gallery {
     day: Date,
     mixer: Mixer,
     copies: f64,
+    screen: CellPlace,
 }
 
 #[derive(Clone, Debug)]
@@ -82,6 +87,7 @@ enum Message {
     Mix(MixerPart, Stroke),
     Written(String),
     Copies(f64),
+    Screen,
 }
 
 impl Gallery {
@@ -385,6 +391,60 @@ impl Gallery {
         )
     }
 
+    fn letters(&self) -> Element<Message> {
+        const GROUND: Rgb = Rgb::new(24, 24, 27);
+        const TEXT: Rgb = Rgb::new(228, 228, 231);
+
+        let rows = [
+            ("╭──────────────╮", Underlined::Not),
+            ("│ ▁▂▃▄▅▆▇█ ░▒▓ │", Underlined::Not),
+            ("╰──────────────╯", Underlined::Not),
+            ("underlined once", Underlined::Once),
+            ("or with a wave", Underlined::Wavy),
+        ]
+        .map(|(text, underlined)| written(text, TEXT, GROUND, underlined));
+
+        Element::Grid(Box::new(Grid {
+            key: "letters".to_owned(),
+            name: "Letters in a grid".to_owned(),
+            place: self.screen.clone(),
+            cells: Rc::new(Cells {
+                rows: rows.to_vec(),
+                columns: 40,
+                lettered: Lettered {
+                    family: Arc::from(""),
+                    points: POINTS_OF_A_CELL,
+                    weight: 400,
+                    bold_weight: 700,
+                    bold: None,
+                    features: Arc::default(),
+                    letter_spacing: 0.0,
+                    line_spacing: 0.0,
+                    joins: false,
+                },
+                shift: 0.0,
+                cursor: Some(CellCursor {
+                    row: 4,
+                    columns: 15..16,
+                    shape: CellCursorShape::Beam,
+                    colour: TEXT,
+                    letter: GROUND,
+                }),
+                pictures: Vec::new(),
+            }),
+            ground: GROUND,
+            around: 8.0,
+            tall: Some(120.0),
+            scroll: GridScroll::default(),
+            takes_the_keys: false,
+            takes_the_pointer: false,
+            follows_the_pointer: false,
+            pointer: "text",
+            said: Rc::new(|_| Message::Screen),
+            menu: None,
+        }))
+    }
+
     fn time(&self) -> Setting<Message> {
         let minutes = (19 * 60 + 15 * self.quarters).rem_euclid(24 * 60);
 
@@ -499,6 +559,35 @@ impl Gallery {
             refusal.into(),
         ]
     }
+}
+
+fn written(text: &str, colour: Rgb, behind: Rgb, underlined: Underlined) -> Arc<CellRow> {
+    let columns = 0..text.chars().count() as u16;
+
+    Arc::new(CellRow {
+        letters: columns
+            .clone()
+            .zip(text.chars())
+            .filter(|(_, letter)| *letter != ' ')
+            .map(|(column, letter)| CellLetter {
+                columns: column..column + 1,
+                text: CellText::Letter(letter),
+                colour,
+                behind,
+                is_bold: false,
+                is_slanted: false,
+                has_room_beside: false,
+            })
+            .collect(),
+        lines: vec![CellLine {
+            columns,
+            colour,
+            underlined,
+            is_struck: false,
+            is_overlined: false,
+        }],
+        ..CellRow::default()
+    })
 }
 
 fn shades() -> Picture {
@@ -653,6 +742,15 @@ impl App for Gallery {
             Element::lines("notes", self.notes.snapshot(), 96.0, Message::Notes),
             Element::card(Element::column(vec![
                 Element::switch("A switch", self.is_on, Message::Turn),
+                Element::setting(
+                    "A switch that waits for an answer",
+                    "Turning on…",
+                    Setting::Turning {
+                        is_on: true,
+                        turned: Message::Greet,
+                    },
+                    None,
+                ),
                 look,
                 level,
                 Element::setting("A time", "", self.time(), None),
@@ -713,6 +811,8 @@ impl App for Gallery {
                 hand: vde_toolkit::Hand::Draws(Rc::new(Message::Stroke)),
                 gives: None,
             }),
+            Element::heading("Letters in a grid, as a terminal shows them"),
+            self.letters(),
             Element::heading("Many of which some are chosen"),
             self.many(),
             Element::Progress(level_drawn),
@@ -833,6 +933,7 @@ impl App for Gallery {
             }
 
             Message::Copies(copies) => self.copies = copies,
+            Message::Screen => {}
 
             Message::Written(text) => {
                 self.mixer.write(text);
@@ -907,6 +1008,7 @@ fn main() -> ExitCode {
             day: date(2027, 1, 14),
             mixer: Mixer::default(),
             copies: 2.0,
+            screen: CellPlace::new(),
         }),
     )
 }

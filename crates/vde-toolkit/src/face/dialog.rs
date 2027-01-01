@@ -232,6 +232,7 @@ impl<A: App> Face<A> {
                 is_adrift: false,
                 shows_live_windows: false,
                 peeked: None,
+                marked: self.marked(),
                 is_heard: self.is_heard,
                 fields: &self.fields,
                 editors: &self.editors,

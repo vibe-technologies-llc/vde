@@ -88,6 +88,10 @@ impl OwnSettings {
         }
     }
 
+    pub const fn now(&self) -> &Settings {
+        &self.settings
+    }
+
     pub const fn tab(&self) -> SettingsTab {
         self.tab
     }
@@ -366,21 +370,36 @@ impl<M: From<OwnAsked> + From<Change> + Clone + 'static> Rows<'_, M> {
     }
 
     pub fn text_size(&self) -> Row<M> {
+        let share = self.own.settings.text_of(&self.own.program).share();
+
+        self.of_a_size(words::text_size(), share, |own| &mut own.text_size)
+    }
+
+    pub fn fixed_text_size(&self) -> Row<M> {
+        let share = self.own.settings.text_of(&self.own.program).fixed_share();
+
+        self.of_a_size(words::fixed_text_size(), share, |own| {
+            &mut own.fixed_text_size
+        })
+    }
+
+    fn of_a_size(
+        &self,
+        name: &str,
+        share: f64,
+        size: fn(&mut OwnText) -> &mut Option<f64>,
+    ) -> Row<M> {
         let own = self.own;
-        let value = own.settings.text_of(&own.program).share() * POINTS;
-        let undo = own
-            .own()
-            .text_size
-            .map(|_| own.of_the_text(|own| own.text_size = None));
+        let undo = size(&mut own.own()).map(|_| own.of_the_text(move |own| *size(own) = None));
         let program = own.program.clone();
 
         Sheet::slid(
-            (words::text_size(), as_or_unlike_the_desktop(undo.is_some())),
-            (value, Reach::OF_LETTERS),
+            (name, as_or_unlike_the_desktop(undo.is_some())),
+            (share * POINTS, Reach::OF_LETTERS),
             undo,
             move |points| {
                 in_the_text_of(program.clone(), move |own| {
-                    own.text_size = Some(points / POINTS);
+                    *size(own) = Some(points / POINTS);
                 })
             },
         )

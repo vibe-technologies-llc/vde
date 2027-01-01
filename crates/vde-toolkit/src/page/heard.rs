@@ -126,9 +126,10 @@ impl<M: Clone> Pen<'_, '_, M> {
         let row = |text: &str| Node::of(named((who, "row")), Role::Label).named(text);
 
         match control {
-            Setting::Switch { is_on, .. } => self.call(who, || {
-                Label::of(Role::Switch, name).about(about).turned(*is_on)
-            }),
+            Setting::Switch { is_on, .. } | Setting::Turning { is_on, .. } => self
+                .call(who, || {
+                    Label::of(Role::Switch, name).about(about).turned(*is_on)
+                }),
 
             Setting::Choice { options, .. } => self.call(who, || {
                 label().of_choices(options.iter().map(|(option, _)| option.as_str()))

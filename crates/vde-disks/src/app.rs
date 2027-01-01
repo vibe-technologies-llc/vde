@@ -15,7 +15,7 @@ use crate::{
     asking::{Asks, Erase, Erasing},
     bench::{BENCH, Errand, Finished, Outcome, Seen, Underway},
     history::History,
-    naming::{part_called, told_of_an_error, told_of_the_end},
+    naming::{part_called, told_of_an_errand, told_of_an_error, told_of_the_end},
     view, words,
 };
 
@@ -122,6 +122,16 @@ impl Disks {
 
     pub fn is_busy(&self, disk: &Disk) -> bool {
         self.underway_on(disk).next().is_some()
+    }
+
+    pub fn turns_what_begins_at_start(&self, disk: &Disk, part: &Part, wanted: bool) -> bool {
+        let asked = told_of_an_errand(&Errand::Does(Deed::BeginsAtStart(
+            Box::new(part.clone()),
+            wanted,
+        )));
+
+        self.underway_on(disk)
+            .any(|underway| underway.what == asked)
     }
 
     pub fn is_an_image(&self, disk: &Disk) -> bool {

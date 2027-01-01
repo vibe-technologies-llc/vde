@@ -59,9 +59,6 @@ impl<M: Clone> Pen<'_, '_, M> {
         let wear = *self.on.wear;
         let who = who_of_an_area(&area.key);
         let can_be_pressed = area.means.is_some() || area.menu.is_some();
-        let is_pointed = can_be_pressed && self.is_pointed(rect);
-
-        let is_held = is_pointed && self.look.held == Some(who);
         let radius = self.on.of(match area.ground {
             Ground::Clear => RADIUS + 1.0,
             Ground::Bar | Ground::Ruled(_) => 0.0,
@@ -75,11 +72,7 @@ impl<M: Clone> Pen<'_, '_, M> {
         } else {
             ground_of(area.ground, &wear, self.behind)
         };
-        let over = if rest == wear.raised {
-            mixed(rest, wear.text, 0.06)
-        } else {
-            mixed(rest, wear.text, 0.07)
-        };
+        let over = mixed(rest, wear.text, 0.07);
 
         let filled = if matches!(
             area.ground,
@@ -96,34 +89,15 @@ impl<M: Clone> Pen<'_, '_, M> {
             rect
         };
 
-        let behind = if is_held {
-            mixed(rest, wear.text, 0.13)
-        } else if is_pointed && !area.is_chosen {
-            over
-        } else {
-            rest
-        };
-
         if rest != self.behind || area.ground == Ground::Ruled(Ruled::Page) {
             self.on.fill(filled, rest, radius);
         }
 
-        if can_be_pressed {
-            self.on.glow(
-                ("area", who),
-                filled,
-                over,
-                radius,
-                is_pointed && !area.is_chosen,
-            );
-        }
-
-        if can_be_pressed {
-            let held = mixed(rest, wear.text, 0.13);
-
-            self.on
-                .glow(("held area", who), filled, held, radius, is_held);
-        }
+        let behind = if can_be_pressed {
+            self.light(who, filled, (rest, over), radius, true)
+        } else {
+            rest
+        };
 
         let edge_of_the_line = match area.ground {
             Ground::Ruled(Ruled::Written) => Some(wear.accent),
@@ -216,9 +190,11 @@ fn ends_with_a_button_on_a_ground<M>(area: &Area<M>) -> bool {
     is_on_a_ground && ends_with_a_button(&area.inner)
 }
 
-fn ends_with_a_button<M>(element: &Element<M>) -> bool {
+pub(super) fn ends_with_a_button<M>(element: &Element<M>) -> bool {
     match element {
         Element::Button(_) => true,
+        Element::Around(room, inner) => room.after == 0.0 && ends_with_a_button(inner),
+        Element::Several(Way::Down, all) => all.last().is_some_and(ends_with_a_button),
         Element::Area(area) => area.ground == Ground::Button,
 
         Element::Several(Way::Across | Way::Beside, all) => {
@@ -259,8 +235,22 @@ pub fn tall_of_an_area<M>(area: &Area<M>, width: f32, measure: &Measure) -> f32 
 
 #[cfg(test)]
 mod tests {
-    use super::ends_with_a_button_on_a_ground;
+    use super::{ends_with_a_button, ends_with_a_button_on_a_ground};
     use crate::element::{Area, Element, Ground};
+
+    #[test]
+    fn a_foot_ends_with_a_button_when_its_last_row_does_and_leaves_no_room_after_it() {
+        let told = || Element::text("130 GB free");
+        let button = || Element::button("Empty trash", 0);
+
+        let row = || Element::row(vec![told(), Element::Spread, button()]);
+
+        assert!(ends_with_a_button(&Element::column(vec![told(), row()])));
+        assert!(!ends_with_a_button(&Element::column(vec![row(), told()])));
+        assert!(!ends_with_a_button(&Element::column(vec![
+            Element::around(7.0, 0.0, row(),)
+        ])));
+    }
 
     #[test]
     fn a_button_at_the_end_of_a_card_lies_as_far_from_its_side_as_from_its_top() {

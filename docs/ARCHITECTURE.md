@@ -29,7 +29,7 @@ vde-dm                root: checks passwords, starts sessions
         └── vde-x11             replaceable; starts Xwayland once a program wants it
 
 vde-editor, vde-files           applications like any other, as are vde-settings, vde-keyring, vde-disks, vde-space, vde-tasks, vde-view,
-                                vde-calculator, vde-camera and vde-archive
+                                vde-calculator, vde-camera, vde-archive and vde-terminal
 vde-shot                        started for each picture of the screen, and to mark one
 vde-cast                        started for each screen or window that a program is shown
 vde-film                        started for each film of the screen
@@ -683,7 +683,7 @@ for both the file manager and the settings, leaving everything else in the file 
 
 **The chosen terminal is kept in `vde-xdg-terminals.list`**, the list `xdg-terminal-exec` reads for this desktop alone, so that the choice of another
 desktop stays as it is. `terminal` in `vde-programs` takes the first in that list that is installed, then the first in the person's `xdg-terminals.list`.
-If nobody chose, it is vibeterm, and only then `xdg-terminal-exec` and the terminals it knows. The entry of a terminal says with `X-TerminalArgExec`
+If nobody chose, it is `vde-terminal` from beside the program that asks, then vibeterm, and only then `xdg-terminal-exec` and the terminals it knows. The entry of a terminal says with `X-TerminalArgExec`
 what comes before a command, and a folder is given to it as the folder it is started in.
 
 **What the machine is made of is read from `/proc`, `/sys` and `/etc` on another thread**, never by starting programs, with the
@@ -1435,6 +1435,10 @@ the shell and applications    bins
         ├── vde-config        the settings file, the administrator's rules and the table of protocols
         ├── vde-theme         colours, light and dark
         └── vde-aloud         a tree of what a window shows, told to screen readers over AT-SPI2
+vde-terminal          bin: shells in tabs, each in a grid of letters
+  ├── vde-pty             a pseudo-terminal, the program in it, and the scripts by which a shell marks its prompts
+  └── vde-vt              what a terminal is told, and the lines and the screen that come of it; no drawing
+        └── vde-vt-pictures     pictures sent to a terminal, put together and decoded
 vde-document          a text being edited: rope, selection, undo, search and wrapped rows; no drawing
 vde-syntax            what in a program or a file of data is what, line by line, in 40 languages; no drawing
 vde-packing           ZIP, 7z and tar with their ways of squeezing, listed, unpacked and made; no drawing
@@ -1737,6 +1741,14 @@ Its look is vibeterm's, and its parts can be taken one by one.
   only a snapshot. Where it is scrolled to stays with the toolkit, as that of a page does. Only the rows in sight are read
   and drawn, most in cells of one width, and the scrolling position is a row and the pixels into it, so that no row above it has
   to be wrapped or counted.
+- **`Element::Grid` is a screen of letters in cells**, as a terminal has. The application hands over `Cells` of `vde-render`: rows behind an
+  `Arc`, the cursor, and pictures with their places. A row that has not changed is the same `Arc`, and that is all the damage there is to
+  tell: what was worked out for a row is kept by its pointer for as long as the `CellPlace` of the grid lives, which the application owns.
+  Box, block, Braille and Powerline signs are drawn to the edges of their cells (`cells/signs.rs`), so that they meet whatever the font. A
+  grid takes every key but the application's own shortcuts, with its release, and says what happens in letters (`GridSaid`): how many fit, a
+  key, a paste, the pointer, the wheel and the bar.
+- **What changes faster than it can be shown is read when a frame is due** (`App::catches_up`). The window asks only once the last frame was
+  taken, so a flood costs no more than a look a frame, and a window nobody sees costs none.
 - **A row of an editor that needs it is set as a whole** (`editor/set.rs`): one with letters of a joining script or one read
   from the right, an emoji made of several, or a direction mark (`stands_in_columns` of `vde-core` says which do not). Every other
   row, Latin with its marks, Greek, Cyrillic and Chinese among them, is written letter by letter into cells. A row that is set
@@ -1898,6 +1910,29 @@ saved by writing beside it and renaming, with its rights and attributes, or writ
 from its owner or from its other names; what somebody else changed meanwhile is never written over unasked. The ten
 texts opened last are kept in `$XDG_STATE_HOME/vde/recent-texts`, for the person alone to read, and another thread looks
 up which are still there, their icons and their dates for the start screen and "Open recent".
+
+## The terminal
+
+`vde-vt`, `vde-vt-pictures` and `vde-pty` come from vibeterm, with its tests, recorded sessions and fuzz targets (`fuzz/`).
+
+- **What a program writes is read and understood on a thread of its own** (`shell.rs`). Under a flood that thread only reads, and a second one
+  understands (`flood.rs`). Neither ever waits for the window: the lock on the `Terminal` is given up after each piece of at most 32 KiB.
+- **A key is written by the window's thread in the same turn it came in.** It asks the `Terminal` for the modes and nothing else.
+- **The window is woken once for all that came since it last looked** (`awaits_a_look`), and looks when a frame is due. `View` of `vde-vt` says
+  which rows changed since then, and only those become new `CellRow`s (`cells.rs`), which is where colours are settled: inverse, dim,
+  chosen, and a letter that could not be read on the ground of the selection.
+- **A screen a program is in the middle of writing is not shown** until it says that it is done, or 150 ms are over. The reading thread keeps
+  that time by how long it waits for more, so no timer runs.
+- **Nothing runs while nothing happens.** The cursor does not blink, also where a program asks for it.
+- **A `Pane` is one program in one grid** and knows nothing of tabs. `Terminals` holds panes by the `PaneId` that `Tab` of `vde-widgets` has,
+  whose `Split` is ready for several in one tab. What a shell has to say goes through `News`, and what is not used yet, such as
+  notifications and progress, already arrives there.
+- **A tab that moves to another window takes its `Shell` along.** The shell is told whom to speak to from then on, and the new window makes a
+  view of its own, so nothing is stopped or lost.
+- **Started from the desktop, all windows are one process**; from another terminal it is a process of its own, as the editor is. What is asked of
+  the one that runs (`asked.rs`) is the folder and the command, each byte written in hexadecimal, so that any name of a file arrives.
+- **The colours are the desktop's** unless a scheme is chosen (`schemes.rs`): ground, text and cursor of the theme, and sixteen colours to match.
+- **Several lines are not pasted unasked** where the program would run each as it comes, nor is a text with letters that cannot be seen.
 
 ## Input
 

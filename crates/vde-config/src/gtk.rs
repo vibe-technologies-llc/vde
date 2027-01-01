@@ -9,6 +9,7 @@ use vde_theme::{Appearance, Wear, mixed};
 use crate::Settings;
 
 const RULES: &str = include_str!("gtk.css");
+const POINTS: u32 = 11;
 
 pub const fn usual(appearance: Appearance) -> &'static str {
     match appearance {
@@ -28,13 +29,21 @@ pub fn theme(settings: &Settings) -> String {
 }
 
 pub fn font(chosen: Option<&String>, usual: &str) -> String {
-    const POINTS: u32 = 11;
-
     format!("{} {POINTS}", chosen.map_or(usual, String::as_str))
 }
 
 pub fn interface_font(settings: &Settings) -> String {
     font(settings.text.font.as_ref(), "Sans")
+}
+
+pub fn fixed_font(settings: &Settings) -> String {
+    const USUAL: &str = "Monospace";
+
+    let text = &settings.text;
+    let family = text.fixed_font.as_deref().unwrap_or(USUAL);
+    let points = f64::from(POINTS) * text.fixed_share() / text.share();
+
+    format!("{family} {}", (points * 10.0).round() / 10.0)
 }
 
 pub fn pointer_size(settings: &Settings) -> u32 {

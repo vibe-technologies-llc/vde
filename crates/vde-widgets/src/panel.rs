@@ -10,8 +10,9 @@ mod ticks;
 mod told;
 
 pub use controls::{
-    ChoiceBar, Style, draw_a_sign_before, draw_bound, draw_choice, draw_choice_in, draw_slider,
-    draw_switch, draw_undo, options_in, track_of,
+    ChoiceBar, Style, Touch, draw_a_sign_before, draw_a_touched_choice, draw_a_touched_sign_before,
+    draw_a_touched_slider, draw_a_touched_switch, draw_bound, draw_choice, draw_choice_in,
+    draw_slider, draw_switch, draw_undo, light_around_a_knob, options_in, track_of,
 };
 use controls::{copy_in, steps};
 use face::Face;

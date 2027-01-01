@@ -1,4 +1,6 @@
-use vde_toolkit::config::Aeroplane;
+use vde_toolkit::{Awaited, config::Aeroplane};
+
+use crate::words;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Antenna {
@@ -17,7 +19,9 @@ pub struct Antennas {
 #[derive(Debug, Default)]
 pub struct Flight {
     before: Option<Aeroplane>,
+    left: Option<Aeroplane>,
     is_taking_off: bool,
+    awaited: Awaited,
 }
 
 impl Antennas {
@@ -57,12 +61,53 @@ impl Flight {
         self.before
     }
 
+    pub const fn awaited(&self) -> &Awaited {
+        &self.awaited
+    }
+
     pub fn is_on(&self, now: Antennas) -> bool {
         self.before
             .is_some_and(|before| self.is_taking_off || !has_landed(before, now))
     }
 
-    pub fn turn(&mut self, is_on: bool, now: Antennas) -> Vec<(Antenna, bool)> {
+    pub fn turn(
+        &mut self,
+        is_on: bool,
+        now: Antennas,
+        gives_up: impl FnOnce(u64) + Send + 'static,
+    ) -> Vec<(Antenna, bool)> {
+        let turned = self.turned(is_on, now);
+
+        if turned.is_empty() {
+            self.awaited.end();
+        } else {
+            self.awaited
+                .begin_and_wait((is_on, !is_on), Awaited::PATIENCE, gives_up);
+        }
+
+        turned
+    }
+
+    pub fn gives_up(&mut self, attempt: u64, now: Antennas) -> bool {
+        if !self
+            .awaited
+            .fail(attempt, words::aeroplane_not_responding())
+        {
+            return false;
+        }
+
+        self.is_taking_off = false;
+
+        let before = self.left.take().or(self.before);
+
+        self.before = before.filter(|_| now.are_all_off());
+
+        true
+    }
+
+    fn turned(&mut self, is_on: bool, now: Antennas) -> Vec<(Antenna, bool)> {
+        self.left = None;
+
         if is_on {
             self.before = Some(Aeroplane {
                 wifi: now.wifi == Some(true),
@@ -85,6 +130,8 @@ impl Flight {
             return Vec::new();
         };
 
+        self.left = Some(before);
+
         were_on(before)
             .into_iter()
             .filter(|antenna| now.of(*antenna) == Some(false))
@@ -95,7 +142,17 @@ impl Flight {
     pub fn hear(&mut self, now: Antennas) -> bool {
         if self.is_taking_off {
             self.is_taking_off = !now.are_all_off();
+
+            if !self.is_taking_off {
+                self.awaited.hear(true);
+            }
+
             return false;
+        }
+
+        if self.left.is_some_and(|before| has_landed(before, now)) {
+            self.left = None;
+            self.awaited.hear(false);
         }
 
         let has_ended = self.before.is_some_and(|before| has_landed(before, now));
@@ -151,7 +208,7 @@ mod tests {
         let mut flight = Flight::default();
 
         assert_eq!(
-            flight.turn(true, antennas(true, false)),
+            flight.turn(true, antennas(true, false), drop),
             [(Antenna::Wifi, false)]
         );
         assert!(flight.is_on(antennas(true, false)));
@@ -159,7 +216,7 @@ mod tests {
         assert!(!flight.hear(antennas(false, false)));
         assert!(flight.is_on(antennas(false, false)));
         assert_eq!(
-            flight.turn(false, antennas(false, false)),
+            flight.turn(false, antennas(false, false), drop),
             [(Antenna::Wifi, true)]
         );
         assert!(!flight.is_on(antennas(false, false)));
@@ -170,13 +227,13 @@ mod tests {
     fn what_was_on_before_is_kept_while_one_of_them_is_turned_on_by_hand() {
         let mut flight = Flight::default();
 
-        flight.turn(true, antennas(true, true));
+        flight.turn(true, antennas(true, true), drop);
         flight.hear(antennas(false, false));
 
         assert!(!flight.hear(antennas(true, false)));
         assert!(flight.is_on(antennas(true, false)));
         assert_eq!(
-            flight.turn(false, antennas(true, false)),
+            flight.turn(false, antennas(true, false), drop),
             [(Antenna::Bluetooth, true)]
         );
     }
@@ -185,7 +242,7 @@ mod tests {
     fn aeroplane_mode_is_over_once_everything_it_turned_off_is_on_again() {
         let mut flight = Flight::default();
 
-        flight.turn(true, antennas(true, true));
+        flight.turn(true, antennas(true, true), drop);
         flight.hear(antennas(false, false));
 
         assert!(flight.hear(antennas(true, true)));
@@ -197,7 +254,7 @@ mod tests {
     fn aeroplane_mode_with_every_radio_off_already_lasts_until_one_is_turned_on() {
         let mut flight = Flight::default();
 
-        assert!(flight.turn(true, antennas(false, false)).is_empty());
+        assert!(flight.turn(true, antennas(false, false), drop).is_empty());
         assert!(flight.is_on(antennas(false, false)));
         assert!(flight.hear(antennas(false, true)));
     }
@@ -214,7 +271,7 @@ mod tests {
 
         assert!(flight.is_on(antennas(false, false)));
         assert_eq!(
-            flight.turn(false, antennas(false, false)),
+            flight.turn(false, antennas(false, false), drop),
             [(Antenna::Wifi, true), (Antenna::Bluetooth, true)]
         );
     }
@@ -223,5 +280,51 @@ mod tests {
     fn a_computer_without_radios_has_none() {
         assert!(!Antennas::default().are_any());
         assert!(antennas(false, false).are_any());
+    }
+
+    #[test]
+    fn it_works_until_every_antenna_did_what_was_asked() {
+        let mut flight = Flight::default();
+
+        flight.turn(true, antennas(true, true), drop);
+
+        assert!(flight.awaited().is_working());
+
+        flight.hear(antennas(false, true));
+
+        assert!(flight.awaited().is_working());
+
+        flight.hear(antennas(false, false));
+
+        assert!(!flight.awaited().is_working());
+
+        flight.turn(false, antennas(false, false), drop);
+        flight.hear(antennas(true, false));
+
+        assert!(flight.awaited().is_working());
+
+        flight.hear(antennas(true, true));
+
+        assert!(!flight.awaited().is_working());
+    }
+
+    #[test]
+    fn it_goes_back_and_says_why_once_nothing_came() {
+        let on = antennas(true, true);
+        let off = antennas(false, false);
+        let mut flight = Flight::default();
+
+        flight.turn(true, on, drop);
+
+        assert!(flight.gives_up(1, on));
+        assert!(!flight.is_on(on) && flight.awaited().failed().is_some());
+
+        flight.turn(true, on, drop);
+        flight.hear(off);
+        flight.turn(false, off, drop);
+
+        assert!(!flight.is_on(off));
+        assert!(flight.gives_up(3, off));
+        assert!(flight.is_on(off));
     }
 }

@@ -60,8 +60,10 @@ The usual theme, for a drawing made outside the program:
 
 States are mixed from these too:
 
-- **Pointed at:** the ground under it with a little of `raised` or 5 to 8 % of the text. Never an outline.
-- **Held down:** the same with about 13 % of the text.
+- **Pointed at:** the ground under it with a little of `raised`, at least 5.5 and as a rule 7 % of the text. Never an outline.
+- **Held down:** what is pointed at with another 14 % of the text.
+- **Its menu is open:** the row, tile or file stays as it is when pointed at, with a line of 1.5 in `accent_ink` at its edge, until the menu is gone. In a list that
+  can be chosen from it is chosen instead. A button whose own list hangs below it only stays lit.
 - **Chosen or on:** the ground with 18 to 20 % of the accent, icon and text in `accent_ink`. A tile that is on has its icon on a filled dot.
 - **Has the keys:** a ring of 2 in `accent_ink`, 3 away from the thing. Only once the keyboard is used.
 - **Cannot be used now:** half way to the ground. Not shown at all if it can never be used on this computer.
@@ -123,7 +125,7 @@ Lengths are in logical pixels at a scale of 1.
 | 7 to 8 | a row, a button, a field |
 | 5 to 6 | the smallest things: a chip, a key, a button inside a field |
 
-A corner within a corner is smaller by about the space between them. What floats has an outline of 1 in `line` and one soft shadow, both from
+A corner within a corner is smaller by about the space between them. The line along the taskbar is half as strong as `line`. What floats has an outline of 1 in `line` and one soft shadow, both from
 `Sketch::card`. What does not float has neither.
 
 Arranged windows cast no shadow, as none lies over another. The one that is typed into is marked in `accent`: by a line of 2 around it, by a bar of
@@ -162,7 +164,16 @@ thin rails, and lie flat.
 - **What lies beside a row goes with it.** One card for all of them: it glides to the next row, and grows into a larger one instead of being put in its place. What turns to the other side at
   the edge of the screen glides there as well.
 - **A tile** turns one thing on and off, two beside one another. Its chevron leads deeper, to a page that slides in at the same place.
+- **Everything that can be worked is lit** as it is pointed at, and once more as it is held: rows, buttons and signs in rows, chips, tiles, the parts of a choice, steppers,
+  drop-downs, boxes, colours and pictures to choose from, chosen or not. What is chosen and would do nothing when pressed again stays as it is. An element gets this from `Pen::light`
+  (or `light_a_part`, where several parts are one target) and never mixes a tone of its own. The light comes and goes as a `Glow` does, and the pointer stays an arrow.
+- **A switch and a slider** have a ring of their own colour around what is moved (3 around a switch, 5 around a knob, at 24 %, and 20 % more when held), as they are
+  too small for a tone alone. The track of a switch turns 14 % towards its ink (6 % where the ink is the lighter one, as light is seen sooner), and its knob is 3 longer while it is held. Where the whole row turns a
+  switch, the switch is lit from anywhere in the row.
 - **A switch** acts at once. There is no "Apply" where a change can simply be taken back.
+- **A switch that asks a service first** (`Awaited`) stands where it is wished at once, with a busy sign before it (in the dot of a tile) and a word: "Turning on…". Then
+  the truth takes its place. Where it fails, or nothing comes for 10 seconds (60 for a VPN), it goes back and the reason is said on its page or in its row. A tile says "Not turned on", with
+  the reason in its hint. No page keeps such a state by hand.
 - **A box to tick** (`Element::Tick`) is for what is chosen now and done later, such as the files to unpack. It is ticked, not, or partly where only
   some of what it stands for is. In a row of a list it is pressed on its own and the row stays unchosen.
 - **What can be pressed or typed into is seen without looking for it.** On a card a button is `lifted`, and a field is `raised` with a thin `line` round it.
@@ -197,6 +208,8 @@ thin rails, and lie flat.
 - **A colour** is picked from dots in one row, those made from a picture or by the person parted from the ready ones. One of the person's own is
   mixed (`Mixer`): a field of how strong and how bright, the hues in a line under it, then the colour and how it is written. The arrows move the
   marker by one part in a hundred, with Shift by ten.
+- **Letters in a grid** (`Element::Grid`) fill what is left of a window on a ground of their own, 8 from its edges. The block of the cursor is an outline where
+  the window has not the keys.
 - **Nothing here yet**: an icon, a bold line, and a quiet one that says what will come here or what to do.
 - **A message** of a program stands at the foot of its window, in the middle, over nothing that is pressed. A click on it puts it away.
 - **What takes long** goes on without its window. Closing it offers "Keep going" first, then "Stop and close", then "Not now". The end of the taskbar shows how far it is,
@@ -227,6 +240,7 @@ dragged it stays an arrow, with a plus where it would be copied, as a hand hides
 - **What takes the place of another** (a page, a part, a folder, what was found) is there at once: the old one is gone in the same picture, and the new one can be read from
   the first, a little pale, and glides the last 14 or 24 into place (`Element::turning`). It comes from the side it lies on: from below what is further down the list, from the
   right what is deeper or the next part. Two pages are never seen through one another. While words are typed to search for, what is found is simply there.
+- A leaf that opens again begins at its top, with nothing typed and on its first page, however it was left.
 - What is on as it comes into sight is on from the first picture. Only a change that is made is shown as one.
 - An icon stays until another is there to take its place, whatever is looked up anew.
 - As light becomes dark, the grounds go over evenly and the words turn in the middle, quickly, so that they can be read before and after.

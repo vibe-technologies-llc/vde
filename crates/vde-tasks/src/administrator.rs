@@ -62,13 +62,19 @@ fn reaches(errand: SystemErrand, victim: Victim, post: Post<Message>) {
     });
 }
 
-pub fn turns(unit: String, name: String, order: Order, post: Post<Message>) {
+pub fn turns(unit: String, name: String, order: Order, attempt: Option<u64>, post: Post<Message>) {
     thread::spawn(move || {
-        if let Err(trouble) = does(SystemErrand::Turn(order.verb(), unit)) {
-            tell_of(trouble, name, &post);
-        }
+        let is_done = match does(SystemErrand::Turn(order.verb(), unit.clone())) {
+            Ok(_) => true,
 
-        services::are_asked_for(Whose::TheSystems, post);
+            Err(trouble) => {
+                tell_of(trouble, name, &post);
+                false
+            }
+        };
+
+        services::are_asked_for(Whose::TheSystems, post.clone());
+        services::awaits((Whose::TheSystems, unit), attempt, is_done, &post);
     });
 }
 

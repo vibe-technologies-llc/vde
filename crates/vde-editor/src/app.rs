@@ -10,8 +10,8 @@ use jiff::Timestamp;
 use vde_core::{Chord, Key, KeyEvent, Modifiers, Picture, Size, Stroke};
 use vde_programs::{Dress, own_icons};
 use vde_toolkit::{
-    About, App, Command, Desk, Element, Heeded, Input, Leaf, Neighbour, OwnAsked, OwnSettings,
-    Parcel, Post, Seat, SettingsTab, TabAsked, TitleButton, Tone,
+    About, App, Command, Desk, Dialog, Element, Heeded, Input, Leaf, Neighbour, OwnAsked,
+    OwnSettings, Parcel, Post, Seat, SettingsTab, TabAsked, TitleButton, Tone,
     config::{self, Settings},
     document::{
         Action, Document, Encoding, Ending, Format, Indentation, Needle, OneByte, Rope, Selection,
@@ -1464,13 +1464,11 @@ impl Editor {
     }
 
     pub fn can_dismiss(&self) -> bool {
-        self.closing.is_some() || self.bar != Bar::None || self.sheet().warning.is_some()
+        self.bar != Bar::None || self.sheet().warning.is_some()
     }
 
     fn dismiss(&mut self) {
-        if self.closing.is_some() {
-            self.do_not_close();
-        } else if self.bar != Bar::None {
+        if self.bar != Bar::None {
             self.bar = Bar::None;
         } else {
             self.sheet_mut().warning = None;
@@ -1486,9 +1484,13 @@ impl Editor {
         change(&mut self.choice);
 
         if self.choice != self.kept {
-            self.kept = self.choice;
+            let before = std::mem::replace(&mut self.kept, self.choice);
+
             self.echoes.sent(self.choice);
-            self.keep(Keep::Settings(self.choice));
+            self.keep(Keep::Settings {
+                before,
+                now: self.choice,
+            });
         }
     }
 
@@ -2104,6 +2106,10 @@ impl App for Editor {
 
     fn view(&self) -> Element<Message> {
         view::of(self)
+    }
+
+    fn dialog(&self) -> Option<Dialog<Message>> {
+        view::asks_to_save(self)
     }
 
     fn leaf(&self, name: &str) -> Option<Leaf<Message>> {

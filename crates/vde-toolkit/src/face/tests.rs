@@ -15,7 +15,7 @@ use vde_wayland::{
 };
 use vde_widgets::{
     Asked, Book, Control, Entrance, Entry, Field, GrowsFrom, Icon, Measure, Moment, Mover, Moving,
-    Pane, Part, Question, Rect, Said, Section, Shape, Stand, Tab, Tabs, Tiles, named,
+    Pane, Part, Question, Rect, Said, Section, Shape, Stand, Tab, Tabs, Tiles, mixed, named,
 };
 
 use super::{Face, Over};
@@ -43,6 +43,7 @@ mod panes;
 mod scales;
 mod spins;
 mod ticks;
+mod touched;
 mod trees;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1684,7 +1685,7 @@ fn a_panel_is_a_bar_without_a_frame_and_with_its_row_in_the_middle() {
             height: THIN,
             ..bar
         },
-        wear.line
+        mixed(wear.bar, wear.line, 0.5)
     ));
     assert_eq!(written, [(1000.0 - 4.0 - 3.0 * 8.0, 11.0, "Now")]);
 }

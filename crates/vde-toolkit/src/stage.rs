@@ -4,7 +4,7 @@ use std::{
 };
 
 use vde_core::Size;
-use vde_render::{Framed, Renderer, Scene, Sketched};
+use vde_render::{Framed, PlacedCells, Renderer, Scene, Sketched};
 use vde_wayland::{Brightness, Canvas, Shown, is_ready};
 use vde_widgets::{GrowsFrom, Moment, Mover, Shape, Stand, Tiles};
 
@@ -29,6 +29,7 @@ struct Showing {
 
 pub struct Picture<'a> {
     pub shapes: &'a [Shape],
+    pub cells: &'a [PlacedCells],
     pub tiles: &'a Tiles,
     pub from: (f32, f32),
     pub framed: Option<Framed>,
@@ -112,6 +113,7 @@ impl Stage {
     ) -> Result<bool> {
         let &Picture {
             shapes,
+            cells,
             tiles,
             from,
             framed,
@@ -180,6 +182,11 @@ impl Stage {
         let mut scene = Scene::default();
 
         scene.framed = framed;
+
+        for placed in cells {
+            scene.cells(placed.clone());
+        }
+
         scene.sketched(Sketched {
             shapes,
             from,

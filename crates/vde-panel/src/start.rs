@@ -1144,6 +1144,29 @@ mod tests {
     }
 
     #[test]
+    fn what_was_typed_and_which_list_was_shown_is_forgotten_when_it_closes() {
+        let mut start = start_with(&[("Notes", "", Group::Tools)]);
+        let settings = Settings::default();
+
+        let before = start.pane(&settings);
+        let other = if before == Pane::All {
+            Pane::Pinned
+        } else {
+            Pane::All
+        };
+
+        start.take(Asked::Shown(other));
+        start.search.seek("no".to_owned(), |_| {});
+
+        assert_eq!(start.pane(&settings), other);
+
+        start.begin(|_| {});
+
+        assert_eq!(start.pane(&settings), before);
+        assert!(start.search.typed().is_empty());
+    }
+
+    #[test]
     fn a_question_is_gone_when_the_menu_opens_anew() {
         let mut start = Start::default();
 

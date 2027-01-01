@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     error::{Error, Result},
-    keys::{Key, KeyEvent, Media, Modifiers, Stroke},
+    keys::{Key, KeyEvent, Keypad, Media, Modifiers, Stroke},
 };
 
 const HELD: [(&str, Modifiers); 4] = [
@@ -101,6 +101,10 @@ impl Chord {
             return false;
         };
 
+        if held == self.held && held == Modifiers::CONTROL && zooms_as_well(wanted, event.key) {
+            return true;
+        }
+
         let is_latin = matches!(event.key, Key::Letter(letter) if letter.is_ascii());
         let by_place = !is_latin && event.on_a_latin_layout == Some(wanted);
         let by_what_is_typed = event.shifted == Some(wanted)
@@ -109,6 +113,15 @@ impl Chord {
 
         held == self.held && by_place || by_what_is_typed
     }
+}
+
+fn zooms_as_well(wanted: char, struck: Key) -> bool {
+    matches!(
+        (wanted, struck),
+        ('+', Key::Letter('=') | Key::Keypad(Keypad::Add))
+            | ('-', Key::Keypad(Keypad::Subtract))
+            | ('0', Key::Keypad(Keypad::Digit(0)))
+    )
 }
 
 impl fmt::Display for Chord {
@@ -241,7 +254,7 @@ fn held_in(mut text: &str) -> (Modifiers, &str) {
 #[cfg(test)]
 mod tests {
     use super::{Chord, Holding};
-    use crate::{Key, KeyEvent, Modifiers};
+    use crate::{Key, KeyEvent, Keypad, Modifiers};
 
     fn read(text: &str) -> Chord {
         text.parse().unwrap()
@@ -320,6 +333,19 @@ mod tests {
                 "{text}"
             );
         }
+    }
+
+    #[test]
+    fn larger_and_smaller_are_struck_without_shift_and_on_the_keypad_as_well() {
+        let control = |key| Chord::new(Modifiers::CONTROL, key);
+        let struck = |held, key| KeyEvent::pressed(key, held);
+        let (larger, smaller) = (control(Key::Letter('+')), control(Key::Letter('-')));
+
+        assert!(larger.is_struck_by(&struck(Modifiers::CONTROL, Key::Letter('='))));
+        assert!(larger.is_struck_by(&struck(Modifiers::CONTROL, Key::Keypad(Keypad::Add))));
+        assert!(smaller.is_struck_by(&struck(Modifiers::CONTROL, Key::Keypad(Keypad::Subtract))));
+        assert!(!larger.is_struck_by(&struck(Modifiers::NONE, Key::Keypad(Keypad::Add))));
+        assert!(!smaller.is_struck_by(&struck(Modifiers::CONTROL, Key::Letter('='))));
     }
 
     #[test]

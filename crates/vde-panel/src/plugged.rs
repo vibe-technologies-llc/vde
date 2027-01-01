@@ -163,6 +163,7 @@ impl Plugged {
             name: words::plugged_in().to_owned(),
             back: None,
             turned: None,
+            working: None,
         });
         let trouble = self.trouble.as_ref().map(|why| {
             Quick::Heed(Heed {

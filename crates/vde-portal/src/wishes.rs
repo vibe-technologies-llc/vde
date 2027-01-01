@@ -36,7 +36,6 @@ impl Wish {
 pub fn of(settings: &Settings) -> Wishes {
     const PREFERS_DARK: u32 = 1;
     const PREFERS_LIGHT: u32 = 2;
-    const USUAL_FIXED_FONT: &str = "Monospace";
 
     let is_dark = settings.appearance == Appearance::Dark;
     let accent = settings.theme().accent;
@@ -54,13 +53,7 @@ pub fn of(settings: &Settings) -> Wishes {
         ),
         ("gtk-theme", Wish::Text(gtk::theme(settings))),
         ("font-name", Wish::Text(gtk::interface_font(settings))),
-        (
-            "monospace-font-name",
-            Wish::Text(gtk::font(
-                settings.text.fixed_font.as_ref(),
-                USUAL_FIXED_FONT,
-            )),
-        ),
+        ("monospace-font-name", Wish::Text(gtk::fixed_font(settings))),
         ("enable-animations", Wish::Truth(settings.motion.is_on)),
         ("text-scaling-factor", Wish::Share(settings.text.share())),
         (

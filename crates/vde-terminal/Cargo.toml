@@ -1,0 +1,25 @@
+[package]
+name = "vde-terminal"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+parking_lot.workspace = true
+rustix.workspace = true
+thiserror.workspace = true
+vde-core.workspace = true
+vde-programs.workspace = true
+vde-pty.workspace = true
+vde-toolkit.workspace = true
+vde-vt.workspace = true
+vde-words.workspace = true
+
+[build-dependencies]
+vde-words-build.workspace = true
+
+[dev-dependencies]
+vde-picture.workspace = true
+
+[lints]
+workspace = true

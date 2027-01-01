@@ -1,6 +1,7 @@
 use vde_core::{Edge, Rgb};
 use vde_widgets::{
-    Along, Coming, Entrance, Glider, Icon, Ink, Measure, Moving, Rect, Size, Tint, mixed, named,
+    Along, Coming, Entrance, Glider, Icon, Ink, Measure, Moving, Rect, Size, Tint, Touch, mixed,
+    named,
 };
 
 use super::{Among, Deed, Pen, areas::who_of_an_area, shuffled};
@@ -35,6 +36,7 @@ const HOVER: f32 = 0.07;
 const PRESS: f32 = 0.13;
 const CHOSEN: f32 = 0.2;
 const HEEDED: f32 = 0.13;
+const OVER_THE_MUSIC: f32 = 0.09;
 const AROUND_A_BLOCK: f32 = 8.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -473,6 +475,7 @@ impl<M: Clone> Pen<'_, '_, M> {
             .glow(("knob", who), tile, wear.lifted, radius, is_pointed);
         self.on
             .glow(("open knob", who), tile, chosen, radius, is_open);
+        self.press(who, tile, wear.lifted, radius, is_held);
 
         let behind = match (is_open, is_pointed) {
             (true, _) => chosen,
@@ -532,7 +535,8 @@ impl<M: Clone> Pen<'_, '_, M> {
                     run,
                 )
             };
-            let is_pointed = self.is_pointed(reach);
+
+            let touch = self.touch_of(who, reach);
 
             let (rest, ink) = match (desk.is_shown, desk.asks_to_be_seen) {
                 (true, _) => (chosen, wear.accent_ink),
@@ -543,14 +547,6 @@ impl<M: Clone> Pen<'_, '_, M> {
             if desk.asks_to_be_seen && !desk.is_shown {
                 self.on.fill(cell, warned, radius);
             }
-
-            self.on.glow(
-                ("desk", place),
-                cell,
-                wear.lifted,
-                radius,
-                is_pointed && !desk.is_shown,
-            );
 
             if desk.is_shown {
                 self.on.moving(Moving::Gliding {
@@ -563,11 +559,8 @@ impl<M: Clone> Pen<'_, '_, M> {
                 });
             }
 
-            let behind = if is_pointed && !desk.is_shown {
-                wear.lifted
-            } else {
-                rest
-            };
+            let over = if desk.is_shown { rest } else { wear.lifted };
+            let behind = self.light_a_part((who, place), cell, (rest, over), radius, touch);
 
             self.on.middle(
                 cell,
@@ -688,7 +681,7 @@ impl<M: Clone> Pen<'_, '_, M> {
         };
 
         let is_pointed = !matches!(deed, Deed::Nothing)
-            && (self.is_pointed(reach) || self.look.peeked == Some(who));
+            && (self.is_pointed(reach) || self.is_marked(who) || self.look.peeked == Some(who));
         let is_held = is_pointed && self.look.held == Some(who);
         let is_lit = tile.is_chosen && !tile.asks_to_be_seen;
 
@@ -712,6 +705,7 @@ impl<M: Clone> Pen<'_, '_, M> {
             tile.asks_to_be_seen,
         );
         self.on.glow(("tile", who), slot, over, radius, is_pointed);
+        self.outline_if_marked(who, slot, radius);
 
         let behind = if is_pointed { over } else { rest };
         let has_its_name = has_its_name(tile, segment.length, run, fit, self.on.measure);
@@ -953,7 +947,8 @@ impl<M: Clone> Pen<'_, '_, M> {
 
         let is_an_alert = matches!(sign.tone, Tone::Danger | Tone::Warning);
         let is_open = !is_an_alert && small.leaf.is_some() && self.look.raised == small.leaf;
-        let is_pointed = !matches!(deed, Deed::Nothing) && self.is_pointed(reach);
+        let is_pointed =
+            !matches!(deed, Deed::Nothing) && (self.is_pointed(reach) || self.is_marked(who));
         let is_held = is_pointed && self.look.held == Some(who);
 
         let rest = match (is_open, sign.tone) {
@@ -976,6 +971,7 @@ impl<M: Clone> Pen<'_, '_, M> {
         }
 
         self.on.glow(("small", who), tile, over, radius, is_pointed);
+        self.outline_if_marked(who, tile, radius);
 
         if let Some(drawn) = &sign.picture {
             let side = self.on.of(fit.line);
@@ -1045,6 +1041,9 @@ impl<M: Clone> Pen<'_, '_, M> {
 
         self.come_along("music", pill, run);
         self.on.fill(pill, wear.raised, radius);
+
+        let under = self.light_within_a_reach(who, pill, reach, radius);
+
         self.target(who, reach, Deed::Raise(music.leaf), None);
         self.told(&music.told);
 
@@ -1062,12 +1061,11 @@ impl<M: Clone> Pen<'_, '_, M> {
 
             self.on.picture(cover, drawn);
             self.on
-                .border(cover.inset(-past), wear.raised, round + past, past);
+                .border(cover.inset(-past), under, round + past, past);
         } else {
             let ink = if is_pointed { wear.text } else { wear.faint };
 
-            self.on
-                .icon_within(cover, ICON, Icon::Music, ink, wear.raised);
+            self.on.icon_within(cover, ICON, Icon::Music, ink, under);
         }
 
         let button = self.on.of(BUTTON);
@@ -1085,21 +1083,23 @@ impl<M: Clone> Pen<'_, '_, M> {
                 start: left,
                 length: button,
             });
-            let is_pointed = square.means.is_some() && self.is_pointed(within);
-            let behind = if is_pointed { wear.lifted } else { wear.raised };
+
+            let touch = if square.means.is_some() {
+                self.touch_of(who, within)
+            } else {
+                Touch::Rest
+            };
             let ink = if square.means.is_some() {
                 wear.text
             } else {
                 wear.dim
             };
 
-            self.on.glow(
-                ("music", place),
-                at,
-                wear.lifted,
-                self.on.of(6.0),
-                is_pointed,
-            );
+            let over = mixed(under, wear.text, OVER_THE_MUSIC);
+            let round = self.on.of(6.0);
+
+            let behind = self.light_a_part((who, place), at, (under, over), round, touch);
+
             self.on.icon_within(at, 14.0, square.icon, ink, behind);
 
             if let Some(means) = &square.means {
@@ -1113,6 +1113,13 @@ impl<M: Clone> Pen<'_, '_, M> {
 
         self.on.entered();
         self.ring_in(who, pill, radius);
+    }
+
+    fn light_within_a_reach(&mut self, who: u64, shown: Rect, reach: Rect, radius: f32) -> Rgb {
+        let wear = *self.on.wear;
+        let touch = self.touch_of(who, reach);
+
+        self.light_a_part((who, 0), shown, (wear.raised, wear.raised), radius, touch)
     }
 
     fn draw_the_halves(
@@ -1210,6 +1217,13 @@ impl<M: Clone> Pen<'_, '_, M> {
             .glow(("half", who), whole, wear.lifted, radius, is_pointed);
         self.on
             .glow(("open half", who), whole, chosen, radius, is_open);
+        self.press(
+            who,
+            whole,
+            wear.lifted,
+            radius,
+            is_pointed && self.look.held == Some(who),
+        );
         self.on.clip_to(outer);
 
         self.call(who, || {

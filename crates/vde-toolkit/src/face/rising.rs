@@ -2,13 +2,13 @@ use std::time::{Duration, Instant};
 
 use vde_core::Edge;
 use vde_wayland::Along;
-use vde_widgets::{Entrance, Ink, Menu, Rect, Size, Sketch, draw_chords, width_of_chords};
+use vde_widgets::{Entrance, Ink, Menu, Rect, Size, Sketch, TabId, draw_chords, width_of_chords};
 
 use super::{Face, Meant, Over, typing::MARGIN};
 use crate::{
     app::{App, Place},
     element::{Element, Leaf},
-    page::{Deed, Look, Page, around_of, ground_of_cards},
+    page::{Deed, Look, Marked, Page, around_of, ground_of_cards},
 };
 
 const AROUND_A_LEAF: f32 = 14.0;
@@ -254,6 +254,7 @@ impl<A: App> Face<A> {
                 self.focused = open.focused;
                 self.scrolled = open.scrolled;
                 self.was_there.clear();
+                self.forget_the_regions_of_the_leaf();
                 self.fields.retain(|_, field| !field.is_secret());
                 self.composing.clear();
                 self.app.leaf_turned(open.name, false, &mut self.desk);
@@ -266,6 +267,21 @@ impl<A: App> Face<A> {
             self.menu_owner_at = None;
             self.clear_risen_scale();
             self.is_stale = true;
+        }
+    }
+
+    fn note_the_regions_of_the_leaf(&mut self) {
+        for region in &self.page.regions {
+            if !self.regions_of_the_leaf.contains(&region.key) {
+                self.regions_of_the_leaf.push(region.key.clone());
+            }
+        }
+    }
+
+    fn forget_the_regions_of_the_leaf(&mut self) {
+        for key in self.regions_of_the_leaf.drain(..) {
+            self.regions.remove(&key);
+            self.ends.remove(&key);
         }
     }
 
@@ -286,6 +302,7 @@ impl<A: App> Face<A> {
 
     pub(super) fn begin_to_rise(&mut self) {
         self.menus += 1;
+        self.menu_of_the_tab = None;
         self.clear_risen_scale();
         self.hint = None;
         self.is_stale = true;
@@ -450,10 +467,32 @@ impl<A: App> Face<A> {
             open.menu = Some(menu.clone());
         }
 
+        self.menu_on_the_leaf_of = None;
         self.offered_at = Some(at);
         self.hint = None;
         self.is_stale = true;
         true
+    }
+
+    pub(super) fn marked(&self) -> Option<Marked> {
+        let who = self
+            .menu_of
+            .filter(|_| matches!(self.over, Some(Over::Menu(_))))?;
+
+        Some(Marked {
+            who,
+            is_outlined: self.menu_beside.is_none(),
+        })
+    }
+
+    pub(super) fn marked_on_the_leaf(&self) -> Option<Marked> {
+        self.menu_on_the_leaf_of
+            .filter(|_| self.has_a_menu_on_the_leaf())
+    }
+
+    pub(super) fn tab_with_its_menu(&self) -> Option<TabId> {
+        self.menu_of_the_tab
+            .filter(|_| matches!(self.over, Some(Over::Menu(_))))
     }
 
     pub(super) fn put_away_what_was_picked_from(&mut self) {
@@ -761,6 +800,7 @@ impl<A: App> Face<A> {
                         is_adrift: false,
                         shows_live_windows: self.shows_live_windows,
                         peeked: None,
+                        marked: self.marked_on_the_leaf(),
                         is_heard: self.is_heard,
                     },
                     on,
@@ -791,6 +831,7 @@ impl<A: App> Face<A> {
                 self.scrolled = page.scrolled;
                 self.page = page;
                 self.keep_the_regions();
+                self.note_the_regions_of_the_leaf();
 
                 if let Some(below) = self.below.take() {
                     self.page.lies_over(below);

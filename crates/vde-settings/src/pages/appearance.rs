@@ -1191,10 +1191,21 @@ fn of_text(sheet: &mut Sheet, choices: &Choices) -> Vec<Row> {
     let undo = (share.total_cmp(&usual).is_ne())
         .then(|| Change::by(move |settings| size(settings, usual)));
 
+    let fixed_share = sheet.now(|settings| &mut settings.text).fixed_share();
+    let as_all_text = sheet
+        .now(|settings| &mut settings.text.fixed_size)
+        .map(|_| Change::by(|settings| settings.text.fixed_size = None));
+
     vec![
         sheet.leaf(words::appearance_font(), "", (font, FONT), |settings| {
             &mut settings.text.font
         }),
+        Sheet::slid(
+            (words::appearance_text_size(), ""),
+            (share * POINTS, Reach::OF_LETTERS),
+            undo,
+            move |points| Change::by(move |settings| size(settings, points / POINTS)),
+        ),
         sheet.leaf(
             words::appearance_font_for_code(),
             "",
@@ -1202,10 +1213,10 @@ fn of_text(sheet: &mut Sheet, choices: &Choices) -> Vec<Row> {
             |settings| &mut settings.text.fixed_font,
         ),
         Sheet::slid(
-            (words::appearance_text_size(), ""),
-            (share * POINTS, Reach::OF_LETTERS),
-            undo,
-            move |points| Change::by(move |settings| size(settings, points / POINTS)),
+            (words::appearance_size_for_code(), ""),
+            (fixed_share * POINTS, Reach::OF_LETTERS),
+            as_all_text,
+            |points| Change::by(move |settings| settings.text.fixed_size = Some(points / POINTS)),
         ),
     ]
 }
@@ -1490,8 +1501,9 @@ mod tests {
                 "Folder color",
                 "All icons",
                 "Font",
+                "Font size",
                 "Monospace font",
-                "Text size",
+                "Monospace font size",
                 "Title bar height",
                 "Title bar buttons",
                 "App icon in title bar",

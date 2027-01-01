@@ -17,7 +17,7 @@ use vde_connections::{
 use vde_dates::{Dates, Place, is_warm_at, warmth_changes_after};
 use vde_status::{Battery, Light, LightsShown, Link, Network, Of, Playing, PowerProfiles, Sound};
 use vde_toolkit::{
-    Chip, Element, Heed, Lead, Leaf, Post, Quick as Part, Slider, Switch, Title,
+    Awaited, Chip, Element, Heed, Lead, Leaf, Post, Quick as Part, Slider, Switch, Title,
     config::{Aeroplane, NightLight, QuickMenu, QuickPart, QuickTile, Settings},
     sheet::{Change, Group, Sheet},
     theme::Appearance,
@@ -69,8 +69,8 @@ pub enum Asked {
     Seek(String, Duration),
     Brighten(String, f32),
     Lit(Vec<Light>),
-    TurnWifi(bool),
     Fly(bool),
+    NotFlown(u64),
     Warm(bool),
     Takes(Knob),
     Stands(Option<Place>),
@@ -103,7 +103,6 @@ pub struct Quick {
     chosen: Option<String>,
     paused_here: Option<String>,
     sought: Option<Sought>,
-    wifi_wanted: Option<bool>,
     lights: LightsShown,
     ticks: Option<Arc<AtomicBool>>,
 }
@@ -187,18 +186,6 @@ impl Quick {
             to,
             at: now,
         });
-    }
-
-    pub fn want_wifi(&mut self, is_on: bool) {
-        self.wifi_wanted = Some(is_on);
-    }
-
-    pub fn hear_the_network(&mut self, network: Option<&Network>) {
-        let wifi = network.and_then(|network| network.radios.wifi);
-
-        if self.wifi_wanted == wifi {
-            self.wifi_wanted = None;
-        }
     }
 
     pub fn lit(&mut self, lights: Vec<Light>) {
@@ -409,7 +396,7 @@ impl Quick {
         let tile = match tile {
             QuickTile::Network => {
                 let network = match antennas.wifi {
-                    Some(is_on) => Some(self.wifi_tile(is_on, seen.network)),
+                    Some(is_on) => Some(wifi_tile(is_on, seen)),
                     None => seen.network.map(cable_tile),
                 };
                 let waiting_cable = seen
@@ -426,11 +413,12 @@ impl Quick {
             QuickTile::Airplane => antennas.are_any().then(|| {
                 let is_on = self.flight.is_on(antennas);
 
-                switched(
-                    Icon::Airplane,
-                    words::aeroplane(),
-                    is_on,
-                    Message::Quick(Asked::Fly(!is_on)),
+                awaited_tile(
+                    (Icon::Airplane, Icon::Airplane),
+                    (words::aeroplane(), said_of(is_on).to_owned()),
+                    (is_on, self.flight.awaited()),
+                    |is_on| Message::Quick(Asked::Fly(is_on)),
+                    None,
                 )
             }),
 
@@ -482,27 +470,6 @@ impl Quick {
         };
 
         tile.into_iter().collect()
-    }
-
-    fn wifi_tile(&self, is_on: bool, network: Option<&Network>) -> Element<Message> {
-        let turning = self.wifi_wanted.filter(|wanted| *wanted != is_on);
-        let about = match (turning, is_on, network) {
-            (Some(true), ..) => words::turning_on().to_owned(),
-            (Some(false), ..) => words::turning_off().to_owned(),
-            (None, false, _) => common::off().to_owned(),
-            (None, true, Some(network)) => about_the_wifi(network),
-            (None, true, None) => common::on().to_owned(),
-        };
-        let icon = if is_on { Icon::Strong } else { Icon::Cut };
-
-        toggle(
-            icon,
-            "Wi-Fi",
-            about,
-            is_on,
-            Some(Message::Quick(Asked::TurnWifi(!is_on))),
-            Some(Message::Quick(Asked::Go(Page::Wifi))),
-        )
     }
 
     fn brightness(&self, keeps_room: bool) -> Option<Element<Message>> {
@@ -621,6 +588,7 @@ fn editing(settings: &Settings, back: Message) -> Element<Message> {
         name: words::edit_this_menu().to_owned(),
         back: Some(back),
         turned: None,
+        working: None,
     });
     let groups = sheet.groups.into_iter().map(Group::view).collect();
 
@@ -683,6 +651,44 @@ fn arriving(name: &'static str, page: Element<Message>) -> Element<Message> {
     Part::Arriving(name, page).into()
 }
 
+fn wifi_tile(is_on: bool, seen: &Seen<'_>) -> Element<Message> {
+    let about = match (is_on, seen.network) {
+        (false, _) => common::off().to_owned(),
+        (true, Some(network)) => about_the_wifi(network),
+        (true, None) => common::on().to_owned(),
+    };
+
+    awaited_tile(
+        (Icon::Strong, Icon::Cut),
+        ("Wi-Fi", about),
+        (is_on, seen.air.wifi()),
+        |is_on| Message::Network(network::Asked::Turn(is_on)),
+        Some(Message::Quick(Asked::Go(Page::Wifi))),
+    )
+}
+
+fn awaited_tile(
+    (on, off): (Icon, Icon),
+    (name, about): (&str, String),
+    (is_on, awaited): (bool, &Awaited),
+    turned: impl FnOnce(bool) -> Message,
+    deeper: Option<Message>,
+) -> Element<Message> {
+    let is_on = awaited.is_on(is_on);
+
+    Part::Switch(Switch {
+        icon: if is_on { on } else { off },
+        name: name.to_owned(),
+        about: awaited.word_or_what_failed().map_or(about, str::to_owned),
+        is_on,
+        is_working: awaited.is_working(),
+        failed: awaited.failed().map(str::to_owned),
+        means: Some(turned(!is_on)),
+        deeper,
+    })
+    .into()
+}
+
 fn toggle(
     icon: Icon,
     name: &str,
@@ -696,6 +702,8 @@ fn toggle(
         name: name.to_owned(),
         about: about.into(),
         is_on,
+        is_working: false,
+        failed: None,
         means,
         deeper,
     })
@@ -739,31 +747,27 @@ fn bluetooth_tile(teeth: &Teeth) -> Element<Message> {
         .state()
         .and_then(|state| state.peers.iter().find(|peer| peer.is_joined));
 
-    let about = match teeth.turning().filter(|wanted| *wanted != is_on) {
-        Some(true) => words::turning_on().to_owned(),
-        Some(false) => words::turning_off().to_owned(),
-        None if !is_on => common::off().to_owned(),
-        None => joined.map_or_else(|| common::on().to_owned(), |peer| peer.name.clone()),
-    };
-    let icon = if is_on {
-        Icon::Bluetooth
+    let about = if is_on {
+        joined.map_or_else(|| common::on().to_owned(), |peer| peer.name.clone())
     } else {
-        Icon::NoBluetooth
+        common::off().to_owned()
     };
 
-    toggle(
-        icon,
-        common::bluetooth(),
-        about,
-        is_on,
-        Some(Message::Bluetooth(bluetooth::Asked::Turn(!is_on))),
+    awaited_tile(
+        (Icon::Bluetooth, Icon::NoBluetooth),
+        (common::bluetooth(), about),
+        (is_on, teeth.turning()),
+        |is_on| Message::Bluetooth(bluetooth::Asked::Turn(is_on)),
         Some(Message::Quick(Asked::Go(Page::Bluetooth))),
     )
 }
 
 fn tunnels_tile(air: &Air) -> Option<Element<Message>> {
     let tunnels = &air.around()?.tunnels;
-    let open = tunnels.iter().find(|tunnel| tunnel.is_open);
+    let open = tunnels
+        .iter()
+        .find(|tunnel| air.tunnel(&tunnel.name).is_working())
+        .or_else(|| tunnels.iter().find(|tunnel| tunnel.is_open));
     let only = (tunnels.len() == 1).then(|| tunnels.first()).flatten();
     let go = Message::Quick(Asked::Go(Page::Tunnels));
 
@@ -772,14 +776,18 @@ fn tunnels_tile(air: &Air) -> Option<Element<Message>> {
         |tunnel| Message::Network(network::Asked::Turned(Box::new(tunnel.clone()))),
     );
     let about = open.map_or_else(|| common::off().to_owned(), |tunnel| tunnel.name.clone());
+    let awaited = open
+        .or(only)
+        .map(|tunnel| air.tunnel(&tunnel.name))
+        .unwrap_or_default();
+    let is_open = open.is_some_and(|tunnel| tunnel.is_open);
 
     (!tunnels.is_empty()).then(|| {
-        toggle(
-            Icon::Shield,
-            "VPN",
-            about,
-            open.is_some(),
-            Some(means),
+        awaited_tile(
+            (Icon::Shield, Icon::Shield),
+            ("VPN", about),
+            (is_open, &awaited),
+            |_| means,
             Some(go),
         )
     })

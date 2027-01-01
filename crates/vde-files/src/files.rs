@@ -86,6 +86,7 @@ pub enum Message {
     Say(String),
     Changed(PathBuf),
     Counted(Counted, Option<Count>),
+    BinHolds(bool),
     Drawn(Wanted, Made),
     Programs(Arc<Openers>),
     Placed(Arc<Places>),
@@ -153,6 +154,7 @@ pub struct Files {
     pub pictures: Rc<Pictures>,
     pub counts: Rc<Counts>,
     pub places: Rc<Places>,
+    pub is_the_bin_full: bool,
     pub typed: Option<String>,
     pub below: Arc<Below>,
     pub opening: Opening,
@@ -217,6 +219,7 @@ impl Files {
             pictures: Rc::default(),
             counts: Rc::default(),
             places: Rc::default(),
+            is_the_bin_full: false,
             typed: None,
             below: Arc::default(),
             opening: Opening::default(),
@@ -526,10 +529,40 @@ impl Files {
                     std::iter::once(seen.path().to_path_buf())
                         .chain(seen.listing.folder.gathered_from.iter().cloned())
                 })
+                .chain(self.places.bin().map(Path::to_path_buf))
                 .collect();
 
             watch.look_at_soon(&paths);
         }
+    }
+
+    pub(crate) fn look_into_the_bin(&self, desk: &Desk<Message>) {
+        let Some(shown) = self.places.bin().map(Path::to_path_buf) else {
+            return;
+        };
+        let seen = desk.post();
+
+        thread::spawn(move || {
+            let bin = Bin::of_the_person();
+
+            seen.send(Message::BinHolds(
+                bin.files() == shown && bin.holds_something(),
+            ))
+        });
+    }
+
+    fn learn_the_places(&mut self, places: Arc<Places>, desk: &Desk<Message>) {
+        self.places = Rc::new(Arc::unwrap_or_clone(places));
+        self.watch_what_is_shown();
+        self.look_into_the_bin(desk);
+    }
+
+    fn sees_a_change(&mut self, folder: &Path, desk: &Desk<Message>) {
+        if self.places.bin() == Some(folder) {
+            self.look_into_the_bin(desk);
+        }
+
+        self.read_again(folder, desk);
     }
 
     pub(crate) fn read_again(&mut self, folder: &Path, desk: &Desk<Message>) {
@@ -1475,11 +1508,12 @@ impl App for Files {
 
             Message::Drive(said) => self.about_a_drive(said, desk),
             Message::Say(said) => desk.say(said),
-            Message::Changed(folder) => self.read_again(&folder, desk),
+            Message::Changed(folder) => self.sees_a_change(&folder, desk),
+            Message::BinHolds(something) => self.is_the_bin_full = something,
             Message::Counted(what, count) => self.counts.learn(what, count),
             Message::Drawn(wanted, made) => self.pictures.learn(wanted, made),
             Message::Programs(openers) => self.openers = openers,
-            Message::Placed(places) => self.places = Rc::new(Arc::unwrap_or_clone(places)),
+            Message::Placed(places) => self.learn_the_places(places, desk),
             Message::Picked(pick) => self.pick(pick, desk),
             Message::Open(paths) => self.open_now(paths, desk),
             Message::ChooseAProgram(files) => self.choose_a_program(files, desk),

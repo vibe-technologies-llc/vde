@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use vde_color::Display;
 use vde_config::Settings;
 use vde_core::{KeyEvent, Pixels, Size};
-use vde_render::{Framed, Onto, Renderer, Scene, Sketched};
+use vde_render::{Framed, Onto, PlacedCells, Renderer, Scene, Sketched};
 use vde_wayland::Pointed;
 use vde_widgets::{Entry, Measure, Moment, Mover, Rect, Shape, Stand, Tiles};
 
@@ -108,6 +108,7 @@ impl<A: App> Offscreen<A> {
 
     pub fn hears_what_is_posted(&mut self) {
         self.face.take_what_is_posted(Instant::now());
+        self.face.lets_the_app_catch_up(Instant::now());
         self.face.settle(Instant::now());
     }
 
@@ -187,7 +188,7 @@ impl<A: App> Offscreen<A> {
 
         drawn(
             renderer,
-            &self.shapes(),
+            (&self.shapes(), &self.face.cells),
             &self.face.tiles(),
             (0.0, 0.0),
             (window.width as i32, window.height as i32),
@@ -213,7 +214,7 @@ impl<A: App> Offscreen<A> {
 
         drawn(
             renderer,
-            &shapes,
+            (&shapes, &[]),
             &Tiles::NONE,
             (
                 around as f32 - card.x.round(),
@@ -245,7 +246,7 @@ pub(crate) fn unmixed(mut pixels: Pixels) -> Pixels {
 
 pub(crate) fn drawn(
     renderer: &Renderer,
-    shapes: &[Shape],
+    (shapes, cells): (&[Shape], &[PlacedCells]),
     tiles: &Tiles,
     from: (f32, f32),
     (width, height): (i32, i32),
@@ -269,6 +270,10 @@ pub(crate) fn drawn(
     let mut scene = Scene::default();
 
     scene.framed = Some(Framed::see_through(size));
+
+    for placed in cells {
+        scene.cells(placed.clone());
+    }
 
     scene.sketched(Sketched {
         shapes: mover.placed().to_vec(),

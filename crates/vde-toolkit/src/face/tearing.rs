@@ -594,6 +594,7 @@ impl<A: App> Face<A> {
 
         if !entries.is_empty() {
             self.open_at(vec![entries], at);
+            self.menu_of_the_tab = Some(tab);
         }
     }
 

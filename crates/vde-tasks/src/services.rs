@@ -4,7 +4,7 @@ use std::{
 };
 
 use vde_load::{Belongs, Process};
-use vde_toolkit::Post;
+use vde_toolkit::{Awaited, Post};
 use zbus::{Connection, OwnedObjectPath, OwnedVariant, Proxy, block_on};
 
 use crate::app::Message;
@@ -27,7 +27,7 @@ type Unit = (
     OwnedObjectPath,
 );
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, Hash, PartialEq, Eq)]
 pub enum Whose {
     #[default]
     Yours,
@@ -157,18 +157,43 @@ pub fn are_asked_for(whose: Whose, post: Post<Message>) {
     });
 }
 
-pub fn is_ordered(unit: String, order: Order, post: Post<Message>) {
+pub fn is_ordered(unit: String, order: Order, attempt: Option<u64>, post: Post<Message>) {
     if cfg!(test) {
         return;
     }
 
     thread::spawn(move || {
-        if let Err(error) = block_on(ordered(&unit, order)) {
-            post.send(Message::Failed(error.to_string()));
-        }
+        let is_done = match block_on(ordered(&unit, order)) {
+            Ok(()) => true,
 
-        are_asked_for(Whose::Yours, post);
+            Err(error) => {
+                post.send(Message::Failed(error.to_string()));
+                false
+            }
+        };
+
+        are_asked_for(Whose::Yours, post.clone());
+        awaits((Whose::Yours, unit), attempt, is_done, &post);
     });
+}
+
+pub fn awaits(
+    (whose, unit): (Whose, String),
+    attempt: Option<u64>,
+    is_done: bool,
+    post: &Post<Message>,
+) {
+    let Some(attempt) = attempt else {
+        return;
+    };
+
+    if !is_done {
+        post.send(Message::NotTurned(whose, unit));
+        return;
+    }
+
+    thread::sleep(Awaited::PATIENCE);
+    post.send(Message::NotTurnedInTime(whose, unit, attempt));
 }
 
 async fn all(whose: Whose) -> zbus::Result<Vec<Service>> {

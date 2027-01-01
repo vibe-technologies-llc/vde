@@ -2,6 +2,7 @@ mod afloat;
 mod dialog;
 mod editor;
 mod fields;
+mod grid;
 mod hanging;
 mod heard;
 mod nearing;
@@ -23,12 +24,13 @@ use parking_lot::Once;
 use rustix::process::{DumpableBehavior, set_dumpable_behavior};
 use vde_config::{Motion, Pane, Settings, TitleBars, TitleButtons, Windows};
 use vde_core::{Chord, Edge, Key, KeyEvent, Modifiers, Picture, Secret};
+use vde_render::PlacedCells;
 use vde_theme::{Appearance, Theme, Wear};
-use vde_wayland::{Can, Gift, SCALE_ONE, Sides, States};
+use vde_wayland::{Can, Gift, PointerButton, SCALE_ONE, Sides, States};
 use vde_widgets::{
     Around, Asked, Beside, Chrome, ChromeLook, Entry, Folds, GrowsFrom, Icon, Measure, Menu,
     Message, Palette, Panel, Part, Question, Rect, Room, SecretField, Seen, Shape, Sketch,
-    Standing, TabId, TextField, Thickness, Tiles,
+    Standing, TabId, TextField, Thickness, Tiles, mixed,
 };
 
 pub(crate) use self::tearing::Departure;
@@ -56,12 +58,13 @@ use crate::{
     editor::{KeptRows, Viewports},
     element::{Element, ShownField, Shuffle, Turned},
     extent::Extent,
+    grid::GridFit,
     house::{Lodger, RoomKey},
     mirror::{is_leftward_now, mirror_rect},
     news::{Lies, Lift},
     page::{
-        AROUND, AROUND_A_DOCK, Among, BarOf, Canvases, Deed, Easel, Field, Fields, Look, Page,
-        Regions, Widened, who_of_an_area,
+        AROUND, AROUND_A_DOCK, Among, BarOf, Canvases, Deed, Easel, Field, Fields, Look, Marked,
+        Page, Regions, Widened, who_of_an_area,
     },
     words,
 };
@@ -104,6 +107,10 @@ enum Holding {
         from: (f32, f32),
     },
     Band(Band),
+    Cells {
+        who: u64,
+        button: PointerButton,
+    },
     Widen {
         who: u64,
         of: Widened,
@@ -252,6 +259,8 @@ pub struct Face<A: App> {
     over: Option<Over<A::Message>>,
     menus: u64,
     menu_of: Option<u64>,
+    menu_on_the_leaf_of: Option<Marked>,
+    menu_of_the_tab: Option<TabId>,
     menu_beside: Option<Rect>,
     menu_at: Option<(f32, f32)>,
     menu_owner_at: Option<(f32, f32)>,
@@ -277,10 +286,14 @@ pub struct Face<A: App> {
     spun: HashMap<String, (f64, bool)>,
     editors: Viewports,
     rows: KeptRows,
+    fits_told: HashMap<u64, GridFit>,
+    pointed_cells: Option<u64>,
+    pub cells: Vec<PlacedCells>,
     clicked: Option<Clicked>,
     drags_at: Option<Instant>,
     holds_at: Option<(Instant, u64)>,
     regions: Regions,
+    regions_of_the_leaf: Vec<String>,
     ends: Regions,
     canvases: Canvases,
     marks: Vec<(String, vde_core::Rect)>,
@@ -419,6 +432,8 @@ impl<A: App> Face<A> {
             over: None,
             menus: 0,
             menu_of: None,
+            menu_on_the_leaf_of: None,
+            menu_of_the_tab: None,
             menu_beside: None,
             menu_at: None,
             menu_owner_at: None,
@@ -444,10 +459,14 @@ impl<A: App> Face<A> {
             spun: HashMap::new(),
             editors: Viewports::new(),
             rows: KeptRows::default(),
+            fits_told: HashMap::new(),
+            pointed_cells: None,
+            cells: Vec::new(),
             clicked: None,
             drags_at: None,
             holds_at: None,
             regions: Regions::new(),
+            regions_of_the_leaf: Vec::new(),
             ends: Regions::new(),
             canvases: Canvases::new(),
             marks: Vec::new(),
@@ -632,7 +651,18 @@ impl<A: App> Face<A> {
         }
     }
 
+    pub fn lets_the_app_catch_up(&mut self, now: Instant) {
+        if self.app.catches_up() {
+            self.take_back(now);
+        }
+    }
+
     pub fn settle(&mut self, now: Instant) {
+        if self.is_stale {
+            self.sketch(now);
+            self.tell_the_grids_how_they_fit(now);
+        }
+
         if self.is_stale {
             self.sketch(now);
         }
@@ -1540,6 +1570,20 @@ impl<A: App> Face<A> {
             there.push(who);
         });
 
+        view.each_grid(&mut |grid| {
+            let who = vde_widgets::named(("grid", &grid.key));
+
+            if grid.takes_the_keys {
+                keeper = Some(who);
+
+                if !self.was_there.contains(&who) {
+                    taking = taking.or(Some(who));
+                }
+            }
+
+            there.push(who);
+        });
+
         view.each_part(&mut |part| {
             if let Element::Lettered(lettered, _) = part {
                 let who = vde_widgets::named(("letters", &lettered.key));
@@ -1625,7 +1669,10 @@ impl<A: App> Face<A> {
         let pointed = self
             .pointed
             .filter(|(x, y)| !is_behind || is_on_a_bar && window.holds(*x, *y));
-        let part = self.part_shown().filter(|_| !is_covered);
+        let part = self
+            .tab_with_its_menu()
+            .map(Part::Tab)
+            .or_else(|| self.part_shown().filter(|_| !is_covered));
         let look = self.look();
 
         let (measure, composing) = (self.measure.clone(), self.composing.clone());
@@ -1700,6 +1747,7 @@ impl<A: App> Face<A> {
                     is_adrift: self.afloat.is_gliding(),
                     shows_live_windows: false,
                     peeked: self.peeked_tile(),
+                    marked: self.marked(),
                     is_heard: self.is_heard,
                     widened: self.widened(),
                     raised: match &self.over {
@@ -1710,6 +1758,12 @@ impl<A: App> Face<A> {
                 &mut on,
             ));
         }
+
+        let cells: Vec<PlacedCells> = shown
+            .iter()
+            .flat_map(|page| &page.grids)
+            .map(|laid| laid.placed.clone())
+            .collect();
 
         if let Some(dialog) = &self.dialog {
             on.mainland(window);
@@ -1770,9 +1824,12 @@ impl<A: App> Face<A> {
         if let Place::Panel { edge, .. } = self.app.place()
             && !self.is_afloat()
         {
-            let thin = on.thin();
+            const OF_THE_LINE: f32 = 0.5;
 
-            on.fill(inner_side(edge, window, thin), wear.line, 0.0);
+            let thin = on.thin();
+            let quiet = mixed(wear.bar, wear.line, OF_THE_LINE);
+
+            on.fill(inner_side(edge, window, thin), quiet, 0.0);
         }
 
         if let Some(chrome) = &self.chrome {
@@ -1833,8 +1890,9 @@ impl<A: App> Face<A> {
             on.border(window, wear.line, self.extent.radius(), thin);
         }
 
-        self.is_unseen |= on.shapes != self.shapes;
+        self.is_unseen |= on.shapes != self.shapes || cells != self.cells;
         self.shapes = on.shapes;
+        self.cells = cells;
 
         if self.to_raise().is_some() {
             let measure = self.measure_for_what_is_raised().clone();

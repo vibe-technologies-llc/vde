@@ -12,7 +12,7 @@ impl<M: Clone> Pen<'_, '_, M> {
         let deed = self.deed_of(sight.means.as_ref(), None);
 
         if self.is_seen(rect) {
-            self.draw_what_is_seen(sight, rect);
+            self.draw_what_is_seen(sight, rect, who);
             self.ring(who, rect);
         }
 
@@ -24,19 +24,19 @@ impl<M: Clone> Pen<'_, '_, M> {
         self.target(who, rect, deed, None);
     }
 
-    fn draw_what_is_seen(&mut self, sight: &Sight<M>, rect: Rect) {
+    fn draw_what_is_seen(&mut self, sight: &Sight<M>, rect: Rect, who: u64) {
         const CHECK: f32 = 22.0;
         const WITHIN_THE_CHECK: f32 = 13.0;
 
         let wear = *self.on.wear;
         let radius = self.on.of(RADIUS + 3.0);
         let around = self.on.of(AROUND);
-        let edge = match (sight.is_chosen, self.is_pointed(rect)) {
-            (true, _) => wear.accent,
-            (false, true) => wear.faint,
-            (false, false) => wear.line,
+        let edge = if sight.is_chosen {
+            wear.accent
+        } else {
+            wear.line
         };
-        let behind = if sight.is_chosen {
+        let rest = if sight.is_chosen {
             mixed(self.behind, wear.accent, 0.2)
         } else {
             mixed(self.behind, wear.raised, 0.8)
@@ -53,7 +53,10 @@ impl<M: Clone> Pen<'_, '_, M> {
             self.on.of(sight.tall),
         );
 
-        self.on.fill(rect, behind, radius);
+        self.on.fill(rect, rest, radius);
+
+        let behind = self.light(who, rect, (rest, rest), radius, sight.means.is_some());
+
         self.on.border(rect, edge, radius, thick);
         self.on.fill(picture, wear.floor, self.on.of(RADIUS));
 

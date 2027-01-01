@@ -1,7 +1,7 @@
 use vde_core::Rgb;
-use vde_widgets::{Along, Glider, Icon, Ink, Measure, Rect, Size, mixed, named, options_in};
+use vde_widgets::{Along, Glider, Icon, Ink, Measure, Rect, Size, Touch, mixed, named, options_in};
 
-use super::{ASIDE, Deed, LANE, Pen, RADIUS, line_height, pressed};
+use super::{ASIDE, Deed, LANE, Pen, RADIUS, line_height};
 use crate::{
     element::{Choice, Offers, Said, Setting},
     heard::Label,
@@ -58,17 +58,13 @@ impl<M: Clone> Pen<'_, '_, M> {
             .collect();
 
         for (place, (choice, &shown)) in choices.iter().zip(&parts).enumerate() {
-            let is_pointed = chosen != Some(place) && self.is_pointed(shown);
-
-            self.on.glow(
-                ("switcher", who, place),
-                shown,
-                wear.lifted,
-                radius,
-                is_pointed,
-            );
-
-            let behind = if is_pointed { wear.lifted } else { track };
+            let touch = if chosen == Some(place) {
+                Touch::Rest
+            } else {
+                self.touch_of_a_part(who, shown)
+            };
+            let behind =
+                self.light_a_part((who, place), shown, (track, wear.lifted), radius, touch);
             let ink = Ink::of(mixed(wear.text, wear.faint, SAID_SHARE), behind);
 
             self.on.middle(shown, &choice.text, ink);
@@ -106,15 +102,13 @@ impl<M: Clone> Pen<'_, '_, M> {
         let aside = self.on.of(ASIDE + 1.0);
         let side = self.on.of(CHEVRON);
         let is_open = self.opened == Some(who);
-        let is_pointed = self.is_pointed(rect);
         let lit = mixed(wear.lifted, wear.text, 0.07);
 
         let rest = if is_open { lit } else { wear.lifted };
-        let behind = if is_pointed { lit } else { rest };
 
         self.on.fill(rect, rest, radius);
-        self.on
-            .glow(("drop down", who), rect, lit, radius, is_pointed);
+
+        let behind = self.light(who, rect, (rest, lit), radius, true);
 
         let mark = Rect {
             x: rect.right() - aside - side,
@@ -172,22 +166,17 @@ impl<M: Clone> Pen<'_, '_, M> {
             ..rect
         };
         let radius = self.on.of(ROUND_A_TAB);
-        let is_pointed = self.is_pointed(around);
         let is_open = self.opened == Some(who);
 
-        let behind = if is_pointed || is_open {
-            wear.lifted
-        } else {
-            self.behind
-        };
+        let rest = if is_open { wear.lifted } else { self.behind };
         let ink = mixed(wear.text, wear.faint, 0.4);
 
         if is_open {
             self.on.fill(around, wear.lifted, radius);
         }
 
-        self.on
-            .glow(("word", who), around, wear.lifted, radius, is_pointed);
+        let behind = self.light(who, around, (rest, wear.lifted), radius, true);
+
         self.on.left(
             Rect {
                 width: width.ceil(),
@@ -261,21 +250,11 @@ impl<M: Clone> Pen<'_, '_, M> {
             };
 
             let button = at.centered(around, around);
-            let is_pointed = self.is_pointed(button);
-            let is_held = is_pointed && self.look.held == Some(who);
+            let is_held = self.touch_of(who, button) == Touch::Held;
             let radius = self.on.of(RADIUS);
 
-            let behind = if is_held {
-                pressed(wear.lifted, &wear)
-            } else if is_pointed {
-                wear.lifted
-            } else {
-                self.behind
-            };
+            let behind = self.light(who, button, (self.behind, wear.lifted), radius, true);
 
-            self.on
-                .glow(("beside", who), button, wear.lifted, radius, is_pointed);
-            self.press(who, button, wear.lifted, radius, is_held);
             self.draw_a_sign_that_answers(
                 who,
                 at,

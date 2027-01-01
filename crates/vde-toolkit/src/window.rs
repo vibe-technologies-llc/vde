@@ -321,6 +321,11 @@ impl<A: App> Window<A> {
         self.sync_mirror();
         self.listening.hears(&mut self.face, now);
         self.face.go_on(now);
+
+        if self.stage.can_draw() {
+            self.face.lets_the_app_catch_up(now);
+        }
+
         self.do_what_is_wished();
         self.fit_the_page();
         self.face.settle(now);
@@ -698,6 +703,7 @@ impl<A: App> Window<A> {
         let seen_through = self.seen_through(self.face.pane());
         let picture = Picture {
             shapes,
+            cells: &self.face.cells,
             tiles: &self.face.tiles(),
             from: (window.x, window.y),
             framed: extent.is_see_through.then_some(Framed {
@@ -1446,6 +1452,7 @@ pub(crate) fn writing_of(settings: &Settings) -> Writing {
 
     Writing {
         share: text.share() as f32,
+        fixed_share: text.fixed_share() as f32,
         font: text.font,
         fixed_font: text.fixed_font,
     }

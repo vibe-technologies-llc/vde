@@ -1,13 +1,14 @@
 use vde_aloud::{Node, Role, State};
 use vde_core::Rgb;
 use vde_widgets::{
-    Along, ChoiceBar, Glider, Icon, Ink, Measure, Moving, Rect, Size, Style, Tint, mixed, named,
-    options_in,
+    Along, ChoiceBar, Glider, Icon, Ink, Measure, Moving, Rect, Size, Style, Tint, Touch, mixed,
+    named, options_in,
 };
 
 use super::{
-    ASIDE, BEFORE_THE_TEXT, Deed, ICON, Pen, RADIUS, ROW, Widened, Widening, ground_of_a_card,
-    heard::name_of_a_sign, line_height, lines_of_several, table::GRIP, tall,
+    ASIDE, BEFORE_THE_TEXT, Deed, ICON, Pen, RADIUS, ROW, Widened, Widening,
+    areas::ends_with_a_button, ground_of_a_card, heard::name_of_a_sign, line_height,
+    lines_of_several, table::GRIP, tall,
 };
 use crate::{
     element::{Element, Frame, Shown, Spot},
@@ -25,6 +26,8 @@ const FULL: f32 = 3.0;
 const BELOW_A_SPOT: f32 = 11.0;
 const BELOW_THE_TRACK: f32 = 10.0;
 const SIGN: f32 = 18.0;
+const AROUND_THE_END: f32 = 24.0;
+const OVER_THE_ROW: f32 = 0.09;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Spacing {
@@ -216,7 +219,13 @@ impl<M: Clone> Pen<'_, '_, M> {
         who: u64,
     ) -> f32 {
         let (across, down) = (self.on.of(across), self.on.of(down));
-        let width = (within.width - 2.0 * across).max(1.0);
+
+        let after = if ends_with_a_button(element) {
+            down
+        } else {
+            across
+        };
+        let width = (within.width - across - after).max(1.0);
         let inner = tall(element, width, self.on.measure);
 
         let height = (inner + 2.0 * down).round();
@@ -289,11 +298,21 @@ impl<M: Clone> Pen<'_, '_, M> {
             self.behind = if is_marked { marked } else { raised };
 
             if is_marked {
+                let spot = Rect::new(rect.x, top, rect.width, height).inset(thin);
+                let above = if place == 0 { 0.0 } else { radius };
+                let below = if place + 1 == all.len() { 0.0 } else { radius };
+                let outer = self.on.clip_within(spot);
+
                 self.on.fill(
-                    Rect::new(rect.x, top, rect.width, height).inset(thin),
+                    Rect {
+                        y: spot.y - above,
+                        height: spot.height + above + below,
+                        ..spot
+                    },
                     marked,
                     radius,
                 );
+                self.on.clip_to(outer);
             }
 
             if place > 0 {
@@ -338,27 +357,16 @@ impl<M: Clone> Pen<'_, '_, M> {
         if self.is_seen(rect) {
             let wear = *self.on.wear;
             let radius = self.on.of(RADIUS + 1.0);
-            let is_pointed = !matches!(deed, Deed::Nothing) && self.is_pointed(whole);
+            let can_be_pressed = !matches!(deed, Deed::Nothing);
             let chosen = mixed(self.behind, wear.accent, 0.2);
-            let over = mixed(self.behind, wear.raised, 0.8);
 
-            let behind = match (spot.is_chosen, is_pointed) {
-                (true, _) => chosen,
-                (false, true) => over,
-                (false, false) => self.behind,
-            };
+            let rest = if spot.is_chosen { chosen } else { self.behind };
 
             if spot.is_chosen {
                 self.on.fill(whole, chosen, radius);
             }
 
-            self.on.glow(
-                ("spot", who),
-                whole,
-                over,
-                radius,
-                is_pointed && !spot.is_chosen,
-            );
+            let behind = self.light(who, whole, (rest, rest), radius, can_be_pressed);
 
             let aside = self.on.of(ASIDE);
             let side = self.on.of(SIGN);
@@ -452,7 +460,16 @@ impl<M: Clone> Pen<'_, '_, M> {
             let wear = *self.on.wear;
 
             let ink = if is_pointed { wear.text } else { wear.faint };
-            let ground = self.behind;
+            let (side, radius) = (self.on.of(AROUND_THE_END), self.on.of(RADIUS));
+            let over = mixed(self.behind, wear.text, OVER_THE_ROW);
+
+            let ground = self.light(
+                who,
+                at.centered(side, side),
+                (self.behind, over),
+                radius,
+                true,
+            );
 
             self.on.icon_within(at, ICON, *icon, ink, ground);
             self.call(who, || {
@@ -479,13 +496,12 @@ impl<M: Clone> Pen<'_, '_, M> {
             let radius = self.on.of(RADIUS + 3.0);
             let thick = self.on.of(2.0);
             let corner = self.on.of(4.0);
-            let is_pointed = self.is_pointed(rect);
             let raised = ground_of_a_card(&wear);
 
-            let edge = match (shown.is_chosen, is_pointed) {
-                (true, _) => wear.accent,
-                (false, true) => wear.faint,
-                (false, false) => wear.line,
+            let edge = if shown.is_chosen {
+                wear.accent
+            } else {
+                wear.line
             };
             let inner = picture.inset(thick);
             let outer = self.on.clip_within(inner);
@@ -495,10 +511,17 @@ impl<M: Clone> Pen<'_, '_, M> {
             }
 
             (shown.draw)(inner, self.on);
+            self.light_a_picture(
+                who,
+                (inner, rect),
+                (wear.text, 0.0),
+                !matches!(deed, Deed::Nothing),
+            );
             self.on.clip_to(outer);
             self.on
                 .border(picture.inset(-corner), self.behind, radius + corner, corner);
             self.on.border(picture, edge, radius, thick);
+            self.outline_if_marked(who, picture, radius);
 
             if !shown.name.is_empty() {
                 let below = Rect::new(
@@ -529,9 +552,41 @@ impl<M: Clone> Pen<'_, '_, M> {
         self.target(who, rect, deed, shown.menu.clone());
     }
 
+    pub(super) fn light_a_picture(
+        &mut self,
+        who: u64,
+        (at, reached): (Rect, Rect),
+        (ink, radius): (Rgb, f32),
+        can_be_pressed: bool,
+    ) {
+        const POINTED: f32 = 0.1;
+        const HELD: f32 = 0.1;
+
+        let touch = if can_be_pressed {
+            self.touch_of(who, reached)
+        } else {
+            Touch::Rest
+        };
+
+        let lights = [
+            ("lit picture", POINTED, touch != Touch::Rest),
+            ("held picture", HELD, touch == Touch::Held),
+        ];
+
+        for (part, seen_by, is_on) in lights {
+            self.on.moving(Moving::Glow {
+                who: named((part, who)),
+                rect: at,
+                tint: Tint::solid(ink).faded(seen_by),
+                radius,
+                is_on,
+            });
+        }
+    }
+
     pub(super) fn draw_icons(
         &mut self,
-        key: &str,
+        who: u64,
         options: &[(Icon, M)],
         chosen: Option<usize>,
         rect: Rect,
@@ -541,18 +596,26 @@ impl<M: Clone> Pen<'_, '_, M> {
         let parts = options_in(options.len(), rect);
         let track = ChoiceBar::below(rect, style, self.on);
 
-        for ((icon, _), part) in options.iter().zip(&parts) {
-            let ink = if self.is_pointed(*part) {
-                wear.text
+        let key = who.to_string();
+
+        for (place, ((icon, _), part)) in options.iter().zip(&parts).enumerate() {
+            let touch = if chosen == Some(place) {
+                Touch::Rest
             } else {
+                self.touch_of_a_part(who, *part)
+            };
+            let behind = track.lit((&key, place), *part, touch, self.on);
+            let ink = if touch == Touch::Rest {
                 wear.faint
+            } else {
+                wear.text
             };
 
-            self.on.icon_within(*part, ICON, *icon, ink, track.colour);
+            self.on.icon_within(*part, ICON, *icon, ink, behind);
         }
 
         if let Some(chosen) = chosen {
-            let thumb = Glider::Of(named(("thumb", key)));
+            let thumb = Glider::Of(named(("thumb", key.as_str())));
 
             self.on.gliding(
                 thumb,
@@ -601,15 +664,21 @@ impl<M: Clone> Pen<'_, '_, M> {
             {
                 let who = named((who, line * per_line + place));
                 let is_pointed = self.is_pointed(part);
-                let (behind, ink) = match (is_chosen, is_pointed) {
+                let (rest, ink) = match (is_chosen, is_pointed) {
                     (true, _) => (track.tint, wear.accent_ink),
                     (false, true) => (track.colour, wear.text),
                     (false, false) => (track.colour, wear.faint),
                 };
+                let marked = track.marked(part);
 
                 if *is_chosen {
-                    self.on.fill(track.marked(part), behind, track.radius);
+                    self.on.fill(marked, rest, track.radius);
                 }
+
+                let touch = self.touch_of_a_part(who, part);
+                let over = mixed(rest, wear.text, OVER_THE_ROW);
+
+                let behind = self.light_a_part((who, 0), marked, (rest, over), track.radius, touch);
 
                 self.on.middle(part, name, Ink::of(ink, behind).small());
                 self.ring(who, part);
@@ -630,13 +699,11 @@ impl<M: Clone> Pen<'_, '_, M> {
         let radius = self.on.of(RADIUS);
         let aside = self.on.of(ASIDE);
         let side = self.on.of(CHEVRON);
-        let is_pointed = self.is_pointed(rect);
         let lit = mixed(wear.lifted, wear.text, 0.07);
 
-        let behind = if is_pointed { lit } else { wear.lifted };
-
         self.on.fill(rect, wear.lifted, radius);
-        self.on.glow(("drops", who), rect, lit, radius, is_pointed);
+
+        let behind = self.light(who, rect, (wear.lifted, lit), radius, true);
 
         let mark = Rect {
             x: rect.right() - aside - side,

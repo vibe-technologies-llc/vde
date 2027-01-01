@@ -74,6 +74,7 @@ impl AtWork {
             name: words::still_going_on().to_owned(),
             back: None,
             turned: None,
+            working: None,
         });
         let all = self
             .all

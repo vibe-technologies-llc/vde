@@ -453,6 +453,19 @@ const ALLOWED: Allowed<'static> = &[
         ],
     ),
     (
+        "vde-terminal",
+        &[
+            "vde-core",
+            "vde-picture",
+            "vde-programs",
+            "vde-pty",
+            "vde-toolkit",
+            "vde-vt",
+            "vde-words",
+            "vde-words-build",
+        ],
+    ),
+    (
         "vde-settings",
         &[
             "vde-color",
@@ -541,6 +554,9 @@ const ALLOWED: Allowed<'static> = &[
     ("vde-kms", &["vde-core"]),
     ("vde-nested", &["vde-core", "vde-input", "vde-kms"]),
     ("vde-vk", &["vde-core"]),
+    ("vde-vt-pictures", &["vde-core"]),
+    ("vde-vt", &["vde-core", "vde-vt-pictures"]),
+    ("vde-pty", &["vde-vt"]),
     ("vde-color", &[]),
     ("vde-edid", &[]),
     ("vde-pace", &[]),
@@ -617,7 +633,7 @@ fn the_graph_reaches_only_crates_it_places() {
     }
 }
 
-const PROCESSES: [&str; 33] = [
+const PROCESSES: [&str; 34] = [
     "vde-afar",
     "vde-archive",
     "vde-askpass",
@@ -648,6 +664,7 @@ const PROCESSES: [&str; 33] = [
     "vde-shot",
     "vde-space",
     "vde-tasks",
+    "vde-terminal",
     "vde-view",
     "vde-wallpaper",
     "vde-x11",

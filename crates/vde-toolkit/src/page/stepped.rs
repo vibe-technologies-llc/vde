@@ -213,7 +213,6 @@ impl<M: Clone> Pen<'_, '_, M> {
         let is_pointed = means.is_some() && self.is_pointed(at);
         let is_held = is_pointed && self.look.held == Some(who);
 
-        let behind = if is_pointed { lit } else { wear.lifted };
         let ink = match &means {
             _ if is_pointed => wear.text,
             Some(_) => wear.faint,
@@ -222,8 +221,8 @@ impl<M: Clone> Pen<'_, '_, M> {
         let side = if is_held { SIDE - DIPS_BY } else { SIDE };
         let icon = if notches > 0 { Icon::Minus } else { Icon::Plus };
 
-        self.on.glow(("step", who), at, lit, radius, is_pointed);
-        self.press(who, at, lit, radius, is_held);
+        let behind = self.light(who, at, (wear.lifted, lit), radius, means.is_some());
+
         self.on.icon_within(at, side, icon, ink, behind);
 
         if let Some(means) = means {
@@ -242,12 +241,10 @@ impl<M: Clone> Pen<'_, '_, M> {
         let lit = lit_on_a_control(self.on.wear);
 
         let is_open = self.look.raised == Some(stepper.leaf);
-        let is_pointed = self.is_pointed(at);
 
-        let behind = if is_pointed { lit } else { wear.lifted };
         let ink = if is_open { wear.accent_ink } else { wear.text };
+        let behind = self.light(who, at, (wear.lifted, lit), radius, true);
 
-        self.on.glow(("value", who), at, lit, radius, is_pointed);
         self.on
             .middle(at, &stepper.text, Ink::of(ink, behind).bold_if(is_open));
 
@@ -300,7 +297,7 @@ pub fn wide_of_a_spinner<M>(spinner: &Spinner<M>, measure: &Measure) -> f32 {
 }
 
 fn lit_on_a_control(wear: &vde_theme::Wear) -> vde_core::Rgb {
-    const POINTED: f32 = 0.07;
+    const POINTED: f32 = 0.09;
 
     mixed(wear.lifted, wear.text, POINTED)
 }

@@ -26,9 +26,10 @@ pub fn window(app: &Calculator) -> View {
     if app.own.is_in_front() {
         return app.own.view(words::calculator(), |rows| {
             let text = vec![
-                rows.text_size(),
                 rows.font(),
+                rows.text_size(),
                 rows.fixed_font(words::figures()),
+                rows.fixed_text_size(),
             ];
 
             rows.sheet.group(words::text(), text);

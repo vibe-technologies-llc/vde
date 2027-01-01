@@ -63,7 +63,7 @@ impl Bundle<'_> {
 
         let pixels = drawn(
             renderer,
-            &self.drawn(wear, &measure),
+            (&self.drawn(wear, &measure), &[]),
             &Tiles::NONE,
             (0.0, 0.0),
             size,
@@ -183,7 +183,7 @@ impl Slip {
 
         let pixels = drawn(
             renderer,
-            &shapes,
+            (&shapes, &[]),
             &Tiles::NONE,
             (0.0, 0.0),
             (size.width, size.height),

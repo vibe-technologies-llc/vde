@@ -583,7 +583,7 @@ fn role_of<M>(deed: &Deed<M>) -> Option<Role> {
             ..
         } => Role::SpinButton,
         Deed::Type { .. } | Deed::Letters { .. } => Role::Entry,
-        Deed::Edit { .. } => Role::Editor,
+        Deed::Edit { .. } | Deed::Cells => Role::Editor,
         Deed::Picks(_) => Role::List,
         Deed::Pick { .. } => Role::ListItem,
         Deed::Stroke { pad: Some(_), .. } => Role::Slider,
@@ -796,6 +796,8 @@ fn node_of<M>(
                 .with(State::MultiLine)
                 .with(State::SelectableText);
         }
+
+        Deed::Cells => node.acts.focus = true,
 
         Deed::Edit { .. } => {
             node.acts.mark = true;

@@ -3,7 +3,7 @@ use vde_aloud::{Node, Role, State};
 use vde_widgets::{Coming, Entrance, Glider, Ink, Rect, mixed, named};
 use vde_words::common;
 
-use super::{Deed, Pen};
+use super::{Deed, OVER_THE_MAIN_ONE, Pen};
 use crate::{
     calendar::{A_WEEK, WEEKS, days_of},
     element::Calendar,
@@ -105,8 +105,7 @@ impl<M: Clone> Pen<'_, '_, M> {
             let chosen = mixed(behind, wear.accent, CHOSEN);
             let key = (&calendar.key, day);
 
-            self.on
-                .glow(("day", key), round, over, radius, is_pointed && !is_chosen);
+            self.on.glow(("day", key), round, over, radius, is_pointed);
             self.on
                 .glow(("held day", key), round, pushed, radius, is_held);
             self.on.glow(
@@ -128,6 +127,13 @@ impl<M: Clone> Pen<'_, '_, M> {
 
         let ink = if is_today {
             self.on.fill(round, wear.accent, radius);
+
+            if calendar.picked.is_some() {
+                let over = mixed(wear.accent, wear.on_accent, OVER_THE_MAIN_ONE);
+                let touch = self.touch_of(who, cell);
+
+                self.light_a_part((who, 0), round, (wear.accent, over), radius, touch);
+            }
 
             if is_chosen {
                 let away = self.on.of(AWAY);

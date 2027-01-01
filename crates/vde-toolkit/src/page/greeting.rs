@@ -1,7 +1,7 @@
 use vde_aloud::Role;
 use vde_widgets::{Entrance, Icon, Ink, Measure, Moving, Rect, Size, Tint, mixed};
 
-use super::{Deed, Pen, line_height, most_of, named, plates, tall, wide};
+use super::{Deed, OVER_THE_MAIN_ONE, Pen, line_height, most_of, named, plates, tall, wide};
 use crate::{
     element::{SecretTyping, Tone},
     greeting::{Face, Greeting, Guest, Hangs, Hung, PasswordPill, Tag, Tried, Word},
@@ -124,9 +124,13 @@ impl<M: Clone> Pen<'_, '_, M> {
             self.on.fill(rect, chosen, radius);
         }
 
-        let is_pointed = !guest.is_chosen && self.is_pointed(rect);
+        let (rest, over) = if guest.is_chosen {
+            (chosen, chosen)
+        } else {
+            (wear.ground, over)
+        };
 
-        self.on.glow(("guest", who), rect, over, radius, is_pointed);
+        self.light(who, rect, (rest, over), radius, true);
         self.draw_a_face(
             &guest.face,
             Rect::new(
@@ -209,19 +213,24 @@ impl<M: Clone> Pen<'_, '_, M> {
         }
 
         let is_ready = is_typed && entered.is_some();
-        let behind = match (is_ready, entered.is_some() && self.is_pointed(at)) {
-            (true, false) => wear.accent,
-            (true, true) => mixed(wear.accent, wear.on_accent, 0.12),
-            (false, false) => wear.lifted,
-            (false, true) => mixed(wear.lifted, wear.text, 0.08),
+        let (rest, over) = if is_ready {
+            (
+                wear.accent,
+                mixed(wear.accent, wear.on_accent, OVER_THE_MAIN_ONE),
+            )
+        } else {
+            (wear.lifted, mixed(wear.lifted, wear.text, 0.08))
         };
         let ink = if is_ready { wear.on_accent } else { wear.faint };
 
-        self.on.fill(at, behind, side / 2.0);
+        self.on.fill(at, rest, side / 2.0);
+
+        let go = named((who, "go"));
+        let behind = self.light(go, at, (rest, over), side / 2.0, entered.is_some());
+
         self.on.icon_within(at, ARROW, Icon::Arrow, ink, behind);
 
         if let Some(entered) = entered {
-            let go = named((who, "go"));
             let is_reached = self.look.focused == Some(go);
 
             self.call(go, || {
@@ -280,11 +289,8 @@ impl<M: Clone> Pen<'_, '_, M> {
         } else {
             (Icon::EyeShut, words::hide_the_password())
         };
-        let is_pointed = self.is_pointed(eye);
-        let under = if is_pointed { wear.lifted } else { wear.raised };
+        let under = self.light(sees, eye, (wear.raised, wear.lifted), eye.width / 2.0, true);
 
-        self.on
-            .glow(("eye", sees), eye, wear.lifted, eye.width / 2.0, is_pointed);
         self.on.icon_within(eye, EYE, sign, wear.faint, under);
         self.target(sees, eye, Deed::Say(shows.clone()), None);
 
@@ -300,7 +306,7 @@ impl<M: Clone> Pen<'_, '_, M> {
         let radius = rect.height / 2.0;
         let thin = self.on.thin();
         let is_open = self.raises.is_some() && self.look.raised == self.raises;
-        let is_pointed = !is_open && self.raises.is_some() && self.is_pointed(rect);
+        let can_be_pressed = !is_open && self.raises.is_some();
 
         let rest = if is_open {
             mixed(wear.ground, wear.accent, 0.2)
@@ -309,7 +315,6 @@ impl<M: Clone> Pen<'_, '_, M> {
         };
         let over = mixed(rest, wear.text, 0.08);
 
-        let under = if is_pointed { over } else { rest };
         let edge = if is_open {
             mixed(wear.line, wear.accent, 0.5)
         } else {
@@ -317,7 +322,9 @@ impl<M: Clone> Pen<'_, '_, M> {
         };
 
         self.on.fill(rect, rest, radius);
-        self.on.glow(("tag", who), rect, over, radius, is_pointed);
+
+        let under = self.light(who, rect, (rest, over), radius, can_be_pressed);
+
         self.on.border(rect, edge, radius, thin);
 
         if let Some(leaf) = self.raises {

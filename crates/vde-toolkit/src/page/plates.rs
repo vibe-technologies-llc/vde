@@ -1,8 +1,8 @@
 use vde_aloud::Role;
 use vde_core::Rgb;
-use vde_widgets::{Icon, Ink, Measure, Rect, Size, draw_switch, mixed};
+use vde_widgets::{Icon, Ink, Measure, Rect, Size, mixed};
 
-use super::{ASIDE, CONTROL, Deed, ICON, Pen, RADIUS, line_height, named};
+use super::{ASIDE, CONTROL, Deed, ICON, OVER_THE_MAIN_ONE, Pen, RADIUS, line_height, named};
 use crate::{
     element::{End, Plate, SecretTyping},
     heard::Label,
@@ -21,33 +21,23 @@ const PRESS: f32 = 30.0;
 impl<M: Clone> Pen<'_, '_, M> {
     pub(super) fn draw_a_plate(&mut self, plate: &Plate<M>, rect: Rect, who: u64) {
         let deed = match &plate.end {
-            End::Switch(_, means) => Deed::Say(means.clone()),
+            End::Switch(_, means) | End::Turning(_, means) => Deed::Say(means.clone()),
             _ => self.deed_of(plate.means.as_ref(), plate.menu.as_ref()),
         };
         let wear = *self.on.wear;
         let radius = self.on.of(RADIUS + 1.0);
-        let is_pointed = !matches!(deed, Deed::Nothing) && self.is_pointed(rect);
+        let can_be_pressed = !matches!(deed, Deed::Nothing);
         let chosen = mixed(self.behind, wear.accent, 0.2);
-        let over = mixed(self.behind, wear.raised, 0.8);
 
-        let behind = match (plate.is_chosen, is_pointed) {
-            (true, _) => chosen,
-            (false, true) => over,
-            (false, false) => self.behind,
-        };
+        let rest = if plate.is_chosen { chosen } else { self.behind };
+        let mut behind = rest;
 
         if self.is_seen(rect) {
             if plate.is_chosen {
                 self.on.fill(rect, chosen, radius);
             }
 
-            self.on.glow(
-                ("plate", who),
-                rect,
-                over,
-                radius,
-                is_pointed && !plate.is_chosen,
-            );
+            behind = self.light(who, rect, (rest, rest), radius, can_be_pressed);
             self.ring(who, rect);
         }
 
@@ -156,7 +146,7 @@ impl<M: Clone> Pen<'_, '_, M> {
                 at.x - aside
             }
 
-            End::Switch(is_on, _) => {
+            End::Switch(is_on, _) | End::Turning(is_on, _) => {
                 let (wide, tall) = (self.on.of(SWITCH.0), self.on.of(SWITCH.1));
 
                 let at = Rect {
@@ -166,7 +156,12 @@ impl<M: Clone> Pen<'_, '_, M> {
                 }
                 .centered(wide, tall);
 
-                draw_switch(&who.to_string(), *is_on, at, self.on);
+                self.draw_the_switch(who, *is_on, at, rect);
+
+                if matches!(plate.end, End::Turning(..)) {
+                    return self.draw_what_works_before(at) - aside;
+                }
+
                 at.x - aside
             }
 
@@ -179,14 +174,14 @@ impl<M: Clone> Pen<'_, '_, M> {
                     ..rect
                 }
                 .centered(wide, self.on.of(PRESS));
-                let is_pointed = self.is_pointed(at);
                 let radius = self.on.of(RADIUS);
                 let over = mixed(wear.lifted, wear.text, 0.08);
 
                 self.on.fill(at, wear.lifted, radius);
-                self.on.glow(("end", who), at, over, radius, is_pointed);
-                self.on
-                    .middle(at, text, Ink::of(wear.text, wear.lifted).small());
+
+                let behind = self.light(who, at, (wear.lifted, over), radius, true);
+
+                self.on.middle(at, text, Ink::of(wear.text, behind).small());
                 self.call(who, || {
                     Label::named(text.as_str()).about(plate.text.as_str())
                 });
@@ -207,7 +202,17 @@ impl<M: Clone> Pen<'_, '_, M> {
             wear.accent_ink
         };
 
-        self.on.left(rect, text, Ink::of(ink, self.behind));
+        let written = self.on.left(rect, text, Ink::of(ink, self.behind));
+        let tall = line_height(Size::Plain, self.on.measure);
+
+        let line = Rect::new(
+            rect.x,
+            (rect.y + (rect.height + tall) / 2.0 - self.on.thin()).round(),
+            written,
+            self.on.thin(),
+        );
+
+        self.on.glow(("link", who), line, ink, 0.0, is_pointed);
         self.call(who, || Label::of(Role::Link, text));
         self.target(who, rect, Deed::Say(means.clone()), None);
 
@@ -247,19 +252,20 @@ impl<M: Clone> Pen<'_, '_, M> {
         };
 
         self.on.fill(rect, wear.raised, round);
+        self.light_a_field(field_of, rect, wear.raised, round);
         self.on.border(rect, edge, round, thin);
         self.write_secret_in(typing, field, is_focused);
 
         let press = named((who, "go"));
         let is_ready = typing.entered.is_some() && !typing.text.is_empty();
-        let behind = match (is_ready, self.is_pointed(button)) {
-            (true, false) => wear.accent,
-            (true, true) => mixed(wear.accent, wear.on_accent, 0.12),
-            (false, _) => wear.lifted,
-        };
+        let rest = if is_ready { wear.accent } else { wear.lifted };
+        let over = mixed(wear.accent, wear.on_accent, OVER_THE_MAIN_ONE);
         let ink = if is_ready { wear.on_accent } else { wear.faint };
 
-        self.on.fill(button, behind, side / 2.0);
+        self.on.fill(button, rest, side / 2.0);
+
+        let behind = self.light(press, button, (rest, over), side / 2.0, is_ready);
+
         self.on.icon_within(button, SIGN, Icon::Arrow, ink, behind);
         self.take_what_is_secret(typing, rect, field);
 
@@ -297,9 +303,11 @@ impl<M: Clone> Pen<'_, '_, M> {
 
 fn label_of_a_plate<M>(plate: &Plate<M>) -> Label {
     match &plate.end {
-        End::Switch(is_on, _) => Label::of(Role::Switch, plate.text.as_str())
-            .about(plate.about.as_str())
-            .turned(*is_on),
+        End::Switch(is_on, _) | End::Turning(is_on, _) => {
+            Label::of(Role::Switch, plate.text.as_str())
+                .about(plate.about.as_str())
+                .turned(*is_on)
+        }
 
         End::Told(told) if !plate.about.is_empty() => {
             Label::named(plate.text.as_str()).about(words::named_and_told(&plate.about, told))

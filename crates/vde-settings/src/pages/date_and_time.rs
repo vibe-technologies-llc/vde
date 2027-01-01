@@ -11,7 +11,7 @@ use jiff::{Timestamp, ZonedDateTime, civil, tz::TimeZone};
 use vde_config::Hours;
 use vde_dates::Dates;
 use vde_status::{Asks, Clock, ClockDeed, Served, TimeAndDate, timedate};
-use vde_toolkit::{Desk, Drops, Element, Item, Leaf, Post, Setting, Tone, Typing};
+use vde_toolkit::{Awaited, Desk, Drops, Element, Item, Leaf, Post, Setting, Tone, Typing};
 use vde_words::common;
 
 use crate::{
@@ -50,6 +50,7 @@ pub struct DateAndTime {
     read_for: Option<Vec<String>>,
     typed: Option<Typed>,
     ticks: Option<Arc<AtomicBool>>,
+    follows: Awaited,
 }
 
 impl DateAndTime {
@@ -90,17 +91,35 @@ impl DateAndTime {
     pub fn take(&mut self, asked: Asked, hours: Hours, desk: &mut Desk<Message>) -> Option<String> {
         match asked {
             Asked::Heard(Served::Now(service)) => {
+                if let Some(service) = &service {
+                    self.follows.hear(service.follows_the_network);
+                }
+
                 self.read_the_cities(service.as_ref(), &desk.post());
                 self.service = Some(service);
             }
 
-            Asked::Heard(Served::Answered(deed, Ok(()))) => {
-                if let ClockDeed::Move(zone) = deed {
-                    return Some(zone);
-                }
-            }
+            Asked::Heard(Served::Answered(deed, Ok(()))) => match deed {
+                ClockDeed::Move(zone) => return Some(zone),
 
-            Asked::Heard(Served::Answered(_, Err(why))) => desk.say(why.to_string()),
+                ClockDeed::Follow(follows) => {
+                    if let Some(known) = self.known_mut() {
+                        known.follows_the_network = follows;
+                    }
+
+                    self.follows.hear(follows);
+                }
+
+                ClockDeed::SetTo(_) => {}
+            },
+
+            Asked::Heard(Served::Answered(deed, Err(why))) => {
+                if matches!(deed, ClockDeed::Follow(_)) {
+                    self.follows.fail_now(why.to_string());
+                }
+
+                desk.say(why.to_string());
+            }
 
             asked => {
                 if matches!(asked, Asked::Move(_)) {
@@ -124,7 +143,9 @@ impl DateAndTime {
             Asked::Cities(cities) => self.cities = cities,
 
             Asked::Follow(follows) => {
-                self.known_mut()?.follows_the_network = follows;
+                let is_so = self.known()?.follows_the_network;
+
+                self.follows.begin(follows, is_so);
                 self.typed = None;
 
                 return Some(ClockDeed::Follow(follows));
@@ -297,18 +318,21 @@ pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {
 
     match page.known() {
         Some(known) => {
+            let follows = page.follows.is_on(known.follows_the_network);
+
             if known.can_follow_the_network {
                 clock.push(row(
                     words::clock_by_the_network(),
-                    words::clock_by_the_network_about(),
-                    Setting::Switch {
-                        is_on: known.follows_the_network,
-                        turned: Message::DateAndTime(Asked::Follow(!known.follows_the_network)),
-                    },
+                    page.follows
+                        .word()
+                        .unwrap_or_else(|| words::clock_by_the_network_about()),
+                    page.follows.switch(known.follows_the_network, |follows| {
+                        Message::DateAndTime(Asked::Follow(follows))
+                    }),
                 ));
             }
 
-            if !(known.can_follow_the_network && known.follows_the_network) {
+            if !(known.can_follow_the_network && follows) {
                 clock.extend(by_hand(page, hours));
             }
         }
@@ -607,7 +631,7 @@ mod tests {
             Some(ClockDeed::Follow(false))
         );
         assert_eq!(page.zone_name().as_deref(), Some("Africa/Cairo"));
-        assert!(!page.known().unwrap().follows_the_network);
+        assert!(page.follows.is_working() && !page.follows.is_on(true));
     }
 
     #[test]

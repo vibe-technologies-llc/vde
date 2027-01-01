@@ -522,12 +522,12 @@ impl Around {
         });
     }
 
-    pub fn turn(is_on: bool) {
-        set_the_manager("WirelessEnabled", is_on);
+    pub fn turn(is_on: bool, told: impl FnOnce(Result<(), NotDone>) + Send + 'static) {
+        set_the_manager("WirelessEnabled", is_on, told);
     }
 
     pub fn turn_broadband(is_on: bool) {
-        set_the_manager("WwanEnabled", is_on);
+        set_the_manager("WwanEnabled", is_on, drop);
     }
 
     pub(crate) async fn read(connection: &Connection) -> zbus::Result<Self> {
@@ -607,9 +607,13 @@ impl Around {
     }
 }
 
-fn set_the_manager(property: &'static str, is_on: bool) {
+fn set_the_manager(
+    property: &'static str,
+    is_on: bool,
+    told: impl FnOnce(Result<(), NotDone>) + Send + 'static,
+) {
     thread::spawn(move || {
-        block_on(async {
+        told(block_on(async {
             Connection::system()
                 .await?
                 .call_method(
@@ -619,8 +623,10 @@ fn set_the_manager(property: &'static str, is_on: bool) {
                     "Set",
                     &(MANAGER, property, Variant::from(is_on)),
                 )
-                .await
-        })
+                .await?;
+
+            Ok(())
+        }));
     });
 }
 

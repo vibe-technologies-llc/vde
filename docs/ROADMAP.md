@@ -259,6 +259,41 @@ the settings say so. For one in a sandbox it is a wall.
   the place it was left at. Checked against known test films and measured, not by eye. Designs to choose from come first.
 - [S] How `vde-play` decodes, settled before it is begun: Vulkan Video is there already, but not on every card and for every format, and decoders by the processor for H.264, HEVC,
   VP9 and AV1 hardly exist in pure Rust. The person is asked before a C library is taken in.
+- [M] `vde-terminal`: several panes in one tab, split, moved, sized and filled by one, and typing into all of them. `Tab` and `Split` of
+  `vde-widgets` have the order of it, and `Terminals` keeps its panes by `PaneId`. From vibeterm `app/panes.rs`, `app/carrying.rs`, `layout.rs` and
+  `vibeterm-ui/src/panes.rs`.
+- [M] `vde-terminal`: search in what was written, with every find marked and the next and the one before. `Terminal` of `vde-vt` finds and marks
+  already, and `cells.rs` draws it. From vibeterm `searching.rs`, `seeking.rs` and `vibeterm-ui/src/overlay/search.rs`.
+- [M] `vde-terminal`: addresses, paths and what a program marks as a link, underlined below the pointer and opened by a click, a path with the program the person
+  chose for it. From vibeterm `opening.rs`, `app/reaching.rs` and `own_labels.rs`.
+- [S] `vde-terminal`: links and paths opened by letters typed over them. From vibeterm `app/by_letters.rs`.
+- [M] `vde-terminal`: notifications of programs, progress in the tab and the taskbar, the bell, and a word when a long command ends unseen. Each
+  arrives as `News::Said` and is dropped in `heard_from_a_program`. From vibeterm `news.rs`, `bell.rs`, `app/awaiting.rs` and `desktop.rs`.
+- [M] `vde-terminal`: windows, tabs, folders and what was written kept for the next start. From vibeterm `record.rs`, `layouts.rs`, `scrollback.rs`
+  and `app/restoring.rs`.
+- [M] `vde-terminal`: one that runs asked from outside to open, to list, to type and to say when a program is done, and the surroundings of who asks handed
+  along, which a command from `-e` lacks now when a window is open already. From vibeterm `joining.rs`, `telling.rs`, `app/telling.rs` and `cli.rs`.
+- [M] `vde-terminal`: a tab says which computer it is on, a new one goes there too, and files are sent over the line. From vibeterm `elsewhere.rs`,
+  `remote.rs`, `transfer.rs` and `vibeterm-ui/src/host.rs`.
+- [S] `vde-terminal`: prompts used: gone to one by one, the output of a command chosen or copied, the command above shown while its output is looked
+  through. The shells mark them already (`vde-pty/shells`). From vibeterm `app/marking.rs` and `app/menu.rs`.
+- [S] `vde-terminal`: pictures tried with the programs that send them (`kitten icat`, `chafa`, `yazi`), in kitty's protocol with and without placeholders. They are
+  decoded and drawn, but a picture from a file of another computer is only known by who is in front at that moment, while vibeterm also
+  remembers it for a while (`shell.rs`, `may_be_from_elsewhere`).
+- [M] `vde-terminal`: what is written told to screen readers, and the lines walked by their keys. A grid is an editor without text to them now.
+  `vde-vt` has `ScreenAloud` and `LineAloud`. From vibeterm `aloud.rs`, `app/speaking.rs` and `vibeterm-ui/src/aloud.rs`.
+- [S] `vde-terminal`: the time from a key to its picture, the speed through a large file, the time to the first text and the memory of a full
+  scrollback, measured against vibeterm side by side (0.23 ms, 564 MB/s, 17 ms and 33 MB there). In a window of an invisible KWin, built without LTO and run
+  at the lowest priority, a log went by with 222 MB/s, the shell began 17 to 19 ms after the start, and nothing woke up in 4 s of quiet. From a
+  key to its picture was not measured at all. From vibeterm `app/measuring.rs`.
+- [S] `vde-terminal`: a screen of 200 by 60 on which every row is new takes 2.5 ms to set and draw, and one new row 0.08 ms. Where the time goes was not
+  looked into: the places of plain letters in a table instead of a map, and rows kept that only moved up, are what to try first (`vde-render/src/cells/set.rs`).
+- [S] `vde-terminal`: what is left of the settings: the room around the letters, another shell, the bell, copying at once what is chosen, what the right button
+  does, a blinking cursor, ligatures and the heavier font, and whether closing asks. From vibeterm `vibeterm-config/src/config.rs`.
+- [S] `vde-terminal`: where nothing was set for it yet and `~/.config/vibeterm/settings.toml` is there, the font, size, colour scheme, shell and keys
+  are read from it once, and nothing is ever written there. From vibeterm `loaded.rs` and `vibeterm-config/src/config.rs`.
+- [S] `vde-terminal`: a wheel that glides, a flick of the touchpad that runs out, and touch. `Terminal` can coast already (`coast`, `glides_at`). From
+  vibeterm `app/flick.rs`, `app/touch.rs` and `motion.rs`.
 - [L] `vde-fetch`: a download manager that is measurably faster and safer than aria2, with a window that is pleasant to use. Designs to choose from come first.
   - Speed: a file comes over several connections at once, and a connection that is done takes half of what the slowest still has to do, so that the end does
     not wait for one. How many there are follows what the server and the line give, not a fixed number. HTTP/1.1, HTTP/2 and HTTP/3, several mirrors at once

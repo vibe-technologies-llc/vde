@@ -5,7 +5,7 @@ use vde_widgets::{
 };
 use vde_words::{common, numbers};
 
-use super::{Deed, Field, MOST_LINES, Pen, Typed};
+use super::{Deed, Field, MOST_LINES, OVER_THE_MAIN_ONE, Pen, Typed};
 use crate::{
     element::{Element, Way},
     heard::Label,
@@ -47,7 +47,6 @@ struct Paper {
     edge: Rgb,
     line: Rgb,
     hover: Rgb,
-    press: Rgb,
     lifted: Rgb,
     field: Rgb,
     soft: Rgb,
@@ -91,7 +90,6 @@ impl Paper {
                 edge: tone(0.155),
                 line: tone(0.13),
                 hover: tone(0.095),
-                press: tone(0.2),
                 lifted: tone(0.14),
                 field: tone(0.01),
                 soft: tone(0.85),
@@ -104,7 +102,6 @@ impl Paper {
                 edge: tone(0.17),
                 line: tone(0.1),
                 hover: tone(0.04),
-                press: tone(0.16),
                 lifted: tone(0.09),
                 field: WHITE,
                 soft: tone(0.85),
@@ -223,6 +220,7 @@ impl<M: Clone> Pen<'_, '_, M> {
         );
         self.cards.push((who, rect, news.hovered.clone()));
         self.ring(who, card);
+        self.outline_if_marked(who, card, self.on.of(CORNER));
 
         if self.is_seen(card) {
             self.draw_the_head(news, &laid, facing, is_hovered, &paper);
@@ -477,17 +475,11 @@ impl<M: Clone> Pen<'_, '_, M> {
         let is_held = is_pointed && self.look.held == Some(who);
         let radius = self.on.of(SMALL_CORNER);
 
-        let (behind, ink) = match (is_held, is_pointed) {
-            (true, _) => (paper.press, wear.text),
-            (false, true) => (paper.lifted, wear.text),
-            (false, false) => (self.behind, wear.faint),
-        };
+        let ink = if is_pointed { wear.text } else { wear.faint };
+        let side = if is_held { 11.0 } else { 13.0 };
+        let behind = self.light(who, at, (self.behind, paper.lifted), radius, true);
 
-        if is_pointed {
-            self.on.fill(at, behind, radius);
-        }
-
-        self.on.icon_within(at, 13.0, Icon::Close, ink, behind);
+        self.on.icon_within(at, side, Icon::Close, ink, behind);
         self.target(who, at, Deed::Say(means), None);
         self.ring(who, at);
 
@@ -747,15 +739,28 @@ impl<M: Clone> Pen<'_, '_, M> {
 
         self.begins.push((who, reply.began.clone()));
 
-        let (behind, ink) = if is_empty {
-            (paper.field, wear.faint)
+        let (rest, over, ink) = if is_empty {
+            (paper.field, paper.lifted, wear.faint)
         } else {
-            (wear.accent, wear.on_accent)
+            (
+                wear.accent,
+                mixed(wear.accent, wear.on_accent, OVER_THE_MAIN_ONE),
+                wear.on_accent,
+            )
         };
+        let round = self.on.of(SMALL_CORNER);
 
         if !is_empty {
-            self.on.fill(end, behind, self.on.of(SMALL_CORNER));
+            self.on.fill(end, rest, round);
         }
+
+        let behind = self.light(
+            named((who, "send")),
+            end,
+            (rest, over),
+            round,
+            reply.sent.is_some(),
+        );
 
         self.on.icon_within(end, 14.0, Icon::Send, ink, behind);
 
@@ -788,9 +793,6 @@ impl<M: Clone> Pen<'_, '_, M> {
     fn draw_an_act(&mut self, who: u64, act: &Act<M>, at: Rect, paper: &Paper) {
         let wear = *self.on.wear;
         let radius = self.on.of(BUTTON_CORNER);
-        let thin = self.on.thin();
-        let is_pointed = self.is_pointed(at);
-        let is_held = is_pointed && self.look.held == Some(who);
 
         let (rest, ink) = match act.weight {
             Weight::Filled => (Some(wear.accent), wear.on_accent),
@@ -798,20 +800,17 @@ impl<M: Clone> Pen<'_, '_, M> {
             Weight::Plain => (Some(paper.lifted), wear.text),
             Weight::Bare => (None, paper.soft),
         };
-        let ground = match (is_held, act.weight) {
-            (true, Weight::Filled) => Some(mixed(wear.accent, wear.on_accent, 0.15)),
-            (true, _) => Some(paper.press),
-            (false, _) => rest,
+        let over = match act.weight {
+            Weight::Filled => mixed(wear.accent, wear.on_accent, OVER_THE_MAIN_ONE),
+            Weight::Plain => mixed(paper.lifted, wear.text, 0.09),
+            Weight::Bare => paper.lifted,
         };
-        let behind = ground.unwrap_or(self.behind);
 
-        if let Some(ground) = ground {
+        if let Some(ground) = rest {
             self.on.fill(at, ground, radius);
         }
 
-        if is_pointed && !is_held {
-            self.on.border(at, wear.off, radius, thin);
-        }
+        let behind = self.light(who, at, (rest.unwrap_or(self.behind), over), radius, true);
 
         let side = self.on.of(14.0);
 
@@ -1045,15 +1044,13 @@ impl<M: Clone> Pen<'_, '_, M> {
             let button = facing.at(Rect { x: right, ..button });
             let turns = named(("turn", caption.key));
             let is_pointed = self.is_pointed(button);
-            let ground = if is_pointed { paper.lifted } else { behind };
+            let round = self.on.of(SMALL_CORNER);
+
+            let ground = self.light(turns, button, (behind, paper.lifted), round, true);
 
             let ink = Ink::of(if is_pointed { wear.text } else { wear.faint }, ground)
                 .small()
                 .bold_if(caption.is_a_card);
-
-            if is_pointed {
-                self.on.fill(button, ground, self.on.of(SMALL_CORNER));
-            }
 
             let words = Rect {
                 x: button.x + around,

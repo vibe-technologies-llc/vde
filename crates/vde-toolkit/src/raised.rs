@@ -146,6 +146,7 @@ impl Raised {
         let shapes = turned.as_deref().unwrap_or(&face.risen);
         let is_drawn = self.stage.draw(
             &Picture {
+                cells: &[],
                 shapes,
                 tiles: &Tiles::NONE,
                 from: (around - card.x, around - card.y),

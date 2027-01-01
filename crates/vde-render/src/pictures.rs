@@ -47,6 +47,13 @@ impl Sent {
         }
     }
 
+    pub fn whole(pixels: &Pixels) -> Self {
+        Self {
+            number: pixels.number(),
+            size: pixels.size,
+        }
+    }
+
     fn made_from(self, pixels: &Pixels) -> Raw {
         pixels
             .drawn_at(self.size.width)
@@ -70,6 +77,27 @@ impl Pictures {
 
         sent.retain(|_, (pixels, _)| pixels.is_used_elsewhere());
 
+        for shown_in_cells in scene
+            .placed_cells()
+            .values()
+            .flat_map(|placed| &placed.cells.pictures)
+        {
+            let pixels = &shown_in_cells.picture;
+            let wanted = Sent::whole(pixels);
+
+            if pixels.size.width <= 0 || pixels.size.height <= 0 {
+                continue;
+            }
+
+            let made = match sent.get(&wanted) {
+                Some((_, known)) => known.clone(),
+                None => self.sent_over(pixels, Depth::Eight)?,
+            };
+
+            sent.insert(wanted, (pixels.clone(), made.clone()));
+            shown.insert(wanted, made);
+        }
+
         for item in scene.items() {
             let Item::Sketched(sketched) = item else {
                 continue;
@@ -85,7 +113,10 @@ impl Pictures {
                     continue;
                 };
 
-                if pixels.size.width <= 0 || pixels.size.height <= 0 {
+                if pixels.size.width <= 0
+                    || pixels.size.height <= 0
+                    || scene.placed_cells().contains_key(&pixels.number())
+                {
                     continue;
                 }
 

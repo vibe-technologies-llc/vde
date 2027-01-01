@@ -227,11 +227,13 @@ fn row(app: &Tasks, service: &Service) -> View {
             words::start_with_the_session(),
         )
     };
+    let awaited = app.turning(service.whose, &service.unit);
     let begins = (service.begins_with_the_session == Some(true)
         && has_room(app, ROOM_FOR_HOW_IT_BEGINS))
     .then(|| begins_told.to_owned());
 
-    let about: Vec<String> = [Some(service.short().to_owned()), begins, since]
+    let working = awaited.word().map(str::to_owned);
+    let about: Vec<String> = [Some(service.short().to_owned()), working, begins, since]
         .into_iter()
         .flatten()
         .collect();
@@ -308,14 +310,17 @@ fn row(app: &Tasks, service: &Service) -> View {
             all.push(icon(Icon::Lock, 14.0, Tone::Faint));
         }
 
-        all.push(switch(
-            &service.unit,
-            is_running,
-            order(if is_running {
-                Order::Stop
-            } else {
-                Order::Start
-            }),
+        all.push(fixed(
+            format!("service-switch:{}", service.unit),
+            if awaited.is_working() { 72.0 } else { 48.0 },
+            Element::Setting {
+                name: String::new(),
+                about: String::new(),
+                control: awaited.switch(is_running, |starts| {
+                    order(if starts { Order::Start } else { Order::Stop })
+                }),
+                before: None,
+            },
         ));
     }
 

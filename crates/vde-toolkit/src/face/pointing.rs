@@ -11,7 +11,7 @@ use crate::{
     dock::THE_PARTS,
     element::{Look, Shuffle, Stroke, Turned, Zoom},
     news::Lifting,
-    page::{Among, BarOf, Deed, Field, Seeing, Typed, Widening},
+    page::{Among, BarOf, Deed, Field, Marked, Seeing, Typed, Widening},
 };
 
 const RESTS_AFTER: Duration = Duration::from_millis(600);
@@ -53,6 +53,17 @@ impl<A: App> Face<A> {
                 if self.turns_a_canvas((across, down), is_smooth, now)
                     || self.zooms_by_the_wheel(down, now)
                 {
+                    return;
+                }
+
+                if self.is_over_cells() {
+                    let faster = if is_smooth { 1.0 } else { FASTER };
+                    let of = |by: f64| {
+                        (by * faster * PIXELS_A_LINE * f64::from(self.factor_in_use())) as f32
+                    };
+                    let by = (of(across), of(down));
+
+                    self.scroll_the_cells(by, is_smooth, now);
                     return;
                 }
 
@@ -589,6 +600,8 @@ impl<A: App> Face<A> {
         let raised_measure = self.measure_for_what_is_raised().clone();
         let at = self.pointed;
 
+        self.tell_the_cells_of_the_pointer(now);
+
         if self.over.is_none() && (has_moved || at.is_none()) && self.tell_of_the_pointer(at, now) {
             return;
         }
@@ -876,7 +889,7 @@ impl<A: App> Face<A> {
                 self.move_the_dialog_to((began.0 + x - from.0, began.1 + y - from.1));
             }
 
-            Holding::Bar { of, aside } => self.scroll_by_the_bar(of, (x, y), aside),
+            Holding::Bar { of, aside } => self.scroll_by_the_bar(of, (x, y), aside, now),
             Holding::Item { list, from, .. } => self.carry_what_is_chosen(list, from, (x, y)),
             Holding::Shuffled { .. } => self.shuffle((x, y), now),
 
@@ -905,6 +918,12 @@ impl<A: App> Face<A> {
 
             Holding::Picture { who, from } => self.carry_the_picture(who, from, (x, y)),
             Holding::Text { .. } => self.drag_the_selection(now),
+
+            Holding::Cells { .. } => {
+                self.drag_over_the_cells(now);
+                return;
+            }
+
             Holding::Chosen { who, from, .. } => self.carry_the_text(who, from, (x, y)),
             Holding::Down { who, .. } | Holding::Across { who, .. } => self.drag_a_bar(who),
             Holding::Target(_) | Holding::Part(_) | Holding::Repeat(_) => {}
@@ -1028,7 +1047,7 @@ impl<A: App> Face<A> {
         )
     }
 
-    fn take_the_bar(&mut self, (x, y): (f32, f32)) -> bool {
+    fn take_the_bar(&mut self, (x, y): (f32, f32), now: Instant) -> bool {
         let Some((of, bar)) = self
             .page
             .bar_at(x, y)
@@ -1043,11 +1062,11 @@ impl<A: App> Face<A> {
         };
 
         self.holding = Some(Holding::Bar { of, aside });
-        self.scroll_by_the_bar(of, (x, y), aside);
+        self.scroll_by_the_bar(of, (x, y), aside, now);
         true
     }
 
-    fn scroll_by_the_bar(&mut self, of: BarOf, at: (f32, f32), aside: f32) {
+    fn scroll_by_the_bar(&mut self, of: BarOf, at: (f32, f32), aside: f32, now: Instant) {
         let Some(bar) = self.page.bar(of) else {
             return;
         };
@@ -1055,6 +1074,8 @@ impl<A: App> Face<A> {
 
         match of {
             BarOf::Page => self.scrolled = scrolled,
+
+            BarOf::Region(place) if self.scroll_the_cells_by_the_bar(place, scrolled, now) => {}
 
             BarOf::Region(place) => {
                 if let Some(region) = self.page.regions.get(place) {
@@ -1646,7 +1667,7 @@ impl<A: App> Face<A> {
             return;
         }
 
-        if button == PointerButton::Left && self.take_the_bar((x, y)) {
+        if button == PointerButton::Left && self.take_the_bar((x, y), now) {
             return;
         }
 
@@ -1727,6 +1748,7 @@ impl<A: App> Face<A> {
                 self.press_an_item((row, list, at), button, ((x, y), true), is_again, now);
             }
 
+            (_, Deed::Cells) => self.press_the_cells(who, button, at, now),
             (_, Deed::Edit { .. }) => self.press_an_editor(who, button, (x, y), at, now),
 
             (PointerButton::Middle, Deed::Preview { closed, .. }) => {
@@ -1867,6 +1889,11 @@ impl<A: App> Face<A> {
     fn open_the_menu_beside(&mut self, who: u64, is_led_by_keys: bool) {
         if let Some(rect) = self.page.of(who).map(|target| target.rect) {
             self.open_the_menu(who, (rect.x, rect.bottom()), is_led_by_keys);
+
+            if let Some(marked) = &mut self.menu_on_the_leaf_of {
+                marked.is_outlined = false;
+            }
+
             self.menu_beside = Some(self.beside(rect));
         }
     }
@@ -1930,6 +1957,10 @@ impl<A: App> Face<A> {
             });
 
         if of_the_leaf.is_some_and(|menu| self.lays_on_the_leaf(&menu, at)) {
+            self.menu_on_the_leaf_of = Some(Marked {
+                who,
+                is_outlined: true,
+            });
             return;
         }
 
@@ -2050,6 +2081,11 @@ impl<A: App> Face<A> {
             && let Some(at) = self.pointed
             && self.tell_the_app(Input::Released(at, button), now)
         {
+            return;
+        }
+
+        if self.is_holding_the_cells_by(button) {
+            self.let_go_of_the_cells(now);
             return;
         }
 
@@ -2310,6 +2346,11 @@ impl<A: App> Face<A> {
             Deed::Edit { .. } if self.is_over_the_text_of_an_editor((inner_x, inner_y)) => {
                 PointerShape::Text
             }
+
+            Deed::Cells => self
+                .pointer_over_the_cells(target.who)
+                .and_then(PointerShape::named)
+                .unwrap_or(PointerShape::Arrow),
 
             Deed::Stroke { .. } => {
                 PointerShape::named(self.app.pointer()).unwrap_or(PointerShape::Arrow)

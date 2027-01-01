@@ -18,6 +18,11 @@ pub(super) const MARGIN: f32 = 16.0;
 
 impl<A: App> Face<A> {
     pub fn typed(&mut self, event: &KeyEvent, now: Instant) {
+        if self.who_types_into_cells().is_some() {
+            self.type_over_the_cells(event, now);
+            return;
+        }
+
         if event.stroke == Stroke::Release {
             return;
         }
@@ -61,6 +66,21 @@ impl<A: App> Face<A> {
             && !self.walk_through_a_list(event, now)
         {
             self.walk(event, now);
+        }
+    }
+
+    fn type_over_the_cells(&mut self, event: &KeyEvent, now: Instant) {
+        let is_let_go = event.stroke == Stroke::Release;
+
+        self.names_next = None;
+        self.rests_at = None;
+
+        if is_let_go
+            || !(self.tell_the_app_of_a_key(event, now)
+                || self.is_a_shortcut(event, now)
+                || self.zooms_by_a_key(event, now))
+        {
+            self.type_into_the_cells(event, now);
         }
     }
 
@@ -293,6 +313,7 @@ impl<A: App> Face<A> {
         if self.striking.is_some()
             || self.is_typing_in_a_field()
             || self.is_writing()
+            || self.who_types_into_cells().is_some()
             || is_on_a_pad
         {
             return false;
@@ -934,10 +955,21 @@ impl<A: App> Face<A> {
             return;
         }
 
+        if self.write_into_the_cells(text, true, now) {
+            return;
+        }
+
         self.take_in(text, true, now);
     }
 
     pub fn insert(&mut self, text: &str, now: Instant) {
+        if self.who_types_into_cells().is_some() {
+            self.composing.clear();
+            self.is_stale = true;
+            self.write_into_the_cells(text, false, now);
+            return;
+        }
+
         self.take_in(text, false, now);
     }
 

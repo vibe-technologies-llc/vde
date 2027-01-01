@@ -41,9 +41,10 @@ pub use crate::{
     },
     panel::{
         Around, Asked, Book, Card, Cards, ChoiceBar, Control, Field, Form, Kinds, Knob, Number,
-        Panel, Pick, Preset, Reach, Said, Section, Style, Tick, Ticks, Told, Trying,
-        draw_a_sign_before, draw_bound, draw_choice, draw_choice_in, draw_slider, draw_switch,
-        draw_undo, knobs, options_in, track_of,
+        Panel, Pick, Preset, Reach, Said, Section, Style, Tick, Ticks, Told, Touch, Trying,
+        draw_a_sign_before, draw_a_touched_choice, draw_a_touched_sign_before,
+        draw_a_touched_slider, draw_a_touched_switch, draw_bound, draw_choice, draw_choice_in,
+        draw_slider, draw_switch, draw_undo, knobs, light_around_a_knob, options_in, track_of,
     },
     panes::{CARD_RADIUS, PaneBar, PanePart, Panes, draw_what_is_pulled, in_cards, one_card},
     progress::{Meter, Track},

@@ -17,8 +17,8 @@ use vde_toolkit::{
 };
 use vde_words::common;
 use vde_work::{
-    About, Allowed, Bin, Clash, Done, Going, Helper, May, One, Outcome, Told, Trouble, Way, Weight,
-    Whose, Why, Work, checked_name, is_a_bin, is_on_the_same_drive, name_of,
+    About, Allowed, Bin, Clash, Done, Folder, Going, Helper, May, One, Outcome, Told, Trouble, Way,
+    Weight, Whose, Why, Work, checked_name, is_a_bin, is_on_the_same_drive, name_of,
 };
 
 use crate::{
@@ -56,6 +56,7 @@ pub enum Deed {
     ThrowAway,
     Delete,
     EmptyTheBin,
+    DeleteAfterAsking(Vec<PathBuf>),
     Undo,
     Redo,
     TellAbout(Vec<PathBuf>),
@@ -310,7 +311,12 @@ impl Files {
             }
 
             Deed::GoesOn(number, told) => self.goes_on(number, told),
-            Deed::IsDone(number, outcome) => self.is_done(number, &outcome, desk),
+
+            Deed::IsDone(number, outcome) => {
+                self.is_done(number, &outcome, desk);
+                self.look_into_the_bin(desk);
+            }
+
             Deed::Decide(clash) => self.decide(clash, desk),
             Deed::Named(name) => self.doing.typed = name,
             Deed::TakeTheName => self.take_the_name(desk),
@@ -381,6 +387,9 @@ impl Files {
                     desk.raise(view::NAMING);
                 }
             }
+
+            Deed::DeleteAfterAsking(paths) => self.ask_to_delete(paths, desk),
+            Deed::EmptyTheBin if !self.is_in_the_bin() => self.gather_what_is_in_the_bin(desk),
 
             Deed::EmptyTheBin => {
                 let all = self
@@ -1249,6 +1258,25 @@ impl Files {
         } else {
             self.start_now(Work::Bin(paths), desk);
         }
+    }
+
+    fn gather_what_is_in_the_bin(&self, desk: &Desk<Message>) {
+        let (mimes, gathered) = (Arc::clone(&self.mimes), desk.post());
+
+        thread::spawn(move || {
+            let bin = Bin::of_the_person().files();
+            let all = Folder::read(bin.clone(), &mimes)
+                .map(|folder| {
+                    folder
+                        .entries
+                        .iter()
+                        .map(|entry| bin.join(&entry.name))
+                        .collect()
+                })
+                .unwrap_or_default();
+
+            gathered.send(Message::Do(Deed::DeleteAfterAsking(all)))
+        });
     }
 
     fn ask_to_delete(&self, paths: Vec<PathBuf>, desk: &mut Desk<Message>) {

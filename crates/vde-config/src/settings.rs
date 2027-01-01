@@ -314,6 +314,7 @@ pub struct Text {
     pub font: Option<String>,
     pub fixed_font: Option<String>,
     pub size: f64,
+    pub fixed_size: Option<f64>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
@@ -322,6 +323,7 @@ pub struct OwnText {
     pub font: Option<String>,
     pub fixed_font: Option<String>,
     pub text_size: Option<f64>,
+    pub fixed_text_size: Option<f64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -525,6 +527,25 @@ pub struct Editor {
     pub uses_spaces: bool,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TerminalCursor {
+    #[default]
+    Block,
+    Bar,
+    Underline,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct Terminal {
+    pub zoom: u32,
+    pub colours: Option<String>,
+    pub cursor: TerminalCursor,
+    #[serde(rename = "scrollback")]
+    pub scrollback_lines: u32,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct Tasks {
@@ -681,6 +702,7 @@ pub struct Settings {
     pub powers: Powers,
     pub files: Files,
     pub editor: Editor,
+    pub terminal: Terminal,
     pub tasks: Tasks,
     pub pictures: Pictures,
     pub films: Films,
@@ -766,6 +788,7 @@ impl Settings {
                 .clone()
                 .or_else(|| self.text.fixed_font.clone()),
             size: own.text_size.unwrap_or(self.text.size),
+            fixed_size: own.fixed_text_size.or(self.text.fixed_size),
         }
     }
 
@@ -959,6 +982,33 @@ impl Editor {
 
     pub fn zoomed(&self) -> u32 {
         self.zoom.clamp(Self::SMALLEST, Self::LARGEST)
+    }
+}
+
+impl Default for Terminal {
+    fn default() -> Self {
+        Self {
+            zoom: Self::USUAL,
+            colours: None,
+            cursor: TerminalCursor::default(),
+            scrollback_lines: Self::USUAL_SCROLLBACK,
+        }
+    }
+}
+
+impl Terminal {
+    pub const SMALLEST: u32 = 50;
+    pub const USUAL: u32 = 100;
+    pub const LARGEST: u32 = 300;
+    pub const USUAL_SCROLLBACK: u32 = 10_000;
+    pub const MOST_SCROLLBACK: u32 = 1_000_000;
+
+    pub fn zoomed(&self) -> u32 {
+        self.zoom.clamp(Self::SMALLEST, Self::LARGEST)
+    }
+
+    pub fn lines_kept(&self) -> u32 {
+        self.scrollback_lines.min(Self::MOST_SCROLLBACK)
     }
 }
 
@@ -1221,6 +1271,7 @@ impl Default for Text {
             font: None,
             fixed_font: None,
             size: 1.0,
+            fixed_size: None,
         }
     }
 }
@@ -1230,8 +1281,16 @@ impl Text {
     pub const LARGEST: f64 = 2.0;
 
     pub fn share(&self) -> f64 {
-        if self.size.is_finite() {
-            self.size.clamp(Self::SMALLEST, Self::LARGEST)
+        Self::within_reach(self.size)
+    }
+
+    pub fn fixed_share(&self) -> f64 {
+        Self::within_reach(self.fixed_size.unwrap_or(self.size))
+    }
+
+    fn within_reach(size: f64) -> f64 {
+        if size.is_finite() {
+            size.clamp(Self::SMALLEST, Self::LARGEST)
         } else {
             1.0
         }
@@ -1396,6 +1455,7 @@ impl Default for Settings {
             powers: Powers::default(),
             files: Files::default(),
             editor: Editor::default(),
+            terminal: Terminal::default(),
             tasks: Tasks::default(),
             pictures: Pictures::default(),
             films: Films::default(),

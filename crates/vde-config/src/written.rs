@@ -343,6 +343,10 @@ impl Settings {
                 unless_usual(&self.text.size, &usual.text.size),
             ),
             (
+                ["text", "fixed-size"],
+                self.text.fixed_size.map(Value::from),
+            ),
+            (
                 ["icons", "theme"],
                 self.icons.theme.as_deref().and_then(said),
             ),
@@ -754,6 +758,25 @@ impl Settings {
             (
                 ["editor", "spaces"],
                 unless_usual(&self.editor.uses_spaces, &usual.editor.uses_spaces),
+            ),
+            (
+                ["terminal", "zoom"],
+                unless_usual(&self.terminal.zoom, &usual.terminal.zoom),
+            ),
+            (
+                ["terminal", "colours"],
+                unless_usual(&self.terminal.colours, &usual.terminal.colours),
+            ),
+            (
+                ["terminal", "cursor"],
+                unless_usual(&self.terminal.cursor, &usual.terminal.cursor),
+            ),
+            (
+                ["terminal", "scrollback"],
+                unless_usual(
+                    &self.terminal.scrollback_lines,
+                    &usual.terminal.scrollback_lines,
+                ),
             ),
             (
                 ["tasks", "each-core"],
@@ -1429,6 +1452,11 @@ impl Settings {
                     own.fixed_font.as_deref().map(Value::from),
                 );
                 put(table, "text-size", own.text_size.map(Value::from));
+                put(
+                    table,
+                    "fixed-text-size",
+                    own.fixed_text_size.map(Value::from),
+                );
             }
         }
 
@@ -1722,9 +1750,9 @@ mod tests {
         PictureFile, Pictures, Pointer, Power, Powers, Preferences, ProgramSound, QuickMenu,
         QuickPart, QuickTile, RemoteControl, Resampling, Rest, Rule, Ruled, Screen,
         ScreenWallpaper, Settings, SideBySide, SidePart, Sorted, Sound, Start, StartButton,
-        StartLists, StartPlace, Strangers, Stroked, SuperAlone, SuperScroll, Switcher, Tasks, Text,
-        Tiles, Time, TipFeel, TitleBars, TitleButtons, Touchpad, Touchscreen, Turns, Typing,
-        Varies, Wallpaper, When, WhenEmpty, Windows, X11Scale,
+        StartLists, StartPlace, Strangers, Stroked, SuperAlone, SuperScroll, Switcher, Tasks,
+        Terminal, TerminalCursor, Text, Tiles, Time, TipFeel, TitleBars, TitleButtons, Touchpad,
+        Touchscreen, Turns, Typing, Varies, Wallpaper, When, WhenEmpty, Windows, X11Scale,
     };
 
     struct Folder(PathBuf);
@@ -1867,6 +1895,7 @@ mod tests {
                 font: Some("Inter".to_owned()),
                 fixed_font: Some("Hack".to_owned()),
                 size: 1.25,
+                fixed_size: Some(1.5),
             },
             icons: Icons {
                 theme: Some("breeze".to_owned()),
@@ -2118,6 +2147,12 @@ mod tests {
                 tab_width: 8,
                 uses_spaces: false,
             },
+            terminal: Terminal {
+                zoom: 120,
+                colours: Some("nord".to_owned()),
+                cursor: TerminalCursor::Bar,
+                scrollback_lines: 50_000,
+            },
             tasks: Tasks {
                 shows_each_core: true,
             },
@@ -2209,6 +2244,7 @@ mod tests {
                         font: Some("Cantarell".to_owned()),
                         fixed_font: None,
                         text_size: Some(1.2),
+                        fixed_text_size: Some(1.4),
                     },
                 ),
                 (

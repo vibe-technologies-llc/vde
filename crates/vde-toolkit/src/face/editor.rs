@@ -430,7 +430,7 @@ impl<A: App> Face<A> {
         true
     }
 
-    fn clicked_again(&mut self, at: u32, (x, y): (f32, f32)) -> u8 {
+    pub(super) fn clicked_again(&mut self, at: u32, (x, y): (f32, f32)) -> u8 {
         let near = AGAIN_AS_NEAR_AS * self.measure.scale;
         let times = self
             .clicked
@@ -767,6 +767,10 @@ impl<A: App> Face<A> {
         }
 
         self.drags_at = None;
+
+        if self.drag_on_over_the_cells(now) {
+            return;
+        }
 
         let Some(Holding::Text { who, .. }) = self.holding else {
             return;

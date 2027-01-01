@@ -1,11 +1,12 @@
 use vde_aloud::Role;
 use vde_core::Rgb;
 use vde_widgets::{
-    Along, Entrance, Glider, Icon, Ink, Measure, Moving, Rect, Size, Tint, Wear, draw_switch, mixed,
+    Along, Entrance, Glider, Icon, Ink, Measure, Moving, Rect, Size, Tint, Touch, Wear,
+    draw_a_touched_switch, light_around_a_knob, mixed,
 };
 use vde_words::{common, numbers};
 
-use super::{Deed, Pen, heard::name_of_a_sign, line_height, named, tall, wide};
+use super::{Deed, OVER_THE_MAIN_ONE, Pen, heard::name_of_a_sign, line_height, named, tall, wide};
 use crate::{
     element::{Element, Tone},
     heard::Label,
@@ -38,6 +39,7 @@ const SQUARE: f32 = 28.0;
 const SWITCH: (f32, f32) = (32.0, 18.0);
 const BLANK_SIGN: f32 = 30.0;
 const RADIUS: f32 = 8.0;
+const WORKING_IN_A_TILE: f32 = 16.0;
 const MOST_LINES_CENTRED: usize = 6;
 
 #[derive(Clone, Copy)]
@@ -156,7 +158,7 @@ impl<M: Clone> Pen<'_, '_, M> {
             };
 
             if let Some(means) = &square.means {
-                self.draw_a_square(at, square.icon, side / 2.0, ink, ("transport", who));
+                self.draw_a_square(at, square.icon, side / 2.0, ink, who);
                 self.target(who, at, Deed::Say(means.clone()), None);
 
                 if let Some(target) = self.targets.last_mut() {
@@ -226,9 +228,12 @@ impl<M: Clone> Pen<'_, '_, M> {
             width: rect.width - arrow.map_or(0.0, |arrow| arrow.width),
             ..rect
         };
-        let is_held = self.look.held == Some(who);
 
-        let is_over_the_body = !matches!(deed, Deed::Nothing) && self.is_pointed(body);
+        let touch = if matches!(deed, Deed::Nothing) {
+            Touch::Rest
+        } else {
+            self.touch_of(who, body)
+        };
         let is_over_the_arrow = arrow.is_some_and(|arrow| self.is_pointed(arrow));
 
         let (rest, over) = if toggle.is_on {
@@ -237,26 +242,9 @@ impl<M: Clone> Pen<'_, '_, M> {
             (wear.raised, paints.hover)
         };
 
-        let behind = if is_held {
-            paints.press
-        } else if is_over_the_body {
-            over
-        } else {
-            rest
-        };
-
         self.on.fill(rect, rest, radius);
-        self.on.glow(
-            ("toggle", who),
-            rect,
-            over,
-            radius,
-            is_over_the_body && !is_held,
-        );
 
-        if is_held {
-            self.on.fill(rect, paints.press, radius);
-        }
+        let behind = self.light_a_part((who, 0), rect, (rest, over), radius, touch);
 
         if !toggle.is_on {
             self.on.border(rect, wear.line, radius, thin);
@@ -276,7 +264,17 @@ impl<M: Clone> Pen<'_, '_, M> {
         };
 
         self.on.fill(dot, disc, side / 2.0);
-        self.on.icon_within(dot, 17.0, toggle.icon, ink, disc);
+
+        if toggle.is_working {
+            let turns = self.on.of(WORKING_IN_A_TILE);
+
+            self.on.moving(Moving::Orbit {
+                rect: dot.centered(turns, turns),
+                tint: Tint::solid(ink),
+            });
+        } else {
+            self.on.icon_within(dot, 17.0, toggle.icon, ink, disc);
+        }
 
         let left = dot.right() + self.on.of(7.0);
         let width = (body.right() - self.on.of(1.0) - left).max(0.0);
@@ -284,10 +282,10 @@ impl<M: Clone> Pen<'_, '_, M> {
         let second = line_height(Size::Small, self.on.measure);
 
         let top = (rect.y + (rect.height - first - second) / 2.0).round();
-        let about = if toggle.is_on {
-            paints.soft
-        } else {
-            wear.faint
+        let about = match (toggle.failed.is_some(), toggle.is_on) {
+            (true, _) => wear.danger,
+            (false, true) => paints.soft,
+            (false, false) => wear.faint,
         };
 
         self.on.left(
@@ -306,19 +304,19 @@ impl<M: Clone> Pen<'_, '_, M> {
                 .turned(toggle.is_on)
         });
         self.target(who, body, deed, None);
+
+        if let (Some(why), Some(target)) = (&toggle.failed, self.targets.last_mut()) {
+            target.told = Some(why.clone());
+        }
+
         self.ring(who, rect);
 
         if let (Some(arrow), Some(deeper)) = (arrow, &toggle.deeper) {
             let who = named((who, "deeper"));
             let lit = arrow.inset(thin);
 
-            self.on.glow(
-                ("deeper", who),
-                lit,
-                paints.press,
-                radius - thin,
-                is_over_the_arrow,
-            );
+            let under = self.light(who, lit, (behind, paints.press), radius - thin, true);
+
             self.on.fill(
                 Rect {
                     width: thin,
@@ -335,11 +333,6 @@ impl<M: Clone> Pen<'_, '_, M> {
             } else {
                 wear.faint
             };
-            let under = if is_over_the_arrow {
-                paints.press
-            } else {
-                rest
-            };
 
             self.on.icon_within(arrow, 13.0, Icon::Right, ink, under);
             self.call(who, || {
@@ -350,16 +343,15 @@ impl<M: Clone> Pen<'_, '_, M> {
         }
     }
 
-    fn draw_a_square(&mut self, at: Rect, icon: Icon, size: f32, ink: Rgb, key: (&str, u64)) {
+    fn draw_a_square(&mut self, at: Rect, icon: Icon, size: f32, ink: Rgb, who: u64) {
         let wear = *self.on.wear;
         let radius = self.on.of(RADIUS);
-        let is_pointed = self.is_pointed(at);
         let over = mixed(self.behind, wear.text, 0.1);
+        let is_held = self.touch_of(who, at) == Touch::Held;
 
-        let behind = if is_pointed { over } else { self.behind };
+        let behind = self.light(who, at, (self.behind, over), radius, true);
 
-        self.on.glow(key, at, over, radius, is_pointed);
-        self.on.icon_within(at, size, icon, ink, behind);
+        self.draw_a_sign_that_answers(who, at, (icon, size), (ink, behind), is_held);
     }
 
     fn draw_a_slider(&mut self, level: &Slider<M>, rect: Rect, who: u64) {
@@ -389,7 +381,7 @@ impl<M: Clone> Pen<'_, '_, M> {
                 if let Some(means) = means {
                     let who = named((who, "lead"));
 
-                    self.draw_a_square(at, *icon, 16.0, ink, ("lead", who));
+                    self.draw_a_square(at, *icon, 16.0, ink, who);
                     self.target(who, at, Deed::Say(means.clone()), None);
 
                     if let Some(target) = self.targets.last_mut() {
@@ -471,7 +463,7 @@ impl<M: Clone> Pen<'_, '_, M> {
             }
             .centered(square, square);
 
-            self.draw_a_square(at, *icon, 13.0, paints.soft, ("end", who));
+            self.draw_a_square(at, *icon, 13.0, paints.soft, who);
             self.target(who, at, Deed::Say(means.clone()), None);
 
             if let Some(target) = self.targets.last_mut() {
@@ -509,7 +501,10 @@ impl<M: Clone> Pen<'_, '_, M> {
         let middle = if is_held { wear.ground } else { colour };
         let round = rail.height / 2.0;
 
+        let touch = self.touch_while_slid(who, whole);
+
         self.on.fill(rail, wear.lifted, round);
+        light_around_a_knob(&level.key, knob, colour, touch, self.on);
 
         let filled = Rect {
             width: done,
@@ -609,6 +604,9 @@ impl<M: Clone> Pen<'_, '_, M> {
             is_said_at_the_end: false,
         };
 
+        let touch = self.touch_while_slid(who, around);
+
+        light_around_a_knob(&who.to_string(), knob, wear.text, touch, self.on);
         self.on.fill(knob, wear.text, side / 2.0);
 
         let deed = Deed::Slide {
@@ -629,7 +627,7 @@ impl<M: Clone> Pen<'_, '_, M> {
         let paints = Paints::of(&wear);
         let radius = self.on.of(RADIUS);
         let deed = match &row.end {
-            RowEnd::Switch(_, means) => Deed::Say(means.clone()),
+            RowEnd::Switch(_, means) | RowEnd::Turning(_, means) => Deed::Say(means.clone()),
             _ => self.deed_of(row.means.as_ref(), row.menu.as_ref()),
         };
         let is_pointed = self.is_pointed(rect);
@@ -638,25 +636,24 @@ impl<M: Clone> Pen<'_, '_, M> {
                 .iter()
                 .any(|who| self.look.focused == Some(*who));
 
-        let lights = is_pointed && !matches!(deed, Deed::Nothing);
-
-        let behind = match (row.is_chosen, lights) {
-            (true, _) => paints.chosen,
-            (false, true) => paints.hover,
-            (false, false) => self.behind,
+        let (rest, over) = if row.is_chosen {
+            (paints.chosen, mixed(paints.chosen, wear.text, 0.08))
+        } else {
+            (self.behind, paints.hover)
         };
 
         if row.is_chosen {
             self.on.fill(rect, paints.chosen, radius);
         }
 
-        self.on.glow(
-            ("row", who),
+        let behind = self.light(
+            who,
             rect,
-            paints.hover,
+            (rest, over),
             radius,
-            lights && !row.is_chosen,
+            !matches!(deed, Deed::Nothing),
         );
+
         self.ring(who, rect);
         self.call(who, || label_of_a_row(row));
         self.target(who, rect, deed, row.menu.clone());
@@ -821,14 +818,13 @@ impl<M: Clone> Pen<'_, '_, M> {
                 let who = named((who, "end"));
                 let width = self.on.measure.width_in(Size::Small, text).ceil() + self.on.of(20.0);
                 let at = at_the_edge(width, self.on.of(24.0));
-                let is_pointed = self.is_pointed(at);
                 let radius = self.on.of(RADIUS);
                 let over = mixed(wear.lifted, wear.text, 0.1);
 
-                let under = if is_pointed { over } else { wear.lifted };
-
                 self.on.fill(at, wear.lifted, radius);
-                self.on.glow(("press", who), at, over, radius, is_pointed);
+
+                let under = self.light(who, at, (wear.lifted, over), radius, true);
+
                 self.on
                     .middle(at, text, Ink::of(paints.soft, under).small());
                 self.call(who, || Label::named(text.as_str()).about(row.name.as_str()));
@@ -842,7 +838,7 @@ impl<M: Clone> Pen<'_, '_, M> {
                 let side = self.on.of(SQUARE);
                 let at = at_the_edge(side, side);
 
-                self.draw_a_square(at, Icon::Playing, 14.0, paints.soft, ("play", who));
+                self.draw_a_square(at, Icon::Playing, 14.0, paints.soft, who);
                 self.call(who, || Label::named(words::play()).about(row.name.as_str()));
                 self.target(who, at, Deed::Say(means.clone()), None);
                 self.ring(who, at);
@@ -860,10 +856,15 @@ impl<M: Clone> Pen<'_, '_, M> {
                 at.x - between
             }
 
-            RowEnd::Switch(is_on, _) => {
+            RowEnd::Switch(is_on, _) | RowEnd::Turning(is_on, _) => {
                 let at = at_the_edge(self.on.of(SWITCH.0), self.on.of(SWITCH.1));
 
-                draw_switch(&who.to_string(), *is_on, at, self.on);
+                self.draw_the_switch(who, *is_on, at, rect);
+
+                if matches!(row.end, RowEnd::Turning(..)) {
+                    return self.draw_what_works_before(at) - between;
+                }
+
                 at.x - between
             }
 
@@ -876,13 +877,13 @@ impl<M: Clone> Pen<'_, '_, M> {
                 self.target(who, at, Deed::Say(means.clone()), None);
 
                 if is_near {
-                    let under = if self.is_pointed(at) {
-                        mixed(wear.lifted, wear.text, 0.1)
-                    } else {
-                        wear.lifted
-                    };
+                    let radius = self.on.of(RADIUS);
+                    let over = mixed(wear.lifted, wear.text, 0.1);
 
-                    self.on.fill(at, under, self.on.of(RADIUS));
+                    self.on.fill(at, wear.lifted, radius);
+
+                    let under = self.light(who, at, (wear.lifted, over), radius, true);
+
                     self.on
                         .icon_within(at, 14.0, Icon::More, paints.soft, under);
                     self.ring(who, at);
@@ -916,7 +917,7 @@ impl<M: Clone> Pen<'_, '_, M> {
             }
             .centered(side, side);
 
-            self.draw_a_square(at, Icon::Back, 16.0, paints.soft, ("back", who));
+            self.draw_a_square(at, Icon::Back, 16.0, paints.soft, who);
             self.target(who, at, Deed::Say(back.clone()), None);
 
             if let Some(target) = self.targets.last_mut() {
@@ -940,13 +941,27 @@ impl<M: Clone> Pen<'_, '_, M> {
             }
             .centered(width, height);
 
-            draw_switch(&format!("title {}", title.name), *is_on, at, self.on);
+            let touch = self.touch_of(who, at);
+
+            draw_a_touched_switch(&format!("title {}", title.name), *is_on, at, touch, self.on);
             self.call(who, || {
                 Label::of(Role::Switch, title.name.as_str()).turned(*is_on)
             });
             self.target(who, at, Deed::Say(means.clone()), None);
             self.ring(who, at);
             right = at.x - self.on.of(8.0);
+
+            if let Some(word) = &title.working {
+                let sign = self.draw_what_works_before(at);
+                let said = Rect {
+                    x: left,
+                    width: (sign - self.on.of(8.0) - left).max(0.0),
+                    ..rect
+                };
+                let ink = Ink::of(wear.faint, behind).small();
+
+                right = sign - self.on.of(16.0) - self.on.right(said, word, ink);
+            }
         }
 
         let name = Rect {
@@ -1016,7 +1031,7 @@ impl<M: Clone> Pen<'_, '_, M> {
         let paints = Paints::of(&wear);
         let radius = self.on.of(RADIUS);
         let deed = self.deed_of(chip.means.as_ref(), None);
-        let is_pointed = !matches!(deed, Deed::Nothing) && self.is_pointed(rect);
+        let can_be_pressed = !matches!(deed, Deed::Nothing);
 
         let rest = if chip.is_flat {
             self.behind
@@ -1031,7 +1046,6 @@ impl<M: Clone> Pen<'_, '_, M> {
             mixed(rest, wear.text, 0.1)
         };
 
-        let under = if is_pointed { over } else { rest };
         let ink = match chip.tone {
             Tone::Plain => paints.soft,
             tone => self.colour_of(tone),
@@ -1041,7 +1055,7 @@ impl<M: Clone> Pen<'_, '_, M> {
             self.on.fill(rect, rest, radius);
         }
 
-        self.on.glow(("chip", who), rect, over, radius, is_pointed);
+        let under = self.light(who, rect, (rest, over), radius, can_be_pressed);
 
         let between = self.on.of(6.0);
         let mut left = rect.x + self.on.of(if chip.is_flat { 8.0 } else { 10.0 });
@@ -1112,14 +1126,13 @@ impl<M: Clone> Pen<'_, '_, M> {
                 ..rect
             }
             .centered(width, self.on.of(24.0));
-            let is_pointed = self.is_pointed(at);
             let over = mixed(wear.lifted, wear.text, 0.1);
-
-            let under = if is_pointed { over } else { wear.lifted };
             let radius = self.on.of(RADIUS);
 
             self.on.fill(at, wear.lifted, radius);
-            self.on.glow(("heed", who), at, over, radius, is_pointed);
+
+            let under = self.light(who, at, (wear.lifted, over), radius, true);
+
             self.on
                 .middle(at, text, Ink::of(paints.soft, under).small());
             self.call(who, || {
@@ -1286,6 +1299,7 @@ impl<M: Clone> Pen<'_, '_, M> {
         };
 
         self.on.fill(rect, ground, radius);
+        self.light_a_field(field_of, rect, ground, radius);
         self.on.border(rect, edge, radius, thin);
         self.on
             .icon_within(icon, 14.0, Icon::Lock, wear.faint, ground);
@@ -1300,7 +1314,7 @@ impl<M: Clone> Pen<'_, '_, M> {
         };
         let behind = std::mem::replace(&mut self.behind, ground);
 
-        self.draw_a_square(eye, sign, 15.0, wear.faint, ("eye", shows));
+        self.draw_a_square(eye, sign, 15.0, wear.faint, shows);
         self.behind = behind;
         self.target(shows, eye, Deed::Say(password.show.clone()), None);
 
@@ -1356,6 +1370,7 @@ impl<M: Clone> Pen<'_, '_, M> {
         };
 
         self.on.fill(rect, ground, radius);
+        self.light_a_field(field_of, rect, ground, radius);
         self.on.border(rect, edge, radius, thin);
         self.on
             .icon_within(icon, SIGN, Icon::Lock, wear.faint, ground);
@@ -1364,16 +1379,16 @@ impl<M: Clone> Pen<'_, '_, M> {
 
         let press = named((who, "go"));
         let is_ready = typing.entered.is_some() && !typing.text.is_empty();
-        let is_pointed = is_ready && self.is_pointed(button);
-
-        let behind = match (is_ready, is_pointed) {
-            (true, false) => wear.accent,
-            (true, true) => mixed(wear.accent, wear.on_accent, 0.12),
-            (false, _) => ground,
-        };
+        let rest = if is_ready { wear.accent } else { ground };
+        let over = mixed(wear.accent, wear.on_accent, OVER_THE_MAIN_ONE);
         let ink = if is_ready { wear.on_accent } else { wear.faint };
 
-        self.on.fill(button, behind, self.on.of(6.0));
+        let round = self.on.of(6.0);
+
+        self.on.fill(button, rest, round);
+
+        let behind = self.light(press, button, (rest, over), round, is_ready);
+
         self.on.icon_within(button, SIGN, Icon::Arrow, ink, behind);
 
         if let Some(entered) = typing.entered.clone().filter(|_| is_ready) {
@@ -1404,7 +1419,7 @@ fn label_of_a_row<M>(row: &Row<M>) -> Label {
         .chosen(row.is_chosen);
 
     match row.end {
-        RowEnd::Switch(is_on, _) => Label {
+        RowEnd::Switch(is_on, _) | RowEnd::Turning(is_on, _) => Label {
             role: Some(Role::Switch),
             ..label.turned(is_on)
         },

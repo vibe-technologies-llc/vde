@@ -47,6 +47,13 @@ impl Places {
             .map(|place| place.icon)
     }
 
+    pub fn bin(&self) -> Option<&Path> {
+        self.own
+            .iter()
+            .find(|place| place.sign == Icon::Trash)
+            .map(|place| place.path.as_path())
+    }
+
     pub fn is_a_favourite(&self, path: &Path) -> bool {
         self.favourites.iter().any(|place| place.path == path)
     }

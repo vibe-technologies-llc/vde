@@ -17,7 +17,7 @@ use vde_password::{
 };
 use vde_status::{Account, AccountDeed, Asks, Served, accounts};
 use vde_toolkit::{
-    Desk, Dialog, Drawn, Drops, Element, Post, SecretTyping, Setting, Tone, Typing,
+    Awaited, Desk, Dialog, Drawn, Drops, Element, Post, SecretTyping, Setting, Tone, Typing,
     widgets::{Entry, Icon, Ink, Question, mixed},
 };
 use vde_words::common;
@@ -138,6 +138,7 @@ pub struct People {
     typed_name: Option<String>,
     form: Option<Form>,
     takes_the_files: bool,
+    administrators: HashMap<u32, Awaited>,
 }
 
 impl NameTrouble {
@@ -219,6 +220,7 @@ impl People {
 
             Asked::Heard(Served::Now(service)) => {
                 self.service = Some(service);
+                self.hear_of_the_administrators();
                 self.look_at_the_faces(&desk.post());
             }
 
@@ -365,7 +367,12 @@ impl People {
             }
 
             Asked::SetAdministrator(number, is_one) => {
-                self.known_mut(number)?.is_administrator = is_one;
+                let is_so = self.known_mut(number)?.is_administrator;
+
+                self.administrators
+                    .entry(number)
+                    .or_default()
+                    .begin(is_one, is_so);
 
                 return Some(AccountDeed::Administrator(number, is_one));
             }
@@ -392,6 +399,21 @@ impl People {
         None
     }
 
+    fn hear_of_the_administrators(&mut self) {
+        let Some(Some(accounts)) = &self.service else {
+            return;
+        };
+
+        self.administrators.retain(|number, awaited| {
+            let Some(one) = accounts.iter().find(|one| one.number == *number) else {
+                return false;
+            };
+
+            awaited.hear(one.is_administrator);
+            awaited.is_working()
+        });
+    }
+
     fn answered(
         &mut self,
         deed: &AccountDeed,
@@ -408,6 +430,16 @@ impl People {
             .form
             .as_ref()
             .is_some_and(|form| form.is_answered_by(deed));
+
+        if let AccountDeed::Administrator(number, is_one) = deed {
+            if outcome.is_ok()
+                && let Some(known) = self.known_mut(*number)
+            {
+                known.is_administrator = *is_one;
+            }
+
+            self.administrators.remove(number);
+        }
 
         match outcome {
             Ok(()) => {
@@ -920,13 +952,19 @@ fn rows_of(page: &People, one: &Account) -> Vec<Row> {
         return head;
     }
 
+    let awaited = page
+        .administrators
+        .get(&number)
+        .cloned()
+        .unwrap_or_default();
     let mut rows = vec![row(
         words::people_administrator(),
-        words::people_administrator_about(),
-        Setting::Switch {
-            is_on: one.is_administrator,
-            turned: Message::People(Asked::SetAdministrator(number, !one.is_administrator)),
-        },
+        awaited
+            .word()
+            .unwrap_or_else(|| words::people_administrator_about()),
+        awaited.switch(one.is_administrator, |is_one| {
+            Message::People(Asked::SetAdministrator(number, is_one))
+        }),
         None,
     )];
 

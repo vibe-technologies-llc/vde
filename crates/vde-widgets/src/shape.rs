@@ -72,6 +72,7 @@ pub enum Icon {
     Globe,
     Pencil,
     Trash,
+    TrashFull,
     Pointer,
     Scroll,
     Restart,

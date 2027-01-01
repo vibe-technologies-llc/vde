@@ -3,7 +3,10 @@ use std::{
     collections::HashMap,
     fmt,
     rc::Rc,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 use parking_lot::Mutex;
@@ -11,11 +14,18 @@ use vde_core::{Columns, LetterSpan, Point, Rect, Seen, Size, Turned};
 use vde_text::{Family, Fonts, GlyphId, Shape, Voice, Writing};
 use vde_vk::{Pipelines, Texture};
 use vde_widgets::{
-    HUGE_BY_LARGE, Icon, Letters as Metrics, Measure, POINTS_OF_A_CELL, RowFont, Ruler,
+    HUGE_BY_LARGE, Icon, Lettered, Letters as Metrics, Measure, POINTS_OF_A_CELL, RowFont, Ruler,
     Size as Written,
 };
 
-use crate::error::Result;
+use crate::{
+    cells::{
+        KeptCells, letters_of,
+        set::Spot as Found,
+        signs::{Drawn, SignRoom, drawn, height_of_a_line, line_below},
+    },
+    error::Result,
+};
 
 const BYTES_OF_A_PIXEL: usize = 4;
 
@@ -23,6 +33,7 @@ const BYTES_OF_A_PIXEL: usize = 4;
 pub(crate) enum Mark {
     Glyph(GlyphId),
     Icon(Icon, u32),
+    Drawn(Drawn, SignRoom),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,6 +50,7 @@ pub(crate) struct Letter {
 }
 
 pub(crate) struct Sheet {
+    pub era: u64,
     side: i32,
     texture: Rc<Texture>,
     pixels: Vec<u8>,
@@ -51,6 +63,7 @@ pub(crate) struct Sheet {
 pub struct Letters {
     fonts: OnceCell<Arc<Mutex<Fonts>>>,
     sheet: RefCell<Option<Sheet>>,
+    pub(crate) cells: RefCell<HashMap<usize, KeptCells>>,
     pipelines: Rc<Pipelines>,
 }
 
@@ -69,7 +82,10 @@ impl Sheet {
             height: side,
         };
 
+        static ERAS: AtomicU64 = AtomicU64::new(1);
+
         Ok(Self {
+            era: ERAS.fetch_add(1, Ordering::Relaxed),
             side,
             texture: Rc::new(Texture::new(pipelines, size, true)?),
             pixels: vec![0; side as usize * side as usize * BYTES_OF_A_PIXEL],
@@ -142,6 +158,14 @@ impl Sheet {
         }
 
         Ok(())
+    }
+
+    pub fn spot_of(&self, mark: Mark) -> Option<Found> {
+        self.letter(mark, Point::default()).map(|letter| Found {
+            area: letter.area,
+            seen: letter.seen,
+            is_coloured: letter.is_coloured,
+        })
     }
 
     pub fn letter(&self, mark: Mark, at: Point) -> Option<Letter> {
@@ -230,13 +254,18 @@ impl Ruler for Ruling {
             capital: metrics.capital,
         })
     }
+
+    fn cells_of(&self, lettered: &Lettered) -> Option<Metrics> {
+        Some(letters_of(lettered, self.scale, &mut self.fonts.lock()))
+    }
 }
 
 impl Letters {
-    pub(crate) const fn new(pipelines: Rc<Pipelines>) -> Self {
+    pub(crate) fn new(pipelines: Rc<Pipelines>) -> Self {
         Self {
             fonts: OnceCell::new(),
             sheet: RefCell::new(None),
+            cells: RefCell::default(),
             pipelines,
         }
     }
@@ -253,7 +282,13 @@ impl Letters {
     }
 
     pub fn write_with(&self, writing: &Writing) -> bool {
-        self.fonts().lock().write_with(writing)
+        let is_anew = self.fonts().lock().write_with(writing);
+
+        if is_anew {
+            self.cells.borrow_mut().clear();
+        }
+
+        is_anew
     }
 
     pub fn measure(&self, scale: f32) -> Measure {
@@ -284,15 +319,16 @@ impl Letters {
         }
     }
 
+    pub(crate) fn era_of_the_sheet(&self) -> Option<u64> {
+        self.sheet.borrow().as_ref().map(|sheet| sheet.era)
+    }
+
     pub(crate) fn sheet_with<R>(
         &self,
-        marks: &[Mark],
+        mut marks: Vec<Mark>,
+        all: impl Fn() -> Vec<Mark>,
         done: impl FnOnce(&Sheet) -> R,
-    ) -> Result<Option<R>> {
-        if marks.is_empty() {
-            return Ok(None);
-        }
-
+    ) -> Result<R> {
         let mut fonts = self.fonts().lock();
         let mut kept = self.sheet.borrow_mut();
 
@@ -314,6 +350,7 @@ impl Letters {
 
             sheet = Sheet::new(&self.pipelines, (sheet.side * 2).min(Sheet::LONGEST_SIDE))?;
             is_fresh = true;
+            marks = all();
         }
 
         sheet.send()?;
@@ -321,7 +358,7 @@ impl Letters {
         let result = done(&sheet);
 
         *kept = Some(sheet);
-        Ok(Some(result))
+        Ok(result)
     }
 }
 
@@ -362,6 +399,22 @@ pub(crate) fn voice_of_a_row(font: RowFont, scale: f32) -> Voice {
 fn shape_of(mark: Mark, fonts: &mut Fonts) -> Option<Shape> {
     match mark {
         Mark::Glyph(glyph) => fonts.shape(glyph),
+
+        Mark::Drawn(sign, room) => {
+            let (covered, height) = match sign {
+                Drawn::Sign(letter) => (drawn(letter, room)?, room.height),
+                _ => (line_below(sign, room), height_of_a_line(room.thin)),
+            };
+
+            Some(Shape {
+                area: Rect::new(0, 0, room.width.cast_signed(), height.cast_signed()),
+                is_coloured: false,
+                pixels: covered
+                    .into_iter()
+                    .flat_map(|covered| [covered; BYTES_OF_A_PIXEL])
+                    .collect(),
+            })
+        }
 
         Mark::Icon(icon, side) => {
             let length = i32::try_from(side).ok()?;

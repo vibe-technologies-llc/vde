@@ -233,6 +233,15 @@ impl Panel {
             return Some(self.upright_clock());
         }
 
+        if is_upright && of.contains(&Part::Day) {
+            let lines = self.dates.day_in_two_lines(self.now.date());
+
+            return Some(Told::Lines(
+                lines.map(|line| (line, Tone::Plain)).into(),
+                self.dates.date(self.now.date()),
+            ));
+        }
+
         let day = self.dates.day_in_short(self.now.date());
         let time = self.dates.time(self.now.time());
 

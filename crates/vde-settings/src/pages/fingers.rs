@@ -8,7 +8,7 @@ use std::{
 use vde_password::{FingerForPolkit, Pam};
 use vde_status::{Enrolled, Enrolment, Finger, FingerError, Fprint, Scan, Slip, Taken};
 use vde_toolkit::{
-    Desk, Drops, Element, Post, Setting, Tone,
+    Awaited, Desk, Drops, Element, Post, Setting, Tone,
     widgets::{Entry, Icon},
 };
 use vde_words::common;
@@ -52,6 +52,7 @@ pub struct Fingers {
     taking: Option<Taking>,
     round: u32,
     failed: Option<String>,
+    polkit: Awaited,
 }
 
 impl Fingers {
@@ -78,7 +79,11 @@ impl Fingers {
 
     pub fn take(&mut self, asked: Asked, desk: &mut Desk<Message>) {
         match asked {
-            Asked::Looked(found) => self.found = Some(*found),
+            Asked::Looked(found) => {
+                self.polkit.end();
+                self.found = Some(*found);
+            }
+
             Asked::Add(finger) => self.add(finger, &desk.post()),
 
             Asked::Cancel => {
@@ -98,7 +103,14 @@ impl Fingers {
                 self.look(&desk.post());
             }
 
-            Asked::PolkitTakesAFinger(is_wanted) => asks_the_helper(is_wanted, desk.post()),
+            Asked::PolkitTakesAFinger(is_wanted) => {
+                self.failed = None;
+
+                if !self.polkit.is_working() {
+                    self.polkit.begin(is_wanted, !is_wanted);
+                    asks_the_helper(is_wanted, desk.post());
+                }
+            }
 
             Asked::PolkitIsSet(is_done) => {
                 self.failed = (!is_done).then(|| words::fingers_polkit_not_changed().to_owned());
@@ -210,7 +222,7 @@ pub fn fill(sheet: &mut Sheet, fingers: &Fingers) {
     }
 
     if has_any || *polkit == FingerForPolkit::OnByVde {
-        rows.extend(for_polkit(*polkit));
+        rows.extend(for_polkit(*polkit, &fingers.polkit));
     }
 
     sheet.group(words::fingers_group(), rows);
@@ -283,15 +295,20 @@ fn being_taken(taking: &Taking, scan: Scan) -> Row {
     Row::of(name, about, element)
 }
 
-fn for_polkit(polkit: FingerForPolkit) -> Option<Row> {
+fn for_polkit(polkit: FingerForPolkit, awaited: &Awaited) -> Option<Row> {
     let name = words::fingers_for_questions();
-    let switch = |is_on: bool| Setting::Switch {
-        is_on,
-        turned: Message::Fingers(Asked::PolkitTakesAFinger(!is_on)),
+    let switch = |is_on: bool| {
+        awaited.switch(is_on, |is_wanted| {
+            Message::Fingers(Asked::PolkitTakesAFinger(is_wanted))
+        })
     };
+    let told = awaited
+        .word()
+        .unwrap_or_else(|| words::fingers_for_questions_about());
+
     let (about, control) = match polkit {
-        FingerForPolkit::Off => (words::fingers_for_questions_about(), switch(false)),
-        FingerForPolkit::OnByVde => (words::fingers_for_questions_about(), switch(true)),
+        FingerForPolkit::Off => (told, switch(false)),
+        FingerForPolkit::OnByVde => (told, switch(true)),
         FingerForPolkit::OnByTheSystem => (
             words::fingers_set_by_the_system(),
             Setting::Told(words::fingers_on().to_owned()),

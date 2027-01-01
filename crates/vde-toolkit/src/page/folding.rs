@@ -1,8 +1,6 @@
 use vde_aloud::{Node, Role};
 use vde_core::Rgb;
-use vde_widgets::{
-    Glider, Icon, Ink, Measure, Moving, Rect, Size, Tint, draw_switch, mixed, named,
-};
+use vde_widgets::{Glider, Icon, Ink, Measure, Moving, Rect, Size, Tint, Touch, mixed, named};
 
 use super::{
     Among, Deed, Pen, RADIUS, areas::who_of_an_area, ground_of_a_card, line_height, lines_of_prose,
@@ -246,8 +244,13 @@ impl<M: Clone> Pen<'_, '_, M> {
         let switched = named((who, "switch", &fold.key));
         let is_carried = self.look.shuffled.is_some();
 
-        let is_pointed = !is_carried && self.is_pointed(rect);
-        let is_held = is_pointed && self.look.held == Some(pressed);
+        let touch = if is_carried {
+            Touch::Rest
+        } else {
+            self.touch_of(pressed, rect)
+        };
+        let is_pointed = touch != Touch::Rest;
+        let is_held = touch == Touch::Held;
 
         let rest = self.behind;
         let over = mixed(rest, wear.text, POINTED);
@@ -265,6 +268,7 @@ impl<M: Clone> Pen<'_, '_, M> {
             .glow(("fold", pressed), inside, over, rounded, is_pointed);
         self.on
             .glow(("held fold", pressed), inside, held, rounded, is_held);
+        self.outline_if_marked(pressed, inside, rounded);
 
         if is_pointed {
             let side = self.on.of(GRIP);
@@ -388,7 +392,13 @@ impl<M: Clone> Pen<'_, '_, M> {
             }
         }
 
-        draw_switch(&switched.to_string(), fold.is_on, switch, self.on);
+        let around_the_switch = Rect {
+            y: rect.y,
+            height: rect.height,
+            ..switch
+        };
+
+        self.draw_the_switch(switched, fold.is_on, switch, around_the_switch);
 
         let points = if fold.shows.is_some() {
             Icon::Up
@@ -424,12 +434,6 @@ impl<M: Clone> Pen<'_, '_, M> {
             .about([fold.warning.as_str(), &fold.about].join(" ").trim())
             .unfolded(fold.shows.is_some())
         });
-
-        let around_the_switch = Rect {
-            y: rect.y,
-            height: rect.height,
-            ..switch
-        };
 
         self.target(
             switched,

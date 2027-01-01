@@ -75,6 +75,7 @@ impl<M: Clone> Pen<'_, '_, M> {
         who: (u64, usize),
     ) -> Rect {
         const RING: f32 = 3.0;
+        const POINTED: f32 = 0.18;
 
         let wear = *self.on.wear;
         let thick = self.on.of(2.0);
@@ -87,15 +88,10 @@ impl<M: Clone> Pen<'_, '_, M> {
             side,
         );
         let around = circle.inset((-self.on.of(RING) - thick).max((side - part.width) / 2.0));
-        let is_pointed = self.is_pointed(part) && !is_chosen;
+        let touch = self.touch_of_a_part(who.0, part);
+        let over = mixed(self.behind, wear.text, POINTED);
 
-        self.on.glow(
-            ("colour", who),
-            around,
-            wear.lifted,
-            around.width / 2.0,
-            is_pointed,
-        );
+        self.light_a_part(who, around, (self.behind, over), around.width / 2.0, touch);
 
         if is_chosen {
             self.on.border(around, wear.text, around.width / 2.0, thick);

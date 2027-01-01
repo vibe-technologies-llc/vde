@@ -23,11 +23,15 @@ pub(crate) struct Look {
 pub(crate) struct Faces {
     installed: Vec<FaceInfo>,
     language: String,
-    looks: HashMap<(Arc<str>, u16), Option<Look>>,
+    looks: HashMap<(Arc<str>, u16, bool), Option<Look>>,
     stand_ins: HashMap<Box<str>, Option<Arc<str>>>,
 }
 
 impl Look {
+    pub fn is_slanted(&self) -> bool {
+        self.style != Style::Normal
+    }
+
     pub fn dresses<'look>(&'look self, attributes: Attrs<'look>) -> Attrs<'look> {
         attributes
             .family(Family::Name(&self.family))
@@ -67,16 +71,16 @@ impl Faces {
     pub fn look(
         &mut self,
         family: &Arc<str>,
-        weight: u16,
+        (weight, is_slanted): (u16, bool),
         system: &mut FontSystem,
     ) -> Option<Look> {
-        let asked = (Arc::clone(family), weight);
+        let asked = (Arc::clone(family), weight, is_slanted);
 
         if let Some(known) = self.looks.get(&asked) {
             return known.clone();
         }
 
-        let found = closest(self.installed.iter(), family, weight).map(|face| {
+        let found = closest(self.installed.iter(), family, (weight, is_slanted)).map(|face| {
             let look = Look {
                 family: Arc::clone(family),
                 weight: if is_drawn_at(face, weight) {
@@ -141,7 +145,7 @@ impl Faces {
             .chain(of_the_script)
             .chain(written.common_fallback().iter().copied())
             .find(|family| {
-                closest(self.installed.iter(), family, REGULAR)
+                closest(self.installed.iter(), family, (REGULAR, false))
                     .is_some_and(|face| covers(face, letter))
             });
 
@@ -171,7 +175,7 @@ fn name_of(face: &FaceInfo) -> Option<&str> {
 fn closest<'faces>(
     faces: impl Iterator<Item = &'faces FaceInfo>,
     family: &str,
-    weight: u16,
+    (weight, is_slanted): (u16, bool),
 ) -> Option<&'faces FaceInfo> {
     let is_heavy = weight > REGULAR;
 
@@ -180,7 +184,7 @@ fn closest<'faces>(
             face.stretch
                 .to_number()
                 .abs_diff(Stretch::Normal.to_number()),
-            face.style != Style::Normal,
+            (face.style != Style::Normal) != is_slanted,
             face.weight.0.abs_diff(weight),
             (face.weight.0 > weight) != is_heavy,
         )

@@ -14,7 +14,7 @@ use vde_dates::Dates;
 use vde_load::{Error, Moment, Past, Process, State, Thread, Who};
 use vde_programs::{Dress, own_icons};
 use vde_toolkit::{
-    About, Alone, App, AskedAgain, Command, Desk, Element, Heeded, Input, Resting,
+    About, Alone, App, AskedAgain, Awaited, Command, Desk, Element, Heeded, Input, Resting,
     config::{self, Settings},
     own_name,
     theme::Appearance,
@@ -95,6 +95,8 @@ pub enum Message {
     Orders(Whose, String, Order),
     OrdersAnothers(u32, String, Order),
     TurnedAnothers(u32, String, Order),
+    NotTurned(Whose, String),
+    NotTurnedInTime(Whose, String, u64),
     ShowsTheLog(Whose, String),
     Logged(u64, Told),
     SearchesTheLog(String),
@@ -147,6 +149,7 @@ pub struct Tasks {
     moved_at: Option<Instant>,
     windows: Vec<OpenWindow>,
     waits_for: HashSet<Key>,
+    turning: HashMap<(Whose, String), Awaited>,
     sorted_at: Option<Instant>,
     asked_at: Option<Instant>,
     asked_the_system_at: Option<Instant>,
@@ -415,6 +418,52 @@ impl Tasks {
         if self.threads.as_ref().map(|watched| watched.who) != wanted {
             self.threads = wanted.map(|who| Watched::of(who, desk.post()));
         }
+    }
+
+    pub fn turning(&self, whose: Whose, unit: &str) -> Awaited {
+        self.turning
+            .get(&(whose, unit.to_owned()))
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    fn name_of_a_service(&self, whose: Whose, unit: &str) -> String {
+        let services = match whose {
+            Whose::Yours => &self.services,
+            Whose::TheSystems => &self.system_services,
+        };
+
+        services
+            .iter()
+            .find(|service| service.unit == unit)
+            .map_or_else(|| unit.to_owned(), |service| service.name.clone())
+    }
+
+    fn begins_to_turn(&mut self, whose: Whose, unit: &str, order: Order) -> Option<u64> {
+        let wanted = match order {
+            Order::Start => true,
+            Order::Stop => false,
+            Order::Restart | Order::BeginWithTheSession(_) => return None,
+        };
+
+        let awaited = self.turning.entry((whose, unit.to_owned())).or_default();
+
+        Some(awaited.begin(wanted, !wanted))
+    }
+
+    fn hears_what_was_turned(&mut self, whose: Whose, services: &[Service]) {
+        self.turning.retain(|(of, unit), awaited| {
+            if *of != whose {
+                return true;
+            }
+
+            let is_running = services
+                .iter()
+                .any(|service| service.unit == *unit && service.standing == Standing::Runs);
+
+            awaited.hear(is_running);
+            awaited.is_working() || awaited.failed().is_some()
+        });
     }
 
     fn asks_for_the_services(&mut self, desk: &Desk<Message>) {
@@ -828,11 +877,13 @@ impl App for Tasks {
             Message::Windows(windows) => self.hears_of_the_windows(windows, desk),
 
             Message::Services(Whose::Yours, services) => {
+                self.hears_what_was_turned(Whose::Yours, &services);
                 self.services = services;
                 self.has_no_services = false;
             }
 
             Message::Services(Whose::TheSystems, services) => {
+                self.hears_what_was_turned(Whose::TheSystems, &services);
                 self.system_services = services;
                 self.has_no_system_services = false;
             }
@@ -963,17 +1014,31 @@ impl App for Tasks {
             }
 
             Message::Orders(Whose::Yours, unit, order) => {
-                services::is_ordered(unit, order, desk.post());
+                let attempt = self.begins_to_turn(Whose::Yours, &unit, order);
+
+                services::is_ordered(unit, order, attempt, desk.post());
+            }
+
+            Message::NotTurned(whose, unit) => {
+                self.turning.remove(&(whose, unit));
+            }
+
+            Message::NotTurnedInTime(whose, unit, attempt) => {
+                let name = self.name_of_a_service(whose, &unit);
+                let why = words::not_turned(&name);
+
+                if let Some(awaited) = self.turning.get_mut(&(whose, unit))
+                    && awaited.fail(attempt, why.clone())
+                {
+                    desk.say(why);
+                }
             }
 
             Message::Orders(Whose::TheSystems, unit, order) => {
-                let name = self
-                    .system_services
-                    .iter()
-                    .find(|service| service.unit == unit)
-                    .map_or_else(|| unit.clone(), |service| service.name.clone());
+                let name = self.name_of_a_service(Whose::TheSystems, &unit);
+                let attempt = self.begins_to_turn(Whose::TheSystems, &unit, order);
 
-                administrator::turns(unit, name, order, desk.post());
+                administrator::turns(unit, name, order, attempt, desk.post());
             }
 
             Message::OrdersAnothers(person, unit, order) => {

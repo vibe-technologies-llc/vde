@@ -109,27 +109,16 @@ impl<M: Clone> Pen<'_, '_, M> {
 
         let wear = *self.on.wear;
         let radius = self.on.of(RADIUS);
-        let is_pointed = !matches!(deed, Deed::Nothing) && self.is_pointed(rect);
-        let over = mixed(self.behind, wear.raised, 0.55);
+        let can_be_pressed = !matches!(deed, Deed::Nothing);
         let chosen = self.chosen_colour();
 
-        let behind = match (line.is_chosen, is_pointed) {
-            (true, _) => chosen,
-            (false, true) => over,
-            (false, false) => self.behind,
-        };
+        let rest = if line.is_chosen { chosen } else { self.behind };
 
         if line.is_chosen && !self.is_in_a_table {
             self.on.fill(rect, chosen, radius);
         }
 
-        self.on.glow(
-            ("line", who),
-            rect,
-            over,
-            radius,
-            is_pointed && !line.is_chosen,
-        );
+        let behind = self.light(who, rect, (rest, rest), radius, can_be_pressed);
 
         let strength = self.strength(line.is_chosen);
 
@@ -253,14 +242,10 @@ impl<M: Clone> Pen<'_, '_, M> {
 
         for (place, (head, part)) in shown.enumerate() {
             let who = named((who, place));
-            let is_pointed = self.is_pointed(part);
-            let behind = if is_pointed { wear.raised } else { self.behind };
+            let behind = self.light(who, part, (self.behind, wear.raised), radius, true);
             let ink = Ink::of(wear.faint, behind)
                 .small()
                 .bold_if(head.is_falling.is_some());
-
-            self.on
-                .glow(("head", who), part, wear.raised, radius, is_pointed);
 
             let room = Rect {
                 x: part.x + aside,
@@ -355,13 +340,11 @@ impl<M: Clone> Pen<'_, '_, M> {
                 ..rect
             }
             .centered(thin, (rect.height * DIVIDER).round());
-            let colour = if is_lit {
-                mixed(wear.line, wear.accent, 0.6)
-            } else {
-                wear.line
-            };
+            let lit = mixed(wear.line, wear.accent, 0.6);
 
-            self.on.fill(line, colour, 0.0);
+            self.on.fill(line, wear.line, 0.0);
+            self.on
+                .glow(("divider", who, place), line, lit, 0.0, is_lit);
 
             let head_of_it = named((who, place + 1));
 

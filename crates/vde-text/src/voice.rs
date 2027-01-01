@@ -16,6 +16,7 @@ pub struct Voice {
     pub family: Family,
     pub pixels: f32,
     pub weight: u16,
+    pub is_slanted: bool,
     pub features: Arc<[([u8; 4], u16)]>,
 }
 
@@ -25,6 +26,9 @@ pub struct Metrics {
     pub height: f32,
     pub baseline: f32,
     pub capital: f32,
+    pub underline: f32,
+    pub strike: f32,
+    pub thin: f32,
 }
 
 impl Voice {
@@ -33,6 +37,7 @@ impl Voice {
             family,
             pixels,
             weight: REGULAR,
+            is_slanted: false,
             features: Arc::default(),
         }
     }
@@ -43,5 +48,10 @@ impl Voice {
             weight: if is_bold { BOLD } else { REGULAR },
             ..self
         }
+    }
+
+    #[must_use]
+    pub fn slanted_if(self, is_slanted: bool) -> Self {
+        Self { is_slanted, ..self }
     }
 }

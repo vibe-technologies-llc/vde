@@ -1,6 +1,7 @@
 mod about;
 mod alone;
 mod app;
+mod awaited;
 mod calendar;
 mod card;
 mod crew;
@@ -14,6 +15,7 @@ mod extent;
 mod face;
 mod glazing;
 mod greeting;
+mod grid;
 mod heard;
 mod house;
 mod listening;
@@ -57,6 +59,7 @@ pub use crate::{
         TitleButton, Voiced, once_there_is_a_screen, own_name, reached, run,
         run_on_each_named_screen, run_on_each_screen, run_on_every_screen,
     },
+    awaited::Awaited,
     crew::{Crew, Seat},
     desk::{Desk, Fitted, Keys, Post, Wish},
     dock::{Block, DeskTile, Dock, Docked, Half, Knob, Music, Ordered, Small, Tile, Told},
@@ -72,6 +75,7 @@ pub use crate::{
     error::{Error, Result},
     extent::Extent,
     greeting::{Face, Greeting, Guest, Hangs, Hung, PasswordPill, Tag, Tried, Word},
+    grid::{Grid, GridAt, GridFit, GridSaid, GridScroll},
     house::{Arrival, Door, Parcel, Stay, paths_as_said, paths_heard, run_in_a_house},
     mirror::is_leftward_now,
     mixer::{Mixer, MixerPart, Mixing},

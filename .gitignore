@@ -1,4 +1,7 @@
 target
+fuzz/artifacts
+fuzz/corpus
+fuzz/coverage
 packaging/pkg
 packaging/src
 packaging/*.pkg.tar*

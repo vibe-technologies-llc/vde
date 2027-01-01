@@ -69,15 +69,13 @@ impl<M: Clone> Pen<'_, '_, M> {
         let deed = self.deed_of(means, None);
         let can_be_pressed = !matches!(deed, Deed::Nothing);
         let is_pointed = can_be_pressed && self.is_pointed(rect);
-        let is_held = is_pointed && self.look.held == Some(who);
         let radius = self.on.of(if is_small { ROUND_QUIET } else { ROUND_BARE });
 
-        let over = if self.behind == wear.raised || is_held {
+        let over = if self.behind == wear.raised {
             wear.lifted
         } else {
             wear.raised
         };
-        let behind = if is_pointed { over } else { self.behind };
 
         let ink = match (can_be_pressed, is_small && !is_pointed) {
             (false, _) => wear.dim,
@@ -86,7 +84,8 @@ impl<M: Clone> Pen<'_, '_, M> {
         };
         let size = if is_small { Size::Small } else { Size::Plain };
 
-        self.on.glow(("quiet", who), rect, over, radius, is_pointed);
+        let behind = self.light(who, rect, (self.behind, over), radius, can_be_pressed);
+
         self.on.middle(rect, text, Ink::of(ink, behind).sized(size));
         self.call(who, || Label::named(text));
         self.target(who, rect, deed, None);
@@ -169,7 +168,8 @@ impl<M: Clone> Pen<'_, '_, M> {
     pub(super) fn draw_toggled(&mut self, typing: &Typing<M>, toggles: &[Toggle<M>], rect: Rect) {
         let who = named(("typing", &typing.key));
         let is_focused = self.look.focused == Some(who);
-        let mut field = self.draw_field_frame(rect, typing.icon, is_focused);
+
+        let mut field = self.draw_field_frame((who, rect), typing.icon, is_focused);
         let mut right = rect.right() - self.on.of(AFTER_THE_TOGGLES);
         let ground = self.ground_of_a_field();
         let mut placed = Vec::new();
@@ -217,10 +217,10 @@ impl<M: Clone> Pen<'_, '_, M> {
         let is_pointed = self.is_pointed(at);
         let chosen = mixed(ground, wear.accent, 0.28);
 
-        let behind = match (toggle.is_on, is_pointed) {
-            (true, _) => chosen,
-            (false, true) => wear.lifted,
-            (false, false) => ground,
+        let (rest, over) = if toggle.is_on {
+            (chosen, chosen)
+        } else {
+            (ground, wear.lifted)
         };
         let ink = if toggle.is_on || is_pointed {
             wear.text
@@ -232,13 +232,8 @@ impl<M: Clone> Pen<'_, '_, M> {
             self.on.fill(at, chosen, radius);
         }
 
-        self.on.glow(
-            ("toggle", who),
-            at,
-            wear.lifted,
-            radius,
-            is_pointed && !toggle.is_on,
-        );
+        let behind = self.light(who, at, (rest, over), radius, true);
+
         self.on
             .middle(at, &toggle.text, Ink::of(ink, behind).small().bold());
 

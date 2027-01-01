@@ -12,6 +12,7 @@ pub const SETTINGS: &str = "vde-settings";
 pub const SHOT: &str = "vde-shot";
 pub const SPACE: &str = "vde-space";
 pub const TASKS: &str = "vde-tasks";
+pub const TERMINAL: &str = "vde-terminal";
 pub const VIEW: &str = "vde-view";
 
 struct OwnIcon {
@@ -47,7 +48,7 @@ macro_rules! own {
     };
 }
 
-static ALL: [OwnIcon; 12] = [
+static ALL: [OwnIcon; 13] = [
     own!(ARCHIVE, "vde-archive"),
     own!(CALCULATOR, "vde-calculator"),
     own!(CAMERA, "vde-camera"),
@@ -59,6 +60,7 @@ static ALL: [OwnIcon; 12] = [
     own!(SHOT, "vde-shot"),
     own!(SPACE, "vde-space"),
     own!(TASKS, "vde-tasks"),
+    own!(TERMINAL, "vde-terminal"),
     own!(VIEW, "vde-view"),
 ];
 

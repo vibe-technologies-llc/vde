@@ -451,9 +451,16 @@ fn details(app: &Disks, disk: &Disk, part: &Part) -> View {
                     Element::setting(
                         words::begins_at_start(),
                         "",
-                        Setting::Switch {
-                            is_on,
-                            turned: does(Deed::BeginsAtStart(Box::new(part.clone()), !is_on)),
+                        if app.turns_what_begins_at_start(disk, part, !is_on) {
+                            Setting::Turning {
+                                is_on: !is_on,
+                                turned: does(Deed::BeginsAtStart(Box::new(part.clone()), !is_on)),
+                            }
+                        } else {
+                            Setting::Switch {
+                                is_on,
+                                turned: does(Deed::BeginsAtStart(Box::new(part.clone()), !is_on)),
+                            }
                         },
                         None,
                     ),

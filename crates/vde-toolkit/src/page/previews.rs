@@ -112,20 +112,18 @@ impl<M: Clone> Pen<'_, '_, M> {
     ) -> Rgb {
         let wear = *self.on.wear;
         let who = who_of_a_preview(&window.window);
-        let is_pointed = self.is_pointed(rect);
-
-        let is_held = is_pointed && self.look.held == Some(who);
-
         let rest = if window.is_in_front {
             mixed(usual, wear.accent, IN_FRONT)
         } else {
             usual
         };
-        let over = mixed(rest, wear.text, if is_held { PRESS } else { HOVER });
+
+        let over = mixed(rest, wear.text, HOVER);
 
         self.on.fill(rect, rest, radius);
-        self.on
-            .glow(("previewed", who), rect, over, radius, is_pointed);
+
+        let behind = self.light(who, rect, (rest, over), radius, true);
+
         self.target(
             who,
             rect,
@@ -137,7 +135,7 @@ impl<M: Clone> Pen<'_, '_, M> {
         );
         self.told(&window.title);
 
-        if is_pointed { over } else { rest }
+        behind
     }
 
     fn draw_the_head_of_a_window(&mut self, window: &Preview<M>, head: Rect, behind: Rgb) {
@@ -182,15 +180,10 @@ impl<M: Clone> Pen<'_, '_, M> {
         self.on.left(name, &window.title, Ink::of(tone, behind));
 
         let is_pointed = self.is_pointed(cross);
-        let ground = if is_pointed {
-            mixed(behind, wear.text, PRESS)
-        } else {
-            behind
-        };
+        let over = mixed(behind, wear.text, PRESS);
+        let radius = self.on.of(CORNER_OF_A_ROW);
 
-        if is_pointed {
-            self.on.fill(cross, ground, self.on.of(CORNER_OF_A_ROW));
-        }
+        let ground = self.light(who, cross, (behind, over), radius, true);
 
         let ink = if is_pointed { wear.text } else { wear.faint };
 

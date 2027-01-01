@@ -1410,7 +1410,11 @@ impl Panel {
 
             Message::Heard(news) => {
                 self.status.hear(news);
-                self.quick.hear_the_network(self.status.network());
+                self.air.hear_of_the_wifi(
+                    self.status
+                        .network()
+                        .and_then(|network| network.radios.wifi),
+                );
                 self.land_if_everything_is_on();
                 self.say_what_was_turned();
                 self.look_for_faces();
@@ -1769,12 +1773,15 @@ impl Panel {
 
             quick::Asked::Lit(lights) => self.quick.lit(lights),
 
-            quick::Asked::TurnWifi(is_on) => {
-                self.quick.want_wifi(is_on);
-                Around::turn(is_on);
-            }
+            quick::Asked::Fly(is_on) => self.fly(is_on, desk),
 
-            quick::Asked::Fly(is_on) => self.fly(is_on),
+            quick::Asked::NotFlown(attempt) => {
+                let antennas = quick::antennas(&self.seen());
+
+                if self.quick.flight.gives_up(attempt, antennas) {
+                    keep_the_flight(self.quick.flight.to_be_kept());
+                }
+            }
 
             quick::Asked::Takes(knob) => {
                 const UNTIL_THE_MENU_IS_GONE: Duration = Duration::from_millis(250);
@@ -1807,15 +1814,19 @@ impl Panel {
         }
     }
 
-    fn fly(&mut self, is_on: bool) {
+    fn fly(&mut self, is_on: bool, desk: &Desk<Message>) {
         let antennas = quick::antennas(&self.seen());
-        let turned = self.quick.flight.turn(is_on, antennas);
+        let (says, post) = (desk.post(), desk.post());
+
+        let turned = self.quick.flight.turn(is_on, antennas, move |attempt| {
+            says.send(Message::Quick(quick::Asked::NotFlown(attempt)));
+        });
 
         keep_the_flight(self.quick.flight.to_be_kept());
 
         for (antenna, is_on) in turned {
             match antenna {
-                Antenna::Wifi => Around::turn(is_on),
+                Antenna::Wifi => self.air.take(network::Asked::Turn(is_on), &post),
                 Antenna::Broadband => Around::turn_broadband(is_on),
                 Antenna::Bluetooth => self.teeth.take(bluetooth::Asked::Turn(is_on)),
             }
@@ -2351,6 +2362,29 @@ mod tests {
         panel.leaf_turned(quick::NAME, false, &mut desk);
 
         assert_eq!(panel.page(), "home");
+    }
+
+    #[test]
+    fn an_upright_bar_that_has_only_the_date_shows_it_on_two_lines() {
+        let mut settings = Settings::default();
+
+        settings.panel.edge = Edge::Right;
+
+        let panel = Panel::new(settings, Crew::default(), None, None, None);
+        let lines = |of: &[Part]| match panel.clock(of) {
+            Some(vde_toolkit::Told::Lines(lines, _)) => {
+                lines.into_iter().map(|(line, _)| line).collect()
+            }
+
+            _ => Vec::new(),
+        };
+
+        assert_eq!(
+            lines(&[Part::Day]),
+            panel.dates.day_in_two_lines(panel.now.date())
+        );
+        assert_eq!(lines(&[Part::Time, Part::Day]), lines(&[Part::Time]));
+        assert!(!lines(&[Part::Time]).is_empty());
     }
 
     #[test]

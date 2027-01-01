@@ -82,6 +82,7 @@ where
             name: common::sound().to_owned(),
             back: Some(self.back.clone()),
             turned: None,
+            working: None,
         };
         let parts = match self.sound {
             Some(sound) => vec![Element::no_taller_than(

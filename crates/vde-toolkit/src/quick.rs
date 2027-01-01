@@ -9,6 +9,8 @@ pub struct Switch<M> {
     pub name: String,
     pub about: String,
     pub is_on: bool,
+    pub is_working: bool,
+    pub failed: Option<String>,
     pub means: Option<M>,
     pub deeper: Option<M>,
 }
@@ -65,6 +67,7 @@ pub enum RowEnd<M> {
     Play(M),
     Working,
     Switch(bool, M),
+    Turning(bool, M),
     More { at_rest: String, means: M },
 }
 
@@ -85,6 +88,7 @@ pub struct Title<M> {
     pub name: String,
     pub back: Option<M>,
     pub turned: Option<(bool, M)>,
+    pub working: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

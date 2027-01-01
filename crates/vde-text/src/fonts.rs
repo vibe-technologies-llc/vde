@@ -60,6 +60,7 @@ struct Spoken {
     family: Family,
     pixels: u32,
     weight: u16,
+    is_slanted: bool,
     features: Arc<[([u8; 4], u16)]>,
     set_in: Option<SetIn>,
 }
@@ -77,6 +78,7 @@ pub struct Writing {
     pub font: Option<String>,
     pub fixed_font: Option<String>,
     pub share: f32,
+    pub fixed_share: f32,
 }
 
 #[derive(Clone, Debug)]
@@ -104,6 +106,16 @@ impl Default for Writing {
             font: None,
             fixed_font: None,
             share: 1.0,
+            fixed_share: 1.0,
+        }
+    }
+}
+
+impl Writing {
+    fn share_of(&self, family: &Family) -> f32 {
+        match family {
+            Family::Interface | Family::Named(_) => self.share,
+            Family::Fixed => self.fixed_share,
         }
     }
 }
@@ -114,6 +126,7 @@ impl From<&Voice> for Spoken {
             family: voice.family.clone(),
             pixels: voice.pixels.to_bits(),
             weight: voice.weight,
+            is_slanted: voice.is_slanted,
             features: Arc::clone(&voice.features),
             set_in: None,
         }
@@ -306,7 +319,9 @@ impl Fonts {
             return Metrics::default();
         };
         let whole = font.metrics();
-        let scale = voice.pixels * self.writing.share / f32::from(whole.units_per_em).max(1.0);
+        let pixels = voice.pixels * self.writing.share_of(&voice.family);
+
+        let scale = pixels / f32::from(whole.units_per_em).max(1.0);
 
         let leading = (whole.leading * scale / 2.0).round();
         let baseline = (whole.ascent * scale).ceil() + leading;
@@ -315,16 +330,32 @@ impl Fonts {
             .find_map(|glyph| self.shape(glyph.id))
             .map(|shape| -shape.area.origin.y as f32);
 
+        let thin = whole
+            .underline
+            .map_or(whole.ascent * scale / 12.0, |line| line.thickness * scale)
+            .round()
+            .max(1.0);
+        let height = (baseline + (-whole.descent * scale).ceil() + leading).max(1.0);
+        let below = whole
+            .underline
+            .map_or(2.0 * thin, |line| -line.offset * scale);
+        let above = whole
+            .strikeout
+            .map_or(whole.ascent * scale / 3.0, |line| line.offset * scale);
+
         Metrics {
+            underline: (baseline + below.max(thin)).round().min(height - thin),
+            strike: (baseline - above).round().max(0.0),
+            thin,
             width: letter.width.round().max(1.0),
-            height: (baseline + (-whole.descent * scale).ceil() + leading).max(1.0),
+            height,
             baseline,
             capital: whole
                 .cap_height
                 .map(|height| height * scale)
                 .filter(|height| *height > 0.0)
                 .or(drawn)
-                .unwrap_or(voice.pixels * self.writing.share * PART_IN_CAPITALS)
+                .unwrap_or(pixels * PART_IN_CAPITALS)
                 .clamp(1.0, baseline.max(1.0)),
         }
     }
@@ -383,6 +414,15 @@ impl Fonts {
         let plain = Attrs::new()
             .cache_key_flags(CacheKeyFlags::DISABLE_HINTING)
             .font_features(features);
+        let leaned = |look: &Look| {
+            if voice.is_slanted && !look.is_slanted() {
+                plain
+                    .clone()
+                    .cache_key_flags(CacheKeyFlags::DISABLE_HINTING | CacheKeyFlags::FAKE_ITALIC)
+            } else {
+                plain.clone()
+            }
+        };
         let weight = voice.weight.max(1);
         let family = Arc::clone(match &voice.family {
             Family::Named(name) if self.faces.has(name) => name,
@@ -390,12 +430,16 @@ impl Fonts {
             Family::Fixed => &self.chosen.fixed,
         });
 
-        let Some(look) = self.faces.look(&family, weight, &mut self.system) else {
+        let Some(look) = self
+            .faces
+            .look(&family, (weight, voice.is_slanted), &mut self.system)
+        else {
             return Line::default();
         };
         let on_one_line = on_one_line(text);
+        let pixels = voice.pixels * self.writing.share_of(&voice.family);
 
-        let line = self.laid_out([(&*on_one_line, look.dresses(plain.clone()))], voice.pixels);
+        let line = self.laid_out([(&*on_one_line, look.dresses(leaned(&look)))], pixels);
         let lighter = if weight > REGULAR {
             self.lighter_in(&line, &family, weight)
         } else {
@@ -412,10 +456,13 @@ impl Fonts {
         let mut end = 0;
 
         for letter in missing {
-            let Some(other) = self
-                .faces
-                .stand_in(&on_one_line[letter.clone()])
-                .and_then(|family| self.faces.look(&family, weight, &mut self.system))
+            let Some(other) =
+                self.faces
+                    .stand_in(&on_one_line[letter.clone()])
+                    .and_then(|family| {
+                        self.faces
+                            .look(&family, (weight, voice.is_slanted), &mut self.system)
+                    })
             else {
                 continue;
             };
@@ -441,8 +488,8 @@ impl Fonts {
         self.laid_out(
             parts
                 .iter()
-                .map(|(part, look)| (&on_one_line[part.clone()], look.dresses(plain.clone()))),
-            voice.pixels,
+                .map(|(part, look)| (&on_one_line[part.clone()], look.dresses(leaned(look)))),
+            pixels,
         )
     }
 
@@ -468,7 +515,7 @@ impl Fonts {
     ) -> Line {
         const LOSES_NOTHING: Wrap = Wrap::Glyph;
 
-        let pixels = (pixels * self.writing.share).max(1.0);
+        let pixels = pixels.max(1.0);
         let lines = Lines::new(pixels, pixels);
         let mut buffer = Buffer::new(&mut self.system, lines);
 
@@ -770,6 +817,24 @@ mod tests {
             ..Writing::default()
         }));
         assert_eq!(fonts.line("VDE", &voice).width, usual);
+    }
+
+    #[test]
+    fn a_fixed_font_has_a_size_of_its_own() {
+        let mut fonts = Fonts::default();
+        let fixed = Voice::of(Family::Fixed, 13.0);
+
+        let usual = (
+            fonts.line("VDE", &plain()).width,
+            fonts.line("VDE", &fixed).width,
+        );
+
+        assert!(fonts.write_with(&Writing {
+            fixed_share: 2.0,
+            ..Writing::default()
+        }));
+        assert_eq!(fonts.line("VDE", &plain()).width, usual.0);
+        assert!((fonts.line("VDE", &fixed).width - 2.0 * usual.1).abs() < 1.0);
     }
 
     #[test]

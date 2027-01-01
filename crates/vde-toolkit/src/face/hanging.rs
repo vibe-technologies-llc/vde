@@ -7,6 +7,7 @@ use super::{Face, Over, all_by_the_app};
 use crate::{
     app::{App, TabAsked},
     desk::{Offered, Wish},
+    grid::GridSaid,
     page::Deed,
 };
 
@@ -319,6 +320,16 @@ impl<A: App> Face<A> {
                 self.say(message, now);
             }
 
+            Some((Deed::Cells, ..)) => {
+                let said = if arrived.files.is_empty() {
+                    GridSaid::Dropped(arrived.text)
+                } else {
+                    GridSaid::Brought(arrived.files)
+                };
+
+                self.drop_into_the_cells(who, said, now);
+            }
+
             Some((Deed::Edit { .. }, ..)) => {
                 self.drop_into_an_editor(who, &arrived.text, now);
             }
@@ -332,6 +343,7 @@ impl<A: App> Face<A> {
             || self.dialog.is_some()
             || self.is_typing_in_a_field()
             || self.is_writing()
+            || self.who_types_into_cells().is_some()
         {
             self.paste(&text, now);
         } else {

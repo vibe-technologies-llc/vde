@@ -1,4 +1,5 @@
 mod canvas;
+mod cells;
 mod error;
 mod filmer;
 mod hidden;
@@ -19,6 +20,10 @@ pub use vde_vk::{
 
 pub use crate::{
     canvas::Canvas,
+    cells::{
+        CellCursor, CellCursorShape, CellGround, CellLetter, CellLine, CellPicture, CellPlace,
+        CellRow, CellText, Cells, PlacedCells, Underlined,
+    },
     error::{Error, Result},
     filmer::Filmer,
     lender::Lender,

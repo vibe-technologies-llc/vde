@@ -1,4 +1,5 @@
 use std::{
+    env,
     ffi::OsString,
     fs, io,
     path::{Path, PathBuf},
@@ -13,6 +14,7 @@ use crate::{
     programs::ENDING,
 };
 
+const OWN: &str = "vde-terminal";
 const CHOSEN_FOR_VDE: &str = "vde-xdg-terminals.list";
 const CHOSEN_FOR_ALL: &str = "xdg-terminals.list";
 
@@ -29,9 +31,9 @@ impl Terminal {
         self.alone.into_iter().chain(before).collect()
     }
 
-    fn known(program: &str, before_a_command: &str) -> Self {
+    fn known(program: impl Into<OsString>, before_a_command: &str) -> Self {
         Self {
-            alone: vec![OsString::from(program)],
+            alone: vec![program.into()],
             before_a_command: Some(before_a_command.to_owned()).filter(|word| !word.is_empty()),
         }
     }
@@ -65,7 +67,7 @@ pub fn terminal() -> Option<Terminal> {
     chosen_ids()
         .iter()
         .find_map(|id| Terminal::told(&text_of(id)?, |program| found(program).is_some()))
-        .or_else(|| unless_chosen(|program| found(program).is_some()))
+        .or_else(|| unless_chosen(beside_this_program(), |program| found(program).is_some()))
 }
 
 pub fn terminals(entries: &[Entry]) -> Vec<Entry> {
@@ -80,7 +82,14 @@ pub fn choose_the_terminal(id: &str) -> Result<()> {
     choose_in(&path, id)
 }
 
-fn unless_chosen(is_installed: impl Fn(&str) -> bool) -> Option<Terminal> {
+fn beside_this_program() -> Option<PathBuf> {
+    env::current_exe()
+        .ok()
+        .map(|this| this.with_file_name(OWN))
+        .filter(|program| program.is_file())
+}
+
+fn unless_chosen(own: Option<PathBuf>, is_installed: impl Fn(&str) -> bool) -> Option<Terminal> {
     const KNOWN: [(&str, &str); 6] = [
         ("vibeterm", "-e"),
         ("xdg-terminal-exec", ""),
@@ -90,10 +99,13 @@ fn unless_chosen(is_installed: impl Fn(&str) -> bool) -> Option<Terminal> {
         ("konsole", "-e"),
     ];
 
-    KNOWN
-        .into_iter()
-        .find(|(program, _)| is_installed(program))
-        .map(|(program, before)| Terminal::known(program, before))
+    own.map(|program| Terminal::known(program, "-e"))
+        .or_else(|| {
+            KNOWN
+                .into_iter()
+                .find(|(program, _)| is_installed(program))
+                .map(|(program, before)| Terminal::known(program, before))
+        })
 }
 
 fn usual_before_a_command(program: &str) -> &'static str {
@@ -105,7 +117,14 @@ fn usual_before_a_command(program: &str) -> &'static str {
 }
 
 fn in_order(entries: &[Entry], chosen: &[String]) -> Vec<Entry> {
-    const UNLESS_CHOSEN: [&str; 5] = ["vibeterm", "Alacritty", "foot", "kitty", "org.kde.konsole"];
+    const UNLESS_CHOSEN: [&str; 6] = [
+        OWN,
+        "vibeterm",
+        "Alacritty",
+        "foot",
+        "kitty",
+        "org.kde.konsole",
+    ];
 
     let mut terminals: Vec<Entry> = entries
         .iter()
@@ -188,7 +207,7 @@ fn text_of(id: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use std::{env, ffi::OsString, fs, process};
+    use std::{env, ffi::OsString, fs, path::PathBuf, process};
 
     use super::{Terminal, choose_in, ids_in, in_order, unless_chosen};
     use crate::entry::{Entry, Kind};
@@ -205,10 +224,16 @@ mod tests {
     }
 
     #[test]
-    fn vibeterm_is_asked_before_what_asks_others_and_then_what_is_installed() {
+    fn the_own_terminal_and_then_vibeterm_are_asked_before_what_asks_others() {
         let first = |installed: &[&str]| {
-            unless_chosen(|program| installed.contains(&program)).map(Terminal::running)
+            unless_chosen(None, |program| installed.contains(&program)).map(Terminal::running)
         };
+        let own = PathBuf::from("/usr/lib/vde/vde-terminal");
+
+        assert_eq!(
+            unless_chosen(Some(own), |_| true).map(Terminal::running),
+            Some(words(&["/usr/lib/vde/vde-terminal", "-e"]))
+        );
 
         assert_eq!(
             first(&["konsole", "xdg-terminal-exec", "vibeterm"]),
@@ -252,12 +277,13 @@ mod tests {
     }
 
     #[test]
-    fn the_chosen_terminal_leads_and_vibeterm_leads_unless_one_is_chosen() {
+    fn the_chosen_terminal_leads_and_the_own_one_leads_unless_one_is_chosen() {
         let all = [
             program("org.kde.konsole", Kind::Terminal),
             program("another", Kind::Terminal),
             program("editor", Kind::Writing),
             program("vibeterm", Kind::Terminal),
+            program("vde-terminal", Kind::Terminal),
         ];
         let ids = |chosen: &[&str]| -> Vec<String> {
             let chosen: Vec<String> = chosen.iter().map(|id| (*id).to_owned()).collect();
@@ -268,10 +294,13 @@ mod tests {
                 .collect()
         };
 
-        assert_eq!(ids(&[]), ["vibeterm", "org.kde.konsole", "another"]);
+        assert_eq!(
+            ids(&[]),
+            ["vde-terminal", "vibeterm", "org.kde.konsole", "another"]
+        );
         assert_eq!(
             ids(&["another"]),
-            ["another", "vibeterm", "org.kde.konsole"]
+            ["another", "vde-terminal", "vibeterm", "org.kde.konsole"]
         );
     }
 
