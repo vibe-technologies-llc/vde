@@ -3,7 +3,7 @@ use crate::{
     language::Language,
     rules::{Quote, Rules},
     scan::{Frame, Kind, push},
-    specials::special,
+    specials::{Regexes, special},
 };
 
 #[derive(Default)]
@@ -11,6 +11,7 @@ pub(crate) struct Line {
     pub after_value: bool,
     pub continues: bool,
     pub queued: Vec<Frame>,
+    pub regexes: Option<Regexes>,
     names_a_function: bool,
     string_from: Option<usize>,
 }

@@ -1,4 +1,10 @@
-use std::{collections::VecDeque, mem, ops::Range, time::Duration};
+use std::{
+    collections::VecDeque,
+    mem,
+    ops::{Deref, Range},
+    sync::Arc,
+    time::Duration,
+};
 
 use vde_color::{Alpha, Chroma, Described, Range as Ranged, Stored, Yuv};
 use vde_core::{Point, Rect, Scale, Seen, Size, Turned};
@@ -62,10 +68,69 @@ pub struct Part {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Region {
-    pub steps: Vec<(bool, Rect)>,
+    pub steps: Arc<Steps>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Steps {
+    taken: Vec<(bool, Rect)>,
+    counted: Option<Counted>,
+}
+
+impl PartialEq for Steps {
+    fn eq(&self, other: &Self) -> bool {
+        self.taken == other.taken
+    }
+}
+
+impl Eq for Steps {}
+
+impl Deref for Steps {
+    type Target = [(bool, Rect)];
+
+    fn deref(&self) -> &Self::Target {
+        &self.taken
+    }
+}
+
+impl From<Vec<(bool, Rect)>> for Region {
+    fn from(taken: Vec<(bool, Rect)>) -> Self {
+        Self {
+            steps: Arc::new(Steps {
+                taken,
+                counted: None,
+            }),
+        }
+    }
 }
 
 impl Region {
+    pub fn counted_by(counted: Option<Counted>) -> Self {
+        Self {
+            steps: Arc::new(Steps {
+                taken: Vec::new(),
+                counted,
+            }),
+        }
+    }
+
+    pub fn takes(&mut self, step: (bool, Rect)) {
+        let steps = Arc::make_mut(&mut self.steps);
+
+        steps.taken.push(step);
+
+        if let Some(counted) = &mut steps.counted {
+            counted.grow(1);
+        }
+    }
+
+    pub fn is_too_much(&self) -> bool {
+        self.steps
+            .counted
+            .as_ref()
+            .is_some_and(Counted::is_too_much)
+    }
+
     pub fn holds(&self, point: Point) -> bool {
         self.steps
             .iter()
@@ -91,7 +156,7 @@ impl Region {
 
         let mut parts = Vec::new();
 
-        for (is_added, area) in &self.steps {
+        for (is_added, area) in self.steps.iter() {
             cut_away(&mut parts, *area);
 
             if *is_added && !area.is_empty() {
@@ -683,13 +748,11 @@ mod tests {
 
     #[test]
     fn a_region_is_the_parts_that_are_left_after_every_step() {
-        let region = Region {
-            steps: vec![
-                (true, Rect::new(0, 0, 10, 10)),
-                (false, Rect::new(0, 0, 10, 4)),
-                (true, Rect::new(2, 2, 2, 2)),
-            ],
-        };
+        let region = Region::from(vec![
+            (true, Rect::new(0, 0, 10, 10)),
+            (false, Rect::new(0, 0, 10, 4)),
+            (true, Rect::new(2, 2, 2, 2)),
+        ]);
 
         assert_eq!(
             region.parts(),

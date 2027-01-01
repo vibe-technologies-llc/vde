@@ -18,7 +18,7 @@ use crate::{
     controlling::RemoteDesktop,
     error::{Error, Result},
     files::{self, How, Options, Results},
-    keys::{GlobalShortcuts, Keys},
+    keys::{Given, GlobalShortcuts, Keys},
     leave,
     looks::{self, Changed, Looks},
     notification::{self, Notification, Posted},
@@ -260,6 +260,7 @@ impl AppChooser {
 #[interface(name = "org.freedesktop.impl.portal.Wallpaper")]
 impl Wallpaper {
     #[zbus(name = "SetWallpaperURI")]
+    #[allow(clippy::too_many_arguments)]
     async fn set_wallpaper_uri(
         &self,
         handle: OwnedObjectPath,
@@ -268,7 +269,13 @@ impl Wallpaper {
         uri: String,
         options: Options,
         #[zbus(object_server)] server: &ObjectServer,
+        #[zbus(connection)] bus: &Connection,
+        #[zbus(header)] header: Header<'_>,
     ) -> u32 {
+        if !is_the_portal(bus, &header).await {
+            return Answered::Failed as u32;
+        }
+
         let is_for_the_lock =
             files::said::<String>(&options, "set-on").is_some_and(|place| place == "lockscreen");
 
@@ -279,11 +286,12 @@ impl Wallpaper {
         let done = async {
             let picture = smol::unblock(move || wall::picture_at(&uri)).await?;
             let shown = picture.clone();
+            let is_allowed = wall::is_allowed_already(&options);
 
             wall::kept_once_wanted(
                 server,
                 handle,
-                move |closed| wall::is_wanted(&app_id, &shown, closed),
+                move |closed| Ok(is_allowed || wall::is_wanted(&app_id, &shown, closed)?),
                 move || wall::hung(&picture),
             )
             .await
@@ -516,7 +524,7 @@ pub fn tells_of_changes(
 ) -> Result<()> {
     let watch = Watch::new().map_err(|source| Error::NotWatched { source })?;
     let initial = Settings::load().unwrap_or_default();
-    let mut bound = initial.keys;
+    let mut bound = Given::from(&initial);
     let mut rest = initial.rest;
 
     loop {
@@ -524,8 +532,11 @@ pub fn tells_of_changes(
 
         if let Ok(settings) = &settings {
             settings.speak();
-            keys.changed(&bound, &settings.keys, bus);
-            bound = settings.keys.clone();
+
+            let given = Given::from(settings);
+
+            keys.changed(&bound, &given, bus);
+            bound = given;
             sight.settled(&settings.captures);
             refusals.settled(&settings.powers);
             reading.settled(settings.ease.reads_the_screen);
@@ -588,13 +599,14 @@ mod tests {
     use parking_lot::Mutex;
     use vde_config::Settings;
     use zbus::{
-        Connection, Guid, OwnedVariant, block_on, connection::Builder, object_server::Interface,
+        Connection, Guid, ObjectPath, OwnedVariant, Variant, block_on, connection::Builder,
+        object_server::Interface,
     };
 
     use super::{
         Background, Inhibit, Keys, NAME, PLACE, Posted, SETTINGS, Windows, offered, served,
     };
-    use crate::{reading::tests::Daemon, wishes};
+    use crate::{reading::tests::Daemon, strangers, wishes};
 
     fn reached() -> (Connection, Connection) {
         let (ours, theirs) = UnixStream::pair().unwrap();
@@ -658,6 +670,32 @@ mod tests {
 
             thread::sleep(Duration::from_millis(10));
         }
+    }
+
+    #[test]
+    fn only_the_portal_hangs_a_wallpaper_as_it_asked_already() {
+        let (client, _server) = reached();
+        let handle = ObjectPath::try_from("/request/one").unwrap();
+        let said = (
+            handle,
+            "org.example.Mail",
+            "",
+            "file:///nowhere.png",
+            HashMap::<&str, Variant<'_>>::new(),
+        );
+
+        let answer = strangers::asked_by(
+            &client,
+            ":1.66",
+            (
+                PLACE,
+                "org.freedesktop.impl.portal.Wallpaper",
+                "SetWallpaperURI",
+            ),
+            &said,
+        );
+
+        assert_eq!(answer.body().deserialize::<u32>().unwrap(), 2);
     }
 
     #[test]

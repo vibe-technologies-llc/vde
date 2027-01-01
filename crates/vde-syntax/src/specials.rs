@@ -7,6 +7,47 @@ use crate::{
     shell::heredoc_end,
 };
 
+#[derive(Debug)]
+pub(crate) struct Regexes {
+    from: usize,
+    closers: Vec<usize>,
+}
+
+impl Regexes {
+    fn of(line: &str, from: usize) -> Self {
+        let bytes = &line.as_bytes()[from..];
+        let nowhere = bytes.len();
+
+        let mut closers = vec![nowhere; nowhere + 2];
+        let (mut in_a_class, mut in_a_class_after) = (nowhere, nowhere);
+
+        for (at, byte) in bytes.iter().enumerate().rev() {
+            let (outside, within) = match byte {
+                b'\\' => (closers[at + 2], in_a_class_after),
+                b'[' => (in_a_class, in_a_class),
+                b']' => (closers[at + 1], closers[at + 1]),
+                b'/' => (at, in_a_class),
+                _ => (closers[at + 1], in_a_class),
+            };
+
+            closers[at] = outside;
+            (in_a_class, in_a_class_after) = (within, in_a_class);
+        }
+
+        Self { from, closers }
+    }
+
+    fn closer_of(&self, opener: usize) -> Option<usize> {
+        let begins = opener + 1 - self.from;
+        let nowhere = self.closers.len() - 2;
+
+        self.closers
+            .get(begins)
+            .filter(|closer| (begins + 1..nowhere).contains(*closer))
+            .map(|closer| self.from + closer)
+    }
+}
+
 pub(crate) fn special(
     rules: &Rules,
     cursor: &mut Cursor<'_>,
@@ -305,33 +346,8 @@ fn python(cursor: &mut Cursor<'_>, frames: &mut Vec<Frame>, line: &mut Line) -> 
     true
 }
 
-fn length_of_a_regex(text: &str) -> Option<usize> {
-    let bytes = text.as_bytes();
-    let mut is_in_a_class = false;
-    let mut at = 1;
-
-    while at < bytes.len() {
-        match bytes[at] {
-            b'\\' => at += 1,
-            b'[' => is_in_a_class = true,
-            b']' => is_in_a_class = false,
-
-            b'/' if !is_in_a_class => {
-                let flags = bytes[at + 1..]
-                    .iter()
-                    .take_while(|byte| byte.is_ascii_alphabetic())
-                    .count();
-
-                return (at > 1).then_some(at + 1 + flags);
-            }
-
-            _ => {}
-        }
-
-        at += 1;
-    }
-
-    None
+fn count_of_flags(rest: &str) -> usize {
+    rest.bytes().take_while(u8::is_ascii_alphabetic).count()
 }
 
 fn regex(cursor: &mut Cursor<'_>, line: &mut Line) -> bool {
@@ -344,11 +360,16 @@ fn regex(cursor: &mut Cursor<'_>, line: &mut Line) -> bool {
         return false;
     }
 
-    let Some(length) = length_of_a_regex(cursor.rest()) else {
+    let closer = line
+        .regexes
+        .get_or_insert_with(|| Regexes::of(cursor.line, cursor.at))
+        .closer_of(cursor.at);
+    let Some(closer) = closer else {
         return false;
     };
 
-    cursor.paint_next(length, Kind::String);
+    cursor.paint_next(closer + 1 - cursor.at, Kind::String);
+    cursor.paint_next(count_of_flags(cursor.rest()), Kind::String);
     line.after_value = true;
     true
 }

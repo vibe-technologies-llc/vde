@@ -1,9 +1,14 @@
+use parking_lot::Mutex;
 use vde_connections::{network, sound};
 use vde_status::{Battery, Device, Link, Mixer, Network, Power, PowerProfiles, Profiles, Sound};
 use vde_toolkit::{Post, Sign, Told, Tone, config::OwnSign, widgets::Icon};
 use vde_words::common;
 
-use crate::{Message, words};
+use crate::{
+    Message,
+    hearing::{self, Hearing},
+    words,
+};
 
 const A_NOTCH: f32 = 0.05;
 
@@ -30,8 +35,14 @@ impl Status {
         let (of_sound, of_network, of_battery, of_profiles) =
             (post.clone(), post.clone(), post.clone(), post.clone());
 
+        let hearing = Mutex::<Hearing>::default();
+
         self.mixer = Some(Mixer::watched(move |sound| {
-            of_sound.send(Message::Heard(News::Sound(sound)))
+            let changed = hearing.lock().changes(sound.as_ref());
+            let is_heard = of_sound.send(Message::Heard(News::Sound(sound)));
+
+            hearing::remember(&changed);
+            is_heard
         }));
         self.profiles = Some(Profiles::watched(move |profiles| {
             of_profiles.send(Message::Heard(News::Profiles(profiles)))

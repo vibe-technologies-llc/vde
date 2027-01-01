@@ -52,7 +52,7 @@ pub use self::{
 use crate::{
     about::About,
     app::{App, Asking, Command, Heeded, Input, Place, SettingsTab, TabAsked, TitleButton},
-    desk::{Desk, Keys, Put, Wish},
+    desk::{Desk, Fitted, Keys, Put, Wish},
     editor::Viewports,
     element::{Element, ShownField, Shuffle, Turned},
     extent::Extent,
@@ -558,14 +558,25 @@ impl<A: App> Face<A> {
         self.raises_menus && matches!(self.over, Some(Over::Menu(_) | Over::Leaf(_)))
     }
 
+    pub(super) fn factor_in_use(&self) -> f32 {
+        if self.is_using_risen_scale() {
+            self.risen_factor()
+        } else {
+            self.extent.factor()
+        }
+    }
+
+    pub(super) fn factor_of_the_page(&self) -> f32 {
+        if self.has_a_leaf() {
+            self.risen_factor()
+        } else {
+            self.extent.factor()
+        }
+    }
+
     pub(super) fn within_surface(&self, x: f64, y: f64) -> (f32, f32) {
         let margins = self.extent.margins();
-        let scale = if self.is_using_risen_scale() {
-            self.risen_scale()
-        } else {
-            self.extent.scale
-        };
-        let factor = f64::from(scale) / f64::from(SCALE_ONE);
+        let factor = f64::from(self.factor_in_use());
 
         (
             ((x - f64::from(margins.left)) * factor) as f32,
@@ -948,6 +959,22 @@ impl<A: App> Face<A> {
 
         match put {
             Put::Text(text) => written.insert(&text),
+
+            Put::Fitted(fits) => {
+                let chosen = written
+                    .selected()
+                    .unwrap_or_else(|| written.cursor()..written.cursor());
+
+                let Fitted { skips, text } =
+                    fits(&written.text[..chosen.start], &written.text[chosen.end..]);
+
+                if skips > 0 {
+                    written.delete_selected();
+                    written.put_the_cursor(chosen.start + skips, false);
+                }
+
+                written.insert(&text);
+            }
 
             Put::Erasure => {
                 if !written.delete_selected() {

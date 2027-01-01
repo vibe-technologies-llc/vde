@@ -56,14 +56,8 @@ impl<A: App> Face<A> {
                     return;
                 }
 
-                let factor = if self.is_using_risen_scale() {
-                    self.risen_factor()
-                } else {
-                    self.extent.factor()
-                };
-                let by = down * PIXELS_A_LINE * f64::from(factor);
-
-                let aside = across * PIXELS_A_LINE * f64::from(self.extent.factor());
+                let pixels_a_line = PIXELS_A_LINE * f64::from(self.factor_in_use());
+                let (aside, by) = (across * pixels_a_line, down * pixels_a_line);
 
                 let (aside, by) = if self.is_shifted_over_what_goes_sideways() {
                     (aside + by, 0.0)
@@ -127,7 +121,7 @@ impl<A: App> Face<A> {
             self.where_it_goes(&easel)
         };
         let pixels = |turned: f64| {
-            let by = turned * PIXELS_A_LINE * f64::from(self.extent.factor());
+            let by = turned * PIXELS_A_LINE * f64::from(self.factor_in_use());
 
             (if is_smooth { by } else { by * FASTER }) as f32
         };

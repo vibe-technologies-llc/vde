@@ -564,6 +564,12 @@ pub struct InputCapture {
     pub programs: BTreeMap<String, bool>,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct GlobalShortcuts {
+    pub programs: BTreeMap<String, bool>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct Day {
@@ -667,6 +673,7 @@ pub struct Settings {
     pub captures: Captures,
     pub remote_control: RemoteControl,
     pub input_capture: InputCapture,
+    pub global_shortcuts: GlobalShortcuts,
     pub powers: Powers,
     pub files: Files,
     pub editor: Editor,
@@ -1379,6 +1386,7 @@ impl Default for Settings {
             captures: Captures::default(),
             remote_control: RemoteControl::default(),
             input_capture: InputCapture::default(),
+            global_shortcuts: GlobalShortcuts::default(),
             powers: Powers::default(),
             files: Files::default(),
             editor: Editor::default(),

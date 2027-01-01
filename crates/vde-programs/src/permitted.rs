@@ -1,6 +1,7 @@
 use std::{
     collections::BTreeMap,
-    fs, io,
+    fs::{self, File},
+    io,
     path::{Path, PathBuf},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -17,7 +18,12 @@ pub struct LastUsed {
 impl LastUsed {
     pub fn load() -> Self {
         place()
-            .and_then(|path| fs::read_to_string(path).ok())
+            .map(|path| Self::load_from(&path))
+            .unwrap_or_default()
+    }
+
+    fn load_from(path: &Path) -> Self {
+        fs::read_to_string(path)
             .map(|text| Self::read(&text))
             .unwrap_or_default()
     }
@@ -37,10 +43,23 @@ impl LastUsed {
         let seconds = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |since| since.as_secs());
-        let mut used = Self::load();
+
+        Self::remember_in(&path, program, permission, seconds)
+    }
+
+    fn remember_in(path: &Path, program: &str, permission: &str, seconds: u64) -> io::Result<()> {
+        if let Some(folder) = path.parent() {
+            fs::create_dir_all(folder)?;
+        }
+
+        let turn = File::create(path.with_added_extension("lock"))?;
+
+        turn.lock()?;
+
+        let mut used = Self::load_from(path);
 
         used.add(program, permission, seconds);
-        used.keep(&path)
+        used.keep(path)
     }
 
     fn add(&mut self, program: &str, permission: &str, seconds: u64) {
@@ -103,7 +122,10 @@ fn place() -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use std::time::{Duration, UNIX_EPOCH};
+    use std::{
+        env, fs, process, thread,
+        time::{Duration, UNIX_EPOCH},
+    };
 
     use super::{LastUsed, MOST_KEPT};
 
@@ -138,5 +160,31 @@ mod tests {
         assert_eq!(used.when.len(), MOST_KEPT);
         assert_eq!(used.of("/tmp/9", "overlay"), None);
         assert!(used.of("/tmp/10", "overlay").is_some());
+    }
+
+    #[test]
+    fn what_several_programs_write_at_once_is_all_kept() {
+        const AT_ONCE: u64 = 8;
+
+        let folder = env::temp_dir().join(format!("vde-permitted-{}", process::id()));
+        let path = folder.join("permissions-used");
+
+        thread::scope(|all| {
+            for number in 0..AT_ONCE {
+                let path = &path;
+
+                all.spawn(move || {
+                    let program = format!("/usr/bin/{number}");
+
+                    LastUsed::remember_in(path, &program, "microphone", number).unwrap();
+                });
+            }
+        });
+
+        let kept = LastUsed::load_from(&path);
+
+        fs::remove_dir_all(folder).unwrap();
+
+        assert_eq!(kept.when.len(), AT_ONCE as usize);
     }
 }

@@ -2,7 +2,9 @@ use std::time::Instant;
 
 use vde_aloud::{Act, Acts, Node, Role, State, Urgency, Written};
 use vde_document::{Action, Selection};
-use vde_widgets::{Around, Form, Menu, Palette, Part, Question, Reach, TabId, Told, named};
+use vde_widgets::{
+    Around, Form, Measure, Menu, Palette, Part, Question, Reach, TabId, Told, named,
+};
 use vde_words::common;
 
 use super::{Face, Meant, Over, dialog::who_closes_the_dialog, titlebar};
@@ -11,7 +13,7 @@ use crate::{
     desk::Wish,
     heard::{
         Built, Does, Heard, Hearing, Piece, Surroundings, amount_of, bounds_of, built,
-        seen_in_a_field,
+        seen_in_a_field, shrunk,
     },
     page::{Deed, Field, Typed},
     picking::Pick,
@@ -31,29 +33,38 @@ impl<A: App> Face<A> {
             | Place::Wallpaper
             | Place::Cover => Role::Panel,
         };
-        let mut window = Node::of(0, role)
-            .named(self.app.title())
-            .lying_at(bounds_of(self.room.window));
+        let factor = self.extent.factor();
+        let bounds = shrunk(bounds_of(self.room.window), factor);
+
+        let mut window = Node::of(0, role).named(self.app.title()).lying_at(bounds);
 
         window.states = window
             .states
             .with_if(has_keys, State::Active)
             .with_if(place == Place::Overlay, State::Modal);
 
-        let mut children: Vec<Built> = self.heard_title_bar().into_iter().collect();
+        let on_the_window = |mut built: Built| {
+            built.is_shrunk_by(factor);
+            built
+        };
+        let of_what_is_over = self.factor_in_use();
 
-        children.extend(self.heard_book());
+        let mut children: Vec<Built> = self
+            .heard_title_bar()
+            .into_iter()
+            .chain(self.heard_book())
+            .map(on_the_window)
+            .collect();
+
         children.extend(self.heard_page());
-        children.extend(self.heard_as_voiced());
-        children.extend(self.heard_what_is_over());
-        children.extend(self.heard_message());
+        children.extend(self.heard_as_voiced().map(on_the_window));
+        children.extend(self.heard_what_is_over().map(|mut built| {
+            built.is_shrunk_by(of_what_is_over);
+            built
+        }));
+        children.extend(self.heard_message().map(on_the_window));
 
         let mut heard = Heard::of(window, children);
-        let factor = if self.is_using_risen_scale() {
-            self.risen_factor()
-        } else {
-            self.extent.factor()
-        };
         let width = (self.room.window.width / factor).round() as i32;
         let is_worked = self.is_worked_by_screen_readers();
         let has_a_secret = holds_a_secret(&heard.window);
@@ -65,11 +76,6 @@ impl<A: App> Face<A> {
 
             let bounds = &mut node.bounds;
 
-            bounds.x = (bounds.x as f32 / factor).round() as i32;
-            bounds.y = (bounds.y as f32 / factor).round() as i32;
-            bounds.width = (bounds.width as f32 / factor).round() as i32;
-            bounds.height = (bounds.height as f32 / factor).round() as i32;
-
             if crate::mirror::is_leftward_now() {
                 bounds.x = width - bounds.x - bounds.width;
             }
@@ -80,12 +86,6 @@ impl<A: App> Face<A> {
 
             if !is_worked {
                 node.acts = Acts::default();
-            }
-
-            if let Some(written) = &mut node.written {
-                for row in &mut written.seen {
-                    row.scaled(1.0 / factor);
-                }
             }
         });
 
@@ -100,27 +100,19 @@ impl<A: App> Face<A> {
         self.app.place() != Place::Lock && self.app.is_worked_by_screen_readers()
     }
 
-    fn surroundings(&self) -> Surroundings<'_> {
-        Surroundings {
+    fn heard_targets(&self, hearing: Hearing, measure: &Measure) -> Vec<Built> {
+        let around = Surroundings {
             focused: self.focused,
             fields: &self.fields,
-            measure: self.measure_for_the_page(),
-        }
-    }
+            measure,
+        };
 
-    fn heard_targets(&self, hearing: Hearing) -> Vec<Built> {
-        built(hearing, &self.page.targets, self.surroundings(), |target| {
+        built(hearing, &self.page.targets, around, |target| {
             self.page.visible_of(target.who).is_some()
         })
     }
 
-    fn heard_page(&self) -> Vec<Built> {
-        let Some(mut hearing) = self.page.heard.clone() else {
-            return Vec::new();
-        };
-
-        hearing.catch_up(self.page.targets.len());
-
+    fn heard_sheet(&self, mut hearing: Hearing, measure: &Measure, factor: f32) -> Vec<Built> {
         let of_the_title_bar = self.who_is_on_the_title_bar();
 
         hearing.pieces.retain(|piece| match piece {
@@ -132,7 +124,30 @@ impl<A: App> Face<A> {
             _ => true,
         });
 
-        let mut all = self.heard_targets(hearing);
+        let mut all = self.heard_targets(hearing, measure);
+
+        all.iter_mut().for_each(|built| built.is_shrunk_by(factor));
+        all
+    }
+
+    fn heard_page(&self) -> Vec<Built> {
+        let Some(mut hearing) = self.page.heard.clone() else {
+            return Vec::new();
+        };
+
+        hearing.catch_up(self.page.targets.len());
+
+        let of_the_window = self.extent.factor();
+
+        let mut all = hearing.below.take().map_or_else(Vec::new, |below| {
+            self.heard_sheet(*below, &self.measure, of_the_window)
+        });
+
+        all.extend(self.heard_sheet(
+            hearing,
+            self.measure_for_the_page(),
+            self.factor_of_the_page(),
+        ));
 
         if matches!(
             self.over,
@@ -151,7 +166,10 @@ impl<A: App> Face<A> {
             let mut dialog = Node::of(named("the dialog"), Role::Dialog).named(title);
 
             dialog.states = dialog.states.with(State::Modal);
-            dialog.bounds = self.dialog_card.map(bounds_of).unwrap_or_default();
+            dialog.bounds = self
+                .dialog_card
+                .map(|card| shrunk(bounds_of(card), of_the_window))
+                .unwrap_or_default();
 
             return vec![Built::group(dialog, all)];
         }
@@ -284,7 +302,7 @@ impl<A: App> Face<A> {
             .map(|(place, _)| Piece::Target(place))
             .collect();
 
-        let mut all = self.heard_targets(Hearing::of(pieces));
+        let mut all = self.heard_targets(Hearing::of(pieces), &self.measure);
 
         all.iter_mut()
             .for_each(|built| built.is_pressed_if_it_is(titlebar::who_of_the_icon()));

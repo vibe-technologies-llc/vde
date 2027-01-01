@@ -46,11 +46,27 @@ struct Layout {
 }
 
 #[derive(Debug)]
+enum Stroke {
+    Keymap(Rc<Layout>),
+    Key { time: u32, code: u32, state: u32 },
+    Modifiers(Modifiers),
+}
+
+#[derive(Debug, Default)]
+struct Early {
+    strokes: Vec<Stroke>,
+    keymaps: usize,
+    is_cut_short: bool,
+    is_let: bool,
+}
+
+#[derive(Debug)]
 struct Virtual {
     raw: ZwpVirtualKeyboardV1,
     layout: Option<Rc<Layout>>,
     modifiers: Modifiers,
     pressed: Vec<(u32, SurfaceId)>,
+    early: Option<Early>,
 }
 
 #[derive(Debug)]
@@ -108,6 +124,30 @@ impl Layout {
             memory: sealed(&text).map_err(|source| Unread::Kept { source })?,
             text,
         })
+    }
+}
+
+impl Early {
+    fn keeps(&mut self, stroke: Stroke) {
+        const MOST_STROKES: usize = 4096;
+        const MOST_KEYMAPS: usize = 8;
+
+        self.keymaps += usize::from(matches!(stroke, Stroke::Keymap(_)));
+        self.is_cut_short |= self.strokes.len() >= MOST_STROKES || self.keymaps > MOST_KEYMAPS;
+
+        if !self.is_cut_short {
+            self.strokes.push(stroke);
+        }
+    }
+}
+
+impl Virtual {
+    fn has_a_keymap(&self) -> bool {
+        self.layout.is_some() || self.early.as_ref().is_some_and(|early| early.keymaps > 0)
+    }
+
+    fn is_let(&self) -> bool {
+        self.early.as_ref().is_none_or(|early| early.is_let)
     }
 }
 
@@ -259,7 +299,7 @@ impl Shell {
         self.typed
             .keyboards
             .iter()
-            .any(|keyboard| keyboard.raw.id().same_client_as(program))
+            .any(|keyboard| keyboard.is_let() && keyboard.raw.id().same_client_as(program))
     }
 
     pub(super) fn every_keyboard_has_its_own_keys(&mut self) {
@@ -268,6 +308,80 @@ impl Shell {
 
     pub(super) fn forget_the_keyboard(&mut self, keyboard: &WlKeyboard) {
         self.typed.lent.retain(|lent| lent.keyboard != *keyboard);
+    }
+
+    fn hears_a_stroke(&mut self, raw: &ZwpVirtualKeyboardV1, stroke: Stroke) {
+        let early = self
+            .virtual_keyboard(raw)
+            .and_then(|keyboard| keyboard.early.as_mut());
+
+        match early {
+            Some(early) => early.keeps(stroke),
+            None => self.does_a_stroke(raw, stroke),
+        }
+    }
+
+    fn does_a_stroke(&mut self, raw: &ZwpVirtualKeyboardV1, stroke: Stroke) {
+        match stroke {
+            Stroke::Keymap(layout) => {
+                if let Some(keyboard) = self.virtual_keyboard(raw) {
+                    keyboard.layout = Some(layout);
+                }
+            }
+
+            Stroke::Key { time, code, state } => self.type_virtually(raw, time, code, state),
+            Stroke::Modifiers(modifiers) => self.change_virtual_modifiers(raw, modifiers),
+        }
+    }
+
+    fn lets_a_virtual_keyboard(&mut self, raw: &ZwpVirtualKeyboardV1, may: bool) {
+        if !may {
+            self.typed.keyboards.retain(|keyboard| keyboard.raw != *raw);
+            return;
+        }
+
+        if let Some(keyboard) = self.virtual_keyboard(raw) {
+            keyboard.early = keyboard
+                .early
+                .take()
+                .filter(|early| !early.strokes.is_empty())
+                .map(|early| Early {
+                    is_let: true,
+                    ..early
+                });
+        }
+
+        self.types_what_waited();
+    }
+
+    pub(super) fn types_what_waited(&mut self) {
+        let waits = self
+            .typed
+            .keyboards
+            .iter()
+            .any(|keyboard| keyboard.early.is_some() && keyboard.is_let());
+
+        if !waits || self.is_asking() {
+            return;
+        }
+
+        let waited: Vec<(ZwpVirtualKeyboardV1, Early)> = self
+            .typed
+            .keyboards
+            .iter_mut()
+            .filter(|keyboard| keyboard.is_let())
+            .filter_map(|keyboard| Some((keyboard.raw.clone(), keyboard.early.take()?)))
+            .collect();
+
+        for (raw, early) in waited {
+            for stroke in early.strokes {
+                self.does_a_stroke(&raw, stroke);
+            }
+
+            if early.is_cut_short {
+                self.let_go_of_virtual_keys(&raw);
+            }
+        }
     }
 
     fn type_virtually(&mut self, raw: &ZwpVirtualKeyboardV1, time: u32, code: u32, state: u32) {
@@ -404,7 +518,9 @@ impl Shell {
             .typed
             .keyboards
             .iter()
-            .filter(|keyboard| !self.still_lets::<ZwpVirtualKeyboardManagerV1>(&keyboard.raw))
+            .filter(|keyboard| {
+                keyboard.is_let() && !self.still_lets::<ZwpVirtualKeyboardManagerV1>(&keyboard.raw)
+            })
             .map(|keyboard| keyboard.raw.clone())
             .collect();
 
@@ -428,15 +544,15 @@ impl Dispatch<ZwpVirtualKeyboardManagerV1, ()> for Shell {
         {
             let raw = data.init(id, ());
 
-            if !shell.gives::<ZwpVirtualKeyboardManagerV1>(client) {
-                return;
-            }
-
             shell.typed.keyboards.push(Virtual {
-                raw,
+                raw: raw.clone(),
                 layout: None,
                 modifiers: Modifiers::default(),
                 pressed: Vec::new(),
+                early: Some(Early::default()),
+            });
+            shell.gives_or_asks::<ZwpVirtualKeyboardManagerV1>(client, move |shell, may| {
+                shell.lets_a_virtual_keyboard(&raw, may);
             });
         }
     }
@@ -454,7 +570,7 @@ impl Dispatch<ZwpVirtualKeyboardV1, ()> for Shell {
     ) {
         let has_a_keymap = shell
             .virtual_keyboard(raw)
-            .is_some_and(|keyboard| keyboard.layout.is_some());
+            .is_some_and(|keyboard| keyboard.has_a_keymap());
         let needs_a_keymap = matches!(
             request,
             zwp_virtual_keyboard_v1::Request::Key { .. }
@@ -480,11 +596,7 @@ impl Dispatch<ZwpVirtualKeyboardV1, ()> for Shell {
                 }
 
                 match Layout::read(fd, size) {
-                    Ok(layout) => {
-                        if let Some(keyboard) = shell.virtual_keyboard(raw) {
-                            keyboard.layout = Some(Rc::new(layout));
-                        }
-                    }
+                    Ok(layout) => shell.hears_a_stroke(raw, Stroke::Keymap(Rc::new(layout))),
 
                     Err(error) => tracing::warn!(
                         error = &error as &dyn std::error::Error,
@@ -494,7 +606,9 @@ impl Dispatch<ZwpVirtualKeyboardV1, ()> for Shell {
             }
 
             zwp_virtual_keyboard_v1::Request::Key { time, key, state } => {
-                shell.type_virtually(raw, time, key, state);
+                let code = key;
+
+                shell.hears_a_stroke(raw, Stroke::Key { time, code, state });
             }
 
             zwp_virtual_keyboard_v1::Request::Modifiers {
@@ -502,14 +616,14 @@ impl Dispatch<ZwpVirtualKeyboardV1, ()> for Shell {
                 mods_latched,
                 mods_locked,
                 group,
-            } => shell.change_virtual_modifiers(
+            } => shell.hears_a_stroke(
                 raw,
-                Modifiers {
+                Stroke::Modifiers(Modifiers {
                     pressed: mods_depressed,
                     latched: mods_latched,
                     locked: mods_locked,
                     group,
-                },
+                }),
             ),
 
             _ => {}

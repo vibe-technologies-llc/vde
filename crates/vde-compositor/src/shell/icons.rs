@@ -18,7 +18,13 @@ use wayland_server::{
 };
 
 use super::{
-    Shell, buffer::Buffer, offering::Audience, overview::SIDE_OF_AN_ICON, shm, surface::SurfaceId,
+    Shell,
+    buffer::Buffer,
+    offering::Audience,
+    overview::SIDE_OF_AN_ICON,
+    shm,
+    surface::SurfaceId,
+    tally::{Counted, Counts},
     window::Toplevel,
 };
 
@@ -49,6 +55,7 @@ pub struct WindowIcon {
 struct Staged {
     raw: WlBuffer,
     entry: IconPicture,
+    _counted: Option<Counted>,
 }
 
 #[derive(Debug)]
@@ -57,6 +64,7 @@ struct Building {
     name: Option<String>,
     staged: Vec<Staged>,
     is_immutable: bool,
+    _counted: Option<Counted>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -394,6 +402,7 @@ impl Dispatch<XdgToplevelIconManagerV1, ()> for Shell {
             xdg_toplevel_icon_manager_v1::Request::CreateIcon { id } => {
                 let icon_id = IconId(shell.next_number());
                 let raw = data.init(id, icon_id);
+                let counted = shell.count(&raw, Counts::Icons);
 
                 shell.icons.building.insert(
                     icon_id,
@@ -402,6 +411,7 @@ impl Dispatch<XdgToplevelIconManagerV1, ()> for Shell {
                         name: None,
                         staged: Vec::new(),
                         is_immutable: false,
+                        _counted: counted,
                     },
                 );
             }
@@ -458,7 +468,7 @@ impl Dispatch<XdgToplevelIconV1, IconId> for Shell {
             }
 
             xdg_toplevel_icon_v1::Request::AddBuffer { buffer, scale } => {
-                let Some(building) = shell.icons.building.get_mut(id) else {
+                let Some(building) = shell.icons.building.get(id) else {
                     return;
                 };
 
@@ -507,6 +517,9 @@ impl Dispatch<XdgToplevelIconV1, IconId> for Shell {
                 };
 
                 let side = picture.size.width as u32;
+                let counted =
+                    shell.count_as(raw, Counts::KibibytesOfIcons, kibibytes_of(picture.size));
+
                 let staged = Staged {
                     raw: buffer,
                     entry: IconPicture {
@@ -514,6 +527,10 @@ impl Dispatch<XdgToplevelIconV1, IconId> for Shell {
                         side,
                         scale,
                     },
+                    _counted: counted,
+                };
+                let Some(building) = shell.icons.building.get_mut(id) else {
+                    return;
                 };
 
                 if let Some(existing) = building
@@ -591,6 +608,12 @@ impl Dispatch<VdeIconsV1, ()> for Shell {
     fn destroyed(shell: &mut Self, _: ClientId, raw: &VdeIconsV1, (): &()) {
         shell.icons.finders.retain(|finder| finder != raw);
     }
+}
+
+const fn kibibytes_of(size: Size) -> u32 {
+    const PIXELS_OF_A_KIBIBYTE: u32 = 256;
+
+    (size.width.unsigned_abs() * size.height.unsigned_abs()).div_ceil(PIXELS_OF_A_KIBIBYTE)
 }
 
 fn is_a_name(name: &str) -> bool {

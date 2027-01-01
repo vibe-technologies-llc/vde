@@ -636,7 +636,9 @@ impl Shell {
     }
 
     fn set_from_control(&mut self, shelf: Shelf, source: Option<Source>) -> bool {
-        if self.is_locked() {
+        let is_gone = source.as_ref().is_some_and(|source| !source.is_there());
+
+        if self.is_locked() || is_gone {
             return true;
         }
 

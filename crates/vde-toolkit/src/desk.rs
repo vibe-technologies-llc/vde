@@ -56,9 +56,17 @@ pub enum Wish {
     Announce(String),
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Fitted {
+    pub skips: usize,
+    pub text: String,
+}
+
+pub(crate) type Fits = Box<dyn FnOnce(&str, &str) -> Fitted>;
+
 pub(crate) enum Put {
     Text(String),
+    Fitted(Fits),
     Erasure,
 }
 
@@ -124,6 +132,16 @@ impl fmt::Debug for DeferredCarry {
             .debug_struct("DeferredCarry")
             .field("seen", &self.seen)
             .finish()
+    }
+}
+
+impl fmt::Debug for Put {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Text(text) => formatter.debug_tuple("Text").field(text).finish(),
+            Self::Fitted(_) => formatter.debug_struct("Fitted").finish_non_exhaustive(),
+            Self::Erasure => formatter.write_str("Erasure"),
+        }
     }
 }
 
@@ -322,6 +340,14 @@ impl<M> Desk<M> {
 
     pub fn write_into(&mut self, field: impl Into<String>, text: impl Into<String>) {
         self.put_into = Some((field.into(), Put::Text(text.into())));
+    }
+
+    pub fn write_fitted(
+        &mut self,
+        field: impl Into<String>,
+        fits: impl FnOnce(&str, &str) -> Fitted + 'static,
+    ) {
+        self.put_into = Some((field.into(), Put::Fitted(Box::new(fits))));
     }
 
     pub fn erase_in(&mut self, field: impl Into<String>) {

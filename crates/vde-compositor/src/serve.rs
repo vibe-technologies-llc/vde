@@ -1269,6 +1269,12 @@ impl Server {
 
     fn hear_the_seat(&mut self, event: Event) {
         match event {
+            Event::NotGivenBack { device, error } => tracing::warn!(
+                ?device,
+                error = &error as &dyn std::error::Error,
+                "a device counts as given back though logind did not take it"
+            ),
+
             Event::GivenUp { device } => {
                 self.forget_an_input(device);
                 self.let_go_of_the_shortcuts();

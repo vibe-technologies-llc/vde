@@ -30,6 +30,8 @@ fn painted(language: crate::Language, source: &str) -> Vec<(crate::Kind, String)
 
 mod languages;
 
+use std::time::{Duration, Instant};
+
 use crate::{Kind, Language};
 
 #[test]
@@ -66,4 +68,27 @@ fn plain_text_has_no_colours() {
         painted(Language::Rust, "fn"),
         [(Kind::Keyword, "fn".to_owned())]
     );
+}
+
+#[test]
+fn a_long_line_of_what_is_never_closed_is_read_once_and_not_once_for_each_of_its_letters() {
+    const LENGTH: usize = 512 * 1024;
+    const LONGEST: Duration = Duration::from_secs(5);
+
+    for (language, piece) in [
+        (Language::Markdown, "["),
+        (Language::Markdown, "[a]("),
+        (Language::Markdown, "[a]["),
+        (Language::Markdown, " _a"),
+        (Language::Markdown, " **a"),
+        (Language::JavaScript, "/["),
+        (Language::Ruby, "/["),
+    ] {
+        let line = piece.repeat(LENGTH / piece.len());
+        let begun = Instant::now();
+
+        painted(language, &line);
+
+        assert!(begun.elapsed() < LONGEST, "{language:?} {piece}");
+    }
 }

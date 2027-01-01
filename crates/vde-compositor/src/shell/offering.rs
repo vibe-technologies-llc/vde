@@ -37,6 +37,7 @@ use super::{
 
 const UNTIL_ALL_KNOW: Duration = Duration::from_secs(10);
 const A_USE_IS_NEWS_AFTER: Duration = Duration::from_secs(60);
+const USES_REMEMBERED: usize = 500;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Audience {
@@ -313,19 +314,29 @@ impl Offering {
     }
 
     fn is_a_new_use(&mut self, program: &str, power: Power, now: Duration) -> bool {
-        const PROGRAMS_REMEMBERED: usize = 500;
-
         let key = (program.to_owned(), power);
         let is_new = self
             .used
             .get(&key)
             .is_none_or(|last| now.saturating_sub(*last) >= A_USE_IS_NEWS_AFTER);
 
-        if is_new && (self.used.len() < PROGRAMS_REMEMBERED || self.used.contains_key(&key)) {
-            self.used.insert(key, now);
+        if !is_new {
+            return false;
         }
 
-        is_new
+        self.used.insert(key, now);
+
+        if self.used.len() > USES_REMEMBERED {
+            let oldest = self
+                .used
+                .iter()
+                .min_by_key(|(_, last)| **last)
+                .map(|(key, _)| key.clone());
+
+            oldest.and_then(|key| self.used.remove(&key));
+        }
+
+        true
     }
 
     pub fn used(&self) -> impl Iterator<Item = (&str, Power)> {
@@ -470,5 +481,29 @@ impl Shell {
                 Withdrawn::WindowManager(manager) => manager.finished(),
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use vde_config::Power;
+
+    use super::{Offering, USES_REMEMBERED};
+
+    #[test]
+    fn a_use_is_news_once_however_many_programs_were_there_before() {
+        let mut offering = Offering::default();
+
+        for at in 0..2 * USES_REMEMBERED {
+            let program = format!("/usr/bin/{at}");
+            let now = Duration::from_millis(at as u64);
+
+            assert!(offering.is_a_new_use(&program, Power::Clipboard, now));
+            assert!(!offering.is_a_new_use(&program, Power::Clipboard, now));
+        }
+
+        assert_eq!(offering.used().count(), USES_REMEMBERED);
     }
 }

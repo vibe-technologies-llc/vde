@@ -16,13 +16,6 @@ seen answer sooner goes first.
 
 Found by reading the code, not by running it: each begins with a test that shows it.
 
-### The compositor and its parts
-
-- [S] An input device that cannot be given back to logind ends the compositor. It is written down, and the device counts as given back (`vde-seat`, `control.rs`).
-- [S] Small ones in one go: what was copied is set to a source that is gone once the question is answered (`shell/clipboard.rs`), a frame of `wlr-screencopy` that failed is offered again
-  (`shell/screencopy.rs`), after 500 programs every use counts as new (`shell/offering.rs`), a program whose process is not told counts as the person's own (`wayland.rs`, `who_is`), and a reader that
-  takes nothing holds a thread of `vde-shot` (`vde-wayland`, `keeping.rs`).
-
 ### Logging in, the keyring and what is asked
 
 
@@ -31,12 +24,6 @@ Found by reading the code, not by running it: each begins with a test that shows
 
 ### Editor, calculator and toolkit
 
-- [S] `vde-document`: a letter with more than 4 KiB of marks on it makes empty rows, and what follows it is not seen (`rows.rs`).
-- [M] `vde-syntax`: lines of nothing but `[`, `/[` or ` _a` are searched to their end for each letter, 30 to 75 ms for 16 KiB, on the thread that draws (`markdown.rs`, `specials.rs`).
-- [L] `vde-calculator`: its keys go by the end of the sum and write at the cursor, so in the middle they make `0x10x2` or `()3`. The toolkit tells what stands before the cursor (`app.rs`, `writes_a_digit`).
-- [S] `vde-toolkit`: in a menu on a screen of another scale than its window's, scrolling sideways goes too far or not far enough, and a screen reader is told wrong places (`face/pointing.rs`, `face/heard.rs`).
-- [S] `vde-toolkit`: text carried inside a field of a popup leaves the pointer of copying behind (`raised.rs`).
-- [S] `vde-toolkit`: a popup that turns out to have nothing to show counts as open, such as the previews of windows that closed meanwhile (`face/rising.rs`).
 
 ### Pictures and films
 
@@ -49,26 +36,16 @@ the programs the person allowed it.
 A program without a sandbox runs as the person and can do what the person can, so what it is refused keeps honest programs in bounds and is no wall;
 the settings say so. For one in a sandbox it is a wall.
 
-- [S] Notifying, hanging up a wallpaper, running unseen and hearing keys everywhere are said for each program in one place with its other permissions, where each is
-  asked for or set on its own now.
-- [S] What one program may hold in the compositor is bounded for surfaces and files alone. Doors for sandboxes, icons not yet given to a window (32 MiB each), the steps of a region and open
-  sessions are bounded too, and a frame of `wlr-screencopy` is copied into once, as its protocol has it (`tally.rs`).
-- [S] `vde-notifications` knows a sandbox on the bus only if it is Flatpak's. One of another maker replaces and takes away the notifications of others
-  by their number.
 - [S] Permissions seen to work with a panel, a dock and an automation tool of others, and which of them are so bound to a program that it is no use without them that they are
   asked for in one go.
 - [S] A program run by an interpreter is named by what its own words say, which it can change. Named by what the kernel knows instead, where there is a way.
 - [S] A pass for one capture: the part that starts `vde-shot` or `vde-cast` has the compositor let it in for the screen or the window that was chosen, once, instead of
   every helper of a part seeing everything.
-- [S] Who chose to be asked: typing, an input method and a lock held until the answer too, so that the first try counts (`shell/wanting.rs`).
-- [S] When a program last used the camera, the microphone or the location, under Security. `xdg-desktop-portal` tells of no use, and keeps the time of the
-  last place as time since the start, which means nothing after the next one. What PipeWire says of who records may tell it for the first two.
 - [S] A program chosen under Security whose desktop file starts a script that hands on in another way than `exec` of a whole path is named as the script, and so
   what is said of it does not hold; it is then listed again under its own name once it asks.
 - [S] `vde-shot`: the window that marks a picture, opened from the notice, is no child of a part any more and counts as an ordinary program, so it cannot copy where the clipboard at
   any time is offered to nobody.
 - [S] A program that sends requests without a pause holds the compositor for as long as it does, since `wayland-backend` hears one program out before the next. Each
-  heard for a share of a turn instead.
 - [S] The keyring: a program that nobody was asked about yet reads the names and attributes of all entries, as `libsecret` loads them before it asks to
   unlock. One that is refused still learns that an entry is there while all is locked, and from the answer when it keeps one of the same attributes.
 - [M] The keyring reviewed for its security by somebody who did not write it, before anyone relies on it: the file, the keys, who is let in and what is asked.

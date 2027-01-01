@@ -53,6 +53,7 @@ pub struct Taken {
 #[derive(Debug)]
 pub enum Event {
     GivenUp { device: DeviceId },
+    NotGivenBack { device: DeviceId, error: Error },
     Gone { device: DeviceId },
     Back { device: DeviceId, fd: OwnedFd },
 }
@@ -156,11 +157,17 @@ impl Control {
                 Ok(Told::Already(event)) => events.push(event),
 
                 Ok(Told::Asked { device }) => {
-                    block_on(
+                    let given_back = block_on(
                         self.session
                             .pause_device_complete(device.major, device.minor),
                     )
-                    .map_err(Op::GivingUpADevice.failed())?;
+                    .map_err(Op::GivingUpADevice.failed());
+
+                    events.extend(
+                        given_back
+                            .err()
+                            .map(|error| Event::NotGivenBack { device, error }),
+                    );
                     events.push(Event::GivenUp { device });
                 }
 
@@ -273,7 +280,7 @@ mod tests {
     }
 
     impl Logind {
-        fn with(control_is_free: bool) -> (Self, Connection) {
+        fn that_refuses(refused: Option<&'static str>) -> (Self, Connection) {
             let (ours, theirs) = UnixStream::pair().unwrap();
             let (sender, asked) = channel();
             let (answering, answers) = channel();
@@ -290,7 +297,7 @@ mod tests {
                     let bus = Connection::from(&calls);
 
                     answering.send(bus.clone()).unwrap();
-                    answer(&mut calls, &bus, &sender, control_is_free).await;
+                    answer(&mut calls, &bus, &sender, refused).await;
                 });
             });
 
@@ -332,7 +339,7 @@ mod tests {
         calls: &mut MessageStream,
         bus: &Connection,
         asked: &Sender<String>,
-        control_is_free: bool,
+        refused: Option<&'static str>,
     ) {
         while let Some(Ok(call)) = poll_fn(|context| Pin::new(&mut *calls).poll_next(context)).await
         {
@@ -342,6 +349,11 @@ mod tests {
             };
 
             match member.as_str() {
+                member if refused == Some(member) => {
+                    bus.reply_error(&header, "org.freedesktop.DBus.Error.AccessDenied", &"taken")
+                        .await
+                }
+
                 "GetNameOwner" => bus.reply(&header, &OWNER).await,
 
                 "GetSession" => {
@@ -358,11 +370,6 @@ mod tests {
                     let node = File::open(NODE).unwrap();
 
                     bus.reply(&header, &(Fd::from(node.as_fd()), false)).await
-                }
-
-                "TakeControl" if !control_is_free => {
-                    bus.reply_error(&header, "org.freedesktop.DBus.Error.AccessDenied", &"taken")
-                        .await
                 }
 
                 _ => bus.reply(&header, &()).await,
@@ -389,7 +396,11 @@ mod tests {
     }
 
     fn controlled() -> (Logind, Control) {
-        let (logind, bus) = Logind::with(true);
+        controlled_where_is_refused(None)
+    }
+
+    fn controlled_where_is_refused(refused: Option<&'static str>) -> (Logind, Control) {
+        let (logind, bus) = Logind::that_refuses(refused);
         let control = Control::over(&bus, &seat()).unwrap();
 
         for wanted in ["GetSession", "GetSeat", "TakeControl"] {
@@ -432,6 +443,31 @@ mod tests {
     }
 
     #[test]
+    fn a_device_that_logind_does_not_take_back_counts_as_given_up_and_ends_nothing() {
+        let (logind, control) = controlled_where_is_refused(Some("PauseDeviceComplete"));
+
+        logind.pauses("pause");
+
+        assert!(matches!(
+            next(&control).unwrap()[..],
+            [
+                Event::NotGivenBack {
+                    device: refused,
+                    error: Error::Logind {
+                        op: crate::Op::GivingUpADevice,
+                        ..
+                    },
+                },
+                Event::GivenUp { device },
+            ] if refused == device
+        ));
+
+        logind.resumes();
+
+        assert!(matches!(next(&control).unwrap()[..], [Event::Back { .. }]));
+    }
+
+    #[test]
     fn a_device_already_taken_away_is_not_answered_for() {
         let (logind, control) = controlled();
 
@@ -462,7 +498,7 @@ mod tests {
 
     #[test]
     fn a_session_another_controls_is_refused() {
-        let (_logind, bus) = Logind::with(false);
+        let (_logind, bus) = Logind::that_refuses(Some("TakeControl"));
 
         assert!(matches!(
             Control::over(&bus, &seat()),

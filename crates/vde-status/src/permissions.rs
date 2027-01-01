@@ -17,6 +17,8 @@ pub enum Permission {
     Camera,
     Microphone,
     Location,
+    Wallpaper,
+    Background,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -36,20 +38,28 @@ pub struct Decision {
 struct Store;
 
 impl Permission {
-    pub const ALL: [Self; 3] = [Self::Camera, Self::Microphone, Self::Location];
+    pub const ALL: [Self; 5] = [
+        Self::Camera,
+        Self::Microphone,
+        Self::Location,
+        Self::Wallpaper,
+        Self::Background,
+    ];
 
     const fn table(self) -> &'static str {
         match self {
             Self::Camera | Self::Microphone => "devices",
-            Self::Location => "location",
+            Self::Location | Self::Wallpaper | Self::Background => self.key(),
         }
     }
 
-    const fn id(self) -> &'static str {
+    pub const fn key(self) -> &'static str {
         match self {
             Self::Camera => "camera",
             Self::Microphone => "microphone",
             Self::Location => "location",
+            Self::Wallpaper => "wallpaper",
+            Self::Background => "background",
         }
     }
 
@@ -58,9 +68,9 @@ impl Permission {
 
         match self {
             Self::Location => Some(first != NOWHERE),
-            Self::Camera | Self::Microphone if first == YES => Some(true),
-            Self::Camera | Self::Microphone if first == NO => Some(false),
-            Self::Camera | Self::Microphone => None,
+            _ if first == YES => Some(true),
+            _ if first == NO => Some(false),
+            _ => None,
         }
     }
 
@@ -79,7 +89,7 @@ impl Permission {
                 vec![closeness, last]
             }
 
-            Self::Camera | Self::Microphone => vec![if allowed { YES } else { NO }],
+            _ => vec![if allowed { YES } else { NO }],
         };
 
         words.into_iter().map(str::to_owned).collect()
@@ -122,7 +132,7 @@ async fn looked_up(
 ) -> zbus::Result<HashMap<String, Vec<String>>> {
     let store = Proxy::new(connection, NAME, PATH, NAME).await?;
     let found: zbus::Result<(HashMap<String, Vec<String>>, OwnedVariant)> = store
-        .call("Lookup", &(permission.table(), permission.id()))
+        .call("Lookup", &(permission.table(), permission.key()))
         .await;
 
     match found {
@@ -168,7 +178,7 @@ async fn done_on(connection: &Connection, decision: &Decision) -> Result<(), Not
         allowed,
     } = decision;
     let service = (NAME, PATH, NAME);
-    let (table, id) = (permission.table(), permission.id());
+    let (table, id) = (permission.table(), permission.key());
 
     match allowed {
         Some(allowed) => {
@@ -320,6 +330,14 @@ mod tests {
 
         assert_eq!(kept("location", "location"), Some(words(&["EXACT", "42"])));
 
+        decide(Permission::Wallpaper, Some(true));
+        decide(Permission::Background, Some(false));
+
+        assert_eq!(kept("wallpaper", "wallpaper"), Some(words(&["yes"])));
+        assert_eq!(kept("background", "background"), Some(words(&["no"])));
+
+        decide(Permission::Wallpaper, None);
+        decide(Permission::Background, None);
         decide(Permission::Microphone, Some(true));
         decide(Permission::Camera, None);
 

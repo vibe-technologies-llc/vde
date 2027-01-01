@@ -20,7 +20,7 @@ use rustix::{
     pipe::{PipeFlags, pipe_with},
 };
 use vde_config::Settings;
-use vde_core::{Modifiers, Rect, Size};
+use vde_core::{Key, KeyEvent, Modifiers, Rect, Size};
 use vde_wayland::{
     Arrived, Clipboard, Event, Opening, Pointed, PointerButton, SCALE_ONE, Source, Touched,
     Window as WireWindow, Wire,
@@ -59,7 +59,8 @@ use wayland_server::{
     protocol::{
         wl_compositor::{self, WlCompositor},
         wl_data_device::{self, WlDataDevice},
-        wl_data_device_manager::{self, WlDataDeviceManager},
+        wl_data_device_manager::{self, DndAction, WlDataDeviceManager},
+        wl_data_offer::{self, WlDataOffer},
         wl_data_source::{self, WlDataSource},
         wl_keyboard::{self, WlKeyboard},
         wl_pointer::{self, WlPointer},
@@ -73,7 +74,7 @@ use wayland_server::{
 use super::{AROUND, Raised};
 use crate::{
     app::App,
-    desk::Desk as AppDesk,
+    desk::{Desk as AppDesk, Wish},
     element::{Element, Item, Leaf, Tone},
     face::Face,
     mirror::Mirror,
@@ -107,6 +108,9 @@ struct Server {
     repositioned: Vec<Positioned>,
     shapes: Vec<(u32, Shape)>,
     cursor_rects: Vec<(i32, i32, i32, i32)>,
+    handle: Option<DisplayHandle>,
+    devices: Vec<WlDataDevice>,
+    preferred: Vec<DndAction>,
 }
 
 impl Server {
@@ -125,6 +129,33 @@ impl Server {
         for pointer in &self.pointers {
             pointer.leave(serial, &surface);
             pointer.frame();
+        }
+    }
+
+    fn brings(&self, surface: usize, (x, y): (f64, f64), kinds: &[String]) {
+        let surface = self.surfaces[surface].clone();
+        let handle = self.handle.as_ref().unwrap();
+
+        for device in &self.devices {
+            let offer: WlDataOffer = device
+                .client()
+                .unwrap()
+                .create_resource::<WlDataOffer, (), Self>(handle, device.version(), ())
+                .unwrap();
+
+            device.data_offer(&offer);
+
+            for kind in kinds {
+                offer.offer(kind.clone());
+            }
+
+            device.enter(1, &surface, x, y, Some(&offer));
+        }
+    }
+
+    fn takes_away(&self) {
+        for device in &self.devices {
+            device.leave();
         }
     }
 
@@ -218,7 +249,10 @@ fn run_server(stream: UnixStream, wake: OwnedFd, incoming: Receiver<Command>, xd
     handle.create_global::<Server, ZwpTextInputManagerV3, _>(1, ());
     handle.insert_client(stream, Arc::new(Guest)).unwrap();
 
-    let mut server = Server::default();
+    let mut server = Server {
+        handle: Some(handle),
+        ..Server::default()
+    };
 
     loop {
         let _ = display.dispatch_clients(&mut server);
@@ -611,7 +645,7 @@ impl GlobalDispatch<WlDataDeviceManager, ()> for Server {
 
 impl Dispatch<WlDataDeviceManager, ()> for Server {
     fn request(
-        _: &mut Self,
+        server: &mut Self,
         _: &Client,
         _: &WlDataDeviceManager,
         request: wl_data_device_manager::Request,
@@ -625,7 +659,7 @@ impl Dispatch<WlDataDeviceManager, ()> for Server {
             }
 
             wl_data_device_manager::Request::GetDataDevice { id, .. } => {
-                data.init(id, ());
+                server.devices.push(data.init(id, ()));
             }
 
             _ => {}
@@ -643,6 +677,25 @@ impl Dispatch<WlDataDevice, ()> for Server {
         _: &DisplayHandle,
         _: &mut DataInit<'_, Self>,
     ) {
+    }
+}
+
+impl Dispatch<WlDataOffer, ()> for Server {
+    fn request(
+        server: &mut Self,
+        _: &Client,
+        _: &WlDataOffer,
+        request: wl_data_offer::Request,
+        (): &(),
+        _: &DisplayHandle,
+        _: &mut DataInit<'_, Self>,
+    ) {
+        if let wl_data_offer::Request::SetActions {
+            preferred_action, ..
+        } = request
+        {
+            server.preferred.extend(preferred_action.into_result().ok());
+        }
     }
 }
 
@@ -1405,6 +1458,99 @@ fn something_dropped_on_a_leaf_arrives_over_the_popup_surface() {
     );
 
     assert_eq!(face.app.dropped, [vec![PathBuf::from("/tmp/file")]]);
+}
+
+#[test]
+fn text_carried_inside_a_field_of_a_popup_is_shown_as_moved_until_other_text_comes() {
+    const PRESSED_LONG_AFTER: u32 = 9000;
+
+    let (desk, wire) = Desk::new();
+    let mut below = WireWindow::open(&wire, Opening::default()).unwrap();
+    let (mut face, now) = bench();
+    let mut touch = Touch::default();
+    let owner = face
+        .page
+        .targets
+        .iter()
+        .find(|target| matches!(target.deed, Deed::Raise("leaf")))
+        .unwrap()
+        .rect;
+
+    click_target(&mut face, owner, now);
+
+    let mut raised = raise_over(&mut face, &below);
+
+    face.settle(now);
+    face.insert("one two three four five six", now);
+    face.settle(now);
+    face.typed(
+        &KeyEvent::pressed(Key::Letter('a'), Modifiers::CONTROL),
+        now,
+    );
+    face.settle(now);
+
+    let field = face
+        .page
+        .targets
+        .iter()
+        .find(|target| matches!(target.deed, Deed::Type { .. }))
+        .unwrap()
+        .rect;
+    let (x, y) = popup_point_of(&raised, &face, field);
+
+    for pointed in [
+        Pointed::Moved { x, y },
+        Pointed::Pressed {
+            button: PointerButton::Left,
+            at: PRESSED_LONG_AFTER,
+        },
+        Pointed::Moved { x: x - 40.0, y },
+    ] {
+        raised.hear(
+            Event::Pointer(pointed),
+            &mut face,
+            &mut touch,
+            measure_at,
+            now,
+        );
+        face.settle(now);
+    }
+
+    assert!(
+        face.wishes()
+            .contains(&Wish::CarryText("one two three four five six".to_owned()))
+    );
+
+    let mut preferred_for = |kinds: &[String]| {
+        let kinds = kinds.to_vec();
+
+        desk.on(move |server| {
+            server.takes_away();
+            server.brings(1, (x, y), &kinds);
+        });
+
+        for _ in 0..2 {
+            let (_, above) = pump(&mut below, &mut raised);
+
+            for event in above {
+                raised.hear(event, &mut face, &mut touch, measure_at, now);
+            }
+        }
+
+        desk.on(|server| server.preferred.last().copied())
+    };
+    let text = "text/plain;charset=utf-8".to_owned();
+    let ours = format!("application/x-vde-copy-{}", std::process::id());
+
+    assert_eq!(
+        preferred_for(&[ours.clone(), text.clone()]),
+        Some(DndAction::Move)
+    );
+    assert_eq!(
+        preferred_for(std::slice::from_ref(&text)),
+        Some(DndAction::Copy)
+    );
+    assert_eq!(preferred_for(&[ours, text]), Some(DndAction::Copy));
 }
 
 #[test]

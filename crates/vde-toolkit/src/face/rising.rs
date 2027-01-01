@@ -312,6 +312,9 @@ impl<A: App> Face<A> {
         self.view = self.app.view();
 
         let Some(leaf) = self.app.leaf(name) else {
+            self.app.leaf_turned(name, false, &mut self.desk);
+            self.view = self.app.view();
+            self.is_stale = true;
             return;
         };
 

@@ -970,6 +970,7 @@ impl Settings {
         self.write_who_may_capture(file.as_table_mut());
         self.write_who_may_control(file.as_table_mut());
         self.write_who_may_take_the_input(file.as_table_mut());
+        self.write_who_may_have_global_shortcuts(file.as_table_mut());
         self.write_the_powers(file.as_table_mut());
         self.write_the_sound(file.as_table_mut());
         self.write_the_rules(file.as_table_mut());
@@ -1109,6 +1110,21 @@ impl Settings {
         programs.retain(|program, _| self.input_capture.programs.contains_key(program));
 
         for (program, may) in &self.input_capture.programs {
+            put(programs, program, Some((*may).into()));
+        }
+    }
+
+    fn write_who_may_have_global_shortcuts(&self, file: &mut Table) {
+        let is_needed = !self.global_shortcuts.programs.is_empty();
+        let Some(programs) = table_in(file, "global-shortcuts", is_needed)
+            .and_then(|shortcuts| table_in(shortcuts, "programs", is_needed))
+        else {
+            return;
+        };
+
+        programs.retain(|program, _| self.global_shortcuts.programs.contains_key(program));
+
+        for (program, may) in &self.global_shortcuts.programs {
             put(programs, program, Some((*may).into()));
         }
     }
@@ -1607,15 +1623,16 @@ mod tests {
     use crate::{
         Afterwards, Arranged, AskedFor, Backing, Bindings, Buttons, Captures, Clicks, Clipboard,
         Codec, ColourRange, Colours, Comes, Corner, Corners, Crosses, Day, Depth, Desks, Detail,
-        DeviceSound, Does, Ease, Editor, Error, Files, Filling, Films, Fitting, Glass, Hiding,
-        Hours, Icons, InACorner, InTheMenu, InputCapture, Keyboard, Keyring, LastPart, Lid,
-        Marking, Motion, Movement, NightLight, Notifications, Numbered, OfDay, Offered, OnDesktop,
-        Opens, OpensAt, OwnText, Pace, Painted, Panel, Part, PictureFile, Pictures, Pointer, Power,
-        Powers, Preferences, ProgramSound, QuickMenu, QuickPart, QuickTile, RemoteControl,
-        Resampling, Rest, Rule, Ruled, Screen, ScreenWallpaper, Settings, SideBySide, SidePart,
-        Sorted, Sound, Start, StartButton, StartLists, StartPlace, Strangers, Stroked, SuperAlone,
-        SuperScroll, Switcher, Tasks, Text, Tiles, Time, TitleBars, TitleButtons, Touchpad, Turns,
-        Typing, Varies, Wallpaper, When, WhenEmpty, Windows, X11Scale,
+        DeviceSound, Does, Ease, Editor, Error, Files, Filling, Films, Fitting, Glass,
+        GlobalShortcuts, Hiding, Hours, Icons, InACorner, InTheMenu, InputCapture, Keyboard,
+        Keyring, LastPart, Lid, Marking, Motion, Movement, NightLight, Notifications, Numbered,
+        OfDay, Offered, OnDesktop, Opens, OpensAt, OwnText, Pace, Painted, Panel, Part,
+        PictureFile, Pictures, Pointer, Power, Powers, Preferences, ProgramSound, QuickMenu,
+        QuickPart, QuickTile, RemoteControl, Resampling, Rest, Rule, Ruled, Screen,
+        ScreenWallpaper, Settings, SideBySide, SidePart, Sorted, Sound, Start, StartButton,
+        StartLists, StartPlace, Strangers, Stroked, SuperAlone, SuperScroll, Switcher, Tasks, Text,
+        Tiles, Time, TitleBars, TitleButtons, Touchpad, Turns, Typing, Varies, Wallpaper, When,
+        WhenEmpty, Windows, X11Scale,
     };
 
     struct Folder(PathBuf);
@@ -1905,6 +1922,12 @@ mod tests {
             },
             input_capture: InputCapture {
                 programs: BTreeMap::from([("org.deskflow.deskflow".to_owned(), true)]),
+            },
+            global_shortcuts: GlobalShortcuts {
+                programs: BTreeMap::from([
+                    ("org.example.Talk".to_owned(), true),
+                    ("org.example.Game".to_owned(), false),
+                ]),
             },
             powers: Powers {
                 unknown: Strangers::Allowed,

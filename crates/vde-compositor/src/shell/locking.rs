@@ -12,7 +12,10 @@ use wayland_protocols::ext::session_lock::v1::server::{
     ext_session_lock_surface_v1::{self, ExtSessionLockSurfaceV1},
     ext_session_lock_v1::{self, ExtSessionLockV1},
 };
-use wayland_server::{Client, DataInit, Dispatch, DisplayHandle, Resource, backend::ClientId};
+use wayland_server::{
+    Client, DataInit, Dispatch, DisplayHandle, Resource, backend::ClientId,
+    protocol::wl_surface::WlSurface,
+};
 
 use super::{
     Shell,
@@ -229,6 +232,39 @@ impl Shell {
         self.look_who_is_seen();
     }
 
+    fn cover_with(
+        &mut self,
+        lock: &ExtSessionLockV1,
+        made: ExtSessionLockSurfaceV1,
+        surface: &WlSurface,
+        screen: String,
+    ) {
+        let holds = self.locking.holder == Some(Holder::Another(lock.clone()));
+
+        if !holds || !made.is_alive() || !surface.is_alive() {
+            return;
+        }
+
+        if self.is_locked_on(&screen, lock) {
+            lock.post_error(
+                ext_session_lock_v1::Error::DuplicateOutput,
+                "the screen has its lock already",
+            );
+        } else if !self.take_a_part(
+            Raw::Locking(made, lock.clone()),
+            surface,
+            Some(screen),
+            Station::Lock,
+        ) {
+            lock.post_error(
+                ext_session_lock_v1::Error::Role,
+                "the surface is something else already",
+            );
+        } else if let Some(&id) = surface.data::<SurfaceId>() {
+            self.tell_a_part(id);
+        }
+    }
+
     fn unlock(&mut self) {
         self.locking.is_locked = false;
         self.locking.holder = None;
@@ -296,13 +332,23 @@ impl Dispatch<ExtSessionLockManagerV1, ()> for Shell {
         if let ext_session_lock_manager_v1::Request::Lock { id } = request {
             let lock = data.init(id, ());
 
-            if shell.gives::<ExtSessionLockManagerV1>(client)
-                && shell.locking.may_be_locked_by_another()
-            {
-                shell.lock(Holder::Another(lock));
-            } else {
+            if !shell.locking.may_be_locked_by_another() {
+                shell.gives::<ExtSessionLockManagerV1>(client);
                 lock.finished();
+                return;
             }
+
+            shell.gives_or_asks::<ExtSessionLockManagerV1>(client, move |shell, may| {
+                if !lock.is_alive() {
+                    return;
+                }
+
+                if may && shell.locking.may_be_locked_by_another() {
+                    shell.lock(Holder::Another(lock));
+                } else {
+                    lock.finished();
+                }
+            });
         }
     }
 }
@@ -310,7 +356,7 @@ impl Dispatch<ExtSessionLockManagerV1, ()> for Shell {
 impl Dispatch<ExtSessionLockV1, ()> for Shell {
     fn request(
         shell: &mut Self,
-        _: &Client,
+        client: &Client,
         raw: &ExtSessionLockV1,
         request: ext_session_lock_v1::Request,
         (): &(),
@@ -330,32 +376,13 @@ impl Dispatch<ExtSessionLockV1, ()> for Shell {
                 surface,
                 output,
             } => {
-                if !holds {
-                    data.init(id, None);
-                    return;
-                }
-
                 let made = data.init(id, surface.data::<SurfaceId>().copied());
                 let screen = output.data::<String>().cloned().unwrap_or_default();
+                let lock = raw.clone();
 
-                if shell.is_locked_on(&screen, raw) {
-                    raw.post_error(
-                        ext_session_lock_v1::Error::DuplicateOutput,
-                        "the screen has its lock already",
-                    );
-                } else if !shell.take_a_part(
-                    Raw::Locking(made, raw.clone()),
-                    &surface,
-                    Some(screen),
-                    Station::Lock,
-                ) {
-                    raw.post_error(
-                        ext_session_lock_v1::Error::Role,
-                        "the surface is something else already",
-                    );
-                } else if let Some(&id) = surface.data::<SurfaceId>() {
-                    shell.tell_a_part(id);
-                }
+                shell.after_the_question::<ExtSessionLockManagerV1>(client, move |shell, _| {
+                    shell.cover_with(&lock, made, &surface, screen);
+                });
             }
 
             ext_session_lock_v1::Request::UnlockAndDestroy if holds && is_told => shell.unlock(),

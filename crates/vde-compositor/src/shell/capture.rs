@@ -39,6 +39,7 @@ use super::{
     leaves::Leave,
     offering::Audience,
     screencopy::{Framed, Older},
+    tally::{Counted, Counts},
 };
 
 const MORE_THAN_A_PICTURE: u32 = 3;
@@ -128,6 +129,7 @@ struct Session {
     seen: Option<(Version, Display)>,
     pictures: u32,
     waits_for_a_change: bool,
+    _counted: Option<Counted>,
 }
 
 #[derive(Debug)]
@@ -794,6 +796,7 @@ impl Shell {
             seen: None,
             pictures: 0,
             waits_for_a_change: false,
+            _counted: self.count(&raw, Counts::Sessions),
             raw,
         };
 

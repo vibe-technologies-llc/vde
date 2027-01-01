@@ -1,8 +1,8 @@
 use std::{collections::BTreeMap, error::Error as _};
 
 use vde_config::{
-    ADMINISTRATORS_FILE, Administrator, Hours, Kind, Offered, PROTOCOLS, Power, Powers, Protocol,
-    Settings, Strangers, without_effect,
+    ADMINISTRATORS_FILE, Administrator, Hours, Kind, Notifications, Notifiers, Offered, PROTOCOLS,
+    Power, Powers, Protocol, Settings, Strangers, without_effect,
 };
 use vde_programs::Entry;
 use vde_status::{Decision, Permission};
@@ -11,7 +11,10 @@ use vde_toolkit::{Element, Offer, Offers, Setting, Tone};
 use crate::{
     Message, SettingsApp,
     faces::Faces,
-    pages::permitting::{Asked, Permitting},
+    pages::{
+        permitting::{Asked, Nameable, Permitting},
+        shortcuts::called,
+    },
     sheet::{Change, Row, Sheet},
     words,
 };
@@ -23,6 +26,14 @@ struct Choosable {
     chosen: Offered,
     options: Vec<Offered>,
     is_bounded: bool,
+}
+
+struct Said {
+    powers: Powers,
+    captures: BTreeMap<String, bool>,
+    shortcuts: BTreeMap<String, bool>,
+    notifications: Notifications,
+    hours: Hours,
 }
 
 fn named(offered: Offered) -> &'static str {
@@ -201,16 +212,90 @@ fn choosing(permitting: &Permitting, faces: &Faces) -> Row {
     Row::of(words::security_another_program(), about, element)
 }
 
+fn names_heard(chosen: &Entry, programs: &[Entry], notifiers: &Notifiers) -> Vec<String> {
+    let others = notifiers
+        .all()
+        .into_iter()
+        .filter(|name| !name.eq_ignore_ascii_case(&chosen.name))
+        .filter(|name| called(programs, name).is_some_and(|entry| entry.id == chosen.id));
+
+    std::iter::once(chosen.name.clone()).chain(others).collect()
+}
+
+fn notifying(chosen: &Entry, names: Vec<String>, notifications: &Notifications) -> Row {
+    let is_silenced = names.iter().any(|name| notifications.is_silenced(name));
+    let about = if is_silenced {
+        format!(
+            "{} \u{b7} {}",
+            chosen.name,
+            words::notifications_quiet_about()
+        )
+    } else {
+        chosen.name.clone()
+    };
+    let silences = |is_silenced: bool| {
+        let names = names.clone();
+
+        Change::by(move |settings: &mut Settings| {
+            for name in &names {
+                settings.notifications.silence(name, is_silenced);
+            }
+        })
+    };
+
+    let element = Element::setting(
+        words::security_notifications(),
+        &about,
+        Setting::Switch {
+            is_on: !is_silenced,
+            turned: silences(!is_silenced).into(),
+        },
+        is_silenced.then(|| silences(false).into()),
+    );
+
+    Row::of(words::security_notifications(), &about, element)
+}
+
+fn saying_of_shortcuts(app: &str, may: Option<bool>) -> Change {
+    let app = app.to_owned();
+
+    Change::by(move |settings: &mut Settings| match may {
+        Some(may) => {
+            settings.global_shortcuts.programs.insert(app.clone(), may);
+        }
+
+        None => {
+            settings.global_shortcuts.programs.remove(&app);
+        }
+    })
+}
+
+fn has_shortcuts(name: &str, about: &str, app: &str, may: Option<bool>) -> Row {
+    let element = Element::setting(
+        name,
+        about,
+        said_or_not(may, |may| saying_of_shortcuts(app, Some(may))),
+        may.is_some().then(|| saying_of_shortcuts(app, None).into()),
+    );
+
+    Row::of(name, about, element)
+}
+
 fn of_the_chosen(
-    powers: &Powers,
-    captures: &BTreeMap<String, bool>,
+    chosen: &Nameable,
+    names: Vec<String>,
+    said: &Said,
     administrator: &Administrator,
     permitting: &Permitting,
-    hours: Hours,
 ) -> Vec<Row> {
-    let Some(chosen) = permitting.chosen() else {
-        return Vec::new();
-    };
+    let Said {
+        powers,
+        captures,
+        shortcuts,
+        notifications,
+        hours,
+    } = said;
+    let hours = *hours;
     let program = chosen.key.as_str();
     let name = chosen.entry.name.as_str();
 
@@ -245,7 +330,18 @@ fn of_the_chosen(
             Row::of(power.name(), &about, element)
         });
 
-    std::iter::once(sees).chain(each).collect()
+    let notifies = notifying(&chosen.entry, names, notifications);
+    let hears_keys = has_shortcuts(
+        words::security_global_shortcuts(),
+        name,
+        chosen.app(),
+        shortcuts.get(chosen.app()).copied(),
+    );
+
+    [notifies, sees, hears_keys]
+        .into_iter()
+        .chain(each)
+        .collect()
 }
 
 fn what_each_may(
@@ -254,18 +350,50 @@ fn what_each_may(
     programs: &[Entry],
     faces: &Faces,
     permitting: &Permitting,
+    notifiers: &Notifiers,
 ) -> Vec<Row> {
-    let powers = sheet.now(|settings| &mut settings.powers);
-    let captures = sheet.now(|settings| &mut settings.captures.programs);
-    let hours = sheet.now(|settings| &mut settings.time.hours);
-    let chosen = permitting.chosen().map(|chosen| chosen.key.clone());
-    let first = [what_others_may(powers.unknown), choosing(permitting, faces)];
+    let said = Said {
+        powers: sheet.now(|settings| &mut settings.powers),
+        captures: sheet.now(|settings| &mut settings.captures.programs),
+        shortcuts: sheet.now(|settings| &mut settings.global_shortcuts.programs),
+        notifications: sheet.now(|settings| &mut settings.notifications),
+        hours: sheet.now(|settings| &mut settings.time.hours),
+    };
+    let chosen = permitting.chosen();
+    let first = [
+        what_others_may(said.powers.unknown),
+        choosing(permitting, faces),
+    ];
 
-    let of_the_chosen = of_the_chosen(&powers, &captures, administrator, permitting, hours);
+    let of_the_chosen = chosen.map_or_else(Vec::new, |chosen| {
+        let names = names_heard(&chosen.entry, programs, notifiers);
+
+        of_the_chosen(chosen, names, &said, administrator, permitting)
+    });
+    let Said {
+        powers,
+        shortcuts,
+        hours,
+        ..
+    } = said;
+    let with_shortcuts = shortcuts
+        .into_iter()
+        .filter(|(app, _)| chosen.is_none_or(|chosen| chosen.app() != app))
+        .map(|(app, may)| {
+            let entry = vde_programs::of_a_window(programs, &app);
+            let name = entry.map_or(app.as_str(), |entry| &entry.name);
+            let about = format!("{} \u{b7} {app}", words::security_global_shortcuts());
+
+            let mut row = has_shortcuts(name, &about, &app, Some(may));
+
+            row.element = faces.beside(entry, row.element);
+            row
+        });
+
     let named = powers
         .programs
         .into_iter()
-        .filter(|(program, _)| Some(program) != chosen.as_ref())
+        .filter(|(program, _)| chosen.is_none_or(|chosen| chosen.key != *program))
         .flat_map(|(program, said)| {
             let (entry, name) = vde_programs::kept_by(programs, &program);
             let name = name.unwrap_or_else(|| program.clone());
@@ -303,6 +431,7 @@ fn what_each_may(
         .into_iter()
         .chain(of_the_chosen)
         .chain(named)
+        .chain(with_shortcuts)
         .collect()
 }
 
@@ -334,6 +463,8 @@ const fn name_of(permission: Permission) -> fn() -> &'static str {
         Permission::Camera => words::security_camera,
         Permission::Microphone => words::security_microphone,
         Permission::Location => words::security_location,
+        Permission::Wallpaper => words::security_wallpaper,
+        Permission::Background => words::security_background,
     }
 }
 
@@ -374,7 +505,7 @@ fn decided_row(
     Row::of(name, about, element)
 }
 
-fn through_the_portal(permitting: &Permitting, faces: &Faces) -> Vec<Row> {
+fn through_the_portal(permitting: &Permitting, faces: &Faces, hours: Hours) -> Vec<Row> {
     let Some(decided) = &permitting.decided else {
         return Vec::new();
     };
@@ -384,14 +515,10 @@ fn through_the_portal(permitting: &Permitting, faces: &Faces) -> Vec<Row> {
         Permission::ALL.map(|permission| {
             let app = chosen.app();
             let is = permitting.is_allowed(permission, app);
+            let used = used(permitting, &chosen.key, permission.key(), hours);
+            let about = format!("{}{used}", chosen.entry.name);
 
-            decided_row(
-                name_of(permission)(),
-                &chosen.entry.name,
-                permission,
-                app,
-                is,
-            )
+            decided_row(name_of(permission)(), &about, permission, app, is)
         })
     });
     let others = decided
@@ -407,9 +534,14 @@ fn through_the_portal(permitting: &Permitting, faces: &Faces) -> Vec<Row> {
                 None if decided.app.is_empty() => words::security_without_a_sandbox(),
                 None => decided.app.as_str(),
             };
+            let used = known.map_or_else(String::new, |program| {
+                used(permitting, &program.key, decided.permission.key(), hours)
+            });
+            let about = format!("{}{used}", name_of(decided.permission)());
+
             let mut row = decided_row(
                 name,
-                name_of(decided.permission)(),
+                &about,
                 decided.permission,
                 &decided.app,
                 Some(decided.is_allowed),
@@ -535,6 +667,7 @@ pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {
         &app.shortcuts.programs,
         &app.faces,
         &app.permitting,
+        &app.notifiers,
     );
 }
 
@@ -544,6 +677,7 @@ fn fill_with(
     programs: &[Entry],
     faces: &Faces,
     permitting: &Permitting,
+    notifiers: &Notifiers,
 ) {
     let person = sheet.now(|settings| &mut settings.protocols);
     let without: Vec<&str> = without_effect(&person)
@@ -584,11 +718,12 @@ fn fill_with(
         sheet.group(words::security_sending(), who_may_take_the_input);
     }
 
-    let what_each_may = what_each_may(sheet, administrator, programs, faces, permitting);
+    let what_each_may = what_each_may(sheet, administrator, programs, faces, permitting, notifiers);
 
     sheet.group(words::security_what_each_may(), what_each_may);
 
-    let through_the_portal = through_the_portal(permitting, faces);
+    let hours = sheet.now(|settings| &mut settings.time.hours);
+    let through_the_portal = through_the_portal(permitting, faces, hours);
 
     if !through_the_portal.is_empty() {
         sheet.free(
@@ -619,16 +754,17 @@ mod tests {
     };
 
     use vde_config::{
-        Administrator, Kind, Offered, PROTOCOLS, Power, Protocol, Settings, Strangers,
+        Administrator, Hours, Kind, Notifiers, Offered, PROTOCOLS, Power, Protocol, Settings,
+        Strangers,
     };
     use vde_programs::{Entry, Group};
     use vde_status::{Decided, Permission};
     use vde_toolkit::{Element, Setting};
 
     use super::{
-        Choosable, Faces, Permitting, choosable, fill_with, saying, saying_of,
-        saying_of_the_screen, through_the_portal, what_each_may, who_may_control, who_may_see,
-        who_may_take_the_input,
+        Choosable, Faces, Permitting, choosable, fill_with, names_heard, notifying, saying,
+        saying_of, saying_of_shortcuts, saying_of_the_screen, through_the_portal, what_each_may,
+        who_may_control, who_may_see, who_may_take_the_input,
     };
     use crate::{
         Message,
@@ -785,6 +921,7 @@ mod tests {
             &[],
             &Faces::default(),
             &Permitting::default(),
+            &Notifiers::default(),
         );
         fill_with(
             &mut mistrusted,
@@ -792,6 +929,7 @@ mod tests {
             &[],
             &Faces::default(),
             &Permitting::default(),
+            &Notifiers::default(),
         );
 
         assert!(said(&decided).contains(NO_WALL));
@@ -820,6 +958,7 @@ mod tests {
             &[],
             &Faces::default(),
             &Permitting::default(),
+            &Notifiers::default(),
         );
 
         let listed: Vec<_> = sheet
@@ -911,12 +1050,15 @@ mod tests {
             &[],
             &Faces::default(),
             &mail_chosen(),
+            &Notifiers::default(),
         );
 
-        assert_eq!(rows.len(), 2 + 1 + Power::ALL.len());
-        assert!(rows[2].is_about(&["screen".to_owned()]));
+        assert_eq!(rows.len(), 2 + 3 + Power::ALL.len());
+        assert!(rows[2].is_about(&["notifications".to_owned()]));
+        assert!(rows[3].is_about(&["screen".to_owned()]));
+        assert!(rows[4].is_about(&["global shortcuts".to_owned()]));
         assert!(
-            rows[3..]
+            rows[2..]
                 .iter()
                 .all(|row| row.is_about(&["mail".to_owned()]))
         );
@@ -933,13 +1075,87 @@ mod tests {
     }
 
     #[test]
+    fn the_switch_of_the_chosen_one_silences_every_name_it_notifies_by() {
+        let permitting = mail_chosen();
+        let mail = permitting.programs[0].entry.clone();
+        let mut notifiers = Notifiers::default();
+        let mut settings = Settings::default();
+
+        for name in ["mail", "org.example.Mail", "Chat"] {
+            notifiers.add(name);
+        }
+
+        let turn = |settings: &mut Settings, is_on_now: bool| {
+            let names = names_heard(&mail, std::slice::from_ref(&mail), &notifiers);
+
+            assert_eq!(names, ["Mail", "org.example.Mail"]);
+
+            let row = notifying(&mail, names, &settings.notifications);
+            let Element::Setting {
+                control:
+                    Setting::Switch {
+                        is_on,
+                        turned: Message::Change(change),
+                    },
+                ..
+            } = &row.element
+            else {
+                panic!("notifications must be a switch");
+            };
+
+            assert_eq!(*is_on, is_on_now);
+
+            change.make(settings);
+        };
+
+        turn(&mut settings, true);
+
+        assert_eq!(
+            settings.notifications.silenced,
+            ["Mail", "org.example.Mail"]
+        );
+
+        turn(&mut settings, false);
+
+        assert_eq!(settings, Settings::default());
+    }
+
+    #[test]
+    fn who_may_have_global_shortcuts_is_listed_and_can_be_forgotten() {
+        const TALK: &str = "org.example.Talk";
+
+        let mut settings = Settings::default();
+
+        saying_of_shortcuts(TALK, Some(false)).make(&mut settings);
+
+        let rows = what_each_may(
+            &mut Sheet::of(&settings),
+            &Administrator::Silent,
+            &[],
+            &Faces::default(),
+            &Permitting::default(),
+            &Notifiers::default(),
+        );
+
+        assert_eq!(rows.len(), 3);
+        assert!(rows[2].is_about(&["talk".to_owned(), "global shortcuts".to_owned()]));
+
+        saying_of_shortcuts(TALK, None).make(&mut settings);
+
+        assert_eq!(settings, Settings::default());
+    }
+
+    #[test]
     fn what_the_portal_keeps_is_shown_beside_what_may_be_said_of_the_chosen_one() {
-        let rows = through_the_portal(&mail_chosen(), &Faces::default());
+        let rows = through_the_portal(&mail_chosen(), &Faces::default(), Hours::default());
 
         assert_eq!(rows.len(), Permission::ALL.len() + 1);
         assert!(rows[0].is_about(&["camera".to_owned(), "mail".to_owned()]));
-        assert!(rows[3].is_about(&["org.example.talk".to_owned()]));
-        assert!(through_the_portal(&Permitting::default(), &Faces::default()).is_empty());
+        assert!(rows[Permission::ALL.len()].is_about(&["org.example.talk".to_owned()]));
+        assert!(
+            through_the_portal(&Permitting::default(), &Faces::default(), Hours::default())
+                .is_empty()
+        );
     }
 
     #[test]
@@ -1009,6 +1225,7 @@ mod tests {
             &[],
             &Faces::default(),
             &Permitting::default(),
+            &Notifiers::default(),
         );
 
         assert!(matches!(
@@ -1036,6 +1253,7 @@ mod tests {
             &[],
             &Faces::default(),
             &Permitting::default(),
+            &Notifiers::default(),
         );
 
         assert_eq!(rows.len(), 4);

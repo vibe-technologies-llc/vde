@@ -3,9 +3,10 @@ use std::{
     time::{Duration, Instant},
 };
 
+use vde_aloud::{Bounds, Node};
 use vde_config::Settings;
 use vde_core::{Edge, Key, KeyEvent, Modifiers, Size};
-use vde_wayland::{Bearing, Pointed, PointerButton, States};
+use vde_wayland::{Bearing, Pointed, PointerButton, SCALE_ONE, States};
 use vde_widgets::{Entry, Icon, Measure, Rect};
 use vde_words::Language;
 
@@ -807,4 +808,96 @@ fn a_button_with_a_name_is_told_to_lie_where_its_icon_is_seen_whichever_way_is_r
 
     assert!(icon.size.width < 50, "{icon:?}");
     assert!((icon.right() - SCREEN.0 as i32 + button.x.round() as i32).abs() <= AROUND_A_BUTTON);
+}
+
+#[test]
+fn windows_that_closed_while_the_pointer_rested_leave_nothing_open() {
+    let mut stage = Stage::new();
+
+    stage.point_at_what_is("Files");
+    stage.point_at_what_is("Files");
+    stage.face.app.programs[1].1.clear();
+    stage.after(400);
+
+    assert!(stage.face.to_raise().is_none());
+    assert_eq!(stage.face.app.chosen, None);
+}
+
+#[test]
+fn a_click_on_a_button_whose_windows_closed_meanwhile_leaves_the_keys_where_they_were() {
+    let mut stage = Stage::new();
+
+    let focused = stage.face.page.targets.first().map(|target| target.who);
+
+    stage.point_at_what_is("Files");
+    stage.face.focused = focused;
+    stage.face.app.programs[1].1.clear();
+
+    let files = stage
+        .face
+        .page
+        .targets
+        .iter()
+        .find(|target| target.told.as_deref() == Some("Files"))
+        .unwrap()
+        .who;
+
+    stage.face.show_the_windows_of(files, true, stage.now);
+
+    assert!(stage.face.to_raise().is_none());
+    assert_eq!(stage.face.focused, focused);
+    assert_eq!(stage.face.app.chosen, None);
+}
+
+#[test]
+fn the_bar_is_told_once_and_where_it_lies_while_windows_are_shown_on_a_denser_screen() {
+    fn named(node: &Node, name: &str, into: &mut Vec<Bounds>) {
+        if node.name == name {
+            into.push(node.bounds);
+        }
+
+        for child in &node.children {
+            named(child, name, into);
+        }
+    }
+
+    let lies = |stage: &Stage, name: &str| {
+        let mut all = Vec::new();
+
+        named(&stage.face.heard(true).window, name, &mut all);
+        all
+    };
+    let mut stage = Stage::new();
+
+    stage.face.is_told_of_the_screen_reader(true);
+    stage.face.settle(stage.now);
+
+    let before = lies(&stage, "Editor");
+
+    stage.rests_on("Files");
+
+    let picture = lies(&stage, "music");
+
+    stage
+        .face
+        .risen_scaled(2 * SCALE_ONE, Measure::like(2.0, 16.0, 34.0));
+
+    let card = stage.face.put.unwrap();
+
+    stage.face.is_put(Rect::new(
+        2.0 * card.x,
+        2.0 * card.y,
+        2.0 * card.width,
+        2.0 * card.height,
+    ));
+    stage.face.settle(stage.now);
+
+    assert_eq!(before.len(), 1);
+    assert_eq!(lies(&stage, "Editor"), before);
+
+    let denser = lies(&stage, "music");
+
+    assert_eq!((picture.len(), denser.len()), (1, 1));
+    assert!((picture[0].x - denser[0].x).abs() <= 2);
+    assert!((picture[0].width - denser[0].width).abs() <= 2);
 }

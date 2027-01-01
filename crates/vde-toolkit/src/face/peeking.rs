@@ -175,7 +175,7 @@ impl<A: App> Face<A> {
 
         self.raise_a_leaf_with(leaf, who, Some(beside), takes_the_keys);
 
-        if takes_the_keys {
+        if takes_the_keys && self.is_showing_windows() {
             self.focused = self.card_of_the_window_in_front();
             self.is_led_by_keys = false;
         }

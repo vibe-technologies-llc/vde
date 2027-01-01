@@ -132,6 +132,27 @@ impl Shell {
         }
     }
 
+    fn takes_a_method(&mut self, raw: ZwpInputMethodV2) {
+        self.methods.method = Some(Method {
+            raw,
+            dones: 0,
+            activated_at: 0,
+            writes_into: None,
+            answer: Answer::default(),
+            grab: None,
+        });
+        self.tell_the_method(News::Looked);
+    }
+
+    fn takes_a_grab(&mut self, of: &ZwpInputMethodV2, grab: ZwpInputMethodKeyboardGrabV2) {
+        if let Some(method) = self.method_of(of).filter(|_| grab.is_alive()) {
+            method.grab = Some(grab);
+            self.tell_the_grab_the_keymap();
+            self.tell_the_grab_how_it_repeats();
+            self.tell_the_grab_what_is_held();
+        }
+    }
+
     fn method_of(&mut self, raw: &ZwpInputMethodV2) -> Option<&mut Method> {
         self.methods
             .method
@@ -471,7 +492,7 @@ impl Shell {
     ) {
         const ROLE_IS_TAKEN: u32 = 0;
 
-        if self.method_of(method).is_none() {
+        if self.method_of(method).is_none() || !raw.is_alive() {
             return;
         }
 
@@ -548,27 +569,24 @@ impl Dispatch<ZwpInputMethodManagerV2, ()> for Shell {
         };
         let raw = data.init(input_method, ());
 
-        if !shell.gives::<ZwpInputMethodManagerV2>(client) || shell.methods.method.is_some() {
-            raw.unavailable();
-            return;
-        }
+        shell.gives_or_asks::<ZwpInputMethodManagerV2>(client, move |shell, may| {
+            if !raw.is_alive() {
+                return;
+            }
 
-        shell.methods.method = Some(Method {
-            raw,
-            dones: 0,
-            activated_at: 0,
-            writes_into: None,
-            answer: Answer::default(),
-            grab: None,
+            if may && shell.methods.method.is_none() {
+                shell.takes_a_method(raw);
+            } else {
+                raw.unavailable();
+            }
         });
-        shell.tell_the_method(News::Looked);
     }
 }
 
 impl Dispatch<ZwpInputMethodV2, ()> for Shell {
     fn request(
         shell: &mut Self,
-        _: &Client,
+        client: &Client,
         raw: &ZwpInputMethodV2,
         request: zwp_input_method_v2::Request,
         (): &(),
@@ -616,19 +634,21 @@ impl Dispatch<ZwpInputMethodV2, ()> for Shell {
 
             zwp_input_method_v2::Request::GetInputPopupSurface { id, surface } => {
                 let made = data.init(id, ());
+                let surface = surface.data::<SurfaceId>().copied();
+                let method = raw.clone();
 
-                shell.take_an_input_popup(raw, made, surface.data::<SurfaceId>().copied());
+                shell.after_the_question::<ZwpInputMethodManagerV2>(client, move |shell, _| {
+                    shell.take_an_input_popup(&method, made, surface);
+                });
             }
 
             zwp_input_method_v2::Request::GrabKeyboard { keyboard } => {
                 let made = data.init(keyboard, ());
+                let method = raw.clone();
 
-                if let Some(method) = shell.method_of(raw) {
-                    method.grab = Some(made);
-                    shell.tell_the_grab_the_keymap();
-                    shell.tell_the_grab_how_it_repeats();
-                    shell.tell_the_grab_what_is_held();
-                }
+                shell.after_the_question::<ZwpInputMethodManagerV2>(client, move |shell, _| {
+                    shell.takes_a_grab(&method, made);
+                });
             }
 
             _ => {}

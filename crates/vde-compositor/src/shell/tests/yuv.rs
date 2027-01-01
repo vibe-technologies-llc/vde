@@ -20,7 +20,12 @@ use wayland_protocols::wp::{
 };
 
 use super::{Desk, Gpu, Guest, PLAIN, Pane, Program};
-use crate::shell::{Buffer, Piece, Visitor, buffer::Fence, surface::Queued, tally::Tally};
+use crate::shell::{
+    Buffer, Piece, Visitor,
+    buffer::Fence,
+    surface::Queued,
+    tally::{Counts, Tally},
+};
 
 const TILED: u64 = 1234;
 const IN_YUV: [Layout; 4] = [
@@ -712,7 +717,7 @@ fn a_file_of_colour_counts_for_its_program_as_long_as_the_film_is_there() {
 
     let bounded = |desk: &mut Desk| {
         desk.let_in_as(Visitor {
-            tally: Arc::new(Tally::up_to(MOST, MOST)),
+            tally: Arc::new(Tally::up_to([MOST; Counts::KINDS])),
             ..Guest::Program.into()
         })
     };

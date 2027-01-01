@@ -15,6 +15,7 @@ use super::{
     Shell,
     kept_sessions::{Kept, Place, SessionId, Store, load},
     returning::Found,
+    tally::{Counted, Counts},
 };
 
 #[derive(Debug)]
@@ -31,6 +32,7 @@ struct Open {
     id: SessionId,
     reason: Reason,
     windows: Vec<Named>,
+    _counted: Option<Counted>,
 }
 
 #[derive(Debug, Default)]
@@ -393,11 +395,14 @@ impl Shell {
             },
         };
 
+        let counted = self.count(&raw, Counts::Sessions);
+
         self.sessions.open.push(Open {
             raw,
             id,
             reason,
             windows: Vec::new(),
+            _counted: counted,
         });
     }
 }

@@ -13,7 +13,7 @@ use std::{
 use parking_lot::Mutex;
 use rustix::process::Pid;
 use vde_core::{Picture, Pixels, Size, path_of};
-use vde_kin::{FLATPAK, Kin, Session};
+use vde_kin::{Kin, Session, sandbox_of};
 use vde_programs::{Dress, Shelf};
 use vde_toolkit::{
     Art,
@@ -564,10 +564,6 @@ async fn process_of(header: &Header<'_>, bus: &Connection) -> Option<u32> {
         .ok()
 }
 
-fn flatpak_of(process: u32) -> Option<String> {
-    vde_kin::of_a_process(process).filter(|name| name.starts_with(FLATPAK))
-}
-
 fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -588,7 +584,7 @@ pub fn offered(board: &Arc<Board>, said: Receiver<Said>) -> Result<()> {
         Notifiers::place(),
         move |sound| speaker.ring(sound),
         Callers::PartsOf(Box::new(Mutex::new(Session::of_this_process()))),
-        flatpak_of,
+        sandbox_of,
         read_from_disk(),
     );
     let bus = block_on(builder.build()).map_err(|source| Error::NotOffered {
@@ -620,7 +616,7 @@ fn served_with<'a>(
     notifiers: Option<PathBuf>,
     rings: impl Fn(Wanted) + Send + Sync + 'static,
     callers: Callers,
-    sandbox_of: fn(u32) -> Option<String>,
+    of_a_process: fn(u32) -> Option<String>,
     looks: Looks,
 ) -> Builder<'a> {
     let (clock, callers) = (Arc::clone(board), Arc::new(callers));
@@ -636,7 +632,7 @@ fn served_with<'a>(
         icons: Mutex::default(),
         known: Mutex::new(known),
         notifiers,
-        sandboxes: Sandboxes::told_by(sandbox_of),
+        sandboxes: Sandboxes::told_by(of_a_process),
         settings,
         callers: Arc::clone(&callers),
         rings: Box::new(rings),

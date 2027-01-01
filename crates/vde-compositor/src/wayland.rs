@@ -97,7 +97,8 @@ fn who_is(session: &mut Session, client: &UnixStream) -> Visitor {
 
     Visitor {
         program: stranger.and_then(|process| of_a_process(process.as_raw_pid().unsigned_abs())),
-        is_ours: stranger.is_none_or(|process| session.is_from_home(process)),
+        is_ours: kin != Kin::Stranger
+            || stranger.is_some_and(|process| session.is_from_home(process)),
         ..Guest::from(kin).into()
     }
 }
@@ -161,8 +162,8 @@ mod tests {
         wp_security_context_v1::WpSecurityContextV1,
     };
 
-    use super::Wayland;
-    use crate::rules::Rules;
+    use super::{Wayland, who_is};
+    use crate::{rules::Rules, shell::Guest};
 
     const DOOR: &str = "VDE_TEST_DOOR";
     const ASKS: &str = "wayland::tests::a_program_that_says_what_it_is_offered";
@@ -277,6 +278,18 @@ mod tests {
             self.talks_to(wayland);
             open
         }
+    }
+
+    #[test]
+    fn a_program_whose_process_is_not_told_is_a_stranger_and_not_the_persons_own() {
+        let untold = UnixStream::from(OwnedFd::from(fs::File::open("/dev/null").unwrap()));
+        let mut session = Session::led_by(Some(getpid()), None);
+
+        let visitor = who_is(&mut session, &untold);
+
+        assert_eq!(visitor.guest, Guest::Program);
+        assert_eq!(visitor.program, None);
+        assert!(!visitor.is_ours);
     }
 
     #[test]

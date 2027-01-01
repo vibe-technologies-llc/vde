@@ -1,3 +1,5 @@
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use vde_color::Display;
 use vde_core::{DmaBuf, Point, Rect, Size};
 use wayland_protocols_wlr::screencopy::v1::server::{
@@ -31,6 +33,12 @@ pub struct Framed {
     screen: String,
     region: Rect,
     has_the_pointer: bool,
+}
+
+#[derive(Debug)]
+pub struct Frame {
+    framed: Option<Framed>,
+    is_used: AtomicBool,
 }
 
 impl Older {
@@ -165,7 +173,13 @@ impl Dispatch<ZwlrScreencopyManagerV1, ()> for Shell {
         };
 
         let framed = framed.filter(|_| shell.lets::<ZwlrScreencopyManagerV1>(client));
-        let made = data.init(frame, framed.clone());
+        let made = data.init(
+            frame,
+            Frame {
+                framed: framed.clone(),
+                is_used: AtomicBool::new(false),
+            },
+        );
 
         let Some(framed) = framed else {
             made.failed();
@@ -180,13 +194,13 @@ impl Dispatch<ZwlrScreencopyManagerV1, ()> for Shell {
     }
 }
 
-impl Dispatch<ZwlrScreencopyFrameV1, Option<Framed>> for Shell {
+impl Dispatch<ZwlrScreencopyFrameV1, Frame> for Shell {
     fn request(
         shell: &mut Self,
         client: &Client,
         raw: &ZwlrScreencopyFrameV1,
         request: zwlr_screencopy_frame_v1::Request,
-        framed: &Option<Framed>,
+        frame: &Frame,
         _: &DisplayHandle,
         _: &mut DataInit<'_, Self>,
     ) {
@@ -195,14 +209,23 @@ impl Dispatch<ZwlrScreencopyFrameV1, Option<Framed>> for Shell {
             zwlr_screencopy_frame_v1::Request::CopyWithDamage { buffer } => (buffer, true),
             _ => return,
         };
-        let Some(framed) = framed else {
+        let Some(framed) = &frame.framed else {
             return;
         };
+
+        if frame.is_used.swap(true, Ordering::Relaxed) {
+            raw.post_error(
+                zwlr_screencopy_frame_v1::Error::AlreadyUsed,
+                "the frame was copied already",
+            );
+            return;
+        }
 
         let may_capture =
             shell.lets::<ZwlrScreencopyManagerV1>(client) && shell.may_see_the_screens(client);
 
         if !may_capture {
+            shell.captures.awaited.retain(|(frame, _)| frame != raw);
             raw.failed();
             return;
         }
@@ -237,7 +260,7 @@ impl Dispatch<ZwlrScreencopyFrameV1, Option<Framed>> for Shell {
         );
     }
 
-    fn destroyed(shell: &mut Self, _: ClientId, raw: &ZwlrScreencopyFrameV1, _: &Option<Framed>) {
+    fn destroyed(shell: &mut Self, _: ClientId, raw: &ZwlrScreencopyFrameV1, _: &Frame) {
         shell.captures.awaited.retain(|(frame, _)| frame != raw);
         shell.forget_the_older(raw);
     }

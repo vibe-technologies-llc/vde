@@ -1,5 +1,5 @@
 use std::{
-    ffi::CString,
+    ffi::{CStr, CString},
     fs,
     io::BufReader,
     net::Shutdown,
@@ -63,9 +63,16 @@ pub struct Player {
     pub is_muted: bool,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Behind {
+    App(String),
+    Process(u32),
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Listener {
     pub program: String,
+    pub behind: Option<Behind>,
     pub icon: Option<String>,
     pub input: u32,
 }
@@ -459,6 +466,7 @@ impl Known {
 
             if listeners.iter().all(|known| known.program != program) {
                 listeners.push(Listener {
+                    behind: behind(&recording.props),
                     icon: icon_of(&recording.props, &program),
                     program,
                     input: recording.source_index,
@@ -672,10 +680,48 @@ fn called(about: Option<&CString>, name: &CString) -> String {
 }
 
 fn said(props: &Props, prop: Prop) -> Option<String> {
-    let text = String::from_utf8_lossy(props.get(prop)?);
+    text_of(props.get(prop)?)
+}
+
+fn text_of(bytes: &[u8]) -> Option<String> {
+    let text = String::from_utf8_lossy(bytes);
     let text = text.trim_end_matches('\0').trim();
 
     (!text.is_empty()).then(|| text.to_owned())
+}
+
+fn behind(props: &Props) -> Option<Behind> {
+    const TOLD_BY_THE_KERNEL: &CStr = c"pipewire.sec.pid";
+    const TOLD_BY_THE_PORTAL: &CStr = c"pipewire.access.portal.app_id";
+    const CARRIERS: [&str; 2] = ["pipewire", "pipewire-pulse"];
+
+    let written = |key: &CStr| text_of(props.get_bytes(key)?);
+
+    let by_the_kernel = written(TOLD_BY_THE_KERNEL)
+        .and_then(|process| process.parse().ok())
+        .filter(|process| {
+            file_behind(*process)
+                .is_some_and(|file| CARRIERS.iter().all(|carrier| file != *carrier))
+        });
+
+    by_the_kernel
+        .map(Behind::Process)
+        .or_else(|| written(TOLD_BY_THE_PORTAL).map(Behind::App))
+        .or_else(|| {
+            let process = said(props, Prop::ApplicationProcessId)?.parse().ok()?;
+            let file = said(props, Prop::ApplicationProcessBinary)?;
+
+            (file_behind(process)? == file).then_some(Behind::Process(process))
+        })
+}
+
+fn file_behind(process: u32) -> Option<String> {
+    const IS_GONE: &str = " (deleted)";
+
+    let program = fs::read_link(format!("/proc/{process}/exe")).ok()?;
+    let file = program.file_name()?.to_str()?;
+
+    Some(file.strip_suffix(IS_GONE).unwrap_or(file).to_owned())
 }
 
 fn icon_of(props: &Props, program: &str) -> Option<String> {
@@ -744,6 +790,7 @@ mod tests {
         ffi::CStr,
         io::BufReader,
         os::unix::net::UnixStream,
+        process,
         sync::mpsc::{Receiver, channel},
         thread::{self, JoinHandle},
         time::Duration,
@@ -757,7 +804,9 @@ mod tests {
         read_command_message, write_ack_message, write_reply_message,
     };
 
-    use super::{Asked, Line, Of, Sound, Way, as_loud_as, follow, share_of};
+    use super::{
+        Asked, Behind, Line, Of, Sound, Way, as_loud_as, behind, file_behind, follow, share_of,
+    };
 
     const PATIENCE: Duration = Duration::from_secs(5);
     const HALF: u32 = 0x8000;
@@ -962,6 +1011,43 @@ mod tests {
 
     fn heard(told: &Receiver<Option<Sound>>) -> Sound {
         told.recv_timeout(PATIENCE).unwrap().unwrap()
+    }
+
+    #[test]
+    fn who_records_is_told_by_the_kernel_or_the_portal_and_by_itself_only_where_its_file_agrees() {
+        let ourselves = process::id();
+        let file = file_behind(ourselves).unwrap();
+        let told = |said: &[(&CStr, &str)]| {
+            let mut props = Props::new();
+
+            for (key, value) in said {
+                props.set_bytes(*key, format!("{value}\0").as_bytes());
+            }
+
+            behind(&props)
+        };
+        let number = ourselves.to_string();
+        let (process, binary) = (c"application.process.id", c"application.process.binary");
+        let app = c"pipewire.access.portal.app_id";
+
+        assert_eq!(
+            told(&[(c"pipewire.sec.pid", &number)]),
+            Some(Behind::Process(ourselves))
+        );
+        assert_eq!(
+            told(&[(process, &number), (binary, &file)]),
+            Some(Behind::Process(ourselves))
+        );
+        assert_eq!(
+            told(&[
+                (app, "org.example.Talk"),
+                (process, &number),
+                (binary, &file)
+            ]),
+            Some(Behind::App("org.example.Talk".to_owned()))
+        );
+        assert_eq!(told(&[(process, &number), (binary, "talk")]), None);
+        assert_eq!(told(&[]), None);
     }
 
     #[test]

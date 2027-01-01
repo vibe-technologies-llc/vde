@@ -58,7 +58,7 @@ pub use crate::{
         run_on_each_named_screen, run_on_each_screen, run_on_every_screen,
     },
     crew::{Crew, Seat},
-    desk::{Desk, Keys, Post, Wish},
+    desk::{Desk, Fitted, Keys, Post, Wish},
     dock::{Block, DeskTile, Dock, Docked, Half, Knob, Music, Ordered, Small, Tile, Told},
     element::{
         Afloat, Area, Aside, BarButton, Before, Branch, Brought, Button, Calendar, Canvas, Cell,

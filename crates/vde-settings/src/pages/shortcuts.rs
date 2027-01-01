@@ -214,10 +214,7 @@ impl Shortcuts {
     }
 
     pub fn program_called(&self, name: &str) -> Option<&Entry> {
-        self.programs
-            .iter()
-            .find(|entry| entry.name.eq_ignore_ascii_case(name))
-            .or_else(|| vde_programs::of_a_window(&self.programs, name))
+        called(&self.programs, name)
     }
 
     fn program_begun_by(&self, command: &str) -> Option<&Entry> {
@@ -268,6 +265,13 @@ pub fn why_always(fixed: Fixed) -> String {
     let (does, _) = told_of_the_fixed(fixed);
 
     words::shortcuts_why_always(vde_words::mid_sentence(does))
+}
+
+pub fn called<'a>(programs: &'a [Entry], name: &str) -> Option<&'a Entry> {
+    programs
+        .iter()
+        .find(|entry| entry.name.eq_ignore_ascii_case(name))
+        .or_else(|| vde_programs::of_a_window(programs, name))
 }
 
 pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {

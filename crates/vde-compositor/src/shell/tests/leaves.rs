@@ -186,13 +186,23 @@ fn an_older_program_waits_too_and_cannot_go_around_the_question() {
     assert_eq!(program.heard.taken, [Taken::Failed]);
     assert_eq!(take_what_is_due(&mut desk), 0);
 
-    hasty.destroy();
-
-    let patient = older_frame(&program);
+    let held_on_to = older_frame(&program);
 
     desk.talk(&mut program);
     leaves.answer(number_of(&part), 1);
     desk.talk(&mut part);
+    desk.talk(&mut program);
+
+    assert_eq!(
+        program.heard.taken,
+        [Taken::Failed, Taken::Offered(1000, 800, 4000)]
+    );
+
+    held_on_to.destroy();
+    hasty.destroy();
+
+    let patient = older_frame(&program);
+
     desk.talk(&mut program);
 
     assert_eq!(
@@ -204,6 +214,14 @@ fn an_older_program_waits_too_and_cannot_go_around_the_question() {
     desk.talk(&mut program);
 
     assert_eq!(take_what_is_due(&mut desk), 1);
+
+    patient.copy(&program.buffer(1000, 800));
+
+    assert!(!desk.is_heard_by(&mut program));
+    assert_eq!(
+        program.fault(),
+        Some(("zwlr_screencopy_frame_v1".to_owned(), 0))
+    );
 }
 
 #[test]

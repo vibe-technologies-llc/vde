@@ -5,6 +5,23 @@ use crate::{
     scan::{Frame, Kind, push, within},
 };
 
+#[derive(Default)]
+struct Searched {
+    closers: Option<Vec<usize>>,
+    unclosed: Vec<(char, usize)>,
+}
+
+impl Searched {
+    fn end_of_the_bracket(&mut self, line: &str, at: usize) -> Option<usize> {
+        let closers = self.closers.get_or_insert_with(|| closers_of(line));
+
+        closers
+            .get(at)
+            .filter(|closer| **closer > at)
+            .map(|closer| closer + 1)
+    }
+}
+
 pub(crate) fn scan(cursor: &mut Cursor<'_>, frames: &mut Vec<Frame>, base: usize) {
     if let Some(&Frame::Fence { mark, length }) = frames.get(base) {
         fenced(cursor, frames, base, (mark, length));
@@ -17,11 +34,13 @@ pub(crate) fn scan(cursor: &mut Cursor<'_>, frames: &mut Vec<Frame>, base: usize
         return;
     }
 
+    let mut searched = Searched::default();
+
     while !cursor.is_done() {
         if frames.len() > base {
             code::until(cursor, frames);
         } else {
-            inline(cursor, frames);
+            inline(cursor, frames, &mut searched);
         }
     }
 }
@@ -144,61 +163,79 @@ fn block(cursor: &mut Cursor<'_>, frames: &mut Vec<Frame>) -> bool {
     false
 }
 
-fn length_of_a_bracket(text: &str, opener: u8, closer: u8) -> Option<usize> {
-    let mut depth = 0;
+fn closers_of(line: &str) -> Vec<usize> {
+    let mut closers = vec![0; line.len()];
+    let (mut squares, mut rounds) = (Vec::new(), Vec::new());
     let mut is_escaped = false;
 
-    text.bytes()
-        .position(|byte| {
-            if std::mem::take(&mut is_escaped) {
-                return false;
+    for (at, byte) in line.bytes().enumerate() {
+        if std::mem::take(&mut is_escaped) {
+            continue;
+        }
+
+        let opener = match byte {
+            b'\\' => {
+                is_escaped = true;
+                None
             }
 
-            is_escaped = byte == b'\\';
-
-            if byte == opener {
-                depth += 1;
-            } else if byte == closer {
-                depth -= 1;
+            b'[' => {
+                squares.push(at);
+                None
             }
 
-            byte == closer && depth == 0
-        })
-        .map(|at| at + 1)
+            b'(' => {
+                rounds.push(at);
+                None
+            }
+
+            b']' => squares.pop(),
+            b')' => rounds.pop(),
+            _ => None,
+        };
+
+        if let Some(opener) = opener {
+            closers[opener] = at;
+        }
+    }
+
+    closers
 }
 
-fn link(cursor: &mut Cursor<'_>) -> bool {
-    let image = usize::from(cursor.byte() == Some(b'!'));
-    let rest = &cursor.rest()[image..];
+fn link(cursor: &mut Cursor<'_>, searched: &mut Searched) -> bool {
+    let line = cursor.line;
+    let opener = cursor.at + usize::from(cursor.byte() == Some(b'!'));
 
-    if !rest.starts_with('[') {
+    if !line[opener..].starts_with('[') {
         return false;
     }
 
-    let Some(text) = length_of_a_bracket(rest, b'[', b']') else {
-        return false;
-    };
-    let after = &rest[text..];
-
-    let target = if after.starts_with('(') {
-        length_of_a_bracket(after, b'(', b')').map(|length| (length, Kind::String))
-    } else if after.starts_with('[') {
-        length_of_a_bracket(after, b'[', b']').map(|length| (length, Kind::Link))
-    } else if after.starts_with(':') && cursor.is_first_of_the_line() {
-        Some((after.len(), Kind::String))
-    } else {
-        None
-    };
-    let Some((length, kind)) = target else {
+    let Some(text) = searched.end_of_the_bracket(line, opener) else {
         return false;
     };
 
-    cursor.paint_next(image + text, Kind::Link);
-    cursor.paint_next(length, kind);
+    let target = match line.as_bytes().get(text) {
+        Some(b'(') => searched
+            .end_of_the_bracket(line, text)
+            .map(|end| (end, Kind::String)),
+
+        Some(b'[') => searched
+            .end_of_the_bracket(line, text)
+            .map(|end| (end, Kind::Link)),
+
+        Some(b':') if cursor.is_first_of_the_line() => Some((line.len(), Kind::String)),
+        _ => None,
+    };
+    let Some((end, kind)) = target else {
+        return false;
+    };
+
+    cursor.paint_next(text - cursor.at, Kind::Link);
+    cursor.paint_next(end - text, kind);
     true
 }
 
-fn emphasis(cursor: &mut Cursor<'_>) -> bool {
+fn emphasis(cursor: &mut Cursor<'_>, searched: &mut Searched) -> bool {
     let rest = cursor.rest();
     let Some(mark) = rest.chars().next().filter(|mark| matches!(mark, '*' | '_')) else {
         return false;
@@ -210,7 +247,7 @@ fn emphasis(cursor: &mut Cursor<'_>) -> bool {
     let may_open = !inner.starts_with(char::is_whitespace)
         && !(mark == '_' && cursor.line[..cursor.at].ends_with(is_of_a_word));
 
-    if !may_open {
+    if !may_open || searched.unclosed.contains(&(mark, length)) {
         cursor.at += length;
         return true;
     }
@@ -223,13 +260,17 @@ fn emphasis(cursor: &mut Cursor<'_>) -> bool {
 
     match closes {
         Some((at, _)) => cursor.paint_next(at + 2 * length, Kind::Emphasis),
-        None => cursor.at += length,
+
+        None => {
+            searched.unclosed.push((mark, length));
+            cursor.at += length;
+        }
     }
 
     true
 }
 
-fn inline(cursor: &mut Cursor<'_>, frames: &mut Vec<Frame>) {
+fn inline(cursor: &mut Cursor<'_>, frames: &mut Vec<Frame>, searched: &mut Searched) {
     let rest = cursor.rest();
 
     if rest.starts_with('\\') && rest[1..].starts_with(|letter: char| letter.is_ascii_punctuation())
@@ -273,7 +314,7 @@ fn inline(cursor: &mut Cursor<'_>, frames: &mut Vec<Frame>) {
         cursor.paint_next(end, Kind::Link);
     } else if rest.starts_with('|') {
         cursor.paint_next(1, Kind::Operator);
-    } else if !link(cursor) && !emphasis(cursor) {
+    } else if !link(cursor, searched) && !emphasis(cursor, searched) {
         cursor.skip_letter();
     }
 }

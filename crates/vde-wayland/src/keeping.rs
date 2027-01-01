@@ -1,4 +1,4 @@
-use std::{fs::File, io::Write, thread};
+use std::{os::fd::OwnedFd, sync::Arc, thread::JoinHandle};
 
 use wayland_client::{
     Connection, Dispatch, Proxy, QueueHandle, delegate_noop, event_created_child,
@@ -17,12 +17,21 @@ use wayland_protocols::ext::data_control::v1::client::{
 use crate::{
     Error, Result, Wire,
     hearing::{Globals, Offers},
+    transfer::{Bounds, send_within},
 };
 
 #[derive(Debug)]
 struct Kept {
-    kinds: Vec<(String, Vec<u8>)>,
+    kinds: Vec<(String, Arc<[u8]>)>,
     is_replaced: bool,
+}
+
+impl Kept {
+    fn gives(&self, wanted: &str, into: OwnedFd, bounds: Bounds) -> Option<JoinHandle<()>> {
+        let (_, bytes) = self.kinds.iter().find(|(kind, _)| kind == wanted)?;
+
+        Some(send_within(Arc::clone(bytes), into, bounds))
+    }
 }
 
 impl Wire {
@@ -53,7 +62,10 @@ impl Wire {
             .set_selection(Some(&source));
 
         let mut kept = Kept {
-            kinds,
+            kinds: kinds
+                .into_iter()
+                .map(|(kind, bytes)| (kind, bytes.into()))
+                .collect(),
             is_replaced: false,
         };
 
@@ -92,15 +104,7 @@ impl Dispatch<ExtDataControlSourceV1, ()> for Kept {
     ) {
         match event {
             ext_data_control_source_v1::Event::Send { mime_type, fd } => {
-                let asked = kept.kinds.iter().find(|(kind, _)| *kind == mime_type);
-
-                if let Some((_, bytes)) = asked {
-                    let bytes = bytes.clone();
-
-                    thread::spawn(move || {
-                        let _ = File::from(fd).write_all(&bytes);
-                    });
-                }
+                kept.gives(&mime_type, fd, Bounds::default());
             }
 
             ext_data_control_source_v1::Event::Cancelled => kept.is_replaced = true,
@@ -131,3 +135,63 @@ impl Dispatch<ExtDataControlDeviceV1, ()> for Kept {
 delegate_noop!(Kept: ExtDataControlManagerV1);
 delegate_noop!(Kept: ignore ExtDataControlOfferV1);
 delegate_noop!(Kept: ignore WlSeat);
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        io::{Read, pipe},
+        time::{Duration, Instant},
+    };
+
+    use super::{Bounds, Kept};
+
+    const PNG: &str = "image/png";
+    const MORE_THAN_A_PIPE_HOLDS: usize = 256 << 10;
+
+    fn kept() -> Kept {
+        Kept {
+            kinds: vec![(PNG.to_owned(), vec![7; MORE_THAN_A_PIPE_HOLDS].into())],
+            is_replaced: false,
+        }
+    }
+
+    #[test]
+    fn a_reader_that_takes_nothing_holds_no_thread() {
+        let (from, into) = pipe().unwrap();
+        let bounds = Bounds {
+            longest_silence: Duration::from_millis(100),
+            ..Bounds::default()
+        };
+        let started = Instant::now();
+
+        kept()
+            .gives(PNG, into.into(), bounds)
+            .unwrap()
+            .join()
+            .unwrap();
+        drop(from);
+
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn a_picture_arrives_whole_and_what_was_not_kept_is_not_given() {
+        let (mut from, into) = pipe().unwrap();
+        let mut read = Vec::new();
+
+        let writer = kept().gives(PNG, into.into(), Bounds::default()).unwrap();
+
+        from.read_to_end(&mut read).unwrap();
+        writer.join().unwrap();
+
+        assert_eq!(read, vec![7; MORE_THAN_A_PIPE_HOLDS]);
+
+        let (_from, into) = pipe().unwrap();
+
+        assert!(
+            kept()
+                .gives("text/plain", into.into(), Bounds::default())
+                .is_none()
+        );
+    }
+}

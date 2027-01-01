@@ -647,6 +647,32 @@ fn markdown_shows_its_headings_emphasis_code_links_and_lists() {
 }
 
 #[test]
+fn brackets_and_marks_that_are_never_closed_hide_none_of_what_is_closed_after_them() {
+    shows(
+        Language::Markdown,
+        "[[a [b](c\\)(d)) ![e[f]][g] [h](( _i __j *k_ *l* \\[m (n)",
+        &[
+            (Link, "[b]"),
+            (Str, "(c\\)(d))"),
+            (Link, "![e[f]][g]"),
+            (Emphasis, "_i __j *k_"),
+            (Emphasis, "*l*"),
+            (Esc, "\\["),
+        ],
+    );
+    shows(
+        Language::Markdown,
+        "__a _b **c *d* e_ [x]: y",
+        &[(Emphasis, "_b **c *d* e_")],
+    );
+    shows(
+        Language::JavaScript,
+        "(/[/a/gi, /b\\/c/, /[\n(/b\\/[/]c/, /[",
+        &[(Str, "/a/gi"), (Str, "/b\\/c/"), (Str, "/b\\/[/]c/")],
+    );
+}
+
+#[test]
 fn a_patch_marks_what_it_adds_and_takes_away() {
     shows(
         Language::Diff,

@@ -16,7 +16,7 @@ use wayland_server::{
 use super::{
     Shell,
     buffer::Attached,
-    surface::{Part, Role, Rows, Surface, SurfaceId},
+    surface::{Part, Region, Role, Rows, Surface, SurfaceId},
     tally::Counts,
 };
 
@@ -80,12 +80,23 @@ impl Dispatch<WlRegion, ()> for Shell {
             _ => return,
         };
 
-        shell
-            .regions
-            .entry(raw.clone())
-            .or_default()
-            .steps
-            .push(step);
+        if !shell.regions.contains_key(raw) {
+            let counted = shell.count_as(raw, Counts::StepsOfRegions, 0);
+
+            shell
+                .regions
+                .insert(raw.clone(), Region::counted_by(counted));
+        }
+
+        let Some(region) = shell.regions.get_mut(raw) else {
+            return;
+        };
+
+        region.takes(step);
+
+        if region.is_too_much() {
+            shell.cut_off_for_holding_too_much(raw);
+        }
     }
 
     fn destroyed(shell: &mut Self, _: ClientId, raw: &WlRegion, (): &()) {

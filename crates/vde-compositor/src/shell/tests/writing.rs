@@ -8,6 +8,7 @@ use std::{
 };
 
 use rustix::fs::{MemfdFlags, memfd_create};
+use vde_config::{Permitted, Powers, Strangers};
 use vde_core::{Point, Rect, Size};
 use vde_input::Input;
 use vde_protocol::client::vde_shell_v1::{Pasting, VdeShellV1, Way};
@@ -43,6 +44,7 @@ use super::{
     parts::{PART, overlay},
     screen,
 };
+use crate::shell::Visitor;
 
 const OTHER_LETTER: u16 = 31;
 const CANDIDATES: Size = Size {
@@ -770,6 +772,53 @@ fn what_is_taken_from_the_keyboard_comes_back_through_a_keyboard_of_the_method()
     key(&mut desk, LETTER, true);
 
     assert_eq!(keys_of(&app.typed(&mut desk)), [pressed(LETTER)]);
+}
+
+#[test]
+fn an_input_method_waits_for_the_answer_with_the_keys_it_asked_for() {
+    for span in [1, 0] {
+        let mut desk = Desk::over(Permitted {
+            powers: Powers {
+                unknown: Strangers::Asked,
+                ..Powers::default()
+            },
+            ..Permitted::default()
+        });
+
+        let mut part = desk.let_in(PART);
+        let mut app = App::enters(&mut desk);
+
+        let captures = part.global::<VdeShellV1>().get_captures(&part.handle, ());
+
+        desk.talk(&mut part);
+
+        let program = desk.let_in_as(Visitor {
+            program: Some("/usr/bin/composer".to_owned()),
+            ..Guest::Program.into()
+        });
+
+        let raw = program.method();
+
+        app.writes(&mut desk, caret());
+
+        let mut composer = Composer { program, raw };
+
+        let _grab = composer.grabs(&mut desk);
+
+        assert_eq!(composer.heard(&mut desk), []);
+        assert_eq!(composer.grabbed(&mut desk), []);
+
+        captures.answer_wanted(1, span);
+        desk.talk(&mut part);
+
+        if span == 0 {
+            assert_eq!(composer.heard(&mut desk), [Method::Unavailable]);
+            assert_eq!(composer.grabbed(&mut desk), []);
+        } else {
+            assert!(composer.heard(&mut desk).contains(&Method::Activate));
+            assert!(!composer.grabbed(&mut desk).is_empty());
+        }
+    }
 }
 
 #[test]

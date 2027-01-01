@@ -129,7 +129,8 @@ chooser that fails takes no other with it. It also tells D-Bus and systemd the d
 unless another desktop is on the same bus. An `xdg-desktop-portal` that began before that knows no desktop and offers
 neither films nor pictures of the screen, so it is begun anew. What a program asks for that the person has not allowed yet is put to them by
 `vde-consent`, one question after the other. No key grants it, as one may be under way to a window when a question comes.
-A picture offered as wallpaper has to be a regular file of at most 256 MiB, and is copied after the next question had its turn.
+A picture offered as wallpaper has to be a regular file of at most 256 MiB, and is copied after the next question had its turn. It is asked about only where the
+program wants it shown first, as `xdg-desktop-portal` has asked or knows the answer otherwise, and nobody but that portal is heard.
 
 **A program in a sandbox notifies and begins with the session by `vde-portal` too.** Its notifications are shown by
 `vde-notifications`, and the portal keeps its own names for them, a set for each program, so that none reaches those of
@@ -447,7 +448,8 @@ go to desktops, where it is the tenth and Super+Backspace takes its place (`Bind
 the compositor starts nothing. While the settings learn a key they are given all of them, those of the volume too.
 Keys that a program asks for by the portal `GlobalShortcuts` are kept in the same file once they were granted, so that the
 person changes them like all others. The compositor strikes them for `vde-portal`, which says who listens: one that nobody
-hears goes to the window below, and each that is held is let go of when the session is locked.
+hears goes to the window below, and each that is held is let go of when the session is locked. Under `[global-shortcuts.programs]` a program is given the keys it
+wishes for without a question, as far as they are free, or is refused all, those it had too. What is not said is asked.
 
 **What can be picked is data that is built in** (`vde-emoji`): every emoji of Unicode 18.0, all of which Noto Color Emoji draws, symbols
 and special letters, with their names and search words in the four languages. `assets/unicode/items.txt` holds them in the usual
@@ -694,8 +696,9 @@ is read once and then held in memory. Once it is full, the one that was not hear
 **Only parts of VDE show a level**, the card of the volume that passes Do not disturb. The same hints from any other program make a common notice. Who waits for a
 button of its notice believes only the connection that answered when it was shown, as any program can send such a signal to another.
 
-**A Flatpak replaces and takes back only its own notifications**, however it reaches the service, as the proxy that carries its words says which it
-is. A number of another is given a new one. Programs outside a sandbox go on as the standard has it, as `notify-send -r` comes under a new name each time.
+**A program in a sandbox replaces and takes back only its own notifications**, however it reaches the service (`sandbox_of` in `vde-kin`). A Flatpak is known
+by its name, as the proxy that carries its words says which it is, and a sandbox of another maker by its mounts, which are not ours. An `xdg-dbus-proxy`
+outside of one, and what cannot be looked at, answers for itself alone. A number of another is given a new one. Programs outside a sandbox go on as the standard has it, as `notify-send -r` comes under a new name each time.
 
 **A notification is a card that the toolkit draws**, from the same `News`, `Level` and `Caption` on the screen and in the
 notification centre. The surface of the cards takes the pointer only where one lies. A card's time rests while the pointer
@@ -1468,7 +1471,7 @@ so that a name, a number or a word one searches for shows none. `converted` turn
 **The calculator is a sheet of sums, with keys below it.** Its keys write where the cursor is, as typing does; those of a programmer begin a number with what
 tells its base. The line that is typed into is a field of the toolkit without a frame
 (`framed_by_what_holds_it`), so that selecting, undoing and input methods are those of every field; a key of the tray
-writes where its cursor is (`Desk::write_into`). What was reckoned is kept in `$XDG_STATE_HOME/vde/calculator`, for the
+writes where its cursor is (`Desk::write_into`), and a digit or a bracket goes by what stands before and after it (`Desk::write_fitted`). What was reckoned is kept in `$XDG_STATE_HOME/vde/calculator`, for the
 person alone, written whole by a thread of its own. Only what was typed and how it was read are written down: the answers
 are reckoned again when it is read, on another thread, after the window is there.
 
@@ -2516,7 +2519,9 @@ control-windows = false
 - *Taken back* it ends at once what is running by it, as below. Allowed anew it counts from the next start of the program.
 - *Who chose to be asked* (`unknown = "asked"`, `shell/wanting.rs`) is asked by `vde-consent` before a program that nobody decided about gets anything: once,
   until it closes, or always. The program waits meanwhile where its protocol lets it: a bar is told no size, a clipboard manager no selection, and the lists of
-  windows, desktops and screens stay silent. Typing, an input method and a lock cannot wait, so they are refused and a yes counts for the next try.
+  windows, desktops and screens stay silent. What is typed is kept, up to 4096 strokes of a keyboard, and arrives once the question is gone; an input method
+  is told that it is one, and a lock locks with the surfaces it made, only after the yes. Pointing cannot wait, so it is refused and a yes counts for the
+  next try, as it does for a program that left before the answer.
   `vde-portal` makes one question of what a program wants at once, refuses for good after three noes, and asks about nothing for five minutes after five noes
   within one.
 - VDE's own programs, run from the folder of the compositor, have every power that is offered at all without being asked about, and Xwayland has
@@ -2524,13 +2529,15 @@ control-windows = false
 
 **What was said and used is shown and changed under Security.** A program is chosen there before it ever runs and given or refused each power; it is named
 from its desktop file as `naming.rs` will name it once it runs, following a wrapper script that ends in `exec` of a whole path. The compositor tells
-`vde-portal` when a program was given a power (`used`), and the portal keeps the time beside that of the last look at the screen. Camera, microphone and
-location are decided by `xdg-desktop-portal`, which keeps them in its `PermissionStore`, read and written from Settings (`vde-status`, `permissions.rs`).
-It tells nobody when they were used.
+`vde-portal` when a program was given a power (`used`), and the portal keeps the time beside that of the last look at the screen. Camera, microphone,
+location, hanging up a wallpaper and running without a window are decided by `xdg-desktop-portal`, which keeps them in its `PermissionStore`, read and written
+from Settings (`vde-status`, `permissions.rs`). It tells nobody when they were used. Of the microphone the panel knows it, as it hears who records
+(`hearing.rs`), and writes the time down as that begins and as it ends. Who records is named by the process the kernel told PipeWire of, and by what a
+program says of itself only where its file bears that out. The switch for notifications is that of their own page, for every name the program notifies by.
 
 **A question of VDE's own is above everything** (`shell/asking.rs`, `vde_asking_v1`, offered to VDE's programs alone). Its surface lies over every layer
 any program puts up and has the keys. For 700 ms after it appears, and again when the lock opens, it takes no press and no key but Escape, and each one
-turned away starts the wait anew, so that nothing meant for something else answers it, not even from one who was clicking fast. While one is there, what programs type and point with goes nowhere, so that no program answers for the person. Dialogs that
+turned away starts the wait anew, so that nothing meant for something else answers it, not even from one who was clicking fast. While one is there, what programs that may already type and point do goes nowhere, so that no program answers for the person. Dialogs that
 ask for a password are not questions in this sense, as an on-screen keyboard has to type into them.
 
 **The administrator says it in `/etc/vde/protocols.toml`**, in the same words, and the stricter of the two holds. It is
@@ -2576,8 +2583,9 @@ is answered the same way. A lock that holds the session stays. What is harmless 
 has it keeps it.
 
 **No program uses up what the others need** (`tally.rs`). A surface, and a file that holds a picture, counts for who made it until it is given back; the
-compositor may hold as many files open as the machine lets it, and one program 4096 surfaces and 4096 files of them, Xwayland eight times that. Who
-goes beyond, or lets a thousand pictures of one surface wait, is cut off alone. What is told to a program that is busy is kept for it, up to 1 MiB, so that a
+compositor may hold as many files open as the machine lets it, and one program 4096 surfaces and 4096 files of them, 1024 sessions of capture or of kept
+windows, 65536 steps of regions, 1024 icons with 128 MiB of pictures and 64 doors for sandboxes, Xwayland eight times that. Surfaces share the steps of a
+region until it is changed, and then each copy counts. Who goes beyond, or lets a thousand pictures of one surface wait, is cut off alone. What is told to a program that is busy is kept for it, up to 1 MiB, so that a
 mouse that moves over a program which hangs for a moment does not end it, and one that is known not to answer is told no more of the mouse.
 
 **Only the portal is believed when it speaks for a program.** `vde-portal` and `vde-secrets` answer `xdg-desktop-portal`, which asked the person or knows

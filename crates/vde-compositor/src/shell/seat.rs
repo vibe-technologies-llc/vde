@@ -615,6 +615,7 @@ impl Shell {
         if wanted == self.seat.typed_into {
             self.write_where_it_is_typed();
             self.focus_the_pads();
+            self.types_what_waited();
             return;
         }
 
@@ -651,6 +652,7 @@ impl Shell {
         self.paste_where_it_is_typed();
         self.focus_the_pads();
         self.heed_the_gates_of_remotes();
+        self.types_what_waited();
     }
 
     pub(super) fn code_of(&self, key: Key) -> Option<u16> {

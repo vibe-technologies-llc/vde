@@ -80,8 +80,12 @@ impl<'a> Rows<'a> {
         };
         let mut piece = (at - from).min((to - from).saturating_sub(1)) / PIECE;
 
-        if at < to && cut(piece + 1) <= at {
-            piece += 1;
+        if at < to {
+            let next = cut(piece + 1);
+
+            if next <= at {
+                piece = (self.text.next_letter(next) - from).div_ceil(PIECE) - 1;
+            }
         }
 
         let (start, end) = (cut(piece), cut(piece + 1));
@@ -357,6 +361,37 @@ mod tests {
         assert_eq!(rows.column_of(first, 6), 12);
         assert_eq!(rows.at_column(first, 100), rows.end_of(first));
         assert!(rows.end_of(first) < first.end);
+    }
+
+    #[test]
+    fn a_letter_with_more_marks_than_a_piece_holds_is_one_row_and_what_follows_it_is_seen() {
+        let marked = format!("e{}", "\u{301}".repeat(5 * PIECE));
+
+        for before in ["", "ab ", &"word ".repeat(PIECE / 5)] {
+            let text = Rope::from(&*format!("{before}{marked}bcd efg\nnext"));
+            let rows = Rows::new(&text, Some(4));
+            let marked_row = rows.of(before.len());
+
+            assert!(marked_row.end >= before.len() + marked.len());
+
+            let forward = all(&rows);
+
+            let mut back: Vec<Row> =
+                std::iter::successors(forward.last().copied(), |row| rows.before(*row)).collect();
+
+            back.reverse();
+
+            assert!(forward.iter().all(|row| row.start < row.end));
+            assert!(forward.windows(2).all(|two| {
+                two[1].start == two[0].end + usize::from(two[1].line > two[0].line)
+            }));
+            assert_eq!(shown(&rows).last().unwrap(), "next");
+            assert_eq!(back, forward);
+
+            let within = before.len() + marked.len() / 2;
+
+            assert!((rows.of(within).start..rows.of(within).end).contains(&within));
+        }
     }
 
     #[test]

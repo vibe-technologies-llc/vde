@@ -316,11 +316,16 @@ impl Raised {
 
                 if at.is_some() {
                     face.is_brought_files(self.wire.is_brought_files());
+
+                    if !self.wire.is_brought_what_it_gave() {
+                        face.forget_what_it_carried();
+                    }
                 }
 
                 let takes = face.hangs(at, now);
 
                 self.wire.take_what_hangs(takes);
+                self.wire.move_what_hangs(face.moves_what_hangs());
             }
 
             Event::Arrived(arrived) if matches!(arrived.from, Source::Pasted(_)) => {

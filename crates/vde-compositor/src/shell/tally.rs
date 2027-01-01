@@ -10,99 +10,138 @@ use super::{
     sandbox::{Guest, Visitor},
 };
 
+const MORE_THAN_IT_MAY: &str = "it holds more than a program may";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Counts {
     Surfaces,
     Files,
+    Doors,
+    Icons,
+    KibibytesOfIcons,
+    StepsOfRegions,
+    Sessions,
 }
 
 #[derive(Debug)]
 pub struct Tally {
-    surfaces: AtomicU32,
-    files: AtomicU32,
-    most_surfaces: u32,
-    most_files: u32,
+    held: [AtomicU32; Counts::KINDS],
+    most: [u32; Counts::KINDS],
 }
 
 #[derive(Debug)]
 pub struct Counted {
     tally: Arc<Tally>,
     counts: Counts,
+    amount: u32,
+}
+
+impl Counts {
+    pub const KINDS: usize = Self::ALL.len();
+
+    const ALL: [Self; 7] = [
+        Self::Surfaces,
+        Self::Files,
+        Self::Doors,
+        Self::Icons,
+        Self::KibibytesOfIcons,
+        Self::StepsOfRegions,
+        Self::Sessions,
+    ];
+
+    const fn most(self) -> u32 {
+        match self {
+            Self::Surfaces | Self::Files => 4096,
+            Self::Doors => 64,
+            Self::Icons | Self::Sessions => 1024,
+            Self::KibibytesOfIcons => 128 << 10,
+            Self::StepsOfRegions => 64 << 10,
+        }
+    }
 }
 
 impl Tally {
-    pub const fn up_to(most_surfaces: u32, most_files: u32) -> Self {
+    pub fn up_to(most: [u32; Counts::KINDS]) -> Self {
         Self {
-            surfaces: AtomicU32::new(0),
-            files: AtomicU32::new(0),
-            most_surfaces,
-            most_files,
+            held: Default::default(),
+            most,
         }
     }
 
-    pub const fn of(guest: Guest) -> Self {
-        const SURFACES: u32 = 4096;
-        const FILES: u32 = 4096;
+    pub fn of(guest: Guest) -> Self {
         const PROGRAMS_OF_THE_X_SERVER: u32 = 8;
 
-        match guest {
-            Guest::X11 => Self::up_to(
-                SURFACES * PROGRAMS_OF_THE_X_SERVER,
-                FILES * PROGRAMS_OF_THE_X_SERVER,
-            ),
+        let programs = match guest {
+            Guest::X11 => PROGRAMS_OF_THE_X_SERVER,
+            Guest::Part | Guest::Helper | Guest::Program | Guest::Sandboxed => 1,
+        };
 
-            Guest::Part | Guest::Helper | Guest::Program | Guest::Sandboxed => {
-                Self::up_to(SURFACES, FILES)
-            }
-        }
-    }
-
-    const fn known(&self, counts: Counts) -> (&AtomicU32, u32) {
-        match counts {
-            Counts::Surfaces => (&self.surfaces, self.most_surfaces),
-            Counts::Files => (&self.files, self.most_files),
-        }
-    }
-
-    fn is_too_much(&self, counts: Counts) -> bool {
-        let (held, most) = self.known(counts);
-
-        held.load(Ordering::Relaxed) > most
+        Self::up_to(Counts::ALL.map(|counts| counts.most() * programs))
     }
 }
 
 impl Counted {
-    fn one(tally: &Arc<Tally>, counts: Counts) -> Self {
-        tally.known(counts).0.fetch_add(1, Ordering::Relaxed);
-
+    fn nothing_yet(tally: &Arc<Tally>, counts: Counts) -> Self {
         Self {
             tally: Arc::clone(tally),
             counts,
+            amount: 0,
         }
+    }
+
+    pub fn grow(&mut self, by: u32) {
+        self.amount += by;
+        self.tally.held[self.counts as usize].fetch_add(by, Ordering::Relaxed);
+    }
+
+    pub fn is_too_much(&self) -> bool {
+        let at = self.counts as usize;
+
+        self.tally.held[at].load(Ordering::Relaxed) > self.tally.most[at]
+    }
+}
+
+impl Clone for Counted {
+    fn clone(&self) -> Self {
+        let mut counted = Self::nothing_yet(&self.tally, self.counts);
+
+        counted.grow(self.amount);
+        counted
     }
 }
 
 impl Drop for Counted {
     fn drop(&mut self) {
-        self.tally
-            .known(self.counts)
-            .0
-            .fetch_sub(1, Ordering::Relaxed);
+        self.tally.held[self.counts as usize].fetch_sub(self.amount, Ordering::Relaxed);
     }
 }
 
 impl Shell {
     pub(super) fn count(&self, made: &impl Resource, counts: Counts) -> Option<Counted> {
+        self.count_as(made, counts, 1)
+    }
+
+    pub(super) fn count_as(
+        &self,
+        made: &impl Resource,
+        counts: Counts,
+        amount: u32,
+    ) -> Option<Counted> {
         let client = made.client()?;
-
         let visitor = client.get_data::<Visitor>()?;
-        let counted = Counted::one(&visitor.tally, counts);
+        let mut counted = Counted::nothing_yet(&visitor.tally, counts);
 
-        if visitor.tally.is_too_much(counts) {
-            self.cut_off(made, "it holds more than a program may");
+        counted.grow(amount);
+
+        if counted.is_too_much() {
+            self.cut_off_for_holding_too_much(made);
         }
 
         Some(counted)
+    }
+
+    pub(super) fn cut_off_for_holding_too_much(&self, made: &impl Resource) {
+        self.cut_off(made, MORE_THAN_IT_MAY);
     }
 
     pub(super) fn cut_off(&self, made: &impl Resource, why: &str) {

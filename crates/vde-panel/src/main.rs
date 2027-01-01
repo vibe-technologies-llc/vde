@@ -7,6 +7,7 @@ mod emblems;
 mod error;
 mod faces;
 mod flight;
+mod hearing;
 mod hung;
 mod keeping;
 mod knobs;

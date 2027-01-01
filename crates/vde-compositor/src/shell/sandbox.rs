@@ -19,7 +19,10 @@ use wayland_protocols::wp::security_context::v1::server::{
 };
 use wayland_server::{Client, DataInit, Dispatch, DisplayHandle, Resource, backend::ClientData};
 
-use super::{Shell, tally::Tally};
+use super::{
+    Shell,
+    tally::{Counted, Counts, Tally},
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Guest {
@@ -44,6 +47,7 @@ pub struct Gate {
     listener: UnixListener,
     until: OwnedFd,
     program: Option<String>,
+    _counted: Option<Counted>,
 }
 
 #[derive(Debug, Default)]
@@ -127,6 +131,7 @@ impl Gate {
             listener,
             until,
             program: None,
+            _counted: None,
         })
     }
 
@@ -164,7 +169,7 @@ impl Shell {
 
 impl Dispatch<WpSecurityContextManagerV1, ()> for Shell {
     fn request(
-        _: &mut Self,
+        shell: &mut Self,
         _: &Client,
         raw: &WpSecurityContextManagerV1,
         request: wp_security_context_manager_v1::Request,
@@ -178,7 +183,10 @@ impl Dispatch<WpSecurityContextManagerV1, ()> for Shell {
             close_fd,
         } = request
         {
-            let gate = Gate::over(listen_fd, close_fd);
+            let gate = Gate::over(listen_fd, close_fd).map(|gate| Gate {
+                _counted: shell.count(raw, Counts::Doors),
+                ..gate
+            });
             let is_one = gate.is_some();
             let stage = Stage::Told(Said::default(), gate);
 

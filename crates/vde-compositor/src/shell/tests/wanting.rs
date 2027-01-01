@@ -1,17 +1,21 @@
 use vde_config::{Permitted, Power, Powers, Strangers};
 use vde_protocol::client::{vde_captures_v1::VdeCapturesV1, vde_shell_v1::VdeShellV1};
-use wayland_client::protocol::wl_seat::WlSeat;
+use wayland_client::protocol::{wl_pointer::ButtonState, wl_seat::WlSeat};
 use wayland_protocols::ext::{
     data_control::v1::client::ext_data_control_manager_v1::ExtDataControlManagerV1,
     foreign_toplevel_list::v1::client::ext_foreign_toplevel_list_v1::ExtForeignToplevelListV1,
 };
-use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1::Layer;
+use wayland_protocols_wlr::{
+    layer_shell::v1::client::zwlr_layer_shell_v1::Layer,
+    virtual_pointer::v1::client::zwlr_virtual_pointer_manager_v1::ZwlrVirtualPointerManagerV1,
+};
 
 use super::{
-    Desk, Guest, LETTER, Program, Typed,
+    Desk, Guest, LEFT, LETTER, Program, Typed,
     layer::Layered,
     leaves::Told,
-    parts::PART,
+    locking::{Locked, lock_with, shown},
+    parts::{PART, overlay},
     writing::{keymap_of, strikes, types_keymap},
 };
 use crate::shell::Visitor;
@@ -243,44 +247,162 @@ fn what_is_copied_before_the_answer_is_kept_for_it() {
 }
 
 #[test]
-fn a_request_that_cannot_wait_is_refused_and_a_yes_holds_for_the_next_try() {
+fn what_was_copied_before_the_answer_and_is_gone_by_then_takes_the_place_of_nothing() {
     let (mut desk, mut keeper) = asking();
-    let mut window = desk.enter();
+    let mut giver = bar(&mut desk);
     let mut program = bar(&mut desk);
+    let copies = |program: &Program| {
+        let manager = program.global::<ExtDataControlManagerV1>();
+        let device = manager.get_data_device(&program.global::<WlSeat>(), &program.handle, ());
+        let source = manager.create_data_source(&program.handle, ());
 
-    let _seat = window.seat();
-    let _pane = window.opened(&mut desk, 100, 100);
-    let keymap = keymap_of(&window);
-    let typed = |window: &Program| {
-        window
-            .heard
-            .typed
-            .iter()
-            .filter(|typed| matches!(typed, Typed::Key { .. }))
-            .count()
+        source.offer("text/plain".to_owned());
+        device.set_selection(Some(&source));
+        source
     };
 
-    let refused = program.virtual_keyboard();
+    let _kept = copies(&giver);
 
-    types_keymap(&refused, &keymap);
-    strikes(&refused, LETTER);
+    desk.talk(&mut giver);
+    keeper.answers(&mut desk, WHILE_IT_RUNS);
+    desk.talk(&mut giver);
+
+    let gone = copies(&program);
+
+    gone.destroy();
     desk.talk(&mut program);
-    desk.talk(&mut window);
+    keeper.answers(&mut desk, WHILE_IT_RUNS);
+    desk.talk(&mut program);
+    desk.talk(&mut giver);
 
-    assert_eq!(typed(&window), 0);
+    assert!(!giver.heard.is_cancelled);
+}
+
+#[test]
+fn a_request_that_cannot_wait_is_refused_and_a_yes_holds_for_the_next_try() {
+    let (mut desk, mut keeper) = asking();
+    let mut program = bar(&mut desk);
+
+    let presses = |desk: &mut Desk, program: &mut Program| {
+        let pointer = program
+            .global::<ZwlrVirtualPointerManagerV1>()
+            .create_virtual_pointer(None, &program.handle, ());
+
+        pointer.button(1, LEFT.into(), ButtonState::Pressed);
+        pointer.frame();
+        desk.talk(program);
+    };
+
+    presses(&mut desk, &mut program);
+
+    assert!(!desk.shell.seat.is_pressed());
     assert_eq!(keeper.wanted(&mut desk), [(1, Power::Typing)]);
 
     keeper.answers(&mut desk, ONCE);
+    presses(&mut desk, &mut program);
 
-    let given = program.virtual_keyboard();
-
-    types_keymap(&given, &keymap);
-    strikes(&given, LETTER);
-    desk.talk(&mut program);
-    desk.talk(&mut window);
-
-    assert_eq!(typed(&window), 2);
+    assert!(desk.shell.seat.is_pressed());
     assert_eq!(keeper.wanted(&mut desk).len(), 1);
+}
+
+fn letters(window: &Program) -> usize {
+    window
+        .heard
+        .typed
+        .iter()
+        .filter(|typed| matches!(typed, Typed::Key { .. }))
+        .count()
+}
+
+#[test]
+fn what_was_typed_before_the_answer_arrives_once_the_question_is_gone() {
+    for (span, arrive) in [(ONCE, 2), (NO, 0)] {
+        let (mut desk, mut keeper) = asking();
+        let mut window = desk.enter();
+        let mut program = bar(&mut desk);
+
+        let _seat = window.seat();
+        let _pane = window.opened(&mut desk, 100, 100);
+        let keyboard = program.virtual_keyboard();
+
+        types_keymap(&keyboard, &keymap_of(&window));
+        strikes(&keyboard, LETTER);
+        desk.talk(&mut program);
+
+        assert_eq!(keeper.wanted(&mut desk), [(1, Power::Typing)]);
+
+        desk.shell
+            .offers(saying(Strangers::Asked, &[(Power::Windows, true)]));
+
+        let question = keeper.program.shown_part(&mut desk, overlay);
+
+        keeper.program.asks_on(&question.surface);
+        keeper.answers(&mut desk, span);
+        desk.talk(&mut window);
+
+        assert_eq!(letters(&window), 0);
+
+        question.raw.destroy();
+        desk.talk(&mut keeper.program);
+        desk.talk(&mut window);
+
+        assert_eq!(letters(&window), arrive);
+
+        strikes(&keyboard, LETTER);
+        desk.talk(&mut program);
+        desk.talk(&mut window);
+
+        assert_eq!(letters(&window), 2 * arrive);
+    }
+}
+
+#[test]
+fn a_lock_waits_with_its_surfaces_until_the_person_said_yes() {
+    let (mut desk, mut keeper) = asking();
+    let mut program = bar(&mut desk);
+
+    let _lock = lock_with(&mut program, &mut desk);
+
+    assert_eq!(program.heard.locks, []);
+    assert_eq!(keeper.wanted(&mut desk), [(1, Power::Lock)]);
+    assert!(!desk.shell.is_locked());
+
+    keeper.answers(&mut desk, ONCE);
+    desk.talk(&mut program);
+
+    assert!(desk.shell.is_locked());
+    assert_eq!(sizes(&program), [(1000, 800)]);
+
+    shown(&mut desk);
+    desk.talk(&mut program);
+
+    assert_eq!(program.heard.locks, [Locked::Covered]);
+}
+
+#[test]
+fn a_lock_that_was_refused_or_taken_back_locks_nothing() {
+    let (mut desk, mut keeper) = asking();
+    let mut program = bar(&mut desk);
+
+    let _lock = lock_with(&mut program, &mut desk);
+
+    keeper.answers(&mut desk, NO);
+    desk.talk(&mut program);
+
+    assert_eq!(program.heard.locks, [Locked::Finished]);
+    assert_eq!(sizes(&program), []);
+
+    let mut again = bar(&mut desk);
+
+    let (lock, _surface, cover) = lock_with(&mut again, &mut desk);
+
+    cover.destroy();
+    lock.destroy();
+    desk.talk(&mut again);
+    keeper.answers(&mut desk, ONCE);
+    desk.talk(&mut again);
+
+    assert!(!desk.shell.is_locked());
 }
 
 fn uses(keeper: &mut Keeper, desk: &mut Desk) -> Vec<String> {

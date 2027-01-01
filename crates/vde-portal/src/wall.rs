@@ -12,7 +12,11 @@ use vde_core::path_of;
 use vde_work::{Asked, Leave};
 use zbus::{ObjectServer, OwnedObjectPath};
 
-use crate::{files::free_name, service::done_in_turn, words};
+use crate::{
+    files::{self, Options, free_name},
+    service::done_in_turn,
+    words,
+};
 
 const LARGEST_PICTURE: u64 = 256 << 20;
 
@@ -42,6 +46,10 @@ pub fn picture_at(address: &str) -> Result<PathBuf, Unhung> {
 
     opened(&picture)?;
     Ok(picture)
+}
+
+pub fn is_allowed_already(options: &Options) -> bool {
+    !files::said::<bool>(options, "show-preview").unwrap_or(false)
 }
 
 pub fn is_wanted(program: &str, picture: &Path, asked: &Asked) -> Result<bool, Unhung> {
@@ -153,10 +161,12 @@ mod tests {
         time::Duration,
     };
 
-    use zbus::{Connection, Guid, OwnedObjectPath, block_on, connection::Builder};
+    use zbus::{Connection, Guid, OwnedObjectPath, OwnedVariant, block_on, connection::Builder};
 
-    use super::{LARGEST_PICTURE, Unhung, kept_in, kept_once_wanted, picture_at};
-    use crate::service::done_in_turn;
+    use super::{
+        LARGEST_PICTURE, Unhung, is_allowed_already, kept_in, kept_once_wanted, picture_at,
+    };
+    use crate::{files::Options, service::done_in_turn};
 
     fn connected() -> (Connection, Connection) {
         let (ours, theirs) = UnixStream::pair().unwrap();
@@ -186,6 +196,16 @@ mod tests {
 
         fs::remove_dir_all(folder).unwrap();
         fs::remove_file(picture).unwrap();
+    }
+
+    #[test]
+    fn a_picture_is_asked_about_only_where_the_portal_left_that_to_us() {
+        let wanting =
+            |shown: bool| Options::from([("show-preview".to_owned(), OwnedVariant::from(shown))]);
+
+        assert!(is_allowed_already(&Options::new()));
+        assert!(is_allowed_already(&wanting(false)));
+        assert!(!is_allowed_already(&wanting(true)));
     }
 
     #[test]

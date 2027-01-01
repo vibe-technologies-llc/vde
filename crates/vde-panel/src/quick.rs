@@ -979,8 +979,8 @@ mod tests {
                 .iter()
                 .map(|program| Listener {
                     program: (*program).to_owned(),
-                    icon: None,
                     input: 10,
+                    ..Listener::default()
                 })
                 .collect(),
             ..Sound::default()

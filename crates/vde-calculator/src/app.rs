@@ -11,8 +11,8 @@ use vde_dates::Dates;
 use vde_programs::own_icons;
 use vde_sums::{Angles, Answer, DecimalMark, Grouping, Room, Ways};
 use vde_toolkit::{
-    About, Alone, App, AskedAgain, Command, Desk, Element, Heeded, Input, Keys, Leaf, OwnAsked,
-    OwnSettings, Post, Resting, TitleButton, Tone,
+    About, Alone, App, AskedAgain, Command, Desk, Element, Fitted, Heeded, Input, Keys, Leaf,
+    OwnAsked, OwnSettings, Post, Resting, TitleButton, Tone,
     config::Settings,
     own_name,
     sheet::Change,
@@ -23,7 +23,7 @@ use vde_words::{Numbers, common};
 use crate::{
     error::Error,
     kept::{self, Choices, Kept},
-    programmer::{self, Base},
+    programmer::{self, Base, is_of_a_number},
     sheet::{Book, Reading, Step, Sum, Written},
     units::{CATEGORIES, Category},
     view, words,
@@ -497,13 +497,6 @@ impl Calculator {
         }
     }
 
-    fn typed(&self) -> &str {
-        match self.mode {
-            Mode::Sheet | Mode::Programmer => self.book().line(),
-            Mode::Units => &self.choices.amount,
-        }
-    }
-
     fn writes(&mut self, text: impl Into<String>, desk: &mut Desk<Message>) {
         self.sought = None;
         self.is_second = false;
@@ -511,36 +504,28 @@ impl Calculator {
         desk.give_the_keys_to_a_field(self.field());
     }
 
-    fn writes_a_digit(&mut self, digit: &str, desk: &mut Desk<Message>) {
-        let goes_on = self
-            .typed()
-            .ends_with(|last: char| last.is_alphanumeric() || last == '_');
+    fn writes_what_fits(
+        &mut self,
+        fits: impl FnOnce(&str, &str) -> Fitted + 'static,
+        desk: &mut Desk<Message>,
+    ) {
+        self.sought = None;
+        self.is_second = false;
+        desk.write_fitted(self.field(), fits);
+        desk.give_the_keys_to_a_field(self.field());
+    }
 
-        let begins_with = if self.mode == Mode::Programmer && !goes_on {
+    fn writes_a_digit(&mut self, digit: &'static str, desk: &mut Desk<Message>) {
+        let begins_with = if self.mode == Mode::Programmer {
             self.choices.base.begins_with()
         } else {
             ""
         };
 
-        self.writes(format!("{begins_with}{digit}"), desk);
-    }
-
-    fn writes_a_bracket(&mut self, desk: &mut Desk<Message>) {
-        let typed = self.typed();
-        let count = |bracket| typed.matches(bracket).count();
-
-        let is_closed = count('(') <= count(')');
-        let ends_a_number = typed
-            .trim_end()
-            .ends_with(|last: char| last.is_alphanumeric() || matches!(last, ')' | '%' | '!'));
-
-        let bracket = if is_closed || !ends_a_number {
-            "("
-        } else {
-            ")"
-        };
-
-        self.writes(bracket, desk);
+        self.writes_what_fits(
+            move |before, after| digit_between(before, after, digit, begins_with),
+            desk,
+        );
     }
 
     fn clears_the_line(&mut self, desk: &mut Desk<Message>) {
@@ -872,7 +857,7 @@ impl Calculator {
             Message::Writes(text) => self.writes_after_an_answer(text, desk),
 
             Message::Digit(digit) => self.writes_a_digit(digit, desk),
-            Message::WritesABracket => self.writes_a_bracket(desk),
+            Message::WritesABracket => self.writes_what_fits(bracket_between, desk),
             Message::ClearsTheLine => self.clears_the_line(desk),
 
             Message::TogglesTheKeys => {
@@ -1315,6 +1300,44 @@ fn ways_of(numbers: &Numbers, written: Written) -> Ways {
             whole: 21,
         },
         word,
+    }
+}
+
+fn digit_between(before: &str, after: &str, digit: &str, begins_with: &str) -> Fitted {
+    let skips = programmer::left_of_a_beginning(before, after);
+    let goes_on = skips > 0
+        || before.ends_with(is_of_a_number)
+        || after.starts_with(|next: char| next.is_ascii_digit());
+
+    Fitted {
+        skips,
+        text: if goes_on {
+            digit.to_owned()
+        } else {
+            format!("{begins_with}{digit}")
+        },
+    }
+}
+
+fn bracket_between(before: &str, after: &str) -> Fitted {
+    let opened = |text: &str| text.matches('(').count();
+    let closed = |text: &str| text.matches(')').count();
+
+    let waits_to_be_closed = opened(before) > closed(before)
+        && opened(before) + opened(after) > closed(before) + closed(after);
+    let ends_a_number = before
+        .trim_end()
+        .ends_with(|last: char| last.is_alphanumeric() || matches!(last, ')' | '%' | '!'));
+
+    let bracket = if waits_to_be_closed && ends_a_number {
+        ")"
+    } else {
+        "("
+    };
+
+    Fitted {
+        skips: 0,
+        text: bracket.to_owned(),
     }
 }
 

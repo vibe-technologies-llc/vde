@@ -1,6 +1,6 @@
 use std::{
     fs::{self, File, OpenOptions},
-    io::Read,
+    io::{self, Read},
     os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::{Component, Path, PathBuf},
 };
@@ -10,6 +10,8 @@ use rustix::fs::OFlags;
 pub const FLATPAK: &str = "flatpak:";
 pub const APP_IMAGE: &str = "appimage:";
 pub const SCRIPT: &str = "script:";
+const MOUNTS: &str = "mounts:";
+const PROCESS: &str = "process:";
 
 pub fn of_a_process(process: u32) -> Option<String> {
     let sandbox = told_plainly(Path::new(&format!("/proc/{process}/root/.flatpak-info")))
@@ -27,6 +29,27 @@ pub fn of_a_process(process: u32) -> Option<String> {
             Some(named(&program))
         }
     })
+}
+
+pub fn sandbox_of(process: u32) -> Option<String> {
+    const SPEAKS_FOR_A_SANDBOX: &str = "xdg-dbus-proxy";
+
+    let told = PathBuf::from(format!("/proc/{process}"));
+
+    if let Some(flatpak) =
+        told_plainly(&told.join("root/.flatpak-info")).and_then(|about| flatpak_in(&about))
+    {
+        return Some(flatpak);
+    }
+
+    let speaks_for_another = fs::read_link(told.join("exe"))
+        .is_ok_and(|program| Path::new(&named(&program)).ends_with(SPEAKS_FOR_A_SANDBOX));
+
+    match (mounts_of(&told), mounts_of(Path::new("/proc/self"))) {
+        (Ok(theirs), Ok(ours)) if theirs == ours && !speaks_for_another => None,
+        (Ok(theirs), Ok(ours)) if theirs != ours => Some(format!("{MOUNTS}{theirs}")),
+        _ => Some(format!("{PROCESS}{process}")),
+    }
 }
 
 fn told_plainly(path: &Path) -> Option<String> {
@@ -159,10 +182,12 @@ fn is_where_the_portal_is_installed(program: &Path) -> bool {
 }
 
 fn is_in_our_mounts(told: &Path) -> bool {
-    let mounts = |told: &Path| fs::metadata(told.join("ns/mnt")).map(|mounts| mounts.ino());
+    mounts_of(told)
+        .is_ok_and(|theirs| mounts_of(Path::new("/proc/self")).is_ok_and(|ours| ours == theirs))
+}
 
-    mounts(told)
-        .is_ok_and(|theirs| mounts(Path::new("/proc/self")).is_ok_and(|ours| ours == theirs))
+fn mounts_of(told: &Path) -> io::Result<u64> {
+    fs::metadata(told.join("ns/mnt")).map(|mounts| mounts.ino())
 }
 
 fn flatpak_in(about: &str) -> Option<String> {
@@ -296,8 +321,8 @@ mod tests {
 
     use super::{
         flatpak_in, is_an_interpreter, is_in_our_mounts, is_the_portal,
-        is_where_the_portal_is_installed, named, of_a_command, of_a_process, script_in,
-        told_plainly,
+        is_where_the_portal_is_installed, mounts_of, named, of_a_command, of_a_process, sandbox_of,
+        script_in, told_plainly,
     };
 
     fn once_it_runs(mut child: Child, program: &str) -> Child {
@@ -439,6 +464,59 @@ mod tests {
 
         assert!(is_in_our_mounts(Path::new(&ours)));
         assert!(!is_in_our_mounts(Path::new("/proc/0")));
+    }
+
+    #[test]
+    fn a_program_among_our_mounts_is_in_no_sandbox_and_one_that_is_gone_is_by_itself() {
+        assert_eq!(sandbox_of(std::process::id()), None);
+        assert_eq!(sandbox_of(0), Some("process:0".to_owned()));
+    }
+
+    #[test]
+    fn what_speaks_for_a_sandbox_is_taken_for_one() {
+        let folder = std::env::temp_dir().join(format!("vde-kin-proxy-{}", std::process::id()));
+        let proxy = folder.join("xdg-dbus-proxy");
+
+        fs::create_dir_all(&folder).unwrap();
+        fs::copy(fs::canonicalize("/bin/sh").unwrap(), &proxy).unwrap();
+
+        let child = Command::new(&proxy)
+            .args(["-c", "read answer"])
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut child = once_it_runs(child, proxy.to_str().unwrap());
+
+        let sandbox = sandbox_of(child.id());
+
+        child.kill().unwrap();
+        child.wait().unwrap();
+        fs::remove_dir_all(folder).unwrap();
+
+        assert_eq!(sandbox, Some(format!("process:{}", child.id())));
+    }
+
+    #[test]
+    #[ignore = "needs unshare with user namespaces"]
+    fn a_sandbox_of_any_maker_is_known_by_its_mounts() {
+        let shell = fs::canonicalize("/bin/sh").unwrap();
+        let child = Command::new("unshare")
+            .args(["--user", "--map-root-user", "--mount"])
+            .arg(&shell)
+            .args(["-c", "read answer"])
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+
+        let mut child = once_it_runs(child, shell.to_str().unwrap());
+
+        let mounts = mounts_of(Path::new(&format!("/proc/{}", child.id()))).unwrap();
+        let sandbox = sandbox_of(child.id());
+
+        child.kill().unwrap();
+        child.wait().unwrap();
+
+        assert_eq!(sandbox, Some(format!("mounts:{mounts}")));
     }
 
     #[test]

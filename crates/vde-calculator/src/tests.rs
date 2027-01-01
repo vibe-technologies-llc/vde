@@ -274,6 +274,97 @@ fn a_key_of_the_tray_writes_and_erases_where_the_cursor_is() {
 }
 
 #[test]
+fn a_digit_of_a_programmer_goes_by_what_stands_around_the_cursor() {
+    let mut window = Window::open();
+
+    window.strikes(Key::Letter('3'), Modifiers::CONTROL);
+    window.types("0x2 + 0x3");
+    window.presses(Key::Home);
+    window.says(Message::Digit("1"));
+
+    assert_eq!(window.line(), "0x12 + 0x3");
+
+    window.says(Message::Digit("F"));
+
+    assert_eq!(window.line(), "0x1F2 + 0x3");
+
+    window.presses(Key::End);
+
+    for _ in 0..3 {
+        window.presses(Key::Backspace);
+    }
+
+    window.presses(Key::Home);
+
+    for _ in 0..5 {
+        window.presses(Key::Right);
+    }
+
+    window.says(Message::Writes(" & "));
+    window.says(Message::Digit("7"));
+
+    assert_eq!(window.line(), "0x1F2 & 0x7 + ");
+
+    window.presses(Key::Home);
+    window.presses(Key::Right);
+    window.says(Message::Digit("8"));
+
+    assert_eq!(window.line(), "0x81F2 & 0x7 + ");
+}
+
+#[test]
+fn a_digit_before_a_number_without_a_base_makes_it_longer() {
+    let mut window = Window::open();
+
+    window.strikes(Key::Letter('3'), Modifiers::CONTROL);
+    window.types("200");
+    window.presses(Key::Home);
+    window.says(Message::Digit("1"));
+
+    assert_eq!(window.line(), "1200");
+}
+
+#[test]
+fn what_is_selected_is_replaced_by_a_digit_that_goes_by_what_is_left() {
+    let mut window = Window::open();
+
+    window.strikes(Key::Letter('3'), Modifiers::CONTROL);
+    window.types("12+0x3");
+    window.presses(Key::Home);
+
+    for _ in 0..3 {
+        window.strikes(Key::Right, Modifiers::SHIFT);
+    }
+
+    window.says(Message::Digit("A"));
+
+    assert_eq!(window.line(), "0xA3");
+}
+
+#[test]
+fn a_bracket_is_closed_only_where_one_is_open_before_the_cursor() {
+    let mut window = Window::open();
+
+    window.types("3");
+    window.presses(Key::Home);
+    window.says(Message::WritesABracket);
+    window.says(Message::WritesABracket);
+
+    assert_eq!(window.line(), "((3");
+
+    window.presses(Key::End);
+    window.says(Message::WritesABracket);
+    window.says(Message::WritesABracket);
+
+    assert_eq!(window.line(), "((3))");
+
+    window.presses(Key::Left);
+    window.says(Message::WritesABracket);
+
+    assert_eq!(window.line(), "((3)()");
+}
+
+#[test]
 fn angles_are_read_as_the_toggle_says() {
     let mut window = Window::open();
 

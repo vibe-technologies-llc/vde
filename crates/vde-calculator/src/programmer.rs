@@ -44,6 +44,28 @@ impl Base {
     }
 }
 
+pub fn is_of_a_number(letter: char) -> bool {
+    letter.is_alphanumeric() || letter == '_'
+}
+
+pub fn left_of_a_beginning(before: &str, after: &str) -> usize {
+    Base::ALL
+        .into_iter()
+        .map(Base::begins_with)
+        .flat_map(|beginning| (0..beginning.len()).map(|passed| beginning.split_at(passed)))
+        .find(|(passed, left)| {
+            let begins_here = before
+                .strip_suffix(passed)
+                .is_some_and(|earlier| !earlier.ends_with(is_of_a_number));
+
+            begins_here
+                && after
+                    .get(..left.len())
+                    .is_some_and(|next| next.eq_ignore_ascii_case(left))
+        })
+        .map_or(0, |(_, left)| left.len())
+}
+
 pub fn value_of(pattern: u64, word: Word) -> i128 {
     let value = i128::from(pattern);
 

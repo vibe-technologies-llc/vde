@@ -551,7 +551,7 @@ mod tests {
     };
 
     fn parts_by(steps: Vec<(bool, Rect)>) -> Vec<Blurred> {
-        Blurring::Within(Region { steps }).parts(SIZE)
+        Blurring::Within(Region::from(steps)).parts(SIZE)
     }
 
     fn parts(areas: &[Rect]) -> Vec<Blurred> {

@@ -58,6 +58,7 @@ pub(crate) enum Piece {
 pub(crate) struct Hearing {
     pub pieces: Vec<Piece>,
     pub labels: HashMap<u64, Label>,
+    pub below: Option<Box<Self>>,
     flushed: usize,
 }
 
@@ -307,18 +308,21 @@ impl Hearing {
         self.pieces.push(Piece::Close);
     }
 
-    pub fn lies_over(&mut self, below: Self, count_of_below: usize) {
+    pub fn lies_over(&mut self, mut below: Self, count_of_below: usize) {
+        below.catch_up(count_of_below);
+        self.flushed += count_of_below;
+
         for piece in &mut self.pieces {
             if let Piece::Target(place) = piece {
                 *place += count_of_below;
             }
         }
 
-        self.pieces.splice(0..0, below.pieces);
-
-        for (who, label) in below.labels {
-            self.labels.entry(who).or_insert(label);
+        for (who, label) in &below.labels {
+            self.labels.entry(*who).or_insert_with(|| label.clone());
         }
+
+        self.below = Some(Box::new(below));
     }
 }
 
@@ -360,6 +364,18 @@ impl Built {
     pub fn holding(mut self, child: Option<Self>) -> Self {
         self.children.extend(child);
         self
+    }
+
+    pub fn is_shrunk_by(&mut self, factor: f32) {
+        self.node.bounds = shrunk(self.node.bounds, factor);
+
+        for row in self.node.written.iter_mut().flat_map(|all| &mut all.seen) {
+            row.scaled(1.0 / factor);
+        }
+
+        self.children
+            .iter_mut()
+            .for_each(|child| child.is_shrunk_by(factor));
     }
 
     pub fn is_made_inert(&mut self) {
@@ -444,6 +460,17 @@ pub(crate) fn bounds_of(rect: Rect) -> Bounds {
         y: rect.y.round() as i32,
         width: rect.width.round() as i32,
         height: rect.height.round() as i32,
+    }
+}
+
+pub(crate) fn shrunk(bounds: Bounds, factor: f32) -> Bounds {
+    let length = |pixels: i32| (pixels as f32 / factor).round() as i32;
+
+    Bounds {
+        x: length(bounds.x),
+        y: length(bounds.y),
+        width: length(bounds.width),
+        height: length(bounds.height),
     }
 }
 

@@ -1,12 +1,12 @@
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     sync::Arc,
     thread,
     time::Duration,
 };
 
 use parking_lot::Mutex;
-use vde_config::{AskedFor, Bindings, Settings};
+use vde_config::{AskedFor, Bindings, GlobalShortcuts as Permitted, Settings};
 use vde_core::Chord;
 use vde_wayland::{AskedKey, AskedKeys, Listening};
 use vde_work::{Asked, ToStrike, WantsKeys};
@@ -34,9 +34,16 @@ struct Session {
     ids: Vec<String>,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Given {
+    keys: Bindings,
+    may: Permitted,
+}
+
 #[derive(Debug, Default)]
 struct Heard {
     sessions: HashMap<String, Session>,
+    refused: BTreeSet<String>,
     listening: Option<Listening>,
     is_heard: bool,
 }
@@ -58,7 +65,47 @@ enum NotGiven {
     NotKept(#[from] vde_config::Error),
 }
 
+impl From<&Settings> for Given {
+    fn from(settings: &Settings) -> Self {
+        Self {
+            keys: settings.keys.clone(),
+            may: settings.global_shortcuts.clone(),
+        }
+    }
+}
+
+impl Given {
+    fn to(&self, program: &str) -> Option<&Known> {
+        self.keys
+            .asked
+            .get(program)
+            .filter(|_| self.may.programs.get(program) != Some(&false))
+    }
+}
+
 impl Heard {
+    fn settles(&mut self, may: &Permitted) {
+        let refused: BTreeSet<String> = may
+            .programs
+            .iter()
+            .filter(|(_, may)| !**may)
+            .map(|(program, _)| program.clone())
+            .collect();
+
+        if refused == self.refused {
+            return;
+        }
+
+        if let Some(listening) = &self.listening {
+            for program in refused.difference(&self.refused) {
+                listening.listens_no_more(program);
+            }
+        }
+
+        self.refused = refused;
+        self.listen();
+    }
+
     fn end(&mut self, session: &str) {
         let Some(ended) = self.sessions.remove(session) else {
             return;
@@ -79,7 +126,12 @@ impl Heard {
             return;
         };
 
-        for session in self.sessions.values() {
+        let may_hear = self
+            .sessions
+            .values()
+            .filter(|session| !self.refused.contains(&session.program));
+
+        for session in may_hear {
             for id in &session.ids {
                 listening.listens(&session.program, id);
             }
@@ -90,7 +142,9 @@ impl Heard {
         self.sessions
             .iter()
             .filter(|(_, session)| {
-                session.program == program && session.ids.iter().any(|known| known == id)
+                session.program == program
+                    && !self.refused.contains(program)
+                    && session.ids.iter().any(|known| known == id)
             })
             .map(|(name, _)| name.clone())
             .collect()
@@ -174,8 +228,10 @@ impl Keys {
         }
     }
 
-    pub fn changed(&self, before: &Bindings, after: &Bindings, bus: &Connection) {
-        if before.asked == after.asked {
+    pub fn changed(&self, before: &Given, after: &Given, bus: &Connection) {
+        self.0.lock().settles(&after.may);
+
+        if before.keys.asked == after.keys.asked && before.may == after.may {
             return;
         }
 
@@ -183,11 +239,8 @@ impl Keys {
         let nothing = Known::new();
 
         for (name, session) in sessions {
-            let of = |keys: &'_ Bindings| {
-                told(
-                    keys.asked.get(&session.program).unwrap_or(&nothing),
-                    &session.ids,
-                )
+            let of = |given: &'_ Given| {
+                told(given.to(&session.program).unwrap_or(&nothing), &session.ids)
             };
             let after = of(after);
 
@@ -342,11 +395,9 @@ impl GlobalShortcuts {
             return (Answered::Failed as u32, Results::new());
         };
         let known = smol::unblock(move || {
-            Settings::load()
-                .unwrap_or_default()
-                .keys
-                .asked
-                .remove(&program)
+            Given::from(&Settings::load().unwrap_or_default())
+                .to(&program)
+                .cloned()
                 .unwrap_or_default()
         })
         .await;
@@ -392,6 +443,12 @@ fn given_to(
     asked: &Asked,
 ) -> Result<Option<Known>, NotGiven> {
     let settings = Settings::load()?;
+    let may = settings.global_shortcuts.programs.get(program).copied();
+
+    if may == Some(false) {
+        return Ok(None);
+    }
+
     let mut known = settings
         .keys
         .asked
@@ -405,19 +462,18 @@ fn given_to(
         return Ok(Some(known));
     }
 
-    let wants = WantsKeys {
-        title: match name_of(program).as_str() {
-            "" => words::program_wants_keys().to_owned(),
-            name => words::named_wants_keys(name),
-        },
-        all: unknown.iter().map(|(_, wanted)| wanted.clone()).collect(),
-    };
-    let Some(given) = wants.put(asked)? else {
-        return Ok(None);
+    let keys = if may == Some(true) {
+        unknown.iter().map(|(_, wanted)| wanted.keys).collect()
+    } else {
+        let Some(given) = wanting(program, &unknown).put(asked)? else {
+            return Ok(None);
+        };
+
+        given.keys
     };
     let given: Known = unknown
         .into_iter()
-        .zip(given.keys)
+        .zip(keys)
         .map(|((id, ToStrike { about, .. }), keys)| (id, AskedFor { about, keys }))
         .collect();
 
@@ -428,6 +484,16 @@ fn given_to(
     })?;
     known.extend(given);
     Ok(Some(known))
+}
+
+fn wanting(program: &str, unknown: &[(String, ToStrike)]) -> WantsKeys {
+    WantsKeys {
+        title: match name_of(program).as_str() {
+            "" => words::program_wants_keys().to_owned(),
+            name => words::named_wants_keys(name),
+        },
+        all: unknown.iter().map(|(_, wanted)| wanted.clone()).collect(),
+    }
 }
 
 fn wished_for(
@@ -515,10 +581,10 @@ fn results_of(shortcuts: SentKeys) -> Results {
 mod tests {
     use std::collections::HashMap;
 
-    use vde_config::{AskedFor, Bindings};
+    use vde_config::{AskedFor, Bindings, Settings};
     use zbus::{OwnedVariant, Variant};
 
-    use super::{Heard, Known, Session, chord_of, told, wished_for};
+    use super::{Given, Heard, Known, Session, chord_of, told, wished_for};
     use crate::files::Options;
 
     fn wish(id: &str, about: &str, trigger: &str) -> (String, Options) {
@@ -596,6 +662,32 @@ mod tests {
         heard.end("/one");
 
         assert!(heard.that_hear("talk", "mute").is_empty());
+    }
+
+    #[test]
+    fn a_program_that_is_blocked_hears_no_keys_and_is_told_of_none_until_it_is_allowed() {
+        const TALK: &str = "org.example.Talk";
+
+        let mut settings = Settings::default();
+        let mut heard = Heard::default();
+
+        settings.keys.ask(TALK, "mute", AskedFor::default());
+        heard.sessions.insert(
+            "/one".to_owned(),
+            Session {
+                program: TALK.to_owned(),
+                ids: vec!["mute".to_owned()],
+            },
+        );
+
+        for (may, hears) in [(Some(false), false), (Some(true), true), (None, true)] {
+            settings.global_shortcuts.programs =
+                may.map(|may| (TALK.to_owned(), may)).into_iter().collect();
+            heard.settles(&settings.global_shortcuts);
+
+            assert_eq!(!heard.that_hear(TALK, "mute").is_empty(), hears, "{may:?}");
+            assert_eq!(Given::from(&settings).to(TALK).is_some(), hears, "{may:?}");
+        }
     }
 
     #[test]

@@ -36,6 +36,12 @@ impl Bytes for Arc<str> {
     }
 }
 
+impl Bytes for Arc<[u8]> {
+    fn as_bytes(&self) -> &[u8] {
+        self
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Bounds {
     pub most_bytes: usize,
@@ -524,7 +530,7 @@ mod tests {
         let (arrived, arriving) = channel();
         let source = Source::Pasted(Clipboard::Clipboard);
 
-        send(Arc::from(text.as_str()), into);
+        send(Arc::<str>::from(text.as_str()), into);
         receive(
             text_from(from),
             source,
@@ -561,7 +567,7 @@ mod tests {
         let (read, is_read) = channel();
         let source = Source::Dropped { x: 1, y: 2 };
 
-        send(Arc::from("file:///a/b\r\n"), into);
+        send(Arc::<str>::from("file:///a/b\r\n"), into);
         receive(
             Reading {
                 from,
@@ -598,7 +604,7 @@ mod tests {
             let are_cut = apart.map(|said| {
                 let (from, into) = pipe().unwrap();
 
-                send(Arc::from(said), into);
+                send(Arc::<str>::from(said), into);
                 from
             });
 
@@ -609,7 +615,7 @@ mod tests {
             };
             let source = Source::Pasted(Clipboard::Clipboard);
 
-            send(Arc::from(list), into);
+            send(Arc::<str>::from(list), into);
             receive(reading, source, arrived, Waker::new().unwrap(), |_| {});
 
             let arrived = arriving.recv_timeout(Duration::from_secs(10)).unwrap();
