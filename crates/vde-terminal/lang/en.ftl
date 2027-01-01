@@ -54,6 +54,25 @@ bell = Bell
 bell-about = Mark a tab when an app in it asks for attention
 ask-before-closing = Ask before closing
 ask-before-closing-about = When an app is still running
+keyboard-shortcuts = Keyboard shortcuts
+keyboard-shortcuts-about = Change keys for commands
+keys-changed =
+    { $count ->
+        [one] 1 changed
+       *[other] { $count } changed
+    }
+back = Back
+reset-all = Reset all
+keys-group-tabs = Tabs and windows
+keys-group-panes = Panes
+keys-group-prompts = Prompts and output
+keys-group-zoom = Text size
+keys-why-needed = This key is needed for typing. Combine it with Ctrl, Alt or Super.
+keys-why-shell = Ctrl with a letter is used by the shell. Add Shift or Alt.
+keys-taken-by-desktop = { $chord } is already used by the desktop.
+keys-taken-title = { $chord } is already in use
+keys-taken-body = It is assigned to “{ $what }”. Use it here instead?
+keys-use-here = Replace
 cancel = Cancel
 close-the-tab-asked = Close this tab?
 close-the-window-asked = Close this window?

@@ -1,5 +1,6 @@
 mod finding;
 mod keeping;
+mod keybinds;
 mod panes;
 mod reaching;
 mod settings;

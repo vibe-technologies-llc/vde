@@ -307,6 +307,11 @@ pub fn commands(terminals: &Terminals) -> Vec<Command<Message>> {
             Key::Letter('0'),
             Paning::EvenOut,
         ),
+        Command::new(
+            Icon::Plus,
+            words::move_to_new_tab(),
+            Message::Panes(Paning::MoveToATab(tab.focused())),
+        ),
     ]);
     commands
 }

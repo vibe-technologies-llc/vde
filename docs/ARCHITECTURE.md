@@ -2227,6 +2227,7 @@ up which are still there, their icons and their dates for the start screen and "
   before a file. What may run is never started: its folder is shown instead.
 - **The letters over links are cells** (`cells/labelled.rs`), so they stand where the text does. While they are shown, keys go to them and not to the program.
 - **Prompts are known by the marks of the shell** (`vde-pty/shells`). By them prompts are gone to, and the output of a command is selected and copied.
+- **Shortcuts of the terminal come from one list** (`keybinds.rs`) that holds each file name, group, label, command and usual chord together, and is shown under Keyboard shortcuts in the terminal's own settings. Keys without a modifier (save F-keys and usual non-letter chords), Ctrl with a letter alone, and keys held by the desktop are refused; a chord another terminal command holds asks before taking it over.
 
 ## Input
 

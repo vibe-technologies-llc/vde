@@ -4,7 +4,7 @@ mod offered;
 use std::rc::Rc;
 
 use vde_toolkit::{
-    Element, OwnAsked, Rows, TitleButton,
+    Element, OwnAsked, Rows, Setting, TitleButton,
     config::{self, TerminalCursor, TerminalRightClick},
     sheet::{Change, POINTS, Reach, Row, Sheet as Page},
     widgets::{Entry, Icon},
@@ -14,7 +14,7 @@ use vde_words::common;
 pub use self::offered::menu as menu_of;
 use crate::{
     app::{Message, Terminals},
-    keybinds::{self, Keys},
+    keybinds::{self, Keying, Keys},
     pane::Pane,
     paned,
     schemes::SCHEMES,
@@ -23,7 +23,11 @@ use crate::{
 
 pub fn of(terminals: &Terminals) -> Element<Message> {
     if terminals.own.is_in_front() {
-        return terminals.own.view(words::terminal(), settings);
+        return if terminals.shows_keys {
+            keybinds::page(terminals.own.now())
+        } else {
+            terminals.own.view(words::terminal(), settings)
+        };
     }
 
     paned::of(terminals)
@@ -284,6 +288,26 @@ fn behaviour(rows: &mut Rows<'_, Message>) -> Vec<Row<Message>> {
         .chain(another)
         .collect();
 
+    let changed = rows.sheet.now(|settings| &mut settings.terminal.keys).len();
+    let shortcuts_about = if changed == 0 {
+        words::keyboard_shortcuts_about().to_owned()
+    } else {
+        words::keys_changed(changed)
+    };
+    let shortcuts = Row::of(
+        words::keyboard_shortcuts(),
+        &shortcuts_about,
+        Element::setting(
+            words::keyboard_shortcuts(),
+            &shortcuts_about,
+            Setting::Press {
+                text: common::open().to_owned(),
+                means: Some(Message::Keys(Keying::Open)),
+            },
+            None,
+        ),
+    );
+
     vec![
         rows.sheet
             .drops(words::shell(), words::shell_about(), shells, |settings| {
@@ -307,6 +331,7 @@ fn behaviour(rows: &mut Rows<'_, Message>) -> Vec<Row<Message>> {
             words::ask_before_closing_about(),
             |settings| &mut settings.terminal.asks_before_closing,
         ),
+        shortcuts,
     ]
 }
 

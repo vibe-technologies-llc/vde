@@ -5,17 +5,22 @@ use std::{
     time::{Duration, Instant},
 };
 
-use vde_core::Modifiers;
+use vde_core::{Key, KeyEvent, Modifiers};
 use vde_picture::write_a_png;
 use vde_toolkit::{
-    GridAt, GridSaid, Offscreen, OwnAsked, config::Settings, render::Renderer, theme::Appearance,
-    widgets::Side,
+    GridAt, GridSaid, Offscreen, OwnAsked,
+    config::Settings,
+    render::Renderer,
+    theme::Appearance,
+    wayland::{Pointed, PointerButton},
+    widgets::{Shape, Side},
 };
 use vde_vt::Scroll;
 
 use crate::{
     app::{Find, Message, Paning, Reach, Terminals},
     asked::Start,
+    keybinds::Keying,
 };
 
 const INTO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/look/terminal");
@@ -126,4 +131,91 @@ fn the_terminal_is_drawn_to_be_looked_at() {
     drawn("settings", &Settings::default(), |window| {
         window.says(Message::Own(OwnAsked::Open));
     });
+}
+
+fn click_row(window: &mut Offscreen<Terminals>, label: &str) {
+    let shapes = window.shapes();
+    let label_y = shapes
+        .iter()
+        .find_map(|shape| match shape {
+            Shape::Text { y, text, .. } if text == label => Some(*y),
+            _ => None,
+        })
+        .unwrap();
+
+    let (x, y) = shapes
+        .iter()
+        .filter_map(|shape| match shape {
+            Shape::Text { x, y, .. } if (*y - label_y).abs() < 12.0 => Some((*x, *y)),
+            _ => None,
+        })
+        .max_by(|(a, _), (b, _)| a.total_cmp(b))
+        .unwrap();
+
+    let (x, y) = window.on_the_surface((x + 4.0, y + 6.0));
+
+    window.points(Pointed::Moved { x, y });
+    window.points(Pointed::Pressed {
+        button: PointerButton::Left,
+        at: 0,
+    });
+    window.points(Pointed::Released {
+        button: PointerButton::Left,
+    });
+}
+
+fn drawn_keys(name: &str, settings: &Settings, asked: impl FnOnce(&mut Offscreen<Terminals>)) {
+    fs::create_dir_all(INTO).unwrap();
+
+    let start = Start {
+        folder: None,
+        command: ["/bin/sh", "-c", "read word"].map(Into::into).to_vec(),
+        ..Start::default()
+    };
+    let renderer = Renderer::open_to_draw().unwrap();
+    let measure = Offscreen::<Terminals>::measure_of(&renderer, settings);
+
+    let mut window = Offscreen::of(Terminals::starting(start), settings, measure);
+
+    window.is_sized(760, 620);
+    window.says(Message::Own(OwnAsked::Open));
+    window.says(Message::Keys(Keying::Open));
+    asked(&mut window);
+
+    let pixels = window.pictured(&renderer).unwrap();
+    let into = Path::new(INTO).join(format!("{name}.png"));
+
+    write_a_png(&pixels, File::create(into).unwrap()).unwrap();
+}
+
+#[test]
+#[ignore = "draws pictures to look at"]
+fn the_keyboard_shortcuts_are_drawn_to_be_looked_at() {
+    let mut dark = Settings::default();
+
+    dark.terminal
+        .keys
+        .insert("copy".to_owned(), "ctrl+alt+c".parse().unwrap());
+    dark.terminal
+        .keys
+        .insert("select-output".to_owned(), "f9".parse().unwrap());
+
+    let light = Settings {
+        appearance: Appearance::Light,
+        ..dark.clone()
+    };
+
+    for (suffix, settings) in [("dark", &dark), ("light", &light)] {
+        drawn_keys(&format!("keys-list-{suffix}"), settings, |_| {});
+        drawn_keys(&format!("keys-waiting-{suffix}"), settings, |window| {
+            click_row(window, "Paste");
+        });
+        drawn_keys(&format!("keys-question-{suffix}"), settings, |window| {
+            click_row(window, "Copy");
+            window.types(&KeyEvent::pressed(
+                Key::Letter('v'),
+                Modifiers::CONTROL | Modifiers::SHIFT,
+            ));
+        });
+    }
 }

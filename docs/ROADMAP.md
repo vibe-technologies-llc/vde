@@ -251,7 +251,6 @@ the settings say so. For one in a sandbox it is a wall.
   remembers it for a while (`shell.rs`, `may_be_from_elsewhere`).
 - [M] `vde-terminal`: what is written told to screen readers, and the lines walked by their keys. A grid is an editor without text to them now.
   `vde-vt` has `ScreenAloud` and `LineAloud`. From vibeterm `aloud.rs`, `app/speaking.rs` and `vibeterm-ui/src/aloud.rs`.
-- [S] `vde-terminal`: other keys (`keys` of `[terminal]`) are heeded, but have no row in its settings.
 - [L] `vde-fetch`: a download manager that is measurably faster and safer than aria2, with a window that is pleasant to use.
   - Use: what the window still lacks: a speed limit for one download, a folder for each kind of file, the computer kept awake while something downloads, and the
     list of what runs over the button in the taskbar.
