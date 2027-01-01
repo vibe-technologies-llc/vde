@@ -7,11 +7,11 @@ use std::{
 use vde_core::Secret;
 use vde_password::{Checker, People};
 use vde_picture::write_a_png;
-use vde_status::{Scan, Slip, Touched};
+use vde_status::{KeyStands, Proves, Scan, Slip, Touched};
 use vde_toolkit::{Offscreen, config::Settings, render::Renderer, theme::Appearance};
 use vde_words::Language;
 
-use crate::{Finger, Lock, Message, Way};
+use crate::{Finger, Lock, Message, SecurityKeyWay, Way};
 
 const INTO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/h/pictures");
 
@@ -29,28 +29,23 @@ fn way() -> Way {
         is_being_checked: Arc::default(),
         wrong: Arc::default(),
         finger: Arc::new(Finger::new(None)),
+        security_key: Arc::new(SecurityKeyWay::new(None)),
     }
 }
 
-#[test]
-#[ignore = "draws with a graphics card and is looked at by a person"]
-fn the_lock_with_a_reader_is_drawn() {
+const LOOKS: [(&str, Appearance, Language); 4] = [
+    ("dark", Appearance::Dark, Language::English),
+    ("light", Appearance::Light, Language::English),
+    ("german", Appearance::Dark, Language::German),
+    ("arabic", Appearance::Dark, Language::Arabic),
+];
+
+fn drawn(states: &[(&str, Vec<Message>)]) {
     fs::create_dir_all(INTO).unwrap();
 
     let renderer = Renderer::open_to_draw().unwrap();
-    let states = [
-        ("touch", Touched::Listening(Scan::Press), ""),
-        ("again", Touched::Slipped(Slip::NotCentred), ""),
-        ("wrong", Touched::NotThatOne, ""),
-        ("given-up", Touched::GivenUp, "harbour"),
-    ];
 
-    for (look, appearance, language) in [
-        ("dark", Appearance::Dark, Language::English),
-        ("light", Appearance::Light, Language::English),
-        ("german", Appearance::Dark, Language::German),
-        ("arabic", Appearance::Dark, Language::Arabic),
-    ] {
+    for (look, appearance, language) in LOOKS {
         let settings = Settings {
             appearance,
             language: Some(language),
@@ -59,15 +54,14 @@ fn the_lock_with_a_reader_is_drawn() {
 
         vde_words::settle(settings.language);
 
-        for (state, touched, typed) in states {
+        for (state, said) in states {
             let measure = Offscreen::<Lock>::measure_of(&renderer, &settings);
             let mut window = Offscreen::of(Lock::new(way(), None), &settings, measure);
 
             window.is_sized(1280, 800);
-            window.says(Message::Finger(touched));
 
-            if !typed.is_empty() {
-                window.says(Message::Typed(Secret::of(typed)));
+            for message in said {
+                window.says(message.clone());
             }
 
             let pixels = window.pictured(&renderer).unwrap();
@@ -76,4 +70,46 @@ fn the_lock_with_a_reader_is_drawn() {
             write_a_png(&pixels, File::create(path).unwrap()).unwrap();
         }
     }
+}
+
+#[test]
+#[ignore = "draws with a graphics card and is looked at by a person"]
+fn the_lock_with_a_reader_is_drawn() {
+    let finger = |touched| vec![Message::Finger(touched)];
+
+    drawn(&[
+        ("touch", finger(Touched::Listening(Scan::Press))),
+        ("again", finger(Touched::Slipped(Slip::NotCentred))),
+        ("wrong", finger(Touched::NotThatOne)),
+        (
+            "given-up",
+            vec![
+                Message::Finger(Touched::GivenUp),
+                Message::Typed(Secret::of("harbour")),
+            ],
+        ),
+    ]);
+}
+
+#[test]
+#[ignore = "draws with a graphics card and is looked at by a person"]
+fn the_lock_with_a_security_key_is_drawn() {
+    let key = |stands| vec![Message::SecurityKey(stands)];
+    let chosen = |stands| vec![Message::SecurityKey(stands), Message::UsesTheKey];
+
+    drawn(&[
+        ("key-touch", key(KeyStands::Awaits(Proves::Touch))),
+        (
+            "key-and-reader",
+            vec![
+                Message::Finger(Touched::Listening(Scan::Press)),
+                Message::SecurityKey(KeyStands::Awaits(Proves::Touch)),
+            ],
+        ),
+        ("key-offered", key(KeyStands::WantsPin)),
+        ("key-pin", chosen(KeyStands::WantsPin)),
+        ("key-pin-wrong", chosen(KeyStands::WrongPin { left: 2 })),
+        ("key-plug-in-again", key(KeyStands::BlockedUntilReplugged)),
+        ("key-copy", key(KeyStands::MayBeACopy)),
+    ]);
 }

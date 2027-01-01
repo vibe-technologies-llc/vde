@@ -81,19 +81,15 @@ struct Watcher<T> {
 impl Keyholes {
     pub fn watched(
         &self,
-        kept: Vec<SecurityKey>,
+        kept: impl FnOnce() -> Vec<SecurityKey> + Send + 'static,
         told: impl Fn(KeyWink) + Send + 'static,
     ) -> Option<KeysWatching> {
-        if kept.is_empty() {
-            return None;
-        }
-
         let mail = Mail::new()
             .inspect_err(|errno| eprintln!("vde-status: keys are not listened for: {errno}"))
             .ok()?;
         let watcher = Watcher {
             keyholes: self.clone(),
-            kept,
+            kept: Vec::new(),
             told,
             mail: Arc::clone(&mail),
             changes: None,
@@ -108,7 +104,13 @@ impl Keyholes {
             faults: 0,
         };
 
-        thread::spawn(move || watcher.watch());
+        thread::spawn(move || {
+            let kept = kept();
+
+            if !kept.is_empty() {
+                Watcher { kept, ..watcher }.watch();
+            }
+        });
 
         Some(KeysWatching(mail))
     }

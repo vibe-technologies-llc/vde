@@ -22,3 +22,20 @@ finger-not-centred = Leg den Finger in die Mitte des Lesers
 finger-lift-first = Heb den Finger ab und versuch es dann noch einmal
 finger-not-that-one = Dieser Finger passt nicht
 finger-given-up = Zu viele Versuche mit dem Finger. Gib das Passwort ein
+or-touch-the-security-key = Oder den Sicherheitsschlüssel berühren
+or-a-finger-on-the-security-key = Oder den Finger auf den Sicherheitsschlüssel legen
+use-the-security-key = Sicherheitsschlüssel verwenden
+use-the-password = Passwort verwenden
+security-key-pin = PIN des Sicherheitsschlüssels
+touch-the-security-key = Berühre den Sicherheitsschlüssel
+security-key-pin-wrong = Falsche PIN
+security-key-pin-wrong-left =
+    { $left-count ->
+        [one] Falsche PIN. Noch ein Versuch
+       *[other] Falsche PIN. Noch { $left-count } Versuche
+    }
+security-key-finger-wrong = Dieser Finger passt nicht zum Sicherheitsschlüssel
+security-key-plug-in-again = Zu viele falsche PINs. Stecke den Sicherheitsschlüssel neu ein
+security-key-blocked = Der Sicherheitsschlüssel ist gesperrt. Gib das Passwort ein
+security-key-may-be-a-copy = Dieser Sicherheitsschlüssel ist vielleicht eine Kopie. Gib das Passwort ein
+security-key-not-believed = Der Sicherheitsschlüssel hat falsch geantwortet. Gib das Passwort ein

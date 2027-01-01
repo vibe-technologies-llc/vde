@@ -5,6 +5,7 @@ mod keyring;
 mod notice;
 #[cfg(test)]
 mod pictures;
+mod security_key;
 mod words;
 
 use std::{
@@ -22,11 +23,16 @@ use std::{
 use jiff::ZonedDateTime;
 use parking_lot::Mutex;
 use rustix::process::{DumpableBehavior, set_dumpable_behavior};
+use vde_config::state_file;
 use vde_core::{Chord, Key, Modifiers, Rgb, Secret};
 use vde_dates::Dates;
-use vde_password::{CHECKED_AT_LOGIN, Checker, People, Person, Standing, waits_after};
+use vde_password::{
+    CHECKED_AT_LOGIN, Checker, People, Person, SecurityKeys, Standing, waits_after,
+};
 use vde_scenery::Scenery;
-use vde_status::{Clock, Fprint, Guard, Guarded, Held, Scan, Slip, Touched};
+use vde_status::{
+    Clock, Fprint, Guard, Guarded, Held, KeyStands, Keyholes, Proves, Scan, Slip, Touched,
+};
 use vde_toolkit::{
     App, Command, Desk, Element, Greeting, Hangs, Heeded, Hung, Input, PasswordPill, Place,
     SecretTyping, Text, Tone, Tried, Word,
@@ -41,6 +47,7 @@ use crate::{
     around::{Around, News},
     error::{Error, Result},
     finger::Finger,
+    security_key::{Door, SecurityKeyWay},
 };
 
 #[derive(Clone)]
@@ -53,6 +60,7 @@ struct Way {
     is_being_checked: Arc<AtomicBool>,
     wrong: Arc<AtomicU32>,
     finger: Arc<Finger>,
+    security_key: Arc<SecurityKeyWay>,
 }
 
 struct Lock {
@@ -67,6 +75,8 @@ struct Lock {
     has_caps_lock: bool,
     around: Around,
     finger: Touched,
+    security_key: KeyStands,
+    asks_the_pin: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -86,6 +96,10 @@ enum Message {
     Tried(Answer),
     CapsLock(bool),
     Finger(Touched),
+    SecurityKey(KeyStands),
+    UsesTheKey,
+    UsesThePassword,
+    TryPin,
     Shows,
     Clear,
     Around(News),
@@ -111,6 +125,8 @@ impl Lock {
             has_caps_lock: false,
             around: Around::default(),
             finger: Touched::Silent,
+            security_key: KeyStands::Silent,
+            asks_the_pin: false,
         }
     }
 
@@ -152,6 +168,46 @@ impl Lock {
     }
 }
 
+impl Lock {
+    fn asks_for_the_pin(&mut self, asks_the_pin: bool) {
+        self.asks_the_pin = asks_the_pin;
+        self.typed.clear();
+        self.is_hidden = true;
+    }
+
+    fn try_the_pin(&mut self) {
+        const SHORTEST: usize = 4;
+
+        let is_asked = matches!(
+            self.security_key,
+            KeyStands::WantsPin | KeyStands::WrongPin { .. }
+        );
+
+        let is_whole = self.typed.reveal().chars().count() >= SHORTEST;
+
+        if self.asks_the_pin && is_asked && is_whole {
+            self.security_key = KeyStands::Awaits(Proves::Touch);
+            self.is_hidden = true;
+            self.way
+                .security_key
+                .tries_pin(std::mem::take(&mut self.typed));
+        }
+    }
+
+    fn hears_of_the_key(&mut self, stands: KeyStands) {
+        let takes_a_pin = matches!(
+            stands,
+            KeyStands::WantsPin | KeyStands::WrongPin { .. } | KeyStands::Awaits(_)
+        );
+
+        self.security_key = stands;
+
+        if self.asks_the_pin && !takes_a_pin {
+            self.asks_for_the_pin(false);
+        }
+    }
+}
+
 impl Way {
     fn opens(&self) -> bool {
         let is_the_first = !self.is_open.swap(true, Ordering::AcqRel);
@@ -166,6 +222,10 @@ impl Way {
 
 impl Lock {
     fn word(&self) -> Option<Word> {
+        if self.asks_the_pin {
+            return self.word_of_the_pin();
+        }
+
         let (icon, text, tone) = match self.answer {
             Answer::Awaited if self.has_caps_lock => (
                 Some(Icon::Warning),
@@ -186,24 +246,126 @@ impl Lock {
         })
     }
 
+    fn word_of_the_pin(&self) -> Option<Word> {
+        let (icon, text, tone) = match self.security_key {
+            KeyStands::Awaits(_) => (
+                Icon::Key,
+                words::touch_the_security_key().to_owned(),
+                Tone::Plain,
+            ),
+
+            KeyStands::WrongPin { left: 0 } => (
+                Icon::Trouble,
+                words::security_key_pin_wrong().to_owned(),
+                Tone::Danger,
+            ),
+
+            KeyStands::WrongPin { left } => (
+                Icon::Trouble,
+                words::security_key_pin_wrong_left(left),
+                Tone::Danger,
+            ),
+
+            _ if self.has_caps_lock => (
+                Icon::Warning,
+                common::caps_lock_is_on().to_owned(),
+                Tone::Warning,
+            ),
+
+            _ => return None,
+        };
+
+        Some(Word {
+            icon: Some(icon),
+            text,
+            tone,
+        })
+    }
+
+    fn of_the_key(&self) -> Option<Element<Message>> {
+        let told = |text: &str, tone| {
+            Element::from(Greeting::Word(Word {
+                icon: Some(Icon::Key),
+                text: text.to_owned(),
+                tone,
+            }))
+        };
+
+        if self.asks_the_pin {
+            return Some(Element::button(
+                words::use_the_password(),
+                Message::UsesThePassword,
+            ));
+        }
+
+        Some(match self.security_key {
+            KeyStands::Silent | KeyStands::Matched => return None,
+
+            KeyStands::WantsPin | KeyStands::WrongPin { .. } => {
+                Element::button(words::use_the_security_key(), Message::UsesTheKey)
+            }
+
+            KeyStands::Awaits(Proves::Touch) => {
+                told(words::or_touch_the_security_key(), Tone::Faint)
+            }
+
+            KeyStands::Awaits(Proves::Finger) => {
+                told(words::or_a_finger_on_the_security_key(), Tone::Faint)
+            }
+
+            KeyStands::WrongFinger => told(words::security_key_finger_wrong(), Tone::Danger),
+
+            KeyStands::BlockedUntilReplugged => {
+                told(words::security_key_plug_in_again(), Tone::Warning)
+            }
+
+            KeyStands::Blocked => told(words::security_key_blocked(), Tone::Danger),
+            KeyStands::MayBeACopy => told(words::security_key_may_be_a_copy(), Tone::Danger),
+            KeyStands::NotBelieved => told(words::security_key_not_believed(), Tone::Danger),
+        })
+    }
+
     fn pill(&self) -> Element<Message> {
+        if self.asks_the_pin {
+            return self.pill_of(
+                "pin of the security key",
+                words::security_key_pin(),
+                Message::TryPin,
+                match self.security_key {
+                    KeyStands::Awaits(_) => Tried::IsChecked,
+                    KeyStands::WrongPin { .. } => Tried::WasWrong,
+                    _ => Tried::NotYet,
+                },
+            );
+        }
+
         let tried = match self.answer {
             Answer::Awaited => Tried::NotYet,
             Answer::Checked => Tried::IsChecked,
             Answer::Wrong | Answer::Unasked => Tried::WasWrong,
         };
 
+        self.pill_of("password", words::password(), Message::Try, tried)
+    }
+
+    fn pill_of(
+        &self,
+        key: &str,
+        unless_typed: &str,
+        entered: Message,
+        tried: Tried,
+    ) -> Element<Message> {
         Greeting::Password(PasswordPill {
             typing: SecretTyping {
-                key: "password".to_owned(),
+                key: key.to_owned(),
                 text: self.typed.clone(),
-                unless_typed: words::password().to_owned(),
+                unless_typed: unless_typed.to_owned(),
                 icon: None,
                 takes_the_keys: true,
                 is_wide: true,
                 is_hidden: self.is_hidden,
                 typed: Rc::new(Message::Typed),
-                entered: Some(Message::Try),
+                entered: Some(entered),
             },
             shows: Message::Shows,
             tried,
@@ -237,6 +399,12 @@ impl App for Lock {
         self.way
             .finger
             .shows_on(move |touched| post.send(Message::Finger(touched)));
+
+        let post = desk.post();
+
+        self.way
+            .security_key
+            .shows_on(move |stands| post.send(Message::SecurityKey(stands)));
     }
 
     fn settled(&mut self, settings: &Settings, desk: &mut Desk<Message>) {
@@ -248,6 +416,7 @@ impl App for Lock {
         self.around
             .hears_what_plays(settings.rest.shows_what_plays, &desk.post());
         self.way.finger.is_wanted(&settings.rest);
+        self.way.security_key.is_rested_by(&settings.rest);
     }
 
     fn appearance(&self) -> Option<Appearance> {
@@ -282,10 +451,13 @@ impl App for Lock {
                 ..Text::default()
             })
         };
-        let word = self
+        let mut below = self
             .word()
-            .map_or_else(|| Element::gap(20.0), |word| Greeting::Word(word).into());
+            .map(|word| Element::from(Greeting::Word(word)))
+            .into_iter()
+            .chain(self.of_the_key());
 
+        let word = below.next().unwrap_or_else(|| Element::gap(20.0));
         let mut column = vec![
             (
                 Hangs::At(0.128),
@@ -306,6 +478,8 @@ impl App for Lock {
             (Hangs::Below(16.0), self.pill()),
             (Hangs::Below(10.0), word),
         ];
+
+        column.extend(below.map(|key| (Hangs::Below(10.0), key)));
 
         column.extend(
             self.around
@@ -352,12 +526,17 @@ impl App for Lock {
             Message::Around(news) => self.around.take(news, &desk.post()),
 
             Message::Clear => {
-                self.typed.clear();
-                self.is_hidden = true;
+                let leaves_the_pin = self.asks_the_pin && self.typed.is_empty();
+
+                self.asks_for_the_pin(self.asks_the_pin && !leaves_the_pin);
             }
 
             Message::CapsLock(is_on) => self.has_caps_lock = is_on,
             Message::Finger(touched) => self.finger = touched,
+            Message::SecurityKey(stands) => self.hears_of_the_key(stands),
+            Message::UsesTheKey => self.asks_for_the_pin(true),
+            Message::UsesThePassword => self.asks_for_the_pin(false),
+            Message::TryPin => self.try_the_pin(),
 
             Message::Typed(typed) => {
                 self.typed = typed;
@@ -417,16 +596,35 @@ fn done() -> Result<()> {
     };
     let mut gate = Gate::kept()?;
     let sleeps: Arc<Mutex<Option<Held>>> = Arc::default();
+    let door = Door {
+        keyholes: Keyholes::of_the_machine(),
+        keys: SecurityKeys::of_the_system(),
+        person: person.clone(),
+        counts: state_file("vde/security-key-counts"),
+    };
+    let security_key = Arc::new(SecurityKeyWay::new(Some(door)).heeds_who_is_there());
 
     let (latch, held) = (gate.latch(), Arc::clone(&sleeps));
     let is_locked = Arc::new(AtomicBool::new(false));
     let is_covered = Arc::clone(&is_locked);
+    let key_of_the_sleeper = Arc::clone(&security_key);
 
     Guard::watched(move |guarded| {
-        if let Guarded::FallsAsleep(sleep) = guarded
-            && !is_covered.load(Ordering::Acquire)
-        {
-            *held.lock() = Some(sleep);
+        match guarded {
+            Guarded::FallsAsleep(sleep) => {
+                key_of_the_sleeper.sleeps(true);
+
+                if !is_covered.load(Ordering::Acquire) {
+                    *held.lock() = Some(sleep);
+                }
+            }
+
+            Guarded::Wakes => {
+                key_of_the_sleeper.sleeps(false);
+                return true;
+            }
+
+            Guarded::IsToLock => {}
         }
 
         latch.locks();
@@ -444,10 +642,12 @@ fn done() -> Result<()> {
                     gate.latch(),
                     &is_locked,
                     &finger,
+                    &security_key,
                 ),
 
                 Gated::IsCovered => {
                     finger.is_covered();
+                    security_key.is_covered();
                     is_locked.store(true, Ordering::Release);
                     sleeps.lock().take();
                     thread::spawn(keyring::is_told_of_the_lock);
@@ -469,8 +669,11 @@ fn says_why_not(why: &Error) -> Result<()> {
 
     thread::spawn(move || notice::is_left(&notice, &is_wanted));
 
-    Guard::watched(move |_| {
-        latch.locks();
+    Guard::watched(move |guarded| {
+        if !matches!(guarded, Guarded::Wakes) {
+            latch.locks();
+        }
+
         true
     });
 
@@ -523,6 +726,7 @@ fn open_the_lock(
     latch: Latch,
     is_locked: &Arc<AtomicBool>,
     finger: &Arc<Finger>,
+    security_key: &Arc<SecurityKeyWay>,
 ) {
     let is_locked = Arc::clone(is_locked);
     let way = Way {
@@ -534,9 +738,11 @@ fn open_the_lock(
         is_being_checked: Arc::default(),
         wrong: Arc::default(),
         finger: Arc::clone(finger),
+        security_key: Arc::clone(security_key),
     };
 
     let turn = opens_by_finger(&way, keyring::is_told_of_the_opening);
+    let turn_of_the_key = opens_by_security_key(&way, keyring::is_told_of_the_opening);
 
     thread::spawn(move || {
         let is_open = Arc::clone(&way.is_open);
@@ -553,6 +759,7 @@ fn open_the_lock(
                 });
 
         way.finger.ends(turn);
+        way.security_key.ends(turn_of_the_key);
 
         if let Err(error) = shown {
             let _ = vde_core::outcome("vde-lock", Err(error));
@@ -575,6 +782,16 @@ fn opens_by_finger(way: &Way, tells_the_keyring: fn()) -> u64 {
     })
 }
 
+fn opens_by_security_key(way: &Way, tells_the_keyring: fn()) -> u64 {
+    let opened = way.clone();
+
+    way.security_key.begins(move || {
+        if opened.opens() {
+            tells_the_keyring();
+        }
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use std::{
@@ -591,13 +808,20 @@ mod tests {
         time::Duration,
     };
 
+    use rustix::process::getuid;
     use vde_config::Rest;
     use vde_core::Secret;
-    use vde_password::{Checker, People};
-    use vde_status::{Scan, Slip, StandIn, Touched};
+    use vde_password::{Checker, People, SecurityKey, SecurityKeys};
+    use vde_status::{
+        Enrolling, KeyRack, KeyStands, Proves, Scan, Slip, SoftKey, SoftKeyAsked as Asked,
+        SoftKeyMake, StandIn, Touched,
+    };
     use vde_toolkit::{App, Desk};
 
-    use super::{Finger, Lock, Message, Way, checkable, opens_by_finger};
+    use super::{
+        Door, Finger, Lock, Message, SecurityKeyWay, Way, checkable, opens_by_finger,
+        opens_by_security_key,
+    };
     use crate::{error::Error, words};
 
     const SOON: Duration = Duration::from_secs(20);
@@ -699,6 +923,7 @@ mod tests {
             is_being_checked: Arc::default(),
             wrong: Arc::default(),
             finger: Arc::new(Finger::new(None)),
+            security_key: Arc::new(SecurityKeyWay::new(None)),
         };
 
         (way, unlocked, folder)
@@ -987,5 +1212,297 @@ mod tests {
         assert!(!fingered.is_open());
 
         fs::remove_dir_all(folder).unwrap();
+    }
+
+    struct Keyed {
+        rack: KeyRack,
+        soft: SoftKey,
+        way: Way,
+        lock: Lock,
+        opened: Arc<AtomicBool>,
+        heard: Receiver<KeyStands>,
+        turn: u64,
+        folder: PathBuf,
+    }
+
+    impl Keyed {
+        fn locked(name: &str, pin: Option<&'static str>) -> Self {
+            let (mut way, opened, folder) = test_way(name, r#"[ "$(tr -d '\0')" = "open" ]"#);
+            let soft = SoftKey::new(SoftKeyMake {
+                pin,
+                ..SoftKeyMake::default()
+            });
+            let rack = KeyRack::default();
+
+            let door = Door {
+                keyholes: rack.keyholes(),
+                keys: SecurityKeys::kept_in(folder.join("security-keys"), getuid().as_raw()),
+                person: way.person.clone(),
+                counts: Some(folder.join("counts")),
+            };
+
+            door.keys
+                .add(&way.person, enrolled(&rack, &soft, pin))
+                .unwrap();
+            way.security_key = Arc::new(SecurityKeyWay::new(Some(door)));
+
+            let (tells, heard) = channel();
+
+            let turn = opens_by_security_key(&way, || {});
+
+            way.security_key
+                .shows_on(move |stands| tells.send(stands).is_ok());
+
+            Self {
+                rack,
+                soft,
+                lock: Lock::new(way.clone(), None),
+                way,
+                opened,
+                heard,
+                turn,
+                folder,
+            }
+        }
+
+        fn covered(name: &str, pin: Option<&'static str>) -> Self {
+            let keyed = Self::locked(name, pin);
+
+            keyed.rack.plugs_in("Soft Key", &keyed.soft);
+            keyed.way.security_key.is_covered();
+            keyed
+        }
+
+        fn says(&mut self, message: Message) {
+            self.lock.update(message, &mut Desk::default());
+        }
+
+        fn sees(&mut self, wanted: KeyStands) {
+            loop {
+                let stands = self.heard.recv_timeout(SOON).unwrap();
+
+                self.says(Message::SecurityKey(stands));
+
+                if stands == wanted {
+                    return;
+                }
+            }
+        }
+
+        fn told(&self) -> String {
+            self.lock.word().map(|word| word.text).unwrap_or_default()
+        }
+
+        fn is_open(&self) -> bool {
+            self.opened.load(Ordering::Acquire)
+        }
+
+        fn waits_to_open(&self) {
+            for _ in 0..800 {
+                if self.is_open() {
+                    return;
+                }
+
+                thread::sleep(Duration::from_millis(25));
+            }
+
+            panic!("the lock stayed shut");
+        }
+
+        fn types_and_enters(&mut self, typed: &str, entered: Message) {
+            self.says(Message::Typed(Secret::of(typed)));
+            self.says(entered);
+        }
+    }
+
+    impl Drop for Keyed {
+        fn drop(&mut self) {
+            self.way.security_key.ends(self.turn);
+
+            let _ = fs::remove_dir_all(&self.folder);
+        }
+    }
+
+    fn enrolled(rack: &KeyRack, soft: &SoftKey, pin: Option<&str>) -> SecurityKey {
+        let (tells, heard) = channel();
+
+        rack.plugs_in("Soft Key", soft);
+        soft.is_touched();
+
+        let enrolment = rack
+            .keyholes()
+            .enrols("someone".to_owned(), Vec::new(), move |enrolling| {
+                let _ = tells.send(enrolling);
+            })
+            .unwrap();
+
+        loop {
+            match heard.recv_timeout(SOON).unwrap() {
+                Enrolling::WantsPin { .. } => enrolment.tries_pin(Secret::of(pin.unwrap())),
+
+                Enrolling::Made(key) => {
+                    rack.pulls_out("Soft Key");
+                    return key;
+                }
+
+                _ => {}
+            }
+        }
+    }
+
+    #[test]
+    fn a_touched_security_key_opens_the_lock_once_it_covers_and_not_before() {
+        static TOLD: AtomicBool = AtomicBool::new(false);
+
+        let mut keyed = Keyed::locked("key-touch", None);
+
+        keyed.turn = opens_by_security_key(&keyed.way, || TOLD.store(true, Ordering::Release));
+
+        let (tells, heard) = channel();
+
+        keyed
+            .way
+            .security_key
+            .shows_on(move |stands| tells.send(stands).is_ok());
+        keyed.heard = heard;
+
+        let looked = keyed.rack.looks();
+
+        keyed.rack.plugs_in("Soft Key", &keyed.soft);
+        thread::sleep(Duration::from_millis(100));
+
+        assert_eq!(keyed.rack.looks(), looked);
+
+        keyed.way.security_key.is_covered();
+        keyed.sees(KeyStands::Awaits(Proves::Touch));
+
+        assert!(keyed.lock.of_the_key().is_some());
+        assert_eq!(keyed.told(), "");
+
+        keyed.soft.is_touched();
+        keyed.waits_to_open();
+
+        for _ in 0..200 {
+            if keyed.folder.join("counts").exists() && TOLD.load(Ordering::Acquire) {
+                break;
+            }
+
+            thread::sleep(Duration::from_millis(25));
+        }
+
+        assert!(TOLD.load(Ordering::Acquire));
+        assert!(
+            fs::read_to_string(keyed.folder.join("counts"))
+                .unwrap()
+                .ends_with(" 1\n")
+        );
+    }
+
+    #[test]
+    fn a_pin_goes_to_the_key_only_once_the_person_chose_it_and_a_password_never_does() {
+        let mut keyed = Keyed::covered("key-pin", Some("2468"));
+
+        keyed.sees(KeyStands::WantsPin);
+
+        keyed.says(Message::Typed(Secret::of("half a password")));
+        keyed.says(Message::TryPin);
+        keyed.says(Message::UsesTheKey);
+
+        assert!(keyed.lock.typed.is_empty());
+        assert_eq!(keyed.soft.tries_left(), 8);
+
+        keyed.soft.is_touched();
+        keyed.types_and_enters("2468", Message::TryPin);
+
+        assert!(keyed.lock.typed.is_empty());
+
+        keyed.waits_to_open();
+    }
+
+    #[test]
+    fn a_wrong_pin_tells_the_tries_left_and_the_password_still_opens() {
+        let mut keyed = Keyed::covered("key-wrong-pin", Some("2468"));
+
+        keyed.sees(KeyStands::WantsPin);
+        keyed.says(Message::UsesTheKey);
+        keyed.types_and_enters("12", Message::TryPin);
+
+        assert_eq!(keyed.lock.typed.reveal(), "12");
+
+        keyed.types_and_enters("1111", Message::TryPin);
+        keyed.sees(KeyStands::WrongPin { left: 7 });
+
+        assert_eq!(keyed.told(), words::security_key_pin_wrong_left(7_u8));
+
+        keyed.says(Message::Typed(Secret::of("99")));
+        keyed.says(Message::UsesThePassword);
+
+        assert!(keyed.lock.typed.is_empty());
+
+        keyed.types_and_enters("open", Message::Try);
+        keyed.waits_to_open();
+
+        assert_eq!(keyed.soft.tries_left(), 7);
+    }
+
+    #[test]
+    fn a_key_pulled_out_while_its_pin_is_typed_gives_the_field_back_empty() {
+        let mut keyed = Keyed::covered("key-pulled", Some("2468"));
+
+        keyed.sees(KeyStands::WantsPin);
+        keyed.says(Message::UsesTheKey);
+        keyed.says(Message::Typed(Secret::of("246")));
+        keyed.rack.pulls_out("Soft Key");
+        keyed.sees(KeyStands::Silent);
+
+        assert!(!keyed.lock.asks_the_pin);
+        assert!(keyed.lock.typed.is_empty());
+        assert!(keyed.lock.of_the_key().is_none());
+        assert!(!keyed.is_open());
+    }
+
+    #[test]
+    fn a_key_that_counts_less_than_it_did_before_opens_nothing() {
+        let keyed = Keyed::locked("key-copy", None);
+        let kept = fs::read_to_string(keyed.folder.join("security-keys/1000")).unwrap();
+        let credential = kept.lines().nth(1).unwrap().split(' ').nth(1).unwrap();
+
+        fs::write(keyed.folder.join("counts"), format!("{credential} 500\n")).unwrap();
+
+        let mut keyed = keyed;
+
+        keyed.soft.is_touched_whenever_asked();
+        keyed.rack.plugs_in("Soft Key", &keyed.soft);
+        keyed.way.security_key.is_covered();
+        keyed.sees(KeyStands::MayBeACopy);
+
+        assert!(!keyed.is_open());
+        assert!(keyed.lock.of_the_key().is_some());
+    }
+
+    #[test]
+    fn the_password_opens_while_a_key_waits_and_the_key_is_told_to_stop() {
+        let mut keyed = Keyed::covered("key-password", None);
+
+        keyed.sees(KeyStands::Awaits(Proves::Touch));
+        keyed.types_and_enters("open", Message::Try);
+        keyed.waits_to_open();
+
+        keyed.way.security_key.ends(keyed.turn);
+        keyed.soft.waits_to_be_asked(Asked::ToStop, 1);
+    }
+
+    #[test]
+    fn a_machine_that_falls_asleep_calls_the_key_off_and_asks_it_again_on_waking() {
+        let mut keyed = Keyed::covered("key-sleep", None);
+
+        keyed.sees(KeyStands::Awaits(Proves::Touch));
+        keyed.way.security_key.sleeps(true);
+        keyed.sees(KeyStands::Silent);
+        keyed.soft.waits_to_be_asked(Asked::ToStop, 1);
+        keyed.way.security_key.sleeps(false);
+        keyed.sees(KeyStands::Awaits(Proves::Touch));
+        keyed.soft.is_touched();
+        keyed.waits_to_open();
     }
 }

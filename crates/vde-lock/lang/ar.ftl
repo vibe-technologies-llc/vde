@@ -22,3 +22,24 @@ finger-not-centred = ضع الإصبع في وسط القارئ
 finger-lift-first = ارفع الإصبع ثم أعد المحاولة
 finger-not-that-one = لم تتطابق هذه البصمة
 finger-given-up = محاولات كثيرة بالبصمة. اكتب كلمة المرور
+or-touch-the-security-key = أو المس مفتاح الأمان
+or-a-finger-on-the-security-key = أو ضع إصبعك على مفتاح الأمان
+use-the-security-key = استخدام مفتاح الأمان
+use-the-password = استخدام كلمة المرور
+security-key-pin = رقم PIN لمفتاح الأمان
+touch-the-security-key = المس مفتاح الأمان
+security-key-pin-wrong = رقم PIN خاطئ
+security-key-pin-wrong-left =
+    { $left-count ->
+        [zero] رقم PIN خاطئ. لم تبق أي محاولة
+        [one] رقم PIN خاطئ. بقيت محاولة واحدة
+        [two] رقم PIN خاطئ. بقيت محاولتان
+        [few] رقم PIN خاطئ. بقيت { $left-count } محاولات
+        [many] رقم PIN خاطئ. بقيت { $left-count } محاولة
+       *[other] رقم PIN خاطئ. بقيت { $left-count } محاولة
+    }
+security-key-finger-wrong = هذه الإصبع لا تطابق مفتاح الأمان
+security-key-plug-in-again = أرقام PIN خاطئة كثيرة. أعد توصيل مفتاح الأمان
+security-key-blocked = مفتاح الأمان محظور. اكتب كلمة المرور
+security-key-may-be-a-copy = قد يكون مفتاح الأمان هذا نسخة. اكتب كلمة المرور
+security-key-not-believed = أجاب مفتاح الأمان إجابة خاطئة. اكتب كلمة المرور

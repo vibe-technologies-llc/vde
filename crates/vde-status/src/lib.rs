@@ -46,6 +46,9 @@ mod wireguard;
 mod words;
 mod x25519;
 
+#[cfg(any(test, feature = "stand-in"))]
+pub use vde_fido::stand_in::{Asked as SoftKeyAsked, Make as SoftKeyMake, SoftKey};
+
 pub use crate::{
     accounts::{Account, AccountDeed, accounts},
     address::{Address, Domain, longest_prefix},

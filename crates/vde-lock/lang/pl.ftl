@@ -22,3 +22,22 @@ finger-not-centred = Połóż palec na środku czytnika
 finger-lift-first = Unieś palec i spróbuj ponownie
 finger-not-that-one = Ten palec nie pasuje
 finger-given-up = Zbyt wiele prób palcem. Wpisz hasło
+or-touch-the-security-key = Albo dotknij klucza zabezpieczeń
+or-a-finger-on-the-security-key = Albo przyłóż palec do klucza zabezpieczeń
+use-the-security-key = Użyj klucza zabezpieczeń
+use-the-password = Użyj hasła
+security-key-pin = PIN klucza zabezpieczeń
+touch-the-security-key = Dotknij klucza zabezpieczeń
+security-key-pin-wrong = Błędny PIN
+security-key-pin-wrong-left =
+    { $left-count ->
+        [one] Błędny PIN. Została jedna próba
+        [few] Błędny PIN. Zostały { $left-count } próby
+        [many] Błędny PIN. Zostało { $left-count } prób
+       *[other] Błędny PIN. Zostało { $left-count } próby
+    }
+security-key-finger-wrong = Ten palec nie pasuje do klucza zabezpieczeń
+security-key-plug-in-again = Zbyt wiele błędnych PIN-ów. Włóż klucz ponownie
+security-key-blocked = Klucz zabezpieczeń jest zablokowany. Wpisz hasło
+security-key-may-be-a-copy = Ten klucz może być kopią. Wpisz hasło
+security-key-not-believed = Klucz odpowiedział błędnie. Wpisz hasło

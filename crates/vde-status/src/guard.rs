@@ -17,6 +17,7 @@ const SESSION: &str = "org.freedesktop.login1.Session";
 pub enum Guarded {
     IsToLock,
     FallsAsleep(Held),
+    Wakes,
 }
 
 #[derive(Clone, Debug)]
@@ -68,7 +69,7 @@ async fn watch(told: &impl Fn(Guarded) -> bool) -> zbus::Result<bool> {
                         .is_none_or(|held| told(Guarded::FallsAsleep(held)))
                 } else {
                     held = Some(hold(&connection).await?);
-                    true
+                    told(Guarded::Wakes)
                 }
             }
 

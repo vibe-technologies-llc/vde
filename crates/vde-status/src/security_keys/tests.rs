@@ -28,11 +28,15 @@ impl Watched {
     fn of(rack: KeyRack, kept: &SecurityKey) -> Self {
         let (tells, heard) = channel();
 
+        let wanted = vec![kept.clone()];
         let watching = rack
             .keyholes()
-            .watched(vec![kept.clone()], move |wink| {
-                let _ = tells.send(wink);
-            })
+            .watched(
+                move || wanted,
+                move |wink| {
+                    let _ = tells.send(wink);
+                },
+            )
             .unwrap();
 
         Self {
@@ -314,13 +318,16 @@ fn a_key_that_goes_away_each_time_is_given_up_after_a_few_tries() {
 }
 
 #[test]
-fn nothing_is_watched_where_no_key_is_kept() {
-    assert!(
-        KeyRack::default()
-            .keyholes()
-            .watched(Vec::new(), |_| {})
-            .is_none()
-    );
+fn nothing_is_looked_for_where_no_key_is_kept() {
+    let rack = KeyRack::default();
+
+    rack.plugs_in("Soft Key", &SoftKey::new(Make::default()));
+
+    let _watching = rack.keyholes().watched(Vec::new, |_| {}).unwrap();
+
+    thread::sleep(A_WHILE);
+
+    assert_eq!(rack.looks(), 0);
 }
 
 #[test]

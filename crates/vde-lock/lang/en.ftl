@@ -22,3 +22,20 @@ finger-not-centred = Put the finger in the middle of the reader
 finger-lift-first = Lift the finger, then try again
 finger-not-that-one = That finger did not match
 finger-given-up = Too many tries with a finger. Type the password
+or-touch-the-security-key = Or touch the security key
+or-a-finger-on-the-security-key = Or put your finger on the security key
+use-the-security-key = Use the security key
+use-the-password = Use the password
+security-key-pin = PIN of the security key
+touch-the-security-key = Touch the security key
+security-key-pin-wrong = Wrong PIN
+security-key-pin-wrong-left =
+    { $left-count ->
+        [one] Wrong PIN. One try left
+       *[other] Wrong PIN. { $left-count } tries left
+    }
+security-key-finger-wrong = That finger did not match the security key
+security-key-plug-in-again = Too many wrong PINs. Plug the security key in again
+security-key-blocked = The security key is blocked. Type the password
+security-key-may-be-a-copy = This security key may be a copy. Type the password
+security-key-not-believed = The security key answered wrongly. Type the password
