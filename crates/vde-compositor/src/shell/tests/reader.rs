@@ -42,6 +42,13 @@ pub enum Read {
         keycode: u32,
     },
     Asked,
+    Pointed {
+        process: i32,
+        x: i32,
+        y: i32,
+    },
+    Withheld,
+    Moved,
 }
 
 struct Orca {
@@ -74,6 +81,9 @@ impl Dispatch<VdeReaderV1, ()> for Heard {
             },
 
             vde_reader_v1::Event::Asked => Read::Asked,
+            vde_reader_v1::Event::Pointed { process, x, y } => Read::Pointed { process, x, y },
+            vde_reader_v1::Event::Withheld => Read::Withheld,
+            vde_reader_v1::Event::PointerMoved => Read::Moved,
             _ => return,
         });
     }
@@ -110,6 +120,11 @@ impl Orca {
 
         self.raw.grabs_those();
         desk.talk(&mut self.program);
+    }
+
+    fn locates(&mut self, desk: &mut Desk) -> Vec<Read> {
+        self.raw.locates_the_pointer();
+        self.read(desk)
     }
 
     fn read(&mut self, desk: &mut Desk) -> Vec<Read> {
@@ -184,6 +199,20 @@ fn written_as(
     field.set_content_type(hint, purpose);
     field.commit();
     desk.talk(program);
+}
+
+fn middle_of_the_window(desk: &Desk) -> ((i32, i32), (i32, i32)) {
+    let area = desk
+        .shell
+        .desktop
+        .focused()
+        .map(|window| desk.shell.area_of_window(window))
+        .unwrap();
+    let within = (area.size.width / 2, area.size.height / 2);
+
+    let place = (area.origin.x + within.0, area.origin.y + within.1);
+
+    (place, within)
 }
 
 #[test]
@@ -493,4 +522,149 @@ fn keys_that_are_let_go_of_all_at_once_are_told_as_let_go_of() {
             told(false, 0, SMALL_A, u32::from('a'), A),
         ]
     );
+}
+
+#[test]
+fn a_screen_reader_that_asks_is_told_what_the_pointer_is_on_and_once_that_it_moved() {
+    let mut desk = Desk::new();
+
+    let _window = a_window(&mut desk);
+    let mut orca = Orca::listens(&mut desk);
+    let ((x, y), within) = middle_of_the_window(&desk);
+
+    desk.point_at(x, y);
+
+    assert_eq!(orca.read(&mut desk), []);
+    assert_eq!(
+        orca.locates(&mut desk),
+        [Read::Pointed {
+            process: std::process::id().cast_signed(),
+            x: within.0,
+            y: within.1,
+        }]
+    );
+    assert_eq!(orca.read(&mut desk), []);
+
+    desk.point_at(x + 1, y);
+    desk.point_at(x + 2, y);
+
+    assert_eq!(orca.read(&mut desk), [Read::Moved]);
+
+    desk.point_at(x + 3, y);
+
+    assert_eq!(orca.read(&mut desk), []);
+}
+
+#[test]
+fn a_pointer_that_stays_where_it_is_is_not_told_as_moved() {
+    let mut desk = Desk::new();
+
+    let _window = a_window(&mut desk);
+    let mut orca = Orca::listens(&mut desk);
+    let ((x, y), _) = middle_of_the_window(&desk);
+
+    desk.point_at(x, y);
+    orca.locates(&mut desk);
+    desk.point_at(x, y);
+    desk.shell.point_where_it_is();
+
+    assert_eq!(orca.read(&mut desk), []);
+}
+
+#[test]
+fn where_no_program_is_pointed_at_the_place_is_counted_on_the_desktop() {
+    let mut desk = Desk::new();
+
+    let mut orca = Orca::listens(&mut desk);
+
+    desk.point_at(40, 30);
+
+    assert_eq!(
+        orca.locates(&mut desk),
+        [Read::Pointed {
+            process: 0,
+            x: 40,
+            y: 30,
+        }]
+    );
+}
+
+#[test]
+fn where_the_pointer_is_is_told_to_nobody_while_the_session_is_locked() {
+    let mut desk = Desk::new();
+
+    let _window = a_window(&mut desk);
+    let mut orca = Orca::listens(&mut desk);
+    let mut locker = desk.enter();
+
+    locker.seat();
+
+    let _lock = lock_with(&mut locker, &mut desk);
+
+    assert_eq!(orca.locates(&mut desk), [Read::Withheld]);
+
+    desk.point_at(40, 30);
+    desk.point_at(80, 60);
+
+    assert_eq!(orca.read(&mut desk), []);
+}
+
+#[test]
+fn where_the_pointer_is_is_told_to_nobody_while_a_password_is_typed() {
+    let mut desk = Desk::new();
+
+    let mut window = a_window(&mut desk);
+
+    let field = a_field(&mut desk, &mut window);
+    let mut orca = Orca::listens(&mut desk);
+
+    written_as(
+        &mut desk,
+        &mut window,
+        &field,
+        ContentHint::None,
+        ContentPurpose::Password,
+    );
+
+    assert_eq!(orca.locates(&mut desk), [Read::Withheld]);
+
+    desk.point_at(40, 30);
+
+    assert_eq!(orca.read(&mut desk), []);
+
+    written_as(
+        &mut desk,
+        &mut window,
+        &field,
+        ContentHint::None,
+        ContentPurpose::Normal,
+    );
+    desk.point_at(80, 60);
+
+    assert_eq!(orca.read(&mut desk), [Read::Moved]);
+}
+
+#[test]
+fn where_the_pointer_is_is_told_to_nobody_while_a_question_of_the_desktop_is_there() {
+    let mut desk = Desk::new();
+
+    let mut orca = Orca::listens(&mut desk);
+    let mut consent = desk.let_in(Guest::Helper);
+
+    consent.seat();
+
+    let question = consent.layered(Layer::Overlay);
+
+    question
+        .raw
+        .set_anchor(Anchor::Top | Anchor::Bottom | Anchor::Left | Anchor::Right);
+    consent.show_layered(&mut desk, &question);
+    consent.global::<VdeAskingV1>().ask(&question.surface);
+    desk.talk(&mut consent);
+
+    assert_eq!(orca.locates(&mut desk), [Read::Withheld]);
+
+    desk.point_at(40, 30);
+
+    assert_eq!(orca.read(&mut desk), []);
 }

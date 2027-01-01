@@ -674,6 +674,12 @@
     <request name="grabs_those">
       <description summary="keeps what was named since the last one, and nothing named before that"/>
     </request>
+    <request name="locates_the_pointer">
+      <description summary="asks what the pointer is on, and to be told once when it is moved again">
+        Answered by pointed, or by withheld while the session is locked or asleep, a question is asked or a password
+        is typed. Either way pointer_moved follows the next time the pointer is moved where it may be told.
+      </description>
+    </request>
     <event name="struck">
       <description summary="says that a key was pressed or let go of"/>
       <arg name="is_pressed" type="uint" summary="1 for a press"/>
@@ -686,6 +692,20 @@
       <description summary="says that the key of the screen reader was pressed">
         What was grabbed is no longer.
       </description>
+    </event>
+    <event name="pointed">
+      <description summary="says what the pointer is on">
+        The place is counted in the window of that program, or on the desktop where no program is known.
+      </description>
+      <arg name="process" type="int" summary="of the program, 0 for none that is known"/>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+    </event>
+    <event name="withheld">
+      <description summary="says that where the pointer is is told to nobody now"/>
+    </event>
+    <event name="pointer_moved">
+      <description summary="says that the pointer was moved since it was located"/>
     </event>
   </interface>
   <interface name="vde_remote_v1" version="1">

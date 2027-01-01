@@ -1,3 +1,5 @@
+use std::os::unix::net::UnixStream;
+
 use vde_protocol::client::{
     vde_reader_v1::{self, VdeReaderV1},
     vde_shell_v1::VdeShellV1,
@@ -36,15 +38,30 @@ pub struct KeyRead {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UnderPointer {
+    pub process: i32,
+    pub x: i32,
+    pub y: i32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ForTheReader {
     Key(KeyRead),
     Asked,
+    Pointed(Option<UnderPointer>),
+    PointerMoved,
 }
 
 #[derive(Debug, Default)]
 struct Told(Vec<ForTheReader>);
 
 impl Grabbing {
+    pub fn locates_the_pointer(&self) {
+        self.raw.locates_the_pointer();
+
+        let _ = self.connection.flush();
+    }
+
     pub fn watches(&self, is_watching: bool) {
         self.raw.watches(u32::from(is_watching));
 
@@ -80,21 +97,32 @@ impl Grabbing {
 
 impl Reader {
     pub fn taken() -> Result<Self> {
+        Reached::new().map(Self::of)
+    }
+
+    pub fn over(socket: UnixStream) -> Result<Self> {
+        let connection =
+            Connection::from_socket(socket).map_err(|source| Error::NoCompositor { source })?;
+
+        Reached::over(connection).map(Self::of)
+    }
+
+    fn of(reached: Reached<Told>) -> Self {
         let Reached {
             queue,
             shell,
             connection,
-        } = Reached::new()?;
+        } = reached;
 
         let raw = shell.get_reader(&queue.handle(), ());
 
         shell.destroy();
 
-        Ok(Self {
+        Self {
             queue,
             told: Told::default(),
             grabbing: Grabbing { raw, connection },
-        })
+        }
     }
 
     pub fn grabbing(&self) -> Grabbing {
@@ -153,6 +181,14 @@ impl Dispatch<VdeReaderV1, ()> for Told {
             })),
 
             vde_reader_v1::Event::Asked => told.0.push(ForTheReader::Asked),
+
+            vde_reader_v1::Event::Pointed { process, x, y } => {
+                told.0
+                    .push(ForTheReader::Pointed(Some(UnderPointer { process, x, y })));
+            }
+
+            vde_reader_v1::Event::Withheld => told.0.push(ForTheReader::Pointed(None)),
+            vde_reader_v1::Event::PointerMoved => told.0.push(ForTheReader::PointerMoved),
             _ => {}
         }
     }

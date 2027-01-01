@@ -76,7 +76,7 @@ pub use crate::{
     pace::Pace,
     places::KnownPlace,
     popup::{Along, Spot},
-    reader::{ForTheReader, Grabbing, KeyRead, Reader},
+    reader::{ForTheReader, Grabbing, KeyRead, Reader, UnderPointer},
     remote::{FromTheDesktop, Remote, RemoteInput, RemoteScreen},
     screens::{ModeHere, ScreenHere, screens_here},
     seeing::{Answering, Seer, Seers},

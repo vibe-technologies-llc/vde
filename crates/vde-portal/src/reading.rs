@@ -1,12 +1,19 @@
 use std::{
-    collections::HashMap, future::poll_fn, path::PathBuf, pin::Pin, process::Child, sync::Arc,
-    thread, time::Duration,
+    collections::{HashMap, VecDeque},
+    future::poll_fn,
+    path::PathBuf,
+    pin::Pin,
+    process::Child,
+    sync::Arc,
+    thread,
+    time::Duration,
 };
 
 use futures_core::Stream;
 use parking_lot::Mutex;
+use smol::{Timer, channel, future};
 use vde_config::Settings;
-use vde_wayland::{ForTheReader, Grabbing, KeyRead, Reader};
+use vde_wayland::{ForTheReader, Grabbing, KeyRead, Reader, UnderPointer};
 use zbus::{
     Connection, MatchRule, MessageStream, Variant, block_on,
     fdo::{DBusProxy, RequestNameFlags},
@@ -23,6 +30,7 @@ use crate::{
 const NAME: &str = "org.freedesktop.a11y.Manager";
 const AT: &str = "/org/freedesktop/a11y/Manager";
 const MONITOR: &str = "org.freedesktop.a11y.KeyboardMonitor";
+const LOCATOR: &str = "org.freedesktop.a11y.PointerLocator";
 const SCREEN_READER: &str = "org.gnome.Orca.KeyboardMonitor";
 
 #[derive(Clone, Copy, Debug)]
@@ -45,6 +53,8 @@ struct Heard {
     is_on: bool,
     client: Option<String>,
     wanted: Wanted,
+    follower: Option<String>,
+    located: VecDeque<channel::Sender<Option<UnderPointer>>>,
     grabbing: Option<Grabbing>,
     program: Option<Child>,
 }
@@ -56,6 +66,8 @@ pub struct Reading {
 }
 
 struct Monitor(Arc<Reading>);
+
+struct Locator(Arc<Reading>);
 
 impl Finds {
     pub const HERE: Self = Self {
@@ -141,19 +153,24 @@ impl Reading {
 
         thread::spawn(move || {
             loop {
-                if let Err(error) = reading.hears() {
+                if let Err(error) = Reader::taken().and_then(|reader| reading.hears(reader)) {
                     eprintln!("vde-portal: no keys are heard for a screen reader for now: {error}");
                 }
 
-                reading.heard.lock().grabbing = None;
+                reading.loses_the_compositor();
                 thread::sleep(UNTIL_ANOTHER_IS_THERE);
             }
         });
     }
 
-    fn hears(&self) -> vde_wayland::Result<()> {
-        let mut reader = Reader::taken()?;
+    fn loses_the_compositor(&self) {
+        let mut heard = self.heard.lock();
 
+        heard.grabbing = None;
+        heard.located.clear();
+    }
+
+    fn hears(&self, mut reader: Reader) -> vde_wayland::Result<()> {
         {
             let mut heard = self.heard.lock();
 
@@ -166,6 +183,8 @@ impl Reading {
                 match told {
                     ForTheReader::Key(key) => self.tells(key),
                     ForTheReader::Asked => turns_the_screen_reader(),
+                    ForTheReader::Pointed(pointed) => self.answers_where(pointed),
+                    ForTheReader::PointerMoved => self.tells_of_the_motion(),
                 }
             }
         }
@@ -188,6 +207,10 @@ impl Reading {
             self.bus
                 .object_server()
                 .at(AT, Monitor(Arc::clone(self)))
+                .await?;
+            self.bus
+                .object_server()
+                .at(AT, Locator(Arc::clone(self)))
                 .await?;
             self.bus
                 .request_name_with_flags(NAME, RequestNameFlags::DO_NOT_QUEUE)
@@ -225,7 +248,8 @@ impl Reading {
     fn ends(&self) {
         let removed = block_on(async {
             self.bus.release_name(NAME).await?;
-            self.bus.object_server().remove::<Monitor, _>(AT).await
+            self.bus.object_server().remove::<Monitor, _>(AT).await?;
+            self.bus.object_server().remove::<Locator, _>(AT).await
         });
 
         if let Err(error) = removed {
@@ -236,6 +260,7 @@ impl Reading {
             let mut heard = self.heard.lock();
 
             heard.forgets_the_client();
+            heard.follower = None;
             heard.ends_the_program();
         }
 
@@ -304,6 +329,82 @@ impl Reading {
         if heard.client != holder {
             heard.forgets_the_client();
         }
+
+        if heard.follower != holder {
+            heard.follower = None;
+        }
+    }
+
+    fn answers_where(&self, pointed: Option<UnderPointer>) {
+        let Some(asker) = self.heard.lock().located.pop_front() else {
+            return;
+        };
+
+        let _ = asker.try_send(pointed);
+    }
+
+    fn tells_of_the_motion(&self) {
+        let Some(follower) = self.heard.lock().follower.clone() else {
+            return;
+        };
+
+        let told = block_on(self.bus.emit_signal(
+            Some(follower.as_str()),
+            AT,
+            LOCATOR,
+            "PointerPositionChanged",
+            &(),
+        ));
+
+        if let Err(error) = told {
+            eprintln!("vde-portal: a screen reader was not told that the pointer moved: {error}");
+        }
+    }
+
+    async fn follows(&self, header: &Header<'_>) -> Option<String> {
+        let sender = header.sender()?.to_string();
+
+        if self.heard.lock().follower.as_ref() == Some(&sender) {
+            return Some(sender);
+        }
+
+        self.admits(header).await
+    }
+
+    async fn locates(&self, header: &Header<'_>) -> Option<UnderPointer> {
+        const PATIENCE: Duration = Duration::from_secs(1);
+
+        let Some(asker) = self.follows(header).await else {
+            eprintln!("vde-portal: somebody who is no screen reader asked for the pointer");
+            return None;
+        };
+
+        let (answers, answer) = channel::bounded(1);
+        let is_new = {
+            let mut heard = self.heard.lock();
+
+            if !heard.is_on {
+                return None;
+            }
+
+            let grabbing = heard.grabbing.clone()?;
+            let is_new = heard.follower.as_ref() != Some(&asker);
+
+            heard.follower = Some(asker);
+            heard.located.push_back(answers);
+            grabbing.locates_the_pointer();
+            is_new
+        };
+
+        if is_new {
+            self.forgets_who_lost_the_name().await;
+        }
+
+        future::or(async { answer.recv().await.ok().flatten() }, async {
+            Timer::after(PATIENCE).await;
+            None
+        })
+        .await
     }
 
     fn tells(&self, key: KeyRead) {
@@ -422,6 +523,29 @@ impl Monitor {
                 wanted.strokes = keystrokes;
             })
             .await
+    }
+}
+
+#[interface(name = "org.freedesktop.a11y.PointerLocator")]
+impl Locator {
+    #[zbus(out_args("app_data", "rel_x", "rel_y"))]
+    async fn query_pointer(
+        &self,
+        #[zbus(header)] header: Header<'_>,
+    ) -> zbus::fdo::Result<(HashMap<&'static str, Variant<'static>>, f64, f64)> {
+        let Some(pointed) = self.0.locates(&header).await else {
+            return Err(zbus::fdo::Error::AccessDenied(
+                "where the pointer is is not told now".to_owned(),
+            ));
+        };
+
+        let program = (pointed.process > 0).then(|| ("pid", Variant::from(pointed.process)));
+
+        Ok((
+            program.into_iter().collect(),
+            f64::from(pointed.x),
+            f64::from(pointed.y),
+        ))
     }
 }
 

@@ -1308,9 +1308,13 @@ impl Shell {
             return;
         };
         let place = self.confined(self.seat.place.unwrap_or(place), place);
+        let stood = self.seat.place.replace(place);
 
-        self.seat.place = Some(place);
         self.has_the_pointer_moved = true;
+
+        if stood != Some(place) {
+            self.tells_the_screen_reader_of_motion();
+        }
 
         self.look_whether_x11_drags_outside();
 

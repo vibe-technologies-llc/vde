@@ -18,6 +18,7 @@ struct Listener {
     grabs_all: bool,
     grabbed: Grabbed,
     named: Grabbed,
+    awaits_motion: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -44,6 +45,7 @@ impl Listener {
             grabs_all: false,
             grabbed: Grabbed::default(),
             named: Grabbed::default(),
+            awaits_motion: false,
         }
     }
 
@@ -93,6 +95,61 @@ impl Shell {
         listener.grabs_all = false;
         listener.grabbed = Grabbed::default();
         listener.raw.asked();
+    }
+
+    pub(super) fn tells_the_screen_reader_of_motion(&mut self) {
+        let is_awaited = self
+            .reader
+            .listener
+            .as_ref()
+            .is_some_and(|listener| listener.awaits_motion);
+
+        if !is_awaited || !self.may_tell_the_pointer() {
+            return;
+        }
+
+        if let Some(listener) = &mut self.reader.listener {
+            listener.awaits_motion = false;
+            listener.raw.pointer_moved();
+        }
+    }
+
+    fn locates_the_pointer_for_the_screen_reader(&mut self) {
+        let told = self
+            .may_tell_the_pointer()
+            .then(|| self.what_is_pointed_at());
+        let Some(listener) = &mut self.reader.listener else {
+            return;
+        };
+
+        listener.awaits_motion = true;
+
+        match told {
+            Some((process, (x, y))) => listener.raw.pointed(process, x, y),
+            None => listener.raw.withheld(),
+        }
+    }
+
+    fn may_tell_the_pointer(&self) -> bool {
+        !self.is_out_of_reach() && !self.is_a_secret_typed() && !self.is_a_question_asked()
+    }
+
+    fn what_is_pointed_at(&self) -> (i32, (i32, i32)) {
+        let known = self.seat.pointed_at.and_then(|pointed_at| {
+            let surface = self.surfaces.get(&pointed_at)?;
+
+            if self.x11.is_of_the_server(&surface.raw) {
+                return None;
+            }
+
+            let root = self.root_of(pointed_at);
+            let process = self.process_of(root)?;
+
+            Some((process, self.place_within(Some(root))))
+        });
+        let (process, (x, y)) = known.unwrap_or((0, self.seat.place().unwrap_or_default()));
+
+        (process, (x.floor() as i32, y.floor() as i32))
     }
 
     pub(super) fn let_go_of_the_read_keys(&mut self) {
@@ -211,6 +268,10 @@ impl Dispatch<VdeReaderV1, ()> for Shell {
         };
 
         match request {
+            vde_reader_v1::Request::LocatesThePointer => {
+                shell.locates_the_pointer_for_the_screen_reader();
+            }
+
             vde_reader_v1::Request::Watches { is_watching } => {
                 listener.watches = is_watching != 0;
             }

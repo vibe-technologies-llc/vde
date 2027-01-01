@@ -1710,6 +1710,11 @@ Its look is vibeterm's, and its parts can be taken one by one.
   the compositor for what Orca wants of the keyboard over `vde_reader_v1`, which only a part of the shell can have, and the compositor
   (`shell/reader.rs`) settles for each key whether it may be told at all. Super+Alt+S is never kept from the desktop and drops every
   grab, so a screen reader that hangs holds no keyboard.
+- **Where the pointer is goes to that screen reader alone, and only as it asks.** `vde-portal` offers
+  `org.freedesktop.a11y.PointerLocator` beside the keys and admits the same process. The compositor answers with the process of the program
+  under the pointer and the place in its window, and says once, at the next move, that the pointer moved: a reader that stops asking is told
+  nothing more, and while none has asked a move costs one look. While the session is locked or asleep, a question is asked or a secret is
+  typed, nothing is told (`AccessDenied`, which `libatspi` takes for a locator that is there).
 - **One colour marks what is chosen**, and `Settings::theme` alone says which. A ready one has a shade for dark and one for
   light, one's own is moved towards the text until it can be seen, and danger and warning go out of its way. That of the
   wallpaper is found by `vde-wallpaper`, which has the picture open anyway, and written beside it for all the others.

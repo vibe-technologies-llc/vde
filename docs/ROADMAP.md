@@ -280,7 +280,9 @@ the settings say so. For one in a sandbox it is a wall.
   itself, as the login screen, the start menu, Files, the window switcher, the clipboard and the lock were.
 - [S] Screen readers: Orca is told the keys of a password that nothing says is one, such as at the prompt of a terminal, in a program of X11
   or in one that does not tell its field over `text-input`.
-- [S] Screen readers: `org.freedesktop.a11y.PointerLocator` is not offered, so Orca does not read what the pointer is on.
+- [S] Screen readers: what the pointer is on is not named over `org.freedesktop.a11y.PointerLocator` in a window of X11, and only by its
+  process elsewhere, so Orca cannot tell which of several windows of one program is meant. Reading under the pointer was not tried with Orca
+  itself.
 - [S] Screen readers: the places of the letters in a field of a `Book`, in what a program paints itself (`voiced`) and in letters typed onto a
   drawing, which lie where their whole field does.
 - [S] `vde-shot`: choosing and sizing a part, and putting and moving marks, by the keys and told to screen readers. It is written for one screen
