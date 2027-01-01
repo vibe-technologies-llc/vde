@@ -198,6 +198,43 @@ impl Opened {
         self.shares(&depth.to_show(), modifier, size)
     }
 
+    pub fn lends_bytes(&self, usage: vk::BufferUsageFlags) -> bool {
+        if self.sharing.is_none() {
+            return false;
+        }
+
+        let asked = vk::PhysicalDeviceExternalBufferInfo::default()
+            .usage(usage)
+            .handle_type(vk::ExternalMemoryHandleTypeFlags::DMA_BUF_EXT);
+        let mut told = vk::ExternalBufferProperties::default();
+
+        unsafe {
+            self.loaded
+                .raw
+                .get_physical_device_external_buffer_properties(self.physical, &asked, &mut told);
+        }
+
+        told.external_memory_properties
+            .external_memory_features
+            .contains(vk::ExternalMemoryFeatureFlags::EXPORTABLE)
+    }
+
+    pub fn copies_out_of(&self, format: vk::Format, modifier: u64, size: vk::Extent2D) -> bool {
+        let to_copy_from = Shared {
+            format,
+            usage: vk::ImageUsageFlags::TRANSFER_SRC,
+            features: vk::FormatFeatureFlags::TRANSFER_SRC,
+            external: vk::ExternalMemoryFeatureFlags::IMPORTABLE,
+            seen_by_the_plane: None,
+        };
+
+        self.shares(&to_copy_from, modifier, size)
+    }
+
+    pub const fn tells_when_done(&self) -> bool {
+        self.semaphore_fd.is_some()
+    }
+
     pub fn made_to_tell(&self) -> VkResult<Option<vk::Semaphore>> {
         if self.semaphore_fd.is_none() {
             return Ok(None);
@@ -323,7 +360,19 @@ impl Drop for Opened {
 enum Open {
     Draw,
     Show,
+    #[cfg(any(test, feature = "stand-ins"))]
+    ShowWithoutANode,
     Film(u32),
+}
+
+impl Open {
+    const fn needs(&self, extension: Extension) -> bool {
+        match (self, extension) {
+            #[cfg(any(test, feature = "stand-ins"))]
+            (Self::ShowWithoutANode, Extension::DrmNode) => false,
+            _ => true,
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -339,6 +388,21 @@ impl Device {
         priority: Priority,
     ) -> Result<Self> {
         Self::opened(loaded, physical, adapter, Open::Show, priority)
+    }
+
+    #[cfg(any(test, feature = "stand-ins"))]
+    pub(crate) fn open_without_a_node(
+        loaded: &Rc<Loaded>,
+        physical: vk::PhysicalDevice,
+        adapter: &Adapter,
+    ) -> Result<Self> {
+        Self::opened(
+            loaded,
+            physical,
+            adapter,
+            Open::ShowWithoutANode,
+            Priority::Ordinary,
+        )
     }
 
     pub(crate) fn open_to_draw(
@@ -407,10 +471,15 @@ impl Device {
         let (films, wants_sharing) = match open {
             Open::Draw => (None, false),
             Open::Show => (None, true),
+            #[cfg(any(test, feature = "stand-ins"))]
+            Open::ShowWithoutANode => (None, true),
             Open::Film(family) => (Some(family), true),
         };
+        let to_show = Extension::TO_SHOW
+            .into_iter()
+            .filter(|extension| open.needs(*extension));
 
-        if wants_sharing && !Extension::TO_SHOW.iter().all(|ext| is_offered(ext.name())) {
+        if wants_sharing && !to_show.clone().all(|ext| is_offered(ext.name())) {
             return Err(Error::CannotShare {
                 name: adapter.name.clone(),
             });
@@ -427,9 +496,8 @@ impl Device {
             })?;
 
         let mut extensions: Vec<_> = if wants_sharing {
-            Extension::TO_SHOW
+            to_show
                 .map(Extension::name)
-                .into_iter()
                 .chain(TO_FILM.into_iter().filter(|_| films.is_some()))
                 .map(CStr::as_ptr)
                 .collect()

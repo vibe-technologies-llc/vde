@@ -2,23 +2,26 @@ use std::{
     any::Any,
     cell::OnceCell,
     collections::{HashMap, HashSet, hash_map::Entry},
+    mem,
     os::fd::BorrowedFd,
     path::Path,
-    rc::Rc,
+    rc::{Rc, Weak},
+    sync::Arc,
     time::Duration,
 };
 
 use rustix::fs::makedev;
 use vde_color::{Described, Filter, looks_otherwise};
 use vde_config::Glass;
-use vde_core::{DeviceNumber, Layout, Point, Rect, Rgba, Scale, Seen, Size};
+use vde_core::{DeviceNumber, DmaBuf, Layout, Point, Rect, Rgba, Scale, Seen, Size};
 use vde_edid::Edid;
-use vde_render::{Content, Framed, Image, Meter, Picture, Quad, Renderer, Scene};
+use vde_render::{Content, Framed, Image, Meter, Parcel, Picture, Quad, Renderer, Scene};
 use vde_vk::Priority;
 use vde_widgets::Measure;
 
 use crate::{
     above::Pointed,
+    across::{Copy, FromOthers, Lacking, Parcels, Party, Sent, Turn},
     captures::Captures,
     error::{Error, Result},
     lens::Looked,
@@ -44,6 +47,8 @@ use crate::{
 };
 
 const MOST_TRIES: usize = 4;
+const MOST_TRIES_TO_OPEN: usize = 25;
+const BETWEEN_TRIES_TO_OPEN: Duration = Duration::from_millis(200);
 const SCREENS_ARE_DRAWN_AT: Priority = if cfg!(feature = "nested") {
     Priority::Ordinary
 } else {
@@ -55,8 +60,26 @@ struct Kept {
     picture: Picture,
     written: Option<Written>,
     attached: Option<Rc<Attached>>,
+    carried: Option<Carried>,
     content: Rc<Content>,
     kind: PictureKind,
+}
+
+struct Carried {
+    attached: Rc<Attached>,
+    copy: Option<Rc<Copy>>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Reopening {
+    tries: usize,
+    at: Duration,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum DrawnAnew {
+    Done,
+    NotYet,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -104,7 +127,12 @@ pub struct Graphics {
     darkened: HashSet<String>,
     last_number: u64,
     is_lost: bool,
+    reopening: Option<Reopening>,
     missed: HashMap<SurfaceId, Rc<Attached>>,
+    readable: HashSet<Layout>,
+    parcels: Parcels<Renderer>,
+    from_others: FromOthers<Parcel>,
+    copies: HashMap<u64, (Weak<Copy>, Picture)>,
     may_still_be_read: Vec<AsItIs>,
     failed_with: Option<Error>,
     are_all_in_eight_bits: bool,
@@ -185,6 +213,106 @@ impl LaidOnce {
     }
 }
 
+impl Party for Graphics {
+    type Parcel = Parcel;
+
+    fn of_others(&self) -> &FromOthers<Parcel> {
+        &self.from_others
+    }
+
+    fn of_others_mut(&mut self) -> &mut FromOthers<Parcel> {
+        &mut self.from_others
+    }
+
+    fn reads(&mut self, drawn: &Drawn) -> bool {
+        let picture = self.picture_of(drawn);
+
+        self.is_lost |= picture.as_ref().is_err_and(Error::is_of_a_lost_device);
+        matches!(picture, Ok(Some(_)))
+    }
+
+    fn carries(
+        &mut self,
+        surface: SurfaceId,
+        drawn: &Arc<Drawn>,
+        turn: Turn<'_>,
+    ) -> Result<Option<Sent<Parcel>>> {
+        self.parcels
+            .carry(&self.renderer, surface, drawn, turn)
+            .inspect_err(|error| self.is_lost |= error.is_of_a_lost_device())
+    }
+
+    fn carries_by_hand(&mut self) {
+        if self.parcels.goes_by_hand() {
+            tracing::warn!(
+                adapter = self.renderer.adapter().name,
+                "what this graphics card draws goes to the others through the processor"
+            );
+        }
+    }
+
+    fn takes(&mut self, copy: &Rc<Copy>) -> bool {
+        if copy.memory.is_none() {
+            return true;
+        }
+
+        match self.picture_of_a_copy(copy) {
+            Ok(_) => true,
+
+            Err(error) => {
+                let is_lost = error.is_of_a_lost_device();
+
+                self.is_lost |= is_lost;
+                is_lost
+            }
+        }
+    }
+
+    fn has_any_from_others(&self) -> bool {
+        self.from_others.lacks_any() || self.all_carried().next().is_some()
+    }
+
+    fn looks_across(&mut self, shell: &Shell) -> Vec<(SurfaceId, Rc<Attached>)> {
+        let shown = if self.has_any_from_others() {
+            shell.shown_on(
+                self.monitors
+                    .iter()
+                    .filter(|monitor| self.is_ours && !self.darkened.contains(monitor.name()))
+                    .map(|monitor| monitor.stage.of.as_str()),
+            )
+        } else {
+            HashSet::new()
+        };
+        let lacking = self.from_others.looks(all_carried_of(&self.kept), &shown);
+
+        self.kept
+            .retain(|surface, _| self.from_others.still_shows(*surface, &shown));
+        lacking
+    }
+
+    fn keeps_parcels_only_of(&mut self, surfaces: &HashSet<SurfaceId>) {
+        self.parcels.keeps_only(surfaces);
+    }
+
+    fn takes_what_came_over(&mut self) {
+        for (surface, coming) in self.from_others.arrived() {
+            let given = (&coming.attached, Some(&coming.copy));
+            let taken = self.keep(surface, given, &Rows::ALL);
+
+            self.is_told_of_what_is_not_kept(surface, taken);
+
+            for monitor in &mut self.monitors {
+                monitor.has_changed_only_in(surface);
+            }
+        }
+    }
+
+    fn goes_without(&mut self, surface: SurfaceId, copying: Option<&Error>) {
+        self.from_others.goes_without(surface, copying);
+        self.lets_go_of(surface);
+    }
+}
+
 impl Graphics {
     pub fn open(control: &Control, path: &Path, wishes: &Wishes) -> Result<Self> {
         let taken = control.take(path)?;
@@ -208,6 +336,7 @@ impl Graphics {
         self.is_ours = false;
         self.darkened.clear();
         self.may_still_be_read.clear();
+        self.from_others.looks_again();
 
         for monitor in &mut self.monitors {
             monitor.trouble = Trouble::default();
@@ -229,6 +358,7 @@ impl Graphics {
 
             if wants_dark && !was_dark {
                 self.darkened.insert(monitor.name().to_owned());
+                self.from_others.looks_again();
                 monitor.trouble = Trouble::default();
 
                 if let Err(error) = monitor.darken() {
@@ -240,6 +370,7 @@ impl Graphics {
                 }
             } else if !wants_dark && was_dark {
                 self.darkened.remove(monitor.name());
+                self.from_others.looks_again();
                 monitor.has_changed();
             }
         }
@@ -254,6 +385,10 @@ impl Graphics {
     pub fn next_start(&mut self, now: Duration) -> Option<Duration> {
         if !self.is_ours {
             return None;
+        }
+
+        if let Some(reopening) = self.reopening {
+            return Some(reopening.at);
         }
 
         let settles = self.lights.settles_at();
@@ -305,7 +440,10 @@ impl Graphics {
     pub fn has_changed(&mut self, stale: &Stale) {
         for monitor in &mut self.monitors {
             match stale.is_only_in(&monitor.stage.of) {
-                None => monitor.has_changed(),
+                None => {
+                    self.from_others.looks_again();
+                    monitor.has_changed();
+                }
 
                 Some(surfaces) => {
                     for surface in surfaces {
@@ -334,7 +472,13 @@ impl Graphics {
         }
     }
 
-    pub fn pointer_has_moved(&mut self) {
+    pub fn pointer_has_moved(&mut self, drawn_by: Option<SurfaceId>) {
+        if drawn_by
+            .is_some_and(|surface| self.from_others.lacks_it(surface) || self.is_carried(surface))
+        {
+            self.from_others.looks_again();
+        }
+
         for monitor in &mut self.monitors {
             monitor.has_changed_over_the_pictures();
         }
@@ -373,31 +517,57 @@ impl Graphics {
     pub fn keep_a_new_one(
         &mut self,
         surface: SurfaceId,
-        attached: &Rc<Attached>,
+        (attached, copy): (&Rc<Attached>, Option<&Rc<Copy>>),
         rows: &Rows,
         now: Duration,
     ) -> Result<()> {
         self.paces.entry(surface).or_default().had_a_picture(now);
-        self.keep(surface, attached, rows)
+        self.keep(surface, (attached, copy), rows)
     }
 
-    fn keep(&mut self, surface: SurfaceId, attached: &Rc<Attached>, rows: &Rows) -> Result<()> {
+    fn keep(
+        &mut self,
+        surface: SurfaceId,
+        (attached, copy): (&Rc<Attached>, Option<&Rc<Copy>>),
+        rows: &Rows,
+    ) -> Result<()> {
         self.last_number += 1;
+
+        let lacked = self.from_others.has_another(surface);
+        let rows = &lacked.map_or_else(|| rows.clone(), |lacked| lacked.rows.and(rows));
 
         let kind = PictureKind::of(&attached.buffer);
         let content = Rc::new(self.content_of(surface, kind, rows));
-
-        if let Some(kept) = self
+        let was_carried = self.is_carried(surface);
+        let former = self
             .kept
             .get(&surface)
             .filter(|kept| kept.kind.size() != kind.size())
-        {
-            self.former.insert(surface, kept.picture.clone());
-        }
+            .map(|kept| kept.picture.clone());
 
         let taken = match &attached.buffer {
             Buffer::Written(buffer) => self.keep_a_copy(surface, buffer, rows),
-            Buffer::Drawn(drawn) => self.keep_as_it_is(surface, drawn, attached),
+
+            Buffer::Drawn(drawn) => match (self.picture_of(drawn), copy) {
+                (Ok(Some(picture)), _) => {
+                    self.keep_as_it_is(surface, picture, attached);
+                    Ok(())
+                }
+
+                (Err(error), _) if error.is_of_a_lost_device() => Err(error),
+                (_, Some(copy)) => self.keep_what_was_carried(surface, (attached, copy), rows),
+
+                (without, None) => {
+                    let lacking = Lacking {
+                        attached: Rc::clone(attached),
+                        rows: rows.clone(),
+                        why: without.err(),
+                    };
+
+                    self.from_others.lacks(surface, lacking);
+                    return Ok(());
+                }
+            },
         };
 
         match taken {
@@ -414,11 +584,19 @@ impl Graphics {
             Err(error) => return Err(error),
         }
 
+        if let Some(former) = former {
+            self.former.insert(surface, former);
+        }
+
         if let Some(kept) = self.kept.get_mut(&surface) {
             kept.number = self.last_number;
             kept.picture = kept.picture.clone().holding(Rc::clone(&content));
             kept.content = content;
             kept.kind = kind;
+        }
+
+        if was_carried != self.is_carried(surface) {
+            self.from_others.looks_again();
         }
 
         Ok(())
@@ -459,6 +637,7 @@ impl Graphics {
                     picture: self.renderer.picture(buffer.size, buffer.has_alpha)?,
                     written: None,
                     attached: None,
+                    carried: None,
                     content: Rc::default(),
                     kind: PictureKind::Written {
                         size: buffer.size,
@@ -478,57 +657,171 @@ impl Graphics {
             })?)
     }
 
-    fn keep_as_it_is(
+    fn keep_as_it_is(&mut self, surface: SurfaceId, picture: Picture, attached: &Rc<Attached>) {
+        let lender = Rc::clone(attached) as Rc<dyn Any>;
+
+        self.kept.insert(
+            surface,
+            Kept {
+                number: self.last_number,
+                picture: picture.lent_by(lender),
+                written: None,
+                attached: Some(Rc::clone(attached)),
+                carried: None,
+                content: Rc::default(),
+                kind: PictureKind::of(&attached.buffer),
+            },
+        );
+    }
+
+    fn keep_what_was_carried(
         &mut self,
         surface: SurfaceId,
-        drawn: &Drawn,
-        attached: &Rc<Attached>,
+        (attached, copy): (&Rc<Attached>, &Rc<Copy>),
+        rows: &Rows,
     ) -> Result<()> {
-        let picture = match self.imported.entry(drawn.number) {
-            Entry::Occupied(known) => known.get().clone(),
+        let kind = PictureKind::of(&attached.buffer);
 
-            Entry::Vacant(free) => {
-                let imported = self.renderer.imported(&drawn.memory);
+        let (picture, held) = if copy.memory.is_some() {
+            let lender = Rc::clone(copy) as Rc<dyn Any>;
 
-                free.insert(imported.as_ref().ok().cloned());
-                Some(imported?)
-            }
+            (
+                self.picture_of_a_copy(copy)?.lent_by(lender),
+                Some(Rc::clone(copy)),
+            )
+        } else {
+            (self.filled_by_hand(surface, copy, kind, rows)?, None)
         };
 
-        if let Some(picture) = picture {
-            let lender = Rc::clone(attached) as Rc<dyn Any>;
-
-            self.kept.insert(
-                surface,
-                Kept {
-                    number: self.last_number,
-                    picture: picture.lent_by(lender),
-                    written: None,
-                    attached: Some(Rc::clone(attached)),
-                    content: Rc::default(),
-                    kind: PictureKind::of(&attached.buffer),
-                },
-            );
-        } else {
-            self.kept.remove(&surface);
-        }
+        self.kept.insert(
+            surface,
+            Kept {
+                number: self.last_number,
+                picture,
+                written: None,
+                attached: None,
+                carried: Some(Carried {
+                    attached: Rc::clone(attached),
+                    copy: held,
+                }),
+                content: Rc::default(),
+                kind,
+            },
+        );
+        self.from_others.was_shown(surface);
 
         Ok(())
     }
 
-    pub const fn has_to_draw_anew(&self) -> bool {
-        self.is_lost && self.is_ours
+    fn filled_by_hand(
+        &self,
+        surface: SurfaceId,
+        copy: &Copy,
+        kind: PictureKind,
+        rows: &Rows,
+    ) -> Result<Picture> {
+        let (size, format) = (copy.kind.size, copy.kind.format);
+        let ours = self.kept.get(&surface).filter(|kept| {
+            kept.kind == kind
+                && kept
+                    .carried
+                    .as_ref()
+                    .is_some_and(|carried| carried.copy.is_none())
+        });
+
+        let (picture, rows) = match ours {
+            Some(kept) => (kept.picture.clone(), rows),
+            None => (self.renderer.picture_to_fill_in(size, format)?, &Rows::ALL),
+        };
+
+        picture.fill_from(&copy.parcel, format, &rows.range())?;
+        Ok(picture)
     }
 
-    pub fn draw_anew(&mut self) -> Result<()> {
-        let renderer = self.renderer.opened_anew(Some(self.card.number()?))?;
+    fn picture_of(&mut self, drawn: &Drawn) -> Result<Option<Picture>> {
+        match self.imported.entry(drawn.number) {
+            Entry::Occupied(known) => Ok(known.get().clone()),
 
-        std::mem::take(&mut self.captures).fail();
+            Entry::Vacant(free) => {
+                let imported = imported_by(&self.renderer, &self.readable, &drawn.memory);
+
+                free.insert(imported.as_ref().ok().cloned());
+                imported.map(Some)
+            }
+        }
+    }
+
+    fn picture_of_a_copy(&mut self, copy: &Rc<Copy>) -> Result<Picture> {
+        let known = &mut self.copies;
+
+        known.retain(|_, (copy, _)| copy.strong_count() > 0);
+
+        if let Some((_, picture)) = known.get(&copy.number) {
+            return Ok(picture.clone());
+        }
+
+        let memory = copy.memory.as_ref().ok_or(Error::CopyLendsNothing)?;
+        let picture = imported_by(&self.renderer, &self.readable, memory)?;
+
+        known.insert(copy.number, (Rc::downgrade(copy), picture.clone()));
+        Ok(picture)
+    }
+
+    fn is_carried(&self, surface: SurfaceId) -> bool {
+        self.kept
+            .get(&surface)
+            .is_some_and(|kept| kept.carried.is_some())
+    }
+
+    fn all_carried(&self) -> impl Iterator<Item = (SurfaceId, &Rc<Attached>)> {
+        all_carried_of(&self.kept)
+    }
+
+    pub fn asks_anew(&mut self) {
+        self.from_others.asks_anew(all_carried_of(&self.kept));
+    }
+
+    pub fn has_to_draw_anew(&self, now: Duration) -> bool {
+        self.is_lost && self.is_ours && self.reopening.is_none_or(|reopening| reopening.at <= now)
+    }
+
+    fn opened_anew(&mut self, is_alone: bool, now: Duration) -> Result<Option<Renderer>> {
+        let card = Some(self.card.number()?);
+
+        if is_alone {
+            return Ok(Some(self.renderer.opened_anew(card)?));
+        }
+
+        let tries = self.reopening.map_or(1, |reopening| reopening.tries + 1);
+
+        if tries >= MOST_TRIES_TO_OPEN {
+            return Ok(Some(self.renderer.opened_anew_by_any(card)?));
+        }
+
+        let opened = self.renderer.opened_anew_by_its_own(card).ok().flatten();
+
+        self.reopening = opened.is_none().then(|| Reopening {
+            tries,
+            at: now + BETWEEN_TRIES_TO_OPEN,
+        });
+        Ok(opened)
+    }
+
+    pub fn draw_anew(&mut self, is_alone: bool, now: Duration) -> Result<DrawnAnew> {
+        let Some(renderer) = self.opened_anew(is_alone, now)? else {
+            return Ok(DrawnAnew::NotYet);
+        };
+
+        mem::take(&mut self.captures).fail();
         self.is_lost = false;
+        self.reopening = None;
         self.imported.clear();
         self.former.clear();
         self.as_they_are.clear();
         self.to_raise.clear();
+        self.parcels = Parcels::default();
+        self.copies.clear();
+        self.readable = renderer.layouts().into_iter().collect();
         self.titles = self.titles.written_with(renderer.letters());
         self.lights = lights_of(&renderer);
         self.renderer = renderer;
@@ -545,29 +838,39 @@ impl Graphics {
             }
         }
 
-        let missed = std::mem::take(&mut self.missed);
+        let missed = mem::take(&mut self.missed);
+        let lacking = self.from_others.all_lacking();
 
-        for (surface, kept) in std::mem::take(&mut self.kept) {
-            if missed.contains_key(&surface) {
+        for (surface, kept) in mem::take(&mut self.kept) {
+            if missed.contains_key(&surface) || lacking.contains_key(&surface) {
                 continue;
             }
 
-            let taken = match (&kept.written, &kept.attached) {
-                (Some(written), _) => self.keep_a_copy(surface, written, &Rows::ALL),
-                (None, Some(attached)) => self.keep(surface, attached, &Rows::ALL),
-                (None, None) => Ok(()),
+            let taken = match (&kept.written, &kept.attached, &kept.carried) {
+                (Some(written), ..) => self.keep_a_copy(surface, written, &Rows::ALL),
+                (None, Some(attached), _) => self.keep(surface, (attached, None), &Rows::ALL),
+
+                (None, None, Some(Carried { attached, copy })) => {
+                    self.keep(surface, (attached, copy.as_ref()), &Rows::ALL)
+                }
+
+                (None, None, None) => Ok(()),
             };
 
             self.is_told_of_what_is_not_kept(surface, taken);
         }
 
-        for (surface, attached) in missed {
-            let taken = self.keep(surface, &attached, &Rows::ALL);
+        let without = lacking
+            .into_iter()
+            .map(|(surface, lacking)| (surface, lacking.attached));
+
+        for (surface, attached) in without.chain(missed) {
+            let taken = self.keep(surface, (&attached, None), &Rows::ALL);
 
             self.is_told_of_what_is_not_kept(surface, taken);
         }
 
-        Ok(())
+        Ok(DrawnAnew::Done)
     }
 
     fn is_told_of_what_is_not_kept(&mut self, surface: SurfaceId, taken: Result<()>) {
@@ -585,6 +888,7 @@ impl Graphics {
         self.imported.remove(&drawn);
         self.as_they_are.remove(&drawn);
         self.to_raise.remove(&drawn);
+        self.parcels.discard(drawn);
         self.captures.forget(drawn);
     }
 
@@ -615,7 +919,10 @@ impl Graphics {
     }
 
     pub fn taking(&self) -> impl Iterator<Item = BorrowedFd<'_>> {
-        self.captures.drawing().chain(self.lights.measuring())
+        self.captures
+            .drawing()
+            .chain(self.lights.measuring())
+            .chain(self.from_others.fences())
     }
 
     pub fn hand_over_pictures(&mut self) {
@@ -660,6 +967,13 @@ impl Graphics {
     }
 
     pub fn forget(&mut self, surface: SurfaceId) {
+        self.from_others.was_shown(surface);
+        self.parcels.forget(surface);
+        self.lets_go_of(surface);
+    }
+
+    fn lets_go_of(&mut self, surface: SurfaceId) {
+        self.from_others.lets_go_of(surface);
         self.kept.remove(&surface);
         self.former.remove(&surface);
         self.missed.remove(&surface);
@@ -686,7 +1000,7 @@ impl Graphics {
     pub fn draw(&mut self, shell: &mut Shell, now: Duration) {
         self.hear_of_the_light(shell, now);
 
-        if !self.is_ours {
+        if !self.is_ours || self.reopening.is_some() {
             return;
         }
 
@@ -699,7 +1013,7 @@ impl Graphics {
         let mut kept = Vec::with_capacity(before);
         let mut must_give_way = false;
 
-        for mut monitor in std::mem::take(&mut self.monitors) {
+        for mut monitor in mem::take(&mut self.monitors) {
             if self.darkened.contains(monitor.name()) {
                 kept.push(monitor);
                 continue;
@@ -849,7 +1163,7 @@ impl Graphics {
         let mut kept = Vec::new();
         let mut has_darkened = false;
 
-        for mut monitor in std::mem::take(&mut self.monitors) {
+        for mut monitor in mem::take(&mut self.monitors) {
             let is_let_be = !self.is_ours || self.darkened.contains(monitor.name());
 
             if is_let_be || !monitor.was_never_shown(now) {
@@ -1655,7 +1969,7 @@ impl Graphics {
     }
 
     pub fn take_up(&mut self, Found { outputs, dark }: Found, wishes: &Wishes) -> bool {
-        let mut before = std::mem::take(&mut self.monitors);
+        let mut before = mem::take(&mut self.monitors);
         let mut has_changed = false;
         let mut unset = Vec::new();
 
@@ -1687,6 +2001,7 @@ impl Graphics {
         drop(before);
 
         if has_changed {
+            self.from_others.looks_again();
             self.as_they_are.clear();
             self.to_raise.clear();
             self.clear_tries = 0;
@@ -1733,7 +2048,7 @@ impl Graphics {
     }
 
     pub fn looks_again(&mut self) -> bool {
-        std::mem::take(&mut self.looks_again)
+        mem::take(&mut self.looks_again)
     }
 
     pub fn forgets_what_was_refused(&mut self) {
@@ -1821,6 +2136,7 @@ impl Graphics {
             monitors,
             titles: Titles::of(wishes.head.clone(), renderer.letters()),
             lights: lights_of(&renderer),
+            readable: renderer.layouts().into_iter().collect(),
             renderer,
             kept: HashMap::new(),
             former: HashMap::new(),
@@ -1839,7 +2155,11 @@ impl Graphics {
             darkened: HashSet::new(),
             last_number: 0,
             is_lost: false,
+            reopening: None,
             missed: HashMap::new(),
+            parcels: Parcels::default(),
+            from_others: FromOthers::default(),
+            copies: HashMap::new(),
             may_still_be_read: Vec::new(),
             failed_with: None,
             are_all_in_eight_bits: false,
@@ -1853,6 +2173,34 @@ impl Graphics {
 
         Ok(graphics)
     }
+}
+
+fn all_carried_of(
+    kept: &HashMap<SurfaceId, Kept>,
+) -> impl Iterator<Item = (SurfaceId, &Rc<Attached>)> {
+    kept.iter()
+        .filter_map(|(surface, kept)| Some((*surface, &kept.carried.as_ref()?.attached)))
+}
+
+fn imported_by(
+    renderer: &Renderer,
+    readable: &HashSet<Layout>,
+    memory: &DmaBuf,
+) -> Result<Picture> {
+    let layout = Layout {
+        format: memory.format,
+        modifier: memory.modifier,
+        planes: memory.planes.len() as u32,
+    };
+
+    if !readable.contains(&layout) {
+        return Err(Error::LayoutNotRead {
+            format: layout.format,
+            modifier: layout.modifier,
+        });
+    }
+
+    Ok(renderer.imported(memory)?)
 }
 
 fn lights_of(renderer: &Renderer) -> Lights<Meter> {

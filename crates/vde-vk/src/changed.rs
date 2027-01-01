@@ -50,7 +50,7 @@ impl Content {
         }
     }
 
-    pub(crate) fn rows_since(&self, version: u64) -> Option<Range<u32>> {
+    pub fn rows_since(&self, version: u64) -> Option<Range<u32>> {
         let first = self.rows.iter().position(|(known, _)| *known == version)?;
 
         self.rows[first..]

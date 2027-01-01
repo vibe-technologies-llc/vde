@@ -31,6 +31,7 @@ use wayland_server::{
 };
 
 use super::{
+    across::Crossing,
     blurring::{Behind, Blurring},
     buffer::{Attached, Fence},
     density::Density,
@@ -199,6 +200,13 @@ impl Rows {
         };
     }
 
+    #[must_use]
+    pub fn and(&self, other: &Self) -> Self {
+        let (ours, theirs) = (self.range(), other.range());
+
+        Self(Some(ours.start.min(theirs.start)..ours.end.max(theirs.end)))
+    }
+
     pub fn range(&self) -> Range<u32> {
         self.0.clone().unwrap_or(0..u32::MAX)
     }
@@ -350,6 +358,7 @@ pub struct Queued {
     pub number: u64,
     pub change: Change,
     pub fences: Vec<Fence>,
+    pub crossing: Crossing,
 }
 
 #[derive(Debug)]
@@ -360,6 +369,7 @@ pub struct Surface {
     pub pending: Change,
     pub miniatured: Option<Miniatured>,
     pub queued: VecDeque<Queued>,
+    pub was_carried_over: bool,
     pub waiting: Change,
     pub timed: Option<WpLinuxDrmSyncobjSurfaceV1>,
     pub viewport: Option<WpViewport>,
@@ -417,6 +427,7 @@ impl Surface {
             pending: Change::default(),
             miniatured: None,
             queued: VecDeque::new(),
+            was_carried_over: false,
             waiting: Change::default(),
             timed: None,
             viewport: None,
@@ -523,7 +534,7 @@ impl Surface {
         }
     }
 
-    fn damaged(&self, damage: &Damage) -> Rows {
+    pub fn damaged(&self, damage: &Damage) -> Rows {
         let is_plain =
             self.turned == Turned::default() && self.source.is_none() && self.destination.is_none();
         let mut rows = damage.in_pixels.clone();

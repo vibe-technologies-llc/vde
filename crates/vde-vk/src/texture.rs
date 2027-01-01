@@ -10,13 +10,12 @@ use std::{
 use ash::{prelude::VkResult, vk};
 use vde_core::{DmaBuf, Size};
 
-#[cfg(any(test, feature = "stand-ins"))]
-use crate::memory::extent_of_the_colour;
 use crate::{
     device::{Depth, Opened, extent_of},
     error::{Error, Op, Result},
-    memory::{Drawn, For, Image, InTwoPlanes, Mapped},
+    memory::{Drawn, For, Image, InTwoPlanes, Mapped, extent_of_the_colour, known_as},
     painter::Change,
+    parcel::{InRows, Parcel},
     pipelines::Pipelines,
 };
 
@@ -338,6 +337,84 @@ impl Texture {
         Self::of(pipelines, Plane::drawn_elsewhere(image), None, bits)
     }
 
+    pub fn to_fill_in(pipelines: &Rc<Pipelines>, size: Size, format: u32) -> Result<Self> {
+        let opened = &pipelines.opened;
+        let extent = extent_of(size)?;
+
+        let plane = |extent, format, has_alpha, bytes_of_a_pixel| -> Result<Plane> {
+            Ok(Plane {
+                sender: Some(
+                    Sender::new(opened, bytes_of_a_pixel).map_err(Op::CreatingAnImage.failed())?,
+                ),
+                image: Image::to_fill(opened, extent, format, has_alpha)?,
+            })
+        };
+        let bits = Drawn::bits_of_a_code(format);
+
+        if let Some(written) = InTwoPlanes::of_code(format) {
+            let [of_light, of_colour] = written.planes;
+            let bytes_of_a_sample = written.bits.div_ceil(8);
+
+            return Self::of(
+                pipelines,
+                plane(extent, of_light, true, bytes_of_a_sample)?,
+                Some(plane(
+                    extent_of_the_colour(extent)?,
+                    of_colour,
+                    true,
+                    2 * bytes_of_a_sample,
+                )?),
+                bits,
+            );
+        }
+
+        let known = known_as(format)?;
+
+        Self::of(
+            pipelines,
+            plane(
+                extent,
+                known.format,
+                known.has_alpha,
+                known.bytes_of_a_pixel(),
+            )?,
+            None,
+            bits,
+        )
+    }
+
+    pub fn fill_from(&self, parcel: &Parcel, format: u32, rows: &Range<u32>) -> Result<()> {
+        let vk::Extent2D { width, height } = self.extent();
+
+        let laid = InRows::of(
+            Size {
+                width: width.cast_signed(),
+                height: height.cast_signed(),
+            },
+            format,
+        )?;
+
+        if self.planes().count() != laid.planes.len() {
+            return Err(Error::OtherFormat);
+        }
+
+        self.filled.set(self.filled.get() + 1);
+        parcel.read(|bytes| {
+            let planes = [Some(&self.first), self.of_colour.as_ref()];
+
+            for (plane, laid) in planes.into_iter().flatten().zip(&laid.planes) {
+                plane.fill(laid.laid_out.stride, laid.rows(rows), |rows, into| {
+                    let from = laid.place_of_row(rows.start);
+
+                    into.copy_from_slice(&bytes[from..from + into.len()]);
+                    Ok(())
+                })?;
+            }
+
+            Ok(())
+        })
+    }
+
     #[cfg(any(test, feature = "stand-ins"))]
     pub fn in_yuv(
         pipelines: &Rc<Pipelines>,
@@ -346,43 +423,28 @@ impl Texture {
         planes: [&[u8]; 2],
     ) -> Result<Self> {
         let written = InTwoPlanes::of_code(format).ok_or(Error::Format { format })?;
-        let extent = extent_of(size)?;
         let bytes_of_a_sample = written.bits.div_ceil(8);
+        let texture = Self::to_fill_in(pipelines, size, format)?;
 
-        let plane = |extent: vk::Extent2D, format, samples: u32, bytes: &[u8]| {
-            let opened = &pipelines.opened;
-            let bytes_of_a_pixel = samples * bytes_of_a_sample;
-
-            let sender =
-                Sender::new(opened, bytes_of_a_pixel).map_err(Op::CreatingAnImage.failed())?;
-            let plane = Plane {
-                sender: Some(sender),
-                image: Image::of_a_plane(opened, extent, format)?,
-            };
+        for ((plane, samples), bytes) in [Some(&texture.first), texture.of_colour.as_ref()]
+            .into_iter()
+            .flatten()
+            .zip([1, 2])
+            .zip(planes)
+        {
+            let extent = plane.image.extent;
 
             plane.fill(
-                extent.width * bytes_of_a_pixel,
+                extent.width * samples * bytes_of_a_sample,
                 0..extent.height,
                 |_, into| {
                     into.copy_from_slice(bytes);
                     Ok(())
                 },
             )?;
-            Ok(plane)
-        };
-        let [of_light, of_colour] = written.planes;
+        }
 
-        Self::of(
-            pipelines,
-            plane(extent, of_light, 1, planes[0])?,
-            Some(plane(
-                extent_of_the_colour(extent)?,
-                of_colour,
-                2,
-                planes[1],
-            )?),
-            Some(written.bits),
-        )
+        Ok(texture)
     }
 
     pub(crate) fn of_light(pipelines: &Rc<Pipelines>, extent: vk::Extent2D) -> Result<Self> {

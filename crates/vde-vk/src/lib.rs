@@ -9,6 +9,7 @@ mod measuring;
 mod memory;
 mod pages;
 mod painter;
+mod parcel;
 mod pipelines;
 mod priority;
 mod texture;
@@ -25,6 +26,7 @@ pub use crate::{
     measuring::{Gauge, Gauging, LIGHT_STEPS, MeasuredCurve, Written},
     pages::Pages,
     painter::{Half, Onto, Painter, Pane, Paper, Place, Stroke},
+    parcel::{Original, Parcel, Reader},
     pipelines::{
         Alpha, Colours, Correction, Curve, Cut, ENCODING_POINTS, Glass, LightKept, Paint,
         Parametric, Pipelines, Quad, Round, Signal, Stored, Yuv,

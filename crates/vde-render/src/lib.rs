@@ -15,7 +15,8 @@ mod studio;
 
 pub use vde_text::{Family, Fonts, Voice, Writing};
 pub use vde_vk::{
-    Content, Depth, Glass, Half, Onto, Pages, Paper, Parted, Parting, Place, Sheet, Together,
+    Content, Depth, Glass, Half, Onto, Original, Pages, Paper, Parcel, Parted, Parting, Place,
+    Reader, Sheet, Together,
 };
 
 pub use crate::{

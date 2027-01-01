@@ -46,7 +46,7 @@ pub(crate) const PLANES: [vk::ImageAspectFlags; 4] = [
 pub(crate) struct Drawn {
     pub code: u32,
     pub format: vk::Format,
-    has_alpha: bool,
+    pub has_alpha: bool,
 }
 
 impl Drawn {
@@ -62,6 +62,14 @@ impl Drawn {
         Self::new(*b"AB4H", LIGHT, true),
         Self::new(*b"XB4H", LIGHT, false),
     ];
+
+    pub const fn bytes_of_a_pixel(&self) -> u32 {
+        if self.format.as_raw() == LIGHT.as_raw() {
+            8
+        } else {
+            4
+        }
+    }
 
     pub fn bits_of_a_code(code: u32) -> Option<u32> {
         if let Some(known) = InTwoPlanes::of_code(code) {
@@ -174,25 +182,14 @@ impl Image {
         depth: Depth,
         has_alpha: bool,
     ) -> Result<Self> {
-        let asked = described(extent)
-            .format(depth.format())
-            .tiling(vk::ImageTiling::OPTIMAL)
-            .usage(vk::ImageUsageFlags::TRANSFER_DST | vk::ImageUsageFlags::SAMPLED);
-
-        Self::created(
-            opened,
-            extent,
-            asked,
-            vk::MemoryAllocateInfo::default(),
-            alpha_of(has_alpha),
-        )
+        Self::to_fill(opened, extent, depth.format(), has_alpha)
     }
 
-    #[cfg(any(test, feature = "stand-ins"))]
-    pub fn of_a_plane(
+    pub fn to_fill(
         opened: &Rc<Opened>,
         extent: vk::Extent2D,
         format: vk::Format,
+        has_alpha: bool,
     ) -> Result<Self> {
         let asked = described(extent)
             .format(format)
@@ -204,7 +201,7 @@ impl Image {
             extent,
             asked,
             vk::MemoryAllocateInfo::default(),
-            vk::ComponentSwizzle::IDENTITY,
+            alpha_of(has_alpha),
         )
     }
 
@@ -269,7 +266,6 @@ impl Image {
         Self::planes_imported(opened, drawn, written, vk::ImageUsageFlags::SAMPLED)
     }
 
-    #[cfg(any(test, feature = "stand-ins"))]
     pub fn planes_to_copy_from(
         opened: &Rc<Opened>,
         drawn: &DmaBuf,
@@ -691,7 +687,7 @@ pub(crate) fn file_of(opened: &Opened, memory: vk::DeviceMemory) -> Result<Owned
         .map_err(Op::ExportingAnImage.failed())
 }
 
-fn known_as(code: u32) -> Result<&'static Drawn> {
+pub(crate) fn known_as(code: u32) -> Result<&'static Drawn> {
     const ALL: &[Drawn] = &Drawn::ALL;
 
     ALL.iter()
@@ -821,6 +817,70 @@ impl Mapped {
 
     pub fn bytes(&self) -> &[u8] {
         unsafe { slice::from_raw_parts(self.at.as_ptr(), self.length) }
+    }
+}
+
+pub(crate) struct LentBytes {
+    pub raw: vk::Buffer,
+    pub length: usize,
+    memory: vk::DeviceMemory,
+    opened: Rc<Opened>,
+}
+
+impl LentBytes {
+    pub fn of(opened: &Rc<Opened>, length: usize) -> Result<Self> {
+        const USE: vk::BufferUsageFlags = vk::BufferUsageFlags::TRANSFER_DST;
+
+        let failed = Op::CreatingABuffer;
+
+        if !opened.lends_bytes(USE) {
+            return Err(Error::LendsNoRows);
+        }
+
+        let mut external = vk::ExternalMemoryBufferCreateInfo::default()
+            .handle_types(vk::ExternalMemoryHandleTypeFlags::DMA_BUF_EXT);
+
+        let asked = vk::BufferCreateInfo::default()
+            .usage(USE)
+            .size(length as u64)
+            .push_next(&mut external);
+
+        let raw = unsafe { opened.raw.create_buffer(&asked, None) }.map_err(failed.failed())?;
+        let mut lent = Self {
+            raw,
+            length,
+            memory: vk::DeviceMemory::null(),
+            opened: Rc::clone(opened),
+        };
+
+        let needs = unsafe { opened.raw.get_buffer_memory_requirements(raw) };
+        let mut exported = vk::ExportMemoryAllocateInfo::default()
+            .handle_types(vk::ExternalMemoryHandleTypeFlags::DMA_BUF_EXT);
+        let mut alone = vk::MemoryDedicatedAllocateInfo::default().buffer(raw);
+
+        lent.memory = opened.allocated(
+            needs,
+            &[WRITTEN_BY_US, vk::MemoryPropertyFlags::empty()],
+            vk::MemoryAllocateInfo::default()
+                .push_next(&mut exported)
+                .push_next(&mut alone),
+        )?;
+
+        unsafe { opened.raw.bind_buffer_memory(raw, lent.memory, 0) }.map_err(failed.failed())?;
+        Ok(lent)
+    }
+
+    pub fn file(&self) -> Result<OwnedFd> {
+        file_of(&self.opened, self.memory)
+    }
+}
+
+impl Drop for LentBytes {
+    fn drop(&mut self) {
+        unsafe {
+            self.opened.raw.destroy_buffer(self.raw, None);
+            self.opened.raw.free_memory(self.memory, None);
+        }
     }
 }
 

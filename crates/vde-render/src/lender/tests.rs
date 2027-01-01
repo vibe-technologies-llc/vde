@@ -324,6 +324,7 @@ mod drawn {
 }
 
 mod lent {
+    mod across;
     mod decoder;
     mod encoder;
     mod gstreamer;

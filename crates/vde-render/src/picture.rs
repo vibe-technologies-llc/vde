@@ -1,7 +1,7 @@
 use std::{any::Any, io, ops::Range, rc::Rc};
 
 use vde_core::{DmaBuf, Size};
-use vde_vk::{Content, Depth, Pipelines, Texture};
+use vde_vk::{Content, Depth, Parcel, Pipelines, Texture};
 
 use crate::error::Result;
 
@@ -46,6 +46,14 @@ impl Picture {
         })
     }
 
+    pub(crate) fn to_fill_in(pipelines: &Rc<Pipelines>, size: Size, format: u32) -> Result<Self> {
+        Ok(Self {
+            texture: Rc::new(Texture::to_fill_in(pipelines, size, format)?),
+            lent: None,
+            content: None,
+        })
+    }
+
     #[cfg(any(test, feature = "stand-ins"))]
     pub(crate) fn in_yuv(
         pipelines: &Rc<Pipelines>,
@@ -78,6 +86,10 @@ impl Picture {
 
     pub fn fill(&self, stride: u32, read: impl FnOnce(&mut [u8]) -> io::Result<()>) -> Result<()> {
         Ok(self.texture.fill(stride, read)?)
+    }
+
+    pub fn fill_from(&self, parcel: &Parcel, format: u32, rows: &Range<u32>) -> Result<()> {
+        Ok(self.texture.fill_from(parcel, format, rows)?)
     }
 
     pub fn fill_rows(

@@ -1,6 +1,8 @@
 use std::{
+    any::Any,
     collections::HashMap,
     os::fd::{AsFd, OwnedFd},
+    rc::Rc,
     sync::{Arc, Weak},
 };
 
@@ -75,6 +77,7 @@ pub struct Attached {
     pub raw: WlBuffer,
     pub buffer: Buffer,
     pub release: Option<Point>,
+    pub copy: Option<Rc<dyn Any>>,
     lent: Option<Arc<Lent>>,
 }
 
@@ -114,11 +117,12 @@ impl Attached {
             raw,
             buffer,
             release: None,
+            copy: None,
             lent: None,
         })
     }
 
-    pub fn drawn(&self) -> Option<&Drawn> {
+    pub const fn drawn(&self) -> Option<&Arc<Drawn>> {
         match &self.buffer {
             Buffer::Written(_) => None,
             Buffer::Drawn(drawn) => Some(drawn),

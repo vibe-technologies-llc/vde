@@ -85,6 +85,10 @@ pub enum Error {
     OtherDepth,
     #[error("the Vulkan device draws none of the layouts the screen takes")]
     NoCommonLayout,
+    #[error("the Vulkan device copies nothing out of a picture in the layout {modifier:#x}")]
+    CopiesNothing { modifier: u64 },
+    #[error("the Vulkan device lends no rows of a picture to another")]
+    LendsNoRows,
     #[error("the painter owns no halves to draw into or export")]
     NoHalves,
     #[error("the painter has no third image now")]

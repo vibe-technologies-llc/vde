@@ -50,7 +50,10 @@ the settings say so. For one in a sandbox it is a wall.
 - [S] Arranged windows tried for days in a real session, with browsers, terminals, games and Wine.
 - [M] Steam, real games, Wine and older tools that speak X11 tried for hours in a real session. A small SDL game does all it should.
 - [S] Desktops of each screen on their own seen on two real screens, and which one each screen shows kept for the compositor that comes after one that failed.
-- [M] A picture drawn by one GPU shown on the screens of another, where it is left out for now.
+- [M] A window drawn by one GPU seen on the screens of another with two real cards, AMD with Intel and NVIDIA beside either: that each takes the
+  copies the other lends in rows or they go through the processor, in which layouts, how long a copy of a whole screen takes, and that nothing tears.
+- [S] A program whose window lies on a screen of another card told that card's layouts by its surface feedback, which spares the copy.
+- [S] A window drawn by one GPU filmed or captured alone on another card's screen while none of that card's screens shows it.
 - [S] Touchpads, touchscreens and pointers that are quicker with haste felt on real hardware, and their numbers set by it.
 - [S] Drawing tablets and pen displays of Wacom, Huion and XP-Pen tried on real hardware: tilt, rotation, the airbrush, pads with their rings,
   strips, dials and the lamps of their modes, and how long a stroke takes to be seen.

@@ -70,6 +70,11 @@ impl Instance {
         Device::open(&self.loaded, self.found(adapter)?, adapter, priority)
     }
 
+    #[cfg(any(test, feature = "stand-ins"))]
+    pub fn device_without_a_node(&self, adapter: &Adapter) -> Result<Device> {
+        Device::open_without_a_node(&self.loaded, self.found(adapter)?, adapter)
+    }
+
     pub fn device_to_draw(&self, adapter: &Adapter) -> Result<Device> {
         Device::open_to_draw(&self.loaded, self.found(adapter)?, adapter)
     }

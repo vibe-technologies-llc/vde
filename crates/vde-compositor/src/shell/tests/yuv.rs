@@ -761,6 +761,7 @@ fn a_picture_waits_until_both_its_files_are_drawn() {
             number: 0,
             change: Default::default(),
             fences: vec![Fence(luma.into()), Fence(colour.into())],
+            crossing: Default::default(),
         });
 
     let mut waits_once = |drawn: Option<OwnedFd>| {

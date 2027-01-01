@@ -2,7 +2,10 @@ use std::{rc::Rc, sync::Arc, thread, time::Duration};
 
 use vde_color::Display;
 use vde_core::{DeviceNumber, DmaBuf, Layout, Size};
-use vde_vk::{Adapter, Depth, Device, Instance, Kind, Onto, Paper, Pipelines, Priority, Standing};
+use vde_vk::{
+    Adapter, Depth, Device, Instance, Kind, Onto, Original, Paper, Parcel, Pipelines, Priority,
+    Reader, Standing,
+};
 
 use crate::{
     canvas::Canvas,
@@ -64,22 +67,25 @@ impl Renderer {
         const TRIES: u32 = 25;
         const BETWEEN_TRIES: Duration = Duration::from_millis(200);
 
-        let priority = self.standing().asked();
-        let mut opened = Self::open_at(card, priority);
-
         for _ in 1..TRIES {
-            if opened
-                .as_ref()
-                .is_ok_and(|opened| is_of(&opened.adapter, card))
-            {
-                break;
+            if let Ok(Some(opened)) = self.opened_anew_by_its_own(card) {
+                return Ok(opened);
             }
 
             thread::sleep(BETWEEN_TRIES);
-            opened = Self::open_at(card, priority);
         }
 
-        let opened = opened?;
+        self.opened_anew_by_any(card)
+    }
+
+    pub fn opened_anew_by_its_own(&self, card: Option<DeviceNumber>) -> Result<Option<Self>> {
+        let opened = self.opened_anew_by_any(card)?;
+
+        Ok(is_of(&opened.adapter, card).then_some(opened))
+    }
+
+    pub fn opened_anew_by_any(&self, card: Option<DeviceNumber>) -> Result<Self> {
+        let opened = Self::open_at(card, self.standing().asked())?;
         let letters = Letters::of(
             Arc::clone(self.letters.fonts()),
             Rc::clone(&opened.pipelines),
@@ -130,6 +136,18 @@ impl Renderer {
 
     pub fn imported(&self, memory: &DmaBuf) -> Result<Picture> {
         Picture::over(&self.pipelines, memory)
+    }
+
+    pub fn picture_to_fill_in(&self, size: Size, format: u32) -> Result<Picture> {
+        Picture::to_fill_in(&self.pipelines, size, format)
+    }
+
+    pub fn original(&self, memory: &DmaBuf) -> Result<Rc<Original>> {
+        Ok(Original::over(&self.device, memory)?)
+    }
+
+    pub fn parcel(&self, size: Size, format: u32, reader: Reader) -> Result<Parcel> {
+        Ok(Parcel::new(&self.device, size, format, reader)?)
     }
 
     pub fn layouts_to_draw_on(&self) -> Vec<Layout> {

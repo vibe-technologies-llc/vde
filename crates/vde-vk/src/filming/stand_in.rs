@@ -8,7 +8,7 @@ use crate::{
     device::{Opened, extent_of},
     error::{Error, Op, Result},
     filming::{Change, Parted, Sheet, all_of, at_once, fill, left_to, turn},
-    memory::{For, Image, InTwoPlanes, Mapped, WHOLE, described, extent_of_the_colour},
+    memory::{For, Image, InTwoPlanes, Mapped, WHOLE, described, extent_of_the_colour, known_as},
 };
 
 impl Sheet {
@@ -81,10 +81,7 @@ impl Device {
             ]);
         }
 
-        let depth = Depth::of_code(lent.format).ok_or(Error::Format {
-            format: lent.format,
-        })?;
-        let bytes_of_a_pixel = depth.bytes_of_a_pixel() as u32;
+        let bytes_of_a_pixel = known_as(lent.format)?.bytes_of_a_pixel();
         let image = Image::to_copy_from(opened, lent)?;
 
         Ok(vec![acquired_and_read(opened, &image, bytes_of_a_pixel)?])

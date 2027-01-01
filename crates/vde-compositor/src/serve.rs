@@ -38,9 +38,10 @@ use vde_widgets::Thickness;
 use vde_wm::Placement;
 
 use crate::{
+    across,
     dusk::{Alarm, Dusk},
     error::{Error, Result},
-    graphics::Graphics,
+    graphics::{DrawnAnew, Graphics},
     lens::Lens,
     measured::Profiles,
     measures::Measures,
@@ -379,6 +380,7 @@ impl Server {
 
         self.wayland.shell.tell_what_sticks(self.steady.stuck());
         self.wayland.shell.let_through_what_is_drawn();
+        across::carry_over(&mut self.graphics, &mut self.wayland.shell);
         self.rest_or_wake();
         self.heed_the_wished_heads()?;
         self.look_at_the_screens();
@@ -692,11 +694,14 @@ impl Server {
 
         let at = now();
 
-        for (surface, Unread { attached, rows }) in shell.unread() {
+        for (surface, Unread { mut attached, rows }) in shell.unread() {
+            let copy = across::copy_of(&mut attached);
             let attached = Rc::new(attached);
 
             for graphics in &mut self.graphics {
-                if let Err(error) = graphics.keep_a_new_one(surface, &attached, &rows, at) {
+                let given = (&attached, copy.as_ref());
+
+                if let Err(error) = graphics.keep_a_new_one(surface, given, &rows, at) {
                     graphics.forget(surface);
                     tracing::warn!(
                         error = &error as &dyn std::error::Error,
@@ -724,10 +729,14 @@ impl Server {
         }
 
         if shell.has_the_pointer_moved() {
+            let drawn_by = shell.draws_the_pointer();
+
             for graphics in &mut self.graphics {
-                graphics.pointer_has_moved();
+                graphics.pointer_has_moved(drawn_by);
             }
         }
+
+        across::look_across(&mut self.graphics, shell);
     }
 
     fn darken_what_was_never_shown(&mut self, before_all_was_heard: Duration) {
@@ -751,6 +760,57 @@ impl Server {
         }
     }
 
+    fn draw_the_lost_anew(&mut self, now: Duration) -> Result<bool> {
+        let is_alone = self.graphics.len() == 1;
+        let mut given_up = Vec::new();
+        let mut drawn_anew = Vec::new();
+
+        for graphics in &mut self.graphics {
+            if !graphics.has_to_draw_anew(now) {
+                continue;
+            }
+
+            match graphics.draw_anew(is_alone, now) {
+                Ok(DrawnAnew::Done) => {
+                    tracing::warn!("the graphics card was reset, and all is drawn anew");
+                    drawn_anew.push(graphics.id);
+                }
+
+                Ok(DrawnAnew::NotYet) => {}
+                Err(error) if is_alone => return Err(error),
+
+                Err(error) => {
+                    tracing::warn!(
+                        error = &error as &dyn std::error::Error,
+                        "a graphics card is let go, and the others go on"
+                    );
+                    given_up.push(graphics.id);
+                }
+            }
+        }
+
+        for device in &given_up {
+            self.take_a_card_anew(*device);
+        }
+
+        if !given_up.is_empty() {
+            self.needs_a_card()?;
+        }
+
+        for graphics in &mut self.graphics {
+            let is_told_by_another = drawn_anew
+                .iter()
+                .chain(&given_up)
+                .any(|device| *device != graphics.id);
+
+            if is_told_by_another {
+                graphics.asks_anew();
+            }
+        }
+
+        Ok(!drawn_anew.is_empty())
+    }
+
     fn draw(&mut self) -> Result<()> {
         let now = now();
         let before = self.screens();
@@ -759,12 +819,11 @@ impl Server {
         for graphics in &mut self.graphics {
             graphics.draw(&mut self.wayland.shell, now);
             graphics.hand_over_pictures();
+            was_lost |= graphics.has_to_draw_anew(now);
+        }
 
-            if graphics.has_to_draw_anew() {
-                tracing::warn!("the graphics card was reset, and all is drawn anew");
-                graphics.draw_anew()?;
-                was_lost = true;
-            }
+        if was_lost {
+            was_lost = self.draw_the_lost_anew(now)?;
         }
 
         let screens = self.graphics.iter().flat_map(Graphics::troubles);

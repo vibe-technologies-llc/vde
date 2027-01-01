@@ -66,7 +66,7 @@ neither the GPU, nor Wayland, nor the toolkit.
   Of an arranged one the way to it through its tree is written down too, and its leaf is held by a stand-in until it is back.
 - A lost Vulkan device is built anew inside the process that lost it. When the graphics card is reset, the compositor opens it
   again, takes the last picture of every window anew from the memory that program gave it, and draws on; only where the card does
-  not come back within five seconds does it end, and is started again. Then it tells every program of its card once more, as if it were another
+  not come back within five seconds does it end, and is started again, or goes on with the other cards if there are any. Then it tells every program of its card once more, as if it were another
   (`linux-dmabuf` feedback): programs of the toolkit open it anew and draw all they show, even those that had nothing new to show, and
   others may make new pictures by it. Fonts and measures stay as they were, so no text is laid out again. A program that does not
   handle a reset itself is not helped by this.
@@ -1654,6 +1654,31 @@ The state of windows, `Shell`, knows of no GPU, and is tested by a client in the
 **What a program drew with the GPU is shown from where it is**, without a copy, and is lent: the program has it
 back once no frame that shows it is under way. The layouts offered are those the first card's GPU can read.
 
+**What one GPU drew and another cannot read is copied for the other's screens** (`across.rs`). The card that reads the picture
+copies it as it is, in rows and without changing a bit, into memory both can read (`Parcel` in `vde-vk`), and the other imports
+that and draws it as any picture. Nothing is asked about a picture before its layout is known to be one the card reads, as Vulkan
+allows no import of any other, and where every card reads it, or the window lies on the screens of cards that do, nothing is copied.
+- **A commit waits for its copy as for the program's own drawing.** The shell is told which surfaces are to be carried over and holds
+  each of their commits until the copy's fence is reached (`shell/across.rs`), so size, colours and picture change together on all
+  screens and no frame waits. A copy is made once for each commit, however many cards show it, and only of the rows that changed
+  since that memory was last filled. The program has its buffer back as if there were one card: the other card's frames hold the
+  copy and not the buffer.
+- A window that comes to a screen of the other card is copied wholly and appears there once that is done, a beat later as a rule. A window that is
+  covered there is copied too, so that it is there when it is uncovered. One that lies on none of those screens any more, or whose screens
+  are dark or belong to another console, is not, and its copies are let go of.
+- A window has five copies at most. When all are still being read, the commit goes on without one, and the other card keeps
+  what it showed until one is free.
+- **Where the other card cannot take the memory, or none can be lent, the copy goes through the processor**, as a picture written into
+  shared memory does. That holds for the card that copies until it is opened anew. Only a picture that no card reads, or
+  that cannot be copied either way, is left out, which the log says once for each window.
+- A copy is never put on a plane. Only the card that reads the program's own memory shows it as it is.
+- **A card that is lost does not stop the others.** With more than one, it is opened anew by a try every 200 ms between which the others draw,
+  and let go of after five seconds. The others keep the copies they show and ask for new ones once it is back.
+
+A Radeon RX 9070 XT copies all of 3840 by 2160 pixels in 1.2 ms in eight bits and 2.4 ms in half floats, and 100 rows in 0.1 to 0.2 ms, whatever
+the layout; asking for it takes the processor less than 0.1 ms. Tests hold every layout it offers in every format to the bit on lavapipe,
+which stands in for the second card. What two real cards make of it nobody has seen yet.
+
 Two screens, or a screen and the measuring of light, may read one such picture in submissions that do not wait for each
 other. Taking it from the foreign queue and giving it back therefore name the stages that read it, the fragment shader and,
 on a queue that computes, the compute shader (`stages_that_read_pictures`), so that each change of its layout comes after the
@@ -1665,7 +1690,7 @@ conversion is not used, as no test could hold it to `vde-color`. Offered are the
 one plane each, so those with a compression plane beside them are not. NVIDIA's VA-API driver hands over each plane in a file
 of its own, so `DmaBuf` may hold a second one (`memory_of_colour`), both count for the program, and a commit waits for both.
 Each of the two pictures imports the file for itself, as a memory of its own, so a card that asks for one for each has it.
-lavapipe names no DRM node and so shares no pictures; tests fill such pictures from memory, behind the feature `stand-ins` that
+lavapipe names no DRM node and so shares no pictures, but where a test opens it as the second card (`device_without_a_node`); tests fill such pictures from memory, behind the feature `stand-ins` that
 only tests turn on.
 What the card's decoders make of H.264, HEVC, VP9 and AV1 is held to `vde-color` in every pixel by a test that takes their dma-bufs
 from GStreamer and reads the same film decoded by FFmpeg without the card. `unixfdsink` asks for no video metadata, without which

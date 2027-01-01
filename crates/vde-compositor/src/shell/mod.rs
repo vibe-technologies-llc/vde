@@ -1,3 +1,4 @@
+mod across;
 mod answering;
 mod arranging;
 mod asked_keys;
@@ -199,6 +200,7 @@ use wayland_server::{
 };
 
 use self::{
+    across::{Across, Crossing},
     answering::Pulses,
     arranging::Exception,
     asked_keys::AskedKeys,
@@ -406,6 +408,7 @@ pub struct Shell {
     asking: Asking,
     leaves: Leaves,
     passes: Passes,
+    across: Across,
     gates: Vec<Gate>,
     offering: Offering,
     pub is_left: bool,
@@ -617,6 +620,7 @@ impl Shell {
             asking: Asking::default(),
             leaves: Leaves::default(),
             passes: Passes::default(),
+            across: Across::default(),
             gates: Vec::new(),
             offering,
             is_left: false,
@@ -1202,6 +1206,7 @@ impl Shell {
             number,
             change,
             fences,
+            crossing: Crossing::default(),
         });
         self.let_through(id);
 
@@ -1229,6 +1234,12 @@ impl Shell {
                 };
 
                 if let Some(Queued { change, .. }) = surface.queued.pop_front() {
+                    if let Some(attached) = &change.attached {
+                        surface.was_carried_over = attached
+                            .as_ref()
+                            .is_some_and(|attached| attached.copy.is_some());
+                    }
+
                     surface.waiting.followed_by(change);
                 }
 
@@ -1254,7 +1265,7 @@ impl Shell {
             first.fences.retain(|fence| !fence.is_reached());
         }
 
-        if self.is_held(id) {
+        if self.waits_to_be_carried(id) || self.is_held(id) {
             return false;
         }
 

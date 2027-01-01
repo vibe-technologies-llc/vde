@@ -37,10 +37,10 @@ pub(crate) type State = (
 
 #[derive(Clone, Copy)]
 pub(crate) struct Change {
-    image: vk::Image,
-    range: vk::ImageSubresourceRange,
-    from: State,
-    to: State,
+    pub image: vk::Image,
+    pub range: vk::ImageSubresourceRange,
+    pub from: State,
+    pub to: State,
 }
 
 pub struct Sheet {
@@ -218,7 +218,7 @@ fn fill(opened: &Opened, image: &Image, from: vk::Buffer) -> VkResult<()> {
     })
 }
 
-fn all_of(image: &Image) -> vk::BufferImageCopy {
+pub(crate) fn all_of(image: &Image) -> vk::BufferImageCopy {
     vk::BufferImageCopy::default()
         .image_extent(image.extent.into())
         .image_subresource(vk::ImageSubresourceLayers {
@@ -229,7 +229,10 @@ fn all_of(image: &Image) -> vk::BufferImageCopy {
         })
 }
 
-fn at_once(opened: &Opened, records: impl FnOnce(&ash::Device, vk::CommandBuffer)) -> VkResult<()> {
+pub(crate) fn at_once(
+    opened: &Opened,
+    records: impl FnOnce(&ash::Device, vk::CommandBuffer),
+) -> VkResult<()> {
     let raw = &opened.raw;
     let pool = vk::CommandPoolCreateInfo::default().queue_family_index(opened.family);
 
@@ -255,7 +258,7 @@ fn at_once(opened: &Opened, records: impl FnOnce(&ash::Device, vk::CommandBuffer
     Ok(())
 }
 
-const fn left_to(family: u32) -> State {
+pub(crate) const fn left_to(family: u32) -> State {
     (
         vk::ImageLayout::GENERAL,
         vk::PipelineStageFlags2::NONE,
@@ -307,7 +310,11 @@ fn part_of(of: Size, part: Rect, film: vk::Extent2D) -> Part {
     }
 }
 
-fn turn(raw: &ash::Device, commands: vk::CommandBuffer, changes: impl IntoIterator<Item = Change>) {
+pub(crate) fn turn(
+    raw: &ash::Device,
+    commands: vk::CommandBuffer,
+    changes: impl IntoIterator<Item = Change>,
+) {
     let barriers: Vec<_> = changes
         .into_iter()
         .map(|change| {

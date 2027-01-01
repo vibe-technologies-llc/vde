@@ -14,7 +14,7 @@ pub struct PlaneLayout {
     pub stride: u32,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub struct Layout {
     pub format: u32,
     pub modifier: u64,
