@@ -16,8 +16,8 @@ use vde_toolkit::{
     Leaf, Line, Many, Menus, OwnAsked, Picks, Rows, SecretTyping, Setting, Spot, Text, Tone,
     Typing, Wide,
     config::{self, Arranged, Detail, InTheMenu, Settings, SidePart},
-    sheet::{Body, Change, Group, Reach, Row, Sheet},
-    widgets::{Icon, Number, Size, TabId, named as item_of},
+    sheet::{Change, Reach, Row, Sheet},
+    widgets::{Icon, Size, TabId, named as item_of},
 };
 use vde_words::{common, mid_sentence, numbers, sized};
 use vde_work::{Clash, Entry, Error as WorkError, checked_name, name_of, spelled};
@@ -43,7 +43,6 @@ use crate::{
     words,
 };
 
-pub const ARRANGING: &str = "arranging";
 pub const OPENING: &str = "opening";
 pub const NAMING: &str = "naming";
 pub const RENAMING: &str = "renaming";
@@ -318,7 +317,7 @@ fn name_in_the_menu(part: InTheMenu) -> &'static str {
         InTheMenu::Pack => words::menu_pack_more(),
         InTheMenu::Sorting => words::menu_sort_by_more(),
         InTheMenu::Hidden => words::menu_show_hidden(),
-        InTheMenu::Look => words::menu_how_shown(),
+        InTheMenu::Look => words::settings_shown_as(),
     }
 }
 
@@ -403,11 +402,20 @@ fn toolbar(files: &Files) -> Element<Message> {
         Element::icon(seeking.0, Some(seeking.1)).told(seeking.2),
         shown_as,
     ];
-    let arranging = Element::icon(Icon::Sliders, None)
-        .told(words::menu_how_shown())
-        .raises(ARRANGING);
+    let sorts =
+        Element::icon(Icon::Sort, Some(Message::OfferSorting)).told(words::menu_sort_by_more());
+    let settings = files.chooser.is_none().then(|| {
+        Element::icon(Icon::Settings, Some(OwnAsked::Open.into())).told(common::settings())
+    });
 
-    Element::row(parts.into_iter().chain(beside).chain([arranging]).collect())
+    Element::row(
+        parts
+            .into_iter()
+            .chain([sorts])
+            .chain(beside)
+            .chain(settings)
+            .collect(),
+    )
 }
 
 fn scope_of(chosen: Scope) -> Element<Message> {
@@ -1545,121 +1553,6 @@ pub fn troubles(files: &Files) -> Leaf<Message> {
         ]),
         wide: 520.0,
         tallest: 420.0,
-    }
-}
-
-pub fn arranging(files: &Files) -> Leaf<Message> {
-    let folder = files.shown().path();
-    let by = files.by_for(folder);
-    let is_on_its_own = files.orders.of(folder).is_some();
-    let arrange = |arranging| Message::Arrange(arranging);
-    let choice = |name: &str, options, chosen| {
-        let control = Setting::Choice { options, chosen };
-
-        Row::of(name, "", Element::setting(name, "", control, None))
-    };
-    let switch = |name: &str, is_on: bool, turned: fn(bool) -> Arranging| {
-        Row::of(
-            name,
-            "",
-            Element::switch(name, is_on, arrange(turned(!is_on))),
-        )
-    };
-    let sorted = SORTED
-        .into_iter()
-        .map(|(name, sorted)| (name().to_owned(), arrange(Arranging::By(sorted))))
-        .collect();
-    let (smallest, largest) = sizes::bounds(by.arranged);
-
-    let name_of_the_size = match by.arranged {
-        Arranged::Grid => words::settings_icon_size(),
-        Arranged::List => words::settings_row_size(),
-    };
-    let size = Setting::Slider {
-        number: Number {
-            value: f64::from(sizes::shown(&files.sized_as_shown())),
-            least: f64::from(smallest),
-            most: f64::from(largest),
-            step: 1.0,
-            unit: "px",
-            is_whole: true,
-            is_slid: true,
-            is_said_at_the_end: false,
-        },
-        slid: Rc::new(|size| Message::Arrange(Arranging::Size(size as u32))),
-    };
-
-    let shown = vec![
-        choice(
-            words::settings_shown_as(),
-            vec![
-                (
-                    words::menu_icons().to_owned(),
-                    arrange(Arranging::As(Arranged::Grid)),
-                ),
-                (
-                    words::menu_a_list().to_owned(),
-                    arrange(Arranging::As(Arranged::List)),
-                ),
-            ],
-            Some(usize::from(by.arranged == Arranged::List)),
-        ),
-        Row::of(
-            name_of_the_size,
-            "",
-            Element::setting(name_of_the_size, "", size, None),
-        ),
-        switch(
-            words::settings_previews(),
-            by.shows_previews,
-            Arranging::Previews,
-        ),
-        switch(words::settings_hidden(), by.shows_hidden, Arranging::Hidden),
-    ];
-    let order = vec![
-        choice(
-            words::settings_sorted_by(),
-            sorted,
-            SORTED.iter().position(|(_, sorted)| *sorted == by.sorted),
-        ),
-        switch(
-            words::menu_other_way_around(),
-            by.is_falling,
-            Arranging::Falling,
-        ),
-        switch(
-            words::menu_folders_first(),
-            by.puts_folders_first,
-            Arranging::FoldersFirst,
-        ),
-        switch(
-            words::menu_hidden_last(),
-            by.puts_hidden_last,
-            Arranging::HiddenLast,
-        ),
-        switch(words::menu_sort_own(), is_on_its_own, Arranging::OnItsOwn),
-    ];
-
-    let groups = [
-        (words::settings_group_files(), shown),
-        (words::settings_group_order(), order),
-    ]
-    .map(|(name, rows)| {
-        Group {
-            name: name.to_owned(),
-            body: Body::Rows(rows),
-        }
-        .view()
-    });
-    let more = files
-        .chooser
-        .is_none()
-        .then(|| Element::link(words::settings_all(), OwnAsked::Open.into()));
-
-    Leaf {
-        view: Element::column(groups.into_iter().chain(more).collect()),
-        wide: 480.0,
-        tallest: 620.0,
     }
 }
 

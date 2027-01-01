@@ -385,10 +385,9 @@ mod tests {
         search.draw(&room, &mut sketch);
 
         assert!(
-            sketch
-                .shapes
-                .iter()
-                .any(|shape| matches!(shape, Shape::Text { text, .. } if text == "not a pattern"))
+            sketch.shapes.iter().any(
+                |shape| matches!(shape, Shape::Text { text, .. } if text == "invalid pattern")
+            )
         );
     }
 }

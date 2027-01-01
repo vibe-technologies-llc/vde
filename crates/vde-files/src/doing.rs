@@ -1549,7 +1549,14 @@ mod tests {
         assert_eq!(files.named_in_place(), None);
         assert!(files.doing.running.is_empty());
 
-        files.does(Deed::Name(Naming::Anew(first)), &mut desk);
+        files.update(Message::Picked(Pick::Only(0)), &mut desk);
+
+        assert_eq!(files.named_in_place(), None);
+
+        files.update(Message::Picked(Pick::Name(0)), &mut desk);
+
+        assert_eq!(files.named_in_place(), Some(&*first));
+
         files.does(Deed::Named("c.txt".to_owned()), &mut desk);
         files.update(Message::Picked(Pick::Only(1)), &mut desk);
 

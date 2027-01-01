@@ -602,7 +602,7 @@ mod tests {
         assert_eq!(programs, [("Chat", vec![4, 2]), ("Mail", vec![3, 1])]);
         assert_eq!(sign.icon, Icon::Hushed);
         assert_eq!((text.as_str(), *is_quiet), ("4", true));
-        assert_eq!(told, "4 notifications were missed, quiet");
+        assert_eq!(told, "4 missed notifications, do not disturb is on");
     }
 
     #[test]

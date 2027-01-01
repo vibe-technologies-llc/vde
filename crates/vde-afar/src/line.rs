@@ -10,6 +10,8 @@ use parking_lot::{Condvar, Mutex};
 
 use crate::wire::{self, Garbled, Kind, Parts, Reply, Request};
 
+const LONGEST_IN_PATIENCES: u32 = 40;
+
 type HangUp = Box<dyn FnOnce() + Send>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
@@ -194,6 +196,7 @@ impl Drop for Line {
 
 impl Pending {
     pub fn within(self, patience: Duration) -> Result<Reply, Cut> {
+        let longest = self.asked + patience * LONGEST_IN_PATIENCES;
         let mut got = self.promise.got.lock();
 
         loop {
@@ -201,7 +204,7 @@ impl Pending {
                 return reply;
             }
 
-            let until = (*self.shared.heard.lock()).max(self.asked) + patience;
+            let until = ((*self.shared.heard.lock()).max(self.asked) + patience).min(longest);
 
             if until <= Instant::now() {
                 drop(got);
@@ -264,10 +267,11 @@ mod tests {
             Arc,
             atomic::{AtomicBool, Ordering},
         },
+        thread,
         time::{Duration, Instant},
     };
 
-    use super::{Cut, Line};
+    use super::{Cut, LONGEST_IN_PATIENCES, Line};
     use crate::wire::{self, Kind, Reply, Request, Status};
 
     fn a_line() -> (Line, UnixStream, Arc<AtomicBool>) {
@@ -347,6 +351,32 @@ mod tests {
         assert_eq!(waiting.within(patience), Err(Cut));
         assert!(began.elapsed() >= patience);
         assert!(hung_up.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn a_computer_that_sends_a_byte_now_and_then_is_given_up_too() {
+        let (line, mut theirs, hung_up) = a_line();
+        let began = Instant::now();
+        let waiting = line.ask(Request::new(Kind::Remove).string(b"a"));
+        let patience = Duration::from_millis(50);
+        let has_ended = Arc::clone(&hung_up);
+
+        numbers_of(&mut theirs, 1);
+
+        let trickles = thread::spawn(move || {
+            theirs.write_all(&200_000_u32.to_be_bytes()).unwrap();
+
+            while !has_ended.load(Ordering::SeqCst) && began.elapsed() < Duration::from_secs(60) {
+                theirs.write_all(&[101]).unwrap();
+                thread::sleep(Duration::from_millis(2));
+            }
+        });
+
+        assert_eq!(waiting.within(patience), Err(Cut));
+        assert!(began.elapsed() < patience * LONGEST_IN_PATIENCES + Duration::from_secs(10));
+        assert!(hung_up.load(Ordering::SeqCst));
+
+        trickles.join().unwrap();
     }
 
     #[test]

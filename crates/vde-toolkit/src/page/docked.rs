@@ -983,8 +983,13 @@ impl<M: Clone> Pen<'_, '_, M> {
             self.on.picture_amid(tile, side, drawn);
         } else if is_of_letters(sign) {
             let ink = Ink::of(ink, behind).small().bold_if(true);
+            let room = if run.is_upright {
+                run.at(segment)
+            } else {
+                tile
+            };
 
-            self.on.middle(tile, &sign.text, ink);
+            self.on.middle(room, &sign.text, ink);
         } else {
             let beside = Rect {
                 width: side.min(tile.width),

@@ -215,7 +215,7 @@ mod tests {
         assert!(rename.holds(laid.card.x + 2.0, laid.card.y + 2.0, &room, &measure));
         assert!(!rename.holds(900.0, 500.0, &room, &measure));
         assert_eq!(aloud.kind, Kind::Entry);
-        assert_eq!(aloud.name, "Name the tab");
+        assert_eq!(aloud.name, "Rename tab");
         assert_eq!(aloud.text, "work");
 
         let drawn = |composing: &'static str| {

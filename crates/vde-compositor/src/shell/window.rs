@@ -165,6 +165,17 @@ impl Toplevel {
         }
     }
 
+    pub(super) fn draws_its_own_bar(&self) -> bool {
+        let can_be_resized = self.least != self.most
+            || self.most
+                == Size {
+                    width: 0,
+                    height: 0,
+                };
+
+        self.decoration.is_some() && can_be_resized
+    }
+
     fn still_fills(&self, now: Duration) -> bool {
         self.stopped_filling
             .is_some_and(|since| now < since + DRAWS_ITSELF_SMALLER_WITHIN)

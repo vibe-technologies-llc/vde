@@ -1385,14 +1385,14 @@ mod tests {
 
         assert_eq!(general[0], "kept");
         assert_eq!(
-            row(&general, "Where"),
-            Some(format!("Where: {} ⧉", scratch.0.display()).as_str())
+            row(&general, "Location"),
+            Some(format!("Location: {} ⧉", scratch.0.display()).as_str())
         );
         assert_eq!(
-            row(&general, "Holds"),
-            Some("Holds (Still counting): ◌ 0 files, 0 folders")
+            row(&general, "Contents"),
+            Some("Contents (Still calculating): ◌ 0 files, 0 folders")
         );
-        assert!(row(&general, "Changed").is_some());
+        assert!(row(&general, "Modified").is_some());
         assert_eq!(row(&general, "Opens with"), None);
 
         let permissions = tab(&mut files, Tab::Permissions);
@@ -1407,33 +1407,29 @@ mod tests {
                 .unwrap()
                 .ends_with("▾): Can view ▾")
         );
+        assert_eq!(row(&permissions, "Others"), Some("Others: Can view ▾"));
         assert_eq!(
-            row(&permissions, "Everyone else"),
-            Some("Everyone else: Can view ▾")
-        );
-        assert_eq!(
-            row(&permissions, "Apply to everything inside"),
-            Some("Apply to everything inside (Give it all the same permissions): Apply…")
+            row(&permissions, "Apply to contents"),
+            Some(
+                "Apply to contents (Give all files and folders inside the same permissions): Apply…"
+            )
         );
         assert_eq!(row(&permissions, "Advanced"), Some("Advanced: >"));
-        assert_eq!(row(&permissions, "In numbers"), None);
+        assert_eq!(row(&permissions, "Octal"), None);
 
         ask(&mut files, Asked::Unfold);
 
         let unfolded = shown(&files);
 
-        assert_eq!(
-            row(&unfolded, "In numbers"),
-            Some("In numbers: 755 · rwxr-xr-x")
-        );
-        assert_eq!(row(&unfolded, "Run as a program"), None);
+        assert_eq!(row(&unfolded, "Octal"), Some("Octal: 755 · rwxr-xr-x"));
+        assert_eq!(row(&unfolded, "Allow running as a program"), None);
 
         let details = tab(&mut files, Tab::Details);
 
         assert!(row(&details, "Last opened").is_some());
-        assert!(row(&details, "Size on the drive").is_some());
+        assert!(row(&details, "Size on disk").is_some());
         assert_eq!(row(&details, "Drive"), Some("Drive: This computer"));
-        assert!(row(&details, "Free on it").is_some());
+        assert!(row(&details, "Free space").is_some());
     }
 
     #[test]
@@ -1448,7 +1444,7 @@ mod tests {
 
         assert_eq!(
             row(&details, "Checksums"),
-            Some("Checksums (MD5, SHA-256 and more): Work them out")
+            Some("Checksums (MD5, SHA-256 and more): Calculate")
         );
         assert!(files.doing.summing.is_none());
 
@@ -1514,16 +1510,16 @@ mod tests {
             row(&general, "Opens with"),
             Some("Opens with: Nothing yet ▾")
         );
-        assert_eq!(row(&general, "Holds"), None);
+        assert_eq!(row(&general, "Contents"), None);
         assert_eq!(row(&general, "Created"), None);
 
         let permissions = tab(&mut files, Tab::Permissions);
 
-        assert_eq!(row(&permissions, "Apply to everything inside"), None);
+        assert_eq!(row(&permissions, "Apply to contents"), None);
 
         let details = tab(&mut files, Tab::Details);
 
-        assert!(details.contains(&"Picture".to_owned()));
+        assert!(details.contains(&"Image".to_owned()));
         assert_eq!(row(&details, "Dimensions"), Some("Dimensions: 64 × 48"));
         assert_eq!(row(&details, "Camera"), Some("Camera: Box"));
         assert_eq!(row(&details, "Lens"), None);
@@ -1544,8 +1540,8 @@ mod tests {
         let details = tab(&mut files, Tab::Details);
 
         assert_eq!(
-            row(&details, "Points to"),
-            Some(format!("Points to: {} ⧉", file.display()).as_str())
+            row(&details, "Link target"),
+            Some(format!("Link target: {} ⧉", file.display()).as_str())
         );
     }
 
@@ -1575,14 +1571,8 @@ mod tests {
                 .unwrap()
                 .ends_with("): Can view")
         );
-        assert_eq!(
-            row(&permissions, "Everyone else"),
-            Some("Everyone else: No access")
-        );
-        assert_eq!(
-            row(&permissions, "In numbers"),
-            Some("In numbers: 640 · rw-r-----")
-        );
+        assert_eq!(row(&permissions, "Others"), Some("Others: No access"));
+        assert_eq!(row(&permissions, "Octal"), Some("Octal: 640 · rw-r-----"));
         assert_eq!(row(&permissions, "Advanced"), None);
         assert!(!permissions.iter().any(|row| row.contains('▾')));
     }
@@ -1615,11 +1605,14 @@ mod tests {
 
         assert_eq!(
             general[..2],
-            ["4 things", "1 folder and 3 files, of several kinds"]
+            ["4 items", "1 folder and 3 files, different types"]
         );
-        assert_eq!(row(&general, "Holds"), Some("Holds: 3 files, 0 folders"));
+        assert_eq!(
+            row(&general, "Contents"),
+            Some("Contents: 3 files, 0 folders")
+        );
         assert_eq!(row(&general, "Size"), Some("Size: 6 B"));
-        assert_eq!(row(&general, "Changed"), None);
+        assert_eq!(row(&general, "Modified"), None);
         assert_eq!(row(&general, "Opens with"), None);
 
         ask(&mut files, Asked::Unfold);
@@ -1631,25 +1624,16 @@ mod tests {
                 .unwrap()
                 .ends_with("(you)): Can view and change ▾")
         );
-        assert_eq!(
-            row(&permissions, "Everyone else"),
-            Some("Everyone else: Differs ▾")
-        );
-        assert_eq!(row(&permissions, "In numbers"), Some("In numbers: Differs"));
-        assert_eq!(row(&permissions, "Run as a program"), None);
-        assert_eq!(row(&permissions, "Apply to everything inside"), None);
-        assert_eq!(
-            permissions.last().unwrap(),
-            "What you change here is changed for all four."
-        );
+        assert_eq!(row(&permissions, "Others"), Some("Others: Mixed ▾"));
+        assert_eq!(row(&permissions, "Octal"), Some("Octal: Mixed"));
+        assert_eq!(row(&permissions, "Allow running as a program"), None);
+        assert_eq!(row(&permissions, "Apply to contents"), None);
+        assert_eq!(permissions.last().unwrap(), "Changes apply to all 4 items.");
 
         let details = tab(&mut files, Tab::Details);
 
         assert_eq!(row(&details, "Last opened"), None);
-        assert_eq!(
-            row(&details, "Size on the drive"),
-            Some("Size on the drive: 4.1 kB")
-        );
+        assert_eq!(row(&details, "Size on disk"), Some("Size on disk: 4.1 kB"));
     }
 
     #[test]
@@ -1663,7 +1647,7 @@ mod tests {
         let mut files = told_about(&scratch.0, &all, &["text/plain", "text/plain"]);
 
         ask(&mut files, Asked::Show(Tab::Permissions));
-        choose(&mut files, "Everyone else", "Can view and change");
+        choose(&mut files, "Others", "Can view and change");
 
         wait_until(|| mode_of(&all[0]) == 0o646 && mode_of(&all[1]) == 0o606);
 
@@ -1752,7 +1736,7 @@ mod tests {
             .map(|offer| offer.text.as_str())
             .collect();
 
-        assert_eq!(offered, ["First", "Second", "Another program…"]);
+        assert_eq!(offered, ["First", "Second", "Other app…"]);
 
         choose(&mut files, "Opens with", "Second");
 
@@ -1784,8 +1768,8 @@ mod tests {
         let going = shown(&files);
 
         assert_eq!(
-            row(&going, "Holds"),
-            Some("Holds (Still counting): ◌ 1,284 files, 37 folders")
+            row(&going, "Contents"),
+            Some("Contents (Still calculating): ◌ 1,284 files, 37 folders")
         );
         assert_eq!(row(&going, "Size"), Some("Size: 4.6 GB so far"));
 
@@ -1793,7 +1777,10 @@ mod tests {
 
         let done = shown(&files);
 
-        assert_eq!(row(&done, "Holds"), Some("Holds: 1,284 files, 37 folders"));
+        assert_eq!(
+            row(&done, "Contents"),
+            Some("Contents: 1,284 files, 37 folders")
+        );
         assert_eq!(row(&done, "Size"), Some("Size: 4.6 GB"));
 
         ask(&mut files, Asked::Close);
@@ -1866,6 +1853,6 @@ mod tests {
 
         assert!(row(&details, "Used (").is_some());
         assert!(details.contains(&"bar".to_owned()));
-        assert_eq!(row(&details, "Size on the drive"), None);
+        assert_eq!(row(&details, "Size on disk"), None);
     }
 }

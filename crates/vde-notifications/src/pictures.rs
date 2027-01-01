@@ -122,14 +122,6 @@ fn the_cards_are_drawn_in_every_look() {
         lifted: ["Mail", "Tickets", "Your train leaves at 18:04."],
         waiting: "A card that waits",
     };
-    let german = Words {
-        program: "Parley",
-        asks: ["Mira", "Kommst du heute Abend noch zum Hafen?"],
-        typed: "Bin unterwegs",
-        urgent: ["Energie", "Akku fast leer", "Schließ den Computer an."],
-        lifted: ["Mail", "Fahrkarten", "Dein Zug fährt um 18:04."],
-        waiting: "Eine Karte, die wartet",
-    };
     let arabic = Words {
         program: "محادثة",
         asks: ["ميرا", "هل ستأتي إلى الميناء الليلة؟"],
@@ -142,8 +134,7 @@ fn the_cards_are_drawn_in_every_look() {
     for (look, appearance, language, words) in [
         ("dark", Appearance::Dark, Language::English, &english),
         ("light", Appearance::Light, Language::English, &english),
-        ("german", Appearance::Dark, Language::German, &german),
-        ("arabic", Appearance::Dark, Language::Arabic, &arabic),
+        ("right-to-left", Appearance::Dark, Language::Arabic, &arabic),
     ] {
         let mut settings = Settings {
             appearance,

@@ -774,7 +774,7 @@ impl Source {
                 _ => {}
             }
 
-            at += u64::from(length.next_multiple_of(8));
+            at += u64::from(length).next_multiple_of(8);
         }
 
         let blocks = said.number()?;

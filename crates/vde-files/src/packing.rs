@@ -482,7 +482,7 @@ mod tests {
             .iter()
             .flatten()
             .map(|entry| entry.text.clone())
-            .filter(|text| text.contains("ack"))
+            .filter(|text| text.starts_with("Extract") || text.starts_with("Compress"))
             .collect()
     }
 
@@ -515,10 +515,10 @@ mod tests {
 
         assert_eq!(
             offered(&[archive.clone(), other]),
-            ["Unpack here", "Unpack to…", "Pack…"]
+            ["Extract here", "Extract to…", "Compress…"]
         );
-        assert_eq!(offered(&[archive, plain.clone()]), ["Pack…"]);
-        assert_eq!(offered(&[plain]), ["Pack…"]);
+        assert_eq!(offered(&[archive, plain.clone()]), ["Compress…"]);
+        assert_eq!(offered(&[plain]), ["Compress…"]);
     }
 
     #[test]

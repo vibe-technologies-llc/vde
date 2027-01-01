@@ -41,6 +41,7 @@ pub struct Locking {
     has_ours: bool,
     was_anothers: bool,
     is_wished: bool,
+    is_wished_when_left: bool,
 }
 
 impl Drop for Told {
@@ -141,7 +142,17 @@ impl Shell {
         }
     }
 
-    pub fn lock_once_at_rest(&mut self) {
+    pub fn locks_when_left(&mut self, locks: bool) {
+        self.locking.is_wished_when_left = locks;
+    }
+
+    pub fn is_left_for_another_console(&mut self) {
+        if self.locking.is_wished_when_left {
+            self.lock_once();
+        }
+    }
+
+    pub fn lock_once(&mut self) {
         if !self.locking.is_locked && !self.locking.is_wished {
             self.ask_to_lock();
         }

@@ -71,6 +71,15 @@ fn question(wants: &Reshaping, program: Option<&str>) -> Leave {
             },
             words::remove(),
         ),
+
+        Deed::BecomesTheUsual => (
+            program.map_or_else(
+                || words::program_would_make_it_the_usual().to_owned(),
+                words::named_would_make_it_the_usual,
+            ),
+            words::new_passwords_go_into(called),
+            words::make_it_the_usual(),
+        ),
     };
 
     Leave {
@@ -113,13 +122,22 @@ mod tests {
         assert_eq!(renames.title, "GitHub wants to rename a keyring");
         assert_eq!(
             renames.about,
-            format!("“Work” would be called “{}”.", "a".repeat(60))
+            format!("“Work” will be renamed to “{}”.", "a".repeat(60))
         );
         assert_eq!(renames.grants, "Rename");
-        assert_eq!(empty.title, "A program wants to remove a keyring");
+        assert_eq!(empty.title, "An app wants to delete a keyring");
         assert_eq!(empty.about, "“Work” is empty.");
-        assert_eq!(empty.grants, "Remove");
-        assert!(full.about.contains("everything kept in it"));
+        assert_eq!(empty.grants, "Delete");
+        assert!(full.about.contains("everything in it"));
         assert!(full.also.is_empty());
+    }
+
+    #[test]
+    fn a_question_about_the_usual_keyring_says_where_passwords_would_go() {
+        let usual = question(&wants(false, Deed::BecomesTheUsual), Some("GitHub"));
+
+        assert_eq!(usual.title, "GitHub wants to change the default keyring");
+        assert_eq!(usual.about, "New passwords will be saved in “Work”.");
+        assert_eq!(usual.grants, "Make default");
     }
 }

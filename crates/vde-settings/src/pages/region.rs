@@ -5,7 +5,7 @@ use vde_config::Hours;
 use vde_dates::Dates;
 use vde_status::{Asks, Region, RegionDeed, Served, region};
 use vde_toolkit::{Desk, Drops, Element, Leaf, Post, Setting, Tone};
-use vde_words::{Money, Numbers, own_names};
+use vde_words::{Language, Money, Numbers, own_names};
 
 use crate::{
     Message, SettingsApp, installed,
@@ -282,7 +282,8 @@ fn fill_at(sheet: &mut Sheet, app: &SettingsApp, now: &ZonedDateTime) {
     sheet.group(words::region(), rows);
 
     let spoken_apart = app.settings.language.filter(|language| {
-        is_heard
+        Language::CAN_BE_CHOSEN
+            && is_heard
             && [Written::Dates, Written::Numbers]
                 .into_iter()
                 .any(|written| {
@@ -414,20 +415,23 @@ mod tests {
         };
 
         assert_eq!(
-            row("Dates and times"),
-            ("Thursday, December 3, 2026, 14:05", "As the language")
+            row("Date and time format"),
+            ("Thursday, December 3, 2026, 14:05", "System default")
         );
-        assert_eq!(row("Numbers"), ("1.234.567,89", "Germany \u{b7} Deutsch"));
-        assert_eq!(row("Money"), ("$1,234,567.89", "As the language"));
         assert_eq!(
-            row("Paper"),
-            ("Letter, 216 \u{d7} 279 mm", "As the language")
+            row("Number format"),
+            ("1.234.567,89", "Germany \u{b7} Deutsch")
+        );
+        assert_eq!(row("Currency"), ("$1,234,567.89", "System default"));
+        assert_eq!(
+            row("Paper size"),
+            ("Letter, 216 \u{d7} 279 mm", "System default")
         );
         assert_eq!(
             row("First day of the week").1,
             Dates::of_the_person(Hours::TwentyFour).name_of_the_day(Weekday::Sunday)
         );
-        assert_eq!(notes, ["Programs see this once you have logged in again."]);
+        assert_eq!(notes, ["Takes effect in apps after you log in again."]);
     }
 
     #[test]
@@ -449,12 +453,12 @@ mod tests {
             shown(&app)
                 .0
                 .iter()
-                .any(|(name, about, _)| name == "Paper" && about.starts_with("A4"))
+                .any(|(name, about, _)| name == "Paper size" && about.starts_with("A4"))
         );
     }
 
     #[test]
-    fn a_language_chosen_for_vde_alone_is_told_apart_from_the_region() {
+    fn a_language_of_vde_that_cannot_be_chosen_is_not_told_apart_from_the_region() {
         let mut app = app(Some(&["LANG=en_US.UTF-8"]));
 
         app.settings = Settings {
@@ -462,7 +466,7 @@ mod tests {
             ..app.settings
         };
 
-        assert!(shown(&app).1[0].contains("Deutsch"));
+        assert_eq!(shown(&app).1.len(), 1);
     }
 
     #[test]
@@ -474,7 +478,7 @@ mod tests {
         assert!(
             notes
                 .last()
-                .is_some_and(|note| note.contains("cannot be changed here"))
+                .is_some_and(|note| note.contains("cannot be changed"))
         );
 
         let mut sheet = Sheet::of(&app.settings);

@@ -35,6 +35,7 @@ pub enum Place {
     Wallpaper,
     Overlay,
     Notices,
+    Level,
     List,
     Lock,
     Cover,
@@ -296,7 +297,7 @@ pub trait App {
     fn pane(&self) -> Option<Pane> {
         match self.place() {
             Place::Panel { .. } => Some(Pane::Taskbar),
-            Place::Notices => Some(Pane::Notice),
+            Place::Notices | Place::Level => Some(Pane::Notice),
             Place::List => Some(Pane::Search),
             _ => None,
         }
@@ -435,6 +436,10 @@ enum News {
 }
 
 impl Place {
+    pub const fn shows_cards(self) -> bool {
+        matches!(self, Self::Notices | Self::Level)
+    }
+
     fn station<A: App>(self, app: &A) -> Result<Option<Station>> {
         match self {
             Self::Window => Ok(None),
@@ -451,6 +456,7 @@ impl Place {
             Self::Wallpaper => Ok(Some(Station::Wallpaper)),
             Self::Overlay => Ok(Some(Station::Overlay)),
             Self::Notices => Ok(Some(Station::Notices)),
+            Self::Level => Ok(Some(Station::Level)),
             Self::List => Ok(Some(Station::List)),
             Self::Lock => Ok(Some(Station::Lock)),
             Self::Cover => Ok(Some(Station::Cover)),

@@ -19,7 +19,7 @@ and applications, drawn with Vulkan and written in Rust.
 
 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) says how it is built and why.
 [`docs/DESIGN.md`](docs/DESIGN.md) says how it looks, moves and speaks.
-[`docs/LANGUAGES.md`](docs/LANGUAGES.md) says how it speaks English, Arabic, German and Polish, and how a language is added.
+[`docs/LANGUAGES.md`](docs/LANGUAGES.md) says how its English is written down, and how another language is added.
 
 ## Build
 

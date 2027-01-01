@@ -1117,10 +1117,7 @@ mod tests {
             [
                 vec![(Icon::Open, "Open")],
                 vec![(Icon::Plus, "New window")],
-                vec![
-                    (Icon::Check, "Keep at the top"),
-                    (Icon::Blank, "Keep on the taskbar"),
-                ],
+                vec![(Icon::Check, "Pin to top"), (Icon::Blank, "Pin to taskbar"),],
                 vec![(Icon::Settings, "Start menu settings")],
             ]
         );

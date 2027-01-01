@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <protocol name="vde_shell_v1">
-  <interface name="vde_shell_v1" version="1">
+  <interface name="vde_shell_v1" version="2">
     <description summary="places the parts of the desktop shell">
       Offered only to the processes the session started as parts of the shell. Each part is a client of its
       own, and one that goes away takes nothing with it but its own surfaces.
@@ -214,6 +214,31 @@
       <description summary="reads the keys by another of the layouts there are"/>
       <arg name="layout" type="uint" summary="its place among those in the settings"/>
     </request>
+    <request name="get_level" since="2">
+      <description summary="puts a surface in the middle of the lower edge of what panels leave free">
+        It shows how loud or how bright something is now. It lies above windows, is as large as its picture and is given no keys.
+      </description>
+      <arg name="id" type="new_id" interface="vde_shell_surface_v1"/>
+      <arg name="surface" type="object" interface="wl_surface"/>
+      <arg name="output" type="object" interface="wl_output" allow-null="true" summary="the first there is, whichever that is, without one"/>
+    </request>
+    <request name="get_stuck_keys" since="2">
+      <description summary="hears which of Shift, Alt, Ctrl and Super stay held after they were let go of"/>
+      <arg name="id" type="new_id" interface="vde_stuck_keys_v1"/>
+    </request>
+  </interface>
+  <interface name="vde_stuck_keys_v1" version="1">
+    <description summary="says which keys stick, for who turned that on">
+      Nothing is said while none does. Both numbers are 1 for Shift, 2 for Alt, 4 for Ctrl and 8 for Super, added.
+    </description>
+    <request name="destroy" type="destructor">
+      <description summary="hears no more of them"/>
+    </request>
+    <event name="stuck">
+      <description summary="says what sticks from now on, when that changes"/>
+      <arg name="once" type="uint" summary="those that are held for the next key alone"/>
+      <arg name="until_struck_again" type="uint" summary="those that are held until they are struck again"/>
+    </event>
   </interface>
   <interface name="vde_switching_v1" version="1">
     <description summary="windows that are gone through by the keyboard">

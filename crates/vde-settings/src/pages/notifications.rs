@@ -136,7 +136,7 @@ fn programs_of(notifiers: &Notifiers, silenced: &[String]) -> Vec<String> {
         programs.add(program);
     }
 
-    programs.all().to_vec()
+    programs.all()
 }
 
 fn row_of(program: String, app: &SettingsApp) -> Row {
@@ -217,7 +217,7 @@ mod tests {
             Body::Free(_) => panic!("program switches must be searchable rows"),
         };
 
-        assert_eq!(sheet.groups[1].name, "Programs");
+        assert_eq!(sheet.groups[1].name, "Apps");
         assert_eq!(programs.len(), 3);
         assert!(
             programs

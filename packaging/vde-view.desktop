@@ -1,17 +1,8 @@
 [Desktop Entry]
 Type=Application
-Name=Pictures
-Name[ar]=الصور
-Name[de]=Bilder
-Name[pl]=Obrazy
-GenericName=Picture Viewer
-GenericName[ar]=عارض الصور
-GenericName[de]=Bildbetrachter
-GenericName[pl]=Przeglądarka obrazów
-Comment=Looks at pictures, turns and crops them
-Comment[ar]=يعرض الصور ويديرها ويقصّها
-Comment[de]=Zeigt Bilder, dreht und beschneidet sie
-Comment[pl]=Pokazuje obrazy, obraca je i przycina
+Name=Image Viewer
+GenericName=Image Viewer
+Comment=View, rotate and crop images
 Exec=/usr/lib/vde/vde-view %f
 TryExec=/usr/lib/vde/vde-view
 Icon=vde-view

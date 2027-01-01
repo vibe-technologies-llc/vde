@@ -1371,7 +1371,7 @@ mod tests {
             ("0000110b-0000-1000-8000-00805f9b34fb", "sound", Answer::Yes),
             (
                 "12345678-1234-1234-1234-123456789abc",
-                "something this computer does not know",
+                "unknown",
                 Answer::No,
             ),
         ] {

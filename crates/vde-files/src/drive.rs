@@ -422,10 +422,10 @@ mod tests {
         assert_eq!(
             rows(&facts),
             [
-                ("Formatted as", "Btrfs".to_owned()),
+                ("File system", "Btrfs".to_owned()),
                 ("Device", "/dev/nvme0n1p2".to_owned()),
                 ("Mounted at", "/".to_owned()),
-                ("Access", "Can be read and written".to_owned()),
+                ("Access", "Read and write".to_owned()),
             ]
         );
     }
@@ -442,7 +442,7 @@ mod tests {
             rows(&facts),
             [
                 ("Size", "8.0 GB".to_owned()),
-                ("Formatted as", "FAT".to_owned()),
+                ("File system", "FAT".to_owned()),
                 ("Mounted at", "Not mounted".to_owned()),
             ]
         );

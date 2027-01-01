@@ -430,6 +430,56 @@ mod tests {
     }
 
     #[test]
+    fn a_png_in_pq_of_fewer_than_eight_bits_is_cut_with_its_very_samples() {
+        const PALETTE: [u8; 12] = [1, 2, 3, 40, 50, 60, 70, 80, 90, 200, 210, 220];
+
+        let folder = scratch("cut-bright-few-bits");
+        let path = folder.join("a.png");
+        let in_pq = (*b"cICP", vec![9, 16, 0, 1]);
+
+        for (colour, depth, row, wanted) in [
+            (
+                0,
+                BitDepth::One,
+                vec![0b1011_0010, 0b1100_0000],
+                0b1001_0000,
+            ),
+            (
+                0,
+                BitDepth::Two,
+                vec![0b0001_1011, 0b1100_0110, 0b0100_0000],
+                0b1111_0001,
+            ),
+            (
+                3,
+                BitDepth::Two,
+                vec![0b0001_1011, 0b1100_0110, 0b0100_0000],
+                0b1111_0001,
+            ),
+        ] {
+            let other = vec![0; row.len()];
+            let rows = [&[0][..], &other, &[0], &row, &[0], &other].concat();
+            let mut told = vec![png_header(9, 3, depth as u8, colour), in_pq.clone()];
+
+            if colour == 3 {
+                told.push((*b"PLTE", PALETTE.to_vec()));
+            }
+
+            told.extend([(*b"IDAT", zlib(&rows)), (*b"IEND", Vec::new())]);
+            fs::write(&path, png_of(&told)).unwrap();
+
+            let cut = cut_out(&path, Rect::new(3, 1, 4, 1), Coding::AsStored).unwrap();
+            let (_, info_depth, samples) = raw_of(&cut);
+
+            assert_eq!(info_depth, depth);
+            assert_eq!(samples, [wanted], "{depth:?} {colour}");
+            assert!(parts::of_a_png(&cut).any(|part| part.kind == in_pq.0));
+        }
+
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
     fn a_turned_png_of_sixteen_bits_is_cut_as_it_is_seen_and_a_broken_one_not_at_all() {
         let folder = scratch("cut-sixteen-turned");
         let path = folder.join("a.png");

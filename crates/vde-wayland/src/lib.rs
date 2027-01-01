@@ -73,7 +73,7 @@ pub use crate::{
     knobs::{Knob, Knobs, Struck},
     nameplate::Nameplate,
     open_windows::{
-        Desks, Open, OpenWindow, OpenWindows, open_windows_now, tell_of_the_open_windows,
+        Desks, Open, OpenWindow, OpenWindows, StuckKeys, open_windows_now, tell_of_the_open_windows,
     },
     pace::Pace,
     places::KnownPlace,

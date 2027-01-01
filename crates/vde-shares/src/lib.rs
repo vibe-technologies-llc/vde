@@ -18,6 +18,6 @@ pub use crate::{
     discovery::look_for_windows_computers,
     error::{Error, KeyringError, NotLetGo, NotLooked, Result, Unreached},
     joined::Joined,
-    keyring::{Keyring, Knocked, Place, Remembered, knocked},
+    keyring::{Keyring, KeyringLine, Knocked, Place, Remembered, knocked},
     listed::{Login, Share, shares_of, try_the_door},
 };

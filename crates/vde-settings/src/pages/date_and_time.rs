@@ -524,18 +524,23 @@ mod tests {
     fn the_time_is_typed_only_while_the_network_does_not_set_it() {
         assert_eq!(
             names(&app_with(Some(warsaw(true)))),
-            ["Time now", "Set by the network", "Time zone", "Hours"]
+            [
+                "Current time",
+                "Set time automatically",
+                "Time zone",
+                "Time format"
+            ]
         );
         assert_eq!(
             names(&app_with(Some(warsaw(false)))),
             [
-                "Time now",
-                "Set by the network",
+                "Current time",
+                "Set time automatically",
                 "Date",
                 "Time",
-                "Set the clock",
+                "Set date and time",
                 "Time zone",
-                "Hours"
+                "Time format"
             ]
         );
     }
@@ -547,7 +552,7 @@ mod tests {
         let shown = format!("{day}, 14:05");
 
         assert!(matches!(
-            control(&app, "Time now"),
+            control(&app, "Current time"),
             Setting::Told(told) if told.replace('.', ":") == shown.replace('.', ":")
         ));
         assert!(matches!(
@@ -560,7 +565,7 @@ mod tests {
     fn without_a_service_nothing_that_cannot_work_is_offered() {
         let app = app_with(None);
 
-        assert_eq!(names(&app), ["Time now", "Time zone", "Hours"]);
+        assert_eq!(names(&app), ["Current time", "Time zone", "Time format"]);
         assert!(matches!(control(&app, "Time zone"), Setting::Told(_)));
     }
 
@@ -582,7 +587,7 @@ mod tests {
         typed(page, Asked::TypedDate("tomorrow".to_owned()));
 
         assert!(matches!(
-            control(&app, "Set the clock"),
+            control(&app, "Set date and time"),
             Setting::Press { means: None, .. }
         ));
     }

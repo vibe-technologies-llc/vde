@@ -458,7 +458,7 @@ mod tests {
         question.draw(&room, &mut Sketch::new(&wear, &measure));
 
         assert_eq!(question.lines.len(), 6);
-        assert_eq!(question.lines[5], "… and more that is not shown");
+        assert_eq!(question.lines[5], "… more not shown");
         assert_eq!(laid.card.shared_with(&WINDOW), laid.card);
         assert!(laid.lines.bottom() < laid.yes.y && laid.yes.bottom() < laid.card.bottom());
         assert_eq!(question.typed(&press(Key::Enter)), Some(Answer::No));

@@ -341,7 +341,6 @@ mod tests {
     };
     use crate::{
         bin::Bin,
-        error::Error,
         scratch::Scratch,
         share::ToJoin,
         work::{Done, Work},
@@ -349,20 +348,17 @@ mod tests {
 
     #[test]
     fn what_the_helper_says_of_a_failure_is_in_the_language_of_the_one_who_asks() {
-        let told = || Error::NotAllowed.told();
-
         vde_words::settle(Some(Language::German));
 
-        let ([part, language], in_german) = (asked_as("shares"), told());
+        let [part, language] = asked_as("shares");
 
         vde_words::settle(Some(Language::English));
 
         assert_eq!(part, "shares");
-        assert_ne!(told(), in_german);
 
         answer_in(language);
 
-        assert_eq!(told(), in_german);
+        assert_eq!(vde_words::spoken(), Language::German);
     }
 
     #[test]

@@ -1,17 +1,8 @@
 [Desktop Entry]
 Type=Application
 Name=Keyring
-Name[ar]=حلقة المفاتيح
-Name[de]=Schlüsselbund
-Name[pl]=Pęk kluczy
 GenericName=Passwords and Keys
-GenericName[ar]=كلمات المرور والمفاتيح
-GenericName[de]=Passwörter und Schlüssel
-GenericName[pl]=Hasła i klucze
-Comment=What programs keep in your keyring, and who may read it
-Comment[ar]=ما تحفظه البرامج في حلقة مفاتيحك، ومن يحق له قراءته
-Comment[de]=Was Programme im Schlüsselbund aufbewahren und wer es lesen darf
-Comment[pl]=Co programy przechowują w pęku kluczy i kto może to czytać
+Comment=Manage saved passwords and keys
 Exec=/usr/lib/vde/vde-keyring
 TryExec=/usr/lib/vde/vde-keyring
 Icon=vde-keyring

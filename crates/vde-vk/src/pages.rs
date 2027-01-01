@@ -10,7 +10,7 @@ use std::{
 };
 
 use rustix::{
-    fs::{SealFlags, SeekFrom, fcntl_get_seals, seek},
+    fs::{SealFlags, SeekFrom, fcntl_get_seals, fstatfs, seek},
     mm::{Advice, MapFlags, ProtFlags, madvise, mmap, munmap},
 };
 use vde_core::{Copies, Maps};
@@ -168,21 +168,26 @@ impl Maps for Pages {
     }
 
     fn watched(&self, file: &File, length: usize) -> io::Result<Box<dyn Copies>> {
-        let mapping = Mapping::of(
-            file,
-            length,
-            SealFlags::empty(),
-            ProtFlags::READ,
-            MapFlags::SHARED,
-        )?;
+        let sealed = if is_a_dma_buf(file) {
+            SealFlags::empty()
+        } else {
+            SealFlags::SHRINK
+        };
+        let mapping = Mapping::of(file, length, sealed, ProtFlags::READ, MapFlags::SHARED)?;
 
         Ok(Box::new(Watched(mapping)))
     }
 }
 
+fn is_a_dma_buf(file: &File) -> bool {
+    const DMA_BUF_MAGIC: u64 = 0x444d_4142;
+
+    fstatfs(file).is_ok_and(|about| about.f_type.cast_unsigned() == DMA_BUF_MAGIC)
+}
+
 #[cfg(test)]
 mod tests {
-    use std::{fs::File, os::unix::fs::FileExt};
+    use std::{env, fs::File, os::unix::fs::FileExt};
 
     use rustix::fs::{MemfdFlags, SealFlags, fcntl_add_seals, ftruncate, memfd_create};
     use vde_core::Maps;
@@ -204,6 +209,9 @@ mod tests {
     #[test]
     fn what_another_writes_is_copied_out_as_it_is_now_and_never_past_its_end() {
         let file = room(8192);
+
+        fcntl_add_seals(&file, SealFlags::SHRINK).unwrap();
+
         let watched = Pages.watched(&file, 8192).unwrap();
         let mut taken = [0; 4];
 
@@ -215,6 +223,19 @@ mod tests {
         assert_eq!(&taken, b"seen");
         assert!(!watched.copy_out(8190, &mut taken));
         assert!(!watched.copy_out(usize::MAX, &mut taken));
+    }
+
+    #[test]
+    fn what_another_could_make_smaller_is_never_watched() {
+        let file = room(8192);
+        let on_a_disk = File::open(env::current_exe().unwrap()).unwrap();
+
+        assert!(Pages.watched(&file, 8192).is_err());
+        assert!(Pages.watched(&on_a_disk, 4096).is_err());
+
+        fcntl_add_seals(&file, SealFlags::SHRINK).unwrap();
+
+        assert!(Pages.watched(&file, 8192).is_ok());
     }
 
     #[test]

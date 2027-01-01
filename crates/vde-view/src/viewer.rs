@@ -59,7 +59,7 @@ pub enum Message {
     Turn(Side),
     Turned(Turned),
     Crop(crop::Told),
-    Cropped(Result<Saved, Arc<Error>>),
+    Cropped(PathBuf, Result<Saved, Arc<Error>>),
     Frame(Frame),
     PlayOrPause,
     OneFrame,
@@ -627,29 +627,41 @@ impl Viewer {
                 thread::spawn(move || {
                     let saved = cropping::saved(&path, part, coding, keeps, &Bin::of_the_person());
 
-                    post.send(Message::Cropped(saved.map_err(Arc::new)))
+                    post.send(Message::Cropped(path, saved.map_err(Arc::new)))
                 });
             }
         }
     }
 
-    fn is_cropped(&mut self, saved: Result<Saved, Arc<Error>>, desk: &mut Desk<Message>) {
-        let Some(crop) = &mut self.crop else {
-            return;
-        };
+    fn is_cropped(
+        &mut self,
+        of: &Path,
+        saved: Result<Saved, Arc<Error>>,
+        desk: &mut Desk<Message>,
+    ) {
+        let awaited = self
+            .crop
+            .as_mut()
+            .filter(|crop| crop.is_being_saved && crop.path == of);
+        let is_awaited = awaited.is_some();
 
         let Saved { path, before } = match saved {
             Ok(saved) => saved,
 
             Err(error) => {
-                crop.is_being_saved = false;
+                if let Some(crop) = awaited {
+                    crop.is_being_saved = false;
+                }
+
                 desk.say(error.to_string());
                 return;
             }
         };
 
-        self.crop = None;
-        self.number += 1;
+        if is_awaited || before.is_some() {
+            self.crop.take_if(|crop| crop.path == of);
+            self.number += u64::from(self.shown().is_some_and(|shown| shown == of));
+        }
 
         if let Some(before) = before {
             desk.say(words::replaced());
@@ -661,9 +673,16 @@ impl Viewer {
             desk.say(words::saved_as(name_of(&path)));
             self.done.push(Deed::Copied(path.clone()));
 
-            if !self.all.contains(&path) {
-                self.all.insert(self.at + 1, path);
-                self.at += 1;
+            if !self.all.contains(&path)
+                && let Some(at) = self.all.iter().position(|there| there == of)
+            {
+                self.all.insert(at + 1, path);
+
+                if is_awaited {
+                    self.at = at + 1;
+                } else if at < self.at {
+                    self.at += 1;
+                }
             }
         }
 
@@ -1424,7 +1443,7 @@ impl App for Viewer {
 
             Message::Turned(turned) => self.is_turned(turned, desk),
             Message::Crop(told) => self.crop(told, desk),
-            Message::Cropped(saved) => self.is_cropped(saved, desk),
+            Message::Cropped(of, saved) => self.is_cropped(&of, saved, desk),
 
             Message::Frame(Frame { of, halvings }) => {
                 if let Some(player) = self.player.as_mut().filter(|player| player.number == of) {
@@ -1608,7 +1627,10 @@ fn window_for(picture: Option<(u32, u32)>, most: Size) -> Size {
 #[cfg(test)]
 mod tests {
     use std::{
-        fs, thread,
+        fs, io,
+        path::PathBuf,
+        sync::Arc,
+        thread,
         time::{Duration, Instant},
     };
 
@@ -1616,8 +1638,15 @@ mod tests {
     use vde_programs::Mimes;
     use vde_toolkit::{App, Desk, config::Settings};
 
-    use super::{Message, Viewer, window_for};
-    use crate::{crop, loading::Held, scratch::Scratch, turning::Side};
+    use super::{Deed, Message, Viewer, window_for};
+    use crate::{
+        crop::{self, Crop},
+        cropping::Saved,
+        error::Error,
+        loading::Held,
+        scratch::Scratch,
+        turning::Side,
+    };
 
     #[test]
     fn a_raw_file_is_looked_at_and_nothing_is_done_to_it() {
@@ -1660,6 +1689,103 @@ mod tests {
         assert!(!viewer.turner.is_awaited(&path));
         assert!(viewer.crop.is_none());
         assert_eq!(fs::read(&path).unwrap(), before);
+    }
+
+    fn being_cropped(name: &str) -> (Scratch, PathBuf, Viewer) {
+        let scratch = Scratch::new(name);
+        let path = scratch.picture("a.png", (40, 20));
+        let mut viewer = Viewer::of(path.clone(), Settings::default(), Mimes::load());
+
+        let whole = Size {
+            width: 40,
+            height: 20,
+        };
+        let mut crop = Crop::of(path.clone(), whole, None);
+
+        crop.is_being_saved = true;
+        viewer.crop = Some(crop);
+        (scratch, path, viewer)
+    }
+
+    #[test]
+    fn a_crop_that_ends_after_another_picture_was_dropped_is_told_and_can_be_taken_back() {
+        let (scratch, path, mut viewer) = being_cropped("crop-left");
+        let dropped = scratch.picture("dropped.png", (10, 10));
+        let copy = scratch.picture("a part.png", (10, 8));
+        let mut desk = Desk::default();
+
+        viewer.update(Message::Open(dropped.clone()), &mut desk);
+
+        let number = viewer.number;
+
+        for before in [None, Some(Vec::new())] {
+            let mut desk = Desk::default();
+            let is_replaced = before.is_some();
+            let saved = Saved {
+                path: if is_replaced {
+                    path.clone()
+                } else {
+                    copy.clone()
+                },
+                before,
+            };
+
+            viewer.update(Message::Cropped(path.clone(), Ok(saved)), &mut desk);
+
+            assert!(format!("{desk:?}").contains("said: Some("));
+            assert!(match viewer.done.last() {
+                Some(Deed::Copied(of)) => !is_replaced && *of == copy,
+                Some(Deed::Replaced(of, _)) => is_replaced && *of == path,
+                _ => false,
+            });
+            assert_eq!(viewer.shown(), Some(&dropped));
+        }
+
+        assert_eq!(viewer.all, [dropped]);
+        assert_eq!(viewer.number, number);
+    }
+
+    #[test]
+    fn a_crop_that_fails_after_another_picture_was_dropped_says_so_and_leaves_a_new_crop_alone() {
+        let (scratch, path, mut viewer) = being_cropped("crop-left-failed");
+        let dropped = scratch.picture("dropped.png", (10, 10));
+        let mut desk = Desk::default();
+
+        viewer.update(Message::Open(dropped.clone()), &mut desk);
+
+        let mut crop = Crop::of(dropped, Size::default(), None);
+
+        crop.is_being_saved = true;
+        viewer.crop = Some(crop);
+
+        let failed = Arc::new(Error::NotWritten {
+            path: path.clone(),
+            source: io::ErrorKind::StorageFull.into(),
+        });
+
+        viewer.update(Message::Cropped(path, Err(failed)), &mut desk);
+
+        assert!(format!("{desk:?}").contains("said: Some("));
+        assert!(viewer.crop.is_some_and(|crop| crop.is_being_saved));
+    }
+
+    #[test]
+    fn a_copy_that_was_awaited_is_shown_beside_its_picture() {
+        let (scratch, path, mut viewer) = being_cropped("crop-awaited");
+        let copy = scratch.picture("a part.png", (10, 8));
+        let saved = Saved {
+            path: copy.clone(),
+            before: None,
+        };
+
+        viewer.update(
+            Message::Cropped(path.clone(), Ok(saved)),
+            &mut Desk::default(),
+        );
+
+        assert_eq!(viewer.all, [path, copy.clone()]);
+        assert_eq!(viewer.shown(), Some(&copy));
+        assert!(viewer.crop.is_none());
     }
 
     #[test]

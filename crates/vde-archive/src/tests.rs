@@ -430,6 +430,58 @@ fn a_hundred_thousand_entries_load_sort_search_and_tick_smoothly() {
 }
 
 #[test]
+fn of_several_entries_of_one_name_the_one_that_is_unpacked_is_shown() {
+    let of_sort = |name: &str, size, sort| Listed {
+        sort,
+        ..entry(name, size, false, false)
+    };
+    let mut tree = ArchiveTree::new();
+
+    tree.insert_batch(vec![
+        entry("in/tool", 10, false, false),
+        entry("in/tool", 5000, true, false),
+        entry("in/letter.txt", 9000, false, false),
+        entry("in/letter.txt", 7, false, false),
+        entry("in/kept", 30, false, false),
+        of_sort("in/kept", 1, Sort::Link),
+        of_sort("in/aim", 1, Sort::Link),
+        of_sort("in/aim", 0, Sort::Other),
+        entry("in/aim", 40, false, false),
+        entry("in/sly", 60, false, false),
+        entry("in/sly/run.sh", 80, false, false),
+    ]);
+
+    let node = |name: &str| tree.nodes.iter().find(|node| node.name == name).unwrap();
+
+    assert!(node("tool").is_program);
+    assert_eq!(node("tool").size, 5000);
+    assert_eq!(node("letter.txt").size, 7);
+    assert_eq!(node("kept").size, 30);
+    assert_eq!(node("aim").size, 40);
+    assert!(node("sly").is_folder);
+    assert_eq!(node("sly").size, 80);
+    assert_eq!(node("in").size, 5157);
+    assert_eq!(node("in").file_count, 5);
+    assert_eq!(tree.summary.unpacked_bytes, 5157);
+    assert_eq!(tree.summary.file_count, 5);
+    assert_eq!(tree.summary.documents, 1);
+    assert_eq!(tree.warnings(1).programs, ["tool", "run.sh"]);
+}
+
+#[test]
+fn a_program_stays_one_when_its_name_is_listed_again_without_the_right_to_run() {
+    let mut tree = ArchiveTree::new();
+
+    tree.insert_batch(vec![
+        entry("tool", 5000, true, false),
+        entry("tool", 1, false, false),
+    ]);
+
+    assert!(tree.nodes[0].is_program);
+    assert_eq!(tree.warnings(1).programs, ["tool"]);
+}
+
+#[test]
 fn warnings_fire_for_loose_files_high_growth_and_programs() {
     let app = demo_warned_app();
     let warnings = app.tree.warnings(app.archive_bytes);

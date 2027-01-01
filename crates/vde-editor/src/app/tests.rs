@@ -251,7 +251,7 @@ fn a_new_text_is_named_by_the_person_once_it_is_saved() {
     trial.say(Message::Save);
     trial.choose(None);
 
-    assert_eq!(trial.titles(), ["• New text"]);
+    assert_eq!(trial.titles(), ["• Untitled"]);
 
     trial.say(Message::Save);
     trial.choose(Some(path.clone()));
@@ -381,7 +381,7 @@ fn a_window_whose_new_text_is_not_given_a_name_stays_open_with_it() {
         Some(Warning::NotSaved(_))
     ));
     assert_eq!(trial.text(), "precious");
-    assert_eq!(trial.titles(), ["• New text"]);
+    assert_eq!(trial.titles(), ["• Untitled"]);
 }
 
 #[test]
@@ -654,7 +654,7 @@ fn every_tab_keeps_its_own_text_and_history() {
     trial.editor.tab_asked(TabAsked::Open, &mut trial.desk);
     trial.typed("second");
 
-    assert_eq!(trial.titles(), ["• New text", "• New text 2"]);
+    assert_eq!(trial.titles(), ["• Untitled", "• Untitled 2"]);
 
     let first = trial.tab(0);
 
@@ -667,7 +667,7 @@ fn every_tab_keeps_its_own_text_and_history() {
     trial.say(Message::Undo);
 
     assert_eq!(trial.text(), "");
-    assert_eq!(trial.titles(), ["New text", "• New text 2"]);
+    assert_eq!(trial.titles(), ["Untitled", "• Untitled 2"]);
 }
 
 #[test]
@@ -767,7 +767,10 @@ fn what_is_sought_among_the_languages_stands_with_what_begins_so_first() {
             .collect::<Vec<_>>()
     };
 
-    assert_eq!(names("")[..4], ["Automatic", "Plain text", "Assembly", "C"]);
+    assert_eq!(
+        names("")[..4],
+        ["Auto-detect", "Plain text", "Assembly", "C"]
+    );
     assert_eq!(names("").len(), Language::ALL.len() + 2);
     assert_eq!(names("sh"), ["Shell", "Fish", "PowerShell"]);
 
@@ -935,11 +938,11 @@ fn a_start_without_a_file_shows_no_tab_until_a_text_is_begun_or_opened() {
     trial.say(Message::New);
 
     assert!(!trial.editor.is_at_the_start());
-    assert_eq!(trial.titles(), ["New text"]);
+    assert_eq!(trial.titles(), ["Untitled"]);
 
     trial.say(Message::New);
 
-    assert_eq!(trial.titles(), ["New text", "New text 2"]);
+    assert_eq!(trial.titles(), ["Untitled", "Untitled 2"]);
 
     let mut opened = Trial::new();
 
@@ -1184,7 +1187,7 @@ fn what_was_not_saved_comes_back_with_its_file_language_and_cursor_and_is_marked
 
     let again = Trial::started_again(folder.unsaved());
 
-    assert_eq!(again.titles(), ["• a.txt", "• New text"]);
+    assert_eq!(again.titles(), ["• a.txt", "• Untitled"]);
     assert_eq!(again.editor.focused(), again.tab(0));
     assert_eq!(again.text(), "changed one\r\ntwo\r\n");
     assert_eq!(again.editor.sheet().path.as_deref(), Some(&*path));
@@ -1193,7 +1196,7 @@ fn what_was_not_saved_comes_back_with_its_file_language_and_cursor_and_is_marked
     assert_eq!(again.selection(), Selection { anchor: 2, head: 5 });
     assert_eq!(again.editor.sheet().warning, None);
     assert!(again.editor.sheet().stamp.is_some());
-    assert!(format!("{:?}", again.desk).contains("2 texts that were not saved are back"));
+    assert!(format!("{:?}", again.desk).contains("2 unsaved files restored"));
     assert_eq!(fs::read_to_string(&path).unwrap(), "one\r\ntwo\r\n");
 }
 
@@ -1212,7 +1215,7 @@ fn what_is_brought_back_stays_kept_until_it_is_saved_or_thrown_away() {
 
     let mut again = Trial::started_again(folder.unsaved());
 
-    assert_eq!(again.titles(), ["• New text", "• New text 2"]);
+    assert_eq!(again.titles(), ["• Untitled", "• Untitled 2"]);
 
     again.say(Message::Save);
     again.choose(Some(path.clone()));
@@ -1330,7 +1333,7 @@ fn a_text_too_large_to_be_kept_is_told_of_and_left_out() {
     trial.typed("small");
     trial.edit(Action::Paste("x".repeat(crate::kept::MOST_KEPT)));
 
-    assert!(format!("{:?}", trial.desk).contains("A text over 32 MiB is not kept"));
+    assert!(format!("{:?}", trial.desk).contains("Unsaved changes over 32 MiB are not backed up"));
 
     trial.ends();
 
@@ -1433,7 +1436,7 @@ fn what_is_typed_on_the_start_screen_begins_a_text_with_those_letters() {
     assert!(!trial.editor.is_at_the_start());
     assert_eq!(trial.text(), "H");
     assert_eq!(trial.selection(), Selection { anchor: 1, head: 1 });
-    assert_eq!(trial.titles(), ["• New text"]);
+    assert_eq!(trial.titles(), ["• Untitled"]);
     assert_eq!(
         trial.strikes(Key::Letter('i'), Modifiers::NONE, "i"),
         Heeded::Not
@@ -1617,7 +1620,7 @@ fn a_text_moved_to_another_window_loses_nothing_and_is_undone_and_saved_there() 
 
     assert_eq!(one.titles().len(), 1);
     assert_eq!(two.editor.focused(), moving);
-    assert_eq!(two.titles(), ["• a.txt", "• New text"]);
+    assert_eq!(two.titles(), ["• a.txt", "• Untitled"]);
     assert_eq!(two.text(), written);
     assert_eq!(two.editor.sheet().document.selection(), selected);
     assert_eq!(
@@ -1651,7 +1654,7 @@ fn a_new_text_that_moves_keeps_what_it_holds_and_takes_a_free_number() {
 
     moves(&mut one, &mut two, first, 1);
 
-    assert_eq!(two.titles(), ["• New text", "• New text 2"]);
+    assert_eq!(two.titles(), ["• Untitled", "• Untitled 2"]);
     assert_eq!(two.text(), "from the first");
     assert!(one.editor.is_at_the_start());
 
@@ -1661,7 +1664,7 @@ fn a_new_text_that_moves_keeps_what_it_holds_and_takes_a_free_number() {
 
     moves(&mut two, &mut three, arrived, 0);
 
-    assert_eq!(three.titles(), ["• New text 2"]);
+    assert_eq!(three.titles(), ["• Untitled 2"]);
     assert_eq!(three.text(), "from the first");
 }
 

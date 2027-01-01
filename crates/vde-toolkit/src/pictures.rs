@@ -54,7 +54,7 @@ pub const LOOKS: [Look; 4] = [
         language: Language::English,
     },
     Look {
-        name: "arabic",
+        name: "right-to-left",
         appearance: Appearance::Dark,
         text: 1.0,
         language: Language::Arabic,

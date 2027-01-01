@@ -4,7 +4,7 @@ use std::{
     pin::Pin,
     sync::{
         Arc,
-        atomic::{AtomicBool, AtomicU32, Ordering},
+        atomic::{AtomicBool, Ordering},
         mpsc::{RecvTimeoutError, Sender, channel},
     },
     thread,
@@ -12,19 +12,20 @@ use std::{
 };
 
 use futures_core::Stream;
+use parking_lot::Mutex;
 use vde_toolkit::config::Pictures;
 use vde_words::common;
 use zbus::{Connection, MatchRule, Message, MessageStream, Variant, block_on, message::Type};
 
 use crate::{
-    kept::{NOTIFICATIONS, NOTIFICATIONS_AT, OPENS},
+    kept::{NOTIFICATIONS, NOTIFICATIONS_AT, Noted, OPENS},
     words,
 };
 
 pub const UNTIL_THE_COVER_IS_GONE: Duration = Duration::from_millis(200);
 
 struct Listener {
-    shown: Arc<AtomicU32>,
+    shown: Arc<Mutex<Noted>>,
     is_stopped: Arc<AtomicBool>,
     stops: Sender<()>,
 }
@@ -34,7 +35,7 @@ impl Listener {
         while let Some(Ok(signal)) =
             poll_fn(|context| Pin::new(&mut signals).poll_next(context)).await
         {
-            if stopped_by(&signal) == Some(self.shown.load(Ordering::Relaxed)) {
+            if is_stopped_by(&signal, &self.shown.lock()) {
                 self.is_stopped.store(true, Ordering::Relaxed);
 
                 let _ = self.stops.send(());
@@ -88,7 +89,7 @@ async fn counts_down(delay: u32, over: Instant, stops: Sender<()>) -> zbus::Resu
         .build()?;
 
     let signals = MessageStream::for_match_rule(signals, &bus, None).await?;
-    let (shown, is_stopped) = (Arc::default(), Arc::default());
+    let (shown, is_stopped) = (Arc::<Mutex<Noted>>::default(), Arc::default());
 
     let listener = Listener {
         shown: Arc::clone(&shown),
@@ -103,13 +104,16 @@ async fn counts_down(delay: u32, over: Instant, stops: Sender<()>) -> zbus::Resu
             break;
         }
 
-        let number = told(&bus, left, delay, shown.load(Ordering::Relaxed)).await?;
+        let before = shown.lock().number;
+        let noted = told(&bus, left, delay, before).await?;
 
-        shown.store(number, Ordering::Relaxed);
+        *shown.lock() = noted;
         thread::sleep(told_until(left, over).saturating_duration_since(Instant::now()));
     }
 
-    put_away(&bus, shown.load(Ordering::Relaxed)).await
+    let last = shown.lock().number;
+
+    put_away(&bus, last).await
 }
 
 async fn put_away(bus: &Connection, number: u32) -> zbus::Result<()> {
@@ -122,6 +126,10 @@ async fn put_away(bus: &Connection, number: u32) -> zbus::Result<()> {
     )
     .await
     .map(drop)
+}
+
+fn is_stopped_by(signal: &Message, noted: &Noted) -> bool {
+    noted.is_shown_by_who_said(signal) && stopped_by(signal) == Some(noted.number)
 }
 
 fn stopped_by(signal: &Message) -> Option<u32> {
@@ -152,7 +160,7 @@ fn told_until(left: u32, over: Instant) -> Instant {
     over - after_it.max(LEAVES_IN)
 }
 
-async fn told(bus: &Connection, left: u32, delay: u32, before: u32) -> zbus::Result<u32> {
+async fn told(bus: &Connection, left: u32, delay: u32, before: u32) -> zbus::Result<Noted> {
     const ICON: &str = "camera-photo";
     const LASTS: i32 = 1500;
     const STOPS: &str = "process-stop";
@@ -166,25 +174,26 @@ async fn told(bus: &Connection, left: u32, delay: u32, before: u32) -> zbus::Res
     let (title, body) = (words::picture_in(left), words::delay_seconds(left));
     let actions = [OPENS, common::stop(), STOPS, common::stop()];
 
-    bus.call_method(
-        Some(NOTIFICATIONS),
-        NOTIFICATIONS_AT,
-        Some(NOTIFICATIONS),
-        "Notify",
-        &(
-            words::screenshots(),
-            before,
-            ICON,
-            title.as_str(),
-            body.as_str(),
-            actions.as_slice(),
-            hints,
-            LASTS,
-        ),
-    )
-    .await?
-    .body()
-    .deserialize()
+    let answer = bus
+        .call_method(
+            Some(NOTIFICATIONS),
+            NOTIFICATIONS_AT,
+            Some(NOTIFICATIONS),
+            "Notify",
+            &(
+                words::screenshots(),
+                before,
+                ICON,
+                title.as_str(),
+                body.as_str(),
+                actions.as_slice(),
+                hints,
+                LASTS,
+            ),
+        )
+        .await?;
+
+    Noted::of(&answer)
 }
 
 #[cfg(test)]
@@ -193,19 +202,35 @@ mod tests {
 
     use zbus::Message;
 
-    use super::{NOTIFICATIONS, NOTIFICATIONS_AT, stopped_by, told_until};
+    use super::{NOTIFICATIONS, NOTIFICATIONS_AT, Noted, is_stopped_by, told_until};
 
     #[test]
     fn a_click_on_the_seconds_or_putting_them_away_stops_the_wait() {
-        let signal = |member| Message::signal(NOTIFICATIONS_AT, NOTIFICATIONS, member);
-        let closed = |why: u32| signal("NotificationClosed").build(&(7_u32, why)).unwrap();
+        let noted = Noted {
+            number: 7,
+            by: Some(":1.5".to_owned()),
+        };
+        let signal =
+            |from, member| Message::signal(NOTIFICATIONS_AT, NOTIFICATIONS, member).sender(from);
+        let closed = |from, why: u32| {
+            signal(from, "NotificationClosed")
+                .build(&(7_u32, why))
+                .unwrap()
+        };
+        let clicked = |from, number: u32| {
+            signal(from, "ActionInvoked")
+                .build(&(number, "default"))
+                .unwrap()
+        };
+        let stops = |signal: Message| is_stopped_by(&signal, &noted);
 
-        let clicked = signal("ActionInvoked").build(&(7_u32, "default")).unwrap();
-
-        assert_eq!(stopped_by(&clicked), Some(7));
-        assert_eq!(stopped_by(&closed(2)), Some(7));
-        assert_eq!(stopped_by(&closed(1)), None);
-        assert_eq!(stopped_by(&closed(3)), None);
+        assert!(stops(clicked(":1.5", 7)));
+        assert!(stops(closed(":1.5", 2)));
+        assert!(!stops(clicked(":1.5", 8)));
+        assert!(!stops(closed(":1.5", 1)));
+        assert!(!stops(closed(":1.5", 3)));
+        assert!(!stops(clicked(":1.66", 7)));
+        assert!(!stops(closed(":1.66", 2)));
     }
 
     #[test]

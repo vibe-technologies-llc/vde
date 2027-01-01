@@ -48,6 +48,7 @@ pub struct Notice {
     pub came: u64,
     pub is_passing: bool,
     pub share: Option<Share>,
+    pub is_a_level: bool,
     pub icon: String,
     pub from: Option<String>,
     pub sandbox: Option<String>,
@@ -130,10 +131,6 @@ impl Notice {
         if self.files.badge.is_some() && self.files.badge == before.files.badge {
             self.badge.clone_from(&before.badge);
         }
-    }
-
-    pub const fn is_a_level(&self) -> bool {
-        self.is_passing && self.share.is_some()
     }
 
     pub fn has_a_default_action(&self) -> bool {

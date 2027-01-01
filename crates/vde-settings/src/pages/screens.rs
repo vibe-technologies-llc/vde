@@ -1488,7 +1488,7 @@ mod tests {
 
         assert_eq!(
             screens.told(&settings),
-            "DP-2 is right of DP-1, their tops level"
+            "DP-2 is right of DP-1, aligned at the top"
         );
 
         assert!(
@@ -1498,18 +1498,18 @@ mod tests {
         );
         assert_eq!(
             screens.told(&settings),
-            "DP-2 is left of DP-1, their tops level. Enter takes it, Esc goes back."
+            "DP-2 is left of DP-1, aligned at the top. Press Enter to apply, Esc to cancel."
         );
 
         screens.steer(Steer::Moves(Towards::Down), &settings);
 
-        assert!(screens.told(&settings).contains("middles level"));
+        assert!(screens.told(&settings).contains("centered"));
 
         screens.steer(Steer::Back, &settings);
 
         assert_eq!(
             screens.told(&settings),
-            "DP-2 is right of DP-1, their tops level"
+            "DP-2 is right of DP-1, aligned at the top"
         );
         assert!(screens.steer(Steer::Takes, &settings).is_none());
 

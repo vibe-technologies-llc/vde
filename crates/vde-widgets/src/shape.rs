@@ -126,6 +126,7 @@ pub enum Icon {
     Strip,
     Usb,
     Sliders,
+    Sort,
     Shield,
     Code,
     Page,

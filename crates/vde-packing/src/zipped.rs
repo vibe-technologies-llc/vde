@@ -1,5 +1,5 @@
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     fs::File,
     io::{self, BufReader, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
@@ -39,8 +39,23 @@ const AES_VERIFY_LEN: usize = 2;
 const AES_ITERATIONS: u32 = 1000;
 const ZIP_CRYPTO_HEADER_LEN: usize = 12;
 
-pub(crate) type Zipped<'a> = ZipArchive<BufReader<Followed<'a, File>>>;
+pub(crate) type Zipped<'a> = ZipArchive<Tallied<BufReader<Followed<'a, File>>>>;
 type HmacSha1 = Hmac<Sha1>;
+
+pub(crate) struct Tallied<R> {
+    inner: R,
+    tally: Rc<Tally>,
+}
+
+struct Tally {
+    entries: Cell<u64>,
+    most: Cell<u64>,
+}
+
+pub(crate) enum Unopened {
+    TooMany,
+    Faulty(ZipError),
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum AesStrength {
@@ -106,6 +121,57 @@ struct Checked<R> {
 #[derive(Debug, thiserror::Error)]
 #[error("what came out of the ZIP archive is not what went in")]
 struct Changed;
+
+#[derive(Debug, thiserror::Error)]
+#[error("the ZIP archive lists more than {most} files and folders")]
+struct ListsTooMany {
+    most: u64,
+}
+
+impl Tally {
+    fn is_over(&self) -> bool {
+        self.entries.get() > self.most.get()
+    }
+}
+
+impl<R: Read> Read for Tallied<R> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        self.inner.read(buffer)
+    }
+
+    fn read_exact(&mut self, buffer: &mut [u8]) -> io::Result<()> {
+        const ENTRY: &[u8] = b"PK\x01\x02";
+        const ENTRY_LENGTH: usize = 46;
+
+        self.inner.read_exact(buffer)?;
+
+        if buffer.len() == ENTRY_LENGTH && buffer.starts_with(ENTRY) {
+            self.tally.entries.update(|entries| entries + 1);
+
+            if self.tally.is_over() {
+                let most = self.tally.most.get();
+
+                return Err(io::Error::other(ListsTooMany { most }));
+            }
+        }
+
+        Ok(())
+    }
+}
+
+impl<R: Seek> Seek for Tallied<R> {
+    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+        self.inner.seek(to)
+    }
+
+    fn stream_position(&mut self) -> io::Result<u64> {
+        self.inner.stream_position()
+    }
+
+    fn seek_relative(&mut self, by: i64) -> io::Result<()> {
+        self.inner.seek_relative(by)
+    }
+}
 
 impl AesStrength {
     const fn salt_len(self) -> usize {
@@ -745,22 +811,49 @@ pub(crate) fn zip_fault(path: &Path, source: ZipError) -> Error {
     }
 }
 
-fn opened<'a>(path: &Path, mut file: File, reading: &Reading<'a>) -> Result<Zipped<'a>> {
+pub(crate) fn with_at_most<R: Read + Seek>(
+    most: u64,
+    inner: R,
+) -> std::result::Result<ZipArchive<Tallied<R>>, Unopened> {
+    let tally = Rc::new(Tally {
+        entries: Cell::new(0),
+        most: Cell::new(most),
+    });
+    let tallied = Tallied {
+        inner,
+        tally: Rc::clone(&tally),
+    };
+
+    let zip = ZipArchive::new(tallied);
+
+    if tally.is_over() {
+        return Err(Unopened::TooMany);
+    }
+
+    tally.most.set(u64::MAX);
+    zip.map_err(Unopened::Faulty)
+}
+
+pub(crate) fn opened<'a>(path: &Path, mut file: File, reading: &Reading<'a>) -> Result<Zipped<'a>> {
     let entries = end_of_the_directory(&mut file)
         .and_then(|entries| file.seek(SeekFrom::Start(0)).map(|_| entries))
         .map_err(|source| Error::read(path, source))?;
     let most = reading.limits.most_entries;
+    let too_many = || Error::TooMany {
+        path: path.to_path_buf(),
+        most,
+    };
 
     if entries.is_some_and(|entries| entries > most) {
-        return Err(Error::TooMany {
-            path: path.to_path_buf(),
-            most,
-        });
+        return Err(too_many());
     }
 
     let followed = Followed::stoppable(file, reading.watching);
 
-    ZipArchive::new(BufReader::new(followed)).map_err(|source| zip_fault(path, source))
+    with_at_most(most, BufReader::new(followed)).map_err(|unopened| match unopened {
+        Unopened::TooMany => too_many(),
+        Unopened::Faulty(source) => zip_fault(path, source),
+    })
 }
 
 fn about(path: &Path, zip: &mut Zipped, at: usize) -> Result<About> {

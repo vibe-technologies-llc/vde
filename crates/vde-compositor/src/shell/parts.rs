@@ -55,6 +55,7 @@ pub enum Station {
     Wallpaper,
     Panel { edge: Edge, thickness: i32 },
     Notices,
+    Level,
     List,
     Overlay,
     Lock,
@@ -98,7 +99,7 @@ impl Station {
         match self {
             Self::Wallpaper => Layer::Ground,
             Self::Panel { .. } => Layer::Edge,
-            Self::Notices => Layer::Corner,
+            Self::Notices | Self::Level => Layer::Corner,
             Self::Overlay | Self::List => Layer::Above,
             Self::Lock => Layer::Lock,
             Self::Layered(layered) => layered.layer,
@@ -106,14 +107,19 @@ impl Station {
     }
 
     const fn stays_at_home(self) -> bool {
-        matches!(self, Self::Panel { .. } | Self::Notices)
+        matches!(self, Self::Panel { .. } | Self::Notices | Self::Level)
     }
 
     const fn keeps_a_place_free(self) -> bool {
         match self {
             Self::Panel { .. } => true,
             Self::Layered(layered) => layered.keeps_a_place_free(),
-            Self::Wallpaper | Self::Notices | Self::Overlay | Self::List | Self::Lock => false,
+            Self::Wallpaper
+            | Self::Notices
+            | Self::Level
+            | Self::Overlay
+            | Self::List
+            | Self::Lock => false,
         }
     }
 }
@@ -228,6 +234,7 @@ impl ShellPart {
 
             Station::Wallpaper
             | Station::Notices
+            | Station::Level
             | Station::Overlay
             | Station::List
             | Station::Lock => free,
@@ -238,7 +245,7 @@ impl ShellPart {
     fn area(&self, whole: Rect, free: Rect) -> Rect {
         match self.station {
             Station::Wallpaper | Station::Lock => whole,
-            Station::Notices | Station::Overlay | Station::List => free,
+            Station::Notices | Station::Level | Station::Overlay | Station::List => free,
 
             Station::Panel { edge, thickness } => {
                 let Bearing { floats, shades, .. } = self.bearing;
@@ -442,7 +449,11 @@ impl Shell {
     fn gets_the_keys(&self, part: &ShellPart) -> bool {
         match part.station {
             Station::Overlay => true,
-            Station::Wallpaper | Station::Panel { .. } | Station::List | Station::Lock => false,
+            Station::Wallpaper
+            | Station::Panel { .. }
+            | Station::Level
+            | Station::List
+            | Station::Lock => false,
             Station::Notices => part.wants_keys && self.clicked == Some(part.surface),
 
             Station::Layered(layered) => match layered.wants {
@@ -624,6 +635,7 @@ impl Shell {
         match (part.station, part.station.layer()) {
             (Station::Panel { edge, .. }, _) => Kind::At(edge),
             (Station::Notices, _) => Kind::in_the(self.corner),
+            (Station::Level, _) => Kind::in_the(Corner::Bottom),
             (_, Layer::Lock) => Kind::Lock,
             (_, Layer::Ground | Layer::Below) => Kind::Ground,
             (Station::Layered(_), _) if area == screen => Kind::Cover,
@@ -742,6 +754,10 @@ impl Shell {
         if at.is_empty() {
             self.buttons.remove(&(window, screen));
         } else if self.toplevels.contains_key(&window) {
+            if !screen.is_empty() {
+                self.buttons.remove(&(window, String::new()));
+            }
+
             self.buttons.insert((window, screen), at);
         }
     }
@@ -807,6 +823,7 @@ impl Shell {
         Some(match part.station {
             Station::Overlay | Station::List => centred(size, area),
             Station::Notices => in_the_corner(self.corner, size, area),
+            Station::Level => in_the_corner(Corner::Bottom, size, area),
             Station::Wallpaper | Station::Lock => area.origin,
             Station::Panel { edge, .. } => along_the(edge, size, area),
 
@@ -1055,7 +1072,9 @@ impl Shell {
                 .take_while(|part| !comes_in_turn || part.surface != wanted.surface)
                 .filter(|part| part.is_shown && part.screen == wanted.screen)
                 .fold(screen.area, |free, part| match part.station {
-                    Station::Panel { edge, .. } if wanted.station == Station::Notices => {
+                    Station::Panel { edge, .. }
+                        if matches!(wanted.station, Station::Notices | Station::Level) =>
+                    {
                         part.leaves_free(free).without(edge, part.bearing.floats)
                     }
 
@@ -1356,6 +1375,16 @@ impl Dispatch<VdeShellV1, ()> for Shell {
                 take(made, &surface, output.as_ref(), Station::Notices);
             }
 
+            vde_shell_v1::Request::GetLevel {
+                id,
+                surface,
+                output,
+            } => {
+                let made = data.init(id, surface.data::<SurfaceId>().copied());
+
+                take(made, &surface, output.as_ref(), Station::Level);
+            }
+
             vde_shell_v1::Request::GetList {
                 id,
                 surface,
@@ -1442,6 +1471,12 @@ impl Dispatch<VdeShellV1, ()> for Shell {
                 let made = data.init(id, ());
 
                 shell.tell_what_is_seen(&made);
+            }
+
+            vde_shell_v1::Request::GetStuckKeys { id } => {
+                let made = data.init(id, ());
+
+                shell.let_hear_what_sticks(made);
             }
 
             vde_shell_v1::Request::StopFilms => shell.stop_the_films(),

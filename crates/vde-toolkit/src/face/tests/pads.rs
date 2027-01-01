@@ -107,7 +107,7 @@ fn a_pad_is_told_as_a_slider_and_can_be_set() {
 
     assert_eq!(sliders.len(), 2);
     assert_eq!(sliders[0].name, "Color");
-    assert_eq!(sliders[0].description, "Strength 100 %, brightness 50 %");
+    assert_eq!(sliders[0].description, "Saturation 100 %, brightness 50 %");
     assert_eq!(sliders[1].name, "Hue");
 
     let heard = face.heard(true);

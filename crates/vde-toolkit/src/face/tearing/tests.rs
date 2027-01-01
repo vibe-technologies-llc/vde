@@ -398,11 +398,11 @@ fn a_right_click_and_a_key_move_a_tab_without_dragging_it() {
             .collect::<Vec<_>>()
     };
 
-    assert_eq!(told(&face), ["Move to a new window"]);
+    assert_eq!(told(&face), ["Move to new window"]);
 
     let mut two = lodged(&house, shelf("Two", &["x"]));
 
-    assert_eq!(told(&face), ["Move to a new window", "Move to…"]);
+    assert_eq!(told(&face), ["Move to new window", "Move to…"]);
     assert_eq!(two.tab_entries(ids(&two)[0]).len(), 1, "its only tab");
 
     press(&mut face, b, PointerButton::Right);

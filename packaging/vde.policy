@@ -2,14 +2,8 @@
 <!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN" "http://www.freedesktop.org/software/polkit/policyconfig-1.dtd">
 <policyconfig>
   <action id="vde.helper.files">
-    <description>Work in folders of the system</description>
-    <description xml:lang="ar">العمل في مجلدات النظام</description>
-    <description xml:lang="de">In Ordnern des Systems arbeiten</description>
-    <description xml:lang="pl">Praca w folderach systemowych</description>
-    <message>A password is needed to work in folders of the system</message>
-    <message xml:lang="ar">تلزم كلمة المرور للعمل في مجلدات النظام</message>
-    <message xml:lang="de">Für die Arbeit in Ordnern des Systems ist ein Passwort nötig</message>
-    <message xml:lang="pl">Do pracy w folderach systemowych potrzebne jest hasło</message>
+    <description>Manage system files</description>
+    <message>Authentication is required to manage system files</message>
     <icon_name>system-file-manager</icon_name>
     <defaults>
       <allow_any>auth_admin</allow_any>
@@ -20,14 +14,8 @@
     <annotate key="org.freedesktop.policykit.exec.argv1">files</annotate>
   </action>
   <action id="vde.helper.system">
-    <description>End processes and turn services of the system</description>
-    <description xml:lang="ar">إنهاء العمليات وتشغيل خدمات النظام وإيقافها</description>
-    <description xml:lang="de">Prozesse beenden und Dienste des Systems schalten</description>
-    <description xml:lang="pl">Kończenie procesów i przełączanie usług systemu</description>
-    <message>A password is needed to change what belongs to the system</message>
-    <message xml:lang="ar">تلزم كلمة المرور لتغيير ما يخص النظام</message>
-    <message xml:lang="de">Um etwas zu ändern, das dem System gehört, ist ein Passwort nötig</message>
-    <message xml:lang="pl">Do zmiany tego, co należy do systemu, potrzebne jest hasło</message>
+    <description>End system processes and manage services</description>
+    <message>Authentication is required to manage system processes and services</message>
     <icon_name>utilities-system-monitor</icon_name>
     <defaults>
       <allow_any>auth_admin</allow_any>
@@ -38,14 +26,8 @@
     <annotate key="org.freedesktop.policykit.exec.argv1">system</annotate>
   </action>
   <action id="vde.helper.login">
-    <description>Choose who logs in without a password</description>
-    <description xml:lang="ar">اختيار من يسجّل الدخول بلا كلمة مرور</description>
-    <description xml:lang="de">Festlegen, wer sich ohne Passwort anmeldet</description>
-    <description xml:lang="pl">Wybór, kto loguje się bez hasła</description>
-    <message>A password is needed to change who logs in without one</message>
-    <message xml:lang="ar">تلزم كلمة المرور لتغيير من يسجّل الدخول بلا كلمة مرور</message>
-    <message xml:lang="de">Um zu ändern, wer sich ohne Passwort anmeldet, ist ein Passwort nötig</message>
-    <message xml:lang="pl">Aby zmienić, kto loguje się bez hasła, potrzebne jest hasło</message>
+    <description>Change automatic login</description>
+    <message>Authentication is required to change automatic login</message>
     <icon_name>system-users</icon_name>
     <defaults>
       <allow_any>auth_admin</allow_any>
@@ -56,14 +38,8 @@
     <annotate key="org.freedesktop.policykit.exec.argv1">login</annotate>
   </action>
   <action id="vde.helper.finger">
-    <description>Choose whether a finger answers questions for the password</description>
-    <description xml:lang="ar">اختيار ما إذا كانت البصمة تجيب عن أسئلة كلمة المرور</description>
-    <description xml:lang="de">Festlegen, ob ein Finger Fragen nach dem Passwort beantwortet</description>
-    <description xml:lang="pl">Wybór, czy palec odpowiada na pytania o hasło</description>
-    <message>A password is needed to change whether a finger answers for it</message>
-    <message xml:lang="ar">تلزم كلمة المرور لتغيير ما إذا كانت البصمة تنوب عنها</message>
-    <message xml:lang="de">Um zu ändern, ob ein Finger dafür genügt, ist ein Passwort nötig</message>
-    <message xml:lang="pl">Aby zmienić, czy zamiast niego wystarczy palec, potrzebne jest hasło</message>
+    <description>Use fingerprints for password prompts</description>
+    <message>Authentication is required to change fingerprint settings</message>
     <icon_name>auth-fingerprint</icon_name>
     <defaults>
       <allow_any>auth_admin</allow_any>
@@ -74,14 +50,8 @@
     <annotate key="org.freedesktop.policykit.exec.argv1">finger</annotate>
   </action>
   <action id="vde.helper.security-key">
-    <description>Choose which security keys open the lock</description>
-    <description xml:lang="ar">اختيار مفاتيح الأمان التي تفتح قفل الشاشة</description>
-    <description xml:lang="de">Festlegen, welche Sicherheitsschlüssel den Sperrbildschirm öffnen</description>
-    <description xml:lang="pl">Wybór kluczy zabezpieczeń, które otwierają ekran blokady</description>
-    <message>A password is needed to change which security keys open the lock</message>
-    <message xml:lang="ar">تلزم كلمة المرور لتغيير مفاتيح الأمان التي تفتح قفل الشاشة</message>
-    <message xml:lang="de">Um zu ändern, welche Sicherheitsschlüssel den Sperrbildschirm öffnen, ist ein Passwort nötig</message>
-    <message xml:lang="pl">Do zmiany kluczy otwierających ekran blokady potrzebne jest hasło</message>
+    <description>Manage security keys for the lock screen</description>
+    <message>Authentication is required to change security keys</message>
     <icon_name>dialog-password</icon_name>
     <defaults>
       <allow_any>auth_admin</allow_any>
@@ -92,14 +62,8 @@
     <annotate key="org.freedesktop.policykit.exec.argv1">security-key</annotate>
   </action>
   <action id="vde.helper.shares">
-    <description>Open and leave shares of the network</description>
-    <description xml:lang="ar">فتح المجلدات المشتركة على الشبكة ومغادرتها</description>
-    <description xml:lang="de">Freigaben im Netzwerk öffnen und verlassen</description>
-    <description xml:lang="pl">Otwieranie i opuszczanie udziałów sieciowych</description>
-    <message>A password is needed to open a share of the network</message>
-    <message xml:lang="ar">تلزم كلمة المرور لفتح مجلد مشترك على الشبكة</message>
-    <message xml:lang="de">Zum Öffnen einer Freigabe im Netzwerk ist ein Passwort nötig</message>
-    <message xml:lang="pl">Do otwarcia udziału sieciowego potrzebne jest hasło</message>
+    <description>Connect to and disconnect from network shares</description>
+    <message>Authentication is required to connect to a network share</message>
     <icon_name>folder-remote</icon_name>
     <defaults>
       <allow_any>auth_admin</allow_any>

@@ -2,9 +2,6 @@
 Type=Application
 Name=VDE
 Comment=A desktop of its own, drawn with Vulkan
-Comment[ar]=سطح مكتب خاص، يُرسم بواسطة Vulkan
-Comment[de]=Eine eigene Arbeitsfläche, gezeichnet mit Vulkan
-Comment[pl]=Własny pulpit rysowany za pomocą Vulkan
 Exec=/usr/bin/vde-session
 TryExec=/usr/bin/vde-session
 DesktopNames=VDE

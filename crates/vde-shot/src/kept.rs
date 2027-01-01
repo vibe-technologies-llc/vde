@@ -50,10 +50,29 @@ pub struct Note<'a> {
     pub actions: Vec<(&'static str, &'static str)>,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Noted {
+    pub number: u32,
+    pub by: Option<String>,
+}
+
 #[derive(Debug, PartialEq, Eq)]
 enum Heard {
     Chosen(String),
     Over,
+}
+
+impl Noted {
+    pub fn of(answer: &Message) -> zbus::Result<Self> {
+        Ok(Self {
+            number: answer.body().deserialize()?,
+            by: answer.header().sender().map(ToString::to_string),
+        })
+    }
+
+    pub fn is_shown_by_who_said(&self, signal: &Message) -> bool {
+        signal.header().sender().map(|sender| sender.as_str()) == self.by.as_deref()
+    }
 }
 
 impl Offer {
@@ -432,7 +451,7 @@ pub async fn told_and_heard(note: &Note<'_>, follow: impl Fn(&str)) -> zbus::Res
 
     let mut signals = MessageStream::for_match_rule(signals, &bus, None).await?;
     let mut owned = MessageStream::for_match_rule(owned, &bus, None).await?;
-    let number = noted(&bus, note).await?;
+    let noted = noted(&bus, note).await?;
 
     while let Some(answer) = poll_fn(|context| match Pin::new(&mut signals).poll_next(context) {
         Poll::Ready(answer) => Poll::Ready(answer),
@@ -440,7 +459,7 @@ pub async fn told_and_heard(note: &Note<'_>, follow: impl Fn(&str)) -> zbus::Res
     })
     .await
     {
-        match heard(&answer?, number) {
+        match heard(&answer?, &noted) {
             Some(Heard::Chosen(action)) => follow(&action),
             Some(Heard::Over) => break,
             None => {}
@@ -450,7 +469,7 @@ pub async fn told_and_heard(note: &Note<'_>, follow: impl Fn(&str)) -> zbus::Res
     Ok(())
 }
 
-async fn noted(bus: &Connection, note: &Note<'_>) -> zbus::Result<u32> {
+async fn noted(bus: &Connection, note: &Note<'_>) -> zbus::Result<Noted> {
     let mut hints = HashMap::from([("action-icons", Variant::from(true))]);
 
     if let Some(picture) = note.picture {
@@ -463,41 +482,52 @@ async fn noted(bus: &Connection, note: &Note<'_>) -> zbus::Result<u32> {
         .flat_map(|(action, name)| [*action, *name])
         .collect();
 
-    bus.call_method(
-        Some(NOTIFICATIONS),
-        NOTIFICATIONS_AT,
-        Some(NOTIFICATIONS),
-        "Notify",
-        &(
-            words::screenshots(),
-            0_u32,
-            "",
-            note.title,
-            note.about.as_str(),
-            actions,
-            hints,
-            -1_i32,
-        ),
-    )
-    .await?
-    .body()
-    .deserialize()
+    let answer = bus
+        .call_method(
+            Some(NOTIFICATIONS),
+            NOTIFICATIONS_AT,
+            Some(NOTIFICATIONS),
+            "Notify",
+            &(
+                words::screenshots(),
+                0_u32,
+                "",
+                note.title,
+                note.about.as_str(),
+                actions,
+                hints,
+                -1_i32,
+            ),
+        )
+        .await?;
+
+    Noted::of(&answer)
 }
 
-fn heard(message: &Message, number: u32) -> Option<Heard> {
+fn heard(message: &Message, noted: &Noted) -> Option<Heard> {
     let header = message.header();
+    let interface = header.interface()?.as_str();
 
-    match (header.interface()?.as_str(), header.member()?.as_str()) {
+    let is_believed = match interface {
+        NOTIFICATIONS => noted.is_shown_by_who_said(message),
+        _ => header.sender().is_some_and(|sender| *sender == DBUS),
+    };
+
+    if !is_believed {
+        return None;
+    }
+
+    match (interface, header.member()?.as_str()) {
         (NOTIFICATIONS, "ActionInvoked") => {
             let (of, action): (u32, String) = message.body().deserialize().ok()?;
 
-            (of == number).then_some(Heard::Chosen(action))
+            (of == noted.number).then_some(Heard::Chosen(action))
         }
 
         (NOTIFICATIONS, "NotificationClosed") => {
             let (of, _why): (u32, u32) = message.body().deserialize().ok()?;
 
-            (of == number).then_some(Heard::Over)
+            (of == noted.number).then_some(Heard::Over)
         }
 
         (DBUS, "NameOwnerChanged") => {
@@ -563,8 +593,8 @@ mod tests {
     use zbus::Message;
 
     use super::{
-        DBUS, Format, Heard, NOTIFICATIONS, NOTIFICATIONS_AT, Offer, as_a_png, can_be_written_over,
-        heard, name_now, saved, written,
+        DBUS, Format, Heard, NOTIFICATIONS, NOTIFICATIONS_AT, Noted, Offer, as_a_png,
+        can_be_written_over, heard, name_now, saved, written,
     };
 
     #[test]
@@ -687,34 +717,51 @@ mod tests {
 
     #[test]
     fn a_notice_waits_for_its_own_closing_or_the_service_leaving() {
-        let closed = Message::signal(NOTIFICATIONS_AT, NOTIFICATIONS, "NotificationClosed")
-            .build(&(7_u32, 2_u32))
-            .unwrap();
-        let other_closed = Message::signal(NOTIFICATIONS_AT, NOTIFICATIONS, "NotificationClosed")
-            .build(&(8_u32, 2_u32))
-            .unwrap();
-        let action = Message::signal(NOTIFICATIONS_AT, NOTIFICATIONS, "ActionInvoked")
-            .build(&(7_u32, "folder"))
-            .unwrap();
-        let other_action = Message::signal(NOTIFICATIONS_AT, NOTIFICATIONS, "ActionInvoked")
-            .build(&(8_u32, "folder"))
-            .unwrap();
-        let owner_gone = Message::signal("/org/freedesktop/DBus", DBUS, "NameOwnerChanged")
-            .build(&(NOTIFICATIONS, ":1.5", ""))
-            .unwrap();
-        let owner_came = Message::signal("/org/freedesktop/DBus", DBUS, "NameOwnerChanged")
-            .build(&(NOTIFICATIONS, "", ":1.5"))
-            .unwrap();
-        let other_owner_gone = Message::signal("/org/freedesktop/DBus", DBUS, "NameOwnerChanged")
-            .build(&("org.example.Other", ":1.5", ""))
-            .unwrap();
+        const SHOWS_THEM: &str = ":1.5";
+        const ANOTHER: &str = ":1.66";
 
-        assert_eq!(heard(&closed, 7), Some(Heard::Over));
-        assert_eq!(heard(&other_closed, 7), None);
-        assert_eq!(heard(&action, 7), Some(Heard::Chosen("folder".to_owned())));
-        assert_eq!(heard(&other_action, 7), None);
-        assert_eq!(heard(&owner_gone, 7), Some(Heard::Over));
-        assert_eq!(heard(&owner_came, 7), None);
-        assert_eq!(heard(&other_owner_gone, 7), None);
+        let noted = Noted {
+            number: 7,
+            by: Some(SHOWS_THEM.to_owned()),
+        };
+        let closed = |from, number: u32| {
+            Message::signal(NOTIFICATIONS_AT, NOTIFICATIONS, "NotificationClosed")
+                .sender(from)
+                .build(&(number, 2_u32))
+                .unwrap()
+        };
+        let chosen = |from, number: u32| {
+            Message::signal(NOTIFICATIONS_AT, NOTIFICATIONS, "ActionInvoked")
+                .sender(from)
+                .build(&(number, "folder"))
+                .unwrap()
+        };
+        let owned = |from, name: &str, old: &str, new: &str| {
+            Message::signal("/org/freedesktop/DBus", DBUS, "NameOwnerChanged")
+                .sender(from)
+                .build(&(name, old, new))
+                .unwrap()
+        };
+        let heard = |message: Message| heard(&message, &noted);
+
+        assert_eq!(heard(closed(SHOWS_THEM, 7)), Some(Heard::Over));
+        assert_eq!(heard(closed(SHOWS_THEM, 8)), None);
+        assert_eq!(heard(closed(ANOTHER, 7)), None);
+        assert_eq!(
+            heard(chosen(SHOWS_THEM, 7)),
+            Some(Heard::Chosen("folder".to_owned()))
+        );
+        assert_eq!(heard(chosen(SHOWS_THEM, 8)), None);
+        assert_eq!(heard(chosen(ANOTHER, 7)), None);
+        assert_eq!(
+            heard(owned(DBUS, NOTIFICATIONS, SHOWS_THEM, "")),
+            Some(Heard::Over)
+        );
+        assert_eq!(heard(owned(DBUS, NOTIFICATIONS, "", SHOWS_THEM)), None);
+        assert_eq!(
+            heard(owned(DBUS, "org.example.Other", SHOWS_THEM, "")),
+            None
+        );
+        assert_eq!(heard(owned(ANOTHER, NOTIFICATIONS, SHOWS_THEM, "")), None);
     }
 }

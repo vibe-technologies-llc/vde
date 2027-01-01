@@ -602,10 +602,7 @@ mod tests {
 
         types(&mut opening, "wrong", &mut desk);
 
-        assert_eq!(
-            opening.trouble.as_deref(),
-            Some("That is not this computer’s password.")
-        );
+        assert_eq!(opening.trouble.as_deref(), Some("Wrong login password."));
         assert!(desk.wishes().is_empty());
 
         types(&mut opening, "right", &mut desk);
@@ -625,10 +622,7 @@ mod tests {
 
         types(&mut opening, "changed", &mut desk);
 
-        assert_eq!(
-            opening.trouble.as_deref(),
-            Some("That was not the former password.")
-        );
+        assert_eq!(opening.trouble.as_deref(), Some("Wrong old password."));
 
         types(&mut opening, "former", &mut desk);
 

@@ -1,17 +1,8 @@
 [Desktop Entry]
 Type=Application
 Name=Settings
-Name[ar]=الإعدادات
-Name[de]=Einstellungen
-Name[pl]=Ustawienia
 GenericName=Desktop Settings
-GenericName[ar]=إعدادات سطح المكتب
-GenericName[de]=Arbeitsflächeneinstellungen
-GenericName[pl]=Ustawienia pulpitu
-Comment=How VDE looks and works
-Comment[ar]=كيف يبدو VDE ويعمل
-Comment[de]=Wie VDE aussieht und funktioniert
-Comment[pl]=Wygląd i działanie VDE
+Comment=Change how VDE looks and works
 Exec=/usr/lib/vde/vde-settings
 TryExec=/usr/lib/vde/vde-settings
 Icon=vde-settings

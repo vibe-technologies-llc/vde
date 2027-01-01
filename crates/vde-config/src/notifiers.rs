@@ -29,18 +29,23 @@ impl Notifiers {
             .unwrap_or_default()
     }
 
-    pub fn all(&self) -> &[String] {
-        &self.programs
+    pub fn all(&self) -> Vec<String> {
+        let mut programs = self.programs.clone();
+
+        programs.sort_by_cached_key(|known| known.to_lowercase());
+        programs
     }
 
     pub fn contains(&self, program: &str) -> bool {
+        self.place_of(program).is_some()
+    }
+
+    fn place_of(&self, program: &str) -> Option<usize> {
         let program = program.trim();
 
-        !program.is_empty()
-            && self
-                .programs
-                .iter()
-                .any(|known| known.eq_ignore_ascii_case(program))
+        self.programs
+            .iter()
+            .position(|known| known.eq_ignore_ascii_case(program))
     }
 
     pub fn add(&mut self, program: &str) -> bool {
@@ -52,26 +57,33 @@ impl Notifiers {
             && program.len() <= LONGEST
             && !program.chars().any(char::is_control);
 
-        if !is_a_name || self.programs.len() >= MOST || self.contains(program) {
+        if !is_a_name {
             return false;
         }
 
+        if let Some(place) = self.place_of(program) {
+            self.programs[place..].rotate_left(1);
+            return false;
+        }
+
+        let too_many = (self.programs.len() + 1).saturating_sub(MOST);
+
+        self.programs.drain(..too_many);
         self.programs.push(program.to_owned());
-        self.programs
-            .sort_by_cached_key(|known| known.to_lowercase());
         true
     }
 
     pub fn remember_in(&mut self, path: &Path, program: &str) -> io::Result<bool> {
         let mut more = self.clone();
 
-        if !more.add(program) {
-            return Ok(false);
+        let is_new = more.add(program);
+
+        if is_new {
+            replaced(path, &more.written())?;
         }
 
-        replaced(path, &more.written())?;
         *self = more;
-        Ok(true)
+        Ok(is_new)
     }
 
     fn read(text: &str) -> Self {
@@ -132,5 +144,29 @@ mod tests {
         }
 
         assert_eq!(many.all().len(), 200);
+        assert!(many.contains("999"));
+    }
+
+    #[test]
+    fn made_up_names_make_way_for_a_later_one_and_who_comes_again_stays() {
+        let mut known = Notifiers::default();
+
+        known.add("Mail");
+        known.add("Chat");
+
+        for number in 0..150 {
+            known.add(&format!("First {number}"));
+        }
+
+        known.add("mail");
+
+        for number in 0..150 {
+            known.add(&format!("Second {number}"));
+        }
+
+        assert!(known.contains("Mail"));
+        assert!(!known.contains("Chat"));
+        assert!(known.add("Chat"));
+        assert_eq!(Notifiers::read(&known.written()), known);
     }
 }

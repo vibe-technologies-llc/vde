@@ -294,11 +294,12 @@ fn an_arranged_window_has_no_bar_or_a_strip_with_its_name_beside_others() {
 }
 
 #[test]
-fn a_program_that_draws_its_own_frame_is_left_alone() {
+fn a_program_that_draws_its_own_frame_and_shadow_is_left_alone() {
     let mut titled = titled(300, 200);
 
     titled.decoration.set_mode(Mode::ClientSide);
     titled.desk.talk(&mut titled.program);
+    titled.pane.shell.set_window_geometry(10, 10, 280, 220);
     titled.program.show(&titled.pane, 300, 240);
     titled.desk.talk(&mut titled.program);
 
@@ -476,6 +477,34 @@ fn a_window_without_corners_of_its_own_is_cut_round_and_one_with_margins_is_not(
     desk.talk(&mut program);
 
     assert_eq!(rounds(&desk), 0);
+}
+
+#[test]
+fn a_window_that_draws_its_own_bar_and_no_shadow_is_cut_round_unless_it_has_one_size() {
+    let mut titled = titled(300, 200);
+    let rounds = |titled: &Titled| {
+        titled
+            .desk
+            .shell
+            .placed()
+            .iter()
+            .filter(|placed| placed.round.is_some_and(|round| round.corner > 0.0))
+            .count()
+    };
+
+    titled.decoration.set_mode(Mode::ClientSide);
+    titled.desk.talk(&mut titled.program);
+    titled.program.show(&titled.pane, 300, 200);
+    titled.desk.talk(&mut titled.program);
+
+    assert_eq!(rounds(&titled), 3);
+
+    titled.pane.toplevel.set_min_size(300, 200);
+    titled.pane.toplevel.set_max_size(300, 200);
+    titled.program.show(&titled.pane, 300, 200);
+    titled.desk.talk(&mut titled.program);
+
+    assert_eq!(rounds(&titled), 0);
 }
 
 #[test]

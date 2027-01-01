@@ -173,13 +173,18 @@ impl<M: Clone> Pen<'_, '_, M> {
             ..rect
         };
         let deed = match deed {
-            Deed::Pick { list, at, .. } if self.is_in_a_table => Deed::Pick {
+            Deed::Pick { list, at, name, .. } if self.is_in_a_table => Deed::Pick {
                 list,
                 at,
                 grabs: Some(grabbed),
+                name,
             },
             deed => deed,
-        };
+        }
+        .named_at(Rect {
+            width: (written + aside * 0.5).min(name.width),
+            ..name
+        });
 
         self.target(who, rect, deed, line.menu.clone());
     }

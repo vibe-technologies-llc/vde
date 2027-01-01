@@ -342,7 +342,7 @@ mod tests {
         let group = sheet
             .groups
             .iter()
-            .find(|group| group.name == "Icons on the right")
+            .find(|group| group.name == "System tray icons")
             .unwrap();
         let rows = match &group.body {
             Body::Rows(rows) => rows,
@@ -357,9 +357,9 @@ mod tests {
                 "Cloud",
                 "Media player",
                 "Clipboard",
-                "Drives you plugged in",
+                "Removable drives",
                 "Microphone in use",
-                "Screen kept on",
+                "Screen stays on",
                 "Bluetooth",
                 "Network",
                 "Sound",

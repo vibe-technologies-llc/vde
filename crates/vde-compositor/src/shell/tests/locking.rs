@@ -347,6 +347,25 @@ fn a_session_that_cannot_be_locked_tells_nobody_that_another_person_wants_to_sig
 }
 
 #[test]
+fn a_session_left_for_another_console_locks_itself_once_where_that_is_wanted() {
+    let mut desk = Desk::new();
+
+    let mut locker = Locker::enters(&mut desk);
+
+    desk.shell.is_left_for_another_console();
+
+    assert!(!desk.shell.is_locked());
+
+    desk.shell.locks_when_left(true);
+    desk.shell.is_left_for_another_console();
+    desk.shell.is_left_for_another_console();
+    desk.talk(&mut locker.program);
+
+    assert!(desk.shell.is_locked());
+    assert_eq!(locker.program.heard.locks, [Locked::Asked]);
+}
+
+#[test]
 fn who_can_let_nobody_in_is_told_of_each_wish_for_a_lock_and_the_session_stays_open() {
     let mut desk = Desk::new();
 
@@ -362,7 +381,7 @@ fn who_can_let_nobody_in_is_told_of_each_wish_for_a_lock_and_the_session_stays_o
 
     desk.shell.ask_to_lock();
     desk.shell.ask_to_lock();
-    desk.shell.lock_once_at_rest();
+    desk.shell.lock_once();
     desk.talk(&mut unable);
 
     assert!(!desk.shell.is_locked());

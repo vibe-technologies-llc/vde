@@ -390,7 +390,7 @@ mod tests {
         assert_eq!(unpacked.done.len(), 1);
         assert_eq!(
             unpacked.failed[0].told,
-            "One thing in tree (2) was left out: a device, or a link that leads elsewhere"
+            "1 item in tree (2) was skipped: a device or a link that points outside"
         );
         assert!(fs::symlink_metadata(scratch.at("tree (2)/out")).is_err());
         assert_eq!(

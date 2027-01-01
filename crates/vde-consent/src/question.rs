@@ -528,7 +528,7 @@ mod tests {
         assert!(shown.contains("fetch.py needs the passphrase"), "{shown}");
         assert!(shown.contains("script:/home/ada/fetch.py"), "{shown}");
         assert!(!shown.contains("SSH"), "{shown}");
-        assert!(!shown.contains("Remember it"), "{shown}");
+        assert!(!shown.contains("Remember"), "{shown}");
     }
 
     #[test]
@@ -537,7 +537,7 @@ mod tests {
 
         assert_eq!(
             title(passphrase(), "SSH"),
-            "SSH needs the passphrase of the key id_ed25519"
+            "SSH needs the passphrase for the key id_ed25519"
         );
         assert_eq!(
             title(
@@ -547,7 +547,7 @@ mod tests {
                 },
                 "SSH"
             ),
-            "The password of ada@files.example"
+            "Password for ada@files.example"
         );
         assert_eq!(
             title(

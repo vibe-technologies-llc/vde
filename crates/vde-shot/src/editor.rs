@@ -870,7 +870,7 @@ mod tests {
 
         assert_ne!(shown(&editor), striped(SIZE));
         assert_eq!(editor.closing(), Closing::AsksFirst);
-        assert_eq!(editor.title(), "a.png (not saved)");
+        assert_eq!(editor.title(), "a.png (unsaved)");
 
         told(&mut editor, [Message::Undo]);
 

@@ -6,9 +6,9 @@ use std::{
 
 use vde_core::Secret;
 use vde_shares::{
-    Address, Arrived, CallOff, Computer, Error, Joined, Keyring, KeyringError, Knocked, Login,
-    Meant, Neighbour, Neighbours, Place, Share, Unreached, knocked, look_for_windows_computers,
-    shares_of, try_the_door,
+    Address, Arrived, CallOff, Computer, Error, Joined, KeyringLine, Knocked, Login, Meant,
+    Neighbour, Neighbours, Place, Share, Unreached, knocked, look_for_windows_computers, shares_of,
+    try_the_door,
 };
 use vde_toolkit::{Desk, Post};
 use vde_work::{ToJoin, Trouble, Why};
@@ -79,9 +79,6 @@ pub struct Visit {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub struct KeyringAt(pub fn() -> Result<Keyring, KeyringError>);
-
-#[derive(Clone, Copy, Debug)]
 pub struct ReachBy(pub fn(&Computer, &CallOff) -> Result<Arrived, Unreached>);
 
 #[derive(Clone, Copy, Debug)]
@@ -95,7 +92,7 @@ pub struct Shares {
     looking: CallOff,
     pub joined: Vec<Joined>,
     pub visit: Option<Visit>,
-    pub keyring: KeyringAt,
+    pub keyring: KeyringLine,
     pub reach: ReachBy,
     number: u64,
 }
@@ -113,12 +110,6 @@ impl Default for LookBy {
 impl Default for ReachBy {
     fn default() -> Self {
         Self(vde_shares::reach)
-    }
-}
-
-impl Default for KeyringAt {
-    fn default() -> Self {
-        Self(Keyring::here)
     }
 }
 
@@ -186,7 +177,16 @@ impl Shares {
 
         Neighbours::watched(move |all| around.send(Message::Net(Net::Around(all))));
         Joined::watched(move |all| joined.send(Message::Net(Net::Joined(all))));
-        Self::default()
+
+        let shares = Self::default();
+        let keyring = shares.keyring.clone();
+
+        thread::spawn(move || {
+            if let Err(error) = keyring.keyring() {
+                eprintln!("vde-files: the keyring is not reached: {error}");
+            }
+        });
+        shares
     }
 
     pub fn close_the_door(&mut self) {
@@ -612,7 +612,7 @@ impl Files {
         self.shares.number += 1;
 
         let number = self.shares.number;
-        let keyring = self.shares.keyring;
+        let keyring = self.shares.keyring.clone();
         let Some(visit) = &mut self.shares.visit else {
             return;
         };
@@ -627,9 +627,11 @@ impl Files {
         visit.kept_was_wrong = false;
         thread::spawn(move || {
             let place = place_of(&address);
+            let opens = || keyring.keyring();
+
             let answer = match &address.share {
                 None => {
-                    let listed = knocked(&place, &login, is_typed, keyring.0, |login| {
+                    let listed = knocked(&place, &login, is_typed, opens, |login| {
                         shares_of(&address.host, login)
                     });
 
@@ -638,7 +640,7 @@ impl Files {
                 }
 
                 Some(share) => {
-                    let let_in = knocked(&place, &login, is_typed, keyring.0, |login| {
+                    let let_in = knocked(&place, &login, is_typed, opens, |login| {
                         try_the_door(&address.host, share, login)
                     });
 
@@ -656,7 +658,7 @@ impl Files {
     }
 
     fn keep_the_password(&mut self, desk: &Desk<Message>) {
-        let keyring = self.shares.keyring;
+        let keyring = self.shares.keyring.clone();
         let Some(visit) = &mut self.shares.visit else {
             return;
         };
@@ -673,7 +675,9 @@ impl Files {
 
         visit.remembers = false;
         thread::spawn(move || {
-            let kept = keyring.0().and_then(|keyring| keyring.remember(&place, &login));
+            let kept = keyring
+                .keyring()
+                .and_then(|keyring| keyring.remember(&place, &login));
 
             if let Err(error) = kept {
                 post.send(Message::Net(Net::NotKept(told(&error))));
@@ -818,12 +822,12 @@ mod tests {
     use parking_lot::Mutex;
     use vde_core::Secret;
     use vde_shares::{
-        Address, Arrived, CallOff, Computer, Joined, Keyring, KeyringError, Login, Meant,
-        Neighbour, Share, Unreached,
+        Address, Arrived, CallOff, Computer, Joined, Keyring, KeyringError, KeyringLine, Login,
+        Meant, Neighbour, Share, Unreached,
     };
     use vde_toolkit::{App, Desk, Keys, Post};
 
-    use super::{Field, KeyringAt, LookBy, Net, ReachBy, Shares, Shut, Stage, Visit, meant};
+    use super::{Field, LookBy, Net, ReachBy, Shares, Shut, Stage, Visit, meant};
     use crate::{
         doing::Deed,
         files::{Files, Message},
@@ -1110,7 +1114,7 @@ mod tests {
     }
 
     fn let_in(files: &mut Files, desk: &mut Desk<Message>, remembers: bool) {
-        files.shares.keyring = KeyringAt(no_keyring);
+        files.shares.keyring = KeyringLine::opened_by(no_keyring);
         files.shares.visit.as_mut().unwrap().address = Address::read("smb://127.0.0.77/music");
         files.update(
             Message::Net(Net::Typed(Field::Name, "media".to_owned())),
@@ -1151,7 +1155,7 @@ mod tests {
 
         let (mut files, mut desk) = a_visit(Stage::Login);
 
-        files.shares.keyring = KeyringAt(no_keyring);
+        files.shares.keyring = KeyringLine::opened_by(no_keyring);
         files.update(Message::Net(Net::Remember(true)), &mut desk);
         files.update(
             Message::Net(Net::Listed(
@@ -1195,7 +1199,7 @@ mod tests {
         assert!(visit.login.password.is_empty());
         assert_eq!(
             visit.trouble.as_deref(),
-            Some("The password that was kept no longer works")
+            Some("The saved password no longer works")
         );
     }
 
@@ -1278,7 +1282,7 @@ mod tests {
         let visit = at_the_door(&files);
 
         assert_eq!(visit.stage, Stage::Address);
-        assert_eq!(visit.trouble.as_deref(), Some("shut did not let you in"));
+        assert_eq!(visit.trouble.as_deref(), Some("shut rejected the sign-in"));
         assert_eq!(visit.typed, "sftp://shut");
     }
 

@@ -181,9 +181,7 @@ fn the_login_screen_with_somebody_signed_in_is_drawn() {
 
     for (look, language) in [
         ("english", Language::English),
-        ("german", Language::German),
-        ("polish", Language::Polish),
-        ("arabic", Language::Arabic),
+        ("right-to-left", Language::Arabic),
     ] {
         vde_words::settle(Some(language));
 
@@ -272,9 +270,7 @@ fn every_state_of_the_login_screen_is_drawn_to_look_at() {
         look("english", 1.0, (1280, 800), Language::English),
         look("large", 1.5, (1280, 800), Language::English),
         look("small", 1.0, (800, 600), Language::English),
-        look("german", 1.0, (1280, 800), Language::German),
-        look("polish", 1.0, (1280, 800), Language::Polish),
-        look("arabic", 1.0, (1280, 800), Language::Arabic),
+        look("right-to-left", 1.0, (1280, 800), Language::Arabic),
     ] {
         vde_words::settle(Some(look.language));
 

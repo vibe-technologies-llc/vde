@@ -1,17 +1,8 @@
 [Desktop Entry]
 Type=Application
 Name=Tasks
-Name[ar]=المهام
-Name[de]=Aufgaben
-Name[pl]=Zadania
 GenericName=Task Manager
-GenericName[ar]=مدير المهام
-GenericName[de]=Task-Manager
-GenericName[pl]=Menedżer zadań
-Comment=What your computer is busy with
-Comment[ar]=ما ينشغل به حاسوبك
-Comment[de]=Womit dein Computer beschäftigt ist
-Comment[pl]=Czym zajęty jest komputer
+Comment=See running apps, performance and services
 Exec=/usr/lib/vde/vde-tasks
 TryExec=/usr/lib/vde/vde-tasks
 Icon=vde-tasks

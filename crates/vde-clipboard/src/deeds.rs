@@ -117,7 +117,7 @@ mod tests {
         let second = write_beside_the_others(&folder, "png", b"two").unwrap();
 
         assert_eq!(fs::read(&first).unwrap(), b"one");
-        assert_eq!(second.file_name().unwrap(), "Copied picture 2.png");
+        assert_eq!(second.file_name().unwrap(), "Copied image 2.png");
 
         fs::remove_dir_all(folder).unwrap();
     }

@@ -5,15 +5,16 @@ use std::{
     thread,
 };
 
-use vde_core::{Picture, Pixels, Rect, Size};
+use vde_core::{Modifiers, Picture, Pixels, Rect, Size};
 use vde_protocol::client::{
     vde_lookout_v1::VdeLookoutV1,
-    vde_shell_v1::VdeShellV1,
+    vde_shell_v1::{self, VdeShellV1},
+    vde_stuck_keys_v1::{self, VdeStuckKeysV1},
     vde_window_v1::{self, State, VdeWindowV1},
     vde_windows_v1::{self, VdeWindowsV1},
 };
 use wayland_client::{
-    Connection, Dispatch, QueueHandle, WEnum, delegate_noop, event_created_child,
+    Connection, Dispatch, Proxy, QueueHandle, WEnum, delegate_noop, event_created_child,
     protocol::wl_registry::{self, WlRegistry},
 };
 
@@ -77,6 +78,12 @@ pub struct WantedMenu {
     pub at: (i32, i32),
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StuckKeys {
+    pub once: Modifiers,
+    pub until_struck_again: Modifiers,
+}
+
 #[derive(Debug)]
 pub struct OpenWindows {
     queue: Queue<Heard>,
@@ -88,6 +95,7 @@ pub struct OpenWindows {
 struct Heard {
     connection: Connection,
     open: Open,
+    stuck: Option<StuckKeys>,
     is_all_said: bool,
 }
 
@@ -238,6 +246,7 @@ impl OpenWindows {
             heard: Heard {
                 connection,
                 open: Open::default(),
+                stuck: None,
                 is_all_said: false,
             },
         })
@@ -255,13 +264,42 @@ impl OpenWindows {
             mut queue, heard, ..
         } = self;
 
-        thread::spawn(move || heard.goes_on(&mut queue, told));
+        thread::spawn(move || heard.goes_on(&mut queue, told, |_| true));
+    }
+
+    pub fn tell_with_the_stuck_keys(
+        self,
+        told: impl Fn(Open) -> bool + Send + 'static,
+        sticks: impl Fn(StuckKeys) -> bool + Send + 'static,
+    ) {
+        let Self {
+            mut queue,
+            shell,
+            heard,
+        } = self;
+
+        if shell.version() >= vde_shell_v1::REQ_GET_STUCK_KEYS_SINCE {
+            shell.get_stuck_keys(&queue.handle(), ());
+        }
+
+        thread::spawn(move || heard.goes_on(&mut queue, told, sticks));
     }
 }
 
 impl Heard {
-    fn goes_on(mut self, queue: &mut Queue<Self>, told: impl Fn(Open) -> bool) {
+    fn goes_on(
+        mut self,
+        queue: &mut Queue<Self>,
+        told: impl Fn(Open) -> bool,
+        sticks: impl Fn(StuckKeys) -> bool,
+    ) {
         while queue.hear(&mut self).is_ok() {
+            if let Some(stuck) = self.stuck.take()
+                && !sticks(stuck)
+            {
+                return;
+            }
+
             if std::mem::take(&mut self.is_all_said) {
                 let open = self.open.clone();
 
@@ -278,7 +316,7 @@ impl Heard {
 pub fn tell_of_the_open_windows(told: impl Fn(Open) -> bool + Send + 'static) -> Result<()> {
     let (heard, mut queue) = looking_out()?;
 
-    thread::spawn(move || heard.goes_on(&mut queue, told));
+    thread::spawn(move || heard.goes_on(&mut queue, told, |_| true));
     Ok(())
 }
 
@@ -310,6 +348,28 @@ impl Dispatch<WlRegistry, Offers> for Heard {
 
 delegate_noop!(Heard: VdeShellV1);
 delegate_noop!(Heard: VdeLookoutV1);
+
+impl Dispatch<VdeStuckKeysV1, ()> for Heard {
+    fn event(
+        heard: &mut Self,
+        _: &VdeStuckKeysV1,
+        event: vde_stuck_keys_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let vde_stuck_keys_v1::Event::Stuck {
+            once,
+            until_struck_again,
+        } = event
+        {
+            heard.stuck = Some(StuckKeys {
+                once: modifiers_in(once),
+                until_struck_again: modifiers_in(until_struck_again),
+            });
+        }
+    }
+}
 
 impl Dispatch<VdeWindowsV1, ()> for Heard {
     fn event(
@@ -493,10 +553,23 @@ fn looking_out() -> Result<(Heard, Queue<Heard>)> {
     let heard = Heard {
         connection,
         open: Open::default(),
+        stuck: None,
         is_all_said: false,
     };
 
     Ok((heard, queue))
+}
+
+fn modifiers_in(told: u32) -> Modifiers {
+    [
+        Modifiers::SHIFT,
+        Modifiers::ALT,
+        Modifiers::CONTROL,
+        Modifiers::SUPER,
+    ]
+    .into_iter()
+    .filter(|modifier| told & u32::from(modifier.bits()) != 0)
+    .fold(Modifiers::NONE, Modifiers::with)
 }
 
 fn read_icon(memory: OwnedFd, size: Size) -> io::Result<Option<Picture>> {

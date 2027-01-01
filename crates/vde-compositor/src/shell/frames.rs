@@ -283,7 +283,8 @@ impl Shell {
 
         let shown = told.unwrap_or(whole);
 
-        let is_bare = shown == whole && (bar > 0 || surface.is_opaque());
+        let is_bare =
+            shown == whole && (bar > 0 || surface.is_opaque() || toplevel.draws_its_own_bar());
 
         toplevel.is_bare = is_bare;
         toplevel.geometry = if bar > 0 {

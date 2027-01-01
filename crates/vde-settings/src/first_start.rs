@@ -79,6 +79,22 @@ impl Step {
         Self::End,
     ];
 
+    fn is_asked(self, asks_for_a_network: bool) -> bool {
+        match self {
+            Self::Language => Language::CAN_BE_CHOSEN,
+            Self::Network => asks_for_a_network,
+            Self::Keyboard | Self::Look | Self::Taskbar | Self::End => true,
+        }
+    }
+
+    fn first() -> Self {
+        if Self::Language.is_asked(false) {
+            Self::Language
+        } else {
+            Self::Keyboard
+        }
+    }
+
     fn title(self) -> (&'static str, &'static str) {
         match self {
             Self::Language => (words::first_language(), words::first_language_about()),
@@ -123,7 +139,7 @@ impl Welcome {
                 is_kept: true,
                 ..SettingsApp::default()
             },
-            step: Step::Language,
+            step: Step::first(),
             tried: String::new(),
             asks_for_a_network: false,
             comes_from: 0.0,
@@ -135,7 +151,7 @@ impl Welcome {
 
         Step::ALL
             .into_iter()
-            .filter(move |step| *step != Step::Network || asks_for_a_network)
+            .filter(move |step| step.is_asked(asks_for_a_network))
     }
 
     fn turn(&mut self, step: Option<Step>) {
@@ -212,7 +228,7 @@ impl Welcome {
         let spoken = self.app.settings.language.unwrap_or_else(vde_words::spoken);
 
         Element::stacked(
-            Language::ALL
+            Language::OFFERED
                 .into_iter()
                 .map(|language| {
                     let change = Change::by(move |settings| settings.language = Some(language));
@@ -295,8 +311,13 @@ impl Welcome {
     fn layouts_offered(&self, used: &[Used]) -> Vec<Used> {
         const MOST: usize = 4;
 
-        let spoken = self.app.settings.language.unwrap_or_else(vde_words::spoken);
-        let guessed = match spoken {
+        let of_the_person = self
+            .app
+            .settings
+            .language
+            .or_else(|| Language::of_a_locale(&vde_words::locale_for("LC_MESSAGES")))
+            .unwrap_or_default();
+        let guessed = match of_the_person {
             Language::English => ["us", "gb", "de", "pl"],
             Language::German => ["de", "at", "ch", "us"],
             Language::Polish => ["pl", "us", "gb", "de"],
@@ -417,7 +438,7 @@ impl Welcome {
         const TALL: f32 = 36.0;
 
         let is_at_the_end = self.step == Step::End;
-        let goes_back = (self.step != Step::Language).then(|| Element::Quiet {
+        let goes_back = (self.step != Step::first()).then(|| Element::Quiet {
             text: words::first_back().to_owned(),
             means: Some(Asked::Back.into()),
             is_small: false,
@@ -710,6 +731,17 @@ mod tests {
     }
 
     #[test]
+    fn a_language_is_asked_for_only_while_there_is_more_than_one() {
+        let (welcome, _) = welcome(Settings::default());
+
+        assert_eq!(
+            welcome.steps().any(|step| step == Step::Language),
+            Language::CAN_BE_CHOSEN
+        );
+        assert_eq!(welcome.steps().next(), Some(welcome.step));
+    }
+
+    #[test]
     fn going_back_keeps_what_was_chosen_and_closes_from_the_first_page() {
         let (mut welcome, mut desk) = welcome(Settings::default());
         let to_the_left = Change::by(|settings| settings.panel.edge = Edge::Left);
@@ -717,7 +749,7 @@ mod tests {
         welcome.turn(Some(Step::Taskbar));
         welcome.update(Message::Change(to_the_left), &mut desk);
 
-        for step in [Step::Look, Step::Keyboard, Step::Language] {
+        for step in [Step::Look, Step::Keyboard] {
             welcome.update(Asked::Back.into(), &mut desk);
 
             assert_eq!(welcome.step, step);
@@ -736,7 +768,6 @@ mod tests {
         let (mut welcome, mut desk) = welcome(Settings::default());
         let was = welcome.app.settings.clone();
         let changes = [
-            Change::by(|settings| settings.language = Some(Language::Polish)),
             Change::by(|settings| settings.keyboard.layout = Some("pl".to_owned())),
             Change::by(|settings| settings.appearance = Appearance::Light),
             Change::by(|settings| settings.panel.edge = Edge::Top),
@@ -753,13 +784,13 @@ mod tests {
         }
 
         let (mut welcome, _) = self::welcome(Settings::default());
-        let to_german = Change::by(|settings| settings.language = Some(Language::German));
+        let to_polish = Change::by(|settings| settings.keyboard.layout = Some("pl".to_owned()));
 
-        welcome.update(Message::Change(to_german), &mut desk);
+        welcome.update(Message::Change(to_polish), &mut desk);
         welcome.update(Asked::Next.into(), &mut desk);
         welcome.update(Asked::Skip.into(), &mut desk);
 
-        assert_eq!(welcome.app.settings.language, Some(Language::German));
+        assert_eq!(welcome.app.settings.keyboard.layout.as_deref(), Some("pl"));
     }
 
     #[test]

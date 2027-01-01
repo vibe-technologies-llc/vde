@@ -4,7 +4,7 @@ use vde_core::{Key, KeyEvent, Modifiers};
 use vde_wayland::PointerButton;
 use vde_widgets::Rect;
 
-use super::{Face, Holding};
+use super::{Face, Holding, pointing::AGAIN_WITHIN};
 use crate::{
     app::{App, Input},
     page::Deed,
@@ -21,6 +21,13 @@ pub struct Band {
     keeps: bool,
     has_moved: bool,
     pressed: Option<usize>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct NamesNext {
+    list: u64,
+    at: usize,
+    pub due: Option<Instant>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -195,7 +202,42 @@ impl<A: App> Face<A> {
         }
     }
 
+    pub(super) fn may_name_what_is_pressed(&mut self, (list, at): (u64, usize), now: Instant) {
+        const ACTIVE_FOR: Duration = Duration::from_millis(300);
+
+        let is_alone = self.list(list).is_some_and(|listed| {
+            listed.picks.chosen.count() == 1 && listed.picks.chosen.holds(at)
+        });
+        let has_been_active = self.extent.states.is_active
+            && self
+                .active_since
+                .is_none_or(|since| now.saturating_duration_since(since) > ACTIVE_FOR);
+
+        if is_alone && has_been_active && self.keys_held == Modifiers::NONE {
+            self.names_next = Some(NamesNext {
+                list,
+                at,
+                due: None,
+            });
+        }
+    }
+
+    pub(super) fn name_what_was_pressed_slowly(&mut self, now: Instant) {
+        let Some(NamesNext { list, at, .. }) = self
+            .names_next
+            .take_if(|next| next.due.is_some_and(|due| due <= now))
+        else {
+            return;
+        };
+
+        self.pick(list, Pick::Name(at), now);
+    }
+
     pub(super) fn let_go_of_an_item(&mut self, list: u64, at: usize, now: Instant) {
+        if let Some(next) = &mut self.names_next {
+            next.due = Some(now + Duration::from_millis(AGAIN_WITHIN.into()));
+        }
+
         let is_one_of_several = self
             .list(list)
             .is_some_and(|listed| listed.picks.chosen.count() > 1);

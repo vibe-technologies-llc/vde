@@ -41,6 +41,7 @@ pub enum Station {
     Wallpaper,
     Overlay,
     Notices,
+    Level,
     List,
     Lock,
     Cover,
@@ -147,6 +148,7 @@ impl Station {
         queue: &QueueHandle<State>,
     ) -> Result<Frame> {
         const OUTPUT: u32 = 1;
+        const SHOWS_LEVELS: u32 = 2;
 
         let output: Option<WlOutput> =
             screen.map(|screen| globals.registry().bind(screen.0, OUTPUT, queue, ()));
@@ -169,13 +171,19 @@ impl Station {
         }
 
         let shell: VdeShellV1 = globals
-            .bind(queue, 1..=1, ())
+            .bind(queue, 1..=2, ())
             .map_err(|_| Error::NotOffered {
                 interface: VdeShellV1::interface().name,
             })?;
         let part = match self {
             Self::Wallpaper => shell.get_wallpaper(surface, named_one()?, queue, ()),
-            Self::Notices => shell.get_notices(surface, output.as_ref(), queue, ()),
+
+            Self::Level if shell.version() >= SHOWS_LEVELS => {
+                shell.get_level(surface, output.as_ref(), queue, ())
+            }
+
+            Self::Notices | Self::Level => shell.get_notices(surface, output.as_ref(), queue, ()),
+
             Self::List => shell.get_list(surface, output.as_ref(), queue, ()),
             Self::Overlay => shell.get_overlay(surface, output.as_ref(), queue, ()),
             Self::Lock | Self::Cover => shell.get_lock(surface, named_one()?, queue, ()),

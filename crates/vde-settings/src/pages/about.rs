@@ -346,11 +346,11 @@ mod tests {
         assert!(copied.contains(concat!("VDE: ", env!("CARGO_PKG_VERSION"))));
         assert!(copied.contains("System: Example Linux"));
         assert!(copied.contains("Kernel: Linux 6.12.0"));
-        assert!(copied.contains("Processor: Example CPU × 8"));
-        assert!(copied.contains("Graphics: Example GPU"));
+        assert!(copied.contains("CPU: Example CPU × 8"));
+        assert!(copied.contains("GPU: Example GPU"));
         assert!(copied.contains("Memory: 16.0 GiB"));
         assert!(!copied.contains("secret-workstation"));
-        assert!(!copied.contains("Machine"));
+        assert!(!copied.contains("Model"));
     }
 
     #[test]
@@ -381,15 +381,7 @@ mod tests {
             .collect();
 
         for word in [
-            "vde",
-            "version",
-            "system",
-            "kernel",
-            "processor",
-            "graphics",
-            "memory",
-            "machine",
-            "copy",
+            "vde", "version", "system", "kernel", "cpu", "gpu", "memory", "model", "copy",
         ] {
             let sought = [word.to_owned()];
 

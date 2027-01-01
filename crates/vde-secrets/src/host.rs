@@ -344,11 +344,15 @@ impl Host {
             Wish::AddsARing { label, is_usual } => {
                 let by = asker.program.clone();
 
-                self.does(move |safe| safe.adds_a_ring(&label, is_usual, &by))
-                    .await
-                    .map_err(told)
-                    .ok()
-                    .and_then(|ring| path(paths::of_a_ring(&ring)))
+                self.does(move |safe| {
+                    let is_usual = is_usual && safe.usual().is_none();
+
+                    safe.adds_a_ring(&label, is_usual, &by)
+                })
+                .await
+                .map_err(told)
+                .ok()
+                .and_then(|ring| path(paths::of_a_ring(&ring)))
             }
 
             Wish::RemovesTheRing(ring) => {
@@ -495,6 +499,11 @@ impl Host {
         let leave = smol::unblock(move || questions.for_leave(&wants, &question)).await;
 
         drop(turn);
+
+        if asked.is_stopped() {
+            refused.extend(places);
+            return refused;
+        }
 
         let leave = leave.unwrap_or_else(|error| {
             eprintln!("vde-secrets: {error}");

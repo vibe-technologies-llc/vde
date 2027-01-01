@@ -83,8 +83,6 @@ menu-icons = Icons
 type-a-path = Enter a path
 menu-list = List
 menu-a-list = List
-menu-how-shown-more = View options…
-menu-how-shown = View options
 menu-other-way-around = Reverse order
 menu-folders-first = Folders first
 menu-sort-own = Remember sorting for this folder
@@ -101,7 +99,6 @@ detail-owner = Owner
 
 settings-shown-as = View
 settings-icon-size = Icon size
-settings-row-size = Row height
 settings-list-icons = Icons in list view
 settings-previews = Image previews
 settings-hidden = Show hidden files
@@ -111,7 +108,6 @@ settings-sorted-by-about = Used for folders without their own sorting
 settings-group-files = Files and folders
 settings-group-order = Sorting
 settings-group-text = Text
-settings-all = All settings
 
 toolbar-type-path = Enter a path
 toolbar-find-in = Search { $name }

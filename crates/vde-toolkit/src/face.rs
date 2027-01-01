@@ -39,7 +39,7 @@ use self::{
     hanging::{HeldOver, Pulled},
     nearing::Nearing,
     peeking::Peeking,
-    picking::Laid,
+    picking::{Laid, NamesNext},
     rising::{Hint, Open},
     stretching::Stretching,
     tearing::{Gap, Loose},
@@ -60,8 +60,8 @@ use crate::{
     mirror::{is_leftward_now, mirror_rect},
     news::{Lies, Lift},
     page::{
-        AROUND, AROUND_A_DOCK, BarOf, Canvases, Deed, Easel, Field, Fields, Look, Page, Regions,
-        Widened, who_of_an_area,
+        AROUND, AROUND_A_DOCK, Among, BarOf, Canvases, Deed, Easel, Field, Fields, Look, Page,
+        Regions, Widened, who_of_an_area,
     },
     words,
 };
@@ -172,6 +172,11 @@ enum Holding {
         has_moved: bool,
         card: Rect,
     },
+}
+
+struct Removable<M> {
+    among: Among,
+    carried: Turned<M, Shuffle>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -292,6 +297,7 @@ pub struct Face<A: App> {
     is_led_by_keys: bool,
     is_telling_of_a_key: bool,
     holding: Option<Holding>,
+    removable: Option<Removable<A::Message>>,
     hung: Option<u64>,
     lifted: Option<(u64, Lift<A::Message>)>,
     takes_a_card_at: Option<&'static str>,
@@ -322,6 +328,8 @@ pub struct Face<A: App> {
     moves: Vec<(Instant, (f32, f32))>,
     steps_at: Option<Instant>,
     edge_due: Option<Instant>,
+    names_next: Option<NamesNext>,
+    active_since: Option<Instant>,
     zoomed_by: f64,
     laid: HashMap<String, Laid>,
     pub(crate) is_stale: bool,
@@ -452,6 +460,7 @@ impl<A: App> Face<A> {
             is_led_by_keys: false,
             is_telling_of_a_key: false,
             holding: None,
+            removable: None,
             hung: None,
             lifted: None,
             takes_a_card_at: None,
@@ -482,6 +491,8 @@ impl<A: App> Face<A> {
             moves: Vec::new(),
             steps_at: None,
             edge_due: None,
+            names_next: None,
+            active_since: None,
             zoomed_by: 0.0,
             laid: HashMap::new(),
             is_stale: true,
@@ -611,7 +622,7 @@ impl<A: App> Face<A> {
     }
 
     pub fn fits(&mut self, mut extent: Extent, measure: Option<Measure>) {
-        if self.app.place() == Place::Notices {
+        if self.app.place().shows_cards() {
             extent.states.tiled = Sides {
                 left: true,
                 right: true,
@@ -626,6 +637,10 @@ impl<A: App> Face<A> {
 
         let is_seen = !extent.states.is_suspended;
         let is_seen_anew = is_seen == self.extent.states.is_suspended;
+
+        if extent.states.is_active && !self.extent.states.is_active {
+            self.active_since = Some(Instant::now());
+        }
 
         self.extent = extent;
         self.measure = measure.unwrap_or_else(|| self.measure.clone());
@@ -700,6 +715,7 @@ impl<A: App> Face<A> {
             self.steps_at,
             self.drags_at,
             self.edge_due,
+            self.names_next.and_then(|next| next.due),
             held,
             copied,
             self.hint_due(),
@@ -745,6 +761,7 @@ impl<A: App> Face<A> {
         self.step_on(now);
         self.drag_on(now);
         self.scroll_at_the_edge(now);
+        self.name_what_was_pressed_slowly(now);
         self.open_what_is_held(now);
         self.follow_what_hangs(now);
         self.open_what_is_held_over(now);
@@ -1832,7 +1849,7 @@ impl<A: App> Face<A> {
             return;
         }
 
-        if self.app.place() != Place::Notices {
+        if !self.app.place().shows_cards() {
             return;
         }
 
@@ -1848,7 +1865,7 @@ impl<A: App> Face<A> {
     }
 
     pub fn takes_input_at(&self) -> Option<&[vde_core::Rect]> {
-        (self.app.place() == Place::Notices || self.is_afloat()).then_some(&self.takes)
+        (self.app.place().shows_cards() || self.is_afloat()).then_some(&self.takes)
     }
 
     pub fn took_the_keys(&mut self, now: Instant) {
@@ -1904,14 +1921,14 @@ impl<A: App> Face<A> {
     pub fn is_see_through(&self) -> bool {
         matches!(
             self.app.place(),
-            Place::Overlay | Place::Notices | Place::List
+            Place::Overlay | Place::Notices | Place::Level | Place::List
         ) || self.is_afloat()
     }
 
     pub fn height_of_the_page(&self) -> Option<u32> {
         let place = self.app.place();
 
-        matches!(place, Place::Notices | Place::List).then(|| {
+        matches!(place, Place::Notices | Place::Level | Place::List).then(|| {
             let width = self.extent.window().width;
             let height = Page::height_of(&self.view, width, around(place), &self.measure);
 
@@ -1946,7 +1963,12 @@ fn worn_at(place: Place, theme: Theme) -> Wear {
             ground: wear.floor,
             ..wear
         },
-        Place::Window | Place::Overlay | Place::Notices | Place::List | Place::NoneYet => wear,
+        Place::Window
+        | Place::Overlay
+        | Place::Notices
+        | Place::Level
+        | Place::List
+        | Place::NoneYet => wear,
     }
 }
 
@@ -1954,7 +1976,7 @@ const fn around(place: Place) -> (f32, f32) {
     match place {
         Place::Window | Place::Overlay | Place::Lock | Place::NoneYet => (AROUND, AROUND),
         Place::Wallpaper | Place::Cover => (0.0, 0.0),
-        Place::Notices | Place::List => (12.0, 12.0),
+        Place::Notices | Place::Level | Place::List => (12.0, 12.0),
 
         Place::Panel { .. } => (AROUND_A_DOCK, AROUND_A_DOCK),
     }

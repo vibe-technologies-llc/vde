@@ -5,7 +5,7 @@ use zeroize::Zeroizing;
 
 use crate::error::{Error, Result};
 
-const LONGEST: usize = 64 * 1024;
+pub const LONGEST: usize = 64 * 1024;
 const LENGTH: usize = size_of::<u32>();
 
 #[derive(Debug)]
@@ -67,7 +67,7 @@ mod tests {
     use super::{LONGEST, Wire};
     use crate::{
         error::Error,
-        message::{Desktop, Refusal, Reply, Request, Welcome},
+        message::{Desktop, Guest, Refusal, Reply, Request, Welcome},
     };
 
     #[test]
@@ -101,6 +101,38 @@ mod tests {
         };
 
         assert_eq!(typed.reveal(), "pässword");
+    }
+
+    #[test]
+    fn a_crowd_is_cut_to_what_one_message_holds_and_then_a_name_can_be_typed() {
+        let (ours, theirs) = UnixStream::pair().unwrap();
+
+        let (mut ours, mut theirs) = (Wire::over(ours), Wire::over(theirs));
+        let crowd = |many: usize| Welcome {
+            people: (0..many)
+                .map(|number| Guest {
+                    name: format!("person{number}"),
+                    called: "ä".repeat(300),
+                    picture: None,
+                    desktop: Some("vde".to_owned()),
+                    is_signed_in: false,
+                })
+                .collect(),
+            ..Welcome::default()
+        };
+        let few = crowd(3).that_fits();
+
+        assert_eq!(few.people.len(), 3);
+        assert!(!few.takes_a_name);
+        assert_eq!(few.people[0].called, format!("{}…", "ä".repeat(80)));
+
+        ours.say(&crowd(5000).that_fits()).unwrap();
+
+        let heard = theirs.hear::<Welcome>().unwrap();
+
+        assert!((300..5000).contains(&heard.people.len()));
+        assert_eq!(heard.people[0].name, "person0");
+        assert!(heard.takes_a_name);
     }
 
     #[test]

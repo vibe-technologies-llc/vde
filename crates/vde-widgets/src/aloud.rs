@@ -202,7 +202,7 @@ mod tests {
 
         palette.insert("nothing of the kind");
 
-        assert_eq!(palette.aloud().name, "Nothing found");
+        assert_eq!(palette.aloud().name, "No results");
     }
 
     #[test]
@@ -219,7 +219,7 @@ mod tests {
 
         let about = search.aloud().about;
 
-        assert!(about.contains("not a pattern"), "{about:?}");
+        assert!(about.contains("invalid pattern"), "{about:?}");
         assert!(about.contains("match case"), "{about:?}");
         assert!(about.contains("whole words"), "{about:?}");
         assert!(about.contains("regular expression"), "{about:?}");

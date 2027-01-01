@@ -376,6 +376,7 @@ impl Server {
             return Ok(Course::Leave);
         }
 
+        self.wayland.shell.tell_what_sticks(self.steady.stuck());
         self.wayland.shell.let_through_what_is_drawn();
         self.rest_or_wake();
         self.heed_the_wished_heads()?;
@@ -426,7 +427,7 @@ impl Server {
         let rests = self.wayland.shell.is_at_rest();
 
         if self.wayland.shell.is_idle_at_rest() && self.settings.rest.locks {
-            self.wayland.shell.lock_once_at_rest();
+            self.wayland.shell.lock_once();
         }
 
         for graphics in &mut self.graphics {
@@ -1222,6 +1223,7 @@ impl Server {
         let shell = &mut self.wayland.shell;
 
         shell.rests_after(self.settings.rest.darkens());
+        shell.locks_when_left(self.settings.rest.locks_when_left);
         shell.repeats(self.settings.keyboard.repeats());
         shell.is_typed_into_by(
             self.settings.windows.typing,
@@ -1274,6 +1276,7 @@ impl Server {
 
                 if let Some(graphics) = self.graphics_of(device) {
                     graphics.was_given_up();
+                    self.wayland.shell.is_left_for_another_console();
                 }
             }
 

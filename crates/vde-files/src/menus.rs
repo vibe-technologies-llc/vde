@@ -28,7 +28,7 @@ use crate::{
     renaming::Renames,
     seen::Listing,
     shares::{Net, is_let_go_here},
-    view, words,
+    words,
 };
 
 pub type Menu = Vec<Vec<Entry<Message>>>;
@@ -368,11 +368,6 @@ pub fn of_the_folder(files: &Around) -> Menu {
                 Arranging::As(Arranged::List),
             )
             .on(keys::LIST),
-            entry(
-                Icon::Settings,
-                words::menu_how_shown_more(),
-                Message::Raise(view::ARRANGING),
-            ),
         ]
     } else {
         Vec::new()

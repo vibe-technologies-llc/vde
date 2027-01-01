@@ -26,6 +26,7 @@ impl<A: App> Face<A> {
             Place::Overlay => Role::Dialog,
             Place::Panel { .. }
             | Place::Notices
+            | Place::Level
             | Place::List
             | Place::Wallpaper
             | Place::Cover => Role::Panel,
@@ -58,7 +59,7 @@ impl<A: App> Face<A> {
         let has_a_secret = holds_a_secret(&heard.window);
 
         settled(&mut heard.window, &|node| {
-            if place != Place::Notices && node.role == Role::Notification {
+            if !place.shows_cards() && node.role == Role::Notification {
                 node.speaks = None;
             }
 

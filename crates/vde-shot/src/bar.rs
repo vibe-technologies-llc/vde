@@ -565,13 +565,13 @@ mod tests {
         let (_, means, listed) = of(&boxed, Icon::Maximize);
 
         assert_eq!(means, None);
-        assert_eq!(listed, ["Box", "Ellipse"]);
+        assert_eq!(listed, ["Rectangle", "Ellipse"]);
         assert_eq!(of(&boxed, Icon::Pencil).1, Some(Done(Act::Use(Tool::Pen))));
         assert_eq!(
             of(&shown(Tool::Text), Icon::Letters).1,
             Some(Done(Act::Use(Tool::Select)))
         );
-        assert_eq!(of(&boxed, Icon::More).2, ["Save as…", "Open in the editor"]);
+        assert_eq!(of(&boxed, Icon::More).2, ["Save as…", "Open in editor"]);
         assert_eq!(of(&boxed, Icon::Check).1, Some(Done(Act::Usual)));
     }
 

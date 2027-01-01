@@ -1,17 +1,8 @@
 [Desktop Entry]
 Type=Application
 Name=Screenshot
-Name[ar]=لقطة شاشة
-Name[de]=Bildschirmfoto
-Name[pl]=Zrzut ekranu
-GenericName=Pictures of the Screen
-GenericName[ar]=صور الشاشة
-GenericName[de]=Aufnahmen des Bildschirms
-GenericName[pl]=Obrazy ekranu
-Comment=Takes pictures of the screen, marks and crops them
-Comment[ar]=يلتقط صور الشاشة ويدوّن عليها ويقصّها
-Comment[de]=Macht Aufnahmen des Bildschirms, markiert und beschneidet sie
-Comment[pl]=Tworzy zrzuty ekranu, oznacza je i przycina
+GenericName=Screen Capture
+Comment=Capture, record and edit screenshots
 Exec=/usr/lib/vde/vde-shot %f
 TryExec=/usr/lib/vde/vde-shot
 Icon=vde-shot

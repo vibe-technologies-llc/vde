@@ -74,6 +74,7 @@ enum State {
 pub enum Deed {
     Renames(String),
     Removes,
+    BecomesTheUsual,
 }
 
 #[derive(Default)]
@@ -615,7 +616,13 @@ impl Safe {
         let is_their_own = known.by == asker.program && asker.program != UNKNOWN_PROGRAM;
         let reads_all_of_it = || within.iter().all(|place| self.may(place, asker).is_ok());
 
-        if is_their_own && (*deed != Deed::Removes || reads_all_of_it()) {
+        let is_theirs_to_do = match deed {
+            Deed::Renames(_) => is_their_own,
+            Deed::Removes => is_their_own && reads_all_of_it(),
+            Deed::BecomesTheUsual => false,
+        };
+
+        if is_theirs_to_do {
             return Ok(());
         }
 
@@ -1198,6 +1205,11 @@ mod tests {
                 Err(Refusal::MustAsk)
             ));
         }
+
+        assert!(matches!(
+            safe.may_reshape(&ring, &git, &Deed::BecomesTheUsual),
+            Err(Refusal::MustAsk)
+        ));
 
         safe.keeps(&ring, item("ada", "other"), true, &other)
             .unwrap();

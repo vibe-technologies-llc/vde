@@ -689,7 +689,10 @@ which the login screen, the start menu and the settings all read.
 
 **Which programs have sent notifications is remembered in `$XDG_STATE_HOME/vde/notifiers`** so the settings can offer a switch for
 each; a silenced program's notices wait in the notification centre without appearing on the screen, except urgent ones. The list holds 200 names,
-is read once and then held in memory.
+is read once and then held in memory. Once it is full, the one that was not heard of for longest makes way for a new one.
+
+**Only parts of VDE show a level**, the card of the volume that passes Do not disturb. The same hints from any other program make a common notice. Who waits for a
+button of its notice believes only the connection that answered when it was shown, as any program can send such a signal to another.
 
 **A Flatpak replaces and takes back only its own notifications**, however it reaches the service, as the proxy that carries its words says which it
 is. A number of another is given a new one. Programs outside a sandbox go on as the standard has it, as `notify-send -r` comes under a new name each time.
@@ -829,7 +832,8 @@ leaf is open, and only then, the counters of the kernel for each drive are read,
 
 **The panel is arranged on itself.** Its parts are drawn as blocks that are carried along it, and a leaf beside it holds those that
 are off. It is the one leaf under which the surface that raised it stays live (`App::leaves_below_live`): the targets of both are one
-page, so a part can be carried from either onto the other, and Tab goes through them all. What is carried is written down to
+page, so a part can be carried from either onto the other, and Tab goes through them all. One that is held more than 24 beyond the bar
+is off it and lies in the leaf, until it is brought back or let go. What is carried is written down to
 `panel.parts` once it is let go. The leaf is the whole editor of the panel (`editing.rs`): the parts, its look, how it behaves and which icons
 it hides, each written as it is changed. A part that is pressed there shows what can be chosen about it. It opens on a locked panel too, as being
 locked only keeps a stray drag from moving something.
@@ -1308,6 +1312,13 @@ locks and tells the locker; the lock screen has the button itself. `vde-lock` as
 that every screen shows the lock, the very word the machine waits for before it sleeps. Where no such word comes, as without a locker, with one that
 could let nobody back in, under another program's lock or not within 5 s, nothing is switched. While it asks, neither a password nor a finger opens
 the lock.
+
+**A session left by Ctrl+Alt+F1 to F12 locks itself where the person wants it** (`locks-when-left` of `[rest]`, off as VDE comes). What counts is that
+logind takes the graphics card away, so leaving it by `chvt` or `loginctl` is the same. The lock holds before anything can be drawn again.
+
+**The login screen looks like the desktop of who logged in last**, and then like that of whoever is chosen there. Root reads nothing for that:
+`vde-dm` makes each person a folder in `/var/lib/vde-looks` that they write and the login screen reads, and `vde-wallpaper`, as that person, puts
+its colours and a copy of the wallpaper (64 MB at most) there. The login screen takes only plain files of that very folder and follows no link.
 
 **Who may ask `vde-dm` is very little.** `/run/vde-dm/session` can be connected to by everybody, and is heard only where the kernel says that who
 connected is a direct child of the `vde-session` of a session `vde-dm` began itself, and runs as its person. It has three things to say: whether
@@ -1843,7 +1854,8 @@ up which are still there, their icons and their dates for the start screen and "
   also steer the pointer over `wlr-virtual-pointer-v1` while the session is unlocked, and buttons they held are let go
   of if they leave.
 - **Keys that stick, wait or rest are settled before anything hears them** (`Steady`, of `[ease]`), so that shortcuts, programs and the
-  lock hear the same. A key held to move the pointer or a window counts as used and does not stick after.
+  lock hear the same. A key held to move the pointer or a window counts as used and does not stick after. Which ones stick is told to the panel
+  (`vde_stuck_keys_v1`) only as it changes, and stands before the other icons for as long as one does.
 - **A `Touchpad` is a state of fingers, in millimetres.** What they do is decided once they moved far enough and kept
   until their number changes: one moves, two scroll or pinch, three or more swipe. A hand that types or lies on the edge
   is not heard. It holds no clock: `due` says when it wants to be asked again.
@@ -2275,6 +2287,8 @@ those in a sandbox. No keyring of another desktop is started or asked.
   the sessions and questions of one program the oldest go once there are too many.
 - **A keyring is renamed or removed once the person said so**, by one question that says what would become of it. Who made it does as they like with it,
   and removes it unasked where they may read all that is in it. `libsecret` waits some 25 s for a new name; what is said later still counts.
+  Which keyring is the usual one is asked about even where a program made that keyring. A question that its program took back is no answer of the person.
+- **Files connects to the keyring as it starts and stays on that line**, as it closes itself to inspection once a password field is shown and could not be told after that.
 - **`vde-kin` tells the programs of VDE from all others** by who started them, for the compositor, the keyring,
   `vde-notifications` and `vde-dm` alike. Only they may change
   who reads what, or see everything.

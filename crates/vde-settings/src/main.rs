@@ -1705,9 +1705,7 @@ mod tests {
         let watched = path.clone();
 
         thread::spawn(move || {
-            follow_the_notifiers_at(watched, |notifiers| {
-                tells.send(notifiers.all().to_vec()).is_ok()
-            });
+            follow_the_notifiers_at(watched, |notifiers| tells.send(notifiers.all()).is_ok());
         });
 
         let next = || told.recv_timeout(Duration::from_secs(5)).unwrap();

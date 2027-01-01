@@ -172,7 +172,7 @@ mod tests {
         let several = [copy.clone(), copy.clone()];
         let asked = Ending::Machine(Leaving::Restart).question_while(&several, false);
 
-        assert_eq!(asked.about, "2 things are not finished.");
+        assert_eq!(asked.about, "2 tasks are still in progress.");
         assert_eq!(
             Ending::Machine(Leaving::Sleep).question_while(&several, false),
             Ending::Machine(Leaving::Sleep).question_while(&[], false)

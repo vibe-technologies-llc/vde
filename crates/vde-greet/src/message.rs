@@ -1,9 +1,10 @@
-use std::{path::PathBuf, time::Duration};
+use std::{mem, path::PathBuf, time::Duration};
 
+use postcard::experimental::serialized_size;
 use serde::{Deserialize, Serialize};
 use vde_core::Secret;
 
-use crate::hidden;
+use crate::{hidden, wire::LONGEST};
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub enum Request {
@@ -65,6 +66,42 @@ pub struct Ending {
     pub user: String,
     pub desktop: String,
     pub ended_at_once: bool,
+}
+
+impl Welcome {
+    #[must_use]
+    pub fn that_fits(mut self) -> Self {
+        const LENGTH_OF_A_COUNT: usize = 10;
+
+        let people = mem::take(&mut self.people);
+        let many = people.len();
+        let without_them = serialized_size(&self).unwrap_or(LONGEST) + LENGTH_OF_A_COUNT;
+        let mut left = LONGEST.saturating_sub(without_them);
+
+        self.people = people
+            .into_iter()
+            .map(Guest::with_a_short_name)
+            .map_while(|guest| {
+                left = left.checked_sub(serialized_size(&guest).ok()?)?;
+                Some(guest)
+            })
+            .collect();
+        self.takes_a_name |= self.people.len() < many;
+        self
+    }
+}
+
+impl Guest {
+    fn with_a_short_name(mut self) -> Self {
+        const LONGEST_NAME: usize = 80;
+
+        if let Some((end, _)) = self.called.char_indices().nth(LONGEST_NAME) {
+            self.called.truncate(end);
+            self.called.push('…');
+        }
+
+        self
+    }
 }
 
 #[cfg(test)]

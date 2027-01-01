@@ -19,7 +19,6 @@ const BETWEEN_ROWS: f32 = 6.0;
 pub enum Card<'a> {
     Alone(&'a Seen),
     Stack(Vec<&'a Seen>),
-    Level(&'a Seen),
 }
 
 pub struct Draft {
@@ -40,7 +39,7 @@ pub struct Looked<'a> {
 impl<'a> Card<'a> {
     pub fn members(&self) -> &[&'a Seen] {
         match self {
-            Self::Alone(seen) | Self::Level(seen) => std::slice::from_ref(seen),
+            Self::Alone(seen) => std::slice::from_ref(seen),
             Self::Stack(all) => all,
         }
     }
@@ -58,18 +57,11 @@ pub fn laid_out(seen: &[Seen]) -> Vec<Card<'_>> {
     for one in seen {
         let notice = &one.notice;
 
-        if notice.is_a_level() {
-            cards.push(Card::Level(one));
-            continue;
-        }
-
         let stacks = !notice.program.is_empty() && notice.urgency != Urgency::Critical;
         let place = stacks
             .then(|| {
                 cards.iter().position(|card| {
-                    !matches!(card, Card::Level(_))
-                        && !card.is_urgent()
-                        && card.members()[0].notice.program == notice.program
+                    !card.is_urgent() && card.members()[0].notice.program == notice.program
                 })
             })
             .flatten();
@@ -88,31 +80,32 @@ pub fn laid_out(seen: &[Seen]) -> Vec<Card<'_>> {
     cards
 }
 
-pub fn shown(cards: Vec<Card<'_>>, at_most: usize) -> (Vec<Card<'_>>, Vec<u32>) {
-    let (levels, mut others): (Vec<_>, Vec<_>) = cards
-        .into_iter()
-        .enumerate()
-        .partition(|(_, card)| matches!(card, Card::Level(_)));
+pub fn shown(mut cards: Vec<Card<'_>>, at_most: usize) -> (Vec<Card<'_>>, Vec<u32>) {
+    let mut places: Vec<usize> = (0..cards.len()).collect();
 
-    others.sort_by_key(|(_, card)| {
+    places.sort_by_key(|&place| {
+        let card = &cards[place];
         let came_first = card.members().iter().map(|seen| seen.age).max();
 
         (!card.is_urgent(), std::cmp::Reverse(came_first))
     });
 
-    let waiting = others
+    let over = places.split_off(at_most.min(places.len()));
+    let waiting = over
         .iter()
-        .skip(at_most)
-        .flat_map(|(_, card)| card.members())
+        .flat_map(|&place| cards[place].members())
         .map(|seen| seen.notice.id)
         .collect();
+    let mut place = 0;
 
-    others.truncate(at_most);
-    others.sort_by_key(|(place, _)| *place);
+    cards.retain(|_| {
+        let is_shown = places.contains(&place);
 
-    let shown = others.into_iter().chain(levels).map(|(_, card)| card);
+        place += 1;
+        is_shown
+    });
 
-    (shown.collect(), waiting)
+    (cards, waiting)
 }
 
 pub fn waiting(seen: &[Seen], at_most: usize) -> Vec<u32> {
@@ -136,8 +129,6 @@ pub fn elements(seen: &[Seen], looked: &Looked<'_>) -> Vec<Element<Message>> {
 
 fn drawn(card: &Card<'_>, seen: &[Seen], looked: &Looked<'_>) -> Element<Message> {
     match card {
-        Card::Level(one) => Element::Level(level_of(&one.notice)),
-
         Card::Alone(one) => Element::News(Box::new(news_of(one, seen, looked))),
 
         Card::Stack(all) => {
@@ -428,7 +419,7 @@ fn menu_of(notice: &Notice, seen: &[Seen]) -> vde_toolkit::Menus<Message> {
     })
 }
 
-fn level_of(notice: &Notice) -> Level<Message> {
+pub fn level_of(notice: &Notice) -> Level<Message> {
     let icon = match notice.icon.as_str() {
         "audio-volume-muted" => Icon::Silent,
         "audio-volume-low" => Icon::Quiet,

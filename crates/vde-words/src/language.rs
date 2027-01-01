@@ -17,6 +17,8 @@ pub enum Language {
 
 impl Language {
     pub const ALL: [Self; 4] = [Self::English, Self::Arabic, Self::German, Self::Polish];
+    pub const OFFERED: [Self; 1] = [Self::English];
+    pub const CAN_BE_CHOSEN: bool = Self::OFFERED.len() > 1;
 
     pub const fn code(self) -> &'static str {
         match self {
@@ -49,6 +51,18 @@ impl Language {
         matches!(self, Self::Arabic)
     }
 
+    pub fn is_offered(self) -> bool {
+        Self::OFFERED.contains(&self)
+    }
+
+    pub fn or_english(self) -> Self {
+        if self.is_offered() {
+            self
+        } else {
+            Self::English
+        }
+    }
+
     pub fn coded(code: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|known| known.code() == code)
     }
@@ -58,6 +72,10 @@ impl Language {
     }
 
     pub(crate) fn wished_by(languages: Option<&str>, locale: &str) -> Self {
+        Self::wished_among(&Self::OFFERED, languages, locale)
+    }
+
+    fn wished_among(offered: &[Self], languages: Option<&str>, locale: &str) -> Self {
         if matches!(code_in(locale), "" | "C" | "POSIX") {
             return Self::English;
         }
@@ -66,7 +84,8 @@ impl Language {
             .into_iter()
             .flat_map(|listed| listed.split(':'))
             .chain([locale])
-            .find_map(Self::of_a_locale)
+            .filter_map(Self::of_a_locale)
+            .find(|wished| offered.contains(wished))
             .unwrap_or_default()
     }
 
@@ -123,8 +142,28 @@ mod tests {
             (Some(""), "de_DE@euro", Language::German),
             (Some("de"), "C.UTF-8", Language::English),
         ] {
-            assert_eq!(Language::wished_by(languages, locale), spoken, "{locale}");
+            assert_eq!(
+                Language::wished_among(&Language::ALL, languages, locale),
+                spoken,
+                "{locale}"
+            );
         }
+    }
+
+    #[test]
+    fn a_language_that_is_not_offered_gives_way_to_english() {
+        for language in Language::ALL {
+            let spoken = Language::wished_by(None, language.locale());
+
+            assert!(spoken.is_offered());
+            assert_eq!(spoken, language.or_english());
+        }
+
+        assert_eq!(Language::German.or_english(), Language::English);
+        assert_eq!(
+            Language::wished_by(Some("de:pl"), "ar_EG.UTF-8"),
+            Language::English
+        );
     }
 
     #[test]

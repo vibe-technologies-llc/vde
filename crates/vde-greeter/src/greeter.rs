@@ -1510,7 +1510,7 @@ mod tests {
         let word = greeter.word().unwrap();
 
         assert_eq!(word.tone, Tone::Warning);
-        assert_eq!(word.text, "Too many tries. Again in 8 s");
+        assert_eq!(word.text, "Too many attempts. Try again in 8 s");
         assert!(asked.try_recv().is_err());
     }
 
@@ -1551,7 +1551,7 @@ mod tests {
         assert_eq!(placeholder(&greeter), "Current password: ");
         assert_eq!(
             greeter.word().unwrap().text,
-            "Your password has run out. Choose a new one"
+            "Your password has expired. Choose a new one"
         );
 
         greeter.update(Message::Try, &mut desk);

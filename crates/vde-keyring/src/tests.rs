@@ -461,7 +461,7 @@ fn what_is_removed_can_be_brought_back_until_the_time_is_over() {
 
     assert_eq!(window.app().rows(), [mail(), place("work", 4)]);
     assert_eq!(window.errands(), []);
-    assert!(window.drawn().contains("Removed “Calendar”"));
+    assert!(window.drawn().contains("“Calendar” deleted"));
 
     window.strikes(Key::Letter('z'), Modifiers::CONTROL);
 
@@ -533,7 +533,7 @@ fn typing_searches_every_keyring_and_escape_goes_back_a_step_at_a_time() {
     assert!(
         window
             .drawn()
-            .contains("Nothing called “nothing like this”")
+            .contains("No results for “nothing like this”")
     );
 }
 
@@ -582,7 +582,7 @@ fn the_keyboard_walks_the_list_opens_an_entry_and_reaches_what_can_be_done_with_
     window.strikes(Key::Down, Modifiers::SHIFT);
 
     assert_eq!(window.app().chosen, [calendar(), place("work", 4)]);
-    assert!(window.drawn().contains("2 chosen"));
+    assert!(window.drawn().contains("2 selected"));
 
     window.strikes(Key::Delete, Modifiers::NONE);
 
@@ -781,11 +781,7 @@ fn a_locked_keyring_is_opened_with_the_password_and_says_when_it_is_wrong() {
 
     assert_eq!(window.app().unlocking, Unlocking::NotThePassword);
     assert_eq!(window.app().password, Secret::of("guess"));
-    assert!(
-        window
-            .drawn()
-            .contains("That is not this computer’s password.")
-    );
+    assert!(window.drawn().contains("Wrong login password."));
 
     window.says(Message::PasswordTyped(Secret::of("right")));
 
@@ -820,7 +816,7 @@ fn after_a_password_change_the_former_one_is_asked_for_or_a_new_keyring_is_begun
     window.answers(Answer::WrongKey);
 
     assert_eq!(window.app().unlocking, Unlocking::NotTheFormer);
-    assert!(window.drawn().contains("That is not the former password."));
+    assert!(window.drawn().contains("Wrong old password."));
 
     window.says(Message::BeginsAnew);
 
@@ -855,7 +851,7 @@ fn a_keyring_with_nothing_in_it_says_so() {
     });
 
     assert!(window.app().is_empty());
-    assert!(window.drawn().contains("Nothing is kept yet"));
+    assert!(window.drawn().contains("No saved items"));
 
     window.answers(Answer::Listed(listed()));
 
@@ -873,7 +869,7 @@ fn a_keeper_that_goes_away_is_told_of_and_asked_for_again() {
     assert_eq!(window.app().stage, Stage::Unreachable);
     assert!(window.app().shown.is_none());
     assert!(window.app().listed.rings.is_empty());
-    assert!(window.drawn().contains("The keyring cannot be reached"));
+    assert!(window.drawn().contains("The keyring is not available"));
 
     window.says(Message::TriesAgain);
 
@@ -891,7 +887,7 @@ fn a_locked_copy_needs_its_password_twice_before_a_place_is_chosen() {
     window.says(Message::SavesTheCopy);
 
     assert_eq!(window.errands(), []);
-    assert!(window.drawn().contains("The two passwords differ."));
+    assert!(window.drawn().contains("The passwords do not match."));
 
     window.says(Message::TypedTheSecond(Secret::of("one")));
     window.says(Message::SavesTheCopy);
@@ -963,7 +959,7 @@ fn passwords_of_kde_are_offered_only_where_it_keeps_some() {
 
     window.answers(Answer::FoundWallets(kept_in(&made_wallets())));
 
-    assert!(window.drawn().contains("KDE keeps passwords here too"));
+    assert!(window.drawn().contains("KDE has saved passwords too"));
 }
 
 #[test]
@@ -988,7 +984,7 @@ fn a_wallet_is_opened_counted_and_brought_over_only_when_it_is_wished() {
 
     window.answers(Answer::WalletOpened(Err(NotBroughtOver::NotThePassword)));
 
-    assert!(window.drawn().contains("does not open it"));
+    assert!(window.drawn().contains("Wrong password."));
 
     window.says(Message::ChoosesTheWallet(old.clone()));
     window.says(Message::TypedTheWalletPassword(Secret::default()));
@@ -1001,7 +997,7 @@ fn a_wallet_is_opened_counted_and_brought_over_only_when_it_is_wished() {
         missing: 2,
     })));
 
-    assert!(window.drawn().contains("3 things are in it."));
+    assert!(window.drawn().contains("It contains 3 items."));
 
     window.says(Message::TakesTheWalletIn);
     window.says(Message::TakesTheWalletIn);
@@ -1045,7 +1041,7 @@ fn what_gnome_keeps_is_found_beside_kde_and_asks_for_no_password_where_it_has_no
         window.app().others_that_keep(),
         [Desktop::Kde, Desktop::Gnome]
     );
-    assert!(window.drawn().contains("GNOME keeps passwords here too"));
+    assert!(window.drawn().contains("GNOME has saved passwords too"));
 
     window.says(Message::AsksToBringOver(Desktop::Gnome));
 
@@ -1053,7 +1049,11 @@ fn what_gnome_keeps_is_found_beside_kde_and_asks_for_no_password_where_it_has_no
 
     window.says(Message::AsksToBringOver(Desktop::Kde));
 
-    assert!(window.drawn().contains("Type the password that KDE"));
+    assert!(
+        window
+            .drawn()
+            .contains("Enter the password that protects them in KDE")
+    );
 
     fs::remove_dir_all(folder).unwrap();
 }
@@ -1184,7 +1184,7 @@ fn the_window_narrows_by_moving_the_right_column_under_and_folding_the_sidebar()
     let mut window = Window::with(listed());
     let is_drawn_at = |window: &mut Window, width: u32| {
         window.face.is_sized(width, 760);
-        (window.app().width, window.drawn().contains("Programs"))
+        (window.app().width, window.drawn().contains("Apps"))
     };
 
     assert_eq!(is_drawn_at(&mut window, 1180), (1180.0, true));

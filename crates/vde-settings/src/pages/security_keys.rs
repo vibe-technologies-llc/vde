@@ -700,11 +700,11 @@ esac"#,
 
         let (asks, touched) = (row_of(&page, "Key 1"), row_of(&page, "Key 2"));
 
-        assert!(asks.about.ends_with("Asks for its PIN or a finger"));
+        assert!(asks.about.ends_with("Requires a PIN or fingerprint"));
         assert!(
             touched
                 .about
-                .ends_with("Whoever holds it can unlock this computer")
+                .ends_with("Anyone who has this key can unlock the computer")
         );
         assert!(matches!(
             asks.element,

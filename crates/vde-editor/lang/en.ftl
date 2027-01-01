@@ -2,6 +2,7 @@ text-editor = Text Editor
 about-sentence = Edit plain text and code.
 start = Start
 new-text = New file
+untitled = Untitled
 new-text-numbered = Untitled { $number }
 reading = Loading…
 cannot-be-opened = { $name } cannot be opened: { $why }

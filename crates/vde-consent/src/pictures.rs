@@ -350,9 +350,7 @@ fn every_question_of_a_program_is_drawn_to_look_at() {
         look("dark", Appearance::Dark, 1.0, Language::English),
         look("light", Appearance::Light, 1.0, Language::English),
         look("large", Appearance::Dark, 1.5, Language::English),
-        look("german", Appearance::Dark, 1.0, Language::German),
-        look("polish", Appearance::Light, 1.0, Language::Polish),
-        look("arabic", Appearance::Dark, 1.0, Language::Arabic),
+        look("right-to-left", Appearance::Dark, 1.0, Language::Arabic),
     ] {
         vde_words::settle(Some(look.language));
 
@@ -420,8 +418,7 @@ fn the_question_of_polkit_with_a_finger_is_drawn_to_look_at() {
     for (look, appearance, language) in [
         ("dark", Appearance::Dark, Language::English),
         ("light", Appearance::Light, Language::English),
-        ("german", Appearance::Dark, Language::German),
-        ("arabic", Appearance::Dark, Language::Arabic),
+        ("right-to-left", Appearance::Dark, Language::Arabic),
     ] {
         let settings = settings_of(Look {
             name: look,
@@ -580,20 +577,20 @@ fn every_leave_a_program_asks_for_is_drawn_to_look_at() {
             "background",
             leave(Leave {
                 title: "Parley is running in the background".to_owned(),
-                about: "It has no window open.".to_owned(),
+                about: "It has no open window.".to_owned(),
                 grants: "Allow".to_owned(),
-                denies: "Only this time".to_owned(),
-                also: "Stop it".to_owned(),
+                denies: "Allow once".to_owned(),
+                also: "Stop".to_owned(),
                 ..Leave::default()
             }),
         );
         written(
             "wallpaper",
             leave(Leave {
-                title: "Use this picture as the wallpaper?".to_owned(),
-                about: "Darkroom would like to change it.".to_owned(),
+                title: "Set this image as wallpaper?".to_owned(),
+                about: "Darkroom wants to change your wallpaper.".to_owned(),
                 picture: Some(a_picture_to_hang()),
-                grants: "Use it".to_owned(),
+                grants: "Set as wallpaper".to_owned(),
                 ..Leave::default()
             }),
         );
@@ -604,7 +601,7 @@ fn every_leave_a_program_asks_for_is_drawn_to_look_at() {
                 &settings,
                 share::Choosing::new(
                     Sharing {
-                        title: "Parley wants to see your screen".to_owned(),
+                        title: "Parley wants to share your screen".to_owned(),
                         program: "Parley".to_owned(),
                         all: vec![
                             to_share(Seen::Screen, "Screen 1", "2560 × 1440", ""),
@@ -633,7 +630,7 @@ fn every_leave_a_program_asks_for_is_drawn_to_look_at() {
                 &settings,
                 keys::Giving::new(
                     WantsKeys {
-                        title: "Parley wants keys of its own".to_owned(),
+                        title: "Parley wants to use global shortcuts".to_owned(),
                         all: vec![
                             ToStrike {
                                 about: "Turn the microphone off and on".to_owned(),

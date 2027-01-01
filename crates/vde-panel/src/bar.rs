@@ -1,10 +1,11 @@
 use std::{collections::HashMap, rc::Rc};
 
+use vde_core::Modifiers;
 use vde_status::Sound;
 use vde_toolkit::{
     DeskTile, Dock, Docked, Half, Knob, Menus, Shuffle, Sign, Small, Tile, Told, Tone, Turned,
     config::{Buttons, Console, Layout, OwnSign, Page, Panel as Taskbar, Part, Settings, Shows},
-    wayland::{Desks, OpenWindow},
+    wayland::{Desks, OpenWindow, StuckKeys},
     widgets::Icon,
 };
 use vde_words::common;
@@ -169,6 +170,7 @@ impl Panel {
         ]
         .into_iter()
         .flatten()
+        .chain(what_sticks(self.stuck, is_upright(&self.settings)))
         .map(|small| Docked::Small(Box::new(small)))
     }
 
@@ -544,6 +546,69 @@ fn who_is_there(films: u32, remotes: u32, is_sent_elsewhere: bool) -> Option<(Ic
     }
 }
 
+fn what_sticks(stuck: StuckKeys, is_upright: bool) -> Vec<Small<Message>> {
+    let kinds = [
+        (false, Icon::Keys, names_of(stuck.once)),
+        (true, Icon::Lock, names_of(stuck.until_struck_again)),
+    ];
+
+    kinds
+        .into_iter()
+        .filter(|(.., names)| !names.is_empty())
+        .flat_map(|(is_locked, icon, names)| {
+            if is_upright {
+                names
+                    .into_iter()
+                    .map(|name| a_stuck_key(is_locked, Icon::Blank, name.to_owned()))
+                    .collect()
+            } else {
+                vec![a_stuck_key(is_locked, icon, names.join("+"))]
+            }
+        })
+        .collect()
+}
+
+fn a_stuck_key(is_locked: bool, icon: Icon, keys: String) -> Small<Message> {
+    let told = if is_locked {
+        words::sticks_locked(&keys)
+    } else {
+        words::sticks_once(&keys)
+    };
+    let key = if icon == Icon::Blank {
+        format!("sticks {keys}")
+    } else {
+        format!("sticks {is_locked}")
+    };
+
+    Small {
+        key,
+        sign: Sign {
+            tone: if is_locked { Tone::Accent } else { Tone::Plain },
+            text: keys,
+            means: Some(Message::OpenTheSettings(Page::Ease.id())),
+            ..Sign::of(icon)
+        },
+        told,
+        leaf: None,
+        order: None,
+    }
+}
+
+fn names_of(modifiers: Modifiers) -> Vec<&'static str> {
+    const NAMES: [(Modifiers, &str); 4] = [
+        (Modifiers::CONTROL, "Ctrl"),
+        (Modifiers::ALT, "Alt"),
+        (Modifiers::SHIFT, "Shift"),
+        (Modifiers::SUPER, "Super"),
+    ];
+
+    NAMES
+        .into_iter()
+        .filter(|(modifier, _)| modifiers.has(*modifier))
+        .map(|(_, name)| name)
+        .collect()
+}
+
 fn how_many_clocks(parts: &[Part]) -> usize {
     parts
         .iter()
@@ -553,10 +618,38 @@ fn how_many_clocks(parts: &[Part]) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use vde_toolkit::widgets::Icon;
+    use vde_core::Modifiers;
+    use vde_toolkit::{wayland::StuckKeys, widgets::Icon};
 
-    use super::who_is_there;
+    use super::{what_sticks, who_is_there};
     use crate::words;
+
+    #[test]
+    fn a_key_that_sticks_is_shown_and_one_that_is_locked_has_a_lock_before_it() {
+        let shown = |stuck, is_upright| -> Vec<(Icon, String)> {
+            what_sticks(stuck, is_upright)
+                .into_iter()
+                .map(|small| (small.sign.icon, small.sign.text))
+                .collect()
+        };
+        let stuck = StuckKeys {
+            once: Modifiers::SHIFT | Modifiers::CONTROL,
+            until_struck_again: Modifiers::SUPER,
+        };
+
+        assert_eq!(shown(StuckKeys::default(), false), []);
+        assert_eq!(
+            shown(stuck, false),
+            [
+                (Icon::Keys, "Ctrl+Shift".to_owned()),
+                (Icon::Lock, "Super".to_owned()),
+            ]
+        );
+        assert_eq!(
+            shown(stuck, true),
+            ["Ctrl", "Shift", "Super"].map(|name| (Icon::Blank, name.to_owned()))
+        );
+    }
 
     #[test]
     fn the_mark_says_whether_somebody_sees_the_screen_or_also_controls_it() {

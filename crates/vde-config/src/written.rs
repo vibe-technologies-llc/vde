@@ -583,6 +583,10 @@ impl Settings {
                 unless_usual(&self.rest.locks, &usual.rest.locks),
             ),
             (
+                ["rest", "locks-when-left"],
+                unless_usual(&self.rest.locks_when_left, &usual.rest.locks_when_left),
+            ),
+            (
                 ["rest", "finger-opens"],
                 unless_usual(&self.rest.finger_opens, &usual.rest.finger_opens),
             ),
@@ -1873,6 +1877,7 @@ mod tests {
             rest: Rest {
                 darkens_after: 0,
                 locks: false,
+                locks_when_left: true,
                 finger_opens: false,
                 shows_what_plays: false,
                 sleeps_on_battery: 30,

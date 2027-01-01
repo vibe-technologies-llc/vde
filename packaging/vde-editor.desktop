@@ -1,17 +1,8 @@
 [Desktop Entry]
 Type=Application
 Name=Text Editor
-Name[ar]=محرر النصوص
-Name[de]=Texteditor
-Name[pl]=Edytor tekstu
 GenericName=Text Editor
-GenericName[ar]=محرر النصوص
-GenericName[de]=Texteditor
-GenericName[pl]=Edytor tekstu
-Comment=Plain text, read and written
-Comment[ar]=قراءة النصوص العادية وكتابتها
-Comment[de]=Reinen Text lesen und schreiben
-Comment[pl]=Czytanie i pisanie zwykłego tekstu
+Comment=Edit plain text and code
 Exec=/usr/lib/vde/vde-editor %F
 TryExec=/usr/lib/vde/vde-editor
 Icon=vde-editor

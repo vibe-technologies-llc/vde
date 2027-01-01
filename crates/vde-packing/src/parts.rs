@@ -3,9 +3,7 @@ use std::{
     io::{BufReader, Read, Seek, SeekFrom},
 };
 
-use zip::ZipArchive;
-
-use crate::zipped::end_of_the_directory;
+use crate::zipped::{end_of_the_directory, with_at_most};
 
 pub struct Part {
     pub name: String,
@@ -27,7 +25,7 @@ pub fn parts_of_a_zip(
 
     file.seek(SeekFrom::Start(0)).ok()?;
 
-    let mut zip = ZipArchive::new(BufReader::new(file)).ok()?;
+    let mut zip = with_at_most(MOST_ENTRIES, BufReader::new(file)).ok()?;
 
     let names: Vec<String> = zip
         .file_names()

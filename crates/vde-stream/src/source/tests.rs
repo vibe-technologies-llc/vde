@@ -325,6 +325,25 @@ const SILENT_BGRX: Wanted = Wanted {
 };
 
 #[test]
+fn what_lies_beside_a_picture_keeps_its_place_however_long_it_is_said_to_be() {
+    let (ours, _theirs) = UnixStream::pair().unwrap();
+    let mut source = Source::over(Connection::over(ours), "test", every_look()).unwrap();
+
+    source.memory.insert(1, Rc::new(blank(4096)));
+
+    let said = [1, 0, 1024, 2, said::HEADER, u32::MAX, said::DAMAGE, 12, 0]
+        .map(|number| Pod::Int(number.cast_signed()))
+        .to_vec();
+    let buffer = source
+        .buffer(&mut Pod::Struct(said).into_reader().unwrap())
+        .unwrap();
+
+    assert_eq!(buffer.header, Some(0));
+    assert_eq!(buffer.damage, Some((1 << 32, 12)));
+    assert_eq!(buffer.chunks, (1 << 32) + 16);
+}
+
+#[test]
 fn a_format_that_is_none_of_the_looks_offered_is_refused() {
     let (ours, theirs) = UnixStream::pair().unwrap();
     let mut daemon = Connection::over(theirs);

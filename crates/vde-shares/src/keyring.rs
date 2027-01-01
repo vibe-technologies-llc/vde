@@ -1,3 +1,6 @@
+use std::sync::Arc;
+
+use parking_lot::Mutex;
 use vde_secrets_client::{Attributes, Client, Item};
 use zbus::Connection;
 
@@ -23,6 +26,12 @@ pub struct Remembered {
 #[derive(Debug)]
 pub struct Keyring {
     client: Client,
+}
+
+#[derive(Clone, Debug)]
+pub struct KeyringLine {
+    opens: fn() -> Result<Keyring, KeyringError>,
+    bus: Arc<Mutex<Option<Connection>>>,
 }
 
 #[derive(Debug)]
@@ -132,6 +141,36 @@ impl Keyring {
     pub fn forget(&self, remembered: &Remembered) -> Result<(), KeyringError> {
         self.client.forgets(&remembered.item)?;
         Ok(())
+    }
+}
+
+impl Default for KeyringLine {
+    fn default() -> Self {
+        Self::opened_by(Keyring::here)
+    }
+}
+
+impl KeyringLine {
+    pub fn opened_by(opens: fn() -> Result<Keyring, KeyringError>) -> Self {
+        Self {
+            opens,
+            bus: Arc::default(),
+        }
+    }
+
+    pub fn keyring(&self) -> Result<Keyring, KeyringError> {
+        let mut bus = self.bus.lock();
+
+        let on_the_same_line = bus.clone().and_then(|known| Keyring::over(known).ok());
+
+        if let Some(keyring) = on_the_same_line {
+            return Ok(keyring);
+        }
+
+        let keyring = (self.opens)()?;
+
+        *bus = Some(keyring.bus().clone());
+        Ok(keyring)
     }
 }
 

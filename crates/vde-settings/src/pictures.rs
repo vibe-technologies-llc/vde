@@ -110,8 +110,7 @@ fn the_fingers_on_the_page_of_security_are_drawn_in_every_look() {
     for (look, appearance, language) in [
         ("dark", Appearance::Dark, Language::English),
         ("light", Appearance::Light, Language::English),
-        ("german", Appearance::Dark, Language::German),
-        ("arabic", Appearance::Dark, Language::Arabic),
+        ("right-to-left", Appearance::Dark, Language::Arabic),
     ] {
         for is_taking in [false, true] {
             let settings = Settings {
@@ -186,8 +185,7 @@ fn the_security_keys_on_the_page_of_security_are_drawn_in_every_look() {
     for (look, appearance, language) in [
         ("dark", Appearance::Dark, Language::English),
         ("light", Appearance::Light, Language::English),
-        ("german", Appearance::Dark, Language::German),
-        ("arabic", Appearance::Dark, Language::Arabic),
+        ("right-to-left", Appearance::Dark, Language::Arabic),
     ] {
         for state in ["keys", "pin", "wrong-pin", "touch"] {
             let settings = Settings {
@@ -267,8 +265,7 @@ fn the_page_of_the_taskbar_is_drawn_in_every_look() {
     for (name, appearance, language, width) in [
         ("dark", Appearance::Dark, Language::English, 1060),
         ("light", Appearance::Light, Language::English, 1060),
-        ("arabic", Appearance::Dark, Language::Arabic, 1060),
-        ("german", Appearance::Dark, Language::German, 1060),
+        ("right-to-left", Appearance::Dark, Language::Arabic, 1060),
         ("large", Appearance::Dark, Language::English, 1920),
     ] {
         let mut settings = Settings {
@@ -581,11 +578,15 @@ fn the_quality_of_sound_is_drawn_in_every_look() {
     for (look, appearance, language, width, text) in [
         ("dark", Appearance::Dark, Language::English, 1060, 1.0),
         ("light", Appearance::Light, Language::English, 1060, 1.0),
-        ("german", Appearance::Dark, Language::German, 1060, 1.0),
-        ("arabic", Appearance::Dark, Language::Arabic, 1060, 1.0),
-        ("polish", Appearance::Light, Language::Polish, 1060, 1.0),
-        ("narrow", Appearance::Dark, Language::German, 620, 1.0),
-        ("large", Appearance::Dark, Language::German, 1060, 1.5),
+        (
+            "right-to-left",
+            Appearance::Dark,
+            Language::Arabic,
+            1060,
+            1.0,
+        ),
+        ("narrow", Appearance::Dark, Language::English, 620, 1.0),
+        ("large", Appearance::Dark, Language::English, 1060, 1.5),
     ] {
         let mut settings = Settings {
             appearance,
@@ -770,7 +771,7 @@ fn scenes() -> Vec<Scene> {
                     )),
                     of_the_tunnel(tunnel::Asked::TheKey(
                         0,
-                        Err("You may not do that".to_owned()),
+                        Err("Permission denied".to_owned()),
                     )),
                 ]
             },
@@ -823,9 +824,8 @@ fn the_page_of_the_network_is_drawn_in_every_look() {
     for (look, appearance, language, width) in [
         ("dark", Appearance::Dark, Language::English, 1060),
         ("light", Appearance::Light, Language::English, 1060),
-        ("german", Appearance::Dark, Language::German, 1060),
-        ("arabic", Appearance::Dark, Language::Arabic, 1060),
-        ("narrow", Appearance::Dark, Language::German, 620),
+        ("right-to-left", Appearance::Dark, Language::Arabic, 1060),
+        ("narrow", Appearance::Dark, Language::English, 620),
     ] {
         let settings = Settings {
             appearance,
@@ -942,23 +942,9 @@ fn the_page_of_the_appearance_is_drawn_in_every_look() {
             1.0,
         ),
         (
-            "arabic",
+            "right-to-left",
             Appearance::Dark,
             Language::Arabic,
-            (1060, 760),
-            1.0,
-        ),
-        (
-            "german",
-            Appearance::Dark,
-            Language::German,
-            (1060, 760),
-            1.0,
-        ),
-        (
-            "polish",
-            Appearance::Light,
-            Language::Polish,
             (1060, 760),
             1.0,
         ),
@@ -970,23 +956,16 @@ fn the_page_of_the_appearance_is_drawn_in_every_look() {
             1.0,
         ),
         (
-            "narrow-light-arabic",
+            "narrow-light",
             Appearance::Light,
-            Language::Arabic,
-            (640, 1300),
-            1.0,
-        ),
-        (
-            "narrow-german",
-            Appearance::Light,
-            Language::German,
+            Language::English,
             (640, 1300),
             1.0,
         ),
         (
             "large",
             Appearance::Dark,
-            Language::German,
+            Language::English,
             (1060, 1100),
             1.5,
         ),
@@ -1133,10 +1112,8 @@ fn the_page_of_the_screens_is_drawn_with_colour_range() {
     for (name, appearance, language, is_hdr) in [
         ("dark", Appearance::Dark, Language::English, false),
         ("light", Appearance::Light, Language::English, false),
-        ("german", Appearance::Dark, Language::German, false),
-        ("polish", Appearance::Light, Language::Polish, true),
-        ("arabic", Appearance::Dark, Language::Arabic, false),
-        ("arabic-light", Appearance::Light, Language::Arabic, true),
+        ("right-to-left", Appearance::Dark, Language::Arabic, false),
+        ("light-hdr", Appearance::Light, Language::English, true),
         ("unset", Appearance::Light, Language::English, true),
     ] {
         let mut settings = Settings {
@@ -1190,13 +1167,17 @@ fn the_pages_of_windows_and_keys_are_drawn_while_windows_are_arranged() {
     for (look, appearance, language, tiles) in [
         ("dark", Appearance::Dark, Language::English, Tiles::Cards),
         ("light", Appearance::Light, Language::English, Tiles::NoGaps),
-        ("arabic", Appearance::Dark, Language::Arabic, Tiles::Cards),
-        ("german", Appearance::Dark, Language::German, Tiles::NoGaps),
         (
-            "polish",
+            "names",
             Appearance::Light,
-            Language::Polish,
+            Language::English,
             Tiles::WithNames,
+        ),
+        (
+            "right-to-left",
+            Appearance::Dark,
+            Language::Arabic,
+            Tiles::Cards,
         ),
     ] {
         let mut settings = Settings {
@@ -1244,8 +1225,7 @@ fn the_page_of_security_is_drawn_with_a_program_chosen() {
     for (name, appearance, language) in [
         ("dark", Appearance::Dark, Language::English),
         ("light", Appearance::Light, Language::English),
-        ("german", Appearance::Dark, Language::German),
-        ("arabic", Appearance::Dark, Language::Arabic),
+        ("right-to-left", Appearance::Dark, Language::Arabic),
     ] {
         let mut settings = Settings {
             appearance,

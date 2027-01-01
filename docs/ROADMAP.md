@@ -25,30 +25,9 @@ Found by reading the code, not by running it: each begins with a test that shows
 
 ### Logging in, the keyring and what is asked
 
-- [S] `vde-secrets`: any program may say which keyring is the usual one, where later passwords are kept (`service.rs`, `SetAlias`).
-- [S] `vde-secrets`: a question that the program took back is written down as a no of the person (`host.rs`, `are_allowed`).
-- [S] `vde-dm`: on a computer with around a thousand people, what the login screen is told is too long and it is turned away. Names are cut and the list ends before that, and a name can be typed
-  (`door.rs`).
-- [S] `vde-work`: shares are mounted over one another, and as many as a program likes, without a question. A taken place is refused, and each person has only so many (`share.rs`).
-
-### The shell
-
-- [S] `vde-notifications`: any program shows cards as if the volume had changed, through Do not disturb and for programs that were silenced. Only parts of VDE may (`service.rs`, `cards.rs`).
-- [S] Any program on the bus can say that a button of a notification was pressed or that it was closed. Who says so is held against who owns the name, as a filter of `zbus` is not enough
-  (`vde-status/src/tidings.rs`, `vde-shot/src/kept.rs` and `waiting.rs`).
-- [S] `vde-notifications`: 200 made-up names fill the list of programs for good, and no later one can be silenced (`vde-config`, `notifiers.rs`).
-- [S] `vde-clipboard`: a picture of one pixel by a thousand takes 110 MiB for a moment to be made small (`kind.rs`, `thumbnail_of`).
 
 ### Settings
 
-
-### Files, archives and drives
-
-- [S] `vde-archive`: of two entries of the same name the last is unpacked but the first is shown, which can hide that it is a program or how large it is (`tree.rs`).
-- [S] `vde-packing`: a made-up archive passes the limits on entries (ZIP) and on what is said before one (tar), and a single packed file is measured without end. Only the process that reads it pays, until it
-  is stopped (`zipped.rs`, `tar.rs`, `unpacking.rs`).
-- [S] `vde-afar`: another computer that sends a byte now and then holds a request for ever. Each has an end too, far enough away for slow lines (`line.rs`).
-- [S] `vde-drives`: a damaged image of Windows is noticed only after the first part of it was written (`wim.rs`).
 
 ### Editor, calculator and toolkit
 
@@ -58,17 +37,9 @@ Found by reading the code, not by running it: each begins with a test that shows
 - [S] `vde-toolkit`: in a menu on a screen of another scale than its window's, scrolling sideways goes too far or not far enough, and a screen reader is told wrong places (`face/pointing.rs`, `face/heard.rs`).
 - [S] `vde-toolkit`: text carried inside a field of a popup leaves the pointer of copying behind (`raised.rs`).
 - [S] `vde-toolkit`: a popup that turns out to have nothing to show counts as open, such as the previews of windows that closed meanwhile (`face/rising.rs`).
-- [S] The Arabic of the editor for a hundred and more, and percent signs in the Arabic of `vde-tasks` and the Arabic and Polish of `vde-toolkit`, as `LANGUAGES.md` has them.
 
 ### Pictures and films
 
-- [S] `vde-picture`: a PNG in HDR with fewer than eight bits cannot be cropped, as its reader fails (`cutting/of_png.rs`).
-- [S] `vde-view`: a picture that is dropped on the window while another is cropped loses what the crop has to tell (`viewer.rs`).
-- [S] `vde-camera`: a source that makes its memory smaller while it is read ends the program. A file that can be sealed and is not sealed against it is refused, and a dma-buf, which has no seals, is not
-  (`vde-stream`, `sink.rs`).
-- [S] `vde-stream`: sizes and rates from PipeWire near the end of 32 bits run over (`source.rs`, `sink.rs`, `camera.rs`).
-- [S] `vde-filming`: after the writer was held up, silence for the whole time is made at once, only to be thrown away (`sound.rs`).
-- [S] `vde-vk`: a card that draws and codes films in one family of queues, or that lacks `shaderStorageImageExtendedFormats`, is opened against the rules of Vulkan. No such card was seen (`device.rs`).
 - [S] `vde-vk`: a program's picture whose memory is a little smaller than the card asks for is taken. Whether that can ever be read past its end is found out on real cards first (`memory.rs`, `imported`).
 
 ## 2. What programs may do
@@ -98,8 +69,6 @@ the settings say so. For one in a sandbox it is a wall.
   any time is offered to nobody.
 - [S] A program that sends requests without a pause holds the compositor for as long as it does, since `wayland-backend` hears one program out before the next. Each
   heard for a share of a turn instead.
-- [S] `vde-files` closes itself to inspection once a password field is shown and connects to the keyring after that, so the password of a share is
-  kept by `?` and asked about when it is read. It connects while it can still be told (`shares.rs`).
 - [S] The keyring: a program that nobody was asked about yet reads the names and attributes of all entries, as `libsecret` loads them before it asks to
   unlock. One that is refused still learns that an entry is there while all is locked, and from the answer when it keeps one of the same attributes.
 - [M] The keyring reviewed for its security by somebody who did not write it, before anyone relies on it: the file, the keys, who is let in and what is asked.
@@ -235,10 +204,8 @@ the settings say so. For one in a sandbox it is a wall.
 - [M] People who are not in `/etc/passwd`, such as those of `systemd-homed` or a company, are offered as administrators.
 - [S] `vde-shot`: with or without the pointer, chosen in the tool before anything is taken, once the pointer can be captured apart from the screen.
 - [S] Pictures and films across screens tried on real screens of different scales, with one turned and with a gap between them.
-- [S] The language chosen for VDE handed to the other programs of the session too.
 - [S] The first day of the week chosen apart from the region of dates, which Linux has no setting of its own for.
 - [S] An icon of the panel carried by a finger, to put it behind the arrow, and VDE's own signs carried as programs' icons are.
-- [S] A part of the panel taken off by carrying it off the panel, while it is being arranged.
 - [S] A tunnel read from an OpenVPN file (`.ovpn`) tried with the plugin and real servers, with the files of the common providers. A file that
   lists its servers in `<connection>` blocks is refused.
 - [S] One's own password changed without AccountsService, which would mean driving `passwd` by the words of whatever PAM asks.
@@ -262,10 +229,6 @@ the settings say so. For one in a sandbox it is a wall.
 - [L] System security: what only the kernel's command line sets, such as lockdown from the first moment, `init_on_free`, `slab_nomerge`, `module.sig_enforce`, IOMMU and the mitigations of the processor. The
   loader is recognised (systemd-boot, GRUB, Limine, rEFInd, a unified kernel image), changed by its own means, and the entry that started this time stays to go back to. Where the loader is
   not known, the words to add are shown to be copied and nothing is written.
-- [S] Which of Shift, Ctrl, Alt and Super stick is shown on the screen, for who turned that on. It is only felt now.
-- [S] The Arabic, German and Polish of VDE read and mended by people who speak them, as a machine wrote them.
-- [S] Arabic looked at on a real screen in every program of VDE, with the pointer, a finger, popups and a change of language while they run: the turning is
-  known from tests alone.
 - [S] Text written on a picture in `vde-shot` goes by whole letters and by what is seen from right to left, as fields of the toolkit do.
 - [S] The paper plane of an answer, `Icon::Send`, points the other way where the language is written from right to left.
 - [S] The codec of a Bluetooth device tried with real headphones: changed, refused, from music to a call and back, taken back, and connected anew. No device was
@@ -284,10 +247,8 @@ the settings say so. For one in a sandbox it is a wall.
   unlocked, and a password that has run out.
 - [S] A password that has run out changed at the login screen, tried on a real system with shadow's `passwd` and `pam_pwquality`.
 - [S] The keyring opens by itself after a password was changed at the login screen, where it asks for the old one once now.
-- [S] A session left by Ctrl+Alt+F1 to F12 locks itself, as one left by "Switch person" does, so that nobody can switch back into it.
 - [S] Other desktops, and tools such as `dm-tool`, ask `vde-dm` for the login screen over `org.freedesktop.DisplayManager`, and "Switch person"
   is offered under LightDM and SDDM by asking them.
-- [S] The login screen in the colours and with the picture of who logged in last.
 - [S] What the kernel says on the console is still seen between the login screen and the desktop where the machine lets it speak there. Keeping it off takes
   `KD_GRAPHICS`, which is an `ioctl` that only `vde-vk` may make and that somebody has to take back after a crash.
 - [S] The handover between the login screen and the desktop watched on a real machine: that neither text nor cursor is seen, with `quiet` and without.

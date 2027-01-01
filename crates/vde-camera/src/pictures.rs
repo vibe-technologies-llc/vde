@@ -322,15 +322,14 @@ fn the_camera_is_drawn_in_every_state() {
     let looks = [
         usual("dark", Appearance::Dark, Language::English),
         usual("light", Appearance::Light, Language::English),
-        usual("german", Appearance::Dark, Language::German),
-        usual("arabic", Appearance::Dark, Language::Arabic),
+        usual("right-to-left", Appearance::Dark, Language::Arabic),
         Look {
             text: Settings::default().text.size * 1.5,
-            ..usual("large", Appearance::Dark, Language::Polish)
+            ..usual("large", Appearance::Dark, Language::English)
         },
         Look {
             size: (480, 300),
-            ..usual("small", Appearance::Dark, Language::German)
+            ..usual("small", Appearance::Dark, Language::English)
         },
     ];
 

@@ -151,9 +151,9 @@ mod tests {
             ("/usr/bin/git", "Git"),
             ("flatpak:org.gnome.Geary", "Geary"),
             ("appimage:Cursor/usr/bin/cursor", "Cursor"),
-            ("", "Unknown program"),
-            ("?", "Unknown program"),
-            ("next to us", "Unknown program"),
+            ("", "Unknown app"),
+            ("?", "Unknown app"),
+            ("next to us", "Unknown app"),
         ] {
             assert_eq!(name_of(program), name, "{program}");
         }

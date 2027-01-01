@@ -2494,6 +2494,63 @@ fn items_are_picked_with_the_pointer_and_opened_by_a_second_press() {
 }
 
 #[test]
+fn a_second_slow_press_on_the_name_of_the_only_chosen_item_names_it() {
+    let (mut face, now) = rack();
+    let soon = now + Duration::from_millis(500);
+    let name = face
+        .page
+        .targets
+        .iter()
+        .find_map(|target| match target.deed {
+            Deed::Pick {
+                at: 3,
+                name: Some(name),
+                ..
+            } => Some((
+                f64::from(name.x + 2.0),
+                f64::from(name.y + name.height / 2.0),
+            )),
+            _ => None,
+        })
+        .unwrap();
+    let names = |face: &Face<Rack>| {
+        face.app
+            .said
+            .iter()
+            .filter(|pick| matches!(pick, Pick::Name(_)))
+            .count()
+    };
+
+    face.extent.states.is_active = true;
+    face.pressed_at(name, PointerButton::Left, 0, now);
+    face.go_on(soon);
+
+    assert_eq!(names(&face), 0);
+
+    face.pressed_at(name, PointerButton::Left, 1000, now);
+    face.pressed_at(name, PointerButton::Left, 1100, now);
+    face.go_on(soon);
+
+    assert_eq!(face.app.said.last(), Some(&Pick::Open(3)));
+    assert_eq!(names(&face), 0);
+
+    face.pressed_at(name, PointerButton::Left, 2000, now);
+    face.struck(Key::Down, Modifiers::NONE, now);
+    face.go_on(soon);
+
+    assert_eq!(names(&face), 0);
+
+    face.pressed_at(name, PointerButton::Left, 3000, now);
+    face.pressed_at(name, PointerButton::Left, 4000, now);
+
+    assert!(face.until(now).is_some_and(|until| until <= soon));
+
+    face.go_on(soon);
+
+    assert_eq!(face.app.said.last(), Some(&Pick::Name(3)));
+}
+
+#[test]
 fn what_is_dropped_goes_to_the_item_that_takes_it_or_to_the_list() {
     let (mut face, now) = rack();
     let row = |at: usize| (200.0, 30.0 + at as f64 * 32.0);

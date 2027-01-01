@@ -94,6 +94,8 @@ pub(crate) enum TarFault {
     BadNumber,
     #[error("an extended tar header is too long")]
     LongExtension,
+    #[error("too much is said before an entry of a tar archive")]
+    LongPreface,
     #[error("a sparse tar format is not known")]
     UnsupportedSparse,
 }
@@ -286,7 +288,10 @@ impl<R: Read> TarReader<R> {
     }
 
     pub(crate) fn next_entry(&mut self) -> io::Result<Option<TarEntry>> {
+        const LONGEST_PREFACE: u64 = 1 << 20;
+
         let mut extended = Extended::default();
+        let mut said = 0_u64;
 
         self.pass_over(self.unread.saturating_add(self.padding))?;
         self.unread = 0;
@@ -308,6 +313,14 @@ impl<R: Read> TarReader<R> {
             }
 
             let size = number(&header[SIZE])?;
+
+            if matches!(header[SORT], b'L' | b'K' | b'x' | b'g' | b'V') {
+                said = said.saturating_add(size).saturating_add(BLOCK as u64);
+
+                if said > LONGEST_PREFACE {
+                    return Err(fault(TarFault::LongPreface));
+                }
+            }
 
             match header[SORT] {
                 b'L' => extended.name = Some(up_to_a_nul(&self.extension(size)?).to_vec()),
@@ -1007,7 +1020,10 @@ fn record(records: &mut Vec<u8>, key: impl AsRef<[u8]>, value: &[u8]) {
 mod tests {
     use std::io::{Read, Write};
 
-    use super::{Kept, TarEntry, TarReader, TarSort, TarWriter};
+    use super::{
+        BLOCK, CHECKSUM, Kept, SIZE, SORT, TarEntry, TarFault, TarReader, TarSort, TarWriter,
+        in_digits, padding_after, record,
+    };
 
     fn file(name: &[u8], size: u64, changed: i64) -> TarEntry {
         TarEntry {
@@ -1020,6 +1036,53 @@ mod tests {
             mode: 0o644,
             changed,
             sparse: None,
+        }
+    }
+
+    fn said_before(sort: u8, held: &[u8]) -> Vec<u8> {
+        let mut block = vec![0; BLOCK];
+
+        in_digits(&mut block[SIZE], held.len() as u64);
+        block[CHECKSUM].fill(b' ');
+        block[SORT] = sort;
+
+        let sum = block.iter().map(|byte| u64::from(*byte)).sum();
+
+        in_digits(&mut block[CHECKSUM], sum);
+        block.extend(held);
+        block.resize(block.len() + padding_after(held.len() as u64) as usize, 0);
+        block
+    }
+
+    #[test]
+    fn no_more_is_read_before_an_entry_than_an_honest_archive_says() {
+        let mut remark = Vec::new();
+
+        record(&mut remark, "comment", &[b'a'; 200_000]);
+
+        let mut writer = TarWriter::new(Vec::new());
+
+        writer.begin(&file(b"a", 0, 1)).unwrap();
+
+        let entry = writer.finish().unwrap();
+        let read = |sort, held: &[u8], times| {
+            let mut bytes = said_before(sort, held).repeat(times);
+
+            bytes.extend(&entry);
+            TarReader::new(bytes.as_slice()).next_entry()
+        };
+
+        for (sort, held, few, many) in [
+            (b'x', remark.as_slice(), 4, 6),
+            (b'L', &[b'a'; 200_000], 4, 6),
+            (b'g', &[], 3, 3000),
+        ] {
+            assert!(read(sort, held, few).unwrap().is_some());
+
+            let error = read(sort, held, many).unwrap_err();
+            let fault = error.get_ref().unwrap().downcast_ref();
+
+            assert!(matches!(fault, Some(TarFault::LongPreface)), "{error}");
         }
     }
 

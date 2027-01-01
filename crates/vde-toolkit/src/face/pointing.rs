@@ -2,15 +2,16 @@ use std::time::{Duration, Instant};
 
 use vde_core::{Edge, Modifiers};
 use vde_wayland::{LINES_A_NOTCH, PIXELS_A_LINE, Pointed, PointerButton, PointerShape};
-use vde_widgets::{Answer, Menu, Panel, Part, Picked, Rect, TabId};
+use vde_widgets::{Answer, Menu, Panel, Part, Picked, Rect, TabId, named};
 
-use super::{Face, Glide, Holding, Meant, Over, Press, all_by_the_app};
+use super::{Face, Glide, Holding, Meant, Over, Press, Removable, all_by_the_app};
 use crate::{
     app::{App, Input, Place, TabAsked},
     desk::{Looks, Wish},
+    dock::THE_PARTS,
     element::{Look, Shuffle, Stroke, Turned, Zoom},
     news::Lifting,
-    page::{BarOf, Deed, Field, Seeing, Typed, Widening},
+    page::{Among, BarOf, Deed, Field, Seeing, Typed, Widening},
 };
 
 const RESTS_AFTER: Duration = Duration::from_millis(600);
@@ -18,7 +19,7 @@ const STEPS_AFTER: Duration = Duration::from_millis(400);
 const STEPS_EVERY: Duration = Duration::from_millis(45);
 const REPEATS_EVERY: Duration = Duration::from_millis(100);
 const REMEMBERED: Duration = Duration::from_millis(90);
-const AGAIN_WITHIN: u32 = 400;
+pub(super) const AGAIN_WITHIN: u32 = 400;
 const HOLDS_FOR: Duration = Duration::from_millis(400);
 const AGAIN_AS_NEAR_AS: f32 = 6.0;
 const MOVES_A_TAB: f32 = 6.0;
@@ -1106,18 +1107,15 @@ impl<A: App> Face<A> {
 
         self.edge_due = pulled.then(|| self.edge_due.unwrap_or(now));
 
-        let is_away = !self.room.window.holds(x, y)
-            && self
-                .page
-                .of(who)
-                .and_then(|target| target.among)
-                .is_some_and(|among| among.is_brought);
-        let said = if is_away {
+        let said = if self.is_taken_off_at((x, y)) {
             Shuffle::Away
         } else {
             let seen = y.clamp(view.y, view.bottom());
 
-            Shuffle::To(self.page.place_in_the_order(who, (x, seen)))
+            Shuffle::To(
+                self.page
+                    .place_in_the_order(who, self.among_which(who), (x, seen)),
+            )
         };
 
         let Some(Holding::Shuffled { place, .. }) = &mut self.holding else {
@@ -1131,8 +1129,32 @@ impl<A: App> Face<A> {
         }
     }
 
+    fn is_taken_off_at(&self, (x, y): (f32, f32)) -> bool {
+        const SLIPS_OFF_BY: f32 = 24.0;
+
+        self.removable.as_ref().is_some_and(|removable| {
+            let slips = if removable.among.is_brought {
+                0.0
+            } else {
+                self.measure_for_the_page().of(SLIPS_OFF_BY)
+            };
+
+            !self.room.window.inset(-slips).holds(x, y)
+        })
+    }
+
+    fn among_which(&self, who: u64) -> Option<Among> {
+        match &self.removable {
+            Some(removable) => Some(removable.among),
+            None => self.page.of(who).and_then(|target| target.among),
+        }
+    }
+
     fn tell_of_the_shuffle(&mut self, who: u64, shuffle: Shuffle, now: Instant) {
-        let said = self.page.of(who).and_then(|target| target.shuffled.clone());
+        let said = match &self.removable {
+            Some(removable) => Some(removable.carried.clone()),
+            None => self.page.of(who).and_then(|target| target.shuffled.clone()),
+        };
 
         if let Some(said) = said {
             self.say(said(shuffle), now);
@@ -1243,6 +1265,7 @@ impl<A: App> Face<A> {
         self.rests();
         self.hint = None;
         self.striking = None;
+        self.names_next = None;
         self.is_stale = true;
 
         let Some((x, y)) = self.pointed else {
@@ -1674,9 +1697,22 @@ impl<A: App> Face<A> {
         };
 
         match (button, &target.deed) {
-            (_, Deed::Pick { list, at, grabs }) => {
+            (
+                _,
+                Deed::Pick {
+                    list,
+                    at,
+                    grabs,
+                    name,
+                },
+            ) => {
                 let item = (who, *list, *at);
                 let grabbed = grabs.is_none_or(|grabs| grabs.holds(x, y));
+                let is_on_its_name = name.is_some_and(|name| name.holds(x, y));
+
+                if button == PointerButton::Left && is_on_its_name && !is_again {
+                    self.may_name_what_is_pressed((*list, *at), now);
+                }
 
                 self.press_an_item(item, button, ((x, y), grabbed), is_again, now);
             }
@@ -1797,8 +1833,17 @@ impl<A: App> Face<A> {
             }
 
             (PointerButton::Left, _) if target.shuffled.is_some() => {
-                let place = Some(Shuffle::To(self.page.place_in_the_order(who, (x, y))));
+                let place = Some(Shuffle::To(self.page.place_in_the_order(
+                    who,
+                    target.among,
+                    (x, y),
+                )));
 
+                self.removable = target
+                    .among
+                    .filter(|among| among.group == named(THE_PARTS))
+                    .zip(target.shuffled.clone())
+                    .map(|(among, carried)| Removable { among, carried });
                 self.holding = Some(Holding::Shuffled {
                     who,
                     from: (x, y),
@@ -2300,7 +2345,7 @@ impl<A: App> Face<A> {
             return false;
         }
 
-        if self.app.place() == Place::Notices
+        if self.app.place().shows_cards()
             && self
                 .page
                 .at(x, y)

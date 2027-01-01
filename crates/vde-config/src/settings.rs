@@ -416,6 +416,7 @@ pub enum Lid {
 pub struct Rest {
     pub darkens_after: u32,
     pub locks: bool,
+    pub locks_when_left: bool,
     pub finger_opens: bool,
     pub shows_what_plays: bool,
     pub sleeps_on_battery: u32,
@@ -1313,6 +1314,7 @@ impl Default for Rest {
         Self {
             darkens_after: 10,
             locks: true,
+            locks_when_left: false,
             finger_opens: true,
             shows_what_plays: true,
             sleeps_on_battery: 15,
@@ -1396,7 +1398,7 @@ pub fn speak() {
 
 impl Settings {
     pub fn speak(&self) {
-        vde_words::settle(self.language);
+        vde_words::settle(self.language.map(Language::or_english));
     }
 
     pub fn load() -> Result<Self> {
@@ -1457,6 +1459,7 @@ mod tests {
 
     use vde_core::Edge;
     use vde_theme::Appearance;
+    use vde_words::Language;
 
     use super::{
         Buttons, Detail, Fitting, Lid, Painted, Panel, Part, Rest, Settings, Shows, SideBySide,
@@ -1478,6 +1481,16 @@ mod tests {
                 ..Settings::default()
             }
         );
+    }
+
+    #[test]
+    fn a_language_that_is_not_offered_is_kept_and_english_is_spoken() {
+        let settings = parsed("language = \"de\"").unwrap();
+
+        settings.speak();
+
+        assert_eq!(settings.language, Some(Language::German));
+        assert_eq!(vde_words::spoken(), Language::English);
     }
 
     #[test]

@@ -74,6 +74,12 @@ impl Placed {
         }
     }
 
+    fn ends_within(self, length: u64) -> bool {
+        self.at
+            .checked_add(self.size)
+            .is_some_and(|end| end <= length)
+    }
+
     fn written(self) -> [u8; PLACE] {
         let mut bytes = [0; PLACE];
 
@@ -103,6 +109,7 @@ impl Wim {
         file.read_exact_at(&mut header, 0).map_err(unread)?;
 
         let table = Placed::of(&header[TABLE_AT..]);
+        let xml = Placed::of(&header[XML_AT..]);
         let is_whole = u16::from_le_bytes([header[PARTS_AT], header[PARTS_AT + 1]]) == 1;
         let is_read_plainly =
             table.size == table.unpacked && table.size.is_multiple_of(ENTRY as u64);
@@ -111,6 +118,7 @@ impl Wim {
             || !is_whole
             || !is_read_plainly
             || table.size > length.min(LARGEST_TABLE)
+            || !xml.ends_within(length)
         {
             return Err(cannot_be_split());
         }
@@ -130,22 +138,17 @@ impl Wim {
             .filter(|blob| blob.placed.flags & IS_FREE == 0)
             .collect();
 
-        if blobs.iter().any(|blob| {
-            let is_beyond = blob
-                .placed
-                .at
-                .checked_add(blob.placed.size)
-                .is_none_or(|end| end > length);
-
-            blob.placed.flags & IS_SOLID != 0 || is_beyond
-        }) {
+        if blobs
+            .iter()
+            .any(|blob| blob.placed.flags & IS_SOLID != 0 || !blob.placed.ends_within(length))
+        {
             return Err(cannot_be_split());
         }
 
         blobs.sort_by_key(|blob| (blob.placed.flags & IS_ABOUT_AN_IMAGE == 0, blob.placed.at));
 
         Ok(Self {
-            xml: Placed::of(&header[XML_AT..]),
+            xml,
             boot: Placed::of(&header[BOOT_AT..]),
             path: path.to_path_buf(),
             file,
@@ -440,6 +443,23 @@ mod tests {
                 .iter()
                 .all(|(number, blob)| *blob == blobs[usize::from(*number)].1)
         );
+    }
+
+    #[test]
+    fn a_wim_that_ends_before_what_is_said_of_its_images_is_refused_before_a_part_is_made() {
+        let whole = wim_of(&[(4, vec![1; 90])]);
+        let mut misled = whole.clone();
+
+        misled[XML_AT + 8..XML_AT + 16].copy_from_slice(&u64::MAX.to_le_bytes());
+
+        for (name, bytes) in [("cut", &whole[..whole.len() - 1]), ("misled", &misled)] {
+            let scratch = kept(name, bytes);
+
+            assert!(
+                matches!(Wim::open(&scratch.0), Err(Error::CannotBeSplit { .. })),
+                "{name}"
+            );
+        }
     }
 
     #[test]

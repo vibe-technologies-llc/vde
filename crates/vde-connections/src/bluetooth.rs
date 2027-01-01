@@ -792,7 +792,7 @@ mod tests {
 
         collect_prose(&view, &mut texts);
 
-        assert!(texts.iter().any(|text| text == "Type a PIN for Speaker"));
+        assert!(texts.iter().any(|text| text == "Enter a PIN for Speaker"));
         assert!(has_typing(&view));
         assert_eq!(main_button_enabled(&view), Some(false));
 
@@ -868,7 +868,11 @@ mod tests {
 
         collect_prose(&view, &mut texts);
 
-        assert!(texts.iter().any(|text| text == "Let Headphones use sound?"));
+        assert!(
+            texts
+                .iter()
+                .any(|text| text == "Allow Headphones to use sound?")
+        );
         assert!(!has_typing(&view));
 
         teeth.turned(false);
@@ -891,7 +895,7 @@ mod tests {
         assert!(
             texts
                 .iter()
-                .any(|text| text == "Type this on Phone, then press Enter.")
+                .any(|text| text == "Type this on Phone and press Enter.")
         );
         assert_eq!(main_button_enabled(&view), None);
 
@@ -914,7 +918,7 @@ mod tests {
         assert!(
             texts
                 .iter()
-                .any(|text| text == "Does Phone show this number too?")
+                .any(|text| text == "Does Phone show this number?")
         );
         assert!(texts.iter().any(|text| text == "123 456"));
         assert_eq!(main_button_enabled(&view), Some(true));
@@ -935,7 +939,7 @@ mod tests {
         assert!(
             texts
                 .iter()
-                .any(|text| text == "Let The other device join this computer?")
+                .any(|text| text == "Pair with the other device?")
         );
 
         teeth.take(Asked::Answer(false));

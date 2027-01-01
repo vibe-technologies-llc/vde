@@ -1365,7 +1365,7 @@ mod tests {
 
         assert!(!light.is_lit && dark.is_lit);
         assert_eq!(light.chip, None);
-        assert_eq!(dark.chip.as_deref(), Some("On now"));
+        assert_eq!(dark.chip.as_deref(), Some("Active"));
         assert_eq!(light.word.as_deref(), Some("Always light"));
         assert!(light.foot.is_some() && dark.foot.is_some());
 
@@ -1402,7 +1402,7 @@ mod tests {
         };
         let names: Vec<&str> = options.iter().map(|(name, _)| name.as_str()).collect();
 
-        assert_eq!(names, ["Never", "With the sun", "Chosen hours"]);
+        assert_eq!(names, ["Never", "Sunrise and sunset", "Custom hours"]);
         assert_eq!(chosen, Some(2));
 
         let never = made(&app, &options[0].1);
@@ -1423,7 +1423,7 @@ mod tests {
 
         assert_eq!(
             told_of_the_day(&settings, None, Appearance::Dark, &now),
-            "Dark now. Turns light at 07:00"
+            "Dark now, light from 07:00"
         );
 
         settings.day.follows = false;
@@ -1473,42 +1473,42 @@ mod tests {
         assert_eq!(
             listed,
             [
-                "Change by itself",
-                "Light from",
-                "Dark from",
+                "Change automatically",
+                "Light mode from",
+                "Dark mode from",
                 "Accent color",
-                "Fit",
-                "Blur what lies behind",
+                "Scaling",
+                "Background blur",
                 "Strength",
-                "See-through",
+                "Transparency",
                 "Noise",
                 "Taskbar",
-                "Start menu and cards of the taskbar",
+                "Start menu and taskbar panels",
                 "Menus",
                 "Notifications",
                 "Search, clipboard and emoji",
                 "Folder color",
                 "All icons",
                 "Font",
-                "Font for code",
+                "Monospace font",
                 "Text size",
                 "Title bar height",
-                "Window buttons",
-                "Program icon in the title bar",
+                "Title bar buttons",
+                "App icon in title bar",
                 "Pointer",
                 "Pointer size",
-                "Other programs in these colors",
+                "Apply theme to other apps",
             ]
         );
         assert_eq!(found("accent colour"), Some(Part::Look));
         assert_eq!(found("wallpaper"), Some(Part::Look));
-        assert_eq!(found("your own"), Some(Part::Look));
-        assert_eq!(found("light from"), Some(Part::Look));
+        assert_eq!(found("color"), Some(Part::Look));
+        assert_eq!(found("light mode from"), Some(Part::Look));
         assert_eq!(found("noise"), Some(Part::Glass));
         assert_eq!(found("font"), Some(Part::TextAndIcons));
         assert_eq!(found("folder"), Some(Part::TextAndIcons));
         assert_eq!(found("pointer size"), Some(Part::Windows));
-        assert_eq!(found("other programs"), Some(Part::Windows));
+        assert_eq!(found("other apps"), Some(Part::Windows));
         assert_eq!(found("printer"), None);
     }
 
@@ -1521,7 +1521,7 @@ mod tests {
 
         assert_eq!(app.part, Part::Windows);
 
-        app.update(Message::Seek("font for code".to_owned()), &mut desk);
+        app.update(Message::Seek("monospace font".to_owned()), &mut desk);
 
         assert_eq!(app.part, Part::TextAndIcons);
     }
@@ -1587,7 +1587,7 @@ mod tests {
         let rows = of_the_wallpaper(&mut sheet, &app);
 
         assert_eq!(rows.len(), 1);
-        assert!(rows[0].is_about(&["fit".to_owned()]));
+        assert!(rows[0].is_about(&["scaling".to_owned()]));
 
         let mut settings = Settings::default();
 
@@ -1610,8 +1610,8 @@ mod tests {
         let rows = of_the_wallpaper(&mut sheet, &per_screen);
 
         assert_eq!(rows.len(), 3);
-        assert!(rows[0].is_about(&["screen".to_owned()]));
+        assert!(rows[0].is_about(&["display".to_owned()]));
         assert!(rows[1].is_about(&["same".to_owned()]));
-        assert!(rows[2].is_about(&["fit".to_owned()]));
+        assert!(rows[2].is_about(&["scaling".to_owned()]));
     }
 }

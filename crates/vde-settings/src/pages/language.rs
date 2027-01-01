@@ -3,10 +3,14 @@ use vde_words::Language;
 use crate::{sheet::Sheet, words};
 
 pub fn fill(sheet: &mut Sheet) {
+    if !Language::CAN_BE_CHOSEN {
+        return;
+    }
+
     let languages = [(words::language_as_the_system().to_owned(), None)]
         .into_iter()
         .chain(
-            Language::ALL
+            Language::OFFERED
                 .into_iter()
                 .map(|language| (language.own_name().to_owned(), Some(language))),
         )

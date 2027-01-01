@@ -1,16 +1,21 @@
-# How VDE speaks other languages
+# How VDE speaks, and how it learns another language
 
-Every sentence a person reads in VDE lies in a catalogue and not in the code. English is the source, and Arabic, German and Polish are
-translated from it. [DESIGN.md](DESIGN.md) says how the English sounds. The translations were made by a machine and wait for people who speak them.
+**Only English is offered now.** VDE spoke Arabic, German and Polish too, in translations made by a machine. They were taken out and lie in the
+history, in the commit before the one that wrote this sentence. What they need is still here: their plurals, their numbers and the layout from right to
+left. [Another language](#another-language) says how one is brought back.
+
+Every sentence a person reads in VDE lies in a catalogue and not in the code. [DESIGN.md](DESIGN.md) says how the English sounds.
 
 ## Where the words are
 
 - `crates/<crate>/lang/<language>.ftl` holds the words of one crate in one language, written in [Fluent](https://projectfluent.org).
 - `build.rs` calls `vde-words-build`, which turns the catalogues into one Rust function for each message. The crate reaches them as `crate::words`.
 - `vde_words::common` holds the words several crates share: `not_now`, `cancel`, `copy`, `today`, `items` and the like. Look there first.
-- `vde_words::settle` says which language is spoken: the one in `language` of the settings file, else the first that is known in `LANGUAGE`, then
-  `LC_ALL`, `LC_MESSAGES` or `LANG`. A program calls `vde_config::speak()` first of all in `main`. A change in the settings is heard at once, and
-  what is on the screen is drawn anew. Until then English is spoken, which is what the tests hear.
+- `Language::OFFERED` names the languages a person can have. While it is English alone, the settings and the first start do not ask for a language.
+- `vde_words::settle` says which language is spoken: the one in `language` of the settings file, else the first that is offered in `LANGUAGE`, then
+  `LC_ALL`, `LC_MESSAGES` or `LANG`. Instead of one that is not offered English is spoken, and the file keeps what it says. A program calls
+  `vde_config::speak()` first of all in `main`. A change in the settings is heard at once, and what is on the screen is drawn anew. Until then
+  English is spoken, which is what the tests hear.
 
 ## Writing a message
 
@@ -34,7 +39,7 @@ deleted =
 - Functions, attributes and comments are refused, and so is a translation with a message or a variable that English does not have.
 - **A sentence is one message.** It is never put together from pieces in the code, and no ending is added to a word: each language orders and bends its
   own. Two sentences that differ in one word are two messages, unless that word is a name.
-- Keys are called as they stand on a keyboard of the language, `Strg` and `Entf` in German. `keycaps.rs` of `vde-widgets` names every key that is drawn or
+- Keys are called as they stand on a keyboard of the language. `keycaps.rs` of `vde-widgets` names every key that is drawn or
   told, and sentences use the same names. The file of settings keeps the English ones.
 - Text that begins or ends with a space is written `{ " " }`.
 
@@ -55,36 +60,8 @@ A table in the code names a message without saying it, so that it follows the la
 - `vde_words::numbers()` writes and reads numbers as `LC_NUMERIC` has it: `whole`, `decimal`, `shortest` and `read`. What a person types is read
   by `read`, never by `parse`. What a file or a program reads stays with `format!` and `parse`.
 - `vde_words::sized` tells a size in bytes, and `vde-dates` days and times as `LC_TIME` has them.
-- If a language is chosen in the settings and the system is in another, numbers and days follow the chosen one.
-
-A share of a hundred is `{ $share }٪` in Arabic and `{ $share }%` in Polish, both without a space, and `{ $share } %` in German.
-
-## The words we use
-
-| English | Arabic | German | Polish |
-| --- | --- | --- | --- |
-| file, folder | ملف، مجلد | Datei, Ordner | plik, folder |
-| window, screen | نافذة، شاشة | Fenster, Bildschirm | okno, ekran |
-| desktop (one of several) | سطح مكتب | Arbeitsfläche | pulpit |
-| taskbar | الشريط | Leiste | panel |
-| start menu | قائمة البدء | Startmenü | menu start |
-| settings | الإعدادات | Einstellungen | ustawienia |
-| share (on a network) | مجلد مشترك | Freigabe | udział |
-| drive | قرص | Laufwerk | dysk |
-| bin | سلة المهملات | Papierkorb | kosz |
-| clipboard | الحافظة | Zwischenablage | schowek |
-| screenshot | لقطة شاشة | Bildschirmfoto | zrzut ekranu |
-| shortcut (of keys) | اختصار | Tastenkürzel | skrót |
-| password | كلمة المرور | Passwort | hasło |
-| notification | إشعار | Benachrichtigung | powiadomienie |
-| program | برنامج | Programm | program |
-| sleep, hibernate (of a computer) | سكون، إسبات | Bereitschaft, Ruhezustand | uśpienie, hibernacja |
-| touchpad | لوحة اللمس | Touchpad | touchpad |
-| night light | الإضاءة الليلية | Nachtlicht | nocne światło |
-
-German says "du" where it cannot do without, Polish and Arabic avoid the person or use the plain imperative. A button is an infinitive in German
-("Speichern"), an imperative in Polish ("Zapisz") and a noun of action in Arabic ("حفظ"). Labels have one large letter at their start, as in English,
-save for the nouns of German. Quotation marks are „…“ in German, „…” in Polish and «…» in Arabic. An ellipsis after a whole word has a space before it in German.
+- Numbers, days and money follow the region of the system. Once more than one language is offered and one is chosen that the system is not in, they
+  follow the chosen one.
 
 ## From right to left
 
@@ -108,6 +85,11 @@ editor or a picture, keeps it and only changes place.
 
 ## Another language
 
-1. Add it to `Language` in `vde-words`, with the forms of its counts, and to `LANGUAGES` in `vde-words-build`.
-2. Add `lang/<code>.ftl` to every crate that has a `lang`. `cargo nextest run -p xtask` says which messages are missing.
-3. Add `Name[<code>]` and `Comment[<code>]` to the files in `packaging`.
+1. Add it to `Language` in `vde-words`, with the forms of its counts, and to `LANGUAGES` in `vde-words-build`. Arabic, German and Polish are there.
+2. Add `lang/<code>.ftl` to every crate that has a `lang`. For Arabic, German and Polish begin with those of the history
+   (`git log --diff-filter=D -- 'crates/*/lang/*.ftl'` finds the commit that took them out). The English was reworded since they were made, so
+   each message is read anew.
+3. Add it to `Language::OFFERED`. The settings and the first start then ask for it, and `cargo nextest run -p xtask` says which messages are missing.
+   Until then a catalogue may be unfinished, and what it lacks is said in English. The page "Region" of the settings is called "Language and region" again.
+4. Add `Name[<code>]` and `Comment[<code>]` to the files in `packaging`, and its emoji with `cargo xtask emoji`.
+5. Look at it in every program: German is often a third longer than English.

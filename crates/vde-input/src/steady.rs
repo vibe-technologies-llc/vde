@@ -1,5 +1,7 @@
 use std::{collections::HashMap, time::Duration};
 
+use vde_core::Modifiers;
+
 const HELD_WITH_OTHERS: [u16; 8] = [29, 42, 54, 56, 97, 100, 125, 126];
 const SUPERS: [u16; 2] = [125, 126];
 
@@ -14,6 +16,12 @@ pub struct Ways {
 pub struct Struck {
     pub code: u16,
     pub is_pressed: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Stuck {
+    pub once: Modifiers,
+    pub until_struck_again: Modifiers,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,10 +51,6 @@ pub struct Steady {
     waiting: Vec<Waiting>,
     let_go_at: HashMap<u16, Duration>,
     ignored: Vec<u16>,
-}
-
-pub fn is_held_with_others(code: u16) -> bool {
-    HELD_WITH_OTHERS.contains(&code)
 }
 
 impl Struck {
@@ -89,6 +93,20 @@ impl Steady {
             ways: self.ways,
             ..Self::default()
         };
+    }
+
+    pub fn stuck(&self) -> Stuck {
+        self.held.iter().fold(Stuck::default(), |mut stuck, held| {
+            let modifier = modifier_of(held.code);
+
+            match held.sticks {
+                Sticks::WhileItIsHeld { .. } => {}
+                Sticks::UntilTheNextKey { .. } => stuck.once |= modifier,
+                Sticks::UntilItIsStruckAgain => stuck.until_struck_again |= modifier,
+            }
+
+            stuck
+        })
     }
 
     pub fn due(&self) -> Option<Duration> {
@@ -281,11 +299,27 @@ impl Steady {
     }
 }
 
+pub fn is_held_with_others(code: u16) -> bool {
+    HELD_WITH_OTHERS.contains(&code)
+}
+
+const fn modifier_of(code: u16) -> Modifiers {
+    match code {
+        42 | 54 => Modifiers::SHIFT,
+        29 | 97 => Modifiers::CONTROL,
+        56 | 100 => Modifiers::ALT,
+        125 | 126 => Modifiers::SUPER,
+        _ => Modifiers::NONE,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
 
-    use super::{Steady, Struck, Ways};
+    use vde_core::Modifiers;
+
+    use super::{Steady, Struck, Stuck, Ways};
 
     const CTRL: u16 = 29;
     const SHIFT: u16 = 42;
@@ -331,6 +365,39 @@ mod tests {
                 Duration::from_millis(milliseconds),
             )
             .len()
+    }
+
+    #[test]
+    fn what_sticks_is_known_from_when_it_is_let_go_until_it_is_spent() {
+        let mut steady = steady(STICKING);
+
+        typed(&mut steady, &[(SHIFT, 1)]);
+
+        assert_eq!(steady.stuck(), Stuck::default());
+
+        typed(&mut steady, &[(SHIFT, 0), (CTRL, 1), (CTRL, 0)]);
+
+        assert_eq!(
+            steady.stuck(),
+            Stuck {
+                once: Modifiers::SHIFT | Modifiers::CONTROL,
+                until_struck_again: Modifiers::NONE,
+            }
+        );
+
+        typed(&mut steady, &[(CTRL, 1), (CTRL, 0), (A, 1), (A, 0)]);
+
+        assert_eq!(
+            steady.stuck(),
+            Stuck {
+                once: Modifiers::NONE,
+                until_struck_again: Modifiers::CONTROL,
+            }
+        );
+
+        steady.behaves(Ways::default());
+
+        assert_eq!(steady.stuck(), Stuck::default());
     }
 
     #[test]

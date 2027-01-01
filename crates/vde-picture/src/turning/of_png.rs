@@ -121,21 +121,20 @@ impl Stored {
     }
 
     pub(crate) fn cut(&self, part: Rect) -> Self {
-        let pixel = self.colour.samples() * self.depth as usize / 8;
-        let line = self.size.width as usize * pixel;
-        let (left, wide) = (
-            part.origin.x as usize * pixel,
-            part.size.width as usize * pixel,
-        );
+        let bits = self.colour.samples() * self.depth as usize;
+        let (wide, tall) = (self.size.width as usize, self.size.height as usize);
 
-        let raw = self
-            .raw
-            .chunks(line)
-            .skip(part.origin.y as usize)
-            .take(part.size.height as usize)
-            .flat_map(|row| &row[left..left + wide])
-            .copied()
-            .collect();
+        let raw = if bits < 8 {
+            let apart = unpacked(&self.raw, wide, tall, bits);
+
+            packed(
+                &cut_from(&apart, wide, 1, part),
+                part.size.width as usize,
+                bits,
+            )
+        } else {
+            cut_from(&self.raw, wide, bits / 8, part)
+        };
 
         Self {
             size: part.size,
@@ -477,6 +476,20 @@ fn laid<const N: usize>(raw: &[u8], wide: usize, turn: Turn) -> Vec<u8> {
 
     turn.lay(raw.as_chunks::<N>().0, wide, laid.as_chunks_mut::<N>().0);
     laid
+}
+
+fn cut_from(raw: &[u8], wide: usize, pixel: usize, part: Rect) -> Vec<u8> {
+    let (left, taken) = (
+        part.origin.x as usize * pixel,
+        part.size.width as usize * pixel,
+    );
+
+    raw.chunks(wide * pixel)
+        .skip(part.origin.y as usize)
+        .take(part.size.height as usize)
+        .flat_map(|row| &row[left..left + taken])
+        .copied()
+        .collect()
 }
 
 fn unpacked(raw: &[u8], wide: usize, tall: usize, bits: usize) -> Vec<u8> {

@@ -1,10 +1,11 @@
 use std::{fs::File, os::unix::fs::FileExt, time::Duration};
 
-use vde_core::{Pixels, Rect, Size};
-use vde_input::{Input, Keys};
+use vde_core::{Modifiers, Pixels, Rect, Size};
+use vde_input::{Input, Keys, Stuck};
 use vde_protocol::client::{
     vde_lookout_v1::VdeLookoutV1,
     vde_shell_v1::VdeShellV1,
+    vde_stuck_keys_v1::{self, VdeStuckKeysV1},
     vde_window_v1::{self, State, VdeWindowV1},
     vde_windows_seen_v1::{self, VdeWindowsSeenV1},
     vde_windows_v1::{self, VdeWindowsV1},
@@ -67,6 +68,25 @@ impl Told {
 }
 
 delegate_noop!(Heard: XdgSystemBellV1);
+
+impl Dispatch<VdeStuckKeysV1, ()> for Heard {
+    fn event(
+        heard: &mut Self,
+        _: &VdeStuckKeysV1,
+        event: vde_stuck_keys_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let vde_stuck_keys_v1::Event::Stuck {
+            once,
+            until_struck_again,
+        } = event
+        {
+            heard.told_stuck.push((once, until_struck_again));
+        }
+    }
+}
 
 impl Dispatch<VdeWindowsV1, ()> for Heard {
     fn event(
@@ -782,6 +802,46 @@ fn a_window_is_put_on_half_of_the_screen_and_fills_it_by_the_panel() {
     desk.talk(&mut panel);
 
     assert_eq!(placement(&desk), Placement::Tiled(Tile::RIGHT));
+}
+
+#[test]
+fn a_panel_hears_which_keys_stick_only_when_that_changes() {
+    let stuck = Stuck {
+        once: Modifiers::SHIFT,
+        until_struck_again: Modifiers::CONTROL,
+    };
+
+    let mut desk = Desk::new();
+
+    let mut panel = watching(&mut desk);
+
+    let windows_told = panel.heard.news;
+
+    panel
+        .global::<VdeShellV1>()
+        .get_stuck_keys(&panel.handle, ());
+    desk.talk(&mut panel);
+
+    assert_eq!(panel.heard.told_stuck, []);
+
+    desk.shell.tell_what_sticks(stuck);
+    desk.shell.tell_what_sticks(stuck);
+    desk.talk(&mut panel);
+
+    assert_eq!(panel.heard.told_stuck, [(1, 4)]);
+
+    panel
+        .global::<VdeShellV1>()
+        .get_stuck_keys(&panel.handle, ());
+    desk.talk(&mut panel);
+
+    assert_eq!(panel.heard.told_stuck, [(1, 4), (1, 4)]);
+
+    desk.shell.tell_what_sticks(Stuck::default());
+    desk.talk(&mut panel);
+
+    assert_eq!(panel.heard.told_stuck[2..], [(0, 0), (0, 0)]);
+    assert_eq!(panel.heard.news, windows_told);
 }
 
 #[test]

@@ -353,7 +353,11 @@ mod tests {
 
         search.learn(Learned::Ends(Leaving::ALL.to_vec()));
         search.learn(Learned::Settings(Arc::new(vec![
-            setting("Panel", "Hide by itself", "It comes back at the edge"),
+            setting(
+                "Panel",
+                "Hide automatically",
+                "Move the pointer to the screen edge to show it",
+            ),
             setting("Mouse and touchpad", "Speed", "How far the pointer goes"),
         ])));
         search.seek(typed.to_owned(), |_| {});
@@ -383,7 +387,7 @@ mod tests {
 
         search.learn(Learned::MaySwitchPerson(true));
 
-        for typed in ["switch", "switch person", "switch user"] {
+        for typed in ["switch", "change user", "switch user"] {
             assert!(found(&mut search, typed), "{typed}");
         }
     }
@@ -431,7 +435,7 @@ mod tests {
 
     #[test]
     fn a_single_setting_is_found_beside_the_pages() {
-        let found = done_by("hide itself");
+        let found = done_by("hide automatically");
 
         assert!(matches!(&found[..], [Does::ShowsASetting(setting)] if setting.page == "Panel"));
         assert!(done_by("bluetooth").contains(&Does::OpensAPage(Page::Bluetooth)));

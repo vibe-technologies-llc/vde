@@ -127,5 +127,5 @@ fn what_is_named_for_nothing_and_what_cannot_be_believed_is_said() {
     };
 
     assert!(warning.starts_with("every power is kept from all but VDE's own"));
-    assert!(warning.contains(&format!("{file} is no file of rules")));
+    assert!(warning.contains(&format!("{file} is not a valid rules file")));
 }

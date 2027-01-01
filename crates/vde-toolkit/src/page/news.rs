@@ -14,9 +14,9 @@ use crate::{
 };
 
 pub const CARD_WIDE: f32 = 360.0;
-pub const LEVEL_WIDE: f32 = 340.0;
+pub const LEVEL_WIDE: f32 = 232.0;
 
-const LEVEL_TALL: f32 = 42.0;
+const LEVEL_TALL: f32 = 36.0;
 const WAITING_TALL: f32 = 30.0;
 const CAPTION_CARD: f32 = 36.0;
 const CAPTION_BARE: f32 = 26.0;
@@ -900,8 +900,8 @@ impl<M: Clone> Pen<'_, '_, M> {
         self.on.fill(rect, paper.card, radius);
         self.on.border(rect, paper.edge, radius, thin);
 
-        let (around, apart) = (self.on.of(13.0), self.on.of(10.0));
-        let (side, told) = (self.on.of(18.0), self.on.of(34.0));
+        let (around, apart) = (self.on.of(12.0), self.on.of(9.0));
+        let (side, told) = (self.on.of(16.0), self.on.of(34.0));
 
         let sign = Rect {
             x: rect.x + around,
@@ -930,7 +930,7 @@ impl<M: Clone> Pen<'_, '_, M> {
         };
 
         self.on
-            .icon_within(sign, 18.0, level.icon, wear.text, paper.card);
+            .icon_within(sign, 16.0, level.icon, wear.text, paper.card);
         self.on.fill(track, paper.lifted, track.height / 2.0);
 
         if level.percent > 0 {

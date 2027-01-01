@@ -128,11 +128,11 @@ mod tests {
 
         assert_eq!(
             times.read_line(Some(at("2026-08-14T09:14:00Z"))),
-            "Read today at 09:14"
+            "Last read today at 09:14"
         );
         assert_eq!(times.when(at("2026-08-13T16:30:00Z")), "yesterday at 16:30");
         assert_eq!(times.day(at("2026-07-06T16:30:00Z")), "6 Jul");
         assert_eq!(times.day(at("2025-01-03T16:30:00Z")), "3 Jan 2025");
-        assert_eq!(times.read_line(None), "Not read yet");
+        assert_eq!(times.read_line(None), "Never read");
     }
 }

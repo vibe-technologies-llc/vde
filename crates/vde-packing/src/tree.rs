@@ -39,6 +39,7 @@ const ONLY_BENEATH: ResolveFlags = ResolveFlags::BENEATH.union(ResolveFlags::NO_
 pub struct Limits {
     pub most_entries: u64,
     pub longest_names: u64,
+    pub most_measured: u64,
     pub keeps_free: u64,
     pub free_share: u64,
 }
@@ -104,6 +105,7 @@ impl Default for Limits {
         Self {
             most_entries: 1_000_000,
             longest_names: 256 << 20,
+            most_measured: 64 << 30,
             keeps_free: 256 << 20,
             free_share: 20,
         }

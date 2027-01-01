@@ -1489,11 +1489,11 @@ mod tests {
 
         assert_eq!(sent.len(), 2);
         assert_eq!(sent[0].replaces_id, 0);
-        assert_eq!(sent[0].summary, "Battery is low");
+        assert_eq!(sent[0].summary, "Battery low");
         assert_eq!(sent[0].urgency, 1);
         assert_eq!(sent[0].timeout, -1);
         assert_eq!(sent[1].replaces_id, 1);
-        assert_eq!(sent[1].summary, "Battery is very low");
+        assert_eq!(sent[1].summary, "Battery very low");
         assert_eq!(sent[1].urgency, 2);
         assert_eq!(sent[1].timeout, 0);
         assert_eq!(*closed.lock(), [1]);

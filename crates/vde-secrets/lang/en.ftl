@@ -6,3 +6,7 @@ would-be-called = “{ $from }” will be renamed to “{ $to }”.
 is-empty = “{ $ring }” is empty.
 goes-with-all-in-it = “{ $ring }” and everything in it will be permanently deleted.
 remove = Delete
+program-would-make-it-the-usual = An app wants to change the default keyring
+named-would-make-it-the-usual = { $name } wants to change the default keyring
+new-passwords-go-into = New passwords will be saved in “{ $ring }”.
+make-it-the-usual = Make default

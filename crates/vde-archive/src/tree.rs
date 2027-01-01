@@ -40,6 +40,7 @@ pub struct Node {
     pub path: PathBuf,
     pub parent: Option<usize>,
     pub children: Vec<usize>,
+    pub sort: Sort,
     pub is_folder: bool,
     pub is_program: bool,
     pub is_locked: bool,
@@ -104,6 +105,18 @@ impl Default for ArchiveTree {
 impl Warnings {
     pub fn is_empty(&self) -> bool {
         self.loose_count.is_none() && self.growth_times.is_none() && self.programs.is_empty()
+    }
+}
+
+impl Summary {
+    fn count_of(&mut self, kind: FileKind) -> &mut u64 {
+        match kind {
+            FileKind::Photo => &mut self.photos,
+            FileKind::Film => &mut self.films,
+            FileKind::Music => &mut self.music,
+            FileKind::Document => &mut self.documents,
+            _ => &mut self.other,
+        }
     }
 }
 
@@ -338,50 +351,40 @@ impl ArchiveTree {
             let part = part.to_string_lossy().into_owned();
 
             if let Some(&existing) = self.lookup.get(&key) {
-                if is_last {
-                    let node = self.node_mut(existing);
+                if !is_last || is_folder {
+                    self.becomes_a_folder(existing);
+                }
 
-                    node.changed = entry.changed;
-                    node.is_locked |= entry.is_locked;
+                if is_last {
+                    self.is_listed_again(existing, &entry);
                 }
 
                 parent = Some(existing);
                 continue;
             }
 
-            let node_is_folder = !is_last || is_folder;
+            let sort = if is_last { entry.sort } else { Sort::Folder };
+            let node_is_folder = sort == Sort::Folder;
             let is_program = !node_is_folder && is_program_name(&part, entry.runs);
-
-            let kind = if node_is_folder {
-                FileKind::Folder
-            } else if is_program {
-                FileKind::Program
-            } else {
-                classify_file(&part)
-            };
             let id = self.nodes.len();
-            let size = if is_last && !node_is_folder {
-                entry.size
-            } else {
-                0
-            };
 
             Rc::make_mut(&mut self.nodes).push(Rc::new(Node {
                 id,
-                name: part.clone(),
                 folded: part.to_lowercase(),
                 path: built.clone(),
                 parent,
                 children: Vec::new(),
+                sort,
                 is_folder: node_is_folder,
                 is_program,
                 is_locked: is_last && entry.is_locked,
-                kind,
-                size,
+                kind: kind_of(&part, node_is_folder, is_program),
+                size: if node_is_folder { 0 } else { entry.size },
                 changed: is_last.then_some(entry.changed).flatten(),
                 file_count: u64::from(!node_is_folder),
                 expanded: false,
                 tick: Ticked::No,
+                name: part,
             }));
             self.lookup.insert(key, id);
 
@@ -392,44 +395,121 @@ impl ArchiveTree {
             }
 
             if !node_is_folder {
-                self.summary.file_count += 1;
-                self.summary.unpacked_bytes = self.summary.unpacked_bytes.saturating_add(size);
-
-                if entry.is_locked {
-                    self.summary.has_locked_entries = true;
-                }
+                self.count_in(id);
 
                 if is_program {
-                    self.summary.program_names.push(part.clone());
-                }
-
-                match kind {
-                    FileKind::Photo => {
-                        self.summary.photos += 1;
-
-                        if self.summary.photo_paths.len() < 4 {
-                            self.summary.photo_paths.push(built.clone());
-                        }
-                    }
-
-                    FileKind::Film => self.summary.films += 1,
-                    FileKind::Music => self.summary.music += 1,
-                    FileKind::Document => self.summary.documents += 1,
-                    _ => self.summary.other += 1,
-                }
-
-                let mut ancestor = parent;
-
-                while let Some(up) = ancestor {
-                    let node = self.node_mut(up);
-
-                    node.size = node.size.saturating_add(size);
-                    node.file_count += 1;
-                    ancestor = node.parent;
+                    self.names_a_program(id);
                 }
             }
 
             parent = Some(id);
+        }
+    }
+
+    fn becomes_a_folder(&mut self, id: usize) {
+        if self.nodes[id].is_folder {
+            return;
+        }
+
+        self.count_out(id);
+
+        let node = self.node_mut(id);
+
+        node.sort = Sort::Folder;
+        node.is_folder = true;
+        node.is_program = false;
+        node.kind = FileKind::Folder;
+        node.size = 0;
+        node.file_count = 0;
+    }
+
+    fn is_listed_again(&mut self, id: usize, entry: &Listed) {
+        let known = &self.nodes[id];
+        let was_a_program = known.is_program;
+        let is_unpacked_instead = match known.sort {
+            Sort::Folder => false,
+            Sort::File => entry.sort == Sort::File,
+            Sort::Link => matches!(entry.sort, Sort::File | Sort::Link),
+            Sort::Other => true,
+        };
+
+        if is_unpacked_instead {
+            let is_program = was_a_program || is_program_name(&known.name, entry.runs);
+            let kind = kind_of(&known.name, false, is_program);
+
+            self.count_out(id);
+
+            let node = self.node_mut(id);
+
+            node.sort = entry.sort;
+            node.is_program = is_program;
+            node.kind = kind;
+            node.size = entry.size;
+            self.count_in(id);
+
+            if is_program && !was_a_program {
+                self.names_a_program(id);
+            }
+        }
+
+        let is_still_a_folder = self.nodes[id].is_folder && entry.sort == Sort::Folder;
+        let node = self.node_mut(id);
+
+        node.is_locked |= entry.is_locked;
+
+        if is_unpacked_instead || is_still_a_folder {
+            node.changed = entry.changed;
+        }
+
+        self.summary.has_locked_entries |= entry.is_locked && entry.sort != Sort::Folder;
+    }
+
+    fn names_a_program(&mut self, id: usize) {
+        self.summary.program_names.push(self.nodes[id].name.clone());
+    }
+
+    fn count_in(&mut self, id: usize) {
+        const MOST_PHOTOS: usize = 4;
+
+        let node = &self.nodes[id];
+        let (kind, size, parent) = (node.kind, node.size, node.parent);
+
+        self.summary.file_count += 1;
+        self.summary.unpacked_bytes = self.summary.unpacked_bytes.saturating_add(size);
+        self.summary.has_locked_entries |= node.is_locked;
+        *self.summary.count_of(kind) += 1;
+
+        if kind == FileKind::Photo && self.summary.photo_paths.len() < MOST_PHOTOS {
+            self.summary.photo_paths.push(node.path.clone());
+        }
+
+        self.tell_those_above(parent, |above| {
+            above.size = above.size.saturating_add(size);
+            above.file_count += 1;
+        });
+    }
+
+    fn count_out(&mut self, id: usize) {
+        let node = &self.nodes[id];
+        let (kind, size, parent) = (node.kind, node.size, node.parent);
+
+        self.summary.file_count -= 1;
+        self.summary.unpacked_bytes = self.summary.unpacked_bytes.saturating_sub(size);
+        *self.summary.count_of(kind) -= 1;
+        self.summary.photo_paths.retain(|path| *path != node.path);
+
+        self.tell_those_above(parent, |above| {
+            above.size = above.size.saturating_sub(size);
+            above.file_count -= 1;
+        });
+    }
+
+    fn tell_those_above(&mut self, mut above: Option<usize>, tell: impl Fn(&mut Node)) {
+        while let Some(id) = above {
+            let node = self.node_mut(id);
+
+            tell(node);
+            above = node.parent;
         }
     }
 
@@ -558,6 +638,16 @@ pub fn is_program_name(name: &str, runs: bool) -> bool {
     }
 
     extension_of(name).is_some_and(|ext| EXTENSIONS.contains(&ext.as_str()))
+}
+
+fn kind_of(name: &str, is_folder: bool, is_program: bool) -> FileKind {
+    if is_folder {
+        FileKind::Folder
+    } else if is_program {
+        FileKind::Program
+    } else {
+        classify_file(name)
+    }
 }
 
 pub fn classify_file(name: &str) -> FileKind {

@@ -65,6 +65,7 @@ mod shm;
 mod sight;
 mod snapping;
 mod springs;
+mod sticking;
 mod styles;
 mod surface;
 mod switching;
@@ -242,6 +243,7 @@ use self::{
     seat::Seat,
     sessions::Sessions,
     snapping::{Indicator, Landing},
+    sticking::Sticking,
     surface::{Change, Part, Queued, Region, Role, Surface},
     switching::Switching,
     tablets::Tablets,
@@ -376,6 +378,7 @@ pub struct Shell {
     foreign_managers: Vec<ForeignManager>,
     parts: Vec<ShellPart>,
     watchers: Vec<Watcher>,
+    sticking: Sticking,
     pagers: Vec<Pager>,
     inhibitors: Vec<Inhibitor>,
     bared: Vec<WindowId>,
@@ -490,6 +493,7 @@ impl Shell {
         const MANNERS: u32 = 1;
         const SCALES: u32 = 1;
         const PARTS: u32 = 1;
+        const SHELL: u32 = 2;
         const IDLE: u32 = 2;
         const INHIBITS: u32 = 1;
         const LOCKS: u32 = 1;
@@ -544,7 +548,7 @@ impl Shell {
         offering.offer::<ZwlrOutputManagerV1>(&handle, HEADS);
         offering.offer::<ZwlrOutputPowerManagerV1>(&handle, INHIBITS);
         offering.offer::<ZwlrGammaControlManagerV1>(&handle, INHIBITS);
-        offering.offer::<VdeShellV1>(&handle, PARTS);
+        offering.offer::<VdeShellV1>(&handle, SHELL);
         offering.offer::<VdeAskingV1>(&handle, PARTS);
         offering.offer::<VdeFilmFramesV1>(&handle, PARTS);
         offering.offer::<VdeLookoutV1>(&handle, PARTS);
@@ -582,6 +586,7 @@ impl Shell {
             foreign_managers: Vec::new(),
             parts: Vec::new(),
             watchers: Vec::new(),
+            sticking: Sticking::default(),
             pagers: Vec::new(),
             inhibitors: Vec::new(),
             bared: Vec::new(),

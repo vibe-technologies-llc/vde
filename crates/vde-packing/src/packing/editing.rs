@@ -37,7 +37,7 @@ use crate::{
     tree::{LeftOut, MOST_MEMORY, PIECE},
     unpacking::{Owner, Reading, opened, told_of, unsqueezed},
     watching::{Followed, Watching},
-    zipped::{Zipped, end_of_the_directory, prove_the_password, zip_fault},
+    zipped::{self, prove_the_password, zip_fault},
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -675,25 +675,12 @@ fn kept_as_it_was(made: &File, before: &fs::Metadata, owner: Option<Owner>) -> i
     made.sync_all()
 }
 
-fn edit_zip(job: &EditJob<'_>, mut file: File, made: File, supply: &mut Fed<'_>) -> Result<()> {
+fn edit_zip(job: &EditJob<'_>, file: File, made: File, supply: &mut Fed<'_>) -> Result<()> {
     const MARKED_AS_UTF8: u16 = 1 << 11;
 
     let (archive, to, plan, reading) = (job.archive, job.to, job.plan, job.reading);
 
-    let entries = end_of_the_directory(&mut file)
-        .and_then(|entries| file.seek(io::SeekFrom::Start(0)).map(|_| entries))
-        .map_err(|source| Error::read(archive, source))?;
-
-    if entries.is_some_and(|entries| entries > reading.limits.most_entries) {
-        return Err(Error::TooMany {
-            path: archive.to_path_buf(),
-            most: reading.limits.most_entries,
-        });
-    }
-
-    let mut src: Zipped =
-        ZipArchive::new(BufReader::new(Followed::stoppable(file, reading.watching)))
-            .map_err(|source| zip_fault(archive, source))?;
+    let mut src = zipped::opened(archive, file, reading)?;
     let mut members = Vec::new();
     let mut is_locked = false;
 

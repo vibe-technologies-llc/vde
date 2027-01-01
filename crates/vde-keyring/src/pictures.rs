@@ -631,31 +631,9 @@ fn every_state_is_drawn_to_look_at_while_its_text_is_large() {
 
 #[test]
 #[ignore = "needs a GPU"]
-fn every_state_is_drawn_to_look_at_while_it_speaks_german() {
+fn every_state_is_drawn_to_look_at_while_it_runs_from_right_to_left() {
     drawn(Look {
-        name: "german",
-        appearance: Appearance::Dark,
-        text: 1.0,
-        language: Language::German,
-    });
-}
-
-#[test]
-#[ignore = "needs a GPU"]
-fn every_state_is_drawn_to_look_at_while_it_speaks_polish() {
-    drawn(Look {
-        name: "polish",
-        appearance: Appearance::Dark,
-        text: 1.0,
-        language: Language::Polish,
-    });
-}
-
-#[test]
-#[ignore = "needs a GPU"]
-fn every_state_is_drawn_to_look_at_while_it_speaks_arabic() {
-    drawn(Look {
-        name: "arabic",
+        name: "right-to-left",
         appearance: Appearance::Dark,
         text: 1.0,
         language: Language::Arabic,

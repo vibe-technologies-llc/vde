@@ -80,8 +80,10 @@ pub struct Knob {
 
 impl Rate {
     pub const fn a_second(self) -> u32 {
-        match (self.count + self.seconds / 2).checked_div(self.seconds) {
-            Some(a_second) => a_second,
+        let (count, seconds) = (self.count as u64, self.seconds as u64);
+
+        match (count + seconds / 2).checked_div(seconds) {
+            Some(a_second) => a_second as u32,
             None => 0,
         }
     }
@@ -344,6 +346,20 @@ mod tests {
                 rate: Rate { count, seconds: 1 },
             })
         );
+    }
+
+    #[test]
+    fn a_rate_is_rounded_to_whole_pictures_however_large_its_numbers_are() {
+        for (count, seconds, a_second) in [
+            (30_000, 1001, 30),
+            (u32::MAX, 1, u32::MAX),
+            (u32::MAX, u32::MAX, 1),
+            (u32::MAX, 2, 1 << 31),
+            (1, u32::MAX, 0),
+            (30, 0, 0),
+        ] {
+            assert_eq!(Rate { count, seconds }.a_second(), a_second);
+        }
     }
 
     #[test]

@@ -71,7 +71,7 @@ impl Stage<'_> {
             (500.0 * scale) as i32,
         );
 
-        if matches!(self.look.name, "dark" | "light" | "arabic") {
+        if matches!(self.look.name, "dark" | "light" | "right-to-left") {
             self.snap(
                 "05-new-archive",
                 demo_new_archive_app(),
@@ -125,8 +125,7 @@ fn every_state_is_drawn_to_look_at() {
         look("dark", Appearance::Dark, 1.0, Language::English),
         look("light", Appearance::Light, 1.0, Language::English),
         look("large", Appearance::Dark, 1.5, Language::English),
-        look("german", Appearance::Dark, 1.0, Language::German),
-        look("arabic", Appearance::Dark, 1.0, Language::Arabic),
+        look("right-to-left", Appearance::Dark, 1.0, Language::Arabic),
     ] {
         vde_words::settle(Some(look.language));
 

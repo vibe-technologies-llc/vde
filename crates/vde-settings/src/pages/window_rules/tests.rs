@@ -370,14 +370,15 @@ fn a_rule_says_what_it_does_in_one_line_in_the_order_of_the_design() {
 
     assert_eq!(
         said,
-        "Stays on top · Desktop 3 · On LG 27GP850 (DP-1) · Right half · At 320, 140 · 1200 × 800 · \
-         In the background · Not in the taskbar · Not in Alt+Tab · No title bar · See-through 85 % · \
-         70 % while unused · No animations · Never comes forward by itself · Gets all keys · \
-         Keeps the screen awake · Black in screenshots · No variable refresh · Tearing allowed"
+        "Always on top · Desktop 3 · On LG 27GP850 (DP-1) · Right half · At 320, 140 · 1200 × 800 · \
+         Opens in background · Hidden from taskbar · Hidden from Alt+Tab · No title bar · \
+         Opacity 85 % · 70 % when inactive · No animations · Cannot steal focus · \
+         Captures all shortcuts · Keeps screen on · Hidden from screenshots · VRR off · \
+         Tearing allowed"
     );
     assert_eq!(
         says::sentence(&six_rules()[0].ruled, &screens()),
-        "Opens on desktop 3 · In the background"
+        "Opens on desktop 3 · Opens in background"
     );
     assert_eq!(says::screen_of("DP-9", &screens()), "DP-9, not connected");
     assert_eq!(says::screen_of("DP-9", &[]), "DP-9");
@@ -849,8 +850,7 @@ fn the_page_of_the_window_rules_is_drawn_in_every_state() {
         ("dark", Appearance::Dark, Language::English, 1060),
         ("light", Appearance::Light, Language::English, 1060),
         ("narrow", Appearance::Dark, Language::English, 640),
-        ("arabic", Appearance::Dark, Language::Arabic, 1060),
-        ("german", Appearance::Dark, Language::German, 1060),
+        ("right-to-left", Appearance::Dark, Language::Arabic, 1060),
     ] {
         let drawn = |rules: Vec<Rule>, height: u32| {
             let mut settings = with(rules);

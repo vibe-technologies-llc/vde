@@ -156,9 +156,9 @@ fn every_script_is_drawn_to_look_at_while_it_is_light() {
 
 #[test]
 #[ignore = "needs a GPU"]
-fn every_script_is_drawn_to_look_at_while_it_speaks_arabic() {
+fn every_script_is_drawn_to_look_at_while_it_runs_from_right_to_left() {
     drawn(&Look {
-        name: "arabic",
+        name: "right-to-left",
         appearance: Appearance::Dark,
         text: 1.0,
         language: Language::Arabic,

@@ -765,9 +765,9 @@ mod tests {
 
     #[test]
     fn the_page_says_what_it_cannot_do_and_shows_what_the_administrator_decided() {
-        const NO_WALL: &str = "A program without a sandbox runs as you.";
-        const FROM_NOW_ON: &str = "programs that ask from now on";
-        const NOT_BELIEVED: &str = "cannot be believed, so every power is kept from programs";
+        const NO_WALL: &str = "Apps outside a sandbox run with your user rights.";
+        const FROM_NOW_ON: &str = "the next time an app asks";
+        const NOT_BELIEVED: &str = "is not valid, so all permissions are blocked";
         const LAYERS: &str = "zwlr_layer_shell_v1";
 
         let mut settings = Settings::default();
@@ -796,13 +796,13 @@ mod tests {
 
         assert!(said(&decided).contains(NO_WALL));
         assert!(said(&decided).contains(FROM_NOW_ON));
-        assert!(said(&decided).contains("without effect: zwp_of_no_kind_v1"));
+        assert!(said(&decided).contains("have no effect: zwp_of_no_kind_v1"));
         assert!(!said(&decided).contains(NOT_BELIEVED));
         assert!(said(&mistrusted).contains(NOT_BELIEVED));
 
         assert!(matches!(
             control_of(&decided, LAYERS),
-            Setting::Told(chosen) if chosen == "Nobody"
+            Setting::Told(chosen) if chosen == "No apps"
         ));
         assert!(matches!(
             control_of(&decided, "ext_data_control_manager_v1"),
@@ -914,7 +914,7 @@ mod tests {
         );
 
         assert_eq!(rows.len(), 2 + 1 + Power::ALL.len());
-        assert!(rows[2].is_about(&["see the screen".to_owned()]));
+        assert!(rows[2].is_about(&["screen".to_owned()]));
         assert!(
             rows[3..]
                 .iter()
@@ -1042,7 +1042,7 @@ mod tests {
         assert!(rows[2].is_about(&["set by".to_owned()]));
         assert!(!rows[3].is_about(&["set by".to_owned()]));
         assert!(rows[2].is_about(&["bar".to_owned(), "desktops".to_owned()]));
-        assert!(rows[3].is_about(&["bar".to_owned(), "lie over".to_owned()]));
+        assert!(rows[3].is_about(&["bar".to_owned(), "above other windows".to_owned()]));
 
         saying_of(BAR, Power::Overlay, None).make(&mut settings);
         saying_of(BAR, Power::Desktops, None).make(&mut settings);

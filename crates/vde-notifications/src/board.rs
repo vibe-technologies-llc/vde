@@ -52,6 +52,12 @@ pub enum Said {
 
 type Tells = Box<dyn Fn() + Send>;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sort {
+    Notices,
+    Levels,
+}
+
 #[derive(Clone, Debug)]
 pub struct Seen {
     pub notice: Notice,
@@ -78,7 +84,7 @@ struct Pinned {
     is_filled: bool,
     last: u32,
     is_lost: bool,
-    tells: Option<Tells>,
+    tells: [Option<Tells>; 2],
 }
 
 pub struct Board {
@@ -112,6 +118,15 @@ fn due(
     }
 
     (expired, next)
+}
+
+impl Sort {
+    const fn holds(self, notice: &Notice) -> bool {
+        match self {
+            Self::Notices => !notice.is_a_level,
+            Self::Levels => notice.is_a_level,
+        }
+    }
 }
 
 impl Shown {
@@ -199,7 +214,7 @@ impl Pinned {
         let Self { notices, held, .. } = self;
 
         for shown in notices {
-            let waits_to_be_seen = is_unseen && !shown.notice.is_a_level();
+            let waits_to_be_seen = is_unseen && !shown.notice.is_a_level;
 
             if waits_to_be_seen || held.contains(&shown.notice.id) {
                 shown.rest(now);
@@ -251,7 +266,7 @@ impl Board {
                 is_filled: false,
                 last: 0,
                 is_lost: false,
-                tells: None,
+                tells: [None, None],
             }),
             is_changed: Condvar::new(),
             clock: Condvar::new(),
@@ -623,13 +638,14 @@ impl Board {
         }
     }
 
-    pub fn shown(&self) -> Vec<Seen> {
+    pub fn shown(&self, sort: Sort) -> Vec<Seen> {
         let now = Instant::now();
 
         self.pinned
             .lock()
             .notices
             .iter()
+            .filter(|shown| sort.holds(&shown.notice))
             .map(|shown| Seen {
                 notice: shown.notice.clone(),
                 left: shown.left(),
@@ -686,8 +702,8 @@ impl Board {
         self.pinned.lock().missed.len()
     }
 
-    pub fn tells(&self, tells: impl Fn() + Send + 'static) {
-        self.pinned.lock().tells = Some(Box::new(tells));
+    pub fn tells(&self, sort: Sort, tells: impl Fn() + Send + 'static) {
+        self.pinned.lock().tells[sort as usize] = Some(Box::new(tells));
     }
 
     pub fn is_lost(&self) {
@@ -696,12 +712,12 @@ impl Board {
         self.clock.notify_all();
     }
 
-    pub fn wait_for_a_notice(&self) -> Result<()> {
+    pub fn wait_for(&self, sort: Sort) -> Result<()> {
         let mut pinned = self.pinned.lock();
 
-        pinned.tells = None;
+        pinned.tells[sort as usize] = None;
 
-        while pinned.notices.is_empty() && !pinned.is_lost {
+        while !pinned.is_lost && !pinned.notices.iter().any(|shown| sort.holds(&shown.notice)) {
             self.is_changed.wait(&mut pinned);
         }
 
@@ -756,7 +772,7 @@ impl Board {
     }
 
     fn tell(&self, pinned: &Pinned) {
-        if let Some(tells) = &pinned.tells {
+        for tells in pinned.tells.iter().flatten() {
             tells();
         }
 
@@ -784,7 +800,7 @@ mod tests {
     use vde_core::{Pixels, Size};
     use vde_toolkit::Left;
 
-    use super::{Board, MOST, Said, Why, due, ends_at};
+    use super::{Board, MOST, Said, Sort, Why, due, ends_at};
     use crate::{
         error::Error,
         notice::{Notice, Share, Urgency},
@@ -865,7 +881,7 @@ mod tests {
         let second = board.pin(notice("Second"), 0, Some(now + lasts));
         let left = |id| {
             board
-                .shown()
+                .shown(Sort::Notices)
                 .into_iter()
                 .find(|seen| seen.notice.id == id)
                 .and_then(|seen| seen.left)
@@ -899,12 +915,13 @@ mod tests {
         let level = Notice {
             is_passing: true,
             share: Some(Share::of(40)),
+            is_a_level: true,
             ..notice("Loudness")
         };
         let rests = |board: &Board| -> Vec<bool> {
-            board
-                .shown()
-                .iter()
+            [Sort::Notices, Sort::Levels]
+                .into_iter()
+                .flat_map(|sort| board.shown(sort))
                 .map(|seen| matches!(seen.left, Some(Left::Rests(_))))
                 .collect()
         };
@@ -1284,12 +1301,12 @@ mod tests {
 
         board.pin(notice("First"), 0, None);
 
-        assert!(board.wait_for_a_notice().is_ok());
+        assert!(board.wait_for(Sort::Notices).is_ok());
 
         board.is_lost();
 
         assert!(matches!(
-            board.wait_for_a_notice(),
+            board.wait_for(Sort::Notices),
             Err(Error::CompositorGone)
         ));
     }

@@ -770,11 +770,17 @@ fn listed_alone(
     reading: &Reading,
     each: &mut dyn FnMut(Listed) -> bool,
 ) -> Result<()> {
+    const HONEST_GROWTH: u64 = 32;
+
     let metadata = file.metadata().ok();
     let changed = metadata.as_ref().map(MetadataExt::mtime);
     let packed_size = metadata.as_ref().map(fs::Metadata::len);
     let name = name_without_ending(path.file_name().unwrap_or_default());
-    let mut source = unsqueezed(path, file, kind, reading.watching)?;
+    let most = packed_size
+        .unwrap_or_default()
+        .saturating_mul(HONEST_GROWTH)
+        .max(reading.limits.most_measured);
+    let mut source = unsqueezed(path, file, kind, reading.watching)?.take(most);
     let size =
         io::copy(&mut source, &mut io::sink()).map_err(|source| Error::damaged(path, source))?;
 

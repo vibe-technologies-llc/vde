@@ -508,7 +508,7 @@ impl Sheet {
                 .to_string_lossy()
                 .into_owned(),
             None if self.number > 1 => words::new_text_numbered(self.number),
-            None => words::new_text().to_owned(),
+            None => words::untitled().to_owned(),
         }
     }
 
@@ -534,7 +534,7 @@ impl Sheet {
 
 impl Editor {
     pub fn opening(paths: Vec<PathBuf>) -> Self {
-        let tab = tab_called(words::new_text());
+        let tab = tab_called(words::untitled());
         let tabs = Tabs::with(tab);
         let choice = config::Editor::default();
 

@@ -5,6 +5,7 @@ use std::{
         fd::AsFd,
         unix::{fs::FileExt, net::UnixStream},
     },
+    rc::Rc,
     time::{Duration, Instant},
 };
 
@@ -196,6 +197,21 @@ fn a_picture_the_camera_shows_is_taken_and_its_buffer_given_back() {
     assert_eq!(word(&exchange, 0), 1);
     assert_eq!(word(&exchange, 4), 0);
     assert_eq!(word(&record, 0), 3);
+}
+
+#[test]
+fn what_lies_beside_a_picture_is_passed_over_however_long_it_is_said_to_be() {
+    let (ours, _theirs) = UnixStream::pair().unwrap();
+    let mut sink = Sink::over(ours, "vde-camera", 7, vec![mode(Packing::Yuy2)], &Unmapped).unwrap();
+
+    sink.memory.insert(1, Rc::new(blank(4096)));
+
+    let said = ints(&[1, 0, 1024, 2, 1, u32::MAX, 3, 12, 1, 1, 0, 1, 0, 64]);
+    let buffer = sink
+        .buffer(&mut Pod::Struct(said).into_reader().unwrap())
+        .unwrap();
+
+    assert_eq!(buffer.chunk, (1 << 32) + 16);
 }
 
 struct Watched {

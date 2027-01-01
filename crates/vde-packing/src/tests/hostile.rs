@@ -384,6 +384,75 @@ fn a_zip_that_counts_one_entry_here_and_more_elsewhere_is_stopped_too() {
 }
 
 #[test]
+fn a_zip_whose_last_end_is_made_up_is_stopped_by_the_entries_of_the_end_before_it() {
+    let scratch = Scratch::new("made-up-end");
+    let few = Reading {
+        limits: Limits {
+            most_entries: 3,
+            ..Limits::default()
+        },
+        ..Reading::default()
+    };
+    let with_a_made_up_end = |names: &[&str]| {
+        let entries: Vec<_> = names
+            .iter()
+            .map(|name| InZip::stored(name.as_bytes(), b"1"))
+            .collect();
+        let mut bytes = zip_of(&entries);
+
+        let mut end = bytes[bytes.len() - 22..].to_vec();
+
+        end[8..12].copy_from_slice(&[1, 0, 1, 0]);
+        end[16..20].copy_from_slice(&[0xff, 0xff, 0xff, 0x7f]);
+        bytes.extend(end);
+        bytes
+    };
+
+    for names in [["a", "b", "c", "d"], ["a", "a", "a", "a"]] {
+        let archive = scratch.written("many.zip", &with_a_made_up_end(&names));
+        let listed = list(&archive, &few);
+
+        assert!(
+            matches!(listed, Err(Error::TooMany { most: 3, .. })),
+            "{listed:?}"
+        );
+    }
+
+    let archive = scratch.written("few.zip", &with_a_made_up_end(&["a", "b", "c"]));
+
+    assert_eq!(list(&archive, &few).unwrap().len(), 3);
+}
+
+#[test]
+fn a_single_file_that_grows_beyond_measure_is_not_measured_to_its_end() {
+    const WHOLE: usize = 4_000_000;
+
+    let scratch = Scratch::new("measured");
+    let archive = scratch.written("a.gz", &gzipped(&vec![0; WHOLE]));
+    let packed = fs::metadata(&archive).unwrap().len();
+    let measured = |most_measured| {
+        let limits = Limits {
+            most_measured,
+            ..Limits::default()
+        };
+
+        list(
+            &archive,
+            &Reading {
+                limits,
+                ..Reading::default()
+            },
+        )
+        .unwrap()[0]
+            .size
+    };
+
+    assert_eq!(measured(0), packed * 32);
+    assert_eq!(measured(1_000_000), 1_000_000);
+    assert_eq!(measured(u64::MAX), WHOLE as u64);
+}
+
+#[test]
 fn unpacking_stops_before_the_drive_runs_full() {
     let scratch = Scratch::new("full");
     let keeps_it_all = Limits {

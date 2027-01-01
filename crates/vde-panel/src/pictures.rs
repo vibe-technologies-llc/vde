@@ -8,7 +8,7 @@ use vde_connections::{
     joining::{Field, Told},
     network::{self, Air, Ending as Joined},
 };
-use vde_core::{Edge, Picture, Pixels, Secret, Size};
+use vde_core::{Edge, Modifiers, Picture, Pixels, Secret, Size};
 use vde_picture::write_a_png;
 use vde_programs::{Entry, Group, Kind};
 use vde_search::{Ending, Learned, OwnFile};
@@ -22,7 +22,7 @@ use vde_toolkit::{
     config::{Part, Settings, Shows, StartPlace},
     render::Renderer,
     theme::Appearance,
-    wayland::{Bearing, Pointed, PointerButton},
+    wayland::{Bearing, Pointed, PointerButton, StuckKeys},
     widgets::Icon,
 };
 use vde_words::{Language, common};
@@ -458,6 +458,11 @@ impl Stage<'_> {
         points(&mut bar, middle(start));
         self.takes("arranging-dragging", &mut bar);
 
+        let beside = bar.lies_at(arranging::name_of(Part::Clipboard)).unwrap();
+
+        points(&mut bar, middle(beside));
+        self.takes("arranging-dragged-off", &mut bar);
+
         let mut bar = self.bar(Settings {
             panel: vde_toolkit::config::Panel {
                 parts: Vec::new(),
@@ -490,6 +495,17 @@ impl Stage<'_> {
             button: PointerButton::Right,
         });
         self.takes("menu", &mut bar);
+    }
+
+    fn takes_what_sticks(&self) {
+        let mut bar = self.bar(self.settings());
+
+        bar.says(Message::Stuck(StuckKeys {
+            once: Modifiers::CONTROL | Modifiers::SHIFT,
+            until_struck_again: Modifiers::SUPER,
+        }));
+        bar.waits(Duration::from_secs(1));
+        self.takes("sticks", &mut bar);
     }
 
     fn takes_the_shelf(&self) {
@@ -664,7 +680,12 @@ fn the_taskbar_is_drawn_in_every_look() {
     for (name, appearance, language, edge) in [
         ("dark", Appearance::Dark, Language::English, Edge::Bottom),
         ("light", Appearance::Light, Language::English, Edge::Bottom),
-        ("arabic", Appearance::Dark, Language::Arabic, Edge::Bottom),
+        (
+            "right-to-left",
+            Appearance::Dark,
+            Language::Arabic,
+            Edge::Bottom,
+        ),
         ("upright", Appearance::Dark, Language::English, Edge::Left),
     ] {
         let stage = Stage {
@@ -679,6 +700,7 @@ fn the_taskbar_is_drawn_in_every_look() {
         };
 
         stage.takes_the_menu();
+        stage.takes_what_sticks();
         stage.takes_the_shelf();
         stage.takes_the_arranging();
     }
@@ -734,7 +756,7 @@ fn the_windows_of_a_button_are_drawn_in_every_look() {
             48,
         ),
         (
-            "arabic",
+            "right-to-left",
             Appearance::Dark,
             Language::Arabic,
             Edge::Bottom,
@@ -750,7 +772,7 @@ fn the_windows_of_a_button_are_drawn_in_every_look() {
         (
             "upright-light",
             Appearance::Light,
-            Language::Arabic,
+            Language::English,
             Edge::Right,
             48,
         ),
@@ -804,18 +826,6 @@ fn letters(bar: &mut Offscreen<Panel>, language: Language) {
         tickets,
         train,
     ] = match language {
-        Language::German => [
-            "Parley",
-            "Mira",
-            "Kommst du heute Abend noch zum Hafen?",
-            "Mira antworten",
-            "Energie",
-            "Akku fast leer",
-            "Schließ den Computer an.",
-            "Mail",
-            "Fahrkarten",
-            "Dein Zug fährt um 18:04.",
-        ],
         Language::Arabic => [
             "محادثة",
             "ميرا",
@@ -874,8 +884,7 @@ fn the_notification_centre_is_drawn_in_every_look() {
     for (name, appearance, language) in [
         ("dark", Appearance::Dark, Language::English),
         ("light", Appearance::Light, Language::English),
-        ("german", Appearance::Dark, Language::German),
-        ("arabic", Appearance::Dark, Language::Arabic),
+        ("right-to-left", Appearance::Dark, Language::Arabic),
     ] {
         let stage = Stage {
             renderer: &renderer,
@@ -917,7 +926,6 @@ fn the_notification_centre_is_drawn_in_every_look() {
         bar.says(Message::Missed(missed::Asked::Write(
             3,
             match language {
-                Language::German => "Bin unterwegs",
                 Language::Arabic => "أنا في الطريق",
                 _ => "On my way",
             }
@@ -1022,8 +1030,7 @@ fn the_card_of_the_network_is_drawn_in_every_look() {
     for (look, appearance, language) in [
         ("dark", Appearance::Dark, Language::English),
         ("light", Appearance::Light, Language::English),
-        ("german", Appearance::Dark, Language::German),
-        ("arabic", Appearance::Dark, Language::Arabic),
+        ("right-to-left", Appearance::Dark, Language::Arabic),
     ] {
         let settings = Settings {
             appearance,
@@ -1132,9 +1139,7 @@ fn the_ways_of_leaving_with_another_person_are_drawn_in_every_look() {
     for (name, appearance, language) in [
         ("dark", Appearance::Dark, Language::English),
         ("light", Appearance::Light, Language::English),
-        ("german", Appearance::Dark, Language::German),
-        ("polish", Appearance::Dark, Language::Polish),
-        ("arabic", Appearance::Dark, Language::Arabic),
+        ("right-to-left", Appearance::Dark, Language::Arabic),
     ] {
         let stage = Stage {
             renderer: &renderer,
@@ -1185,8 +1190,7 @@ fn what_goes_on_and_what_is_plugged_in_are_drawn_in_every_look() {
     for (name, appearance, language) in [
         ("dark", Appearance::Dark, Language::English),
         ("light", Appearance::Light, Language::English),
-        ("german", Appearance::Dark, Language::German),
-        ("arabic", Appearance::Dark, Language::Arabic),
+        ("right-to-left", Appearance::Dark, Language::Arabic),
     ] {
         let stage = Stage {
             renderer: &renderer,
@@ -1257,8 +1261,7 @@ fn the_start_is_drawn_in_every_state() {
     for (name, appearance, language) in [
         ("dark", Appearance::Dark, Language::English),
         ("light", Appearance::Light, Language::English),
-        ("german", Appearance::Dark, Language::German),
-        ("arabic", Appearance::Dark, Language::Arabic),
+        ("right-to-left", Appearance::Dark, Language::Arabic),
     ] {
         let stage = Stage {
             renderer: &renderer,
@@ -1425,8 +1428,7 @@ fn the_quick_settings_are_drawn_with_a_network_and_music() {
     for (name, appearance, language) in [
         ("dark", Appearance::Dark, Language::English),
         ("light", Appearance::Light, Language::English),
-        ("german", Appearance::Dark, Language::German),
-        ("arabic", Appearance::Dark, Language::Arabic),
+        ("right-to-left", Appearance::Dark, Language::Arabic),
     ] {
         let stage = Stage {
             renderer: &renderer,

@@ -1341,9 +1341,9 @@ mod tests {
                 "Zoe Adams",
                 "Administrator",
                 "Password",
-                "Delete their files too",
-                "Remove this person",
-                "Add a person",
+                "Delete files too",
+                "Remove user",
+                "Add user",
             ]
         );
 
@@ -1519,7 +1519,7 @@ mod tests {
 
         let question = page.removal(1001).unwrap();
 
-        assert!(question.about.contains("stay"));
+        assert!(question.about.contains("files are kept"));
         assert!(matches!(
             question.means,
             crate::Message::People(Asked::Remove(1001, false))
@@ -1570,7 +1570,7 @@ mod tests {
 
     #[test]
     fn who_logs_in_by_themselves_is_chosen_from_those_who_can_and_only_where_that_is_ours_to_do() {
-        let row_name = "Log in without a password";
+        let row_name = "Automatic login";
         let chosen = |by_itself: Option<ByItself>| {
             let mut people = page(Some(everybody(true)));
 
@@ -1608,7 +1608,7 @@ mod tests {
                 offered: offered.clone(),
             }))
             .as_deref(),
-            Some("Nobody")
+            Some("Off")
         );
         assert_eq!(
             chosen(Some(ByItself {

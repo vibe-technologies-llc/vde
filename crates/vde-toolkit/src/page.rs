@@ -255,6 +255,7 @@ pub enum Deed<M> {
         list: u64,
         at: usize,
         grabs: Option<Rect>,
+        name: Option<Rect>,
     },
     Widen(Widening<M>),
     Card {
@@ -288,6 +289,22 @@ pub enum Deed<M> {
     },
     Nothing,
     GoAlongTheTabs,
+}
+
+impl<M> Deed<M> {
+    fn named_at(self, place: Rect) -> Self {
+        match self {
+            Self::Pick {
+                list, at, grabs, ..
+            } => Self::Pick {
+                list,
+                at,
+                grabs,
+                name: Some(place),
+            },
+            deed => deed,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -915,11 +932,8 @@ impl<M: Clone> Page<M> {
         Some((target.who, rect))
     }
 
-    pub fn place_in_the_order(&self, who: u64, (x, y): (f32, f32)) -> usize {
-        let group = self
-            .of(who)
-            .and_then(|target| target.among)
-            .map(|among| among.group);
+    pub fn place_in_the_order(&self, who: u64, among: Option<Among>, (x, y): (f32, f32)) -> usize {
+        let group = among.map(|among| among.group);
         let beside: Vec<&Target<M>> = self
             .targets
             .iter()
@@ -1750,6 +1764,7 @@ impl<M: Clone> Pen<'_, '_, M> {
                 list,
                 at,
                 grabs: None,
+                name: None,
             };
         }
 
@@ -2234,7 +2249,15 @@ impl<M: Clone> Pen<'_, '_, M> {
     fn draw_cell(&mut self, cell: &Cell<M>, rect: Rect, who: u64) {
         let wear = *self.on.wear;
         let radius = self.on.of(RADIUS + 3.0);
-        let deed = self.deed_of(cell.means.as_ref(), cell.menu.as_ref());
+        let from_the_top = self.on.of(BETWEEN) + self.on.of(cell.side);
+        let name = Rect {
+            y: rect.y + from_the_top,
+            height: (rect.height - from_the_top).max(0.0),
+            ..rect
+        };
+        let deed = self
+            .deed_of(cell.means.as_ref(), cell.menu.as_ref())
+            .named_at(name);
 
         if self.is_seen(rect) {
             let is_pointed = !matches!(deed, Deed::Nothing) && self.is_pointed(rect);
@@ -4647,10 +4670,11 @@ mod tests {
         let first = who_of_an_area("One");
 
         let at = |rows: f32| (row.x + 1.0, row.y + rows * row.height);
+        let among = page.of(first).unwrap().among;
 
-        assert_eq!(page.place_in_the_order(first, at(0.4)), 0);
-        assert_eq!(page.place_in_the_order(first, at(1.6)), 1);
-        assert_eq!(page.place_in_the_order(first, at(2.6)), 2);
+        assert_eq!(page.place_in_the_order(first, among, at(0.4)), 0);
+        assert_eq!(page.place_in_the_order(first, among, at(1.6)), 1);
+        assert_eq!(page.place_in_the_order(first, among, at(2.6)), 2);
     }
 
     #[test]

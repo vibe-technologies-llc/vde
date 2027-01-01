@@ -63,8 +63,9 @@ impl Kept {
         if self.samples.is_empty() {
             let began = now.saturating_sub(samples.len() / CHANNELS);
 
-            self.samples
-                .resize(began.saturating_sub(taken) * CHANNELS, 0.0);
+            let silence = began.saturating_sub(taken) * CHANNELS;
+
+            self.samples.resize(silence.min(most), 0.0);
         }
 
         self.samples.extend(samples);
@@ -247,7 +248,7 @@ mod tests {
         time::{Duration, Instant},
     };
 
-    use super::{CHANNELS, Desk, Kept, Microphones, OF_A_PACKET, WAITS_FOR_LATE_ONES};
+    use super::{CHANNELS, Desk, Kept, Microphones, OF_A_PACKET, RATE, WAITS_FOR_LATE_ONES};
     use crate::writer::Said;
 
     #[test]
@@ -295,6 +296,24 @@ mod tests {
         assert_eq!(kept.samples.len(), 110 * CHANNELS);
         assert_eq!(kept.samples[199], 0.0);
         assert_eq!(kept.samples[200], 1.0);
+    }
+
+    #[test]
+    fn silence_after_a_long_stall_is_never_made_for_the_whole_time() {
+        const AN_HOUR: usize = 3600 * RATE;
+
+        let mut kept = Kept::default();
+
+        kept.hears(&[1.0; 20], AN_HOUR, 0);
+
+        let (silence, heard) = kept
+            .samples
+            .make_contiguous()
+            .split_at(WAITS_FOR_LATE_ONES * CHANNELS - 20);
+
+        assert!(silence.iter().all(|sample| *sample == 0.0));
+        assert_eq!(heard, [1.0; 20]);
+        assert!(kept.samples.capacity() < 8 * WAITS_FOR_LATE_ONES * CHANNELS);
     }
 
     #[test]

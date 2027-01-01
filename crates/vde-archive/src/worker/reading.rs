@@ -167,8 +167,7 @@ pub fn load_preview(
                 most,
                 most,
             )
-            .into_iter()
-            .next()
+            .pop()
             .map(|(_, bytes)| bytes)
         };
 

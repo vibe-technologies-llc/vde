@@ -54,9 +54,7 @@ fn the_lock_that_offers_another_person_is_drawn() {
     for (look, appearance, language) in [
         ("dark", Appearance::Dark, Language::English),
         ("light", Appearance::Light, Language::English),
-        ("german", Appearance::Dark, Language::German),
-        ("polish", Appearance::Dark, Language::Polish),
-        ("arabic", Appearance::Dark, Language::Arabic),
+        ("right-to-left", Appearance::Dark, Language::Arabic),
     ] {
         let settings = Settings {
             appearance,
@@ -90,11 +88,10 @@ fn the_lock_that_offers_another_person_is_drawn() {
     }
 }
 
-const LOOKS: [(&str, Appearance, Language); 4] = [
+const LOOKS: [(&str, Appearance, Language); 3] = [
     ("dark", Appearance::Dark, Language::English),
     ("light", Appearance::Light, Language::English),
-    ("german", Appearance::Dark, Language::German),
-    ("arabic", Appearance::Dark, Language::Arabic),
+    ("right-to-left", Appearance::Dark, Language::Arabic),
 ];
 
 fn drawn(states: &[(&str, Vec<Message>)]) {

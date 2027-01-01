@@ -17,24 +17,29 @@ fn told() -> Vec<(PathBuf, Vec<(String, Catalogue)>)> {
 }
 
 #[test]
-fn every_crate_that_speaks_does_so_in_every_language() {
+fn every_crate_that_speaks_does_so_in_each_language_that_is_offered() {
     let known: BTreeSet<&str> = Language::ALL.map(Language::code).into();
+    let offered: BTreeSet<&str> = Language::OFFERED.map(Language::code).into();
 
     for (folder, catalogues) in told() {
         let spoken: BTreeSet<&str> = catalogues.iter().map(|(language, _)| &**language).collect();
 
-        assert_eq!(spoken, known, "{}", folder.display());
+        assert!(spoken.is_superset(&offered), "{}", folder.display());
+        assert!(spoken.is_subset(&known), "{}", folder.display());
     }
 }
 
 #[test]
-fn no_message_waits_for_its_translation() {
+fn no_message_waits_for_its_translation_into_a_language_that_is_offered() {
     let mut missing = Vec::new();
 
     for (folder, catalogues) in told() {
         let (_, source) = &catalogues[0];
+        let offered = catalogues[1..]
+            .iter()
+            .filter(|(language, _)| Language::coded(language).is_some_and(Language::is_offered));
 
-        for (language, catalogue) in &catalogues[1..] {
+        for (language, catalogue) in offered {
             let translated: BTreeSet<&str> = catalogue.names().collect();
 
             missing.extend(

@@ -548,7 +548,7 @@ pub fn asked(files: &Files) -> Option<Leaf<Message>> {
 mod tests {
     use std::{ffi::OsStr, path::PathBuf, sync::Arc, time::Duration};
 
-    use vde_toolkit::{App, Desk, Pick, config::Arranged};
+    use vde_toolkit::{App, Desk, Pick, Zoom, config::Arranged};
     use vde_work::{Choosing, Folder, Rule, Sort, Trouble, Wanted};
 
     use super::Choice;
@@ -632,14 +632,16 @@ mod tests {
             &mut Desk::default(),
         );
 
-        assert!(row(&files) < usual);
+        let of_the_dialog = row(&files);
+
+        assert!(of_the_dialog < usual);
 
         files.update(
-            Message::Arrange(Arranging::Size(usual + 6)),
+            Message::Arrange(Arranging::Zoom(Zoom::By(1))),
             &mut Desk::default(),
         );
 
-        assert_eq!(row(&files), usual + 6);
+        assert!(row(&files) > of_the_dialog);
         assert_eq!(files.by.icon_in_a_row(), usual);
     }
 

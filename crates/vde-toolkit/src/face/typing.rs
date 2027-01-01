@@ -26,6 +26,7 @@ impl<A: App> Face<A> {
         self.is_stale = true;
 
         self.rests_at = None;
+        self.names_next = None;
 
         if self.strike(event, now) {
             return;

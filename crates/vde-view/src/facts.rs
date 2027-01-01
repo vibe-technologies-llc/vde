@@ -136,7 +136,10 @@ mod tests {
                 .collect::<Vec<_>>()
         };
 
-        assert_eq!(names(&shot, Some((3, 2))), ["Taken", "Size", "Exposure"]);
+        assert_eq!(
+            names(&shot, Some((3, 2))),
+            ["Date taken", "Size", "Exposure"]
+        );
         assert!(names(&Shot::default(), None).is_empty());
     }
 }

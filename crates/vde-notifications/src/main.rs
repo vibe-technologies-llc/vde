@@ -3,6 +3,7 @@ mod cards;
 mod chime;
 mod error;
 mod fetching;
+mod levels;
 mod notice;
 mod picture;
 mod service;
@@ -26,7 +27,7 @@ use vde_toolkit::{
 use vde_words::common;
 
 use crate::{
-    board::{Board, Why},
+    board::{Board, Sort, Why},
     cards::{Draft, Looked},
     error::Result,
 };
@@ -112,7 +113,10 @@ impl Notifications {
             .map(|notice| notice.id)
             .chain(typed_into)
             .chain(self.lifted)
-            .chain(cards::waiting(&self.board.shown(), self.at_most))
+            .chain(cards::waiting(
+                &self.board.shown(Sort::Notices),
+                self.at_most,
+            ))
             .collect();
 
         self.board.rests(&ids);
@@ -171,7 +175,7 @@ impl App for Notifications {
     fn begin(&mut self, desk: &mut Desk<Message>) {
         let post = desk.post();
 
-        self.board.tells(move || {
+        self.board.tells(Sort::Notices, move || {
             post.send(Message::Changed);
         });
         self.board.rests(&[]);
@@ -210,7 +214,7 @@ impl App for Notifications {
             } else {
                 GrowsFrom::Below
             },
-            all: cards::elements(&self.board.shown(), &looked),
+            all: cards::elements(&self.board.shown(Sort::Notices), &looked),
         })
     }
 
@@ -296,7 +300,7 @@ impl App for Notifications {
 
         self.rest_what_is_looked_at(desk);
 
-        if self.board.notices().is_empty() {
+        if self.board.shown(Sort::Notices).is_empty() {
             desk.close();
         }
     }
@@ -347,6 +351,16 @@ fn see_what_the_screen_shows(board: &Arc<Board>) {
     }
 }
 
+fn show_the_levels(board: &Arc<Board>) {
+    let board = Arc::clone(board);
+
+    thread::spawn(move || {
+        if let Err(error) = levels::shown(&board) {
+            eprintln!("vde-notifications: volume and brightness are not shown: {error}");
+        }
+    });
+}
+
 fn show_the_settings() {
     thread::spawn(|| {
         let Some(mut settings) = vde_programs::own("vde-settings") else {
@@ -392,9 +406,10 @@ fn done() -> Result<()> {
     let _idle = see_to_who_is_here(&board);
 
     see_what_the_screen_shows(&board);
+    show_the_levels(&board);
 
     loop {
-        board.wait_for_a_notice()?;
+        board.wait_for(Sort::Notices)?;
         ready.run(Notifications::new(Arc::clone(&board), &ready.settings()))?;
     }
 }

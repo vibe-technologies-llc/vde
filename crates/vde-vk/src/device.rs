@@ -1,5 +1,6 @@
 use std::{
     ffi::CStr,
+    iter,
     os::fd::{FromRawFd, OwnedFd},
     rc::Rc,
 };
@@ -353,11 +354,11 @@ impl Device {
             return Err(films_nothing());
         }
 
-        let families = families_of(loaded, physical);
-        let (family, _) = (0..)
-            .zip(&families)
-            .find(|(_, told)| told.queue_flags.contains(vk::QueueFlags::VIDEO_ENCODE_KHR))
-            .ok_or_else(films_nothing)?;
+        let family = family_that_films(
+            &families_of(loaded, physical),
+            can_write_planes(loaded, physical),
+        )
+        .ok_or_else(films_nothing)?;
 
         Self::opened(
             loaded,
@@ -429,10 +430,7 @@ impl Device {
             extensions.push(Extension::ExternalSemaphore.name().as_ptr());
         }
 
-        let writes_planes = films.is_some()
-            || unsafe { loaded.raw.get_physical_device_features(physical) }
-                .shader_storage_image_extended_formats
-                == vk::TRUE;
+        let writes_planes = can_write_planes(loaded, physical);
         let more = vk::PhysicalDeviceFeatures::default()
             .shader_storage_image_extended_formats(writes_planes);
 
@@ -443,9 +441,7 @@ impl Device {
             let mut high = vk::DeviceQueueGlobalPriorityCreateInfoKHR::default()
                 .global_priority(vk::QueueGlobalPriorityKHR::HIGH);
 
-            let mut queues: Vec<_> = [Some(family), films]
-                .into_iter()
-                .flatten()
+            let mut queues: Vec<_> = families_to_open(family, films)
                 .map(|family| {
                     vk::DeviceQueueCreateInfo::default()
                         .queue_family_index(family)
@@ -721,6 +717,24 @@ fn families_of(loaded: &Loaded, physical: vk::PhysicalDevice) -> Vec<vk::QueueFa
     }
 }
 
+fn can_write_planes(loaded: &Loaded, physical: vk::PhysicalDevice) -> bool {
+    unsafe { loaded.raw.get_physical_device_features(physical) }
+        .shader_storage_image_extended_formats
+        == vk::TRUE
+}
+
+fn family_that_films(families: &[vk::QueueFamilyProperties], writes_planes: bool) -> Option<u32> {
+    (0..)
+        .zip(families)
+        .find(|(_, told)| told.queue_flags.contains(vk::QueueFlags::VIDEO_ENCODE_KHR))
+        .map(|(family, _)| family)
+        .filter(|_| writes_planes)
+}
+
+fn families_to_open(draws: u32, films: Option<u32>) -> impl Iterator<Item = u32> {
+    iter::once(draws).chain(films.filter(move |films| *films != draws))
+}
+
 pub(crate) fn extent_of(size: Size) -> Result<vk::Extent2D> {
     match (u32::try_from(size.width), u32::try_from(size.height)) {
         (Ok(width @ 1..), Ok(height @ 1..)) => Ok(vk::Extent2D { width, height }),
@@ -735,7 +749,29 @@ pub(crate) fn extent_of(size: Size) -> Result<vk::Extent2D> {
 mod tests {
     use ash::vk;
 
-    use super::{shares_a_memory, taken_by_both};
+    use super::{families_to_open, family_that_films, shares_a_memory, taken_by_both};
+
+    #[test]
+    fn a_family_that_draws_and_films_is_opened_once() {
+        let opened = |draws, films| families_to_open(draws, films).collect::<Vec<_>>();
+
+        assert_eq!(opened(0, Some(3)), [0, 3]);
+        assert_eq!(opened(2, Some(2)), [2]);
+        assert_eq!(opened(1, None), [1]);
+    }
+
+    #[test]
+    fn a_card_films_only_where_it_codes_and_writes_the_planes_of_a_film() {
+        let family = |flags| vk::QueueFamilyProperties::default().queue_flags(flags);
+        let draws = family(vk::QueueFlags::GRAPHICS);
+        let draws_and_codes = family(vk::QueueFlags::GRAPHICS | vk::QueueFlags::VIDEO_ENCODE_KHR);
+        let codes = family(vk::QueueFlags::VIDEO_ENCODE_KHR);
+
+        assert_eq!(family_that_films(&[draws, codes], true), Some(1));
+        assert_eq!(family_that_films(&[draws_and_codes], true), Some(0));
+        assert_eq!(family_that_films(&[draws, codes], false), None);
+        assert_eq!(family_that_films(&[draws], true), None);
+    }
 
     #[test]
     fn yuv_is_taken_in_the_layouts_that_both_its_planes_have_without_more_beside_them() {

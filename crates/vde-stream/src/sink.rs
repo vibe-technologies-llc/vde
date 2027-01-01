@@ -574,7 +574,7 @@ impl Sink {
         for _ in 0..said.number()? {
             let (_, length) = (said.number()?, said.number()?);
 
-            chunk += u64::from(length.next_multiple_of(8));
+            chunk += u64::from(length).next_multiple_of(8);
         }
 
         let blocks = said.number()?;

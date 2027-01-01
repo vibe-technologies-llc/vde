@@ -585,9 +585,9 @@ mod tests {
             Vec::new()
         };
         let title = match (controls != 0, has_screens) {
-            (true, true) => "Helping Hand wants to see your screen and control it",
-            (true, false) => "Helping Hand wants to control this computer",
-            _ => "Helping Hand wants to see your screen",
+            (true, true) => "Helping Hand wants to share and control your screen",
+            (true, false) => "Helping Hand wants to control your keyboard and mouse",
+            _ => "Helping Hand wants to share your screen",
         };
 
         Choosing {
@@ -628,9 +628,7 @@ mod tests {
             ("dark", Appearance::Dark, Language::English, 1.0),
             ("light", Appearance::Light, Language::English, 1.0),
             ("large", Appearance::Dark, Language::English, 1.5),
-            ("german", Appearance::Dark, Language::German, 1.0),
-            ("polish", Appearance::Light, Language::Polish, 1.0),
-            ("arabic", Appearance::Dark, Language::Arabic, 1.0),
+            ("right-to-left", Appearance::Dark, Language::Arabic, 1.0),
         ] {
             vde_words::settle(Some(language));
 

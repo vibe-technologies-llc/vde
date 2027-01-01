@@ -815,7 +815,7 @@ fn the_whole_page_of_a_book_is_told_with_its_sections_headings_and_what_each_set
         all.iter()
             .any(|told| told.form == Form::Switch { is_on: false })
     );
-    assert_eq!(with_the_keys(&told), ["Find a setting"]);
+    assert_eq!(with_the_keys(&told), ["Search settings"]);
 }
 
 #[test]

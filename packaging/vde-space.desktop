@@ -1,17 +1,8 @@
 [Desktop Entry]
 Type=Application
-Name=Space
-Name[ar]=المساحة
-Name[de]=Speicher
-Name[pl]=Miejsce
-GenericName=Disk Usage
-GenericName[ar]=استخدام القرص
-GenericName[de]=Speicherbelegung
-GenericName[pl]=Użycie dysku
-Comment=Shows what fills a drive or a folder
-Comment[ar]=يعرض ما يملأ قرصًا أو مجلدًا
-Comment[de]=Zeigt, was ein Laufwerk oder einen Ordner füllt
-Comment[pl]=Pokazuje, co zajmuje dysk lub folder
+Name=Disk Usage
+GenericName=Disk Usage Analyzer
+Comment=See what takes up space on a drive
 Exec=/usr/lib/vde/vde-space
 TryExec=/usr/lib/vde/vde-space
 Icon=vde-space

@@ -281,10 +281,7 @@ fn every_state_of_the_design_is_drawn_to_look_at() {
         look("dark", Appearance::Dark, 1.0, Language::English),
         look("light", Appearance::Light, 1.0, Language::English),
         look("large", Appearance::Dark, 1.5, Language::English),
-        look("german", Appearance::Dark, 1.0, Language::German),
-        look("polish", Appearance::Dark, 1.0, Language::Polish),
-        look("arabic", Appearance::Dark, 1.0, Language::Arabic),
-        look("large-german", Appearance::Dark, 1.5, Language::German),
+        look("right-to-left", Appearance::Dark, 1.0, Language::Arabic),
     ] {
         vde_words::settle(Some(look.language));
 

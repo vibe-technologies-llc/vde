@@ -56,6 +56,10 @@ pub enum Error {
         #[source]
         source: io::Error,
     },
+    #[error("{}", words::already_joined(host, share))]
+    AlreadyJoined { host: String, share: String },
+    #[error("{}", words::too_many_shares(most))]
+    TooManyShares { most: usize },
     #[error("{}", words::not_parted(path.display()))]
     NotParted {
         path: PathBuf,

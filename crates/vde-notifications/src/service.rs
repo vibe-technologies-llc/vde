@@ -90,6 +90,7 @@ struct Service {
     notifiers: Option<PathBuf>,
     sandboxes: Sandboxes,
     settings: SettingsFrom,
+    callers: Arc<Callers>,
     rings: Box<dyn Fn(Wanted) + Send + Sync>,
     fetching: Fetching,
     tickets: AtomicU64,
@@ -97,12 +98,26 @@ struct Service {
 
 struct Centre {
     board: Arc<Board>,
-    callers: Callers,
+    callers: Arc<Callers>,
 }
 
 struct Desktop {
     token: Box<dyn Fn() -> Option<String> + Send>,
     raises: Box<dyn Fn(&str) -> bool + Send>,
+}
+
+impl Callers {
+    async fn admit(&self, header: &Header<'_>, bus: &Connection) -> bool {
+        match self {
+            Self::PartsOf(session) => process_of(header, bus)
+                .await
+                .and_then(|process| Pid::from_raw(i32::try_from(process).ok()?))
+                .is_some_and(|process| session.lock().knows_the_process(process) != Kin::Stranger),
+
+            #[cfg(test)]
+            Self::Anybody => true,
+        }
+    }
 }
 
 impl Sandboxes {
@@ -263,17 +278,7 @@ impl Centre {
     }
 
     async fn admits(&self, header: &Header<'_>, bus: &Connection) -> zbus::fdo::Result<()> {
-        let is_admitted = match &self.callers {
-            Callers::PartsOf(session) => process_of(header, bus)
-                .await
-                .and_then(|process| Pid::from_raw(i32::try_from(process).ok()?))
-                .is_some_and(|process| session.lock().knows_the_process(process) != Kin::Stranger),
-
-            #[cfg(test)]
-            Callers::Anybody => true,
-        };
-
-        if is_admitted {
+        if self.callers.admit(header, bus).await {
             Ok(())
         } else {
             Err(zbus::fdo::Error::AccessDenied(
@@ -339,7 +344,8 @@ impl Service {
         let is_passing = said(&hints, "transient").unwrap_or(false);
         let share = said(&hints, "value").map(Share::of);
 
-        let answers_the_person = is_passing && share.is_some();
+        let answers_the_person =
+            is_passing && share.is_some() && self.callers.admit(&header, bus).await;
         let window_of = (!plain.has_a_default_action())
             .then(|| said::<String>(&hints, "desktop-entry"))
             .flatten()
@@ -371,6 +377,7 @@ impl Service {
             is_passing,
             came: now(),
             share,
+            is_a_level: answers_the_person,
             icon: shortened(app_icon, LONGEST_ICON),
             program: sender.clone(),
             from: caller_of(&header),
@@ -616,7 +623,7 @@ fn served_with<'a>(
     sandbox_of: fn(u32) -> Option<String>,
     looks: Looks,
 ) -> Builder<'a> {
-    let clock = Arc::clone(board);
+    let (clock, callers) = (Arc::clone(board), Arc::new(callers));
 
     thread::spawn(move || clock.keep_time());
 
@@ -631,6 +638,7 @@ fn served_with<'a>(
         notifiers,
         sandboxes: Sandboxes::told_by(sandbox_of),
         settings,
+        callers: Arc::clone(&callers),
         rings: Box::new(rings),
         fetching: Fetching::into_the(board, &looks),
         tickets: AtomicU64::new(0),
@@ -1142,7 +1150,7 @@ mod tests {
     }
 
     #[test]
-    fn no_more_senders_are_remembered_than_the_list_holds_and_it_is_not_read_anew() {
+    fn no_more_senders_are_remembered_than_the_list_holds_and_a_later_one_still_is() {
         const MOST: usize = 200;
 
         let folder = env::temp_dir().join(format!("vde-senders-{}", process::id()));
@@ -1163,10 +1171,13 @@ mod tests {
 
         assert_eq!(Notifiers::load_from(&path).all().len(), MOST);
 
-        fs::remove_file(&path).unwrap();
         sends("One more");
 
-        assert!(!path.exists());
+        let known = Notifiers::load_from(&path);
+
+        assert_eq!(known.all().len(), MOST);
+        assert!(known.contains("One more"));
+        assert!(!known.contains("Program 0"));
 
         fs::remove_dir_all(folder).unwrap();
     }
@@ -1875,6 +1886,65 @@ mod tests {
                 return header.error_name().map(ToString::to_string);
             }
         }
+    }
+
+    #[test]
+    fn only_a_part_of_the_session_shows_a_level_through_do_not_disturb() {
+        let (says, _said) = channel();
+        let board = Arc::new(Board::new(says));
+        let folder = env::current_exe()
+            .ok()
+            .and_then(|program| program.parent().map(Path::to_path_buf));
+        let session = Session::led_by(Pid::from_raw(process::id() as i32), folder);
+        let mut settings = Settings::default();
+
+        settings.notifications.is_quiet = true;
+
+        let (client, _server) = connected(
+            &board,
+            SettingsFrom::Fixed(Box::new(settings)),
+            None,
+            |_| {},
+            Callers::PartsOf(Box::new(Mutex::new(session))),
+        );
+        let mut part = Command::new("sleep").arg("30").spawn().unwrap();
+        let notifies = |caller: &str| -> u32 {
+            let said = (
+                "Loudness",
+                0_u32,
+                "audio-volume-high",
+                "Loudness",
+                "",
+                Vec::<&str>::new(),
+                HashMap::from([
+                    ("transient", Variant::from(true)),
+                    ("value", Variant::from(50_i32)),
+                ]),
+                0_i32,
+            );
+
+            asked_from(&client, caller, "Notify", &said)
+                .body()
+                .deserialize()
+                .unwrap()
+        };
+
+        notifies(":1.1");
+        notifies(":1.nobody");
+
+        assert!(board.notices().is_empty());
+
+        let of_a_part = notifies(&format!(":1.{}", part.id()));
+        let shown: Vec<(u32, bool)> = board
+            .notices()
+            .iter()
+            .map(|notice| (notice.id, notice.is_a_level))
+            .collect();
+
+        assert_eq!(shown, [(of_a_part, true)]);
+
+        part.kill().unwrap();
+        part.wait().unwrap();
     }
 
     #[test]

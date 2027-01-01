@@ -785,17 +785,14 @@ mod tests {
         let groups = rows(&app);
         let names: Vec<&str> = groups.iter().map(|(name, _)| name.as_str()).collect();
 
-        assert_eq!(
-            names,
-            ["", "For all sound", "Speakers", "Programs on their own"]
-        );
-        assert_eq!(groups[2].1[0].about, "Now 32 bit, 48 kHz");
+        assert_eq!(names, ["", "General", "Speakers", "App settings"]);
+        assert_eq!(groups[2].1[0].about, "Currently 32-bit, 48 kHz");
 
         let playing = &groups[3].1[0];
 
         assert_eq!(
             (playing.name.as_str(), playing.about.as_str()),
-            ("Music", "16 bit, 44.1 kHz, resampled to 48 kHz")
+            ("Music", "16-bit, 44.1 kHz, resampled to 48 kHz")
         );
     }
 
@@ -831,7 +828,7 @@ mod tests {
         assert_eq!(rows[0].name, "Codec");
         assert_eq!(
             rows[0].about,
-            "Now SBC. Sound stops for a moment as it changes"
+            "Currently SBC. Changing it interrupts the sound briefly"
         );
 
         let Element::Setting {
@@ -920,7 +917,7 @@ mod tests {
 
         assert_eq!(
             (program.name.as_str(), program.about.as_str()),
-            ("Music", "Not playing or recording now")
+            ("Music", "Not playing or recording")
         );
     }
 
@@ -941,7 +938,7 @@ mod tests {
 
         assert_eq!(
             rows(&app)[3].1[0].about,
-            "Recorded at 16 bit, 44.1 kHz, resampled from 48 kHz"
+            "Recording at 16-bit, 44.1 kHz, resampled from 48 kHz"
         );
 
         tuned.sounding = vec![recording, playing];
@@ -961,7 +958,7 @@ mod tests {
             let programs = &rows(&app)[3].1;
 
             assert_eq!(programs.len(), 2);
-            assert_eq!(programs[0].about, "16 bit, 44.1 kHz, resampled to 48 kHz");
+            assert_eq!(programs[0].about, "16-bit, 44.1 kHz, resampled to 48 kHz");
         }
     }
 
@@ -988,11 +985,11 @@ mod tests {
             names,
             [
                 "Music",
-                "Rate while in use",
-                "Resampling",
-                "Buffer while in use",
+                "Sample rate",
+                "Resampling quality",
+                "Buffer size",
                 "",
-                "Settings for one program"
+                "Add app"
             ]
         );
     }

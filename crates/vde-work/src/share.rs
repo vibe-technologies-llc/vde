@@ -1,7 +1,8 @@
 use std::{
     env,
     ffi::OsStr,
-    fs, io,
+    fs::{self, File},
+    io,
     net::{SocketAddr, TcpStream, ToSocketAddrs},
     os::unix::fs::DirBuilderExt,
     path::{Path, PathBuf},
@@ -9,8 +10,8 @@ use std::{
 };
 
 use rustix::{
-    fd::AsFd,
-    fs::CWD,
+    fd::{AsFd, OwnedFd},
+    fs::{CWD, FlockOperation, flock},
     mount::{
         FsMountFlags, FsOpenFlags, MountAttrFlags, MoveMountFlags, UnmountFlags, fsconfig_create,
         fsconfig_set_flag, fsconfig_set_string, fsmount, fsopen, move_mount, unmount,
@@ -22,6 +23,7 @@ use vde_core::Secret;
 use crate::{
     copying::is_a_name,
     error::{Error, Result},
+    mounts::{MOUNTED, Mounts},
 };
 
 const SHARES: &str = "/run/vde/shares";
@@ -72,18 +74,53 @@ impl ToJoin {
             source,
         };
 
+        self.finds_room(&at, person, &what_is_mounted()?)?;
+
+        let share = self.opened_for(person).map_err(refused)?;
+        let _alone = alone_with_the_shares_of(person)?;
+
+        self.finds_room(&at, person, &what_is_mounted()?)?;
         make_folders(&at)?;
 
-        let mounted = self.mount(person, &at).map_err(refused);
+        let mounted = move_mount(
+            share.as_fd(),
+            "",
+            CWD,
+            &at,
+            MoveMountFlags::MOVE_MOUNT_F_EMPTY_PATH,
+        );
 
         if mounted.is_err() {
             clear_away(&at, person);
         }
 
-        mounted.map(|()| at)
+        mounted.map_err(|errno| refused(errno.into()))?;
+        Ok(at)
     }
 
-    fn mount(&self, person: u32, at: &Path) -> io::Result<()> {
+    fn finds_room(&self, at: &Path, person: u32, mounts: &Mounts) -> Result<()> {
+        const MOST: usize = 64;
+
+        let of_the_person = of_the_person(person);
+
+        if mounts
+            .below(&of_the_person)
+            .any(|mounted| mounted.starts_with(at))
+        {
+            return Err(Error::AlreadyJoined {
+                host: self.host.clone(),
+                share: self.share.clone(),
+            });
+        }
+
+        if mounts.below(&of_the_person).count() >= MOST {
+            return Err(Error::TooManyShares { most: MOST });
+        }
+
+        Ok(())
+    }
+
+    fn opened_for(&self, person: u32) -> io::Result<OwnedFd> {
         const PORT: u16 = 445;
 
         let bare = self.host.trim_matches(['[', ']']);
@@ -115,20 +152,11 @@ impl ToJoin {
 
         fsconfig_create(kind.as_fd())?;
 
-        let mounted = fsmount(
+        Ok(fsmount(
             kind.as_fd(),
             FsMountFlags::FSMOUNT_CLOEXEC,
             MountAttrFlags::MOUNT_ATTR_NOSUID | MountAttrFlags::MOUNT_ATTR_NODEV,
-        )?;
-
-        move_mount(
-            mounted.as_fd(),
-            "",
-            CWD,
-            at,
-            MoveMountFlags::MOVE_MOUNT_F_EMPTY_PATH,
-        )?;
-        Ok(())
+        )?)
     }
 }
 
@@ -177,7 +205,11 @@ pub(crate) fn part_with(path: &Path) -> Result<()> {
         path: path.to_path_buf(),
         source: source.into(),
     })?;
-    clear_away(path, person);
+
+    if let Ok(_alone) = alone_with_the_shares_of(person) {
+        clear_away(path, person);
+    }
+
     Ok(())
 }
 
@@ -198,6 +230,24 @@ fn the_person_who_asks() -> Result<u32> {
         .ok()
         .and_then(|person| person.parse().ok())
         .ok_or(Error::NobodyAsks)
+}
+
+fn what_is_mounted() -> Result<Mounts> {
+    let table = fs::read(MOUNTED).map_err(|source| Error::read(Path::new(MOUNTED), source))?;
+
+    Ok(Mounts::read(&String::from_utf8_lossy(&table)))
+}
+
+fn alone_with_the_shares_of(person: u32) -> Result<File> {
+    let folder = of_the_person(person);
+
+    make_folders(&folder)?;
+
+    let held = File::open(&folder).map_err(|source| Error::read(&folder, source))?;
+
+    flock(&held, FlockOperation::LockExclusive)
+        .map_err(|errno| Error::read(&folder, errno.into()))?;
+    Ok(held)
 }
 
 fn make_folders(at: &Path) -> Result<()> {
@@ -228,7 +278,7 @@ mod tests {
     use vde_core::Secret;
 
     use super::{ToJoin, is_a_share_of, said_to_the_kernel, to_mount_from};
-    use crate::Error;
+    use crate::{Error, mounts::Mounts};
 
     fn to_join(host: &str, share: &str) -> ToJoin {
         ToJoin {
@@ -289,6 +339,57 @@ mod tests {
         assert_eq!(at, PathBuf::from("/run/vde/shares/7/box/My Music"));
         assert!(is_a_share_of(&at, 7));
         assert!(!is_a_share_of(&at, 8));
+    }
+
+    fn mounted_at(places: impl IntoIterator<Item = String>) -> Mounts {
+        let table: String = places
+            .into_iter()
+            .map(|at| format!("50 22 0:44 / {at} rw - smb3 //box/a rw\n"))
+            .collect();
+
+        Mounts::read(&table)
+    }
+
+    #[test]
+    fn a_share_is_not_mounted_over_one_that_is_there() {
+        let to_join = to_join("box", "My Music");
+        let finds_room = |person: u32, mounted: &str| {
+            let at = to_join.at(person).unwrap();
+
+            to_join.finds_room(&at, person, &mounted_at([mounted.to_owned()]))
+        };
+
+        for taken in [
+            "/run/vde/shares/7/box/My\\040Music",
+            "/run/vde/shares/7/box/My\\040Music/deeper",
+        ] {
+            assert!(matches!(
+                finds_room(7, taken),
+                Err(Error::AlreadyJoined { .. })
+            ));
+            assert!(finds_room(8, taken).is_ok());
+        }
+
+        assert!(finds_room(7, "/run/vde/shares/7/box/My").is_ok());
+    }
+
+    #[test]
+    fn each_person_has_only_so_many_shares() {
+        let to_join = to_join("box", "one more");
+        let finds_room = |person: u32, count: u32| {
+            let at = to_join.at(person).unwrap();
+            let mounts =
+                mounted_at((0..count).map(|number| format!("/run/vde/shares/7/box/{number}")));
+
+            to_join.finds_room(&at, person, &mounts)
+        };
+
+        assert!(finds_room(7, 63).is_ok());
+        assert!(matches!(
+            finds_room(7, 64),
+            Err(Error::TooManyShares { most: 64 })
+        ));
+        assert!(finds_room(8, 64).is_ok());
     }
 
     #[test]

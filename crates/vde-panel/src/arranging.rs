@@ -180,9 +180,18 @@ impl Panel {
         const TALL: f32 = 72.0;
         const SIDE: f32 = 32.0;
 
+        let saved = &self.settings.panel.parts;
+        let carried = self
+            .arranging
+            .as_ref()
+            .and_then(|arranging| arranging.carried.as_ref());
+
         let off: Vec<Part> = Part::IN_ORDER
             .into_iter()
-            .filter(|part| !self.settings.panel.parts.contains(part))
+            .filter(|part| {
+                !saved.contains(part)
+                    || carried.is_some_and(|carried| !carried.parts.contains(part))
+            })
             .collect();
 
         if off.is_empty() {
@@ -634,16 +643,16 @@ mod tests {
         bar.raises_what_opens();
         bar.says(Message::Parts(Asked::Begin));
 
-        assert!(!says(&bar, "Edge of the screen"));
+        assert!(!says(&bar, "Position"));
 
         bar.says(Message::Parts(Asked::Turned(Tab::Look)));
 
-        assert!(says(&bar, "Edge of the screen"));
-        assert!(!says(&bar, "Hide by itself"));
+        assert!(says(&bar, "Position"));
+        assert!(!says(&bar, "Hide automatically"));
 
         bar.says(Message::Parts(Asked::Pressed(Part::Windows)));
 
-        assert!(says(&bar, "One button for each program"));
+        assert!(says(&bar, "Group windows by app"));
     }
 
     #[test]
@@ -691,6 +700,48 @@ mod tests {
         assert_eq!(
             bar.app().arranged_bar().parts.len(),
             Settings::default().panel.parts.len()
+        );
+        assert!(bar.raised().is_some());
+    }
+
+    #[test]
+    fn a_part_dragged_off_the_bar_is_removed_once_it_is_let_go_and_can_be_brought_back_before() {
+        let mut bar = an_arranged_bar();
+
+        let (x, y) = middle_of(&bar, Part::Time);
+        let is_on_the_bar = |bar: &Offscreen<Panel>| drawn_in_order(bar).contains(&Part::Time);
+
+        points(&mut bar, (x, y));
+        presses(&mut bar);
+        points(&mut bar, (x - 12.0, y));
+        points(&mut bar, (x - 12.0, 48.0 + 12.0));
+
+        assert!(is_on_the_bar(&bar));
+
+        points(&mut bar, (x - 12.0, 48.0 + 60.0));
+
+        assert!(!is_on_the_bar(&bar));
+        assert!(says(&bar, name_of(Part::Time)));
+
+        points(&mut bar, (x - 12.0, y));
+
+        assert!(is_on_the_bar(&bar));
+
+        points(&mut bar, (x - 12.0, 48.0 + 60.0));
+
+        assert_eq!(
+            bar.app().settings.panel.parts,
+            Settings::default().panel.parts
+        );
+
+        bar.points(Pointed::Released {
+            button: PointerButton::Left,
+        });
+
+        assert!(!is_on_the_bar(&bar));
+        assert_eq!(
+            bar.app().settings.panel.parts,
+            without(&Settings::default().panel.parts, Part::Time)
         );
         assert!(bar.raised().is_some());
     }

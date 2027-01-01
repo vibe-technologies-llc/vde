@@ -199,18 +199,31 @@ impl Service {
         aliased(&self.0, &name).map_or_else(paths::nowhere, |ring| paths::of_a_ring(&ring))
     }
 
-    async fn set_alias(&self, name: String, collection: OwnedObjectPath) -> Result<()> {
-        let ring = paths::ring_at(collection.as_str()).map(str::to_owned);
-
-        match ring {
-            Some(ring) if name == USUAL_ALIAS => {
-                Ok(self.0.does(move |safe| safe.makes_usual(&ring)).await?)
-            }
-
-            _ => Err(Refused::ZBus(zbus::Error::FDO(Box::new(
+    async fn set_alias(
+        &self,
+        name: String,
+        collection: OwnedObjectPath,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] bus: &Connection,
+    ) -> Result<()> {
+        let ring = paths::ring_at(collection.as_str())
+            .filter(|ring| name == USUAL_ALIAS && *ring != vde_vault::PASSING)
+            .map(str::to_owned);
+        let Some(ring) = ring else {
+            return Err(Refused::ZBus(zbus::Error::FDO(Box::new(
                 fdo::Error::NotSupported(format!("{name} always means the same")),
-            )))),
+            ))));
+        };
+
+        if self.0.looks(|safe| safe.usual() == Some(ring.as_str())) {
+            return Ok(());
         }
+
+        let asker = asker(&self.0, &header, bus).await;
+
+        is_let_while_it_waits(&self.0, &asker, &ring, Deed::BecomesTheUsual, bus).await?;
+
+        Ok(self.0.does(move |safe| safe.makes_usual(&ring)).await?)
     }
 
     #[zbus(property)]
@@ -374,19 +387,8 @@ impl Collection {
             return Err(fdo::Error::AccessDenied("nobody asks for it".to_owned()));
         };
         let asker = asker(&self.0, &header, bus).await;
-        let asked = Asked::default();
-        let deed = Deed::Renames(label.clone());
 
-        let is_let = self.0.is_let_reshape(&asker, &ring, deed, &asked);
-        let is_gone = async {
-            if askers::is_gone(&asker.name, bus).await.is_ok() {
-                asked.stop();
-            }
-
-            std::future::pending().await
-        };
-
-        smol::future::or(is_let, is_gone)
+        is_let_while_it_waits(&self.0, &asker, &ring, Deed::Renames(label.clone()), bus)
             .await
             .map_err(Refused::from)?;
 
@@ -711,6 +713,27 @@ impl Prompt {
         dismissed: bool,
         result: Variant<'_>,
     ) -> zbus::Result<()>;
+}
+
+async fn is_let_while_it_waits(
+    host: &Host,
+    asker: &Asker,
+    ring: &str,
+    deed: Deed,
+    bus: &Connection,
+) -> std::result::Result<(), Refusal> {
+    let asked = Asked::default();
+
+    let is_let = host.is_let_reshape(asker, ring, deed, &asked);
+    let is_gone = async {
+        if askers::is_gone(&asker.name, bus).await.is_ok() {
+            asked.stop();
+        }
+
+        std::future::pending().await
+    };
+
+    smol::future::or(is_let, is_gone).await
 }
 
 async fn answers(
@@ -1049,7 +1072,7 @@ mod tests {
         process::{self, Child, Command, Stdio},
         sync::{
             Arc,
-            atomic::{AtomicBool, Ordering},
+            atomic::{AtomicBool, AtomicUsize, Ordering},
         },
         time::Duration,
     };
@@ -1057,7 +1080,7 @@ mod tests {
     use futures_core::Stream;
     use parking_lot::Mutex;
     use vde_core::Secret;
-    use vde_shares::{Keyring, KeyringError, Login, Place, knocked};
+    use vde_shares::{Keyring, KeyringError, KeyringLine, Login, Place, knocked};
     use vde_vault::{Bytes, Item as Kept, Rule, USUAL};
     use vde_work::{Asked, Given};
     use zbus::{
@@ -1219,6 +1242,24 @@ mod tests {
         }
 
         fn for_leave(&self, _: &Wants, _: &Asked) -> Result<Option<Given>, NotAsked> {
+            Ok(None)
+        }
+
+        fn to_reshape(&self, _: &Reshaping, _: &Asked) -> Result<bool, NotAsked> {
+            Ok(false)
+        }
+    }
+
+    struct TakenBack(Arc<AtomicUsize>);
+
+    impl Asks for TakenBack {
+        fn to_open(&self, _: &str, _: &Asked) -> Result<(), NotAsked> {
+            Ok(())
+        }
+
+        fn for_leave(&self, _: &Wants, asked: &Asked) -> Result<Option<Given>, NotAsked> {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            asked.stop();
             Ok(None)
         }
 
@@ -1718,6 +1759,108 @@ mod tests {
             assert!(is_dismissed);
             assert!(Vec::<OwnedObjectPath>::try_from(result).unwrap().is_empty());
         });
+    }
+
+    #[test]
+    fn a_question_that_the_program_took_back_is_no_answer_of_the_person() {
+        let times = Arc::<AtomicUsize>::default();
+        let counted = Arc::clone(&times);
+        let served = Served::new("taken-back", move |_| Arc::new(TakenBack(counted)));
+        let bus = served.keyring.bus().clone();
+
+        opened(&served.safe);
+        kept_by_git(&served.safe, "Bank", "ada");
+
+        for time in 1..=2 {
+            block_on(async {
+                let item =
+                    OwnedObjectPath::try_from(format!("{SERVICE}/collection/{USUAL}/1")).unwrap();
+                let asked_to_unlock = asked(&bus, SERVICE, "Service.Unlock", (vec![item],)).await;
+                let (open, prompt): (Vec<OwnedObjectPath>, OwnedObjectPath) =
+                    asked_to_unlock.body().deserialize().unwrap();
+                let mut heard = MessageStream::from(&bus);
+
+                assert!(open.is_empty());
+
+                asked(&bus, prompt.as_str(), "Prompt.Prompt", ("",)).await;
+                heard_until_quiet(&mut heard).await;
+            });
+
+            assert_eq!(times.load(Ordering::Relaxed), time);
+        }
+    }
+
+    #[test]
+    fn another_keyring_becomes_the_usual_one_only_once_the_person_said_so() {
+        let answering = Arc::<Answering>::default();
+        let asks = Arc::clone(&answering);
+        let served = Served::new("usual", move |_| Arc::new(asks));
+        let bus = served.keyring.bus().clone();
+
+        opened(&served.safe);
+
+        let mine = served
+            .safe
+            .lock()
+            .adds_a_ring("Mine", false, "next to us")
+            .unwrap();
+        let becomes_usual = |ring: &str| {
+            let at = OwnedObjectPath::try_from(format!("{SERVICE}/collection/{ring}")).unwrap();
+
+            block_on(bus.call_method(
+                None::<&str>,
+                SERVICE,
+                Some("org.freedesktop.Secret.Service"),
+                "SetAlias",
+                &("default", at),
+            ))
+        };
+        let usual = || served.safe.lock().usual().map(str::to_owned);
+
+        assert!(becomes_usual(USUAL).is_ok());
+        assert!(becomes_usual(vde_vault::PASSING).is_err());
+        assert!(answering.asked.lock().is_empty());
+
+        assert!(becomes_usual(&mine).is_err());
+        assert_eq!(usual().as_deref(), Some(USUAL));
+        assert_eq!(answering.asked.lock()[0].deed, Deed::BecomesTheUsual);
+
+        answering.says_yes.store(true, Ordering::Relaxed);
+        served.safe.lock().is_gone("next to us");
+
+        assert!(becomes_usual(&mine).is_ok());
+        assert_eq!(usual(), Some(mine));
+    }
+
+    #[test]
+    fn who_connected_before_it_closed_itself_stays_on_the_same_line() {
+        static BUS: Mutex<Option<Connection>> = Mutex::new(None);
+        static OPENED: AtomicUsize = AtomicUsize::new(0);
+
+        fn opens() -> Result<Keyring, KeyringError> {
+            OPENED.fetch_add(1, Ordering::Relaxed);
+            Keyring::over(BUS.lock().clone().unwrap())
+        }
+
+        let served = Served::opening("line");
+
+        *BUS.lock() = Some(served.keyring.bus().clone());
+
+        let line = KeyringLine::opened_by(opens);
+        let place = share(Some("Music"));
+
+        line.keyring()
+            .unwrap()
+            .remember(&place, &login("media", "right"))
+            .unwrap();
+
+        let again = line.clone().keyring().unwrap();
+        let found = again.remembered(&place).unwrap().unwrap();
+
+        assert_eq!(found.login, login("media", "right"));
+        assert_eq!(OPENED.load(Ordering::Relaxed), 1);
+
+        *BUS.lock() = None;
     }
 
     #[test]

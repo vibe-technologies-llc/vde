@@ -155,7 +155,7 @@ impl Host {
         let signed_in = self.signed_in.names();
         let elsewhere = those_elsewhere(&people, &self.memory);
 
-        wire.say(&Welcome {
+        let welcome = Welcome {
             takes_a_name: may_hold_others(),
             ..welcome(
                 &people,
@@ -165,7 +165,9 @@ impl Host {
                 self.last.lock().take(),
                 &signed_in,
             )
-        })?;
+        };
+
+        wire.say(&welcome.that_fits())?;
 
         let granted_by = keeper.granted_by();
         let mut login = Login::new(

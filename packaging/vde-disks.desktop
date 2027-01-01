@@ -1,17 +1,8 @@
 [Desktop Entry]
 Type=Application
 Name=Disks
-Name[ar]=الأقراص
-Name[de]=Laufwerke
-Name[pl]=Dyski
 GenericName=Drives and Partitions
-GenericName[ar]=الأقراص والأقسام
-GenericName[de]=Laufwerke und Partitionen
-GenericName[pl]=Dyski i partycje
-Comment=Your drives, how they are doing and what is on them
-Comment[ar]=أقراصك وحالتها وما عليها
-Comment[de]=Deine Laufwerke, wie es ihnen geht und was darauf ist
-Comment[pl]=Dyski, ich stan i to, co na nich jest
+Comment=Manage drives and partitions and check their health
 Exec=/usr/lib/vde/vde-disks
 TryExec=/usr/lib/vde/vde-disks
 Icon=vde-disks

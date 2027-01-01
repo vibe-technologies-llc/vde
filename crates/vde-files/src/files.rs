@@ -59,9 +59,7 @@ pub enum Arranging {
     HiddenLast(bool),
     OnItsOwn(bool),
     Hidden(bool),
-    Previews(bool),
     As(Arranged),
-    Size(u32),
     Zoom(Zoom),
     Sidebar(Option<f32>),
     OffTheSide(String),
@@ -120,7 +118,6 @@ pub enum Message {
     Net(Net),
     Admin(Asking),
     Choose(Choice),
-    Raise(&'static str),
     Own(OwnAsked),
     Side(Siding),
     In(TabId, Box<Self>),
@@ -630,6 +627,18 @@ impl Files {
                 }
             }
 
+            Pick::Name(at) => {
+                let listing = &self.shown().listing;
+                let named = (!listing.folder.is_a_bin())
+                    .then(|| listing.chosen_paths().pop())
+                    .flatten()
+                    .filter(|_| listing.chosen.holds(at));
+
+                if let Some(path) = named {
+                    self.does(Deed::Name(Naming::Anew(path)), desk);
+                }
+            }
+
             pick => self.shown_mut().pick(&pick, Instant::now()),
         }
 
@@ -870,7 +879,6 @@ impl Files {
             Arranging::FoldersFirst(puts) => self.by.puts_folders_first = puts,
             Arranging::HiddenLast(puts) => self.by.puts_hidden_last = puts,
             Arranging::Hidden(shows) => self.by.shows_hidden = shows,
-            Arranging::Previews(shows) => self.by.shows_previews = shows,
 
             Arranging::As(arranged) => {
                 const BELOW: f32 = 14.0;
@@ -881,8 +889,6 @@ impl Files {
                     seen.comes_from = (0.0, BELOW);
                 }
             }
-
-            Arranging::Size(size) => self.keep_the_size(size),
 
             Arranging::Zoom(zoom) => {
                 self.keep_the_size(sizes::zoomed(&self.sized_as_shown(), zoom));
@@ -1352,7 +1358,6 @@ impl App for Files {
         }
 
         match name {
-            view::ARRANGING => Some(view::arranging(self)),
             choosing::SORTS => choosing::sorts(self),
             choosing::ASKED => choosing::asked(self),
             view::OPENING => Some(view::opening(self)),
@@ -1514,7 +1519,6 @@ impl App for Files {
 
             Message::Do(deed) => self.does(deed, desk),
             Message::Packs(said) => self.packs(said, desk),
-            Message::Raise(leaf) => desk.raise(leaf),
             Message::Own(asked) => self.own.update(asked, desk),
             Message::Side(siding) => self.side(siding, desk),
 
@@ -1669,11 +1673,6 @@ impl App for Files {
                 Arranging::Zoom(Zoom::Usual),
             )
             .on(control(Key::Letter('0'))),
-            Command::new(
-                Icon::Settings,
-                words::menu_how_shown(),
-                Message::Raise(view::ARRANGING),
-            ),
             Command::new(
                 Icon::Copy,
                 words::menu_copy_folder_path(),

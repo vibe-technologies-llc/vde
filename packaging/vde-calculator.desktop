@@ -1,17 +1,8 @@
 [Desktop Entry]
 Type=Application
 Name=Calculator
-Name[ar]=الآلة الحاسبة
-Name[de]=Rechner
-Name[pl]=Kalkulator
 GenericName=Calculator
-GenericName[ar]=الآلة الحاسبة
-GenericName[de]=Taschenrechner
-GenericName[pl]=Kalkulator
-Comment=Calculations as they are written, scientific and programmer functions and units
-Comment[ar]=عمليات حسابية كما تُكتب، ودوال علمية وبرمجية ووحدات
-Comment[de]=Rechnungen, wie man sie schreibt, mit Funktionen, Bits und Einheiten
-Comment[pl]=Działania zapisywane jak na kartce, funkcje, bity i jednostki
+Comment=Calculations, scientific and programmer functions and unit conversion
 Exec=/usr/lib/vde/vde-calculator
 TryExec=/usr/lib/vde/vde-calculator
 Icon=vde-calculator

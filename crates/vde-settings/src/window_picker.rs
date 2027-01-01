@@ -520,7 +520,10 @@ mod tests {
 
         let renderer = Renderer::open(None).unwrap();
 
-        for (look, language) in [("dark", Language::English), ("arabic", Language::Arabic)] {
+        for (look, language) in [
+            ("dark", Language::English),
+            ("right-to-left", Language::Arabic),
+        ] {
             let settings = Settings {
                 language: Some(language),
                 ..Settings::default()

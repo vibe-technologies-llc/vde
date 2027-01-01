@@ -335,26 +335,12 @@ pub fn fitted(whole: &Pixels, side: i32) -> Pixels {
 pub fn thumbnail_of(whole: &Pixels) -> Pixels {
     const CORNER: f32 = 10.0;
 
-    let Size { width, height } = whole.size;
-
-    let filling =
-        (SMALL.width as f32 / width as f32).max(SMALL.height as f32 / height.max(1) as f32);
-    let covering = Size {
-        width: ((width as f32 * filling).round() as i32).max(SMALL.width),
-        height: ((height as f32 * filling).round() as i32).max(SMALL.height),
-    };
-    let scaled = vde_core::scaled(whole, covering);
-    let (left, top) = (
-        (covering.width - SMALL.width) / 2,
-        (covering.height - SMALL.height) / 2,
-    );
-
+    let filling = vde_core::covering(whole, SMALL);
     let mut small = Pixels::clear(SMALL);
 
     for y in 0..SMALL.height {
         for x in 0..SMALL.width {
-            let from = ((y + top) * covering.width + x + left) as usize * Pixels::BYTES_OF_ONE;
-            let into = (y * SMALL.width + x) as usize * Pixels::BYTES_OF_ONE;
+            let at = (y * SMALL.width + x) as usize * Pixels::BYTES_OF_ONE;
 
             let aside = |at: i32, length: i32| {
                 (CORNER - (at as f32 + 0.5))
@@ -365,8 +351,8 @@ pub fn thumbnail_of(whole: &Pixels) -> Pixels {
             let covered = (CORNER + 0.5 - away).clamp(0.0, 1.0);
 
             for part in 0..Pixels::BYTES_OF_ONE {
-                small.bytes[into + part] =
-                    (f32::from(scaled.bytes[from + part]) * covered).round() as u8;
+                small.bytes[at + part] =
+                    (f32::from(filling.bytes[at + part]) * covered).round() as u8;
             }
         }
     }
@@ -748,6 +734,25 @@ mod tests {
         assert_eq!(alpha_at(0, 0), 0);
         assert_eq!(alpha_at(SMALL.width - 1, SMALL.height - 1), 0);
         assert_eq!(alpha_at(SMALL.width / 2, 0), 255);
+    }
+
+    #[test]
+    fn a_very_long_picture_shows_its_middle_without_being_made_large_as_a_whole() {
+        for (size, is_tall) in [((1, 1 << 20), true), ((1 << 20, 1), false)] {
+            let (width, height) = size;
+
+            let mut whole = Pixels::clear(Size { width, height });
+
+            let middle = whole.bytes.len() / 2;
+
+            whole.bytes[middle - 4096..middle + 4096].fill(255);
+
+            let small = thumbnail_of(&whole);
+            let of_the_middle = (SMALL.height / 2 * SMALL.width + SMALL.width / 2) as usize * 4;
+
+            assert_eq!(small.size, SMALL);
+            assert_eq!(small.bytes[of_the_middle], 255, "tall: {is_tall}");
+        }
     }
 
     #[test]

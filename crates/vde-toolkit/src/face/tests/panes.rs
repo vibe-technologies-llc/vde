@@ -225,14 +225,7 @@ fn the_lines_are_told_as_separators_and_can_be_set() {
     });
     let names: Vec<&str> = lines.iter().map(|line| line.name.as_str()).collect();
 
-    assert_eq!(
-        names,
-        [
-            "Line between the two",
-            "Line between the two",
-            "Edge of the side list"
-        ]
-    );
+    assert_eq!(names, ["Divider", "Divider", "Sidebar edge"]);
 
     let told: Vec<String> = lines
         .iter()

@@ -436,11 +436,11 @@ mod tests {
             [
                 vec![(Icon::Gauge, "Task manager", "ctrl+shift+escape".to_owned())],
                 vec![
-                    (Icon::Screen, "Show the desktop", "super+d".to_owned()),
+                    (Icon::Screen, "Show desktop", "super+d".to_owned()),
                     (Icon::Windows, "Show all windows", "super+w".to_owned()),
                 ],
                 vec![
-                    (Icon::Edit, "Edit the taskbar", String::new()),
+                    (Icon::Edit, "Edit taskbar", String::new()),
                     (Icon::Settings, "Taskbar settings", String::new()),
                 ],
             ]
@@ -459,9 +459,9 @@ mod tests {
         assert_eq!(
             texts,
             [
-                vec!["Files", "Open a terminal"],
+                vec!["Files", "Open terminal"],
                 vec!["Show all windows"],
-                vec!["Change the wallpaper", "Set up the screens", "Settings"],
+                vec!["Change wallpaper", "Display settings", "Settings"],
             ]
         );
     }

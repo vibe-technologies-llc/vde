@@ -1,17 +1,8 @@
 [Desktop Entry]
 Type=Application
 Name=Files
-Name[ar]=الملفات
-Name[de]=Dateien
-Name[pl]=Pliki
 GenericName=File Manager
-GenericName[ar]=مدير الملفات
-GenericName[de]=Dateiverwaltung
-GenericName[pl]=Menedżer plików
-Comment=Folders, drives and shares
-Comment[ar]=المجلدات والأقراص والمجلدات المشتركة
-Comment[de]=Ordner, Laufwerke und Freigaben
-Comment[pl]=Foldery, dyski i udziały
+Comment=Browse folders, drives and network shares
 Exec=/usr/lib/vde/vde-files %f
 TryExec=/usr/lib/vde/vde-files
 Icon=vde-files

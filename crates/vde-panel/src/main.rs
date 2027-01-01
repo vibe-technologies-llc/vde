@@ -59,8 +59,8 @@ use vde_toolkit::{
     sheet::Change,
     theme::Appearance,
     wayland::{
-        Bearing, Bell, Choosing, Desks, Hides, Knob, Open, OpenWindow, OpenWindows, Summons,
-        screens_here,
+        Bearing, Bell, Choosing, Desks, Hides, Knob, Open, OpenWindow, OpenWindows, StuckKeys,
+        Summons, screens_here,
     },
     widgets::{Entry, Measure},
 };
@@ -105,6 +105,7 @@ struct Panel {
     films: u32,
     remotes: u32,
     layout: u32,
+    stuck: StuckKeys,
     is_sent_elsewhere: bool,
     is_filled: bool,
     is_asked_to_stay: bool,
@@ -174,6 +175,7 @@ enum Message {
     Search,
     UseLayout(u32),
     Open(Open),
+    Stuck(StuckKeys),
     Pressed(OpenWindow),
     Peeked(Vec<String>),
     Brought(OpenWindow),
@@ -385,6 +387,7 @@ impl App for Panel {
             return;
         };
         let (of_the_clock, of_windows, of_the_crew) = (desk.post(), desk.post(), desk.post());
+        let of_the_keys = desk.post();
 
         self.seat = Some(self.crew.joined(self.on.clone(), move |message| {
             of_the_crew.send(message);
@@ -420,7 +423,10 @@ impl App for Panel {
         self.players = Some(Players::watched(move |playing| {
             of_players.send(Message::Playing(playing))
         }));
-        windows.tell(move |open| of_windows.send(Message::Open(open)));
+        windows.tell_with_the_stuck_keys(
+            move |open| of_windows.send(Message::Open(open)),
+            move |stuck| of_the_keys.send(Message::Stuck(stuck)),
+        );
 
         if self.seat.as_ref().is_some_and(Seat::is_the_first) {
             self.teeth.watch_as_default(&desk.post());
@@ -621,6 +627,7 @@ impl Panel {
             films: 0,
             remotes: 0,
             layout: 0,
+            stuck: StuckKeys::default(),
             is_sent_elsewhere: false,
             is_filled: false,
             is_asked_to_stay: false,
@@ -1300,6 +1307,7 @@ impl Panel {
                 self.look_for_the_hung();
             }
 
+            Message::Stuck(stuck) => self.stuck = stuck,
             Message::Found(Found::All(programs)) => self.start.learn(programs),
             Message::Found(Found::TaskManagers(managers)) => self.task_managers = managers,
 
@@ -2152,8 +2160,8 @@ mod tests {
 
     #[test]
     fn an_icon_is_dragged_onto_the_arrow_that_comes_for_it_and_back_out() {
-        const ARROW: &str = "Show the icons that are put away";
-        const OPEN_ARROW: &str = "Put them away again";
+        const ARROW: &str = "Show hidden icons";
+        const OPEN_ARROW: &str = "Hide icons";
 
         let mut bar = a_bar_with_three_programs();
         let at = |bar: &mut Offscreen<Panel>, (x, y)| bar.points(Pointed::Moved { x, y });
@@ -2243,7 +2251,7 @@ mod tests {
             },
         ))));
 
-        let bell = middle_of(&bar, "One notification was missed");
+        let bell = middle_of(&bar, "1 missed notification");
 
         click(&mut bar, bell);
         bar.says(Message::Missed(crate::missed::Asked::Write(

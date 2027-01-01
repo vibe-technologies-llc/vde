@@ -17,6 +17,7 @@ pub enum Pick {
     Nothing,
     Open(usize),
     OpenElsewhere(usize),
+    Name(usize),
     Letter(char),
     Out,
 }
@@ -219,7 +220,7 @@ impl Chosen {
                 return;
             }
 
-            Pick::Only(at) | Pick::Open(at) | Pick::OpenElsewhere(at) => {
+            Pick::Only(at) | Pick::Open(at) | Pick::OpenElsewhere(at) | Pick::Name(at) => {
                 *self = Self::only(*at);
             }
 

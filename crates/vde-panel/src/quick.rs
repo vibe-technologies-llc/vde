@@ -1077,7 +1077,7 @@ mod tests {
             [
                 ("Night light".to_owned(), "Off".to_owned(), false),
                 ("Do not disturb".to_owned(), "Off".to_owned(), false),
-                ("Keep the screen on".to_owned(), "Off".to_owned(), false)
+                ("Keep screen on".to_owned(), "Off".to_owned(), false)
             ]
         );
 
@@ -1092,12 +1092,7 @@ mod tests {
 
         assert_eq!(
             names(&computer),
-            [
-                "Network",
-                "Night light",
-                "Do not disturb",
-                "Keep the screen on"
-            ]
+            ["Network", "Night light", "Do not disturb", "Keep screen on"]
         );
 
         computer.network = Some(network(Link::Cut, "", Some(true)));
@@ -1106,10 +1101,10 @@ mod tests {
             names(&computer),
             [
                 "Wi-Fi",
-                "Airplane",
+                "Airplane mode",
                 "Night light",
                 "Do not disturb",
-                "Keep the screen on"
+                "Keep screen on"
             ]
         );
 
@@ -1125,10 +1120,10 @@ mod tests {
             [
                 "Wi-Fi",
                 "Bluetooth",
-                "Airplane",
+                "Airplane mode",
                 "Night light",
                 "Do not disturb",
-                "Keep the screen on"
+                "Keep screen on"
             ]
         );
     }
@@ -1237,7 +1232,7 @@ mod tests {
             told(&microphone(true, &["Chat", "Recorder"])),
             Some((
                 Icon::MicrophoneOff,
-                "Chat and 1 more cannot hear you".to_owned(),
+                "Chat and 1 other app are muted".to_owned(),
                 "Unmute".to_owned()
             ))
         );
