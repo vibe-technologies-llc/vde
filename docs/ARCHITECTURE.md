@@ -1724,6 +1724,9 @@ a session without such programs pays for a socket.
   keys back, leaving and going to another console still work. A menu's grab changes nothing.
 - **The clipboard goes both ways**, copied only when somebody pastes, and a program may read what was copied elsewhere only
   while an X11 window has the keys.
+- **A menu of X11 may take the keys, a window may not.** Steam gives its menus the keys as they open and closes them once they lose them. So only
+  a window that is not in front has them taken back, and where a menu is gone and nobody has them, which the root window is told, they go to
+  the window in front again.
 - **Things are dragged both ways**, and each side only speaks its own language. What a Wayland program drags over an X11 window is
   told to `vde-x11`, which owns the selection and speaks XDND to that window, a new place only once the last one was answered.
   Whoever drags in X11 grabs the pointer, so the pointer stays with the X server until the button is let go, and the compositor

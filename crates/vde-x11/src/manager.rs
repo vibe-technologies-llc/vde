@@ -104,6 +104,30 @@ pub struct Manager {
     tells_of_frames: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WithTheKeys {
+    TheOneInFront,
+    AMenu,
+    Another,
+    Nobody,
+}
+
+impl WithTheKeys {
+    fn gives_them_back(self, detail: NotifyDetail) -> bool {
+        match self {
+            Self::TheOneInFront | Self::AMenu => false,
+            Self::Another => detail != NotifyDetail::POINTER,
+
+            Self::Nobody => [
+                NotifyDetail::INFERIOR,
+                NotifyDetail::POINTER_ROOT,
+                NotifyDetail::NONE,
+            ]
+            .contains(&detail),
+        }
+    }
+}
+
 impl Drawn {
     const fn counter(&self) -> Option<u32> {
         match self {
@@ -166,7 +190,8 @@ impl Manager {
 
         let watches = EventMask::SUBSTRUCTURE_REDIRECT
             | EventMask::SUBSTRUCTURE_NOTIFY
-            | EventMask::PROPERTY_CHANGE;
+            | EventMask::PROPERTY_CHANGE
+            | EventMask::FOCUS_CHANGE;
 
         x11.change_window_attributes(root, &ChangeWindowAttributesAux::new().event_mask(watches))?
             .check()?;
@@ -543,11 +568,13 @@ impl Manager {
             }
 
             Event::FocusIn(focused) => {
-                let is_taken = !matches!(focused.mode, NotifyMode::GRAB | NotifyMode::UNGRAB)
-                    && focused.detail != NotifyDetail::POINTER
-                    && Some(focused.event) != self.focused;
+                let has_moved = !matches!(focused.mode, NotifyMode::GRAB | NotifyMode::UNGRAB);
+                let who = self.who_has_the_keys(focused.event);
 
-                if is_taken && let Some(focused) = self.focused {
+                if has_moved
+                    && who.gives_them_back(focused.detail)
+                    && let Some(focused) = self.focused
+                {
                     self.focuses(Some(focused))?;
                 }
             }
@@ -1416,6 +1443,22 @@ impl Manager {
         self.focuses(wanted)
     }
 
+    fn who_has_the_keys(&self, window: Window) -> WithTheKeys {
+        if Some(window) == self.focused {
+            WithTheKeys::TheOneInFront
+        } else if window == self.root {
+            WithTheKeys::Nobody
+        } else if self
+            .windows
+            .get(&window)
+            .is_some_and(|known| known.is_loose)
+        {
+            WithTheKeys::AMenu
+        } else {
+            WithTheKeys::Another
+        }
+    }
+
     fn focuses(&self, window: Option<Window>) -> Result<()> {
         let Some(window) = window else {
             self.x11
@@ -1620,10 +1663,11 @@ fn bar_above(is_bare: bool, is: State, bar: u32) -> u32 {
 #[cfg(test)]
 mod tests {
     use vde_protocol::x11::client::vde_x11_window_v1::{Edge, State};
+    use x11rb::protocol::xproto::NotifyDetail;
 
     use super::{
-        Area, Way, as_large_as_it_set_the_screen, bar_above, halves, is_to_be_killed, latest,
-        way_of, whole,
+        Area, Way, WithTheKeys, as_large_as_it_set_the_screen, bar_above, halves, is_to_be_killed,
+        latest, way_of, whole,
     };
     use crate::desktop::Wish;
 
@@ -1637,6 +1681,28 @@ mod tests {
         assert!(!is_to_be_killed(other, b"", b""));
         assert!(!is_to_be_killed(1, b"here", b"here"));
         assert!(!is_to_be_killed(std::process::id(), b"here", b"here"));
+    }
+
+    #[test]
+    fn a_menu_keeps_the_keys_it_takes_and_they_come_back_once_it_is_gone() {
+        let gives_back = |who: WithTheKeys, detail| who.gives_them_back(detail);
+
+        assert!(!gives_back(WithTheKeys::AMenu, NotifyDetail::NONLINEAR));
+        assert!(!gives_back(
+            WithTheKeys::Nobody,
+            NotifyDetail::NONLINEAR_VIRTUAL
+        ));
+        assert!(gives_back(WithTheKeys::Nobody, NotifyDetail::INFERIOR));
+        assert!(gives_back(WithTheKeys::Nobody, NotifyDetail::POINTER_ROOT));
+    }
+
+    #[test]
+    fn a_window_that_is_not_in_front_does_not_keep_the_keys_it_takes() {
+        let another = WithTheKeys::Another;
+
+        assert!(another.gives_them_back(NotifyDetail::NONLINEAR));
+        assert!(!another.gives_them_back(NotifyDetail::POINTER));
+        assert!(!WithTheKeys::TheOneInFront.gives_them_back(NotifyDetail::NONLINEAR));
     }
 
     #[test]
