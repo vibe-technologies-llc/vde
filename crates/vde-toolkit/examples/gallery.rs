@@ -311,7 +311,7 @@ impl Gallery {
                             is_on: self.is_on,
                             turned: Message::Turn,
                         },
-                        undo: None,
+                        before: None,
                     }),
                     end: Some(Box::new(Element::icon(Icon::Close, Some(Message::Greet)))),
                 },
@@ -517,7 +517,7 @@ impl App for Gallery {
                 ],
                 chosen: Some(usize::from(self.appearance == Appearance::Light)),
             },
-            undo: None,
+            before: None,
         };
         let level = Element::Setting {
             name: "Level".to_owned(),
@@ -535,7 +535,7 @@ impl App for Gallery {
                 },
                 slid: Rc::new(Message::Level),
             },
-            undo: None,
+            before: None,
         };
         let level_drawn = self.level as f32;
         let drawn = Element::Drawn(Drawn {
@@ -604,8 +604,7 @@ impl App for Gallery {
         Element::column(vec![
             Element::title("Every element there is"),
             Element::prose(
-                "Tab and the arrows go from one to the next, Enter and the space bar press. \
-                 Ctrl+Shift+P finds a command by its name.",
+                "Tab and the arrows go from one to the next, Enter and the space bar press.",
                 Tone::Faint,
             ),
             Element::row(vec![

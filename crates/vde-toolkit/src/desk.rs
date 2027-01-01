@@ -228,10 +228,6 @@ impl<M> Desk<M> {
         self.driver.as_deref()
     }
 
-    pub(crate) fn waker(&self) -> Option<Waker> {
-        self.post.waker.clone()
-    }
-
     pub const fn has_marked_text(&self) -> bool {
         self.is_marked
     }

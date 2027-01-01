@@ -7,7 +7,6 @@ use vde_words::common;
 
 use super::{Face, Meant, Over};
 use crate::{
-    about::Shown,
     app::{App, Looking, TabAsked, TitleButton},
     element::Tone,
     page::{Deed, Page, draw_a_sign_that_answers, pressed, said_of},
@@ -20,7 +19,6 @@ const SLOT: f32 = 30.0;
 const BETWEEN_SLOTS: f32 = 2.0;
 const ROUND: f32 = 8.0;
 const BEHIND_THE_ICON: f32 = 30.0;
-const ALL_THE_COMMANDS: &str = "ctrl+shift+p";
 const THE_SETTINGS: &str = "Ctrl+,";
 
 impl<A: App> Face<A> {
@@ -82,14 +80,8 @@ impl<A: App> Face<A> {
         if let Some(rect) = chrome.part_rect(Part::Icon)
             && let Some(about) = self.app.about()
         {
-            let told = if self.app.commands().is_empty() {
-                words::about_name(about.name)
-            } else {
-                words::about_and_all_commands().to_owned()
-            };
-
             page.take_a_button(chrome.whole, rect, who_of_the_icon(), Deed::Nothing);
-            page.tell_of_the_last(told);
+            page.tell_of_the_last(about.name.to_owned());
         }
     }
 
@@ -386,14 +378,6 @@ impl<A: App> Face<A> {
             chords,
             marked: None,
         };
-        let commands = (!self.app.commands().is_empty()).then(|| {
-            entry(
-                Icon::Command,
-                words::all_commands().to_owned(),
-                vec![ALL_THE_COMMANDS.to_owned()],
-                Meant::AllTheCommands,
-            )
-        });
         let settings = self.app.opens_its_settings().map(|means| {
             entry(
                 Icon::Settings,
@@ -404,7 +388,7 @@ impl<A: App> Face<A> {
         });
 
         let groups = vec![
-            settings.into_iter().chain(commands).collect(),
+            settings.into_iter().collect(),
             vec![entry(
                 Icon::Info,
                 words::about_name(about.name),
@@ -430,14 +414,7 @@ impl<A: App> Face<A> {
         self.leave_what_is_raised();
         self.over = None;
         self.hint = None;
-        self.about = Some(Shown::opening(
-            about,
-            (
-                self.desk.adapter().map(str::to_owned),
-                self.desk.driver().map(str::to_owned),
-            ),
-            self.desk.waker(),
-        ));
+        self.about = Some(about);
         self.is_stale = true;
     }
 
@@ -486,7 +463,6 @@ pub(super) fn who_of_the_icon() -> u64 {
 mod tests {
     use std::{
         rc::Rc,
-        thread,
         time::{Duration, Instant},
     };
 
@@ -494,9 +470,9 @@ mod tests {
     use vde_core::{Chord, Key, KeyEvent, Modifiers, Pixels, Size};
     use vde_document::{Action, Document, Needle, Selection};
     use vde_wayland::{Pointed, PointerButton, SCALE_ONE};
-    use vde_widgets::{Icon, Measure, Part, Rect, Shape, Tabs, named};
+    use vde_widgets::{Icon, Measure, Part, Picked, Rect, Shape, Tabs, named};
 
-    use super::{Face, Over};
+    use super::{Face, Meant, Over};
     use crate::{
         about::About,
         app::{App, Command, TitleButton},
@@ -751,20 +727,20 @@ mod tests {
     }
 
     #[test]
-    fn the_programs_icon_opens_what_is_said_of_it_and_two_clicks_still_close_the_window() {
+    fn the_programs_icon_opens_what_is_said_of_it_and_two_clicks_never_close_the_window() {
         let mut face = face(Titled::default());
 
         let icon = part(&face, Part::Icon);
 
         click(&mut face, icon, PointerButton::Left, 0);
 
-        assert!(is_written(&face, "All commands"));
         assert!(is_written(&face, "About Titled"));
+        assert!(!is_written(&face, "All commands"));
         assert_eq!(face.wishes(), []);
 
         click(&mut face, icon, PointerButton::Left, 100);
 
-        assert_eq!(face.wishes(), [Wish::Close]);
+        assert_eq!(face.wishes(), []);
 
         click(&mut face, icon, PointerButton::Left, 2000);
         click(&mut face, icon, PointerButton::Left, 3000);
@@ -806,62 +782,17 @@ mod tests {
     }
 
     #[test]
-    fn about_is_found_among_the_commands_copied_for_a_report_and_closed_by_escape() {
+    fn what_is_said_of_a_program_tells_of_it_alone_and_is_closed_by_escape() {
         let mut face = face(Titled::default());
 
-        face.typed(
-            &KeyEvent::pressed(Key::Letter('p'), Modifiers::CONTROL | Modifiers::SHIFT),
-            Instant::now(),
-        );
+        face.take(Picked::Taken(Meant::TheAbout), Instant::now());
+        face.settle(Instant::now());
 
-        let Some(Over::Palette(_)) = &face.over else {
-            panic!("no commands are shown");
-        };
-
-        for letter in "about".chars() {
-            face.typed(
-                &KeyEvent {
-                    text: letter.to_string(),
-                    ..KeyEvent::pressed(Key::Letter(letter), Modifiers::NONE)
-                },
-                Instant::now(),
-            );
-        }
-
-        face.typed(
-            &KeyEvent::pressed(Key::Enter, Modifiers::NONE),
-            Instant::now(),
-        );
-
-        let waits = Instant::now();
-
-        while !is_written(&face, "Kernel") || is_written(&face, "…") {
-            assert!(waits.elapsed() < Duration::from_secs(5));
-
-            thread::sleep(Duration::from_millis(5));
-            face.take_what_is_posted(Instant::now());
-            face.settle(Instant::now());
-        }
-
-        for wanted in ["About", "Titled", "Is tried.", "This computer", "Copy"] {
+        for wanted in ["About", "Titled", "Is tried.", "Licence"] {
             assert!(is_written(&face, wanted), "{wanted}");
         }
 
-        let copy = face
-            .page
-            .targets
-            .iter()
-            .find(|target| matches!(target.deed, Deed::Copy(_)))
-            .map(|target| middle(target.rect))
-            .unwrap();
-
-        click(&mut face, copy, PointerButton::Left, 0);
-
-        assert!(matches!(
-            &face.wishes()[..],
-            [Wish::Copy(report)] if report.starts_with("Titled ") && report.contains("\nKernel: ")
-        ));
-        assert!(is_written(&face, "Copied"));
+        assert!(!is_written(&face, "This computer"));
 
         face.typed(
             &KeyEvent::pressed(Key::Escape, Modifiers::NONE),
@@ -869,7 +800,7 @@ mod tests {
         );
         face.settle(Instant::now());
 
-        assert!(!is_written(&face, "This computer"));
+        assert!(!is_written(&face, "Licence"));
         assert_eq!(face.app.said, []);
     }
 

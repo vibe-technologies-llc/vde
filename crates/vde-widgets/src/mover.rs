@@ -855,35 +855,34 @@ impl Mover {
                 });
             }
 
-            Moving::Stretched {
+            Moving::Swelling {
                 who,
-                along,
-                rect,
+                rests,
+                swells,
                 tint,
+                lit,
                 radius,
-                is_held,
+                is_on,
             } => {
-                let turned = |rect: Rect| match along {
-                    Along::Down => Rect::new(rect.y, rect.x, rect.height, rect.width),
-                    Along::Across | Along::Both => rect,
-                };
-                let level = Level {
-                    by: Offset {
-                        x: 0.0,
-                        y: 0.0,
-                        ..by
-                    },
-                    ..*level
-                };
-                let to = turned(rect.moved(by.x, by.y));
+                let share = self.swollen(*who, *is_on, now);
+                let between = |rests: f32, swells: f32| rests + (swells - rests) * share;
+                let rect = Rect::new(
+                    between(rests.x, swells.x),
+                    between(rests.y, swells.y),
+                    between(rests.width, swells.width),
+                    between(rests.height, swells.height),
+                )
+                .moved(by.x, by.y);
 
-                let shown = turned(self.stretched(*who, to, *is_held, &level, now));
-
-                self.placed.push(Shape::Fill {
-                    rect: shown,
-                    tint: by.tint(*tint),
-                    radius: *radius,
-                });
+                for (tint, strength) in [(tint, 1.0), (lit, share)] {
+                    if strength > 0.0 {
+                        self.placed.push(Shape::Fill {
+                            rect,
+                            tint: by.tint(tint.faded(strength)),
+                            radius: *radius,
+                        });
+                    }
+                }
             }
 
             Moving::Ring {
@@ -1171,6 +1170,32 @@ impl Mover {
         }
 
         shown
+    }
+
+    fn swollen(&mut self, who: Glider, is_on: bool, now: Instant) -> f32 {
+        let step = self.step;
+        let to = if is_on { 1.0 } else { 0.0 };
+        let gliding = self.gliding.entry(who).or_insert_with(|| {
+            Gliding::resting(Rect {
+                width: to,
+                ..Rect::default()
+            })
+        });
+
+        gliding.is_seen = true;
+
+        if self.stays_put {
+            gliding.width = Spring::resting(to);
+        }
+
+        let is_moving = gliding.width.go(to, step, COMES, NEARLY_THERE);
+        let share = gliding.width.at.clamp(0.0, 1.0);
+
+        if is_moving {
+            self.goes_on(now);
+        }
+
+        share
     }
 
     fn stretched(

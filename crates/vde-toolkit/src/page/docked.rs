@@ -181,6 +181,28 @@ impl Segment {
             length: self.length + 2.0 * by,
         }
     }
+
+    fn reaching(&self, run: Run, view: Rect, half: f32) -> Self {
+        let (bar, all) = (run.whole(), run.within(view).whole());
+        let wider = self.wider(half);
+
+        let start = if self.start <= bar.start {
+            wider.start.min(all.start)
+        } else {
+            wider.start
+        };
+
+        let end = if self.end() >= bar.end() {
+            wider.end().max(all.end())
+        } else {
+            wider.end()
+        };
+
+        Self {
+            start,
+            length: end - start,
+        }
+    }
 }
 
 impl<M: Clone> Pen<'_, '_, M> {
@@ -193,7 +215,6 @@ impl<M: Clone> Pen<'_, '_, M> {
 
         let laid = laid(dock, &fit, run, self.on.measure);
         let mut in_the_hand = None;
-        let mut lit = None;
 
         for (place, (part, segment)) in dock.parts.iter().zip(laid).enumerate() {
             match part {
@@ -205,9 +226,7 @@ impl<M: Clone> Pen<'_, '_, M> {
                         self.draw_the_slot(run.at(segment), &fit);
                         in_the_hand = Some((InTheHand::Program(tile), at, segment));
                     } else {
-                        let mark = self.draw_a_program(tile, segment, dock.edge, run, &fit);
-
-                        lit = lit.or(mark);
+                        self.draw_a_program(tile, segment, dock.edge, run, &fit);
                     }
                 }
 
@@ -241,26 +260,6 @@ impl<M: Clone> Pen<'_, '_, M> {
 
                 part => self.draw_a_part(part, place, segment, run, &fit),
             }
-        }
-
-        if let Some(mark) = lit {
-            let accent = self.on.wear.accent;
-
-            self.on
-                .enter(Entrance::Of(named("the lit mark")), (0.0, 0.0));
-            self.on.moving(Moving::Stretched {
-                who: Glider::Of(named("the lit mark")),
-                along: if run.is_upright {
-                    Along::Down
-                } else {
-                    Along::Across
-                },
-                rect: mark,
-                tint: Tint::solid(accent),
-                radius: (mark.width.min(mark.height) / 2.0).max(1.0),
-                is_held: self.is_held_in_place(),
-            });
-            self.on.entered();
         }
 
         if let Some((part, at, segment)) = in_the_hand {
@@ -431,9 +430,8 @@ impl<M: Clone> Pen<'_, '_, M> {
     }
 
     fn reach(&self, segment: Segment, run: Run) -> Rect {
-        let half = self.on.of(BETWEEN) / 2.0;
-
-        run.within(self.view).at(segment.wider(half))
+        run.within(self.view)
+            .at(segment.reaching(run, self.view, self.on.of(BETWEEN) / 2.0))
     }
 
     const fn is_held_in_place(&self) -> bool {
@@ -627,13 +625,7 @@ impl<M: Clone> Pen<'_, '_, M> {
         self.on.card(slot, raised, radius);
 
         match part {
-            InTheHand::Program(tile) => {
-                if let Some(mark) = self.draw_what_a_program_is(tile, held, edge, run, fit) {
-                    let accent = self.on.wear.accent;
-
-                    self.on.fill(mark, accent, 1.0);
-                }
-            }
+            InTheHand::Program(tile) => self.draw_what_a_program_is(tile, held, edge, run, fit),
 
             InTheHand::Small(small) => self.draw_what_a_small_is(small, held, run, fit),
 
@@ -652,19 +644,17 @@ impl<M: Clone> Pen<'_, '_, M> {
         edge: Edge,
         run: Run,
         fit: &Fit,
-    ) -> Option<Rect> {
+    ) {
         let slot = run.at(segment);
 
         self.come_along(&tile.key, slot, run);
 
-        let mark = self.draw_what_a_program_is(tile, segment, edge, run, fit);
-
+        self.draw_what_a_program_is(tile, segment, edge, run, fit);
         self.on.entered();
         self.marks.push((
             tile.windows.join("\n"),
             self.around_the_icon(tile, segment, run, fit),
         ));
-        mark
     }
 
     fn around_the_icon(&self, tile: &Tile<M>, segment: Segment, run: Run, fit: &Fit) -> Rect {
@@ -687,7 +677,7 @@ impl<M: Clone> Pen<'_, '_, M> {
         edge: Edge,
         run: Run,
         fit: &Fit,
-    ) -> Option<Rect> {
+    ) {
         let wear = *self.on.wear;
         let who = who_of(tile);
         let (slot, radius) = (run.at(segment), self.on.of(fit.round));
@@ -732,14 +722,10 @@ impl<M: Clone> Pen<'_, '_, M> {
             self.draw_the_icon(tile, slot, fit.icon, behind, is_held);
         }
 
-        let mark = match tile.percent {
-            Some(percent) => {
-                self.draw_how_far_it_is(percent, slot, fit);
-                None
-            }
-
+        match tile.percent {
+            Some(percent) => self.draw_how_far_it_is(percent, slot, fit),
             None => self.draw_the_marks(tile, slot, edge, fit),
-        };
+        }
 
         if let Some(count) = tile.count {
             self.draw_how_much_waits(count, slot);
@@ -764,7 +750,6 @@ impl<M: Clone> Pen<'_, '_, M> {
         }
 
         self.ring_in(who, slot, radius);
-        mark
     }
 
     fn draw_the_icon(
@@ -889,13 +874,7 @@ impl<M: Clone> Pen<'_, '_, M> {
         );
     }
 
-    fn draw_the_marks(
-        &mut self,
-        tile: &Tile<M>,
-        slot: Rect,
-        edge: Edge,
-        fit: &Fit,
-    ) -> Option<Rect> {
+    fn draw_the_marks(&mut self, tile: &Tile<M>, slot: Rect, edge: Edge, fit: &Fit) {
         const SHORT: f32 = 6.0;
         const LONG: f32 = 16.0;
         const THICK: f32 = 2.0;
@@ -905,48 +884,40 @@ impl<M: Clone> Pen<'_, '_, M> {
         const HALFWAY: f32 = 0.5;
 
         let wear = *self.on.wear;
+        let who = who_of(tile);
         let is_lit = tile.is_chosen || tile.asks_to_be_seen || tile.is_beginning;
-        let count = tile.windows.len().max(usize::from(tile.is_beginning));
+        let count = tile
+            .windows
+            .len()
+            .max(usize::from(tile.is_beginning))
+            .min(MOST);
 
-        let (short, long) = (self.on.of(SHORT), self.on.of(LONG));
+        let lengths = [LONG, SHORT].map(|long| (self.on.of(long), self.on.of(SHORT)));
         let (thick, apart) = (self.on.of(THICK).max(1.0), self.on.of(APART).max(1.0));
         let under = self.on.of(fit.under_a_mark);
+        let round = (thick / 2.0).max(1.0);
 
-        let marks: Vec<f32> = (0..count.min(MOST))
-            .map(|place| if place == 0 && is_lit { long } else { short })
-            .collect();
-        let whole = marks.iter().sum::<f32>() + apart * marks.len().saturating_sub(1) as f32;
-        let is_upright = matches!(edge, Edge::Left | Edge::Right);
-
-        let mut start = if is_upright {
-            (slot.y + (slot.height - whole) / 2.0).round()
+        let lit = if tile.asks_to_be_seen {
+            Tint::solid(wear.warning)
+        } else if tile.is_chosen || !tile.is_beginning {
+            Tint::solid(wear.accent)
         } else {
-            (slot.x + (slot.width - whole) / 2.0).round()
+            Tint::solid(wear.accent).faded(HALFWAY)
         };
-        let mut lit = None;
+        let [swells, rests] = lengths.map(|(first, other)| {
+            marks_in(slot, edge, [first, other], count, (thick, apart, under))
+        });
 
-        for (place, length) in marks.into_iter().enumerate() {
-            let mark = match edge {
-                Edge::Left => Rect::new(slot.x + under, start, thick, length),
-                Edge::Right => Rect::new(slot.right() - under - thick, start, thick, length),
-
-                Edge::Top | Edge::Bottom => {
-                    Rect::new(start, slot.bottom() - under - thick, length, thick)
-                }
-            };
-            let round = (thick / 2.0).max(1.0);
-
-            if place > 0 || !is_lit {
-                self.on.fill(mark, wear.faint, round);
-            } else if tile.asks_to_be_seen {
-                self.on.fill(mark, wear.warning, round);
-            } else if tile.is_chosen {
-                lit = Some(mark);
-            } else {
-                self.on.faded(mark, wear.accent, HALFWAY, round);
-            }
-
-            start += length + apart;
+        for (place, (rests, swells)) in rests.into_iter().zip(swells).take(count).enumerate() {
+            self.on.moving(Moving::Swelling {
+                who: Glider::Of(named((who, "mark", place))),
+                rests,
+                swells,
+                tint: Tint::solid(wear.faint),
+                lit: if place == 0 { lit } else { lit.faded(0.0) },
+                radius: round,
+                is_on: is_lit,
+            });
         }
 
         if tile.asks_to_be_seen {
@@ -958,8 +929,6 @@ impl<M: Clone> Pen<'_, '_, M> {
                 dot / 2.0,
             );
         }
-
-        lit
     }
 
     fn draw_a_small(&mut self, small: &Small<M>, segment: Segment, run: Run, fit: &Fit) {
@@ -1668,6 +1637,35 @@ fn length_of_a_half<M>(half: &Half<M>, is_upright: bool, fit: &Fit, measure: &Me
     of_parts + between + 2.0 * measure.of(fit.beside_a_half)
 }
 
+fn marks_in(
+    slot: Rect,
+    edge: Edge,
+    lengths: [f32; 2],
+    count: usize,
+    (thick, apart, under): (f32, f32, f32),
+) -> [Rect; 2] {
+    let [first, other] = lengths;
+
+    let whole = if count > 1 {
+        first + apart + other
+    } else {
+        first
+    };
+
+    let is_upright = matches!(edge, Edge::Left | Edge::Right);
+    let start = if is_upright {
+        (slot.y + (slot.height - whole) / 2.0).round()
+    } else {
+        (slot.x + (slot.width - whole) / 2.0).round()
+    };
+
+    [(start, first), (start + first + apart, other)].map(|(start, length)| match edge {
+        Edge::Left => Rect::new(slot.x + under, start, thick, length),
+        Edge::Right => Rect::new(slot.right() - under - thick, start, thick, length),
+        Edge::Top | Edge::Bottom => Rect::new(start, slot.bottom() - under - thick, length, thick),
+    })
+}
+
 const fn before_a<M>(told: &Told<M>, fit: &Fit) -> f32 {
     match told {
         Told::Count { .. } => BETWEEN,
@@ -1843,6 +1841,25 @@ mod tests {
         assert_eq!((all[0].start, all[0].length), (4.0, 40.0));
         assert_eq!((all[1].start, all[1].length), (48.0, 40.0));
         assert_eq!((all[3].start, all[3].end()), (964.0, 1004.0));
+    }
+
+    #[test]
+    fn what_stands_at_an_end_of_the_bar_is_pressed_in_the_very_corner() {
+        let run = Run {
+            is_upright: false,
+            room: Rect::new(4.0, 4.0, 992.0, 40.0),
+        };
+        let view = Rect::new(0.0, 0.0, 1000.0, 48.0);
+
+        let reach = |start, length| {
+            let all = Segment { start, length }.reaching(run, view, 2.0);
+
+            (all.start, all.end())
+        };
+
+        assert_eq!(reach(4.0, 40.0), (0.0, 46.0));
+        assert_eq!(reach(48.0, 40.0), (46.0, 90.0));
+        assert_eq!(reach(956.0, 40.0), (954.0, 1000.0));
     }
 
     #[test]

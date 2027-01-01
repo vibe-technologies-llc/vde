@@ -9,8 +9,8 @@ mod page;
 mod ticks;
 
 pub use controls::{
-    ChoiceBar, Style, draw_bound, draw_choice, draw_choice_in, draw_slider, draw_switch, draw_undo,
-    options_in, track_of,
+    ChoiceBar, Style, draw_a_sign_before, draw_bound, draw_choice, draw_choice_in, draw_slider,
+    draw_switch, draw_undo, options_in, track_of,
 };
 use controls::{copy_in, steps};
 use face::Face;

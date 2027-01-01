@@ -25,7 +25,7 @@ const MOVES_A_TAB: f32 = 6.0;
 const SHUFFLES_AFTER: f32 = 8.0;
 const SWIPES_AFTER: f32 = 6.0;
 const LIFTS_AFTER: f32 = 16.0;
-const FASTER: f64 = 1.25;
+const FASTER: f64 = 2.2;
 const SLOWS_BY: f32 = 4.0;
 const SLOWEST: f32 = 30.0;
 const PIXELS_A_NOTCH: f32 = (LINES_A_NOTCH * PIXELS_A_LINE * FASTER) as f32;
@@ -1249,12 +1249,6 @@ impl<A: App> Face<A> {
 
         let is_on_the_icon = button == PointerButton::Left && self.is_on_the_icon_of_a_program();
 
-        if is_on_the_icon && self.is_again(at, (x, y)) {
-            self.leave_what_is_raised();
-            self.asks_to_close(now);
-            return;
-        }
-
         self.is_pressed_with_the_windows_shown((x, y));
 
         if self.press_what_is_over((x, y), button, at, now) {
@@ -1395,11 +1389,6 @@ impl<A: App> Face<A> {
                 self.has_just_picked = false;
             }
 
-            Picked::Taken(Meant::AllTheCommands) => {
-                self.put_away_what_was_picked_from();
-                self.show_the_commands();
-            }
-
             Picked::Taken(Meant::TheAbout) => {
                 self.put_away_what_was_picked_from();
                 self.open_the_about();
@@ -1512,7 +1501,6 @@ impl<A: App> Face<A> {
                 }
             }
 
-            (Part::Icon, PointerButton::Left) if is_again => self.asks_to_close(now),
             (Part::Icon, PointerButton::Left)
             | (Part::Empty | Part::Icon, PointerButton::Right) => self.wish(Wish::ShowTheMenu),
 
@@ -2124,14 +2112,7 @@ impl<A: App> Face<A> {
 
             Some(Deed::Strike(_)) => self.striking = Some(who),
 
-            Some(Deed::Copy(text)) => {
-                self.wish(Wish::Copy(text));
-
-                if let Some(about) = &mut self.about {
-                    about.is_copied();
-                    self.take_back(now);
-                }
-            }
+            Some(Deed::Copy(text)) => self.wish(Wish::Copy(text)),
 
             Some(Deed::LeaveTheAbout) => self.leave_the_about(now),
 

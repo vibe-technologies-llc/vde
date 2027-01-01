@@ -50,7 +50,7 @@ pub use self::{
     tearing::{Lifted, Views},
 };
 use crate::{
-    about::{About, Shown},
+    about::About,
     app::{App, Asking, Command, Heeded, Input, Place, SettingsTab, TabAsked, TitleButton},
     desk::{Desk, Keys, Put, Wish},
     editor::Viewports,
@@ -69,7 +69,6 @@ use crate::{
 #[derive(Clone, Debug, PartialEq)]
 enum Meant<M> {
     ByTheApp(M),
-    AllTheCommands,
     TheAbout,
     MoveOut(TabId),
     ChooseAWindow(TabId),
@@ -230,7 +229,7 @@ pub struct Face<A: App> {
     pub desk: Desk<A::Message>,
     view: Element<A::Message>,
     dialog: Option<Front<A::Message>>,
-    about: Option<Shown>,
+    about: Option<About>,
     title_buttons: Vec<TitleButton<A::Message>>,
     dialog_card: Option<Rect>,
     dialog_moved: (f32, f32),
@@ -755,14 +754,6 @@ impl<A: App> Face<A> {
         while let Ok(message) = self.desk.posted.try_recv() {
             self.say(message, now);
             self.desk.answers_a_press = false;
-        }
-
-        if self
-            .about
-            .as_mut()
-            .is_some_and(Shown::has_heard_of_the_machine)
-        {
-            self.take_back(now);
         }
 
         self.is_taking_posted = false;

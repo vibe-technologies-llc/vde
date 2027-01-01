@@ -376,13 +376,14 @@ pub enum Moving {
         radius: f32,
         is_held: bool,
     },
-    Stretched {
+    Swelling {
         who: Glider,
-        along: Along,
-        rect: Rect,
+        rests: Rect,
+        swells: Rect,
         tint: Tint,
+        lit: Tint,
         radius: f32,
-        is_held: bool,
+        is_on: bool,
     },
     Ring {
         who: Glider,

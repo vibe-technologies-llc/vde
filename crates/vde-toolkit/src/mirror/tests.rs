@@ -403,7 +403,7 @@ impl App for Demo {
                     },
                     slid: Rc::new(Action::Slid),
                 },
-                undo: None,
+                before: None,
             },
         ])
     }

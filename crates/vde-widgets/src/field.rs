@@ -17,6 +17,12 @@ enum Join {
     Deleted { at: usize },
 }
 
+#[derive(Clone, Copy, Debug)]
+enum Stride {
+    Letter,
+    Word(fn(char) -> bool),
+}
+
 #[derive(Clone, Debug)]
 struct Step {
     text: String,
@@ -46,6 +52,16 @@ pub struct SecretField {
     cursor: usize,
     anchor: Option<usize>,
     leans_ahead: bool,
+}
+
+impl Stride {
+    fn by(by_word: bool, parts: fn(char) -> bool) -> Self {
+        if by_word {
+            Self::Word(parts)
+        } else {
+            Self::Letter
+        }
+    }
 }
 
 impl PartialEq for TextField {
@@ -272,13 +288,14 @@ impl TextField {
 
         let held = event.modifiers.without_locks();
         let by_word = held == Modifiers::CONTROL;
+        let stride = Stride::by(by_word, parts_two_words);
 
         if held.has(Modifiers::SHIFT)
             && let Some(cursor) = led_to(
                 &self.text,
                 self.cursor,
                 event.key,
-                held.has(Modifiers::CONTROL),
+                Stride::by(held.has(Modifiers::CONTROL), parts_two_words),
             )
         {
             self.put_the_cursor(cursor, true);
@@ -295,7 +312,7 @@ impl TextField {
 
             Key::Backspace => {
                 if !self.delete_selected() {
-                    let start = left_of(&self.text, self.cursor, by_word);
+                    let start = left_of(&self.text, self.cursor, stride);
                     let goes_on = !by_word && self.joins == Some(Join::Erased { at: self.cursor });
 
                     self.remove(start..self.cursor, goes_on);
@@ -305,7 +322,7 @@ impl TextField {
 
             Key::Delete => {
                 if !self.delete_selected() {
-                    let end = right_of(&self.text, self.cursor, by_word);
+                    let end = right_of(&self.text, self.cursor, stride);
                     let goes_on = !by_word && self.joins == Some(Join::Deleted { at: self.cursor });
 
                     self.remove(self.cursor..end, goes_on);
@@ -316,7 +333,7 @@ impl TextField {
             Key::Left => {
                 let cursor = match self.selected() {
                     Some(range) if !by_word => range.start,
-                    _ => left_of(&self.text, self.cursor, by_word),
+                    _ => left_of(&self.text, self.cursor, stride),
                 };
 
                 self.put_the_cursor(cursor, false);
@@ -325,7 +342,7 @@ impl TextField {
             Key::Right => {
                 let cursor = match self.selected() {
                     Some(range) if !by_word => range.end,
-                    _ => right_of(&self.text, self.cursor, by_word),
+                    _ => right_of(&self.text, self.cursor, stride),
                 };
 
                 self.put_the_cursor(cursor, false);
@@ -586,13 +603,14 @@ impl SecretField {
 
         let held = event.modifiers.without_locks();
         let by_word = held == Modifiers::CONTROL;
+        let stride = Stride::by(by_word, char::is_whitespace);
 
         if held.has(Modifiers::SHIFT)
             && let Some(cursor) = led_to(
                 self.text.reveal(),
                 self.cursor,
                 event.key,
-                held.has(Modifiers::CONTROL),
+                Stride::by(held.has(Modifiers::CONTROL), char::is_whitespace),
             )
         {
             self.put_the_cursor(cursor, true);
@@ -608,7 +626,7 @@ impl SecretField {
 
             Key::Backspace => {
                 if !self.delete_selected() {
-                    let start = left_of(self.text.reveal(), self.cursor, by_word);
+                    let start = left_of(self.text.reveal(), self.cursor, stride);
 
                     self.text.remove_range(start..self.cursor);
                     self.stand_after(start);
@@ -617,7 +635,7 @@ impl SecretField {
 
             Key::Delete => {
                 if !self.delete_selected() {
-                    let end = right_of(self.text.reveal(), self.cursor, by_word);
+                    let end = right_of(self.text.reveal(), self.cursor, stride);
 
                     self.text.remove_range(self.cursor..end);
                     self.stand_after(self.cursor);
@@ -627,7 +645,7 @@ impl SecretField {
             Key::Left => {
                 let cursor = match self.selected() {
                     Some(range) if !by_word => range.start,
-                    _ => left_of(self.text.reveal(), self.cursor, by_word),
+                    _ => left_of(self.text.reveal(), self.cursor, stride),
                 };
 
                 self.put_the_cursor(cursor, false);
@@ -636,7 +654,7 @@ impl SecretField {
             Key::Right => {
                 let cursor = match self.selected() {
                     Some(range) if !by_word => range.end,
-                    _ => right_of(self.text.reveal(), self.cursor, by_word),
+                    _ => right_of(self.text.reveal(), self.cursor, stride),
                 };
 
                 self.put_the_cursor(cursor, false);
@@ -733,51 +751,59 @@ fn ceil_to_a_letter(text: &str, at: usize) -> usize {
         .unwrap_or(text.len())
 }
 
-fn led_to(text: &str, cursor: usize, key: Key, by_word: bool) -> Option<usize> {
+fn led_to(text: &str, cursor: usize, key: Key, stride: Stride) -> Option<usize> {
     match key {
-        Key::Left => Some(left_of(text, cursor, by_word)),
-        Key::Right => Some(right_of(text, cursor, by_word)),
+        Key::Left => Some(left_of(text, cursor, stride)),
+        Key::Right => Some(right_of(text, cursor, stride)),
         Key::Home => Some(0),
         Key::End => Some(text.len()),
         _ => None,
     }
 }
 
-fn left_of(text: &str, cursor: usize, by_word: bool) -> usize {
-    let before = &text[..cursor];
-
-    if by_word {
-        let start = before
-            .trim_end()
-            .char_indices()
-            .rfind(|(_, letter)| letter.is_whitespace())
-            .map_or(0, |(place, space)| place + space.len_utf8());
-
-        return floor_to_a_letter(text, start);
-    }
-
-    before
-        .grapheme_indices(true)
-        .next_back()
-        .map_or(0, |(place, _)| place)
+const fn parts_two_words(letter: char) -> bool {
+    letter.is_whitespace() || letter.is_ascii_punctuation() && letter != '_'
 }
 
-fn right_of(text: &str, cursor: usize, by_word: bool) -> usize {
+fn left_of(text: &str, cursor: usize, stride: Stride) -> usize {
+    let before = &text[..cursor];
+
+    match stride {
+        Stride::Word(parts) => {
+            let start = before
+                .trim_end_matches(parts)
+                .char_indices()
+                .rfind(|(_, letter)| parts(*letter))
+                .map_or(0, |(place, parting)| place + parting.len_utf8());
+
+            floor_to_a_letter(text, start)
+        }
+
+        Stride::Letter => before
+            .grapheme_indices(true)
+            .next_back()
+            .map_or(0, |(place, _)| place),
+    }
+}
+
+fn right_of(text: &str, cursor: usize, stride: Stride) -> usize {
     let after = &text[cursor..];
 
-    if by_word {
-        let word = after.trim_start();
-        let skipped = after.len() - word.len();
+    match stride {
+        Stride::Word(parts) => {
+            let word = after.trim_start_matches(parts);
+            let skipped = after.len() - word.len();
 
-        let end = cursor + skipped + word.find(char::is_whitespace).unwrap_or(word.len());
+            let end = cursor + skipped + word.find(parts).unwrap_or(word.len());
 
-        return ceil_to_a_letter(text, end);
+            ceil_to_a_letter(text, end)
+        }
+
+        Stride::Letter => after
+            .graphemes(true)
+            .next()
+            .map_or(cursor, |letter| cursor + letter.len()),
     }
-
-    after
-        .graphemes(true)
-        .next()
-        .map_or(cursor, |letter| cursor + letter.len())
 }
 
 #[cfg(test)]
@@ -929,6 +955,34 @@ mod tests {
 
         assert_eq!(field.before_the_cursor(), "x");
         assert_eq!(field.selected(), None);
+    }
+
+    #[test]
+    fn a_path_is_erased_a_folder_at_a_time() {
+        let mut field = TextField::with("/home/new_folder/song.mp3");
+        let mut left = Vec::new();
+
+        while !field.text.is_empty() {
+            press(&mut field, Key::Backspace, Modifiers::CONTROL);
+            left.push(field.text.clone());
+        }
+
+        assert_eq!(
+            left,
+            [
+                "/home/new_folder/song.",
+                "/home/new_folder/",
+                "/home/",
+                "/",
+                ""
+            ]
+        );
+
+        field.insert("/home/sage");
+        press(&mut field, Key::Home, Modifiers::NONE);
+        press(&mut field, Key::Right, Modifiers::CONTROL);
+
+        assert_eq!(field.before_the_cursor(), "/home");
     }
 
     #[test]

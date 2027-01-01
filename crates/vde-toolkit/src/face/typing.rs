@@ -209,8 +209,6 @@ impl<A: App> Face<A> {
     }
 
     fn is_a_shortcut(&mut self, event: &KeyEvent, now: Instant) -> bool {
-        const COMMANDS: Key = Key::Letter('p');
-
         if self.panel.as_ref().is_some_and(Panel::is_typing) && self.is_a_book() {
             return false;
         }
@@ -235,13 +233,6 @@ impl<A: App> Face<A> {
         if let Some(command) = struck {
             self.say(command.means, now);
             return true;
-        }
-
-        let held = event.modifiers.without_locks();
-
-        if event.key == COMMANDS && held == Modifiers::CONTROL | Modifiers::SHIFT {
-            self.show_the_commands();
-            return self.over.is_some();
         }
 
         false

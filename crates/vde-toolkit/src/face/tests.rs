@@ -171,7 +171,7 @@ impl App for Sample {
                 },
                 slid: Rc::new(Message::Slid),
             },
-            undo: None,
+            before: None,
         };
 
         Element::column(
@@ -1150,6 +1150,10 @@ fn a_command_is_done_by_its_chord_and_found_by_its_name() {
         Key::Letter('p'),
         Modifiers::CONTROL | Modifiers::SHIFT,
     );
+
+    assert!(face.over.is_none());
+
+    face.show_the_commands();
 
     for letter in ['a', 's'] {
         press(&mut face, Key::Letter(letter), Modifiers::NONE);
@@ -2698,7 +2702,7 @@ impl App for Garden {
                     },
                     slid: Rc::new(GardenNews::Slid),
                 },
-                undo: None,
+                before: None,
             };
 
             Leaf {

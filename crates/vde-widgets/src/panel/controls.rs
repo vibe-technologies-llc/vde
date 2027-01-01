@@ -119,6 +119,16 @@ fn thumb_of(key: &str) -> Glider {
 }
 
 pub fn draw_undo(key: &str, rect: Rect, ground: Rgb, is_pointed: bool, on: &mut Sketch<'_>) {
+    draw_a_sign_before((key, Icon::Undo), rect, ground, is_pointed, on);
+}
+
+pub fn draw_a_sign_before(
+    (key, icon): (&str, Icon),
+    rect: Rect,
+    ground: Rgb,
+    is_pointed: bool,
+    on: &mut Sketch<'_>,
+) {
     let wear = *on.wear;
     let (behind, colour) = if is_pointed {
         (mixed(ground, wear.text, 0.14), wear.text)
@@ -127,7 +137,7 @@ pub fn draw_undo(key: &str, rect: Rect, ground: Rgb, is_pointed: bool, on: &mut 
     };
 
     on.glow(("undo", key), rect, behind, on.of(6.0), is_pointed);
-    on.icon_within(rect, 13.0, Icon::Undo, colour, behind);
+    on.icon_within(rect, 13.0, icon, colour, behind);
 }
 
 pub fn draw_control(

@@ -525,6 +525,13 @@ pub struct Footed<M> {
     pub foot: Option<Element<M>>,
 }
 
+#[derive(Clone, Debug)]
+pub struct Before<M> {
+    pub icon: Icon,
+    pub told: String,
+    pub means: M,
+}
+
 #[derive(Clone)]
 pub enum Setting<M> {
     Switch {
@@ -781,7 +788,7 @@ pub enum Element<M> {
         name: String,
         about: String,
         control: Setting<M>,
-        undo: Option<M>,
+        before: Option<Before<M>>,
     },
     Framed(Box<Frame<M>>),
     Railed(Box<Railed<M>>),
@@ -1306,7 +1313,7 @@ impl<M> Element<M> {
             name: name.into(),
             about: String::new(),
             control: Setting::Switch { is_on, turned },
-            undo: None,
+            before: None,
         }
     }
 
@@ -1376,7 +1383,25 @@ impl<M> Element<M> {
             name: name.into(),
             about: about.into(),
             control,
-            undo,
+            before: undo.map(|means| Before {
+                icon: Icon::Undo,
+                told: common::undo().to_owned(),
+                means,
+            }),
+        }
+    }
+
+    pub fn setting_after(
+        before: Before<M>,
+        name: impl Into<String>,
+        about: impl Into<String>,
+        control: Setting<M>,
+    ) -> Self {
+        Self::Setting {
+            name: name.into(),
+            about: about.into(),
+            control,
+            before: Some(before),
         }
     }
 

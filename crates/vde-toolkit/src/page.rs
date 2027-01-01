@@ -38,11 +38,10 @@ use vde_core::{Chord, Rgb, Secret};
 use vde_theme::Wear;
 use vde_widgets::{
     Coming, Entrance, Entry, Glider, GrowsFrom, Icon, Ink, Measure, Number, Rect, SecretField,
-    Size, Sketch, Style, TextField, draw_bound, draw_choice_in, draw_field, draw_secret_field,
-    draw_slider, draw_switch, draw_undo, mixed, named, options_in, track_of, width_of_chords,
-    wrapped,
+    Size, Sketch, Style, TextField, draw_a_sign_before, draw_bound, draw_choice_in, draw_field,
+    draw_secret_field, draw_slider, draw_switch, mixed, named, options_in, track_of,
+    width_of_chords, wrapped,
 };
-use vde_words::common;
 
 pub use self::{
     areas::who_of_an_area,
@@ -62,9 +61,9 @@ use crate::{
     dock::THE_PARTS,
     editor::{Board, Viewports},
     element::{
-        Brought, Button, Cell, Choice, Crumb, Drawn, Drops, Element, Item, Many, Menus, Offers,
-        SecretTyping, Setting, Shuffle, Sign, Stroke, Takes, Text, Tone, Turned, Typing, Way,
-        Written, Zoom,
+        Before, Brought, Button, Cell, Choice, Crumb, Drawn, Drops, Element, Item, Many, Menus,
+        Offers, SecretTyping, Setting, Shuffle, Sign, Stroke, Takes, Text, Tone, Turned, Typing,
+        Way, Written, Zoom,
     },
     face::Band,
     heard::{Hearing, Label, said_and_chord},
@@ -1124,8 +1123,8 @@ impl<M: Clone> Pen<'_, '_, M> {
                 name,
                 about,
                 control,
-                undo,
-            } => self.draw_setting((name, about), control, undo.as_ref(), rect, who),
+                before,
+            } => self.draw_setting((name, about), control, before.as_ref(), rect, who),
 
             Element::Framed(frame) => self.draw_the_frame(frame, rect, who),
             Element::Railed(railed) => self.draw_the_railed(railed, rect, who),
@@ -2662,7 +2661,7 @@ impl<M: Clone> Pen<'_, '_, M> {
         &mut self,
         (name, about): (&str, &str),
         control: &Setting<M>,
-        undo: Option<&M>,
+        before: Option<&Before<M>>,
         rect: Rect,
         who: u64,
     ) {
@@ -2679,12 +2678,12 @@ impl<M: Clone> Pen<'_, '_, M> {
 
             (told, at, rect.right())
         } else {
-            let at = self.room_of_the_control(control, (name, about), undo.is_some(), rect);
+            let at = self.room_of_the_control(control, (name, about), before.is_some(), rect);
 
             (rect, at, at.x)
         };
 
-        let undo_at = undo.map(|undo| {
+        let before_at = before.map(|sign| {
             let side = self.on.of(UNDO);
             let before = if is_below {
                 0.0
@@ -2692,36 +2691,37 @@ impl<M: Clone> Pen<'_, '_, M> {
                 self.on.of(BEFORE_THE_TEXT)
             };
 
-            let undone = Rect {
+            let pressed = Rect {
                 x: ends - side - before,
                 width: side,
                 ..told
             }
             .centered(side, side);
 
-            (undo, undone)
+            (sign, pressed)
         });
 
         self.draw_told(
             (name, about),
             told,
-            undo_at.map_or(ends, |(_, undone)| undone.x),
+            before_at.map_or(ends, |(_, pressed)| pressed.x),
         );
         self.draw_the_control(control, at, rect, who);
         self.call_the_control((name, about), control, rect, who);
 
-        if let Some((undo, undone)) = undo_at {
-            let who = named((who, "undo"));
+        if let Some((sign, pressed)) = before_at {
+            let who = named((who, "before"));
 
-            draw_undo(
-                &who.to_string(),
-                undone,
+            draw_a_sign_before(
+                (&who.to_string(), sign.icon),
+                pressed,
                 self.behind,
-                self.is_pointed(undone),
+                self.is_pointed(pressed),
                 self.on,
             );
-            self.call(who, || Label::named(common::undo()).about(name));
-            self.target(who, undone, Deed::Say(undo.clone()), None);
+            self.call(who, || Label::named(sign.told.as_str()).about(name));
+            self.target(who, pressed, Deed::Say(sign.means.clone()), None);
+            self.told(&sign.told);
         }
     }
 
@@ -2729,7 +2729,7 @@ impl<M: Clone> Pen<'_, '_, M> {
         &self,
         control: &Setting<M>,
         (name, about): (&str, &str),
-        can_be_undone: bool,
+        has_a_sign_before: bool,
         rect: Rect,
     ) -> Rect {
         let measure = self.on.measure;
@@ -2742,13 +2742,13 @@ impl<M: Clone> Pen<'_, '_, M> {
                 .width_of(name)
                 .max(measure.width_in(Size::Small, about))
                 .ceil();
-            let undo = if can_be_undone {
+            let before = if has_a_sign_before {
                 measure.of(UNDO + BEFORE_THE_TEXT)
             } else {
                 0.0
             };
 
-            let left = rect.width - told - undo - 2.0 * measure.of(ASIDE);
+            let left = rect.width - told - before - 2.0 * measure.of(ASIDE);
 
             wanted = left.clamp(least.min(wanted), wanted);
         }
@@ -4537,7 +4537,7 @@ mod tests {
                             is_on: true,
                             turned: 9,
                         },
-                        undo: None,
+                        before: None,
                     }),
                     end: None,
                 },
