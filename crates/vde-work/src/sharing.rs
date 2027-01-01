@@ -30,6 +30,7 @@ pub struct Sharing {
     pub takes_several: bool,
     pub can_be_remembered: bool,
     pub controls: u32,
+    pub sends: u32,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]

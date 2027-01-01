@@ -102,6 +102,7 @@ struct Panel {
     kept_lit_by: Option<String>,
     films: u32,
     remotes: u32,
+    is_sent_elsewhere: bool,
     is_filled: bool,
     filmed_since: Option<Arc<Instant>>,
     is_asked_to_stay: bool,
@@ -636,6 +637,7 @@ impl Panel {
             kept_lit_by: None,
             films: 0,
             remotes: 0,
+            is_sent_elsewhere: false,
             is_filled: false,
             filmed_since: None,
             is_asked_to_stay: false,
@@ -1228,6 +1230,7 @@ impl Panel {
 
     fn stays_for_whoever_asks(&mut self, desk: &mut Desk<Message>) {
         let is_asked = self.remotes > 0
+            || self.is_sent_elsewhere
             || self
                 .open
                 .iter()
@@ -1314,6 +1317,7 @@ impl Panel {
                 self.kept_lit_by = open.kept_lit_by;
                 self.films_are(open.films, desk);
                 self.remotes = open.remotes;
+                self.is_sent_elsewhere = open.is_sent_elsewhere;
                 self.keep_what_is_open();
                 self.forget_what_has_begun();
                 self.stays_for_whoever_asks(desk);

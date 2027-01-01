@@ -16,6 +16,7 @@ mod desks;
 mod dragging;
 mod drawn;
 mod dressing;
+mod elsewhere;
 mod family;
 mod filling;
 mod filmed;
@@ -208,6 +209,7 @@ use self::{
     dragging::Dragging,
     drawn::{Advised, Assembled},
     dressing::Dress,
+    elsewhere::Elsewhere,
     family::Families,
     filmed::FilmFrame,
     following::Following,
@@ -382,6 +384,7 @@ pub struct Shell {
     asked_keys: Option<AskedKeys>,
     reader: Reader,
     remotes: Remotes,
+    elsewhere: Elsewhere,
     asking: Asking,
     leaves: Leaves,
     gates: Vec<Gate>,
@@ -586,6 +589,7 @@ impl Shell {
             asked_keys: None,
             reader: Reader::default(),
             remotes: Remotes::default(),
+            elsewhere: Elsewhere::default(),
             asking: Asking::default(),
             leaves: Leaves::default(),
             gates: Vec::new(),

@@ -281,6 +281,7 @@ impl Shell {
 
     pub(super) fn are_panels_covered_on(&self, screen: &str) -> bool {
         self.remotes() == 0
+            && !self.is_sent_elsewhere()
             && self.is_filled_on(screen)
             && !self.is_something_of_the_edge_used_on(screen)
     }
@@ -1386,6 +1387,10 @@ impl Dispatch<VdeShellV1, ()> for Shell {
             }
 
             vde_shell_v1::Request::EndRemotes => shell.end_the_remotes(),
+
+            vde_shell_v1::Request::GetElsewhere { id, devices } => {
+                shell.lets_the_input_go(data.init(id, ()), devices);
+            }
 
             vde_shell_v1::Request::GetReader { id } => {
                 shell.reader.is_heard_by(data.init(id, ()));

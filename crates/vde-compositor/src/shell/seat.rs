@@ -310,6 +310,7 @@ impl Shell {
 
         self.tell_the_grab_the_keymap();
         self.tell_the_remotes_of_the_desk();
+        self.tell_the_takers_of_the_desk();
 
         self.type_(vec![Change::Modifiers], 0);
         Ok(())
@@ -359,6 +360,10 @@ impl Shell {
         }
 
         self.the_person_acts();
+
+        if self.goes_elsewhere(input, at) {
+            return;
+        }
 
         if self.is_typed_ahead(input, at) {
             return;
@@ -412,6 +417,14 @@ impl Shell {
             Input::Pen(pen) => self.penned(pen),
             Input::Pad(pad) => self.padded(pad),
         }
+    }
+
+    pub(super) fn hears_a_key_for_elsewhere(&mut self, code: u16, is_pressed: bool) -> Vec<Change> {
+        self.seat.keys.heard(code, is_pressed)
+    }
+
+    pub(super) fn forget_the_keys_held(&mut self) {
+        self.seat.keys.let_go();
     }
 
     pub(super) fn heed_a_key(&mut self, code: u16, is_pressed: bool, time: u32) {
@@ -520,7 +533,7 @@ impl Shell {
                 y: y as i32,
             },
             exactly_at: [x, y],
-            look: if self.seat.is_hidden {
+            look: if self.seat.is_hidden || self.is_sent_elsewhere() {
                 Look::Nothing
             } else {
                 self.seat.look
@@ -560,6 +573,7 @@ impl Shell {
     }
 
     pub fn let_go_of_keys(&mut self) {
+        self.bring_the_input_back();
         self.let_go_of_what_remotes_hold();
         self.stop_gesturing();
         self.lift_every_finger();
@@ -591,7 +605,8 @@ impl Shell {
             .map(|menu| menu.surface)
             .or(overlay)
             .or(window)
-            .filter(|_| self.switching.is_none() && !self.is_seen_from_above());
+            .filter(|_| self.switching.is_none() && !self.is_seen_from_above())
+            .filter(|_| !self.is_sent_elsewhere());
 
         if wanted == self.seat.typed_into {
             self.write_where_it_is_typed();
@@ -723,6 +738,7 @@ impl Shell {
             .place
             .filter(|_| !self.seat.is_asleep && !is_taken)
             .filter(|_| !self.seat.is_hidden || self.touches.is_steering())
+            .filter(|_| !self.is_sent_elsewhere() || self.touches.is_steering())
             .filter(|_| !self.tablets.leads_a_program());
         let is_at_another_line = !is_taken && self.look_at_the_line(place);
         let below = place

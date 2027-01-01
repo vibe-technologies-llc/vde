@@ -519,6 +519,7 @@ security-not-allowed = Niedozwolone
 security-controlling = Sterowanie tym komputerem
 security-controls-unasked = Steruje bez pytania
 security-sees-unasked = Tylko widzi ekran
+security-sending = Klawiatura i wskaźnik na inny komputer
 security-what-each-may = Co wolno programom
 security-other-programs = Programy, których tu nie ma
 security-other-programs-refused = To, o co proszą, jest odrzucane, a powiadomienie mówi o tym raz

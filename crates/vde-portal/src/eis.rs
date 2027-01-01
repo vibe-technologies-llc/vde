@@ -69,6 +69,8 @@ pub enum Broken {
     Unfinished,
     #[error("only a client that sends input is heard")]
     NotASender,
+    #[error("only a client that takes input is told it")]
+    NotAReceiver,
     #[error("what it binds was never offered")]
     NotOffered,
     #[error("more than {most} events wait for one frame")]
@@ -108,6 +110,7 @@ pub struct Server {
     objects: HashMap<u64, Object>,
     versions: HashMap<Face, u32>,
     is_a_sender: bool,
+    told: Option<telling::Told>,
     made: u64,
     serial: u32,
     bound: u64,
@@ -238,6 +241,7 @@ impl Server {
             objects: HashMap::from([(OF_THE_HANDSHAKE, Object::Handshake)]),
             versions: HashMap::new(),
             is_a_sender: false,
+            told: None,
             made: 0,
             serial: 0,
             bound: 0,
@@ -353,7 +357,11 @@ impl Server {
 
         bytes.extend(body.0);
         self.waiting_to_be_said += bytes.len();
-        self.said.push_back(Said { bytes, file });
+
+        match self.said.back_mut() {
+            Some(last) if file.is_none() => last.bytes.extend(bytes),
+            _ => self.said.push_back(Said { bytes, file }),
+        }
     }
 
     fn makes(&mut self, object: Object) -> Result<u64, Broken> {
@@ -400,6 +408,10 @@ impl Server {
                 if opcode == 0 {
                     self.releases(object);
                     return Ok(());
+                }
+
+                if self.told.is_some() {
+                    return Err(Broken::NoSuchRequest { face, opcode });
                 }
 
                 let is_granted = self.is_granted(face);
@@ -453,8 +465,10 @@ impl Server {
             return Err(Broken::Unfinished);
         }
 
-        if !self.is_a_sender {
-            return Err(Broken::NotASender);
+        match (&self.told, self.is_a_sender) {
+            (None, false) => return Err(Broken::NotASender),
+            (Some(_), true) => return Err(Broken::NotAReceiver),
+            _ => {}
         }
 
         for (face, name, _) in Face::OFFERED {
@@ -508,7 +522,9 @@ impl Server {
             Sharing::POINTER
         };
 
-        self.devices_granted & device != 0
+        let is_ever_told = self.told.is_none() || face != Face::PointerAbsolute;
+
+        is_ever_told && self.devices_granted & device != 0
     }
 
     fn hears_the_connection(
@@ -588,6 +604,13 @@ impl Server {
         opcode: u32,
         meant: &mut Vec<RemoteInput>,
     ) -> Result<(), Broken> {
+        if opcode != 0 && self.told.is_some() {
+            return Err(Broken::NoSuchRequest {
+                face: Face::Device,
+                opcode,
+            });
+        }
+
         match opcode {
             0 => {
                 self.removes(kind);
@@ -712,10 +735,12 @@ impl Server {
 
         let id = self.makes(Object::Device(kind))?;
         let version = self.version_of(Face::Device);
-        let name = match kind {
-            Kind::Relative => "VDE remote pointer",
-            Kind::Absolute => "VDE remote absolute pointer",
-            Kind::Keys => "VDE remote keyboard",
+        let name = match (kind, self.told.is_some()) {
+            (Kind::Relative, false) => "VDE remote pointer",
+            (Kind::Relative, true) => "VDE pointer",
+            (Kind::Absolute, _) => "VDE remote absolute pointer",
+            (Kind::Keys, false) => "VDE remote keyboard",
+            (Kind::Keys, true) => "VDE keyboard",
         };
 
         self.tells(seat, 4, Writing::default().long(id).number(version));
@@ -773,6 +798,13 @@ impl Server {
 
         self.tells(id, 6, Writing::default());
         self.tells(id, 7, Writing::default().number(serial));
+
+        if let Some(sequence) = self.told.as_ref().and_then(telling::Told::sequence) {
+            let serial = self.next_serial();
+
+            self.tells(id, 9, Writing::default().number(serial).number(sequence));
+        }
+
         self.devices.push((
             kind,
             Device {
@@ -852,6 +884,8 @@ fn input_of(
         _ => return Err(Broken::NoSuchRequest { face, opcode }),
     }))
 }
+
+mod telling;
 
 #[cfg(test)]
 pub mod tests;

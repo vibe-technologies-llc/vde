@@ -493,6 +493,41 @@ fn who_may_control(sheet: &mut Sheet, programs: &[Entry], faces: &Faces) -> Vec<
         .collect()
 }
 
+fn who_may_take_the_input(sheet: &mut Sheet, programs: &[Entry], faces: &Faces) -> Vec<Row> {
+    let known = sheet.now(|settings| &mut settings.input_capture.programs);
+
+    known
+        .into_iter()
+        .map(|(program, may)| {
+            let (entry, name) = vde_programs::kept_by(programs, &program);
+            let name = name.unwrap_or_else(|| program.clone());
+            let says = |may: bool| {
+                let program = program.clone();
+
+                Change::by(move |settings: &mut Settings| {
+                    settings.input_capture.programs.insert(program.clone(), may);
+                })
+            };
+            let forgets = {
+                let program = program.clone();
+
+                Change::by(move |settings: &mut Settings| {
+                    settings.input_capture.programs.remove(&program);
+                })
+            };
+
+            let row = Element::setting(
+                &name,
+                &program,
+                allowed_or_not(may, says),
+                Some(forgets.into()),
+            );
+
+            Row::of(&name, &program, faces.beside(entry, row))
+        })
+        .collect()
+}
+
 pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {
     fill_with(
         sheet,
@@ -543,6 +578,12 @@ fn fill_with(
         sheet.group(words::security_controlling(), who_may_control);
     }
 
+    let who_may_take_the_input = who_may_take_the_input(sheet, programs, faces);
+
+    if !who_may_take_the_input.is_empty() {
+        sheet.group(words::security_sending(), who_may_take_the_input);
+    }
+
     let what_each_may = what_each_may(sheet, administrator, programs, faces, permitting);
 
     sheet.group(words::security_what_each_may(), what_each_may);
@@ -587,6 +628,7 @@ mod tests {
     use super::{
         Choosable, Faces, Permitting, choosable, fill_with, saying, saying_of,
         saying_of_the_screen, through_the_portal, what_each_may, who_may_control, who_may_see,
+        who_may_take_the_input,
     };
     use crate::{
         Message,
@@ -917,6 +959,42 @@ mod tests {
 
         assert_eq!(rows.len(), 1);
         assert!(rows[0].is_about(&["helper".to_owned()]));
+    }
+
+    #[test]
+    fn a_program_that_may_take_the_keys_elsewhere_is_shown_and_may_be_refused() {
+        const SENDER: &str = "org.deskflow.deskflow";
+
+        let mut settings = Settings::default();
+
+        assert!(
+            who_may_take_the_input(&mut Sheet::of(&settings), &[], &Faces::default()).is_empty()
+        );
+
+        settings
+            .input_capture
+            .programs
+            .insert(SENDER.to_owned(), true);
+
+        let rows = who_may_take_the_input(&mut Sheet::of(&settings), &[], &Faces::default());
+
+        assert_eq!(rows.len(), 1);
+
+        let Element::Several(_, parts) = &rows[0].element else {
+            panic!("a face and a row");
+        };
+
+        assert!(matches!(
+            parts.last(),
+            Some(Element::Setting {
+                control: Setting::Choice {
+                    chosen: Some(0),
+                    ..
+                },
+                undo: Some(_),
+                ..
+            })
+        ));
     }
 
     #[test]

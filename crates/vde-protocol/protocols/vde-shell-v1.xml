@@ -196,7 +196,14 @@
       <arg name="devices" type="uint" summary="1 for the keyboard and 2 for the pointer, added"/>
     </request>
     <request name="end_remotes">
-      <description summary="ends all that is worked from afar"/>
+      <description summary="ends all that is worked from afar and brings back what was sent elsewhere"/>
+    </request>
+    <request name="get_elsewhere">
+      <description summary="takes the pointer and the keys of this computer to another, once the pointer is pushed past a barrier">
+        One for each program the person allowed it. Destroying it brings back all that was taken.
+      </description>
+      <arg name="id" type="new_id" interface="vde_elsewhere_v1"/>
+      <arg name="devices" type="uint" summary="1 for the keyboard and 2 for the pointer, added"/>
     </request>
   </interface>
   <interface name="vde_switching_v1" version="1">
@@ -791,6 +798,116 @@
       <description summary="says that the person ended it, after which nothing asked for is done"/>
     </event>
   </interface>
+  <interface name="vde_elsewhere_v1" version="1">
+    <description summary="the pointer and the keys of this computer, sent to another">
+      Barriers lie along the outer edges of the screens. The pointer of the person alone passes one: what programs point
+      with does not. While it is past one, the keys and the pointer reach nothing on this computer and are told here. They
+      come back when the person presses Super and Escape, when the screen locks or goes dark, when a question of the
+      desktop or a password field has the keys, and when this object is destroyed.
+    </description>
+    <request name="destroy" type="destructor">
+      <description summary="brings back all that was taken"/>
+    </request>
+    <request name="barrier">
+      <description summary="names a line along an edge of a screen, counted as the screens are">
+        A line is upright or level, and its ends are the first and the last pixel it covers. It counts from the next
+        barriers_are_set.
+      </description>
+      <arg name="barrier" type="uint" summary="what activated calls it, never 0"/>
+      <arg name="x1" type="int"/>
+      <arg name="y1" type="int"/>
+      <arg name="x2" type="int"/>
+      <arg name="y2" type="int"/>
+    </request>
+    <request name="barriers_are_set">
+      <description summary="keeps those named since the last one, and nothing else, and stops until enable"/>
+      <arg name="zone_set" type="uint" summary="the screens they were made for"/>
+    </request>
+    <request name="enable">
+      <description summary="lets the pointer pass the barriers"/>
+    </request>
+    <request name="disable">
+      <description summary="brings back what was taken and lets the pointer pass no more"/>
+    </request>
+    <request name="release">
+      <description summary="brings back what was taken and keeps the barriers"/>
+      <arg name="activation" type="uint" summary="the one it is meant for, 0 for whatever is taken"/>
+      <arg name="has_place" type="uint" summary="1 if the pointer is wanted somewhere"/>
+      <arg name="x" type="fixed"/>
+      <arg name="y" type="fixed"/>
+    </request>
+    <event name="screen">
+      <description summary="tells of a screen, in points counted as the desktop lays them out"/>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+    </event>
+    <event name="keymap">
+      <description summary="tells the layout by which keys are read"/>
+      <arg name="keymap" type="fd"/>
+      <arg name="size" type="uint"/>
+    </event>
+    <event name="done">
+      <description summary="says that the screens and the layout were told, when either changes">
+        Where the screens changed the barriers are gone.
+      </description>
+      <arg name="zone_set" type="uint" summary="a number that grows when the screens change"/>
+    </event>
+    <event name="activated">
+      <description summary="says that the pointer passed a barrier, and what follows is taken"/>
+      <arg name="activation" type="uint" summary="grows with each time"/>
+      <arg name="barrier" type="uint"/>
+      <arg name="x" type="fixed" summary="where the pointer would be, which may be past the screens"/>
+      <arg name="y" type="fixed"/>
+    </event>
+    <event name="deactivated">
+      <description summary="says that what was taken came back, without being asked to"/>
+      <arg name="activation" type="uint"/>
+      <arg name="x" type="fixed"/>
+      <arg name="y" type="fixed"/>
+    </event>
+    <event name="motion">
+      <description summary="the pointer was moved by so much"/>
+      <arg name="dx" type="fixed"/>
+      <arg name="dy" type="fixed"/>
+    </event>
+    <event name="button">
+      <description summary="a button was pressed or let go of"/>
+      <arg name="button" type="uint" summary="as evdev numbers it"/>
+      <arg name="is_pressed" type="uint"/>
+    </event>
+    <event name="scroll">
+      <description summary="scrolled by so many points, by fingers or a button"/>
+      <arg name="dx" type="fixed"/>
+      <arg name="dy" type="fixed"/>
+    </event>
+    <event name="notches">
+      <description summary="the wheel was turned"/>
+      <arg name="x" type="int" summary="120 for a notch"/>
+      <arg name="y" type="int" summary="120 for a notch"/>
+    </event>
+    <event name="scroll_ends">
+      <description summary="the fingers that scrolled were lifted"/>
+    </event>
+    <event name="key">
+      <description summary="a key was pressed or let go of"/>
+      <arg name="code" type="uint" summary="as evdev numbers it"/>
+      <arg name="is_pressed" type="uint"/>
+    </event>
+    <event name="modifiers">
+      <description summary="the modifiers that are in force, as XKB numbers them"/>
+      <arg name="pressed" type="uint"/>
+      <arg name="latched" type="uint"/>
+      <arg name="locked" type="uint"/>
+      <arg name="group" type="uint"/>
+    </event>
+    <event name="frame">
+      <description summary="says that what came before belongs together"/>
+      <arg name="microseconds_high" type="uint"/>
+      <arg name="microseconds_low" type="uint"/>
+    </event>
+  </interface>
   <interface name="vde_captures_v1" version="1">
     <description summary="the part that says which programs may see the screens">
       A program that wants a picture of a screen or a window waits until it was answered for. The answer holds as long as the
@@ -887,6 +1004,10 @@
     <event name="remotes">
       <description summary="says how many programs may work the pointer or the keys from afar, when that changes"/>
       <arg name="count" type="uint" summary="0 until told otherwise"/>
+    </event>
+    <event name="elsewhere">
+      <description summary="says whether the pointer and the keys of this computer go to another, when that changes"/>
+      <arg name="is_sent" type="uint" summary="0 until told otherwise"/>
     </event>
     <event name="desks">
       <description summary="says how many desktops there are and which is shown, when that changes"/>

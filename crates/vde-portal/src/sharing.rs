@@ -21,6 +21,7 @@ use crate::{
     asker::is_the_portal,
     controlling::Remoting,
     files::{self, Options, Results},
+    sending::Sending,
     service::{Answered, answered, done_in_turn},
     words,
 };
@@ -40,6 +41,7 @@ pub struct Session {
     pub wanted: Wanted,
     pub running: Vec<Child>,
     pub remoting: Option<Remoting>,
+    pub sending: Option<Sending>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -137,7 +139,7 @@ impl Sessions {
         self.0
             .lock()
             .get(session)
-            .filter(|session| session.remoting.is_none())
+            .filter(|session| session.remoting.is_none() && session.sending.is_none())
             .map(|session| session.wanted.clone())
     }
 
@@ -423,6 +425,7 @@ fn shared(
             takes_several: wanted.takes_several,
             can_be_remembered: wanted.lasts > 0,
             controls: 0,
+            sends: 0,
         }
         .put(asked)?,
     };

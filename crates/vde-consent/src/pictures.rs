@@ -620,6 +620,7 @@ fn every_leave_a_program_asks_for_is_drawn_to_look_at() {
                         takes_several: false,
                         can_be_remembered: true,
                         controls: 0,
+                        sends: 0,
                     },
                     |_| {},
                 ),

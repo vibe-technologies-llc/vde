@@ -15,6 +15,8 @@ mod reading;
 mod refusals;
 mod remote;
 mod seeing;
+mod sending;
+mod sent;
 mod service;
 mod sharing;
 mod shots;

@@ -184,6 +184,23 @@ impl Choosing {
         })
     }
 
+    fn asks_to_send(&self) -> Element<Message> {
+        Plea {
+            icon: Icon::Mouse,
+            picture: self.signs.get(&self.asked.program).cloned(),
+            title: self.asked.title.clone(),
+            about: vec![
+                words::sending_takes().to_owned(),
+                words::sending_comes_back().to_owned(),
+            ],
+            within: self.whether_to_remember().into_iter().collect(),
+            denies: (common::not_now().to_owned(), Message::Deny),
+            also: None,
+            grants: (words::allow_sending().to_owned(), Some(Message::Share)),
+        }
+        .into()
+    }
+
     fn asks_for_control(&self) -> Element<Message> {
         Plea {
             icon: Icon::Mouse,
@@ -311,7 +328,9 @@ impl App for Choosing {
         const WIDE: f32 = 800.0;
         const OF_ONE_QUESTION: f32 = 420.0;
 
-        let card = if self.is_of_control_alone() {
+        let card = if self.asked.sends != 0 {
+            Element::at_most(OF_ONE_QUESTION, Element::card(self.asks_to_send()))
+        } else if self.is_of_control_alone() {
             Element::at_most(OF_ONE_QUESTION, Element::card(self.asks_for_control()))
         } else {
             Element::at_most(WIDE, Element::card(Element::around(6.0, 4.0, self.asks())))
@@ -347,7 +366,9 @@ impl App for Choosing {
                 (self.says)(&Shared {
                     chosen: self.chosen.clone(),
                     is_remembered: self.is_remembered,
-                    is_controlled: self.is_controlled || self.is_of_control_alone(),
+                    is_controlled: self.is_controlled
+                        || self.is_of_control_alone()
+                        || self.asked.sends != 0,
                 });
                 desk.close();
             }
@@ -495,6 +516,21 @@ mod tests {
     }
 
     #[test]
+    fn sending_the_input_elsewhere_is_given_by_the_button_and_may_be_remembered() {
+        let asked = || Sharing {
+            sends: Sharing::KEYBOARD | Sharing::POINTER,
+            can_be_remembered: true,
+            ..Sharing::default()
+        };
+
+        let says = [Message::Remember(true), Message::Share];
+        let [given] = <[Shared; 1]>::try_from(answered(asked(), &says)).unwrap();
+
+        assert!(given.is_controlled && given.is_remembered && given.chosen.is_empty());
+        assert_eq!(answered(asked(), &[Message::Deny]), []);
+    }
+
+    #[test]
     fn a_picture_is_made_small_and_keeps_its_shape() {
         let whole = |width, height| Pixels::clear(Size { width, height });
 
@@ -567,6 +603,7 @@ mod tests {
                 takes_several: false,
                 can_be_remembered: true,
                 controls,
+                sends: 0,
             },
             is_remembered: false,
             is_controlled,

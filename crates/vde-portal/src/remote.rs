@@ -72,9 +72,9 @@ pub struct Relay {
     wakes: OwnedFd,
 }
 
-struct Speaker {
-    stream: UnixStream,
-    server: Server,
+pub struct Speaker {
+    pub stream: UnixStream,
+    pub server: Server,
     heard: VecDeque<Meant>,
 }
 
@@ -116,27 +116,7 @@ impl Desk {
     }
 
     fn keymap(&self) -> Option<Keymap> {
-        const LARGEST: u32 = 1 << 20;
-
-        let (file, size) = self.keymap.as_ref().filter(|(_, size)| *size <= LARGEST)?;
-        let mut text = vec![0; *size as usize];
-        let mut read = 0;
-
-        while read < text.len() {
-            match pread(file, &mut text[read..], read as u64) {
-                Ok(0) | Err(_) => {
-                    eprintln!("vde-portal: the keyboard layout cannot be read");
-                    return None;
-                }
-
-                Ok(more) => read += more,
-            }
-        }
-
-        Some(Keymap {
-            file: file.try_clone().ok()?,
-            text,
-        })
+        keymap_of(self.keymap.as_ref())
     }
 
     fn resolves(&self, meant: Meant) -> Option<RemoteInput> {
@@ -239,16 +219,22 @@ impl Drop for Relay {
 
 impl Speaker {
     fn over(stream: UnixStream, devices: u32, desk: &Desk) -> Result<Self, Stopped> {
+        let server = Server::granted(devices, desk.screens.clone(), desk.keymap());
+
+        Self::with(stream, server)
+    }
+
+    pub fn with(stream: UnixStream, server: Server) -> Result<Self, Stopped> {
         stream.set_nonblocking(true).map_err(Stopped::NotBegun)?;
 
         Ok(Self {
             stream,
-            server: Server::granted(devices, desk.screens.clone(), desk.keymap()),
+            server,
             heard: VecDeque::new(),
         })
     }
 
-    fn says(&mut self) -> Result<(), Stopped> {
+    pub fn says(&mut self) -> Result<(), Stopped> {
         while let Some(mut said) = self.server.next_to_say() {
             let file = said.file.as_ref().map(AsFd::as_fd);
             let files = file.as_slice();
@@ -293,6 +279,13 @@ impl Speaker {
         }
 
         Ok(())
+    }
+
+    pub fn hears_nothing_of_use(&mut self) -> Result<bool, Stopped> {
+        let is_there = self.hears()?;
+
+        self.heard.clear();
+        Ok(is_there)
     }
 
     fn hears(&mut self) -> Result<bool, Stopped> {
@@ -468,6 +461,30 @@ impl Worker {
             _ => Ok(true),
         }
     }
+}
+
+pub fn keymap_of(told: Option<&(OwnedFd, u32)>) -> Option<Keymap> {
+    const LARGEST: u32 = 1 << 20;
+
+    let (file, size) = told.filter(|(_, size)| *size <= LARGEST)?;
+    let mut text = vec![0; *size as usize];
+    let mut read = 0;
+
+    while read < text.len() {
+        match pread(file, &mut text[read..], read as u64) {
+            Ok(0) | Err(_) => {
+                eprintln!("vde-portal: the keyboard layout cannot be read");
+                return None;
+            }
+
+            Ok(more) => read += more,
+        }
+    }
+
+    Some(Keymap {
+        file: file.try_clone().ok()?,
+        text,
+    })
 }
 
 #[cfg(test)]

@@ -113,6 +113,7 @@ impl Dispatch<VdeWindowsV1, ()> for Heard {
 
             vde_windows_v1::Event::Locked { state } => heard.told_locked.push(state != 0),
             vde_windows_v1::Event::Remotes { count } => heard.told_remotes.push(count),
+            vde_windows_v1::Event::Elsewhere { is_sent } => heard.told_elsewhere.push(is_sent),
             vde_windows_v1::Event::Done => heard.news += 1,
             _ => {}
         }

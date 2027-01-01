@@ -1046,6 +1046,19 @@ the program's own socket. The gates are in one place (`shell/holding_back.rs`): 
 session or a question of the desktop, no key reaches a password field, the person at the computer goes first, and what
 is held from afar is let go of when any of that begins. The panel shows it, and a click there or Super+Escape ends it.
 
+**The pointer and the keys go to another computer by the InputCapture portal**, for Deskflow and Input Leap, once the
+person said yes to the program. The compositor keeps the barriers and decides alone (`shell/elsewhere.rs`,
+`vde_elsewhere_v1`). Only what the person's own devices move passes one: never a virtual pointer, control from afar, a
+warp or anything the program asks. It passes outward, along an outer side of the screens, while no button is held and no
+window carried. From then on no window has the keys or the pointer, what was held is let go of, and the portal tells the
+program over the receiving side of `ei` (`sent.rs`, `eis/telling.rs`). Super+Escape, which no program and no setting
+takes, brings them back, as do a lock, a console switch, screens at rest, a question of the desktop, a lost input
+device, other screens and the end of the program; the same gates keep the barriers shut, as does a password field that
+has the keys. What the program was told as held is let go of there before it stops. A program that does not read is cut
+off. The panel says that the keys go elsewhere and stays over what fills a screen. A password field that an ordinary
+window brings up meanwhile is not noticed, as no window has the keys. With nothing captured each event of input costs
+one look at an empty list; a barrier that waits costs a few comparisons, and the way through the portal about 30 µs.
+
 **A camera is read by a thread of its own, and let go of as soon as nobody looks.** `vde-camera` asks the camera portal, which hands it a
 PipeWire that shows cameras alone. One connection lists them with their sizes, rates and controls, another takes the pictures of the one in
 use, and the session manager links that one to the camera it names. Each picture is developed to BGRA on that thread, mirrored if it is

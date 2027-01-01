@@ -26,6 +26,7 @@ use crate::{
     reading::Reading,
     refusals::Refusals,
     seeing::Sight,
+    sending::InputCapture,
     sharing::{ScreenCast, Sessions},
     shots::{self, Shot},
     shown::{FileManager, MANAGER, MANAGER_AT},
@@ -413,7 +414,8 @@ fn served<'a>(
         .serve_at(PLACE, AppChooser)
         .serve_at(PLACE, Wallpaper)
         .serve_at(PLACE, ScreenCast(Arc::clone(&sessions)))
-        .serve_at(PLACE, RemoteDesktop(sessions))
+        .serve_at(PLACE, RemoteDesktop(Arc::clone(&sessions)))
+        .serve_at(PLACE, InputCapture(sessions))
         .serve_at(PLACE, GlobalShortcuts(Arc::clone(keys)))
         .serve_at(PLACE, Notification(Arc::clone(posted)))
         .serve_at(PLACE, background)
@@ -523,6 +525,7 @@ pub fn tells_of_changes(
             sight.settled(&settings.captures);
             refusals.settled(&settings.powers);
             reading.settled(settings.ease.reads_the_screen);
+            settles_who_may_take_the_input(bus, settings);
             wants.settled(&settings.powers);
 
             if settings.rest != rest {
@@ -554,6 +557,16 @@ pub fn tells_of_changes(
         watch
             .wait()
             .map_err(|source| Error::NotWatched { source })?;
+    }
+}
+
+fn settles_who_may_take_the_input(bus: &Connection, settings: &Settings) {
+    let served = block_on(bus.object_server().interface::<_, InputCapture>(PLACE));
+
+    if let Ok(served) = served {
+        let sessions = block_on(async { Arc::clone(&served.get().await.0) });
+
+        sessions.settled_who_may_take_the_input(&settings.input_capture, bus);
     }
 }
 

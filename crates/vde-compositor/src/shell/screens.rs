@@ -263,6 +263,7 @@ impl Shell {
         self.tables_without_gone_screens();
         self.ask_for_icons();
         self.tell_the_remotes_of_the_desk();
+        self.tell_the_takers_of_the_desk();
     }
 
     pub(super) fn tell_the_server_its_screens(&self) {

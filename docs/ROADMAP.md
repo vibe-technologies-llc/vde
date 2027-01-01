@@ -169,7 +169,9 @@ the settings say so. For one in a sandbox it is a wall.
 - [S] Control from afar tried with RustDesk, KDE Connect and other programs people use, on a real desktop.
 - [S] Fingers on a touch screen from afar, by the portal and by `ei`.
 - [S] A symbol sent from afar that no key of the layout in use types is dropped. Typed as by an input method, it would arrive.
-- [M] The pointer and the keys of this computer sent to another, for Deskflow and Input Leap, by the InputCapture portal.
+- [S] The pointer and the keys sent to another computer tried with Deskflow and Input Leap, over a real `xdg-desktop-portal` and two computers.
+- [S] A pointer that tells places and not movement, such as that of a virtual machine, passes no barrier, so nothing is sent from such a computer.
+- [M] What is copied carried along to the other computer and back, by the Clipboard portal, for input capture and control from afar.
 - [S] Which parts the session starts, from the settings.
 - [S] A sound of a notification in Opus, as a program in a sandbox may hand one over, or of more than two channels is not played.
 - [S] A wallet of KDE that is sealed with a key of GnuPG cannot be opened, only told of.

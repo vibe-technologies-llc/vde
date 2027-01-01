@@ -517,6 +517,7 @@ security-not-allowed = Not allowed
 security-controlling = Controlling this computer
 security-controls-unasked = Controls it without asking
 security-sees-unasked = Only sees the screen
+security-sending = Keys and pointer to another computer
 security-what-each-may = What programs may do
 security-other-programs = Programs that are not listed
 security-other-programs-refused = What they ask for is refused, and a notice says so once

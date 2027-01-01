@@ -9,6 +9,7 @@ mod colouring;
 mod coming;
 mod compositor;
 mod copied;
+mod elsewhere;
 mod error;
 mod event;
 mod film_frame;
@@ -60,6 +61,7 @@ pub use crate::{
     coming::{Enough, ScreensToCome},
     compositor::{Compositor, Need, Protocol},
     copied::{Copied, Copies, Giver, News, Pasting},
+    elsewhere::{AskedElsewhere, Elsewhere, FromElsewhere, SentElsewhere},
     error::{Error, Result},
     event::{Can, Clipboard, Configured, Event, Pointed, PointerButton, Sides, States, Touched},
     film_frame::FilmFrame,

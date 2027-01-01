@@ -929,6 +929,7 @@ impl Settings {
         self.write_the_protocols(file.as_table_mut());
         self.write_who_may_capture(file.as_table_mut());
         self.write_who_may_control(file.as_table_mut());
+        self.write_who_may_take_the_input(file.as_table_mut());
         self.write_the_powers(file.as_table_mut());
         self.write_the_sound(file.as_table_mut());
         self.write_the_rules(file.as_table_mut());
@@ -1053,6 +1054,21 @@ impl Settings {
         programs.retain(|program, _| self.remote_control.programs.contains_key(program));
 
         for (program, may) in &self.remote_control.programs {
+            put(programs, program, Some((*may).into()));
+        }
+    }
+
+    fn write_who_may_take_the_input(&self, file: &mut Table) {
+        let is_needed = !self.input_capture.programs.is_empty();
+        let Some(programs) = table_in(file, "input-capture", is_needed)
+            .and_then(|capture| table_in(capture, "programs", is_needed))
+        else {
+            return;
+        };
+
+        programs.retain(|program, _| self.input_capture.programs.contains_key(program));
+
+        for (program, may) in &self.input_capture.programs {
             put(programs, program, Some((*may).into()));
         }
     }
@@ -1552,13 +1568,13 @@ mod tests {
         Afterwards, Arranged, AskedFor, Backing, Bindings, Buttons, Captures, Clicks, Clipboard,
         Codec, ColourRange, Colours, Comes, Corner, Corners, Crosses, Day, Depth, Desks, Detail,
         DeviceSound, Does, Ease, Editor, Error, Files, Filling, Films, Fitting, Glass, Hiding,
-        Hours, Icons, InACorner, Keyboard, Keyring, LastPart, Lid, Marking, Motion, Movement,
-        NightLight, Notifications, Numbered, OfDay, Offered, OnDesktop, Opens, OpensAt, OwnText,
-        Pace, Painted, Panel, Part, PictureFile, Pictures, Pointer, Power, Powers, Preferences,
-        ProgramSound, RemoteControl, Resampling, Rest, Rule, Ruled, Screen, ScreenWallpaper,
-        Settings, SideBySide, Sorted, Sound, Start, Strangers, Stroked, SuperAlone, SuperScroll,
-        Switcher, Tasks, Text, Tiles, Time, TitleBars, TitleButtons, Touchpad, Turns, Typing,
-        Varies, Wallpaper, When, WhenEmpty, Windows, X11Scale,
+        Hours, Icons, InACorner, InputCapture, Keyboard, Keyring, LastPart, Lid, Marking, Motion,
+        Movement, NightLight, Notifications, Numbered, OfDay, Offered, OnDesktop, Opens, OpensAt,
+        OwnText, Pace, Painted, Panel, Part, PictureFile, Pictures, Pointer, Power, Powers,
+        Preferences, ProgramSound, RemoteControl, Resampling, Rest, Rule, Ruled, Screen,
+        ScreenWallpaper, Settings, SideBySide, Sorted, Sound, Start, Strangers, Stroked,
+        SuperAlone, SuperScroll, Switcher, Tasks, Text, Tiles, Time, TitleBars, TitleButtons,
+        Touchpad, Turns, Typing, Varies, Wallpaper, When, WhenEmpty, Windows, X11Scale,
     };
 
     struct Folder(PathBuf);
@@ -1838,6 +1854,9 @@ mod tests {
                     ("org.example.Helper".to_owned(), true),
                     ("com.example.Watcher".to_owned(), false),
                 ]),
+            },
+            input_capture: InputCapture {
+                programs: BTreeMap::from([("org.deskflow.deskflow".to_owned(), true)]),
             },
             powers: Powers {
                 unknown: Strangers::Allowed,

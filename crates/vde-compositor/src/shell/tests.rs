@@ -11,6 +11,7 @@ mod colours;
 mod corners;
 mod desks;
 mod dressing;
+mod elsewhere;
 mod family;
 mod filling;
 mod following;
@@ -201,6 +202,8 @@ struct Heard {
     read: Vec<reader::Read>,
     from_remote: Vec<remote::Told>,
     told_remotes: Vec<u32>,
+    from_elsewhere: Vec<elsewhere::Told>,
+    told_elsewhere: Vec<u32>,
     leaves: Vec<leaves::Told>,
     is_given_all_keys: Option<bool>,
     asked_on: String,

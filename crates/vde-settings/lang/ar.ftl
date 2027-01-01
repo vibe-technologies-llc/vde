@@ -525,6 +525,7 @@ security-not-allowed = غير مسموح
 security-controlling = التحكم بهذا الحاسوب
 security-controls-unasked = يتحكم دون سؤال
 security-sees-unasked = يرى الشاشة فقط
+security-sending = المفاتيح والمؤشر إلى حاسوب آخر
 security-what-each-may = ما يجوز للبرامج فعله
 security-other-programs = البرامج غير المذكورة هنا
 security-other-programs-refused = يُرفض ما تطلبه، ويخبرك إشعار بذلك مرة واحدة

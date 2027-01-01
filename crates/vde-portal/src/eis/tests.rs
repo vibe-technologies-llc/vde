@@ -2,7 +2,7 @@ use std::{collections::HashMap, fs::File, os::fd::OwnedFd};
 
 use rustix::fs::{MemfdFlags, memfd_create};
 use vde_core::Rect;
-use vde_wayland::{RemoteInput, RemoteScreen};
+use vde_wayland::{RemoteInput, RemoteScreen, SentElsewhere};
 use vde_work::Sharing;
 
 use super::{Broken, Keymap, Server};
@@ -546,4 +546,181 @@ fn a_sync_is_answered_at_once() {
     says(&mut server, &mut client, &sync).unwrap();
 
     assert_eq!(client.told("ei_callback", 0).len(), 1);
+}
+
+const RECEIVER: u32 = 1;
+const TAKES_IT: u64 = 0b1_1101;
+
+fn telling(devices: u32) -> (Server, Client) {
+    let mut server = Server::telling(devices, Some(a_layout("a layout")));
+    let mut client = Client::default();
+
+    hear(&mut server, &mut client);
+    says(&mut server, &mut client, &handshake(RECEIVER)).unwrap();
+    (server, client)
+}
+
+fn telling_and_bound() -> (Server, Client) {
+    let (mut server, mut client) = telling(BOTH);
+    let seat = client.object("ei_seat");
+    let bind = Message::default().long(TAKES_IT).to(seat, 1);
+
+    says(&mut server, &mut client, &bind).unwrap();
+    (server, client)
+}
+
+fn told_since(client: &Client, since: usize) -> Vec<(String, u32)> {
+    client.events[since..]
+        .iter()
+        .map(|event| (event.interface.clone(), event.opcode))
+        .collect()
+}
+
+#[test]
+fn a_client_that_takes_input_is_offered_a_pointer_and_a_keyboard_with_the_layout() {
+    let (_, client) = telling_and_bound();
+
+    let capabilities: Vec<String> = client
+        .told("ei_seat", 2)
+        .iter()
+        .map(|event| event.text(8))
+        .collect();
+
+    assert_eq!(
+        capabilities,
+        ["ei_pointer", "ei_scroll", "ei_button", "ei_keyboard"]
+    );
+    assert_eq!(client.told("ei_device", 7).len(), 2);
+    assert_eq!(client.told("ei_keyboard", 1).len(), 1);
+    assert_eq!(client.files.len(), 1);
+    assert!(client.told("ei_device", 9).is_empty());
+}
+
+#[test]
+fn only_a_client_that_takes_input_is_told_it_and_it_sends_none() {
+    let mut server = Server::telling(BOTH, None);
+
+    assert_eq!(
+        server.hears(&handshake(SENDER), &mut Vec::new()),
+        Err(Broken::NotAReceiver)
+    );
+
+    let (mut server, mut client) = telling_and_bound();
+    let pointer = client.device_of("ei_pointer");
+    let emulates = Message::default().number(0).number(1).to(pointer, 1);
+
+    assert!(matches!(
+        says(&mut server, &mut client, &emulates),
+        Err(Broken::NoSuchRequest { .. })
+    ));
+}
+
+#[test]
+fn what_is_taken_is_told_within_one_activation_with_the_frames_it_belongs_to() {
+    let (mut server, mut client) = telling_and_bound();
+
+    server.tells_of(SentElsewhere::Motion { dx: 1.0, dy: 1.0 });
+    hear(&mut server, &mut client);
+
+    assert!(client.told("ei_pointer", 1).is_empty());
+
+    server.starts_telling(7);
+    hear(&mut server, &mut client);
+
+    assert_eq!(client.told("ei_device", 9).len(), 2);
+    assert_eq!(client.told("ei_device", 9)[0].number(4), 7);
+
+    let since = client.events.len();
+
+    server.tells_of(SentElsewhere::Motion { dx: 2.5, dy: -1.0 });
+    server.tells_of(SentElsewhere::Frame { microseconds: 99 });
+    server.tells_of(SentElsewhere::Key {
+        code: 30,
+        is_pressed: true,
+    });
+    server.tells_of(SentElsewhere::Modifiers {
+        pressed: 1,
+        latched: 2,
+        locked: 3,
+        group: 4,
+    });
+    server.tells_of(SentElsewhere::Button {
+        code: 0x110,
+        is_pressed: true,
+    });
+    server.tells_of(SentElsewhere::Notches { x: 0, y: -120 });
+    server.tells_of(SentElsewhere::Frame { microseconds: 100 });
+    hear(&mut server, &mut client);
+
+    assert_eq!(
+        told_since(&client, since),
+        [
+            ("ei_pointer".to_owned(), 1),
+            ("ei_device".to_owned(), 11),
+            ("ei_keyboard".to_owned(), 2),
+            ("ei_keyboard".to_owned(), 3),
+            ("ei_button".to_owned(), 1),
+            ("ei_scroll".to_owned(), 2),
+            ("ei_device".to_owned(), 11),
+            ("ei_device".to_owned(), 11),
+        ]
+    );
+
+    let modifiers = client.told("ei_keyboard", 3)[0].clone();
+
+    assert_eq!([4, 8, 12, 16].map(|at| modifiers.number(at)), [1, 3, 2, 4]);
+    assert_eq!(client.told("ei_device", 11)[0].long(4), 99);
+}
+
+#[test]
+fn what_is_still_held_is_let_go_of_before_the_telling_stops() {
+    let (mut server, mut client) = telling_and_bound();
+
+    server.starts_telling(1);
+    server.tells_of(SentElsewhere::Key {
+        code: 42,
+        is_pressed: true,
+    });
+    server.tells_of(SentElsewhere::Button {
+        code: 0x111,
+        is_pressed: true,
+    });
+    hear(&mut server, &mut client);
+
+    let since = client.events.len();
+
+    server.stops_telling();
+    server.tells_of(SentElsewhere::Motion { dx: 1.0, dy: 1.0 });
+    hear(&mut server, &mut client);
+
+    assert_eq!(
+        told_since(&client, since),
+        [
+            ("ei_keyboard".to_owned(), 2),
+            ("ei_button".to_owned(), 1),
+            ("ei_device".to_owned(), 11),
+            ("ei_device".to_owned(), 11),
+            ("ei_device".to_owned(), 10),
+            ("ei_device".to_owned(), 10),
+        ]
+    );
+    assert_eq!(client.told("ei_keyboard", 2).last().unwrap().number(4), 0);
+    assert_eq!(client.told("ei_button", 1).last().unwrap().number(4), 0);
+}
+
+#[test]
+fn a_device_made_while_input_is_taken_is_told_so_at_once() {
+    let (mut server, mut client) = telling(BOTH);
+
+    server.starts_telling(3);
+    hear(&mut server, &mut client);
+
+    let bind = Message::default()
+        .long(TAKES_IT)
+        .to(client.object("ei_seat"), 1);
+
+    says(&mut server, &mut client, &bind).unwrap();
+
+    assert_eq!(client.told("ei_device", 9).len(), 2);
+    assert_eq!(client.told("ei_device", 9)[1].number(4), 3);
 }

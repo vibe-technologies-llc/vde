@@ -62,8 +62,8 @@ pub use crate::{
     seen::SeenIcon,
     settings::{
         Arranged, Buttons, Captures, Clicks, Clipboard, Corner, Day, Desks, Detail, Editor, Files,
-        Fitting, Hiding, Hours, Icons, Keyboard, Keyring, Lid, Notifications, Opens, OwnSign,
-        OwnText, Pace, Painted, Panel, Part, Pointer, Preferences, RemoteControl, Rest,
+        Fitting, Hiding, Hours, Icons, InputCapture, Keyboard, Keyring, Lid, Notifications, Opens,
+        OwnSign, OwnText, Pace, Painted, Panel, Part, Pointer, Preferences, RemoteControl, Rest,
         ScreenWallpaper, Settings, Shows, SideBySide, Sorted, Start, Switcher, Tasks, Text, Tiles,
         Time, TitleBars, TitleButtons, Touchpad, Turns, Typing, VERSION, Wall, Wallpaper,
         WhenEmpty, Windows, X11Scale, speak,

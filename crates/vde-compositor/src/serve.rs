@@ -1462,6 +1462,7 @@ impl Server {
 
         for (at, input) in heard {
             let typed_on = self.screen_typed_on(input);
+            let is_sent_elsewhere = self.wayland.shell.is_sent_elsewhere();
 
             self.wayland.shell.the_person_acts();
 
@@ -1504,6 +1505,7 @@ impl Server {
             }
 
             if let Input::Key { code, is_pressed } = input
+                && !is_sent_elsewhere
                 && !is_always_the_desktops(command)
                 && self
                     .wayland
@@ -1527,17 +1529,12 @@ impl Server {
                 );
 
             let is_learned = self.wayland.shell.learns_a_key();
-            let is_the_programs = self.wayland.shell.takes_all_keys()
-                && !matches!(
-                    command,
-                    Some(
-                        Command::SwitchTo { .. }
-                            | Command::Leave
-                            | Command::HearThemAgain
-                            | Command::TurnTheScreenReader
-                    )
-                )
-                && (is_learned || !matches!(command, Some(Command::Turn { .. })));
+            let is_the_programs = is_passed_by(
+                command,
+                self.wayland.shell.takes_all_keys(),
+                is_learned,
+                is_sent_elsewhere,
+            );
 
             if self.has_turned_the_lens(input) {
                 self.measure_an_input(at, input, typed_on);
@@ -1737,7 +1734,10 @@ impl Server {
         const A_NOTCH: f64 = 120.0;
         const AS_FAR_AS_A_NOTCH: f64 = 40.0;
 
-        if !self.shortcuts.holds_super_alone() || self.wayland.shell.takes_all_keys() {
+        if !self.shortcuts.holds_super_alone()
+            || self.wayland.shell.takes_all_keys()
+            || self.wayland.shell.is_sent_elsewhere()
+        {
             self.scrolled_by = 0.0;
             return false;
         }
@@ -2083,6 +2083,27 @@ const fn is_always_the_desktops(command: Option<Command>) -> bool {
     )
 }
 
+const fn is_passed_by(
+    command: Option<Command>,
+    takes_all_keys: bool,
+    is_learned: bool,
+    is_sent_elsewhere: bool,
+) -> bool {
+    let is_never_passed_by = matches!(
+        command,
+        Some(
+            Command::SwitchTo { .. }
+                | Command::Leave
+                | Command::HearThemAgain
+                | Command::TurnTheScreenReader
+        )
+    );
+    let is_turned_anyway = !is_learned && matches!(command, Some(Command::Turn { .. }));
+
+    is_sent_elsewhere && !is_never_passed_by
+        || takes_all_keys && !is_never_passed_by && !is_turned_anyway
+}
+
 const fn sight_of(colours: Colours) -> Sight {
     match colours {
         Colours::AsTheyAre => Sight::Full,
@@ -2198,4 +2219,40 @@ const fn typed(Struck { code, is_pressed }: Struck) -> Input {
 
 pub fn now() -> Duration {
     Duration::try_from(clock_gettime(ClockId::Monotonic)).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use vde_input::{Command, Knob};
+
+    use super::is_passed_by;
+
+    #[test]
+    fn super_and_escape_stay_with_the_desktop_wherever_the_keys_go_and_the_rest_follow_them() {
+        let louder = Some(Command::Turn {
+            knob: Knob::Louder,
+            is_pressed: true,
+        });
+
+        for takes_all_keys in [false, true] {
+            assert!(!is_passed_by(
+                Some(Command::HearThemAgain),
+                takes_all_keys,
+                false,
+                true
+            ));
+        }
+
+        assert!(is_passed_by(
+            Some(Command::OpenTheLauncher),
+            false,
+            false,
+            true
+        ));
+        assert!(is_passed_by(Some(Command::Lock), false, false, true));
+        assert!(is_passed_by(louder, false, false, true));
+        assert!(!is_passed_by(louder, true, false, false));
+        assert!(is_passed_by(louder, true, true, false));
+        assert!(!is_passed_by(Some(Command::Lock), false, false, false));
+    }
 }

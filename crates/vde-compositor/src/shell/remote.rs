@@ -68,6 +68,7 @@ impl Shell {
     }
 
     pub fn end_the_remotes(&mut self) {
+        self.bring_the_input_back();
         self.let_go_of_what_remotes_hold();
 
         let mut has_ended_one = false;
@@ -115,6 +116,8 @@ impl Shell {
     }
 
     pub(super) fn heed_the_gates_of_remotes(&mut self) {
+        self.heed_the_gates_of_elsewhere();
+
         if !self.remotes.hold_anything() {
             return;
         }
@@ -222,7 +225,11 @@ impl Shell {
             .of(raw)
             .is_some_and(|remote| !remote.is_over && remote.devices & device != 0);
 
-        if !is_let_in || self.is_shut_to_remotes() || self.is_the_person_at_it() {
+        if !is_let_in
+            || self.is_shut_to_remotes()
+            || self.is_sent_elsewhere()
+            || self.is_the_person_at_it()
+        {
             return None;
         }
 

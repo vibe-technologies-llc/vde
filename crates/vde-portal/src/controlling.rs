@@ -634,6 +634,7 @@ fn controlled(
             takes_several: wanted.takes_several,
             can_be_remembered: asking.can_be_remembered(program),
             controls: asking.devices,
+            sends: 0,
         }
         .put(asked)
         .map_err(Unshared::from)?,

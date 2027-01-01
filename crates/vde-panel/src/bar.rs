@@ -333,17 +333,21 @@ impl Panel {
     }
 
     fn what_is_filmed(&self) -> Option<Small<Message>> {
-        let (icon, told) = who_is_there(self.films, self.remotes)?;
+        let (icon, told) = who_is_there(self.films, self.remotes, self.is_sent_elsewhere)?;
+        let text = if self.is_sent_elsewhere {
+            words::keys_elsewhere().to_owned()
+        } else {
+            self.filmed_since
+                .as_ref()
+                .map(|since| clock(since.elapsed()))
+                .unwrap_or_default()
+        };
 
         Some(Small {
             key: "filmed".to_owned(),
             sign: Sign {
                 tone: Tone::Danger,
-                text: self
-                    .filmed_since
-                    .as_ref()
-                    .map(|since| clock(since.elapsed()))
-                    .unwrap_or_default(),
+                text,
                 means: Some(Message::StopWhatIsShared),
                 ..Sign::of(icon)
             },
@@ -427,7 +431,11 @@ pub fn clipboard() -> Docked<Message> {
     }))
 }
 
-fn who_is_there(films: u32, remotes: u32) -> Option<(Icon, &'static str)> {
+fn who_is_there(films: u32, remotes: u32, is_sent_elsewhere: bool) -> Option<(Icon, &'static str)> {
+    if is_sent_elsewhere {
+        return Some((Icon::Mouse, words::sent_elsewhere()));
+    }
+
     match (films > 0, remotes > 0) {
         (false, false) => None,
         (true, false) => Some((Icon::Film, words::being_filmed())),
@@ -452,18 +460,22 @@ mod tests {
 
     #[test]
     fn the_mark_says_whether_somebody_sees_the_screen_or_also_controls_it() {
-        assert_eq!(who_is_there(0, 0), None);
+        assert_eq!(who_is_there(0, 0, false), None);
         assert_eq!(
-            who_is_there(1, 0),
+            who_is_there(1, 0, false),
             Some((Icon::Film, words::being_filmed()))
         );
         assert_eq!(
-            who_is_there(0, 1),
+            who_is_there(0, 1, false),
             Some((Icon::Mouse, words::being_controlled()))
         );
         assert_eq!(
-            who_is_there(2, 1),
+            who_is_there(2, 1, false),
             Some((Icon::Mouse, words::being_filmed_and_controlled()))
+        );
+        assert_eq!(
+            who_is_there(1, 1, true),
+            Some((Icon::Mouse, words::sent_elsewhere()))
         );
     }
 }
