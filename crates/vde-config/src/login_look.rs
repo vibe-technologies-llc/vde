@@ -104,14 +104,14 @@ impl Settings {
 
     fn looks_like(&mut self, other: &Self) {
         self.appearance = other.appearance;
-        self.accent = other.accent.clone();
+        self.accent = other.accent;
         self.language = other.language;
         self.text = other.text.clone();
         self.icons = other.icons.clone();
         self.pointer = other.pointer.clone();
-        self.motion = other.motion.clone();
-        self.glass = other.glass.clone();
-        self.time = other.time.clone();
+        self.motion = other.motion;
+        self.glass = other.glass;
+        self.time = other.time;
         self.wallpaper = other.wallpaper.clone();
     }
 }
