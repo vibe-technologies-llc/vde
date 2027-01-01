@@ -2180,8 +2180,8 @@ The EDID, the colour conversions and the frame clock are VDE's own.
   and never worked over the bus.
 
 - **The keys are told to a screen reader alone, and never those of a password.** Who asks over D-Bus must own
-  `org.gnome.Orca.KeyboardMonitor`, which is all that KWin and Mutter ask, and must be `orca` as a distribution installs it, a file of
-  root in `/usr/bin`, `/usr/local/bin` or a package of Nix, outside any sandbox (`is_the_screen_reader` of `vde-kin`). The compositor
+  `org.gnome.Orca.KeyboardMonitor`, which is all that KWin and Mutter ask, and must be the very process `vde-portal` began. Orca calls
+  its own process `orca` and nothing more, so what it is cannot be read from it, and one begun by hand hears no keys. The compositor
   tells and keeps no key while the session is locked, which the login screen always is, while the field typed into says over
   `text-input` that it holds a password, PIN or other secret, as every secret field of the toolkit does, and on a surface that hides
   its keys, as every question of `vde-consent` does. It can only know what a program says: a prompt in a terminal or a field of an

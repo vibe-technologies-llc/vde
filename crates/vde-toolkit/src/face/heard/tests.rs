@@ -32,7 +32,7 @@ use zbus::{
 use crate::{
     app::{App, Voiced},
     desk::{Desk, Wish},
-    element::{Element, Item, Many, SecretTyping, Tone},
+    element::{Element, Item, Leaf, Many, SecretTyping, Tone},
     face::{
         Face, Over,
         tests::{face, press},
@@ -887,6 +887,56 @@ fn what_a_program_paints_itself_is_told_and_a_press_on_it_means_what_the_program
     face.does(heard.does[&line.id], Act::Press, Instant::now());
 
     assert_eq!(face.app.0, [1]);
+}
+
+struct Opening;
+
+impl App for Opening {
+    type Message = ();
+
+    fn title(&self) -> String {
+        "Opening".to_owned()
+    }
+
+    fn view(&self) -> Element<()> {
+        Element::button("Begin", ()).raises("programs")
+    }
+
+    fn leaf(&self, _: &str) -> Option<Leaf<()>> {
+        Some(Leaf {
+            view: Element::button("Files", ()),
+            wide: 300.0,
+            tallest: 300.0,
+        })
+    }
+
+    fn update(&mut self, (): (), _desk: &mut Desk<()>) {}
+}
+
+#[test]
+fn a_popup_is_called_what_the_button_that_opens_it_is_called() {
+    let mut face = face(Opening);
+    let now = Instant::now();
+
+    face.is_told_of_the_screen_reader(true);
+    face.settle(now);
+
+    let heard = face.heard(true);
+    let button = every_node(&heard.window)
+        .into_iter()
+        .find(|node| node.name == "Begin")
+        .unwrap();
+
+    face.does(heard.does[&button.id], Act::Press, now);
+    face.settle(now);
+
+    let heard = face.heard(true);
+    let popup = every_node(&heard.window)
+        .into_iter()
+        .find(|node| node.role == Role::Dialog)
+        .unwrap();
+
+    assert_eq!(popup.name, "Begin");
 }
 
 #[test]

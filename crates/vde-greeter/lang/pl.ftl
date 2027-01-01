@@ -27,3 +27,5 @@ name = Nazwa użytkownika
 orca-is-not-installed = Orca nie jest zainstalowana, więc ekran nie jest czytany na głos
 speech-is-not-installed = Speech Dispatcher nie jest zainstalowany, więc nic nie jest mówione na głos
 orca-did-not-start = Orca się nie uruchomiła, więc ekran nie jest czytany na głos
+power = Zasilanie
+desktop-called = Pulpit: { $name }

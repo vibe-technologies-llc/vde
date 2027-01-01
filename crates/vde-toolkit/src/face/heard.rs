@@ -145,8 +145,11 @@ impl<A: App> Face<A> {
             return vec![Built::group(dialog, all)];
         }
 
-        if self.has_a_leaf() && !self.keeps_what_is_below() {
-            let leaf = Node::of(named("the leaf"), Role::Dialog).named(words::popup());
+        if let Some(Over::Leaf(open)) = &self.over
+            && !self.keeps_what_is_below()
+        {
+            let called = open.called.as_deref().unwrap_or_else(|| words::popup());
+            let leaf = Node::of(named("the leaf"), Role::Dialog).named(called);
 
             return vec![Built::group(leaf, all)];
         }

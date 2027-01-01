@@ -708,6 +708,7 @@ impl Greeter {
                 text: desktop.name.clone(),
                 leads: true,
             }))
+            .called(words::desktop_called(&desktop.name))
             .raises(DESKTOPS)
         });
         let keyboard = self
@@ -720,6 +721,7 @@ impl Greeter {
                     text: layout.name.clone(),
                     leads: true,
                 }))
+                .called(words::the_keyboard(&layout.name))
                 .raises(KEYBOARD)
             });
 
@@ -805,6 +807,7 @@ impl Greeter {
                 text: String::new(),
                 leads: false,
             }))
+            .called(words::power())
             .raises(POWER)
         });
 
@@ -1652,7 +1655,7 @@ mod tests {
 
         assert_eq!(window.app().person().unwrap().name, "grace");
 
-        tabs_to(&mut window, "vde");
+        tabs_to(&mut window, words::desktop_called("vde").as_str());
         strikes(&mut window, Key::Enter);
         tabs_to(&mut window, "plasma");
         strikes(&mut window, Key::Enter);

@@ -59,7 +59,7 @@ use crate::{
         Written, Zoom,
     },
     face::Band,
-    heard::{Hearing, Label},
+    heard::{Hearing, Label, said_and_chord},
     news::{Lift, Pile},
     picking::{Gives, Listed},
     previews::Peek,
@@ -742,6 +742,17 @@ impl<M: Clone> Page<M> {
 
     pub fn of(&self, who: u64) -> Option<&Target<M>> {
         self.targets.iter().find(|target| target.who == who)
+    }
+
+    pub fn spoken_name_of(&self, who: u64) -> Option<String> {
+        let heard = self.heard.as_ref()?;
+        let label = heard.labels.get(&who).map(|label| label.name.clone());
+
+        label.filter(|name| !name.is_empty()).or_else(|| {
+            let told = self.of(who)?.told.as_deref()?;
+
+            Some(said_and_chord(told).0.to_owned())
+        })
     }
 
     pub fn visible_of(&self, who: u64) -> Option<Rect> {

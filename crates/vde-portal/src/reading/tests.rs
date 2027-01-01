@@ -162,7 +162,7 @@ impl Asker {
 
 fn ourselves() -> Finds {
     Finds {
-        is_the_screen_reader: |process| process == std::process::id(),
+        is_the_screen_reader: |_, asks| asks == process::id(),
         program: || None,
         can_speak: || true,
     }
@@ -170,7 +170,7 @@ fn ourselves() -> Finds {
 
 fn nobody() -> Finds {
     Finds {
-        is_the_screen_reader: |_| false,
+        is_the_screen_reader: |_, _| false,
         ..ourselves()
     }
 }
@@ -236,11 +236,22 @@ fn holding_the_name_is_not_enough_for_a_program_that_is_no_screen_reader() {
 }
 
 #[test]
-fn the_program_that_runs_these_tests_is_not_taken_for_a_screen_reader() {
+fn only_the_screen_reader_vde_began_is_one_whatever_it_calls_itself() {
+    const BEGUN: u32 = 4000;
+
+    let is_the_screen_reader = Finds::HERE.is_the_screen_reader;
+
+    assert!(is_the_screen_reader(Some(BEGUN), BEGUN));
+    assert!(!is_the_screen_reader(Some(BEGUN), BEGUN + 1));
+    assert!(!is_the_screen_reader(None, BEGUN));
+}
+
+#[test]
+fn a_program_beside_the_screen_reader_that_was_begun_is_refused() {
     let stage = Stage::new(
-        "here",
+        "beside",
         Finds {
-            program: || None,
+            program: || Some(PathBuf::from("/usr/bin/true")),
             ..Finds::HERE
         },
     );

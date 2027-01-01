@@ -37,6 +37,7 @@ pub struct Open<M> {
     scrolled: f32,
     takes_the_keys: bool,
     menu: Option<Menu<Meant<M>>>,
+    pub(super) called: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -303,6 +304,8 @@ impl<A: App> Face<A> {
         beside: Option<Rect>,
         takes_the_keys: bool,
     ) {
+        let called = self.page.spoken_name_of(who);
+
         self.leave_what_is_raised();
 
         self.app.leaf_turned(name, true, &mut self.desk);
@@ -323,6 +326,7 @@ impl<A: App> Face<A> {
             scrolled: std::mem::take(&mut self.scrolled),
             takes_the_keys,
             menu: None,
+            called,
         })));
         self.was_there.clear();
         self.rests();

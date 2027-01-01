@@ -27,3 +27,5 @@ name = Name
 orca-is-not-installed = Orca is not installed, so the screen is not read aloud
 speech-is-not-installed = Speech Dispatcher is not installed, so nothing is said aloud
 orca-did-not-start = Orca did not start, so the screen is not read aloud
+power = Power
+desktop-called = Desktop: { $name }

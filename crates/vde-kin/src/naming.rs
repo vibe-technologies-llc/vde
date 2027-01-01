@@ -40,48 +40,6 @@ pub fn is_the_portal(process: u32) -> bool {
         && is_in_our_mounts(&told)
 }
 
-pub fn is_the_screen_reader(process: u32) -> bool {
-    const ROOT: u32 = 0;
-    const WRITABLE_BY_OTHERS: u32 = 0o022;
-
-    let told = PathBuf::from(format!("/proc/{process}"));
-    let is_of_root = |file: &Path| {
-        fs::metadata(file)
-            .is_ok_and(|file| file.uid() == ROOT && file.mode() & WRITABLE_BY_OTHERS == 0)
-    };
-
-    if told.join("root/.flatpak-info").exists() || !is_in_our_mounts(&told) {
-        return false;
-    }
-
-    let Some(name) = of_a_process(process) else {
-        return false;
-    };
-    let program = Path::new(name.strip_prefix(SCRIPT).unwrap_or(&name));
-
-    fs::canonicalize(program).is_ok_and(|program| {
-        is_where_a_screen_reader_is_installed(&program)
-            && is_of_root(&program)
-            && is_of_root(&told.join("exe"))
-    })
-}
-
-fn is_where_a_screen_reader_is_installed(program: &Path) -> bool {
-    const NAMES: [&str; 2] = ["orca", ".orca-wrapped"];
-    const FOLDERS: [&str; 2] = ["/usr/bin", "/usr/local/bin"];
-    const STORE: &str = "/nix/store";
-    const WITHIN_A_PACKAGE: &str = "bin";
-
-    let (Some(name), Some(folder)) = (program.file_name(), program.parent()) else {
-        return false;
-    };
-    let is_of_a_package = folder.ends_with(WITHIN_A_PACKAGE)
-        && folder.parent().and_then(Path::parent) == Some(Path::new(STORE));
-
-    NAMES.iter().any(|known| name == *known)
-        && (is_of_a_package || FOLDERS.iter().any(|known| folder == Path::new(known)))
-}
-
 fn is_where_the_portal_is_installed(program: &Path) -> bool {
     const NAMES: [&str; 2] = ["xdg-desktop-portal", ".xdg-desktop-portal-wrapped"];
     const FOLDERS: [&str; 4] = [
@@ -237,9 +195,8 @@ mod tests {
     };
 
     use super::{
-        flatpak_in, is_an_interpreter, is_in_our_mounts, is_the_portal, is_the_screen_reader,
-        is_where_a_screen_reader_is_installed, is_where_the_portal_is_installed, named,
-        of_a_process, script_in,
+        flatpak_in, is_an_interpreter, is_in_our_mounts, is_the_portal,
+        is_where_the_portal_is_installed, named, of_a_process, script_in,
     };
 
     fn once_it_runs(mut child: Child, program: &str) -> Child {
@@ -319,69 +276,6 @@ mod tests {
 
         assert!(!is_believed);
         assert!(!is_the_portal(std::process::id()));
-    }
-
-    #[test]
-    fn a_script_that_only_calls_itself_orca_is_not_the_screen_reader() {
-        let folder = std::env::temp_dir().join(format!("vde-orca-{}", std::process::id()));
-        let pretends = folder.join("orca");
-
-        fs::create_dir_all(&folder).unwrap();
-        fs::write(&pretends, "read answer\n").unwrap();
-
-        let mut child = Command::new("/bin/sh")
-            .arg(&pretends)
-            .stdin(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let deadline = Instant::now() + Duration::from_secs(10);
-
-        while of_a_process(child.id()) != Some(format!("script:{}", pretends.display())) {
-            assert!(Instant::now() < deadline, "the script did not begin");
-
-            thread::sleep(Duration::from_millis(10));
-        }
-
-        let is_believed = is_the_screen_reader(child.id());
-
-        child.kill().unwrap();
-        child.wait().unwrap();
-        fs::remove_dir_all(folder).unwrap();
-
-        assert!(!is_believed);
-        assert!(!is_the_screen_reader(std::process::id()));
-        assert!(!is_the_screen_reader(u32::MAX));
-    }
-
-    #[test]
-    fn a_screen_reader_is_looked_for_where_distributions_install_it() {
-        for program in [
-            "/usr/bin/orca",
-            "/usr/local/bin/orca",
-            "/nix/store/0c4n-orca-48.1/bin/orca",
-            "/nix/store/0c4n-orca-48.1/bin/.orca-wrapped",
-        ] {
-            assert!(
-                is_where_a_screen_reader_is_installed(Path::new(program)),
-                "{program}"
-            );
-        }
-
-        for program in [
-            "/tmp/orca",
-            "/tmp/usr/bin/orca",
-            "/home/ada/.local/bin/orca",
-            "/usr/bin/orca-something",
-            "/usr/lib/orca",
-            "/nix/store/orca",
-            "/nix/store/0c4n-orca/share/bin/orca",
-            "flatpak:org.gnome.Orca",
-        ] {
-            assert!(
-                !is_where_a_screen_reader_is_installed(Path::new(program)),
-                "{program}"
-            );
-        }
     }
 
     #[test]

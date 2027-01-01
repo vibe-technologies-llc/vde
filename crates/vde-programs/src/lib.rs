@@ -17,7 +17,7 @@ mod used;
 mod were_open;
 mod words;
 
-pub use vde_kin::{APP_IMAGE, FLATPAK, SCRIPT, is_the_portal, is_the_screen_reader, of_a_process};
+pub use vde_kin::{APP_IMAGE, FLATPAK, SCRIPT, is_the_portal, of_a_process};
 
 pub use crate::{
     beginning::{Beginner, Beginners, Sandboxed, is_an_app_id},

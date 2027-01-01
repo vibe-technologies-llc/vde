@@ -27,7 +27,7 @@ const SCREEN_READER: &str = "org.gnome.Orca.KeyboardMonitor";
 
 #[derive(Clone, Copy, Debug)]
 pub struct Finds {
-    pub is_the_screen_reader: fn(u32) -> bool,
+    pub is_the_screen_reader: fn(Option<u32>, u32) -> bool,
     pub program: fn() -> Option<PathBuf>,
     pub can_speak: fn() -> bool,
 }
@@ -59,7 +59,7 @@ struct Monitor(Arc<Reading>);
 
 impl Finds {
     pub const HERE: Self = Self {
-        is_the_screen_reader: vde_programs::is_the_screen_reader,
+        is_the_screen_reader: |begun, asks| begun == Some(asks),
         program: vde_programs::screen_reader,
         can_speak: vde_programs::can_speak,
     };
@@ -209,13 +209,16 @@ impl Reading {
             self.says_why_not(words::speech_is_not_installed());
         }
 
-        match vde_programs::begin_the_screen_reader(&program, &[]) {
-            Ok(program) => self.heard.lock().program = Some(program),
+        let begun = {
+            let mut heard = self.heard.lock();
 
-            Err(error) => {
-                eprintln!("vde-portal: the screen reader did not start: {error}");
-                self.says_why_not(words::orca_did_not_start());
-            }
+            vde_programs::begin_the_screen_reader(&program, &[])
+                .map(|program| heard.program = Some(program))
+        };
+
+        if let Err(error) = begun {
+            eprintln!("vde-portal: the screen reader did not start: {error}");
+            self.says_why_not(words::orca_did_not_start());
         }
     }
 
@@ -341,11 +344,9 @@ impl Reading {
             .await
             .ok()?
             .process_id()?;
-        let is_the_screen_reader = self.finds.is_the_screen_reader;
+        let begun = self.heard.lock().program.as_ref().map(Child::id);
 
-        smol::unblock(move || is_the_screen_reader(process))
-            .await
-            .then(|| sender.to_string())
+        (self.finds.is_the_screen_reader)(begun, process).then(|| sender.to_string())
     }
 
     async fn asks(
