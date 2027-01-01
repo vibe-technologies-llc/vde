@@ -47,6 +47,33 @@ fn a_window_opens_where_the_pointer_is_and_fills_that_screen() {
 }
 
 #[test]
+fn a_game_opens_on_the_main_screen_wherever_the_pointer_is() {
+    let mut desk = with_two();
+
+    let mut program = desk.enter();
+
+    point_at_the_second(&mut desk);
+
+    let pane = program.pane();
+
+    pane.toplevel.set_app_id("steam_app_730".to_owned());
+    pane.toplevel.set_fullscreen(None);
+    desk.talk(&mut program);
+
+    let &(width, height, _) = program.heard.configured.last().unwrap();
+
+    program.show(&pane, width, height);
+    desk.talk(&mut program);
+
+    assert_eq!(desk.areas(), [FIRST]);
+
+    pane.toplevel.unset_fullscreen();
+    desk.talk(&mut program);
+
+    assert!(FIRST.holds(desk.areas()[0].origin));
+}
+
+#[test]
 fn a_window_that_filled_the_screen_goes_back_to_what_it_was() {
     let mut desk = Desk::new();
 

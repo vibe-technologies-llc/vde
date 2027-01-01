@@ -19,6 +19,7 @@ use super::{
     answering::Whose,
     icons::WindowIcon,
     returning::Found,
+    ruling::is_named_like_a_game,
     screens::Screen,
     seat::Edges,
     sight::Sight,
@@ -60,6 +61,7 @@ pub struct Toplevel {
     pub asks_for_a_bar: bool,
     pub ruled: Ruled,
     pub is_named_like_a_game: bool,
+    pub was_begun_as_a_game: Option<bool>,
     pub has_filled_and_locked: bool,
     pub is_bare: bool,
     pub shown: Option<Rect>,
@@ -116,6 +118,7 @@ impl Toplevel {
             asks_for_a_bar: false,
             ruled: Ruled::default(),
             is_named_like_a_game: false,
+            was_begun_as_a_game: None,
             has_filled_and_locked: false,
             is_bare: false,
             shown: None,
@@ -984,11 +987,20 @@ impl Shell {
     }
 
     pub(super) fn wanted_on(&self, window: WindowId) -> Option<&Screen> {
-        let wanted = self.toplevels.get(&window)?.wanted_on.as_ref()?;
+        let toplevel = self.toplevels.get(&window)?;
 
-        self.screens
-            .iter()
-            .find(|screen| screen.shown.name == *wanted)
+        match &toplevel.wanted_on {
+            Some(wanted) => self
+                .screens
+                .iter()
+                .find(|screen| screen.shown.name == *wanted),
+
+            None => self.screens.first().filter(|_| {
+                self.desktop.window(window).is_none()
+                    && (toplevel.was_begun_as_a_game == Some(true)
+                        || is_named_like_a_game(&toplevel.app_id))
+            }),
+        }
     }
 
     pub(super) fn bring_to_a_screen(&mut self, window: WindowId, screen: String) {

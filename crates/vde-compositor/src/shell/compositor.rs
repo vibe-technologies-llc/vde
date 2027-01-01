@@ -3,7 +3,6 @@ use wayland_server::{
     Client, DataInit, Dispatch, DisplayHandle, Resource,
     backend::ClientId,
     protocol::{
-        wl_buffer::WlBuffer,
         wl_callback::{self, WlCallback},
         wl_compositor::{self, WlCompositor},
         wl_output::Transform,
@@ -16,7 +15,7 @@ use wayland_server::{
 
 use super::{
     Shell,
-    buffer::{Attached, Buffer},
+    buffer::Attached,
     surface::{Part, Role, Rows, Surface, SurfaceId},
     tally::Counts,
 };
@@ -123,19 +122,6 @@ const fn turned_by(transform: Transform) -> Option<Turned> {
     Some(Turned { is_mirrored, turn })
 }
 
-fn attached(raw: WlBuffer) -> Option<Attached> {
-    let buffer = raw
-        .data::<Option<Buffer>>()?
-        .clone()
-        .filter(Buffer::is_for_windows)?;
-
-    Some(Attached {
-        raw,
-        buffer,
-        release: None,
-    })
-}
-
 impl Dispatch<WlSurface, SurfaceId> for Shell {
     fn request(
         shell: &mut Self,
@@ -161,7 +147,7 @@ impl Dispatch<WlSurface, SurfaceId> for Shell {
                     );
                 }
 
-                surface.pending.attached = Some(buffer.and_then(attached));
+                surface.pending.attached = Some(buffer.and_then(Attached::of));
             }
 
             wl_surface::Request::Offset { x, y } => surface.pending.moved = Point { x, y },

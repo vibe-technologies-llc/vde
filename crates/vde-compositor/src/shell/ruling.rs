@@ -81,8 +81,14 @@ impl Shell {
 
         self.icons.meet(&toplevel.app_id);
 
-        let is_named_like_a_game =
-            is_named_like_a_game(&toplevel.app_id) || self.icons.is_a_game(&toplevel.app_id);
+        let was_begun_as_a_game = toplevel.was_begun_as_a_game.unwrap_or_else(|| {
+            self.process_of(toplevel.surface)
+                .and_then(|process| u32::try_from(process).ok())
+                .is_some_and(vde_kin::was_begun_as_a_game)
+        });
+        let is_named_like_a_game = was_begun_as_a_game
+            || is_named_like_a_game(&toplevel.app_id)
+            || self.icons.is_a_game(&toplevel.app_id);
         let ruled = if self.ruling.rules.is_empty() {
             Ruled::default()
         } else {
@@ -101,6 +107,7 @@ impl Shell {
         };
 
         toplevel.is_named_like_a_game = is_named_like_a_game;
+        toplevel.was_begun_as_a_game = Some(was_begun_as_a_game);
 
         if toplevel.ruled == ruled {
             return;
@@ -360,7 +367,7 @@ impl Toplevel {
     }
 }
 
-fn is_named_like_a_game(app_id: &str) -> bool {
+pub fn is_named_like_a_game(app_id: &str) -> bool {
     const BEGIN_WITH: [&str; 4] = ["steam_app_", "steam_proton", "gamescope", "minecraft"];
 
     let app_id = app_id.to_lowercase();

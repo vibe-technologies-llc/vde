@@ -23,7 +23,7 @@ use vde_toolkit::{
     widgets::{Icon, Measure, Pane, Rect, Tab, TabId, TabSign, Tabs},
 };
 use vde_words::common;
-use vde_work::{Stamp, Unsaved, Watch};
+use vde_work::{Echoes, Stamp, Unsaved, Watch};
 
 use crate::{
     disk::{self, Foreign, Held, Unread, Unwritten},
@@ -283,6 +283,7 @@ pub struct Editor {
     is_raised: bool,
     post: Option<Post<Message>>,
     kept: config::Editor,
+    echoes: Echoes<config::Editor>,
     opening: Vec<PathBuf>,
     is_leaving: bool,
     is_choosing: bool,
@@ -552,6 +553,7 @@ impl Editor {
             is_raised: false,
             post: None,
             kept: choice,
+            echoes: Echoes::default(),
             opening: paths,
             is_leaving: false,
             is_choosing: false,
@@ -1478,6 +1480,7 @@ impl Editor {
 
         if self.choice != self.kept {
             self.kept = self.choice;
+            self.echoes.sent(self.choice);
             self.keep(Keep::Settings(self.choice));
         }
     }
@@ -2070,7 +2073,11 @@ impl App for Editor {
     fn settled(&mut self, settings: &Settings, _: &mut Desk<Message>) {
         self.own.settled(settings);
 
-        if settings.editor == self.kept {
+        let is_older = self
+            .echoes
+            .is_older_than_what_was_said_last(&settings.editor);
+
+        if is_older || settings.editor == self.kept {
             return;
         }
 

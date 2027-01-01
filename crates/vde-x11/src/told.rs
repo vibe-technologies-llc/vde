@@ -1,3 +1,4 @@
+use vde_kin::was_begun_as_a_game;
 use vde_protocol::x11::client::vde_x11_window_v1::Manner;
 use x11rb::{
     cookie::Cookie,
@@ -76,6 +77,7 @@ pub fn read(
     let protocols = ask(atoms.WM_PROTOCOLS)?;
     let belongs_to = ask(AtomEnum::WM_TRANSIENT_FOR.into())?;
     let kinds = ask(atoms._NET_WM_WINDOW_TYPE)?;
+    let process = ask(atoms._NET_WM_PID)?;
     let motif = ask(atoms._MOTIF_WM_HINTS)?;
     let margins = ask(atoms._GTK_FRAME_EXTENTS)?;
     let states = ask(atoms._NET_WM_STATE)?;
@@ -93,6 +95,7 @@ pub fn read(
     let older_name = answered(older_name)?;
     let protocols = numbers(answered(protocols)?);
     let kinds = numbers(answered(kinds)?);
+    let process = numbers(answered(process)?);
     let states = numbers(answered(states)?);
     let counter = counter_in(
         &numbers(answered(counters)?),
@@ -119,6 +122,10 @@ pub fn read(
         (
             kinds.first() == Some(&atoms._NET_WM_WINDOW_TYPE_DND),
             Manner::Carried,
+        ),
+        (
+            process.first().copied().is_some_and(was_begun_as_a_game),
+            Manner::Game,
         ),
     ]
     .into_iter()

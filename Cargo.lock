@@ -4283,6 +4283,7 @@ dependencies = [
  "tracing-subscriber",
  "vde-config",
  "vde-core",
+ "vde-kin",
  "vde-protocol",
  "vde-seat",
  "wayland-client",

@@ -14,7 +14,7 @@ use std::{
 use vde_core::{Key, KeyEvent, Modifiers};
 use vde_toolkit::{
     App, Desk, Element, Heeded, Input, OwnAsked, SettingsTab, TabAsked, Tone, Wish,
-    config::Settings,
+    config::{self, Settings},
     document::{Action, Encoding, Ending, Indentation, OneByte, Selection, TabStop},
     syntax::Language,
     widgets::{Measure, Rect, TabId},
@@ -566,6 +566,33 @@ fn a_line_is_gone_to_by_its_number_and_a_column() {
 
     assert_eq!(trial.editor.sheet().document.selection(), Selection::at(5));
     assert_eq!(trial.editor.bar, Bar::None);
+}
+
+#[test]
+fn a_size_does_not_spring_back_to_what_was_written_on_the_way_to_it() {
+    let mut trial = Trial::new();
+    let mut settings = Settings::default();
+
+    for _ in 0..3 {
+        trial.say(Message::Zoom(1));
+    }
+
+    let chosen = trial.editor.choice.zoom;
+
+    settings.editor.zoom = config::Editor::USUAL + 10;
+    trial.editor.settled(&settings, &mut trial.desk);
+
+    assert_eq!(trial.editor.choice.zoom, chosen);
+
+    settings.editor.zoom = chosen;
+    trial.editor.settled(&settings, &mut trial.desk);
+
+    assert_eq!(trial.editor.choice.zoom, chosen);
+
+    settings.editor.zoom = 70;
+    trial.editor.settled(&settings, &mut trial.desk);
+
+    assert_eq!(trial.editor.choice.zoom, 70);
 }
 
 #[test]

@@ -256,7 +256,7 @@ use self::{
 };
 pub use self::{
     blurring::Behind,
-    buffer::{Attached, Buffer, Fence},
+    buffer::{Attached, Buffer, Fence, Lending},
     capture::{Capture, Subject, View},
     drawn::{Drawn, Gpu},
     filling::Stale,
@@ -440,6 +440,7 @@ pub struct Shell {
     assembled: Assembled,
     forgotten: Vec<SurfaceId>,
     discarded: Vec<u64>,
+    lending: Lending,
     last_number: u64,
     last_serial: u32,
     now: Duration,
@@ -645,6 +646,7 @@ impl Shell {
             assembled: HashMap::new(),
             forgotten: Vec::new(),
             discarded: Vec::new(),
+            lending: Lending::default(),
             last_number: 0,
             last_serial: 0,
             now: Duration::ZERO,
@@ -1097,6 +1099,10 @@ impl Shell {
         let raw = surface.raw.clone();
         let waits_too_long = surface.queued.len() >= MOST_THAT_WAIT;
         let mut change = surface.next();
+
+        if let Some(Some(attached)) = &mut change.attached {
+            self.lending.is_committed(attached);
+        }
 
         let fences = match &surface.timed {
             Some(timed) => timeline::agreed(timed, &mut change).into_iter().collect(),

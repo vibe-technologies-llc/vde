@@ -23,7 +23,7 @@ use vde_toolkit::{
     widgets::{Icon, Pane, Question, Tab, TabId, TabSign, Tabs},
 };
 use vde_words::common;
-use vde_work::{Bin, Folder, Found, Orders, Sorting, Trouble, Watch, Way, Why, title_of};
+use vde_work::{Bin, Echoes, Folder, Found, Orders, Sorting, Trouble, Watch, Way, Why, title_of};
 
 use crate::{
     admin::{Admin, Asking, Pending},
@@ -172,6 +172,7 @@ pub struct Files {
     tells_about: Option<Vec<PathBuf>>,
     watch: Option<Watch>,
     pub(crate) in_the_settings: config::Files,
+    echoes: Echoes<config::Files>,
     keeper: Option<Keeper>,
 }
 
@@ -234,6 +235,7 @@ impl Files {
             watch: None,
             asked: 0,
             in_the_settings: config::Files::default(),
+            echoes: Echoes::default(),
             keeper: None,
         }
     }
@@ -894,6 +896,7 @@ impl Files {
             self.arrange_every_tab(desk);
         }
 
+        self.echoes.sent(self.by.clone());
         self.keep_later(Kept::Settings(self.by.clone()));
     }
 
@@ -1281,7 +1284,11 @@ impl App for Files {
         self.text = settings.text_of(&vde_toolkit::own_name()).share() as f32;
         self.dates = Dates::of_the_person(settings.time.hours);
 
-        if self.in_the_settings != settings.files {
+        let is_older = self
+            .echoes
+            .is_older_than_what_was_said_last(&settings.files);
+
+        if !is_older && self.in_the_settings != settings.files {
             let before = Sorting::of(&self.by);
             let shown = (
                 self.by.puts_folders_first,

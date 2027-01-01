@@ -488,6 +488,7 @@ impl Shell {
         toplevel.title.clone_from(&now.title);
         toplevel.app_id.clone_from(&now.app_id);
         toplevel.icon.clone_from(&now.icon);
+        toplevel.was_begun_as_a_game = Some(now.manners.contains(Manner::Game));
         toplevel.margins = (!now.margins.is_none()).then_some(now.margins);
         toplevel.is_bounded(now.least, now.most);
         self.is_stale |= !is_bare;

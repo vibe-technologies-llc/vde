@@ -40,7 +40,13 @@ const ALLOWED: Allowed<'static> = &[
     ),
     (
         "vde-x11",
-        &["vde-config", "vde-core", "vde-protocol", "vde-seat"],
+        &[
+            "vde-config",
+            "vde-core",
+            "vde-kin",
+            "vde-protocol",
+            "vde-seat",
+        ],
     ),
     ("vde-pointers", &["vde-core", "vde-picture"]),
     (

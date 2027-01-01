@@ -1207,6 +1207,58 @@ fn a_window_is_told_its_state_and_then_shown_in_the_middle() {
 }
 
 #[test]
+fn a_buffer_is_given_back_once_however_often_it_was_attached_and_committed() {
+    let mut desk = Desk::new();
+
+    let mut program = desk.enter();
+
+    let pane = program.opened(&mut desk, 4, 2);
+
+    desk.shell.unread();
+    desk.talk(&mut program);
+
+    let before = program.heard.released;
+    let buffer = program.buffer(4, 2);
+
+    for _ in 0..3 {
+        pane.surface.attach(Some(&buffer), 0, 0);
+    }
+
+    desk.talk(&mut program);
+
+    assert_eq!(program.heard.released, before);
+
+    pane.surface.commit();
+    desk.talk(&mut program);
+
+    let first = desk.shell.unread();
+
+    pane.surface.attach(Some(&buffer), 0, 0);
+    pane.surface.commit();
+    desk.talk(&mut program);
+
+    let second = desk.shell.unread();
+
+    drop(first);
+    desk.talk(&mut program);
+
+    assert_eq!(program.heard.released, before);
+
+    drop(second);
+    desk.talk(&mut program);
+
+    assert_eq!(program.heard.released, before + 1);
+
+    pane.surface.attach(Some(&buffer), 0, 0);
+    pane.surface.commit();
+    desk.talk(&mut program);
+    drop(desk.shell.unread());
+    desk.talk(&mut program);
+
+    assert_eq!(program.heard.released, before + 2);
+}
+
+#[test]
 fn a_picture_is_read_once_and_its_buffer_given_back() {
     let mut desk = Desk::new();
 

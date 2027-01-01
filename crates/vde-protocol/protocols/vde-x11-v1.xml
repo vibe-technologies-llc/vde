@@ -118,6 +118,7 @@
       <entry name="bare" value="1" summary="it draws its own title bar or wants none"/>
       <entry name="modal" value="2" summary="what it belongs to waits for it"/>
       <entry name="carried" value="4" summary="it hangs from the pointer"/>
+      <entry name="game" value="8" summary="what starts games began it"/>
     </enum>
     <enum name="state" bitfield="true">
       <entry name="focused" value="1"/>

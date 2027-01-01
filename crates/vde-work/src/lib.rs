@@ -6,6 +6,7 @@ mod choosing;
 mod copiers;
 mod copying;
 mod documents;
+mod echoes;
 mod error;
 mod finding;
 mod folder;
@@ -44,6 +45,7 @@ pub use crate::{
     choosing::{Ask, Choosing, Chosen, Rule, Sort, Wanted},
     copying::{Clash, Going, Told, checked_name, is_a_name, parted_name},
     documents::{DOCUMENTS, Document, pictures_kept_by_others},
+    echoes::Echoes,
     error::{Error, Result},
     finding::{Finding, Found, MOST_FOUND, MOST_LOOKED_INSIDE, Stop, find},
     folder::{Entry, Folder, Space, UNKNOWN, is_far_away, name_of, title_of},

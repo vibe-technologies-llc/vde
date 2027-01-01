@@ -1,13 +1,14 @@
 use std::{
+    collections::HashMap,
     os::fd::{AsFd, OwnedFd},
-    sync::Arc,
+    sync::{Arc, Weak},
 };
 
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use vde_core::Size;
 use vde_render::Depth;
 use wayland_server::{
-    Client, DataInit, Dispatch, DisplayHandle,
+    Client, DataInit, Dispatch, DisplayHandle, Resource,
     backend::ClientId,
     protocol::wl_buffer::{self, WlBuffer},
 };
@@ -74,9 +75,49 @@ pub struct Attached {
     pub raw: WlBuffer,
     pub buffer: Buffer,
     pub release: Option<Point>,
+    lent: Option<Arc<Lent>>,
+}
+
+#[derive(Debug)]
+struct Lent(WlBuffer);
+
+#[derive(Debug, Default)]
+pub struct Lending(HashMap<WlBuffer, Weak<Lent>>);
+
+impl Lending {
+    pub fn is_committed(&mut self, attached: &mut Attached) {
+        let lent = self.0.entry(attached.raw.clone()).or_default();
+
+        attached.lent = Some(lent.upgrade().unwrap_or_else(|| {
+            let new = Arc::new(Lent(attached.raw.clone()));
+
+            *lent = Arc::downgrade(&new);
+            new
+        }));
+    }
+}
+
+impl Drop for Lent {
+    fn drop(&mut self) {
+        self.0.release();
+    }
 }
 
 impl Attached {
+    pub fn of(raw: WlBuffer) -> Option<Self> {
+        let buffer = raw
+            .data::<Option<Buffer>>()?
+            .clone()
+            .filter(Buffer::is_for_windows)?;
+
+        Some(Self {
+            raw,
+            buffer,
+            release: None,
+            lent: None,
+        })
+    }
+
     pub fn drawn(&self) -> Option<&Drawn> {
         match &self.buffer {
             Buffer::Written(_) => None,
@@ -102,9 +143,7 @@ impl Attached {
 
 impl Drop for Attached {
     fn drop(&mut self) {
-        self.raw.release();
-
-        if let Some(release) = &self.release {
+        if let Some(release) = self.release.as_ref().filter(|_| self.lent.is_some()) {
             release.reach();
         }
     }
@@ -136,7 +175,9 @@ impl Dispatch<WlBuffer, Option<Buffer>> for Shell {
         }
     }
 
-    fn destroyed(shell: &mut Self, _: ClientId, _: &WlBuffer, buffer: &Option<Buffer>) {
+    fn destroyed(shell: &mut Self, _: ClientId, raw: &WlBuffer, buffer: &Option<Buffer>) {
+        shell.lending.0.remove(raw);
+
         if let Some(Buffer::Drawn(drawn)) = buffer {
             shell.discarded.push(drawn.number);
         }
