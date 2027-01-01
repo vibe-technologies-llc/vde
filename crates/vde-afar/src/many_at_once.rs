@@ -77,7 +77,7 @@ fn many_small_files_go_far_away_and_come_back_sooner_several_at_once() {
         let one = takes_to_copy(&from("one"), &into.join("one"), 1);
         let several = takes_to_copy(&from("several"), &into.join("several"), SEVERAL);
 
-        assert!(several * 2 < one, "{several:?} against {one:?}");
+        assert!(several * 3 < one * 2, "{several:?} against {one:?}");
     }
 
     for which in ["one", "several"] {

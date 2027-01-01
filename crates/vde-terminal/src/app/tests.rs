@@ -347,7 +347,7 @@ fn a_program_that_asks_for_the_mouse_is_told_of_it_until_shift_is_held() {
 #[test]
 fn many_lines_are_pasted_at_once_only_where_the_program_takes_them_as_one() {
     let mut window = window(
-        "stty -echo; echo up; read word; stty raw; printf '\\033[?2004hon'; head -c 17 | cat -v; \
+        "stty -echo; echo up; read word; stty raw; printf '\\033[?2004hon'; head -c 15 | cat -v; \
          read word",
     );
     let lines = || GridSaid::Pasted("a\nb".to_owned());
