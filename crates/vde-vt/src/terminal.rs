@@ -6,6 +6,7 @@ mod copying;
 mod files;
 mod finding;
 mod hidden;
+mod keeping;
 mod marking;
 mod own;
 mod pictures;
@@ -22,6 +23,7 @@ use coasting::Coast;
 pub use copying::{Copying, Piece, WhatToCopy};
 pub use finding::{Found, PathSeen};
 pub use hidden::Hidden;
+pub use keeping::Written;
 pub use marking::{Sought, Step};
 pub use own::{
     Leading, MOST_OWN_PATTERNS, OwnPattern, OwnPatterns, OwnSeen, PassedOver, SeenLines, Unfit,

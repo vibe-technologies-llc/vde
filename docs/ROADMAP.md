@@ -259,13 +259,8 @@ the settings say so. For one in a sandbox it is a wall.
   the place it was left at. Checked against known test films and measured, not by eye. Designs to choose from come first.
 - [S] How `vde-play` decodes, settled before it is begun: Vulkan Video is there already, but not on every card and for every format, and decoders by the processor for H.264, HEVC,
   VP9 and AV1 hardly exist in pure Rust. The person is asked before a C library is taken in.
-- [M] `vde-terminal`: several panes in one tab, split, moved, sized and filled by one, and typing into all of them. `Tab` and `Split` of
-  `vde-widgets` have the order of it, and `Terminals` keeps its panes by `PaneId`. From vibeterm `app/panes.rs`, `app/carrying.rs`, `layout.rs` and
-  `vibeterm-ui/src/panes.rs`.
 - [M] `vde-terminal`: notifications of programs, progress in the tab and the taskbar, the bell, and a word when a long command ends unseen. Each
   arrives as `News::Said` and is dropped in `heard_from_a_program`. From vibeterm `news.rs`, `bell.rs`, `app/awaiting.rs` and `desktop.rs`.
-- [M] `vde-terminal`: windows, tabs, folders and what was written kept for the next start. From vibeterm `record.rs`, `layouts.rs`, `scrollback.rs`
-  and `app/restoring.rs`.
 - [M] `vde-terminal`: one that runs asked from outside to open, to list, to type and to say when a program is done, and the surroundings of who asks handed
   along, which a command from `-e` lacks now when a window is open already. From vibeterm `joining.rs`, `telling.rs`, `app/telling.rs` and `cli.rs`.
 - [M] `vde-terminal`: a tab says which computer it is on, a new one goes there too, and files are sent over the line. From vibeterm `elsewhere.rs`,

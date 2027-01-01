@@ -5,7 +5,7 @@ use vde_render::{CellPlace, Cells, PlacedCells};
 use vde_wayland::PointerButton;
 use vde_widgets::Rect;
 
-use crate::element::{Menus, Turned};
+use crate::element::{Menus, Pen, Turned};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GridFit {
@@ -51,6 +51,11 @@ pub enum GridSaid {
     ScrolledTo(f32),
     Dropped(String),
     Brought(Vec<PathBuf>),
+    Entered,
+    Crossed {
+        across: f32,
+        down: f32,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -75,6 +80,7 @@ pub struct Grid<M> {
     pub pointer: &'static str,
     pub said: Turned<M, GridSaid>,
     pub menu: Option<Menus<M>>,
+    pub over: Option<Pen>,
 }
 
 #[derive(Clone, Debug, PartialEq)]

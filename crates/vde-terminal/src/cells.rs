@@ -190,6 +190,7 @@ impl Screen {
             pointer: showing.pointer,
             said: showing.said,
             menu: showing.menu,
+            over: None,
         }
     }
 }

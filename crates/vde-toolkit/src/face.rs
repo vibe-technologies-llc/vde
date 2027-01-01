@@ -1599,6 +1599,8 @@ impl<A: App> Face<A> {
             there.push(who);
         });
 
+        let mut grids_without_them = Vec::new();
+
         view.each_grid(&mut |grid| {
             let who = vde_widgets::named(("grid", &grid.key));
 
@@ -1608,6 +1610,8 @@ impl<A: App> Face<A> {
                 if !self.was_there.contains(&who) {
                     taking = taking.or(Some(who));
                 }
+            } else {
+                grids_without_them.push(who);
             }
 
             there.push(who);
@@ -1642,6 +1646,13 @@ impl<A: App> Face<A> {
 
         self.focused = taking.or(self.focused);
         self.is_led_by_keys |= rests_on_an_answer;
+
+        if self
+            .focused
+            .is_some_and(|who| grids_without_them.contains(&who))
+        {
+            self.focused = keeper.or(self.focused);
+        }
 
         let is_lost = self.focused.is_none_or(|who| !there.contains(&who));
 

@@ -2,6 +2,7 @@ mod finding;
 mod reaching;
 
 use std::{
+    fs,
     num::{NonZeroU16, NonZeroU32},
     path::PathBuf,
     rc::Rc,
@@ -26,7 +27,7 @@ pub use self::reaching::{Offered, Output};
 use crate::{
     asked::Start,
     cells::{Dress, Screen, Showing},
-    shell::{Shell, Tell},
+    shell::{Before, Shell, Tell},
     things::{self, Thing},
     words,
 };
@@ -77,6 +78,7 @@ pub struct Pane {
     told_at: Option<(Position, u32, u32)>,
     pointer: Option<NamedPointer>,
     reaching: reaching::Reaching,
+    written_before: Option<PathBuf>,
 }
 
 impl Manner {
@@ -95,6 +97,20 @@ impl Manner {
 impl Pane {
     pub fn starting(id: PaneId, start: Start, dress: &Dress) -> Self {
         Self::of(id, State::Awaits(start), dress)
+    }
+
+    pub fn restored(id: PaneId, start: Start, dress: &Dress, written: Option<PathBuf>) -> Self {
+        let mut pane = Self::starting(id, start, dress);
+
+        pane.written_before = written;
+        pane
+    }
+
+    pub fn awaits(&self) -> Option<&Start> {
+        match &self.state {
+            State::Awaits(start) => Some(start),
+            State::Runs(_) | State::Failed(_) => None,
+        }
     }
 
     pub fn arriving(id: PaneId, shell: Arc<Shell>, dress: &Dress) -> Self {
@@ -117,6 +133,7 @@ impl Pane {
             told_at: None,
             pointer: None,
             reaching: reaching::Reaching::default(),
+            written_before: None,
         }
     }
 
@@ -210,7 +227,16 @@ impl Pane {
                     cursor_blinks: false,
                 };
 
-                self.state = started(start, settings, dress, tell);
+                let before = Before {
+                    written: self
+                        .written_before
+                        .take()
+                        .and_then(|written| fs::read_to_string(written).ok())
+                        .unwrap_or_default(),
+                    is_a_command: !start.command.is_empty(),
+                };
+
+                self.state = started((before, start), settings, dress, tell);
             }
         }
     }
@@ -251,7 +277,7 @@ impl Pane {
         }
 
         match said {
-            GridSaid::Fits(_) => None,
+            GridSaid::Fits(_) | GridSaid::Entered | GridSaid::Crossed { .. } => None,
 
             GridSaid::Key(event) => {
                 self.types(&shell, &event);
@@ -658,10 +684,16 @@ impl Drop for Pane {
     }
 }
 
-fn started(start: &Start, settings: Settings, dress: &Dress, tell: Tell) -> State {
+fn started(
+    (before, start): (Before, &Start),
+    settings: Settings,
+    dress: &Dress,
+    tell: Tell,
+) -> State {
     let (program, folder) = program_of(start);
 
-    match Shell::start(
+    match Shell::start_after(
+        before,
         &program,
         folder.as_deref(),
         settings,
@@ -698,7 +730,11 @@ fn program_of(start: &Start) -> (Program, Option<PathBuf>) {
         return (program, folder);
     }
 
-    let shell = Program::shell_of_this_person(None);
+    let shell = if cfg!(test) {
+        Program::shell(PathBuf::from("/bin/cat"))
+    } else {
+        Program::shell_of_this_person(None)
+    };
 
     let marked = state_file("terminal-shells").map(|scripts| {
         shell

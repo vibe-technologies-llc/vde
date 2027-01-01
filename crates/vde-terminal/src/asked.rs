@@ -126,14 +126,14 @@ fn folder_said(said: &OsStr) -> PathBuf {
     std::path::absolute(&path).unwrap_or(path)
 }
 
-fn in_hex(part: &OsStr) -> String {
+pub fn in_hex(part: &OsStr) -> String {
     part.as_bytes()
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect()
 }
 
-fn out_of_hex(part: &str) -> Option<OsString> {
+pub fn out_of_hex(part: &str) -> Option<OsString> {
     let (pairs, []) = part.as_bytes().as_chunks::<2>() else {
         return None;
     };

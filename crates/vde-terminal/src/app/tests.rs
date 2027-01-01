@@ -1,4 +1,6 @@
 mod finding;
+mod keeping;
+mod panes;
 mod reaching;
 
 use std::{

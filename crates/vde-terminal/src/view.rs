@@ -15,6 +15,7 @@ pub use self::offered::menu as menu_of;
 use crate::{
     app::{Message, Terminals},
     pane::Pane,
+    paned,
     schemes::SCHEMES,
     words,
 };
@@ -24,22 +25,20 @@ pub fn of(terminals: &Terminals) -> Element<Message> {
         return terminals.own.view(words::terminal(), settings);
     }
 
-    terminals
-        .focused()
-        .map_or(Element::Spread, |pane| shown(terminals, pane))
+    paned::of(terminals)
 }
 
-fn shown(terminals: &Terminals, pane: &Pane) -> Element<Message> {
+pub fn shown(terminals: &Terminals, pane: &Pane, title: &str) -> Element<Message> {
     let id = pane.id;
-    let offered = pane.offered();
 
-    let grid = pane.view(
-        terminals.tabs.focused().title().to_owned(),
+    let mut grid = pane.view(
+        title.to_owned(),
         move |said| Message::Grid(id, said),
-        Rc::new(move || menu_of(&offered)),
+        Rc::new(paned::menu_of(terminals, pane)),
     );
 
-    Element::stacked(vec![above::with_what_lies_above(grid, terminals, pane)])
+    paned::shows_who_has_the_keys(&mut grid, terminals, id);
+    above::with_what_lies_above(grid, terminals, pane)
 }
 
 fn menu(has_a_selection: bool) -> Vec<Vec<Entry<Message>>> {
@@ -118,7 +117,7 @@ pub fn more() -> TitleButton<Message> {
     }
 }
 
-fn entry(icon: Icon, text: &str, key: &str, means: Message) -> Entry<Message> {
+pub fn entry(icon: Icon, text: &str, key: &str, means: Message) -> Entry<Message> {
     Entry {
         means,
         icon,
@@ -192,11 +191,19 @@ fn settings(rows: &mut Rows<'_, Message>) {
         kept,
         |settings| &mut settings.terminal.scrollback_lines,
     )];
+    let starting =
+        vec![
+            rows.sheet
+                .switch(words::restores(), words::restores_about(), |settings| {
+                    &mut settings.terminal.restores
+                }),
+        ];
     let around = vec![rows.font(), rows.text_size()];
 
     rows.sheet.group(words::text(), text);
     rows.sheet.group(words::colors(), colours);
     rows.sheet.group(words::scrolling(), scrolling);
+    rows.sheet.group(words::starting(), starting);
     rows.sheet.group(words::menus_and_buttons(), around);
 }
 

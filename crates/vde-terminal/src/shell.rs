@@ -3,7 +3,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     thread,
     time::Duration,
@@ -34,8 +34,16 @@ enum Way {
     On,
 }
 
+#[derive(Debug, Default)]
+pub struct Before {
+    pub written: String,
+    pub is_a_command: bool,
+}
+
 pub struct Shell {
     pub program: String,
+    pub is_a_command: bool,
+    pieces: AtomicU64,
     terminal: Mutex<Terminal>,
     session: Session,
     tell: Mutex<Tell>,
@@ -60,7 +68,19 @@ impl Way {
 }
 
 impl Shell {
+    #[cfg(test)]
     pub fn start(
+        program: &Program,
+        folder: Option<&Path>,
+        settings: Settings,
+        colours: Colours,
+        tell: Tell,
+    ) -> vde_pty::Result<Arc<Self>> {
+        Self::start_after(Before::default(), program, folder, settings, colours, tell)
+    }
+
+    pub fn start_after(
+        before: Before,
         program: &Program,
         folder: Option<&Path>,
         settings: Settings,
@@ -70,13 +90,19 @@ impl Shell {
         const LATEST_END: Duration = Duration::from_millis(200);
 
         let session = Session::start(program, folder, None, settings.size, settings.cell)?;
+        let mut terminal = Terminal::new(settings, colours);
+
+        shows_again(&before.written, &mut terminal);
+
         let shell = Arc::new(Self {
             program: program
                 .path
                 .file_name()
                 .map(|name| name.to_string_lossy().into_owned())
                 .unwrap_or_default(),
-            terminal: Mutex::new(Terminal::new(settings, colours)),
+            is_a_command: before.is_a_command,
+            pieces: AtomicU64::new(0),
+            terminal: Mutex::new(terminal),
             session,
             tell: Mutex::new(tell),
             deletes_words_as: Some(program)
@@ -196,6 +222,37 @@ impl Shell {
 
     pub fn folder_here(&self) -> Option<PathBuf> {
         (!self.session.leads_elsewhere()).then(|| self.folder())?
+    }
+
+    pub fn pieces(&self) -> u64 {
+        self.pieces.load(Ordering::Relaxed)
+    }
+
+    pub fn hides_what_is_typed(&self) -> bool {
+        self.session.takes_whole_lines() && self.session.hides_what_is_typed()
+    }
+
+    pub fn written(&self, most: u64) -> Option<String> {
+        const LINES_AT_ONCE: u64 = 200;
+
+        let is_at_a_prompt = self.session.has_a_shell_in_front();
+
+        let written = self.terminal.lock().written(most, is_at_a_prompt)?;
+        let mut text = String::new();
+        let mut from = written.lines.start;
+
+        while from < written.lines.end {
+            let to = (from + LINES_AT_ONCE).min(written.lines.end);
+            let terminal = self.terminal.lock();
+
+            let piece = terminal.written_with_its_colours(&written, from..to);
+
+            MutexGuard::unlock_fair(terminal);
+            text.push_str(&piece?);
+            from = to;
+        }
+
+        Some(text)
     }
 
     pub fn hang_up(&self) {
@@ -322,6 +379,8 @@ impl Shell {
     fn take(&self, bytes: &[u8]) {
         let mut left = bytes;
 
+        self.pieces.fetch_add(1, Ordering::Relaxed);
+
         while !left.is_empty() && !self.session.is_hung_up() {
             let mut terminal = self.terminal.lock();
 
@@ -357,6 +416,19 @@ impl Shell {
             }
         }
     }
+}
+
+fn shows_again(written: &str, terminal: &mut Terminal) {
+    let mut left = written.as_bytes();
+
+    while !left.is_empty() {
+        let Read { length, .. } = terminal.read(left);
+
+        left = &left[length..];
+    }
+
+    terminal.take_events();
+    terminal.take_replies();
 }
 
 fn tell_if_unwritten(written: vde_pty::Result<()>) {

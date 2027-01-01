@@ -1,5 +1,7 @@
 mod finding;
+mod keeping;
 mod moving;
+mod panes;
 mod reaching;
 #[cfg(test)]
 mod tests;
@@ -24,13 +26,17 @@ use vde_words::common;
 
 pub use self::{
     finding::{Find, Finding},
+    keeping::AGAIN,
     moving::Moved,
+    panes::Paning,
     reaching::Reach,
 };
+use self::{keeping::Keeping, panes::Pulled};
 use crate::{
     asked::Start,
     cells::Dress,
     pane::{Manner, Pane, Wanted},
+    paned,
     schemes::colours_for,
     shell::{News, Tell},
     things::Seeker,
@@ -59,6 +65,7 @@ pub enum Message {
     SelectAll,
     ClearTheScrollback,
     Scroll(Scroll),
+    Panes(Paning),
     Zoom(i32),
     UsualZoom,
     About,
@@ -76,6 +83,8 @@ pub struct Terminals {
     manner: Manner,
     post: Option<Post<Message>>,
     arriving: Option<Moved>,
+    pulled: Option<Pulled>,
+    keeping: Option<Keeping>,
     has_the_keys: bool,
     icon: Option<Picture>,
     big_icon: Option<Picture>,
@@ -111,6 +120,8 @@ impl Terminals {
             manner: Manner::of(&settings.terminal),
             post: None,
             arriving: None,
+            pulled: None,
+            keeping: None,
             has_the_keys: false,
             icon: None,
             big_icon: None,
@@ -158,6 +169,7 @@ impl Terminals {
     fn turned_to_another(&mut self) {
         self.tells_the_focus();
         self.searches_where_one_is();
+        self.is_rearranged();
 
         if let Some(pane) = self.focused_mut() {
             pane.is_touched();
@@ -214,7 +226,12 @@ impl Terminals {
 
         match self.tabs.close(tab) {
             Closed::OneOfSeveral => self.turned_to_another(),
-            Closed::TheLast => desk.close(),
+
+            Closed::TheLast => {
+                self.is_done_with();
+                desk.close();
+            }
+
             Closed::NotOpen => {}
         }
     }
@@ -226,7 +243,7 @@ impl Terminals {
         let has_others = self
             .tabs
             .tab_mut(tab)
-            .is_some_and(|tab| tab.take_out(pane).is_some());
+            .is_some_and(|tab| panes::takes_out(tab, pane));
 
         if has_others {
             self.panes.remove(&pane);
@@ -305,7 +322,7 @@ impl Terminals {
 
             Wanted::Menu => {
                 if let Some(pane) = self.panes.get(&pane) {
-                    desk.offer(view::menu_of(&pane.offered()));
+                    desk.offer(paned::menu_of(self, pane)());
                 }
             }
 
@@ -355,6 +372,8 @@ impl Terminals {
     }
 
     fn is_dressed_anew(&mut self) {
+        self.keeps_or_not();
+
         let settings = self.own.now();
         let (dress, manner) = (dress_of(settings), Manner::of(&settings.terminal));
 
@@ -385,7 +404,7 @@ impl Terminals {
             }
 
             Message::Grid(pane, said) => {
-                let wanted = self.panes.get_mut(&pane).and_then(|pane| pane.hears(said));
+                let wanted = self.said_in(pane, said);
 
                 if let Some(wanted) = wanted {
                     self.do_what_is_wanted(pane, wanted, desk);
@@ -419,6 +438,8 @@ impl Terminals {
                 if self.own.is_in_front() {
                     self.own.leave();
                     self.turned_to_another();
+                } else if self.is_split() {
+                    self.does_with_panes(Paning::Close(self.tabs.focused().focused()), desk);
                 } else {
                     self.closes(self.tabs.focused().id, desk);
                 }
@@ -427,6 +448,7 @@ impl Terminals {
             Message::CloseForSure(tab) => self.closes_for_sure(tab, desk),
 
             Message::LeaveForSure => {
+                self.is_left_for_later();
                 self.panes.clear();
                 desk.close();
             }
@@ -443,15 +465,13 @@ impl Terminals {
             Message::Paste => desk.paste(),
             Message::PastePrimary => desk.paste_the_primary(),
 
-            Message::PasteForSure(pane, text) => {
-                if let Some(pane) = self.panes.get_mut(&pane) {
-                    pane.pastes(&text);
-                }
-            }
+            Message::PasteForSure(pane, text) => self.pastes_for_sure(pane, &text),
 
             Message::SelectAll => self.with_the_focused(Pane::selects_all),
             Message::ClearTheScrollback => self.with_the_focused(Pane::forgets_the_scrollback),
             Message::Scroll(by) => self.with_the_focused(|pane| pane.scroll(by)),
+            Message::Panes(paning) => self.does_with_panes(paning, desk),
+
             Message::Zoom(steps) => self.zooms(steps, desk),
 
             Message::UsualZoom => {
@@ -566,6 +586,8 @@ impl App for Terminals {
         if let Some(moved) = self.arriving.take() {
             self.takes_in(moved, 0);
         }
+
+        self.opens_the_other_windows(desk);
     }
 
     fn settled(&mut self, settings: &Settings, _: &mut Desk<Message>) {
@@ -578,7 +600,10 @@ impl App for Terminals {
             return false;
         }
 
-        let shown = self.tabs.focused().panes().iter().map(|place| place.id);
+        let tab = self.tabs.focused();
+        let shown = tab.panes().iter().map(|place| place.id);
+
+        let shown = shown.filter(|pane| tab.is_shown(*pane));
         let mut has_changed = false;
 
         for id in shown {
@@ -607,7 +632,27 @@ impl App for Terminals {
     }
 
     fn update(&mut self, message: Message, desk: &mut Desk<Message>) {
+        let has_written = matches!(message, Message::News(_, News::Touched));
+        let is_said_in_a_grid = matches!(
+            &message,
+            Message::Grid(_, said) if !matches!(said, GridSaid::Fits(_))
+        );
+
         self.handle(message, desk);
+
+        if has_written {
+            self.has_written();
+        } else if !is_said_in_a_grid {
+            self.is_rearranged();
+        }
+    }
+
+    fn strokes_past_its_edges(&self) -> bool {
+        true
+    }
+
+    fn pointer(&self) -> &'static str {
+        "grab"
     }
 
     fn keys_came(&mut self, _: &mut Desk<Message>) {
@@ -651,10 +696,16 @@ impl App for Terminals {
         let letter = Key::Letter;
         let new = Command::new;
 
+        let closes = if self.is_split() {
+            words::close_pane()
+        } else {
+            words::close_tab()
+        };
+
         vec![
             new(Icon::Plus, words::new_tab(), Message::NewTab).on(both(letter('t'))),
             new(Icon::Window, words::new_window(), Message::NewWindow).on(both(letter('n'))),
-            new(Icon::Close, words::close_tab(), Message::CloseTheTab).on(both(letter('w'))),
+            new(Icon::Close, closes, Message::CloseTheTab).on(both(letter('w'))),
             new(Icon::Arrow, words::next_tab(), Message::NextTab).on(control(Key::PageDown)),
             new(Icon::Left, words::previous_tab(), Message::PreviousTab).on(control(Key::PageUp)),
             new(Icon::Copy, common::copy(), Message::Copy).on(both(letter('c'))),
@@ -700,6 +751,7 @@ impl App for Terminals {
         .into_iter()
         .chain(self.commands_to_find())
         .chain(self.commands_to_reach())
+        .chain(paned::commands(self))
         .collect()
     }
 
@@ -743,6 +795,8 @@ impl App for Terminals {
             TabAsked::OpenTheSettings => self.tells_the_focus(),
             TabAsked::LeaveTheSettings => self.turned_to_another(),
         }
+
+        self.is_rearranged();
     }
 }
 

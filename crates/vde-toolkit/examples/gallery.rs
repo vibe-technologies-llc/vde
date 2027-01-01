@@ -470,6 +470,7 @@ impl Gallery {
             pointer: "text",
             said: Rc::new(|_| Message::Screen),
             menu: None,
+            over: None,
         }))
     }
 

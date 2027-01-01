@@ -9,11 +9,12 @@ use vde_core::Modifiers;
 use vde_picture::write_a_png;
 use vde_toolkit::{
     GridAt, GridSaid, Offscreen, OwnAsked, config::Settings, render::Renderer, theme::Appearance,
+    widgets::Side,
 };
 use vde_vt::Scroll;
 
 use crate::{
-    app::{Find, Message, Reach, Terminals},
+    app::{Find, Message, Paning, Reach, Terminals},
     asked::Start,
 };
 
@@ -111,6 +112,16 @@ fn the_terminal_is_drawn_to_be_looked_at() {
         window.says(Message::Scroll(Scroll::ToTheTop));
         window.says(Message::Grid(pane, GridSaid::Pointed(Some(at))));
     });
+
+    for (name, settings) in [("panes", &Settings::default()), ("panes-light", &light)] {
+        drawn(name, settings, |window| {
+            window.says(Message::Panes(Paning::Split(Side::Right)));
+            window.says(Message::Panes(Paning::Split(Side::Below)));
+            window.says(Message::Panes(Paning::TypeInAll));
+            window.says(Message::Find(Find::Open));
+        });
+    }
+
     drawn("settings", &Settings::default(), |window| {
         window.says(Message::Own(OwnAsked::Open));
     });

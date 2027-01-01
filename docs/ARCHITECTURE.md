@@ -2050,9 +2050,17 @@ up which are still there, their icons and their dates for the start screen and "
 - **A screen a program is in the middle of writing is not shown** until it says that it is done, or 150 ms are over. The reading thread keeps
   that time by how long it waits for more, so no timer runs.
 - **Nothing runs while nothing happens.** The cursor does not blink, also where a program asks for it.
-- **A `Pane` is one program in one grid** and knows nothing of tabs. `Terminals` holds panes by the `PaneId` that `Tab` of `vde-widgets` has,
-  whose `Split` is ready for several in one tab. What a shell has to say goes through `News`, and what is not used yet, such as
+- **A `Pane` is one program in one grid** and knows nothing of tabs. `Terminals` holds panes by the `PaneId` that `Tab` of `vde-widgets` has. What a shell has to say goes through `News`, and what is not used yet, such as
   notifications and progress, already arrives there.
+- **Several panes in a tab are nested `Element::Halves`** (`paned.rs`), shaped as the `Split` of the tab. Each grid is drawn and changed for itself, and
+  one that is not shown is neither looked at nor set. Among several grids the one that `takes_the_keys` has them: the toolkit says `GridSaid::Entered` where a
+  person turns to another, and the application decides. A pane that is pulled by its bar is told of by `Stroke`, and the grid below it by `GridSaid::Crossed`.
+- **Typing into all panes leaves out one that hides what is typed**, and where that is the one in use, it alone hears the keys. So a password goes to one.
+- **Windows come back at the next start** (`keeper.rs`), unless that is switched off. Their tabs, panes and folders lie in `$XDG_STATE_HOME/vde/terminal-windows`,
+  the last 2000 lines of each pane in `$XDG_RUNTIME_DIR/vde-terminal`, which is memory: what programs wrote never reaches the disk and is gone once the
+  person logs out. Both are for the person alone. Commands are never kept, nor is a pane that was opened for one. A thread of its own writes 5 s after
+  something was written and sleeps otherwise, and a window that is closed writes at once. Windows closed within 10 s of each other come back together.
+  One that is started for a folder or a command leaves what is kept waiting for the next start that asks for nothing.
 - **A tab that moves to another window takes its `Shell` along.** The shell is told whom to speak to from then on, and the new window makes a
   view of its own, so nothing is stopped or lost.
 - **Started from the desktop, all windows are one process**; from another terminal it is a process of its own, as the editor is. What is asked of

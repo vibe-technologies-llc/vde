@@ -681,6 +681,7 @@ impl<A: App> Face<A> {
 
     fn takes_the_keys_to(&mut self, who: u64, now: Instant) {
         self.focused = Some(who);
+        self.enter_the_cells(who, now);
         self.goes_on_by_keys(now);
     }
 

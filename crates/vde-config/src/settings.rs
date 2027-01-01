@@ -545,6 +545,7 @@ pub struct Terminal {
     pub cursor: TerminalCursor,
     #[serde(rename = "scrollback")]
     pub scrollback_lines: u32,
+    pub restores: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -993,6 +994,7 @@ impl Default for Terminal {
             colours: None,
             cursor: TerminalCursor::default(),
             scrollback_lines: Self::USUAL_SCROLLBACK,
+            restores: true,
         }
     }
 }

@@ -3,9 +3,12 @@ mod asked;
 mod cells;
 mod error;
 mod flood;
+mod keeper;
+mod kept;
 mod labels;
 mod opening;
 mod pane;
+mod paned;
 #[cfg(test)]
 mod pictures;
 mod schemes;
@@ -19,14 +22,16 @@ use std::{
     env,
     io::{self, IsTerminal},
     process::ExitCode,
+    sync::Arc,
 };
 
-use vde_toolkit::{Arrival, Started};
+use vde_toolkit::{Arrival, Started, config::Settings};
 
 use crate::{
-    app::Terminals,
+    app::{AGAIN, Terminals},
     asked::{Asked, HELP, Start},
     error::Result,
+    keeper::{Keeper, Places},
 };
 
 fn main() -> ExitCode {
@@ -35,8 +40,12 @@ fn main() -> ExitCode {
 }
 
 fn done() -> Result<()> {
-    let start = match Asked::by(env::args_os().skip(1))? {
-        Asked::Open(start) => start.asked_in(env::current_dir().ok()),
+    let (start, asks_for_nothing) = match Asked::by(env::args_os().skip(1))? {
+        Asked::Open(start) => {
+            let asks_for_nothing = start == Start::default();
+
+            (start.asked_in(env::current_dir().ok()), asks_for_nothing)
+        }
 
         Asked::Help => {
             print!("{HELP}");
@@ -48,7 +57,8 @@ fn done() -> Result<()> {
             return Ok(());
         }
     };
-    let said = start.said();
+    let again = if asks_for_nothing { AGAIN } else { "" };
+    let said = format!("{again}{}", start.said());
     let alone = if io::stdin().is_terminal() {
         None
     } else {
@@ -63,10 +73,20 @@ fn done() -> Result<()> {
         }
     };
 
-    vde_toolkit::run_in_a_house(alone, said, |arrival| match arrival {
-        Arrival::Asked(said) => Terminals::starting(Start::heard(&said)),
-        Arrival::Moved(parcel) => Terminals::welcoming(parcel),
+    let keeper = alone.as_ref().and_then(|_| kept_in(Places::usual()?));
+
+    vde_toolkit::run_in_a_house(alone, said, move |arrival| match arrival {
+        Arrival::Asked(said) => Terminals::asked(&said, keeper.as_ref()),
+        Arrival::Moved(parcel) => Terminals::welcoming(parcel).kept_by(keeper.as_ref()),
     })?;
 
     Ok(())
+}
+
+fn kept_in(places: Places) -> Option<Arc<Keeper>> {
+    let settings = Settings::load().unwrap_or_default();
+    let keeper = Arc::new(Keeper::over(places, settings.terminal.restores));
+
+    keeper.saves_by_itself();
+    Some(keeper)
 }

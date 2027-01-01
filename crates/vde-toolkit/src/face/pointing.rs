@@ -833,6 +833,7 @@ impl<A: App> Face<A> {
 
             Holding::Stroke(who) => {
                 self.stroke(who, |across, down| Stroke::Goes { across, down }, now);
+                self.cross_the_cells(now);
             }
 
             Holding::Letters(who) => self.put_the_cursor(who, x, true),

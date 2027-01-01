@@ -61,6 +61,10 @@ impl<M: Clone> Pen<'_, '_, M> {
 
         let region = self.draw_the_bar_of(grid, rect, cell.1);
 
+        if let Some(draw) = &grid.over {
+            draw(rect, self.on);
+        }
+
         self.grids.push(LaidGrid { region, ..laid });
         self.call(who, || Label::named(grid.name.clone()));
         self.target(who, rect, Deed::Cells, grid.menu.clone());

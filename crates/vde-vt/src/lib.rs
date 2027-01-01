@@ -42,7 +42,7 @@ pub use crate::{
         Caret, Copying, Found, Hidden, Leading, LineAloud, LineFound, LinkSeen, MOST_OWN_PATTERNS,
         OwnPattern, OwnPatterns, OwnSeen, PassedOver, PathSeen, Piece, Placement, Reach, Read,
         ScreenAloud, Scroll, SearchOptions, Searching, SeenLines, Settings, Shown, Sought, Spot,
-        Step, Terminal, Unfit, WhatToCopy,
+        Step, Terminal, Unfit, WhatToCopy, Written,
     },
     view::{CommandSeen, CursorSeen, CursorShape, Highlight, Reason, RowSeen, View},
 };

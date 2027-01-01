@@ -779,6 +779,10 @@ impl Settings {
                 ),
             ),
             (
+                ["terminal", "restores"],
+                unless_usual(&self.terminal.restores, &usual.terminal.restores),
+            ),
+            (
                 ["tasks", "each-core"],
                 unless_usual(&self.tasks.shows_each_core, &usual.tasks.shows_each_core),
             ),
@@ -2152,6 +2156,7 @@ mod tests {
                 colours: Some("nord".to_owned()),
                 cursor: TerminalCursor::Bar,
                 scrollback_lines: 50_000,
+                restores: false,
             },
             tasks: Tasks {
                 shows_each_core: true,

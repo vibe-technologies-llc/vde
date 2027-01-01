@@ -90,6 +90,7 @@ impl<A: App> Face<A> {
         self.focused = Some(who);
 
         if button == PointerButton::Right && !grid.takes_the_pointer {
+            self.tell_the_cells(who, GridSaid::Entered, now);
             self.open_the_menu(who, point, false);
             return;
         }
@@ -151,6 +152,28 @@ impl<A: App> Face<A> {
 
     pub(super) fn is_holding_the_cells_by(&self, other: PointerButton) -> bool {
         matches!(self.holding, Some(Holding::Cells { button, .. }) if button == other)
+    }
+
+    pub(super) fn enter_the_cells(&mut self, who: u64, now: Instant) {
+        if matches!(self.deed(who), Some(Deed::Cells)) {
+            self.tell_the_cells(who, GridSaid::Entered, now);
+        }
+    }
+
+    pub(super) fn cross_the_cells(&mut self, now: Instant) {
+        let (Some((x, y)), Some(who)) = (self.pointed, self.cells_below()) else {
+            return;
+        };
+        let Some(rect) = self.page.of(who).map(|target| target.rect) else {
+            return;
+        };
+
+        let crossed = GridSaid::Crossed {
+            across: (x - rect.x) / rect.width.max(1.0),
+            down: (y - rect.y) / rect.height.max(1.0),
+        };
+
+        self.tell_the_cells(who, crossed, now);
     }
 
     fn cells_below(&self) -> Option<u64> {
@@ -341,6 +364,7 @@ mod tests {
                         marked: None,
                     }]]
                 })),
+                over: None,
             }))
         }
 
@@ -647,7 +671,7 @@ mod tests {
         press(&mut face, PointerButton::Right, 100);
 
         assert!(face.over.is_some());
-        assert_eq!(heard(&mut face), []);
+        assert_eq!(heard(&mut face), [GridSaid::Entered]);
 
         let mut face = face_of(|screen| screen.takes_the_pointer = true);
 

@@ -59,6 +59,8 @@ impl Terminals {
 
         if self.tabs.close(tab) == Closed::OneOfSeveral {
             self.turned_to_another();
+        } else {
+            self.is_rearranged();
         }
 
         Some(Moved {
