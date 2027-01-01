@@ -14,6 +14,8 @@ mod drive;
 mod error;
 mod facts;
 mod files;
+#[cfg(test)]
+mod filmed;
 mod finding;
 mod glancing;
 mod keeper;

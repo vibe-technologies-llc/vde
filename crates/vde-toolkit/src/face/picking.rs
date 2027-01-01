@@ -11,14 +11,14 @@ use crate::{
     picking::{Listed, Pick},
 };
 
-const MOVES_A_BAND: f32 = 4.0;
+const MOVES_AFTER: f32 = 4.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Band {
     pub list: u64,
     from: (f32, f32),
     to: (f32, f32),
-    keeps: bool,
+    held: Modifiers,
     has_moved: bool,
     pressed: Option<usize>,
 }
@@ -39,6 +39,10 @@ pub struct Laid {
 }
 
 impl Band {
+    fn keeps(&self) -> bool {
+        adds(self.held)
+    }
+
     pub fn shown(&self) -> Option<Rect> {
         self.has_moved.then(|| {
             Rect::new(
@@ -74,6 +78,30 @@ impl<A: App> Face<A> {
         }
     }
 
+    pub(super) fn is_grabbed(
+        &self,
+        list: u64,
+        (grabs, name): (Option<Rect>, Option<Rect>),
+        (x, y): (f32, f32),
+    ) -> bool {
+        let Some(grabs) = grabs else {
+            return true;
+        };
+        let can_be_carried = self
+            .list(list)
+            .is_some_and(|listed| listed.picks.gives.is_some());
+
+        if can_be_carried {
+            grabs.holds(x, y)
+        } else {
+            name.is_none_or(|name| x < name.right())
+        }
+    }
+
+    pub(super) fn has_left(&self, from: (f32, f32), to: (f32, f32)) -> bool {
+        (to.0 - from.0).hypot(to.1 - from.1) > self.measure_for_the_page().of(MOVES_AFTER)
+    }
+
     pub(super) fn press_an_item(
         &mut self,
         (who, list, at): (u64, u64, usize),
@@ -86,21 +114,16 @@ impl<A: App> Face<A> {
             return;
         };
         let is_chosen = listed.picks.chosen.holds(at);
-        let has = |modifier: Modifiers| self.keys_held & modifier == modifier;
+
+        let is_carried = grabbed || is_chosen && listed.picks.gives.is_some();
 
         self.focused = Some(list);
 
         match button {
             PointerButton::Left if is_again => self.pick(list, Pick::Open(at), now),
 
-            PointerButton::Left if !grabbed => {
-                let keeps = has(Modifiers::CONTROL) || has(Modifiers::SHIFT);
-
-                self.begin_a_band(list, &listed, place, keeps, Some(at));
-            }
-
-            PointerButton::Left if has(Modifiers::CONTROL) || has(Modifiers::SHIFT) => {
-                self.click_an_item(list, at, now);
+            PointerButton::Left if !is_carried || adds(self.keys_held) => {
+                self.begin_a_band(list, &listed, place, Some(at));
             }
 
             PointerButton::Left => {
@@ -140,16 +163,15 @@ impl<A: App> Face<A> {
         let Some(listed) = self.list(list) else {
             return;
         };
-        let keeps = self.keys_held.has(Modifiers::CONTROL) || self.keys_held.has(Modifiers::SHIFT);
 
         self.focused = Some(list);
 
-        if !keeps {
+        if !adds(self.keys_held) {
             self.pick(list, Pick::Nothing, now);
         }
 
         match button {
-            PointerButton::Left => self.begin_a_band(list, &listed, place, keeps, None),
+            PointerButton::Left => self.begin_a_band(list, &listed, place, None),
 
             PointerButton::Right => {
                 self.settle(now);
@@ -165,7 +187,6 @@ impl<A: App> Face<A> {
         list: u64,
         listed: &Listed<A::Message>,
         place: (f32, f32),
-        keeps: bool,
         pressed: Option<usize>,
     ) {
         let from = (place.0 - listed.rect.x, place.1 - listed.rect.y);
@@ -174,17 +195,14 @@ impl<A: App> Face<A> {
             list,
             from,
             to: from,
-            keeps,
+            held: self.keys_held,
             has_moved: false,
             pressed,
         }));
     }
 
-    fn click_an_item(&mut self, list: u64, at: usize, now: Instant) {
-        let pick = match (
-            self.keys_held.has(Modifiers::CONTROL),
-            self.keys_held.has(Modifiers::SHIFT),
-        ) {
+    fn click_an_item(&mut self, (list, at): (u64, usize), held: Modifiers, now: Instant) {
+        let pick = match (held.has(Modifiers::CONTROL), held.has(Modifiers::SHIFT)) {
             (true, true) => Pick::AlsoUpTo(at),
             (true, false) => Pick::Also(at),
             (false, true) => Pick::UpTo(at),
@@ -198,7 +216,7 @@ impl<A: App> Face<A> {
         self.edge_due = None;
 
         if let Some(at) = band.pressed.filter(|_| !band.has_moved) {
-            self.click_an_item(band.list, at, now);
+            self.click_an_item((band.list, at), band.held, now);
         }
     }
 
@@ -252,9 +270,7 @@ impl<A: App> Face<A> {
             return;
         };
         let to = (x - listed.rect.x, y - listed.rect.y);
-        let has_moved = band.has_moved
-            || (to.0 - band.from.0).hypot(to.1 - band.from.1)
-                > self.measure_for_the_page().of(MOVES_A_BAND);
+        let has_moved = band.has_moved || self.has_left(band.from, to);
 
         let band = Band {
             to,
@@ -268,7 +284,7 @@ impl<A: App> Face<A> {
 
         if let Some(shown) = band.shown() {
             let items = listed.within(shown.moved(listed.rect.x, listed.rect.y));
-            let keeps = band.keeps;
+            let keeps = band.keeps();
 
             self.pick(band.list, Pick::Within { items, keeps }, now);
         }
@@ -607,4 +623,8 @@ impl<A: App> Face<A> {
 
         has_scrolled
     }
+}
+
+const fn adds(held: Modifiers) -> bool {
+    held.has(Modifiers::CONTROL) || held.has(Modifiers::SHIFT)
 }

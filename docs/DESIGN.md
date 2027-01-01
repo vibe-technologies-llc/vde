@@ -109,6 +109,9 @@ Lengths are in logical pixels at a scale of 1.
 | Corner of the panel at 36, 48 and 60; its tiles have 4 less | 10, 12, 14 |
 | A row with one line, with two | 34, 46 to 50 |
 | A row that folds open, a part below it | 52, 42 |
+| A toolbar under the title bar, the heading of a part of a sidebar | 40 |
+| The heads of a list | 34 |
+| Around what stands at the top of a sidebar, where it is no heading | 10 |
 | A field or drop-down | 30 to 34 |
 | A button | 28 |
 | A title bar | 34 |
@@ -164,6 +167,10 @@ thin rails, and lie flat.
 - **A tree** (`Element::branch`) is a list of rows of 34 in which what is inside something is 20 further in. A sign before a row unfolds it, a box
   before that ticks it, and the row itself is chosen like any other. Right unfolds a row and then goes into it, Left folds it and then goes out
   to what holds it, and Space ticks it. Where a row is too long only its words give way, each with "…".
+- **Files are dragged from where one grabs them.** In a list the whole column of the name drags, with the empty room after the name, and so does all of a row that is chosen already. In a view
+  of tiles the whole tile does. A frame to choose by begins in free room: below the rows, at the edges, between tiles, and in the columns beside the name of a row that is not chosen. With
+  Ctrl or Shift it begins anywhere and adds to what is chosen. One that is not chosen is chosen and dragged alone, one of several takes the others with it, and a click on one of several
+  chooses it alone only once it is let go. Either begins after 4 units.
 - **Things that are changed where they lie** (`Element::Folding`) are rows of one card. The one that is opened parts from the others into a card of its
   own, outlined towards the accent, and what it holds lies in named rows below it.
 - **Entries that open where they lie** (`Element::Gathering`) do the same with rows and parts of any kind, such as the passwords of an app: what is removed or found
@@ -189,6 +196,9 @@ thin rails, and lie flat.
 - **A page stays as wide as it is read with ease**, in the middle of a larger window (`Element::page`), so that a name and its switch stand together. Lists
   and tables of many columns take the whole width.
 - **A row says its whole sentence.** Options that lie side by side are as wide as their words, on a bar of 26 that is hardly seen, and the chosen one has the tint of what is chosen.
+- **A sidebar begins right below the title bar.** The name of each part of it (`Element::heading_of_a_side`) stands in the middle of a band that is as high as the toolbar beside it, the first as
+  well as those further down, and its rows begin at the end of that band. So the first name is in line with the toolbar and the first row with the heads of the list, and nothing is empty above
+  them. Where a field or a row is the first thing, it stands as far from the top as from the side.
 - **What is chosen in a sidebar is in sight**, however the page was reached. The toolkit scrolls to it as it changes.
 - **Buttons**: one main button at most, last in the row, named after what it does ("Connect"). The way out stands before it and is quiet ("Not now").
   The answers to a question stand together at the end of their row, on the right (`Element::answers`), in every dialog, popup and question.
@@ -257,6 +267,10 @@ dragged it stays an arrow, with a plus where it would be copied, as a hand hides
 
 - Inside a window the toolkit moves things by springs (`Mover`): give a thing a lasting name and it glides, comes and goes by itself. There
   are no timers and no curves of one's own.
+- **Another page is there at once.** Another folder, place, tab, page of the settings or view takes the place of the former one in one picture (`Element::turning`): whole, in full strength and
+  where it belongs. It does not slide, rise or fade, and no row moves on its own. The sidebar, the toolbar, the heads of the columns and the foot stand still, also while a folder is empty or
+  still being read, and what was shown stays until the next is there. Only the control that was pressed glides to its new state. What arrives on its own, such as a picture that was just taken,
+  may come from somewhere (`Element::arriving`), a page never does.
 - **What is behind a question holds still.** When a dialog or a prompt of the system opens, the window behind it does not move, fade, grow, darken or lose its
   colours. Only the question comes forward, in 170 ms, and goes back in 120 ms, in every style.
 - **A dialog grows to what it holds.** Where another part is opened or something arrives, its window goes from the old height to the new one in about 180 ms. Its

@@ -8,7 +8,7 @@ use std::{
 use vde_config::{
     Codec, ColourRange, Depth, DeviceSound, DrawingTablet, OfDay, Page, PenButton, Power,
     ProgramSound, Resampling, Screen, ScreenWallpaper, SeenIcon, Settings, Shows, SideBySide,
-    Sound as SoundSettings, Strangers, Tiles, Turns, Typing,
+    Sound as SoundSettings, Strangers, Tiles, TitleBars, Turns, Typing,
 };
 use vde_connections::{
     joining::{Field, Kind as Secured, Told},
@@ -30,7 +30,7 @@ use vde_status::{
 };
 use vde_theme::{Appearance, Theme};
 use vde_toolkit::{
-    App, Desk, Dialog, Element, Offscreen,
+    App, Desk, Dialog, Element, Film, Offscreen,
     render::Renderer,
     wayland::{ModeHere, ScreenHere},
 };
@@ -1873,5 +1873,61 @@ fn the_page_of_system_security_is_drawn_in_every_look() {
         let path = Path::new(INTO).join(format!("{look}-system-security.png"));
 
         write_a_png(&pixels, File::create(path).unwrap()).unwrap();
+    }
+}
+
+#[test]
+#[ignore = "draws with a graphics card and is looked at by a person"]
+fn a_change_of_page_is_filmed_and_the_top_of_the_sidebar_is_drawn_under_every_title_bar() {
+    const MOMENTS: [u64; 6] = [0, 24, 64, 96, 128, 240];
+    const PAGING: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/look/paging");
+
+    fs::create_dir_all(PAGING).unwrap();
+
+    let renderer = Renderer::open_to_draw().unwrap();
+    let moments = MOMENTS.map(Duration::from_millis);
+    let kept = |name: &str, pixels: &Pixels| {
+        let path = Path::new(PAGING).join(format!("{name}.png"));
+
+        write_a_png(pixels, File::create(path).unwrap()).unwrap();
+    };
+
+    for (bar, title_bars) in [
+        ("small", TitleBars::Small),
+        ("usual", TitleBars::Usual),
+        ("large", TitleBars::Large),
+    ] {
+        let mut settings = Settings::default();
+
+        settings.windows.title_bars = title_bars;
+
+        let app = SettingsApp {
+            page: Page::Pointing,
+            settings: settings.clone(),
+            ..SettingsApp::default()
+        };
+        let measure = Offscreen::<Drawing>::measure_of(&renderer, &settings);
+
+        let mut window = Offscreen::of(Drawing(app), &settings, measure);
+        let mut film = Film::of(&settings.motion);
+
+        window.is_sized(860, 520);
+        kept(
+            &format!("top-settings-{bar}"),
+            &window.pictured(&renderer).unwrap(),
+        );
+        window.rests(&mut film);
+
+        for (name, said) in [
+            ("page", Message::Turn(Page::Keyboard)),
+            ("page-far", Message::Turn(Page::Appearance)),
+        ] {
+            window.says(said);
+            kept(
+                &format!("settings-{bar}-{name}"),
+                &window.filmed(&renderer, &mut film, &moments, 3).unwrap(),
+            );
+            window.rests(&mut film);
+        }
     }
 }

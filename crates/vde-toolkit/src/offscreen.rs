@@ -1,3 +1,4 @@
+mod film;
 mod walk;
 
 use std::time::{Duration, Instant};
@@ -9,7 +10,7 @@ use vde_render::{Framed, Onto, PlacedCells, Renderer, Scene, Sketched};
 use vde_wayland::Pointed;
 use vde_widgets::{Entry, Measure, Moment, Mover, Rect, Shape, Stand, Tiles};
 
-pub use self::walk::Walked;
+pub use self::{film::Film, walk::Walked};
 use crate::{
     app::App,
     desk::{Desk, Wish},
@@ -276,7 +277,22 @@ pub(crate) fn drawn(
 
     mover.begin(tiles, moment);
     mover.place(shapes.iter(), moment);
+    painted(
+        renderer,
+        (mover.placed().to_vec(), cells),
+        from,
+        size,
+        scale,
+    )
+}
 
+fn painted(
+    renderer: &Renderer,
+    (shapes, cells): (Vec<Shape>, &[PlacedCells]),
+    from: (f32, f32),
+    size: Size,
+    scale: f32,
+) -> Result<Pixels> {
     let mut canvas = renderer.canvas_to_read(Onto::plain(size), &Display::SRGB)?;
     let mut scene = Scene::default();
 
@@ -287,7 +303,7 @@ pub(crate) fn drawn(
     }
 
     scene.sketched(Sketched {
-        shapes: mover.placed().to_vec(),
+        shapes,
         from,
         scale,
         stretched: (1.0, 1.0),

@@ -177,7 +177,7 @@ impl<M: Clone> Pen<'_, '_, M> {
         }
 
         let grabbed = Rect {
-            width: (name.x + written + aside * 0.5 - rect.x).min(rect.width),
+            width: (name.right() - rect.x).min(rect.width),
             ..rect
         };
         let deed = match deed {

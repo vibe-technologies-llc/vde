@@ -1298,6 +1298,7 @@ impl<M: Clone> Pen<'_, '_, M> {
             }
 
             Element::Edge => self.on.fill(rect, self.on.wear.line, 0.0),
+            Element::HeadingOfASide(text) => self.draw_the_heading_of_a_side(text, rect, who),
 
             Element::Slider(number, slid) => {
                 let accent = self.on.wear.accent;
@@ -4326,6 +4327,7 @@ fn wide<M>(element: &Element<M>, measure: &Measure) -> f32 {
         | Element::Pile(..)
         | Element::Dock(_)
         | Element::Edge
+        | Element::HeadingOfASide(_)
         | Element::Parting
         | Element::Segmented(..)
         | Element::Footed(_)
@@ -4571,6 +4573,7 @@ fn tall<M>(element: &Element<M>, width: f32, measure: &Measure) -> f32 {
         Element::Canvas(canvas) => measure.of(canvas.tall),
         Element::Parting | Element::Rule => measure.of(BETWEEN),
         Element::Edge => measure.of(1.0).max(1.0),
+        Element::HeadingOfASide(_) => framed::tall_of_a_head(row(CONTROL), measure),
         Element::Fence(_) => row(ROW),
         Element::Bar(all) => tools::tall_of_a_bar(all, width, measure),
         Element::BarButton(button) => tools::side_of_a_button(button, measure),
@@ -4681,6 +4684,8 @@ fn gaps<M>(all: &[Element<M>], measure: &Measure) -> Vec<f32> {
         .map(|(before, element)| match before {
             None => 0.0,
             Some(before) if is_an_entry(before) && is_an_entry(element) => 0.0,
+            Some(before) if is_the_heading_of_a_side(before) => 0.0,
+            Some(_) if is_the_heading_of_a_side(element) => 0.0,
 
             Some(before)
                 if (is_an_item(before) && is_an_item(element))
@@ -4706,6 +4711,10 @@ fn columns_of<M>(many: &Many<M>, width: f32, measure: &Measure) -> (usize, f32) 
         columns as usize,
         ((width - between * (columns - 1.0)) / columns).max(1.0),
     )
+}
+
+fn is_the_heading_of_a_side<M>(element: &Element<M>) -> bool {
+    matches!(element.bare(), Element::HeadingOfASide(_))
 }
 
 const fn side_of<M>(sign: &Sign<M>) -> f32 {

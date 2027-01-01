@@ -18,7 +18,6 @@ mod words;
 mod writing;
 
 use std::{
-    cmp::Ordering,
     env,
     io::stdout,
     path::PathBuf,
@@ -102,8 +101,6 @@ pub struct SettingsApp {
     marked: Option<String>,
     shown_first: String,
     part: Part,
-    turned_from: f32,
-    page_comes_from: f32,
     sought: String,
     sought_in_the_leaf: String,
     beginning: Beginning,
@@ -448,9 +445,7 @@ impl SettingsApp {
             self.leave_the_window_rules(desk);
         }
 
-        self.page_comes_from = self.side_of(page);
         self.page = page;
-        self.turned_from = 0.0;
         self.marked = None;
 
         if !self.finds(page) {
@@ -561,27 +556,7 @@ impl SettingsApp {
         }
     }
 
-    fn side_of(&self, page: Page) -> f32 {
-        const FROM: f32 = 14.0;
-
-        let place = |sought: Page| Page::all().position(|page| page == sought);
-
-        match place(page).cmp(&place(self.page)) {
-            Ordering::Less => -FROM,
-            Ordering::Greater => FROM,
-            Ordering::Equal => 0.0,
-        }
-    }
-
     fn turn_the_part(&mut self, part: Part) {
-        const FROM_THE_SIDE: f32 = 24.0;
-
-        match part.cmp(&self.part) {
-            Ordering::Less => self.turned_from = -FROM_THE_SIDE,
-            Ordering::Greater => self.turned_from = FROM_THE_SIDE,
-            Ordering::Equal => {}
-        }
-
         self.part = part;
         self.marked = None;
     }
@@ -622,7 +597,8 @@ impl SettingsApp {
 
     fn aside(&self) -> Element<Message> {
         const BESIDE_A_NAME: f32 = 11.0;
-        const ABOVE_A_NAME: f32 = 2.0;
+        const ABOVE_A_NAME: f32 = 12.0;
+        const BELOW_THE_SEARCH: f32 = 4.0;
 
         let search = sheet::search(
             "sought",
@@ -640,8 +616,7 @@ impl SettingsApp {
                 continue;
             }
 
-            parts.push(Element::gap(ABOVE_A_NAME));
-            parts.push(Element::around(BESIDE_A_NAME, 0.0, Element::label(name())));
+            parts.push(Element::heading_of_a_side(name()));
             parts.extend(shown.map(|page| {
                 Element::Spot(Spot {
                     is_chosen: *page == self.page,
@@ -658,8 +633,9 @@ impl SettingsApp {
             ));
         }
 
-        Element::column(vec![
+        Element::stacked(vec![
             search,
+            Element::gap(BELOW_THE_SEARCH),
             Element::scrolled("pages", Element::column(parts)),
         ])
     }
@@ -689,11 +665,11 @@ impl SettingsApp {
             })
             .map(Group::view);
 
-        if let Some((key, from)) = depth_of(self.page, self) {
+        if let Some(key) = depth_of(self.page, self) {
             let head = head_of(self.page, self);
             let parts = vec![head, Element::column(groups.collect())];
 
-            return Element::turning(key, (from, 0.0), Element::stacked(parts));
+            return Element::turning(key, Element::stacked(parts));
         }
 
         let mut parts = vec![large(self.page.name()).spoken(self.page.name())];
@@ -702,11 +678,7 @@ impl SettingsApp {
             let shown = Element::column(groups.collect());
 
             parts.push(appearance::parts(self.part));
-            parts.push(Element::turning(
-                self.part.key(),
-                (self.turned_from, 0.0),
-                shown,
-            ));
+            parts.push(Element::turning(self.part.key(), shown));
         } else {
             parts.push(Element::prose(self.page.about(), Tone::Faint));
             parts.extend(groups);
@@ -1007,9 +979,8 @@ impl App for SettingsApp {
     fn view(&self) -> Element<Message> {
         const ROOM: (f32, f32) = (36.0, 24.0);
 
-        let from = (0.0, self.page_comes_from);
-        let inner = Element::turning(self.page.id(), from, self.body());
-        let deeper = depth_of(self.page, self).map_or("", |(key, _)| key);
+        let inner = Element::turning(self.page.id(), self.body());
+        let deeper = depth_of(self.page, self).unwrap_or_default();
 
         Element::framed(Frame {
             aside: Some(Aside {

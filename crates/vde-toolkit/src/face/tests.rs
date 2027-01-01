@@ -3994,8 +3994,18 @@ fn name_of(row: Rect) -> (f32, f32) {
     (row.x + 40.0, row.y + row.height / 2.0)
 }
 
-fn beside_the_name_of(row: Rect) -> (f32, f32) {
+fn after_the_name_of(row: Rect) -> (f32, f32) {
     (row.x + 300.0, row.y + row.height / 2.0)
+}
+
+fn beside_the_name_of(row: Rect) -> (f32, f32) {
+    (row.right() - 50.0, row.y + row.height / 2.0)
+}
+
+fn has_carried(face: &mut Face<Table>) -> bool {
+    face.wishes()
+        .iter()
+        .any(|wish| matches!(wish, Wish::Carry(_)))
 }
 
 #[test]
@@ -4068,6 +4078,119 @@ fn a_drag_from_beside_a_name_draws_a_band_and_one_from_the_name_carries_the_chos
             .any(|wish| matches!(wish, Wish::Carry(_)))
     );
     assert_eq!(face.chosen(), [1, 2, 3, 4]);
+}
+
+#[test]
+fn a_drag_from_the_empty_room_after_a_name_carries_that_row_alone() {
+    let mut face = table(20);
+
+    let (first, third, fourth) = (face.row(1), face.row(3), face.row(4));
+
+    face.down(name_of(first), 0);
+    face.up();
+    face.down(after_the_name_of(third), 1000);
+
+    assert_eq!(face.chosen(), [3]);
+
+    let (x, y) = after_the_name_of(third);
+
+    point(&mut face, (x + 3.0, y));
+
+    assert!(!has_carried(&mut face));
+
+    point(&mut face, (x + 5.0, y));
+
+    assert!(has_carried(&mut face));
+
+    point(&mut face, after_the_name_of(fourth));
+
+    assert_eq!(face.chosen(), [3]);
+}
+
+#[test]
+fn a_chosen_row_is_carried_from_anywhere_in_it_with_all_the_others() {
+    let mut face = table(20);
+
+    let (first, third) = (face.row(1), face.row(3));
+
+    face.down(beside_the_name_of(first), 0);
+    point(&mut face, beside_the_name_of(third));
+    face.up();
+    face.down(beside_the_name_of(third), 1000);
+    point(&mut face, beside_the_name_of(first));
+
+    assert!(has_carried(&mut face));
+    assert_eq!(face.chosen(), [1, 2, 3]);
+}
+
+#[test]
+fn a_click_on_one_of_several_chosen_chooses_it_alone_only_once_let_go() {
+    let mut face = table(20);
+
+    let (first, second, third) = (face.row(1), face.row(2), face.row(3));
+
+    for (at, place) in [
+        name_of(second),
+        after_the_name_of(second),
+        beside_the_name_of(second),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let time = at as u32 * 10_000;
+
+        face.down(beside_the_name_of(first), time);
+        point(&mut face, beside_the_name_of(third));
+        face.up();
+        face.down(place, time + 5_000);
+
+        assert_eq!(face.chosen(), [1, 2, 3]);
+
+        face.up();
+
+        assert_eq!(face.chosen(), [2]);
+
+        face.down((first.x + 300.0, 590.0), time + 8_000);
+        face.up();
+    }
+
+    assert!(!has_carried(&mut face));
+}
+
+#[test]
+fn control_and_shift_draw_a_band_from_a_name_that_adds_to_what_is_chosen() {
+    for held in [Modifiers::CONTROL, Modifiers::SHIFT] {
+        let mut face = table(20);
+
+        let (first, fourth, fifth) = (face.row(1), face.row(4), face.row(5));
+
+        face.down(name_of(first), 0);
+        face.up();
+        face.holds(held);
+        face.down(name_of(fourth), 1000);
+        point(&mut face, name_of(fifth));
+        face.holds(Modifiers::NONE);
+        face.up();
+
+        assert!(!has_carried(&mut face));
+        assert_eq!(face.chosen(), [1, 4, 5]);
+    }
+}
+
+#[test]
+fn a_click_counts_with_the_key_that_was_held_as_it_was_pressed() {
+    let mut face = table(20);
+
+    let (first, fourth) = (face.row(1), face.row(4));
+
+    face.down(name_of(first), 0);
+    face.up();
+    face.holds(Modifiers::CONTROL);
+    face.down(name_of(fourth), 1000);
+    face.holds(Modifiers::NONE);
+    face.up();
+
+    assert_eq!(face.chosen(), [1, 4]);
 }
 
 #[derive(Default)]

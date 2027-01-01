@@ -27,8 +27,6 @@ use vde_work::{Choosing, Rule, Sort};
 
 use crate::{Message, SettingsApp, chosen_by, sheet::Sheet, words};
 
-const DEEPER: f32 = 24.0;
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Place {
     #[default]
@@ -190,7 +188,6 @@ enum Changed {
 #[derive(Default)]
 pub struct Networks {
     place: Place,
-    comes_from: f32,
     open: Option<Open>,
     changing: Option<Changed>,
     adding: Option<Adding>,
@@ -629,21 +626,18 @@ impl Networks {
             .then_some(Message::Network(network::Asked::NotNow))
     }
 
-    pub fn depth(&self) -> (&'static str, f32) {
-        let key = match (&self.changing, &self.open, self.place) {
+    pub const fn depth(&self) -> &'static str {
+        match (&self.changing, &self.open, self.place) {
             (Some(_), ..) => "tunnel",
             (None, Some(_), _) => "details",
             (None, None, Place::Saved) => "saved networks",
             (None, None, Place::Vpn) => "tunnels",
             (None, None, Place::Top) => "",
-        };
-
-        (key, self.comes_from)
+        }
     }
 
     pub fn leave(&mut self) {
         self.place = Place::Top;
-        self.comes_from = 0.0;
         self.open = None;
         self.changing = None;
         self.adding = None;
@@ -654,13 +648,11 @@ impl Networks {
     pub fn take(&mut self, asked: Asked, desk: &mut Desk<Message>) {
         match asked {
             Asked::Go(place) => {
-                self.comes_from = DEEPER;
                 self.failed = None;
                 self.place = place;
             }
 
             Asked::Open(saved) => {
-                self.comes_from = DEEPER;
                 self.open(*saved, desk.post());
             }
 
@@ -671,7 +663,6 @@ impl Networks {
             }
 
             Asked::Back => {
-                self.comes_from = -DEEPER;
                 self.turn += 1;
 
                 if self.open.take().is_none() && self.changing.take().is_none() {
@@ -776,7 +767,6 @@ impl Networks {
             Asked::Forgot(turn, name, done) => match done {
                 Ok(()) => {
                     if self.turn == turn {
-                        self.comes_from = -DEEPER;
                         self.open = None;
                     }
 
@@ -819,7 +809,6 @@ impl Networks {
                     (Err(why), _) if turn != self.turn => desk.say(why),
 
                     (Ok(()), _) => {
-                        self.comes_from = -DEEPER;
                         self.changing = None;
                         self.failed = None;
                     }
@@ -831,7 +820,6 @@ impl Networks {
             }
 
             Asked::OpenTunnel(of) => {
-                self.comes_from = DEEPER;
                 self.turn += 1;
                 self.failed = None;
 

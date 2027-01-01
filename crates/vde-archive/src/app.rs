@@ -609,7 +609,6 @@ impl App for ArchiveApp {
                 let archive = self.shown_mut();
 
                 archive.search = text;
-                archive.comes_from = (0.0, 0.0);
                 archive.is_chosen_anew(vde_toolkit::Chosen::default());
                 archive.arrange(desk);
             }

@@ -5,7 +5,12 @@ use std::{
 
 use vde_core::Secret;
 use vde_packing::{Format, Kind, Level, Listed, Packing, Sort, Unwatched, pack_with};
-use vde_toolkit::{App, Chosen, Desk, Pick, TabAsked, Wish};
+use vde_toolkit::{
+    App, Chosen, Desk, Offscreen, Pick, TabAsked, Wish,
+    config::Settings,
+    wayland::{Pointed, PointerButton},
+    widgets::{Measure, Shape},
+};
 
 use super::{
     Scratch, diary, entry, extracting, is_read, kinded, lisbon, photos, pump_until, taxes, with,
@@ -100,6 +105,37 @@ fn a_hundred_thousand_entries_are_listed_by_folder_sorted_and_searched() {
     assert_eq!(tree.nodes[largest].name, "file-099999.txt");
     assert_eq!(found.len(), 1);
     assert_eq!(tree.nodes[found[0]].lies_in(), Path::new("pkg/dir-199"));
+}
+
+#[test]
+fn what_was_shown_stays_until_a_very_large_folder_is_sorted() {
+    let mut archive = Archive::of(PathBuf::from("/a.zip"));
+
+    archive.tree.insert_batch(
+        (0..5_000_u32)
+            .map(|at| kinded(entry(&format!("large/{at:04}"), u64::from(at))))
+            .collect(),
+    );
+
+    let mut app = with(archive);
+    let mut desk = Desk::default();
+
+    app.update(Message::Sort(SortBy::Size), &mut desk);
+
+    let before = app.shown().key_of_the_page();
+
+    assert_eq!(names(&app), ["large"]);
+
+    app.update(Message::Go(PathBuf::from("large")), &mut desk);
+
+    assert!(app.shown().is_arranging());
+    assert_eq!(names(&app), ["large"]);
+    assert_eq!(app.shown().key_of_the_page(), before);
+
+    pump_until(&mut app, &mut desk, is_read);
+
+    assert_eq!(names(&app).len(), 5_000);
+    assert_ne!(app.shown().key_of_the_page(), before);
 }
 
 #[test]
@@ -262,6 +298,57 @@ fn a_real_archive_is_extracted_whole_and_dragged_out_piece_by_piece() {
         app.shown().ended,
         Some(Ended::Extracted { files: 2, .. })
     ));
+}
+
+#[test]
+fn what_lies_in_an_archive_is_dragged_from_the_empty_room_after_its_name() {
+    const AFTER_THE_NAME: f32 = 300.0;
+
+    let settings = Settings::default();
+    let mut window = Offscreen::of(with(lisbon()), &settings, Measure::like(1.0, 8.0, 17.0));
+
+    window.is_sized(920, 560);
+
+    let down = window
+        .shapes()
+        .into_iter()
+        .find_map(|shape| match shape {
+            Shape::Text { y, text, .. } if text == "Budget.ods" => Some(y + 8.0),
+            _ => None,
+        })
+        .unwrap();
+
+    for (across, then) in [
+        (AFTER_THE_NAME, None),
+        (AFTER_THE_NAME + 6.0, Some(PointerButton::Left)),
+    ] {
+        let (x, y) = window.on_the_surface((across, down));
+
+        window.points(Pointed::Moved { x, y });
+
+        window.points(match then {
+            Some(button) => Pointed::Released { button },
+            None => Pointed::Pressed {
+                button: PointerButton::Left,
+                at: 0,
+            },
+        });
+    }
+
+    let shown = window.app().shown();
+    let chosen: Vec<String> = shown
+        .chosen
+        .items()
+        .map(|at| shown.tree.nodes[shown.tree.shown[at]].name.clone())
+        .collect();
+
+    assert_eq!(chosen, ["Budget.ods"]);
+    assert!(
+        window
+            .wishes()
+            .iter()
+            .any(|wish| matches!(wish, Wish::CarryLater(_)))
+    );
 }
 
 #[test]

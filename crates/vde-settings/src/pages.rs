@@ -145,7 +145,7 @@ pub fn sheet_of(page: Page, app: &SettingsApp) -> Sheet {
     sheet
 }
 
-pub fn depth_of(page: Page, app: &SettingsApp) -> Option<(&'static str, f32)> {
+pub fn depth_of(page: Page, app: &SettingsApp) -> Option<&'static str> {
     match page {
         Page::Network => Some(app.networks.depth()),
         Page::Sound => Some(app.quality.depth()),

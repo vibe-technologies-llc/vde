@@ -888,7 +888,11 @@ impl<A: App> Face<A> {
             }
 
             Holding::Bar { of, aside } => self.scroll_by_the_bar(of, (x, y), aside, now),
-            Holding::Item { list, from, .. } => self.carry_what_is_chosen(list, from, (x, y)),
+
+            Holding::Item { list, from, .. } => {
+                self.carry_what_is_chosen(list, (from, (x, y)), now);
+            }
+
             Holding::Shuffled { .. } => self.shuffle((x, y), now),
 
             Holding::Swiped {
@@ -1718,7 +1722,7 @@ impl<A: App> Face<A> {
                 },
             ) => {
                 let item = (who, *list, *at);
-                let grabbed = grabs.is_none_or(|grabs| grabs.holds(x, y));
+                let grabbed = self.is_grabbed(*list, (*grabs, *name), (x, y));
                 let is_on_its_name = name.is_some_and(|name| name.holds(x, y));
 
                 if button == PointerButton::Left && is_on_its_name && !is_again {

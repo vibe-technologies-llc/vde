@@ -33,7 +33,6 @@ type Used = (String, String);
 
 const ROW: f32 = 38.0;
 const BESIDE_A_ROW: f32 = 10.0;
-const FROM_THE_SIDE: f32 = 28.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Step {
@@ -59,7 +58,6 @@ pub struct Welcome {
     before: Settings,
     tried: String,
     asks_for_a_network: bool,
-    comes_from: f32,
 }
 
 impl From<Asked> for Message {
@@ -141,7 +139,6 @@ impl Welcome {
             step: Step::first(),
             tried: String::new(),
             asks_for_a_network: false,
-            comes_from: 0.0,
         }
     }
 
@@ -167,7 +164,6 @@ impl Welcome {
             desk.close();
         }
 
-        self.comes_from = -FROM_THE_SIDE;
         self.turn(before);
     }
 
@@ -178,7 +174,6 @@ impl Welcome {
             desk.close();
         }
 
-        self.comes_from = FROM_THE_SIDE;
         self.turn(next);
     }
 
@@ -626,7 +621,6 @@ impl App for Welcome {
 
         let page = Element::turning(
             format!("page:{:?}", self.step),
-            (self.comes_from, 0.0),
             Element::column(vec![Element::around(BESIDE_A_ROW, 8.0, head), body]),
         );
         let card = Element::card(Element::column(vec![page, self.foot()]));

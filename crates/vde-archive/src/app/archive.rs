@@ -131,7 +131,7 @@ pub struct Archive {
     pub preview: Option<PreviewState>,
     pub naming: Option<Naming>,
     pub last_undo: Option<Binned>,
-    pub comes_from: (f32, f32),
+    pub listed_as: Option<String>,
     pub(super) typed_ahead: TypedAhead,
     pub(super) is_read_anew: bool,
     pub(super) to_choose: Vec<PathBuf>,
@@ -252,6 +252,13 @@ impl Archive {
     }
 
     pub fn key_of_the_page(&self) -> String {
+        match &self.listed_as {
+            Some(listed_as) if self.is_arranging() => listed_as.clone(),
+            _ => self.key_of_what_is_asked_for(),
+        }
+    }
+
+    pub(super) fn key_of_what_is_asked_for(&self) -> String {
         let path = self.path.as_deref().unwrap_or(Path::new(""));
         let is_searched = !self.search.trim().is_empty();
 

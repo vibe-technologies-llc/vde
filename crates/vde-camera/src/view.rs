@@ -385,7 +385,7 @@ fn thumb(app: &Camera, is_beside_the_bar: bool) -> Afloat<Message> {
 
     Afloat {
         place,
-        inner: Element::turning(key, (0.0, 24.0), inner),
+        inner: Element::arriving(key, (0.0, 24.0), inner),
     }
 }
 

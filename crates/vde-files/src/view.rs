@@ -59,6 +59,7 @@ pub const LOCKED: &str = "locked";
 const FOLDER_WIDE: f32 = 220.0;
 const BESIDE: f32 = 10.0;
 const ABOVE: f32 = 8.0;
+const AROUND_THE_HEADS: f32 = 3.0;
 
 #[derive(Clone, Copy)]
 struct Side {
@@ -127,6 +128,7 @@ pub fn of(files: &Files) -> Element<Message> {
         }),
         _ => folder(files, Side::of(files, files.in_use())),
     };
+    let body = Element::turning(format!("{:?}", files.tabs.focused().id), body);
     let body = body.zooms(|zoom| Message::Arrange(Arranging::Zoom(zoom)));
 
     Element::framed(Frame {
@@ -183,12 +185,9 @@ fn name_of_a_side(files: &Files, side: Side) -> Element<Message> {
 }
 
 fn folder(files: &Files, side: Side) -> Element<Message> {
-    let is_a_list =
-        files.by.arranged == Arranged::List && !files.seen[&side.id].listing.order.is_empty();
-
-    if is_a_list {
+    if files.by.arranged == Arranged::List {
         Element::close(vec![
-            Element::around(BESIDE, ABOVE / 2.0, heads(files, side)),
+            Element::around(BESIDE, AROUND_THE_HEADS, heads(files, side)),
             contents(files, side, (BESIDE, 0.0)),
         ])
     } else {
@@ -333,6 +332,7 @@ fn room_of_the_toolbar(files: &Files) -> f32 {
 fn toolbar(files: &Files) -> Element<Message> {
     const ROOM_FOR_THE_ARRANGEMENTS: f32 = 450.0;
     const ROOM_FOR_EVERY_SIGN: f32 = 380.0;
+    const TALL_OF_THE_TOOLBAR: f32 = 28.0;
 
     let room = room_of_the_toolbar(files);
     let seen = files.shown();
@@ -423,7 +423,8 @@ fn toolbar(files: &Files) -> Element<Message> {
         path,
         Element::icon(seeking.0, Some(seeking.1)).told(seeking.2),
     ];
-    let shown_as = (room >= ROOM_FOR_THE_ARRANGEMENTS).then_some(shown_as);
+    let shown_as = (room >= ROOM_FOR_THE_ARRANGEMENTS)
+        .then(|| Element::as_tall_as(TALL_OF_THE_TOOLBAR, shown_as));
     let sorts = (room >= ROOM_FOR_EVERY_SIGN).then(|| {
         Element::icon(Icon::Sort, Some(Message::OfferSorting)).told(words::menu_sort_by_more())
     });
@@ -599,7 +600,7 @@ fn places(files: &Files) -> Element<Message> {
     Element::column(
         parts
             .filter(|(_, spots)| !spots.is_empty())
-            .flat_map(|(name, spots)| [heading(name)].into_iter().chain(spots))
+            .flat_map(|(name, spots)| [Element::heading_of_a_side(name)].into_iter().chain(spots))
             .collect(),
     )
 }
@@ -1068,7 +1069,6 @@ fn contents(files: &Files, side: Side, (beside, above): (f32, f32)) -> Element<M
     if seen.listing.order.is_empty() {
         let nothing = Element::turning(
             turned,
-            seen.comes_from,
             Element::close(vec![
                 Element::Many(Many {
                     is_a_table: false,
@@ -1151,7 +1151,7 @@ fn contents(files: &Files, side: Side, (beside, above): (f32, f32)) -> Element<M
     .takes(drops)
     .keeps(keeps);
 
-    let shown = Element::turning(turned, seen.comes_from, many);
+    let shown = Element::turning(turned, many);
 
     Element::scrolled(key, Element::around(beside, above, shown))
 }

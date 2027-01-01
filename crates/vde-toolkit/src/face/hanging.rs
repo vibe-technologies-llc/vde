@@ -403,10 +403,17 @@ impl<A: App> Face<A> {
         }
     }
 
-    pub(super) fn carry_what_is_chosen(&mut self, list: u64, from: (f32, f32), (x, y): (f32, f32)) {
-        if !self.is_far_enough_to_carry(from, (x, y)) {
+    pub(super) fn carry_what_is_chosen(
+        &mut self,
+        list: u64,
+        (from, at): ((f32, f32), (f32, f32)),
+        now: Instant,
+    ) {
+        if !self.has_left(from, at) {
             return;
         }
+
+        self.settle(now);
 
         let gives = match self.page.of(list).map(|target| &target.deed) {
             Some(Deed::Picks(listed)) => listed.picks.gives.clone(),

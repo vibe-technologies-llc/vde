@@ -1005,6 +1005,7 @@ pub enum Element<M> {
     Spread,
     Parting,
     Edge,
+    HeadingOfASide(String),
 }
 
 impl<M> Area<M> {
@@ -1325,6 +1326,10 @@ impl<M> fmt::Debug for Element<M> {
             Self::Spread => formatter.write_str("Spread"),
             Self::Parting => formatter.write_str("Parting"),
             Self::Edge => formatter.write_str("Edge"),
+
+            Self::HeadingOfASide(text) => {
+                formatter.debug_tuple("HeadingOfASide").field(text).finish()
+            }
         }
     }
 }
@@ -1566,6 +1571,10 @@ impl<M> Element<M> {
         })
     }
 
+    pub fn heading_of_a_side(text: impl Into<String>) -> Self {
+        Self::HeadingOfASide(text.into())
+    }
+
     pub fn gap(tall: f32) -> Self {
         Self::Drawn(Drawn {
             wide: None,
@@ -1741,7 +1750,11 @@ impl<M> Element<M> {
         Self::Gliding(key.into(), Box::new(inner))
     }
 
-    pub fn turning(key: impl Into<String>, from: (f32, f32), inner: Self) -> Self {
+    pub fn turning(key: impl Into<String>, inner: Self) -> Self {
+        Self::arriving(key, (0.0, 0.0), inner)
+    }
+
+    pub fn arriving(key: impl Into<String>, from: (f32, f32), inner: Self) -> Self {
         Self::Turning(key.into(), from, Box::new(inner))
     }
 

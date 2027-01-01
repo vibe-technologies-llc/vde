@@ -233,7 +233,7 @@ fn sidebar(app: &Keyring) -> View {
         list.push(line());
         list.push(gap(4.0));
     } else {
-        list.push(gap(8.0));
+        list.push(gap(6.0));
         list.push(padded(
             "keyrings-heading",
             (8.0, 0.0),

@@ -1561,12 +1561,10 @@ mod tests {
         }
 
         assert_eq!(app.part, Part::Windows);
-        assert!(app.turned_from > 0.0);
 
         struck(&mut app, Key::PageUp, Modifiers::CONTROL);
 
         assert_eq!(app.part, Part::TextAndIcons);
-        assert!(app.turned_from < 0.0);
         assert_eq!(struck(&mut app, Key::PageUp, Modifiers::NONE), Heeded::Not);
     }
 

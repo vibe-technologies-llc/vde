@@ -17,8 +17,6 @@ use crate::{
     words,
 };
 
-const DEEPER: f32 = 24.0;
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Unfolded {
     Device(String),
@@ -30,7 +28,6 @@ pub enum Unfolded {
 #[derive(Default)]
 pub struct Quality {
     is_deeper: bool,
-    comes_from: f32,
     tuner: Option<Tuner>,
     tuned: Option<Tuned>,
     unfolded: Option<Unfolded>,
@@ -60,7 +57,6 @@ impl Quality {
     pub fn take(&mut self, asked: Asked, post: &Post<Message>) -> Option<Change> {
         match asked {
             Asked::Deeper(is_deeper) => {
-                self.comes_from = if is_deeper { DEEPER } else { -DEEPER };
                 self.is_deeper = is_deeper;
                 self.unfolded = None;
 
@@ -121,10 +117,8 @@ impl Quality {
         self.unfolded.is_some().then(|| Asked::Unfold(None).into())
     }
 
-    pub const fn depth(&self) -> (&'static str, f32) {
-        let key = if self.is_deeper { "audio quality" } else { "" };
-
-        (key, self.comes_from)
+    pub const fn depth(&self) -> &'static str {
+        if self.is_deeper { "audio quality" } else { "" }
     }
 
     pub const fn tuned(&self) -> Option<&Tuned> {
@@ -143,7 +137,6 @@ impl Quality {
     pub fn showing(tuned: Tuned, is_deeper: bool, unfolded: Option<Unfolded>) -> Self {
         Self {
             is_deeper,
-            comes_from: 0.0,
             tuner: None,
             tuned: Some(tuned),
             unfolded,

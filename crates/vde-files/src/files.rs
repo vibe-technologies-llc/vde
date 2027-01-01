@@ -916,15 +916,7 @@ impl Files {
             Arranging::HiddenLast(puts) => self.by.puts_hidden_last = puts,
             Arranging::Hidden(shows) => self.by.shows_hidden = shows,
 
-            Arranging::As(arranged) => {
-                const BELOW: f32 = 14.0;
-
-                self.by.arranged = arranged;
-
-                for seen in self.seen.values_mut() {
-                    seen.comes_from = (0.0, BELOW);
-                }
-            }
+            Arranging::As(arranged) => self.by.arranged = arranged,
 
             Arranging::Zoom(zoom) => {
                 self.keep_the_size(sizes::zoomed(&self.sized_as_shown(), zoom));

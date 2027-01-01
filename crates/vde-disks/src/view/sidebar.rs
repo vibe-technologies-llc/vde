@@ -44,7 +44,7 @@ pub fn view(app: &Disks) -> View {
         }
 
         list.extend(disks.into_iter().map(|disk| row(app, disk, is_folded)));
-        list.push(Element::gap(8.0));
+        list.push(Element::gap(6.0));
     }
 
     let opens = Area {

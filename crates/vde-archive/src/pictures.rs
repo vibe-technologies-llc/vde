@@ -6,7 +6,7 @@ use std::{
 
 use vde_picture::write_a_png;
 use vde_toolkit::{
-    App, Offscreen,
+    App, Film, Offscreen,
     config::Settings,
     render::Renderer,
     theme::Appearance,
@@ -168,5 +168,50 @@ fn every_state_is_drawn_to_look_at() {
 
         naming.says(Message::StartRename);
         stage.takes("19-rename", &mut naming);
+    }
+}
+
+#[test]
+#[ignore = "needs a GPU"]
+fn opening_a_folder_and_going_back_is_filmed() {
+    const MOMENTS: [u64; 6] = [0, 24, 64, 96, 128, 240];
+    const PAGING: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/look/paging");
+
+    fs::create_dir_all(PAGING).unwrap();
+    vde_words::settle(Some(Language::English));
+
+    let renderer = Renderer::open_to_draw().unwrap();
+    let stage = Stage {
+        renderer: &renderer,
+        look: Look {
+            name: "dark",
+            appearance: Appearance::Dark,
+            text: 1.0,
+        },
+    };
+    let mut window = stage.window(tests::with(tests::lisbon()), (760, 420));
+    let mut film = Film::of(&Settings::default().motion);
+
+    for _ in 0..40 {
+        window.pictured(&renderer).unwrap();
+        std::thread::sleep(Duration::from_millis(15));
+        window.hears_what_is_posted();
+    }
+
+    window.rests(&mut film);
+
+    for (name, said) in [
+        ("opened", Message::Go("Photos".into())),
+        ("back", Message::GoBack),
+    ] {
+        window.says(said);
+
+        let pixels = window
+            .filmed(&renderer, &mut film, &MOMENTS.map(Duration::from_millis), 3)
+            .unwrap();
+        let path = Path::new(PAGING).join(format!("archive-{name}.png"));
+
+        write_a_png(&pixels, File::create(path).unwrap()).unwrap();
+        window.rests(&mut film);
     }
 }

@@ -18,7 +18,7 @@ use crate::{
 
 const ASIDE_OF_THE_FRAME: f32 = 236.0;
 const BESIDE_THE_SPOTS: f32 = 10.0;
-const ABOVE_THE_SPOTS: f32 = 14.0;
+const BESIDE_A_HEADING: f32 = 11.0;
 const AROUND_THE_HEAD: (f32, f32) = (14.0, 6.0);
 const AROUND_THE_FOOT: (f32, f32) = (14.0, 6.0);
 const BESIDE_A_ROW: f32 = 16.0;
@@ -85,7 +85,12 @@ impl<M: Clone> Pen<'_, '_, M> {
                 0.0,
             );
 
-            let (beside, above) = (self.on.of(BESIDE_THE_SPOTS), self.on.of(ABOVE_THE_SPOTS));
+            let beside = self.on.of(BESIDE_THE_SPOTS);
+            let above = if begins_with_a_heading(&aside.view) {
+                0.0
+            } else {
+                beside
+            };
 
             let within = Rect::new(
                 side.x + beside,
@@ -236,7 +241,7 @@ impl<M: Clone> Pen<'_, '_, M> {
         let width = (within.width - across - after).max(1.0);
         let inner = tall(element, width, self.on.measure);
 
-        let height = (inner + 2.0 * down).round();
+        let height = tall_within(inner, down);
         let top = if is_above {
             within.y
         } else {
@@ -361,6 +366,20 @@ impl<M: Clone> Pen<'_, '_, M> {
         self.tells_facts = outer_facts;
         self.lies_from = lies_from;
         self.behind = behind;
+    }
+
+    pub(super) fn draw_the_heading_of_a_side(&mut self, text: &str, rect: Rect, who: u64) {
+        let beside = self.on.of(BESIDE_A_HEADING);
+        let label = Element::label(text);
+        let height = tall(&label, rect.width, self.on.measure);
+        let within = Rect::new(
+            rect.x + beside,
+            rect.y,
+            (rect.width - 2.0 * beside).max(1.0),
+            rect.height,
+        );
+
+        self.draw(&label, within.centered(within.width, height), who);
     }
 
     pub(super) fn draw_a_spot(&mut self, spot: &Spot<M>, rect: Rect, who: u64) {
@@ -789,6 +808,23 @@ fn tall_of_a_row<M>(element: &Element<M>, spacing: Spacing, width: f32, measure:
     (tall(element, width, measure) + 2.0 * measure.of(spacing.above))
         .max(measure.of(spacing.least))
         .round()
+}
+
+fn begins_with_a_heading<M>(element: &Element<M>) -> bool {
+    match element.bare() {
+        Element::HeadingOfASide(_) => true,
+        Element::Scrolled(_, inner) => begins_with_a_heading(inner),
+        Element::Several(_, all) => all.first().is_some_and(begins_with_a_heading),
+        _ => false,
+    }
+}
+
+const fn tall_within(inner: f32, around: f32) -> f32 {
+    (inner + 2.0 * around).round()
+}
+
+pub fn tall_of_a_head(inner: f32, measure: &Measure) -> f32 {
+    tall_within(inner, measure.of(AROUND_THE_HEAD.1))
 }
 
 fn name_of_a_row<M>(element: &Element<M>) -> Option<&str> {

@@ -161,11 +161,12 @@ pub(super) fn view(app: &ArchiveApp, archive: &Archive) -> Element<Message> {
         ));
     }
 
-    if archive.tree.shown.is_empty() {
-        parts.push(instead_of_rows(archive));
+    parts.push(heads(app, archive));
+    parts.push(if archive.tree.shown.is_empty() {
+        instead_of_rows(archive)
     } else {
-        parts.extend([heads(app, archive), rows(app, archive)]);
-    }
+        rows(app, archive)
+    });
 
     parts.push(foot::view(app, archive));
 
@@ -255,7 +256,7 @@ fn rows(app: &ArchiveApp, archive: &Archive) -> Element<Message> {
     });
     let key = archive.key_of_the_page();
 
-    let shown = Element::turning(key.clone(), archive.comes_from, taking(archive, many));
+    let shown = Element::turning(key.clone(), taking(archive, many));
 
     Element::scrolled(key, Element::around(BESIDE, 0.0, shown))
 }

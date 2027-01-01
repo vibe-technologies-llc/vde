@@ -9,9 +9,6 @@ use vde_toolkit::{Chosen, Desk, widgets::TabId};
 use super::{Archive, ArchiveApp, Message, archive::Stop};
 use crate::worker;
 
-const DEEPER: (f32, f32) = (24.0, 0.0);
-const HIGHER: (f32, f32) = (-24.0, 0.0);
-
 impl Archive {
     pub(super) fn arrange(&mut self, desk: &Desk<Message>) {
         const MOST_AT_ONCE: usize = 2_000;
@@ -45,6 +42,7 @@ impl Archive {
             .collect();
 
         self.arranging_stop = None;
+        self.listed_as = Some(self.key_of_what_is_asked_for());
         self.is_chosen_anew(if to_choose.is_empty() {
             self.chosen
                 .moved(|place| places.get(*before.get(place)?).copied().flatten())
@@ -54,17 +52,11 @@ impl Archive {
     }
 
     pub(super) fn shows(&mut self, folder: PathBuf, desk: &Desk<Message>) {
-        self.comes_from = if folder.starts_with(&self.folder) {
-            DEEPER
-        } else {
-            HIGHER
-        };
         self.to_choose = child_towards(&folder, &self.folder).into_iter().collect();
         self.folder = folder;
         self.search.clear();
         self.naming = None;
         self.close_preview();
-        self.tree.shown = Rc::default();
         self.is_chosen_anew(Chosen::default());
         self.arrange(desk);
     }
