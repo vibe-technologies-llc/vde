@@ -68,14 +68,23 @@ impl DoubleClickRuns {
 }
 
 pub fn is_a_program(mimes: &Mimes, kind: &str) -> bool {
-    const PROGRAMS: [&str; 7] = [
+    const PROGRAMS: [&str; 16] = [
         "application/x-executable",
         "application/x-sharedlib",
         "application/x-pie-executable",
+        "application/x-shellscript",
+        "text/x-shellscript",
         "application/java-archive",
+        "application/x-msdownload",
+        "application/x-ms-dos-executable",
+        "application/x-ms-shortcut",
         "application/x-msi",
         "application/x-bat",
+        "application/x-powershell",
         "application/x-php",
+        "text/vbscript",
+        "text/tcl",
+        "text/x-tcl",
     ];
 
     mimes
@@ -199,8 +208,8 @@ mod tests {
         process,
     };
 
-    use super::{DoubleClickRuns, holds_text, words_to_run};
-    use crate::error::Error;
+    use super::{DoubleClickRuns, holds_text, is_a_program, words_to_run};
+    use crate::{error::Error, mimes::Mimes};
 
     struct Scratch(PathBuf);
 
@@ -264,6 +273,26 @@ mod tests {
         fs::rename(replacement, &other).unwrap();
 
         assert!(!runs.holds(&other));
+    }
+
+    #[test]
+    fn what_another_program_would_run_is_a_program_as_well_and_a_document_is_none() {
+        let mimes = Mimes::default();
+
+        for kind in [
+            "application/java-archive",
+            "application/x-msdownload",
+            "application/x-ms-shortcut",
+            "application/x-powershell",
+            "text/x-shellscript",
+            "text/vbscript",
+        ] {
+            assert!(is_a_program(&mimes, kind), "{kind}");
+        }
+
+        for kind in ["text/plain", "application/pdf", "image/png"] {
+            assert!(!is_a_program(&mimes, kind), "{kind}");
+        }
     }
 
     #[test]
