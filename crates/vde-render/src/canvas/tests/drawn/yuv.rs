@@ -5,7 +5,7 @@ use vde_color::{
     Transfer, Yuv,
 };
 use vde_core::{DmaBuf, Rect, Rgba, Seen, Size, Turn, Turned};
-use vde_vk::{Content, Depth, Onto};
+use vde_vk::{Content, Depth, Onto, Spoiled};
 
 use super::{unpack_eight, unpack_half};
 use crate::{Blurred, Error, Image, Picture, Quad, Renderer, Scene};
@@ -635,9 +635,15 @@ fn a_film_of_which_some_rows_changed_is_drawn_in_part_as_it_is_as_a_whole() {
     let first = Content {
         source: 1,
         version: 1,
-        rows: Vec::new(),
+        spoiled: Vec::new(),
     };
-    let second = first.followed_by(2, 12..14);
+    let second = first.followed_by(
+        2,
+        Spoiled {
+            rows: 12..14,
+            columns: 0..u32::MAX,
+        },
+    );
 
     for chroma in CHROMAS {
         let shown = |film: &Film, content: &Content| {

@@ -15,7 +15,7 @@ use std::{
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use vde_stream::stand_ins::{Consumer, Daemon};
 
-use crate::compositor::{Compositor, SCREEN, WINDOW};
+use crate::compositor::{Compositor, PART, SCREEN, SIZE, WINDOW};
 
 const PATIENCE: Duration = Duration::from_secs(10);
 
@@ -23,6 +23,7 @@ const PATIENCE: Duration = Duration::from_secs(10);
 pub enum What {
     Screen,
     Window,
+    Region,
 }
 
 pub struct Film {
@@ -37,10 +38,22 @@ impl Film {
         let (kind, name) = match what {
             What::Screen => ("screen", SCREEN),
             What::Window => ("window", WINDOW),
+            What::Region => ("region", SCREEN),
         };
+        let numbers = [
+            SIZE.width,
+            SIZE.height,
+            PART.origin.x,
+            PART.origin.y,
+            PART.size.width,
+            PART.size.height,
+        ]
+        .map(|number| number.to_string());
+        let region = matches!(what, What::Region).then_some(numbers);
 
         let mut child = Command::new(env!("CARGO_BIN_EXE_vde-cast"))
             .args([kind, name])
+            .args(region.into_iter().flatten())
             .env("WAYLAND_DISPLAY", compositor.socket())
             .env("PIPEWIRE_RUNTIME_DIR", daemon.folder())
             .env("XDG_RUNTIME_DIR", daemon.folder())

@@ -21,8 +21,8 @@ use vde_protocol::server::{
     vde_remote_v1::{self, VdeRemoteV1},
     vde_shell_v1::{self, VdeShellV1},
 };
-use vde_wayland::RemoteInput;
-use vde_work::{Seen, Shared, Sharing, ToShare};
+use vde_wayland::{RemoteInput, ScreenHere};
+use vde_work::{Shared, Sharing};
 use wayland_server::{
     Client, DataInit, Dispatch, Display, DisplayHandle, GlobalDispatch, New,
     backend::{ClientData, ClientId, DisconnectReason},
@@ -281,6 +281,7 @@ impl Stand {
             devices,
             aims,
             kept_for: kept_for.map(str::to_owned),
+            clipboard: None,
             results: HashMap::new(),
         };
 
@@ -760,30 +761,27 @@ fn asking(devices: u32, restored: Option<(u32, Vec<String>)>) -> Asking {
 fn may(program: &str, controls: bool) -> RemoteControl {
     RemoteControl {
         programs: BTreeMap::from([(program.to_owned(), controls)]),
+        clipboard: BTreeMap::new(),
     }
 }
 
 #[test]
 fn control_comes_back_unasked_only_for_the_program_the_person_still_allows_it() {
-    let all = vec![(
-        ToShare {
-            seen: Seen::Screen,
-            id: "DP-1".to_owned(),
-            name: "DP-1".to_owned(),
-            about: String::new(),
-            program: String::new(),
-        },
-        "screen\nDP-1".to_owned(),
-    )];
     let wanted = Wanted {
         kinds: SCREENS,
         ..Wanted::default()
     };
+    let here = ScreenHere {
+        name: "DP-1".to_owned(),
+        ..ScreenHere::default()
+    };
+
+    let offered = wanted.offered(vec![here], Vec::new());
     let screen = vec!["screen\nDP-1".to_owned()];
     let asks = asking(DEVICES, Some((DEVICES, screen.clone())));
 
     let restored = |program: &str, may: &RemoteControl, asks: &Asking| {
-        asks.restores(program, may, &wanted, &all)
+        asks.restores(program, may, &wanted, (&offered, false))
             .map(|answer| (answer.chosen, answer.is_controlled))
     };
 
@@ -811,17 +809,34 @@ fn control_comes_back_unasked_only_for_the_program_the_person_still_allows_it() 
         Some((vec![0], false))
     );
     assert_eq!(restored("app", &may("app", true), &only_seen), None);
+
+    let with_the_clipboard = |said: Option<bool>| {
+        let may = RemoteControl {
+            clipboard: said
+                .map(|said| BTreeMap::from([("app".to_owned(), said)]))
+                .unwrap_or_default(),
+            ..may("app", true)
+        };
+
+        asks.restores("app", &may, &wanted, (&offered, true))
+            .map(|answer| answer.has_the_clipboard)
+    };
+
+    assert_eq!(with_the_clipboard(None), None);
+    assert_eq!(with_the_clipboard(Some(false)), Some(false));
+    assert_eq!(with_the_clipboard(Some(true)), Some(true));
 }
 
 #[test]
 fn what_a_program_may_do_is_kept_only_when_the_person_ticked_it() {
     let answer = |is_remembered, is_controlled| Shared {
-        chosen: Vec::new(),
         is_remembered,
         is_controlled,
+        has_the_clipboard: is_controlled,
+        ..Shared::default()
     };
     let kept = |asks: &Asking, program: &str, answer: Shared, mut before: RemoteControl| {
-        asks.is_kept(program, &answer, &mut before);
+        asks.is_kept(program, false, &answer, &mut before);
         before.programs.get("app").copied()
     };
     let control = asking(DEVICES, None);
@@ -853,6 +868,21 @@ fn what_a_program_may_do_is_kept_only_when_the_person_ticked_it() {
         Some(true)
     );
     assert_eq!(kept(&control, "", answer(true, true), nothing()), None);
+
+    let said_of_the_clipboard = |answer: Shared, wants: bool| {
+        let mut kept = RemoteControl {
+            clipboard: BTreeMap::from([("app".to_owned(), true)]),
+            ..RemoteControl::default()
+        };
+
+        control.is_kept("app", wants, &answer, &mut kept);
+        kept.clipboard.get("app").copied()
+    };
+
+    assert_eq!(said_of_the_clipboard(answer(true, true), true), Some(true));
+    assert_eq!(said_of_the_clipboard(answer(true, true), false), None);
+    assert_eq!(said_of_the_clipboard(answer(true, false), true), None);
+    assert_eq!(said_of_the_clipboard(answer(false, true), true), None);
 
     assert!(control.can_be_remembered("app"));
     assert!(!control.can_be_remembered(""));
@@ -904,6 +934,7 @@ fn a_program_the_person_takes_control_back_from_loses_it_at_once() {
         programs: is_let
             .map(|is_let| BTreeMap::from([(PROGRAM.to_owned(), is_let)]))
             .unwrap_or_default(),
+        ..RemoteControl::default()
     };
 
     for (kept_for, is_let, stays) in [

@@ -17,6 +17,7 @@ use vde_protocol::client::{
     vde_film_colour_v1::{self, Curve, Primaries, VdeFilmColourV1},
     vde_film_colours_v1::VdeFilmColoursV1,
     vde_passes_v1::VdePassesV1,
+    vde_regions_v1::VdeRegionsV1,
 };
 use wayland_client::{
     Connection, Dispatch, Proxy, QueueHandle, WEnum,
@@ -65,6 +66,13 @@ const NAMED_SINCE: u32 = 4;
 pub enum ToCast {
     Screen(String),
     Window(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScreenRegion {
+    pub screen: String,
+    pub of: Size,
+    pub part: Rect,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -279,19 +287,35 @@ impl Cast {
         Self::over(&connected()?, what, has_the_pointer)
     }
 
+    pub fn of_a_region(region: &ScreenRegion, has_the_pointer: bool) -> Result<Option<Self>> {
+        let (globals, queue) = known(&connected()?)?;
+
+        let source = source_of_a_region(&globals, &queue.handle(), region)?;
+
+        Self::from_a_source(source, (&globals, queue, Heard::default()), has_the_pointer)
+    }
+
     fn over(connection: &Connection, what: &ToCast, has_the_pointer: bool) -> Result<Option<Self>> {
         let (globals, mut queue) = known(connection)?;
-        let handle = queue.handle();
         let mut heard = Heard::default();
 
         let source = match what {
             ToCast::Screen(name) => source_of_a_screen(&globals, &mut queue, &mut heard, name)?,
             ToCast::Window(named) => source_of_a_window(&globals, &mut queue, &mut heard, named)?,
         };
-        let Some(source) = source else {
-            return Ok(None);
-        };
-        let captures: ExtImageCopyCaptureManagerV1 = bound(&globals, &handle)?;
+
+        source.map_or(Ok(None), |source| {
+            Self::from_a_source(source, (&globals, queue, heard), has_the_pointer)
+        })
+    }
+
+    fn from_a_source(
+        source: ExtImageCaptureSourceV1,
+        (globals, queue, heard): (&Globals, Queue<Heard>, Heard),
+        has_the_pointer: bool,
+    ) -> Result<Option<Self>> {
+        let handle = queue.handle();
+        let captures: ExtImageCopyCaptureManagerV1 = bound(globals, &handle)?;
         let options = if has_the_pointer {
             Options::PaintCursors
         } else {
@@ -305,7 +329,7 @@ impl Cast {
             options,
             session,
             frame: None,
-            shm: bound(&globals, &handle)?,
+            shm: bound(globals, &handle)?,
             dmabuf: globals.bind(&handle, 3..=3, ()).ok(),
             colours: globals.bind(&handle, 1..=1, ()).ok(),
             colour: None,
@@ -625,6 +649,28 @@ fn source_of_a_window(
     Ok(source)
 }
 
+fn source_of_a_region(
+    globals: &Globals,
+    handle: &QueueHandle<Heard>,
+    ScreenRegion { screen, of, part }: &ScreenRegion,
+) -> Result<ExtImageCaptureSourceV1> {
+    let sources: VdeRegionsV1 = bound(globals, handle)?;
+    let source = sources.create_source(
+        screen.clone(),
+        of.width,
+        of.height,
+        part.origin.x,
+        part.origin.y,
+        part.size.width,
+        part.size.height,
+        handle,
+        (),
+    );
+
+    sources.destroy();
+    Ok(source)
+}
+
 fn hear_of_the_windows(
     globals: &Globals,
     queue: &mut Queue<Heard>,
@@ -881,6 +927,7 @@ impl Dispatch<ExtImageCopyCaptureFrameV1, ()> for Heard {
 delegate_noop!(Heard: ExtImageCaptureSourceV1);
 delegate_noop!(Heard: VdeFilmColoursV1);
 delegate_noop!(Heard: VdePassesV1);
+delegate_noop!(Heard: VdeRegionsV1);
 delegate_noop!(Heard: ExtOutputImageCaptureSourceManagerV1);
 delegate_noop!(Heard: ExtForeignToplevelImageCaptureSourceManagerV1);
 delegate_noop!(Heard: ExtImageCopyCaptureManagerV1);

@@ -17,7 +17,8 @@ use rustix::{
     net::{SendAncillaryBuffer, SendAncillaryMessage, SendFlags, sendmsg},
     pipe::{PipeFlags, pipe_with},
 };
-use vde_wayland::{FromTheDesktop, RemoteInput, RemoteScreen};
+use vde_core::{Rect, Size};
+use vde_wayland::{FromTheDesktop, RemoteInput, RemoteScreen, ScreenRegion};
 
 use crate::eis::{Broken, Keymap, Server};
 
@@ -39,6 +40,24 @@ pub enum Meant {
         x: f64,
         y: f64,
     },
+    PointInRegion {
+        region: Arc<Reached>,
+        x: f64,
+        y: f64,
+    },
+    TouchInRegion {
+        region: Arc<Reached>,
+        finger: u32,
+        is_new: bool,
+        x: f64,
+        y: f64,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reached {
+    pub of: ScreenRegion,
+    pub told: Size,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -73,8 +92,15 @@ pub struct Desk {
 #[derive(Debug, Default)]
 struct Inbox {
     waiting: VecDeque<Meant>,
-    speaks: Option<(UnixStream, u32)>,
+    speaks: Option<Spoken>,
     is_let_go_of: bool,
+}
+
+#[derive(Debug)]
+struct Spoken {
+    over: UnixStream,
+    devices: u32,
+    only: Option<Arc<Reached>>,
 }
 
 #[derive(Debug)]
@@ -87,6 +113,7 @@ pub struct Speaker {
     pub stream: UnixStream,
     pub server: Server,
     heard: VecDeque<Meant>,
+    only: Option<Arc<Reached>>,
 }
 
 struct Worker {
@@ -98,10 +125,86 @@ struct Worker {
     is_awaited: bool,
 }
 
+impl Reached {
+    pub fn on(of: ScreenRegion, screens: &[RemoteScreen]) -> Option<Self> {
+        let scale = screens
+            .iter()
+            .find(|screen| screen.name == of.screen)?
+            .scale
+            .max(f64::EPSILON);
+        let length = |pixels: i32| ((f64::from(pixels) / scale).round() as i32).max(1);
+
+        let told = Size {
+            width: length(of.part.size.width),
+            height: length(of.part.size.height),
+        };
+
+        Some(Self { of, told })
+    }
+
+    fn place(&self, screens: &[RemoteScreen], (x, y): (f64, f64)) -> Option<(f64, f64)> {
+        let ScreenRegion { screen, of, part } = &self.of;
+        let screen = screens.iter().find(|known| known.name == *screen)?;
+        let scale = screen.scale.max(f64::EPSILON);
+
+        let is_as_large = |length: i32, pixels: i32| {
+            (f64::from(length) * scale - f64::from(pixels)).abs() <= scale + 1.0
+        };
+        let along = |at: f64, told: i32, origin: i32, from: i32, length: i32| {
+            let pixel = at / f64::from(told) * f64::from(length);
+            let last = f64::from((length - 1).max(0));
+
+            f64::from(origin) + (f64::from(from) + pixel.clamp(0.0, last)) / scale
+        };
+        let Rect { origin, size } = screen.area;
+
+        (is_as_large(size.width, of.width) && is_as_large(size.height, of.height)).then(|| {
+            (
+                along(x, self.told.width, origin.x, part.origin.x, part.size.width),
+                along(
+                    y,
+                    self.told.height,
+                    origin.y,
+                    part.origin.y,
+                    part.size.height,
+                ),
+            )
+        })
+    }
+
+    fn meant_by(self: &Arc<Self>, input: RemoteInput) -> Meant {
+        let region = Arc::clone(self);
+
+        match input {
+            RemoteInput::Point { x, y } => Meant::PointInRegion { region, x, y },
+
+            RemoteInput::Touch {
+                finger,
+                is_new,
+                x,
+                y,
+            } => Meant::TouchInRegion {
+                region,
+                finger,
+                is_new,
+                x,
+                y,
+            },
+
+            other => Meant::Input(other),
+        }
+    }
+}
+
 impl Meant {
     fn slides(&self) -> Option<u32> {
         match self {
             Self::TouchOnScreen {
+                finger,
+                is_new: false,
+                ..
+            }
+            | Self::TouchInRegion {
                 finger,
                 is_new: false,
                 ..
@@ -126,6 +229,7 @@ impl Meant {
         matches!(
             self,
             Self::PointOnScreen { .. }
+                | Self::PointInRegion { .. }
                 | Self::Input(RemoteInput::Point { .. } | RemoteInput::PointAtWindow { .. })
         )
     }
@@ -151,6 +255,27 @@ impl Desk {
 
     fn keymap(&self) -> Option<Keymap> {
         keymap_of(self.keymap.as_ref())
+    }
+
+    fn told_to_one_who_reaches(&self, only: Option<&Reached>) -> Vec<RemoteScreen> {
+        const NAMED: &str = "region";
+
+        let Some(only) = only else {
+            return self.screens.clone();
+        };
+
+        self.screens
+            .iter()
+            .filter(|screen| screen.name == only.of.screen)
+            .map(|screen| RemoteScreen {
+                name: NAMED.to_owned(),
+                area: Rect {
+                    size: only.told,
+                    ..Rect::default()
+                },
+                scale: screen.scale,
+            })
+            .collect()
     }
 
     fn resolves(&self, meant: Meant) -> Option<RemoteInput> {
@@ -186,6 +311,29 @@ impl Desk {
                     is_new,
                     x: left + x,
                     y: top + y,
+                })
+            }
+
+            Meant::PointInRegion { region, x, y } => {
+                let (x, y) = region.place(&self.screens, (x, y))?;
+
+                Some(RemoteInput::Point { x, y })
+            }
+
+            Meant::TouchInRegion {
+                region,
+                finger,
+                is_new,
+                x,
+                y,
+            } => {
+                let (x, y) = region.place(&self.screens, (x, y))?;
+
+                Some(RemoteInput::Touch {
+                    finger,
+                    is_new,
+                    x,
+                    y,
                 })
             }
         }
@@ -286,8 +434,12 @@ impl Relay {
         self.wakes();
     }
 
-    pub fn speaks_ei(&self, over: UnixStream, devices: u32) {
-        self.inbox.lock().speaks = Some((over, devices));
+    pub fn speaks_ei(&self, over: UnixStream, devices: u32, only: Option<Arc<Reached>>) {
+        self.inbox.lock().speaks = Some(Spoken {
+            over,
+            devices,
+            only,
+        });
         self.wakes();
     }
 
@@ -304,10 +456,20 @@ impl Drop for Relay {
 }
 
 impl Speaker {
-    fn over(stream: UnixStream, devices: u32, desk: &Desk) -> Result<Self, Stopped> {
-        let server = Server::granted(devices, desk.screens.clone(), desk.keymap());
+    fn over(spoken: Spoken, desk: &Desk) -> Result<Self, Stopped> {
+        let Spoken {
+            over,
+            devices,
+            only,
+        } = spoken;
+        let screens = desk.told_to_one_who_reaches(only.as_deref());
 
-        Self::with(stream, server)
+        let server = Server::granted(devices, screens, desk.keymap());
+
+        Ok(Self {
+            only,
+            ..Self::with(over, server)?
+        })
     }
 
     pub fn with(stream: UnixStream, server: Server) -> Result<Self, Stopped> {
@@ -317,6 +479,7 @@ impl Speaker {
             stream,
             server,
             heard: VecDeque::new(),
+            only: None,
         })
     }
 
@@ -385,7 +548,12 @@ impl Speaker {
 
                 let heard = self.server.hears(&bytes[..length], &mut meant);
 
-                self.heard.extend(meant.into_iter().map(Meant::Input));
+                let only = self.only.as_ref();
+
+                self.heard.extend(meant.into_iter().map(|input| match only {
+                    Some(only) => only.meant_by(input),
+                    None => Meant::Input(input),
+                }));
                 heard?;
                 Ok(true)
             }
@@ -426,8 +594,8 @@ impl Worker {
                 inbox.speaks.take()
             };
 
-            if let Some((stream, devices)) = speaks {
-                self.speaker = Some(Speaker::over(stream, devices, &self.desk)?);
+            if let Some(spoken) = speaks {
+                self.speaker = Some(Speaker::over(spoken, &self.desk)?);
             }
 
             if !self.is_awaited {
@@ -453,9 +621,11 @@ impl Worker {
                     self.desk = Desk { screens, keymap };
 
                     if let Some(speaker) = &mut self.speaker {
+                        let told = self.desk.told_to_one_who_reaches(speaker.only.as_deref());
+
                         speaker
                             .server
-                            .is_told_of_the_desk(self.desk.screens.clone(), self.desk.keymap())?;
+                            .is_told_of_the_desk(told, self.desk.keymap())?;
                     }
                 }
 
@@ -575,11 +745,12 @@ pub fn keymap_of(told: Option<&(OwnedFd, u32)>) -> Option<Keymap> {
 
 #[cfg(test)]
 mod tests {
-    use std::{collections::VecDeque, os::unix::net::UnixStream};
+    use std::{collections::VecDeque, os::unix::net::UnixStream, sync::Arc};
 
-    use vde_wayland::RemoteInput;
+    use vde_core::{Rect, Size};
+    use vde_wayland::{RemoteInput, RemoteScreen, ScreenRegion};
 
-    use super::{Desk, Inbox, MOST_WAITING, Meant, Speaker};
+    use super::{Desk, Inbox, MOST_WAITING, Meant, Reached, Speaker, Spoken};
 
     fn moved(dx: f64, dy: f64) -> Meant {
         Meant::Input(RemoteInput::MoveBy { dx, dy })
@@ -675,10 +846,103 @@ mod tests {
         );
     }
 
+    fn desk(scale: f64, size: (i32, i32)) -> Desk {
+        Desk {
+            screens: vec![
+                RemoteScreen {
+                    name: "DP-1".to_owned(),
+                    area: Rect::new(0, 0, 1000, 800),
+                    scale: 1.0,
+                },
+                RemoteScreen {
+                    name: "DP-2".to_owned(),
+                    area: Rect::new(1000, 50, size.0, size.1),
+                    scale,
+                },
+            ],
+            keymap: None,
+        }
+    }
+
+    fn region_of_the_second(desk: &Desk) -> Arc<Reached> {
+        let of = ScreenRegion {
+            screen: "DP-2".to_owned(),
+            of: Size {
+                width: 2000,
+                height: 1600,
+            },
+            part: Rect::new(200, 400, 1000, 600),
+        };
+
+        Arc::new(Reached::on(of, &desk.screens).unwrap())
+    }
+
+    #[test]
+    fn a_pointer_from_afar_lands_in_the_region_and_never_beside_it() {
+        let desk = desk(2.0, (1000, 800));
+        let region = region_of_the_second(&desk);
+
+        let lands = |x, y| {
+            let meant = region.meant_by(RemoteInput::Point { x, y });
+
+            desk.resolves(meant)
+        };
+        let at = |x, y| Some(RemoteInput::Point { x, y });
+
+        assert_eq!(
+            region.told,
+            Size {
+                width: 500,
+                height: 300
+            }
+        );
+        assert_eq!(lands(0.0, 0.0), at(1100.0, 250.0));
+        assert_eq!(lands(250.0, 150.0), at(1350.0, 400.0));
+        assert_eq!(lands(-900.0, -5.0), at(1100.0, 250.0));
+        assert_eq!(lands(500.0, 9000.0), at(1599.5, 549.5));
+    }
+
+    #[test]
+    fn a_region_follows_the_scale_of_its_screen_and_nothing_lands_once_that_has_another_size() {
+        let before = desk(2.0, (1000, 800));
+        let region = region_of_the_second(&before);
+        let meant = || region.meant_by(RemoteInput::Point { x: 250.0, y: 150.0 });
+
+        assert_eq!(
+            desk(1.0, (2000, 1600)).resolves(meant()),
+            Some(RemoteInput::Point {
+                x: 1700.0,
+                y: 750.0
+            })
+        );
+        assert_eq!(desk(1.0, (1920, 1080)).resolves(meant()), None);
+    }
+
+    #[test]
+    fn who_reaches_a_region_is_told_of_it_alone_and_not_where_it_lies() {
+        let desk = desk(2.0, (1000, 800));
+        let region = region_of_the_second(&desk);
+
+        assert_eq!(
+            desk.told_to_one_who_reaches(Some(&region)),
+            [RemoteScreen {
+                name: "region".to_owned(),
+                area: Rect::new(0, 0, 500, 300),
+                scale: 2.0,
+            }]
+        );
+        assert_eq!(desk.told_to_one_who_reaches(None), desk.screens);
+    }
+
     #[test]
     fn a_program_that_hung_up_before_it_was_answered_is_only_gone() {
         let (ours, theirs) = UnixStream::pair().unwrap();
-        let mut speaker = Speaker::over(ours, 3, &Desk::default()).unwrap();
+        let spoken = Spoken {
+            over: ours,
+            devices: 3,
+            only: None,
+        };
+        let mut speaker = Speaker::over(spoken, &Desk::default()).unwrap();
 
         drop(theirs);
 

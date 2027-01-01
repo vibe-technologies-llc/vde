@@ -18,7 +18,7 @@ mod widths;
 pub use vde_text::{Family, Fonts, Voice, Writing};
 pub use vde_vk::{
     Content, Depth, Glass, Half, Onto, Original, Pages, Paper, Parcel, Parted, Parting, Place,
-    Reader, Sheet, Together, is_drawn_once,
+    Reader, Sheet, Spoiled, Together, is_drawn_once,
 };
 
 pub use crate::{

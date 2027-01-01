@@ -70,7 +70,7 @@ pub use crate::{
     seeing::WantsToSee,
     setting::OneSetting,
     share::{ToJoin, is_a_joined_share},
-    sharing::{Seen, Shared, Sharing, ToShare},
+    sharing::{Seen, Shared, SharedRegion, Sharing, ToShare},
     sought::{Sought, folded},
     system::{
         MOST_AT_ONCE, Reached, Signal, SystemDone, SystemErrand, SystemTrouble, Target, Verb,

@@ -170,6 +170,13 @@ impl Canvas {
         Ok(self.painter.read()?)
     }
 
+    pub fn stays_as_it_was(&mut self, scene: &Scene) -> Result<bool> {
+        let (stays, pictures) = self.stroked(scene, Painter::stays_as_it_was)?;
+
+        self.shown = pictures;
+        Ok(stays)
+    }
+
     fn draw_with(
         &mut self,
         scene: &Scene,
@@ -180,6 +187,27 @@ impl Canvas {
             &Cut,
         ) -> vde_vk::Result<Option<OwnedFd>>,
     ) -> Result<Option<OwnedFd>> {
+        let (painted, pictures) = self.stroked(scene, paint)?;
+        let done = painted?;
+
+        self.shown = pictures;
+        self.borrowed = scene
+            .items()
+            .iter()
+            .filter_map(|item| match item {
+                Item::Image(image) => image.picture.lent.clone(),
+                _ => None,
+            })
+            .collect();
+
+        Ok(done)
+    }
+
+    fn stroked<R>(
+        &mut self,
+        scene: &Scene,
+        does: impl Fn(&mut Painter, &[Stroke<'_>], &Correction, &Cut) -> R,
+    ) -> Result<(R, HashMap<Sent, Picture>)> {
         let pictures = self.pictures.of(scene)?;
         let colours: Vec<Option<Colours>> = scene
             .items()
@@ -211,14 +239,14 @@ impl Canvas {
                 |sheet| {
                     let pieces = pieces_of(&steps, sheet);
 
-                    paint(
+                    does(
                         &mut self.painter,
                         &with_ink(&steps, &pieces, sheet),
                         &self.correction,
                         &cut,
                     )
                 },
-            )??
+            )?
         } else {
             let strokes: Vec<Stroke<'_>> = steps
                 .iter()
@@ -228,21 +256,11 @@ impl Canvas {
                 })
                 .collect();
 
-            paint(&mut self.painter, &strokes, &self.correction, &cut)?
+            does(&mut self.painter, &strokes, &self.correction, &cut)
         };
 
         drop(steps);
-        self.shown = pictures;
-        self.borrowed = scene
-            .items()
-            .iter()
-            .filter_map(|item| match item {
-                Item::Image(image) => image.picture.lent.clone(),
-                _ => None,
-            })
-            .collect();
-
-        Ok(done)
+        Ok((done, pictures))
     }
 
     pub fn pixels(&mut self) -> Result<Option<Vec<u8>>> {
@@ -994,6 +1012,7 @@ mod tests {
         mod hidden;
         mod kept;
         mod measured;
+        mod regional;
         mod shrunk;
         mod warm;
         mod yuv;

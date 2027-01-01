@@ -51,7 +51,10 @@ fn offer_in(seen: Seen, held: Option<(Pixel, Colours)>, width: i32) -> Offer {
 fn offer_of(what: &ToCast, seen: Seen, held: Option<(Pixel, Colours)>, width: i32) -> Offer {
     Offer {
         size: Size { width, height: 1 },
-        looks: offered(&wanted(Some(&light(seen)), what, held), |_| (vec![1], true)),
+        looks: offered(
+            &wanted(Some(&light(seen)), matches!(what, ToCast::Window(_)), held),
+            |_| (vec![1], true),
+        ),
         at_most_a_second: 60,
     }
 }

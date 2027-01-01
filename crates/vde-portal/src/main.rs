@@ -1,6 +1,7 @@
 mod asker;
 mod awake;
 mod background;
+mod clipboard;
 mod controlling;
 mod eis;
 mod error;

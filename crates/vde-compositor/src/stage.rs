@@ -82,7 +82,7 @@ impl Stage {
         }
     }
 
-    pub fn darken_around(&self, whole: Size, scene: &mut Scene) {
+    pub fn darken_around(&self, whole: Size, seen_from: Point, scene: &mut Scene) {
         const NOTHING: Rgba = Rgba::opaque(0, 0, 0);
 
         let Rect { origin, size } = self.area;
@@ -98,7 +98,13 @@ impl Stage {
 
         for area in around.into_iter().filter(|area| !area.is_empty()) {
             scene.quad(Quad {
-                area,
+                area: Rect {
+                    origin: Point {
+                        x: area.origin.x.saturating_sub(seen_from.x),
+                        y: area.origin.y.saturating_sub(seen_from.y),
+                    },
+                    ..area
+                },
                 colour: NOTHING,
                 corner: 0,
             });

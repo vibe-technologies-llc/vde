@@ -1,13 +1,13 @@
 use std::{path::PathBuf, rc::Rc};
 
 use vde_core::{
-    Rect, Rgb, Size,
+    Rect, Size,
     frame::{Sides, Spot, largest_in_shape, moved, sized, sized_in_shape, spot_of},
 };
 use vde_picture::{Coding, Grid};
 use vde_toolkit::{
-    Area, BarButton, Element, Ground, Leads, Pen, Room, Stroke, Tone,
-    widgets::{self, Entry, Icon, Sketch},
+    Area, BarButton, Element, Ground, Leads, Pen, Room, Stroke, Tone, draw_a_frame_over,
+    widgets::{Entry, Icon},
 };
 use vde_words::common;
 
@@ -275,21 +275,7 @@ impl Crop {
         let (frame, whole) = (self.frame, self.whole);
 
         Rc::new(move |picture, on| {
-            let across = |at: i32| picture.x + at as f32 / whole.width as f32 * picture.width;
-            let down = |at: i32| picture.y + at as f32 / whole.height as f32 * picture.height;
-
-            let (left, top) = (across(frame.origin.x).round(), down(frame.origin.y).round());
-
-            draw_the_frame(
-                picture,
-                widgets::Rect::new(
-                    left,
-                    top,
-                    across(frame.right()).round() - left,
-                    down(frame.bottom()).round() - top,
-                ),
-                on,
-            );
+            draw_a_frame_over(picture, frame, whole, on);
         })
     }
 
@@ -405,72 +391,6 @@ fn no_less_than((across, down): (i32, i32), (least_across, least_down): (i32, i3
     let stepped = |by: i32, least: i32| by.signum() * by.abs().max(least);
 
     (stepped(across, least_across), stepped(down, least_down))
-}
-
-fn draw_the_frame(picture: widgets::Rect, frame: widgets::Rect, on: &mut Sketch<'_>) {
-    const DARK: f32 = 0.6;
-    const FAINT: f32 = 0.35;
-    const LONG: f32 = 18.0;
-    const THICK: f32 = 3.0;
-    const BLACK: Rgb = Rgb::new(0, 0, 0);
-    const WHITE: Rgb = Rgb::new(255, 255, 255);
-
-    let rect = widgets::Rect::new;
-    let around = [
-        rect(picture.x, picture.y, picture.width, frame.y - picture.y),
-        rect(
-            picture.x,
-            frame.bottom(),
-            picture.width,
-            picture.bottom() - frame.bottom(),
-        ),
-        rect(picture.x, frame.y, frame.x - picture.x, frame.height),
-        rect(
-            frame.right(),
-            frame.y,
-            picture.right() - frame.right(),
-            frame.height,
-        ),
-    ];
-
-    for part in around {
-        if part.width > 0.0 && part.height > 0.0 {
-            on.faded(part, BLACK, DARK, 0.0);
-        }
-    }
-
-    let thin = on.thin();
-
-    for third in [1.0, 2.0] {
-        let x = (frame.x + frame.width * third / 3.0).round();
-        let y = (frame.y + frame.height * third / 3.0).round();
-
-        on.faded(rect(x, frame.y, thin, frame.height), WHITE, FAINT, 0.0);
-        on.faded(rect(frame.x, y, frame.width, thin), WHITE, FAINT, 0.0);
-    }
-
-    on.border(frame, WHITE, 0.0, thin);
-
-    let thick = on.of(THICK).round().min(frame.width).min(frame.height);
-    let (wide, tall) = (
-        on.of(LONG).min(frame.width / 3.0).max(thick),
-        on.of(LONG).min(frame.height / 3.0).max(thick),
-    );
-    let (last_x, last_y) = (frame.right() - thick, frame.bottom() - thick);
-    let middle_x = frame.x + (frame.width - wide) / 2.0;
-    let middle_y = frame.y + (frame.height - tall) / 2.0;
-
-    for y in [frame.y, last_y] {
-        for x in [frame.x, middle_x, frame.right() - wide] {
-            on.fill(rect(x, y, wide, thick), WHITE, 0.0);
-        }
-    }
-
-    for x in [frame.x, last_x] {
-        for y in [frame.y, middle_y, frame.bottom() - tall] {
-            on.fill(rect(x, y, thick, tall), WHITE, 0.0);
-        }
-    }
 }
 
 #[cfg(test)]

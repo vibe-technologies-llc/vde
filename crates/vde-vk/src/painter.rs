@@ -206,6 +206,8 @@ impl<'a> Stroke<'a> {
     }
 
     pub(crate) fn part_since(&self, version: u64) -> Option<Rect> {
+        const SIDE_OF_A_SAMPLE: u32 = 2;
+
         match self {
             Self::Picture {
                 area,
@@ -216,8 +218,8 @@ impl<'a> Stroke<'a> {
             } => part_of(
                 *area,
                 *seen,
-                &content.rows_since(version)?,
-                texture.height(),
+                &content.spoiled_since(version)?,
+                (texture.width(), texture.height()),
             ),
 
             Self::Yuv {
@@ -229,8 +231,8 @@ impl<'a> Stroke<'a> {
             } => part_of(
                 *area,
                 *seen,
-                &reached_by_the_colour(&content.rows_since(version)?),
-                texture.height(),
+                &content.spoiled_since(version)?.grown_by(SIDE_OF_A_SAMPLE),
+                (texture.width(), texture.height()),
             ),
 
             _ => None,
@@ -915,6 +917,30 @@ impl Painter {
             correction: correction.clone(),
         });
         Ok(done)
+    }
+
+    pub fn stays_as_it_was(
+        &mut self,
+        strokes: &[Stroke<'_>],
+        correction: &Correction,
+        cut: &Cut,
+    ) -> bool {
+        let prints = Print::all_of(strokes, whole_of(self.light.extent));
+
+        let Some(known) = self.known.as_mut().filter(|known| {
+            known.cut == *cut
+                && known.correction == *correction
+                && Areas::between(&known.prints, &prints, strokes).is_empty()
+        }) else {
+            return false;
+        };
+
+        known.blurs = Asked::all_of(strokes, whole_of(self.light.extent))
+            .iter()
+            .map(|asked| asked.drawn_before)
+            .collect();
+        known.prints = prints;
+        true
     }
 
     fn spoil_the_blurs(
@@ -1645,12 +1671,6 @@ impl Drop for Painter {
     }
 }
 
-fn reached_by_the_colour(rows: &Range<u32>) -> Range<u32> {
-    const ROWS_OF_A_SAMPLE: u32 = 2;
-
-    rows.start.saturating_sub(ROWS_OF_A_SAMPLE)..rows.end.saturating_add(ROWS_OF_A_SAMPLE)
-}
-
 fn whole_of(extent: vk::Extent2D) -> Rect {
     let side = |length| i32::try_from(length).unwrap_or(i32::MAX);
 
@@ -1911,8 +1931,8 @@ mod tests {
         };
         use crate::{
             Adapter, Content, Correction, Cut, Depth, Error, Glass, Half, Instance, Letter, Onto,
-            Paint, Painter, Pane, Paper, Pipelines, Place, Priority, Quad, Round, Stored, Stroke,
-            Text, Texture, Worn, Yuv,
+            Paint, Painter, Pane, Paper, Pipelines, Place, Priority, Quad, Round, Spoiled, Stored,
+            Stroke, Text, Texture, Worn, Yuv,
         };
 
         fn made(area: [f32; 4], corner: f32, paint: Paint) -> Stroke<'static> {
@@ -3133,9 +3153,15 @@ mod tests {
             let content = Content {
                 source: 1,
                 version: 1,
-                rows: Vec::new(),
+                spoiled: Vec::new(),
             };
-            let later = content.followed_by(2, 2..4);
+            let later = content.followed_by(
+                2,
+                Spoiled {
+                    rows: 2..4,
+                    columns: 0..4,
+                },
+            );
             let mut paint = |texture, content| {
                 let picture = Stroke::Picture {
                     area: [0.0, 0.0, 4.0, 4.0],

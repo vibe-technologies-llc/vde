@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeMap,
     env,
     fs::{self, File},
     io::{self, Write},
@@ -1246,33 +1247,33 @@ impl Settings {
     }
 
     fn write_who_may_control(&self, file: &mut Table) {
-        let is_needed = !self.remote_control.programs.is_empty();
-        let Some(programs) = table_in(file, "remote-control", is_needed)
-            .and_then(|control| table_in(control, "programs", is_needed))
-        else {
-            return;
-        };
-
-        programs.retain(|program, _| self.remote_control.programs.contains_key(program));
-
-        for (program, may) in &self.remote_control.programs {
-            put(programs, program, Some((*may).into()));
-        }
+        write_who_may(
+            file,
+            "remote-control",
+            "programs",
+            &self.remote_control.programs,
+        );
+        write_who_may(
+            file,
+            "remote-control",
+            "clipboard",
+            &self.remote_control.clipboard,
+        );
     }
 
     fn write_who_may_take_the_input(&self, file: &mut Table) {
-        let is_needed = !self.input_capture.programs.is_empty();
-        let Some(programs) = table_in(file, "input-capture", is_needed)
-            .and_then(|capture| table_in(capture, "programs", is_needed))
-        else {
-            return;
-        };
-
-        programs.retain(|program, _| self.input_capture.programs.contains_key(program));
-
-        for (program, may) in &self.input_capture.programs {
-            put(programs, program, Some((*may).into()));
-        }
+        write_who_may(
+            file,
+            "input-capture",
+            "programs",
+            &self.input_capture.programs,
+        );
+        write_who_may(
+            file,
+            "input-capture",
+            "clipboard",
+            &self.input_capture.clipboard,
+        );
     }
 
     fn write_who_may_have_global_shortcuts(&self, file: &mut Table) {
@@ -1594,6 +1595,21 @@ fn put_all(file: &mut Table, [group, name]: [&str; 2], told: Vec<(&str, Option<V
         for (key, value) in told {
             put(table, key, value);
         }
+    }
+}
+
+fn write_who_may(file: &mut Table, group: &str, what: &str, said: &BTreeMap<String, bool>) {
+    let is_needed = !said.is_empty();
+    let Some(programs) =
+        table_in(file, group, is_needed).and_then(|within| table_in(within, what, is_needed))
+    else {
+        return;
+    };
+
+    programs.retain(|program, _| said.contains_key(program));
+
+    for (program, may) in said {
+        put(programs, program, Some((*may).into()));
     }
 }
 
@@ -2176,9 +2192,11 @@ mod tests {
                     ("org.example.Helper".to_owned(), true),
                     ("com.example.Watcher".to_owned(), false),
                 ]),
+                clipboard: BTreeMap::from([("org.example.Helper".to_owned(), false)]),
             },
             input_capture: InputCapture {
                 programs: BTreeMap::from([("org.deskflow.deskflow".to_owned(), true)]),
+                clipboard: BTreeMap::from([("org.deskflow.deskflow".to_owned(), true)]),
             },
             global_shortcuts: GlobalShortcuts {
                 programs: BTreeMap::from([

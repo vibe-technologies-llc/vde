@@ -1316,6 +1316,18 @@ there is a change to see, no sooner than the other wants one, and a still screen
 are shared memory, read and written as a file, which needs no `unsafe`. What is filmed is told to the panel, where a click
 ends it.
 
+**A region of a screen is a source of its own, and nothing beside it reaches who looks.** `vde_regions_v1`, offered to VDE's own programs alone, makes a source
+for `ext-image-copy-capture-v1` of a screen, the size it had when the region was chosen and the part. The compositor draws that part into a buffer no larger than it, so
+the rest is never cut off but never there, and a region costs its share of the screen. Nor is the rest told of: the size is that of the region, the pointer is drawn into
+the picture and cannot be captured apart, as it would be told where it is, and a region of a screen that got another size or went is over rather than moved. What lies outside the
+picture counts for no change (`Areas` of `vde-vk`), and a request in which nothing changed is given back and goes on waiting (`goes_on_waiting`), so neither a
+picture nor the damage nor the moment says that something happened beside it. A program that says its whole window is new while only a part of it lies in the region is the
+exception: that counts as a change. The canvas of a region is lent to no other session, as it is known by what was drawn last.
+`vde-cast` shows the frame of a film around the region (`vde_film_frames_v1`) for as long as it is shared. "Allow without asking again" keeps the screen, its model, its size and
+the part, and asks anew once any of them is another. A pointer or a finger from afar is told places in the region and reaches no other, over D-Bus and over `ei`, whose one
+area is as large as the region (`Reached` in `remote.rs`). `vde-film` cuts its part out of the picture of the whole screen in the shader that makes the film, so
+no copy is saved there by a region, and glass at the edge keeps the blur it has on the screen.
+
 **Control from afar is worked by the compositor and parsed outside it.** A program asks `vde-portal` for it by the
 RemoteDesktop portal, and one question of `vde-consent` asks about the screen and the control together. What the program
 then says, over D-Bus or `ei`, is read by the portal, which speaks the server side of `ei` itself: `reis` reads a socket
@@ -1342,6 +1354,13 @@ has the keys. What the program was told as held is let go of there before it sto
 off. The panel says that the keys go elsewhere and stays over what fills a screen. A password field that an ordinary
 window brings up meanwhile is not noticed, as no window has the keys. With nothing captured each event of input costs
 one look at an empty list; a barrier that waits costs a few comparisons, and the way through the portal about 30 µs.
+
+**What is copied goes along only where the person ticked it.** A program asks by the Clipboard portal (`clipboard.rs` of `vde-portal`) before its session begins, and the question about
+the control or the input has a switch for it, which is off. What was ticked is kept beside what was allowed for good, and who was never asked is asked. A thread for each session
+holds the clipboard as any manager of it does (`ext_data_control_v1`, `SharedClipboard` of `vde-wayland`). The program hears which kinds there are, and the words themselves
+go over only as they are pasted, through pipes of the portal's, so that none of them outlives the session: ending it closes them, gives up what was copied from afar and leaves the compositor.
+What a password manager marked (`x-kde-passwordManagerHint`) looks like an empty clipboard to the program and cannot be read. Who pastes something from afar waits ten seconds for it at most, 32 may
+wait and 16 flow at once, and nothing that was silent for half a minute goes on.
 
 **A camera is read by a thread of its own, and let go of as soon as nobody looks.** `vde-camera` asks the camera portal, which hands it a
 PipeWire that shows cameras alone. One connection lists them with their sizes, rates and controls, another takes the pictures of the one in
@@ -3267,7 +3286,7 @@ kept from everybody but VDE's own, and the log and the settings say so. Where it
 environment.
 
 **VDE's own keep everything** but sight of the screens: the parts of the shell, and the programs they start, such as `vde-cast`, `vde-shot` and
-the windows of `vde-settings` that ask over the screens; `vde_film_frames_v1` and `vde_film_colours_v1` are offered to
+the windows of `vde-settings` that ask over the screens; `vde_film_frames_v1`, `vde_regions_v1` and `vde_film_colours_v1` are offered to
 them alone. The compositor knows such a helper by the kernel's word alone
 (`session.rs`). Every process from it up to the session must run a program from the folder the compositor runs from
 (`/proc/<pid>/exe`), in the compositor's mounts, so that no other file can be put in that place. Each is held by a pidfd
@@ -3278,7 +3297,8 @@ counts only if it was seen to be ours before.
 **A helper sees a screen or a window only with a pass** (`shell/passes.rs`, `vde_passes_v1`). The part that starts it makes the pass, for all there is or
 for what was chosen, and hands its key over in `VDE_PASS`. The first process that enters with the key is the only one, and the pass ends once it is gone. Who entered may make
 passes of its own for no more than it was let in to: `vde-shot` sees everything while one chooses, and `vde-film` only what is filmed. The preview of
-`vde-consent` is let in to what is offered and `vde-cast` to what was shared. A helper without a pass is refused at once and nobody is asked.
+`vde-consent` is let in to what is offered and `vde-cast` to what was shared. A pass for a region holds for it and for what lies in it, never for its screen or for more; one for
+a screen holds for its regions. A helper without a pass is refused at once and nobody is asked.
 
 **Nothing that lost its parent becomes a part or a helper.** `vde-session` takes no orphans in, even where what started
 it did, and what is started for the person is made an orphan on purpose. `vde-shot` therefore becomes the keeper of

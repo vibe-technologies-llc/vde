@@ -17,16 +17,31 @@ use vde_toolkit::{
 use vde_words::common;
 use vde_work::{Seen, Shared, Sharing, ToShare};
 
-use crate::{dress_of, parts::emblem_of, words};
+use crate::{
+    dress_of,
+    parts::emblem_of,
+    region::{self, Region},
+    words,
+};
+
+const LONGEST_OF_A_REGION: i32 = 1440;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tab {
+    Of(Seen),
+    Region,
+}
 
 pub struct Choosing {
     asked: Sharing,
-    shown: Seen,
+    shown: Tab,
+    region: Option<Region>,
     chosen: Vec<usize>,
     gone: HashSet<usize>,
     has_lost_its_choice: bool,
     is_remembered: bool,
     is_controlled: bool,
+    has_the_clipboard: bool,
     pictures: HashMap<usize, Picture>,
     signs: HashMap<String, Picture>,
     says: Box<dyn Fn(&Shared)>,
@@ -36,41 +51,53 @@ pub struct Choosing {
 pub enum Message {
     Seen(usize, Picture),
     Gone(usize),
-    Turn(Seen),
+    Turn(Tab),
+    Region(region::Told),
     Known(HashMap<String, Picture>),
     Choose(usize),
     Remember(bool),
     Control(bool),
+    Clipboard(bool),
     Share,
     Deny,
 }
 
 impl Choosing {
     pub fn new(asked: Sharing, says: impl Fn(&Shared) + 'static) -> Self {
-        let pictures = asked
-            .all
-            .iter()
-            .enumerate()
-            .filter(|(_, one)| one.seen == Seen::Screen)
-            .filter_map(|(at, one)| Some((at, seen_small(one)?)))
-            .collect();
+        let (mut pictures, mut screens) = (HashMap::new(), HashMap::new());
+        let all = asked.all.iter().enumerate();
+
+        for (at, one) in all.filter(|(_, one)| one.seen == Seen::Screen) {
+            let Some(pixels) = looked_at(one).ok().flatten() else {
+                continue;
+            };
+            let size = pixels.size;
+            let large = no_longer_than(pixels, LONGEST_OF_A_REGION);
+            let small = Picture::from(no_longer_than(large.clone(), longest_of(one.seen)));
+
+            pictures.insert(at, small.clone());
+
+            if asked.offers_a_region {
+                let halvings = vec![Picture::from(large), small];
+
+                screens.insert(at, region::Seen::of(one.name.clone(), size, halvings));
+            }
+        }
 
         Self {
-            chosen: if asked.all.len() == 1 {
-                vec![0]
-            } else {
-                Vec::new()
-            },
+            chosen: chosen_from_the_start(&asked),
+            region: Region::among(screens),
             shown: if asked.all.iter().any(|one| one.seen == Seen::Screen) {
-                Seen::Screen
+                Tab::Of(Seen::Screen)
             } else {
-                Seen::Window
+                Tab::Of(Seen::Window)
             },
             gone: HashSet::new(),
             has_lost_its_choice: false,
             asked,
             is_remembered: false,
             is_controlled: false,
+            has_the_clipboard: false,
             pictures,
             signs: HashMap::new(),
             says: Box::new(says),
@@ -89,12 +116,18 @@ impl Choosing {
         }
     }
 
-    fn turns_to(&mut self, seen: Seen) {
-        if self.shown != seen && !self.asked.takes_several {
-            self.chosen.clear();
+    fn turns_to(&mut self, tab: Tab) {
+        let lets_go = !self.asked.takes_several || tab == Tab::Region || self.shown == Tab::Region;
+
+        if self.shown != tab && lets_go {
+            self.chosen = if tab == Tab::Region {
+                Vec::new()
+            } else {
+                chosen_from_the_start(&self.asked)
+            };
         }
 
-        self.shown = seen;
+        self.shown = tab;
         self.has_lost_its_choice = false;
     }
 
@@ -210,6 +243,12 @@ impl Choosing {
     }
 
     fn kinds(&self) -> Option<Element<Message>> {
+        let region = self.region.as_ref().map(|_| Part {
+            icon: Some(Icon::Crop),
+            text: words::region().to_owned(),
+            count: None,
+            means: Message::Turn(Tab::Region),
+        });
         let parts: Vec<Part<Message>> = [
             (Seen::Screen, Icon::Screen, words::screens()),
             (Seen::Window, Icon::Window, words::windows()),
@@ -220,8 +259,9 @@ impl Choosing {
             icon: Some(icon),
             text: text.to_owned(),
             count: Some(self.count_of(seen)),
-            means: Message::Turn(seen),
+            means: Message::Turn(Tab::Of(seen)),
         })
+        .chain(region)
         .collect();
         let chosen = parts
             .iter()
@@ -240,6 +280,34 @@ impl Choosing {
             Sharing::KEYBOARD => words::control_types(),
             Sharing::TOUCH => words::control_touches(),
             _ => words::control_moves_clicks_and_types(),
+        }
+    }
+
+    fn gives_the_clipboard(&self) -> bool {
+        let gives_control =
+            self.is_controlled || self.is_of_control_alone() || self.asked.sends != 0;
+
+        self.has_the_clipboard && self.asked.wants_the_clipboard && gives_control
+    }
+
+    fn whether_to_share_the_clipboard(&self) -> Option<Element<Message>> {
+        self.asked.wants_the_clipboard.then(|| {
+            Element::setting(
+                words::share_clipboard(),
+                words::clipboard_goes_both_ways(),
+                Setting::Switch {
+                    is_on: self.has_the_clipboard,
+                    turned: Message::Clipboard(!self.has_the_clipboard),
+                },
+                None,
+            )
+        })
+    }
+
+    fn is_something_chosen(&self) -> bool {
+        match self.shown {
+            Tab::Of(_) => !self.chosen.is_empty(),
+            Tab::Region => self.region.is_some(),
         }
     }
 
@@ -268,7 +336,7 @@ impl Choosing {
             emblem: emblem_of(self.signs.get(&self.asked.program).cloned(), Icon::Mouse),
             title: self.asked.title.clone(),
             about: about.map(str::to_owned).to_vec(),
-            within: Vec::new(),
+            within: self.whether_to_share_the_clipboard().into_iter().collect(),
             tick: self.whether_to_remember(),
             answers: vec![
                 Answer::quiet(common::cancel(), Message::Deny),
@@ -283,15 +351,22 @@ impl Choosing {
         const WIDE: f32 = 760.0;
         const USUAL: f32 = 570.0;
 
-        let key = match self.shown {
-            Seen::Screen => "all screens",
-            Seen::Window => "all windows",
-        };
+        let all = match (self.shown, &self.region) {
+            _ if self.asked.all.is_empty() => {
+                Element::toned(words::nothing_to_share(), Tone::Faint)
+            }
 
-        let all = if self.asked.all.is_empty() {
-            Element::toned(words::nothing_to_share(), Tone::Faint)
-        } else {
-            Element::turning(key, self.all_of(self.shown))
+            (Tab::Region, Some(region)) => {
+                Element::turning("a region", spaced(region.view(Message::Region)))
+            }
+
+            (Tab::Of(Seen::Window), _) => {
+                Element::turning("all windows", self.all_of(Seen::Window))
+            }
+
+            (Tab::Of(Seen::Screen) | Tab::Region, _) => {
+                Element::turning("all screens", self.all_of(Seen::Screen))
+            }
         };
         let head = Element::asked(
             emblem_of(self.signs.get(&self.asked.program).cloned(), Icon::Screen),
@@ -312,6 +387,9 @@ impl Choosing {
         let priority = self
             .is_controlled
             .then(|| Element::prose(words::yours_come_first(), Tone::Faint));
+        let clipboard = self
+            .whether_to_share_the_clipboard()
+            .filter(|_| self.is_controlled);
         let lost = self
             .has_lost_its_choice
             .then(|| Element::went_wrong(words::window_was_closed()));
@@ -327,6 +405,7 @@ impl Choosing {
                 .chain(self.kinds())
                 .chain([all])
                 .chain(control)
+                .chain(clipboard)
                 .chain(priority)
                 .chain(lost)
                 .collect(),
@@ -335,7 +414,7 @@ impl Choosing {
             body,
             vec![
                 Answer::quiet(common::cancel(), Message::Deny),
-                Answer::main(grants, (!self.chosen.is_empty()).then_some(Message::Share)),
+                Answer::main(grants, self.is_something_chosen().then_some(Message::Share)),
             ],
         )
         .with_a_tick(self.whether_to_remember());
@@ -425,10 +504,19 @@ impl App for Choosing {
     }
 
     fn commands(&self) -> Vec<Command<Message>> {
-        vec![
-            Command::new(Icon::Close, common::cancel(), Message::Deny)
-                .on(Chord::new(Modifiers::NONE, Key::Escape)),
-        ]
+        let leaves = Command::new(Icon::Close, common::cancel(), Message::Deny)
+            .on(Chord::new(Modifiers::NONE, Key::Escape));
+        let steers = if self.shown == Tab::Region {
+            region::steered(Message::Region)
+        } else {
+            Vec::new()
+        };
+
+        [leaves].into_iter().chain(steers).collect()
+    }
+
+    fn pointer(&self) -> &'static str {
+        self.region.as_ref().map_or("default", Region::pointer)
     }
 
     fn update(&mut self, message: Message, desk: &mut Desk<Message>) {
@@ -438,17 +526,30 @@ impl App for Choosing {
             }
 
             Message::Gone(at) => self.is_gone(at),
-            Message::Turn(seen) => self.turns_to(seen),
+            Message::Turn(tab) => self.turns_to(tab),
+
+            Message::Region(told) => {
+                if let Some(region) = &mut self.region {
+                    region.hears(&told);
+                }
+            }
 
             Message::Known(signs) => self.signs = signs,
             Message::Choose(at) => self.choose(at),
             Message::Remember(is_so) => self.is_remembered = is_so,
             Message::Control(is_so) => self.is_controlled = is_so,
+            Message::Clipboard(is_so) => self.has_the_clipboard = is_so,
             Message::Deny => desk.close(),
 
             Message::Share => {
                 (self.says)(&Shared {
                     chosen: self.chosen.clone(),
+                    region: self
+                        .region
+                        .as_ref()
+                        .filter(|_| self.shown == Tab::Region)
+                        .map(Region::shared),
+                    has_the_clipboard: self.gives_the_clipboard(),
                     is_remembered: self.is_remembered,
                     is_controlled: self.is_controlled
                         || self.is_of_control_alone()
@@ -461,8 +562,11 @@ impl App for Choosing {
 }
 
 fn tells_how_it_looks(at: usize, one: &ToShare, post: &Post<Message>) -> bool {
-    match looked_at(one) {
-        Ok(Some(picture)) => post.send(Message::Seen(at, picture)),
+    let seen = looked_at(one);
+    let small = |pixels: Pixels| Picture::from(no_longer_than(pixels, longest_of(one.seen)));
+
+    match seen {
+        Ok(Some(pixels)) => post.send(Message::Seen(at, small(pixels))),
         Ok(None) if is_closed(one) => post.send(Message::Gone(at)),
         _ => true,
     }
@@ -473,19 +577,29 @@ fn is_closed(one: &ToShare) -> bool {
         .is_ok_and(|here| !here.is_empty() && here.iter().all(|window| window.identifier != one.id))
 }
 
-fn seen_small(one: &ToShare) -> Option<Picture> {
-    looked_at(one).ok().flatten()
+fn chosen_from_the_start(asked: &Sharing) -> Vec<usize> {
+    if asked.all.len() == 1 {
+        vec![0]
+    } else {
+        Vec::new()
+    }
 }
 
-fn looked_at(one: &ToShare) -> Result<Option<Picture>, vde_toolkit::wayland::Error> {
-    let (what, longest) = match one.seen {
-        Seen::Screen => (ToCast::Screen(one.id.clone()), 720),
-        Seen::Window => (ToCast::Window(one.id.clone()), 400),
+const fn longest_of(seen: Seen) -> i32 {
+    match seen {
+        Seen::Screen => 720,
+        Seen::Window => 400,
+    }
+}
+
+fn looked_at(one: &ToShare) -> Result<Option<Pixels>, vde_toolkit::wayland::Error> {
+    let what = match one.seen {
+        Seen::Screen => ToCast::Screen(one.id.clone()),
+        Seen::Window => ToCast::Window(one.id.clone()),
     };
 
     picture_of(&what)
         .inspect_err(|error| eprintln!("vde-consent: {} is not seen: {error}", one.name))
-        .map(|seen| seen.map(|pixels| Picture::from(no_longer_than(pixels, longest))))
 }
 
 fn no_longer_than(pixels: Pixels, most: i32) -> Pixels {
@@ -524,7 +638,8 @@ mod tests {
     use vde_words::Language;
     use vde_work::{Seen, Shared, Sharing, ToShare};
 
-    use super::{Choosing, Message, no_longer_than};
+    use super::{Choosing, Message, Tab, no_longer_than};
+    use crate::region::{self, Region};
 
     fn window(id: &str) -> ToShare {
         ToShare {
@@ -622,6 +737,97 @@ mod tests {
     }
 
     #[test]
+    fn a_region_is_shared_alone_and_only_while_its_tab_is_shown() {
+        let screen = ToShare {
+            seen: Seen::Screen,
+            id: "DP-1".to_owned(),
+            name: "DP-1".to_owned(),
+            about: String::new(),
+            program: String::new(),
+        };
+        let asked = || Sharing {
+            all: vec![screen.clone(), window("only")],
+            offers_a_region: true,
+            ..Sharing::default()
+        };
+        let shared = |says: &[Message]| {
+            let (sender, said) = channel();
+            let mut choosing = Choosing::new(asked(), move |shared: &Shared| {
+                sender.send(shared.clone()).unwrap();
+            });
+            let size = Size {
+                width: 1000,
+                height: 800,
+            };
+            let seen = region::Seen::of("DP-1".to_owned(), size, vec![made_up(500, 400, 40)]);
+            let mut desk = Desk::default();
+
+            choosing.region = Region::among(HashMap::from([(0, seen)]));
+
+            for message in says {
+                choosing.update(message.clone(), &mut desk);
+            }
+
+            said.try_recv().unwrap()
+        };
+
+        let of_a_region = shared(&[
+            Message::Choose(0),
+            Message::Turn(Tab::Region),
+            Message::Share,
+        ]);
+        let region = of_a_region.region.unwrap();
+
+        assert!(of_a_region.chosen.is_empty());
+        assert_eq!((region.screen, region.of), (0, (1000, 800)));
+        assert!(region.size.0 < 1000 && region.size.1 < 800);
+
+        let of_a_window = shared(&[
+            Message::Turn(Tab::Region),
+            Message::Turn(Tab::Of(Seen::Window)),
+            Message::Choose(1),
+            Message::Share,
+        ]);
+
+        assert_eq!((of_a_window.chosen, of_a_window.region), (vec![1], None));
+    }
+
+    #[test]
+    fn the_clipboard_is_given_only_when_it_is_ticked_and_only_with_the_control() {
+        let of_control = || Sharing {
+            all: vec![window("only")],
+            controls: Sharing::KEYBOARD,
+            wants_the_clipboard: true,
+            ..Sharing::default()
+        };
+        let of_input = || Sharing {
+            sends: Sharing::KEYBOARD,
+            wants_the_clipboard: true,
+            ..Sharing::default()
+        };
+        let unasked = || Sharing {
+            wants_the_clipboard: false,
+            ..of_control()
+        };
+        let gives = |asked: Sharing, says: &[Message]| {
+            let says = [says, &[Message::Share]].concat();
+            let [given] = <[Shared; 1]>::try_from(answered(asked, &says)).unwrap();
+
+            given.has_the_clipboard
+        };
+        let (controls, copies) = (Message::Control(true), Message::Clipboard(true));
+
+        let both = [controls.clone(), copies.clone()];
+
+        assert!(!gives(of_control(), &[controls]));
+        assert!(!gives(of_control(), std::slice::from_ref(&copies)));
+        assert!(gives(of_control(), &both));
+        assert!(!gives(unasked(), &both));
+        assert!(!gives(of_input(), &[]));
+        assert!(gives(of_input(), &[copies]));
+    }
+
+    #[test]
     fn a_picture_is_made_small_and_keeps_its_shape() {
         let whole = |width, height| Pixels::clear(Size { width, height });
 
@@ -689,8 +895,25 @@ mod tests {
             _ => "Helping Hand wants to share your screen",
         };
 
+        let screens = all
+            .iter()
+            .enumerate()
+            .filter(|(_, one)| one.seen == Seen::Screen)
+            .map(|(at, one)| {
+                let size = Size {
+                    width: 2560,
+                    height: 1440,
+                };
+                let halvings = vec![made_up(1440, 810, 40 + at as u8 * 10)];
+
+                (at, region::Seen::of(one.name.clone(), size, halvings))
+            })
+            .collect();
+
         Choosing {
-            shown: Seen::Screen,
+            shown: Tab::Of(Seen::Screen),
+            region: Region::among(screens),
+            has_the_clipboard: false,
             gone: HashSet::new(),
             has_lost_its_choice: false,
             pictures: all
@@ -707,6 +930,8 @@ mod tests {
                 can_be_remembered: true,
                 controls,
                 sends: 0,
+                offers_a_region: true,
+                wants_the_clipboard: controls != 0,
             },
             is_remembered: false,
             is_controlled,
@@ -719,7 +944,7 @@ mod tests {
     fn another_tab_lets_go_of_a_choice_that_would_no_longer_be_seen() {
         let mut choosing = asking_about(0, true, false);
 
-        choosing.turns_to(Seen::Window);
+        choosing.turns_to(Tab::Of(Seen::Window));
 
         assert!(choosing.chosen.is_empty());
 
@@ -755,16 +980,26 @@ mod tests {
 
             let mut of_windows = asking_about(0, true, false);
 
-            of_windows.turns_to(Seen::Window);
+            of_windows.turns_to(Tab::Of(Seen::Window));
             of_windows.choose(2);
 
             let mut of_a_closed_one = asking_about(0, true, false);
 
-            of_a_closed_one.turns_to(Seen::Window);
+            of_a_closed_one.turns_to(Tab::Of(Seen::Window));
             of_a_closed_one.choose(3);
             of_a_closed_one.is_gone(3);
 
+            let mut of_a_region = asking_about(0, true, false);
+
+            of_a_region.turns_to(Tab::Region);
+
+            let mut with_the_clipboard = asking_about(BOTH, true, true);
+
+            with_the_clipboard.has_the_clipboard = true;
+
             for (state, asked) in [
+                ("region", of_a_region),
+                ("clipboard", with_the_clipboard),
                 ("windows", of_windows),
                 ("closed", of_a_closed_one),
                 ("see-only", asking_about(0, true, false)),

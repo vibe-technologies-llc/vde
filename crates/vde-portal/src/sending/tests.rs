@@ -223,6 +223,7 @@ impl Stand {
             news,
             capabilities: 3,
             is_kept,
+            clipboard: None,
         };
 
         stand
@@ -684,6 +685,7 @@ fn a_program_the_person_takes_it_back_from_loses_it_at_once() {
         programs: may
             .map(|may| BTreeMap::from([("org.example.Sender".to_owned(), may)]))
             .unwrap_or_default(),
+        ..Kept::default()
     };
 
     for (is_kept, may, stays) in [

@@ -610,12 +610,14 @@ pub struct Captures {
 #[serde(default, rename_all = "kebab-case")]
 pub struct RemoteControl {
     pub programs: BTreeMap<String, bool>,
+    pub clipboard: BTreeMap<String, bool>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct InputCapture {
     pub programs: BTreeMap<String, bool>,
+    pub clipboard: BTreeMap<String, bool>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]

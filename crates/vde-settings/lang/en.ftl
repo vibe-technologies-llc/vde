@@ -576,6 +576,7 @@ security-allowed = Allowed
 security-not-allowed = Blocked
 security-controlling = Remote control
 security-controls-unasked = Can control without asking
+security-shares-the-clipboard = Clipboard shared
 security-sees-unasked = Can only see the screen
 security-sending = Share keyboard and mouse with another computer
 security-what-each-may = App permissions

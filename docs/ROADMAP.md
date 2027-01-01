@@ -55,9 +55,6 @@ the programs the person allowed it.
 A program without a sandbox runs as the person and can do what the person can, so what it is refused keeps honest programs in bounds and is no wall;
 the settings say so. For one in a sandbox it is a wall.
 
-- [L] `vde-consent`: a region of a screen is shared, as a third tab beside Screens and Windows, dragged on the picture of the screen. Left out, as a stream hands an app the whole picture it was taken into: a crop beside
-  it (`SPA_META_VideoCrop`) would give away the rest. It wants a source of its own in the compositor that draws only the part into the buffer, as `ToCast` knows screens and windows alone, and with it the passes, the sizes that are
-  offered, what is remembered of a share and where a remote pointer lands.
 - [S] Permissions seen to work with a panel, a dock and an automation tool of others, and which of them are so bound to a program that it is no use without them that they are
   asked for in one go.
 - [S] `vendor/wayland-backend` given up for the published one once that hears each program for a share as well (issue 994 of `wayland-rs`).
@@ -163,7 +160,6 @@ the settings say so. For one in a sandbox it is a wall.
 - [S] Control from afar tried with RustDesk, KDE Connect and other programs people use, on a real desktop.
 - [S] The pointer and the keys sent to another computer tried with Deskflow and Input Leap, over a real `xdg-desktop-portal` and two computers.
 - [S] A pointer that tells places and not movement, such as that of a virtual machine, passes no barrier, so nothing is sent from such a computer.
-- [M] What is copied carried along to the other computer and back, by the Clipboard portal, for input capture and control from afar.
 - [S] A wallet of KDE that is sealed with a key of GnuPG cannot be opened, only told of.
 - [S] Programs built on Chromium that are begun from a terminal, or that live in a sandbox, are not told of the keyring. They take it from a word of their command line or from
   the name of the desktop, and a session that gave itself out as GNOME for their sake would be taken for it by all others as well.

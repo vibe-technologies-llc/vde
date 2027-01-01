@@ -370,7 +370,32 @@
       <arg name="surface" type="object" interface="wl_surface"/>
     </request>
   </interface>
-  <interface name="vde_film_frames_v1" version="1">
+  <interface name="vde_regions_v1" version="1">
+    <description summary="regions of screens as sources of pictures">
+      Offered to the parts of the shell and to what they start themselves. Who captures such a source is given the pixels of
+      the region, its size and what changes in it. Of anything beside it nothing is told, not even that it changed, and the
+      pointer cannot be captured apart from it.
+    </description>
+    <request name="destroy" type="destructor">
+      <description summary="names no more of them"/>
+    </request>
+    <request name="create_source">
+      <description summary="names a region of a screen">
+        It is counted in the pixels of the screen as it stands upright, and so is the size that screen had as the region was
+        chosen. What is captured of it ends once the screen is gone or has another size.
+      </description>
+      <arg name="source" type="new_id" interface="ext_image_capture_source_v1"/>
+      <arg name="screen" type="string" summary="the name of the output"/>
+      <arg name="of_width" type="int"/>
+      <arg name="of_height" type="int"/>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+    </request>
+  </interface>
+
+<interface name="vde_film_frames_v1" version="1">
     <description summary="frames what is filmed">
       Offered to the parts of the shell and to what they start themselves, such as the program that films.
     </description>
@@ -1041,7 +1066,7 @@
       <arg name="power" type="string" summary="as the settings name it"/>
     </event>
   </interface>
-  <interface name="vde_passes_v1" version="1">
+  <interface name="vde_passes_v1" version="2">
     <description summary="lets what the parts of the shell start see a screen or a window">
       A program of VDE that is no part of the shell itself sees no screen and no window until it enters with the key of a pass.
       Who starts it makes the pass, for what was chosen, and hands the key over. A part may let in to everything, and a program
@@ -1061,7 +1086,7 @@
       <arg name="key" type="string" summary="as it was told to who made the pass"/>
     </request>
   </interface>
-  <interface name="vde_pass_v1" version="1">
+  <interface name="vde_pass_v1" version="2">
     <description summary="what one program may capture, once">
       It ends with this object, or once who entered with it is gone, whichever is later.
     </description>
@@ -1078,6 +1103,18 @@
     <request name="allow_window">
       <description summary="lets in to a window"/>
       <arg name="identifier" type="string" summary="what ext_foreign_toplevel_list_v1 calls it"/>
+    </request>
+    <request name="allow_region" since="2">
+      <description summary="lets in to a region of a screen">
+        It is named as vde_regions_v1 names one, and lets in to nothing else of that screen.
+      </description>
+      <arg name="screen" type="string" summary="the name of the output"/>
+      <arg name="of_width" type="int"/>
+      <arg name="of_height" type="int"/>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
     </request>
     <event name="key">
       <description summary="tells what it is entered with, once it was made"/>

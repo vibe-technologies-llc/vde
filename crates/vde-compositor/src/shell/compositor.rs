@@ -163,12 +163,26 @@ impl Dispatch<WlSurface, SurfaceId> for Shell {
 
             wl_surface::Request::Offset { x, y } => surface.pending.moved = Point { x, y },
 
-            wl_surface::Request::Damage { y, height, .. } => {
-                surface.pending.damage.in_lengths.join(&Rows::of(y, height));
+            wl_surface::Request::Damage {
+                x,
+                y,
+                width,
+                height,
+            } => {
+                let area = Rect::new(x, y, width, height);
+
+                surface.pending.damage.in_lengths.join(&Rows::of(area));
             }
 
-            wl_surface::Request::DamageBuffer { y, height, .. } => {
-                surface.pending.damage.in_pixels.join(&Rows::of(y, height));
+            wl_surface::Request::DamageBuffer {
+                x,
+                y,
+                width,
+                height,
+            } => {
+                let area = Rect::new(x, y, width, height);
+
+                surface.pending.damage.in_pixels.join(&Rows::of(area));
             }
 
             wl_surface::Request::Frame { callback } => {

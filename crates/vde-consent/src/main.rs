@@ -6,6 +6,7 @@ mod parts;
 #[cfg(test)]
 mod pictures;
 mod question;
+mod region;
 mod seeing;
 mod share;
 mod tunnel;

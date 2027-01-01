@@ -176,11 +176,11 @@ impl<Of: Ships> Parcels<Of> {
 
         if let Turn::InOrder(rows) = turn {
             known.content = Some(match &known.content {
-                Some(before) => before.followed_by(version, rows.range()),
+                Some(before) => before.followed_by(version, rows.spoiled()),
                 None => Content {
                     source: version,
                     version,
-                    rows: Vec::new(),
+                    spoiled: Vec::new(),
                 },
             });
         }
@@ -236,8 +236,8 @@ impl<Of: Ships> Parcels<Of> {
             .holds
             .take()
             .filter(|_| matches!(turn, Turn::InOrder(_)))
-            .and_then(|held| content?.rows_since(held))
-            .unwrap_or(0..u32::MAX);
+            .and_then(|held| content?.spoiled_since(held))
+            .map_or(0..u32::MAX, |spoiled| spoiled.rows);
         let (_, original) = &self.originals[&drawn.number];
 
         let done = Of::takes(&slot.copy.parcel, original, rows)?;

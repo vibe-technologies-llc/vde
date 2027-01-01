@@ -620,9 +620,9 @@ impl Graphics {
             || Content {
                 source: self.last_number,
                 version: self.last_number,
-                rows: Vec::new(),
+                spoiled: Vec::new(),
             },
-            |kept| kept.content.followed_by(self.last_number, rows.range()),
+            |kept| kept.content.followed_by(self.last_number, rows.spoiled()),
         )
     }
 
@@ -965,6 +965,8 @@ impl Graphics {
         }
 
         shell.draws_what_is_seen_at(Some(shown));
+        self.captures
+            .keep_the_easels_of(|session| shell.is_captured_by(session));
 
         let on_their_way = self
             .from_others
@@ -983,7 +985,11 @@ impl Graphics {
                 &capture.view,
             );
 
-            self.captures.take(capture, &scene, shown, &self.renderer);
+            let unchanged = self.captures.take(capture, &scene, shown, &self.renderer);
+
+            if let Some(capture) = unchanged {
+                shell.goes_on_waiting(capture);
+            }
         }
     }
 
@@ -1912,7 +1918,7 @@ impl Graphics {
             });
         }
 
-        stage.darken_around(monitor.size(), &mut scene);
+        stage.darken_around(monitor.size(), view.area.origin, &mut scene);
         scene.leave_out_what_is_hidden(view.area.size);
         scene
     }

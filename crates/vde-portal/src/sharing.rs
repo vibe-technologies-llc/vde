@@ -10,8 +10,9 @@ use std::{
 };
 
 use parking_lot::Mutex;
-use vde_wayland::{Pass, ScreenHere, ToCast, WindowHere, screens_here, windows_here};
-use vde_work::{Asked, Seen, Shared, Sharing, ToShare};
+use vde_core::{Rect, Size, Turn};
+use vde_wayland::{Pass, ScreenHere, ScreenRegion, ToCast, WindowHere, screens_here, windows_here};
+use vde_work::{Asked, Seen, Shared, SharedRegion, Sharing, ToShare};
 use zbus::{
     Connection, ObjectPath, ObjectServer, OwnedObjectPath, OwnedVariant, Variant, block_on,
     interface, message::Header, object_server::SignalEmitter,
@@ -19,6 +20,7 @@ use zbus::{
 
 use crate::{
     asker::is_the_portal,
+    clipboard::Clipping,
     controlling::Remoting,
     files::{self, Options, Results},
     sending::Sending,
@@ -33,6 +35,7 @@ const EMBEDDED: u32 = 2;
 
 pub const VENDOR: &str = "VDE";
 const VERSION: u32 = 1;
+const REGION: &str = "region";
 
 pub type Restored = (String, u32, OwnedVariant);
 
@@ -42,6 +45,7 @@ pub struct Session {
     pub running: Vec<Child>,
     pub remoting: Option<Remoting>,
     pub sending: Option<Sending>,
+    pub clipboard: Clipping,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -51,6 +55,25 @@ pub struct Wanted {
     pub has_the_pointer: bool,
     pub lasts: u32,
     pub restored: Vec<String>,
+}
+
+pub struct Offered {
+    pub all: Vec<(ToShare, String)>,
+    screens: Vec<ScreenHere>,
+    has_regions: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum What {
+    Screen(String),
+    Window(String),
+    Region(ScreenRegion),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Chosen {
+    pub what: What,
+    known_by: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -188,13 +211,19 @@ impl Wanted {
         }
     }
 
-    pub fn all(
-        &self,
-        screens: Vec<ScreenHere>,
-        windows: Vec<WindowHere>,
-    ) -> Vec<(ToShare, String)> {
+    pub fn offered(&self, screens: Vec<ScreenHere>, windows: Vec<WindowHere>) -> Offered {
+        let has_regions = self.kinds & SCREENS != 0;
+
+        Offered {
+            all: self.all(&screens, windows),
+            screens,
+            has_regions,
+        }
+    }
+
+    fn all(&self, screens: &[ScreenHere], windows: Vec<WindowHere>) -> Vec<(ToShare, String)> {
         let screens = screens
-            .into_iter()
+            .iter()
             .filter(|_| self.kinds & SCREENS != 0)
             .enumerate()
             .map(|(place, screen)| {
@@ -241,15 +270,184 @@ impl Wanted {
         screens.chain(windows).collect()
     }
 
-    pub fn restored_from(&self, all: &[(ToShare, String)]) -> Option<Vec<usize>> {
+    pub fn restored_from(&self, offered: &Offered) -> Option<Shared> {
+        if let [known] = self.restored.as_slice()
+            && let Some(region) = offered.region_known_by(known)
+        {
+            return Some(Shared {
+                region: Some(region),
+                ..Shared::default()
+            });
+        }
+
         if self.restored.is_empty() {
             return None;
         }
 
-        self.restored
+        let chosen = self
+            .restored
             .iter()
-            .map(|known| all.iter().position(|(_, known_by)| known_by == known))
-            .collect()
+            .map(|known| {
+                offered
+                    .all
+                    .iter()
+                    .position(|(_, known_by)| known_by == known)
+            })
+            .collect::<Option<_>>()?;
+
+        Some(Shared {
+            chosen,
+            ..Shared::default()
+        })
+    }
+}
+
+impl Offered {
+    pub const fn offers_a_region(&self) -> bool {
+        self.has_regions
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.all.is_empty()
+    }
+
+    pub fn shown(&self) -> Vec<ToShare> {
+        self.all.iter().map(|(shown, _)| shown.clone()).collect()
+    }
+
+    fn region_known_by(&self, known: &str) -> Option<SharedRegion> {
+        let mut said = known.strip_prefix(REGION)?.split('\n').skip(1);
+
+        let (name, model) = (said.next()?, said.next()?);
+        let numbers: Vec<i32> = said
+            .next()?
+            .split(' ')
+            .map(|number| number.parse().ok())
+            .collect::<Option<_>>()?;
+        let [wide, tall, x, y, width, height] = numbers.try_into().ok()?;
+
+        let is_still_there = self.screens.iter().any(|screen| {
+            (screen.name.as_str(), screen.model.as_str()) == (name, model)
+                && size_of(screen)
+                    == Some(Size {
+                        width: wide,
+                        height: tall,
+                    })
+        });
+        let screen = self
+            .all
+            .iter()
+            .position(|(shown, _)| shown.seen == Seen::Screen && shown.id == name)?;
+        let region = SharedRegion {
+            screen,
+            of: (wide, tall),
+            at: (x, y),
+            size: (width, height),
+        };
+
+        (self.has_regions && is_still_there).then_some(region)
+    }
+
+    pub fn chosen(&self, answer: &Shared) -> Vec<Chosen> {
+        let whole = answer.chosen.iter().filter_map(|at| {
+            let (shown, known_by) = self.all.get(*at)?;
+
+            Some(Chosen {
+                what: match shown.seen {
+                    Seen::Screen => What::Screen(shown.id.clone()),
+                    Seen::Window => What::Window(shown.id.clone()),
+                },
+                known_by: known_by.clone(),
+            })
+        });
+        let region = answer.region.and_then(|region| self.chosen_region(region));
+
+        whole.chain(region).collect()
+    }
+
+    fn chosen_region(&self, region: SharedRegion) -> Option<Chosen> {
+        let (shown, _) = self
+            .all
+            .get(region.screen)
+            .filter(|(shown, _)| self.has_regions && shown.seen == Seen::Screen)?;
+        let model = self
+            .screens
+            .iter()
+            .find(|screen| screen.name == shown.id)
+            .map(|screen| screen.model.replace('\n', " "))?;
+        let ((wide, tall), (x, y), (width, height)) = (region.of, region.at, region.size);
+
+        let of = Size {
+            width: wide,
+            height: tall,
+        };
+        let whole = Rect {
+            size: of,
+            ..Rect::default()
+        };
+        let part = Rect::new(x, y, width, height);
+        let known_by = format!(
+            "{REGION}\n{}\n{model}\n{wide} {tall} {x} {y} {width} {height}",
+            shown.id
+        );
+
+        (!part.is_empty() && whole.contains(&part)).then(|| Chosen {
+            what: What::Region(ScreenRegion {
+                screen: shown.id.clone(),
+                of,
+                part,
+            }),
+            known_by,
+        })
+    }
+}
+
+impl What {
+    const fn kind(&self) -> u32 {
+        match self {
+            Self::Screen(_) | Self::Region(_) => SCREENS,
+            Self::Window(_) => WINDOWS,
+        }
+    }
+
+    pub fn id(&self) -> String {
+        match self {
+            Self::Screen(id) | Self::Window(id) => id.clone(),
+            Self::Region(_) => REGION.to_owned(),
+        }
+    }
+
+    fn is_cast_by(&self) -> Vec<String> {
+        match self {
+            Self::Screen(id) => vec!["screen".to_owned(), id.clone()],
+            Self::Window(id) => vec!["window".to_owned(), id.clone()],
+
+            Self::Region(ScreenRegion { screen, of, part }) => {
+                let numbers = [
+                    of.width,
+                    of.height,
+                    part.origin.x,
+                    part.origin.y,
+                    part.size.width,
+                    part.size.height,
+                ];
+
+                [REGION.to_owned(), screen.clone()]
+                    .into_iter()
+                    .chain(numbers.map(|number| number.to_string()))
+                    .collect()
+            }
+        }
+    }
+
+    fn pass(&self) -> Option<Pass> {
+        let pass = match self {
+            Self::Screen(id) => Pass::for_these(&[ToCast::Screen(id.clone())]),
+            Self::Window(id) => Pass::for_these(&[ToCast::Window(id.clone())]),
+            Self::Region(region) => Pass::for_a_region(region),
+        };
+
+        pass.inspect_err(tells_that_nothing_is_let_in).ok()
     }
 }
 
@@ -264,18 +462,13 @@ impl Node {
         })
     }
 
-    pub fn told(self, of: &(ToShare, String)) -> (u32, HashMap<&'static str, Variant<'static>>) {
-        let kind = match of.0.seen {
-            Seen::Screen => SCREENS,
-            Seen::Window => WINDOWS,
-        };
-
+    pub fn told(self, of: &Chosen) -> (u32, HashMap<&'static str, Variant<'static>>) {
         (
             self.id,
             HashMap::from([
                 ("size", Variant::from(self.size)),
-                ("source_type", Variant::from(kind)),
-                ("id", Variant::from(of.0.id.clone())),
+                ("source_type", Variant::from(of.what.kind())),
+                ("id", Variant::from(of.what.id())),
                 ("pipewire-serial", Variant::from(self.serial)),
             ]),
         )
@@ -408,40 +601,37 @@ fn shared(
     wanted: &Wanted,
     asked: &Asked,
 ) -> Result<Option<(Vec<Child>, Results)>, Unshared> {
-    let all = wanted.all(screens_here()?, windows_here()?);
-    let restored = wanted.restored_from(&all);
+    let offered = wanted.offered(screens_here()?, windows_here()?);
+    let restored = wanted.restored_from(&offered);
     let is_restored = restored.is_some();
 
     let answer = match restored {
-        Some(chosen) => Some(Shared {
-            chosen,
-            is_remembered: true,
-            is_controlled: false,
-        }),
+        Some(answer) => Some(answer),
         None => Sharing {
             title: asked_by(program),
             program: program.to_owned(),
-            all: all.iter().map(|(shown, _)| shown.clone()).collect(),
+            all: offered.shown(),
             takes_several: wanted.takes_several,
             can_be_remembered: wanted.lasts > 0,
-            controls: 0,
-            sends: 0,
+            offers_a_region: offered.offers_a_region(),
+            ..Sharing::default()
         }
         .put_to_one_who_has(
-            pass_for(all.iter().map(|(shown, _)| shown))
+            pass_for(offered.all.iter().map(|(shown, _)| shown))
                 .as_ref()
                 .map(Pass::handed_over),
             asked,
         )?,
     };
-    let Some(answer) = answer.filter(|answer| !answer.chosen.is_empty()) else {
+    let Some(answer) = answer else {
         return Ok(None);
     };
-    let chosen: Vec<&(ToShare, String)> = answer
-        .chosen
-        .iter()
-        .filter_map(|chosen| all.get(*chosen))
-        .collect();
+    let chosen = offered.chosen(&answer);
+
+    if chosen.is_empty() {
+        return Ok(None);
+    }
+
     let (running, nodes) = filmed_each(&chosen, wanted.has_the_pointer)?;
 
     let streams: Vec<_> = nodes
@@ -453,7 +643,7 @@ fn shared(
     let mut results = HashMap::from([("streams", Variant::from(streams))]);
 
     if answer.is_remembered || is_restored {
-        let known: Vec<String> = chosen.iter().map(|(_, known)| known.clone()).collect();
+        let known = known_by(&chosen);
 
         results.insert("persist_mode", Variant::from(wanted.lasts));
         results.insert(
@@ -467,14 +657,33 @@ fn shared(
     Ok(Some((running, results)))
 }
 
+pub fn known_by(chosen: &[Chosen]) -> Vec<String> {
+    chosen.iter().map(|one| one.known_by.clone()).collect()
+}
+
+fn size_of(screen: &ScreenHere) -> Option<Size> {
+    let mode = screen.current?;
+
+    Some(match screen.turned {
+        Turn::Upright | Turn::Half => Size {
+            width: mode.width,
+            height: mode.height,
+        },
+        Turn::Quarter | Turn::ThreeQuarters => Size {
+            width: mode.height,
+            height: mode.width,
+        },
+    })
+}
+
 pub fn filmed_each(
-    chosen: &[&(ToShare, String)],
+    chosen: &[Chosen],
     has_the_pointer: bool,
 ) -> Result<(Vec<Child>, Vec<Node>), Unshared> {
     let (mut running, mut nodes) = (Vec::new(), Vec::new());
 
     for one in chosen {
-        match filmed(&one.0, has_the_pointer) {
+        match filmed(&one.what, has_the_pointer) {
             Ok((child, node)) => {
                 running.push(child);
                 nodes.push(node);
@@ -504,18 +713,14 @@ fn asked_by(program: &str) -> String {
     }
 }
 
-fn filmed(what: &ToShare, has_the_pointer: bool) -> Result<(Child, Node), Unshared> {
+fn filmed(what: &What, has_the_pointer: bool) -> Result<(Child, Node), Unshared> {
     const FILMS: &str = "vde-cast";
     const PATIENCE: Duration = Duration::from_secs(10);
 
-    let kind = match what.seen {
-        Seen::Screen => "screen",
-        Seen::Window => "window",
-    };
-    let pass = pass_for([what]);
+    let pass = what.pass();
 
     let mut child = Command::new(env::current_exe()?.with_file_name(FILMS))
-        .args([kind, &what.id])
+        .args(what.is_cast_by())
         .args(has_the_pointer.then_some("--pointer"))
         .envs(pass.as_ref().map(Pass::handed_over))
         .stdin(Stdio::piped())
@@ -547,8 +752,12 @@ pub fn pass_for<'a>(all: impl IntoIterator<Item = &'a ToShare>) -> Option<Pass> 
         .collect();
 
     Pass::for_these(&all)
-        .inspect_err(|error| eprintln!("vde-portal: nothing is let in to what is shared: {error}"))
+        .inspect_err(tells_that_nothing_is_let_in)
         .ok()
+}
+
+fn tells_that_nothing_is_let_in(error: &vde_wayland::Error) {
+    eprintln!("vde-portal: nothing is let in to what is shared: {error}");
 }
 
 fn first_line(of: impl Read + Send + 'static, patience: Duration) -> Result<String, Unshared> {
@@ -585,12 +794,14 @@ mod tests {
         time::Duration,
     };
 
-    use vde_wayland::{ScreenHere, WindowHere};
+    use vde_core::Turn;
+    use vde_wayland::{ModeHere, ScreenHere, WindowHere};
+    use vde_work::{Shared, SharedRegion};
     use zbus::{OwnedVariant, Variant};
 
     use super::{
         EMBEDDED, Node, SCREENS, Session, Sessions, Unshared, VENDOR, VERSION, WINDOWS, Wanted,
-        first_line,
+        first_line, known_by,
     };
     use crate::files::Options;
 
@@ -619,15 +830,20 @@ mod tests {
     fn only_what_a_program_can_take_is_offered() {
         let of = |kinds: u32| {
             Wanted::of(&options(vec![("types", kinds.into())]))
-                .all(vec![screen("DP-1")], vec![window("vde-1-1", "Notes")])
+                .offered(vec![screen("DP-1")], vec![window("vde-1-1", "Notes")])
+        };
+        let named = |kinds| {
+            of(kinds)
+                .shown()
                 .into_iter()
-                .map(|(shown, _)| shown.id)
+                .map(|shown| shown.id)
                 .collect::<Vec<_>>()
         };
 
-        assert_eq!(of(SCREENS), ["DP-1"]);
-        assert_eq!(of(WINDOWS), ["vde-1-1"]);
-        assert_eq!(of(SCREENS | WINDOWS | 4), ["DP-1", "vde-1-1"]);
+        assert_eq!(named(SCREENS), ["DP-1"]);
+        assert_eq!(named(WINDOWS), ["vde-1-1"]);
+        assert_eq!(named(SCREENS | WINDOWS | 4), ["DP-1", "vde-1-1"]);
+        assert!(of(SCREENS).offers_a_region() && !of(WINDOWS).offers_a_region());
     }
 
     #[test]
@@ -646,11 +862,147 @@ mod tests {
         assert!(wanted.has_the_pointer);
 
         let windows = vec![window("vde-9-2", "Other"), window("vde-9-3", "Notes")];
-        let all = wanted.all(vec![screen("DP-1")], windows);
+        let without = wanted.offered(vec![screen("DP-1")], windows[..1].to_vec());
+        let offered = wanted.offered(vec![screen("DP-1")], windows);
+        let found = wanted.restored_from(&offered).unwrap();
 
-        assert_eq!(wanted.restored_from(&all), Some(vec![0, 2]));
-        assert_eq!(wanted.restored_from(&all[..2]), None);
-        assert_eq!(Wanted::default().restored_from(&all), None);
+        assert_eq!((found.chosen, found.region), (vec![0, 2], None));
+        assert_eq!(wanted.restored_from(&without), None);
+        assert_eq!(Wanted::default().restored_from(&offered), None);
+    }
+
+    fn lit(name: &str, model: &str, (width, height): (i32, i32), turned: Turn) -> ScreenHere {
+        ScreenHere {
+            model: model.to_owned(),
+            current: Some(ModeHere {
+                width,
+                height,
+                millihertz: 60_000,
+            }),
+            turned,
+            ..screen(name)
+        }
+    }
+
+    const REGION_OF_THE_SECOND: SharedRegion = SharedRegion {
+        screen: 1,
+        of: (2560, 1440),
+        at: (100, 200),
+        size: (1280, 720),
+    };
+
+    #[test]
+    fn a_region_comes_back_only_to_the_same_screen_in_the_same_size() {
+        let wanted = |restored| Wanted {
+            kinds: SCREENS,
+            restored,
+            ..Wanted::default()
+        };
+        let left = || lit("DP-1", "Lumen 27", (1920, 1080), Turn::Upright);
+        let right = |model, size, turned| lit("DP-2", model, size, turned);
+        let here = |screens| wanted(Vec::new()).offered(screens, Vec::new());
+
+        let chosen = here(vec![
+            left(),
+            right("Northwind", (2560, 1440), Turn::Upright),
+        ])
+        .chosen(&Shared {
+            region: Some(REGION_OF_THE_SECOND),
+            ..Shared::default()
+        });
+        let known = known_by(&chosen);
+        let comes_back = |screens| wanted(known.clone()).restored_from(&here(screens));
+
+        assert_eq!(known.len(), 1);
+        assert_eq!(
+            comes_back(vec![
+                left(),
+                right("Northwind", (2560, 1440), Turn::Upright)
+            ])
+            .unwrap()
+            .region,
+            Some(REGION_OF_THE_SECOND)
+        );
+        assert_eq!(
+            comes_back(vec![right("Northwind", (1440, 2560), Turn::Quarter)])
+                .unwrap()
+                .region,
+            Some(SharedRegion {
+                screen: 0,
+                ..REGION_OF_THE_SECOND
+            })
+        );
+
+        for gone in [
+            vec![left()],
+            vec![right("Another", (2560, 1440), Turn::Upright)],
+            vec![right("Northwind", (1920, 1080), Turn::Upright)],
+            vec![right("Northwind", (2560, 1440), Turn::Quarter)],
+        ] {
+            assert_eq!(comes_back(gone), None);
+        }
+    }
+
+    #[test]
+    fn a_region_that_is_past_its_screen_or_of_a_window_is_no_choice() {
+        let wanted = Wanted {
+            kinds: SCREENS | WINDOWS,
+            ..Wanted::default()
+        };
+        let offered = wanted.offered(
+            vec![screen("DP-1"), screen("DP-2")],
+            vec![window("vde-1-1", "Notes")],
+        );
+
+        for region in [
+            SharedRegion {
+                at: (2000, 200),
+                ..REGION_OF_THE_SECOND
+            },
+            SharedRegion {
+                size: (0, 10),
+                ..REGION_OF_THE_SECOND
+            },
+            SharedRegion {
+                screen: 2,
+                ..REGION_OF_THE_SECOND
+            },
+        ] {
+            let answer = Shared {
+                region: Some(region),
+                ..Shared::default()
+            };
+
+            assert_eq!(offered.chosen(&answer), []);
+        }
+    }
+
+    #[test]
+    fn a_program_is_told_nothing_of_where_its_region_lies() {
+        let wanted = Wanted {
+            kinds: SCREENS,
+            ..Wanted::default()
+        };
+        let chosen = wanted
+            .offered(vec![screen("DP-1"), screen("DP-2")], Vec::new())
+            .chosen(&Shared {
+                region: Some(REGION_OF_THE_SECOND),
+                ..Shared::default()
+            });
+        let node = Node {
+            id: 31,
+            serial: 33,
+            size: (1280, 720),
+        };
+
+        let (_, told) = node.told(&chosen[0]);
+        let said = format!("{told:?}");
+
+        assert!(!told.contains_key("position"));
+
+        for hidden in ["DP-2", "2560", "1440", "200"] {
+            assert!(!said.contains(hidden), "{said}");
+        }
     }
 
     fn film() -> (Child, String) {

@@ -10,10 +10,10 @@ use rustix::{
     fs::{MemfdFlags, memfd_create},
     io::Errno,
 };
-use vde_core::{DeviceNumber, DmaBuf, Size};
+use vde_core::{DeviceNumber, DmaBuf, Point, Rect, Size};
 use vde_render::Lender;
 use vde_stream::{Colours, Memory, News, Offer, Picture, Pixel, Plane, Source};
-use vde_wayland::{Cast, CastNews, Depth, Pace, Sheet, ToCast};
+use vde_wayland::{Cast, CastNews, Depth, FilmFrame, Pace, ScreenRegion, Sheet, ToCast};
 
 use crate::{
     error::{Error, Result},
@@ -22,9 +22,16 @@ use crate::{
     sheets::{Parts, Sheets},
 };
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Filmed {
+    Whole(ToCast),
+    Region(ScreenRegion),
+}
+
 pub struct Film {
-    what: ToCast,
+    is_of_a_window: bool,
     cast: Cast,
+    _frame: Option<FilmFrame>,
     source: Source,
     lender: Option<Lender>,
     parts_films: bool,
@@ -37,9 +44,38 @@ pub struct Film {
     is_wanted_again: bool,
 }
 
+impl Filmed {
+    fn cast(&self, has_the_pointer: bool) -> Result<Cast> {
+        match self {
+            Self::Whole(what) => Cast::of(what, has_the_pointer)?,
+            Self::Region(region) => Cast::of_a_region(region, has_the_pointer)?,
+        }
+        .ok_or(Error::NotThere)
+    }
+
+    fn framed(&self) -> Option<FilmFrame> {
+        let Self::Region(ScreenRegion { screen, of, part }) = self else {
+            return None;
+        };
+        let whole = Rect {
+            origin: Point::default(),
+            size: *of,
+        };
+
+        (*part != whole).then(|| {
+            FilmFrame::around(screen, *part)
+                .inspect_err(|error| {
+                    eprintln!("vde-cast: no frame shows what is shared: {error}");
+                })
+                .ok()
+        })?
+    }
+}
+
 impl Film {
-    pub fn of(what: &ToCast, has_the_pointer: bool) -> Result<Self> {
-        let mut cast = Cast::of(what, has_the_pointer)?.ok_or(Error::NotThere)?;
+    pub fn of(what: &Filmed, has_the_pointer: bool) -> Result<Self> {
+        let is_of_a_window = matches!(what, Filmed::Whole(ToCast::Window(_)));
+        let mut cast = what.cast(has_the_pointer)?;
 
         cast.hears_of_the_light()?;
 
@@ -47,7 +83,8 @@ impl Film {
             .inspect_err(|error| eprintln!("vde-cast: pictures are not shared by a GPU: {error}"))
             .ok();
 
-        let offer = offer_of(&cast, lender.as_ref(), true, what, None).ok_or(Error::NotThere)?;
+        let offer =
+            offer_of(&cast, lender.as_ref(), true, is_of_a_window, None).ok_or(Error::NotThere)?;
         let mut source = Source::offered("vde-screen", offer.clone())?;
 
         if let Some(light) = cast.light() {
@@ -55,9 +92,10 @@ impl Film {
         }
 
         Ok(Self {
-            what: what.clone(),
+            is_of_a_window,
             source,
             cast,
+            _frame: what.framed(),
             lender,
             parts_films: true,
             negotiation: Negotiation::of(offer),
@@ -252,7 +290,7 @@ impl Film {
             &self.cast,
             self.lender.as_ref(),
             self.parts_films,
-            &self.what,
+            self.is_of_a_window,
             held,
         );
         let Some(offer) = offer else {
@@ -469,7 +507,7 @@ fn offer_of(
     cast: &Cast,
     lender: Option<&Lender>,
     parts_films: bool,
-    what: &ToCast,
+    is_of_a_window: bool,
     held: Option<(Pixel, Colours)>,
 ) -> Option<Offer> {
     const AT_MOST_A_SECOND: u32 = 240;
@@ -505,7 +543,7 @@ fn offer_of(
     Some(Offer {
         size,
         looks: looks::offered(
-            &looks::wanted(cast.light().as_ref(), what, held),
+            &looks::wanted(cast.light().as_ref(), is_of_a_window, held),
             written_by,
         ),
         at_most_a_second: AT_MOST_A_SECOND,

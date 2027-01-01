@@ -4108,6 +4108,7 @@ dependencies = [
  "vde-words",
  "vde-words-build",
  "vde-work",
+ "wayland-protocols",
  "wayland-server",
  "zbus",
 ]
