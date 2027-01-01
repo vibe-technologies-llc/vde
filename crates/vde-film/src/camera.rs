@@ -13,18 +13,18 @@ use rustix::{
 };
 use vde_core::{DeviceNumber, Point, Rect, Size};
 use vde_filming::{Hears, Microphones, Sound, Writer};
-use vde_render::{Filmer, Sheet, Studio, Together};
+use vde_render::{Filmer, Studio, Together};
 use vde_status::Ear;
-use vde_wayland::{Cast, CastNews, Depth, FilmFrame, Pace, Sheet as Lent, ToCast};
+use vde_wayland::{Cast, CastNews, FilmFrame, Pace, ToCast};
 
 use crate::{
     door::Door,
     error::{Error, Result},
+    sheets::{Lending, Sheets},
 };
 
 const AT_MOST_A_SECOND: u32 = 60;
 const BEGAN: &[u8] = b"it films\n";
-const SHEETS: usize = 3;
 const STILL_FOR: Duration = Duration::from_secs(1);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -44,9 +44,12 @@ struct Lens {
     cast: Cast,
     what: ToCast,
     piece: Option<Piece>,
-    sheets: Vec<(Lent, Sheet)>,
+    sheets: Option<Sheets>,
     under_way: Option<usize>,
     is_seen: bool,
+    refused_times: u32,
+    rests_until: Option<Instant>,
+    begins_anew: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -57,7 +60,7 @@ struct Fresh {
 
 pub struct Camera {
     lenses: Vec<Lens>,
-    studio: Studio,
+    lending: Lending,
     door: Door,
     part: Option<Rect>,
     together: Option<Together>,
@@ -83,9 +86,12 @@ impl Lens {
             cast,
             what,
             piece,
-            sheets: Vec::new(),
+            sheets: None,
             under_way: None,
             is_seen: false,
+            refused_times: 0,
+            rests_until: None,
+            begins_anew: false,
         })
     }
 
@@ -95,37 +101,90 @@ impl Lens {
 
     fn lay_the_sheets(
         &mut self,
-        studio: &Studio,
+        lending: &mut Lending,
         filmer: &Filmer,
         together: Option<&Together>,
     ) -> Result<()> {
-        let size = self.size()?;
-        let count = if together.is_some() { 1 } else { SHEETS };
+        self.under_way = None;
+        self.sheets = None;
 
-        self.sheets.clear();
+        let laid = lending.lays(&self.cast, together.is_some(), |memory| {
+            Ok(match together {
+                Some(together) => together.piece(memory).map_err(vde_render::Error::from)?,
+                None => filmer.sheet(memory)?,
+            })
+        })?;
 
-        for _ in 0..count {
-            let memory = studio.lend(size, self.cast.modifiers(Depth::Eight))?;
-            let lent = self.cast.sheet_of_the_gpu(&memory).ok_or(Error::NoSheet)?;
-            let seen = match together {
-                Some(together) => together.piece(&memory).map_err(vde_render::Error::from)?,
-                None => filmer.sheet(&memory)?,
-            };
-
-            self.sheets.push((lent, seen));
-        }
-
+        self.sheets = Some(laid);
         Ok(())
     }
 
+    fn was_taken(&mut self) -> Result<Option<usize>> {
+        let at = self.under_way.take();
+
+        if let (Some(_), Some(sheets)) = (at, &mut self.sheets) {
+            self.refused_times = 0;
+            sheets.was_taken()?;
+        }
+
+        Ok(at)
+    }
+
+    fn was_refused(&mut self, lending: &mut Lending) {
+        const BEFORE_IT_IS_NO_ACCIDENT: u32 = 2;
+
+        if self.under_way.take().is_none() {
+            return;
+        }
+
+        self.refused_times += 1;
+        self.rests_until = Some(Instant::now() + rest_after(self.refused_times));
+
+        if self.refused_times >= BEFORE_IT_IS_NO_ACCIDENT
+            && let Some(sheets) = &self.sheets
+        {
+            lending.was_refused(sheets);
+        }
+    }
+
+    fn begins_anew_once_rested(&mut self) {
+        let is_rested = self
+            .rests_until
+            .take_if(|until| *until <= Instant::now())
+            .is_some();
+
+        if is_rested {
+            self.cast.begin_anew();
+            self.begins_anew = true;
+        }
+    }
+
+    fn is_told_anew(&mut self) {
+        self.rests_until = None;
+
+        if !std::mem::take(&mut self.begins_anew) {
+            self.refused_times = 0;
+        }
+    }
+
+    fn asks_in(&self, due_in: Duration) -> Option<Duration> {
+        if self.under_way.is_some() || self.cast.is_taking() || self.begins_anew {
+            return None;
+        }
+
+        Some(self.rests_until.map_or(due_in, |until| {
+            until.saturating_duration_since(Instant::now())
+        }))
+    }
+
     fn lays_into(&self, together: &mut Together, at: usize) -> Result<()> {
-        let Some(piece) = &self.piece else {
+        let (Some(piece), Some(sheets)) = (&self.piece, &self.sheets) else {
             return Ok(());
         };
 
-        if let Some(from) = piece.from.shared_with(&whole(self.size()?)) {
+        if let Some(from) = piece.from.shared_with(&whole(sheets.size)) {
             together
-                .lay(&self.sheets[at].1, from, piece.to)
+                .lay(sheets.seen(at), from, piece.to)
                 .map_err(vde_render::Error::from)?;
         }
 
@@ -169,14 +228,16 @@ impl Camera {
         };
 
         let first = lenses.first().ok_or(Error::NotThere)?;
-        let studio = Studio::open(first.cast.device().map(DeviceNumber::of))?;
+        let mut lending = Lending::of(Studio::open(first.cast.device().map(DeviceNumber::of))?);
 
         let (together, part, seen) = match wanted {
             Wanted::One(_, part) => (None, *part, first.size()?),
-            Wanted::Across { size, .. } => (Some(studio.together(*size)?), None, *size),
+            Wanted::Across { size, .. } => (Some(lending.studio.together(*size)?), None, *size),
         };
 
-        let filmer = studio.filmer(seen, part.unwrap_or(whole(seen)), AT_MOST_A_SECOND)?;
+        let filmer = lending
+            .studio
+            .filmer(seen, part.unwrap_or(whole(seen)), AT_MOST_A_SECOND)?;
 
         if filmer.is_by_the_processor() {
             let _ = nice(BEHIND_THE_OTHERS)
@@ -184,14 +245,14 @@ impl Camera {
         }
 
         for lens in &mut lenses {
-            lens.lay_the_sheets(&studio, &filmer, together.as_ref())?;
+            lens.lay_the_sheets(&mut lending, &filmer, together.as_ref())?;
         }
 
         let pace = Pace::of(Some(filmer.pictures_a_second()));
 
         Ok(Self {
             lenses,
-            studio,
+            lending,
             door,
             part,
             together,
@@ -251,7 +312,7 @@ impl Camera {
                 for news in self.lenses[lens].cast.look()? {
                     match news {
                         CastNews::Taken { shown } => {
-                            let at = self.lenses[lens].under_way.take();
+                            let at = self.lenses[lens].was_taken()?;
 
                             taken = at.map(|at| (lens, at, shown)).or(taken);
 
@@ -262,13 +323,13 @@ impl Camera {
                             }
                         }
 
-                        CastNews::Failed => self.lenses[lens].under_way = None,
+                        CastNews::Failed => self.lenses[lens].was_refused(&mut self.lending),
                         CastNews::Lit(_) => {}
                         CastNews::Over => return Ok(()),
 
                         CastNews::Sized(size) => {
                             self.last = None;
-                            self.lenses[lens].under_way = None;
+                            self.lenses[lens].is_told_anew();
                             taken = None;
 
                             if self.together.is_none() {
@@ -277,7 +338,7 @@ impl Camera {
                             }
 
                             self.lenses[lens].lay_the_sheets(
-                                &self.studio,
+                                &mut self.lending,
                                 &self.filmer,
                                 self.together.as_ref(),
                             )?;
@@ -372,21 +433,19 @@ impl Camera {
     }
 
     fn take_the_next(&mut self) -> Result<()> {
-        if !self.is_due_in().is_zero() {
-            return Ok(());
-        }
-
-        let last = self.last.filter(|_| self.together.is_none());
+        let due_in = self.is_due_in();
 
         for lens in &mut self.lenses {
-            if lens.under_way.is_some() || lens.cast.is_taking() {
+            lens.begins_anew_once_rested();
+
+            if lens.asks_in(due_in).is_none_or(|wait| !wait.is_zero()) {
                 continue;
             }
 
-            let free = (0..lens.sheets.len()).find(|at| Some(*at) != last);
-
-            if let Some(at) = free {
-                lens.cast.take(&lens.sheets[at].0)?;
+            if let Some(sheets) = &lens.sheets
+                && let Some(at) = sheets.free_beside(self.last)
+            {
+                lens.cast.take(sheets.written(at))?;
                 lens.under_way = Some(at);
             }
         }
@@ -402,10 +461,10 @@ impl Camera {
         } else {
             self.time_of(shown).max(self.reached + AT_LEAST_APART)
         };
-        let sheet = match (&self.together, at) {
-            (Some(together), _) => together.made(),
-            (None, Some(at)) => &self.lenses[0].sheets[at].1,
-            (None, None) => return Ok(()),
+        let sheet = match (&self.together, at, &self.lenses[0].sheets) {
+            (Some(together), ..) => together.made(),
+            (None, Some(at), Some(sheets)) => sheets.seen(at),
+            (None, ..) => return Ok(()),
         };
         let coded = self.filmer.film(sheet, false)?;
 
@@ -469,7 +528,7 @@ impl Camera {
     }
 
     fn is_ended(&self) -> Result<bool> {
-        let is_under_way = |lens: &Lens| lens.under_way.is_some();
+        let due_in = self.is_due_in();
         let still = self
             .filmed_at
             .map_or(STILL_FOR, |at| STILL_FOR.saturating_sub(at.elapsed()));
@@ -477,13 +536,9 @@ impl Camera {
         let until = [
             self.lenses
                 .iter()
-                .any(|lens| !is_under_way(lens))
-                .then(|| self.is_due_in()),
-            self.lenses
-                .iter()
-                .any(is_under_way)
-                .then_some(still)
-                .filter(|_| self.together.is_none()),
+                .filter_map(|lens| lens.asks_in(due_in))
+                .min(),
+            self.last.map(|_| still),
             self.is_filmed_in(),
         ]
         .into_iter()
@@ -529,6 +584,15 @@ fn around(piece: &Piece, film: Size) -> Rect {
             height: down(film.height),
         },
     }
+}
+
+fn rest_after(refused_times: u32) -> Duration {
+    const FIRST: Duration = Duration::from_millis(30);
+    const LONGEST: Duration = Duration::from_secs(1);
+
+    FIRST
+        .saturating_mul(1 << refused_times.saturating_sub(1).min(5))
+        .min(LONGEST)
 }
 
 fn listening(ear: Ear) -> Hears {

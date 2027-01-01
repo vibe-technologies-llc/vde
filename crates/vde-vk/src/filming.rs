@@ -1,3 +1,5 @@
+#[cfg(test)]
+mod brought;
 mod coder;
 mod fetcher;
 mod parted;
@@ -9,11 +11,13 @@ mod stand_in;
 mod together;
 mod written;
 
-use std::rc::Rc;
+use std::{io, rc::Rc};
 
-use ash::{prelude::VkResult, vk};
+use ash::vk;
 use vde_core::{DmaBuf, Rect, Size};
 
+#[cfg(any(test, feature = "stand-ins"))]
+pub(crate) use crate::filming::stand_in::at_once;
 pub use crate::filming::{fetcher::Fetcher, parted::Parted, parting::Parting, together::Together};
 use crate::{
     Depth,
@@ -25,7 +29,7 @@ use crate::{
         pass::Part,
         written::Plan,
     },
-    memory::{For, Image, Mapped, WHOLE},
+    memory::{For, Image, Mapped, WHOLE, described},
 };
 
 pub(crate) type State = (
@@ -46,18 +50,13 @@ pub(crate) struct Change {
 pub struct Sheet {
     image: Image,
     lent_to: u32,
-}
-
-struct Held {
-    sheet: Sheet,
-    sent: Mapped,
-    of: Size,
+    sent: Option<Mapped>,
 }
 
 struct Taken {
     parter: Parter,
     of: Size,
-    held: Option<Held>,
+    held: Option<Sheet>,
     opened: Rc<Opened>,
 }
 
@@ -93,31 +92,29 @@ impl Taken {
     }
 
     fn parts(&mut self, sheet: &Sheet, into: Planes) -> Result<()> {
-        self.parter
-            .parts(&sheet.image, sheet.lent_to, into)
-            .map_err(Op::Filming.failed())
+        self.parter.parts(sheet, into).map_err(Op::Filming.failed())
     }
 
     fn parts_pixels(&mut self, pixels: &[u8], into: Planes) -> Result<()> {
-        let of = self.of;
-        let extent = extent_of(of)?;
+        let extent = extent_of(self.of)?;
 
         if pixels.len() != extent.width as usize * extent.height as usize * 4 {
             return Err(Error::OtherSize);
         }
 
-        let held = match self.held.take().filter(|held| held.of == of) {
+        let held = self.held.take();
+
+        let held = match held.filter(|held| held.image.extent == extent) {
             Some(held) => held,
-            None => Held::of(&self.opened, of, pixels.len())?,
+            None => Sheet::of_our_own(&self.opened, extent)?,
         };
         let held = self.held.insert(held);
 
-        held.sent.write(pixels);
-        fill(&self.opened, &held.sheet.image, held.sent.raw)
-            .map_err(Op::SendingAPicture.failed())?;
-        self.parter
-            .parts(&held.sheet.image, held.sheet.lent_to, into)
-            .map_err(Op::Filming.failed())
+        held.fill(|bytes| {
+            bytes.copy_from_slice(pixels);
+            Ok(())
+        })?;
+        self.parter.parts(held, into).map_err(Op::Filming.failed())
     }
 }
 
@@ -163,59 +160,96 @@ impl Filmer {
     }
 }
 
-impl Held {
-    fn of(opened: &Rc<Opened>, size: Size, length: usize) -> Result<Self> {
-        let image = Image::of_a_picture(opened, extent_of(size)?, Depth::Eight, false)?;
+impl Sheet {
+    pub fn to_fill(device: &Device, size: Size) -> Result<Self> {
+        Self::of_our_own(&device.opened, extent_of(size)?)
+    }
+
+    fn of_our_own(opened: &Rc<Opened>, extent: vk::Extent2D) -> Result<Self> {
+        let pixels = extent.width as usize * extent.height as usize;
+        let asked = described(extent)
+            .format(Depth::Eight.format())
+            .tiling(vk::ImageTiling::OPTIMAL)
+            .usage(
+                vk::ImageUsageFlags::SAMPLED
+                    | vk::ImageUsageFlags::TRANSFER_DST
+                    | vk::ImageUsageFlags::TRANSFER_SRC,
+            );
+
+        let image = Image::created(
+            opened,
+            extent,
+            asked,
+            vk::MemoryAllocateInfo::default(),
+            vk::ComponentSwizzle::ONE,
+        )?;
+        let sent = Mapped::of(
+            opened,
+            pixels * Depth::Eight.bytes_of_a_pixel(),
+            For::Sending,
+        )?;
 
         Ok(Self {
-            sheet: Sheet {
-                image,
-                lent_to: opened.family,
-            },
-            sent: Mapped::of(opened, length, For::Sending)?,
-            of: size,
+            image,
+            lent_to: opened.family,
+            sent: Some(sent),
         })
     }
-}
 
-impl Sheet {
+    pub fn fill(&mut self, writes: impl FnOnce(&mut [u8]) -> io::Result<()>) -> Result<()> {
+        let sent = self.sent.as_mut().ok_or(Error::NotOurs)?;
+
+        writes(sent.bytes_mut()).map_err(|source| Error::Unreadable { source })
+    }
+
+    fn comes_up(&self, raw: &ash::Device, commands: vk::CommandBuffer) -> State {
+        let Some(sent) = &self.sent else {
+            return left_to(self.lent_to);
+        };
+        let nothing = (
+            vk::ImageLayout::UNDEFINED,
+            vk::PipelineStageFlags2::NONE,
+            vk::AccessFlags2::NONE,
+            self.lent_to,
+        );
+        let written = (
+            vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+            vk::PipelineStageFlags2::COPY,
+            vk::AccessFlags2::TRANSFER_WRITE,
+            self.lent_to,
+        );
+
+        turn(
+            raw,
+            commands,
+            [Change {
+                image: self.image.raw,
+                range: WHOLE,
+                from: nothing,
+                to: written,
+            }],
+        );
+
+        unsafe {
+            raw.cmd_copy_buffer_to_image(
+                commands,
+                sent.raw,
+                self.image.raw,
+                written.0,
+                &[all_of(&self.image)],
+            );
+        }
+
+        written
+    }
+
     fn lent(opened: &Rc<Opened>, picture: &DmaBuf) -> Result<Self> {
         Image::of_a_program(opened, picture).map(|image| Self {
             image,
             lent_to: vk::QUEUE_FAMILY_FOREIGN_EXT,
+            sent: None,
         })
     }
-}
-
-fn fill(opened: &Opened, image: &Image, from: vk::Buffer) -> VkResult<()> {
-    let nothing = (
-        vk::ImageLayout::UNDEFINED,
-        vk::PipelineStageFlags2::NONE,
-        vk::AccessFlags2::NONE,
-        opened.family,
-    );
-    let written = (
-        vk::ImageLayout::GENERAL,
-        vk::PipelineStageFlags2::COPY,
-        vk::AccessFlags2::TRANSFER_WRITE,
-        opened.family,
-    );
-    let change = |from, to| Change {
-        image: image.raw,
-        range: WHOLE,
-        from,
-        to,
-    };
-
-    at_once(opened, |raw, commands| {
-        turn(raw, commands, [change(nothing, written)]);
-
-        unsafe {
-            raw.cmd_copy_buffer_to_image(commands, from, image.raw, written.0, &[all_of(image)]);
-        }
-
-        turn(raw, commands, [change(written, left_to(opened.family))]);
-    })
 }
 
 pub(crate) fn all_of(image: &Image) -> vk::BufferImageCopy {
@@ -227,35 +261,6 @@ pub(crate) fn all_of(image: &Image) -> vk::BufferImageCopy {
             base_array_layer: 0,
             layer_count: 1,
         })
-}
-
-pub(crate) fn at_once(
-    opened: &Opened,
-    records: impl FnOnce(&ash::Device, vk::CommandBuffer),
-) -> VkResult<()> {
-    let raw = &opened.raw;
-    let pool = vk::CommandPoolCreateInfo::default().queue_family_index(opened.family);
-
-    unsafe {
-        raw.device_wait_idle()?;
-
-        let pool = raw.create_command_pool(&pool, None)?;
-        let commands = vk::CommandBufferAllocateInfo::default()
-            .command_pool(pool)
-            .command_buffer_count(1);
-        let commands = raw.allocate_command_buffers(&commands)?[0];
-        let submitted = [vk::CommandBufferSubmitInfo::default().command_buffer(commands)];
-        let asked = [vk::SubmitInfo2::default().command_buffer_infos(&submitted)];
-
-        raw.begin_command_buffer(commands, &vk::CommandBufferBeginInfo::default())?;
-        records(raw, commands);
-        raw.end_command_buffer(commands)?;
-        raw.queue_submit2(opened.queue, &asked, vk::Fence::null())?;
-        raw.device_wait_idle()?;
-        raw.destroy_command_pool(pool, None);
-    }
-
-    Ok(())
 }
 
 pub(crate) const fn left_to(family: u32) -> State {

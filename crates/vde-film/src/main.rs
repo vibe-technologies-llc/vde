@@ -1,6 +1,7 @@
 mod camera;
 mod door;
 mod error;
+mod sheets;
 
 use std::{
     env,

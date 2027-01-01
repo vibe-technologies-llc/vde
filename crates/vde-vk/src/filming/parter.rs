@@ -6,7 +6,7 @@ use crate::{
     device::Opened,
     error::{Op, Result},
     filming::{
-        Change, left_to,
+        Change, Sheet, left_to,
         pass::{Part, Pass},
         turn,
     },
@@ -78,10 +78,10 @@ impl Parter {
         })
     }
 
-    pub fn parts(&mut self, picture: &Image, lent_to: u32, into: Planes) -> VkResult<()> {
+    pub fn parts(&mut self, sheet: &Sheet, into: Planes) -> VkResult<()> {
         self.pass
-            .chooses(picture, self.planes.each_ref().map(|plane| plane.view));
-        self.write(picture, lent_to, into)?;
+            .chooses(&sheet.image, self.planes.each_ref().map(|plane| plane.view));
+        self.write(sheet, into)?;
 
         let commands = [vk::CommandBufferSubmitInfo::default().command_buffer(self.pass.commands)];
         let done = [vk::SemaphoreSubmitInfo::default()
@@ -103,11 +103,10 @@ impl Parter {
         }
     }
 
-    fn write(&self, picture: &Image, lent_to: u32, into: Planes) -> VkResult<()> {
+    fn write(&self, sheet: &Sheet, into: Planes) -> VkResult<()> {
         let raw = &self.opened.raw;
         let commands = self.pass.commands;
         let (nothing, written) = (self.pass.forgets(), self.pass.writes());
-        let handed_over = left_to(lent_to);
         let sent = (
             vk::ImageLayout::GENERAL,
             vk::PipelineStageFlags2::COPY,
@@ -135,21 +134,22 @@ impl Parter {
             })
         };
 
+        self.pass.begins()?;
+
         let borrows = Change {
-            image: picture.raw,
+            image: sheet.image.raw,
             range: WHOLE,
-            from: handed_over,
+            from: sheet.comes_up(raw, commands),
             to: self.pass.reads(),
         };
 
-        self.pass.begins()?;
         turn(raw, commands, changes(nothing, written).chain([borrows]));
 
         self.pass.parts(&self.part, self.coded);
 
         let handed_back = Change {
             from: borrows.to,
-            to: borrows.from,
+            to: left_to(sheet.lent_to),
             ..borrows
         };
         let filled_next = match into {

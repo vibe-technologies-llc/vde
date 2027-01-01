@@ -55,7 +55,8 @@ the settings say so. For one in a sandbox it is a wall.
 - [S] Desktops of each screen on their own seen on two real screens, and which one each screen shows kept for the compositor that comes after one that failed.
 - [M] A window drawn by one GPU seen on the screens of another with two real cards, AMD with Intel and NVIDIA beside either: that each takes the
   copies the other lends in rows or they go through the processor, in which layouts, how long a copy of a whole screen takes, and that nothing tears.
-  Films and shares of either card's screens seen there too, and of a window that is moved from the one to the other.
+  Films and shares of either card's screens seen there too, of a window that is moved from the one to the other and of a part across screens of both:
+  which way each takes, through memory of the card or shared memory, and that a film goes on without a gap as the way changes.
 - [S] Touchpads, touchscreens and pointers that are quicker with haste felt on real hardware, and their numbers set by it.
 - [S] Drawing tablets and pen displays of Wacom, Huion and XP-Pen tried on real hardware: tilt, rotation, the airbrush, pads with their rings,
   strips, dials and the lamps of their modes, and how long a stroke takes to be seen.
@@ -136,8 +137,6 @@ the settings say so. For one in a sandbox it is a wall.
 - [S] The fingerprint reader tried on real hardware: the lock, the question of polkit with `pam_fprintd`, adding and removing fingers, and a sleep.
 - [S] Films coded by the processor, for cards that code no H.264: a game or a film that fills the screen on a computer with two cores. A desktop at
   work on one (Ryzen 3 3200U, 1920 × 1080) took 8 % of one core.
-- [S] `vde-film` goes on where the card it opened and the one that draws the screen share no layout to draw on: through shared memory, as `vde-cast` does. It ends
-  there now, for a window that is moved to such a screen and for a part across screens of both.
 - [S] Films larger than the graphics card codes in H.264, often 4096 × 2176, in HEVC or AV1. They are made smaller now.
 - [S] Films of the screen tried on Intel and NVIDIA cards, at 4K, with real microphones, and opened by the programs people send them to.
 - [S] Control from afar tried with RustDesk, KDE Connect and other programs people use, on a real desktop.

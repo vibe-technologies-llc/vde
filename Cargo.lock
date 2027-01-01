@@ -3716,13 +3716,17 @@ dependencies = [
 name = "vde-film"
 version = "0.1.0"
 dependencies = [
+ "parking_lot 0.13.0",
  "rustix",
  "thiserror 2.0.30",
+ "vde-color",
  "vde-core",
  "vde-filming",
  "vde-render",
  "vde-status",
  "vde-wayland",
+ "wayland-protocols",
+ "wayland-server",
 ]
 
 [[package]]

@@ -169,6 +169,13 @@ impl Depth {
         }
     }
 
+    const fn bytes_of_a_pixel(self) -> i32 {
+        match self {
+            Self::Eight | Self::EightSeeThrough | Self::Ten => 4,
+            Self::Half => 8,
+        }
+    }
+
     const fn on_the_gpu(self) -> u32 {
         match self {
             Self::Eight => DmaBuf::XRGB8888,
@@ -228,13 +235,8 @@ pub fn picture_of(what: &ToCast) -> Result<Option<Pixels>> {
     let Some(size) = cast.size() else {
         return Ok(None);
     };
-    let waiting = |source: io::Error| Error::Waiting { source };
     let mut pixels = Pixels::clear(size);
-    let memory = memfd_create("picture", MemfdFlags::CLOEXEC)
-        .map(File::from)
-        .map_err(|errno| waiting(errno.into()))?;
 
-    memory.set_len(pixels.bytes.len() as u64).map_err(waiting)?;
     cast.heard.news.clear();
 
     let depth = match what {
@@ -242,12 +244,7 @@ pub fn picture_of(what: &ToCast) -> Result<Option<Pixels>> {
         ToCast::Window(_) => Depth::EightSeeThrough,
     };
 
-    let sheet = cast.sheet(
-        memory.as_fd(),
-        size,
-        size.width * Pixels::BYTES_OF_ONE as i32,
-        depth,
-    );
+    let (sheet, memory) = cast.sheet_in_memory(size, depth)?;
 
     cast.take(&sheet)?;
 
@@ -266,7 +263,7 @@ pub fn picture_of(what: &ToCast) -> Result<Option<Pixels>> {
 
     memory
         .read_exact_at(&mut pixels.bytes, 0)
-        .map_err(waiting)?;
+        .map_err(|source| Error::Waiting { source })?;
 
     if depth == Depth::Eight {
         for [.., alpha] in pixels.bytes.as_chunks_mut::<4>().0 {
@@ -331,7 +328,9 @@ impl Cast {
 
         self.heard.damage.clear();
 
-        if let Some(colour) = self.colour.take() {
+        let colour = self.colour.take();
+
+        if let Some(colour) = &colour {
             colour.destroy();
         }
 
@@ -339,7 +338,10 @@ impl Cast {
         self.session =
             self.captures
                 .create_session(&self.source, self.options, &self.queue.handle(), ());
-        self.attach_the_colours();
+
+        if colour.is_some() {
+            self.attach_the_colours();
+        }
 
         let _ = self.queue.flush();
     }
@@ -477,6 +479,21 @@ impl Cast {
             raw,
             size: memory.size,
         })
+    }
+
+    pub fn sheet_in_memory(&self, size: Size, depth: Depth) -> Result<(Sheet, File)> {
+        let stride = size.width.saturating_mul(depth.bytes_of_a_pixel());
+        let length = i64::from(stride) * i64::from(size.height);
+        let memory = memfd_create("picture", MemfdFlags::CLOEXEC)
+            .map(File::from)
+            .map_err(|errno| Error::NoMemory {
+                source: errno.into(),
+            })?;
+
+        memory
+            .set_len(length.unsigned_abs())
+            .map_err(|source| Error::NoMemory { source })?;
+        Ok((self.sheet(memory.as_fd(), size, stride, depth), memory))
     }
 
     pub fn sheet(&self, memory: BorrowedFd<'_>, size: Size, stride: i32, depth: Depth) -> Sheet {

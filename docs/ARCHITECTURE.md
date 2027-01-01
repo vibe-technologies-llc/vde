@@ -1208,6 +1208,18 @@ as quick as the quickest of them up to 60, and a screen that did not change stay
 every screen that was asked has answered, or half a step after the first did. It costs what filming each of the screens does but
 the coding of one: every screen draws its scene once more for each picture, and the copies take a third of a millisecond for
 2560 by 1440 beside 1920 by 1080. Each screen frames its own share.
+**A film goes through shared memory where the two cards share none of their own** (`sheets.rs` of `vde-film`). `vde-film` keeps the GPU it
+opened first, and each of its screens decides for itself: memory of that card where the one that draws takes a layout of it, else
+shared memory. It decides again whenever the session tells what it takes, so a window that comes back to the first card's screen is
+taken by the card again. A picture is read out of shared memory only once it was handed over, and is brought up to the card with the same
+commands that part it or lay it beside others (`Sheet::fill` in `vde-vk`), so that nothing waits for the card once more, and it
+comes out in the very numbers memory of the card does. Where the processor codes the film it goes up to the card and back all the same,
+as the card is what parts it. A card that named a layout and refuses the memory twice in a row, or for which none can be lent, is
+given shared memory from then on, which is said once. After each picture that failed the session is begun anew, as the compositor
+holds the failed one for seen and would wait for a change: first after 30 ms, then ever later up to a second, so a card that gives
+nothing neither ends the film nor is asked without rest.
+On a Radeon RX 9070 XT a picture of 2560 by 1440 takes the compositor 1.9 ms this way and not 0.2, and the film 1.4 ms more; one of
+3840 by 2160 4.8 ms and not 0.4, and 4.7 ms more (`what_a_picture_that_comes_through_shared_memory_costs` in `vde-render`).
 
 `vde-reel` writes the MP4 in parts of a second, so that a film cut off by a crash still plays; at the end one table of the whole
 is added and the head of the file overwritten, after which it is a plain MP4. The film ends when the sign on the panel is clicked, when the
@@ -1812,7 +1824,7 @@ allows no import of any other, and where every card reads it, or the window lies
   `buffer_constraints`, a picture that was already asked for too. `linux-dmabuf` takes every layout a session ever named beside those programs are told, so that memory
   made a moment too late cuts nobody off. The older protocol names no device and no layouts. So it offers memory of the card only where that draws on every layout the
   programs' card does, and shared memory always. `vde-cast` keeps the GPU it opened first and lends in what both cards share, else it goes on in shared memory, and a film in YUV
-  in RGB.
+  in RGB. `vde-film` does so too, but parts what it takes into YUV itself.
 - **A program is not told the layouts of the card whose screen its window lies on**, as what both reach is rows and lies in main memory where the cards cannot reach into each
   other's: an RX 9070 XT draws once over a whole 4K picture in 0.3 ms in a layout of its own, in 0.4 ms in rows and in 1.6 ms in rows in main memory (tried without a second card), and each
   further layer costs as much again, where the copy takes 1.2 ms once and only for the rows that changed. What fills a screen of another card is told what the plane there takes, with that card as the target.

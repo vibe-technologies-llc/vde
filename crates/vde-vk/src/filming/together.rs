@@ -30,6 +30,7 @@ impl Together {
             made: Sheet {
                 image,
                 lent_to: opened.family,
+                sent: None,
             },
             size,
             has_been_laid: false,
@@ -72,6 +73,7 @@ impl Together {
         Image::to_copy_from(&self.opened, picture).map(|image| Sheet {
             image,
             lent_to: vk::QUEUE_FAMILY_FOREIGN_EXT,
+            sent: None,
         })
     }
 
@@ -137,12 +139,14 @@ impl Together {
             raw.begin_command_buffer(self.commands, &once)?;
         }
 
+        let brought = piece.comes_up(raw, self.commands);
+
         turn(
             raw,
             self.commands,
             [
                 change(&self.made.image, stood, written),
-                change(&piece.image, left_to(piece.lent_to), read),
+                change(&piece.image, brought, read),
             ],
         );
 

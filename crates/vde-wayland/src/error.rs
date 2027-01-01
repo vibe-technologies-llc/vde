@@ -32,6 +32,11 @@ pub enum Error {
         #[source]
         source: Box<DispatchError>,
     },
+    #[error("there is no memory for a picture")]
+    NoMemory {
+        #[source]
+        source: io::Error,
+    },
     #[error("could not wait for what comes next")]
     Waiting {
         #[source]

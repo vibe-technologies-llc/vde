@@ -101,7 +101,7 @@ fn made(
     )?;
     let mut sent = Mapped::of(opened, bytes.len(), For::Sending)?;
 
-    sent.write(bytes);
+    sent.bytes_mut().copy_from_slice(bytes);
 
     let nothing: State = (
         vk::ImageLayout::UNDEFINED,

@@ -231,6 +231,7 @@ const ALLOWED: Allowed<'static> = &[
     (
         "vde-film",
         &[
+            "vde-color",
             "vde-core",
             "vde-filming",
             "vde-render",

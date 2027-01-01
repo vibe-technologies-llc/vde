@@ -13,5 +13,11 @@ vde-render.workspace = true
 vde-status.workspace = true
 vde-wayland.workspace = true
 
+[dev-dependencies]
+parking_lot.workspace = true
+vde-color.workspace = true
+wayland-protocols = { workspace = true, features = ["server", "staging"] }
+wayland-server.workspace = true
+
 [lints]
 workspace = true

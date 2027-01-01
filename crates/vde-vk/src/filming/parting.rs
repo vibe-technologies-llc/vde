@@ -98,12 +98,6 @@ impl Parting {
         let commands = self.pass.commands;
         let picture = &sheet.image;
         let handed_over = left_to(self.opened.family_of_the_others());
-        let borrows = Change {
-            image: picture.raw,
-            range: WHOLE,
-            from: left_to(sheet.lent_to),
-            to: self.pass.reads(),
-        };
         let planes = |from, to| {
             onto.pictures().map(move |image| Change {
                 image,
@@ -115,6 +109,14 @@ impl Parting {
 
         self.pass.chooses(picture, onto.views());
         self.pass.begins()?;
+
+        let borrows = Change {
+            image: picture.raw,
+            range: WHOLE,
+            from: sheet.comes_up(raw, commands),
+            to: self.pass.reads(),
+        };
+
         turn(
             raw,
             commands,
@@ -126,7 +128,7 @@ impl Parting {
             commands,
             planes(self.pass.writes(), handed_over).chain([Change {
                 from: borrows.to,
-                to: borrows.from,
+                to: left_to(sheet.lent_to),
                 ..borrows
             }]),
         );

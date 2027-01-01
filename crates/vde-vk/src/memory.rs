@@ -801,16 +801,6 @@ impl Mapped {
         Ok(mapped)
     }
 
-    pub fn write<T: Copy>(&mut self, values: &[T]) {
-        assert!(size_of_val(values) <= self.length);
-
-        unsafe {
-            self.at
-                .cast::<T>()
-                .copy_from_nonoverlapping(NonNull::from(values).cast(), values.len());
-        }
-    }
-
     pub fn write_at<T: Copy>(&mut self, first: usize, values: &[T]) {
         let skipped = first * size_of::<T>();
 
