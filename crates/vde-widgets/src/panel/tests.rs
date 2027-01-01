@@ -4,8 +4,8 @@ use vde_core::{Chord, Key, KeyEvent, Keypad, Modifiers, Rgb};
 use vde_theme::{Appearance, Theme};
 
 use super::{
-    Around, Asked, Book, Card, Cards, Control, Field, Kinds, Number, Panel, Pick, Preset, Said,
-    Section, Tick, Ticks, changed, steps, track_of,
+    Around, Asked, Book, Card, Cards, Control, Field, Form, Kinds, Number, Panel, Pick, Preset,
+    Reach, Said, Section, Tick, Ticks, Told, changed, steps, track_of,
 };
 use crate::{Chrome, ChromeLook, Icon, Measure, Moving, Rect, Room, Shape, Sketch, Wear};
 
@@ -753,4 +753,122 @@ fn the_focus_is_shown_to_who_uses_the_keys_and_not_after_a_click() {
     stand.press(&mut panel, Key::Down);
 
     assert_eq!(rings(&panel), AROUND_THE_CARD_WORN + 1);
+}
+
+fn walked(all: &[Told]) -> Vec<&Told> {
+    all.iter()
+        .flat_map(|told| std::iter::once(told).chain(walked(&told.parts)))
+        .collect()
+}
+
+fn with_the_keys(all: &[Told]) -> Vec<&str> {
+    walked(all)
+        .into_iter()
+        .filter(|told| told.has_the_keys)
+        .map(|told| told.name.as_str())
+        .collect()
+}
+
+#[test]
+fn the_whole_page_of_a_book_is_told_with_its_sections_headings_and_what_each_setting_holds() {
+    let stand = Stand::new();
+    let panel = stand.panel_at(LOOK);
+
+    let told = panel.told(&stand.around());
+    let all = walked(&told);
+
+    let sections: Vec<String> = all
+        .iter()
+        .filter(|told| matches!(told.reach, Some(Reach::Section(_) | Reach::Changed)))
+        .map(|told| format!("{} {:?} {}", told.name, told.place, told.is_chosen))
+        .collect();
+
+    assert_eq!(
+        sections,
+        [
+            "Look Some((1, 4)) true",
+            "Text Some((2, 4)) false",
+            "Keys Some((3, 4)) false",
+            "Changed Some((4, 4)) false",
+        ]
+    );
+
+    let headings: Vec<&str> = all
+        .iter()
+        .filter(|told| told.form == Form::Heading)
+        .map(|told| told.name.as_str())
+        .collect();
+
+    assert_eq!(headings, ["Look", "Colours", "Window", "Menu"]);
+
+    let named: Vec<&str> = all.iter().map(|told| told.name.as_str()).collect();
+
+    for wanted in ["day", "night", "dusk", "loud", "cut", "copy", "paste"] {
+        assert!(named.contains(&wanted), "{wanted}: {named:?}");
+    }
+
+    let night = all.iter().find(|told| told.name == "night").unwrap();
+
+    assert!(night.is_chosen);
+    assert_eq!(night.place, Some((2, 3)));
+    assert!(
+        all.iter()
+            .any(|told| told.form == Form::Switch { is_on: false })
+    );
+    assert_eq!(with_the_keys(&told), ["Find a setting"]);
+}
+
+#[test]
+fn the_keys_of_a_book_are_told_where_they_are_and_what_is_told_can_be_pressed() {
+    let mut stand = Stand::new();
+
+    let mut panel = stand.panel_on("loud");
+
+    assert_eq!(with_the_keys(&panel.told(&stand.around())), ["loud"]);
+
+    let loud = stand.place(&panel, "loud");
+    let asked = panel.reaches(Reach::Row(loud), true, &stand.around());
+
+    stand.take(&asked);
+
+    assert!(stand.settings.is_loud);
+
+    panel.reaches(Reach::Section(TEXT), true, &stand.around());
+
+    let told = panel.told(&stand.around());
+    let option = walked(&told)
+        .into_iter()
+        .find(|told| told.name == "Iosevka")
+        .unwrap();
+
+    assert_eq!(option.place, Some((1, 3)));
+
+    let bold = stand.place(&panel, "bold");
+
+    assert_eq!(panel.reaches(Reach::Row(bold), true, &stand.around()), []);
+
+    let told = panel.told(&stand.around());
+
+    assert_eq!(with_the_keys(&told), ["Iosevka"]);
+    assert!(
+        walked(&told)
+            .into_iter()
+            .any(|told| told.reach == Some(Reach::Listed(2)) && told.name == "Mono Two")
+    );
+
+    let asked = panel.reaches(Reach::Listed(2), true, &stand.around());
+
+    assert_eq!(asked, [changed("bold", Said::Text("Mono Two".to_owned()))]);
+
+    let size = stand.place(&panel, "size");
+
+    panel.reaches(Reach::Row(size), true, &stand.around());
+
+    let told = panel.told(&stand.around());
+    let written = walked(&told)
+        .into_iter()
+        .find(|told| told.has_the_keys)
+        .unwrap();
+
+    assert_eq!(written.form, Form::Entry("12".to_owned()));
 }

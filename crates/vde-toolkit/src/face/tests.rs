@@ -5,7 +5,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use vde_aloud::Node;
+use vde_aloud::{Act, Node, Role, State};
 use vde_config::Settings;
 use vde_core::{Chord, Edge, Key, KeyEvent, Keypad, Modifiers, Rgb, Size};
 use vde_theme::{Appearance, Theme, Wear};
@@ -6474,4 +6474,44 @@ fn a_button_that_copies_goes_at_once_with_what_it_lies_on() {
     face.settle(now);
 
     assert!(!is_seen_at(&face, now + Duration::from_millis(16)));
+}
+
+#[test]
+fn a_book_of_settings_is_told_with_its_whole_page_and_is_worked_by_what_is_told() {
+    let mut face = face(Sample {
+        is_a_book: true,
+        ..Sample::default()
+    });
+
+    let all = found(&mut face, |_| true);
+    let named = |role: Role, name: &str| {
+        all.iter()
+            .find(|node| node.role == role && node.name == name)
+            .unwrap_or_else(|| panic!("no {role:?} called {name:?} in {all:#?}"))
+    };
+
+    assert_eq!(named(Role::List, "Settings").children.len(), 3);
+    assert!(named(Role::ListItem, "Look").states.has(State::Selected));
+    assert_eq!(named(Role::ListItem, "Sound").place, Some((2, 3)));
+
+    named(Role::Heading, "Colours");
+
+    let dark = named(Role::Switch, "Dark");
+
+    assert_eq!(dark.description, "Whether it is dark");
+    assert!(!dark.states.has(State::Checked));
+
+    let heard = face.heard(true);
+
+    face.does(heard.does[&dark.id], Act::Press, Instant::now());
+
+    assert!(matches!(
+        face.app.turned.as_slice(),
+        [Asked::Change { key, .. }] if key == "dark"
+    ));
+
+    let focused = found(&mut face, |node| node.states.has(State::Focused));
+
+    assert_eq!(focused.len(), 1);
+    assert_eq!(focused[0].name, "Dark");
 }

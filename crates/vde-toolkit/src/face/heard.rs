@@ -2,14 +2,14 @@ use std::time::Instant;
 
 use vde_aloud::{Act, Acts, Node, Role, State, Urgency, Written};
 use vde_document::{Action, Selection};
-use vde_widgets::{Around, Kind, Menu, Palette, Part, Question, TabId, named};
+use vde_widgets::{Around, Form, Menu, Palette, Part, Question, Reach, TabId, Told, named};
 use vde_words::common;
 
 use super::{Face, Meant, Over, dialog::who_closes_the_dialog, titlebar};
 use crate::{
     app::{App, Place, TabAsked, Voiced},
     desk::Wish,
-    heard::{Built, Does, Heard, Hearing, Piece, Surroundings, bounds_of, built},
+    heard::{Built, Does, Heard, Hearing, Piece, Surroundings, amount_of, bounds_of, built},
     page::{Deed, Field, Typed},
     picking::Pick,
     words,
@@ -364,48 +364,27 @@ impl<A: App> Face<A> {
         Built::doing(node, Does::Tab(id)).holding(closing)
     }
 
-    fn heard_book(&self) -> Option<Built> {
-        let book = self.app.book()?;
-        let panel = self.panel.as_ref()?;
-
-        let aloud = panel.aloud(&Around {
-            room: self.room,
-            book,
-            measure: &self.measure,
-        });
-        let role = match aloud.kind {
-            Kind::Button => Role::Button,
-            Kind::Switch { .. } => Role::Switch,
-            Kind::Item => Role::Label,
-            Kind::Entry => Role::Entry,
+    fn heard_book(&self) -> Vec<Built> {
+        let (Some(book), Some(panel)) = (self.app.book(), self.panel.as_ref()) else {
+            return Vec::new();
         };
+        let is_typing_here = self.is_typing_into_the_panel();
 
-        let mut node = Node::of(named("chosen in the panel"), role)
-            .named(aloud.name)
-            .described(aloud.about);
+        let mut all: Vec<Built> = panel
+            .told(&Around {
+                room: self.room,
+                book,
+                measure: &self.measure,
+            })
+            .iter()
+            .map(|told| heard_of_a_setting(told, is_typing_here))
+            .collect();
 
-        node.states = node.states.with(State::Focusable).with(State::Focused);
-        node.speaks = Some(Urgency::Polite);
-
-        if let Kind::Switch { is_on } = aloud.kind {
-            node.states = node
-                .states
-                .with(State::Checkable)
-                .with_if(is_on, State::Checked);
+        if self.over.is_some() {
+            all.iter_mut().for_each(Built::is_made_inert);
         }
 
-        if aloud.kind == Kind::Entry {
-            let end = aloud.text.len();
-
-            node.written = Some(Written::of(aloud.text, end, end));
-            node.states = node.states.with(State::Editable);
-        }
-
-        let mut within = Node::of(named("the panel"), Role::Panel).named(aloud.within);
-
-        within.bounds = bounds_of(self.room.body);
-
-        Some(Built::group(within, vec![Built::leaf(node, 0)]))
+        all
     }
 
     fn heard_what_is_over(&self) -> Option<Built> {
@@ -590,6 +569,10 @@ impl<A: App> Face<A> {
             Does::Choice(who, place) => self.does_on_a_choice(who, place, &act, now),
             Does::Item(list, at) => self.does_on_an_item(list, at, &act, now),
 
+            Does::Booked(reach) if matches!(act, Act::Press | Act::Focus) => {
+                self.does_on_the_book(reach, act == Act::Press, now);
+            }
+
             Does::Part(part) if act == Act::Press && !self.is_covered() => {
                 self.does_on_a_part(part, now);
             }
@@ -624,13 +607,26 @@ impl<A: App> Face<A> {
                 }
             }
 
-            Does::Part(_)
+            Does::Booked(_)
+            | Does::Part(_)
             | Does::Tab(_)
             | Does::Line(_)
             | Does::Row(_)
             | Does::Answer(_)
             | Does::Voiced(_) => {}
         }
+    }
+
+    fn does_on_the_book(&mut self, reach: Reach, is_pressed: bool, now: Instant) {
+        if self.is_covered() {
+            return;
+        }
+
+        self.focused = None;
+
+        let asked = self.with_the_panel(|panel, around| panel.reaches(reach, is_pressed, around));
+
+        self.do_what_is_asked(asked, now);
     }
 
     fn does_on_a_part(&mut self, part: Part, now: Instant) {
@@ -846,6 +842,80 @@ impl<A: App> Face<A> {
             self.is_heard = is_heard;
             self.is_stale = true;
         }
+    }
+}
+
+fn heard_of_a_setting(told: &Told, is_typing_here: bool) -> Built {
+    let role = match told.form {
+        Form::List => Role::List,
+        Form::Heading => Role::Heading,
+        Form::Words => Role::Label,
+        Form::Entry(_) => Role::Entry,
+        Form::Switch { .. } => Role::Switch,
+        Form::Tick { .. } => Role::CheckBox,
+        Form::Button => Role::Button,
+        Form::Choice => Role::ComboBox,
+        Form::Number(_) => Role::SpinButton,
+        Form::Item => Role::ListItem,
+    };
+    let does = told.reach.filter(|_| told.form != Form::List);
+    let has_the_keys = is_typing_here && told.has_the_keys;
+
+    let mut node = Node::of(named(("booked", &told.key, told.reach)), role)
+        .named(told.name.clone())
+        .described(told.about.clone())
+        .lying_at(bounds_of(told.rect));
+
+    node.place = told.place;
+    node.acts.press = does.is_some();
+    node.acts.focus = does.is_some();
+    node.states = node
+        .states
+        .with_if(does.is_some(), State::Focusable)
+        .with_if(has_the_keys, State::Focused)
+        .with_if(told.form == Form::Item, State::Selectable)
+        .with_if(told.is_chosen, State::Selected);
+
+    if !told.is_seen {
+        node.states = node.states.without(State::Showing);
+    }
+
+    if has_the_keys && told.form != Form::Item {
+        node.speaks = Some(Urgency::Polite);
+    }
+
+    match &told.form {
+        Form::Switch { is_on } | Form::Tick { is_on } => {
+            node.states = node
+                .states
+                .with(State::Checkable)
+                .with_if(*is_on, State::Checked);
+        }
+
+        Form::Entry(text) => {
+            node.written = Some(Written::of(text.clone(), text.len(), text.len()));
+            node.states = node.states.with(State::Editable).with(State::SingleLine);
+        }
+
+        Form::Number(number) => node.amount = Some(amount_of(*number)),
+        _ => {}
+    }
+
+    let parts: Vec<Built> = told
+        .parts
+        .iter()
+        .map(|part| heard_of_a_setting(part, is_typing_here))
+        .collect();
+
+    match does {
+        Some(reach) => parts
+            .into_iter()
+            .fold(Built::doing(node, Does::Booked(reach)), |built, part| {
+                built.holding(Some(part))
+            }),
+
+        None if parts.is_empty() => Built::leaf(node, 0),
+        None => Built::group(node, parts),
     }
 }
 

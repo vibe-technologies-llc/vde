@@ -7,6 +7,7 @@ mod fields;
 mod list;
 mod page;
 mod ticks;
+mod told;
 
 pub use controls::{
     ChoiceBar, Style, draw_a_sign_before, draw_bound, draw_choice, draw_choice_in, draw_slider,
@@ -20,6 +21,7 @@ pub use fields::{
 use list::{Choices, Listed, Open, Sought as Words, draw_choices, draw_search, draw_the_card};
 use page::{Asked as Sought, Page};
 use ticks::Preview;
+pub use told::{Form, Reach, Told};
 use vde_core::{Chord, Key, KeyEvent, Modifiers, Stroke};
 
 use crate::{Measure, Rect, Room, Sketch, TextField, words};

@@ -1656,7 +1656,8 @@ Its look is vibeterm's, and its parts can be taken one by one.
   stretches, so that all of a large folder costs no more than one file. How files are shown is written by another thread
   once it has stopped changing, and a folder sorted on its own is kept in the state folder.
 - **Settings are a `Book`** for a program that wants no page of its own: sections and fields as data. The page, its search and
-  its keyboard come from `Panel`.
+  its keyboard come from `Panel`, as does what a screen reader hears of it (`Panel::told`) and may press (`Panel::reaches`), since a panel is drawn
+  past the walk that notes elements.
 - **A dialog is drawn in its window**, not as a surface of its own: `App::dialog` says what it shows, and it has a bar, holds
   the keys and the pointer, and lets menus, popups and questions rise above it. Whatever is behind it hears nothing. Where it was moved to is kept by the
   toolkit and not told to the program, and is forgotten with the dialog.

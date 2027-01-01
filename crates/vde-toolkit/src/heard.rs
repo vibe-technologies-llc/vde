@@ -5,7 +5,7 @@ use std::{
 
 use vde_aloud::{Acts, Amount, Bounds, Node, Pages, Role, State, Written};
 use vde_document::Rope;
-use vde_widgets::{Answer, Number, Part, Rect, TabId, TextField, named};
+use vde_widgets::{Answer, Number, Part, Reach, Rect, TabId, TextField, named};
 use vde_words::common;
 
 use crate::page::{Deed, Field, Fields, Target, Widened, Widening};
@@ -35,6 +35,7 @@ pub(crate) enum Does {
     Row(usize),
     Answer(Answer),
     Voiced(usize),
+    Booked(Reach),
 }
 
 #[derive(Clone, Debug)]
@@ -430,7 +431,7 @@ pub(crate) fn said_and_chord(hint: &str) -> (&str, &str) {
     hint.split_once('\t').unwrap_or((hint, ""))
 }
 
-fn amount_of(number: Number) -> Amount {
+pub(crate) fn amount_of(number: Number) -> Amount {
     Amount {
         now: number.value,
         least: number.least,

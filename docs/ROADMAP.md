@@ -285,7 +285,8 @@ the settings say so. For one in a sandbox it is a wall.
   where its whole field does.
 - [S] Screen readers: what only a pointer does: arranging screens, choosing the area of a picture of the screen, drawing on a picture,
   widening the columns of a table and dragging files.
-- [S] Screen readers: settings shown from a `Book` tell only what is chosen in them, not the page.
+- [S] Screen readers: a number of settings shown from a `Book` cannot be set by the screen reader, as a slider elsewhere can, and what a book draws at
+  the head of a page is not told.
 - [S] `vde-files`: what is written in PDF documents found by the search, which reads plain text, office documents and e-books.
 - [S] `vde-work`: what an administrator deletes, throws away or gives other rights or another owner is reached through no link of another person
   either, as what is put somewhere is.
