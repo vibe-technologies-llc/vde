@@ -272,7 +272,7 @@ the settings say so. For one in a sandbox it is a wall.
   glides into the corner.
 - [S] `vde-calculator`: amounts of money turned into other currencies, once rates can be had without asking the network.
 - [S] `vde-calculator` kept on top of other windows by Ctrl+T, which needs a way for a program to ask that for a window of its own.
-- [S] `vde-files`: Properties told of the version of programs that RPM or Snap installed, and of what an AppImage says inside itself.
+- [S] `vde-files`: Properties told of what an AppImage says inside itself.
 - [M] `vde-toolkit`: a dialog that is a window of its own and stays while the window behind it is used, which needs a second surface drawn from
   one program's state.
 

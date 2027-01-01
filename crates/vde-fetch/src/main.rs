@@ -14,7 +14,6 @@ mod prefs;
 #[cfg(test)]
 mod real;
 mod remembered;
-mod sqlite;
 #[cfg(test)]
 mod tests;
 mod tree;

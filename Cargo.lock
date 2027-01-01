@@ -3632,6 +3632,7 @@ dependencies = [
  "vde-picture",
  "vde-programs",
  "vde-secrets-client",
+ "vde-sqlite",
  "vde-status",
  "vde-toolkit",
  "vde-words",
@@ -3705,6 +3706,7 @@ dependencies = [
  "vde-picture",
  "vde-programs",
  "vde-shares",
+ "vde-sqlite",
  "vde-status",
  "vde-toolkit",
  "vde-words",
@@ -4262,6 +4264,13 @@ dependencies = [
  "vde-words",
  "vde-words-build",
  "vde-work",
+]
+
+[[package]]
+name = "vde-sqlite"
+version = "0.1.0"
+dependencies = [
+ "thiserror 2.0.30",
 ]
 
 [[package]]

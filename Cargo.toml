@@ -69,6 +69,7 @@ members = [
     "crates/vde-shot",
     "crates/vde-settings",
     "crates/vde-space",
+    "crates/vde-sqlite",
     "crates/vde-status",
     "crates/vde-stream",
     "crates/vde-sums",
@@ -263,6 +264,7 @@ vde-search = { version = "0.1.0", path = "crates/vde-search" }
 vde-seat = { version = "0.1.0", path = "crates/vde-seat" }
 vde-secrets-client = { version = "0.1.0", path = "crates/vde-secrets-client" }
 vde-shares = { version = "0.1.0", path = "crates/vde-shares" }
+vde-sqlite = { version = "0.1.0", path = "crates/vde-sqlite" }
 vde-status = { version = "0.1.0", path = "crates/vde-status" }
 vde-stream = { version = "0.1.0", path = "crates/vde-stream" }
 vde-sums = { version = "0.1.0", path = "crates/vde-sums" }

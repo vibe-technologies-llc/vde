@@ -4,8 +4,7 @@ use std::{
 };
 
 use vde_fetching::{Cookie, Secret};
-
-use crate::sqlite::{Database, Table, Unreadable};
+use vde_sqlite::{Database, Table, Unreadable};
 
 const FIREFOX: &str = "Firefox";
 const TABLE: &str = "moz_cookies";

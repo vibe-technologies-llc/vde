@@ -632,8 +632,12 @@ empty and next to none is a control, so that programs are still refused.
 **What is told about a file is read on another thread**, such as what a camera wrote into a picture (`vde-picture`) or how
 long a film is (`media.rs` of `vde-files`). Files are not trusted: these readers take only as many parts and bytes as they
 are set to, follow no place that lies outside the file, and leave out what they cannot make out. Which package put a program
-where it is, and its version, is read from the databases of pacman and dpkg and the folders of Flatpak (`origin.rs` of
-`vde-files`), so that no package manager is started.
+where it is, and its version, is read from the databases of pacman, dpkg and RPM and the folders of Flatpak and Snap (`origin.rs`
+of `vde-files`), so that no package manager is started. That of RPM is SQLite and far too large to load for one file, so
+`vde-sqlite` reads only the pages that are asked for: the index of file names, and of each package that has one of that name its
+header, in which the whole path is compared (`rpm.rs`). The older forms of it, ndb and Berkeley DB, are not read. A program of a
+Snap is known by its entry or by the folder it lies in, before any package is asked, since `/snap/bin` only leads to `snap`
+itself; its version is what the snap says of itself.
 
 **An archive is taken to be hostile** (`vde-packing`). Its names are cut into parts and any that would leave the folder refuse
 the whole archive. Everything is written below a descriptor of a new folder, with `openat2` that follows no link and goes no
@@ -682,7 +686,7 @@ waits is dropped with the dialog. The keyring is asked on a thread of its own, a
 says once when a download is done or has failed unless somebody looks at the list, puts what ends within a second into one notification, and goes on without a window as an `Ongoing` of the
 taskbar when it is closed with "Keep downloading". A second start hands its links to the first. A row is dragged with `shuffled` inside the list it can be selected in: the window moves it
 at once and tells the engine where it ended up when it is let go. Sign-ins lie in the keyring by host, marked as those of this program. The cookies of
-Firefox are read from its database and the log beside it (`sqlite.rs`) without opening either for writing, only for the host that
+Firefox are read from its database and the log beside it (`vde-sqlite`) without opening either for writing, only for the host that
 asked and only when they are chosen. It opens `magnet:` links, torrents and Metalink files, but any other program that does goes before it until somebody chooses,
 which the settings let them do under the default apps. Who turns it on is offered what they copy as well: `vde-clipboard`, which hears of every copy anyway,
 begins `vde-fetch --offer` for a link that ends like a file, and that process shows the notification and lives as long as it is there. `real.rs` tries the window with the real engine against a
@@ -1616,6 +1620,8 @@ vde-drives            drives and their parts through UDisks: made, resized, lock
 vde-status            sound and how it is played, network, Bluetooth, battery and missed notifications, as they change
 vde-search            what the start menu and the search find beside programs: sums, settings, files, commands, ways to leave
 vde-sums              a sum as a person types it, with units, reckoned exactly where it can be; no drawing
+vde-sqlite            SQLite databases of other programs read, never written: a table whole, or a row and what an index has of a text;
+                      for the cookies of Firefox in vde-fetch and the packages of RPM in vde-files
 vde-fetching          downloads over HTTP and BitTorrent: queued, split over connections and mirrors, gone on with after a crash; no window
 vde-words             the language that is spoken, its numbers and plurals, and the words crates share
   └── vde-words-build     Fluent catalogues turned into functions while a crate is built

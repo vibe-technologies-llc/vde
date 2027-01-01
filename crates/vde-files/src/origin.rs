@@ -5,6 +5,9 @@ use std::{
 };
 
 use vde_programs::{found, is_an_app_id, of_data, said_in};
+use vde_sqlite::Database;
+
+use crate::rpm;
 
 const MOST_OF_AN_ENTRY: u64 = 64 << 10;
 const MOST_OF_A_LIST: u64 = 64 << 20;
@@ -13,6 +16,7 @@ const MOST_OF_A_LIST: u64 = 64 << 20;
 pub enum From {
     Package(String),
     Flatpak(Option<String>),
+    Snap,
     AppImage,
 }
 
@@ -26,7 +30,9 @@ pub struct Program {
 pub struct Installed {
     pub pacman: PathBuf,
     pub dpkg: PathBuf,
+    pub rpms: Vec<PathBuf>,
     pub flatpaks: Vec<PathBuf>,
+    pub snaps: Vec<PathBuf>,
 }
 
 impl Installed {
@@ -36,10 +42,14 @@ impl Installed {
         Self {
             pacman: PathBuf::from("/var/lib/pacman/local"),
             dpkg: PathBuf::from("/var/lib/dpkg"),
+            rpms: ["/usr/lib/sysimage/rpm", "/var/lib/rpm"]
+                .map(|folder| Path::new(folder).join("rpmdb.sqlite"))
+                .to_vec(),
             flatpaks: own
                 .into_iter()
                 .chain([PathBuf::from("/var/lib/flatpak")])
                 .collect(),
+            snaps: ["/snap", "/var/lib/snapd/snap"].map(PathBuf::from).to_vec(),
         }
     }
 
@@ -59,7 +69,7 @@ impl Installed {
 
         let is_a_program = is_run && (start.starts_with(b"\x7fELF") || start.starts_with(b"#!"));
 
-        is_a_program.then(|| self.packaged(path))?
+        is_a_program.then(|| self.in_a_snap(path).or_else(|| self.packaged(path)))?
     }
 
     fn of_an_entry(&self, path: &Path) -> Option<Program> {
@@ -68,6 +78,10 @@ impl Installed {
 
         if let Some(id) = said.get("X-Flatpak") {
             return self.flatpak(id);
+        }
+
+        if let Some(name) = said.get("X-SnapInstanceName") {
+            return self.snap(name);
         }
 
         if let Some(version) = said.get("X-AppImage-Version") {
@@ -92,15 +106,58 @@ impl Installed {
     }
 
     fn packaged(&self, path: &Path) -> Option<Program> {
-        let mut places = vec![path.to_path_buf()];
+        let places = places_of(path);
 
-        if let Ok(real) = fs::canonicalize(path)
-            && real != path
-        {
-            places.push(real);
+        self.of_pacman(&places)
+            .or_else(|| self.of_dpkg(&places))
+            .or_else(|| self.of_rpm(&places))
+    }
+
+    fn of_rpm(&self, places: &[PathBuf]) -> Option<Program> {
+        let database = self.rpms.iter().find(|database| database.is_file())?;
+        let owner = rpm::owner(&Database::open_by_pages(database).ok()?, places)?;
+
+        Some(Program {
+            version: Some(owner.version),
+            from: From::Package(owner.name),
+        })
+    }
+
+    fn in_a_snap(&self, path: &Path) -> Option<Program> {
+        places_of(path).iter().find_map(|place| {
+            let mut parts = self
+                .snaps
+                .iter()
+                .find_map(|root| place.strip_prefix(root).ok())?
+                .components()
+                .map(|part| part.as_os_str().to_str());
+
+            let first = parts.next()??;
+            let below = parts.next()?;
+
+            if first == "bin" {
+                self.snap(below?.split('.').next()?)
+            } else {
+                self.snap(first)
+            }
+        })
+    }
+
+    fn snap(&self, name: &str) -> Option<Program> {
+        if !is_a_snap_name(name) {
+            return None;
         }
 
-        self.of_pacman(&places).or_else(|| self.of_dpkg(&places))
+        let version = self.snaps.iter().find_map(|root| {
+            let about = root.join(name).join("current/meta/snap.yaml");
+
+            version_in_the_yaml(&read_at_most(&about, MOST_OF_A_LIST)?)
+        });
+
+        Some(Program {
+            version,
+            from: From::Snap,
+        })
     }
 
     fn of_pacman(&self, places: &[PathBuf]) -> Option<Program> {
@@ -194,6 +251,47 @@ impl Installed {
     }
 }
 
+fn places_of(path: &Path) -> Vec<PathBuf> {
+    let mut places = vec![path.to_path_buf()];
+
+    if let Ok(real) = fs::canonicalize(path)
+        && real != path
+    {
+        places.push(real);
+    }
+
+    places
+}
+
+fn is_a_snap_name(name: &str) -> bool {
+    let (snap, instance) = name
+        .split_once('_')
+        .map_or((name, None), |(snap, instance)| (snap, Some(instance)));
+    let is_made_of = |part: &str, also: &[u8]| {
+        !part.is_empty()
+            && part.bytes().all(|byte| {
+                byte.is_ascii_lowercase() || byte.is_ascii_digit() || also.contains(&byte)
+            })
+    };
+
+    is_made_of(snap, b"-") && instance.is_none_or(|instance| is_made_of(instance, b""))
+}
+
+fn version_in_the_yaml(yaml: &str) -> Option<String> {
+    let said = yaml
+        .lines()
+        .find_map(|line| line.strip_prefix("version:"))?
+        .trim();
+    let quoted = |mark| said.strip_prefix(mark)?.split(mark).next();
+
+    let version = quoted('"')
+        .or_else(|| quoted('\''))
+        .or_else(|| said.split(" #").next())?
+        .trim();
+
+    (!version.is_empty() && !version.starts_with('#')).then(|| version.to_owned())
+}
+
 fn start_of(path: &Path) -> Option<Vec<u8>> {
     let (file, _) = vde_picture::opened(path).ok()?;
     let mut start = Vec::new();
@@ -267,7 +365,8 @@ mod tests {
         process,
     };
 
-    use super::{From, Installed, Program, newest_release};
+    use super::{From, Installed, Program, newest_release, version_in_the_yaml};
+    use crate::rpm::tests::{DATABASE, LOG};
 
     struct Machine(PathBuf);
 
@@ -291,7 +390,9 @@ mod tests {
             Installed {
                 pacman: self.0.join("pacman"),
                 dpkg: self.0.join("dpkg"),
+                rpms: vec![self.0.join("rpm/rpmdb.sqlite")],
                 flatpaks: vec![self.0.join("flatpak")],
+                snaps: vec![self.0.join("snap"), self.0.join("snapd/snap")],
             }
         }
 
@@ -430,6 +531,126 @@ mod tests {
                 from: From::AppImage
             })
         );
+    }
+
+    fn of_a_snap(version: &str) -> Option<Program> {
+        Some(Program {
+            version: Some(version.to_owned()),
+            from: From::Snap,
+        })
+    }
+
+    #[test]
+    fn a_program_is_known_by_the_package_of_rpm_that_put_it_there() {
+        let machine = Machine::new("rpm");
+        let entry = machine.put("shell.desktop", "[Desktop Entry]\nExec=/usr/bin/sh\n");
+
+        machine.put("rpm/rpmdb.sqlite", DATABASE);
+        machine.put("rpm/rpmdb.sqlite-wal", LOG);
+
+        assert_eq!(
+            machine.program(Path::new("/usr/bin/sh")),
+            package("shell", "5.3-3.fc44")
+        );
+        assert_eq!(machine.program(&entry), package("shell", "5.3-3.fc44"));
+    }
+
+    #[test]
+    fn an_entry_of_a_snap_tells_the_version_the_snap_says_of_itself() {
+        let machine = Machine::new("snap-entries");
+        let entry = |name: &str, snap: &str| {
+            machine.put(
+                name,
+                format!("[Desktop Entry]\nExec=x\nX-SnapInstanceName={snap}\n"),
+            )
+        };
+
+        machine.put(
+            "snap/draw/current/meta/snap.yaml",
+            "name: draw\napps:\n  draw:\n    version: 1\nversion: '3.2'\n",
+        );
+        machine.put(
+            "snapd/snap/ruler_two/current/meta/snap.yaml",
+            "version: 2026.1 # of this year\n",
+        );
+
+        assert_eq!(
+            machine.program(&entry("draw.desktop", "draw")),
+            of_a_snap("3.2")
+        );
+        assert_eq!(
+            machine.program(&entry("ruler.desktop", "ruler_two")),
+            of_a_snap("2026.1")
+        );
+        assert_eq!(
+            machine.program(&entry("gone.desktop", "gone")),
+            Some(Program {
+                version: None,
+                from: From::Snap
+            })
+        );
+
+        for wrong in ["..", "../draw", "draw/../draw", "", "Draw", "draw_", "a.b"] {
+            assert_eq!(
+                machine.program(&entry("wrong.desktop", wrong)),
+                None,
+                "{wrong}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_program_below_the_folder_of_snaps_is_of_the_snap_whose_folder_it_is_in() {
+        let machine = Machine::new("snap-paths");
+        let elf = b"\x7fELF and more";
+
+        let inside = machine.put("snap/draw/7/usr/bin/draw", elf);
+        let snapd = machine.put("usr/bin/snap", elf);
+        let older = machine.put("snapd/snap/ruler/current/bin/ruler", elf);
+        let plain = machine.0.join("snap/bin/draw");
+        let of_an_app = machine.0.join("snap/bin/draw.paint");
+        let own = machine.0.join("mine");
+
+        fs::create_dir_all(plain.parent().unwrap()).unwrap();
+        symlink(&snapd, &plain).unwrap();
+        symlink(&snapd, &of_an_app).unwrap();
+        symlink(&inside, &own).unwrap();
+        machine.packaged_by_pacman("snapd", "2.70-1", &[&snapd]);
+        machine.put("snap/draw/current/meta/snap.yaml", "version: \"3.2\"\n");
+
+        for path in [&inside, &plain, &of_an_app, &own] {
+            assert_eq!(
+                machine.program(path),
+                of_a_snap("3.2"),
+                "{}",
+                path.display()
+            );
+        }
+
+        assert_eq!(
+            machine.program(&older),
+            Some(Program {
+                version: None,
+                from: From::Snap
+            })
+        );
+        assert_eq!(machine.program(&snapd), package("snapd", "2.70-1"));
+    }
+
+    #[test]
+    fn the_version_of_a_snap_is_the_line_at_the_top_quoted_or_not() {
+        for (yaml, version) in [
+            ("version: 1.2\n", Some("1.2")),
+            ("version: '1.2'\n", Some("1.2")),
+            ("version: \"1.2 beta\" # said\n", Some("1.2 beta")),
+            ("  version: 1.2\n", None),
+            ("version:\n", None),
+            ("version: ''\n", None),
+            ("version: # none\n", None),
+            ("name: draw\n", None),
+        ] {
+            assert_eq!(version_in_the_yaml(yaml).as_deref(), version, "{yaml}");
+        }
     }
 
     #[test]

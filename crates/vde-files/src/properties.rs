@@ -905,6 +905,7 @@ impl Told<'_> {
                 From::Package(name) => words::properties_from_package(name),
                 From::Flatpak(Some(remote)) => words::properties_from_flatpak(remote),
                 From::Flatpak(None) => words::properties_flatpak().to_owned(),
+                From::Snap => words::properties_snap().to_owned(),
                 From::AppImage => words::properties_appimage().to_owned(),
             };
 
@@ -1472,6 +1473,23 @@ mod tests {
         assert_eq!(row(&details, "Lens"), None);
         assert!(details.contains(&"File".to_owned()));
         assert_eq!(row(&details, "Drive:"), None);
+    }
+
+    #[test]
+    fn the_entry_of_a_snap_says_that_it_comes_from_snap() {
+        let scratch = Scratch::new("snap");
+        let entry = scratch.file(
+            "draw.desktop",
+            "[Desktop Entry]\nType=Application\nExec=x\nX-SnapInstanceName=vde-test-draw\n",
+            0o644,
+        );
+
+        let mut files = told_about(&scratch.0, &[entry], &["application/x-desktop"]);
+
+        let details = tab(&mut files, Tab::Details);
+
+        assert_eq!(row(&details, "Source"), Some("Source: Snap"));
+        assert_eq!(row(&details, "Version"), None);
     }
 
     #[test]

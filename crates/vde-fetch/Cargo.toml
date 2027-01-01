@@ -17,6 +17,7 @@ vde-fetching.workspace = true
 vde-picture.workspace = true
 vde-programs.workspace = true
 vde-secrets-client.workspace = true
+vde-sqlite.workspace = true
 vde-status.workspace = true
 vde-toolkit.workspace = true
 vde-words.workspace = true

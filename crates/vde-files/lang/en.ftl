@@ -370,6 +370,7 @@ properties-from-package = Package { $name }
 properties-from-flatpak = Flatpak, from { $remote }
 properties-flatpak = Flatpak
 properties-appimage = AppImage
+properties-snap = Snap
 properties-last-opened = Last opened
 properties-size-on-drive = Size on disk
 properties-free-on-it = Free space

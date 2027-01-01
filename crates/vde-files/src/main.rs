@@ -32,6 +32,7 @@ mod plugged;
 mod previews;
 mod properties;
 mod renaming;
+mod rpm;
 mod running;
 mod seen;
 mod shares;
