@@ -21,6 +21,7 @@ pub struct Taken {
 
 pub enum Event {
     GivenUp { device: DeviceId },
+    NotGivenBack { device: DeviceId, error: Error },
     Gone { device: DeviceId },
     Back { device: DeviceId, fd: Rc<Outer> },
 }

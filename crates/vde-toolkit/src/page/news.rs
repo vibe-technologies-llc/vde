@@ -901,7 +901,7 @@ impl<M: Clone> Pen<'_, '_, M> {
         self.on.border(rect, paper.edge, radius, thin);
 
         let (around, apart) = (self.on.of(12.0), self.on.of(9.0));
-        let (side, told) = (self.on.of(16.0), self.on.of(34.0));
+        let (side, told) = (self.on.of(16.0), self.on.of(38.0));
 
         let sign = Rect {
             x: rect.x + around,
