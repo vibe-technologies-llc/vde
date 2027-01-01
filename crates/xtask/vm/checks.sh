@@ -32,6 +32,14 @@ is_shown_by() {
     grep -q "allocated by = $1" /sys/kernel/debug/dri/0/state
 }
 
+has_told_the_tip() {
+    dmesg | grep -q "virtio_gpu_cursor_plane_update.*update, handle [1-9][0-9]*, .*hot 5,3"
+}
+
+logs_what_drivers_do() {
+    echo "$1" > /sys/module/drm/parameters/debug
+}
+
 is_dark() {
     ! grep -q "active=1" "/sys/kernel/debug/dri/$1/state"
 }
@@ -214,8 +222,11 @@ open_a_window
 check "another is shown after that program is killed" has_shown_its_window
 echo "vm: press letter"
 check "the program hears a key" has_heard "key 30"
+logs_what_drivers_do 1
 echo "vm: press mouse"
 check "the program hears a click" has_heard "button 272"
+check "the pointer is on its plane, its tip told to the host" has_told_the_tip
+logs_what_drivers_do 0
 kill -KILL "$window"
 wait "$window" 2> /dev/null
 open_a_window gpu

@@ -61,7 +61,6 @@ the settings say so. For one in a sandbox it is a wall.
 - [M] A headset for virtual reality lent to a program by `drm-lease-v1`.
 - [S] The stick of a laptop's keyboard, which scrolls while the middle button is held, felt on a real one.
 - [S] `vde-toolkit`: a page that coasts stopped by fingers that rest on the touchpad, which the compositor tells by `zwp_pointer_gesture_hold_v1`.
-- [S] The pointer's plane used in virtual machines too, which want to know where its tip is.
 - [S] `vde-toolkit`: a tab pulled off its window by a finger, which stays where it was now, as a finger cannot start that drag.
 - [S] Tabs dragged out of Files, the editor, Firefox and Chromium tried in a real session, on a scaled screen and on two screens.
 
@@ -87,6 +86,9 @@ the settings say so. For one in a sandbox it is a wall.
   keeps its plane over it, that flips at once go on after the first, and how it looks beside the shader's.
 - [S] Variable refresh without a flicker as the pace changes, seen on real screens.
 - [S] Pictures shown without waiting for the beat, seen with games on real screens. The virtual machine has no such flips.
+- [S] The pointer of a virtual machine seen in its window (`cargo xtask vm`, and VMware, VirtualBox and QXL): that it
+  lies at the host's pointer with its tip right, also when larger, animated and on a turned screen, with a mouse that is
+  grabbed as with a tablet, and that none is left behind or doubled where it is drawn with the rest.
 - [S] A program's picture on the plane above the rest seen on AMD, Intel and NVIDIA cards: that it goes there and
   comes back without a flicker or a hole, that `zpos` tells the truth, and which cards take one that is scaled.
 - [S] Latency and missed beats measured on real hardware with `VDE_MEASURES`, among them frames in which only the

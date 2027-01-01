@@ -61,6 +61,14 @@ pub struct Picture {
 }
 
 impl Picture {
+    pub(crate) fn made(node: &Rc<Node>, handle: framebuffer::Handle, laid_as: LaidAs) -> Self {
+        Self {
+            handle,
+            laid_as,
+            node: Rc::clone(node),
+        }
+    }
+
     pub(crate) fn of(node: &Rc<Node>, buffer: &DmaBuf, takes_modifiers: bool) -> Result<Self> {
         Self::of_format(node, buffer, buffer.format, takes_modifiers)
     }
@@ -112,11 +120,7 @@ impl Picture {
 
         node.close_buffer(held).map_err(refused)?;
 
-        Ok(Self {
-            handle: made.map_err(refused)?,
-            laid_as,
-            node: Rc::clone(node),
-        })
+        Ok(Self::made(node, made.map_err(refused)?, laid_as))
     }
 }
 

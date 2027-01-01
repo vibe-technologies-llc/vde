@@ -18,6 +18,7 @@ use crate::{
     node::{HEIGHT, NOTHING, Node, Properties},
     picture::{LaidAs, Picture},
     pipeline::{Chain, PIPELINE, Pipeline},
+    written::Written,
 };
 
 const METADATA: &str = "HDR_OUTPUT_METADATA";
@@ -29,6 +30,7 @@ const TEN_BITS: u64 = 10;
 const BITS_OF_A_COLOUR: &str = "max bpc";
 const TABLE: &str = "GAMMA_LUT";
 const CHANGED: &str = "FB_DAMAGE_CLIPS";
+const TIP_OF_THE_POINTER: [&str; 2] = ["HOTSPOT_X", "HOTSPOT_Y"];
 const LIT: u64 = 1;
 const WHOLE_LINK: u64 = 0;
 const UPRIGHT: u64 = 1;
@@ -82,6 +84,7 @@ pub enum Pointing<'a> {
     At {
         laid: Laid<'a>,
         origin: Point,
+        tip: Point,
     },
 }
 
@@ -299,6 +302,14 @@ impl Output {
         self.pointer.as_ref().map(|pointer| pointer.size)
     }
 
+    pub fn pointer_takes_a_tip(&self) -> bool {
+        self.pointer.as_ref().is_some_and(|pointer| {
+            TIP_OF_THE_POINTER
+                .iter()
+                .all(|name| pointer.told.knows(name))
+        })
+    }
+
     pub fn modifiers_of_a_pointer(&self) -> Vec<u64> {
         self.pointer
             .as_ref()
@@ -313,6 +324,10 @@ impl Output {
             .is_some_and(|pointer| pointer.layouts.is_some());
 
         Picture::of(&self.node, buffer, takes_modifiers)
+    }
+
+    pub fn picture_written_for_a_pointer(&self, size: Size) -> Result<Written> {
+        Written::of(&self.node, size)
     }
 
     pub fn can_glow(&self) -> bool {
@@ -614,7 +629,7 @@ impl Output {
                 take_off(&pointer.told, &mut request)?;
             }
 
-            (Some(pointer), Pointing::At { laid, origin }) => {
+            (Some(pointer), Pointing::At { laid, origin, tip }) => {
                 let area = Rect {
                     origin,
                     size: pointer.size,
@@ -625,6 +640,9 @@ impl Output {
                     &mut request,
                     &[("alpha", WHOLLY_OPAQUE), ("rotation", UPRIGHT)],
                 );
+                pointer
+                    .told
+                    .set_if_known(&mut request, &told_of_the_tip(tip));
             }
 
             (None, _) | (_, Pointing::AsBefore) => {}
@@ -790,6 +808,13 @@ impl LaidAcross {
         self.laid_as = laid.picture.laid_as;
         self.pipeline = laid.pipeline.cloned();
     }
+}
+
+fn told_of_the_tip(tip: Point) -> [(&'static str, u64); 2] {
+    let [across, down] = TIP_OF_THE_POINTER;
+    let signed = |length: i32| i64::from(length) as u64;
+
+    [(across, signed(tip.x)), (down, signed(tip.y))]
 }
 
 fn told_already(bright: Option<&Bright>, glow: Option<&Glow>) -> bool {

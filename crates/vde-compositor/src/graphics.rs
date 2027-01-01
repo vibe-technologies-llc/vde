@@ -1579,6 +1579,7 @@ impl Graphics {
             exactly_at: [x, y],
             look,
             larger_by,
+            is_where_the_input_said,
             ..
         } = shell.pointer()?;
         let screen = shell.area_of(&monitor.stage.of)?;
@@ -1641,6 +1642,7 @@ impl Graphics {
             number,
             area,
             tip,
+            is_where_the_input_said,
             seen,
             picture,
             colours,

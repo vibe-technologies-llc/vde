@@ -367,6 +367,67 @@ fn a_program_puts_the_pointer_elsewhere_only_within_itself() {
     assert_eq!(game.place(), [340.0, 250.0]);
 }
 
+fn is_where_the_input_said(game: &Game) -> bool {
+    game.desk.shell.pointer().unwrap().is_where_the_input_said
+}
+
+#[test]
+fn a_pointer_a_program_put_elsewhere_is_not_where_the_input_said_until_it_speaks_again() {
+    let mut game = game();
+
+    let warp: WpPointerWarpV1 = game.program.global();
+
+    assert!(is_where_the_input_said(&game));
+
+    warp.warp_pointer(&game.pane.surface, &game.pointer, 40.0, 50.0, 0);
+    game.desk.talk(&mut game.program);
+
+    assert!(!is_where_the_input_said(&game));
+
+    game.desk.point_at(500, 400);
+
+    assert!(is_where_the_input_said(&game));
+}
+
+#[test]
+fn a_pointer_that_another_input_moves_is_not_where_the_input_said() {
+    let mut game = game();
+
+    let mut driver = game.desk.enter();
+
+    let manager: ZwlrVirtualPointerManagerV1 = driver.global();
+    let pointer = manager.create_virtual_pointer(None, &driver.handle, ());
+
+    pointer.motion(1, 12.5, -4.0);
+    pointer.frame();
+    game.desk.talk(&mut driver);
+
+    assert!(!is_where_the_input_said(&game));
+
+    game.moves(1.0, 1.0);
+
+    assert!(is_where_the_input_said(&game));
+}
+
+#[test]
+fn a_pointer_that_a_lock_holds_is_not_where_an_input_that_names_places_says() {
+    let mut game = game();
+
+    let _lock = game.holds.lock_pointer(
+        &game.pane.surface,
+        &game.pointer,
+        None,
+        Lifetime::Persistent,
+        &game.program.handle,
+        (),
+    );
+
+    game.desk.talk(&mut game.program);
+    game.desk.point_at(600, 450);
+
+    assert!(!is_where_the_input_said(&game));
+}
+
 #[test]
 fn a_program_names_the_shape_of_the_pointer_while_it_is_pointed_at() {
     let mut game = game();

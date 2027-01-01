@@ -11,6 +11,7 @@ mod pipeline;
 mod readback;
 mod stacking;
 mod timeline;
+mod written;
 
 pub use drm::control::crtc::Handle as Crtc;
 
@@ -22,4 +23,5 @@ pub use crate::{
     picture::Picture,
     pipeline::Pipeline,
     timeline::{Timeline, Timelines},
+    written::Written,
 };

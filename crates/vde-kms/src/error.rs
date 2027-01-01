@@ -42,6 +42,12 @@ pub enum Error {
         #[source]
         source: io::Error,
     },
+    #[error("{} did not take what was written into a picture", path.display())]
+    Writing {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
     #[error("{} refused what was to be shown", path.display())]
     Commit {
         path: PathBuf,

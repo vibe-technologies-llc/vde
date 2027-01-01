@@ -192,6 +192,9 @@ impl Card {
                 })?;
         }
 
+        let _ = self
+            .node
+            .set_client_capability(ClientCapability::CursorPlaneHotspot, true);
         let _ = drm_ffi::set_capability(self.node.as_fd(), PLANES_CHANGE_COLOURS, true);
 
         self.found_outputs(chosen)

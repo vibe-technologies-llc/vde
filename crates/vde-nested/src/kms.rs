@@ -35,6 +35,8 @@ pub enum Error {
     NoPlaneAbove,
     #[error("a window does not change colours")]
     NoPipeline,
+    #[error("a window does not show the pointer")]
+    NoPointer,
     #[error("a window shows nothing before the desktop is ready for it")]
     NeverAtOnce,
 }
@@ -49,6 +51,8 @@ pub struct Found {
 pub struct Picture(WlBuffer);
 
 pub enum Pipeline {}
+
+pub enum Written {}
 
 #[derive(Clone, Copy)]
 pub struct Laid<'a> {
@@ -66,6 +70,7 @@ pub enum Pointing<'a> {
     At {
         laid: Laid<'a>,
         origin: Point,
+        tip: Point,
     },
 }
 
@@ -98,6 +103,16 @@ pub struct Output {
     place: usize,
     is_lit: bool,
     outer: Rc<Outer>,
+}
+
+impl Written {
+    pub const fn picture(&self) -> &Picture {
+        match *self {}
+    }
+
+    pub const fn write(&mut self, _: &[u8]) -> Result<()> {
+        match *self {}
+    }
 }
 
 impl Error {
@@ -291,6 +306,14 @@ impl Output {
 
     pub const fn largest_pointer(&self) -> Option<Size> {
         None
+    }
+
+    pub const fn pointer_takes_a_tip(&self) -> bool {
+        false
+    }
+
+    pub const fn picture_written_for_a_pointer(&self, _: Size) -> Result<Written> {
+        Err(Error::NoPointer)
     }
 
     pub fn modifiers_of_a_pointer(&self) -> Vec<u64> {

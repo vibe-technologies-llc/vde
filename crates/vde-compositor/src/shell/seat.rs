@@ -62,6 +62,7 @@ pub enum Look {
 pub struct Pointer {
     pub at: Point,
     pub exactly_at: [f64; 2],
+    pub is_where_the_input_said: bool,
     pub look: Look,
     pub larger_by: f64,
 }
@@ -169,6 +170,7 @@ pub struct Seat {
     buttons: Vec<u16>,
     place: Option<(f64, f64)>,
     pointed_to: Option<(f64, f64)>,
+    said_by_the_input: Option<(f64, f64)>,
     pub(super) look: Look,
     pub(super) grab: Option<Grab>,
     pub line: Option<(WindowId, Lines)>,
@@ -203,6 +205,12 @@ impl Seat {
 
     pub const fn put(&mut self, place: (f64, f64)) {
         self.place = Some(place);
+    }
+
+    fn is_where_the_input_said(&self) -> bool {
+        let pixel = |(x, y): (f64, f64)| (x.floor(), y.floor());
+
+        self.place.map(pixel) == self.said_by_the_input.map(pixel)
     }
 
     pub fn is_held_by_hand(&mut self) {
@@ -240,6 +248,7 @@ impl Seat {
             buttons: Vec::new(),
             place: None,
             pointed_to: None,
+            said_by_the_input: None,
             look: Look::ARROW,
             grab: None,
             line: None,
@@ -266,6 +275,13 @@ pub(super) fn sealed(text: &[u8]) -> io::Result<File> {
         SealFlags::SHRINK | SealFlags::GROW | SealFlags::WRITE | SealFlags::SEAL,
     )?;
     Ok(keymap)
+}
+
+fn place_in(area: Rect, (across, down): (f64, f64)) -> (f64, f64) {
+    (
+        f64::from(area.origin.x) + across * f64::from(area.size.width),
+        f64::from(area.origin.y) + down * f64::from(area.size.height),
+    )
 }
 
 const fn source_of(by: Drives) -> AxisSource {
@@ -399,17 +415,24 @@ impl Shell {
 
             Input::Button { code, is_pressed } => self.click(code, is_pressed, time),
 
-            Input::Moved { right, down, bare } => self.move_by((right, down), bare, at),
+            Input::Moved { right, down, bare } => {
+                self.move_by((right, down), bare, at);
+                self.the_input_said(self.seat.place);
+            }
 
             Input::PointedAt { across, down } => {
                 if let Some(whole) = self.whole_desk() {
-                    self.point_at_absolute(whole, (across, down), time);
+                    let place = place_in(whole, (across, down));
+
+                    self.point_at_the_place(place, time);
+                    self.the_input_said(Some(place));
                 }
             }
 
             Input::PointedInAWindow(place) => {
                 if let Some(place) = self.placed_from_a_window(place) {
                     self.point_at_the_place(place, time);
+                    self.the_input_said(Some(place));
                 }
             }
 
@@ -501,13 +524,15 @@ impl Shell {
         }
     }
 
-    pub(super) fn point_at_absolute(&mut self, area: Rect, (across, down): (f64, f64), time: u32) {
-        let place = (
-            f64::from(area.origin.x) + across * f64::from(area.size.width),
-            f64::from(area.origin.y) + down * f64::from(area.size.height),
-        );
+    pub(super) fn point_at_absolute(&mut self, area: Rect, at: (f64, f64), time: u32) {
+        self.point_at_the_place(place_in(area, at), time);
+    }
 
-        self.point_at_the_place(place, time);
+    fn the_input_said(&mut self, place: Option<(f64, f64)>) {
+        let was_there = self.seat.is_where_the_input_said();
+
+        self.seat.said_by_the_input = place;
+        self.has_the_pointer_moved |= self.seat.is_where_the_input_said() != was_there;
     }
 
     pub(super) fn point_at_the_place(&mut self, place: (f64, f64), time: u32) {
@@ -547,6 +572,7 @@ impl Shell {
                 y: y as i32,
             },
             exactly_at: [x, y],
+            is_where_the_input_said: self.seat.is_where_the_input_said(),
             look: if self.seat.is_hidden || self.is_sent_elsewhere() {
                 Look::Nothing
             } else if self.is_hidden_by_who_may_not_lock_it() {

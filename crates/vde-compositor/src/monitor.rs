@@ -1191,7 +1191,7 @@ impl Monitor {
         match (&self.above, pointed) {
             _ if self.glass.is_some() => false,
             (Some(_), None) => true,
-            (Some(above), Some(pointed)) => above.has_room_for(pointed),
+            (Some(above), Some(pointed)) => above.takes(pointed),
             (None, _) => false,
         }
     }

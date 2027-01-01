@@ -2389,6 +2389,20 @@ keys from the keyboard.
   is told. A card that refuses that has it drawn with the rest. A program's new picture, surface or shape for it counts as a
   move, so no screen is gone through anew, and a new surface is told its screen and scale on its own; a frame in which only the plane changes still answers the cursor's frame callbacks, and
   a screen whose picture has the pointer drawn into it is drawn anew before the pointer goes back onto its plane.
+- **A virtual machine's card is told where the pointer's tip is.** `virtio_gpu`, `vmwgfx`, `qxl` and `vboxvideo` hide the
+  pointer's plane until a program says it knows `DRM_CLIENT_CAP_CURSOR_PLANE_HOTSPOT`, which `vde-kms` does; other cards
+  refuse that and nothing changes on them. Their plane has `HOTSPOT_X` and `HOTSPOT_Y`, which are set with picture and
+  place, turned as the picture is on a turned screen. Where there are such properties:
+  - The host may draw the picture at its own pointer and not where the plane was put. So the plane is used only while the
+    pointer is in the pixel the person's own input last named (`is_where_the_input_said`). Where a program locked or
+    confined it or warped it, where it came back from another computer, and where another input moves it (a virtual
+    pointer, control from afar, a pen), it is drawn with the rest until that input speaks again. Mutter and KWin leave it
+    on the plane then; VDE does not, as the person would see it where it is not.
+  - The picture is written into a dumb buffer (`Written`). The host copies the picture from one of those and from no buffer
+    the GPU drew, which it shows as nothing at all. So it is drawn into memory that is read back, which waits for the GPU
+    for a picture of that size each time the pointer changes its look.
+  - A new tip is drawn as a new picture. `virtio_gpu` tells the host of the tip only when the plane's buffer is another.
+  - A tip that lies outside the room of the plane is drawn with the rest.
 - **What was shown when comes from the kernel's page flip**, never from a guess. It is told to clients over
   `presentation-time`.
 - **Variable refresh** is for games unless the screen or a rule says otherwise: a browser that fills the screen would make a lit screen flicker for nothing.
