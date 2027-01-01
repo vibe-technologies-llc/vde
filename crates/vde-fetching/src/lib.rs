@@ -1,14 +1,21 @@
 mod address;
 mod checksum;
 mod details;
+mod disk;
 mod engine;
 mod fetcher;
+mod haul;
+mod http;
 mod limits;
+mod list;
 mod names;
 mod order;
+mod parts;
+mod progress;
 mod setup;
 mod snapshot;
 mod source;
+mod throttle;
 mod torrent;
 mod trouble;
 

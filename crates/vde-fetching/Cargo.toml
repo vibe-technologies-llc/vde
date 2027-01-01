@@ -3,6 +3,7 @@ name = "vde-fetching"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+autotests = false
 
 [lib]
 doctest = false
@@ -31,6 +32,10 @@ tokio.workspace = true
 tracing.workspace = true
 unicode-normalization.workspace = true
 zeroize.workspace = true
+
+[[test]]
+name = "suite"
+path = "tests/suite.rs"
 
 [lints]
 workspace = true

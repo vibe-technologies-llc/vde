@@ -175,6 +175,14 @@ impl Link {
     }
 }
 
+impl Link {
+    pub(crate) fn trusted_mirrors(&self) -> impl Iterator<Item = &Address> {
+        self.mirrors.iter().filter(|mirror| {
+            mirror.is_secure() || !self.address.is_secure() || self.checksum.is_some()
+        })
+    }
+}
+
 impl Magnet {
     fn read(text: &str) -> Option<Self> {
         let (_, query) = text.split_once('?')?;

@@ -175,7 +175,9 @@ fn from_hex(text: &str) -> Result<Vec<u8>, NotAChecksum> {
     }
 
     Ok(digits
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .filter_map(|pair| u8::try_from(pair[0] * 16 + pair[1]).ok())
         .collect())
 }

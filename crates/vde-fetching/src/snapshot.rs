@@ -26,7 +26,9 @@ pub enum State {
     Waiting(Waiting),
     Starting,
     Downloading,
-    Checking { checked: u64 },
+    Checking {
+        checked: u64,
+    },
     Sharing,
     Paused,
     NeedsSignIn {
@@ -34,8 +36,12 @@ pub enum State {
         realm: String,
         refused: bool,
     },
-    NameTaken { path: PathBuf },
-    Finished { at: SystemTime },
+    NameTaken {
+        path: PathBuf,
+    },
+    Finished {
+        at: SystemTime,
+    },
     Failed(Reason),
 }
 

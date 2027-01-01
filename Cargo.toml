@@ -239,7 +239,6 @@ vde-drives = { version = "0.1.0", path = "crates/vde-drives" }
 vde-document = { version = "0.1.0", path = "crates/vde-document" }
 vde-edid = { version = "0.1.0", path = "crates/vde-edid" }
 vde-emoji = { version = "0.1.0", path = "crates/vde-emoji" }
-vde-fetching = { version = "0.1.0", path = "crates/vde-fetching" }
 vde-fido = { version = "0.1.0", path = "crates/vde-fido" }
 vde-filming = { version = "0.1.0", path = "crates/vde-filming" }
 vde-greet = { version = "0.1.0", path = "crates/vde-greet" }
