@@ -565,7 +565,7 @@ impl Start {
 impl Lately {
     pub fn all(settings: &Settings) -> Vec<Self> {
         const MOST: usize = 5;
-        const SIDE: u32 = 48;
+        const SIDES: [u32; 2] = [20, 48];
 
         let files = vde_search::used_lately(MOST);
 
@@ -589,7 +589,7 @@ impl Lately {
                 let picture = mimes
                     .icons_of(mime)
                     .iter()
-                    .find_map(|icon| icons.icons(&dress).drawn(icon, SIDE));
+                    .find_map(|icon| icons.icons(&dress).drawn_for(None, icon, &SIDES));
 
                 Self { file, picture }
             })

@@ -469,12 +469,12 @@ fn dress_of(settings: &Settings) -> Dress {
 }
 
 fn pictures_of(programs: &[Entry], icons: &mut Icons) -> HashMap<String, Picture> {
-    const SIDE: u32 = 48;
+    const SIDES: [u32; 2] = [20, 48];
 
     programs
         .iter()
         .filter_map(|entry| {
-            let picture = icons.drawn(entry.icon.as_deref()?, SIDE)?;
+            let picture = icons.drawn_for(None, entry.icon.as_deref()?, &SIDES)?;
 
             Some((entry.id.clone(), picture))
         })

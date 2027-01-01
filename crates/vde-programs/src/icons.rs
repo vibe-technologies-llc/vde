@@ -5,7 +5,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use vde_core::{Picture, Pixels, Rgb};
+use vde_core::{Drawing, Picture, Pixels, Rgb, Size, scaled};
 
 use crate::{folders::of_data, own_icons};
 
@@ -207,6 +207,42 @@ impl Icons {
         } else {
             picture
         })
+    }
+
+    pub fn drawn_for(
+        &mut self,
+        folder: Option<&Path>,
+        name: &str,
+        sides: &[u32],
+    ) -> Option<Picture> {
+        let largest = self.drawn_from(folder, name, *sides.iter().max()?)?;
+        let Size { width, height } = largest.size;
+
+        if largest.is_a_drawing() || width != height {
+            return Some(largest);
+        }
+
+        let fitted: Vec<Picture> = sides
+            .iter()
+            .filter(|side| side.cast_signed() < width)
+            .filter_map(|side| self.drawn_from(folder, name, *side))
+            .collect();
+
+        Picture::of_a_drawing(
+            width,
+            Drawing {
+                fitted: &[],
+                draw: Box::new(move |side| {
+                    let size = Size {
+                        width: side,
+                        height: side,
+                    };
+                    let as_drawn = fitted.iter().find(|picture| picture.size == size);
+
+                    Some(scaled(as_drawn.unwrap_or(&largest), size))
+                }),
+            },
+        )
     }
 
     pub fn drawn(&mut self, name: &str, size: u32) -> Option<Picture> {

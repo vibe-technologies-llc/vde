@@ -212,7 +212,8 @@ impl Faces {
 }
 
 fn look_up(asked: &Receiver<Ask>, dress: &Dress, told: impl Fn(Found) -> bool) {
-    const SIDE: u32 = 64;
+    const ON_THE_BAR: [u32; 6] = [16, 20, 24, 32, 48, 64];
+    const IN_A_MENU: [u32; 2] = [20, 64];
 
     let mut shelf = Shelf::default();
     let mut programs: Vec<Entry> = Vec::new();
@@ -232,16 +233,17 @@ fn look_up(asked: &Receiver<Ask>, dress: &Dress, told: impl Fn(Found) -> bool) {
                     .as_ref()
                     .and_then(|entry| entry.icon.as_deref())
                     .unwrap_or(&program);
-                let picture = shelf.icons(dress).drawn(icon, SIDE);
+                let picture = shelf.icons(dress).drawn_for(None, icon, &ON_THE_BAR);
 
                 Found::Program(program, Box::new(Known { entry, picture }))
             }
 
             Ask::Drawing(drawing) => {
-                let picture =
-                    shelf
-                        .icons(dress)
-                        .drawn_from(drawing.folder.as_deref(), &drawing.name, SIDE);
+                let picture = shelf.icons(dress).drawn_for(
+                    drawing.folder.as_deref(),
+                    &drawing.name,
+                    &ON_THE_BAR,
+                );
 
                 Found::Drawing(drawing, picture)
             }
@@ -258,7 +260,7 @@ fn look_up(asked: &Receiver<Ask>, dress: &Dress, told: impl Fn(Found) -> bool) {
                             picture: entry
                                 .icon
                                 .as_deref()
-                                .and_then(|icon| icons.drawn(icon, SIDE)),
+                                .and_then(|icon| icons.drawn_for(None, icon, &IN_A_MENU)),
                             entry: Some(entry.clone()),
                         })
                         .collect(),

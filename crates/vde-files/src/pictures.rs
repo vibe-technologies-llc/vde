@@ -17,6 +17,8 @@ use crate::{
     previews::Source,
 };
 
+pub const FINER: u32 = 2;
+
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
 pub enum Wanted {
     Icon {
@@ -320,7 +322,7 @@ fn draw_icons(
 
                 names_of(name, mimes)
                     .iter()
-                    .find_map(|name| icons.drawn(name, *side))
+                    .find_map(|name| icons.drawn_for(None, name, &[*side / FINER, *side]))
             }
 
             Wanted::Preview { .. } => None,

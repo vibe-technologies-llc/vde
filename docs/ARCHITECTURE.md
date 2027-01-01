@@ -934,6 +934,10 @@ places of one's own. It finds programs, pages of the settings and files of one's
 few folders down and for less than half a second, never through a link. What rises from its foot lies inside the menu, as a menu of its own
 would close it.
 
+**An icon is shown as it was drawn for its size.** Themes draw a small icon anew instead of shrinking the large one, so what is shown small is
+asked for in each size it is shown in (`drawn_for` of `vde-programs`), on the thread that reads, and only a size nobody asked for is made from the
+largest.
+
 **The panel waits for no disk while it draws or is pressed.** What was used, the settings a new program is told and the token it
 comes to the front with are read on the thread that starts it, and the start menu opens with what it knew and is told the rest.
 
