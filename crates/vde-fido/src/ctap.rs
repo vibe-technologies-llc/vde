@@ -1,4 +1,4 @@
-use std::os::fd::OwnedFd;
+use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 
 use vde_core::Secret;
 use zeroize::Zeroizing;
@@ -159,6 +159,10 @@ impl Key {
 
     pub const fn info(&self) -> Info {
         self.info
+    }
+
+    pub fn is_gone(&self) -> bool {
+        self.line.is_gone()
     }
 
     pub fn pin_tries(&mut self, wait: &mut Wait<'_>) -> Result<u8> {
@@ -366,6 +370,12 @@ impl Key {
         let told = self.line.call(hid::CBOR, &asked, wait)?;
 
         answered(&told)
+    }
+}
+
+impl AsFd for Key {
+    fn as_fd(&self) -> BorrowedFd<'_> {
+        self.line.as_fd()
     }
 }
 

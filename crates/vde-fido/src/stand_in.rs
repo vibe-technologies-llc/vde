@@ -191,6 +191,16 @@ impl SoftKey {
         self.with(|state| state.tries)
     }
 
+    pub fn count(&self, credential: &[u8]) -> Option<u32> {
+        self.with(|state| {
+            state
+                .credentials
+                .iter()
+                .find(|known| known.id == credential)
+                .map(|known| known.count)
+        })
+    }
+
     pub fn asked(&self) -> Vec<Asked> {
         self.with(|state| state.asked.clone())
     }
@@ -538,12 +548,15 @@ impl Served {
             let _ = poll(&mut [PollFd::new(&self.end, PollFlags::IN)], beat.as_ref());
             let mut numbered = [0; REPORT + 1];
 
-            let is_called_off = read(&self.end, &mut numbered)
-                .is_ok_and(|read| read > 5 && numbered[5] == 0x80 | CANCEL);
+            match read(&self.end, &mut numbered) {
+                Ok(0) => return Err(Status::Denied),
 
-            if is_called_off {
-                self.notes(Asked::ToStop);
-                return Err(Status::Cancelled);
+                Ok(read) if read > 5 && numbered[5] == 0x80 | CANCEL => {
+                    self.notes(Asked::ToStop);
+                    return Err(Status::Cancelled);
+                }
+
+                _ => {}
             }
 
             if !self.is_here() {

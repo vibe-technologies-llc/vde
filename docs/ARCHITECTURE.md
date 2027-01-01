@@ -2853,11 +2853,18 @@ without `libfido2`: the framing of USB, the few commands, the two protocols of P
   lock in the person's state folder.
 - **A PIN goes to a key only once the person chose the key.** The field stays that of the password, so that a password is never sent to a key,
   where it would use up one of eight tries. "Use the security key" turns it into the field of the PIN, and it is emptied at every turn. A key
-  that needs nothing typed is asked at once.
-- **Nothing waits for a key and nothing asks in a loop.** One thread of the lock waits on the key, on udev's word of what was plugged in and on
-  its orders at once. Only `hidraw` devices that describe themselves as security keys are opened, which is read from `/sys` without opening
-  any. It looks once the session is covered. While the screens rest or the computer sleeps it calls the key off, listens to nothing and looks
-  for nothing. A key that is not touched is asked again at most eight times, one that keeps failing three times.
+  that needs nothing typed is asked at once. Where a key that wants a PIN is plugged in beside one that needs a touch or a finger, both are
+  offered at once; where several keys want a PIN, a PIN goes only to the one plugged in last (or the finger key that last fell back to its
+  PIN), and is never retried on another.
+- **Nothing waits for a key and nothing asks in a loop.** Every plugged in key that was added is found, not only the first. One watcher thread
+  waits on its orders, on udev's word of what was plugged in, on idle PIN keys going away and on replies from workers at once, and each key
+  that is asked runs on a worker of its own. All keys that need a touch or a finger are asked together; whichever is touched first opens the
+  lock once, and the watcher calls every other off and joins every worker before opening, resting, sleeping or leaving so that none keeps
+  blinking, signs later or outlives it. What goes wrong with one key leaves the others asked, and only a suspected copy (`MayBeACopy`) is still
+  shown over a working key. Only `hidraw` devices that describe themselves as security keys are opened, which is read from `/sys` without
+  opening any. It looks once the session is covered. While the screens rest or the computer sleeps it calls every key off, listens to nothing
+  and looks for nothing. The limits are kept per key: a key that is not touched is asked again at most eight times, one that keeps failing
+  three times, and a finger key falls back to its PIN after three wrong fingers.
 - A key gives no password, so the keyring stays as the lock left it, as with a finger.
 - What a program that runs as the person can do anyway: talk to a plugged in key so that the lock cannot, use up its PIN tries until it is
   blocked, set the kept counts back, which leaves a copy to be told only by the count the key had when it was added, or end `vde-lock`, which

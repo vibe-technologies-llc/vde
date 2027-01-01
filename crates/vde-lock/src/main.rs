@@ -197,13 +197,13 @@ impl Lock {
 
         let is_asked = matches!(
             self.security_key,
-            KeyStands::WantsPin | KeyStands::WrongPin { .. }
+            KeyStands::WantsPin | KeyStands::AwaitsOrWantsPin(_) | KeyStands::WrongPin { .. }
         );
 
         let is_whole = self.typed.reveal().chars().count() >= SHORTEST;
 
         if self.asks_the_pin && is_asked && is_whole {
-            self.security_key = KeyStands::Awaits(Proves::Touch);
+            self.security_key = KeyStands::TriesPin;
             self.is_hidden = true;
             self.way
                 .security_key
@@ -214,7 +214,10 @@ impl Lock {
     fn hears_of_the_key(&mut self, stands: KeyStands) {
         let takes_a_pin = matches!(
             stands,
-            KeyStands::WantsPin | KeyStands::WrongPin { .. } | KeyStands::Awaits(_)
+            KeyStands::WantsPin
+                | KeyStands::AwaitsOrWantsPin(_)
+                | KeyStands::TriesPin
+                | KeyStands::WrongPin { .. }
         );
 
         self.security_key = stands;
@@ -277,7 +280,7 @@ impl Lock {
 
     fn word_of_the_pin(&self) -> Option<Word> {
         let (icon, text, tone) = match self.security_key {
-            KeyStands::Awaits(_) => (
+            KeyStands::TriesPin => (
                 Icon::Key,
                 words::touch_the_security_key().to_owned(),
                 Tone::Plain,
@@ -334,11 +337,11 @@ impl Lock {
                 Element::button(words::use_the_security_key(), Message::UsesTheKey)
             }
 
-            KeyStands::Awaits(Proves::Touch) => {
-                told(words::or_touch_the_security_key(), Tone::Faint)
-            }
+            KeyStands::Awaits(Proves::Touch)
+            | KeyStands::AwaitsOrWantsPin(Proves::Touch)
+            | KeyStands::TriesPin => told(words::or_touch_the_security_key(), Tone::Faint),
 
-            KeyStands::Awaits(Proves::Finger) => {
+            KeyStands::Awaits(Proves::Finger) | KeyStands::AwaitsOrWantsPin(Proves::Finger) => {
                 told(words::or_a_finger_on_the_security_key(), Tone::Faint)
             }
 
@@ -354,6 +357,11 @@ impl Lock {
         })
     }
 
+    fn offers_the_key(&self) -> Option<Element<Message>> {
+        (!self.asks_the_pin && matches!(self.security_key, KeyStands::AwaitsOrWantsPin(_)))
+            .then(|| Element::button(words::use_the_security_key(), Message::UsesTheKey))
+    }
+
     fn pill(&self) -> Element<Message> {
         if self.asks_the_pin {
             return self.pill_of(
@@ -361,7 +369,7 @@ impl Lock {
                 words::security_key_pin(),
                 Message::TryPin,
                 match self.security_key {
-                    KeyStands::Awaits(_) => Tried::IsChecked,
+                    KeyStands::TriesPin => Tried::IsChecked,
                     KeyStands::WrongPin { .. } => Tried::WasWrong,
                     _ => Tried::NotYet,
                 },
@@ -489,7 +497,8 @@ impl App for Lock {
             .word()
             .map(|word| Element::from(Greeting::Word(word)))
             .into_iter()
-            .chain(self.of_the_key());
+            .chain(self.of_the_key())
+            .chain(self.offers_the_key());
 
         let word = below.next().unwrap_or_else(|| Element::gap(20.0));
         let mut column = vec![
@@ -1693,5 +1702,49 @@ mod tests {
         keyed.sees(KeyStands::Awaits(Proves::Touch));
         keyed.soft.is_touched();
         keyed.waits_to_open();
+    }
+
+    #[test]
+    fn a_pin_key_beside_a_touch_key_offers_both_and_drops_the_pin_field_if_pulled_out() {
+        let mut keyed = Keyed::locked("key-both", None);
+        let pin = SoftKey::new(SoftKeyMake {
+            pin: Some("2468"),
+            ..SoftKeyMake::default()
+        });
+        let door = Door {
+            keyholes: keyed.rack.keyholes(),
+            keys: SecurityKeys::kept_in(keyed.folder.join("security-keys"), getuid().as_raw()),
+            person: keyed.way.person.clone(),
+            counts: Some(keyed.folder.join("counts")),
+        };
+
+        door.keys
+            .add(&keyed.way.person, enrolled(&keyed.rack, &pin, Some("2468")))
+            .unwrap();
+        keyed.rack.plugs_in("Soft Key", &keyed.soft);
+        keyed.rack.plugs_in("Pin Key", &pin);
+        keyed.way.security_key.is_covered();
+        keyed.sees(KeyStands::AwaitsOrWantsPin(Proves::Touch));
+
+        assert!(keyed.lock.of_the_key().is_some());
+        assert!(keyed.lock.offers_the_key().is_some());
+
+        keyed.says(Message::UsesTheKey);
+        keyed.says(Message::Typed(Secret::of("246")));
+        keyed.rack.pulls_out("Pin Key");
+        keyed.sees(KeyStands::Awaits(Proves::Touch));
+
+        assert!(!keyed.lock.asks_the_pin);
+        assert!(keyed.lock.typed.is_empty());
+        assert!(keyed.lock.of_the_key().is_some());
+        assert!(keyed.lock.offers_the_key().is_none());
+
+        keyed.rack.plugs_in("Pin Key", &pin);
+        keyed.sees(KeyStands::AwaitsOrWantsPin(Proves::Touch));
+        keyed.says(Message::UsesTheKey);
+        pin.is_touched();
+        keyed.types_and_enters("2468", Message::TryPin);
+        keyed.waits_to_open();
+        keyed.soft.waits_to_be_asked(Asked::ToStop, 1);
     }
 }

@@ -132,7 +132,6 @@ the settings say so. For one in a sandbox it is a wall.
 - [M] The questions of polkit answered by a security key, and the lock and those questions by a smart card.
 - [S] The lock's security key tried with real keys: of several makers, with a PIN, with a finger on the key and with neither, plugged in while
   locked and across a sleep, and added and removed in Settings. Only a key written in the tests has answered.
-- [S] Of two security keys that were added and are plugged in at once, the lock asks only the first it finds.
 - [S] The fingerprint reader tried on real hardware: the lock, the question of polkit with `pam_fprintd`, adding and removing fingers, and a sleep.
 - [S] Films coded by the processor, for cards that code no H.264: a game or a film that fills the screen on a computer with two cores. A desktop at
   work on one (Ryzen 3 3200U, 1920 × 1080) took 8 % of one core.

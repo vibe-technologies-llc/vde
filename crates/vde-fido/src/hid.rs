@@ -146,6 +146,23 @@ impl Line {
         Ok(line)
     }
 
+    pub fn is_gone(&self) -> bool {
+        let mut ready = [PollFd::new(&self.device, PollFlags::empty())];
+        let zero = Timespec {
+            tv_sec: 0,
+            tv_nsec: 0,
+        };
+
+        match poll(&mut ready, Some(&zero)) {
+            Ok(_) => ready[0]
+                .revents()
+                .intersects(PollFlags::HUP | PollFlags::ERR | PollFlags::NVAL),
+
+            Err(Errno::INTR) => false,
+            Err(_) => true,
+        }
+    }
+
     pub fn call(&mut self, command: u8, asked: &[u8], wait: &mut Wait<'_>) -> Result<Vec<u8>> {
         self.send(command, asked)?;
 
@@ -208,8 +225,10 @@ impl Line {
                 }
 
                 Woke::CalledOff => {
-                    self.send(CANCEL, &[])?;
-                    self.is_silent_by(Instant::now() + TO_CALL_OFF);
+                    if self.channel != EVERYBODY && self.send(CANCEL, &[]).is_ok() {
+                        self.is_silent_by(Instant::now() + TO_CALL_OFF);
+                    }
+
                     return Err(Error::CalledOff);
                 }
             }
@@ -298,6 +317,12 @@ impl Line {
                 }
             }
         }
+    }
+}
+
+impl AsFd for Line {
+    fn as_fd(&self) -> BorrowedFd<'_> {
+        self.device.as_fd()
     }
 }
 

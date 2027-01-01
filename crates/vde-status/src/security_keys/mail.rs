@@ -54,12 +54,23 @@ impl<O> Mail<O> {
     }
 
     pub fn waits(&self, beside: Option<BorrowedFd<'_>>) -> rustix::io::Result<()> {
-        let mut ready = vec![PollFd::new(&self.rung, PollFlags::IN)];
+        let mut extra = Vec::new();
 
+        if let Some(fd) = beside {
+            extra.push((fd, PollFlags::IN));
+        }
+
+        self.waits_with(&extra)
+    }
+
+    pub fn waits_with(&self, beside: &[(BorrowedFd<'_>, PollFlags)]) -> rustix::io::Result<()> {
+        let mut ready = Vec::with_capacity(1 + beside.len());
+
+        ready.push(PollFd::new(&self.rung, PollFlags::IN));
         ready.extend(
             beside
-                .as_ref()
-                .map(|fd| PollFd::from_borrowed_fd(fd.as_fd(), PollFlags::IN)),
+                .iter()
+                .map(|&(fd, flags)| PollFd::from_borrowed_fd(fd, flags)),
         );
 
         match poll(&mut ready, None) {
