@@ -61,3 +61,6 @@ grid-view = Grid view
 list-view = List view
 month-before = The month before
 month-after = The month after
+colour = Colour
+hue = Hue
+strength-and-brightness = Strength { $strength } %, brightness { $brightness } %

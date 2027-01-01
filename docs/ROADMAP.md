@@ -285,8 +285,8 @@ the settings say so. For one in a sandbox it is a wall.
 - [S] Screen readers: `org.freedesktop.a11y.PointerLocator` is not offered, so Orca does not read what the pointer is on.
 - [S] Screen readers: text by the rows it is wrapped into and the place of each letter. A line is a line as written, and every letter lies
   where its whole field does.
-- [S] Screen readers: what only a pointer does: picking a colour of one's own, arranging screens, choosing the area of a picture of the
-  screen, drawing on a picture and dragging files.
+- [S] Screen readers: what only a pointer does: arranging screens, choosing the area of a picture of the screen, drawing on a picture and
+  dragging files.
 - [S] Screen readers: settings shown from a `Book` tell only what is chosen in them, not the page.
 - [S] `vde-files`: what is written in PDF documents found by the search, which reads plain text, office documents and e-books.
 - [S] `vde-work`: archives an administrator unpacks are read by a process without root, and what an administrator puts into a folder of another

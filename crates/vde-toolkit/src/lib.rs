@@ -19,6 +19,7 @@ mod house;
 mod listening;
 pub mod machine;
 mod mirror;
+mod mixer;
 mod news;
 mod offscreen;
 mod own;
@@ -63,7 +64,7 @@ pub use crate::{
         Afloat, Area, Aside, BarButton, Branch, Brought, Button, Calendar, Canvas, Cell, Choice,
         Closer, Column, Crumb, Dialog, Drawn, Drops, Editor, Element, End, Fold, Folded, Footed,
         Frame, Ground, Halves, Hand, Head, Item, Leads, Leaf, Lettered, Line, Look, Many, Menus,
-        Offer, Offers, Pen, Piece, Placing, Plate, Railed, Room, Ruled, Said, SecretTyping,
+        Offer, Offers, Pad, Pen, Piece, Placing, Plate, Railed, Room, Ruled, Said, SecretTyping,
         Setting, Shown, Shuffle, Sight, Sign, Spot, Stepper, Stretches, Stroke, Swatch, Takes,
         Text, Tick, Ticked, Toggle, Tone, Turned, Typing, Way, Wide, Written, Zoom,
     },
@@ -72,6 +73,7 @@ pub use crate::{
     greeting::{Face, Greeting, Guest, Hangs, Hung, PasswordPill, Tag, Tried, Word},
     house::{Arrival, Door, Parcel, Stay, paths_as_said, paths_heard, run_in_a_house},
     mirror::is_leftward_now,
+    mixer::{Mixer, MixerPart, Mixing},
     news::{Act, Art, Caption, Cut, Left, Level, Lies, Lift, Lifting, News, Pile, Reply, Weight},
     offscreen::{BESIDE_WHAT_IS_RAISED, Offscreen, Walked},
     own::{Neighbour, OwnAsked, OwnSettings, Rows},

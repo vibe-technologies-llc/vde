@@ -292,7 +292,16 @@ impl<A: App> Face<A> {
             Some(Over::Leaf(_)) | None => {}
         }
 
-        if self.striking.is_some() || self.is_typing_in_a_field() || self.is_writing() {
+        let is_on_a_pad = matches!(
+            self.focused.and_then(|who| self.deed(who)),
+            Some(Deed::Stroke { pad: Some(_), .. })
+        );
+
+        if self.striking.is_some()
+            || self.is_typing_in_a_field()
+            || self.is_writing()
+            || is_on_a_pad
+        {
             return false;
         }
 
@@ -477,7 +486,8 @@ impl<A: App> Face<A> {
 
         let held = event.modifiers.without_locks();
 
-        if self.walks_the_days(event.key, held, now)
+        if self.moves_on_a_pad(event.key, held, now)
+            || self.walks_the_days(event.key, held, now)
             || self.steps_by_the_arrows(event.key, held, now)
         {
             return;
@@ -517,6 +527,54 @@ impl<A: App> Face<A> {
             by => self.page.beside(self.focused, by),
         };
         self.goes_on_by_keys(now);
+    }
+
+    fn moves_on_a_pad(&mut self, key: Key, held: Modifiers, now: Instant) -> bool {
+        const STEP: f32 = 0.01;
+        const STEPS_AT_ONCE: f32 = 10.0;
+
+        let Some(Deed::Stroke {
+            said,
+            pad: Some(pad),
+            ..
+        }) = self.focused.and_then(|who| self.deed(who))
+        else {
+            return false;
+        };
+
+        if !(held & !Modifiers::SHIFT).is_empty() {
+            return false;
+        }
+
+        let step = if held == Modifiers::SHIFT {
+            STEP * STEPS_AT_ONCE
+        } else {
+            STEP
+        };
+        let (across, down) = pad.at;
+
+        let (across, down) = match key {
+            Key::Left => (across - step, down),
+            Key::Right => (across + step, down),
+            Key::Home => (0.0, down),
+            Key::End => (1.0, down),
+            Key::Up if !pad.is_a_line => (across, down - step),
+            Key::Down if !pad.is_a_line => (across, down + step),
+            Key::PageUp if !pad.is_a_line => (across, down - STEP * STEPS_AT_ONCE),
+            Key::PageDown if !pad.is_a_line => (across, down + STEP * STEPS_AT_ONCE),
+            _ => return false,
+        };
+
+        let (across, down) = (across.clamp(0.0, 1.0), down.clamp(0.0, 1.0));
+
+        self.is_led_by_keys = true;
+
+        if (across, down) != pad.at {
+            self.say(said(crate::element::Stroke::Goes { across, down }), now);
+            self.say(said(crate::element::Stroke::Ends), now);
+        }
+
+        true
     }
 
     fn walks_the_days(&mut self, key: Key, held: Modifiers, now: Instant) -> bool {

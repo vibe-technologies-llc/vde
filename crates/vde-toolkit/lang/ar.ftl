@@ -61,3 +61,6 @@ grid-view = عرض شبكي
 list-view = عرض القائمة
 month-before = الشهر السابق
 month-after = الشهر التالي
+colour = اللون
+hue = درجة اللون
+strength-and-brightness = الإشباع { $strength } %، السطوع { $brightness } %

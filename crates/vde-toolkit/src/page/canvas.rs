@@ -263,6 +263,7 @@ impl<M: Clone> Pen<'_, '_, M> {
         match &canvas.hand {
             Hand::Draws(stroked) if shown.width > 0.0 && shown.height > 0.0 => {
                 let deed = Deed::Stroke {
+                    pad: None,
                     area: picture,
                     said: stroked.clone(),
                 };

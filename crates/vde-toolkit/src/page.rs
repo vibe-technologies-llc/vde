@@ -14,6 +14,7 @@ mod heard;
 mod months;
 mod news;
 mod offers;
+mod pads;
 mod plates;
 mod previews;
 mod quick;
@@ -234,6 +235,7 @@ pub enum Deed<M> {
     Stroke {
         area: Rect,
         said: Turned<M, Stroke>,
+        pad: Option<PadAt>,
     },
     Strike(Turned<M, Option<Chord>>),
     Edit {
@@ -310,6 +312,13 @@ enum Across {
     InTheMiddle,
     AtTheTop,
     WordsGiveWay,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PadAt {
+    pub at: (f32, f32),
+    pub is_a_line: bool,
+    pub told: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1127,6 +1136,7 @@ impl<M: Clone> Pen<'_, '_, M> {
                     Deed::Stroke {
                         area: rect,
                         said: said.clone(),
+                        pad: None,
                     },
                     None,
                 );
@@ -1504,6 +1514,7 @@ impl<M: Clone> Pen<'_, '_, M> {
 
             Element::Branch(_, row) => self.draw_a_branch(row, rect, who),
             Element::Month(calendar) => self.draw_a_month(calendar, rect, who),
+            Element::Pad(pad) => self.draw_a_pad(pad, rect, who),
             Element::Spread => {}
         }
 
@@ -3624,7 +3635,7 @@ fn wide<M>(element: &Element<M>, measure: &Measure) -> f32 {
         Element::Cell(cell) => measure.of(cell.side * 2.0),
         Element::Tick(tick) => ticks::wide_of_a_tick(tick, measure),
         Element::Unfolds(..) => trees::wide_of_what_unfolds(measure),
-        Element::Branch(..) | Element::Month(_) => f32::MAX,
+        Element::Branch(..) | Element::Month(_) | Element::Pad(_) => f32::MAX,
         Element::Choices(choices, _) => measure.of(CHOICE) * choices.len() as f32,
         Element::Scrolled(_, inner) | Element::Low(.., inner) => wide(inner, measure),
 
@@ -3951,6 +3962,7 @@ fn tall<M>(element: &Element<M>, width: f32, measure: &Measure) -> f32 {
         Element::Unfolds(..) => row(CONTROL),
         Element::Branch(_, inner) => tall(inner, width, measure),
         Element::Month(_) => measure.of(months::TALL),
+        Element::Pad(pad) => measure.of(pad.tall),
         Element::Canvas(canvas) => measure.of(canvas.tall),
         Element::Parting | Element::Rule => measure.of(BETWEEN),
         Element::Edge => measure.of(1.0).max(1.0),

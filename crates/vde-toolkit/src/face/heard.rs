@@ -674,6 +674,19 @@ impl<A: App> Face<A> {
             Act::Menu => self.open_a_menu_at(who),
 
             Act::Set(wanted) => {
+                if let Deed::Stroke {
+                    said,
+                    pad: Some(pad),
+                    ..
+                } = &deed
+                {
+                    let across = (wanted / 100.0).clamp(0.0, 1.0) as f32;
+                    let down = pad.at.1;
+
+                    self.say(said(crate::element::Stroke::Goes { across, down }), now);
+                    self.say(said(crate::element::Stroke::Ends), now);
+                }
+
                 if let Deed::Slide { number, slid, .. } = deed {
                     let share = (wanted - number.least) / (number.most - number.least);
 

@@ -61,3 +61,6 @@ grid-view = Widok siatki
 list-view = Widok listy
 month-before = Poprzedni miesiąc
 month-after = Następny miesiąc
+colour = Kolor
+hue = Odcień
+strength-and-brightness = Nasycenie { $strength } %, jasność { $brightness } %

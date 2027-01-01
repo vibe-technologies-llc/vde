@@ -36,6 +36,7 @@ use crate::{
 };
 
 mod months;
+mod pads;
 mod ticks;
 mod trees;
 

@@ -382,6 +382,7 @@ fn role_of<M>(deed: &Deed<M>) -> Option<Role> {
         Deed::Edit { .. } => Role::Editor,
         Deed::Picks(_) => Role::List,
         Deed::Pick { .. } => Role::ListItem,
+        Deed::Stroke { pad: Some(_), .. } => Role::Slider,
         Deed::Stroke { .. } | Deed::Look(_) => Role::Canvas,
         Deed::Days { .. } => Role::Table,
         Deed::Widen(_) | Deed::GoAlongTheTabs | Deed::Nothing => return None,
@@ -603,6 +604,17 @@ fn node_of<M>(
                 does: None,
                 is_a_part_of_a_row: false,
                 children,
+            });
+        }
+
+        Deed::Stroke { pad: Some(pad), .. } => {
+            node.acts.set = true;
+            node.amount = Some(Amount {
+                now: f64::from((pad.at.0 * 100.0).round()),
+                least: 0.0,
+                most: 100.0,
+                step: 1.0,
+                told: pad.told.clone(),
             });
         }
 

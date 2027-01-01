@@ -10,8 +10,9 @@ use vde_theme::Appearance;
 use vde_toolkit::{
     App, Area, Branch, Button, Calendar, Canvas, Cell, Choice, Chosen, Column, Command, Crumb,
     Desk, Dialog, Drawn, Element, Face, Fold, Folded, Footed, Greeting, Ground, Guest, Head, Item,
-    Line, Many, Offer, Offers, PasswordPill, Pick, Picks, Piece, Ruled, Said, SecretTyping,
-    Setting, Sign, Stepper, Stroke, Swatch, Tag, Ticked, Tone, Tried, Way, Wide, Word,
+    Line, Many, Mixer, MixerPart, Offer, Offers, PasswordPill, Pick, Picks, Piece, Ruled, Said,
+    SecretTyping, Setting, Sign, Stepper, Stroke, Swatch, Tag, Ticked, Tone, Tried, Way, Wide,
+    Word,
     document::{Action, Document},
     widgets::{Icon, Number, Question},
 };
@@ -45,6 +46,7 @@ struct Gallery {
     grove: Rc<Chosen>,
     month: Date,
     day: Date,
+    mixer: Mixer,
 }
 
 #[derive(Clone, Debug)]
@@ -76,6 +78,8 @@ enum Message {
     Grove(Pick),
     Month(i32),
     Date(Date),
+    Mix(MixerPart, Stroke),
+    Written(String),
 }
 
 impl Gallery {
@@ -103,6 +107,15 @@ impl Gallery {
             picked: Some(Rc::new(Message::Date)),
             entered: Some(Message::Greet),
         }))
+    }
+
+    fn mixing(&self) -> Element<Message> {
+        Element::card(self.mixer.view(
+            "mixer",
+            "#c4a7e7",
+            Rc::new(|(part, stroke)| Message::Mix(part, stroke)),
+            Message::Written,
+        ))
     }
 
     fn tree(&self) -> Element<Message> {
@@ -609,6 +622,8 @@ impl App for Gallery {
             self.folding(),
             Element::heading("A date"),
             self.calendar(),
+            Element::heading("A colour of one's own"),
+            self.mixing(),
             Element::heading("A tree"),
             self.tree(),
             Element::heading("A list"),
@@ -757,6 +772,14 @@ impl App for Gallery {
                     .unwrap_or(self.month);
             }
 
+            Message::Mix(part, stroke) => {
+                self.mixer.stroke(part, stroke);
+            }
+
+            Message::Written(text) => {
+                self.mixer.write(text);
+            }
+
             Message::Date(day) => {
                 self.day = day;
                 self.month = day.first_of_month();
@@ -824,6 +847,7 @@ fn main() -> ExitCode {
             grove: Rc::new(Chosen::default()),
             month: date(2027, 1, 1),
             day: date(2027, 1, 14),
+            mixer: Mixer::default(),
         }),
     )
 }

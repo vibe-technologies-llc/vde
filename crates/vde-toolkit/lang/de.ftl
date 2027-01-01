@@ -61,3 +61,6 @@ grid-view = Rasteransicht
 list-view = Listenansicht
 month-before = Voriger Monat
 month-after = Nächster Monat
+colour = Farbe
+hue = Farbton
+strength-and-brightness = Sättigung { $strength } %, Helligkeit { $brightness } %

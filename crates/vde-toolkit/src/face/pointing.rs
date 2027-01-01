@@ -1127,7 +1127,7 @@ impl<A: App> Face<A> {
     }
 
     fn stroke(&mut self, who: u64, how: impl Fn(f32, f32) -> Stroke, now: Instant) {
-        let (Some(Deed::Stroke { area, said }), Some((x, y))) = (self.deed(who), self.pointed)
+        let (Some(Deed::Stroke { area, said, .. }), Some((x, y))) = (self.deed(who), self.pointed)
         else {
             return;
         };

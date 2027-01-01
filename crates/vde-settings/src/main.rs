@@ -37,10 +37,10 @@ use vde_core::{Chord, Key, Modifiers, Picture, Size};
 use vde_dates::Place;
 use vde_programs::{Dress, SoundTheme, own_icons};
 use vde_status::{Battery, Fprint, Leaving, Light, PowerProfiles, Profiles, has_a_lid};
-use vde_theme::{Appearance, Theme};
+use vde_theme::{Accent, Appearance, Theme};
 use vde_toolkit::{
     Alone, App, Aside, AskedAgain, Command, Desk, Dialog, Element, Frame, Heeded, Input, Item,
-    Leaf, Resting, Spot, Started, Stroke, Text, Tone,
+    Leaf, Mixer, MixerPart, Resting, Spot, Started, Stroke, Text, Tone,
     render::Fonts,
     widgets::{self, Measure, Rect},
 };
@@ -65,7 +65,7 @@ use crate::{
         networks::{self, Networks},
         panel::{self, Remembered},
         people::{self, People},
-        picker::{self, Own},
+        picker,
         region::{self, Regions, Written},
         screens::{Known, Screens},
         sheet_of,
@@ -118,7 +118,7 @@ pub struct SettingsApp {
     choices: Choices,
     screens: Screens,
     place: Option<Place>,
-    own_colour: Own,
+    own_colour: Mixer,
     walls: Walls,
     pub wallpaper_screen: Option<String>,
     packs: Packs,
@@ -151,7 +151,7 @@ pub enum Message {
     SeekInTheLeaf(String),
     Change(Change),
     Take(Change),
-    OwnColour(picker::Part, Stroke),
+    OwnColour(MixerPart, Stroke),
     WriteAColour(String),
     PickAScreen(String),
     Stroke(Stroke),
@@ -310,7 +310,7 @@ impl SettingsApp {
     }
 
     fn wear_the_own_colour(&mut self, desk: &mut Desk<Message>) {
-        let accent = self.own_colour.accent();
+        let accent = Accent::Own(self.own_colour.colour());
         let change = Change::by(move |settings| settings.accent = accent);
 
         self.change(&change, desk);
@@ -917,7 +917,7 @@ impl App for SettingsApp {
         const FEW: usize = 10;
 
         if name == accent::OWN {
-            return Some(self.own_colour.leaf());
+            return Some(picker::leaf(&self.own_colour));
         }
 
         if name == date_and_time::ZONES {
@@ -983,7 +983,7 @@ impl App for SettingsApp {
             .leaf_turned(name, is_open, &self.settings.rules);
 
         if is_open && name == accent::OWN {
-            self.own_colour.open(&self.settings);
+            self.own_colour.open(self.settings.theme().accent);
         }
     }
 
@@ -1038,7 +1038,7 @@ impl App for SettingsApp {
 
             Message::OwnColour(part, stroke) => {
                 if self.own_colour.stroke(part, stroke) {
-                    self.settings.accent = self.own_colour.accent();
+                    self.settings.accent = Accent::Own(self.own_colour.colour());
                 } else if matches!(stroke, Stroke::Ends) {
                     self.wear_the_own_colour(desk);
                 }

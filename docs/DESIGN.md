@@ -184,7 +184,9 @@ thin rails, and lie flat.
   with Shift by years, Home and End to the ends of the week.
 - **A time** is stepped by a quarter of an hour (`Setting::Stepped`): −, the time and +. The arrows and the wheel step it too, and a press on the time opens
   the finer choice.
-- **A colour** is picked from dots in one row, those made from a picture or by the person parted from the ready ones.
+- **A colour** is picked from dots in one row, those made from a picture or by the person parted from the ready ones. One of the person's own is
+  mixed (`Mixer`): a field of how strong and how bright, the hues in a line under it, then the colour and how it is written. The arrows move the
+  marker by one part in a hundred, with Shift by ten.
 - **Nothing here yet**: an icon, a bold line, and a quiet one that says what will come here or what to do.
 - **A message** of a program stands at the foot of its window, in the middle, over nothing that is pressed. A click on it puts it away.
 - **What takes long** goes on without its window. Closing it offers "Keep going" first, then "Stop and close", then "Not now". The end of the taskbar shows how far it is,

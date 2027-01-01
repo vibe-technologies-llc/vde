@@ -72,6 +72,18 @@ pub struct Calendar<M> {
     pub entered: Option<M>,
 }
 
+#[derive(Clone)]
+pub struct Pad<M> {
+    pub name: String,
+    pub told: String,
+    pub at: (f32, f32),
+    pub is_a_line: bool,
+    pub tall: f32,
+    pub radius: f32,
+    pub draw: Pen,
+    pub said: Turned<M, Stroke>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Text {
     pub text: String,
@@ -845,6 +857,7 @@ pub enum Element<M> {
     Unfolds(bool, M),
     Branch(Box<Branch<M>>, Box<Self>),
     Month(Box<Calendar<M>>),
+    Pad(Pad<M>),
     Spread,
     Parting,
     Edge,
@@ -1089,6 +1102,7 @@ impl<M> fmt::Debug for Element<M> {
                 formatter.debug_tuple("Unfolds").field(is_unfolded).finish()
             }
 
+            Self::Pad(pad) => named("Pad", &pad.name),
             Self::Month(calendar) => formatter.debug_tuple("Month").field(&calendar.key).finish(),
             Self::Branch(branch, row) => formatter
                 .debug_tuple("Branch")
