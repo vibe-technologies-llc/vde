@@ -4,6 +4,7 @@ use std::{
         Arc,
         atomic::{AtomicU64, Ordering},
     },
+    time::{Duration, Instant},
 };
 
 use parking_lot::Mutex;
@@ -73,12 +74,26 @@ struct Session {
     line: Sealing,
 }
 
+struct PutOff {
+    times: u32,
+    until: Instant,
+    last: Instant,
+}
+
+#[derive(Default)]
+struct PutOffs {
+    openings: u64,
+    by_program: HashMap<String, PutOff>,
+}
+
 pub struct Host {
     safe: Arc<Mutex<Safe>>,
     questions: Arc<dyn Asks>,
     askers: Askers,
     sessions: Mutex<HashMap<u64, Session>>,
     prompts: Mutex<HashMap<u64, Waits>>,
+    put_off: Mutex<PutOffs>,
+    now: Arc<dyn Fn() -> Instant + Send + Sync>,
     last: AtomicU64,
     turn: smol::lock::Mutex<()>,
 }
@@ -98,12 +113,27 @@ impl Wish {
 
 impl Host {
     pub fn new(safe: Arc<Mutex<Safe>>, questions: Arc<dyn Asks>) -> Self {
+        Self::with_clock(safe, questions, Instant::now)
+    }
+
+    pub fn with_clock(
+        safe: Arc<Mutex<Safe>>,
+        questions: Arc<dyn Asks>,
+        now: impl Fn() -> Instant + Send + Sync + 'static,
+    ) -> Self {
+        let openings = safe.lock().openings();
+
         Self {
             safe,
             questions,
             askers: Askers::default(),
             sessions: Mutex::default(),
             prompts: Mutex::default(),
+            put_off: Mutex::new(PutOffs {
+                openings,
+                by_program: HashMap::new(),
+            }),
+            now: Arc::new(now),
             last: AtomicU64::new(0),
             turn: smol::lock::Mutex::new(()),
         }
@@ -275,7 +305,11 @@ impl Host {
         let told = |refusal: Refusal| eprintln!("vde-secrets: {refusal}");
         let path = |path: OwnedObjectPath| OwnedVariant::try_from(Variant::from(path)).ok();
 
-        if self.needs_the_vault(&wish) && !self.is_opened(&asker.program, asked, ended).await {
+        if self.needs_the_vault(&wish)
+            && !self
+                .is_opened(&asker.program, asker.is_ours, asked, ended)
+                .await
+        {
             return None;
         }
 
@@ -394,7 +428,13 @@ impl Host {
         })
     }
 
-    async fn is_opened(&self, program: &str, asked: &Asked, ended: &Receiver<()>) -> bool {
+    async fn is_opened(
+        &self,
+        program: &str,
+        is_ours: bool,
+        asked: &Asked,
+        ended: &Receiver<()>,
+    ) -> bool {
         loop {
             let (is_shut_for_now, opens) = {
                 let mut safe = self.safe.lock();
@@ -403,7 +443,10 @@ impl Host {
                     return true;
                 }
 
-                if safe.is_unreadable() || asked.is_stopped() {
+                if safe.is_unreadable()
+                    || asked.is_stopped()
+                    || (!is_ours && self.is_waiting(program, safe.openings()))
+                {
                     return false;
                 }
 
@@ -425,25 +468,32 @@ impl Host {
 
             let turn = self.turn.lock().await;
 
-            if self.safe.lock().is_open() {
-                return true;
-            }
+            {
+                let safe = self.safe.lock();
 
-            if asked.is_stopped() {
-                return false;
+                if safe.is_open() {
+                    return true;
+                }
+
+                if asked.is_stopped() || (!is_ours && self.is_waiting(program, safe.openings())) {
+                    return false;
+                }
             }
 
             let (questions, question) = (Arc::clone(&self.questions), Asked::default());
-            let (stops, program) = (question.clone(), program.to_owned());
+            let (stops, asked_for) = (question.clone(), program.to_owned());
 
-            let shown = smol::unblock(move || questions.to_open(&program, &question));
-            let is_answered = smol::future::race(
+            let shown = smol::unblock(move || questions.to_open(&asked_for, &question));
+            let outcome = smol::future::race(
                 async {
-                    if let Err(error) = shown.await {
-                        eprintln!("vde-secrets: {error}");
-                    }
+                    match shown.await {
+                        Ok(()) => Some(true),
 
-                    true
+                        Err(error) => {
+                            eprintln!("vde-secrets: {error}");
+                            Some(false)
+                        }
+                    }
                 },
                 async {
                     smol::future::race(
@@ -455,20 +505,44 @@ impl Host {
                         },
                     )
                     .await;
-                    false
+                    None
                 },
             )
             .await;
+
+            let was_stopped = asked.is_stopped() || stops.is_stopped();
 
             drop(turn);
             stops.stop();
 
             let safe = self.safe.lock();
 
-            if is_answered && !safe.is_shut_for_now() {
-                return safe.is_open();
+            if let Some(was_put_away) = outcome
+                && !safe.is_shut_for_now()
+            {
+                if safe.is_open() {
+                    return true;
+                }
+
+                if was_put_away && !was_stopped && !is_ours {
+                    self.was_put_away(program, safe.openings());
+                }
+
+                return false;
             }
         }
+    }
+
+    fn is_waiting(&self, program: &str, openings: u64) -> bool {
+        self.put_off
+            .lock()
+            .is_waiting(program, openings, (self.now)())
+    }
+
+    fn was_put_away(&self, program: &str, openings: u64) {
+        self.put_off
+            .lock()
+            .was_put_away(program, openings, (self.now)());
     }
 
     pub async fn is_let_do(
@@ -620,7 +694,8 @@ impl Host {
     pub async fn waits_until_open(&self, program: &str) -> bool {
         let (_ends, ended) = bounded(1);
 
-        self.is_opened(program, &Asked::default(), &ended).await
+        self.is_opened(program, false, &Asked::default(), &ended)
+            .await
     }
 
     pub fn searched(&self, wanted: &Attributes, asker: &Asker) -> [Vec<OwnedObjectPath>; 2] {
@@ -691,6 +766,59 @@ impl Waits {
     }
 }
 
+impl PutOffs {
+    const MOST: usize = 256;
+
+    fn sync(&mut self, openings: u64) {
+        if self.openings != openings {
+            self.by_program.clear();
+            self.openings = openings;
+        }
+    }
+
+    fn is_waiting(&mut self, program: &str, openings: u64, now: Instant) -> bool {
+        self.sync(openings);
+        self.by_program
+            .get(program)
+            .is_some_and(|known| now < known.until)
+    }
+
+    fn was_put_away(&mut self, program: &str, openings: u64, now: Instant) {
+        self.sync(openings);
+
+        if !self.by_program.contains_key(program) && self.by_program.len() >= Self::MOST {
+            let oldest = self
+                .by_program
+                .iter()
+                .min_by_key(|(_, known)| known.last)
+                .map(|(name, _)| name.clone());
+
+            if let Some(oldest) = oldest {
+                self.by_program.remove(&oldest);
+            }
+        }
+
+        let entry = self.by_program.entry(program.to_owned()).or_insert(PutOff {
+            times: 0,
+            until: now,
+            last: now,
+        });
+
+        entry.times = entry.times.saturating_add(1);
+        entry.until = now + wait_for(entry.times);
+        entry.last = now;
+    }
+}
+
+const fn wait_for(times: u32) -> Duration {
+    match times {
+        0 | 1 => Duration::ZERO,
+        2 => Duration::from_secs(60),
+        3 => Duration::from_secs(5 * 60),
+        _ => Duration::from_secs(30 * 60),
+    }
+}
+
 fn makes_way<T: OfSomebody>(all: &mut HashMap<u64, T>, name: &str, most: usize) -> Option<T> {
     let of_theirs: Vec<u64> = all
         .iter()
@@ -704,11 +832,116 @@ fn makes_way<T: OfSomebody>(all: &mut HashMap<u64, T>, name: &str, most: usize) 
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
+    use std::{
+        collections::HashMap,
+        env, fs, process,
+        sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        },
+        time::{Duration, Instant},
+    };
 
-    use vde_vault::Sealing;
+    use parking_lot::Mutex;
+    use vde_core::Secret;
+    use vde_kin::Process;
+    use vde_vault::{Sealing, UNKNOWN_PROGRAM};
+    use vde_work::{Asked, Given};
+    use zbus::block_on;
 
-    use super::{Session, makes_way};
+    use super::{Asks, Host, PutOffs, Reshaping, Session, Wants, Wish, makes_way};
+    use crate::{
+        error::NotAsked,
+        safe::{Asker, Safe},
+    };
+
+    struct Counted {
+        shown: AtomicUsize,
+        takes_back: bool,
+    }
+
+    impl Asks for Arc<Counted> {
+        fn to_open(&self, _: &str, asked: &Asked) -> Result<(), NotAsked> {
+            self.shown.fetch_add(1, Ordering::Relaxed);
+
+            if self.takes_back {
+                asked.stop();
+            }
+
+            Ok(())
+        }
+
+        fn for_leave(&self, _: &Wants, _: &Asked) -> Result<Option<Given>, NotAsked> {
+            Ok(None)
+        }
+
+        fn to_reshape(&self, _: &Reshaping, _: &Asked) -> Result<bool, NotAsked> {
+            Ok(false)
+        }
+    }
+
+    struct Clocked {
+        host: Arc<Host>,
+        safe: Arc<Mutex<Safe>>,
+        counted: Arc<Counted>,
+        clock: Arc<Mutex<Instant>>,
+        folder: std::path::PathBuf,
+    }
+
+    impl Clocked {
+        fn new(name: &str, takes_back: bool) -> Self {
+            let folder = env::temp_dir().join(format!("vde-secrets-host-{name}-{}", process::id()));
+            let safe = Arc::new(Mutex::new(Safe::at(folder.join("secrets")).unwrap()));
+            let counted = Arc::new(Counted {
+                shown: AtomicUsize::new(0),
+                takes_back,
+            });
+            let clock = Arc::new(Mutex::new(Instant::now()));
+            let reads = Arc::clone(&clock);
+
+            let host = Arc::new(Host::with_clock(
+                Arc::clone(&safe),
+                Arc::new(Arc::clone(&counted)),
+                move || *reads.lock(),
+            ));
+
+            Self {
+                host,
+                safe,
+                counted,
+                clock,
+                folder,
+            }
+        }
+    }
+
+    impl Drop for Clocked {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.folder);
+        }
+    }
+
+    fn asks_to_add(host: &Host, asker: &Asker) {
+        let prompt = host.puts_off(
+            asker,
+            Wish::AddsARing {
+                label: "Work".to_owned(),
+                is_usual: false,
+            },
+        );
+        let (number, wish) = host.takes_up(prompt.as_str(), asker).unwrap();
+
+        assert!(block_on(host.fulfils(number, asker, wish)).is_none());
+    }
+
+    fn asker(name: &str, program: &str, is_ours: bool) -> Asker {
+        Asker {
+            name: name.to_owned(),
+            process: None,
+            program: program.to_owned(),
+            is_ours,
+        }
+    }
 
     #[test]
     fn a_program_that_begins_session_after_session_loses_its_first_and_nobody_else_does() {
@@ -728,5 +961,144 @@ mod tests {
         left.sort_unstable();
 
         assert_eq!(left, [1, 16, 17, 18, 19]);
+    }
+
+    #[test]
+    fn a_program_that_keeps_asking_to_open_the_keyring_waits_longer_each_time() {
+        let clocked = Clocked::new("backoff", false);
+        let nagging = asker(":1.1", "/usr/bin/nagger", false);
+        let advance = |secs| *clocked.clock.lock() += Duration::from_secs(secs);
+
+        asks_to_add(&clocked.host, &nagging);
+
+        assert_eq!(clocked.counted.shown.load(Ordering::Relaxed), 1);
+
+        asks_to_add(&clocked.host, &nagging);
+
+        assert_eq!(clocked.counted.shown.load(Ordering::Relaxed), 2);
+
+        asks_to_add(&clocked.host, &nagging);
+
+        assert_eq!(clocked.counted.shown.load(Ordering::Relaxed), 2);
+
+        advance(59);
+        asks_to_add(&clocked.host, &nagging);
+
+        assert_eq!(clocked.counted.shown.load(Ordering::Relaxed), 2);
+
+        advance(1);
+        asks_to_add(&clocked.host, &nagging);
+
+        assert_eq!(clocked.counted.shown.load(Ordering::Relaxed), 3);
+
+        advance(4 * 60 + 59);
+        asks_to_add(&clocked.host, &nagging);
+
+        assert_eq!(clocked.counted.shown.load(Ordering::Relaxed), 3);
+
+        advance(1);
+        asks_to_add(&clocked.host, &nagging);
+
+        assert_eq!(clocked.counted.shown.load(Ordering::Relaxed), 4);
+
+        advance(29 * 60 + 59);
+        asks_to_add(&clocked.host, &nagging);
+
+        assert_eq!(clocked.counted.shown.load(Ordering::Relaxed), 4);
+
+        advance(1);
+        asks_to_add(&clocked.host, &nagging);
+
+        assert_eq!(clocked.counted.shown.load(Ordering::Relaxed), 5);
+
+        advance(29 * 60 + 59);
+        asks_to_add(&clocked.host, &nagging);
+
+        assert_eq!(clocked.counted.shown.load(Ordering::Relaxed), 5);
+
+        {
+            let mut safe = clocked.safe.lock();
+
+            let recipe = safe.stands().recipe;
+            let key = recipe.makes(&Secret::of("open")).unwrap();
+
+            safe.opens(recipe, &key, true).unwrap();
+            safe.closes().unwrap();
+        }
+
+        asks_to_add(&clocked.host, &nagging);
+        asks_to_add(&clocked.host, &nagging);
+
+        assert_eq!(clocked.counted.shown.load(Ordering::Relaxed), 7);
+    }
+
+    #[test]
+    fn programs_wait_apart_from_each_other_new_processes_and_unknown_ones_still_wait_and_vde_is_let_through()
+     {
+        let clocked = Clocked::new("apart", false);
+        let first = Asker {
+            name: ":1.1".to_owned(),
+            process: Process::of(process::id()),
+            program: "/usr/bin/mail".to_owned(),
+            is_ours: false,
+        };
+        let renewed = Asker {
+            name: ":1.2".to_owned(),
+            process: None,
+            program: "/usr/bin/mail".to_owned(),
+            is_ours: false,
+        };
+        let other = asker(":1.3", "/usr/bin/chat", false);
+        let unknown_one = asker(":1.4", UNKNOWN_PROGRAM, false);
+        let unknown_two = asker(":1.5", UNKNOWN_PROGRAM, false);
+        let ours = asker(":1.6", "/usr/lib/vde/vde-files", true);
+
+        asks_to_add(&clocked.host, &first);
+        asks_to_add(&clocked.host, &first);
+        asks_to_add(&clocked.host, &renewed);
+
+        assert_eq!(clocked.counted.shown.load(Ordering::Relaxed), 2);
+
+        asks_to_add(&clocked.host, &other);
+
+        assert_eq!(clocked.counted.shown.load(Ordering::Relaxed), 3);
+
+        asks_to_add(&clocked.host, &unknown_one);
+        asks_to_add(&clocked.host, &unknown_two);
+        asks_to_add(&clocked.host, &unknown_one);
+
+        assert_eq!(clocked.counted.shown.load(Ordering::Relaxed), 5);
+
+        for _ in 0..4 {
+            asks_to_add(&clocked.host, &ours);
+        }
+
+        assert_eq!(clocked.counted.shown.load(Ordering::Relaxed), 9);
+    }
+
+    #[test]
+    fn a_question_taken_back_does_not_make_the_program_wait() {
+        let clocked = Clocked::new("taken-back", true);
+        let program = asker(":1.1", "/usr/bin/mail", false);
+
+        for time in 1..=4 {
+            asks_to_add(&clocked.host, &program);
+
+            assert_eq!(clocked.counted.shown.load(Ordering::Relaxed), time);
+        }
+    }
+
+    #[test]
+    fn the_number_of_waiting_programs_remembered_stays_bounded() {
+        let mut put_offs = PutOffs::default();
+        let mut now = Instant::now();
+
+        for number in 0..(PutOffs::MOST + 20) {
+            put_offs.was_put_away(&format!("/usr/bin/app-{number}"), 0, now);
+            now += Duration::from_secs(1);
+        }
+
+        assert_eq!(put_offs.by_program.len(), PutOffs::MOST);
+        assert!(!put_offs.by_program.contains_key("/usr/bin/app-0"));
     }
 }

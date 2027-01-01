@@ -16,6 +16,7 @@ use crate::{
     askers,
     error::{Error, Refused},
     host::{Host, Wish},
+    notice,
     paths::{self, ALIASES, COLLECTIONS, PROMPTS, SERVICE, SESSIONS},
     portal::{self, Portal},
     safe::{Asker, Deed, News, Refusal},
@@ -1080,6 +1081,10 @@ pub async fn takes_its_names(bus: &Connection) {
         match taken {
             Ok(fdo::RequestNameReply::InQueue) => {
                 eprintln!("vde-secrets: {name} is answered by another until that one leaves");
+
+                if name == NAME {
+                    notice::of_another(bus.clone(), NAME);
+                }
             }
 
             Ok(_) => {}
@@ -1102,6 +1107,7 @@ mod tests {
         sync::{
             Arc,
             atomic::{AtomicBool, AtomicUsize, Ordering},
+            mpsc,
         },
         time::Duration,
     };
@@ -1114,7 +1120,7 @@ mod tests {
     use vde_work::{Asked, Doing, Given};
     use zbus::{
         Connection, Guid, MatchRule, MessageStream, OwnedObjectPath, OwnedVariant, Variant,
-        block_on, connection::Builder, message::Type,
+        block_on, connection::Builder, fdo::RequestNameFlags, interface, message::Type,
     };
 
     use super::{COLLECTION, ITEM, NAME, Sent, offered, takes_its_names};
@@ -1122,6 +1128,7 @@ mod tests {
         error::NotAsked,
         host::{Asks, Host, Reshaping, Wants},
         paths::SERVICE,
+        portal,
         safe::{Deed, Safe},
     };
 
@@ -1661,6 +1668,7 @@ mod tests {
             name: ":1.0".to_owned(),
             process: None,
             program: "/usr/bin/git".to_owned(),
+            is_ours: false,
         };
 
         safe.lock()
@@ -2207,5 +2215,246 @@ mod tests {
 
         assert!(is_cleared, "{said}");
         assert!(!ran(&["lookup", "user", "ada"]).0);
+    }
+
+    #[derive(Debug, PartialEq, Eq)]
+    enum NoticeEvent {
+        Shown { title: String, body: String },
+        Closed(u32),
+    }
+
+    struct MockNotifications(mpsc::Sender<NoticeEvent>);
+
+    #[interface(name = "org.freedesktop.Notifications")]
+    impl MockNotifications {
+        #[allow(clippy::too_many_arguments)]
+        fn notify(
+            &self,
+            _program: String,
+            _replaces: u32,
+            _icon: String,
+            title: String,
+            body: String,
+            _actions: Vec<String>,
+            _hints: HashMap<String, OwnedVariant>,
+            _timeout: i32,
+        ) -> u32 {
+            let _ = self.0.send(NoticeEvent::Shown { title, body });
+            7
+        }
+
+        fn close_notification(&self, id: u32) {
+            let _ = self.0.send(NoticeEvent::Closed(id));
+        }
+    }
+
+    fn offers_notifications(bus: &Bus) -> (Connection, mpsc::Receiver<NoticeEvent>) {
+        const NOTIFICATIONS: &str = "org.freedesktop.Notifications";
+        const NOTIFICATIONS_AT: &str = "/org/freedesktop/Notifications";
+
+        let (sent, heard) = mpsc::channel();
+        let connection = bus.joined();
+
+        block_on(async {
+            connection
+                .object_server()
+                .at(NOTIFICATIONS_AT, MockNotifications(sent))
+                .await
+                .unwrap();
+            connection.request_name(NOTIFICATIONS).await.unwrap();
+        });
+
+        (connection, heard)
+    }
+
+    fn own_process_name() -> String {
+        let exe = env::current_exe().unwrap();
+
+        exe.file_name().unwrap().to_string_lossy().into_owned()
+    }
+
+    #[test]
+    fn another_owner_of_secrets_leads_to_one_notice_that_is_taken_back_when_it_leaves() {
+        const PATIENCE: Duration = Duration::from_secs(5);
+
+        let bus = Bus::new("secrets-other-owner");
+        let (_notifications, heard) = offers_notifications(&bus);
+        let other = bus.joined();
+
+        block_on(other.request_name_with_flags(NAME, RequestNameFlags::empty())).unwrap();
+
+        let (_service, _safe) = bus.served();
+        let shown = heard.recv_timeout(PATIENCE).unwrap();
+
+        match shown {
+            NoticeEvent::Shown { title, body } => {
+                assert_eq!(title, "Another keyring is running");
+                assert!(body.contains(&own_process_name()), "{body}");
+                assert!(body.contains("VDE's keyring"), "{body}");
+            }
+
+            other => panic!("expected Shown, got {other:?}"),
+        }
+
+        assert!(heard.recv_timeout(Duration::from_millis(250)).is_err());
+
+        drop(other);
+
+        assert_eq!(
+            heard.recv_timeout(PATIENCE).unwrap(),
+            NoticeEvent::Closed(7)
+        );
+    }
+
+    #[test]
+    fn a_notice_service_that_comes_later_still_gets_the_notice_and_vde_secrets_answers_meanwhile() {
+        const PATIENCE: Duration = Duration::from_secs(5);
+
+        let bus = Bus::new("secrets-late-notice");
+        let other = bus.joined();
+
+        block_on(other.request_name_with_flags(NAME, RequestNameFlags::empty())).unwrap();
+
+        let (service, _safe) = bus.served();
+        let client = bus.joined();
+        let service_name = service.unique_name().unwrap().to_string();
+
+        let alias: OwnedObjectPath = block_on(client.call_method(
+            Some(service_name.as_str()),
+            SERVICE,
+            Some("org.freedesktop.Secret.Service"),
+            "ReadAlias",
+            &("default",),
+        ))
+        .unwrap()
+        .body()
+        .deserialize()
+        .unwrap();
+
+        assert_eq!(alias.as_str(), format!("{SERVICE}/collection/{USUAL}"));
+
+        let (_notifications, heard) = offers_notifications(&bus);
+        let shown = heard.recv_timeout(PATIENCE).unwrap();
+
+        match shown {
+            NoticeEvent::Shown { title, body } => {
+                assert_eq!(title, "Another keyring is running");
+                assert!(body.contains(&own_process_name()), "{body}");
+            }
+
+            other => panic!("expected Shown, got {other:?}"),
+        }
+
+        drop(other);
+
+        assert_eq!(
+            heard.recv_timeout(PATIENCE).unwrap(),
+            NoticeEvent::Closed(7)
+        );
+    }
+
+    #[test]
+    fn portal_name_alone_in_other_hands_sends_no_notice() {
+        let bus = Bus::new("secrets-portal-only");
+        let (_notifications, heard) = offers_notifications(&bus);
+        let other = bus.joined();
+
+        block_on(other.request_name_with_flags(portal::NAME, RequestNameFlags::empty())).unwrap();
+
+        let (_service, _safe) = bus.served();
+
+        assert!(heard.recv_timeout(Duration::from_millis(300)).is_err());
+    }
+
+    struct CountedRefusal(Arc<AtomicUsize>);
+
+    impl Asks for CountedRefusal {
+        fn to_open(&self, _: &str, _: &Asked) -> Result<(), NotAsked> {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            Ok(())
+        }
+
+        fn for_leave(&self, _: &Wants, _: &Asked) -> Result<Option<Given>, NotAsked> {
+            Ok(None)
+        }
+
+        fn to_reshape(&self, _: &Reshaping, _: &Asked) -> Result<bool, NotAsked> {
+            Ok(false)
+        }
+    }
+
+    #[test]
+    fn a_prompt_refused_while_waiting_ends_as_dismissed_with_the_right_result_kind() {
+        let openings = Arc::<AtomicUsize>::default();
+        let counted = Arc::clone(&openings);
+        let served = Served::new("waiting-bus", move |_| Arc::new(CountedRefusal(counted)));
+        let bus = served.keyring.bus().clone();
+
+        opened(&served.safe);
+        kept_by_git(&served.safe, "Bank", "ada");
+        served.safe.lock().closes().unwrap();
+
+        block_on(async {
+            let item =
+                OwnedObjectPath::try_from(format!("{SERVICE}/collection/{USUAL}/1")).unwrap();
+
+            for _ in 0..3 {
+                let asked_to_unlock =
+                    asked(&bus, SERVICE, "Service.Unlock", (vec![item.clone()],)).await;
+                let (_, prompt): (Vec<OwnedObjectPath>, OwnedObjectPath) =
+                    asked_to_unlock.body().deserialize().unwrap();
+                let mut heard = MessageStream::from(&bus);
+
+                asked(&bus, prompt.as_str(), "Prompt.Prompt", ("",)).await;
+
+                let completed = heard_until_quiet(&mut heard)
+                    .await
+                    .into_iter()
+                    .find(|message| {
+                        message
+                            .header()
+                            .member()
+                            .is_some_and(|member| member == "Completed")
+                    })
+                    .unwrap();
+                let (is_dismissed, result): (bool, OwnedVariant) =
+                    completed.body().deserialize().unwrap();
+
+                assert!(is_dismissed);
+                assert!(Vec::<OwnedObjectPath>::try_from(result).unwrap().is_empty());
+            }
+
+            assert_eq!(openings.load(Ordering::Relaxed), 2);
+
+            let properties = HashMap::from([(
+                "org.freedesktop.Secret.Collection.Label",
+                Variant::from("Work"),
+            )]);
+            let made = asked(&bus, SERVICE, "Service.CreateCollection", (properties, "")).await;
+            let (collection, prompt): (OwnedObjectPath, OwnedObjectPath) =
+                made.body().deserialize().unwrap();
+            let mut heard = MessageStream::from(&bus);
+
+            assert_eq!(collection.as_str(), "/");
+
+            asked(&bus, prompt.as_str(), "Prompt.Prompt", ("",)).await;
+
+            let completed = heard_until_quiet(&mut heard)
+                .await
+                .into_iter()
+                .find(|message| {
+                    message
+                        .header()
+                        .member()
+                        .is_some_and(|member| member == "Completed")
+                })
+                .unwrap();
+            let (is_dismissed, result): (bool, OwnedVariant) =
+                completed.body().deserialize().unwrap();
+
+            assert!(is_dismissed);
+            assert_eq!(OwnedObjectPath::try_from(result).unwrap().as_str(), "/");
+            assert_eq!(openings.load(Ordering::Relaxed), 2);
+        });
     }
 }

@@ -3,6 +3,7 @@ mod door;
 mod error;
 mod handed;
 mod host;
+mod notice;
 mod paths;
 mod portal;
 mod questions;

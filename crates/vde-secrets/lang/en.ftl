@@ -10,3 +10,7 @@ program-would-make-it-the-usual = An app wants to change the default keyring
 named-would-make-it-the-usual = { $name } wants to change the default keyring
 new-passwords-go-into = New passwords will be saved in “{ $ring }”.
 make-it-the-usual = Make default
+keyring = Keyring
+another-keyring-is-running = Another keyring is running
+named-keeps-passwords = { $name } is storing passwords for other apps. VDE's keyring takes over once it is closed.
+another-keeps-passwords = An app that VDE can't identify is storing passwords for other apps. VDE's keyring takes over once it is closed.

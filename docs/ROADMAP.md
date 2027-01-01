@@ -45,7 +45,6 @@ the settings say so. For one in a sandbox it is a wall.
 - [S] An older file of the keyring put back is noticed: a counter in what is sealed, the last one seen kept elsewhere, and a word to the person where the file of the day before had to be used.
 - [S] Memory of the keyring is kept out of swap, and what a `plain` session sends is wiped in the buffers of D-Bus.
 - [S] Whether the keyring asks at all is kept in its sealed file and not in the settings, which any program with the home folder can write.
-- [S] The person is told where another program answers for `org.freedesktop.secrets`, which only the log says now, and a program that asks to open the keyring again and again after "Not now" has to wait.
 
 ## 3. A window
 

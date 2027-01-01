@@ -3,11 +3,13 @@ use std::{
     future::poll_fn,
     os::fd::{AsFd, OwnedFd},
     pin::Pin,
+    sync::Arc,
 };
 
 use futures_core::Stream;
 use parking_lot::Mutex;
-use vde_kin::Process;
+use rustix::process::Pid;
+use vde_kin::{Kin, Process, Session};
 use vde_vault::UNKNOWN_PROGRAM;
 use zbus::{Connection, MatchRule, MessageStream, fdo::DBusProxy, message::Type};
 
@@ -17,10 +19,22 @@ use crate::safe::Asker;
 struct Behind {
     process: Option<Process>,
     program: String,
+    is_ours: bool,
 }
 
-#[derive(Default)]
-pub struct Askers(Mutex<HashMap<String, Behind>>);
+pub struct Askers {
+    known: Mutex<HashMap<String, Behind>>,
+    session: Arc<Mutex<Session>>,
+}
+
+impl Default for Askers {
+    fn default() -> Self {
+        Self {
+            known: Mutex::default(),
+            session: Arc::new(Mutex::new(Session::of_this_process())),
+        }
+    }
+}
 
 impl Behind {
     fn asks_as(&self, name: &str) -> Asker {
@@ -28,6 +42,7 @@ impl Behind {
             name: name.to_owned(),
             process: self.process,
             program: self.program.clone(),
+            is_ours: self.is_ours,
         }
     }
 }
@@ -40,20 +55,21 @@ impl Askers {
             let near = Behind {
                 process: None,
                 program: NEAR.to_owned(),
+                is_ours: false,
             };
 
             return (near.asks_as(NEAR), false);
         };
-        let known = self.0.lock().get(name).cloned();
+        let known = self.known.lock().get(name).cloned();
         let is_new = known.is_none();
 
         let behind = match known {
             Some(behind) => behind,
 
             None => {
-                let behind = who_is_behind(name, bus).await;
+                let behind = who_is_behind(name, bus, &self.session).await;
 
-                self.0.lock().insert(name.to_owned(), behind.clone());
+                self.known.lock().insert(name.to_owned(), behind.clone());
                 behind
             }
         };
@@ -62,7 +78,7 @@ impl Askers {
     }
 
     pub fn all(&self) -> Vec<Asker> {
-        self.0
+        self.known
             .lock()
             .iter()
             .map(|(name, behind)| behind.asks_as(name))
@@ -70,22 +86,43 @@ impl Askers {
     }
 
     pub fn is_gone(&self, name: &str) {
-        self.0.lock().remove(name);
+        self.known.lock().remove(name);
     }
 }
 
-async fn who_is_behind(name: &str, bus: &Connection) -> Behind {
-    let known = match process_behind(name, bus).await {
-        Some((process, held)) => smol::unblock(move || vde_kin::who_is(process, held)).await,
-        None => None,
+async fn who_is_behind(name: &str, bus: &Connection, session: &Arc<Mutex<Session>>) -> Behind {
+    let (known, is_ours) = match process_behind(name, bus).await {
+        Some((process, held)) => {
+            let session = Arc::clone(session);
+
+            smol::unblock(move || {
+                let is_ours = Pid::from_raw(process.cast_signed())
+                    .is_some_and(|pid| session.lock().knows_the_process(pid) != Kin::Stranger);
+                let known = vde_kin::who_is(process, held);
+
+                (known, is_ours)
+            })
+            .await
+        }
+
+        None => (None, false),
     };
+
+    let is_ours = is_ours && known.is_some();
 
     Behind {
         process: known.as_ref().map(|known| known.process),
         program: known
             .and_then(|known| known.program)
             .unwrap_or_else(|| UNKNOWN_PROGRAM.to_owned()),
+        is_ours,
     }
+}
+
+pub async fn program_behind(name: &str, bus: &Connection) -> Option<String> {
+    let (process, held) = process_behind(name, bus).await?;
+
+    smol::unblock(move || vde_kin::who_is(process, held).and_then(|known| known.program)).await
 }
 
 pub async fn is_the_portal(name: Option<&str>, bus: &Connection) -> bool {

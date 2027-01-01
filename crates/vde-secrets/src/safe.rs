@@ -18,6 +18,7 @@ pub struct Asker {
     pub name: String,
     pub process: Option<Process>,
     pub program: String,
+    pub is_ours: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -115,6 +116,7 @@ pub struct Safe {
     is_shut_for_now: bool,
     is_unsaved: bool,
     has_a_new_password: bool,
+    openings: u64,
     used: Instant,
     pub asks: bool,
     pub rests_for: Option<Duration>,
@@ -181,6 +183,7 @@ impl Safe {
             is_shut_for_now: false,
             is_unsaved: false,
             has_a_new_password: false,
+            openings: 0,
             used: Instant::now(),
             asks: true,
             rests_for: None,
@@ -210,6 +213,10 @@ impl Safe {
 
     pub const fn is_shut_for_now(&self) -> bool {
         self.is_shut_for_now
+    }
+
+    pub const fn openings(&self) -> u64 {
+        self.openings
     }
 
     pub fn shuts_for_now(&mut self, is_shut: bool) {
@@ -309,6 +316,7 @@ impl Safe {
         let saved = self.saves();
 
         self.is_shut_for_now = false;
+        self.openings += 1;
         self.wakes_who_waits();
         self.tells(News::Opened);
         saved.map(|()| Opened::Open)
@@ -893,6 +901,7 @@ impl Safe {
 
         let saved = self.saves();
 
+        self.openings += 1;
         self.wakes_who_waits();
         self.tells(News::Opened);
         saved.map(|()| many)
@@ -1140,6 +1149,7 @@ mod tests {
             name: format!(":1.{}", program.len()),
             process: None,
             program: program.to_owned(),
+            is_ours: false,
         }
     }
 
@@ -1353,6 +1363,7 @@ mod tests {
             name: name.to_owned(),
             process,
             program: "other".to_owned(),
+            is_ours: false,
         };
 
         let (first, again) = (comes(":1.1", running), comes(":1.2", running));
@@ -1437,6 +1448,7 @@ mod tests {
             name: name.to_owned(),
             process: None,
             program: UNKNOWN_PROGRAM.to_owned(),
+            is_ours: false,
         };
         let (first, second) = (comes(":1.1"), comes(":1.2"));
 
