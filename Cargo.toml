@@ -250,7 +250,7 @@ x11rb = {
 }
 xcursor = { version = "0.3.12", default-features = false }
 yescrypt = { version = "0.1.0", default-features = false, features = ["password-hash"] }
-zbus = { version = "6.11.1", default-features = false, features = ["default-rt", "proxy"] }
+zbus = { version = "6.12.0", default-features = false, features = ["default-rt", "proxy"] }
 zeno = { version = "0.3.3", default-features = false, features = ["eval", "std"] }
 zeroize = { version = "1.9.2", default-features = false, features = ["alloc"] }
 zip = {
