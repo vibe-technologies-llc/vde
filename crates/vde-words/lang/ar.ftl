@@ -59,3 +59,5 @@ notification-settings = إعدادات الإشعارات
 clear = إزالة
 brightness = السطوع
 drive-unnamed = قرص { $size }
+move-up = نقل لأعلى
+move-down = نقل لأسفل

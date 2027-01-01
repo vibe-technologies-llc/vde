@@ -1,7 +1,7 @@
 use std::{fs::File, os::unix::fs::FileExt, time::Duration};
 
 use vde_core::{Pixels, Rect, Size};
-use vde_input::Input;
+use vde_input::{Input, Keys};
 use vde_protocol::client::{
     vde_lookout_v1::VdeLookoutV1,
     vde_shell_v1::VdeShellV1,
@@ -113,6 +113,7 @@ impl Dispatch<VdeWindowsV1, ()> for Heard {
 
             vde_windows_v1::Event::Locked { state } => heard.told_locked.push(state != 0),
             vde_windows_v1::Event::Remotes { count } => heard.told_remotes.push(count),
+            vde_windows_v1::Event::Layout { layout } => heard.told_layouts.push(layout),
             vde_windows_v1::Event::Elsewhere { is_sent } => heard.told_elsewhere.push(is_sent),
             vde_windows_v1::Event::Done => heard.news += 1,
             _ => {}
@@ -781,4 +782,24 @@ fn a_window_is_put_on_half_of_the_screen_and_fills_it_by_the_panel() {
     desk.talk(&mut panel);
 
     assert_eq!(placement(&desk), Placement::Tiled(Tile::RIGHT));
+}
+
+#[test]
+fn a_panel_chooses_the_layout_and_hears_which_is_used() {
+    let mut desk = Desk::new();
+
+    let mut panel = watching(&mut desk);
+
+    desk.shell
+        .type_with(Keys::of(Some("us,it"), "", &[]))
+        .unwrap();
+    panel.global::<VdeShellV1>().use_layout(1);
+    desk.talk(&mut panel);
+
+    assert_eq!(panel.heard.told_layouts, [1]);
+
+    panel.global::<VdeShellV1>().use_layout(0);
+    desk.talk(&mut panel);
+
+    assert_eq!(panel.heard.told_layouts, [1, 0]);
 }

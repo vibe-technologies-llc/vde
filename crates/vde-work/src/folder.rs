@@ -163,10 +163,16 @@ impl Entry {
             order
         };
 
-        if by.puts_folders_first {
+        let order = if by.puts_folders_first {
             Reverse(self.is_folder)
                 .cmp(&Reverse(other.is_folder))
                 .then(order)
+        } else {
+            order
+        };
+
+        if by.puts_hidden_last {
+            self.is_hidden.cmp(&other.is_hidden).then(order)
         } else {
             order
         }

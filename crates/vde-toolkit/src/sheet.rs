@@ -422,6 +422,81 @@ impl<M: From<Change> + Clone + 'static> Sheet<M> {
 
         Row::of(name, "", Element::setting(name, "", control, undo))
     }
+
+    pub fn in_order<T: Kept>(&mut self, all: &[(T, &str)], lens: impl Lens<Vec<T>>) -> Vec<Row<M>> {
+        let shown = self.now(lens.clone());
+        let name_of = |part: &T| {
+            all.iter()
+                .find(|(known, _)| known == part)
+                .map(|(_, name)| *name)
+        };
+
+        let becomes = |parts: Vec<T>| M::from(Change::to(lens.clone(), parts));
+        let goes = |from: usize, to: Option<usize>| {
+            let to = to.filter(|to| *to < shown.len())?;
+            let mut parts = shown.clone();
+
+            parts.swap(from, to);
+            Some(becomes(parts))
+        };
+
+        let row = |name: &str, place: Option<usize>, turned: Vec<T>| {
+            let up = place.and_then(|place| goes(place, place.checked_sub(1)));
+            let down = place.and_then(|place| goes(place, place.checked_add(1)));
+            let switch = Setting::Switch {
+                is_on: place.is_some(),
+                turned: becomes(turned),
+            };
+
+            Row::of(
+                name,
+                "",
+                Element::row(vec![
+                    Element::icon(Icon::Up, up).told(common::move_up()),
+                    Element::icon(Icon::Down, down).told(common::move_down()),
+                    Element::setting(name, "", switch, None),
+                ]),
+            )
+        };
+
+        let on = shown.iter().enumerate().filter_map(|(place, part)| {
+            let others = shown.iter().filter(|other| *other != part).cloned();
+
+            Some(row(name_of(part)?, Some(place), others.collect()))
+        });
+        let off = all
+            .iter()
+            .filter(|(part, _)| !shown.contains(part))
+            .map(|(part, name)| {
+                let with_it = shown.iter().cloned().chain([part.clone()]);
+
+                row(name, None, with_it.collect())
+            });
+
+        on.chain(off).collect()
+    }
+
+    pub fn some_of<T: Kept>(&mut self, all: &[(T, &str)], lens: impl Lens<Vec<T>>) -> Vec<Row<M>> {
+        let shown = self.now(lens.clone());
+
+        all.iter()
+            .map(|(part, name)| {
+                let parts: Vec<T> = all
+                    .iter()
+                    .map(|(other, _)| other)
+                    .filter(|other| shown.contains(other) != (*other == part))
+                    .cloned()
+                    .collect();
+                let turned = Change::to(lens.clone(), parts).into();
+
+                Row::of(
+                    name,
+                    "",
+                    Element::switch(*name, shown.contains(part), turned),
+                )
+            })
+            .collect()
+    }
 }
 
 impl Reach<f64> {

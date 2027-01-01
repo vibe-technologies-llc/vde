@@ -63,6 +63,7 @@ pub struct Open {
     pub kept_lit_by: Option<String>,
     pub films: u32,
     pub remotes: u32,
+    pub layout: u32,
     pub is_sent_elsewhere: bool,
     pub is_locked: bool,
     pub desks: Vec<Desks>,
@@ -344,6 +345,7 @@ impl Dispatch<VdeWindowsV1, ()> for Heard {
             }),
             vde_windows_v1::Event::Films { count } => heard.open.films = count,
             vde_windows_v1::Event::Remotes { count } => heard.open.remotes = count,
+            vde_windows_v1::Event::Layout { layout } => heard.open.layout = layout,
 
             vde_windows_v1::Event::Elsewhere { is_sent } => {
                 heard.open.is_sent_elsewhere = is_sent != 0;

@@ -141,7 +141,7 @@ pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {
             Reach {
                 least: Keyboard::SHORTEST_WAIT,
                 most: Keyboard::LONGEST_WAIT,
-                step: 50.0,
+                step: 10.0,
                 unit: "ms",
             },
             |settings| &mut settings.keyboard.repeats_after,

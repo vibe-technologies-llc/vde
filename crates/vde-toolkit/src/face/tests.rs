@@ -25,7 +25,7 @@ use crate::{
     element::{
         Area, Aside, BarButton, Canvas, Choice, Column, Dialog, Element, Footed, Frame, Halves,
         Hand, Head, Item, Leads, Leaf, Line, Many, Offer, Offers, Said as Value, Setting, Shuffle,
-        Sign, Stepper, Stretches, Stroke, Tone, Typing, Zoom,
+        Sign, Steered, Stepper, Stretches, Stroke, Tone, Typing, Zoom,
     },
     extent::Extent,
     mirror::Mirror,
@@ -407,6 +407,7 @@ impl App for Chooser {
 struct Sheet {
     strokes: Vec<Stroke>,
     goes_past_its_edges: bool,
+    is_steered: bool,
 }
 
 impl App for Sheet {
@@ -421,7 +422,19 @@ impl App for Sheet {
     }
 
     fn view(&self) -> Element<Stroke> {
-        Element::Spread.stroked(|stroke| stroke)
+        let sheet = Element::Spread.stroked(|stroke| stroke);
+
+        if !self.is_steered {
+            return sheet;
+        }
+
+        sheet.steered(Steered {
+            key: "sheet".to_owned(),
+            name: "Sheet".to_owned(),
+            told: String::new(),
+            is_holding: false,
+            said: Rc::new(|_| Stroke::Ends),
+        })
     }
 
     fn strokes_past_its_edges(&self) -> bool {
@@ -822,7 +835,7 @@ fn a_field_shows_no_mark_when_another_window_has_the_keys_but_keeps_its_place() 
 fn a_press_counts_where_it_is_let_go() {
     let mut face = face(Sample::default());
 
-    let (first, second) = (middle(target(&face, 2)), middle(target(&face, 3)));
+    let (first, second) = (middle(target(&face, 3)), middle(target(&face, 4)));
 
     click(&mut face, first, PointerButton::Left);
 
@@ -1088,7 +1101,16 @@ fn a_stroke_goes_on_past_the_edges_of_a_sheet_that_asks_for_it() {
 
 #[test]
 fn a_stroke_is_told_from_where_it_begins_to_where_it_ends_in_shares_of_the_sheet() {
-    let mut face = face(Sheet::default());
+    for is_steered in [false, true] {
+        draws_a_stroke(Sheet {
+            is_steered,
+            ..Sheet::default()
+        });
+    }
+}
+
+fn draws_a_stroke(sheet: Sheet) {
+    let mut face = face(sheet);
 
     let area = face.page.targets[0].rect;
     let button = PointerButton::Left;
@@ -1148,7 +1170,7 @@ fn a_slider_follows_the_pointer_even_past_its_ends() {
 fn a_menu_opens_by_the_right_button_and_by_its_key() {
     let mut face = face(Sample::default());
 
-    let item = middle(target(&face, 3));
+    let item = middle(target(&face, 4));
 
     click(&mut face, item, PointerButton::Right);
     press(&mut face, Key::Down, Modifiers::NONE);
@@ -1662,7 +1684,7 @@ fn a_panel_is_a_bar_without_a_frame_and_with_its_row_in_the_middle() {
         },
         wear.line
     ));
-    assert_eq!(written, [(1000.0 - 4.0 - 3.0 * 8.0, 10.0, "Now")]);
+    assert_eq!(written, [(1000.0 - 4.0 - 3.0 * 8.0, 11.0, "Now")]);
 }
 
 #[test]

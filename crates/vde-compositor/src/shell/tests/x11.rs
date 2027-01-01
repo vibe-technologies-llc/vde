@@ -454,6 +454,55 @@ fn a_window_of_x11_that_its_own_program_moves_is_there_at_once() {
 }
 
 #[test]
+fn a_window_of_x11_that_its_program_hides_far_away_while_it_is_put_away_stays_where_it_was() {
+    let mut old = Old::on(Desk::moving());
+
+    let (window, _surface) = old.opened(Rect::new(40, 30, 300, 200), Manner::empty());
+    let before = old.desk.areas();
+
+    window.lies(-32_000, -32_000, 160, 31);
+    window.done();
+    old.talk();
+
+    assert_eq!(old.desk.areas(), before);
+}
+
+#[test]
+fn a_toast_of_x11_that_slides_off_its_screen_is_not_seen_on_the_next_one() {
+    let mut desk = Desk::new();
+
+    desk.shell
+        .show_on(vec![screen("DP-1", 1.0), screen("DP-2", 1.0)]);
+
+    let mut old = Old::on(desk);
+
+    let toast = old.manager.get_loose(&old.part.handle, ());
+    let slides_to = |old: &mut Old, x: i32| {
+        toast.lies(x, 700, 300, 90);
+        toast.done();
+        old.talk();
+        old.desk.areas()
+    };
+
+    describe(
+        &toast,
+        SERIAL,
+        Rect::new(700, 700, 300, 90),
+        Manner::empty(),
+    );
+
+    let surface = old.drawn(SERIAL);
+
+    old.shows(&surface, 300, 90);
+    old.talk();
+
+    assert_eq!(old.desk.areas(), [Rect::new(700, 700, 300, 90)]);
+    assert_eq!(slides_to(&mut old, 900), [Rect::new(900, 700, 100, 90)]);
+    assert_eq!(slides_to(&mut old, 999), [Rect::new(999, 700, 1, 90)]);
+    assert_eq!(slides_to(&mut old, 1100), [Rect::new(1100, 700, 300, 90)]);
+}
+
+#[test]
 fn a_window_of_x11_with_a_shadow_of_its_own_lies_within_it() {
     let mut old = Old::new();
 

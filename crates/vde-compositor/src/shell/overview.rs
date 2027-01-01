@@ -914,6 +914,7 @@ pub(super) fn clipped(placed: Placed, within: Rect) -> Option<Placed> {
 
     Some(Placed {
         area: Rect::new(left, top, right - left, bottom - top),
+        uncut: placed.uncut.or(Some(area)),
         seen: placed.seen.cut(across, down),
         ..placed
     })

@@ -1,3 +1,4 @@
+mod keypad;
 mod programmer;
 mod science;
 mod sheet;
@@ -7,6 +8,7 @@ use std::rc::Rc;
 
 use vde_toolkit::{
     Area, BarButton, Button, Drawn, Element, Ground, Leads, Ruled, Text, Tone, Typing, Way, Wide,
+    is_leftward_now,
     widgets::{Icon, Size},
 };
 use vde_words::common;
@@ -45,6 +47,10 @@ pub fn window(app: &Calculator) -> View {
         Mode::Sheet => parts.push(sheet_and_tray(app)),
         Mode::Programmer => parts.extend(programmer::page(app)),
         Mode::Units => parts.push(units::page(app)),
+    }
+
+    if app.has_keys() {
+        parts.extend([Element::Edge, keypad::keypad(app)]);
     }
 
     if app.mode == Mode::Sheet || app.sought.is_some() {
@@ -102,6 +108,16 @@ fn sub_bar(app: &Calculator) -> View {
                 .told(words::scientific_functions()),
         );
     }
+
+    row.push(
+        chosen_button(
+            Some(Icon::Keys),
+            "",
+            app.choices.has_keys,
+            Message::TogglesTheKeys,
+        )
+        .told(words::number_keys()),
+    );
 
     rail("sub-bar", (ASIDE, 6.0), 40.0, Element::row(row))
 }
@@ -267,4 +283,12 @@ fn centred(text: impl Into<String>) -> View {
         text: text.into(),
         ..Text::default()
     })
+}
+
+fn from_left_to_right(mut parts: Vec<View>) -> Vec<View> {
+    if is_leftward_now() {
+        parts.reverse();
+    }
+
+    parts
 }

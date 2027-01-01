@@ -38,9 +38,9 @@ use super::{AT, Finds, LOCATOR, MONITOR, NAME, Reading, SCREEN_READER, Wanted};
 const PATIENCE: Duration = Duration::from_secs(20);
 const MARKER: &str = "Marker";
 
-struct Daemon {
+pub struct Daemon {
     folder: PathBuf,
-    address: String,
+    pub address: String,
     child: Child,
 }
 
@@ -73,7 +73,7 @@ struct Guest;
 struct Pointer(Arc<Pointing>);
 
 impl Daemon {
-    fn started(name: &str) -> Self {
+    pub fn started(name: &str) -> Self {
         let folder = env::temp_dir().join(format!("vde-reading-{name}-{}", process::id()));
 
         fs::create_dir_all(&folder).unwrap();
@@ -111,7 +111,7 @@ impl Daemon {
         }
     }
 
-    fn joined(&self) -> Connection {
+    pub fn joined(&self) -> Connection {
         block_on(Builder::address(self.address.as_str()).build()).unwrap()
     }
 }

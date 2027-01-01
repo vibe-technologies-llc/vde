@@ -9,8 +9,8 @@ use vde_programs::{FOLDER, Openers};
 use vde_shares::{Computer, Joined};
 use vde_status::{Drive, Make};
 use vde_toolkit::{
-    Pick,
-    config::{self, Arranged, Detail, Sorted},
+    OwnAsked, Pick,
+    config::{self, Arranged, Detail, InTheMenu, Sorted},
     widgets::{Entry, Icon, TabId},
 };
 use vde_words::common;
@@ -87,6 +87,10 @@ impl Around {
             places: Rc::clone(&files.places),
         }
     }
+
+    fn offers(&self, part: InTheMenu) -> bool {
+        self.by.menu.contains(&part)
+    }
 }
 
 impl Keyed for Entry<Message> {
@@ -117,9 +121,21 @@ pub fn of_what_is_chosen(files: &Around) -> Menu {
             words::menu_open_in_new_tab(),
             Message::GoInATab(folder.clone()),
         ));
-        opened.push(beside(folder.clone()));
-        opened.push(terminal_in(folder.clone()));
-        opened.push(what_fills_it(folder.clone()));
+        opened.extend(
+            files
+                .offers(InTheMenu::OpenBeside)
+                .then(|| beside(folder.clone())),
+        );
+        opened.extend(
+            files
+                .offers(InTheMenu::Terminal)
+                .then(|| terminal_in(folder.clone())),
+        );
+        opened.extend(
+            files
+                .offers(InTheMenu::WhatFillsIt)
+                .then(|| what_fills_it(folder.clone())),
+        );
     }
 
     let is_known_by_a_program = paths.first().is_some_and(|first| {
@@ -223,15 +239,21 @@ pub fn of_what_is_chosen(files: &Around) -> Menu {
         ]);
     }
 
-    packed.push(entry(
-        Icon::File,
-        words::menu_pack_more(),
-        Message::Packs(Packs::Begin(paths.clone())),
-    ));
+    packed.extend(files.offers(InTheMenu::Pack).then(|| {
+        entry(
+            Icon::File,
+            words::menu_pack_more(),
+            Message::Packs(Packs::Begin(paths.clone())),
+        )
+    }));
 
     let told_about = paths.clone();
     let copy_paths = words::menu_copy_paths(paths.len() as u64);
-    let mut kept = vec![entry(Icon::Copy, &copy_paths, Message::CopyThePaths(paths))];
+    let mut kept: Vec<Entry<Message>> = files
+        .offers(InTheMenu::CopyThePath)
+        .then(|| entry(Icon::Copy, &copy_paths, Message::CopyThePaths(paths)))
+        .into_iter()
+        .collect();
 
     let about = does(
         Icon::Info,
@@ -240,9 +262,13 @@ pub fn of_what_is_chosen(files: &Around) -> Menu {
     )
     .on(keys::PROPERTIES);
 
-    kept.extend(folder.map(|folder| favourite(files, folder)));
+    kept.extend(
+        folder
+            .filter(|_| files.offers(InTheMenu::Favourite))
+            .map(|folder| favourite(files, folder)),
+    );
 
-    vec![opened, changed, packed, kept, vec![about]]
+    with_something_in_each([opened, changed, packed, kept, vec![about]])
 }
 
 pub fn of_the_folder(files: &Around) -> Menu {
@@ -256,53 +282,79 @@ pub fn of_the_folder(files: &Around) -> Menu {
             Message::Do(Deed::EmptyTheBin),
         )]
     } else {
-        vec![
-            entry(
+        let named = [
+            (
+                InTheMenu::NewFolder,
                 Icon::Folder,
                 words::menu_new_folder_more(),
-                Message::Do(Deed::Name(Naming::AFolder)),
+                Naming::AFolder,
             ),
-            entry(
+            (
+                InTheMenu::NewFile,
                 Icon::File,
                 words::menu_new_file_more(),
-                Message::Do(Deed::Name(Naming::AFile)),
+                Naming::AFile,
             ),
-            entry(Icon::Paste, common::paste(), Message::Do(Deed::Paste)).on(keys::PASTE),
-        ]
+        ];
+
+        named
+            .into_iter()
+            .filter(|(part, ..)| files.offers(*part))
+            .map(|(_, icon, text, naming)| entry(icon, text, Message::Do(Deed::Name(naming))))
+            .chain([entry(Icon::Paste, common::paste(), Message::Do(Deed::Paste)).on(keys::PASTE)])
+            .collect()
     };
 
     let has_a_terminal =
         !files.listing.folder.is_a_bin() && path != Path::new(plugged::THIS_COMPUTER);
-    let mut about_the_folder =
-        vec![entry(Icon::Plus, words::menu_new_tab(), Message::NewTab).on(keys::NEW_TAB)];
+    let copied = entry(
+        Icon::Copy,
+        words::menu_copy_folder_path(),
+        Message::CopyThePaths(vec![path.clone()]),
+    );
 
-    about_the_folder.extend(has_a_terminal.then(|| terminal_in(path.clone())));
-    about_the_folder.extend(has_a_terminal.then(|| what_fills_it(path.clone())));
-    about_the_folder.extend([
-        entry(
-            Icon::Copy,
-            words::menu_copy_folder_path(),
-            Message::CopyThePaths(vec![path.clone()]),
+    let about_the_folder = [
+        (
+            InTheMenu::NewTab,
+            entry(Icon::Plus, words::menu_new_tab(), Message::NewTab).on(keys::NEW_TAB),
         ),
-        favourite(files, path.clone()),
-    ]);
+        (InTheMenu::Terminal, terminal_in(path.clone())),
+        (InTheMenu::WhatFillsIt, what_fills_it(path.clone())),
+        (InTheMenu::CopyThePath, copied),
+        (InTheMenu::Favourite, favourite(files, path.clone())),
+    ]
+    .into_iter()
+    .filter(|(part, _)| files.offers(*part))
+    .filter(|(part, _)| {
+        has_a_terminal || !matches!(part, InTheMenu::Terminal | InTheMenu::WhatFillsIt)
+    })
+    .map(|(_, entry)| entry)
+    .collect();
 
-    vec![
-        made,
-        about_the_folder,
-        vec![
+    let sorting = [
+        (
+            InTheMenu::Sorting,
             entry(
                 Icon::Right,
                 words::menu_sort_by_more(),
                 Message::OfferSorting,
             ),
+        ),
+        (
+            InTheMenu::Hidden,
             checked(
                 by.shows_hidden,
                 words::menu_show_hidden(),
                 Arranging::Hidden(!by.shows_hidden),
             )
             .on(keys::HIDDEN),
-        ],
+        ),
+    ]
+    .into_iter()
+    .filter(|(part, _)| files.offers(*part))
+    .map(|(_, entry)| entry)
+    .collect();
+    let look = if files.offers(InTheMenu::Look) {
         vec![
             checked(
                 by.arranged == Arranged::Grid,
@@ -321,13 +373,30 @@ pub fn of_the_folder(files: &Around) -> Menu {
                 words::menu_how_shown_more(),
                 Message::Raise(view::ARRANGING),
             ),
-        ],
-        vec![entry(
-            Icon::Info,
-            words::menu_properties(),
-            Message::Do(Deed::TellAbout(vec![path])),
-        )],
-    ]
+        ]
+    } else {
+        Vec::new()
+    };
+    let about = entry(
+        Icon::Info,
+        words::menu_properties(),
+        Message::Do(Deed::TellAbout(vec![path])),
+    );
+
+    with_something_in_each([made, about_the_folder, sorting, look, vec![about]])
+}
+
+pub fn of_what_is_beside(menu: Menu, key: String) -> Menu {
+    let edits = vec![
+        entry(
+            Icon::EyeShut,
+            words::side_hide(),
+            Message::Arrange(Arranging::OffTheSide(key)),
+        ),
+        entry(Icon::Edit, words::side_edit_more(), OwnAsked::Open.into()),
+    ];
+
+    menu.into_iter().chain([edits]).collect()
 }
 
 pub fn of_programs(files: &Around) -> Menu {
@@ -379,6 +448,11 @@ pub fn of_sorting(files: &Around) -> Menu {
                 by.puts_folders_first,
                 words::menu_folders_first(),
                 Arranging::FoldersFirst(!by.puts_folders_first),
+            ),
+            checked(
+                by.puts_hidden_last,
+                words::menu_hidden_last(),
+                Arranging::HiddenLast(!by.puts_hidden_last),
             ),
             checked(
                 files.is_on_its_own,
@@ -494,6 +568,13 @@ pub fn of_a_share(share: &Joined) -> Menu {
     std::iter::once(opened).chain(let_go).collect()
 }
 
+fn with_something_in_each(groups: impl IntoIterator<Item = Vec<Entry<Message>>>) -> Menu {
+    groups
+        .into_iter()
+        .filter(|group| !group.is_empty())
+        .collect()
+}
+
 fn checked(is_so: bool, text: &str, arranging: Arranging) -> Entry<Message> {
     let icon = if is_so { Icon::Check } else { Icon::Blank };
 
@@ -558,7 +639,10 @@ fn entry(icon: Icon, text: &str, means: Message) -> Entry<Message> {
 mod tests {
     use std::{path::PathBuf, sync::Arc};
 
-    use vde_toolkit::{config::Detail, widgets::Icon};
+    use vde_toolkit::{
+        config::{Detail, InTheMenu},
+        widgets::Icon,
+    };
 
     use super::{Around, Menu, of_sorting, of_the_columns, of_the_folder, of_this_computer};
     use crate::files::Files;
@@ -588,10 +672,36 @@ mod tests {
             .collect()
     }
 
+    fn with_everything(files: &Files) -> Around {
+        let mut around = Around::of(files, files.in_use());
+
+        around.by.menu = InTheMenu::ALL.to_vec();
+        around
+    }
+
+    #[test]
+    fn the_menu_of_a_folder_is_short_until_more_is_wished_for() {
+        let files = Files::new(PathBuf::from("/"));
+        let mut around = Around::of(&files, files.in_use());
+
+        let usual = of_the_folder(&around);
+
+        for left_out in ["Sort by…", "Show hidden files", "Icons", "New tab"] {
+            assert!(!told(&usual).iter().any(|(text, _)| *text == left_out));
+        }
+
+        around.by.menu.clear();
+
+        let least = of_the_folder(&around);
+
+        assert_eq!(told(&least), [("Paste", false), ("Properties", false)]);
+        assert_eq!(least.len(), 2);
+    }
+
     #[test]
     fn the_folder_offers_sorting_hidden_files_and_how_they_are_shown() {
         let files = Files::new(PathBuf::from("/"));
-        let around = Around::of(&files, files.in_use());
+        let around = with_everything(&files);
         let menu = of_the_folder(&around);
         let told = told(&menu);
 
@@ -611,7 +721,7 @@ mod tests {
     #[test]
     fn a_menu_says_by_which_keys_the_same_is_done() {
         let files = Files::new(PathBuf::from("/"));
-        let menu = of_the_folder(&Around::of(&files, files.in_use()));
+        let menu = of_the_folder(&with_everything(&files));
         let keys: Vec<(&str, String)> = menu
             .iter()
             .flatten()

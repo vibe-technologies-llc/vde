@@ -1931,33 +1931,42 @@ fn blur_behind(
     const COMES_BEFORE_ITS_CARD: i32 = 4;
 
     let Placed { area, opacity, .. } = placed;
+    let whole = placed.uncut.unwrap_or(*area);
     let along = |length: i32, of: i32, whole: i32| {
         (i64::from(length) * i64::from(of) / i64::from(whole.max(1))) as i32
     };
 
     let shown = |part: Rect| {
-        let left = along(part.origin.x, area.size.width, size.width);
-        let top = along(part.origin.y, area.size.height, size.height);
+        let left = along(part.origin.x, whole.size.width, size.width);
+        let top = along(part.origin.y, whole.size.height, size.height);
 
-        on_screen(Rect::new(
-            area.origin.x.saturating_add(left),
-            area.origin.y.saturating_add(top),
-            along(part.right(), area.size.width, size.width) - left,
-            along(part.bottom(), area.size.height, size.height) - top,
-        ))
+        Rect::new(
+            whole.origin.x.saturating_add(left),
+            whole.origin.y.saturating_add(top),
+            along(part.right(), whole.size.width, size.width) - left,
+            along(part.bottom(), whole.size.height, size.height) - top,
+        )
     };
 
     let mut shape = scene.items().len();
     let mut last_around = None;
 
     for part in parts {
-        let area = shown(part.area);
+        let card = shown(part.area);
+
+        let (Some(shows), Some(around)) =
+            (card.shared_with(area), shown(part.around).shared_with(area))
+        else {
+            continue;
+        };
+
+        let card = on_screen(card);
         let own = (cut.is_none() && part.corner > 0).then(|| vde_render::Round {
             window: vde_widgets::Rect::new(
-                area.origin.x as f32,
-                area.origin.y as f32,
-                area.size.width as f32,
-                area.size.height as f32,
+                card.origin.x as f32,
+                card.origin.y as f32,
+                card.size.width as f32,
+                card.size.height as f32,
             ),
             corner: scale.to_physical(part.corner) as f32,
             opacity: 1.0,
@@ -1969,8 +1978,8 @@ fn blur_behind(
 
         scene.round(own.or(cut));
         scene.blurred(vde_render::Blurred {
-            area,
-            around: shown(part.around),
+            area: on_screen(shows),
+            around: on_screen(around),
             shape,
             spread: (glass.spreads() * scale.factor()) as f32,
             grain: glass.grain(),

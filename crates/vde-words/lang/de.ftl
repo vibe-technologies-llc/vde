@@ -55,3 +55,5 @@ notification-settings = Einstellungen für Benachrichtigungen
 clear = Entfernen
 brightness = Helligkeit
 drive-unnamed = Laufwerk ({ $size })
+move-up = Nach oben
+move-down = Nach unten

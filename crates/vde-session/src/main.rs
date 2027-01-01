@@ -20,6 +20,32 @@ use crate::{
     x11_door::X11Door,
 };
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Shows {
+    Desktop,
+    LoginScreen,
+}
+
+impl Shows {
+    fn asked_for(mut said: impl Iterator<Item = String>) -> Result<Self> {
+        let shows = match said.next().as_deref() {
+            None => Self::Desktop,
+            Some("--greeter") => Self::LoginScreen,
+
+            Some(word) => {
+                return Err(Error::NotUnderstood {
+                    word: word.to_owned(),
+                });
+            }
+        };
+
+        match said.next() {
+            None => Ok(shows),
+            Some(word) => Err(Error::NotUnderstood { word }),
+        }
+    }
+}
+
 fn main() -> ExitCode {
     tracing_subscriber::fmt()
         .with_writer(std::io::stderr)
@@ -29,11 +55,11 @@ fn main() -> ExitCode {
 }
 
 fn done() -> Result<()> {
-    const SHOWS_THE_LOGIN_SCREEN: &str = "--greeter";
+    let shows = Shows::asked_for(env::args().skip(1))?;
 
     let door = Door::opened(&door::runtime_folder()?)?;
 
-    if env::args().nth(1).as_deref() == Some(SHOWS_THE_LOGIN_SCREEN) {
+    if shows == Shows::LoginScreen {
         door.begins_locked()?;
         looks_like_the_last_desktop();
 
@@ -58,7 +84,7 @@ fn done() -> Result<()> {
     let is_locked = door.is_locked();
 
     what_belongs_to_it_ends();
-    is_taken_back(&told_for_secrets);
+    is_taken_back(&told_for_secrets, |name| env::var(name).ok());
 
     if is_locked && was_begun_from_a_shell() {
         the_login_ends();
@@ -118,20 +144,54 @@ fn what_belongs_to_it_ends() {
     systemd_is_told(&["stop", "vde-session.target"]);
 }
 
-fn is_taken_back(names: &[&str]) {
-    if names.is_empty() {
-        return;
+fn is_taken_back(for_secrets: &[&'static str], said: impl Fn(&str) -> Option<String>) {
+    for words in words_that_take_back(for_secrets, said) {
+        let words: Vec<&str> = words.iter().map(String::as_str).collect();
+
+        systemd_is_told(&words);
     }
+}
 
-    let words: Vec<&str> = ["unset-environment"]
+fn words_that_take_back(
+    for_secrets: &[&'static str],
+    said: impl Fn(&str) -> Option<String>,
+) -> [Vec<String>; 2] {
+    const OF_THE_LOOKS: [&str; 4] = [
+        "GTK_USE_PORTAL",
+        "QT_QPA_PLATFORMTHEME",
+        "XDG_CONFIG_DIRS",
+        "XDG_DATA_DIRS",
+    ];
+
+    let (before, new): (Vec<_>, Vec<_>) = OF_THE_LOOKS
         .into_iter()
-        .chain(names.iter().copied())
-        .collect();
+        .map(|name| (name, said(name)))
+        .partition(|(_, before)| before.is_some());
 
-    systemd_is_told(&words);
+    let forgotten = new
+        .into_iter()
+        .map(|(name, _)| name)
+        .chain(for_secrets.iter().copied())
+        .map(str::to_owned);
+    let restored = before
+        .into_iter()
+        .filter_map(|(name, before)| Some(format!("{name}={}", before?)));
+
+    [
+        std::iter::once("unset-environment".to_owned())
+            .chain(forgotten)
+            .collect(),
+        std::iter::once("set-environment".to_owned())
+            .chain(restored)
+            .collect(),
+    ]
 }
 
 fn systemd_is_told(words: &[&str]) {
+    if words.len() < 2 {
+        return;
+    }
+
     let _ = Command::new("systemctl")
         .args(["--user", "--no-block"])
         .args(words)
@@ -139,4 +199,42 @@ fn systemd_is_told(words: &[&str]) {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Shows, words_that_take_back};
+    use crate::error::Error;
+
+    #[test]
+    fn a_word_that_means_nothing_starts_no_second_desktop() {
+        let asked = |words: &[&str]| Shows::asked_for(words.iter().map(ToString::to_string));
+        let is_refused = |words: &[&str]| matches!(asked(words), Err(Error::NotUnderstood { .. }));
+
+        assert_eq!(asked(&[]).unwrap(), Shows::Desktop);
+        assert_eq!(asked(&["--greeter"]).unwrap(), Shows::LoginScreen);
+
+        assert!(is_refused(&["--help"]));
+        assert!(is_refused(&["--version"]));
+        assert!(is_refused(&["--greeter", "--help"]));
+    }
+
+    #[test]
+    fn what_the_bus_was_told_is_as_it_was_before_once_the_desktop_ends() {
+        let said = |name: &str| (name == "XDG_DATA_DIRS").then(|| "/usr/share".to_owned());
+
+        assert_eq!(
+            words_that_take_back(&["SUDO_ASKPASS"], said),
+            [
+                vec![
+                    "unset-environment",
+                    "GTK_USE_PORTAL",
+                    "QT_QPA_PLATFORMTHEME",
+                    "XDG_CONFIG_DIRS",
+                    "SUDO_ASKPASS"
+                ],
+                vec!["set-environment", "XDG_DATA_DIRS=/usr/share"],
+            ]
+        );
+    }
 }

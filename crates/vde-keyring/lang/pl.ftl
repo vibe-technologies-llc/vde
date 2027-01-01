@@ -125,9 +125,9 @@ nothing-refused = Niczego nie odmówiono
 
 the-usual-keyring =
     { $count ->
-        [one] Zwykły pęk · { $count } wpis
-        [few] Zwykły pęk · { $count } wpisy
-       *[many] Zwykły pęk · { $count } wpisów
+        [one] Domyślny pęk · { $count } wpis
+        [few] Domyślny pęk · { $count } wpisy
+       *[many] Domyślny pęk · { $count } wpisów
     }
 a-keyring =
     { $count ->
@@ -144,11 +144,11 @@ a-locked-copy-about = Jeden plik ze wszystkimi pękami, otwierany tylko hasłem
 save-ellipsis = Zapisz…
 bring-back-ellipsis = Przywróć…
 this-keyring = Ten pęk
-usual-keyring = Zwykły pęk
+usual-keyring = Domyślny pęk
 programs-keep-new-things-here = Programy zapisują tu nowe wpisy
 gone-at-log-out = To, co tu jest, znika po wylogowaniu i nigdy nie jest zapisywane.
 remove-keyring = Usuń pęk…
-make-it-the-usual-one = Ustaw jako zwykły
+make-it-the-usual-one = Ustaw jako domyślny
 
 found-count =
     { $count ->

@@ -19,7 +19,7 @@ use vde_status::{
 use vde_toolkit::{
     App, BESIDE_WHAT_IS_RAISED, Crew, Desk, Dock, Docked, Element, Leaf, Offscreen, Peek, Place,
     Preview, Previews, Tile,
-    config::{Part, Settings, Shows},
+    config::{Part, Settings, Shows, StartPlace},
     render::Renderer,
     theme::Appearance,
     wayland::{Bearing, Pointed, PointerButton},
@@ -29,6 +29,7 @@ use vde_words::{Language, common};
 
 use crate::{
     Message, Panel, arranging,
+    editing::Tab,
     faces::{Found, Known},
     missed, ongoing, plugged, quick, start,
     status::News,
@@ -414,6 +415,22 @@ impl Stage<'_> {
 
         bar.says(Message::Parts(arranging::Asked::Begin));
         self.takes("arranging", &mut bar);
+
+        for (name, asked) in [
+            ("arranging-part", arranging::Asked::Pressed(Part::Windows)),
+            ("arranging-look", arranging::Asked::Turned(Tab::Look)),
+            (
+                "arranging-behavior",
+                arranging::Asked::Turned(Tab::Behavior),
+            ),
+            ("arranging-icons", arranging::Asked::Turned(Tab::Icons)),
+        ] {
+            let mut bar = self.bar(settings.clone());
+
+            bar.says(Message::Parts(arranging::Asked::Begin));
+            bar.says(Message::Parts(asked));
+            self.takes(name, &mut bar);
+        }
 
         let middle = |at: vde_toolkit::widgets::Rect| {
             (
@@ -1294,14 +1311,13 @@ fn the_start_is_drawn_in_every_state() {
                 })
                 .collect(),
                 [
-                    (Icon::House, words::home()),
-                    (Icon::Page, words::documents()),
-                    (Icon::Fetch, words::downloads()),
+                    StartPlace::Home,
+                    StartPlace::Documents,
+                    StartPlace::Downloads,
                 ]
                 .into_iter()
-                .map(|(icon, name)| start::Place {
-                    icon,
-                    name,
+                .map(|kind| start::Place {
+                    kind,
                     path: "/".into(),
                 })
                 .collect(),
@@ -1436,6 +1452,10 @@ fn the_quick_settings_are_drawn_with_a_network_and_music() {
             (
                 "quick-tunnels",
                 vec![Message::Quick(quick::Asked::Go(quick::Page::Tunnels))],
+            ),
+            (
+                "quick-edit",
+                vec![Message::Quick(quick::Asked::Go(quick::Page::Edit))],
             ),
         ] {
             let mut bar = stage.bar(stage.settings());

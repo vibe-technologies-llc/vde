@@ -253,8 +253,8 @@ fn draw_written(
         && let Some(selected) = selected
     {
         let above = on.of(3.0);
-        let top = y + letters.baseline - letters.capital - above;
-        let tall = letters.capital + 2.0 * above;
+        let top = y + letters.baseline - letters.capital.round() - above;
+        let tall = letters.capital.round() + 2.0 * above;
 
         runs_of(&spans, selected, |left, right| {
             let start = (rect.x + left - scrolled).round();
@@ -272,8 +272,8 @@ fn draw_written(
 
     if is_focused {
         let above = on.of(3.0);
-        let top = y + letters.baseline - letters.capital - above;
-        let tall = letters.capital + 2.0 * above;
+        let top = y + letters.baseline - letters.capital.round() - above;
+        let tall = letters.capital.round() + 2.0 * above;
         let start = (rect.x + composes_from - scrolled).max(rect.x).round();
         let end = (rect.x + before - scrolled).round();
 

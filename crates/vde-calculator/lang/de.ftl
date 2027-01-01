@@ -71,6 +71,14 @@ closing-bracket = Klammer zu
 without-its-sign = Betrag
 remainder = Rest
 percent = Prozent
+number-keys = Zifferntasten
+brackets = Klammern
+decimal-mark = Dezimalzeichen
+add = Addieren
+subtract = Subtrahieren
+multiply = Multiplizieren
+divide = Dividieren
+equals = Ist gleich
 
 signed = Mit Vorzeichen
 word-size = Wortbreite in Bit

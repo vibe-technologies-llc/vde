@@ -517,7 +517,7 @@ fn a_panel_comes_over_a_window_that_fills_the_screen_while_its_menu_is_open() {
 }
 
 #[test]
-fn a_panel_that_is_pressed_stays_over_what_fills_the_screen_until_it_is_let_go_of() {
+fn a_panel_that_is_pressed_stays_over_what_fills_the_screen_until_the_pointer_leaves_it() {
     let mut desk = Desk::new();
 
     let mut shell = desk.let_in(PART);
@@ -553,6 +553,16 @@ fn a_panel_that_is_pressed_stays_over_what_fills_the_screen_until_it_is_let_go_o
 
     desk.release(LEFT);
     desk.talk(&mut shell);
+    desk.shell.was_stale(Duration::ZERO);
+
+    assert_eq!(desk.areas().len(), 2);
+
+    desk.point_at(500, 300);
+    desk.shell.was_stale(Duration::ZERO);
+
+    assert_eq!(desk.areas(), [Rect::new(0, 0, 1000, 800)]);
+
+    desk.point_at(500, 780);
     desk.shell.was_stale(Duration::ZERO);
 
     assert_eq!(desk.areas(), [Rect::new(0, 0, 1000, 800)]);

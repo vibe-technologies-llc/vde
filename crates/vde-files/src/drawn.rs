@@ -27,6 +27,7 @@ const A_MOMENT: Duration = Duration::from_millis(60);
 
 fn places() -> Places {
     let place = |name: &str, sign| Place {
+        key: "",
         path: PathBuf::from("/usr").join(name),
         name: name.to_owned(),
         icon: "folder",

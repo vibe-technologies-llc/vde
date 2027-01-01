@@ -4,14 +4,17 @@ use zbus::{Connection, OwnedVariant};
 
 const DISPLAY: &str = "WAYLAND_DISPLAY";
 const DESKTOP: &str = "XDG_CURRENT_DESKTOP";
-const TOLD: [&str; 11] = [
+const TOLD: [&str; 14] = [
     DISPLAY,
     "DISPLAY",
+    "GTK_USE_PORTAL",
+    "QT_QPA_PLATFORMTHEME",
     "QT_WAYLAND_RECONNECT",
     "SSH_ASKPASS",
     "SSH_ASKPASS_REQUIRE",
     "SUDO_ASKPASS",
     "XCURSOR_PATH",
+    "XDG_CONFIG_DIRS",
     DESKTOP,
     "XDG_DATA_DIRS",
     "XDG_SESSION_TYPE",

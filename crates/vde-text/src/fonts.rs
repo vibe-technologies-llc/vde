@@ -320,7 +320,7 @@ impl Fonts {
             baseline,
             capital: whole
                 .cap_height
-                .map(|height| (height * scale).round())
+                .map(|height| height * scale)
                 .filter(|height| *height > 0.0)
                 .or(drawn)
                 .unwrap_or(voice.pixels * self.writing.share * PART_IN_CAPITALS)

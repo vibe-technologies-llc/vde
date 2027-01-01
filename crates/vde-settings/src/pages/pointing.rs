@@ -8,13 +8,13 @@ use crate::{
 const SPEED: Reach<f64> = Reach {
     least: -1.0,
     most: 1.0,
-    step: 0.05,
+    step: 0.01,
     unit: "%",
 };
 const SCROLLING: Reach<f64> = Reach {
     least: 0.25,
     most: 4.0,
-    step: 0.05,
+    step: 0.01,
     unit: "%",
 };
 

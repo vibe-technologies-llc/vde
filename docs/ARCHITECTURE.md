@@ -783,7 +783,8 @@ drawn step by step on the pointer's plane, and the compositor wakes for it only 
 **Programs of others wear our colours and keep their own style.** `vde-portal` writes them down for the session alone, in a folder beside
 its display that goes with it: a `kdeglobals` for Qt and KDE's programs whose colours cannot be overruled, and a theme for GTK 3 that lies
 over Adwaita. What `vde-session` starts looks into that folder before the ones of the machine (`XDG_CONFIG_DIRS`,
-`XDG_DATA_DIRS`); what systemd and the bus start is not told of it, so that another desktop never meets it. The files a person keeps for
+`XDG_DATA_DIRS`), and so does what systemd and the bus start: they are told when the desktop begins, and told what they knew before once it ends,
+so that another desktop never meets it. The files a person keeps for
 KDE and GTK are neither read nor changed. Programs that are open follow a change at once: KDE's by its signal, GTK's by the portal, which
 names a theme after what is in it, as GTK reads one of the same name only once.
 
@@ -829,7 +830,17 @@ leaf is open, and only then, the counters of the kernel for each drive are read,
 **The panel is arranged on itself.** Its parts are drawn as blocks that are carried along it, and a leaf beside it holds those that
 are off. It is the one leaf under which the surface that raised it stays live (`App::leaves_below_live`): the targets of both are one
 page, so a part can be carried from either onto the other, and Tab goes through them all. What is carried is written down to
-`panel.parts` once it is let go.
+`panel.parts` once it is let go. The leaf is the whole editor of the panel (`editing.rs`): the parts, its look, how it behaves and which icons
+it hides, each written as it is changed. A part that is pressed there shows what can be chosen about it. It opens on a locked panel too, as being
+locked only keeps a stray drag from moving something.
+
+**What the start menu, quick settings and the side of Files show is a list in the settings** (`menus.rs` of `vde-config`): what is in it is shown, in
+that order, and what is missing is not. A list that names something twice, or nothing that is known, is read as if it did not. Each is changed on
+the spot and in Settings, by the same rows (`Sheet::in_order`, `Sheet::some_of`).
+
+**The layout of the keys is the compositor's.** It tells whoever watches the windows which one is in use (`layout` of `vde_windows_v1`) and is asked for
+another by number (`use_layout` of `vde_shell_v1`). That goes through the same state of the keys as a key that changes it, so programs hear it
+the same way. The panel shows it only where there are two.
 
 **What moves comes from where it belongs.** The panel says where the button of each window lies on it, and a window put away
 shrinks into that and comes back out of it. The place a dragged window would take grows out of the window, glides from one to the
@@ -1443,7 +1454,8 @@ so that a name, a number or a word one searches for shows none. `converted` turn
   says, `^` parts bits instead of raising, and what is not whole is refused. A number that is typed and does not fit is
   refused too, not cut.
 
-**The calculator is a sheet of sums.** The line that is typed into is a field of the toolkit without a frame
+**The calculator is a sheet of sums, with keys below it.** Its keys write where the cursor is, as typing does; those of a programmer begin a number with what
+tells its base. The line that is typed into is a field of the toolkit without a frame
 (`framed_by_what_holds_it`), so that selecting, undoing and input methods are those of every field; a key of the tray
 writes where its cursor is (`Desk::write_into`). What was reckoned is kept in `$XDG_STATE_HOME/vde/calculator`, for the
 person alone, written whole by a thread of its own. Only what was typed and how it was read are written down: the answers

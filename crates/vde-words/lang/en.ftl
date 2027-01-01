@@ -55,3 +55,5 @@ notification-settings = Notification settings
 clear = Clear
 brightness = Brightness
 drive-unnamed = { $size } drive
+move-up = Move up
+move-down = Move down

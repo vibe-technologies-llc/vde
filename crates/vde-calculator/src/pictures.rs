@@ -18,7 +18,7 @@ use crate::{
 };
 
 const INTO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/look/calculator");
-const USUAL: (u32, u32) = (380, 500);
+const USUAL: (u32, u32) = (380, 580);
 const DEGREES: Written = Written::Plain(Angles::Degrees);
 const SIXTEEN: Word = Word {
     bits: 16,
@@ -142,12 +142,12 @@ impl Stage<'_> {
         window.says(Message::TogglesSecond);
         self.takes("05-second", &mut window);
 
-        let mut window = self.open(Choices::default(), (340, 440));
+        let mut window = self.open(Choices::default(), (340, 480));
 
         self.typed(&mut window, "1234567 * 7654321");
         self.takes("06-narrow", &mut window);
 
-        let mut window = self.open(science.clone(), (548, 420));
+        let mut window = self.open(science.clone(), (548, 480));
 
         self.typed(&mut window, "sin(30) × 24");
         self.takes("07-wide", &mut window);

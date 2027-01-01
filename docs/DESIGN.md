@@ -169,7 +169,9 @@ thin rails, and lie flat.
 - **What is chosen in a sidebar is in sight**, however the page was reached. The toolkit scrolls to it as it changes.
 - **Buttons**: one main button at most, last in the row, named after what it does ("Connect"). The way out stands before it and is quiet ("Not now").
   The answers to a question stand together at the end of their row, on the right (`Element::answers`), in every dialog, popup and question.
-- **A menu** is for actions on the one thing it was opened on. Groups lie apart, keys stand at the end, dangerous ones come last.
+- **A menu** is for actions on the one thing it was opened on. Groups lie apart, keys stand at the end, dangerous ones come last. What ends something is
+  in `danger`, what halts it in `warning`. Where no entry has an icon there is no room for one.
+- **How something looks is not in its menu.** It is in a leaf or a page with one switch or choice in a row, and the menu leads there.
 - **A drop-down** is for one choice among a few names. Fonts are shown in themselves, colours as dots, places as small pictures.
 - **A row of names to choose several from** (`Setting::Several`) goes below its name where there is no room beside it, and breaks into even lines where one is
   too short, so no name is cut.

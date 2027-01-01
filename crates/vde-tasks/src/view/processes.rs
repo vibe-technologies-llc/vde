@@ -404,12 +404,11 @@ fn menu_of(app: &Tasks, process: &Process, task: Option<&Task>) -> Menus<Message
             } else {
                 (Icon::Pause, words::pause(), Deed::Pauses)
             };
-            let marked = |sign| if is_own { sign } else { Icon::Lock };
 
             groups.push(vec![
-                entry(marked(sign), name, Message::Does(who, deed)),
+                entry(sign, name, Message::Does(who, deed)),
                 entry(
-                    marked(Icon::Prohibited),
+                    Icon::Prohibited,
                     words::end(),
                     Message::AsksToEnd(victim.clone()),
                 ),

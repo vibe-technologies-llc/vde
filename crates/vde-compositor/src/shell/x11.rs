@@ -26,6 +26,7 @@ use super::{
     icons::WindowIcon,
     moving::{Cast, Kind, Who},
     offering::Audience,
+    overview::clipped,
     sandbox::{Guest, Visitor},
     seat::Edges,
     surface::{Role, Surface, SurfaceId},
@@ -63,6 +64,7 @@ struct Known {
     now: Described,
     next: Described,
     wanted: Placement,
+    kept_within: Option<Rect>,
     told_at: Option<Point>,
     told_states: State,
 }
@@ -355,7 +357,17 @@ impl Shell {
             };
 
             cast.enters((Who::Of(surface), kind), (area, area), screen, |placed| {
-                self.place(surface, area.origin, placed)
+                let mut whole = Vec::new();
+
+                self.place(surface, area.origin, &mut whole);
+
+                match known.kept_within {
+                    Some(screen) => {
+                        placed.extend(whole.into_iter().filter_map(|all| clipped(all, screen)));
+                    }
+
+                    None => placed.append(&mut whole),
+                }
             });
         }
     }
@@ -440,6 +452,9 @@ impl Shell {
 
     fn describe(&mut self, window: WindowId, is_new: bool) {
         let density = self.x11.density;
+        let is_led_by_hand = !self.seat.buttons().is_empty();
+        let screens: Vec<Rect> = self.screens.iter().map(|screen| screen.area).collect();
+
         let Some(known) = self.x11.window_mut(window) else {
             return;
         };
@@ -448,6 +463,10 @@ impl Shell {
         let now = known.now.clone();
 
         if known.is_loose {
+            known.kept_within = screens
+                .into_iter()
+                .find(|screen| screen.shared_with(&now.lies) == Some(now.lies))
+                .or_else(|| known.kept_within.filter(|_| !is_led_by_hand));
             self.is_stale |= before.lies.origin != now.lies.origin;
             return;
         }
@@ -517,9 +536,12 @@ impl Shell {
             inner.size.height + bar,
         );
         let is_in_hand = toplevel.is_resized || self.is_led_by_hand(window);
+        let can_be_seen = self.screens.iter().any(|screen| screen.area.meets(&wanted));
 
         if let Some(known) = self.desktop.window(window).copied()
             && known.placement == Placement::Floating
+            && !known.is_minimized
+            && can_be_seen
             && !is_in_hand
         {
             self.desktop.lies_at(
@@ -904,6 +926,7 @@ impl Dispatch<VdeX11V1, ()> for Shell {
             now: Described::nothing_yet(),
             next: Described::nothing_yet(),
             wanted: Placement::Floating,
+            kept_within: None,
             told_at: None,
             told_states: State::empty(),
         };

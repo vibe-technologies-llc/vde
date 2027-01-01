@@ -11,8 +11,6 @@ use crate::{
     words,
 };
 
-type Said = fn() -> &'static str;
-
 #[derive(Clone, Debug)]
 pub struct Remembered {
     pub seen: SeenIcon,
@@ -24,42 +22,6 @@ enum Face {
     Sign(Icon),
     Program(Picture),
 }
-
-const PARTS: [(Part, Said, Said); 9] = [
-    (Part::Start, words::panel_part_start, || ""),
-    (
-        Part::Desks,
-        words::group_desktops,
-        words::panel_part_desks_about,
-    ),
-    (
-        Part::Windows,
-        words::group_windows,
-        words::panel_part_windows_about,
-    ),
-    (
-        Part::Space,
-        words::panel_part_space,
-        words::panel_part_space_about,
-    ),
-    (
-        Part::StaysLit,
-        words::panel_part_stays_lit,
-        words::panel_part_stays_lit_about,
-    ),
-    (
-        Part::Clipboard,
-        words::clipboard,
-        words::panel_part_clipboard_about,
-    ),
-    (
-        Part::Signs,
-        words::panel_part_signs,
-        words::panel_part_signs_about,
-    ),
-    (Part::Day, words::panel_part_day, || ""),
-    (Part::Time, words::panel_part_time, || ""),
-];
 
 pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {
     let edges = [
@@ -111,7 +73,7 @@ pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {
             Reach {
                 least: Panel::THINNEST,
                 most: Panel::THICKEST,
-                step: 2.0,
+                step: 1.0,
                 unit: "px",
             },
             |settings| &mut settings.panel.thickness,
@@ -180,7 +142,10 @@ pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {
         );
     }
 
-    let parts = parts_of(&app.settings.panel.parts);
+    let parts = sheet.in_order(
+        &Part::IN_ORDER.map(|part| (part, name_of(part))),
+        |settings| &mut settings.panel.parts,
+    );
 
     let icons = icons_of(&app.settings.panel, &app.remembered);
 
@@ -323,66 +288,24 @@ fn drawn_face(face: Face) -> Element<Message> {
     })
 }
 
-fn parts_of(shown: &[Part]) -> Vec<Row> {
-    let left_out = PARTS
-        .iter()
-        .map(|(part, ..)| *part)
-        .filter(|part| !shown.contains(part));
-
-    shown
-        .iter()
-        .copied()
-        .chain(left_out)
-        .map(|part| row_of(part, shown))
-        .collect()
-}
-
-fn row_of(part: Part, shown: &[Part]) -> Row {
-    let (name, about) = PARTS
-        .into_iter()
-        .find(|(known, ..)| *known == part)
-        .map_or(("", ""), |(_, name, about)| (name(), about()));
-    let at = shown.iter().position(|known| *known == part);
-    let turned = Change::by(move |settings| settings.panel.turn(part));
-    let step = |icon, by: isize| {
-        let to = at
-            .and_then(|at| at.checked_add_signed(by))
-            .filter(|to| *to < shown.len());
-
-        Element::icon(
-            icon,
-            to.zip(at).map(|(to, at)| {
-                Change::by(move |settings| {
-                    let parts = &mut settings.panel.parts;
-
-                    if at.max(to) < parts.len() {
-                        parts.swap(at, to);
-                    }
-                })
-                .into()
-            }),
-        )
-    };
-
-    let switch = Element::setting(
-        name,
-        about,
-        Setting::Switch {
-            is_on: at.is_some(),
-            turned: turned.into(),
-        },
-        None,
-    );
-
-    Row::of(
-        name,
-        about,
-        Element::row(vec![
-            step(Icon::Up, -1).told(words::before_the_one_above()),
-            step(Icon::Down, 1).told(words::after_the_one_below()),
-            switch,
-        ]),
-    )
+fn name_of(part: Part) -> &'static str {
+    match part {
+        Part::Start => words::panel_part_start(),
+        Part::Desks => words::group_desktops(),
+        Part::Windows => words::group_windows(),
+        Part::Space => words::panel_part_space(),
+        Part::SecondSpace => words::panel_part_second_space(),
+        Part::Line => words::panel_part_line(),
+        Part::Search => common::search(),
+        Part::ShowTheDesktop => words::panel_part_desktop(),
+        Part::AllWindows => words::panel_part_all_windows(),
+        Part::StaysLit => words::panel_part_stays_lit(),
+        Part::Clipboard => words::clipboard(),
+        Part::Keyboard => Page::Keyboard.name(),
+        Part::Signs => words::panel_part_signs(),
+        Part::Day => words::panel_part_day(),
+        Part::Time => words::panel_part_time(),
+    }
 }
 
 #[cfg(test)]

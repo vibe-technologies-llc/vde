@@ -62,6 +62,7 @@ struct Beside<'a> {
     kept_lit_by: Option<&'a String>,
     films: u32,
     remotes: u32,
+    layout: u32,
     is_sent_elsewhere: bool,
     is_locked: bool,
     desks: &'a [Desks],
@@ -74,6 +75,7 @@ pub struct Watcher {
     kept_lit_by: Option<String>,
     films: u32,
     remotes: u32,
+    layout: u32,
     is_sent_elsewhere: bool,
     is_locked: bool,
     desks: Vec<Desks>,
@@ -154,6 +156,7 @@ impl Watcher {
             kept_lit_by,
             films,
             remotes,
+            layout,
             is_sent_elsewhere,
             is_locked,
             desks,
@@ -193,6 +196,12 @@ impl Watcher {
         if remotes != self.remotes {
             self.raw.remotes(remotes);
             self.remotes = remotes;
+            is_news = true;
+        }
+
+        if layout != self.layout {
+            self.raw.layout(layout);
+            self.layout = layout;
             is_news = true;
         }
 
@@ -315,6 +324,7 @@ impl Shell {
             kept_lit_by: None,
             films: 0,
             remotes: 0,
+            layout: 0,
             is_sent_elsewhere: false,
             is_locked: false,
             desks: Vec::new(),
@@ -324,6 +334,7 @@ impl Shell {
             kept_lit_by: self.idle.kept_lit_by.as_ref(),
             films: self.captures.films,
             remotes: self.remotes(),
+            layout: self.seat.keys().modifiers().group,
             is_sent_elsewhere: self.is_sent_elsewhere(),
             is_locked: self.is_locked(),
             desks: &desks,
@@ -348,6 +359,7 @@ impl Shell {
             kept_lit_by: self.idle.kept_lit_by.as_ref(),
             films: self.captures.films,
             remotes: self.remotes(),
+            layout: self.seat.keys().modifiers().group,
             is_sent_elsewhere: self.is_sent_elsewhere(),
             is_locked: self.is_locked(),
             desks: &desks,

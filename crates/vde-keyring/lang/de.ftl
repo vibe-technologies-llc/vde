@@ -119,8 +119,8 @@ nothing-refused = Nichts wurde abgelehnt
 
 the-usual-keyring =
     { $count ->
-        [one] Der übliche Schlüsselbund · { $count } Eintrag
-       *[other] Der übliche Schlüsselbund · { $count } Einträge
+        [one] Standard-Schlüsselbund · { $count } Eintrag
+       *[other] Standard-Schlüsselbund · { $count } Einträge
     }
 a-keyring =
     { $count ->
@@ -136,11 +136,11 @@ a-locked-copy-about = Eine Datei mit allen Schlüsselbünden, die sich nur mit e
 save-ellipsis = Speichern…
 bring-back-ellipsis = Zurückholen…
 this-keyring = Dieser Schlüsselbund
-usual-keyring = Üblicher Schlüsselbund
+usual-keyring = Standard-Schlüsselbund
 programs-keep-new-things-here = Programme legen Neues hier ab
 gone-at-log-out = Was hier liegt, ist nach dem Abmelden fort und wird nie gespeichert.
 remove-keyring = Schlüsselbund entfernen…
-make-it-the-usual-one = Zum üblichen machen
+make-it-the-usual-one = Als Standard festlegen
 
 found-count =
     { $count ->

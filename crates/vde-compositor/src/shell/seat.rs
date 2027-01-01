@@ -162,6 +162,8 @@ impl Edges {
 pub struct Seat {
     keys: Keys,
     keymap: File,
+    layout_told: u32,
+    pub(super) lingers_at: Option<SurfaceId>,
     keyboards: Vec<WlKeyboard>,
     pointers: Vec<WlPointer>,
     buttons: Vec<u16>,
@@ -230,6 +232,8 @@ impl Seat {
     pub fn with(keys: Keys) -> io::Result<Self> {
         Ok(Self {
             keymap: sealed(keys.keymap().as_bytes())?,
+            layout_told: 0,
+            lingers_at: None,
             keys,
             keyboards: Vec::new(),
             pointers: Vec::new(),
@@ -774,6 +778,7 @@ impl Shell {
         }
 
         self.seat.pointed_at = below;
+        self.seat.lingers_at = below.and_then(|below| self.edge_in_use_below(below));
         self.seat.look = Look::ARROW;
         self.is_stale = true;
 
@@ -1009,7 +1014,20 @@ impl Shell {
         self.adjust_popups();
     }
 
+    pub(super) fn use_the_layout(&mut self, layout: u32) {
+        let changes = self.seat.keys.use_the_layout(layout);
+
+        self.type_(changes, 0);
+    }
+
     fn type_(&mut self, changes: Vec<Change>, time: u32) {
+        let layout = self.seat.keys.modifiers().group;
+
+        if layout != self.seat.layout_told {
+            self.seat.layout_told = layout;
+            self.tell_the_watchers();
+        }
+
         let changes = self.let_the_method_have(changes, time);
 
         self.type_into_the_window(changes, time);

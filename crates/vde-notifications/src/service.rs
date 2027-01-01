@@ -551,7 +551,7 @@ pub fn offered(board: &Arc<Board>, said: Receiver<Said>) -> Result<()> {
         }
     });
     let builder = served_with(
-        Builder::session().name(NAME),
+        Builder::session().name(NAME).allow_name_replacements(false),
         board,
         SettingsFrom::Person,
         Notifiers::place(),

@@ -4,6 +4,10 @@ pub type Result<T> = std::result::Result<T, Error>;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error(
+        "nothing was started, as {word:?} means nothing here: the desktop is started without an option, the login screen with --greeter"
+    )]
+    NotUnderstood { word: String },
     #[error("XDG_RUNTIME_DIR does not say where the session's socket goes")]
     NoRuntimeFolder,
     #[error("every display name in {} is taken", folder.display())]

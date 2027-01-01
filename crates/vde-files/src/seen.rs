@@ -409,6 +409,7 @@ impl Seen {
                 sorted: by.sorted,
                 is_falling: by.is_falling,
                 puts_folders_first: by.puts_folders_first,
+                puts_hidden_last: by.puts_hidden_last,
                 shows_hidden: by.shows_hidden,
                 ..config::Files::default()
             },

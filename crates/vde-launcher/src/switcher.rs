@@ -10,10 +10,10 @@ use parking_lot::Mutex;
 use vde_core::{Picture, Size};
 use vde_programs::{Dress, Entry, Shelf};
 use vde_toolkit::{
-    App, Cell, Desk, Drawn, Element, Place, Ready, Tone,
+    App, Cell, Desk, Drawn, Element, Heeded, Input, Place, Ready, Tone,
     config::Switcher as SwitchedBy,
     wayland::{Shows, Switching, ToSwitchTo},
-    widgets::{Icon, Ink, Rect, Sketch, mixed},
+    widgets::{Icon, Ink, Measure, Rect, Sketch, mixed},
 };
 
 use crate::{error::Result, programs::Programs, words};
@@ -42,13 +42,14 @@ struct Switcher {
     windows: Vec<(ToSwitchTo, Option<Picture>)>,
     at: usize,
     steps: Option<Receiver<usize>>,
+    shows: Option<Shows>,
     looks: Looks,
     faces: Faces,
 }
 
 enum Looks {
     Icons,
-    Pictures { shows: Shows, grid: Grid },
+    Pictures(Grid),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -154,8 +155,8 @@ impl Switcher {
                     }),
                 ),
 
-                Looks::Pictures { shows, grid } => {
-                    let (shows, picture) = (shows.clone(), picture.clone());
+                Looks::Pictures(grid) => {
+                    let (shows, picture) = (self.shows.clone(), picture.clone());
 
                     Element::Drawn(Drawn {
                         wide: Some(grid.wide as f32),
@@ -163,21 +164,51 @@ impl Switcher {
                         draw: Rc::new(move |rect, on| {
                             let shown = draw_a_window(rect, on, &name, picture.as_ref(), is_chosen);
 
-                            shows.show(place, shown);
+                            if let Some(shows) = &shows {
+                                shows.show(place, shown);
+                            }
                         }),
                     })
                 }
             }
         };
-        let in_a_row = match &self.looks {
-            Looks::Icons => IN_A_ROW,
-            Looks::Pictures { grid, .. } => grid.in_a_row as usize,
-        };
 
         (
-            in_a_row,
+            self.in_a_row(),
             self.windows.iter().enumerate().map(cell).collect(),
         )
+    }
+
+    fn in_a_row(&self) -> usize {
+        match &self.looks {
+            Looks::Icons => IN_A_ROW,
+            Looks::Pictures(grid) => grid.in_a_row as usize,
+        }
+    }
+
+    fn at_the(&self, (x, y): (f32, f32), whole: Rect, measure: &Measure) -> Option<usize> {
+        let count = self.windows.len();
+        let in_a_row = self.in_a_row();
+        let wide = match &self.looks {
+            Looks::Icons => WIDE,
+            Looks::Pictures(grid) => grid.wide,
+        };
+        let step = measure.of((wide + BETWEEN) as f32);
+
+        let rows = count.div_ceil(in_a_row);
+        let row = ((y - whole.y) / whole.height * rows as f32).floor();
+
+        let row = (row.max(0.0) as usize).min(rows.checked_sub(1)?);
+
+        let first = row * in_a_row;
+        let in_this_row = (count - first).min(in_a_row);
+
+        let middle = whole.x + whole.width / 2.0;
+        let column = ((x - middle) / step + in_this_row as f32 / 2.0).floor();
+
+        (0.0..in_this_row as f32)
+            .contains(&column)
+            .then(|| first + column as usize)
     }
 }
 
@@ -263,7 +294,7 @@ impl App for Switcher {
                 width: self.windows.len().clamp(3, IN_A_ROW) as i32 * WIDE + AROUND_ICONS,
                 height: WIDE,
             },
-            Looks::Pictures { grid, .. } => Size {
+            Looks::Pictures(grid) => Size {
                 width: grid.width(),
                 height: grid.tall,
             },
@@ -299,6 +330,23 @@ impl App for Switcher {
                 post.send(Message::Over);
             });
         }
+    }
+
+    fn hears(
+        &mut self,
+        input: Input<'_>,
+        whole: Rect,
+        measure: &Measure,
+        _desk: &mut Desk<Message>,
+    ) -> Heeded {
+        if let (Input::Pointed(Some(at)), Some(shows)) = (input, &self.shows)
+            && let Some(place) = self.at_the(at, whole, measure)
+            && place != self.at
+        {
+            shows.choose(place);
+        }
+
+        Heeded::Not
     }
 
     fn view(&self) -> Element<Message> {
@@ -356,10 +404,7 @@ pub fn show(
     };
     let looks = match by {
         SwitchedBy::Icons => Looks::Icons,
-        SwitchedBy::Pictures => Looks::Pictures {
-            shows,
-            grid: Grid::of(windows.len(), room),
-        },
+        SwitchedBy::Pictures => Looks::Pictures(Grid::of(windows.len(), room)),
     };
 
     let windows = windows
@@ -375,6 +420,7 @@ pub fn show(
         windows,
         at,
         steps: Some(steps),
+        shows: Some(shows),
         looks,
         faces,
     })?)
@@ -397,7 +443,11 @@ mod tests {
     use parking_lot::Mutex;
     use vde_core::Size;
     use vde_programs::{Dress, Entry, Shelf};
-    use vde_toolkit::{App, Desk, wayland::ToSwitchTo};
+    use vde_toolkit::{
+        App, Desk,
+        wayland::ToSwitchTo,
+        widgets::{Measure, Rect},
+    };
 
     use super::{Faces, Grid, Looks, Message, Pictures, Programs, Switcher, latest_of};
 
@@ -426,6 +476,7 @@ mod tests {
                 windows: vec![(window, None)],
                 at: 0,
                 steps: None,
+                shows: None,
                 looks: Looks::Icons,
                 faces,
             };
@@ -478,5 +529,45 @@ mod tests {
         }
 
         assert!(Grid::of(20, room).wide < Grid::of(2, room).wide);
+    }
+
+    #[test]
+    fn the_window_below_the_pointer_is_found_in_rows_that_lie_in_the_middle() {
+        let window = |name: &str| {
+            let window = ToSwitchTo {
+                title: name.to_owned(),
+                app_id: name.to_owned(),
+            };
+
+            (window, None)
+        };
+        let switcher = Switcher {
+            windows: ["a", "b", "c", "d", "e"].map(window).into(),
+            at: 0,
+            steps: None,
+            shows: None,
+            looks: Looks::Pictures(Grid {
+                in_a_row: 3,
+                wide: 90,
+                tall: 90,
+            }),
+            faces: Faces {
+                pictures: Pictures::default(),
+                programs: Programs::read_by(Vec::new),
+                shelf: Arc::default(),
+                dress: Dress::default(),
+            },
+        };
+        let whole = Rect::new(0.0, 0.0, 330.0, 230.0);
+        let measure = Measure::like(1.0, 8.0, 17.0);
+
+        let below = |x, y| switcher.at_the((x, y), whole, &measure);
+
+        assert_eq!(below(60.0, 50.0), Some(0));
+        assert_eq!(below(165.0, 50.0), Some(1));
+        assert_eq!(below(120.0, 180.0), Some(3));
+        assert_eq!(below(210.0, 180.0), Some(4));
+        assert_eq!(below(20.0, 180.0), None);
+        assert_eq!(below(325.0, 50.0), None);
     }
 }

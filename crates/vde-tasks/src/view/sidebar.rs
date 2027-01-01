@@ -1,11 +1,15 @@
+use std::rc::Rc;
+
 use vde_toolkit::{
-    Area, Element, Ground, Tone, Way, Wide,
+    Area, Element, Ground, Menus, Tone, Way, Wide,
     widgets::{Icon, Size},
 };
+use vde_words::common;
 
 use super::{is_folded, sidebar_wide};
 use crate::{
-    app::{Message, Page, Sort, Tasks},
+    acting::Deed,
+    app::{Message, Page, Sort, Tasks, is_paused, victim_of_a_task},
     naming::Resource,
     parts::{View, drops, entry, fill, icon, line, picture_of, sign_drops, small, text},
     roster::Task,
@@ -113,7 +117,7 @@ fn this_computer(app: &Tasks) -> View {
 fn heading_of_the_programs(app: &Tasks) -> View {
     let by = match app.sort {
         Sort::By => app.resource.name(),
-        Sort::Named => vde_words::common::name(),
+        Sort::Named => common::name(),
     };
     let ticked = |is_chosen| if is_chosen { Icon::Check } else { Icon::Blank };
     let mut resources: Vec<_> = [
@@ -136,7 +140,7 @@ fn heading_of_the_programs(app: &Tasks) -> View {
 
     resources.push(entry(
         ticked(app.sort == Sort::Named),
-        vde_words::common::name(),
+        common::name(),
         Message::SortsByName,
     ));
 
@@ -213,10 +217,42 @@ fn program(app: &Tasks, task: &Task) -> View {
         least: if is_hung && !is_folded { 46.0 } else { 34.0 },
         is_chosen,
         means: Some(Message::Goes(Page::Task(task.key.clone()))),
+        menu: Some(menu_of(app, task)),
         told: is_folded.then(|| said(&task.name, hint)),
         ..Area::of(format!("task:{:?}", task.key), inner)
     }
     .into()
+}
+
+fn menu_of(app: &Tasks, task: &Task) -> Menus<Message> {
+    let (key, name) = (task.key.clone(), task.name.clone());
+    let is_paused = !task.processes.is_empty() && task.processes.iter().all(is_paused);
+    let victim = task
+        .can_be_ended()
+        .then(|| victim_of_a_task(task, app.seen.person));
+
+    Rc::new(move || {
+        let goes = entry(
+            Icon::Arrow,
+            words::go_to(name.clone()),
+            Message::Goes(Page::Task(key.clone())),
+        );
+        let (sign, told, deed) = if is_paused {
+            (Icon::Play, words::go_on(), Deed::GoesOn)
+        } else {
+            (Icon::Pause, words::pause(), Deed::Pauses)
+        };
+
+        let acts = victim.clone().map(|victim| {
+            vec![
+                entry(sign, told, Message::DoesToAll(key.clone(), deed)),
+                entry(Icon::Close, common::close(), Message::Closes(key.clone())),
+                entry(Icon::Prohibited, words::end(), Message::AsksToEnd(victim)),
+            ]
+        });
+
+        [vec![goes]].into_iter().chain(acts).collect()
+    })
 }
 
 fn place(

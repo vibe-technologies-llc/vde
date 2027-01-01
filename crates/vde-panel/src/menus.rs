@@ -2,16 +2,14 @@ use std::rc::Rc;
 
 use vde_programs::Entry as Program;
 use vde_toolkit::{
-    Menus,
-    config::{Bindings, Does, Hiding, OwnSign, Panel as Taskbar, Settings, Shows},
+    BarButton, Element, Leads, Menus,
+    config::{Bindings, Does, Settings},
     wayland::{OpenWindow, screens_here},
     widgets::{Entry, Icon},
 };
 use vde_words::common;
 
-use crate::{Customised, Message, arranging, stacks::Stack, title_of, words};
-
-const SIZES: [u32; 4] = [36, 48, 60, 76];
+use crate::{Message, arranging, stacks::Stack, title_of, words};
 
 type Menu = Vec<Vec<Entry<Message>>>;
 
@@ -126,10 +124,16 @@ pub fn menu_of_the_panel(settings: &Settings, task_manager: Option<&Program>) ->
         ),
         all_windows(&settings.keys),
     ];
-    let shapes = shaping(&settings.panel);
-    let opens = vec![settings_of_the_taskbar()];
+    let shapes = vec![
+        entry(
+            Icon::Edit,
+            words::customise_the_taskbar().to_owned(),
+            Message::Parts(arranging::Asked::Begin),
+        ),
+        settings_of_the_taskbar(),
+    ];
 
-    [watches, shows, shapes, opens].into()
+    [watches, shows, shapes].into()
 }
 
 pub fn settings_of_the_taskbar() -> Entry<Message> {
@@ -140,87 +144,18 @@ pub fn settings_of_the_taskbar() -> Entry<Message> {
     )
 }
 
-fn shaping(taskbar: &Taskbar) -> Vec<Entry<Message>> {
-    let ticked = |is_on: bool, text: &str, customised| {
-        let icon = if is_on { Icon::Check } else { Icon::Blank };
-
-        entry(icon, text.to_owned(), Message::Customise(customised))
-    };
-    let size = Entry {
-        chords: vec![
-            name_of_a_size(taskbar.thick()),
-            Entry::<Message>::LEADS_ON.to_owned(),
-        ],
-        ..entry(
-            Icon::Blank,
-            words::taskbar_size().to_owned(),
-            Message::Offer(vec![sizes(taskbar.thick())]),
-        )
-    };
-    let hides = taskbar.hides != Hiding::Never;
-    let hiding = if hides { Hiding::Never } else { Hiding::Always };
-
-    let shows_the_player = taskbar.shows(OwnSign::Music.id()) != Shows::Never;
-
-    let arranges = (!taskbar.is_locked).then(|| {
-        entry(
-            Icon::Edit,
-            words::customise_the_taskbar().to_owned(),
-            Message::Parts(arranging::Asked::Begin),
-        )
-    });
-    let quick = [
-        size,
-        ticked(hides, words::hide_by_itself(), Customised::Hides(hiding)),
-        ticked(
-            taskbar.floats,
-            words::taskbar_floats(),
-            Customised::Floats(!taskbar.floats),
-        ),
-        ticked(
-            shows_the_player,
-            words::taskbar_shows_the_player(),
-            Customised::ShowsThePlayer(!shows_the_player),
-        ),
-        ticked(
-            taskbar.is_locked,
-            words::lock_the_taskbar(),
-            Customised::Locked(!taskbar.is_locked),
-        ),
-    ];
-
-    arranges.into_iter().chain(quick).collect()
-}
-
-fn sizes(thick: u32) -> Vec<Entry<Message>> {
-    SIZES
-        .into_iter()
-        .map(|size| {
-            let icon = if size == thick {
-                Icon::Check
-            } else {
-                Icon::Blank
-            };
-
-            entry(
-                icon,
-                name_of_a_size(size),
-                Message::Customise(Customised::Thick(size)),
-            )
-        })
-        .collect()
-}
-
-fn name_of_a_size(thick: u32) -> String {
-    let [slim, medium, large, extra_large] = SIZES;
-
-    match thick {
-        _ if thick == slim => words::size_slim().to_owned(),
-        _ if thick == medium => words::size_medium().to_owned(),
-        _ if thick == large => words::size_large().to_owned(),
-        _ if thick == extra_large => words::size_extra_large().to_owned(),
-        _ => words::size_in_pixels(thick),
-    }
+pub fn turns_to(name: &str, is_chosen: bool, means: Message) -> Element<Message> {
+    Element::BarButton(BarButton {
+        icon: None,
+        swatch: None,
+        text: name.to_owned(),
+        is_chosen,
+        is_main: false,
+        is_small: true,
+        leads: Leads::Nowhere,
+        means: Some(means),
+        menu: None,
+    })
 }
 
 pub fn menu_of_a_window(window: &OpenWindow, desks: u32, keys: &Bindings) -> Menu {
@@ -471,12 +406,12 @@ pub fn menu_of(stack: Stack<OpenWindow>, program: Option<Program>, desks: u32) -
 mod tests {
     use vde_programs::Entry as Program;
     use vde_toolkit::{
-        config::{Hiding, Settings},
+        config::Settings,
         widgets::{Entry, Icon},
     };
 
     use super::{menu_of_the_desktop, menu_of_the_panel};
-    use crate::{Customised, Message};
+    use crate::Message;
 
     fn shown(groups: &[Vec<Entry<Message>>]) -> Vec<Vec<(Icon, &str, String)>> {
         groups
@@ -492,7 +427,7 @@ mod tests {
     }
 
     #[test]
-    fn the_bar_offers_the_task_manager_the_desktop_its_own_shape_and_its_settings() {
+    fn the_bar_offers_the_task_manager_the_desktop_and_to_be_edited() {
         let manager = Program::of_a_command("btop".to_owned(), "btop".to_owned());
         let menu = menu_of_the_panel(&Settings::default(), Some(&manager));
 
@@ -505,14 +440,9 @@ mod tests {
                     (Icon::Windows, "Show all windows", "super+w".to_owned()),
                 ],
                 vec![
-                    (Icon::Edit, "Customize the taskbar", String::new()),
-                    (Icon::Blank, "Size", "Medium \u{203a}".to_owned()),
-                    (Icon::Blank, "Hide by itself", String::new()),
-                    (Icon::Check, "Floats", String::new()),
-                    (Icon::Check, "Media player", String::new()),
-                    (Icon::Blank, "Lock the taskbar", String::new()),
+                    (Icon::Edit, "Edit the taskbar", String::new()),
+                    (Icon::Settings, "Taskbar settings", String::new()),
                 ],
-                vec![(Icon::Settings, "Taskbar settings", String::new())],
             ]
         );
     }
@@ -537,32 +467,9 @@ mod tests {
     }
 
     #[test]
-    fn without_a_task_manager_the_bar_does_not_offer_one_and_ticks_follow_the_settings() {
-        let mut settings = Settings::default();
+    fn without_a_task_manager_the_bar_does_not_offer_one() {
+        let menu = menu_of_the_panel(&Settings::default(), None);
 
-        for customised in [
-            Customised::Thick(50),
-            Customised::Hides(Hiding::Always),
-            Customised::Floats(false),
-            Customised::ShowsThePlayer(false),
-            Customised::Locked(true),
-        ] {
-            customised.make(&mut settings.panel);
-        }
-
-        let menu = menu_of_the_panel(&settings, None);
-        let groups = shown(&menu);
-
-        assert_eq!(groups.len(), 3);
-        assert_eq!(
-            groups[1],
-            [
-                (Icon::Blank, "Size", "50 px \u{203a}".to_owned()),
-                (Icon::Check, "Hide by itself", String::new()),
-                (Icon::Blank, "Floats", String::new()),
-                (Icon::Blank, "Media player", String::new()),
-                (Icon::Check, "Lock the taskbar", String::new()),
-            ]
-        );
+        assert_eq!(shown(&menu).len(), 2);
     }
 }

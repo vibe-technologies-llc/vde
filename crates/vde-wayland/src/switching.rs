@@ -66,6 +66,12 @@ impl Shows {
 
         let _ = self.connection.flush();
     }
+
+    pub fn choose(&self, window: usize) {
+        self.raw.choose(window as u32);
+
+        let _ = self.connection.flush();
+    }
 }
 
 impl Switches {

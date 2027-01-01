@@ -146,7 +146,7 @@ impl Letters {
             width: of(self.width),
             height: of(self.height),
             baseline: of(self.baseline),
-            capital: of(self.capital),
+            capital: self.capital * by,
         }
     }
 
@@ -160,7 +160,7 @@ impl Letters {
     }
 
     pub fn top_within(&self, y: f32, height: f32) -> f32 {
-        y.round() + ((height - self.capital) / 2.0).floor() - (self.baseline - self.capital)
+        y.round() + ((height + self.capital) / 2.0).round() - self.baseline
     }
 }
 
@@ -401,7 +401,7 @@ pub mod tests {
 
     #[test]
     fn capitals_have_as_much_room_above_as_below_to_the_pixel() {
-        for (height, capital) in [(26.0, 9.0), (28.0, 10.0), (57.0, 9.0), (18.0, 9.0)] {
+        for (height, capital) in [(26.0, 9.0), (28.0, 10.0), (57.0, 9.0), (34.0, 9.45)] {
             let letters = Letters {
                 width: 8.0,
                 height: 17.0,
@@ -412,7 +412,7 @@ pub mod tests {
             let above = letters.top_within(0.0, height) + letters.baseline - letters.capital;
             let below = height - above - capital;
 
-            assert!((0.0..=1.0).contains(&(below - above)), "{height} {capital}");
+            assert!((below - above).abs() <= 1.0, "{height} {capital}");
         }
     }
 

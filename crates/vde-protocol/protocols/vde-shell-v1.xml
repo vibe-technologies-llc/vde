@@ -210,6 +210,10 @@
         The locker alone brings the login screen, and only once every output shows the lock.
       </description>
     </request>
+    <request name="use_layout">
+      <description summary="reads the keys by another of the layouts there are"/>
+      <arg name="layout" type="uint" summary="its place among those in the settings"/>
+    </request>
   </interface>
   <interface name="vde_switching_v1" version="1">
     <description summary="windows that are gone through by the keyboard">
@@ -228,6 +232,13 @@
       <arg name="y" type="int"/>
       <arg name="width" type="int"/>
       <arg name="height" type="int"/>
+    </request>
+    <request name="choose">
+      <description summary="chooses the window the pointer was moved to">
+        It is then said to be chosen. Nothing happens before the pointer moved since it began, as the list may open
+        right below it. A click anywhere takes the window that is chosen.
+      </description>
+      <arg name="window" type="uint" summary="its place among those told"/>
     </request>
     <event name="window">
       <description summary="tells one of the windows to choose from"/>
@@ -1072,6 +1083,10 @@
     </event>
     <event name="done">
       <description summary="says that all there is to say for now was said"/>
+    </event>
+    <event name="layout">
+      <description summary="says by which of the layouts the keys are read, when that changes"/>
+      <arg name="layout" type="uint" summary="its place among those in the settings, 0 until told otherwise"/>
     </event>
   </interface>
   <interface name="vde_window_v1" version="1">

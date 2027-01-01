@@ -9,6 +9,7 @@ use super::{Placed, Shell, overview::clipped};
 pub struct Switching {
     latest_first: Vec<(WindowId, bool)>,
     at: usize,
+    pointer_was_at: Option<(f64, f64)>,
 }
 
 impl Switching {
@@ -44,6 +45,7 @@ impl Shell {
         let switching = self.switching.get_or_insert(Switching {
             latest_first,
             at: 0,
+            pointer_was_at: self.seat.place(),
         });
         let count = switching.latest_first.len();
 
@@ -72,6 +74,25 @@ impl Shell {
 
         self.is_stale = true;
         self.focus();
+    }
+
+    fn chooses_by_the_pointer(&mut self, at: usize) {
+        let place = self.seat.place();
+        let Some(switching) = self.switching.as_mut().filter(|switching| {
+            at < switching.latest_first.len()
+                && at != switching.at
+                && switching.pointer_was_at != place
+        }) else {
+            return;
+        };
+
+        switching.at = at;
+
+        for switcher in &self.switchers {
+            switcher.chosen(at as u32);
+        }
+
+        self.is_stale = true;
     }
 
     fn tell_what_there_is_to_switch_to(&mut self) {
@@ -230,18 +251,23 @@ impl Dispatch<VdeSwitchingV1, ()> for Shell {
         _: &DisplayHandle,
         _: &mut DataInit<'_, Self>,
     ) {
-        if let vde_switching_v1::Request::Show {
-            window,
-            x,
-            y,
-            width,
-            height,
-        } = request
-        {
-            shell.lists(
+        match request {
+            vde_switching_v1::Request::Show {
+                window,
+                x,
+                y,
+                width,
+                height,
+            } => shell.lists(
                 window as usize,
                 Rect::new(x, y, width.max(1), height.max(1)),
-            );
+            ),
+
+            vde_switching_v1::Request::Choose { window } => {
+                shell.chooses_by_the_pointer(window as usize);
+            }
+
+            _ => {}
         }
     }
 

@@ -1,6 +1,11 @@
 use vde_core::{Key, KeyEvent, Modifiers, Stroke};
 use vde_sums::{Angles, Word};
-use vde_toolkit::{Offscreen, Wish, config::Settings, widgets::Measure};
+use vde_toolkit::{
+    Offscreen, Wish,
+    config::Settings,
+    wayland::{Pointed, PointerButton},
+    widgets::Measure,
+};
 use vde_words::Language;
 
 use crate::{
@@ -22,7 +27,7 @@ impl Window {
             Measure::like(1.0, 8.0, 17.0),
         );
 
-        face.is_sized(380, 500);
+        face.is_sized(380, 580);
         Self { face }
     }
 
@@ -49,6 +54,18 @@ impl Window {
         };
 
         self.face.types(&event);
+    }
+
+    fn clicks(&mut self, area: &str) {
+        let button = PointerButton::Left;
+        let lies = self.face.lies_where(area).unwrap();
+        let (x, y) = self
+            .face
+            .on_the_surface((lies.x + lies.width / 2.0, lies.y + lies.height / 2.0));
+
+        self.face.points(Pointed::Moved { x, y });
+        self.face.points(Pointed::Pressed { button, at: 0 });
+        self.face.points(Pointed::Released { button });
     }
 
     fn presses(&mut self, key: Key) {
@@ -520,10 +537,83 @@ fn the_line_being_typed_stays_in_sight_when_the_bit_grid_grows() {
 fn the_bit_grid_leaves_room_for_the_line_in_a_window_too_low_for_both() {
     let mut window = Window::open();
 
-    window.face.is_sized(380, 420);
+    window.face.is_sized(380, 480);
     window.says(Message::Goes(Mode::Programmer));
     window.says(Message::Sized(64));
     window.reckons("1 + 1");
 
     assert!(window.shows_above("active", "word"));
+}
+
+fn pad(key: &str) -> String {
+    format!("pad:{key}")
+}
+
+#[test]
+fn a_sum_can_be_typed_with_the_pointer_alone() {
+    let mut window = Window::open();
+
+    for key in [
+        "1", "2", "×", "brackets", "3", "+", "4", "brackets", "equals",
+    ] {
+        window.clicks(&pad(key));
+    }
+
+    assert_eq!(window.lines(), ["12×(3+4)"]);
+    assert_eq!(window.answers(), ["84"]);
+
+    for key in ["÷", "2", "5", "erase"] {
+        window.clicks(&pad(key));
+    }
+
+    assert_eq!(window.line(), "84÷2");
+
+    window.clicks(&pad("clear"));
+
+    assert_eq!(window.line(), "");
+
+    window.clicks(&pad("clear"));
+
+    assert_eq!(window.app().book().cleared, 1);
+}
+
+#[test]
+fn the_keys_of_a_programmer_write_numbers_in_the_base_that_is_shown() {
+    let mut window = Window::open();
+
+    window.says(Message::Goes(Mode::Programmer));
+
+    for key in ["F", "F", "−", "A"] {
+        window.clicks(&pad(key));
+    }
+
+    assert_eq!(window.line(), "0xFF−0xA");
+    assert_eq!(window.app().live_answer().as_deref(), Some("0xF5"));
+
+    window.says(Message::Shows(Base::Binary));
+    window.clicks(&pad("clear"));
+
+    for key in ["1", "7", "0"] {
+        window.clicks(&pad(key));
+    }
+
+    assert_eq!(window.line(), "0b10");
+}
+
+#[test]
+fn the_keys_write_the_amount_to_convert_and_can_be_put_away() {
+    let mut window = Window::open();
+
+    window.says(Message::Goes(Mode::Units));
+
+    for key in ["clear", "4", "2"] {
+        window.clicks(&pad(key));
+    }
+
+    assert_eq!(window.app().choices.amount, "42");
+
+    window.says(Message::TogglesTheKeys);
+
+    assert!(window.face.lies_where(&pad("4")).is_none());
+    assert!(!window.app().kept().choices.has_keys);
 }

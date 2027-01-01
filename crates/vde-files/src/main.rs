@@ -31,6 +31,7 @@ mod renaming;
 mod running;
 mod seen;
 mod shares;
+mod side;
 mod sizes;
 mod telling;
 mod view;

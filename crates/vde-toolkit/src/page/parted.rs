@@ -1,7 +1,7 @@
 use vde_widgets::{Rect, mixed, named};
 
 use super::{Pen, tall};
-use crate::element::Parted;
+use crate::element::{Element, Parted};
 
 const BESIDE: f32 = 228.0;
 const OF_ALL: f32 = 0.435;
@@ -22,6 +22,24 @@ impl<M: Clone> Pen<'_, '_, M> {
             height: (rect.height - high - thin).max(1.0),
             ..rect
         };
+        let line = self.on.wear.line;
+
+        self.on.fill(
+            Rect {
+                y: head.bottom(),
+                height: thin,
+                ..rect
+            },
+            line,
+            0.0,
+        );
+        self.draw(&parted.head, head, named((who, "head")));
+
+        let Some(beside_it) = &parted.beside else {
+            self.draw_above_the_foot(parted, below, who);
+            return;
+        };
+
         let wide = (rect.width * OF_ALL).max(self.on.of(BESIDE)).round();
         let wide = wide.min(rect.width / 2.0);
 
@@ -39,23 +57,42 @@ impl<M: Clone> Pen<'_, '_, M> {
             height: self.on.of(FOOT).round(),
             ..beside
         };
+
+        self.draw(&parted.body, body, named((who, "body")));
+        self.draw_what_is_beside((beside_it, &parted.foot), (beside, foot), who);
+    }
+
+    fn draw_above_the_foot(&mut self, parted: &Parted<M>, below: Rect, who: u64) {
+        let (thin, high) = (self.on.thin(), self.on.of(FOOT).round());
+        let foot = Rect {
+            y: below.bottom() - high,
+            height: high,
+            ..below
+        };
+        let body = Rect {
+            height: (below.height - high).max(1.0),
+            ..below
+        };
         let line = self.on.wear.line;
 
+        self.draw(&parted.body, body, named((who, "body")));
         self.on.fill(
             Rect {
-                y: head.bottom(),
                 height: thin,
-                ..rect
+                ..foot
             },
             line,
             0.0,
         );
-        self.draw(&parted.head, head, named((who, "head")));
-        self.draw(&parted.body, body, named((who, "body")));
-        self.draw_what_is_beside(parted, beside, foot, who);
+        self.draw(&parted.foot, foot, named((who, "foot")));
     }
 
-    fn draw_what_is_beside(&mut self, parted: &Parted<M>, beside: Rect, foot: Rect, who: u64) {
+    fn draw_what_is_beside(
+        &mut self,
+        (beside_it, its_foot): (&Element<M>, &Element<M>),
+        (beside, foot): (Rect, Rect),
+        who: u64,
+    ) {
         const LIGHTER: f32 = 0.035;
 
         let wear = *self.on.wear;
@@ -104,8 +141,8 @@ impl<M: Clone> Pen<'_, '_, M> {
             self.on.fill(rect, wear.line, 0.0);
         }
 
-        self.draw(&parted.beside, inner, named((who, "beside")));
-        self.draw(&parted.foot, foot, named((who, "foot")));
+        self.draw(beside_it, inner, named((who, "beside")));
+        self.draw(its_foot, foot, named((who, "foot")));
         self.behind = behind;
     }
 }

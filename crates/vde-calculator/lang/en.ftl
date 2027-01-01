@@ -75,6 +75,14 @@ closing-bracket = Closing bracket
 without-its-sign = Without its sign
 remainder = Remainder
 percent = Percent
+number-keys = Number keys
+brackets = Brackets
+decimal-mark = Decimal mark
+add = Add
+subtract = Subtract
+multiply = Multiply
+divide = Divide
+equals = Equals
 
 signed = Signed
 word-size = Word size in bits

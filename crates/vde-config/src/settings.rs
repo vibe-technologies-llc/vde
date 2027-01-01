@@ -17,6 +17,7 @@ use crate::{
     error::{Error, Result},
     films::Films,
     glass::Glass,
+    menus::{QuickMenu, StartButton, StartLists, StartPlace},
     motion::Motion,
     night_light::NightLight,
     of_day::OfDay,
@@ -94,8 +95,14 @@ pub enum Part {
     Desks,
     Windows,
     Space,
+    SecondSpace,
+    Line,
+    Search,
+    ShowTheDesktop,
+    AllWindows,
     StaysLit,
     Clipboard,
+    Keyboard,
     Signs,
     Day,
     Time,
@@ -285,6 +292,9 @@ pub enum Arranged {
 #[serde(default, rename_all = "kebab-case")]
 pub struct Start {
     pub opens: Opens,
+    pub lists: StartLists,
+    pub places: Vec<StartPlace>,
+    pub buttons: Vec<StartButton>,
     pub most_used: u32,
     pub recent_files: bool,
     pub pinned: Vec<String>,
@@ -435,6 +445,32 @@ pub enum Detail {
     Owner,
 }
 
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SidePart {
+    Places,
+    Favourites,
+    Drives,
+    Network,
+}
+
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum InTheMenu {
+    NewFolder,
+    NewFile,
+    NewTab,
+    OpenBeside,
+    Terminal,
+    WhatFillsIt,
+    CopyThePath,
+    Favourite,
+    Pack,
+    Sorting,
+    Hidden,
+    Look,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct Files {
@@ -444,6 +480,8 @@ pub struct Files {
     pub is_falling: bool,
     #[serde(rename = "folders-first")]
     pub puts_folders_first: bool,
+    #[serde(rename = "hidden-last")]
+    pub puts_hidden_last: bool,
     #[serde(rename = "hidden")]
     pub shows_hidden: bool,
     #[serde(rename = "previews")]
@@ -453,6 +491,10 @@ pub struct Files {
     pub sidebar: Option<u32>,
     pub columns: Vec<Detail>,
     pub column_widths: BTreeMap<Detail, u32>,
+    pub side_parts: Vec<SidePart>,
+    pub side_order: Vec<String>,
+    pub side_hidden: Vec<String>,
+    pub menu: Vec<InTheMenu>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -607,6 +649,7 @@ pub struct Settings {
     #[serde(rename = "desktops")]
     pub desks: Desks,
     pub start: Start,
+    pub quick_menu: QuickMenu,
     pub wallpaper: Wallpaper,
     pub notifications: Notifications,
     pub rest: Rest,
@@ -907,6 +950,7 @@ impl Default for Files {
             sorted: Sorted::default(),
             is_falling: false,
             puts_folders_first: true,
+            puts_hidden_last: false,
             shows_hidden: false,
             shows_previews: true,
             icon_size: 64,
@@ -914,8 +958,42 @@ impl Default for Files {
             sidebar: None,
             columns: vec![Detail::Size, Detail::Kind, Detail::Changed],
             column_widths: BTreeMap::new(),
+            side_parts: SidePart::ALL.to_vec(),
+            side_order: Vec::new(),
+            side_hidden: Vec::new(),
+            menu: InTheMenu::USUALLY.to_vec(),
         }
     }
+}
+
+impl SidePart {
+    pub const ALL: [Self; 4] = [Self::Places, Self::Favourites, Self::Drives, Self::Network];
+}
+
+impl InTheMenu {
+    pub const ALL: [Self; 12] = [
+        Self::NewFolder,
+        Self::NewFile,
+        Self::NewTab,
+        Self::OpenBeside,
+        Self::Terminal,
+        Self::WhatFillsIt,
+        Self::CopyThePath,
+        Self::Favourite,
+        Self::Pack,
+        Self::Sorting,
+        Self::Hidden,
+        Self::Look,
+    ];
+    const USUALLY: [Self; 7] = [
+        Self::NewFolder,
+        Self::NewFile,
+        Self::OpenBeside,
+        Self::Terminal,
+        Self::CopyThePath,
+        Self::Favourite,
+        Self::Pack,
+    ];
 }
 
 impl Files {
@@ -975,6 +1053,7 @@ impl Default for Panel {
                 Part::Start,
                 Part::Windows,
                 Part::Space,
+                Part::Keyboard,
                 Part::Clipboard,
                 Part::Signs,
                 Part::Day,
@@ -986,16 +1065,22 @@ impl Default for Panel {
 }
 
 impl Part {
-    pub const IN_ORDER: [Self; 9] = [
+    pub const IN_ORDER: [Self; 15] = [
         Self::Start,
+        Self::Search,
+        Self::AllWindows,
         Self::Desks,
+        Self::Line,
+        Self::SecondSpace,
         Self::Windows,
         Self::Space,
         Self::StaysLit,
+        Self::Keyboard,
         Self::Clipboard,
         Self::Signs,
         Self::Day,
         Self::Time,
+        Self::ShowTheDesktop,
     ];
 }
 
@@ -1082,6 +1167,9 @@ impl Default for Start {
     fn default() -> Self {
         Self {
             opens: Opens::default(),
+            lists: StartLists::default(),
+            places: StartPlace::USUALLY.to_vec(),
+            buttons: StartButton::USUALLY.to_vec(),
             most_used: 4,
             recent_files: true,
             pinned: Vec::new(),
@@ -1272,6 +1360,7 @@ impl Default for Settings {
             panel: Panel::default(),
             desks: Desks::default(),
             start: Start::default(),
+            quick_menu: QuickMenu::default(),
             wallpaper: Wallpaper::default(),
             notifications: Notifications::default(),
             rest: Rest::default(),

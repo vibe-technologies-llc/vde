@@ -12,6 +12,7 @@ use crate::words;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Place {
+    pub key: &'static str,
     pub path: PathBuf,
     pub name: String,
     pub icon: &'static str,
@@ -101,6 +102,7 @@ fn favourite(path: PathBuf, name: &str) -> Place {
         } else {
             name.to_owned()
         },
+        key: "",
         path,
         icon: "folder",
         sign: Icon::Folder,
@@ -121,8 +123,9 @@ fn bookmarks() -> PathBuf {
 fn own(home: &Path, said: &str, is_there: impl Fn(&Path) -> bool) -> Vec<Place> {
     type Label = fn() -> &'static str;
 
-    const KNOWN: [(&str, &str, Label, &str, Icon); 7] = [
+    const KNOWN: [(&str, &str, &str, Label, &str, Icon); 7] = [
         (
+            "desktop",
             "XDG_DESKTOP_DIR",
             "Desktop",
             words::place_desktop,
@@ -130,6 +133,7 @@ fn own(home: &Path, said: &str, is_there: impl Fn(&Path) -> bool) -> Vec<Place> 
             Icon::Screen,
         ),
         (
+            "documents",
             "XDG_DOCUMENTS_DIR",
             "Documents",
             words::place_documents,
@@ -137,6 +141,7 @@ fn own(home: &Path, said: &str, is_there: impl Fn(&Path) -> bool) -> Vec<Place> 
             Icon::File,
         ),
         (
+            "downloads",
             "XDG_DOWNLOAD_DIR",
             "Downloads",
             words::place_downloads,
@@ -144,6 +149,7 @@ fn own(home: &Path, said: &str, is_there: impl Fn(&Path) -> bool) -> Vec<Place> 
             Icon::Fetch,
         ),
         (
+            "music",
             "XDG_MUSIC_DIR",
             "Music",
             words::place_music,
@@ -151,6 +157,7 @@ fn own(home: &Path, said: &str, is_there: impl Fn(&Path) -> bool) -> Vec<Place> 
             Icon::Music,
         ),
         (
+            "pictures",
             "XDG_PICTURES_DIR",
             "Pictures",
             words::place_pictures,
@@ -158,6 +165,7 @@ fn own(home: &Path, said: &str, is_there: impl Fn(&Path) -> bool) -> Vec<Place> 
             Icon::Image,
         ),
         (
+            "videos",
             "XDG_VIDEOS_DIR",
             "Videos",
             words::place_videos,
@@ -165,6 +173,7 @@ fn own(home: &Path, said: &str, is_there: impl Fn(&Path) -> bool) -> Vec<Place> 
             Icon::Strip,
         ),
         (
+            "public",
             "XDG_PUBLICSHARE_DIR",
             "Public",
             words::place_public,
@@ -173,7 +182,8 @@ fn own(home: &Path, said: &str, is_there: impl Fn(&Path) -> bool) -> Vec<Place> 
         ),
     ];
 
-    let place = |path: PathBuf, name: &str, icon, sign| Place {
+    let place = |key, path: PathBuf, name: &str, icon, sign| Place {
+        key,
         path,
         name: name.to_owned(),
         icon,
@@ -181,13 +191,14 @@ fn own(home: &Path, said: &str, is_there: impl Fn(&Path) -> bool) -> Vec<Place> 
     };
     let of_the_person = KNOWN
         .into_iter()
-        .filter_map(|(key, usual, name, icon, sign)| {
-            let path = own_folder_said_in(said, home, key, usual);
+        .filter_map(|(key, told_as, usual, name, icon, sign)| {
+            let path = own_folder_said_in(said, home, told_as, usual);
 
-            (path != home && is_there(&path)).then(|| place(path, name(), icon, sign))
+            (path != home && is_there(&path)).then(|| place(key, path, name(), icon, sign))
         });
 
     std::iter::once(place(
+        "home",
         home.to_path_buf(),
         words::place_home(),
         "user-home",
@@ -195,6 +206,7 @@ fn own(home: &Path, said: &str, is_there: impl Fn(&Path) -> bool) -> Vec<Place> 
     ))
     .chain(of_the_person)
     .chain([place(
+        "bin",
         Bin::of_the_person().files(),
         words::place_bin(),
         "user-trash",

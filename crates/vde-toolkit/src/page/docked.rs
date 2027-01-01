@@ -8,7 +8,7 @@ use crate::{
     dock::{
         Block, DeskTile, Dock, Docked, Half, Knob, Music, Ordered, Small, THE_PARTS, Tile, Told,
     },
-    element::{Tone, Turned},
+    element::{Sign, Tone, Turned},
     heard::{Label, said_and_chord},
 };
 
@@ -981,6 +981,10 @@ impl<M: Clone> Pen<'_, '_, M> {
             let side = self.on.of(fit.line);
 
             self.on.picture_amid(tile, side, drawn);
+        } else if is_of_letters(sign) {
+            let ink = Ink::of(ink, behind).small().bold_if(true);
+
+            self.on.middle(tile, &sign.text, ink);
         } else {
             let beside = Rect {
                 width: side.min(tile.width),
@@ -1529,11 +1533,15 @@ fn lengths<M>(parts: &[Docked<M>], fit: &Fit, is_upright: bool, measure: &Measur
 fn length_of_a_small<M>(small: &Small<M>, is_upright: bool, fit: &Fit, measure: &Measure) -> f32 {
     let text = &small.sign.text;
 
-    if is_upright || text.is_empty() {
+    if is_upright || text.is_empty() || is_of_letters(&small.sign) {
         return measure.of(fit.small);
     }
 
     measure.of(fit.small + AFTER_A_SMALL_TEXT) + steady_width(text, Size::Small, false, measure)
+}
+
+fn is_of_letters<M>(sign: &Sign<M>) -> bool {
+    sign.icon == Icon::Blank && sign.picture.is_none() && !sign.text.is_empty()
 }
 
 fn length_of_a_program<M>(tile: &Tile<M>, is_upright: bool, fit: &Fit, measure: &Measure) -> f32 {

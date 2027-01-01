@@ -238,6 +238,7 @@ pub struct Face<A: App> {
     easels: Vec<(u64, Easel)>,
     copied: Option<(u64, Instant)>,
     below: Option<Page<A::Message>>,
+    spots_of_the_bar: Vec<Rect>,
     chrome: Option<Chrome>,
     room: Room,
     panel: Option<Panel>,
@@ -398,6 +399,7 @@ impl<A: App> Face<A> {
             easels: Vec::new(),
             copied: None,
             below: None,
+            spots_of_the_bar: Vec::new(),
             chrome: None,
             room: Room::within(None, window, window),
             panel: None,
@@ -1439,34 +1441,33 @@ impl<A: App> Face<A> {
                 seen.push(typing.key.clone());
             }
 
-            ShownField::Number(spinner) => {
-                let who = vde_widgets::named(("typing", &spinner.key));
-                let value = spinner.number.value;
+            ShownField::Number { key, number } => {
+                let who = vde_widgets::named(("typing", &key));
+                let value = number.value;
                 let is_focused = self.focused == Some(who);
 
-                let last = self.spun.insert(spinner.key.clone(), (value, is_focused));
+                let last = self.spun.insert(key.clone(), (value, is_focused));
 
                 let is_the_same = last.is_some_and(|(of, _)| of.to_bits() == value.to_bits());
                 let has_just_come = last.is_none_or(|(_, was_focused)| !was_focused);
 
-                if !(is_focused && is_the_same && self.fields.contains_key(&spinner.key)) {
-                    let mut written = TextField::with(&spinner.number.shown());
+                if !(is_focused && is_the_same && self.fields.contains_key(&key)) {
+                    let mut written = TextField::with(&number.shown());
 
                     if is_focused && self.is_led_by_keys {
                         written.select_all();
                     }
 
-                    self.fields
-                        .insert(spinner.key.clone(), Field::Plain(written));
+                    self.fields.insert(key.clone(), Field::Plain(written));
                 } else if has_just_come
                     && self.is_led_by_keys
-                    && let Some(Field::Plain(written)) = self.fields.get_mut(&spinner.key)
+                    && let Some(Field::Plain(written)) = self.fields.get_mut(&key)
                 {
                     written.select_all();
                 }
 
                 there.push(who);
-                seen.push(spinner.key.clone());
+                seen.push(key.clone());
             }
         });
 
@@ -1563,15 +1564,19 @@ impl<A: App> Face<A> {
         let has_a_dialog = self.dialog.is_some();
 
         let is_behind = is_covered || has_a_dialog;
+        let window = self.room.window;
         let scrolled = match &self.over {
             _ if has_a_dialog => self.scrolled_behind,
             Some(Over::Leaf(open)) => open.scrolled_below(),
             _ => self.scrolled,
         };
-        let pointed = self.pointed.filter(|_| !is_behind);
+        let is_on_a_bar = !has_a_dialog && self.has_a_leaf() && self.is_a_bar();
+
+        let pointed = self
+            .pointed
+            .filter(|(x, y)| !is_behind || is_on_a_bar && window.holds(*x, *y));
         let part = self.part_shown().filter(|_| !is_covered);
         let look = self.look();
-        let window = self.room.window;
 
         let (measure, composing) = (self.measure.clone(), self.composing.clone());
         let mut on = Sketch::new(&wear, &measure);
@@ -1670,6 +1675,11 @@ impl<A: App> Face<A> {
 
         if let Some(page) = shown {
             self.easels.clone_from(&page.easels);
+            self.spots_of_the_bar = if is_on_a_bar {
+                page.targets.iter().map(|target| target.rect).collect()
+            } else {
+                Vec::new()
+            };
 
             if self.follow_raised_owner(Some(&page)) {
                 self.sketch(now);

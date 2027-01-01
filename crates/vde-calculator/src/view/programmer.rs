@@ -1,6 +1,8 @@
-use vde_toolkit::{Area, Element, Ground, Ruled, Tone, Way, Wide, is_leftward_now, widgets::Size};
+use vde_toolkit::{Area, Element, Ground, Ruled, Tone, Way, Wide, widgets::Size};
 
-use super::{View, centred, choice, chosen_button, sheet, small, written};
+use super::{
+    View, centred, choice, chosen_button, from_left_to_right, keypad, sheet, small, written,
+};
 use crate::{
     app::{Calculator, Message},
     programmer::{self, Base},
@@ -43,7 +45,13 @@ fn tallest_panel(app: &Calculator) -> f32 {
     const ABOVE_AND_ONE_LINE: f32 = 144.0;
     const LEAST: f32 = 120.0;
 
-    (app.height - ABOVE_AND_ONE_LINE).max(LEAST)
+    let keys = if app.has_keys() {
+        keypad::height(app)
+    } else {
+        0.0
+    };
+
+    (app.height - ABOVE_AND_ONE_LINE * app.text_share - keys).max(LEAST)
 }
 
 fn bases(app: &Calculator) -> View {
@@ -227,14 +235,6 @@ fn marked_row(pattern: u64, lowest: u32, highest: u32) -> Vec<View> {
         Element::Several(Way::Joined, from_left_to_right(cells)),
         Element::Several(Way::Joined, from_left_to_right(marks)),
     ]
-}
-
-fn from_left_to_right(mut parts: Vec<View>) -> Vec<View> {
-    if is_leftward_now() {
-        parts.reverse();
-    }
-
-    parts
 }
 
 fn number_of_a_bit(bit: u32, wide: f32) -> View {

@@ -202,6 +202,7 @@ struct Heard {
     read: Vec<reader::Read>,
     from_remote: Vec<remote::Told>,
     told_remotes: Vec<u32>,
+    told_layouts: Vec<u32>,
     from_elsewhere: Vec<elsewhere::Told>,
     told_elsewhere: Vec<u32>,
     leaves: Vec<leaves::Told>,

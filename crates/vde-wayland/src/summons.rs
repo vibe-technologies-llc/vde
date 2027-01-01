@@ -134,6 +134,12 @@ impl Bell {
         let _ = self.connection.flush();
     }
 
+    pub fn use_layout(&self, layout: u32) {
+        self.shell.use_layout(layout);
+
+        let _ = self.connection.flush();
+    }
+
     pub fn show_all_windows(&self) {
         self.shell.show_all_windows();
 

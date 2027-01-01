@@ -569,6 +569,7 @@ impl<A: App> Face<A> {
 
         let before = self.under();
         let bar_before = self.bar_below();
+        let spot_before = self.spot_of_the_bar();
         let has_moved = self.surface.is_some() && self.surface != surface;
 
         self.surface = surface;
@@ -587,7 +588,7 @@ impl<A: App> Face<A> {
         self.follow_the_peek(now);
         self.settle(now);
 
-        self.is_stale |= self.bar_below() != bar_before;
+        self.is_stale |= self.bar_below() != bar_before || self.spot_of_the_bar() != spot_before;
 
         let (room, for_menus) = (self.room, self.room_for_menus());
         let raised_measure = self.measure_for_what_is_raised().clone();
@@ -1006,6 +1007,18 @@ impl<A: App> Face<A> {
         }
     }
 
+    pub(super) fn is_a_bar(&self) -> bool {
+        matches!(self.app.place(), Place::Panel { .. })
+    }
+
+    fn spot_of_the_bar(&self) -> Option<usize> {
+        let (x, y) = self.pointed?;
+
+        self.spots_of_the_bar
+            .iter()
+            .rposition(|spot| spot.holds(x, y))
+    }
+
     fn bar_below(&self) -> (Option<BarOf>, Option<usize>) {
         let Some((x, y)) = self.pointed else {
             return (None, None);
@@ -1375,7 +1388,7 @@ impl<A: App> Face<A> {
         opened_by: Option<u64>,
         now: Instant,
     ) -> bool {
-        if !matches!(self.app.place(), Place::Panel { .. }) || !self.room.window.holds(x, y) {
+        if !self.is_a_bar() || !self.room.window.holds(x, y) {
             return false;
         }
 

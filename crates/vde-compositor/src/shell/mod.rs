@@ -352,6 +352,7 @@ offered!(
 pub struct Placed {
     pub surface: SurfaceId,
     pub area: Rect,
+    pub uncut: Option<Rect>,
     pub seen: Seen,
     pub opacity: f32,
     pub colours: Described,
@@ -1034,6 +1035,7 @@ impl Shell {
                 placed.push(Placed {
                     surface: id,
                     area: Rect { origin, size },
+                    uncut: None,
                     seen,
                     opacity: surface.opacity,
                     colours: surface.colours,

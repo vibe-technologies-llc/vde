@@ -118,6 +118,7 @@ impl Placed {
             surface: frame,
             piece,
             area,
+            uncut: None,
             seen: Seen::WHOLE,
             opacity: 1.0,
             colours: Described::SRGB,

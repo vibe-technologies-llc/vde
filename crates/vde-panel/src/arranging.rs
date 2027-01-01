@@ -1,20 +1,27 @@
-use std::rc::Rc;
+use std::{
+    rc::Rc,
+    sync::atomic::{AtomicBool, Ordering},
+};
 
 use vde_core::{Key, KeyEvent, Modifiers};
 use vde_toolkit::{
-    Area, Block, Brought, Cell, Desk, Dock, Docked, Element, Half, Heeded, Keys, Knob, Leaf, Many,
-    Shuffle, Sign, Small, Tile, Told, Tone,
+    Block, Brought, Cell, Desk, Dock, Docked, Element, Half, Heeded, Keys, Knob, Many, Shuffle,
+    Sign, Small, Tile, Told, Tone,
     config::{Panel as Taskbar, Part},
     widgets::Icon,
 };
+use vde_words::common;
 
 use crate::{
     Message, Panel,
-    bar::{clipboard, stays_lit},
+    bar::{all_windows, clipboard, keyboard, search, show_the_desktop, stays_lit},
+    editing::Tab,
     is_upright, missed, start, thickness_of, words,
 };
 
 pub const NAME: &str = "arrange";
+
+static GOES_ON: AtomicBool = AtomicBool::new(false);
 
 #[derive(Clone, Debug)]
 pub enum Asked {
@@ -24,12 +31,15 @@ pub enum Asked {
     Bring(Part),
     Carried(Part, Shuffle),
     LookedAt(Option<Part>),
+    Pressed(Part),
+    Turned(Tab),
     AsAtFirst,
 }
 
 #[derive(Debug, Default)]
 pub struct Arranging {
-    looked_at: Option<Part>,
+    pub tab: Tab,
+    pub looked_at: Option<Part>,
     carried: Option<Carried>,
 }
 
@@ -43,6 +53,21 @@ struct Carried {
 struct Keyed {
     parts: Vec<Part>,
     has_the_keys: Option<Part>,
+}
+
+impl Arranging {
+    pub fn begun() -> Self {
+        let tab = if GOES_ON.swap(false, Ordering::Relaxed) {
+            Tab::Look
+        } else {
+            Tab::default()
+        };
+
+        Self {
+            tab,
+            ..Self::default()
+        }
+    }
 }
 
 impl Panel {
@@ -87,6 +112,19 @@ impl Panel {
                     && part.is_some()
                 {
                     arranging.looked_at = part;
+                }
+            }
+
+            Asked::Pressed(part) => {
+                if let Some(arranging) = &mut self.arranging {
+                    arranging.tab = Tab::Parts;
+                    arranging.looked_at = Some(part);
+                }
+            }
+
+            Asked::Turned(tab) => {
+                if let Some(arranging) = &mut self.arranging {
+                    arranging.tab = tab;
                 }
             }
 
@@ -137,48 +175,7 @@ impl Panel {
         }
     }
 
-    pub fn arranging_leaf(&self) -> Option<Leaf<Message>> {
-        const WIDE: f32 = 380.0;
-        const TALLEST: f32 = 640.0;
-        const AROUND: f32 = 4.0;
-        const A_NAME_AND_TWO_LINES: f32 = 62.0;
-
-        let arranging = self
-            .arranging
-            .as_ref()
-            .filter(|_| !self.settings.panel.is_locked)?;
-        let told = match arranging.looked_at {
-            Some(part) => Element::column(vec![
-                Element::heading(name_of(part)),
-                Element::prose(about_of(part), Tone::Faint),
-            ]),
-            None => Element::prose(words::point_at_a_part(), Tone::Faint),
-        };
-        let told = Area {
-            least: A_NAME_AND_TWO_LINES,
-            ..Area::of("what the part is", told)
-        };
-        let view = Element::column(vec![
-            Element::heading(words::customise_the_taskbar()),
-            Element::prose(words::how_to_arrange(), Tone::Faint),
-            Element::label(words::not_on_the_taskbar()),
-            self.parts_that_are_off(),
-            Element::Edge,
-            told.into(),
-            Element::answers(vec![
-                Element::button(words::as_at_first(), Message::Parts(Asked::AsAtFirst)),
-                Element::main_button(words::done(), Message::Parts(Asked::Done)),
-            ]),
-        ]);
-
-        Some(Leaf {
-            view: Element::around(AROUND, AROUND, view),
-            wide: WIDE,
-            tallest: TALLEST,
-        })
-    }
-
-    fn parts_that_are_off(&self) -> Element<Message> {
+    pub fn parts_that_are_off(&self) -> Element<Message> {
         const WIDE: f32 = 112.0;
         const TALL: f32 = 72.0;
         const SIDE: f32 = 32.0;
@@ -250,9 +247,9 @@ impl Panel {
             key: key_of(part).to_owned(),
             name: name_of(part).to_owned(),
             inner: self.within_the_part(part),
-            is_a_space: part == Part::Space,
+            is_a_space: matches!(part, Part::Space | Part::SecondSpace),
             is_coming,
-            pressed: Message::Parts(Asked::LookedAt(Some(part))),
+            pressed: Message::Parts(Asked::Pressed(part)),
             looked_at: looked_at(part),
             cross: (
                 Message::Parts(Asked::TakeOff(part)),
@@ -289,9 +286,14 @@ impl Panel {
                 }
             }
 
-            Part::Space => Vec::new(),
+            Part::Space | Part::SecondSpace => Vec::new(),
+            Part::Line => vec![Docked::Parting],
+            Part::Search => vec![search()],
+            Part::ShowTheDesktop => vec![show_the_desktop()],
+            Part::AllWindows => vec![all_windows()],
             Part::StaysLit => vec![stays_lit()],
             Part::Clipboard => vec![clipboard()],
+            Part::Keyboard => vec![keyboard(&self.settings, self.layout)],
 
             Part::Signs => {
                 let arrow = self.arrow();
@@ -326,22 +328,34 @@ pub fn name_of(part: Part) -> &'static str {
         Part::Desks => words::part_desks(),
         Part::Windows => words::programs(),
         Part::Space => words::part_space(),
+        Part::SecondSpace => words::part_second_space(),
+        Part::Line => words::part_line(),
+        Part::Search => common::search(),
+        Part::ShowTheDesktop => words::show_the_desktop(),
+        Part::AllWindows => words::show_all_windows(),
         Part::StaysLit => words::part_stays_lit(),
         Part::Clipboard => words::part_clipboard(),
+        Part::Keyboard => words::part_keyboard(),
         Part::Signs => words::part_signs(),
         Part::Day => words::part_day(),
         Part::Time => words::part_time(),
     }
 }
 
-fn about_of(part: Part) -> &'static str {
+pub fn about_of(part: Part) -> &'static str {
     match part {
         Part::Start => words::part_start_about(),
         Part::Desks => words::part_desks_about(),
         Part::Windows => words::part_windows_about(),
         Part::Space => words::part_space_about(),
+        Part::SecondSpace => words::part_second_space_about(),
+        Part::Line => words::part_line_about(),
+        Part::Search => words::part_search_about(),
+        Part::ShowTheDesktop => words::part_show_the_desktop_about(),
+        Part::AllWindows => words::part_all_windows_about(),
         Part::StaysLit => words::part_stays_lit_about(),
         Part::Clipboard => words::part_clipboard_about(),
+        Part::Keyboard => words::part_keyboard_about(),
         Part::Signs => words::part_signs_about(),
         Part::Day => words::part_day_about(),
         Part::Time => words::part_time_about(),
@@ -353,9 +367,14 @@ const fn icon_of(part: Part) -> Icon {
         Part::Start => Icon::Start,
         Part::Desks => Icon::Grid,
         Part::Windows => Icon::Windows,
-        Part::Space => Icon::Exchange,
+        Part::Space | Part::SecondSpace => Icon::Exchange,
+        Part::Line => Icon::Minus,
+        Part::Search => Icon::Search,
+        Part::ShowTheDesktop => Icon::Screen,
+        Part::AllWindows => Icon::Windows,
         Part::StaysLit => Icon::Sun,
         Part::Clipboard => Icon::Paste,
+        Part::Keyboard => Icon::Keys,
         Part::Signs => Icon::Sliders,
         Part::Day => Icon::Page,
         Part::Time => Icon::Clock,
@@ -368,12 +387,26 @@ const fn key_of(part: Part) -> &'static str {
         Part::Desks => "part:desktops",
         Part::Windows => "part:windows",
         Part::Space => "part:space",
+        Part::SecondSpace => "part:second-space",
+        Part::Line => "part:line",
+        Part::Search => "part:search",
+        Part::ShowTheDesktop => "part:show-the-desktop",
+        Part::AllWindows => "part:all-windows",
         Part::StaysLit => "part:stays-lit",
         Part::Clipboard => "part:clipboard",
+        Part::Keyboard => "part:keyboard",
         Part::Signs => "part:signs",
         Part::Day => "part:day",
         Part::Time => "part:time",
     }
+}
+
+pub fn goes_on() -> bool {
+    GOES_ON.load(Ordering::Relaxed)
+}
+
+pub fn goes_on_afterwards(is_arranging: bool) {
+    GOES_ON.store(is_arranging, Ordering::Relaxed);
 }
 
 fn part_of(key: &str) -> Option<Part> {
@@ -471,7 +504,7 @@ mod tests {
         widgets::Measure,
     };
 
-    use super::{Asked, Keyed, key_of, keyed, moved, name_of, part_of, stepped, without};
+    use super::{Asked, Keyed, Tab, key_of, keyed, moved, name_of, part_of, stepped, without};
     use crate::{Message, Panel};
 
     const PARTS: [Part; 3] = [Part::Start, Part::Windows, Part::Time];
@@ -582,8 +615,14 @@ mod tests {
         assert_eq!(looked_at_in(&bar), Some(Part::Windows));
     }
 
+    fn says(bar: &Offscreen<Panel>, wanted: &str) -> bool {
+        let leaf = bar.app().arranging_leaf().unwrap();
+
+        format!("{:?}", leaf.view).contains(wanted)
+    }
+
     #[test]
-    fn a_locked_bar_is_not_arranged() {
+    fn a_locked_bar_can_be_edited_all_the_same_and_shows_one_page_at_a_time() {
         let mut settings = Settings::default();
 
         settings.panel.is_locked = true;
@@ -591,11 +630,20 @@ mod tests {
         let panel = Panel::new(settings.clone(), Crew::default(), None, None, None);
         let mut bar = Offscreen::of(panel, &settings, Measure::like(1.0, 8.0, 17.0));
 
+        bar.is_sized(900, 48);
         bar.raises_what_opens();
         bar.says(Message::Parts(Asked::Begin));
 
-        assert!(bar.raised().is_none());
-        assert!(bar.app().arranging.is_none());
+        assert!(!says(&bar, "Edge of the screen"));
+
+        bar.says(Message::Parts(Asked::Turned(Tab::Look)));
+
+        assert!(says(&bar, "Edge of the screen"));
+        assert!(!says(&bar, "Hide by itself"));
+
+        bar.says(Message::Parts(Asked::Pressed(Part::Windows)));
+
+        assert!(says(&bar, "One button for each program"));
     }
 
     #[test]

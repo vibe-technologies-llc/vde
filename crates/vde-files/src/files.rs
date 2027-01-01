@@ -15,7 +15,7 @@ use vde_programs::{Dress, FOLDER, Mimes, Openers, is_a_program};
 use vde_shares::Meant;
 use vde_toolkit::{
     About, App, Command, Desk, Dialog, Element, Leaf, Neighbour, OwnAsked, OwnSettings, Parcel,
-    Pick, SettingsTab, TabAsked, Zoom,
+    Pick, SettingsTab, Shuffle, TabAsked, Zoom,
     config::{self, Arranged, Detail, Settings, Sorted},
     sheet::Change,
     theme::Appearance,
@@ -46,16 +46,17 @@ use crate::{
     renaming::{self, Renames},
     seen::{Job, Ready, Seen, Step, Stood},
     shares::{Net, Shares},
-    sizes, view, words,
+    side, sizes, view, words,
 };
 
 const ICON: &str = vde_programs::own_icons::FILES;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Arranging {
     By(Sorted),
     Falling(bool),
     FoldersFirst(bool),
+    HiddenLast(bool),
     OnItsOwn(bool),
     Hidden(bool),
     Previews(bool),
@@ -63,6 +64,8 @@ pub enum Arranging {
     Size(u32),
     Zoom(Zoom),
     Sidebar(Option<f32>),
+    OffTheSide(String),
+    AtTheSide(String, Shuffle),
     Column(Detail, bool),
     ColumnWide(Detail, Option<f32>),
 }
@@ -798,6 +801,7 @@ impl Files {
             Arranging::By(_)
                 | Arranging::Falling(_)
                 | Arranging::FoldersFirst(_)
+                | Arranging::HiddenLast(_)
                 | Arranging::OnItsOwn(_)
                 | Arranging::Hidden(_)
         );
@@ -832,6 +836,7 @@ impl Files {
             }
 
             Arranging::FoldersFirst(puts) => self.by.puts_folders_first = puts,
+            Arranging::HiddenLast(puts) => self.by.puts_hidden_last = puts,
             Arranging::Hidden(shows) => self.by.shows_hidden = shows,
             Arranging::Previews(shows) => self.by.shows_previews = shows,
 
@@ -854,6 +859,18 @@ impl Files {
             }
 
             Arranging::Sidebar(wide) => self.by.sidebar = wide.map(|wide| wide.round() as u32),
+
+            Arranging::OffTheSide(key) => {
+                if !self.by.side_hidden.contains(&key) {
+                    self.by.side_hidden.push(key);
+                }
+            }
+
+            Arranging::AtTheSide(key, Shuffle::To(place)) => {
+                self.by.side_order = side::moved(&self.at_the_side(), &key, place);
+            }
+
+            Arranging::AtTheSide(_, Shuffle::Away | Shuffle::LetGo) => {}
 
             Arranging::Column(detail, is_shown) => {
                 self.by.columns.retain(|column| *column != detail);
@@ -1266,7 +1283,11 @@ impl App for Files {
 
         if self.in_the_settings != settings.files {
             let before = Sorting::of(&self.by);
-            let shown = (self.by.puts_folders_first, self.by.shows_hidden);
+            let shown = (
+                self.by.puts_folders_first,
+                self.by.puts_hidden_last,
+                self.by.shows_hidden,
+            );
 
             self.in_the_settings = settings.files.clone();
             self.by = settings.files.clone();
@@ -1276,7 +1297,12 @@ impl App for Files {
             }
 
             if before != Sorting::of(&self.by)
-                || shown != (self.by.puts_folders_first, self.by.shows_hidden)
+                || shown
+                    != (
+                        self.by.puts_folders_first,
+                        self.by.puts_hidden_last,
+                        self.by.shows_hidden,
+                    )
             {
                 self.arrange_every_tab(desk);
             }
@@ -1899,6 +1925,7 @@ mod tests {
         files.update(
             Message::Placed(Arc::new(Places {
                 own: vec![Place {
+                    key: "",
                     path: scratch.0.clone(),
                     name: "Home".to_owned(),
                     icon: "user-home",
@@ -2257,11 +2284,11 @@ mod tests {
         let mut files = files();
         let by = Arranging::By(vde_toolkit::config::Sorted::Size);
 
-        after(&mut files, Message::Arrange(by));
+        after(&mut files, Message::Arrange(by.clone()));
 
         assert!(!files.by.is_falling);
 
-        after(&mut files, Message::Arrange(by));
+        after(&mut files, Message::Arrange(by.clone()));
 
         assert!(files.by.is_falling);
     }

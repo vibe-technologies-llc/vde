@@ -12,6 +12,7 @@ pub mod gtk;
 mod layouts;
 mod lock;
 mod login_look;
+mod menus;
 mod motion;
 mod night_light;
 mod notifiers;
@@ -47,6 +48,7 @@ pub use crate::{
     glass::{Glass, Pane},
     layouts::Layout,
     lock::Lock,
+    menus::{QuickMenu, QuickPart, QuickTile, StartButton, StartLists, StartPlace},
     motion::{Comes, Crosses, Motion, Movement},
     night_light::{NightLight, When},
     notifiers::Notifiers,
@@ -63,11 +65,11 @@ pub use crate::{
     seen::SeenIcon,
     settings::{
         Arranged, Buttons, Captures, Clicks, Clipboard, Corner, Day, Desks, Detail, Editor, Files,
-        Fitting, Hiding, Hours, Icons, InputCapture, Keyboard, Keyring, Lid, Notifications, Opens,
-        OwnSign, OwnText, Pace, Painted, Panel, Part, Pointer, Preferences, RemoteControl, Rest,
-        ScreenWallpaper, Settings, Shows, SideBySide, Sorted, Start, Switcher, Tasks, Text, Tiles,
-        Time, TitleBars, TitleButtons, Touchpad, Turns, Typing, VERSION, Wall, Wallpaper,
-        WhenEmpty, Windows, X11Scale, speak,
+        Fitting, Hiding, Hours, Icons, InTheMenu, InputCapture, Keyboard, Keyring, Lid,
+        Notifications, Opens, OwnSign, OwnText, Pace, Painted, Panel, Part, Pointer, Preferences,
+        RemoteControl, Rest, ScreenWallpaper, Settings, Shows, SideBySide, SidePart, Sorted, Start,
+        Switcher, Tasks, Text, Tiles, Time, TitleBars, TitleButtons, Touchpad, Turns, Typing,
+        VERSION, Wall, Wallpaper, WhenEmpty, Windows, X11Scale, speak,
     },
     sound::{Codec, Depth, DeviceSound, ProgramSound, Resampling, Sound},
     trial::Trial,

@@ -79,6 +79,14 @@ closing-bracket = قوس مغلق
 without-its-sign = القيمة المطلقة
 remainder = باقي القسمة
 percent = بالمئة
+number-keys = مفاتيح الأرقام
+brackets = أقواس
+decimal-mark = الفاصلة العشرية
+add = جمع
+subtract = طرح
+multiply = ضرب
+divide = قسمة
+equals = يساوي
 
 signed = ذو إشارة
 word-size = حجم الكلمة بالبت

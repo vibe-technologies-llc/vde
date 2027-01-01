@@ -560,4 +560,4 @@ fn turns_the_screen_reader() {
 }
 
 #[cfg(test)]
-mod tests;
+pub mod tests;

@@ -22,6 +22,26 @@ impl Base {
             Self::Binary => "BIN",
         }
     }
+
+    pub const fn begins_with(self) -> &'static str {
+        match self {
+            Self::Hexadecimal => "0x",
+            Self::Decimal => "",
+            Self::Octal => "0o",
+            Self::Binary => "0b",
+        }
+    }
+
+    pub fn has(self, digit: &str) -> bool {
+        let radix = match self {
+            Self::Hexadecimal => 16,
+            Self::Decimal => 10,
+            Self::Octal => 8,
+            Self::Binary => 2,
+        };
+
+        u32::from_str_radix(digit, radix).is_ok()
+    }
 }
 
 pub fn value_of(pattern: u64, word: Word) -> i128 {

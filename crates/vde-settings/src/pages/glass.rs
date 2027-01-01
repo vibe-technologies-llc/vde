@@ -8,7 +8,7 @@ use crate::{
 const SHARE: Reach<f64> = Reach {
     least: 0.0,
     most: 1.0,
-    step: 0.05,
+    step: 0.01,
     unit: "%",
 };
 

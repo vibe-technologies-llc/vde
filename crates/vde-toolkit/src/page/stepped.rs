@@ -1,8 +1,10 @@
-use vde_widgets::{Glider, Icon, Ink, Measure, Rect, TextField, draw_field, mixed, named};
+use vde_widgets::{
+    Glider, Icon, Ink, Measure, Number, Rect, TextField, draw_field, mixed, named, track_of,
+};
 
 use super::{Deed, Field, Pen, RADIUS, Typed};
 use crate::{
-    element::{Spinner, Stepper},
+    element::{Spinner, Stepper, Turned, key_of_a_value},
     heard::Label,
 };
 
@@ -117,6 +119,85 @@ impl<M: Clone> Pen<'_, '_, M> {
 
         self.call(who, || Label::named(spinner.name.as_str()));
         self.target(who, at, deed, None);
+    }
+
+    pub(super) fn draw_the_value_of_a_slider(
+        &mut self,
+        name: &str,
+        number: &Number,
+        said: &Turned<M, f64>,
+        control: Rect,
+    ) {
+        const AROUND: f32 = 6.0;
+        const CARET: f32 = 2.0;
+        const TALL: f32 = 26.0;
+
+        let key = key_of_a_value(name, number);
+        let who = named(("typing", &key));
+        let is_focused = self.look.focused == Some(who);
+        let fallback;
+
+        let written = match self.look.fields.get(&key) {
+            Some(Field::Plain(written)) if is_focused => written,
+
+            _ => {
+                fallback = TextField::with(&number.shown());
+                &fallback
+            }
+        };
+
+        let wear = *self.on.wear;
+        let radius = self.on.of(RADIUS);
+        let wide = self.on.measure.width_of(&written.text).ceil() + self.on.of(CARET);
+        let most = control.right() - track_of(control, self.on.measure).right();
+
+        let box_wide = (wide + 2.0 * self.on.of(AROUND)).min(most);
+        let tall = self.on.of(TALL).min(control.height);
+
+        let at = Rect::new(
+            control.right() - box_wide + self.on.of(AROUND),
+            control.y + ((control.height - tall) / 2.0).round(),
+            box_wide,
+            tall,
+        );
+        let is_pointed = self.is_pointed(at);
+        let behind = if is_pointed || is_focused {
+            wear.lifted
+        } else {
+            self.behind
+        };
+        let field = at.centered(wide.min(at.width), at.height);
+
+        self.on.glow(
+            ("value", who),
+            at,
+            wear.lifted,
+            radius,
+            is_pointed || is_focused,
+        );
+
+        if is_focused {
+            self.on.border(at, wear.accent, radius, self.on.thin());
+        }
+
+        draw_field(written, field, "", is_focused, behind, self.on);
+
+        let deed = Deed::Type {
+            key,
+            field,
+            typed: Typed::Number {
+                number: *number,
+                said: said.clone(),
+            },
+            entered: None,
+        };
+
+        self.call(who, || Label::named(name).untold_unless(false));
+        self.target(who, at, deed, None);
+
+        if let Some(target) = self.targets.last_mut() {
+            target.is_passed_by_keys = true;
+        }
     }
 
     fn draw_a_step(&mut self, at: Rect, (of, notches): (u64, i32), means: Option<M>) {

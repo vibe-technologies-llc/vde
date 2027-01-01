@@ -306,7 +306,22 @@ impl Shell {
             .filter(|part| {
                 part.is_shown && part.screen == screen && part.station.layer() == Layer::Edge
             })
-            .any(|part| self.gets_the_keys(part) || self.has_a_menu(part) || self.is_pressed(part))
+            .any(|part| {
+                self.gets_the_keys(part)
+                    || self.has_a_menu(part)
+                    || self.is_pressed(part)
+                    || self.seat.lingers_at == Some(part.surface)
+            })
+    }
+
+    pub(super) fn edge_in_use_below(&self, surface: SurfaceId) -> Option<SurfaceId> {
+        let root = self.root_of(surface);
+
+        self.parts
+            .iter()
+            .find(|part| part.surface == root && part.station.layer() == Layer::Edge)
+            .filter(|part| self.has_a_menu(part) || self.seat.lingers_at == Some(root))
+            .map(|part| part.surface)
     }
 
     fn is_pressed(&self, part: &ShellPart) -> bool {
@@ -1422,6 +1437,7 @@ impl Dispatch<VdeShellV1, ()> for Shell {
             }
 
             vde_shell_v1::Request::StopFilms => shell.stop_the_films(),
+            vde_shell_v1::Request::UseLayout { layout } => shell.use_the_layout(layout),
             vde_shell_v1::Request::ShowDesktop => shell.show_the_desk_or_the_windows(),
             vde_shell_v1::Request::ShowAllWindows => shell.show_all_windows_or_not(),
 

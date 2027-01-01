@@ -315,8 +315,8 @@ impl<'a> Drawing<'_, 'a> {
                     let rect = placed(rect);
                     let metrics = self.fonts.metrics(&voice);
 
-                    let top = rect.y.round() + ((rect.height - metrics.capital) / 2.0).floor()
-                        - (metrics.baseline - metrics.capital);
+                    let top = rect.y.round() + ((rect.height + metrics.capital) / 2.0).round()
+                        - metrics.baseline;
 
                     self.write(family, (rect.x, top), &voice, ink);
                 }

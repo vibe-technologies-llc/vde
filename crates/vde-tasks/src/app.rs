@@ -89,6 +89,7 @@ pub enum Message {
     AsksToEnd(Victim),
     Ends(Victim),
     Does(Who, Deed),
+    DoesToAll(Key, Deed),
     Ended(Ended),
     Waits(Key),
     Orders(Whose, String, Order),
@@ -897,6 +898,17 @@ impl App for Tasks {
             }
 
             Message::Closes(key) => self.closes(&key, desk),
+
+            Message::DoesToAll(key, deed) => {
+                for process in self
+                    .seen
+                    .task(&key)
+                    .into_iter()
+                    .flat_map(|task| &task.processes)
+                {
+                    self.does(process.who, deed, desk);
+                }
+            }
 
             Message::ClosesWhatIsChosen => {
                 if let Page::Task(key) = &self.page {

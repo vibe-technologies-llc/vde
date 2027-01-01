@@ -936,7 +936,7 @@ impl Viewer {
             let (icon, text) = if player.is_paused() {
                 (Icon::Play, words::play())
             } else {
-                (Icon::Pause, words::pause())
+                (Icon::Paused, words::pause())
             };
 
             entry(icon, text, plain(Key::Letter('p')), Message::PlayOrPause)
@@ -1168,7 +1168,7 @@ impl App for Viewer {
             let (icon, name) = if player.is_paused() {
                 (Icon::Play, words::play())
             } else {
-                (Icon::Pause, words::pause())
+                (Icon::Paused, words::pause())
             };
 
             buttons.push(does(

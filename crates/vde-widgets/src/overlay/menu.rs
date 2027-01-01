@@ -358,6 +358,23 @@ impl<T: Clone> Menu<T> {
         self.take()
     }
 
+    fn has_icons(&self) -> bool {
+        self.list.is_some()
+            || self
+                .lines
+                .iter()
+                .filter_map(Line::item)
+                .any(|item| !matches!(item.icon, Icon::Blank | Icon::Right))
+    }
+
+    fn beside_the_icons(&self) -> f32 {
+        if self.has_icons() {
+            ICON + AFTER_THE_ICON
+        } else {
+            0.0
+        }
+    }
+
     fn laid_out(&self, window: Rect, measure: &Measure) -> Laid {
         let around = measure.of(AROUND);
         let edge = measure.of(FROM_THE_EDGE);
@@ -396,7 +413,7 @@ impl<T: Clone> Menu<T> {
                 2.0 * ASIDE + ICON + AFTER_THE_ICON + picture
             }
 
-            None => 2.0 * ASIDE + ICON + AFTER_THE_ICON,
+            None => 2.0 * ASIDE + self.beside_the_icons(),
         };
         let narrowest = self
             .list
@@ -470,13 +487,13 @@ impl<T: Clone> Menu<T> {
 
                     match &self.list {
                         Some(list) => item.draw_in_a_list(list, place, row, is_chosen, on),
-                        None => item.draw_in_a_menu(place, row, is_chosen, on),
+                        None => item.draw_at(place, row, (is_chosen, self.has_icons()), on),
                     }
                 }
 
                 Line::Told(text) => {
                     let aside = on.of(ASIDE);
-                    let left = row.x + aside + on.of(ICON + AFTER_THE_ICON);
+                    let left = row.x + aside + on.of(self.beside_the_icons());
 
                     let within = Rect {
                         x: left,
@@ -564,6 +581,16 @@ impl<T> Entry<T> {
         is_chosen: bool,
         on: &mut Sketch<'_>,
     ) {
+        self.draw_at(place, row, (is_chosen, true), on);
+    }
+
+    fn draw_at(
+        &self,
+        place: impl Hash,
+        row: Rect,
+        (is_chosen, is_beside_icons): (bool, bool),
+        on: &mut Sketch<'_>,
+    ) {
         let wear = *on.wear;
         let behind = if is_chosen {
             behind_the_chosen(&wear)
@@ -572,7 +599,11 @@ impl<T> Entry<T> {
         };
         let aside = on.of(ASIDE);
         let icon = Rect::new(row.x + aside, row.y, on.of(ICON), row.height);
-        let left = icon.right() + on.of(AFTER_THE_ICON);
+        let left = if is_beside_icons {
+            icon.right() + on.of(AFTER_THE_ICON)
+        } else {
+            icon.x
+        };
 
         let within = Rect {
             x: left,
@@ -582,7 +613,14 @@ impl<T> Entry<T> {
 
         on.glow(("menu", place), row, behind, on.of(6.0), is_chosen);
 
+        let warns = match self.icon {
+            Icon::Prohibited => Some(wear.danger),
+            Icon::Pause => Some(wear.warning),
+            _ => None,
+        };
         let ink = if is_chosen { wear.text } else { wear.faint };
+
+        let ink = warns.unwrap_or(ink);
 
         if self.icon != Icon::Right {
             on.icon_within(icon, ICON, self.icon, ink, behind);
@@ -620,7 +658,7 @@ impl<T> Entry<T> {
                 ..within
             },
             &self.text,
-            Ink::of(wear.text, behind),
+            Ink::of(warns.unwrap_or(wear.text), behind),
         );
     }
 }
@@ -704,6 +742,19 @@ mod tests {
         assert_eq!((card.x, card.width), (100.0, 196.0));
         assert_eq!(wide.laid_out(WINDOW, &measure()).card.width, 300.0);
         assert_eq!(wide.picked(), None);
+    }
+
+    #[test]
+    fn a_menu_without_icons_leaves_no_room_for_them() {
+        let bare = |icon| {
+            let all = ["Library", "Friends"].map(|text| Entry { icon, ..item(text) });
+
+            Menu::of(vec![all.into()], (10.0, 10.0)).unwrap()
+        };
+
+        assert_eq!(bare(Icon::Blank).beside_the_icons(), 0.0);
+        assert_eq!(bare(Icon::Right).beside_the_icons(), 0.0);
+        assert!(bare(Icon::Copy).beside_the_icons() > 0.0);
     }
 
     #[test]

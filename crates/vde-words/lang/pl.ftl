@@ -56,3 +56,5 @@ notification-settings = Ustawienia powiadomień
 clear = Usuń
 brightness = Jasność
 drive-unnamed = Dysk { $size }
+move-up = Przenieś wyżej
+move-down = Przenieś niżej

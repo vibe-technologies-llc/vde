@@ -431,10 +431,14 @@ pub fn offered(
     let posted = Posted::raising_windows();
     let background = Background::of(Beginners::of_the_person(), Arc::clone(windows));
 
-    let builder = served(bus.name(NAME), &wishes, keys, &posted, background);
-    let bus = block_on(builder.build()).map_err(|source| Error::NotOffered {
+    let not_offered = |source| Error::NotOffered {
         source: Box::new(source),
-    })?;
+    };
+
+    let bus =
+        block_on(served(bus, &wishes, keys, &posted, background).build()).map_err(not_offered)?;
+
+    block_on(bus.request_name_with_flags(NAME, RequestNameFlags::empty())).map_err(not_offered)?;
 
     notification::listens(&bus, &posted)?;
     Ok((bus, wishes))
@@ -572,7 +576,13 @@ fn settles_who_may_take_the_input(bus: &Connection, settings: &Settings) {
 
 #[cfg(test)]
 mod tests {
-    use std::{collections::HashMap, os::unix::net::UnixStream, sync::Arc, thread};
+    use std::{
+        collections::HashMap,
+        os::unix::net::UnixStream,
+        sync::Arc,
+        thread,
+        time::{Duration, Instant},
+    };
 
     use parking_lot::Mutex;
     use vde_config::Settings;
@@ -580,8 +590,10 @@ mod tests {
         Connection, Guid, OwnedVariant, block_on, connection::Builder, object_server::Interface,
     };
 
-    use super::{Background, Inhibit, PLACE, Posted, SETTINGS, Windows, served};
-    use crate::wishes;
+    use super::{
+        Background, Inhibit, Keys, NAME, PLACE, Posted, SETTINGS, Windows, offered, served,
+    };
+    use crate::{reading::tests::Daemon, wishes};
 
     fn reached() -> (Connection, Connection) {
         let (ours, theirs) = UnixStream::pair().unwrap();
@@ -602,6 +614,49 @@ mod tests {
         let client = block_on(Builder::unix_stream(ours).p2p().build()).unwrap();
 
         (client, server.join().unwrap())
+    }
+
+    #[test]
+    #[ignore = "needs dbus-daemon"]
+    fn a_second_desktop_answers_programs_only_once_the_first_is_gone() {
+        let daemon = Daemon::started("second");
+        let opened = || {
+            let bus = Builder::address(daemon.address.as_str());
+
+            offered(bus, &Arc::<Keys>::default(), &Windows::default())
+                .unwrap()
+                .0
+        };
+        let asks = daemon.joined();
+        let answers = || {
+            let owner = asks.call_method(
+                Some("org.freedesktop.DBus"),
+                "/org/freedesktop/DBus",
+                Some("org.freedesktop.DBus"),
+                "GetNameOwner",
+                &NAME,
+            );
+
+            block_on(owner)
+                .ok()
+                .and_then(|owner| owner.body().deserialize::<String>().ok())
+        };
+        let name_of = |bus: &Connection| bus.unique_name().map(ToString::to_string);
+
+        let first = opened();
+        let second = opened();
+
+        assert_eq!(answers(), name_of(&first));
+
+        block_on(first.close()).unwrap();
+
+        let until = Instant::now() + Duration::from_secs(10);
+
+        while answers() != name_of(&second) {
+            assert!(Instant::now() < until, "nobody answers");
+
+            thread::sleep(Duration::from_millis(10));
+        }
     }
 
     #[test]

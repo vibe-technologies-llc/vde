@@ -355,7 +355,7 @@ pub struct Room {
 pub struct Parted<M> {
     pub head: Element<M>,
     pub body: Element<M>,
-    pub beside: Element<M>,
+    pub beside: Option<Element<M>>,
     pub foot: Element<M>,
 }
 
@@ -645,7 +645,15 @@ pub struct SecretTyping<M> {
 pub(crate) enum ShownField<'a, M> {
     Plain(&'a Typing<M>),
     Secret(&'a SecretTyping<M>),
-    Number(&'a Spinner<M>),
+    Number { key: String, number: Number },
+}
+
+pub(crate) fn key_of_a_value(name: &str, number: &Number) -> String {
+    let Number {
+        least, most, unit, ..
+    } = number;
+
+    format!("value of {name} {least} {most} {unit}")
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1685,7 +1693,7 @@ impl<M> Element<M> {
                     foot,
                 } = &**parted;
 
-                for part in [head, body, beside, foot] {
+                for part in [head, body].into_iter().chain(beside).chain([foot]) {
                     part.each_part(done);
                 }
             }
@@ -1781,7 +1789,19 @@ impl<M> Element<M> {
             } => done(ShownField::Plain(typing)),
 
             Self::Secret(typing) | Self::Pill(typing) => done(ShownField::Secret(typing)),
-            Self::Spinner(spinner) => done(ShownField::Number(spinner)),
+            Self::Spinner(spinner) => done(ShownField::Number {
+                key: spinner.key.clone(),
+                number: spinner.number,
+            }),
+
+            Self::Setting {
+                name,
+                control: Setting::Slider { number, .. },
+                ..
+            } => done(ShownField::Number {
+                key: key_of_a_value(name, number),
+                number: *number,
+            }),
 
             Self::Many(many) => {
                 if let Some((_, typing)) = &many.naming {

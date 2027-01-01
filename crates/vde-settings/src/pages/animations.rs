@@ -65,7 +65,7 @@ pub fn fill(sheet: &mut Sheet) {
             Reach {
                 least: Motion::SLOWEST,
                 most: Motion::FASTEST,
-                step: 0.05,
+                step: 0.01,
                 unit: "%",
             },
             |settings| &mut settings.motion.speed,

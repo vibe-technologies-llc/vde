@@ -388,7 +388,8 @@ fn flow(case: Case, Stand { goes, card, screen }: Stand, passage: Passage) -> Pl
                 Passage::Comes => FLOW,
                 Passage::Goes => BACK,
             }),
-        ),
+        )
+        .within(screen),
 
         (Case::Ground | Case::Lock, _) => {
             Plan::of(Look::whole(goes).unseen(), Moves::by(By::spring(30.0)))
@@ -592,7 +593,8 @@ fn depth(case: Case, Stand { goes, card, screen }: Stand, passage: Passage) -> P
         (Case::Panel(edge), _) => Plan::of(
             Look::whole(moved(goes, out_of_sight(edge, goes.size))),
             Moves::by(NEAR),
-        ),
+        )
+        .within(screen),
 
         (Case::Ground | Case::Lock, _) => {
             const BIGGER: f64 = 1.05;

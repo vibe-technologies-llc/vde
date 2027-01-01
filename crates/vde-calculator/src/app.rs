@@ -80,6 +80,10 @@ pub enum Message {
     TogglesScience,
     TogglesSecond,
     Writes(&'static str),
+    Digit(&'static str),
+    WritesABracket,
+    ClearsTheLine,
+    TogglesTheKeys,
     Erases,
     Sized(u32),
     TogglesSigned,
@@ -220,6 +224,10 @@ impl Calculator {
 
     pub fn is_wide(&self) -> bool {
         self.width / self.text_share >= WIDE_FROM
+    }
+
+    pub const fn has_keys(&self) -> bool {
+        self.choices.has_keys && self.sought.is_none()
     }
 
     pub fn has_a_tray_beside(&self) -> bool {
@@ -474,20 +482,91 @@ impl Calculator {
         self.shows_the_line(desk);
     }
 
+    pub fn decimal_mark(&self) -> DecimalMark {
+        self.ways(self.written_now()).decimal_mark
+    }
+
+    pub fn has_the_digit(&self, digit: &str) -> bool {
+        self.mode != Mode::Programmer || self.choices.base.has(digit)
+    }
+
+    const fn field(&self) -> &'static str {
+        match self.mode {
+            Mode::Sheet | Mode::Programmer => LINE,
+            Mode::Units => AMOUNT,
+        }
+    }
+
+    fn typed(&self) -> &str {
+        match self.mode {
+            Mode::Sheet | Mode::Programmer => self.book().line(),
+            Mode::Units => &self.choices.amount,
+        }
+    }
+
     fn writes(&mut self, text: impl Into<String>, desk: &mut Desk<Message>) {
         self.sought = None;
         self.is_second = false;
-        desk.write_into(LINE, text);
-        desk.give_the_keys_to_a_field(LINE);
+        desk.write_into(self.field(), text);
+        desk.give_the_keys_to_a_field(self.field());
+    }
+
+    fn writes_a_digit(&mut self, digit: &str, desk: &mut Desk<Message>) {
+        let goes_on = self
+            .typed()
+            .ends_with(|last: char| last.is_alphanumeric() || last == '_');
+
+        let begins_with = if self.mode == Mode::Programmer && !goes_on {
+            self.choices.base.begins_with()
+        } else {
+            ""
+        };
+
+        self.writes(format!("{begins_with}{digit}"), desk);
+    }
+
+    fn writes_a_bracket(&mut self, desk: &mut Desk<Message>) {
+        let typed = self.typed();
+        let count = |bracket| typed.matches(bracket).count();
+
+        let is_closed = count('(') <= count(')');
+        let ends_a_number = typed
+            .trim_end()
+            .ends_with(|last: char| last.is_alphanumeric() || matches!(last, ')' | '%' | '!'));
+
+        let bracket = if is_closed || !ends_a_number {
+            "("
+        } else {
+            ")"
+        };
+
+        self.writes(bracket, desk);
+    }
+
+    fn clears_the_line(&mut self, desk: &mut Desk<Message>) {
+        if self.mode == Mode::Units {
+            self.choices.amount.clear();
+            self.keep();
+        } else if self.book().line().is_empty() {
+            self.does(Message::ClearsTheSheet, desk);
+        } else {
+            self.book_mut().write(String::new());
+            self.reread();
+        }
+
+        desk.give_the_keys_to_a_field(self.field());
     }
 
     fn writes_after_an_answer(&mut self, text: &'static str, desk: &mut Desk<Message>) {
-        const NEEDS_A_NUMBER_BEFORE: [&str; 9] =
-            [" & ", " | ", " ^ ", " << ", " >> ", "^", "²", "³", "!"];
+        const NEEDS_A_NUMBER_BEFORE: [&str; 15] = [
+            " & ", " | ", " ^ ", " << ", " >> ", " mod ", "^", "²", "³", "!", "+", "−", "×", "÷",
+            "%",
+        ];
 
         let book = self.book();
-        let needs_one =
-            book.line().is_empty() && (NEEDS_A_NUMBER_BEFORE.contains(&text) || text == " mod ");
+        let needs_one = self.mode != Mode::Units
+            && book.line().is_empty()
+            && NEEDS_A_NUMBER_BEFORE.contains(&text);
 
         let before = needs_one
             .then(|| book.sums[book.cleared..].last())
@@ -792,9 +871,19 @@ impl Calculator {
             Message::TogglesSecond => self.is_second = !self.is_second,
             Message::Writes(text) => self.writes_after_an_answer(text, desk),
 
+            Message::Digit(digit) => self.writes_a_digit(digit, desk),
+            Message::WritesABracket => self.writes_a_bracket(desk),
+            Message::ClearsTheLine => self.clears_the_line(desk),
+
+            Message::TogglesTheKeys => {
+                self.choices.has_keys = !self.choices.has_keys;
+                self.keep();
+                desk.give_the_keys_to_a_field(self.field());
+            }
+
             Message::Erases => {
-                desk.erase_in(LINE);
-                desk.give_the_keys_to_a_field(LINE);
+                desk.erase_in(self.field());
+                desk.give_the_keys_to_a_field(self.field());
             }
 
             Message::Sized(bits) => {
@@ -969,14 +1058,14 @@ impl App for Calculator {
     fn size(&self) -> Size {
         Size {
             width: 380,
-            height: 500,
+            height: 580,
         }
     }
 
     fn least_size(&self) -> Size {
         Size {
             width: 340,
-            height: 440,
+            height: 480,
         }
     }
 

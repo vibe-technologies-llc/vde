@@ -378,7 +378,7 @@ impl<M: Clone> Pen<'_, '_, M> {
         };
 
         self.draw_the_word(about, below, named((who, "offering")));
-        self.draw_the_control(control, at, rect, who);
+        self.draw_the_control((name, control), at, rect, who);
     }
 }
 

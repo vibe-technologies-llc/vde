@@ -278,6 +278,26 @@ impl Settings {
                 unless_usual(&self.start.opens, &usual.start.opens),
             ),
             (
+                ["start", "lists"],
+                unless_usual(&self.start.lists, &usual.start.lists),
+            ),
+            (
+                ["start", "places"],
+                unless_usual(&self.start.places, &usual.start.places),
+            ),
+            (
+                ["start", "buttons"],
+                unless_usual(&self.start.buttons, &usual.start.buttons),
+            ),
+            (
+                ["quick-menu", "parts"],
+                unless_usual(&self.quick_menu.parts, &usual.quick_menu.parts),
+            ),
+            (
+                ["quick-menu", "tiles"],
+                unless_usual(&self.quick_menu.tiles, &usual.quick_menu.tiles),
+            ),
+            (
                 ["start", "most-used"],
                 unless_usual(&self.start.most_used, &usual.start.most_used),
             ),
@@ -644,6 +664,10 @@ impl Settings {
                 ),
             ),
             (
+                ["files", "hidden-last"],
+                unless_usual(&self.files.puts_hidden_last, &usual.files.puts_hidden_last),
+            ),
+            (
                 ["files", "hidden"],
                 unless_usual(&self.files.shows_hidden, &usual.files.shows_hidden),
             ),
@@ -670,6 +694,22 @@ impl Settings {
             (
                 ["files", "column-widths"],
                 unless_usual(&self.files.column_widths, &usual.files.column_widths),
+            ),
+            (
+                ["files", "side-parts"],
+                unless_usual(&self.files.side_parts, &usual.files.side_parts),
+            ),
+            (
+                ["files", "side-order"],
+                unless_usual(&self.files.side_order, &usual.files.side_order),
+            ),
+            (
+                ["files", "side-hidden"],
+                unless_usual(&self.files.side_hidden, &usual.files.side_hidden),
+            ),
+            (
+                ["files", "menu"],
+                unless_usual(&self.files.menu, &usual.files.menu),
             ),
             (
                 ["settings", "sidebar"],
@@ -1564,13 +1604,14 @@ mod tests {
         Afterwards, Arranged, AskedFor, Backing, Bindings, Buttons, Captures, Clicks, Clipboard,
         Codec, ColourRange, Colours, Comes, Corner, Corners, Crosses, Day, Depth, Desks, Detail,
         DeviceSound, Does, Ease, Editor, Error, Files, Filling, Films, Fitting, Glass, Hiding,
-        Hours, Icons, InACorner, InputCapture, Keyboard, Keyring, LastPart, Lid, Marking, Motion,
-        Movement, NightLight, Notifications, Numbered, OfDay, Offered, OnDesktop, Opens, OpensAt,
-        OwnText, Pace, Painted, Panel, Part, PictureFile, Pictures, Pointer, Power, Powers,
-        Preferences, ProgramSound, RemoteControl, Resampling, Rest, Rule, Ruled, Screen,
-        ScreenWallpaper, Settings, SideBySide, Sorted, Sound, Start, Strangers, Stroked,
-        SuperAlone, SuperScroll, Switcher, Tasks, Text, Tiles, Time, TitleBars, TitleButtons,
-        Touchpad, Turns, Typing, Varies, Wallpaper, When, WhenEmpty, Windows, X11Scale,
+        Hours, Icons, InACorner, InTheMenu, InputCapture, Keyboard, Keyring, LastPart, Lid,
+        Marking, Motion, Movement, NightLight, Notifications, Numbered, OfDay, Offered, OnDesktop,
+        Opens, OpensAt, OwnText, Pace, Painted, Panel, Part, PictureFile, Pictures, Pointer, Power,
+        Powers, Preferences, ProgramSound, QuickMenu, QuickPart, QuickTile, RemoteControl,
+        Resampling, Rest, Rule, Ruled, Screen, ScreenWallpaper, Settings, SideBySide, SidePart,
+        Sorted, Sound, Start, StartButton, StartLists, StartPlace, Strangers, Stroked, SuperAlone,
+        SuperScroll, Switcher, Tasks, Text, Tiles, Time, TitleBars, TitleButtons, Touchpad, Turns,
+        Typing, Varies, Wallpaper, When, WhenEmpty, Windows, X11Scale,
     };
 
     struct Folder(PathBuf);
@@ -1801,11 +1842,18 @@ mod tests {
             },
             start: Start {
                 opens: Opens::Search,
+                lists: StartLists::AllFirst,
+                places: vec![StartPlace::Videos, StartPlace::Home],
+                buttons: vec![StartButton::Lock],
                 most_used: 0,
                 recent_files: false,
                 pinned: vec!["org.example.Editor".to_owned()],
                 width: 500,
                 height: 700,
+            },
+            quick_menu: QuickMenu {
+                parts: vec![QuickPart::Tiles, QuickPart::Player],
+                tiles: vec![QuickTile::Dark, QuickTile::Network],
             },
             notifications: Notifications {
                 corner: Corner::BottomLeft,
@@ -1876,6 +1924,7 @@ mod tests {
                 sorted: Sorted::Changed,
                 is_falling: true,
                 puts_folders_first: false,
+                puts_hidden_last: true,
                 shows_hidden: true,
                 shows_previews: false,
                 icon_size: 96,
@@ -1883,6 +1932,10 @@ mod tests {
                 sidebar: Some(300),
                 columns: vec![Detail::Size, Detail::Owner],
                 column_widths: BTreeMap::from([(Detail::Size, 120), (Detail::Owner, 140)]),
+                side_parts: vec![SidePart::Drives, SidePart::Places],
+                side_order: vec!["downloads".to_owned(), "home".to_owned()],
+                side_hidden: vec!["music".to_owned()],
+                menu: vec![InTheMenu::NewFolder, InTheMenu::Sorting],
             },
             editor: Editor {
                 wraps: false,

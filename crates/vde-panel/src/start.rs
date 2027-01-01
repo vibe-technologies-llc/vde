@@ -7,12 +7,13 @@ use vde_status::Ongoing;
 use vde_toolkit::{
     BarButton, Drawn, Element, End, Item, Leads, Leaf, Many, Menus, Parted, Plate, Room, Text,
     Tone, Typing,
-    config::Settings,
+    config::{Page, Settings, StartButton, StartLists, StartPlace},
+    sheet::Change,
     widgets::{Entry, Icon, Ink, Size},
 };
 use vde_words::common;
 
-use crate::{Message, faces::Known, words};
+use crate::{Message, faces::Known, menus::turns_to, words};
 
 pub const NAME: &str = "start";
 
@@ -33,8 +34,7 @@ pub struct Lately {
 
 #[derive(Clone, Debug)]
 pub struct Place {
-    pub icon: Icon,
-    pub name: &'static str,
+    pub kind: StartPlace,
     pub path: PathBuf,
 }
 
@@ -119,18 +119,24 @@ impl Start {
 
     pub fn leaf(&self, settings: &Settings, going_on: &[Ongoing]) -> Leaf<Message> {
         let (wide, tallest) = settings.start.size();
+        let files_and_places = self.files_and_places(settings);
         let (body, beside) = if self.is_searching() {
-            self.found(settings)
+            let (left, right) = self.found(settings);
+
+            (
+                left,
+                right.or_else(|| files_and_places.map(|_| Element::Spread)),
+            )
         } else {
-            (self.programs_shown(settings), self.files_and_places())
+            (self.programs_shown(settings), files_and_places)
         };
 
         Leaf {
             view: Element::parted(Parted {
                 head: self.head(going_on),
                 body,
-                beside: self.question(going_on).unwrap_or(beside),
-                foot: self.foot(),
+                beside: self.question(going_on).or(beside),
+                foot: self.foot(settings),
             }),
             wide: wide as f32,
             tallest: tallest as f32,
@@ -142,9 +148,13 @@ impl Start {
             return None;
         }
 
-        let next = if by > 0 { Pane::All } else { Pane::Pinned };
+        let next = if (by > 0) == (settings.start.lists != StartLists::AllFirst) {
+            Pane::All
+        } else {
+            Pane::Pinned
+        };
 
-        (self.pane(settings) != next).then_some(Asked::Shown(next))
+        (has_both_lists(settings) && self.pane(settings) != next).then_some(Asked::Shown(next))
     }
 
     fn is_searching(&self) -> bool {
@@ -152,15 +162,15 @@ impl Start {
     }
 
     fn pane(&self, settings: &Settings) -> Pane {
-        let usual = || {
-            if self.pinned(settings).is_empty() && self.most_used(settings).is_empty() {
-                Pane::All
-            } else {
-                Pane::Pinned
-            }
-        };
+        let is_bare = || self.pinned(settings).is_empty() && self.most_used(settings).is_empty();
 
-        self.pane.unwrap_or_else(usual)
+        match settings.start.lists {
+            StartLists::OnlyPinned => Pane::Pinned,
+            StartLists::OnlyAll => Pane::All,
+            StartLists::AllFirst => self.pane.unwrap_or(Pane::All),
+            StartLists::PinnedFirst if self.pane.is_none() && is_bare() => Pane::All,
+            StartLists::PinnedFirst => self.pane.unwrap_or(Pane::Pinned),
+        }
     }
 
     fn placed<'a>(&self, ids: impl Iterator<Item = &'a str>) -> Vec<usize> {
@@ -258,19 +268,19 @@ impl Start {
 
     fn programs_shown(&self, settings: &Settings) -> Element<Message> {
         let shown = self.pane(settings);
-        let turns = |name: &str, pane| {
-            Element::BarButton(BarButton {
-                icon: None,
-                swatch: None,
-                text: name.to_owned(),
-                is_chosen: shown == pane,
-                is_main: false,
-                is_small: true,
-                leads: Leads::Nowhere,
-                means: Some(Message::Start(Asked::Shown(pane))),
-                menu: None,
-            })
-        };
+        let turns =
+            |name: &str, pane| turns_to(name, shown == pane, Message::Start(Asked::Shown(pane)));
+        let mut panes = vec![
+            turns(words::pinned(), Pane::Pinned),
+            turns(words::all_programs(), Pane::All),
+        ];
+
+        if settings.start.lists == StartLists::AllFirst {
+            panes.reverse();
+        }
+
+        panes.push(Element::Spread);
+
         let switch = Element::with_room(
             Room {
                 before: ASIDE,
@@ -278,11 +288,7 @@ impl Start {
                 above: 10.0,
                 below: 2.0,
             },
-            Element::close(vec![Element::row(vec![
-                turns(words::pinned(), Pane::Pinned),
-                turns(words::all_programs(), Pane::All),
-                Element::Spread,
-            ])]),
+            Element::close(vec![Element::row(panes)]),
         );
 
         let content = match shown {
@@ -295,7 +301,11 @@ impl Start {
             }
         };
 
-        Element::stacked(vec![switch, content])
+        if has_both_lists(settings) {
+            Element::stacked(vec![switch, content])
+        } else {
+            content
+        }
     }
 
     fn kept(&self, settings: &Settings) -> Element<Message> {
@@ -320,7 +330,7 @@ impl Start {
         scrolled("pinned", parts)
     }
 
-    fn files_and_places(&self) -> Element<Message> {
+    fn files_and_places(&self, settings: &Settings) -> Option<Element<Message>> {
         let mut parts = Vec::new();
 
         if !self.lately.is_empty() {
@@ -330,29 +340,32 @@ impl Start {
             ));
         }
 
-        let settings = self.own("vde-settings").map(|entry| {
-            let means = Message::Begin(Box::new(entry.clone()));
+        let places: Vec<Element<Message>> = settings
+            .start
+            .places
+            .iter()
+            .filter_map(|kind| Some(row_of_a_place(*kind, self.leads_to(*kind)?)))
+            .collect();
 
-            row_of(Icon::Settings, None, common::settings(), means)
-        });
+        if !places.is_empty() {
+            parts.push(named(words::places()));
+            parts.push(Element::close(places));
+        }
 
-        parts.push(named(words::places()));
-        parts.push(Element::close(
-            self.places
-                .iter()
-                .map(|place| {
-                    let means = Message::OpenTheFile(place.path.clone());
-
-                    row_of(place.icon, None, place.name, means)
-                })
-                .chain(settings)
-                .collect(),
-        ));
-
-        scrolled("files and places", parts)
+        (!parts.is_empty()).then(|| scrolled("files and places", parts))
     }
 
-    fn found(&self, settings: &Settings) -> (Element<Message>, Element<Message>) {
+    fn leads_to(&self, kind: StartPlace) -> Option<Message> {
+        if kind == StartPlace::Settings {
+            return Some(Message::Begin(Box::new(self.own("vde-settings")?.clone())));
+        }
+
+        let place = self.places.iter().find(|place| place.kind == kind)?;
+
+        Some(Message::OpenTheFile(place.path.clone()))
+    }
+
+    fn found(&self, settings: &Settings) -> (Element<Message>, Option<Element<Message>>) {
         let programs = self.sought();
         let sum = self.search.sum();
 
@@ -423,7 +436,7 @@ impl Start {
 
         (
             scrolled(&format!("found {typed}"), left),
-            scrolled(&format!("found beside {typed}"), right),
+            (!right.is_empty()).then(|| scrolled(&format!("found beside {typed}"), right)),
         )
     }
 
@@ -529,7 +542,7 @@ impl Start {
         ))
     }
 
-    fn foot(&self) -> Element<Message> {
+    fn foot(&self, settings: &Settings) -> Element<Message> {
         const AROUND: Room = Room {
             before: ASIDE,
             after: ASIDE,
@@ -537,7 +550,9 @@ impl Start {
             below: 6.0,
         };
 
-        let power = self.power().map(|menu| {
+        let has = |button| settings.start.buttons.contains(&button);
+        let power = self.power().filter(|_| has(StartButton::Power));
+        let power = power.map(|menu| {
             Element::BarButton(BarButton {
                 icon: Some(Icon::Power),
                 swatch: None,
@@ -552,17 +567,32 @@ impl Start {
         });
         let leaves = Message::Start(Asked::End(Some(Ending::LogOut)));
 
+        let others = [
+            (
+                StartButton::Settings,
+                Icon::Settings,
+                common::settings(),
+                Message::OpenTheSettings(""),
+            ),
+            (StartButton::Lock, Icon::Lock, common::lock(), Message::Lock),
+            (
+                StartButton::LogOut,
+                Ending::LogOut.icon(),
+                Ending::LogOut.name(),
+                leaves,
+            ),
+        ]
+        .into_iter()
+        .filter(|(button, ..)| has(*button))
+        .map(|(_, icon, told, means)| Element::icon(icon, Some(means)).told(told));
+
         Element::with_room(
             AROUND,
             Element::row(
                 power
                     .into_iter()
-                    .chain([
-                        Element::Spread,
-                        Element::icon(Icon::Lock, Some(Message::Lock)).told(common::lock()),
-                        Element::icon(Ending::LogOut.icon(), Some(leaves))
-                            .told(Ending::LogOut.name()),
-                    ])
+                    .chain([Element::Spread])
+                    .chain(others)
                     .collect(),
             ),
         )
@@ -620,29 +650,77 @@ impl Lately {
 
 impl Place {
     pub fn all() -> Vec<Self> {
-        let own = [
-            (
-                Icon::Page,
-                words::documents(),
-                own_folder("XDG_DOCUMENTS_DIR", "Documents"),
-            ),
-            (
-                Icon::Fetch,
-                words::downloads(),
-                own_folder("XDG_DOWNLOAD_DIR", "Downloads"),
-            ),
-        ];
+        let of_the_person = |kind| match kind {
+            StartPlace::Home => env::home_dir(),
+            StartPlace::Desktop => own_folder("XDG_DESKTOP_DIR", "Desktop"),
+            StartPlace::Documents => own_folder("XDG_DOCUMENTS_DIR", "Documents"),
+            StartPlace::Downloads => own_folder("XDG_DOWNLOAD_DIR", "Downloads"),
+            StartPlace::Pictures => own_folder("XDG_PICTURES_DIR", "Pictures"),
+            StartPlace::Music => own_folder("XDG_MUSIC_DIR", "Music"),
+            StartPlace::Videos => own_folder("XDG_VIDEOS_DIR", "Videos"),
+            StartPlace::Settings => None,
+        };
 
-        [(Icon::House, words::home(), env::home_dir())]
+        StartPlace::ALL
             .into_iter()
-            .chain(own)
-            .filter_map(|(icon, name, path)| {
-                let path = path.filter(|path| path.is_dir())?;
+            .filter_map(|kind| {
+                let path = of_the_person(kind).filter(|path| path.is_dir())?;
 
-                Some(Self { icon, name, path })
+                Some(Self { kind, path })
             })
             .collect()
     }
+}
+
+fn told_about(kind: StartPlace) -> (Icon, &'static str) {
+    match kind {
+        StartPlace::Home => (Icon::House, words::home()),
+        StartPlace::Desktop => (Icon::Screen, words::desktop()),
+        StartPlace::Documents => (Icon::Page, words::documents()),
+        StartPlace::Downloads => (Icon::Fetch, words::downloads()),
+        StartPlace::Pictures => (Icon::Image, words::pictures()),
+        StartPlace::Music => (Icon::Music, words::music()),
+        StartPlace::Videos => (Icon::Strip, words::videos()),
+        StartPlace::Settings => (Icon::Settings, common::settings()),
+    }
+}
+
+fn row_of_a_place(kind: StartPlace, means: Message) -> Element<Message> {
+    let (icon, name) = told_about(kind);
+    let menu: Menus<Message> = Rc::new(move || {
+        let without =
+            Change::by(move |settings| settings.start.places.retain(|place| *place != kind));
+
+        vec![vec![
+            entry(Icon::EyeShut, words::hide_from_start(), without.into()),
+            settings_of_start(),
+        ]]
+    });
+
+    Element::Item(Item {
+        icon: Some(icon),
+        picture: None,
+        text: name.to_owned(),
+        tone: Tone::Plain,
+        about: String::new(),
+        is_chosen: false,
+        means: Some(means),
+        menu: Some(menu),
+    })
+}
+
+fn settings_of_start() -> Entry<Message> {
+    entry(
+        Icon::Settings,
+        words::start_settings(),
+        Message::OpenTheSettings(Page::Start.id()),
+    )
+}
+
+fn has_both_lists(settings: &Settings) -> bool {
+    let lists = settings.start.lists;
+
+    lists.has_pinned() && lists.has_all()
 }
 
 fn initial(name: &str) -> char {
@@ -813,7 +891,7 @@ fn menu_of(program: &Program, settings: &Settings) -> Menus<Message> {
             ),
         ];
 
-        [open, actions, kept]
+        [open, actions, kept, vec![settings_of_start()]]
             .into_iter()
             .filter(|entries: &Vec<_>| !entries.is_empty())
             .collect()
@@ -1043,6 +1121,7 @@ mod tests {
                     (Icon::Check, "Keep at the top"),
                     (Icon::Blank, "Keep on the taskbar"),
                 ],
+                vec![(Icon::Settings, "Start menu settings")],
             ]
         );
         assert!(matches!(

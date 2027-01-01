@@ -23,6 +23,7 @@ const FIRST_LINE: &str = "vde-calculator\t1";
 pub struct Choices {
     pub angles: Angles,
     pub is_scientific: bool,
+    pub has_keys: bool,
     pub word: Word,
     pub base: Base,
     pub category: usize,
@@ -42,6 +43,7 @@ impl Default for Choices {
         Self {
             angles: Angles::Degrees,
             is_scientific: false,
+            has_keys: true,
             word: Word {
                 bits: 16,
                 is_signed: false,
@@ -57,17 +59,16 @@ impl Default for Choices {
 impl Kept {
     pub fn written(&self) -> String {
         let choices = &self.choices;
-        let science = if choices.is_scientific {
-            "open"
-        } else {
-            "shut"
-        };
+        let (science, keys) = (
+            open_or_shut(choices.is_scientific),
+            open_or_shut(choices.has_keys),
+        );
         let category = CATEGORIES
             .get(choices.category)
             .map_or("", |found| found.id);
 
         let mut written = format!(
-            "{FIRST_LINE}\nangles\t{}\nscience\t{science}\nword\t{}\nbase\t{}\ncategory\t{category}\n\
+            "{FIRST_LINE}\nangles\t{}\nscience\t{science}\nkeys\t{keys}\nword\t{}\nbase\t{}\ncategory\t{category}\n\
              amount\t{}\n",
             angles_written(choices.angles),
             word_written(choices.word),
@@ -139,13 +140,8 @@ impl Kept {
         match name {
             "angles" => choices.angles = angles_read(rest)?,
 
-            "science" => {
-                choices.is_scientific = match rest {
-                    "open" => true,
-                    "shut" => false,
-                    _ => return None,
-                };
-            }
+            "science" => choices.is_scientific = is_open(rest)?,
+            "keys" => choices.has_keys = is_open(rest)?,
 
             "word" => choices.word = word_read(rest)?,
             "base" => choices.base = Base::ALL.into_iter().find(|base| base.short() == rest)?,
@@ -285,6 +281,18 @@ fn on_one_line(text: &str) -> String {
         .collect()
 }
 
+const fn open_or_shut(is_open: bool) -> &'static str {
+    if is_open { "open" } else { "shut" }
+}
+
+fn is_open(written: &str) -> Option<bool> {
+    match written {
+        "open" => Some(true),
+        "shut" => Some(false),
+        _ => None,
+    }
+}
+
 const fn angles_written(angles: Angles) -> &'static str {
     match angles {
         Angles::Degrees => "deg",
@@ -350,6 +358,7 @@ mod tests {
             choices: Choices {
                 angles: Angles::Radians,
                 is_scientific: true,
+                has_keys: false,
                 word,
                 base: Base::Binary,
                 category: 3,

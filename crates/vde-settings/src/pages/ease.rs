@@ -102,7 +102,7 @@ fn waits(sheet: &mut Sheet, (name, about): (&str, &str), lens: impl Lens<u32>) -
         Reach {
             least: 0,
             most: Ease::LONGEST,
-            step: 50.0,
+            step: 10.0,
             unit: "ms",
         },
         lens,

@@ -213,8 +213,8 @@ fn tool_row(tool: Marking, shown: &[Marking]) -> Row {
         name,
         words::pictures_tool_search(),
         Element::row(vec![
-            step(Icon::Up, -1).told(words::before_the_one_above()),
-            step(Icon::Down, 1).told(words::after_the_one_below()),
+            step(Icon::Up, -1).told(common::move_up()),
+            step(Icon::Down, 1).told(common::move_down()),
             switch,
         ]),
     )

@@ -2,8 +2,10 @@ use std::mem;
 
 use evdev::KeyCode;
 use kbvm::{
-    Components, GroupIndex, Keycode, ModifierMask,
+    Components, GroupIndex, GroupType, Keycode, ModifierMask,
+    builder::{GroupBuilder, KeyBuilder, LevelBuilder},
     lookup::LookupTable,
+    routine::Routine,
     state_machine::{Direction, Event, State, StateMachine},
     xkb::{Context, Keymap, diagnostic::Diagnostic, rmlvo::Group},
 };
@@ -12,6 +14,7 @@ use vde_core::{Key, Media};
 use crate::device::Lights;
 
 pub const KEY_LENT_TO_A_LETTER: u16 = 183;
+const KEY_OF_THE_NEXT_LAYOUT: Keycode = Keycode::from_evdev(0xfff0);
 
 const ENGLISH: Group<'static> = Group {
     layout: "us",
@@ -61,7 +64,7 @@ impl Keys {
             context.keymap_from_names(Vec::new(), None, None, Some(&[ENGLISH]), None)
         });
 
-        let machine = keymap.to_builder().build_state_machine();
+        let machine = machine_of(&keymap);
 
         Self {
             state: machine.create_state(),
@@ -80,6 +83,24 @@ impl Keys {
         self.heard(NUM_LOCK, true);
         self.heard(NUM_LOCK, false);
         self
+    }
+
+    pub fn use_the_layout(&mut self, layout: u32) -> Vec<Change> {
+        const MOST_LAYOUTS: u32 = 4;
+
+        let mut changes = Vec::new();
+
+        for _ in 0..MOST_LAYOUTS {
+            if self.components.group.0 == layout {
+                break;
+            }
+
+            changes.extend(self.struck(KEY_OF_THE_NEXT_LAYOUT, Direction::Down));
+            changes.extend(self.struck(KEY_OF_THE_NEXT_LAYOUT, Direction::Up));
+        }
+
+        changes.dedup();
+        changes
     }
 
     pub const fn lights(&self) -> Lights {
@@ -195,21 +216,22 @@ impl Keys {
     }
 
     pub fn heard(&mut self, code: u16, is_pressed: bool) -> Vec<Change> {
-        let before = self.modifiers();
         let direction = if is_pressed {
             Direction::Down
         } else {
             Direction::Up
         };
+
+        self.struck(Keycode::from_evdev(code.into()), direction)
+    }
+
+    fn struck(&mut self, key: Keycode, direction: Direction) -> Vec<Change> {
+        let before = self.modifiers();
         let mut events = Vec::new();
         let mut changes = Vec::new();
 
-        self.machine.handle_key(
-            &mut self.state,
-            &mut events,
-            Keycode::from_evdev(code.into()),
-            direction,
-        );
+        self.machine
+            .handle_key(&mut self.state, &mut events, key, direction);
 
         for event in events {
             match event {
@@ -323,6 +345,35 @@ pub fn layout_of_one_letter(letter: char) -> String {
     )
 }
 
+fn machine_of(keymap: &Keymap) -> StateMachine {
+    let mut goes_on = Routine::builder();
+
+    let [layout, one] = goes_on.allocate_vars();
+
+    goes_on
+        .group_locked_load(layout)
+        .load_lit(one, 1)
+        .add(layout, layout, one)
+        .group_locked_store(layout);
+
+    let mut level = LevelBuilder::new(0);
+
+    level.routine(&goes_on.build());
+
+    let mut group = GroupBuilder::new(0, &GroupType::builder(ModifierMask::default()).build());
+
+    group.add_level(level);
+
+    let mut key = KeyBuilder::new(KEY_OF_THE_NEXT_LAYOUT);
+
+    key.add_group(group);
+
+    let mut builder = keymap.to_builder();
+
+    builder.add_key(key);
+    builder.build_state_machine()
+}
+
 fn made(
     context: &Context,
     groups: Option<&[Group<'_>]>,
@@ -399,6 +450,24 @@ mod tests {
 
             assert_eq!(typed, [Some(letter)]);
         }
+    }
+
+    #[test]
+    fn another_layout_is_used_without_a_key_and_one_that_is_not_there_changes_nothing() {
+        let mut keys = keys("us,it");
+
+        assert_eq!(keys.use_the_layout(1), [Change::Modifiers]);
+        assert_eq!(keys.modifiers().group, 1);
+        assert!(keys.held().is_empty());
+        assert!(keys.use_the_layout(1).is_empty());
+
+        keys.use_the_layout(0);
+
+        assert_eq!(keys.modifiers().group, 0);
+
+        keys.use_the_layout(3);
+
+        assert_eq!(keys.modifiers().group, 0);
     }
 
     #[test]

@@ -137,11 +137,11 @@ nothing-refused = لم يُرفض شيء
 
 the-usual-keyring =
     { $count ->
-        [one] حلقة المفاتيح المعتادة · شيء واحد
-        [two] حلقة المفاتيح المعتادة · شيئان
-        [few] حلقة المفاتيح المعتادة · { $count } أشياء
-        [many] حلقة المفاتيح المعتادة · { $count } شيئًا
-       *[other] حلقة المفاتيح المعتادة · { $count } شيء
+        [one] حلقة المفاتيح الافتراضية · شيء واحد
+        [two] حلقة المفاتيح الافتراضية · شيئان
+        [few] حلقة المفاتيح الافتراضية · { $count } أشياء
+        [many] حلقة المفاتيح الافتراضية · { $count } شيئًا
+       *[other] حلقة المفاتيح الافتراضية · { $count } شيء
     }
 a-keyring =
     { $count ->
@@ -160,11 +160,11 @@ a-locked-copy-about = ملف واحد فيه كل حلقات المفاتيح، 
 save-ellipsis = حفظ…
 bring-back-ellipsis = استعادة…
 this-keyring = حلقة المفاتيح هذه
-usual-keyring = حلقة المفاتيح المعتادة
+usual-keyring = حلقة المفاتيح الافتراضية
 programs-keep-new-things-here = تحفظ البرامج الأشياء الجديدة هنا
 gone-at-log-out = ما يُحفظ هنا يزول عند تسجيل الخروج، ولا يُكتب أبدًا.
 remove-keyring = إزالة حلقة المفاتيح…
-make-it-the-usual-one = جعلها المعتادة
+make-it-the-usual-one = جعلها الافتراضية
 
 found-count =
     { $count ->

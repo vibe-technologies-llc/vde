@@ -71,6 +71,14 @@ closing-bracket = Nawias zamykający
 without-its-sign = Wartość bezwzględna
 remainder = Reszta z dzielenia
 percent = Procent
+number-keys = Klawisze z cyframi
+brackets = Nawiasy
+decimal-mark = Znak dziesiętny
+add = Dodaj
+subtract = Odejmij
+multiply = Pomnóż
+divide = Podziel
+equals = Równa się
 
 signed = Ze znakiem
 word-size = Rozmiar słowa w bitach

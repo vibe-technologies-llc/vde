@@ -2,6 +2,7 @@ mod arranging;
 mod bar;
 mod beginning;
 mod calendar;
+mod editing;
 mod emblems;
 mod error;
 mod faces;
@@ -52,9 +53,10 @@ use vde_status::{
 use vde_toolkit::{
     App, Crew, Desk, Element, Heeded, Input, Keys, Leaf, Place, Ready, Seat, Shuffle, Stretches,
     config::{
-        self, Aeroplane, Hiding, OwnSign, Panel as Taskbar, Part, Rule, SeenIcon, Settings, Shows,
+        self, Aeroplane, Hiding, Panel as Taskbar, Part, Rule, SeenIcon, Settings, Shows,
         THE_SECOND_SCREEN, THE_TASK_MANAGER,
     },
+    sheet::Change,
     theme::Appearance,
     wayland::{
         Bearing, Bell, Choosing, Desks, Hides, Knob, Open, OpenWindow, OpenWindows, Summons,
@@ -102,6 +104,7 @@ struct Panel {
     kept_lit_by: Option<String>,
     films: u32,
     remotes: u32,
+    layout: u32,
     is_sent_elsewhere: bool,
     is_filled: bool,
     is_asked_to_stay: bool,
@@ -156,15 +159,6 @@ struct Stand {
     is_everywhere: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Customised {
-    Thick(u32),
-    Hides(Hiding),
-    Floats(bool),
-    ShowsThePlayer(bool),
-    Locked(bool),
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Behind {
     program: String,
@@ -177,6 +171,8 @@ enum Message {
     Told(ZonedDateTime),
     ScreenCame,
     ShowWhatWasCopied,
+    Search,
+    UseLayout(u32),
     Open(Open),
     Pressed(OpenWindow),
     Peeked(Vec<String>),
@@ -226,7 +222,7 @@ enum Message {
     OpenATerminal,
     ShowTheDesktop,
     ShowAllWindows,
-    Customise(Customised),
+    Set(Change),
     Parts(arranging::Asked),
     ShowTheSetting(OneSetting),
     RunTyped(Typed),
@@ -257,24 +253,9 @@ impl Stand {
     }
 }
 
-impl Customised {
-    fn make(self, taskbar: &mut Taskbar) {
-        match self {
-            Self::Thick(thickness) => taskbar.thickness = thickness,
-            Self::Hides(hides) => taskbar.hides = hides,
-
-            Self::ShowsThePlayer(is_shown) => taskbar.show(
-                OwnSign::Music.id(),
-                if is_shown {
-                    Shows::Always
-                } else {
-                    Shows::Never
-                },
-            ),
-
-            Self::Floats(floats) => taskbar.floats = floats,
-            Self::Locked(is_locked) => taskbar.is_locked = is_locked,
-        }
+impl From<Change> for Message {
+    fn from(change: Change) -> Self {
+        Self::Set(change)
     }
 }
 
@@ -345,6 +326,7 @@ impl App for Panel {
 
     fn settled(&mut self, settings: &Settings, desk: &mut Desk<Message>) {
         if Stand::of(settings) != self.stand {
+            arranging::goes_on_afterwards(self.arranging.is_some());
             desk.close();
         }
 
@@ -407,6 +389,11 @@ impl App for Panel {
         self.seat = Some(self.crew.joined(self.on.clone(), move |message| {
             of_the_crew.send(message);
         }));
+
+        if arranging::goes_on() {
+            desk.post().send(Message::Parts(arranging::Asked::Begin));
+        }
+
         self.shelf.look();
         self.look_at_the_tallies();
         self.look_for_faces();
@@ -550,9 +537,7 @@ impl App for Panel {
 
         match name {
             arranging::NAME => {
-                let is_arranged = is_open && !self.settings.panel.is_locked;
-
-                self.arranging = is_arranged.then(Arranging::default);
+                self.arranging = is_open.then(Arranging::begun);
             }
 
             quick::NAME if is_open => self.open_the_quick_settings(desk),
@@ -635,6 +620,7 @@ impl Panel {
             kept_lit_by: None,
             films: 0,
             remotes: 0,
+            layout: 0,
             is_sent_elsewhere: false,
             is_filled: false,
             is_asked_to_stay: false,
@@ -1290,6 +1276,7 @@ impl Panel {
                 self.kept_lit_by = open.kept_lit_by;
                 self.films = open.films;
                 self.remotes = open.remotes;
+                self.layout = open.layout;
                 self.is_sent_elsewhere = open.is_sent_elsewhere;
                 self.keep_what_is_open();
                 self.forget_what_has_begun();
@@ -1468,9 +1455,9 @@ impl Panel {
             Message::ShowTheDesktop => self.ring(Bell::show_the_desktop),
             Message::ShowAllWindows => self.ring(Bell::show_all_windows),
 
-            Message::Customise(customised) => {
-                self.change(|settings| customised.make(&mut settings.panel), desk);
-            }
+            Message::Set(change) => self.change(|settings| change.make(settings), desk),
+            Message::UseLayout(layout) => self.ring(|bell| bell.use_layout(layout)),
+            Message::Search => self.ring(|bell| bell.ring(Choosing::BySearch)),
 
             Message::Parts(asked) => self.asked_of_arranging(asked, desk),
 
@@ -1667,6 +1654,7 @@ impl Panel {
             stays_lit: staying_lit::is_on(),
             night: self.night.clone(),
             now: Instant::now(),
+            settings: &self.settings,
         }
     }
 
@@ -1778,6 +1766,18 @@ impl Panel {
             }
 
             quick::Asked::Fly(is_on) => self.fly(is_on),
+
+            quick::Asked::Takes(knob) => {
+                const UNTIL_THE_MENU_IS_GONE: Duration = Duration::from_millis(250);
+
+                let post = desk.post();
+
+                desk.leave_the_leaf();
+                thread::spawn(move || {
+                    thread::sleep(UNTIL_THE_MENU_IS_GONE);
+                    post.send(Message::Knob(knob));
+                });
+            }
 
             quick::Asked::Warm(is_on) => {
                 self.change(|settings| settings.night_light.is_on = is_on, desk);

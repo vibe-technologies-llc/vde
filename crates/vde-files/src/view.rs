@@ -15,8 +15,8 @@ use vde_toolkit::{
     Area, Aside, Button, Carried, Cell, Column, Crumb, Element, Frame, Ground, Halves, Head, Item,
     Leaf, Line, Many, Menus, OwnAsked, Picks, Rows, SecretTyping, Setting, Spot, Text, Tone,
     Typing, Wide,
-    config::{self, Arranged, Detail},
-    sheet::Reach,
+    config::{self, Arranged, Detail, InTheMenu, Settings, SidePart},
+    sheet::{Body, Change, Group, Reach, Row, Sheet},
     widgets::{Icon, Number, Size, TabId, named as item_of},
 };
 use vde_words::{common, mid_sentence, numbers, sized};
@@ -37,6 +37,7 @@ use crate::{
     previews::Source,
     seen::{Listing, Step},
     shares::{Field, Net, Stage, is_let_go_here},
+    side::{self, Beside},
     sizes,
     telling::{counted, when},
     words,
@@ -83,7 +84,9 @@ struct Shown {
 
 pub fn of(files: &Files) -> Element<Message> {
     if files.own.is_in_front() {
-        return files.own.view(common::files(), settings);
+        return files.own.view(common::files(), |rows| {
+            settings(rows, &files.kept_off_the_side())
+        });
     }
 
     let is_admin = files.admin.helper().is_some();
@@ -194,7 +197,7 @@ fn folder(files: &Files, side: Side) -> Element<Message> {
     }
 }
 
-fn settings(rows: &mut Rows<'_, Message>) {
+fn settings(rows: &mut Rows<'_, Message>, kept_off: &[Beside]) {
     let shown_as: [(&str, Arranged); 2] = [
         (words::menu_icons(), Arranged::Grid),
         (words::menu_a_list(), Arranged::List),
@@ -250,11 +253,73 @@ fn settings(rows: &mut Rows<'_, Message>) {
         sheet.switch(words::menu_folders_first(), "", |settings| {
             &mut settings.files.puts_folders_first
         }),
+        sheet.switch(words::menu_hidden_last(), "", |settings| {
+            &mut settings.files.puts_hidden_last
+        }),
     ];
+    let beside = side_rows(sheet, kept_off);
+    let menu = sheet.some_of(
+        &InTheMenu::ALL.map(|part| (part, name_in_the_menu(part))),
+        |settings| &mut settings.files.menu,
+    );
 
     sheet.group(words::settings_group_files(), shown);
     sheet.group(words::settings_group_order(), sorted);
+    sheet.group(words::settings_group_side(), beside);
+    sheet.group(words::settings_group_menu(), menu);
     sheet.group(words::settings_group_text(), text);
+}
+
+fn side_rows(sheet: &mut Sheet<Message>, kept_off: &[Beside]) -> Vec<Row<Message>> {
+    let parts = sheet.in_order(
+        &SidePart::ALL.map(|part| (part, name_of_a_part(part))),
+        |settings| &mut settings.files.side_parts,
+    );
+    let hidden = sheet.now(|settings: &mut Settings| &mut settings.files.side_hidden);
+    let shows_again = kept_off.iter().map(|beside| {
+        let without = hidden
+            .iter()
+            .filter(|key| **key != beside.key)
+            .cloned()
+            .collect();
+        let shown = Change::to(
+            |settings: &mut Settings| &mut settings.files.side_hidden,
+            without,
+        );
+
+        Row::of(
+            &beside.name,
+            words::side_is_hidden(),
+            Element::setting(
+                &beside.name,
+                words::side_is_hidden(),
+                Setting::Press {
+                    text: words::side_show_again().to_owned(),
+                    means: Some(shown.into()),
+                },
+                None,
+            ),
+        )
+    });
+
+    parts.into_iter().chain(shows_again).collect()
+}
+
+fn name_in_the_menu(part: InTheMenu) -> &'static str {
+    match part {
+        InTheMenu::NewFolder => words::menu_new_folder_more(),
+        InTheMenu::NewFile => words::menu_new_file_more(),
+        InTheMenu::NewTab => words::menu_new_tab(),
+        InTheMenu::OpenBeside => words::side_open_here(),
+        InTheMenu::Terminal => words::menu_open_a_terminal(),
+        InTheMenu::WhatFillsIt => words::menu_what_fills_it(),
+        InTheMenu::CopyThePath => words::menu_copy_folder_path(),
+        InTheMenu::Favourite => words::menu_add_favourite(),
+        InTheMenu::Pack => words::menu_pack_more(),
+        InTheMenu::Sorting => words::menu_sort_by_more(),
+        InTheMenu::Hidden => words::menu_show_hidden(),
+        InTheMenu::Look => words::menu_how_shown(),
+    }
 }
 
 fn toolbar(files: &Files) -> Element<Message> {
@@ -417,13 +482,17 @@ fn crumbs(path: &Path, files: &Files) -> Vec<Crumb<Message>> {
 fn places(files: &Files) -> Element<Message> {
     let of_a_place = |place: &Place, is_a_favourite: bool| {
         let (path, into) = (place.path.clone(), place.path.clone());
+        let key = side::key_of(place);
 
         let held = Message::OpenWhileCarrying(place.path.clone());
 
         Element::Spot(Spot {
             is_chosen: files.shown().path() == place.path,
             menu: Some(Rc::new(move || {
-                menus::of_a_place(path.clone(), is_a_favourite)
+                menus::of_what_is_beside(
+                    menus::of_a_place(path.clone(), is_a_favourite),
+                    key.clone(),
+                )
             })),
             ..Spot::of(place.sign, &place.name, Message::Go(place.path.clone()))
         })
@@ -432,58 +501,84 @@ fn places(files: &Files) -> Element<Message> {
     };
     let Places { own, favourites } = &*files.places;
 
-    let groups = [
-        (
-            words::group_places(),
-            own.iter()
-                .filter(|place| files.chooser.is_none() || place.sign != Icon::Trash)
-                .map(|place| of_a_place(place, false))
-                .collect(),
-        ),
-        (
-            words::group_favourites(),
-            favourites
-                .iter()
-                .map(|place| of_a_place(place, true))
-                .collect(),
-        ),
-        (
-            words::group_drives(),
-            [this_computer(files)]
-                .into_iter()
-                .chain(
-                    files
-                        .plugged
-                        .drives
-                        .iter()
-                        .map(|drive| drive_of(files, drive)),
-                )
-                .collect(),
-        ),
-        (
-            common::network(),
-            files
-                .shares
-                .joined
-                .iter()
-                .map(|joined| joined_of(files, joined))
-                .chain(files.shares.nearby().iter().filter_map(neighbour_of))
-                .chain([Element::Spot(Spot::of(
-                    Icon::Plus,
-                    words::share_connect(),
-                    Message::Net(Net::Connect),
-                ))])
-                .collect::<Vec<_>>(),
-        ),
-    ];
+    let own = own
+        .iter()
+        .filter(|place| files.chooser.is_none() || place.sign != Icon::Trash)
+        .map(|place| (side::key_of(place), of_a_place(place, false)));
+    let favourites = favourites
+        .iter()
+        .map(|place| (side::key_of(place), of_a_place(place, true)));
+    let drives = files
+        .plugged
+        .drives
+        .iter()
+        .map(|drive| (side::key_of_a_drive(drive), drive_of(files, drive)));
+    let of_the_computer = (
+        side::key_at(Path::new(plugged::THIS_COMPUTER)),
+        this_computer(files),
+    );
+
+    let mut known: HashMap<String, Element<Message>> = own
+        .chain(favourites)
+        .chain([of_the_computer])
+        .chain(drives)
+        .collect();
+    let shown = files.at_the_side();
+
+    let mut spots_of = |part| -> Vec<Element<Message>> {
+        shown
+            .iter()
+            .filter(|beside| beside.part == part)
+            .filter_map(|beside| Some((&beside.key, known.remove(&beside.key)?)))
+            .map(|(key, spot)| {
+                let carried = key.clone();
+
+                spot.shuffled(key, move |shuffle| {
+                    Message::Arrange(Arranging::AtTheSide(carried.clone(), shuffle))
+                })
+            })
+            .collect()
+    };
+
+    let parts = files.by.side_parts.iter().map(|part| {
+        let spots = match part {
+            SidePart::Network => of_the_network(files),
+            _ => spots_of(*part),
+        };
+
+        (name_of_a_part(*part), spots)
+    });
 
     Element::column(
-        groups
-            .into_iter()
+        parts
             .filter(|(_, spots)| !spots.is_empty())
             .flat_map(|(name, spots)| [heading(name)].into_iter().chain(spots))
             .collect(),
     )
+}
+
+fn name_of_a_part(part: SidePart) -> &'static str {
+    match part {
+        SidePart::Places => words::group_places(),
+        SidePart::Favourites => words::group_favourites(),
+        SidePart::Drives => words::group_drives(),
+        SidePart::Network => common::network(),
+    }
+}
+
+fn of_the_network(files: &Files) -> Vec<Element<Message>> {
+    files
+        .shares
+        .joined
+        .iter()
+        .map(|joined| joined_of(files, joined))
+        .chain(files.shares.nearby().iter().filter_map(neighbour_of))
+        .chain([Element::Spot(Spot::of(
+            Icon::Plus,
+            words::share_connect(),
+            Message::Net(Net::Connect),
+        ))])
+        .collect()
 }
 
 fn heading(name: &str) -> Element<Message> {
@@ -521,7 +616,12 @@ fn this_computer(files: &Files) -> Element<Message> {
     Element::Spot(Spot {
         full,
         is_chosen: is_a_part_of_the_computer(files),
-        menu: Some(Rc::new(menus::of_this_computer)),
+        menu: Some(Rc::new(|| {
+            menus::of_what_is_beside(
+                menus::of_this_computer(),
+                side::key_at(Path::new(plugged::THIS_COMPUTER)),
+            )
+        })),
         ..Spot::of(Icon::Drive, words::place_this_computer(), Message::Go(root))
     })
     .takes(move |paths| Message::Do(Deed::Drop(paths, into.clone())))
@@ -551,7 +651,12 @@ fn drive_of(files: &Files, drive: &Drive) -> Element<Message> {
         full: at.and_then(|at| how_full(files, at)),
         is_chosen: at.is_some_and(|at| files.shown().path().starts_with(at)),
         end: can_be_let_go.then(|| (Icon::Eject, Message::Plug(Plug::LetGo(drive.clone())))),
-        menu: Some(Rc::new(move || menus::of_a_drive(&of_the_menu))),
+        menu: Some(Rc::new(move || {
+            menus::of_what_is_beside(
+                menus::of_a_drive(&of_the_menu),
+                side::key_of_a_drive(&of_the_menu),
+            )
+        })),
         ..Spot::of(
             plugged::sign_of(drive),
             drive.called(),
@@ -1444,14 +1549,17 @@ pub fn arranging(files: &Files) -> Leaf<Message> {
     let by = files.by_for(folder);
     let is_on_its_own = files.orders.of(folder).is_some();
     let arrange = |arranging| Message::Arrange(arranging);
-    let choice = |name: &str, options, chosen| Element::Setting {
-        name: name.to_owned(),
-        about: String::new(),
-        control: Setting::Choice { options, chosen },
-        before: None,
+    let choice = |name: &str, options, chosen| {
+        let control = Setting::Choice { options, chosen };
+
+        Row::of(name, "", Element::setting(name, "", control, None))
     };
     let switch = |name: &str, is_on: bool, turned: fn(bool) -> Arranging| {
-        Element::switch(name, is_on, arrange(turned(!is_on)))
+        Row::of(
+            name,
+            "",
+            Element::switch(name, is_on, arrange(turned(!is_on))),
+        )
     };
     let sorted = SORTED
         .into_iter()
@@ -1459,7 +1567,25 @@ pub fn arranging(files: &Files) -> Leaf<Message> {
         .collect();
     let (smallest, largest) = sizes::bounds(by.arranged);
 
-    let mut parts = vec![
+    let name_of_the_size = match by.arranged {
+        Arranged::Grid => words::settings_icon_size(),
+        Arranged::List => words::settings_row_size(),
+    };
+    let size = Setting::Slider {
+        number: Number {
+            value: f64::from(sizes::shown(&by)),
+            least: f64::from(smallest),
+            most: f64::from(largest),
+            step: 1.0,
+            unit: "px",
+            is_whole: true,
+            is_slid: true,
+            is_said_at_the_end: false,
+        },
+        slid: Rc::new(|size| Message::Arrange(Arranging::Size(size as u32))),
+    };
+
+    let shown = vec![
         choice(
             words::settings_shown_as(),
             vec![
@@ -1474,72 +1600,62 @@ pub fn arranging(files: &Files) -> Leaf<Message> {
             ],
             Some(usize::from(by.arranged == Arranged::List)),
         ),
-        Element::Setting {
-            name: match by.arranged {
-                Arranged::Grid => words::settings_icon_size(),
-                Arranged::List => words::settings_row_size(),
-            }
-            .to_owned(),
-            about: String::new(),
-            control: Setting::Slider {
-                number: Number {
-                    value: f64::from(sizes::shown(&by)),
-                    least: f64::from(smallest),
-                    most: f64::from(largest),
-                    step: match by.arranged {
-                        Arranged::Grid => 8.0,
-                        Arranged::List => 2.0,
-                    },
-                    unit: "",
-                    is_whole: true,
-                    is_slid: true,
-                    is_said_at_the_end: false,
-                },
-                slid: Rc::new(|size| Message::Arrange(Arranging::Size(size as u32))),
-            },
-            before: None,
-        },
-        Element::Parting,
+        Row::of(
+            name_of_the_size,
+            "",
+            Element::setting(name_of_the_size, "", size, None),
+        ),
+        switch(
+            words::settings_previews(),
+            by.shows_previews,
+            Arranging::Previews,
+        ),
+        switch(words::settings_hidden(), by.shows_hidden, Arranging::Hidden),
+    ];
+    let order = vec![
         choice(
             words::settings_sorted_by(),
             sorted,
             SORTED.iter().position(|(_, sorted)| *sorted == by.sorted),
         ),
-        Element::row(vec![
-            switch(
-                words::menu_other_way_around(),
-                by.is_falling,
-                Arranging::Falling,
-            ),
-            switch(
-                words::menu_folders_first(),
-                by.puts_folders_first,
-                Arranging::FoldersFirst,
-            ),
-        ]),
+        switch(
+            words::menu_other_way_around(),
+            by.is_falling,
+            Arranging::Falling,
+        ),
+        switch(
+            words::menu_folders_first(),
+            by.puts_folders_first,
+            Arranging::FoldersFirst,
+        ),
+        switch(
+            words::menu_hidden_last(),
+            by.puts_hidden_last,
+            Arranging::HiddenLast,
+        ),
         switch(words::menu_sort_own(), is_on_its_own, Arranging::OnItsOwn),
-        Element::Parting,
-        Element::row(vec![
-            switch(words::settings_hidden(), by.shows_hidden, Arranging::Hidden),
-            switch(
-                words::settings_previews(),
-                by.shows_previews,
-                Arranging::Previews,
-            ),
-        ]),
     ];
 
-    if files.chooser.is_none() {
-        parts.extend([
-            Element::Parting,
-            Element::link(words::settings_all(), OwnAsked::Open.into()),
-        ]);
-    }
+    let groups = [
+        (words::settings_group_files(), shown),
+        (words::settings_group_order(), order),
+    ]
+    .map(|(name, rows)| {
+        Group {
+            name: name.to_owned(),
+            body: Body::Rows(rows),
+        }
+        .view()
+    });
+    let more = files
+        .chooser
+        .is_none()
+        .then(|| Element::link(words::settings_all(), OwnAsked::Open.into()));
 
     Leaf {
-        view: Element::column(parts),
-        wide: 500.0,
-        tallest: 440.0,
+        view: Element::column(groups.into_iter().chain(more).collect()),
+        wide: 480.0,
+        tallest: 620.0,
     }
 }
 

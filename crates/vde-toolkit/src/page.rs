@@ -1216,7 +1216,7 @@ impl<M: Clone> Pen<'_, '_, M> {
                     },
                     None,
                 );
-                self.draw(inner, rect, who);
+                self.draw(inner, rect, named((who, "within")));
                 self.ring(who, rect);
             }
 
@@ -2735,7 +2735,7 @@ impl<M: Clone> Pen<'_, '_, M> {
             told,
             before_at.map_or(ends, |(_, pressed)| pressed.x),
         );
-        self.draw_the_control(control, at, rect, who);
+        self.draw_the_control((name, control), at, rect, who);
         self.call_the_control((name, about), control, rect, who);
 
         if let Some((sign, pressed)) = before_at {
@@ -2810,7 +2810,13 @@ impl<M: Clone> Pen<'_, '_, M> {
         )
     }
 
-    fn draw_the_control(&mut self, control: &Setting<M>, at: Rect, rect: Rect, who: u64) {
+    fn draw_the_control(
+        &mut self,
+        (name, control): (&str, &Setting<M>),
+        at: Rect,
+        rect: Rect,
+        who: u64,
+    ) {
         let wear = *self.on.wear;
         let style = Style {
             ground: self.behind,
@@ -2857,7 +2863,7 @@ impl<M: Clone> Pen<'_, '_, M> {
                     ..style
                 };
 
-                draw_slider(&key, number, at, true, &style, self.on);
+                draw_slider(&key, number, at, false, &style, self.on);
 
                 let deed = Deed::Slide {
                     number: *number,
@@ -2975,6 +2981,10 @@ impl<M: Clone> Pen<'_, '_, M> {
 
         if reached.width > 0.0 {
             self.target(who, reached, deed, None);
+        }
+
+        if let Setting::Slider { number, slid } = control {
+            self.draw_the_value_of_a_slider(name, number, slid, at);
         }
     }
 
@@ -4756,13 +4766,16 @@ mod tests {
     }
 
     #[test]
-    fn what_is_beside_the_body_has_a_foot() {
-        let parted = Element::parted(Parted {
-            head: Element::button("head", 0),
-            body: Element::column(vec![Element::button("a", 1), Element::Spread]),
-            beside: Element::column(vec![Element::button("b", 2), Element::Spread]),
-            foot: Element::button("foot", 4),
-        });
+    fn what_is_beside_the_body_has_a_foot_and_without_it_the_body_has() {
+        let parted = |beside| {
+            Element::parted(Parted {
+                head: Element::button("head", 0),
+                body: Element::column(vec![Element::button("a", 1), Element::Spread]),
+                beside,
+                foot: Element::button("foot", 4),
+            })
+        };
+        let beside = Element::column(vec![Element::button("b", 2), Element::Spread]);
         let meant = |page: &Page<u8>| -> Vec<u8> {
             let mut met = Vec::new();
             let mut who = None;
@@ -4782,7 +4795,8 @@ mod tests {
             met
         };
 
-        assert_eq!(meant(&page(&parted, 0.0)), [0, 1, 2, 4]);
+        assert_eq!(meant(&page(&parted(Some(beside)), 0.0)), [0, 1, 2, 4]);
+        assert_eq!(meant(&page(&parted(None), 0.0)), [0, 1, 4]);
     }
 
     #[test]

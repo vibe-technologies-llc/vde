@@ -154,6 +154,29 @@ fn switching_without_windows_does_nothing() {
 }
 
 #[test]
+fn the_pointer_chooses_once_it_moved_since_the_list_is_there() {
+    let mut desk = Desk::new();
+
+    let mut program = desk.enter();
+    let mut part = desk.let_in(PART);
+
+    let _panes = ["First", "Second", "Third"].map(|name| program.named(&mut desk, name));
+    let switching = part.global::<VdeShellV1>().get_switching(&part.handle, ());
+
+    desk.talk(&mut part);
+    desk.point_at(40, 40);
+    desk.shell.switch_windows(false);
+    switching.choose(2);
+    desk.talk(&mut part);
+    desk.point_at(60, 40);
+    switching.choose(2);
+    switching.choose(9);
+    desk.talk(&mut part);
+
+    assert_eq!(part.heard.switched[3..], ["begins", "1", "2"]);
+}
+
+#[test]
 fn a_part_hears_what_there_is_to_switch_to_and_what_is_chosen() {
     let mut desk = Desk::new();
 

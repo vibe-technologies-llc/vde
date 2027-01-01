@@ -2,18 +2,19 @@ use std::{collections::HashMap, rc::Rc};
 
 use vde_status::Sound;
 use vde_toolkit::{
-    DeskTile, Dock, Docked, Half, Knob, Shuffle, Sign, Small, Tile, Told, Tone, Turned,
-    config::{Buttons, OwnSign, Panel as Taskbar, Part, Shows},
+    DeskTile, Dock, Docked, Half, Knob, Menus, Shuffle, Sign, Small, Tile, Told, Tone, Turned,
+    config::{Buttons, Console, Layout, OwnSign, Page, Panel as Taskbar, Part, Settings, Shows},
     wayland::{Desks, OpenWindow},
     widgets::Icon,
 };
+use vde_words::common;
 
 use crate::{
     Message, Panel,
     emblems::Arrow,
     faces::Known,
     is_upright,
-    menus::menu_of,
+    menus::{entry, menu_of},
     missed, name_of,
     playing::music,
     stacks::Stack,
@@ -53,8 +54,18 @@ impl Panel {
                     docked.extend(tiles);
                 }
 
-                Part::Space => docked.push(Docked::Space),
+                Part::Space | Part::SecondSpace => docked.push(Docked::Space),
+                Part::Line => docked.push(Docked::Parting),
+                Part::Search => docked.push(search()),
+                Part::ShowTheDesktop => docked.push(show_the_desktop()),
+                Part::AllWindows => docked.push(all_windows()),
                 Part::StaysLit => docked.push(stays_lit()),
+
+                Part::Keyboard => docked.extend(
+                    (layouts_of(&self.settings).len() > 1)
+                        .then(|| keyboard(&self.settings, self.layout)),
+                ),
+
                 Part::Clipboard if following.first() == Some(&Part::Signs) => {}
 
                 Part::Clipboard => {
@@ -414,15 +425,107 @@ pub fn stays_lit() -> Docked<Message> {
     }))
 }
 
+pub fn search() -> Docked<Message> {
+    pressed("search", Icon::Search, common::search(), Message::Search)
+}
+
+pub fn show_the_desktop() -> Docked<Message> {
+    pressed(
+        "show the desktop",
+        Icon::Screen,
+        words::show_the_desktop(),
+        Message::ShowTheDesktop,
+    )
+}
+
+pub fn all_windows() -> Docked<Message> {
+    pressed(
+        "all windows",
+        Icon::Windows,
+        words::show_all_windows(),
+        Message::ShowAllWindows,
+    )
+}
+
 pub fn clipboard() -> Docked<Message> {
+    pressed(
+        "clipboard",
+        Icon::Paste,
+        words::what_you_copied(),
+        Message::ShowWhatWasCopied,
+    )
+}
+
+pub fn keyboard(settings: &Settings, used: u32) -> Docked<Message> {
+    let layouts = layouts_of(settings);
+    let at = (used as usize).min(layouts.len().saturating_sub(1));
+
+    let shown = layouts
+        .get(at)
+        .map_or_else(|| "US".to_owned(), |(layout, _)| layout.to_uppercase());
+
+    let next = (layouts.len() > 1).then(|| Message::UseLayout(((at + 1) % layouts.len()) as u32));
+    let menu: Menus<Message> = Rc::new(move || {
+        let known = Layout::all();
+        let offered = layouts
+            .iter()
+            .enumerate()
+            .map(|(place, (layout, variant))| {
+                let name = known
+                    .iter()
+                    .find(|known| known.layout == *layout && known.variant == *variant)
+                    .map_or_else(|| layout.to_uppercase(), |known| known.name.clone());
+                let icon = if place == at {
+                    Icon::Check
+                } else {
+                    Icon::Blank
+                };
+
+                entry(icon, name, Message::UseLayout(place as u32))
+            });
+        let more = entry(
+            Icon::Settings,
+            words::keyboard_settings().to_owned(),
+            Message::OpenTheSettings(Page::Keyboard.id()),
+        );
+
+        vec![offered.collect(), vec![more]]
+    });
+
     Docked::Small(Box::new(Small {
-        key: "clipboard".to_owned(),
+        key: "keyboard".to_owned(),
+        sign: Sign {
+            tone: Tone::Plain,
+            text: shown,
+            means: Some(next.unwrap_or(Message::OpenTheSettings(Page::Keyboard.id()))),
+            menu: Some(menu),
+            ..Sign::of(Icon::Blank)
+        },
+        told: words::part_keyboard().to_owned(),
+        leaf: None,
+        order: None,
+    }))
+}
+
+fn layouts_of(settings: &Settings) -> Vec<(String, String)> {
+    let own = settings.keyboard.layouts();
+
+    if own.is_empty() {
+        Console::here().layouts()
+    } else {
+        own
+    }
+}
+
+fn pressed(key: &str, icon: Icon, told: &str, means: Message) -> Docked<Message> {
+    Docked::Small(Box::new(Small {
+        key: key.to_owned(),
         sign: Sign {
             tone: Tone::Faint,
-            means: Some(Message::ShowWhatWasCopied),
-            ..Sign::of(Icon::Paste)
+            means: Some(means),
+            ..Sign::of(icon)
         },
-        told: words::what_you_copied().to_owned(),
+        told: told.to_owned(),
         leaf: None,
         order: None,
     }))
