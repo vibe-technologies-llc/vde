@@ -1510,7 +1510,8 @@ The result is the same to the bit, which a test does with random scenes. What a 
 
 **What is blurred is drawn small and kept.** A program that is seen through may ask for what lies behind it to be blurred, by
 `ext-background-effect-v1` or by the older way of KDE. All that lies below the asked area is drawn once more at a quarter of the
-size, blurred across and then down, and kept in a picture of its own. It is made anew only where something below it has changed,
+size, blurred across and then down, and kept in a picture of its own. Only what the area covers is read, mirrored at its edges, so a window
+that ends at the taskbar never shines into it. It is made anew only where something below it has changed,
 so typing in a terminal over a blurred wallpaper costs nothing more. How far around such a change the screen is drawn anew follows
 from what the passes read: the whole blocks of four pixels the change touches, as far to each side as the blur takes its texels
 (two at a time, so always an even number of them) and two pixels more for the enlarging. What is asked for is blurred there and nowhere
@@ -1630,9 +1631,10 @@ Its look is vibeterm's, and its parts can be taken one by one.
   began with. The data source is told whether a bar would take the tab, and that decides whether it goes toward a window or a tab.
 - **A program puts its own buttons in the title bar** with `App::title_buttons`, before the window buttons. Tabs make way
   for them, and a press on one never moves the window.
-- **A program says what it is** with `App::about`. A click on its icon then offers all commands and About, which is a
-  dialog of the toolkit, the same in every program. What the computer is (`machine`) is asked on a thread of its own, for
-  it and for the About page of `vde-settings`.
+- **A program says what it is** with `App::about`. A click on its icon then offers its settings and About, which is a
+  dialog of the toolkit, the same in every program. What the computer is (`machine`) is told by the About page of `vde-settings`
+  alone.
+- **No program has a palette of commands.** What `App::commands` lists is done by its keys, and what a program can do is in its menus. Only a program that is itself a list, such as the launcher, shows them.
 - **A program has settings of its own** in its window (`OwnSettings`, Ctrl+, or a click on its icon), a tab after all others that stays until it is closed: the rows of `sheet`, as in
   `vde-settings`, and with them its font and the size of its text. They are kept under `[programs.<its name>]`, and what is
   not said there is as the desktop has it (`Settings::text_of`). Changes are shown at once and written by a thread.

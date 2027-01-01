@@ -1432,7 +1432,7 @@ pub fn arranging(files: &Files) -> Leaf<Message> {
         name: name.to_owned(),
         about: String::new(),
         control: Setting::Choice { options, chosen },
-        undo: None,
+        before: None,
     };
     let switch = |name: &str, is_on: bool, turned: fn(bool) -> Arranging| {
         Element::switch(name, is_on, arrange(turned(!is_on)))
@@ -1481,7 +1481,7 @@ pub fn arranging(files: &Files) -> Leaf<Message> {
                 },
                 slid: Rc::new(|size| Message::Arrange(Arranging::Size(size as u32))),
             },
-            undo: None,
+            before: None,
         },
         Element::Parting,
         choice(

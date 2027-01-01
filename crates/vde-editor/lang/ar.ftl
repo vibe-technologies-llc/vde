@@ -98,7 +98,6 @@ open-recent = فتح ملف أخير
 save-under-another-name = الحفظ باسم آخر
 save-under-another-name-more = الحفظ باسم آخر…
 find-and-replace = البحث والاستبدال
-all-commands = كل الأوامر
 about-text-editor = حول محرر النصوص
 nothing-opened-lately = لم يُفتح شيء مؤخرًا
 line = السطر

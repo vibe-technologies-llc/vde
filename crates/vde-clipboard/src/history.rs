@@ -1130,12 +1130,14 @@ impl History {
         whole: Rect,
         measure: &Measure,
     ) -> Heeded {
+        const AS_ROWS_ARE_TALL: f32 = 1.7;
+
         if self.edit.is_some() {
             return Heeded::Not;
         }
 
         let laid = self.laid(whole, measure);
-        let by = by / measure.scale;
+        let by = by / measure.scale * AS_ROWS_ARE_TALL;
 
         if let Some(preview) = &laid.preview
             && preview.card.holds(x, y)

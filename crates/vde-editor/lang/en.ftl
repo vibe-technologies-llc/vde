@@ -86,7 +86,6 @@ open-recent = Open recent
 save-under-another-name = Save under another name
 save-under-another-name-more = Save under another name…
 find-and-replace = Find and replace
-all-commands = All commands
 about-text-editor = About Text Editor
 nothing-opened-lately = Nothing was opened lately
 line = Line

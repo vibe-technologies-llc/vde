@@ -532,7 +532,7 @@ pub fn asked(files: &Files) -> Option<Leaf<Message>> {
                         .collect(),
                     chosen: ask.options.iter().position(|(id, _)| *id == ask.answer),
                 },
-                undo: None,
+                before: None,
             }
         })
         .collect();

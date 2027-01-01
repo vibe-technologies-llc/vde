@@ -87,7 +87,6 @@ open-recent = Otwórz ostatnie
 save-under-another-name = Zapisz pod inną nazwą
 save-under-another-name-more = Zapisz pod inną nazwą…
 find-and-replace = Znajdź i zastąp
-all-commands = Wszystkie polecenia
 about-text-editor = O edytorze tekstu
 nothing-opened-lately = Ostatnio nic nie otwierano
 line = Wiersz

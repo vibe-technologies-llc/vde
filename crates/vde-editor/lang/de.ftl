@@ -86,7 +86,6 @@ open-recent = Zuletzt geöffnet
 save-under-another-name = Unter anderem Namen speichern
 save-under-another-name-more = Unter anderem Namen speichern …
 find-and-replace = Suchen und ersetzen
-all-commands = Alle Befehle
 about-text-editor = Über Texteditor
 nothing-opened-lately = Zuletzt wurde nichts geöffnet
 line = Zeile

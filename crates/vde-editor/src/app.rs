@@ -68,7 +68,6 @@ pub enum Message {
     OpenLately(PathBuf),
     FromTheMenu(Box<Message>),
     Own(OwnAsked),
-    AllTheCommands,
     About,
     Replaces(bool),
     WholeWords(bool),
@@ -1598,7 +1597,6 @@ impl Editor {
             }
 
             Message::Own(asked) => self.own.update(asked, desk),
-            Message::AllTheCommands => desk.show_the_commands(),
             Message::About => desk.show_the_about(),
             Message::Found(tab, number, answer) => self.found(tab, number, answer, desk),
             Message::NotKept(why) => desk.say(why),

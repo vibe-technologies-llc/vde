@@ -211,7 +211,7 @@ fn row(app: &Tasks, service: &Service) -> View {
                         Order::Start
                     }),
                 },
-                undo: None,
+                before: None,
             },
         ));
     }

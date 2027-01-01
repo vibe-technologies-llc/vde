@@ -718,12 +718,6 @@ fn more(editor: &Editor) -> Element<Message> {
             "Ctrl+,",
             OwnAsked::Open.into(),
         ),
-        from_it(
-            Icon::Command,
-            words::all_commands(),
-            "Ctrl+Shift+P",
-            Message::AllTheCommands,
-        ),
         from_it(Icon::Info, words::about_text_editor(), "", Message::About),
     ]);
 

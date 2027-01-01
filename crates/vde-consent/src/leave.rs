@@ -159,7 +159,7 @@ fn control_of((place, ask): (usize, &Ask)) -> Element<Message> {
                 .collect(),
             chosen: ask.options.iter().position(|(id, _)| *id == ask.answer),
         },
-        undo: None,
+        before: None,
     }
 }
 
