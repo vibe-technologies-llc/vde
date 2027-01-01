@@ -429,6 +429,31 @@ fn a_window_of_x11_that_gives_its_bar_away_draws_as_much_as_before() {
 }
 
 #[test]
+fn a_window_of_x11_that_its_own_program_moves_is_there_at_once() {
+    const AT_REST: Duration = Duration::from_secs(9);
+
+    let mut old = Old::on(Desk::moving());
+
+    let (window, _surface) = old.opened(Rect::new(0, 0, 300, 200), Manner::empty());
+
+    old.desk.at(Duration::ZERO);
+    old.desk.at(AT_REST);
+
+    for step in 1..4 {
+        window.lies(step * 40, step * 30, 300, 200);
+        window.done();
+        old.talk();
+        old.desk
+            .at(AT_REST + Duration::from_millis(16) * step as u32);
+
+        assert_eq!(
+            old.desk.pictures(),
+            [Rect::new(step * 40, step * 30, 300, 200)]
+        );
+    }
+}
+
+#[test]
 fn a_window_of_x11_with_a_shadow_of_its_own_lies_within_it() {
     let mut old = Old::new();
 

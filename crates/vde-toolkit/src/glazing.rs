@@ -31,6 +31,14 @@ impl Ground {
         }
     }
 
+    fn solid(rect: Rect, colour: Rgb) -> Self {
+        Self {
+            rect,
+            colour: Some(colour),
+            appears: channels(colour).map(light_of),
+        }
+    }
+
     fn wears(&self, tint: Tint) -> (Tint, [f32; 3]) {
         const TOO_MUCH_FOR_A_VEIL: f32 = 0.42;
 
@@ -93,17 +101,30 @@ pub fn glazed(shapes: &[Shape], seen_through: f32) -> Glazed {
         panes: Vec::new(),
     };
     let mut grounds: Vec<Ground> = Vec::new();
+    let mut shown_within = None;
+    let mut casts_a_shadow = None;
 
     for shape in shapes {
+        let is_raised = |rect: &Rect| casts_a_shadow == Some(*rect);
+
         let shape = match shape {
             Shape::Fill { rect, tint, radius } => {
-                let tint = match under(&grounds, *rect) {
+                let Some(seen) = seen_of(*rect, shown_within) else {
+                    continue;
+                };
+
+                let tint = match under(&grounds, seen) {
+                    Some(_) if is_raised(rect) => {
+                        grounds.push(Ground::solid(seen, tint.colour));
+                        *tint
+                    }
+
                     Some(ground) => {
                         let (worn, appears) = ground.wears(*tint);
 
                         if tint.opacity >= SOLID {
                             grounds.push(Ground {
-                                rect: *rect,
+                                rect: seen,
                                 colour: Some(tint.colour),
                                 appears,
                             });
@@ -116,11 +137,11 @@ pub fn glazed(shapes: &[Shape], seen_through: f32) -> Glazed {
                         let (pane, appears) = pane_of(tint.colour, seen_through);
 
                         glazed.panes.push(Pane {
-                            rect: *rect,
+                            rect: seen,
                             radius: *radius,
                         });
                         grounds.push(Ground {
-                            rect: *rect,
+                            rect: seen,
                             colour: Some(tint.colour),
                             appears,
                         });
@@ -142,17 +163,29 @@ pub fn glazed(shapes: &[Shape], seen_through: f32) -> Glazed {
                 width,
             } => Shape::Border {
                 rect: *rect,
-                tint: under(&grounds, *rect).map_or(*tint, |ground| ground.wears(*tint).0),
+                tint: seen_of(*rect, shown_within)
+                    .and_then(|seen| under(&grounds, seen))
+                    .map_or(*tint, |ground| ground.wears(*tint).0),
                 radius: *radius,
                 width: *width,
             },
 
             Shape::Picture { rect, .. } => {
-                grounds.push(Ground::of_a_picture(*rect));
+                grounds.extend(seen_of(*rect, shown_within).map(Ground::of_a_picture));
+                shape.clone()
+            }
+
+            Shape::ClipTo(within) => {
+                shown_within = *within;
                 shape.clone()
             }
 
             _ => shape.clone(),
+        };
+
+        casts_a_shadow = match &shape {
+            Shape::Shadow { rect, .. } => Some(*rect),
+            _ => None,
         };
 
         if !is_unseen(&shape) {
@@ -165,6 +198,12 @@ pub fn glazed(shapes: &[Shape], seen_through: f32) -> Glazed {
 
 const fn is_unseen(shape: &Shape) -> bool {
     matches!(shape, Shape::Fill { tint, .. } | Shape::Border { tint, .. } if tint.opacity <= 0.0)
+}
+
+fn seen_of(rect: Rect, within: Option<Rect>) -> Option<Rect> {
+    let seen = within.map_or(rect, |within| rect.shared_with(&within));
+
+    (seen.width > 0.0 && seen.height > 0.0).then_some(seen)
 }
 
 fn under(grounds: &[Ground], rect: Rect) -> Option<&Ground> {
@@ -360,6 +399,48 @@ mod tests {
 
         assert_eq!(seen.panes.len(), 2);
         assert_eq!(tints(&seen)[0], tints(&seen)[1]);
+    }
+
+    #[test]
+    fn a_menu_raised_on_glass_hides_what_lies_below_it() {
+        for appearance in [Appearance::Dark, Appearance::Light] {
+            let wear = Wear::of(Theme::of(appearance));
+            let shadow = Shape::Shadow {
+                rect: ROW,
+                reach: 20.0,
+                tint: Tint::solid(Rgb::new(0, 0, 0)).faded(0.4),
+            };
+
+            let seen = glazed(
+                &[fill(CARD, wear.ground), shadow, fill(ROW, wear.ground)],
+                0.3,
+            );
+
+            assert_eq!(seen.panes.len(), 1);
+            assert_eq!(tints(&seen)[1], Tint::solid(wear.ground));
+        }
+    }
+
+    #[test]
+    fn a_row_that_is_scrolled_out_of_its_list_is_no_glass_beside_the_card() {
+        let wear = Wear::of(Theme::of(Appearance::Light));
+        let list = Rect::new(20.0, 40.0, 280.0, 160.0);
+        let half_out = ROW.moved(0.0, 150.0);
+        let wholly_out = ROW.moved(0.0, 175.0);
+
+        let seen = glazed(
+            &[
+                fill(CARD, wear.ground),
+                Shape::ClipTo(Some(list)),
+                fill(half_out, wear.lifted),
+                fill(wholly_out, wear.lifted),
+                Shape::ClipTo(None),
+            ],
+            0.3,
+        );
+
+        assert_eq!(seen.panes.len(), 1);
+        assert_eq!(tints(&seen).len(), 2);
     }
 
     #[test]

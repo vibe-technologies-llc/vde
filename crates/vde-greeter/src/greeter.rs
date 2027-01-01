@@ -48,6 +48,7 @@ pub struct Teller {
 pub struct Host {
     pub teller: Teller,
     pub talk: Talk,
+    pub wears: Arc<dyn Fn(&str) + Send + Sync>,
 }
 
 pub struct Greeter {
@@ -324,6 +325,7 @@ impl Greeter {
                     (welcome.takes_a_name && welcome.people.is_empty()).then(Secret::default);
                 self.typed_in = None;
                 self.welcome = Some(welcome);
+                self.looks_like_the_desktop_of_the_person();
                 Answer::Awaited
             }
 
@@ -385,6 +387,14 @@ impl Greeter {
 
         if !matches!(self.answer, Answer::Checked | Answer::Lost) {
             self.answer = Answer::Awaited;
+        }
+
+        self.looks_like_the_desktop_of_the_person();
+    }
+
+    fn looks_like_the_desktop_of_the_person(&self) {
+        if let Some(person) = self.person().filter(|_| self.is_the_one()) {
+            (self.host.wears)(&person.name);
         }
     }
 
@@ -1037,23 +1047,21 @@ impl App for Greeter {
         self.layouts = offered(settings);
     }
 
-    fn appearance(&self) -> Option<Appearance> {
-        Some(Appearance::Dark)
-    }
-
     fn draw_what_is_behind(&self, whole: Rect, on: &mut Sketch<'_>) {
         const BLACK: Rgb = Rgb::new(0, 0, 0);
+        const WHITE: Rgb = Rgb::new(255, 255, 255);
         const OVER_THE_HILLS: f32 = 0.12;
         const OVER_A_PICTURE: f32 = 0.5;
 
-        let veil = if self.scenery.is_of_the_theme() {
+        let is_dark = self.settings.appearance == Appearance::Dark;
+        let veil = if is_dark && self.scenery.is_of_the_theme() {
             OVER_THE_HILLS
         } else {
             OVER_A_PICTURE
         };
 
         self.scenery.draw(whole, on);
-        on.faded(whole, BLACK, veil, 0.0);
+        on.faded(whole, if is_dark { BLACK } else { WHITE }, veil, 0.0);
     }
 
     fn view(&self) -> Element<Message> {
@@ -1357,7 +1365,10 @@ fn go_soon() {
 #[cfg(test)]
 mod tests {
     use std::{
-        sync::mpsc::{Receiver, channel},
+        sync::{
+            Arc,
+            mpsc::{Receiver, channel},
+        },
         time::Duration,
     };
 
@@ -1405,6 +1416,7 @@ mod tests {
         let host = Host {
             teller: Teller::default(),
             talk: Talk::heard_by(asks),
+            wears: Arc::new(|_| {}),
         };
         let mut greeter = Greeter::new(host, None);
         let mut desk = Desk::default();

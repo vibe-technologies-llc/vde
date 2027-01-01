@@ -1,8 +1,19 @@
 mod words;
 
-use std::{process::ExitCode, rc::Rc, sync::Arc};
+use std::{
+    env,
+    path::PathBuf,
+    process::ExitCode,
+    rc::Rc,
+    sync::{
+        Arc, OnceLock,
+        mpsc::{Sender, channel},
+    },
+    thread,
+};
 
 use parking_lot::Mutex;
+use vde_greet::look_of;
 use vde_scenery::Scenery;
 use vde_toolkit::{App, Desk, Drawn, Element, Place, config::Settings, theme::Accent};
 
@@ -15,6 +26,7 @@ struct Shown {
 #[derive(Clone, Default)]
 struct Primary {
     shown: Arc<Mutex<Shown>>,
+    login_screen: Arc<OnceLock<Sender<Settings>>>,
 }
 
 struct Seat {
@@ -47,6 +59,17 @@ impl Primary {
             primary: self.clone(),
             who,
         }
+    }
+
+    fn tells_the_login_screen(&self, settings: &Settings) {
+        let Ok(person) = env::var("USER") else {
+            return;
+        };
+
+        let _ = self
+            .login_screen
+            .get_or_init(|| told_in_turn(look_of(&person)))
+            .send(settings.clone());
     }
 
     fn owns_the_accent(&self, who: u64, settings: &Settings) -> bool {
@@ -147,6 +170,7 @@ impl App for Wallpaper {
         self.settings = settings.clone();
         self.scenery.show(&wall, move || post.send(Message::Ready));
         self.tell_the_accent();
+        self.seat.primary.tells_the_login_screen(settings);
     }
 
     fn view(&self) -> Element<Message> {
@@ -164,6 +188,30 @@ impl App for Wallpaper {
             Message::Ready => self.tell_the_accent(),
         }
     }
+}
+
+fn told_in_turn(look: PathBuf) -> Sender<Settings> {
+    let (wished, heard) = channel::<Settings>();
+
+    thread::spawn(move || {
+        let mut told = None;
+
+        while let Ok(settings) = heard.recv() {
+            let latest = heard.try_iter().last().unwrap_or(settings);
+
+            if told.as_ref() == Some(&latest) {
+                continue;
+            }
+
+            if let Err(error) = latest.is_shown_at_the_login(&look) {
+                eprintln!("vde-wallpaper: the login screen does not look like this: {error}");
+            }
+
+            told = Some(latest);
+        }
+    });
+
+    wished
 }
 
 fn main() -> ExitCode {

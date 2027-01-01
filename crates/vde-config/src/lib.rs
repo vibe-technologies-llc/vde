@@ -11,6 +11,7 @@ mod glass;
 pub mod gtk;
 mod layouts;
 mod lock;
+mod login_look;
 mod motion;
 mod night_light;
 mod notifiers;

@@ -848,6 +848,13 @@ impl<A: App> Face<A> {
             return;
         };
 
+        let does_something =
+            by != 0 || asks_for_a_menu || matches!(key, Key::Enter | Key::Letter(' '));
+
+        if !does_something {
+            return;
+        }
+
         self.is_led_by_keys = true;
 
         match (self.deed(who), key) {

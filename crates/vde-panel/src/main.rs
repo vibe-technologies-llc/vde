@@ -104,7 +104,6 @@ struct Panel {
     remotes: u32,
     is_sent_elsewhere: bool,
     is_filled: bool,
-    filmed_since: Option<Arc<Instant>>,
     is_asked_to_stay: bool,
     is_unfolded: bool,
     desks: Desks,
@@ -210,7 +209,6 @@ enum Message {
     Leave(Ending),
     Lock,
     SwitchPerson,
-    ASecondIsFilmed,
     StopWhatIsShared,
     OpenTheMenu,
     Failed(String),
@@ -639,7 +637,6 @@ impl Panel {
             remotes: 0,
             is_sent_elsewhere: false,
             is_filled: false,
-            filmed_since: None,
             is_asked_to_stay: false,
             is_unfolded: false,
             desks: Desks::default(),
@@ -1039,30 +1036,6 @@ impl Panel {
         }
     }
 
-    fn films_are(&mut self, films: u32, desk: &Desk<Message>) {
-        const A_SECOND: Duration = Duration::from_secs(1);
-
-        self.films = films;
-
-        if films == 0 {
-            self.filmed_since = None;
-        } else if self.filmed_since.is_none() {
-            let since = Arc::new(Instant::now());
-            let (goes_on, post) = (Arc::downgrade(&since), desk.post());
-
-            self.filmed_since = Some(since);
-            thread::spawn(move || {
-                loop {
-                    thread::sleep(A_SECOND);
-
-                    if goes_on.strong_count() == 0 || !post.send(Message::ASecondIsFilmed) {
-                        return;
-                    }
-                }
-            });
-        }
-    }
-
     fn keep_what_is_open(&self) {
         let Some(were_open) = &self.were_open else {
             return;
@@ -1315,7 +1288,7 @@ impl Panel {
                 self.is_filled = open.is_filled();
                 self.open = open.windows;
                 self.kept_lit_by = open.kept_lit_by;
-                self.films_are(open.films, desk);
+                self.films = open.films;
                 self.remotes = open.remotes;
                 self.is_sent_elsewhere = open.is_sent_elsewhere;
                 self.keep_what_is_open();
@@ -1617,7 +1590,6 @@ impl Panel {
 
             Message::Start(asked) => self.start.take(asked),
 
-            Message::ASecondIsFilmed => {}
             Message::StopWhatIsShared => self.ring(|bell| {
                 bell.stop_the_films();
                 bell.end_the_remotes();

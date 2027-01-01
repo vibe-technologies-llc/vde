@@ -273,6 +273,27 @@ impl Actor {
             && self.screen == before.screen
     }
 
+    const fn is_within(&self, before: &Self) -> bool {
+        let (now, then) = (self.goes.size, before.goes.size);
+
+        now.width <= then.width
+            && now.height <= then.height
+            && (now.width < then.width || now.height < then.height)
+    }
+
+    fn stays_on_its_screen(&self, before: &Self) -> Option<Rect> {
+        let lies_within = |actor: &Self| actor.goes.shared_with(&self.screen) == Some(actor.goes);
+        let is_put = |actor: &Self| {
+            actor
+                .kind
+                .placement()
+                .is_some_and(|placement| placement != Placement::Floating)
+        };
+        let stays = self.screen == before.screen && lies_within(self) && lies_within(before);
+
+        (stays && (is_put(self) || is_put(before))).then_some(self.screen)
+    }
+
     fn aside(&self, way: Way) -> Look {
         const SMALLER: i32 = 18;
         const LOWER: i32 = 28;
@@ -392,21 +413,6 @@ impl Cast {
             .find(|actor| actor.kind.is_led_by_hand())
             .or_else(|| windows().next())
             .map(|actor| actor.who)
-    }
-
-    fn above_the_panel(&self, actor: &Actor, otherwise: Option<Who>) -> Option<Who> {
-        let place = |who: Who| self.actors.iter().position(|actor| actor.who == who);
-        let panel = self
-            .actors
-            .iter()
-            .rfind(|other| other.is_the_panel_on(actor.screen))
-            .map(|panel| panel.who);
-
-        if otherwise.and_then(place) > panel.and_then(place) {
-            otherwise
-        } else {
-            panel
-        }
     }
 
     fn holds(&self, surface: SurfaceId) -> bool {
@@ -718,6 +724,8 @@ impl Moving {
                 let sizes = sizes.map(|sizes| {
                     if actor.is_pulled_loose(before) {
                         styles::pulled_loose()
+                    } else if actor.is_within(before) {
+                        sizes.shrinking()
                     } else {
                         sizes
                     }
@@ -774,7 +782,8 @@ impl Moving {
 
                     self.courses.insert(
                         actor.who,
-                        Course::begun(start, actor.at_rest(), &sizes.moves, (stage.now, pace)),
+                        Course::begun(start, actor.at_rest(), &sizes.moves, (stage.now, pace))
+                            .seen_within(actor.stays_on_its_screen(before)),
                     );
                 }
 
@@ -820,8 +829,7 @@ impl Moving {
                 self.courses.insert(
                     actor.who,
                     Course::begun(start, rests, &plan.moves, (stage.now, pace))
-                        .seen_within(plan.within)
-                        .out_of_a_button(matches!(cause, Cause::PutAway { .. })),
+                        .seen_within(plan.within),
                 );
             }
         }
@@ -879,11 +887,7 @@ impl Moving {
                     .seen_within(plan.within),
                     to: plan.away,
                     actor: actor.clone(),
-                    above: if matches!(cause, Cause::PutAway { .. }) {
-                        cast.above_the_panel(actor, above)
-                    } else {
-                        above
-                    },
+                    above,
                 });
             }
         }
@@ -950,7 +954,8 @@ impl Moving {
                     ..*placed
                 })
                 .collect(),
-            course: Course::begun(start, to, &sizes.moves.fading(sizes.fades), (now, pace)),
+            course: Course::begun(start, to, &sizes.moves.fading(sizes.fades), (now, pace))
+                .seen_within(actor.stays_on_its_screen(before)),
             to,
             actor: before.clone(),
             above: Some(actor.who),
@@ -1005,12 +1010,6 @@ impl Moving {
             .collect()
     }
 
-    fn comes_out_of_its_button(&self, who: Who, now: Duration) -> bool {
-        self.courses
-            .get(&who)
-            .is_some_and(|course| course.comes_out_of_a_button && !course.is_over(now))
-    }
-
     fn lay_an_actor(&self, cast: &Cast, actor: &Actor, now: Duration, laid: &mut Vec<Laid>) {
         let pieces = &cast.placed[actor.pieces.clone()];
 
@@ -1047,7 +1046,6 @@ impl Moving {
 
         let below = cast.below_which_landings_are_shown();
         let mut indicated = indicated;
-        let mut above_the_panels: Vec<(Who, &Actor)> = Vec::new();
 
         gone_above(None, &mut laid);
 
@@ -1056,21 +1054,7 @@ impl Moving {
                 laid.extend(indicated.take());
             }
 
-            let rises_above = self
-                .comes_out_of_its_button(actor.who, now)
-                .then(|| cast.above_the_panel(actor, Some(actor.who)))
-                .flatten()
-                .filter(|who| *who != actor.who);
-
-            match rises_above {
-                Some(panel) => above_the_panels.push((panel, actor)),
-                None => self.lay_an_actor(cast, actor, now, &mut laid),
-            }
-
-            for (_, actor) in above_the_panels.extract_if(.., |(panel, _)| *panel == actor.who) {
-                self.lay_an_actor(cast, actor, now, &mut laid);
-            }
-
+            self.lay_an_actor(cast, actor, now, &mut laid);
             gone_above(Some(actor.who), &mut laid);
         }
 
@@ -1110,6 +1094,9 @@ impl Shell {
             return;
         };
         let mut cast = self.cast();
+
+        self.x11.placed_by_their_programs.clear();
+
         let screens: Vec<Rect> = self.screens.iter().map(|screen| screen.area).collect();
         let shown: Vec<u32> = self
             .screens

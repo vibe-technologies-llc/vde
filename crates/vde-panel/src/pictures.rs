@@ -1146,7 +1146,6 @@ fn the_ways_of_leaving_with_another_person_are_drawn_in_every_look() {
 
         let mut bar = menu();
 
-        bar.says(Message::Start(start::Asked::Power(true)));
         bar.waits(Duration::from_secs(2));
         stage.takes("power", &mut bar);
 
@@ -1258,7 +1257,6 @@ fn the_start_is_drawn_in_every_state() {
         for (scene, asked) in [
             ("start-usual", None),
             ("start-all", Some(start::Asked::Shown(start::Pane::All))),
-            ("start-power", Some(start::Asked::Power(true))),
             ("start-sought", Some(start::Asked::Typed("fi".to_owned()))),
         ] {
             let mut settings = stage.settings();

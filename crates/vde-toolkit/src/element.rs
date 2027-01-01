@@ -357,7 +357,6 @@ pub struct Parted<M> {
     pub body: Element<M>,
     pub beside: Element<M>,
     pub foot: Element<M>,
-    pub rising: Option<Element<M>>,
 }
 
 #[derive(Clone)]
@@ -1684,10 +1683,9 @@ impl<M> Element<M> {
                     body,
                     beside,
                     foot,
-                    rising,
                 } = &**parted;
 
-                for part in [head, body, beside, foot].into_iter().chain(rising) {
+                for part in [head, body, beside, foot] {
                     part.each_part(done);
                 }
             }

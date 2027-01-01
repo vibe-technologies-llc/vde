@@ -33,7 +33,8 @@ use crate::{
     shapes::Shaped,
     shell::{
         Attached, Beat, Behind, Buffer, Drawn, Fill, Gpu, Haste, Head, HeadMode, HeadShown, Laid,
-        Look, Piece, Placed, Plate, Pointer, Rows, Shell, Stale, Subject, SurfaceId, View, Written,
+        Look, Piece, Placed, Plate, Pointer, Rows, Shape, Shell, Stale, Subject, SurfaceId, View,
+        Written,
     },
     stage::Stage,
     titles::{Titles, cut_of},
@@ -1475,6 +1476,11 @@ impl Graphics {
             stored,
         } = match look {
             Look::Nothing => return None,
+            Look::Surface { .. } if larger_by > 1.0 => monitor
+                .shapes
+                .shaped(Shape::Default, larger_by, now, &self.renderer)
+                .ok()?,
+
             Look::Shape(shape) => monitor
                 .shapes
                 .shaped(shape, larger_by, now, &self.renderer)
@@ -1482,7 +1488,8 @@ impl Graphics {
 
             Look::Surface { surface, tip } => {
                 let kept = self.kept.get(&surface)?;
-                let shaped = Shaped {
+
+                Shaped {
                     number: kept.number,
                     picture: kept.picture.clone(),
                     tip: shell.tip_as_drawn(surface, tip, scale),
@@ -1490,9 +1497,7 @@ impl Graphics {
                     seen: shell.seen_of(surface)?,
                     colours: shell.colours_of(surface)?,
                     stored: shell.stored_of(surface)?,
-                };
-
-                shaped.larger_by(larger_by)
+                }
             }
         };
         let pixel = |place: f64, start: i32, tip: i32| {

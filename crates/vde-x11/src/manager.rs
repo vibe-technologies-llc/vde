@@ -1371,6 +1371,11 @@ impl Manager {
             return Ok(());
         };
         let before = std::mem::replace(&mut known.is, states);
+
+        if before == states {
+            return self.takes_the_keys_from_a_menu(window);
+        }
+
         let is_modal = known
             .told
             .as_ref()
@@ -1457,6 +1462,20 @@ impl Manager {
         } else {
             WithTheKeys::Another
         }
+    }
+
+    fn takes_the_keys_from_a_menu(&self, clicked: Window) -> Result<()> {
+        if self.focused != Some(clicked) {
+            return Ok(());
+        }
+
+        let with_the_keys = self.x11.get_input_focus()?.reply()?.focus;
+
+        if matches!(self.who_has_the_keys(with_the_keys), WithTheKeys::AMenu) {
+            self.focuses(Some(clicked))?;
+        }
+
+        Ok(())
     }
 
     fn focuses(&self, window: Option<Window>) -> Result<()> {

@@ -1318,7 +1318,7 @@ impl Settings {
         }
     }
 
-    fn parsed(path: &Path, text: &str) -> Result<Self> {
+    pub(crate) fn parsed(path: &Path, text: &str) -> Result<Self> {
         let settings: Self = toml::from_str(text).map_err(|source| Error::Parse {
             path: path.to_path_buf(),
             source: Box::new(source),

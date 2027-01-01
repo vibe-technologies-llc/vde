@@ -34,7 +34,10 @@ const ALLOWED: Allowed<'static> = &[
             "vde-words-build",
         ],
     ),
-    ("vde-session", &["vde-core", "vde-supervisor"]),
+    (
+        "vde-session",
+        &["vde-config", "vde-core", "vde-greet", "vde-supervisor"],
+    ),
     (
         "vde-x11",
         &["vde-config", "vde-core", "vde-protocol", "vde-seat"],
@@ -169,6 +172,7 @@ const ALLOWED: Allowed<'static> = &[
         "vde-wallpaper",
         &[
             "vde-core",
+            "vde-greet",
             "vde-picture",
             "vde-scenery",
             "vde-toolkit",

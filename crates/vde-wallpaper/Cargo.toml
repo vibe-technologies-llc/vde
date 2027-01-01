@@ -7,6 +7,7 @@ license.workspace = true
 [dependencies]
 parking_lot.workspace = true
 vde-core.workspace = true
+vde-greet.workspace = true
 vde-picture.workspace = true
 vde-scenery.workspace = true
 vde-toolkit.workspace = true

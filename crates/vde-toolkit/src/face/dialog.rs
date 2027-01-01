@@ -282,6 +282,10 @@ impl<A: App> Face<A> {
             return false;
         }
 
+        if self.about.is_some() {
+            return true;
+        }
+
         if is_again {
             self.dialog_moved = (0.0, 0.0);
         } else {
@@ -321,6 +325,7 @@ impl<A: App> Face<A> {
         const STEP: f32 = 32.0;
 
         let is_for_the_dialog = self.dialog.is_some()
+            && self.about.is_none()
             && self.over.is_none()
             && !self.is_writing()
             && event.modifiers.without_locks() == Modifiers::ALT;

@@ -74,6 +74,7 @@ struct Lock {
     way: Way,
     now: ZonedDateTime,
     dates: Dates,
+    appearance: Appearance,
     typed: Secret,
     is_hidden: bool,
     answer: Answer,
@@ -127,6 +128,7 @@ impl Lock {
             way,
             now: ZonedDateTime::now(),
             dates: Dates::default(),
+            appearance: Appearance::default(),
             typed: Secret::default(),
             is_hidden: true,
             answer: Answer::Awaited,
@@ -445,6 +447,7 @@ impl App for Lock {
         let wall = settings.wallpaper.for_screen(self.screen.as_deref());
 
         self.dates = Dates::of_the_person(settings.time.hours);
+        self.appearance = settings.appearance;
         self.scenery.show(&wall, move || post.send(Message::Ready));
         self.around
             .hears_what_plays(settings.rest.shows_what_plays, &desk.post());
@@ -452,23 +455,21 @@ impl App for Lock {
         self.way.security_key.is_rested_by(&settings.rest);
     }
 
-    fn appearance(&self) -> Option<Appearance> {
-        Some(Appearance::Dark)
-    }
-
     fn draw_what_is_behind(&self, whole: Rect, on: &mut Sketch<'_>) {
         const BLACK: Rgb = Rgb::new(0, 0, 0);
+        const WHITE: Rgb = Rgb::new(255, 255, 255);
         const OVER_THE_HILLS: f32 = 0.12;
         const OVER_A_PICTURE: f32 = 0.5;
 
-        let veil = if self.scenery.is_of_the_theme() {
+        let is_dark = self.appearance == Appearance::Dark;
+        let veil = if is_dark && self.scenery.is_of_the_theme() {
             OVER_THE_HILLS
         } else {
             OVER_A_PICTURE
         };
 
         self.scenery.draw(whole, on);
-        on.faded(whole, BLACK, veil, 0.0);
+        on.faded(whole, if is_dark { BLACK } else { WHITE }, veil, 0.0);
     }
 
     fn view(&self) -> Element<Message> {

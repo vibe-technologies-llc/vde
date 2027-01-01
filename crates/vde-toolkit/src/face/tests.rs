@@ -619,7 +619,7 @@ fn found<A: App>(face: &mut Face<A>, wanted: impl Fn(&Node) -> bool) -> Vec<Node
     all
 }
 
-fn click(face: &mut Face<Sample>, at: (f32, f32), button: PointerButton) {
+fn click<A: App>(face: &mut Face<A>, at: (f32, f32), button: PointerButton) {
     point(face, at);
     face.point(Pointed::Pressed { button, at: 0 }, Instant::now());
     face.point(Pointed::Released { button }, Instant::now());
@@ -4601,6 +4601,52 @@ fn pressed_on_the_workbench(
     );
     face.settle(now);
     face.point(Pointed::Pressed { button, at: 0 }, now);
+}
+
+#[test]
+fn a_button_that_was_clicked_gets_no_outline_by_a_key_that_does_nothing_to_it() {
+    #[derive(Default)]
+    struct Pressed(usize);
+
+    impl App for Pressed {
+        type Message = ();
+
+        fn title(&self) -> String {
+            "Pressed".to_owned()
+        }
+
+        fn view(&self) -> Element<()> {
+            Element::button("Press", ())
+        }
+
+        fn update(&mut self, (): (), _: &mut Desk<()>) {
+            self.0 += 1;
+        }
+    }
+
+    let mut face = face(Pressed::default());
+
+    let button = face.page.beside(None, 1).unwrap();
+    let Rect { x, y, .. } = face.page.of(button).unwrap().rect;
+
+    click(&mut face, (x + 4.0, y + 4.0), PointerButton::Left);
+
+    assert_eq!(face.app.0, 1);
+    assert_eq!(face.focused, Some(button));
+
+    press(
+        &mut face,
+        Key::Held(vde_core::Held::LeftSuper),
+        Modifiers::NONE,
+    );
+    press(&mut face, Key::Letter('a'), Modifiers::NONE);
+
+    assert!(!face.is_led_by_keys);
+
+    press(&mut face, Key::Enter, Modifiers::NONE);
+
+    assert!(face.is_led_by_keys);
+    assert_eq!(face.app.0, 2);
 }
 
 #[test]

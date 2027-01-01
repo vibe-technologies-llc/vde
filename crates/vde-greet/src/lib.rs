@@ -5,6 +5,8 @@ mod message;
 mod session;
 mod wire;
 
+use std::path::{Path, PathBuf};
+
 pub use vde_core::Secret;
 
 pub use crate::{
@@ -16,3 +18,9 @@ pub use crate::{
 };
 
 pub const DOOR: &str = "/run/vde-dm/greeter";
+pub const LOOKS: &str = "/var/lib/vde-looks";
+pub const LOOKS_LIKE: &str = "VDE_LOOKS_LIKE";
+
+pub fn look_of(person: &str) -> PathBuf {
+    Path::new(LOOKS).join(person)
+}

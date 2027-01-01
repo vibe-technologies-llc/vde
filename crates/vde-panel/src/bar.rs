@@ -15,7 +15,7 @@ use crate::{
     is_upright,
     menus::menu_of,
     missed, name_of,
-    playing::{clock, music},
+    playing::music,
     stacks::Stack,
     start,
     staying_lit::{self, BY_THE_PERSON},
@@ -337,10 +337,7 @@ impl Panel {
         let text = if self.is_sent_elsewhere {
             words::keys_elsewhere().to_owned()
         } else {
-            self.filmed_since
-                .as_ref()
-                .map(|since| clock(since.elapsed()))
-                .unwrap_or_default()
+            String::new()
         };
 
         Some(Small {

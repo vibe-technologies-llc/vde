@@ -23,7 +23,7 @@ pub const NOTHING: f32 = 104.0;
 const BETWEEN_ROWS: f32 = 2.0;
 const AFTER_THE_PINNED: f32 = 6.0;
 pub const AROUND_THE_ROWS: f32 = 6.0;
-const BESIDE_THE_BAR: f32 = 13.0;
+const BESIDE_THE_BAR: f32 = 6.0;
 const ASKED: f32 = 52.0;
 const UNDO: f32 = 40.0;
 const NOTE: f32 = 18.0;
@@ -262,7 +262,7 @@ impl Frame {
         Some(Rect {
             x: view.x + of(AROUND_THE_ROWS),
             y: view.y + self.above(row, measure) - of(list.scrolled),
-            width: view.width - of(AROUND_THE_ROWS) - of(BESIDE_THE_BAR),
+            width: view.width - 2.0 * of(AROUND_THE_ROWS),
             height: of(*self.rows.get(row)?),
         })
     }

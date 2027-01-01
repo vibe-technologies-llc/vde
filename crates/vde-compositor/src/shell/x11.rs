@@ -1,4 +1,8 @@
-use std::{collections::HashMap, os::unix::net::UnixStream, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    os::unix::net::UnixStream,
+    sync::Arc,
+};
 
 use vde_core::{Point, Rect, Scale, Size};
 use vde_protocol::x11::server::{
@@ -73,6 +77,7 @@ pub struct X11 {
     free: Rect,
     drawn: HashMap<u64, SurfaceId>,
     windows: Vec<(WindowId, Known)>,
+    pub placed_by_their_programs: HashSet<WindowId>,
 }
 
 impl Margins {
@@ -525,6 +530,7 @@ impl Shell {
                 },
             );
             self.is_stale = true;
+            self.x11.placed_by_their_programs.insert(window);
 
             if let Some(toplevel) = self.toplevels.get_mut(&window) {
                 toplevel.asked = Some(toplevel.bounded(wanted.size));
@@ -669,6 +675,14 @@ impl Shell {
         if known.told_states != states {
             known.told_states = states;
             known.raw.states(states);
+        }
+    }
+
+    pub(super) fn x11_takes_the_keys_from_a_menu(&self, clicked: WindowId) {
+        if let Some(known) = self.x11.window(clicked)
+            && known.told_states.contains(State::Focused)
+        {
+            known.raw.states(known.told_states);
         }
     }
 

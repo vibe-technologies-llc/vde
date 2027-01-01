@@ -1161,6 +1161,7 @@ impl Shell {
 
             if let Some(window) = self.seat.pointed_at.and_then(|id| self.window_of(id)) {
                 self.bring(window);
+                self.x11_takes_the_keys_from_a_menu(window);
             }
 
             if let Some(surface) = self.seat.pointed_at {

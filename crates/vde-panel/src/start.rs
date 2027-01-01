@@ -42,7 +42,6 @@ pub struct Place {
 pub enum Asked {
     Typed(String),
     Shown(Pane),
-    Power(bool),
     First,
     End(Option<Ending>),
     Learned(Learned),
@@ -60,7 +59,6 @@ pub struct Start {
     pub search: Search,
     pane: Option<Pane>,
     ending: Option<Ending>,
-    shows_power: bool,
 }
 
 impl Start {
@@ -76,7 +74,6 @@ impl Start {
         self.search.begin(told);
         self.pane = None;
         self.ending = None;
-        self.shows_power = false;
     }
 
     pub fn take(&mut self, asked: Asked) {
@@ -88,23 +85,14 @@ impl Start {
                 self.places = places;
             }
 
-            Asked::Typed(_) => {
-                self.ending = None;
-                self.shows_power = false;
-            }
+            Asked::Typed(_) => self.ending = None,
 
             Asked::Shown(pane) => {
                 self.search.clear();
                 self.pane = Some(pane);
-                self.shows_power = false;
             }
 
-            Asked::Power(shows_power) => self.shows_power = shows_power,
-
-            Asked::End(ending) => {
-                self.ending = ending;
-                self.shows_power = false;
-            }
+            Asked::End(ending) => self.ending = ending,
 
             Asked::Learned(learned) => self.search.learn(learned),
             Asked::First => {}
@@ -143,7 +131,6 @@ impl Start {
                 body,
                 beside: self.question(going_on).unwrap_or(beside),
                 foot: self.foot(),
-                rising: self.shows_power.then(|| self.power()),
             }),
             wide: wide as f32,
             tallest: tallest as f32,
@@ -481,11 +468,11 @@ impl Start {
         })
     }
 
-    fn power(&self) -> Element<Message> {
+    fn power(&self) -> Option<Menus<Message>> {
         let switches = self
             .search
             .may_switch_person()
-            .then(|| choice(Icon::Person, common::switch_person(), Message::SwitchPerson));
+            .then(|| entry(Icon::Person, common::switch_person(), Message::SwitchPerson));
 
         let ends = self
             .search
@@ -494,14 +481,15 @@ impl Start {
             .copied()
             .map(Ending::Machine)
             .map(|ending| {
-                choice(
+                entry(
                     ending.icon(),
                     ending.name(),
                     Message::Start(Asked::End(Some(ending))),
                 )
             });
+        let all: Vec<Entry<Message>> = switches.into_iter().chain(ends).collect();
 
-        Element::close(switches.into_iter().chain(ends).collect())
+        (!all.is_empty()).then(|| -> Menus<Message> { Rc::new(move || vec![all.clone()]) })
     }
 
     fn question(&self, going_on: &[Ongoing]) -> Option<Element<Message>> {
@@ -549,18 +537,17 @@ impl Start {
             below: 6.0,
         };
 
-        let has_choices = self.search.may_switch_person() || !self.search.ends().is_empty();
-        let power = has_choices.then(|| {
+        let power = self.power().map(|menu| {
             Element::BarButton(BarButton {
                 icon: Some(Icon::Power),
                 swatch: None,
                 text: words::power().to_owned(),
-                is_chosen: self.shows_power,
+                is_chosen: false,
                 is_main: false,
                 is_small: true,
                 leads: Leads::ToAList,
-                means: Some(Message::Start(Asked::Power(!self.shows_power))),
-                menu: None,
+                means: None,
+                menu: Some(menu),
             })
         });
         let leaves = Message::Start(Asked::End(Some(Ending::LogOut)));
@@ -717,10 +704,6 @@ fn scrolled(key: &str, parts: Vec<Element<Message>>) -> Element<Message> {
     let parts = Element::around(ASIDE, ABOVE_AND_BELOW, Element::column(parts));
 
     Element::scrolled(key, parts)
-}
-
-fn choice(icon: Icon, text: &str, means: Message) -> Element<Message> {
-    Element::Entry(entry(icon, text, means))
 }
 
 fn entry(icon: Icon, text: &str, means: Message) -> Entry<Message> {
@@ -904,13 +887,20 @@ mod tests {
     #[test]
     fn another_person_is_offered_among_the_ways_of_leaving_only_where_there_may_be_one() {
         let mut start = Start::default();
-        let choices = |start: &Start| format!("{:?}", start.power());
+        let is_offered = |start: &Start| {
+            start.power().is_some_and(|menu| {
+                menu()
+                    .iter()
+                    .flatten()
+                    .any(|entry| entry.text == common::switch_person())
+            })
+        };
 
-        assert!(!choices(&start).contains(common::switch_person()));
+        assert!(!is_offered(&start));
 
         start.take(Asked::Learned(Learned::MaySwitchPerson(true)));
 
-        assert!(choices(&start).contains(common::switch_person()));
+        assert!(is_offered(&start));
     }
 
     #[test]
@@ -1078,13 +1068,11 @@ mod tests {
     }
 
     #[test]
-    fn a_question_puts_the_power_choices_away_and_is_gone_when_the_menu_opens_anew() {
+    fn a_question_is_gone_when_the_menu_opens_anew() {
         let mut start = Start::default();
 
-        start.take(Asked::Power(true));
         start.take(Asked::End(Some(Ending::Machine(Leaving::Restart))));
 
-        assert!(!start.shows_power);
         assert_eq!(start.ending, Some(Ending::Machine(Leaving::Restart)));
 
         start.begin(|_| {});

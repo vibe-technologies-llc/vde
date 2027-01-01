@@ -3888,7 +3888,9 @@ dependencies = [
  "thiserror 2.0.28",
  "tracing",
  "tracing-subscriber",
+ "vde-config",
  "vde-core",
+ "vde-greet",
  "vde-supervisor",
 ]
 
@@ -4180,6 +4182,7 @@ version = "0.1.0"
 dependencies = [
  "parking_lot 0.13.0",
  "vde-core",
+ "vde-greet",
  "vde-picture",
  "vde-scenery",
  "vde-toolkit",

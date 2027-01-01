@@ -1,9 +1,15 @@
-use std::{collections::HashMap, path::Path, thread};
+use std::{
+    collections::HashMap,
+    path::Path,
+    sync::{Arc, mpsc::channel},
+    thread,
+};
 
 use vde_core::Picture;
-use vde_greet::Welcome;
+use vde_greet::{Welcome, look_of};
 use vde_picture::{Cut, made_small_outside};
 use vde_programs::{Dress, Icons, Shelf};
+use vde_toolkit::config::Settings;
 
 #[derive(Clone, Debug, Default)]
 pub struct Looks {
@@ -39,6 +45,24 @@ impl Looks {
     pub fn icon_of(&self, desktop: &str) -> Option<&Picture> {
         self.desktops.get(desktop)
     }
+}
+
+pub fn worn() -> Arc<dyn Fn(&str) + Send + Sync> {
+    let (wished, heard) = channel::<String>();
+
+    thread::spawn(move || {
+        while let Ok(person) = heard.recv() {
+            let latest = heard.try_iter().last().unwrap_or(person);
+
+            if let Err(error) = Settings::wears_the_look_in(&look_of(&latest), false) {
+                eprintln!("vde-greeter: it looks as before: {error}");
+            }
+        }
+    });
+
+    Arc::new(move |person| {
+        let _ = wished.send(person.to_owned());
+    })
 }
 
 fn icon_of(desktop: &str, icons: &mut Icons) -> Option<Picture> {

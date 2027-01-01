@@ -1786,7 +1786,7 @@ mod tests {
 
         let list = clipboard.history.laid(WHOLE, &measure()).list.unwrap();
         let bar = list.bar(&measure()).unwrap();
-        let held = (bar.x + 8.0, bar.y + 10.0);
+        let held = (bar.x + 3.0, bar.y + 10.0);
 
         clipboard.hears(Input::Pressed(held, PointerButton::Left));
 
@@ -1804,7 +1804,7 @@ mod tests {
         assert!(!clipboard.is_closed());
 
         clipboard.hears(Input::Pressed(
-            (bar.x + 8.0, list.view.y),
+            (bar.x + 3.0, list.view.y),
             PointerButton::Left,
         ));
 

@@ -41,6 +41,7 @@ impl Stage<'_> {
         let host = Host {
             teller: Teller::default(),
             talk: Talk::heard_by(asks),
+            wears: std::sync::Arc::new(|_| {}),
         };
         let measure = Offscreen::<Greeter>::measure_of(self.renderer, &settings);
 
@@ -195,6 +196,7 @@ fn the_login_screen_with_somebody_signed_in_is_drawn() {
             let host = Host {
                 teller: Teller::default(),
                 talk: Talk::heard_by(asks),
+                wears: std::sync::Arc::new(|_| {}),
             };
             let measure = Offscreen::<Greeter>::measure_of(&renderer, &settings);
             let mut greeter = Greeter::new(host, None);
@@ -323,6 +325,7 @@ fn the_menus_of_the_login_screen_are_drawn_to_look_at() {
         let host = Host {
             teller: Teller::default(),
             talk: Talk::heard_by(asks),
+            wears: std::sync::Arc::new(|_| {}),
         };
         let measure = Offscreen::<Greeter>::measure_of(&renderer, &settings);
 

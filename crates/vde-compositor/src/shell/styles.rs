@@ -174,6 +174,20 @@ pub fn sizes(motion: &Motion) -> Option<Sizes> {
     })
 }
 
+impl Sizes {
+    pub const fn shrinking(self) -> Self {
+        if !self.is_uncovered {
+            return self;
+        }
+
+        Self {
+            fades: By::spring(26.0),
+            is_uncovered: false,
+            ..self
+        }
+    }
+}
+
 pub const fn pulled_loose() -> Sizes {
     Sizes {
         moves: Moves::by(By::spring(38.0).led(0.5)),
@@ -293,10 +307,7 @@ fn flow(case: Case, Stand { goes, card, screen }: Stand, passage: Passage) -> Pl
             let dives = |quickness: f64| By::spring(quickness).led(0.35);
             let moves = narrowing(toward, dives(28.0), (dives(26.0), dives(22.0)));
 
-            Plan::of(
-                Look::whole(into).unseen(),
-                moves.fading(By::spring(40.0).after(0.21)),
-            )
+            Plan::of(Look::whole(into).unseen(), moves.fading(By::spring(24.0)))
         }
 
         (Case::AnotherDesk { is_backwards }, _) => {
@@ -423,7 +434,7 @@ fn hinge(case: Case, Stand { goes, card, screen }: Stand, passage: Passage) -> P
                 Look::whole(square).unseen(),
                 Moves::by(MOVE).fading(match passage {
                     Passage::Comes => INK,
-                    Passage::Goes => By::spring(50.0).after(0.17),
+                    Passage::Goes => By::spring(28.0),
                 }),
             )
         }
@@ -520,7 +531,7 @@ fn depth(case: Case, Stand { goes, card, screen }: Stand, passage: Passage) -> P
             Look::whole(into).unseen(),
             Moves::by(FAR).fading(match passage {
                 Passage::Comes => FADE,
-                Passage::Goes => By::spring(30.0).after(0.2),
+                Passage::Goes => By::spring(22.0),
             }),
         ),
 

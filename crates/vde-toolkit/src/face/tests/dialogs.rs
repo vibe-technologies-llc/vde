@@ -7,6 +7,7 @@ use vde_widgets::{Icon, Rect};
 
 use super::{face, point, press};
 use crate::{
+    about::About,
     app::App,
     desk::Desk,
     element::{Dialog, Element},
@@ -25,6 +26,14 @@ impl App for Asking {
 
     fn title(&self) -> String {
         "Asking".to_owned()
+    }
+
+    fn about(&self) -> Option<About> {
+        Some(About {
+            name: "Asking",
+            sentence: "Asks.",
+            picture: None,
+        })
     }
 
     fn view(&self) -> Element<()> {
@@ -126,6 +135,22 @@ fn a_dialog_is_moved_with_alt_and_the_arrows() {
     press(&mut face, Key::Right, Modifiers::NONE);
 
     assert_eq!(card(&mut face), at_first);
+}
+
+#[test]
+fn what_is_told_about_a_program_stays_where_it_is() {
+    let mut face = face(Asking::default());
+
+    face.open_the_about();
+    face.take_back(Instant::now());
+
+    let at_first = card(&mut face);
+
+    press(&mut face, Key::Right, Modifiers::ALT);
+    drags(&mut face, on_the_bar(at_first), (80.0, 60.0));
+
+    assert_eq!(card(&mut face), at_first);
+    assert!(face.about.is_some());
 }
 
 #[test]

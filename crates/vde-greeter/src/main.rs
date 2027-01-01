@@ -60,7 +60,11 @@ fn done() -> Result<()> {
 
     reading::heard_for(teller.clone(), settings.ease.reads_the_screen);
 
-    let host = Host { teller, talk };
+    let host = Host {
+        teller,
+        talk,
+        wears: looks::worn(),
+    };
 
     vde_toolkit::run_on_each_named_screen(move |screen| Greeter::new(host.clone(), screen))?;
 

@@ -884,7 +884,8 @@ impl Shell {
             && (area.size.height - size.height).abs() <= NEARLY;
         let kind = Kind::Window {
             placement: window.placement,
-            is_led_by_hand: self.is_led_by_hand(window.id),
+            is_led_by_hand: self.is_led_by_hand(window.id)
+                || self.x11.placed_by_their_programs.contains(&window.id),
             has_a_desk: self.desktop.desk_of(window.id).is_some(),
             is_still: toplevel.ruled.animated == Some(false),
         };

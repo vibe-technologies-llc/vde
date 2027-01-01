@@ -4756,16 +4756,13 @@ mod tests {
     }
 
     #[test]
-    fn what_is_beside_the_body_has_a_foot_and_what_rises_from_it_lies_over_it() {
-        let parted = |rising| {
-            Element::parted(Parted {
-                head: Element::button("head", 0),
-                body: Element::column(vec![Element::button("a", 1), Element::Spread]),
-                beside: Element::column(vec![Element::button("b", 2), Element::Spread]),
-                foot: Element::button("foot", 4),
-                rising,
-            })
-        };
+    fn what_is_beside_the_body_has_a_foot() {
+        let parted = Element::parted(Parted {
+            head: Element::button("head", 0),
+            body: Element::column(vec![Element::button("a", 1), Element::Spread]),
+            beside: Element::column(vec![Element::button("b", 2), Element::Spread]),
+            foot: Element::button("foot", 4),
+        });
         let meant = |page: &Page<u8>| -> Vec<u8> {
             let mut met = Vec::new();
             let mut who = None;
@@ -4784,10 +4781,8 @@ mod tests {
 
             met
         };
-        let open = page(&parted(Some(Element::column(vec![item(3)]))), 0.0);
 
-        assert_eq!(meant(&page(&parted(None), 0.0)), [0, 1, 2, 4]);
-        assert_eq!(meant(&open), [0, 1, 2, 4, 3]);
+        assert_eq!(meant(&page(&parted, 0.0)), [0, 1, 2, 4]);
     }
 
     #[test]

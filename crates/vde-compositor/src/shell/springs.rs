@@ -80,7 +80,6 @@ pub struct Course {
     pace: f64,
     pub within: Option<Rect>,
     rests_cut: Cut,
-    pub comes_out_of_a_button: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -560,7 +559,6 @@ impl Course {
             pace,
             within: None,
             rests_cut: to.cut,
-            comes_out_of_a_button: false,
         }
     }
 
@@ -575,14 +573,6 @@ impl Course {
     #[must_use]
     pub const fn seen_within(self, within: Option<Rect>) -> Self {
         Self { within, ..self }
-    }
-
-    #[must_use]
-    pub const fn out_of_a_button(self, comes_out_of_a_button: bool) -> Self {
-        Self {
-            comes_out_of_a_button,
-            ..self
-        }
     }
 
     pub const fn is_over(&self, now: Duration) -> bool {

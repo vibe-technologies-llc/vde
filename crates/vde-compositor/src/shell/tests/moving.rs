@@ -384,9 +384,10 @@ fn a_window_that_changes_its_size_is_seen_as_it_was_until_that_has_faded() {
 
         assert!(faded < 1.0, "{style:?} {faded}");
 
-        if matches!(style, Movement::Hinge | Movement::Depth) {
-            assert_eq!(now.size, desk.areas()[0].size, "{style:?}");
-        }
+        let rests = desk.areas()[0].size;
+
+        assert!(now.size.width > rests.width, "{style:?} {now:?}");
+        assert!(now.size.width < before.size.width, "{style:?} {now:?}");
 
         desk.at(AT_REST * 2);
 
@@ -601,7 +602,9 @@ fn a_menu_grows_out_of_what_it_belongs_to_wherever_the_pointer_is() {
 }
 
 #[test]
-fn a_window_goes_into_the_button_another_panel_says_it_has_and_passes_above_the_panel() {
+fn a_window_fades_into_the_button_another_panel_says_it_has_and_stays_behind_the_panel() {
+    const ON_ITS_WAY: Duration = Duration::from_millis(120);
+
     let mut desk = Desk::moving();
 
     let mut panel = desk.let_in(Guest::Part);
@@ -620,23 +623,26 @@ fn a_window_goes_into_the_button_another_panel_says_it_has_and_passes_above_the_
         .has_its_button_elsewhere(window, bar, Rect::new(600, 0, 32, 32));
     desk.shell.minimize_the_focused();
     desk.at(AT_REST);
+    desk.at(AT_REST + ON_ITS_WAY);
+
+    let (lowest, highest) = (desk.pictures()[0], *desk.pictures().last().unwrap());
+
+    assert!(lowest.size.width < 400, "{lowest:?}");
+    assert!(desk.opacities()[0] < 0.9, "{:?}", desk.opacities());
+    assert_eq!(highest.size.height, 32);
+
     desk.at(AT_REST + Duration::from_millis(290));
 
-    let highest = *desk.pictures().last().unwrap();
+    let lowest = desk.pictures()[0];
 
-    assert!(highest.size.width < 40, "{highest:?}");
-    assert!((560..680).contains(&highest.origin.x), "{highest:?}");
+    assert!(lowest.size.width < 40, "{lowest:?}");
+    assert!((560..680).contains(&lowest.origin.x), "{lowest:?}");
 
     desk.at(AT_REST * 2);
     desk.shell.bring(window);
     desk.at(AT_REST * 2);
 
-    let highest = *desk.pictures().last().unwrap();
-
-    assert!(highest.size.width < 200, "{highest:?}");
-
-    desk.at(AT_REST * 3);
-
+    assert!(desk.pictures()[0].size.width < 200);
     assert_eq!(desk.pictures().last().unwrap().size.height, 32);
 }
 

@@ -14,6 +14,7 @@ use rustix::{
     process::{Pid, PidfdFlags, pidfd_open},
 };
 use vde_core::Secret;
+use vde_greet::LOOKS_LIKE;
 use vde_password::{CHECKED_AT_LOGIN, Person};
 
 use crate::{
@@ -44,8 +45,9 @@ struct Asked {
 }
 
 impl Asked {
-    fn screen(person: &'static str, session: &Path, console: u32) -> Self {
-        Self {
+    fn screen(person: &'static str, session: &Path, last: Option<&str>, console: u32) -> Self {
+        let looks_like = last.map(|last| (LOOKS_LIKE, last.to_owned()));
+        let mut asked = Self {
             unit: SCREEN.to_owned(),
             console,
             person: person.to_owned(),
@@ -61,7 +63,10 @@ impl Asked {
                 session.into(),
                 "--greeter".into(),
             ],
-        }
+        };
+
+        asked.environment.extend(looks_like);
+        asked
     }
 
     fn session(person: &Person, found: &Found, is_checked: bool, console: u32) -> Self {
@@ -151,8 +156,13 @@ impl Asked {
 }
 
 impl Run {
-    pub fn screen(person: &'static str, session: &Path, console: u32) -> Result<Self> {
-        Asked::screen(person, session, console).begun()
+    pub fn screen(
+        person: &'static str,
+        session: &Path,
+        last: Option<&str>,
+        console: u32,
+    ) -> Result<Self> {
+        Asked::screen(person, session, last, console).begun()
     }
 
     pub fn session(person: &Person, found: &Found, is_checked: bool, console: u32) -> Result<Self> {
@@ -551,7 +561,7 @@ mod tests {
         for (name, asked) in [
             (
                 "screen",
-                Asked::screen("vde-greeter", Path::new("/bin/true"), 7),
+                Asked::screen("vde-greeter", Path::new("/bin/true"), None, 7),
             ),
             (
                 "session",
@@ -602,11 +612,13 @@ mod tests {
 
     #[test]
     fn the_login_screen_is_a_session_of_its_own_account_that_logs_nobody_in() {
-        let asked = Asked::screen("vde-greeter", Path::new("/usr/lib/vde/vde-session"), 7);
+        let session = Path::new("/usr/lib/vde/vde-session");
+        let asked = Asked::screen("vde-greeter", session, Some("nora"), 7);
 
         assert!(has(&asked, "--property=User=vde-greeter"));
         assert!(has(&asked, "--property=PAMName=vde-greeter"));
         assert!(has(&asked, "--setenv=XDG_SESSION_CLASS=greeter"));
+        assert!(has(&asked, "--setenv=VDE_LOOKS_LIKE=nora"));
         assert!(has(&asked, "--greeter"));
     }
 

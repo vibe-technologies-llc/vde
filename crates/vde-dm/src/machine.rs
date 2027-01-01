@@ -11,7 +11,10 @@ use vde_greet::{Ending, Secret};
 use vde_password::Person;
 
 use crate::{
+    REMEMBERS_AT,
     handing::Handing,
+    looks,
+    memory::Memory,
     run::{self, Run, SCREEN},
     seating::{Elsewhere, Event, Machine},
     threshold::{Chosen, Threshold},
@@ -145,7 +148,12 @@ impl Machine for Computer {
             run::end_all_of(screen);
             threshold.awaits_one();
 
-            match Run::screen(DRAWS_THE_SCREEN, &begins, console).and_then(Run::ended) {
+            let memory = Memory::kept_at(PathBuf::from(REMEMBERS_AT));
+            let last = memory.names().next();
+
+            looks::have_a_place_each();
+
+            match Run::screen(DRAWS_THE_SCREEN, &begins, last, console).and_then(Run::ended) {
                 Ok(status) => tracing::info!(%status, "the login screen ended"),
                 Err(error) => tracing::error!(
                     error = &error as &dyn std::error::Error,

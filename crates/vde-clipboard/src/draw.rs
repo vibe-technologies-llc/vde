@@ -314,7 +314,7 @@ impl History {
     }
 
     fn draw_the_bar(&self, list: &List, colours: Colours, on: &mut Sketch<'_>) {
-        const FROM_THE_EDGE: f32 = 3.0;
+        const FROM_THE_EDGE: f32 = 1.0;
 
         let Some(bar) = list.bar(on.measure) else {
             return;
@@ -322,7 +322,7 @@ impl History {
 
         let is_held = self.bar_held_at.is_some();
         let is_used = is_held || self.pointed == Some(Part::Bar);
-        let (wide, share) = if is_used { (7.0, 0.45) } else { (4.0, 0.3) };
+        let (wide, share) = if is_used { (4.0, 0.5) } else { (3.0, 0.3) };
         let wide = on.of(wide).round();
 
         on.moving(Moving::Gliding {

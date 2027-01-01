@@ -4,6 +4,7 @@ mod door;
 mod error;
 mod handing;
 mod keeper;
+mod looks;
 mod machine;
 mod memory;
 mod run;
@@ -38,7 +39,7 @@ use crate::{
 };
 
 const DRAWS_THE_SCREEN: &str = "vde-greeter";
-const REMEMBERS_AT: &str = "/var/lib/vde-dm/last";
+pub const REMEMBERS_AT: &str = "/var/lib/vde-dm/last";
 
 fn main() -> ExitCode {
     tracing_subscriber::fmt()

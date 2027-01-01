@@ -10,6 +10,8 @@ use std::{
     time::Duration,
 };
 
+use vde_config::Settings;
+use vde_greet::{LOOKS_LIKE, look_of};
 use vde_supervisor::{Ended, Supervisor};
 
 use crate::{
@@ -33,6 +35,7 @@ fn done() -> Result<()> {
 
     if env::args().nth(1).as_deref() == Some(SHOWS_THE_LOGIN_SCREEN) {
         door.begins_locked()?;
+        looks_like_the_last_desktop();
 
         return outcome_of(Supervisor::new(parts::of_the_login_screen(&door)?)?.run()?);
     }
@@ -62,6 +65,19 @@ fn done() -> Result<()> {
     }
 
     outcome_of(ended?)
+}
+
+fn looks_like_the_last_desktop() {
+    let Ok(last) = env::var(LOOKS_LIKE) else {
+        return;
+    };
+
+    if let Err(error) = Settings::wears_the_look_in(&look_of(&last), true) {
+        tracing::info!(
+            error = &error as &dyn std::error::Error,
+            "the login screen looks as it did"
+        );
+    }
 }
 
 fn outcome_of(ended: Ended) -> Result<()> {
