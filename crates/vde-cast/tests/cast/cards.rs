@@ -17,6 +17,7 @@ use crate::{
     compositor::{COLUMNS, Card, Compositor, Patch, SIDE, SIZE},
     joins,
     patches::{Arrived, BGRA, LINEAR, Look, PQ, Truth, truths, waits_for_a_picture},
+    until,
 };
 
 const LAYER: &str = "VK_LAYER_KHRONOS_validation";
@@ -182,6 +183,81 @@ fn what_is_filmed_into_dma_bufs_is_read_by_another_program_as_the_light_it_was()
 }
 
 #[test]
+#[ignore = "needs a PipeWire daemon and a GPU with dma-bufs"]
+fn a_film_goes_on_once_another_card_draws_what_is_filmed() {
+    if !is_installed("pipewire") {
+        eprintln!("pipewire is not installed");
+        return;
+    }
+
+    let Some(render) = card() else {
+        eprintln!("there is no card that shares pictures");
+        return;
+    };
+    let lender = Lender::open(Some(render)).unwrap();
+
+    for (pixel, colours) in [(Pixel::Nv12, Colours::FILM), (Pixel::Bgrx, Colours::SRGB)] {
+        let mut layouts = layouts_of(&lender, pixel);
+
+        if !layouts.contains(&DmaBuf::LINEAR) {
+            eprintln!("{pixel:?}: the card offers no linear layout");
+            continue;
+        }
+
+        layouts.sort_by_key(|layout| *layout == DmaBuf::LINEAR);
+
+        let daemon = Daemon::started();
+        let card = Card {
+            render,
+            is_hdr: false,
+        };
+
+        let compositor = Compositor::beside_another_card(daemon.folder(), card);
+        let film = Film::of(&daemon, &compositor, What::Screen);
+        let wanted = Wanted {
+            pixel,
+            colours: Some(colours),
+            takes_it_from_the_gpu: true,
+        };
+        let mut viewer = Consumer::taking_from_the_gpu(daemon.folder(), wanted, &layouts);
+
+        joins(&mut viewer, film.node);
+        sees_more(&mut viewer);
+
+        let before = viewer.told().unwrap().modifier;
+
+        compositor.leaves_it_to_the_other_card();
+        until(&mut viewer, "the other card to draw", |viewer| {
+            viewer.handed();
+            compositor.has_the_other_card_drawn() && viewer.told().is_some()
+        });
+
+        for _ in 0..3 {
+            sees_more(&mut viewer);
+        }
+
+        let after = viewer.told().unwrap();
+
+        assert_eq!(after.pixel, pixel);
+
+        if pixel == Pixel::Bgrx {
+            assert_eq!(after.modifier, Some(DmaBuf::LINEAR));
+        } else {
+            assert_eq!(after.modifier, before);
+        }
+    }
+}
+
+fn sees_more(viewer: &mut Consumer) {
+    let before = viewer.handed_over();
+
+    until(viewer, "another picture", |viewer| {
+        viewer.handed();
+        viewer.handed_over() > before + 2
+    });
+}
+
+#[test]
 #[ignore = "needs a PipeWire daemon, a GPU with dma-bufs and the validation layers"]
 fn the_validation_layers_find_nothing_wrong_with_what_is_filmed_and_read() {
     let run = Command::new(env::current_exe().unwrap())
@@ -228,7 +304,7 @@ fn a_program_of_its_own_reads_what_it_is_handed() {
         takes_it_from_the_gpu: true,
     };
 
-    let mut viewer = Consumer::taking_from_the_gpu(&folder, wanted, layout);
+    let mut viewer = Consumer::taking_from_the_gpu(&folder, wanted, &[layout]);
 
     joins(&mut viewer, node);
 

@@ -43,7 +43,7 @@ use super::{
     heads::{head, managed},
     idle::PowerEvent,
     locking::{Locked, lock_with, shown},
-    timelines,
+    only_card, timelines,
     watcher::watching,
 };
 use crate::shell::{Gpu, Guest};
@@ -316,7 +316,8 @@ fn a_capture_that_is_under_way_fails_once_the_screen_may_not_be_captured() {
     let mut program = desk.enter();
     let mut ours = desk.let_in(Guest::Helper);
 
-    desk.shell.captures_with(Some(7), vec![PLAIN; 2]);
+    desk.shell
+        .knows_the_cards(vec![only_card(7, vec![PLAIN; 2])]);
 
     let sources: ExtOutputImageCaptureSourceManagerV1 = program.global();
     let manager: ExtImageCopyCaptureManagerV1 = program.global();
@@ -382,7 +383,8 @@ fn a_window_is_still_captured_when_only_screens_may_not_be() {
     let mut program = desk.enter();
     let mut other = desk.enter();
 
-    desk.shell.captures_with(Some(7), vec![PLAIN; 2]);
+    desk.shell
+        .knows_the_cards(vec![only_card(7, vec![PLAIN; 2])]);
     program.named(&mut desk, "Notes");
 
     let _list: ExtForeignToplevelListV1 = other.global();

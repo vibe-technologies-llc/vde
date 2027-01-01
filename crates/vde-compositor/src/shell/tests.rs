@@ -7,6 +7,7 @@ mod beating;
 mod blurring;
 mod bounds;
 mod capture;
+mod cards;
 mod clipboard;
 mod colours;
 mod corners;
@@ -109,7 +110,10 @@ use wayland_client::{
     },
 };
 use wayland_protocols::{
-    ext::foreign_toplevel_list::v1::client::ext_foreign_toplevel_handle_v1::ExtForeignToplevelHandleV1,
+    ext::{
+        foreign_toplevel_list::v1::client::ext_foreign_toplevel_handle_v1::ExtForeignToplevelHandleV1,
+        image_copy_capture::v1::client::ext_image_copy_capture_frame_v1::FailureReason,
+    },
     wp::{
         drm_lease::v1::client::wp_drm_lease_connector_v1::WpDrmLeaseConnectorV1,
         fractional_scale::v1::client::{
@@ -139,8 +143,8 @@ use wayland_protocols::{
 use wayland_server::Display;
 
 use super::{
-    Attached, Buffer, Capture, Gpu, Guest, Haste, Look, Piece, Placed, Shell, Shown, Stale,
-    Visitor, Written, buffer::Fence,
+    Attached, Buffer, Capture, Gpu, Guest, Haste, KnownCard, Look, Piece, Placed, Shell, Shown,
+    Stale, Visitor, Written, buffer::Fence,
 };
 
 const PIXEL: [u8; 4] = [1, 2, 3, 4];
@@ -196,6 +200,9 @@ struct Heard {
     older_controlled: [Option<clipboard::OlderControlled>; 2],
     told: Vec<(u32, u64)>,
     is_direct: Vec<bool>,
+    targets: Vec<u64>,
+    constraints: Vec<capture::Constraint>,
+    refusals: Vec<FailureReason>,
     made: Vec<WlBuffer>,
     failed: usize,
     scales: Vec<u32>,
@@ -342,6 +349,15 @@ fn screen(name: &str, factor: f64) -> Shown {
         turned: Turn::Upright,
         stands: None,
         is_main: false,
+    }
+}
+
+fn only_card(device: u64, drawn_on: Vec<Layout>) -> KnownCard {
+    KnownCard {
+        device: Some(device),
+        drawn_on: drawn_on.into(),
+        screens: vec!["DP-1".to_owned()],
+        draws_for_programs: true,
     }
 }
 
@@ -1147,6 +1163,10 @@ impl Dispatch<ZwpLinuxDmabufFeedbackV1, ()> for Heard {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
+        if let zwp_linux_dmabuf_feedback_v1::Event::TrancheTargetDevice { device } = &event {
+            heard.targets.push(capture::number_of(device));
+        }
+
         if let zwp_linux_dmabuf_feedback_v1::Event::TrancheFlags { flags } = &event {
             heard
                 .is_direct

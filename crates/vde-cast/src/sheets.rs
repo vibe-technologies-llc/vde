@@ -11,7 +11,7 @@ use rustix::{
 use vde_core::Size;
 use vde_render::{Lender, Parted, Parting};
 use vde_stream::{Memory, Picture, Plane};
-use vde_wayland::{Cast, Sheet};
+use vde_wayland::{Cast, Depth, Sheet};
 
 use crate::{
     error::{Error, Result},
@@ -26,6 +26,9 @@ pub enum Sheets {
 pub struct Parts {
     parting: Parting,
     onto: Vec<Rc<Parted>>,
+    whole: Size,
+    depth: Depth,
+    written_in: u64,
     written: Sheet,
     seen: Rc<vde_render::Sheet>,
     under_way: Option<UnderWay>,
@@ -77,6 +80,13 @@ impl Sheets {
         }
     }
 
+    pub fn is_laid_anew_for(&mut self, cast: &Cast, lender: &Lender) -> Result<bool> {
+        match self {
+            Self::Straight(_) => Ok(false),
+            Self::InParts(parts) => parts.is_laid_anew_for(cast, lender),
+        }
+    }
+
     pub fn forget_what_is_under_way(&mut self) {
         if let Self::InParts(parts) = self {
             parts.under_way = None;
@@ -97,10 +107,7 @@ impl Parts {
         let modifier = of.modifier.ok_or(Error::NotThere)?;
 
         let parting = lender.parting(whole, format)?;
-        let lent = lender.lend_to_part(whole, looks::lent_in(depth), cast.modifiers(depth))?;
-        let written = cast.sheet_of_the_gpu(&lent).ok_or(Error::NotThere)?;
-
-        let seen = parting.sheet(&lent).map_err(vde_render::Error::from)?;
+        let (written_in, written, seen) = laid(cast, lender, &parting, whole, depth)?;
 
         let onto: Vec<Rc<Parted>> = (0..count)
             .map(|_| lender.lend_in_yuv(of.size, format, &[modifier]))
@@ -114,12 +121,29 @@ impl Parts {
             Self {
                 parting,
                 onto,
+                whole,
+                depth,
+                written_in,
                 written,
                 seen,
                 under_way: None,
             },
             memory,
         ))
+    }
+
+    fn is_laid_anew_for(&mut self, cast: &Cast, lender: &Lender) -> Result<bool> {
+        let taken = cast.modifiers(self.depth);
+        let has_to_be = cast.size() == Some(self.whole)
+            && !taken.contains(&self.written_in)
+            && lender.parts_what_is_written(self.whole, looks::lent_in(self.depth), taken);
+
+        if has_to_be {
+            (self.written_in, self.written, self.seen) =
+                laid(cast, lender, &self.parting, self.whole, self.depth)?;
+        }
+
+        Ok(has_to_be)
     }
 
     fn begin(&mut self, at: usize, shown: Instant) -> Result<Option<(usize, Instant)>> {
@@ -153,6 +177,20 @@ impl Parts {
         self.under_way = None;
         Ok(Some(done))
     }
+}
+
+fn laid(
+    cast: &Cast,
+    lender: &Lender,
+    parting: &Parting,
+    whole: Size,
+    depth: Depth,
+) -> Result<(u64, Sheet, Rc<vde_render::Sheet>)> {
+    let lent = lender.lend_to_part(whole, looks::lent_in(depth), cast.modifiers(depth))?;
+    let written = cast.sheet_of_the_gpu(&lent).ok_or(Error::NotThere)?;
+    let seen = parting.sheet(&lent).map_err(vde_render::Error::from)?;
+
+    Ok((lent.modifier, written, seen))
 }
 
 fn memory_of(parted: &Parted) -> Result<Memory> {

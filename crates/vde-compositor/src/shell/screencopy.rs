@@ -119,7 +119,10 @@ impl Shell {
         raw.buffer(Format::Xrgb8888, width, height, width * BYTES_OF_A_PIXEL);
 
         if raw.version() >= DRAWN_SINCE {
-            if self.can_draw_on(DmaBuf::XRGB8888) {
+            if self
+                .cards
+                .draws_on_whatever_programs_bring(&framed.screen, DmaBuf::XRGB8888)
+            {
                 raw.linux_dmabuf(DmaBuf::XRGB8888, width, height);
             }
 

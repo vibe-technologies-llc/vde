@@ -85,7 +85,7 @@ impl Gpu {
         })
     }
 
-    fn tell(&self, feedback: &ZwpLinuxDmabufFeedbackV1, shown_as_they_are: &[(u32, u64)]) {
+    fn tell(&self, feedback: &ZwpLinuxDmabufFeedbackV1, as_they_are: ShownAsTheyAre<'_>) {
         let device = self.device.to_ne_bytes().to_vec();
         let places_of = |is_meant: &dyn Fn(&Layout) -> bool| -> Vec<u8> {
             (0_u16..)
@@ -96,7 +96,9 @@ impl Gpu {
         };
         let direct = places_of(&|layout| {
             !DmaBuf::is_yuv(layout.format)
-                && shown_as_they_are.contains(&(DmaBuf::opaque(layout.format), layout.modifier))
+                && as_they_are
+                    .layouts
+                    .contains(&(DmaBuf::opaque(layout.format), layout.modifier))
         });
 
         feedback.format_table(
@@ -106,7 +108,9 @@ impl Gpu {
         feedback.main_device(device.clone());
 
         if !direct.is_empty() {
-            feedback.tranche_target_device(device.clone());
+            let shown_by = as_they_are.by.unwrap_or(self.device);
+
+            feedback.tranche_target_device(shown_by.to_ne_bytes().to_vec());
             feedback.tranche_flags(TrancheFlags::Scanout);
             feedback.tranche_formats(direct);
             feedback.tranche_done();
@@ -118,6 +122,12 @@ impl Gpu {
         feedback.tranche_done();
         feedback.done();
     }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct ShownAsTheyAre<'a> {
+    by: Option<u64>,
+    layouts: &'a [(u32, u64)],
 }
 
 #[derive(Debug)]
@@ -206,7 +216,7 @@ fn found_wrong_in_yuv(
 impl Parts {
     fn assembled(
         self,
-        layouts: &[Layout],
+        is_offered: impl Fn(&Layout) -> bool,
         size: Size,
         format: u32,
     ) -> Result<(DmaBuf, Vec<Counted>), (Fault, &'static str)> {
@@ -223,11 +233,13 @@ impl Parts {
         }
 
         let modifier = first.modifier;
-        let is_known = layouts
-            .iter()
-            .any(|known| (known.format, known.modifier, known.planes) == (format, modifier, count));
+        let layout = Layout {
+            format,
+            modifier,
+            planes: count,
+        };
 
-        if !is_known {
+        if !is_offered(&layout) {
             return Err((Fault::InvalidFormat, "the format was not offered"));
         }
 
@@ -353,7 +365,7 @@ impl Dispatch<ZwpLinuxDmabufV1, Arc<Gpu>> for Shell {
             zwp_linux_dmabuf_v1::Request::GetDefaultFeedback { id } => {
                 let raw = data.init(id, ());
 
-                gpu.tell(&raw, &[]);
+                gpu.tell(&raw, ShownAsTheyAre::default());
                 shell.advised.push(Advised {
                     surface: None,
                     raw,
@@ -429,7 +441,7 @@ impl Shell {
         self.advise(|known| known == surface || Some(known) == before);
     }
 
-    fn shown_as_it_is(&self, surface: Option<SurfaceId>) -> &[(u32, u64)] {
+    fn shown_as_it_is<'a>(&'a self, surface: Option<SurfaceId>) -> ShownAsTheyAre<'a> {
         let on = |known: &HashMap<String, SurfaceId>| {
             known
                 .iter()
@@ -437,14 +449,20 @@ impl Shell {
                 .map(|(screen, _)| screen.clone())
         };
 
+        let shown = |screen: String, known: &'a HashMap<String, Vec<(u32, u64)>>| {
+            Some(ShownAsTheyAre {
+                by: self.cards.device_of(&screen),
+                layouts: known.get(&screen)?,
+            })
+        };
+
         on(&self.filling)
-            .and_then(|screen| self.shown_as_they_are.get(&screen))
-            .or_else(|| self.shown_above.get(&on(&self.raised)?))
-            .map(Vec::as_slice)
+            .and_then(|screen| shown(screen, &self.shown_as_they_are))
+            .or_else(|| shown(on(&self.raised)?, &self.shown_above))
             .unwrap_or_default()
     }
 
-    fn advise(&self, is_meant: impl Fn(SurfaceId) -> bool) {
+    pub(super) fn advise(&self, is_meant: impl Fn(SurfaceId) -> bool) {
         for Advised { surface, raw, gpu } in &self.advised {
             if surface.is_some_and(&is_meant) {
                 gpu.tell(raw, self.shown_as_it_is(*surface));
@@ -515,7 +533,11 @@ impl Shell {
             },
         );
         let made = if is_plain {
-            parts.assembled(&gpu.layouts, size, format)
+            parts.assembled(
+                |layout| gpu.layouts.contains(layout) || self.cards.were_ever_named(layout),
+                size,
+                format,
+            )
         } else {
             Err((
                 Fault::InvalidWlBuffer,

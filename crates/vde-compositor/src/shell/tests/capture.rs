@@ -36,7 +36,7 @@ use wayland_protocols_wlr::screencopy::v1::client::{
     zwlr_screencopy_manager_v1::ZwlrScreencopyManagerV1,
 };
 
-use super::{Desk, Heard, PLAIN, Program, screen, watcher::watching};
+use super::{Desk, Heard, PLAIN, Program, only_card, screen, watcher::watching};
 use crate::shell::{Guest, Shown, Subject};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -61,8 +61,51 @@ pub enum Taken {
     Ready,
     Failed,
     Offered(u32, u32, u32),
+    OfferedDrawn(u32),
     Window(String),
     Closed,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Constraint {
+    Size(u32, u32),
+    InMemory(Format),
+    Device(u64),
+    Drawable(u32, Vec<u64>),
+    Done,
+}
+
+impl Constraint {
+    fn of(event: &ext_image_copy_capture_session_v1::Event) -> Option<Self> {
+        use ext_image_copy_capture_session_v1::Event;
+
+        Some(match event {
+            Event::BufferSize { width, height } => Self::Size(*width, *height),
+
+            Event::ShmFormat {
+                format: WEnum::Value(format),
+            } => Self::InMemory(*format),
+
+            Event::DmabufDevice { device } => Self::Device(number_of(device)),
+
+            Event::DmabufFormat { format, modifiers } => Self::Drawable(
+                *format,
+                modifiers
+                    .as_chunks()
+                    .0
+                    .iter()
+                    .map(|one| u64::from_ne_bytes(*one))
+                    .collect(),
+            ),
+
+            Event::Done => Self::Done,
+            _ => return None,
+        })
+    }
+}
+
+pub fn number_of(bytes: &[u8]) -> u64 {
+    u64::from_ne_bytes(bytes.try_into().unwrap())
 }
 
 impl Dispatch<ExtImageCopyCaptureSessionV1, ()> for Heard {
@@ -76,6 +119,7 @@ impl Dispatch<ExtImageCopyCaptureSessionV1, ()> for Heard {
     ) {
         use ext_image_copy_capture_session_v1::Event;
 
+        heard.constraints.extend(Constraint::of(&event));
         heard.taken.extend(match event {
             Event::BufferSize { width, height } => Some(Taken::Size(width, height)),
 
@@ -173,7 +217,12 @@ impl Dispatch<ExtImageCopyCaptureFrameV1, ()> for Heard {
             }
 
             ext_image_copy_capture_frame_v1::Event::Ready => Some(Taken::Ready),
-            ext_image_copy_capture_frame_v1::Event::Failed { .. } => Some(Taken::Failed),
+
+            ext_image_copy_capture_frame_v1::Event::Failed { reason } => {
+                heard.refusals.extend(reason.into_result());
+                Some(Taken::Failed)
+            }
+
             _ => None,
         });
     }
@@ -197,6 +246,8 @@ impl Dispatch<ZwlrScreencopyFrameV1, ()> for Heard {
                 stride,
                 ..
             } => Some(Taken::Offered(width, height, stride)),
+
+            Event::LinuxDmabuf { format, .. } => Some(Taken::OfferedDrawn(format)),
 
             Event::Damage {
                 x,
@@ -325,7 +376,8 @@ fn a_screen_is_captured_at_once_and_then_only_when_it_changed() {
 
     let mut program = desk.enter();
 
-    desk.shell.captures_with(Some(7), vec![PLAIN; 2]);
+    desk.shell
+        .knows_the_cards(vec![only_card(7, vec![PLAIN; 2])]);
 
     let session = program.session_of_the_screen();
 
@@ -746,7 +798,7 @@ fn formats_offered_include_ten_bit_and_offer_half_floats_only_with_film_colours(
     .map(|format| Layout { format, ..PLAIN })
     .to_vec();
 
-    desk.shell.captures_with(Some(7), layouts);
+    desk.shell.knows_the_cards(vec![only_card(7, layouts)]);
 
     let mut plain = desk.enter();
 
@@ -1923,7 +1975,10 @@ mod lent {
         Taken,
         drawn::{TURNS, corners_of, take_what_is_marked, turned_desk},
     };
-    use crate::{captures::Captures, shell::Gpu};
+    use crate::{
+        captures::Captures,
+        shell::{Gpu, tests::only_card},
+    };
 
     #[test]
     #[ignore = "needs a GPU"]
@@ -1951,10 +2006,10 @@ mod lent {
 
             desk.shell
                 .draws_with(Gpu::new(device, layouts.clone()).unwrap(), None);
-            desk.shell.captures_with(
-                Some(rustix::fs::makedev(node.major, node.minor)),
+            desk.shell.knows_the_cards(vec![only_card(
+                rustix::fs::makedev(node.major, node.minor),
                 layouts.clone(),
-            );
+            )]);
 
             let mut program = desk.enter();
 

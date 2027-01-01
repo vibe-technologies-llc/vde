@@ -37,9 +37,9 @@ use crate::{
     screen::best_mode,
     shapes::Shaped,
     shell::{
-        Attached, Beat, Behind, Buffer, Drawn, Fill, Gpu, Haste, Head, HeadMode, HeadShown, Laid,
-        Look, Piece, Placed, Plate, Pointer, PointerLook, Rows, Shape, Shell, Stale, Subject,
-        SurfaceId, View, Written,
+        Attached, Beat, Behind, Buffer, Drawn, Fill, Gpu, Haste, Head, HeadMode, HeadShown,
+        KnownCard, Laid, Look, Piece, Placed, Plate, Pointer, PointerLook, Rows, Shape, Shell,
+        Stale, Subject, SurfaceId, View, Written,
     },
     stage::Stage,
     titles::{Titles, cut_of},
@@ -919,14 +919,23 @@ impl Graphics {
             .map_err(|source| Error::Formats { source })
     }
 
-    pub fn takes_pictures_with(&self) -> (Option<u64>, Vec<Layout>) {
+    pub fn as_a_card(&self, draws_for_programs: bool) -> KnownCard {
         let adapter = self.renderer.adapter();
         let device = adapter
             .render
             .or(adapter.card)
             .map(|device: DeviceNumber| makedev(device.major, device.minor));
 
-        (device, self.renderer.layouts_to_draw_on())
+        KnownCard {
+            device,
+            drawn_on: self.renderer.layouts_to_draw_on().into(),
+            screens: self
+                .monitors
+                .iter()
+                .map(|monitor| monitor.name().to_owned())
+                .collect(),
+            draws_for_programs,
+        }
     }
 
     pub fn taking(&self) -> impl Iterator<Item = BorrowedFd<'_>> {

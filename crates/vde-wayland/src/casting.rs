@@ -714,6 +714,7 @@ impl Dispatch<ExtImageCopyCaptureSessionV1, ()> for Heard {
             ext_image_copy_capture_session_v1::Event::BufferSize { width, height } => {
                 heard.modifiers.clear();
                 heard.in_memory.clear();
+                heard.device = None;
                 heard.size = i32::try_from(width)
                     .ok()
                     .zip(i32::try_from(height).ok())

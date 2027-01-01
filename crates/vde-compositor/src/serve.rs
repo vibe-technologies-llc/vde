@@ -867,11 +867,7 @@ impl Server {
     }
 
     fn offer_the_gpu(&mut self) -> Result<()> {
-        let cards = self
-            .graphics
-            .iter()
-            .map(|graphics| (graphics.id, graphics.monitors.len()));
-        let chosen = card_to_draw_with(cards, self.offers);
+        let chosen = self.card_of_programs();
 
         let Some(graphics) = self
             .graphics
@@ -889,16 +885,34 @@ impl Server {
             None
         });
 
-        let (device, layouts) = graphics.takes_pictures_with();
-
         if let Some(gpu) = graphics.offered()? {
             self.wayland.shell.draws_with(gpu, timelines);
         }
 
-        self.wayland.shell.captures_with(device, layouts);
         self.offers = Some(offers);
+        self.tell_the_cards();
 
         Ok(())
+    }
+
+    fn card_of_programs(&self) -> Option<DeviceId> {
+        let cards = self
+            .graphics
+            .iter()
+            .map(|graphics| (graphics.id, graphics.monitors.len()));
+
+        card_to_draw_with(cards, self.offers)
+    }
+
+    fn tell_the_cards(&mut self) {
+        let of_programs = self.card_of_programs();
+        let cards = self
+            .graphics
+            .iter()
+            .map(|graphics| graphics.as_a_card(Some(graphics.id) == of_programs))
+            .collect();
+
+        self.wayland.shell.knows_the_cards(cards);
     }
 
     fn offer_the_gpu_that_is_left(&mut self) {
@@ -943,6 +957,7 @@ impl Server {
 
     fn tell_screens(&mut self) {
         self.set_the_stages();
+        self.tell_the_cards();
 
         let (repeating, on_their_own): (Vec<_>, Vec<_>) = self
             .graphics

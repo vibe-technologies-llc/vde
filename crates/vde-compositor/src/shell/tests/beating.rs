@@ -18,7 +18,7 @@ use wayland_protocols_wlr::output_power_management::v1::client::{
     zwlr_output_power_v1::{Mode, ZwlrOutputPowerV1},
 };
 
-use super::{Desk, Pane, Program, capture::take_what_is_due, screen};
+use super::{Desk, Pane, Program, capture::take_what_is_due, only_card, screen};
 use crate::shell::{Haste, Shown, Subject};
 
 const fn ms(count: u64) -> Duration {
@@ -238,7 +238,7 @@ struct Film {
 
 impl Film {
     fn of_the_first_window(desk: &mut Desk, size: (i32, i32)) -> Self {
-        desk.shell.captures_with(Some(7), Vec::new());
+        desk.shell.knows_the_cards(vec![only_card(7, Vec::new())]);
 
         let mut program = desk.enter();
 

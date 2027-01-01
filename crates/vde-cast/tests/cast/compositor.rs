@@ -45,7 +45,7 @@ use wayland_protocols::{
             },
         },
         image_copy_capture::v1::server::{
-            ext_image_copy_capture_frame_v1::{self, ExtImageCopyCaptureFrameV1},
+            ext_image_copy_capture_frame_v1::{self, ExtImageCopyCaptureFrameV1, FailureReason},
             ext_image_copy_capture_manager_v1::{self, ExtImageCopyCaptureManagerV1},
             ext_image_copy_capture_session_v1::{self, ExtImageCopyCaptureSessionV1},
         },
@@ -144,7 +144,14 @@ pub struct Card {
 pub struct Compositor {
     socket: PathBuf,
     is_over: Arc<AtomicBool>,
+    other_card: Arc<OtherCard>,
     thread: Option<JoinHandle<()>>,
+}
+
+#[derive(Default)]
+struct OtherCard {
+    takes_over: AtomicBool,
+    has_drawn: AtomicBool,
 }
 
 impl Compositor {
@@ -156,17 +163,32 @@ impl Compositor {
         Self::served(folder, false, Some(card))
     }
 
+    pub fn beside_another_card(folder: &Path, card: Card) -> Self {
+        Self::served(folder, true, Some(card))
+    }
+
+    pub fn leaves_it_to_the_other_card(&self) {
+        self.other_card.takes_over.store(true, Ordering::Relaxed);
+    }
+
+    pub fn has_the_other_card_drawn(&self) -> bool {
+        self.other_card.has_drawn.load(Ordering::Relaxed)
+    }
+
     fn served(folder: &Path, changes: bool, card: Option<Card>) -> Self {
         let socket = folder.join("wayland-0");
         let listening = ListeningSocket::bind_absolute(socket.clone()).unwrap();
         let is_over = Arc::new(AtomicBool::new(false));
         let stops = Arc::clone(&is_over);
+        let other_card = Arc::<OtherCard>::default();
+        let other = Arc::clone(&other_card);
 
-        let thread = thread::spawn(move || serve(&listening, &stops, changes, card));
+        let thread = thread::spawn(move || serve(&listening, &stops, &other, changes, card));
 
         Self {
             socket,
             is_over,
+            other_card,
             thread: Some(thread),
         }
     }
@@ -189,6 +211,8 @@ impl Drop for Compositor {
 }
 
 struct Session {
+    raw: ExtImageCopyCaptureSessionV1,
+    has_floats: bool,
     is_of_a_window: bool,
     display: Display,
     canvas: Option<((Depth, bool), Canvas)>,
@@ -234,8 +258,9 @@ struct Lending {
     device: u64,
     layouts: Vec<(u32, Vec<u64>)>,
     params: HashMap<u32, Given>,
-    papers: HashMap<u32, (Rc<Paper>, Depth)>,
+    papers: HashMap<u32, (Rc<Paper>, Depth, u64)>,
     numbered: u32,
+    has_gone_over: bool,
 }
 
 impl Lending {
@@ -260,7 +285,23 @@ impl Lending {
             params: HashMap::new(),
             papers: HashMap::new(),
             numbered: 0,
+            has_gone_over: false,
         }
+    }
+
+    fn goes_over_to_the_other_card(&mut self) {
+        self.device += 1;
+        self.has_gone_over = true;
+
+        for (_, modifiers) in &mut self.layouts {
+            modifiers.retain(|modifier| *modifier == DmaBuf::LINEAR);
+        }
+    }
+
+    fn draws_on(&self, modifier: u64) -> bool {
+        self.layouts
+            .iter()
+            .any(|(_, modifiers)| modifiers.contains(&modifier))
     }
 
     fn told_to(&self, session: &ExtImageCopyCaptureSessionV1, has_floats: bool) {
@@ -285,10 +326,17 @@ struct State {
     numbered: u32,
     changes: bool,
     lending: Option<Lending>,
+    other_card: Arc<OtherCard>,
     is_hdr: bool,
 }
 
-fn serve(listening: &ListeningSocket, is_over: &AtomicBool, changes: bool, card: Option<Card>) {
+fn serve(
+    listening: &ListeningSocket,
+    is_over: &AtomicBool,
+    other_card: &Arc<OtherCard>,
+    changes: bool,
+    card: Option<Card>,
+) {
     let mut display = wayland_server::Display::<State>::new().unwrap();
 
     let handle = display.handle();
@@ -308,6 +356,7 @@ fn serve(listening: &ListeningSocket, is_over: &AtomicBool, changes: bool, card:
         numbered: 0,
         changes,
         lending: card.map(Lending::of),
+        other_card: Arc::clone(other_card),
         is_hdr: card.is_none_or(|card| card.is_hdr),
     };
 
@@ -329,6 +378,10 @@ fn serve(listening: &ListeningSocket, is_over: &AtomicBool, changes: bool, card:
                 .handle()
                 .insert_client(stream, Arc::new(()))
                 .unwrap();
+        }
+
+        if other_card.takes_over.swap(false, Ordering::Relaxed) {
+            state.goes_over_to_the_other_card();
         }
 
         display.dispatch_clients(&mut state).unwrap();
@@ -434,6 +487,18 @@ pub fn half_of(value: f64) -> u16 {
 }
 
 impl State {
+    fn goes_over_to_the_other_card(&mut self) {
+        let Some(lending) = &mut self.lending else {
+            return;
+        };
+
+        lending.goes_over_to_the_other_card();
+
+        for session in self.sessions.values() {
+            announced(&session.raw, session.has_floats, Some(lending));
+        }
+    }
+
     fn take(&mut self, frame: &ExtImageCopyCaptureFrameV1, of: u32) {
         let Some(buffer) = self.attached.remove(&frame.id().protocol_id()) else {
             return;
@@ -442,6 +507,17 @@ impl State {
             return;
         };
 
+        let is_refused = buffer.data::<Lent>().is_some_and(|lent| {
+            let lending = self.lending.as_ref().unwrap();
+
+            !lending.draws_on(lending.papers[&lent.number].2)
+        });
+
+        if is_refused {
+            frame.failed(FailureReason::BufferConstraints);
+            return;
+        }
+
         if session.has_pictures_taken && !self.changes {
             return;
         }
@@ -449,7 +525,7 @@ impl State {
         session.has_pictures_taken = true;
 
         let lent = buffer.data::<Lent>().map(|lent| {
-            let (paper, depth) = &self.lending.as_ref().unwrap().papers[&lent.number];
+            let (paper, depth, _) = &self.lending.as_ref().unwrap().papers[&lent.number];
 
             (Rc::clone(paper), *depth)
         });
@@ -492,6 +568,14 @@ impl State {
             let drawn = canvas.draw_onto(scene, &paper).unwrap();
 
             wait_for(Some(&drawn.expect("the card tells when it has drawn")));
+
+            if self
+                .lending
+                .as_ref()
+                .is_some_and(|lending| lending.has_gone_over)
+            {
+                self.other_card.has_drawn.store(true, Ordering::Relaxed);
+            }
         } else {
             let drawn = canvas.draw_to_read(scene).unwrap();
 
@@ -718,19 +802,20 @@ impl Dispatch<ExtImageCopyCaptureManagerV1, ()> for State {
             let number = state.numbered;
             let is_of_a_window = source.data::<Kind>().unwrap().is_of_a_window;
 
+            let session = data.init(session, number);
+
+            announced(&session, false, state.lending.as_ref());
             state.sessions.insert(
                 number,
                 Session {
+                    raw: session,
+                    has_floats: false,
                     is_of_a_window,
                     display: Display::SRGB,
                     canvas: None,
                     has_pictures_taken: false,
                 },
             );
-
-            let session = data.init(session, number);
-
-            announced(&session, false, state.lending.as_ref());
         }
     }
 }
@@ -805,6 +890,10 @@ impl Dispatch<VdeFilmColoursV1, ()> for State {
             );
             colour.done();
             announced(&session, true, state.lending.as_ref());
+
+            if let Some(known) = state.sessions.get_mut(&number) {
+                known.has_floats = true;
+            }
         }
     }
 }
@@ -998,7 +1087,9 @@ impl Dispatch<ZwpLinuxBufferParamsV1, Params> for State {
                 };
                 let paper = state.renderer.paper(&memory).unwrap();
 
-                lending.papers.insert(params.number, (paper, depth));
+                lending
+                    .papers
+                    .insert(params.number, (paper, depth, modifier));
                 data.init(
                     buffer_id,
                     Lent {

@@ -256,12 +256,15 @@ impl Consumer {
     }
 
     #[must_use]
-    pub fn taking_from_the_gpu(folder: &Path, wanted: Wanted, modifier: u64) -> Self {
+    pub fn taking_from_the_gpu(folder: &Path, wanted: Wanted, modifiers: &[u64]) -> Self {
         const HEADER_BYTES: i32 = 32;
+
+        let preferred_first: Vec<u64> =
+            modifiers.iter().take(1).chain(modifiers).copied().collect();
 
         Self::greeted_asking(
             Connection::over(socket_in(folder)),
-            vec![format_in(wanted, Some(&[modifier, modifier]))],
+            vec![format_in(wanted, Some(&preferred_first))],
             vec![(said::HEADER, HEADER_BYTES)],
         )
     }

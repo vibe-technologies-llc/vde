@@ -1,4 +1,4 @@
-use std::{collections::HashSet, time::Duration};
+use std::{collections::HashSet, sync::Arc, time::Duration};
 
 use vde_color::{Described, Display, Primaries, Signal};
 use vde_core::{DmaBuf, Layout, Point, Rect, Size, Turn};
@@ -130,6 +130,13 @@ struct ScreenLight {
     primaries: [(i32, i32); 4],
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Constraints {
+    size: Size,
+    device: Option<u64>,
+    layouts: Arc<[Layout]>,
+}
+
 #[derive(Debug)]
 struct Session {
     number: u64,
@@ -144,7 +151,7 @@ struct Session {
     awaits_leave: bool,
     has_the_pointer: bool,
     has_a_frame: bool,
-    told: Option<Size>,
+    told: Option<Constraints>,
     seen: Option<(Version, Display)>,
     pictures: u32,
     waits_for_a_change: bool,
@@ -183,8 +190,6 @@ pub struct Captures {
     pub(super) paced: Option<Duration>,
     pub(super) awaited: Vec<(ZwlrScreencopyFrameV1, Framed)>,
     older: Vec<OlderFilm>,
-    device: Option<u64>,
-    layouts: Vec<Layout>,
     sessions: Vec<Session>,
     pointings: Vec<Pointing>,
     looks: Vec<(String, PointerLook)>,
@@ -381,8 +386,12 @@ impl ScreenLight {
 }
 
 impl Session {
-    fn tell(&self, captures: (Option<u64>, &[Layout]), size: Size) {
-        let (device, layouts) = captures;
+    fn tell(&self, constraints: &Constraints) {
+        let Constraints {
+            size,
+            device,
+            layouts,
+        } = constraints;
         let shm_formats: &[Format] = if self.offers_floats {
             &[
                 Format::Xrgb8888,
@@ -444,9 +453,14 @@ impl Session {
 }
 
 impl Shell {
-    pub fn captures_with(&mut self, device: Option<u64>, layouts: Vec<Layout>) {
-        self.captures.device = device;
-        self.captures.layouts = layouts;
+    fn constraints_of(&self, view: &View) -> Constraints {
+        let card = self.cards.of(&view.screen);
+
+        Constraints {
+            size: view.area.size,
+            device: card.and_then(|card| card.device),
+            layouts: card.map_or_else(Arc::default, |card| Arc::clone(&card.drawn_on)),
+        }
     }
 
     fn may_capture(&self, client: &Client, source: &Source) -> bool {
@@ -529,15 +543,6 @@ impl Shell {
 
         self.count_the_films();
         self.look_who_is_seen();
-    }
-
-    pub(super) fn can_draw_on(&self, format: u32) -> bool {
-        self.captures.device.is_some()
-            && self
-                .captures
-                .layouts
-                .iter()
-                .any(|layout| layout.format == format)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -662,14 +667,16 @@ impl Shell {
             let format_fits = match &waiting.buffer {
                 Buffer::Written(shm) => shm.depth() != Depth::Half || waiting.offers_floats,
 
-                Buffer::Drawn(drawn) => match Depth::of_code(drawn.memory.format) {
-                    Some(Depth::Half) => {
-                        waiting.offers_floats && self.can_draw_on(drawn.memory.format)
-                    }
+                Buffer::Drawn(drawn) => {
+                    let is_offered = match Depth::of_code(drawn.memory.format) {
+                        Some(Depth::Half) => waiting.offers_floats,
+                        Some(Depth::Eight | Depth::Ten) => true,
+                        None => false,
+                    };
+                    let card = self.cards.of(screen);
 
-                    Some(Depth::Eight | Depth::Ten) => self.can_draw_on(drawn.memory.format),
-                    None => false,
-                },
+                    is_offered && card.is_some_and(|card| card.draws_on(&drawn.memory))
+                }
             };
 
             let turn = self.turn_of_the_picture(&waiting.asks, &view.screen);
@@ -791,22 +798,26 @@ impl Shell {
 
             let found = self
                 .view_for(&source, session.is_of_the_pointer)
-                .map(|view| (view.area.size, self.light_of_screen(&view.screen)));
-            let told = (self.captures.device, self.captures.layouts.as_slice());
+                .map(|view| {
+                    (
+                        self.constraints_of(&view),
+                        self.light_of_screen(&view.screen),
+                    )
+                });
             let session = &self.captures.sessions[at];
 
             match found {
-                Some((size, light)) => {
+                Some((constraints, light)) => {
                     let light_changed = session.told_light != Some(light);
-                    let size_changed = session.told != Some(size);
+                    let constraints_changed = session.told.as_ref() != Some(&constraints);
                     let floats_changed = session.offers_floats && !session.told_floats;
 
                     if light_changed && let Some(coloured) = &session.coloured {
                         light.tell(coloured);
                     }
 
-                    if size_changed || floats_changed {
-                        session.tell(told, size);
+                    if constraints_changed || floats_changed {
+                        session.tell(&constraints);
                     }
 
                     let session = &mut self.captures.sessions[at];
@@ -815,8 +826,8 @@ impl Shell {
                         session.told_light = Some(light);
                     }
 
-                    if size_changed || floats_changed {
-                        session.told = Some(size);
+                    if constraints_changed || floats_changed {
+                        session.told = Some(constraints);
                         session.told_floats = session.offers_floats;
                         session.seen = None;
                     }
@@ -1049,24 +1060,24 @@ impl Shell {
         has_the_pointer: bool,
     ) {
         let number = self.next_number();
-        let size = source
+        let constraints = source
             .as_ref()
             .and_then(|source| self.view_for(source, is_of_the_pointer))
-            .map(|view| view.area.size);
+            .map(|view| self.constraints_of(&view));
 
         let session = Session {
             number,
-            source: source.filter(|_| size.is_some()),
+            source: source.filter(|_| constraints.is_some()),
             is_of_the_pointer,
             colours: Display::SRGB,
             coloured: None,
             offers_floats: false,
             told_floats: false,
             told_light: None,
-            awaits_leave: awaits_leave && size.is_some(),
+            awaits_leave: awaits_leave && constraints.is_some(),
             has_the_pointer,
             has_a_frame: false,
-            told: size.filter(|_| !awaits_leave),
+            told: constraints.clone().filter(|_| !awaits_leave),
             seen: None,
             pictures: 0,
             waits_for_a_change: false,
@@ -1074,9 +1085,9 @@ impl Shell {
             raw,
         };
 
-        match size {
+        match &constraints {
             Some(_) if awaits_leave => {}
-            Some(size) => session.tell((self.captures.device, &self.captures.layouts), size),
+            Some(constraints) => session.tell(constraints),
             None => session.raw.stopped(),
         }
 

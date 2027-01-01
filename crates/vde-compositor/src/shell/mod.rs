@@ -7,6 +7,7 @@ mod beating;
 mod blurring;
 mod buffer;
 mod capture;
+mod cards;
 mod carried;
 mod clipboard;
 mod colours;
@@ -208,6 +209,7 @@ use self::{
     asking::Asking,
     blurring::Panes,
     capture::Captures,
+    cards::Cards,
     clipboard::Clipboard,
     colours::Preferring,
     corners::AtTheCorners,
@@ -267,6 +269,7 @@ pub use self::{
     blurring::Behind,
     buffer::{Attached, Buffer, Fence, Lending},
     capture::{Capture, PointerLook, Subject, View},
+    cards::KnownCard,
     drawn::{Drawn, Gpu},
     filling::Stale,
     frames::{Bars, Frame, Order, Piece, Round},
@@ -393,6 +396,7 @@ pub struct Shell {
     popups: Vec<Popup>,
     clicked: Option<SurfaceId>,
     captures: Captures,
+    cards: Cards,
     listeners: Vec<Listener>,
     foreign_managers: Vec<ForeignManager>,
     parts: Vec<ShellPart>,
@@ -606,6 +610,7 @@ impl Shell {
             popups: Vec::new(),
             clicked: None,
             captures: Captures::default(),
+            cards: Cards::default(),
             listeners: Vec::new(),
             foreign_managers: Vec::new(),
             parts: Vec::new(),

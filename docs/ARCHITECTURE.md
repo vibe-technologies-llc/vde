@@ -1265,8 +1265,9 @@ same, so that who hangs or leaves stops no film, and who joins beside one that h
 looking, the slowest sets the pace of all, as the graph waits for each of them. Nothing wakes the film when who looks is done,
 so it looks every three milliseconds while a picture waits.
 
-**A film goes on in the same node** when the light or the size changes (`crates/vde-cast/src/negotiation.rs`). A change of size is
-offered anew whatever was agreed on. A change of light is offered anew to one agreed on in P3 or sRGB only when a better look has
+**A film goes on in the same node** when the light, the size or the card that draws it changes (`crates/vde-cast/src/negotiation.rs`). A change of size is
+offered anew whatever was agreed on. Another card is offered anew where it changes the layouts of the look agreed on. Those of a film in YUV stay, and only the sheet the
+compositor writes is laid out anew. A change of light is offered anew to one agreed on in P3 or sRGB only when a better look has
 come, and never to one in PQ, P010 too, or linear half floats, which hold any light: only the nits and what the compositor writes follow.
 A film in YUV is no better look to who has agreed on RGB. The
 look agreed on stays in every new list at its place in the order, so that who can take nothing else goes on. PipeWire reaches an
@@ -1739,8 +1740,16 @@ allows no import of any other, and where every card reads it, or the window lies
   copied for the card of that screen as long as the capture waits or the session runs, also where none of its screens shows it. Such a picture
   waits for the copies that are on their way, and goes on without one that cannot be had. A film of a screen shows what the screen shows, waits
   for nothing and has another picture once a copy is there. Drawing the capture with the card that reads the window would not do: the memory it goes
-  into is made for one card, and a window and its dialogs may be drawn by several. Programs are told the layouts of one card only, so a
-  capture into memory that the card of the screen cannot draw on fails (`LayoutNotDrawnOn`), before Vulkan is asked about it.
+  into is made for one card, and a window and its dialogs may be drawn by several.
+- **Who films is told the card that draws the pictures** (`shell/cards.rs`): a session names the device and the layouts of the card its screen hangs on, for a
+  window that of the screen its middle lies on, and is told them anew once that is another card, as it is a new size. Memory laid out otherwise is refused with
+  `buffer_constraints`, a picture that was already asked for too. `linux-dmabuf` takes every layout a session ever named beside those programs are told, so that memory
+  made a moment too late cuts nobody off. The older protocol names no device and no layouts. So it offers memory of the card only where that draws on every layout the
+  programs' card does, and shared memory always. `vde-cast` keeps the GPU it opened first and lends in what both cards share, else it goes on in shared memory, and a film in YUV
+  in RGB.
+- **A program is not told the layouts of the card whose screen its window lies on**, as what both reach is rows and lies in main memory where the cards cannot reach into each
+  other's: an RX 9070 XT draws once over a whole 4K picture in 0.3 ms in a layout of its own, in 0.4 ms in rows and in 1.6 ms in rows in main memory (tried without a second card), and each
+  further layer costs as much again, where the copy takes 1.2 ms once and only for the rows that changed. What fills a screen of another card is told what the plane there takes, with that card as the target.
 - A window has five copies at most. When all are still being read, the commit goes on without one, and the other card keeps
   what it showed until one is free.
 - **Where the other card cannot take the memory, or none can be lent, the copy goes through the processor**, as a picture written into

@@ -244,6 +244,8 @@ impl Film {
             return Ok(());
         }
 
+        self.follows_the_card()?;
+
         let agreed = self.agreed_on();
         let held = self.negotiation.held(agreed);
         let offer = offer_of(
@@ -264,6 +266,25 @@ impl Film {
             }
 
             self.source.offer(self.negotiation.offered().clone())?;
+        }
+
+        Ok(())
+    }
+
+    fn follows_the_card(&mut self) -> Result<()> {
+        let Some(lender) = &self.lender else {
+            return Ok(());
+        };
+
+        match self.sheets.is_laid_anew_for(&self.cast, lender) {
+            Ok(true) => self.under_way = None,
+            Ok(false) => {}
+
+            Err(error) => {
+                eprintln!("vde-cast: pictures are not made into films: {error}");
+                self.forget_the_sheets();
+                self.does_without_films()?;
+            }
         }
 
         Ok(())
