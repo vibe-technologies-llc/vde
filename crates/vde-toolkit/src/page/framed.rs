@@ -174,10 +174,13 @@ impl<M: Clone> Pen<'_, '_, M> {
     fn widths_of_the_aside(&self, chosen: Option<f32>, width: f32) -> (f32, f32, f32) {
         const NARROWEST_ASIDE: f32 = 160.0;
         const WIDEST_ASIDE: f32 = 420.0;
+        const USUAL_LETTERS: f32 = 17.0;
+        const GROWS_TO: f32 = 1.3;
         const USUAL_SHARE: f32 = 0.36;
         const WIDEST_SHARE: f32 = 0.5;
 
-        let usual = self.on.of(ASIDE_OF_THE_FRAME).min(width * USUAL_SHARE);
+        let grows = (self.on.measure.plain.height / self.on.of(USUAL_LETTERS)).clamp(1.0, GROWS_TO);
+        let usual = (self.on.of(ASIDE_OF_THE_FRAME) * grows).min(width * USUAL_SHARE);
         let least = self.on.of(NARROWEST_ASIDE).min(usual).round();
         let most = self
             .on

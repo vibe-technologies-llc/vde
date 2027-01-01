@@ -179,7 +179,9 @@ impl Panel {
         const WIDE: f32 = 112.0;
         const TALL: f32 = 72.0;
         const SIDE: f32 = 32.0;
+        const TWO_LINES: f32 = 36.0;
 
+        let larger = (self.settings.text.share() as f32 - 1.0).max(0.0);
         let saved = &self.settings.panel.parts;
         let carried = self
             .arranging
@@ -201,7 +203,7 @@ impl Panel {
         Element::Many(Many {
             count: off.len(),
             wide: Some(WIDE),
-            tall: TALL,
+            tall: TALL + TWO_LINES * larger,
             is_a_table: false,
             picks: None,
             made: Rc::new(move |place| {

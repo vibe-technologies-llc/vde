@@ -135,6 +135,13 @@ Arranged windows cast no shadow, as none lies over another. The one that is type
 3 along its top where there are no gaps, or by its name on 19 % of `accent`. The others are seen by 86 %, or 80 % without gaps. One alone has
 no gap, corner, line or mark. The line between two that is pointed at or held is 4 wide, in `accent`.
 
+A line is as high as its letters need, never less than the number given for it: `Measure::of` follows the scale of the window, not the size of the text, so what
+holds words takes its height from `Measure::letters` or is a least height (`Area::least`). The clipboard history and the emoji grow with the text
+up to 1.5, quick settings and a sidebar nobody resized up to 1.3. What scrolls is cut off inside the round corners of its card, never over them.
+
+Nothing is pushed off the taskbar. Names of apps make room first, then their tiles, then their icons go from 40 down to 16. On an upright one a clock that is too wide
+goes on in the next line, on a slim one with large text the date stands beside it.
+
 Scrollbars are thin (4, and 7 when pointed at), keep clear of what they scroll and are gone once left alone. Sliders and progress are
 thin rails, and lie flat.
 
@@ -368,13 +375,15 @@ dragged it stays an arrow, with a plus where it would be copied, as a hand hides
 - Buttons are verbs. A question can be answered by the words on its buttons.
 - No sentence is written in the code. It lies in the catalogue of its crate, in English: [LANGUAGES.md](LANGUAGES.md) says how.
 - A number and its unit stay on one line ("43 °C", "47 MB/s"), wherever a text breaks.
+- A count on a badge ends at "99+". Where there is no room for it, it is "99", and a dot on what is narrower still.
 - Numbers as people write them: "68 %", "3 h 40 min", "From 20:00", in the person's own hours and dates.
 - Real names of programs, devices and fonts. Never a number, path or bus name where a name is known.
 
 ## Keys and reach
 
 - Everything is reached with the keyboard: Tab goes on, arrows move within, Enter does, Esc goes one step back and then closes.
-- What is opened to be typed in has the keys at once.
+- What is opened to be typed in has the keys at once. Where something was typed, Esc clears it first.
+- A second press that follows within a double click is taken as the same one where it would undo the first, as with an app that begins.
 - Everything that is pressed is at least 28 high and as wide as it looks, up to the edge of the screen where it lies there.
 - Contrast is held by `Wear` (7 for text, 4.6 for quiet text). Mixing a tone by hand gives that up, so try it in light as well.
 

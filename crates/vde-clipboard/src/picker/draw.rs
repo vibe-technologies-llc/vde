@@ -163,7 +163,7 @@ impl Picker {
     fn draw_the_grid(&self, laid: &Laid, colours: Colours, on: &mut Sketch<'_>) {
         let outer = on.clip_within(laid.view);
         let shown = self.shown();
-        let at = (0.0, -on.of(laid.scrolled));
+        let at = (0.0, -on.of(laid.scrolled * self.grows));
         let who = named(("emoji", self.found.is_some()));
 
         on.come(Coming {
@@ -206,7 +206,10 @@ impl Picker {
 
         on.entered();
 
-        let (scrolled, most) = (on.of(laid.scrolled), on.of(laid.most));
+        let (scrolled, most) = (
+            on.of(laid.scrolled * self.grows),
+            on.of(laid.most * self.grows),
+        );
 
         on.scrolled(
             "emoji",
@@ -242,7 +245,7 @@ impl Picker {
             on.fill(rect, behind, radius);
         }
 
-        let below = numbered.map_or(0.0, |_| on.of(TALL_OF_A_NUMBER));
+        let below = numbered.map_or(0.0, |_| on.of(TALL_OF_A_NUMBER * self.grows));
         let glyph = Rect {
             height: rect.height - below,
             ..rect

@@ -202,7 +202,7 @@ impl Plugged {
             .collect();
 
         Leaf {
-            view: Element::around(AROUND, AROUND, Element::close(parts)),
+            view: Element::stacked(vec![Element::around(AROUND, AROUND, Element::close(parts))]),
             wide: WIDE,
             tallest: TALLEST,
         }
@@ -225,8 +225,10 @@ impl Plugged {
             let (free, whole) = (sized(seen.room.free), sized(seen.room.whole));
 
             (words::free_of(free, whole), Tone::Faint)
-        } else {
+        } else if drive.is_named() {
             (sized(drive.size), Tone::Faint)
+        } else {
+            (String::new(), Tone::Faint)
         };
         let end = if is_leaving {
             RowEnd::Working

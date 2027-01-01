@@ -120,7 +120,7 @@ pub fn sign_in_the_foot(battery: Battery) -> (Icon, Tone) {
     match battery.power {
         Power::Fills => (Icon::Charging, Tone::Plain),
         Power::Drains if battery.share <= LOW => (Icon::BatteryWarning, Tone::Danger),
-        Power::Drains | Power::Rests => (Icon::Full, Tone::Plain),
+        Power::Drains | Power::Rests => (Icon::of_a_charge(battery.share), Tone::Plain),
     }
 }
 
@@ -161,6 +161,10 @@ mod tests {
         assert_eq!(
             sign_in_the_foot(battery(0.08, Power::Fills, None)),
             (Icon::Charging, Tone::Plain)
+        );
+        assert_eq!(
+            sign_in_the_foot(battery(0.2, Power::Rests, None)),
+            (Icon::Low, Tone::Plain)
         );
     }
 }

@@ -117,6 +117,7 @@ const LEAD: f32 = 16.0;
 const AFTER_THE_LEAD: f32 = 8.0;
 const WIDEST_DROP: f32 = 300.0;
 const NARROWEST_CHORDS: f32 = 60.0;
+const AROUND_THE_KEYS: f32 = 4.0;
 const MOST_LINES: usize = 400;
 const CHOSEN_SHARE: f32 = 0.2;
 const OVER_THE_MAIN_ONE: f32 = 0.12;
@@ -707,7 +708,15 @@ impl<M: Clone> Page<M> {
                 tall.max(view.height - 2.0 * above),
             )
         };
-        let outer = on.clip_within(view);
+        let outer = on.clip_within(if look.is_a_list && most > 0.0 {
+            Rect {
+                y: view.y + above,
+                height: (view.height - 2.0 * above).max(0.0),
+                ..view
+            }
+        } else {
+            view
+        });
         let behind = if look.is_a_list {
             on.wear.raised
         } else {
@@ -3300,6 +3309,11 @@ impl<M: Clone> Pen<'_, '_, M> {
             Setting::Chords { chords, struck } => {
                 let chords: Vec<String> = chords.iter().map(ToString::to_string).collect();
                 let is_waiting = self.look.striking == Some(who);
+                let at = if is_waiting {
+                    at
+                } else {
+                    at.moved(self.on.of(AROUND_THE_KEYS), 0.0)
+                };
                 let radius = self.on.of(RADIUS);
 
                 let behind = self.light(who, at, (self.behind, self.behind), radius, !is_waiting);
@@ -4208,7 +4222,7 @@ fn lines_of_an_about<M>(
     has_a_sign_before: bool,
     width: f32,
     measure: &Measure,
-) -> Vec<String> {
+) -> Arc<[String]> {
     const MOST_LINES: usize = 3;
 
     let keeps_its_size = matches!(
@@ -4221,7 +4235,7 @@ fn lines_of_an_about<M>(
     );
 
     if about.is_empty() || !keeps_its_size {
-        return Vec::new();
+        return Arc::default();
     }
 
     let before = if has_a_sign_before {
@@ -4232,7 +4246,7 @@ fn lines_of_an_about<M>(
     let room = width - size_of(control, measure).0 - before - measure.of(ASIDE);
 
     if measure.width_in(Size::Small, about) <= room {
-        return Vec::new();
+        return Arc::default();
     }
 
     measure.wrapped(Size::Small, about, room.max(1.0), MOST_LINES)
@@ -4326,7 +4340,7 @@ fn size_of<M>(control: &Setting<M>, measure: &Measure) -> (f32, f32) {
 
         Setting::Chords { chords, .. } => {
             let chords: Vec<String> = chords.iter().map(ToString::to_string).collect();
-            let wanted = width_of_chords(&chords, measure) + measure.of(8.0);
+            let wanted = width_of_chords(&chords, measure) + measure.of(2.0 * AROUND_THE_KEYS);
 
             (wanted.max(measure.of(NARROWEST_CHORDS)), tall)
         }

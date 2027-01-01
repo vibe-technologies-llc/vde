@@ -7,18 +7,8 @@ use vde_toolkit::{
 
 pub fn heading<M>(name: &str) -> Element<M> {
     const ABOVE: f32 = 2.0;
-    const BESIDE: f32 = 2.0;
 
-    Element::around(
-        BESIDE,
-        ABOVE,
-        Element::Text(Text {
-            text: name.to_owned(),
-            size: Size::Small,
-            tone: Tone::Faint,
-            is_bold: true,
-        }),
-    )
+    Element::around(0.0, ABOVE, Element::label(name))
 }
 
 pub fn head<M>(name: &str, end: Option<Element<M>>) -> Element<M> {

@@ -245,6 +245,7 @@ impl Quick {
     pub fn leaf(&self, seen: &Seen<'_>) -> Leaf<Message> {
         const WIDE: f32 = 372.0;
         const TALLEST: f32 = 720.0;
+        const GROWS_TO: f32 = 1.3;
 
         let back = || Message::Quick(Asked::Go(Page::Home));
         let network_settings = || Message::OpenTheSettings("Network");
@@ -309,7 +310,7 @@ impl Quick {
 
         Leaf {
             view,
-            wide: WIDE,
+            wide: WIDE * (seen.settings.text.share() as f32).clamp(1.0, GROWS_TO),
             tallest: TALLEST,
         }
     }
@@ -576,6 +577,7 @@ fn turned_dark(is_dark: bool) -> Change {
 
 fn editing(settings: &Settings, back: Message) -> Element<Message> {
     const AROUND: f32 = 10.0;
+    const AROUND_THE_TITLE: f32 = 8.0;
     const TALLEST: f32 = 560.0;
 
     let mut sheet = Sheet::of(settings);
@@ -602,7 +604,7 @@ fn editing(settings: &Settings, back: Message) -> Element<Message> {
     let groups = sheet.groups.into_iter().map(Group::view).collect();
 
     Element::stacked(vec![
-        Element::around(AROUND, AROUND, title.into()),
+        Element::around(AROUND_THE_TITLE, AROUND_THE_TITLE, title.into()),
         Element::no_taller_than(
             TALLEST,
             "edited quick menu",

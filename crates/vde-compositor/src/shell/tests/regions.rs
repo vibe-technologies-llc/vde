@@ -14,6 +14,7 @@ use wayland_protocols::ext::{
 use super::{
     Desk, Guest, Heard, PLAIN, Program,
     capture::{Taken, take_what_is_due},
+    only_card,
     passes::{asking, enters, pass_by, sees_the_screen},
     screen,
 };
@@ -83,7 +84,8 @@ fn a_region_is_told_of_its_own_size_alone_and_only_that_part_is_drawn() {
 
     let mut helper = desk.let_in(Guest::Helper);
 
-    desk.shell.captures_with(Some(7), vec![PLAIN; 2]);
+    desk.shell
+        .knows_the_cards(vec![only_card(7, vec![PLAIN; 2])]);
 
     let session = helper.session_of(SCREEN, PART);
 

@@ -11,6 +11,7 @@ use crate::{
 
 const SIGN: f32 = 28.0;
 const BESIDE_THE_VALUE: f32 = 8.0;
+const CARET: f32 = 2.0;
 
 struct TypedNumber {
     written: TextField,
@@ -19,8 +20,6 @@ struct TypedNumber {
 
 impl TypedNumber {
     fn wide(&self, measure: &Measure) -> f32 {
-        const CARET: f32 = 2.0;
-
         (measure.width_of(&self.written.text) + measure.width_of(&self.unit)).ceil()
             + measure.of(CARET)
     }
@@ -185,7 +184,7 @@ impl<M: Clone> Pen<'_, '_, M> {
         let tall = self.on.of(TALL).min(control.height);
 
         let at = Rect::new(
-            control.right() - box_wide + self.on.of(AROUND),
+            control.right() - box_wide + self.on.of(AROUND + CARET),
             control.y + ((control.height - tall) / 2.0).round(),
             box_wide,
             tall,

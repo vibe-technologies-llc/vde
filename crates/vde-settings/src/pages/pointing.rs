@@ -23,13 +23,6 @@ const SCROLLING: Reach<f64> = Reach {
     unit: "%",
 };
 
-fn paces() -> [(&'static str, Pace); 2] {
-    [
-        (words::pointing_pace_steady(), Pace::Even),
-        (words::pointing_pace_faster(), Pace::Grows),
-    ]
-}
-
 pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {
     let mouse = of_the_mouse(sheet);
     let touchpad = of_the_touchpad(sheet);
@@ -94,8 +87,6 @@ pub fn follow_what_is_plugged_in(post: Post<Message>) {
 }
 
 fn of_the_mouse(sheet: &mut Sheet) -> Vec<Row> {
-    let paces = paces();
-
     vec![
         sheet.share(
             words::pointing_pointer_speed(),
@@ -103,10 +94,10 @@ fn of_the_mouse(sheet: &mut Sheet) -> Vec<Row> {
             SPEED,
             |settings: &mut Settings| &mut settings.pointer.speed,
         ),
-        sheet.choice(
+        sheet.switch_between(
             words::pointing_acceleration(),
             words::pointing_acceleration_about(),
-            &paces,
+            (Pace::Even, Pace::Grows),
             |settings| &mut settings.pointer.pace,
         ),
         sheet.share(
@@ -134,7 +125,6 @@ fn of_the_mouse(sheet: &mut Sheet) -> Vec<Row> {
 }
 
 fn of_the_touchpad(sheet: &mut Sheet) -> Vec<Row> {
-    let paces = paces();
     let clicks = [
         (words::pointing_two_fingers(), Clicks::ByFingers),
         (words::pointing_right_corner(), Clicks::ByPlace),
@@ -147,10 +137,10 @@ fn of_the_touchpad(sheet: &mut Sheet) -> Vec<Row> {
         sheet.share(words::pointing_pointer_speed(), "", SPEED, |settings| {
             &mut settings.touchpad.speed
         }),
-        sheet.choice(
+        sheet.switch_between(
             words::pointing_acceleration(),
             words::pointing_acceleration_about(),
-            &paces,
+            (Pace::Even, Pace::Grows),
             |settings| &mut settings.touchpad.pace,
         ),
         sheet.switch(

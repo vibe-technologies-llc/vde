@@ -7,6 +7,7 @@ use crate::shape::Lettered;
 
 pub const HUGE_BY_LARGE: f32 = 3.6;
 pub const POINTS_OF_A_CELL: f32 = 9.75;
+const LOST_BY_ROUNDING: f32 = 1.1;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Rect {
@@ -311,7 +312,7 @@ impl Measure {
 
         let whole = self.width_as(size, is_bold, text);
 
-        if whole <= width {
+        if whole <= width + LOST_BY_ROUNDING {
             return (Cow::Borrowed(text), whole);
         }
 
@@ -346,7 +347,7 @@ impl Measure {
         } = wrapping;
 
         let anew = || {
-            wrapped(text, across, most, |text| {
+            wrapped(text, across + LOST_BY_ROUNDING, most, |text| {
                 self.width_as(size, is_bold, text)
             })
         };
@@ -374,7 +375,7 @@ impl Measure {
     pub fn fitted_at_both_ends(&self, text: &str, width: f32, is_bold: bool) -> String {
         let width_of = |text: &str| self.width_as(Size::Plain, is_bold, text);
 
-        if width_of(text) <= width {
+        if width_of(text) <= width + LOST_BY_ROUNDING {
             return text.to_owned();
         }
 
@@ -522,6 +523,24 @@ pub mod tests {
 
     fn measure() -> Measure {
         Measure::like(1.0, 10.0, 20.0)
+    }
+
+    #[test]
+    fn words_in_a_place_of_their_own_width_are_whole_wherever_it_lies() {
+        for scale in [1.0, 1.25, 1.5, 1.75] {
+            let measure = Measure::like(scale, 8.0 * scale, 16.0 * scale);
+
+            for left in 0..400_u16 {
+                let left = f32::from(left) * 1.37;
+                let text = "Fingerprint does not match";
+
+                let whole = Rect::new(left, 0.0, measure.of(20.0) + measure.width_of(text), 20.0);
+                let width = whole.right() - (left + measure.of(14.0) + measure.of(6.0));
+
+                assert_eq!(measure.fitted(text, width), text);
+                assert_eq!(*measure.wrapped(Size::Plain, text, width, 3), [text]);
+            }
+        }
     }
 
     #[test]

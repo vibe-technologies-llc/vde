@@ -7,7 +7,7 @@ use vde_words::common;
 use crate::{
     Message,
     hearing::{self, Hearing},
-    words,
+    power, words,
 };
 
 const A_NOTCH: f32 = 0.05;
@@ -274,13 +274,7 @@ fn sign_of_the_battery(battery: Battery) -> Sign<Message> {
     const LOW: f32 = 0.2;
     const ALL_BUT_EMPTY: f32 = 0.1;
 
-    let icon = match battery.share {
-        _ if battery.power == Power::Fills => Icon::Charging,
-        ..=ALL_BUT_EMPTY => Icon::Empty,
-        ..0.4 => Icon::Low,
-        ..0.8 => Icon::Half,
-        _ => Icon::Full,
-    };
+    let (icon, _) = power::sign_in_the_foot(battery);
 
     let tone = match battery.share {
         _ if battery.power != Power::Drains => Tone::Plain,
@@ -297,7 +291,7 @@ fn sign_of_the_battery(battery: Battery) -> Sign<Message> {
 }
 
 fn percent(share: f32) -> String {
-    words::share_close(format!("{:.0}", share * 100.0))
+    words::share(format!("{:.0}", share * 100.0))
 }
 
 #[cfg(test)]
@@ -321,19 +315,19 @@ mod tests {
 
         assert_eq!(
             of(0.08, Power::Drains),
-            (Icon::Empty, "8%".to_owned(), Tone::Danger)
+            (Icon::BatteryWarning, "8 %".to_owned(), Tone::Danger)
         );
         assert_eq!(
             of(0.2, Power::Drains),
-            (Icon::Low, "20%".to_owned(), Tone::Warning)
+            (Icon::Low, "20 %".to_owned(), Tone::Warning)
         );
         assert_eq!(
             of(0.08, Power::Fills),
-            (Icon::Charging, "8%".to_owned(), Tone::Plain)
+            (Icon::Charging, "8 %".to_owned(), Tone::Plain)
         );
         assert_eq!(
             of(1.0, Power::Rests),
-            (Icon::Full, "100%".to_owned(), Tone::Plain)
+            (Icon::Full, "100 %".to_owned(), Tone::Plain)
         );
     }
 

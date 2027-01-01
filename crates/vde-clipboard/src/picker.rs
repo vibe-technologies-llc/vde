@@ -12,6 +12,7 @@ use vde_core::{Key, KeyEvent, Keypad, Modifiers};
 use vde_emoji::{Book, Lately, Takes, Tone, Tones};
 use vde_toolkit::{
     App, Desk, Element, Heeded, Input, Place, Voiced,
+    config::Settings,
     wayland::{News, Pasting, PointerButton},
     widgets::{Entry, Icon, Measure, Rect, Sketch, TextField},
 };
@@ -22,7 +23,7 @@ use self::{
     layout::VIEW,
     shown::{Cell, Line, NUMBERED, Shown},
 };
-use crate::{Keeper, kept::Heard, kind, words};
+use crate::{Keeper, kept::Heard, kind, layout::growth_of, words};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
@@ -77,6 +78,7 @@ pub struct Picker {
     toning: Option<Toning>,
     gathered: Vec<(String, &'static str)>,
     held: Modifiers,
+    grows: f32,
 }
 
 impl Picker {
@@ -109,6 +111,7 @@ impl Picker {
             toning: None,
             gathered: Vec::new(),
             held: Modifiers::NONE,
+            grows: 1.0,
         }
     }
 
@@ -674,6 +677,10 @@ impl App for Picker {
         Element::Spread
     }
 
+    fn settled(&mut self, settings: &Settings, _: &mut Desk<Message>) {
+        self.grows = growth_of(settings);
+    }
+
     fn draw_what_is_behind(&self, whole: Rect, on: &mut Sketch<'_>) {
         self.draw(whole, on);
     }
@@ -749,7 +756,7 @@ impl App for Picker {
                     return Heeded::AsBefore;
                 }
 
-                self.scroll_to(self.scrolled + by / measure.scale, false);
+                self.scroll_to(self.scrolled + by / (measure.scale * self.grows), false);
                 self.pointed = None;
                 self.is_pointed_at(Some((x, y)), whole, measure);
                 Heeded::Anew

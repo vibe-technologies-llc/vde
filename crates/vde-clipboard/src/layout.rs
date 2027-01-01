@@ -1,7 +1,10 @@
 mod look;
 mod open;
 
-use vde_toolkit::widgets::{Measure, Rect, Size};
+use vde_toolkit::{
+    config::Settings,
+    widgets::{Measure, Rect, Size},
+};
 use vde_words::{common, spoken};
 
 pub use self::{
@@ -81,6 +84,7 @@ pub struct Frame {
     is_noted: bool,
     scrolled: f32,
     edited: Option<usize>,
+    grows: f32,
 }
 
 struct Placed {
@@ -120,14 +124,16 @@ impl List {
     }
 
     pub fn track(&self, measure: &Measure) -> Rect {
-        const FROM_THE_ENDS: f32 = 4.0;
+        const ABOVE: f32 = 4.0;
+        const CLEAR_OF_THE_CORNER: f32 = 8.0;
 
-        let around = measure.of(FROM_THE_ENDS).round();
+        let above = measure.of(ABOVE).round();
+        let below = measure.of(CLEAR_OF_THE_CORNER).round();
         let beside = self.beside(measure);
 
         Rect {
-            y: beside.y + around,
-            height: (beside.height - 2.0 * around).max(0.0),
+            y: beside.y + above,
+            height: (beside.height - above - below).max(0.0),
             ..beside
         }
     }
@@ -188,7 +194,8 @@ impl Frame {
         let wanted = above + below + if has_rows { rows } else { of(NOTHING) };
 
         let tall = fitting(wanted / measure.scale, whole, measure);
-        let card = hung(self.hangs_at, self.opening, (WIDE, tall), whole, measure);
+        let size = (WIDE * self.grows, tall);
+        let card = hung(self.hangs_at, self.opening, size, whole, measure);
         let room = (card.height - above - below).max(0.0);
 
         let within = Rect::new(
@@ -321,6 +328,7 @@ impl History {
             is_noted: self.note.is_some(),
             scrolled: self.scrolled,
             edited: self.edit.is_some().then_some(self.chosen),
+            grows: self.grows,
         }
     }
 
@@ -347,7 +355,7 @@ impl History {
         };
 
         if self.is_empty_handed() {
-            let size = (EMPTY_WIDE, EMPTY_TALL);
+            let size = (EMPTY_WIDE * self.grows, EMPTY_TALL);
 
             laid.card = hung(self.hangs_at, EMPTY_TALL, size, whole, measure);
             return laid;
@@ -595,6 +603,12 @@ pub fn from_the_start(x: f32, whole: Rect, is_leftward: bool) -> f32 {
     }
 }
 
+pub fn growth_of(settings: &Settings) -> f32 {
+    const MOST: f32 = 1.5;
+
+    (settings.text.share() as f32).clamp(1.0, MOST)
+}
+
 pub fn hung(
     (x, y): (i32, i32),
     opening: f32,
@@ -624,9 +638,30 @@ pub fn hung(
 
 #[cfg(test)]
 mod tests {
-    use vde_toolkit::widgets::{Measure, Rect};
+    use vde_toolkit::{
+        config::{Settings, Text},
+        widgets::{Measure, Rect},
+    };
 
-    use super::asked_in;
+    use super::{asked_in, growth_of};
+
+    #[test]
+    fn the_card_grows_with_the_text_up_to_half_again_and_never_shrinks() {
+        let growth_at = |size| {
+            growth_of(&Settings {
+                text: Text {
+                    size,
+                    ..Text::default()
+                },
+                ..Settings::default()
+            })
+        };
+
+        assert_eq!(growth_at(0.7), 1.0);
+        assert_eq!(growth_at(1.25), 1.25);
+        assert_eq!(growth_at(2.0), 1.5);
+        assert_eq!(growth_of(&Settings::default()), 1.0);
+    }
 
     #[test]
     fn the_answers_in_the_question_have_the_same_gap_at_their_side_above_and_below() {

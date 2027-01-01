@@ -6,7 +6,7 @@ use std::{
 
 use vde_connections::{
     bluetooth,
-    joining::{Field, Told},
+    joining::{Field, Told as Typed},
     network::{self, Air, Ending as Joined},
 };
 use vde_core::{Edge, Modifiers, Picture, Pixels, Secret, Size};
@@ -19,8 +19,8 @@ use vde_status::{
     OfADrive, Ongoing, Peer, Playing, Power, Radios, Sort, Sound, Told as Heard, Tunnel,
 };
 use vde_toolkit::{
-    App, BESIDE_WHAT_IS_RAISED, Crew, Desk, Dock, Docked, Element, Leaf, Offscreen, Peek, Place,
-    Preview, Previews, Tile,
+    App, BESIDE_WHAT_IS_RAISED, Crew, Desk, DeskTile, Dock, Docked, Element, Half, Knob, Leaf,
+    Offscreen, Peek, Place, Preview, Previews, Sign, Small, Tile, Told, Tone,
     config::{Part, Settings, Shows, StartPlace},
     render::Renderer,
     theme::Appearance,
@@ -227,25 +227,16 @@ impl Stage<'_> {
     }
 
     fn takes(&self, name: &str, bar: &mut Offscreen<Panel>) {
-        let (width, height) = self.screen();
-        let behind = if self.look.appearance == Appearance::Light {
-            BEHIND_IN_THE_LIGHT
-        } else {
-            BEHIND
-        };
-
-        let mut screen = Pixels {
-            size: Size {
-                width: width as i32,
-                height: height as i32,
-            },
-            bytes: behind.repeat((width * height) as usize),
-        };
-
         let strip = bar.pictured(self.renderer).unwrap();
+        let mut screen = self.behind(&strip);
+
+        let Size { width, height } = screen.size;
+        let factor = self.factor_of(&strip);
+        let pixels = |length: f32| (length * factor).round() as i32;
+
         let at = match self.look.edge {
-            Edge::Bottom => (0, height as i32 - strip.size.height),
-            Edge::Right => (width as i32 - strip.size.width, 0),
+            Edge::Bottom => (0, height - strip.size.height),
+            Edge::Right => (width - strip.size.width, 0),
             Edge::Top | Edge::Left => (0, 0),
         };
 
@@ -257,29 +248,26 @@ impl Stage<'_> {
             (bar.raised(), bar.pictured_raised(self.renderer).unwrap())
         {
             let beside = BESIDE_WHAT_IS_RAISED;
-            let held = |at: i32, length: i32, most: u32| {
-                at.clamp(-beside, (most as i32 - length + beside).max(-beside))
+            let held = |at: i32, length: i32, most: i32| {
+                at.clamp(-beside, (most - length + beside).max(-beside))
             };
-            let under = at.1 + card.y.round() as i32;
-            let tall = card.height.round() as i32;
+            let under = at.1 + pixels(card.y);
+            let tall = pixels(card.height);
 
-            let top = if under + tall > height as i32 {
+            let top = if under + tall > height {
                 under - tall
             } else {
                 under
             };
             let at = if is_a_leaf {
                 self.beside_the_bar(
-                    (card.width, card.height),
+                    (width, height),
+                    (pixels(card.width), tall),
                     (strip.size.width, strip.size.height),
                 )
             } else {
                 (
-                    held(
-                        at.0 + card.x.round() as i32 - beside,
-                        raised.size.width,
-                        width,
-                    ),
+                    held(at.0 + pixels(card.x) - beside, raised.size.width, width),
                     held(top - beside, raised.size.height, height),
                 )
             };
@@ -292,13 +280,43 @@ impl Stage<'_> {
         write_a_png(&screen, File::create(path).unwrap()).unwrap();
     }
 
-    fn beside_the_bar(&self, (wide, tall): (f32, f32), (across, down): (i32, i32)) -> (i32, i32) {
-        const GAP: i32 = 8;
-
+    fn factor_of(&self, strip: &Pixels) -> f32 {
         let (width, height) = self.screen();
 
-        let (width, height) = (width as i32, height as i32);
-        let (wide, tall) = (wide.ceil() as i32, tall.ceil() as i32);
+        if self.is_upright() {
+            strip.size.height as f32 / height as f32
+        } else {
+            strip.size.width as f32 / width as f32
+        }
+    }
+
+    fn behind(&self, strip: &Pixels) -> Pixels {
+        let factor = self.factor_of(strip);
+        let (width, height) = self.screen();
+
+        let size = Size {
+            width: (width as f32 * factor).round() as i32,
+            height: (height as f32 * factor).round() as i32,
+        };
+        let behind = if self.look.appearance == Appearance::Light {
+            BEHIND_IN_THE_LIGHT
+        } else {
+            BEHIND
+        };
+
+        Pixels {
+            size,
+            bytes: behind.repeat((size.width * size.height) as usize),
+        }
+    }
+
+    fn beside_the_bar(
+        &self,
+        (width, height): (i32, i32),
+        (wide, tall): (i32, i32),
+        (across, down): (i32, i32),
+    ) -> (i32, i32) {
+        const GAP: i32 = 8;
 
         let (x, y) = match self.look.edge {
             Edge::Bottom => ((width - wide) / 2, height - down - GAP - tall),
@@ -363,34 +381,27 @@ impl Stage<'_> {
         } else {
             width as f32 - card.width
         };
-        let along = along.clamp(6.0, most.max(6.0) - 6.0).round() as i32;
-        let across = thick as i32 + 8;
+        let mut screen = self.behind(&strip);
+        let factor = self.factor_of(&strip);
+        let pixels = |length: f32| (length * factor).round() as i32;
+        let Size { width, height } = screen.size;
+
+        let along = pixels(along.clamp(6.0, most.max(6.0) - 6.0));
+        let across = pixels(thick as f32 + 8.0);
+        let (wide, tall) = (pixels(card.width), pixels(card.height));
         let beside = BESIDE_WHAT_IS_RAISED;
 
         let (strip_at, leaf_at) = match self.look.edge {
             Edge::Bottom => (
-                (0, height as i32 - strip.size.height),
-                (along, height as i32 - across - card.height.ceil() as i32),
+                (0, height - strip.size.height),
+                (along, height - across - tall),
             ),
             Edge::Top => ((0, 0), (along, across)),
             Edge::Left => ((0, 0), (across, along)),
             Edge::Right => (
-                (width as i32 - strip.size.width, 0),
-                (width as i32 - across - card.width.ceil() as i32, along),
+                (width - strip.size.width, 0),
+                (width - across - wide, along),
             ),
-        };
-
-        let behind = if self.look.appearance == Appearance::Light {
-            BEHIND_IN_THE_LIGHT
-        } else {
-            BEHIND
-        };
-        let mut screen = Pixels {
-            size: Size {
-                width: width as i32,
-                height: height as i32,
-            },
-            bytes: behind.repeat((width * height) as usize),
         };
 
         laid_over(&mut screen, &strip, strip_at);
@@ -1018,8 +1029,8 @@ fn the_card_of_the_network_is_drawn_in_every_look() {
     };
     let desk = Nearby::by_cable("Desk");
     let eduroam = Nearby::unknown("eduroam", 71, Lock::Account);
-    let typed = |field, text: &str| network::Asked::Told(Told::Typed(field, text.to_owned()));
-    let password = || network::Asked::Told(Told::Password(Secret::of("a password")));
+    let typed = |field, text: &str| network::Asked::Told(Typed::Typed(field, text.to_owned()));
+    let password = || network::Asked::Told(Typed::Password(Secret::of("a password")));
     let refused = |nearby: &Nearby, account: Option<&str>, why: &str| {
         network::Asked::Ended(Joined::TurnedAway {
             nearby: Box::new(nearby.clone()),
@@ -1545,5 +1556,282 @@ fn the_quick_settings_are_drawn_with_a_network_and_music() {
         let path = Path::new(INTO).join(format!("{name}-leaving-whole.png"));
 
         write_a_png(&leaf, File::create(path).unwrap()).unwrap();
+    }
+}
+
+struct Crowded {
+    edge: Edge,
+    thickness: u32,
+    shows_names: bool,
+}
+
+impl Crowded {
+    fn tiles(&self) -> Vec<Docked<()>> {
+        type Of = (usize, bool, bool, Option<u32>, Option<u8>);
+
+        const STATES: [(&str, Of); 9] = [
+            ("Files", (1, true, false, None, None)),
+            (
+                "A browser with a very long name of its own",
+                (3, false, false, Some(7), None),
+            ),
+            ("Mail", (1, false, true, Some(128), None)),
+            ("Downloads", (1, false, false, None, Some(42))),
+            ("Terminal", (2, false, false, None, None)),
+            ("Music", (0, false, false, None, None)),
+            ("Chat", (0, false, false, Some(3), None)),
+            ("Notes", (12, false, false, None, Some(100))),
+            ("Editor", (1, false, false, None, None)),
+        ];
+
+        STATES
+            .iter()
+            .zip(PROGRAMS)
+            .enumerate()
+            .map(
+                |(at, ((name, (windows, is_chosen, asks, count, percent)), (.., colour)))| {
+                    Docked::Program(Box::new(Tile {
+                        key: (*name).to_owned(),
+                        name: (*name).to_owned(),
+                        shows_its_name: self.shows_names && *windows > 0,
+                        icon: Icon::Window,
+                        picture: Some(picture_of(&square(colour))),
+                        windows: (0..*windows).map(|window| window.to_string()).collect(),
+                        is_chosen: *is_chosen,
+                        is_put_away: at == 4,
+                        is_beginning: at == 5,
+                        asks_to_be_seen: *asks,
+                        count: *count,
+                        percent: *percent,
+                        means: Some(()),
+                        menu: None,
+                        shuffled: None,
+                        peek: None,
+                    }))
+                },
+            )
+            .collect()
+    }
+}
+
+impl App for Crowded {
+    type Message = ();
+
+    fn title(&self) -> String {
+        String::new()
+    }
+
+    fn place(&self) -> Place {
+        Place::Panel {
+            edge: self.edge,
+            thickness: self.thickness,
+            bearing: Bearing::default(),
+            yields: false,
+        }
+    }
+
+    fn view(&self) -> Element<()> {
+        let small = |key: &str, icon, tone, text: &str| {
+            Docked::Small(Box::new(Small {
+                key: key.to_owned(),
+                sign: Sign {
+                    tone,
+                    text: text.to_owned(),
+                    means: Some(()),
+                    ..Sign::of(icon)
+                },
+                told: key.to_owned(),
+                leaf: None,
+                order: None,
+            }))
+        };
+        let desks = (1..=4)
+            .map(|number: u32| DeskTile {
+                name: number.to_string(),
+                is_shown: number == 2,
+                asks_to_be_seen: number == 4,
+                means: (),
+            })
+            .collect();
+        let sign = |icon| Told::Sign(Sign::of(icon), String::new());
+
+        let mut parts = vec![
+            Docked::Knob(Knob {
+                icon: Icon::Start,
+                told: "Start".to_owned(),
+                leaf: "start",
+            }),
+            Docked::Desks(desks),
+            Docked::Parting,
+        ];
+
+        parts.extend(self.tiles());
+        parts.extend([
+            Docked::Space,
+            small("camera", Icon::Camera, Tone::Danger, ""),
+            small("copying", Icon::Copy, Tone::Plain, "42 %"),
+            small("clipboard", Icon::Paste, Tone::Plain, ""),
+            Docked::Halves(vec![
+                Half {
+                    leaf: "quick",
+                    parts: vec![sign(Icon::Strong), sign(Icon::Loud), sign(Icon::Bluetooth)],
+                },
+                Half {
+                    leaf: "missed",
+                    parts: vec![
+                        Told::Count {
+                            text: "99+".to_owned(),
+                            is_quiet: false,
+                        },
+                        Told::Lines(
+                            vec![
+                                ("10:42".to_owned(), Tone::Plain),
+                                ("14 Mar".to_owned(), Tone::Faint),
+                            ],
+                            String::new(),
+                        ),
+                    ],
+                },
+            ]),
+        ]);
+
+        Element::from(Dock {
+            thick: self.thickness as f32,
+            edge: self.edge,
+            parts,
+        })
+    }
+
+    fn update(&mut self, (): (), _: &mut Desk<()>) {}
+}
+
+#[test]
+#[ignore = "draws with a graphics card and is looked at by a person"]
+fn a_crowded_taskbar_is_drawn_at_every_edge_and_thickness() {
+    const PAST_THE_BARS: u32 = 1180;
+
+    fs::create_dir_all(INTO).unwrap();
+
+    let renderer = Renderer::open_to_draw().unwrap();
+
+    for (name, appearance, edge, shows_names) in [
+        ("dark", Appearance::Dark, Edge::Bottom, false),
+        ("light", Appearance::Light, Edge::Top, false),
+        ("named", Appearance::Dark, Edge::Bottom, true),
+        ("upright", Appearance::Dark, Edge::Left, false),
+        ("upright-light", Appearance::Light, Edge::Right, false),
+    ] {
+        for (thickness, length) in [
+            (36, PAST_THE_BARS),
+            (48, PAST_THE_BARS),
+            (60, PAST_THE_BARS),
+            (76, PAST_THE_BARS),
+            (48, 760),
+        ] {
+            let settings = Settings {
+                appearance,
+                ..Settings::default()
+            };
+            let app = Crowded {
+                edge,
+                thickness,
+                shows_names,
+            };
+            let measure = Offscreen::<Crowded>::measure_of(&renderer, &settings);
+
+            let mut bar = Offscreen::of(app, &settings, measure);
+
+            if matches!(edge, Edge::Left | Edge::Right) {
+                bar.is_sized(thickness, length);
+            } else {
+                bar.is_sized(length, thickness);
+            }
+
+            bar.waits(Duration::from_secs(2));
+
+            let pixels = bar.pictured(&renderer).unwrap();
+            let path = Path::new(INTO).join(format!("{name}-crowded-{thickness}-{length}.png"));
+
+            write_a_png(&pixels, File::create(path).unwrap()).unwrap();
+        }
+    }
+}
+
+#[test]
+#[ignore = "draws with a graphics card and is looked at by a person"]
+fn what_else_opens_from_the_taskbar_is_drawn() {
+    fs::create_dir_all(INTO).unwrap();
+
+    let renderer = Renderer::open_to_draw().unwrap();
+
+    for (name, appearance) in [("dark", Appearance::Dark), ("light", Appearance::Light)] {
+        let stage = Stage {
+            renderer: &renderer,
+            look: Look {
+                name,
+                appearance,
+                language: Language::English,
+                edge: Edge::Bottom,
+                thickness: 48,
+            },
+        };
+
+        for (scene, leaf, messages) in [
+            ("quick-bare", quick::NAME, Vec::new()),
+            (
+                "quick-sound",
+                quick::NAME,
+                vec![Message::Quick(quick::Asked::Go(quick::Page::Sound))],
+            ),
+            (
+                "quick-power",
+                quick::NAME,
+                vec![Message::Quick(quick::Asked::Go(quick::Page::Power))],
+            ),
+            (
+                "quick-wifi-bare",
+                quick::NAME,
+                vec![Message::Quick(quick::Asked::Go(quick::Page::Wifi))],
+            ),
+            (
+                "quick-bluetooth-bare",
+                quick::NAME,
+                vec![Message::Quick(quick::Asked::Go(quick::Page::Bluetooth))],
+            ),
+            (
+                "quick-tunnels-bare",
+                quick::NAME,
+                vec![Message::Quick(quick::Asked::Go(quick::Page::Tunnels))],
+            ),
+            (
+                "centre-bare",
+                missed::NAME,
+                vec![Message::Missed(missed::Asked::Heard(Some(
+                    Missed::default(),
+                )))],
+            ),
+            (
+                "centre-turned",
+                missed::NAME,
+                vec![Message::TurnTheCalendar(1)],
+            ),
+            (
+                "start-nothing",
+                start::NAME,
+                vec![Message::Start(start::Asked::Typed("qqqq".to_owned()))],
+            ),
+            ("start-bare", start::NAME, Vec::new()),
+        ] {
+            let mut bar = stage.bar(stage.settings());
+
+            bar.raises(leaf);
+
+            for message in messages {
+                bar.says(message);
+            }
+
+            bar.waits(Duration::from_secs(2));
+            stage.takes(scene, &mut bar);
+        }
     }
 }

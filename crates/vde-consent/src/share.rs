@@ -352,11 +352,9 @@ impl Choosing {
         const USUAL: f32 = 570.0;
 
         let (shown, view) = match (self.shown, &self.region) {
-            (Tab::Region, Some(region)) => (
-                (2, "a region"),
-                spaced(region.view(Message::Region)),
-            ),
+            (Tab::Region, Some(region)) => ((2, "a region"), spaced(region.view(Message::Region))),
             (Tab::Of(Seen::Window), _) => ((1, "all windows"), self.all_of(Seen::Window)),
+
             (Tab::Of(Seen::Screen) | Tab::Region, _) => {
                 ((0, "all screens"), self.all_of(Seen::Screen))
             }

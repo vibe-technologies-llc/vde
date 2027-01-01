@@ -199,7 +199,7 @@ impl Basket {
             ..Sign::of(if is_quiet { Icon::Hushed } else { Icon::Bell })
         };
         let count = (count > 0).then(|| Told::Count {
-            text: count.to_string(),
+            text: shortly(count),
             is_quiet,
         });
 
@@ -379,6 +379,16 @@ impl Basket {
             !of_the_program.iter().any(|kept| kept.notice.is_urgent)
         });
         programs
+    }
+}
+
+fn shortly(count: usize) -> String {
+    const MOST: usize = 99;
+
+    if count > MOST {
+        format!("{MOST}+")
+    } else {
+        count.to_string()
     }
 }
 
@@ -598,6 +608,24 @@ mod tests {
             .into_iter()
             .map(|(program, kept)| (program, kept.iter().map(|kept| kept.notice.id).collect()))
             .collect();
+        let counted = |count| {
+            let mut basket = Basket::default();
+
+            basket.take(Asked::Heard(Some(Missed {
+                count,
+                notices: Vec::new(),
+            })));
+
+            basket.signs(false).into_iter().find_map(|told| match told {
+                Told::Count { text, .. } => Some(text),
+                _ => None,
+            })
+        };
+
+        assert_eq!(counted(0), None);
+        assert_eq!(counted(99).as_deref(), Some("99"));
+        assert_eq!(counted(1204).as_deref(), Some("99+"));
+
         let signs = basket.signs(true);
         let Some((Told::Sign(sign, told), Told::Count { text, is_quiet })) =
             signs.first().zip(signs.get(1))

@@ -94,7 +94,7 @@ fn arranged(sheet: &mut Sheet, app: &SettingsApp) -> Vec<Row> {
         least: 0,
         most,
         step: 1.0,
-        unit: "",
+        unit: "px",
     };
 
     sheet.is_usually(|settings| &mut settings.side_by_side, SideBySide::of(look));

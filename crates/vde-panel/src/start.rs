@@ -238,7 +238,12 @@ impl Start {
     }
 
     pub fn backs_out(&self) -> Option<Message> {
-        self.ending.map(|_| Message::Start(Asked::End(None)))
+        let is_typed_into = !self.search.typed().is_empty();
+
+        self.ending
+            .map(|_| Asked::End(None))
+            .or_else(|| is_typed_into.then(|| Asked::Typed(String::new())))
+            .map(Message::Start)
     }
 
     fn entered(&self, going_on: &[Ongoing]) -> Message {
@@ -446,10 +451,10 @@ impl Start {
         }
 
         if left.is_empty() {
-            left.push(Element::around(
-                ASIDE,
-                8.0,
-                Element::toned(words::nothing_called_that(), Tone::Faint),
+            left.push(Element::Hollow(
+                Icon::Search,
+                words::nothing_called_that().to_owned(),
+                String::new(),
             ));
         }
 
@@ -533,7 +538,7 @@ impl Start {
         let about =
             (!question.about.is_empty()).then(|| Element::prose(question.about, Tone::Faint));
         let refuses = if question.can_be_done {
-            words::no()
+            common::cancel()
         } else {
             common::close()
         };
@@ -541,20 +546,20 @@ impl Start {
             .can_be_done
             .then(|| Element::main_button(ending.name(), Message::End(ending)));
 
-        let answers = [
-            Element::Spread,
-            Element::button(refuses, Message::Start(Asked::End(None))),
-        ]
-        .into_iter()
-        .chain(ends)
-        .collect();
-
-        let parts = about
+        let answers = [Element::button(refuses, Message::Start(Asked::End(None)))]
             .into_iter()
-            .chain([
-                Element::prose(question.asks, Tone::Plain),
-                Element::row(answers),
-            ])
+            .chain(ends)
+            .collect();
+
+        let asks = Element::Prose(Text {
+            text: question.asks,
+            is_bold: true,
+            ..Text::default()
+        });
+        let parts = [asks]
+            .into_iter()
+            .chain(about)
+            .chain([Element::answers(answers)])
             .collect();
 
         Some(Element::scrolled(
@@ -817,12 +822,18 @@ fn entry(icon: Icon, text: &str, means: Message) -> Entry<Message> {
 }
 
 fn told_of(finding: Finding, is_chosen: bool) -> Element<Message> {
+    let says_its_heading = finding.about == common::settings();
+
     Element::Item(Item {
         icon: Some(finding.icon),
         picture: None,
         text: finding.text,
         tone: Tone::Plain,
-        about: finding.about,
+        about: if says_its_heading {
+            String::new()
+        } else {
+            finding.about
+        },
         is_chosen,
         means: Some(meant_by(finding.does)),
         menu: None,
@@ -921,14 +932,19 @@ fn menu_of(program: &Program, settings: &Settings) -> Menus<Message> {
 
 #[cfg(test)]
 mod tests {
+    use vde_core::{Key, KeyEvent, Modifiers};
     use vde_programs::{Action, Entry, Group, Kind};
-    use vde_search::{Ending, Learned, OwnFile};
+    use vde_search::{Does, Ending, Finding, Learned, OwnFile};
     use vde_status::Leaving;
-    use vde_toolkit::{config::Settings, widgets::Icon};
+    use vde_toolkit::{
+        Crew, Element, Offscreen,
+        config::Settings,
+        widgets::{Icon, Measure},
+    };
     use vde_words::common;
 
-    use super::{Asked, Pane, Start, menu_of};
-    use crate::{Message, faces::Known};
+    use super::{Asked, NAME, Pane, Start, menu_of, told_of};
+    use crate::{Message, Panel, faces::Known};
 
     fn entry(name: &str, about: &str, group: Group) -> Entry {
         Entry {
@@ -1184,6 +1200,60 @@ mod tests {
             start.backs_out(),
             Some(Message::Start(Asked::End(None)))
         ));
+    }
+
+    #[test]
+    fn escape_clears_what_was_typed_before_it_closes_the_menu() {
+        let settings = Settings::default();
+        let panel = Panel::new(settings.clone(), Crew::default(), None, None, None);
+        let measure = Measure::like(1.0, 8.0, 17.0);
+        let escape = KeyEvent::pressed(Key::Escape, Modifiers::NONE);
+
+        let mut bar = Offscreen::of(panel, &settings, measure);
+
+        bar.is_sized(900, 48);
+        bar.raises_what_opens();
+        bar.raises(NAME);
+        bar.types(&KeyEvent {
+            text: "q".to_owned(),
+            ..KeyEvent::pressed(Key::Letter('q'), Modifiers::NONE)
+        });
+
+        assert_eq!(bar.app().start.search.typed(), "q");
+
+        bar.types(&escape);
+
+        assert_eq!(bar.app().start.search.typed(), "");
+        assert!(bar.raised().is_some());
+
+        bar.types(&KeyEvent {
+            text: "w".to_owned(),
+            ..KeyEvent::pressed(Key::Letter('w'), Modifiers::NONE)
+        });
+
+        assert_eq!(bar.app().start.search.typed(), "w");
+
+        bar.types(&escape);
+        bar.types(&escape);
+
+        assert!(bar.raised().is_none());
+    }
+
+    #[test]
+    fn a_page_of_the_settings_that_is_found_does_not_say_settings_twice() {
+        let finding = |about: &str| Finding {
+            icon: Icon::Settings,
+            text: "Network".to_owned(),
+            about: about.to_owned(),
+            does: Does::Locks,
+        };
+        let about = |element| match element {
+            Element::Item(item) => item.about,
+            other => panic!("no row: {other:?}"),
+        };
+
+        assert_eq!(about(told_of(finding(common::settings()), false)), "");
+        assert_eq!(about(told_of(finding("Wi-Fi"), false)), "Wi-Fi");
     }
 
     #[test]

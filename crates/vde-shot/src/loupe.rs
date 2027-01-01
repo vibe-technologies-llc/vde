@@ -18,6 +18,7 @@ pub fn draw(
     const SAMPLE: f32 = 10.0;
     const BESIDE_THE_SAMPLE: f32 = 7.0;
     const ROUND: f32 = 12.0;
+    const CELLS_OF_A_CORNER: i32 = 2;
 
     let Some([red, green, blue]) = colour_at(picture, (x, y)) else {
         return;
@@ -41,6 +42,12 @@ pub fn draw(
     });
     on.card(card, wear.ground, on.of(ROUND));
 
+    let inner = on.of(ROUND) - thin;
+    let rounded_above = Rect {
+        height: glass.height + inner,
+        ..glass
+    };
+
     for down in -REACH..=REACH {
         for right in -REACH..=REACH {
             if let Some([red, green, blue]) = colour_at(picture, (x + right, y + down)) {
@@ -51,7 +58,18 @@ pub fn draw(
                     side,
                 );
 
-                on.fill(cell, Rgb::new(red, green, blue), 0.0);
+                let colour = Rgb::new(red, green, blue);
+                let is_at_a_corner =
+                    down < -REACH + CELLS_OF_A_CORNER && right.abs() > REACH - CELLS_OF_A_CORNER;
+
+                if is_at_a_corner {
+                    let outer = on.clip_within(cell);
+
+                    on.fill(rounded_above, colour, inner);
+                    on.clip_to(outer);
+                } else {
+                    on.fill(cell, colour, 0.0);
+                }
             }
         }
     }

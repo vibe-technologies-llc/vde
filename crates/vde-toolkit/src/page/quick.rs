@@ -463,9 +463,15 @@ impl<M: Clone> Pen<'_, '_, M> {
         } else {
             0.0
         };
+        let full = self
+            .on
+            .measure
+            .width_in(Size::Small, &words::percent(numbers().whole(100)));
+        let wide = self.on.of(NUMBER).max(full.ceil());
+
         let number = Rect {
-            x: rect.right() - after - self.on.of(NUMBER),
-            width: self.on.of(NUMBER),
+            x: rect.right() - after - wide,
+            width: wide,
             ..rect
         };
         let rail_left = start + between;
@@ -838,7 +844,9 @@ impl<M: Clone> Pen<'_, '_, M> {
                     ..rect
                 };
 
-                self.on.icon_within(at, 14.0, Icon::Half, faint, behind);
+                let icon = Icon::of_a_charge(f32::from(*share) / 100.0);
+
+                self.on.icon_within(at, 14.0, icon, faint, behind);
                 at.x - between
             }
 
@@ -1555,12 +1563,12 @@ pub fn tall_of<M>(quick: &Quick<M>, width: f32, measure: &Measure) -> f32 {
 
         Quick::Footed(_) => measure.of(FOOT),
         Quick::Arriving(.., inner) | Quick::Opened(inner) => tall(inner, width, measure),
-        Quick::Switch(_) => measure.of(TOGGLE).max(text + measure.of(8.0)),
+        Quick::Switch(_) => measure.of(TOGGLE).max(text + measure.of(14.0)),
         Quick::Slider(_) => measure.of(LEVEL),
         Quick::Seek(_) => measure.of(SEEK).max(measure.small.height),
 
         Quick::Row(row) if row.about.is_empty() => measure.of(ROW_OF_ONE),
-        Quick::Row(_) => measure.of(ROW_OF_TWO).max(text + measure.of(6.0)),
+        Quick::Row(_) => measure.of(ROW_OF_TWO).max(text + measure.of(10.0)),
 
         Quick::Title(_) => measure.of(TITLE),
         Quick::Heading(..) => measure.of(HEADING),

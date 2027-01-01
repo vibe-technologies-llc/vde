@@ -9,6 +9,7 @@ use std::{
 use vde_core::{Key, KeyEvent, Keypad, Modifiers, Picture};
 use vde_toolkit::{
     Afloat, App, Desk, Element, Heeded, Input, Place, Voiced,
+    config::Settings,
     document::{Action, Document, Ending, Rope},
     said_to_a_new_program,
     wayland::{Copied, Pasting, PointerButton},
@@ -21,7 +22,7 @@ use crate::{
     deeds::{opens, saves},
     kept::{Cleared, Kept},
     kind::{self, Sort, What},
-    layout::{self, EditorPlace},
+    layout::{self, EditorPlace, growth_of},
     signs::Signs,
     words,
 };
@@ -133,6 +134,7 @@ pub struct History {
     pub note: Option<&'static str>,
     walked: bool,
     clearings: u64,
+    pub grows: f32,
 }
 
 impl Deed {
@@ -231,6 +233,7 @@ impl History {
             note: None,
             walked: false,
             clearings: 0,
+            grows: 1.0,
         };
 
         history.arrange();
@@ -1079,8 +1082,12 @@ impl App for History {
         Some(vde_toolkit::config::Pane::Search)
     }
 
+    fn settled(&mut self, settings: &Settings, _: &mut Desk<Message>) {
+        self.grows = growth_of(settings);
+    }
+
     fn view(&self) -> Element<Message> {
-        const WIDE: f32 = 278.0;
+        const BESIDE_THE_EDITOR: f32 = 66.0;
 
         let Some(edit) = &self.edit else {
             return Element::Spread;
@@ -1098,7 +1105,7 @@ impl App for History {
 
         Element::Spread.under(vec![Afloat {
             place: Rc::new(move |whole, _, measure| at.corner(whole, measure)),
-            inner: Element::at_most(WIDE, editor),
+            inner: Element::at_most(layout::WIDE * self.grows - BESIDE_THE_EDITOR, editor),
         }])
     }
 

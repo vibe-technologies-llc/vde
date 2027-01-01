@@ -428,11 +428,12 @@ fn row_of_a_tunnel(place: usize, tunnel: &Tunnel, app: &SettingsApp) -> Element<
 }
 
 fn at_the_place_of_a_small_sign(pressed: Element<Message>) -> Element<Message> {
-    const BEYOND: f32 = -7.5;
+    const LEADS_BY: f32 = -6.9;
+    const TRAILS_BY: f32 = -8.0;
 
     let room = Room {
-        before: BEYOND,
-        after: BEYOND,
+        before: LEADS_BY,
+        after: TRAILS_BY,
         ..Room::default()
     };
 

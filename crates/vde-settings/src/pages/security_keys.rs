@@ -13,7 +13,7 @@ use vde_core::Secret;
 use vde_dates::Dates;
 use vde_password::{MOST_KEYS, People, Person, SecurityKey, SecurityKeys, hex};
 use vde_status::{Enrolling, KeyFault, Keyholes, KeysEnrolment, Proves};
-use vde_toolkit::{Desk, Element, Post, SecretTyping, Setting, Tone, widgets::Icon};
+use vde_toolkit::{Desk, Element, Post, Room, SecretTyping, Setting, Tone, widgets::Icon};
 use vde_words::common;
 
 use crate::{
@@ -459,7 +459,11 @@ fn being_added(adding: &Adding) -> Row {
     let mut parts = vec![Element::setting(name, &about, cancel, None)];
 
     if matches!(adding.stage, Stage::Enrolling(Enrolling::WantsPin { .. })) {
-        parts.push(Element::Secret(SecretTyping {
+        let below_the_field = Room {
+            below: 9.0,
+            ..Room::default()
+        };
+        let pin = Element::Secret(SecretTyping {
             key: "pin of the new security key".to_owned(),
             text: adding.pin.clone(),
             unless_typed: words::keys_pin().to_owned(),
@@ -469,7 +473,9 @@ fn being_added(adding: &Adding) -> Row {
             is_hidden: true,
             typed: Rc::new(|pin| Message::SecurityKeys(Asked::TypePin(pin))),
             entered: Some(Message::SecurityKeys(Asked::EnterPin)),
-        }));
+        });
+
+        parts.push(Element::with_room(below_the_field, pin));
     }
 
     Row::of(name, &about, Element::column(parts))
@@ -700,11 +706,11 @@ esac"#,
 
         let (asks, touched) = (row_of(&page, "Key 1"), row_of(&page, "Key 2"));
 
-        assert!(asks.about.ends_with("Requires a PIN or fingerprint"));
+        assert!(asks.about.ends_with("Requires a PIN or fingerprint."));
         assert!(
             touched
                 .about
-                .ends_with("Anyone who has this key can unlock the computer")
+                .ends_with("Anyone who has this key can unlock the computer.")
         );
         assert!(matches!(
             asks.element,

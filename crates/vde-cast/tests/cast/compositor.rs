@@ -525,7 +525,12 @@ impl State {
         lending.goes_over_to_the_other_card();
 
         for session in self.sessions.values() {
-            announced(&session.raw, session.kind.size(), session.has_floats, Some(lending));
+            announced(
+                &session.raw,
+                session.kind.size(),
+                session.has_floats,
+                Some(lending),
+            );
         }
     }
 

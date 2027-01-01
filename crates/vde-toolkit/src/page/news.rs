@@ -504,11 +504,12 @@ impl<M: Clone> Pen<'_, '_, M> {
         }
 
         let words = laid.words.moved(x, y);
-        let title_tall = self.on.of(if news.cut == Cut::Loose {
+        let least = if news.cut == Cut::Loose {
             TITLE_LINE
         } else {
             BODY_LINE
-        });
+        };
+        let title_tall = tall_of_a_line(Size::Plain, least, self.on.measure);
         let mut top = words.y;
 
         for (place, line) in laid.title.iter().enumerate() {
@@ -547,7 +548,7 @@ impl<M: Clone> Pen<'_, '_, M> {
             top += title_tall;
         }
 
-        let body_tall = self.on.of(BODY_LINE);
+        let body_tall = tall_of_a_line(Size::Plain, BODY_LINE, self.on.measure);
 
         for line in &laid.body {
             let row = Rect {
@@ -905,7 +906,11 @@ impl<M: Clone> Pen<'_, '_, M> {
         self.on.border(rect, paper.edge, radius, thin);
 
         let (around, apart) = (self.on.of(14.0), self.on.of(9.0));
-        let (side, told) = (self.on.of(16.0), self.on.of(46.0));
+        let side = self.on.of(16.0);
+        let told = self
+            .on
+            .of(46.0)
+            .max(self.on.measure.width_in(Size::Small, &level.told).ceil());
         let is_off = level.percent == 0;
         let (sign_ink, light) = if is_off {
             (wear.faint, wear.faint)
@@ -1226,12 +1231,12 @@ impl<M: Clone> Pen<'_, '_, M> {
         };
         let title_line = Rect {
             y: sign.bottom() + self.on.of(4.0),
-            height: self.on.of(TITLE_LINE),
+            height: tall_of_a_line(Size::Plain, TITLE_LINE, self.on.measure),
             ..rect
         };
         let about_line = Rect {
             y: title_line.bottom() + self.on.of(4.0),
-            height: self.on.of(SMALL_LINE),
+            height: tall_of_a_line(Size::Small, SMALL_LINE, self.on.measure),
             ..rect
         };
 
@@ -1307,7 +1312,19 @@ pub(super) fn tall_of_what_waits(measure: &Measure) -> f32 {
 }
 
 pub(super) fn tall_of_nothing(measure: &Measure) -> f32 {
-    measure.of(EMPTY)
+    const LINES: f32 = 2.0;
+
+    let grown = |size, least| tall_of_a_line(size, least, measure) - measure.of(least);
+
+    measure.of(EMPTY) + grown(Size::Plain, TITLE_LINE) + LINES * grown(Size::Small, SMALL_LINE)
+}
+
+fn tall_of_a_line(size: Size, least: f32, measure: &Measure) -> f32 {
+    const BETWEEN_LINES: f32 = 1.0;
+
+    measure
+        .of(least)
+        .max(measure.letters(size).height + measure.of(BETWEEN_LINES))
 }
 
 fn is_leftward(text: &str) -> bool {
@@ -1449,11 +1466,15 @@ fn laid<M>(news: &News<M>, width: f32, measure: &Measure) -> Laid {
 
     let column = (inner - taken - beside).max(1.0);
 
+    let title_line = tall_of_a_line(Size::Plain, TITLE_LINE, measure);
+    let body_line = tall_of_a_line(Size::Plain, BODY_LINE, measure);
+    let small_line = tall_of_a_line(Size::Small, SMALL_LINE, measure);
+
     let (titles, bodies, title_tall) = match news.cut {
-        Cut::Loose if news.is_whole => (MOST_LINES, MOST_LINES, of(TITLE_LINE)),
-        Cut::Loose => (2, SHOWN_WHOLE, of(TITLE_LINE)),
-        Cut::Row => (1, 1, of(BODY_LINE)),
-        Cut::Kept => (1, 2, of(BODY_LINE)),
+        Cut::Loose if news.is_whole => (MOST_LINES, MOST_LINES, title_line),
+        Cut::Loose => (2, SHOWN_WHOLE, title_line),
+        Cut::Row => (1, 1, body_line),
+        Cut::Kept => (1, 2, body_line),
     };
     let kept_for_the_age = match news.cut {
         Cut::Loose => 0.0,
@@ -1471,7 +1492,7 @@ fn laid<M>(news: &News<M>, width: f32, measure: &Measure) -> Laid {
     );
     let (body, is_cut) = clamped(measure, Size::Plain, false, body, column, bodies);
 
-    let words_tall = title.len() as f32 * title_tall + body.len() as f32 * of(BODY_LINE);
+    let words_tall = title.len() as f32 * title_tall + body.len() as f32 * body_line;
     let words = Rect::new(aside + taken, y, column, words_tall);
 
     let row_tall = words_tall
@@ -1523,7 +1544,7 @@ fn laid<M>(news: &News<M>, width: f32, measure: &Measure) -> Laid {
     let told = (news.share.is_some() && !news.body.is_empty()).then(|| {
         y += of(6.0);
 
-        let told = Rect::new(aside, y, inner, of(SMALL_LINE));
+        let told = Rect::new(aside, y, inner, small_line);
 
         y += told.height;
         told
@@ -1534,7 +1555,7 @@ fn laid<M>(news: &News<M>, width: f32, measure: &Measure) -> Laid {
     let link = has_a_link.then(|| {
         y += of(if news.more.is_some() { 8.0 } else { 6.0 });
 
-        let link = Rect::new(aside, y, inner, of(SMALL_LINE));
+        let link = Rect::new(aside, y, inner, small_line);
 
         y += link.height;
         link
@@ -1577,5 +1598,63 @@ fn laid<M>(news: &News<M>, width: f32, measure: &Measure) -> Laid {
         reply,
         acts,
         tall: edges + y + of(below(news)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use vde_widgets::{Measure, Size};
+
+    use super::laid;
+    use crate::news::{Cut, News};
+
+    fn news(cut: Cut, share: Option<f32>) -> News<()> {
+        News {
+            key: 1,
+            cut,
+            from: "Mail".to_owned(),
+            icon: None,
+            symbol: None,
+            is_urgent: false,
+            age: "2 min".to_owned(),
+            title: "Ada".to_owned(),
+            body: "Lunch at one".to_owned(),
+            is_whole: false,
+            art: None,
+            share,
+            acts: Vec::new(),
+            reply: None,
+            left: None,
+            under: 0,
+            more: None,
+            pressed: None,
+            unfolds: None,
+            dismissed: (),
+            hovered: None,
+            menu: None,
+            lift: None,
+        }
+    }
+
+    #[test]
+    fn no_line_of_a_notification_runs_into_the_next_at_any_size_of_text() {
+        for (wide, tall) in [(8.0, 17.0), (12.0, 26.0)] {
+            let measure = Measure::like(1.0, wide, tall);
+
+            for cut in [Cut::Loose, Cut::Row, Cut::Kept] {
+                let laid = laid(&news(cut, None), 380.0, &measure);
+                let lines = (laid.title.len() + laid.body.len()) as f32;
+
+                assert_eq!(lines, 2.0);
+                assert!(laid.words.height >= lines * measure.letters(Size::Plain).height);
+                assert!(laid.tall >= laid.words.bottom());
+            }
+
+            let copying = laid(&news(Cut::Loose, Some(0.4)), 380.0, &measure);
+            let told = copying.told.expect("how far it is, is not told");
+
+            assert!(told.height >= measure.letters(Size::Small).height);
+            assert!(copying.tall >= told.bottom());
+        }
     }
 }

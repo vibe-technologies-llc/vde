@@ -34,10 +34,11 @@ pub struct Offscreen<A: App> {
 
 impl<A: App> Offscreen<A> {
     pub fn of(app: A, settings: &Settings, measure: Measure) -> Self {
+        let scale = (measure.scale * SCALE_ONE as f32).round() as u32;
         let mut face = Face::new(app, settings, Desk::default(), measure);
 
+        face.extent.scale = scale;
         face.is_still = true;
-        face.extent.scale = (scale_of_the_pictures() * SCALE_ONE as f32).round() as u32;
         face.extent.states.is_full_screen = !face.is_a_window();
         face.fits(face.extent, None);
         face.is_settled(settings, Instant::now());
@@ -49,8 +50,12 @@ impl<A: App> Offscreen<A> {
     }
 
     pub fn measure_of(renderer: &Renderer, settings: &Settings) -> Measure {
+        Self::measure_at(renderer, settings, scale_of_the_pictures())
+    }
+
+    pub fn measure_at(renderer: &Renderer, settings: &Settings, scale: f32) -> Measure {
         renderer.letters().write_with(&writing_of(settings));
-        renderer.letters().measure(scale_of_the_pictures())
+        renderer.letters().measure(scale)
     }
 
     pub const fn app(&self) -> &A {
@@ -109,7 +114,18 @@ impl<A: App> Offscreen<A> {
             .targets
             .iter()
             .find(|target| target.told.as_deref() == Some(told))
-            .map(|target| target.rect)
+            .map(|target| self.in_logical_units(target.rect))
+    }
+
+    fn in_logical_units(&self, rect: Rect) -> Rect {
+        let factor = self.face.extent.factor();
+
+        Rect::new(
+            rect.x / factor,
+            rect.y / factor,
+            rect.width / factor,
+            rect.height / factor,
+        )
     }
 
     #[cfg(test)]
@@ -139,7 +155,7 @@ impl<A: App> Offscreen<A> {
         page.areas
             .iter()
             .find(|placed| placed.key == area)
-            .map(|placed| placed.rect)
+            .map(|placed| self.in_logical_units(placed.rect))
     }
 
     pub fn hears_what_is_posted(&mut self) {
@@ -161,14 +177,16 @@ impl<A: App> Offscreen<A> {
         let card = self.face.to_raise()?.card;
         let width = self.face.extent.window().width;
 
-        Some(if mirror::is_leftward_now() {
+        let card = if mirror::is_leftward_now() {
             Rect {
                 x: width - card.right(),
                 ..card
             }
         } else {
             card
-        })
+        };
+
+        Some(self.in_logical_units(card))
     }
 
     pub fn types(&mut self, event: &KeyEvent) {

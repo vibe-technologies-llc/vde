@@ -88,7 +88,7 @@ impl AtWork {
         ];
 
         Leaf {
-            view: Element::around(AROUND, AROUND, Element::close(parts)),
+            view: Element::stacked(vec![Element::around(AROUND, AROUND, Element::close(parts))]),
             wide: WIDE,
             tallest: TALLEST,
         }

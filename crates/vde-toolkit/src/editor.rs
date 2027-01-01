@@ -405,14 +405,22 @@ impl Board {
     }
 
     pub fn bar_down(&self, view: &Viewport, text: &Rope, measure: &Measure) -> Option<Bar> {
+        const CLEAR_OF_THE_CORNERS: f32 = 3.0;
+
         let share = self.share_down(view, text)?;
         let area = self.area;
         let wide = measure.of(BAR);
 
-        let track = Rect::new(area.right() - wide, area.y, wide, area.height);
-        let tall = (area.height * area.height / self.whole_height(text).max(area.height))
+        let clear = measure.of(CLEAR_OF_THE_CORNERS);
+        let track = Rect::new(
+            area.right() - wide,
+            area.y + clear,
+            wide,
+            (area.height - 2.0 * clear).max(0.0),
+        );
+        let tall = (track.height * area.height / self.whole_height(text).max(area.height))
             .max(measure.of(LEAST_THUMB))
-            .min(area.height);
+            .min(track.height);
 
         let thumb = Rect::new(
             track.x + measure.of(4.0),

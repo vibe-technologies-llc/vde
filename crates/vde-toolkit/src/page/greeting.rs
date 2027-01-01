@@ -17,8 +17,12 @@ const BETWEEN: f32 = 8.0;
 const SIGN: f32 = 16.0;
 const CARET: f32 = 12.0;
 const WORD: f32 = 20.0;
-const GUEST: (f32, f32) = (104.0, 108.0);
+const SIGN_OF_A_WORD: f32 = 14.0;
+const BEFORE_A_WORD: f32 = 6.0;
+const GUEST: f32 = 104.0;
 const FACE_OF_A_GUEST: f32 = 56.0;
+const AROUND_A_GUEST: f32 = 12.0;
+const BELOW_THE_FACE: f32 = 6.0;
 const STRIP: f32 = 58.0;
 const RISES_BY: f32 = 14.0;
 
@@ -112,7 +116,6 @@ impl<M: Clone> Pen<'_, '_, M> {
 
     fn draw_a_guest(&mut self, guest: &Guest<M>, rect: Rect, who: u64) {
         const CORNER: f32 = 12.0;
-        const ABOVE: f32 = 12.0;
 
         let wear = *self.on.wear;
         let radius = self.on.of(CORNER);
@@ -135,7 +138,7 @@ impl<M: Clone> Pen<'_, '_, M> {
             &guest.face,
             Rect::new(
                 (rect.x + (rect.width - side) / 2.0).round(),
-                rect.y + self.on.of(ABOVE),
+                rect.y + self.on.of(AROUND_A_GUEST),
                 side,
                 side,
             ),
@@ -143,9 +146,9 @@ impl<M: Clone> Pen<'_, '_, M> {
 
         let named_at = Rect::new(
             rect.x + self.on.of(6.0),
-            rect.y + self.on.of(ABOVE) + side + self.on.of(4.0),
+            rect.y + self.on.of(AROUND_A_GUEST) + side + self.on.of(BELOW_THE_FACE),
             rect.width - self.on.of(12.0),
-            self.on.of(if guest.about.is_empty() { 28.0 } else { 18.0 }),
+            line_height(Size::Plain, self.on.measure),
         );
         let ground = if guest.is_chosen { chosen } else { over };
         let ink = Ink::of(wear.text, ground).bold_if(guest.is_chosen);
@@ -157,7 +160,7 @@ impl<M: Clone> Pen<'_, '_, M> {
                 named_at.x,
                 named_at.y + named_at.height,
                 named_at.width,
-                self.on.of(16.0),
+                line_height(Size::Small, self.on.measure),
             );
             let quiet = Ink::of(wear.faint, ground).sized(Size::Small);
 
@@ -387,8 +390,6 @@ impl<M: Clone> Pen<'_, '_, M> {
     }
 
     fn draw_a_word(&mut self, word: &Word, rect: Rect) {
-        const SIGN: f32 = 14.0;
-
         self.note_words(rect, named(("word", &word.text)), Role::Label, &word.text);
 
         let colour = self.colour_of(word.tone);
@@ -398,15 +399,16 @@ impl<M: Clone> Pen<'_, '_, M> {
         let mut left = rect.x;
 
         if let Some(icon) = word.icon {
-            let side = self.on.of(SIGN);
+            let side = self.on.of(SIGN_OF_A_WORD);
             let at = Rect {
                 x: left,
                 width: side,
                 ..rect
             };
 
-            self.on.icon_within(at, SIGN, icon, colour, self.behind);
-            left = at.right() + self.on.of(6.0);
+            self.on
+                .icon_within(at, SIGN_OF_A_WORD, icon, colour, self.behind);
+            left = at.right() + self.on.of(BEFORE_A_WORD);
         }
 
         self.on.left(
@@ -447,11 +449,31 @@ impl<M: Clone> Pen<'_, '_, M> {
     }
 }
 
+fn wide_of_a_guest(measure: &Measure) -> f32 {
+    const LETTERS_OF_A_NAME: f32 = 12.0;
+
+    measure
+        .of(GUEST)
+        .max((measure.plain.width * LETTERS_OF_A_NAME).ceil())
+}
+
+fn tall_of_a_guest<M>(guest: &Guest<M>, measure: &Measure) -> f32 {
+    let about = if guest.about.is_empty() {
+        0.0
+    } else {
+        line_height(Size::Small, measure)
+    };
+
+    measure.of(2.0 * AROUND_A_GUEST + FACE_OF_A_GUEST + BELOW_THE_FACE)
+        + line_height(Size::Plain, measure)
+        + about
+}
+
 pub fn wide_of<M>(greeting: &Greeting<M>, measure: &Measure) -> f32 {
     match greeting {
         Greeting::Hung(_) => f32::MAX,
         Greeting::Face(_, side) => measure.of(*side),
-        Greeting::Guest(_) => measure.of(GUEST.0),
+        Greeting::Guest(_) => wide_of_a_guest(measure),
 
         Greeting::Password(_) | Greeting::Refusal(..) => measure.of(plates::PILL_WIDE),
 
@@ -459,14 +481,22 @@ pub fn wide_of<M>(greeting: &Greeting<M>, measure: &Measure) -> f32 {
 
         Greeting::Tag(tag) => {
             let sign = tag.icon.is_some() || tag.picture.is_some();
-            let sign = if sign { SIGN + BETWEEN } else { 0.0 };
-            let caret = if tag.leads { BETWEEN + CARET } else { 0.0 };
+            let of = |length: f32| measure.of(length);
 
-            measure.width_of(&tag.text) + measure.of(2.0 * IN_A_TAG + sign + caret)
+            let sign = if sign { of(SIGN) + of(BETWEEN) } else { 0.0 };
+            let caret = if tag.leads {
+                of(BETWEEN) + of(CARET)
+            } else {
+                0.0
+            };
+
+            measure.width_of(&tag.text) + 2.0 * of(IN_A_TAG) + sign + caret
         }
 
         Greeting::Word(word) => {
-            let icon = word.icon.map_or(0.0, |_| measure.of(20.0));
+            let icon = word.icon.map_or(0.0, |_| {
+                measure.of(SIGN_OF_A_WORD) + measure.of(BEFORE_A_WORD)
+            });
             let is_bold = !matches!(word.tone, Tone::Plain | Tone::Faint);
 
             measure.width_as(Size::Plain, is_bold, &word.text).ceil() + icon
@@ -480,11 +510,57 @@ pub fn tall_of<M>(greeting: &Greeting<M>, width: f32, measure: &Measure) -> f32 
     match greeting {
         Greeting::Hung(_) => 0.0,
         Greeting::Face(_, side) => measure.of(*side),
-        Greeting::Guest(_) => measure.of(GUEST.1),
+        Greeting::Guest(guest) => tall_of_a_guest(guest, measure),
         Greeting::Password(_) => measure.of(plates::PILL),
         Greeting::Refusal(..) => measure.of(STRIP),
         Greeting::Tag(_) => measure.of(TAG),
         Greeting::Word(_) => measure.of(WORD),
         Greeting::Arriving(_, inner) => tall(inner, width, measure),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use vde_widgets::{Measure, Size};
+
+    use super::{
+        AROUND_A_GUEST, BELOW_THE_FACE, FACE_OF_A_GUEST, tall_of_a_guest, wide_of_a_guest,
+    };
+    use crate::{
+        greeting::{Face, Guest},
+        page::line_height,
+    };
+
+    fn guest(about: &str) -> Guest<()> {
+        Guest {
+            face: Face::Letter('A'),
+            name: "Ada".to_owned(),
+            about: about.to_owned(),
+            is_chosen: true,
+            means: (),
+        }
+    }
+
+    #[test]
+    fn a_guest_has_as_much_room_below_the_last_line_as_above_the_face_at_every_size_of_text() {
+        for (wide, tall) in [(8.0, 17.0), (12.0, 26.0)] {
+            let measure = Measure::like(1.0, wide, tall);
+            let name_ends = AROUND_A_GUEST
+                + FACE_OF_A_GUEST
+                + BELOW_THE_FACE
+                + line_height(Size::Plain, &measure);
+
+            let about_ends = name_ends + line_height(Size::Small, &measure);
+
+            assert_eq!(
+                tall_of_a_guest(&guest(""), &measure) - name_ends,
+                AROUND_A_GUEST
+            );
+            assert_eq!(
+                tall_of_a_guest(&guest("Signed in"), &measure) - about_ends,
+                AROUND_A_GUEST
+            );
+            assert!(wide_of_a_guest(&measure) >= 12.0 * wide);
+        }
     }
 }

@@ -184,11 +184,15 @@ impl Drive {
     }
 
     pub fn called(&self) -> String {
-        if self.name.is_empty() {
-            common::drive_unnamed(sized(self.size))
-        } else {
+        if self.is_named() {
             self.name.clone()
+        } else {
+            common::drive_unnamed(sized(self.size))
         }
+    }
+
+    pub const fn is_named(&self) -> bool {
+        !self.name.is_empty()
     }
 
     pub fn is_plugged_in(&self) -> bool {

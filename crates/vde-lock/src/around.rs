@@ -138,7 +138,7 @@ impl Around {
         let icon = match battery.power {
             Power::Fills => Icon::Charging,
             Power::Drains if battery.share <= 0.1 => Icon::BatteryWarning,
-            Power::Drains | Power::Rests => Icon::Full,
+            Power::Drains | Power::Rests => Icon::of_a_charge(battery.share),
         };
 
         Some(

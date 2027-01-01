@@ -82,6 +82,11 @@ impl<M: Clone> Pen<'_, '_, M> {
             self.on.of(AROUND_ROWS),
         );
         let ground = self.on.wear.ground;
+        let outer = self.on.clip_within(Rect {
+            y: self.view.y + around,
+            height: (self.view.height - 2.0 * around).max(0.0),
+            ..self.view
+        });
 
         for (at, window) in previews.windows.iter().enumerate() {
             let row = Rect::new(
@@ -101,6 +106,8 @@ impl<M: Clone> Pen<'_, '_, M> {
             );
             self.ring_in(who_of_a_preview(&window.window), row, radius);
         }
+
+        self.on.clip_to(outer);
     }
 
     fn draw_under_a_window(

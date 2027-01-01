@@ -2167,3 +2167,45 @@ fn a_change_of_page_is_filmed_and_the_top_of_the_sidebar_is_drawn_under_every_ti
         }
     }
 }
+
+#[test]
+#[ignore = "draws with a graphics card and is looked at by a person"]
+fn every_page_is_drawn_to_look_at() {
+    fs::create_dir_all(INTO).unwrap();
+
+    let renderer = Renderer::open_to_draw().unwrap();
+
+    for (look, appearance, width) in [
+        ("dark", Appearance::Dark, 1060),
+        ("light", Appearance::Light, 1060),
+        ("narrow", Appearance::Dark, 640),
+    ] {
+        for page in Page::all() {
+            let mut settings = Settings {
+                appearance,
+                ..Settings::default()
+            };
+
+            settings.day.follows = true;
+
+            let app = SettingsApp {
+                page,
+                place: a_city(),
+                settings: settings.clone(),
+                remembered: remembered(),
+                ..SettingsApp::default()
+            };
+            let measure = Offscreen::<Drawing>::measure_of(&renderer, &settings);
+
+            let mut window = Offscreen::of(Drawing(app), &settings, measure);
+
+            window.is_sized(width, 1500);
+            window.waits(Duration::from_secs(1));
+
+            let pixels = window.pictured(&renderer).unwrap();
+            let path = Path::new(INTO).join(format!("{look}-page-{}.png", page.id()));
+
+            write_a_png(&pixels, File::create(path).unwrap()).unwrap();
+        }
+    }
+}

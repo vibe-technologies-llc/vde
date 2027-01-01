@@ -462,12 +462,7 @@ const ALLOWED: Allowed<'static> = &[
     ("vde-aloud", &[]),
     (
         "vde-helper",
-        &[
-            "vde-core",
-            "vde-password",
-            "vde-traffic",
-            "vde-work",
-        ],
+        &["vde-core", "vde-password", "vde-traffic", "vde-work"],
     ),
     (
         "vde-work",

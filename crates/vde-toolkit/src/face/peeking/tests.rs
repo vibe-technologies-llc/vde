@@ -7,7 +7,7 @@ use vde_aloud::{Bounds, Node};
 use vde_config::Settings;
 use vde_core::{Edge, Key, KeyEvent, Modifiers, Size};
 use vde_wayland::{Bearing, Pointed, PointerButton, SCALE_ONE, States};
-use vde_widgets::{Entry, Icon, Measure, Rect};
+use vde_widgets::{Entry, Icon, Measure, Rect, Shape};
 use vde_words::Language;
 
 use crate::{
@@ -900,4 +900,37 @@ fn the_bar_is_told_once_and_where_it_lies_while_windows_are_shown_on_a_denser_sc
     assert_eq!((picture.len(), denser.len()), (1, 1));
     assert!((picture[0].x - denser[0].x).abs() <= 2);
     assert!((picture[0].width - denser[0].width).abs() <= 2);
+}
+
+#[test]
+fn a_long_list_of_windows_keeps_clear_of_the_round_corners_of_its_card() {
+    const BESIDE_THE_CORNERS: f32 = 5.0;
+
+    let mut bar = Bar::along(Edge::Bottom);
+
+    bar.programs[1].1 = (0..40).map(|window| window.to_string()).collect();
+
+    let mut stage = Stage::of(bar);
+
+    stage.point_at_what_is("Files");
+    stage.after(1000);
+
+    let card = stage.face.to_raise().unwrap().card;
+    let clips: Vec<Rect> = stage
+        .face
+        .risen
+        .iter()
+        .filter_map(|shape| match shape {
+            Shape::ClipTo(clip) => *clip,
+            _ => None,
+        })
+        .collect();
+
+    let whole = clips[0];
+
+    assert_eq!((whole.width, whole.height), (card.width, card.height));
+    assert!(clips.iter().any(|clip| {
+        clip.y == whole.y + BESIDE_THE_CORNERS
+            && clip.bottom() == whole.bottom() - BESIDE_THE_CORNERS
+    }));
 }
