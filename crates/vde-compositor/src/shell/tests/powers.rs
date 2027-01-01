@@ -1,11 +1,16 @@
 use std::time::Duration;
 
+use rustix::process::Pid;
 use vde_config::{Permitted, Power, Powers};
 use vde_protocol::client::vde_shell_v1::VdeShellV1;
 use wayland_client::{Proxy, protocol::wl_seat::WlSeat};
 use wayland_protocols::{
     ext::{
-        data_control::v1::client::ext_data_control_manager_v1::ExtDataControlManagerV1,
+        data_control::v1::client::{
+            ext_data_control_device_v1::ExtDataControlDeviceV1,
+            ext_data_control_manager_v1::ExtDataControlManagerV1,
+            ext_data_control_source_v1::ExtDataControlSourceV1,
+        },
         foreign_toplevel_list::v1::client::ext_foreign_toplevel_list_v1::ExtForeignToplevelListV1,
         workspace::v1::client::ext_workspace_manager_v1::ExtWorkspaceManagerV1,
     },
@@ -42,6 +47,39 @@ fn named(guest: Guest) -> Visitor {
         program: Some(BAR.to_owned()),
         ..guest.into()
     }
+}
+
+fn nameless(process: i32) -> Visitor {
+    Visitor {
+        process: Pid::from_raw(process),
+        ..Guest::Program.into()
+    }
+}
+
+fn controls(desk: &mut Desk, program: &mut Program) -> ExtDataControlDeviceV1 {
+    let device = program.global::<ExtDataControlManagerV1>().get_data_device(
+        &program.global::<WlSeat>(),
+        &program.handle,
+        (),
+    );
+
+    desk.talk(program);
+    device
+}
+
+fn copied_by_control(
+    desk: &mut Desk,
+    program: &mut Program,
+) -> (ExtDataControlDeviceV1, ExtDataControlSourceV1) {
+    let device = controls(desk, program);
+    let source = program
+        .global::<ExtDataControlManagerV1>()
+        .create_data_source(&program.handle, ());
+
+    source.offer(TEXT.to_owned());
+    device.set_selection(Some(&source));
+    desk.talk(program);
+    (device, source)
 }
 
 fn keeping(desk: &mut Desk) -> Program {
@@ -142,6 +180,76 @@ fn a_program_without_leave_copies_and_pastes_only_while_it_is_typed_into() {
     desk.talk(&mut bar);
 
     assert_eq!(bar.heard.over, [""; 0]);
+}
+
+#[test]
+fn a_program_copies_over_another_connection_while_its_window_is_typed_into() {
+    let mut desk = Desk::over(saying(&[]));
+
+    let mut pastes = desk.enter();
+    let mut shows = desk.let_in_as(nameless(2));
+    let mut copies = desk.let_in_as(nameless(2));
+    let mut stranger = desk.let_in_as(nameless(3));
+    let _clipboard = pastes.clipboard();
+    let _shown = shows.opened(&mut desk, 100, 100);
+
+    let (_, _theirs) = copied_by_control(&mut desk, &mut stranger);
+    let (_, _ours) = copied_by_control(&mut desk, &mut copies);
+
+    assert!(stranger.heard.is_cancelled);
+    assert!(!copies.heard.is_cancelled);
+
+    let _pastes = pastes.opened(&mut desk, 100, 100);
+
+    assert!(pastes.heard.copied.is_some());
+}
+
+#[test]
+fn a_program_sees_and_takes_back_what_it_copied_itself_and_nothing_else() {
+    let mut desk = Desk::over(saying(&[]));
+
+    let mut pastes = desk.enter();
+    let mut shows = desk.let_in_as(nameless(2));
+    let mut copies = desk.let_in_as(nameless(2));
+    let (manager, device) = pastes.clipboard();
+    let _shown = shows.opened(&mut desk, 100, 100);
+
+    let (_, _password) = copied_by_control(&mut desk, &mut copies);
+    let _pastes = pastes.opened(&mut desk, 100, 100);
+
+    let mut clears = desk.let_in_as(nameless(2));
+    let mut stranger = desk.let_in_as(nameless(3));
+
+    controls(&mut desk, &mut stranger).set_selection(None);
+    desk.talk(&mut stranger);
+    desk.talk(&mut pastes);
+
+    assert!(stranger.heard.controlled.iter().all(Option::is_none));
+    assert!(pastes.heard.copied.is_some());
+
+    controls(&mut desk, &mut clears).set_selection(None);
+
+    assert!(clears.heard.controlled.iter().any(Option::is_some));
+
+    desk.talk(&mut clears);
+    desk.talk(&mut pastes);
+
+    assert!(pastes.heard.copied.is_none());
+
+    let source = manager.create_data_source(&pastes.handle, ());
+
+    source.offer(TEXT.to_owned());
+    device.set_selection(Some(&source), 0);
+    desk.talk(&mut pastes);
+
+    let mut late = desk.let_in_as(nameless(2));
+
+    controls(&mut desk, &mut late).set_selection(None);
+    desk.talk(&mut late);
+    desk.talk(&mut pastes);
+
+    assert!(late.heard.controlled.iter().all(Option::is_none));
+    assert!(!pastes.heard.is_cancelled);
 }
 
 #[test]

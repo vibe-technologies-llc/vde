@@ -167,7 +167,8 @@ a window is told as the compositor tells it. Stopping one that runs without a wi
 what Escape says. Autostart is a file named after the program, and one that the person wrote is left as it is.
 
 **What was copied outlives its program**, and the compositor too: `vde-clipboard` reads it as soon as it is copied, gives it
-again once nobody else does, and shows what was copied before for Super+V. Older clipboard tools speak `wlr-data-control-v1` beside `ext-data-control-v1`, both kept from sandboxes and silent while the session is locked. A program that was not given the clipboard at any time, such as IntelliJ, which takes this way wherever it sees it, has it while it is typed into, as it would have the usual one. What a password manager marks as a secret is
+again once nobody else does, and shows what was copied before for Super+V. Older clipboard tools speak `wlr-data-control-v1` beside `ext-data-control-v1`, both kept from sandboxes and silent while the session is locked. A program that was not given the clipboard at any time, such as IntelliJ, which takes this way wherever it sees it, has it while it is typed into, as it would have the usual one,
+also where it copies over another connection than that of its window, as 1Password does: the process is what counts (`are_of_one_process`). What it copied itself it may see, replace and take back at any time, so that a password is gone from the clipboard when its manager says so. What a password manager marks as a secret is
 never read, and files that were cut are not offered twice. All of it is held in memory alone but what is pinned, which lies
 unencrypted in the state folder of the person, where nobody else can read it. A copied file is in the list at once; a few threads make its
 small picture and put it in afterwards, so that one on a slow drive holds up nothing that is copied after it. What is chosen is pasted by the compositor:

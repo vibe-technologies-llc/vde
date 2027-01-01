@@ -110,6 +110,7 @@ fn who_is(session: &mut Session, client: &UnixStream) -> Visitor {
 
     Visitor {
         program: stranger.and_then(|process| of_a_process(process.as_raw_pid().unsigned_abs())),
+        process: stranger,
         is_ours: kin != Kin::Stranger
             || stranger.is_some_and(|process| session.is_from_home(process)),
         ..Guest::from(kin).into()
