@@ -1061,7 +1061,7 @@ impl Mover {
                 reach,
             } => {
                 let rect = self.glided(*who, *along, *rect, false, level, now);
-                let shade = Tint::solid(Rgb::new(0, 0, 0)).faded(0.4);
+                let shade = Tint::solid(Rgb::new(0, 0, 0)).faded(0.26);
 
                 self.placed.extend([
                     Shape::Shadow {

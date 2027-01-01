@@ -163,7 +163,7 @@ impl<'a> Sketch<'a> {
     }
 
     pub fn card(&mut self, rect: Rect, colour: Rgb, radius: f32) {
-        self.shade(rect, self.of(22.0), 0.4);
+        self.shade(rect, self.of(22.0), 0.26);
         self.fill(rect, colour, radius);
         self.border(rect, self.wear.line, radius, self.thin());
     }

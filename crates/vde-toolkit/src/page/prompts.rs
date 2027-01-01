@@ -86,6 +86,9 @@ impl<M: Clone> Pen<'_, '_, M> {
             ..card
         };
         let grows = Glider::Of(named((who, "card of a prompt")));
+
+        self.prompt = Some(card);
+
         let closer = named((who, "close the prompt"));
 
         self.on.come(Coming {

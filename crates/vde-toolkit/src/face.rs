@@ -2049,6 +2049,11 @@ impl<A: App> Face<A> {
             return;
         }
 
+        if let Some(card) = self.card_of_a_prompt_that_waits() {
+            self.takes = vec![self.extent.on_the_surface(card)];
+            return;
+        }
+
         if !self.app.place().shows_cards() {
             return;
         }
@@ -2064,8 +2069,18 @@ impl<A: App> Face<A> {
             .collect();
     }
 
+    fn card_of_a_prompt_that_waits(&self) -> Option<Rect> {
+        self.page
+            .prompt
+            .filter(|_| self.app.waits_for_an_answer() && self.over.is_none())
+    }
+
     pub fn takes_input_at(&self) -> Option<&[vde_core::Rect]> {
-        (self.app.place().shows_cards() || self.is_afloat()).then_some(&self.takes)
+        let is_taken_in_parts = self.app.place().shows_cards()
+            || self.is_afloat()
+            || self.card_of_a_prompt_that_waits().is_some();
+
+        is_taken_in_parts.then_some(&self.takes)
     }
 
     pub fn took_the_keys(&mut self, now: Instant) {

@@ -688,7 +688,7 @@ pub(crate) fn shadow_of(
     corner: f32,
     shadow: f32,
 ) -> Option<Stroke<'static>> {
-    const DARKNESS: f32 = 110.0 / 255.0;
+    const DARKNESS: f32 = 0.26;
     const FALLS_BY: f32 = 0.2;
 
     let around = window.inset(-shadow).moved(0.0, shadow * FALLS_BY);

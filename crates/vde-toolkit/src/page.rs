@@ -431,6 +431,7 @@ pub struct Page<M> {
     pub bar: Option<Bar>,
     pub heard: Option<Hearing>,
     pub main: Option<u64>,
+    pub prompt: Option<Rect>,
 }
 
 #[derive(Clone, Copy)]
@@ -483,6 +484,7 @@ struct Pen<'a, 'b, M> {
     dropped: Option<Dropped<M>>,
     is_one_with: Option<Rect>,
     main: Option<u64>,
+    prompt: Option<Rect>,
 }
 
 pub fn pressed(over: Rgb, wear: &Wear) -> Rgb {
@@ -614,6 +616,7 @@ impl<M> Default for Page<M> {
             bar: None,
             heard: None,
             main: None,
+            prompt: None,
         }
     }
 }
@@ -731,6 +734,7 @@ impl<M: Clone> Page<M> {
             dropped: None,
             is_one_with: None,
             main: None,
+            prompt: None,
         };
 
         pen.draw(root, whole, 0);
@@ -747,7 +751,7 @@ impl<M: Clone> Page<M> {
         let (cards, begins, ticks) = (pen.cards, pen.begins, pen.ticks);
         let (areas, miniatures, turned) = (pen.areas, pen.miniatures, pen.turned);
         let (chosen_spots, grids) = (pen.chosen_spots, pen.grids);
-        let main = pen.main;
+        let (main, prompt) = (pen.main, pen.prompt);
 
         on.clip_to(outer);
 
@@ -780,6 +784,7 @@ impl<M: Clone> Page<M> {
             bar,
             heard,
             main,
+            prompt,
         }
     }
 

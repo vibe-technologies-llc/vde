@@ -128,8 +128,8 @@ Lengths are in logical pixels at a scale of 1.
 | 7 to 8 | a row, a button, a field |
 | 5 to 6 | the smallest things: a chip, a key, a button inside a field |
 
-A corner within a corner is smaller by about the space between them. The line along the taskbar is half as strong as `line`. What floats has an outline of 1 in `line` and one soft shadow, both from
-`Sketch::card`. What does not float has neither.
+A corner within a corner is smaller by about the space between them. The line along the taskbar is half as strong as `line`. What floats has an outline of 1 in `line` and one soft shadow of 26 %, both from
+`Sketch::card`; a window casts the same. What does not float has neither.
 
 Arranged windows cast no shadow, as none lies over another. The one that is typed into is marked in `accent`: by a line of 2 around it, by a bar of
 3 along its top where there are no gaps, or by its name on 19 % of `accent`. The others are seen by 86 %, or 80 % without gaps. One alone has

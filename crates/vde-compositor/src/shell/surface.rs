@@ -753,6 +753,15 @@ impl Surface {
             .collect()
     }
 
+    pub fn touched_within(&self) -> Option<Rect> {
+        self.touched
+            .as_ref()?
+            .parts()
+            .into_iter()
+            .map(|part| self.density.within(part))
+            .reduce(|one, other| one.joined_with(&other))
+    }
+
     pub fn is_touched_at(&self, point: Point) -> bool {
         self.touched
             .as_ref()

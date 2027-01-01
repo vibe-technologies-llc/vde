@@ -3,7 +3,10 @@ use std::time::Duration;
 use vde_core::Point;
 use vde_input::Input;
 use vde_protocol::client::vde_asking_v1::VdeAskingV1;
-use wayland_client::{delegate_noop, protocol::wl_surface::WlSurface};
+use wayland_client::{
+    delegate_noop,
+    protocol::{wl_compositor::WlCompositor, wl_surface::WlSurface},
+};
 use wayland_protocols_wlr::{
     layer_shell::v1::client::{
         zwlr_layer_shell_v1::Layer,
@@ -382,6 +385,50 @@ fn a_prompt_is_carried_by_hand_and_stays_on_its_screen() {
     desk.point_at(x, y);
 
     assert_eq!(lies(&desk), whole.origin);
+}
+
+#[test]
+fn a_prompt_that_draws_on_the_whole_screen_is_carried_until_its_card_meets_the_edge() {
+    let mut desk = Desk::new();
+
+    let mut ours = desk.let_in(PART);
+
+    let _keys = ours.seat();
+    let prompt = ours.part(free_overlay);
+
+    desk.talk(&mut ours);
+
+    let (serial, width, height) = *ours.heard.told_sizes.last().unwrap();
+
+    let (width, height) = (width as i32, height as i32);
+    let region = ours
+        .global::<WlCompositor>()
+        .create_region(&ours.handle, ());
+
+    region.add(width / 2 - 100, height / 2 - 50, 200, 100);
+    prompt.surface.set_input_region(Some(&region));
+    ours.show_part(&prompt, serial, (width, height));
+
+    let asking = ours.global::<VdeAskingV1>();
+
+    asking.wait(&prompt.surface);
+    desk.talk(&mut ours);
+    desk.point_at(width / 2, height / 2);
+    desk.press(LEFT);
+    asking.carry(&prompt.surface);
+    desk.talk(&mut ours);
+    desk.point_at(0, 0);
+
+    let part = desk.shell.overlay().unwrap();
+    let lies = desk.shell.origin_of_a_part(part).unwrap();
+
+    assert_eq!(
+        lies,
+        Point {
+            x: 100 - width / 2,
+            y: 50 - height / 2
+        }
+    );
 }
 
 #[test]
