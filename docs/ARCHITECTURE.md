@@ -1616,6 +1616,9 @@ Its look is vibeterm's, and its parts can be taken one by one.
   toolkit until the field is left or the number is changed by something else.
 - **A place that is pointed at by two shares** (`Element::Pad`), as the field and the hues of a `Mixer` are, says where its marker is and its
   words for it. The arrows walk the marker, and a screen reader is told it as a slider.
+- **A drawing that only a pointer could work takes the same keys everywhere** (`Element::steered`): the arrows move, Shift with them resizes,
+  Enter takes and Escape goes back once something is held. The program says in words what it holds, which is spoken as it changes, as the map
+  of the screens in the settings does.
 - **A row has a name, so that it is known again.** The rows of a card, the named groups of a page and what is told beside a sign are
   groups of the `Mover`: one that comes slides out from under the one before it, the ones below make room, the card grows with them,
   and what was chosen in one never flies to another. A row of a setting is named after it, everything else by its place.

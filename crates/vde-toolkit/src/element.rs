@@ -60,6 +60,31 @@ pub struct Branch<M> {
     pub tick: Option<(Ticked, M)>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Towards {
+    Left,
+    Right,
+    Up,
+    Down,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Steer {
+    Moves(Towards),
+    Sizes(Towards),
+    Takes,
+    Back,
+}
+
+#[derive(Clone)]
+pub struct Steered<M> {
+    pub key: String,
+    pub name: String,
+    pub told: String,
+    pub is_holding: bool,
+    pub said: Turned<M, Steer>,
+}
+
 #[derive(Clone)]
 pub struct Calendar<M> {
     pub key: String,
@@ -843,6 +868,7 @@ pub enum Element<M> {
     Gliding(String, Box<Self>),
     Turning(String, (f32, f32), Box<Self>),
     Stroked(Turned<M, Stroke>, Box<Self>),
+    Steered(Steered<M>, Box<Self>),
     Shuffled(String, Turned<M, Shuffle>, Box<Self>),
     Afloat(Box<Self>, Vec<Afloat<M>>),
     Lettered(Lettered<M>, Box<Self>),
@@ -1065,6 +1091,11 @@ impl<M> fmt::Debug for Element<M> {
                 .field(inner)
                 .finish(),
             Self::Stroked(_, inner) => formatter.debug_tuple("Stroked").field(inner).finish(),
+            Self::Steered(steered, inner) => formatter
+                .debug_tuple("Steered")
+                .field(&steered.key)
+                .field(inner)
+                .finish(),
             Self::Shuffled(key, _, inner) => formatter
                 .debug_tuple("Shuffled")
                 .field(key)
@@ -1177,6 +1208,11 @@ impl<M> Element<M> {
     #[must_use]
     pub fn stroked(self, said: impl Fn(Stroke) -> M + 'static) -> Self {
         Self::Stroked(Rc::new(said), Box::new(self))
+    }
+
+    #[must_use]
+    pub fn steered(self, steered: Steered<M>) -> Self {
+        Self::Steered(steered, Box::new(self))
     }
 
     #[must_use]
@@ -1611,6 +1647,7 @@ impl<M> Element<M> {
             | Self::Copies(_, inner)
             | Self::Keyed(_, inner)
             | Self::Bare(inner)
+            | Self::Steered(_, inner)
             | Self::LookedAt(_, inner)
             | Self::Shuffled(.., inner) => inner.bare(),
             _ => self,

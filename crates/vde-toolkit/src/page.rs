@@ -62,8 +62,8 @@ use crate::{
     editor::{Board, Viewports},
     element::{
         Before, Brought, Button, Cell, Choice, Crumb, Drawn, Drops, Element, Item, Many, Menus,
-        Offers, SecretTyping, Setting, Shuffle, Sign, Stroke, Takes, Text, Tone, Turned, Typing,
-        Way, Written, Zoom,
+        Offers, SecretTyping, Setting, Shuffle, Sign, Steer, Stroke, Takes, Text, Tone, Turned,
+        Typing, Way, Written, Zoom,
     },
     face::Band,
     heard::{Hearing, Label, said_and_chord},
@@ -242,6 +242,10 @@ pub enum Deed<M> {
         pad: Option<PadAt>,
     },
     Strike(Turned<M, Option<Chord>>),
+    Steer {
+        said: Turned<M, Steer>,
+        is_holding: bool,
+    },
     Edit {
         key: String,
         board: Board,
@@ -1193,6 +1197,25 @@ impl<M: Clone> Pen<'_, '_, M> {
                     },
                     None,
                 );
+            }
+
+            Element::Steered(steered, inner) => {
+                let who = named(("steered", &steered.key));
+
+                self.call(who, || {
+                    Label::named(steered.name.as_str()).about(steered.told.as_str())
+                });
+                self.target(
+                    who,
+                    rect,
+                    Deed::Steer {
+                        said: steered.said.clone(),
+                        is_holding: steered.is_holding,
+                    },
+                    None,
+                );
+                self.draw(inner, rect, who);
+                self.ring(who, rect);
             }
 
             Element::Drawn(drawn) => {
@@ -3649,6 +3672,7 @@ fn wide<M>(element: &Element<M>, measure: &Measure) -> f32 {
         | Element::Bare(inner)
         | Element::Turning(.., inner)
         | Element::Stroked(_, inner)
+        | Element::Steered(_, inner)
         | Element::Afloat(inner, _)
         | Element::Lettered(_, inner)
         | Element::Copies(_, inner)
@@ -3856,6 +3880,7 @@ fn tall<M>(element: &Element<M>, width: f32, measure: &Measure) -> f32 {
         | Element::Ruled(_, inner)
         | Element::Turning(.., inner)
         | Element::Stroked(_, inner)
+        | Element::Steered(_, inner)
         | Element::Afloat(inner, _)
         | Element::Lettered(_, inner)
         | Element::Copies(_, inner)

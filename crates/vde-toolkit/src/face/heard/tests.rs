@@ -32,7 +32,9 @@ use zbus::{
 use crate::{
     app::{App, Voiced},
     desk::{Desk, Wish},
-    element::{Aside, Element, Frame, Item, Leaf, Many, SecretTyping, Spot, Tone},
+    element::{
+        Aside, Element, Frame, Item, Leaf, Many, SecretTyping, Spot, Steer, Steered, Tone, Towards,
+    },
     face::{
         Face, Over,
         tests::{face, press},
@@ -1042,6 +1044,77 @@ fn the_rows_of_a_side_bar_are_told_as_lists_named_by_their_headings_with_the_pla
         .unwrap();
 
     assert_eq!(opened.speaks, Some(Urgency::Polite));
+}
+
+#[derive(Default)]
+struct Map {
+    steered: Vec<Steer>,
+}
+
+impl App for Map {
+    type Message = Steer;
+
+    fn title(&self) -> String {
+        "Map".to_owned()
+    }
+
+    fn view(&self) -> Element<Steer> {
+        Element::column(vec![Element::text("Screens").steered(Steered {
+            key: "map".to_owned(),
+            name: "Arrange".to_owned(),
+            told: format!("moved {}", self.steered.len()),
+            is_holding: !self.steered.is_empty(),
+            said: Rc::new(|steer| steer),
+        })])
+    }
+
+    fn update(&mut self, message: Steer, _desk: &mut Desk<Steer>) {
+        self.steered.push(message);
+    }
+}
+
+#[test]
+fn a_steered_drawing_takes_the_arrows_enter_and_escape_once_it_holds_something() {
+    let mut face = face(Map::default());
+
+    face.is_told_of_the_screen_reader(true);
+    face.settle(Instant::now());
+    press(&mut face, Key::Tab, Modifiers::NONE);
+    press(&mut face, Key::Escape, Modifiers::NONE);
+    press(&mut face, Key::Tab, Modifiers::NONE);
+
+    assert_eq!(face.app.steered, []);
+
+    for (key, held) in [
+        (Key::Left, Modifiers::NONE),
+        (Key::Down, Modifiers::SHIFT),
+        (Key::Enter, Modifiers::NONE),
+        (Key::Escape, Modifiers::NONE),
+    ] {
+        press(&mut face, key, held);
+        face.settle(Instant::now());
+    }
+
+    assert_eq!(
+        face.app.steered,
+        [
+            Steer::Moves(Towards::Left),
+            Steer::Sizes(Towards::Down),
+            Steer::Takes,
+            Steer::Back,
+        ]
+    );
+
+    let heard = face.heard(true);
+    let map = every_node(&heard.window)
+        .into_iter()
+        .find(|node| node.name == "Arrange")
+        .unwrap();
+
+    assert_eq!(map.role, Role::Canvas);
+    assert_eq!(map.description, "moved 4");
+    assert!(map.states.has(State::Focused));
+    assert_eq!(map.speaks, Some(Urgency::Polite));
 }
 
 fn every_node(node: &Node) -> Vec<&Node> {

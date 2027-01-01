@@ -10,7 +10,7 @@ use crate::{
     app::{App, Input},
     calendar::A_WEEK,
     desk::Wish,
-    element::{ShownField, Written, Zoom},
+    element::{ShownField, Steer, Towards, Written, Zoom},
     page::{Deed, Field, Typed},
 };
 
@@ -286,7 +286,7 @@ impl<A: App> Face<A> {
 
         let is_on_a_pad = matches!(
             self.focused.and_then(|who| self.deed(who)),
-            Some(Deed::Stroke { pad: Some(_), .. })
+            Some(Deed::Stroke { pad: Some(_), .. } | Deed::Steer { .. })
         );
 
         if self.striking.is_some()
@@ -520,7 +520,8 @@ impl<A: App> Face<A> {
 
         let held = event.modifiers.without_locks();
 
-        if self.moves_on_a_pad(event.key, held, now)
+        if self.steers(event.key, held, now)
+            || self.moves_on_a_pad(event.key, held, now)
             || self.moves_an_edge(event.key, held, now)
             || self.walks_the_days(event.key, held, now)
             || self.steps_by_the_arrows(event.key, held, now)
@@ -604,6 +605,32 @@ impl<A: App> Face<A> {
 
         self.is_led_by_keys = true;
         self.set_the_edge(&widening, wide, now);
+        true
+    }
+
+    fn steers(&mut self, key: Key, held: Modifiers, now: Instant) -> bool {
+        let Some(Deed::Steer { said, is_holding }) = self.focused.and_then(|who| self.deed(who))
+        else {
+            return false;
+        };
+        let way = match key {
+            Key::Left => Some(Towards::Left),
+            Key::Right => Some(Towards::Right),
+            Key::Up => Some(Towards::Up),
+            Key::Down => Some(Towards::Down),
+            _ => None,
+        };
+
+        let steer = match (key, way) {
+            (_, Some(way)) if held.is_empty() => Steer::Moves(way),
+            (_, Some(way)) if held == Modifiers::SHIFT => Steer::Sizes(way),
+            (Key::Enter, _) if held.is_empty() => Steer::Takes,
+            (Key::Escape, _) if held.is_empty() && is_holding => Steer::Back,
+            _ => return false,
+        };
+
+        self.is_led_by_keys = true;
+        self.say(said(steer), now);
         true
     }
 

@@ -10,7 +10,7 @@ use vde_core::{Point, Rect as Area, Size as Covered, Turn};
 use vde_edid::Edid;
 use vde_status::{Light, Lights, LightsShown};
 use vde_toolkit::{
-    Drawn, Drops, Element, Post, Setting, Stroke, Tone,
+    Drawn, Drops, Element, Post, Setting, Steer, Steered, Stroke, Tone, Towards,
     wayland::{ModeHere, ScreenHere, screens_here},
     widgets::{Entry, Icon, Ink, Rect, Size, Sketch, mixed},
 };
@@ -205,6 +205,21 @@ impl Screens {
 
     pub fn pick(&mut self, name: String) {
         self.picked = Some(name);
+        self.held = None;
+    }
+
+    pub fn become_here(&mut self, here: Vec<Known>) {
+        let is_as_it_was = here.len() == self.here.len()
+            && here
+                .iter()
+                .zip(&self.here)
+                .all(|(now, before)| now.name() == before.name());
+
+        if !is_as_it_was {
+            self.held = None;
+        }
+
+        self.here = here;
     }
 
     fn picked(&self) -> Option<usize> {
@@ -340,6 +355,89 @@ impl Screens {
             }
 
             Stroke::Over { .. } => None,
+        }
+    }
+
+    pub fn steer(&mut self, steer: Steer, settings: &Settings) -> Option<Change> {
+        match steer {
+            Steer::Moves(towards) => {
+                let (at, others) = self.picked_among(settings)?;
+                let area = self.here[at].here.area();
+                let moved_already = match self.held {
+                    Some(held) if held.at == at => held.moved,
+                    _ => Point::default(),
+                };
+
+                let next = next_beside(moved(area, moved_already), &others, towards)?;
+
+                self.held = Some(Held {
+                    at,
+                    from: (0.0, 0.0),
+                    moved: Point {
+                        x: next.x - area.origin.x,
+                        y: next.y - area.origin.y,
+                    },
+                });
+                None
+            }
+
+            Steer::Takes => {
+                let held = self.held.take()?;
+
+                (held.moved != Point::default()).then(|| self.put(held, settings))
+            }
+
+            Steer::Back => {
+                self.held = None;
+                None
+            }
+
+            Steer::Sizes(_) => None,
+        }
+    }
+
+    fn picked_among(&self, settings: &Settings) -> Option<(usize, Vec<Area>)> {
+        let standing = self.standing(settings);
+        let picked = *standing.get(self.map(settings)?.picked?)?;
+
+        let others: Vec<Area> = standing
+            .into_iter()
+            .filter(|at| *at != picked)
+            .map(|at| self.here[at].here.area())
+            .collect();
+
+        (!others.is_empty()).then_some((picked, others))
+    }
+
+    fn told(&self, settings: &Settings) -> String {
+        let Some((at, others)) = self.picked_among(settings) else {
+            return String::new();
+        };
+        let held = self.held.filter(|held| held.at == at);
+        let area = held.map_or_else(
+            || self.here[at].here.area(),
+            |held| moved(self.here[at].here.area(), held.moved),
+        );
+
+        let nearest = self
+            .standing(settings)
+            .into_iter()
+            .filter(|other| *other != at)
+            .zip(others)
+            .min_by_key(|(_, other)| apart(area, *other));
+
+        let Some((other, against)) = nearest else {
+            return String::new();
+        };
+
+        let stands = stands_to(
+            (area, self.here[at].name()),
+            (against, self.here[other].name()),
+        );
+
+        match held {
+            Some(_) => words::screens_steer_pending(stands),
+            None => stands,
         }
     }
 
@@ -614,6 +712,94 @@ fn beside(area: Area, others: &[Area]) -> Point {
         .unwrap_or(area.origin)
 }
 
+fn apart(one: Area, two: Area) -> i64 {
+    let across = i64::from(
+        (two.origin.x - one.right())
+            .max(one.origin.x - two.right())
+            .max(0),
+    );
+    let down = i64::from(
+        (two.origin.y - one.bottom())
+            .max(one.origin.y - two.bottom())
+            .max(0),
+    );
+
+    across * across + down * down
+}
+
+fn next_beside(area: Area, others: &[Area], towards: Towards) -> Option<Point> {
+    const ASIDE_COUNTS: i64 = 3;
+
+    let Covered { width, height } = area.size;
+    let lined_up = |from: i32, until: i32, length: i32| {
+        [from, from + (until - from - length) / 2, until - length]
+    };
+
+    let overlaps = |at: Point| {
+        others.iter().any(|other| {
+            at.x < other.right()
+                && other.origin.x < at.x + width
+                && at.y < other.bottom()
+                && other.origin.y < at.y + height
+        })
+    };
+
+    others
+        .iter()
+        .flat_map(|other| {
+            let beside = lined_up(other.origin.y, other.bottom(), height)
+                .into_iter()
+                .flat_map(|y| [other.origin.x - width, other.right()].map(|x| Point { x, y }));
+            let above_or_below = lined_up(other.origin.x, other.right(), width)
+                .into_iter()
+                .flat_map(|x| [other.origin.y - height, other.bottom()].map(|y| Point { x, y }));
+
+            beside.chain(above_or_below)
+        })
+        .filter(|at| !overlaps(*at))
+        .filter_map(|at| {
+            let (x, y) = (at.x - area.origin.x, at.y - area.origin.y);
+
+            let (along, aside) = match towards {
+                Towards::Left => (-x, y),
+                Towards::Right => (x, y),
+                Towards::Up => (-y, x),
+                Towards::Down => (y, x),
+            };
+
+            (along > 0).then(|| (i64::from(along) + ASIDE_COUNTS * i64::from(aside.abs()), at))
+        })
+        .min_by_key(|(far, at)| (*far, at.x, at.y))
+        .map(|(_, at)| at)
+}
+
+fn stands_to((area, screen): (Area, &str), (other, name): (Area, &str)) -> String {
+    let level = |from: i32, length: i32| 2 * from + length;
+    let tops = area.origin.y == other.origin.y;
+    let middles =
+        level(area.origin.y, area.size.height) == level(other.origin.y, other.size.height);
+    let bottoms = area.bottom() == other.bottom();
+
+    if area.right() <= other.origin.x || area.origin.x >= other.right() {
+        let is_left = area.right() <= other.origin.x;
+
+        match (is_left, tops, middles, bottoms) {
+            (true, true, ..) => words::screens_left_tops_level(name, screen),
+            (true, _, true, _) => words::screens_left_middles_level(name, screen),
+            (true, .., true) => words::screens_left_bottoms_level(name, screen),
+            (true, ..) => words::screens_left(name, screen),
+            (false, true, ..) => words::screens_right_tops_level(name, screen),
+            (false, _, true, _) => words::screens_right_middles_level(name, screen),
+            (false, .., true) => words::screens_right_bottoms_level(name, screen),
+            (false, ..) => words::screens_right(name, screen),
+        }
+    } else if area.bottom() <= other.origin.y {
+        words::screens_above(name, screen)
+    } else {
+        words::screens_below(name, screen)
+    }
+}
+
 fn of_the_screen<T: 'static>(name: &str, part: fn(&mut Screen) -> &mut T) -> impl Lens<T> + use<T> {
     fn lens<T, L: for<'a> Fn(&'a mut Settings) -> &'a mut T>(lens: L) -> L {
         lens
@@ -652,7 +838,21 @@ fn of_the_screens(sheet: &mut Sheet, app: &SettingsApp) {
         draw: Rc::new(move |within, on| map.draw(within, on)),
     })
     .stroked(Message::Stroke);
-    let hint = if several {
+
+    let map = if several {
+        map.steered(Steered {
+            key: "screens".to_owned(),
+            name: words::screens_arrange().to_owned(),
+            told: screens.told(&app.settings),
+            is_holding: screens.held.is_some(),
+            said: Rc::new(Message::Steer),
+        })
+    } else {
+        map
+    };
+    let hint = if screens.held.is_some() {
+        words::screens_steer_keys()
+    } else if several {
         words::screens_main_strip_hint()
     } else {
         words::screens_another_hint()
@@ -1168,7 +1368,7 @@ mod tests {
     use vde_config::{ColourRange, Screen, Settings, Stands};
     use vde_core::{Point, Rect as Area};
     use vde_toolkit::{
-        Before, Drops, Element, Setting, Stroke,
+        Before, Drops, Element, Setting, Steer, Stroke, Towards,
         wayland::{ModeHere, ScreenHere},
     };
 
@@ -1276,6 +1476,72 @@ mod tests {
         assert_eq!(
             settings.screens["DP-1"].stands,
             Some(Stands::At(Point { x: 0, y: 0 }))
+        );
+    }
+
+    #[test]
+    fn a_screen_is_arranged_by_the_arrows_and_stands_there_once_enter_takes_it() {
+        let mut screens = screens();
+        let mut settings = Settings::default();
+
+        screens.pick("DP-2".to_owned());
+
+        assert_eq!(
+            screens.told(&settings),
+            "DP-2 is right of DP-1, their tops level"
+        );
+
+        assert!(
+            screens
+                .steer(Steer::Moves(Towards::Left), &settings)
+                .is_none()
+        );
+        assert_eq!(
+            screens.told(&settings),
+            "DP-2 is left of DP-1, their tops level. Enter takes it, Esc goes back."
+        );
+
+        screens.steer(Steer::Moves(Towards::Down), &settings);
+
+        assert!(screens.told(&settings).contains("middles level"));
+
+        screens.steer(Steer::Back, &settings);
+
+        assert_eq!(
+            screens.told(&settings),
+            "DP-2 is right of DP-1, their tops level"
+        );
+        assert!(screens.steer(Steer::Takes, &settings).is_none());
+
+        screens.steer(Steer::Moves(Towards::Up), &settings);
+        screens
+            .steer(Steer::Takes, &settings)
+            .unwrap()
+            .make(&mut settings);
+
+        let Some(Stands::At(at)) = settings.screens["DP-2"].stands else {
+            panic!("it stands nowhere");
+        };
+
+        assert_eq!(at.y, -1080, "{at:?}");
+    }
+
+    #[test]
+    fn a_held_screen_is_let_go_of_where_the_screens_change() {
+        let mut screens = screens();
+        let settings = Settings::default();
+
+        screens.steer(Steer::Moves(Towards::Down), &settings);
+
+        assert!(screens.held.is_some());
+
+        screens.become_here(vec![screens.here[1].clone()]);
+
+        assert!(screens.held.is_none());
+        assert!(
+            screens
+                .steer(Steer::Moves(Towards::Down), &settings)
+                .is_none()
         );
     }
 

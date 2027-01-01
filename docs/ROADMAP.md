@@ -283,8 +283,8 @@ the settings say so. For one in a sandbox it is a wall.
 - [S] Screen readers: `org.freedesktop.a11y.PointerLocator` is not offered, so Orca does not read what the pointer is on.
 - [S] Screen readers: the places of the letters in a field of a `Book`, in what a program paints itself (`voiced`) and in letters typed onto a
   drawing, which lie where their whole field does.
-- [S] Screen readers: what only a pointer does: arranging screens, choosing the area of a picture of the screen, drawing on a picture,
-  widening the columns of a table and dragging files.
+- [S] Screen readers: what only a pointer does: choosing the area of a picture of the screen, drawing on a picture, widening the columns of a
+  table and dragging files.
 - [S] Screen readers: a number of settings shown from a `Book` cannot be set by the screen reader, as a slider elsewhere can, and what a book draws at
   the head of a page is not told.
 - [S] `vde-files`: what is written in PDF documents found by the search, which reads plain text, office documents and e-books.

@@ -40,7 +40,7 @@ use vde_status::{Battery, Fprint, Leaving, Light, PowerProfiles, Profiles, has_a
 use vde_theme::{Accent, Appearance, Theme};
 use vde_toolkit::{
     Alone, App, Aside, AskedAgain, Command, Desk, Dialog, Element, Frame, Heeded, Input, Item,
-    Leaf, Mixer, MixerPart, Resting, Spot, Started, Stroke, Text, Tone,
+    Leaf, Mixer, MixerPart, Resting, Spot, Started, Steer, Stroke, Text, Tone,
     render::Fonts,
     widgets::{self, Measure, Rect},
 };
@@ -156,6 +156,7 @@ pub enum Message {
     WriteAColour(String),
     PickAScreen(String),
     Stroke(Stroke),
+    Steer(Steer),
     Screens(Vec<Known>),
     Lit(Vec<Light>),
     Brighten(String, f32),
@@ -1095,6 +1096,12 @@ impl App for SettingsApp {
                 }
             }
 
+            Message::Steer(steer) => {
+                if let Some(change) = self.screens.steer(steer, &self.settings) {
+                    self.change(&change, desk);
+                }
+            }
+
             Message::Choices(choices) => {
                 self.choices = *choices;
 
@@ -1103,7 +1110,7 @@ impl App for SettingsApp {
                 }
             }
 
-            Message::Screens(here) => self.screens.here = here,
+            Message::Screens(here) => self.screens.become_here(here),
             Message::Lit(lights) => self.screens.lights.become_known(lights),
             Message::Brighten(screen, share) => self.screens.brighten(screen, share),
             Message::ShowTheNumbers => self.show_the_numbers(desk),

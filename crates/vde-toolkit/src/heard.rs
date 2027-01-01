@@ -4,7 +4,9 @@ use std::{
     sync::Arc,
 };
 
-use vde_aloud::{Acts, Amount, Bounds, Node, Pages, Role, SeenLetter, SeenRow, State, Written};
+use vde_aloud::{
+    Acts, Amount, Bounds, Node, Pages, Role, SeenLetter, SeenRow, State, Urgency, Written,
+};
 use vde_document::{Rope, Row, Rows};
 use vde_widgets::{
     Answer, Measure, Number, Part, Reach, Rect, TabId, TextField, letters_in_a_field, named,
@@ -555,7 +557,7 @@ fn role_of<M>(deed: &Deed<M>) -> Option<Role> {
         Deed::Picks(_) => Role::List,
         Deed::Pick { .. } => Role::ListItem,
         Deed::Stroke { pad: Some(_), .. } => Role::Slider,
-        Deed::Stroke { .. } | Deed::Look(_) => Role::Canvas,
+        Deed::Stroke { .. } | Deed::Steer { .. } | Deed::Look(_) => Role::Canvas,
         Deed::Days { .. } => Role::Table,
         Deed::Widen(Widening {
             of: Widened::Column(_),
@@ -829,6 +831,12 @@ fn node_of<M>(
         }
 
         Deed::Stroke { .. } | Deed::Look(_) => {}
+
+        Deed::Steer { .. } => {
+            if is_focused {
+                node.speaks = Some(Urgency::Polite);
+            }
+        }
 
         Deed::Days {
             days,
