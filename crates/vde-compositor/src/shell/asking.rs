@@ -27,12 +27,19 @@ impl Shell {
         !self.is_locked() && self.a_question_is_shown().is_some()
     }
 
-    pub(super) fn is_too_soon_for(&self, surface: SurfaceId) -> bool {
+    pub(super) fn holds_off_a_press(&mut self, surface: SurfaceId) -> bool {
         let root = self.root_of(surface);
+        let now = self.now;
 
-        self.asking.questions.get(&root).is_some_and(|appeared| {
-            appeared.is_none_or(|appeared| self.now < appeared + BEFORE_IT_TAKES_A_PRESS)
-        })
+        match self.asking.questions.get_mut(&root) {
+            Some(Some(appeared)) if now < *appeared + BEFORE_IT_TAKES_A_PRESS => {
+                *appeared = now;
+                true
+            }
+
+            Some(appeared) => appeared.is_none(),
+            None => false,
+        }
     }
 
     pub(super) fn a_question_appears(&mut self, surface: SurfaceId) {

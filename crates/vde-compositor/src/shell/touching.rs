@@ -123,7 +123,7 @@ impl Shell {
 
         let touched = self.below(at).map(|placed| placed.surface);
 
-        if touched.is_some_and(|touched| self.is_too_soon_for(touched)) {
+        if touched.is_some_and(|touched| self.holds_off_a_press(touched)) {
             return;
         }
 

@@ -82,6 +82,16 @@ impl Wanted {
         }
     }
 
+    fn turns_away(&mut self, program: &str, now: Instant) -> Option<Vec<u32>> {
+        if !self.is_quiet(now) {
+            return None;
+        }
+
+        self.gathered
+            .remove(program)
+            .map(|gathered| gathered.numbers)
+    }
+
     fn asks(&mut self, program: &str) -> Option<(WantsPowers, Asked)> {
         let Some(gathered) = self.gathered.remove(program) else {
             self.gathering.remove(program);
@@ -249,6 +259,13 @@ impl Wants {
             thread::sleep(UNTIL_THE_REST_IS_ASKED_FOR);
 
             let turn = self.one_at_a_time.lock();
+            let turned_away = self.wanted.lock().turns_away(program, Instant::now());
+
+            if let Some(numbers) = turned_away {
+                self.tells(&numbers, REFUSED);
+                continue;
+            }
+
             let Some((wants, asked)) = self.wanted.lock().asks(program) else {
                 return;
             };
@@ -385,6 +402,10 @@ mod tests {
         let mut wanted = Wanted::default();
         let now = Instant::now();
 
+        wanted.comes(7, BAR, Power::Overlay, now);
+
+        assert_eq!(wanted.turns_away(BAR, now), None);
+
         for number in 0..5 {
             let program = format!("/tmp/program-{number}");
 
@@ -392,6 +413,8 @@ mod tests {
             wanted.is_answered(&program, None, now);
         }
 
+        assert_eq!(wanted.turns_away(BAR, now), Some(vec![7]));
+        assert!(wanted.asks(BAR).is_none());
         assert_eq!(wanted.comes(9, BAR, Power::Overlay, now), Step::Refuse);
         assert_eq!(
             wanted.comes(10, BAR, Power::Overlay, now + Duration::from_secs(301)),

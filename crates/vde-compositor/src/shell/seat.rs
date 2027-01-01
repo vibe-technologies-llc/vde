@@ -1004,11 +1004,15 @@ impl Shell {
         }
 
         let serial = self.next_serial();
-        let is_too_soon = self
-            .seat
-            .typed_into
-            .is_some_and(|typed_into| self.is_too_soon_for(typed_into));
         let escape = self.code_of(Key::Escape).map(u32::from);
+        let presses_more_than_escape = changes.iter().any(|change| {
+            matches!(*change, Change::Key { code, is_pressed: true } if Some(code) != escape)
+        });
+        let is_too_soon = presses_more_than_escape
+            && self
+                .seat
+                .typed_into
+                .is_some_and(|typed_into| self.holds_off_a_press(typed_into));
         let Some(focused) = self.seat.typed_into.and_then(|id| self.surfaces.get(&id)) else {
             return;
         };
@@ -1124,7 +1128,7 @@ impl Shell {
             let is_too_soon = self
                 .seat
                 .pointed_at
-                .is_some_and(|below| self.is_too_soon_for(below));
+                .is_some_and(|below| self.holds_off_a_press(below));
 
             if is_too_soon {
                 return;

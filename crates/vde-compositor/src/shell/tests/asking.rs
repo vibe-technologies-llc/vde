@@ -117,6 +117,39 @@ fn a_question_lies_above_what_any_program_lays_over_the_desktop_afterwards() {
 }
 
 #[test]
+fn whoever_goes_on_pressing_as_a_question_appears_answers_nothing_until_they_rest() {
+    let mut desk = Desk::new();
+
+    let mut ours = desk.let_in(Guest::Helper);
+
+    let _seat = ours.seat();
+    let question = ours.covers(&mut desk);
+
+    ours.asks_on(&question.surface);
+    desk.talk(&mut ours);
+    desk.point_at(500, 383);
+
+    for _ in 0..10 {
+        desk.after(400);
+        desk.press(LEFT);
+        desk.release(LEFT);
+        strikes_a_key(&mut desk, LETTER);
+    }
+
+    desk.talk(&mut ours);
+
+    assert_eq!(presses_of(&ours), 0);
+    assert_eq!(keys_of(&ours), [0_u32; 0]);
+
+    desk.after(700);
+    desk.press(LEFT);
+    desk.release(LEFT);
+    desk.talk(&mut ours);
+
+    assert_eq!(presses_of(&ours), 1);
+}
+
+#[test]
 fn a_question_takes_no_press_and_no_key_but_escape_in_the_moment_it_appears() {
     let mut desk = Desk::new();
 
@@ -141,7 +174,7 @@ fn a_question_takes_no_press_and_no_key_but_escape_in_the_moment_it_appears() {
     assert_eq!(presses_of(&ours), 0);
     assert_eq!(keys_of(&ours), [u32::from(ESCAPE)]);
 
-    desk.after(500);
+    desk.after(700);
     desk.press(LEFT);
     desk.release(LEFT);
     strikes_a_key(&mut desk, LETTER);

@@ -2328,8 +2328,8 @@ location are decided by `xdg-desktop-portal`, which keeps them in its `Permissio
 It tells nobody when they were used.
 
 **A question of VDE's own is above everything** (`shell/asking.rs`, `vde_asking_v1`, offered to VDE's programs alone). Its surface lies over every layer
-any program puts up and has the keys. For 700 ms after it appears, and again when the lock opens, it takes no press and no key but Escape, so that nothing meant
-for something else answers it. While one is there, what programs type and point with goes nowhere, so that no program answers for the person. Dialogs that
+any program puts up and has the keys. For 700 ms after it appears, and again when the lock opens, it takes no press and no key but Escape, and each one
+turned away starts the wait anew, so that nothing meant for something else answers it, not even from one who was clicking fast. While one is there, what programs type and point with goes nowhere, so that no program answers for the person. Dialogs that
 ask for a password are not questions in this sense, as an on-screen keyboard has to type into them.
 
 **The administrator says it in `/etc/vde/protocols.toml`**, in the same words, and the stricter of the two holds. It is
