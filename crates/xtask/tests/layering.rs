@@ -34,6 +34,7 @@ const ALLOWED: Allowed<'static> = &[
             "vde-words-build",
         ],
     ),
+    ("vde-holds", &[]),
     (
         "vde-session",
         &["vde-config", "vde-core", "vde-greet", "vde-supervisor"],

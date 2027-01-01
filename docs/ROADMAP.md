@@ -363,10 +363,12 @@ The small ones come first, as they are of use soonest.
   files and split off, pictures put in, a password set or taken away, and made smaller. What is blacked out is taken out of the file and not covered. Changed text in place is no part of it, as no program does that well. Edits are added to the file as
   the format means it, so that a signature in it stays good where it can. `hayro` draws pages in pure Rust: measured first against hard files. Files shows previews by it and prints nothing itself. Checks that a signature is
   genuine and by whom are an item of their own later.
-- [L] `vde-containers`: containers of Podman and Docker in one window, by the sockets both offer and without their command line. What runs and what it costs, with lines over time; begun, stopped, paused, made anew with a newer image,
-  deleted; the log as it comes, searched; a shell inside in `vde-terminal`; files inside looked at; ports that open in the browser; images, volumes and networks, and what can be thrown away with how much that frees. Compose files
-  shown as one thing, begun and edited with what would change. An image is built, and fetched with the progress of each layer. Podman without root is what it offers first. Who may speak to Docker's socket is root in all but name, which it says
-  before it asks for that, and it never adds anybody to the group by itself. Kubernetes is no part of it.
+- [L] `vde-containers`: a window over `vde-holds`, which sees and steers Podman and Docker already, once designs were chosen from. What runs and what it costs,
+  with lines over time; begun, stopped, paused, made anew with a newer image, deleted; the log as it comes, searched; a shell inside in `vde-terminal`; ports
+  that open in the browser; images, volumes and networks, and what can be thrown away with how much that frees. Podman without root is what it offers first,
+  and it says that a socket is root in all but name before it asks for it; it never adds anybody to the group by itself. Still to be built under it: the files
+  inside a container looked at; Compose files shown as one thing, begun and edited with what would change; building an image. Kubernetes is no part of it.
+  `vde-holds` has been run against a Podman only: Docker is held to its published interface and has not been tried.
 - [L] `vde-machines`: virtual machines as easy as GNOME Boxes means to be, over QEMU and KVM directly, without libvirt. A system chosen from a list or a file, fetched and checked, set up with sensible sizes, and begun in
   a minute. Its picture comes as memory of the graphics card over QEMU's D-Bus display, so that the compositor shows it uncopied, with the pointer on its plane, sizes that follow the window, several screens, and 3D by virtio-gpu (Venus). Sound, the
   clipboard, files dragged in and folders shared by virtiofs, USB devices handed over, TPM and Secure Boot for Windows 11 with its virtio drivers put in. Saved states as a tree to go back to, paused with the computer, copied, imported from VirtualBox and

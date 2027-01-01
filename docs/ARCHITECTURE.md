@@ -1620,6 +1620,7 @@ vde-load              what runs and what it uses, from /proc and /sys, as progra
 vde-drives            drives and their parts through UDisks: made, resized, locked, written to and measured
 vde-status            sound and how it is played, network, Bluetooth, battery and missed notifications, as they change
 vde-search            what the start menu and the search find beside programs: sums, settings, files, commands, ways to leave
+vde-holds             containers, images, volumes and networks of Podman and Docker, seen and steered over their sockets; no window
 vde-sums              a sum as a person types it, with units, reckoned exactly where it can be; no drawing
 vde-sqlite            SQLite databases of other programs read, never written: a table whole, or a row and what an index has of a text;
                       for the cookies of Firefox in vde-fetch and the packages of RPM in vde-files
@@ -1679,6 +1680,34 @@ the list, and a few more load. `vde-fetch` is its window.
   is one; the same piece wrong three times ends the download.
 - **A torrent's pieces are checked before they count**, and a peer that gave a wrong one alone is not asked again. Peers are met encrypted first and openly if
   they know no encryption. Trackers of a private torrent are the only ones asked about it.
+
+## Containers
+
+`vde-holds` sees and steers containers, and knows no window. It is named for what a ship carries containers in, so that `vde-containers` stays free for the
+program that shows them. It speaks the HTTP interface that Docker defined and Podman serves too, over a Unix socket and never over TCP, with a small HTTP/1.1
+client of its own: no crate of Docker's and no async runtime. Calls block; whatever goes on is listened to on a thread of its own, and dropping the `Listening`
+closes its connection.
+
+- **`Places` offers the sockets that are there**, in this order: the person's Podman, what `DOCKER_HOST` names by `unix://`, the person's Docker, then the
+  system's Docker and Podman. An offer says before anyone connects whether the socket is root in all but name (`Reach`). A Podman that is installed with its
+  socket off is an offer too, and `podman.socket` is started only when asked.
+- **One connection per request**, and the lower of the daemon's version and ours, asked first. Fields that are unknown are passed over and missing ones are
+  `None`.
+- **Nothing from a socket is taken without a bound**: the head, a body, the depth and width of JSON, a line of a stream or of a log, and the time an answer
+  takes. Text for people passes no control characters on.
+- **Podman says some things its own way**, and both are read as one: a state that forbids a deed comes as 500, the numbers of a stopped container are refused,
+  an event of a volume has no id, and a log of a terminal is not framed.
+- **A container is made anew beside the old one**, which is renamed, stopped, and removed only once the new one runs; on any failure it is put back. What to
+  create is a pure function, `remade`, of the old container and its old image as inspected: everything is handed back, known or not, except what came of the
+  old image or was added by Podman itself. Podman's inspect in Docker's shape does not tell everything, so a container of a pod, one that maps its users in a
+  way of its own, or one with secrets is refused rather than quietly changed. It also leaves out that a health check's interval was switched off, which comes
+  back as the usual one.
+- **Events begin again after a break** from the last one that was heard. A daemon keeps only so many, so `Resumed` tells that what is shown should be listed
+  again.
+- **A shell inside is opened by `podman` or `docker` themselves** in `vde-terminal`, handed the socket; `vde-holds` finds out which shell is there.
+
+The stand-in daemon of its tests answers over a real socket. The ignored test in `tests/real_podman.rs` runs a Podman of its own, in a folder that it removes
+again, and never the person's.
 
 ## Sums
 

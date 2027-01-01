@@ -1,0 +1,22 @@
+[package]
+name = "vde-holds"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+autotests = false
+
+[lib]
+doctest = false
+
+[[test]]
+name = "suite"
+path = "tests/suite.rs"
+
+[dependencies]
+jiff.workspace = true
+parking_lot.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

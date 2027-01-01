@@ -3787,6 +3787,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "vde-holds"
+version = "0.1.0"
+dependencies = [
+ "jiff",
+ "parking_lot 0.13.0",
+ "serde_json",
+ "thiserror 2.0.30",
+]
+
+[[package]]
 name = "vde-input"
 version = "0.1.0"
 dependencies = [
