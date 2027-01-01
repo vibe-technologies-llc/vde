@@ -9,7 +9,7 @@ use vde_document::{Action, Document};
 
 use super::{FetchApp, Of, Signing};
 use crate::{
-    fetches::{Found, Held, NotFound, Order, SignIn, Wish, links_in},
+    fetches::{Found, Held, NotFound, Order, SignIn, Wish, links_in, links_typed},
     tree::Tree,
 };
 
@@ -153,7 +153,7 @@ impl FetchApp {
     }
 
     pub(super) fn link_typed(&mut self, text: String) {
-        let links = links_in(&text);
+        let links = links_typed(&text);
 
         let Some(adding) = &mut self.adding else {
             return;

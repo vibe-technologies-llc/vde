@@ -1,5 +1,6 @@
 use std::{
     collections::HashSet,
+    net::Ipv4Addr,
     path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, SystemTime},
@@ -402,9 +403,71 @@ pub fn links_in(text: &str) -> Vec<String> {
         .collect()
 }
 
+pub fn links_typed(text: &str) -> Vec<String> {
+    let links = links_in(text);
+
+    if links.is_empty() {
+        address_without_a_scheme(text.trim()).into_iter().collect()
+    } else {
+        links
+    }
+}
+
+fn address_without_a_scheme(text: &str) -> Option<String> {
+    const LONGEST_PORT: usize = 5;
+
+    let (place, path) = text.split_once('/')?;
+    let (host, port) = place.split_once(':').unwrap_or((place, "80"));
+
+    let is_a_host = host
+        .chars()
+        .all(|letter| letter.is_alphanumeric() || matches!(letter, '.' | '-'))
+        && host.split('.').all(|part| !part.is_empty());
+    let is_of_this_computer = host == "localhost" || host.parse::<Ipv4Addr>().is_ok();
+    let is_a_port = !port.is_empty()
+        && port.len() <= LONGEST_PORT
+        && port.chars().all(|letter| letter.is_ascii_digit());
+
+    let is_an_address = is_a_host
+        && is_a_port
+        && (host.contains('.') || is_of_this_computer)
+        && !path.is_empty()
+        && !text.contains(char::is_whitespace);
+    let scheme = if is_of_this_computer { "http" } else { "https" };
+
+    is_an_address.then(|| format!("{scheme}://{text}"))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Hour, Week, host_of, is_a_link, links_in};
+    use super::{Hour, Week, host_of, is_a_link, links_in, links_typed};
+
+    #[test]
+    fn an_address_is_typed_without_its_scheme() {
+        assert_eq!(
+            links_typed(" one.example/a.zip "),
+            ["https://one.example/a.zip"]
+        );
+        assert_eq!(
+            links_typed("localhost:8000/a.zip"),
+            ["http://localhost:8000/a.zip"]
+        );
+        assert_eq!(links_typed("192.0.2.7/a.zip"), ["http://192.0.2.7/a.zip"]);
+        assert_eq!(
+            links_typed("http://one.example/a"),
+            ["http://one.example/a"]
+        );
+
+        for other in [
+            "one.example",
+            "a/b",
+            "one. example/a",
+            "ftp://one.example/a",
+            "..//a",
+        ] {
+            assert!(links_typed(other).is_empty(), "{other}");
+        }
+    }
 
     #[test]
     fn what_is_pasted_is_searched_for_links_and_each_is_taken_once() {
