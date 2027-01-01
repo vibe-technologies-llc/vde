@@ -633,6 +633,13 @@ start-opens-menu = Menu
 start-opens-search = Tylko wyszukiwanie
 start-used-most = Najczęściej używane
 start-used-most-about = Ile z najczęściej używanych pokazuje się na początku
+start-group-recent = Ostatnie pliki
+start-recent = Pokazuj ostatnie pliki
+start-recent-about = W menu start. Gdy to wyłączone, VDE nie zapisuje, co otwierasz
+start-forget-recent = Zapomnij ostatnie pliki
+start-forget-recent-about = Programy z tą samą listą też je zapomną
+start-forgotten = Ostatnie pliki zostały zapomniane
+start-not-forgotten = Nie udało się zapomnieć ostatnich plików: { $error }
 start-size-about = Albo przeciągnij krawędzie samego menu.
 
 windows-group-side-by-side = Obok siebie

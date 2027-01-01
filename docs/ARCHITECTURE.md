@@ -930,7 +930,8 @@ It lies on the first screen, or on the one that is named once that one is there.
 the panel, and the search is `vde-launcher`. The compositor asks for the one that is wanted, and for the other where
 there is none. The menu has two panes: programs, which are the pinned ones or all, and beside them the files that were used last and the
 places of one's own. It finds programs, pages of the settings and files of one's own. What was used last is read by `lately.rs` of `vde-search` from
-`recently-used.xbel`, which other programs write as well, and from what is newest in one's own folders. Files are walked anew for each thing typed, on a thread of their own that gives up once more is typed, no further than a
+`recently-used.xbel`, which other programs write as well, and from what is newest in one's own folders. `open` of `vde-programs` notes there what it opens (`recent_files.rs`): what
+others said of a file stays, a list that cannot be read is left alone, and nothing is noted while the person does not want it. Files are walked anew for each thing typed, on a thread of their own that gives up once more is typed, no further than a
 few folders down and for less than half a second, never through a link. What rises from its foot lies inside the menu, as a menu of its own
 would close it.
 

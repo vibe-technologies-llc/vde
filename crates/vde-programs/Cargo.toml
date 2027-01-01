@@ -8,8 +8,10 @@ license.workspace = true
 doctest = false
 
 [dependencies]
+jiff.workspace = true
 rustix.workspace = true
 thiserror.workspace = true
+vde-config.workspace = true
 vde-core.workspace = true
 vde-kin.workspace = true
 vde-picture.workspace = true

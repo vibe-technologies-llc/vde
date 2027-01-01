@@ -205,6 +205,7 @@ pub enum Message {
     WindowRules(window_rules::Asked),
     FirstStart(first_start::Asked),
     ShowTheFirstStart,
+    ForgetRecentFiles,
 }
 
 impl Choices {
@@ -1245,6 +1246,11 @@ impl App for SettingsApp {
                     desk.say(words::first_start_not_shown(error));
                 }
             }
+
+            Message::ForgetRecentFiles => match vde_programs::RecentFiles::forget() {
+                Ok(()) => desk.say(words::start_forgotten()),
+                Err(error) => desk.say(words::start_not_forgotten(error)),
+            },
 
             Message::CopyAbout => {
                 desk.copy(self.about.copied());

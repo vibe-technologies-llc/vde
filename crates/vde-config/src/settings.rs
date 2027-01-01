@@ -286,6 +286,7 @@ pub enum Arranged {
 pub struct Start {
     pub opens: Opens,
     pub most_used: u32,
+    pub recent_files: bool,
     pub pinned: Vec<String>,
     pub width: u32,
     pub height: u32,
@@ -1082,6 +1083,7 @@ impl Default for Start {
         Self {
             opens: Opens::default(),
             most_used: 4,
+            recent_files: true,
             pinned: Vec::new(),
             width: 524,
             height: 478,

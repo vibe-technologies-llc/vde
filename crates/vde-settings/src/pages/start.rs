@@ -1,7 +1,10 @@
 use vde_config::{Opens, Start};
+use vde_toolkit::{Element, Setting};
+use vde_words::common;
 
 use crate::{
-    sheet::{Reach, Sheet},
+    Message,
+    sheet::{Reach, Row, Sheet},
     words,
 };
 
@@ -45,6 +48,28 @@ pub fn fill(sheet: &mut Sheet) {
         }),
     ];
 
+    let recent = vec![
+        sheet.switch(
+            words::start_recent(),
+            words::start_recent_about(),
+            |settings| &mut settings.start.recent_files,
+        ),
+        Row::of(
+            words::start_forget_recent(),
+            words::start_forget_recent_about(),
+            Element::setting(
+                words::start_forget_recent(),
+                words::start_forget_recent_about(),
+                Setting::Press {
+                    text: common::forget().to_owned(),
+                    means: Some(Message::ForgetRecentFiles),
+                },
+                None,
+            ),
+        ),
+    ];
+
     sheet.group(words::start_group_menu(), looks);
+    sheet.group(words::start_group_recent(), recent);
     sheet.group(words::size(), size);
 }

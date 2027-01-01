@@ -639,6 +639,13 @@ start-opens-menu = القائمة
 start-opens-search = البحث فقط
 start-used-most = الأكثر استخدامًا
 start-used-most-about = عدد أكثر البرامج استخدامًا التي تظهر أولًا
+start-group-recent = الملفات الأخيرة
+start-recent = إظهار الملفات الأخيرة
+start-recent-about = في قائمة البدء. عند إيقافه لا يسجل VDE ما تفتحه
+start-forget-recent = نسيان الملفات الأخيرة
+start-forget-recent-about = تنساها أيضًا البرامج التي تستخدم القائمة نفسها
+start-forgotten = تم نسيان الملفات الأخيرة
+start-not-forgotten = تعذر نسيان الملفات الأخيرة: { $error }
 start-size-about = أو اسحب حواف القائمة نفسها.
 
 windows-group-side-by-side = جنبًا إلى جنب

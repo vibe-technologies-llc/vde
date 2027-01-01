@@ -12,6 +12,7 @@ mod openers;
 pub mod own_icons;
 mod permitted;
 mod programs;
+mod recent_files;
 mod screen_reader;
 mod sounds;
 mod terminals;
@@ -37,6 +38,7 @@ pub use crate::{
         PICTURES_SHOWN, all, behind, is_the_window_of, kept_as, kept_by, of_a_file, of_a_window,
         of_an_id, own,
     },
+    recent_files::RecentFiles,
     screen_reader::{begin_the_screen_reader, can_speak, end_the_screen_reader, screen_reader},
     sounds::{SoundTheme, sound_themes},
     terminals::{choose_the_terminal, terminals},

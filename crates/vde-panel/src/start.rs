@@ -573,6 +573,10 @@ impl Lately {
         const MOST: usize = 5;
         const SIDES: [u32; 2] = [20, 48];
 
+        if !settings.start.recent_files {
+            return Vec::new();
+        }
+
         let files = vde_search::used_lately(MOST);
 
         if files.is_empty() {

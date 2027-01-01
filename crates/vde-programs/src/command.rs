@@ -15,6 +15,7 @@ use crate::{
     entry::Entry,
     error::{Error, Result},
     programs,
+    recent_files::RecentFiles,
     terminals::terminal,
     used::Used,
 };
@@ -100,10 +101,11 @@ pub fn open(entry: &Entry, files: &[PathBuf], environment: &[(&str, String)]) ->
     }
 
     let mut child = begun(entry, files, environment)?;
-    let id = entry.id.clone();
+    let (entry, files) = (entry.clone(), files.to_vec());
 
     thread::spawn(move || {
-        Used::remember(&id);
+        Used::remember(&entry.id);
+        RecentFiles::remember(&files, &entry);
         child.wait()
     });
     Ok(())

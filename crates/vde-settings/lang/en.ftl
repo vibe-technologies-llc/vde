@@ -631,6 +631,13 @@ start-opens-menu = The menu
 start-opens-search = Only the search
 start-used-most = Used most
 start-used-most-about = How many of those you use most are shown first
+start-group-recent = Recent files
+start-recent = Show recent files
+start-recent-about = In the start menu. While this is off, VDE does not note what you open
+start-forget-recent = Forget recent files
+start-forget-recent-about = Programs that keep the same list forget them as well
+start-forgotten = Recent files are forgotten
+start-not-forgotten = Recent files could not be forgotten: { $error }
 start-size-about = Or drag the edges of the menu itself.
 
 windows-group-side-by-side = Side by side

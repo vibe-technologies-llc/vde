@@ -282,6 +282,10 @@ impl Settings {
                 unless_usual(&self.start.most_used, &usual.start.most_used),
             ),
             (
+                ["start", "recent-files"],
+                unless_usual(&self.start.recent_files, &usual.start.recent_files),
+            ),
+            (
                 ["start", "pinned"],
                 unless_usual(&self.start.pinned, &usual.start.pinned),
             ),
@@ -1798,6 +1802,7 @@ mod tests {
             start: Start {
                 opens: Opens::Search,
                 most_used: 0,
+                recent_files: false,
                 pinned: vec!["org.example.Editor".to_owned()],
                 width: 500,
                 height: 700,
