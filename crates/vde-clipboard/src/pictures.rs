@@ -23,7 +23,7 @@ use crate::{
     Keeper,
     history::{History, Message, Part, Quick},
     kept::{Heard, Kept, Shelf, tests::text},
-    kind::{FILES, Filter},
+    kind::FILES,
     picker::{OpensAt, Picker, Remembered},
     pinned::Pinned,
     signs::Program,
@@ -111,53 +111,36 @@ impl Stage<'_> {
         let nothing = |_: &mut History| {};
 
         self.after("1-usual", &[], nothing);
-        self.after("2-picture", &down(3), nothing);
-        self.after("3-searching", &typed("lake"), nothing);
-        self.after("4-pointed", &[], |history| {
+        self.after("2-searching", &typed("lake"), nothing);
+        self.after("3-pointed", &[], |history| {
             history.pointed = Some(Part::Quick(2, Quick::Pin));
         });
-
-        let ringed = then(down(1), Key::Right, Modifiers::NONE);
-
-        self.after("5-ringed", &ringed, nothing);
-        self.after("6-pinned", &[(Key::End, Modifiers::NONE)], nothing);
+        self.after("4-led-by-keys", &down(1), nothing);
+        self.after("5-end", &[(Key::End, Modifiers::NONE)], nothing);
         self.after(
-            "7-question",
+            "6-question",
             &[(Key::Delete, Modifiers::CONTROL | Modifiers::SHIFT)],
             nothing,
         );
         self.after(
-            "8-cleared",
+            "7-cleared",
             &[(Key::Delete, Modifiers::CONTROL | Modifiers::SHIFT); 2],
             nothing,
         );
         self.after(
-            "9-edited",
+            "8-edited",
             &then(down(6), Key::Letter('e'), Modifiers::CONTROL),
             nothing,
         );
-        self.after("10-code", &down(4), nothing);
-
-        self.after("11-files", &down(5), nothing);
-        self.after("12-colour", &down(2), nothing);
         self.after(
-            "13-looked-at",
+            "9-looked-at",
             &then(down(6), Key::Letter(' '), Modifiers::NONE),
             nothing,
         );
-        self.after("14-nothing-found", &typed("walrus"), nothing);
-        self.after("15-far-down", &down(9), nothing);
-        self.after("16-folded", &[(Key::Letter(' '), Modifiers::NONE)], nothing);
-
-        let mut window = self.popup();
-
-        window.says(Message::ShowsOnly(Some(Filter::Pictures)));
-
-        let pixels = window.pictured(self.renderer).unwrap();
-        let path = Path::new(INTO).join(format!("{}-17-one-kind.png", self.look.name));
-
-        write_a_png(&pixels, File::create(path).unwrap()).unwrap();
-
+        self.after("10-nothing-found", &typed("walrus"), nothing);
+        self.after("11-bar", &[], |history| {
+            history.pointed = Some(Part::Bar);
+        });
         self.takes_many_scripts();
         self.takes_the_picker();
     }

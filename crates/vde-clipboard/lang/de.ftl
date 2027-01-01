@@ -11,8 +11,6 @@ picture-not-saved = Das Bild konnte nicht gespeichert werden
 type-to-search = Suchen
 clear-all = Alles leeren
 nothing-found = Nichts gefunden
-key-space = Leertaste
-look = Ansehen
 pinned = Angeheftet
 cleared = { $count } entfernt
 lines =
@@ -56,17 +54,6 @@ sought-picture = bild bilder
 keep-them = Behalten
 clear-count = { $count } entfernen?
 pinned-stay = Angeheftetes bleibt.
-all-of-them = Alle
-all-kinds = Alle Arten
-links = Links
-pictures = Bilder
-colours = Farben
-found-count = { $count } gefunden
-more-files =
-    { $count ->
-        [one] und { $count } weitere Datei
-       *[other] und { $count } weitere Dateien
-    }
 copied-picture = Kopiertes Bild
 copied-picture-numbered = Kopiertes Bild { $number }
 emoji-and-symbols = Emoji und Symbole

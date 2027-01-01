@@ -2,6 +2,7 @@ mod draw;
 mod lately;
 mod layout;
 mod shown;
+
 #[cfg(test)]
 mod tests;
 
@@ -21,7 +22,7 @@ use self::{
     layout::VIEW,
     shown::{Cell, Line, NUMBERED, Shown},
 };
-use crate::{Keeper, history::digit_of, kept::Heard, kind, words};
+use crate::{Keeper, kept::Heard, kind, words};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
@@ -818,5 +819,32 @@ fn as_seen(key: Key, is_leftward: bool) -> Key {
         Key::Left if is_leftward => Key::Right,
         Key::Right if is_leftward => Key::Left,
         key => key,
+    }
+}
+
+fn digit_of(event: &KeyEvent) -> Option<usize> {
+    let as_digit = |letter: char| {
+        letter
+            .to_digit(10)
+            .filter(|digit| *digit > 0)
+            .map(|digit| digit as usize - 1)
+    };
+
+    match event.key {
+        Key::Letter(letter) => as_digit(letter).or_else(|| {
+            let is_shifted_there =
+                !letter.is_alphanumeric() && !event.modifiers.without_locks().has(Modifiers::SHIFT);
+
+            event
+                .shifted
+                .filter(|_| is_shifted_there)
+                .and_then(as_digit)
+        }),
+
+        Key::Keypad(Keypad::Digit(digit)) => {
+            (1..=9).contains(&digit).then(|| usize::from(digit) - 1)
+        }
+
+        _ => None,
     }
 }

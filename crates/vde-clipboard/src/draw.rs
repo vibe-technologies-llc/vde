@@ -15,14 +15,13 @@ use vde_toolkit::{
 use vde_words::{common, spoken};
 
 use crate::{
-    history::{Answer, Deed, History, Part, Quick},
+    history::{Answer, History, Part, Quick},
     kept::Kept,
     kind::{Sort, What, Written},
-    layout::{Asked, BESIDE_THE_TEXT, Layout, List, PINNED_HEAD, Row},
+    layout::{AROUND_THE_ROWS, Asked, BESIDE_THE_TEXT, Layout, List, Row},
     words,
 };
 
-const ONCE_THE_OTHER_IS_FAINT: f32 = 0.05;
 const ONCE_THE_LISTS_MADE_ROOM: f32 = 0.12;
 
 #[derive(Clone, Copy, Debug)]
@@ -34,7 +33,6 @@ pub struct Colours {
     pub chosen: Rgb,
     pub lifted: Rgb,
     pub block: Rgb,
-    pub well: Rgb,
     pub edge: Rgb,
     pub ink: Rgb,
     pub soft: Rgb,
@@ -57,7 +55,6 @@ impl Colours {
             chosen: mixed(card, wear.accent, if is_dark { 0.18 } else { 0.14 }),
             lifted: wear.lifted,
             block: wear.raised,
-            well: if is_dark { wear.floor } else { WHITE },
             edge: wear.line,
             ink: wear.text,
             soft: mixed(wear.faint, wear.text, 0.6),
@@ -70,7 +67,10 @@ impl Colours {
 impl History {
     pub fn draw(&self, whole: Rect, on: &mut Sketch<'_>) {
         let laid = self.laid(whole, on.measure);
-        let colours = Colours::of(on.wear);
+        let colours = Colours {
+            card: on.wear.ground,
+            ..Colours::of(on.wear)
+        };
         let radius = on.of(12.0);
         let thin = on.thin();
         let reach = on.of(30.0);
@@ -120,98 +120,52 @@ impl History {
 
         if let Some(preview) = &laid.preview {
             self.draw_what_lies_beside(preview, colours, on);
-        } else if self.edit.is_none() {
-            self.draw_the_hint(&laid, whole, colours, on);
         }
     }
 
     fn draw_the_head(&self, laid: &Layout, colours: Colours, on: &mut Sketch<'_>) {
-        let accent = on.wear.accent;
+        const SIGN: f32 = 15.0;
 
-        if let Some((field, filter)) = laid.field.zip(laid.filter) {
-            let radius = on.of(8.0);
-            let thin = on.thin();
-
-            on.fill(field, colours.field, radius);
-            on.border(field, accent, radius, thin);
-
-            let sign = Rect::new(field.x + on.of(9.0), field.y, on.of(15.0), field.height);
-            let typed = Rect {
-                x: field.x + on.of(34.0),
-                width: filter.x - field.x - on.of(34.0 + 6.0),
+        if let Some(field) = laid.field {
+            let sign = Rect {
+                width: on.of(SIGN),
                 ..field
             };
+            let typed = Rect {
+                x: sign.right() + on.of(9.0),
+                width: field.width - sign.width - on.of(9.0),
+                ..field
+            };
+            let below = Rect {
+                y: field.bottom() - on.thin(),
+                height: on.thin(),
+                ..laid.card
+            };
 
-            on.icon_within(sign, 15.0, Icon::Search, colours.mute, colours.field);
+            on.icon_within(sign, SIGN, Icon::Search, colours.mute, colours.card);
             draw_field(
                 &self.field,
                 typed,
                 words::type_to_search(),
                 true,
-                colours.field,
+                colours.card,
                 on,
             );
-            self.draw_the_filter(filter, colours, on);
+            on.fill(below, colours.edge, 0.0);
         }
 
         if let Some(sweep) = laid.sweep {
-            let is_pointed = self.pointed == Some(Part::Sweep);
-            let ground = if is_pointed || self.asking.is_some() {
-                mixed(colours.lifted, colours.ink, 0.08)
+            let is_pointed = self.pointed == Some(Part::Sweep) || self.asking.is_some();
+            let ground = if is_pointed {
+                mixed(colours.card, colours.ink, 0.09)
             } else {
-                colours.lifted
+                colours.card
             };
-            let ink = if is_pointed {
-                colours.ink
-            } else {
-                colours.soft
-            };
-            let radius = on.of(8.0);
-            let sign = Rect::new(sweep.x + on.of(10.0), sweep.y, on.of(13.0), sweep.height);
-            let name = Rect {
-                x: sign.right() + on.of(6.0),
-                width: sweep.right() - sign.right() - on.of(6.0),
-                ..sweep
-            };
+            let radius = on.of(6.0);
 
-            on.fill(sweep, ground, radius);
-            on.icon_within(sign, 13.0, Icon::Broom, ink, ground);
-            on.left(name, words::clear_all(), Ink::of(ink, ground).small());
+            on.glow("the sweep", sweep, ground, radius, is_pointed);
+            on.icon_within(sweep, SIGN, Icon::Broom, colours.soft, ground);
         }
-    }
-
-    fn draw_the_filter(&self, filter: Rect, colours: Colours, on: &mut Sketch<'_>) {
-        let is_pointed = self.pointed == Some(Part::Filter);
-        let (rest, ink) = if self.kind.is_some() {
-            (
-                mixed(colours.field, on.wear.accent, 0.2),
-                on.wear.accent_ink,
-            )
-        } else {
-            (colours.lifted, colours.soft)
-        };
-
-        let ground = if is_pointed {
-            mixed(rest, colours.ink, 0.08)
-        } else {
-            rest
-        };
-
-        let radius = on.of(6.0);
-        let name = Rect {
-            x: filter.x + on.of(9.0),
-            width: filter.width - on.of(9.0),
-            ..filter
-        };
-        let sign = Rect {
-            x: filter.right() - on.of(7.0 + 11.0),
-            width: on.of(11.0),
-            ..filter
-        };
-
-        on.fill(filter, ground, radius);
-        on.left(name, self.name_of_the_kind(), Ink::of(ink, ground).small());
-        on.icon_within(sign, 11.0, Icon::Down, ink, ground);
     }
 
     fn draw_the_question(&self, asked: Asked, colours: Colours, on: &mut Sketch<'_>) {
@@ -301,146 +255,94 @@ impl History {
             self.draw_nothing_found(nothing, colours, on);
         }
 
-        if let Some(found) = laid.found {
-            let place = Rect {
-                x: found.x + on.of(8.0),
-                ..found
-            };
-
-            on.left(
-                place,
-                &words::found_count(self.count()),
-                Ink::of(colours.mute, colours.card).small(),
-            );
-        }
-
-        for (list, is_pinned) in [(laid.recent, false), (laid.pinned, true)] {
-            if let Some(list) = list {
-                self.draw_a_list(&list, is_pinned, laid, colours, on);
-            }
+        if let Some(list) = laid.list {
+            self.draw_the_list(&list, laid, colours, on);
         }
     }
 
-    fn draw_a_list(
-        &self,
-        list: &List,
-        is_pinned: bool,
-        laid: &Layout,
-        colours: Colours,
-        on: &mut Sketch<'_>,
-    ) {
-        let name = if is_pinned { "pinned" } else { "copied" };
-        let radius = on.of(10.0);
+    fn draw_the_list(&self, list: &List, laid: &Layout, colours: Colours, on: &mut Sketch<'_>) {
         let scrolled = on.of(list.scrolled).round();
-        let view = Glider::Of(named((name, "view")));
+        let view = Glider::Of(named("the view"));
+        let above_the_round_corners = on.of(2.0).round();
+        let seen = Rect {
+            x: list.view.x + on.of(AROUND_THE_ROWS).round(),
+            width: list.view.width - 2.0 * on.of(AROUND_THE_ROWS).round(),
+            height: list.view.height - above_the_round_corners,
+            ..list.view
+        };
 
-        on.come(Coming {
-            is_there_with_what_holds_it: true,
-            ..Coming::from(Entrance::Of(named((name, "list"))), (0.0, 0.0))
+        on.moving(Moving::Gliding {
+            who: view,
+            along: Along::Down,
+            rect: seen,
+            tint: Tint::solid(colours.card).faded(0.0),
+            radius: 0.0,
+            is_held: false,
         });
-
-        for (who, rect, radius) in [
-            (Glider::Of(named((name, "card"))), list.card, radius),
-            (view, list.view, 0.0),
-        ] {
-            on.moving(Moving::Gliding {
-                who,
-                along: Along::Down,
-                rect,
-                tint: Tint::solid(colours.block),
-                radius,
-                is_held: false,
-            });
-        }
-
-        if is_pinned {
-            on.come(Coming {
-                is_there_with_what_holds_it: true,
-                ..Coming::from(Entrance::Of(named((name, "head"))), (0.0, 0.0))
-                    .at((list.card.x, list.card.y))
-            });
-            self.draw_the_head_of_the_pinned(list, colours, on);
-            on.entered();
-        }
-
         on.come(Coming {
             is_there: true,
             is_held: self.is_scrolled_by_hand,
             fades: false,
-            ..Coming::from(Entrance::Of(named((name, "rows"))), (0.0, 0.0))
+            ..Coming::from(Entrance::Of(named("the rows")), (0.0, 0.0))
                 .at((0.0, list.view.y - scrolled))
         });
         on.moving(Moving::ClipTo(view));
 
-        let is_here = |row: &&Row| (row.row >= self.recent.len()) == is_pinned;
-
-        let chosen = laid
-            .rows
-            .iter()
-            .filter(is_here)
-            .find(|row| row.row == self.chosen);
+        let chosen = laid.rows.iter().find(|row| row.row == self.chosen);
 
         if let Some(chosen) = chosen {
-            self.draw_the_ground(name, chosen, colours, on);
+            self.draw_the_ground(chosen, colours, on);
         }
 
-        for row in laid.rows.iter().filter(is_here) {
+        for row in &laid.rows {
             let at = row.rect.y - list.view.y + scrolled;
 
-            self.draw_a_row(row, at, (laid, name), colours, on);
+            self.draw_a_row(row, at, laid, colours, on);
         }
 
         if let Some(chosen) = chosen {
-            self.draw_the_edge(name, chosen, colours, on);
+            self.draw_the_edge(chosen, colours, on);
         }
 
         on.entered();
 
         if list.scrolled < list.most {
-            fade_the_end_of(list.view, colours.block, on);
+            fade_the_end_of(seen, colours.card, on);
         }
 
-        let at = (scrolled, on.of(list.most));
-        let beside = Rect {
-            width: list.view.width + on.of(7.0),
-            ..list.view
-        };
-
-        on.scrolled(name, beside, at, self.is_scrolled_by_hand);
-        on.entered();
+        self.draw_the_bar(list, colours, on);
     }
 
-    fn draw_the_head_of_the_pinned(&self, list: &List, colours: Colours, on: &mut Sketch<'_>) {
-        let head = Rect {
-            x: list.card.x + on.of(24.0 + 4.0),
-            width: list.card.width - on.of(24.0 + 4.0 + 8.0),
-            height: on.of(PINNED_HEAD).round(),
-            ..list.card
-        };
-        let count = self.pinned.len().min(9);
-        let keys = if count == 1 {
-            "Alt 1".to_owned()
-        } else {
-            format!("Alt 1–{count}")
+    fn draw_the_bar(&self, list: &List, colours: Colours, on: &mut Sketch<'_>) {
+        const FROM_THE_EDGE: f32 = 3.0;
+
+        let Some(bar) = list.bar(on.measure) else {
+            return;
         };
 
-        on.left(
-            head,
-            words::pinned(),
-            Ink::of(colours.mute, colours.block).small().bold(),
-        );
-        draw_a_key(
-            &keys,
-            (head.right() - key_wide(&keys, on), head),
-            colours,
-            on,
-        );
+        let is_held = self.bar_held_at.is_some();
+        let is_used = is_held || self.pointed == Some(Part::Bar);
+        let (wide, share) = if is_used { (7.0, 0.45) } else { (4.0, 0.3) };
+        let wide = on.of(wide).round();
+
+        on.moving(Moving::Gliding {
+            who: Glider::Of(named("the bar")),
+            along: Along::Both,
+            rect: Rect::new(
+                bar.right() - on.of(FROM_THE_EDGE).round() - wide,
+                bar.y.round(),
+                wide,
+                bar.height.round(),
+            ),
+            tint: Tint::solid(mixed(colours.card, colours.ink, share)),
+            radius: wide / 2.0,
+            is_held: self.is_scrolled_by_hand,
+        });
     }
 
     fn draw_nothing_found(&self, place: Rect, colours: Colours, on: &mut Sketch<'_>) {
         let (sign, line) = (on.of(22.0).round(), on.of(20.0).round());
-        let is_sought = self.is_searching() || self.kind.is_some();
-        let (icon, words) = if is_sought {
+        let (icon, words) = if self.is_searching() {
             (Icon::Search, words::nothing_found())
         } else {
             (Icon::Paste, words::nothing_copied())
@@ -461,14 +363,7 @@ impl History {
         on.middle(name, words, Ink::of(colours.mute, colours.card));
     }
 
-    fn draw_a_row(
-        &self,
-        row: &Row,
-        at: f32,
-        (laid, list): (&Layout, &str),
-        colours: Colours,
-        on: &mut Sketch<'_>,
-    ) {
+    fn draw_a_row(&self, row: &Row, at: f32, laid: &Layout, colours: Colours, on: &mut Sketch<'_>) {
         let Some(kept) = self.at(row.row) else {
             return;
         };
@@ -481,7 +376,7 @@ impl History {
         });
 
         if let Some(open) = laid.open.as_ref().filter(|open| open.row == row.row) {
-            self.draw_what_is_open((open, list), kept, colours, on);
+            self.draw_what_is_edited(open, kept, colours, on);
         } else {
             self.draw_what_is_shut(row, kept, colours, on);
         }
@@ -502,11 +397,11 @@ impl History {
         let is_pointed =
             self.edit.is_none() && self.pointed.and_then(|part| self.row_under(part)) == Some(row);
         let is_pressed = self.pressed == Some(Part::Row(row));
-        let radius = on.of(6.0);
+        let radius = on.of(7.0);
 
-        let chosen = mixed(colours.block, on.wear.accent, 0.18);
-        let pointed = mixed(colours.block, colours.ink, 0.06);
-        let pressed = mixed(colours.block, colours.ink, 0.13);
+        let chosen = mixed(colours.card, on.wear.accent, 0.18);
+        let pointed = mixed(colours.card, colours.ink, 0.065);
+        let pressed = mixed(colours.card, colours.ink, 0.13);
 
         let behind = if is_pressed {
             pressed
@@ -515,110 +410,102 @@ impl History {
         } else if is_chosen {
             chosen
         } else {
-            colours.block
+            colours.card
         };
 
         on.glow(("pointed", which), rect, pointed, radius, is_pointed);
         on.glow(("pressed", which), rect, pressed, radius, is_pressed);
+        self.draw_the_start(rect, kept, (colours.mute, behind), on);
 
-        on.come(
-            Coming {
-                is_there_with_what_holds_it: true,
-                ..Coming::from(Entrance::Of(named(("shut", which))), (0.0, 0.0))
-            }
-            .after(ONCE_THE_OTHER_IS_FAINT),
+        let end = if is_pointed {
+            self.draw_what_is_quick((row, quick), kept, (colours, behind), on);
+            quick[0].1.x
+        } else {
+            self.draw_its_age(kept, rect, (colours.mute, behind), on)
+        };
+        let left = rect.x + on.of(BESIDE_THE_TEXT);
+
+        let text = Rect::new(
+            left,
+            rect.y,
+            (end - on.of(8.0) - left).max(0.0),
+            rect.height,
         );
 
-        let left = self.draw_the_start((row, rect), kept, (colours.mute, behind), on);
-        let end = rect.right() - on.of(8.0);
-
-        let right = if is_pointed {
-            self.draw_what_is_quick((row, quick), kept, (colours, behind), on);
-            quick[0].1.x - on.of(4.0)
-        } else {
-            self.draw_whose_it_is(kept, end, rect, behind, on)
-        };
-        let text = Rect::new(left, rect.y, (right - left).max(0.0), rect.height);
-
         self.draw_the_line(kept, text, behind, colours, on);
-        on.entered();
     }
 
     fn draw_the_start(
         &self,
-        (row, rect): (usize, Rect),
+        rect: Rect,
         kept: &Kept,
         (ink, behind): (Rgb, Rgb),
         on: &mut Sketch<'_>,
-    ) -> f32 {
-        const NUMBERED: usize = 9;
+    ) {
+        let sign = Rect {
+            x: rect.x + on.of(6.0),
+            width: on.of(32.0),
+            ..rect
+        };
 
-        let number = Rect::new(rect.x + on.of(4.0), rect.y, on.of(12.0), rect.height);
-        let place = row.checked_sub(self.recent.len()).unwrap_or(row);
+        let Some(seen) = kept.what.seen() else {
+            self.draw_the_sign(kept, sign, ink, behind, on);
+            return;
+        };
 
-        if place < NUMBERED {
-            on.middle(
-                number,
-                &(place + 1).to_string(),
-                Ink::of(ink, behind).sized(Size::Code),
-            );
-        }
-
-        let sign = Rect::new(
-            number.right() + on.of(8.0),
-            rect.y,
-            on.of(18.0),
-            rect.height,
+        let small = &seen.small;
+        let (width, height) = (
+            small.size.width.max(1) as f32,
+            small.size.height.max(1) as f32,
         );
 
-        if let Some(seen) = kept.what.seen().filter(|_| !self.is_open(row)) {
-            let (wide, tall) = (on.of(84.0).round(), on.of(42.0).round());
+        let fits = (sign.width / width).min(on.of(24.0) / height);
 
-            let thumbnail = Rect {
-                width: wide,
-                ..sign
-            }
-            .centered(wide, tall);
-
-            on.picture(thumbnail, &seen.small);
-            return thumbnail.right() + on.of(8.0);
-        }
-
-        self.draw_the_sign(kept, sign, ink, behind, on);
-        rect.x + on.of(BESIDE_THE_TEXT)
+        on.picture(
+            sign.centered((width * fits).round(), (height * fits).round()),
+            small,
+        );
     }
 
-    fn draw_whose_it_is(
+    fn draw_its_age(
         &self,
         kept: &Kept,
-        end: f32,
-        line: Rect,
-        behind: Rgb,
+        rect: Rect,
+        (ink, behind): (Rgb, Rgb),
         on: &mut Sketch<'_>,
     ) -> f32 {
-        let side = on.of(14.0).round();
-        let place = Rect::new(end - side, line.y, side, line.height).centered(side, side);
+        let mut end = rect.right() - on.of(8.0);
 
-        if kept.is_pinned() && self.is_searching() {
-            let ink = on.wear.accent_ink;
+        if let Some(age) = kept.copied_at.map(age_of) {
+            let wide = on.measure.width_in(Size::Small, &age).ceil();
+            let place = Rect {
+                x: end - wide,
+                width: wide,
+                ..rect
+            };
 
-            on.icon_within(place, 13.0, Icon::Pin, ink, behind);
-        } else if let Some(icon) = self
-            .signs
-            .program(kept)
-            .and_then(|program| program.icon.as_ref())
-        {
-            on.picture(place, icon);
-        } else {
-            return end;
+            on.left(place, &age, Ink::of(ink, behind).small());
+            end = place.x;
         }
 
-        place.x - on.of(8.0)
+        if kept.is_pinned() {
+            let side = on.of(12.0).round();
+            let pin = Rect {
+                x: end - on.of(5.0) - side,
+                width: side,
+                ..rect
+            };
+
+            on.icon_within(pin, 12.0, Icon::Pin, on.wear.accent_ink, behind);
+            end = pin.x;
+        }
+
+        end
     }
 
     fn draw_what_is_quick(
         &self,
-        (row, quick): (usize, &[(Quick, Rect); 3]),
+        (row, quick): (usize, &[(Quick, Rect); 2]),
         kept: &Kept,
         (colours, ground): (Colours, Rgb),
         on: &mut Sketch<'_>,
@@ -636,7 +523,6 @@ impl History {
                 Quick::Pin if kept.is_pinned() => (Icon::Pin, on.wear.accent_ink),
                 Quick::Pin => (Icon::Pin, colours.soft),
                 Quick::Remove => (Icon::Trash, colours.soft),
-                Quick::Open => (Icon::Down, colours.soft),
             };
 
             if is_pointed {
@@ -645,73 +531,6 @@ impl History {
 
             on.icon_within(*rect, 14.0, icon, ink, behind);
         }
-    }
-
-    fn draw_the_hint(&self, laid: &Layout, whole: Rect, colours: Colours, on: &mut Sketch<'_>) {
-        let of_a_button = |place: usize| {
-            let open = laid.open.as_ref()?;
-            let (deed, rect) = open.buttons.get(place)?;
-
-            Some((*deed, open.row, *rect))
-        };
-        let of_a_quick_one = |row: usize, quick: Quick| {
-            let shown = laid.rows.iter().find(|shown| shown.row == row)?;
-            let (_, rect) = shown.quick.iter().find(|(which, _)| *which == quick)?;
-            let deed = match quick {
-                Quick::Pin => Deed::Pin,
-                Quick::Remove => Deed::Remove,
-                Quick::Open => Deed::Look,
-            };
-
-            Some((deed, row, *rect))
-        };
-
-        let pointed = match self.pointed {
-            Some(Part::Button(place)) => of_a_button(place),
-            Some(Part::Quick(row, quick)) => of_a_quick_one(row, quick),
-            _ => None,
-        };
-
-        let Some((deed, row, button)) = pointed.or_else(|| self.ringed.and_then(of_a_button))
-        else {
-            return;
-        };
-
-        let is_pinned = self.at(row).is_some_and(Kept::is_pinned);
-        let name = deed.name(is_pinned);
-        let chord = deed.chord().replace('+', " ");
-        let name_wide = on.measure.width_in(Size::Small, name).ceil();
-
-        let ground = colours.raised;
-        let wide = on.of(9.0 + 8.0 + 5.0) + name_wide + key_wide(&chord, on);
-        let tall = on.of(28.0).round();
-        let below = button.bottom() + on.of(4.0);
-
-        let y = if below + tall <= whole.bottom() {
-            below
-        } else {
-            button.y - on.of(4.0) - tall
-        };
-        let x = (button.x + button.width / 2.0 - wide / 2.0)
-            .max(whole.x + on.of(8.0))
-            .min(whole.right() - wide - on.of(8.0))
-            .round();
-
-        let tip = Rect::new(x, y, wide, tall);
-        let rounding = on.of(7.0);
-        let start = tip.x + on.of(9.0);
-
-        raise(tip, ground, colours.edge, rounding, on);
-        on.left(
-            Rect {
-                x: start,
-                width: name_wide,
-                ..tip
-            },
-            name,
-            Ink::of(colours.ink, ground).small(),
-        );
-        draw_a_key(&chord, (start + name_wide + on.of(8.0), tip), colours, on);
     }
 
     fn about(&self, kept: &Kept) -> Vec<String> {
@@ -948,15 +767,6 @@ fn fade_the_end_of(view: Rect, colour: Rgb, on: &mut Sketch<'_>) {
 
         on.faded(strip, colour, share, 0.0);
     }
-}
-
-fn raise(rect: Rect, ground: Rgb, edge: Rgb, radius: f32, on: &mut Sketch<'_>) {
-    let reach = on.of(24.0);
-    let thin = on.thin();
-
-    on.shade(rect, reach, 0.45);
-    on.fill(rect, ground, radius);
-    on.border(rect, edge, radius, thin);
 }
 
 fn draw_nothing_copied(card: Rect, colours: Colours, on: &mut Sketch<'_>) {

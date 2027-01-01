@@ -6,35 +6,29 @@ use vde_words::{common, spoken};
 
 pub use self::{
     look::{AROUND, Body, LINE as LINE_OF_A_LOOK, Preview},
-    open::{
-        BESIDE_THE_TEXT, Contents, EDITOR, NAME, NAME_AFTER_ITS_ICON, Open, SWATCH, Shows, WELL,
-        WELL_BESIDE, line_tall, tall_of_a_name,
-    },
+    open::{BESIDE_THE_TEXT, EDITOR, Open},
 };
 use crate::{
     history::{History, Part, Quick},
-    kind::{Sort, What},
     words,
 };
 
-pub const WIDE: f32 = 340.0;
-pub const TALLEST: f32 = 598.0;
-pub const HEAD: f32 = 46.0;
-pub const ROW: f32 = 34.0;
-pub const PICTURE_ROW: f32 = 52.0;
+pub const WIDE: f32 = 344.0;
+pub const TALLEST: f32 = 504.0;
+pub const HEAD: f32 = 44.0;
+pub const ROW: f32 = 38.0;
 pub const EMPTY_WIDE: f32 = 300.0;
 pub const EMPTY_TALL: f32 = 190.0;
 pub const NOTHING: f32 = 104.0;
-pub const PINNED_HEAD: f32 = 24.0;
-const AROUND_THE_OPEN: f32 = 2.0;
-const AROUND_THE_ROWS: f32 = 6.0;
+const BETWEEN_ROWS: f32 = 2.0;
+const AFTER_THE_PINNED: f32 = 6.0;
+pub const AROUND_THE_ROWS: f32 = 6.0;
+const BESIDE_THE_BAR: f32 = 13.0;
 const ASKED: f32 = 52.0;
-const FOUND: f32 = 22.0;
 const UNDO: f32 = 40.0;
 const NOTE: f32 = 18.0;
 const BESIDE: f32 = 6.0;
 const BELOW: f32 = 6.0;
-const PINNED_ROWS: f32 = 5.0;
 const EDGE: f32 = 8.0;
 const BETWEEN: f32 = 6.0;
 const BETWEEN_CARDS: f32 = 8.0;
@@ -43,7 +37,7 @@ const BETWEEN_CARDS: f32 = 8.0;
 pub struct Row {
     pub row: usize,
     pub rect: Rect,
-    pub quick: [(Quick, Rect); 3],
+    pub quick: [(Quick, Rect); 2],
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -55,7 +49,6 @@ pub struct Asked {
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct List {
-    pub card: Rect,
     pub view: Rect,
     pub scrolled: f32,
     pub most: f32,
@@ -65,13 +58,10 @@ pub struct List {
 pub struct Layout {
     pub card: Rect,
     pub field: Option<Rect>,
-    pub filter: Option<Rect>,
     pub sweep: Option<Rect>,
     pub asked: Option<Asked>,
-    pub found: Option<Rect>,
     pub nothing: Option<Rect>,
-    pub recent: Option<List>,
-    pub pinned: Option<List>,
+    pub list: Option<List>,
     pub rows: Vec<Row>,
     pub open: Option<Open>,
     pub undo: Option<(Rect, Rect)>,
@@ -83,24 +73,20 @@ pub struct Layout {
 pub struct Frame {
     hangs_at: (i32, i32),
     opening: f32,
-    recent: Vec<f32>,
-    pinned: Vec<f32>,
+    rows: Vec<f32>,
+    pinned: usize,
     is_asked: bool,
-    is_searching: bool,
     is_undoable: bool,
     is_noted: bool,
     scrolled: f32,
-    pinned_scrolled: f32,
     edited: Option<usize>,
 }
 
 struct Placed {
     card: Rect,
     asked: Option<Rect>,
-    found: Option<Rect>,
     nothing: Option<Rect>,
-    recent: Option<List>,
-    pinned: Option<List>,
+    list: Option<List>,
     undo: Option<Rect>,
     note: Option<Rect>,
 }
@@ -112,117 +98,131 @@ pub struct EditorPlace {
 }
 
 impl List {
-    fn of((card, above): (Rect, f32), whole: f32, scrolled: f32, measure: &Measure) -> Self {
-        let around = measure.of(AROUND_THE_ROWS).round();
-        let view = Rect::new(
-            card.x + around,
-            card.y + above,
-            card.width - 2.0 * around,
-            (card.height - above - around).max(0.0),
-        );
+    fn of(view: Rect, whole: f32, scrolled: f32, measure: &Measure) -> Self {
         let most = (whole - view.height).max(0.0) / measure.scale;
 
         Self {
-            card,
             view,
             scrolled: scrolled.clamp(0.0, most),
             most,
         }
     }
+
+    fn beside(&self, measure: &Measure) -> Rect {
+        let wide = measure.of(BESIDE_THE_BAR).round();
+
+        Rect {
+            x: self.view.right() - wide,
+            width: wide,
+            ..self.view
+        }
+    }
+
+    pub fn track(&self, measure: &Measure) -> Rect {
+        const FROM_THE_ENDS: f32 = 4.0;
+
+        let around = measure.of(FROM_THE_ENDS).round();
+        let beside = self.beside(measure);
+
+        Rect {
+            y: beside.y + around,
+            height: (beside.height - 2.0 * around).max(0.0),
+            ..beside
+        }
+    }
+
+    pub fn bar(&self, measure: &Measure) -> Option<Rect> {
+        const LEAST: f32 = 32.0;
+
+        let track = self.track(measure);
+        let height = track.height;
+        let most = measure.of(self.most);
+
+        (most > 0.0).then(|| {
+            let tall = (height * height / (height + most)).max(measure.of(LEAST));
+
+            Rect {
+                y: track.y + (height - tall) * self.scrolled / self.most,
+                height: tall,
+                ..track
+            }
+        })
+    }
 }
 
 impl Frame {
-    fn placed(&self, whole: Rect, measure: &Measure) -> Placed {
-        const LEAST_RECENT: f32 = 3.0;
+    fn after(&self, row: usize) -> f32 {
+        if row + 1 == self.rows.len() {
+            0.0
+        } else if row + 1 == self.pinned {
+            BETWEEN_ROWS + AFTER_THE_PINNED
+        } else {
+            BETWEEN_ROWS
+        }
+    }
 
+    fn above(&self, row: usize, measure: &Measure) -> f32 {
         let of = |length: f32| measure.of(length).round();
-        let sum = |rows: &[f32]| rows.iter().map(|tall| of(*tall)).sum::<f32>();
+
+        let rows: f32 = self.rows[..row]
+            .iter()
+            .enumerate()
+            .map(|(row, tall)| of(*tall) + of(self.after(row)))
+            .sum();
+
+        of(AROUND_THE_ROWS) + rows
+    }
+
+    fn placed(&self, whole: Rect, measure: &Measure) -> Placed {
+        let of = |length: f32| measure.of(length).round();
         let when = |is_there: bool, tall: f32| if is_there { of(tall) } else { 0.0 };
 
-        let (recent, pinned) = (sum(&self.recent), sum(&self.pinned));
+        let rows = self.above(self.rows.len(), measure) + of(AROUND_THE_ROWS);
+        let has_rows = !self.rows.is_empty();
 
-        let (has_recent, has_pinned) = (recent > 0.0, pinned > 0.0);
-        let largest = self.pinned.iter().copied().fold(0.0, f32::max);
-        let most_pinned = pinned.min((of(ROW) * PINNED_ROWS).max(of(largest) + of(ROW)));
+        let above = of(HEAD) + when(self.is_asked, BETWEEN + ASKED + BETWEEN);
+        let below =
+            when(self.is_undoable, UNDO + BELOW) + when(self.is_noted, NOTE + BETWEEN_CARDS);
 
-        let above = of(HEAD)
-            + when(self.is_asked, ASKED + BETWEEN_CARDS)
-            + when(self.is_searching && (has_recent || has_pinned), FOUND);
-        let below = when(self.is_undoable, BETWEEN + UNDO)
-            + when(self.is_noted, BETWEEN_CARDS + NOTE)
-            + of(BELOW);
-        let around = when(has_recent, 2.0 * AROUND_THE_ROWS)
-            + when(has_pinned, PINNED_HEAD + AROUND_THE_ROWS)
-            + when(has_recent && has_pinned, BETWEEN_CARDS)
-            + when(!has_recent && !has_pinned, NOTHING);
+        let wanted = above + below + if has_rows { rows } else { of(NOTHING) };
 
-        let wanted = above + around + recent + most_pinned + below;
         let tall = fitting(wanted / measure.scale, whole, measure);
         let card = hung(self.hangs_at, self.opening, (WIDE, tall), whole, measure);
-
-        let room = (card.height - above - around - below).max(0.0);
-        let least_recent = recent.min(of(ROW) * LEAST_RECENT);
-
-        let pinned_shown = most_pinned.min((room - least_recent).max(0.0));
-        let recent_shown = recent.min((room - pinned_shown).max(0.0));
+        let room = (card.height - above - below).max(0.0);
 
         let within = Rect::new(
             card.x + of(BESIDE),
-            card.y + of(HEAD),
+            card.y,
             card.width - 2.0 * of(BESIDE),
             0.0,
         );
-        let mut top = within.y;
-
-        let mut takes = |tall: f32, after: f32| {
-            let rect = Rect {
-                y: top,
-                height: tall,
-                ..within
-            };
-
-            top += tall + after;
-            rect
+        let asked = self.is_asked.then(|| Rect {
+            y: card.y + of(HEAD) + of(BETWEEN),
+            height: of(ASKED),
+            ..within
+        });
+        let middle = Rect {
+            y: card.y + above,
+            height: room,
+            ..card
         };
 
-        let asked = self.is_asked.then(|| takes(of(ASKED), of(BETWEEN_CARDS)));
-        let found =
-            (self.is_searching && (has_recent || has_pinned)).then(|| takes(of(FOUND), 0.0));
-        let nothing = (!has_recent && !has_pinned).then(|| takes(of(NOTHING), 0.0));
-        let recent = has_recent.then(|| {
-            let around = of(AROUND_THE_ROWS);
-            let after = when(has_pinned, BETWEEN_CARDS);
-
-            let card = takes(recent_shown + 2.0 * around, after);
-
-            List::of((card, around), recent, self.scrolled, measure)
+        let undo = self.is_undoable.then(|| Rect {
+            y: middle.bottom(),
+            height: of(UNDO),
+            ..within
         });
-        let pinned = has_pinned.then(|| {
-            let tall = of(PINNED_HEAD) + pinned_shown + of(AROUND_THE_ROWS);
-
-            List::of(
-                (takes(tall, 0.0), of(PINNED_HEAD)),
-                pinned,
-                self.pinned_scrolled,
-                measure,
-            )
+        let note = self.is_noted.then(|| Rect {
+            y: card.bottom() - of(BETWEEN_CARDS + NOTE),
+            height: of(NOTE),
+            ..within
         });
-
-        takes(0.0, when(self.is_undoable, BETWEEN));
-
-        let undo = self.is_undoable.then(|| takes(of(UNDO), 0.0));
-
-        takes(0.0, when(self.is_noted, BETWEEN_CARDS));
-
-        let note = self.is_noted.then(|| takes(of(NOTE), 0.0));
 
         let mut placed = Placed {
             card,
             asked,
-            found,
-            nothing,
-            recent,
-            pinned,
+            nothing: (!has_rows).then_some(middle),
+            list: has_rows.then(|| List::of(middle, rows, self.scrolled, measure)),
             undo,
             note,
         };
@@ -235,18 +235,13 @@ impl Frame {
     }
 
     fn brings_into_sight(&self, row: usize, placed: &mut Placed, measure: &Measure) {
-        const FADED: f32 = 30.0;
+        const FADED: f32 = 22.0;
 
         let Some(rect) = self.row_in(row, placed, measure) else {
             return;
         };
-        let list = if row < self.recent.len() {
-            &mut placed.recent
-        } else {
-            &mut placed.pinned
-        };
 
-        if let Some(list) = list {
+        if let Some(list) = &mut placed.list {
             let above = (rect.y - list.view.y) / measure.scale + list.scrolled;
             let below = above + rect.height / measure.scale;
             let seen = list.view.height / measure.scale;
@@ -261,29 +256,22 @@ impl Frame {
     fn row_in(&self, row: usize, placed: &Placed, measure: &Measure) -> Option<Rect> {
         let of = |length: f32| measure.of(length).round();
 
-        let (list, rows, row) = match row.checked_sub(self.recent.len()) {
-            None => (placed.recent?, &self.recent, row),
-            Some(row) => (placed.pinned?, &self.pinned, row),
-        };
-
-        let above: f32 = rows[..row].iter().map(|tall| of(*tall)).sum();
+        let list = placed.list?;
+        let view = list.view;
 
         Some(Rect {
-            y: list.view.y + above - of(list.scrolled),
-            height: of(rows[row]),
-            ..list.view
+            x: view.x + of(AROUND_THE_ROWS),
+            y: view.y + self.above(row, measure) - of(list.scrolled),
+            width: view.width - of(AROUND_THE_ROWS) - of(BESIDE_THE_BAR),
+            height: of(*self.rows.get(row)?),
         })
     }
 }
 
 impl EditorPlace {
     pub fn of(history: &History) -> Self {
-        let open = history
-            .at(history.chosen)
-            .map_or(0.0, |_| whole_tall_of_an_editor());
-
         Self {
-            frame: history.frame(Some(open)),
+            frame: history.frame(),
             chosen: history.chosen,
         }
     }
@@ -300,10 +288,7 @@ impl EditorPlace {
             .row_in(self.chosen, &placed, measure)
             .unwrap_or(placed.card);
 
-        (
-            row.x + of(BESIDE_THE_TEXT),
-            row.y + of(AROUND_THE_OPEN) + of(open::TOP),
-        )
+        (row.x + of(BESIDE_THE_TEXT), row.y + of(open::TOP))
     }
 }
 
@@ -313,58 +298,33 @@ impl History {
     }
 
     pub const fn is_open(&self, row: usize) -> bool {
-        row == self.chosen && (!self.is_folded || self.edit.is_some())
+        row == self.chosen && self.edit.is_some()
     }
 
     fn row_tall(&self, row: usize) -> f32 {
-        let is_pictured = self.at(row).is_some_and(|kept| kept.what.seen().is_some());
-
-        if is_pictured { PICTURE_ROW } else { ROW }
+        if self.is_open(row) {
+            open::WHOLE_TALL
+        } else {
+            ROW
+        }
     }
 
-    fn frame(&self, open: Option<f32>) -> Frame {
-        let tall_of = |row: usize| match open.filter(|_| self.is_open(row)) {
-            Some(open) => open + 2.0 * AROUND_THE_OPEN,
-            None => self.row_tall(row),
-        };
-
+    fn frame(&self) -> Frame {
         Frame {
             hangs_at: self.hangs_at,
             opening: self.opening,
-            recent: (0..self.recent.len()).map(tall_of).collect(),
-            pinned: (self.recent.len()..self.count()).map(tall_of).collect(),
+            rows: (0..self.count()).map(|row| self.row_tall(row)).collect(),
+            pinned: self.pinned.len(),
             is_asked: self.asking.is_some(),
-            is_searching: self.is_searching(),
             is_undoable: self.cleared.is_some() && !self.is_searching(),
             is_noted: self.note.is_some(),
             scrolled: self.scrolled,
-            pinned_scrolled: self.pinned_scrolled,
             edited: self.edit.is_some().then_some(self.chosen),
         }
     }
 
     pub fn guessed_tall(&self) -> f32 {
-        const OF_WORDS: f32 = 60.0;
-        const OF_A_PICTURE: f32 = 230.0;
-
-        let rows: f32 = (0..self.count()).map(|row| self.row_tall(row)).sum();
-        let is_a_picture = self
-            .at(self.chosen)
-            .is_some_and(|kept| matches!(*kept.what, What::Picture { .. }));
-
-        HEAD + rows + if is_a_picture { OF_A_PICTURE } else { OF_WORDS }
-    }
-
-    fn contents(&self, measure: &Measure) -> Option<Contents> {
-        let kept = self.at(self.chosen).filter(|_| self.is_open(self.chosen))?;
-        let of = |length: f32| measure.of(length).round();
-
-        Some(Contents::of(
-            self,
-            kept,
-            of(WIDE) - 2.0 * of(BESIDE) - 2.0 * of(AROUND_THE_ROWS),
-            measure,
-        ))
+        HEAD + 2.0 * AROUND_THE_ROWS + (ROW + BETWEEN_ROWS) * self.count() as f32
     }
 
     pub fn laid(&self, whole: Rect, measure: &Measure) -> Layout {
@@ -373,13 +333,10 @@ impl History {
         let mut laid = Layout {
             card: Rect::default(),
             field: None,
-            filter: None,
             sweep: None,
             asked: None,
-            found: None,
             nothing: None,
-            recent: None,
-            pinned: None,
+            list: None,
             rows: Vec::new(),
             open: None,
             undo: None,
@@ -394,15 +351,12 @@ impl History {
             return laid;
         }
 
-        let contents = self.contents(measure);
-        let frame = self.frame(contents.as_ref().map(Contents::whole_tall));
+        let frame = self.frame();
         let placed = frame.placed(whole, measure);
 
         laid.card = placed.card;
-        laid.found = placed.found;
         laid.nothing = placed.nothing;
-        laid.recent = placed.recent;
-        laid.pinned = placed.pinned;
+        laid.list = placed.list;
         laid.note = placed.note;
         self.lay_the_head(&mut laid, measure);
 
@@ -423,28 +377,13 @@ impl History {
         });
 
         for row in 0..self.count() {
-            let list = if row < self.recent.len() {
-                placed.recent
-            } else {
-                placed.pinned
-            };
-            let Some((rect, list)) = frame.row_in(row, &placed, measure).zip(list) else {
+            let Some((rect, list)) = frame.row_in(row, &placed, measure).zip(placed.list) else {
                 continue;
             };
 
             if rect.bottom() <= list.view.y || rect.y >= list.view.bottom() {
                 continue;
             }
-
-            let rect = if self.is_open(row) {
-                Rect {
-                    y: rect.y + of(AROUND_THE_OPEN),
-                    height: rect.height - 2.0 * of(AROUND_THE_OPEN),
-                    ..rect
-                }
-            } else {
-                rect
-            };
 
             laid.rows.push(Row {
                 row,
@@ -453,85 +392,58 @@ impl History {
             });
         }
 
-        let open = laid.rows.iter().find(|row| self.is_open(row.row));
-
-        laid.open = open
-            .zip(contents)
-            .map(|(row, contents)| Open::laid(self, (row.row, row.rect), contents, measure));
+        laid.open = laid
+            .rows
+            .iter()
+            .find(|row| self.is_open(row.row))
+            .map(|row| Open::laid(row.row, row.rect, measure));
         laid.preview = self.looked_at_beside(laid.card, &laid.rows, whole, measure);
         laid
     }
 
     fn lay_the_head(&self, laid: &mut Layout, measure: &Measure) {
+        const AROUND_THE_HEAD: f32 = 10.0;
+        const SWEEP: f32 = 26.0;
+
         let of = |length: f32| measure.of(length).round();
 
-        let head = Rect::new(
-            laid.card.x + of(BESIDE),
-            laid.card.y + of(7.0),
-            laid.card.width - 2.0 * of(BESIDE),
-            of(32.0),
-        );
+        let head = Rect {
+            x: laid.card.x + of(AROUND_THE_HEAD),
+            width: laid.card.width - 2.0 * of(AROUND_THE_HEAD),
+            height: of(HEAD),
+            ..laid.card
+        };
 
         laid.sweep = (self.field.text.is_empty() && self.can_be_swept()).then(|| {
-            let wide = of(10.0 + 13.0 + 6.0 + 10.0)
-                + measure.width_in(Size::Small, words::clear_all()).ceil();
+            let side = of(SWEEP);
 
-            Rect::new(head.right() - wide, head.y, wide, head.height)
+            Rect {
+                x: head.right() - side,
+                width: side,
+                ..head
+            }
+            .centered(side, side)
         });
-
-        let field = Rect {
-            width: head.width - laid.sweep.map_or(0.0, |sweep| sweep.width + of(6.0)),
+        laid.field = Some(Rect {
+            width: head.width - laid.sweep.map_or(0.0, |sweep| sweep.width + of(BETWEEN)),
             ..head
-        };
-        let wide = of(9.0 + 4.0 + 11.0 + 7.0)
-            + measure
-                .width_in(Size::Small, self.name_of_the_kind())
-                .ceil();
-
-        laid.filter = Some(Rect::new(
-            field.right() - of(3.0) - wide,
-            field.y + of(3.0),
-            wide,
-            field.height - 2.0 * of(3.0),
-        ));
-        laid.field = Some(field);
+        });
     }
 
     pub fn keep_in_sight(&mut self, whole: Rect, measure: &Measure) {
-        let contents = self.contents(measure);
-        let frame = self.frame(contents.as_ref().map(Contents::whole_tall));
+        let frame = self.frame();
         let mut placed = frame.placed(whole, measure);
 
         frame.brings_into_sight(self.chosen, &mut placed, measure);
 
-        let (list, scrolled) = if self.chosen < self.recent.len() {
-            (placed.recent, &mut self.scrolled)
-        } else {
-            (placed.pinned, &mut self.pinned_scrolled)
-        };
-
-        if let Some(list) = list {
-            *scrolled = list.scrolled;
+        if let Some(list) = placed.list {
+            self.scrolled = list.scrolled;
         }
-    }
-
-    pub fn is_cut(&self, row: usize, measure: &Measure) -> bool {
-        const BESIDE_THE_LINE: f32 = 100.0;
-
-        let Some(kept) = self.at(row) else {
-            return false;
-        };
-        let size = match &*kept.what {
-            What::Text(written) if matches!(written.sort, Sort::Code(_)) => Size::Code,
-            _ => Size::Plain,
-        };
-
-        measure.width_in(size, &kept.what.name()) > measure.of(WIDE - BESIDE_THE_LINE)
     }
 }
 
 impl Layout {
-    pub fn part_at(&self, x: f32, y: f32) -> Part {
+    pub fn part_at(&self, (x, y): (f32, f32), measure: &Measure) -> Part {
         let is_on = |rect: Option<Rect>| rect.is_some_and(|rect| rect.holds(x, y));
 
         if let Some(preview) = &self.preview {
@@ -566,12 +478,15 @@ impl Layout {
             return Part::Undo;
         }
 
-        if is_on(self.filter) {
-            return Part::Filter;
-        }
-
         if is_on(self.sweep) {
             return Part::Sweep;
+        }
+
+        if let Some(list) = self.list
+            && list.most > 0.0
+            && list.beside(measure).holds(x, y)
+        {
+            return Part::Bar;
         }
 
         if let Some(part) = self.part_of_a_row(x, y) {
@@ -598,26 +513,16 @@ impl Layout {
     }
 
     fn part_of_a_row(&self, x: f32, y: f32) -> Option<Part> {
-        let is_in_a_view = [self.recent, self.pinned]
-            .into_iter()
-            .flatten()
-            .any(|list| list.view.holds(x, y));
+        let is_in_sight = self.list.is_some_and(|list| list.view.holds(x, y));
         let row = self
             .rows
             .iter()
-            .find(|row| is_in_a_view && row.rect.holds(x, y))?;
-        let Some(open) = self.open.as_ref().filter(|open| open.row == row.row) else {
-            let quick = row.quick.iter().find(|(_, rect)| rect.holds(x, y));
+            .find(|row| is_in_sight && row.rect.holds(x, y))?;
 
-            return Some(quick.map_or(Part::Row(row.row), |(quick, _)| {
-                Part::Quick(row.row, *quick)
-            }));
-        };
-
-        if let Some((cancel, save)) = open.answers {
-            return Some(if cancel.holds(x, y) {
+        if let Some(open) = self.open.as_ref().filter(|open| open.row == row.row) {
+            return Some(if open.cancel.holds(x, y) {
                 Part::Cancel
-            } else if save.holds(x, y) {
+            } else if open.save.holds(x, y) {
                 Part::Save
             } else if open.body.holds(x, y) {
                 Part::Editor
@@ -626,32 +531,31 @@ impl Layout {
             });
         }
 
-        let button = open.buttons.iter().position(|(_, rect)| rect.holds(x, y));
+        let quick = row.quick.iter().find(|(_, rect)| rect.holds(x, y));
 
-        Some(button.map_or(Part::Row(row.row), Part::Button))
+        Some(quick.map_or(Part::Row(row.row), |(quick, _)| {
+            Part::Quick(row.row, *quick)
+        }))
     }
 }
 
-fn whole_tall_of_an_editor() -> f32 {
-    Contents::of_an_editor().whole_tall()
-}
-
-fn quick_in(row: Rect, measure: &Measure) -> [(Quick, Rect); 3] {
-    const SIDE: f32 = 28.0;
-    const FROM_THE_END: f32 = 2.0;
+fn quick_in(row: Rect, measure: &Measure) -> [(Quick, Rect); 2] {
+    const SIDE: f32 = 26.0;
+    const FROM_THE_END: f32 = 4.0;
+    const BETWEEN: f32 = 2.0;
 
     let side = measure.of(SIDE).round();
     let end = row.right() - measure.of(FROM_THE_END).round();
 
-    [(Quick::Pin, 3.0), (Quick::Remove, 2.0), (Quick::Open, 1.0)].map(|(quick, from_the_end)| {
-        let rect = Rect {
-            x: end - side * from_the_end,
-            width: side,
-            ..row
-        };
+    let removes = Rect {
+        x: end - side,
+        width: side,
+        ..row
+    }
+    .centered(side, side);
+    let pins = removes.moved(-side - measure.of(BETWEEN).round(), 0.0);
 
-        (quick, rect.centered(side, side))
-    })
+    [(Quick::Pin, pins), (Quick::Remove, removes)]
 }
 
 fn asked_in(rect: Rect, measure: &Measure) -> Asked {
