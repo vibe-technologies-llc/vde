@@ -85,7 +85,7 @@ impl Paper {
 
         if dark {
             Self {
-                card: tone(0.045),
+                card: wear.bar,
                 raised: tone(0.08),
                 edge: tone(0.155),
                 line: tone(0.13),
@@ -97,7 +97,7 @@ impl Paper {
             }
         } else {
             Self {
-                card: mixed(wear.ground, WHITE, 0.2),
+                card: wear.bar,
                 raised: WHITE,
                 edge: tone(0.17),
                 line: tone(0.1),

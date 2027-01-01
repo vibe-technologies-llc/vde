@@ -314,9 +314,16 @@ impl<M: Clone> Pen<'_, '_, M> {
             self.behind = if is_marked { marked } else { raised };
 
             if is_marked {
-                let spot = Rect::new(rect.x, top, rect.width, height).inset(thin);
+                let is_last = place + 1 == all.len();
+                let edge_below = if is_last { thin } else { 0.0 };
+                let spot = Rect::new(
+                    rect.x + thin,
+                    top + thin,
+                    rect.width - 2.0 * thin,
+                    height - thin - edge_below,
+                );
                 let above = if place == 0 { 0.0 } else { radius };
-                let below = if place + 1 == all.len() { 0.0 } else { radius };
+                let below = if is_last { 0.0 } else { radius };
                 let outer = self.on.clip_within(spot);
 
                 self.on.fill(

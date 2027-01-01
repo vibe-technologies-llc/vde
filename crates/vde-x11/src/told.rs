@@ -22,6 +22,7 @@ pub struct Told {
     pub manners: Manner,
     pub margins: [i32; 4],
     pub states: Vec<Atom>,
+    pub is_a_menu: bool,
     pub wants_the_keys: bool,
     pub takes_the_keys_itself: bool,
     pub closes_when_asked: bool,
@@ -116,6 +117,14 @@ pub fn read(
             ]
             .contains(kind)
         });
+    let is_a_menu = kinds.iter().any(|kind| {
+        [
+            atoms._NET_WM_WINDOW_TYPE_POPUP_MENU,
+            atoms._NET_WM_WINDOW_TYPE_DROPDOWN_MENU,
+            atoms._NET_WM_WINDOW_TYPE_MENU,
+        ]
+        .contains(kind)
+    });
     let manners = [
         (is_bare, Manner::Bare),
         (states.contains(&atoms._NET_WM_STATE_MODAL), Manner::Modal),
@@ -148,6 +157,7 @@ pub fn read(
             .filter(|parent| *parent != 0),
         manners,
         margins,
+        is_a_menu,
         wants_the_keys,
         takes_the_keys_itself: protocols.contains(&atoms.WM_TAKE_FOCUS),
         closes_when_asked: protocols.contains(&atoms.WM_DELETE_WINDOW),

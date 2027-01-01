@@ -12,6 +12,7 @@ use crate::{
 };
 
 const ICON: f32 = 14.0;
+const WIDE_BUTTON: f32 = 42.0;
 const STATE: f32 = 16.0;
 const CHIP: f32 = 18.0;
 const CHIP_ASIDE: f32 = 6.0;
@@ -627,10 +628,11 @@ fn window_buttons(
     measure: &Measure,
     (width, height): (f32, f32),
 ) -> (Vec<(Part, Rect)>, f32) {
-    const WIDE: f32 = 42.0;
     const BEFORE_THEM: f32 = 2.0;
 
-    let wide = measure.of(WIDE + look.thickness.more_of_a_button()).round();
+    let wide = measure
+        .of(WIDE_BUTTON + look.thickness.more_of_a_button())
+        .round();
     let (parts, left) = parts_from_the_right(window_parts(look), width, 0.0, (wide, height), 0.0);
 
     (parts, left - measure.of(BEFORE_THEM))
@@ -712,8 +714,7 @@ fn draw_button(
 
     let (behind, colour) = match (touch, part) {
         (Touch::Rest, _) => (ground, wear.faint),
-        (Touch::Pointed, Part::Close) => (mixed(ground, wear.danger, 0.2), wear.danger),
-        (Touch::Held, Part::Close) => (mixed(ground, wear.danger, 0.32), wear.danger),
+        (_, Part::Close) => colours_of_the_closer(ground, touch, &wear),
         (Touch::Pointed, _) if is_of_the_window => (mixed(ground, wear.text, 0.08), wear.text),
         (Touch::Held, _) => (mixed(ground, wear.text, 0.2), wear.text),
         (Touch::Pointed, _) => (wear.lifted, wear.text),
@@ -731,6 +732,48 @@ fn draw_button(
 
     on.glow(part, rect, behind, radius, behind != ground);
     on.icon_within(rect, ICON, icon, colour, behind);
+}
+
+fn colours_of_the_closer(ground: Rgb, touch: Touch, wear: &Wear) -> (Rgb, Rgb) {
+    match touch {
+        Touch::Rest => (ground, wear.faint),
+        Touch::Pointed => (mixed(ground, wear.danger, 0.2), wear.danger),
+        Touch::Held => (mixed(ground, wear.danger, 0.32), wear.danger),
+    }
+}
+
+pub fn draw_the_closer_of(
+    bar: Rect,
+    corner: f32,
+    (who, touch): (u64, impl FnOnce(Rect) -> Touch),
+    on: &mut Sketch<'_>,
+) -> Rect {
+    let wear = *on.wear;
+    let wide = on.of(WIDE_BUTTON).round().min(bar.width);
+    let button = Rect {
+        x: bar.right() - wide,
+        width: wide,
+        ..bar
+    };
+
+    let (behind, colour) = colours_of_the_closer(wear.bar, touch(button), &wear);
+    let outer = on.clip_within(button);
+
+    on.glow(
+        who,
+        Rect {
+            x: button.x - corner,
+            width: button.width + corner,
+            height: button.height + corner,
+            ..button
+        },
+        behind,
+        corner,
+        behind != wear.bar,
+    );
+    on.clip_to(outer);
+    on.icon_within(button, ICON, Icon::Close, colour, behind);
+    button
 }
 
 pub(crate) fn draw_state(state: State, at: Rect, behind: Rgb, on: &mut Sketch<'_>) {

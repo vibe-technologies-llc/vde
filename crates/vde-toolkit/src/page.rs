@@ -62,7 +62,10 @@ pub use self::{
     news::ground_of_cards,
     offers::TALL_DROP_DOWN,
     previews::who_of_a_preview,
-    prompts::{BAR as BAR_OF_A_PROMPT, ROUND as ROUND_OF_A_PROMPT, draw_the_bar, who_answers},
+    prompts::{
+        BAR as BAR_OF_A_PROMPT, ROUND as ROUND_OF_A_PROMPT, draw_the_bar, touch_of_a_closer,
+        who_answers,
+    },
     tools::said_of,
 };
 use crate::{

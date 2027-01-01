@@ -13,7 +13,7 @@ use crate::{
     element::{Dialog, Element, Leaf, Offers},
     page::{
         AROUND, BAR_OF_A_PROMPT as BAR, Deed, Look, Page, ROUND_OF_A_PROMPT as ROUND, around_of,
-        draw_the_bar,
+        draw_the_bar, touch_of_a_closer,
     },
     plea::spaced,
     prompt::{Answer, Answered, Emblem},
@@ -301,9 +301,11 @@ impl<A: App> Face<A> {
 
         let closer = who_closes_the_dialog();
         let pointed = self.pointed.filter(|_| !is_covered);
-        let is_pointed = |button: Rect| pointed.is_some_and(|(x, y)| button.holds(x, y));
+        let is_held = self.held() == Some(closer);
 
-        let button = draw_the_bar(bar, (dialog.icon, &dialog.title), (closer, is_pointed), on);
+        let touch = |button: Rect| touch_of_a_closer(button, pointed, is_held);
+
+        let button = draw_the_bar(bar, (dialog.icon, &dialog.title), (closer, touch), on);
 
         let opened = self
             .menu_of
@@ -367,7 +369,7 @@ impl<A: App> Face<A> {
         page.take_a_button(bar, button, closer, dialog.closing.clone());
 
         if self.is_led_by_keys && self.focused == Some(closer) && !is_covered {
-            on.ring(Glider::Ring, button, on.of(7.0));
+            on.ring(Glider::Ring, button.inset(on.of(6.0)), on.of(5.0));
         }
 
         page

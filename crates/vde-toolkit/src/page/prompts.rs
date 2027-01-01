@@ -1,7 +1,7 @@
 use vde_core::Rgb;
 use vde_widgets::{
     Along, Coming, Entrance, Glider, Icon, Ink, Measure, Moving, Rect, Size, Sketch, Tint, Touch,
-    mixed, named, options_in,
+    draw_the_closer_of, mixed, named, options_in,
 };
 use vde_words::common;
 
@@ -104,12 +104,13 @@ impl<M: Clone> Pen<'_, '_, M> {
         });
         self.on.moving(Moving::ClipTo(grows));
 
-        let pointed = self.look.pointed;
+        let (pointed, held) = (self.look.pointed, self.look.held);
+
         let button = draw_the_bar(
             bar,
             (prompt.icon, &prompt.title),
             (closer, |button: Rect| {
-                pointed.is_some_and(|(x, y)| button.holds(x, y))
+                touch_of_a_closer(button, pointed, held == Some(closer))
             }),
             self.on,
         );
@@ -382,16 +383,14 @@ pub fn who_answers(place: usize) -> u64 {
 pub fn draw_the_bar(
     bar: Rect,
     (icon, title): (Icon, &str),
-    (closer, is_pointed): (u64, impl FnOnce(Rect) -> bool),
+    closer: (u64, impl FnOnce(Rect) -> Touch),
     on: &mut Sketch<'_>,
 ) -> Rect {
     const SIGN: f32 = 15.0;
-    const CLOSING_SIGN: f32 = 14.0;
     const AFTER_THE_SIGN: f32 = 8.0;
 
     let wear = *on.wear;
     let round = on.of(ROUND);
-    let button = button_of_a_bar(bar, on);
     let sign = Rect {
         x: bar.x + on.of(FROM_THE_EDGE),
         width: on.of(SIGN),
@@ -411,6 +410,8 @@ pub fn draw_the_bar(
     );
     on.clip_to(outer);
 
+    let button = draw_the_closer_of(bar, round, closer, on);
+
     on.icon_within(sign, SIGN, icon, wear.faint, wear.bar);
     on.left(
         Rect {
@@ -422,16 +423,15 @@ pub fn draw_the_bar(
         Ink::of(wear.faint, wear.bar).bold(),
     );
 
-    let is_pointed = is_pointed(button);
-    let (behind, ink) = if is_pointed {
-        (wear.lifted, wear.text)
-    } else {
-        (wear.bar, wear.faint)
-    };
-
-    on.glow(closer, button, wear.lifted, on.of(7.0), is_pointed);
-    on.icon_within(button, CLOSING_SIGN, Icon::Close, ink, behind);
     button
+}
+
+pub fn touch_of_a_closer(button: Rect, pointed: Option<(f32, f32)>, is_held: bool) -> Touch {
+    match pointed {
+        Some((x, y)) if button.holds(x, y) && is_held => Touch::Held,
+        Some((x, y)) => Touch::of(button.holds(x, y)),
+        None => Touch::Rest,
+    }
 }
 
 pub fn tall_of_the_answered<M>(answered: &Answered<M>, width: f32, measure: &Measure) -> f32 {
@@ -460,20 +460,6 @@ pub fn tall_of_the_parts(measure: &Measure) -> f32 {
 
 pub fn keeps_within_its_view<M>(root: &Element<M>) -> bool {
     matches!(root, Element::Prompt(_) | Element::Answered(_))
-}
-
-fn button_of_a_bar(bar: Rect, on: &Sketch<'_>) -> Rect {
-    const SIDE: f32 = 28.0;
-
-    let side = on.of(SIDE).min(bar.height);
-    let beside = (bar.height - side) / 2.0;
-
-    Rect::new(
-        (bar.right() - beside - side).round(),
-        (bar.y + beside).round(),
-        side,
-        side,
-    )
 }
 
 fn place_of_a_prompt<M>(prompt: &Prompt<M>, rect: Rect, measure: &Measure) -> Rect {

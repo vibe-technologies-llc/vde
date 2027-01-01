@@ -25,7 +25,7 @@ pub use vde_theme::{Wear, contrast, mixed};
 pub use crate::{
     aloud::{Aloud, Kind, Row},
     caret::{Caret, Walk, runs_of},
-    chrome::{Chrome, ChromeLook, Folds, Part, TabSign, TabStyle, Thickness},
+    chrome::{Chrome, ChromeLook, Folds, Part, TabSign, TabStyle, Thickness, draw_the_closer_of},
     field::{SecretField, TextField},
     geometry::{
         HUGE_BY_LARGE, Letters, Measure, POINTS_OF_A_CELL, Rect, RowFont, Ruler, Size, wrapped,

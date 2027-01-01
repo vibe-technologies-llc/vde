@@ -46,7 +46,7 @@ impl Colours {
         const WHITE: Rgb = Rgb::new(255, 255, 255);
 
         let is_dark = contrast(WHITE, wear.ground) > contrast(Rgb::new(0, 0, 0), wear.ground);
-        let card = if is_dark { wear.bar } else { wear.ground };
+        let card = wear.bar;
 
         Self {
             card,
@@ -68,10 +68,7 @@ impl Colours {
 impl History {
     pub fn draw(&self, whole: Rect, on: &mut Sketch<'_>) {
         let laid = self.laid(whole, on.measure);
-        let colours = Colours {
-            card: on.wear.ground,
-            ..Colours::of(on.wear)
-        };
+        let colours = Colours::of(on.wear);
         let radius = on.of(12.0);
         let thin = on.thin();
         let reach = on.of(30.0);

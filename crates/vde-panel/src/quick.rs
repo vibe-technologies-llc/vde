@@ -600,7 +600,7 @@ fn editing(settings: &Settings, back: Message) -> Element<Message> {
     let groups = sheet.groups.into_iter().map(Group::view).collect();
 
     Element::stacked(vec![
-        title.into(),
+        Element::around(AROUND, AROUND, title.into()),
         Element::no_taller_than(
             TALLEST,
             "edited quick menu",

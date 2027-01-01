@@ -1381,6 +1381,31 @@ impl Manager {
             return self.takes_the_keys_from_a_menu(window);
         }
 
+        self.says_its_states(window)?;
+
+        if before.contains(State::Fullscreen) != states.contains(State::Fullscreen) {
+            self.says_how_high_the_bar_is(window)?;
+        }
+
+        if before.contains(State::Minimized) != states.contains(State::Minimized) {
+            self.is_in_state(
+                window,
+                if states.contains(State::Minimized) {
+                    IS_ICONIC
+                } else {
+                    IS_NORMAL
+                },
+            )?;
+        }
+
+        Ok(())
+    }
+
+    fn says_its_states(&self, window: Window) -> Result<()> {
+        let Some(known) = self.windows.get(&window) else {
+            return Ok(());
+        };
+        let states = known.is;
         let is_modal = known
             .told
             .as_ref()
@@ -1413,24 +1438,7 @@ impl Manager {
         .map(|(_, name)| name)
         .collect();
 
-        self.says_atoms(window, atoms._NET_WM_STATE, &named)?;
-
-        if before.contains(State::Fullscreen) != states.contains(State::Fullscreen) {
-            self.says_how_high_the_bar_is(window)?;
-        }
-
-        if before.contains(State::Minimized) != states.contains(State::Minimized) {
-            self.is_in_state(
-                window,
-                if states.contains(State::Minimized) {
-                    IS_ICONIC
-                } else {
-                    IS_NORMAL
-                },
-            )?;
-        }
-
-        Ok(())
+        self.says_atoms(window, atoms._NET_WM_STATE, &named)
     }
 
     fn gives_the_keys(&mut self, _: &Desktop) -> Result<()> {
@@ -1442,6 +1450,12 @@ impl Manager {
 
         if wanted == self.focused {
             return Ok(());
+        }
+
+        if let Some(before) = self.focused
+            && self.has_a_menu_open(before)
+        {
+            self.takes_the_keys_anew(before)?;
         }
 
         self.focused = wanted;
@@ -1474,6 +1488,11 @@ impl Manager {
             return Ok(());
         }
 
+        if self.has_a_menu_open(clicked) {
+            self.takes_the_keys_anew(clicked)?;
+            return self.says_its_states(clicked);
+        }
+
         let with_the_keys = self.x11.get_input_focus()?.reply()?.focus;
 
         if matches!(self.who_has_the_keys(with_the_keys), WithTheKeys::AMenu) {
@@ -1481,6 +1500,26 @@ impl Manager {
         }
 
         Ok(())
+    }
+
+    fn has_a_menu_open(&self, window: Window) -> bool {
+        let within_a_program = self.x11.setup().resource_id_mask;
+
+        self.windows.iter().any(|(other, known)| {
+            known.is_loose
+                && known.raw.is_some()
+                && are_of_one_program(*other, window, within_a_program)
+                && known
+                    .told
+                    .as_ref()
+                    .is_some_and(|told| told.is_a_menu && told.wants_the_keys)
+        })
+    }
+
+    fn takes_the_keys_anew(&self, window: Window) -> Result<()> {
+        self.x11
+            .set_input_focus(InputFocus::NONE, NONE, CURRENT_TIME)?;
+        self.focuses(Some(window))
     }
 
     fn focuses(&self, window: Option<Window>) -> Result<()> {
@@ -1676,6 +1715,10 @@ fn as_large_as_it_set_the_screen(told: Area, screens: &[Area]) -> Area {
         .map_or(told, |screen| *screen)
 }
 
+const fn are_of_one_program(one: Window, other: Window, within_a_program: u32) -> bool {
+    one & !within_a_program == other & !within_a_program
+}
+
 fn bar_above(is_bare: bool, is: State, bar: u32) -> u32 {
     if is_bare || is.contains(State::Fullscreen) {
         0
@@ -1690,8 +1733,8 @@ mod tests {
     use x11rb::protocol::xproto::NotifyDetail;
 
     use super::{
-        Area, Way, WithTheKeys, as_large_as_it_set_the_screen, bar_above, halves, is_to_be_killed,
-        latest, way_of, whole,
+        Area, Way, WithTheKeys, are_of_one_program, as_large_as_it_set_the_screen, bar_above,
+        halves, is_to_be_killed, latest, way_of, whole,
     };
     use crate::desktop::Wish;
 
@@ -1718,6 +1761,22 @@ mod tests {
         ));
         assert!(gives_back(WithTheKeys::Nobody, NotifyDetail::INFERIOR));
         assert!(gives_back(WithTheKeys::Nobody, NotifyDetail::POINTER_ROOT));
+    }
+
+    #[test]
+    fn a_menu_is_known_to_be_of_the_window_of_the_same_program() {
+        let within_a_program = 0x001f_ffff;
+
+        assert!(are_of_one_program(
+            0x01e0_003f,
+            0x01e0_0097,
+            within_a_program
+        ));
+        assert!(!are_of_one_program(
+            0x01e0_003f,
+            0x0160_0003,
+            within_a_program
+        ));
     }
 
     #[test]
