@@ -29,7 +29,7 @@ vde-dm                root: checks passwords, starts sessions
         └── vde-x11             replaceable; starts Xwayland once a program wants it
 
 vde-editor, vde-files           applications like any other, as are vde-settings, vde-keyring, vde-disks, vde-space, vde-tasks, vde-view,
-                                vde-calculator, vde-camera, vde-archive and vde-terminal
+                                vde-calculator, vde-camera, vde-archive, vde-fetch and vde-terminal
 vde-shot                        started for each picture of the screen, and to mark one
 vde-cast                        started for each screen or window that a program is shown
 vde-film                        started for each film of the screen
@@ -667,6 +667,21 @@ before the former one comes back. A listing of more than two thousand entries is
 rows stay as they are until that is done. What is unpacked for a drag or to be opened lies in a folder that the running program
 holds a lock on. It goes with the last window, which first stops what is still being unpacked, and after a program that was killed
 the next start takes away every such folder that nobody holds.
+
+**`vde-fetch` is the window over the engine `vde-fetching`, and the two meet in one file.** `engine.rs` turns what the engine tells into the
+plain types of `fetches.rs`, which the window, its tests and its pictures are built on with a made-up engine (`made_up.rs`). Rows that did
+not change keep their counted pointer on both sides, so a list of ten thousand costs a walk over pointers four times a second while
+something runs, and nothing at rest. The parts that are there are asked for only for what runs, and the details only for the one
+selected download while its pane is open. Of a thousand links that were pasted two dozen are looked up at once and the others wait, and what
+waits is dropped with the dialog. The keyring is asked on a thread of its own, as it may have to be unlocked first. One program serves all its windows (`behind.rs`): it tells the taskbar how far all of it is,
+says once when a download is done or has failed unless somebody looks at the list, puts what ends within a second into one notification, and goes on without a window as an `Ongoing` of the
+taskbar when it is closed with "Keep downloading". A second start hands its links to the first. A row is dragged with `shuffled` inside the list it can be selected in: the window moves it
+at once and tells the engine where it ended up when it is let go. Sign-ins lie in the keyring by host, marked as those of this program. The cookies of
+Firefox are read from its database and the log beside it (`sqlite.rs`) without opening either for writing, only for the host that
+asked and only when they are chosen. It opens `magnet:` links, torrents and Metalink files, but any other program that does goes before it until somebody chooses,
+which the settings let them do under the default apps. Who turns it on is offered what they copy as well: `vde-clipboard`, which hears of every copy anyway,
+begins `vde-fetch --offer` for a link that ends like a file, and that process shows the notification and lives as long as it is there. `real.rs` tries the window with the real engine against a
+server and a second engine on this computer.
 
 **A picture is read the way it is meant** (`vde-picture`). It stands as the camera was held, and what a matrix profile,
 `cICP`, `gAMA` or `cHRM` says of its colours is brought into sRGB, clipped where sRGB ends; a profile of another kind is left
@@ -1567,6 +1582,7 @@ the shell and applications    bins
         ├── vde-config        the settings file, the administrator's rules and the table of protocols
         ├── vde-theme         colours, light and dark
         └── vde-aloud         a tree of what a window shows, told to screen readers over AT-SPI2
+vde-fetch             bin: downloads, over vde-fetching
 vde-terminal          bin: shells in tabs, each in a grid of letters
   ├── vde-pty             a pseudo-terminal, the program in it, and the scripts by which a shell marks its prompts
   └── vde-vt              what a terminal is told, and the lines and the screen that come of it; no drawing

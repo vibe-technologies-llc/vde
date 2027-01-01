@@ -338,7 +338,7 @@ impl Ended {
                         .retain(|left| left.number != self.of || !left.running.is_empty());
                 }
 
-                Heeded::PutAway => {}
+                Heeded::Answered { .. } | Heeded::PutAway => {}
             }
 
             drop(self.stay);

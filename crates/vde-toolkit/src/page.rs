@@ -1474,13 +1474,17 @@ impl<M: Clone> Pen<'_, '_, M> {
             }
 
             Element::Shuffled(key, said, inner) => {
-                let who = shuffled(key);
+                let who = who_is_shuffled(key, inner);
                 let rect = match self.look.shuffled {
                     Some((held, at)) if held == who => Rect {
-                        x: at.0.clamp(
-                            self.view.x,
-                            (self.view.right() - rect.width).max(self.view.x),
-                        ),
+                        x: if self.picks.is_some() {
+                            rect.x
+                        } else {
+                            at.0.clamp(
+                                self.view.x,
+                                (self.view.right() - rect.width).max(self.view.x),
+                            )
+                        },
                         y: at.1.clamp(
                             self.view.y,
                             (self.view.bottom() - rect.height).max(self.view.y),
@@ -1855,10 +1859,10 @@ impl<M: Clone> Pen<'_, '_, M> {
 
     fn is_in_the_hand(&self, element: &Element<M>) -> bool {
         match element {
-            Element::Shuffled(key, ..) => self
+            Element::Shuffled(key, _, inner) => self
                 .look
                 .shuffled
-                .is_some_and(|(held, _)| held == shuffled(key)),
+                .is_some_and(|(held, _)| held == who_is_shuffled(key, inner)),
             _ => false,
         }
     }
@@ -2286,10 +2290,18 @@ impl<M: Clone> Pen<'_, '_, M> {
             )
         };
 
-        for place in shown.clone() {
-            let cell = cell_at(place);
+        let held = self.look.shuffled.and_then(|_| {
+            shown
+                .clone()
+                .find(|place| self.is_in_the_hand(&(many.made)(*place)))
+        });
+        let others = shown.clone().filter(|place| held != Some(*place));
 
-            if let Some(name_of) = &many.named {
+        for place in others.chain(held) {
+            let cell = cell_at(place);
+            let glides = held != Some(place);
+
+            if let Some(name_of) = many.named.as_ref().filter(|_| glides) {
                 let key = (who, name_of(place), columns, cell.width.to_bits());
                 let far = if many.is_a_table {
                     step
@@ -2324,7 +2336,7 @@ impl<M: Clone> Pen<'_, '_, M> {
                 self.draw_standing_ring(cell);
             }
 
-            if many.named.is_some() {
+            if many.named.is_some() && glides {
                 self.on.entered();
             }
         }
@@ -3907,6 +3919,13 @@ fn in_two_lines<'a>(name: &'a str, width: f32, measure: &Measure) -> (&'a str, &
 
 fn shuffled(key: &str) -> u64 {
     named(("shuffled", key))
+}
+
+fn who_is_shuffled<M>(key: &str, inner: &Element<M>) -> u64 {
+    match inner.bare() {
+        Element::Area(area) => who_of_an_area(&area.key),
+        _ => shuffled(key),
+    }
 }
 
 fn places_of_flowing<M>(

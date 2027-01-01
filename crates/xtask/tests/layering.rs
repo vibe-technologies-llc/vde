@@ -329,6 +329,23 @@ const ALLOWED: Allowed<'static> = &[
         ],
     ),
     (
+        "vde-fetch",
+        &[
+            "vde-core",
+            "vde-dates",
+            "vde-document",
+            "vde-fetching",
+            "vde-picture",
+            "vde-programs",
+            "vde-secrets-client",
+            "vde-status",
+            "vde-toolkit",
+            "vde-words",
+            "vde-words-build",
+            "vde-work",
+        ],
+    ),
+    (
         "vde-disks",
         &[
             "vde-core",
@@ -656,7 +673,7 @@ fn the_graph_reaches_only_crates_it_places() {
     }
 }
 
-const PROCESSES: [&str; 34] = [
+const PROCESSES: [&str; 35] = [
     "vde-afar",
     "vde-archive",
     "vde-askpass",
@@ -670,6 +687,7 @@ const PROCESSES: [&str; 34] = [
     "vde-disks",
     "vde-dm",
     "vde-editor",
+    "vde-fetch",
     "vde-files",
     "vde-film",
     "vde-greeter",

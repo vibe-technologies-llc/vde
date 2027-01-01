@@ -13,6 +13,7 @@ pub const PLAIN: [&str; 4] = [
     "STRING",
 ];
 pub const FILES: &str = "text/uri-list";
+pub const MAGNET: &str = "magnet:?";
 pub const MOST_LETTERS: usize = 20_000;
 pub const LARGE_SIDE: u32 = 384;
 const LARGE_ENOUGH: u32 = 1024;
@@ -212,7 +213,7 @@ impl What {
         };
         let address = whole.trim();
 
-        Some(if address.contains("://") {
+        Some(if address.contains("://") || address.starts_with(MAGNET) {
             address.to_owned()
         } else {
             format!("https://{address}")
@@ -397,7 +398,7 @@ fn is_a_link(text: &str) -> bool {
         return false;
     }
 
-    if let Some(rest) = ["http://", "https://", "ftp://"]
+    if let Some(rest) = ["http://", "https://", "ftp://", MAGNET]
         .into_iter()
         .find_map(|start| text.strip_prefix(start))
     {
@@ -652,6 +653,7 @@ mod tests {
         for (said, sort) in [
             ("https://northtrails.example/lake-arden", Sort::Link),
             ("www.example.com/a", Sort::Link),
+            ("magnet:?xt=urn:btih:00", Sort::Link),
             ("#C4A7E7", Sort::Colour(Rgb::new(0xc4, 0xa7, 0xe7))),
             ("rgb(56, 50, 63)", Sort::Colour(Rgb::new(56, 50, 63))),
             ("hsl(0, 100%, 50%)", Sort::Colour(Rgb::new(255, 0, 0))),

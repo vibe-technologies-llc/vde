@@ -12,7 +12,7 @@ use std::{
     collections::HashMap,
     path::{Path, PathBuf},
     rc::Rc,
-    sync::{Arc, atomic::Ordering},
+    sync::{Arc, LazyLock, atomic::Ordering},
     thread,
 };
 
@@ -20,7 +20,7 @@ use parking_lot::Mutex;
 use vde_core::{Picture, Secret, Size};
 use vde_dates::Dates;
 use vde_packing::{Format, Kind, Level};
-use vde_programs::{DrawnIcons, Dress, Kinds, WantedIcon, own_icons};
+use vde_programs::{DrawnIcons, Dress, Kinds, Mimes, WantedIcon, own_icons};
 use vde_toolkit::{
     About, App, Command, Desk, Dialog, Element, Leaf, Neighbour, OwnAsked, OwnSettings, Pick,
     Setting, SettingsTab, Stepping, TabAsked,
@@ -208,7 +208,7 @@ impl ArchiveApp {
             prefs: Prefs::default(),
             own: OwnSettings::new(),
             icons: Rc::default(),
-            kinds: Arc::default(),
+            kinds: Arc::new(LazyLock::new(Mimes::load)),
             dates: Dates::default(),
             downloads: PathBuf::from("/"),
             bin: Bin::of_the_person(),

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Downloads
+GenericName=Download Manager
+Comment=Download files and torrents
+Exec=/usr/lib/vde/vde-fetch %U
+TryExec=/usr/lib/vde/vde-fetch
+Icon=vde-fetch
+Categories=Network;FileTransfer;P2P;
+MimeType=x-scheme-handler/magnet;application/x-bittorrent;application/metalink4+xml;application/metalink+xml;
+StartupNotify=true

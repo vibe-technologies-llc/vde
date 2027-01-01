@@ -8,7 +8,7 @@ use xtask::{Error, Result};
 
 use crate::run::lay_the_pointers;
 
-pub const PROGRAMS: [&str; 33] = [
+pub const PROGRAMS: [&str; 34] = [
     "vde-afar",
     "vde-archive",
     "vde-askpass",
@@ -22,6 +22,7 @@ pub const PROGRAMS: [&str; 33] = [
     "vde-disks",
     "vde-dm",
     "vde-editor",
+    "vde-fetch",
     "vde-files",
     "vde-film",
     "vde-greeter",
@@ -43,7 +44,7 @@ pub const PROGRAMS: [&str; 33] = [
     "vde-wallpaper",
     "vde-x11",
 ];
-const PLACES: [(&str, &str); 24] = [
+const PLACES: [(&str, &str); 25] = [
     ("LICENSE", "usr/share/licenses/vde"),
     (
         "crates/vde-widgets/assets/phosphor/LICENSE",
@@ -59,6 +60,7 @@ const PLACES: [(&str, &str); 24] = [
     ("packaging/vde-camera.desktop", "usr/share/applications"),
     ("packaging/vde-disks.desktop", "usr/share/applications"),
     ("packaging/vde-editor.desktop", "usr/share/applications"),
+    ("packaging/vde-fetch.desktop", "usr/share/applications"),
     ("packaging/vde-files.desktop", "usr/share/applications"),
     ("packaging/vde-keyring.desktop", "usr/share/applications"),
     ("packaging/vde-settings.desktop", "usr/share/applications"),
@@ -98,12 +100,13 @@ const RENAMED: [(&str, &str, &str); 6] = [
     ),
 ];
 
-const HAVE_ICONS: [&str; 13] = [
+const HAVE_ICONS: [&str; 14] = [
     "vde-archive",
     "vde-calculator",
     "vde-camera",
     "vde-disks",
     "vde-editor",
+    "vde-fetch",
     "vde-files",
     "vde-keyring",
     "vde-settings",

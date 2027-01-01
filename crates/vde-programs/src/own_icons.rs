@@ -6,6 +6,7 @@ pub const CALCULATOR: &str = "vde-calculator";
 pub const CAMERA: &str = "vde-camera";
 pub const DISKS: &str = "vde-disks";
 pub const EDITOR: &str = "vde-editor";
+pub const FETCH: &str = "vde-fetch";
 pub const FILES: &str = "vde-files";
 pub const KEYRING: &str = "vde-keyring";
 pub const SETTINGS: &str = "vde-settings";
@@ -48,12 +49,13 @@ macro_rules! own {
     };
 }
 
-static ALL: [OwnIcon; 13] = [
+static ALL: [OwnIcon; 14] = [
     own!(ARCHIVE, "vde-archive"),
     own!(CALCULATOR, "vde-calculator"),
     own!(CAMERA, "vde-camera"),
     own!(DISKS, "vde-disks"),
     own!(EDITOR, "vde-editor"),
+    own!(FETCH, "vde-fetch"),
     own!(FILES, "vde-files"),
     own!(KEYRING, "vde-keyring"),
     own!(SETTINGS, "vde-settings"),

@@ -1,0 +1,404 @@
+use std::{path::PathBuf, sync::Arc};
+
+use vde_core::Secret;
+use vde_document::Action;
+use vde_toolkit::{
+    App, Desk, Input, Pick, Shuffle, Stroke, Wish as Asked,
+    widgets::{Measure, Rect},
+};
+
+use crate::{
+    app::{FetchApp, LookedUp, Message, Part, Place},
+    fetches::{Event, Hour, NotFound, Order, SignIn, Stand, Told, Wish},
+    made_up::{MadeUp, app_with, atlas, details, download, found, many, says, told, usual},
+};
+
+fn begun(told: Told) -> (FetchApp, Arc<MadeUp>, Desk<Message>) {
+    let (mut app, engine) = app_with(told);
+    let mut desk = Desk::default();
+
+    app.begin(&mut desk);
+    engine.takes();
+    (app, engine, desk)
+}
+
+fn names(app: &FetchApp) -> Vec<String> {
+    app.shown
+        .iter()
+        .map(|at| app.told.downloads[*at].name.clone())
+        .collect()
+}
+
+fn wishes(engine: &MadeUp) -> Vec<Wish> {
+    engine
+        .takes()
+        .into_iter()
+        .filter(|wish| !matches!(wish, Wish::Watch(_) | Wish::ForgetTheLinks))
+        .collect()
+}
+
+fn added(engine: &MadeUp) -> Vec<Order> {
+    match wishes(engine).as_slice() {
+        [Wish::Add(orders)] => orders.clone(),
+        others => panic!("nothing was added but {others:?} was wished"),
+    }
+}
+
+#[test]
+fn the_sidebar_counts_what_runs_waits_is_finished_and_has_failed() {
+    let (mut app, _, mut desk) = begun(told(usual()));
+    let counts = &app.counts;
+
+    assert_eq!(
+        (
+            counts.downloading,
+            counts.waiting,
+            counts.finished,
+            counts.failed
+        ),
+        (3, 2, 4, 1)
+    );
+    assert_eq!(
+        counts
+            .folders
+            .iter()
+            .map(|saved| saved.name.as_str())
+            .collect::<Vec<_>>(),
+        ["Downloads", "Disk images", "Videos"]
+    );
+
+    app.update(Message::Goes(Place::Waiting), &mut desk);
+
+    assert_eq!(
+        names(&app),
+        ["harbour-map-tiles.tar.zst", "Storm over the pier, raw.7z"]
+    );
+
+    app.update(Message::Goes(Place::All), &mut desk);
+    app.update(Message::SearchTyped("LIGHT".to_owned()), &mut desk);
+
+    assert_eq!(names(&app), ["Lighthouse documentary, uncut.mp4"]);
+}
+
+#[test]
+fn what_is_selected_stays_selected_while_others_come_and_go() {
+    let (mut app, _, mut desk) = begun(told(usual()));
+
+    app.update(Message::Picked(Pick::Only(3)), &mut desk);
+
+    let mut later = usual();
+
+    later.remove(0);
+    later.insert(0, download(40, "new.zip", 1, Stand::Waiting));
+    later.insert(0, download(41, "newer.zip", 1, Stand::Waiting));
+    app.update(Message::Heard(Event::Told(told(later))), &mut desk);
+
+    assert_eq!(app.only_chosen().unwrap().number, 4);
+
+    app.update(Message::Picked(Pick::Letter('s')), &mut desk);
+
+    assert_eq!(app.only_chosen().unwrap().number, 5);
+}
+
+#[test]
+fn a_dragged_row_moves_at_once_and_the_engine_is_told_when_it_is_let_go() {
+    let (mut app, engine, mut desk) = begun(told(usual()));
+
+    app.update(Message::Picked(Pick::Only(3)), &mut desk);
+    app.update(Message::Carried(4, Shuffle::To(1)), &mut desk);
+    app.update(Message::Carried(4, Shuffle::To(0)), &mut desk);
+
+    assert_eq!(names(&app)[0], "harbour-map-tiles.tar.zst");
+    assert_eq!(app.only_chosen().unwrap().number, 4);
+
+    app.update(Message::Heard(Event::Told(told(usual()))), &mut desk);
+
+    assert_eq!(names(&app)[0], "harbour-map-tiles.tar.zst");
+    assert_eq!(wishes(&engine), []);
+
+    app.update(Message::Carried(4, Shuffle::LetGo), &mut desk);
+
+    assert_eq!(wishes(&engine), [Wish::Move(4, 0)]);
+}
+
+#[test]
+fn several_pasted_links_are_looked_up_and_only_the_ticked_ones_are_added() {
+    let (mut app, engine, mut desk) = begun(Told::default());
+    let (one, two) = ("https://one.example/a.iso", "https://two.example/b.zip");
+
+    app.update(Message::Pastes, &mut desk);
+
+    assert!(desk.take_wishes().contains(&Asked::Paste));
+
+    app.hears(
+        Input::Text(&format!("{one}\n{two}")),
+        Rect::default(),
+        &Measure::like(1.0, 8.0, 17.0),
+        &mut desk,
+    );
+
+    assert_eq!(
+        wishes(&engine),
+        [
+            Wish::LookInto(one.to_owned(), None),
+            Wish::LookInto(two.to_owned(), None)
+        ]
+    );
+    assert!(app.adding.as_ref().unwrap().written.is_some());
+
+    app.update(says(one, found("a.iso", 10, Arc::from([]))), &mut desk);
+    app.update(Message::Ticks(1), &mut desk);
+    app.update(Message::AddsNow, &mut desk);
+
+    let orders = added(&engine);
+
+    assert_eq!(orders.len(), 1);
+    assert_eq!(orders[0].link, one);
+    assert_eq!(orders[0].folder, PathBuf::from("/home/ines/Downloads"));
+    assert!(app.adding.is_none());
+}
+
+#[test]
+fn typing_a_second_link_opens_the_box_with_several_lines() {
+    let (mut app, engine, mut desk) = begun(Told::default());
+
+    app.update(Message::Adds, &mut desk);
+    app.update(
+        Message::LinkTyped("https://one.example/a".to_owned()),
+        &mut desk,
+    );
+
+    assert!(app.adding.as_ref().unwrap().written.is_none());
+
+    app.update(
+        Message::LinkTyped("https://one.example/a https://two.example/b".to_owned()),
+        &mut desk,
+    );
+    app.update(
+        Message::LinksWritten(Action::Paste("\nhttps://three.example/c".to_owned())),
+        &mut desk,
+    );
+
+    assert_eq!(app.adding.as_ref().unwrap().looked.len(), 3);
+    assert_eq!(wishes(&engine).len(), 3);
+}
+
+#[test]
+fn files_of_a_torrent_that_are_not_ticked_are_not_wanted() {
+    let (mut app, engine, mut desk) = begun(Told::default());
+    let magnet = "magnet:?xt=urn:btih:00";
+
+    app.update(Message::Brings(vec![magnet.to_owned()]), &mut desk);
+    app.update(
+        says(magnet, found("Open Harbour Atlas 2027", 38_000, atlas())),
+        &mut desk,
+    );
+
+    let adding = app.adding.as_ref().unwrap();
+    let maps = adding
+        .tree
+        .nodes
+        .iter()
+        .position(|node| node.name == "Maps")
+        .unwrap();
+
+    assert!(adding.only_torrent().is_some());
+
+    engine.takes();
+    app.update(Message::TicksAFile(maps), &mut desk);
+    app.update(Message::AddsNow, &mut desk);
+
+    let orders = added(&engine);
+
+    assert_eq!(
+        orders[0].wanted.as_deref(),
+        Some(&[false, false, true, false, true][..])
+    );
+}
+
+#[test]
+fn a_link_that_asks_for_a_sign_in_is_looked_up_again_with_it() {
+    let (mut app, engine, mut desk) = begun(Told::default());
+    let link = "https://members.example/photos.zip";
+    let needs = || {
+        Message::Heard(Event::Found(
+            link.to_owned(),
+            Err(NotFound::NeedsSignIn {
+                host: "members.example".to_owned(),
+            }),
+        ))
+    };
+
+    app.update(Message::Brings(vec![link.to_owned()]), &mut desk);
+    app.update(needs(), &mut desk);
+
+    assert!(!app.signing.as_ref().unwrap().is_wrong);
+
+    engine.takes();
+    app.update(Message::UserTyped("ines".to_owned()), &mut desk);
+    app.update(Message::PasswordTyped(Secret::of("boat")), &mut desk);
+    app.update(Message::SignsInNow, &mut desk);
+
+    assert_eq!(
+        wishes(&engine),
+        [Wish::LookInto(
+            link.to_owned(),
+            Some(SignIn::Password {
+                user: "ines".to_owned(),
+                password: Secret::of("boat"),
+                is_remembered: true,
+            })
+        )]
+    );
+
+    app.update(needs(), &mut desk);
+
+    assert!(app.signing.as_ref().unwrap().is_wrong);
+
+    app.update(Message::PutsAway, &mut desk);
+
+    assert!(app.adding.is_none() && app.signing.is_none());
+}
+
+#[test]
+fn a_link_that_cannot_be_read_is_never_added() {
+    let (mut app, engine, mut desk) = begun(Told::default());
+    let link = "https://one.example/gone.zip";
+
+    app.update(Message::Brings(vec![link.to_owned()]), &mut desk);
+    engine.takes();
+
+    let why = match crate::made_up::failed("File not found", "") {
+        Stand::Failed(why) => why,
+        _ => unreachable!(),
+    };
+
+    app.update(
+        Message::Heard(Event::Found(link.to_owned(), Err(NotFound::Failed(why)))),
+        &mut desk,
+    );
+    app.update(Message::AddsNow, &mut desk);
+
+    assert_eq!(wishes(&engine), []);
+    assert!(matches!(
+        app.adding.as_ref().unwrap().looked[0].stand,
+        LookedUp::Not(_)
+    ));
+}
+
+#[test]
+fn with_nothing_selected_pause_is_for_all_and_with_all_paused_it_resumes() {
+    let (mut app, engine, mut desk) = begun(told(usual()));
+
+    app.update(Message::PausesOrGoesOn, &mut desk);
+
+    assert_eq!(wishes(&engine), [Wish::Pause(vec![1, 2, 3, 4])]);
+
+    app.update(Message::Picked(Pick::Only(4)), &mut desk);
+    app.update(Message::PausesOrGoesOn, &mut desk);
+
+    assert_eq!(wishes(&engine), [Wish::GoOn(vec![5])]);
+}
+
+#[test]
+fn what_is_finished_is_removed_at_once_and_what_is_half_done_only_after_a_question() {
+    let (mut app, engine, mut desk) = begun(told(usual()));
+
+    app.update(Message::Picked(Pick::Only(6)), &mut desk);
+    app.update(Message::Removes, &mut desk);
+
+    assert!(!desk.is_asking());
+    assert_eq!(
+        wishes(&engine),
+        [Wish::Remove {
+            numbers: vec![7],
+            with_what_is_there: false,
+        }]
+    );
+
+    app.update(Message::Picked(Pick::Only(0)), &mut desk);
+    app.update(Message::Removes, &mut desk);
+
+    assert!(desk.is_asking());
+    assert_eq!(wishes(&engine), []);
+}
+
+#[test]
+fn closing_asks_only_while_something_is_not_finished() {
+    let (mut app, _, mut desk) = begun(told(usual()));
+
+    app.asked_to_close(&mut desk);
+
+    assert!(desk.is_asking());
+
+    let (mut app, _, mut desk) = begun(told(vec![download(1, "a", 1, Stand::Paused)]));
+
+    app.asked_to_close(&mut desk);
+
+    assert!(!desk.is_asking());
+}
+
+#[test]
+fn hours_are_painted_as_the_pointer_goes_and_told_once_it_is_let_go() {
+    let (mut app, engine, mut desk) = begun(Told::default());
+    let at = |day: f32, hour: f32| ((hour + 0.5) / 24.0, (day + 0.5) / 7.0);
+    let (across, down) = at(0.0, 8.0);
+
+    app.update(Message::Paints(Stroke::Begins { across, down }), &mut desk);
+
+    for (day, hour) in [(6.0, 20.0), (4.0, 17.0)] {
+        let (across, down) = at(day, hour);
+
+        app.update(Message::Paints(Stroke::Goes { across, down }), &mut desk);
+    }
+
+    let week = &app.prefs.limits.week;
+
+    assert_eq!(week.hour(4, 17), Hour::Limited);
+    assert_eq!(week.hour(5, 17), Hour::Unlimited);
+    assert_eq!(week.hour(0, 18), Hour::Unlimited);
+    assert_eq!(wishes(&engine), []);
+
+    app.update(Message::Paints(Stroke::Ends), &mut desk);
+
+    assert!(matches!(wishes(&engine).as_slice(), [Wish::Limit(_)]));
+}
+
+#[test]
+fn details_are_only_asked_for_while_their_pane_is_open() {
+    let (mut app, engine, mut desk) = begun(told(usual()));
+
+    app.update(Message::Picked(Pick::Only(2)), &mut desk);
+
+    assert_eq!(engine.takes().last(), Some(&Wish::Watch(Some(3))));
+
+    app.update(Message::Heard(details(3, true)), &mut desk);
+    app.update(Message::Turns(Part::Files), &mut desk);
+
+    assert_eq!(app.tree.nodes.len(), 7);
+
+    app.update(Message::ClosesDetails, &mut desk);
+
+    assert_eq!(engine.takes().last(), Some(&Wish::Watch(None)));
+    assert!(app.details.is_none());
+}
+
+#[test]
+fn ten_thousand_downloads_are_told_and_drawn_in_no_time() {
+    use std::time::{Duration, Instant};
+
+    let (mut app, _, mut desk) = begun(many(10_000));
+
+    app.update(Message::Picked(Pick::Only(5_000)), &mut desk);
+
+    let begun = Instant::now();
+
+    for _ in 0..20 {
+        app.update(Message::Heard(Event::Told(many(10_000))), &mut desk);
+
+        let _ = app.view();
+    }
+
+    assert!(begun.elapsed() < Duration::from_secs(4));
+    assert_eq!(app.only_chosen().unwrap().number, 5_000);
+}

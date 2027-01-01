@@ -266,13 +266,11 @@ the settings say so. For one in a sandbox it is a wall.
   does, a blinking cursor, ligatures and the heavier font, and whether closing asks. From vibeterm `vibeterm-config/src/config.rs`.
 - [S] `vde-terminal`: a wheel that glides, a flick of the touchpad that runs out, and touch. `Terminal` can coast already (`coast`, `glides_at`). From
   vibeterm `app/flick.rs`, `app/touch.rs` and `motion.rs`.
-- [L] `vde-fetch`: a download manager that is measurably faster and safer than aria2, with a window that is pleasant to use. `vde-fetching` loads over HTTP/1.1,
-  HTTP/2 and BitTorrent; the window comes next.
-  - Use: a list with speed, time left and a picture of the parts; pause, resume, order by dragging, limits of speed for all, for one and by the hour, folders by kind,
-    a whole list of links pasted at once, sign-ins kept in the keyring. Progress on the button in the taskbar and one notification at the end. Downloads go on with the
-    window closed, and the computer does not sleep meanwhile.
-  - Where links come from: dragged or pasted in, `magnet:` and `.torrent` opened from anywhere, an extension for Firefox and Chromium that hands a download over with its
-    cookies, a command line, and aria2's JSON-RPC, so that what speaks to aria2 works with it.
+- [L] `vde-fetch`: a download manager that is measurably faster and safer than aria2, with a window that is pleasant to use.
+  - Use: what the window still lacks: a speed limit for one download, a folder for each kind of file, the computer kept awake while something downloads, and the
+    list of what runs over the button in the taskbar.
+  - Where links come from: an extension for Firefox and Chromium that hands a download over with its cookies, and aria2's JSON-RPC, so that what speaks to
+    aria2 works with it.
   - The part that downloads apart from the window and allowed nothing but the network and its folder.
 - [M] `vde-fetching`: HTTP/3, FTP and SFTP.
 - [M] `vde-fetching`: torrents of version 2, peers over uTP, peers of the same house, web seeds, and the DHT over IPv6.

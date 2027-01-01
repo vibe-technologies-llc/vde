@@ -39,3 +39,5 @@ camera = Camera
 photos-and-films = Take photos and record videos
 archive = Archive
 archives-opened = Open, extract and create archives
+downloads = Downloads
+what-downloads-does = Download files and torrents

@@ -10,7 +10,7 @@ use crate::{
     error::{Error, Result},
     folders::{of_data, said},
     mimes::Mimes,
-    programs::{MARKS_PICTURES, all},
+    programs::{GIVE_WAY_TO_OTHERS, all},
 };
 
 const FILE: &str = "mimeapps.list";
@@ -93,7 +93,7 @@ impl Openers {
                 })
                 .collect();
 
-            saying_so.sort_by_key(|entry| entry.id == MARKS_PICTURES);
+            saying_so.sort_by_key(|entry| GIVE_WAY_TO_OTHERS.contains(&entry.id.as_str()));
 
             for entry in named.chain(saying_so) {
                 if !found.iter().any(|known| known.id == entry.id) {

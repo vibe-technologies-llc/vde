@@ -21,7 +21,13 @@ pub struct Tidings {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Heeded {
-    Pressed { token: Option<String> },
+    Pressed {
+        token: Option<String>,
+    },
+    Answered {
+        answer: String,
+        token: Option<String>,
+    },
     PutAway,
 }
 
@@ -39,7 +45,21 @@ struct Awaited {
 
 impl Tidings {
     pub fn told(self, entry: &'static str, heeded: impl FnOnce(Heeded) + Send + 'static) {
-        thread::spawn(move || heeded(or_put_away(block_on(self.told_and_awaited(entry)), entry)));
+        self.told_with_answers(entry, Vec::new(), heeded);
+    }
+
+    pub fn told_with_answers(
+        self,
+        entry: &'static str,
+        answers: Vec<(&'static str, String)>,
+        heeded: impl FnOnce(Heeded) + Send + 'static,
+    ) {
+        thread::spawn(move || {
+            heeded(or_put_away(
+                block_on(self.told_and_awaited(entry, &answers)),
+                entry,
+            ));
+        });
     }
 
     pub fn told_once_somebody_shows_it(
@@ -50,7 +70,7 @@ impl Tidings {
         thread::spawn(move || {
             let answer = block_on(async {
                 until_somebody_shows_them(&session().await?).await?;
-                self.told_and_awaited(entry).await
+                self.told_and_awaited(entry, &[]).await
             });
 
             heeded(or_put_away(answer, entry));
@@ -64,13 +84,17 @@ impl Tidings {
     async fn left_on(&self, bus: &Connection, entry: &str, instead_of: u32) -> zbus::Result<u32> {
         until_somebody_shows_them(bus).await?;
 
-        Ok(self.shown_on(bus, entry, instead_of).await?.number)
+        Ok(self.shown_on(bus, entry, (instead_of, &[])).await?.number)
     }
 
-    async fn told_and_awaited(&self, entry: &str) -> zbus::Result<Heeded> {
+    async fn told_and_awaited(
+        &self,
+        entry: &str,
+        answers: &[(&str, String)],
+    ) -> zbus::Result<Heeded> {
         let bus = session().await?;
         let ears = Ears::open(&bus, [heard_from_them()?]).await?;
-        let shown = self.shown_on(&bus, entry, 0).await?;
+        let shown = self.shown_on(&bus, entry, (0, answers)).await?;
 
         let heeded = awaited(ears, shown).await;
 
@@ -82,7 +106,7 @@ impl Tidings {
         &self,
         bus: &Connection,
         entry: &str,
-        instead_of: u32,
+        (instead_of, answers): (u32, &[(&str, String)]),
     ) -> zbus::Result<Shown> {
         const URGENT: u8 = 2;
         const USUAL: u8 = 1;
@@ -95,11 +119,12 @@ impl Tidings {
                 Variant::from(if self.is_urgent { URGENT } else { USUAL }),
             ),
         ]);
-        let actions: &[&str] = if self.does.is_empty() {
-            &[]
-        } else {
-            &[DEFAULT, &self.does]
-        };
+        let pressed = Some((DEFAULT, &self.does)).filter(|(_, does)| !does.is_empty());
+        let actions: Vec<&str> = pressed
+            .into_iter()
+            .chain(answers.iter().map(|(answer, does)| (*answer, does)))
+            .flat_map(|(answer, does)| [answer, does.as_str()])
+            .collect();
 
         let answer = bus
             .call_method(
@@ -144,7 +169,12 @@ impl Awaited {
                 None
             }
 
-            "ActionInvoked" => Some(Heeded::Pressed {
+            "ActionInvoked" if said == DEFAULT => Some(Heeded::Pressed {
+                token: self.token.take(),
+            }),
+
+            "ActionInvoked" => Some(Heeded::Answered {
+                answer: said,
                 token: self.token.take(),
             }),
 
@@ -305,6 +335,21 @@ mod tests {
     }
 
     #[test]
+    fn a_press_on_one_of_the_answers_says_which_it_was() {
+        let pressed = signal(SHOWS_THEM, "ActionInvoked")
+            .build(&(7_u32, "show"))
+            .unwrap();
+
+        assert_eq!(
+            seven().hears(&pressed),
+            Some(Heeded::Answered {
+                answer: "show".to_owned(),
+                token: None,
+            })
+        );
+    }
+
+    #[test]
     fn a_notice_that_was_put_away_is_no_longer_waited_for() {
         let closed = signal(SHOWS_THEM, "NotificationClosed")
             .build(&(7_u32, 2_u32))
@@ -344,7 +389,7 @@ mod tests {
             theirs.request_name(NOTIFICATIONS).await.unwrap();
 
             let shown = Tidings::default()
-                .shown_on(&ours, "vde-lock", 0)
+                .shown_on(&ours, "vde-lock", (0, &[]))
                 .await
                 .unwrap();
 

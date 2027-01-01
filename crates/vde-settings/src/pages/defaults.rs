@@ -25,6 +25,7 @@ const FILMS: [&str; 3] = ["video/mp4", "video/x-matroska", "video/webm"];
 const MUSIC: [&str; 4] = ["audio/mpeg", "audio/flac", "audio/ogg", "audio/x-wav"];
 const PDF: [&str; 1] = ["application/pdf"];
 const FOLDERS: [&str; 1] = [FOLDER];
+const TORRENTS: [&str; 2] = ["x-scheme-handler/magnet", "application/x-bittorrent"];
 const ARCHIVES: [&str; 5] = [
     "application/zip",
     "application/x-tar",
@@ -44,6 +45,7 @@ pub enum Kind {
     Pdf,
     Folders,
     Archives,
+    Torrents,
 }
 
 #[derive(Clone, Debug)]
@@ -68,7 +70,7 @@ pub struct Defaults {
 }
 
 impl Kind {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Web,
         Self::Mail,
         Self::Text,
@@ -78,6 +80,7 @@ impl Kind {
         Self::Pdf,
         Self::Folders,
         Self::Archives,
+        Self::Torrents,
     ];
 
     pub fn name(self) -> &'static str {
@@ -91,6 +94,7 @@ impl Kind {
             Self::Pdf => words::defaults_pdf(),
             Self::Folders => words::defaults_folders(),
             Self::Archives => words::defaults_archives(),
+            Self::Torrents => words::defaults_torrents(),
         }
     }
 
@@ -105,6 +109,7 @@ impl Kind {
             Self::Pdf => &PDF,
             Self::Folders => &FOLDERS,
             Self::Archives => &ARCHIVES,
+            Self::Torrents => &TORRENTS,
         }
     }
 
@@ -297,7 +302,7 @@ mod tests {
 
         for word in [
             "web", "mail", "text", "images", "videos", "music", "pdf", "folders", "archives",
-            "terminal",
+            "torrents", "terminal",
         ] {
             let sought = [word.to_owned()];
 

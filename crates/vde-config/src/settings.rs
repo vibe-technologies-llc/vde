@@ -563,6 +563,7 @@ pub struct Tasks {
 pub struct Clipboard {
     pub keeps: u32,
     pub pastes: bool,
+    pub offers_downloads: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
@@ -1365,6 +1366,7 @@ impl Default for Clipboard {
         Self {
             keeps: 25,
             pastes: true,
+            offers_downloads: false,
         }
     }
 }

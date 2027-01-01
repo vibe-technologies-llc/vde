@@ -650,6 +650,13 @@ impl Settings {
                 unless_usual(&self.clipboard.pastes, &usual.clipboard.pastes),
             ),
             (
+                ["clipboard", "offers-downloads"],
+                unless_usual(
+                    &self.clipboard.offers_downloads,
+                    &usual.clipboard.offers_downloads,
+                ),
+            ),
+            (
                 ["captures", "asks"],
                 unless_usual(&self.captures.asks, &usual.captures.asks),
             ),
@@ -2110,6 +2117,7 @@ mod tests {
             clipboard: Clipboard {
                 keeps: 7,
                 pastes: false,
+                offers_downloads: true,
             },
             captures: Captures {
                 asks: false,

@@ -166,7 +166,7 @@ impl Line {
                 heeds,
             } => {
                 let instead_of = board.number_of(&key).unwrap_or_default();
-                let shown = block_on(tidings.shown_on(&self.bus, entry, instead_of))?;
+                let shown = block_on(tidings.shown_on(&self.bus, entry, (instead_of, &[])))?;
                 let by = shown.by;
 
                 board.keeps(shown.number, Kept { key, by, heeds });

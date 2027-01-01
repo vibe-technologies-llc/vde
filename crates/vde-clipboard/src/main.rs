@@ -5,6 +5,7 @@ mod history;
 mod kept;
 mod kind;
 mod layout;
+mod offering;
 mod picker;
 #[cfg(test)]
 mod pictures;
@@ -187,10 +188,12 @@ impl Keeper {
     fn keeps(self: &Arc<Self>) -> Result<()> {
         let keeper = Arc::clone(self);
         let copies = Copies::heard(&reached()?, move |news, made_in| {
-            let most = Settings::load().unwrap_or_default().clipboard.keeps;
+            let settings = Settings::load().unwrap_or_default().clipboard;
             let heard = Heard::of(news, made_in);
 
-            if let Some(copied) = keeper.hears(heard, most as usize) {
+            offering::offers_to_download(&heard, &settings);
+
+            if let Some(copied) = keeper.hears(heard, settings.keeps as usize) {
                 keeper.give(&copied);
             }
 

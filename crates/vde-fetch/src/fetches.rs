@@ -1,0 +1,425 @@
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::{Duration, SystemTime},
+};
+
+use serde::{Deserialize, Serialize};
+use vde_core::{Secret, without_percents};
+
+pub const DAYS: usize = 7;
+pub const HOURS: usize = 24;
+
+pub type Number = u64;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Why {
+    pub short: String,
+    pub about: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Stand {
+    Waiting,
+    WaitsForTheHour,
+    TriesAgain,
+    Starting,
+    Downloading,
+    Checking,
+    Sharing,
+    Paused,
+    NeedsSignIn { host: String },
+    NameTaken,
+    Finished { at: SystemTime },
+    Failed(Why),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Download {
+    pub number: Number,
+    pub name: String,
+    pub folder: Arc<Path>,
+    pub stand: Stand,
+    pub size: Option<u64>,
+    pub done: u64,
+    pub speed: u64,
+    pub time_left: Option<Duration>,
+    pub parts: Arc<[(f32, f32)]>,
+    pub is_torrent: bool,
+    pub has_files: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Told {
+    pub downloads: Arc<Vec<Arc<Download>>>,
+    pub speed: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Server {
+    pub host: String,
+    pub connections: usize,
+    pub speed: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Held {
+    pub path: PathBuf,
+    pub size: u64,
+    pub done: u64,
+    pub is_wanted: bool,
+    pub is_padding: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Checksum {
+    NotGiven,
+    CheckedWhenFinished,
+    Matches,
+    Differs,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Details {
+    pub number: Number,
+    pub host: String,
+    pub speeds: Arc<[u64]>,
+    pub servers: Arc<[Server]>,
+    pub files: Arc<[Held]>,
+    pub checksum: Checksum,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Found {
+    pub name: String,
+    pub size: Option<u64>,
+    pub files: Arc<[Held]>,
+    pub people: u32,
+    pub is_torrent: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NotFound {
+    NeedsSignIn { host: String },
+    Failed(Why),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SignIn {
+    Password {
+        user: String,
+        password: Secret,
+        is_remembered: bool,
+    },
+    CookiesOf(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Order {
+    pub link: String,
+    pub folder: PathBuf,
+    pub wanted: Option<Vec<bool>>,
+    pub sign_in: Option<SignIn>,
+    pub is_paused: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Hour {
+    #[default]
+    Unlimited,
+    Limited,
+    Paused,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub struct Week([[Hour; HOURS]; DAYS]);
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct Limits {
+    pub down: u32,
+    pub up: u32,
+    pub at_once: u32,
+    pub by_server: u32,
+    pub has_schedule: bool,
+    pub week: Week,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Wish {
+    Add(Vec<Order>),
+    LookInto(String, Option<SignIn>),
+    ForgetTheLinks,
+    Watch(Option<Number>),
+    Pause(Vec<Number>),
+    GoOn(Vec<Number>),
+    Remove {
+        numbers: Vec<Number>,
+        with_what_is_there: bool,
+    },
+    Move(Number, usize),
+    SignIn(Number, SignIn),
+    Choose(Number, Vec<bool>),
+    Limit(Limits),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Event {
+    Told(Told),
+    Details(Details),
+    Found(String, Result<Found, NotFound>),
+    AreSeveral(String, Vec<String>),
+    Finished(Arc<Download>),
+    Failed(Arc<Download>),
+}
+
+pub type Tells = Arc<dyn Fn(Event) + Send + Sync>;
+
+pub trait Fetches: Send + Sync {
+    fn wishes(&self, wish: Wish);
+
+    fn link_of(&self, _number: Number) -> Option<String> {
+        None
+    }
+
+    fn ends(&self) {}
+
+    fn browsers(&self) -> Vec<String> {
+        Vec::new()
+    }
+}
+
+impl Default for Week {
+    fn default() -> Self {
+        Self([[Hour::Unlimited; HOURS]; DAYS])
+    }
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            down: 0,
+            up: 0,
+            at_once: 3,
+            by_server: 8,
+            has_schedule: false,
+            week: Week::default(),
+        }
+    }
+}
+
+impl Week {
+    pub const fn hour(&self, day: usize, hour: usize) -> Hour {
+        self.0[day][hour]
+    }
+
+    pub fn paints(&mut self, (from, to): ((usize, usize), (usize, usize)), with: Hour) {
+        let days = from.0.min(to.0)..=from.0.max(to.0);
+        let hours = from.1.min(to.1)..=from.1.max(to.1);
+
+        for day in &mut self.0[days] {
+            day[hours.clone()].fill(with);
+        }
+    }
+}
+
+impl Stand {
+    pub const fn is_running(&self) -> bool {
+        matches!(
+            self,
+            Self::Starting | Self::Downloading | Self::Checking | Self::Sharing
+        )
+    }
+
+    pub const fn is_waiting(&self) -> bool {
+        matches!(
+            self,
+            Self::Waiting | Self::WaitsForTheHour | Self::TriesAgain | Self::Paused
+        )
+    }
+
+    pub const fn has_failed(&self) -> bool {
+        matches!(
+            self,
+            Self::Failed(_) | Self::NeedsSignIn { .. } | Self::NameTaken
+        )
+    }
+
+    pub const fn is_finished(&self) -> bool {
+        matches!(self, Self::Finished { .. } | Self::Sharing)
+    }
+
+    pub const fn can_be_paused(&self) -> bool {
+        self.is_running()
+            || matches!(
+                self,
+                Self::Waiting | Self::TriesAgain | Self::WaitsForTheHour
+            )
+    }
+
+    pub const fn can_go_on(&self) -> bool {
+        matches!(self, Self::Paused | Self::Failed(_) | Self::NameTaken)
+    }
+}
+
+impl Download {
+    pub fn path(&self) -> PathBuf {
+        self.folder.join(&self.name)
+    }
+
+    pub fn share(&self) -> Option<f32> {
+        let size = self.size.filter(|size| *size > 0)?;
+
+        Some((self.done as f64 / size as f64).clamp(0.0, 1.0) as f32)
+    }
+}
+
+impl Told {
+    pub fn share_of_what_runs(&self) -> Option<f32> {
+        let running = || {
+            self.downloads
+                .iter()
+                .filter(|download| matches!(download.stand, Stand::Downloading | Stand::Checking))
+                .filter_map(|download| Some((download.done, download.size?)))
+        };
+        let (done, size) = running().fold((0_u64, 0_u64), |(all, whole), (done, size)| {
+            (all + done, whole + size)
+        });
+
+        (size > 0).then(|| (done as f64 / size as f64).clamp(0.0, 1.0) as f32)
+    }
+
+    pub fn goes_on(&self) -> bool {
+        self.downloads
+            .iter()
+            .any(|download| download.stand.is_running() || download.stand == Stand::Waiting)
+    }
+}
+
+pub fn host_of(link: &str) -> &str {
+    let after = link.split_once("://").map_or("", |(_, after)| after);
+    let host = after.split(['/', '?', '#']).next().unwrap_or_default();
+
+    host.rsplit('@').next().unwrap_or_default()
+}
+
+pub fn name_in(link: &str) -> String {
+    const NAMED: &str = "dn=";
+
+    let written = |name: &str| String::from_utf8_lossy(&without_percents(name)).into_owned();
+
+    if is_a_magnet(link)
+        && let Some(name) = link
+            .split(['?', '&'])
+            .find_map(|said| said.strip_prefix(NAMED))
+            .filter(|name| !name.is_empty())
+    {
+        return written(&name.replace('+', " "));
+    }
+
+    link.split(['?', '#'])
+        .next()
+        .and_then(|link| link.rsplit('/').find(|part| !part.is_empty()))
+        .map(written)
+        .unwrap_or_else(|| link.to_owned())
+}
+
+fn is_a_magnet(link: &str) -> bool {
+    const MAGNET: &str = "magnet:?";
+
+    begins_with(link, MAGNET)
+}
+
+fn begins_with(link: &str, scheme: &str) -> bool {
+    link.get(..scheme.len())
+        .is_some_and(|begun| begun.eq_ignore_ascii_case(scheme))
+}
+
+pub fn is_a_link(text: &str) -> bool {
+    const SCHEMES: [&str; 2] = ["http://", "https://"];
+
+    is_a_magnet(text)
+        || SCHEMES.iter().any(|scheme| begins_with(text, scheme)) && !host_of(text).is_empty()
+        || is_a_list_of_files(Path::new(text)) && Path::new(text).is_absolute()
+}
+
+pub fn is_a_list_of_files(path: &Path) -> bool {
+    const ENDINGS: [&str; 3] = ["torrent", "metalink", "meta4"];
+
+    path.extension()
+        .and_then(|ending| ending.to_str())
+        .is_some_and(|ending| {
+            ENDINGS
+                .iter()
+                .any(|known| known.eq_ignore_ascii_case(ending))
+        })
+}
+
+pub fn links_in(text: &str) -> Vec<String> {
+    let mut known = HashSet::new();
+    let words = text.lines().flat_map(|line| {
+        if is_a_link(line.trim()) && line.trim().starts_with('/') {
+            vec![line.trim()]
+        } else {
+            line.split_whitespace().collect()
+        }
+    });
+
+    words
+        .filter(|word| is_a_link(word) && known.insert(*word))
+        .map(str::to_owned)
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Hour, Week, host_of, is_a_link, links_in};
+
+    #[test]
+    fn what_is_pasted_is_searched_for_links_and_each_is_taken_once() {
+        let pasted = "Look: https://one.example/a.zip\nhttps://two.example/b.iso https://one.example/a.zip\nmagnet:?xt=urn:btih:00 nothing";
+
+        assert_eq!(
+            links_in(pasted),
+            [
+                "https://one.example/a.zip",
+                "https://two.example/b.iso",
+                "magnet:?xt=urn:btih:00",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_torrent_on_this_computer_is_a_link_also_with_spaces_in_its_name() {
+        let path = "/home/ines/Harbour at night.torrent";
+
+        assert!(is_a_link(path));
+        assert_eq!(links_in(path), [path]);
+        assert!(!is_a_link("/home/ines/letter.odt"));
+        assert!(!is_a_link("https://"));
+    }
+
+    #[test]
+    fn a_host_is_told_without_who_signs_in() {
+        assert_eq!(
+            host_of("https://ines:secret@one.example/a?b"),
+            "one.example"
+        );
+        assert_eq!(host_of("magnet:?xt=1"), "");
+    }
+
+    #[test]
+    fn hours_are_painted_from_corner_to_corner_whichever_comes_first() {
+        let mut week = Week::default();
+
+        week.paints(((4, 17), (0, 8)), Hour::Limited);
+
+        assert_eq!(week.hour(0, 8), Hour::Limited);
+        assert_eq!(week.hour(4, 17), Hour::Limited);
+        assert_eq!(week.hour(2, 12), Hour::Limited);
+        assert_eq!(week.hour(5, 12), Hour::Unlimited);
+        assert_eq!(week.hour(4, 18), Hour::Unlimited);
+    }
+}

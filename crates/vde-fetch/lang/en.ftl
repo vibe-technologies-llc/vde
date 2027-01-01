@@ -1,0 +1,208 @@
+app-name = Downloads
+app-about = Download files, torrents and everything behind a link
+
+all = All
+downloading = Downloading
+waiting = Waiting
+finished = Finished
+failed = Failed
+folders = Folders
+sections = Sections
+speed-limits = Speed limits
+
+add = Add
+pause = Pause
+go-on = Resume
+retry = Retry
+pause-all = Pause all
+go-on-all = Resume all
+remove = Remove
+select-a-download = Select a download first
+move-to-top = Move to top
+copy-link = Copy link
+link-copied = Link copied
+show-in-folder = Show in folder
+show-downloads = Show downloads
+details = Details
+move-to-trash = Move to trash
+
+size = Size
+progress = Progress
+speed = Speed
+time-left = Time left
+by-second = { $amount }/s
+percent = { $number } %
+part-of = { $part } of { $whole }
+seconds = { $seconds } s
+minutes = { $minutes } min
+hours = { $hours } h
+hours-and-minutes = { $hours } h { $minutes } min
+days = { $days } d
+
+scheduled = Scheduled
+retrying = Retrying
+starting = Starting
+checking = Checking
+sharing = Seeding
+paused = Paused
+sign-in-needed = Sign-in needed
+name-taken = File exists
+
+no-downloads = No downloads
+no-downloads-about = Paste a link, or drop a link or torrent here.
+nothing-here = Nothing here
+no-results = No results
+no-link-pasted = There is no link in the clipboard
+only-lists-of-files = Only torrent and Metalink files can be added
+
+overview = Overview
+servers = Servers
+from = From
+saved-to = Saved to
+downloaded-so-far = Downloaded
+problem = Problem
+torrent = Torrent
+checksum = Checksum
+checked-when-finished = Checked when finished
+checksum-matches = Correct
+checksum-differs = Wrong, the file is damaged
+connections = Connections
+connections-count =
+    { $count ->
+        [one] { $count } connection
+       *[other] { $count } connections
+    }
+not-connected = Not connected
+
+add-download = Add download
+add-downloads = Add downloads
+add-torrent = Add torrent
+paste-a-link = Paste a link
+looking = Checking
+download = Download
+download-count = Download { $count }
+save-to = Save to
+size-selected = { $part } of { $whole } selected
+people-sharing =
+    { $count ->
+        [one] { $count } person is sharing it
+       *[other] { $count } people are sharing it
+    }
+
+sign-in = Sign in
+host-needs-sign-in = { $host } needs a sign-in
+password = Password
+cookies-from = Cookies from { $browser }
+cookies-about = You are signed in the way you are in { $browser }.
+user-name = User name
+remember = Remember
+wrong-password = Wrong user name or password
+
+download-speed = Download
+upload-speed = Upload
+at-once = Downloads at once
+at-once-about = The others wait
+schedule = Schedule
+schedule-about = Drag over the hours to set them
+unlimited = Unlimited
+limited = Limited
+monday = Mon
+tuesday = Tue
+wednesday = Wed
+thursday = Thu
+friday = Fri
+saturday = Sat
+sunday = Sun
+
+begin-at-once = Start immediately
+begin-at-once-about = New downloads start as soon as it is their turn
+notify-when-done = Notifications
+notify-when-done-about = When a download is finished or has failed
+offer-copied-links = Offer to download copied links
+offer-copied-links-about = Shows a notification when you copy a link to a file
+connections-by-server = Connections per server
+connections-by-server-about = More can be faster, but some servers allow only a few
+speed-limits-about = How fast downloads may be, and at which hours
+text = Text
+
+remove-one = Remove { $name }?
+remove-several =
+    { $count ->
+        [one] Remove { $count } download?
+       *[other] Remove { $count } downloads?
+    }
+remove-about = What is not finished is deleted.
+close-title = Downloads are not finished
+close-about = They can go on in the background.
+keep-going = Keep downloading
+stop-and-close = Stop and close
+
+downloading-count =
+    { $count ->
+        [one] Downloading { $count } file
+       *[other] Downloading { $count } files
+    }
+downloaded = Downloaded · { $size }
+download-failed = Download failed
+several-finished =
+    { $count ->
+        [one] { $count } download finished
+       *[other] { $count } downloads finished
+    }
+several-failed =
+    { $count ->
+        [one] { $count } download failed
+       *[other] { $count } downloads failed
+    }
+was-downloaded = { $name } was downloaded
+was-not-downloaded = { $name } was not downloaded
+
+why-host-not-found = Server not found
+why-host-not-found-about = There is no server called { $host }.
+why-unreachable = Not reachable
+why-unreachable-about = { $host } cannot be reached. Check the connection.
+why-refused = Connection refused
+why-refused-about = { $host } accepts no connection.
+why-lost = Connection lost
+why-lost-about = The connection to { $host } broke off.
+why-silent = No answer
+why-silent-about = { $host } does not answer.
+why-not-trusted = Not secure
+why-not-trusted-about = { $host } cannot prove that it is the real one.
+why-processor = Not supported
+why-processor-about = The processor of this computer is too old for it.
+why-proxy = Proxy failed
+why-proxy-about = The proxy does not let this through.
+why-not-there = File not found
+why-not-there-about = The file is no longer on the server.
+why-not-allowed = Access denied
+why-not-allowed-about = The server does not give out this file.
+why-busy = Server busy
+why-busy-about = The server has too much to do. Try again later.
+why-server = Server error
+why-server-about = The server has a problem of its own. Try again later.
+why-not-encrypted = Not secure
+why-not-encrypted-about = The server wants to go on without encryption.
+why-redirects = Bad link
+why-redirects-about = The link leads nowhere.
+why-garbled = Server error
+why-garbled-about = The answer of the server cannot be read.
+why-changing = File changes
+why-changing-about = The file on the server changes all the time.
+why-length = Incomplete
+why-length-about = The file is not as long as the server said.
+why-checksum = Damaged
+why-checksum-about = The checksum is wrong, so the file is damaged.
+why-disk-full = Disk full
+why-disk-full-about = There is not enough space on the drive.
+why-folder = Folder missing
+why-folder-about = { $folder } does not exist.
+why-not-writable = Not writable
+why-not-writable-about = { $folder } cannot be written to.
+why-disk = Drive error
+why-disk-about = { $folder } could not be written.
+why-nobody = Nobody has it
+why-nobody-about = Nobody who shares this torrent was found.
+why-not-a-link = Not a link
+why-not-a-link-about = This is neither a link nor a torrent.
+kept-password = { $host } ({ $user })

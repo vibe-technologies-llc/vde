@@ -178,6 +178,21 @@ pub fn open_the_drive(device: &Path, environment: &[(&str, String)]) -> Result<(
     open(&files, &[device.to_owned()], environment)
 }
 
+pub fn offer_the_download(link: &str) -> Result<()> {
+    const OFFERS: &str = "--offer";
+
+    let Some(mut downloads) = programs::own("vde-fetch") else {
+        return Ok(());
+    };
+
+    downloads.command = downloads.command.replace("%U", &format!("{OFFERS} %U"));
+
+    let mut child = spawned(&downloads, words_to_visit(&downloads, link), &[])?;
+
+    thread::spawn(move || child.wait());
+    Ok(())
+}
+
 pub fn visit(entry: &Entry, address: &str, environment: &[(&str, String)]) -> Result<()> {
     let mut child = spawned(entry, words_to_visit(entry, address), environment)?;
     let id = entry.id.clone();

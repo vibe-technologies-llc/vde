@@ -4287,6 +4287,131 @@ fn what_is_carried_past_the_edge_of_a_long_list_takes_the_list_along() {
     assert_eq!(face.edge_due, None);
 }
 
+struct Queue {
+    order: Vec<usize>,
+    chosen: Rc<Chosen>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum OfAQueue {
+    Picked(Pick),
+    Carried(usize, Shuffle),
+}
+
+impl App for Queue {
+    type Message = OfAQueue;
+
+    fn title(&self) -> String {
+        "Queue".to_owned()
+    }
+
+    fn view(&self) -> Element<OfAQueue> {
+        let order = self.order.clone();
+
+        let rows = Element::Many(Many {
+            count: self.order.len(),
+            wide: None,
+            tall: 30.0,
+            is_a_table: true,
+            made: Rc::new(move |at| {
+                let number = order[at];
+                let row = Area {
+                    menu: Some(Rc::new(Vec::new)),
+                    ..Area::of(format!("waits {number}"), Element::text("A row"))
+                };
+
+                Element::from(row).shuffled(format!("row {number}"), move |shuffle| {
+                    OfAQueue::Carried(number, shuffle)
+                })
+            }),
+            picks: Some(Picks {
+                chosen: Rc::clone(&self.chosen),
+                has_the_keys: true,
+                said: Rc::new(OfAQueue::Picked),
+                menu: None,
+                gives: None,
+            }),
+            naming: None,
+            named: None,
+        });
+
+        Element::scrolled("queue", rows)
+    }
+
+    fn update(&mut self, message: OfAQueue, _: &mut Desk<OfAQueue>) {
+        match message {
+            OfAQueue::Picked(pick) => {
+                Rc::make_mut(&mut self.chosen).take(&pick, self.order.len());
+            }
+
+            OfAQueue::Carried(number, Shuffle::To(place)) => {
+                self.order.retain(|other| *other != number);
+                self.order.insert(place, number);
+                self.chosen = Rc::new(Chosen::only(place));
+            }
+
+            OfAQueue::Carried(..) => {}
+        }
+    }
+}
+
+#[test]
+fn a_row_of_a_list_that_is_chosen_from_is_carried_to_where_the_pointer_is() {
+    let mut face = face(Queue {
+        order: (0..500).collect(),
+        chosen: Rc::default(),
+    });
+    let at = |face: &mut Face<Queue>, place: usize| {
+        face.settle(Instant::now());
+        middle(face.page.lists()[0].1.rect_of(place))
+    };
+
+    let (third, eighth) = (at(&mut face, 2), at(&mut face, 7));
+    let pressed = Pointed::Pressed {
+        button: PointerButton::Left,
+        at: 0,
+    };
+    let released = Pointed::Released {
+        button: PointerButton::Left,
+    };
+
+    point(&mut face, third);
+    face.point(pressed, Instant::now());
+
+    assert_eq!(face.app.chosen.items().collect::<Vec<_>>(), [2]);
+
+    point(&mut face, eighth);
+    point(&mut face, (eighth.0, eighth.1 + 1.0));
+    face.point(released, Instant::now());
+
+    assert_eq!(face.app.order[7], 2);
+    assert_eq!(face.app.chosen.items().collect::<Vec<_>>(), [7]);
+    assert_eq!(face.app.order[2], 3);
+
+    face.update_the_choice([1, 3]);
+
+    let second = at(&mut face, 1);
+
+    point(&mut face, second);
+    face.point(
+        Pointed::Pressed {
+            button: PointerButton::Left,
+            at: 5000,
+        },
+        Instant::now(),
+    );
+    face.point(released, Instant::now());
+
+    assert_eq!(face.app.chosen.items().collect::<Vec<_>>(), [1]);
+}
+
+impl Face<Queue> {
+    fn update_the_choice(&mut self, these: [usize; 2]) {
+        self.app.chosen = Rc::new(Chosen::these(these));
+        self.is_stale = true;
+    }
+}
+
 #[test]
 fn a_band_held_at_the_edge_goes_on_scrolling_by_itself() {
     let mut face = table(100);

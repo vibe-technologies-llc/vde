@@ -1,0 +1,973 @@
+use std::{
+    cmp::Reverse,
+    collections::{HashMap, HashSet, VecDeque},
+    fs,
+    path::{Path, PathBuf},
+    sync::{
+        Arc,
+        mpsc::{Receiver, RecvTimeoutError, Sender, channel},
+    },
+    thread,
+    time::{Duration, Instant},
+};
+
+use parking_lot::Mutex;
+use vde_fetching::{
+    ChecksumState, ConnectionState, Fetcher, Id, Inquiry, Leftover, Priority, Setup, Source, State,
+    Waiting,
+};
+use vde_toolkit::config::state_file;
+
+use crate::{
+    cookies,
+    error::{Error, Result},
+    fetches::{
+        Checksum, DAYS, Details, Download, Event, Fetches, Found, HOURS, Held, Hour, Limits,
+        NotFound, Number, Order, Server, SignIn, Stand, Tells, Told, Why, Wish, is_a_list_of_files,
+    },
+    prefs::Prefs,
+    remembered, words,
+};
+
+const MEGABYTE: u64 = 1_000_000;
+
+type Seen = vde_fetching::Download;
+
+struct Asked {
+    link: String,
+    source: Source,
+    sign_in: Option<vde_fetching::SignIn>,
+    was_asked: bool,
+}
+
+#[derive(Default)]
+struct Book {
+    numbers: HashMap<Id, Number>,
+    ids: HashMap<Number, Id>,
+    last: Number,
+    rows: HashMap<Id, (Arc<Seen>, Arc<Download>)>,
+    with_files: HashMap<Id, bool>,
+    to_ask: VecDeque<Asked>,
+    asked: HashMap<Inquiry, Asked>,
+    sources: HashMap<String, Source>,
+    asked_the_keyring: HashSet<Id>,
+    watched: Option<Id>,
+}
+
+struct Engine {
+    fetcher: Fetcher,
+    book: Mutex<Book>,
+    tells: Tells,
+}
+
+struct Running {
+    engine: Arc<Engine>,
+    hands: Sender<Wish>,
+}
+
+impl Book {
+    fn number_of(&mut self, id: Id) -> Number {
+        if let Some(number) = self.numbers.get(&id) {
+            return *number;
+        }
+
+        self.last += 1;
+        self.numbers.insert(id, self.last);
+        self.ids.insert(self.last, id);
+        self.last
+    }
+
+    fn ids_of(&self, numbers: &[Number]) -> Vec<Id> {
+        numbers
+            .iter()
+            .filter_map(|number| self.ids.get(number).copied())
+            .collect()
+    }
+
+    fn forgets_all_but(&mut self, left: &HashSet<Id>) {
+        self.rows.retain(|id, _| left.contains(id));
+        self.with_files.retain(|id, _| left.contains(id));
+        self.asked_the_keyring.retain(|id| left.contains(id));
+        self.ids.retain(|_, id| left.contains(id));
+        self.numbers.retain(|id, _| left.contains(id));
+    }
+}
+
+impl Engine {
+    fn works(self: &Arc<Self>, heard: &Receiver<vde_fetching::Event>) {
+        const BETWEEN: Duration = Duration::from_millis(200);
+
+        let mut told_at = Instant::now();
+        let mut is_due = true;
+        let mut after_the_list = Vec::new();
+
+        loop {
+            let waits = if is_due {
+                BETWEEN.saturating_sub(told_at.elapsed())
+            } else {
+                Duration::MAX
+            };
+            let event = if waits == Duration::MAX {
+                heard.recv().map_err(|_| RecvTimeoutError::Disconnected)
+            } else {
+                heard.recv_timeout(waits)
+            };
+
+            match event {
+                Ok(vde_fetching::Event::Changed) => is_due = true,
+
+                Ok(
+                    event @ (vde_fetching::Event::Finished { .. }
+                    | vde_fetching::Event::Failed { .. }),
+                ) => {
+                    after_the_list.push(event);
+                    is_due = true;
+                }
+
+                Ok(event) => self.hears(event),
+
+                Err(RecvTimeoutError::Timeout) => {
+                    self.tells_the_list();
+                    told_at = Instant::now();
+                    is_due = false;
+
+                    for event in after_the_list.drain(..) {
+                        self.hears(event);
+                    }
+                }
+
+                Err(RecvTimeoutError::Disconnected) => return,
+            }
+        }
+    }
+
+    fn tells_the_list(&self) {
+        let told = self.told();
+
+        (self.tells)(Event::Told(told));
+        self.tells_details();
+    }
+
+    fn told(&self) -> Told {
+        const MOST_LOOKED_INTO: usize = 20;
+
+        let snapshot = self.fetcher.snapshot();
+        let mut looked_into = 0;
+
+        let downloads = snapshot
+            .downloads
+            .iter()
+            .map(|seen| {
+                let known = self.book.lock().rows.get(&seen.id).cloned();
+
+                if let Some((before, row)) = &known
+                    && Arc::ptr_eq(before, seen)
+                {
+                    return Arc::clone(row);
+                }
+
+                let has_parts = matches!(seen.state, State::Downloading)
+                    || matches!(seen.state, State::Paused) && seen.done > 0;
+                let details = (has_parts && looked_into < MOST_LOOKED_INTO)
+                    .then(|| self.fetcher.details(seen.id))
+                    .flatten();
+
+                looked_into += usize::from(details.is_some());
+
+                let row = Arc::new(self.row_of(seen, details.as_ref()));
+
+                self.book
+                    .lock()
+                    .rows
+                    .insert(seen.id, (Arc::clone(seen), Arc::clone(&row)));
+                row
+            })
+            .collect::<Vec<_>>();
+
+        let mut book = self.book.lock();
+
+        if book.rows.len() > downloads.len() {
+            let left = snapshot.downloads.iter().map(|seen| seen.id).collect();
+
+            book.forgets_all_but(&left);
+        }
+
+        Told {
+            downloads: Arc::new(downloads),
+            speed: snapshot.down,
+        }
+    }
+
+    fn row_of(&self, seen: &Seen, details: Option<&vde_fetching::Details>) -> Download {
+        let mut book = self.book.lock();
+
+        if let Some(details) = details {
+            book.with_files.insert(seen.id, details.files.len() > 1);
+        }
+
+        let has_files = book
+            .with_files
+            .get(&seen.id)
+            .copied()
+            .unwrap_or_else(|| seen.is_torrent && Path::new(&seen.name).extension().is_none());
+
+        Download {
+            number: book.number_of(seen.id),
+            name: seen.name.clone(),
+            folder: Arc::clone(&seen.folder),
+            stand: stand_of(&seen.state),
+            size: seen.size,
+            done: seen.done,
+            speed: seen.down,
+            time_left: seen.time_left,
+            parts: details.map_or_else(|| Arc::from([]), |details| parts_of(details, seen.size)),
+            is_torrent: seen.is_torrent,
+            has_files,
+        }
+    }
+
+    fn tells_details(&self) {
+        let Some(id) = self.book.lock().watched else {
+            return;
+        };
+
+        if let Some(details) = self.fetcher.details(id) {
+            let number = self.book.lock().number_of(id);
+
+            (self.tells)(Event::Details(details_of(number, &details)));
+        }
+    }
+
+    fn hears(self: &Arc<Self>, event: vde_fetching::Event) {
+        use vde_fetching::Event as Heard;
+
+        match event {
+            Heard::Changed | Heard::NameTaken { .. } => {}
+
+            Heard::Finished { id, .. } => {
+                if let Some(row) = self.row(id) {
+                    (self.tells)(Event::Finished(row));
+                }
+            }
+
+            Heard::Failed { id, .. } => {
+                if let Some(row) = self.row(id) {
+                    (self.tells)(Event::Failed(row));
+                }
+            }
+
+            Heard::NeedsSignIn {
+                id, host, refused, ..
+            } => {
+                let engine = Arc::clone(self);
+
+                thread::spawn(move || engine.answers_from_the_keyring(id, &host, refused));
+            }
+
+            Heard::Inspected { inquiry, found } => {
+                let Some(asked) = self.is_answered(inquiry) else {
+                    return;
+                };
+
+                let found = found
+                    .map(|found| {
+                        let told = found_of(&found);
+
+                        self.book
+                            .lock()
+                            .sources
+                            .insert(asked.link.clone(), found.source);
+                        told
+                    })
+                    .map_err(|reason| NotFound::Failed(why_of(&reason)));
+
+                (self.tells)(Event::Found(asked.link, found));
+            }
+
+            Heard::InspectionNeedsSignIn {
+                inquiry,
+                host,
+                refused,
+                ..
+            } => {
+                if let Some(asked) = self.is_answered(inquiry) {
+                    let engine = Arc::clone(self);
+
+                    thread::spawn(move || engine.asks_the_keyring(asked, host, refused));
+                }
+            }
+        }
+    }
+
+    fn asks_the_keyring(&self, asked: Asked, host: String, was_refused: bool) {
+        if was_refused {
+            remembered::forgets(&host);
+        }
+
+        let kept = (!was_refused && !asked.was_asked)
+            .then(|| remembered::sign_in_of(&host))
+            .flatten();
+
+        match kept {
+            Some(sign_in) => self.inspects(Asked {
+                sign_in: Some(sign_in),
+                was_asked: true,
+                ..asked
+            }),
+
+            None => {
+                (self.tells)(Event::Found(
+                    asked.link,
+                    Err(NotFound::NeedsSignIn { host }),
+                ));
+            }
+        }
+    }
+
+    fn is_answered(&self, inquiry: Inquiry) -> Option<Asked> {
+        let asked = self.book.lock().asked.remove(&inquiry);
+
+        self.asks_on();
+        asked
+    }
+
+    fn answers_from_the_keyring(&self, id: Id, host: &str, was_refused: bool) {
+        if was_refused {
+            remembered::forgets(host);
+            return;
+        }
+
+        if self.book.lock().asked_the_keyring.insert(id)
+            && let Some(sign_in) = remembered::sign_in_of(host)
+        {
+            self.fetcher.sign_in(id, sign_in);
+        }
+    }
+
+    fn row(&self, id: Id) -> Option<Arc<Download>> {
+        self.book
+            .lock()
+            .rows
+            .get(&id)
+            .map(|(_, row)| Arc::clone(row))
+    }
+
+    fn inspects(&self, asked: Asked) {
+        self.book.lock().to_ask.push_back(asked);
+        self.asks_on();
+    }
+
+    fn asks_on(&self) {
+        const MOST_AT_ONCE: usize = 24;
+
+        let mut book = self.book.lock();
+
+        while book.asked.len() < MOST_AT_ONCE
+            && let Some(asked) = book.to_ask.pop_front()
+        {
+            let inquiry = self
+                .fetcher
+                .inspect(asked.source.clone(), asked.sign_in.clone());
+
+            book.asked.insert(inquiry, asked);
+        }
+    }
+
+    fn forgets_what_was_asked(&self) {
+        let asked = {
+            let mut book = self.book.lock();
+
+            book.to_ask.clear();
+            book.sources.clear();
+            std::mem::take(&mut book.asked)
+        };
+
+        for inquiry in asked.into_keys() {
+            self.fetcher.forget(inquiry);
+        }
+    }
+
+    fn looks_into(&self, link: String, sign_in: Option<&SignIn>) {
+        let known = self.book.lock().sources.get(&link).cloned();
+        let sources = match known {
+            Some(source) => Ok(vec![source]),
+            None => sources_of(&link),
+        };
+
+        match sources {
+            Ok(sources) if sources.len() == 1 => {
+                for source in sources {
+                    let host = host_of(&source);
+
+                    if let Some(SignIn::Password {
+                        user,
+                        password,
+                        is_remembered: true,
+                    }) = sign_in
+                    {
+                        remembered::keeps(&host, user, password);
+                    }
+
+                    let sign_in = sign_in.and_then(|sign_in| answer_of(sign_in, &host));
+                    let was_asked = sign_in.is_some();
+
+                    self.inspects(Asked {
+                        link: link.clone(),
+                        source,
+                        sign_in,
+                        was_asked,
+                    });
+                }
+            }
+
+            Ok(sources) => {
+                let links = sources.iter().map(ToString::to_string).collect::<Vec<_>>();
+
+                self.book
+                    .lock()
+                    .sources
+                    .extend(links.iter().cloned().zip(sources));
+                (self.tells)(Event::AreSeveral(link, links));
+            }
+
+            Err(why) => (self.tells)(Event::Found(link, Err(NotFound::Failed(why)))),
+        }
+    }
+
+    fn adds(&self, order: Order) {
+        let known = self.book.lock().sources.remove(&order.link);
+        let Some(source) = known.or_else(|| sources_of(&order.link).ok()?.into_iter().next())
+        else {
+            return;
+        };
+        let host = host_of(&source);
+        let mut wanted = vde_fetching::Order::new(source, order.folder);
+
+        wanted.sign_in = order
+            .sign_in
+            .as_ref()
+            .and_then(|sign_in| answer_of(sign_in, &host));
+        wanted.files = order.wanted.map(|all| priorities(&all)).unwrap_or_default();
+
+        if order.is_paused {
+            wanted.start = vde_fetching::Start::Paused;
+        }
+
+        if let Err(error) = self.fetcher.add(wanted) {
+            eprintln!("vde-fetch: {} was not added: {error}", order.link);
+        }
+    }
+
+    fn signs_in(&self, number: Number, sign_in: &SignIn) {
+        let Some(id) = self.book.lock().ids.get(&number).copied() else {
+            return;
+        };
+        let snapshot = self.fetcher.snapshot();
+
+        let host = match snapshot.get(id).map(|seen| &seen.state) {
+            Some(State::NeedsSignIn { host, .. }) => host.clone(),
+            _ => return,
+        };
+
+        if let SignIn::Password {
+            user,
+            password,
+            is_remembered: true,
+        } = sign_in
+        {
+            remembered::keeps(&host, user, password);
+        }
+
+        if let Some(answer) = answer_of(sign_in, &host) {
+            self.fetcher.sign_in(id, answer);
+        }
+    }
+
+    fn moves(&self, number: Number, to: usize) {
+        let Some(id) = self.book.lock().ids.get(&number).copied() else {
+            return;
+        };
+        let snapshot = self.fetcher.snapshot();
+
+        let before = snapshot
+            .downloads
+            .iter()
+            .map(|seen| seen.id)
+            .filter(|other| *other != id)
+            .nth(to);
+
+        self.fetcher.move_before(&[id], before);
+    }
+
+    fn does(&self, wish: Wish) {
+        match wish {
+            Wish::Add(orders) => {
+                for order in orders {
+                    self.adds(order);
+                }
+            }
+
+            Wish::LookInto(link, sign_in) => self.looks_into(link, sign_in.as_ref()),
+            Wish::ForgetTheLinks => self.forgets_what_was_asked(),
+
+            Wish::Watch(number) => {
+                let watched = {
+                    let mut book = self.book.lock();
+
+                    book.watched = number.and_then(|number| book.ids.get(&number).copied());
+                    book.watched
+                };
+
+                if watched.is_some() {
+                    self.tells_details();
+                }
+            }
+
+            Wish::Pause(numbers) => self.fetcher.pause(&self.ids_of(&numbers)),
+            Wish::GoOn(numbers) => self.goes_on(&self.ids_of(&numbers)),
+
+            Wish::Remove {
+                numbers,
+                with_what_is_there,
+            } => {
+                let leftover = if with_what_is_there {
+                    Leftover::Delete
+                } else {
+                    Leftover::Keep
+                };
+
+                self.fetcher.remove(&self.ids_of(&numbers), leftover);
+            }
+
+            Wish::Move(number, to) => self.moves(number, to),
+            Wish::SignIn(number, sign_in) => self.signs_in(number, &sign_in),
+
+            Wish::Choose(number, wanted) => {
+                for id in self.ids_of(&[number]) {
+                    self.fetcher.choose_files(id, priorities(&wanted));
+                }
+            }
+
+            Wish::Limit(limits) => self.fetcher.set_limits(limits_of(&limits)),
+        }
+    }
+
+    fn goes_on(&self, ids: &[Id]) {
+        let snapshot = self.fetcher.snapshot();
+
+        for id in ids {
+            if matches!(
+                snapshot.get(*id).map(|seen| &seen.state),
+                Some(State::NameTaken { .. })
+            ) {
+                let _ = self
+                    .fetcher
+                    .answer_clash(*id, vde_fetching::ClashAnswer::AddNumber);
+            }
+        }
+
+        self.fetcher.resume(ids);
+    }
+
+    fn ids_of(&self, numbers: &[Number]) -> Vec<Id> {
+        self.book.lock().ids_of(numbers)
+    }
+}
+
+impl Fetches for Running {
+    fn wishes(&self, wish: Wish) {
+        match wish {
+            Wish::LookInto(_, Some(_)) | Wish::SignIn(..) => {
+                let engine = Arc::clone(&self.engine);
+
+                thread::spawn(move || engine.does(wish));
+            }
+
+            Wish::Add(_) | Wish::LookInto(..) | Wish::ForgetTheLinks => {
+                let _ = self.hands.send(wish);
+            }
+
+            _ => self.engine.does(wish),
+        }
+    }
+
+    fn link_of(&self, number: Number) -> Option<String> {
+        let id = self.engine.book.lock().ids.get(&number).copied()?;
+
+        Some(self.engine.fetcher.details(id)?.source.to_string())
+    }
+
+    fn browsers(&self) -> Vec<String> {
+        cookies::browsers()
+    }
+
+    fn ends(&self) {
+        self.engine.fetcher.clone().stop();
+    }
+}
+
+pub fn begun(prefs: &Prefs, tells: Tells) -> Result<Arc<dyn Fetches>> {
+    const STATE: &str = "vde/downloads";
+
+    let folder = state_file(STATE).ok_or(Error::NoStateFolder)?;
+
+    begun_with(Setup::new(folder, |_| {}), prefs, tells)
+}
+
+pub fn begun_with(mut setup: Setup, prefs: &Prefs, tells: Tells) -> Result<Arc<dyn Fetches>> {
+    let (says, heard): (Sender<vde_fetching::Event>, _) = channel();
+    let (hands, wished) = channel();
+
+    setup.limits = limits_of(&prefs.limits);
+    setup.tell = Arc::new(move |event| {
+        let _ = says.send(event);
+    });
+
+    let engine = Arc::new(Engine {
+        fetcher: Fetcher::start(setup)?,
+        book: Mutex::default(),
+        tells,
+    });
+    let (works, takes) = (Arc::clone(&engine), Arc::clone(&engine));
+
+    thread::spawn(move || works.works(&heard));
+    thread::spawn(move || {
+        for wish in wished {
+            takes.does(wish);
+        }
+    });
+    Ok(Arc::new(Running { engine, hands }))
+}
+
+fn sources_of(link: &str) -> std::result::Result<Vec<Source>, Why> {
+    let not_a_link = || {
+        why(
+            words::why_not_a_link(),
+            words::why_not_a_link_about().to_owned(),
+        )
+    };
+    let path = Path::new(link);
+
+    if !is_a_list_of_files(path) || !path.is_absolute() {
+        return Source::read(link)
+            .map(|source| vec![source])
+            .map_err(|_| not_a_link());
+    }
+
+    let bytes = fs::read(path).map_err(|_| not_a_link())?;
+    let is_a_torrent = path
+        .extension()
+        .is_some_and(|ending| ending.eq_ignore_ascii_case("torrent"));
+
+    if is_a_torrent {
+        Source::torrent(&bytes).map(|source| vec![source])
+    } else {
+        Source::metalink(&bytes)
+    }
+    .map_err(|_| not_a_link())
+}
+
+fn host_of(source: &Source) -> String {
+    match source {
+        Source::Link(link) => link.address.host().to_owned(),
+        Source::Magnet(_) | Source::Torrent(_) => String::new(),
+    }
+}
+
+fn answer_of(sign_in: &SignIn, host: &str) -> Option<vde_fetching::SignIn> {
+    match sign_in {
+        SignIn::Password { user, password, .. } => Some(vde_fetching::SignIn::Password {
+            user: user.clone(),
+            password: vde_fetching::Secret::new(password.reveal()),
+        }),
+
+        SignIn::CookiesOf(_) => match cookies::of_the_host(host) {
+            Ok(cookies) => Some(vde_fetching::SignIn::Cookies(cookies)),
+
+            Err(error) => {
+                eprintln!("vde-fetch: no cookies for the sign-in: {error}");
+                None
+            }
+        },
+    }
+}
+
+fn priorities(wanted: &[bool]) -> Vec<Priority> {
+    wanted
+        .iter()
+        .map(|is_wanted| {
+            if *is_wanted {
+                Priority::Usual
+            } else {
+                Priority::Skip
+            }
+        })
+        .collect()
+}
+
+fn limits_of(limits: &Limits) -> vde_fetching::Limits {
+    let fast = |megabytes: u32| (megabytes > 0).then(|| u64::from(megabytes) * MEGABYTE);
+    let schedule = limits.has_schedule.then(|| {
+        let mut week = vde_fetching::Week::default();
+
+        for (day, hour) in (0..DAYS).flat_map(|day| (0..HOURS).map(move |hour| (day, hour))) {
+            week.set(
+                day,
+                hour,
+                match limits.week.hour(day, hour) {
+                    Hour::Unlimited => vde_fetching::Hour::Unlimited,
+                    Hour::Limited => vde_fetching::Hour::Limited,
+                    Hour::Paused => vde_fetching::Hour::Paused,
+                },
+            );
+        }
+
+        week
+    });
+
+    vde_fetching::Limits {
+        down: fast(limits.down),
+        up: fast(limits.up),
+        downloads_at_once: limits.at_once.max(1),
+        connections_by_server: limits.by_server.max(1),
+        schedule,
+        ..vde_fetching::Limits::default()
+    }
+}
+
+fn stand_of(state: &State) -> Stand {
+    match state {
+        State::Waiting(Waiting::ForItsTurn) => Stand::Waiting,
+        State::Waiting(Waiting::ForTheSchedule) => Stand::WaitsForTheHour,
+        State::Waiting(Waiting::ToTryAgain { .. }) => Stand::TriesAgain,
+        State::Starting => Stand::Starting,
+        State::Downloading => Stand::Downloading,
+        State::Checking { .. } => Stand::Checking,
+        State::Sharing => Stand::Sharing,
+        State::Paused => Stand::Paused,
+        State::NeedsSignIn { host, .. } => Stand::NeedsSignIn { host: host.clone() },
+        State::NameTaken { .. } => Stand::NameTaken,
+        State::Finished { at } => Stand::Finished { at: *at },
+        State::Failed(reason) => Stand::Failed(why_of(reason)),
+    }
+}
+
+fn parts_of(details: &vde_fetching::Details, size: Option<u64>) -> Arc<[(f32, f32)]> {
+    const MOST: usize = 48;
+
+    let Some(size) = size.filter(|size| *size > 0) else {
+        return Arc::from([]);
+    };
+    let share = |at: u64| (at as f64 / size as f64).clamp(0.0, 1.0) as f32;
+    let mut spans: Vec<(f32, f32)> = details
+        .finished_parts
+        .iter()
+        .map(|part| (share(part.start), share(part.end)))
+        .collect();
+
+    spans.sort_by(|one, other| one.0.total_cmp(&other.0));
+    joined_to(&spans, MOST).into()
+}
+
+fn joined_to(spans: &[(f32, f32)], most: usize) -> Vec<(f32, f32)> {
+    if spans.len() <= most {
+        return spans.to_vec();
+    }
+
+    let mut held = vec![0.0_f32; most];
+
+    for (from, until) in spans {
+        let (first, last) = (from * most as f32, until * most as f32);
+
+        for (at, held) in held
+            .iter_mut()
+            .enumerate()
+            .skip(first as usize)
+            .take((last - first).ceil() as usize + 1)
+        {
+            let covered = last.min(at as f32 + 1.0) - first.max(at as f32);
+
+            *held += covered.max(0.0);
+        }
+    }
+
+    held.iter()
+        .enumerate()
+        .filter(|(_, held)| **held > 0.0)
+        .map(|(at, held)| {
+            let from = at as f32 / most as f32;
+
+            (from, from + held.min(1.0) / most as f32)
+        })
+        .collect()
+}
+
+fn details_of(number: Number, details: &vde_fetching::Details) -> Details {
+    let mut servers: Vec<Server> = Vec::new();
+
+    for connection in &details.connections {
+        if connection.state == ConnectionState::Connecting {
+            continue;
+        }
+
+        match servers
+            .iter_mut()
+            .find(|server| server.host == connection.host)
+        {
+            Some(server) => {
+                server.connections += 1;
+                server.speed += connection.down;
+            }
+
+            None => servers.push(Server {
+                host: connection.host.clone(),
+                connections: 1,
+                speed: connection.down,
+            }),
+        }
+    }
+
+    servers.sort_by_key(|server| Reverse(server.speed));
+
+    Details {
+        number,
+        host: host_of(&details.source),
+        speeds: details.speed.down.as_slice().into(),
+        servers: servers.into(),
+        files: details
+            .files
+            .iter()
+            .map(|file| Held {
+                path: file.path.clone(),
+                size: file.size,
+                done: file.done,
+                is_wanted: file.priority != Priority::Skip,
+                is_padding: false,
+            })
+            .collect(),
+        checksum: match details.checksum {
+            ChecksumState::NotGiven => Checksum::NotGiven,
+            ChecksumState::CheckedWhenFinished(_) => Checksum::CheckedWhenFinished,
+            ChecksumState::Matches(_) => Checksum::Matches,
+            ChecksumState::Differs(_) => Checksum::Differs,
+        },
+    }
+}
+
+fn found_of(found: &vde_fetching::Found) -> Found {
+    Found {
+        name: found.name.clone(),
+        size: found.size,
+        files: found
+            .files
+            .iter()
+            .map(|file| Held {
+                path: file.path.clone(),
+                size: file.size,
+                done: 0,
+                is_wanted: !file.is_padding,
+                is_padding: file.is_padding,
+            })
+            .collect(),
+        people: found.people,
+        is_torrent: found.source.is_torrent(),
+    }
+}
+
+fn why(short: &str, about: String) -> Why {
+    Why {
+        short: short.to_owned(),
+        about,
+    }
+}
+
+fn why_of(reason: &vde_fetching::Reason) -> Why {
+    use vde_fetching::Reason;
+
+    let fixed = |short: &str, about: &str| why(short, about.to_owned());
+    let at = |folder: &PathBuf| folder.display().to_string();
+
+    match reason {
+        Reason::HostNotFound { host } => why(
+            words::why_host_not_found(),
+            words::why_host_not_found_about(host),
+        ),
+
+        Reason::HostUnreachable { host } => {
+            why(words::why_unreachable(), words::why_unreachable_about(host))
+        }
+
+        Reason::ConnectionRefused { host } => {
+            why(words::why_refused(), words::why_refused_about(host))
+        }
+
+        Reason::ConnectionLost { host } => why(words::why_lost(), words::why_lost_about(host)),
+        Reason::Silent { host, .. } => why(words::why_silent(), words::why_silent_about(host)),
+
+        Reason::NotTrusted { host, .. } => {
+            why(words::why_not_trusted(), words::why_not_trusted_about(host))
+        }
+
+        Reason::ProcessorTooOld => fixed(words::why_processor(), words::why_processor_about()),
+
+        Reason::ProxyRefused { .. } | Reason::ProxyUnreadable { .. } => {
+            fixed(words::why_proxy(), words::why_proxy_about())
+        }
+
+        Reason::NotThere { .. } => fixed(words::why_not_there(), words::why_not_there_about()),
+
+        Reason::NotAllowed { .. } => {
+            fixed(words::why_not_allowed(), words::why_not_allowed_about())
+        }
+
+        Reason::ServerBusy { .. } => fixed(words::why_busy(), words::why_busy_about()),
+
+        Reason::ServerTrouble { .. } | Reason::UnexpectedStatus { .. } => {
+            fixed(words::why_server(), words::why_server_about())
+        }
+
+        Reason::LeavesSecureConnection { .. } => {
+            fixed(words::why_not_encrypted(), words::why_not_encrypted_about())
+        }
+
+        Reason::TooManyRedirects { .. } | Reason::RedirectUnreadable => {
+            fixed(words::why_redirects(), words::why_redirects_about())
+        }
+
+        Reason::Garbled { .. } => fixed(words::why_garbled(), words::why_garbled_about()),
+        Reason::KeepsChanging => fixed(words::why_changing(), words::why_changing_about()),
+        Reason::LengthDiffers { .. } => fixed(words::why_length(), words::why_length_about()),
+        Reason::ChecksumDiffers { .. } => fixed(words::why_checksum(), words::why_checksum_about()),
+        Reason::DiskFull { .. } => fixed(words::why_disk_full(), words::why_disk_full_about()),
+
+        Reason::FolderMissing { folder } => {
+            why(words::why_folder(), words::why_folder_about(at(folder)))
+        }
+
+        Reason::NotWritable { path } => why(
+            words::why_not_writable(),
+            words::why_not_writable_about(at(path)),
+        ),
+        Reason::DiskTrouble { path, .. } => why(words::why_disk(), words::why_disk_about(at(path))),
+        Reason::NobodyHasTheList => fixed(words::why_nobody(), words::why_nobody_about()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::joined_to;
+
+    #[test]
+    fn many_finished_parts_are_told_as_a_few_that_cover_as_much() {
+        let spans: Vec<(f32, f32)> = (0..500)
+            .map(|at| (at as f32 / 1000.0, (at as f32 + 0.5) / 1000.0))
+            .collect();
+        let joined = joined_to(&spans, 48);
+        let covered: f32 = joined.iter().map(|(from, until)| until - from).sum();
+
+        assert!(joined.len() <= 48);
+        assert!((covered - 0.25).abs() < 0.01);
+        assert!(joined.iter().all(|(_, until)| *until <= 0.53));
+        assert_eq!(joined_to(&spans[..3], 48), &spans[..3]);
+    }
+}

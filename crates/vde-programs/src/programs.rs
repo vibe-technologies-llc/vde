@@ -16,7 +16,8 @@ use crate::{
 };
 
 pub(crate) const ENDING: &str = ".desktop";
-pub(crate) const MARKS_PICTURES: &str = "vde-shot";
+const MARKS_PICTURES: &str = "vde-shot";
+pub(crate) const GIVE_WAY_TO_OTHERS: [&str; 2] = ["vde-fetch", MARKS_PICTURES];
 pub const PICTURES_SHOWN: [&str; 19] = [
     "image/png",
     "image/apng",
@@ -57,6 +58,13 @@ pub const ARCHIVES_OPENED: [&str; 15] = [
     "application/x-bzip2",
 ];
 
+const DOWNLOADS_OPENED: [&str; 4] = [
+    "x-scheme-handler/magnet",
+    "application/x-bittorrent",
+    "application/metalink4+xml",
+    "application/metalink+xml",
+];
+
 struct Own {
     program: &'static str,
     name: fn() -> &'static str,
@@ -68,7 +76,7 @@ struct Own {
     files: &'static str,
 }
 
-const OWN: [Own; 13] = [
+const OWN: [Own; 14] = [
     Own {
         program: "vde-editor",
         name: words::text_editor,
@@ -198,6 +206,16 @@ const OWN: [Own; 13] = [
         group: Group::Tools,
         opens: &ARCHIVES_OPENED,
         files: " %f",
+    },
+    Own {
+        program: "vde-fetch",
+        name: words::downloads,
+        about: words::what_downloads_does,
+        icon: own_icons::FETCH,
+        kind: Kind::Other,
+        group: Group::Internet,
+        opens: &DOWNLOADS_OPENED,
+        files: " %U",
     },
 ];
 
@@ -490,7 +508,7 @@ mod tests {
             )
         );
         assert_eq!(own[1].1, "\"/usr/lib/vde/vde-files\" %f");
-        assert_eq!(own.len(), 13);
+        assert_eq!(own.len(), 14);
         assert_eq!(own_programs(|_| None).count(), 0);
     }
 

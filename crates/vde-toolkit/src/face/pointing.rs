@@ -1148,10 +1148,10 @@ impl<A: App> Face<A> {
         } else {
             let seen = y.clamp(view.y, view.bottom());
 
-            Shuffle::To(
+            Shuffle::To(self.place_in_its_list(who, seen).unwrap_or_else(|| {
                 self.page
-                    .place_in_the_order(who, self.among_which(who), (x, seen)),
-            )
+                    .place_in_the_order(who, self.among_which(who), (x, seen))
+            }))
         };
 
         let Some(Holding::Shuffled { place, .. }) = &mut self.holding else {
@@ -1163,6 +1163,18 @@ impl<A: App> Face<A> {
 
             self.tell_of_the_shuffle(who, said, now);
         }
+    }
+
+    fn place_in_its_list(&self, who: u64, y: f32) -> Option<usize> {
+        let Some(Deed::Pick { list, .. }) = self.deed(who) else {
+            return None;
+        };
+        let Some(Deed::Picks(listed)) = self.deed(list) else {
+            return None;
+        };
+        let place = ((y - listed.rect.y) / listed.step.1).max(0.0) as usize;
+
+        Some(place.min(listed.count.saturating_sub(1)))
     }
 
     fn is_taken_off_at(&self, (x, y): (f32, f32)) -> bool {
@@ -1783,6 +1795,7 @@ impl<A: App> Face<A> {
             ) => {
                 let item = (who, *list, *at);
                 let grabbed = self.is_grabbed(*list, (*grabs, *name), (x, y));
+                let carried = target.shuffled.is_some().then_some(target.rect);
                 let is_on_its_name = name.is_some_and(|name| name.holds(x, y));
 
                 if button == PointerButton::Left && is_on_its_name && !is_again {
@@ -1790,6 +1803,16 @@ impl<A: App> Face<A> {
                 }
 
                 self.press_an_item(item, button, ((x, y), grabbed), is_again, now);
+
+                if let (Some(rect), Some(Holding::Item { .. })) = (carried, self.holding) {
+                    self.holding = Some(Holding::Shuffled {
+                        who,
+                        from: (x, y),
+                        aside: (x - rect.x, y - rect.y),
+                        place: Some(Shuffle::To(item.2)),
+                        has_moved: false,
+                    });
+                }
             }
 
             (_, Deed::Picks(_)) => self.press_a_list(who, button, (x, y), now),
@@ -2160,6 +2183,12 @@ impl<A: App> Face<A> {
                 has_moved: true,
                 ..
             }) => self.tell_of_the_shuffle(who, Shuffle::LetGo, now),
+
+            Some(Holding::Shuffled { who, .. })
+                if let Some(Deed::Pick { list, at, .. }) = self.deed(who) =>
+            {
+                self.let_go_of_an_item(list, at, now);
+            }
 
             Some(Holding::Target(who) | Holding::Shuffled { who, .. }) => {
                 if self.under().1.is_some_and(|(under, _)| under == who) {

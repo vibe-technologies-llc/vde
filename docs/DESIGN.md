@@ -190,6 +190,8 @@ thin rails, and lie flat.
 - **A switch that asks a service first** (`Awaited`) stands where it is wished at once, with a busy sign before it (in the dot of a tile) and a word: "Turning on…". Then
   the truth takes its place. Where it fails, or nothing comes for 10 seconds (60 for a VPN), it goes back and the reason is said on its page or in its row. A tile says "Not turned on", with
   the reason in its hint. No page keeps such a state by hand.
+- **A list that is an order**, such as what waits to be downloaded, is put in another by dragging a row (`shuffled` around an `Element::Area` in an `Element::Many`). The row moves up and down only, the others make
+  room, and its menu and Alt with the arrows do the same.
 - **A box to tick** (`Element::Tick`) is for what is chosen now and done later, such as the files to unpack. It is ticked, not, or partly where only
   some of what it stands for is. In a row of a list it is pressed on its own and the row stays unchosen.
 - **What can be pressed or typed into is seen without looking for it.** On a card a button is `lifted`, and a field is `raised` with a thin `line` round it.
