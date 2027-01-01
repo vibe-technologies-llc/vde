@@ -184,19 +184,16 @@ impl Pass {
         Ok(())
     }
 
-    pub fn chooses(&self, picture: &Image, planes: &[Image]) {
+    pub fn chooses(&self, picture: &Image, planes: [vk::ImageView; 2]) {
         let seen = [vk::DescriptorImageInfo::default()
             .sampler(self.sampler)
             .image_view(picture.view)
             .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
-        let written: Vec<_> = planes
-            .iter()
-            .map(|plane| {
-                [vk::DescriptorImageInfo::default()
-                    .image_view(plane.view)
-                    .image_layout(vk::ImageLayout::GENERAL)]
-            })
-            .collect();
+        let written = planes.map(|plane| {
+            [vk::DescriptorImageInfo::default()
+                .image_view(plane)
+                .image_layout(vk::ImageLayout::GENERAL)]
+        });
         let write = |binding, kind| {
             vk::WriteDescriptorSet::default()
                 .dst_set(self.set)

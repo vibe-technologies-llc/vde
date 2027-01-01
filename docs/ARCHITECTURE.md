@@ -1637,16 +1637,29 @@ reads before it. An upload names both as its readers, and what is copied for the
 `RG16`), each with its own barriers, and drawn by a pipeline of its own, so that RGB takes no longer way. Vulkan's own
 conversion is not used, as no test could hold it to `vde-color`. Offered are the modifiers both planes can be read in with
 one plane each, so those with a compression plane beside them are not. NVIDIA's VA-API driver hands over each plane in a file
-of its own, so `DmaBuf` may hold a second one (`memory_of_colour`), both count for the program, and a commit waits for both. lavapipe
-has no modifiers, so tests fill such pictures from memory, behind the feature `stand-ins` that only tests turn on.
-Films the GPU writes and lends (`filming/parted.rs`) are two such pictures over one memory as well, and `Parting` holds
-them, and the picture they are made of, until the GPU is done. The colour begins with a whole
-row, as Intel's media driver counts its place in rows. Modifiers that ask for a memory of their own for each picture are left out.
-That is asked of the layout (`DEDICATED_ONLY`). RADV asks for one nonetheless when it is asked of the picture itself
-(`requiresDedicatedAllocation`), which the validation layers report and `Parted` does not heed: one memory holds both, and what
-is read from it on a Radeon RX 9070 XT is what was written, in every layout. On a card with dma-buf, drawn tests of
+of its own, so `DmaBuf` may hold a second one (`memory_of_colour`), both count for the program, and a commit waits for both.
+Each of the two pictures imports the file for itself, as a memory of its own, so a card that asks for one for each has it.
+lavapipe names no DRM node and so shares no pictures; tests fill such pictures from memory, behind the feature `stand-ins` that
+only tests turn on.
+
+**Films the GPU writes and lends are one picture of two planes** (`filming/parted.rs`), `G8_B8R8_2PLANE_420` or its sibling of ten
+bits, in a memory of its own, and each plane is written through a view of its own. Cards ask for that memory for each picture that
+is shared (RADV always, NVK when it is tiled), which two pictures over one memory cannot give. Writing is allowed on the formats of
+the planes and not on that of the whole, hence `EXTENDED_USAGE` and the list of formats. Where a card does not take a layout that
+way, two pictures lie over one memory, but only if neither the layout (`DEDICATED_ONLY`) nor the picture itself
+(`requiresDedicatedAllocation`) asks for a memory of its own. A layout that goes neither way is not offered, and the film goes out in RGB.
+The colour begins with a whole row, as Intel's media driver counts its place in rows: where the driver puts it elsewhere, the picture
+is laid out again with the colour moved, and if the driver does not take that, it stays where it was. `Parting` holds the film, and the
+picture it is made of, until the GPU is done. On a card with dma-buf, drawn tests of
 `vde-render` draw and part into lent memory in every layout, take it back and compare every pixel, and give the planes to the
-card's own encoder through GStreamer.
+card's own encoder through GStreamer. One of them runs the others under the validation layers and fails on any word of theirs.
+
+**A picture of a program is never read past the end of its file.** RADV imports a file that is too short without a word, so
+`imported` looks itself: the last byte of every plane, as the driver lays them out, has to lie within the file
+(`bytes_read_of`). What a card may ask for beyond that is padding to its alignment, which a file need not have.
+Where a plane does not say how large it is, or the card asks for more than padding, all it asks for has to be there. The memory is still
+imported as large as the card asks, since Vulkan allows no less for a picture's own memory, and ANV refuses a file shorter than that by itself.
+On a Radeon RX 9070 XT no picture that GBM made in a named layout (1566) and no plane of VA-API's (464), from 1x1 to 8K, was short by a byte.
 
 **No frame waits for a program.** A commit is taken on once its picture is drawn, which the kernel tells by a
 timeline of the program's or by the memory itself. Until then the window shows what it showed, and later commits

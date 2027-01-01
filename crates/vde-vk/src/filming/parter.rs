@@ -30,7 +30,7 @@ pub(crate) enum Planes {
 pub(crate) struct Parter {
     pass: Pass,
     pub done: vk::Semaphore,
-    planes: Vec<Image>,
+    planes: [Image; 2],
     coded: vk::Extent2D,
     pub part: Part,
     opened: Rc<Opened>,
@@ -38,27 +38,27 @@ pub(crate) struct Parter {
 
 impl Parter {
     pub fn new(opened: &Rc<Opened>, coded: vk::Extent2D, part: Part) -> Result<Self> {
-        let planes = PLANES
-            .iter()
-            .map(|(format, _, smaller)| {
-                let extent = vk::Extent2D {
-                    width: coded.width / smaller,
-                    height: coded.height / smaller,
-                };
-                let asked = described(extent)
-                    .format(*format)
-                    .tiling(vk::ImageTiling::OPTIMAL)
-                    .usage(vk::ImageUsageFlags::STORAGE | vk::ImageUsageFlags::TRANSFER_SRC);
+        let plane = |(format, _, smaller): (vk::Format, vk::ImageAspectFlags, u32)| {
+            let extent = vk::Extent2D {
+                width: coded.width / smaller,
+                height: coded.height / smaller,
+            };
+            let asked = described(extent)
+                .format(format)
+                .tiling(vk::ImageTiling::OPTIMAL)
+                .usage(vk::ImageUsageFlags::STORAGE | vk::ImageUsageFlags::TRANSFER_SRC);
 
-                Image::created(
-                    opened,
-                    extent,
-                    asked,
-                    vk::MemoryAllocateInfo::default(),
-                    vk::ComponentSwizzle::IDENTITY,
-                )
-            })
-            .collect::<Result<_>>()?;
+            Image::created(
+                opened,
+                extent,
+                asked,
+                vk::MemoryAllocateInfo::default(),
+                vk::ComponentSwizzle::IDENTITY,
+            )
+        };
+        let [of_light, of_colour] = PLANES;
+
+        let planes = [plane(of_light)?, plane(of_colour)?];
         let failed = Op::BeginningAFilm;
         let pass = Pass::new(opened, &InTwoPlanes::EIGHT).map_err(failed.failed())?;
         let done = unsafe {
@@ -79,7 +79,8 @@ impl Parter {
     }
 
     pub fn parts(&mut self, picture: &Image, lent_to: u32, into: Planes) -> VkResult<()> {
-        self.pass.chooses(picture, &self.planes);
+        self.pass
+            .chooses(picture, self.planes.each_ref().map(|plane| plane.view));
         self.write(picture, lent_to, into)?;
 
         let commands = [vk::CommandBufferSubmitInfo::default().command_buffer(self.pass.commands)];

@@ -13,7 +13,7 @@ use crate::{
     error::{Error, Op, Result},
     filming::Parted,
     instance::Loaded,
-    memory::{Drawn, Image, InTwoPlanes, LIGHT, extent_of_the_colour},
+    memory::{Drawn, Image, InTwoPlanes, LIGHT, SEEN_BY_THE_PLANE, extent_of_the_colour},
     priority::{Priority, Standing, made_at, raising_extension},
 };
 
@@ -43,6 +43,13 @@ struct Shared {
     usage: vk::ImageUsageFlags,
     features: vk::FormatFeatureFlags,
     external: vk::ExternalMemoryFeatureFlags,
+    seen_by_the_plane: Option<[vk::Format; 2]>,
+}
+
+pub(crate) struct WaysInYuv {
+    written: &'static InTwoPlanes,
+    pub as_one_picture: Vec<u64>,
+    as_two: Vec<u64>,
 }
 
 impl Depth {
@@ -93,6 +100,7 @@ impl Depth {
             usage: USE_OF_SHOWN,
             features: vk::FormatFeatureFlags::COLOR_ATTACHMENT,
             external: vk::ExternalMemoryFeatureFlags::EXPORTABLE,
+            seen_by_the_plane: None,
         }
     }
 }
@@ -232,14 +240,21 @@ impl Opened {
         let mut laid_out = vk::PhysicalDeviceImageDrmFormatModifierInfoEXT::default()
             .drm_format_modifier(modifier)
             .sharing_mode(vk::SharingMode::EXCLUSIVE);
+        let mut seen = vk::ImageFormatListCreateInfo::default();
 
-        let asked = vk::PhysicalDeviceImageFormatInfo2::default()
+        let mut asked = vk::PhysicalDeviceImageFormatInfo2::default()
             .format(shared.format)
             .ty(vk::ImageType::TYPE_2D)
             .tiling(vk::ImageTiling::DRM_FORMAT_MODIFIER_EXT)
             .usage(shared.usage)
             .push_next(&mut external)
             .push_next(&mut laid_out);
+
+        if let Some(formats) = &shared.seen_by_the_plane {
+            seen = seen.view_formats(formats);
+            asked = asked.flags(SEEN_BY_THE_PLANE).push_next(&mut seen);
+        }
+
         let mut exported = vk::ExternalImageFormatProperties::default();
 
         let mut told = vk::ImageFormatProperties2::default().push_next(&mut exported);
@@ -521,35 +536,81 @@ impl Device {
     }
 
     pub fn modifiers_in_yuv(&self, size: Size, format: u32) -> Result<Vec<u64>> {
+        let mut ways = self.ways_in_yuv(size, format)?;
+
+        ways.as_one_picture.append(&mut ways.as_two);
+        Ok(ways.as_one_picture)
+    }
+
+    pub(crate) fn ways_in_yuv(&self, size: Size, format: u32) -> Result<WaysInYuv> {
         let written = InTwoPlanes::of_code(format).ok_or(Error::Format { format })?;
         let _ = self.opened.sharing()?;
         let extent = extent_of(size)?;
         let extents = [extent, extent_of_the_colour(extent)?];
 
         if !self.opened.writes_planes {
-            return Ok(Vec::new());
+            return Ok(WaysInYuv {
+                written,
+                as_one_picture: Vec::new(),
+                as_two: Vec::new(),
+            });
         }
 
-        let [of_light, of_colour] = [0, 1].map(|at| {
-            let shared = Shared {
-                format: written.planes[at],
-                usage: vk::ImageUsageFlags::STORAGE,
-                features: vk::FormatFeatureFlags::STORAGE_IMAGE,
-                external: vk::ExternalMemoryFeatureFlags::EXPORTABLE,
-            };
-            let mut told = self.opened.told_modifiers(&shared);
-
-            told.retain(|told| {
-                shares_a_memory(self.opened.sharing_of(
-                    &shared,
-                    told.drm_format_modifier,
-                    extents[at],
-                ))
-            });
-            told
+        let of_a_plane = written.planes.map(|format| Shared {
+            format,
+            usage: vk::ImageUsageFlags::STORAGE,
+            features: vk::FormatFeatureFlags::STORAGE_IMAGE,
+            external: vk::ExternalMemoryFeatureFlags::EXPORTABLE,
+            seen_by_the_plane: None,
         });
+        let of_both = Shared {
+            format: written.whole,
+            usage: vk::ImageUsageFlags::STORAGE,
+            features: vk::FormatFeatureFlags::empty(),
+            external: vk::ExternalMemoryFeatureFlags::EXPORTABLE,
+            seen_by_the_plane: Some(written.planes),
+        };
+        let [mut of_light, mut of_colour] = of_a_plane
+            .each_ref()
+            .map(|shared| self.opened.told_modifiers(shared));
 
-        Ok(taken_by_both(&of_light, &of_colour))
+        let can_be_written = taken_by_both(&of_light, &of_colour);
+
+        let as_one_picture: Vec<u64> = self
+            .opened
+            .told_modifiers(&of_both)
+            .into_iter()
+            .filter(|told| told.drm_format_modifier_plane_count == InTwoPlanes::COUNT)
+            .map(|told| told.drm_format_modifier)
+            .filter(|modifier| can_be_written.contains(modifier))
+            .filter(|modifier| self.opened.shares(&of_both, *modifier, extent))
+            .collect();
+
+        for ((told, shared), extent) in [&mut of_light, &mut of_colour]
+            .into_iter()
+            .zip(&of_a_plane)
+            .zip(extents)
+        {
+            told.retain(|told| {
+                let modifier = told.drm_format_modifier;
+
+                !as_one_picture.contains(&modifier)
+                    && shares_a_memory(self.opened.sharing_of(shared, modifier, extent))
+            });
+        }
+
+        let as_two = taken_by_both(&of_light, &of_colour)
+            .into_iter()
+            .filter(|modifier| {
+                Parted::lies_in_one_memory(&self.opened, extents, written, *modifier)
+            })
+            .collect();
+
+        Ok(WaysInYuv {
+            written,
+            as_one_picture,
+            as_two,
+        })
     }
 
     pub fn modifiers_to_part(&self, size: Size, depth: Depth) -> Result<Vec<u64>> {
@@ -558,6 +619,7 @@ impl Device {
             usage: vk::ImageUsageFlags::SAMPLED,
             features: vk::FormatFeatureFlags::SAMPLED_IMAGE,
             external: vk::ExternalMemoryFeatureFlags::IMPORTABLE,
+            seen_by_the_plane: None,
         });
         let mut modifiers = self.modifiers(size, depth)?;
 
@@ -569,14 +631,24 @@ impl Device {
     }
 
     pub fn lent_in_yuv(&self, size: Size, format: u32, modifiers: &[u64]) -> Result<Rc<Parted>> {
-        let offered = self.modifiers_in_yuv(size, format)?;
-        let modifiers: Vec<u64> = modifiers
-            .iter()
-            .copied()
-            .filter(|modifier| offered.contains(modifier))
-            .collect();
+        let ways = self.ways_in_yuv(size, format)?;
+        let wanted = |offered: &[u64]| -> Vec<u64> {
+            modifiers
+                .iter()
+                .copied()
+                .filter(|modifier| offered.contains(modifier))
+                .collect()
+        };
 
-        Parted::to_lend(&self.opened, size, format, &modifiers).map(Rc::new)
+        let [as_one_picture, as_two] = [&ways.as_one_picture, &ways.as_two].map(|way| wanted(way));
+
+        let parted = if as_one_picture.is_empty() {
+            Parted::of_two_pictures(&self.opened, size, ways.written, &as_two)
+        } else {
+            Parted::of_one_picture(&self.opened, size, ways.written, &as_one_picture)
+        };
+
+        parted.map(Rc::new)
     }
 
     pub fn layouts(&self) -> Vec<Layout> {
@@ -600,6 +672,7 @@ impl Device {
                         features: vk::FormatFeatureFlags::SAMPLED_IMAGE
                             | vk::FormatFeatureFlags::SAMPLED_IMAGE_FILTER_LINEAR,
                         external: vk::ExternalMemoryFeatureFlags::IMPORTABLE,
+                        seen_by_the_plane: None,
                     })
                 });
 
@@ -638,6 +711,7 @@ impl Device {
                     usage,
                     features,
                     external: vk::ExternalMemoryFeatureFlags::IMPORTABLE,
+                    seen_by_the_plane: None,
                 })
                 .into_iter()
                 .map(|told| Layout {

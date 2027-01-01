@@ -659,8 +659,9 @@ pub(crate) fn light_of(into_light: &Matrix, colour: Rgba) -> [f32; 3] {
 mod tests {
     use std::sync::Arc;
 
+    use rustix::fs::{SeekFrom, seek};
     use vde_color::{Described, Display, Stored};
-    use vde_core::{DmaBuf, Rect, Rgb, Rgba, Seen, Size};
+    use vde_core::{DmaBuf, Layout, Rect, Rgb, Rgba, Seen, Size};
     use vde_vk::{Half, Onto};
     use vde_widgets::{Shape, Size as Written, Tint};
 
@@ -885,6 +886,50 @@ mod tests {
             renderer.imported(&vast),
             Err(Error::Vulkan(vde_vk::Error::TooShort { .. }))
         ));
+    }
+
+    #[test]
+    #[ignore = "needs a GPU"]
+    fn a_picture_whose_tiles_go_past_the_end_of_its_file_is_refused_in_every_layout() {
+        let renderer = Renderer::open(None).unwrap();
+        let taken: Vec<_> = renderer
+            .layouts()
+            .into_iter()
+            .filter(|layout| layout.format == DmaBuf::XRGB8888 && layout.planes == 1)
+            .collect();
+        let length_of = |drawn: &DmaBuf| seek(&drawn.memory, SeekFrom::End(0)).unwrap();
+
+        let small = drawn_by_a_program(&renderer, DmaBuf::LINEAR);
+        let mut refused = 0;
+
+        for Layout { modifier, .. } in taken {
+            let Ok(own) = renderer.canvas(SIZE, &[modifier], &Display::SRGB) else {
+                continue;
+            };
+            let own = own.exported(Half::First).unwrap();
+            let claimed = DmaBuf {
+                memory: small.memory.try_clone().unwrap(),
+                memory_of_colour: None,
+                planes: own.planes.clone(),
+                ..own
+            };
+
+            assert!(renderer.imported(&own).is_ok(), "{modifier:#x}");
+
+            if length_of(&own) > length_of(&small) {
+                refused += 1;
+
+                assert!(
+                    matches!(
+                        renderer.imported(&claimed),
+                        Err(Error::Vulkan(vde_vk::Error::TooShort { .. }))
+                    ),
+                    "{modifier:#x}"
+                );
+            }
+        }
+
+        eprintln!("{refused} layouts need more than the file of a small picture has");
     }
 
     mod drawn {

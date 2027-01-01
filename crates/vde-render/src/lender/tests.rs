@@ -325,6 +325,7 @@ mod drawn {
 
 mod lent {
     mod encoder;
+    mod validated;
 
     use std::rc::Rc;
 

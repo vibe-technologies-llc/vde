@@ -105,22 +105,22 @@ impl Parting {
             to: self.pass.reads(),
         };
         let planes = |from, to| {
-            onto.planes.iter().map(move |plane| Change {
-                image: plane.raw,
+            onto.pictures().map(move |image| Change {
+                image,
                 range: WHOLE,
                 from,
                 to,
             })
         };
 
-        self.pass.chooses(picture, &onto.planes);
+        self.pass.chooses(picture, onto.views());
         self.pass.begins()?;
         turn(
             raw,
             commands,
             planes(self.pass.forgets(), self.pass.writes()).chain([borrows]),
         );
-        self.pass.parts(&whole_of(self.of), onto.planes[0].extent);
+        self.pass.parts(&whole_of(self.of), onto.extent);
         turn(
             raw,
             commands,

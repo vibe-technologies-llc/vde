@@ -58,7 +58,7 @@ impl Parted {
 
     pub fn read(&self, device: &Device) -> Result<[Vec<u8>; 2]> {
         let bytes_of_a_sample = self.written.bits.div_ceil(8);
-        let [light, colour] = &self.planes;
+        let [light, colour] = self.as_two().ok_or(Error::NotReading)?;
 
         Ok([
             read_back(&device.opened, light, bytes_of_a_sample)?,

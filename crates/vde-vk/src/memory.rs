@@ -23,6 +23,9 @@ pub(crate) const WHOLE: vk::ImageSubresourceRange = vk::ImageSubresourceRange {
     base_array_layer: 0,
     layer_count: 1,
 };
+pub(crate) const SEEN_BY_THE_PLANE: vk::ImageCreateFlags = vk::ImageCreateFlags::from_raw(
+    vk::ImageCreateFlags::MUTABLE_FORMAT.as_raw() | vk::ImageCreateFlags::EXTENDED_USAGE.as_raw(),
+);
 const WRITTEN_BY_US: vk::MemoryPropertyFlags = vk::MemoryPropertyFlags::from_raw(
     vk::MemoryPropertyFlags::HOST_VISIBLE.as_raw()
         | vk::MemoryPropertyFlags::HOST_COHERENT.as_raw(),
@@ -33,7 +36,7 @@ const CLOSE_TO_THE_GPU: vk::MemoryPropertyFlags = vk::MemoryPropertyFlags::from_
 const READ_BY_US: vk::MemoryPropertyFlags = vk::MemoryPropertyFlags::from_raw(
     WRITTEN_BY_US.as_raw() | vk::MemoryPropertyFlags::HOST_CACHED.as_raw(),
 );
-const PLANES: [vk::ImageAspectFlags; 4] = [
+pub(crate) const PLANES: [vk::ImageAspectFlags; 4] = [
     vk::ImageAspectFlags::MEMORY_PLANE_0_EXT,
     vk::ImageAspectFlags::MEMORY_PLANE_1_EXT,
     vk::ImageAspectFlags::MEMORY_PLANE_2_EXT,
@@ -87,6 +90,7 @@ impl Drawn {
 
 pub(crate) struct InTwoPlanes {
     pub code: u32,
+    pub whole: vk::Format,
     pub planes: [vk::Format; 2],
     pub bits: u32,
 }
@@ -96,6 +100,7 @@ impl InTwoPlanes {
 
     pub const EIGHT: Self = Self {
         code: DmaBuf::NV12,
+        whole: vk::Format::G8_B8R8_2PLANE_420_UNORM,
         planes: [vk::Format::R8_UNORM, vk::Format::R8G8_UNORM],
         bits: 8,
     };
@@ -104,6 +109,7 @@ impl InTwoPlanes {
         Self::EIGHT,
         Self {
             code: DmaBuf::P010,
+            whole: vk::Format::G10X6_B10X6R10X6_2PLANE_420_UNORM_3PACK16,
             planes: [vk::Format::R16_UNORM, vk::Format::R16G16_UNORM],
             bits: 10,
         },
@@ -356,11 +362,16 @@ impl Image {
 
         let mut needs = image.needs();
 
-        if found + needs.alignment <= needs.size {
-            return Err(Error::TooShort {
-                needed: needs.size,
-                found,
-            });
+        let needed = bytes_read_of(
+            needs,
+            PLANES
+                .into_iter()
+                .take(planes.len())
+                .map(|plane| image.laid_out(plane)),
+        );
+
+        if found < needed {
+            return Err(Error::TooShort { needed, found });
         }
 
         let mut suited = vk::MemoryFdPropertiesKHR::default();
@@ -459,6 +470,10 @@ impl Image {
         }
     }
 
+    pub fn file(&self) -> Result<OwnedFd> {
+        file_of(&self.opened, self.memory)
+    }
+
     pub fn exported(&self, size: Size, depth: Depth) -> Result<DmaBuf> {
         let modifier = self.modifier()?;
         let count = self
@@ -472,7 +487,7 @@ impl Image {
             .collect::<Result<_>>()?;
 
         Ok(DmaBuf {
-            memory: file_of(&self.opened, self.memory)?,
+            memory: self.file()?,
             memory_of_colour: None,
             size,
             format: depth.code(),
@@ -545,7 +560,22 @@ impl Image {
         unsafe { self.opened.raw.get_image_memory_requirements(self.raw) }
     }
 
-    fn back(
+    pub fn needs_a_memory_of_its_own(&self) -> bool {
+        let of = vk::ImageMemoryRequirementsInfo2::default().image(self.raw);
+        let mut alone = vk::MemoryDedicatedRequirements::default();
+
+        let mut needs = vk::MemoryRequirements2::default().push_next(&mut alone);
+
+        unsafe {
+            self.opened
+                .raw
+                .get_image_memory_requirements2(&of, &mut needs);
+        }
+
+        alone.requires_dedicated_allocation == vk::TRUE
+    }
+
+    pub fn back(
         &mut self,
         needs: vk::MemoryRequirements,
         backed: vk::MemoryAllocateInfo<'_>,
@@ -563,22 +593,34 @@ impl Image {
         Ok(())
     }
 
-    fn bind(&self) -> Result<()> {
+    pub fn bind(&self) -> Result<()> {
         unsafe { self.opened.raw.bind_image_memory(self.raw, self.memory, 0) }
             .map_err(Op::CreatingAnImage.failed())
     }
 
     pub fn look(&mut self, format: vk::Format, alpha: vk::ComponentSwizzle) -> Result<()> {
+        self.view = self.seen_in(format, WHOLE.aspect_mask, alpha)?;
+        Ok(())
+    }
+
+    pub fn seen_in(
+        &self,
+        format: vk::Format,
+        aspect_mask: vk::ImageAspectFlags,
+        alpha: vk::ComponentSwizzle,
+    ) -> Result<vk::ImageView> {
         let viewed = vk::ImageViewCreateInfo::default()
             .image(self.raw)
             .view_type(vk::ImageViewType::TYPE_2D)
             .format(format)
             .components(vk::ComponentMapping::default().a(alpha))
-            .subresource_range(WHOLE);
+            .subresource_range(vk::ImageSubresourceRange {
+                aspect_mask,
+                ..WHOLE
+            });
 
-        self.view = unsafe { self.opened.raw.create_image_view(&viewed, None) }
-            .map_err(Op::CreatingAnImage.failed())?;
-        Ok(())
+        unsafe { self.opened.raw.create_image_view(&viewed, None) }
+            .map_err(Op::CreatingAnImage.failed())
     }
 }
 
@@ -590,6 +632,21 @@ impl Drop for Image {
             self.opened.raw.free_memory(self.memory, None);
         }
     }
+}
+
+fn bytes_read_of(
+    needs: vk::MemoryRequirements,
+    planes: impl IntoIterator<Item = vk::SubresourceLayout>,
+) -> u64 {
+    let last_byte = planes.into_iter().try_fold(0, |last: u64, plane| {
+        (plane.size > 0).then(|| last.max(plane.offset.saturating_add(plane.size)))
+    });
+    let is_only_padded_after = |last: &u64| {
+        last.checked_next_multiple_of(needs.alignment.max(1))
+            .is_some_and(|padded| padded >= needs.size)
+    };
+
+    last_byte.filter(is_only_padded_after).unwrap_or(needs.size)
 }
 
 pub(crate) fn external() -> vk::ExternalMemoryImageCreateInfo<'static> {
@@ -763,8 +820,61 @@ mod tests {
     use ash::vk;
     use vde_core::DmaBuf;
 
-    use super::{Drawn, extent_of_the_colour};
+    use super::{Drawn, bytes_read_of, extent_of_the_colour};
     use crate::Error;
+
+    const TILE: u64 = 65536;
+
+    fn laid_out(offset: u64, size: u64) -> vk::SubresourceLayout {
+        vk::SubresourceLayout::default().offset(offset).size(size)
+    }
+
+    fn needs(size: u64) -> vk::MemoryRequirements {
+        vk::MemoryRequirements {
+            size,
+            alignment: TILE,
+            memory_type_bits: 1,
+        }
+    }
+
+    #[test]
+    fn a_file_may_lack_the_padding_after_a_picture_and_nothing_of_its_last_row() {
+        const ROWS: u64 = 65 * 1024;
+        const IN_WHOLE_PAGES: u64 = ROWS.next_multiple_of(4096);
+
+        let needed = bytes_read_of(needs(2 * TILE), [laid_out(0, ROWS)]);
+
+        for (found, is_taken) in [
+            (2 * TILE, true),
+            (IN_WHOLE_PAGES, true),
+            (ROWS, true),
+            (ROWS - 1, false),
+            (TILE, false),
+        ] {
+            assert_eq!(found >= needed, is_taken, "{found}");
+        }
+    }
+
+    #[test]
+    fn a_picture_ends_with_the_last_of_its_planes_wherever_that_one_is_named() {
+        let planes = [laid_out(TILE, 3000), laid_out(0, TILE)];
+
+        assert_eq!(bytes_read_of(needs(2 * TILE), planes), TILE + 3000);
+    }
+
+    #[test]
+    fn all_that_the_card_asks_for_is_there_where_the_planes_do_not_say_where_they_end() {
+        let asked = needs(4 * TILE);
+
+        for planes in [
+            vec![],
+            vec![laid_out(0, 3 * TILE + 1), laid_out(2 * TILE, 0)],
+            vec![laid_out(0, 3 * TILE)],
+            vec![laid_out(u64::MAX, TILE)],
+        ] {
+            assert_eq!(bytes_read_of(asked, planes), asked.size);
+        }
+    }
 
     #[test]
     fn the_plane_of_colour_is_half_as_large_and_no_side_of_it_is_odd() {

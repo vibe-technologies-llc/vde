@@ -25,10 +25,6 @@ Found by reading the code, not by running it: each begins with a test that shows
 ### Editor, calculator and toolkit
 
 
-### Pictures and films
-
-- [S] `vde-vk`: a program's picture whose memory is a little smaller than the card asks for is taken. Whether that can ever be read past its end is found out on real cards first (`memory.rs`, `imported`).
-
 ## 2. What programs may do
 
 Security comes first here. Each protocol is offered to everybody, to programs outside a sandbox or to nobody but VDE's own, and what gives power over others only to
@@ -116,8 +112,9 @@ the settings say so. For one in a sandbox it is a wall.
   loses none by it.
 - [S] Films in NV12 and P010 for encoders seen on Intel and NVIDIA cards, and taken by the encoders of FFmpeg. On AMD GStreamer's take them. OBS, GStreamer and
   WebRTC name no matrix or range in what they ask for, so they get RGB until they do: ask them to, rather than let them misread the colours.
-- [M] A film's two planes lie in one memory, though RADV asks for one of its own for each (`VUID-vkBindImageMemory-image-01445`). It is right on an RX 9070 XT, but nothing promises that: one picture of
-  two planes, or two files (`filming/parted.rs`).
+- [S] How films in NV12 and P010 lie in memory seen on Intel and NVIDIA cards, with the validation layers on: which layouts go as one picture of two planes and which as
+  two over one memory, and that Intel's media driver finds the colour (`filming/parted.rs`). Both ways are right on an RX 9070 XT or lavapipe.
+- [S] Programs' pictures whose file lacks the padding a card asks for, tried on NVIDIA cards, where the driver may count it, and on Intel, whose driver refuses them (`memory.rs`, `bytes_read_of`).
 - [S] HDR in films tried with OBS and a browser, and written down what each of them takes. What `vde-cast` hands over is measured by a viewer of
   our own (`crates/vde-cast/tests/cast`).
 

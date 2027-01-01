@@ -134,14 +134,14 @@ mod drawn {
             from: left_to(sheet.lent_to),
             to: pass.reads(),
         };
-        let of_the_planes = onto.planes.iter().map(|plane| Change {
-            image: plane.raw,
+        let of_the_planes = onto.pictures().map(|image| Change {
+            image,
             range: WHOLE,
             from: pass.forgets(),
             to: pass.writes(),
         });
 
-        pass.chooses(&sheet.image, &onto.planes);
+        pass.chooses(&sheet.image, onto.views());
         pass.begins().unwrap();
         turn(
             &opened.raw,
