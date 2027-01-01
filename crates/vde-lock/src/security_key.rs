@@ -185,9 +185,18 @@ impl SecurityKeyWay {
 
         let (opens, shared, turn) = (Arc::clone(opens), Arc::clone(&self.current), current.turn);
         let (reads, writes) = (door.clone(), door.clone());
+        let heeded = self.heeds_who_is_there.then(|| Arc::clone(&self.current));
 
         current.watching = door.keyholes.watched(
-            move || reads.kept(),
+            move || {
+                let kept = reads.kept();
+
+                if let Some(heeded) = heeded.filter(|_| !kept.is_empty()) {
+                    rests_with_the_screens(&heeded);
+                }
+
+                kept
+            },
             move |wink| match wink {
                 KeyWink::Stands(stands) => {
                     let mut current = shared.lock();
@@ -210,10 +219,6 @@ impl SecurityKeyWay {
             watching.sleeps(true);
         }
 
-        if self.heeds_who_is_there && current.idle.is_none() {
-            current.idle = rested(&self.current);
-        }
-
         current.rests_once_idle(current.rests_after);
     }
 }
@@ -229,18 +234,25 @@ fn forgets(current: &mut Current) {
     }
 }
 
-fn rested(shared: &Arc<Mutex<Current>>) -> Option<Idle> {
-    let shared = Arc::clone(shared);
+fn rests_with_the_screens(shared: &Arc<Mutex<Current>>) {
+    let mut current = shared.lock();
 
-    Idle::watched(move |is_idle| {
-        if let Some(watching) = &shared.lock().watching {
-            watching.rests(is_idle);
-        }
+    if current.idle.is_none() {
+        let heard = Arc::clone(shared);
+        let idle = Idle::watched(move |is_idle| {
+            if let Some(watching) = &heard.lock().watching {
+                watching.rests(is_idle);
+            }
 
-        true
-    })
-    .inspect_err(|error| eprintln!("vde-lock: security keys do not rest: {error}"))
-    .ok()
+            true
+        });
+
+        current.idle = idle
+            .inspect_err(|error| eprintln!("vde-lock: security keys do not rest: {error}"))
+            .ok();
+    }
+
+    current.rests_once_idle(current.rests_after);
 }
 
 fn counts_in(path: &PathBuf) -> Vec<(Vec<u8>, u32)> {

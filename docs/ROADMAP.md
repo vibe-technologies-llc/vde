@@ -159,8 +159,10 @@ the settings say so. For one in a sandbox it is a wall.
   one.
 - [S] Networks where no NetworkManager runs.
 - [S] The pointer captured apart from the screen, for programs that lay it over the picture themselves.
-- [M] The lock answered with a security key (FIDO2) instead of a password: CTAP2 over hidraw in pure Rust, a credential made for VDE in Settings, its
-  public key kept, a fresh challenge each time, touch and PIN as the key asks. No library does this yet without C. The lock and polkit with a card.
+- [M] The questions of polkit answered by a security key, and the lock and those questions by a smart card.
+- [S] The lock's security key tried with real keys: of several makers, with a PIN, with a finger on the key and with neither, plugged in while
+  locked and across a sleep, and added and removed in Settings. Only a key written in the tests has answered.
+- [S] Of two security keys that were added and are plugged in at once, the lock asks only the first it finds.
 - [S] The fingerprint reader tried on real hardware: the lock, the question of polkit with `pam_fprintd`, adding and removing fingers, and a sleep.
 - [S] Films coded by the processor, for cards that code no H.264: a game or a film that fills the screen on a computer with two cores. A desktop at
   work on one (Ryzen 3 3200U, 1920 × 1080) took 8 % of one core.

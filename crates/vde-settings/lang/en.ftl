@@ -1183,3 +1183,34 @@ fingers-set-by-hand = The administrator has set up how these questions are answe
 fingers-on = On
 fingers-off = Off
 fingers-polkit-not-changed = How password questions are answered could not be changed
+keys-group = Security keys
+keys-add = Add a security key
+keys-add-about = It opens the lock, and the password still works
+keys-add-button = Add
+keys-remove = Remove
+keys-unnamed = Security key
+keys-asks-who = Added { $day }. Asks for its PIN or a finger
+keys-only-a-touch = Added { $day }. Whoever holds it can unlock this computer
+keys-awaits-the-password = Waiting for your password
+keys-plug-one-in = Plug in your security key
+keys-only-one = Leave only the key you want to add plugged in
+keys-too-old = This key is too old to open the lock
+keys-type-the-pin = Type the PIN of the key
+keys-pin = PIN of the key
+keys-pin-wrong-left =
+    { $left-count ->
+        [one] Wrong PIN. One try left
+       *[other] Wrong PIN. { $left-count } tries left
+    }
+keys-touch-it = Touch the key
+keys-touch-it-without-a-pin = Touch the key. It has no PIN, so whoever holds it will be able to unlock this computer
+keys-put-a-finger-on-it = Put your finger on the key
+keys-is-kept = Keeping the key
+keys-kept-already = This key opens the lock already
+keys-not-touched = The key was not touched in time
+keys-pin-blocked = The PIN of this key is blocked
+keys-plug-in-again = Too many wrong PINs. Plug the key in again
+keys-unplugged = The key was pulled out
+keys-not-taken-in = The key could not be added
+keys-not-kept = The security key was not added
+keys-not-removed = The security key could not be removed

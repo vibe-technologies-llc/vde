@@ -24,6 +24,7 @@ pub mod region;
 mod rest;
 pub mod screens;
 mod security;
+pub mod security_keys;
 pub mod shortcuts;
 pub mod sound_quality;
 mod start;
@@ -97,6 +98,7 @@ pub fn sheet_of(page: Page, app: &SettingsApp) -> Sheet {
 
         Page::Security => {
             fingers::fill(&mut sheet, &app.fingers);
+            security_keys::fill(&mut sheet, &app.security_keys);
             security::fill(&mut sheet, app);
         }
 

@@ -1191,3 +1191,38 @@ fingers-set-by-hand = حدّد المسؤول كيفية الإجابة عن ه�
 fingers-on = مفعّل
 fingers-off = متوقف
 fingers-polkit-not-changed = تعذّر تغيير طريقة الإجابة عن أسئلة كلمة المرور
+keys-group = مفاتيح الأمان
+keys-add = إضافة مفتاح أمان
+keys-add-about = يفتح قفل الشاشة، وتبقى كلمة المرور تعمل
+keys-add-button = إضافة
+keys-remove = إزالة
+keys-unnamed = مفتاح أمان
+keys-asks-who = أُضيف في { $day }. يطلب رقم PIN أو البصمة
+keys-only-a-touch = أُضيف في { $day }. يستطيع من يحمله فتح قفل هذا الحاسوب
+keys-awaits-the-password = في انتظار كلمة المرور
+keys-plug-one-in = وصّل مفتاح الأمان
+keys-only-one = أبقِ المفتاح الذي تريد إضافته وحده موصولًا
+keys-too-old = هذا المفتاح أقدم من أن يفتح قفل الشاشة
+keys-type-the-pin = اكتب رقم PIN للمفتاح
+keys-pin = رقم PIN للمفتاح
+keys-pin-wrong-left =
+    { $left-count ->
+        [zero] رقم PIN خاطئ. لم تبق أي محاولة
+        [one] رقم PIN خاطئ. بقيت محاولة واحدة
+        [two] رقم PIN خاطئ. بقيت محاولتان
+        [few] رقم PIN خاطئ. بقيت { $left-count } محاولات
+        [many] رقم PIN خاطئ. بقيت { $left-count } محاولة
+       *[other] رقم PIN خاطئ. بقيت { $left-count } محاولة
+    }
+keys-touch-it = المس المفتاح
+keys-touch-it-without-a-pin = المس المفتاح. ليس له رقم PIN، لذا يستطيع من يحمله فتح قفل هذا الحاسوب
+keys-put-a-finger-on-it = ضع إصبعك على المفتاح
+keys-is-kept = يجري حفظ المفتاح
+keys-kept-already = هذا المفتاح يفتح قفل الشاشة بالفعل
+keys-not-touched = لم يُلمس المفتاح في الوقت المناسب
+keys-pin-blocked = رقم PIN لهذا المفتاح محظور
+keys-plug-in-again = أرقام PIN خاطئة كثيرة. أعد توصيل المفتاح
+keys-unplugged = أُزيل المفتاح
+keys-not-taken-in = تعذّرت إضافة المفتاح
+keys-not-kept = لم يُضف مفتاح الأمان
+keys-not-removed = تعذّرت إزالة مفتاح الأمان

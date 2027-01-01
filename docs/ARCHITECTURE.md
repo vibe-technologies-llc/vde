@@ -1299,6 +1299,10 @@ vde-session           bin
   └── vde-supervisor      keeps processes running
 vde-x11               bin: the window manager of programs that speak X11
   └── vde-protocol
+vde-lock, vde-settings  bins
+  └── vde-status
+        └── vde-fido          security keys spoken with, and what they sign checked
+              └── vde-password      which of them open whose lock, as only root writes it
 vde-dm, vde-greeter   bins
   ├── vde-greet           what they say to each other, and the order it goes in
   └── vde-password        a password checked by PAM's helper, how long a guess must wait, who may log in
@@ -2238,7 +2242,7 @@ key under the names `gcr` looks for. So VDE writes no cryptography of its own fo
 ## A finger in place of the password
 
 The lock and the questions of polkit take a finger where `fprintd` has a reader and an enrolled finger. The password works all the time.
-Cards and security keys are *(open)*.
+The lock takes [a security key](#a-security-key-in-place-of-the-password) too. Cards, and a key for the questions of polkit, are *(open)*.
 
 **At the lock, `vde-lock` decides, and believes root's `fprintd` alone** (`fingers.rs` of `vde-status`).
 
@@ -2270,6 +2274,35 @@ password typed meanwhile stays in the field until PAM asks for one.
   stack the system ships, included and not copied, so updates of it hold. It is for everybody on the computer, and a finger then skips what else
   that stack asks. A file that somebody else wrote is never changed or removed, and where the system takes a finger already the settings only say so.
 
+## A security key in place of the password
+
+The lock takes a security key of FIDO2 that was added for it in Settings → Security. `vde-fido` speaks CTAP2 over the kernel's `hidraw` in Rust,
+without `libfido2`: the framing of USB, the few commands, the two protocols of PINs, and the check of what a key signs.
+
+- **The key is made for VDE and no website.** Its relying party is `vde-lock`, which is no domain, so no page can ask for it. Only its
+  public half is kept. Where the key has a PIN or reads fingers of its own, it was made with that and has to show it every time. A key with
+  neither opens by a touch, and Settings says before and after that whoever holds it can unlock.
+- **Each time is a new challenge** of 32 bytes by chance, drawn inside the call that checks the answer. The answer has to name `vde-lock`, say
+  that the key was touched, say that it knows who holds it where that is required, be signed by the key that was kept, and count more than it
+  did before where the key counts at all. A count that went back may be a copied key: it opens nothing and is said.
+- **Which keys open whose lock only root writes**: `/etc/vde/security-keys/<number>`, which names the person too, so that a number given to
+  another does not bring the keys along. `vde-helper` writes it under its own action of polkit, which asks for the person's own password
+  each time, and only for whoever asked (`PKEXEC_UID`). Settings starts the helper first, and talks to the key only once the helper says the
+  password was given. The lock reads the file only where nobody but root could have written it. How far each key counted since is kept by the
+  lock in the person's state folder.
+- **A PIN goes to a key only once the person chose the key.** The field stays that of the password, so that a password is never sent to a key,
+  where it would use up one of eight tries. "Use the security key" turns it into the field of the PIN, and it is emptied at every turn. A key
+  that needs nothing typed is asked at once.
+- **Nothing waits for a key and nothing asks in a loop.** One thread of the lock waits on the key, on udev's word of what was plugged in and on
+  its orders at once. Only `hidraw` devices that describe themselves as security keys are opened, which is read from `/sys` without opening
+  any. It looks once the session is covered. While the screens rest or the computer sleeps it calls the key off, listens to nothing and looks
+  for nothing. A key that is not touched is asked again at most eight times, one that keeps failing three times.
+- A key gives no password, so the keyring stays as the lock left it, as with a finger.
+- What a program that runs as the person can do anyway: talk to a plugged in key so that the lock cannot, use up its PIN tries until it is
+  blocked, set the kept counts back, which leaves a copy to be told only by the count the key had when it was added, or end `vde-lock`, which
+  leaves the session locked. It cannot add a key, as that takes the password. It may have a key sign for `vde-lock`, which is worth nothing, as
+  the lock takes only an answer to its own challenge, from a device it opened itself.
+
 ## Installed
 
 Every program lies in `/usr/lib/vde` beside the others, since they find each other there; only `vde-session` is on the path.
@@ -2299,6 +2332,7 @@ Pure Rust, and few. What was chosen:
 - **`zbus`** speaks to logind and to the settings portal, to NetworkManager, and serves notifications, without libdbus or libsystemd.
 - **`argon2`**, **`chacha20poly1305`**, **`sha2`** and **`hmac`** seal the keyring; **`aes`**, **`cbc`** and **`crypto-bigint`** speak the sealed line that
   `libsecret` asks for.
+- **`p256`** checks the signatures of security keys and agrees on the secret their PINs are sent under. It is RustCrypto's and pure Rust.
 - **`kwallet-parser`** reads KDE's wallets. It is of the authors of `oo7`, only reads, and has no `unsafe`.
 - **`rustix`** for system calls and **`signal-hook`** for signals, both behind safe APIs.
 - **`fuser`** speaks the kernel's side of FUSE, without libfuse. SFTP is spoken by `vde-afar` itself, and SSH by OpenSSH.

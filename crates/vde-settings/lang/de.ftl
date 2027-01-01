@@ -1183,3 +1183,34 @@ fingers-set-by-hand = Die Verwaltung hat festgelegt, wie diese Fragen beantworte
 fingers-on = Ein
 fingers-off = Aus
 fingers-polkit-not-changed = Wie Fragen nach dem Passwort beantwortet werden, ließ sich nicht ändern
+keys-group = Sicherheitsschlüssel
+keys-add = Sicherheitsschlüssel hinzufügen
+keys-add-about = Er öffnet den Sperrbildschirm, und das Passwort gilt weiter
+keys-add-button = Hinzufügen
+keys-remove = Entfernen
+keys-unnamed = Sicherheitsschlüssel
+keys-asks-who = Hinzugefügt am { $day }. Fragt nach PIN oder Finger
+keys-only-a-touch = Hinzugefügt am { $day }. Wer ihn hat, kann diesen Computer entsperren
+keys-awaits-the-password = Warte auf dein Passwort
+keys-plug-one-in = Stecke deinen Sicherheitsschlüssel ein
+keys-only-one = Lass nur den Schlüssel eingesteckt, den du hinzufügen willst
+keys-too-old = Dieser Schlüssel ist zu alt für den Sperrbildschirm
+keys-type-the-pin = Gib die PIN des Schlüssels ein
+keys-pin = PIN des Schlüssels
+keys-pin-wrong-left =
+    { $left-count ->
+        [one] Falsche PIN. Noch ein Versuch
+       *[other] Falsche PIN. Noch { $left-count } Versuche
+    }
+keys-touch-it = Berühre den Schlüssel
+keys-touch-it-without-a-pin = Berühre den Schlüssel. Er hat keine PIN, also kann jeder, der ihn hat, diesen Computer entsperren
+keys-put-a-finger-on-it = Lege den Finger auf den Schlüssel
+keys-is-kept = Der Schlüssel wird gespeichert
+keys-kept-already = Dieser Schlüssel öffnet den Sperrbildschirm bereits
+keys-not-touched = Der Schlüssel wurde nicht rechtzeitig berührt
+keys-pin-blocked = Die PIN dieses Schlüssels ist gesperrt
+keys-plug-in-again = Zu viele falsche PINs. Stecke den Schlüssel neu ein
+keys-unplugged = Der Schlüssel wurde abgezogen
+keys-not-taken-in = Der Schlüssel konnte nicht hinzugefügt werden
+keys-not-kept = Der Sicherheitsschlüssel wurde nicht hinzugefügt
+keys-not-removed = Der Sicherheitsschlüssel konnte nicht entfernt werden

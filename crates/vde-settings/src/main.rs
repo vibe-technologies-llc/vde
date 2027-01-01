@@ -69,7 +69,7 @@ use crate::{
         picker,
         region::{self, Regions, Written},
         screens::{Known, Screens},
-        sheet_of,
+        security_keys, sheet_of,
         shortcuts::{self, Shortcuts, Struck, Wanted},
         sound_quality::{self, Quality},
         times::Moment,
@@ -108,6 +108,7 @@ pub struct SettingsApp {
     regions: Regions,
     people: People,
     fingers: Fingers,
+    security_keys: security_keys::Keys,
     about: About,
     notifiers: Notifiers,
     remembered: Vec<Remembered>,
@@ -187,6 +188,7 @@ pub enum Message {
     Region(region::Asked),
     People(people::Asked),
     Fingers(fingers::Asked),
+    SecurityKeys(security_keys::Asked),
     About(Box<About>),
     CopyAbout,
     Notifiers(Notifiers),
@@ -416,6 +418,7 @@ impl SettingsApp {
     fn turn_to(&mut self, page: Page, desk: &mut Desk<Message>) {
         self.people.leave();
         self.fingers.leave();
+        self.security_keys.leave();
         self.networks.leave();
 
         if page != Page::Sound {
@@ -454,6 +457,7 @@ impl SettingsApp {
 
     fn look_at_what_is_guarded(&mut self, desk: &mut Desk<Message>) {
         self.fingers.look(&desk.post());
+        self.security_keys.look(&desk.post());
 
         if self.is_kept {
             self.permitting.look(&desk.post());
@@ -1230,6 +1234,7 @@ impl App for SettingsApp {
             Message::Region(asked) => self.regions.take(asked, desk),
             Message::People(asked) => self.people.take(asked, desk),
             Message::Fingers(asked) => self.fingers.take(asked, desk),
+            Message::SecurityKeys(asked) => self.security_keys.take(asked, desk),
 
             Message::About(about) => self.about = *about,
 
@@ -1458,6 +1463,7 @@ fn done() -> Result<()> {
         shown_first,
         screens: Screens::with_profiles_in(profiles_folder().ok()),
         fingers: Fingers::through(Fprint::of_the_system()),
+        security_keys: security_keys::Keys::of_the_machine(),
         ..SettingsApp::default()
     })?)
 }

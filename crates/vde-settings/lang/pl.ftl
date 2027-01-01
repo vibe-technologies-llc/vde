@@ -1185,3 +1185,36 @@ fingers-set-by-hand = Administrator określił, jak odpowiada się na te pytania
 fingers-on = Włączone
 fingers-off = Wyłączone
 fingers-polkit-not-changed = Nie udało się zmienić sposobu odpowiadania na pytania o hasło
+keys-group = Klucze zabezpieczeń
+keys-add = Dodaj klucz zabezpieczeń
+keys-add-about = Otwiera ekran blokady, a hasło nadal działa
+keys-add-button = Dodaj
+keys-remove = Usuń
+keys-unnamed = Klucz zabezpieczeń
+keys-asks-who = Dodano { $day }. Pyta o PIN lub palec
+keys-only-a-touch = Dodano { $day }. Kto ma ten klucz, może odblokować komputer
+keys-awaits-the-password = Oczekiwanie na hasło
+keys-plug-one-in = Włóż klucz zabezpieczeń
+keys-only-one = Zostaw włożony tylko klucz, który ma być dodany
+keys-too-old = Ten klucz jest zbyt stary, by otwierać ekran blokady
+keys-type-the-pin = Wpisz PIN klucza
+keys-pin = PIN klucza
+keys-pin-wrong-left =
+    { $left-count ->
+        [one] Błędny PIN. Została jedna próba
+        [few] Błędny PIN. Zostały { $left-count } próby
+        [many] Błędny PIN. Zostało { $left-count } prób
+       *[other] Błędny PIN. Zostało { $left-count } próby
+    }
+keys-touch-it = Dotknij klucza
+keys-touch-it-without-a-pin = Dotknij klucza. Nie ma PIN-u, więc każdy, kto go ma, odblokuje ten komputer
+keys-put-a-finger-on-it = Przyłóż palec do klucza
+keys-is-kept = Zapisywanie klucza
+keys-kept-already = Ten klucz już otwiera ekran blokady
+keys-not-touched = Klucz nie został dotknięty na czas
+keys-pin-blocked = PIN tego klucza jest zablokowany
+keys-plug-in-again = Zbyt wiele błędnych PIN-ów. Włóż klucz ponownie
+keys-unplugged = Klucz został wyjęty
+keys-not-taken-in = Nie udało się dodać klucza
+keys-not-kept = Klucz zabezpieczeń nie został dodany
+keys-not-removed = Nie udało się usunąć klucza zabezpieczeń

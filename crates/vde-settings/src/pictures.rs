@@ -16,14 +16,14 @@ use vde_connections::{
 };
 use vde_core::{Picture, Pixels, Secret, Size};
 use vde_dates::Place;
-use vde_password::FingerForPolkit;
+use vde_password::{FingerForPolkit, People, SecurityKey};
 use vde_picture::write_a_png;
 use vde_programs::{Entry, Group, Kind};
 use vde_status::{
     Address, Around, Decided, Device, Enrolled, Family, Finger, Jack, KeptOpenVpn, KeptPeer,
-    KeptTunnel, Link, Lock, Medium, Method, Nearby, Network, NotJoined, OpenVpn, Permission,
-    Player, Profile, Proxy, Radios, Saved, Scan, Shape, Sound, Sounding, Taken, Tuned, Tunnel,
-    Values, WireGuard, Wireless,
+    KeptTunnel, KeyRack, Link, Lock, Medium, Method, Nearby, Network, NotJoined, OpenVpn,
+    Permission, Player, Profile, Proxy, Radios, Saved, Scan, Shape, SoftKey, SoftKeyMake, Sound,
+    Sounding, Taken, Tuned, Tunnel, Values, WireGuard, Wireless,
 };
 use vde_theme::{Appearance, Theme};
 use vde_toolkit::{
@@ -47,6 +47,7 @@ use crate::{
         panel::Remembered,
         permitting::{Nameable, Permitting},
         screens::{Known, Screens},
+        security_keys,
         sound_quality::Quality,
     },
 };
@@ -156,6 +157,100 @@ fn the_fingers_on_the_page_of_security_are_drawn_in_every_look() {
             let pixels = window.pictured(&renderer).unwrap();
             let state = if is_taking { "adding" } else { "fingers" };
             let path = Path::new(INTO).join(format!("{look}-settings-security-{state}.png"));
+
+            write_a_png(&pixels, File::create(path).unwrap()).unwrap();
+        }
+    }
+}
+
+#[test]
+#[ignore = "draws with a graphics card and is looked at by a person"]
+fn the_security_keys_on_the_page_of_security_are_drawn_in_every_look() {
+    fs::create_dir_all(INTO).unwrap();
+
+    let renderer = Renderer::open_to_draw().unwrap();
+    let key = |which: u8, asks_who, name: &str| SecurityKey {
+        credential: vec![which; 32],
+        point: [4; 65],
+        asks_who,
+        count: 0,
+        added: 1_800_000_000,
+        name: name.to_owned(),
+    };
+    let asked = |window: &mut Offscreen<SettingsApp>, asked| {
+        window.says(Message::SecurityKeys(asked));
+        thread::sleep(Duration::from_millis(300));
+        window.hears_what_is_posted();
+    };
+
+    for (look, appearance, language) in [
+        ("dark", Appearance::Dark, Language::English),
+        ("light", Appearance::Light, Language::English),
+        ("german", Appearance::Dark, Language::German),
+        ("arabic", Appearance::Dark, Language::Arabic),
+    ] {
+        for state in ["keys", "pin", "wrong-pin", "touch"] {
+            let settings = Settings {
+                appearance,
+                language: Some(language),
+                ..Settings::default()
+            };
+
+            vde_words::settle(settings.language);
+
+            let soft = SoftKey::new(SoftKeyMake {
+                pin: (state != "touch").then_some("2468"),
+                ..SoftKeyMake::default()
+            });
+            let rack = KeyRack::default();
+
+            rack.plugs_in("Maker Key 5 NFC", &soft);
+
+            let app = SettingsApp {
+                page: Page::Security,
+                settings: settings.clone(),
+                security_keys: security_keys::Keys::with_a_stand_in(rack.keyholes()),
+                ..SettingsApp::default()
+            };
+            let person = People::read("ada:x:1000:1000::/home/ada:/bin/sh")
+                .named("ada")
+                .unwrap()
+                .clone();
+            let found = security_keys::Found {
+                person,
+                keys: vec![
+                    key(1, true, "Maker Key 5 NFC"),
+                    key(
+                        2,
+                        false,
+                        "A security key with a very long name that goes on and on and on",
+                    ),
+                ],
+            };
+
+            let measure = Offscreen::<SettingsApp>::measure_of(&renderer, &settings);
+            let mut window = Offscreen::of(app, &settings, measure);
+
+            window.is_sized(1060, 760);
+            window.pictured(&renderer).unwrap();
+            thread::sleep(Duration::from_millis(300));
+            window.hears_what_is_posted();
+            asked(&mut window, security_keys::Asked::Looked(Box::new(found)));
+
+            if state != "keys" {
+                asked(&mut window, security_keys::Asked::Add);
+            }
+
+            if state == "wrong-pin" {
+                asked(
+                    &mut window,
+                    security_keys::Asked::TypePin(Secret::of("0000")),
+                );
+                asked(&mut window, security_keys::Asked::EnterPin);
+            }
+
+            let pixels = window.pictured(&renderer).unwrap();
+            let path = Path::new(INTO).join(format!("{look}-settings-security-keys-{state}.png"));
 
             write_a_png(&pixels, File::create(path).unwrap()).unwrap();
         }

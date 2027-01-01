@@ -29,6 +29,7 @@ yescrypt.workspace = true
 
 [dev-dependencies]
 rustix.workspace = true
+vde-status = { workspace = true, features = ["stand-in"] }
 
 [build-dependencies]
 vde-words-build.workspace = true
