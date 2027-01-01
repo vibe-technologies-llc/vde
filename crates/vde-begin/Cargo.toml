@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+vde-kin.workspace = true
 zbus.workspace = true
 
 [lints]

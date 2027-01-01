@@ -35,6 +35,17 @@ impl Kept {
 }
 
 impl Wire {
+    pub fn can_keep_in_the_clipboard(&self) -> Result<bool> {
+        let (globals, _) = Globals::offered::<Kept>(&self.connection)
+            .map_err(|source| Error::NoRegistry { source })?;
+
+        Ok(globals.contents().with_list(|offers| {
+            offers
+                .iter()
+                .any(|offer| offer.interface == ExtDataControlManagerV1::interface().name)
+        }))
+    }
+
     pub fn keep_in_the_clipboard(&self, kinds: Vec<(String, Vec<u8>)>) -> Result<()> {
         let (globals, mut queue) = Globals::offered::<Kept>(&self.connection)
             .map_err(|source| Error::NoRegistry { source })?;

@@ -77,7 +77,7 @@ impl App for Cover {
                         screen.y + down * screen.height,
                     );
 
-                    loupe::draw(screen, on, &picture, pixel, pointer);
+                    loupe::draw(screen, on, (&picture, pixel), pointer, pixel);
                 }
 
                 draw_a_hint(screen, on, words::click_a_colour());

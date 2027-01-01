@@ -26,6 +26,9 @@ pub const CONSOLES: RangeInclusive<u32> = 7..=12;
 pub const SCREEN: &str = "vde-greeter.service";
 const BEGINS: &str = "systemd-run";
 const PASSWORD: &str = "vde-password.service";
+const HOLDS_NO_KEYS_IN_A_CORE: &str = "LimitCORE=0";
+const WITHOUT_THE_POWERS_OF_THE_LOGIN: [&str; 3] =
+    ["setpriv", "--ambient-caps=-all", "--inh-caps=-all"];
 const BLANK: &str = "\x1b[?25l\x1b[H\x1b[2J\x1b[3J";
 const BLANKS_ITS_CONSOLE: &str = r"printf '\033[?25l\033[H\033[2J\033[3J' 2>/dev/null >&0";
 
@@ -40,29 +43,41 @@ struct Asked {
     console: u32,
     person: String,
     rules: &'static str,
+    bounds: &'static [&'static str],
     environment: Vec<(&'static str, String)>,
     command: Vec<OsString>,
 }
 
 impl Asked {
     fn screen(person: &'static str, session: &Path, last: Option<&str>, console: u32) -> Self {
+        const WHAT_THE_COMPOSITOR_AND_THE_LOGIN_HAVE: &str =
+            "CapabilityBoundingSet=CAP_SYS_NICE CAP_WAKE_ALARM";
+
+        let begins = [
+            "/bin/sh",
+            "-c",
+            &format!(r#"{BLANKS_ITS_CONSOLE}; exec "$0" "$@""#),
+        ]
+        .into_iter()
+        .chain(WITHOUT_THE_POWERS_OF_THE_LOGIN)
+        .map(OsString::from)
+        .chain([session.into(), "--greeter".into()])
+        .collect();
         let looks_like = last.map(|last| (LOOKS_LIKE, last.to_owned()));
         let mut asked = Self {
             unit: SCREEN.to_owned(),
             console,
             person: person.to_owned(),
             rules: "vde-greeter",
+            bounds: &[
+                WHAT_THE_COMPOSITOR_AND_THE_LOGIN_HAVE,
+                HOLDS_NO_KEYS_IN_A_CORE,
+            ],
             environment: vec![
                 ("XDG_SESSION_CLASS", "greeter".to_owned()),
                 ("XDG_SESSION_TYPE", "wayland".to_owned()),
             ],
-            command: vec![
-                "/bin/sh".into(),
-                "-c".into(),
-                format!(r#"{BLANKS_ITS_CONSOLE}; exec "$0" "$@""#).into(),
-                session.into(),
-                "--greeter".into(),
-            ],
+            command: begins,
         };
 
         asked.environment.extend(looks_like);
@@ -82,6 +97,7 @@ impl Asked {
             console,
             person: person.name.clone(),
             rules: "vde-login",
+            bounds: &[],
             environment: vec![
                 ("XDG_SESSION_CLASS", "user".to_owned()),
                 ("XDG_SESSION_TYPE", kind.to_owned()),
@@ -130,7 +146,13 @@ impl Asked {
         .to_vec();
 
         arguments.push(format!("--unit={}", self.unit).into());
-        arguments.extend(rules.map(|rule| format!("--property={rule}").into()));
+        arguments.extend(
+            rules
+                .iter()
+                .map(String::as_str)
+                .chain(self.bounds.iter().copied())
+                .map(|rule| format!("--property={rule}").into()),
+        );
         arguments.extend(
             seat.iter()
                 .chain(&self.environment)
@@ -354,6 +376,7 @@ fn changes_the_password_of(name: &str) -> Vec<String> {
         format!("--property=User={name}"),
         "--property=WorkingDirectory=/".to_owned(),
         format!("--property=RuntimeMaxSec={LASTS_AT_MOST}"),
+        format!("--property={HOLDS_NO_KEYS_IN_A_CORE}"),
         "--".to_owned(),
         "/usr/bin/passwd".to_owned(),
     ])
@@ -365,8 +388,6 @@ fn begun_by(shell: &Path, found: &Found, console: u32) -> Vec<OsString> {
         "ash", "bash", "dash", "fish", "ksh", "mksh", "nu", "sh", "zsh",
     ];
     const WITH_THE_PROGRAMS_OF_THE_SYSTEM: &str = r#"[ -r /etc/profile ] && . /etc/profile; case ":$PATH:" in *:/usr/bin:*) ;; *) export PATH="/usr/local/bin:/usr/bin${PATH:+:$PATH}" ;; esac; exec "$0" "$@""#;
-    const WITHOUT_THE_POWERS_OF_THE_LOGIN: [&str; 3] =
-        ["setpriv", "--ambient-caps=-all", "--inh-caps=-all"];
 
     let knows_a_login = shell
         .file_name()
@@ -534,7 +555,12 @@ mod tests {
     fn a_password_is_changed_by_the_program_of_the_system_run_as_its_person_and_heard_over_pipes() {
         let asked = changes_the_password_of("ada");
 
-        for argument in ["--pipe", "--wait", "--property=User=ada"] {
+        for argument in [
+            "--pipe",
+            "--wait",
+            "--property=User=ada",
+            "--property=LimitCORE=0",
+        ] {
             assert!(asked.iter().any(|known| known == argument), "{argument}");
         }
 
@@ -620,6 +646,33 @@ mod tests {
         assert!(has(&asked, "--setenv=XDG_SESSION_CLASS=greeter"));
         assert!(has(&asked, "--setenv=VDE_LOOKS_LIKE=nora"));
         assert!(has(&asked, "--greeter"));
+    }
+
+    #[test]
+    fn the_login_screen_can_gain_no_more_than_its_compositor_needs_and_leaves_no_core() {
+        let session = Path::new("/usr/lib/vde/vde-session");
+        let screen = Asked::screen("vde-greeter", session, None, 7);
+        let desktop = Asked::session(&person("/bin/sh"), &plasma(false), true, 7);
+
+        for bound in [
+            "--property=CapabilityBoundingSet=CAP_SYS_NICE CAP_WAKE_ALARM",
+            "--property=LimitCORE=0",
+        ] {
+            assert!(has(&screen, bound), "{bound}");
+            assert!(!has(&desktop, bound), "{bound}");
+        }
+
+        let tells = Asked::screen("vde-greeter", Path::new("/bin/echo"), None, 7);
+        let told = Command::new(&tells.command[0])
+            .args(&tells.command[1..])
+            .output()
+            .unwrap();
+
+        assert_eq!(
+            screen.command[3..6],
+            ["setpriv", "--ambient-caps=-all", "--inh-caps=-all"]
+        );
+        assert!(told.stdout.ends_with(b"--greeter\n"));
     }
 
     #[test]

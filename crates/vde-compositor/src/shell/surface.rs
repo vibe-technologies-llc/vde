@@ -259,6 +259,49 @@ pub fn is_as_before<T: PartialEq>(said: Option<&T>, before: &T) -> bool {
 }
 
 impl Change {
+    pub fn says_nothing(&self) -> bool {
+        let Self {
+            attached: None,
+            damage,
+            scale: None,
+            turned: None,
+            source: None,
+            destination: None,
+            geometry: None,
+            callbacks,
+            feedbacks,
+            stack: None,
+            places,
+            touched: None,
+            opaque: None,
+            moved: Point { x: 0, y: 0 },
+            acquire: None,
+            release: None,
+            sets_a_beat: false,
+            follows_a_beat: false,
+            not_before: None,
+            content: None,
+            haste: None,
+            opacity: None,
+            blurring: None,
+            colours: None,
+            alpha: None,
+            coded: None,
+            chroma: None,
+            icon: None,
+            serial: None,
+            miniatures: None,
+        } = self
+        else {
+            return false;
+        };
+
+        *damage == Damage::default()
+            && callbacks.is_empty()
+            && feedbacks.is_empty()
+            && places.is_empty()
+    }
+
     pub fn said_over(&self, before: Said) -> Said {
         Said {
             alpha: self.alpha.unwrap_or(before.alpha),

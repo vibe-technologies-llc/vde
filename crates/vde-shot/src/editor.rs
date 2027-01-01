@@ -4,6 +4,7 @@ use std::{
     rc::Rc,
     sync::Arc,
     thread,
+    time::Duration,
 };
 
 use vde_core::{Chord, Key, Modifiers, Picture, Rect, Rgb, Size};
@@ -24,7 +25,7 @@ use crate::{
     board::Board,
     drawing::{Drawing, Opened},
     error::{Error, Result},
-    kept,
+    kept::{self, Copied},
     marks::{At, Tool},
     outline::{self, Scene},
     placing, steering,
@@ -50,6 +51,7 @@ pub enum Message {
     Undo,
     Redo,
     Copy,
+    CopyAsAWindow(Arc<[u8]>),
     Copied(Option<Arc<Error>>),
     Dropped(Arc<Error>),
     Save,
@@ -234,6 +236,8 @@ impl Editor {
     }
 
     fn copy(&mut self, desk: &mut Desk<Message>) {
+        const UNTIL_THE_HISTORY_HAS_IT: Duration = Duration::from_millis(500);
+
         self.drawing.settle();
 
         let Some(board) = &self.drawing.board else {
@@ -244,8 +248,14 @@ impl Editor {
 
         self.copies += 1;
 
-        thread::spawn(move || match kept::held(&flat.pixels()) {
-            Ok(holder) => {
+        thread::spawn(move || match kept::copied(&flat.pixels()) {
+            Ok(Copied::ByTheWindow(png)) => {
+                post.send(Message::CopyAsAWindow(png));
+                thread::sleep(UNTIL_THE_HISTORY_HAS_IT);
+                post.send(Message::Copied(None));
+            }
+
+            Ok(Copied::Held(holder)) => {
                 post.send(Message::Copied(None));
 
                 if let Err(error) = kept::waited_for(holder) {
@@ -669,6 +679,7 @@ impl App for Editor {
             Message::Undo => self.drawing.undo(),
             Message::Redo => self.drawing.redo(),
             Message::Copy => self.copy(desk),
+            Message::CopyAsAWindow(png) => desk.copy_a_picture(png),
 
             Message::Copied(failed) => {
                 self.copies = self.copies.saturating_sub(1);
@@ -1081,6 +1092,7 @@ mod tests {
         assert_eq!(editor.closing(), Closing::Now);
 
         editor.copies = 1;
+        told(&mut editor, [Message::CopyAsAWindow([7].as_slice().into())]);
 
         assert_eq!(editor.closing(), Closing::OnceDone);
 

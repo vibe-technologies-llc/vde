@@ -207,8 +207,10 @@ impl<M: Clone> Pen<'_, '_, M> {
         let lay_on = self.lies_on;
         let ground_ends_at = if is_on_a_ground {
             Some(rect.right())
-        } else {
+        } else if area.ground == Ground::Clear {
             self.ground_ends_at
+        } else {
+            None
         };
         let outer_end = std::mem::replace(&mut self.ground_ends_at, ground_ends_at);
 
@@ -241,7 +243,7 @@ const fn is_a_ground_to_lie_on(ground: Ground) -> bool {
 fn rounds_what_it_holds<M>(element: &Element<M>) -> bool {
     matches!(
         element.bare(),
-        Element::Several(Way::Across | Way::Fitted, _)
+        Element::Several(Way::Across | Way::Fitted | Way::Apart(_), _)
     )
 }
 
@@ -266,7 +268,7 @@ fn beside_a_last_button<M>(
     match element.bare() {
         Element::Button(_) => Some(0.0),
         Element::Area(area) => (area.ground == Ground::Button).then_some(0.0),
-        Element::Several(Way::Across, all) => of_the_last(all, true),
+        Element::Several(Way::Across | Way::Apart(_), all) => of_the_last(all, true),
         Element::Several(Way::Down | Way::Beside, all) => of_the_last(all, false),
 
         Element::Around(room, inner) if room.after == 0.0 => {

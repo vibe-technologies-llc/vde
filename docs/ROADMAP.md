@@ -34,11 +34,6 @@ the settings say so. For one in a sandbox it is a wall.
 
 - [S] Permissions seen to work with a panel, a dock and an automation tool of others, and which of them are so bound to a program that it is no use without them that they are
   asked for in one go.
-- [S] A program run by an interpreter is named by what its own words say, which it can change. Named by what the kernel knows instead, where there is a way.
-- [S] A program chosen under Security whose desktop file starts a script that hands on in another way than `exec` of a whole path is named as the script, and so
-  what is said of it does not hold; it is then listed again under its own name once it asks.
-- [S] `vde-shot`: the window that marks a picture, opened from Files or another program, counts as an ordinary program, so it cannot copy where the clipboard at any time is
-  offered to nobody. It could copy as any window does, if the toolkit let a program copy a picture.
 - [S] `vendor/wayland-backend` given up for the published one once that hears each program for a share as well (issue 994 of `wayland-rs`).
 - [S] The keyring: a program that nobody was asked about yet reads the names and attributes of all entries, as `libsecret` loads them before it asks to
   unlock. One that is refused still learns that an entry is there while all is locked, and from the answer when it keeps one of the same attributes.
@@ -48,7 +43,6 @@ the settings say so. For one in a sandbox it is a wall.
 - [S] Memory of the keyring is kept out of swap, and what a `plain` session sends is wiped in the buffers of D-Bus.
 - [S] Whether the keyring asks at all is kept in its sealed file and not in the settings, which any program with the home folder can write.
 - [S] The person is told where another program answers for `org.freedesktop.secrets`, which only the log says now, and a program that asks to open the keyring again and again after "Not now" has to wait.
-- [S] What the parts of the shell, the greeter and the services are started with is cut to what each needs, in their systemd units.
 
 ## 3. A window
 

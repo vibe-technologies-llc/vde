@@ -3164,6 +3164,7 @@ dependencies = [
 name = "vde-begin"
 version = "0.1.0"
 dependencies = [
+ "vde-kin",
  "zbus",
 ]
 

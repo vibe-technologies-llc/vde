@@ -6,9 +6,9 @@ use crate::{part::colour_at, placing};
 pub fn draw(
     screen: Rect,
     on: &mut Sketch<'_>,
-    picture: &Picture,
-    (x, y): (i32, i32),
+    (picture, (x, y)): (&Picture, (i32, i32)),
     pointer: (f32, f32),
+    place: (i32, i32),
 ) {
     const REACH: i32 = 8;
     const SIDE: f32 = 8.0;
@@ -119,7 +119,7 @@ pub fn draw(
     );
     on.left(
         place_row,
-        &format!("{x}, {y}"),
+        &format!("{}, {}", place.0, place.1),
         Ink::of(wear.faint, wear.ground).small(),
     );
     on.entered();

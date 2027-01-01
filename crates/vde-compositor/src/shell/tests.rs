@@ -17,6 +17,7 @@ mod filling;
 mod following;
 mod frames;
 mod full_desk;
+mod games;
 mod gamma;
 mod gestures;
 mod heads;

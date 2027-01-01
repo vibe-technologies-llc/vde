@@ -8,9 +8,16 @@ use std::{
 
 use rustix::{fs::OFlags, process::getuid};
 
+use crate::{
+    begun::script_noted_for,
+    wrapper::{HandsOn, Word, handed_on_by, words_in},
+};
+
 pub const FLATPAK: &str = "flatpak:";
 pub const APP_IMAGE: &str = "appimage:";
 pub const SCRIPT: &str = "script:";
+const SHEBANG: &[u8] = b"#!";
+const MOST_READ_OF_A_SCRIPT: u64 = 64 * 1024;
 const MOUNTS: &str = "mounts:";
 const PROCESS: &str = "process:";
 
@@ -18,6 +25,12 @@ enum Short {
     HoldsTheCode,
     TakesTheNext,
     StandsAlone,
+}
+
+enum Told {
+    Script(String),
+    Code,
+    Nothing,
 }
 
 pub fn of_a_process(process: u32) -> Option<String> {
@@ -28,10 +41,7 @@ pub fn of_a_process(process: u32) -> Option<String> {
         let program = fs::read_link(format!("/proc/{process}/exe")).ok()?;
 
         if let Some(interpreter) = interpreter_in(&program) {
-            let words = fs::read(format!("/proc/{process}/cmdline")).ok()?;
-            let folder = fs::read_link(format!("/proc/{process}/cwd")).ok()?;
-
-            script_in(interpreter, &String::from_utf8_lossy(&words), &folder)
+            script_run_by(interpreter, process, script_noted_for(process))
         } else {
             Some(named(&program))
         }
@@ -45,7 +55,7 @@ pub fn lasting_name_of(process: u32) -> Option<String> {
         told_plainly(Path::new(&format!("/proc/{process}/root/.flatpak-info")))
             .is_some_and(|about| is_told_by_flatpak_too(&about, &runtime_folder()))
     } else {
-        sandbox_of(process).is_none()
+        sandbox_of(process).is_none() && (!name.starts_with(SCRIPT) || says_it_runs(process, &name))
     };
 
     is_lasting.then_some(name)
@@ -70,6 +80,35 @@ fn is_told_by_flatpak_too(about: &str, runtime_folder: &Path) -> bool {
     told_plainly(&kept)
         .and_then(|kept| flatpak_in(&kept))
         .is_some_and(|kept| Some(kept) == flatpak_in(about))
+}
+
+fn says_it_runs(process: u32, script: &str) -> bool {
+    fs::read_link(format!("/proc/{process}/exe"))
+        .ok()
+        .and_then(|program| script_run_by(interpreter_in(&program)?, process, None))
+        .is_some_and(|said| said == script)
+}
+
+fn script_run_by(interpreter: &str, process: u32, noted: Option<String>) -> Option<String> {
+    let words = fs::read(format!("/proc/{process}/cmdline")).ok()?;
+    let words = String::from_utf8_lossy(&words);
+    let folder = fs::read_link(format!("/proc/{process}/cwd")).ok()?;
+
+    match told_in(interpreter, &words, &folder) {
+        Told::Script(said) => noted.or(Some(said)),
+        Told::Nothing if has_another_title(&words) => noted,
+        Told::Code | Told::Nothing => None,
+    }
+}
+
+fn has_another_title(words: &str) -> bool {
+    const IS_A_LOGIN: char = '-';
+
+    words
+        .split('\0')
+        .next()
+        .map(|title| title.trim_start_matches(IS_A_LOGIN))
+        .is_some_and(|title| !title.is_empty() && !is_an_interpreter(Path::new(title)))
 }
 
 pub fn sandbox_of(process: u32) -> Option<String> {
@@ -109,22 +148,76 @@ fn told_plainly(path: &Path) -> Option<String> {
 }
 
 pub fn of_a_command(command: &str, folders: &[PathBuf]) -> Option<String> {
-    let mut words = command
-        .split_whitespace()
-        .map(|word| word.trim_matches(['"', '\'']))
-        .skip_while(|word| word.contains('=') || *word == "env" || word.ends_with("/env"));
+    of_what_is_begun(&words_in(command), folders, 0)
+}
 
-    let first = words.next()?;
+pub(crate) fn of_the_words(words: &[&str], folders: &[PathBuf]) -> Option<String> {
+    let words: Vec<Word> = words.iter().map(|word| Word::said(word)).collect();
+
+    of_what_is_begun(&words, folders, 0)
+}
+
+fn of_what_is_begun(words: &[Word], folders: &[PathBuf], followed: u8) -> Option<String> {
+    const STANDS_FOR_A_FILE: char = '%';
+
+    let words: Vec<&str> = without_env(words)
+        .iter()
+        .take_while(|word| word.is_known && !word.text.starts_with(STANDS_FOR_A_FILE))
+        .map(|word| word.text.as_str())
+        .collect();
+    let (first, rest) = words.split_first()?;
 
     if Path::new(first).file_name()? == "flatpak" {
-        return words
-            .skip_while(|word| *word != "run")
+        return rest
+            .iter()
+            .skip_while(|word| **word != "run")
             .skip(1)
             .find(|word| !word.starts_with('-'))
             .map(|id| format!("{FLATPAK}{id}"));
     }
 
-    of_a_file(&found(first, folders)?, folders, 0)
+    let program = found(first, folders)?;
+    let interpreter = fs::canonicalize(&program)
+        .ok()
+        .and_then(|program| interpreter_in(&program));
+
+    match interpreter {
+        Some(interpreter) if !head_of(&program)?.starts_with(SHEBANG) => {
+            script_in(interpreter, &words.join("\0"), Path::new(""))
+                .filter(|name| name.starts_with(&format!("{SCRIPT}/")))
+        }
+
+        _ => of_a_file(&program, folders, followed),
+    }
+}
+
+fn without_env(words: &[Word]) -> &[Word] {
+    const TAKE_THE_NEXT: [&str; 4] = ["-u", "--unset", "-C", "--chdir"];
+
+    let mut left = words;
+
+    while let Some((first, rest)) = left.split_first() {
+        let is_env = Path::new(&first.text)
+            .file_name()
+            .is_some_and(|name| name == "env");
+
+        if !is_env && !first.is_an_assignment() {
+            break;
+        }
+
+        left = rest;
+
+        while let Some((option, after)) = left
+            .split_first()
+            .filter(|(option, _)| is_env && option.text.starts_with('-'))
+        {
+            let takes_the_next = TAKE_THE_NEXT.contains(&option.text.as_str());
+
+            left = after.get(usize::from(takes_the_next)..).unwrap_or_default();
+        }
+    }
+
+    left
 }
 
 fn found(word: &str, folders: &[PathBuf]) -> Option<PathBuf> {
@@ -136,35 +229,44 @@ fn found(word: &str, folders: &[PathBuf]) -> Option<PathBuf> {
 
     if word.starts_with('/') {
         Some(PathBuf::from(word)).filter(runs)
+    } else if word.contains('/') {
+        None
     } else {
         folders.iter().map(|folder| folder.join(word)).find(runs)
     }
 }
 
-fn of_a_file(path: &Path, folders: &[PathBuf], followed: u8) -> Option<String> {
-    const MOST_READ: u64 = 16 * 1024;
-    const MOST_FOLLOWED: u8 = 3;
-
+fn head_of(path: &Path) -> Option<Vec<u8>> {
     let mut head = Vec::new();
 
     File::open(path)
         .ok()?
-        .take(MOST_READ)
+        .take(MOST_READ_OF_A_SCRIPT)
         .read_to_end(&mut head)
         .ok()?;
+    Some(head)
+}
 
-    let Some(script) = head.strip_prefix(b"#!") else {
+fn of_a_file(path: &Path, folders: &[PathBuf], followed: u8) -> Option<String> {
+    const MOST_FOLLOWED: u8 = 3;
+
+    let head = head_of(path)?;
+
+    let Some(script) = head.strip_prefix(SHEBANG) else {
         return Some(named(&fs::canonicalize(path).ok()?));
     };
+    let is_whole = (head.len() as u64) < MOST_READ_OF_A_SCRIPT;
     let script = String::from_utf8_lossy(script);
-    let mut lines = script.lines();
 
-    let shebang = lines.next()?;
+    let (shebang, text) = script.split_once('\n').unwrap_or((&script, ""));
     let mut runner = shebang.split_whitespace();
 
     let interpreter = runner.next()?;
     let interpreter = match Path::new(interpreter).file_name()? {
-        name if name == "env" => found(runner.find(|word| !word.starts_with('-'))?, folders)?,
+        name if name == "env" => found(
+            runner.find(|word| !word.starts_with('-') && !word.contains('='))?,
+            folders,
+        )?,
         _ => PathBuf::from(interpreter),
     };
 
@@ -172,19 +274,34 @@ fn of_a_file(path: &Path, folders: &[PathBuf], followed: u8) -> Option<String> {
         return None;
     }
 
-    let handed_on = lines
-        .rev()
-        .map(str::trim)
-        .find(|line| !line.is_empty() && !line.starts_with('#'))
-        .and_then(|line| line.strip_prefix("exec "))
-        .and_then(|rest| rest.split_whitespace().next())
-        .map(|word| word.trim_matches(['"', '\'']))
-        .filter(|word| word.starts_with('/'))
-        .and_then(|word| found(word, folders));
+    let next = (is_whole && is_a_shell(&interpreter) && followed < MOST_FOLLOWED)
+        .then(|| of_what_it_hands_on_to(text, path, folders, followed + 1))
+        .flatten();
 
-    match handed_on {
-        Some(next) if followed < MOST_FOLLOWED => of_a_file(&next, folders, followed + 1),
-        _ => Some(format!("{SCRIPT}{}", path.display())),
+    next.or_else(|| Some(format!("{SCRIPT}{}", whole(path).display())))
+}
+
+fn of_what_it_hands_on_to(
+    text: &str,
+    script: &Path,
+    folders: &[PathBuf],
+    followed: u8,
+) -> Option<String> {
+    let of = |words: &Vec<Word>| of_what_is_begun(words, folders, followed);
+
+    match handed_on_by(text, script) {
+        HandsOn::Nowhere => None,
+        HandsOn::AtItsEnd(words) => of(&words),
+
+        HandsOn::OnTheWay(ways) => {
+            let (first, others) = ways.split_first()?;
+            let name = of(first)?;
+
+            others
+                .iter()
+                .all(|words| of(words).as_ref() == Some(&name))
+                .then_some(name)
+        }
     }
 }
 
@@ -222,7 +339,7 @@ fn is_where_the_portal_is_installed(program: &Path) -> bool {
         && (is_of_a_package || FOLDERS.iter().any(|known| folder == Path::new(known)))
 }
 
-fn is_in_our_mounts(told: &Path) -> bool {
+pub(crate) fn is_in_our_mounts(told: &Path) -> bool {
     mounts_of(told)
         .is_ok_and(|theirs| mounts_of(Path::new("/proc/self")).is_ok_and(|ours| ours == theirs))
 }
@@ -297,14 +414,32 @@ fn interpreter_in(program: &Path) -> Option<&'static str> {
     ];
 
     let name = named(program);
-    let name = name.rsplit('/').next().unwrap_or_default();
-    let name = name
-        .trim_end_matches(|letter: char| letter.is_ascii_digit() || matches!(letter, '.' | '-'));
+    let name = without_its_version(&name);
 
     INTERPRETERS.into_iter().find(|known| *known == name)
 }
 
+fn is_a_shell(program: &Path) -> bool {
+    const SHELLS: [&str; 7] = ["bash", "dash", "fish", "ksh", "mksh", "sh", "zsh"];
+
+    SHELLS.contains(&without_its_version(&named(program)))
+}
+
+fn without_its_version(name: &str) -> &str {
+    name.rsplit('/')
+        .next()
+        .unwrap_or_default()
+        .trim_end_matches(|letter: char| letter.is_ascii_digit() || matches!(letter, '.' | '-'))
+}
+
 fn script_in(interpreter: &str, words: &str, folder: &Path) -> Option<String> {
+    match told_in(interpreter, words, folder) {
+        Told::Script(script) => Some(script),
+        Told::Code | Told::Nothing => None,
+    }
+}
+
+fn told_in(interpreter: &str, words: &str, folder: &Path) -> Told {
     const TAKE_THE_NEXT: [&str; 9] = [
         "-I",
         "-W",
@@ -324,15 +459,15 @@ fn script_in(interpreter: &str, words: &str, folder: &Path) -> Option<String> {
 
     while let Some(word) = words.next() {
         if HAVE_NO_FILE.contains(&word) {
-            return None;
+            return Told::Code;
         }
 
         if !word.starts_with('-') {
-            return Some(format!("{SCRIPT}{}", whole(&folder.join(word)).display()));
+            return Told::Script(format!("{SCRIPT}{}", whole(&folder.join(word)).display()));
         }
 
         let takes_the_next = match short_in(interpreter, word) {
-            Some(Short::HoldsTheCode) => return None,
+            Some(Short::HoldsTheCode) => return Told::Code,
             Some(Short::TakesTheNext) => true,
             Some(Short::StandsAlone) => false,
             None => TAKE_THE_NEXT.contains(&word),
@@ -343,7 +478,7 @@ fn script_in(interpreter: &str, words: &str, folder: &Path) -> Option<String> {
         }
     }
 
-    None
+    Told::Nothing
 }
 
 fn short_in(interpreter: &str, word: &str) -> Option<Short> {
@@ -394,7 +529,7 @@ fn short_in(interpreter: &str, word: &str) -> Option<Short> {
     Some(Short::StandsAlone)
 }
 
-fn whole(path: &Path) -> PathBuf {
+pub(crate) fn whole(path: &Path) -> PathBuf {
     let mut whole = PathBuf::new();
 
     for part in path.components() {
@@ -416,8 +551,11 @@ fn whole(path: &Path) -> PathBuf {
 mod tests {
     use std::{
         fs,
-        io::Read as _,
-        os::unix::fs::{PermissionsExt, symlink},
+        io::{Read, Write},
+        os::unix::{
+            fs::{PermissionsExt, symlink},
+            process::CommandExt,
+        },
         path::Path,
         process::{Child, Command, Stdio},
         thread,
@@ -429,7 +567,7 @@ mod tests {
     use super::{
         flatpak_in, is_an_interpreter, is_in_our_mounts, is_the_portal, is_told_by_flatpak_too,
         is_where_the_portal_is_installed, lasting_name_of, mounts_of, named, of_a_command,
-        of_a_process, sandbox_of, script_in, told_plainly,
+        of_a_process, sandbox_of, says_it_runs, script_in, script_run_by, told_plainly,
     };
 
     fn once_it_runs(mut child: Child, program: &str) -> Child {
@@ -712,6 +850,172 @@ mod tests {
         assert_eq!(named("no-such-program"), None);
 
         fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_program_whose_wrapper_hands_on_in_another_way_than_exec_of_a_whole_path_is_named_as_it_runs()
+     {
+        let folder = std::env::temp_dir().join(format!("vde-kin-wrappers-{}", std::process::id()));
+        let inner = folder.join("lib");
+        let written = |path: &Path, said: &[u8]| {
+            fs::write(path, said).unwrap();
+            fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+            path.display().to_string()
+        };
+
+        fs::create_dir_all(&inner).unwrap();
+
+        let folder = fs::canonicalize(folder).unwrap();
+        let inner = folder.join("lib");
+        let binary = written(&inner.join("tool"), b"\x7fELF");
+        let other = written(&inner.join("other"), b"\x7fELF");
+        let script = written(&inner.join("main.py"), b"#!/usr/bin/env python3\nprint()\n");
+
+        written(&folder.join("python3"), b"\x7fELF");
+        written(&folder.join("named"), b"\x7fELF");
+
+        let folders = [folder.clone()];
+        let wrapper = |said: &str| {
+            let path = written(
+                &folder.join("wrapper"),
+                format!("#!/bin/sh\n{said}\n").as_bytes(),
+            );
+
+            (of_a_command(&format!("{path} %U"), &folders), path)
+        };
+
+        for (said, name) in [
+            (
+                "HERE=\"$(dirname \"$(readlink -f \"$0\")\")\"\nexec \"$HERE/lib/tool\" \"$@\""
+                    .to_owned(),
+                binary.clone(),
+            ),
+            (format!("exec env A=1 {binary} \"$@\""), binary.clone()),
+            (
+                format!("L={}\n${{L}}/tool \"$@\"", inner.display()),
+                binary.clone(),
+            ),
+            (
+                format!("if true; then\n exec {binary} -a\nelse\n exec {binary}\nfi"),
+                binary.clone(),
+            ),
+            (
+                "exec named \"$@\"".to_owned(),
+                folder.join("named").display().to_string(),
+            ),
+            (
+                format!("exec python3 {script} \"$@\""),
+                format!("script:{script}"),
+            ),
+            (
+                format!("python3 -u {script} \"$@\""),
+                format!("script:{script}"),
+            ),
+        ] {
+            assert_eq!(wrapper(&said).0, Some(name), "{said}");
+        }
+
+        for said in [
+            format!("if true; then\n exec {binary}\nelse\n exec {other}\nfi"),
+            "exec \"$SOMEWHERE/tool\" \"$@\"".to_owned(),
+            "exec python3 -m tool \"$@\"".to_owned(),
+            format!("exec python3 -Ic 'import tool' {script} \"$@\""),
+        ] {
+            let (name, path) = wrapper(&said);
+
+            assert_eq!(name, Some(format!("script:{path}")), "{said}");
+        }
+
+        assert_eq!(
+            of_a_command(&format!("python3 {script} %U"), &folders),
+            Some(format!("script:{script}"))
+        );
+        assert_eq!(of_a_command("python3 -m tool", &folders), None);
+
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    fn told_by_a_shell_that_runs<T>(
+        words: &[&str],
+        title: &str,
+        told: impl Fn(&dyn Fn(Option<&str>) -> Option<String>, u32) -> T,
+    ) -> T {
+        let shell = fs::canonicalize("/usr/bin/bash").unwrap();
+        let mut child = Command::new(shell)
+            .arg0(title)
+            .args(words)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut begun = [0; 6];
+
+        child
+            .stdin
+            .as_mut()
+            .unwrap()
+            .write_all(b"echo begun\n")
+            .unwrap();
+        child
+            .stdout
+            .as_mut()
+            .unwrap()
+            .read_exact(&mut begun)
+            .unwrap();
+
+        let id = child.id();
+        let told = told(
+            &|noted| script_run_by("bash", id, noted.map(str::to_owned)),
+            id,
+        );
+
+        child.kill().unwrap();
+        child.wait().unwrap();
+        told
+    }
+
+    #[test]
+    fn what_was_noted_as_a_script_began_goes_before_what_it_says_it_is() {
+        const NOTED: &str = "script:/usr/bin/tool";
+
+        let folder = std::env::temp_dir().join(format!("vde-kin-says-{}", std::process::id()));
+        let script = folder.join("says");
+
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(&script, "echo begun\nread answer\nread more\n").unwrap();
+
+        let path = script.to_str().unwrap();
+        let said = format!("script:{path}");
+
+        told_by_a_shell_that_runs(&[path], "bash", |name, process| {
+            assert_eq!(name(Some(NOTED)).as_deref(), Some(NOTED));
+            assert_eq!(name(None).as_ref(), Some(&said));
+            assert!(says_it_runs(process, &said));
+            assert!(!says_it_runs(process, NOTED));
+        });
+
+        fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn a_note_gives_no_name_to_code_in_words_and_a_title_of_its_own_gives_no_lasting_one() {
+        const NOTED: &str = "script:/usr/bin/tool";
+        const CODE: &str = "read first; echo begun; read answer";
+
+        for title in ["bash", "tool: at work"] {
+            told_by_a_shell_that_runs(&["-c", CODE], title, |name, _| {
+                assert_eq!(name(Some(NOTED)), None, "{title}");
+            });
+        }
+
+        told_by_a_shell_that_runs(&[], "bash", |name, _| {
+            assert_eq!(name(Some(NOTED)), None);
+        });
+        told_by_a_shell_that_runs(&[], "tool: at work", |name, process| {
+            assert_eq!(name(Some(NOTED)).as_deref(), Some(NOTED));
+            assert_eq!(name(None), None);
+            assert!(!says_it_runs(process, NOTED));
+        });
     }
 
     #[test]

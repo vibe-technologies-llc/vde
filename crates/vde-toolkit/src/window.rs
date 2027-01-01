@@ -1216,6 +1216,7 @@ impl<A: App> Window<A> {
             match wish {
                 Wish::Copy(text) => self.wire.copy(Clipboard::Clipboard, &text),
                 Wish::CopySecret(secret) => self.wire.copy_a_secret(&secret),
+                Wish::CopyAPicture(png) => self.wire.copy_a_picture(png),
                 Wish::TakeBackTheSecret => self.wire.takes_back_the_secret(),
                 Wish::Close => self.ended = Some(Ended::ByItself),
                 Wish::Move => self.wire.start_moving(),

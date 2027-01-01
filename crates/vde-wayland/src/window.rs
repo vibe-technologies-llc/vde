@@ -2,7 +2,10 @@ use std::{
     io,
     os::{fd::BorrowedFd, unix::net::UnixStream},
     path::PathBuf,
-    sync::mpsc::{Receiver, channel},
+    sync::{
+        Arc,
+        mpsc::{Receiver, channel},
+    },
     time::{Duration, Instant},
 };
 
@@ -1194,6 +1197,14 @@ impl Window {
             self.state
                 .clerk
                 .copy(&self.data_manager, Given::of_a_secret(secret), serial);
+        }
+    }
+
+    pub fn copy_a_picture(&mut self, png: Arc<[u8]>) {
+        if let Some(serial) = self.state.pressed.any() {
+            self.state
+                .clerk
+                .copy(&self.data_manager, Given::of_a_picture(png), serial);
         }
     }
 

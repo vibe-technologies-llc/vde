@@ -14,6 +14,7 @@ pub(crate) const FILES_AND_WHY: &str = "x-special/gnome-copied-files";
 pub(crate) const SECRET: &str = "x-kde-passwordManagerHint";
 pub(crate) const ARE_CUT: &str = "application/x-kde-cutselection";
 pub(crate) const MADE_WHEN_ASKED: &str = "application/x-vde-made-when-asked";
+const PICTURE: &str = "image/png";
 pub(crate) const TEXT: [&str; 5] = [
     "text/plain;charset=utf-8",
     "UTF8_STRING",
@@ -32,6 +33,7 @@ pub struct Files {
 pub(crate) enum Said {
     Open(Arc<str>),
     Secret(Arc<Secret>),
+    Bytes(Arc<[u8]>),
 }
 
 pub(crate) struct LazyFiles {
@@ -83,13 +85,17 @@ impl Said {
         match self {
             Self::Open(text) => text,
             Self::Secret(secret) => secret.reveal(),
+            Self::Bytes(_) => "",
         }
     }
 }
 
 impl transfer::Bytes for Said {
     fn as_bytes(&self) -> &[u8] {
-        self.reveal().as_bytes()
+        match self {
+            Self::Bytes(bytes) => bytes,
+            Self::Open(_) | Self::Secret(_) => self.reveal().as_bytes(),
+        }
     }
 }
 
@@ -115,6 +121,15 @@ impl Given {
             kinds: of_text(&text).chain([mark]).collect(),
             text,
             files: None,
+            lazy: None,
+        }
+    }
+
+    pub fn of_a_picture(png: Arc<[u8]>) -> Self {
+        Self {
+            text: Said::Open(Arc::from("")),
+            files: None,
+            kinds: vec![(PICTURE.to_owned(), Said::Bytes(png))],
             lazy: None,
         }
     }
@@ -208,8 +223,18 @@ mod tests {
 
     use vde_core::Secret;
 
-    use super::{ARE_CUT, FILES, FILES_AND_WHY, Files, Given, SECRET, TEXT};
-    use crate::transfer::{Bounds, patience_for};
+    use super::{ARE_CUT, FILES, FILES_AND_WHY, Files, Given, PICTURE, SECRET, TEXT};
+    use crate::transfer::{Bounds, Bytes, patience_for};
+
+    #[test]
+    fn a_picture_is_given_byte_for_byte_and_as_nothing_else() {
+        let png = [0x89, b'P', b'N', b'G', 0, 0xff];
+        let given = Given::of_a_picture(png.as_slice().into());
+
+        assert_eq!(given.said_as(PICTURE).unwrap().as_bytes(), png);
+        assert!(given.said_as("text/plain").is_none());
+        assert!(!given.is_a_secret());
+    }
 
     #[test]
     fn a_secret_is_given_as_text_with_the_mark_that_keeps_it_out_of_the_history() {

@@ -823,8 +823,10 @@ impl Shell {
 
         placed.retain(|placed| {
             !placed.is_a_miniature
-                && placed.piece != Piece::Shade
-                && self.window_of(placed.surface) == Some(window)
+                && !matches!(placed.piece, Piece::Shade | Piece::Shadow)
+                && self
+                    .window_of(placed.surface)
+                    .is_some_and(|known| self.desktop.is_of_the_family_of(known, window))
         });
         placed
     }
@@ -1170,6 +1172,10 @@ impl Shell {
     fn commit(&mut self, id: SurfaceId) {
         const MOST_THAT_WAIT: usize = 1024;
 
+        if self.is_told_nothing_by_the_x_server(id) {
+            return;
+        }
+
         let number = self.next_number();
         let Some(surface) = self.surfaces.get_mut(&id) else {
             return;
@@ -1202,6 +1208,14 @@ impl Shell {
         if waits_too_long {
             self.cut_off(&raw, "too many of its pictures wait");
         }
+    }
+
+    fn is_told_nothing_by_the_x_server(&self, id: SurfaceId) -> bool {
+        self.surfaces.get(&id).is_some_and(|surface| {
+            surface.stack == [id]
+                && surface.pending.says_nothing()
+                && self.x11.is_of_the_server(&surface.raw)
+        })
     }
 
     fn let_through(&mut self, id: SurfaceId) {

@@ -1355,11 +1355,19 @@ fn copying_by_key_or_menu_entry_names_the_press_on_the_popup_not_release_or_focu
     sync_pair(&mut window, &mut popup);
 
     window.copy(Clipboard::Clipboard, "by finger");
+    window.copy_a_picture([0x89, b'P', b'N', b'G'].as_slice().into());
     sync_pair(&mut window, &mut popup);
 
     assert_eq!(
         desk.on(|server| server.selections.clone()),
-        [(true, 21), (true, 31), (true, 31), (false, 31), (true, 41)]
+        [
+            (true, 21),
+            (true, 31),
+            (true, 31),
+            (false, 31),
+            (true, 41),
+            (true, 41)
+        ]
     );
     assert_eq!(
         desk.on(|server| server.primary_selections.clone()),

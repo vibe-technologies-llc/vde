@@ -1,3 +1,4 @@
+mod alone;
 mod asking;
 mod bar;
 mod board;
@@ -11,6 +12,8 @@ mod loupe;
 mod marks;
 mod outline;
 mod part;
+#[cfg(test)]
+mod pictures;
 mod placing;
 mod pointer;
 mod screens;
@@ -24,7 +27,7 @@ mod waiting;
 mod words;
 
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeSet, HashMap},
     env,
     ffi::{OsStr, OsString},
     io::{self, Read},
@@ -39,7 +42,7 @@ use std::{
 };
 
 use parking_lot::Mutex;
-use vde_core::{Picture, Pixels, Rect, address_of, scaled};
+use vde_core::{Picture, Pixels, Point, Rect, address_of, scaled};
 use vde_toolkit::{
     config::{Afterwards, Films, Pictures, Settings},
     reached, run_on_each_screen,
@@ -48,6 +51,7 @@ use vde_toolkit::{
 use vde_work::Asked as AskedAlong;
 
 use crate::{
+    alone::Awaited,
     cover::Cover,
     error::{Error, Result},
     filmed::Filmed,
@@ -319,19 +323,36 @@ fn done() -> Result<()> {
         return filmed::begins(&what, &films, seen.as_deref());
     }
 
-    let pixels = match take.marked {
-        Some(marked) => {
+    let in_the_frame = || kept::solid_where_anything_is(&screens.picture(take.area, &captured));
+
+    let pixels = match (take.alone, take.marked) {
+        (Some(alone), marked) => {
+            let drawn = marked.map(|marked| marked.pixels());
+
+            alone.taken(
+                take.has_the_pointer,
+                drawn.as_ref().map(|drawn| (take.area, drawn)),
+            )
+        }
+
+        (None, Some(marked)) => {
             let drawn = marked.pixels();
             let size = screens.size_of(take.area);
 
-            if drawn.size == size {
+            let drawn = if drawn.size == size {
                 drawn
             } else {
                 scaled(&drawn, size)
+            };
+
+            if drawn.is_opaque() {
+                drawn
+            } else {
+                pointer::laid_over(&in_the_frame(), &drawn, Point::default())
             }
         }
 
-        None => screens.picture(take.area, &captured),
+        (None, None) => in_the_frame(),
     };
 
     keep(&pixels, take.how, &pictures, starter)
@@ -339,6 +360,7 @@ fn done() -> Result<()> {
 
 fn all_shown(wish: Wish, shows_the_pointer: bool, seen: &[SeenWindow]) -> Result<Vec<Shown>> {
     let wire = reached()?;
+    let awaited = matches!(wish, Wish::APart | Wish::AFilm).then(|| alone::taken_of(seen));
     let taken = if wish == Wish::AColour {
         TakenApart {
             screens: wire.pictures_of_the_screens(false)?,
@@ -358,18 +380,23 @@ fn all_shown(wish: Wish, shows_the_pointer: bool, seen: &[SeenWindow]) -> Result
         PointerApart::NotTold => (taken.screens, Vec::new()),
     };
 
+    let mut alone = awaited.map_or_else(HashMap::new, Awaited::taken);
+
     Ok(screens
         .into_iter()
-        .map(|taken| Shown {
-            windows: windows_on(&taken, seen),
-            picture: taken.pixels.clone().into(),
-            pointed: pointed
+        .map(|taken| {
+            let pointed = pointed
                 .iter()
-                .find(|pointed| pointed.screen == taken.screen)
-                .map(|pointed| {
+                .find(|pointed| pointed.screen == taken.screen);
+
+            Shown {
+                windows: windows_on(&taken, seen, &mut alone, pointed),
+                picture: taken.pixels.clone().into(),
+                pointed: pointed.map(|pointed| {
                     pointer::laid_over(&taken.pixels, &pointed.pixels, pointed.origin).into()
                 }),
-            taken,
+                taken,
+            }
         })
         .collect())
 }
@@ -529,6 +556,7 @@ fn at_once(
             within.size.height,
         ),
         window: None,
+        alone: None,
         marked: None,
         has_the_pointer,
         how: How::AsUsual,

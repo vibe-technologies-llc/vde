@@ -4,6 +4,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+use vde_kin::{SCOPE_OF_VDE, told_apart_by};
 use zbus::{Connection, OwnedObjectPath, Variant, block_on};
 
 type Properties = Vec<(&'static str, Variant<'static>)>;
@@ -13,7 +14,8 @@ pub fn moved_into_one_of(id: &str) -> zbus::Result<()> {
     let since = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default();
-    let scope = named(id, &format!("{process:x}{:08x}", since.subsec_nanos()));
+
+    let scope = named(id, &told_apart_by(process, since.subsec_nanos()));
 
     block_on(asked_for(&scope, id, process))?;
     wait_until_it_is_in(&scope);
@@ -87,7 +89,7 @@ fn named(id: &str, by_chance: &str) -> String {
         }
     }
 
-    format!("app-VDE-{escaped}-{by_chance}.scope")
+    format!("{SCOPE_OF_VDE}{escaped}-{by_chance}.scope")
 }
 
 #[cfg(test)]

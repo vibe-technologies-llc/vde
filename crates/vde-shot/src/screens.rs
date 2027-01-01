@@ -148,6 +148,10 @@ impl Screens {
         self.placed[screen].area
     }
 
+    pub fn on_the_desk(&self, screen: usize, pixels: Rect) -> Rect {
+        self.placed[screen].desk_of(pixels)
+    }
+
     pub fn whole(&self) -> Size {
         Size {
             width: self

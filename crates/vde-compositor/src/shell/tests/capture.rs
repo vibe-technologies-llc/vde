@@ -461,6 +461,43 @@ fn a_window_is_listed_and_captured_alone_wherever_it_lies() {
 }
 
 #[test]
+fn a_window_is_captured_with_its_dialog_and_without_what_else_lies_over_it() {
+    let mut desk = Desk::new();
+
+    let mut program = desk.enter();
+
+    let pane = program.opened(&mut desk, 300, 200);
+    let dialog = program.pane();
+
+    dialog.toplevel.set_parent(Some(&pane.toplevel));
+    desk.talk(&mut program);
+    program.show(&dialog, 100, 80);
+    desk.talk(&mut program);
+
+    let _over = program.opened(&mut desk, 300, 200);
+
+    let windows: Vec<_> = desk
+        .shell
+        .desktop
+        .lowest_first()
+        .map(|window| window.id)
+        .collect();
+    let [below, asking, _] = windows[..] else {
+        panic!("{windows:?}");
+    };
+    let sizes = |window| -> Vec<(i32, i32)> {
+        desk.shell
+            .placed_of(Subject::Window(window))
+            .iter()
+            .map(|placed| (placed.area.size.width, placed.area.size.height))
+            .collect()
+    };
+
+    assert_eq!(sizes(below), [(300, 200), (100, 80)]);
+    assert_eq!(sizes(asking), [(100, 80)]);
+}
+
+#[test]
 fn an_older_program_captures_a_part_of_the_screen() {
     let mut desk = Desk::new();
 

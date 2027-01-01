@@ -237,11 +237,16 @@ pub fn picture_of(what: &ToCast) -> Result<Option<Pixels>> {
     memory.set_len(pixels.bytes.len() as u64).map_err(waiting)?;
     cast.heard.news.clear();
 
+    let depth = match what {
+        ToCast::Screen(_) => Depth::Eight,
+        ToCast::Window(_) => Depth::EightSeeThrough,
+    };
+
     let sheet = cast.sheet(
         memory.as_fd(),
         size,
         size.width * Pixels::BYTES_OF_ONE as i32,
-        Depth::Eight,
+        depth,
     );
 
     cast.take(&sheet)?;
@@ -263,8 +268,10 @@ pub fn picture_of(what: &ToCast) -> Result<Option<Pixels>> {
         .read_exact_at(&mut pixels.bytes, 0)
         .map_err(waiting)?;
 
-    for [.., alpha] in pixels.bytes.as_chunks_mut::<4>().0 {
-        *alpha = u8::MAX;
+    if depth == Depth::Eight {
+        for [.., alpha] in pixels.bytes.as_chunks_mut::<4>().0 {
+            *alpha = u8::MAX;
+        }
     }
 
     Ok(Some(pixels))

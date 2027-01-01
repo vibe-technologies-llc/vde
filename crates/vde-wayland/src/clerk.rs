@@ -412,7 +412,7 @@ impl Clerk {
         let desk = &self.office.lock().desk;
 
         if let Some(given) = desk.copied.get(&clipboard) {
-            return Some(given.text.reveal().to_owned());
+            return Some(given.text.reveal().to_owned()).filter(|text| !text.is_empty());
         }
 
         let (offer, offered) = desk.offers.get(&clipboard)?;

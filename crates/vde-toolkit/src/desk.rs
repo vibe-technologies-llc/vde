@@ -37,6 +37,7 @@ pub enum Wish {
     CarryText(String),
     Paste,
     CopySecret(Secret),
+    CopyAPicture(Arc<[u8]>),
     TakeBackTheSecret,
     CopyPrimary(String),
     PastePrimary,
@@ -332,6 +333,10 @@ impl<M> Desk<M> {
 
     pub fn copy_a_secret(&mut self, secret: Secret) {
         self.wishes.push(Wish::CopySecret(secret));
+    }
+
+    pub fn copy_a_picture(&mut self, png: Arc<[u8]>) {
+        self.wishes.push(Wish::CopyAPicture(png));
     }
 
     pub fn take_back_the_secret(&mut self) {

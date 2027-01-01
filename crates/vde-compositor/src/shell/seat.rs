@@ -549,6 +549,8 @@ impl Shell {
             exactly_at: [x, y],
             look: if self.seat.is_hidden || self.is_sent_elsewhere() {
                 Look::Nothing
+            } else if self.is_hidden_by_who_may_not_lock_it() {
+                Look::ARROW
             } else {
                 self.seat.look
             },
@@ -660,8 +662,7 @@ impl Shell {
         }
 
         self.write_where_it_is_typed();
-        self.bring_the_pointer_back_to_who_locks_it();
-        self.hold_the_pointer();
+        self.give_the_pointer_to_who_has_the_keys();
         self.paste_where_it_is_typed();
         self.focus_the_pads();
         self.heed_the_gates_of_remotes();
@@ -1168,6 +1169,7 @@ impl Shell {
         }
 
         if is_pressed {
+            self.ask_the_x_server_no_longer();
             self.stop_switching(true);
 
             if self.seat.buttons.is_empty()
@@ -1241,6 +1243,8 @@ impl Shell {
             } else {
                 self.look_below_the_pointer(time);
             }
+
+            self.give_the_pointer_to_who_locks_it();
         }
     }
 
@@ -1661,7 +1665,7 @@ impl Shell {
     }
 
     pub(super) fn place_within(&self, surface: Option<SurfaceId>) -> (f64, f64) {
-        self.place_on(surface, self.seat.place.unwrap_or_default())
+        self.place_on(surface, self.place_told_to(surface))
     }
 
     fn place_within_what_was_found(

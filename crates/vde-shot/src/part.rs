@@ -1,7 +1,9 @@
-use std::ops::Deref;
+use std::{collections::HashMap, ops::Deref};
 
 use vde_core::{Pixels, Rect, Size};
-use vde_toolkit::wayland::{SeenWindow, Taken};
+use vde_toolkit::wayland::{PointedOn, SeenWindow, Taken};
+
+use crate::alone::Alone;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Share {
@@ -17,6 +19,7 @@ pub struct Lit {
     pub program: String,
     pub identifier: String,
     pub is_active: bool,
+    pub alone: Option<Alone>,
 }
 
 impl Share {
@@ -44,8 +47,14 @@ impl Share {
     }
 }
 
-pub fn windows_on(taken: &Taken, seen: &[SeenWindow]) -> Vec<Lit> {
+pub fn windows_on(
+    taken: &Taken,
+    seen: &[SeenWindow],
+    alone: &mut HashMap<String, Pixels>,
+    pointed: Option<&PointedOn>,
+) -> Vec<Lit> {
     let size = taken.pixels.size;
+    let pointer = pointed.map(|pointed| (&pointed.pixels, pointed.origin));
     let share = |at: i32, length: i32| (at as f32 / length.max(1) as f32).clamp(0.0, 1.0);
 
     seen.iter()
@@ -63,6 +72,9 @@ pub fn windows_on(taken: &Taken, seen: &[SeenWindow]) -> Vec<Lit> {
                 program: window.program.clone(),
                 identifier: window.identifier.clone(),
                 is_active: window.is_active,
+                alone: alone
+                    .remove(&window.identifier)
+                    .map(|pixels| Alone::of(pixels, area.origin, pointer)),
             }
         })
         .filter(|Lit { share, .. }| share.right > share.left && share.bottom > share.top)

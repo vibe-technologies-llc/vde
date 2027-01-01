@@ -179,6 +179,14 @@ only parts are dragged. Of covers that one program lays over several screens and
 pressed last has them, and before any press the one under the pointer (`one_in_use_beside`), so a key is meant for the screen that
 is looked at. The whole screen that a key takes is the one the pointer is on.
 
+**A window that is clicked is taken at once and alone.** With the screens, `vde-shot` takes every window of which a part is seen
+by itself (`alone.rs`, `picture_of`), over the pass it already holds: a thread each, so that all fall into about the same picture of the
+compositor, and no more than half a second is waited for them once the screens are there. Such a picture has what is covered or off the screen, the
+window's own menus and dialogs as far as they lie within its edges, and no shadow. Its round corners are clear in PNG and WebP and
+white in JPEG. While a window is pointed at it is drawn whole in its place, dark below where it is see-through, so what is lit is what is taken. A click
+with Shift marks it instead: then it lies above the others on the board, and what is drawn goes onto its own picture. A click marks while a film is
+to be made, and the keys frame what the screen showed. A window whose picture did not come is cut out of the screen.
+
 **What is dragged over stays until it is taken.** `Taker` lies over every screen with the picture that was taken, and
 all of them change one `Selection`. The frame can be moved and sized by its handles or the arrows, Shift sizing and Ctrl going ten at once. An arrow begins
 one where there is none, a moved one leaps over where no screen is, and the page keys go through the windows. A mark is put down by M, shaped by the same
@@ -1026,6 +1034,7 @@ Between the two stands `vde-begin`, which asks the systemd of the person for a s
 (`app-VDE-<application>-….scope`) and then becomes the program, so nothing of it stays. By that scope portals know who asks, lists of
 processes put together what belongs together, and what the kernel or systemd ends for want of memory is that application alone. The scope
 ends with the session. Without systemd, or if it does not answer within half a second, the program starts all the same.
+Where a script is begun, its name is noted on the scope as an attribute the kernel keeps (`user.vde.script`), before the program runs (`begun.rs` in `vde-kin`).
 
 **Keys go to one program**, that of the highest window, and to nobody while another console is shown. What was
 copied is offered to that program alone, and only it can copy. Its text goes from one program to the other
@@ -2004,6 +2013,9 @@ up which are still there, their icons and their dates for the start screen and "
   report, and the compositor alone decides what it means.
 - **What natural scrolling turns round says so.** `vde-input` turns it round and hands that on with it, and programs hear it by
   `axis_relative_direction` of `wl_seat` 9, so that a slider can still go the way the hand does.
+- **A lock is as good as the keys** (`pointers.rs`). Whoever is typed into and asks to lock the pointer has it, from another screen and from below a card that lies over it too, and it comes to the
+  middle of the window if it was not in it. Without the keys the lock rests, be it for a menu, all windows from above or another window, and the pointer is an arrow over a program that hides it.
+  Nothing is remembered: a game that let go of its lock meanwhile leaves the pointer alone. What is heard of the hand is sent to programs at once and not after the frame that may be drawn in the same turn.
 - **A mouse goes as far as the hand** unless the settings ask for one that goes farther with haste. A program that
   asks for relative movement is told both, so a game reads the hand and not the curve. Programs outside a sandbox may
   also steer the pointer over `wlr-virtual-pointer-v1` while the session is unlocked, and buttons they held are let go
@@ -2082,6 +2094,10 @@ a session without such programs pays for a socket.
 - **The arrow is ours.** An X server on its own shows no pointer where a program chose none, so `vde-x11` gives its root window the arrow of the theme.
   A program that draws its pointer with Xlib takes its size from `XCURSOR_SIZE`, which knows nothing of the density. So `vde-x11` hears of each pointer that is shown by its
   name (XFixes) and, where it is smaller than the theme has it for this density, exchanges all of that name for the larger one (`pointers.rs`).
+- **A game asks for the pointer before it is pointed at, and the X server only then knows whether it hides it.** A grab becomes a confinement, and a lock once the
+  pointer is in the window and not shown. So where a window that has just got the keys is confined while the pointer is elsewhere, the X server is told for 50 ms that the pointer is in
+  it (`ask_the_x_server_whether_it_locks`). The pointer on the screen stays where it is unless a lock comes of it: a game that is played has it back, and one that shows a menu leaves it.
+  With each movement of a pointer it locked the X server says where its own is and commits nothing else, which is passed over, neither drawn, filmed nor put behind a picture that waits for the card.
 - **A menu below the pointer is entered a moment after the button.** The X server passes on a new place of the pointer before a button it was told of
   earlier, and GTK takes a menu entered twice for one the person chose from. So where the button was let go over X11, what lies below is looked at
   20 ms later, or as soon as the pointer moves.
@@ -2642,8 +2658,14 @@ The EDID, the colour conversions and the frame clock are VDE's own.
 ## Security
 
 - `vde-dm` alone is root, and draws nothing. The greeter that does is unprivileged and only asks. Its unit takes from `vde-dm` all
-  rights but reading the passwords, owning its socket and writing to the audit, and all folders but its own. It may still ask systemd to begin
-  anything, so this bounds its mistakes and not somebody who took it over.
+  rights but reading the passwords, owning its socket and writing to the audit, all folders but its own, and all devices but the consoles it blanks, as root owns the
+  drives even without a right. It may still ask systemd to begin anything, so this bounds its mistakes and not somebody who took it over. `/proc` stays open to it, as it
+  looks there for who speaks to it.
+- **The login screen can gain nothing by a program that runs as root**: its unit leaves it `CAP_SYS_NICE`, which the compositor's file gives, and `CAP_WAKE_ALARM`, which
+  `pam_systemd` gives and `setpriv` takes away before anything of it runs. Neither it nor the change of a password leaves a core with what was typed. logind moves it into the
+  scope of its session, so rules for a whole unit, such as devices and addresses, would not reach it, and only what a process hands on is set.
+- **The parts of the shell have no units of their own.** They have to be children of the session in the same mounts to be known as its parts, and most of them
+  start programs of the person, which would inherit what was taken, as `sudo` under `NoNewPrivileges`.
 - **Only the password is checked by PAM's helper**: `unix_chkpwd` is PAM's helper and not PAM. What an administrator put into the `auth` part of PAM, such as a
   second factor or `pam_faillock`, is not asked, neither at the login screen nor by the lock. Whether the account may log in at all is, by systemd.
   That is meant so: libpam is C. A finger is asked of `fprintd` by VDE itself, see [A finger](#a-finger-in-place-of-the-password).
@@ -2716,7 +2738,10 @@ control-windows = false
 
 - *Who it is* (`naming.rs` in `vde-kin`) is asked once, when it connects: a Flatpak by its name, what runs in another
   sandbox by what `security-context-v1` told of it, an AppImage by its file, a script by its own path and not by what runs
-  it, everything else by `/proc/<pid>/exe`. A command given to an interpreter in words has no name and cannot be allowed.
+  it, everything else by `/proc/<pid>/exe`. The path of a script is what `vde-begin` noted on its scope, and only for the first process in it, whose number the
+  scope bears in its name. So a script that gives itself another title keeps its name. What was noted counts only for a program in the mounts of who asks, and never for one
+  whose words hold code. The name the keyring keeps by (`lasting_name_of`) is stricter: what was noted and what the script says must be the same, or it has none. One begun elsewhere, as from a terminal, is named by its own words, as the
+  kernel keeps nothing else of it. A command given to an interpreter in words has no name and cannot be allowed.
 - *What it was refused by name it never sees*: the global is hidden from it for as long as it is connected, so that it does
   without, as it would on a desktop that has none. What nobody decided yet is shown, answered with nothing, and told
   to `vde-portal` over `vde_captures_v1`, once.
@@ -2735,7 +2760,10 @@ control-windows = false
   what is usual.
 
 **What was said and used is shown and changed under Security.** A program is chosen there before it ever runs and given or refused each power; it is named
-from its desktop file as `naming.rs` will name it once it runs, following a wrapper script that ends in `exec` of a whole path. The compositor tells
+from its desktop file as `naming.rs` will name it once it runs, following the script of a shell to what it hands on to (`wrapper.rs`): by `exec` or as its last
+command with the arguments it was given, through `env`, to an interpreter and its script, by a name on the path, and by variables and the script's own folder where the
+script sets them plainly. A script with several ways on is followed only if all lead to the same program, and what cannot be known before it runs is not guessed: such a
+script is named itself, and a program that is no script and begun by it has a name of its own once it asks. The compositor tells
 `vde-portal` when a program was given a power (`used`), and the portal keeps the time beside that of the last look at the screen. Camera, microphone,
 location, hanging up a wallpaper and running without a window are decided by `xdg-desktop-portal`, which keeps them in its `PermissionStore`, read and written
 from Settings (`vde-status`, `permissions.rs`). It tells nobody when they were used. Of the microphone the panel knows it, as it hears who records
@@ -2783,7 +2811,8 @@ passes of its own for no more than it was let in to: `vde-shot` sees everything 
 
 **Nothing that lost its parent becomes a part or a helper.** `vde-session` takes no orphans in, even where what started
 it did, and what is started for the person is made an orphan on purpose. `vde-shot` therefore becomes the keeper of
-its clipboard where a part began it, and stays until that has been let in where nobody did.
+its clipboard where a part began it, and stays until that has been let in where nobody did. The window that marks a picture, opened from Files or another program,
+is an ordinary program: where it is not offered the clipboard at any time, it copies as any window does (`copy_a_picture` of the toolkit).
 
 **A change holds at once.** Each switchable protocol has a global of its own for programs, one for sandboxes and one for
 VDE, which never goes. What is refused is announced as removed, and what is allowed again as new. A removed global is

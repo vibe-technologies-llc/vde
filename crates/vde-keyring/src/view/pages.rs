@@ -456,14 +456,19 @@ fn secret_line(app: &Keyring, held: Held<'_>) -> View {
             true,
         ),
     ];
-    let inner = if is_stacked(app.width) {
-        stacked(vec![words, gap(6.0), Element::answers(buttons)])
+    let (inner, above_and_below) = if is_stacked(app.width) {
+        let inner = stacked(vec![words, gap(6.0), Element::answers(buttons)]);
+
+        (inner, BESIDE_A_ROW - AROUND_A_WELL)
     } else {
-        Element::row(std::iter::once(words).chain(buttons).collect())
+        let inner = Element::row(std::iter::once(words).chain(buttons).collect());
+
+        (inner, 4.0)
     };
+
     let well = Area {
         ground: Ground::Well,
-        around: (BESIDE_A_ROW - AROUND_A_WELL, 4.0),
+        around: (BESIDE_A_ROW - AROUND_A_WELL, above_and_below),
         least: 44.0,
         ..Area::of("secret-well", inner)
     };

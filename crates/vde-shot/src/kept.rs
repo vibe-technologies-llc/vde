@@ -10,6 +10,7 @@ use std::{
     path::{Path, PathBuf},
     pin::Pin,
     process::{self, Child, Command, Stdio},
+    sync::Arc,
     task::Poll,
     thread,
     time::{Duration, SystemTime},
@@ -55,6 +56,12 @@ pub struct Note<'a> {
 pub struct Noted {
     pub number: u32,
     pub by: Option<String>,
+}
+
+#[derive(Debug)]
+pub enum Copied {
+    Held(Child),
+    ByTheWindow(Arc<[u8]>),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -205,17 +212,11 @@ fn written(pixels: &Pixels, folder: &Path, name: &str, format: Format) -> Result
 
     match format {
         Format::Png => {
-            vde_picture::write_a_png(&solid_where_anything_is(pixels), BufWriter::new(file))
-                .map_err(not_kept(&path))?;
+            vde_picture::write_a_png(pixels, BufWriter::new(file)).map_err(not_kept(&path))?;
         }
 
-        Format::WebP => {
-            file.write_all(&format.encoded(&solid_where_anything_is(pixels))?)
-                .map_err(not_kept(&path))?;
-        }
-
-        Format::Jpeg => {
-            file.write_all(&format.encoded(&pixels.made_opaque())?)
+        Format::WebP | Format::Jpeg => {
+            file.write_all(&encoded(pixels, format)?)
                 .map_err(not_kept(&path))?;
         }
     }
@@ -223,7 +224,7 @@ fn written(pixels: &Pixels, folder: &Path, name: &str, format: Format) -> Result
     Ok(path)
 }
 
-fn solid_where_anything_is(pixels: &Pixels) -> Pixels {
+pub fn solid_where_anything_is(pixels: &Pixels) -> Pixels {
     let mut solid = pixels.copied();
 
     for [.., alpha] in solid.bytes.as_chunks_mut::<4>().0 {
@@ -233,6 +234,28 @@ fn solid_where_anything_is(pixels: &Pixels) -> Pixels {
     }
 
     solid
+}
+
+fn encoded(pixels: &Pixels, format: Format) -> Result<Vec<u8>> {
+    if format == Format::Jpeg && !pixels.is_opaque() {
+        Ok(format.encoded(&on_white(pixels))?)
+    } else {
+        Ok(format.encoded(pixels)?)
+    }
+}
+
+fn on_white(pixels: &Pixels) -> Pixels {
+    let mut laid = pixels.copied();
+
+    for pixel in laid.bytes.as_chunks_mut::<4>().0 {
+        let left = u8::MAX - pixel[3];
+
+        for part in pixel {
+            *part = part.saturating_add(left);
+        }
+    }
+
+    laid
 }
 
 pub fn unused(folder: &Path, stem: &str, ending: &str) -> PathBuf {
@@ -266,7 +289,7 @@ pub fn saved(pixels: &Pixels, chosen: &Path) -> Result<PathBuf> {
         (unused(folder, &name, Format::Png.ending()), Format::Png)
     };
 
-    written_over(&format.encoded(pixels)?, &path).map_err(|source| Error::NotKept {
+    written_over(&encoded(pixels, format)?, &path).map_err(|source| Error::NotKept {
         path: path.clone(),
         source,
     })?;
@@ -300,11 +323,20 @@ fn written_over(bytes: &[u8], path: &Path) -> io::Result<()> {
     written
 }
 
-pub fn held(pixels: &Pixels) -> Result<Child> {
-    let not_copied = |source| Error::NotCopied { source };
-    let mut bytes = Vec::new();
+pub fn copied(pixels: &Pixels) -> Result<Copied> {
+    let mut png = Vec::new();
 
-    vde_picture::write_a_png(pixels, &mut bytes).map_err(not_copied)?;
+    vde_picture::write_a_png(pixels, &mut png).map_err(|source| Error::NotCopied { source })?;
+
+    if vde_toolkit::reached()?.can_keep_in_the_clipboard()? {
+        held(&png).map(Copied::Held)
+    } else {
+        Ok(Copied::ByTheWindow(png.into()))
+    }
+}
+
+fn held(png: &[u8]) -> Result<Child> {
+    let not_copied = |source| Error::NotCopied { source };
 
     let mut holder = env::current_exe()
         .and_then(|program| {
@@ -316,7 +348,7 @@ pub fn held(pixels: &Pixels) -> Result<Child> {
         .map_err(not_copied)?;
 
     if let Some(mut into) = holder.stdin.take() {
-        into.write_all(&bytes).map_err(not_copied)?;
+        into.write_all(png).map_err(not_copied)?;
     }
 
     Ok(holder)
@@ -695,6 +727,34 @@ mod tests {
     }
 
     #[test]
+    fn what_is_half_seen_through_stays_so_and_is_laid_on_white_in_a_file_that_cannot_hold_that() {
+        let folder = env::temp_dir().join(format!("vde-shot-half-{}", process::id()));
+        let size = Size {
+            width: 8,
+            height: 8,
+        };
+        let pixels = Pixels {
+            size,
+            bytes: [0, 0, 64, 128].repeat(64),
+        };
+
+        for format in [Format::Png, Format::WebP] {
+            let path = written(&pixels, &folder, "a", format).unwrap();
+
+            assert_eq!(vde_picture::read(&path, 8).unwrap().bytes[3], 128);
+        }
+
+        let path = written(&pixels, &folder, "a", Format::Jpeg).unwrap();
+        let shown = vde_picture::read(&path, 8).unwrap();
+
+        for (part, wanted) in shown.bytes[..4].iter().zip([127, 127, 191, 255_u8]) {
+            assert!(part.abs_diff(wanted) <= 3, "{:?}", &shown.bytes[..4]);
+        }
+
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
     fn a_picture_is_saved_over_itself_and_never_over_one_that_was_not_named() {
         let folder = env::temp_dir().join(format!("vde-shot-saved-{}", process::id()));
         let mut pixels = Pixels::clear(Size {
@@ -733,13 +793,14 @@ mod tests {
         });
 
         pixels.bytes.fill(90);
+        pixels = pixels.made_opaque();
 
         for format in [Format::Png, Format::Jpeg, Format::WebP] {
             let path = written(&pixels, &folder, "a", format).unwrap();
             let shown = vde_picture::read(&path, 0).unwrap();
 
             assert_eq!(Format::of(&path), Some(format));
-            assert_eq!(shown, pixels.made_opaque());
+            assert_eq!(shown, pixels);
             assert!(can_be_written_over(&path));
             assert!(as_a_png(&path).unwrap().starts_with(b"\x89PNG"));
         }

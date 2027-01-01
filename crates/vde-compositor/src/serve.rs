@@ -1355,6 +1355,14 @@ impl Server {
     }
 
     fn steadied(&mut self, heard: Vec<(Duration, Input)>) -> Vec<(Duration, Input)> {
+        let is_steady = heard
+            .iter()
+            .all(|(_, input)| !matches!(input, Input::Key { .. } | Input::Button { .. }));
+
+        if is_steady {
+            return heard;
+        }
+
         let now = now();
         let mut steadied = Vec::with_capacity(heard.len());
 
@@ -1471,13 +1479,11 @@ impl Server {
     fn heed_the_inputs(&mut self, heard: Vec<(Duration, Input)>) -> Course {
         const A_STEP: f64 = 1.5;
 
-        if !heard.is_empty() {
+        let has_heard_something = !heard.is_empty();
+
+        if has_heard_something {
             self.wayland.shell.someone_touches_something(now());
         }
-
-        let holds_a_pen = heard
-            .iter()
-            .any(|(_, input)| matches!(input, Input::Pen(_) | Input::Pad(_)));
 
         for (at, input) in heard {
             let typed_on = self.screen_typed_on(input);
@@ -1722,7 +1728,7 @@ impl Server {
             self.measure_an_input(at, input, typed_on);
         }
 
-        if holds_a_pen {
+        if has_heard_something {
             self.wayland.answer();
         }
 

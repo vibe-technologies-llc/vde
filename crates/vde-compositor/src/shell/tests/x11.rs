@@ -76,10 +76,10 @@ enum OfADrag {
     LetGo,
 }
 
-struct Old {
-    desk: Desk,
+pub struct Old {
+    pub desk: Desk,
     part: Program,
-    server: Program,
+    pub server: Program,
     manager: VdeX11V1,
 }
 
@@ -200,7 +200,7 @@ impl Old {
         Self::on(desk)
     }
 
-    fn on(mut desk: Desk) -> Self {
+    pub fn on(mut desk: Desk) -> Self {
         let mut part = desk.let_in(Guest::Part);
 
         let manager: VdeX11V1 = part.global();
@@ -247,18 +247,18 @@ impl Old {
         surface
     }
 
-    fn shows(&self, surface: &WlSurface, width: i32, height: i32) {
+    pub fn shows(&self, surface: &WlSurface, width: i32, height: i32) {
         surface.attach(Some(&self.server.buffer(width, height)), 0, 0);
         surface.commit();
     }
 
-    fn talk(&mut self) {
+    pub fn talk(&mut self) {
         self.desk.talk(&mut self.part);
         self.desk.talk(&mut self.server);
         self.desk.talk(&mut self.part);
     }
 
-    fn opened(&mut self, lies: Rect, manners: Manner) -> (VdeX11WindowV1, WlSurface) {
+    pub fn opened(&mut self, lies: Rect, manners: Manner) -> (VdeX11WindowV1, WlSurface) {
         let window = self.told_of(SERIAL, lies, manners);
         let surface = self.drawn(SERIAL);
 

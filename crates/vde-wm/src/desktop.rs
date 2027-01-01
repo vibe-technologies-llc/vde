@@ -491,6 +491,10 @@ impl Desktop {
         self.elders(id).last().unwrap_or(id)
     }
 
+    pub fn is_of_the_family_of(&self, id: WindowId, elder: WindowId) -> bool {
+        self.elders(id).any(|known| known == elder)
+    }
+
     fn elders(&self, id: WindowId) -> impl Iterator<Item = WindowId> {
         std::iter::successors(Some(id), |id| self.window(*id)?.parent)
     }
