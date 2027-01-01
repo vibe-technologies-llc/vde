@@ -3148,7 +3148,7 @@ impl<M: Clone> Pen<'_, '_, M> {
                 (at, deed)
             }
 
-            Setting::Slider { number, slid } => {
+            Setting::Slider { number, slid, .. } => {
                 let style = Style {
                     is_slid: self.look.held == Some(who),
                     ..style
@@ -3295,8 +3295,8 @@ impl<M: Clone> Pen<'_, '_, M> {
             self.target(who, reached, deed, None);
         }
 
-        if let Setting::Slider { number, slid } = control {
-            self.draw_the_value_of_a_slider(name, number, slid, at);
+        if let Setting::Slider { of, number, slid } = control {
+            self.draw_the_value_of_a_slider((of, name), number, slid, at);
         }
     }
 

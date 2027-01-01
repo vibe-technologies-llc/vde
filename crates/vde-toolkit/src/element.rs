@@ -666,6 +666,7 @@ pub enum Setting<M> {
         chosen: Option<usize>,
     },
     Slider {
+        of: String,
         number: Number,
         slid: Turned<M, f64>,
     },
@@ -745,12 +746,12 @@ pub(crate) enum ShownField<'a, M> {
     Number { key: String, number: Number },
 }
 
-pub(crate) fn key_of_a_value(name: &str, number: &Number) -> String {
+pub(crate) fn key_of_a_value((of, name): (&str, &str), number: &Number) -> String {
     let Number {
         least, most, unit, ..
     } = number;
 
-    format!("value of {name} {least} {most} {unit}")
+    format!("value of {name} in {of} {least} {most} {unit}")
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1629,6 +1630,18 @@ impl<M> Element<M> {
         })
     }
 
+    pub(crate) fn told_apart_by(mut self, group: &str) -> Self {
+        if let Self::Setting {
+            control: Setting::Slider { of, .. },
+            ..
+        } = &mut self
+        {
+            group.clone_into(of);
+        }
+
+        self
+    }
+
     pub fn setting(
         name: impl Into<String>,
         about: impl Into<String>,
@@ -2066,10 +2079,10 @@ impl<M> Element<M> {
 
             Self::Setting {
                 name,
-                control: Setting::Slider { number, .. },
+                control: Setting::Slider { of, number, .. },
                 ..
             } => done(ShownField::Number {
-                key: key_of_a_value(name, number),
+                key: key_of_a_value((of, name), number),
                 number: *number,
             }),
 

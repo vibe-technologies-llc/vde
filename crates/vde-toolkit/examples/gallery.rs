@@ -759,6 +759,7 @@ impl App for Gallery {
             name: "Level".to_owned(),
             about: String::new(),
             control: Setting::Slider {
+                of: String::new(),
                 number: Number {
                     value: self.level,
                     least: 0.0,

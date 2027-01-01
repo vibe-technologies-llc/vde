@@ -1,4 +1,7 @@
-use std::time::{Duration, Instant};
+use std::{
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 use vde_aloud::{Act, Node, Role};
 use vde_core::{Key, Modifiers};
@@ -9,7 +12,7 @@ use super::{face, found, middle, point, press};
 use crate::{
     app::App,
     desk::Desk,
-    element::Element,
+    element::{Element, Setting},
     face::Face,
     page::{Deed, Field},
 };
@@ -222,4 +225,93 @@ fn a_spinner_is_told_with_its_amount_and_can_be_set() {
 
     assert_eq!(face.app.copies, 120.0);
     assert_eq!(written(&mut face), "120");
+}
+
+struct Speeds([f64; 2]);
+
+impl App for Speeds {
+    type Message = (usize, f64);
+
+    fn title(&self) -> String {
+        "Speeds".to_owned()
+    }
+
+    fn view(&self) -> Element<(usize, f64)> {
+        let speed = |which: usize, group: &str| {
+            let control = Setting::Slider {
+                of: String::new(),
+                number: Number {
+                    value: self.0[which],
+                    least: -1.0,
+                    most: 1.0,
+                    step: 0.01,
+                    unit: "%",
+                    is_whole: false,
+                    is_slid: true,
+                    is_said_at_the_end: false,
+                },
+                slid: Rc::new(move |value| (which, value)),
+            };
+
+            Element::setting("Pointer speed", "", control, None).told_apart_by(group)
+        };
+
+        Element::column(vec![speed(0, "Mouse"), speed(1, "Touchpad")])
+    }
+
+    fn update(&mut self, (which, value): (usize, f64), _: &mut Desk<(usize, f64)>) {
+        self.0[which] = value;
+    }
+}
+
+#[test]
+fn a_press_on_the_number_of_a_slider_chooses_it_whole_and_only_that_one_is_typed_over() {
+    let mut face = face(Speeds([0.0, 0.0]));
+    let now = Instant::now();
+
+    face.settle(now);
+
+    let second = face
+        .page
+        .targets
+        .iter()
+        .filter(|target| matches!(target.deed, Deed::Type { .. }))
+        .nth(1)
+        .unwrap()
+        .rect;
+
+    point(&mut face, middle(second));
+    face.point(
+        Pointed::Pressed {
+            button: PointerButton::Left,
+            at: 0,
+        },
+        now,
+    );
+    face.point(
+        Pointed::Released {
+            button: PointerButton::Left,
+        },
+        now,
+    );
+    face.settle(now);
+
+    let chosen = |face: &Face<Speeds>| {
+        face.fields
+            .values()
+            .filter_map(|field| match field {
+                Field::Plain(written) => written.selected_text().map(str::to_owned),
+                Field::Secret(_) => None,
+            })
+            .collect::<Vec<_>>()
+    };
+
+    assert_eq!(chosen(&face), ["0"]);
+
+    for letter in ['3', '5'] {
+        press(&mut face, Key::Letter(letter), Modifiers::NONE);
+        face.settle(now);
+    }
+
+    assert_eq!(face.app.0, [0.0, 0.35]);
 }

@@ -16,12 +16,34 @@ impl<A: App> Face<A> {
         let extends = self.keys_held.has(Modifiers::SHIFT);
         let had_the_keys = self.focused.replace(who) == Some(who);
 
+        if !had_the_keys && self.chooses_the_whole_number(who) {
+            self.holding = None;
+            return;
+        }
+
         self.holding = if had_the_keys && !extends && self.is_chosen_in_a_field(who, x) {
             Some(Holding::Lifted { who, from: (x, y) })
         } else {
             self.put_the_cursor(who, x, had_the_keys && extends);
             Some(Holding::Letters(who))
         };
+    }
+
+    fn chooses_the_whole_number(&mut self, who: u64) -> bool {
+        let Some(Deed::Type {
+            key,
+            typed: Typed::Number { .. },
+            ..
+        }) = self.deed(who)
+        else {
+            return false;
+        };
+
+        if let Some(Field::Plain(written)) = self.fields.get_mut(&key) {
+            written.select_all();
+        }
+
+        true
     }
 
     pub(super) fn offer_about_a_field(&mut self, who: u64, (x, y): (f32, f32)) {

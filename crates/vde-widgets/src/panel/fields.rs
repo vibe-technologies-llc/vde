@@ -147,6 +147,13 @@ impl Number {
         }
     }
 
+    pub fn unit_beside(&self) -> String {
+        with_unit("", self.unit)
+            .trim_end()
+            .trim_matches(char::is_control)
+            .to_owned()
+    }
+
     pub fn read(&self, written: &str) -> Option<f64> {
         let shown_unit = with_unit("", self.unit);
         let bare = written

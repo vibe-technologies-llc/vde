@@ -164,6 +164,7 @@ impl App for Sample {
             name: "Level".to_owned(),
             about: String::new(),
             control: Setting::Slider {
+                of: String::new(),
                 number: vde_widgets::Number {
                     value: self.level,
                     least: 0.0,
@@ -2764,6 +2765,7 @@ impl App for Garden {
                 name: "Volume".to_owned(),
                 about: String::new(),
                 control: Setting::Slider {
+                    of: String::new(),
                     number: vde_widgets::Number {
                         value: self.level,
                         least: 0.0,

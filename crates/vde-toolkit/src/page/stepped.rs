@@ -1,3 +1,4 @@
+use vde_core::Rgb;
 use vde_widgets::{
     Glider, Icon, Ink, Measure, Number, Rect, TextField, draw_field, mixed, named, track_of,
 };
@@ -10,6 +11,20 @@ use crate::{
 
 const SIGN: f32 = 28.0;
 const BESIDE_THE_VALUE: f32 = 8.0;
+
+struct TypedNumber {
+    written: TextField,
+    unit: String,
+}
+
+impl TypedNumber {
+    fn wide(&self, measure: &Measure) -> f32 {
+        const CARET: f32 = 2.0;
+
+        (measure.width_of(&self.written.text) + measure.width_of(&self.unit)).ceil()
+            + measure.of(CARET)
+    }
+}
 
 impl<M: Clone> Pen<'_, '_, M> {
     pub(super) fn draw_the_stepper(&mut self, stepper: &Stepper<M>, rect: Rect, who: u64) {
@@ -82,8 +97,6 @@ impl<M: Clone> Pen<'_, '_, M> {
     }
 
     fn draw_what_is_spun(&mut self, spinner: &Spinner<M>, at: Rect, who: u64) {
-        const CARET: f32 = 2.0;
-
         let wear = *self.on.wear;
         let radius = self.on.of(RADIUS);
         let lit = lit_on_a_control(self.on.wear);
@@ -92,20 +105,11 @@ impl<M: Clone> Pen<'_, '_, M> {
 
         let behind = if is_pointed { lit } else { wear.lifted };
 
-        let fallback;
-        let written = match self.look.fields.get(&spinner.key) {
-            Some(Field::Plain(written)) => written,
-
-            _ => {
-                fallback = TextField::with(&spinner.number.shown());
-                &fallback
-            }
-        };
-        let wide = self.on.measure.width_of(&written.text).ceil() + self.on.of(CARET);
-        let field = at.centered(wide.min(at.width), at.height);
+        let typed = self.number_typed(&spinner.key, &spinner.number, is_focused);
 
         self.on.glow(("spun", who), at, lit, radius, is_pointed);
-        draw_field(written, field, "", is_focused, behind, self.on);
+
+        let field = self.draw_the_number(&typed, at, is_focused, behind);
 
         let deed = Deed::Type {
             key: spinner.key.clone(),
@@ -121,34 +125,60 @@ impl<M: Clone> Pen<'_, '_, M> {
         self.target(who, at, deed, None);
     }
 
+    fn number_typed(&self, key: &str, number: &Number, is_focused: bool) -> TypedNumber {
+        match self.look.fields.get(key) {
+            Some(Field::Plain(written)) if is_focused => TypedNumber {
+                written: written.clone(),
+                unit: number.unit_beside(),
+            },
+
+            _ => TypedNumber {
+                written: TextField::with(&number.shown()),
+                unit: String::new(),
+            },
+        }
+    }
+
+    fn draw_the_number(
+        &mut self,
+        typed: &TypedNumber,
+        at: Rect,
+        is_focused: bool,
+        behind: Rgb,
+    ) -> Rect {
+        let wide = typed.wide(self.on.measure);
+        let whole = at.centered(wide.min(at.width), at.height);
+        let beside = self.on.measure.width_of(&typed.unit).ceil();
+        let unit = Ink::of(self.on.wear.faint, behind);
+
+        let field = Rect {
+            width: (whole.width - beside).max(0.0),
+            ..whole
+        };
+
+        draw_field(&typed.written, field, "", is_focused, behind, self.on);
+        self.on.right(whole, &typed.unit, unit);
+        field
+    }
+
     pub(super) fn draw_the_value_of_a_slider(
         &mut self,
-        name: &str,
+        (of, name): (&str, &str),
         number: &Number,
         said: &Turned<M, f64>,
         control: Rect,
     ) {
         const AROUND: f32 = 6.0;
-        const CARET: f32 = 2.0;
         const TALL: f32 = 26.0;
 
-        let key = key_of_a_value(name, number);
+        let key = key_of_a_value((of, name), number);
         let who = named(("typing", &key));
         let is_focused = self.look.focused == Some(who);
-        let fallback;
-
-        let written = match self.look.fields.get(&key) {
-            Some(Field::Plain(written)) if is_focused => written,
-
-            _ => {
-                fallback = TextField::with(&number.shown());
-                &fallback
-            }
-        };
-
         let wear = *self.on.wear;
         let radius = self.on.of(RADIUS);
-        let wide = self.on.measure.width_of(&written.text).ceil() + self.on.of(CARET);
+
+        let typed = self.number_typed(&key, number, is_focused);
+        let wide = typed.wide(self.on.measure);
         let most = control.right() - track_of(control, self.on.measure).right();
 
         let box_wide = (wide + 2.0 * self.on.of(AROUND)).min(most);
@@ -166,7 +196,6 @@ impl<M: Clone> Pen<'_, '_, M> {
         } else {
             self.behind
         };
-        let field = at.centered(wide.min(at.width), at.height);
 
         self.on.glow(
             ("value", who),
@@ -180,7 +209,7 @@ impl<M: Clone> Pen<'_, '_, M> {
             self.on.border(at, wear.accent, radius, self.on.thin());
         }
 
-        draw_field(written, field, "", is_focused, behind, self.on);
+        let field = self.draw_the_number(&typed, at, is_focused, behind);
 
         let deed = Deed::Type {
             key,
@@ -296,7 +325,7 @@ pub fn wide_of_a_spinner<M>(spinner: &Spinner<M>, measure: &Measure) -> f32 {
             .max(widest + 2.0 * measure.of(BESIDE_THE_VALUE))
 }
 
-fn lit_on_a_control(wear: &vde_theme::Wear) -> vde_core::Rgb {
+fn lit_on_a_control(wear: &vde_theme::Wear) -> Rgb {
     const POINTED: f32 = 0.09;
 
     mixed(wear.lifted, wear.text, POINTED)

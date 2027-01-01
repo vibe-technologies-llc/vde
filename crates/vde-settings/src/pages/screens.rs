@@ -1004,6 +1004,7 @@ fn brightness(light: &Light) -> Row {
             common::brightness(),
             "",
             Setting::Slider {
+                of: String::new(),
                 number: sound::number_of(light.share()),
                 slid: Rc::new(move |share| Message::Brighten(screen.clone(), share as f32)),
             },

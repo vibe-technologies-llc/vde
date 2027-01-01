@@ -138,11 +138,23 @@ impl<M> Group<M> {
     pub fn view(self) -> Element<M> {
         const ABOVE_A_NAME: f32 = 4.0;
 
+        let body = match self.body {
+            Body::Rows(rows) => Body::Rows(
+                rows.into_iter()
+                    .map(|row| Row {
+                        element: row.element.told_apart_by(&self.name),
+                        ..row
+                    })
+                    .collect(),
+            ),
+            free @ Body::Free(_) => free,
+        };
+
         if let Lies::InACard(end) = self.lies {
-            return view_in_a_card(self.name, self.body, end);
+            return view_in_a_card(self.name, body, end);
         }
 
-        let body = match self.body {
+        let body = match body {
             Body::Free(element) => *element,
             Body::Rows(rows) => Element::Rows(rows.into_iter().map(|row| row.element).collect()),
         };
@@ -348,6 +360,7 @@ impl<M: From<Change> + Clone + 'static> Sheet<M> {
         let value = self.now(lens.clone()).clamp(reach.least, reach.most);
         let changed = lens.clone();
         let control = Setting::Slider {
+            of: String::new(),
             number: Number {
                 value: value.into(),
                 least: reach.least.into(),
@@ -370,6 +383,7 @@ impl<M: From<Change> + Clone + 'static> Sheet<M> {
         let value = self.now(lens.clone()).min(most);
         let changed = lens.clone();
         let control = Setting::Slider {
+            of: String::new(),
             number: Number {
                 value: f64::from(value) / WHOLE,
                 least: 0.0,
@@ -404,6 +418,7 @@ impl<M: From<Change> + Clone + 'static> Sheet<M> {
         .clamp(reach.least, reach.most);
         let changed = lens.clone();
         let control = Setting::Slider {
+            of: String::new(),
             number: Number {
                 value,
                 least: reach.least,
@@ -431,6 +446,7 @@ impl<M: From<Change> + Clone + 'static> Sheet<M> {
         change: impl Fn(f64) -> Change + 'static,
     ) -> Row<M> {
         let control = Setting::Slider {
+            of: String::new(),
             number: Number {
                 value: value.clamp(reach.least, reach.most),
                 least: reach.least,

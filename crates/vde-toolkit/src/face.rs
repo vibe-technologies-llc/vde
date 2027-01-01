@@ -1561,7 +1561,7 @@ impl<A: App> Face<A> {
                 let has_just_come = last.is_none_or(|(_, was_focused)| !was_focused);
 
                 if !(is_focused && is_the_same && self.fields.contains_key(&key)) {
-                    let mut written = TextField::with(&number.shown());
+                    let mut written = TextField::with(&number.written());
 
                     if is_focused && self.is_led_by_keys {
                         written.select_all();

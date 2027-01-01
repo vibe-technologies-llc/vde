@@ -391,6 +391,7 @@ impl App for Demo {
                 name: "Level".to_owned(),
                 about: String::new(),
                 control: Setting::Slider {
+                    of: String::new(),
                     number: Number {
                         value: self.value,
                         least: 0.0,

@@ -64,6 +64,7 @@ fn settings() -> Element<()> {
                 setting(
                     "A slider",
                     Setting::Slider {
+                        of: String::new(),
                         number: number(),
                         slid: Rc::new(|_| ()),
                     },

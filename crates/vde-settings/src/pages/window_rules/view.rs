@@ -726,6 +726,7 @@ fn see_through(
     };
 
     nameless(Setting::Slider {
+        of: String::new(),
         number,
         slid: Rc::new(move |share| {
             let opacity = (share * WHOLE).round() as u8;

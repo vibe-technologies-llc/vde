@@ -59,6 +59,7 @@ pub fn settings(app: &FetchApp) -> View {
                     words::connections_by_server(),
                     words::connections_by_server_about(),
                     Setting::Slider {
+                        of: String::new(),
                         number: Number {
                             value: f64::from(by_server),
                             least: 1.0,

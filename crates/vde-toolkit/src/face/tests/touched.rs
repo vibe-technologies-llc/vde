@@ -162,6 +162,7 @@ fn controls() -> Vec<(&'static str, Made)> {
         (
             "slider of a setting",
             setting(|| Setting::Slider {
+                of: String::new(),
                 number: number(),
                 slid: Rc::new(|_| 1),
             }),
