@@ -13,14 +13,14 @@ use std::{
 
 use vde_core::{Key, KeyEvent, Modifiers, Picture, Pixels, Secret, Size};
 use vde_packing::{Format, Kind, Level, Listed, Packing, Sort, Unwatched, pack_with};
-use vde_toolkit::{App, Desk, Pick, Wish};
+use vde_toolkit::{App, Desk, Pick, Ticked, Wish};
 
 use crate::{
     app::{
         ArchiveApp, DoneState, FaultKind, Launch, LockedState, Message, NewArchiveState,
         PreviewState, Stage, WorkingState,
     },
-    tree::{ArchiveTree, SortBy, Tick},
+    tree::{ArchiveTree, SortBy},
     words,
     worker::{ArchiveMeta, PreviewContent, SourceProbe, WorkProgress},
 };
@@ -182,7 +182,7 @@ pub fn demo_harbour_app(inside: bool) -> ArchiveApp {
             .find(|node| node.name == "Clips")
             .map(|node| node.id)
         {
-            app.tree.set_expanded(clips, true, "");
+            app.tree.toggle_expand(clips, "");
             app.tree.toggle_tick(clips);
         }
 
@@ -407,7 +407,7 @@ fn a_hundred_thousand_entries_load_sort_search_and_tick_smoothly() {
 
     tree.toggle_tick(first_dir);
 
-    assert_eq!(tree.nodes[root].tick, Tick::Some);
+    assert_eq!(tree.nodes[root].tick, Ticked::Partly);
     assert_eq!(tree.chosen_summary().0, 99_500);
 
     tree.set_sort(SortBy::Size, "");

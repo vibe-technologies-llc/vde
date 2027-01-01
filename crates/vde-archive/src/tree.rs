@@ -6,18 +6,11 @@ use std::{
 };
 
 use vde_packing::{Listed, Sort};
+use vde_toolkit::Ticked;
 
 const LOOSE_THRESHOLD: usize = 50;
 const GROWTH_RATIO: u64 = 20;
 const GROWTH_BYTES: u64 = 100 * 1024 * 1024;
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Tick {
-    #[default]
-    Empty,
-    Some,
-    All,
-}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SortBy {
@@ -55,13 +48,14 @@ pub struct Node {
     pub changed: Option<i64>,
     pub file_count: u64,
     pub expanded: bool,
-    pub tick: Tick,
+    pub tick: Ticked,
 }
 
 #[derive(Clone, Debug)]
 pub struct VisibleRow {
     pub node_id: usize,
     pub depth: usize,
+    pub parent: Option<usize>,
     pub parent_label: Option<String>,
 }
 
@@ -172,7 +166,7 @@ impl ArchiveTree {
             self.sort_ids(&mut roots);
 
             for id in roots {
-                self.push_visible(&mut visible, id, 0);
+                self.push_visible(&mut visible, id, None);
             }
         } else {
             let needle = trimmed.to_lowercase();
@@ -195,6 +189,7 @@ impl ArchiveTree {
                 visible.push(VisibleRow {
                     node_id: id,
                     depth: 0,
+                    parent: None,
                     parent_label,
                 });
             }
@@ -229,28 +224,14 @@ impl ArchiveTree {
         true
     }
 
-    pub fn set_expanded(&mut self, node_id: usize, expanded: bool, query: &str) -> bool {
-        let Some(node) = self.nodes.get(node_id) else {
-            return false;
-        };
-
-        if !node.is_folder || node.expanded == expanded {
-            return false;
-        }
-
-        self.node_mut(node_id).expanded = expanded;
-        self.rebuild_visible(query);
-        true
-    }
-
     pub fn toggle_tick(&mut self, node_id: usize) {
         let Some(current) = self.nodes.get(node_id).map(|node| node.tick) else {
             return;
         };
-        let target = if current == Tick::All {
-            Tick::Empty
+        let target = if current == Ticked::Yes {
+            Ticked::No
         } else {
-            Tick::All
+            Ticked::Yes
         };
 
         self.set_subtree_tick(node_id, target);
@@ -262,14 +243,14 @@ impl ArchiveTree {
             && self
                 .roots
                 .iter()
-                .all(|id| self.nodes[*id].tick == Tick::All);
-        let target = if all_ticked { Tick::Empty } else { Tick::All };
+                .all(|id| self.nodes[*id].tick == Ticked::Yes);
+        let target = if all_ticked { Ticked::No } else { Ticked::Yes };
 
         self.tick_every_node(target);
     }
 
     pub fn untick_all(&mut self) {
-        self.tick_every_node(Tick::Empty);
+        self.tick_every_node(Ticked::No);
     }
 
     pub fn chosen_summary(&self) -> (u64, u64) {
@@ -277,7 +258,7 @@ impl ArchiveTree {
         let mut bytes = 0_u64;
 
         for node in self.nodes.iter() {
-            if !node.is_folder && node.tick == Tick::All {
+            if !node.is_folder && node.tick == Ticked::Yes {
                 count += 1;
                 bytes = bytes.saturating_add(node.size);
             }
@@ -294,15 +275,15 @@ impl ArchiveTree {
             let node = &self.nodes[id];
 
             match node.tick {
-                Tick::All => paths.push(node.path.clone()),
+                Ticked::Yes => paths.push(node.path.clone()),
 
-                Tick::Some => {
+                Ticked::Partly => {
                     for child in node.children.iter().rev() {
                         stack.push(*child);
                     }
                 }
 
-                Tick::Empty => {}
+                Ticked::No => {}
             }
         }
 
@@ -392,7 +373,7 @@ impl ArchiveTree {
                 changed: is_last.then_some(entry.changed).flatten(),
                 file_count: u64::from(!node_is_folder),
                 expanded: false,
-                tick: Tick::Empty,
+                tick: Ticked::No,
             }));
             self.lookup.insert(key, id);
 
@@ -487,10 +468,14 @@ impl ArchiveTree {
         });
     }
 
-    fn push_visible(&self, visible: &mut Vec<VisibleRow>, id: usize, depth: usize) {
+    fn push_visible(&self, visible: &mut Vec<VisibleRow>, id: usize, parent: Option<usize>) {
+        let place = visible.len();
+        let depth = parent.map_or(0, |parent| visible[parent].depth + 1);
+
         visible.push(VisibleRow {
             node_id: id,
             depth,
+            parent,
             parent_label: None,
         });
 
@@ -503,7 +488,7 @@ impl ArchiveTree {
         self.sort_ids(&mut children);
 
         for child in children {
-            self.push_visible(visible, child, depth + 1);
+            self.push_visible(visible, child, Some(place));
         }
     }
 
@@ -511,7 +496,7 @@ impl ArchiveTree {
         Rc::make_mut(&mut Rc::make_mut(&mut self.nodes)[id])
     }
 
-    fn tick_every_node(&mut self, target: Tick) {
+    fn tick_every_node(&mut self, target: Ticked) {
         for node in Rc::make_mut(&mut self.nodes) {
             if node.tick != target {
                 Rc::make_mut(node).tick = target;
@@ -519,7 +504,7 @@ impl ArchiveTree {
         }
     }
 
-    fn set_subtree_tick(&mut self, root: usize, target: Tick) {
+    fn set_subtree_tick(&mut self, root: usize, target: Ticked) {
         let mut stack = vec![root];
 
         while let Some(id) = stack.pop() {
@@ -537,17 +522,17 @@ impl ArchiveTree {
             let all = !children.is_empty()
                 && children
                     .iter()
-                    .all(|child| self.nodes[*child].tick == Tick::All);
+                    .all(|child| self.nodes[*child].tick == Ticked::Yes);
             let none = children
                 .iter()
-                .all(|child| self.nodes[*child].tick == Tick::Empty);
+                .all(|child| self.nodes[*child].tick == Ticked::No);
 
             self.node_mut(id).tick = if all {
-                Tick::All
+                Ticked::Yes
             } else if none {
-                Tick::Empty
+                Ticked::No
             } else {
-                Tick::Some
+                Ticked::Partly
             };
             parent = self.nodes[id].parent;
         }

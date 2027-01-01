@@ -384,6 +384,10 @@ impl<A: App> Face<A> {
         let stands_at = listed.picks.chosen.stands_at();
         let opens = event.key == Key::Enter;
 
+        if self.walk_through_a_tree(list, &listed, event, now) {
+            return true;
+        }
+
         let rows_in_view = self.view_of_a_list(list).height / listed.step.1.max(1.0);
         let a_page = (rows_in_view.floor() as isize - 1).max(1);
 
@@ -439,6 +443,62 @@ impl<A: App> Face<A> {
         self.focused = Some(list);
         self.is_led_by_keys = true;
         self.pick(list, pick, now);
+        true
+    }
+
+    fn walk_through_a_tree(
+        &mut self,
+        list: u64,
+        listed: &Listed<A::Message>,
+        event: &KeyEvent,
+        now: Instant,
+    ) -> bool {
+        let chosen = &listed.picks.chosen;
+        let Some(at) = chosen
+            .stands_at()
+            .filter(|_| event.modifiers.without_locks() == Modifiers::NONE)
+        else {
+            return false;
+        };
+        let Some(branch) = listed.branch(at) else {
+            return false;
+        };
+
+        let said = match (event.key, branch.unfolds) {
+            (Key::Right, Some((false, unfolds))) | (Key::Left, Some((true, unfolds))) => {
+                Some(unfolds)
+            }
+
+            (Key::Right, unfolds) => {
+                let child = at + 1;
+                let is_unfolded = unfolds.is_some();
+
+                (is_unfolded
+                    && listed
+                        .branch(child)
+                        .is_some_and(|next| next.depth > branch.depth))
+                .then(|| (listed.picks.said)(Pick::Only(child)))
+            }
+
+            (Key::Left, _) => branch
+                .parent
+                .map(|parent| (listed.picks.said)(Pick::Only(parent))),
+
+            (Key::Letter(' '), _) => match branch.tick {
+                Some((_, ticks)) => Some(ticks),
+                None => return false,
+            },
+
+            _ => return false,
+        };
+
+        self.focused = Some(list);
+        self.is_led_by_keys = true;
+
+        if let Some(said) = said {
+            self.say(said, now);
+        }
+
         true
     }
 

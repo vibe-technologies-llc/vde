@@ -710,7 +710,12 @@ fn takes_words_from_within(node: &Node) -> bool {
     node.name.is_empty()
         && matches!(
             node.role,
-            Role::Button | Role::ListItem | Role::Link | Role::Notification | Role::Canvas
+            Role::Button
+                | Role::ListItem
+                | Role::TreeItem
+                | Role::Link
+                | Role::Notification
+                | Role::Canvas
         )
 }
 
@@ -737,6 +742,7 @@ fn merged(into: &mut Built, from: Built) {
     let name = std::mem::take(&mut into.node.name);
     let description = std::mem::take(&mut into.node.description);
     let place = into.node.place;
+    let level = into.node.level;
     let role = into.node.role;
     let states = into.node.states;
 
@@ -744,6 +750,7 @@ fn merged(into: &mut Built, from: Built) {
     into.node.states = into.node.states.and(states);
     into.node.role = role;
     into.node.place = place.or(into.node.place);
+    into.node.level = level.or(into.node.level);
 
     if into.node.name.is_empty() {
         into.node.name = name;
@@ -763,7 +770,7 @@ fn collapsed(mut built: Built) -> Built {
         return built;
     }
 
-    let is_an_item = built.node.role == Role::ListItem;
+    let is_an_item = matches!(built.node.role, Role::ListItem | Role::TreeItem);
     let own = built.children.iter().position(|child| {
         child.sort == Sort::Target
             && !child.is_a_part_of_a_row
@@ -781,7 +788,7 @@ fn collapsed(mut built: Built) -> Built {
         .iter()
         .any(|child| child.node.states.has(State::Focused));
 
-    if matches!(built.node.role, Role::List | Role::Table) && has_the_keys_within {
+    if matches!(built.node.role, Role::List | Role::Table | Role::Tree) && has_the_keys_within {
         built.node.states = built.node.states.without(State::Focused);
     }
 

@@ -46,6 +46,15 @@ pub struct Tick<M> {
     pub means: Option<M>,
 }
 
+#[derive(Clone)]
+pub struct Branch<M> {
+    pub name: String,
+    pub depth: usize,
+    pub parent: Option<usize>,
+    pub unfolds: Option<(bool, M)>,
+    pub tick: Option<(Ticked, M)>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Text {
     pub text: String,
@@ -393,6 +402,7 @@ impl<M> Spot<M> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Way {
     Across,
+    Fitted,
     Beside,
     Down,
     Close,
@@ -815,6 +825,8 @@ pub enum Element<M> {
     LookedAt(Turned<M, bool>, Box<Self>),
     Flowing(f32, Vec<Self>),
     Tick(Tick<M>),
+    Unfolds(bool, M),
+    Branch(Box<Branch<M>>, Box<Self>),
     Spread,
     Parting,
     Edge,
@@ -1054,6 +1066,16 @@ impl<M> fmt::Debug for Element<M> {
             Self::Flowing(_, all) => formatter.debug_tuple("Flowing").field(all).finish(),
             Self::LookedAt(_, inner) => formatter.debug_tuple("LookedAt").field(inner).finish(),
             Self::Tick(tick) => named("Tick", &tick.text),
+
+            Self::Unfolds(is_unfolded, _) => {
+                formatter.debug_tuple("Unfolds").field(is_unfolded).finish()
+            }
+
+            Self::Branch(branch, row) => formatter
+                .debug_tuple("Branch")
+                .field(&branch.name)
+                .field(row)
+                .finish(),
             Self::Spread => formatter.write_str("Spread"),
             Self::Parting => formatter.write_str("Parting"),
             Self::Edge => formatter.write_str("Edge"),
@@ -1163,6 +1185,48 @@ impl<M> Element<M> {
             ticked,
             text: text.into(),
             means: Some(means),
+        })
+    }
+
+    pub fn branch(branch: Branch<M>, parts: Vec<Self>) -> Self
+    where
+        M: Clone,
+    {
+        const STEP: f32 = 20.0;
+        const UNFOLDS: f32 = 18.0;
+        const AROUND: (f32, f32) = (8.0, 4.0);
+
+        let tick = branch.tick.clone().map(|(ticked, ticks)| {
+            Self::Tick(Tick {
+                ticked,
+                text: String::new(),
+                means: Some(ticks),
+            })
+            .called(branch.name.clone())
+        });
+        let unfolding = branch.unfolds.clone().map_or_else(
+            || Self::blank(UNFOLDS, 1.0),
+            |(is_unfolded, unfolds)| Self::Unfolds(is_unfolded, unfolds),
+        );
+        let lead = if branch.depth == 0 {
+            unfolding
+        } else {
+            let indented = branch.depth as f32 * STEP;
+
+            Self::beside(vec![Self::blank(indented, 1.0), unfolding])
+        };
+
+        let row = tick.into_iter().chain([lead]).chain(parts).collect();
+        let row = Self::around(AROUND.0, AROUND.1, Self::Several(Way::Fitted, row));
+
+        Self::Branch(Box::new(branch), Box::new(row))
+    }
+
+    fn blank(wide: f32, tall: f32) -> Self {
+        Self::Drawn(Drawn {
+            wide: Some(wide),
+            tall,
+            draw: Rc::new(|_, _| {}),
         })
     }
 
@@ -1536,7 +1600,8 @@ impl<M> Element<M> {
             | Self::Bare(inner)
             | Self::Ruled(_, inner)
             | Self::LookedAt(_, inner)
-            | Self::Shuffled(.., inner) => inner.each_part(done),
+            | Self::Shuffled(.., inner)
+            | Self::Branch(_, inner) => inner.each_part(done),
             Self::Quick(quick) => quick.each_inner(&mut |element| element.each_part(done)),
             Self::Area(area) => area.inner.each_part(done),
 

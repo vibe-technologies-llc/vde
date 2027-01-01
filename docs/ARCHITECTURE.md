@@ -1542,6 +1542,9 @@ Its look is vibeterm's, and its parts can be taken one by one.
   selection and the middle button pastes it, never where a password is typed.
 - **A row of a list is chosen as a whole**, whatever in it is pressed, but for what does its own thing there (`Deed::Within`), such as a box to
   tick. A right press on that still opens the menu of the row.
+- **A tree is a list** (`Element::Branch` in an `Element::Many`): the program says for each row how deep it lies, what holds it and whether it
+  is unfolded, and keeps the order of the rows itself, so a large tree costs what a large list does. The toolkit works it by keys and tells
+  screen readers of it as a tree.
 - **A row has a name, so that it is known again.** The rows of a card, the named groups of a page and what is told beside a sign are
   groups of the `Mover`: one that comes slides out from under the one before it, the ones below make room, the card grows with them,
   and what was chosen in one never flies to another. A row of a setting is named after it, everything else by its place.

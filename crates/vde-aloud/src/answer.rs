@@ -171,7 +171,7 @@ impl<'a> At<'a> {
     fn holds_a_choice(&self) -> bool {
         matches!(
             self.node().role,
-            Role::List | Role::Table | Role::Menu | Role::TabList
+            Role::List | Role::Table | Role::Tree | Role::Menu | Role::TabList
         )
     }
 

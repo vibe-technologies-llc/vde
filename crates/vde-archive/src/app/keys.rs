@@ -1,5 +1,5 @@
 use vde_core::{Key, KeyEvent, Modifiers, Stroke};
-use vde_toolkit::{App, Chosen, Desk, Heeded, Keys, OwnAsked, Pick, is_leftward_now};
+use vde_toolkit::{App, Chosen, Desk, Heeded, Keys, OwnAsked, Pick};
 
 use super::{ArchiveApp, Message, Stage};
 use crate::view;
@@ -182,32 +182,6 @@ impl ArchiveApp {
 
                         self.update(Message::StartRename(path), desk);
                         return Heeded::Anew;
-                    }
-                }
-
-                Key::Left | Key::Right if self.stage == Stage::Inside && !in_field => {
-                    let expand = if is_leftward_now() {
-                        event.key == Key::Left
-                    } else {
-                        event.key == Key::Right
-                    };
-
-                    if let Some(id) = self.focused_node_id() {
-                        if self.tree.nodes[id].is_folder {
-                            if self.tree.set_expanded(id, expand, &self.search) {
-                                return Heeded::Anew;
-                            }
-                        } else if !expand
-                            && let Some(parent_id) = self.tree.nodes[id].parent
-                            && let Some(place) = self
-                                .tree
-                                .visible
-                                .iter()
-                                .position(|row| row.node_id == parent_id)
-                        {
-                            self.chosen = Chosen::only(place);
-                            return Heeded::Anew;
-                        }
                     }
                 }
 

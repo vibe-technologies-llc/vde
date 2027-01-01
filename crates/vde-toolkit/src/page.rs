@@ -23,8 +23,12 @@ mod swatches;
 mod table;
 mod ticks;
 mod tools;
+mod trees;
 
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    rc::Rc,
+};
 
 use vde_aloud::{Node, Role};
 use vde_core::{Chord, Rgb, Secret};
@@ -289,6 +293,13 @@ pub struct Target<M> {
     pub is_passed_by_keys: bool,
     pub peek: Option<Peek<M>>,
     pub region: Option<usize>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Across {
+    InTheMiddle,
+    AtTheTop,
+    WordsGiveWay,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1476,6 +1487,12 @@ impl<M: Clone> Pen<'_, '_, M> {
             }
 
             Element::Tick(tick) => self.draw_a_tick(tick, rect, who),
+
+            Element::Unfolds(is_unfolded, means) => {
+                self.draw_what_unfolds(*is_unfolded, means, rect, who);
+            }
+
+            Element::Branch(_, row) => self.draw_a_branch(row, rect, who),
             Element::Spread => {}
         }
 
@@ -1840,8 +1857,12 @@ impl<M: Clone> Pen<'_, '_, M> {
         let last = ((self.view.bottom() - rect.y) / step).ceil().max(0.0) as usize + 1;
 
         if self.hearing.is_some() {
+            let is_a_tree = many.count > 0 && matches!((many.made)(0), Element::Branch(..));
+
             self.open_group(rect.shared_with(&self.view), || {
-                let role = if many.is_a_table {
+                let role = if is_a_tree {
+                    Role::Tree
+                } else if many.is_a_table {
                     Role::Table
                 } else {
                     Role::List
@@ -1853,6 +1874,7 @@ impl<M: Clone> Pen<'_, '_, M> {
 
         if let Some(picks) = &many.picks {
             let listed = Listed {
+                made: Rc::clone(&many.made),
                 rect,
                 count: many.count,
                 columns,
@@ -1936,8 +1958,10 @@ impl<M: Clone> Pen<'_, '_, M> {
             self.picks = many.picks.as_ref().map(|_| (who, place)).or(outer);
 
             if self.hearing.is_some() {
-                self.open_an_item(many, (who, place), cell);
-                self.draw(&(many.made)(place), cell, named((who, place)));
+                let made = (many.made)(place);
+
+                self.open_an_item(many, (who, place), (&made, cell));
+                self.draw(&made, cell, named((who, place)));
                 self.close_group();
             } else {
                 self.draw(&(many.made)(place), cell, named((who, place)));
@@ -3588,6 +3612,8 @@ fn wide<M>(element: &Element<M>, measure: &Measure) -> f32 {
 
         Element::Cell(cell) => measure.of(cell.side * 2.0),
         Element::Tick(tick) => ticks::wide_of_a_tick(tick, measure),
+        Element::Unfolds(..) => trees::wide_of_what_unfolds(measure),
+        Element::Branch(..) => f32::MAX,
         Element::Choices(choices, _) => measure.of(CHOICE) * choices.len() as f32,
         Element::Scrolled(_, inner) | Element::Low(.., inner) => wide(inner, measure),
 
@@ -3631,7 +3657,7 @@ fn wide<M>(element: &Element<M>, measure: &Measure) -> f32 {
         Element::Filling(_) => f32::MAX,
         Element::Drawn(drawn) => drawn.wide.map_or(f32::MAX, |wide| measure.of(wide)),
 
-        Element::Several(Way::Across | Way::Beside, all) => all
+        Element::Several(Way::Across | Way::Fitted | Way::Beside, all) => all
             .iter()
             .map(|element| wide(element, measure))
             .chain(gaps(all, measure))
@@ -3911,6 +3937,8 @@ fn tall<M>(element: &Element<M>, width: f32, measure: &Measure) -> f32 {
 
         Element::Spread => 0.0,
         Element::Tick(tick) => ticks::tall_of_a_tick(tick, measure),
+        Element::Unfolds(..) => row(CONTROL),
+        Element::Branch(_, inner) => tall(inner, width, measure),
         Element::Canvas(canvas) => measure.of(canvas.tall),
         Element::Parting | Element::Rule => measure.of(BETWEEN),
         Element::Edge => measure.of(1.0).max(1.0),
@@ -3975,8 +4003,9 @@ fn places_of_wrapped<M>(
 
 fn laid_out<M>(way: Way, all: &[Element<M>], within: Rect, measure: &Measure) -> Vec<Rect> {
     match way {
-        Way::Across => laid_across(all, within, measure, false),
-        Way::Beside => laid_across(all, within, measure, true),
+        Way::Across => laid_across(all, within, measure, Across::InTheMiddle),
+        Way::Beside => laid_across(all, within, measure, Across::AtTheTop),
+        Way::Fitted => laid_across(all, within, measure, Across::WordsGiveWay),
         Way::Down => laid_down(all, within, measure, gaps(all, measure)),
         Way::Flush => laid_down(all, within, measure, vec![0.0; all.len()]),
         Way::Joined => laid_joined(all, within, measure),
@@ -4141,11 +4170,50 @@ fn laid_joined<M>(all: &[Element<M>], within: Rect, measure: &Measure) -> Vec<Re
         .collect()
 }
 
+fn is_words<M>(element: &Element<M>) -> bool {
+    matches!(element.bare(), Element::Text(_))
+}
+
+fn widest_words_where_they_give_way<M>(
+    all: &[Element<M>],
+    wanted: &[f32],
+    over: f32,
+) -> Option<f32> {
+    let mut words: Vec<f32> = all
+        .iter()
+        .zip(wanted)
+        .filter(|(element, wide)| is_words(element) && **wide < f32::MAX)
+        .map(|(_, wide)| *wide)
+        .collect();
+
+    let left: f32 = words.iter().sum::<f32>() - over;
+
+    if over <= 0.0 || left <= 0.0 {
+        return None;
+    }
+
+    words.sort_by(f32::total_cmp);
+
+    let mut narrower = 0.0;
+
+    for (place, wide) in words.iter().enumerate() {
+        let sharing = (words.len() - place) as f32;
+
+        if narrower + wide * sharing >= left {
+            return Some((left - narrower) / sharing);
+        }
+
+        narrower += wide;
+    }
+
+    None
+}
+
 fn laid_across<M>(
     all: &[Element<M>],
     within: Rect,
     measure: &Measure,
-    is_at_the_top: bool,
+    placed: Across,
 ) -> Vec<Rect> {
     let gaps = gaps(all, measure);
     let room = (within.width - gaps.iter().sum::<f32>()).max(0.0);
@@ -4170,17 +4238,25 @@ fn laid_across<M>(
 
     let share = (spare - taken) / (stretched - bounded).max(1) as f32;
     let shrunk = (room / known.max(1.0)).min(1.0);
+    let widest_words = (placed == Across::WordsGiveWay)
+        .then(|| widest_words_where_they_give_way(all, &wanted, known - room))
+        .flatten();
 
-    let widths: Vec<f32> = wanted
-        .into_iter()
+    let widths: Vec<f32> = all
+        .iter()
+        .zip(wanted)
         .zip(most)
-        .map(|(wide, most)| {
+        .map(|((element, wide), most)| {
             if let Some(most) = most {
                 most.min(of_the_bounded)
             } else if wide >= f32::MAX {
                 share
             } else {
-                wide * shrunk
+                match widest_words {
+                    Some(widest) if is_words(element) => wide.min(widest),
+                    Some(_) => wide,
+                    None => wide * shrunk,
+                }
             }
         })
         .collect();
@@ -4208,7 +4284,7 @@ fn laid_across<M>(
 
             left += gap;
 
-            let above = if is_at_the_top {
+            let above = if placed == Across::AtTheTop {
                 0.0
             } else {
                 (tallest - tall) / 2.0

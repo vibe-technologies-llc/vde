@@ -36,6 +36,7 @@ use crate::{
 };
 
 mod ticks;
+mod trees;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Message {

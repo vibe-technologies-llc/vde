@@ -3,10 +3,10 @@ use std::{process::ExitCode, rc::Rc, sync::Arc};
 use vde_core::{Chord, Key, Modifiers, Picture, Pixels, Rect, Rgb, Secret, Size};
 use vde_theme::Appearance;
 use vde_toolkit::{
-    App, Area, Button, Canvas, Cell, Choice, Chosen, Column, Command, Crumb, Desk, Dialog, Drawn,
-    Element, Face, Fold, Folded, Footed, Greeting, Ground, Guest, Head, Item, Line, Many, Offer,
-    Offers, PasswordPill, Pick, Picks, Piece, Ruled, Said, SecretTyping, Setting, Stepper, Stroke,
-    Swatch, Tag, Ticked, Tone, Tried, Way, Wide, Word,
+    App, Area, Branch, Button, Canvas, Cell, Choice, Chosen, Column, Command, Crumb, Desk, Dialog,
+    Drawn, Element, Face, Fold, Folded, Footed, Greeting, Ground, Guest, Head, Item, Line, Many,
+    Offer, Offers, PasswordPill, Pick, Picks, Piece, Ruled, Said, SecretTyping, Setting, Sign,
+    Stepper, Stroke, Swatch, Tag, Ticked, Tone, Tried, Way, Wide, Word,
     document::{Action, Document},
     widgets::{Icon, Number, Question},
 };
@@ -36,6 +36,8 @@ struct Gallery {
     unfolded_row: Option<usize>,
     rows_off: [bool; 2],
     box_ticked: bool,
+    is_trip_unfolded: bool,
+    grove: Rc<Chosen>,
 }
 
 #[derive(Clone, Debug)]
@@ -63,6 +65,8 @@ enum Message {
     UnfoldRow(usize),
     TurnRow(usize),
     TickBox,
+    Unfolds,
+    Grove(Pick),
 }
 
 impl Gallery {
@@ -77,6 +81,51 @@ impl Gallery {
             Element::tick("A box to tick", ticked, Message::TickBox),
             Element::tick("Partly", Ticked::Partly, Message::TickBox),
         ])
+    }
+
+    fn tree(&self) -> Element<Message> {
+        let is_unfolded = self.is_trip_unfolded;
+        let count = if is_unfolded { 3 } else { 1 };
+        let ticked = if self.box_ticked {
+            Ticked::Yes
+        } else {
+            Ticked::No
+        };
+
+        Element::Many(Many {
+            count,
+            wide: None,
+            tall: 34.0,
+            is_a_table: true,
+            made: Rc::new(move |place| {
+                let (name, icon) = [
+                    ("Harbour trip", Icon::Folder),
+                    ("Jetty at dusk.jpg", Icon::Image),
+                    ("Notes.txt", Icon::File),
+                ][place];
+                let branch = Branch {
+                    name: name.to_owned(),
+                    depth: usize::from(place > 0),
+                    parent: (place > 0).then_some(0),
+                    unfolds: (place == 0).then_some((is_unfolded, Message::Unfolds)),
+                    tick: Some((ticked, Message::TickBox)),
+                };
+
+                Element::branch(
+                    branch,
+                    vec![Element::Sign(Sign::of(icon)), Element::text(name)],
+                )
+            }),
+            picks: Some(Picks {
+                chosen: Rc::clone(&self.grove),
+                has_the_keys: false,
+                said: Rc::new(Message::Grove),
+                menu: None,
+                gives: None,
+            }),
+            naming: None,
+            named: None,
+        })
     }
 
     fn days(&self) -> Setting<Message> {
@@ -536,6 +585,8 @@ impl App for Gallery {
             Element::button("A dialog", Message::AskAbout(true)),
             Element::heading("Rows that open into cards"),
             self.folding(),
+            Element::heading("A tree"),
+            self.tree(),
             Element::heading("A list"),
             item(Icon::Folder, "A folder", "today", false),
             item(Icon::File, "A file", "yesterday", true),
@@ -673,6 +724,8 @@ impl App for Gallery {
             Message::TurnRow(row) => self.rows_off[row] = !self.rows_off[row],
 
             Message::TickBox => self.box_ticked = !self.box_ticked,
+            Message::Unfolds => self.is_trip_unfolded = !self.is_trip_unfolded,
+            Message::Grove(pick) => Rc::make_mut(&mut self.grove).take(&pick, 3),
 
             Message::UnfoldRow(row) => {
                 self.unfolded_row = (self.unfolded_row != Some(row)).then_some(row);
@@ -730,6 +783,8 @@ fn main() -> ExitCode {
             unfolded_row: Some(0),
             rows_off: [false, true],
             box_ticked: true,
+            is_trip_unfolded: true,
+            grove: Rc::new(Chosen::default()),
         }),
     )
 }

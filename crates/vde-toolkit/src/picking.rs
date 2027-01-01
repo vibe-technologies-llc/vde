@@ -3,7 +3,7 @@ use std::{ops::Range, path::PathBuf, rc::Rc};
 use vde_core::Picture;
 use vde_widgets::Rect;
 
-use crate::element::{Menus, Turned};
+use crate::element::{Branch, Element, Menus, Turned};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Pick {
@@ -51,6 +51,7 @@ pub struct Picks<M> {
 
 #[derive(Clone)]
 pub struct Listed<M> {
+    pub made: Rc<dyn Fn(usize) -> Element<M>>,
     pub rect: Rect,
     pub count: usize,
     pub columns: usize,
@@ -286,6 +287,20 @@ impl<M> Listed<M> {
             .collect()
     }
 
+    pub fn branch(&self, at: usize) -> Option<Branch<M>>
+    where
+        M: Clone,
+    {
+        if at >= self.count {
+            return None;
+        }
+
+        match (self.made)(at) {
+            Element::Branch(branch, _) => Some(*branch),
+            _ => None,
+        }
+    }
+
     pub fn nearest_to(&self, (x, y): (f32, f32)) -> Option<usize> {
         let last = self.count.checked_sub(1)?;
         let place = |at: f32, step: f32| (at / step.max(1.0)).floor().max(0.0) as usize;
@@ -326,6 +341,7 @@ mod tests {
     use vde_widgets::Rect;
 
     use super::{Chosen, Listed, Pick, Picks};
+    use crate::element::Element;
 
     fn after(picks: &[Pick]) -> Vec<usize> {
         let mut chosen = Chosen::default();
@@ -339,6 +355,7 @@ mod tests {
 
     fn listed(stands_at: Option<usize>) -> Listed<Pick> {
         Listed {
+            made: Rc::new(|_| Element::Spread),
             rect: Rect::new(10.0, 20.0, 300.0, 1000.0),
             count: 10,
             columns: 4,

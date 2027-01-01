@@ -8,13 +8,12 @@ use std::{
 };
 
 use vde_programs::{Openers, open};
-use vde_toolkit::{Desk, Pick};
+use vde_toolkit::{Desk, Pick, Ticked};
 use vde_work::name_of;
 
 use super::{ArchiveApp, Message, PreviewState, Stage};
 use crate::{
     error::Failure,
-    tree::Tick,
     worker::{self, PreviewContent},
 };
 
@@ -51,7 +50,7 @@ impl ArchiveApp {
                 };
                 let focused = &self.tree.nodes[focused_id];
 
-                if focused.tick == Tick::All {
+                if focused.tick == Ticked::Yes {
                     self.tree.chosen_paths()
                 } else {
                     vec![focused.path.clone()]

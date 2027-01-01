@@ -1,4 +1,5 @@
 mod ticks;
+mod trees;
 
 use std::{
     fs::{self, File},

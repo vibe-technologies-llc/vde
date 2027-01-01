@@ -149,6 +149,9 @@ thin rails, and lie flat.
 - **A row** is the usual part: an icon, a name, a quiet second line, and one thing at its end (a tick, a number, a switch, a chevron). The whole of it is pressed.
 - **A row that asks something** (a password, a code) opens where it lies (`Quick::Opened`): the row stays as it was among the others, and what went wrong, the field, its
   hint and the answers hang below its name, 10 apart. A card with room of its own around a row would push it out of line.
+- **A tree** (`Element::branch`) is a list of rows of 34 in which what is inside something is 20 further in. A sign before a row unfolds it, a box
+  before that ticks it, and the row itself is chosen like any other. Right unfolds a row and then goes into it, Left folds it and then goes out
+  to what holds it, and Space ticks it. Where a row is too long only its words give way, each with "…".
 - **Things that are changed where they lie** (`Element::Folding`) are rows of one card. The one that is opened parts from the others into a card of its
   own, outlined towards the accent, and what it holds lies in named rows below it.
 - **A press is seen.** What is held down is lighter than what is pointed at, its sign dips by 2, and it fades back when it is let go. What was copied is answered on the button itself: its sign

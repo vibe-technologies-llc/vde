@@ -5,7 +5,7 @@ use vde_words::{common, numbers};
 
 use super::Pen;
 use crate::{
-    element::{Element, Many, Setting, Text},
+    element::{Element, Many, Setting, Text, Ticked},
     heard::{Label, Piece, bounds_of},
     news::{Level, News},
     words,
@@ -65,7 +65,12 @@ impl<M: Clone> Pen<'_, '_, M> {
         }
     }
 
-    pub(super) fn open_an_item(&mut self, many: &Many<M>, (list, at): (u64, usize), cell: Rect) {
+    pub(super) fn open_an_item(
+        &mut self,
+        many: &Many<M>,
+        (list, at): (u64, usize),
+        (made, cell): (&Element<M>, Rect),
+    ) {
         let chosen = many.picks.as_ref().map(|picks| &picks.chosen);
         let is_selected = chosen.is_some_and(|chosen| chosen.holds(at));
         let is_focused = self.look.focused == Some(list)
@@ -79,6 +84,29 @@ impl<M: Clone> Pen<'_, '_, M> {
                 .states
                 .with_if(is_selected, State::Selected)
                 .with_if(is_focused, State::Focused);
+
+            if let Element::Branch(branch, _) = made {
+                node.role = Role::TreeItem;
+                node.name.clone_from(&branch.name);
+                node.level = u8::try_from(branch.depth + 1).ok();
+
+                if let Some((is_unfolded, _)) = &branch.unfolds {
+                    node.states = node
+                        .states
+                        .with(State::Expandable)
+                        .with_if(*is_unfolded, State::Expanded)
+                        .with_if(!is_unfolded, State::Collapsed);
+                }
+
+                if let Some((ticked, _)) = &branch.tick {
+                    node.states = node
+                        .states
+                        .with(State::Checkable)
+                        .with_if(*ticked == Ticked::Yes, State::Checked)
+                        .with_if(*ticked == Ticked::Partly, State::Indeterminate);
+                }
+            }
+
             node
         });
     }

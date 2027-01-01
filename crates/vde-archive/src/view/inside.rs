@@ -1,9 +1,9 @@
 use std::rc::Rc;
 
 use vde_toolkit::{
-    Area, BarButton, Button, Carried, Drawn, Element, Frame, Ground, Head, Leads, Many, Picks,
-    Quick, Text, Tone, Typing, Wide,
-    widgets::{Icon, Rect, Size, named},
+    BarButton, Branch, Button, Carried, Element, Frame, Head, Leads, Many, Picks, Quick, Text,
+    Tone, Typing,
+    widgets::{Icon, Size, named},
 };
 use vde_words::sized;
 use vde_work::name_of;
@@ -11,7 +11,7 @@ use vde_work::name_of;
 use super::{SEARCH_KEY, archive_header, facts::inside_facts_line, preview::preview_overlay};
 use crate::{
     app::{ArchiveApp, Message},
-    tree::{FileKind, Node, SortBy, Tick, VisibleRow},
+    tree::{FileKind, Node, SortBy, VisibleRow},
     words,
     worker::{self},
 };
@@ -187,110 +187,16 @@ pub(super) fn tree_row(
     node: &Node,
     icons: &worker::Icons,
 ) -> Element<Message> {
-    let tick = node.tick;
     let node_id = node.id;
-
-    let tick_box = Element::from(Area {
-        key: format!("tick-{node_id}"),
-        ground: Ground::Clear,
-        wide: Wide::Fixed(24.0),
-        least: 24.0,
-        around: (0.0, 0.0),
-        is_chosen: false,
-        is_from_the_top: false,
-        means: Some(Message::ToggleTick(node_id)),
-        menu: None,
-        told: None,
-        inner: Element::Drawn(Drawn {
-            wide: Some(24.0),
-            tall: 24.0,
-            draw: Rc::new(move |rect, sketch| {
-                let side = sketch.of(16.0);
-                let box_rect = Rect::new(
-                    rect.x + (rect.width - side) * 0.5,
-                    rect.y + (rect.height - side) * 0.5,
-                    side,
-                    side,
-                );
-                let corner = sketch.of(5.0);
-
-                match tick {
-                    Tick::Empty => {
-                        sketch.border(box_rect, sketch.wear.faint, corner, sketch.of(1.5));
-                    }
-
-                    Tick::All => {
-                        sketch.fill(box_rect, sketch.wear.accent, corner);
-                        sketch.icon_within(
-                            box_rect,
-                            11.0,
-                            Icon::Check,
-                            sketch.wear.on_accent,
-                            sketch.wear.accent,
-                        );
-                    }
-
-                    Tick::Some => {
-                        sketch.fill(box_rect, sketch.wear.accent, corner);
-                        sketch.icon_within(
-                            box_rect,
-                            11.0,
-                            Icon::Minus,
-                            sketch.wear.on_accent,
-                            sketch.wear.accent,
-                        );
-                    }
-                }
-            }),
-        }),
-    });
-
-    let indent = visible.depth as f32 * 20.0;
-    let chevron_or_blank = if node.is_folder {
-        let chevron = if node.expanded {
-            Icon::Down
-        } else {
-            Icon::Right
-        };
-
-        Element::from(Area {
-            key: format!("expand-{node_id}"),
-            ground: Ground::Clear,
-            wide: Wide::Fixed(18.0),
-            least: 18.0,
-            around: (0.0, 0.0),
-            is_chosen: false,
-            is_from_the_top: false,
-            means: Some(Message::ToggleExpand(node_id)),
-            menu: None,
-            told: None,
-            inner: Element::Sign(vde_toolkit::Sign {
-                icon: chevron,
-                tone: Tone::Faint,
-                ..vde_toolkit::Sign::of(chevron)
-            }),
-        })
-    } else {
-        Element::Drawn(Drawn {
-            wide: Some(18.0),
-            tall: 1.0,
-            draw: Rc::new(|_, _| {}),
-        })
+    let branch = Branch {
+        name: node.name.clone(),
+        depth: visible.depth,
+        parent: visible.parent,
+        unfolds: node
+            .is_folder
+            .then_some((node.expanded, Message::ToggleExpand(node_id))),
+        tick: Some((node.tick, Message::ToggleTick(node_id))),
     };
-
-    let lead = if indent > 0.0 {
-        Element::beside(vec![
-            Element::Drawn(Drawn {
-                wide: Some(indent),
-                tall: 1.0,
-                draw: Rc::new(|_, _| {}),
-            }),
-            chevron_or_blank,
-        ])
-    } else {
-        chevron_or_blank
-    };
-    let mut row_items = vec![tick_box, lead];
 
     let file_icon = match icons.by_kind.iter().find(|(kind, _)| *kind == node.kind) {
         Some((_, picture)) => Element::Picture(picture.clone(), 16.0),
@@ -305,13 +211,15 @@ pub(super) fn tree_row(
         }),
     };
 
-    row_items.push(file_icon);
-    row_items.push(Element::Text(Text {
-        text: node.name.clone(),
-        size: Size::Plain,
-        tone: Tone::Plain,
-        is_bold: false,
-    }));
+    let mut row_items = vec![
+        file_icon,
+        Element::Text(Text {
+            text: node.name.clone(),
+            size: Size::Plain,
+            tone: Tone::Plain,
+            is_bold: false,
+        }),
+    ];
 
     if let Some(parent) = &visible.parent_label {
         row_items.push(Element::Text(Text {
@@ -341,7 +249,7 @@ pub(super) fn tree_row(
         is_bold: false,
     }));
 
-    Element::around(8.0, 4.0, Element::row(row_items))
+    Element::branch(branch, row_items)
 }
 
 pub(super) fn inside_foot(app: &ArchiveApp) -> Element<Message> {

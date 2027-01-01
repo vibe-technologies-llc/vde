@@ -40,6 +40,8 @@ pub enum Role {
     ToolBar,
     StatusBar,
     Separator,
+    Tree,
+    TreeItem,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -190,6 +192,8 @@ impl Role {
             Self::ToolBar => 63,
             Self::StatusBar => 54,
             Self::Separator => 50,
+            Self::Tree => 65,
+            Self::TreeItem => 91,
         }
     }
 
@@ -230,6 +234,8 @@ impl Role {
             Self::ToolBar => "tool bar",
             Self::StatusBar => "status bar",
             Self::Separator => "separator",
+            Self::Tree => "tree",
+            Self::TreeItem => "tree item",
         }
     }
 }
