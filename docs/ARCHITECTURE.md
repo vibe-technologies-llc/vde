@@ -1687,7 +1687,9 @@ the whole GPU.
 The state of windows, `Shell`, knows of no GPU, and is tested by a client in the same process.
 
 **What a program drew with the GPU is shown from where it is**, without a copy, and is lent: the program has it
-back once no frame that shows it is under way. The layouts offered are those the first card's GPU can read.
+back once no frame that shows it is under way. The layouts offered are those the GPU of the first card with a screen can
+read, and programs stay with that card while it has one (`card_to_draw_with`): a card without a screen lays pictures out in
+ways that another may not read.
 
 **What one GPU drew and another cannot read is copied for the other's screens** (`across.rs`). The card that reads the picture
 copies it as it is, in rows and without changing a bit, into memory both can read (`Parcel` in `vde-vk`), and the other imports
