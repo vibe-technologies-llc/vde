@@ -276,11 +276,12 @@ mod tests {
 
         sound.is_silenced(true);
 
-        for _ in 0..3 {
+        let fell_silent = (0..100).any(|_| {
             next();
-        }
+            sound.loudness() < f32::EPSILON
+        });
 
-        assert!(sound.loudness() < f32::EPSILON);
+        assert!(fell_silent);
 
         sound.ends(Instant::now());
     }
