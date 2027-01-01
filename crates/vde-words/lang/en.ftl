@@ -1,4 +1,4 @@
-not-now = Not now
+not-now = Cancel
 cancel = Cancel
 close = Close
 open = Open

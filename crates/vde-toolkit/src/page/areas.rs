@@ -2,7 +2,7 @@ use vde_core::Rgb;
 use vde_widgets::{Coming, Entrance, Measure, Rect, Wear, mixed};
 
 use super::{Pen, RADIUS, named, tall, wide};
-use crate::element::{Area, Ground, Ruled, Wide};
+use crate::element::{Area, Element, Ground, Ruled, Way, Wide};
 
 const CARD: f32 = 10.0;
 const BUTTON: f32 = 7.0;
@@ -182,7 +182,18 @@ impl<M: Clone> Pen<'_, '_, M> {
             (rect.height - inner) / 2.0
         };
 
-        let within = Rect::new(rect.x + across, (rect.y + above).round(), width, inner);
+        let closer_to_the_edge = if ends_with_a_button_on_a_ground(area) {
+            (across - above).max(0.0)
+        } else {
+            0.0
+        };
+
+        let within = Rect::new(
+            rect.x + across,
+            (rect.y + above).round(),
+            width + closer_to_the_edge,
+            inner,
+        );
         let outer = std::mem::replace(&mut self.behind, behind);
 
         self.draw(&area.inner, within, named((who, "within")));
@@ -193,6 +204,28 @@ impl<M: Clone> Pen<'_, '_, M> {
 
             self.ring(who, rect.inset(ring));
         }
+    }
+}
+
+fn ends_with_a_button_on_a_ground<M>(area: &Area<M>) -> bool {
+    let is_on_a_ground = matches!(
+        area.ground,
+        Ground::Card | Ground::Strip | Ground::Well | Ground::Warning
+    );
+
+    is_on_a_ground && ends_with_a_button(&area.inner)
+}
+
+fn ends_with_a_button<M>(element: &Element<M>) -> bool {
+    match element {
+        Element::Button(_) => true,
+        Element::Area(area) => area.ground == Ground::Button,
+
+        Element::Several(Way::Across | Way::Beside, all) => {
+            all.last().is_some_and(ends_with_a_button)
+        }
+
+        _ => false,
     }
 }
 
@@ -222,4 +255,32 @@ pub fn tall_of_an_area<M>(area: &Area<M>, width: f32, measure: &Measure) -> f32 
 
     (tall(&area.inner, within, measure) + 2.0 * measure.of(area.around.1))
         .max(measure.of(area.least))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ends_with_a_button_on_a_ground;
+    use crate::element::{Area, Element, Ground};
+
+    #[test]
+    fn a_button_at_the_end_of_a_card_lies_as_far_from_its_side_as_from_its_top() {
+        let button = || Element::button("Show", 0);
+        let card = |inner| Area {
+            ground: Ground::Card,
+            ..Area::of("card", inner)
+        };
+
+        assert!(ends_with_a_button_on_a_ground(&card(Element::row(vec![
+            Element::text("Window"),
+            button(),
+        ]))));
+        assert!(!ends_with_a_button_on_a_ground(&card(Element::row(vec![
+            button(),
+            Element::text("Window"),
+        ]))));
+        assert!(!ends_with_a_button_on_a_ground(&Area {
+            ground: Ground::Clear,
+            ..card(button())
+        }));
+    }
 }

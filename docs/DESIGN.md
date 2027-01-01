@@ -146,7 +146,8 @@ thin rails, and lie flat.
 
 ## Parts and when to use them
 
-- **A row** is the usual part: an icon, a name, a quiet second line, and one thing at its end (a tick, a number, a switch, a chevron). The whole of it is pressed.
+- **A row** is the usual part: an icon, a name, a quiet second line, and one thing at its end (a tick, a number, a switch, a chevron). The whole of it is pressed. A button at its end lies as far
+  from the side as from the top.
 - **A row that asks something** (a password, a code) opens where it lies (`Quick::Opened`): the row stays as it was among the others, and what went wrong, the field, its
   hint and the answers hang below its name, 10 apart. A card with room of its own around a row would push it out of line.
 - **A tree** (`Element::branch`) is a list of rows of 34 in which what is inside something is 20 further in. A sign before a row unfolds it, a box

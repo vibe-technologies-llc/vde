@@ -503,7 +503,7 @@ impl App for Gallery {
             element => element,
         };
         let nothing = Element::Button(Button {
-            text: "Not now".to_owned(),
+            text: "Cancel".to_owned(),
             icon: None,
             is_main: false,
             means: None,

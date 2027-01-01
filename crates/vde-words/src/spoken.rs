@@ -106,13 +106,13 @@ mod tests {
     #[test]
     fn what_is_chosen_is_spoken_from_then_on() {
         assert_eq!(spoken(), Language::English);
-        assert_eq!(common::not_now(), "Not now");
+        assert_eq!(common::not_now(), "Cancel");
 
         settle(Some(Language::German));
 
         assert_eq!(chosen(), Some(Language::German));
         assert_eq!(spoken(), Language::German);
-        assert_eq!(common::not_now(), "Not now");
+        assert_eq!(common::not_now(), "Cancel");
         assert_eq!(numbers().decimal(1.5, 1), "1,5");
     }
 
