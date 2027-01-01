@@ -277,3 +277,43 @@ the settings say so. For one in a sandbox it is a wall.
 - [S] `vde-files`: Properties told of the version of programs that RPM or Snap installed, and of what an AppImage says inside itself.
 - [M] `vde-toolkit`: a dialog that is a window of its own and stays while the window behind it is used, which needs a second surface drawn from
   one program's state.
+
+## 9. A phone beside the computer
+
+What KDE Connect does, done so that it can be relied on. It is a protocol of our own with apps of our own: theirs is found by shouting into the network, falls apart when
+either side sleeps or changes its network, and breaks off a file at the first hiccup. Settled, and what every part below is measured by:
+
+- **The phone calls and the computer answers**, at one port and nowhere else, as an iPhone may not wait for anybody. The computer is found over mDNS, by the addresses it had before and
+  by one that was typed, so it works between two networks of a house and through a VPN. What it announces tells strangers neither its name nor whose it is.
+- **Paired by a picture**: the computer shows a code to scan, in which its key and a secret for this one time lie, so nobody in between can take part. There is no asking by a stranger to
+  be let in, and so no such question to press by mistake. Afterwards each knows the other by its key alone, and either side forgets the other for good.
+- **Everything is sealed by Noise** with crates in pure Rust, files too. A phone that was paired may do what was ticked for it and nothing else, and what it sends is
+  bounded and checked as if a stranger had sent it.
+- **Back within a second** after a sleep, another Wi-Fi or a restart of either side, without anybody doing anything. A file goes on where it broke off and is checked as a whole. It is as
+  quick as the network, and a large one holds up no key, click or notice.
+- **The line is written once**, in Rust (`vde-tether`, which holds no window and no D-Bus), for the computer and for both apps. What is seen is native: Kotlin with Compose and Material on Android,
+  Swift with SwiftUI on iOS. Both lie in `phones/` in a workspace of their own, as the bindings between the languages need `unsafe`, which the crates of VDE forbid.
+- **What a phone does not allow is said**, in the app and here. Android lets no app read the clipboard from behind, so it is sent by a tile, a button in the notice or the share sheet. iOS lets no
+  app see the notices of others, nor stay connected from behind: its notices come over Bluetooth, as a watch gets them, and the rest works while the app or its share sheet is open.
+- No account, no server of anybody, and nothing that counts who uses it.
+
+In the order they are built:
+
+- [L] `vde-tether`: keys, the code that is scanned, the sealed line, being found, coming back, and files that go on after a break. With the words for what the first apps do: files, links, the
+  clipboard, notices with their answers, what plays, battery, ringing. Fuzzed where it reads what came over the line. `phones/bridge` hands it to Kotlin and Swift.
+- [L] `phones/android`: the app, in CI with its tests in an emulator: pairing, files and links from the share sheet and back, the clipboard, notices that are mirrored, answered and put away,
+  what plays on the computer worked from the phone and the other way round, battery, ringing, a tile, and a line that holds while the phone lies there.
+- [L] `phones/ios`: the app, in CI on a Mac with its tests in a simulator: pairing, files and links from the share sheet and back, the clipboard, what plays on the computer, battery, ringing.
+- [L] `vde-phones`: the part of the session that answers phones and has them known to the rest: Settings → Phones with the code and what each may do, a tile in the panel with the battery, "Send to" in
+  Files, files that arrive in Downloads with a notice, and the clipboard.
+- [M] `vde-phones`: the notices of an Android phone among those of the computer, with their pictures and answers; put away on one side, they are gone on the other. None while the phone is looked at,
+  and none that says it is secret while the screen is locked.
+- [M] The notices of an iPhone, over Bluetooth by Apple's ANCS, and what plays on it by AMS. BlueZ carries them, without an app that has to be open.
+- [S] What plays on the phone in the panel beside what plays here, and what plays here pausing for a call.
+- [M] The phone as a touchpad, a keyboard and a remote for a talk, as precise as a real touchpad, with the scrolling and gestures of one.
+- [M] The files of an Android phone as a folder in Files, served over the line as `vde-afar` serves other computers.
+- [M] The phone as a camera and a microphone of the computer, over PipeWire, where programs choose it as any other.
+- [S] Messages by SMS read and answered from the computer, and who calls. Google's store lets few apps read SMS, so it may have to be left out of the one that is published there.
+- [S] Both apps tried for weeks on real phones of several makers, as those kill what runs from behind each in its own way, and what they need written down.
+- [S] Both apps given out: a key for Android's packages, an Apple developer account for iPhones and the stores, which the person has to get. Until then CI makes an APK that can be installed, and proves that the app
+  for iOS builds and passes its tests.
