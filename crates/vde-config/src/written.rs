@@ -1905,6 +1905,14 @@ mod tests {
                     top: 20,
                     width: 300,
                     height: 200,
+                    also: vec![LastPart {
+                        screen: "DP-2".to_owned(),
+                        left: -2250,
+                        top: -340,
+                        width: 300,
+                        height: 200,
+                        also: Vec::new(),
+                    }],
                 }),
             },
             films: Films {

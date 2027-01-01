@@ -183,14 +183,36 @@ fn written(pixels: &Pixels, folder: &Path, name: &str, format: Format) -> Result
     let path = unused(folder, name, format.ending());
     let mut file = File::create_new(&path).map_err(not_kept(&path))?;
 
-    if format == Format::Png {
-        vde_picture::write_an_opaque_png(pixels, BufWriter::new(file)).map_err(not_kept(&path))?;
-    } else {
-        file.write_all(&format.encoded(&pixels.made_opaque())?)
-            .map_err(not_kept(&path))?;
+    match format {
+        Format::Png => {
+            vde_picture::write_a_png(&solid_where_anything_is(pixels), BufWriter::new(file))
+                .map_err(not_kept(&path))?;
+        }
+
+        Format::WebP => {
+            file.write_all(&format.encoded(&solid_where_anything_is(pixels))?)
+                .map_err(not_kept(&path))?;
+        }
+
+        Format::Jpeg => {
+            file.write_all(&format.encoded(&pixels.made_opaque())?)
+                .map_err(not_kept(&path))?;
+        }
     }
 
     Ok(path)
+}
+
+fn solid_where_anything_is(pixels: &Pixels) -> Pixels {
+    let mut solid = pixels.copied();
+
+    for [.., alpha] in solid.bytes.as_chunks_mut::<4>().0 {
+        if *alpha > 0 {
+            *alpha = u8::MAX;
+        }
+    }
+
+    solid
 }
 
 pub fn unused(folder: &Path, stem: &str, ending: &str) -> PathBuf {
@@ -585,6 +607,25 @@ mod tests {
 
         assert_ne!(paths[0], paths[1]);
         assert_eq!(vde_picture::read(&paths[0], 3).unwrap(), pixels);
+
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn where_no_screen_is_a_picture_stays_clear_in_the_files_that_can_hold_that() {
+        let folder = env::temp_dir().join(format!("vde-shot-clear-{}", process::id()));
+        let mut pixels = Pixels::clear(Size {
+            width: 2,
+            height: 1,
+        });
+
+        pixels.bytes[..4].fill(u8::MAX);
+
+        for format in [Format::Png, Format::WebP] {
+            let path = written(&pixels, &folder, "a", format).unwrap();
+
+            assert_eq!(vde_picture::read(&path, 2).unwrap().bytes[7], 0);
+        }
 
         fs::remove_dir_all(folder).unwrap();
     }

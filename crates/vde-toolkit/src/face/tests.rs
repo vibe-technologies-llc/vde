@@ -406,6 +406,7 @@ impl App for Chooser {
 #[derive(Default)]
 struct Sheet {
     strokes: Vec<Stroke>,
+    goes_past_its_edges: bool,
 }
 
 impl App for Sheet {
@@ -421,6 +422,10 @@ impl App for Sheet {
 
     fn view(&self) -> Element<Stroke> {
         Element::Spread.stroked(|stroke| stroke)
+    }
+
+    fn strokes_past_its_edges(&self) -> bool {
+        self.goes_past_its_edges
     }
 
     fn update(&mut self, stroke: Stroke, _: &mut Desk<Stroke>) {
@@ -1055,6 +1060,30 @@ fn a_section_of_a_book_holds_what_the_program_puts_there_and_is_typed_into() {
     press(&mut face, Key::Letter('a'), Modifiers::NONE);
 
     assert_eq!(face.app.written, "a");
+}
+
+#[test]
+fn a_stroke_goes_on_past_the_edges_of_a_sheet_that_asks_for_it() {
+    let mut face = face(Sheet {
+        goes_past_its_edges: true,
+        ..Sheet::default()
+    });
+
+    let area = face.page.targets[0].rect;
+    let button = PointerButton::Left;
+    let at = |across: f32, down: f32| (area.x + across * area.width, area.y + down * area.height);
+
+    point(&mut face, at(0.25, 0.5));
+    face.point(Pointed::Pressed { button, at: 0 }, Instant::now());
+    point(&mut face, at(-0.5, 2.0));
+
+    assert_eq!(
+        face.app.strokes.last(),
+        Some(&Stroke::Goes {
+            across: -0.5,
+            down: 2.0
+        })
+    );
 }
 
 #[test]

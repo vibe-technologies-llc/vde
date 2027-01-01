@@ -23,6 +23,7 @@ const REACH: f32 = 7.0;
 #[derive(Clone)]
 pub struct Opened {
     pub size: Size,
+    pub measured: Size,
     pub tiles: Vec<Arc<Pixels>>,
     pub fonts: Arc<Mutex<Fonts>>,
 }
@@ -101,6 +102,7 @@ impl Opened {
 
         Self {
             size: pixels.size,
+            measured: pixels.size,
             tiles: tiled(pixels),
             fonts: Arc::new(Mutex::new(fonts)),
         }
@@ -192,7 +194,7 @@ impl Drawing {
         const LONG: f32 = 1920.0;
         const SHORT: f32 = 1080.0;
 
-        let Size { width, height } = opened.size;
+        let Size { width, height } = opened.measured;
 
         let by_length = width.max(height) as f32 / LONG;
         let by_breadth = width.min(height) as f32 / SHORT;

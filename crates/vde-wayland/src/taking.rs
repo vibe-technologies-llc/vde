@@ -5,7 +5,7 @@ use std::{
 };
 
 use rustix::fs::{MemfdFlags, memfd_create};
-use vde_core::{Pixels, Size};
+use vde_core::{Pixels, Point, Rect, Size};
 use wayland_client::{
     Connection, Dispatch, Proxy, QueueHandle, delegate_noop,
     protocol::{
@@ -16,15 +16,21 @@ use wayland_client::{
         wl_shm_pool::WlShmPool,
     },
 };
-use wayland_protocols::ext::{
-    image_capture_source::v1::client::{
-        ext_image_capture_source_v1::ExtImageCaptureSourceV1,
-        ext_output_image_capture_source_manager_v1::ExtOutputImageCaptureSourceManagerV1,
+use wayland_protocols::{
+    ext::{
+        image_capture_source::v1::client::{
+            ext_image_capture_source_v1::ExtImageCaptureSourceV1,
+            ext_output_image_capture_source_manager_v1::ExtOutputImageCaptureSourceManagerV1,
+        },
+        image_copy_capture::v1::client::{
+            ext_image_copy_capture_frame_v1::{self, ExtImageCopyCaptureFrameV1},
+            ext_image_copy_capture_manager_v1::{ExtImageCopyCaptureManagerV1, Options},
+            ext_image_copy_capture_session_v1::{self, ExtImageCopyCaptureSessionV1},
+        },
     },
-    image_copy_capture::v1::client::{
-        ext_image_copy_capture_frame_v1::{self, ExtImageCopyCaptureFrameV1},
-        ext_image_copy_capture_manager_v1::{ExtImageCopyCaptureManagerV1, Options},
-        ext_image_copy_capture_session_v1::{self, ExtImageCopyCaptureSessionV1},
+    xdg::xdg_output::zv1::client::{
+        zxdg_output_manager_v1::ZxdgOutputManagerV1,
+        zxdg_output_v1::{self, ZxdgOutputV1},
     },
 };
 
@@ -37,12 +43,14 @@ use crate::{
 pub struct Taken {
     pub screen: Screen,
     pub name: String,
+    pub area: Rect,
     pub pixels: Pixels,
 }
 
 #[derive(Debug, Default)]
 struct Told {
     name: String,
+    area: Rect,
     size: Option<Size>,
     knows_the_size: bool,
     is_ready: bool,
@@ -64,6 +72,9 @@ impl Wire {
         let shm: WlShm = globals
             .bind(&handle, 1..=1, ())
             .map_err(|_| not_offered::<WlShm>())?;
+        let places: ZxdgOutputManagerV1 = globals
+            .bind(&handle, 1..=3, ())
+            .map_err(|_| not_offered::<ZxdgOutputManagerV1>())?;
         let screens: Vec<Screen> = globals.contents().with_list(|offered| {
             offered
                 .iter()
@@ -82,6 +93,7 @@ impl Wire {
             const NAMED_SINCE: u32 = 4;
 
             let output: WlOutput = globals.registry().bind(screen.0, NAMED_SINCE, &handle, ());
+            let place = places.get_xdg_output(&output, &handle, ());
             let source = sources.create_source(&output, &handle, ());
             let session = captures.create_session(&source, options, &handle, ());
             let mut told = Told::default();
@@ -90,13 +102,16 @@ impl Wire {
 
             session.destroy();
             source.destroy();
+            place.destroy();
             taken.extend(pixels.map(|pixels| Taken {
                 screen,
                 name: told.name,
+                area: told.area,
                 pixels,
             }));
         }
 
+        places.destroy();
         captures.destroy();
         sources.destroy();
         Ok(taken)
@@ -246,6 +261,30 @@ impl Dispatch<ExtImageCopyCaptureFrameV1, ()> for Told {
     }
 }
 
+impl Dispatch<ZxdgOutputV1, ()> for Told {
+    fn event(
+        told: &mut Self,
+        _: &ZxdgOutputV1,
+        event: zxdg_output_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            zxdg_output_v1::Event::LogicalPosition { x, y } => {
+                told.area.origin = Point { x, y };
+            }
+
+            zxdg_output_v1::Event::LogicalSize { width, height } => {
+                told.area.size = Size { width, height };
+            }
+
+            _ => {}
+        }
+    }
+}
+
+delegate_noop!(Told: ZxdgOutputManagerV1);
 delegate_noop!(Told: ExtImageCaptureSourceV1);
 delegate_noop!(Told: ExtOutputImageCaptureSourceManagerV1);
 delegate_noop!(Told: ExtImageCopyCaptureManagerV1);

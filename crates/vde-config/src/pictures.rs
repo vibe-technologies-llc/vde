@@ -72,6 +72,8 @@ pub struct LastPart {
     pub top: i32,
     pub width: i32,
     pub height: i32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub also: Vec<Self>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -112,6 +114,7 @@ impl LastPart {
             top: area.origin.y,
             width: area.size.width,
             height: area.size.height,
+            also: Vec::new(),
         }
     }
 

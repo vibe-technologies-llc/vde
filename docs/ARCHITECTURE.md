@@ -158,17 +158,25 @@ rather than closing it, and letting go of Super pastes what was walked to.
 
 **A picture of the screen is taken before it is chosen from**, so what is about to vanish can still be taken: `vde-shot`
 captures every screen as any program could, lays each picture over its own screen and cuts out what is dragged over or
-the window that is clicked. Where the windows are only parts of the shell are told, and they hand it on. The picture is
+the window that is clicked. What is dragged over may reach across screens (`screens.rs`). It is held in one desk of
+pixels as fine as the densest screen's, laid out as the screens are (`zxdg_output_manager_v1`), and every screen's cover
+draws its share of the one selection. While a button is held the pointer stays with the cover it was pressed on and is
+told also off its edges, which a cover asks the toolkit for (`strokes_past_its_edges`). The picture is put together from
+the screens the part touches, as dense as the densest of them, so a sparser screen's share is scaled up and a part of
+one screen keeps that screen's own pixels. Where no screen is it stays clear, in PNG and WebP. The marks lie on one board
+of the whole desk, made off the drawing thread once a part is chosen. Only the screens whose sight changes are told as
+the pointer moves. Where the windows are only parts of the shell are told, and they hand it on. The picture is
 a file and lies in the clipboard, which a process of its own keeps until something else is copied. A wait chosen in the
 tool takes it off the screens, waits and captures them anew. The windows were told once, at its start, so after a wait
 only parts are dragged. Of covers that one program lays over several screens and that all want the keys, the one
 pressed last has them, and before any press the one under the pointer (`one_in_use_beside`), so a key is meant for the screen that
 is looked at. The whole screen that a key takes is the one the pointer is on.
 
-**What is dragged over stays until it is taken.** `Taker` lies over every screen with the picture that was taken. The frame can
-be moved and sized by its handles or the arrows, and what the editor marks with is there too, drawn by the same `Drawing`
+**What is dragged over stays until it is taken.** `Taker` lies over every screen with the picture that was taken, and
+all of them change one `Selection`. The frame can be moved and sized by its handles or the arrows, and what the editor marks with is there too, drawn by the same `Drawing`
 on the same `Board`. The whole picture is drawn as it came and only the tiles that were marked lie over it, so nothing
-has to be prepared before the first frame. One screen at a time has the frame, and the others are told so. What Enter does, where the
+has to be prepared before the first frame. The bar of tools and the size stand whole on one screen each, the bar on the
+one that holds the most of the part. What Enter does, where the
 file goes and what it is called, which tools are offered and whether any of this is wanted stands under `[pictures]`. The
 colour, the line and the tool last taken of each group are written there too, by the tool itself, on a thread of its own.
 
@@ -186,7 +194,9 @@ Text is typed on the picture itself: `Element::Lettered` gives the keys and the 
 
 **While a picture waits it is counted down where the volume is shown**, by a passing notice that is told anew each second and taken back
 600 ms before the picture, so it is never on it. The wait is the clock's: a desktop that shows no notices still takes its picture in time.
-Pictures are kept as PNG, WebP without loss or JPEG, and copied as PNG always. The part taken last is offered again on the screen it was on.
+Pictures are kept as PNG, WebP without loss or JPEG, and copied as PNG always. The part taken last is offered again
+where it was: `[pictures] last-part` names it as every screen it touched saw it, so it follows a screen that was moved,
+and what is left of it is offered where one is gone.
 
 **A picture is marked at its own size, and what is seen is what is saved.** The editor (`vde-shot edit`) holds the
 picture in tiles and draws the marks into them itself, so that the window only shows those very pixels and saving puts

@@ -12,6 +12,7 @@ mod marks;
 mod outline;
 mod part;
 mod placing;
+mod screens;
 mod signs;
 mod straight;
 mod taker;
@@ -35,9 +36,10 @@ use std::{
     thread::{self, JoinHandle},
 };
 
-use vde_core::{Picture, Pixels, address_of};
+use parking_lot::Mutex;
+use vde_core::{Picture, Pixels, Rect, address_of, scaled};
 use vde_toolkit::{
-    config::{Afterwards, Films, LastPart, Pictures, Settings},
+    config::{Afterwards, Films, Pictures, Settings},
     reached, run_on_each_screen,
     wayland::{Screen, SeenWindow, Taken, ToCast, picture_of},
 };
@@ -49,8 +51,9 @@ use crate::{
     filmed::Filmed,
     kept::Offer,
     part::{Lit, Share, windows_on},
+    screens::{Screens, Seen},
     signs::Signs,
-    taker::{Answer, How, Message, Others, Take, Taker},
+    taker::{Answer, Captured, How, Message, Others, Selection, Take, Taker},
     tools::{remember, remember_the_part},
     waiting::{UNTIL_THE_COVER_IS_GONE, waits},
 };
@@ -189,7 +192,7 @@ fn done() -> Result<()> {
     let mut seen = asked.seen;
     let mut is_a_film = asked.wish == Wish::AFilm;
 
-    let (shown, take) = loop {
+    let (shown, screens, take) = loop {
         let shown: Vec<Shown> = reached()?
             .pictures_of_the_screens(pictures.shows_the_pointer && asked.wish != Wish::AColour)?
             .into_iter()
@@ -204,6 +207,8 @@ fn done() -> Result<()> {
             return Err(Error::NothingTaken);
         }
 
+        let screens = laid_out(&shown);
+
         let take = match asked.wish {
             Wish::AColour => {
                 if let Some(colour) = colour_chosen(&shown)? {
@@ -217,7 +222,7 @@ fn done() -> Result<()> {
             }
 
             Wish::APart | Wish::AFilm => {
-                match part_chosen(&shown, &pictures_to_take, (is_a_film, films))? {
+                match part_chosen(&shown, &screens, &pictures_to_take, (is_a_film, films))? {
                     Some(Answer::Take(take)) => Some(take),
 
                     Some(Answer::Again { delay, films }) => {
@@ -240,24 +245,28 @@ fn done() -> Result<()> {
                 }
             }
 
-            Wish::TheScreen | Wish::TheWindow => {
-                Some(at_once(&shown, asked.wish, asked.screen.as_deref()))
-            }
+            Wish::TheScreen | Wish::TheWindow => Some(at_once(
+                &shown,
+                &screens,
+                asked.wish,
+                asked.screen.as_deref(),
+            )),
         };
 
-        break (shown, take);
+        break (shown, screens, take);
     };
     let Some(take) = take else {
         return Ok(());
     };
 
     if matches!(asked.wish, Wish::APart | Wish::AFilm) {
-        remember_the_part(&shown[take.screen].taken, take.area);
+        remember_the_part(&screens, take.area);
     }
 
+    let captured: Vec<&Pixels> = shown.iter().map(|shown| &shown.taken.pixels).collect();
+
     if let How::Film(films) = take.how {
-        let Shown { taken, .. } = &shown[take.screen];
-        let first = taken.pixels.cut(take.area);
+        let first = screens.picture(take.area, &captured);
         let kept = thread::spawn(move || kept::for_a_program(&first));
 
         let _ = Settings::change(|settings| settings.films = films);
@@ -268,18 +277,56 @@ fn done() -> Result<()> {
 
         let what = match take.window {
             Some(window) => Filmed::Window(window),
-            None => Filmed::Part(taken.name.clone(), take.area),
+            None => filmed_part(&screens, take.area)?,
         };
 
         return filmed::begins(&what, &films, seen.as_deref());
     }
 
     let pixels = match take.marked {
-        Some(marked) => marked.pixels(),
-        None => shown[take.screen].taken.pixels.cut(take.area),
+        Some(marked) => {
+            let drawn = marked.pixels();
+            let size = screens.size_of(take.area);
+
+            if drawn.size == size {
+                drawn
+            } else {
+                scaled(&drawn, size)
+            }
+        }
+
+        None => screens.picture(take.area, &captured),
     };
 
     keep(&pixels, take.how, &pictures, asked.is_told)
+}
+
+fn laid_out(shown: &[Shown]) -> Screens {
+    let seen: Vec<_> = shown
+        .iter()
+        .map(|Shown { taken, .. }| Seen {
+            name: taken.name.clone(),
+            at: taken.area,
+            pixels: taken.pixels.size,
+        })
+        .collect();
+
+    Screens::laid_out(&seen)
+}
+
+fn filmed_part(screens: &Screens, area: Rect) -> Result<Filmed> {
+    let on_the_main_screen = screens
+        .main_of(area)
+        .and_then(|main| {
+            screens
+                .pieces(area)
+                .into_iter()
+                .find(|piece| piece.screen == main)
+        })
+        .ok_or(Error::NothingChosen)?;
+    let name = screens.get(on_the_main_screen.screen).name.clone();
+
+    Ok(Filmed::Part(name, on_the_main_screen.from))
 }
 
 fn seen_now() -> Vec<SeenWindow> {
@@ -374,7 +421,7 @@ fn once_it_is_in(mut keeper: Command) -> io::Result<()> {
     Ok(())
 }
 
-fn at_once(shown: &[Shown], wish: Wish, in_use: Option<&str>) -> Take {
+fn at_once(shown: &[Shown], screens: &Screens, wish: Wish, in_use: Option<&str>) -> Take {
     let active = shown.iter().enumerate().find_map(|(screen, shown)| {
         shown
             .windows
@@ -392,10 +439,17 @@ fn at_once(shown: &[Shown], wish: Wish, in_use: Option<&str>) -> Take {
             (whole_one(names, in_use, of_the_window), Share::WHOLE)
         }
     };
+    let area = screens.area(screen);
+
+    let within = share.of(area.size);
 
     Take {
-        screen,
-        area: share.of(shown[screen].taken.pixels.size),
+        area: Rect::new(
+            area.origin.x + within.origin.x,
+            area.origin.y + within.origin.y,
+            within.size.width,
+            within.size.height,
+        ),
         window: None,
         marked: None,
         how: How::AsUsual,
@@ -415,33 +469,35 @@ fn whole_one<'a>(
 
 fn part_chosen(
     shown: &[Shown],
+    screens: &Screens,
     pictures: &Pictures,
     (is_a_film, films): (bool, Films),
 ) -> Result<Option<Answer>> {
     let pictures = pictures.clone();
     let others = Others::default();
-    let covers: Vec<_> = shown
-        .iter()
-        .map(|shown| {
-            let last = pictures
-                .last_part
-                .as_ref()
-                .filter(|last| last.screen == shown.taken.name)
-                .map(LastPart::area);
+    let known: Vec<_> = shown.iter().map(|shown| shown.taken.screen).collect();
+    let windows: Vec<_> = shown.iter().map(|shown| shown.windows.clone()).collect();
+    let last = pictures
+        .last_part
+        .as_ref()
+        .and_then(|last| screens.found_again(last));
 
-            (
-                shown.taken.screen,
-                shown.picture.clone(),
-                shown.windows.clone(),
-                last,
-            )
-        })
-        .collect();
+    let captured = Arc::new(Captured::of(
+        screens.clone(),
+        shown.iter().map(|shown| shown.picture.clone()).collect(),
+        &windows,
+    ));
+    let selection = Arc::new(Mutex::new(
+        Selection::new(&pictures)
+            .filming(is_a_film, films)
+            .offering_again(last),
+    ));
 
     let signs = Signs::default();
-    let programs: BTreeSet<String> = covers
+    let programs: BTreeSet<String> = windows
         .iter()
-        .flat_map(|(_, _, windows, _)| windows.iter().map(|window| window.program.clone()))
+        .flatten()
+        .map(|window| window.program.clone())
         .filter(|program| !program.is_empty())
         .collect();
     let told = Arc::clone(&others);
@@ -454,19 +510,16 @@ fn part_chosen(
 
     let (answer, covering) = answered(move |says| {
         run_on_each_screen(move |screen| {
-            let place = place_of(screen, covers.iter().map(|(known, ..)| *known));
-            let (_, picture, windows, last) = &covers[place];
+            let place = place_of(screen, known.iter().copied());
 
             Taker::over(
-                (place, picture.clone()),
-                windows,
+                (place, Arc::clone(&captured)),
+                Arc::clone(&selection),
                 &pictures,
                 says.clone(),
                 Arc::clone(&others),
             )
             .naming(signs.clone())
-            .filming(is_a_film, films)
-            .offering_again(*last)
             .kept_by(remember)
         })
     })?;

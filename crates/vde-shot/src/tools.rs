@@ -2,14 +2,14 @@ use std::thread;
 
 use vde_core::{Rect, Rgb};
 use vde_toolkit::{
-    config::{Backing, Filling, LastPart, Marking, Pictures, Settings, Stroked},
+    config::{Backing, Filling, Marking, Pictures, Settings, Stroked},
     theme::{Accent, Appearance},
-    wayland::Taken,
     widgets::Icon,
 };
 
 use crate::{
     marks::{Brush, Tool},
+    screens::Screens,
     words,
 };
 
@@ -251,13 +251,12 @@ pub fn remember(brush: Brush, recent: Vec<Marking>) {
     });
 }
 
-pub fn remember_the_part(taken: &Taken, area: Rect) {
-    let last = LastPart::on(&taken.name, area);
-    let is_whole = area.size == taken.pixels.size;
-
-    if is_whole {
+pub fn remember_the_part(screens: &Screens, area: Rect) {
+    let is_whole = area == screens.everything()
+        || (0..screens.count()).any(|screen| area == screens.area(screen));
+    let Some(last) = screens.remembered(area).filter(|_| !is_whole) else {
         return;
-    }
+    };
 
     if let Err(error) = Settings::change(|settings| settings.pictures.last_part = Some(last)) {
         eprintln!("vde-shot: the part is not offered again: {error}");

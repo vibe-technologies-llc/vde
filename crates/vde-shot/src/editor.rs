@@ -809,6 +809,7 @@ mod tests {
         let mut editor = Editor::of(PathBuf::from("/nowhere/a.png"), &Pictures::default());
         let opened = Opened {
             size: SIZE,
+            measured: SIZE,
             tiles: tiled(&striped(SIZE)),
             fonts: Arc::new(Mutex::new(Fonts::default())),
         };

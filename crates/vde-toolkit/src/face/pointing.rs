@@ -1164,8 +1164,16 @@ impl<A: App> Face<A> {
         else {
             return;
         };
-        let share =
-            |at: f32, from: f32, length: f32| ((at - from) / length.max(1.0)).clamp(0.0, 1.0);
+        let goes_past_its_edges = self.app.strokes_past_its_edges();
+        let share = |at: f32, from: f32, length: f32| {
+            let share = (at - from) / length.max(1.0);
+
+            if goes_past_its_edges {
+                share
+            } else {
+                share.clamp(0.0, 1.0)
+            }
+        };
 
         let stroke = how(share(x, area.x, area.width), share(y, area.y, area.height));
 

@@ -239,6 +239,10 @@ pub trait App {
         "crosshair"
     }
 
+    fn strokes_past_its_edges(&self) -> bool {
+        false
+    }
+
     fn dialog(&self) -> Option<Dialog<Self::Message>> {
         None
     }
