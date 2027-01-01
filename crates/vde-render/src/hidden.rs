@@ -124,7 +124,7 @@ fn laid_of(items: &[Item]) -> Vec<Laid> {
                 Item::Blurred(blurred) => Laid {
                     reaches: Some(reach_of(blurred.area)),
                     hides: [None; 2],
-                    reads: Some(read_by_a_blur(sides_of(&blurred.around), blurred.spread)),
+                    reads: Some(read_by_a_blur(sides_of(&blurred.around))),
                 },
 
                 Item::Shadow(reach) => Laid {

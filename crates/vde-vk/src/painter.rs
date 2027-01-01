@@ -106,7 +106,11 @@ impl<'a> Stroke<'a> {
             Self::Quad(quad) => Laid::quad(quad),
             Self::Within(_) => return None,
 
-            Self::Blurred(pane) => Laid::pane(pane, beside.blurs[blur].seen(pane.area)),
+            Self::Blurred(pane) => {
+                let blur = &beside.blurs[blur];
+
+                Laid::pane(pane, blur.seen(pane.area), blur.ends())
+            }
 
             Self::Round(round) => {
                 beside.round = round.map_or(0, |round| beside.place_of_round(round));

@@ -235,22 +235,22 @@ impl Laid {
         area: [f32; 4],
         along: [f32; 2],
         (spread, reach): (f32, f32),
-        seen: [f32; 2],
+        [from, to]: [[f32; 2]; 2],
     ) -> Self {
         Self {
             area,
             colour: [along[0], along[1], spread, reach],
-            across_and_down: [[0.0; 2]; 2],
-            origin: seen,
+            across_and_down: [to, [0.0; 2]],
+            origin: from,
             corner: 0.0,
             round: 0.0,
         }
     }
 
-    pub const fn pane(pane: &Pane, seen: Seen) -> Self {
+    pub const fn pane(pane: &Pane, seen: Seen, [right, bottom]: [f32; 2]) -> Self {
         Self {
             area: pane.area,
-            colour: [pane.grain, 0.0, 0.0, pane.opacity],
+            colour: [pane.grain, right, bottom, pane.opacity],
             across_and_down: [seen.across, seen.down],
             origin: seen.origin,
             corner: 0.0,

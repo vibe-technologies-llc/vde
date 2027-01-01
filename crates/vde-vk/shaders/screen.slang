@@ -832,6 +832,15 @@ float4 letter_pixel(Corner corner) : SV_Target
     return float4(quad.colour.rgb * shown, shown);
 }
 
+float2 mirrored_within(float2 at, float2 from, float2 to)
+{
+    float2 room = to - from;
+    float2 beyond = fmod(abs(at - from), 2.0 * room);
+    float2 within = room - abs(room - beyond);
+
+    return from + clamp(within, 0.5, room - 0.5);
+}
+
 [shader("fragment")]
 float4 blurred_pixel(Corner corner) : SV_Target
 {
@@ -839,13 +848,14 @@ float4 blurred_pixel(Corner corner) : SV_Target
     float2 along = quad.colour.xy;
     float spread = quad.colour.z;
     float reach = quad.colour.w;
-    float2 last = quad.origin - 0.5;
+    float2 from = quad.origin;
+    float2 to = quad.across_and_down.xy;
     float2 at = corner.position.xy;
     float2 texels;
 
     picture.GetDimensions(texels.x, texels.y);
 
-    float4 found = picture.SampleLevel(clamp(at, 0.5, last) / texels, 0.0);
+    float4 found = picture.SampleLevel(mirrored_within(at, from, to) / texels, 0.0);
     float whole = 1.0;
 
     for (float beside = 1.0; beside <= reach; beside += 2.0)
@@ -855,8 +865,8 @@ float4 blurred_pixel(Corner corner) : SV_Target
         float both = near + far;
         float2 away = along * (beside + far / both);
 
-        found += both * picture.SampleLevel(clamp(at - away, 0.5, last) / texels, 0.0);
-        found += both * picture.SampleLevel(clamp(at + away, 0.5, last) / texels, 0.0);
+        found += both * picture.SampleLevel(mirrored_within(at - away, from, to) / texels, 0.0);
+        found += both * picture.SampleLevel(mirrored_within(at + away, from, to) / texels, 0.0);
         whole += 2.0 * both;
     }
 
@@ -883,7 +893,9 @@ float4 pane_pixel(Corner corner) : SV_Target
     float2 place = (corner.pixel - quad.area.xy) / quad.area.zw;
     float2 across = quad.across_and_down.xy;
     float2 down = quad.across_and_down.zw;
-    float4 found = picture.SampleLevel(quad.origin + place.x * across + place.y * down, 0.0);
+    float2 ends = quad.colour.yz;
+    float2 at = min(quad.origin + place.x * across + place.y * down, ends);
+    float4 found = picture.SampleLevel(at, 0.0);
 
     if (found.a <= 0.0)
         return float4(0.0);

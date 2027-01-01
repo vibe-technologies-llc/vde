@@ -220,14 +220,14 @@ fn what_is_kept_within_a_place_hides_and_is_seen_only_there() {
 
 #[test]
 fn what_a_blur_reads_stays_unless_something_hides_it_from_the_blur() {
-    let below = Rect::new(150, 150, 10, 10);
-    let glass = Rect::new(170, 150, 20, 20);
+    let below = Rect::new(172, 152, 10, 10);
+    let glass = Rect::new(150, 150, 60, 20);
     let cover = Rect::new(0, 0, 400, 400);
 
     let covered_above_the_blur = kept(|scene| {
         scene.quad(quad(below));
         scene.blurred(blurred(glass));
-        scene.quad(quad(Rect::new(140, 140, 25, 25)));
+        scene.quad(quad(Rect::new(165, 145, 25, 25)));
     });
     let covered_under_the_blur = kept(|scene| {
         scene.quad(quad(below));
@@ -240,12 +240,12 @@ fn what_a_blur_reads_stays_unless_something_hides_it_from_the_blur() {
 }
 
 #[test]
-fn what_lies_past_the_reach_of_a_blur_is_left_out_under_a_cover_above_it() {
-    let far = Rect::new(10, 10, 10, 10);
-    let cover = Rect::new(0, 0, 40, 40);
+fn what_lies_beside_a_blur_is_left_out_under_a_cover_above_it() {
+    let beside = Rect::new(280, 300, 20, 20);
+    let cover = Rect::new(270, 290, 30, 40);
 
     let all = kept(|scene| {
-        scene.quad(quad(far));
+        scene.quad(quad(beside));
         scene.blurred(blurred(Rect::new(300, 300, 20, 20)));
         scene.quad(quad(cover));
     });
@@ -270,8 +270,8 @@ fn a_blur_that_cannot_be_seen_reads_nothing() {
 #[test]
 fn what_a_blur_under_another_reads_stays_too() {
     let below = Rect::new(100, 100, 10, 10);
-    let low = Rect::new(150, 100, 20, 20);
-    let high = Rect::new(200, 100, 20, 20);
+    let low = Rect::new(95, 95, 60, 20);
+    let high = Rect::new(130, 95, 20, 20);
     let cover = Rect::new(90, 90, 30, 30);
 
     let all = kept(|scene| {
@@ -305,7 +305,7 @@ fn what_is_kept_within_a_place_reaches_further_for_a_blur() {
     };
 
     assert!(!under(None));
-    assert!(under(Some(Rect::new(30, 8, 4, 4))));
+    assert!(under(Some(Rect::new(10, 8, 4, 4))));
 }
 
 fn sketched() -> Sketched {

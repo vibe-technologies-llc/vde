@@ -19,9 +19,14 @@ pub(crate) struct Asked {
     pub drawn_before: usize,
     pub pieces: usize,
     lies: Rect,
-    seen_wide: i32,
-    seen_tall: i32,
+    seen: Cells,
     spread: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Cells {
+    from: (i32, i32),
+    to: (i32, i32),
 }
 
 #[derive(Clone, Copy)]
@@ -92,24 +97,26 @@ impl Asked {
     }
 
     fn of(area: [f32; 4], spread: f32, whole: Rect, (place, drawn_before): (usize, usize)) -> Self {
-        let read = read_by_a_blur(area, spread);
-        let screen = read_by_a_blur(
-            [0.0, 0.0, whole.right() as f32, whole.bottom() as f32],
-            spread,
-        );
+        let read = read_by_a_blur(area);
+        let screen = kept_within_in_a_blur(whole);
 
         let (left, top) = (read.origin.x.max(0), read.origin.y.max(0));
         let right = read.right().min(screen.right()).max(left + ONE_IN);
         let bottom = read.bottom().min(screen.bottom()).max(top + ONE_IN);
-        let seen = |from: i32, to: i32, end: i32| ((to.min(end) - from) / ONE_IN).max(1);
+        let [x, y, width, height] = area;
+
+        let across = cells_within((x, (x + width).min(whole.right() as f32)), (left, right));
+        let down = cells_within((y, (y + height).min(whole.bottom() as f32)), (top, bottom));
 
         Self {
             place,
             drawn_before,
             pieces: 1,
             lies: Rect::new(left, top, right - left, bottom - top),
-            seen_wide: seen(left, right, whole.right()),
-            seen_tall: seen(top, bottom, whole.bottom()),
+            seen: Cells {
+                from: (across.0, down.0),
+                to: (across.1, down.1),
+            },
             spread,
         }
     }
@@ -122,7 +129,7 @@ impl Asked {
     }
 
     fn looks_like(&self, other: &Self) -> bool {
-        (self.lies, self.spread) == (other.lies, other.spread)
+        (self.lies, self.seen, self.spread) == (other.lies, other.seen, other.spread)
     }
 }
 
@@ -227,8 +234,10 @@ impl Blur {
 
     pub fn spoiled_by(&self, changed: Rect) -> Spoiled {
         const BESIDE_WHEN_ENLARGED: i32 = ONE_IN / 2;
+        const LEFT_OUT_AT_AN_EDGE: i32 = 1;
 
-        let blurred_across = texels_blurred_across(self.asked.spread) * ONE_IN;
+        let blurred_across =
+            (texels_blurred_across(self.asked.spread) + LEFT_OUT_AT_AN_EDGE) * ONE_IN;
         let remade = kept_within_in_a_blur(changed).inset(-blurred_across);
 
         Spoiled {
@@ -254,11 +263,23 @@ impl Blur {
         }
     }
 
+    pub fn ends(&self) -> [f32; 2] {
+        const MIDDLE: f32 = 0.5;
+
+        let [first, _] = &self.halves;
+        let (made, room) = (self.asked.extent(), first.extent());
+
+        [(made.width, room.width), (made.height, room.height)]
+            .map(|(made, room)| (made as f32 - MIDDLE) / room as f32)
+    }
+
     pub fn laid(&self) -> [Laid; 2] {
         let Rect { origin, size } = self.asked.lies;
 
         let area = [origin.x, origin.y, size.width, size.height].map(|side| side as f32);
-        let seen = [self.asked.seen_wide as f32, self.asked.seen_tall as f32];
+        let Cells { from, to } = self.asked.seen;
+
+        let seen = [from, to].map(|(across, down)| [across as f32, down as f32]);
         let spread = self.asked.spread / ONE_IN as f32;
         let reach = reach_of(self.asked.spread) as f32;
 
@@ -266,16 +287,22 @@ impl Blur {
     }
 }
 
-pub fn read_by_a_blur([x, y, width, height]: [f32; 4], spread: f32) -> Rect {
-    let reach = (reach_of(spread) * ONE_IN) as f32;
-    let (left, top) = (x.floor() - reach, y.floor() - reach);
+pub fn read_by_a_blur(area: [f32; 4]) -> Rect {
+    kept_within_in_a_blur(pixels_around(area))
+}
 
-    kept_within_in_a_blur(pixels_around([
-        left,
-        top,
-        (x + width).ceil() + reach - left,
-        (y + height).ceil() + reach - top,
-    ]))
+fn cells_within((from, to): (f32, f32), (lies_from, lies_to): (i32, i32)) -> (i32, i32) {
+    let cells = |length: f32| length / ONE_IN as f32;
+    let all = (lies_to - lies_from) / ONE_IN;
+
+    let first = (cells(from - lies_from as f32).ceil() as i32).max(0);
+    let last = (cells(to - lies_from as f32).floor() as i32).min(all);
+
+    if first < last {
+        (first, last)
+    } else {
+        (0, all)
+    }
 }
 
 pub fn kept_within_in_a_blur(area: Rect) -> Rect {
@@ -305,7 +332,7 @@ fn texels_blurred_across(spread: f32) -> i32 {
 mod tests {
     use vde_core::Rect;
 
-    use super::{Asked, Sight, reach_of, texels_blurred_across};
+    use super::{Asked, Cells, Sight, texels_blurred_across};
     use crate::{
         Paint, Quad,
         painter::{Pane, Stroke},
@@ -330,23 +357,37 @@ mod tests {
     }
 
     #[test]
-    fn what_is_blurred_reaches_beyond_its_area_and_not_beyond_the_screen() {
+    fn a_blur_reads_what_it_covers_and_nothing_beside_it() {
         let within = asked([401.0, 302.0, 100.0, 50.0]);
-        let reach = reach_of(16.0) * 4;
 
         assert_eq!((within.place, within.drawn_before), (1, 0));
-        assert_eq!(within.lies, Rect::new(360, 260, 184, 132));
-        assert!(within.lies.origin.x <= 401 - reach && within.lies.right() >= 501 + reach);
+        assert_eq!(within.lies, Rect::new(400, 300, 104, 52));
+        assert_eq!(
+            within.seen,
+            Cells {
+                from: (1, 1),
+                to: (25, 13)
+            }
+        );
 
         let whole = asked([0.0, 0.0, 1366.0, 768.0]);
 
+        assert_eq!(whole.lies, Rect::new(0, 0, 1368, 768));
         assert_eq!(
-            whole.lies,
-            Rect::new(0, 0, 1368 + 40, 808)
-                .shared_with(&whole.lies)
-                .unwrap()
+            whole.seen,
+            Cells {
+                from: (0, 0),
+                to: (341, 192)
+            }
         );
-        assert_eq!((whole.seen_wide, whole.seen_tall), (341, 192));
+    }
+
+    #[test]
+    fn what_is_too_thin_to_hold_a_whole_block_is_blurred_out_of_those_it_touches() {
+        let thin = asked([401.0, 302.0, 2.0, 50.0]);
+
+        assert_eq!(thin.lies, Rect::new(400, 300, 4, 52));
+        assert_eq!((thin.seen.from.0, thin.seen.to.0), (0, 1));
     }
 
     #[test]
