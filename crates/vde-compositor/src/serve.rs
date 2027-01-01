@@ -800,10 +800,16 @@ impl Server {
     }
 
     fn offer_the_gpu(&mut self) -> Result<()> {
+        let cards = self
+            .graphics
+            .iter()
+            .map(|graphics| (graphics.id, graphics.monitors.len()));
+        let chosen = card_to_draw_with(cards, self.offers);
+
         let Some(graphics) = self
             .graphics
-            .first()
-            .filter(|first| self.offers != Some(first.id))
+            .iter()
+            .find(|graphics| Some(graphics.id) == chosen && self.offers != chosen)
         else {
             return Ok(());
         };
@@ -1957,6 +1963,16 @@ fn wishes_of(settings: &Settings, measured: BTreeMap<String, Arc<Measured>>) -> 
     }
 }
 
+fn card_to_draw_with<Id: Copy + PartialEq>(
+    cards: impl IntoIterator<Item = (Id, usize)>,
+    offered: Option<Id>,
+) -> Option<Id> {
+    cards
+        .into_iter()
+        .min_by_key(|(id, screens)| (*screens == 0, offered != Some(*id)))
+        .map(|(id, _)| id)
+}
+
 fn order_of(settings: &Settings) -> Order {
     Order {
         are_buttons_first: settings.windows.buttons == TitleButtons::Left,
@@ -2303,7 +2319,26 @@ pub fn now() -> Duration {
 mod tests {
     use vde_input::{Command, Knob};
 
-    use super::is_passed_by;
+    use super::{card_to_draw_with, is_passed_by};
+
+    #[test]
+    fn programs_draw_with_a_card_that_has_screens_and_stay_with_it_while_it_has() {
+        const WITHOUT: (u8, usize) = (0, 0);
+        const BESIDE_IT: (u8, usize) = (1, 3);
+
+        assert_eq!(card_to_draw_with([WITHOUT, BESIDE_IT], None), Some(1));
+        assert_eq!(card_to_draw_with([WITHOUT, BESIDE_IT], Some(0)), Some(1));
+        assert_eq!(card_to_draw_with([(0, 1), BESIDE_IT], None), Some(0));
+        assert_eq!(card_to_draw_with([(0, 1), BESIDE_IT], Some(1)), Some(1));
+    }
+
+    #[test]
+    fn programs_stay_with_their_card_while_no_card_has_a_screen() {
+        assert_eq!(card_to_draw_with([(0, 0), (1, 0)], Some(1)), Some(1));
+        assert_eq!(card_to_draw_with([(0, 0), (1, 0)], None), Some(0));
+        assert_eq!(card_to_draw_with([(0, 0)], Some(1)), Some(0));
+        assert_eq!(card_to_draw_with::<u8>([], None), None);
+    }
 
     #[test]
     fn super_and_escape_stay_with_the_desktop_wherever_the_keys_go_and_the_rest_follow_them() {
