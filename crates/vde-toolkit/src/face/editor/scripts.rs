@@ -1,5 +1,6 @@
 use std::{sync::Arc, time::Instant};
 
+use vde_aloud::{Bounds, Role, Unit, Written, slice};
 use vde_config::Settings;
 use vde_core::{Columns, Key, KeyEvent, LetterSpan, Modifiers, Secret, columns};
 use vde_document::{Action, Document, Ending, Needle, Rope, Selection};
@@ -529,4 +530,119 @@ fn a_drag_chooses_from_the_letter_pressed_to_the_letter_reached() {
         Selection { anchor: 1, head: 5 }
     );
     assert_eq!(caret(&mut face).0, 5.0 * CELL);
+}
+
+fn written(face: &mut Face<Reader>) -> (Written, Bounds) {
+    face.is_told_of_the_screen_reader(true);
+    face.settle(Instant::now());
+
+    let heard = face.heard(true);
+    let editor = heard
+        .window
+        .found(&|node| node.role == Role::Editor)
+        .unwrap();
+
+    (editor.written.clone().unwrap(), editor.bounds)
+}
+
+fn rows_from(written: &Written, mut at: usize, rows: usize) -> Vec<String> {
+    (0..rows)
+        .map(|_| {
+            let row = written.unit_around(at, Unit::Line);
+
+            at = row.end;
+            slice(&*written.pages, row)
+        })
+        .collect()
+}
+
+#[test]
+fn a_screen_reader_is_told_the_text_by_the_rows_it_is_wrapped_into() {
+    let long = "one two three four five six seven eight nine ten ".repeat(8);
+    let text = format!("{long}\nshort\n");
+    let mut face = read(&text, |_| {});
+
+    let (written, _) = written(&mut face);
+    let told = rows_from(&written, 0, written.seen.len());
+
+    assert!(told.len() > 3, "{told:?}");
+    assert!(
+        told[0].len() < long.len() && told[0].ends_with(' '),
+        "{told:?}"
+    );
+    assert_eq!(told.concat(), text);
+    assert_eq!(
+        told[told.len() - 2..],
+        ["short\n".to_owned(), String::new()]
+    );
+}
+
+#[test]
+fn each_letter_seen_lies_where_it_is_drawn_and_a_place_on_the_screen_names_its_letter() {
+    let mut face = read("ab \u{5d0}\u{5d1}\u{5d2}\nxy", |_| {});
+
+    let board = board(&mut face);
+
+    let (written, bounds) = written(&mut face);
+
+    let column = |at: usize| {
+        let found = written.extents_of(at..at + 1).unwrap();
+        let from_the_text = (bounds.x + found.x) as f32 - board.text.x;
+
+        (
+            (from_the_text / CELL).round(),
+            ((bounds.y + found.y) as f32 - board.text.y) / board.row,
+        )
+    };
+
+    assert_eq!(column(0), (0.0, 0.0));
+    assert_eq!(column(1), (1.0, 0.0));
+    assert_eq!(
+        column(3).0,
+        5.0,
+        "the first letter from the right is rightmost"
+    );
+    assert_eq!(column(7).0, 3.0);
+    assert_eq!(column(10).1.round(), 1.0);
+
+    let second = written.extents_of(11..12).unwrap();
+
+    assert_eq!(
+        written.place_at(second.x as f32 + 1.0, second.y as f32 + 1.0),
+        Some(11)
+    );
+    assert_eq!(written.place_at(1e6, second.y as f32 + 1.0), Some(12));
+    assert_eq!(written.place_at(0.0, 1e6), None);
+}
+
+#[test]
+fn only_the_rows_in_sight_of_a_long_text_are_told_with_their_letters_and_the_others_on_asking() {
+    let text = "row of the text\n".repeat(20_000);
+    let mut face = read(&text, |_| {});
+
+    let (written, _) = written(&mut face);
+
+    assert!(
+        (1..200).contains(&written.seen.len()),
+        "{}",
+        written.seen.len()
+    );
+    assert_eq!(
+        slice(
+            &*written.pages,
+            written.unit_around(320_000 - 5, Unit::Line)
+        ),
+        "row of the text\n"
+    );
+    assert_eq!(written.extents_of(320_000 - 5..320_000 - 4), None);
+    assert_eq!(written.pages.letters_before(320_000), 320_000);
+}
+
+#[test]
+fn nothing_of_the_rows_is_noted_while_no_screen_reader_listens() {
+    let mut face = read("one\ntwo", |_| {});
+
+    face.settle(Instant::now());
+
+    assert!(face.page.heard.is_none());
 }

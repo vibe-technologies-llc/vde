@@ -49,6 +49,19 @@ impl SetRow {
         self.row.start + along
     }
 
+    pub fn letters(&self) -> impl Iterator<Item = (Range<usize>, f32, f32)> {
+        self.spans
+            .iter()
+            .filter(|span| !self.composed.contains(&span.start))
+            .map(|span| {
+                (
+                    self.place_of(span.start)..self.place_of(span.end),
+                    self.offset + span.left,
+                    self.offset + span.right,
+                )
+            })
+    }
+
     pub fn caret(&self, at: usize, leans_ahead: bool) -> Caret {
         Caret {
             place: self.shown_at(at),

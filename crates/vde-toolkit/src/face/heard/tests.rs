@@ -734,6 +734,70 @@ fn the_window_is_read_pressed_and_written_in_and_what_happens_is_heard() {
 
 #[test]
 #[ignore = "needs dbus-daemon"]
+fn where_each_letter_of_a_field_lies_is_answered_and_a_place_names_its_letter() {
+    const IN_THE_WINDOW: u32 = 1;
+
+    let mut stage = Stage::showing(
+        "letters",
+        true,
+        Account {
+            name: "żółw".to_owned(),
+            ..Account::default()
+        },
+    );
+
+    let entry = stage.until("the field with its text", |stage| {
+        if stage.program().is_empty() {
+            return None;
+        }
+
+        stage
+            .walked()
+            .into_iter()
+            .find(|found| found.role == "entry" && found.text.as_deref() == Some("żółw"))
+    });
+    let lies_at = |stage: &Stage, member: &str, letters: i32| {
+        stage
+            .call(&entry.path, TEXT, member, &(letters, IN_THE_WINDOW))
+            .unwrap()
+            .body()
+            .deserialize::<(i32, i32, i32, i32)>()
+            .unwrap()
+    };
+
+    let first = lies_at(&stage, "GetCharacterExtents", 0);
+    let third = lies_at(&stage, "GetCharacterExtents", 2);
+
+    assert!(first.2 > 0 && first.3 > 0, "{first:?}");
+    assert_eq!(first.1, third.1);
+    assert!(third.0 > first.0, "{first:?} {third:?}");
+
+    let named: i32 = stage
+        .call(
+            &entry.path,
+            TEXT,
+            "GetOffsetAtPoint",
+            &(third.0 + 1, third.1 + 1, IN_THE_WINDOW),
+        )
+        .unwrap()
+        .body()
+        .deserialize()
+        .unwrap();
+
+    assert_eq!(named, 2);
+
+    let row: (String, i32, i32) = stage
+        .call(&entry.path, TEXT, "GetStringAtOffset", &(0_i32, 3_u32))
+        .unwrap()
+        .body()
+        .deserialize()
+        .unwrap();
+
+    assert_eq!(row, ("żółw".to_owned(), 0, 4));
+}
+
+#[test]
+#[ignore = "needs dbus-daemon"]
 fn neither_the_letters_nor_the_length_of_a_secret_are_ever_sent() {
     const SECRET: &str = "Zq7-kvXw9";
 

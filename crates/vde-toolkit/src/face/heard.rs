@@ -9,7 +9,10 @@ use super::{Face, Meant, Over, dialog::who_closes_the_dialog, titlebar};
 use crate::{
     app::{App, Place, TabAsked, Voiced},
     desk::Wish,
-    heard::{Built, Does, Heard, Hearing, Piece, Surroundings, amount_of, bounds_of, built},
+    heard::{
+        Built, Does, Heard, Hearing, Piece, Surroundings, amount_of, bounds_of, built,
+        seen_in_a_field,
+    },
     page::{Deed, Field, Typed},
     picking::Pick,
     words,
@@ -77,6 +80,12 @@ impl<A: App> Face<A> {
             if !is_worked {
                 node.acts = Acts::default();
             }
+
+            if let Some(written) = &mut node.written {
+                for row in &mut written.seen {
+                    row.scaled(1.0 / factor);
+                }
+            }
         });
 
         if !is_worked {
@@ -94,6 +103,7 @@ impl<A: App> Face<A> {
         Surroundings {
             focused: self.focused,
             fields: &self.fields,
+            measure: self.measure_for_the_page(),
         }
     }
 
@@ -483,11 +493,11 @@ impl<A: App> Face<A> {
             .named(aloud.within.clone())
             .lying_at(bounds_of(palette.sought_in(&self.room, &self.measure)));
 
-        sought.written = Some(Written::of(
-            field.text.as_str(),
-            field.marked_from(),
-            field.cursor(),
-        ));
+        let within = palette.sought_in(&self.room, &self.measure);
+        let mut written = Written::of(field.text.as_str(), field.marked_from(), field.cursor());
+
+        written.seen = vec![seen_in_a_field(field, within, (within, 0.0), &self.measure)];
+        sought.written = Some(written);
         sought.states = sought
             .states
             .with(State::Editable)

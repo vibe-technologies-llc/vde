@@ -7,7 +7,7 @@ mod search;
 
 use std::ops::Range;
 
-use vde_core::{Rgb, Secret};
+use vde_core::{LetterSpan, Rgb, Secret};
 
 pub use self::{
     menu::Menu,
@@ -293,6 +293,35 @@ fn draw_written(
 
     on.clip_to(outer);
     on.island_to(island);
+}
+
+pub fn letters_in_a_field(
+    field: &TextField,
+    rect: Rect,
+    measure: &Measure,
+) -> (Rect, Vec<LetterSpan>) {
+    let spans = measure.letter_spans(&field.text);
+    let at = field.caret().x_among(&spans);
+
+    let scrolled = scrolled_to_show(&field.text, &spans, at, rect, measure);
+    let letters = measure.plain;
+
+    let line = Rect::new(
+        rect.x,
+        letters.top_within(rect.y, rect.height),
+        rect.width,
+        letters.height,
+    );
+    let shown = spans
+        .iter()
+        .map(|span| LetterSpan {
+            left: rect.x + span.left - scrolled,
+            right: rect.x + span.right - scrolled,
+            ..*span
+        })
+        .collect();
+
+    (line, shown)
 }
 
 pub fn cursor_at(field: &TextField, rect: Rect, x: f32, measure: &Measure) -> usize {

@@ -1,4 +1,9 @@
-use std::{cmp::Ordering, iter, ops::Range, sync::Arc};
+use std::{
+    cmp::Ordering,
+    iter,
+    ops::Range,
+    sync::{Arc, OnceLock},
+};
 
 use crate::span::{Span, TabStop, advanced};
 
@@ -28,6 +33,7 @@ enum Content {
 #[derive(Debug)]
 struct Node {
     summary: Summary,
+    letters: OnceLock<usize>,
     content: Content,
 }
 
@@ -59,6 +65,7 @@ impl Node {
     fn leaf(text: &str) -> Arc<Self> {
         Arc::new(Self {
             summary: Summary::of(text),
+            letters: OnceLock::new(),
             content: Content::Leaf(Box::from(text)),
         })
     }
@@ -73,6 +80,7 @@ impl Node {
                     .map(|child| child.summary)
                     .reduce(Summary::then)
                     .unwrap_or_default(),
+                letters: OnceLock::new(),
                 content: Content::Branch {
                     height: children[0].height() + 1,
                     children,
@@ -107,6 +115,13 @@ impl Node {
             Content::Leaf(text) => text.len() >= SHORTEST_LEAF,
             Content::Branch { children, .. } => children.len() >= FEWEST_CHILDREN,
         }
+    }
+
+    fn letters(&self) -> usize {
+        *self.letters.get_or_init(|| match &self.content {
+            Content::Leaf(text) => text.chars().count(),
+            Content::Branch { children, .. } => children.iter().map(|child| child.letters()).sum(),
+        })
     }
 
     fn span_of(&self, range: Range<usize>) -> Span {
@@ -370,6 +385,67 @@ impl Rope {
         start + chunk.floor_char_boundary(at - start)
     }
 
+    pub fn identity(&self) -> usize {
+        Arc::as_ptr(&self.root).addr()
+    }
+
+    pub fn count_of_letters(&self, until: usize) -> usize {
+        let at = until.min(self.len());
+        let mut node = &self.root;
+        let mut start = 0;
+        let mut letters = 0;
+
+        while node.height() > 0 {
+            let children = node.children();
+            let mut next = &children[children.len() - 1];
+
+            for child in &children[..children.len() - 1] {
+                if at < start + child.summary.bytes {
+                    next = child;
+                    break;
+                }
+
+                start += child.summary.bytes;
+                letters += child.letters();
+            }
+
+            node = next;
+        }
+
+        letters
+            + node.text()[..node.text().floor_char_boundary(at - start)]
+                .chars()
+                .count()
+    }
+
+    pub fn byte_of_letter(&self, letter: usize) -> usize {
+        let mut node = &self.root;
+        let mut start = 0;
+        let mut left = letter;
+
+        while node.height() > 0 {
+            let children = node.children();
+            let mut next = &children[children.len() - 1];
+
+            for child in &children[..children.len() - 1] {
+                if left < child.letters() {
+                    next = child;
+                    break;
+                }
+
+                start += child.summary.bytes;
+                left -= child.letters();
+            }
+
+            node = next;
+        }
+
+        node.text()
+            .char_indices()
+            .nth(left)
+            .map_or(self.len(), |(at, _)| start + at)
+    }
+
     pub fn line_start(&self, line: usize) -> usize {
         let mut wanted = line;
 
@@ -596,6 +672,31 @@ mod tests {
 
     fn whole(rope: &Rope) -> String {
         rope.slice(0..rope.len())
+    }
+
+    #[test]
+    fn letters_are_counted_and_found_the_same_before_and_after_a_change() {
+        let mut held = "zażółć 漢字 abc\n".repeat(900);
+
+        let mut rope = Rope::from(&*held);
+
+        for at in [0, 7, held.len() / 2, held.len()] {
+            let at = held.floor_char_boundary(at);
+
+            rope = rope.replaced(at..at, "é\n");
+            held.insert_str(at, "é\n");
+
+            for place in (0..=held.len()).step_by(977) {
+                let place = held.floor_char_boundary(place);
+                let letters = held[..place].chars().count();
+
+                assert_eq!(rope.count_of_letters(place), letters, "{place}");
+                assert_eq!(rope.byte_of_letter(letters), place, "{letters}");
+            }
+
+            assert_eq!(rope.count_of_letters(rope.len()), held.chars().count());
+            assert_eq!(rope.byte_of_letter(usize::MAX), held.len());
+        }
     }
 
     fn sound(node: &Arc<Node>) {

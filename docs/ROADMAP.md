@@ -281,8 +281,8 @@ the settings say so. For one in a sandbox it is a wall.
 - [S] Screen readers: Orca is told the keys of a password that nothing says is one, such as at the prompt of a terminal, in a program of X11
   or in one that does not tell its field over `text-input`.
 - [S] Screen readers: `org.freedesktop.a11y.PointerLocator` is not offered, so Orca does not read what the pointer is on.
-- [S] Screen readers: text by the rows it is wrapped into and the place of each letter. A line is a line as written, and every letter lies
-  where its whole field does.
+- [S] Screen readers: the places of the letters in a field of a `Book`, in what a program paints itself (`voiced`) and in letters typed onto a
+  drawing, which lie where their whole field does.
 - [S] Screen readers: what only a pointer does: arranging screens, choosing the area of a picture of the screen, drawing on a picture,
   widening the columns of a table and dragging files.
 - [S] Screen readers: a number of settings shown from a `Book` cannot be set by the screen reader, as a slider elsewhere can, and what a book draws at

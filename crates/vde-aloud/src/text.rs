@@ -1,11 +1,49 @@
 use std::{fmt, ops::Range};
 
+const MOST_AROUND: usize = 16 * 1024;
+
 pub trait Pages: Send + Sync + fmt::Debug {
     fn len(&self) -> usize;
     fn chunk_at(&self, at: usize) -> (&str, usize);
 
     fn is_empty(&self) -> bool {
         self.len() == 0
+    }
+
+    fn identity(&self) -> Option<usize> {
+        None
+    }
+
+    fn letters_before(&self, at: usize) -> usize {
+        chunks_of(self, 0..at)
+            .map(|chunk| chunk.chars().count())
+            .sum()
+    }
+
+    fn byte_of_letter(&self, letter: usize) -> usize {
+        let mut left = letter;
+        let mut at = 0;
+
+        for chunk in chunks_of(self, 0..self.len()) {
+            let count = chunk.chars().count();
+
+            if left < count {
+                return at
+                    + chunk
+                        .char_indices()
+                        .nth(left)
+                        .map_or(chunk.len(), |(at, _)| at);
+            }
+
+            left -= count;
+            at += chunk.len();
+        }
+
+        self.len()
+    }
+
+    fn row_around(&self, _at: usize) -> Option<Range<usize>> {
+        None
     }
 }
 
@@ -35,6 +73,10 @@ impl Pages for String {
 }
 
 pub fn chunks(pages: &dyn Pages, range: Range<usize>) -> impl Iterator<Item = &str> {
+    chunks_of(pages, range)
+}
+
+fn chunks_of<P: Pages + ?Sized>(pages: &P, range: Range<usize>) -> impl Iterator<Item = &str> {
     let end = range.end.min(pages.len());
     let mut at = range.start.min(end);
 
@@ -59,35 +101,11 @@ pub fn slice(pages: &dyn Pages, range: Range<usize>) -> String {
     chunks(pages, range).collect()
 }
 
-pub fn letters_before(pages: &dyn Pages, at: usize) -> usize {
-    chunks(pages, 0..at)
-        .map(|chunk| chunk.chars().count())
-        .sum()
-}
-
-pub fn byte_of_letter(pages: &dyn Pages, letter: usize) -> usize {
-    let mut left = letter;
-    let mut at = 0;
-
-    for chunk in chunks(pages, 0..pages.len()) {
-        let count = chunk.chars().count();
-
-        if left < count {
-            return at
-                + chunk
-                    .char_indices()
-                    .nth(left)
-                    .map_or(chunk.len(), |(at, _)| at);
-        }
-
-        left -= count;
-        at += chunk.len();
+pub fn change(before: &dyn Pages, after: &dyn Pages) -> Option<Change> {
+    if before.identity().is_some() && before.identity() == after.identity() {
+        return None;
     }
 
-    pages.len()
-}
-
-pub fn change(before: &dyn Pages, after: &dyn Pages) -> Option<Change> {
     let start = alike_from_the_start(before, after);
 
     if start == before.len() && before.len() == after.len() {
@@ -205,15 +223,16 @@ fn ceil_to_a_letter(pages: &dyn Pages, mut at: usize) -> usize {
 }
 
 fn line_around(pages: &dyn Pages, at: usize) -> Range<usize> {
-    let mut start = at.min(pages.len());
+    let at = at.min(pages.len());
+    let mut start = at;
 
-    while start > 0 && byte_at(pages, start - 1) != Some(b'\n') {
+    while start > 0 && at - start < MOST_AROUND && byte_at(pages, start - 1) != Some(b'\n') {
         start -= 1;
     }
 
-    let mut end = at.min(pages.len());
+    let mut end = at;
 
-    while end < pages.len() {
+    while end < pages.len() && end - at < MOST_AROUND {
         end += 1;
 
         if byte_at(pages, end - 1) == Some(b'\n') {
@@ -221,7 +240,7 @@ fn line_around(pages: &dyn Pages, at: usize) -> Range<usize> {
         }
     }
 
-    start..end
+    floor_to_a_letter(pages, start)..ceil_to_a_letter(pages, end)
 }
 
 fn starts_of(line: &str, unit: Unit) -> Vec<usize> {
@@ -286,12 +305,12 @@ pub fn unit_around(pages: &dyn Pages, at: usize, unit: Unit) -> Range<usize> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Change, Unit, byte_of_letter, change, letters_before, slice, unit_around};
+    use super::{Change, Pages, Unit, change, slice, unit_around};
 
     #[derive(Debug)]
     struct InPieces(Vec<&'static str>);
 
-    impl super::Pages for InPieces {
+    impl Pages for InPieces {
         fn len(&self) -> usize {
             self.0.iter().map(|piece| piece.len()).sum()
         }
@@ -315,11 +334,11 @@ mod tests {
     fn letters_are_counted_as_the_reader_counts_them_and_not_as_bytes() {
         let text = InPieces(vec!["zaż", "ółć ", "ok"]);
 
-        assert_eq!(letters_before(&text, text.0[0].len()), 3);
-        assert_eq!(byte_of_letter(&text, 3), "zaż".len());
-        assert_eq!(byte_of_letter(&text, 99), "zażółć ok".len());
+        assert_eq!(text.letters_before(text.0[0].len()), 3);
+        assert_eq!(text.byte_of_letter(3), "zaż".len());
+        assert_eq!(text.byte_of_letter(99), "zażółć ok".len());
         assert_eq!(
-            slice(&text, byte_of_letter(&text, 2)..byte_of_letter(&text, 5)),
+            slice(&text, text.byte_of_letter(2)..text.byte_of_letter(5)),
             "żół"
         );
     }

@@ -1,6 +1,6 @@
 use std::{ops::Range, sync::Arc};
 
-use crate::text::Pages;
+use crate::text::{Pages, Unit, floor_to_a_letter, unit_around};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Role {
@@ -131,11 +131,28 @@ pub struct Amount {
     pub told: String,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SeenLetter {
+    pub start: usize,
+    pub end: usize,
+    pub left: f32,
+    pub right: f32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SeenRow {
+    pub range: Range<usize>,
+    pub top: f32,
+    pub height: f32,
+    pub letters: Vec<SeenLetter>,
+}
+
 #[derive(Clone, Debug)]
 pub struct Written {
     pub pages: Arc<dyn Pages>,
     pub anchor: usize,
     pub caret: usize,
+    pub seen: Vec<SeenRow>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -380,6 +397,18 @@ impl Acts {
     }
 }
 
+impl SeenRow {
+    pub fn scaled(&mut self, by: f32) {
+        self.top *= by;
+        self.height *= by;
+
+        for letter in &mut self.letters {
+            letter.left *= by;
+            letter.right *= by;
+        }
+    }
+}
+
 impl PartialEq for Written {
     fn eq(&self, other: &Self) -> bool {
         self.anchor == other.anchor
@@ -394,11 +423,96 @@ impl Written {
             pages: Arc::new(text.into()),
             anchor,
             caret,
+            seen: Vec::new(),
         }
     }
 
     pub fn selected(&self) -> Range<usize> {
         self.anchor.min(self.caret)..self.anchor.max(self.caret)
+    }
+
+    pub fn unit_around(&self, at: usize, unit: Unit) -> Range<usize> {
+        let pages = &*self.pages;
+        let at = floor_to_a_letter(pages, at);
+
+        if unit != Unit::Line {
+            return unit_around(pages, at, unit);
+        }
+
+        let is_the_end = at == pages.len();
+        let seen = self
+            .seen
+            .iter()
+            .find(|row| row.range.contains(&at))
+            .or_else(|| {
+                self.seen
+                    .iter()
+                    .rev()
+                    .find(|row| is_the_end && row.range.end == at)
+            });
+
+        if let Some(row) = seen {
+            return row.range.clone();
+        }
+
+        let mut row = pages
+            .row_around(at)
+            .unwrap_or_else(|| unit_around(pages, at, unit));
+
+        if let (Some(first), Some(last)) = (self.seen.first(), self.seen.last()) {
+            if at < first.range.start {
+                row.end = row.end.min(first.range.start);
+            }
+
+            if at >= last.range.end {
+                row.start = row.start.max(last.range.end);
+            }
+        }
+
+        row
+    }
+
+    pub fn extents_of(&self, range: Range<usize>) -> Option<Bounds> {
+        self.seen
+            .iter()
+            .flat_map(|row| {
+                row.letters
+                    .iter()
+                    .filter(|letter| {
+                        letter.start == range.start
+                            || letter.start < range.end && letter.end > range.start
+                    })
+                    .map(move |letter| (letter.left, row.top, letter.right, row.top + row.height))
+            })
+            .reduce(|one, two| {
+                (
+                    one.0.min(two.0),
+                    one.1.min(two.1),
+                    one.2.max(two.2),
+                    one.3.max(two.3),
+                )
+            })
+            .map(|(left, top, right, bottom)| Bounds {
+                x: left.round() as i32,
+                y: top.round() as i32,
+                width: (right.round() - left.round()) as i32,
+                height: (bottom.round() - top.round()) as i32,
+            })
+    }
+
+    pub fn place_at(&self, x: f32, y: f32) -> Option<usize> {
+        let row = self
+            .seen
+            .iter()
+            .find(|row| y >= row.top && y < row.top + row.height)?;
+
+        let away = |letter: &SeenLetter| (letter.left - x).max(x - letter.right).max(0.0);
+
+        row.letters
+            .iter()
+            .rev()
+            .min_by(|one, two| away(one).total_cmp(&away(two)))
+            .map(|letter| letter.start)
     }
 }
 

@@ -1,11 +1,14 @@
 use std::{
     collections::{HashMap, HashSet},
+    ops::Range,
     sync::Arc,
 };
 
-use vde_aloud::{Acts, Amount, Bounds, Node, Pages, Role, State, Written};
-use vde_document::Rope;
-use vde_widgets::{Answer, Number, Part, Reach, Rect, TabId, TextField, named};
+use vde_aloud::{Acts, Amount, Bounds, Node, Pages, Role, SeenLetter, SeenRow, State, Written};
+use vde_document::{Rope, Row, Rows};
+use vde_widgets::{
+    Answer, Measure, Number, Part, Reach, Rect, TabId, TextField, letters_in_a_field, named,
+};
 use vde_words::common;
 
 use crate::page::{Deed, Field, Fields, Target, Widened, Widening};
@@ -74,6 +77,7 @@ pub(crate) struct Built {
 pub(crate) struct Surroundings<'a> {
     pub focused: Option<u64>,
     pub fields: &'a Fields,
+    pub measure: &'a Measure,
 }
 
 #[derive(Debug, Default)]
@@ -83,15 +87,36 @@ pub(crate) struct Heard {
 }
 
 #[derive(Debug)]
-struct Paged(Rope);
+struct Paged {
+    text: Rope,
+    wraps_at: Option<usize>,
+}
 
 impl Pages for Paged {
     fn len(&self) -> usize {
-        self.0.len()
+        self.text.len()
     }
 
     fn chunk_at(&self, at: usize) -> (&str, usize) {
-        self.0.chunk_at(at.min(self.0.len()))
+        self.text.chunk_at(at.min(self.text.len()))
+    }
+
+    fn identity(&self) -> Option<usize> {
+        Some(self.text.identity())
+    }
+
+    fn letters_before(&self, at: usize) -> usize {
+        self.text.count_of_letters(at)
+    }
+
+    fn byte_of_letter(&self, letter: usize) -> usize {
+        self.text.byte_of_letter(letter)
+    }
+
+    fn row_around(&self, at: usize) -> Option<Range<usize>> {
+        let row = Rows::new(&self.text, self.wraps_at).of(at);
+
+        Some(told_of_a_row(&self.text, row, at))
     }
 }
 
@@ -164,12 +189,22 @@ impl Label {
     }
 
     #[must_use]
-    pub fn written_in(self, text: &Rope, anchor: usize, caret: usize) -> Self {
+    pub fn written_in(
+        self,
+        text: &Rope,
+        (anchor, caret): (usize, usize),
+        wraps_at: Option<usize>,
+        seen: Vec<SeenRow>,
+    ) -> Self {
         Self {
             written: Some(Written {
-                pages: Arc::new(Paged(text.clone())),
+                pages: Arc::new(Paged {
+                    text: text.clone(),
+                    wraps_at,
+                }),
                 anchor,
                 caret,
+                seen,
             }),
             ..self
         }
@@ -441,6 +476,50 @@ pub(crate) fn amount_of(number: Number) -> Amount {
     }
 }
 
+pub(crate) fn told_of_a_row(text: &Rope, row: Row, at: usize) -> Range<usize> {
+    const LONGEST_TOLD: usize = 16 * 1024;
+
+    let end = if row.end == text.line_end(row.line) && row.line + 1 < text.lines() {
+        text.line_start(row.line + 1)
+    } else {
+        row.end
+    };
+
+    if end - row.start <= LONGEST_TOLD {
+        return row.start..end;
+    }
+
+    let piece = (at.clamp(row.start, end - 1) - row.start) / LONGEST_TOLD;
+    let start = row.start + piece * LONGEST_TOLD;
+
+    text.floor_to_a_letter(start)..text.floor_to_a_letter(end.min(start + LONGEST_TOLD))
+}
+
+pub(crate) fn seen_in_a_field(
+    field: &TextField,
+    within: Rect,
+    (node, inset): (Rect, f32),
+    measure: &Measure,
+) -> SeenRow {
+    let (line, spans) = letters_in_a_field(field, within, measure);
+    let from_the_left = inset - within.x;
+
+    SeenRow {
+        range: 0..field.text.len(),
+        top: line.y - node.y,
+        height: line.height,
+        letters: spans
+            .iter()
+            .map(|span| SeenLetter {
+                start: span.start,
+                end: span.end,
+                left: span.left + from_the_left,
+                right: span.right + from_the_left,
+            })
+            .collect(),
+    }
+}
+
 fn written_in(field: &TextField) -> Written {
     Written::of(field.text.as_str(), field.marked_from(), field.cursor())
 }
@@ -617,7 +696,12 @@ fn node_of<M>(
             node.amount = Some(amount_of(*number));
         }
 
-        Deed::Type { key, typed, .. } => match (typed, around.fields.get(key)) {
+        Deed::Type {
+            key,
+            typed,
+            field: within,
+            ..
+        } => match (typed, around.fields.get(key)) {
             (
                 crate::page::Typed::Plain(_) | crate::page::Typed::Number { .. },
                 Some(Field::Plain(field)),
@@ -627,9 +711,23 @@ fn node_of<M>(
                     node.amount = Some(amount_of(*number));
                 }
 
+                let inset = if crate::mirror::is_leftward_now() {
+                    target.rect.right() - within.right()
+                } else {
+                    within.x - target.rect.x
+                };
+                let mut written = written_in(field);
+
+                written.seen = vec![seen_in_a_field(
+                    field,
+                    *within,
+                    (target.rect, inset),
+                    around.measure,
+                )];
+
                 node.acts.mark = true;
                 node.acts.write = true;
-                node.written = Some(written_in(field));
+                node.written = Some(written);
                 node.states = node
                     .states
                     .with(State::Editable)

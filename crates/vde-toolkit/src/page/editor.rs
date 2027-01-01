@@ -1,7 +1,8 @@
 use std::{ops::Range, sync::Arc};
 
+use vde_aloud::{SeenLetter, SeenRow};
 use vde_core::Rgb;
-use vde_document::{Row, TabStop, advanced};
+use vde_document::{Rope, Row, TabStop, advanced};
 use vde_syntax::{Kind, Language, Span, is_in_prose, matching_bracket};
 use vde_theme::CodeColours;
 use vde_widgets::{Lettered, POINTS_OF_A_CELL, Rect, SetLine, Shape, Word, mixed, named};
@@ -10,7 +11,7 @@ use super::{Deed, Pen, RADIUS};
 use crate::{
     editor::{Board, SetRow, Viewport},
     element::Editor,
-    heard::Label,
+    heard::{Label, told_of_a_row},
 };
 
 #[derive(Default)]
@@ -219,7 +220,9 @@ impl<M: Clone> Pen<'_, '_, M> {
         let outer = self.on.clip_within(rect);
         let island = self.on.island_within(rect);
 
-        self.draw_the_text(editor, &board, &view, is_focused);
+        let mut seen = self.hearing.is_some().then(Vec::new);
+
+        self.draw_the_text(editor, &board, &view, is_focused, seen.as_mut());
         self.draw_the_bars(&board, &view, editor);
         self.on.island_to(island);
         self.on.clip_to(outer);
@@ -227,8 +230,18 @@ impl<M: Clone> Pen<'_, '_, M> {
 
         self.call(who, || {
             let selection = editor.shown.selection;
+            let mut seen = seen.unwrap_or_default();
 
-            Label::default().written_in(&editor.shown.text, selection.anchor, selection.head)
+            for row in &mut seen {
+                lies_from(row, rect);
+            }
+
+            Label::default().written_in(
+                &editor.shown.text,
+                (selection.anchor, selection.head),
+                board.columns,
+                seen,
+            )
         });
         self.target(
             who,
@@ -262,6 +275,7 @@ impl<M: Clone> Pen<'_, '_, M> {
         board: &Board,
         view: &Viewport,
         is_focused: bool,
+        mut seen: Option<&mut Vec<SeenRow>>,
     ) {
         let wear = *self.on.wear;
         let snapshot = &editor.shown;
@@ -328,6 +342,20 @@ impl<M: Clone> Pen<'_, '_, M> {
 
                 self.write_a_set_row(editor, board, &set, (&coloured, at), &mut marks);
 
+                if let Some(seen) = &mut seen {
+                    let letters = set
+                        .letters()
+                        .map(|(range, left, right)| SeenLetter {
+                            start: range.start,
+                            end: range.end,
+                            left: at.0 + left,
+                            right: at.0 + right,
+                        })
+                        .collect();
+
+                    seen.push(seen_row(text, row, row.start..row.end, (y, board), letters));
+                }
+
                 if has_the_caret && is_focused {
                     self.mark_the_caret_of_a_set_row(board, &set, at, lean, &mut marks, editor);
                 }
@@ -338,6 +366,33 @@ impl<M: Clone> Pen<'_, '_, M> {
             let shown = board.shown_of(view, &rows, row);
             let base = rows.column_of(row, shown.start);
             let held = text.slice(shown.clone());
+
+            if let Some(seen) = &mut seen {
+                let left_of = |column: usize| board.text.x - across + column as f32 * board.cell;
+                let starts =
+                    std::iter::successors(Some(shown.start), |at| Some(text.next_letter(*at)))
+                        .take_while(|at| *at < shown.end);
+
+                let letters = starts
+                    .scan(base, |column, start| {
+                        let end = text.next_letter(start).min(shown.end);
+                        let begins = *column;
+
+                        *column = held[start - shown.start..end - shown.start]
+                            .chars()
+                            .fold(begins, |column, letter| advanced(column, letter, stop));
+
+                        Some(SeenLetter {
+                            start,
+                            end,
+                            left: left_of(begins),
+                            right: left_of(*column),
+                        })
+                    })
+                    .collect();
+
+                seen.push(seen_row(text, row, shown.clone(), (y, board), letters));
+            }
 
             let column_of = |place: usize| {
                 held[..place - shown.start]
@@ -792,6 +847,47 @@ impl<M: Clone> Pen<'_, '_, M> {
 
             self.on.fill(bar.thumb, colour, radius);
         }
+    }
+}
+
+fn seen_row(
+    text: &Rope,
+    row: Row,
+    shown: Range<usize>,
+    (top, board): (f32, &Board),
+    mut letters: Vec<SeenLetter>,
+) -> SeenRow {
+    let range = told_of_a_row(text, row, shown.start);
+
+    if shown.end == row.end && range.end >= row.end {
+        let after = letters
+            .iter()
+            .map(|letter| letter.right)
+            .reduce(f32::max)
+            .unwrap_or(board.text.x);
+
+        letters.push(SeenLetter {
+            start: row.end,
+            end: range.end,
+            left: after,
+            right: after,
+        });
+    }
+
+    SeenRow {
+        range,
+        top,
+        height: board.row,
+        letters,
+    }
+}
+
+fn lies_from(row: &mut SeenRow, rect: Rect) {
+    row.top -= rect.y;
+
+    for letter in &mut row.letters {
+        letter.left -= rect.x;
+        letter.right -= rect.x;
     }
 }
 

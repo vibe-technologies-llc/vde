@@ -8,8 +8,8 @@ use zbus::{Message, OwnedObjectPath, Structure, Variant};
 use crate::{
     bus::Program,
     event::Target,
-    node::{Act, Asked, Node, Role, State, States},
-    text::{Unit, byte_of_letter, floor_to_a_letter, letters_before, slice, unit_around},
+    node::{Act, Asked, Node, Role, State, States, Written},
+    text::{Unit, floor_to_a_letter, slice, unit_around},
     tree::{Held, Shown, WINDOW_ITSELF},
 };
 
@@ -543,9 +543,9 @@ fn text(at: &At<'_>, member: &str, message: &Message) -> Answered {
     let pages = &*written.pages;
     let body = message.body();
     let byte = |letter: i32| {
-        usize::try_from(letter).map_or_else(|_| pages.len(), |letter| byte_of_letter(pages, letter))
+        usize::try_from(letter).map_or_else(|_| pages.len(), |letter| pages.byte_of_letter(letter))
     };
-    let letter = |byte: usize| counted(letters_before(pages, byte));
+    let letter = |byte: usize| counted(pages.letters_before(byte));
 
     let ranged = |range: Range<usize>| {
         Reply::Ranged(
@@ -559,8 +559,6 @@ fn text(at: &At<'_>, member: &str, message: &Message) -> Answered {
     let selected = written.selected();
     let marked =
         |anchor: usize, caret: usize| at.asked_if(node.acts.mark, Act::Mark { anchor, caret });
-    let bounds = node.bounds;
-    let everywhere = Reply::Four(bounds.x, bounds.y, bounds.width, bounds.height);
 
     let reply = match member {
         "GetText" => {
@@ -582,17 +580,16 @@ fn text(at: &At<'_>, member: &str, message: &Message) -> Answered {
                 unit_of_a_boundary(kind)
             };
 
-            let here = unit_around(pages, byte(offset.max(0)), unit);
+            let around = |at| written.unit_around(at, unit);
+            let here = around(byte(offset.max(0)));
 
             ranged(match member {
                 "GetTextBeforeOffset" if here.start == 0 => 0..0,
 
-                "GetTextBeforeOffset" => {
-                    unit_around(pages, floor_to_a_letter(pages, here.start - 1), unit)
-                }
+                "GetTextBeforeOffset" => around(floor_to_a_letter(pages, here.start - 1)),
 
                 "GetTextAfterOffset" if here.end >= pages.len() => pages.len()..pages.len(),
-                "GetTextAfterOffset" => unit_around(pages, here.end, unit),
+                "GetTextAfterOffset" => around(here.end),
                 _ => here,
             })
         }
@@ -643,13 +640,57 @@ fn text(at: &At<'_>, member: &str, message: &Message) -> Answered {
 
         "GetAttributeValue" => Reply::Words(String::new()),
         "GetDefaultAttributes" | "GetDefaultAttributeSet" => Reply::Attributes(HashMap::new()),
-        "GetCharacterExtents" | "GetRangeExtents" => everywhere,
-        "GetOffsetAtPoint" => Reply::Number(-1),
+
+        "GetCharacterExtents" => {
+            let Ok((offset, coordinates)) = body.deserialize::<(i32, u32)>() else {
+                return refused(Refused::BadArguments);
+            };
+            let from = byte(offset.max(0));
+            let to = unit_around(pages, from, Unit::Letter).end;
+
+            extents_of(at, written, from..to, coordinates)
+        }
+
+        "GetRangeExtents" => {
+            let Ok((from, to, coordinates)) = body.deserialize::<(i32, i32, u32)>() else {
+                return refused(Refused::BadArguments);
+            };
+
+            extents_of(at, written, byte(from.max(0))..byte(to), coordinates)
+        }
+
+        "GetOffsetAtPoint" => {
+            let Ok((x, y, coordinates)) = body.deserialize::<(i32, i32, u32)>() else {
+                return refused(Refused::BadArguments);
+            };
+            let (left, top, ..) = lies_in(at, coordinates);
+
+            Reply::Number(
+                written
+                    .place_at((x - left) as f32, (y - top) as f32)
+                    .map_or(-1, letter),
+            )
+        }
+
         "ScrollSubstringTo" | "ScrollSubstringToPoint" => Reply::Yes(false),
         _ => return refused(Refused::NoSuchMethod),
     };
 
     told(reply)
+}
+
+fn extents_of(at: &At<'_>, written: &Written, range: Range<usize>, coordinates: u32) -> Reply {
+    let (left, top, width, height) = lies_in(at, coordinates);
+
+    if written.seen.is_empty() {
+        return Reply::Four(left, top, width, height);
+    }
+
+    written
+        .extents_of(range)
+        .map_or(Reply::Four(-1, -1, 0, 0), |found| {
+            Reply::Four(left + found.x, top + found.y, found.width, found.height)
+        })
 }
 
 fn editable(at: &At<'_>, member: &str, message: &Message) -> Answered {
@@ -659,7 +700,7 @@ fn editable(at: &At<'_>, member: &str, message: &Message) -> Answered {
     let pages = &*written.pages;
     let body = message.body();
     let byte = |letter: i32| {
-        usize::try_from(letter).map_or_else(|_| pages.len(), |letter| byte_of_letter(pages, letter))
+        usize::try_from(letter).map_or_else(|_| pages.len(), |letter| pages.byte_of_letter(letter))
     };
     let write = |over: Range<usize>, text: String| at.asked(Act::Write { over, text });
 
@@ -805,13 +846,13 @@ fn property_of_a_node(at: &At<'_>, interface: &str, name: &str) -> Option<Varian
         (TEXT, "CharacterCount") => {
             let pages = &*node.written.as_ref()?.pages;
 
-            Variant::from(counted(letters_before(pages, pages.len())))
+            Variant::from(counted(pages.letters_before(pages.len())))
         }
 
         (TEXT, "CaretOffset") => {
             let written = node.written.as_ref()?;
 
-            Variant::from(counted(letters_before(&*written.pages, written.caret)))
+            Variant::from(counted(written.pages.letters_before(written.caret)))
         }
 
         (SELECTION, "NSelectedChildren") => Variant::from(counted(at.selected().count())),

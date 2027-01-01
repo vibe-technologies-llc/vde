@@ -9,6 +9,9 @@ mod tree;
 pub use crate::{
     bus::{Aloud, Program, Voice},
     error::{Error, Result},
-    node::{Act, Acts, Amount, Asked, Bounds, Node, Role, State, States, Urgency, Written},
-    text::Pages,
+    node::{
+        Act, Acts, Amount, Asked, Bounds, Node, Role, SeenLetter, SeenRow, State, States, Urgency,
+        Written,
+    },
+    text::{Pages, Unit, slice},
 };

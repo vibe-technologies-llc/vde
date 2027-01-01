@@ -36,7 +36,8 @@ pub use crate::{
     naming::Name,
     overlay::{
         Answer, Beside, Entry, Menu, Message, Palette, Picked, Question, Rename, Renamed, Room,
-        Search, Searched, Standing, cursor_at, draw_field, draw_secret_field, secret_cursor_at,
+        Search, Searched, Standing, cursor_at, draw_field, draw_secret_field, letters_in_a_field,
+        secret_cursor_at,
     },
     panel::{
         Around, Asked, Book, Card, Cards, ChoiceBar, Control, Field, Form, Kinds, Knob, Number,

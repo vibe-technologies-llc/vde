@@ -1693,6 +1693,9 @@ Its look is vibeterm's, and its parts can be taken one by one.
   one for each run below a heading and named by it, each entry with its place among them (`Hearing::gathers_into_lists`). `vde-aloud` keeps the last tree on a thread
   of its own, answers from it and sends only what differs, so the drawing thread never waits for the bus. With nobody listening nothing is
   noted, built or sent, and a frame costs one look at a flag. It speaks AT-SPI2 with `zbus` itself: AccessKit wants a second `zbus`.
+- **A line a screen reader is told is a row as it is seen.** An editor notes the rows in sight with the place of each letter, a field its one row
+  (`SeenRow`). Any other row is cut from the text when it is asked for, by columns of one width, and never past a row in sight, so that a text read
+  from end to end is told once. Offsets are counted in letters, which each node of the rope counts once and keeps, and only when asked.
 - **What the compositor draws itself, it tells itself.** The bar above a window that draws none, with its buttons, the windows that are
   switched between and all windows seen from above are each a window of their own over `vde-aloud`, there for as long as they are seen
   and never while the session is locked (`shell/voiced.rs`, sent by `speaking.rs`). A button pressed there does what a click does. While
