@@ -282,17 +282,16 @@ impl Choosing {
     fn asks(&self) -> Element<Message> {
         const WIDE: f32 = 760.0;
         const USUAL: f32 = 570.0;
-        const COMES_FROM: f32 = 20.0;
 
-        let (key, from) = match self.shown {
-            Seen::Screen => ("all screens", -COMES_FROM),
-            Seen::Window => ("all windows", COMES_FROM),
+        let key = match self.shown {
+            Seen::Screen => "all screens",
+            Seen::Window => "all windows",
         };
 
         let all = if self.asked.all.is_empty() {
             Element::toned(words::nothing_to_share(), Tone::Faint)
         } else {
-            Element::turning(key, (from, 0.0), self.all_of(self.shown))
+            Element::turning(key, self.all_of(self.shown))
         };
         let head = Element::asked(
             emblem_of(self.signs.get(&self.asked.program).cloned(), Icon::Screen),
