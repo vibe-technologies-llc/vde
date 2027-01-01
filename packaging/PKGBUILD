@@ -8,6 +8,8 @@ depends=('gcc-libs' 'glibc' 'libcap' 'pam' 'papirus-icon-theme' 'systemd' 'util-
 makedepends=('cargo' 'shader-slang')
 optdepends=(
   'pipewire: sound and the sharing of screens'
+  'orca: a screen reader, also at the login screen'
+  'speech-dispatcher: a screen reader speaks aloud'
   'rtkit: the compositor goes before other programs where its own permission is not kept'
   'sound-theme-freedesktop: sounds of notifications'
   'networkmanager: networks'

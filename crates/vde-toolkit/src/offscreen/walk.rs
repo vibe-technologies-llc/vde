@@ -42,6 +42,15 @@ impl<A: App> Offscreen<A> {
         names
     }
 
+    pub fn name_of_the_focused(&mut self) -> Option<String> {
+        self.face.is_told_of_the_screen_reader(true);
+        self.face.settle(Instant::now());
+
+        let window = self.face.heard(true).window;
+
+        focused_in(&window).and_then(|focused| name_of(&window, focused))
+    }
+
     pub fn walks_by_keys(&mut self) -> Walked {
         const STEPS: usize = 600;
 
@@ -93,6 +102,14 @@ fn names_of(node: &Node, names: &mut Vec<String>) {
     for child in &node.children {
         names_of(child, names);
     }
+}
+
+fn name_of(node: &Node, id: u64) -> Option<String> {
+    if node.id == id {
+        return Some(node.name.clone());
+    }
+
+    node.children.iter().find_map(|child| name_of(child, id))
 }
 
 fn focused_in(node: &Node) -> Option<u64> {

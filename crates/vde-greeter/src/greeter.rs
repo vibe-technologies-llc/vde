@@ -27,6 +27,7 @@ use vde_words::common;
 
 use crate::{
     looks::Looks,
+    reading::Unread,
     talk::{Attempt, Talk, Told},
     words,
 };
@@ -76,6 +77,7 @@ pub struct Greeter {
     battery: Option<Battery>,
     ends: Vec<Leaving>,
     leaves: bool,
+    unread: Option<Unread>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -128,6 +130,7 @@ pub enum Message {
     Desktop(String),
     Layout(usize),
     End(Leaving),
+    Unread(Option<Unread>),
     Tick,
 }
 
@@ -169,6 +172,7 @@ impl Greeter {
             battery: None,
             ends: Vec::new(),
             leaves: false,
+            unread: None,
         }
     }
 
@@ -439,10 +443,24 @@ impl Greeter {
                 .map(|layout| layout.name.as_str())
         };
 
+        let unread = || {
+            self.unread.map(|unread| {
+                let why = match unread {
+                    Unread::NoScreenReader => words::orca_is_not_installed(),
+                    Unread::NoSpeech => words::speech_is_not_installed(),
+                    Unread::DidNotStart => words::orca_did_not_start(),
+                };
+
+                warns(Icon::Warning, why.to_owned())
+            })
+        };
+
         if self.naming.is_some() && self.answer != Answer::Lost {
-            return self
-                .has_caps_lock
-                .then(|| warns(Icon::Warning, common::caps_lock_is_on().to_owned()));
+            return if self.has_caps_lock {
+                Some(warns(Icon::Warning, common::caps_lock_is_on().to_owned()))
+            } else {
+                unread()
+            };
         }
 
         Some(match self.answer {
@@ -487,6 +505,8 @@ impl Greeter {
             Answer::Awaited | Answer::Refused(_) => {
                 if self.has_caps_lock {
                     warns(Icon::Warning, common::caps_lock_is_on().to_owned())
+                } else if let Some(unread) = unread() {
+                    unread
                 } else if let Some(desktop) = self.closed_at_once() {
                     warns(Icon::Warning, words::closed_at_once(desktop))
                 } else {
@@ -1112,6 +1132,8 @@ impl App for Greeter {
                 desk.leave_the_leaf();
             }
 
+            Message::Unread(unread) => self.unread = unread,
+
             Message::Layout(place) => {
                 let chosen = self.layouts.get(place).cloned();
 
@@ -1244,12 +1266,16 @@ mod tests {
         time::Duration,
     };
 
-    use vde_core::Secret;
+    use vde_core::{Key, KeyEvent, Modifiers, Secret};
     use vde_greet::{Desktop, Ending, Guest, Refusal, Welcome};
-    use vde_toolkit::{App, Desk, Tone};
+    use vde_toolkit::{App, Desk, Offscreen, Tone, config::Settings, widgets::Measure};
 
     use super::{Greeter, Host, Message, Teller};
-    use crate::talk::{Asked, Attempt, Talk, Told};
+    use crate::{
+        reading::Unread,
+        talk::{Asked, Attempt, Talk, Told},
+        words,
+    };
 
     fn guest(name: &str, desktop: Option<&str>) -> Guest {
         Guest {
@@ -1560,5 +1586,92 @@ mod tests {
         greeter.update(Message::Told(Told::Lost), &mut desk);
 
         assert_eq!(greeter.word().unwrap().tone, Tone::Danger);
+    }
+
+    fn on_a_screen(greeter: Greeter) -> Offscreen<Greeter> {
+        let mut window =
+            Offscreen::of(greeter, &Settings::default(), Measure::like(1.0, 8.0, 17.0));
+
+        window.is_sized(1920, 1080);
+        window
+    }
+
+    fn strikes(window: &mut Offscreen<Greeter>, key: Key) {
+        window.types(&KeyEvent::pressed(key, Modifiers::NONE));
+    }
+
+    fn tabs_to(window: &mut Offscreen<Greeter>, name: &str) {
+        const MOST_STOPS: usize = 20;
+
+        let mut passed = Vec::new();
+
+        for held in [Modifiers::NONE, Modifiers::SHIFT] {
+            for _ in 0..MOST_STOPS {
+                window.types(&KeyEvent::pressed(Key::Tab, held));
+
+                let focused = window.name_of_the_focused();
+
+                if focused.as_deref() == Some(name) {
+                    return;
+                }
+
+                passed.push(focused);
+            }
+        }
+
+        panic!("{name} is not reached by Tab, only {passed:?}");
+    }
+
+    #[test]
+    fn a_screen_reader_that_cannot_read_is_told_of_until_it_is_turned_off() {
+        let (mut greeter, mut desk, _asked) = at_the_door(None);
+
+        greeter.update(Message::Unread(Some(Unread::NoScreenReader)), &mut desk);
+
+        let told = greeter.word().unwrap();
+
+        assert_eq!(told.text, words::orca_is_not_installed());
+        assert_eq!(told.tone, Tone::Warning);
+
+        greeter.update(Message::Unread(None), &mut desk);
+
+        assert!(greeter.word().is_none());
+    }
+
+    #[test]
+    fn the_login_screen_is_read_and_worked_by_keys_alone() {
+        let (greeter, _, asked) = at_the_door(None);
+        let mut window = on_a_screen(greeter);
+
+        let walked = window.walks_by_keys();
+
+        assert_eq!(walked.nameless, Vec::<String>::new(), "{walked:#?}");
+
+        tabs_to(&mut window, "grace");
+        strikes(&mut window, Key::Enter);
+
+        assert_eq!(window.app().person().unwrap().name, "grace");
+
+        tabs_to(&mut window, "vde");
+        strikes(&mut window, Key::Enter);
+        tabs_to(&mut window, "plasma");
+        strikes(&mut window, Key::Enter);
+
+        assert_eq!(chosen(window.app()), "plasma");
+
+        for letter in "word".chars() {
+            window.types(&KeyEvent {
+                text: letter.to_string(),
+                ..KeyEvent::pressed(Key::Letter(letter), Modifiers::NONE)
+            });
+        }
+
+        strikes(&mut window, Key::Enter);
+
+        let attempt = attempted(&asked);
+
+        assert_eq!(attempt.user, "grace");
+        assert_eq!(attempt.desktop, "plasma");
+        assert_eq!(attempt.password.reveal(), "word");
     }
 }

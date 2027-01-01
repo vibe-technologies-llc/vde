@@ -1155,6 +1155,10 @@ begins locked and stays so to its end, as `vde-greeter` never opens it, so no wi
 and asks `vde-dm` over a socket that only its account may open, and which believes only that account. It says a name, a password and
 a desktop, and learns no more than whether that was right.
 
+**Super+Alt+S reads the login screen aloud.** The compositor tells `vde-greeter` that it was pressed, and that starts Orca and the sound
+of its account, with a folder of its runtime directory to write into, and keeps the choice among its settings. The screen is then read and
+worked by keys, and since it is locked, Orca is told none of them.
+
 **One person can be let in without a password as the machine starts**, named in `/etc/vde/autologin`, which `vde-helper` alone writes and only for
 the administrator. `vde-dm` obeys it on its first start since the boot: at every start it first writes down the kernel's id of the boot, so
 neither a logout, a crash nor a restart of its own begins a second one. An account that has run out, a password that has to be changed, a home of

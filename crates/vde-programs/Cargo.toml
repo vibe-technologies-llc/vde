@@ -8,6 +8,7 @@ license.workspace = true
 doctest = false
 
 [dependencies]
+rustix.workspace = true
 thiserror.workspace = true
 vde-core.workspace = true
 vde-kin.workspace = true

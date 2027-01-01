@@ -243,8 +243,10 @@ the settings say so. For one in a sandbox it is a wall.
 - [S] What the kernel says on the console is still seen between the login screen and the desktop where the machine lets it speak there. Keeping it off takes
   `KD_GRAPHICS`, which is an `ioctl` that only `vde-vk` may make and that somebody has to take back after a crash.
 - [S] The handover between the login screen and the desktop watched on a real machine: that neither text nor cursor is seen, with `quiet` and without.
-- [M] A screen reader at the login screen. Its session starts the compositor and `vde-greeter` alone: it needs a key that begins a screen
-  reader, speech and sound for the account `vde-greeter`. The screen would then be read and, as the lock, worked by keys alone.
+- [S] A screen reader at the login screen heard on a real machine with Orca: that `vde-greeter` gets its sound and its accessibility
+  bus there, and that what Orca says of the screen is enough to log in by.
+- [S] Orca's own keys do not work at the login screen, where no key is told to anyone, and a missing Orca is only written there, which
+  nobody hears.
 
 ## 8. Applications
 

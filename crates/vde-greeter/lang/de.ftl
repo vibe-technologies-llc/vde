@@ -24,3 +24,6 @@ password-changed = Das Passwort ist geändert. Melde dich mit dem neuen an
 password-unchanged = Das Passwort wurde nicht geändert
 somebody-else = Jemand anderes
 name = Name
+orca-is-not-installed = Orca ist nicht installiert, der Bildschirm wird nicht vorgelesen
+speech-is-not-installed = Speech Dispatcher ist nicht installiert, nichts wird gesprochen
+orca-did-not-start = Orca ist nicht gestartet, der Bildschirm wird nicht vorgelesen

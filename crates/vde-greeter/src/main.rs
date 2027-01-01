@@ -3,6 +3,7 @@ mod greeter;
 mod looks;
 #[cfg(test)]
 mod pictures;
+mod reading;
 mod talk;
 mod words;
 
@@ -40,7 +41,8 @@ fn done() -> Result<()> {
 
     while !gate.wait()?.contains(&Gated::IsLocked) {}
 
-    let dress = dress_of(Ready::new()?.settings().as_ref());
+    let settings = Ready::new()?.settings();
+    let dress = dress_of(&settings);
     let teller = Teller::default();
     let of_the_talk = teller.clone();
 
@@ -55,6 +57,9 @@ fn done() -> Result<()> {
 
         of_the_talk.tell(Message::Told(heard));
     });
+
+    reading::heard_for(teller.clone(), settings.ease.reads_the_screen);
+
     let host = Host { teller, talk };
 
     vde_toolkit::run_on_each_named_screen(move |screen| Greeter::new(host.clone(), screen))?;

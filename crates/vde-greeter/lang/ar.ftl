@@ -24,3 +24,6 @@ password-changed = تغيّرت كلمة المرور. سجّل الدخول ب�
 password-unchanged = لم تتغيّر كلمة المرور
 somebody-else = شخص آخر
 name = الاسم
+orca-is-not-installed = Orca غير مثبت، لذا لا تُقرأ الشاشة بصوت عالٍ
+speech-is-not-installed = Speech Dispatcher غير مثبت، لذا لا يُقال شيء بصوت عالٍ
+orca-did-not-start = لم يبدأ Orca، لذا لا تُقرأ الشاشة بصوت عالٍ

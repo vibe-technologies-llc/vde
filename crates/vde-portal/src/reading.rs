@@ -5,7 +5,6 @@ use std::{
 
 use futures_core::Stream;
 use parking_lot::Mutex;
-use rustix::process::{Pid, Signal, kill_process};
 use vde_config::Settings;
 use vde_wayland::{ForTheReader, Grabbing, KeyRead, Reader};
 use zbus::{
@@ -89,18 +88,11 @@ impl Heard {
     }
 
     fn ends_the_program(&mut self) {
-        let Some(mut program) = self.program.take() else {
-            return;
-        };
-
-        if matches!(program.try_wait(), Ok(None))
-            && let Some(pid) = Pid::from_raw(program.id().cast_signed())
-            && let Err(errno) = kill_process(pid, Signal::TERM)
+        if let Some(program) = self.program.take()
+            && let Err(error) = vde_programs::end_the_screen_reader(program)
         {
-            eprintln!("vde-portal: the screen reader is not ended: {errno}");
+            eprintln!("vde-portal: the screen reader is not ended: {error}");
         }
-
-        thread::spawn(move || program.wait());
     }
 }
 
