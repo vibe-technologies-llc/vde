@@ -1,8 +1,7 @@
 use std::{
-    ffi::{OsStr, OsString},
+    ffi::OsStr,
     fs::{self},
     io,
-    os::unix::ffi::{OsStrExt, OsStringExt},
     path::{Path, PathBuf},
     thread,
 };
@@ -12,7 +11,7 @@ use rustix::{
     io::Errno,
 };
 use vde_toolkit::Post;
-use vde_work::{Bin, Done, Going, Work};
+use vde_work::{Bin, Done, Going, Work, names_to_try};
 
 use crate::{app::Message, words};
 
@@ -31,12 +30,16 @@ pub fn bin_archive(path: PathBuf, bin: Bin, post: Post<Message>) {
 
 pub fn undo_bin(done: Vec<Done>, reopen: Option<PathBuf>, bin: Bin, post: Post<Message>) {
     thread::spawn(move || {
-        let work = Work::Undo(done);
+        let work = Work::Undo(done.clone());
         let outcome = work.done_by(&bin, &Going::new(|_| {}));
 
         if outcome.failed.is_empty() {
             post.send(Message::UndoFinished(reopen));
         } else {
+            if outcome.done.is_empty() {
+                post.send(Message::NotUndone(done, reopen));
+            }
+
             post.send(Message::Status(words::status_undo_failed().to_owned()));
         }
     });
@@ -59,30 +62,11 @@ pub(super) fn moved_over_nothing(from: &Path, to: &Path) -> io::Result<()> {
 }
 
 pub fn move_to_free(from: &Path, into: &Path, wanted: &OsStr) -> io::Result<PathBuf> {
-    const MOST_TRIED: u32 = 10_000;
+    const MOST_TRIED: usize = 10_000;
 
     let is_folder = fs::symlink_metadata(from).is_ok_and(|meta| meta.is_dir());
-    let bytes = wanted.as_bytes();
 
-    let ending = bytes
-        .iter()
-        .rposition(|byte| *byte == b'.')
-        .filter(|at| *at > 0 && !is_folder)
-        .unwrap_or(bytes.len());
-
-    for number in 1..MOST_TRIED {
-        let name = match number {
-            1 => wanted.to_os_string(),
-
-            _ => OsString::from_vec(
-                [
-                    &bytes[..ending],
-                    format!(" ({number})").as_bytes(),
-                    &bytes[ending..],
-                ]
-                .concat(),
-            ),
-        };
+    for name in names_to_try(wanted, is_folder).take(MOST_TRIED) {
         let to = into.join(name);
 
         match moved_over_nothing(from, &to) {

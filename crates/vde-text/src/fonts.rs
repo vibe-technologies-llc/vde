@@ -1,4 +1,5 @@
 use std::{
+    borrow::Cow,
     collections::HashMap,
     env,
     ops::Range,
@@ -392,7 +393,7 @@ impl Fonts {
         let Some(look) = self.faces.look(family, weight, &mut self.system) else {
             return Line::default();
         };
-        let on_one_line = text.replace(char::is_control, " ");
+        let on_one_line = on_one_line(text);
 
         let line = self.laid_out([(&*on_one_line, look.dresses(plain.clone()))], voice.pixels);
         let missing = missing_in(&line, &on_one_line);
@@ -535,6 +536,22 @@ fn spans_of(written: &str, glyphs: &[LayoutGlyph]) -> Arc<[LetterSpan]> {
     }
 
     spans.into()
+}
+
+fn on_one_line(text: &str) -> Cow<'_, str> {
+    const AS_LONG_AS_A_LATER_CONTROL: char = '\u{a0}';
+
+    if !text.contains(char::is_control) {
+        return Cow::Borrowed(text);
+    }
+
+    text.chars()
+        .map(|letter| match letter {
+            letter if !letter.is_control() => letter,
+            letter if letter.is_ascii() => ' ',
+            _ => AS_LONG_AS_A_LATER_CONTROL,
+        })
+        .collect()
 }
 
 fn missing_in(line: &Line, text: &str) -> Vec<Range<usize>> {

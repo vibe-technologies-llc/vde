@@ -177,10 +177,7 @@ impl Form {
     }
 
     fn password_trouble(&self) -> Option<&'static str> {
-        let typed = self.password.reveal();
-        let is_a_key = typed.len() == 64 && typed.bytes().all(|byte| byte.is_ascii_hexdigit());
-
-        (typed.len() > LONGEST_PASSWORD && !is_a_key).then(words::password_too_long)
+        is_too_long(self.password.reveal()).then(words::password_too_long)
     }
 
     fn server(&self) -> Option<Server> {
@@ -235,12 +232,8 @@ impl Form {
         let protection = match self.kind {
             Kind::Open => Protection::Open,
 
-            Kind::Password => {
-                let long_enough = self.password.len() >= SHORTEST_PASSWORD;
-
-                (long_enough && self.password_trouble().is_none())
-                    .then(|| Protection::Password(self.password.clone()))?
-            }
+            Kind::Password => can_be_a_password(self.password.reveal())
+                .then(|| Protection::Password(self.password.clone()))?,
 
             Kind::Account => Protection::Account(Box::new(self.login()?)),
         };
@@ -518,6 +511,16 @@ fn a_whole_path(typed: &str) -> Option<PathBuf> {
 
 fn not_a_whole_path(typed: &str) -> Option<&'static str> {
     (!typed.is_empty() && a_whole_path(typed).is_none()).then(words::not_a_whole_path)
+}
+
+pub fn can_be_a_password(typed: &str) -> bool {
+    typed.len() >= SHORTEST_PASSWORD && !is_too_long(typed)
+}
+
+fn is_too_long(typed: &str) -> bool {
+    let is_a_key = typed.len() == 64 && typed.bytes().all(|byte| byte.is_ascii_hexdigit());
+
+    typed.len() > LONGEST_PASSWORD && !is_a_key
 }
 
 #[cfg(test)]

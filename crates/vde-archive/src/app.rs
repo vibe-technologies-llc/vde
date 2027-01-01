@@ -211,6 +211,7 @@ pub enum Message {
     ArchiveBinned(Vec<Done>),
     UndoLast,
     UndoFinished(Option<PathBuf>),
+    NotUndone(Vec<Done>, Option<PathBuf>),
     CloseWindow,
     Status(String),
     Own(OwnAsked),
@@ -1057,6 +1058,8 @@ impl App for ArchiveApp {
             Message::ArchiveBinned(done) => self.archive_binned(done, desk),
 
             Message::UndoLast => self.undo_last(desk),
+
+            Message::NotUndone(done, reopen) => self.can_still_undo(done, reopen),
 
             Message::UndoFinished(reopen) => {
                 desk.say(words::status_undone());

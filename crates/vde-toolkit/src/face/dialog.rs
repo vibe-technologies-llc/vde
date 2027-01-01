@@ -337,9 +337,15 @@ impl<A: App> Face<A> {
         let step = self.measure_for_the_page().of(STEP);
         let (across, down) = self.dialog_offset();
 
+        let forward = if vde_words::spoken().is_leftward() {
+            -step
+        } else {
+            step
+        };
+
         let wanted = match event.key {
-            Key::Left => (across - step, down),
-            Key::Right => (across + step, down),
+            Key::Left => (across - forward, down),
+            Key::Right => (across + forward, down),
             Key::Up => (across, down - step),
             Key::Down => (across, down + step),
             Key::Home => (0.0, 0.0),

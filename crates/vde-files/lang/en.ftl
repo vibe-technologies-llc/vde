@@ -1,19 +1,19 @@
-error-no-home = no folder was named, and HOME does not name one
-error-not-kept = the favorites could not be kept
-error-view-not-kept = how files are shown could not be remembered
-error-orders-not-kept = the order of this folder could not be remembered
-error-not-asked = what is to be chosen was not understood
-error-not-answered = what was chosen could not be told
+error-no-home = no folder was given, and HOME is not set
+error-not-kept = favorites could not be saved
+error-view-not-kept = view settings could not be saved
+error-orders-not-kept = the sort order of this folder could not be saved
+error-not-asked = the request for the file dialog was not valid
+error-not-answered = the selection could not be passed on
 
-app-about = Browses your folders, drives and shares.
+app-about = Browse folders, drives and network shares.
 
-admin-look-into = Only the administrator may look into { $name }
-admin-do-that = Only the administrator may do that
-admin-offer-body = Everything done in this window is done as the administrator until you stop it.
-admin-begin = Be the administrator
-admin-stop = Stop being the administrator
-admin-banner = You are the administrator: what you change here may break this computer
-admin-cut-off = The administrator's work was cut off
+admin-look-into = You need administrator rights to open { $name }
+admin-do-that = This needs administrator rights
+admin-offer-body = Everything you do in this window will run as administrator until you exit administrator mode.
+admin-begin = Continue as administrator
+admin-stop = Exit administrator mode
+admin-banner = Administrator mode: changes you make here can break your system
+admin-cut-off = The administrator helper stopped unexpectedly
 
 place-desktop = Desktop
 place-documents = Documents
@@ -26,53 +26,53 @@ place-home = Home
 place-bin = Trash
 place-this-computer = This computer
 
-drive-let-go = { $name } is let go
-drive-can-take-out = { $name } can be taken out now
-drive-let-it-go = Let it go
-drive-take-out-safely = Take it out safely
-drive-format-memory = Held in memory
-drive-format-windows = A share of Windows
+drive-let-go = { $name } unmounted
+drive-can-take-out = { $name } can be removed safely now
+drive-let-it-go = Unmount
+drive-take-out-safely = Eject
+drive-format-memory = In memory (tmpfs)
+drive-format-windows = Windows share
 drive-label = Drive
-drive-formatted-as = Formatted as
+drive-formatted-as = File system
 drive-device = Device
 drive-mounted-at = Mounted at
 drive-access = Access
-drive-read-only = Can only be read
-drive-read-write = Can be read and written
+drive-read-only = Read-only
+drive-read-write = Read and write
 drive-not-mounted = Not mounted
-drive-name-hint = A name for this drive
-drive-password-of = The password of { $name }
-drive-open-it = Open it
+drive-name-hint = Drive name
+drive-password-of = Password for { $name }
+drive-open-it = Unlock
 
 share-on = { $share } on { $host }
-share-connect = Connect to a share
-share-waiting = Waiting for an answer…
-share-asks-who = { $host } asks who you are
-share-empty = It shares nothing with you.
-share-wrong-login = That name and password do not open it
-share-let-go = { $name } is let go
+share-connect = Connect to server
+share-waiting = Connecting…
+share-asks-who = Sign in to { $host }
+share-empty = No shared folders
+share-wrong-login = Wrong user name or password
+share-let-go = Disconnected from { $name }
 share-password = Password
 share-address-hint = smb://computer/share or sftp://computer
-computer-lost = The connection to { $host } was lost
-computer-over-ssh = Open its files over SSH
+computer-lost = Connection to { $host } lost
+computer-over-ssh = Open over SSH
 
-menu-open-in-new-tab = Open in a new tab
-menu-open-a-terminal = Open a terminal here
+menu-open-in-new-tab = Open in new tab
+menu-open-a-terminal = Open terminal here
 menu-open-with-more = Open with…
-menu-another-program-more = Another program…
-menu-put-back = Put back
-menu-delete-for-good-more = Delete for good…
-menu-rename-more = Give it another name…
-menu-rename-all-more = Give them other names…
-menu-move-to-bin = Move to the trash
+menu-another-program-more = Other app…
+menu-put-back = Restore
+menu-delete-for-good-more = Delete permanently…
+menu-rename-more = Rename
+menu-rename-all-more = Rename…
+menu-move-to-bin = Move to trash
 menu-copy-paths =
     { $count ->
-        [one] Copy the path
-       *[other] Copy the paths
+        [one] Copy path
+       *[other] Copy paths
     }
-menu-copy-folder-path = Copy the path of this folder
+menu-copy-folder-path = Copy path of this folder
 menu-properties = Properties
-menu-empty-bin-more = Empty the trash…
+menu-empty-bin-more = Empty trash…
 menu-new-folder-more = New folder…
 menu-new-file-more = New file…
 menu-new-tab = New tab
@@ -80,69 +80,69 @@ menu-sort-by-more = Sort by…
 menu-show-hidden = Show hidden files
 menu-hide-hidden = Hide hidden files
 menu-icons = Icons
-type-a-path = Type a path
+type-a-path = Enter a path
 menu-list = List
-menu-a-list = A list
-menu-how-shown-more = How files are shown…
-menu-how-shown = How files are shown
-menu-other-way-around = The other way around
+menu-a-list = List
+menu-how-shown-more = View options…
+menu-how-shown = View options
+menu-other-way-around = Reverse order
 menu-folders-first = Folders first
-menu-sort-own = Sort this folder on its own
-menu-add-favourite = Add to the favorites
-menu-remove-favourite = Remove from the favorites
+menu-sort-own = Remember sorting for this folder
+menu-add-favourite = Add to favorites
+menu-remove-favourite = Remove from favorites
 
 sort-name = Name
 sort-size = Size
-sort-kind = Kind
-sort-changed = Changed
+sort-kind = Type
+sort-changed = Modified
 sort-created = Created
 detail-permissions = Permissions
 detail-owner = Owner
 
-settings-shown-as = Shown as
-settings-icon-size = Size of the icons
-settings-row-size = Size of the rows
-settings-list-icons = Icons in a list
-settings-previews = Previews of pictures
-settings-hidden = Hidden files
-settings-hidden-about = Shown fainter than the others
-settings-sorted-by = Sorted by
-settings-sorted-by-about = Where a folder has none of its own
+settings-shown-as = View
+settings-icon-size = Icon size
+settings-row-size = Row height
+settings-list-icons = Icons in list view
+settings-previews = Image previews
+settings-hidden = Show hidden files
+settings-hidden-about = Hidden files are shown dimmed
+settings-sorted-by = Sort by
+settings-sorted-by-about = Used for folders without their own sorting
 settings-group-files = Files and folders
-settings-group-order = Order
+settings-group-order = Sorting
 settings-group-text = Text
-settings-all = All settings of Files
+settings-all = All settings
 
-toolbar-type-path = Type a path
-toolbar-find-in = Find in { $name }
-toolbar-stop-finding = Stop finding
-toolbar-find-in-folder = Find in this folder
+toolbar-type-path = Enter a path
+toolbar-find-in = Search { $name }
+toolbar-stop-finding = Stop searching
+toolbar-find-in-folder = Search this folder
 toolbar-back = Back
 toolbar-forward = Forward
-toolbar-folder-above = The folder above
+toolbar-folder-above = Up one level
 
 group-places = Places
 group-favourites = Favorites
 group-drives = Drives
 
-folder-none-found = Nothing here is called that
+folder-none-found = No files found
 folder-empty = This folder is empty
-folder-empty-about = Drag files here, or make something with a right click
-bin-empty = The trash is empty
-bin-empty-about = What you throw away waits here until you empty it
-folder-only-hidden = This folder holds only hidden files
-folder-only-hidden-about = Ctrl+H shows them
-folder-reading = Reading…
+folder-empty-about = Drag files here or right-click to create something
+bin-empty = Trash is empty
+bin-empty-about = Deleted files stay here until you empty the trash
+folder-only-hidden = This folder only contains hidden files
+folder-only-hidden-about = Press Ctrl+H to show them
+folder-reading = Loading…
 
 kind-broken-link = Broken link
 kind-link-to = Link to { $kind }
 
-status-chosen = { $chosen-count } of { $whole-count } chosen
-status-chosen-size = { $chosen-count } of { $whole-count } chosen · { $size }
+status-chosen = { $chosen-count } of { $whole-count } selected
+status-chosen-size = { $chosen-count } of { $whole-count } selected · { $size }
 status-free = { $size } free
 status-used-of = { $used } of { $whole }
 properties-used = Used
-status-empty-bin = Empty the trash
+status-empty-bin = Empty trash
 taken-copied =
     { $count ->
         [one] { $count } item copied
@@ -157,57 +157,57 @@ status-percent = { $percent } %
 
 command-new-folder = New folder
 command-new-file = New file
-command-rename = Give it another name
-command-rename-all = Give them other names
-command-delete-for-good = Delete for good
+command-rename = Rename
+command-rename-all = Rename several files
+command-delete-for-good = Delete permanently
 command-go-back = Go back
 command-go-forward = Go forward
-command-go-above = Go to the folder above
-command-read-again = Read this folder again
-command-close-tab = Close the tab
+command-go-above = Up one level
+command-read-again = Refresh
+command-close-tab = Close tab
 command-next-tab = Next tab
 command-previous-tab = Previous tab
-command-show-icons = Show icons
-command-show-list = Show a list
-command-larger = Larger
-command-smaller = Smaller
-command-usual-size = Default size
-command-complete-path = Complete the path
-command-stop-typing = Stop typing
-command-choose-nothing = Choose nothing
+command-show-icons = Icon view
+command-show-list = List view
+command-larger = Zoom in
+command-smaller = Zoom out
+command-usual-size = Reset zoom
+command-complete-path = Complete path
+command-stop-typing = Cancel typing
+command-choose-nothing = Clear selection
 
-open-many-title = Open { $count } things at once?
-open-many-accept = Open them
+open-many-title = Open { $count } items at once?
+open-many-accept = Open all
 
 opening-one-with = Open { $name } with
 opening-many-with = Open { $count } files with
-opening-made-for-it = Made for it
-opening-all-programs = All programs
-opening-always-folders = Always open folders with it
-opening-always-kind = Always, for every { $kind }
+opening-made-for-it = Recommended apps
+opening-all-programs = All apps
+opening-always-folders = Always use this app for folders
+opening-always-kind = Always use this app for { $kind }
 
-naming-anew = A new name for { $name }
-naming-folder = Name the new folder
-naming-file = Name the new file
+naming-anew = Rename { $name }
+naming-folder = New folder
+naming-file = New file
 naming-default-folder = New folder
 naming-default-file = New file.txt
-naming-hint = A name
+naming-hint = Name
 naming-too-long = That name is too long
-naming-done = Done
+naming-done = OK
 
-renaming-heading = New names for { $count } things
+renaming-heading = Rename { $count } items
 renaming-replace = Replace text
 renaming-add = Add text
-renaming-number = Number them
-renaming-sought = Text in the names
-renaming-instead = Text instead
+renaming-number = Number
+renaming-sought = Find
+renaming-instead = Replace with
 renaming-before = Before the name
 renaming-after = After the name
 renaming-called = Name
-renaming-first = First number
-renaming-done = Give them these names
-renaming-nowhere = None of the names has this text in it. Capital letters count.
-renaming-no-name = A name cannot be empty and has no “/” in it
+renaming-first = Start at
+renaming-done = Rename
+renaming-nowhere = No name contains this text. Upper and lower case matter.
+renaming-no-name = A name cannot be empty or contain “/”
 renaming-too-long =
     { $count ->
         [one] { $count } name would be too long
@@ -215,73 +215,73 @@ renaming-too-long =
     }
 renaming-taken =
     { $count ->
-        [one] { $count } name is taken already
-       *[other] { $count } names are taken already
+        [one] { $count } name already exists
+       *[other] { $count } names already exist
     }
 
-clashing-one = { $name } is there already
-clashing-many = { $count } of these are there already
+clashing-one = { $name } already exists
+clashing-many = { $count } of these items already exist
 clashing-and-more = and { $count } more
-clashing-about = Folders are joined unless both are kept. What is replaced goes to the trash.
+clashing-about = Folders are merged unless you keep both. Replaced files go to the trash.
 clashing-leave =
     { $count ->
-        [one] Leave it
-       *[other] Leave those
+        [one] Skip
+       *[other] Skip these
     }
 clashing-replace = Replace
 clashing-keep-both = Keep both
 
-troubles-heading = { $count } things could not be done
-troubles-well = Well
+troubles-heading = { $count } items could not be processed
+troubles-well = OK
 
 drop-move = Move here
 drop-copy = Copy here
-drop-link = Link here
-drop-nothing = Nothing
+drop-link = Create link here
+drop-nothing = Cancel
 
-delete-one = Delete { $name } for good?
-delete-many = Delete { $count } things for good?
+delete-one = Permanently delete { $name }?
+delete-many = Permanently delete { $count } items?
 delete-about = This cannot be undone.
-undo-nothing = There is nothing to undo
-redo-nothing = There is nothing to do again
-gone-now = That is not there any more
+undo-nothing = Nothing to undo
+redo-nothing = Nothing to redo
+gone-now = This item no longer exists
 
-leave-title = Something is still going on
-leave-about = It can go on without this window. What is half done is taken back if you stop it.
-leave-going-on = Keep going
+leave-title = Files is still working
+leave-about = The work can continue in the background. If you stop it, unfinished copies are removed.
+leave-going-on = Continue in background
 leave-accept = Stop and close
 behind-copied = Copied to { $folder }
 behind-moved = Moved to { $folder }
-behind-unpacked = Unpacked to { $folder }
-behind-packed = Packed in { $folder }
-behind-deleted = Deleted for good
+behind-unpacked = Extracted to { $folder }
+behind-packed = Compressed in { $folder }
+behind-deleted = Permanently deleted
 behind-done = Done
 behind-items = { $count ->
     [one] 1 item
    *[other] { $count } items
 }
-behind-failed = Not everything went well
-behind-needs-an-answer = Files needs an answer
-behind-look = Look
+behind-failed = Some items failed
+behind-needs-an-answer = Files needs your input
+behind-look = Show
 behind-of = { $done } of { $whole }
 behind-left-a-moment = Less than a minute left
 behind-left-minutes = { $count } min left
 behind-left-hours = { $count } h left
 
-unbinned-one = { $name } cannot be put in the trash
-unbinned-many = { $count } things cannot be put in the trash
-unbinned-about = Delete it for good instead? This cannot be undone.
+unbinned-one = { $name } cannot be moved to the trash
+unbinned-many = { $count } items cannot be moved to the trash
+unbinned-about = Delete permanently instead? This cannot be undone.
 
-no-bin-one = There is no trash for the { $name } that is there
-no-bin-many = There is no trash for { $count } of those that are there
-no-bin-about = Replace it for good? What was there cannot be brought back.
+no-bin-one = The existing { $name } cannot be moved to the trash
+no-bin-many = { $count } existing items cannot be moved to the trash
+no-bin-about = Replace permanently? The old version cannot be restored.
 
-choose-choose = Choose
-choose-write-over-title = Write over { $name }?
-choose-write-over-about = What it holds now is lost.
-choose-write-over-accept = Write over it
-choose-name-hint = A name for the file
-choose-else-asked = What else is asked
+choose-choose = Select
+choose-write-over-title = Replace { $name }?
+choose-write-over-about = A file with this name already exists. Its contents will be overwritten.
+choose-write-over-accept = Replace
+choose-name-hint = File name
+choose-else-asked = Options
 choose-files-count =
     { $count ->
         [one] { $count } file
@@ -296,7 +296,7 @@ short-date-at = { $date } { $time }
 properties-tab-general = General
 properties-tab-permissions = Permissions
 properties-tab-details = Details
-properties-things = { $count } things
+properties-things = { $count } items
 properties-folders-and-files =
     { $folder-count ->
         [one] { $folder-count } folder
@@ -316,72 +316,60 @@ properties-files-count =
        *[other] { $count } files
     }
 properties-of-kind = { $summary }, { $kind }
-properties-of-several-kinds = { $summary }, of several kinds
-properties-where = Where
-properties-several-places = Several places
-properties-counting = Counting
-properties-still-counting = Still counting
-properties-holds = Holds
+properties-of-several-kinds = { $summary }, different types
+properties-where = Location
+properties-several-places = Different locations
+properties-counting = Calculating
+properties-still-counting = Still calculating
+properties-holds = Contents
 properties-holds-summary = { $files }, { $folders }
 properties-size-so-far = { $size } so far
 properties-opens-with = Opens with
-properties-another-program = Another program…
+properties-another-program = Other app…
 properties-run-on-double-click = Run on double click
-properties-run-on-double-click-about = Also on Enter. Off, a script only opens as text
-run-not-allowed = { $name } was not run. To run it, switch on “Run on double click” in its properties
+properties-run-on-double-click-about = Also when pressing Enter. When off, scripts open as text
+run-not-allowed = { $name } was not run. To run it, turn on “Run on double click” in its properties
 properties-nothing-yet = Nothing yet
-properties-several-people = Several people
+properties-several-people = Different owners
 properties-owner-you = { $name } (you)
-properties-several-groups = Several groups
-properties-something-else = Something else
-properties-differs = Differs
+properties-several-groups = Different groups
+properties-something-else = Custom
+properties-differs = Mixed
 properties-group = Group
-properties-in-numbers = In numbers
-properties-everyone-else = Everyone else
-properties-apply-inside = Apply to everything inside
-properties-apply-inside-about = Give it all the same permissions
+properties-in-numbers = Octal
+properties-everyone-else = Others
+properties-apply-inside = Apply to contents
+properties-apply-inside-about = Give all files and folders inside the same permissions
 properties-apply-more = Apply…
 properties-apply = Apply
-properties-apply-title = Give everything inside the same permissions?
-properties-apply-title-about = Every file and folder in it is changed.
+properties-apply-title = Apply these permissions to everything inside?
+properties-apply-title-about = All files and folders inside will be changed.
 properties-advanced = Advanced
-properties-run-as-program = Run as a program
-properties-changed-for-all =
-    { $count ->
-        [2] What you change here is changed for both.
-        [3] What you change here is changed for all three.
-        [4] What you change here is changed for all four.
-        [5] What you change here is changed for all five.
-        [6] What you change here is changed for all six.
-        [7] What you change here is changed for all seven.
-        [8] What you change here is changed for all eight.
-        [9] What you change here is changed for all nine.
-        [10] What you change here is changed for all ten.
-       *[other] What you change here is changed for all { $count }.
-    }
-properties-points-to = Points to
+properties-run-as-program = Allow running as a program
+properties-changed-for-all = Changes apply to all { $count } items.
+properties-points-to = Link target
 properties-file = File
 properties-dimensions = Dimensions
 properties-camera = Camera
 properties-lens = Lens
 properties-exposure = Exposure
-properties-taken = Taken
-properties-picture = Picture
+properties-taken = Date taken
+properties-picture = Image
 properties-artist = Artist
 properties-album = Album
-properties-length = Length
+properties-length = Duration
 properties-film = Video
-properties-music = Music
-properties-program = Program
+properties-music = Audio
+properties-program = App
 properties-version = Version
-properties-comes-from = Comes from
-properties-from-package = The package { $name }
+properties-comes-from = Source
+properties-from-package = Package { $name }
 properties-from-flatpak = Flatpak, from { $remote }
 properties-flatpak = Flatpak
-properties-appimage = An AppImage
+properties-appimage = AppImage
 properties-last-opened = Last opened
-properties-size-on-drive = Size on the drive
-properties-free-on-it = Free on it
+properties-size-on-drive = Size on disk
+properties-free-on-it = Free space
 properties-lasting-seconds = { $seconds } s
 properties-lasting-minutes-seconds = { $minutes } min { $seconds } s
 properties-lasting-hours-minutes = { $hours } h { $minutes } min
@@ -426,58 +414,58 @@ media-lang-uk = Ukrainian
 media-lang-vi = Vietnamese
 media-lang-zh = Chinese
 
-scope-here = This folder only
-scope-below = Folders below too
-scope-inside = Inside files too
+scope-here = This folder
+scope-below = Include subfolders
+scope-inside = Include file contents
 column-folder = Folder
-menu-show-in-folder = Show in its folder
-command-find-inside = Find inside files too
+menu-show-in-folder = Show in folder
+command-find-inside = Search file contents
 found-count = { $found-count } found
-found-looking = Looking… { $found-count } found
-found-most = The first { $found-count } found are shown. Type more to narrow it down.
+found-looking = Searching… { $found-count } found
+found-most = Showing the first { $found-count } results. Type more to narrow the search.
 found-in = In { $folder }
-folder-looking = Looking…
-folder-none-found-below = Nothing here or below is called that
-folder-none-found-inside = Nothing here or below is called that or says it
-share-remember = Remember the password
-share-kept-wrong = The password that was kept no longer works
-share-not-kept = The password was not kept. { $why }
+folder-looking = Searching…
+folder-none-found-below = No files found here or in subfolders
+folder-none-found-inside = No file names or contents match
+share-remember = Remember password
+share-kept-wrong = The saved password no longer works
+share-not-kept = The password was not saved. { $why }
 
 checksum-heading = Checksums
-checksum-work-out = Work them out
-checksum-working = Working them out
+checksum-work-out = Calculate
+checksum-working = Calculating
 checksum-kinds = MD5, SHA-256 and more
 
-side-open = Two folders beside each other
-side-close = Show only this folder
-side-close-this = Close this one
-side-open-here = Open beside this folder
-side-turn = Go to the other folder
-side-copy = Copy to the other folder
-side-move = Move to the other folder
-menu-look-inside = Look inside
-menu-unpack-here = Unpack here
-menu-unpack-to-more = Unpack to…
-menu-pack-more = Pack…
-unpack-to-title = Unpack into which folder?
-unpack-to-failed = The folders could not be shown
-unpack-done = Unpack
+side-open = Split view
+side-close = Close split view
+side-close-this = Close this side
+side-open-here = Open in split view
+side-turn = Switch sides
+side-copy = Copy to other side
+side-move = Move to other side
+menu-look-inside = Open archive
+menu-unpack-here = Extract here
+menu-unpack-to-more = Extract to…
+menu-pack-more = Compress…
+unpack-to-title = Extract to which folder?
+unpack-to-failed = The folder dialog could not be opened
+unpack-done = Extract
 unpack-password-of = Password for { $name }
-unpack-wrong-password = That password is wrong
-pack-one = Pack { $name }
+unpack-wrong-password = Wrong password
+pack-one = Compress { $name }
 pack-many =
     { $count ->
-        [one] Pack { $count } thing
-       *[other] Pack { $count } things
+        [one] Compress { $count } item
+       *[other] Compress { $count } items
     }
 pack-name = Name
-pack-done = Pack
+pack-done = Compress
 pack-default-name = Archive
-menu-what-fills-it = What fills it
+menu-what-fills-it = Disk usage
 menu-hidden-last = Hidden files last
-side-hide = Hide from the sidebar
-side-edit-more = Edit the sidebar…
-side-is-hidden = Hidden from the sidebar
+side-hide = Hide from sidebar
+side-edit-more = Edit sidebar…
+side-is-hidden = Hidden from sidebar
 side-show-again = Show
 settings-group-side = Sidebar
 settings-group-menu = Right-click menu

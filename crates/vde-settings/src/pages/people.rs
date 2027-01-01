@@ -41,6 +41,7 @@ pub enum Asked {
     PictureReady(PathBuf),
     TakeAwayPicture,
     ChangePassword(u32),
+    Hashed(Meant, Secret),
     Add,
     Close,
     TypeCalled(String),
@@ -118,7 +119,7 @@ enum Form {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum Meant {
+pub enum Meant {
     Password(u32),
     Add {
         name: String,
@@ -240,11 +241,9 @@ impl People {
             }
 
             Asked::Confirm => {
-                if let Some((meant, password)) = self.meant()
-                    && let Some(asks) = self.asks.clone()
-                {
+                if let Some((meant, password)) = self.meant() {
                     self.work();
-                    hash_and_ask(meant, password, asks, desk.post());
+                    hash(meant, password, desk.post());
                 }
             }
 
@@ -287,6 +286,12 @@ impl People {
 
             Asked::TakeAwayPicture => {
                 return Some(AccountDeed::Picture(self.local.me?, None));
+            }
+
+            Asked::Hashed(meant, hash) => {
+                let (now, twice) = self.said_in_the_form()?;
+
+                return (twice.is_working && now == meant).then(|| meant.deed(hash));
             }
 
             Asked::ChangePassword(of) => {
@@ -533,8 +538,8 @@ impl People {
         }
     }
 
-    fn meant(&self) -> Option<(Meant, Secret)> {
-        let (meant, twice) = match self.form.as_ref()? {
+    fn said_in_the_form(&self) -> Option<(Meant, &Twice)> {
+        Some(match self.form.as_ref()? {
             Form::Password { of, twice } => (Meant::Password(*of), twice),
 
             Form::Adding {
@@ -559,7 +564,11 @@ impl People {
 
                 (meant, twice)
             }
-        };
+        })
+    }
+
+    fn meant(&self) -> Option<(Meant, Secret)> {
+        let (meant, twice) = self.said_in_the_form()?;
         let is_ready = !twice.is_working && !twice.first.is_empty() && twice.first == twice.again;
 
         is_ready.then(|| (meant, twice.first.clone()))
@@ -1239,9 +1248,11 @@ fn made_small(chosen: &Path, folder: Option<&Path>) -> Result<PathBuf, Unmade> {
     Ok(made)
 }
 
-fn hash_and_ask(meant: Meant, password: Secret, asks: Asks<AccountDeed>, post: Post<Message>) {
+fn hash(meant: Meant, password: Secret, post: Post<Message>) {
     thread::spawn(move || match hashed(&password) {
-        Ok(hash) => asks.does(meant.deed(hash)),
+        Ok(hash) => {
+            post.send(Message::People(Asked::Hashed(meant, hash)));
+        }
 
         Err(error) => {
             post.send(Message::People(Asked::Close));
@@ -1423,6 +1434,21 @@ mod tests {
         page.work();
 
         assert_eq!(page.meant(), None);
+
+        let hashed = || Asked::Hashed(Meant::Password(1000), Secret::of("$y$"));
+
+        assert_eq!(
+            page.deed_of(hashed()),
+            Some(AccountDeed::Password(1000, Secret::of("$y$")))
+        );
+
+        page.deed_of(Asked::Close);
+
+        assert_eq!(page.deed_of(hashed()), None);
+
+        page.deed_of(Asked::ChangePassword(1000));
+
+        assert_eq!(page.deed_of(hashed()), None);
     }
 
     #[test]

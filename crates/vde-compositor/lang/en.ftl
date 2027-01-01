@@ -1,4 +1,4 @@
-a-program = A program
+a-program = An app
 desktop-numbered = Desktop { $number }
 title-bar = Title bar
 window-menu = Window menu

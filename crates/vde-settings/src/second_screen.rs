@@ -1,6 +1,6 @@
-use std::{env, process::Command as Process, rc::Rc, thread};
+use std::{env, io, process::Command as Process, rc::Rc, thread};
 
-use vde_config::{Lock, Settings, repeated_by};
+use vde_config::{Lock, Settings, Trial, repeated_by};
 use vde_core::{Chord, Key, Modifiers};
 use vde_status::is_built_in;
 use vde_toolkit::{
@@ -239,10 +239,14 @@ impl SecondScreen {
 
         self.is_putting = true;
         thread::spawn(move || {
-            let kept = Lock::on_settings().and_then(|lock| here.keep(shows, &lock));
+            let mut kept = Lock::on_settings().and_then(|lock| here.keep(shows, &lock));
 
-            if kept.is_ok() && shows == Shows::OnlyTheOthers {
-                ask_whether_to_keep_it();
+            if kept.is_ok()
+                && shows == Shows::OnlyTheOthers
+                && let Err(error) = ask_whether_to_keep_it()
+            {
+                eprintln!("vde-settings: nobody asks about the screens: {error}");
+                kept = Trial::here().and_then(|trial| trial.take_back());
             }
 
             post.send(Message::WasPut(kept.err().map(words::not_saved)))
@@ -335,13 +339,11 @@ impl App for SecondScreen {
     }
 }
 
-fn ask_whether_to_keep_it() {
-    let asking =
-        env::current_exe().and_then(|own| Process::new(own).arg(keeping::ASKED_BY).spawn());
+fn ask_whether_to_keep_it() -> io::Result<()> {
+    let own = env::current_exe()?;
 
-    if let Err(error) = asking {
-        eprintln!("vde-settings: nobody asks about the screens: {error}");
-    }
+    Process::new(own).arg(keeping::ASKED_BY).spawn()?;
+    Ok(())
 }
 
 fn draw_a_screen(shown: Option<&str>, within: Rect, on: &mut Sketch<'_>) {

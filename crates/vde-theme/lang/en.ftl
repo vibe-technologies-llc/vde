@@ -7,5 +7,5 @@ accent-orange = Orange
 accent-red = Red
 accent-pink = Pink
 accent-grey = Gray
-accent-own = Your own
-accent-wallpaper = As the wallpaper
+accent-own = Custom
+accent-wallpaper = From wallpaper

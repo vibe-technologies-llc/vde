@@ -97,8 +97,12 @@ impl<T> Question<T> {
         }
     }
 
-    pub(crate) const fn is_about_to_say_yes(&self) -> bool {
-        matches!(self.chosen, Answer::Yes)
+    pub(crate) fn answer_to_be_given(&self) -> &str {
+        match (self.chosen, &self.other) {
+            (Answer::Yes, _) => &self.yes,
+            (Answer::Other, Some((other, _))) => other,
+            (Answer::Other, None) | (Answer::No, _) => &self.no,
+        }
     }
 
     pub fn typed(&mut self, event: &KeyEvent) -> Option<Answer> {
@@ -481,7 +485,7 @@ mod tests {
                 Key::Right,
             ] {
                 assert_eq!(question.typed(&KeyEvent::pressed(key, held)), None);
-                assert!(question.is_about_to_say_yes());
+                assert_eq!(question.chosen, Answer::Yes);
             }
         }
 
@@ -489,7 +493,7 @@ mod tests {
             question.typed(&KeyEvent::pressed(Key::Tab, Modifiers::SHIFT)),
             None
         );
-        assert!(!question.is_about_to_say_yes());
+        assert_ne!(question.chosen, Answer::Yes);
         assert_eq!(
             question.typed(&KeyEvent::pressed(
                 Key::Letter('y'),

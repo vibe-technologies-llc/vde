@@ -207,7 +207,9 @@ impl<'a> Device<'a> {
             }
 
             if read == 0 {
-                break;
+                let source = io::ErrorKind::UnexpectedEof.into();
+
+                return Err(self.explained(Fault::Read(source), from));
             }
 
             at += read as u64;

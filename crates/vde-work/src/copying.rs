@@ -2,6 +2,7 @@ use std::{
     ffi::{OsStr, OsString},
     fs::{self, File, FileTimes, Metadata, Permissions},
     io::{self, Read, Write},
+    iter,
     os::{
         fd::{AsFd, BorrowedFd},
         unix::{
@@ -207,6 +208,14 @@ pub(crate) fn fitted_name(name: &OsStr, is_a_folder: bool, longest: usize) -> Os
     fitted.extend_from_slice(kept);
     fitted.extend_from_slice(ending);
     OsString::from_vec(fitted)
+}
+
+pub fn names_to_try(name: &OsStr, is_a_folder: bool) -> impl Iterator<Item = OsString> {
+    iter::once(fitted_name(name, is_a_folder, LONGEST_NAME)).chain(numbered_names(
+        name,
+        is_a_folder,
+        LONGEST_NAME,
+    ))
 }
 
 pub(crate) fn numbered_names(

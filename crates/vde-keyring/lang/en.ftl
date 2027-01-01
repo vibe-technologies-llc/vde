@@ -1,9 +1,9 @@
 keyring = Keyring
-keyring-about = Shows what programs keep in your keyring and who may read it.
-opened = Open
+keyring-about = Manage saved passwords and keys, and which apps can read them.
+opened = Unlocked
 lock-now = Lock now
 lock-with-the-screen = Lock with the screen
-lock-after-resting = Lock after resting
+lock-after-resting = Lock when idle
 rest-never = Never
 rest-minutes =
     { $count ->
@@ -15,52 +15,52 @@ rest-hours =
         [one] { $count } hour
        *[other] { $count } hours
     }
-ask-before-programs-read = Ask before programs read
-save-a-copy = Save a locked copy…
-bring-back-a-saved-copy = Bring back a saved copy…
+ask-before-programs-read = Ask before apps read passwords
+save-a-copy = Create encrypted backup…
+bring-back-a-saved-copy = Restore backup…
 
-search-the-keyring = Search the keyring
-programs = Programs
+search-the-keyring = Search keyring
+programs = Apps
 keyrings = Keyrings
 new-keyring = New keyring
-lately = Lately
+lately = Recent
 login = Login
 until-you-log-out = Until you log out
-unknown-program = Unknown program
+unknown-program = Unknown app
 
 keeps-things =
     { $count ->
-        [one] Keeps { $count } thing
-       *[other] Keeps { $count } things
+        [one] { $count } item saved
+       *[other] { $count } items saved
     }
-keeps-nothing = Keeps nothing of its own
+keeps-nothing = No saved items
 keeps-nothing-and-may-read =
     { $count ->
-        [one] Keeps nothing of its own, and was allowed to read { $count } thing
-       *[other] Keeps nothing of its own, and was allowed to read { $count } things
+        [one] No saved items, can read { $count } item of other apps
+       *[other] No saved items, can read { $count } items of other apps
     }
-what-it-keeps = What it keeps
-allowed-for-good = Allowed for good
-kept-by-and-allowed = Kept by { $program } · allowed { $when }
-what-it-may-read = What it may read
-when-it-wants-to-read = When it wants to read something
+what-it-keeps = Saved items
+allowed-for-good = Always allowed
+kept-by-and-allowed = Saved by { $program } · allowed { $when }
+what-it-may-read = Access to other apps' items
+when-it-wants-to-read = Access to other apps' items
 ask = Ask
 always = Always
 never = Never
-what-the-rules-mean = Ask: for what others made. Never: for everything.
-who-came-for-its-things = Who came for its things
-nobody-came = Nobody came for them yet
-nothing-was-asked = Nothing was asked for yet
-nothing-was-asked-about = A program that reads a secret is listed here
-read-one = { $program } read one
-asked-for-one = { $program } asked for one
+what-the-rules-mean = Ask applies to items of other apps. Never blocks everything.
+who-came-for-its-things = Access history
+nobody-came = No app has accessed them yet
+nothing-was-asked = No activity yet
+nothing-was-asked-about = Apps that read passwords are listed here
+read-one = { $program } read an item
+asked-for-one = { $program } requested an item
 
-entry-line = In { $ring } · changed { $changed } · read { $read }
-entry-line-unread = In { $ring } · changed { $changed } · never read
-read-today = Read today at { $time }
-read-yesterday = Read yesterday at { $time }
-read-at = Read { $when }
-not-read-yet = Not read yet
+entry-line = { $ring } · modified { $changed } · last read { $read }
+entry-line-unread = { $ring } · modified { $changed } · never read
+read-today = Last read today at { $time }
+read-yesterday = Last read yesterday at { $time }
+read-at = Last read { $when }
+not-read-yet = Never read
 today-at = today at { $time }
 yesterday-at = yesterday at { $time }
 day-at = { $day } at { $time }
@@ -68,79 +68,79 @@ today-comma = Today, { $time }
 yesterday-comma = Yesterday, { $time }
 day-comma = { $day }, { $time }
 
-secret = Secret
-show-secret = Show secret
-shown-but-not-told = Shown on the screen, not told to other programs
-hide-secret = Hide secret
+secret = Password
+show-secret = Show password
+shown-but-not-told = Visible on the screen, hidden from other apps
+hide-secret = Hide password
 change = Change
-copy-secret = Copy secret
-not-text = This is not text, so it cannot be shown or copied.
-new-secret = New secret
+copy-secret = Copy password
+not-text = This is binary data and cannot be shown or copied.
+new-secret = New password
 will-use-this = { $program } will use this from now on.
-change-secret = Change secret…
+change-secret = Change password…
 rename-ellipsis = Rename…
 rename-entry = Rename
-keep-the-name = Keep the name
-leave-the-name = Leave the name as it was
+keep-the-name = Save name
+leave-the-name = Cancel renaming
 more = More
-fold = Close
-unfold = Open
-also-read-by = Also read by
+fold = Collapse
+unfold = Expand
+also-read-by = Other apps with access
 allowed-since = since { $when }
-take-back = Take back
-made-by = Made by { $program } on { $when }
-remove = Remove
+take-back = Revoke
+made-by = Created by { $program } on { $when }
+remove = Delete
 move-to = Move to
 move-to-another-keyring = Move to another keyring
 chosen-count =
     { $count ->
-        [one] { $count } chosen
-       *[other] { $count } chosen
+        [one] { $count } selected
+       *[other] { $count } selected
     }
 
-secret-copied = Secret copied
-leaves-the-clipboard = Leaves the clipboard in { $seconds } s
+secret-copied = Password copied
+leaves-the-clipboard = Removed from the clipboard in { $seconds } s
 clear-now = Clear now
-removed-one = Removed “{ $name }”
+removed-one = “{ $name }” deleted
 removed-many =
     { $count ->
-        [one] Removed { $count } thing
-       *[other] Removed { $count } things
+        [one] { $count } item deleted
+       *[other] { $count } items deleted
     }
 
-which-read-what = Which program read what, and what was refused
+which-read-what = Which apps read which items, and what was blocked
 all = All
-refused = Refused
+refused = Blocked
 read-by = Read by { $program }
-program-asked = { $program } asked
-you-said-no = You said no
+program-asked = Requested by { $program }
+you-said-no = Denied by you
 set-to-never = Set to never
-nothing-refused = Nothing was refused
+nothing-refused = Nothing was blocked
 
 the-usual-keyring =
     { $count ->
-        [one] The default keyring · { $count } thing
-       *[other] The default keyring · { $count } things
+        [one] Default keyring · { $count } item
+       *[other] Default keyring · { $count } items
     }
 a-keyring =
     { $count ->
-        [one] { $count } thing
-       *[other] { $count } things
+        [one] { $count } item
+       *[other] { $count } items
     }
-for-every-keyring = For every keyring
-opens-when-you-sign-in = Opens when you sign in
-with-the-password-of-this-computer = With the password of this computer
-when-nothing-was-touched = When nothing was touched for a while
-a-locked-copy = A locked copy
-a-locked-copy-about = One file with every keyring, which opens only with a password
-save-ellipsis = Save…
-bring-back-ellipsis = Bring back…
+for-every-keyring = All keyrings
+opens-when-you-sign-in = Unlock at login
+with-the-password-of-this-computer = Uses your login password
+when-nothing-was-touched = When the computer is not used for a while
+a-locked-copy = Encrypted backup
+a-locked-copy-about = One file with all keyrings, protected by a password
+save-ellipsis = Create…
+bring-back-ellipsis = Restore…
 this-keyring = This keyring
 usual-keyring = Default keyring
-programs-keep-new-things-here = Programs keep new things here
-gone-at-log-out = What is kept here is gone once you log out, and is never written down.
-remove-keyring = Remove keyring…
-make-it-the-usual-one = Make it the default
+programs-keep-new-things-here = Apps save new items here
+gone-at-log-out = Items in this keyring are deleted when you log out and are never written to disk.
+remove-keyring = Delete keyring…
+make-it-the-usual-one = Make default
 
 found-count =
     { $count ->
@@ -150,124 +150,124 @@ found-count =
 found-in-one = In { $ring }.
 found-in-two = In { $first } and { $second }.
 found-in-several = In several keyrings.
-nothing-called = Nothing called “{ $query }”
-searched-everywhere = Searched in every keyring.
-clear-search = Clear the search
+nothing-called = No results for “{ $query }”
+searched-everywhere = All keyrings were searched.
+clear-search = Clear search
 
 locked-title = The keyring is locked
-locked-about = Open it with the password you sign in with.
+locked-about = Enter your login password to unlock it.
 password = Password
 locks-both =
     { $count ->
-        [one] It locks with the screen, and after { $count } minute of rest.
-       *[other] It locks with the screen, and after { $count } minutes of rest.
+        [one] Locks with the screen and after { $count } minute of inactivity.
+       *[other] Locks with the screen and after { $count } minutes of inactivity.
     }
-locks-with-the-screen = It locks with the screen.
+locks-with-the-screen = Locks with the screen.
 locks-after-rest =
     { $count ->
-        [one] It locks after { $count } minute of rest.
-       *[other] It locks after { $count } minutes of rest.
+        [one] Locks after { $count } minute of inactivity.
+       *[other] Locks after { $count } minutes of inactivity.
     }
-not-the-password = That is not this computer’s password.
-a-moment = A moment…
+not-the-password = Wrong login password.
+a-moment = Unlocking…
 cannot-check = The password cannot be checked on this computer.
 former-title = Your password has changed
-former-about = Type the former one once. The keyring then opens with the new one.
-former-password = Former password
-not-the-former-password = That is not the former password.
-start-a-new-keyring = Start a new keyring
-old-one-is-put-aside = The old one is put aside, not thrown away.
+former-about = Enter your old password once to update the keyring.
+former-password = Old password
+not-the-former-password = Wrong old password.
+start-a-new-keyring = Create new keyring
+old-one-is-put-aside = The old keyring is kept as a backup.
 
-nothing-kept-title = Nothing is kept yet
-nothing-kept-about = When a program keeps a password or a key, it shows up here.
-bring-back-a-copy-button = Bring back a saved copy
-open-and-locks-with-the-screen = The keyring is open. It locks with the screen.
-open-now = The keyring is open.
+nothing-kept-title = No saved items
+nothing-kept-about = Passwords and keys saved by apps appear here.
+bring-back-a-copy-button = Restore backup
+open-and-locks-with-the-screen = The keyring is unlocked. It locks with the screen.
+open-now = The keyring is unlocked.
 
 will-not-open = The keyring could not be opened. Its file is damaged.
-bring-back-a-copy = Bring back a copy
+bring-back-a-copy = Restore backup
 nothing-to-show = Nothing to show
-file-left-as-it-was = The file was left as it is, so that nothing more is lost.
+file-left-as-it-was = The file was not changed, so no more data is lost.
 
-unreachable-title = The keyring cannot be reached
-unreachable-about = The service that keeps it does not answer.
+unreachable-title = The keyring is not available
+unreachable-about = The keyring service is not responding.
 try-again = Try again
-reaching = Looking for the keyring…
+reaching = Connecting to the keyring…
 
-new-keyring-about = It opens with the password you sign in with.
-make-keyring = Make keyring
-keyring-name = Name of the keyring
-remove-keyring-title = Remove keyring
-remove-the-keyring = Remove the keyring “{ $name }”?
+new-keyring-about = It is unlocked with your login password.
+make-keyring = Create
+keyring-name = Keyring name
+remove-keyring-title = Delete keyring
+remove-the-keyring = Delete the keyring “{ $name }”?
 remove-the-keyring-about =
     { $count ->
-        [one] The thing in it is gone for good. Programs that need it will ask you to sign in again.
-       *[other] The { $count } things in it are gone for good. Programs that need them will ask you to sign in again.
+        [one] { $count } item will be permanently deleted. Apps that need it will ask you to sign in again.
+       *[other] { $count } items will be permanently deleted. Apps that need them will ask you to sign in again.
     }
-remove-the-empty-keyring-about = Nothing is in it.
-remove-for-good = Remove for good
-keep-it = Keep it
-save-a-copy-title = Save a locked copy
-save-a-copy-about = The copy opens only with the password you give it here.
-copy-password = Password for the copy
-once-more = Once more
-the-passwords-differ = The two passwords differ.
-bring-back-title = Bring back a saved copy
-bring-back-about = Type the password of { $file }.
-bring-back = Bring back
-not-the-copy-password = That is not the password of this copy.
-not-a-copy = This file is no copy of a keyring.
-copy-file-name = Keyring copy.vde-keyring
-choose-where-to-save = Save the locked copy
-choose-the-copy = Choose a saved copy
+remove-the-empty-keyring-about = It is empty.
+remove-for-good = Delete permanently
+keep-it = Cancel
+save-a-copy-title = Create encrypted backup
+save-a-copy-about = You need this password to restore the backup.
+copy-password = Backup password
+once-more = Confirm password
+the-passwords-differ = The passwords do not match.
+bring-back-title = Restore backup
+bring-back-about = Enter the password of { $file }.
+bring-back = Restore
+not-the-copy-password = Wrong backup password.
+not-a-copy = This file is not a keyring backup.
+copy-file-name = Keyring backup.vde-keyring
+choose-where-to-save = Save encrypted backup
+choose-the-copy = Choose a backup
 
-copy-saved = The copy is saved
-copy-not-saved = The copy was not saved: { $why }
+copy-saved = Backup created
+copy-not-saved = The backup could not be created: { $why }
 brought-back =
     { $count ->
-        [one] { $count } thing was brought back
-       *[other] { $count } things were brought back
+        [one] { $count } item restored
+       *[other] { $count } items restored
     }
-not-brought-back = The copy was not brought back: { $why }
-not-done = That was not done: { $why }
+not-brought-back = The backup could not be restored: { $why }
+not-done = This did not work: { $why }
 the-keyring-is-locked = The keyring is locked.
-it-is-gone = It is not there any more.
-not-understood = The answer of the keyring was not understood.
-no-file-chooser = No file can be chosen: { $why }
+it-is-gone = It no longer exists.
+not-understood = The keyring sent an invalid answer.
+no-file-chooser = The file dialog could not be opened: { $why }
 
-bring-over-from = Bring passwords from { $desktop }
-bring-over-from-ellipsis = Bring passwords from { $desktop }…
-bring-over-from-about = Type the password that { $desktop } keeps them under. Mostly it is the one you sign in with. What { $desktop } keeps stays as it is.
-bring-over-without-a-password = { $desktop } keeps these without a password, so none is needed. What { $desktop } keeps stays as it is.
-keeps-passwords-too = { $desktop } keeps passwords here too
-stays-as-it-is = Bring them into this keyring. Those of { $desktop } stay as they are.
-bring-over-ellipsis = Bring over…
-bring-over = Bring over
-wallet = Which ones
-not-the-wallet-password = This password does not open it.
-sealed-with-gnupg = This wallet is locked with a GnuPG key and cannot be opened here.
-wallet-not-read = It cannot be read: { $why }
+bring-over-from = Import passwords from { $desktop }
+bring-over-from-ellipsis = Import passwords from { $desktop }…
+bring-over-from-about = Enter the password that protects them in { $desktop }. Usually it is your login password. Nothing is changed in { $desktop }.
+bring-over-without-a-password = { $desktop } saves these without a password, so none is needed. Nothing is changed in { $desktop }.
+keeps-passwords-too = { $desktop } has saved passwords too
+stays-as-it-is = Import them into this keyring. Nothing is changed in { $desktop }.
+bring-over-ellipsis = Import…
+bring-over = Import
+wallet = Wallet
+not-the-wallet-password = Wrong password.
+sealed-with-gnupg = This wallet is encrypted with a GnuPG key and cannot be imported.
+wallet-not-read = It could not be read: { $why }
 found-in-the-wallet =
     { $count ->
-        [0] Nothing is in it.
-        [one] { $count } thing is in it.
-       *[other] { $count } things are in it.
+        [0] It is empty.
+        [one] It contains { $count } item.
+       *[other] It contains { $count } items.
     }
 there-already =
     { $count ->
-        [one] { $count } is in your keyring already and stays as it is.
-       *[other] { $count } are in your keyring already and stay as they are.
+        [one] { $count } item is already in your keyring and is skipped.
+       *[other] { $count } items are already in your keyring and are skipped.
     }
 would-come-over =
     { $count ->
-        [one] { $count } comes over.
-       *[other] { $count } come over.
+        [one] { $count } item will be imported.
+       *[other] { $count } items will be imported.
     }
-asked-when-a-program-reads-them = You are asked the first time a program wants to read one of them.
-comes-over = Bringing them over…
+asked-when-a-program-reads-them = You will be asked the first time an app wants to read one of them.
+comes-over = Importing…
 came-over =
     { $count ->
-        [one] { $count } thing came over
-       *[other] { $count } things came over
+        [one] { $count } item imported
+       *[other] { $count } items imported
     }
-not-come-over = Nothing came over: { $why }
+not-come-over = Nothing was imported: { $why }

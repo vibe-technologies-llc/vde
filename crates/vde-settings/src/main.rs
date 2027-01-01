@@ -276,6 +276,12 @@ impl SettingsApp {
             Err(told) => {
                 self.has_missed_a_change = false;
                 desk.say(told);
+
+                if count > 0
+                    && let Some(keeper) = &self.keeper
+                {
+                    keeper.keep(Write::ReadAgain);
+                }
             }
         }
 
@@ -1434,12 +1440,14 @@ fn done() -> Result<()> {
         _ => {}
     }
 
-    let page = said.next().filter(|_| first.as_deref() == Some(PAGE));
+    let mut said = first.into_iter().chain(said);
+    let mut page = None;
     let mut marked = None;
     let mut window = None;
 
     while let Some(word) = said.next() {
         match word.as_str() {
+            PAGE => page = said.next(),
             SETTING => marked = said.next(),
             WINDOW => window = said.next(),
             _ => {}

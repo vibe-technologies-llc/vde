@@ -96,6 +96,21 @@ impl ArchiveApp {
         }
     }
 
+    pub(super) fn can_still_undo(&mut self, done: Vec<Done>, reopen: Option<PathBuf>) {
+        match (reopen, &mut self.done) {
+            (Some(archive), _) if self.last_undo.is_none() => {
+                self.last_undo = Some((done, archive));
+            }
+
+            (None, Some(state)) => {
+                state.binned_archive = Some(done);
+                state.can_bin_archive = false;
+            }
+
+            _ => {}
+        }
+    }
+
     pub(super) fn undo_last(&mut self, desk: &mut Desk<Message>) {
         if let Some(state) = &mut self.done
             && let Some(done) = state.binned_archive.take()

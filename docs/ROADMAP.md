@@ -41,26 +41,14 @@ Found by reading the code, not by running it: each begins with a test that shows
 
 ### Settings
 
-- [S] A new password or a new person that is canceled while the password is worked out is sent all the same (`pages/people.rs`).
-- [S] Where the question whether new screens are kept cannot be opened, they stay until the next start. They are taken back at once (`second_screen.rs`).
-- [S] A setting that could not be written is still shown as set, and what another program wrote meanwhile is not read (`main.rs`, `kept`).
-- [S] A WireGuard tunnel without addresses loses its name servers without a word (`pages/networks/tunnel.rs`).
-- [S] A tunnel that is gone a moment late closes the one that was opened since, with all that was typed (`pages/networks.rs`, `Asked::Removed`).
-- [S] The password of a Wi-Fi is measured in letters and without an upper end in quick settings, and in bytes in the settings (`vde-connections`, `network.rs`).
-- [S] `vde-settings --window` and `--setting` do nothing unless `--page` comes first (`main.rs`).
 
 ### Files, archives and drives
 
-- [M] `vde-archive`: what cannot be undone is forgotten, and the archive is offered to be thrown away again (`app/changing.rs`).
 - [S] `vde-archive`: of two entries of the same name the last is unpacked but the first is shown, which can hide that it is a program or how large it is (`tree.rs`).
-- [S] `vde-archive`: a made-up size makes the saved share wrong, and ends a debug build (`view/facts.rs`).
-- [S] `vde-archive`: a name of 252 bytes and more that is there already cannot be unpacked. It is made shorter, as elsewhere (`worker/placing.rs`).
 - [S] `vde-packing`: a made-up archive passes the limits on entries (ZIP) and on what is said before one (tar), and a single packed file is measured without end. Only the process that reads it pays, until it
   is stopped (`zipped.rs`, `tar.rs`, `unpacking.rs`).
 - [S] `vde-afar`: another computer that sends a byte now and then holds a request for ever. Each has an end too, far enough away for slow lines (`line.rs`).
-- [S] `vde-drives`: an image that got shorter while it was written counts as checked and right (`image.rs`, `is_the_same`).
 - [S] `vde-drives`: a damaged image of Windows is noticed only after the first part of it was written (`wim.rs`).
-- [S] `vde-drives`: any refusal of a repair before a file system is made smaller is passed over, where only "cannot be repaired here" may be (`deed.rs`, `put_in_order`).
 
 ### Editor, calculator and toolkit
 
@@ -69,10 +57,7 @@ Found by reading the code, not by running it: each begins with a test that shows
 - [L] `vde-calculator`: its keys go by the end of the sum and write at the cursor, so in the middle they make `0x10x2` or `()3`. The toolkit tells what stands before the cursor (`app.rs`, `writes_a_digit`).
 - [S] `vde-toolkit`: in a menu on a screen of another scale than its window's, scrolling sideways goes too far or not far enough, and a screen reader is told wrong places (`face/pointing.rs`, `face/heard.rs`).
 - [S] `vde-toolkit`: text carried inside a field of a popup leaves the pointer of copying behind (`raised.rs`).
-- [S] `vde-toolkit`: in Arabic, Alt+Left moves a dialog to the right (`face/dialog.rs`).
 - [S] `vde-toolkit`: a popup that turns out to have nothing to show counts as open, such as the previews of windows that closed meanwhile (`face/rising.rs`).
-- [S] `vde-widgets`: the third answer of a question is told to a screen reader as the no (`aloud.rs`).
-- [S] `vde-text`: a control character of two bytes moves the cursor and what is chosen behind it by one (`fonts.rs`).
 - [S] The Arabic of the editor for a hundred and more, and percent signs in the Arabic of `vde-tasks` and the Arabic and Polish of `vde-toolkit`, as `LANGUAGES.md` has them.
 
 ### Pictures and films
@@ -95,10 +80,6 @@ the settings say so. For one in a sandbox it is a wall.
 
 - [S] Notifying, hanging up a wallpaper, running unseen and hearing keys everywhere are said for each program in one place with its other permissions, where each is
   asked for or set on its own now.
-- [S] A window rule that hides a dialog from pictures and films of the screen does nothing, as only the rule of the window it belongs to is looked at. Either of them hides it
-  (`shell/ruling.rs`, `is_kept_from_captures`).
-- [S] The window that learns a shortcut, and so is given the keys of volume, brightness and pictures too, is known by the name it gives itself, `vde-settings`, which any program can. It is known by who
-  it is instead (`shell/inhibiting.rs`, `learns_a_key`).
 - [S] What one program may hold in the compositor is bounded for surfaces and files alone. Doors for sandboxes, icons not yet given to a window (32 MiB each), the steps of a region and open
   sessions are bounded too, and a frame of `wlr-screencopy` is copied into once, as its protocol has it (`tally.rs`).
 - [S] `vde-notifications` knows a sandbox on the bus only if it is Flatpak's. One of another maker replaces and takes away the notifications of others

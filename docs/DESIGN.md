@@ -252,8 +252,12 @@ dragged it stays an arrow, with a plus where it would be copied, as a hand hides
 ## Words
 
 - Short, plain English that anybody understands, as one would say it. No jargon, no codes, no "successfully", no "please", no exclamation marks.
+- The word that Windows, macOS, KDE and GNOME use, wherever there is one: Rename, Delete permanently, Eject, Mute, Extract, Snap, Always on top, Hot corners,
+  No results. Never a paraphrase of it, such as "Give it another name", "Let it go" or "Nothing is called that", in no language.
+- People use "apps" and are "users". Something is "selected", "saved", "blocked" or "not responding", and a field that failed is a "Wrong password".
+- A label names the setting in a few words ("Focus delay"), and the line below it says what it does ("How long the pointer must rest on a window").
 - Only the first letter of a label is large: "Do not disturb". A label has no full stop, a sentence has one.
-- Say what is and what it does for the person: "Networks are shown once it is on."
+- Say what is and what it does for the person: "Turn on Wi-Fi to see networks."
 - Buttons are verbs. A question can be answered by the words on its buttons.
 - No sentence is written in the code. It lies in the catalogue of its crate, in every language: [LANGUAGES.md](LANGUAGES.md) says how. German is often a third
   longer than English, and Arabic runs from right to left: look at both.

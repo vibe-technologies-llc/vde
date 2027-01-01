@@ -30,6 +30,8 @@ pub enum Error {
     Stopped,
     #[error("UDisks says: {said}")]
     Refused { said: String },
+    #[error("UDisks cannot do that here: {said}")]
+    NotSupported { said: String },
     #[error("UDisks is not reached")]
     NotReached(#[source] zbus::Error),
     #[error("{} is larger than the {drive} bytes of the drive", path.display())]
@@ -71,6 +73,10 @@ impl From<zbus::Error> for Error {
             "NotMounted" => Self::NotOpen,
             "DeviceBusy" => Self::Busy,
             "Cancelled" => Self::Stopped,
+
+            "NotSupported" => Self::NotSupported {
+                said: said.to_owned(),
+            },
 
             _ if said.contains("passphrase") || said.contains("Operation not permitted") => {
                 Self::WrongPassphrase

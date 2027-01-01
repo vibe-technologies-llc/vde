@@ -265,6 +265,39 @@ fn a_window_kept_from_captures_is_so_with_all_that_belongs_to_it() {
 }
 
 #[test]
+fn a_dialog_with_a_rule_of_its_own_is_kept_from_captures_and_its_window_is_not() {
+    const ASKER: &str = "org.example.Asker";
+
+    let mut desk = Desk::new();
+    let hides_the_asker = Rule {
+        program: ASKER.to_owned(),
+        ..rule(Ruled {
+            hidden_from_captures: Some(true),
+            ..Ruled::default()
+        })
+    };
+
+    desk.shell.is_ruled_by(&[hides_the_asker]);
+
+    let mut program = desk.enter();
+
+    let window = program.opened_as(&mut desk, (PLAYER, ""));
+    let dialog = program.opened_as(&mut desk, (ASKER, ""));
+
+    dialog.toplevel.set_parent(Some(&window.toplevel));
+    desk.talk(&mut program);
+
+    let hidden: Vec<bool> = desk
+        .shell
+        .placed()
+        .into_iter()
+        .map(|placed| desk.shell.is_kept_from_captures(placed.surface))
+        .collect();
+
+    assert_eq!(hidden, [false, true]);
+}
+
+#[test]
 fn a_program_is_a_game_once_the_finder_of_programs_says_so_and_is_asked_about_once() {
     let mut desk = Desk::new();
 

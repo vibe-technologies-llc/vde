@@ -306,8 +306,12 @@ impl Shell {
 
         self.window_of(self.root_of(surface))
             .or_else(|| self.window_framed_by(surface))
-            .and_then(|window| self.toplevels.get(&self.desktop.head_of(window)))
-            .is_some_and(|toplevel| toplevel.ruled.hidden_from_captures == Some(true))
+            .is_some_and(|window| {
+                [window, self.desktop.head_of(window)]
+                    .iter()
+                    .filter_map(|window| self.toplevels.get(window))
+                    .any(|toplevel| toplevel.ruled.hidden_from_captures == Some(true))
+            })
     }
 
     pub fn how_it_fills(&self, surface: SurfaceId) -> Filling {

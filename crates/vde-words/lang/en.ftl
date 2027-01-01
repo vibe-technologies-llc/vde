@@ -35,7 +35,7 @@ sleep = Sleep
 restart = Restart
 turn-off = Turn off
 log-out = Log out
-switch-person = Switch person
+switch-person = Switch user
 today = Today
 yesterday = Yesterday
 bytes = B
@@ -50,7 +50,7 @@ items =
         [one] { $count } item
        *[other] { $count } items
     }
-silence = Silence { $name }
+silence = Mute { $name }
 notification-settings = Notification settings
 clear = Clear
 brightness = Brightness

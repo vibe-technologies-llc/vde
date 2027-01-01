@@ -87,17 +87,12 @@ impl<T: Clone> Menu<T> {
 
 impl<T> Question<T> {
     pub fn aloud(&self) -> Aloud {
-        let answer = if self.is_about_to_say_yes() {
-            self.yes.as_str()
-        } else {
-            self.no.as_str()
-        };
         let about: Vec<&str> = std::iter::once(self.about.as_str())
             .chain(self.lines.iter().map(String::as_str))
             .filter(|part| !part.is_empty())
             .collect();
 
-        Aloud::of(Kind::Button, &self.asked, answer).about(about.join(" "))
+        Aloud::of(Kind::Button, &self.asked, self.answer_to_be_given()).about(about.join(" "))
     }
 }
 

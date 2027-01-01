@@ -1,50 +1,50 @@
 app-name = Archive
-app-about = Opens, unpacks and makes archives
+app-about = Open, extract and create archives
 
-unpack = Unpack
-unpack-all = Unpack all
+unpack = Extract
+unpack-all = Extract all
 unpack-chosen =
     { $count ->
-        [one] Unpack { $count } file
-       *[other] Unpack { $count } files
+        [one] Extract { $count } file
+       *[other] Extract { $count } files
     }
-look-inside = Look inside
+look-inside = Browse files
 change = Change
 to = To
 show-in-files = Show in Files
-pack = Pack
-open-archive = Open an archive
-back-to-card = Back to card
+pack = Compress
+open-archive = Open archive
+back-to-card = Back
 
 facts-packed-unpacked =
     { $count ->
-        [one] { $count } file · { $packed } packed · { $unpacked } unpacked
-       *[other] { $count } files · { $packed } packed · { $unpacked } unpacked
+        [one] { $count } file · { $packed } compressed · { $unpacked } extracted
+       *[other] { $count } files · { $packed } compressed · { $unpacked } extracted
     }
 facts-saved =
     { $count ->
-        [one] { $count } file · { $packed } packed · { $unpacked } unpacked · { $share } % saved
-       *[other] { $count } files · { $packed } packed · { $unpacked } unpacked · { $share } % saved
+        [one] { $count } file · { $packed } compressed · { $unpacked } extracted · { $share } % saved
+       *[other] { $count } files · { $packed } compressed · { $unpacked } extracted · { $share } % saved
     }
 facts-unpacked =
     { $count ->
-        [one] { $count } file · { $unpacked } unpacked
-       *[other] { $count } files · { $unpacked } unpacked
+        [one] { $count } file · { $unpacked } extracted
+       *[other] { $count } files · { $unpacked } extracted
     }
 facts-reading =
     { $count ->
         [one] Reading · { $count } file so far
        *[other] Reading · { $count } files so far
     }
-facts-locked = Locked { $kind } archive · { $size }
+facts-locked = Encrypted { $kind } archive · { $size }
 facts-kind = { $kind } archive · { $size }
 
-one-folder = One folder, { $name }
-one-file = One file, { $name }
+one-folder = 1 folder: { $name }
+one-file = 1 file: { $name }
 many-files-one-folder =
     { $count ->
-        [one] { $count } file, put in one new folder
-       *[other] { $count } files, put in one new folder
+        [one] { $count } file, extracted to a new folder
+       *[other] { $count } files, extracted to a new folder
     }
 empty-archive = This archive is empty
 
@@ -76,34 +76,34 @@ kind-other =
 
 new-folder-in = New folder in { $folder } · { $free } free
 into-folder = Into { $folder } · { $free } free
-move-afterwards = Move the archive to the trash afterward
-move-archive-to-bin = Move archive to the trash
-move-to-bin = Move to the trash
+move-afterwards = Move archive to trash afterward
+move-archive-to-bin = Move archive to trash
+move-to-bin = Move to trash
 
 warn-loose-title =
     { $count ->
-        [one] { $count } loose file
-       *[other] { $count } loose files
+        [one] { $count } file without a folder
+       *[other] { $count } files without a folder
     }
-warn-loose-about = They stay together in one new folder
-warn-grows-title = Grows { $times } times
-warn-grows-about = { $unpacked } from { $packed }, and { $free } are free
+warn-loose-about = They will be extracted to a new folder
+warn-grows-title = { $times } times larger when extracted
+warn-grows-about = { $packed } becomes { $unpacked }. { $free } free
 warn-programs-title =
     { $count ->
-        [one] { $count } program inside
-       *[other] { $count } programs inside
+        [one] Contains { $count } program
+       *[other] Contains { $count } programs
     }
-warn-programs-about = { $names }. Unpacking does not start them
+warn-programs-about = { $names }. They are not run when you extract them
 program-chip = Program
 
-locked-title = Locked with a password
-locked-names-hidden = Its names are hidden until it is opened
-locked-files-only = Its files open with the password
+locked-title = Password required
+locked-names-hidden = File names are encrypted too
+locked-files-only = The files in this archive are encrypted
 password-placeholder = Password
-password-wrong = That password is wrong.
+password-wrong = Wrong password.
 
-unpacking-title = Unpacking { $name }
-packing-title = Packing { $name }
+unpacking-title = Extracting { $name }
+packing-title = Compressing { $name }
 testing-title = Testing { $name }
 editing-title = Updating { $name }
 progress-of = { $done } of { $whole }
@@ -118,41 +118,41 @@ left-minutes =
         [one] about { $count } minute left
        *[other] about { $count } minutes left
     }
-left-moment = a moment left
+left-moment = almost done
 
-unpacked-title = Unpacked
-unpacked-undo = Unpacked · Undo
+unpacked-title = Extracted
+unpacked-undo = Extracted · Undo
 unpacked-summary =
     { $count ->
         [one] { $name } in { $folder } · { $count } file
        *[other] { $name } in { $folder } · { $count } files
     }
-packed-title = Packed
+packed-title = Archive created
 packed-summary = { $name } in { $folder } · { $size }
-drag-where-you-want = Drag it where you want it
+drag-where-you-want = Drag it to where you need it
 
 damaged-title = This archive is damaged
-damaged-about = Its end is missing, as when a download stops halfway. Get it again.
-unsafe-title = This archive will not be unpacked
-unsafe-about = One of its names leads outside the folder. Nothing was written.
-no-room-title = There is not enough room
-no-room-about = There is not enough room. { $needed } are needed and { $free } are free.
-rar-title = RAR archives cannot be opened yet.
-rar-about = Another program is needed to unpack RAR archives.
+damaged-about = The end is missing. The download may be incomplete. Try downloading it again.
+unsafe-title = This archive is not safe to extract
+unsafe-about = It contains files that would be written outside the folder. Nothing was extracted.
+no-room-title = Not enough space
+no-room-about = { $needed } needed, { $free } free.
+rar-title = RAR archives are not supported yet
+rar-about = Use another app to extract this archive.
 not-archive-title = This file is not an archive
-not-archive-about = Its contents do not match any archive format VDE reads.
-unknown-method-title = This archive uses an unknown method
-unknown-method-about = VDE cannot read the way its files were packed.
+not-archive-about = Its format is not supported.
+unknown-method-title = Unsupported compression
+unknown-method-about = This archive uses a compression method that is not supported.
 
-tested-title = Nothing is damaged
+tested-title = No errors found
 tested-about =
     { $count ->
-        [one] All { $count } file was read to the end
-       *[other] All { $count } files were read to the end
+        [one] { $count } file was checked
+       *[other] { $count } files were checked
     }
 
-nothing-open-title = No archive is open
-nothing-open-about = Drop one here to look inside, or files to pack them.
+nothing-open-title = No archive open
+nothing-open-about = Drop an archive here to open it, or files to compress them.
 
 new-archive = New archive
 new-sources-one =
@@ -165,83 +165,83 @@ new-sources-many =
         [one] { $first } and { $more-count } more · { $count } file · { $size }
        *[other] { $first } and { $more-count } more · { $count } files · { $size }
     }
-kind-label = Kind
-kind-zip-about = Opens on every computer.
-kind-seven-about = Smaller than ZIP. Not every computer opens it.
-kind-tar-gz-about = Usual on Linux. Keeps permissions and links.
-kind-tar-xz-about = Smallest of these, and slow to make.
-squeeze-label = Squeeze
+kind-label = Format
+kind-zip-about = Works on every computer.
+kind-seven-about = Smaller than ZIP, but not supported everywhere.
+kind-tar-gz-about = Common on Linux. Keeps permissions and links.
+kind-tar-xz-about = Smallest, but slow to create.
+squeeze-label = Compression
 squeeze-fast = Fast
 squeeze-normal = Normal
-squeeze-small = Small
-squeeze-media-hint = Photos and videos hardly get smaller.
-save-in = Save in
+squeeze-small = Maximum
+squeeze-media-hint = Photos and videos barely get smaller.
+save-in = Save to
 password-label = Password
 
-search-placeholder = Search in this archive
+search-placeholder = Search archive
 column-name = Name
 column-size = Size
 chosen-summary =
     { $count ->
-        [one] { $count } chosen · { $size }
-       *[other] { $count } chosen · { $size }
+        [one] { $count } selected · { $size }
+       *[other] { $count } selected · { $size }
     }
-drag-hint = Drag a file out to take only that one
-search-empty-title = Nothing matches
-search-empty-about = Try another part of a name.
+drag-hint = Drag files out to extract them
+search-empty-title = No results
+search-empty-about = Try a different name.
 
 menu-add-files = Add files…
 menu-new-folder = New folder…
-menu-test = Test for damage
+menu-test = Check for errors
 menu-new-archive = New archive…
 menu-show-in-folder = Show in folder
 menu-open = Open
 menu-preview = Preview
-menu-unpack-here = Unpack here
-menu-unpack-to = Unpack to…
+menu-unpack-here = Extract here
+menu-unpack-to = Extract to…
 menu-copy-path = Copy path
-menu-rename = Rename…
-menu-delete = Delete from the archive
+menu-rename = Rename
+menu-delete = Delete from archive
 
 dialog-new-folder = New folder
 dialog-rename = Rename
 dialog-create = Create
-dialog-keep-going = Keep going
+dialog-keep-going = Continue
 dialog-stop-and-close = Stop and close
-dialog-close-title = Work is still going on
-dialog-close-about = Closing this window leaves the work to the panel.
+dialog-close-title = Still working
+dialog-close-about = The work can continue in the background after you close this window.
 
-preview-loading = Reading preview…
-preview-unavailable = No preview for this file.
+preview-loading = Loading preview…
+preview-unavailable = No preview available.
 preview-open = Open
 
 settings-group = Archive
-settings-open-how = Open archives
-settings-open-how-about = Choose whether an archive asks to unpack or opens inside first
-settings-ask = Ask to unpack
-settings-inside = Look inside
-settings-bin-about = Put the archive in the trash once unpacking finishes
+settings-open-how = When opening an archive
+settings-open-how-about = What to show first
+settings-ask = Extract options
+settings-inside = File list
+settings-bin-about = Move the archive to the trash after extracting
 
-choose-archive-title = Open an archive
+choose-archive-title = Open archive
 choose-folder-title = Choose a folder
-choose-files-title = Add files to the archive
+choose-files-title = Add files to archive
 filter-archives = Archives
 
 status-copied-path = Path copied
-status-binned = Moved to the trash
+status-binned = Moved to trash
 status-undone = Archive restored
-status-added = Added to the archive
-status-removed = Removed from the archive
-status-renamed = Renamed inside the archive
-status-folder-made = Folder added
+status-added = Added to archive
+status-removed = Deleted from archive
+status-renamed = Renamed
+status-folder-made = Folder created
 status-open-failed = Could not open { $name }
-status-name-taken = There is already something called { $name } in the archive
-status-program-not-opened = Programs are not started from inside an archive: { $name }
-status-edit-failed = Could not change the archive
-status-bin-failed = Could not move the archive to the trash
-status-undo-failed = Could not restore the archive
+status-name-taken = { $name } already exists in this archive
+status-program-not-opened = Programs cannot be run from inside an archive: { $name }
+status-edit-failed = The archive could not be changed
+status-bin-failed = The archive could not be moved to the trash
+status-undo-failed = The archive could not be restored
 left-out =
     { $count ->
-        [one] { $count } thing was left out, such as a link that leads outside
-       *[other] { $count } things were left out, such as links that lead outside
+        [one] { $count } item was skipped, such as a link that points outside
+       *[other] { $count } items were skipped, such as links that point outside
     }

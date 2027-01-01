@@ -1,18 +1,18 @@
-what-was-copied = What was copied
+what-was-copied = Clipboard history
 paste-plain = Paste as plain text
 unpin = Unpin
 pin = Pin
 edit = Edit
-open-the-link = Open the link
-save-the-picture = Save the picture
+open-the-link = Open link
+save-the-picture = Save image
 remove = Remove
-saved-to-pictures = Saved to your pictures
-picture-not-saved = The picture could not be saved
-type-to-search = Type to search
+saved-to-pictures = Saved to Pictures
+picture-not-saved = The image could not be saved
+type-to-search = Search
 clear-all = Clear all
-nothing-found = Nothing found
+nothing-found = No results
 pinned = Pinned
-cleared = Cleared { $count }. Pinned stay.
+cleared = { $count } items cleared. Pinned items were kept.
 lines =
     { $count ->
         [one] { $count } line
@@ -24,11 +24,11 @@ files-counted =
        *[other] { $count } files
     }
 plain-text = Plain text
-left-closes = ← closes
-enter-saves = Ctrl+Enter saves
-nothing-copied = Nothing copied yet
-what-you-copy = What you copy shows up here.
-passwords-never-kept = Passwords are never kept.
+left-closes = ← to close
+enter-saves = Ctrl+Enter to save
+nothing-copied = Clipboard is empty
+what-you-copy = Copied text and images appear here.
+passwords-never-kept = Passwords are never saved.
 age-now = now
 age-minutes = { $count } min
 age-hours = { $count } h
@@ -38,12 +38,12 @@ and-more-files =
         [one] { $name } and { $count } more file
        *[other] { $name } and { $count } more files
     }
-picture-of-size = Picture, { $width } × { $height }
+picture-of-size = Image, { $width } × { $height }
 kind-text = Text
 kind-link = Link
 kind-colour = Color
 kind-code = Code
-kind-picture = Picture
+kind-picture = Image
 kind-other = Other
 sought-text = text texts
 sought-link = link links
@@ -51,17 +51,17 @@ sought-colour = colour colours color colors
 sought-code = code
 sought-files = file files
 sought-picture = picture pictures image images
-keep-them = Keep them
-clear-count = Clear { $count }?
-pinned-stay = Pinned stay.
-copied-picture = Copied picture
-copied-picture-numbered = Copied picture { $number }
+keep-them = Cancel
+clear-count = Clear { $count } items?
+pinned-stay = Pinned items will be kept.
+copied-picture = Copied image
+copied-picture-numbered = Copied image { $number }
 emoji-and-symbols = Emoji and symbols
 insert = Insert
-lately = Lately
+lately = Recent
 skin-tones = Skin tones
-use-for-every-emoji = Use for every emoji
-capital = Capital
+use-for-every-emoji = Use for all emoji
+capital = Uppercase
 found-emoji = Emoji
 found-symbols = Symbols
 found-letters = Letters

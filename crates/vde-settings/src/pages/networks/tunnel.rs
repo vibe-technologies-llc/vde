@@ -2,8 +2,8 @@ use std::{net::IpAddr, rc::Rc};
 
 use vde_core::Secret;
 use vde_status::{
-    Domain, KeptPeer, KeptTunnel, PeerChange, Preshared, Tunnel, TunnelChange, WireGuardKey,
-    endpoint,
+    Address, Domain, KeptPeer, KeptTunnel, PeerChange, Preshared, Tunnel, TunnelChange,
+    WireGuardKey, endpoint,
 };
 use vde_toolkit::{
     Button, Desk, Element, Post, SecretTyping, Tone, Typing,
@@ -145,6 +145,13 @@ impl Typed {
         }
     }
 
+    fn addresses_typed(&self) -> Option<Vec<Address>> {
+        match self.addresses.trim() {
+            "" => Some(Vec::new()),
+            typed => addresses_of(typed),
+        }
+    }
+
     fn servers_and_names(&self) -> Option<(Vec<IpAddr>, Vec<String>)> {
         let mut servers = Vec::new();
         let mut names = Vec::new();
@@ -177,7 +184,7 @@ impl Typed {
                 let Some((servers, _)) = self.servers_and_names() else {
                     return Some(words::vpn_bad_name());
                 };
-                let addresses = addresses_of(&self.addresses)?;
+                let addresses = self.addresses_typed()?;
                 let lacks = |server: &&IpAddr| {
                     !addresses
                         .iter()
@@ -247,10 +254,7 @@ impl Typed {
             return None;
         }
 
-        let addresses = match self.addresses.trim() {
-            "" => Vec::new(),
-            typed => addresses_of(typed)?,
-        };
+        let addresses = self.addresses_typed()?;
         let private_key = match self.private_key.is_empty() {
             true => None,
             false => Some(WireGuardKey::read(self.private_key.reveal())?),

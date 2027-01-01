@@ -75,7 +75,7 @@ pub enum Asked {
     Forgot(u64, String, Result<(), String>),
     AskToRemove(Box<Tunnel>),
     Remove(Box<Tunnel>),
-    Removed(Result<(), String>),
+    Removed(u64, Result<(), String>),
     OpenTunnel(Box<Tunnel>),
     Tunnel(tunnel::Asked),
     OpenVpnTunnel(openvpn::Asked),
@@ -648,16 +648,19 @@ impl Networks {
             }
 
             Asked::Remove(tunnel) => {
-                let post = desk.post();
+                let (turn, post) = (self.turn, desk.post());
 
                 tunnel.remove(move |done| {
                     let done = done.map_err(|why| why.to_string());
 
-                    post.send(Message::Networks(Asked::Removed(done)));
+                    post.send(Message::Networks(Asked::Removed(turn, done)));
                 });
             }
 
-            Asked::Removed(done) => match (done, &mut self.changing) {
+            Asked::Removed(turn, done) => match (done, &mut self.changing) {
+                (Ok(()), _) if turn != self.turn => {}
+                (Err(why), _) if turn != self.turn => desk.say(why),
+
                 (Ok(()), _) => {
                     self.changing = None;
                     self.failed = None;

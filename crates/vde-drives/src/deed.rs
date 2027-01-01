@@ -498,7 +498,7 @@ async fn put_in_order(bus: &Connection, part: &Part) -> Result<()> {
         Ok(Done::Damaged) => Err(Error::Damaged {
             device: part.device.clone(),
         }),
-        Ok(_) | Err(Error::Refused { .. }) => Ok(()),
+        Ok(_) | Err(Error::NotSupported { .. }) => Ok(()),
         Err(error) => Err(error),
     }
 }

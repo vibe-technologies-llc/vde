@@ -10,7 +10,7 @@ use wayland_protocols::{
 };
 use wayland_server::{Client, DataInit, Dispatch, DisplayHandle, Resource, backend::ClientId};
 
-use super::{Shell, surface::SurfaceId};
+use super::{Shell, Visitor, surface::SurfaceId};
 
 #[derive(Debug)]
 enum Asked {
@@ -48,7 +48,10 @@ impl Shell {
                 .desktop
                 .focused()
                 .and_then(|window| self.toplevels.get(&window.id))
-                .is_some_and(|toplevel| toplevel.app_id == SETTINGS)
+                .filter(|toplevel| toplevel.app_id == SETTINGS)
+                .and_then(|toplevel| self.surfaces.get(&toplevel.surface)?.raw.client())
+                .and_then(|client| Some(client.get_data::<Visitor>()?.is_ours))
+                .unwrap_or_default()
     }
 
     pub fn hear_the_shortcuts_again(&mut self) {

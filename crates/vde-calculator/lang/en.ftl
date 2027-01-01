@@ -1,41 +1,41 @@
 calculator = Calculator
-about-sentence = Calculations as they are written, with past ones kept
+about-sentence = Calculator with history and unit conversion
 
-sheet = Sheet
+sheet = Basic
 programmer = Programmer
 units = Units
 text = Text
-figures = Figures of programmers
+figures = Number formats
 
-type-a-sum = Type a calculation
-change-sum = Change { $typed }
+type-a-sum = Enter a calculation
+change-sum = Edit { $typed }
 insert-answer = Insert { $answer }
-copy-this-answer = Copy this answer
-copy-answer = Copy the answer
-insert-last-answer = Insert the last answer
-insert-answer-here = Insert the answer
+copy-this-answer = Copy result
+copy-answer = Copy result
+insert-last-answer = Insert last result
+insert-answer-here = Insert result
 change = Change
 remove = Remove
 copied = Copied
 more = More
 
-find-in-history = Find in history
+find-in-history = Search history
 search-history = Search history
-nothing-found = Nothing found
-nothing-found-about = No calculation that is kept says this
+nothing-found = No results
+nothing-found-about = No matching calculation in the history
 sums-kept =
     { $count ->
-        [one] { $count } calculation kept
-       *[other] { $count } calculations kept
+        [one] { $count } calculation
+       *[other] { $count } calculations
     }
 clear-history = Clear history
 clear-history-asked = Clear history?
 clear-history-about = This cannot be undone.
-clear-sheet = Clear the sheet
-sheet-cleared = Sheet cleared
-history-damaged = The kept calculations were damaged and put aside
-history-not-read = The kept calculations could not be read
-history-not-kept = The calculations could not be kept
+clear-sheet = Clear all
+sheet-cleared = Cleared
+history-damaged = The history was damaged and has been reset
+history-not-read = The history could not be read
+history-not-kept = The history could not be saved
 
 scientific-functions = Scientific functions
 degrees = Deg
@@ -44,7 +44,7 @@ angles-in-degrees = Angles in degrees
 angles-in-radians = Angles in radians
 second-functions = 2nd
 second-functions-told = Other functions
-erase = Erase
+erase = Backspace
 sine = Sine
 cosine = Cosine
 tangent = Tangent
@@ -55,15 +55,15 @@ hyperbolic-sine = Hyperbolic sine
 hyperbolic-cosine = Hyperbolic cosine
 hyperbolic-tangent = Hyperbolic tangent
 natural-logarithm = Natural logarithm
-logarithm = Logarithm to ten
-logarithm-to-two = Logarithm to two
+logarithm = Base 10 logarithm
+logarithm-to-two = Base 2 logarithm
 squared = Squared
 cubed = Cubed
 to-the-power = To the power of
 square-root = Square root
 cube-root = Cube root
-any-root = Any root
-one-over = One divided by
+any-root = Nth root
+one-over = Reciprocal
 factorial = Factorial
 e-to-the-power = e to the power of
 ten-to-the-power = Ten to the power of
@@ -72,7 +72,7 @@ tau = Tau
 eulers-number = Euler’s number
 opening-bracket = Opening bracket
 closing-bracket = Closing bracket
-without-its-sign = Without its sign
+without-its-sign = Absolute value
 remainder = Remainder
 percent = Percent
 number-keys = Number keys
@@ -97,7 +97,7 @@ swap = Swap
 other-units = Other units
 in-unit = { $unit }: { $value }
 length = Length
-mass = Mass
+mass = Weight
 temperature = Temp
 data = Data
 time = Time
@@ -117,7 +117,7 @@ milligrams = Milligrams
 tonnes = Metric tons
 pounds = Pounds
 ounces = Ounces
-stones = Stones
+stones = Stone
 celsius = Celsius
 fahrenheit = Fahrenheit
 kelvin = Kelvin
@@ -142,26 +142,26 @@ miles-an-hour = Miles per hour
 metres-a-second = Meters per second
 knots = Knots
 
-missing-number = A number is missing.
-missing-unit = A unit is missing.
-divided-by-zero = Cannot divide by zero.
-out-of-range = The number is too large or too small.
-too-long = The calculation is too long.
-too-deep = Too many brackets inside one another.
-too-much-work = This takes too long to calculate.
-unknown-sign = { $sign } means nothing in a calculation.
-unknown-word = “{ $word }” is not known.
-no-number = “{ $word }” is no number.
-unexpected = “{ $word }” does not belong here.
+missing-number = Number missing
+missing-unit = Unit missing
+divided-by-zero = Cannot divide by zero
+out-of-range = Number too large or too small
+too-long = Calculation too long
+too-deep = Too many nested brackets
+too-much-work = This takes too long to calculate
+unknown-sign = Unknown symbol { $sign }
+unknown-word = Unknown name “{ $word }”
+no-number = “{ $word }” is not a number
+unexpected = Unexpected “{ $word }”
 takes-numbers =
     { $count ->
-        [one] This takes one number.
-       *[other] This takes { $count } numbers.
+        [one] This function needs { $count } number
+       *[other] This function needs { $count } numbers
     }
-undefined = There is no such number.
-not-whole = Only a whole number can stand here.
-not-a-share = Only a percentage can be taken of something.
-mixed-kinds = These are not of one kind.
-no-such-kind = These two make nothing that has a unit.
-not-plain = Only a plain number can stand here.
-too-wide = This does not fit in { $bits } bits.
+undefined = Undefined result
+not-whole = Only whole numbers are allowed here
+not-a-share = A percentage is needed here
+mixed-kinds = These units cannot be combined
+no-such-kind = This combination of units is not supported
+not-plain = Only a number without a unit is allowed here
+too-wide = Does not fit in { $bits } bits

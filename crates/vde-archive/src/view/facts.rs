@@ -90,7 +90,7 @@ pub fn inside_facts_line(app: &ArchiveApp) -> String {
     let unpacked = app.tree.summary.unpacked_bytes;
 
     if packed > 0 && unpacked > packed {
-        let saved = ((unpacked - packed) * 100) / unpacked;
+        let saved = (u128::from(unpacked - packed) * 100 / u128::from(unpacked)) as u64;
 
         if saved > 0 {
             return words::facts_saved(files, sized(packed), saved, sized(unpacked));

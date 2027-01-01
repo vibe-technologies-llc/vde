@@ -206,7 +206,7 @@ impl<'a> Disc<'a> {
 
         let at = once(|| match block_on(mounted(bus, &disc.block)) {
             Ok(Done::Opened(at)) => Ok(Some(at)),
-            Ok(_) | Err(Error::Refused { .. }) => Ok(None),
+            Ok(_) | Err(Error::Refused { .. } | Error::NotSupported { .. }) => Ok(None),
             Err(error) => Err(error),
         })?;
 

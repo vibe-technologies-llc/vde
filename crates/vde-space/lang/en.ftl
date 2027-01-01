@@ -1,28 +1,28 @@
-space = Space
-about-sentence = Shows what fills a drive or a folder.
+space = Disk Usage
+about-sentence = Shows what takes up space on a drive or in a folder.
 home = Home
 this-computer = This computer
 choose-folder = Choose folder…
-choose-folder-title = Choose a folder to inspect
+choose-folder-title = Choose a folder to analyze
 places = Places
 back = Back
-up = Go up
-rescan = Rescan
+up = Up one level
+rescan = Refresh
 more = More
-about = About Space
-largest-inside = Largest inside { $name }
+about = About Disk Usage
+largest-inside = Largest items in { $name }
 size-and-share = Size · Share
-go-inside = Go inside
+go-inside = Open
 show-in-files = Show in Files
-put-in-bin = Put in trash
-hover-hint = Point at a part to see what it is · Click to go inside
-counting = Counting…
+put-in-bin = Move to trash
+hover-hint = Hover for details · Click to open
+counting = Scanning…
 counting-summary =
     { $count ->
-        [one] Counting… { $size } · { $count } file
-       *[other] Counting… { $size } · { $count } files
+        [one] Scanning… { $size } · { $count } file
+       *[other] Scanning… { $size } · { $count } files
     }
-scanning-path = Counting { $path }…
+scanning-path = Scanning { $path }…
 stopped-summary =
     { $count ->
         [one] Stopped · { $size } · { $count } item
@@ -44,7 +44,7 @@ smaller-items =
         [one] { $count } smaller item
        *[other] { $count } smaller items
     }
-row-counting = { $name } · counting…
+row-counting = { $name } · scanning…
 share-percent = { $share } %
 unreadable-folders =
     { $count ->
@@ -54,9 +54,9 @@ unreadable-folders =
 unreadable-title = Folders that could not be read
 empty-title = This folder is empty
 empty-about = Nothing takes up space here.
-put-in-bin-done = Put { $name } in trash
-brought-back = Put { $name } back
-cannot-bin-read-only = Cannot put in trash: read-only or owned by another account
+put-in-bin-done = { $name } moved to trash
+brought-back = { $name } restored
+cannot-bin-read-only = Cannot move to trash: read-only or owned by another user
 files-not-started = Could not open Files
 picker-label = { $name } · { $size }
 appearance = Appearance

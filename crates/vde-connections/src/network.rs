@@ -17,12 +17,10 @@ use vde_toolkit::{
 use vde_words::common;
 
 use crate::{
-    joining::{Field, Form, Told},
+    joining::{Field, Form, Told, can_be_a_password},
     shared::{blank, framed, opened, said, small, under_the_name},
     words,
 };
-
-const SHORTEST_PASSWORD: usize = 8;
 
 #[derive(Clone, Debug)]
 pub enum Asked {
@@ -573,7 +571,7 @@ impl Air {
     fn can_be_right(&self) -> bool {
         match self.account {
             Some(_) => !self.password.is_empty(),
-            None => self.password.reveal().chars().count() >= SHORTEST_PASSWORD,
+            None => can_be_a_password(self.password.reveal()),
         }
     }
 

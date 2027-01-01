@@ -43,7 +43,7 @@ pub use crate::{
     bin::{Bin, Binned, holds as is_a_bin},
     checksum::{Algorithm, Checksum, checksums_of},
     choosing::{Ask, Choosing, Chosen, Rule, Sort, Wanted},
-    copying::{Clash, Going, Told, checked_name, is_a_name, parted_name},
+    copying::{Clash, Going, Told, checked_name, is_a_name, names_to_try, parted_name},
     documents::{DOCUMENTS, Document, pictures_kept_by_others},
     echoes::Echoes,
     error::{Error, Result},
