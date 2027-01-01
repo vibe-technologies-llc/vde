@@ -77,12 +77,12 @@ the settings say so. For one in a sandbox it is a wall.
 
 - [S] A photograph in Display P3 seen in `vde-view` on a real wide screen, its window going to half floats and back
   as the picture and the screen change: the software driver has no such buffers to share.
-- [S] Films in YUV (NV12 and P010) taken from real decoders: `mpv` on NVIDIA, whose planes come in two files, and on Intel, with the validation layers of Vulkan on, and VP9 and AV1
-  anywhere. On AMD what GStreamer decodes from H.264 and HEVC was right to one step, tried by hand, and no test holds it.
 - [S] Colours changed by the planes, seen on a real AMD card beside what the shader draws, on a wide screen and with HDR: that they are the same (the card
   keeps fewer bits of a matrix than it is given), that no frame flashes as a picture comes and goes, and that a
   console or another desktop entered meanwhile does not keep them. Whether light below nothing is cut off there, so that a screen whose corners lie a little inside sRGB can have it
   too, and whether the pointer keeps its colours over such a plane. On Intel, that the chain is as expected and refused.
+- [S] Films in YUV (NV12 and P010) taken from real decoders on other makers' cards, with the validation layers of Vulkan on: `mpv` on
+  NVIDIA, whose planes come in two files, and on Intel.
 - [S] Ten bits a colour without HDR seen on real screens: the night light and HDR on and off, a full-screen game that does not wait for the beat, screens behind a hub and a dock that has no room
   for all, a cable that carries no more than eight bits, and a cable that is only just good enough at the higher clock.
 - [S] HDR seen on a real screen: its signal, its white, SDR windows beside HDR ones and the pointer over both.

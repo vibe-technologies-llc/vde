@@ -1647,6 +1647,10 @@ of its own, so `DmaBuf` may hold a second one (`memory_of_colour`), both count f
 Each of the two pictures imports the file for itself, as a memory of its own, so a card that asks for one for each has it.
 lavapipe names no DRM node and so shares no pictures; tests fill such pictures from memory, behind the feature `stand-ins` that
 only tests turn on.
+What the card's decoders make of H.264, HEVC, VP9 and AV1 is held to `vde-color` in every pixel by a test that takes their dma-bufs
+from GStreamer and reads the same film decoded by FFmpeg without the card. `unixfdsink` asks for no video metadata, without which
+VA-API's decoders give no dma-buf, so `glupload` stands before it to ask. On a Radeon RX 9070 XT they give one tiled layout and
+refuse `LINEAR`.
 
 **Films the GPU writes and lends are one picture of two planes** (`filming/parted.rs`), `G8_B8R8_2PLANE_420` or its sibling of ten
 bits, in a memory of its own, and each plane is written through a view of its own. Cards ask for that memory for each picture that

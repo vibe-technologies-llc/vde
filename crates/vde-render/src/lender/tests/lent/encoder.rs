@@ -1,34 +1,29 @@
 use std::{
-    env, fs,
-    io::{self, IoSlice, Write},
-    mem::MaybeUninit,
+    fs, io,
     os::{
-        fd::{AsFd, BorrowedFd, OwnedFd},
-        unix::net::{UnixListener, UnixStream},
+        fd::{AsFd, OwnedFd},
+        unix::net::UnixListener,
     },
     path::{Path, PathBuf},
-    process::{self, Child, Command, Stdio},
+    process::{Command, Stdio},
     thread,
     time::{Duration, Instant},
 };
 
-use rustix::{
-    fs::{SeekFrom, seek},
-    net::{SendAncillaryBuffer, SendAncillaryMessage, SendFlags, sendmsg},
-};
+use rustix::fs::{SeekFrom, seek};
 use vde_core::{DmaBuf, Size};
 
 use super::{
-    Card, FILMS, Film, PATCH, SIZE, assert_near, drawn_for_parting, parted_into,
-    planes_of_the_patches,
+    Card, FILMS, Film, PATCH, SIZE, assert_near, drawn_for_parting,
+    gstreamer::{
+        CAPS, END_OF_STREAM, LONG_ENOUGH, NEW_BUFFER, Running, Scratch, are_installed,
+        named_layout, pipeline, said,
+    },
+    parted_into, planes_of_the_patches,
 };
 
-const NEW_BUFFER: u32 = 0;
-const CAPS: u32 = 2;
-const END_OF_STREAM: u32 = 3;
 const OF_DMABUF: u8 = 1;
 const UNSAID: u64 = u64::MAX;
-const LONG_ENOUGH: Duration = Duration::from_secs(20);
 
 #[derive(Clone, Copy, Debug)]
 struct Codec {
@@ -62,80 +57,6 @@ const fn codec_of(film: Film) -> Codec {
     }
 }
 
-struct Scratch(PathBuf);
-
-impl Scratch {
-    fn new(name: &str) -> Self {
-        let folder = env::temp_dir().join(format!("vde-lent-{}-{name}", process::id()));
-
-        fs::create_dir_all(&folder).unwrap();
-        Self(folder)
-    }
-
-    fn at(&self, name: &str) -> PathBuf {
-        self.0.join(name)
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
-struct Running(Child);
-
-impl Running {
-    fn launched(pipeline: &[String]) -> Self {
-        let child = Command::new("gst-launch-1.0")
-            .arg("-q")
-            .args(pipeline)
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap();
-
-        Self(child)
-    }
-
-    fn has_succeeded(&mut self) -> bool {
-        let until = Instant::now() + LONG_ENOUGH;
-
-        while Instant::now() < until {
-            if let Some(status) = self.0.try_wait().unwrap() {
-                return status.success();
-            }
-
-            thread::sleep(Duration::from_millis(10));
-        }
-
-        false
-    }
-}
-
-impl Drop for Running {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
-}
-
-fn are_installed(codec: Codec) -> bool {
-    let answers = |program: &str, asked: &[&str]| {
-        Command::new(program)
-            .args(asked)
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .is_ok_and(|status| status.success())
-    };
-
-    answers("ffmpeg", &["-version"])
-        && ["unixfdsrc", codec.encoder, codec.parser]
-            .iter()
-            .all(|element| answers("gst-inspect-1.0", &["--exists", element]))
-}
-
 fn first_picture_of(film: &Path, codec: Codec, size: Size, into: &Path) -> [Vec<u8>; 2] {
     let status = Command::new("ffmpeg")
         .args(["-v", "error", "-y", "-f", codec.name, "-i"])
@@ -154,43 +75,6 @@ fn first_picture_of(film: &Path, codec: Codec, size: Size, into: &Path) -> [Vec<
 
     assert!(light.len() >= (size.width * size.height) as usize);
     [light, colour]
-}
-
-fn named_layout(codec: Codec, modifier: u64) -> String {
-    let format = codec.layout;
-
-    if modifier == 0 {
-        format.to_owned()
-    } else {
-        format!("{format}:{modifier:#018x}")
-    }
-}
-
-fn said(stream: &UnixStream, kind: u32, payload: &[u8], fds: &[BorrowedFd<'_>]) {
-    let mut head = [0; 8];
-
-    head[..4].copy_from_slice(&kind.to_ne_bytes());
-    head[4..].copy_from_slice(&u32::try_from(payload.len()).unwrap().to_ne_bytes());
-
-    let mut room = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(2))];
-
-    let mut beside = SendAncillaryBuffer::new(&mut room);
-
-    if !fds.is_empty() {
-        assert!(beside.push(SendAncillaryMessage::ScmRights(fds)));
-    }
-
-    let sent = sendmsg(
-        stream,
-        &[IoSlice::new(&head)],
-        &mut beside,
-        SendFlags::empty(),
-    )
-    .unwrap();
-
-    assert_eq!(sent, head.len());
-
-    (&*stream).write_all(payload).unwrap();
 }
 
 fn length_of(memory: &OwnedFd) -> u64 {
@@ -244,22 +128,25 @@ fn encoded(lent: &DmaBuf, codec: Codec, scratch: &Scratch) -> Option<PathBuf> {
 
     listener.set_nonblocking(true).unwrap();
 
-    let mut running = Running::launched(&[
-        "unixfdsrc".to_owned(),
-        format!("socket-path={}", socket.display()),
-        "!".to_owned(),
-        codec.encoder.to_owned(),
-        "rate-control=cqp".to_owned(),
-        "qpi=1".to_owned(),
-        "qpp=1".to_owned(),
-        "!".to_owned(),
-        codec.parser.to_owned(),
-        "!".to_owned(),
-        format!("{},stream-format=byte-stream", codec.caps),
-        "!".to_owned(),
-        "filesink".to_owned(),
-        format!("location={}", film.display()),
-    ]);
+    let mut running = Running::of(
+        pipeline(&[
+            "unixfdsrc".to_owned(),
+            format!("socket-path={}", socket.display()),
+            "!".to_owned(),
+            codec.encoder.to_owned(),
+            "rate-control=cqp".to_owned(),
+            "qpi=1".to_owned(),
+            "qpp=1".to_owned(),
+            "!".to_owned(),
+            codec.parser.to_owned(),
+            "!".to_owned(),
+            format!("{},stream-format=byte-stream", codec.caps),
+            "!".to_owned(),
+            "filesink".to_owned(),
+            format!("location={}", film.display()),
+        ])
+        .stderr(Stdio::null()),
+    );
     let until = Instant::now() + LONG_ENOUGH;
     let stream = loop {
         match listener.accept() {
@@ -279,7 +166,7 @@ fn encoded(lent: &DmaBuf, codec: Codec, scratch: &Scratch) -> Option<PathBuf> {
     let caps = format!(
         "video/x-raw(memory:DMABuf),format=(string)DMA_DRM,drm-format=(string){},\
          width=(int){},height=(int){},framerate=(fraction)30/1\0",
-        named_layout(codec, lent.modifier),
+        named_layout(codec.layout, lent.modifier),
         lent.size.width,
         lent.size.height
     );
@@ -341,7 +228,7 @@ fn planes_that_are_lent_are_taken_by_the_encoder_of_the_card() {
     for film in FILMS {
         let codec = codec_of(film);
 
-        if !are_installed(codec) {
+        if !are_installed(&["unixfdsrc", codec.encoder, codec.parser]) {
             eprintln!("{} is not installed", codec.encoder);
             continue;
         }

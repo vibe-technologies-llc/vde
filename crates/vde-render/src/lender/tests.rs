@@ -12,7 +12,7 @@ mod drawn {
         pub(super) format: u32,
         pub(super) depth: Depth,
         pub(super) bits: u32,
-        coefficients: Coefficients,
+        pub(super) coefficients: Coefficients,
     }
 
     pub(super) const FILMS: [Film; 2] = [
@@ -39,7 +39,7 @@ mod drawn {
             (red << (2 * self.bits) | green << self.bits | blue).to_le_bytes()
         }
 
-        fn codes(self, rgb: [f64; 3]) -> [f64; 3] {
+        pub(super) fn codes(self, rgb: [f64; 3]) -> [f64; 3] {
             let yuv = Yuv {
                 coefficients: self.coefficients,
                 ..Yuv::default()
@@ -324,7 +324,9 @@ mod drawn {
 }
 
 mod lent {
+    mod decoder;
     mod encoder;
+    mod gstreamer;
     mod validated;
 
     use std::rc::Rc;

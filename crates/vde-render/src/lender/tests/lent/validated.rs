@@ -1,9 +1,10 @@
 use std::{env, process::Command};
 
 const LAYER: &str = "VK_LAYER_KHRONOS_validation";
-const LENT: [&str; 2] = [
+const LENT: [&str; 3] = [
     "what_is_drawn_into_a_lent_picture_of_any_layout_is_what_is_seen_when_it_is_taken_back",
     "what_is_parted_into_lent_planes_of_any_layout_is_in_both_planes_when_they_are_taken_back",
+    "decoder::films_decoded_by_the_card_are_seen_as_vde_color_says_in_every_pixel",
 ];
 
 #[test]
