@@ -5,10 +5,11 @@ use std::{
     time::Duration,
 };
 
-use vde_core::Secret;
+use vde_core::{Pixels, Secret};
 use vde_greet::{Desktop, Guest, Refusal, Welcome};
 use vde_picture::write_a_png;
-use vde_toolkit::{Offscreen, config::Settings, render::Renderer};
+use vde_status::{Battery, Leaving, Power};
+use vde_toolkit::{BESIDE_WHAT_IS_RAISED, Offscreen, config::Settings, render::Renderer};
 use vde_words::Language;
 
 use crate::{
@@ -193,5 +194,105 @@ fn every_state_of_the_login_screen_is_drawn_to_look_at() {
             look,
         }
         .takes_all();
+    }
+}
+
+fn laid_over(screen: &mut Pixels, part: &Pixels, (left, top): (i32, i32)) {
+    for y in 0..part.size.height {
+        for x in 0..part.size.width {
+            let (to_x, to_y) = (left + x, top + y);
+
+            if to_x < 0 || to_y < 0 || to_x >= screen.size.width || to_y >= screen.size.height {
+                continue;
+            }
+
+            let from = ((y * part.size.width + x) * 4) as usize;
+            let to = ((to_y * screen.size.width + to_x) * 4) as usize;
+            let left_of_what_is_below = 255 - u32::from(part.bytes[from + 3]);
+
+            for channel in 0..4 {
+                let below = u32::from(screen.bytes[to + channel]) * left_of_what_is_below / 255;
+
+                screen.bytes[to + channel] =
+                    (u32::from(part.bytes[from + channel]) + below).min(255) as u8;
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "needs a GPU"]
+fn the_menus_of_the_login_screen_are_drawn_to_look_at() {
+    fs::create_dir_all(INTO).unwrap();
+
+    let renderer = Renderer::open_to_draw().unwrap();
+
+    for menu in ["desktops", "power"] {
+        let settings = Settings::default();
+
+        vde_words::settle(Some(Language::English));
+
+        let (asks, _asked) = channel();
+        let host = Host {
+            teller: Teller::default(),
+            talk: Talk::heard_by(asks),
+        };
+        let measure = Offscreen::<Greeter>::measure_of(&renderer, &settings);
+
+        let mut window = Offscreen::of(Greeter::new(host, None), &settings, measure);
+
+        window.is_sized(1280, 800);
+        window.raises_what_opens();
+
+        let mut welcomed = welcome(&["Ada Lovelace"], false);
+
+        welcomed.desktops.push(Desktop {
+            id: "plasma".to_owned(),
+            name: "Plasma".to_owned(),
+            speaks_x11: false,
+        });
+        welcomed.desktops.push(Desktop {
+            id: "xfce".to_owned(),
+            name: "Xfce Session".to_owned(),
+            speaks_x11: true,
+        });
+
+        window.says(Message::Told(Told::Welcome(welcomed)));
+        window.says(Message::Ends(vec![
+            Leaving::Sleep,
+            Leaving::Restart,
+            Leaving::TurnOff,
+        ]));
+        window.says(Message::Battery(Some(Battery {
+            share: 0.68,
+            power: Power::Drains,
+            lasts: None,
+        })));
+        window.raises(menu);
+        window.waits(Duration::from_secs(2));
+
+        let mut screen = window.pictured(&renderer).unwrap();
+        let card = window.raised().unwrap();
+        let leaf = window.pictured_raised(&renderer).unwrap().unwrap();
+
+        let tall = card.height.round() as i32;
+        let under = card.y.round() as i32;
+
+        let top = if under + tall > screen.size.height {
+            under - tall
+        } else {
+            under
+        };
+        let left = (card.x.round() as i32).min(screen.size.width - card.width.round() as i32 - 8);
+
+        laid_over(
+            &mut screen,
+            &leaf,
+            (left - BESIDE_WHAT_IS_RAISED, top - BESIDE_WHAT_IS_RAISED),
+        );
+
+        let path = Path::new(INTO).join(format!("menu-{menu}.png"));
+
+        write_a_png(&screen, File::create(path).unwrap()).unwrap();
     }
 }

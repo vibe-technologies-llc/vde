@@ -1,19 +1,29 @@
 use std::{
+    env,
     fs::{self, File},
-    path::Path,
+    path::{Path, PathBuf},
     sync::mpsc::channel,
 };
 
 use vde_core::{Pixels, Secret, Size};
 use vde_picture::write_a_png;
-use vde_status::{Heard, Reply, VpnReply, VpnSignIn, Wanted};
-use vde_toolkit::{App, Offscreen, config::Settings, render::Renderer, theme::Appearance};
+use vde_status::{Consent, Heard, Reply, VpnReply, VpnSignIn, Wanted};
+use vde_toolkit::{
+    App, Offscreen,
+    config::{Bindings, Settings},
+    render::Renderer,
+    theme::Appearance,
+};
 use vde_words::Language;
-use vde_work::{Asker, Missed, Question, WantsAnAnswer, WantsPowers};
+use vde_work::{
+    Asker, KeptSecret, Leave, Missed, Question, Seen, Sharing, ToShare, ToStrike, WantsAnAnswer,
+    WantsKeys, WantsPowers, WantsSecrets, WantsTheKeyring, WantsToSee,
+};
 
 use crate::{
-    Asking,
+    Asking, Message as OfPolkit, keyring, keys, leave,
     question::{Answering, Message},
+    seeing, share,
     tunnel::{self, SigningIn},
     wanting::Wanting,
 };
@@ -25,6 +35,7 @@ const CELL: Size = Size {
     height: 640,
 };
 const ACROSS: usize = 4;
+const TALL_CELL: u32 = 780;
 const FINGERPRINT: &str = "SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s";
 
 struct State {
@@ -456,5 +467,232 @@ fn the_question_of_polkit_with_a_finger_is_drawn_to_look_at() {
             fs::create_dir_all(PICTURES).unwrap();
             write_a_png(&taken(&renderer, window), File::create(path).unwrap()).unwrap();
         }
+    }
+}
+
+fn drawn_of<A: App>(renderer: &Renderer, settings: &Settings, app: A) -> Pixels {
+    let measure = Offscreen::<A>::measure_of(renderer, settings);
+
+    let mut window = Offscreen::of(app, settings, measure);
+
+    window.is_sized(CELL.width as u32, TALL_CELL);
+    taken(renderer, window)
+}
+
+fn polkit(renderer: &Renderer, settings: &Settings, heard: Vec<Heard>) -> Pixels {
+    let measure = Offscreen::<Asking>::measure_of(renderer, settings);
+    let app = Asking::new(Consent {
+        about: "Authentication is required to install software".to_owned(),
+        action: "org.example.install".to_owned(),
+        program: None,
+        people: Vec::new(),
+        heard: channel().1,
+        reply: Reply::to_nobody(),
+    });
+
+    let mut window = Offscreen::of(app, settings, measure);
+
+    window.is_sized(CELL.width as u32, TALL_CELL);
+
+    for heard in heard {
+        window.says(OfPolkit::Heard(heard));
+    }
+
+    taken(renderer, window)
+}
+
+fn a_picture_to_hang() -> PathBuf {
+    let size = Size {
+        width: 640,
+        height: 400,
+    };
+    let bytes: Vec<u8> = (0..size.height)
+        .flat_map(|y| (0..size.width).map(move |x| (x, y)))
+        .flat_map(|(x, y)| {
+            let is_hill = y > 220 + (x - 320).abs() / 3;
+
+            if is_hill {
+                [70, 46, 34, 255]
+            } else {
+                [
+                    (90 + y / 4) as u8,
+                    (70 + y / 5) as u8,
+                    (60 + x / 5) as u8,
+                    255,
+                ]
+            }
+        })
+        .collect();
+    let path = env::temp_dir().join("vde-consent-picture.png");
+
+    write_a_png(&Pixels { size, bytes }, File::create(&path).unwrap()).unwrap();
+    path
+}
+
+fn to_share(seen: Seen, name: &str, about: &str, program: &str) -> ToShare {
+    ToShare {
+        seen,
+        id: name.to_owned(),
+        name: name.to_owned(),
+        about: about.to_owned(),
+        program: program.to_owned(),
+    }
+}
+
+#[test]
+#[ignore = "needs a GPU"]
+fn every_leave_a_program_asks_for_is_drawn_to_look_at() {
+    let renderer = Renderer::open_to_draw().unwrap();
+
+    fs::create_dir_all(INTO).unwrap();
+
+    for (name, appearance) in [("dark", Appearance::Dark), ("light", Appearance::Light)] {
+        let settings = Settings {
+            appearance,
+            language: Some(Language::English),
+            ..Settings::default()
+        };
+
+        vde_words::settle(settings.language);
+
+        let written = |scene: &str, pixels: Pixels| {
+            let path = Path::new(INTO).join(format!("{name}-leave-{scene}.png"));
+
+            write_a_png(&pixels, File::create(path).unwrap()).unwrap();
+        };
+        let leave =
+            |leave: Leave| drawn_of(&renderer, &settings, leave::Asking::new(leave, |_| {}));
+
+        let asks = || Heard::Wants {
+            asked: "Password:".to_owned(),
+            is_secret: true,
+        };
+
+        written("polkit", polkit(&renderer, &settings, vec![asks()]));
+        written(
+            "polkit-wrong",
+            polkit(&renderer, &settings, vec![asks(), Heard::Wrong, asks()]),
+        );
+        written(
+            "background",
+            leave(Leave {
+                title: "Parley is running in the background".to_owned(),
+                about: "It has no window open.".to_owned(),
+                grants: "Allow".to_owned(),
+                denies: "Only this time".to_owned(),
+                also: "Stop it".to_owned(),
+                ..Leave::default()
+            }),
+        );
+        written(
+            "wallpaper",
+            leave(Leave {
+                title: "Use this picture as the wallpaper?".to_owned(),
+                about: "Darkroom would like to change it.".to_owned(),
+                picture: Some(a_picture_to_hang()),
+                grants: "Use it".to_owned(),
+                ..Leave::default()
+            }),
+        );
+        written(
+            "share",
+            drawn_of(
+                &renderer,
+                &settings,
+                share::Choosing::new(
+                    Sharing {
+                        title: "Parley wants to see your screen".to_owned(),
+                        program: "Parley".to_owned(),
+                        all: vec![
+                            to_share(Seen::Screen, "Screen 1", "2560 × 1440", ""),
+                            to_share(Seen::Screen, "Screen 2", "1920 × 1080", ""),
+                            to_share(
+                                Seen::Window,
+                                "Trip to the lake",
+                                "Text Editor",
+                                "vde-editor",
+                            ),
+                            to_share(Seen::Window, "Home", "Files", "vde-files"),
+                        ],
+                        takes_several: false,
+                        can_be_remembered: true,
+                    },
+                    |_| {},
+                ),
+            ),
+        );
+        written(
+            "keys",
+            drawn_of(
+                &renderer,
+                &settings,
+                keys::Giving::new(
+                    WantsKeys {
+                        title: "Parley wants keys of its own".to_owned(),
+                        all: vec![
+                            ToStrike {
+                                about: "Turn the microphone off and on".to_owned(),
+                                keys: "super+m".parse().ok(),
+                            },
+                            ToStrike {
+                                about: "Answer a call".to_owned(),
+                                keys: None,
+                            },
+                        ],
+                    },
+                    Bindings::default(),
+                    |_| {},
+                ),
+            ),
+        );
+        written(
+            "secrets",
+            drawn_of(
+                &renderer,
+                &settings,
+                keyring::Reading::new(
+                    WantsSecrets {
+                        program: "Parley".to_owned(),
+                        kept: vec![
+                            KeptSecret {
+                                label: "Password for chat.example.org".to_owned(),
+                                by: "Harbour Web".to_owned(),
+                            },
+                            KeptSecret {
+                                label: "Mail at example.org".to_owned(),
+                                by: "Postbox".to_owned(),
+                            },
+                        ],
+                    },
+                    |_| {},
+                ),
+            ),
+        );
+        written(
+            "screen",
+            drawn_of(
+                &renderer,
+                &settings,
+                seeing::Seeing::new(
+                    WantsToSee {
+                        program: "Parley".to_owned(),
+                    },
+                    |_| {},
+                ),
+            ),
+        );
+        written(
+            "keyring",
+            drawn_of(
+                &renderer,
+                &settings,
+                keyring::Opening::new(
+                    WantsTheKeyring {
+                        program: "Postbox".to_owned(),
+                    },
+                    |_, _| keyring::Came::Opened,
+                ),
+            ),
+        );
     }
 }

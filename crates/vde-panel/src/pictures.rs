@@ -12,8 +12,8 @@ use vde_core::{Edge, Picture, Pixels, Secret, Size};
 use vde_picture::write_a_png;
 use vde_search::Ending;
 use vde_status::{
-    Around, Battery, Device, Drive, Emblem, Image, Link, Lock, Missed, Nearby, Network, NotJoined,
-    Notice, OfADrive, Ongoing, Power, Radios, Sound, Tunnel,
+    Around, Battery, Device, Drive, Emblem, Image, Light, Link, Lock, Missed, Nearby, Network,
+    NotJoined, Notice, OfADrive, Ongoing, Playing, Power, Radios, Sound, Tunnel,
 };
 use vde_toolkit::{
     App, BESIDE_WHAT_IS_RAISED, Crew, Desk, Dock, Docked, Element, Leaf, Offscreen, Peek, Place,
@@ -26,7 +26,9 @@ use vde_toolkit::{
 };
 use vde_words::{Language, common};
 
-use crate::{Message, Panel, arranging, missed, ongoing, plugged, start, status::News, words};
+use crate::{
+    Message, Panel, arranging, missed, ongoing, plugged, quick, start, status::News, words,
+};
 
 const INTO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/h/pictures");
 const LONG: u32 = 900;
@@ -1155,5 +1157,146 @@ fn what_goes_on_and_what_is_plugged_in_are_drawn_in_every_look() {
         bar.says(Message::Start(start::Asked::End(Some(Ending::LogOut))));
         bar.waits(Duration::from_secs(2));
         stage.takes("leaving", &mut bar);
+    }
+}
+
+fn two_players() -> Vec<Playing> {
+    [
+        (
+            "jukebox",
+            "Jukebox",
+            "Evening on the Harbour",
+            "The Lantern Keepers",
+        ),
+        (
+            "cinema",
+            "Cinema",
+            "How boats are built, part two",
+            "Sea Museum",
+        ),
+    ]
+    .map(|(player, program, title, by)| Playing {
+        player: player.to_owned(),
+        program: program.to_owned(),
+        title: title.to_owned(),
+        by: by.to_owned(),
+        is_playing: player == "jukebox",
+        has_a_next: true,
+        has_a_previous: true,
+        ..Playing::default()
+    })
+    .into()
+}
+
+fn networks_around() -> Around {
+    let mut joined = Nearby::unknown("Cabin", 86, Lock::Password);
+
+    joined.is_joined = true;
+
+    let mut office = Tunnel::unknown("Office");
+    let mut home = Tunnel::unknown("Home server");
+
+    office.is_open = true;
+    home.is_wireguard = true;
+
+    Around {
+        has_an_antenna: true,
+        is_on: true,
+        networks: vec![
+            joined,
+            Nearby::unknown("Maple Street", 68, Lock::Password),
+            Nearby::unknown("Harbour Café", 41, Lock::Open),
+        ],
+        tunnels: vec![office, home],
+        takes_openvpn: true,
+        ..Around::default()
+    }
+}
+
+#[test]
+#[ignore = "draws with a graphics card and is looked at by a person"]
+fn the_quick_settings_are_drawn_with_a_network_and_music() {
+    fs::create_dir_all(INTO).unwrap();
+
+    let renderer = Renderer::open_to_draw().unwrap();
+
+    for (name, appearance, language) in [
+        ("dark", Appearance::Dark, Language::English),
+        ("light", Appearance::Light, Language::English),
+        ("german", Appearance::Dark, Language::German),
+        ("arabic", Appearance::Dark, Language::Arabic),
+    ] {
+        let stage = Stage {
+            renderer: &renderer,
+            look: Look {
+                name,
+                appearance,
+                language,
+                edge: Edge::Bottom,
+                thickness: 48,
+            },
+        };
+
+        for (scene, asked) in [
+            ("quick", Vec::new()),
+            (
+                "quick-players",
+                vec![Message::Quick(quick::Asked::ShowPlayers(true))],
+            ),
+            (
+                "quick-wifi",
+                vec![Message::Quick(quick::Asked::Go(quick::Page::Wifi))],
+            ),
+            (
+                "quick-tunnels",
+                vec![Message::Quick(quick::Asked::Go(quick::Page::Tunnels))],
+            ),
+        ] {
+            let mut bar = stage.bar(stage.settings());
+
+            bar.raises(quick::NAME);
+            bar.says(Message::Network(network::Asked::Heard(Some(
+                networks_around(),
+            ))));
+            bar.says(Message::Heard(News::Network(Some(Network {
+                link: Link::Wireless { strength: 86 },
+                name: "Cabin".to_owned(),
+                reaches_the_internet: true,
+                radios: Radios {
+                    wifi: Some(true),
+                    broadband: None,
+                },
+            }))));
+            bar.says(Message::Playing(two_players()));
+            bar.says(Message::Quick(quick::Asked::Lit(vec![Light::of(
+                "eDP-1", 0.7,
+            )])));
+
+            for message in asked {
+                bar.says(message);
+            }
+
+            bar.waits(Duration::from_secs(2));
+            stage.takes(scene, &mut bar);
+        }
+
+        let mut bar = stage.bar(stage.settings());
+
+        bar.says(Message::Ongoing(ongoing::Asked::Told(vec![Ongoing {
+            number: 1,
+            what: vde_words::common::files().to_owned(),
+            about: "2.1 GB / 4.8 GB".to_owned(),
+            share: Some(0.42),
+            can_be_stopped: true,
+            ..Ongoing::default()
+        }])));
+        bar.raises(start::NAME);
+        bar.says(Message::Start(start::Asked::End(Some(Ending::LogOut))));
+        bar.waits(Duration::from_secs(2));
+
+        let leaf = bar.pictured_raised(&renderer).unwrap().unwrap();
+        let path = Path::new(INTO).join(format!("{name}-leaving-whole.png"));
+
+        write_a_png(&leaf, File::create(path).unwrap()).unwrap();
     }
 }
