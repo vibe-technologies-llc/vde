@@ -1,5 +1,8 @@
 use std::{
-    env, fs, io,
+    env,
+    fs::{self, Permissions},
+    io,
+    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     time::{Duration, SystemTime},
 };
@@ -40,7 +43,7 @@ impl RecentFiles {
 
     pub fn forget() -> io::Result<()> {
         match place() {
-            Some(path) if path.exists() => written_whole(&path, NOTHING),
+            Some(path) if path.exists() => written_to_oneself(&path, NOTHING),
             _ => Ok(()),
         }
     }
@@ -73,7 +76,7 @@ impl RecentFiles {
             said = with_it;
         }
 
-        let _ = written_whole(&place, &said);
+        let _ = written_to_oneself(&place, &said);
     }
 }
 
@@ -130,11 +133,17 @@ impl Opened<'_> {
 }
 
 fn is_told(path: &Path) -> bool {
+    const PASSING: [&str; 4] = ["/tmp", "/var/tmp", "/dev/shm", "/run"];
+
+    let is_passing = path.starts_with(env::temp_dir())
+        || PASSING
+            .iter()
+            .any(|folder| path.starts_with(folder) && !path.starts_with("/run/media"));
     let is_hidden = path
         .iter()
         .any(|part| part.to_string_lossy().starts_with('.'));
 
-    path.is_absolute() && !is_hidden && path.is_file()
+    path.is_absolute() && !is_hidden && !is_passing && path.is_file()
 }
 
 fn now() -> String {
@@ -162,6 +171,13 @@ fn written_at(path: &Path) -> io::Result<String> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(NOTHING.to_owned()),
         Err(error) => Err(error),
     }
+}
+
+fn written_to_oneself(path: &Path, text: &str) -> io::Result<()> {
+    const FOR_ONESELF: u32 = 0o600;
+
+    written_whole(path, text)?;
+    fs::set_permissions(path, Permissions::from_mode(FOR_ONESELF))
 }
 
 fn opened_in(said: &str) -> Vec<(SystemTime, PathBuf)> {
@@ -239,7 +255,7 @@ fn plain(text: &str) -> String {
 mod tests {
     use std::path::Path;
 
-    use super::{BEGINS, NOTHING, Opened, opened_in};
+    use super::{BEGINS, NOTHING, Opened, is_told, opened_in};
     use crate::entry::Entry;
 
     fn noted(said: &str, path: &str, at: &str) -> String {
@@ -294,6 +310,19 @@ mod tests {
                 .as_secs(),
             1_767_261_600
         );
+    }
+
+    #[test]
+    fn what_lies_in_a_passing_place_is_never_noted() {
+        let passing = std::env::temp_dir().join(format!("recent-{}", std::process::id()));
+
+        std::fs::write(&passing, "").unwrap();
+
+        assert!(!is_told(&passing));
+        assert!(is_told(Path::new("/etc/passwd")));
+        assert!(!is_told(Path::new("/etc")));
+
+        std::fs::remove_file(passing).unwrap();
     }
 
     #[test]

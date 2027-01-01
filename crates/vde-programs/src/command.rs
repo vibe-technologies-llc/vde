@@ -104,7 +104,7 @@ pub fn open(entry: &Entry, files: &[PathBuf], environment: &[(&str, String)]) ->
     let (entry, files) = (entry.clone(), files.to_vec());
 
     thread::spawn(move || {
-        Used::remember(&entry.id);
+        remember_the_use_of(&entry.id);
         RecentFiles::remember(&files, &entry);
         child.wait()
     });
@@ -129,10 +129,16 @@ pub fn visit(entry: &Entry, address: &str, environment: &[(&str, String)]) -> Re
     let id = entry.id.clone();
 
     thread::spawn(move || {
-        Used::remember(&id);
+        remember_the_use_of(&id);
         child.wait()
     });
     Ok(())
+}
+
+fn remember_the_use_of(id: &str) {
+    if programs::of_an_id(id).is_some() {
+        Used::remember(id);
+    }
 }
 
 fn words_to_visit(entry: &Entry, address: &str) -> Vec<OsString> {

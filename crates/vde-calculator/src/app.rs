@@ -1174,13 +1174,17 @@ impl App for Calculator {
 
         let post = desk.post();
 
-        if let Some(Some(alone)) = self.to_be_served.take() {
+        draws_its_icons(post.clone());
+
+        let Some(alone) = self.to_be_served.take() else {
+            return;
+        };
+
+        if let Some(alone) = alone {
             let heard = post.clone();
 
             alone.hears(move |again| heard.send(Message::AskedAgain(again)));
         }
-
-        draws_its_icons(post.clone());
 
         match kept::place() {
             Some(path) => {
