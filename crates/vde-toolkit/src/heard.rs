@@ -378,6 +378,10 @@ fn role_of<M>(deed: &Deed<M>) -> Option<Role> {
             typed: crate::page::Typed::Secret { .. },
             ..
         } => Role::SecretEntry,
+        Deed::Type {
+            typed: crate::page::Typed::Number { .. },
+            ..
+        } => Role::SpinButton,
         Deed::Type { .. } | Deed::Letters { .. } => Role::Entry,
         Deed::Edit { .. } => Role::Editor,
         Deed::Picks(_) => Role::List,
@@ -514,7 +518,15 @@ fn node_of<M>(
         }
 
         Deed::Type { key, typed, .. } => match (typed, around.fields.get(key)) {
-            (crate::page::Typed::Plain(_), Some(Field::Plain(field))) => {
+            (
+                crate::page::Typed::Plain(_) | crate::page::Typed::Number { .. },
+                Some(Field::Plain(field)),
+            ) => {
+                if let crate::page::Typed::Number { number, .. } = typed {
+                    node.acts.set = true;
+                    node.amount = Some(amount_of(*number));
+                }
+
                 node.acts.mark = true;
                 node.acts.write = true;
                 node.written = Some(written_in(field));
@@ -787,6 +799,7 @@ fn takes_words_from_beside(node: &Node) -> bool {
             Role::Entry
                 | Role::SecretEntry
                 | Role::Slider
+                | Role::SpinButton
                 | Role::ComboBox
                 | Role::Switch
                 | Role::CheckBox

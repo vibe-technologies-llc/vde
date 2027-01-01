@@ -188,7 +188,7 @@ impl<A: App> Face<A> {
             && let Some(written) = self.fields.get_mut(&key)
         {
             match (written, typed) {
-                (Field::Plain(written), Typed::Plain(_)) => {
+                (Field::Plain(written), Typed::Plain(_) | Typed::Number { .. }) => {
                     written.put_the_cursor_at(field, x, keeps_the_other_end, &measure);
                 }
 

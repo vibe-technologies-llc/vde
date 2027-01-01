@@ -261,6 +261,7 @@ pub struct Face<A: App> {
     takes: Vec<vde_core::Rect>,
     message: Option<Message>,
     fields: Fields,
+    spun: HashMap<String, (f64, bool)>,
     editors: Viewports,
     clicked: Option<Clicked>,
     drags_at: Option<Instant>,
@@ -418,6 +419,7 @@ impl<A: App> Face<A> {
             takes: Vec::new(),
             message: None,
             fields: Fields::new(),
+            spun: HashMap::new(),
             editors: Viewports::new(),
             clicked: None,
             drags_at: None,
@@ -1427,6 +1429,36 @@ impl<A: App> Face<A> {
 
                 there.push(who);
                 seen.push(typing.key.clone());
+            }
+
+            ShownField::Number(spinner) => {
+                let who = vde_widgets::named(("typing", &spinner.key));
+                let value = spinner.number.value;
+                let is_focused = self.focused == Some(who);
+
+                let last = self.spun.insert(spinner.key.clone(), (value, is_focused));
+
+                let is_the_same = last.is_some_and(|(of, _)| of.to_bits() == value.to_bits());
+                let has_just_come = last.is_none_or(|(_, was_focused)| !was_focused);
+
+                if !(is_focused && is_the_same && self.fields.contains_key(&spinner.key)) {
+                    let mut written = TextField::with(&spinner.number.shown());
+
+                    if is_focused && self.is_led_by_keys {
+                        written.select_all();
+                    }
+
+                    self.fields
+                        .insert(spinner.key.clone(), Field::Plain(written));
+                } else if has_just_come
+                    && self.is_led_by_keys
+                    && let Some(Field::Plain(written)) = self.fields.get_mut(&spinner.key)
+                {
+                    written.select_all();
+                }
+
+                there.push(who);
+                seen.push(spinner.key.clone());
             }
         });
 

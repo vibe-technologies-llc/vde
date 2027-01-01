@@ -1545,6 +1545,8 @@ Its look is vibeterm's, and its parts can be taken one by one.
 - **A tree is a list** (`Element::Branch` in an `Element::Many`): the program says for each row how deep it lies, what holds it and whether it
   is unfolded, and keeps the order of the rows itself, so a large tree costs what a large list does. The toolkit works it by keys and tells
   screen readers of it as a tree.
+- **A number that is typed or stepped** (`Element::spinner`) is held by the program as a number alone. The text being written stays with the
+  toolkit until the field is left or the number is changed by something else.
 - **A place that is pointed at by two shares** (`Element::Pad`), as the field and the hues of a `Mixer` are, says where its marker is and its
   words for it. The arrows walk the marker, and a screen reader is told it as a slider.
 - **A row has a name, so that it is known again.** The rows of a card, the named groups of a page and what is told beside a sign are

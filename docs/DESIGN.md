@@ -184,6 +184,8 @@ thin rails, and lie flat.
   with Shift by years, Home and End to the ends of the week.
 - **A time** is stepped by a quarter of an hour (`Setting::Stepped`): −, the time and +. The arrows and the wheel step it too, and a press on the time opens
   the finer choice.
+- **A number** is a stepper whose middle can be typed in (`Element::spinner`). The arrows and the wheel step it by one, Page Up and Page Down by ten. It
+  is taken as it is typed, as soon as it is one that fits, and a sign that can go no further is half gone.
 - **A colour** is picked from dots in one row, those made from a picture or by the person parted from the ready ones. One of the person's own is
   mixed (`Mixer`): a field of how strong and how bright, the hues in a line under it, then the colour and how it is written. The arrows move the
   marker by one part in a hundred, with Shift by ten.

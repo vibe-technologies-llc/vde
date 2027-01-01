@@ -3,7 +3,7 @@ use std::time::Instant;
 use jiff::ToSpan;
 use vde_core::{Chord, Key, KeyEvent, Keypad, Modifiers, Secret, Stroke};
 use vde_document::Action;
-use vde_widgets::Panel;
+use vde_widgets::{Number, Panel};
 
 use super::{Face, Meant, Over, is_for_an_editor};
 use crate::{
@@ -375,6 +375,39 @@ impl<A: App> Face<A> {
             return false;
         };
 
+        if let Some(Deed::Type {
+            typed: Typed::Number { number, said },
+            ..
+        }) = self.deed(who)
+        {
+            let next = match steps_of(event) {
+                Some(by) => Some(number.stepped(by).value),
+
+                None if event.key == Key::Enter => {
+                    let written = match self.fields.get(&key) {
+                        Some(Field::Plain(field)) => number.read(&field.text),
+                        _ => None,
+                    };
+
+                    self.spun.remove(&key);
+                    self.is_stale = true;
+                    written
+                }
+
+                None => None,
+            };
+
+            if let Some(next) = next
+                && next.to_bits() != number.value.to_bits()
+            {
+                self.say(said(next), now);
+            }
+
+            if steps_of(event).is_some() || event.key == Key::Enter {
+                return true;
+            }
+        }
+
         if event.key == Key::Enter {
             if let Some(entered) = entered {
                 self.say(entered, now);
@@ -469,6 +502,15 @@ impl<A: App> Face<A> {
                 let text = written.text.clone();
 
                 self.say(typed(text), now);
+            }
+
+            (Typed::Number { number, said }, Field::Plain(written)) => {
+                if let Some(value) = typed_in_reach(number, &written.text)
+                    && value.to_bits() != number.value.to_bits()
+                {
+                    self.spun.insert(key, (value, true));
+                    self.say(said(value), now);
+                }
             }
 
             (Typed::Secret { typed, .. }, Field::Secret(written)) => {
@@ -924,4 +966,29 @@ fn is_pasting(event: &KeyEvent) -> bool {
 
     matches!(event.key, Key::Letter('v')) && held == Modifiers::CONTROL
         || matches!(event.key, Key::Insert) && held == Modifiers::SHIFT
+}
+
+fn steps_of(event: &KeyEvent) -> Option<f64> {
+    const LEAP: f64 = 10.0;
+
+    let by = match event.key {
+        Key::Up => 1.0,
+        Key::Down => -1.0,
+        Key::PageUp => LEAP,
+        Key::PageDown => -LEAP,
+        _ => return None,
+    };
+
+    event.modifiers.without_locks().is_empty().then_some(by)
+}
+
+fn typed_in_reach(number: Number, written: &str) -> Option<f64> {
+    let open = Number {
+        least: f64::MIN,
+        most: f64::MAX,
+        ..number
+    };
+    let value = open.read(written)?;
+
+    (value >= number.least).then(|| value.min(number.most))
 }

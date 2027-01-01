@@ -196,6 +196,10 @@ pub enum Typed<M> {
         is_hidden: bool,
         typed: Turned<M, Secret>,
     },
+    Number {
+        number: Number,
+        said: Turned<M, f64>,
+    },
 }
 
 #[derive(Clone)]
@@ -1124,6 +1128,7 @@ impl<M: Clone> Pen<'_, '_, M> {
             Element::Typing(typing) => self.draw_typing(typing, rect),
             Element::Secret(typing) => self.draw_secret(typing, rect),
             Element::Pill(typing) => self.draw_a_pill(typing, rect, who),
+            Element::Spinner(spinner) => self.draw_the_spinner(spinner, rect),
 
             Element::Stroked(said, inner) => {
                 let island = self.on.island_within(rect);
@@ -3676,6 +3681,7 @@ fn wide<M>(element: &Element<M>, measure: &Measure) -> f32 {
         Element::Secret(typing) if typing.is_wide => f32::MAX,
         Element::Pill(_) => measure.of(plates::PILL_WIDE),
         Element::Typing(_) | Element::Secret(_) => measure.of(220.0),
+        Element::Spinner(spinner) => stepped::wide_of_a_spinner(spinner, measure),
         Element::Filling(_) => f32::MAX,
         Element::Drawn(drawn) => drawn.wide.map_or(f32::MAX, |wide| measure.of(wide)),
 
@@ -3888,7 +3894,8 @@ fn tall<M>(element: &Element<M>, width: f32, measure: &Measure) -> f32 {
         | Element::Slider(..)
         | Element::Track(..)
         | Element::Typing(_)
-        | Element::Secret(_) => row(CONTROL),
+        | Element::Secret(_)
+        | Element::Spinner(_) => row(CONTROL),
 
         Element::Pill(_) => row(plates::PILL),
         Element::Item(_) => row(ROW),

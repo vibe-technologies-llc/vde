@@ -674,6 +674,19 @@ impl<A: App> Face<A> {
             Act::Menu => self.open_a_menu_at(who),
 
             Act::Set(wanted) => {
+                if let Deed::Type {
+                    typed: Typed::Number { number, said },
+                    ..
+                } = &deed
+                {
+                    let next =
+                        number.at_a_share((wanted - number.least) / (number.most - number.least));
+
+                    if let Some(next) = next {
+                        self.say(said(next.value), now);
+                    }
+                }
+
                 if let Deed::Stroke {
                     said,
                     pad: Some(pad),
@@ -701,7 +714,7 @@ impl<A: App> Face<A> {
             Act::Mark { anchor, caret } => match deed {
                 Deed::Type {
                     key,
-                    typed: Typed::Plain(_),
+                    typed: Typed::Plain(_) | Typed::Number { .. },
                     ..
                 } => {
                     self.takes_the_keys_to(who, now);
@@ -723,7 +736,7 @@ impl<A: App> Face<A> {
             Act::Write { over, text } => match deed {
                 Deed::Type {
                     key,
-                    typed: Typed::Plain(_),
+                    typed: Typed::Plain(_) | Typed::Number { .. },
                     ..
                 } => {
                     self.takes_the_keys_to(who, now);

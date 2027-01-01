@@ -1741,7 +1741,7 @@ impl<A: App> Face<A> {
             (
                 PointerButton::Middle,
                 Deed::Type {
-                    typed: Typed::Plain(_),
+                    typed: Typed::Plain(_) | Typed::Number { .. },
                     ..
                 },
             ) => {

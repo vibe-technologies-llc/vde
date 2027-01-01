@@ -43,6 +43,7 @@ pub enum Role {
     Tree,
     TreeItem,
     TableCell,
+    SpinButton,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -196,6 +197,7 @@ impl Role {
             Self::Tree => 65,
             Self::TreeItem => 91,
             Self::TableCell => 56,
+            Self::SpinButton => 52,
         }
     }
 
@@ -239,6 +241,7 @@ impl Role {
             Self::Tree => "tree",
             Self::TreeItem => "tree item",
             Self::TableCell => "table cell",
+            Self::SpinButton => "spin button",
         }
     }
 }

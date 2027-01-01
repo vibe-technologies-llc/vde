@@ -1,7 +1,10 @@
-use vde_widgets::{Glider, Icon, Ink, Measure, Rect, mixed, named};
+use vde_widgets::{Glider, Icon, Ink, Measure, Rect, TextField, draw_field, mixed, named};
 
-use super::{Deed, Pen, RADIUS};
-use crate::{element::Stepper, heard::Label};
+use super::{Deed, Field, Pen, RADIUS, Typed};
+use crate::{
+    element::{Spinner, Stepper},
+    heard::Label,
+};
 
 const SIGN: f32 = 28.0;
 const BESIDE_THE_VALUE: f32 = 8.0;
@@ -10,6 +13,22 @@ impl<M: Clone> Pen<'_, '_, M> {
     pub(super) fn draw_the_stepper(&mut self, stepper: &Stepper<M>, rect: Rect, who: u64) {
         let wear = *self.on.wear;
         let radius = self.on.of(RADIUS);
+        let [earlier, value, later] = self.parts_of_a_stepper(rect);
+        let island = self.on.island_within(rect);
+
+        self.on.fill(rect, wear.lifted, radius);
+        self.draw_a_step(earlier, (who, 1), Some((stepper.wheeled)(1)));
+        self.draw_the_value(stepper, value, who);
+        self.draw_a_step(later, (who, -1), Some((stepper.wheeled)(-1)));
+
+        if self.look.is_led_by_keys && self.look.focused == Some(who) {
+            self.on.ring(Glider::Ring, rect, radius);
+        }
+
+        self.on.island_to(island);
+    }
+
+    fn parts_of_a_stepper(&self, rect: Rect) -> [Rect; 3] {
         let side = self.on.of(SIGN).min(rect.width / 3.0);
 
         let earlier = Rect {
@@ -26,12 +45,32 @@ impl<M: Clone> Pen<'_, '_, M> {
             width: (later.x - earlier.right()).max(0.0),
             ..rect
         };
+
+        [earlier, value, later]
+    }
+
+    pub(super) fn draw_the_spinner(&mut self, spinner: &Spinner<M>, rect: Rect) {
+        let wear = *self.on.wear;
+        let radius = self.on.of(RADIUS);
+        let who = named(("typing", &spinner.key));
+        let number = spinner.number;
+        let [earlier, value, later] = self.parts_of_a_stepper(rect);
         let island = self.on.island_within(rect);
 
+        let less =
+            (number.value > number.least).then(|| (spinner.said)(number.stepped(-1.0).value));
+        let more = (number.value < number.most).then(|| (spinner.said)(number.stepped(1.0).value));
+
+        let first = self.targets.len();
+
         self.on.fill(rect, wear.lifted, radius);
-        self.draw_a_step(stepper, earlier, (who, 1));
-        self.draw_the_value(stepper, value, who);
-        self.draw_a_step(stepper, later, (who, -1));
+        self.draw_a_step(earlier, (who, 1), less);
+        self.draw_what_is_spun(spinner, value, who);
+        self.draw_a_step(later, (who, -1), more);
+
+        for target in &mut self.targets[first..] {
+            target.wheeled = Some(spinner.wheeled.clone());
+        }
 
         if self.look.is_led_by_keys && self.look.focused == Some(who) {
             self.on.ring(Glider::Ring, rect, radius);
@@ -40,20 +79,65 @@ impl<M: Clone> Pen<'_, '_, M> {
         self.on.island_to(island);
     }
 
-    fn draw_a_step(&mut self, stepper: &Stepper<M>, at: Rect, (of, notches): (u64, i32)) {
+    fn draw_what_is_spun(&mut self, spinner: &Spinner<M>, at: Rect, who: u64) {
+        const CARET: f32 = 2.0;
+
+        let wear = *self.on.wear;
+        let radius = self.on.of(RADIUS);
+        let lit = lit_on_a_control(self.on.wear);
+        let is_focused = self.look.focused == Some(who);
+        let is_pointed = self.is_pointed(at);
+
+        let behind = if is_pointed { lit } else { wear.lifted };
+
+        let fallback;
+        let written = match self.look.fields.get(&spinner.key) {
+            Some(Field::Plain(written)) => written,
+
+            _ => {
+                fallback = TextField::with(&spinner.number.shown());
+                &fallback
+            }
+        };
+        let wide = self.on.measure.width_of(&written.text).ceil() + self.on.of(CARET);
+        let field = at.centered(wide.min(at.width), at.height);
+
+        self.on.glow(("spun", who), at, lit, radius, is_pointed);
+        draw_field(written, field, "", is_focused, behind, self.on);
+
+        let deed = Deed::Type {
+            key: spinner.key.clone(),
+            field,
+            typed: Typed::Number {
+                number: spinner.number,
+                said: spinner.said.clone(),
+            },
+            entered: None,
+        };
+
+        self.call(who, || Label::named(spinner.name.as_str()));
+        self.target(who, at, deed, None);
+    }
+
+    fn draw_a_step(&mut self, at: Rect, (of, notches): (u64, i32), means: Option<M>) {
         const DIPS_BY: f32 = 2.0;
         const SIDE: f32 = 12.0;
+        const HALF_WAY: f32 = 0.5;
 
         let wear = *self.on.wear;
         let radius = self.on.of(RADIUS);
         let who = named((of, "step", notches));
         let lit = lit_on_a_control(self.on.wear);
 
-        let is_pointed = self.is_pointed(at);
+        let is_pointed = means.is_some() && self.is_pointed(at);
         let is_held = is_pointed && self.look.held == Some(who);
 
         let behind = if is_pointed { lit } else { wear.lifted };
-        let ink = if is_pointed { wear.text } else { wear.faint };
+        let ink = match &means {
+            _ if is_pointed => wear.text,
+            Some(_) => wear.faint,
+            None => mixed(wear.lifted, wear.faint, HALF_WAY),
+        };
         let side = if is_held { SIDE - DIPS_BY } else { SIDE };
         let icon = if notches > 0 { Icon::Minus } else { Icon::Plus };
 
@@ -61,11 +145,13 @@ impl<M: Clone> Pen<'_, '_, M> {
         self.press(who, at, lit, radius, is_held);
         self.on.icon_within(at, side, icon, ink, behind);
 
-        self.call(who, || Label::default().untold_unless(false));
-        self.target(who, at, Deed::Repeat((stepper.wheeled)(notches)), None);
+        if let Some(means) = means {
+            self.call(who, || Label::default().untold_unless(false));
+            self.target(who, at, Deed::Repeat(means), None);
 
-        if let Some(target) = self.targets.last_mut() {
-            target.is_passed_by_keys = true;
+            if let Some(target) = self.targets.last_mut() {
+                target.is_passed_by_keys = true;
+            }
         }
     }
 
@@ -115,6 +201,21 @@ pub fn wide_of_a_stepper<M>(stepper: &Stepper<M>, measure: &Measure) -> f32 {
     let written = measure.width_of(&stepper.text).ceil() + 2.0 * measure.of(BESIDE_THE_VALUE);
 
     2.0 * measure.of(SIGN) + measure.of(least).max(written)
+}
+
+pub fn wide_of_a_spinner<M>(spinner: &Spinner<M>, measure: &Measure) -> f32 {
+    const LEAST: f32 = 52.0;
+
+    let number = spinner.number;
+    let widest = [number.value, number.least, number.most]
+        .map(|value| measure.width_of(&number.at(value).shown()).ceil())
+        .into_iter()
+        .fold(0.0, f32::max);
+
+    2.0 * measure.of(SIGN)
+        + measure
+            .of(LEAST)
+            .max(widest + 2.0 * measure.of(BESIDE_THE_VALUE))
 }
 
 fn lit_on_a_control(wear: &vde_theme::Wear) -> vde_core::Rgb {

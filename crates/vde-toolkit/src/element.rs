@@ -493,6 +493,15 @@ pub struct Stepper<M> {
 }
 
 #[derive(Clone)]
+pub struct Spinner<M> {
+    pub key: String,
+    pub name: String,
+    pub number: Number,
+    pub said: Turned<M, f64>,
+    pub wheeled: Turned<M, i32>,
+}
+
+#[derive(Clone)]
 pub struct Swatch<M> {
     pub name: String,
     pub picture: Picture,
@@ -602,6 +611,7 @@ pub struct SecretTyping<M> {
 pub(crate) enum ShownField<'a, M> {
     Plain(&'a Typing<M>),
     Secret(&'a SecretTyping<M>),
+    Number(&'a Spinner<M>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -796,6 +806,7 @@ pub enum Element<M> {
     Typing(Typing<M>),
     Secret(SecretTyping<M>),
     Pill(SecretTyping<M>),
+    Spinner(Spinner<M>),
     Drawn(Drawn),
     Filling(Pen),
     Canvas(Canvas<M>),
@@ -955,6 +966,7 @@ impl<M> fmt::Debug for Element<M> {
             Self::Rule => formatter.write_str("Rule"),
             Self::Fence(_) => formatter.write_str("Fence"),
             Self::Slider(number, _) => formatter.debug_tuple("Slider").field(number).finish(),
+            Self::Spinner(spinner) => named("Spinner", &spinner.name),
             Self::Track(number, _) => formatter.debug_tuple("Track").field(number).finish(),
             Self::Choices(choices, _) => formatter
                 .debug_tuple("Choices")
@@ -1311,6 +1323,27 @@ impl<M> Element<M> {
             selects: None,
             typed: Rc::new(typed),
             entered: None,
+        })
+    }
+
+    pub fn spinner(
+        key: impl Into<String>,
+        name: impl Into<String>,
+        number: Number,
+        said: impl Fn(f64) -> M + 'static,
+    ) -> Self
+    where
+        M: 'static,
+    {
+        let said: Turned<M, f64> = Rc::new(said);
+        let turned = Rc::clone(&said);
+
+        Self::Spinner(Spinner {
+            key: key.into(),
+            name: name.into(),
+            number,
+            said,
+            wheeled: Rc::new(move |notches| turned(number.stepped(-f64::from(notches)).value)),
         })
     }
 
@@ -1680,6 +1713,7 @@ impl<M> Element<M> {
             } => done(ShownField::Plain(typing)),
 
             Self::Secret(typing) | Self::Pill(typing) => done(ShownField::Secret(typing)),
+            Self::Spinner(spinner) => done(ShownField::Number(spinner)),
 
             Self::Many(many) => {
                 if let Some((_, typing)) = &many.naming {

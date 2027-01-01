@@ -47,6 +47,7 @@ struct Gallery {
     month: Date,
     day: Date,
     mixer: Mixer,
+    copies: f64,
 }
 
 #[derive(Clone, Debug)]
@@ -80,9 +81,29 @@ enum Message {
     Date(Date),
     Mix(MixerPart, Stroke),
     Written(String),
+    Copies(f64),
 }
 
 impl Gallery {
+    fn copies(&self) -> Element<Message> {
+        let number = Number {
+            value: self.copies,
+            least: 1.0,
+            most: 200.0,
+            step: 1.0,
+            unit: "",
+            is_whole: true,
+            is_slid: false,
+            is_said_at_the_end: false,
+        };
+
+        Element::row(vec![
+            Element::text("A number"),
+            Element::Spread,
+            Element::spinner("copies", "A number", number, Message::Copies),
+        ])
+    }
+
     fn boxes(&self) -> Element<Message> {
         let ticked = if self.box_ticked {
             Ticked::Yes
@@ -604,6 +625,7 @@ impl App for Gallery {
                 Element::setting("A time", "", self.time(), None),
                 Element::setting("A colour", "", self.colours(), None),
                 drawn,
+                self.copies(),
                 self.boxes(),
             ])),
             Element::heading("The parts of a page"),
@@ -776,6 +798,8 @@ impl App for Gallery {
                 self.mixer.stroke(part, stroke);
             }
 
+            Message::Copies(copies) => self.copies = copies,
+
             Message::Written(text) => {
                 self.mixer.write(text);
             }
@@ -848,6 +872,7 @@ fn main() -> ExitCode {
             month: date(2027, 1, 1),
             day: date(2027, 1, 14),
             mixer: Mixer::default(),
+            copies: 2.0,
         }),
     )
 }
