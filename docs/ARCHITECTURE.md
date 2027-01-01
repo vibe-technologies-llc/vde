@@ -1043,15 +1043,20 @@ memory of the compositor's that is copied once it is done. A frame of the screen
 everything at rest and nothing that is on its way out, so no menu is caught fading; a film goes on as the screen moves.
 `ext-image-copy-capture-v1` offers ten-bit buffers (`XR30`, `AR30`) beside eight-bit ones in shared memory and dma-buf;
 a program that asks for nothing else gets sRGB in every format it picks, with HDR windows rolled off by BT.2390 and
-white as bright as on any screen. VDE's own helpers (`vde_film_colours_v1`) are told the light and corners of the screen
-where what is filmed lies whenever they change, are offered red-first half floats (`XB4H`) as well, and may ask for
-pictures straight from the working space in sRGB, PQ in BT.2020 or unclamped linear light with BT.709, Display P3 or
-BT.2020 corners. Each session keeps an easel of its own for its size, depth and colours, so two programs filming one
-screen in different colours never get in each other's way and keep their own damage. Night light, colours for weak eyes
-and the magnifier stay out of captures, and a window is captured whole even where others cover it. The pointer can be captured apart
-(`create_pointer_cursor_session`): the program is told where it is in what it captures, where its tip is, and when it comes and goes, and gets a picture of
-it that one can see through each time it looks different. Programs outside
-sandboxes are offered both capture protocols, unless the person or the administrator turned that off.
+white as bright as on any screen. A turned screen is given upright over this one, which says so with every frame
+(`Transform::Normal`), and the way the screen itself lies over `wlr-screencopy-v1`, whose buffer is as large as the screen's
+own mode: programs such as `grim` take such a frame to lie as the screen is driven and stand it upright by the
+`wl_output.transform` they were told, so an upright one would be turned once too often. The region such a program asks for
+is still given in the upright places it knows, and only the picture of it is turned. VDE's own helpers
+(`vde_film_colours_v1`) are told the light and corners of the screen where what is filmed lies whenever they change, are
+offered red-first half floats (`XB4H`) as well, and may ask for pictures straight from the working space in sRGB, PQ in
+BT.2020 or unclamped linear light with BT.709, Display P3 or BT.2020 corners. Each session keeps an easel of its own for its
+size, depth and colours, so two programs filming one screen in different colours never get in each other's way and keep
+their own damage. Night light, colours for weak eyes and the magnifier stay out of captures, and a window is captured whole
+even where others cover it. The pointer can be captured apart (`create_pointer_cursor_session`): the program is told where
+it is in what it captures, where its tip is, and when it comes and goes, and gets a picture of it that one can see through
+each time it looks different. Programs outside sandboxes are offered both capture protocols, unless the person or the
+administrator turned that off.
 
 **A program sees the screen once the person said yes** (`leaves.rs`). The first time one that is not VDE's own wants a picture, the
 compositor tells `vde-portal` its process (`vde_captures_v1`), and goes on: the program is told neither a size nor a refusal

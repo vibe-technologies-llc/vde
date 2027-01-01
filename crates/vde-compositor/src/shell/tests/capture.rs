@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use vde_color::{Display as Panel, Primaries};
-use vde_core::{DmaBuf, Layout, Rect};
+use vde_core::{DmaBuf, Layout, Rect, Size, Turn};
 use vde_protocol::client::{
     vde_film_colour_v1::{self, Curve, Primaries as Corners, VdeFilmColourV1},
     vde_film_colours_v1::VdeFilmColoursV1,
@@ -9,7 +9,11 @@ use vde_protocol::client::{
 };
 use wayland_client::{
     Connection, Dispatch, Proxy, QueueHandle, WEnum, delegate_noop,
-    protocol::{wl_buffer::WlBuffer, wl_output::WlOutput, wl_shm::Format},
+    protocol::{
+        wl_buffer::WlBuffer,
+        wl_output::{Transform, WlOutput},
+        wl_shm::Format,
+    },
 };
 use wayland_protocols::ext::{
     foreign_toplevel_list::v1::client::{
@@ -33,7 +37,7 @@ use wayland_protocols_wlr::screencopy::v1::client::{
 };
 
 use super::{Desk, Heard, PLAIN, Program, screen, watcher::watching};
-use crate::shell::{Guest, Subject};
+use crate::shell::{Guest, Shown, Subject};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FilmEvent {
@@ -153,6 +157,11 @@ impl Dispatch<ExtImageCopyCaptureFrameV1, ()> for Heard {
         _: &QueueHandle<Self>,
     ) {
         heard.taken.extend(match event {
+            ext_image_copy_capture_frame_v1::Event::Transform { transform } => {
+                heard.capture_turns.push(transform);
+                None
+            }
+
             ext_image_copy_capture_frame_v1::Event::Damage {
                 x,
                 y,
@@ -188,6 +197,19 @@ impl Dispatch<ZwlrScreencopyFrameV1, ()> for Heard {
                 stride,
                 ..
             } => Some(Taken::Offered(width, height, stride)),
+
+            Event::Damage {
+                x,
+                y,
+                width,
+                height,
+            } => {
+                let [x, y, width, height] = [x, y, width, height].map(u32::cast_signed);
+
+                heard.capture_damage.push(Rect::new(x, y, width, height));
+                None
+            }
+
             Event::Ready { .. } => Some(Taken::Ready),
             Event::Failed => Some(Taken::Failed),
             _ => None,
@@ -475,6 +497,169 @@ fn an_older_program_captures_a_part_of_the_screen() {
     desk.talk(&mut program);
 
     assert_eq!(take_what_is_due(&mut desk), 0);
+}
+
+fn turned_screen(turned: Turn) -> Shown {
+    Shown {
+        turned,
+        ..screen("DP-1", 1.0)
+    }
+}
+
+#[test]
+fn an_older_program_is_given_a_turned_screen_the_way_the_screen_itself_lies() {
+    for (turn, whole, part) in [
+        (Turn::Upright, (1000_i32, 800_i32), (300_i32, 200_i32)),
+        (Turn::Quarter, (800, 1000), (200, 300)),
+        (Turn::Half, (1000, 800), (300, 200)),
+        (Turn::ThreeQuarters, (800, 1000), (200, 300)),
+    ] {
+        let mut desk = Desk::new();
+
+        desk.shell.show_on(vec![turned_screen(turn)]);
+
+        let mut program = desk.enter();
+
+        let manager: ZwlrScreencopyManagerV1 = program.global();
+        let output: WlOutput = program.global();
+
+        for (region, (width, height)) in [(None, whole), (Some([100, 50, 300, 200]), part)] {
+            program.heard.taken.clear();
+            program.heard.capture_damage.clear();
+
+            let frame = match region {
+                Some([x, y, width, height]) => manager.capture_output_region(
+                    0,
+                    &output,
+                    x,
+                    y,
+                    width,
+                    height,
+                    &program.handle,
+                    (),
+                ),
+                None => manager.capture_output(0, &output, &program.handle, ()),
+            };
+
+            desk.talk(&mut program);
+
+            assert_eq!(
+                program.heard.taken,
+                [Taken::Offered(
+                    width.cast_unsigned(),
+                    height.cast_unsigned(),
+                    width.cast_unsigned() * 4
+                )],
+                "{turn:?}"
+            );
+
+            frame.copy_with_damage(&program.buffer(width, height));
+            desk.talk(&mut program);
+
+            let due = desk.shell.captures_due("DP-1");
+
+            assert_eq!(due.len(), 1, "{turn:?}");
+            assert_eq!(due[0].size(), Size { width, height }, "{turn:?}");
+            assert_eq!(
+                due[0].view.area,
+                region.map_or(Rect::new(0, 0, 1000, 800), |[x, y, width, height]| {
+                    Rect::new(x, y, width, height)
+                }),
+                "{turn:?}"
+            );
+
+            for capture in due {
+                capture.was_taken(Duration::from_secs(1), None);
+            }
+
+            desk.talk(&mut program);
+
+            assert_eq!(program.heard.taken.last(), Some(&Taken::Ready), "{turn:?}");
+            assert_eq!(
+                program.heard.capture_damage,
+                [Rect::new(0, 0, width, height)],
+                "{turn:?}"
+            );
+
+            program.heard.taken.clear();
+            desk.shell.is_stale = true;
+            desk.shell.was_stale(Duration::ZERO);
+        }
+    }
+}
+
+#[test]
+fn a_buffer_that_is_upright_is_refused_for_a_screen_on_its_side() {
+    let mut desk = Desk::new();
+
+    desk.shell.show_on(vec![turned_screen(Turn::Quarter)]);
+
+    let mut program = desk.enter();
+
+    let manager: ZwlrScreencopyManagerV1 = program.global();
+    let frame = manager.capture_output(0, &program.global::<WlOutput>(), &program.handle, ());
+
+    desk.talk(&mut program);
+    frame.copy(&program.buffer(1000, 800));
+
+    assert!(!desk.is_heard_by(&mut program));
+    assert_eq!(
+        program.fault(),
+        Some((ZwlrScreencopyFrameV1::interface().name.to_owned(), 1))
+    );
+}
+
+#[test]
+fn a_picture_of_a_screen_that_is_turned_before_it_is_taken_fails() {
+    let mut desk = Desk::new();
+
+    desk.shell.show_on(vec![turned_screen(Turn::Quarter)]);
+
+    let mut program = desk.enter();
+
+    let manager: ZwlrScreencopyManagerV1 = program.global();
+    let frame = manager.capture_output(0, &program.global::<WlOutput>(), &program.handle, ());
+
+    desk.talk(&mut program);
+    frame.copy(&program.buffer(800, 1000));
+    desk.talk(&mut program);
+    desk.shell.show_on(vec![turned_screen(Turn::Upright)]);
+
+    assert_eq!(take_what_is_due(&mut desk), 0);
+
+    desk.talk(&mut program);
+
+    assert_eq!(program.heard.taken.last(), Some(&Taken::Failed));
+}
+
+#[test]
+fn a_session_is_given_a_turned_screen_upright() {
+    let mut desk = Desk::new();
+
+    desk.shell.show_on(vec![turned_screen(Turn::Quarter)]);
+
+    let mut program = desk.enter();
+
+    let session = program.session_of_the_screen();
+
+    desk.talk(&mut program);
+
+    assert_eq!(program.heard.taken.first(), Some(&Taken::Size(1000, 800)));
+
+    let _frame = program.capture(&session, (1000, 800));
+
+    desk.talk(&mut program);
+
+    assert_eq!(take_what_is_due(&mut desk), 1);
+
+    desk.talk(&mut program);
+
+    assert_eq!(program.heard.taken.last(), Some(&Taken::Ready));
+    assert_eq!(
+        program.heard.capture_turns,
+        [WEnum::Value(Transform::Normal)]
+    );
+    assert_eq!(program.heard.capture_damage, [Rect::new(0, 0, 1000, 800)]);
 }
 
 #[test]
@@ -1016,13 +1201,17 @@ mod drawn {
     use vde_color::{
         Chroma, Coefficients, Described, Primaries, Range, Signal, Stored, Transfer, Yuv,
     };
-    use vde_core::{DmaBuf, Rect, Rgba, Seen, Size};
+    use vde_core::{DmaBuf, Rect, Rgba, Seen, Size, Turn};
     use vde_protocol::client::vde_film_colour_v1::{Curve, Primaries as Corners};
     use vde_render::{Depth, Framed, Image, Quad, Renderer, Scene};
-    use wayland_client::protocol::wl_shm::Format;
+    use wayland_client::protocol::{wl_output::WlOutput, wl_shm::Format};
+    use wayland_protocols_wlr::screencopy::v1::client::zwlr_screencopy_manager_v1::ZwlrScreencopyManagerV1;
 
-    use super::{Desk, screen};
-    use crate::{captures::Captures, shell::Guest};
+    use super::{Desk, screen, turned_screen};
+    use crate::{
+        captures::Captures,
+        shell::{Guest, Shown},
+    };
 
     const SIZE: Size = Size {
         width: 32,
@@ -1471,6 +1660,303 @@ mod drawn {
                     "{format:?} {place:?}: {found:?} for {expected:?}"
                 );
             }
+        }
+    }
+
+    pub(super) const RED: [u8; 3] = [255, 0, 0];
+    pub(super) const GREEN: [u8; 3] = [0, 255, 0];
+    pub(super) const BLUE: [u8; 3] = [0, 0, 255];
+    pub(super) const WHITE: [u8; 3] = [255, 255, 255];
+
+    pub(super) const TURNS: [(Turn, [[u8; 3]; 4]); 4] = [
+        (Turn::Upright, [RED, GREEN, BLUE, WHITE]),
+        (Turn::Quarter, [GREEN, WHITE, RED, BLUE]),
+        (Turn::Half, [WHITE, BLUE, GREEN, RED]),
+        (Turn::ThreeQuarters, [BLUE, RED, WHITE, GREEN]),
+    ];
+
+    pub(super) fn turned_desk(turn: Turn) -> (Desk, Size) {
+        let upright = turn.size(SIZE);
+        let mut desk = Desk::new();
+
+        desk.shell.show_on(vec![Shown {
+            size: upright,
+            ..turned_screen(turn)
+        }]);
+        desk.shell.was_stale(Duration::ZERO);
+        (desk, upright)
+    }
+
+    pub(super) fn marked_in_the_corners(upright: Size, area: Rect) -> Scene {
+        const SIDE: i32 = 4;
+
+        let (right, bottom) = (upright.width - SIDE, upright.height - SIDE);
+        let mut scene = Scene::default();
+
+        for ([x, y], [red, green, blue]) in [
+            ([0, 0], RED),
+            ([right, 0], GREEN),
+            ([0, bottom], BLUE),
+            ([right, bottom], WHITE),
+        ] {
+            scene.quad(Quad {
+                area: Rect::new(x - area.origin.x, y - area.origin.y, SIDE, SIDE),
+                colour: Rgba::opaque(red, green, blue),
+                corner: 0,
+            });
+        }
+
+        scene
+    }
+
+    pub(super) fn colour_at(bytes: &[u8], width: i32, (x, y): (i32, i32)) -> [u8; 3] {
+        let at = ((y * width + x) * 4) as usize;
+
+        [bytes[at + 2], bytes[at + 1], bytes[at]]
+    }
+
+    pub(super) fn corners_of(bytes: &[u8], Size { width, height }: Size) -> [[u8; 3]; 4] {
+        [
+            (0, 0),
+            (width - 1, 0),
+            (0, height - 1),
+            (width - 1, height - 1),
+        ]
+        .map(|place| colour_at(bytes, width, place))
+    }
+
+    pub(super) fn take_what_is_marked(
+        desk: &mut Desk,
+        captures: &mut Captures,
+        renderer: &Renderer,
+        upright: Size,
+    ) {
+        let due = desk.shell.captures_due("DP-1");
+
+        assert_eq!(due.len(), 1);
+
+        for capture in due {
+            let scene = marked_in_the_corners(upright, capture.view.area);
+
+            captures.take(capture, &scene, Duration::from_secs(1), renderer);
+        }
+
+        while captures.drawing().next().is_some() {
+            captures.hand_over();
+        }
+
+        captures.hand_over();
+    }
+
+    fn older_picture(
+        captures: &mut Captures,
+        renderer: &Renderer,
+        turn: Turn,
+        region: Option<Rect>,
+    ) -> (Vec<u8>, Size) {
+        let (mut desk, upright) = turned_desk(turn);
+        let mut program = desk.enter();
+
+        let manager: ZwlrScreencopyManagerV1 = program.global();
+        let output: WlOutput = program.global();
+
+        let frame = match region {
+            Some(Rect { origin, size }) => manager.capture_output_region(
+                0,
+                &output,
+                origin.x,
+                origin.y,
+                size.width,
+                size.height,
+                &program.handle,
+                (),
+            ),
+            None => manager.capture_output(0, &output, &program.handle, ()),
+        };
+
+        let size = turn.size(region.map_or(upright, |region| region.size));
+        let (_pool, buffer, file) =
+            program.pool_and_buffer_in(size.width, size.height, size.width * 4, Format::Xrgb8888);
+
+        desk.talk(&mut program);
+        frame.copy_with_damage(&buffer);
+        desk.talk(&mut program);
+        take_what_is_marked(&mut desk, captures, renderer, upright);
+        desk.talk(&mut program);
+
+        assert_eq!(
+            program.heard.capture_damage,
+            [Rect::new(0, 0, size.width, size.height)],
+            "{turn:?}"
+        );
+
+        (
+            read_file(&file, (size.width * size.height * 4) as usize),
+            size,
+        )
+    }
+
+    fn session_picture(
+        captures: &mut Captures,
+        renderer: &Renderer,
+        turn: Turn,
+    ) -> (Vec<u8>, Size) {
+        let (mut desk, upright) = turned_desk(turn);
+        let mut program = desk.enter();
+
+        let session = program.session_of_the_screen();
+        let (_pool, buffer, file) = program.pool_and_buffer_in(
+            upright.width,
+            upright.height,
+            upright.width * 4,
+            Format::Xrgb8888,
+        );
+
+        desk.talk(&mut program);
+
+        let _frame = program.capture_into(&session, &buffer);
+
+        desk.talk(&mut program);
+        take_what_is_marked(&mut desk, captures, renderer, upright);
+
+        (
+            read_file(&file, (upright.width * upright.height * 4) as usize),
+            upright,
+        )
+    }
+
+    #[test]
+    #[ignore = "needs a Vulkan driver"]
+    fn a_turned_screen_is_captured_as_it_lies_for_older_programs_and_upright_for_a_session() {
+        let renderer = Renderer::open_to_draw().unwrap();
+        let mut captures = Captures::default();
+
+        for (turn, corners) in TURNS {
+            let (whole, size) = older_picture(&mut captures, &renderer, turn, None);
+
+            assert_eq!(size, SIZE, "{turn:?}");
+            assert_eq!(corners_of(&whole, size), corners, "{turn:?}");
+
+            let upright = turn.size(SIZE);
+            let region = Rect::new(upright.width - 8, 2, 8, 6);
+            let (part, part_size) = older_picture(&mut captures, &renderer, turn, Some(region));
+
+            let lies = turn.area(region, upright);
+
+            assert_eq!(part_size, lies.size, "{turn:?}");
+
+            for y in 0..part_size.height {
+                for x in 0..part_size.width {
+                    assert_eq!(
+                        colour_at(&part, part_size.width, (x, y)),
+                        colour_at(&whole, size.width, (lies.origin.x + x, lies.origin.y + y)),
+                        "{turn:?} {x} {y}"
+                    );
+                }
+            }
+
+            assert!(
+                part.as_chunks::<4>()
+                    .0
+                    .iter()
+                    .any(|&[blue, green, red, _]| [red, green, blue] == GREEN),
+                "{turn:?}"
+            );
+
+            let (seen, upright) = session_picture(&mut captures, &renderer, turn);
+
+            assert_eq!(corners_of(&seen, upright), TURNS[0].1, "{turn:?}");
+        }
+    }
+}
+
+mod lent {
+    use std::os::fd::AsFd;
+
+    use vde_color::Display as Panel;
+    use vde_core::{DeviceNumber, DmaBuf};
+    use vde_render::{Half, Renderer, Scene};
+    use wayland_client::protocol::wl_output::WlOutput;
+    use wayland_protocols::wp::linux_dmabuf::zv1::client::{
+        zwp_linux_buffer_params_v1::Flags, zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1,
+    };
+    use wayland_protocols_wlr::screencopy::v1::client::zwlr_screencopy_manager_v1::ZwlrScreencopyManagerV1;
+
+    use super::{
+        Taken,
+        drawn::{TURNS, corners_of, take_what_is_marked, turned_desk},
+    };
+    use crate::{captures::Captures, shell::Gpu};
+
+    #[test]
+    #[ignore = "needs a GPU"]
+    fn memory_lent_by_an_older_program_gets_a_turned_screen_as_it_lies() {
+        let renderer = Renderer::open(None).unwrap();
+        let layouts = renderer.layouts_to_draw_on();
+        let node = renderer.adapter().render.unwrap();
+
+        for (turn, corners) in TURNS {
+            let mut captures = Captures::default();
+            let (mut desk, upright) = turned_desk(turn);
+            let size = turn.size(upright);
+            let device = DeviceNumber {
+                major: node.major,
+                minor: node.minor,
+            };
+            let mut holder = renderer
+                .canvas(size, &[DmaBuf::LINEAR], &Panel::SRGB)
+                .unwrap();
+
+            holder.draw(&Scene::default(), Half::First).unwrap();
+            holder.pixels().unwrap();
+
+            let memory = holder.exported(Half::First).unwrap();
+
+            desk.shell
+                .draws_with(Gpu::new(device, layouts.clone()).unwrap(), None);
+            desk.shell.captures_with(
+                Some(rustix::fs::makedev(node.major, node.minor)),
+                layouts.clone(),
+            );
+
+            let mut program = desk.enter();
+
+            let manager: ZwlrScreencopyManagerV1 = program.global();
+            let frame =
+                manager.capture_output(0, &program.global::<WlOutput>(), &program.handle, ());
+            let params = program
+                .global::<ZwpLinuxDmabufV1>()
+                .create_params(&program.handle, ());
+
+            params.add(
+                memory.memory.as_fd(),
+                0,
+                memory.planes[0].offset,
+                memory.planes[0].stride,
+                (memory.modifier >> 32) as u32,
+                memory.modifier as u32,
+            );
+
+            let buffer = params.create_immed(
+                size.width,
+                size.height,
+                DmaBuf::XRGB8888,
+                Flags::empty(),
+                &program.handle,
+                (),
+            );
+
+            desk.talk(&mut program);
+            frame.copy(&buffer);
+            desk.talk(&mut program);
+            take_what_is_marked(&mut desk, &mut captures, &renderer, upright);
+            desk.talk(&mut program);
+
+            assert_eq!(program.heard.taken.last(), Some(&Taken::Ready), "{turn:?}");
+
+            let pixels = holder.pixels().unwrap().unwrap();
+
+            assert_eq!(corners_of(&pixels, size), corners, "{turn:?}");
         }
     }
 }

@@ -68,7 +68,6 @@ the settings say so. For one in a sandbox it is a wall.
 - [S] The stick of a laptop's keyboard, which scrolls while the middle button is held, felt on a real one.
 - [S] `vde-toolkit`: a page that coasts stopped by fingers that rest on the touchpad, which the compositor tells by `zwp_pointer_gesture_hold_v1`.
 - [S] The pointer's plane used in virtual machines too, which want to know where its tip is.
-- [S] Pictures taken over `wlr-screencopy-v1` of a screen that is turned, given the way the screen itself lies.
 - [S] `vde-toolkit`: a tab pulled off its window by a finger, which stays where it was now, as a finger cannot start that drag.
 - [S] Tabs dragged out of Files, the editor, Firefox and Chromium tried in a real session, on a scaled screen and on two screens.
 
@@ -158,7 +157,7 @@ the settings say so. For one in a sandbox it is a wall.
   beside them.
 - [M] Settings: passkeys and security keys: what is kept, taken away one by one, the PIN of a key set and changed, a key emptied, and fingers added.
 - [M] People who are not in `/etc/passwd`, such as those of `systemd-homed` or a company, are offered as administrators.
-- [S] Pictures and films across screens tried on real screens of different scales, with one turned and with a gap between them.
+- [S] Pictures and films across screens tried on real screens of different scales, with one turned, which `grim` pictures too, and with a gap between them.
 - [S] The first day of the week chosen apart from the region of dates, which Linux has no setting of its own for.
 - [S] An icon of the panel carried by a finger, to put it behind the arrow, and VDE's own signs carried as programs' icons are.
 - [S] A tunnel read from an OpenVPN file (`.ovpn`) tried with the plugin and real servers, with the files of the common providers. A file that

@@ -234,6 +234,7 @@ struct Heard {
     taken: Vec<capture::Taken>,
     capture_shm: Vec<Format>,
     capture_damage: Vec<Rect>,
+    capture_turns: Vec<WEnum<Transform>>,
     film_events: Vec<capture::FilmEvent>,
     shm_offered: Vec<Format>,
     idled: Vec<bool>,

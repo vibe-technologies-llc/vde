@@ -1,7 +1,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use vde_color::Display;
-use vde_core::{DmaBuf, Point, Rect, Size};
+use vde_core::{DmaBuf, Point, Rect, Size, Turn};
 use wayland_protocols_wlr::screencopy::v1::server::{
     zwlr_screencopy_frame_v1::{self, Flags, ZwlrScreencopyFrameV1},
     zwlr_screencopy_manager_v1::{self, ZwlrScreencopyManagerV1},
@@ -32,6 +32,7 @@ pub struct Older {
 pub struct Framed {
     screen: String,
     region: Rect,
+    turned: Turn,
     has_the_pointer: bool,
 }
 
@@ -44,6 +45,10 @@ pub struct Frame {
 impl Framed {
     fn source(&self) -> Source {
         Source::Screen(self.screen.clone())
+    }
+
+    const fn size_as_the_screen_lies(&self) -> Size {
+        self.turned.size(self.region.size)
     }
 }
 
@@ -101,12 +106,13 @@ impl Shell {
         (!region.is_empty()).then(|| Framed {
             screen: name.clone(),
             region,
+            turned: screen.shown.turned,
             has_the_pointer,
         })
     }
 
     fn offer_a_frame(&self, raw: &ZwlrScreencopyFrameV1, framed: &Framed) {
-        let Size { width, height } = framed.region.size;
+        let Size { width, height } = framed.size_as_the_screen_lies();
 
         let (width, height) = (width.unsigned_abs(), height.unsigned_abs());
 
@@ -236,8 +242,9 @@ impl Dispatch<ZwlrScreencopyFrameV1, Frame> for Shell {
             return;
         }
 
-        let fits =
-            |buffer: &Buffer| buffer.size() == framed.region.size && buffer.is_for_screencopy();
+        let fits = |buffer: &Buffer| {
+            buffer.size() == framed.size_as_the_screen_lies() && buffer.is_for_screencopy()
+        };
 
         let Some(buffer) = buffer_of(&buffer).filter(fits) else {
             raw.post_error(

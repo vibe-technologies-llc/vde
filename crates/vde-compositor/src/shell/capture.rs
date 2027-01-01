@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use vde_color::{Described, Display, Primaries, Signal};
-use vde_core::{DmaBuf, Layout, Point, Rect, Size};
+use vde_core::{DmaBuf, Layout, Point, Rect, Size, Turn};
 use vde_protocol::server::{
     vde_film_colour_v1::{self, Curve, Primaries as Corners, VdeFilmColourV1},
     vde_film_colours_v1::{self, VdeFilmColoursV1},
@@ -100,6 +100,7 @@ pub enum Asks {
 #[derive(Debug)]
 pub struct Capture {
     pub view: View,
+    pub turn: Turn,
     pub colours: Display,
     pub has_the_pointer: bool,
     pub buffer: Buffer,
@@ -309,8 +310,12 @@ impl Capture {
         }
     }
 
+    pub const fn size(&self) -> Size {
+        self.turn.size(self.view.area.size)
+    }
+
     pub fn was_taken(self, at: Duration, changed: Option<&[Rect]>) {
-        let Size { width, height } = self.view.area.size;
+        let Size { width, height } = self.size();
 
         let whole = Rect::new(0, 0, width, height);
         let seconds = at.as_secs();
@@ -601,7 +606,9 @@ impl Shell {
                 },
             };
 
-            if waiting.buffer.size() != view.area.size || !format_fits {
+            let turn = self.turn_of_the_picture(&waiting.asks, &view.screen);
+
+            if waiting.buffer.size() != turn.size(view.area.size) || !format_fits {
                 waiting.asks.refuse(FailureReason::BufferConstraints);
                 continue;
             }
@@ -614,6 +621,7 @@ impl Shell {
 
             due.push(Capture {
                 view,
+                turn,
                 colours: waiting.colours,
                 has_the_pointer: waiting.has_the_pointer || waiting.is_of_the_pointer,
                 buffer: waiting.buffer,
@@ -622,6 +630,18 @@ impl Shell {
         }
 
         due
+    }
+
+    fn turn_of_the_picture(&self, asks: &Asks, screen: &str) -> Turn {
+        match asks {
+            Asks::Session { .. } => Turn::Upright,
+
+            Asks::Older(_) => self
+                .screens
+                .iter()
+                .find(|known| known.shown.name == screen)
+                .map_or(Turn::Upright, |known| known.shown.turned),
+        }
     }
 
     fn is_the_first_seen_by(&mut self, asks: &Asks, version: Version, colours: &Display) -> bool {
