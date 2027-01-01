@@ -295,7 +295,8 @@ the settings say so. For one in a sandbox it is a wall.
 - [S] `vde-packing`: RAR read once a sound pure Rust reader with a free licence exists.
 - [S] `vde-packing`: an edited tar archive keeps who its files belong to, their extended attributes, and what devices and pipes are, all of which are
   dropped now, and an edited ZIP archive keeps every entry of a name that is in it twice.
-- [S] `vde-packing`: the passwords and keys that the 7z, ZIP and HMAC readers copy for themselves are wiped from memory.
+- [S] `vde-packing`: what the `zip` crate works out of a password for the old ZIP lock, and what it and `sevenz-rust2` leave on the stack, is wiped from
+  memory once those crates do it.
 - [S] `vde-archive`: searching and sorting a very large listing, and reading the settings and the default folder at the start, are done off the thread that draws.
 - [S] `vde-archive`: what was unpacked for a drag or for opening one file is removed too where the window closes while it is unpacked or the program is killed.
 - [S] `vde-space`: smooth spring angle transitions when zooming into a ring wedge or when batches arrive mid-scan, and curved labels along outer Ring 2 arcs.

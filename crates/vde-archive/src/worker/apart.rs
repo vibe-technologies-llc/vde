@@ -29,9 +29,10 @@ pub static ARCHIVES: Reader = Reader {
 };
 
 #[derive(Deserialize, Serialize)]
-struct Asked {
+struct Asked<'a> {
     path: OsString,
-    password: Option<String>,
+    #[serde(borrow)]
+    password: Option<&'a str>,
     what: What,
 }
 
@@ -142,16 +143,17 @@ pub(super) fn asks(
 ) -> Result<(), vde_apart::Error> {
     let asked = Asked {
         path: path.as_os_str().to_owned(),
-        password: password.map(|password| password.reveal().to_owned()),
+        password: password.map(Secret::reveal),
         what,
     };
-    let said = Zeroizing::new(postcard::to_stdvec(&asked).map_err(|source| {
-        vde_apart::Error::NotAnswered {
-            source: io::Error::other(source),
-        }
-    })?);
+    let unsaid = |source| vde_apart::Error::NotAnswered {
+        source: io::Error::other(source),
+    };
 
-    drop(asked.password.map(Secret::new));
+    let size = postcard::experimental::serialized_size(&asked).map_err(unsaid)?;
+    let mut said = Zeroizing::new(vec![0; size]);
+
+    postcard::to_slice(&asked, &mut said).map_err(unsaid)?;
 
     let mut is_garbled = false;
 
@@ -224,7 +226,7 @@ fn knows_the_time_zone() {
 fn reads_an_archive(mut file: File, said: &[u8], tells: &mut Tells<'_>) -> io::Result<()> {
     let asked: Asked = postcard::from_bytes(said).map_err(io::Error::other)?;
     let path = PathBuf::from(asked.path);
-    let password = asked.password.map(Secret::new);
+    let password = asked.password.map(Secret::of);
     let reading = Reading {
         password: password.as_ref(),
         limits: Limits::default(),
@@ -328,7 +330,7 @@ mod tests {
     fn told(file: File, path: &Path, password: Option<&str>, what: What) -> Vec<Told> {
         let asked = Asked {
             path: path.as_os_str().to_owned(),
-            password: password.map(str::to_owned),
+            password,
             what,
         };
 

@@ -14,7 +14,7 @@ use hmac::{Hmac, Mac};
 use jiff::{civil, tz::TimeZone};
 use sha1::Sha1;
 use vde_core::Secret;
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 use zip::{CompressionMethod, ExtraField, ZipArchive, result::ZipError};
 
 use crate::{
@@ -168,6 +168,18 @@ impl AesCtr {
             *byte ^= self.keystream[self.used];
             self.used += 1;
         }
+    }
+}
+
+impl Drop for AesCtr {
+    fn drop(&mut self) {
+        self.keystream.zeroize();
+    }
+}
+
+impl<R> Drop for ZipCryptoReader<R> {
+    fn drop(&mut self) {
+        self.keys.zeroize();
     }
 }
 
@@ -998,15 +1010,17 @@ fn pbkdf2_hmac_sha1(password: &[u8], salt: &[u8], iterations: u32, output: &mut 
         mac.update(salt);
         mac.update(&((block_index + 1) as u32).to_be_bytes());
 
-        let mut u = mac.finalize().into_bytes();
+        let mut u = Zeroizing::new([0; HASH_LEN]);
 
-        let mut acc = u;
+        u.copy_from_slice(&mac.finalize().into_bytes());
+
+        let mut acc = u.clone();
 
         for _ in 1..iterations {
             let mut mac = base.clone();
 
-            mac.update(&u);
-            u = mac.finalize().into_bytes();
+            mac.update(&u[..]);
+            u.copy_from_slice(&mac.finalize().into_bytes());
 
             for (dst, src) in acc.iter_mut().zip(u.iter()) {
                 *dst ^= *src;

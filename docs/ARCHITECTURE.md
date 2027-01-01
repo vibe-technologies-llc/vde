@@ -1180,7 +1180,8 @@ bytes and room itself, lays out the holes of a sparse file only where they add u
 that was not asked for. A reader that ends early, says nothing for two minutes or says what cannot be true fails the work with a
 message of its own, and what was being made is taken away. To change an archive the reader is also handed the new file, which the
 program made, and writes it whole, so kept entries cost nothing on the way; what is added is read by the program and fed to it.
-What a drive is filled with is read the same way, and read anew by another reader to compare. A program that unpacks calls
+What a drive is filled with is read the same way, and read anew by another reader to compare. What is worked out of a password is wiped once it is used, as far as the crates that read do it themselves, and ends with the
+reader at the latest. A program that unpacks calls
 `reads_apart` first in its `main`; one that does not reads by itself. The tests of `vde-packing` shut every reader in, so that a
 decoder that comes to need more of the system fails them. Making an archive decodes nothing and stays in the program.
 
