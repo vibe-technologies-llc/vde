@@ -7,7 +7,7 @@ use std::{
 
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use vde_color::Display;
-use vde_core::Rect;
+use vde_core::{DmaBuf, Layout, Rect};
 use vde_render::{Canvas, Onto, Paper, Renderer, Scene};
 
 use crate::{
@@ -142,7 +142,7 @@ impl Captures {
                     Some(paper) => Rc::clone(paper),
 
                     None => {
-                        let paper = renderer.paper(&drawn.memory)?;
+                        let paper = paper_over(&drawn.memory, renderer)?;
 
                         self.papers.insert(drawn.number, Rc::clone(&paper));
                         paper
@@ -201,8 +201,64 @@ impl Captures {
     }
 }
 
+fn paper_over(memory: &DmaBuf, renderer: &Renderer) -> Result<Rc<Paper>> {
+    let layout = Layout {
+        format: memory.format,
+        modifier: memory.modifier,
+        planes: memory.planes.len() as u32,
+    };
+
+    if !renderer.layouts_to_draw_on().contains(&layout) {
+        return Err(Error::LayoutNotDrawnOn {
+            format: layout.format,
+            modifier: layout.modifier,
+        });
+    }
+
+    Ok(renderer.paper(memory)?)
+}
+
 fn is_reached(fence: &OwnedFd) -> bool {
     let mut polled = [PollFd::from_borrowed_fd(fence.as_fd(), PollFlags::IN)];
 
     poll(&mut polled, Some(&Timespec::default())) != Ok(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs::File;
+
+    use vde_core::{PlaneLayout, Size};
+
+    use super::*;
+
+    #[test]
+    #[ignore = "needs a Vulkan driver"]
+    fn a_capture_into_memory_laid_out_for_another_card_fails_before_the_card_is_asked_for_it() {
+        const OF_NO_CARD: u64 = 0x00ff_ffff_ffff_fff0;
+
+        let renderer = Renderer::open_to_draw().unwrap();
+        let memory = DmaBuf {
+            memory: File::open("/dev/null").unwrap().into(),
+            memory_of_colour: None,
+            size: Size {
+                width: 10,
+                height: 10,
+            },
+            format: DmaBuf::XRGB8888,
+            modifier: OF_NO_CARD,
+            planes: vec![PlaneLayout {
+                offset: 0,
+                stride: 64,
+            }],
+        };
+
+        assert!(matches!(
+            paper_over(&memory, &renderer),
+            Err(Error::LayoutNotDrawnOn {
+                format: DmaBuf::XRGB8888,
+                modifier: OF_NO_CARD,
+            })
+        ));
+    }
 }

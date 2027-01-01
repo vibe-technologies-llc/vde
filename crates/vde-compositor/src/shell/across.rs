@@ -33,6 +33,7 @@ pub struct ToCarry {
 pub struct Across {
     carried: HashSet<SurfaceId>,
     asked: Vec<ToCarry>,
+    captured: HashSet<(Subject, String)>,
 }
 
 impl Surface {
@@ -137,7 +138,45 @@ impl Shell {
         }
 
         let is_shown = |area: &Rect| areas.iter().any(|screen| screen.meets(area));
-        let laid = self.laid(Subject::AllAsItMoves);
+
+        self.pictures_where(Subject::AllAsItMoves, is_shown)
+            .into_iter()
+            .chain(
+                self.pointed_with()
+                    .filter(|(_, area)| is_shown(area))
+                    .map(|(surface, _)| surface),
+            )
+            .collect()
+    }
+
+    pub fn is_captured_otherwise(&mut self) -> bool {
+        let captured = self.captured_beside_the_screens();
+        let before = mem::replace(&mut self.across.captured, captured);
+
+        before != self.across.captured
+    }
+
+    pub fn captured_on<'a>(&self, screens: impl Iterator<Item = &'a str>) -> HashSet<SurfaceId> {
+        let captured = &self.across.captured;
+
+        screens
+            .flat_map(|screen| captured.iter().filter(move |(_, taken)| taken == screen))
+            .flat_map(|(subject, screen)| self.pictures_in(*subject, screen))
+            .collect()
+    }
+
+    pub(super) fn pictures_in(&self, subject: Subject, screen: &str) -> Vec<SurfaceId> {
+        if matches!(subject, Subject::Window(_)) {
+            return self.pictures_where(subject, |_| true);
+        }
+
+        self.area_of(screen).map_or_else(Vec::new, |screen| {
+            self.pictures_where(subject, |area| screen.meets(area))
+        })
+    }
+
+    fn pictures_where(&self, subject: Subject, is_shown: impl Fn(&Rect) -> bool) -> Vec<SurfaceId> {
+        let laid = self.laid(subject);
         let pictures = laid.iter().filter_map(|laid| match laid {
             Laid::Picture(placed) if placed.piece == Piece::Picture => {
                 is_shown(&placed.area).then_some(placed.surface)
@@ -146,13 +185,7 @@ impl Shell {
             _ => None,
         });
 
-        pictures
-            .chain(
-                self.pointed_with()
-                    .filter(|(_, area)| is_shown(area))
-                    .map(|(surface, _)| surface),
-            )
-            .collect()
+        pictures.collect()
     }
 
     pub fn draws_the_pointer(&self) -> Option<SurfaceId> {

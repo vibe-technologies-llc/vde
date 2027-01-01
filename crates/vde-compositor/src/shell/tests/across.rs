@@ -7,10 +7,19 @@ use std::{
     os::{fd::OwnedFd, unix::net::UnixStream},
     rc::Rc,
     sync::Arc,
+    time::Duration,
 };
 
 use vde_core::{DmaBuf, Size};
 use vde_render::Reader;
+use wayland_protocols::ext::{
+    foreign_toplevel_list::v1::client::ext_foreign_toplevel_list_v1::ExtForeignToplevelListV1,
+    image_capture_source::v1::client::ext_foreign_toplevel_image_capture_source_manager_v1::ExtForeignToplevelImageCaptureSourceManagerV1,
+    image_copy_capture::v1::client::{
+        ext_image_copy_capture_frame_v1::ExtImageCopyCaptureFrameV1,
+        ext_image_copy_capture_session_v1::ExtImageCopyCaptureSessionV1,
+    },
+};
 
 use super::{Desk, Pane, Program, screen};
 use crate::{
@@ -19,7 +28,7 @@ use crate::{
         look_across,
     },
     error::{Error, Result},
-    shell::{Attached, Drawn, Rows, Shell, SurfaceId, Unread},
+    shell::{Attached, Drawn, Rows, Shell, Stale, SurfaceId, Unread},
 };
 
 const WHOLE: Range<u32> = 0..u32::MAX;
@@ -59,11 +68,17 @@ struct Gpu {
     takes_what_is_lent: bool,
 }
 
+struct Film {
+    program: Program,
+    session: ExtImageCopyCaptureSessionV1,
+    size: (i32, i32),
+}
+
 struct Two {
     desk: Desk,
     program: Program,
     pane: Pane,
-    gpus: [Gpu; 2],
+    gpus: Vec<Gpu>,
 }
 
 impl Ships for Rc<Workshop> {
@@ -217,7 +232,10 @@ impl Party for Gpu {
     }
 
     fn looks_across(&mut self, shell: &Shell) -> Vec<(SurfaceId, Rc<Attached>)> {
-        let shown = shell.shown_on(self.shows.iter().copied());
+        let mut shown = shell.shown_on(self.shows.iter().copied());
+
+        shown.extend(shell.captured_on(self.shows.iter().copied()));
+
         let lacking = self.of_others.looks(carried(&self.kept), &shown);
 
         self.kept
@@ -229,10 +247,15 @@ impl Party for Gpu {
         self.parcels.keeps_only(surfaces);
     }
 
-    fn takes_what_came_over(&mut self) {
-        for (surface, coming) in self.of_others.arrived() {
+    fn takes_what_came_over(&mut self) -> bool {
+        let arrived = self.of_others.arrived();
+        let has_come = !arrived.is_empty();
+
+        for (surface, coming) in arrived {
             self.keep(surface, (&coming.attached, Some(coming.copy)), &Rows::ALL);
         }
+
+        has_come
     }
 
     fn goes_without(&mut self, surface: SurfaceId, copying: Option<&Error>) {
@@ -259,7 +282,7 @@ impl Two {
             desk,
             program,
             pane,
-            gpus: [
+            gpus: vec![
                 Gpu::that(true, &["DP-1"]),
                 Gpu::that(second_reads, second_shows),
             ],
@@ -295,6 +318,12 @@ impl Two {
             }
         }
 
+        if shell.was_stale(Duration::ZERO) == Stale::Everywhere {
+            for gpu in &mut self.gpus {
+                gpu.of_others.looks_again();
+            }
+        }
+
         look_across(&mut self.gpus, shell);
         look_across(&mut self.gpus, shell);
         self.desk.talk(&mut self.program);
@@ -309,6 +338,76 @@ impl Two {
         self.gpus[1].shows = screens.to_vec();
         self.gpus[1].of_others.looks_again();
         self.turns();
+    }
+
+    fn puts_the_window_away(&mut self) {
+        self.desk.shell.minimize_the_focused();
+        self.turns();
+    }
+
+    fn films_the_window(&mut self) -> Film {
+        let mut program = self.desk.enter();
+
+        let _list: ExtForeignToplevelListV1 = program.global();
+
+        self.desk.talk(&mut program);
+
+        let source = program
+            .global::<ExtForeignToplevelImageCaptureSourceManagerV1>()
+            .create_source(&program.heard.listed[0], &program.handle, ());
+        let session = program.session(&source);
+
+        self.desk.talk(&mut program);
+        self.turns();
+
+        Film {
+            program,
+            session,
+            size: (SIZE.width, SIZE.height),
+        }
+    }
+
+    fn films_the_screen(&mut self) -> Film {
+        let mut program = self.desk.enter();
+
+        let session = program.session_of_the_screen();
+
+        self.desk.talk(&mut program);
+
+        Film {
+            program,
+            session,
+            size: (1000, 800),
+        }
+    }
+
+    fn asks_for_a_picture(&mut self, film: &mut Film) -> ExtImageCopyCaptureFrameV1 {
+        let frame = film.program.capture(&film.session, film.size);
+
+        self.desk.talk(&mut film.program);
+        self.turns();
+        frame
+    }
+
+    fn captures_on_the_second(&mut self) -> usize {
+        let Gpu {
+            of_others, kept, ..
+        } = &self.gpus[1];
+
+        let on_their_way = of_others.on_their_way(|surface| kept.contains_key(&surface));
+        let due = self.desk.shell.captures_due("DP-1", &on_their_way);
+        let many = due.len();
+
+        for capture in due {
+            capture.was_taken(Duration::ZERO, None);
+        }
+
+        many
+    }
+
+    fn lets_go_of(&mut self, film: &mut Film, frame: &ExtImageCopyCaptureFrameV1) {
+        frame.destroy();
+        self.desk.talk(&mut film.program);
     }
 
     fn is_copied(&self) {
@@ -568,4 +667,216 @@ fn a_commit_that_lays_its_picture_otherwise_is_copied_wholly() {
     two.draws(0..1);
 
     assert_eq!(two.gpus[0].taken(), [WHOLE]);
+}
+
+#[test]
+fn a_window_on_no_screen_of_the_other_card_is_copied_as_long_as_it_is_captured_there() {
+    let mut two = Two::with(false, &["DP-1"]);
+
+    two.puts_the_window_away();
+    two.gpus[0].taken();
+    two.draws(0..10);
+
+    assert_eq!(two.gpus[0].taken(), []);
+    assert_eq!(two.gpus[0].many_parcels(), 0);
+
+    let mut film = two.films_the_window();
+
+    assert!(two.gpus[1].shows_a_copy());
+    assert_eq!(two.gpus[0].taken(), [WHOLE]);
+
+    two.draws(0..10);
+
+    assert!(two.gpus[1].shows_a_copy());
+    assert_eq!(two.gpus[0].taken(), [WHOLE]);
+
+    film.session.destroy();
+    two.desk.talk(&mut film.program);
+    two.turns();
+
+    assert_eq!(two.gpus[0].many_parcels(), 0);
+    assert!(two.gpus[1].kept.is_empty());
+    assert!(two.desk.shell.carries_nothing_over());
+
+    two.draws(0..10);
+
+    assert_eq!(two.gpus[0].taken(), []);
+}
+
+#[test]
+fn a_window_captured_on_a_screen_of_its_own_card_is_not_copied_for_the_other() {
+    let mut two = Two::with(false, &["DP-2"]);
+
+    two.puts_the_window_away();
+    two.films_the_window();
+    two.draws(0..10);
+
+    assert_eq!(two.gpus[0].taken(), []);
+    assert!(two.gpus[1].kept.is_empty());
+}
+
+#[test]
+fn a_picture_of_a_window_waits_for_its_copy_and_then_shows_it() {
+    let mut two = Two::with(false, &["DP-1"]);
+
+    two.puts_the_window_away();
+    two.gpus[0].workshop.is_slow.set(true);
+
+    let mut film = two.films_the_window();
+
+    let frame = two.asks_for_a_picture(&mut film);
+
+    assert_eq!(two.captures_on_the_second(), 0);
+
+    two.is_copied();
+    two.turns();
+
+    assert!(two.gpus[1].shows_a_copy());
+    assert_eq!(two.captures_on_the_second(), 1);
+
+    two.lets_go_of(&mut film, &frame);
+    two.asks_for_a_picture(&mut film);
+
+    assert_eq!(two.captures_on_the_second(), 0);
+
+    two.draws(0..10);
+
+    assert_eq!(two.captures_on_the_second(), 0);
+
+    two.is_copied();
+    two.turns();
+
+    assert_eq!(two.captures_on_the_second(), 1);
+}
+
+#[test]
+fn a_picture_asked_for_by_a_session_that_is_gone_is_still_copied_and_the_copy_let_go_of_after_it() {
+    let mut two = Two::with(false, &["DP-1"]);
+
+    two.puts_the_window_away();
+    two.gpus[0].workshop.is_slow.set(true);
+
+    let mut film = two.films_the_window();
+
+    two.asks_for_a_picture(&mut film);
+    film.session.destroy();
+    two.desk.talk(&mut film.program);
+    two.turns();
+
+    assert_eq!(two.captures_on_the_second(), 0);
+
+    two.is_copied();
+    two.turns();
+
+    assert!(two.gpus[1].shows_a_copy());
+    assert_eq!(two.captures_on_the_second(), 1);
+
+    two.turns();
+
+    assert_eq!(two.gpus[0].many_parcels(), 0);
+    assert!(two.gpus[1].kept.is_empty());
+}
+
+#[test]
+fn a_window_whose_picture_no_card_reads_does_not_hold_its_capture_up() {
+    let mut two = Two::with(false, &["DP-1"]);
+
+    two.gpus[0].reads = false;
+    two.puts_the_window_away();
+    two.draws(0..10);
+
+    let mut film = two.films_the_window();
+
+    two.asks_for_a_picture(&mut film);
+
+    assert!(two.gpus[1].kept.is_empty());
+    assert_eq!(two.captures_on_the_second(), 1);
+}
+
+#[test]
+fn nothing_is_copied_for_a_capture_where_both_cards_read_the_picture_or_there_is_one() {
+    let mut two = Two::with(true, &["DP-1"]);
+
+    two.puts_the_window_away();
+
+    let mut film = two.films_the_window();
+
+    two.asks_for_a_picture(&mut film);
+
+    assert_eq!(two.captures_on_the_second(), 1);
+    assert_eq!(two.gpus[0].taken(), []);
+    assert!(two.desk.shell.carries_nothing_over());
+
+    let mut alone = Two::with(true, &["DP-1"]);
+
+    alone.gpus.truncate(1);
+    alone.puts_the_window_away();
+
+    let mut film = alone.films_the_window();
+
+    alone.asks_for_a_picture(&mut film);
+    alone.draws(0..10);
+
+    assert_eq!(alone.gpus[0].taken(), []);
+    assert!(alone.desk.shell.carries_nothing_over());
+    assert!(
+        alone
+            .desk
+            .shell
+            .captured_on(["DP-1"].into_iter())
+            .is_empty()
+    );
+}
+
+#[test]
+fn the_first_picture_of_a_screen_waits_for_a_window_that_comes_to_it() {
+    let mut two = Two::with(false, &["DP-2"]);
+
+    two.gpus[0].workshop.is_slow.set(true);
+    two.second_shows(&["DP-1"]);
+
+    let mut film = two.films_the_screen();
+
+    two.asks_for_a_picture(&mut film);
+
+    assert_eq!(two.captures_on_the_second(), 0);
+
+    two.is_copied();
+    two.turns();
+
+    assert!(two.gpus[1].shows_a_copy());
+    assert_eq!(two.captures_on_the_second(), 1);
+}
+
+#[test]
+fn a_film_of_a_screen_goes_on_without_a_copy_and_has_another_picture_once_it_is_there() {
+    let mut two = Two::with(false, &["DP-1"]);
+
+    let mut film = two.films_the_screen();
+
+    let first = two.asks_for_a_picture(&mut film);
+
+    assert_eq!(two.captures_on_the_second(), 1);
+
+    two.lets_go_of(&mut film, &first);
+    two.second_shows(&["DP-2"]);
+    two.draws(0..10);
+    two.gpus[0].workshop.is_slow.set(true);
+    two.second_shows(&["DP-1"]);
+
+    let second = two.asks_for_a_picture(&mut film);
+
+    assert!(two.gpus[1].kept.is_empty());
+    assert_eq!(two.captures_on_the_second(), 1);
+
+    two.lets_go_of(&mut film, &second);
+    two.asks_for_a_picture(&mut film);
+
+    assert_eq!(two.captures_on_the_second(), 0);
+
+    two.is_copied();
+    two.turns();
+
+    assert!(two.gpus[1].shows_a_copy());
+    assert_eq!(two.captures_on_the_second(), 1);
 }

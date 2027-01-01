@@ -1703,6 +1703,12 @@ allows no import of any other, and where every card reads it, or the window lies
 - A window that comes to a screen of the other card is copied wholly and appears there once that is done, a beat later as a rule. A window that is
   covered there is copied too, so that it is there when it is uncovered. One that lies on none of those screens any more, or whose screens
   are dark or belong to another console, is not, and its copies are let go of.
+- **What is captured on a screen counts as shown on it**: a window filmed or captured alone, and what the first picture of a screen shows at rest, is
+  copied for the card of that screen as long as the capture waits or the session runs, also where none of its screens shows it. Such a picture
+  waits for the copies that are on their way, and goes on without one that cannot be had. A film of a screen shows what the screen shows, waits
+  for nothing and has another picture once a copy is there. Drawing the capture with the card that reads the window would not do: the memory it goes
+  into is made for one card, and a window and its dialogs may be drawn by several. Programs are told the layouts of one card only, so a
+  capture into memory that the card of the screen cannot draw on fails (`LayoutNotDrawnOn`), before Vulkan is asked about it.
 - A window has five copies at most. When all are still being read, the commit goes on without one, and the other card keeps
   what it showed until one is free.
 - **Where the other card cannot take the memory, or none can be lent, the copy goes through the processor**, as a picture written into

@@ -64,6 +64,7 @@ mod x11;
 mod yuv;
 
 use std::{
+    collections::HashSet,
     fs::File,
     io::Write,
     os::{
@@ -138,8 +139,8 @@ use wayland_protocols::{
 use wayland_server::Display;
 
 use super::{
-    Attached, Buffer, Gpu, Guest, Haste, Look, Piece, Placed, Shell, Shown, Stale, Visitor,
-    Written, buffer::Fence,
+    Attached, Buffer, Capture, Gpu, Guest, Haste, Look, Piece, Placed, Shell, Shown, Stale,
+    Visitor, Written, buffer::Fence,
 };
 
 const PIXEL: [u8; 4] = [1, 2, 3, 4];
@@ -383,6 +384,10 @@ impl Desk {
         desk.shell
             .draws_with(Gpu::new(device, vec![PLAIN]).unwrap(), timelines);
         desk
+    }
+
+    fn captures_due(&mut self, screen: &str) -> Vec<Capture> {
+        self.shell.captures_due(screen, &HashSet::new())
     }
 
     fn enter(&mut self) -> Program {

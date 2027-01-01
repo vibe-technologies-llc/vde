@@ -63,6 +63,14 @@ impl<Of> FromOthers<Of> {
         self.lacking.contains_key(&surface)
     }
 
+    pub fn on_their_way(&self, is_kept: impl Fn(SurfaceId) -> bool) -> HashSet<SurfaceId> {
+        self.lacking
+            .keys()
+            .copied()
+            .filter(|surface| self.wanted.contains(surface) && !is_kept(*surface))
+            .collect()
+    }
+
     pub fn lacks_any(&self) -> bool {
         !self.lacking.is_empty()
     }

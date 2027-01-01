@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::{collections::HashSet, time::Duration};
 
 use vde_color::{Described, Display, Primaries, Signal};
 use vde_core::{DmaBuf, Layout, Point, Rect, Size, Turn};
@@ -39,6 +39,7 @@ use super::{
     leaves::Leave,
     offering::Audience,
     screencopy::{Framed, Older},
+    surface::SurfaceId,
     tally::{Counted, Counts},
 };
 
@@ -52,7 +53,7 @@ pub enum Source {
     Window(WindowId),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub enum Subject {
     AllAsItMoves,
     AllAtRest,
@@ -256,7 +257,11 @@ impl Asks {
 
 impl OlderFilm {
     fn is_on(&self, now: Duration) -> bool {
-        self.pictures >= MORE_THAN_A_PICTURE && now < self.last + UNTIL_A_FILM_IS_OVER
+        self.pictures >= MORE_THAN_A_PICTURE && !self.is_long_ago(now)
+    }
+
+    fn is_long_ago(&self, now: Duration) -> bool {
+        now >= self.last + UNTIL_A_FILM_IS_OVER
     }
 }
 
@@ -560,7 +565,72 @@ impl Shell {
         });
     }
 
-    pub fn captures_due(&mut self, screen: &str) -> Vec<Capture> {
+    pub(super) fn captured_beside_the_screens(&self) -> HashSet<(Subject, String)> {
+        if self.is_locked() {
+            return HashSet::new();
+        }
+
+        let filmed = self
+            .captures
+            .sessions
+            .iter()
+            .filter(|session| !session.awaits_leave && !session.is_of_the_pointer)
+            .filter_map(|session| self.view_of(session.source.as_ref()?));
+        let waiting = self
+            .captures
+            .waiting
+            .iter()
+            .filter(|waiting| !waiting.is_of_the_pointer)
+            .filter_map(|waiting| self.view_waited_for(waiting));
+
+        filmed
+            .chain(waiting)
+            .filter(|view| view.subject != Subject::AllAsItMoves)
+            .map(|view| (view.subject, view.screen))
+            .collect()
+    }
+
+    pub const fn has_another_picture_to_capture(&mut self) {
+        self.captures.version.pictures += 1;
+    }
+
+    fn view_waited_for(&self, waiting: &Waiting) -> Option<View> {
+        let mut view = self.view_for(&waiting.source, waiting.is_of_the_pointer)?;
+
+        if let Some(region) = waiting.region {
+            view.area = region;
+        }
+
+        if view.subject == Subject::AllAsItMoves && self.has_seen_nothing_yet(&waiting.asks) {
+            view.subject = Subject::AllAtRest;
+        }
+
+        Some(view)
+    }
+
+    fn waits_for_a_copy(
+        &self,
+        view: &View,
+        has_the_pointer: bool,
+        on_their_way: &HashSet<SurfaceId>,
+    ) -> bool {
+        if on_their_way.is_empty() || view.subject == Subject::AllAsItMoves {
+            return false;
+        }
+
+        let pointer = self.draws_the_pointer().filter(|_| has_the_pointer);
+
+        self.pictures_in(view.subject, &view.screen)
+            .into_iter()
+            .chain(pointer)
+            .any(|surface| on_their_way.contains(&surface))
+    }
+
+    pub fn captures_due(
+        &mut self,
+        screen: &str,
+        on_their_way: &HashSet<SurfaceId>,
+    ) -> Vec<Capture> {
         if self.is_locked() {
             return Vec::new();
         }
@@ -569,14 +639,10 @@ impl Shell {
         let mut due = Vec::new();
 
         for waiting in std::mem::take(&mut self.captures.waiting) {
-            let Some(mut view) = self.view_for(&waiting.source, waiting.is_of_the_pointer) else {
+            let Some(view) = self.view_waited_for(&waiting) else {
                 waiting.asks.refuse(FailureReason::Stopped);
                 continue;
             };
-
-            if let Some(region) = waiting.region {
-                view.area = region;
-            }
 
             let is_early = waiting.seen.is_some_and(|seen| {
                 if waiting.is_of_the_pointer {
@@ -613,11 +679,12 @@ impl Shell {
                 continue;
             }
 
-            if self.is_the_first_seen_by(&waiting.asks, version, &waiting.colours)
-                && view.subject == Subject::AllAsItMoves
-            {
-                view.subject = Subject::AllAtRest;
+            if self.waits_for_a_copy(&view, waiting.has_the_pointer, on_their_way) {
+                self.captures.waiting.push(waiting);
+                continue;
             }
+
+            self.is_seen_by(&waiting.asks, version, &waiting.colours);
 
             due.push(Capture {
                 view,
@@ -644,51 +711,64 @@ impl Shell {
         }
     }
 
-    fn is_the_first_seen_by(&mut self, asks: &Asks, version: Version, colours: &Display) -> bool {
-        let last = self.now;
-
-        let pictures = match asks {
+    fn has_seen_nothing_yet(&self, asks: &Asks) -> bool {
+        match asks {
             Asks::Session { session, .. } => self
                 .captures
                 .sessions
-                .iter_mut()
-                .find(|known| known.number == *session)
-                .map(|session| {
+                .iter()
+                .any(|known| known.number == *session && known.pictures == 0),
+
+            Asks::Older(older) => older.frame.client().is_some_and(|client| {
+                let known = &self.captures.older;
+                let film = known.iter().find(|film| film.client == client.id());
+
+                film.is_none_or(|film| film.pictures == 0 || film.is_long_ago(self.now))
+            }),
+        }
+    }
+
+    fn is_seen_by(&mut self, asks: &Asks, version: Version, colours: &Display) {
+        let last = self.now;
+
+        match asks {
+            Asks::Session { session, .. } => {
+                let known = &mut self.captures.sessions;
+
+                if let Some(session) = known.iter_mut().find(|known| known.number == *session) {
                     session.seen = Some((version, colours.clone()));
                     session.pictures = session.pictures.saturating_add(1);
-                    session.pictures
-                }),
+                }
+            }
 
-            Asks::Older(older) => older.frame.client().map(|client| {
+            Asks::Older(older) => {
+                let Some(client) = older.frame.client() else {
+                    return;
+                };
                 let known = &mut self.captures.older;
+
                 let film = known.iter_mut().find(|film| film.client == client.id());
 
                 match film {
                     Some(film) => {
-                        film.pictures = if last < film.last + UNTIL_A_FILM_IS_OVER {
-                            film.pictures.saturating_add(1)
-                        } else {
+                        film.pictures = if film.is_long_ago(last) {
                             1
+                        } else {
+                            film.pictures.saturating_add(1)
                         };
                         film.seen = version;
                         film.last = last;
-                        film.pictures
                     }
 
-                    None => {
-                        known.push(OlderFilm {
-                            client: client.id(),
-                            seen: version,
-                            pictures: 1,
-                            last,
-                        });
-                        1
-                    }
+                    None => known.push(OlderFilm {
+                        client: client.id(),
+                        seen: version,
+                        pictures: 1,
+                        last,
+                    }),
                 }
-            }),
-        };
-
-        pictures == Some(1)
+            }
+        }
     }
 
     fn light_of_screen(&self, name: &str) -> ScreenLight {

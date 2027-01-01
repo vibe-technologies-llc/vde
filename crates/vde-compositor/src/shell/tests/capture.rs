@@ -309,7 +309,7 @@ impl Program {
 }
 
 pub fn take_what_is_due(desk: &mut Desk) -> usize {
-    let due = desk.shell.captures_due("DP-1");
+    let due = desk.captures_due("DP-1");
     let count = due.len();
 
     for capture in due {
@@ -413,7 +413,7 @@ fn the_first_picture_shows_what_is_there_at_rest_and_a_film_goes_on_as_it_moves(
         program.opened(&mut desk, 200, 200);
         desk.shell.was_stale(Duration::ZERO);
 
-        let due = desk.shell.captures_due("DP-1");
+        let due = desk.captures_due("DP-1");
 
         assert_eq!(due.len(), 1);
         assert_eq!(due[0].view.subject, subject);
@@ -454,7 +454,7 @@ fn a_window_is_listed_and_captured_alone_wherever_it_lies() {
 
     assert!(other.heard.taken.contains(&Taken::Size(300, 200)));
 
-    let due = desk.shell.captures_due("DP-1");
+    let due = desk.captures_due("DP-1");
 
     assert_eq!(due.len(), 1);
     assert_eq!(desk.shell.placed_of(due[0].view.subject).len(), 1);
@@ -593,7 +593,7 @@ fn an_older_program_is_given_a_turned_screen_the_way_the_screen_itself_lies() {
             frame.copy_with_damage(&program.buffer(width, height));
             desk.talk(&mut program);
 
-            let due = desk.shell.captures_due("DP-1");
+            let due = desk.captures_due("DP-1");
 
             assert_eq!(due.len(), 1, "{turn:?}");
             assert_eq!(due[0].size(), Size { width, height }, "{turn:?}");
@@ -781,7 +781,7 @@ fn formats_offered_include_ten_bit_and_offer_half_floats_only_with_film_colours(
 
     desk.talk(&mut plain);
 
-    let due = desk.shell.captures_due("DP-1");
+    let due = desk.captures_due("DP-1");
 
     assert_eq!(due.len(), 1);
     assert_eq!(due[0].colours, Panel::SRGB);
@@ -1069,7 +1069,7 @@ fn colours_asked_for_reach_the_capture_for_frames_captured_after_set() {
     colour.set(Curve::Pq, Corners::Bt2020, 203, 1000);
     desk.talk(&mut helper);
 
-    let due = desk.shell.captures_due("DP-1");
+    let due = desk.captures_due("DP-1");
 
     assert_eq!(due.len(), 1);
     assert_eq!(due[0].colours, Panel::SRGB);
@@ -1087,7 +1087,7 @@ fn colours_asked_for_reach_the_capture_for_frames_captured_after_set() {
 
     desk.talk(&mut helper);
 
-    let due = desk.shell.captures_due("DP-1");
+    let due = desk.captures_due("DP-1");
 
     assert_eq!(due.len(), 1);
     assert_eq!(due[0].colours, Panel::pq(Primaries::BT2020, 203.0, 1000.0));
@@ -1105,7 +1105,7 @@ fn colours_asked_for_reach_the_capture_for_frames_captured_after_set() {
 
     desk.talk(&mut helper);
 
-    let due = desk.shell.captures_due("DP-1");
+    let due = desk.captures_due("DP-1");
 
     assert_eq!(due.len(), 1);
     assert_eq!(due[0].colours, Panel::srgb(Primaries::DISPLAY_P3));
@@ -1125,7 +1125,7 @@ fn colours_asked_for_reach_the_capture_for_frames_captured_after_set() {
 
     desk.talk(&mut helper);
 
-    let due = desk.shell.captures_due("DP-1");
+    let due = desk.captures_due("DP-1");
 
     assert_eq!(due.len(), 1);
     assert_eq!(due[0].colours, Panel::linear(Primaries::BT2020));
@@ -1349,7 +1349,7 @@ mod drawn {
             desk.shell.is_stale = true;
             desk.shell.was_stale(Duration::ZERO);
 
-            let due = desk.shell.captures_due("DP-1");
+            let due = desk.captures_due("DP-1");
 
             assert_eq!(due.len(), 1);
 
@@ -1547,7 +1547,7 @@ mod drawn {
             desk.shell.is_stale = true;
             desk.shell.was_stale(Duration::ZERO);
 
-            let due = desk.shell.captures_due("DP-1");
+            let due = desk.captures_due("DP-1");
 
             assert_eq!(due.len(), 3);
 
@@ -1768,7 +1768,7 @@ mod drawn {
         renderer: &Renderer,
         upright: Size,
     ) {
-        let due = desk.shell.captures_due("DP-1");
+        let due = desk.captures_due("DP-1");
 
         assert_eq!(due.len(), 1);
 

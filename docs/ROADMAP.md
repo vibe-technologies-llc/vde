@@ -56,7 +56,8 @@ the settings say so. For one in a sandbox it is a wall.
 - [M] A window drawn by one GPU seen on the screens of another with two real cards, AMD with Intel and NVIDIA beside either: that each takes the
   copies the other lends in rows or they go through the processor, in which layouts, how long a copy of a whole screen takes, and that nothing tears.
 - [S] A program whose window lies on a screen of another card told that card's layouts by its surface feedback, which spares the copy.
-- [S] A window drawn by one GPU filmed or captured alone on another card's screen while none of that card's screens shows it.
+- [S] A program that films a screen of another card than the one programs draw with told the device and layouts of that card by its session, as its pictures
+  fail where that card cannot draw on the memory it brings.
 - [S] Touchpads, touchscreens and pointers that are quicker with haste felt on real hardware, and their numbers set by it.
 - [S] Drawing tablets and pen displays of Wacom, Huion and XP-Pen tried on real hardware: tilt, rotation, the airbrush, pads with their rings,
   strips, dials and the lamps of their modes, and how long a stroke takes to be seen.

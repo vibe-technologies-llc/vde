@@ -43,6 +43,11 @@ pub enum Error {
         "the graphics card cannot read a picture of {format:#010x} laid out as {modifier:#018x}"
     )]
     LayoutNotRead { format: u32, modifier: u64 },
+    #[error(
+        "the graphics card cannot draw into a picture of {format:#010x} laid out as \
+         {modifier:#018x}"
+    )]
+    LayoutNotDrawnOn { format: u32, modifier: u64 },
     #[error("a copy that goes through the processor lends no memory")]
     CopyLendsNothing,
     #[error(transparent)]

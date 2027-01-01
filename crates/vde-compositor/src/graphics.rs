@@ -277,12 +277,15 @@ impl Party for Graphics {
 
     fn looks_across(&mut self, shell: &Shell) -> Vec<(SurfaceId, Rc<Attached>)> {
         let shown = if self.has_any_from_others() {
-            shell.shown_on(
+            let lit = || {
                 self.monitors
                     .iter()
                     .filter(|monitor| self.is_ours && !self.darkened.contains(monitor.name()))
-                    .map(|monitor| monitor.stage.of.as_str()),
-            )
+            };
+            let mut shown = shell.shown_on(lit().map(|monitor| monitor.stage.of.as_str()));
+
+            shown.extend(shell.captured_on(lit().map(Monitor::name)));
+            shown
         } else {
             HashSet::new()
         };
@@ -297,8 +300,11 @@ impl Party for Graphics {
         self.parcels.keeps_only(surfaces);
     }
 
-    fn takes_what_came_over(&mut self) {
-        for (surface, coming) in self.from_others.arrived() {
+    fn takes_what_came_over(&mut self) -> bool {
+        let arrived = self.from_others.arrived();
+        let has_come = !arrived.is_empty();
+
+        for (surface, coming) in arrived {
             let given = (&coming.attached, Some(&coming.copy));
             let taken = self.keep(surface, given, &Rows::ALL);
 
@@ -308,6 +314,8 @@ impl Party for Graphics {
                 monitor.has_changed_only_in(surface);
             }
         }
+
+        has_come
     }
 
     fn goes_without(&mut self, surface: SurfaceId, copying: Option<&Error>) {
@@ -947,7 +955,11 @@ impl Graphics {
             shell.the_pointer_looks(monitor.name(), look);
         }
 
-        for capture in shell.captures_due(monitor.name()) {
+        let on_their_way = self
+            .from_others
+            .on_their_way(|surface| self.kept.contains_key(&surface));
+
+        for capture in shell.captures_due(monitor.name(), &on_their_way) {
             let pointed = self
                 .pointed_on(monitor, shell, now)
                 .filter(|_| capture.has_the_pointer);

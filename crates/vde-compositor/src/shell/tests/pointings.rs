@@ -125,7 +125,7 @@ fn a_picture_of_the_pointer_waits_for_it_and_for_another_look() {
 
     desk.talk(&mut program);
 
-    let due = desk.shell.captures_due("DP-1");
+    let due = desk.captures_due("DP-1");
 
     assert_eq!(due.len(), 1);
     assert_eq!(due[0].view.subject, Subject::Pointer);

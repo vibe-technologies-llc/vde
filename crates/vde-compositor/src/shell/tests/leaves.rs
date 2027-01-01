@@ -349,12 +349,12 @@ fn nothing_of_the_windows_is_captured_while_the_session_is_locked() {
 
     desk.shell.ask_to_lock();
 
-    assert_eq!(desk.shell.captures_due("DP-1").len(), 0);
+    assert_eq!(desk.captures_due("DP-1").len(), 0);
     assert_eq!(desk.shell.placed_of(Subject::AllAtRest), []);
 
     locker.unlock(&mut desk);
 
-    assert_eq!(desk.shell.captures_due("DP-1").len(), 2);
+    assert_eq!(desk.captures_due("DP-1").len(), 2);
 }
 
 #[test]

@@ -49,7 +49,7 @@ pub trait Party {
 
     fn keeps_parcels_only_of(&mut self, surfaces: &HashSet<SurfaceId>);
 
-    fn takes_what_came_over(&mut self);
+    fn takes_what_came_over(&mut self) -> bool;
 
     fn goes_without(&mut self, surface: SurfaceId, copying: Option<&Error>);
 }
@@ -105,16 +105,31 @@ pub fn carry_over<Of: Party>(graphics: &mut [Of], shell: &mut Shell) {
 }
 
 pub fn look_across<Of: Party>(graphics: &mut [Of], shell: &mut Shell) {
+    let mut has_come = false;
+
     for graphics in &mut *graphics {
-        graphics.takes_what_came_over();
+        has_come |= graphics.takes_what_came_over();
+    }
+
+    if has_come {
+        shell.has_another_picture_to_capture();
     }
 
     let may_have_to = graphics.iter().any(Of::has_any_from_others) || !shell.carries_nothing_over();
 
-    if !may_have_to
-        || !graphics
-            .iter()
-            .any(|graphics| graphics.of_others().has_to_look())
+    if !may_have_to {
+        return;
+    }
+
+    if shell.is_captured_otherwise() {
+        for graphics in &mut *graphics {
+            graphics.of_others_mut().looks_again();
+        }
+    }
+
+    if !graphics
+        .iter()
+        .any(|graphics| graphics.of_others().has_to_look())
     {
         return;
     }
