@@ -18,7 +18,7 @@ use evdev::{AbsoluteAxisCode, KeyCode, PropType, RelativeAxisCode};
 pub use crate::{
     device::{Device, Drives, Gesture, Input, Lights, Manners, PlaceInAWindow, ScreenWindow},
     error::{Error, Result},
-    keys::{Change, Keys, Modifiers},
+    keys::{Change, KEY_LENT_TO_A_LETTER, Keys, Modifiers, layout_of_one_letter, letter_of},
     motion::{Manner, Pace},
     pad::Pad,
     shortcut::{Chords, Command, Knob, Numbered, Shortcuts},

@@ -1,6 +1,6 @@
 use std::{mem, os::fd::AsFd, time::Duration};
 
-use vde_input::{Drives, Touch};
+use vde_input::{Drives, Touch, letter_of};
 use vde_protocol::server::vde_remote_v1::{self, VdeRemoteV1};
 use wayland_server::{Client, DataInit, Dispatch, DisplayHandle, backend::ClientId};
 
@@ -450,14 +450,34 @@ impl Shell {
             return;
         }
 
-        if let Some((code, with)) = self.how_a_symbol_is_typed(keysym) {
-            let down = Down {
-                code,
-                symbol: Some(keysym),
-                with,
-            };
+        let Some((code, with)) = self.how_a_symbol_is_typed(keysym) else {
+            self.write_a_symbol_from_afar(raw, keysym);
+            return;
+        };
 
-            self.hold_a_key_from_afar(raw, down);
+        let down = Down {
+            code,
+            symbol: Some(keysym),
+            with,
+        };
+
+        self.hold_a_key_from_afar(raw, down);
+    }
+
+    fn write_a_symbol_from_afar(&mut self, raw: &VdeRemoteV1, keysym: u32) {
+        let Some(letter) = letter_of(keysym) else {
+            return;
+        };
+        let Some(time) = self.reach_from_afar(raw, KEYBOARD) else {
+            return;
+        };
+
+        if self.is_a_secret_typed() || self.writes(&letter.to_string()) {
+            return;
+        }
+
+        if let Some(typed_into) = self.typed_into() {
+            self.types_by_a_lent_key(letter, typed_into, time);
         }
     }
 

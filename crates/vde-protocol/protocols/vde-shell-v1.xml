@@ -769,7 +769,8 @@
     </request>
     <request name="symbol">
       <description summary="presses or lets go of the key that types a symbol in the layout in use">
-        Shift and the third level are held for it where the layout needs them. A symbol that no key types is ignored.
+        Shift and the third level are held for it where the layout needs them. A letter that no key types is written into
+        the text field that has the keys, and typed by a key lent to it where there is none.
       </description>
       <arg name="keysym" type="uint"/>
       <arg name="is_pressed" type="uint"/>

@@ -9,7 +9,7 @@ use std::{
 };
 
 use rustix::fs::{FileType, fstat};
-use vde_input::Modifiers;
+use vde_input::{KEY_LENT_TO_A_LETTER, Modifiers, layout_of_one_letter};
 use wayland_protocols_misc::{
     zwp_input_method_v2::server::zwp_input_method_v2::ZwpInputMethodV2,
     zwp_virtual_keyboard_v1::server::{
@@ -56,7 +56,7 @@ struct Virtual {
 #[derive(Debug)]
 struct Lent {
     keyboard: WlKeyboard,
-    to: ZwpVirtualKeyboardV1,
+    to: Option<ZwpVirtualKeyboardV1>,
     layout: Option<Rc<Layout>>,
 }
 
@@ -67,6 +67,15 @@ pub struct Typed {
 }
 
 impl Layout {
+    fn of(letter: char) -> Result<Self, Unread> {
+        let text = layout_of_one_letter(letter).into_bytes();
+
+        Ok(Self {
+            memory: sealed(&text).map_err(|source| Unread::Kept { source })?,
+            text,
+        })
+    }
+
     fn read(memory: OwnedFd, size: u32) -> Result<Self, Unread> {
         const LARGEST: u32 = 1 << 20;
 
@@ -151,7 +160,10 @@ impl Shell {
                 }
             }
 
-            if tells_anyway || has_another_layout || before.is_none_or(|lent| lent.to != *to) {
+            if tells_anyway
+                || has_another_layout
+                || before.is_none_or(|lent| lent.to.as_ref() != Some(to))
+            {
                 keyboard.modifiers(
                     serial,
                     modifiers.pressed,
@@ -163,9 +175,48 @@ impl Shell {
 
             self.typed.lent.push(Lent {
                 keyboard,
-                to: to.clone(),
+                to: Some(to.clone()),
                 layout: layout.clone(),
             });
+        }
+    }
+
+    pub(super) fn types_by_a_lent_key(&mut self, letter: char, on: SurfaceId, time: u32) {
+        let layout = match Layout::of(letter) {
+            Ok(layout) => Rc::new(layout),
+
+            Err(error) => {
+                tracing::warn!(
+                    error = &error as &dyn std::error::Error,
+                    "a letter no key types is not typed"
+                );
+                return;
+            }
+        };
+        let Some(surface) = self.surfaces.get(&on) else {
+            return;
+        };
+
+        let keyboards: Vec<WlKeyboard> = self.keyboards_of(&surface.raw).cloned().collect();
+        let serial = self.next_serial();
+
+        for keyboard in keyboards {
+            keyboard.keymap(
+                KeymapFormat::XkbV1,
+                layout.memory.as_fd(),
+                layout.text.len() as u32 + 1,
+            );
+            keyboard.modifiers(serial, 0, 0, 0, 0);
+            self.typed.lent.retain(|lent| lent.keyboard != keyboard);
+            self.typed.lent.push(Lent {
+                keyboard,
+                to: None,
+                layout: Some(Rc::clone(&layout)),
+            });
+        }
+
+        for is_pressed in [true, false] {
+            self.send_a_virtual_key(on, time, KEY_LENT_TO_A_LETTER.into(), is_pressed);
         }
     }
 
@@ -329,7 +380,12 @@ impl Shell {
         let modifiers = self.seat.held_modifiers();
 
         if held_something {
-            for lent in self.typed.lent.iter().filter(|lent| lent.to == *raw) {
+            for lent in self
+                .typed
+                .lent
+                .iter()
+                .filter(|lent| lent.to.as_ref() == Some(raw))
+            {
                 lent.keyboard.modifiers(
                     serial,
                     modifiers.pressed,

@@ -19,6 +19,7 @@ use super::{
     parts::{PART, overlay},
     touching::Touched,
     watcher::watching,
+    writing::keymap_of,
 };
 use crate::shell::toplevels::identifier_of;
 
@@ -254,7 +255,6 @@ fn a_symbol_is_typed_with_shift_held_for_it_and_let_go_of_with_it() {
         remote.symbol(SMALL_A, 0);
         remote.symbol(LARGE_A, 1);
         remote.symbol(LARGE_A, 0);
-        remote.symbol(0x0100_1234, 1);
     });
 
     assert_eq!(
@@ -267,6 +267,75 @@ fn a_symbol_is_typed_with_shift_held_for_it_and_let_go_of_with_it() {
             (A, false),
             (SHIFT, false),
         ]
+    );
+}
+
+#[test]
+fn a_letter_no_key_types_reaches_a_program_without_a_text_field_by_a_key_lent_to_it() {
+    const LENT: u32 = 183;
+
+    let mut desk = Desk::new();
+
+    let mut window = Seen::window(&mut desk);
+    let mut helper = Helper::allowed(&mut desk, KEYBOARD);
+    let own = keymap_of(&window.program);
+
+    helper.does(&mut desk, |remote| {
+        remote.symbol(0x0100_20ac, 1);
+        remote.symbol(0x0100_20ac, 0);
+    });
+
+    assert_eq!(window.keys(&mut desk), [(LENT, true), (LENT, false)]);
+    assert!(keymap_of(&window.program).contains("U20AC"));
+
+    helper.does(&mut desk, |remote| {
+        remote.key(A, 1);
+        remote.key(A, 0);
+    });
+
+    assert_eq!(window.keys(&mut desk), LET_GO);
+    assert_eq!(keymap_of(&window.program), own);
+
+    helper.does(&mut desk, |remote| {
+        remote.symbol(0x0100_20ac, 1);
+    });
+    window.forget(&mut desk);
+    desk.hear(Input::Key {
+        code: A as u16,
+        is_pressed: true,
+    });
+
+    assert_eq!(window.keys(&mut desk), [(A, true)]);
+    assert_eq!(keymap_of(&window.program), own);
+}
+
+#[test]
+fn a_symbol_that_is_no_letter_or_meets_a_question_is_dropped() {
+    let mut desk = Desk::new();
+
+    let mut window = Seen::window(&mut desk);
+    let mut helper = Helper::allowed(&mut desk, KEYBOARD);
+    let mut pointing = Helper::allowed(&mut desk, POINTER);
+
+    helper.does(&mut desk, |remote| remote.symbol(0xfe50, 1));
+    pointing.does(&mut desk, |remote| remote.symbol(0x0100_20ac, 1));
+
+    assert_eq!(window.keys(&mut desk), []);
+
+    let mut consent = asks_a_question(&mut desk, Marked::Asks);
+
+    window.forget(&mut desk);
+    consent.heard.typed.clear();
+    helper.does(&mut desk, |remote| remote.symbol(0x0100_20ac, 1));
+    desk.talk(&mut consent);
+
+    assert_eq!(window.keys(&mut desk), []);
+    assert!(
+        consent
+            .heard
+            .typed
+            .iter()
+            .all(|typed| !matches!(typed, Typed::Key { .. }))
     );
 }
 

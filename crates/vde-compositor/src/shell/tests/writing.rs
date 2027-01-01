@@ -40,7 +40,7 @@ use super::{
     BUTTON, Desk, Guest, Heard, LEFT, LETTER, MENU, Pane, Program, SHIFT, Typed,
     launcher::{launcher_by, typed},
     locking::Locker,
-    parts::overlay,
+    parts::{PART, overlay},
     screen,
 };
 
@@ -394,6 +394,47 @@ fn drawn(desk: &mut Desk) {
 
 const fn caret() -> Rect {
     Rect::new(10, 20, 2, 16)
+}
+
+#[test]
+fn a_letter_no_key_types_is_written_from_afar_into_the_text_field_and_never_into_a_secret_one() {
+    const EURO: u32 = 0x0100_20ac;
+
+    let mut desk = Desk::new();
+
+    let mut app = App::enters(&mut desk);
+    let mut helper = desk.let_in(PART);
+
+    let remote = helper
+        .global::<VdeShellV1>()
+        .get_remote(1, &helper.handle, ());
+
+    app.writes(&mut desk, caret());
+    desk.talk(&mut helper);
+    app.heard(&mut desk);
+    app.typed(&mut desk);
+    remote.symbol(EURO, 1);
+    remote.symbol(EURO, 0);
+    desk.talk(&mut helper);
+
+    assert_eq!(
+        app.heard(&mut desk),
+        [
+            Field::Committed(Some("\u{20ac}".to_owned())),
+            Field::Done(1)
+        ]
+    );
+    assert_eq!(keys_of(&app.typed(&mut desk)), []);
+
+    app.field
+        .set_content_type(ContentHint::None, ContentPurpose::Password);
+    app.field.commit();
+    desk.talk(&mut app.program);
+    remote.symbol(EURO, 1);
+    desk.talk(&mut helper);
+
+    assert_eq!(app.heard(&mut desk), []);
+    assert_eq!(keys_of(&app.typed(&mut desk)), []);
 }
 
 #[test]

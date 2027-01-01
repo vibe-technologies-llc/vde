@@ -1047,7 +1047,9 @@ session or a question of the desktop, no key reaches a password field, the perso
 is held from afar is let go of when any of that begins. The panel shows it, and a click there or Super+Escape ends it.
 A finger from afar goes the way of one on a screen here: it is a finger to a program that knows them and the pointer to
 one that does not, and the seat offers touch while somebody may use it, even where no screen here can be touched. It is
-cancelled rather than lifted where the gates close, so that nothing is tapped by that.
+cancelled rather than lifted where the gates close, so that nothing is tapped by that. A letter that no key of the layout
+types is written into the text field that has the keys, as an input method writes. Where there is none, as with programs
+for X11, the window is lent a layout of one key that types it, and has the person's own again with the next real key.
 
 **The pointer and the keys go to another computer by the InputCapture portal**, for Deskflow and Input Leap, once the
 person said yes to the program. The compositor keeps the barriers and decides alone (`shell/elsewhere.rs`,

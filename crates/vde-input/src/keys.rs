@@ -11,6 +11,8 @@ use vde_core::{Key, Media};
 
 use crate::device::Lights;
 
+pub const KEY_LENT_TO_A_LETTER: u16 = 183;
+
 const ENGLISH: Group<'static> = Group {
     layout: "us",
     variant: "",
@@ -299,6 +301,28 @@ const fn named(key: Key) -> Option<KeyCode> {
     })
 }
 
+pub fn letter_of(keysym: u32) -> Option<char> {
+    kbvm::Keysym(keysym)
+        .char()
+        .filter(|letter| !letter.is_control())
+}
+
+pub fn layout_of_one_letter(letter: char) -> String {
+    const NUMBERED_PAST_EVDEV: u16 = 8;
+
+    let key = KEY_LENT_TO_A_LETTER + NUMBERED_PAST_EVDEV;
+    let letter = u32::from(letter);
+
+    format!(
+        "xkb_keymap {{\n\
+         xkb_keycodes {{ minimum = 8; maximum = 255; <LENT> = {key}; }};\n\
+         xkb_types {{ include \"complete\" }};\n\
+         xkb_compatibility {{ include \"complete\" }};\n\
+         xkb_symbols {{ key <LENT> {{ [ U{letter:04X} ] }}; }};\n\
+         }};\n"
+    )
+}
+
 fn made(
     context: &Context,
     groups: Option<&[Group<'_>]>,
@@ -324,7 +348,14 @@ fn made(
 
 #[cfg(test)]
 mod tests {
-    use super::{Change, Keys, Lights, Modifiers};
+    use kbvm::{
+        GroupIndex, Keycode, ModifierMask,
+        xkb::{Context, diagnostic::Diagnostic},
+    };
+
+    use super::{
+        Change, KEY_LENT_TO_A_LETTER, Keys, Lights, Modifiers, layout_of_one_letter, letter_of,
+    };
 
     const A: u16 = 30;
     const SHIFT: u16 = 42;
@@ -333,6 +364,41 @@ mod tests {
 
     fn keys(layout: &str) -> Keys {
         Keys::of(Some(layout), "", &[])
+    }
+
+    #[test]
+    fn a_symbol_is_a_letter_however_it_is_numbered_and_no_key_of_control_is_one() {
+        assert_eq!(letter_of(0x61), Some('a'));
+        assert_eq!(letter_of(0xfc), Some('\u{fc}'));
+        assert_eq!(letter_of(0x6c1), Some('\u{430}'));
+        assert_eq!(letter_of(0x0100_20ac), Some('\u{20ac}'));
+        assert_eq!(letter_of(0xff0d), None);
+        assert_eq!(letter_of(0xffe1), None);
+        assert_eq!(letter_of(0), None);
+    }
+
+    #[test]
+    fn a_layout_of_one_letter_is_understood_and_types_it_with_the_lent_key() {
+        for letter in ['\u{fc}', '\u{430}', '\u{1f600}'] {
+            let mut faults: Vec<Diagnostic> = Vec::new();
+
+            let keymap = Context::default()
+                .keymap_from_bytes(&mut faults, None, layout_of_one_letter(letter))
+                .unwrap();
+            let typed: Vec<Option<char>> = keymap
+                .to_builder()
+                .build_lookup_table()
+                .lookup(
+                    GroupIndex::ZERO,
+                    ModifierMask::default(),
+                    Keycode::from_evdev(KEY_LENT_TO_A_LETTER.into()),
+                )
+                .into_iter()
+                .map(|symbol| symbol.char())
+                .collect();
+
+            assert_eq!(typed, [Some(letter)]);
+        }
     }
 
     #[test]
