@@ -243,8 +243,6 @@ the settings say so. For one in a sandbox it is a wall.
 - [S] What the kernel says on the console is still seen between the login screen and the desktop where the machine lets it speak there. Keeping it off takes
   `KD_GRAPHICS`, which is an `ioctl` that only `vde-vk` may make and that somebody has to take back after a crash.
 - [S] The handover between the login screen and the desktop watched on a real machine: that neither text nor cursor is seen, with `quiet` and without.
-- [S] A screen reader at the login screen heard on a real machine with Orca: that `vde-greeter` gets its sound and its accessibility
-  bus there, and that what Orca says of the screen is enough to log in by.
 - [S] Orca's own keys do not work at the login screen, where no key is told to anyone, and a missing Orca is only written there, which
   nobody hears.
 
@@ -274,7 +272,9 @@ the settings say so. For one in a sandbox it is a wall.
   server for v4. A server goes by the numbers of who asks (`AUTH_SYS`), so what may not be written has to be said plainly.
 - [S] `vde-files`: a folder of a share of the network is not watched for what somebody else changes there, as that of another computer over
   SSH now is.
-- [S] Screen readers: tried with Orca itself. What `vde-aloud` says was only read by a stand-in in the tests.
+- [S] Screen readers: the editor, the settings below their list, questions and the overview tried with Orca itself, as the login screen, the start
+  menu, Files, the window switcher, the clipboard and the lock were. Places in the list of Settings and of Files are told as buttons rather
+  than as places of a list, and the page one opens is not named.
 - [S] Screen readers: Orca is told the keys of a password that nothing says is one, such as at the prompt of a terminal, in a program of X11
   or in one that does not tell its field over `text-input`.
 - [S] Screen readers: `org.freedesktop.a11y.PointerLocator` is not offered, so Orca does not read what the pointer is on.
