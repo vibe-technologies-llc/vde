@@ -3329,6 +3329,7 @@ dependencies = [
 name = "vde-helper"
 version = "0.1.0"
 dependencies = [
+ "rustix",
  "thiserror 2.0.28",
  "vde-core",
  "vde-password",

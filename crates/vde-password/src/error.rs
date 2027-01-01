@@ -41,6 +41,26 @@ pub enum Error {
     },
     #[error("{name} cannot be logged in by themselves")]
     MayNotLogInByThemselves { name: String },
+    #[error("the security keys that open the lock cannot be read")]
+    KeysNotRead {
+        #[source]
+        source: io::Error,
+    },
+    #[error("others than the administrator may write which security keys open the lock")]
+    KeysNotTrusted,
+    #[error("the security keys that open the lock were not written down")]
+    KeysNotKept {
+        #[source]
+        source: io::Error,
+    },
+    #[error("what was told of a security key is not whole")]
+    BrokenKey,
+    #[error("no more than {most} security keys are kept for one person")]
+    TooManyKeys { most: usize },
+    #[error("that security key is kept already")]
+    KeyKeptAlready,
+    #[error("no security key of that name is kept")]
+    NoSuchKey,
     #[error("the administrator has said how polkit's questions are answered")]
     PamSetByTheAdministrator,
     #[error("PAM's module for fingers, or a stack for polkit to keep to, is not here")]

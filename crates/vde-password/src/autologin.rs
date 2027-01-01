@@ -1,21 +1,14 @@
-use std::{
-    fs::{self, File},
-    io::{self, Read},
-    path::Path,
-};
-
-use rustix::fs::{FileType, Mode, OFlags, Stat, fstat, open, stat};
+use std::{fs, io, path::Path};
 
 use crate::{
     directory::is_a_name,
     error::{Error, Result},
     people::Person,
-    written,
+    written::{self, Unread},
 };
 
 const KEPT_AT: &str = "/etc/vde/autologin";
 const ROOT: u32 = 0;
-const WRITABLE_BY_OTHERS: u32 = 0o022;
 
 pub fn who_logs_in_by_themselves() -> Result<Option<String>> {
     named_at(Path::new(KEPT_AT), ROOT)
@@ -32,39 +25,17 @@ pub fn may_log_in_by_themselves(person: &Person) -> bool {
 fn named_at(path: &Path, owner: u32) -> Result<Option<String>> {
     const LONGEST: u64 = 512;
 
-    let not_read = |source| Error::AutologinNotRead { source };
-    let file = match open(
-        path,
-        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::NOCTTY | OFlags::CLOEXEC,
-        Mode::empty(),
-    ) {
-        Ok(file) => File::from(file),
-        Err(rustix::io::Errno::NOENT) => return Ok(None),
-        Err(errno) => return Err(not_read(errno.into())),
-    };
+    let said =
+        written::of_the_owner_alone(path, owner, LONGEST).map_err(|unread| match unread {
+            Unread::Failed(source) => Error::AutologinNotRead { source },
+            Unread::NotTrusted => Error::AutologinNotTrusted,
+        })?;
 
-    let held = fstat(&file).map_err(|errno| not_read(errno.into()))?;
-    let folder = path.parent().unwrap_or(Path::new("/"));
-    let around = stat(folder).map_err(|errno| not_read(errno.into()))?;
-    let is_a_file = FileType::from_raw_mode(held.st_mode) == FileType::RegularFile;
+    Ok(said.and_then(|said| {
+        let name = said.strip_suffix('\n').unwrap_or(&said);
 
-    if !is_a_file || [held, around].iter().any(|held| !is_only_of(held, owner)) {
-        return Err(Error::AutologinNotTrusted);
-    }
-
-    let mut said = String::new();
-
-    file.take(LONGEST)
-        .read_to_string(&mut said)
-        .map_err(not_read)?;
-
-    let name = said.strip_suffix('\n').unwrap_or(&said);
-
-    Ok(is_a_name(name).then(|| name.to_owned()))
-}
-
-fn is_only_of(held: &Stat, owner: u32) -> bool {
-    held.st_uid == owner && held.st_mode & WRITABLE_BY_OTHERS == 0
+        is_a_name(name).then(|| name.to_owned())
+    }))
 }
 
 fn written_at(path: &Path, person: Option<&Person>) -> Result<()> {

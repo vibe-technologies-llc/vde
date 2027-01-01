@@ -1,5 +1,6 @@
 mod finger;
 mod login;
+mod security_key;
 
 use std::{env, io, process::ExitCode};
 
@@ -29,9 +30,16 @@ fn main() -> ExitCode {
             return vde_core::outcome("vde-helper", finger::for_polkit(said.as_deref()));
         }
 
+        "security-key" => {
+            let rest: Vec<String> = env::args().skip(2).collect();
+
+            return vde_core::outcome("vde-helper", security_key::changed(&rest));
+        }
+
         _ => {
             eprintln!(
-                "vde-helper: it helps with files, shares, the system, who logs in or a finger"
+                "vde-helper: it helps with files, shares, the system, who logs in, a finger or a \
+                 security key"
             );
             return ExitCode::FAILURE;
         }

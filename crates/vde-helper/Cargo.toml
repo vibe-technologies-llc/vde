@@ -10,5 +10,8 @@ vde-core.workspace = true
 vde-password.workspace = true
 vde-work.workspace = true
 
+[dev-dependencies]
+rustix.workspace = true
+
 [lints]
 workspace = true

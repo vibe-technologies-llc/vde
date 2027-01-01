@@ -73,6 +73,24 @@
     <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/vde/vde-helper</annotate>
     <annotate key="org.freedesktop.policykit.exec.argv1">finger</annotate>
   </action>
+  <action id="vde.helper.security-key">
+    <description>Choose which security keys open the lock</description>
+    <description xml:lang="ar">اختيار مفاتيح الأمان التي تفتح قفل الشاشة</description>
+    <description xml:lang="de">Festlegen, welche Sicherheitsschlüssel den Sperrbildschirm öffnen</description>
+    <description xml:lang="pl">Wybór kluczy zabezpieczeń, które otwierają ekran blokady</description>
+    <message>A password is needed to change which security keys open the lock</message>
+    <message xml:lang="ar">تلزم كلمة المرور لتغيير مفاتيح الأمان التي تفتح قفل الشاشة</message>
+    <message xml:lang="de">Um zu ändern, welche Sicherheitsschlüssel den Sperrbildschirm öffnen, ist ein Passwort nötig</message>
+    <message xml:lang="pl">Do zmiany kluczy otwierających ekran blokady potrzebne jest hasło</message>
+    <icon_name>dialog-password</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/vde/vde-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">security-key</annotate>
+  </action>
   <action id="vde.helper.shares">
     <description>Open and leave shares of the network</description>
     <description xml:lang="ar">فتح المجلدات المشتركة على الشبكة ومغادرتها</description>

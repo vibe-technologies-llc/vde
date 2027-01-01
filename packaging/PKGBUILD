@@ -14,7 +14,7 @@ optdepends=(
   'sound-theme-freedesktop: sounds of notifications'
   'networkmanager: networks'
   'bluez: Bluetooth'
-  'polkit: folders of the system and shares'
+  'polkit: folders of the system, shares and the security keys of the lock'
   'fprintd: the lock and questions for the password answered with a finger'
   'udisks2: drives'
   'openssh: folders of other computers in Files'

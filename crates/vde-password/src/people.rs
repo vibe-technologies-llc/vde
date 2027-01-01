@@ -81,6 +81,17 @@ pub fn person_named(name: &str) -> Result<Option<Person>> {
         .cloned())
 }
 
+pub fn person_numbered(number: u32) -> Result<Option<Person>> {
+    if let Some(known) = People::here()?.numbered(number) {
+        return Ok(Some(known.clone()));
+    }
+
+    Ok(Directory::found()?
+        .all_known(&[&number.to_string()], PATIENCE)?
+        .numbered(number)
+        .cloned())
+}
+
 pub fn picture_of(name: &str) -> Option<PathBuf> {
     const PICTURES: &str = "/var/lib/AccountsService/icons";
 

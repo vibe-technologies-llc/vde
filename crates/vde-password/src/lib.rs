@@ -3,6 +3,7 @@ mod change;
 mod checker;
 mod directory;
 mod error;
+mod keys;
 mod pam;
 mod people;
 mod written;
@@ -15,6 +16,7 @@ pub use crate::{
     checker::{Checker, Standing, waits_after},
     directory::{Directory, is_a_name, may_hold_others},
     error::{Error, Result},
+    keys::{MOST_KEYS, SecurityKey, SecurityKeys, hex, unhex},
     pam::{FingerForPolkit, Pam},
-    people::{People, Person, administrators, person_named, picture_of},
+    people::{People, Person, administrators, person_named, person_numbered, picture_of},
 };
