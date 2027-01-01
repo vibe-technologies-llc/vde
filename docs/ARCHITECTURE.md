@@ -1008,6 +1008,15 @@ there is a change to see, no sooner than the other wants one, and a still screen
 are shared memory, read and written as a file, which needs no `unsafe`. What is filmed is told to the panel, where a click
 ends it.
 
+**Control from afar is worked by the compositor and parsed outside it.** A program asks `vde-portal` for it by the
+RemoteDesktop portal, and one question of `vde-consent` asks about the screen and the control together. What the program
+then says, over D-Bus or `ei`, is read by the portal, which speaks the server side of `ei` itself: `reis` reads a socket
+without end and keeps every file and byte it is sent, and nothing outside it can bound that. A thread for each session
+hands the compositor plain requests (`vde_remote_v1`), the next batch only once the last was taken, so a flood waits in
+the program's own socket. The gates are in one place (`shell/holding_back.rs`): nothing reaches a locked or sleeping
+session or a question of the desktop, no key reaches a password field, the person at the computer goes first, and what
+is held from afar is let go of when any of that begins. The panel shows it, and a click there or Super+Escape ends it.
+
 **A camera is read by a thread of its own, and let go of as soon as nobody looks.** `vde-camera` asks the camera portal, which hands it a
 PipeWire that shows cameras alone. One connection lists them with their sizes, rates and controls, another takes the pictures of the one in
 use, and the session manager links that one to the camera it names. Each picture is developed to BGRA on that thread, mirrored if it is

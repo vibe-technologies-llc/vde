@@ -127,7 +127,7 @@ pub fn overlay(
 }
 
 impl Program {
-    fn part(&self, asks: Asks) -> Part {
+    pub fn part(&self, asks: Asks) -> Part {
         let surface = self.surface();
         let raw = asks(&self.global(), &surface, &self.global(), &self.handle);
 
@@ -147,7 +147,7 @@ impl Program {
         part
     }
 
-    fn show_part(&self, part: &Part, serial: u32, (width, height): (i32, i32)) {
+    pub fn show_part(&self, part: &Part, serial: u32, (width, height): (i32, i32)) {
         part.raw.ack_configure(serial);
         part.surface.attach(Some(&self.buffer(width, height)), 0, 0);
         part.surface.commit();

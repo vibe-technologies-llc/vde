@@ -188,6 +188,16 @@
       </description>
       <arg name="id" type="new_id" interface="vde_reader_v1"/>
     </request>
+    <request name="get_remote">
+      <description summary="works the pointer and the keys for somebody who is elsewhere">
+        One for each program the person allowed it. Destroying it lets go of all it holds.
+      </description>
+      <arg name="id" type="new_id" interface="vde_remote_v1"/>
+      <arg name="devices" type="uint" summary="1 for the keyboard and 2 for the pointer, added"/>
+    </request>
+    <request name="end_remotes">
+      <description summary="ends all that is worked from afar"/>
+    </request>
   </interface>
   <interface name="vde_switching_v1" version="1">
     <description summary="windows that are gone through by the keyboard">
@@ -665,6 +675,89 @@
       </description>
     </event>
   </interface>
+  <interface name="vde_remote_v1" version="1">
+    <description summary="the pointer and the keys, worked from somewhere else">
+      What is asked for is done only while the session is open and seen, no question of the desktop is shown and the
+      person has not moved or typed for a moment. Keys are refused where a password is typed too. All that is held is
+      let go of when that stops being so.
+    </description>
+    <request name="destroy" type="destructor">
+      <description summary="lets go of all it holds and works nothing more"/>
+    </request>
+    <request name="move_by">
+      <description summary="moves the pointer by so much"/>
+      <arg name="dx" type="fixed"/>
+      <arg name="dy" type="fixed"/>
+    </request>
+    <request name="point">
+      <description summary="puts the pointer at a place, counted from the top left of all screens"/>
+      <arg name="x" type="fixed"/>
+      <arg name="y" type="fixed"/>
+    </request>
+    <request name="point_at_window">
+      <description summary="puts the pointer at a place in a window that is seen">
+        The place is one of a picture of the window of the given size, whatever size the window itself has.
+      </description>
+      <arg name="identifier" type="string" summary="what ext_foreign_toplevel_list_v1 calls it"/>
+      <arg name="x" type="fixed"/>
+      <arg name="y" type="fixed"/>
+      <arg name="width" type="uint"/>
+      <arg name="height" type="uint"/>
+    </request>
+    <request name="button">
+      <description summary="presses or lets go of a button of the pointer"/>
+      <arg name="button" type="uint" summary="as evdev numbers it"/>
+      <arg name="is_pressed" type="uint"/>
+    </request>
+    <request name="scroll">
+      <description summary="scrolls by so many points, as fingers on a touchpad do"/>
+      <arg name="dx" type="fixed"/>
+      <arg name="dy" type="fixed"/>
+    </request>
+    <request name="notches">
+      <description summary="turns the wheel"/>
+      <arg name="x" type="int" summary="120 for a notch"/>
+      <arg name="y" type="int" summary="120 for a notch"/>
+    </request>
+    <request name="scroll_ends">
+      <description summary="lifts the fingers that scrolled"/>
+    </request>
+    <request name="key">
+      <description summary="presses or lets go of a key"/>
+      <arg name="code" type="uint" summary="as evdev numbers it"/>
+      <arg name="is_pressed" type="uint"/>
+    </request>
+    <request name="symbol">
+      <description summary="presses or lets go of the key that types a symbol in the layout in use">
+        Shift and the third level are held for it where the layout needs them. A symbol that no key types is ignored.
+      </description>
+      <arg name="keysym" type="uint"/>
+      <arg name="is_pressed" type="uint"/>
+    </request>
+    <request name="let_go">
+      <description summary="lets go of all it holds"/>
+    </request>
+    <event name="screen">
+      <description summary="tells of a screen, in points counted from the top left of all of them"/>
+      <arg name="name" type="string"/>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+      <arg name="scale" type="fixed"/>
+    </event>
+    <event name="keymap">
+      <description summary="tells the layout by which keys are read"/>
+      <arg name="keymap" type="fd"/>
+      <arg name="size" type="uint"/>
+    </event>
+    <event name="done">
+      <description summary="says that the screens and the layout were told, when either changes"/>
+    </event>
+    <event name="ended">
+      <description summary="says that the person ended it, after which nothing asked for is done"/>
+    </event>
+  </interface>
   <interface name="vde_captures_v1" version="1">
     <description summary="the part that says which programs may see the screens">
       A program that wants a picture of a screen or a window waits until it was answered for. The answer holds as long as the
@@ -739,6 +832,10 @@
     <event name="films">
       <description summary="says how many pictures follow one another out of a screen or a window, when that changes"/>
       <arg name="count" type="uint" summary="how many programs film something, 0 until told otherwise"/>
+    </event>
+    <event name="remotes">
+      <description summary="says how many programs may work the pointer or the keys from afar, when that changes"/>
+      <arg name="count" type="uint" summary="0 until told otherwise"/>
     </event>
     <event name="desks">
       <description summary="says how many desktops there are and which is shown, when that changes"/>

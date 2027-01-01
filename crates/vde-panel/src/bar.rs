@@ -326,7 +326,9 @@ impl Panel {
     }
 
     fn what_is_filmed(&self) -> Option<Small<Message>> {
-        (self.films > 0).then(|| Small {
+        let (icon, told) = who_is_there(self.films, self.remotes)?;
+
+        Some(Small {
             key: "filmed".to_owned(),
             sign: Sign {
                 tone: Tone::Danger,
@@ -335,10 +337,10 @@ impl Panel {
                     .as_ref()
                     .map(|since| clock(since.elapsed()))
                     .unwrap_or_default(),
-                means: Some(Message::StopTheFilms),
-                ..Sign::of(Icon::Film)
+                means: Some(Message::StopWhatIsShared),
+                ..Sign::of(icon)
             },
-            told: words::being_filmed().to_owned(),
+            told: told.to_owned(),
             leaf: None,
             order: None,
         })
@@ -391,9 +393,43 @@ pub fn clipboard() -> Docked<Message> {
     }))
 }
 
+fn who_is_there(films: u32, remotes: u32) -> Option<(Icon, &'static str)> {
+    match (films > 0, remotes > 0) {
+        (false, false) => None,
+        (true, false) => Some((Icon::Film, words::being_filmed())),
+        (false, true) => Some((Icon::Mouse, words::being_controlled())),
+        (true, true) => Some((Icon::Mouse, words::being_filmed_and_controlled())),
+    }
+}
+
 fn how_many_clocks(parts: &[Part]) -> usize {
     parts
         .iter()
         .take_while(|part| matches!(part, Part::Day | Part::Time))
         .count()
+}
+
+#[cfg(test)]
+mod tests {
+    use vde_toolkit::widgets::Icon;
+
+    use super::who_is_there;
+    use crate::words;
+
+    #[test]
+    fn the_mark_says_whether_somebody_sees_the_screen_or_also_controls_it() {
+        assert_eq!(who_is_there(0, 0), None);
+        assert_eq!(
+            who_is_there(1, 0),
+            Some((Icon::Film, words::being_filmed()))
+        );
+        assert_eq!(
+            who_is_there(0, 1),
+            Some((Icon::Mouse, words::being_controlled()))
+        );
+        assert_eq!(
+            who_is_there(2, 1),
+            Some((Icon::Mouse, words::being_filmed_and_controlled()))
+        );
+    }
 }

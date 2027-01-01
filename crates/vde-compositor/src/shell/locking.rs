@@ -180,6 +180,8 @@ impl Shell {
     }
 
     fn lock(&mut self, holder: Holder) {
+        self.let_go_of_what_remotes_hold();
+
         let told = Rc::new(Told(holder.clone()));
 
         self.locking.untold = self

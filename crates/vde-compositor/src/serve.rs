@@ -1463,6 +1463,8 @@ impl Server {
         for (at, input) in heard {
             let typed_on = self.screen_typed_on(input);
 
+            self.wayland.shell.the_person_acts();
+
             if let Input::Key {
                 code,
                 is_pressed: true,
@@ -1496,6 +1498,10 @@ impl Server {
                 | Input::GlideEnds(_)
                 | Input::Pen(_) => None,
             };
+
+            if command == Some(Command::HearThemAgain) {
+                self.wayland.shell.end_the_remotes();
+            }
 
             if let Input::Key { code, is_pressed } = input
                 && !is_always_the_desktops(command)

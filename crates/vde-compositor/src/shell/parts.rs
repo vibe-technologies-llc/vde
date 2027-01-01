@@ -271,7 +271,9 @@ impl Shell {
     }
 
     pub(super) fn are_panels_covered_on(&self, screen: &str) -> bool {
-        self.is_filled_on(screen) && !self.is_something_of_the_edge_used_on(screen)
+        self.remotes() == 0
+            && self.is_filled_on(screen)
+            && !self.is_something_of_the_edge_used_on(screen)
     }
 
     fn is_filled_on(&self, screen: &str) -> bool {
@@ -1317,6 +1319,12 @@ impl Dispatch<VdeShellV1, ()> for Shell {
                 shell.asked_keys = Some(AskedKeys::told_to(data.init(id, ())));
             }
 
+            vde_shell_v1::Request::GetRemote { id, devices } => {
+                shell.lets_a_remote_in(data.init(id, ()), devices);
+            }
+
+            vde_shell_v1::Request::EndRemotes => shell.end_the_remotes(),
+
             vde_shell_v1::Request::GetReader { id } => {
                 shell.reader.is_heard_by(data.init(id, ()));
             }
@@ -1403,6 +1411,8 @@ impl Dispatch<VdeShellSurfaceV1, Option<SurfaceId>> for Shell {
                 if let Some(part) = shell.parts.iter_mut().find(|part| part.surface == id) {
                     part.hides_its_keys = true;
                 }
+
+                shell.heed_the_gates_of_remotes();
             }
 
             vde_shell_surface_v1::Request::Card {

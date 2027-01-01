@@ -1,6 +1,8 @@
 mod asker;
 mod awake;
 mod background;
+mod controlling;
+mod eis;
 mod error;
 mod files;
 mod keys;
@@ -11,6 +13,7 @@ mod plugged;
 mod power;
 mod reading;
 mod refusals;
+mod remote;
 mod seeing;
 mod service;
 mod sharing;

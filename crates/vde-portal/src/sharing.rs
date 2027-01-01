@@ -19,45 +19,47 @@ use zbus::{
 
 use crate::{
     asker::is_the_portal,
+    controlling::Remoting,
     files::{self, Options, Results},
     service::{Answered, answered, done_in_turn},
     words,
 };
 
-const SCREENS: u32 = 1;
+pub const SCREENS: u32 = 1;
 const WINDOWS: u32 = 2;
 const HIDDEN: u32 = 1;
 const EMBEDDED: u32 = 2;
 
-const VENDOR: &str = "VDE";
+pub const VENDOR: &str = "VDE";
 const VERSION: u32 = 1;
 
-type Restored = (String, u32, OwnedVariant);
+pub type Restored = (String, u32, OwnedVariant);
 
 #[derive(Debug, Default)]
-struct Session {
-    wanted: Wanted,
-    running: Vec<Child>,
+pub struct Session {
+    pub wanted: Wanted,
+    pub running: Vec<Child>,
+    pub remoting: Option<Remoting>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-struct Wanted {
-    kinds: u32,
-    takes_several: bool,
-    has_the_pointer: bool,
-    lasts: u32,
-    restored: Vec<String>,
+pub struct Wanted {
+    pub kinds: u32,
+    pub takes_several: bool,
+    pub has_the_pointer: bool,
+    pub lasts: u32,
+    pub restored: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Node {
-    id: u32,
+pub struct Node {
+    pub id: u32,
     serial: u64,
-    size: (i32, i32),
+    pub size: (i32, i32),
 }
 
 #[derive(Debug, Default)]
-pub struct Sessions(Mutex<HashMap<String, Session>>);
+pub struct Sessions(pub Mutex<HashMap<String, Session>>);
 
 pub struct ScreenCast(pub Arc<Sessions>);
 
@@ -66,7 +68,7 @@ struct Open {
 }
 
 #[derive(Debug, thiserror::Error)]
-enum Unshared {
+pub enum Unshared {
     #[error("what there is to share is not known")]
     NotKnown(#[from] vde_wayland::Error),
     #[error("nobody could be asked, or nothing films it")]
@@ -78,20 +80,74 @@ enum Unshared {
 }
 
 impl Sessions {
+    pub async fn opens(
+        self: &Arc<Self>,
+        server: &ObjectServer,
+        path: OwnedObjectPath,
+        session: Session,
+    ) -> (u32, Results) {
+        let name = path.to_string();
+        let handle: ObjectPath<'_> = path.into();
+        let open = Open {
+            sessions: Arc::clone(self),
+        };
+
+        if !matches!(server.at(&handle, open).await, Ok(None)) {
+            return (Answered::Failed as u32, Results::new());
+        }
+
+        self.0.lock().insert(name.clone(), session);
+        (
+            Answered::Chosen as u32,
+            HashMap::from([("session_id", Variant::from(name))]),
+        )
+    }
+
+    pub fn closes(&self, session: &str, bus: &Connection) {
+        if !self.0.lock().contains_key(session) {
+            return;
+        }
+
+        self.end(session);
+
+        let _ = block_on(async {
+            let path = ObjectPath::try_from(session)?;
+            let emitter = SignalEmitter::new(bus, &path)?;
+
+            Open::closed(&emitter).await?;
+            bus.object_server().remove::<Open, _>(&path).await
+        });
+    }
+
+    pub fn watches_over(self: &Arc<Self>, session: String, bus: Connection) {
+        const LOOKS_AFTER: Duration = Duration::from_millis(500);
+
+        let sessions = Arc::clone(self);
+
+        thread::spawn(move || {
+            while !sessions.is_over(&session) {
+                thread::sleep(LOOKS_AFTER);
+            }
+
+            sessions.closes(&session, &bus);
+        });
+    }
+
     fn wanted(&self, session: &str) -> Option<Wanted> {
         self.0
             .lock()
             .get(session)
+            .filter(|session| session.remoting.is_none())
             .map(|session| session.wanted.clone())
     }
 
-    fn end(&self, session: &str) {
+    pub fn end(&self, session: &str) {
         let ended = self.0.lock().remove(session);
 
         stopped(ended.into_iter().flat_map(|session| session.running));
     }
 
-    fn runs(&self, session: &str, running: Vec<Child>) -> bool {
+    pub fn runs(&self, session: &str, running: Vec<Child>) -> bool {
         let mut sessions = self.0.lock();
 
         let (before, is_there) = match sessions.get_mut(session) {
@@ -130,7 +186,11 @@ impl Wanted {
         }
     }
 
-    fn all(&self, screens: Vec<ScreenHere>, windows: Vec<WindowHere>) -> Vec<(ToShare, String)> {
+    pub fn all(
+        &self,
+        screens: Vec<ScreenHere>,
+        windows: Vec<WindowHere>,
+    ) -> Vec<(ToShare, String)> {
         let screens = screens
             .into_iter()
             .filter(|_| self.kinds & SCREENS != 0)
@@ -179,7 +239,7 @@ impl Wanted {
         screens.chain(windows).collect()
     }
 
-    fn restored_from(&self, all: &[(ToShare, String)]) -> Option<Vec<usize>> {
+    pub fn restored_from(&self, all: &[(ToShare, String)]) -> Option<Vec<usize>> {
         if self.restored.is_empty() {
             return None;
         }
@@ -202,7 +262,7 @@ impl Node {
         })
     }
 
-    fn told(self, of: &(ToShare, String)) -> (u32, HashMap<&'static str, Variant<'static>>) {
+    pub fn told(self, of: &(ToShare, String)) -> (u32, HashMap<&'static str, Variant<'static>>) {
         let kind = match of.0.seen {
             Seen::Screen => SCREENS,
             Seen::Window => WINDOWS,
@@ -260,21 +320,9 @@ impl ScreenCast {
             return (Answered::Failed as u32, Results::new());
         }
 
-        let name = session_handle.to_string();
-        let handle: ObjectPath<'_> = session_handle.into();
-        let session = Open {
-            sessions: Arc::clone(&self.0),
-        };
-
-        if !matches!(server.at(&handle, session).await, Ok(None)) {
-            return (Answered::Failed as u32, Results::new());
-        }
-
-        self.0.0.lock().insert(name.clone(), Session::default());
-        (
-            Answered::Chosen as u32,
-            HashMap::from([("session_id", Variant::from(name))]),
-        )
+        self.0
+            .opens(server, session_handle, Session::default())
+            .await
     }
 
     async fn select_sources(
@@ -325,7 +373,7 @@ impl ScreenCast {
         match done.await {
             Ok(Some((running, results))) => {
                 if self.0.runs(&session, running) {
-                    self.watch_over(session, bus.clone());
+                    self.0.watches_over(session, bus.clone());
                     (Answered::Chosen as u32, results)
                 } else {
                     (Answered::Cancelled as u32, Results::new())
@@ -353,34 +401,6 @@ impl ScreenCast {
     }
 }
 
-impl ScreenCast {
-    fn watch_over(&self, session: String, bus: Connection) {
-        const LOOKS_AFTER: Duration = Duration::from_millis(500);
-
-        let sessions = Arc::clone(&self.0);
-
-        thread::spawn(move || {
-            while !sessions.is_over(&session) {
-                thread::sleep(LOOKS_AFTER);
-            }
-
-            if sessions.wanted(&session).is_none() {
-                return;
-            }
-
-            sessions.end(&session);
-
-            let _ = block_on(async {
-                let path = ObjectPath::try_from(session.as_str())?;
-                let emitter = SignalEmitter::new(&bus, &path)?;
-
-                Open::closed(&emitter).await?;
-                bus.object_server().remove::<Open, _>(&path).await
-            });
-        });
-    }
-}
-
 fn shared(
     program: &str,
     wanted: &Wanted,
@@ -394,6 +414,7 @@ fn shared(
         Some(chosen) => Some(Shared {
             chosen,
             is_remembered: true,
+            is_controlled: false,
         }),
         None => Sharing {
             title: asked_by(program),
@@ -401,6 +422,7 @@ fn shared(
             all: all.iter().map(|(shown, _)| shown.clone()).collect(),
             takes_several: wanted.takes_several,
             can_be_remembered: wanted.lasts > 0,
+            controls: 0,
         }
         .put(asked)?,
     };
@@ -412,21 +434,13 @@ fn shared(
         .iter()
         .filter_map(|chosen| all.get(*chosen))
         .collect();
-    let (mut running, mut streams) = (Vec::new(), Vec::new());
+    let (running, nodes) = filmed_each(&chosen, wanted.has_the_pointer)?;
 
-    for one in &chosen {
-        match filmed(&one.0, wanted.has_the_pointer) {
-            Ok((child, node)) => {
-                running.push(child);
-                streams.push(node.told(one));
-            }
-
-            Err(error) => {
-                stopped(running);
-                return Err(error);
-            }
-        }
-    }
+    let streams: Vec<_> = nodes
+        .into_iter()
+        .zip(&chosen)
+        .map(|(node, one)| node.told(one))
+        .collect();
 
     let mut results = HashMap::from([("streams", Variant::from(streams))]);
 
@@ -443,6 +457,29 @@ fn shared(
     }
 
     Ok(Some((running, results)))
+}
+
+pub fn filmed_each(
+    chosen: &[&(ToShare, String)],
+    has_the_pointer: bool,
+) -> Result<(Vec<Child>, Vec<Node>), Unshared> {
+    let (mut running, mut nodes) = (Vec::new(), Vec::new());
+
+    for one in chosen {
+        match filmed(&one.0, has_the_pointer) {
+            Ok((child, node)) => {
+                running.push(child);
+                nodes.push(node);
+            }
+
+            Err(error) => {
+                stopped(running);
+                return Err(error);
+            }
+        }
+    }
+
+    Ok((running, nodes))
 }
 
 pub fn name_of(program: &str) -> String {
@@ -506,7 +543,7 @@ fn first_line(of: impl Read + Send + 'static, patience: Duration) -> Result<Stri
     }
 }
 
-fn stopped(running: impl IntoIterator<Item = Child>) {
+pub fn stopped(running: impl IntoIterator<Item = Child>) {
     for mut child in running {
         let _ = child.kill();
         let _ = child.wait();

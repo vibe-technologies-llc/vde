@@ -3538,12 +3538,14 @@ dependencies = [
  "vde-config",
  "vde-core",
  "vde-programs",
+ "vde-protocol",
  "vde-status",
  "vde-theme",
  "vde-wayland",
  "vde-words",
  "vde-words-build",
  "vde-work",
+ "wayland-server",
  "zbus",
 ]
 

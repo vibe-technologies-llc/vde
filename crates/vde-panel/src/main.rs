@@ -100,6 +100,7 @@ struct Panel {
     beginning: HashSet<String>,
     kept_lit_by: Option<String>,
     films: u32,
+    remotes: u32,
     is_filled: bool,
     filmed_since: Option<Arc<Instant>>,
     is_asked_to_stay: bool,
@@ -200,7 +201,7 @@ enum Message {
     Leave(Ending),
     Lock,
     ASecondIsFilmed,
-    StopTheFilms,
+    StopWhatIsShared,
     OpenTheMenu,
     Failed(String),
     Found(Found),
@@ -614,6 +615,7 @@ impl Panel {
             beginning: HashSet::new(),
             kept_lit_by: None,
             films: 0,
+            remotes: 0,
             is_filled: false,
             filmed_since: None,
             is_asked_to_stay: false,
@@ -1150,10 +1152,11 @@ impl Panel {
     }
 
     fn stays_for_whoever_asks(&mut self, desk: &mut Desk<Message>) {
-        let is_asked = self
-            .open
-            .iter()
-            .any(|window| window.is_here && window.asks_to_be_seen);
+        let is_asked = self.remotes > 0
+            || self
+                .open
+                .iter()
+                .any(|window| window.is_here && window.asks_to_be_seen);
 
         if std::mem::replace(&mut self.is_asked_to_stay, is_asked) != is_asked {
             desk.stays(is_asked);
@@ -1235,6 +1238,7 @@ impl Panel {
                 self.open = open.windows;
                 self.kept_lit_by = open.kept_lit_by;
                 self.films_are(open.films, desk);
+                self.remotes = open.remotes;
                 self.keep_what_is_open();
                 self.forget_what_has_begun();
                 self.stays_for_whoever_asks(desk);
@@ -1542,7 +1546,10 @@ impl Panel {
             Message::Start(asked) => self.start.take(asked),
 
             Message::ASecondIsFilmed => {}
-            Message::StopTheFilms => self.ring(Bell::stop_the_films),
+            Message::StopWhatIsShared => self.ring(|bell| {
+                bell.stop_the_films();
+                bell.end_the_remotes();
+            }),
 
             Message::Lock => {
                 desk.leave_the_leaf();

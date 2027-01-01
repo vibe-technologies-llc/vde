@@ -64,6 +64,11 @@ where
     pub fn new() -> Result<Self> {
         let connection =
             Connection::connect_to_env().map_err(|source| Error::NoCompositor { source })?;
+
+        Self::over(connection)
+    }
+
+    pub fn over(connection: Connection) -> Result<Self> {
         let (globals, queue) =
             Globals::offered::<S>(&connection).map_err(|source| Error::NoRegistry { source })?;
 
@@ -107,6 +112,12 @@ impl Bell {
 
     pub fn stop_the_films(&self) {
         self.shell.stop_films();
+
+        let _ = self.connection.flush();
+    }
+
+    pub fn end_the_remotes(&self) {
+        self.shell.end_remotes();
 
         let _ = self.connection.flush();
     }

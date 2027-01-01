@@ -229,6 +229,8 @@ impl Shell {
         if let Some(news) = news {
             self.tell_the_method(news);
         }
+
+        self.heed_the_gates_of_remotes();
     }
 }
 

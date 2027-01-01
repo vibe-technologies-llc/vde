@@ -499,6 +499,12 @@ pub struct Captures {
     pub programs: BTreeMap<String, bool>,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct RemoteControl {
+    pub programs: BTreeMap<String, bool>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct Day {
@@ -599,6 +605,7 @@ pub struct Settings {
     pub clipboard: Clipboard,
     pub keyring: Keyring,
     pub captures: Captures,
+    pub remote_control: RemoteControl,
     pub powers: Powers,
     pub files: Files,
     pub editor: Editor,
@@ -1255,6 +1262,7 @@ impl Default for Settings {
             clipboard: Clipboard::default(),
             keyring: Keyring::default(),
             captures: Captures::default(),
+            remote_control: RemoteControl::default(),
             powers: Powers::default(),
             files: Files::default(),
             editor: Editor::default(),

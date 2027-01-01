@@ -186,6 +186,8 @@ impl Shell {
             }
         }
 
+        self.heed_the_gates_of_remotes();
+
         if std::mem::replace(&mut self.was_at_rest, is_at_rest) != is_at_rest {
             self.look_who_is_seen();
         }

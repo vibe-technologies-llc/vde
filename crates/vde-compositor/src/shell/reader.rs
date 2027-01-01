@@ -107,19 +107,7 @@ impl Shell {
     }
 
     fn may_tell_the_keys(&self) -> bool {
-        !self.is_locked() && !self.is_asleep() && !self.is_a_secret_typed()
-    }
-
-    fn is_a_secret_typed(&self) -> bool {
-        let hides_its_keys = self.typed_into().is_some_and(|typed_into| {
-            let root = self.root_of(typed_into);
-
-            self.parts
-                .iter()
-                .any(|part| part.surface == root && part.hides_its_keys)
-        });
-
-        hides_its_keys || self.is_a_secret_field_written_into()
+        !self.is_out_of_reach() && !self.is_a_secret_typed()
     }
 
     fn held_from_the_windows(&self) -> u32 {

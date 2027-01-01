@@ -29,16 +29,20 @@ pub struct Sharing {
     pub all: Vec<ToShare>,
     pub takes_several: bool,
     pub can_be_remembered: bool,
+    pub controls: u32,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 pub struct Shared {
     pub chosen: Vec<usize>,
     pub is_remembered: bool,
+    pub is_controlled: bool,
 }
 
 impl Sharing {
     pub const ASKED_BY: &str = "--share";
+    pub const KEYBOARD: u32 = 1;
+    pub const POINTER: u32 = 2;
 
     pub fn put(&self, asked: &Asked) -> io::Result<Option<Shared>> {
         const CONSENT: &str = "vde-consent";

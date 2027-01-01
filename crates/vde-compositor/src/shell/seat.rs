@@ -187,6 +187,10 @@ impl Seat {
         self.place
     }
 
+    pub(super) fn buttons(&self) -> &[u16] {
+        &self.buttons
+    }
+
     pub(super) const fn keys(&self) -> &Keys {
         &self.keys
     }
@@ -305,6 +309,7 @@ impl Shell {
         }
 
         self.tell_the_grab_the_keymap();
+        self.tell_the_remotes_of_the_desk();
 
         self.type_(vec![Change::Modifiers], 0);
         Ok(())
@@ -353,6 +358,8 @@ impl Shell {
             self.lets_go_of_the_walk(code);
         }
 
+        self.the_person_acts();
+
         if self.is_typed_ahead(input, at) {
             return;
         }
@@ -369,29 +376,7 @@ impl Shell {
         }
 
         match input {
-            Input::Key { code, is_pressed } => {
-                if let Some(surface) = self.seat.typed_into.filter(|_| is_pressed) {
-                    self.feel_the_pulse_of(surface);
-                }
-
-                let changes = self.seat.keys.heard(code, is_pressed);
-
-                if is_pressed && self.is_seen_from_above() {
-                    self.type_from_above(code);
-                }
-
-                if self.is_dragging() && !self.does_x11_hear_of_its_drag() {
-                    if code == ESCAPE && is_pressed {
-                        self.give_up_dragging();
-                        return;
-                    }
-
-                    self.agree_on_an_action();
-                    self.suggest_an_action_to_x11();
-                }
-
-                self.type_(changes, time);
-            }
+            Input::Key { code, is_pressed } => self.heed_a_key(code, is_pressed, time),
 
             Input::Button { code, is_pressed } => self.click(code, is_pressed, time),
 
@@ -427,6 +412,30 @@ impl Shell {
             Input::Pen(pen) => self.penned(pen),
             Input::Pad(pad) => self.padded(pad),
         }
+    }
+
+    pub(super) fn heed_a_key(&mut self, code: u16, is_pressed: bool, time: u32) {
+        if let Some(surface) = self.seat.typed_into.filter(|_| is_pressed) {
+            self.feel_the_pulse_of(surface);
+        }
+
+        let changes = self.seat.keys.heard(code, is_pressed);
+
+        if is_pressed && self.is_seen_from_above() {
+            self.type_from_above(code);
+        }
+
+        if self.is_dragging() && !self.does_x11_hear_of_its_drag() {
+            if code == ESCAPE && is_pressed {
+                self.give_up_dragging();
+                return;
+            }
+
+            self.agree_on_an_action();
+            self.suggest_an_action_to_x11();
+        }
+
+        self.type_(changes, time);
     }
 
     pub(super) fn hide_the_pointer(&mut self) {
@@ -474,7 +483,7 @@ impl Shell {
         self.point_at_the_place(place, time);
     }
 
-    fn point_at_the_place(&mut self, place: (f64, f64), time: u32) {
+    pub(super) fn point_at_the_place(&mut self, place: (f64, f64), time: u32) {
         let before = self.seat.pointed_to.replace(place).unwrap_or(place);
 
         let by = (place.0 - before.0, place.1 - before.1);
@@ -521,6 +530,7 @@ impl Shell {
     }
 
     pub fn sleep(&mut self) {
+        self.let_go_of_what_remotes_hold();
         self.stop_gesturing();
         self.lift_every_finger();
         self.lift_every_pen();
@@ -550,6 +560,7 @@ impl Shell {
     }
 
     pub fn let_go_of_keys(&mut self) {
+        self.let_go_of_what_remotes_hold();
         self.stop_gesturing();
         self.lift_every_finger();
         self.stop_switching(true);
@@ -563,6 +574,7 @@ impl Shell {
     }
 
     pub(super) fn focus(&mut self) {
+        self.heed_the_gates_of_remotes();
         self.dismiss_strays();
 
         let window = self
@@ -618,6 +630,7 @@ impl Shell {
         self.hold_the_pointer();
         self.paste_where_it_is_typed();
         self.focus_the_pads();
+        self.heed_the_gates_of_remotes();
     }
 
     pub(super) fn code_of(&self, key: Key) -> Option<u16> {
@@ -1180,7 +1193,13 @@ impl Shell {
         }
     }
 
-    fn glide(&self, (right, down): (f64, f64), by: Drives, is_inverted: bool, time: u32) {
+    pub(super) fn glide(
+        &self,
+        (right, down): (f64, f64),
+        by: Drives,
+        is_inverted: bool,
+        time: u32,
+    ) {
         let Some(surface) = self.seat.pointed_at.and_then(|id| self.surfaces.get(&id)) else {
             return;
         };
@@ -1204,7 +1223,7 @@ impl Shell {
         }
     }
 
-    fn stop_gliding(&self, by: Drives, time: u32) {
+    pub(super) fn stop_gliding(&self, by: Drives, time: u32) {
         let Some(surface) = self.seat.pointed_at.and_then(|id| self.surfaces.get(&id)) else {
             return;
         };

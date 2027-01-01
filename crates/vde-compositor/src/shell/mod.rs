@@ -23,6 +23,7 @@ mod frames;
 mod gamma;
 mod gestures;
 mod heads;
+mod holding_back;
 mod icons;
 mod idle;
 mod inhibiting;
@@ -46,6 +47,7 @@ mod popup;
 mod presented;
 mod profiles;
 mod reader;
+mod remote;
 mod representation;
 mod returning;
 mod ruling;
@@ -227,6 +229,7 @@ use self::{
     popup::Popup,
     profiles::ProfileReader,
     reader::Reader,
+    remote::Remotes,
     returning::Returning,
     ruling::Ruling,
     sandbox::Gate,
@@ -375,6 +378,7 @@ pub struct Shell {
     knobs: Option<VdeKnobsV1>,
     asked_keys: Option<AskedKeys>,
     reader: Reader,
+    remotes: Remotes,
     leaves: Leaves,
     gates: Vec<Gate>,
     offering: Offering,
@@ -575,6 +579,7 @@ impl Shell {
             knobs: None,
             asked_keys: None,
             reader: Reader::default(),
+            remotes: Remotes::default(),
             leaves: Leaves::default(),
             gates: Vec::new(),
             offering,

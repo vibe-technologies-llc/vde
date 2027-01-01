@@ -15,6 +15,7 @@ use crate::{
         self, Inhibit, Keeper, POWER, POWER_AT, PowerManagement, SAVER, SAVER_AT, ScreenSaver,
     },
     background::{Background, Windows},
+    controlling::RemoteDesktop,
     error::{Error, Result},
     files::{self, How, Options, Results},
     keys::{GlobalShortcuts, Keys},
@@ -25,7 +26,7 @@ use crate::{
     reading::Reading,
     refusals::Refusals,
     seeing::Sight,
-    sharing::ScreenCast,
+    sharing::{ScreenCast, Sessions},
     shots::{self, Shot},
     shown::{FileManager, MANAGER, MANAGER_AT},
     wall,
@@ -401,6 +402,7 @@ fn served<'a>(
     let told = Told {
         wishes: Arc::clone(wishes),
     };
+    let sessions = Arc::<Sessions>::default();
 
     builder
         .serve_at(PLACE, told)
@@ -409,7 +411,8 @@ fn served<'a>(
         .serve_at(PLACE, Access)
         .serve_at(PLACE, AppChooser)
         .serve_at(PLACE, Wallpaper)
-        .serve_at(PLACE, ScreenCast(Arc::default()))
+        .serve_at(PLACE, ScreenCast(Arc::clone(&sessions)))
+        .serve_at(PLACE, RemoteDesktop(sessions))
         .serve_at(PLACE, GlobalShortcuts(Arc::clone(keys)))
         .serve_at(PLACE, Notification(Arc::clone(posted)))
         .serve_at(PLACE, background)

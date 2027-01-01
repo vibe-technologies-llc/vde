@@ -236,6 +236,39 @@ fn who_may_see(sheet: &mut Sheet, programs: &[Entry], faces: &Faces) -> Vec<Row>
     std::iter::once(asks).chain(answered).collect()
 }
 
+fn who_may_control(sheet: &mut Sheet, programs: &[Entry], faces: &Faces) -> Vec<Row> {
+    let known = sheet.now(|settings| &mut settings.remote_control.programs);
+
+    known
+        .into_iter()
+        .map(|(program, may_control)| {
+            let (entry, name) = vde_programs::kept_by(programs, &program);
+            let name = name.unwrap_or_else(|| program.clone());
+            let may = if may_control {
+                words::security_controls_unasked()
+            } else {
+                words::security_sees_unasked()
+            };
+            let forgets = {
+                let program = program.clone();
+
+                Change::by(move |settings: &mut Settings| {
+                    settings.remote_control.programs.remove(&program);
+                })
+            };
+
+            let row = Element::setting(
+                &name,
+                &program,
+                Setting::Told(may.to_owned()),
+                Some(forgets.into()),
+            );
+
+            Row::of(&name, &program, faces.beside(entry, row))
+        })
+        .collect()
+}
+
 pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {
     fill_with(
         sheet,
@@ -273,6 +306,12 @@ fn fill_with(sheet: &mut Sheet, administrator: &Administrator, programs: &[Entry
 
     sheet.group(words::security_seeing(), who_may_see);
 
+    let who_may_control = who_may_control(sheet, programs, faces);
+
+    if !who_may_control.is_empty() {
+        sheet.group(words::security_controlling(), who_may_control);
+    }
+
     let what_each_may = what_each_may(sheet, administrator, programs, faces);
 
     sheet.group(words::security_what_each_may(), what_each_may);
@@ -300,7 +339,8 @@ mod tests {
     use vde_toolkit::{Element, Setting};
 
     use super::{
-        Choosable, Faces, choosable, fill_with, saying, saying_of, what_each_may, who_may_see,
+        Choosable, Faces, choosable, fill_with, saying, saying_of, what_each_may, who_may_control,
+        who_may_see,
     };
     use crate::{
         Message,
@@ -525,6 +565,25 @@ mod tests {
 
         assert_eq!(rows.len(), 2);
         assert!(rows[1].is_about(&["films".to_owned()]));
+    }
+
+    #[test]
+    fn a_program_that_may_control_unasked_is_shown_and_none_is_listed_without_one() {
+        const HELPER: &str = "org.example.Helper";
+
+        let mut settings = Settings::default();
+
+        assert!(who_may_control(&mut Sheet::of(&settings), &[], &Faces::default()).is_empty());
+
+        settings
+            .remote_control
+            .programs
+            .insert(HELPER.to_owned(), true);
+
+        let rows = who_may_control(&mut Sheet::of(&settings), &[], &Faces::default());
+
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].is_about(&["helper".to_owned()]));
     }
 
     #[test]

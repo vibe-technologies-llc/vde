@@ -35,6 +35,7 @@ mod parts;
 mod pointers;
 mod powers;
 mod reader;
+mod remote;
 mod representation;
 mod returning;
 mod ruling;
@@ -196,6 +197,8 @@ struct Heard {
     over: Vec<&'static str>,
     asked_keys: Vec<asked_keys::Asked>,
     read: Vec<reader::Read>,
+    from_remote: Vec<remote::Told>,
+    told_remotes: Vec<u32>,
     leaves: Vec<leaves::Told>,
     is_given_all_keys: Option<bool>,
     asked_on: String,

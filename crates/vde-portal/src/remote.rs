@@ -1,0 +1,544 @@
+use std::{
+    collections::VecDeque,
+    io::{self, IoSlice, Read},
+    mem::{self, MaybeUninit},
+    os::{
+        fd::{AsFd, OwnedFd},
+        unix::net::UnixStream,
+    },
+    sync::Arc,
+    thread,
+};
+
+use parking_lot::Mutex;
+use rustix::{
+    event::{PollFd, PollFlags, poll},
+    io::{Errno, pread, write},
+    net::{SendAncillaryBuffer, SendAncillaryMessage, SendFlags, sendmsg},
+    pipe::{PipeFlags, pipe_with},
+};
+use vde_wayland::{FromTheDesktop, RemoteInput, RemoteScreen};
+
+use crate::eis::{Broken, Keymap, Server};
+
+const MOST_WAITING: usize = 256;
+const AT_ONCE: usize = 64;
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Meant {
+    Input(RemoteInput),
+    PointOnScreen { screen: String, x: f64, y: f64 },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ending {
+    LetGoOf,
+    SpokeItsLast,
+    EndedByTheDesktop,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum Stopped {
+    #[error("the desktop cannot be reached")]
+    Unreached(#[from] vde_wayland::Error),
+    #[error("what it says over ei is not understood")]
+    Broken(#[from] Broken),
+    #[error("what it does cannot be waited for")]
+    NotWaited(#[source] Errno),
+    #[error("what it says cannot be read")]
+    NotRead(#[source] io::Error),
+    #[error("it cannot be told")]
+    NotTold(#[source] Errno),
+    #[error("nothing could be made to relay it")]
+    NotBegun(#[source] io::Error),
+}
+
+#[derive(Debug, Default)]
+pub struct Desk {
+    pub screens: Vec<RemoteScreen>,
+    keymap: Option<(OwnedFd, u32)>,
+}
+
+#[derive(Debug, Default)]
+struct Inbox {
+    waiting: VecDeque<Meant>,
+    speaks: Option<(UnixStream, u32)>,
+    is_let_go_of: bool,
+}
+
+#[derive(Debug)]
+pub struct Relay {
+    inbox: Arc<Mutex<Inbox>>,
+    wakes: OwnedFd,
+}
+
+struct Speaker {
+    stream: UnixStream,
+    server: Server,
+    heard: VecDeque<Meant>,
+}
+
+struct Worker {
+    remote: vde_wayland::Remote,
+    inbox: Arc<Mutex<Inbox>>,
+    woken: OwnedFd,
+    desk: Desk,
+    speaker: Option<Speaker>,
+    is_awaited: bool,
+}
+
+impl Meant {
+    fn is_a_place(&self) -> bool {
+        matches!(
+            self,
+            Self::PointOnScreen { .. }
+                | Self::Input(RemoteInput::Point { .. } | RemoteInput::PointAtWindow { .. })
+        )
+    }
+}
+
+impl Desk {
+    pub fn heard(news: Vec<FromTheDesktop>) -> Option<Self> {
+        let mut desk = None;
+
+        for news in news {
+            match news {
+                FromTheDesktop::Desk { screens, keymap } => {
+                    desk = Some(Self { screens, keymap });
+                }
+
+                FromTheDesktop::Ended => return None,
+                FromTheDesktop::CaughtUp => {}
+            }
+        }
+
+        desk
+    }
+
+    fn keymap(&self) -> Option<Keymap> {
+        const LARGEST: u32 = 1 << 20;
+
+        let (file, size) = self.keymap.as_ref().filter(|(_, size)| *size <= LARGEST)?;
+        let mut text = vec![0; *size as usize];
+        let mut read = 0;
+
+        while read < text.len() {
+            match pread(file, &mut text[read..], read as u64) {
+                Ok(0) | Err(_) => {
+                    eprintln!("vde-portal: the keyboard layout cannot be read");
+                    return None;
+                }
+
+                Ok(more) => read += more,
+            }
+        }
+
+        Some(Keymap {
+            file: file.try_clone().ok()?,
+            text,
+        })
+    }
+
+    fn resolves(&self, meant: Meant) -> Option<RemoteInput> {
+        match meant {
+            Meant::Input(input) => Some(input),
+
+            Meant::PointOnScreen { screen, x, y } => {
+                let area = self.screens.iter().find(|known| known.name == screen)?.area;
+
+                Some(RemoteInput::Point {
+                    x: f64::from(area.origin.x) + x,
+                    y: f64::from(area.origin.y) + y,
+                })
+            }
+        }
+    }
+}
+
+impl Inbox {
+    fn takes(&mut self, meant: Meant) {
+        use RemoteInput::{LetGo, MoveBy, Scroll};
+
+        let has_room = self.waiting.len() < MOST_WAITING;
+
+        match (self.waiting.back_mut(), meant) {
+            (
+                Some(Meant::Input(MoveBy { dx, dy })),
+                Meant::Input(MoveBy {
+                    dx: further,
+                    dy: lower,
+                }),
+            )
+            | (
+                Some(Meant::Input(Scroll { dx, dy })),
+                Meant::Input(Scroll {
+                    dx: further,
+                    dy: lower,
+                }),
+            ) => {
+                *dx += further;
+                *dy += lower;
+            }
+
+            (Some(last), meant) if last.is_a_place() && meant.is_a_place() => *last = meant,
+            (_, meant) if has_room => self.waiting.push_back(meant),
+            (Some(Meant::Input(LetGo)), _) => {}
+            _ => self.waiting.push_back(Meant::Input(LetGo)),
+        }
+    }
+}
+
+impl Relay {
+    pub fn begins(
+        remote: vde_wayland::Remote,
+        desk: Desk,
+        ends: impl FnOnce(Result<Ending, Stopped>) + Send + 'static,
+    ) -> Result<Self, Stopped> {
+        let (woken, wakes) = pipe_with(PipeFlags::CLOEXEC | PipeFlags::NONBLOCK)
+            .map_err(|source| Stopped::NotBegun(source.into()))?;
+        let inbox = Arc::<Mutex<Inbox>>::default();
+
+        let worker = Worker {
+            remote,
+            inbox: Arc::clone(&inbox),
+            woken,
+            desk,
+            speaker: None,
+            is_awaited: false,
+        };
+
+        thread::Builder::new()
+            .name("remote".to_owned())
+            .spawn(move || ends(worker.runs()))
+            .map_err(Stopped::NotBegun)?;
+
+        Ok(Self { inbox, wakes })
+    }
+
+    pub fn asks(&self, meant: Meant) {
+        self.inbox.lock().takes(meant);
+        self.wakes();
+    }
+
+    pub fn speaks_ei(&self, over: UnixStream, devices: u32) {
+        self.inbox.lock().speaks = Some((over, devices));
+        self.wakes();
+    }
+
+    fn wakes(&self) {
+        let _ = write(&self.wakes, &[0]);
+    }
+}
+
+impl Drop for Relay {
+    fn drop(&mut self) {
+        self.inbox.lock().is_let_go_of = true;
+        self.wakes();
+    }
+}
+
+impl Speaker {
+    fn over(stream: UnixStream, devices: u32, desk: &Desk) -> Result<Self, Stopped> {
+        stream.set_nonblocking(true).map_err(Stopped::NotBegun)?;
+
+        Ok(Self {
+            stream,
+            server: Server::granted(devices, desk.screens.clone(), desk.keymap()),
+            heard: VecDeque::new(),
+        })
+    }
+
+    fn says(&mut self) -> Result<(), Stopped> {
+        while let Some(mut said) = self.server.next_to_say() {
+            let file = said.file.as_ref().map(AsFd::as_fd);
+            let files = file.as_slice();
+            let mut room = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
+
+            let mut beside = SendAncillaryBuffer::new(&mut room);
+
+            if !files.is_empty() {
+                beside.push(SendAncillaryMessage::ScmRights(files));
+            }
+
+            let sent = sendmsg(
+                &self.stream,
+                &[IoSlice::new(&said.bytes)],
+                &mut beside,
+                SendFlags::NOSIGNAL,
+            );
+
+            match sent {
+                Ok(sent) if sent == said.bytes.len() => {}
+
+                Ok(sent) => {
+                    said.bytes.drain(..sent);
+
+                    if sent > 0 {
+                        said.file = None;
+                    }
+
+                    self.server.puts_back(said);
+                    return Ok(());
+                }
+
+                Err(Errno::AGAIN) => {
+                    self.server.puts_back(said);
+                    return Ok(());
+                }
+
+                Err(Errno::PIPE | Errno::CONNRESET) => while self.server.next_to_say().is_some() {},
+
+                Err(source) => return Err(Stopped::NotTold(source)),
+            }
+        }
+
+        Ok(())
+    }
+
+    fn hears(&mut self) -> Result<bool, Stopped> {
+        let mut bytes = [0; 4096];
+
+        match (&self.stream).read(&mut bytes) {
+            Ok(0) => Ok(false),
+
+            Ok(length) => {
+                let mut meant = Vec::new();
+
+                let heard = self.server.hears(&bytes[..length], &mut meant);
+
+                self.heard.extend(meant.into_iter().map(Meant::Input));
+                heard?;
+                Ok(true)
+            }
+
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => Ok(true),
+            Err(error) if error.kind() == io::ErrorKind::ConnectionReset => Ok(false),
+            Err(error) => Err(Stopped::NotRead(error)),
+        }
+    }
+}
+
+impl Worker {
+    fn runs(mut self) -> Result<Ending, Stopped> {
+        let ran = self.relays();
+
+        if let Some(speaker) = &mut self.speaker {
+            speaker.server.says_goodbye();
+
+            let _ = speaker.says();
+        }
+
+        ran
+    }
+
+    fn relays(&mut self) -> Result<Ending, Stopped> {
+        loop {
+            if self.hears_the_desktop()? {
+                return Ok(Ending::EndedByTheDesktop);
+            }
+
+            let speaks = {
+                let mut inbox = self.inbox.lock();
+
+                if inbox.is_let_go_of {
+                    return Ok(Ending::LetGoOf);
+                }
+
+                inbox.speaks.take()
+            };
+
+            if let Some((stream, devices)) = speaks {
+                self.speaker = Some(Speaker::over(stream, devices, &self.desk)?);
+            }
+
+            if !self.is_awaited {
+                self.passes_on_what_waits()?;
+            }
+
+            self.remote.flush()?;
+
+            if let Some(speaker) = &mut self.speaker {
+                speaker.says()?;
+            }
+
+            if !self.waits()? {
+                return Ok(Ending::SpokeItsLast);
+            }
+        }
+    }
+
+    fn hears_the_desktop(&mut self) -> Result<bool, Stopped> {
+        for news in self.remote.hears()? {
+            match news {
+                FromTheDesktop::Desk { screens, keymap } => {
+                    self.desk = Desk { screens, keymap };
+
+                    if let Some(speaker) = &mut self.speaker {
+                        speaker
+                            .server
+                            .is_told_of_the_desk(self.desk.screens.clone(), self.desk.keymap())?;
+                    }
+                }
+
+                FromTheDesktop::CaughtUp => self.is_awaited = false,
+                FromTheDesktop::Ended => return Ok(true),
+            }
+        }
+
+        Ok(false)
+    }
+
+    fn passes_on_what_waits(&mut self) -> Result<(), Stopped> {
+        while !self.is_awaited {
+            let waiting = self.next_batch();
+
+            if waiting.is_empty() {
+                break;
+            }
+
+            let asked: Vec<RemoteInput> = waiting
+                .into_iter()
+                .filter_map(|meant| self.desk.resolves(meant))
+                .collect();
+
+            if !asked.is_empty() {
+                self.remote.asks(&asked)?;
+                self.is_awaited = true;
+            }
+        }
+
+        Ok(())
+    }
+
+    fn next_batch(&mut self) -> VecDeque<Meant> {
+        let waiting = match &mut self.speaker {
+            Some(speaker) => &mut speaker.heard,
+            None => &mut self.inbox.lock().waiting,
+        };
+        let later = waiting.split_off(waiting.len().min(AT_ONCE));
+
+        mem::replace(waiting, later)
+    }
+
+    fn waits(&mut self) -> Result<bool, Stopped> {
+        let (is_heard, is_told) = match &self.speaker {
+            Some(speaker) => (
+                !self.is_awaited && speaker.heard.is_empty(),
+                speaker.server.has_to_say(),
+            ),
+
+            None => (false, false),
+        };
+        let mut wanted = PollFlags::empty();
+
+        wanted.set(PollFlags::IN, is_heard);
+        wanted.set(PollFlags::OUT, is_told);
+
+        let mut polled = vec![
+            PollFd::new(&self.woken, PollFlags::IN),
+            PollFd::from_borrowed_fd(self.remote.as_fd(), PollFlags::IN),
+        ];
+
+        if let Some(speaker) = self.speaker.as_ref().filter(|_| !wanted.is_empty()) {
+            polled.push(PollFd::new(&speaker.stream, wanted));
+        }
+
+        match poll(&mut polled, None) {
+            Ok(_) | Err(Errno::INTR) => {}
+            Err(source) => return Err(Stopped::NotWaited(source)),
+        }
+
+        let is_woken = !polled[0].revents().is_empty();
+        let has_said = polled.get(2).is_some_and(|speaker| {
+            speaker
+                .revents()
+                .intersects(PollFlags::IN | PollFlags::HUP | PollFlags::ERR)
+        });
+
+        drop(polled);
+
+        if is_woken {
+            let mut wakes = [0; 64];
+
+            let _ = rustix::io::read(&self.woken, &mut wakes);
+        }
+
+        match &mut self.speaker {
+            Some(speaker) if is_heard && has_said => speaker.hears(),
+            _ => Ok(true),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{collections::VecDeque, os::unix::net::UnixStream};
+
+    use vde_wayland::RemoteInput;
+
+    use super::{Desk, Inbox, MOST_WAITING, Meant, Speaker};
+
+    fn moved(dx: f64, dy: f64) -> Meant {
+        Meant::Input(RemoteInput::MoveBy { dx, dy })
+    }
+
+    fn key(is_pressed: bool) -> Meant {
+        Meant::Input(RemoteInput::Key {
+            code: 30,
+            is_pressed,
+        })
+    }
+
+    fn place(x: f64) -> Meant {
+        Meant::Input(RemoteInput::Point { x, y: 0.0 })
+    }
+
+    #[test]
+    fn what_waits_is_put_together_only_where_nothing_came_between() {
+        let mut inbox = Inbox::default();
+
+        for meant in [
+            moved(1.0, 2.0),
+            moved(3.0, 4.0),
+            key(true),
+            moved(1.0, 1.0),
+            place(1.0),
+            place(2.0),
+        ] {
+            inbox.takes(meant);
+        }
+
+        assert_eq!(
+            inbox.waiting,
+            VecDeque::from([moved(4.0, 6.0), key(true), moved(1.0, 1.0), place(2.0)])
+        );
+    }
+
+    #[test]
+    fn a_queue_that_is_full_takes_nothing_more_and_lets_go_of_all() {
+        let mut inbox = Inbox::default();
+
+        for turn in 0..MOST_WAITING * 4 {
+            inbox.takes(key(turn % 2 == 0));
+        }
+
+        assert_eq!(inbox.waiting.len(), MOST_WAITING + 1);
+        assert_eq!(
+            inbox.waiting.back(),
+            Some(&Meant::Input(RemoteInput::LetGo))
+        );
+    }
+
+    #[test]
+    fn a_program_that_hung_up_before_it_was_answered_is_only_gone() {
+        let (ours, theirs) = UnixStream::pair().unwrap();
+        let mut speaker = Speaker::over(ours, 3, &Desk::default()).unwrap();
+
+        drop(theirs);
+
+        speaker.says().unwrap();
+
+        assert!(!speaker.server.has_to_say());
+        assert!(!speaker.hears().unwrap());
+    }
+}

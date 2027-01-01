@@ -170,7 +170,10 @@ the settings say so. For one in a sandbox it is a wall.
   work on one (Ryzen 3 3200U, 1920 × 1080) took 8 % of one core.
 - [S] Films larger than the graphics card codes in H.264, often 4096 × 2176, in HEVC or AV1. They are made smaller now.
 - [S] Films of the screen tried on Intel and NVIDIA cards, at 4K, with real microphones, and opened by the programs people send them to.
-- [M] A screen that is shared also controlled from afar, by the portal for it and `libei`.
+- [S] Control from afar tried with RustDesk, KDE Connect and other programs people use, on a real desktop.
+- [S] Fingers on a touch screen from afar, by the portal and by `ei`.
+- [S] A symbol sent from afar that no key of the layout in use types is dropped. Typed as by an input method, it would arrive.
+- [M] The pointer and the keys of this computer sent to another, for Deskflow and Input Leap, by the InputCapture portal.
 - [S] Which parts the session starts, from the settings.
 - [S] A sound of a notification in Opus, as a program in a sandbox may hand one over, or of more than two channels is not played.
 - [S] A wallet of KDE that is sealed with a key of GnuPG cannot be opened, only told of.
