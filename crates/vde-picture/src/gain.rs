@@ -1120,8 +1120,8 @@ mod tests {
         let (mut file, length) = crate::opened(&path).unwrap();
 
         let (pixels, found) =
-            crate::look::looked_into(&mut file, &path, length, sight, |size, _| {
-                crate::read::owned(size)
+            crate::look::looked_into(&mut file, &path, length, sight, |extent, _| {
+                crate::read::owned(extent)
             })
             .unwrap();
         let expected: Pixels = Turn::of(6).applied(decoded(&base, 0).unwrap());

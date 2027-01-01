@@ -6,6 +6,7 @@ mod error;
 mod exposed;
 mod gain;
 mod levels;
+mod lit;
 mod look;
 #[cfg(test)]
 mod made;

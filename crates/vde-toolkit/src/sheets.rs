@@ -179,7 +179,7 @@ mod tests {
         use std::collections::HashSet;
 
         use vde_color::{Colours, Primaries, RollOff, Signal, Transfer};
-        use vde_core::{Bytes, Deep, Picture, Pixels, Rgb, Size};
+        use vde_core::{Bytes, Deep, Lit, Picture, Pixels, Rgb, Size};
         use vde_render::{Framed, Onto, Renderer, Scene, Sketched};
         use vde_wayland::Brightness;
         use vde_widgets::{Rect, Shape, Size as Written, Tint};
@@ -471,6 +471,153 @@ mod tests {
                 .collect();
 
             assert!(levels.len() > 1000, "{}", levels.len());
+        }
+
+        const SQUARE: i32 = 8;
+        const GROUNDS: [u8; 2] = [40, 170];
+
+        fn ground_at(x: i32, y: i32) -> u8 {
+            GROUNDS[usize::from((x / SQUARE + y / SQUARE) % 2 == 1)]
+        }
+
+        fn over_squares(lit: Lit, light_at: impl Fn(i32, i32) -> [f32; 4]) -> Scene {
+            let whole = Rect::new(0.0, 0.0, WINDOW.width as f32, WINDOW.height as f32);
+            let places = || (0..WINDOW.height).flat_map(|y| (0..WINDOW.width).map(move |x| (x, y)));
+            let shown = |bytes: Vec<u8>, written| Shape::Picture {
+                rect: whole,
+                picture: Picture::written_in(
+                    Pixels {
+                        size: WINDOW,
+                        bytes: Bytes::from(bytes),
+                    },
+                    written,
+                ),
+                opacity: 1.0,
+            };
+
+            let squares = places()
+                .flat_map(|(x, y)| {
+                    let shade = ground_at(x, y);
+
+                    [shade, shade, shade, 255]
+                })
+                .collect();
+            let above = places()
+                .flat_map(|(x, y)| Lit::pixel_of(light_at(x, y)))
+                .collect();
+            let mut scene = Scene::default();
+
+            scene.sketched(Sketched {
+                shapes: vec![
+                    shown(squares, vde_core::Written::default()),
+                    shown(above, vde_core::Written::InHalfFloats(lit)),
+                ],
+                from: (0.0, 0.0),
+                scale: 1.0,
+                stretched: (1.0, 1.0),
+            });
+            scene
+        }
+
+        #[test]
+        #[ignore = "needs a Vulkan driver"]
+        fn a_see_through_gradient_in_half_floats_keeps_its_levels_and_is_mixed_with_the_squares_below()
+         {
+            const ALPHA: f32 = 0.5;
+
+            let renderer = Renderer::open_to_draw().unwrap();
+            let count = WINDOW.width * WINDOW.height;
+            let light_of = |x: i32, y: i32| (y * WINDOW.width + x) as f32 / count as f32;
+            let scene = over_squares(
+                Lit {
+                    primaries: Primaries::BT709,
+                    most_light: 1.0,
+                },
+                |x, y| {
+                    let light = light_of(x, y) * ALPHA;
+
+                    [light, light, light, ALPHA]
+                },
+            );
+
+            let half = read_back_the(&scene, &renderer, Asked::InLight(Brightness::UP_TO_WHITE));
+            let eight = read_back_the(&scene, &renderer, Asked::Plain);
+
+            let mut levels = [HashSet::new(), HashSet::new()];
+
+            for (x, y) in (0..WINDOW.height).flat_map(|y| (0..WINDOW.width).map(move |x| (x, y))) {
+                let ground = ground_at(x, y);
+                let below = Transfer::REFERENCE.decoded(f64::from(ground) / 255.0);
+                let wanted = f64::from(light_of(x, y) * ALPHA) + below * f64::from(1.0 - ALPHA);
+                let [red, green, blue, alpha] = light_at(&half, x, y);
+
+                let shade = Transfer::REFERENCE.encoded(wanted) * 255.0;
+                let drawn = eight_at(&eight, x, y);
+
+                assert!((alpha - 1.0).abs() < 1e-3);
+
+                for channel in [red, green, blue] {
+                    assert!(
+                        (channel - wanted).abs() <= wanted * 3e-3,
+                        "at {x} {y}: {channel} is not {wanted}"
+                    );
+                }
+
+                for channel in &drawn[..3] {
+                    assert!(
+                        (f64::from(*channel) - shade).abs() <= 1.5,
+                        "at {x} {y}: {drawn:?} is not {shade}"
+                    );
+                }
+
+                levels[usize::from(ground == GROUNDS[1])].insert(green.to_bits());
+            }
+
+            for levels in levels {
+                assert!(levels.len() > 800, "{}", levels.len());
+            }
+        }
+
+        #[test]
+        #[ignore = "needs a Vulkan driver"]
+        fn a_see_through_light_past_white_is_rolled_off_alone_and_then_mixed_with_what_is_below() {
+            const ALPHA: f64 = 0.25;
+            const LIGHT: f64 = 4.0;
+
+            let renderer = Renderer::open_to_draw().unwrap();
+            let scene = over_squares(
+                Lit {
+                    primaries: Primaries::BT2020,
+                    most_light: LIGHT,
+                },
+                |_, _| {
+                    let light = (LIGHT * ALPHA) as f32;
+
+                    [light, light, light, ALPHA as f32]
+                },
+            );
+
+            for screen in [
+                Brightness::of_a_screen(1200, 203),
+                Brightness::of_a_screen(600, 203),
+                Brightness::UP_TO_WHITE,
+            ] {
+                let half = read_back_the(&scene, &renderer, Asked::InLight(screen));
+                let rolled = RollOff::between(LIGHT, screen.times_white())
+                    .map_or(LIGHT, |rolls| rolls.rolled(LIGHT));
+
+                for (x, y) in [(3, 3), (11, 3), (60, 41), (68, 41)] {
+                    let below = Transfer::REFERENCE.decoded(f64::from(ground_at(x, y)) / 255.0);
+                    let wanted = rolled * ALPHA + below * (1.0 - ALPHA);
+
+                    for channel in &light_at(&half, x, y)[..3] {
+                        assert!(
+                            (channel / wanted - 1.0).abs() < 0.01,
+                            "on {screen:?} at {x} {y}: {channel} is not {wanted}"
+                        );
+                    }
+                }
+            }
         }
 
         #[test]

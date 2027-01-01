@@ -6,6 +6,7 @@ mod error;
 mod filmed;
 pub mod frame;
 mod geometry;
+mod half;
 mod keys;
 mod letters;
 mod maps;
@@ -29,7 +30,7 @@ pub use crate::{
     letters::{Columns, LetterSpan, columns, is_read_leftward, stands_in_columns},
     maps::{Copies, Maps},
     outcome::outcome,
-    pixels::{Bytes, Deep, Drawing, Picture, Pixels, Written},
+    pixels::{Bytes, Deep, Drawing, Lit, Picture, Pixels, Written},
     scale::Scale,
     scaled::{centred, covering, fitting, scaled, tiled},
     secret::Secret,

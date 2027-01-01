@@ -1,8 +1,8 @@
 use std::ops::Deref;
 
-use vde_core::{Pixels, Rect, Size};
+use vde_core::{Bytes, Lit, Picture, Pixels, Rect, Size, Written};
 
-use crate::bands::in_bands;
+use crate::{bands::in_bands, read::Extent};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Side {
@@ -20,7 +20,21 @@ pub(crate) struct Turn {
 impl Side {
     #[must_use]
     pub fn applied<Held: Deref<Target = [u8]>>(self, pixels: &Pixels<Held>) -> Pixels {
-        Turn::default().then(self).laid(pixels)
+        Turn::default().then(self).laid(pixels, &Written::default())
+    }
+
+    #[must_use]
+    pub fn turned(self, picture: &Picture) -> Picture {
+        let written = picture.written();
+        let Pixels { size, bytes } = Turn::default().then(self).laid(picture, &written);
+
+        Picture::written_in(
+            Pixels {
+                size,
+                bytes: Bytes::from(bytes),
+            },
+            written,
+        )
     }
 }
 
@@ -112,30 +126,50 @@ impl Turn {
     }
 
     pub(crate) fn applied(self, pixels: Pixels) -> Pixels {
+        self.applied_to(pixels, &Written::default())
+    }
+
+    pub(crate) fn applied_to(self, pixels: Pixels, written: &Written) -> Pixels {
         if self == Self::default() {
             return pixels;
         }
 
-        self.laid(&pixels)
+        self.laid(&pixels, written)
     }
 
-    fn laid<Held: Deref<Target = [u8]>>(self, pixels: &Pixels<Held>) -> Pixels {
-        let mut turned = Pixels::clear(self.size_of(pixels.size));
+    fn laid<Held: Deref<Target = [u8]>>(self, pixels: &Pixels<Held>, written: &Written) -> Pixels {
+        let extent = Extent::of(self.size_of(pixels.size), written);
+        let mut bytes = vec![0; extent.length()];
 
-        self.laid_into(pixels, &mut turned.bytes);
-        turned
+        self.laid_into(pixels, &mut bytes, extent.bytes_of_one);
+
+        Pixels {
+            size: extent.size,
+            bytes,
+        }
     }
 
     pub(crate) fn laid_into<Held: Deref<Target = [u8]>>(
         self,
         pixels: &Pixels<Held>,
         into: &mut [u8],
+        bytes_of_one: usize,
     ) {
-        self.lay(
-            pixels.bytes.as_chunks::<4>().0,
-            pixels.size.width as usize,
-            into.as_chunks_mut::<4>().0,
-        );
+        let wide = pixels.size.width as usize;
+
+        if bytes_of_one == Lit::BYTES_OF_ONE {
+            self.lay(
+                pixels.bytes.as_chunks::<{ Lit::BYTES_OF_ONE }>().0,
+                wide,
+                into.as_chunks_mut().0,
+            );
+        } else {
+            self.lay(
+                pixels.bytes.as_chunks::<{ Pixels::BYTES_OF_ONE }>().0,
+                wide,
+                into.as_chunks_mut().0,
+            );
+        }
     }
 
     pub(crate) fn lay<const N: usize>(self, from: &[[u8; N]], wide: usize, into: &mut [[u8; N]]) {

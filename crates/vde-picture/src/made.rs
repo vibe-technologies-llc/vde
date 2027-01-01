@@ -446,3 +446,74 @@ pub(crate) fn sixteen_bit_png(
         .concat(),
     )
 }
+
+#[derive(Clone)]
+pub(crate) struct DeepFrame {
+    pub(crate) at: (u32, u32),
+    pub(crate) size: (u32, u32),
+    pub(crate) rgba: Vec<[u16; 4]>,
+    pub(crate) then: u8,
+    pub(crate) is_laid_over: bool,
+}
+
+pub(crate) fn moving_png(
+    (width, height): (u32, u32),
+    depth: u8,
+    extra: &[([u8; 4], Vec<u8>)],
+    frames: &[DeepFrame],
+) -> Vec<u8> {
+    const RGBA: u8 = 6;
+    const FOR_EVER: u32 = 0;
+    const LASTS: [u8; 4] = [0, 3, 0, 100];
+
+    let packed = |frame: &DeepFrame| {
+        let rows: Vec<u8> = frame
+            .rgba
+            .chunks(frame.size.0 as usize)
+            .flat_map(|row| {
+                let samples = row.iter().flatten().flat_map(|sample| {
+                    let bytes = sample.to_be_bytes();
+
+                    bytes.into_iter().take(usize::from(depth / 8))
+                });
+
+                std::iter::once(0).chain(samples).collect::<Vec<u8>>()
+            })
+            .collect();
+
+        zlib(&rows)
+    };
+    let mut chunks = vec![png_header(width, height, depth, RGBA)];
+    let mut sequence = 0_u32..;
+
+    let mut next = || sequence.next().unwrap().to_be_bytes();
+
+    chunks.extend_from_slice(extra);
+    chunks.push((
+        *b"acTL",
+        [(frames.len() as u32).to_be_bytes(), FOR_EVER.to_be_bytes()].concat(),
+    ));
+
+    for (place, frame) in frames.iter().enumerate() {
+        let numbers = [frame.size.0, frame.size.1, frame.at.0, frame.at.1];
+
+        chunks.push((
+            *b"fcTL",
+            [
+                &next()[..],
+                &numbers.map(u32::to_be_bytes).concat(),
+                &LASTS,
+                &[frame.then, u8::from(frame.is_laid_over)],
+            ]
+            .concat(),
+        ));
+        chunks.push(if place == 0 {
+            (*b"IDAT", packed(frame))
+        } else {
+            (*b"fdAT", [&next()[..], &packed(frame)].concat())
+        });
+    }
+
+    chunks.push((*b"IEND", Vec::new()));
+    png_of(&chunks)
+}

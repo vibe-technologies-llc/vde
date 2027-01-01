@@ -4,9 +4,9 @@ use std::{
     sync::Arc,
 };
 
-use vde_color::{Colours, Described};
+use vde_color::{Colours, Described, Primaries, Signal};
 
-use crate::{Rect, Size};
+use crate::{Rect, Size, half};
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct Pixels<Held = Vec<u8>> {
@@ -33,12 +33,65 @@ struct Shown {
 pub enum Written {
     InEightBits(Option<Colours>),
     InTenBits(Deep),
+    InHalfFloats(Lit),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Deep {
     pub colours: Colours,
     pub most_light: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Lit {
+    pub primaries: Primaries,
+    pub most_light: f64,
+}
+
+impl Written {
+    pub const fn bytes_of_one(&self) -> usize {
+        match self {
+            Self::InEightBits(_) | Self::InTenBits(_) => Pixels::BYTES_OF_ONE,
+            Self::InHalfFloats(_) => Lit::BYTES_OF_ONE,
+        }
+    }
+}
+
+impl Lit {
+    pub const BYTES_OF_ONE: usize = 8;
+
+    #[inline]
+    pub fn pixel_of(light_and_alpha: [f32; 4]) -> [u8; Self::BYTES_OF_ONE] {
+        let [red, green, blue, alpha] =
+            light_and_alpha.map(|part| half::bits_of(part).to_ne_bytes());
+
+        [
+            red[0], red[1], green[0], green[1], blue[0], blue[1], alpha[0], alpha[1],
+        ]
+    }
+
+    #[inline]
+    pub fn light_of(pixel: [u8; Self::BYTES_OF_ONE]) -> [f32; 4] {
+        halves_of(pixel).map(half::number_of)
+    }
+
+    #[inline]
+    pub fn is_light(pixel: [u8; Self::BYTES_OF_ONE]) -> bool {
+        let [red, green, blue, alpha] = halves_of(pixel);
+
+        [red, green, blue].into_iter().all(half::is_no_less_than_0) && alpha <= half::ONE
+    }
+
+    pub const fn colours(&self) -> Colours {
+        Colours {
+            primaries: self.primaries,
+            signal: Signal::Linear,
+        }
+    }
+
+    pub fn described(&self) -> Described {
+        self.colours().described().reaching(self.most_light)
+    }
 }
 
 impl Deep {
@@ -137,17 +190,25 @@ impl<Held: Deref<Target = [u8]>> Pixels<Held> {
 
     #[must_use]
     pub fn cut(&self, part: Rect) -> Pixels {
-        let mut cut = Pixels::clear(part.size);
-        let row = part.size.width.max(0) as usize * Pixels::BYTES_OF_ONE;
-        let whole = self.size.width.max(0) as usize * Pixels::BYTES_OF_ONE;
+        self.cut_in(part, Pixels::BYTES_OF_ONE)
+    }
+
+    fn cut_in(&self, part: Rect, bytes_of_one: usize) -> Pixels {
+        let row = part.size.width.max(0) as usize * bytes_of_one;
+        let whole = self.size.width.max(0) as usize * bytes_of_one;
+
+        let mut cut = Pixels {
+            size: part.size,
+            bytes: vec![0; row * part.size.height.max(0) as usize],
+        };
 
         if row == 0 {
             return cut;
         }
 
         for (at, to) in cut.bytes.chunks_exact_mut(row).enumerate() {
-            let from = (part.origin.y as usize + at) * whole
-                + part.origin.x as usize * Pixels::BYTES_OF_ONE;
+            let from =
+                (part.origin.y as usize + at) * whole + part.origin.x as usize * bytes_of_one;
 
             to.copy_from_slice(&self.bytes[from..from + row]);
         }
@@ -323,6 +384,7 @@ impl Picture {
         match self.0.written {
             Written::InEightBits(colours) => colours,
             Written::InTenBits(deep) => Some(deep.colours),
+            Written::InHalfFloats(lit) => Some(lit.colours()),
         }
     }
 
@@ -330,15 +392,40 @@ impl Picture {
         match self.0.written {
             Written::InEightBits(colours) => Some(colours?.described()),
             Written::InTenBits(deep) => Some(deep.described()),
+            Written::InHalfFloats(lit) => Some(lit.described()),
         }
     }
 
     pub fn is_deep(&self) -> bool {
-        matches!(self.0.written, Written::InTenBits(_))
+        !matches!(self.0.written, Written::InEightBits(_))
     }
 
     pub fn is_opaque(&self) -> bool {
-        self.is_deep() || self.0.pixels.is_opaque()
+        match self.0.written {
+            Written::InEightBits(_) => self.0.pixels.is_opaque(),
+            Written::InTenBits(_) => true,
+
+            Written::InHalfFloats(_) => self
+                .bytes
+                .as_chunks()
+                .0
+                .iter()
+                .all(|pixel| halves_of(*pixel)[3] == half::ONE),
+        }
+    }
+
+    #[must_use]
+    pub fn cut(&self, part: Rect) -> Self {
+        let written = self.0.written;
+        let Pixels { size, bytes } = self.0.pixels.cut_in(part, written.bytes_of_one());
+
+        Self::written_in(
+            Pixels {
+                size,
+                bytes: Bytes::from(bytes),
+            },
+            written,
+        )
     }
 
     pub fn of_a_drawing(side: i32, drawing: Drawing) -> Option<Self> {
@@ -387,12 +474,24 @@ impl Picture {
     }
 }
 
+#[inline]
+const fn halves_of(pixel: [u8; Lit::BYTES_OF_ONE]) -> [u16; 4] {
+    let [a, b, c, d, e, f, g, h] = pixel;
+
+    [
+        u16::from_ne_bytes([a, b]),
+        u16::from_ne_bytes([c, d]),
+        u16::from_ne_bytes([e, f]),
+        u16::from_ne_bytes([g, h]),
+    ]
+}
+
 #[cfg(test)]
 mod tests {
     use vde_color::{Colours, Primaries, Signal};
 
-    use super::{Bytes, Deep, Drawing, Picture, Pixels, Written};
-    use crate::Size;
+    use super::{Bytes, Deep, Drawing, Lit, Picture, Pixels, Written};
+    use crate::{Rect, Size};
 
     #[test]
     fn a_drawing_takes_the_nearest_side_it_was_fitted_to_and_other_pictures_any() {
@@ -472,6 +571,73 @@ mod tests {
         assert!(!eight.is_deep() && !eight.is_opaque());
         assert!((ten.described().unwrap().most_light() - 5.0).abs() < 1e-9);
         assert_eq!(ten.colours(), Some(deep.colours));
+    }
+
+    #[test]
+    fn a_picture_in_half_floats_is_linear_light_of_eight_bytes_a_pixel_and_is_cut_as_such() {
+        let lit = Lit {
+            primaries: Primaries::DISPLAY_P3,
+            most_light: 4.0,
+        };
+        let of = |alphas: [f32; 4]| {
+            let bytes: Vec<u8> = (0_u8..)
+                .zip(alphas)
+                .flat_map(|(at, alpha)| Lit::pixel_of([f32::from(at), 0.25, 3.5, alpha]))
+                .collect();
+
+            Picture::written_in(
+                Pixels {
+                    size: Size {
+                        width: 2,
+                        height: 2,
+                    },
+                    bytes: Bytes::from(bytes),
+                },
+                Written::InHalfFloats(lit),
+            )
+        };
+
+        let whole = of([1.0; 4]);
+        let cut = of([1.0, 1.0, 1.0, 0.5]).cut(Rect::new(1, 1, 1, 1));
+
+        let described = whole.described().unwrap();
+
+        assert!(whole.is_deep() && whole.is_opaque());
+        assert!(cut.is_deep() && !cut.is_opaque());
+        assert_eq!(cut.written(), whole.written());
+        assert_eq!(
+            Lit::light_of(*cut.bytes.first_chunk().unwrap()),
+            [3.0, 0.25, 3.5, 0.5]
+        );
+        assert_eq!(cut.bytes.len(), Lit::BYTES_OF_ONE);
+        assert_eq!(
+            (described.primaries, described.signal),
+            (Primaries::DISPLAY_P3, Signal::Linear)
+        );
+        assert!((described.most_light() - 4.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn only_finite_light_no_less_than_none_and_an_alpha_up_to_one_is_light() {
+        const INFINITE: [u8; 2] = 0x7c00_u16.to_ne_bytes();
+        const LESS_THAN_NONE: [u8; 2] = 0xbc00_u16.to_ne_bytes();
+
+        let fine = Lit::pixel_of([0.0, 49.0, 1.0, 1.0]);
+        let with = |part: usize, half: [u8; 2]| {
+            let mut pixel = fine;
+
+            pixel[2 * part..2 * part + 2].copy_from_slice(&half);
+            pixel
+        };
+
+        assert!(Lit::is_light(fine) && Lit::is_light([0; 8]));
+        assert!(!Lit::is_light(Lit::pixel_of([0.0, 0.0, 0.0, 1.01])));
+
+        for part in 0..4 {
+            for hostile in [INFINITE, LESS_THAN_NONE, [0xff; 2]] {
+                assert!(!Lit::is_light(with(part, hostile)), "{part} {hostile:?}");
+            }
+        }
     }
 
     #[test]

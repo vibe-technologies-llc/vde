@@ -274,19 +274,20 @@ fn asked_for(shapes: &[Shape], showing: &Showing) -> Asked {
 #[cfg(test)]
 mod tests {
     use vde_color::{Colours, Primaries, Signal};
-    use vde_core::{Bytes, Deep, Picture, Pixels, Size, Written};
+    use vde_core::{Bytes, Deep, Lit, Picture, Pixels, Size, Written};
     use vde_wayland::Brightness;
     use vde_widgets::{Rect, Shape};
 
     use super::{Asked, Showing, asked_for};
 
     fn shown(written: impl Into<Written>) -> Shape {
+        let written = written.into();
         let pixels = Pixels {
             size: Size {
                 width: 1,
                 height: 1,
             },
-            bytes: Bytes::from(vec![0; 4]),
+            bytes: Bytes::from(vec![0; written.bytes_of_one()]),
         };
 
         Shape::Picture {
@@ -323,16 +324,24 @@ mod tests {
 
     #[test]
     fn a_deep_picture_is_in_half_floats_wherever_the_compositor_takes_them() {
-        let deep = [shown(Written::InTenBits(Deep {
+        let in_ten_bits = Written::InTenBits(Deep {
             colours: Colours {
                 primaries: Primaries::BT709,
                 signal: Signal::REFERENCE,
             },
             most_light: 1.0,
-        }))];
+        });
+        let see_through = Written::InHalfFloats(Lit {
+            primaries: Primaries::BT709,
+            most_light: 1.0,
+        });
         let in_light = Asked::InLight(Brightness::UP_TO_WHITE);
 
-        assert_eq!(asked_for(&deep, &on_a_screen(true, false)), in_light);
-        assert_eq!(asked_for(&deep, &on_a_screen(false, false)), Asked::Plain);
+        for written in [in_ten_bits, see_through] {
+            let deep = [shown(written)];
+
+            assert_eq!(asked_for(&deep, &on_a_screen(true, false)), in_light);
+            assert_eq!(asked_for(&deep, &on_a_screen(false, false)), Asked::Plain);
+        }
     }
 }

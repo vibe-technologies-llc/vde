@@ -75,7 +75,7 @@ mod tests {
             png_of, scratch, segment, small_png, still_webp, webp_of, zlib,
         },
         parts,
-        read::{Kind, stored},
+        read::{Keeps, Kind, stored},
         shot::{Tiff, shot_in},
         turn::{Side, Turn},
     };
@@ -769,7 +769,7 @@ mod tests {
     }
 
     fn played(bytes: &[u8]) -> Vec<(Pixels, Duration)> {
-        let mut moving = Moving::of(bytes.into()).unwrap();
+        let mut moving = Moving::of(bytes.into(), Keeps::NothingOfItsOwn).unwrap();
 
         std::iter::from_fn(|| moving.next().unwrap())
             .map(|frame| (frame.pixels, frame.lasts))
@@ -855,11 +855,16 @@ mod tests {
             ],
         );
         let path = put(&folder, "a.gif", &gif);
-        let before = Moving::of(gif.into()).unwrap().next().unwrap().unwrap();
+        let before = Moving::of(gif.into(), Keeps::NothingOfItsOwn)
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap();
 
         turn_the_file(&path, Side::Left).unwrap();
 
-        let mut moving = Moving::of(fs::read(&path).unwrap().into()).unwrap();
+        let mut moving =
+            Moving::of(fs::read(&path).unwrap().into(), Keeps::NothingOfItsOwn).unwrap();
 
         assert_eq!(
             moving.next().unwrap().unwrap().pixels,
@@ -961,7 +966,7 @@ mod tests {
     }
 
     fn frames_of(bytes: &[u8]) -> Vec<(Pixels, Duration)> {
-        let mut moving = Moving::of(bytes.into()).unwrap();
+        let mut moving = Moving::of(bytes.into(), Keeps::NothingOfItsOwn).unwrap();
 
         std::iter::from_fn(|| moving.next().unwrap())
             .take(8)

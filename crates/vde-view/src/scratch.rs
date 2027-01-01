@@ -126,6 +126,53 @@ impl Scratch {
         path
     }
 
+    pub fn clear_deep_picture(
+        &self,
+        name: &str,
+        (width, height): (u32, u32),
+        grey_and_alpha: impl Fn(u32) -> [u16; 2],
+    ) -> PathBuf {
+        let path = self.at(name);
+        let samples: Vec<u8> = (0..width * height)
+            .flat_map(grey_and_alpha)
+            .flat_map(u16::to_be_bytes)
+            .collect();
+
+        let mut encoder = png::Encoder::new(File::create(&path).unwrap(), width, height);
+
+        encoder.set_color(png::ColorType::GrayscaleAlpha);
+        encoder.set_depth(png::BitDepth::Sixteen);
+        encoder
+            .write_header()
+            .unwrap()
+            .write_image_data(&samples)
+            .unwrap();
+        path
+    }
+
+    pub fn deep_moving(&self, name: &str, greys: &[u16]) -> PathBuf {
+        const PIXELS: usize = 4;
+
+        let path = self.at(name);
+        let mut encoder = png::Encoder::new(File::create(&path).unwrap(), 2, 2);
+
+        encoder.set_color(png::ColorType::Grayscale);
+        encoder.set_depth(png::BitDepth::Sixteen);
+        encoder.set_animated(greys.len() as u32, 0).unwrap();
+        encoder.set_frame_delay(3, 100).unwrap();
+
+        let mut writer = encoder.write_header().unwrap();
+
+        for grey in greys {
+            writer
+                .write_image_data(&grey.to_be_bytes().repeat(PIXELS))
+                .unwrap();
+        }
+
+        writer.finish().unwrap();
+        path
+    }
+
     pub fn raw(&self, name: &str, (width, height): (i32, i32)) -> PathBuf {
         const HEADER: u32 = 8;
         const LONG: u16 = 4;

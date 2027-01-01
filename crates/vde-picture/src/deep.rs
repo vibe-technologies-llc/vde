@@ -1,9 +1,14 @@
 use std::{array, time::Duration};
 
 use vde_color::{Colours, FollowedLight, LightCounts, Primaries, Signal, Transfer};
-use vde_core::{Deep, Pixels, Size};
+use vde_core::{Deep, Pixels};
 
-use crate::{bands::in_bands, colour::Correction, read::Letters};
+use crate::{
+    bands::{any_in_bands, in_bands},
+    colour::{Bent, Correction},
+    levels::halved_by,
+    read::Letters,
+};
 
 const CODES: usize = Deep::MOST_CODE as usize + 1;
 const OCTAVES: u32 = 32;
@@ -16,6 +21,13 @@ const DARKEST: f32 = 1.0 / (1_u64 << OCTAVES) as f32;
 pub(crate) enum Samples {
     OfEightBits,
     OfSixteenBits,
+}
+
+pub(crate) struct Finer<'a> {
+    pub(crate) letters: Letters,
+    pub(crate) samples: Samples,
+    written: Colours,
+    bent: Option<&'a Bent>,
 }
 
 pub(crate) struct Halver {
@@ -34,87 +46,127 @@ struct Channel {
 }
 
 impl Samples {
-    const fn bytes(self) -> usize {
+    pub(crate) const fn bytes(self) -> usize {
         match self {
             Self::OfEightBits => 1,
             Self::OfSixteenBits => 2,
         }
     }
 
-    const fn levels(self) -> usize {
+    pub(crate) const fn levels(self) -> usize {
         1 << (8 * self.bytes())
     }
 
-    fn at(self, raw: &[u8], place: usize) -> usize {
+    #[inline]
+    pub(crate) fn at(self, raw: &[u8], place: usize) -> usize {
         match self {
             Self::OfEightBits => raw[place].into(),
             Self::OfSixteenBits => u16::from_be_bytes([raw[2 * place], raw[2 * place + 1]]).into(),
         }
     }
-
-    const fn is_worth_ten_bits(self, colours: &Colours) -> bool {
-        matches!(self, Self::OfSixteenBits) || colours.signal.is_hdr()
-    }
 }
 
-pub(crate) fn laid_in_ten_bits(
-    into: &mut [u8],
-    raw: &[u8],
-    letters: Letters,
-    samples: Samples,
-    correction: Option<&Correction>,
-) -> Option<Deep> {
-    let bent = correction
-        .filter(|correction| correction.suits(letters.are_grey()))
-        .and_then(Correction::bent);
-    let written = match bent {
-        Some(bent) => Colours {
-            primaries: bent.primaries,
-            signal: Signal::REFERENCE,
-        },
+impl<'a> Finer<'a> {
+    pub(crate) fn said_by(
+        letters: Letters,
+        samples: Samples,
+        correction: Option<&'a Correction>,
+    ) -> Option<Self> {
+        let bent = correction
+            .filter(|correction| correction.suits(letters.are_grey()))
+            .and_then(Correction::bent);
+        let written = match bent {
+            Some(bent) => Colours {
+                primaries: bent.primaries,
+                signal: Signal::REFERENCE,
+            },
 
-        None => colours_said(letters, correction)?,
-    };
-    let is_kept = samples.is_worth_ten_bits(&written)
-        && (samples == Samples::OfEightBits || is_finer_than_eight_bits(raw))
-        && is_opaque(raw, letters, samples);
+            None => colours_said(letters, correction)?,
+        };
 
-    if !is_kept {
-        return None;
+        Some(Self {
+            letters,
+            samples,
+            written,
+            bent,
+        })
     }
 
-    let colours = carried(&written);
-    let codes: [Box<[u16]>; 3] = match bent {
-        Some(bent) => array::from_fn(|channel| {
-            codes_of_the_light(samples, |signal| bent.light(channel, signal))
-        }),
+    pub(crate) const fn written(&self) -> &Colours {
+        &self.written
+    }
 
-        None => {
-            let codes = codes_for(samples, written.signal, colours.signal);
+    pub(crate) const fn is_hdr(&self) -> bool {
+        self.written.signal.is_hdr()
+    }
 
-            [codes.clone(), codes.clone(), codes]
+    pub(crate) const fn bytes_of_one(&self) -> usize {
+        self.letters.count() * self.samples.bytes()
+    }
+
+    pub(crate) fn light_of_each(&self, signal: f64) -> [f64; 3] {
+        match self.bent {
+            Some(bent) => array::from_fn(|channel| bent.light(channel, signal)),
+            None => self.written.signal.light_of_each([signal; 3]),
         }
-    };
-    let each = letters.count() * samples.bytes();
+    }
 
-    in_bands(into.as_chunks_mut::<4>().0, 1, |first, band| {
-        let raw = raw.get(first * each..).unwrap_or_default();
+    pub(crate) fn is_opaque(&self, raw: &[u8]) -> bool {
+        is_opaque(raw, self.letters, self.samples)
+    }
 
-        for (pixel, raw) in band.iter_mut().zip(raw.chunks_exact(each)) {
-            let code = |channel: usize, place| codes[channel][samples.at(raw, place)];
-
-            *pixel = Deep::pixel_of(if letters.are_grey() {
-                [code(0, 0), code(1, 0), code(2, 0)]
-            } else {
-                [code(0, 0), code(1, 1), code(2, 2)]
-            });
+    pub(crate) fn is_worth_ten_bits(&self, raw: &[u8]) -> bool {
+        match self.samples {
+            Samples::OfEightBits => self.is_hdr(),
+            Samples::OfSixteenBits => is_finer_than_eight_bits(raw),
         }
-    });
+    }
 
-    Some(Deep {
-        colours,
-        most_light: most_light_of_codes(into, &colours),
-    })
+    pub(crate) fn is_worth_half_floats(&self, raw: &[u8]) -> bool {
+        self.is_hdr() || self.is_worth_ten_bits(raw)
+    }
+
+    pub(crate) fn laid_in_ten_bits(&self, into: &mut [u8], raw: &[u8]) -> Deep {
+        let Self {
+            letters,
+            samples,
+            written,
+            bent,
+        } = self;
+        let colours = carried(written);
+
+        let codes: [Box<[u16]>; 3] = match bent {
+            Some(bent) => array::from_fn(|channel| {
+                codes_of_the_light(*samples, |signal| bent.light(channel, signal))
+            }),
+
+            None => {
+                let codes = codes_for(*samples, written.signal, colours.signal);
+
+                [codes.clone(), codes.clone(), codes]
+            }
+        };
+        let each = self.bytes_of_one();
+
+        in_bands(into.as_chunks_mut::<4>().0, 1, |first, band| {
+            let raw = raw.get(first * each..).unwrap_or_default();
+
+            for (pixel, raw) in band.iter_mut().zip(raw.chunks_exact(each)) {
+                let code = |channel: usize, place| codes[channel][samples.at(raw, place)];
+
+                *pixel = Deep::pixel_of(if letters.are_grey() {
+                    [code(0, 0), code(1, 0), code(2, 0)]
+                } else {
+                    [code(0, 0), code(1, 1), code(2, 2)]
+                });
+            }
+        });
+
+        Deep {
+            colours,
+            most_light: most_light_of_codes(into, &colours),
+        }
+    }
 }
 
 pub(crate) fn colours_said(letters: Letters, correction: Option<&Correction>) -> Option<Colours> {
@@ -137,14 +189,11 @@ pub(crate) fn most_light_in(
     count: usize,
     signal_at: impl Fn(usize) -> Option<[f64; 3]>,
 ) -> f64 {
-    const LOOKS: usize = 1 << 17;
-
     let described = colours.described();
     let Some(into_light) = described.into_light().filter(|_| colours.signal.is_hdr()) else {
         return 1.0;
     };
 
-    let step = count.div_ceil(LOOKS) | 1;
     let brightest = |signal| {
         into_light
             .applied_to(colours.signal.decoded(signal))
@@ -152,12 +201,15 @@ pub(crate) fn most_light_in(
             .fold(0.0, f64::max)
     };
 
-    let counts = LightCounts::of(
-        (0..count)
-            .step_by(step)
-            .filter_map(signal_at)
-            .map(brightest),
-    );
+    most_light_seen(count, |at| signal_at(at).map(brightest))
+}
+
+pub(crate) fn most_light_seen(count: usize, light_at: impl Fn(usize) -> Option<f64>) -> f64 {
+    const LOOKS: usize = 1 << 17;
+
+    let step = count.div_ceil(LOOKS) | 1;
+
+    let counts = LightCounts::of((0..count).step_by(step).filter_map(light_at));
 
     FollowedLight::since(counts, Duration::ZERO)
         .most_light()
@@ -172,8 +224,8 @@ pub(crate) fn most_light_of_codes(pixels: &[u8], colours: &Colours) -> f64 {
     })
 }
 
-fn is_finer_than_eight_bits(raw: &[u8]) -> bool {
-    crate::bands::any_in_bands(raw.as_chunks::<2>().0, |[upper, lower]| {
+pub(crate) fn is_finer_than_eight_bits(raw: &[u8]) -> bool {
+    any_in_bands(raw.as_chunks::<2>().0, |[upper, lower]| {
         *lower != 0 && lower != upper
     })
 }
@@ -186,18 +238,16 @@ fn is_opaque(raw: &[u8], letters: Letters, samples: Samples) -> bool {
         (Letters::Grey | Letters::Rgb, _) => true,
 
         (Letters::GreyAlpha, 1) => {
-            !crate::bands::any_in_bands(raw.as_chunks::<2>().0, |pixel| is_clear(&pixel[1..]))
+            !any_in_bands(raw.as_chunks::<2>().0, |pixel| is_clear(&pixel[1..]))
         }
 
         (Letters::GreyAlpha, _) | (Letters::Rgba, 1) => {
-            !crate::bands::any_in_bands(raw.as_chunks::<4>().0, |pixel| {
+            !any_in_bands(raw.as_chunks::<4>().0, |pixel| {
                 is_clear(&pixel[4 - bytes..])
             })
         }
 
-        (Letters::Rgba, _) => {
-            !crate::bands::any_in_bands(raw.as_chunks::<8>().0, |pixel| is_clear(&pixel[6..]))
-        }
+        (Letters::Rgba, _) => !any_in_bands(raw.as_chunks::<8>().0, |pixel| is_clear(&pixel[6..])),
     }
 }
 
@@ -320,42 +370,12 @@ impl Halver {
     }
 
     pub(crate) fn halve(&self, pixels: &Pixels<&[u8]>, into: &mut [u8]) {
-        let Size { width, .. } = pixels.halved_size();
-        let (whole, row) = (pixels.size.width.max(0) as usize, width.max(0) as usize);
+        halved_by(pixels, into, |four| {
+            let four = four.map(Deep::codes_of);
 
-        if whole == 0 || row == 0 {
-            return;
-        }
-
-        let from = pixels.bytes.as_chunks::<4>().0;
-
-        in_bands(into.as_chunks_mut::<4>().0, row, |first, band| {
-            for (line, to) in band.chunks_mut(row).enumerate() {
-                let above = 2 * (first + line) * whole;
-                let below = if above + whole < from.len() {
-                    above + whole
-                } else {
-                    above
-                };
-
-                let (Some(upper), Some(lower)) = (
-                    from.get(above..above + whole),
-                    from.get(below..below + whole),
-                ) else {
-                    return;
-                };
-
-                for (at, to) in to.iter_mut().enumerate() {
-                    let (left, right) = (2 * at, (2 * at + 1).min(whole - 1));
-
-                    let four =
-                        [upper[left], upper[right], lower[left], lower[right]].map(Deep::codes_of);
-
-                    *to = Deep::pixel_of(array::from_fn(|channel| {
-                        self.channels[channel].mean_of(four.map(|codes| codes[channel]))
-                    }));
-                }
-            }
+            Deep::pixel_of(array::from_fn(|channel| {
+                self.channels[channel].mean_of(four.map(|codes| codes[channel]))
+            }))
         });
     }
 }

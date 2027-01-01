@@ -1,7 +1,7 @@
 use std::array;
 
 use vde_color::{Chromaticity, Colours, Parametric, Primaries, Signal, TABLE_POINTS};
-use vde_core::{Deep, Written};
+use vde_core::{Deep, Lit, Written};
 
 pub(super) const MOST_BYTES_OF_COLOURS: u64 =
     BYTES_OF_THE_LIGHT as u64 + 1 + 8 * 8 + 3 * 2 * TABLE_POINTS as u64;
@@ -25,21 +25,42 @@ pub(super) fn all_of(told: &Written) -> Vec<u8> {
             colours,
             most_light,
         }) => [&most_light.to_ne_bytes()[..], &written(colours)].concat(),
+
+        Written::InHalfFloats(lit) => {
+            [&lit.most_light.to_ne_bytes()[..], &written(&lit.colours())].concat()
+        }
     }
 }
 
 pub(super) fn deep_in(told: &[u8]) -> Option<Deep> {
+    let (colours, most_light) = colours_and_light_in(told)?;
+
+    colours.are_plausible_in_ten_bits().then_some(Deep {
+        colours,
+        most_light,
+    })
+}
+
+pub(super) fn lit_in(told: &[u8]) -> Option<Lit> {
+    let (colours, most_light) = colours_and_light_in(told)?;
+    let is_light = colours.signal == Signal::Linear;
+
+    (is_light && colours.are_plausible()).then_some(Lit {
+        primaries: colours.primaries,
+        most_light,
+    })
+}
+
+fn colours_and_light_in(told: &[u8]) -> Option<(Colours, f64)> {
     let (light, colours) = told.split_first_chunk::<BYTES_OF_THE_LIGHT>()?;
 
-    let deep = Deep {
-        colours: read_back(colours)?,
-        most_light: f64::from_ne_bytes(*light),
-    };
+    let most_light = f64::from_ne_bytes(*light);
 
-    let is_believed = deep.colours.are_plausible_in_ten_bits()
-        && (1.0..=MOST_LIGHT_OF_ANY).contains(&deep.most_light);
-
-    is_believed.then_some(deep)
+    (1.0..=MOST_LIGHT_OF_ANY)
+        .contains(&most_light)
+        .then(|| read_back(colours))
+        .flatten()
+        .map(|colours| (colours, most_light))
 }
 
 pub(super) fn written(colours: &Colours) -> Vec<u8> {
@@ -178,9 +199,9 @@ fn taken<const N: usize>(rest: &mut &[u8]) -> Option<[u8; N]> {
 #[cfg(test)]
 mod tests {
     use vde_color::{Colours, Parametric, Primaries, Signal, TABLE_POINTS};
-    use vde_core::{Deep, Written};
+    use vde_core::{Deep, Lit, Written};
 
-    use super::{MOST_BYTES_OF_COLOURS, all_of, deep_in, read_back, written};
+    use super::{MOST_BYTES_OF_COLOURS, all_of, deep_in, lit_in, read_back, written};
 
     #[test]
     fn the_light_of_a_deep_picture_is_told_beside_its_colours_and_believed_only_if_it_can_be() {
@@ -217,6 +238,32 @@ mod tests {
 
         assert_eq!(deep_in(&[]), None);
         assert_eq!(deep_in(&[0; 8]), None);
+    }
+
+    #[test]
+    fn of_half_floats_their_corners_and_light_are_told_and_no_signal_but_light_itself() {
+        let lit = |most_light| Lit {
+            primaries: Primaries::DISPLAY_P3,
+            most_light,
+        };
+        let told = |lit| all_of(&Written::InHalfFloats(lit));
+        let in_pq = all_of(&Written::InTenBits(Deep {
+            colours: Colours {
+                primaries: Primaries::BT2020,
+                signal: Signal::Pq,
+            },
+            most_light: 2.0,
+        }));
+
+        assert_eq!(lit_in(&told(lit(4.0))), Some(lit(4.0)));
+        assert!(told(lit(4.0)).len() as u64 <= MOST_BYTES_OF_COLOURS);
+
+        for hostile in [f64::NAN, f64::INFINITY, 0.5, 51.0] {
+            assert_eq!(lit_in(&told(lit(hostile))), None, "{hostile}");
+        }
+
+        assert_eq!(lit_in(&in_pq), None);
+        assert_eq!(lit_in(&[]), None);
     }
 
     #[test]

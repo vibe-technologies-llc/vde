@@ -13,15 +13,16 @@ use resvg::{
 };
 use rustix::fs::{CWD, FileType, Mode, OFlags, fstat, openat};
 use vde_color::{Chromaticity, Colours, Primaries};
-use vde_core::{Pixels, Size, Written};
+use vde_core::{Lit, Pixels, Size, Written};
 use zune_core::{bytestream::ZCursor, colorspace::ColorSpace, options::DecoderOptions};
 use zune_jpeg::JpegDecoder;
 
 use crate::{
     bands::{any_in_bands, in_bands},
     colour::Correction,
-    deep::{Samples, laid_in_ten_bits, only_the_upper_bytes},
+    deep::{Finer, Samples, only_the_upper_bytes},
     error::{Error, Result},
+    lit::Lamp,
     moving,
     parts::PNG_SIGNATURE,
     shot::{ExifColours, shot_in},
@@ -30,6 +31,7 @@ use crate::{
 
 pub(crate) const MOST_BYTES: u64 = 256 << 20;
 pub(crate) const MOST_PIXELS: usize = 128 << 20;
+pub(crate) const MOST_IN_LIGHT: usize = MOST_PIXELS * Pixels::BYTES_OF_ONE / Lit::BYTES_OF_ONE;
 const MOST_ACROSS: usize = 32_768;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,6 +66,12 @@ pub(crate) enum Unsaid<'a> {
     Profile(&'a [u8]),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Extent {
+    pub(crate) size: Size,
+    pub(crate) bytes_of_one: usize,
+}
+
 pub(crate) struct StillWebP {
     pub(crate) size: Size,
     pub(crate) raw: Vec<u8>,
@@ -96,6 +104,33 @@ impl Kind {
     }
 }
 
+impl Extent {
+    pub(crate) const fn usual(size: Size) -> Self {
+        Self {
+            size,
+            bytes_of_one: Pixels::BYTES_OF_ONE,
+        }
+    }
+
+    pub(crate) const fn in_half_floats(size: Size) -> Self {
+        Self {
+            size,
+            bytes_of_one: Lit::BYTES_OF_ONE,
+        }
+    }
+
+    pub(crate) const fn of(size: Size, written: &Written) -> Self {
+        Self {
+            size,
+            bytes_of_one: written.bytes_of_one(),
+        }
+    }
+
+    pub(crate) fn length(self) -> usize {
+        count_of(self.size) * self.bytes_of_one
+    }
+}
+
 impl Keeps {
     pub(crate) const fn colours(is_wanted: bool) -> Self {
         if is_wanted {
@@ -111,6 +146,10 @@ impl Keeps {
         } else {
             Self::NothingOfItsOwn
         }
+    }
+
+    pub(crate) const fn has_depth(self) -> bool {
+        matches!(self, Self::ColoursAndDepth)
     }
 
     const fn has_colours(self) -> bool {
@@ -215,7 +254,7 @@ pub(crate) fn decoded_into<Held: DerefMut<Target = [u8]>>(
     bytes: &[u8],
     side: u32,
     keeps: Keeps,
-    room: impl FnOnce(Size) -> Result<Held>,
+    room: impl FnOnce(Extent) -> Result<Held>,
 ) -> Result<(Pixels<Held>, Written)> {
     let turn = shot_in(&mut Cursor::new(bytes)).turn;
 
@@ -224,27 +263,30 @@ pub(crate) fn decoded_into<Held: DerefMut<Target = [u8]>>(
     } else {
         let (stored, written) = stored_into(bytes, side, keeps, owned)?;
 
-        Ok((turned_into(turn, &stored, room)?, written))
+        Ok((turned_into(turn, &stored, &written, room)?, written))
     }
 }
 
 pub(crate) fn turned_into<Held: DerefMut<Target = [u8]>>(
     turn: Turn,
     stored: &Pixels,
-    room: impl FnOnce(Size) -> Result<Held>,
+    written: &Written,
+    room: impl FnOnce(Extent) -> Result<Held>,
 ) -> Result<Pixels<Held>> {
     let size = turn.size_of(stored.size);
-    let mut bytes = room(size)?;
+    let extent = Extent::of(size, written);
+    let mut bytes = room(extent)?;
 
-    turn.laid_into(stored, &mut bytes[..length_of(size)]);
+    turn.laid_into(stored, &mut bytes[..extent.length()], extent.bytes_of_one);
     Ok(Pixels { size, bytes })
 }
 
 pub(crate) fn copied_into<Held: DerefMut<Target = [u8]>>(
     pixels: &Pixels,
-    room: impl FnOnce(Size) -> Result<Held>,
+    written: &Written,
+    room: impl FnOnce(Extent) -> Result<Held>,
 ) -> Result<Pixels<Held>> {
-    let mut bytes = room(pixels.size)?;
+    let mut bytes = room(Extent::of(pixels.size, written))?;
 
     bytes[..pixels.bytes.len()].copy_from_slice(&pixels.bytes);
 
@@ -254,12 +296,16 @@ pub(crate) fn copied_into<Held: DerefMut<Target = [u8]>>(
     })
 }
 
-pub(crate) fn owned(size: Size) -> Result<Vec<u8>> {
-    Ok(vec![0; length_of(size)])
+pub(crate) fn owned(extent: Extent) -> Result<Vec<u8>> {
+    Ok(vec![0; extent.length()])
 }
 
 pub(crate) fn length_of(size: Size) -> usize {
-    size.width.max(0) as usize * size.height.max(0) as usize * Pixels::BYTES_OF_ONE
+    Extent::usual(size).length()
+}
+
+pub(crate) fn count_of(size: Size) -> usize {
+    size.width.max(0) as usize * size.height.max(0) as usize
 }
 
 pub(crate) fn stored(bytes: &[u8], side: u32) -> Result<Pixels> {
@@ -270,21 +316,31 @@ fn stored_into<Held: DerefMut<Target = [u8]>>(
     bytes: &[u8],
     side: u32,
     keeps: Keeps,
-    room: impl FnOnce(Size) -> Result<Held>,
+    room: impl FnOnce(Extent) -> Result<Held>,
 ) -> Result<(Pixels<Held>, Written)> {
     let in_srgb = |pixels: Result<Pixels<Held>>| pixels.map(|pixels| (pixels, Written::default()));
 
     match Kind::of(bytes).ok_or(Error::Unknown)? {
         Kind::Png => of_a_png(bytes, keeps, room),
         Kind::Jpeg => of_a_jpeg_into(bytes, Unsaid::Srgb, keeps, room),
-        Kind::Gif => in_srgb(copied_into(&moving::first_frame(bytes)?, room)),
+        Kind::Gif => in_srgb(copied_into(
+            &moving::first_frame(bytes)?,
+            &Written::default(),
+            room,
+        )),
 
-        Kind::WebP if moving::is_an_animated_webp(bytes) => {
-            in_srgb(copied_into(&moving::first_frame(bytes)?, room))
-        }
+        Kind::WebP if moving::is_an_animated_webp(bytes) => in_srgb(copied_into(
+            &moving::first_frame(bytes)?,
+            &Written::default(),
+            room,
+        )),
 
         Kind::WebP => of_a_webp(bytes, keeps, room),
-        Kind::Svg => in_srgb(copied_into(&of_an_svg(bytes, side)?, room)),
+        Kind::Svg => in_srgb(copied_into(
+            &of_an_svg(bytes, side)?,
+            &Written::default(),
+            room,
+        )),
     }
 }
 
@@ -331,7 +387,7 @@ fn laid_out_keeping(
 fn of_a_png<Held: DerefMut<Target = [u8]>>(
     bytes: &[u8],
     keeps: Keeps,
-    room: impl FnOnce(Size) -> Result<Held>,
+    room: impl FnOnce(Extent) -> Result<Held>,
 ) -> Result<(Pixels<Held>, Written)> {
     let failed = |source| Error::Png {
         source: Box::new(source),
@@ -362,25 +418,45 @@ fn of_a_png<Held: DerefMut<Target = [u8]>>(
             .ok_or(Error::TooLarge { size })?
     ];
 
-    let mut pixels = Pixels {
-        size,
-        bytes: room(size)?,
-    };
-
     let info = reader.next_frame(&mut raw).map_err(failed)?;
     let letters = Letters::of(info.color_type);
 
-    if keeps == Keeps::ColoursAndDepth
-        && let Some(deep) = laid_in_ten_bits(
-            &mut pixels.bytes[..length_of(size)],
-            &raw,
-            letters,
-            samples,
-            correction.as_ref(),
-        )
-    {
-        return Ok((pixels, Written::InTenBits(deep)));
+    let finer = keeps
+        .has_depth()
+        .then(|| Finer::said_by(letters, samples, correction.as_ref()))
+        .flatten();
+
+    if let Some(finer) = finer {
+        let is_opaque = finer.is_opaque(&raw);
+
+        if is_opaque && finer.is_worth_ten_bits(&raw) {
+            let mut bytes = room(Extent::usual(size))?;
+
+            let deep = finer.laid_in_ten_bits(&mut bytes[..length_of(size)], &raw);
+
+            return Ok((Pixels { size, bytes }, Written::InTenBits(deep)));
+        }
+
+        if !is_opaque && finer.is_worth_half_floats(&raw) && count_of(size) <= MOST_IN_LIGHT {
+            let extent = Extent::in_half_floats(size);
+            let lamp = Lamp::of(&finer);
+            let mut bytes = room(extent)?;
+
+            lamp.lay(&mut bytes[..extent.length()], &raw);
+
+            let lit = Lit {
+                primaries: lamp.written().primaries,
+                most_light: lamp.most_light_in(&raw),
+            };
+
+            return Ok((Pixels { size, bytes }, Written::InHalfFloats(lit)));
+        }
     }
+
+    let mut pixels = Pixels {
+        size,
+        bytes: room(Extent::usual(size))?,
+    };
 
     if samples == Samples::OfSixteenBits {
         raw = only_the_upper_bytes(&raw);
@@ -458,7 +534,7 @@ pub(crate) fn of_a_jpeg_into<Held: DerefMut<Target = [u8]>>(
     bytes: &[u8],
     unsaid: Unsaid<'_>,
     keeps: Keeps,
-    room: impl FnOnce(Size) -> Result<Held>,
+    room: impl FnOnce(Extent) -> Result<Held>,
 ) -> Result<(Pixels<Held>, Written)> {
     let failed = |source| Error::Jpeg {
         source: Box::new(source),
@@ -477,7 +553,7 @@ pub(crate) fn of_a_jpeg_into<Held: DerefMut<Target = [u8]>>(
             let options = decoder.options().jpeg_set_out_colorspace(ColorSpace::BGRA);
             let mut pixels = Pixels {
                 size,
-                bytes: room(size)?,
+                bytes: room(Extent::usual(size))?,
             };
 
             let shown = &mut pixels.bytes[..length_of(size)];
@@ -512,7 +588,7 @@ pub(crate) fn of_a_jpeg_into<Held: DerefMut<Target = [u8]>>(
             let letters = if is_grey { Letters::Grey } else { Letters::Rgb };
             let mut pixels = Pixels {
                 size,
-                bytes: room(size)?,
+                bytes: room(Extent::usual(size))?,
             };
 
             let colours = laid_out_keeping(
@@ -549,7 +625,7 @@ pub(crate) fn jpeg_decoder(bytes: &[u8], colours: ColorSpace) -> JpegDecoder<ZCu
 fn of_a_webp<Held: DerefMut<Target = [u8]>>(
     bytes: &[u8],
     keeps: Keeps,
-    room: impl FnOnce(Size) -> Result<Held>,
+    room: impl FnOnce(Extent) -> Result<Held>,
 ) -> Result<(Pixels<Held>, Written)> {
     let still = still_webp(bytes)?;
     let correction = still
@@ -557,7 +633,7 @@ fn of_a_webp<Held: DerefMut<Target = [u8]>>(
         .and_then(|profile| Correction::of_a_profile(&profile));
     let mut pixels = Pixels {
         size: still.size,
-        bytes: room(still.size)?,
+        bytes: room(Extent::usual(still.size))?,
     };
 
     let colours = laid_out_keeping(

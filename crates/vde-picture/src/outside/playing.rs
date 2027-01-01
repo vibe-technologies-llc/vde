@@ -11,13 +11,16 @@ use vde_core::{Maps, Picture, Pixels, Size, Written};
 
 use crate::{
     error::{Error, Result},
-    levels::{Layout, halvings},
+    levels::{Layout, halvings_of},
     moving::{Moving, moves},
     outside::{
-        Call, Done, Hand, OUTSIDE, Order, Outside, Purpose, Said, Shape, hand_over, hears_said,
+        Call, Carries, Done, Hand, OUTSIDE, Order, Outside, Purpose, Said, Shape,
+        colours::all_of,
+        hand_over, hears_said,
         room::Room,
+        showing::{are_believed, told_to_be_written},
     },
-    read::{Kind, MOST_BYTES, opened, sized, whole},
+    read::{Extent, Keeps, Kind, MOST_BYTES, opened, sized, whole},
 };
 
 pub struct Playing(From);
@@ -27,7 +30,7 @@ enum From {
         moving: Box<Moving>,
         standing: Option<Pixels>,
     },
-    Apart(Apart),
+    Apart(Box<Apart>),
 }
 
 pub(super) struct Apart {
@@ -36,6 +39,7 @@ pub(super) struct Apart {
     call: Call,
     path: PathBuf,
     size: Size,
+    written: Written,
 }
 
 #[derive(Default)]
@@ -45,11 +49,14 @@ pub(super) struct Played {
 }
 
 impl Playing {
-    pub fn open(path: &Path, call: &Call) -> Result<Option<Self>> {
+    pub fn open(path: &Path, with_colours: bool, call: &Call) -> Result<Option<Self>> {
+        let keeps = Keeps::colours_and_depth(with_colours);
         let from = match OUTSIDE.get() {
-            Some(outside) => outside.plays(path, call)?.map(From::Apart),
+            Some(outside) => outside
+                .plays(path, with_colours, call)?
+                .map(|apart| From::Apart(Box::new(apart))),
 
-            None => Moving::open(path)?.map(|moving| From::Here {
+            None => Moving::open_keeping(path, keeps)?.map(|moving| From::Here {
                 moving: Box::new(moving),
                 standing: None,
             }),
@@ -71,7 +78,10 @@ impl Playing {
 
     pub fn frame(&mut self) -> Result<Vec<Picture>> {
         match &mut self.0 {
-            From::Here { standing, .. } => standing.take().map(halvings).ok_or(Error::NoFrame),
+            From::Here { moving, standing } => standing
+                .take()
+                .map(|standing| halvings_of(standing, moving.written()))
+                .ok_or(Error::NoFrame),
 
             From::Apart(apart) => apart.frame(),
         }
@@ -127,10 +137,14 @@ impl Apart {
             return Err(lies());
         }
 
-        let layout = Layout::of(self.size, i32::MAX, true);
+        let layout = Layout::of(Extent::of(self.size, &self.written), i32::MAX, true);
         let bytes = room.lent(layout.kept_length(), self.outside.maps)?;
 
-        layout.kept_in(&bytes, Written::default()).ok_or_else(lies)
+        if !are_believed(&bytes, &self.written) {
+            return Err(lies());
+        }
+
+        layout.kept_in(&bytes, self.written).ok_or_else(lies)
     }
 
     fn failed(&self) -> Error {
@@ -145,11 +159,16 @@ impl Apart {
 }
 
 impl Outside {
-    pub(super) fn plays(&'static self, path: &Path, call: &Call) -> Result<Option<Apart>> {
+    pub(super) fn plays(
+        &'static self,
+        path: &Path,
+        with_colours: bool,
+        call: &Call,
+    ) -> Result<Option<Apart>> {
         let (file, length) = opened(path)?;
         let hand = self.begins(Purpose::Playing)?;
         let order = Order {
-            shape: Shape::Played,
+            shape: Shape::Played { with_colours },
             side: 0,
             length,
         };
@@ -163,16 +182,17 @@ impl Outside {
             });
         }
 
-        let size = self
-            .asked_to_play(&hand.talk, order, &file)
+        let playing = self
+            .asked_to_play(&hand.talk, order, &file, with_colours)
             .map_err(|_| not_read())?;
 
-        Ok(size.map(|size| Apart {
+        Ok(playing.map(|(size, written)| Apart {
             outside: self,
             hand,
             call: call.clone(),
             path: path.to_path_buf(),
             size,
+            written,
         }))
     }
 
@@ -181,20 +201,25 @@ impl Outside {
         talk: &UnixStream,
         order: Order,
         file: &File,
-    ) -> io::Result<Option<Size>> {
+        with_colours: bool,
+    ) -> io::Result<Option<(Size, Written)>> {
         let lies = || io::Error::from(io::ErrorKind::InvalidData);
 
         hand_over(talk, &order.written(), &[file.as_fd()])?;
 
-        let said = hears_said(talk, Instant::now() + self.patience)?;
+        let until = Instant::now() + self.patience;
+        let said = hears_said(talk, until)?;
 
         match said.done {
             Done::Made => {
                 let side = |length: i32| usize::try_from(length).unwrap_or_default();
 
-                sized(side(said.size.width), side(said.size.height))
-                    .map(Some)
-                    .map_err(|_| lies())
+                let size =
+                    sized(side(said.size.width), side(said.size.height)).map_err(|_| lies())?;
+                let keeps = Keeps::colours_and_depth(with_colours);
+                let written = told_to_be_written(talk, said, keeps, until)?;
+
+                Ok(Some((size, written)))
             }
 
             Done::Ended => Ok(None),
@@ -204,28 +229,44 @@ impl Outside {
 }
 
 impl Played {
-    pub(super) fn opens(&mut self, talk: &mut File, picture: File, length: u64) -> io::Result<()> {
+    pub(super) fn opens(
+        &mut self,
+        talk: &mut File,
+        picture: File,
+        length: u64,
+        keeps: Keeps,
+    ) -> io::Result<()> {
         let path = Path::new("");
         let opened = whole(picture, path, length, MOST_BYTES).and_then(|bytes| {
             Kind::of(&bytes).ok_or(Error::Unknown)?;
 
             moves(&bytes)
-                .then(|| Moving::of(Arc::from(bytes)))
+                .then(|| Moving::of(Arc::from(bytes), keeps))
                 .transpose()
         });
+        let mut told = Vec::new();
+
         let said = match opened {
             Ok(Some(moving)) => {
-                let size = moving.size();
+                let (size, written) = (moving.size(), moving.written());
 
+                told = all_of(&written);
                 self.moving = Some(moving);
-                Said::made(size)
+
+                Said {
+                    length: told.len() as u64,
+                    is_moving: true,
+                    carries: Carries::of(&written),
+                    ..Said::made(size)
+                }
             }
 
             Ok(None) => Said::of(Done::Ended),
             Err(_) => Said::default(),
         };
 
-        talk.write_all(&said.written())
+        talk.write_all(&said.written())?;
+        talk.write_all(&told)
     }
 
     pub(super) fn advances(&mut self, talk: &mut File) -> io::Result<()> {
@@ -250,13 +291,14 @@ impl Played {
     }
 
     pub(super) fn shows(&mut self, talk: &mut File, room: File, maps: &dyn Maps) -> io::Result<()> {
-        let said = match &self.standing {
-            Some(standing) => {
-                let layout = Layout::of(standing.size, i32::MAX, true);
+        let said = match self.moving.as_ref().zip(self.standing.as_ref()) {
+            Some((moving, standing)) => {
+                let written = moving.written();
+                let layout = Layout::of(Extent::of(standing.size, &written), i32::MAX, true);
                 let mut kept = maps.filled(room, layout.kept_length())?;
 
                 kept[..standing.bytes.len()].copy_from_slice(&standing.bytes);
-                layout.halve_through(&mut [], &mut kept, Written::default());
+                layout.halve_through(&mut [], &mut kept, written);
 
                 Said::made(standing.size)
             }

@@ -89,7 +89,7 @@ fn play(
 ) {
     const LATEST: Duration = Duration::from_millis(100);
 
-    let Ok(Some(mut playing)) = Playing::open(path, call) else {
+    let Ok(Some(mut playing)) = Playing::open(path, true, call) else {
         return;
     };
     let mut due = Instant::now();
@@ -154,8 +154,36 @@ fn is_reached(due: &mut Instant, (wished, changed): &(Mutex<Wished>, Condvar)) -
 mod tests {
     use std::{sync::mpsc::channel, time::Duration};
 
+    use vde_core::{Lit, Written};
+
     use super::Player;
     use crate::scratch::Scratch;
+
+    #[test]
+    fn frames_of_sixteen_bits_keep_their_depth() {
+        const SOON: Duration = Duration::from_secs(10);
+        const GREYS: [u16; 2] = [30_000, 30_009];
+
+        let scratch = Scratch::new("playing-deep");
+        let path = scratch.deep_moving("moving.png", &GREYS);
+
+        let (says, heard) = channel();
+        let player = Player::of(path, 7, move |frame| says.send(frame).is_ok());
+
+        let next = || {
+            let level = heard.recv_timeout(SOON).unwrap().halvings[0].clone();
+
+            assert!(matches!(level.written(), Written::InHalfFloats(_)));
+            Lit::light_of(level.bytes.as_chunks().0[0])[0]
+        };
+
+        let (first, second, third) = (next(), next(), next());
+
+        assert!(second > first);
+        assert_eq!(first, third);
+
+        drop(player);
+    }
 
     #[test]
     fn frames_come_at_their_pace_until_paused_and_then_one_by_one() {

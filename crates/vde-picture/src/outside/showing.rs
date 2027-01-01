@@ -15,15 +15,19 @@ use crate::{
     error::{Error, Result},
     gain::Headroom,
     levels::Layout,
+    lit::is_light_alone,
     look::{Found, Sight, looked_into},
     outside::{
-        Call, LARGEST_SIDE, OUTSIDE, Order, Outside, Purpose, Said, Shape,
-        colours::{MOST_BYTES_OF_COLOURS, all_of, deep_in, read_back},
+        Call, Carries, LARGEST_SIDE, OUTSIDE, Order, Outside, Purpose, Said, Shape,
+        colours::{MOST_BYTES_OF_COLOURS, all_of, deep_in, lit_in, read_back},
         hand_over, hears_said,
         room::{Held, Room},
         telling::followed_by,
     },
-    read::{Keeps, MOST_BYTES, decoded_into, length_of, opened, owned, sized, whole},
+    read::{
+        Extent, Keeps, MOST_BYTES, MOST_IN_LIGHT, count_of, decoded_into, length_of, opened, owned,
+        sized, whole,
+    },
     turn::Turn,
 };
 
@@ -153,7 +157,7 @@ impl Outside {
         let keeps = Keeps::colours_and_depth(wanted.with_colours);
         let written = told_to_be_written(talk, said, keeps, until)?;
 
-        let layout = Layout::of(size, wanted.apart, said.is_moving);
+        let layout = Layout::of(Extent::of(size, &written), wanted.apart, said.is_moving);
         let kept = kept.lent(layout.kept_length(), self.maps)?;
         let large = match large {
             Some(large) if layout.left_out > 0 => {
@@ -162,6 +166,15 @@ impl Outside {
 
             _ => None,
         };
+
+        if !are_believed(&kept, &written)
+            || large
+                .as_ref()
+                .is_some_and(|large| !are_believed(large, &written))
+        {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+
         let laid = Laid {
             layout,
             found: Found {
@@ -200,7 +213,7 @@ impl Outside {
     }
 }
 
-fn told_to_be_written(
+pub(super) fn told_to_be_written(
     talk: &UnixStream,
     said: Said,
     keeps: Keeps,
@@ -208,18 +221,28 @@ fn told_to_be_written(
 ) -> io::Result<Written> {
     let told = followed_by(talk, said, MOST_BYTES_OF_COLOURS, until)?;
 
-    if said.is_deep {
-        return deep_in(&told)
-            .filter(|_| keeps == Keeps::ColoursAndDepth && !said.is_moving)
-            .map(Written::InTenBits)
-            .ok_or_else(|| io::ErrorKind::InvalidData.into());
+    match said.carries {
+        Carries::EightBits => {
+            let colours = read_back(&told)
+                .filter(Colours::are_plausible)
+                .filter(|_| keeps != Keeps::NothingOfItsOwn);
+
+            Some(Written::InEightBits(colours))
+        }
+
+        Carries::TenBits => deep_in(&told)
+            .filter(|_| keeps.has_depth() && !said.is_moving)
+            .map(Written::InTenBits),
+
+        Carries::HalfFloats => lit_in(&told)
+            .filter(|_| keeps.has_depth() && count_of(said.size) <= MOST_IN_LIGHT)
+            .map(Written::InHalfFloats),
     }
+    .ok_or_else(|| io::ErrorKind::InvalidData.into())
+}
 
-    let colours = read_back(&told)
-        .filter(Colours::are_plausible)
-        .filter(|_| keeps != Keeps::NothingOfItsOwn);
-
-    Ok(Written::InEightBits(colours))
+pub(super) fn are_believed(pixels: &[u8], written: &Written) -> bool {
+    !matches!(written, Written::InHalfFloats(_)) || is_light_alone(pixels)
 }
 
 pub fn seen(path: &Path, wanted: Wanted, call: &Call) -> Result<Seen> {
@@ -283,7 +306,7 @@ pub(super) fn looked(
                 length: told.len() as u64,
                 is_moving: found.is_moving,
                 is_only_looked_at: found.is_only_looked_at,
-                is_deep: matches!(found.written, Written::InTenBits(_)),
+                carries: Carries::of(&found.written),
                 follows_the_light: found.follows_the_light,
                 grid: found.grid.map(|grid| {
                     let (block, turn) = grid.parts();
@@ -308,8 +331,8 @@ pub(super) fn read(
     maps: &dyn Maps,
 ) -> io::Result<()> {
     let decoded = whole(picture, Path::new(""), order.length, MOST_BYTES).and_then(|bytes| {
-        decoded_into(&bytes, order.side, Keeps::colours(with_colours), |size| {
-            Held::in_room(room, length_of(size), maps)
+        decoded_into(&bytes, order.side, Keeps::colours(with_colours), |extent| {
+            Held::in_room(room, extent.length(), maps)
         })
     });
     let mut told = Vec::new();
@@ -381,8 +404,8 @@ fn laid_out<Held: DerefMut<Target = [u8]>>(
     let path = Path::new("");
     let mut other = None;
 
-    let (pixels, found) = looked_into(file, path, length, sight, |size, is_moving| {
-        let layout = Layout::of(size, apart, is_moving);
+    let (pixels, found) = looked_into(file, path, length, sight, |extent, is_moving| {
+        let layout = Layout::of(extent, apart, is_moving);
         let (large, kept) = rooms(layout.large_length(), layout.kept_length())?;
 
         let (first, second) = if layout.left_out > 0 {

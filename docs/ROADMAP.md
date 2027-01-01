@@ -248,9 +248,6 @@ the settings say so. For one in a sandbox it is a wall.
 - [S] `vde-tasks`: ending and pausing what is another's and turning services of the system tried in a real session, with polkit asking and being said no to.
 - [S] `vde-view`: gain maps tried against photos that phones wrote, Apple's above all, whose curve is taken from what others measured of
   it, as no such photo and no HDR screen were at hand.
-- [S] `vde-view`: deep pictures that are still brought to eight bits: see-through ones, which need a format of their own, as ten bits
-  a channel leave two for clearness, and animated PNGs in PQ or HLG (taken to reach 1000 nits), whose frames are laid over one another
-  in eight bits.
 - [S] `vde-view`: a JPEG with a gain map that is cropped keeps its base picture alone, so the new file has no light past white.
 - [S] `vde-view` with HDR pictures, gain maps and ten-bit pictures seen on a real HDR screen and on one without, and while the window is
   dragged from one to the other.

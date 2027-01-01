@@ -36,7 +36,7 @@ use rustix::{
     },
 };
 use vde_apart::{is_of_the_system, may_only_reckon};
-use vde_core::{Maps, Pixels, Rect, Size, covering};
+use vde_core::{Maps, Pixels, Rect, Size, Written, covering};
 
 pub(crate) use crate::outside::telling::{cut, told, turned};
 pub use crate::outside::{
@@ -49,7 +49,7 @@ use crate::{
     error::{Error, Result},
     gain::Headroom,
     preview::{Small, first_in, preview_in},
-    read::{MOST_BYTES, decoded, opened, whole},
+    read::{Keeps, MOST_BYTES, decoded, opened, whole},
     round::in_a_circle,
     turn::Side,
 };
@@ -99,7 +99,9 @@ enum Shape {
         coding: Coding,
     },
     Turned(Side),
-    Played,
+    Played {
+        with_colours: bool,
+    },
     Advanced,
     Frame,
 }
@@ -122,11 +124,19 @@ enum Done {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Carries {
+    #[default]
+    EightBits,
+    TenBits,
+    HalfFloats,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Said {
     done: Done,
     is_moving: bool,
     is_only_looked_at: bool,
-    is_deep: bool,
+    carries: Carries,
     follows_the_light: bool,
     grid: Option<(Size, u16)>,
     size: Size,
@@ -269,7 +279,7 @@ impl Order {
             }
 
             Shape::Turned(side) => (7, u8::from(side == Side::Left)),
-            Shape::Played => (8, 0),
+            Shape::Played { with_colours } => (8, u8::from(with_colours)),
             Shape::Advanced => (9, 0),
             Shape::Frame => (10, 0),
             Shape::Drawn => (11, 0),
@@ -321,7 +331,9 @@ impl Order {
                 },
             },
             7 => Shape::Turned(if detail { Side::Left } else { Side::Right }),
-            8 => Shape::Played,
+            8 => Shape::Played {
+                with_colours: detail,
+            },
             9 => Shape::Advanced,
             10 => Shape::Frame,
             11 => Shape::Drawn,
@@ -372,6 +384,16 @@ impl Order {
     }
 }
 
+impl Carries {
+    const fn of(written: &Written) -> Self {
+        match written {
+            Written::InEightBits(_) => Self::EightBits,
+            Written::InTenBits(_) => Self::TenBits,
+            Written::InHalfFloats(_) => Self::HalfFloats,
+        }
+    }
+}
+
 impl Said {
     const LENGTH: usize = 32;
 
@@ -403,8 +425,12 @@ impl Said {
         };
         written[1] = u8::from(self.is_moving)
             | u8::from(self.is_only_looked_at) << 1
-            | u8::from(self.is_deep) << 2
-            | u8::from(self.follows_the_light) << 3;
+            | u8::from(self.follows_the_light) << 2
+            | match self.carries {
+                Carries::EightBits => 0,
+                Carries::TenBits => 1,
+                Carries::HalfFloats => 2,
+            } << 3;
         written[2..4].copy_from_slice(&orientation.to_ne_bytes());
 
         for (number, into) in [self.size.width, self.size.height, block.width, block.height]
@@ -439,8 +465,13 @@ impl Said {
             done,
             is_moving: written[1] & 1 != 0,
             is_only_looked_at: written[1] & 2 != 0,
-            is_deep: written[1] & 4 != 0,
-            follows_the_light: written[1] & 8 != 0,
+            carries: match written[1] >> 3 {
+                0 => Carries::EightBits,
+                1 => Carries::TenBits,
+                2 => Carries::HalfFloats,
+                _ => return None,
+            },
+            follows_the_light: written[1] & 4 != 0,
             grid: (block != Size::default()).then_some((block, orientation)),
             size: Size {
                 width: number(4)?,
@@ -731,7 +762,13 @@ fn serve(talk: &mut File, rests_for: Option<&Timespec>, maps: &dyn Maps) -> io::
             }
 
             Shape::Turned(side) => telling::turns(talk, next_file()?, order.length, side)?,
-            Shape::Played => played.opens(talk, next_file()?, order.length)?,
+
+            Shape::Played { with_colours } => {
+                let keeps = Keeps::colours_and_depth(with_colours);
+
+                played.opens(talk, next_file()?, order.length, keeps)?;
+            }
+
             Shape::Advanced => played.advances(talk)?,
             Shape::Frame => played.shows(talk, next_file()?, maps)?,
         }
@@ -1016,7 +1053,7 @@ mod tests {
 
     use vde_apart::may_only_reckon;
     use vde_color::{Chromaticity, Colours, Described, Primaries, RollOff, Signal, Transfer};
-    use vde_core::{Deep, Maps, Picture, Pixels, Rect, Size, Written};
+    use vde_core::{Deep, Lit, Maps, Picture, Pixels, Rect, Size, Written};
 
     use super::{
         Call, Cut, Order, Outside, Purpose, Seen, Shape, Small, Wanted, asked, colours, icon,
@@ -1031,11 +1068,13 @@ mod tests {
         error::Error,
         gain::Headroom,
         made::{
-            GifFrame, coloured, extended_header, gif_of, lossless_chunk, painted as painted_jpeg,
-            png_header, png_of, profile_segments, sixteen_bit_png, small_png, webp_of, with_a_map,
-            xmp_segment, zlib,
+            DeepFrame, GifFrame, coloured, extended_header, gif_of, lossless_chunk, moving_png,
+            painted as painted_jpeg, png_header, png_of, profile_segments, sixteen_bit_png,
+            small_png, webp_of, with_a_map, xmp_segment, zlib,
         },
+        moving::Moving,
         raw::tests::a_raw_file,
+        read::Keeps,
         turn::Side,
         written::{Format, write_a_png},
     };
@@ -1263,7 +1302,10 @@ mod tests {
             },
             Shape::Turned(Side::Left),
             Shape::Turned(Side::Right),
-            Shape::Played,
+            Shape::Played {
+                with_colours: false,
+            },
+            Shape::Played { with_colours: true },
             Shape::Advanced,
             Shape::Frame,
         ] {
@@ -1796,7 +1838,7 @@ mod tests {
     }
 
     #[test]
-    fn what_ten_bits_would_not_serve_stays_in_eight_as_it_was() {
+    fn what_holds_no_more_than_eight_bits_would_stays_in_eight_as_it_was() {
         let folder = folder("not-deep");
         let alike = |alpha: u16| {
             sixteen_bit_png((4, 2), &[], move |x, _| {
@@ -1805,18 +1847,238 @@ mod tests {
                 vec![sample, sample, sample, alpha]
             })
         };
-        let finer_but_clear = sixteen_bit_png((4, 2), &[], |x, _| vec![x as u16 * 3001, 0x8000]);
-        let clear_in_pq = sixteen_bit_png((4, 2), &[(PQ.0, PQ.1.to_vec())], |_, _| {
-            vec![30_000, 30_000, 30_000, 0]
-        });
 
-        for bytes in [alike(0xffff), alike(0x4000), finer_but_clear, clear_in_pq] {
+        for bytes in [alike(0xffff), alike(0x4000)] {
             let kept = seen_both_ways(&folder, &bytes, true);
             let usual = seen_both_ways(&folder, &bytes, false);
 
             assert!(!kept.is_deep());
             assert_eq!(kept.bytes, usual.bytes);
         }
+
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    fn light_of_every_pixel(picture: &Picture) -> Vec<[f64; 4]> {
+        picture
+            .bytes
+            .as_chunks()
+            .0
+            .iter()
+            .map(|pixel| Lit::light_of(*pixel).map(f64::from))
+            .collect()
+    }
+
+    fn lit(picture: &Picture) -> Lit {
+        match picture.written() {
+            Written::InHalfFloats(lit) => lit,
+            written => panic!("{written:?} is not in half floats"),
+        }
+    }
+
+    #[test]
+    fn a_see_through_gradient_of_sixteen_bits_keeps_its_levels_and_is_light_times_its_alpha() {
+        const WIDTH: u32 = 2048;
+        const ALPHAS: [u16; 2] = [0x8000, 0x2001];
+
+        let folder = folder("clear-gradient");
+        let sample = |x: u32| (x * 32) as u16;
+        let alpha = |y: u32| ALPHAS[y as usize];
+
+        let grey = sixteen_bit_png((WIDTH, 2), &[], |x, y| vec![sample(x), alpha(y)]);
+        let rgb = sixteen_bit_png((WIDTH, 2), &[], |x, y| {
+            vec![sample(x), sample(x), sample(x), alpha(y)]
+        });
+
+        for bytes in [grey, rgb] {
+            let shown = seen_both_ways(&folder, &bytes, true);
+            let unasked = seen_both_ways(&folder, &bytes, false);
+            let pixels = light_of_every_pixel(&shown);
+            let levels: HashSet<u64> = pixels[..WIDTH as usize]
+                .iter()
+                .map(|[light, ..]| light.to_bits())
+                .collect();
+
+            assert!(levels.len() > 1000, "{}", levels.len());
+            assert!(!shown.is_opaque());
+            assert_eq!(
+                lit(&shown),
+                Lit {
+                    primaries: Primaries::BT709,
+                    most_light: 1.0
+                }
+            );
+            assert_eq!(unasked.written(), Written::default());
+            assert_eq!(unasked.bytes.len() * 2, shown.bytes.len());
+
+            for (at, [red, green, blue, seen]) in pixels.into_iter().enumerate() {
+                let (x, y) = (at as u32 % WIDTH, at as u32 / WIDTH);
+
+                let share = f64::from(alpha(y)) / 65_535.0;
+                let light =
+                    Signal::REFERENCE.decoded([f64::from(sample(x)) / 65_535.0; 3])[0] * share;
+
+                assert!((seen - share).abs() < 1e-3);
+
+                for channel in [red, green, blue] {
+                    assert!(
+                        (channel - light).abs() <= light * 1e-3 + 1e-7,
+                        "{x} {y}: {channel} {light}"
+                    );
+                }
+            }
+        }
+
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_see_through_picture_in_pq_or_hlg_keeps_its_light_past_white() {
+        let folder = folder("clear-past-white");
+
+        for (signal, point) in [(Signal::Pq, 16), (Signal::Hlg, 18)] {
+            let nits = signal.usual_nits();
+            let light_of = |written: f64| {
+                let sample = (written * 65_535.0).round() / 65_535.0;
+
+                signal.decoded([sample; 3])[0] * nits.most / nits.white
+            };
+            let parts = [0.3, 0.6, 0.9, 1.0];
+            let bytes = sixteen_bit_png((4, 1), &[(*b"cICP", vec![9, point, 0, 1])], |x, _| {
+                let sample = (parts[x as usize] * 65_535.0_f64).round() as u16;
+
+                vec![sample, sample, sample, if x == 3 { 0 } else { 0x8000 }]
+            });
+
+            let shown = seen_both_ways(&folder, &bytes, true);
+            let brought_in = seen_both_ways(&folder, &bytes, false);
+            let told = lit(&shown);
+            let pixels = light_of_every_pixel(&shown);
+            let most = light_of(0.9);
+
+            assert_eq!(told.primaries, Primaries::BT2020);
+            assert!(most > 2.0);
+            assert!(
+                (told.most_light / most - 1.0).abs() < 0.03,
+                "{told:?} {most}"
+            );
+            assert_eq!(pixels[3], [0.0; 4]);
+            assert_eq!(brought_in.written(), Written::default());
+
+            for (pixel, part) in pixels.iter().zip(&parts[..3]) {
+                let light = light_of(*part) * f64::from(0x8000) / 65_535.0;
+
+                for channel in &pixel[..3] {
+                    assert!((channel / light - 1.0).abs() < 2e-3, "{pixel:?} {light}");
+                }
+            }
+        }
+
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_large_see_through_picture_is_halved_in_light_in_both_rooms_and_turned_as_a_whole() {
+        const WIDTH: u32 = 1200;
+
+        let folder = folder("clear-and-large");
+        let path = folder.join("picture");
+        let wanted = Wanted {
+            side: 64,
+            apart: 512,
+            with_the_large: true,
+            with_colours: true,
+            headroom: Headroom::NONE,
+        };
+
+        fs::write(
+            &path,
+            sixteen_bit_png((WIDTH, 2), &[], |x, _| {
+                if x % 2 == 0 {
+                    vec![0xffff, 0xffff]
+                } else {
+                    vec![x as u16, 0]
+                }
+            }),
+        )
+        .unwrap();
+
+        let apart = outside(|_| well_behaved())
+            .seen(&path, wanted, &Call::default())
+            .unwrap();
+        let here = super::seen(&path, wanted, &Call::default()).unwrap();
+        let sides = |levels: &[Picture]| levels.iter().map(|it| it.size.width).collect::<Vec<_>>();
+
+        assert_eq!(sides(&apart.large), [1200, 600]);
+        assert_eq!(sides(&apart.kept), [300, 150]);
+
+        for (apart, here) in apart
+            .large
+            .iter()
+            .chain(&apart.kept)
+            .zip(here.large.iter().chain(&here.kept))
+        {
+            assert_eq!(apart.bytes, here.bytes);
+            assert_eq!(apart.written(), here.written());
+        }
+
+        for level in apart.large[1..].iter().chain(&apart.kept) {
+            assert!(
+                light_of_every_pixel(level)
+                    .iter()
+                    .all(|pixel| *pixel == [0.5; 4])
+            );
+        }
+
+        let turned = Side::Right.turned(&apart.large[0]);
+        let (before, after) = (
+            light_of_every_pixel(&apart.large[0]),
+            light_of_every_pixel(&turned),
+        );
+
+        assert_eq!((turned.size.width, turned.size.height), (2, 1200));
+        assert_eq!(turned.written(), apart.large[0].written());
+
+        for (x, pixel) in before[..WIDTH as usize].iter().enumerate() {
+            assert_eq!(after[2 * x], *pixel);
+        }
+
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    #[ignore = "it writes and reads a picture of 67 million pixels"]
+    fn a_see_through_picture_too_large_for_half_floats_is_shown_in_eight_bits() {
+        const SIDE: u32 = 8200;
+
+        let folder = folder("vast-and-clear");
+        let path = folder.join("picture");
+        let row: Vec<u8> = (0..SIDE)
+            .flat_map(|x| [x as u16, 0x8000])
+            .flat_map(u16::to_be_bytes)
+            .collect();
+        let wanted = Wanted {
+            side: 64,
+            apart: 4096,
+            with_the_large: false,
+            with_colours: true,
+            headroom: Headroom::NONE,
+        };
+
+        let mut encoder = png::Encoder::new(File::create(&path).unwrap(), SIDE, SIDE);
+
+        encoder.set_color(png::ColorType::GrayscaleAlpha);
+        encoder.set_depth(png::BitDepth::Sixteen);
+        encoder.set_compression(png::Compression::Fast);
+        encoder
+            .write_header()
+            .unwrap()
+            .write_image_data(&row.repeat(SIDE as usize))
+            .unwrap();
+
+        let seen = super::seen(&path, wanted, &Call::default()).unwrap();
+
+        assert!(seen.kept.iter().all(|level| !level.is_deep()));
 
         fs::remove_dir_all(folder).unwrap();
     }
@@ -1850,25 +2112,47 @@ mod tests {
         fs::remove_dir_all(folder).unwrap();
     }
 
+    const LOOKED_AT_DEEP: Wanted = Wanted {
+        side: 64,
+        apart: 4096,
+        with_the_large: true,
+        with_colours: true,
+        headroom: Headroom::NONE,
+    };
+
+    fn goes_through_every_cut_and_spoilt(whole: &[u8], reads: impl Fn(&[u8])) {
+        for length in 0..whole.len() {
+            reads(&whole[..length]);
+        }
+
+        for place in 0..whole.len() {
+            let mut spoilt = whole.to_vec();
+
+            spoilt[place] ^= 0xff;
+            reads(&spoilt);
+        }
+    }
+
+    fn looks_at_every_cut_and_spoilt(name: &str, whole: &[u8]) {
+        let folder = folder(name);
+        let path = folder.join("picture");
+
+        goes_through_every_cut_and_spoilt(whole, |bytes| {
+            fs::write(&path, bytes).unwrap();
+
+            let _ = super::seen(&path, LOOKED_AT_DEEP, &Call::default());
+        });
+
+        fs::remove_dir_all(folder).unwrap();
+    }
+
     #[test]
     fn a_deep_picture_too_large_cut_off_or_spoilt_is_refused_without_a_fault() {
         let whole = sixteen_bit_png((5, 3), &[(PQ.0, PQ.1.to_vec())], |x, y| {
             vec![(x * 9001) as u16, (y * 20_003) as u16, 777]
         });
-        let folder = folder("hostile-deep");
+        let folder = folder("vast-deep");
         let path = folder.join("picture");
-        let wanted = Wanted {
-            side: 64,
-            apart: 4096,
-            with_the_large: true,
-            with_colours: true,
-            headroom: Headroom::NONE,
-        };
-
-        let looked = |bytes: &[u8]| {
-            fs::write(&path, bytes).unwrap();
-            super::seen(&path, wanted, &Call::default())
-        };
 
         for (width, height) in [(40_000, 1), (1, 40_000), (30_000, 30_000), (0, 4)] {
             let vast = png_of(&[
@@ -1878,23 +2162,44 @@ mod tests {
             ]);
             let outside = outside(|_| well_behaved());
 
-            assert!(looked(&vast).is_err(), "{width} {height}");
-            assert!(outside.seen(&path, wanted, &Call::default()).is_err());
-        }
+            fs::write(&path, vast).unwrap();
 
-        for length in 0..whole.len() {
-            let _ = looked(&whole[..length]);
-        }
-
-        for place in 0..whole.len() {
-            let mut spoilt = whole.clone();
-
-            spoilt[place] ^= 0xff;
-
-            let _ = looked(&spoilt);
+            assert!(super::seen(&path, LOOKED_AT_DEEP, &Call::default()).is_err());
+            assert!(
+                outside
+                    .seen(&path, LOOKED_AT_DEEP, &Call::default())
+                    .is_err()
+            );
         }
 
         fs::remove_dir_all(folder).unwrap();
+        looks_at_every_cut_and_spoilt("hostile-deep", &whole);
+    }
+
+    #[test]
+    fn a_deep_see_through_picture_cut_off_or_spoilt_is_read_without_a_fault() {
+        let whole = sixteen_bit_png((5, 3), &[(PQ.0, PQ.1.to_vec())], |x, y| {
+            vec![(x * 9001) as u16, (y * 20_003) as u16, 777, 0x8001]
+        });
+
+        looks_at_every_cut_and_spoilt("hostile-clear", &whole);
+    }
+
+    #[test]
+    fn a_deep_moving_picture_cut_off_or_spoilt_is_played_without_a_fault() {
+        let whole = a_deep_moving_picture(18);
+
+        goes_through_every_cut_and_spoilt(&whole, |bytes| {
+            let Ok(mut playing) = Moving::of(Arc::from(bytes), Keeps::ColoursAndDepth) else {
+                return;
+            };
+
+            for _ in 0..4 {
+                if !matches!(playing.next(), Ok(Some(_))) {
+                    return;
+                }
+            }
+        });
     }
 
     #[test]
@@ -1914,7 +2219,7 @@ mod tests {
         };
         let answered = |told, with_colours| {
             let said = super::Said {
-                is_deep: true,
+                carries: super::Carries::TenBits,
                 ..super::Said::made(size)
             };
 
@@ -1936,6 +2241,83 @@ mod tests {
                 io::ErrorKind::InvalidData
             );
         }
+    }
+
+    #[test]
+    fn half_floats_are_believed_only_where_they_were_asked_for_and_hold_light() {
+        const SIZE: Size = Size {
+            width: 40,
+            height: 20,
+        };
+        const WHITE: [u16; 4] = [0x3c00; 4];
+        const INFINITE: u16 = 0x7c00;
+        const NO_NUMBER: u16 = 0x7e00;
+        const LESS_THAN_0: u16 = 0xbc00;
+        const MORE_THAN_1: u16 = 0x3c01;
+
+        let light = |most_light| {
+            colours::all_of(&Written::InHalfFloats(Lit {
+                primaries: Primaries::BT2020,
+                most_light,
+            }))
+        };
+        let in_pq = colours::all_of(&Written::InTenBits(Deep {
+            colours: Colours {
+                primaries: Primaries::BT2020,
+                signal: Signal::Pq,
+            },
+            most_light: 5.0,
+        }));
+        let answered = |size, told, with_colours, pixel: [u16; 4]| {
+            let said = super::Said {
+                carries: super::Carries::HalfFloats,
+                ..super::Said::made(size)
+            };
+            let last = [
+                vec![0; 799 * Lit::BYTES_OF_ONE],
+                pixel.iter().flat_map(|half| half.to_ne_bytes()).collect(),
+            ]
+            .concat();
+
+            looked_at_by_who_wrote(&last, said, told, with_colours)
+        };
+
+        let believed = answered(SIZE, light(5.0), true, WHITE).unwrap().unwrap();
+
+        assert_eq!(lit(&believed.kept[0]).most_light, 5.0);
+        assert_eq!(light_of_every_pixel(&believed.kept[0])[799], [1.0; 4]);
+
+        for (told, with_colours, pixel) in [
+            (light(5.0), false, WHITE),
+            (light(f64::NAN), true, WHITE),
+            (light(51.0), true, WHITE),
+            (light(5.0)[..40].to_vec(), true, WHITE),
+            (Vec::new(), true, WHITE),
+            (in_pq, true, WHITE),
+            (light(5.0), true, [INFINITE, 0, 0, WHITE[3]]),
+            (light(5.0), true, [0, NO_NUMBER, 0, WHITE[3]]),
+            (light(5.0), true, [0, 0, LESS_THAN_0, WHITE[3]]),
+            (light(5.0), true, [0, 0, 0, MORE_THAN_1]),
+        ] {
+            assert_eq!(
+                answered(SIZE, told, with_colours, pixel)
+                    .unwrap_err()
+                    .kind(),
+                io::ErrorKind::InvalidData
+            );
+        }
+
+        let too_large = Size {
+            width: 8200,
+            height: 8200,
+        };
+
+        assert_eq!(
+            answered(too_large, light(5.0), true, WHITE)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::InvalidData
+        );
     }
 
     #[test]
@@ -1999,6 +2381,15 @@ mod tests {
         told: Vec<u8>,
         with_colours: bool,
     ) -> io::Result<Option<Seen>> {
+        looked_at_by_who_wrote(&[0; 1 << 16], said, told, with_colours)
+    }
+
+    fn looked_at_by_who_wrote(
+        pixels: &[u8],
+        said: super::Said,
+        told: Vec<u8>,
+        with_colours: bool,
+    ) -> io::Result<Option<Seen>> {
         let (ours, theirs) = UnixStream::pair().unwrap();
         let file = File::open("/dev/null").unwrap();
         let answer = super::Said {
@@ -2021,13 +2412,14 @@ mod tests {
             wanted.side,
             0,
         );
+        let pixels = pixels.to_vec();
 
         let held = thread::spawn(move || {
             let mut talk = File::from(std::os::fd::OwnedFd::from(theirs));
 
             let (_, files) = super::taken(&talk).unwrap().unwrap();
 
-            files[1].write_all_at(&[0; 1 << 16], 0).unwrap();
+            files[1].write_all_at(&pixels, 0).unwrap();
 
             let _ = talk.write_all(&[answer.written().to_vec(), told].concat());
         });
@@ -2238,9 +2630,9 @@ mod tests {
         let outside = outside(|_| well_behaved());
         let call = Call::default();
 
-        assert!(outside.plays(&still, &call).unwrap().is_none());
+        assert!(outside.plays(&still, true, &call).unwrap().is_none());
 
-        let mut apart = outside.plays(&moving, &call).unwrap().unwrap();
+        let mut apart = outside.plays(&moving, true, &call).unwrap().unwrap();
 
         let mut shade = || {
             let lasts = apart.advance().unwrap().unwrap();
@@ -2258,6 +2650,71 @@ mod tests {
         call.off();
 
         assert!(matches!(apart.advance(), Err(Error::CalledOff { .. })));
+
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    fn a_deep_moving_picture(point: u8) -> Vec<u8> {
+        let frame = |signal: u16, then, is_laid_over| DeepFrame {
+            at: (0, 0),
+            size: (3, 2),
+            rgba: vec![[signal, signal, signal, 0xc000]; 6],
+            then,
+            is_laid_over,
+        };
+
+        moving_png(
+            (3, 2),
+            16,
+            &[(*b"cICP", vec![9, point, 0, 1])],
+            &[
+                frame(0x8001, 0, false),
+                frame(0xb003, 2, true),
+                frame(0xf005, 1, true),
+            ],
+        )
+    }
+
+    #[test]
+    fn a_moving_picture_in_pq_or_hlg_keeps_its_light_from_its_first_look_through_every_frame() {
+        let folder = folder("playing-deep");
+        let path = folder.join("moving");
+        let outside = outside(|_| well_behaved());
+        let call = Call::default();
+
+        for point in [16, 18] {
+            let bytes = a_deep_moving_picture(point);
+            let first = seen_both_ways(&folder, &bytes, true);
+
+            fs::write(&path, &bytes).unwrap();
+
+            let mut here = Moving::of(Arc::from(bytes.as_slice()), Keeps::ColoursAndDepth).unwrap();
+            let mut apart = outside.plays(&path, true, &call).unwrap().unwrap();
+            let mut unasked = outside.plays(&path, false, &call).unwrap().unwrap();
+            let mut in_eight_bits =
+                Moving::of(Arc::from(bytes.as_slice()), Keeps::NothingOfItsOwn).unwrap();
+
+            assert!(lit(&first).most_light > 2.0);
+
+            for number in 0..6 {
+                apart.advance().unwrap().unwrap();
+                unasked.advance().unwrap().unwrap();
+
+                let (shown, plain) = (&apart.frame().unwrap()[0], &unasked.frame().unwrap()[0]);
+
+                assert_eq!(shown.written(), first.written());
+                assert_eq!(shown.bytes[..], here.next().unwrap().unwrap().pixels.bytes);
+                assert_eq!(plain.written(), Written::default());
+                assert_eq!(
+                    plain.bytes[..],
+                    in_eight_bits.next().unwrap().unwrap().pixels.bytes
+                );
+
+                if number == 0 {
+                    assert_eq!(shown.bytes, first.bytes);
+                }
+            }
+        }
 
         fs::remove_dir_all(folder).unwrap();
     }

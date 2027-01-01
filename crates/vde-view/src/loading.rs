@@ -6,7 +6,7 @@ use std::{
 };
 
 use parking_lot::{Condvar, Mutex};
-use vde_core::{Bytes, Picture, Pixels, Rect, Size};
+use vde_core::{Picture, Rect, Size};
 use vde_picture::{Call, Grid, Headroom, Seen, Side, Wanted};
 use vde_toolkit::Piece;
 
@@ -79,7 +79,7 @@ impl Shown {
         let halvings: Arc<[Picture]> = self
             .halvings
             .iter()
-            .map(|level| written_like(level, side.applied(level)))
+            .map(|level| side.turned(level))
             .collect();
 
         Self {
@@ -391,23 +391,12 @@ fn cut_up(levels: &[Picture]) -> Vec<Piece> {
             let halvings = levels
                 .iter()
                 .enumerate()
-                .map(|(halved, level)| {
-                    written_like(level, level.cut(halved_so_often(at, halved, level.size)))
-                })
+                .map(|(halved, level)| level.cut(halved_so_often(at, halved, level.size)))
                 .collect();
 
             Piece { at, halvings }
         })
         .collect()
-}
-
-fn written_like(level: &Picture, Pixels { size, bytes }: Pixels) -> Picture {
-    let pixels = Pixels {
-        size,
-        bytes: Bytes::from(bytes),
-    };
-
-    Picture::written_in(pixels, level.written())
 }
 
 fn halved_so_often(at: Rect, halved: usize, within: Size) -> Rect {
@@ -436,7 +425,7 @@ mod tests {
         time::{Duration, Instant},
     };
 
-    use vde_core::{Rect, Size};
+    use vde_core::{Rect, Size, Written};
     use vde_picture::{Call, Coding, Format, Headroom, Playing, Side, Wanted};
     use vde_toolkit::render::Pages;
 
@@ -556,42 +545,51 @@ mod tests {
 
     #[test]
     fn a_deep_picture_stays_deep_in_every_piece_and_when_it_is_turned() {
+        const SIZE: (u32, u32) = (2 * LEAST_LONG as u32 + 100, 300);
+
         let scratch = Scratch::new("deep");
-        let path = scratch.deep_picture("deep.png", (2 * LEAST_LONG as u32 + 100, 300));
+        let opaque = scratch.deep_picture("deep.png", SIZE);
+        let clear = scratch.clear_deep_picture("clear.png", SIZE, |at| {
+            [(at as u16).wrapping_mul(7), 0x8000]
+        });
 
-        let (loader, heard) = loader();
+        for (path, is_see_through) in [(opaque, false), (clear, true)] {
+            let (loader, heard) = loader();
 
-        loader.want(vec![path.clone()]);
-        next(&heard);
-        next(&heard);
+            loader.want(vec![path.clone()]);
+            next(&heard);
+            next(&heard);
 
-        let Some(Held::Shown(shown)) = loader.held(&path) else {
-            panic!("nothing is shown");
-        };
-        let written = shown.halvings[0].written();
-        let pieces = loader.closer(&path).unwrap();
+            let Some(Held::Shown(shown)) = loader.held(&path) else {
+                panic!("nothing is shown");
+            };
+            let written = shown.halvings[0].written();
+            let pieces = loader.closer(&path).unwrap();
 
-        assert!(shown.halvings[0].is_deep() && !shown.is_see_through);
-        assert!(
-            pieces
-                .iter()
-                .flat_map(|piece| piece.halvings.iter())
-                .all(|level| level.written() == written)
-        );
+            assert!(shown.halvings[0].is_deep());
+            assert_eq!(shown.is_see_through, is_see_through);
+            assert_eq!(matches!(written, Written::InHalfFloats(_)), is_see_through);
+            assert!(
+                pieces
+                    .iter()
+                    .flat_map(|piece| piece.halvings.iter())
+                    .all(|level| level.written() == written)
+            );
 
-        loader.is_being_turned(&path, Side::Right);
+            loader.is_being_turned(&path, Side::Right);
 
-        let Some(Held::Shown(turned)) = loader.held(&path) else {
-            panic!("nothing is shown");
-        };
+            let Some(Held::Shown(turned)) = loader.held(&path) else {
+                panic!("nothing is shown");
+            };
 
-        assert_eq!(turned.size.height, shown.size.width);
-        assert!(
-            turned
-                .halvings
-                .iter()
-                .all(|level| level.written() == written)
-        );
+            assert_eq!(turned.size.height, shown.size.width);
+            assert!(
+                turned
+                    .halvings
+                    .iter()
+                    .all(|level| level.written() == written)
+            );
+        }
     }
 
     #[test]
@@ -821,7 +819,9 @@ mod tests {
 
         assert_eq!(vde_picture::shot(&small).unwrap().size, Some((60, 90)));
 
-        let mut playing = Playing::open(&moving, &Call::default()).unwrap().unwrap();
+        let mut playing = Playing::open(&moving, true, &Call::default())
+            .unwrap()
+            .unwrap();
 
         assert!(playing.advance().unwrap().is_some());
         assert_eq!(playing.frame().unwrap()[0].bytes, here[2].kept[0].bytes);

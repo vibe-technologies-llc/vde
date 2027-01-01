@@ -675,21 +675,37 @@ in the file, and the colour taken from it for the accent is brought into sRGB fi
 are handed over as they are in the file, with corners and curve beside them (`Colours` of `vde-color`, carried by
 `vde_core::Picture`). What the reading process says of them is checked again by who asked (`are_plausible`) and dropped if no
 picture could have them. Who does not ask, and every other picture, gets sRGB as above. So do, even where asked, moving
-pictures and GIF, films and a profile that `Profile::described` does not take (not of a screen or a colour space, no
+pictures that are not deep (below) and GIF, films and a profile that `Profile::described` does not take (not of a screen or a colour space, no
 white, or curves it cannot hold). A JPEG without a profile may say Adobe RGB by its EXIF alone (`ColorSpace` 2, or the `R03` of
 DCF), as cameras write it, and is then read as Adobe RGB, as is what a raw file carries where only the raw file says so.
 
 **A picture of more than eight bits keeps them, and its light past white, for `vde-view`**, the one that looks at a
 picture with its colours (`Wanted::with_colours`). That is a PNG of sixteen bits that holds more than eight would, and one of any depth whose `cICP` says PQ or HLG.
-It is carried as ten bits a channel in the codes of its own curve, packed into the four bytes a pixel of eight bits takes
+An opaque one is carried as ten bits a channel in the codes of its own curve, packed into the four bytes a pixel of eight bits takes
 (`Deep` of `vde-core`, `deep.rs` in `vde-picture`), so memory, limits, cuts and turns are those of every picture, and one of eight
 bits goes the way it always went. Half floats would double all of that, and ten bits are enough in a curve made for the eye: a linear
 or nearly linear one is written anew in gamma 2.2. Halvings are averaged in light by the picture's own curve. The reading process measures
-how bright it gets, with white at 1, and the program checks that as it checks corners and curve. There is no room for clearness,
-so a see-through picture stays in eight bits. Where `Profile::described` does not take a profile, because it is grey or ten bits
+how bright it gets, with white at 1, and the program checks that as it checks corners and curve. Where `Profile::described` does not take a profile, because it is grey or ten bits
 cannot say its curve, the samples are written anew in gamma 2.2 through the curve of the profile itself.
 Everyone else, the strip, the wallpaper, the lock and the login screen among them, gets eight bits, in which PQ and HLG
-are rolled off to white by BT.2390 rather than clipped. The frames of an APNG are too, from 1000 nits, as its light is not measured.
+are rolled off to white by BT.2390 rather than clipped. The frames of an APNG are too, from 1000 nits, as its light is not measured for them.
+
+**What is deep and see-through, and every frame of a deep APNG, is carried in half floats** (`Lit` of `vde-core`, `lit.rs` in
+`vde-picture`): light itself in the picture's own corners, white at 1 and more past it, multiplied by the alpha. Ten bits a channel leave
+two for clearness, and ten-bit codes cannot be laid over each other. Light can, so halvings, frames and the window under it are all mixed by plain sums,
+and nothing is clipped before the window rolls it off. A pixel takes eight bytes, so limits count bytes: a still one may have half as many pixels as
+another (64 Mi), a moving one half of that, as several of its frames are held at once. What is larger is shown in eight bits
+as for everyone else. What the reading process writes is looked through once its room is sealed: no number that is none, endless or less
+than 0, and no alpha past 1.
+
+An APNG is deep if its `cICP` says PQ or HLG, or if one of its frames of sixteen bits (in the first 256 MiB of samples) holds more than eight would, which is found
+out as it is opened. The PNG specification wants samples laid over one another in light and not as they are encoded (13.16), so a deep one is, while one of eight
+bits is blended in its codes as it always was. **Its light is one number for the whole play**, settled before the first frame is shown and the same
+for the still first look: the brightest pixel the file tells of (`cLLI`), else the brightest of the screen it was made on (`mDCV`), else the
+brightest of all its frames, which are gone through once as it is opened. Of a longer one than 256 MiB of samples only so much
+is gone through, and it is taken to reach 1000 nits at least. The number is never raised later. The roll-off hangs on it, so a brighter frame that
+raised it would make all that stands still jump; what is brighter than was told is clipped there instead. Going through costs as much
+as decoding, 0.1 s for each 4K frame of sixteen bits, so about half a second at most.
 
 **A JPEG with a gain map is as bright as the screen can** (`gain.rs` of `vde-picture`, for who asks with the screen's light past
 white). The map is found by the Multi-Picture index and read by ISO 21496-1, else Android's `hdrgm` XMP, else Apple's. By the first

@@ -4,13 +4,14 @@ mod of_webp;
 
 use std::{io::Cursor, path::Path, sync::Arc, time::Duration};
 
-use vde_core::{Pixels, Size};
+use vde_core::{Lit, Pixels, Size, Written};
 
 pub(crate) use crate::moving::of_webp::{is_an_animated_webp, size_in_the_stream};
 use crate::{
     error::{Error, Result},
+    lit,
     moving::{of_gif::GifReel, of_png::PngReel, of_webp::WebPReel},
-    read::{Kind, MOST_BYTES, opened, whole},
+    read::{Extent, Keeps, Kind, MOST_BYTES, opened, whole},
     shot::shot_in,
     turn::Turn,
 };
@@ -25,6 +26,7 @@ pub struct Moving {
     bytes: Arc<[u8]>,
     reel: Reel,
     canvas: Canvas,
+    written: Written,
     turn: Turn,
     plays: Option<u32>,
     played: u32,
@@ -65,6 +67,7 @@ enum Undo {
 
 struct Canvas {
     pixels: Pixels,
+    bytes_of_one: usize,
     undo: Undo,
 }
 
@@ -82,6 +85,10 @@ struct Opened {
 
 impl Moving {
     pub fn open(path: &Path) -> Result<Option<Self>> {
+        Self::open_keeping(path, Keeps::NothingOfItsOwn)
+    }
+
+    pub(crate) fn open_keeping(path: &Path, keeps: Keeps) -> Result<Option<Self>> {
         let (file, size) = opened(path)?;
 
         let bytes = whole(file, path, size, MOST_BYTES)?;
@@ -92,17 +99,23 @@ impl Moving {
             return Ok(None);
         }
 
-        Self::of(bytes.into()).map(Some)
+        Self::of(bytes.into(), keeps).map(Some)
     }
 
-    pub(crate) fn of(bytes: Arc<[u8]>) -> Result<Self> {
+    pub(crate) fn of(bytes: Arc<[u8]>, keeps: Keeps) -> Result<Self> {
         let turn = shot_in(&mut Cursor::new(&bytes)).turn;
-        let Opened { reel, size, plays } = Reel::open(&bytes)?;
+        let written = keeps
+            .has_depth()
+            .then(|| of_png::light_of_all_frames(&bytes))
+            .flatten()
+            .map_or_else(Written::default, Written::InHalfFloats);
+        let Opened { reel, size, plays } = Reel::open(&bytes, &written)?;
 
         Ok(Self {
             bytes,
             reel,
-            canvas: Canvas::new(size),
+            canvas: Canvas::new(Extent::of(size, &written)),
+            written,
             turn,
             plays,
             played: 0,
@@ -114,6 +127,10 @@ impl Moving {
 
     pub fn size(&self) -> Size {
         self.turn.size_of(self.canvas.pixels.size)
+    }
+
+    pub(crate) const fn written(&self) -> Written {
+        self.written
     }
 
     #[expect(clippy::should_implement_trait)]
@@ -132,7 +149,9 @@ impl Moving {
                     self.canvas.lay(&cell);
 
                     return Ok(Some(Frame {
-                        pixels: self.turn.applied(self.canvas.pixels.clone()),
+                        pixels: self
+                            .turn
+                            .applied_to(self.canvas.pixels.clone(), &self.written),
                         lasts: cell.lasts,
                     }));
                 }
@@ -159,10 +178,10 @@ impl Moving {
     }
 
     fn begin_again(&mut self) -> Result<()> {
-        let opened = Reel::open(&self.bytes).inspect_err(|_| self.is_over = true)?;
+        let opened = Reel::open(&self.bytes, &self.written).inspect_err(|_| self.is_over = true)?;
 
         self.reel = opened.reel;
-        self.canvas = Canvas::new(opened.size);
+        self.canvas = Canvas::new(Extent::of(opened.size, &self.written));
         self.shown_in_this_play = 0;
         self.is_cut_here = false;
         Ok(())
@@ -190,38 +209,49 @@ impl Area {
         }
     }
 
-    fn rows(self, wide: usize) -> impl Iterator<Item = std::ops::Range<usize>> {
+    fn rows(
+        self,
+        wide: usize,
+        bytes_of_one: usize,
+    ) -> impl Iterator<Item = std::ops::Range<usize>> {
         (self.top..self.top + self.height).map(move |row| {
-            let start = (row * wide + self.left) * 4;
+            let start = (row * wide + self.left) * bytes_of_one;
 
-            start..start + self.width * 4
+            start..start + self.width * bytes_of_one
         })
     }
 }
 
 impl Canvas {
-    fn new(size: Size) -> Self {
+    fn new(extent: Extent) -> Self {
         Self {
-            pixels: Pixels::clear(size),
+            pixels: Pixels {
+                size: extent.size,
+                bytes: vec![0; extent.length()],
+            },
+            bytes_of_one: extent.bytes_of_one,
             undo: Undo::Nothing,
         }
     }
 
     fn lay(&mut self, cell: &Cell) {
-        let wide = self.pixels.size.width as usize;
+        let (wide, each) = (self.pixels.size.width as usize, self.bytes_of_one);
         let bytes = &mut self.pixels.bytes;
 
         match std::mem::replace(&mut self.undo, Undo::Nothing) {
             Undo::Nothing => {}
 
             Undo::Clear(area) => {
-                for row in area.rows(wide) {
+                for row in area.rows(wide, each) {
                     bytes[row].fill(0);
                 }
             }
 
             Undo::Restore(area, held) => {
-                for (row, held) in area.rows(wide).zip(held.chunks(area.width.max(1) * 4)) {
+                for (row, held) in area
+                    .rows(wide, each)
+                    .zip(held.chunks(area.width.max(1) * each))
+                {
                     bytes[row].copy_from_slice(held);
                 }
             }
@@ -234,29 +264,31 @@ impl Canvas {
             Then::IsRestored => Undo::Restore(
                 cell.area,
                 cell.area
-                    .rows(wide)
+                    .rows(wide, each)
                     .flat_map(|row| bytes[row].iter().copied())
                     .collect(),
             ),
         };
 
-        let laid = cell.pixels.bytes.chunks(cell.area.width.max(1) * 4);
+        let laid = cell.pixels.bytes.chunks(cell.area.width.max(1) * each);
 
-        for (row, from) in cell.area.rows(wide).zip(laid) {
-            if cell.is_laid_over {
-                lay_over(&mut bytes[row], from);
-            } else {
+        for (row, from) in cell.area.rows(wide, each).zip(laid) {
+            if !cell.is_laid_over {
                 bytes[row].copy_from_slice(from);
+            } else if each == Lit::BYTES_OF_ONE {
+                lit::lay_over(&mut bytes[row], from);
+            } else {
+                lay_over(&mut bytes[row], from);
             }
         }
     }
 }
 
 impl Reel {
-    fn open(bytes: &Arc<[u8]>) -> Result<Opened> {
+    fn open(bytes: &Arc<[u8]>, written: &Written) -> Result<Opened> {
         match Kind::of(bytes) {
             Some(Kind::Gif) => GifReel::open(bytes),
-            Some(Kind::Png) => PngReel::open(bytes),
+            Some(Kind::Png) => PngReel::open(bytes, written),
             Some(Kind::WebP) => WebPReel::open(bytes),
             _ => Err(Error::Unknown),
         }
@@ -281,11 +313,11 @@ pub(crate) fn moves(bytes: &[u8]) -> bool {
 }
 
 pub(crate) fn first_frame(bytes: &[u8]) -> Result<Pixels> {
-    let mut opened = Reel::open(&Arc::from(bytes))?;
+    let mut opened = Reel::open(&Arc::from(bytes), &Written::default())?;
 
     let cell = opened.reel.cell()?.ok_or(Error::NoFrame)?;
 
-    let mut canvas = Canvas::new(opened.size);
+    let mut canvas = Canvas::new(Extent::usual(opened.size));
 
     canvas.lay(&cell);
     Ok(canvas.pixels)
@@ -343,6 +375,7 @@ mod tests {
             webp_of, zlib,
         },
         read,
+        read::Keeps,
     };
 
     const R: u8 = 0;
@@ -365,7 +398,7 @@ mod tests {
     }
 
     fn opened(bytes: &[u8]) -> Moving {
-        Moving::of(Arc::from(bytes)).unwrap()
+        Moving::of(Arc::from(bytes), Keeps::NothingOfItsOwn).unwrap()
     }
 
     fn shown(moving: &mut Moving, count: usize) -> Vec<(Vec<[u8; 4]>, u64)> {
@@ -915,7 +948,7 @@ mod tests {
             return;
         }
 
-        let Ok(mut moving) = Moving::of(Arc::from(bytes)) else {
+        let Ok(mut moving) = Moving::of(Arc::from(bytes), Keeps::NothingOfItsOwn) else {
             return;
         };
 
