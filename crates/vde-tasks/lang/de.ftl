@@ -155,3 +155,4 @@ no-line-matches = Keine Zeile passt
 log-not-read = Das Protokoll konnte nicht gelesen werden
 log-needs-journalctl = Das Protokoll konnte nicht gelesen werden: journalctl ist nicht gestartet.
 log-stopped = Das Protokoll wird nicht mehr verfolgt: journalctl hat aufgehört.
+nothing-found = Nichts gefunden

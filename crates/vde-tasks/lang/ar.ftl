@@ -170,3 +170,4 @@ no-line-matches = لا يوجد سطر مطابق
 log-not-read = تعذّرت قراءة السجل
 log-needs-journalctl = تعذّرت قراءة السجل: لم يبدأ journalctl.
 log-stopped = لم يعد السجل متابَعًا: توقّف journalctl.
+nothing-found = لم يُعثر على شيء

@@ -15,7 +15,7 @@ use crate::{
     naming::{Resource, called, priority_told},
     parts::{
         View, at_the_end, button, cell, cell_with_a_sign, dangerous, dangerous_with_the_password,
-        drops, entry, fill, fixed, icon, line, picture_of, small, text, title,
+        drops, entry, fill, fixed, icon, line, picture_of, small, text, title, wrapping,
     },
     roster::Task,
     threads::Watched,
@@ -160,8 +160,9 @@ pub fn view(app: &Tasks) -> View {
         .collect();
     let count = made.len();
 
-    let list = Element::scrolled(
-        "processes",
+    let found = if count == 0 && !app.sought.is_empty() {
+        Element::around(AROUND, 8.0, wrapping(words::nothing_found(), Tone::Faint))
+    } else {
         Element::Many(Many {
             count,
             wide: None,
@@ -171,8 +172,8 @@ pub fn view(app: &Tasks) -> View {
             picks: None,
             naming: None,
             named: None,
-        }),
-    );
+        })
+    };
 
     let mut column = vec![
         Element::with_room(
@@ -187,13 +188,13 @@ pub fn view(app: &Tasks) -> View {
         heads(app, Table::OfAll),
         line(),
         Element::gap(4.0),
-        list,
+        Element::scrolled("processes", found),
     ];
 
     column.extend(
         app.laid_open
             .and_then(|who| app.seen.process(who))
-            .map(|process| Element::around(AROUND, 8.0, details(app, process, Ground::Card))),
+            .map(|process| Element::around(AROUND, 8.0, details(app, process, Ground::Strip))),
     );
     Element::stacked(column)
 }

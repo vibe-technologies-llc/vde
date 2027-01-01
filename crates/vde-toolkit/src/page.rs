@@ -400,6 +400,7 @@ pub fn draw_a_sign_that_answers(
 
     on.come(Coming {
         is_there_with_what_holds_it: true,
+        takes_the_place_of_another: true,
         ..Coming::from(
             Entrance::Of(named(("copies", who, is_copied))),
             (0.0, on.of(rises)),

@@ -12,8 +12,8 @@ use vde_wayland::{
     Arrived, Bearing, LINES_A_NOTCH, Pointed, PointerButton, PointerShape, Sides, Source, States,
 };
 use vde_widgets::{
-    Asked, Book, Control, Entrance, Entry, Field, GrowsFrom, Icon, Measure, Moving, Pane, Part,
-    Question, Rect, Said, Section, Shape, Tab, Tabs, named,
+    Asked, Book, Control, Entrance, Entry, Field, GrowsFrom, Icon, Measure, Moment, Mover, Moving,
+    Pane, Part, Question, Rect, Said, Section, Shape, Stand, Tab, Tabs, Tiles, named,
 };
 
 use super::{Face, Over};
@@ -6284,4 +6284,69 @@ fn tiles_go_on_in_a_line_below_once_they_would_get_too_narrow() {
     assert_eq!(lines(800), (5, false));
     assert_eq!(lines(360), (3, true));
     assert_eq!(lines(150), (1, true));
+}
+
+struct Copying {
+    is_there: bool,
+}
+
+impl App for Copying {
+    type Message = ();
+
+    fn title(&self) -> String {
+        "Copying".to_owned()
+    }
+
+    fn view(&self) -> Element<()> {
+        Element::column(
+            self.is_there
+                .then(|| Element::bar_button(Icon::Copy, Some(())))
+                .into_iter()
+                .collect(),
+        )
+    }
+
+    fn update(&mut self, (): (), _desk: &mut Desk<()>) {
+        self.is_there = !self.is_there;
+    }
+}
+
+#[test]
+fn a_button_that_copies_goes_at_once_with_what_it_lies_on() {
+    let now = Instant::now();
+    let stand = Stand {
+        size: (800, 600),
+        scale: 1.0,
+    };
+    let mut face = face(Copying { is_there: true });
+    let mut mover = Mover::default();
+
+    let mut is_seen_at = |face: &Face<Copying>, now: Instant| {
+        let moment = Moment {
+            now,
+            is_still: false,
+            stand,
+        };
+
+        mover.begin(&Tiles::NONE, moment);
+        mover.place(face.shapes.iter(), moment);
+        mover.placed().iter().any(|shape| {
+            matches!(
+                shape,
+                Shape::Icon {
+                    icon: Icon::Copy,
+                    ..
+                }
+            )
+        })
+    };
+
+    assert!(is_seen_at(&face, now));
+
+    face.app.is_there = false;
+    face.view = face.app.view();
+    face.is_stale = true;
+    face.settle(now);
+
+    assert!(!is_seen_at(&face, now + Duration::from_millis(16)));
 }

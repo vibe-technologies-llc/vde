@@ -1,5 +1,5 @@
 use vde_core::Rgb;
-use vde_widgets::{Entrance, Measure, Rect, Wear, mixed};
+use vde_widgets::{Coming, Entrance, Measure, Rect, Wear, mixed};
 
 use super::{Pen, RADIUS, named, tall, wide};
 use crate::element::{Area, Ground, Ruled, Wide};
@@ -38,15 +38,19 @@ fn ground_of(ground: Ground, wear: &Wear, behind: Rgb) -> Rgb {
 
 impl<M: Clone> Pen<'_, '_, M> {
     pub(super) fn draw_an_area(&mut self, area: &Area<M>, rect: Rect) {
-        const RISES_BY: f32 = 8.0;
+        const BELOW: f32 = 16.0;
 
         if area.ground != Ground::Strip {
             self.draw_an_area_where_it_lies(area, rect);
             return;
         }
 
-        self.on
-            .enter(Entrance::Of(named(("area", &area.key))), (0.0, RISES_BY));
+        let rises_by = rect.height + self.on.of(BELOW);
+
+        self.on.come(Coming::from(
+            Entrance::Of(named(("area", &area.key))),
+            (0.0, rises_by),
+        ));
         self.draw_an_area_where_it_lies(area, rect);
         self.on.entered();
     }

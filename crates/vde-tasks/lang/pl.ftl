@@ -160,3 +160,4 @@ no-line-matches = Żaden wiersz nie pasuje
 log-not-read = Nie udało się odczytać dziennika
 log-needs-journalctl = Nie udało się odczytać dziennika: journalctl się nie uruchomił.
 log-stopped = Dziennik nie jest już śledzony: journalctl przestał działać.
+nothing-found = Nic nie znaleziono
