@@ -15,6 +15,7 @@ let-it-control = السماح له بالتحكم في الحاسوب
 control-moves-clicks-and-types = يحرك المؤشر وينقر ويكتب، كأنه جالس هنا.
 control-moves-and-clicks = يحرك المؤشر وينقر، كأنه جالس هنا.
 control-types = يكتب، كأنه جالس هنا.
+control-touches = يلمس الشاشة كما يفعل الإصبع.
 yours-come-first = لفأرتك ومفاتيحك الأولوية. يوقفه Super+Esc في أي وقت.
 allow-control = السماح بالتحكم
 sending-takes = عند دفع المؤشر خارج حافة الشاشة تذهب المفاتيح والمؤشر إلى حاسوب آخر.

@@ -15,6 +15,7 @@ let-it-control = Den Computer steuern lassen
 control-moves-clicks-and-types = Es bewegt den Zeiger, klickt und tippt, als säße es hier.
 control-moves-and-clicks = Es bewegt den Zeiger und klickt, als säße es hier.
 control-types = Es tippt, als säße es hier.
+control-touches = Es berührt den Bildschirm, so wie ein Finger.
 yours-come-first = Deine eigene Maus und Tastatur haben Vorrang. Super+Esc beendet es jederzeit.
 allow-control = Steuern erlauben
 sending-takes = Schiebst du den Zeiger über einen Rand des Bildschirms hinaus, gehen deine Tasten und der Zeiger an einen anderen Computer.

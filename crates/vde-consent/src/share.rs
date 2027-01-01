@@ -164,6 +164,7 @@ impl Choosing {
         match self.asked.controls {
             Sharing::POINTER => words::control_moves_and_clicks(),
             Sharing::KEYBOARD => words::control_types(),
+            Sharing::TOUCH => words::control_touches(),
             _ => words::control_moves_clicks_and_types(),
         }
     }

@@ -210,6 +210,7 @@ pub fn handshake(context: u32) -> Vec<u8> {
         ("ei_scroll", 1),
         ("ei_button", 1),
         ("ei_keyboard", 1),
+        ("ei_touchscreen", 1),
         ("ei_text", 1),
     ] {
         bytes.extend(Message::default().text(name).number(version).to(0, 4));
@@ -723,4 +724,56 @@ fn a_device_made_while_input_is_taken_is_told_so_at_once() {
 
     assert_eq!(client.told("ei_device", 9).len(), 2);
     assert_eq!(client.told("ei_device", 9)[1].number(4), 3);
+}
+
+#[test]
+fn a_client_allowed_to_touch_has_a_touchscreen_over_the_screens_whose_fingers_are_heard() {
+    let (mut server, mut client) = bound(Sharing::TOUCH, 1 << 5);
+    let told: Vec<String> = client
+        .told("ei_seat", 2)
+        .iter()
+        .map(|event| event.text(8))
+        .collect();
+
+    assert_eq!(told, ["ei_touchscreen"]);
+    assert_eq!(client.told("ei_device", 4).len(), 2);
+
+    let touchscreen = client.object("ei_touchscreen");
+    let device = client.device_of("ei_touchscreen");
+    let finger = |opcode| {
+        Message::default()
+            .number(9)
+            .part(5.0)
+            .part(6.0)
+            .to(touchscreen, opcode)
+    };
+
+    let sent = [
+        Message::default().number(0).number(1).to(device, 1),
+        finger(1),
+        Message::default().number(0).long(0).to(device, 3),
+        finger(2),
+        Message::default().number(9).to(touchscreen, 3),
+        Message::default().number(0).long(0).to(device, 3),
+        Message::default().number(0).long(0).to(device, 3),
+    ]
+    .concat();
+    let meant = says(&mut server, &mut client, &sent).unwrap();
+    let touch = |is_new| RemoteInput::Touch {
+        finger: 9,
+        is_new,
+        x: 5.0,
+        y: 6.0,
+    };
+
+    assert_eq!(
+        meant,
+        [
+            touch(true),
+            RemoteInput::TouchesTold,
+            touch(false),
+            RemoteInput::Lift { finger: 9 },
+            RemoteInput::TouchesTold,
+        ]
+    );
 }

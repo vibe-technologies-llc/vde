@@ -15,13 +15,15 @@ const POINTER_ABSOLUTE: u64 = 1 << 1;
 const SCROLL: u64 = 1 << 2;
 const BUTTON: u64 = 1 << 3;
 const KEYBOARD: u64 = 1 << 4;
+const TOUCHSCREEN: u64 = 1 << 5;
 
-const CAPABILITIES: [(u64, Face); 5] = [
+const CAPABILITIES: [(u64, Face); 6] = [
     (POINTER, Face::Pointer),
     (POINTER_ABSOLUTE, Face::PointerAbsolute),
     (SCROLL, Face::Scroll),
     (BUTTON, Face::Button),
     (KEYBOARD, Face::Keyboard),
+    (TOUCHSCREEN, Face::Touchscreen),
 ];
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
@@ -37,6 +39,7 @@ pub enum Face {
     Scroll,
     Button,
     Keyboard,
+    Touchscreen,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,6 +47,7 @@ pub enum Kind {
     Relative,
     Absolute,
     Keys,
+    Fingers,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -125,7 +129,7 @@ struct Reading<'a>(&'a [u8]);
 struct Writing(Vec<u8>);
 
 impl Face {
-    const OFFERED: [(Self, &'static str, u32); 11] = [
+    const OFFERED: [(Self, &'static str, u32); 12] = [
         (Self::Handshake, "ei_handshake", 1),
         (Self::Connection, "ei_connection", 1),
         (Self::Callback, "ei_callback", 1),
@@ -137,6 +141,7 @@ impl Face {
         (Self::Scroll, "ei_scroll", 1),
         (Self::Button, "ei_button", 1),
         (Self::Keyboard, "ei_keyboard", 1),
+        (Self::Touchscreen, "ei_touchscreen", 1),
     ];
 
     fn named(name: &str) -> Option<(Self, u32)> {
@@ -316,7 +321,7 @@ impl Server {
 
         if screens != self.screens {
             self.screens = screens;
-            gone.push(Kind::Absolute);
+            gone.extend([Kind::Absolute, Kind::Fingers]);
         }
 
         let is_another_layout = keymap.as_ref().map(|keymap| &keymap.text)
@@ -516,13 +521,14 @@ impl Server {
     }
 
     fn is_granted(&self, face: Face) -> bool {
-        let device = if face == Face::Keyboard {
-            Sharing::KEYBOARD
-        } else {
-            Sharing::POINTER
+        let device = match face {
+            Face::Keyboard => Sharing::KEYBOARD,
+            Face::Touchscreen => Sharing::TOUCH,
+            _ => Sharing::POINTER,
         };
 
-        let is_ever_told = self.told.is_none() || face != Face::PointerAbsolute;
+        let is_ever_told =
+            self.told.is_none() || !matches!(face, Face::PointerAbsolute | Face::Touchscreen);
 
         is_ever_told && self.devices_granted & device != 0
     }
@@ -581,7 +587,7 @@ impl Server {
                 if wanted != self.bound {
                     self.bound = wanted;
 
-                    for kind in [Kind::Relative, Kind::Absolute, Kind::Keys] {
+                    for kind in [Kind::Relative, Kind::Absolute, Kind::Keys, Kind::Fingers] {
                         self.removes(kind);
                     }
 
@@ -633,7 +639,13 @@ impl Server {
 
             3 => {
                 if let Some(device) = self.device(kind) {
+                    let has_fingers = kind == Kind::Fingers && !device.frame.is_empty();
+
                     meant.append(&mut device.frame);
+
+                    if has_fingers {
+                        meant.push(RemoteInput::TouchesTold);
+                    }
                 }
             }
 
@@ -706,10 +718,11 @@ impl Server {
                 [POINTER_ABSOLUTE, SCROLL, BUTTON].as_slice(),
             ),
             (Kind::Keys, KEYBOARD, [KEYBOARD].as_slice()),
+            (Kind::Fingers, TOUCHSCREEN, [TOUCHSCREEN].as_slice()),
         ] {
             let lacks_what_it_needs = match kind {
                 Kind::Relative => false,
-                Kind::Absolute => self.screens.is_empty(),
+                Kind::Absolute | Kind::Fingers => self.screens.is_empty(),
                 Kind::Keys => self.keymap.is_none(),
             };
 
@@ -739,6 +752,7 @@ impl Server {
             (Kind::Relative, false) => "VDE remote pointer",
             (Kind::Relative, true) => "VDE pointer",
             (Kind::Absolute, _) => "VDE remote absolute pointer",
+            (Kind::Fingers, _) => "VDE remote touchscreen",
             (Kind::Keys, false) => "VDE remote keyboard",
             (Kind::Keys, true) => "VDE keyboard",
         };
@@ -747,7 +761,7 @@ impl Server {
         self.tells(id, 1, Writing::default().text(name));
         self.tells(id, 2, Writing::default().number(VIRTUAL));
 
-        if kind == Kind::Absolute {
+        if matches!(kind, Kind::Absolute | Kind::Fingers) {
             for screen in self.screens.clone() {
                 if version >= 2 {
                     self.tells(id, 12, Writing::default().text(&screen.name));
@@ -874,6 +888,17 @@ fn input_of(
         (Face::Button, 1) => RemoteInput::Button {
             code: body.number()?,
             is_pressed: body.number()? == 1,
+        },
+
+        (Face::Touchscreen, 1 | 2) => RemoteInput::Touch {
+            finger: body.number()?,
+            is_new: opcode == 1,
+            x: body.part()?,
+            y: body.part()?,
+        },
+
+        (Face::Touchscreen, 3) => RemoteInput::Lift {
+            finger: body.number()?,
         },
 
         (Face::Keyboard, 1) => RemoteInput::Key {

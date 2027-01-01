@@ -7,7 +7,7 @@ use vde_protocol::client::{
     vde_shell_surface_v1::VdeShellSurfaceV1,
     vde_shell_v1::VdeShellV1,
 };
-use wayland_client::{Connection, Dispatch, QueueHandle};
+use wayland_client::{Connection, Dispatch, QueueHandle, protocol::wl_seat::WlSeat};
 use wayland_protocols::wp::text_input::zv3::client::{
     zwp_text_input_manager_v3::ZwpTextInputManagerV3,
     zwp_text_input_v3::{ContentHint, ContentPurpose},
@@ -17,6 +17,7 @@ use super::{
     Desk, Heard, LEFT, Pointed, Program, Typed,
     locking::lock_with,
     parts::{PART, overlay},
+    touching::Touched,
     watcher::watching,
 };
 use crate::shell::toplevels::identifier_of;
@@ -24,6 +25,8 @@ use crate::shell::toplevels::identifier_of;
 const KEYBOARD: u32 = 1;
 const POINTER: u32 = 2;
 const BOTH: u32 = KEYBOARD | POINTER;
+const TOUCH: u32 = 4;
+const FIRST: i32 = 1 << 16;
 const A: u32 = 30;
 const SHIFT: u32 = 42;
 const SMALL_A: u32 = 0x61;
@@ -691,4 +694,208 @@ fn a_whole_batch_from_afar_is_done_in_no_time_a_frame_would_notice() {
     println!("a batch of {AT_MOST_IN_A_BATCH} moves from afar took {each:?}");
 
     assert!(each < Duration::from_millis(50), "{each:?}");
+}
+
+fn touched_window(desk: &mut Desk) -> (Seen, Helper) {
+    let mut window = Seen::window(desk);
+
+    let helper = Helper::allowed(desk, TOUCH);
+    let _touch = window
+        .program
+        .global::<WlSeat>()
+        .get_touch(&window.program.handle, ());
+
+    window.forget(desk);
+    (window, helper)
+}
+
+fn fingers(desk: &mut Desk, window: &mut Seen) -> Vec<Touched> {
+    desk.talk(&mut window.program);
+    std::mem::take(&mut window.program.heard.touched)
+}
+
+#[test]
+fn fingers_from_afar_land_slide_and_leave_and_the_seat_can_be_touched_meanwhile() {
+    let mut desk = Desk::new();
+
+    let (mut window, mut helper) = touched_window(&mut desk);
+    let (x, y) = (f64::from(window.at.x), f64::from(window.at.y));
+
+    helper.does(&mut desk, |remote| {
+        remote.touch(0, 1, x + 5.0, y + 6.0);
+        remote.touch(7, 1, x + 20.0, y + 30.0);
+        remote.touches_told();
+        remote.touch(0, 0, x + 8.0, y + 9.0);
+        remote.touch(3, 0, x + 8.0, y + 9.0);
+        remote.touch(7, 1, x + 1.0, y + 1.0);
+        remote.lift(0);
+        remote.lift(7);
+        remote.lift(7);
+        remote.touches_told();
+    });
+
+    assert_eq!(
+        fingers(&mut desk, &mut window),
+        [
+            Touched::Down {
+                finger: FIRST,
+                x: 5.0,
+                y: 6.0
+            },
+            Touched::Down {
+                finger: FIRST + 1,
+                x: 20.0,
+                y: 30.0
+            },
+            Touched::Frame,
+            Touched::Motion {
+                finger: FIRST,
+                x: 8.0,
+                y: 9.0
+            },
+            Touched::Up { finger: FIRST },
+            Touched::Up { finger: FIRST + 1 },
+            Touched::Frame,
+        ]
+    );
+    assert_eq!(window.program.heard.pointed, []);
+}
+
+#[test]
+fn a_finger_in_the_picture_of_a_window_is_found_in_the_window() {
+    let mut desk = Desk::new();
+
+    let (mut window, mut helper) = touched_window(&mut desk);
+    let identifier = identifier_of(desk.shell.desktop.focused().unwrap().id);
+
+    helper.does(&mut desk, |remote| {
+        remote.touch_window(2, 1, identifier, 25.0, 20.0, 50, 40);
+        remote.touches_told();
+    });
+
+    assert_eq!(
+        fingers(&mut desk, &mut window),
+        [
+            Touched::Down {
+                finger: FIRST,
+                x: 50.0,
+                y: 40.0
+            },
+            Touched::Frame,
+        ]
+    );
+}
+
+#[test]
+fn a_finger_from_afar_is_the_pointer_to_a_program_that_knows_no_fingers() {
+    let mut desk = Desk::new();
+
+    let mut window = Seen::window(&mut desk);
+    let mut helper = Helper::allowed(&mut desk, TOUCH);
+    let (x, y) = (f64::from(window.at.x), f64::from(window.at.y));
+
+    window.forget(&mut desk);
+    helper.does(&mut desk, |remote| {
+        remote.touch(0, 1, x + 5.0, y + 6.0);
+        remote.touches_told();
+    });
+    helper.does(&mut desk, |remote| {
+        remote.touch(0, 0, x + 7.0, y + 6.0);
+        remote.lift(0);
+        remote.touches_told();
+    });
+
+    desk.talk(&mut window.program);
+
+    let pointed: Vec<Pointed> = window
+        .program
+        .heard
+        .pointed
+        .drain(..)
+        .filter(|pointed| matches!(pointed, Pointed::Motion { .. } | Pointed::Button { .. }))
+        .collect();
+    let button = |is_pressed| Pointed::Button {
+        code: LEFT.into(),
+        is_pressed,
+    };
+
+    assert_eq!(
+        pointed,
+        [
+            Pointed::Motion { x: 5.0, y: 6.0 },
+            button(true),
+            Pointed::Motion { x: 7.0, y: 6.0 },
+            button(false),
+        ]
+    );
+}
+
+#[test]
+fn only_who_may_touch_touches_and_not_where_nothing_reaches_from_afar() {
+    let mut desk = Desk::new();
+
+    let (mut window, mut helper) = touched_window(&mut desk);
+    let mut pointing = Helper::allowed(&mut desk, BOTH);
+    let lands = |remote: &VdeRemoteV1| {
+        remote.touch(0, 1, 5.0, 5.0);
+        remote.touches_told();
+    };
+
+    pointing.does(&mut desk, lands);
+
+    assert_eq!(fingers(&mut desk, &mut window), []);
+
+    desk.shell.rest_the_screens();
+    helper.does(&mut desk, lands);
+
+    assert_eq!(fingers(&mut desk, &mut window), []);
+}
+
+#[test]
+fn a_finger_from_afar_is_taken_back_and_not_lifted_when_the_person_or_a_question_comes() {
+    for is_asked in [false, true] {
+        let mut desk = Desk::new();
+
+        let (mut window, mut helper) = touched_window(&mut desk);
+        let (x, y) = (f64::from(window.at.x), f64::from(window.at.y));
+
+        helper.does(&mut desk, |remote| {
+            remote.touch(0, 1, x + 5.0, y + 5.0);
+            remote.touches_told();
+        });
+        fingers(&mut desk, &mut window);
+
+        let _consent = is_asked.then(|| asks_a_question(&mut desk, Marked::Asks));
+
+        if !is_asked {
+            desk.hear(Input::moved(1.0, 0.0));
+        }
+
+        assert_eq!(fingers(&mut desk, &mut window), [Touched::Cancel]);
+
+        helper.does(&mut desk, |remote| {
+            remote.touch(0, 0, x + 9.0, y + 5.0);
+            remote.lift(0);
+            remote.touches_told();
+        });
+
+        assert_eq!(fingers(&mut desk, &mut window), []);
+    }
+}
+
+#[test]
+fn fingers_of_what_is_gone_are_taken_back() {
+    let mut desk = Desk::new();
+
+    let (mut window, mut helper) = touched_window(&mut desk);
+    let (x, y) = (f64::from(window.at.x), f64::from(window.at.y));
+
+    helper.does(&mut desk, |remote| {
+        remote.touch(0, 1, x + 5.0, y + 5.0);
+        remote.touches_told();
+    });
+    fingers(&mut desk, &mut window);
+    helper.does(&mut desk, VdeRemoteV1::destroy);
+
+    assert_eq!(fingers(&mut desk, &mut window), [Touched::Cancel]);
 }

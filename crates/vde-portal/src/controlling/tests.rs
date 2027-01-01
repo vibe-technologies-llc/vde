@@ -165,6 +165,38 @@ impl Dispatch<VdeRemoteV1, ()> for Compositor {
             Request::Notches { x, y } => RemoteInput::Notches { x, y },
             Request::ScrollEnds => RemoteInput::ScrollEnds,
 
+            Request::Touch {
+                finger,
+                is_new,
+                x,
+                y,
+            } => RemoteInput::Touch {
+                finger,
+                is_new: is_new != 0,
+                x,
+                y,
+            },
+
+            Request::TouchWindow {
+                finger,
+                is_new,
+                identifier,
+                x,
+                y,
+                width,
+                height,
+            } => RemoteInput::TouchAtWindow {
+                finger,
+                is_new: is_new != 0,
+                window: identifier,
+                x,
+                y,
+                of: (width, height),
+            },
+
+            Request::Lift { finger } => RemoteInput::Lift { finger },
+            Request::TouchesTold => RemoteInput::TouchesTold,
+
             Request::Key { code, is_pressed } => RemoteInput::Key {
                 code,
                 is_pressed: is_pressed != 0,
@@ -449,6 +481,66 @@ fn what_the_portal_is_told_reaches_the_desktop_in_the_order_it_was_said() {
             },
         ]
     );
+}
+
+#[test]
+fn fingers_told_over_the_bus_land_on_the_screen_or_window_of_their_stream() {
+    let stand = Stand::controlled(DEVICES);
+    let none = nothing_more;
+
+    let touches = |method: &str, stream: u32, slot: u32, x: f64, y: f64| {
+        stand
+            .call(method, &(session(), none(), stream, slot, x, y))
+            .unwrap();
+    };
+
+    touches("NotifyTouchDown", ONTO_THE_SECOND, 4, 10.0, 20.0);
+    touches("NotifyTouchDown", ONTO_A_WINDOW, 5, 3.0, 4.0);
+    touches("NotifyTouchDown", 1234, 6, 1.0, 1.0);
+    touches("NotifyTouchMotion", ONTO_THE_SECOND, 4, 11.0, 21.0);
+    stand
+        .call("NotifyTouchUp", &(session(), none(), 4_u32))
+        .unwrap();
+    stand.waits_until(|stand| stand.inputs().len() == 8);
+
+    assert_eq!(
+        stand.inputs(),
+        [
+            RemoteInput::Touch {
+                finger: 4,
+                is_new: true,
+                x: 1010.0,
+                y: 20.0
+            },
+            RemoteInput::TouchesTold,
+            RemoteInput::TouchAtWindow {
+                finger: 5,
+                is_new: true,
+                window: "vde-1-4".to_owned(),
+                x: 3.0,
+                y: 4.0,
+                of: (640, 480),
+            },
+            RemoteInput::TouchesTold,
+            RemoteInput::Touch {
+                finger: 4,
+                is_new: false,
+                x: 1011.0,
+                y: 21.0
+            },
+            RemoteInput::TouchesTold,
+            RemoteInput::Lift { finger: 4 },
+            RemoteInput::TouchesTold,
+        ]
+    );
+
+    let without = Stand::controlled(Sharing::POINTER | Sharing::KEYBOARD);
+    let refused = without.call(
+        "NotifyTouchDown",
+        &(session(), none(), ONTO_THE_SECOND, 4_u32, 1.0, 1.0),
+    );
+
+    assert!(refused.is_err());
 }
 
 #[test]
@@ -784,7 +876,7 @@ fn what_is_asked_for_is_read_as_the_portal_says_it() {
     assert_eq!(Asking::of(&options(Vec::new())).devices, DEVICES);
 
     let asked = Asking::of(&options(vec![
-        ("types", Variant::from(6_u32)),
+        ("types", Variant::from(10_u32)),
         ("persist_mode", Variant::from(2_u32)),
         ("restore_data", Variant::from(kept)),
     ]));

@@ -15,6 +15,7 @@ let-it-control = Let it control the computer
 control-moves-clicks-and-types = It moves the pointer, clicks and types, as if it sat here.
 control-moves-and-clicks = It moves the pointer and clicks, as if it sat here.
 control-types = It types, as if it sat here.
+control-touches = It touches the screen, as a finger would.
 yours-come-first = Your own mouse and keys come first. Super+Esc stops it at any time.
 allow-control = Allow control
 sending-takes = When you push the pointer past an edge of the screen, your keys and pointer go to another computer.

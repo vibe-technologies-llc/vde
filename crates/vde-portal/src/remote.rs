@@ -27,7 +27,18 @@ const AT_ONCE: usize = 64;
 #[derive(Clone, Debug, PartialEq)]
 pub enum Meant {
     Input(RemoteInput),
-    PointOnScreen { screen: String, x: f64, y: f64 },
+    PointOnScreen {
+        screen: String,
+        x: f64,
+        y: f64,
+    },
+    TouchOnScreen {
+        screen: String,
+        finger: u32,
+        is_new: bool,
+        x: f64,
+        y: f64,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -88,6 +99,29 @@ struct Worker {
 }
 
 impl Meant {
+    fn slides(&self) -> Option<u32> {
+        match self {
+            Self::TouchOnScreen {
+                finger,
+                is_new: false,
+                ..
+            }
+            | Self::Input(
+                RemoteInput::Touch {
+                    finger,
+                    is_new: false,
+                    ..
+                }
+                | RemoteInput::TouchAtWindow {
+                    finger,
+                    is_new: false,
+                    ..
+                },
+            ) => Some(*finger),
+            _ => None,
+        }
+    }
+
     fn is_a_place(&self) -> bool {
         matches!(
             self,
@@ -120,15 +154,38 @@ impl Desk {
     }
 
     fn resolves(&self, meant: Meant) -> Option<RemoteInput> {
+        let origin_of = |screen: &str| {
+            let area = self.screens.iter().find(|known| known.name == screen)?.area;
+
+            Some((f64::from(area.origin.x), f64::from(area.origin.y)))
+        };
+
         match meant {
             Meant::Input(input) => Some(input),
 
             Meant::PointOnScreen { screen, x, y } => {
-                let area = self.screens.iter().find(|known| known.name == screen)?.area;
+                let (left, top) = origin_of(&screen)?;
 
                 Some(RemoteInput::Point {
-                    x: f64::from(area.origin.x) + x,
-                    y: f64::from(area.origin.y) + y,
+                    x: left + x,
+                    y: top + y,
+                })
+            }
+
+            Meant::TouchOnScreen {
+                screen,
+                finger,
+                is_new,
+                x,
+                y,
+            } => {
+                let (left, top) = origin_of(&screen)?;
+
+                Some(RemoteInput::Touch {
+                    finger,
+                    is_new,
+                    x: left + x,
+                    y: top + y,
                 })
             }
         }
@@ -136,8 +193,37 @@ impl Desk {
 }
 
 impl Inbox {
+    fn overtakes_a_slide(&mut self, meant: &Meant) -> bool {
+        let Some(finger) = meant.slides() else {
+            return false;
+        };
+
+        let of_the_fingers = self.waiting.iter_mut().rev().take_while(|waiting| {
+            waiting.slides().is_some() || **waiting == Meant::Input(RemoteInput::TouchesTold)
+        });
+
+        for waiting in of_the_fingers {
+            if waiting.slides() == Some(finger) {
+                waiting.clone_from(meant);
+                return true;
+            }
+        }
+
+        false
+    }
+
     fn takes(&mut self, meant: Meant) {
-        use RemoteInput::{LetGo, MoveBy, Scroll};
+        use RemoteInput::{LetGo, MoveBy, Scroll, TouchesTold};
+
+        if self.overtakes_a_slide(&meant) {
+            return;
+        }
+
+        if meant == Meant::Input(TouchesTold)
+            && self.waiting.back() == Some(&Meant::Input(TouchesTold))
+        {
+            return;
+        }
 
         let has_room = self.waiting.len() < MOST_WAITING;
 
@@ -528,6 +614,49 @@ mod tests {
         assert_eq!(
             inbox.waiting,
             VecDeque::from([moved(4.0, 6.0), key(true), moved(1.0, 1.0), place(2.0)])
+        );
+    }
+
+    #[test]
+    fn only_where_a_finger_slid_last_waits_while_nothing_else_came_between() {
+        let touch = |finger, is_new, x| {
+            Meant::Input(RemoteInput::Touch {
+                finger,
+                is_new,
+                x,
+                y: 0.0,
+            })
+        };
+        let told = || Meant::Input(RemoteInput::TouchesTold);
+        let mut inbox = Inbox::default();
+
+        for meant in [
+            touch(0, true, 1.0),
+            told(),
+            touch(0, false, 2.0),
+            told(),
+            touch(1, false, 3.0),
+            told(),
+            touch(0, false, 4.0),
+            told(),
+            key(true),
+            touch(0, false, 5.0),
+        ] {
+            inbox.takes(meant);
+        }
+
+        assert_eq!(
+            inbox.waiting,
+            VecDeque::from([
+                touch(0, true, 1.0),
+                told(),
+                touch(0, false, 4.0),
+                told(),
+                touch(1, false, 3.0),
+                told(),
+                key(true),
+                touch(0, false, 5.0),
+            ])
         );
     }
 

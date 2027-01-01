@@ -167,7 +167,6 @@ the settings say so. For one in a sandbox it is a wall.
 - [S] Films larger than the graphics card codes in H.264, often 4096 × 2176, in HEVC or AV1. They are made smaller now.
 - [S] Films of the screen tried on Intel and NVIDIA cards, at 4K, with real microphones, and opened by the programs people send them to.
 - [S] Control from afar tried with RustDesk, KDE Connect and other programs people use, on a real desktop.
-- [S] Fingers on a touch screen from afar, by the portal and by `ei`.
 - [S] A symbol sent from afar that no key of the layout in use types is dropped. Typed as by an input method, it would arrive.
 - [S] The pointer and the keys sent to another computer tried with Deskflow and Input Leap, over a real `xdg-desktop-portal` and two computers.
 - [S] A pointer that tells places and not movement, such as that of a virtual machine, passes no barrier, so nothing is sent from such a computer.

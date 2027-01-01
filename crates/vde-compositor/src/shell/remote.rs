@@ -1,13 +1,14 @@
 use std::{mem, os::fd::AsFd, time::Duration};
 
-use vde_input::Drives;
+use vde_input::{Drives, Touch};
 use vde_protocol::server::vde_remote_v1::{self, VdeRemoteV1};
 use wayland_server::{Client, DataInit, Dispatch, DisplayHandle, backend::ClientId};
 
-use super::{Shell, toplevels::identifier_of};
+use super::{Shell, toplevels::identifier_of, touching::FIRST_FINGER_FROM_AFAR};
 
 const KEYBOARD: u32 = 1;
 const POINTER: u32 = 2;
+const TOUCH: u32 = 4;
 
 #[derive(Debug)]
 struct Down {
@@ -22,6 +23,7 @@ struct Remote {
     devices: u32,
     keys: Vec<Down>,
     buttons: Vec<u16>,
+    fingers: Vec<(u32, i32)>,
     is_over: bool,
 }
 
@@ -56,9 +58,26 @@ impl Remotes {
     }
 
     fn hold_anything(&self) -> bool {
+        self.open.iter().any(|remote| {
+            !remote.keys.is_empty() || !remote.buttons.is_empty() || !remote.fingers.is_empty()
+        })
+    }
+
+    fn touch(&self) -> bool {
         self.open
             .iter()
-            .any(|remote| !remote.keys.is_empty() || !remote.buttons.is_empty())
+            .any(|remote| !remote.is_over && remote.devices & TOUCH != 0)
+    }
+
+    fn an_unused_finger(&self) -> i32 {
+        (FIRST_FINGER_FROM_AFAR..)
+            .find(|number| {
+                !self
+                    .open
+                    .iter()
+                    .any(|remote| remote.fingers.iter().any(|(_, ours)| ours == number))
+            })
+            .unwrap_or(FIRST_FINGER_FROM_AFAR)
     }
 }
 
@@ -103,6 +122,7 @@ impl Shell {
             devices,
             keys: Vec::new(),
             buttons: Vec::new(),
+            fingers: Vec::new(),
             is_over: false,
         });
         self.tell_a_remote_of_the_desk(&raw);
@@ -143,7 +163,21 @@ impl Shell {
             self.click(button, false, time);
         }
 
+        let fingers: Vec<(u32, i32)> = self
+            .remotes
+            .open
+            .iter_mut()
+            .flat_map(|remote| mem::take(&mut remote.fingers))
+            .collect();
+
+        self.cancel_the_fingers(fingers);
         self.let_go_of_the_remote_keys();
+    }
+
+    fn cancel_the_fingers(&mut self, fingers: Vec<(u32, i32)>) {
+        for (_, number) in fingers {
+            self.cancel_a_finger(number);
+        }
     }
 
     fn let_go_of_the_remote_keys(&mut self) {
@@ -170,6 +204,7 @@ impl Shell {
     }
 
     fn remotes_have_changed(&mut self) {
+        self.can_be_touched_from_afar(self.remotes.touch());
         self.is_stale = true;
         self.tell_the_watchers();
         self.look_who_is_seen();
@@ -210,11 +245,9 @@ impl Shell {
             .held()
             .iter()
             .any(|code| !self.remotes.holds_a_key(*code));
-        let holds_a_button = self
-            .seat
-            .buttons()
-            .iter()
-            .any(|button| !self.remotes.holds_a_button(*button));
+        let holds_a_button = self.seat.buttons().iter().any(|button| {
+            !self.remotes.holds_a_button(*button) && !self.touches.is_steered_from_afar()
+        });
 
         has_just_acted || holds_a_key || holds_a_button
     }
@@ -237,29 +270,21 @@ impl Shell {
         Some(self.now.as_millis() as u32)
     }
 
-    fn point_from_afar(&mut self, raw: &VdeRemoteV1, (x, y): (f64, f64)) {
-        let Some(desk) = self.whole_desk() else {
-            return;
-        };
-        let Some(time) = self.reach_from_afar(raw, POINTER) else {
-            return;
-        };
-        let place = (
+    fn place_on_the_desk(&self, (x, y): (f64, f64)) -> Option<(f64, f64)> {
+        let desk = self.whole_desk()?;
+
+        Some((
             f64::from(desk.origin.x) + x.clamp(0.0, f64::from(desk.size.width)),
             f64::from(desk.origin.y) + y.clamp(0.0, f64::from(desk.size.height)),
-        );
-
-        self.show_the_pointer();
-        self.point_at_the_place(place, time);
+        ))
     }
 
-    fn point_into_a_window_from_afar(
-        &mut self,
-        raw: &VdeRemoteV1,
+    fn place_in_a_window(
+        &self,
         identifier: &str,
         (x, y): (f64, f64),
         (wide, tall): (u32, u32),
-    ) {
+    ) -> Option<(f64, f64)> {
         let area = self
             .toplevels
             .iter()
@@ -270,24 +295,89 @@ impl Shell {
                     .any(|placed| placed.surface == toplevel.surface)
             })
             .and_then(|(window, _)| self.desktop.window(*window))
-            .map(|window| self.area_of_window(window));
-        let Some(area) = area.filter(|_| wide > 0 && tall > 0) else {
+            .map(|window| self.area_of_window(window))
+            .filter(|_| wide > 0 && tall > 0)?;
+        let within = |at: f64, of: u32, length: i32| {
+            (at / f64::from(of) * f64::from(length)).clamp(0.0, f64::from((length - 1).max(0)))
+        };
+
+        Some((
+            f64::from(area.origin.x) + within(x, wide, area.size.width),
+            f64::from(area.origin.y) + within(y, tall, area.size.height),
+        ))
+    }
+
+    fn point_from_afar(&mut self, raw: &VdeRemoteV1, place: Option<(f64, f64)>) {
+        let Some(place) = place else {
             return;
         };
         let Some(time) = self.reach_from_afar(raw, POINTER) else {
             return;
         };
-        let within = |at: f64, of: u32, length: i32| {
-            (at / f64::from(of) * f64::from(length)).clamp(0.0, f64::from((length - 1).max(0)))
-        };
-
-        let place = (
-            f64::from(area.origin.x) + within(x, wide, area.size.width),
-            f64::from(area.origin.y) + within(y, tall, area.size.height),
-        );
 
         self.show_the_pointer();
         self.point_at_the_place(place, time);
+    }
+
+    fn touch_from_afar(
+        &mut self,
+        raw: &VdeRemoteV1,
+        finger: u32,
+        is_new: bool,
+        place: Option<(f64, f64)>,
+    ) {
+        const MOST_FINGERS: usize = 10;
+
+        let Some(place) = place else {
+            return;
+        };
+        let Some(remote) = self.remotes.of(raw) else {
+            return;
+        };
+        let known = remote
+            .fingers
+            .iter()
+            .find(|(theirs, _)| *theirs == finger)
+            .map(|(_, ours)| *ours);
+        let is_full = remote.fingers.len() >= MOST_FINGERS;
+
+        if is_new == known.is_some() || is_new && is_full {
+            return;
+        }
+
+        let Some(time) = self.reach_from_afar(raw, TOUCH) else {
+            return;
+        };
+
+        if let Some(number) = known {
+            self.a_finger_moves(number, place, time);
+            return;
+        }
+
+        let number = self.remotes.an_unused_finger();
+
+        self.a_finger_lands(number, place, time);
+
+        if let Some(remote) = self.remotes.of(raw)
+            && self.touches.is_down(number)
+        {
+            remote.fingers.push((finger, number));
+        }
+    }
+
+    fn lift_from_afar(&mut self, raw: &VdeRemoteV1, finger: u32) {
+        let lifted = self.remotes.of(raw).and_then(|remote| {
+            let at = remote
+                .fingers
+                .iter()
+                .position(|(theirs, _)| *theirs == finger)?;
+
+            Some(remote.fingers.remove(at).1)
+        });
+
+        if let Some(number) = lifted {
+            self.a_finger_lifts(number, self.now.as_millis() as u32);
+        }
     }
 
     fn press_a_button_from_afar(&mut self, raw: &VdeRemoteV1, button: u32, is_pressed: bool) {
@@ -465,6 +555,7 @@ impl Shell {
             self.let_a_remote_key_up(down);
         }
 
+        self.cancel_the_fingers(gone.fingers);
         self.remotes_have_changed();
     }
 }
@@ -490,7 +581,11 @@ impl Dispatch<VdeRemoteV1, ()> for Shell {
                 }
             }
 
-            vde_remote_v1::Request::Point { x, y } => shell.point_from_afar(raw, (x, y)),
+            vde_remote_v1::Request::Point { x, y } => {
+                let place = shell.place_on_the_desk((x, y));
+
+                shell.point_from_afar(raw, place);
+            }
 
             vde_remote_v1::Request::PointAtWindow {
                 identifier,
@@ -499,7 +594,40 @@ impl Dispatch<VdeRemoteV1, ()> for Shell {
                 width,
                 height,
             } => {
-                shell.point_into_a_window_from_afar(raw, &identifier, (x, y), (width, height));
+                let place = shell.place_in_a_window(&identifier, (x, y), (width, height));
+
+                shell.point_from_afar(raw, place);
+            }
+
+            vde_remote_v1::Request::Touch {
+                finger,
+                is_new,
+                x,
+                y,
+            } => {
+                let place = shell.place_on_the_desk((x, y));
+
+                shell.touch_from_afar(raw, finger, is_new != 0, place);
+            }
+
+            vde_remote_v1::Request::TouchWindow {
+                finger,
+                is_new,
+                identifier,
+                x,
+                y,
+                width,
+                height,
+            } => {
+                let place = shell.place_in_a_window(&identifier, (x, y), (width, height));
+
+                shell.touch_from_afar(raw, finger, is_new != 0, place);
+            }
+
+            vde_remote_v1::Request::Lift { finger } => shell.lift_from_afar(raw, finger),
+
+            vde_remote_v1::Request::TouchesTold => {
+                shell.touched(Touch::AllTold, shell.now.as_millis() as u32);
             }
 
             vde_remote_v1::Request::Button { button, is_pressed } => {
@@ -547,6 +675,7 @@ impl Dispatch<VdeRemoteV1, ()> for Shell {
                     return;
                 };
                 let (buttons, keys) = (mem::take(&mut remote.buttons), mem::take(&mut remote.keys));
+                let fingers = mem::take(&mut remote.fingers);
                 let time = shell.now.as_millis() as u32;
 
                 for button in buttons {
@@ -556,6 +685,8 @@ impl Dispatch<VdeRemoteV1, ()> for Shell {
                 for down in keys.into_iter().rev() {
                     shell.let_a_remote_key_up(down);
                 }
+
+                shell.cancel_the_fingers(fingers);
             }
 
             _ => {}

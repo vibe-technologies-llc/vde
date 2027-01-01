@@ -44,6 +44,7 @@ impl Sharing {
     pub const ASKED_BY: &str = "--share";
     pub const KEYBOARD: u32 = 1;
     pub const POINTER: u32 = 2;
+    pub const TOUCH: u32 = 4;
 
     pub fn put(&self, asked: &Asked) -> io::Result<Option<Shared>> {
         const CONSENT: &str = "vde-consent";

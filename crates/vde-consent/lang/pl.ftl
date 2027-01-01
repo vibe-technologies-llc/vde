@@ -15,6 +15,7 @@ let-it-control = Pozwól sterować komputerem
 control-moves-clicks-and-types = Porusza wskaźnikiem, klika i pisze, jakby siedział tutaj.
 control-moves-and-clicks = Porusza wskaźnikiem i klika, jakby siedział tutaj.
 control-types = Pisze, jakby siedział tutaj.
+control-touches = Dotyka ekranu tak jak palec.
 yours-come-first = Twoja mysz i klawiatura mają pierwszeństwo. Super+Esc kończy to w każdej chwili.
 allow-control = Pozwól sterować
 sending-takes = Po wypchnięciu wskaźnika poza krawędź ekranu klawiatura i wskaźnik działają na innym komputerze.

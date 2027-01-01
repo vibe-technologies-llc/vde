@@ -1045,6 +1045,9 @@ hands the compositor plain requests (`vde_remote_v1`), the next batch only once 
 the program's own socket. The gates are in one place (`shell/holding_back.rs`): nothing reaches a locked or sleeping
 session or a question of the desktop, no key reaches a password field, the person at the computer goes first, and what
 is held from afar is let go of when any of that begins. The panel shows it, and a click there or Super+Escape ends it.
+A finger from afar goes the way of one on a screen here: it is a finger to a program that knows them and the pointer to
+one that does not, and the seat offers touch while somebody may use it, even where no screen here can be touched. It is
+cancelled rather than lifted where the gates close, so that nothing is tapped by that.
 
 **The pointer and the keys go to another computer by the InputCapture portal**, for Deskflow and Input Leap, once the
 person said yes to the program. The compositor keeps the barriers and decides alone (`shell/elsewhere.rs`,

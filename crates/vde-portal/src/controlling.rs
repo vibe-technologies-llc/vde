@@ -16,7 +16,7 @@ use crate::{
     words,
 };
 
-const DEVICES: u32 = Sharing::KEYBOARD | Sharing::POINTER;
+const DEVICES: u32 = Sharing::KEYBOARD | Sharing::POINTER | Sharing::TOUCH;
 const VERSION: u32 = 2;
 
 #[derive(Debug, Default)]
@@ -267,6 +267,19 @@ impl Sessions {
                 self.closes(session, bus);
             }
         }
+    }
+
+    fn passes_a_touch(
+        &self,
+        session: &str,
+        meant: impl FnOnce(&HashMap<u32, Aim>) -> Option<Meant>,
+    ) -> fdo::Result<()> {
+        self.passes(session, Sharing::TOUCH, |aims| {
+            meant(aims)
+                .into_iter()
+                .flat_map(|meant| [meant, Meant::Input(RemoteInput::TouchesTold)])
+                .collect()
+        })
     }
 
     fn passes(
@@ -539,6 +552,63 @@ impl RemoteDesktop {
             })
     }
 
+    #[allow(clippy::too_many_arguments)]
+    async fn notify_touch_down(
+        &self,
+        session_handle: OwnedObjectPath,
+        _options: Options,
+        stream: u32,
+        slot: u32,
+        x: f64,
+        y: f64,
+        #[zbus(connection)] bus: &Connection,
+        #[zbus(header)] header: Header<'_>,
+    ) -> fdo::Result<()> {
+        only_the_portal(bus, &header).await?;
+
+        self.0.passes_a_touch(session_handle.as_str(), |aims| {
+            let (x, y) = finite(x, y)?;
+
+            Some(aims.get(&stream)?.touched(slot, true, x, y))
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn notify_touch_motion(
+        &self,
+        session_handle: OwnedObjectPath,
+        _options: Options,
+        stream: u32,
+        slot: u32,
+        x: f64,
+        y: f64,
+        #[zbus(connection)] bus: &Connection,
+        #[zbus(header)] header: Header<'_>,
+    ) -> fdo::Result<()> {
+        only_the_portal(bus, &header).await?;
+
+        self.0.passes_a_touch(session_handle.as_str(), |aims| {
+            let (x, y) = finite(x, y)?;
+
+            Some(aims.get(&stream)?.touched(slot, false, x, y))
+        })
+    }
+
+    async fn notify_touch_up(
+        &self,
+        session_handle: OwnedObjectPath,
+        _options: Options,
+        slot: u32,
+        #[zbus(connection)] bus: &Connection,
+        #[zbus(header)] header: Header<'_>,
+    ) -> fdo::Result<()> {
+        only_the_portal(bus, &header).await?;
+
+        self.0.passes_a_touch(session_handle.as_str(), |_| {
+            Some(Meant::Input(RemoteInput::Lift { finger: slot }))
+        })
+    }
+
     #[zbus(name = "ConnectToEIS")]
     async fn connect_to_eis(
         &self,
@@ -567,6 +637,27 @@ impl RemoteDesktop {
 }
 
 impl Aim {
+    fn touched(&self, finger: u32, is_new: bool, x: f64, y: f64) -> Meant {
+        match self {
+            Self::Screen(screen) => Meant::TouchOnScreen {
+                screen: screen.clone(),
+                finger,
+                is_new,
+                x,
+                y,
+            },
+
+            Self::Window { identifier, size } => Meant::Input(RemoteInput::TouchAtWindow {
+                finger,
+                is_new,
+                window: identifier.clone(),
+                x,
+                y,
+                of: *size,
+            }),
+        }
+    }
+
     fn at(&self, x: f64, y: f64) -> Meant {
         match self {
             Self::Screen(screen) => Meant::PointOnScreen {

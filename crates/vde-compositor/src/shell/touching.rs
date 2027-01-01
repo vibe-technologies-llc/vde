@@ -10,6 +10,8 @@ use wayland_server::{
 
 use super::{Shell, seat::LEFT, surface::SurfaceId};
 
+pub(super) const FIRST_FINGER_FROM_AFAR: i32 = 1 << 16;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Finger {
     number: i32,
@@ -20,6 +22,7 @@ struct Finger {
 #[derive(Debug, Default)]
 pub struct Touches {
     pub is_possible: bool,
+    is_possible_from_afar: bool,
     seats: Vec<WlSeat>,
     raws: Vec<WlTouch>,
     fingers: Vec<Finger>,
@@ -41,10 +44,19 @@ impl Touches {
         self.steers.is_some()
     }
 
+    pub fn is_steered_from_afar(&self) -> bool {
+        self.steers
+            .is_some_and(|finger| finger >= FIRST_FINGER_FROM_AFAR)
+    }
+
+    pub fn is_down(&self, number: i32) -> bool {
+        self.steers == Some(number) || self.fingers.iter().any(|finger| finger.number == number)
+    }
+
     fn capabilities(&self) -> Capability {
         let always = Capability::Pointer | Capability::Keyboard;
 
-        if self.is_possible {
+        if self.is_possible || self.is_possible_from_afar {
             always | Capability::Touch
         } else {
             always
@@ -65,13 +77,25 @@ impl Shell {
         }
 
         self.touches.is_possible = is_possible;
-
-        for seat in &self.touches.seats {
-            seat.capabilities(self.touches.capabilities());
-        }
+        self.tell_the_seats_of_touch();
 
         if !is_possible {
             self.lift_every_finger();
+        }
+    }
+
+    pub(super) fn can_be_touched_from_afar(&mut self, is_possible: bool) {
+        if self.touches.is_possible_from_afar == is_possible {
+            return;
+        }
+
+        self.touches.is_possible_from_afar = is_possible;
+        self.tell_the_seats_of_touch();
+    }
+
+    fn tell_the_seats_of_touch(&self) {
+        for seat in &self.touches.seats {
+            seat.capabilities(self.touches.capabilities());
         }
     }
 
@@ -111,7 +135,7 @@ impl Shell {
         self.placed_on_the_screen(self.screen_touched(), share)
     }
 
-    fn a_finger_lands(&mut self, number: i32, at: (f64, f64), time: u32) {
+    pub(super) fn a_finger_lands(&mut self, number: i32, at: (f64, f64), time: u32) {
         self.hide_the_pointer();
 
         if self.is_dragging() || self.touches.is_steering() {
@@ -161,7 +185,7 @@ impl Shell {
         });
     }
 
-    fn a_finger_moves(&mut self, number: i32, at: (f64, f64), time: u32) {
+    pub(super) fn a_finger_moves(&mut self, number: i32, at: (f64, f64), time: u32) {
         if self.touches.steers == Some(number) {
             self.point_at(at, time);
             return;
@@ -184,7 +208,7 @@ impl Shell {
         self.tell_the_touched(surface, |touch, _| touch.motion(time, number, x, y));
     }
 
-    fn a_finger_lifts(&mut self, number: i32, time: u32) {
+    pub(super) fn a_finger_lifts(&mut self, number: i32, time: u32) {
         if self.touches.steers == Some(number) {
             self.click(LEFT, false, time);
             self.touches.steers = None;
@@ -204,6 +228,20 @@ impl Shell {
         let serial = self.next_serial();
 
         self.tell_the_touched(finger.surface, |touch, _| touch.up(serial, time, number));
+    }
+
+    pub(super) fn cancel_a_finger(&mut self, number: i32) {
+        let surface = self
+            .touches
+            .fingers
+            .iter()
+            .find(|finger| finger.number == number)
+            .map(|finger| finger.surface);
+
+        match surface {
+            Some(surface) => self.take_the_fingers_from(surface),
+            None => self.a_finger_lifts(number, self.now.as_millis() as u32),
+        }
     }
 
     fn tell_the_touched(

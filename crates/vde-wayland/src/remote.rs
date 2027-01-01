@@ -56,6 +56,24 @@ pub enum RemoteInput {
         y: i32,
     },
     ScrollEnds,
+    Touch {
+        finger: u32,
+        is_new: bool,
+        x: f64,
+        y: f64,
+    },
+    TouchAtWindow {
+        finger: u32,
+        is_new: bool,
+        window: String,
+        x: f64,
+        y: f64,
+        of: (u32, u32),
+    },
+    Lift {
+        finger: u32,
+    },
+    TouchesTold,
     Key {
         code: u32,
         is_pressed: bool,
@@ -162,6 +180,35 @@ impl Remote {
                 &RemoteInput::Scroll { dx, dy } => self.raw.scroll(dx, dy),
                 &RemoteInput::Notches { x, y } => self.raw.notches(x, y),
                 RemoteInput::ScrollEnds => self.raw.scroll_ends(),
+
+                &RemoteInput::Touch {
+                    finger,
+                    is_new,
+                    x,
+                    y,
+                } => self.raw.touch(finger, is_new.into(), x, y),
+
+                RemoteInput::TouchAtWindow {
+                    finger,
+                    is_new,
+                    window,
+                    x,
+                    y,
+                    of: (wide, tall),
+                } => {
+                    self.raw.touch_window(
+                        *finger,
+                        (*is_new).into(),
+                        window.clone(),
+                        *x,
+                        *y,
+                        *wide,
+                        *tall,
+                    );
+                }
+
+                &RemoteInput::Lift { finger } => self.raw.lift(finger),
+                RemoteInput::TouchesTold => self.raw.touches_told(),
 
                 &RemoteInput::Key { code, is_pressed } => self.raw.key(code, is_pressed.into()),
 

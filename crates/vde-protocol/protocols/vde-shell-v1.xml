@@ -193,7 +193,7 @@
         One for each program the person allowed it. Destroying it lets go of all it holds.
       </description>
       <arg name="id" type="new_id" interface="vde_remote_v1"/>
-      <arg name="devices" type="uint" summary="1 for the keyboard and 2 for the pointer, added"/>
+      <arg name="devices" type="uint" summary="1 for the keyboard, 2 for the pointer and 4 for fingers, added"/>
     </request>
     <request name="end_remotes">
       <description summary="ends all that is worked from afar and brings back what was sent elsewhere"/>
@@ -776,6 +776,35 @@
     </request>
     <request name="let_go">
       <description summary="lets go of all it holds"/>
+    </request>
+    <request name="touch">
+      <description summary="a finger lands on a screen or slides on it">
+        The place is counted as that of point. A finger that was let go of for the desktop's sake stays gone until it
+        lands anew.
+      </description>
+      <arg name="finger" type="uint" summary="tells the fingers apart that are down together"/>
+      <arg name="is_new" type="uint" summary="1 as it lands"/>
+      <arg name="x" type="fixed"/>
+      <arg name="y" type="fixed"/>
+    </request>
+    <request name="touch_window">
+      <description summary="a finger lands in a window that is seen or slides in it">
+        The place is counted as that of point_at_window.
+      </description>
+      <arg name="finger" type="uint"/>
+      <arg name="is_new" type="uint"/>
+      <arg name="identifier" type="string"/>
+      <arg name="x" type="fixed"/>
+      <arg name="y" type="fixed"/>
+      <arg name="width" type="uint"/>
+      <arg name="height" type="uint"/>
+    </request>
+    <request name="lift">
+      <description summary="a finger leaves the screen"/>
+      <arg name="finger" type="uint"/>
+    </request>
+    <request name="touches_told">
+      <description summary="says that what was told of fingers belongs together"/>
     </request>
     <event name="screen">
       <description summary="tells of a screen, in points counted from the top left of all of them"/>
