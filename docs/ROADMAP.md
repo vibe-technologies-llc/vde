@@ -372,3 +372,37 @@ The small ones come first, as they are of use soonest.
   are coded at several rates and sizes and measured against the original by XPSNR and VMAF; the smallest that holds the mark, by the average and by the worst scenes, is taken scene by scene, and the whole is measured again at the end. Both measures are written
   by us in Rust and on the graphics card, held to the numbers of the reference programs: XPSNR first, which is small, then VMAF with its published models (also for 4K and telephones), which is a little machine learning on top of simple measures.
   For HDR it has to be said what either is worth. Coded by Vulkan Video in H.264, HEVC and AV1 where the card does, or in AV1 by `rav1e` where quality counts more than time.
+
+## 11. For every body
+
+What is there: a screen reader is begun and told everything the toolkit draws over AT-SPI2 (`vde-aloud`), high contrast, filters for weak colors, a magnifier, a pointer that is found by shaking, sticky, slow and bounce keys, and less
+movement. What follows makes it hold in every window by itself, and gives those their tools who cannot use a keyboard, a pointer, their eyes or their ears as others do. What is open about screen readers in single programs stands in section 8. Nothing here
+sends what is seen, heard or said to anybody: speech is made and understood on this computer.
+
+### The toolkit sees to it
+
+- [M] A check that no window goes without: a walk over everything `vde-toolkit` can draw and every page of every program, in the tests and so in CI, which fails where something that can be pressed has no name, no role or no way to it by
+  the keys, where the focus is not seen, goes in circles or is lost as a dialog closes, where letters have less contrast than `Wear` promises in any theme, where a target is smaller than 24 by 24, where a word is cut off at twice the
+  size of text, and where something is told by color alone. What it finds on its first run is mended with it.
+- [M] `vde-aloud` tells the rest of what AT-SPI2 knows and the toolkit has: tables with their rows, columns and heads, links, headings and landmarks to jump between, what labels and describes what, errors tied to their field, what changes
+  by itself said politely or at once, progress, and lists of which only a part is drawn with their true length. Held against what Orca asks for, by tests that speak as Orca does.
+- [S] A looking glass for who builds programs: what is under the pointer, with its name, role, state, place in the order of Tab and its contrast, and all that is wrong with it by the check above, for any program on the desktop that
+  speaks AT-SPI2.
+- [S] More room between letters and lines for who reads with difficulty, and a heavier line around what has the focus: each a setting beside the size of text and the blur there are, which every program of VDE heeds at once, and told to
+  others over the settings portal where it has a word for it. What of these matters is on the page for accessibility as well.
+
+### Tools
+
+- [M] A keyboard on the screen, for a finger, a pen, a pointer or a switch: every layout the computer has, with Ctrl, Alt and the rest, words that are proposed, a size and place of one's own, without covering what is typed into. At the login screen
+  and the lock as well.
+- [S] The pointer without a mouse: moved by the number block or any keys, and clicked by resting, with a ring that fills, and a small bar for what the next click is: left, right, double, dragging.
+- [M] Everything pressed without a pointer: a key puts short letters on all that can be pressed in the window in front, found over AT-SPI2 in any program that speaks it, and typing them presses it.
+- [M] The magnifier follows what has the focus too, as it does the pointer and the text that is typed; also as a lens or a part of the screen that stays beside the rest, and with the picture turned to light on dark.
+- [L] Worked with one or two switches, a button, a breath or a wink of whatever sends a key: what is on the screen lights up in turn, by groups and then one by one, at the person's pace, over windows, menus and the keyboard on the screen.
+- [M] What is chosen or pointed at is read aloud without a screen reader, with the words marked as they are spoken, and a voice that is pleasant. Which engine is settled first: good voices run as small neural networks, which pure Rust can do (`rten`, `candle`),
+  under licences that differ from voice to voice; `espeak-ng` is C.
+- [L] What the computer plays and what is said to the microphone written along as captions over everything, in a window or on the screen, in any program. The models that understand speech well run here on the graphics card: measured first what that costs beside a
+  game or a call, and how late the words come.
+- [L] By voice: dictating into any field, with marks and corrections said aloud, and working the desktop by words, with numbers on all that can be pressed. Built on the two above, and heard only while a key is held or the sign in the panel is lit.
+- [S] For who hears little: both ears mixed into one, the balance between them, a flash of the screen or the window in place of a sound, and notices that stay until they were seen.
+- [M] Tried by people who need it, for days, and with what they use: Orca, a Braille line by `brltty`, switches, trackers of eyes that act as a pointer. What they say decides the order of the rest.
