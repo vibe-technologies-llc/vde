@@ -10,6 +10,7 @@ service-files = pliki
 service-calls = rozmowy
 service-network = sieć
 bluetooth-unreached = Nie udało się połączyć z Bluetooth
+bluetooth-blocked = Bluetooth jest wyłączony klawiszem lub przełącznikiem tego komputera.
 bluetooth-not-agreed = Drugie urządzenie się nie zgodziło
 bluetooth-no-answer = Drugie urządzenie nie odpowiedziało
 did-not-work = To się nie udało

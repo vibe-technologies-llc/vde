@@ -17,7 +17,9 @@ use crate::{
     missed, name_of,
     playing::{clock, music},
     stacks::Stack,
-    start, thickness_of, words,
+    start,
+    staying_lit::{self, BY_THE_PERSON},
+    thickness_of, words,
 };
 
 impl Panel {
@@ -52,6 +54,7 @@ impl Panel {
                 }
 
                 Part::Space => docked.push(Docked::Space),
+                Part::StaysLit => docked.push(stays_lit()),
                 Part::Clipboard if following.first() == Some(&Part::Signs) => {}
 
                 Part::Clipboard => {
@@ -131,7 +134,10 @@ impl Panel {
         let has_signs = parts.contains(&Part::Signs);
 
         match sign {
+            OwnSign::Music => has_signs && self.quick.in_the_bar(&self.playing).is_some(),
             OwnSign::Clipboard => parts.contains(&Part::Clipboard),
+            OwnSign::Microphone => has_signs && self.status.sign_of_the_listener().is_some(),
+            OwnSign::LitScreen => has_signs && self.what_keeps_the_screens_lit().is_some(),
             OwnSign::Bluetooth => has_signs && self.teeth.sign::<Message>().is_some(),
             OwnSign::Network => has_signs && self.status.network().is_some(),
             OwnSign::Sound => has_signs && self.status.sound().and_then(Sound::output).is_some(),
@@ -149,8 +155,6 @@ impl Panel {
             self.what_is_filmed(),
             self.at_work.sign(),
             self.what_is_plugged_in(),
-            self.status.sign_of_the_listener(),
-            self.what_keeps_the_screens_lit(),
         ]
         .into_iter()
         .flatten()
@@ -161,7 +165,8 @@ impl Panel {
         let playing = self
             .quick
             .in_the_bar(&self.playing)
-            .filter(|_| !is_upright(&self.settings))?;
+            .filter(|_| !is_upright(&self.settings))
+            .filter(|_| self.arrow().shows(OwnSign::Music.id(), false))?;
 
         Some(Docked::Music(Box::new(music(playing, self.faces.as_ref()))))
     }
@@ -170,9 +175,11 @@ impl Panel {
         let arrow = self.arrow();
         let status = Half {
             leaf: crate::quick::NAME,
-            parts: self
-                .status
-                .signs(self.teeth.sign(), |sign, asks| arrow.shows(sign.id(), asks)),
+            parts: self.status.signs(
+                self.teeth.sign(),
+                self.what_keeps_the_screens_lit(),
+                |sign, asks| arrow.shows(sign.id(), asks),
+            ),
         };
 
         let waiting = self.basket.signs(self.keeps_quiet());
@@ -356,27 +363,54 @@ impl Panel {
             .flatten()
     }
 
-    fn what_keeps_the_screens_lit(&self) -> Option<Small<Message>> {
+    fn what_keeps_the_screens_lit(&self) -> Option<(Sign<Message>, String)> {
         let program = self.kept_lit_by.as_deref()?;
+        let has_its_button = self.settings.panel.parts.contains(&Part::StaysLit);
+
+        if program == BY_THE_PERSON && has_its_button {
+            return None;
+        }
+
         let known = self.faces.as_ref().and_then(|faces| faces.of(program));
 
         let name = known.and_then(Known::name).unwrap_or(program);
 
-        Some(Small {
-            key: "lit".to_owned(),
-            sign: Sign {
+        Some((
+            Sign {
                 tone: Tone::Faint,
                 ..Sign::of(Icon::Sun)
             },
-            told: words::keeps_lit(name),
-            leaf: None,
-            order: None,
-        })
+            if program == BY_THE_PERSON {
+                words::you_keep_it_lit().to_owned()
+            } else {
+                words::keeps_lit(name)
+            },
+        ))
     }
 
     fn shows_names(&self) -> bool {
         self.settings.panel.buttons == Buttons::Names && !is_upright(&self.settings)
     }
+}
+
+pub fn stays_lit() -> Docked<Message> {
+    let is_on = staying_lit::is_on();
+
+    Docked::Small(Box::new(Small {
+        key: "stays lit".to_owned(),
+        sign: Sign {
+            tone: if is_on { Tone::Accent } else { Tone::Faint },
+            means: Some(Message::StayLit(!is_on)),
+            ..Sign::of(Icon::Sun)
+        },
+        told: if is_on {
+            words::you_keep_it_lit().to_owned()
+        } else {
+            words::part_stays_lit().to_owned()
+        },
+        leaf: None,
+        order: None,
+    }))
 }
 
 pub fn clipboard() -> Docked<Message> {

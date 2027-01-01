@@ -20,6 +20,7 @@ use zbus::{
 
 use crate::{
     patience::Patience,
+    radio,
     said::{Said, taken},
     signals::Ears,
     words,
@@ -739,7 +740,23 @@ impl Ask {
 
         match self {
             Self::Turn(is_on) => {
-                put(connection, adapter, (ADAPTER, "Powered"), is_on).await?;
+                const UNTIL_IT_WAKES: Duration = Duration::from_millis(100);
+                const TRIES: usize = 15;
+
+                let was_let_go = is_on && radio::lets_bluetooth_go();
+                let turn = || put(connection, adapter, (ADAPTER, "Powered"), is_on);
+
+                for _ in 1..TRIES {
+                    match turn().await {
+                        Err(error) if was_let_go && is_blocked(&error) => {
+                            thread::sleep(UNTIL_IT_WAKES);
+                        }
+
+                        turned => return turned,
+                    }
+                }
+
+                turn().await?;
             }
 
             Self::Look(true) => {
@@ -863,11 +880,17 @@ fn why(error: &zbus::Error) -> String {
             words::bluetooth_no_answer().to_owned()
         }
 
+        _ if is_blocked(error) => words::bluetooth_blocked().to_owned(),
+
         _ => match said.as_deref().map(str::trim) {
             Some(said) if !said.is_empty() => said.to_owned(),
             _ => words::did_not_work().to_owned(),
         },
     }
+}
+
+fn is_blocked(error: &zbus::Error) -> bool {
+    matches!(error, zbus::Error::MethodError(_, Some(said), _) if said.contains("rfkill"))
 }
 
 async fn put(

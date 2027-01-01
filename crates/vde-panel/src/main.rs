@@ -22,6 +22,7 @@ mod quick;
 mod stacks;
 mod start;
 mod status;
+mod staying_lit;
 mod words;
 
 use std::{
@@ -51,8 +52,8 @@ use vde_status::{
 use vde_toolkit::{
     App, Crew, Desk, Element, Heeded, Input, Keys, Leaf, Place, Ready, Seat, Shuffle, Stretches,
     config::{
-        self, Aeroplane, Arranged, Hiding, Panel as Taskbar, Part, Rule, SeenIcon, Settings, Shows,
-        THE_SECOND_SCREEN, THE_TASK_MANAGER,
+        self, Aeroplane, Arranged, Hiding, OwnSign, Panel as Taskbar, Part, Rule, SeenIcon,
+        Settings, Shows, THE_SECOND_SCREEN, THE_TASK_MANAGER,
     },
     theme::Appearance,
     wayland::{
@@ -160,7 +161,15 @@ enum Customised {
     Thick(u32),
     Hides(Hiding),
     Floats(bool),
+    ShowsThePlayer(bool),
     Locked(bool),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Behind {
+    program: String,
+    windows: Vec<String>,
+    in_front: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -188,8 +197,8 @@ enum Message {
     Send(Vec<OpenWindow>, Option<u32>),
     Begin(Box<Program>),
     HasNotBegun(String),
+    ShouldHaveCome(Behind),
     Unfold(bool),
-    PutAway(String, bool),
     DraggedAnIcon(String, Shuffle),
     Pin(String, bool),
     Shuffled(String, usize, Shuffle),
@@ -211,6 +220,7 @@ enum Message {
     Bluetooth(bluetooth::Asked),
     Missed(missed::Asked),
     Quiet(bool),
+    StayLit(bool),
     Silence(String, bool),
     TurnTheCalendar(i32),
     OpenTheSettings(&'static str),
@@ -249,10 +259,20 @@ impl Stand {
 }
 
 impl Customised {
-    const fn make(self, taskbar: &mut Taskbar) {
+    fn make(self, taskbar: &mut Taskbar) {
         match self {
             Self::Thick(thickness) => taskbar.thickness = thickness,
             Self::Hides(hides) => taskbar.hides = hides,
+
+            Self::ShowsThePlayer(is_shown) => taskbar.show(
+                OwnSign::Music.id(),
+                if is_shown {
+                    Shows::Always
+                } else {
+                    Shows::Never
+                },
+            ),
+
             Self::Floats(floats) => taskbar.floats = floats,
             Self::Locked(is_locked) => taskbar.is_locked = is_locked,
         }
@@ -1091,6 +1111,61 @@ impl Panel {
         }
     }
 
+    fn behind(&self, program: &str) -> Option<Behind> {
+        let windows: Vec<String> = self
+            .open
+            .iter()
+            .filter(|window| {
+                self.faces
+                    .as_ref()
+                    .and_then(|faces| faces.of(&window.app_id)?.entry.as_ref())
+                    .is_some_and(|entry| entry.id == program)
+            })
+            .map(|window| window.identifier.clone())
+            .collect();
+        let in_front = self
+            .open
+            .iter()
+            .find(|window| window.is_active)
+            .map(|window| window.identifier.clone());
+
+        let is_behind = in_front
+            .as_ref()
+            .is_none_or(|in_front| !windows.contains(in_front));
+
+        (is_behind && !windows.is_empty()).then(|| Behind {
+            program: program.to_owned(),
+            windows,
+            in_front,
+        })
+    }
+
+    fn look_whether_it_comes_forward(&self, program: &str, desk: &Desk<Message>) {
+        const BY_ITSELF_WITHIN: Duration = Duration::from_millis(900);
+
+        if let Some(behind) = self.behind(program) {
+            let post = desk.post();
+
+            thread::spawn(move || {
+                thread::sleep(BY_ITSELF_WITHIN);
+                post.send(Message::ShouldHaveCome(behind));
+            });
+        }
+    }
+
+    fn bring_forward(&self, behind: &Behind) {
+        let mut windows = self
+            .open
+            .iter()
+            .filter(|window| behind.windows.contains(&window.identifier));
+
+        let seen = windows.clone().find(|window| !window.is_minimized);
+
+        if let Some(window) = seen.or_else(|| windows.next()) {
+            window.activate();
+        }
+    }
+
     const fn is_quiet(&self) -> bool {
         self.settings.notifications.is_quiet
     }
@@ -1303,7 +1378,7 @@ impl Panel {
             Message::Tallied => self.look_at_the_tallies(),
 
             Message::Emblems(OfEmblems::HasOnlyAMenu(key)) => {
-                desk.offer(self.shelf.menu_of(&key, &self.settings.panel));
+                desk.offer(self.shelf.menu_of(&key));
             }
 
             Message::Emblem(asked) => {
@@ -1399,6 +1474,7 @@ impl Panel {
                 self.change(|settings| settings.notifications.is_quiet = is_quiet, desk);
             }
 
+            Message::StayLit(is_lit) => staying_lit::turn(is_lit, desk.post()),
             Message::Knob(knob) => self.turn(knob),
 
             Message::Run(command) if command == THE_TASK_MANAGER => {
@@ -1499,27 +1575,23 @@ impl Panel {
 
             Message::Begin(program) => {
                 self.wait_for_its_window(&program.id, desk);
+                self.look_whether_it_comes_forward(&program.id, desk);
                 begin_the(*program, desk);
             }
 
             Message::Unfold(is_unfolded) => self.is_unfolded = is_unfolded,
-
-            Message::PutAway(id, is_put_away) => {
-                let shows = if is_put_away {
-                    Shows::BehindTheArrow
-                } else {
-                    Shows::Always
-                };
-
-                self.change(|settings| settings.panel.show(&id, shows), desk);
-                self.fold_if_nothing_is_behind();
-            }
 
             Message::DraggedAnIcon(id, Shuffle::To(place)) => self.drag_an_icon(&id, place),
             Message::DraggedAnIcon(_, Shuffle::LetGo) => self.let_go_of_an_icon(desk),
 
             Message::HasNotBegun(program) => {
                 self.beginning.remove(&program);
+            }
+
+            Message::ShouldHaveCome(behind) => {
+                if self.behind(&behind.program).as_ref() == Some(&behind) {
+                    self.bring_forward(&behind);
+                }
             }
 
             Message::Start(Asked::First) => {
@@ -1615,6 +1687,7 @@ impl Panel {
             playing: &self.playing,
             faces: self.faces.as_ref(),
             is_quiet: self.is_quiet(),
+            stays_lit: staying_lit::is_on(),
             night: self.night.clone(),
             now: Instant::now(),
         }

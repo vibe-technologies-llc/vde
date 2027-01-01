@@ -1,10 +1,7 @@
 use std::{
     collections::HashMap,
     rc::Rc,
-    sync::{
-        Arc,
-        mpsc::{Receiver, RecvTimeoutError},
-    },
+    sync::{Arc, mpsc::Receiver},
     thread,
     time::{Duration, Instant},
 };
@@ -287,11 +284,17 @@ impl App for Switcher {
 
         if let Some(steps) = self.steps.take() {
             thread::spawn(move || {
+                const LONG_ENOUGH_TO_BE_SEEN: Duration = Duration::from_millis(160);
+
+                let began = Instant::now();
+
                 for at in steps {
                     if !post.send(Message::Chosen(at)) {
                         return;
                     }
                 }
+
+                thread::sleep(LONG_ENOUGH_TO_BE_SEEN.saturating_sub(began.elapsed()));
 
                 post.send(Message::Over);
             });
@@ -348,7 +351,7 @@ pub fn show(
     faces: Faces,
     ready: &Ready,
 ) -> Result<()> {
-    let Some(at) = held_long_enough(&steps) else {
+    let Some(at) = latest_of(&steps) else {
         return Ok(());
     };
     let looks = match by {
@@ -377,19 +380,10 @@ pub fn show(
     })?)
 }
 
-fn held_long_enough(steps: &Receiver<usize>) -> Option<usize> {
-    const A_MOMENT: Duration = Duration::from_millis(90);
+fn latest_of(steps: &Receiver<usize>) -> Option<usize> {
+    let first = steps.recv().ok()?;
 
-    let until = Instant::now() + A_MOMENT;
-    let mut at = 0;
-
-    loop {
-        match steps.recv_timeout(until.saturating_duration_since(Instant::now())) {
-            Ok(step) => at = step,
-            Err(RecvTimeoutError::Timeout) => return Some(at),
-            Err(RecvTimeoutError::Disconnected) => return None,
-        }
-    }
+    Some(steps.try_iter().last().unwrap_or(first))
 }
 
 #[cfg(test)]
@@ -405,7 +399,7 @@ mod tests {
     use vde_programs::{Dress, Entry, Shelf};
     use vde_toolkit::{App, Desk, wayland::ToSwitchTo};
 
-    use super::{Faces, Grid, Looks, Message, Pictures, Programs, Switcher, held_long_enough};
+    use super::{Faces, Grid, Looks, Message, Pictures, Programs, Switcher, latest_of};
 
     #[test]
     fn windows_are_switched_while_the_icons_are_still_being_read() {
@@ -453,24 +447,15 @@ mod tests {
     }
 
     #[test]
-    fn a_quick_switch_shows_no_list_and_a_longer_one_begins_where_it_stands() {
+    fn even_a_quick_switch_shows_the_list_with_the_one_that_was_chosen_last() {
         let (says, steps) = channel();
 
         says.send(1).unwrap();
+        says.send(2).unwrap();
         drop(says);
 
-        assert_eq!(held_long_enough(&steps), None);
-
-        let (says, steps) = channel();
-        let holds = thread::spawn(move || {
-            says.send(1).unwrap();
-            says.send(2).unwrap();
-            thread::sleep(Duration::from_millis(400));
-        });
-
-        assert_eq!(held_long_enough(&steps), Some(2));
-
-        holds.join().unwrap();
+        assert_eq!(latest_of(&steps), Some(2));
+        assert_eq!(latest_of(&steps), None);
     }
 
     #[test]

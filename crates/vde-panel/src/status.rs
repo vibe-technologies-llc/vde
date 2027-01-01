@@ -1,9 +1,9 @@
 use vde_connections::{network, sound};
 use vde_status::{Battery, Device, Link, Mixer, Network, Power, PowerProfiles, Profiles, Sound};
-use vde_toolkit::{Post, Sign, Small, Told, Tone, config::OwnSign, widgets::Icon};
+use vde_toolkit::{Post, Sign, Told, Tone, config::OwnSign, widgets::Icon};
 use vde_words::common;
 
-use crate::{Message, quick, words};
+use crate::{Message, words};
 
 const A_NOTCH: f32 = 0.05;
 
@@ -84,6 +84,7 @@ impl Status {
     pub fn signs(
         &self,
         bluetooth: Option<(Sign<Message>, String)>,
+        lit_screen: Option<(Sign<Message>, String)>,
         is_shown: impl Fn(OwnSign, bool) -> bool,
     ) -> Vec<Told<Message>> {
         let network = self
@@ -97,6 +98,8 @@ impl Status {
             .map(|output| (sign_of_the_sound(output), told_of_the_sound(output)));
 
         let mut signs: Vec<Told<Message>> = [
+            (OwnSign::Microphone, self.sign_of_the_listener()),
+            (OwnSign::LitScreen, lit_screen),
             (OwnSign::Bluetooth, bluetooth),
             (OwnSign::Network, network),
             (OwnSign::Sound, sound),
@@ -120,7 +123,7 @@ impl Status {
         signs
     }
 
-    pub fn sign_of_the_listener(&self) -> Option<Small<Message>> {
+    pub fn sign_of_the_listener(&self) -> Option<(Sign<Message>, String)> {
         let sound = self.sound.as_ref()?;
         let listener = sound.listeners.first()?;
 
@@ -142,16 +145,13 @@ impl Status {
             )
         };
 
-        Some(Small {
-            key: "listener".to_owned(),
-            sign: Sign {
+        Some((
+            Sign {
                 tone,
                 ..Sign::of(icon)
             },
             told,
-            leaf: Some(quick::NAME),
-            order: None,
-        })
+        ))
     }
 
     pub fn has_a_sign_of_power(&self) -> bool {

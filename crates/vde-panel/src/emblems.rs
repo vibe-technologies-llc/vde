@@ -8,13 +8,7 @@ use vde_toolkit::{
     widgets::{Entry, Icon},
 };
 
-use crate::{
-    Message,
-    faces::Drawing,
-    menus::{entry, settings_of_the_taskbar},
-    missed::picture_of,
-    words,
-};
+use crate::{Message, faces::Drawing, missed::picture_of, words};
 
 type Pictured = (Emblem, Option<Picture>);
 
@@ -134,15 +128,11 @@ impl Shelf {
         None
     }
 
-    pub fn menu_of(&self, key: &str, taskbar: &Taskbar) -> Vec<Vec<Entry<Message>>> {
+    pub fn menu_of(&self, key: &str) -> Vec<Vec<Entry<Message>>> {
         self.all
             .iter()
             .find(|(emblem, _)| emblem.key == key)
-            .map(|(emblem, _)| {
-                let is_put_away = taskbar.shows(&emblem.id) == Shows::BehindTheArrow;
-
-                with_a_way_behind_the_arrow(entries(key, &emblem.menu), &emblem.id, is_put_away)
-            })
+            .map(|(emblem, _)| entries(key, &emblem.menu))
             .unwrap_or_default()
     }
 
@@ -250,15 +240,13 @@ impl Shelf {
         picture: Option<Picture>,
     ) -> Docked<Message> {
         let (key, lines, source) = (emblem.key.clone(), emblem.menu.clone(), self.source.clone());
-        let id = emblem.id.clone();
-        let is_put_away = taskbar.shows(&id) == Shows::BehindTheArrow;
 
         let menu: Menus<Message> = Rc::new(move || {
             if let Some(source) = &source {
                 source.look_at_the_menu(key.clone());
             }
 
-            with_a_way_behind_the_arrow(entries(&key, &lines), &id, is_put_away)
+            entries(&key, &lines)
         });
         let turned = emblem.key.clone();
         let is_free = !taskbar.is_locked && !emblem.id.is_empty();
@@ -321,32 +309,6 @@ fn entries(key: &str, lines: &[MenuLine]) -> Vec<Vec<Entry<Message>>> {
         .map(|group| group.iter().map(|line| entry_of(key, line)).collect())
         .filter(|group: &Vec<Entry<Message>>| !group.is_empty())
         .collect()
-}
-
-fn with_a_way_behind_the_arrow(
-    mut menu: Vec<Vec<Entry<Message>>>,
-    id: &str,
-    is_put_away: bool,
-) -> Vec<Vec<Entry<Message>>> {
-    if id.is_empty() {
-        return menu;
-    }
-
-    let (icon, text) = if is_put_away {
-        (Icon::Eye, words::always_show_on_panel())
-    } else {
-        (Icon::EyeShut, words::put_behind_the_arrow())
-    };
-
-    menu.push(vec![
-        entry(
-            icon,
-            text.to_owned(),
-            Message::PutAway(id.to_owned(), !is_put_away),
-        ),
-        settings_of_the_taskbar(),
-    ]);
-    menu
 }
 
 fn entry_of(key: &str, line: &MenuLine) -> Entry<Message> {

@@ -29,6 +29,7 @@ mod private_bus;
 mod profile;
 mod profiles;
 mod progress;
+mod radio;
 mod region;
 mod said;
 mod secret_agent;

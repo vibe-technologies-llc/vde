@@ -83,6 +83,7 @@ pub struct Seen<'a> {
     pub playing: &'a [Playing],
     pub faces: Option<&'a Faces>,
     pub is_quiet: bool,
+    pub stays_lit: bool,
     pub night: Night,
     pub now: Instant,
 }
@@ -391,6 +392,14 @@ impl Quick {
             Some(Message::Quiet(!seen.is_quiet)),
             None,
         );
+        let stays_lit = toggle(
+            Icon::Sun,
+            words::part_stays_lit(),
+            said_of(seen.stays_lit),
+            seen.stays_lit,
+            Some(Message::StayLit(!seen.stays_lit)),
+            None,
+        );
 
         [
             network_tile,
@@ -400,6 +409,7 @@ impl Quick {
             aeroplane,
             Some(night),
             Some(quiet),
+            Some(stays_lit),
         ]
         .into_iter()
         .flatten()
@@ -773,6 +783,7 @@ mod tests {
                 playing: &self.playing,
                 faces: None,
                 is_quiet: false,
+                stays_lit: false,
                 night: Night::Off,
                 now: self.now,
             }
@@ -900,7 +911,8 @@ mod tests {
             tiles(&quick, &computer),
             [
                 ("Night light".to_owned(), "Off".to_owned(), false),
-                ("Do not disturb".to_owned(), "Off".to_owned(), false)
+                ("Do not disturb".to_owned(), "Off".to_owned(), false),
+                ("Keep the screen on".to_owned(), "Off".to_owned(), false)
             ]
         );
 
@@ -915,14 +927,25 @@ mod tests {
 
         assert_eq!(
             names(&computer),
-            ["Network", "Night light", "Do not disturb"]
+            [
+                "Network",
+                "Night light",
+                "Do not disturb",
+                "Keep the screen on"
+            ]
         );
 
         computer.network = Some(network(Link::Cut, "", Some(true)));
 
         assert_eq!(
             names(&computer),
-            ["Wi-Fi", "Aeroplane", "Night light", "Do not disturb"]
+            [
+                "Wi-Fi",
+                "Aeroplane",
+                "Night light",
+                "Do not disturb",
+                "Keep the screen on"
+            ]
         );
 
         let mut bluetooth = Bluetooth::default();
@@ -939,7 +962,8 @@ mod tests {
                 "Bluetooth",
                 "Aeroplane",
                 "Night light",
-                "Do not disturb"
+                "Do not disturb",
+                "Keep the screen on"
             ]
         );
     }

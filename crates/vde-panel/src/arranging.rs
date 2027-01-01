@@ -8,7 +8,11 @@ use vde_toolkit::{
     widgets::Icon,
 };
 
-use crate::{Message, Panel, bar::clipboard, is_upright, missed, start, thickness_of, words};
+use crate::{
+    Message, Panel,
+    bar::{clipboard, stays_lit},
+    is_upright, missed, start, thickness_of, words,
+};
 
 pub const NAME: &str = "arrange";
 
@@ -286,6 +290,7 @@ impl Panel {
             }
 
             Part::Space => Vec::new(),
+            Part::StaysLit => vec![stays_lit()],
             Part::Clipboard => vec![clipboard()],
 
             Part::Signs => {
@@ -321,6 +326,7 @@ pub fn name_of(part: Part) -> &'static str {
         Part::Desks => words::part_desks(),
         Part::Windows => words::programs(),
         Part::Space => words::part_space(),
+        Part::StaysLit => words::part_stays_lit(),
         Part::Clipboard => words::part_clipboard(),
         Part::Signs => words::part_signs(),
         Part::Day => words::part_day(),
@@ -334,6 +340,7 @@ fn about_of(part: Part) -> &'static str {
         Part::Desks => words::part_desks_about(),
         Part::Windows => words::part_windows_about(),
         Part::Space => words::part_space_about(),
+        Part::StaysLit => words::part_stays_lit_about(),
         Part::Clipboard => words::part_clipboard_about(),
         Part::Signs => words::part_signs_about(),
         Part::Day => words::part_day_about(),
@@ -347,6 +354,7 @@ const fn icon_of(part: Part) -> Icon {
         Part::Desks => Icon::Grid,
         Part::Windows => Icon::Windows,
         Part::Space => Icon::Exchange,
+        Part::StaysLit => Icon::Sun,
         Part::Clipboard => Icon::Paste,
         Part::Signs => Icon::Sliders,
         Part::Day => Icon::Page,
@@ -360,6 +368,7 @@ const fn key_of(part: Part) -> &'static str {
         Part::Desks => "part:desktops",
         Part::Windows => "part:windows",
         Part::Space => "part:space",
+        Part::StaysLit => "part:stays-lit",
         Part::Clipboard => "part:clipboard",
         Part::Signs => "part:signs",
         Part::Day => "part:day",

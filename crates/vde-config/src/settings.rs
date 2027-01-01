@@ -94,6 +94,7 @@ pub enum Part {
     Desks,
     Windows,
     Space,
+    StaysLit,
     Clipboard,
     Signs,
     Day,
@@ -131,8 +132,11 @@ pub enum Shows {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OwnSign {
+    Music,
     Clipboard,
     Drives,
+    Microphone,
+    LitScreen,
     Bluetooth,
     Network,
     Sound,
@@ -977,11 +981,12 @@ impl Default for Panel {
 }
 
 impl Part {
-    pub const IN_ORDER: [Self; 8] = [
+    pub const IN_ORDER: [Self; 9] = [
         Self::Start,
         Self::Desks,
         Self::Windows,
         Self::Space,
+        Self::StaysLit,
         Self::Clipboard,
         Self::Signs,
         Self::Day,
@@ -990,9 +995,12 @@ impl Part {
 }
 
 impl OwnSign {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 10] = [
+        Self::Music,
         Self::Clipboard,
         Self::Drives,
+        Self::Microphone,
+        Self::LitScreen,
         Self::Bluetooth,
         Self::Network,
         Self::Sound,
@@ -1002,8 +1010,11 @@ impl OwnSign {
 
     pub const fn id(self) -> &'static str {
         match self {
+            Self::Music => "vde:music",
             Self::Clipboard => "vde:clipboard",
             Self::Drives => "vde:drives",
+            Self::Microphone => "vde:microphone",
+            Self::LitScreen => "vde:lit-screen",
             Self::Bluetooth => "vde:bluetooth",
             Self::Network => "vde:network",
             Self::Sound => "vde:sound",

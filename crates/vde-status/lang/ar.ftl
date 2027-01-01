@@ -10,6 +10,7 @@ service-files = الملفات
 service-calls = المكالمات
 service-network = الشبكة
 bluetooth-unreached = تعذّر الوصول إلى البلوتوث
+bluetooth-blocked = البلوتوث متوقف بزر أو مفتاح في هذا الحاسوب.
 bluetooth-not-agreed = لم يوافق الجهاز الآخر
 bluetooth-no-answer = لم يرد الجهاز الآخر
 did-not-work = لم ينجح ذلك

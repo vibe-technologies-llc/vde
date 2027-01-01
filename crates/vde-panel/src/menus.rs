@@ -3,7 +3,7 @@ use std::rc::Rc;
 use vde_programs::Entry as Program;
 use vde_toolkit::{
     Menus,
-    config::{Bindings, Does, Hiding, Panel as Taskbar, Settings},
+    config::{Bindings, Does, Hiding, OwnSign, Panel as Taskbar, Settings, Shows},
     wayland::{OpenWindow, screens_here},
     widgets::{Entry, Icon},
 };
@@ -160,6 +160,8 @@ fn shaping(taskbar: &Taskbar) -> Vec<Entry<Message>> {
     let hides = taskbar.hides != Hiding::Never;
     let hiding = if hides { Hiding::Never } else { Hiding::Always };
 
+    let shows_the_player = taskbar.shows(OwnSign::Music.id()) != Shows::Never;
+
     let arranges = (!taskbar.is_locked).then(|| {
         entry(
             Icon::Edit,
@@ -174,6 +176,11 @@ fn shaping(taskbar: &Taskbar) -> Vec<Entry<Message>> {
             taskbar.floats,
             words::taskbar_floats(),
             Customised::Floats(!taskbar.floats),
+        ),
+        ticked(
+            shows_the_player,
+            words::taskbar_shows_the_player(),
+            Customised::ShowsThePlayer(!shows_the_player),
         ),
         ticked(
             taskbar.is_locked,
@@ -502,6 +509,7 @@ mod tests {
                     (Icon::Blank, "Size", "Medium \u{203a}".to_owned()),
                     (Icon::Blank, "Hide by itself", String::new()),
                     (Icon::Check, "Floats", String::new()),
+                    (Icon::Check, "Media player", String::new()),
                     (Icon::Blank, "Lock the taskbar", String::new()),
                 ],
                 vec![(Icon::Settings, "Taskbar settings", String::new())],
@@ -536,6 +544,7 @@ mod tests {
             Customised::Thick(50),
             Customised::Hides(Hiding::Always),
             Customised::Floats(false),
+            Customised::ShowsThePlayer(false),
             Customised::Locked(true),
         ] {
             customised.make(&mut settings.panel);
@@ -551,6 +560,7 @@ mod tests {
                 (Icon::Blank, "Size", "50 px \u{203a}".to_owned()),
                 (Icon::Check, "Hide by itself", String::new()),
                 (Icon::Blank, "Floats", String::new()),
+                (Icon::Blank, "Media player", String::new()),
                 (Icon::Check, "Lock the taskbar", String::new()),
             ]
         );
