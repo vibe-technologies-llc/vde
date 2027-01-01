@@ -1,14 +1,14 @@
 use std::rc::Rc;
 
 use ash::{prelude::VkResult, vk};
-use vde_core::Size;
+use vde_core::{DmaBuf, Size};
 
 use crate::{
     Depth, Device,
     device::{Opened, extent_of},
     error::{Error, Op, Result},
-    filming::{Parted, Sheet, all_of, at_once, fill},
-    memory::{For, Image, InTwoPlanes, Mapped, described, extent_of_the_colour},
+    filming::{Change, Parted, Sheet, all_of, at_once, fill, left_to, turn},
+    memory::{For, Image, InTwoPlanes, Mapped, WHOLE, described, extent_of_the_colour},
 };
 
 impl Sheet {
@@ -65,6 +65,49 @@ impl Parted {
             read_back(&device.opened, colour, 2 * bytes_of_a_sample)?,
         ])
     }
+}
+
+impl Device {
+    pub fn takes_back(&self, lent: &DmaBuf) -> Result<Vec<Vec<u8>>> {
+        let opened = &self.opened;
+
+        if let Some(written) = InTwoPlanes::of_code(lent.format) {
+            let bytes_of_a_sample = written.bits.div_ceil(8);
+            let [light, colour] = Image::planes_to_copy_from(opened, lent, written)?;
+
+            return Ok(vec![
+                acquired_and_read(opened, &light, bytes_of_a_sample)?,
+                acquired_and_read(opened, &colour, 2 * bytes_of_a_sample)?,
+            ]);
+        }
+
+        let depth = Depth::of_code(lent.format).ok_or(Error::Format {
+            format: lent.format,
+        })?;
+        let bytes_of_a_pixel = depth.bytes_of_a_pixel() as u32;
+        let image = Image::to_copy_from(opened, lent)?;
+
+        Ok(vec![acquired_and_read(opened, &image, bytes_of_a_pixel)?])
+    }
+}
+
+fn acquired_and_read(opened: &Rc<Opened>, image: &Image, bytes_of_a_pixel: u32) -> Result<Vec<u8>> {
+    let acquired = (
+        vk::ImageLayout::GENERAL,
+        vk::PipelineStageFlags2::COPY,
+        vk::AccessFlags2::TRANSFER_READ,
+        opened.family,
+    );
+    let change = Change {
+        image: image.raw,
+        range: WHOLE,
+        from: left_to(vk::QUEUE_FAMILY_FOREIGN_EXT),
+        to: acquired,
+    };
+
+    at_once(opened, |raw, commands| turn(raw, commands, [change]))
+        .map_err(Op::ReadingBack.failed())?;
+    read_back(opened, image, bytes_of_a_pixel)
 }
 
 pub(crate) fn read_back(

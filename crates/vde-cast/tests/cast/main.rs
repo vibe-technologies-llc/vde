@@ -1,3 +1,4 @@
+mod cards;
 mod compositor;
 mod patches;
 mod waiting;
@@ -7,7 +8,7 @@ use std::{
     os::fd::BorrowedFd,
     process::{Child, ChildStdin, Command, Stdio},
     sync::mpsc,
-    thread,
+    thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
 
@@ -26,7 +27,8 @@ pub enum What {
 
 pub struct Film {
     child: Child,
-    _stdin: ChildStdin,
+    stdin: Option<ChildStdin>,
+    passes_on: Option<JoinHandle<()>>,
     pub node: u32,
 }
 
@@ -49,33 +51,54 @@ impl Film {
             .spawn()
             .unwrap();
 
-        let stdin = child.stdin.take().unwrap();
-        let mut told = BufReader::new(child.stdout.take().unwrap());
+        let stdin = child.stdin.take();
+        let told = BufReader::new(child.stdout.take().unwrap());
         let (says, said) = mpsc::channel();
 
-        thread::spawn(move || {
-            let mut line = String::new();
+        let passes_on = thread::spawn(move || {
+            for line in told.lines().map_while(Result::ok) {
+                let node = line.split(' ').next().and_then(|node| node.parse().ok());
 
-            told.read_line(&mut line).map(|_| says.send(line))
+                match node {
+                    Some(node) => {
+                        let _ = says.send(node);
+                    }
+
+                    None => eprintln!("{line}"),
+                }
+            }
         });
 
         let mut film = Self {
             child,
-            _stdin: stdin,
+            stdin,
+            passes_on: Some(passes_on),
             node: 0,
         };
-        let line = said.recv_timeout(PATIENCE).expect("vde-cast said nothing");
-        let node = line.split(' ').next().and_then(|node| node.parse().ok());
 
-        film.node = node.unwrap_or_else(|| panic!("vde-cast named no node: {line:?}"));
+        film.node = said.recv_timeout(PATIENCE).expect("vde-cast named no node");
         film
     }
 }
 
 impl Drop for Film {
     fn drop(&mut self) {
+        const TO_LEAVE_BY_ITSELF: Duration = Duration::from_secs(2);
+
+        drop(self.stdin.take());
+
+        let asked = Instant::now();
+
+        while matches!(self.child.try_wait(), Ok(None)) && asked.elapsed() < TO_LEAVE_BY_ITSELF {
+            thread::sleep(Duration::from_millis(5));
+        }
+
         let _ = self.child.kill();
         let _ = self.child.wait();
+
+        if let Some(passes_on) = self.passes_on.take() {
+            let _ = passes_on.join();
+        }
     }
 }
 

@@ -74,6 +74,11 @@ impl Lender {
     pub fn parting(&self, of: Size, format: u32) -> Result<Parting> {
         Ok(Parting::new(&self.device, of, format)?)
     }
+
+    #[cfg(any(test, feature = "stand-ins"))]
+    pub fn takes_back(&self, lent: &DmaBuf) -> Result<Vec<Vec<u8>>> {
+        Ok(self.device.takes_back(lent)?)
+    }
 }
 
 #[cfg(test)]

@@ -166,17 +166,21 @@ impl Daemon {
 
     #[must_use]
     pub fn socket(&self) -> UnixStream {
-        let at = self.folder.join("pipewire-0");
-        let asked = Instant::now();
+        socket_in(&self.folder)
+    }
+}
 
-        loop {
-            match UnixStream::connect(&at) {
-                Ok(socket) => return socket,
-                Err(error) => assert!(asked.elapsed() < PATIENCE, "no daemon: {error}"),
-            }
+fn socket_in(folder: &Path) -> UnixStream {
+    let at = folder.join("pipewire-0");
+    let asked = Instant::now();
 
-            thread::sleep(Duration::from_millis(10));
+    loop {
+        match UnixStream::connect(&at) {
+            Ok(socket) => return socket,
+            Err(error) => assert!(asked.elapsed() < PATIENCE, "no daemon: {error}"),
         }
+
+        thread::sleep(Duration::from_millis(10));
     }
 }
 
@@ -189,6 +193,14 @@ impl Drop for Daemon {
 }
 
 pub(crate) fn wanted_format(wanted: Wanted) -> Pod {
+    let modifiers = wanted
+        .takes_it_from_the_gpu
+        .then_some([TILED, TILED, LINEAR].as_slice());
+
+    format_in(wanted, modifiers)
+}
+
+fn format_in(wanted: Wanted, modifiers: Option<&[u64]>) -> Pod {
     const MEDIUM: u32 = 1;
     const KIND: u32 = 2;
     const PIXEL: u32 = 0x20001;
@@ -212,13 +224,15 @@ pub(crate) fn wanted_format(wanted: Wanted) -> Pod {
         fields.push(Field::new(RANGE, Pod::Id(colours.range.number())));
     }
 
-    if wanted.takes_it_from_the_gpu {
-        let modifiers = [TILED, TILED, LINEAR].map(|modifier| Pod::Long(modifier.cast_signed()));
+    if let Some(modifiers) = modifiers {
+        let modifiers = modifiers
+            .iter()
+            .map(|modifier| Pod::Long(modifier.cast_signed()));
 
         fields.push(Field {
             key: MODIFIER,
             flags: MANDATORY_AND_LEFT_OPEN,
-            pod: Pod::Choice(How::Any, modifiers.to_vec()),
+            pod: Pod::Choice(How::Any, modifiers.collect()),
         });
     }
 
@@ -237,6 +251,17 @@ impl Consumer {
         Self::greeted_asking(
             daemon.reached(),
             vec![wanted_format(wanted)],
+            vec![(said::HEADER, HEADER_BYTES)],
+        )
+    }
+
+    #[must_use]
+    pub fn taking_from_the_gpu(folder: &Path, wanted: Wanted, modifier: u64) -> Self {
+        const HEADER_BYTES: i32 = 32;
+
+        Self::greeted_asking(
+            Connection::over(socket_in(folder)),
+            vec![format_in(wanted, Some(&[modifier, modifier]))],
             vec![(said::HEADER, HEADER_BYTES)],
         )
     }
@@ -831,6 +856,20 @@ impl Consumer {
         const STRIDE: u64 = 8;
 
         self.buffers[at].chunk.word(STRIDE).unwrap()
+    }
+
+    #[must_use]
+    pub fn dma_bufs_of(&self, at: usize) -> Vec<OwnedFd> {
+        self.buffers[at]
+            .blocks
+            .iter()
+            .map(|block| {
+                assert_eq!(self.kinds.get(&block.memory), Some(&said::DMA_BUF));
+                assert_eq!(block.offset, 0);
+
+                self.memory[&block.memory].try_clone().unwrap().into()
+            })
+            .collect()
     }
 
     #[must_use]

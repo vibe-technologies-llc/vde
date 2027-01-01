@@ -266,6 +266,24 @@ impl Image {
         drawn: &DmaBuf,
         written: &InTwoPlanes,
     ) -> Result<[Self; 2]> {
+        Self::planes_imported(opened, drawn, written, vk::ImageUsageFlags::SAMPLED)
+    }
+
+    #[cfg(any(test, feature = "stand-ins"))]
+    pub fn planes_to_copy_from(
+        opened: &Rc<Opened>,
+        drawn: &DmaBuf,
+        written: &InTwoPlanes,
+    ) -> Result<[Self; 2]> {
+        Self::planes_imported(opened, drawn, written, vk::ImageUsageFlags::TRANSFER_SRC)
+    }
+
+    fn planes_imported(
+        opened: &Rc<Opened>,
+        drawn: &DmaBuf,
+        written: &InTwoPlanes,
+        usage: vk::ImageUsageFlags,
+    ) -> Result<[Self; 2]> {
         let [first, second] = &drawn.planes[..] else {
             return Err(Error::Planes {
                 found: drawn.planes.len(),
@@ -286,7 +304,7 @@ impl Image {
                     format,
                     alpha: vk::ComponentSwizzle::IDENTITY,
                 },
-                vk::ImageUsageFlags::SAMPLED,
+                usage,
             )
         };
         let memory_of_colour = drawn.memory_of_colour.as_ref().unwrap_or(&drawn.memory);

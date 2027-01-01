@@ -12,18 +12,18 @@ use crate::{
     joins, until,
 };
 
-struct Look {
-    pixel: Pixel,
-    colours: Colours,
-    pipewire_numbers: [u32; 5],
+pub struct Look {
+    pub pixel: Pixel,
+    pub colours: Colours,
+    pub pipewire_numbers: [u32; 5],
 }
 
-const PQ: Look = Look {
+pub const PQ: Look = Look {
     pixel: Pixel::Xrgb210,
     colours: Colours::PQ,
     pipewire_numbers: [80, 7, 14, 1, 1],
 };
-const LINEAR: Look = Look {
+pub const LINEAR: Look = Look {
     pixel: Pixel::RgbaF16,
     colours: Colours::LINEAR,
     pipewire_numbers: [78, 7, 1, 1, 1],
@@ -33,7 +33,7 @@ const P3: Look = Look {
     colours: Colours::P3,
     pipewire_numbers: [80, 11, 7, 1, 1],
 };
-const BGRA: Look = Look {
+pub const BGRA: Look = Look {
     pixel: Pixel::Bgra,
     colours: Colours::SRGB,
     pipewire_numbers: [12, 1, 7, 1, 1],
@@ -44,11 +44,11 @@ const BGRX: Look = Look {
     pipewire_numbers: [8, 1, 7, 1, 1],
 };
 
-struct Arrived {
-    told: Picture,
-    white: f64,
-    bytes: Vec<u8>,
-    stride: usize,
+pub struct Arrived {
+    pub told: Picture,
+    pub white: f64,
+    pub bytes: Vec<u8>,
+    pub stride: usize,
 }
 
 struct Code {
@@ -56,32 +56,20 @@ struct Code {
     alpha: f64,
 }
 
-struct Truth {
-    light: [f64; 3],
-    alpha: f64,
+pub struct Truth {
+    pub light: [f64; 3],
+    pub alpha: f64,
 }
 
-fn arrived(daemon: &Daemon, compositor: &Compositor, what: What, look: &Look) -> Arrived {
+pub fn waits_for_a_picture(viewer: &mut Consumer, look: &Look) -> (usize, f64) {
     let &Look {
         pixel,
         colours,
         pipewire_numbers,
     } = look;
-
-    let wanted = Wanted {
-        pixel,
-        colours: Some(colours),
-        takes_it_from_the_gpu: false,
-    };
-
-    let mut viewer = Consumer::looking(daemon, wanted);
-    let film = Film::of(daemon, compositor, what);
-
-    joins(&mut viewer, film.node);
-
     let mut shown = None;
 
-    until(&mut viewer, "a picture", |viewer| {
+    until(viewer, "a picture", |viewer| {
         assert_eq!(viewer.refusal(), None, "{pixel:?} {colours:?} was refused");
 
         shown = shown.or_else(|| {
@@ -92,7 +80,6 @@ fn arrived(daemon: &Daemon, compositor: &Compositor, what: What, look: &Look) ->
         shown.is_some() && viewer.prop("vde.white-nits").is_some()
     });
 
-    let at = shown.unwrap();
     let nits = |name| viewer.prop(name).unwrap().parse::<u32>().unwrap();
 
     assert_eq!(
@@ -104,9 +91,26 @@ fn arrived(daemon: &Daemon, compositor: &Compositor, what: What, look: &Look) ->
         Some(pipewire_numbers),
         "{pixel:?} {colours:?}"
     );
+    (shown.unwrap(), f64::from(nits("vde.white-nits")))
+}
+
+fn arrived(daemon: &Daemon, compositor: &Compositor, what: What, look: &Look) -> Arrived {
+    let wanted = Wanted {
+        pixel: look.pixel,
+        colours: Some(look.colours),
+        takes_it_from_the_gpu: false,
+    };
+
+    let mut viewer = Consumer::looking(daemon, wanted);
+    let film = Film::of(daemon, compositor, what);
+
+    joins(&mut viewer, film.node);
+
+    let (at, white) = waits_for_a_picture(&mut viewer, look);
+
     Arrived {
         told: viewer.told().unwrap(),
-        white: f64::from(nits("vde.white-nits")),
+        white,
         bytes: viewer.bytes_of(at),
         stride: viewer.stride_of(at) as usize,
     }
@@ -178,10 +182,9 @@ impl Arrived {
 
     fn brightest_light_it_holds(&self) -> f64 {
         match self.told.colours.curve {
-            Curve::Srgb => self.white,
+            Curve::Srgb | Curve::Bt709 => self.white,
             Curve::Linear => f64::INFINITY,
             Curve::Pq => 10_000.0,
-            Curve::Bt709 => unreachable!("only films in YUV are told in it"),
         }
     }
 
@@ -200,7 +203,7 @@ impl Arrived {
         [signal - step, signal + step]
     }
 
-    fn expected(&self, truth: &Truth) -> [f64; 3] {
+    pub fn expected(&self, truth: &Truth) -> [f64; 3] {
         let to_its_corners = Primaries::BT2020.conversion_to(&self.corners()).unwrap();
 
         to_its_corners.applied_to(truth.light).map(|light| {
@@ -212,7 +215,7 @@ impl Arrived {
         })
     }
 
-    fn misses(&self, at: usize, truth: &Truth) -> Option<String> {
+    pub fn misses(&self, at: usize, truth: &Truth) -> Option<String> {
         const NOTHING: f64 = 1e-6;
 
         let area = Patch::area(at);
@@ -272,7 +275,7 @@ fn value_of(half: u16) -> f64 {
     }
 }
 
-fn truths(what: What) -> Vec<(&'static str, Truth)> {
+pub fn truths(what: What) -> Vec<(&'static str, Truth)> {
     let white = f64::from(WHITE_NITS);
     let mut all: Vec<(&'static str, Truth)> = patches()
         .into_iter()

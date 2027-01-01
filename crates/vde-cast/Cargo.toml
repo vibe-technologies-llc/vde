@@ -15,6 +15,7 @@ vde-wayland.workspace = true
 [dev-dependencies]
 vde-color.workspace = true
 vde-protocol = { workspace = true, features = ["server"] }
+vde-render = { workspace = true, features = ["stand-ins"] }
 vde-stream = { workspace = true, features = ["stand-ins"] }
 wayland-protocols = { workspace = true, features = ["server", "staging"] }
 wayland-server.workspace = true

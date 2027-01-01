@@ -6,6 +6,7 @@ use std::{
         unix::fs::FileExt,
     },
     path::{Path, PathBuf},
+    rc::Rc,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -16,31 +17,42 @@ use std::{
 
 use rustix::{
     event::{PollFd, PollFlags, Timespec, poll},
+    fs::makedev,
     time::{ClockId, clock_gettime},
 };
 use vde_color::{Described, Display, Primaries, Signal, Stored};
-use vde_core::{Rect, Rgba, Seen, Size, Turn};
+use vde_core::{DeviceNumber, DmaBuf, PlaneLayout, Rect, Rgba, Seen, Size, Turn};
 use vde_protocol::server::{
     vde_film_colour_v1::{self, Curve, Primaries as Corners, VdeFilmColourV1},
     vde_film_colours_v1::{self, VdeFilmColoursV1},
 };
-use vde_render::{Canvas, Depth, Framed, Image, Onto, Picture, Quad, Renderer, Scene};
-use wayland_protocols::ext::{
-    foreign_toplevel_list::v1::server::{
-        ext_foreign_toplevel_handle_v1::ExtForeignToplevelHandleV1,
-        ext_foreign_toplevel_list_v1::{self, ExtForeignToplevelListV1},
-    },
-    image_capture_source::v1::server::{
-        ext_foreign_toplevel_image_capture_source_manager_v1::{
-            self, ExtForeignToplevelImageCaptureSourceManagerV1,
+use vde_render::{
+    Canvas, Depth, Framed, Image, Lender, Onto, Paper, Picture, Quad, Renderer, Scene,
+};
+use wayland_protocols::{
+    ext::{
+        foreign_toplevel_list::v1::server::{
+            ext_foreign_toplevel_handle_v1::ExtForeignToplevelHandleV1,
+            ext_foreign_toplevel_list_v1::{self, ExtForeignToplevelListV1},
         },
-        ext_image_capture_source_v1::ExtImageCaptureSourceV1,
-        ext_output_image_capture_source_manager_v1::{self, ExtOutputImageCaptureSourceManagerV1},
+        image_capture_source::v1::server::{
+            ext_foreign_toplevel_image_capture_source_manager_v1::{
+                self, ExtForeignToplevelImageCaptureSourceManagerV1,
+            },
+            ext_image_capture_source_v1::ExtImageCaptureSourceV1,
+            ext_output_image_capture_source_manager_v1::{
+                self, ExtOutputImageCaptureSourceManagerV1,
+            },
+        },
+        image_copy_capture::v1::server::{
+            ext_image_copy_capture_frame_v1::{self, ExtImageCopyCaptureFrameV1},
+            ext_image_copy_capture_manager_v1::{self, ExtImageCopyCaptureManagerV1},
+            ext_image_copy_capture_session_v1::{self, ExtImageCopyCaptureSessionV1},
+        },
     },
-    image_copy_capture::v1::server::{
-        ext_image_copy_capture_frame_v1::{self, ExtImageCopyCaptureFrameV1},
-        ext_image_copy_capture_manager_v1::{self, ExtImageCopyCaptureManagerV1},
-        ext_image_copy_capture_session_v1::{self, ExtImageCopyCaptureSessionV1},
+    wp::linux_dmabuf::zv1::server::{
+        zwp_linux_buffer_params_v1::{self, ZwpLinuxBufferParamsV1},
+        zwp_linux_dmabuf_v1::{self, ZwpLinuxDmabufV1},
     },
 };
 use wayland_server::{
@@ -123,6 +135,12 @@ pub fn patches() -> Vec<Patch> {
     all
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct Card {
+    pub render: DeviceNumber,
+    pub is_hdr: bool,
+}
+
 pub struct Compositor {
     socket: PathBuf,
     is_over: Arc<AtomicBool>,
@@ -131,12 +149,20 @@ pub struct Compositor {
 
 impl Compositor {
     pub fn started(folder: &Path, changes: bool) -> Self {
+        Self::served(folder, changes, None)
+    }
+
+    pub fn lending(folder: &Path, card: Card) -> Self {
+        Self::served(folder, false, Some(card))
+    }
+
+    fn served(folder: &Path, changes: bool, card: Option<Card>) -> Self {
         let socket = folder.join("wayland-0");
         let listening = ListeningSocket::bind_absolute(socket.clone()).unwrap();
         let is_over = Arc::new(AtomicBool::new(false));
         let stops = Arc::clone(&is_over);
 
-        let thread = thread::spawn(move || serve(&listening, &stops, changes));
+        let thread = thread::spawn(move || serve(&listening, &stops, changes, card));
 
         Self {
             socket,
@@ -165,7 +191,7 @@ impl Drop for Compositor {
 struct Session {
     is_of_a_window: bool,
     display: Display,
-    canvas: Option<(Depth, Canvas)>,
+    canvas: Option<((Depth, bool), Canvas)>,
     has_pictures_taken: bool,
 }
 
@@ -189,6 +215,67 @@ struct Kind {
     is_of_a_window: bool,
 }
 
+struct Lent {
+    number: u32,
+}
+
+struct Params {
+    number: u32,
+}
+
+#[derive(Default)]
+struct Given {
+    memory: Option<OwnedFd>,
+    modifier: u64,
+    planes: Vec<PlaneLayout>,
+}
+
+struct Lending {
+    device: u64,
+    layouts: Vec<(u32, Vec<u64>)>,
+    params: HashMap<u32, Given>,
+    papers: HashMap<u32, (Rc<Paper>, Depth)>,
+    numbered: u32,
+}
+
+impl Lending {
+    fn of(card: Card) -> Self {
+        let lender = Lender::open(Some(card.render)).unwrap();
+        let layouts = [
+            (DmaBuf::XRGB8888, Depth::Eight),
+            (DmaBuf::ARGB8888, Depth::Eight),
+            (DmaBuf::XRGB2101010, Depth::Ten),
+            (DmaBuf::XBGR16161616F, Depth::Half),
+        ]
+        .map(|(format, depth)| {
+            let modifiers = lender.modifiers_of_one_plane_in(SIZE, depth).unwrap();
+
+            (format, modifiers)
+        })
+        .to_vec();
+
+        Self {
+            device: makedev(card.render.major, card.render.minor),
+            layouts,
+            params: HashMap::new(),
+            papers: HashMap::new(),
+            numbered: 0,
+        }
+    }
+
+    fn told_to(&self, session: &ExtImageCopyCaptureSessionV1, has_floats: bool) {
+        session.dmabuf_device(self.device.to_ne_bytes().to_vec());
+
+        for (format, modifiers) in &self.layouts {
+            if *format != DmaBuf::XBGR16161616F || has_floats {
+                let modifiers = modifiers.iter().flat_map(|one| one.to_ne_bytes()).collect();
+
+                session.dmabuf_format(*format, modifiers);
+            }
+        }
+    }
+}
+
 struct State {
     renderer: Renderer,
     of_a_screen: Scene,
@@ -197,13 +284,19 @@ struct State {
     attached: HashMap<u32, WlBuffer>,
     numbered: u32,
     changes: bool,
+    lending: Option<Lending>,
+    is_hdr: bool,
 }
 
-fn serve(listening: &ListeningSocket, is_over: &AtomicBool, changes: bool) {
+fn serve(listening: &ListeningSocket, is_over: &AtomicBool, changes: bool, card: Option<Card>) {
     let mut display = wayland_server::Display::<State>::new().unwrap();
 
     let handle = display.handle();
-    let renderer = Renderer::open_to_draw().unwrap();
+    let renderer = match card {
+        Some(card) => Renderer::open(Some(card.render)),
+        None => Renderer::open_to_draw(),
+    }
+    .unwrap();
     let (of_a_screen, of_a_window) = scenes(&renderer);
 
     let mut state = State {
@@ -214,7 +307,13 @@ fn serve(listening: &ListeningSocket, is_over: &AtomicBool, changes: bool) {
         attached: HashMap::new(),
         numbered: 0,
         changes,
+        lending: card.map(Lending::of),
+        is_hdr: card.is_none_or(|card| card.is_hdr),
     };
+
+    if card.is_some() {
+        handle.create_global::<State, ZwpLinuxDmabufV1, ()>(3, ());
+    }
 
     handle.create_global::<State, WlShm, ()>(1, ());
     handle.create_global::<State, WlOutput, ()>(4, ());
@@ -349,19 +448,29 @@ impl State {
 
         session.has_pictures_taken = true;
 
-        let shared = buffer.data::<Shared>().unwrap();
-        let depth = match shared.format {
-            Format::Xrgb2101010 => Depth::Ten,
-            Format::Xbgr16161616f => Depth::Half,
-            _ => Depth::Eight,
+        let lent = buffer.data::<Lent>().map(|lent| {
+            let (paper, depth) = &self.lending.as_ref().unwrap().papers[&lent.number];
+
+            (Rc::clone(paper), *depth)
+        });
+        let depth = match &lent {
+            Some((_, depth)) => *depth,
+
+            None => match buffer.data::<Shared>().unwrap().format {
+                Format::Xrgb2101010 => Depth::Ten,
+                Format::Xbgr16161616f => Depth::Half,
+                _ => Depth::Eight,
+            },
         };
+
+        let kind = (depth, lent.is_some());
         let scene = if session.is_of_a_window {
             &self.of_a_window
         } else {
             &self.of_a_screen
         };
         let canvas = match &mut session.canvas {
-            Some((of, canvas)) if *of == depth => canvas,
+            Some((of, canvas)) if *of == kind => canvas,
 
             empty => {
                 let onto = Onto {
@@ -369,30 +478,40 @@ impl State {
                     depth,
                     turn: Turn::Upright,
                 };
-                let canvas = self
-                    .renderer
-                    .canvas_to_read(onto, &session.display)
-                    .unwrap();
+                let canvas = if lent.is_some() {
+                    self.renderer.canvas_for_papers(onto, &session.display)
+                } else {
+                    self.renderer.canvas_to_read(onto, &session.display)
+                };
 
-                &mut empty.insert((depth, canvas)).1
+                &mut empty.insert((kind, canvas.unwrap())).1
             }
         };
 
-        let drawn = canvas.draw_to_read(scene).unwrap();
+        if let Some((paper, _)) = lent {
+            let drawn = canvas.draw_onto(scene, &paper).unwrap();
 
-        wait_for(drawn.as_ref());
+            wait_for(Some(&drawn.expect("the card tells when it has drawn")));
+        } else {
+            let drawn = canvas.draw_to_read(scene).unwrap();
 
-        let rows = canvas.read().unwrap().unwrap();
-        let row = SIZE.width as usize * depth.bytes_of_a_pixel();
-
-        for (at, bytes) in rows.chunks_exact(row).enumerate() {
-            shared
-                .memory
-                .write_all_at(bytes, shared.offset + (at * shared.stride) as u64)
-                .unwrap();
+            wait_for(drawn.as_ref());
+            written_into(buffer.data::<Shared>().unwrap(), depth, canvas);
         }
 
         told_that_it_is_ready(frame);
+    }
+}
+
+fn written_into(shared: &Shared, depth: Depth, canvas: &mut Canvas) {
+    let rows = canvas.read().unwrap().unwrap();
+    let row = SIZE.width as usize * depth.bytes_of_a_pixel();
+
+    for (at, bytes) in rows.chunks_exact(row).enumerate() {
+        shared
+            .memory
+            .write_all_at(bytes, shared.offset + (at * shared.stride) as u64)
+            .unwrap();
     }
 }
 
@@ -422,7 +541,7 @@ fn told_that_it_is_ready(frame: &ExtImageCopyCaptureFrameV1) {
     frame.ready();
 }
 
-fn announced(session: &ExtImageCopyCaptureSessionV1, has_floats: bool) {
+fn announced(session: &ExtImageCopyCaptureSessionV1, has_floats: bool, lending: Option<&Lending>) {
     session.buffer_size(SIZE.width as u32, SIZE.height as u32);
     session.shm_format(Format::Argb8888);
     session.shm_format(Format::Xrgb8888);
@@ -430,6 +549,10 @@ fn announced(session: &ExtImageCopyCaptureSessionV1, has_floats: bool) {
 
     if has_floats {
         session.shm_format(Format::Xbgr16161616f);
+    }
+
+    if let Some(lending) = lending {
+        lending.told_to(session, has_floats);
     }
 
     session.done();
@@ -466,6 +589,7 @@ offered!(ExtOutputImageCaptureSourceManagerV1, |_, _, _| {});
 offered!(ExtForeignToplevelImageCaptureSourceManagerV1, |_, _, _| {});
 offered!(ExtImageCopyCaptureManagerV1, |_, _, _| {});
 offered!(VdeFilmColoursV1, |_, _, _| {});
+offered!(ZwpLinuxDmabufV1, |_, _, _| {});
 offered!(ExtForeignToplevelListV1, |handle, client, list| {
     let window = client
         .create_resource::<ExtForeignToplevelHandleV1, (), State>(handle, list.version(), ())
@@ -603,7 +727,10 @@ impl Dispatch<ExtImageCopyCaptureManagerV1, ()> for State {
                     has_pictures_taken: false,
                 },
             );
-            announced(&data.init(session, number), false);
+
+            let session = data.init(session, number);
+
+            announced(&session, false, state.lending.as_ref());
         }
     }
 }
@@ -655,7 +782,7 @@ impl Dispatch<ExtImageCopyCaptureFrameV1, Frame> for State {
 
 impl Dispatch<VdeFilmColoursV1, ()> for State {
     fn request(
-        _: &mut Self,
+        state: &mut Self,
         _: &Client,
         _: &VdeFilmColoursV1,
         request: vde_film_colours_v1::Request,
@@ -672,12 +799,12 @@ impl Dispatch<VdeFilmColoursV1, ()> for State {
             let [red, green, blue, white] = [panel.red, panel.green, panel.blue, panel.white]
                 .map(|corner| (millionths(corner.x), millionths(corner.y)));
 
-            colour.light(1, WHITE_NITS, 50, BRIGHTEST_NITS);
+            colour.light(u32::from(state.is_hdr), WHITE_NITS, 50, BRIGHTEST_NITS);
             colour.primaries(
                 red.0, red.1, green.0, green.1, blue.0, blue.1, white.0, white.1,
             );
             colour.done();
-            announced(&session, true);
+            announced(&session, true, state.lending.as_ref());
         }
     }
 }
@@ -785,6 +912,113 @@ impl Dispatch<WlBuffer, Shared> for State {
         _: &WlBuffer,
         _: wl_buffer::Request,
         _: &Shared,
+        _: &DisplayHandle,
+        _: &mut DataInit<'_, Self>,
+    ) {
+    }
+}
+
+impl Dispatch<ZwpLinuxDmabufV1, ()> for State {
+    fn request(
+        state: &mut Self,
+        _: &Client,
+        _: &ZwpLinuxDmabufV1,
+        request: zwp_linux_dmabuf_v1::Request,
+        (): &(),
+        _: &DisplayHandle,
+        data: &mut DataInit<'_, Self>,
+    ) {
+        if let zwp_linux_dmabuf_v1::Request::CreateParams { params_id } = request {
+            let lending = state.lending.as_mut().unwrap();
+
+            lending.numbered += 1;
+            data.init(
+                params_id,
+                Params {
+                    number: lending.numbered,
+                },
+            );
+        }
+    }
+}
+
+impl Dispatch<ZwpLinuxBufferParamsV1, Params> for State {
+    fn request(
+        state: &mut Self,
+        _: &Client,
+        _: &ZwpLinuxBufferParamsV1,
+        request: zwp_linux_buffer_params_v1::Request,
+        params: &Params,
+        _: &DisplayHandle,
+        data: &mut DataInit<'_, Self>,
+    ) {
+        let lending = state.lending.as_mut().unwrap();
+
+        match request {
+            zwp_linux_buffer_params_v1::Request::Add {
+                fd,
+                offset,
+                stride,
+                modifier_hi,
+                modifier_lo,
+                ..
+            } => {
+                let given = lending.params.entry(params.number).or_default();
+
+                given.memory.get_or_insert(fd);
+                given.modifier = u64::from(modifier_hi) << 32 | u64::from(modifier_lo);
+                given.planes.push(PlaneLayout { offset, stride });
+            }
+
+            zwp_linux_buffer_params_v1::Request::CreateImmed {
+                buffer_id,
+                width,
+                height,
+                format,
+                ..
+            } => {
+                let Given {
+                    memory,
+                    modifier,
+                    planes,
+                } = lending.params.remove(&params.number).unwrap();
+
+                let memory = DmaBuf {
+                    memory: memory.unwrap(),
+                    memory_of_colour: None,
+                    size: Size { width, height },
+                    format,
+                    modifier,
+                    planes,
+                };
+                let depth = match format {
+                    DmaBuf::XRGB2101010 => Depth::Ten,
+                    DmaBuf::XBGR16161616F => Depth::Half,
+                    _ => Depth::Eight,
+                };
+                let paper = state.renderer.paper(&memory).unwrap();
+
+                lending.papers.insert(params.number, (paper, depth));
+                data.init(
+                    buffer_id,
+                    Lent {
+                        number: params.number,
+                    },
+                );
+            }
+
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<WlBuffer, Lent> for State {
+    fn request(
+        _: &mut Self,
+        _: &Client,
+        _: &WlBuffer,
+        _: wl_buffer::Request,
+        _: &Lent,
         _: &DisplayHandle,
         _: &mut DataInit<'_, Self>,
     ) {

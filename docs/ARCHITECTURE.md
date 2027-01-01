@@ -1211,9 +1211,19 @@ see-through white. A step is one code either side, which is what dithering and t
 that what is written, what the format says and what the node tells agree from end to end. It does not prove what the compositor
 of VDE draws or how it reads a session's colours: that is a program and no library, which `vde-cast` cannot drive without
 reaching above itself, so its own drawn tests hold it and the made-up one repeats it. Nor does it prove anything of OBS or a
-browser, which read a format their own way, nor of dma-bufs, of which it has none. The same made-up compositor, changing
+browser, which read a format their own way. The same made-up compositor, changing
 without end, holds how a slow viewer is waited for (`waiting.rs` there), under the film's own driving and under a driver of the
 daemon.
+
+**What is filmed into dma-bufs is read by another program** (`cards.rs` there), on a card that shares pictures. The made-up
+compositor then offers the card's layouts and draws into what `vde-cast` lends, and a second process of the test takes each
+picture from PipeWire, imports it into a device of its own from nothing but the format, modifier, offsets and strides it was told,
+copies it out (`takes_back` of `Lender`, which only tests have) and holds it to the same light: ten bits, half floats with light past white,
+`BGRA` and half floats of a window with what is see-through, P010 and NV12, in every layout of one plane that the card offers,
+`LINEAR` among them. Nothing beside the picture says when it may be read. The compositor answers a capture only once the GPU is
+done, and `vde-cast` hands a picture over only after that answer, or after its own parting is done, so the reader waits for
+nothing. The test reads one picture that stays, so it is no trial of how that holds under load. It is run again under the
+validation layers.
 
 **A film says what changed in it** where who looks asks for `SPA_META_VideoDamage`: up to sixteen areas, clipped to the picture,
 past that the one area around them, and an empty one ends the list. They are what changed since the picture handed over before,

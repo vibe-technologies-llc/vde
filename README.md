@@ -183,6 +183,10 @@ lavapipe among them:
 cargo nextest run -p vde-cast --run-ignored all
 ```
 
+On a GPU with dma-bufs and modifiers those films go into dma-bufs too, and a program of its own, started by the test, reads
+them back in every layout of one plane that the card offers, once more under the validation layers where they are installed.
+Without such a card that part does nothing.
+
 `cargo xtask vm-test` runs a whole session in the virtual machine, without a window, in seconds: it kills every
 part in turn, opens windows and kills their programs, types and clicks in one, switches the console and
 leaves by the keyboard. Before that it holds the colours a card's planes show to those that are drawn. It is no part of the gate either.
