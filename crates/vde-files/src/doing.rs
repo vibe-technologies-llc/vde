@@ -1136,6 +1136,11 @@ impl Files {
             return;
         }
 
+        desk.announce(if are_cut {
+            words::taken_cut(paths.len() as u64)
+        } else {
+            words::taken_copied(paths.len() as u64)
+        });
         self.doing.cut_number = behind::next_number();
         self.doing.cut = Rc::new(if are_cut {
             paths.iter().cloned().collect()
@@ -1588,6 +1593,26 @@ mod tests {
         files.update(answer, &mut desk);
 
         assert!(desk.is_answering_a_press());
+    }
+
+    #[test]
+    fn what_is_copied_or_cut_is_said_to_a_screen_reader() {
+        let folder = Temp::new("taken-said");
+        let paths = vec![folder.0.join("a.txt"), folder.0.join("b.txt")];
+
+        let mut files = Files::new(folder.0.clone());
+        let mut desk = Desk::default();
+
+        files.take_paths(paths.clone(), false, &mut desk);
+        files.take_paths(paths[..1].to_vec(), true, &mut desk);
+
+        for said in ["2 items copied", "1 item cut"] {
+            assert!(
+                desk.wishes().contains(&Wish::Announce(said.to_owned())),
+                "{:?}",
+                desk.wishes()
+            );
+        }
     }
 
     #[test]

@@ -143,6 +143,16 @@ status-free = { $size } frei
 status-used-of = { $used } von { $whole }
 properties-used = Belegt
 status-empty-bin = Papierkorb leeren
+taken-copied =
+    { $count ->
+        [one] { $count } Element kopiert
+       *[other] { $count } Elemente kopiert
+    }
+taken-cut =
+    { $count ->
+        [one] { $count } Element ausgeschnitten
+       *[other] { $count } Elemente ausgeschnitten
+    }
 status-percent = { $percent } %
 
 command-new-folder = Neuer Ordner

@@ -521,6 +521,7 @@ impl<A: App> Face<A> {
         let held = event.modifiers.without_locks();
 
         if self.steers(event.key, held, now)
+            || self.widens_a_column(event.key, held, now)
             || self.moves_on_a_pad(event.key, held, now)
             || self.moves_an_edge(event.key, held, now)
             || self.walks_the_days(event.key, held, now)
@@ -605,6 +606,33 @@ impl<A: App> Face<A> {
 
         self.is_led_by_keys = true;
         self.set_the_edge(&widening, wide, now);
+        true
+    }
+
+    fn widens_a_column(&mut self, key: Key, held: Modifiers, now: Instant) -> bool {
+        const STEP: f32 = 16.0;
+
+        if held != Modifiers::SHIFT {
+            return false;
+        }
+
+        let Some(widening) = self
+            .focused
+            .and_then(|who| self.page.of(who))
+            .and_then(|target| target.widens.clone())
+        else {
+            return false;
+        };
+        let step = self.measure_for_the_page().of(STEP);
+
+        match key {
+            Key::Enter => self.say((widening.resized)(None), now),
+            Key::Left => self.set_the_edge(&widening, widening.wide - step, now),
+            Key::Right => self.set_the_edge(&widening, widening.wide + step, now),
+            _ => return false,
+        }
+
+        self.is_led_by_keys = true;
         true
     }
 

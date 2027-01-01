@@ -531,7 +531,9 @@ has passed and faster toward the edge, frame by frame. What lies below is asked 
 reading, searching and arranging know no difference; one of the two is in use, and the path, the foot, the keys and the name of the tab are
 its. What is said in the other one turns to it first (`Message::In`). In the toolkit they are `Element::Halves`, side by side or one above the
 other, whose line is moved and told as a share, and `Picks::has_the_keys` says which of several lists the keys go to. That line and the edge
-of a side list are dragged, reached by Tab and told to screen readers as separators; the edges of a table's columns are dragged only.
+of a side list are dragged, reached by Tab and told to screen readers as separators; the edges of a table's columns are dragged, and a column is also
+made wider or narrower by Shift with Left or Right on its head, Shift and Enter giving it its usual width. Files are moved without dragging by cut, copy
+and paste, and what was taken is said to a screen reader (`Desk::announce`), which shows nothing.
 
 **What is written and not saved is not lost.** `vde-editor` keeps the text of every changed tab, with its file, language and
 cursor, in `unsaved` below `$XDG_STATE_HOME/vde`, for the person alone. A thread of its own writes it a second after the last

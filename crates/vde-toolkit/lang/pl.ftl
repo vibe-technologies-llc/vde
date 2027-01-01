@@ -45,6 +45,7 @@ picture = Obraz
 position = Pozycja
 sorted-upwards = sortowane rosnąco
 sorted-downwards = sortowane malejąco
+column-width = szerokość { $width } px
 more = Więcej
 named-and-told = { $name }: { $value }
 grid-view = Widok siatki

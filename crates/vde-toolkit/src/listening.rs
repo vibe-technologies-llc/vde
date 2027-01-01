@@ -1,6 +1,6 @@
 use std::{collections::HashMap, sync::LazyLock, time::Instant};
 
-use vde_aloud::{Aloud, Program, Voice};
+use vde_aloud::{Aloud, Program, Urgency, Voice};
 use vde_wayland::Waker;
 
 use crate::{
@@ -61,6 +61,12 @@ impl Listening {
             if let Some(does) = self.does.get(&asked.node) {
                 face.does(*does, asked.act, now);
             }
+        }
+    }
+
+    pub fn says(&self, words: String) {
+        if let Some(voice) = &self.voice {
+            voice.says(words, Urgency::Polite);
         }
     }
 

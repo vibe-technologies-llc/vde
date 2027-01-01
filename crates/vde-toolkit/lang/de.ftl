@@ -45,6 +45,7 @@ picture = Bild
 position = Position
 sorted-upwards = aufsteigend sortiert
 sorted-downwards = absteigend sortiert
+column-width = { $width } px breit
 more = Mehr
 named-and-told = { $name }: { $value }
 grid-view = Rasteransicht

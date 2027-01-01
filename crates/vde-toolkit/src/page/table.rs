@@ -357,6 +357,17 @@ impl<M: Clone> Pen<'_, '_, M> {
             };
 
             self.on.fill(line, colour, 0.0);
+
+            let head_of_it = named((who, place + 1));
+
+            if let Some(target) = self
+                .targets
+                .iter_mut()
+                .find(|target| target.who == head_of_it)
+            {
+                target.widens = Some(widening.clone());
+            }
+
             self.target(
                 named((who, "widen", place)),
                 around,

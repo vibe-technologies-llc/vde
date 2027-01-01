@@ -143,6 +143,24 @@ status-free = { $size } فارغ
 status-used-of = { $used } من { $whole }
 properties-used = المستخدَم
 status-empty-bin = إفراغ سلة المهملات
+taken-copied =
+    { $count ->
+        [zero] لم يُنسخ شيء
+        [one] نُسخ عنصر واحد
+        [two] نُسخ عنصران
+        [few] نُسخت { $count } عناصر
+        [many] نُسخ { $count } عنصراً
+       *[other] نُسخ { $count } عنصر
+    }
+taken-cut =
+    { $count ->
+        [zero] لم يُقص شيء
+        [one] قُصّ عنصر واحد
+        [two] قُصّ عنصران
+        [few] قُصّت { $count } عناصر
+        [many] قُصّ { $count } عنصراً
+       *[other] قُصّ { $count } عنصر
+    }
 status-percent = { $percent }٪
 
 command-new-folder = مجلد جديد

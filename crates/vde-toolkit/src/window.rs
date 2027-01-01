@@ -1141,6 +1141,7 @@ impl<A: App> Window<A> {
                 Wish::Stay(wanted) => self.wire.stays(wanted),
 
                 Wish::CopyFiles(files) => self.wire.copy_files(&files),
+                Wish::Announce(words) => self.listening.says(words),
                 Wish::ForgetTheCut => self.wire.forget_the_cut(),
                 Wish::LeaveCut(paths) => self.wire.leave_cut(paths),
 

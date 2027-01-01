@@ -45,6 +45,7 @@ picture = صورة
 position = الموضع
 sorted-upwards = مرتّب تصاعديًا
 sorted-downwards = مرتّب تنازليًا
+column-width = العرض { $width } بكسل
 more = المزيد
 named-and-told = { $name }: { $value }
 grid-view = عرض شبكي

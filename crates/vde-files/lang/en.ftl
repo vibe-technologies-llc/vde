@@ -143,6 +143,16 @@ status-free = { $size } free
 status-used-of = { $used } of { $whole }
 properties-used = Used
 status-empty-bin = Empty the bin
+taken-copied =
+    { $count ->
+        [one] { $count } item copied
+       *[other] { $count } items copied
+    }
+taken-cut =
+    { $count ->
+        [one] { $count } item cut
+       *[other] { $count } items cut
+    }
 status-percent = { $percent } %
 
 command-new-folder = New folder

@@ -143,6 +143,18 @@ status-free = Wolne: { $size }
 status-used-of = { $used } z { $whole }
 properties-used = Użyte
 status-empty-bin = Opróżnij kosz
+taken-copied =
+    { $count ->
+        [one] Skopiowano { $count } element
+        [few] Skopiowano { $count } elementy
+       *[many] Skopiowano { $count } elementów
+    }
+taken-cut =
+    { $count ->
+        [one] Wycięto { $count } element
+        [few] Wycięto { $count } elementy
+       *[many] Wycięto { $count } elementów
+    }
 status-percent = { $percent }%
 
 command-new-folder = Nowy folder

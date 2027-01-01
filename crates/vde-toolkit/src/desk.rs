@@ -53,6 +53,7 @@ pub enum Wish {
     FillTheScreen(bool),
     TakeTheKeys(bool),
     Stay(bool),
+    Announce(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -258,6 +259,10 @@ impl<M> Desk<M> {
 
     pub fn offer_at(&mut self, menu: Vec<Vec<Entry<M>>>, at: (i32, i32)) {
         self.offered = Some(Offered { menu, at: Some(at) });
+    }
+
+    pub fn announce(&mut self, words: impl Into<String>) {
+        self.wishes.push(Wish::Announce(words.into()));
     }
 
     pub fn copy_files(&mut self, files: Files) {

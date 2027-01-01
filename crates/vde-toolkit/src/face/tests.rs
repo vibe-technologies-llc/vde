@@ -4373,6 +4373,38 @@ fn the_side_keeps_within_what_makes_sense() {
 }
 
 #[test]
+fn a_column_is_made_wider_by_shift_and_the_arrows_on_its_head_and_its_width_is_told() {
+    let mut face = table(5);
+
+    face.focused = face
+        .page
+        .targets
+        .iter()
+        .find(|target| target.widens.is_some())
+        .map(|target| target.who);
+
+    press(&mut face, Key::Right, Modifiers::SHIFT);
+    face.settle(Instant::now());
+
+    assert_eq!(face.app.said, [OfATable::Column(Some(116.0))]);
+
+    let told = found(&mut face, |node| node.states.has(State::Focused));
+    let width = told[0].amount.as_ref().unwrap();
+
+    assert_eq!(told[0].role, Role::ColumnHeader);
+    assert_eq!((width.now, width.told.as_str()), (116.0, "116 px wide"));
+
+    press(&mut face, Key::Left, Modifiers::SHIFT);
+    face.settle(Instant::now());
+    press(&mut face, Key::Enter, Modifiers::SHIFT);
+
+    assert_eq!(
+        face.app.said[1..],
+        [OfATable::Column(Some(100.0)), OfATable::Column(None),]
+    );
+}
+
+#[test]
 fn a_column_is_made_wider_by_dragging_its_left_side() {
     let mut face = table(5);
 

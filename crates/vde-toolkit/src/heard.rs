@@ -11,9 +11,12 @@ use vde_document::{Rope, Row, Rows};
 use vde_widgets::{
     Answer, Measure, Number, Part, Reach, Rect, TabId, TextField, letters_in_a_field, named,
 };
-use vde_words::common;
+use vde_words::{common, numbers};
 
-use crate::page::{Deed, Field, Fields, Target, Widened, Widening};
+use crate::{
+    page::{Deed, Field, Fields, Target, Widened, Widening},
+    words,
+};
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Label {
@@ -663,6 +666,22 @@ fn node_of<M>(
     node.acts.menu = target.menu.is_some();
 
     let mut does = Does::Deed(target.who);
+
+    if let Some(widening) = &target.widens {
+        let wide = widening.told(widening.wide, around.measure.scale);
+
+        node.amount = Some(Amount {
+            now: f64::from(wide),
+            least: f64::from(widening.told(widening.least, around.measure.scale)),
+            most: f64::from(widening.told(widening.most, around.measure.scale)),
+            step: 1.0,
+            told: words::column_width(numbers().whole(wide as u64)),
+        });
+
+        if is_focused {
+            node.speaks = Some(Urgency::Polite);
+        }
+    }
 
     match &target.deed {
         Deed::Say(_)

@@ -313,6 +313,7 @@ pub struct Target<M> {
     pub is_passed_by_keys: bool,
     pub peek: Option<Peek<M>>,
     pub region: Option<usize>,
+    pub widens: Option<Widening<M>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -801,6 +802,7 @@ impl<M: Clone> Page<M> {
             is_passed_by_keys: false,
             peek: None,
             region: Some(self.regions.len() - 1),
+            widens: None,
         });
     }
 
@@ -1738,6 +1740,7 @@ impl<M: Clone> Pen<'_, '_, M> {
             is_passed_by_keys: false,
             peek: None,
             region: self.region,
+            widens: None,
         });
     }
 
@@ -2400,6 +2403,7 @@ impl<M: Clone> Pen<'_, '_, M> {
             is_passed_by_keys: false,
             peek: None,
             region: self.region,
+            widens: None,
         });
         self.ring(who, rect);
     }
