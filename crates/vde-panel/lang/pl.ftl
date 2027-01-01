@@ -85,8 +85,6 @@ put-away-again = Schowaj je z powrotem
 put-behind-the-arrow = Schowaj za strzałką
 always-show-on-panel = Zawsze pokazuj na panelu
 close-all = Zamknij wszystkie
-month-before = Poprzedni miesiąc
-month-after = Następny miesiąc
 missed =
     { $count ->
         [one] Pominięto jedno powiadomienie

@@ -85,8 +85,6 @@ put-away-again = Put them away again
 put-behind-the-arrow = Put behind the arrow
 always-show-on-panel = Always show on the taskbar
 close-all = Close all
-month-before = The month before
-month-after = The month after
 missed =
     { $count ->
         [one] One notification was missed

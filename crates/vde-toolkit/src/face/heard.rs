@@ -759,6 +759,12 @@ impl<A: App> Face<A> {
                 }
             }
 
+            (Act::Press, Some(Deed::Days { days, picked, .. })) => {
+                if let Some(day) = days.get(place) {
+                    self.say(picked(*day), now);
+                }
+            }
+
             (Act::Focus | Act::Show, Some(_)) => self.takes_the_keys_to(who, now),
             _ => {}
         }

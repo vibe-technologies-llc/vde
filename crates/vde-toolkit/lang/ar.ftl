@@ -59,3 +59,5 @@ more = المزيد
 named-and-told = { $name }: { $value }
 grid-view = عرض شبكي
 list-view = عرض القائمة
+month-before = الشهر السابق
+month-after = الشهر التالي

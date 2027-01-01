@@ -9,6 +9,7 @@ doctest = false
 
 [dependencies]
 futures-core.workspace = true
+jiff.workspace = true
 parking_lot.workspace = true
 rustix.workspace = true
 thiserror.workspace = true
@@ -16,6 +17,7 @@ vde-aloud.workspace = true
 vde-color.workspace = true
 vde-config.workspace = true
 vde-core.workspace = true
+vde-dates.workspace = true
 vde-document.workspace = true
 vde-render.workspace = true
 vde-syntax.workspace = true

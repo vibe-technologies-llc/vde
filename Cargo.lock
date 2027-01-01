@@ -3872,6 +3872,7 @@ name = "vde-toolkit"
 version = "0.1.0"
 dependencies = [
  "futures-core",
+ "jiff",
  "parking_lot 0.13.0",
  "png",
  "rustix",
@@ -3880,6 +3881,7 @@ dependencies = [
  "vde-color",
  "vde-config",
  "vde-core",
+ "vde-dates",
  "vde-document",
  "vde-render",
  "vde-syntax",

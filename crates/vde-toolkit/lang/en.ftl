@@ -59,3 +59,5 @@ more = More
 named-and-told = { $name }: { $value }
 grid-view = Grid view
 list-view = List view
+month-before = The month before
+month-after = The month after

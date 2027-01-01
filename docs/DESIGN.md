@@ -179,6 +179,9 @@ thin rails, and lie flat.
   and what is searched for opens the part it lies on.
 - **A choice that is best seen** is a row of large pictures (`Element::Footed`), one above the other where there is no room. A press on a picture chooses it, and says
   what it will do while it is pointed at. What belongs to one of them stands at its foot. Small pictures go on in a line below (`Element::Wrapped`).
+- **A date** is a month (`Element::calendar`): its name, "Today" once another is shown, an arrow back and one on, and six weeks of days. Today is
+  filled with the accent and the chosen day tinted. Where days can be chosen, the arrows go by days and weeks, Page Up and Page Down by months and
+  with Shift by years, Home and End to the ends of the week.
 - **A time** is stepped by a quarter of an hour (`Setting::Stepped`): −, the time and +. The arrows and the wheel step it too, and a press on the time opens
   the finer choice.
 - **A colour** is picked from dots in one row, those made from a picture or by the person parted from the ready ones.

@@ -85,8 +85,6 @@ put-away-again = إخفاؤها مجددًا
 put-behind-the-arrow = إخفاء خلف السهم
 always-show-on-panel = إظهار دائم على الشريط
 close-all = إغلاق الكل
-month-before = الشهر السابق
-month-after = الشهر التالي
 missed =
     { $count ->
         [zero] لم يفتك أي إشعار

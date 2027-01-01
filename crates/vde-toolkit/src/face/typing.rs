@@ -1,5 +1,6 @@
 use std::time::Instant;
 
+use jiff::ToSpan;
 use vde_core::{Chord, Key, KeyEvent, Keypad, Modifiers, Secret, Stroke};
 use vde_document::Action;
 use vde_widgets::Panel;
@@ -7,6 +8,7 @@ use vde_widgets::Panel;
 use super::{Face, Meant, Over, is_for_an_editor};
 use crate::{
     app::{App, Input},
+    calendar::A_WEEK,
     desk::Wish,
     element::{ShownField, Written, Zoom},
     page::{Deed, Field, Typed},
@@ -475,7 +477,9 @@ impl<A: App> Face<A> {
 
         let held = event.modifiers.without_locks();
 
-        if self.steps_by_the_arrows(event.key, held, now) {
+        if self.walks_the_days(event.key, held, now)
+            || self.steps_by_the_arrows(event.key, held, now)
+        {
             return;
         }
 
@@ -513,6 +517,64 @@ impl<A: App> Face<A> {
             by => self.page.beside(self.focused, by),
         };
         self.goes_on_by_keys(now);
+    }
+
+    fn walks_the_days(&mut self, key: Key, held: Modifiers, now: Instant) -> bool {
+        let Some(Deed::Days {
+            days,
+            chosen,
+            today,
+            picked,
+            entered,
+            ..
+        }) = self.focused.and_then(|who| self.deed(who))
+        else {
+            return false;
+        };
+
+        if held == Modifiers::SHIFT && !matches!(key, Key::PageUp | Key::PageDown)
+            || !(held & !Modifiers::SHIFT).is_empty()
+        {
+            return false;
+        }
+
+        let from = chosen.unwrap_or(today);
+        let into_the_week = days
+            .iter()
+            .position(|day| *day == from)
+            .map_or(0, |at| (at % A_WEEK) as i64);
+        let months = if held == Modifiers::SHIFT { 12 } else { 1 };
+
+        let to = match key {
+            Key::Left => from.checked_add((-1).days()),
+            Key::Right => from.checked_add(1.days()),
+            Key::Up => from.checked_add((-(A_WEEK as i64)).days()),
+            Key::Down => from.checked_add((A_WEEK as i64).days()),
+            Key::Home => from.checked_add((-into_the_week).days()),
+            Key::End => from.checked_add((A_WEEK as i64 - 1 - into_the_week).days()),
+            Key::PageUp => from.checked_add((-months).months()),
+            Key::PageDown => from.checked_add(months.months()),
+
+            Key::Enter | Key::Letter(' ') => {
+                self.is_led_by_keys = true;
+
+                if let Some(entered) = entered {
+                    self.say(entered, now);
+                }
+
+                return true;
+            }
+
+            _ => return false,
+        };
+
+        self.is_led_by_keys = true;
+
+        if let Ok(to) = to {
+            self.say(picked(to), now);
+        }
+
+        true
     }
 
     fn steps_by_the_arrows(&mut self, key: Key, held: Modifiers, now: Instant) -> bool {

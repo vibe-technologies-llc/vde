@@ -383,6 +383,7 @@ fn role_of<M>(deed: &Deed<M>) -> Option<Role> {
         Deed::Picks(_) => Role::List,
         Deed::Pick { .. } => Role::ListItem,
         Deed::Stroke { .. } | Deed::Look(_) => Role::Canvas,
+        Deed::Days { .. } => Role::Table,
         Deed::Widen(_) | Deed::GoAlongTheTabs | Deed::Nothing => return None,
     })
 }
@@ -606,6 +607,54 @@ fn node_of<M>(
         }
 
         Deed::Stroke { .. } | Deed::Look(_) => {}
+
+        Deed::Days {
+            days,
+            parts,
+            chosen,
+            today,
+            ..
+        } => {
+            let stands_at = chosen.unwrap_or(*today);
+            let children = days
+                .iter()
+                .zip(parts)
+                .enumerate()
+                .map(|(place, (day, part))| {
+                    let name = label.choices.get(place).cloned().unwrap_or_default();
+                    let mut cell = Node::of(named((target.who, "day", *day)), Role::TableCell)
+                        .named(name)
+                        .lying_at(bounds_of(*part));
+
+                    if day == today {
+                        common::today().clone_into(&mut cell.description);
+                    }
+
+                    cell.acts.press = true;
+                    cell.acts.show = true;
+                    cell.states = cell
+                        .states
+                        .with(State::Selectable)
+                        .with(State::Focusable)
+                        .with_if(Some(*day) == *chosen, State::Selected)
+                        .with_if(is_focused && *day == stands_at, State::Focused);
+
+                    Built::doing(cell, Does::Choice(target.who, place))
+                })
+                .collect();
+
+            node.states = node.states.without(State::Focused);
+            node.acts.focus = false;
+
+            return Some(Built {
+                from: target.who,
+                node,
+                sort: Sort::Target,
+                does: None,
+                is_a_part_of_a_row: false,
+                children,
+            });
+        }
 
         Deed::Widen(_) => return None,
 

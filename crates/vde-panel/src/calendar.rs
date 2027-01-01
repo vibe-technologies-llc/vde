@@ -2,16 +2,9 @@ use std::rc::Rc;
 
 use jiff::{ToSpan, civil::Date};
 use vde_dates::Dates;
-use vde_toolkit::{
-    Drawn, Element,
-    widgets::{Icon, Ink, Rect, Sketch},
-};
-use vde_words::common;
+use vde_toolkit::Element;
 
-use crate::{Message, words};
-
-const A_WEEK: usize = 7;
-const WEEKS: usize = 6;
+use crate::Message;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Calendar {
@@ -30,35 +23,16 @@ impl Calendar {
     }
 
     pub fn view(self, today: Date, dates: Dates) -> Element<Message> {
-        const TALL: f32 = 232.0;
-
-        let first = self.first_of_the_month(today);
-        let turn = |icon, months, told: &str| {
-            Element::icon(icon, Some(Message::TurnTheCalendar(months))).told(told)
-        };
-        let back = (self.months_from_now != 0).then(|| {
-            Element::link(
-                common::today(),
-                Message::TurnTheCalendar(-self.months_from_now),
-            )
-        });
-        let turns = [
-            turn(Icon::Left, -1, words::month_before()),
-            turn(Icon::Right, 1, words::month_after()),
-        ];
-
-        let head = [Element::heading(dates.month(first)), Element::Spread]
-            .into_iter()
-            .chain(back)
-            .chain(turns)
-            .collect();
-        let grid = Element::Drawn(Drawn {
-            wide: None,
-            tall: TALL,
-            draw: Rc::new(move |rect, on| draw(rect, on, first, today, &dates)),
-        });
-
-        Element::column(vec![Element::row(head), grid])
+        Element::calendar(vde_toolkit::Calendar {
+            key: "calendar".to_owned(),
+            month: self.first_of_the_month(today),
+            today,
+            chosen: None,
+            dates,
+            turned: Rc::new(Message::TurnTheCalendar),
+            picked: None,
+            entered: None,
+        })
     }
 
     fn first_of_the_month(self, today: Date) -> Date {
@@ -70,77 +44,11 @@ impl Calendar {
     }
 }
 
-fn days_of(first: Date, dates: &Dates) -> impl Iterator<Item = Date> + use<> {
-    let before = i64::from(dates.days_since_the_week_began(first));
-
-    (0..(A_WEEK * WEEKS) as i64)
-        .filter_map(move |day| first.checked_add((day - before).days()).ok())
-}
-
-fn draw(rect: Rect, on: &mut Sketch<'_>, first: Date, today: Date, dates: &Dates) {
-    let wear = *on.wear;
-    let (wide, tall) = (rect.width / A_WEEK as f32, rect.height / (WEEKS + 1) as f32);
-
-    let cell = |column: usize, row: usize| {
-        Rect::new(
-            rect.x + column as f32 * wide,
-            rect.y + row as f32 * tall,
-            wide,
-            tall,
-        )
-    };
-
-    for (column, name) in dates.week().iter().enumerate() {
-        on.middle(
-            cell(column, 0),
-            name,
-            Ink::of(wear.dim, wear.ground).small(),
-        );
-    }
-
-    for (at, day) in days_of(first, dates).enumerate() {
-        let cell = cell(at % A_WEEK, at / A_WEEK + 1);
-        let ink = if day == today {
-            let side = cell.width.min(cell.height);
-            let round = Rect::new(
-                cell.x + (cell.width - side) / 2.0,
-                cell.y + (cell.height - side) / 2.0,
-                side,
-                side,
-            );
-
-            on.fill(round, wear.accent, side / 2.0);
-            Ink::of(wear.on_accent, wear.accent).bold()
-        } else if day.month() == first.month() {
-            Ink::of(wear.text, wear.ground)
-        } else {
-            Ink::of(wear.dim, wear.ground)
-        };
-
-        on.middle(cell, &day.day().to_string(), ink);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use jiff::civil::date;
-    use vde_dates::Dates;
 
-    use super::{Calendar, days_of};
-
-    #[test]
-    fn a_month_is_shown_in_whole_weeks_from_a_monday() {
-        let dates = Dates::default();
-        let days: Vec<_> = days_of(date(2026, 3, 1), &dates).collect();
-
-        assert_eq!(days.len(), 42);
-        assert_eq!(days[0], date(2026, 2, 23));
-        assert_eq!(days[6], date(2026, 3, 1));
-        assert_eq!(
-            days_of(date(2026, 6, 1), &dates).next(),
-            Some(date(2026, 6, 1))
-        );
-    }
+    use super::Calendar;
 
     #[test]
     fn turning_the_calendar_goes_over_the_end_of_a_year() {

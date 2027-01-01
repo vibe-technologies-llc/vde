@@ -1,17 +1,22 @@
 use std::{fmt, path::PathBuf, rc::Rc, sync::Arc};
 
+use jiff::civil::Date;
 use vde_core::{Chord, Picture, Rgb, Secret};
+use vde_dates::Dates;
 use vde_document::{Action, Needle, Snapshot};
 use vde_syntax::Colouring;
 use vde_widgets::{Entry, Icon, Measure, Number, Rect, Size, Sketch, TextField};
+use vde_words::common;
 
 use crate::{
+    calendar::months_between,
     dock::Dock,
     greeting::Greeting,
     news::{Caption, Level, News, Pile},
     picking::{Gives, Picks},
     previews::Previews,
     quick::Quick,
+    words,
 };
 
 pub type Menus<M> = Rc<dyn Fn() -> Vec<Vec<Entry<M>>>>;
@@ -53,6 +58,18 @@ pub struct Branch<M> {
     pub parent: Option<usize>,
     pub unfolds: Option<(bool, M)>,
     pub tick: Option<(Ticked, M)>,
+}
+
+#[derive(Clone)]
+pub struct Calendar<M> {
+    pub key: String,
+    pub month: Date,
+    pub today: Date,
+    pub chosen: Option<Date>,
+    pub dates: Dates,
+    pub turned: Turned<M, i32>,
+    pub picked: Option<Turned<M, Date>>,
+    pub entered: Option<M>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -827,6 +844,7 @@ pub enum Element<M> {
     Tick(Tick<M>),
     Unfolds(bool, M),
     Branch(Box<Branch<M>>, Box<Self>),
+    Month(Box<Calendar<M>>),
     Spread,
     Parting,
     Edge,
@@ -1071,6 +1089,7 @@ impl<M> fmt::Debug for Element<M> {
                 formatter.debug_tuple("Unfolds").field(is_unfolded).finish()
             }
 
+            Self::Month(calendar) => formatter.debug_tuple("Month").field(&calendar.key).finish(),
             Self::Branch(branch, row) => formatter
                 .debug_tuple("Branch")
                 .field(&branch.name)
@@ -1228,6 +1247,30 @@ impl<M> Element<M> {
             tall,
             draw: Rc::new(|_, _| {}),
         })
+    }
+
+    pub fn calendar(calendar: Calendar<M>) -> Self
+    where
+        M: Clone,
+    {
+        let month = calendar.month.first_of_month();
+        let from_today = months_between(calendar.today.first_of_month(), month);
+        let turns = |months| (calendar.turned)(months);
+        let turn = |icon, months, told: &str| Self::icon(icon, Some(turns(months))).told(told);
+
+        let back = (from_today != 0).then(|| Self::link(common::today(), turns(-from_today)));
+        let arrows = [
+            turn(Icon::Left, -1, words::month_before()),
+            turn(Icon::Right, 1, words::month_after()),
+        ];
+
+        let head = [Self::heading(calendar.dates.month(month)), Self::Spread]
+            .into_iter()
+            .chain(back)
+            .chain(arrows)
+            .collect();
+
+        Self::column(vec![Self::row(head), Self::Month(Box::new(calendar))])
     }
 
     pub fn switch(name: impl Into<String>, is_on: bool, turned: M) -> Self {

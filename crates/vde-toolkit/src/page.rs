@@ -11,6 +11,7 @@ mod framed;
 mod greeting;
 mod halves;
 mod heard;
+mod months;
 mod news;
 mod offers;
 mod plates;
@@ -30,6 +31,7 @@ use std::{
     rc::Rc,
 };
 
+use jiff::civil::Date;
 use vde_aloud::{Node, Role};
 use vde_core::{Chord, Rgb, Secret};
 use vde_theme::Wear;
@@ -266,6 +268,14 @@ pub enum Deed<M> {
     Look(Option<Gives>),
     Copy(String),
     LeaveTheAbout,
+    Days {
+        days: Vec<Date>,
+        parts: Vec<Rect>,
+        chosen: Option<Date>,
+        today: Date,
+        picked: Turned<M, Date>,
+        entered: Option<M>,
+    },
     Nothing,
     GoAlongTheTabs,
 }
@@ -1493,6 +1503,7 @@ impl<M: Clone> Pen<'_, '_, M> {
             }
 
             Element::Branch(_, row) => self.draw_a_branch(row, rect, who),
+            Element::Month(calendar) => self.draw_a_month(calendar, rect, who),
             Element::Spread => {}
         }
 
@@ -3613,7 +3624,7 @@ fn wide<M>(element: &Element<M>, measure: &Measure) -> f32 {
         Element::Cell(cell) => measure.of(cell.side * 2.0),
         Element::Tick(tick) => ticks::wide_of_a_tick(tick, measure),
         Element::Unfolds(..) => trees::wide_of_what_unfolds(measure),
-        Element::Branch(..) => f32::MAX,
+        Element::Branch(..) | Element::Month(_) => f32::MAX,
         Element::Choices(choices, _) => measure.of(CHOICE) * choices.len() as f32,
         Element::Scrolled(_, inner) | Element::Low(.., inner) => wide(inner, measure),
 
@@ -3939,6 +3950,7 @@ fn tall<M>(element: &Element<M>, width: f32, measure: &Measure) -> f32 {
         Element::Tick(tick) => ticks::tall_of_a_tick(tick, measure),
         Element::Unfolds(..) => row(CONTROL),
         Element::Branch(_, inner) => tall(inner, width, measure),
+        Element::Month(_) => measure.of(months::TALL),
         Element::Canvas(canvas) => measure.of(canvas.tall),
         Element::Parting | Element::Rule => measure.of(BETWEEN),
         Element::Edge => measure.of(1.0).max(1.0),

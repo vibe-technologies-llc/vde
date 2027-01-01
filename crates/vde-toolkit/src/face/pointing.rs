@@ -793,6 +793,11 @@ impl<A: App> Face<A> {
                     .iter()
                     .position(|part| part.holds(x, y))
                     .unwrap_or(means.len()),
+
+                Deed::Days { parts, .. } => parts
+                    .iter()
+                    .position(|part| part.holds(x, y))
+                    .unwrap_or(parts.len()),
                 _ => 0,
             };
 
@@ -2088,6 +2093,26 @@ impl<A: App> Face<A> {
             Some(Deed::Raise(leaf) | Deed::Spin { leaf, .. }) => {
                 if let Some(rect) = self.page.of(who).map(|target| target.rect) {
                     self.raise_a_leaf(leaf, who, Some(self.beside(rect)));
+                }
+            }
+
+            Some(Deed::Days {
+                days,
+                parts,
+                picked,
+                entered,
+                ..
+            }) => {
+                let pressed = self
+                    .pointed
+                    .and_then(|(x, y)| parts.iter().position(|part| part.holds(x, y)));
+
+                if let Some(day) = pressed.and_then(|at| days.get(at)) {
+                    self.say(picked(*day), now);
+
+                    if let Some(entered) = entered {
+                        self.say(entered, now);
+                    }
                 }
             }
 

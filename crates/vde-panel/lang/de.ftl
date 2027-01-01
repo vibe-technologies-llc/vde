@@ -85,8 +85,6 @@ put-away-again = Wieder weglegen
 put-behind-the-arrow = Hinter den Pfeil legen
 always-show-on-panel = Immer auf der Leiste zeigen
 close-all = Alle schließen
-month-before = Voriger Monat
-month-after = Nächster Monat
 missed =
     { $count ->
         [one] Eine Benachrichtigung verpasst

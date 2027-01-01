@@ -1,12 +1,17 @@
 use std::{process::ExitCode, rc::Rc, sync::Arc};
 
+use jiff::{
+    ToSpan,
+    civil::{Date, date},
+};
 use vde_core::{Chord, Key, Modifiers, Picture, Pixels, Rect, Rgb, Secret, Size};
+use vde_dates::Dates;
 use vde_theme::Appearance;
 use vde_toolkit::{
-    App, Area, Branch, Button, Canvas, Cell, Choice, Chosen, Column, Command, Crumb, Desk, Dialog,
-    Drawn, Element, Face, Fold, Folded, Footed, Greeting, Ground, Guest, Head, Item, Line, Many,
-    Offer, Offers, PasswordPill, Pick, Picks, Piece, Ruled, Said, SecretTyping, Setting, Sign,
-    Stepper, Stroke, Swatch, Tag, Ticked, Tone, Tried, Way, Wide, Word,
+    App, Area, Branch, Button, Calendar, Canvas, Cell, Choice, Chosen, Column, Command, Crumb,
+    Desk, Dialog, Drawn, Element, Face, Fold, Folded, Footed, Greeting, Ground, Guest, Head, Item,
+    Line, Many, Offer, Offers, PasswordPill, Pick, Picks, Piece, Ruled, Said, SecretTyping,
+    Setting, Sign, Stepper, Stroke, Swatch, Tag, Ticked, Tone, Tried, Way, Wide, Word,
     document::{Action, Document},
     widgets::{Icon, Number, Question},
 };
@@ -38,6 +43,8 @@ struct Gallery {
     box_ticked: bool,
     is_trip_unfolded: bool,
     grove: Rc<Chosen>,
+    month: Date,
+    day: Date,
 }
 
 #[derive(Clone, Debug)]
@@ -67,6 +74,8 @@ enum Message {
     TickBox,
     Unfolds,
     Grove(Pick),
+    Month(i32),
+    Date(Date),
 }
 
 impl Gallery {
@@ -81,6 +90,19 @@ impl Gallery {
             Element::tick("A box to tick", ticked, Message::TickBox),
             Element::tick("Partly", Ticked::Partly, Message::TickBox),
         ])
+    }
+
+    fn calendar(&self) -> Element<Message> {
+        Element::card(Element::calendar(Calendar {
+            key: "calendar".to_owned(),
+            month: self.month,
+            today: date(2027, 1, 1),
+            chosen: Some(self.day),
+            dates: Dates::default(),
+            turned: Rc::new(Message::Month),
+            picked: Some(Rc::new(Message::Date)),
+            entered: Some(Message::Greet),
+        }))
     }
 
     fn tree(&self) -> Element<Message> {
@@ -585,6 +607,8 @@ impl App for Gallery {
             Element::button("A dialog", Message::AskAbout(true)),
             Element::heading("Rows that open into cards"),
             self.folding(),
+            Element::heading("A date"),
+            self.calendar(),
             Element::heading("A tree"),
             self.tree(),
             Element::heading("A list"),
@@ -725,6 +749,19 @@ impl App for Gallery {
 
             Message::TickBox => self.box_ticked = !self.box_ticked,
             Message::Unfolds => self.is_trip_unfolded = !self.is_trip_unfolded,
+
+            Message::Month(months) => {
+                self.month = self
+                    .month
+                    .checked_add(months.months())
+                    .unwrap_or(self.month);
+            }
+
+            Message::Date(day) => {
+                self.day = day;
+                self.month = day.first_of_month();
+            }
+
             Message::Grove(pick) => Rc::make_mut(&mut self.grove).take(&pick, 3),
 
             Message::UnfoldRow(row) => {
@@ -785,6 +822,8 @@ fn main() -> ExitCode {
             box_ticked: true,
             is_trip_unfolded: true,
             grove: Rc::new(Chosen::default()),
+            month: date(2027, 1, 1),
+            day: date(2027, 1, 14),
         }),
     )
 }

@@ -42,6 +42,7 @@ pub enum Role {
     Separator,
     Tree,
     TreeItem,
+    TableCell,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -194,6 +195,7 @@ impl Role {
             Self::Separator => 50,
             Self::Tree => 65,
             Self::TreeItem => 91,
+            Self::TableCell => 56,
         }
     }
 
@@ -236,6 +238,7 @@ impl Role {
             Self::Separator => "separator",
             Self::Tree => "tree",
             Self::TreeItem => "tree item",
+            Self::TableCell => "table cell",
         }
     }
 }
