@@ -1,5 +1,6 @@
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
+use rustix::time::{ClockId, clock_gettime};
 use vde_sums::{Angles, DecimalMark, Trouble, Ways, looks_like_a_sum, reckoned};
 
 const WAYS: [Ways; 2] = [
@@ -21,17 +22,21 @@ fn filled(piece: &str, last: &str) -> String {
     piece.repeat(room / piece.len()) + last
 }
 
+fn worked() -> Duration {
+    Duration::try_from(clock_gettime(ClockId::ThreadCPUTime)).unwrap()
+}
+
 fn ends_soon(text: &str) {
     const SOON: Duration = Duration::from_secs(2);
 
     for ways in &WAYS {
-        let start = Instant::now();
+        let before = worked();
 
         looks_like_a_sum(text);
 
         let outcome = reckoned(text, ways);
 
-        let taken = start.elapsed();
+        let taken = worked().saturating_sub(before);
 
         if let Err(trouble) = outcome {
             assert!(text.get(trouble.at()).is_some(), "{text}: {trouble:?}");

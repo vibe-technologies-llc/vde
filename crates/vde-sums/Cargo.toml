@@ -10,5 +10,8 @@ doctest = false
 [dependencies]
 thiserror.workspace = true
 
+[dev-dependencies]
+rustix.workspace = true
+
 [lints]
 workspace = true
