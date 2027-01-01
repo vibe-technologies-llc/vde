@@ -563,9 +563,11 @@ mod tests {
     #[test]
     #[ignore = "is the process that the tests read by, not a test"]
     fn reads_for_the_tests() {
-        let talk = File::from(io::stdin().as_fd().try_clone_to_owned().unwrap());
+        if rustix::net::sockopt::socket_type(io::stdin()).is_ok() {
+            let talk = File::from(io::stdin().as_fd().try_clone_to_owned().unwrap());
 
-        served_over(&talk, &ECHO).unwrap();
+            served_over(&talk, &ECHO).unwrap();
+        }
     }
 
     fn by_this_test(_: &'static str) -> Command {
