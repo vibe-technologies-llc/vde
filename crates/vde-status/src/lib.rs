@@ -22,6 +22,7 @@ mod network;
 mod ongoing;
 mod openvpn;
 mod patience;
+mod permissions;
 mod playing;
 #[cfg(any(test, feature = "stand-in"))]
 mod private_bus;
@@ -71,6 +72,7 @@ pub use crate::{
     network::{Link, Network, Radios},
     ongoing::{AllOngoing, AskedOfOngoing, Ongoing, TellsOngoing},
     openvpn::{Fault as OpenVpnFault, NotAdded, NotImported, OpenVpn},
+    permissions::{Decided, Decision, Permission, permissions},
     playing::{Play, Players, Playing, Timeline},
     profile::{Family, Medium, Metered, Method, Profile, Proxy, Saved, Values, is_a_server},
     profiles::{PowerProfiles, Profiles},

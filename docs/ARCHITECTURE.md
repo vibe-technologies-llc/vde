@@ -2321,6 +2321,12 @@ control-windows = false
 - VDE's own programs, run from the folder of the compositor, have every power that is offered at all without being asked about, and Xwayland has
   what is usual.
 
+**What was said and used is shown and changed under Security.** A program is chosen there before it ever runs and given or refused each power; it is named
+from its desktop file as `naming.rs` will name it once it runs, following a wrapper script that ends in `exec` of a whole path. The compositor tells
+`vde-portal` when a program was given a power (`used`), and the portal keeps the time beside that of the last look at the screen. Camera, microphone and
+location are decided by `xdg-desktop-portal`, which keeps them in its `PermissionStore`, read and written from Settings (`vde-status`, `permissions.rs`).
+It tells nobody when they were used.
+
 **A question of VDE's own is above everything** (`shell/asking.rs`, `vde_asking_v1`, offered to VDE's programs alone). Its surface lies over every layer
 any program puts up and has the keys. For 700 ms after it appears, and again when the lock opens, it takes no press and no key but Escape, so that nothing meant
 for something else answers it. While one is there, what programs type and point with goes nowhere, so that no program answers for the person. Dialogs that

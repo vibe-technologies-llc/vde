@@ -16,6 +16,7 @@ mod night_light;
 mod notifications;
 pub mod panel;
 pub mod people;
+pub mod permitting;
 pub mod picker;
 pub mod pictures;
 mod pointing;

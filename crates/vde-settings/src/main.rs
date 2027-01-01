@@ -65,6 +65,7 @@ use crate::{
         networks::{self, Networks},
         panel::{self, Remembered},
         people::{self, People},
+        permitting::{self, Permitting},
         picker,
         region::{self, Regions, Written},
         screens::{Known, Screens},
@@ -136,6 +137,7 @@ pub struct SettingsApp {
     icon: Option<Picture>,
     big_icon: Option<Picture>,
     pub faces: Faces,
+    pub permitting: Permitting,
     alone: Option<Alone>,
     numbers: Option<Child>,
     window_rules: WindowRules,
@@ -181,6 +183,7 @@ pub enum Message {
     Beginning(beginning::Asked),
     Defaults(defaults::Asked),
     DateAndTime(date_and_time::Asked),
+    Permitting(permitting::Asked),
     Region(region::Asked),
     People(people::Asked),
     Fingers(fingers::Asked),
@@ -438,6 +441,7 @@ impl SettingsApp {
             Page::Appearance => self.look_at_what_is_shown(desk),
             Page::WindowRules => self.look_at_the_windows(desk),
             Page::Screens if self.is_kept => self.screens.look_at_the_lights(&desk.post()),
+            Page::Security if self.is_kept => self.permitting.look(&desk.post()),
             _ => {}
         }
 
@@ -1019,6 +1023,7 @@ impl App for SettingsApp {
                     self.people.look(&desk.post());
 
                     if self.is_kept {
+                        self.permitting.look(&desk.post());
                         self.screens.look_at_the_lights(&desk.post());
                     }
                 }
@@ -1161,6 +1166,7 @@ impl App for SettingsApp {
             }
 
             Message::Faces(painted) => self.faces.learn(painted),
+            Message::Permitting(asked) => self.permitting.take(asked, desk),
 
             Message::Beginning(asked) => {
                 self.beginning.take(asked, self.keeper.as_ref(), desk);

@@ -6,9 +6,9 @@ use std::{
 };
 
 use vde_config::{
-    Codec, ColourRange, Depth, DeviceSound, OfDay, Page, ProgramSound, Resampling, Screen,
-    ScreenWallpaper, SeenIcon, Settings, Shows, SideBySide, Sound as SoundSettings, Tiles, Turns,
-    Typing,
+    Codec, ColourRange, Depth, DeviceSound, OfDay, Page, Power, ProgramSound, Resampling, Screen,
+    ScreenWallpaper, SeenIcon, Settings, Shows, SideBySide, Sound as SoundSettings, Strangers,
+    Tiles, Turns, Typing,
 };
 use vde_connections::{
     joining::{Field, Told},
@@ -20,9 +20,10 @@ use vde_password::FingerForPolkit;
 use vde_picture::write_a_png;
 use vde_programs::{Entry, Group, Kind};
 use vde_status::{
-    Address, Around, Device, Enrolled, Family, Finger, Jack, KeptOpenVpn, KeptPeer, KeptTunnel,
-    Link, Lock, Medium, Method, Nearby, Network, NotJoined, OpenVpn, Player, Profile, Proxy,
-    Radios, Saved, Scan, Shape, Sound, Sounding, Taken, Tuned, Tunnel, Values, WireGuard, Wireless,
+    Address, Around, Decided, Device, Enrolled, Family, Finger, Jack, KeptOpenVpn, KeptPeer,
+    KeptTunnel, Link, Lock, Medium, Method, Nearby, Network, NotJoined, OpenVpn, Permission,
+    Player, Profile, Proxy, Radios, Saved, Scan, Shape, Sound, Sounding, Taken, Tuned, Tunnel,
+    Values, WireGuard, Wireless,
 };
 use vde_theme::{Appearance, Theme};
 use vde_toolkit::{
@@ -44,6 +45,7 @@ use crate::{
             tunnel::{self, Changing},
         },
         panel::Remembered,
+        permitting::{Nameable, Permitting},
         screens::{Known, Screens},
         sound_quality::Quality,
     },
@@ -1134,5 +1136,84 @@ fn the_pages_of_windows_and_keys_are_drawn_while_windows_are_arranged() {
 
             write_a_png(&pixels, File::create(path).unwrap()).unwrap();
         }
+    }
+}
+
+#[test]
+#[ignore = "draws with a graphics card and is looked at by a person"]
+fn the_page_of_security_is_drawn_with_a_program_chosen() {
+    fs::create_dir_all(INTO).unwrap();
+
+    let renderer = Renderer::open_to_draw().unwrap();
+
+    for (name, appearance, language) in [
+        ("dark", Appearance::Dark, Language::English),
+        ("light", Appearance::Light, Language::English),
+        ("german", Appearance::Dark, Language::German),
+        ("arabic", Appearance::Dark, Language::Arabic),
+    ] {
+        let mut settings = Settings {
+            appearance,
+            language: Some(language),
+            ..Settings::default()
+        };
+
+        settings.powers.unknown = Strangers::Asked;
+        settings.powers.say("/usr/bin/bar", Power::Overlay, true);
+        settings
+            .powers
+            .say("/usr/bin/mail", Power::Clipboard, false);
+        vde_words::settle(settings.language);
+
+        let mut permitting = Permitting::default();
+
+        permitting.programs = vec![Nameable {
+            key: "/usr/bin/mail".to_owned(),
+            entry: Entry {
+                id: "org.example.Mail".to_owned(),
+                name: "Mail".to_owned(),
+                about: String::new(),
+                kind: Kind::Other,
+                group: Group::default(),
+                icon: None,
+                window: None,
+                command: "mail".to_owned(),
+                folder: None,
+                needs: None,
+                is_in_a_terminal: false,
+                opens: Vec::new(),
+                actions: Vec::new(),
+            },
+        }];
+        permitting.chosen = Some("/usr/bin/mail".to_owned());
+        permitting.decided = Some(vec![
+            Decided {
+                permission: Permission::Camera,
+                app: "org.example.Talk".to_owned(),
+                is_allowed: true,
+            },
+            Decided {
+                permission: Permission::Microphone,
+                app: String::new(),
+                is_allowed: false,
+            },
+        ]);
+
+        let app = SettingsApp {
+            page: Page::Security,
+            settings: settings.clone(),
+            permitting,
+            ..SettingsApp::default()
+        };
+        let measure = Offscreen::<SettingsApp>::measure_of(&renderer, &settings);
+
+        let mut window = Offscreen::of(Drawing(app), &settings, measure);
+
+        window.is_sized(1060, 2000);
+
+        let pixels = window.pictured(&renderer).unwrap();
+        let path = Path::new(INTO).join(format!("{name}-security.png"));
+
+        write_a_png(&pixels, File::create(path).unwrap()).unwrap();
     }
 }

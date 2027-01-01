@@ -1,18 +1,22 @@
 use std::{collections::BTreeMap, error::Error as _};
 
 use vde_config::{
-    ADMINISTRATORS_FILE, Administrator, Kind, Offered, PROTOCOLS, Power, Protocol, Settings,
-    Strangers, without_effect,
+    ADMINISTRATORS_FILE, Administrator, Hours, Kind, Offered, PROTOCOLS, Power, Powers, Protocol,
+    Settings, Strangers, without_effect,
 };
 use vde_programs::Entry;
-use vde_toolkit::{Element, Setting, Tone};
+use vde_status::{Decision, Permission};
+use vde_toolkit::{Element, Offer, Offers, Setting, Tone};
 
 use crate::{
     Message, SettingsApp,
     faces::Faces,
+    pages::permitting::{Asked, Permitting},
     sheet::{Change, Row, Sheet},
     words,
 };
+
+const SCREEN: &str = "screen";
 
 #[derive(Debug, PartialEq, Eq)]
 struct Choosable {
@@ -115,8 +119,12 @@ fn told(text: impl Into<String>) -> Element<Message> {
 }
 
 fn allowed_or_not(may: bool, says: impl Fn(bool) -> Change) -> Setting<Message> {
+    said_or_not(Some(may), says)
+}
+
+fn said_or_not(may: Option<bool>, says: impl Fn(bool) -> Change) -> Setting<Message> {
     Setting::Choice {
-        chosen: Some(usize::from(!may)),
+        chosen: may.map(|may| usize::from(!may)),
         options: vec![
             (words::security_allowed().to_owned(), says(true).into()),
             (words::security_not_allowed().to_owned(), says(false).into()),
@@ -124,13 +132,12 @@ fn allowed_or_not(may: bool, says: impl Fn(bool) -> Change) -> Setting<Message> 
     }
 }
 
-fn what_each_may(
-    sheet: &mut Sheet,
-    administrator: &Administrator,
-    programs: &[Entry],
-    faces: &Faces,
-) -> Vec<Row> {
-    let powers = sheet.now(|settings| &mut settings.powers);
+fn used(of: &Permitting, program: &str, permission: &str, hours: Hours) -> String {
+    of.last_used(program, permission, hours)
+        .map_or_else(String::new, |used| format!(" \u{b7} {used}"))
+}
+
+fn what_others_may(unknown: Strangers) -> Row {
     let says_of_others = |unknown: Strangers| {
         Change::by(move |settings: &mut Settings| settings.powers.unknown = unknown)
     };
@@ -139,7 +146,7 @@ fn what_each_may(
         (words::security_ask_me(), Strangers::Asked),
         (words::security_not_allowed(), Strangers::Refused),
     ];
-    let about = match powers.unknown {
+    let about = match unknown {
         Strangers::Allowed => words::security_other_programs_allowed(),
         Strangers::Asked => words::security_other_programs_asked(),
         Strangers::Refused => words::security_other_programs_refused(),
@@ -149,50 +156,154 @@ fn what_each_may(
         words::security_other_programs(),
         about,
         Setting::Choice {
-            chosen: choices
-                .iter()
-                .position(|(_, unknown)| *unknown == powers.unknown),
+            chosen: choices.iter().position(|(_, choice)| *choice == unknown),
             options: choices
                 .iter()
-                .map(|&(name, unknown)| (name.to_owned(), says_of_others(unknown).into()))
+                .map(|&(name, choice)| (name.to_owned(), says_of_others(choice).into()))
                 .collect(),
         },
-        (powers.unknown != Strangers::Refused).then(|| says_of_others(Strangers::Refused).into()),
+        (unknown != Strangers::Refused).then(|| says_of_others(Strangers::Refused).into()),
     );
-    let others = Row::of(words::security_other_programs(), about, others);
-    let named = powers.programs.into_iter().flat_map(|(program, said)| {
-        let (entry, name) = vde_programs::kept_by(programs, &program);
-        let name = name.unwrap_or_else(|| program.clone());
 
-        said.into_iter()
-            .map(|(power, may)| {
-                let is_forbidden = administrator.forbids(power);
-                let about = format!("{} \u{b7} {program}", power.name());
+    Row::of(words::security_other_programs(), about, others)
+}
 
-                let about = if is_forbidden {
-                    format!("{} \u{b7} {about}", words::security_set_by_admin())
-                } else {
-                    about
-                };
-                let control = if is_forbidden {
-                    Setting::Told(words::security_not_allowed().to_owned())
-                } else {
-                    allowed_or_not(may, |may| saying_of(&program, power, Some(may)))
-                };
+fn choosing(permitting: &Permitting, faces: &Faces) -> Row {
+    let all = permitting
+        .programs
+        .iter()
+        .map(|program| Offer {
+            text: program.entry.name.clone(),
+            picture: faces.of(Some(&program.entry)),
+            means: Message::Permitting(Asked::Choose(program.key.clone())),
+        })
+        .collect();
+    let chosen = permitting
+        .programs
+        .iter()
+        .position(|program| Some(&program.key) == permitting.chosen.as_ref());
+    let about = permitting
+        .chosen
+        .as_deref()
+        .unwrap_or_else(|| words::security_another_program_about());
 
-                let element = Element::setting(
-                    &name,
-                    &about,
-                    control,
-                    Some(saying_of(&program, power, None).into()),
-                );
+    let element = Element::setting(
+        words::security_another_program(),
+        about,
+        Setting::Offers(Offers {
+            all,
+            chosen,
+            unless_chosen: words::security_choose().to_owned(),
+        }),
+        None,
+    );
 
-                Row::of(&name, &about, faces.beside(entry, element))
-            })
-            .collect::<Vec<_>>()
-    });
+    Row::of(words::security_another_program(), about, element)
+}
 
-    std::iter::once(others).chain(named).collect()
+fn of_the_chosen(
+    powers: &Powers,
+    captures: &BTreeMap<String, bool>,
+    administrator: &Administrator,
+    permitting: &Permitting,
+    hours: Hours,
+) -> Vec<Row> {
+    let Some(chosen) = permitting.chosen() else {
+        return Vec::new();
+    };
+    let program = chosen.key.as_str();
+    let name = chosen.entry.name.as_str();
+
+    let may_see = captures.get(program).copied();
+    let about = format!("{name}{}", used(permitting, program, SCREEN, hours));
+
+    let sees = Element::setting(
+        words::security_see_the_screen(),
+        &about,
+        said_or_not(may_see, |may| saying_of_the_screen(program, Some(may))),
+        may_see
+            .is_some()
+            .then(|| saying_of_the_screen(program, None).into()),
+    );
+    let sees = Row::of(words::security_see_the_screen(), &about, sees);
+
+    let each = Power::ALL
+        .into_iter()
+        .filter(|power| !administrator.forbids(*power))
+        .map(|power| {
+            let said = powers.said_of(program, power);
+            let about = format!("{name}{}", used(permitting, program, power.key(), hours));
+
+            let element = Element::setting(
+                power.name(),
+                &about,
+                said_or_not(said, |may| saying_of(program, power, Some(may))),
+                said.is_some()
+                    .then(|| saying_of(program, power, None).into()),
+            );
+
+            Row::of(power.name(), &about, element)
+        });
+
+    std::iter::once(sees).chain(each).collect()
+}
+
+fn what_each_may(
+    sheet: &mut Sheet,
+    administrator: &Administrator,
+    programs: &[Entry],
+    faces: &Faces,
+    permitting: &Permitting,
+) -> Vec<Row> {
+    let powers = sheet.now(|settings| &mut settings.powers);
+    let captures = sheet.now(|settings| &mut settings.captures.programs);
+    let hours = sheet.now(|settings| &mut settings.time.hours);
+    let chosen = permitting.chosen().map(|chosen| chosen.key.clone());
+    let first = [what_others_may(powers.unknown), choosing(permitting, faces)];
+
+    let of_the_chosen = of_the_chosen(&powers, &captures, administrator, permitting, hours);
+    let named = powers
+        .programs
+        .into_iter()
+        .filter(|(program, _)| Some(program) != chosen.as_ref())
+        .flat_map(|(program, said)| {
+            let (entry, name) = vde_programs::kept_by(programs, &program);
+            let name = name.unwrap_or_else(|| program.clone());
+
+            said.into_iter()
+                .map(|(power, may)| {
+                    let is_forbidden = administrator.forbids(power);
+                    let last = used(permitting, &program, power.key(), hours);
+                    let about = format!("{} \u{b7} {program}{last}", power.name());
+
+                    let about = if is_forbidden {
+                        format!("{} \u{b7} {about}", words::security_set_by_admin())
+                    } else {
+                        about
+                    };
+                    let control = if is_forbidden {
+                        Setting::Told(words::security_not_allowed().to_owned())
+                    } else {
+                        allowed_or_not(may, |may| saying_of(&program, power, Some(may)))
+                    };
+
+                    let element = Element::setting(
+                        &name,
+                        &about,
+                        control,
+                        Some(saying_of(&program, power, None).into()),
+                    );
+
+                    Row::of(&name, &about, faces.beside(entry, element))
+                })
+                .collect::<Vec<_>>()
+        });
+
+    first
+        .into_iter()
+        .chain(of_the_chosen)
+        .chain(named)
+        .collect()
 }
 
 fn saying_of(program: &str, power: Power, may: Option<bool>) -> Change {
@@ -202,6 +313,113 @@ fn saying_of(program: &str, power: Power, may: Option<bool>) -> Change {
         Some(may) => settings.powers.say(&program, power, may),
         None => settings.powers.forget(&program, power),
     })
+}
+
+fn saying_of_the_screen(program: &str, may: Option<bool>) -> Change {
+    let program = program.to_owned();
+
+    Change::by(move |settings: &mut Settings| match may {
+        Some(may) => {
+            settings.captures.programs.insert(program.clone(), may);
+        }
+
+        None => {
+            settings.captures.programs.remove(&program);
+        }
+    })
+}
+
+const fn name_of(permission: Permission) -> fn() -> &'static str {
+    match permission {
+        Permission::Camera => words::security_camera,
+        Permission::Microphone => words::security_microphone,
+        Permission::Location => words::security_location,
+    }
+}
+
+fn deciding(permission: Permission, app: &str, allowed: Option<bool>) -> Message {
+    Message::Permitting(Asked::Decide(Decision {
+        permission,
+        app: app.to_owned(),
+        allowed,
+    }))
+}
+
+fn decided_row(
+    name: &str,
+    about: &str,
+    permission: Permission,
+    app: &str,
+    is: Option<bool>,
+) -> Row {
+    let element = Element::setting(
+        name,
+        about,
+        Setting::Choice {
+            chosen: is.map(|allowed| usize::from(!allowed)),
+            options: vec![
+                (
+                    words::security_allowed().to_owned(),
+                    deciding(permission, app, Some(true)),
+                ),
+                (
+                    words::security_not_allowed().to_owned(),
+                    deciding(permission, app, Some(false)),
+                ),
+            ],
+        },
+        is.is_some().then(|| deciding(permission, app, None)),
+    );
+
+    Row::of(name, about, element)
+}
+
+fn through_the_portal(permitting: &Permitting, faces: &Faces) -> Vec<Row> {
+    let Some(decided) = &permitting.decided else {
+        return Vec::new();
+    };
+    let chosen = permitting.chosen();
+
+    let of_the_chosen = chosen.into_iter().flat_map(|chosen| {
+        Permission::ALL.map(|permission| {
+            let app = chosen.app();
+            let is = permitting.is_allowed(permission, app);
+
+            decided_row(
+                name_of(permission)(),
+                &chosen.entry.name,
+                permission,
+                app,
+                is,
+            )
+        })
+    });
+    let others = decided
+        .iter()
+        .filter(|decided| chosen.is_none_or(|chosen| chosen.app() != decided.app))
+        .map(|decided| {
+            let known = permitting
+                .programs
+                .iter()
+                .find(|program| program.app() == decided.app);
+            let name = match known {
+                Some(program) => program.entry.name.as_str(),
+                None if decided.app.is_empty() => words::security_without_a_sandbox(),
+                None => decided.app.as_str(),
+            };
+            let mut row = decided_row(
+                name,
+                name_of(decided.permission)(),
+                decided.permission,
+                &decided.app,
+                Some(decided.is_allowed),
+            );
+
+            row.element = faces.beside(known.map(|program| &program.entry), row.element);
+            row
+        });
+
+    of_the_chosen.chain(others).collect()
 }
 
 fn who_may_see(sheet: &mut Sheet, programs: &[Entry], faces: &Faces) -> Vec<Row> {
@@ -281,10 +499,17 @@ pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {
         &app.administrator,
         &app.shortcuts.programs,
         &app.faces,
+        &app.permitting,
     );
 }
 
-fn fill_with(sheet: &mut Sheet, administrator: &Administrator, programs: &[Entry], faces: &Faces) {
+fn fill_with(
+    sheet: &mut Sheet,
+    administrator: &Administrator,
+    programs: &[Entry],
+    faces: &Faces,
+    permitting: &Permitting,
+) {
     let person = sheet.now(|settings| &mut settings.protocols);
     let without: Vec<&str> = without_effect(&person)
         .map(|(interface, _)| interface)
@@ -318,9 +543,20 @@ fn fill_with(sheet: &mut Sheet, administrator: &Administrator, programs: &[Entry
         sheet.group(words::security_controlling(), who_may_control);
     }
 
-    let what_each_may = what_each_may(sheet, administrator, programs, faces);
+    let what_each_may = what_each_may(sheet, administrator, programs, faces, permitting);
 
     sheet.group(words::security_what_each_may(), what_each_may);
+
+    let through_the_portal = through_the_portal(permitting, faces);
+
+    if !through_the_portal.is_empty() {
+        sheet.free(
+            words::security_through_the_portal(),
+            told(words::security_through_the_portal_about()),
+        );
+        sheet.group("", through_the_portal);
+    }
+
     sheet.group(
         words::security_powers(),
         rows(Kind::Power, &person, administrator),
@@ -344,14 +580,17 @@ mod tests {
     use vde_config::{
         Administrator, Kind, Offered, PROTOCOLS, Power, Protocol, Settings, Strangers,
     };
+    use vde_programs::{Entry, Group};
+    use vde_status::{Decided, Permission};
     use vde_toolkit::{Element, Setting};
 
     use super::{
-        Choosable, Faces, choosable, fill_with, saying, saying_of, what_each_may, who_may_control,
-        who_may_see,
+        Choosable, Faces, Permitting, choosable, fill_with, saying, saying_of,
+        saying_of_the_screen, through_the_portal, what_each_may, who_may_control, who_may_see,
     };
     use crate::{
         Message,
+        pages::permitting::Nameable,
         sheet::{Body, Sheet},
     };
 
@@ -503,8 +742,15 @@ mod tests {
             &ruled(LAYERS, Offered::Nobody),
             &[],
             &Faces::default(),
+            &Permitting::default(),
         );
-        fill_with(&mut mistrusted, &broken(), &[], &Faces::default());
+        fill_with(
+            &mut mistrusted,
+            &broken(),
+            &[],
+            &Faces::default(),
+            &Permitting::default(),
+        );
 
         assert!(said(&decided).contains(NO_WALL));
         assert!(said(&decided).contains(FROM_NOW_ON));
@@ -526,7 +772,13 @@ mod tests {
     fn powers_come_first_and_what_cannot_be_done_without_is_not_listed() {
         let mut sheet = Sheet::of(&Settings::default());
 
-        fill_with(&mut sheet, &Administrator::Silent, &[], &Faces::default());
+        fill_with(
+            &mut sheet,
+            &Administrator::Silent,
+            &[],
+            &Faces::default(),
+            &Permitting::default(),
+        );
 
         let listed: Vec<_> = sheet
             .groups
@@ -575,6 +827,79 @@ mod tests {
         assert!(rows[1].is_about(&["films".to_owned()]));
     }
 
+    fn mail_chosen() -> Permitting {
+        let entry = Entry {
+            id: "org.example.Mail".to_owned(),
+            name: "Mail".to_owned(),
+            about: String::new(),
+            kind: vde_programs::Kind::Other,
+            group: Group::default(),
+            icon: None,
+            window: None,
+            command: "mail".to_owned(),
+            folder: None,
+            needs: None,
+            is_in_a_terminal: false,
+            opens: Vec::new(),
+            actions: Vec::new(),
+        };
+
+        let mut permitting = Permitting::default();
+
+        permitting.programs = vec![Nameable {
+            key: "/usr/bin/mail".to_owned(),
+            entry,
+        }];
+        permitting.chosen = Some("/usr/bin/mail".to_owned());
+        permitting.decided = Some(vec![Decided {
+            permission: Permission::Camera,
+            app: "org.example.Talk".to_owned(),
+            is_allowed: false,
+        }]);
+        permitting
+    }
+
+    #[test]
+    fn a_program_chosen_is_given_or_refused_each_permission_before_it_asks() {
+        let settings = Settings::default();
+
+        let rows = what_each_may(
+            &mut Sheet::of(&settings),
+            &Administrator::Silent,
+            &[],
+            &Faces::default(),
+            &mail_chosen(),
+        );
+
+        assert_eq!(rows.len(), 2 + 1 + Power::ALL.len());
+        assert!(rows[2].is_about(&["see the screen".to_owned()]));
+        assert!(
+            rows[3..]
+                .iter()
+                .all(|row| row.is_about(&["mail".to_owned()]))
+        );
+
+        let mut said = Settings::default();
+
+        saying_of_the_screen("/usr/bin/mail", Some(false)).make(&mut said);
+
+        assert_eq!(said.captures.programs.get("/usr/bin/mail"), Some(&false));
+
+        saying_of_the_screen("/usr/bin/mail", None).make(&mut said);
+
+        assert_eq!(said, Settings::default());
+    }
+
+    #[test]
+    fn what_the_portal_keeps_is_shown_beside_what_may_be_said_of_the_chosen_one() {
+        let rows = through_the_portal(&mail_chosen(), &Faces::default());
+
+        assert_eq!(rows.len(), Permission::ALL.len() + 1);
+        assert!(rows[0].is_about(&["camera".to_owned(), "mail".to_owned()]));
+        assert!(rows[3].is_about(&["org.example.talk".to_owned()]));
+        assert!(through_the_portal(&Permitting::default(), &Faces::default()).is_empty());
+    }
+
     #[test]
     fn a_program_that_may_control_unasked_is_shown_and_none_is_listed_without_one() {
         const HELPER: &str = "org.example.Helper";
@@ -605,6 +930,7 @@ mod tests {
             &Administrator::Silent,
             &[],
             &Faces::default(),
+            &Permitting::default(),
         );
 
         assert!(matches!(
@@ -631,13 +957,14 @@ mod tests {
             &ruled("ext_workspace_manager_v1", Offered::Nobody),
             &[],
             &Faces::default(),
+            &Permitting::default(),
         );
 
-        assert_eq!(rows.len(), 3);
-        assert!(rows[1].is_about(&["set by".to_owned()]));
-        assert!(!rows[2].is_about(&["set by".to_owned()]));
-        assert!(rows[1].is_about(&["bar".to_owned(), "desktops".to_owned()]));
-        assert!(rows[2].is_about(&["bar".to_owned(), "lie over".to_owned()]));
+        assert_eq!(rows.len(), 4);
+        assert!(rows[2].is_about(&["set by".to_owned()]));
+        assert!(!rows[3].is_about(&["set by".to_owned()]));
+        assert!(rows[2].is_about(&["bar".to_owned(), "desktops".to_owned()]));
+        assert!(rows[3].is_about(&["bar".to_owned(), "lie over".to_owned()]));
 
         saying_of(BAR, Power::Overlay, None).make(&mut settings);
         saying_of(BAR, Power::Desktops, None).make(&mut settings);

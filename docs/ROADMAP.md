@@ -45,8 +45,10 @@ the settings say so. For one in a sandbox it is a wall.
 - [S] A pass for one capture: the part that starts `vde-shot` or `vde-cast` has the compositor let it in for the screen or the window that was chosen, once, instead of
   every helper of a part seeing everything.
 - [S] Who chose to be asked: typing, an input method and a lock held until the answer too, so that the first try counts (`shell/wanting.rs`).
-- [M] Settings: a program chosen and given or refused a permission before it asks, and when each last used one. The permissions that `xdg-desktop-portal` keeps in its
-  `PermissionStore`, such as the camera, the microphone and the place, are among them.
+- [S] When a program last used the camera, the microphone or the location, under Security. `xdg-desktop-portal` tells of no use, and keeps the time of the
+  last place as time since the start, which means nothing after the next one. What PipeWire says of who records may tell it for the first two.
+- [S] A program chosen under Security whose desktop file starts a script that hands on in another way than `exec` of a whole path is named as the script, and so
+  what is said of it does not hold; it is then listed again under its own name once it asks.
 - [S] `vde-shot`: the window that marks a picture, opened from the notice, is no child of a part any more and counts as an ordinary program, so it cannot copy where the clipboard at
   any time is offered to nobody.
 - [S] A program that sends requests without a pause holds the compositor for as long as it does, since `wayland-backend` hears one program out before the next. Each
