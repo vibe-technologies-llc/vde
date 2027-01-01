@@ -180,6 +180,7 @@ command-show-list = عرض قائمة
 command-larger = أكبر
 command-smaller = أصغر
 command-usual-size = الحجم المعتاد
+command-complete-path = إكمال المسار
 command-stop-typing = إيقاف الكتابة
 command-choose-nothing = إلغاء التحديد
 

@@ -25,13 +25,13 @@ use vde_work::{Clash, Entry, Error as WorkError, checked_name, name_of, spelled}
 use crate::{
     admin::Asking,
     beside::Siding,
-    choosing,
+    choosing, completing,
     counts::Counts,
     doing::{Deed, Running},
     files::{Arranging, Files, Message},
     finding::{Scope, chosen_one, lies_in},
     menus::{self, Around, DETAILS, Menu, SORTED},
-    pictures::{Pictures, Wanted},
+    pictures::{FINER, Pictures, Wanted},
     places::{Place, Places},
     plugged::{self, Plug},
     previews::Source,
@@ -54,7 +54,6 @@ pub const TROUBLES: &str = "troubles";
 pub const PACKING: &str = "packing";
 pub const LOCKED: &str = "locked";
 
-const FINER: u32 = 2;
 const FOLDER_WIDE: f32 = 220.0;
 const BESIDE: f32 = 10.0;
 const ABOVE: f32 = 8.0;
@@ -89,6 +88,9 @@ pub fn of(files: &Files) -> Element<Message> {
 
     let is_admin = files.admin.helper().is_some();
     let mut head = vec![toolbar(files)];
+
+    head.extend(completing::shown(files));
+
     let searched = files.shown().sought.as_ref();
 
     head.extend(
@@ -319,28 +321,28 @@ fn toolbar(files: &Files) -> Element<Message> {
         None,
     );
 
-    Element::row(vec![
+    let beside = files.chooser.is_none().then(|| {
+        Element::icon(Icon::Halves, Some(Message::Side(Siding::Turn))).told(
+            match files.the_other() {
+                Some(_) => words::side_close(),
+                None => words::side_open(),
+            },
+        )
+    });
+
+    let parts = [
         step(Icon::Back, Step::Back, words::toolbar_back()),
         step(Icon::Arrow, Step::Forward, words::toolbar_forward()),
         Element::icon(Icon::Above, above).told(words::toolbar_folder_above()),
         path,
         Element::icon(seeking.0, Some(seeking.1)).told(seeking.2),
         shown_as,
-        Element::icon(
-            Icon::Halves,
-            files
-                .chooser
-                .is_none()
-                .then_some(Message::Side(Siding::Turn)),
-        )
-        .told(match files.the_other() {
-            Some(_) => words::side_close(),
-            None => words::side_open(),
-        }),
-        Element::icon(Icon::Sliders, None)
-            .told(words::menu_how_shown())
-            .raises(ARRANGING),
-    ])
+    ];
+    let arranging = Element::icon(Icon::Sliders, None)
+        .told(words::menu_how_shown())
+        .raises(ARRANGING);
+
+    Element::row(parts.into_iter().chain(beside).chain([arranging]).collect())
 }
 
 fn scope_of(chosen: Scope) -> Element<Message> {
@@ -433,7 +435,10 @@ fn places(files: &Files) -> Element<Message> {
     let groups = [
         (
             words::group_places(),
-            own.iter().map(|place| of_a_place(place, false)).collect(),
+            own.iter()
+                .filter(|place| files.chooser.is_none() || place.sign != Icon::Trash)
+                .map(|place| of_a_place(place, false))
+                .collect(),
         ),
         (
             words::group_favourites(),
@@ -510,7 +515,7 @@ fn is_a_part_of_the_computer(files: &Files) -> bool {
 
 fn this_computer(files: &Files) -> Element<Message> {
     let root = PathBuf::from(plugged::THIS_COMPUTER);
-    let (full, into) = (files.plugged.full.get(&root).copied(), root.clone());
+    let (full, into) = (how_full(files, &root), root.clone());
     let held = Message::OpenWhileCarrying(root.clone());
 
     Element::Spot(Spot {
@@ -521,6 +526,15 @@ fn this_computer(files: &Files) -> Element<Message> {
     })
     .takes(move |paths| Message::Do(Deed::Drop(paths, into.clone())))
     .opens_when_held(held)
+}
+
+fn how_full(files: &Files, at: &Path) -> Option<f32> {
+    files
+        .plugged
+        .full
+        .get(at)
+        .copied()
+        .filter(|_| files.chooser.is_none())
 }
 
 fn drive_of(files: &Files, drive: &Drive) -> Element<Message> {
@@ -534,7 +548,7 @@ fn drive_of(files: &Files, drive: &Drive) -> Element<Message> {
         } else {
             Tone::Faint
         },
-        full: at.and_then(|at| files.plugged.full.get(at)).copied(),
+        full: at.and_then(|at| how_full(files, at)),
         is_chosen: at.is_some_and(|at| files.shown().path().starts_with(at)),
         end: can_be_let_go.then(|| (Icon::Eject, Message::Plug(Plug::LetGo(drive.clone())))),
         menu: Some(Rc::new(move || menus::of_a_drive(&of_the_menu))),
@@ -1207,7 +1221,7 @@ pub fn picture_of_a_folder(files: &Files, path: &Path) -> Option<Picture> {
     icon(&files.pictures, own, SIDE)
 }
 
-fn icon(pictures: &Pictures, name: &str, side: u32) -> Option<Picture> {
+pub fn icon(pictures: &Pictures, name: &str, side: u32) -> Option<Picture> {
     pictures.of(Wanted::Icon {
         name: name.to_owned(),
         side: side * FINER,
@@ -1215,6 +1229,8 @@ fn icon(pictures: &Pictures, name: &str, side: u32) -> Option<Picture> {
 }
 
 fn told_below(files: &Files) -> Element<Message> {
+    const BESIDE_WHAT_IS_TOLD: f32 = 7.0;
+
     let seen = files.shown();
     let whole = seen.listing.order.len();
     let chosen: Vec<&Entry> = seen.listing.chosen_entries().collect();
@@ -1279,7 +1295,7 @@ fn told_below(files: &Files) -> Element<Message> {
         ));
     }
 
-    Element::row(parts)
+    Element::around(BESIDE_WHAT_IS_TOLD, 0.0, Element::row(parts))
 }
 
 fn going(running: &Running) -> Option<Element<Message>> {

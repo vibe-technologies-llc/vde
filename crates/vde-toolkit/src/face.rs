@@ -1275,6 +1275,8 @@ impl<A: App> Face<A> {
         let settings = self.app.settings_tab();
 
         let has_the_settings = is_a_book || settings != SettingsTab::Closed;
+        let told = self.extent.chrome_look();
+        let stands_alone = self.app.parent().is_none();
 
         ChromeLook {
             has_the_settings,
@@ -1292,7 +1294,9 @@ impl<A: App> Face<A> {
                 .map(|button| titlebar::slots_of(button, &self.measure))
                 .sum(),
             hides_the_tabs: self.app.hides_the_tabs() && !has_the_settings,
-            ..self.extent.chrome_look()
+            can_minimize: told.can_minimize && stands_alone,
+            can_maximize: told.can_maximize && stands_alone,
+            ..told
         }
     }
 

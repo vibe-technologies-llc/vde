@@ -172,6 +172,7 @@ command-show-list = Liste zeigen
 command-larger = Größer
 command-smaller = Kleiner
 command-usual-size = Übliche Größe
+command-complete-path = Pfad vervollständigen
 command-stop-typing = Eingabe beenden
 command-choose-nothing = Nichts auswählen
 

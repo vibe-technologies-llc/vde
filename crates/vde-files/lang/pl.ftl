@@ -174,6 +174,7 @@ command-show-list = Pokaż listę
 command-larger = Większe
 command-smaller = Mniejsze
 command-usual-size = Zwykły rozmiar
+command-complete-path = Uzupełnij ścieżkę
 command-stop-typing = Przestań pisać
 command-choose-nothing = Nie wybieraj nic
 

@@ -29,6 +29,7 @@ use crate::{
     admin::{Admin, Asking, Pending},
     beside::{Beside, Siding},
     choosing::{self, Choice, Chooser},
+    completing::Below,
     counts::{Count, Counted, Counts},
     doing::{Deed, Doing, Naming},
     drive,
@@ -96,6 +97,8 @@ pub enum Message {
     MakeItUsual(bool),
     Arrange(Arranging),
     TypeAPath,
+    CompleteThePath,
+    KnownBelow(Arc<Below>),
     Typed(String),
     GoToWhatIsTyped,
     Seek(String),
@@ -150,6 +153,7 @@ pub struct Files {
     pub counts: Rc<Counts>,
     pub places: Rc<Places>,
     pub typed: Option<String>,
+    pub below: Arc<Below>,
     pub opening: Opening,
     pub doing: Doing,
     pub plugged: Plugged,
@@ -211,6 +215,7 @@ impl Files {
             counts: Rc::default(),
             places: Rc::default(),
             typed: None,
+            below: Arc::default(),
             opening: Opening::default(),
             doing: Doing::default(),
             plugged: Plugged::default(),
@@ -914,7 +919,12 @@ impl Files {
             None => {}
         }
 
+        self.go(self.path_meant_by(typed), desk);
+    }
+
+    pub fn path_meant_by(&self, typed: &str) -> PathBuf {
         let home = env::home_dir().unwrap_or_default();
+
         let path = if let Some(path) = vde_core::path_of(typed) {
             path
         } else if typed == "~" {
@@ -925,7 +935,7 @@ impl Files {
             self.shown().path().join(typed)
         };
 
-        self.go(tidied(&path), desk);
+        tidied(&path)
     }
 
     fn seek(&mut self, sought: Option<String>, desk: &Desk<Message>) {
@@ -1242,6 +1252,8 @@ impl App for Files {
     }
 
     fn settled(&mut self, settings: &Settings, desk: &mut Desk<Message>) {
+        const MOST_IN_A_DIALOG: u32 = 20;
+
         self.pictures.dress(Dress {
             theme: settings.icons.theme.clone(),
             folders: settings.folders(),
@@ -1258,6 +1270,10 @@ impl App for Files {
 
             self.in_the_settings = settings.files.clone();
             self.by = settings.files.clone();
+
+            if self.chooser.is_some() {
+                self.by.row_size = self.by.row_size.min(MOST_IN_A_DIALOG);
+            }
 
             if before != Sorting::of(&self.by)
                 || shown != (self.by.puts_folders_first, self.by.shows_hidden)
@@ -1408,7 +1424,9 @@ impl App for Files {
             Message::OpenSpace(folder) => open_space(folder, desk),
             Message::MakeItUsual(is_usual) => self.opening.is_usual = is_usual,
             Message::Arrange(arranging) => self.arrange(arranging, desk),
-            Message::Typed(typed) => self.typed = Some(typed),
+            Message::Typed(typed) => self.type_a_path(typed, desk),
+            Message::CompleteThePath => self.complete_what_is_typed(desk),
+            Message::KnownBelow(below) => self.learn_what_lies_below(below),
             Message::GoToWhatIsTyped => self.go_to_what_is_typed(desk),
             Message::Seek(sought) => self.seek(Some(sought), desk),
             Message::Found(tab, number, found) => self.take_what_was_found(tab, number, &found),
@@ -1637,6 +1655,17 @@ impl App for Files {
                     Message::StopTyping,
                 )
                 .on(plain(Key::Escape)),
+            );
+        }
+
+        if !self.could_be_meant().is_empty() {
+            commands.push(
+                Command::new(
+                    Icon::Folder,
+                    words::command_complete_path(),
+                    Message::CompleteThePath,
+                )
+                .on(plain(Key::Tab)),
             );
         }
 

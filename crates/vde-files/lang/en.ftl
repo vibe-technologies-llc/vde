@@ -172,6 +172,7 @@ command-show-list = Show a list
 command-larger = Larger
 command-smaller = Smaller
 command-usual-size = The usual size
+command-complete-path = Complete the path
 command-stop-typing = Stop typing
 command-choose-nothing = Choose nothing
 

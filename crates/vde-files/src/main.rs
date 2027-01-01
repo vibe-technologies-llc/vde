@@ -4,8 +4,11 @@ mod behind;
 mod beside;
 mod checksum;
 mod choosing;
+mod completing;
 mod counts;
 mod doing;
+#[cfg(test)]
+mod drawn;
 mod drive;
 mod error;
 mod facts;
