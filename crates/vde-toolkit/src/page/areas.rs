@@ -1,14 +1,23 @@
 use vde_core::Rgb;
 use vde_widgets::{Coming, Entrance, Measure, Rect, Wear, mixed};
 
-use super::{Pen, RADIUS, named, tall, wide};
+use super::{LiesOn, Pen, RADIUS, named, tall, wide};
 use crate::element::{Area, Element, Ground, Ruled, Way, Wide};
 
 const CARD: f32 = 10.0;
 const BUTTON: f32 = 7.0;
 const WELL: f32 = 8.0;
 const INSIDE_A_ROW: f32 = 3.0;
+const TOWARDS_THE_TEXT: f32 = 0.06;
 const EDGE_OF_WHAT_IS_WRITTEN: f32 = 3.0;
+
+pub fn ground_of_what_is_opened(wear: &Wear) -> Rgb {
+    mixed(wear.raised, wear.text, TOWARDS_THE_TEXT)
+}
+
+pub fn ground_of_a_button_on_what_is_opened(wear: &Wear) -> Rgb {
+    mixed(wear.ground, wear.text, 0.24)
+}
 
 fn ground_of(ground: Ground, wear: &Wear, behind: Rgb) -> Rgb {
     match ground {
@@ -17,6 +26,8 @@ fn ground_of(ground: Ground, wear: &Wear, behind: Rgb) -> Rgb {
         Ground::Button => {
             if behind == wear.raised {
                 wear.lifted
+            } else if behind == ground_of_what_is_opened(wear) {
+                ground_of_a_button_on_what_is_opened(wear)
             } else {
                 wear.raised
             }
@@ -24,6 +35,7 @@ fn ground_of(ground: Ground, wear: &Wear, behind: Rgb) -> Rgb {
 
         Ground::Bar | Ground::Foot => wear.bar,
         Ground::Card | Ground::Strip => wear.raised,
+        Ground::Opened => ground_of_what_is_opened(wear),
         Ground::Well => wear.ground,
         Ground::Warning => mixed(wear.ground, wear.warning, 0.13),
         Ground::Ruled(Ruled::Page) => wear.ground,
@@ -63,7 +75,7 @@ impl<M: Clone> Pen<'_, '_, M> {
             Ground::Clear => RADIUS + 1.0,
             Ground::Bar | Ground::Foot | Ground::Ruled(_) => 0.0,
             Ground::Card | Ground::Strip => CARD,
-            Ground::Well | Ground::Warning => WELL,
+            Ground::Opened | Ground::Well | Ground::Warning => WELL,
             Ground::Button => BUTTON,
         });
 
@@ -178,8 +190,16 @@ impl<M: Clone> Pen<'_, '_, M> {
             inner,
         );
         let outer = std::mem::replace(&mut self.behind, behind);
+        let lay_on = self.lies_on;
 
+        self.lies_on = match area.ground {
+            Ground::Clear => lay_on,
+            Ground::Card => LiesOn::Card,
+            Ground::Opened => LiesOn::WhatIsOpened,
+            _ => LiesOn::Anything,
+        };
         self.draw(&area.inner, within, named((who, "within")));
+        self.lies_on = lay_on;
         self.behind = outer;
 
         if can_be_pressed {

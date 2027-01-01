@@ -142,30 +142,44 @@ pub fn blank<M>(icon: Icon, title: impl Into<String>, text: impl Into<String>) -
     .into()
 }
 
-pub fn fixed<M>(wide: f32, inner: Element<M>) -> Element<M> {
-    Element::at_most(wide, Element::row(vec![inner, Element::Spread]))
+pub fn icon_of_an_input(name: &str) -> Icon {
+    const KNOWN: [(&[&str], Icon); 4] = [
+        (&["webcam", "camera"], Icon::Camera),
+        (&["head", "ear", "buds", "hands-free"], Icon::Headphones),
+        (&["microphone"], Icon::Microphone),
+        (&["phone"], Icon::Phone),
+    ];
+
+    known_by_its_name(name, &KNOWN).unwrap_or(Icon::Microphone)
 }
 
 pub fn icon_of_a_device(name: &str) -> Icon {
     const KNOWN: [(&[&str], Icon); 3] = [
-        (&["head", "ear", "buds"], Icon::Headphones),
-        (&["hdmi", "displayport", "display", "monitor"], Icon::Screen),
+        (&["head", "ear", "buds", "hands-free"], Icon::Headphones),
+        (
+            &["hdmi", "displayport", "display", "monitor", "screen", "tv"],
+            Icon::Screen,
+        ),
         (&["phone"], Icon::Phone),
     ];
 
+    known_by_its_name(name, &KNOWN).unwrap_or(Icon::Speaker)
+}
+
+fn known_by_its_name(name: &str, known: &[(&[&str], Icon)]) -> Option<Icon> {
     let name = name.to_lowercase();
 
-    KNOWN
+    known
         .iter()
         .find(|(words, _)| words.iter().any(|word| name.contains(word)))
-        .map_or(Icon::Speaker, |(_, icon)| *icon)
+        .map(|(_, icon)| *icon)
 }
 
 #[cfg(test)]
 mod tests {
     use vde_toolkit::widgets::Icon;
 
-    use super::icon_of_a_device;
+    use super::{icon_of_a_device, icon_of_an_input};
 
     #[test]
     fn a_device_has_the_sign_of_what_it_is_called() {
@@ -175,6 +189,15 @@ mod tests {
             ("Built-in Audio Analog Stereo", Icon::Speaker),
         ] {
             assert_eq!(icon_of_a_device(name), icon, "{name}");
+        }
+
+        for (name, icon) in [
+            ("Conference microphone", Icon::Microphone),
+            ("HD Webcam", Icon::Camera),
+            ("Aurora headset", Icon::Headphones),
+            ("Microphone", Icon::Microphone),
+        ] {
+            assert_eq!(icon_of_an_input(name), icon, "{name}");
         }
     }
 }

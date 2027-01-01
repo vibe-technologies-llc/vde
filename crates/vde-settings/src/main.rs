@@ -37,11 +37,13 @@ use vde_core::{Chord, Key, Modifiers, Picture, Size};
 use vde_dates::Place;
 use vde_input::PluggedIn;
 use vde_programs::{Dress, SoundTheme, own_icons};
-use vde_status::{Battery, Fprint, Leaving, Light, PowerProfiles, Profiles, has_a_lid};
+use vde_status::{
+    Battery, Fprint, InUse, Leaving, Light, Peer, PowerProfiles, Profiles, has_a_lid,
+};
 use vde_theme::{Accent, Appearance, Theme};
 use vde_toolkit::{
     Alone, App, Aside, AskedAgain, Command, Desk, Dialog, Element, Frame, Heeded, Input, Item,
-    Leaf, Mixer, MixerPart, Resting, Spot, Started, Steer, Stroke, Text, Tone,
+    Leaf, Mixer, MixerPart, Post, Resting, Spot, Started, Steer, Stroke, Text, Tone,
     render::Fonts,
     widgets::{self, Measure, Rect},
 };
@@ -61,8 +63,9 @@ use crate::{
         connections::{Connection, Connections, Heard},
         date_and_time::{self, DateAndTime},
         defaults::{self, Defaults},
+        depth_of,
         fingers::{self, Fingers},
-        icon_of, keyboard,
+        head_of, icon_of, keyboard,
         networks::{self, Networks},
         panel::{self, Remembered},
         people::{self, People},
@@ -72,6 +75,7 @@ use crate::{
         screens::{Known, Screens},
         security_keys, sheet_of,
         shortcuts::{self, Shortcuts, Struck, Wanted},
+        sound::{Level, Levels, Side, to_measure},
         sound_quality::{self, Quality},
         system_security::{self, SystemSecurity},
         times::Moment,
@@ -119,6 +123,8 @@ pub struct SettingsApp {
     connections: Connections,
     networks: Networks,
     quality: Quality,
+    levels: Levels,
+    is_out_of_sight: bool,
     settings: Settings,
     administrator: Arc<Administrator>,
     choices: Choices,
@@ -180,10 +186,13 @@ pub enum Message {
     Kept(usize, std::result::Result<Box<Settings>, String>),
     Pack(String, Vec<Picture>),
     Network(network::Asked),
+    LeaveTheNetwork(Box<InUse>),
     Networks(networks::Asked),
     Bluetooth(bluetooth::Asked),
+    Headphones(Box<Peer>),
     Sound(sound::Asked),
     Quality(sound_quality::Asked),
+    Level(Side, Level),
     Heard(Heard),
     Beginning(beginning::Asked),
     Defaults(defaults::Asked),
@@ -467,6 +476,45 @@ impl SettingsApp {
         self.date_and_time
             .turn_to(page == Page::DateAndTime, &desk.post());
         self.connections.turn_to(connection_of(page), &desk.post());
+        self.measure_the_levels(&desk.post());
+    }
+
+    fn measure_the_levels(&mut self, post: &Post<Message>) {
+        let is_wanted = self.page == Page::Sound
+            && !self.is_out_of_sight
+            && !self.quality.is_deeper()
+            && self.connections.can_measure();
+        let wanted = if is_wanted {
+            to_measure(self.connections.sound())
+        } else {
+            [None, None]
+        };
+
+        self.levels.measure(wanted, post);
+    }
+
+    pub fn is_narrow(&self) -> bool {
+        const BESIDE_THE_PAGE: f32 = 72.0;
+        const USUAL_SIDEBAR: f32 = 236.0;
+        const NARROWER_THAN: f32 = 440.0;
+
+        let sidebar = self
+            .settings
+            .preferences
+            .sidebar
+            .map_or(USUAL_SIDEBAR, |wide| wide as f32);
+        let page = self.window_rules.room.0 - sidebar - BESIDE_THE_PAGE;
+        let size = self.settings.text.size.max(1.0) as f32;
+
+        self.window_rules.room.0 > 0.0 && page < NARROWER_THAN * size
+    }
+
+    fn goes_back(&self) -> Option<Message> {
+        match self.page {
+            Page::Network => self.networks.goes_back(self.connections.air()),
+            Page::Sound => self.quality.goes_back(),
+            _ => None,
+        }
     }
 
     fn look_at_what_is_guarded(&mut self, desk: &mut Desk<Message>) {
@@ -643,6 +691,14 @@ impl SettingsApp {
                 _ => group,
             })
             .map(Group::view);
+
+        if let Some((key, from)) = depth_of(self.page, self) {
+            let head = head_of(self.page, self);
+            let parts = vec![head, Element::column(groups.collect())];
+
+            return Element::turning(key, (from, 0.0), Element::stacked(parts));
+        }
+
         let mut parts = vec![large(self.page.name()).spoken(self.page.name())];
 
         if is_in_parts {
@@ -838,6 +894,13 @@ impl App for SettingsApp {
             return self.window_rules_hear(event, desk);
         }
 
+        if event.key == Key::Escape
+            && let Some(back) = self.goes_back()
+        {
+            self.update(back, desk);
+            return Heeded::Anew;
+        }
+
         let by = match event.key {
             Key::PageUp => -1,
             Key::PageDown => 1,
@@ -906,6 +969,11 @@ impl App for SettingsApp {
         }
     }
 
+    fn comes_into_sight(&mut self, is_in_sight: bool, desk: &mut Desk<Message>) {
+        self.is_out_of_sight = !is_in_sight;
+        self.measure_the_levels(&desk.post());
+    }
+
     fn settled(&mut self, settings: &Settings, desk: &mut Desk<Message>) {
         if self.on_their_way > 0 {
             self.has_missed_a_change = true;
@@ -921,8 +989,10 @@ impl App for SettingsApp {
     }
 
     fn is_fitted(&mut self, width: f32, height: f32) -> bool {
+        let was_narrow = self.is_narrow();
+
         self.window_rules.room = (width, height);
-        false
+        self.is_narrow() != was_narrow
     }
 
     fn leaf_opens_above(&self, leaf: &str) -> bool {
@@ -942,6 +1012,7 @@ impl App for SettingsApp {
 
         let from = (0.0, self.page_comes_from);
         let inner = Element::turning(self.page.id(), from, self.body());
+        let deeper = depth_of(self.page, self).map_or("", |(key, _)| key);
 
         Element::framed(Frame {
             aside: Some(Aside {
@@ -951,7 +1022,7 @@ impl App for SettingsApp {
             }),
             head: None,
             body: Element::scrolled(
-                self.page.name(),
+                format!("{}{deeper}", self.page.name()),
                 Element::around(ROOM.0, ROOM.1, Element::page(inner)),
             ),
             foot: window_rules::foot(self).filter(|_| self.page == Page::WindowRules),
@@ -1305,9 +1376,18 @@ impl App for SettingsApp {
                 if let Some(change) = self.quality.take(asked, &desk.post()) {
                     self.change(&change, desk);
                 }
+
+                self.measure_the_levels(&desk.post());
             }
 
-            Message::Heard(heard) => self.connections.hear(heard),
+            Message::Level(side, level) => self.levels.hear(side, level),
+            Message::LeaveTheNetwork(used) => Connections::leave_the_network(*used),
+            Message::Headphones(peer) => self.connections.connect_the_headphones(*peer),
+
+            Message::Heard(heard) => {
+                self.connections.hear(heard);
+                self.measure_the_levels(&desk.post());
+            }
         }
     }
 }
@@ -1345,7 +1425,7 @@ fn follow_the_notifiers_at(path: PathBuf, told: impl Fn(Notifiers) -> bool) {
     }
 }
 
-fn large(text: &str) -> Element<Message> {
+pub fn large(text: &str) -> Element<Message> {
     Element::Text(Text {
         text: text.to_owned(),
         size: widgets::Size::Large,

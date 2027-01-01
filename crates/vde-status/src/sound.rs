@@ -19,7 +19,7 @@ use pulseaudio::protocol::{
     read_ack_message, read_command_message, read_reply_message, write_command_message,
 };
 
-use crate::patience::Patience;
+use crate::{listening::LEVEL_METER, patience::Patience};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Of {
@@ -38,6 +38,7 @@ pub struct Way {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Card {
     pub index: u32,
+    pub id: String,
     pub name: String,
     pub ways: Vec<Way>,
 }
@@ -45,7 +46,11 @@ pub struct Card {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Device {
     pub index: u32,
+    pub id: String,
     pub name: String,
+    pub form: String,
+    pub card: Option<u32>,
+    pub wireless_at: Option<String>,
     pub share: f32,
     pub is_muted: bool,
     pub is_chosen: bool,
@@ -93,6 +98,7 @@ enum Asked {
     MuteOrNot(Of),
     MuteOrNotTheOutput,
     Choose(Of),
+    Move { player: u32, output: u32 },
     Lead(Of, String),
     Set(u32, String),
     Changed(u32),
@@ -156,6 +162,10 @@ impl Mixer {
 
     pub fn choose(&self, of: Of) {
         let _ = self.asks.send(Asked::Choose(of));
+    }
+
+    pub fn move_the_player(&self, player: u32, output: u32) {
+        let _ = self.asks.send(Asked::Move { player, output });
     }
 
     pub fn lead(&self, of: Of, way: String) {
@@ -255,6 +265,7 @@ impl Line {
             Asked::Put(of, share) => self.put(&known, of, share),
             Asked::MuteOrNot(of) => self.mute(&known, of, |is_muted| !is_muted),
             Asked::Choose(of) => self.choose(&known, of),
+            Asked::Move { player, output } => self.move_to(player, output),
             Asked::Lead(of, way) => self.lead(of, &way),
             Asked::Set(card, way) => self.set(card, &way),
 
@@ -338,11 +349,7 @@ impl Line {
                 heeded(self.told(&Command::SetDefaultSink(sink.name.clone())))?;
 
                 for player in &known.players {
-                    heeded(self.told(&Command::MoveSinkInput(MoveStreamParams {
-                        index: Some(player.index),
-                        device_index: Some(index),
-                        device_name: None,
-                    })))?;
+                    self.move_to(player.index, index)?;
                 }
 
                 Ok(())
@@ -358,6 +365,14 @@ impl Line {
 
             Of::Player(_) => Ok(()),
         }
+    }
+
+    fn move_to(&mut self, player: u32, output: u32) -> Result<(), ProtocolError> {
+        heeded(self.told(&Command::MoveSinkInput(MoveStreamParams {
+            index: Some(player),
+            device_index: Some(output),
+            device_name: None,
+        })))
     }
 
     fn lead(&mut self, of: Of, way: &str) -> Result<(), ProtocolError> {
@@ -439,7 +454,8 @@ impl Known {
     }
 
     fn listeners(&self) -> Vec<Listener> {
-        const OF_VOLUME_METERS: [&str; 3] = [
+        const OF_VOLUME_METERS: [&str; 4] = [
+            LEVEL_METER,
             "org.PulseAudio.pavucontrol",
             "org.kde.plasmawindowed",
             "org.gnome.VolumeControl",
@@ -509,7 +525,11 @@ impl From<&Known> for Sound {
                 .iter()
                 .map(|sink| Device {
                     index: sink.index,
+                    id: sink.name.to_string_lossy().into_owned(),
                     name: called(sink.description.as_ref(), &sink.name),
+                    form: form_of(&sink.props),
+                    card: sink.card_index,
+                    wireless_at: wireless_at(&sink.props),
                     share: share_of(&sink.cvolume),
                     is_muted: sink.muted,
                     is_chosen: Some(sink.index) == output,
@@ -520,7 +540,11 @@ impl From<&Known> for Sound {
                 .inputs()
                 .map(|source| Device {
                     index: source.index,
+                    id: source.name.to_string_lossy().into_owned(),
                     name: called(source.description.as_ref(), &source.name),
+                    form: form_of(&source.props),
+                    card: source.card_index,
+                    wireless_at: wireless_at(&source.props),
                     share: share_of(&source.cvolume),
                     is_muted: source.muted,
                     is_chosen: Some(source.index) == input,
@@ -646,6 +670,7 @@ fn ways_of(ports: &[PortInfo], taken: usize) -> Vec<Way> {
 fn card_of(card: &CardInfo) -> Card {
     Card {
         index: card.index,
+        id: card.name.to_string_lossy().into_owned(),
         name: said(&card.props, Prop::DeviceDescription)
             .unwrap_or_else(|| card.name.to_string_lossy().into_owned()),
         ways: card
@@ -688,6 +713,20 @@ fn text_of(bytes: &[u8]) -> Option<String> {
     let text = text.trim_end_matches('\0').trim();
 
     (!text.is_empty()).then(|| text.to_owned())
+}
+
+fn form_of(props: &Props) -> String {
+    const OF_PIPEWIRE: &CStr = c"device.form-factor";
+
+    said(props, Prop::DeviceFormFactor)
+        .or_else(|| text_of(props.get_bytes(OF_PIPEWIRE)?))
+        .unwrap_or_default()
+}
+
+fn wireless_at(props: &Props) -> Option<String> {
+    const ADDRESS: &CStr = c"api.bluez5.address";
+
+    text_of(props.get_bytes(ADDRESS)?)
 }
 
 fn behind(props: &Props) -> Option<Behind> {

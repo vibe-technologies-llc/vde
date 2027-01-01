@@ -26,6 +26,7 @@ pub mod screens;
 mod security;
 pub mod security_keys;
 pub mod shortcuts;
+pub mod sound;
 pub mod sound_quality;
 mod start;
 pub mod system_security;
@@ -34,9 +35,9 @@ pub mod window_rules;
 mod windows;
 
 use vde_config::Page;
-use vde_toolkit::widgets::Icon;
+use vde_toolkit::{Element, widgets::Icon};
 
-use crate::{SettingsApp, pages::connections::Connection, sheet::Sheet, words};
+use crate::{Message, SettingsApp, large, pages::connections::Connection, sheet::Sheet, words};
 
 pub const fn icon_of(page: Page) -> Icon {
     match page {
@@ -132,21 +133,42 @@ pub fn sheet_of(page: Page, app: &SettingsApp) -> Sheet {
 
         Page::Network => networks::fill(&mut sheet, app),
 
-        Page::Sound => {
-            connected(&mut sheet, app, page);
-            sound_quality::fill(&mut sheet, app);
-        }
+        Page::Sound => sound::fill(&mut sheet, app),
 
-        Page::Bluetooth => connected(&mut sheet, app, page),
+        Page::Bluetooth => {
+            if let Some(view) = app.connections.view_of_bluetooth() {
+                sheet.free("", view);
+            }
+        }
     }
 
     sheet
 }
 
-fn connected(sheet: &mut Sheet, app: &SettingsApp, page: Page) {
-    let view = connection_of(page).and_then(|connection| app.connections.view(connection));
-
-    if let Some(view) = view {
-        sheet.free("", view);
+pub fn depth_of(page: Page, app: &SettingsApp) -> Option<(&'static str, f32)> {
+    match page {
+        Page::Network => Some(app.networks.depth()),
+        Page::Sound => Some(app.quality.depth()),
+        _ => None,
     }
+}
+
+pub fn head_of(page: Page, app: &SettingsApp) -> Element<Message> {
+    const BELOW_A_WAY_BACK: f32 = 14.0;
+    const BELOW_A_NAME: f32 = 16.0;
+    const ABOVE_A_GROUP: f32 = 12.0;
+
+    let deeper = match page {
+        Page::Network => networks::head(&app.networks),
+        Page::Sound => app.quality.is_deeper().then(sound_quality::head),
+        _ => None,
+    };
+    let below = match (&deeper, page) {
+        (Some(_), _) => BELOW_A_WAY_BACK,
+        (None, Page::Sound) => ABOVE_A_GROUP,
+        (None, _) => BELOW_A_NAME,
+    };
+    let head = deeper.unwrap_or_else(|| large(page.name()).spoken(page.name()));
+
+    Element::stacked(vec![head, Element::gap(below)])
 }

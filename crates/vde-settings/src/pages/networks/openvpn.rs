@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use vde_core::Secret;
 use vde_status::{KeptOpenVpn, OpenVpnChange, PasswordChange, Tunnel};
-use vde_toolkit::{Button, Desk, Element, Post, Setting, Tone, Typing, widgets::Icon};
+use vde_toolkit::{Button, Desk, Element, Post, Setting, Tone, Typing};
 use vde_words::common;
 
 use super::{
@@ -253,15 +253,12 @@ impl Changing {
         });
     }
 
+    pub fn name(&self) -> &str {
+        &self.tunnel.name
+    }
+
     pub fn view(&self) -> Element<Message> {
-        let back = Element::icon(Icon::Back, Some(Message::Networks(Network::Back)))
-            .told(words::network_back());
-        let head = Element::row(vec![
-            back,
-            Element::heading(self.tunnel.name.clone()),
-            Element::Spread,
-        ]);
-        let mut parts = vec![head];
+        let mut parts = Vec::new();
 
         match &self.read {
             None => parts.push(Element::toned(words::network_reading(), Tone::Faint)),

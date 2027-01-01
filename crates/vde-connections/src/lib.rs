@@ -5,4 +5,4 @@ mod shared;
 pub mod sound;
 mod words;
 
-pub use crate::shared::{blank, framed, head, heading, said};
+pub use crate::shared::{blank, framed, head, heading, icon_of_a_device, icon_of_an_input, said};

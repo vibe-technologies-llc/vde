@@ -21,10 +21,11 @@ use vde_password::{FingerForPolkit, People, SecurityKey};
 use vde_picture::write_a_png;
 use vde_programs::{Entry, Group, Kind};
 use vde_status::{
-    Address, Around, Decided, Device, Enrolled, Family, Finger, Jack, KeptOpenVpn, KeptPeer,
-    KeptTunnel, KeyRack, Link, Lock, Medium, Method, Nearby, Network, NotJoined, OpenVpn,
-    Permission, Player, Profile, Proxy, Radios, Saved, Scan, Shape, SoftKey, SoftKeyMake, Sound,
-    Sounding, Taken, Tuned, Tunnel, Values, WireGuard, Wireless,
+    Address, Around, Band, Bluetooth, Card, Decided, Device, Enrolled, Family, Finger, InUse, Jack,
+    KeptOpenVpn, KeptPeer, KeptTunnel, KeyRack, Link, Lock, Medium, Method, Nearby, Network,
+    NotJoined, OpenVpn, Peer, Permission, Player, Profile, Proxy, Radios, Saved, Scan, Security,
+    Shape, SoftKey, SoftKeyMake, Sort::Headphones, Sound, Sounding, Taken, Through, Tuned, Tunnel,
+    Values, Way, WireGuard, Wireless,
 };
 use vde_theme::{Appearance, Theme};
 use vde_toolkit::{
@@ -49,7 +50,8 @@ use crate::{
         permitting::{Nameable, Permitting},
         screens::{Known, Screens},
         security_keys,
-        sound_quality::Quality,
+        sound::Levels,
+        sound_quality::{Quality, Unfolded},
         system_security::{self, SystemSecurity},
     },
 };
@@ -359,30 +361,73 @@ fn the_page_of_the_mouse_with_a_tablet_is_drawn_in_every_look() {
     }
 }
 
+fn over_the_air() -> InUse {
+    let mut used = InUse::unknown(
+        "Maple Street",
+        Through::Air {
+            strength: 82,
+            security: Security::Wpa3,
+            band: Some(Band::Five),
+        },
+    );
+
+    used.kilobits_a_second = Some(866_000);
+    used.v4 = "192.168.1.24".parse().ok();
+    used.v6 = "fd00::24".parse().ok();
+    used.dns = "192.168.1.1".parse().into_iter().collect();
+    used
+}
+
+fn by_cable() -> InUse {
+    let mut used = InUse::unknown("Ethernet", Through::Cable);
+
+    used.kilobits_a_second = Some(1_000_000);
+    used.v4 = "192.168.1.30".parse().ok();
+    used
+}
+
 fn around() -> Around {
+    let mut cable = by_cable();
+
+    cable.reaches_the_internet = false;
+
     Around {
         has_an_antenna: true,
         is_on: true,
         takes_openvpn: true,
         networks: vec![
-            Nearby::unknown("Maple Street", 88, Lock::Password),
-            Nearby::unknown("eduroam", 71, Lock::Account),
-            Nearby::unknown("Research lab", 62, Lock::StrongAccount),
+            Nearby::known("Attic", 88, Lock::Password),
+            Nearby::known("Maple Street 2.4", 71, Lock::Password),
+            Nearby::unknown("Birch and Sons", 62, Lock::Password),
             Nearby::unknown(
                 "Guest of the café on the corner with a long name",
                 44,
                 Lock::Open,
             ),
+            Nearby::unknown("eduroam", 31, Lock::Account),
+            Nearby::unknown("Research lab", 24, Lock::StrongAccount),
             Nearby::unknown("Old printer", 20, Lock::Other),
         ],
-        cabled: vec![Nearby::by_cable("Desk")],
+        cabled: Vec::new(),
         tunnels: vec![a_tunnel("Office"), Tunnel::unknown("Home server")],
         saved: vec![
             Saved::unknown("Maple Street", Medium::Wireless, true),
             Saved::unknown("Wired connection 1", Medium::Wired, false),
             Saved::unknown("Station", Medium::Wireless, false),
         ],
+        in_use: vec![over_the_air(), cable],
     }
+}
+
+fn by_cable_only() -> Around {
+    Around {
+        in_use: vec![by_cable()],
+        ..around()
+    }
+}
+
+fn hears(around: Around) -> Vec<Message> {
+    vec![Message::Network(Asked::Heard(Some(around)))]
 }
 
 fn a_tunnel(name: &str) -> Tunnel {
@@ -466,6 +511,16 @@ fn profile() -> Profile {
     }
 }
 
+fn as_it_comes() -> Profile {
+    Profile {
+        values: Values {
+            joins_by_itself: true,
+            ..Values::default()
+        },
+        ..profile()
+    }
+}
+
 fn wireguard() -> WireGuard {
     let text = "[Interface]\n\
                 PrivateKey = dwdtCnMYpX08FsFyUbJmRd9ML4frwJkqsXf7pR25LCo=\n\
@@ -514,6 +569,10 @@ impl App for Drawing {
         self.0.theme(desktop)
     }
 
+    fn is_fitted(&mut self, width: f32, height: f32) -> bool {
+        self.0.is_fitted(width, height)
+    }
+
     fn dialog(&self) -> Option<Dialog<Message>> {
         self.0.dialog()
     }
@@ -523,23 +582,120 @@ impl App for Drawing {
     }
 }
 
+const HEADSET: &str = "AC:12:2F:6B:00:01";
+
+fn a_device(index: u32, id: &str, name: &str, share: f32) -> Device {
+    Device {
+        index,
+        id: id.to_owned(),
+        name: name.to_owned(),
+        share,
+        ..Device::default()
+    }
+}
+
+fn the_headset(battery: Option<u8>) -> Peer {
+    let mut peer = Peer::unknown("Aurora headphones", Headphones, HEADSET);
+
+    peer.battery = battery;
+    peer.is_joined = battery.is_some();
+    peer
+}
+
 fn heard_sound() -> Sound {
+    let player = |index, program: &str, share| Player {
+        index,
+        program: program.to_owned(),
+        output: 1,
+        share,
+        ..Player::default()
+    };
+    let way = |id: &str, name: &str, is_taken| Way {
+        id: id.to_owned(),
+        name: name.to_owned(),
+        is_taken,
+    };
+
     Sound {
-        outputs: vec![Device {
-            index: 1,
-            name: "USB DAC Analog Stereo".to_owned(),
-            share: 0.6,
-            is_chosen: true,
-            ..Device::default()
-        }],
-        players: vec![Player {
-            index: 9,
-            program: "Jukebox".to_owned(),
-            share: 0.8,
-            ..Player::default()
+        outputs: vec![
+            Device {
+                is_chosen: true,
+                ..a_device(1, "usb", "Studio DAC", 0.6)
+            },
+            a_device(2, "screen", "Living room screen", 0.4),
+        ],
+        inputs: vec![
+            Device {
+                is_chosen: true,
+                ..a_device(3, "microphone", "Podcast microphone", 0.72)
+            },
+            a_device(4, "camera", "Webcam", 0.5),
+        ],
+        players: vec![
+            player(9, "jukebox", 0.62),
+            player(10, "Films", 0.8),
+            player(11, "Parley", 1.0),
+            player(12, "Arcade with a very long name", 0.45),
+        ],
+        cards: vec![Card {
+            index: 5,
+            id: "alsa_card.dac".to_owned(),
+            name: "Studio DAC".to_owned(),
+            ways: vec![
+                way("output:analog-stereo", "Analog Stereo Output", true),
+                way("off", "Off", false),
+            ],
         }],
         ..Sound::default()
     }
+}
+
+fn sound_of_the_headset() -> Sound {
+    let mut sound = heard_sound();
+    let way = |id: &str, is_taken| Way {
+        id: id.to_owned(),
+        name: id.to_owned(),
+        is_taken,
+    };
+
+    sound.outputs[0].is_chosen = false;
+    sound.outputs.insert(
+        0,
+        Device {
+            is_chosen: true,
+            wireless_at: Some(HEADSET.to_owned()),
+            card: Some(6),
+            ..a_device(7, "bluez_output.headset", "Aurora headphones", 0.45)
+        },
+    );
+    sound.cards.push(Card {
+        index: 6,
+        id: "headphones".to_owned(),
+        name: "Aurora headphones".to_owned(),
+        ways: vec![
+            way("a2dp-sink", true),
+            way("headset-head-unit", false),
+            way("off", false),
+        ],
+    });
+    sound
+}
+
+fn quiet_sound() -> Sound {
+    let mut sound = heard_sound();
+
+    sound.outputs[0].is_muted = true;
+    sound.inputs.clear();
+    sound.players.clear();
+    sound
+}
+
+fn with_a_long_name() -> Sound {
+    let mut sound = heard_sound();
+
+    sound.inputs[0].name =
+        "Conference microphone with a rather long name from the office".to_owned();
+    sound
 }
 
 fn tuned() -> Tuned {
@@ -571,7 +727,7 @@ fn tuned() -> Tuned {
         usual_rates: vec![48_000],
         rates: SoundSettings::RATES.into(),
         jacks: vec![
-            jack("usb", "USB DAC Analog Stereo", false, 48_000),
+            jack("usb", "Studio DAC", false, 48_000),
             jack(
                 "microphone",
                 "Microphone with a rather long name",
@@ -615,9 +771,68 @@ fn set_apart(settings: &mut Settings) {
     );
 }
 
+struct SoundScene {
+    name: &'static str,
+    sound: Option<Sound>,
+    headset: Peer,
+    quality: fn() -> Quality,
+}
+
+fn sound_scenes() -> Vec<SoundScene> {
+    let scene = |name, sound, headset, quality| SoundScene {
+        name,
+        sound,
+        headset,
+        quality,
+    };
+    let (away, here) = (the_headset(None), the_headset(Some(64)));
+
+    vec![
+        scene("page", Some(heard_sound()), away.clone(), Quality::default),
+        scene("device", Some(with_a_long_name()), away.clone(), || {
+            Quality::showing(tuned(), false, Some(Unfolded::Device("usb".to_owned())))
+        }),
+        scene("other-device", Some(heard_sound()), away.clone(), || {
+            Quality::showing(tuned(), false, Some(Unfolded::Device("screen".to_owned())))
+        }),
+        scene("app", Some(heard_sound()), away.clone(), || {
+            Quality::showing(tuned(), false, Some(Unfolded::Player(9)))
+        }),
+        scene(
+            "changing-over",
+            Some(heard_sound()),
+            away.clone(),
+            Quality::default,
+        ),
+        scene("bluetooth-off", Some(heard_sound()), away.clone(), || {
+            Quality::showing(
+                tuned(),
+                false,
+                Some(Unfolded::Peer("Aurora headphones".to_owned())),
+            )
+        }),
+        scene("headset", Some(sound_of_the_headset()), here, || {
+            Quality::showing(
+                tuned(),
+                false,
+                Some(Unfolded::Device("bluez_output.headset".to_owned())),
+            )
+        }),
+        scene("quiet", Some(quiet_sound()), away.clone(), Quality::default),
+        scene("no-service", None, away.clone(), Quality::default),
+        scene("quality", Some(heard_sound()), away, || {
+            Quality::showing(
+                tuned(),
+                true,
+                Some(Unfolded::Program("org.example.Jukebox".to_owned())),
+            )
+        }),
+    ]
+}
+
 #[test]
 #[ignore = "draws with a graphics card and is looked at by a person"]
-fn the_quality_of_sound_is_drawn_in_every_look() {
+fn the_page_of_sound_is_drawn_in_every_look() {
     fs::create_dir_all(INTO).unwrap();
 
     let renderer = Renderer::open_to_draw().unwrap();
@@ -660,32 +875,32 @@ fn the_quality_of_sound_is_drawn_in_every_look() {
         set_apart(&mut settings);
         vde_words::settle(settings.language);
 
-        for (scene, quality) in [
-            ("folded", Quality::default()),
-            ("open", Quality::showing(tuned(), None)),
-            (
-                "program",
-                Quality::showing(tuned(), Some("org.example.Jukebox")),
-            ),
-        ] {
+        for scene in sound_scenes() {
             let mut app = SettingsApp {
                 page: Page::Sound,
                 settings: settings.clone(),
-                quality,
+                quality: (scene.quality)(),
+                levels: Levels::showing(0.48, 0.34),
                 ..SettingsApp::default()
             };
+            let peer = scene.headset;
+            let mut bluetooth = Bluetooth::default();
+            let wanted = (scene.name == "changing-over").then_some(&peer);
 
+            bluetooth.is_on = scene.name != "bluetooth-off";
+            bluetooth.peers = vec![peer.clone()];
             app.shortcuts.programs = vec![jukebox.clone()];
-            app.connections.hear(Heard::Sound(Some(heard_sound())));
+            app.connections.see_the_headphones(bluetooth, wanted);
+            app.connections.hear(Heard::Sound(scene.sound));
 
             let measure = Offscreen::<Drawing>::measure_of(&renderer, &settings);
             let mut window = Offscreen::of(Drawing(app), &settings, measure);
 
-            window.is_sized(width, if scene == "folded" { 700 } else { 1900 });
+            window.is_sized(width, if scene.name == "quality" { 1500 } else { 1000 });
             window.waits(std::time::Duration::from_secs(2));
 
             let pixels = window.pictured(&renderer).unwrap();
-            let path = Path::new(INTO).join(format!("{look}-sound-{scene}.png"));
+            let path = Path::new(INTO).join(format!("{look}-sound-{}.png", scene.name));
 
             write_a_png(&pixels, File::create(path).unwrap()).unwrap();
         }
@@ -719,8 +934,158 @@ fn scenes() -> Vec<Scene> {
     vec![
         ("page", Vec::new, None),
         (
+            "off",
+            || {
+                hears(Around {
+                    is_on: false,
+                    networks: Vec::new(),
+                    ..by_cable_only()
+                })
+            },
+            None,
+        ),
+        (
+            "turning-on",
+            || {
+                hears(Around {
+                    networks: Vec::new(),
+                    ..by_cable_only()
+                })
+            },
+            None,
+        ),
+        (
+            "wished",
+            || {
+                hears(Around {
+                    is_on: false,
+                    networks: Vec::new(),
+                    ..by_cable_only()
+                })
+            },
+            None,
+        ),
+        (
+            "wished-failed",
+            || {
+                let mut said = hears(Around {
+                    is_on: false,
+                    networks: Vec::new(),
+                    ..by_cable_only()
+                });
+
+                said.push(Message::Network(Asked::NotTurned(
+                    1,
+                    "Wi-Fi is not responding. Try again.".to_owned(),
+                )));
+                said
+            },
+            None,
+        ),
+        (
+            "wished-tunnel",
+            || vec![Message::Networks(networks::Asked::Go(networks::Place::Vpn))],
+            None,
+        ),
+        (
+            "wished-tunnel-failed",
+            || {
+                vec![
+                    Message::Networks(networks::Asked::Go(networks::Place::Vpn)),
+                    Message::Network(Asked::TunnelNotTurned("Office".to_owned(), 1)),
+                ]
+            },
+            None,
+        ),
+        (
+            "no-adapter",
+            || {
+                hears(Around {
+                    has_an_antenna: false,
+                    is_on: false,
+                    networks: Vec::new(),
+                    ..by_cable_only()
+                })
+            },
+            None,
+        ),
+        (
+            "nothing",
+            || {
+                hears(Around {
+                    has_an_antenna: false,
+                    is_on: false,
+                    networks: Vec::new(),
+                    tunnels: Vec::new(),
+                    saved: Vec::new(),
+                    in_use: Vec::new(),
+                    ..around()
+                })
+            },
+            None,
+        ),
+        (
+            "cable-waits",
+            || {
+                hears(Around {
+                    cabled: vec![Nearby::by_cable("Desk")],
+                    in_use: Vec::new(),
+                    ..around()
+                })
+            },
+            None,
+        ),
+        (
+            "password",
+            || {
+                vec![Message::Network(Asked::Join(Box::new(Nearby::unknown(
+                    "Birch and Sons",
+                    62,
+                    Lock::Password,
+                ))))]
+            },
+            None,
+        ),
+        (
+            "no-service",
+            || vec![Message::Heard(Heard::Network(None))],
+            None,
+        ),
+        (
+            "saved-networks",
+            || {
+                vec![Message::Networks(networks::Asked::Go(
+                    networks::Place::Saved,
+                ))]
+            },
+            None,
+        ),
+        (
+            "tunnels",
+            || vec![Message::Networks(networks::Asked::Go(networks::Place::Vpn))],
+            None,
+        ),
+        (
+            "no-tunnels",
+            || {
+                let mut said = hears(Around {
+                    tunnels: Vec::new(),
+                    ..around()
+                });
+
+                said.push(Message::Networks(networks::Asked::Go(networks::Place::Vpn)));
+                said
+            },
+            None,
+        ),
+        (
+            "details",
+            Vec::new,
+            Some(|| Networks::showing(as_it_comes(), false)),
+        ),
+        (
             "password-again",
-            || refused("Maple Street", Lock::Password, None),
+            || refused("Birch and Sons", Lock::Password, None),
             None,
         ),
         (
@@ -898,13 +1263,19 @@ fn the_page_of_the_network_is_drawn_in_every_look() {
         vde_words::settle(settings.language);
 
         for (scene, messages, networks) in scenes() {
-            let app = SettingsApp {
+            let mut app = SettingsApp {
                 page: Page::Network,
                 settings: settings.clone(),
                 networks: networks.map(|made| made()).unwrap_or_default(),
                 ..SettingsApp::default()
             };
             let measure = Offscreen::<Drawing>::measure_of(&renderer, &settings);
+
+            let waits_for_the_wifi = ["wished", "wished-failed"].contains(&scene);
+
+            if scene.starts_with("wished") {
+                app.connections.wish(true, "Office");
+            }
 
             let mut window = Offscreen::of(Drawing(app), &settings, measure);
             let height = match scene {
@@ -919,11 +1290,14 @@ fn the_page_of_the_network_is_drawn_in_every_look() {
                 name: "Maple Street".to_owned(),
                 reaches_the_internet: true,
                 radios: Radios {
-                    wifi: Some(true),
+                    wifi: Some(!waits_for_the_wifi),
                     broadband: None,
                 },
             }))));
-            window.says(Message::Network(Asked::Heard(Some(around()))));
+
+            if !waits_for_the_wifi {
+                window.says(Message::Network(Asked::Heard(Some(around()))));
+            }
 
             for message in messages() {
                 window.says(message);

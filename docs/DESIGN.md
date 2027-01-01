@@ -152,6 +152,12 @@ thin rails, and lie flat.
   from the side as from the top.
 - **A row that asks something** (a password, a code) opens where it lies (`Quick::Opened`): the row stays as it was among the others, and what went wrong, the field, its
   hint and the answers hang below its name, 10 apart. A card with room of its own around a row would push it out of line.
+- **Rows in a card** (`in_a_card`, `Sheet::card`) belong together without lines between them: one `raised` card with a room of 4, rows of 38, or 48 with a second line, signs of 18
+  from 12 and names 12 after them. What is opened, or is the one in use, lies in the same card on `raised` with 6 % of the text, with its parts below its name. Fields and drop-downs in
+  such a card are wells: `ground` with a thin `line`. A heading stands 18 below the last card and 6 above its own, with the switch of the whole group at its end.
+- **What is in use stands first** on a page about connections or devices, with what people ask about (speed, signal, address, volume). What is set seldom is one step deeper, on a page with an
+  arrow back, which Escape takes as well.
+- **A level** is a line of 3 in `success` below its slider, with a mark of 2 at the loudest moment of the last second. It is measured only while it is seen.
 - **A tree** (`Element::branch`) is a list of rows of 34 in which what is inside something is 20 further in. A sign before a row unfolds it, a box
   before that ticks it, and the row itself is chosen like any other. Right unfolds a row and then goes into it, Left folds it and then goes out
   to what holds it, and Space ticks it. Where a row is too long only its words give way, each with "…".

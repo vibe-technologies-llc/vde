@@ -53,7 +53,7 @@ use self::{
     framed::{Lead, ROOMY, SNUG},
 };
 pub use self::{
-    areas::who_of_an_area,
+    areas::{ground_of_what_is_opened, who_of_an_area},
     bars::{Bar, BarOf},
     canvas::{Canvases, Easel, Seeing},
     docked::{AROUND as AROUND_A_DOCK, round_of_a_bar},
@@ -68,7 +68,7 @@ use crate::{
     element::{
         Before, Brought, Button, Cell, Choice, Crumb, Drawn, Drops, Element, Item, Keeps, Many,
         Menus, Offers, SecretTyping, Setting, Shuffle, Sign, Steer, Stroke, Takes, Text, Tone,
-        Turned, TypedBy, Typing, Way, Written, Zoom,
+        Turned, TypedBy, Typing, Way, Words, Written, Zoom,
     },
     face::Band,
     grid::LaidGrid,
@@ -422,6 +422,13 @@ pub struct Page<M> {
     pub main: Option<u64>,
 }
 
+#[derive(Clone, Copy)]
+enum LiesOn {
+    Anything,
+    Card,
+    WhatIsOpened,
+}
+
 struct Pen<'a, 'b, M> {
     on: &'a mut Sketch<'b>,
     look: &'a Look<'a>,
@@ -451,6 +458,7 @@ struct Pen<'a, 'b, M> {
     is_bare: bool,
     is_told_beside: bool,
     is_in_a_block: bool,
+    lies_on: LiesOn,
     is_in_the_side_bar: bool,
     holds: Vec<u64>,
     ticks: Vec<u64>,
@@ -692,6 +700,7 @@ impl<M: Clone> Page<M> {
             is_bare: false,
             is_told_beside: false,
             is_in_a_block: false,
+            lies_on: LiesOn::Anything,
             is_in_the_side_bar: false,
             holds: Vec::new(),
             ticks: Vec::new(),
@@ -1193,6 +1202,7 @@ impl<M: Clone> Pen<'_, '_, M> {
 
             Element::Prose(text) => self.draw_prose(text, rect),
             Element::Centred(text) => self.draw_centred_prose(text, rect),
+            Element::Words(words) => self.draw_name_and_about(words, rect),
             Element::Picture(picture, _) => self.on.picture(rect, picture),
             Element::Button(button) => self.draw_button(button, rect, who),
             Element::Bar(all) => self.draw_a_bar_of_buttons(all, rect, who),
@@ -1269,8 +1279,24 @@ impl<M: Clone> Pen<'_, '_, M> {
 
             Element::Edge => self.on.fill(rect, self.on.wear.line, 0.0),
 
-            Element::Slider(number, slid) => self.draw_slider(number, slid, (rect, true), who),
-            Element::Track(number, slid) => self.draw_slider(number, slid, (rect, false), who),
+            Element::Slider(number, slid) => {
+                let accent = self.on.wear.accent;
+
+                self.draw_slider(number, slid, (rect, true), accent, who);
+            }
+
+            Element::Track(number, slid) => {
+                let accent = self.on.wear.accent;
+
+                self.draw_slider(number, slid, (rect, false), accent, who);
+            }
+
+            Element::MutedTrack(number, slid) => {
+                let dim = self.on.wear.dim;
+
+                self.draw_slider(number, slid, (rect, false), dim, who);
+            }
+
             Element::Choices(choices, chosen) => self.draw_choices(choices, *chosen, rect, who),
             Element::Typing(typing) => self.draw_typing(typing, rect),
             Element::Secret(typing) => self.draw_secret(typing, rect),
@@ -1366,7 +1392,7 @@ impl<M: Clone> Pen<'_, '_, M> {
                 self.behind = behind;
             }
 
-            Element::AtMost(_, inner) => self.draw(inner, rect, who),
+            Element::AtMost(_, inner) | Element::AsTallAs(_, inner) => self.draw(inner, rect, who),
 
             Element::Page(most, inner) => {
                 let wide = self.on.of(*most).min(rect.width).round();
@@ -2663,7 +2689,8 @@ impl<M: Clone> Pen<'_, '_, M> {
         let is_held = can_be_pressed && self.touch_of(who, rect) == Touch::Held;
 
         let is_an_icon = button.text.is_empty();
-        let is_on_what_is_raised = self.behind == wear.raised;
+        let is_opened = self.lies_on_what_is_opened();
+        let is_on_what_is_raised = self.behind == wear.raised || is_opened;
         let stands_out = is_on_what_is_raised || self.behind == ground_of_a_card(&wear);
 
         let (rest, over, ink) = match (button.is_main && can_be_pressed, is_an_icon) {
@@ -2674,6 +2701,12 @@ impl<M: Clone> Pen<'_, '_, M> {
             ),
             (false, true) if is_on_what_is_raised => (self.behind, wear.lifted, wear.text),
             (false, true) => (self.behind, wear.raised, wear.text),
+
+            (false, false) if is_opened => {
+                let lifted = areas::ground_of_a_button_on_what_is_opened(&wear);
+
+                (lifted, mixed(lifted, wear.text, 0.07), wear.text)
+            }
 
             (false, false) if stands_out => {
                 (wear.lifted, mixed(wear.lifted, wear.text, 0.07), wear.text)
@@ -3000,6 +3033,11 @@ impl<M: Clone> Pen<'_, '_, M> {
 
         let is_filled = matches!(control, Setting::Drops { .. }) && name.is_empty();
         let wide = if is_filled { room } else { wanted.min(room) };
+        let tall = if is_filled && self.lies_in_a_card() {
+            rect.height
+        } else {
+            tall
+        };
 
         Rect::new(
             (rect.right() - wide).round(),
@@ -3019,7 +3057,11 @@ impl<M: Clone> Pen<'_, '_, M> {
         let wear = *self.on.wear;
         let style = Style {
             ground: self.behind,
-            inset: wear.lifted,
+            inset: if self.lies_in_a_card() {
+                wear.ground
+            } else {
+                wear.lifted
+            },
             ..Style::of(&wear, self.on.measure)
         };
         let key = who.to_string();
@@ -3076,7 +3118,7 @@ impl<M: Clone> Pen<'_, '_, M> {
                     at,
                     false,
                     &style,
-                    self.touch_while_slid(who, at),
+                    (self.on.wear.accent, self.touch_while_slid(who, at)),
                     self.on,
                 );
 
@@ -3355,6 +3397,7 @@ impl<M: Clone> Pen<'_, '_, M> {
         number: &Number,
         slid: &Turned<M, f64>,
         (rect, has_its_value): (Rect, bool),
+        colour: Rgb,
         who: u64,
     ) {
         let beside = rect.width - track_of(rect, self.on.measure).width;
@@ -3380,7 +3423,7 @@ impl<M: Clone> Pen<'_, '_, M> {
             along,
             has_its_value,
             &style,
-            self.touch_while_slid(who, rect),
+            (colour, self.touch_while_slid(who, rect)),
             self.on,
         );
         self.ring(who, rect);
@@ -3449,7 +3492,7 @@ impl<M: Clone> Pen<'_, '_, M> {
         }
 
         let half = (rect.height / 2.0).round();
-        let nearer = self.on.of(3.0);
+        let nearer = self.on.of(if self.lies_in_a_card() { 4.0 } else { 3.0 });
 
         self.on.left(
             Rect {
@@ -3517,10 +3560,55 @@ impl<M: Clone> Pen<'_, '_, M> {
         self.draw(inner, rect, who);
     }
 
+    fn draw_name_and_about(&mut self, words: &Words, rect: Rect) {
+        let behind = self.behind;
+        let (first, second) = lines_of_words(words, self.on.measure);
+
+        let top = (rect.y + (rect.height - first - second) / 2.0).round();
+        let line = Rect {
+            y: top,
+            height: first,
+            ..rect
+        };
+        let ink = Ink::of(self.colour_of(words.tone), behind).bold_if(words.is_bold);
+        let faint = Ink::of(self.on.wear.faint, behind).small();
+
+        let taken = self.on.left(line, &words.name, ink);
+        let left = taken + self.on.of(BETWEEN);
+
+        if !words.beside.is_empty() && left < rect.width {
+            let beside = Rect {
+                x: line.x + left,
+                width: line.width - left,
+                ..line
+            };
+
+            self.on.left(beside, &words.beside, faint);
+        }
+
+        if !words.about.is_empty() {
+            let below = Rect {
+                y: top + first,
+                height: second,
+                ..rect
+            };
+
+            self.on.left(below, &words.about, faint);
+        }
+    }
+
+    const fn lies_on_what_is_opened(&self) -> bool {
+        matches!(self.lies_on, LiesOn::WhatIsOpened)
+    }
+
+    const fn lies_in_a_card(&self) -> bool {
+        !matches!(self.lies_on, LiesOn::Anything)
+    }
+
     fn ground_of_a_field(&self) -> Rgb {
         if self.is_bare {
             self.behind
-        } else if self.behind == self.on.wear.raised {
+        } else if self.behind == self.on.wear.raised || self.lies_in_a_card() {
             self.on.wear.ground
         } else {
             self.on.wear.raised
@@ -3569,7 +3657,7 @@ impl<M: Clone> Pen<'_, '_, M> {
         let edge = if is_focused || whole.is_some() {
             Some(wear.accent_ink)
         } else {
-            (self.behind == ground_of_a_card(&wear)).then_some(wear.line)
+            (self.behind == ground_of_a_card(&wear) || self.lies_in_a_card()).then_some(wear.line)
         };
 
         if let Some(edge) = edge {
@@ -3849,6 +3937,18 @@ fn line_height(size: Size, measure: &Measure) -> f32 {
     measure.letters(size).height + measure.of(4.0)
 }
 
+fn lines_of_words(words: &Words, measure: &Measure) -> (f32, f32) {
+    const CLOSE: f32 = 1.5;
+
+    if words.about.is_empty() {
+        return (line_height(Size::Plain, measure), 0.0);
+    }
+
+    let line = |size| measure.letters(size).height + measure.of(CLOSE);
+
+    (line(Size::Plain), line(Size::Small))
+}
+
 fn widths_of_options<'a>(names: impl Iterator<Item = &'a str>, measure: &Measure) -> Vec<f32> {
     names
         .map(|name| (measure.width_in(Size::Small, name) + 2.0 * measure.of(ASIDE)).ceil())
@@ -4039,6 +4139,7 @@ fn wide<M>(element: &Element<M>, measure: &Measure) -> f32 {
         | Element::Lettered(_, inner)
         | Element::Copies(_, inner)
         | Element::LookedAt(_, inner)
+        | Element::AsTallAs(_, inner)
         | Element::Shuffled(.., inner) => wide(inner, measure),
 
         Element::Keyed(key, inner) => {
@@ -4120,6 +4221,12 @@ fn wide<M>(element: &Element<M>, measure: &Measure) -> f32 {
         Element::Filling(_) => f32::MAX,
         Element::Drawn(drawn) => drawn.wide.map_or(f32::MAX, |wide| measure.of(wide)),
 
+        Element::Several(Way::Apart(gap), all) => all
+            .iter()
+            .map(|element| wide(element, measure))
+            .chain([measure.of(f32::from(*gap)) * all.len().saturating_sub(1) as f32])
+            .sum(),
+
         Element::Several(Way::Across | Way::Fitted | Way::Beside, all) => all
             .iter()
             .map(|element| wide(element, measure))
@@ -4153,6 +4260,7 @@ fn wide<M>(element: &Element<M>, measure: &Measure) -> f32 {
 
         Element::Prose(_)
         | Element::Centred(_)
+        | Element::Words(_)
         | Element::Item(_)
         | Element::Entry(_)
         | Element::Line(_)
@@ -4176,6 +4284,7 @@ fn wide<M>(element: &Element<M>, measure: &Measure) -> f32 {
         | Element::Rule
         | Element::Slider(..)
         | Element::Track(..)
+        | Element::MutedTrack(..)
         | Element::Editor(_)
         | Element::Grid(_)
         | Element::Spread
@@ -4325,6 +4434,13 @@ fn tall<M>(element: &Element<M>, width: f32, measure: &Measure) -> f32 {
         }
 
         Element::Text(text) => line_height(text.size, measure),
+        Element::AsTallAs(as_tall, _) => measure.of(*as_tall),
+
+        Element::Words(words) => {
+            let (first, second) = lines_of_words(words, measure);
+
+            first + second
+        }
 
         Element::Prose(text) | Element::Centred(text) => {
             let lines = lines_of_prose(text, width, measure);
@@ -4336,6 +4452,7 @@ fn tall<M>(element: &Element<M>, width: f32, measure: &Measure) -> f32 {
         | Element::Sign(_)
         | Element::Slider(..)
         | Element::Track(..)
+        | Element::MutedTrack(..)
         | Element::Typing(_)
         | Element::Secret(_)
         | Element::Spinner(_) => row(CONTROL),
@@ -4477,9 +4594,28 @@ fn places_of_wrapped<M>(
 
 fn laid_out<M>(way: Way, all: &[Element<M>], within: Rect, measure: &Measure) -> Vec<Rect> {
     match way {
-        Way::Across => laid_across(all, within, measure, Across::InTheMiddle),
-        Way::Beside => laid_across(all, within, measure, Across::AtTheTop),
-        Way::Fitted => laid_across(all, within, measure, Across::WordsGiveWay),
+        Way::Across => laid_across(
+            all,
+            within,
+            measure,
+            (Across::InTheMiddle, gaps(all, measure)),
+        ),
+        Way::Beside => laid_across(all, within, measure, (Across::AtTheTop, gaps(all, measure))),
+        Way::Fitted => laid_across(
+            all,
+            within,
+            measure,
+            (Across::WordsGiveWay, gaps(all, measure)),
+        ),
+
+        Way::Apart(gap) => {
+            let gaps = (0..all.len())
+                .map(|place| measure.of(if place == 0 { 0.0 } else { f32::from(gap) }))
+                .collect();
+
+            laid_across(all, within, measure, (Across::InTheMiddle, gaps))
+        }
+
         Way::Down => laid_down(all, within, measure, gaps(all, measure)),
         Way::Flush => laid_down(all, within, measure, vec![0.0; all.len()]),
         Way::Joined => laid_joined(all, within, measure),
@@ -4581,6 +4717,7 @@ pub fn stretches<M>(element: &Element<M>) -> bool {
         Element::Several(_, all) => all.iter().any(stretches),
 
         Element::AtMost(_, inner)
+        | Element::AsTallAs(_, inner)
         | Element::Page(_, inner)
         | Element::Middle(inner)
         | Element::Ruled(_, inner)
@@ -4697,9 +4834,8 @@ fn laid_across<M>(
     all: &[Element<M>],
     within: Rect,
     measure: &Measure,
-    placed: Across,
+    (placed, gaps): (Across, Vec<f32>),
 ) -> Vec<Rect> {
-    let gaps = gaps(all, measure);
     let room = (within.width - gaps.iter().sum::<f32>()).max(0.0);
 
     let wanted: Vec<f32> = all.iter().map(|element| wide(element, measure)).collect();
@@ -4832,8 +4968,9 @@ mod tests {
     use vde_widgets::{Icon, Measure, Moving, Rect, Ruler, Shape, Size, Sketch};
 
     use super::{Deed, Look, Page, in_two_lines, lines_of_prose, who_of_an_area};
-    use crate::element::{
-        Area, Element, Fold, Folded, Gathered, Item, Parted, Setting, Text, Tone,
+    use crate::{
+        element::{Area, Element, Fold, Folded, Gathered, Item, Parted, Setting, Text, Tone},
+        in_a_card::{self, CardRow},
     };
 
     const VIEW: Rect = Rect::new(0.0, 40.0, 400.0, 200.0);
@@ -5034,6 +5171,36 @@ mod tests {
                 .map(|(place, key)| fold(key, place as u8, (open == Some(place)).then(parts)))
                 .collect(),
         )
+    }
+
+    fn row_in_a_card(key: &str, means: u8, end: Option<u8>) -> Element<u8> {
+        let end = end.map(|means| Element::icon(Icon::Trash, Some(means)));
+        let parts = [in_a_card::words(key, "")].into_iter().chain(end).collect();
+
+        CardRow {
+            means: Some(means),
+            ..CardRow::of(key, parts)
+        }
+        .view()
+    }
+
+    #[test]
+    fn rows_in_a_card_lie_one_below_another_and_what_stands_at_their_end_is_pressed_alone() {
+        let card = in_a_card::card(
+            "devices",
+            vec![
+                row_in_a_card("One", 1, Some(9)),
+                row_in_a_card("Two", 2, None),
+            ],
+        );
+        let said = said_by(&page(&card, 0.0));
+        let of = |means: u8| said.iter().find(|(said, _)| *said == means).unwrap().1;
+        let (first, second, end) = (of(1), of(2), of(9));
+
+        assert!((first.height - 38.0).abs() < 0.5 && (second.height - 38.0).abs() < 0.5);
+        assert!((second.y - first.bottom()).abs() < 0.5);
+        assert!(first.x > VIEW.x && first.right() < VIEW.right());
+        assert!(end.x > first.x && end.right() < first.right());
     }
 
     #[test]

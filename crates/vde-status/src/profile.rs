@@ -101,6 +101,10 @@ impl Saved {
         }
     }
 
+    pub fn is_the_same(&self, other: &Self) -> bool {
+        self.kept == other.kept && self.name == other.name
+    }
+
     pub fn read(self, told: impl FnOnce(Result<Profile, NotDone>) + Send + 'static) {
         thread::spawn(move || {
             told(block_on(async {

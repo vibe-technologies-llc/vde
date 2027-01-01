@@ -12,7 +12,10 @@ use vde_core::{Chord, Rgb};
 use vde_widgets::{Entry, Icon, Number};
 use vde_words::common;
 
-use crate::element::{Area, Drops, Element, Leaf, Setting, Stepper, Text as Written, Tone, Typing};
+use crate::{
+    element::{Area, Drops, Element, Leaf, Setting, Stepper, Text as Written, Tone, Typing},
+    in_a_card,
+};
 
 pub const POINTS: f64 = 10.0;
 pub const MARKED: &str = "marked setting";
@@ -53,9 +56,15 @@ pub enum Body<M> {
     Free(Box<Element<M>>),
 }
 
+pub enum Lies<M> {
+    Ruled,
+    InACard(Option<Box<Element<M>>>),
+}
+
 pub struct Group<M> {
     pub name: String,
     pub body: Body<M>,
+    pub lies: Lies<M>,
 }
 
 pub struct Sheet<M> {
@@ -129,6 +138,10 @@ impl<M> Group<M> {
     pub fn view(self) -> Element<M> {
         const ABOVE_A_NAME: f32 = 4.0;
 
+        if let Lies::InACard(end) = self.lies {
+            return view_in_a_card(self.name, self.body, end);
+        }
+
         let body = match self.body {
             Body::Free(element) => *element,
             Body::Rows(rows) => Element::Rows(rows.into_iter().map(|row| row.element).collect()),
@@ -160,6 +173,28 @@ impl<M: From<Change> + Clone + 'static> Sheet<M> {
         self.groups.push(Group {
             name: name.into(),
             body: Body::Rows(rows),
+            lies: Lies::Ruled,
+        });
+    }
+
+    pub fn card(&mut self, name: impl Into<String>, end: Option<Element<M>>, rows: Vec<Row<M>>) {
+        self.groups.push(Group {
+            name: name.into(),
+            body: Body::Rows(rows),
+            lies: Lies::InACard(end.map(Box::new)),
+        });
+    }
+
+    pub fn headed(
+        &mut self,
+        name: impl Into<String>,
+        end: Option<Element<M>>,
+        element: Element<M>,
+    ) {
+        self.groups.push(Group {
+            name: name.into(),
+            body: Body::Free(Box::new(element)),
+            lies: Lies::InACard(end.map(Box::new)),
         });
     }
 
@@ -167,6 +202,7 @@ impl<M: From<Change> + Clone + 'static> Sheet<M> {
         self.groups.push(Group {
             name: name.into(),
             body: Body::Free(Box::new(element)),
+            lies: Lies::Ruled,
         });
     }
 
@@ -538,6 +574,45 @@ pub fn to_choose_from<M: 'static>(
         wide: WIDE,
         tallest: TALLEST,
     }
+}
+
+fn view_in_a_card<M>(name: String, body: Body<M>, end: Option<Box<Element<M>>>) -> Element<M> {
+    const ABOVE_A_NAME: f32 = 8.0;
+    const BELOW_A_NAME: f32 = 6.0;
+    const BESIDE_A_NAME: f32 = 2.0;
+    const LINE: f32 = 20.0;
+
+    let body = match body {
+        Body::Free(element) => *element,
+        Body::Rows(rows) => in_a_card::card(
+            format!("card of {name}"),
+            rows.into_iter().map(|row| row.element).collect(),
+        ),
+    };
+
+    if name.is_empty() {
+        return body;
+    }
+
+    let head = [Element::label(name.clone()), Element::Spread]
+        .into_iter()
+        .chain(end.map(|end| Element::as_tall_as(LINE, *end)))
+        .collect();
+    let head = Element::from(Area {
+        least: LINE,
+        around: (BESIDE_A_NAME, 0.0),
+        ..Area::of(format!("head of {name}"), Element::row(head))
+    });
+
+    Element::gliding(
+        name,
+        Element::stacked(vec![
+            Element::gap(ABOVE_A_NAME),
+            head,
+            Element::gap(BELOW_A_NAME),
+            body,
+        ]),
+    )
 }
 
 pub fn heading<M>(text: impl Into<String>) -> Element<M> {

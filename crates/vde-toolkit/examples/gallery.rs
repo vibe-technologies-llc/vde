@@ -14,6 +14,7 @@ use vde_toolkit::{
     Picks, Piece, Ruled, Said, SecretTyping, Setting, Sign, Stepper, Stroke, Swatch, Tag, Ticked,
     Tone, Tool, Tools, Tried, Way, Wide, Word,
     document::{Action, Document},
+    in_a_card::{self, CardRow},
     render::{
         CellCursor, CellCursorShape, CellLetter, CellLine, CellPlace, CellRow, CellText, Cells,
         Underlined,
@@ -531,6 +532,39 @@ impl Gallery {
         ])
     }
 
+    fn rows_in_a_card(&self) -> Element<Message> {
+        let row = |name: &str, about: &str, is_chosen| {
+            CardRow {
+                named: Some(name.to_owned()),
+                means: Some(Message::Turn),
+                ..CardRow::of(
+                    format!("device {name}"),
+                    vec![
+                        in_a_card::radio(is_chosen),
+                        in_a_card::sign(Icon::Speaker, Tone::Faint),
+                        in_a_card::words(name, about),
+                        in_a_card::small_sign(Icon::Right, Tone::Faint),
+                    ],
+                )
+            }
+            .view()
+        };
+        let facts = vec![
+            in_a_card::fact("Link speed", None, "866 Mbit/s"),
+            in_a_card::fact("Signal", Some(in_a_card::bars(0.8)), "Strong, 82 %"),
+            in_a_card::fact("IP address", None, "192.168.1.24"),
+        ];
+
+        in_a_card::card(
+            "rows in a card",
+            vec![
+                Element::around(12.0, 12.0, in_a_card::facts(facts)),
+                in_a_card::opened("the one in use", vec![row("Studio DAC", "", self.is_on)]),
+                row("Living room screen", "", !self.is_on),
+            ],
+        )
+    }
+
     fn greeting(&self) -> Vec<Element<Message>> {
         let guest = |name: &str, face, is_chosen| {
             Greeting::Guest(Guest {
@@ -803,6 +837,8 @@ impl App for Gallery {
             Element::heading("Rows that open into cards"),
             self.folding(),
             self.gathering(),
+            Element::heading("Rows in a card"),
+            self.rows_in_a_card(),
             Element::heading("A date"),
             self.calendar(),
             Element::heading("A colour of one's own"),

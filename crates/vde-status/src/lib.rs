@@ -53,7 +53,7 @@ pub use vde_fido::stand_in::{Asked as SoftKeyAsked, Make as SoftKeyMake, SoftKey
 pub use crate::{
     accounts::{Account, AccountDeed, accounts},
     address::{Address, Domain, longest_prefix},
-    around::{Around, Lock, Nearby, NotJoined, Tunnel},
+    around::{Around, Band, InUse, Lock, Nearby, NotJoined, Security, Through, Tunnel},
     battery::{Battery, Power, has_a_lid},
     bluetooth::{Answer, Asking, Bluetooth, Peer, Question, Radio, Sort, Told},
     brightness::{Light, Lights, LightsShown, is_built_in},
@@ -71,7 +71,7 @@ pub use crate::{
     kept_openvpn::{KeptOpenVpn, OpenVpnChange, PasswordChange},
     kept_tunnel::{KeptPeer, KeptTunnel, PeerChange, Preshared, TunnelChange},
     leaving::Leaving,
-    listening::Ear,
+    listening::{Ear, Measured, Meter},
     missed::{Image, Missed, Notice, Notices, Said},
     network::{Link, Network, Radios},
     ongoing::{AllOngoing, AskedOfOngoing, Ongoing, TellsOngoing},

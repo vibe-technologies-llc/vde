@@ -1320,16 +1320,18 @@ impl<M: Clone> Pen<'_, '_, M> {
             ..rect
         }
         .centered(square, square);
-        let icon = Rect {
-            x: rect.x + self.on.of(10.0),
-            width: self.on.of(14.0),
-            ..rect
-        };
+        let sign = typing.icon.map(|icon| {
+            let at = Rect {
+                x: rect.x + self.on.of(10.0),
+                width: self.on.of(14.0),
+                ..rect
+            };
 
-        let left = match typing.icon {
-            Some(_) => icon.right() + self.on.of(9.0),
-            None => icon.x,
-        };
+            (icon, at)
+        });
+        let left = sign.map_or(rect.x + self.on.of(10.0), |(_, at)| {
+            at.right() + self.on.of(9.0)
+        });
 
         let field = Rect {
             x: left,
@@ -1348,8 +1350,8 @@ impl<M: Clone> Pen<'_, '_, M> {
         self.light_a_field(field_of, rect, ground, radius);
         self.on.border(rect, edge, radius, thin);
 
-        if let Some(sign) = typing.icon {
-            self.on.icon_within(icon, 14.0, sign, wear.faint, ground);
+        if let Some((icon, at)) = sign {
+            self.on.icon_within(at, 14.0, icon, wear.faint, ground);
         }
 
         self.write_secret_in(typing, field, is_focused);

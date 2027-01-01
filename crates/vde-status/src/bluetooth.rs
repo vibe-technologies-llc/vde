@@ -492,6 +492,27 @@ impl Sort {
     }
 }
 
+impl Peer {
+    pub fn unknown(name: impl Into<String>, sort: Sort, address: &str) -> Self {
+        let path = format!("/org/bluez/hci0/dev_{}", address.replace(':', "_"));
+
+        Self {
+            name: name.into(),
+            sort,
+            is_known: true,
+            is_joined: false,
+            battery: None,
+            path: OwnedObjectPath::try_from(path).unwrap_or_default(),
+        }
+    }
+
+    pub fn address(&self) -> Option<String> {
+        let (_, address) = self.path.as_str().rsplit_once("/dev_")?;
+
+        Some(address.replace('_', ":"))
+    }
+}
+
 impl Radio {
     pub fn watched(told: impl Fn(Told) -> bool + Send + Sync + 'static) -> Self {
         Self::started(told, false)
@@ -966,7 +987,7 @@ mod tests {
 
     use super::{
         ADAPTER, AGENT_AT, Agent, Answer, Ask, Asking, BATTERY, BLUEZ, Bluetooth, DEVICE, Names,
-        Objects, Patience, Said, Sort, Told, follow, service_name,
+        Objects, Patience, Peer, Said, Sort, Told, follow, service_name,
     };
 
     const PHONE: &str = "/org/bluez/hci0/dev_1";
@@ -1058,6 +1079,13 @@ mod tests {
         fn request_default_agent(&self, agent: OwnedObjectPath) {
             self.calls.lock().push(format!("default:{agent}"));
         }
+    }
+
+    #[test]
+    fn a_device_is_known_by_the_address_in_its_place() {
+        let headphones = Peer::unknown("Headphones", Sort::Headphones, "AC:12:2F:6B:00:01");
+
+        assert_eq!(headphones.address().as_deref(), Some("AC:12:2F:6B:00:01"));
     }
 
     #[test]

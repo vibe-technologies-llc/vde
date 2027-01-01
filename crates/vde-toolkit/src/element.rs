@@ -120,6 +120,15 @@ pub struct Text {
     pub is_bold: bool,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Words {
+    pub name: String,
+    pub beside: String,
+    pub about: String,
+    pub tone: Tone,
+    pub is_bold: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Button<M> {
     pub text: String,
@@ -514,6 +523,7 @@ pub enum Way {
     Close,
     Flush,
     Joined,
+    Apart(u16),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -531,6 +541,7 @@ pub enum Ground {
     Clear,
     Bar,
     Card,
+    Opened,
     Well,
     Strip,
     Foot,
@@ -867,6 +878,7 @@ pub enum Element<M> {
     Text(Text),
     Prose(Text),
     Centred(Text),
+    Words(Words),
     Picture(Picture, f32),
     Button(Button<M>),
     Bar(Vec<Self>),
@@ -911,6 +923,7 @@ pub enum Element<M> {
     Fence(f32),
     Slider(Number, Turned<M, f64>),
     Track(Number, Turned<M, f64>),
+    MutedTrack(Number, Turned<M, f64>),
     Choices(Vec<Choice<M>>, Option<usize>),
     Typing(Typing<M>),
     Secret(SecretTyping<M>),
@@ -928,6 +941,7 @@ pub enum Element<M> {
     Hollow(Icon, String, String),
     Pile(Pile<M>),
     AtMost(f32, Box<Self>),
+    AsTallAs(f32, Box<Self>),
     Page(f32, Box<Self>),
     Middle(Box<Self>),
     Told(String, Box<Self>),
@@ -1020,6 +1034,7 @@ impl<M> fmt::Debug for Element<M> {
             Self::Text(text) => named("Text", &text.text),
             Self::Prose(text) => named("Prose", &text.text),
             Self::Centred(text) => named("Centred", &text.text),
+            Self::Words(words) => named("Words", &words.name),
             Self::Picture(picture, side) => formatter
                 .debug_tuple("Picture")
                 .field(picture)
@@ -1086,6 +1101,11 @@ impl<M> fmt::Debug for Element<M> {
             Self::Slider(number, _) => formatter.debug_tuple("Slider").field(number).finish(),
             Self::Spinner(spinner) => named("Spinner", &spinner.name),
             Self::Track(number, _) => formatter.debug_tuple("Track").field(number).finish(),
+
+            Self::MutedTrack(number, _) => {
+                formatter.debug_tuple("MutedTrack").field(number).finish()
+            }
+
             Self::Choices(choices, _) => formatter
                 .debug_tuple("Choices")
                 .field(&choices.len())
@@ -1115,6 +1135,11 @@ impl<M> fmt::Debug for Element<M> {
             Self::AtMost(wide, inner) => formatter
                 .debug_tuple("AtMost")
                 .field(wide)
+                .field(inner)
+                .finish(),
+            Self::AsTallAs(tall, inner) => formatter
+                .debug_tuple("AsTallAs")
+                .field(tall)
                 .field(inner)
                 .finish(),
             Self::Middle(inner) => formatter.debug_tuple("Middle").field(inner).finish(),
@@ -1619,6 +1644,10 @@ impl<M> Element<M> {
         Self::Several(Way::Across, all)
     }
 
+    pub const fn apart(gap: u16, all: Vec<Self>) -> Self {
+        Self::Several(Way::Apart(gap), all)
+    }
+
     pub const fn beside(all: Vec<Self>) -> Self {
         Self::Several(Way::Beside, all)
     }
@@ -1641,6 +1670,10 @@ impl<M> Element<M> {
 
     pub fn at_most(wide: f32, inner: Self) -> Self {
         Self::AtMost(wide, Box::new(inner))
+    }
+
+    pub fn as_tall_as(tall: f32, inner: Self) -> Self {
+        Self::AsTallAs(tall, Box::new(inner))
     }
 
     pub fn page(inner: Self) -> Self {
@@ -1858,6 +1891,7 @@ impl<M> Element<M> {
 
             Self::Card(inner)
             | Self::AtMost(_, inner)
+            | Self::AsTallAs(_, inner)
             | Self::Page(_, inner)
             | Self::Middle(inner)
             | Self::Around(_, inner)

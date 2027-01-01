@@ -12,8 +12,9 @@ use std::{
 use vde_core::Secret;
 use vde_status::{Around, Link, Lock, Nearby, Network, NotJoined, Tunnel};
 use vde_toolkit::{
-    Awaited, Element, End, Menus, Password, Plate, Post, Quick, Row, RowEnd, SecretTyping, Title,
-    Tone,
+    Awaited, Element, Ground, Menus, Password, Post, Quick, Room, Row, RowEnd, SecretTyping,
+    Ticked, Title, Tone,
+    in_a_card::{self, CardRow},
     widgets::{Entry, Icon},
 };
 use vde_words::common;
@@ -32,6 +33,7 @@ pub enum Asked {
     Leave(Box<Nearby>),
     Forget(Box<Nearby>),
     Typed(Secret),
+    JoinByItself(bool),
     JoinWithThePassword,
     NotNow,
     Ended(Ending),
@@ -117,6 +119,10 @@ impl Air {
         self.tunnel_failed.as_deref()
     }
 
+    pub const fn joining(&self) -> Option<&Nearby> {
+        self.joining.as_ref()
+    }
+
     pub const fn around(&self) -> Option<&Around> {
         self.around.as_ref()
     }
@@ -160,6 +166,12 @@ impl Air {
             Asked::Typed(password) => self.password = password,
 
             Asked::Turned(tunnel) => self.turn_a_tunnel(*tunnel, post),
+
+            Asked::JoinByItself(joins) => {
+                if let Some(nearby) = &mut self.asks {
+                    nearby.joins_by_itself = joins;
+                }
+            }
 
             Asked::NotNow => self.ask_for(None),
             Asked::ShowThePassword => self.shows_the_password = !self.shows_the_password,
@@ -241,6 +253,17 @@ impl Air {
                 self.tunnel_failed = Some(why);
             }
         }
+    }
+
+    pub fn wishing(wifi: bool, tunnel: &str) -> Self {
+        let mut air = Self::default();
+
+        air.wifi.begin(wifi, !wifi);
+        air.tunnels
+            .entry(tunnel.to_owned())
+            .or_default()
+            .begin(true, false);
+        air
     }
 
     pub const fn wifi(&self) -> &Awaited {
@@ -615,31 +638,6 @@ impl Air {
             .collect()
     }
 
-    fn cabled_plates<M: Clone + From<Asked> + 'static>(&self) -> Vec<Element<M>> {
-        self.cabled()
-            .map(|nearby| {
-                let is_joining = self
-                    .joining
-                    .as_ref()
-                    .is_some_and(|joining| is_the_same(joining, nearby));
-                let end = if is_joining {
-                    End::Told(words::connecting().to_owned())
-                } else {
-                    End::Icon(Icon::Lock)
-                };
-                let can_be_joined = self.joining.is_none();
-
-                Element::Plate(Plate {
-                    about: words::by_cable().to_owned(),
-                    end,
-                    means: can_be_joined.then(|| M::from(Asked::Join(Box::new(nearby.clone())))),
-                    menu: menu_of(nearby),
-                    ..Plate::of(Icon::Cable, &nearby.name)
-                })
-            })
-            .collect()
-    }
-
     fn row_of<M: Clone + From<Asked> + 'static>(
         &self,
         nearby: &Nearby,
@@ -752,61 +750,28 @@ impl Air {
     }
 
     pub fn view<M: Clone + From<Asked> + 'static>(&self, network: Option<&Network>) -> Element<M> {
-        let switch = self
-            .around
-            .as_ref()
-            .filter(|around| around.has_an_antenna)
-            .map(|around| {
-                Element::Rows(vec![Element::setting(
-                    "Wi-Fi",
-                    self.wifi.word().unwrap_or_default(),
-                    self.wifi
-                        .switch(around.is_on, |is_on| M::from(Asked::Turn(is_on))),
-                    None,
-                )])
-            });
-
-        Element::column(switch.into_iter().chain([self.found(network)]).collect())
-    }
-
-    fn found<M: Clone + From<Asked> + 'static>(&self, network: Option<&Network>) -> Element<M> {
         let Some(network) = network else {
-            return Element::Hollow(
-                Icon::Network,
-                words::networkmanager_off().to_owned(),
-                words::networkmanager_off_about().to_owned(),
-            );
+            return not_running();
         };
+        let wired = (network.link == Link::Wired).then(|| by_cable(network));
+        let waiting = self.cabled_in_a_card(false);
+
+        let has_others = wired.is_some() || !waiting.is_empty();
+        let known: Vec<Element<M>> = wired.into_iter().chain(waiting).collect();
+
         let mut parts = Vec::new();
 
-        if network.link == Link::Wired {
-            parts.push(by_cable(network));
+        if has_others {
+            parts.push(in_a_card::card("wired networks", known));
         }
 
-        for why in self.wifi.failed().into_iter().chain(self.failed.as_deref()) {
-            parts.push(Element::prose(why, Tone::Danger));
+        if let Some(switch) = self.switch() {
+            let name = Element::label("Wi-Fi");
+
+            parts.push(Element::row(vec![name, Element::Spread, switch]));
         }
 
-        if self.form.is_none() && self.asks.is_none() {
-            parts.extend(self.cabled_plates());
-        }
-
-        if let Some(around) = &self.around {
-            let is_listing = around.is_on && around.has_an_antenna && !self.wifi.is_working();
-
-            if let Some(form) = &self.form {
-                parts.push(Element::heading(title_of(form)));
-                parts.push(form.view(true));
-            } else if let Some(nearby) = &self.asks {
-                parts.extend(self.password_for(nearby));
-            } else if is_listing {
-                parts.push(self.networks(&around.networks, network));
-                parts.push(Element::Plate(Plate {
-                    means: Some(M::from(Asked::JoinHidden)),
-                    ..Plate::of(Icon::Plus, words::join_hidden())
-                }));
-            }
-        }
+        parts.extend(self.list(false));
 
         if parts.is_empty() {
             parts.push(Element::toned(words::not_connected(), Tone::Faint));
@@ -815,98 +780,378 @@ impl Air {
         Element::column(parts)
     }
 
-    fn networks<M: Clone + From<Asked> + 'static>(
-        &self,
-        networks: &[Nearby],
-        network: &Network,
-    ) -> Element<M> {
-        if networks.is_empty() {
-            return Element::toned(words::looking_for_networks(), Tone::Faint);
-        }
+    pub fn switch<M: Clone + From<Asked> + 'static>(&self) -> Option<Element<M>> {
+        const LINE: f32 = 20.0;
 
-        let plate = |nearby: &Nearby| {
-            let is_joining = self
-                .joining
-                .as_ref()
-                .is_some_and(|joining| is_the_same(joining, nearby));
-            let about = if !nearby.is_joined {
-                ""
-            } else if network.reaches_the_internet {
-                words::connected()
-            } else {
-                words::connected_without_internet()
-            };
-            let end = match nearby.lock {
-                _ if is_joining => End::Told(words::connecting().to_owned()),
-                _ if nearby.is_joined => End::Icon(Icon::Check),
-                Lock::Open => End::Nothing,
+        let around = self
+            .around
+            .as_ref()
+            .filter(|around| around.has_an_antenna)?;
+        let control = self
+            .wifi
+            .switch(around.is_on, |is_on| M::from(Asked::Turn(is_on)));
+        let switch = Element::setting("", "", control, None).called("Wi-Fi");
+        let switch = Element::as_tall_as(LINE, switch);
+        let word = self
+            .wifi
+            .word()
+            .map(|word| in_a_card::small(word, Tone::Faint));
 
-                Lock::Account if !nearby.is_known() => {
-                    End::Told(words::needs_an_account().to_owned())
-                }
-
-                Lock::StrongAccount if !nearby.is_known() => {
-                    End::Told(words::needs_a_certificate().to_owned())
-                }
-
-                Lock::Other if !nearby.is_known() => End::Told(words::not_supported().to_owned()),
-
-                _ => End::Icon(Icon::Lock),
-            };
-            let can_be_joined = !nearby.is_joined
-                && self.joining.is_none()
-                && (nearby.is_known() || nearby.lock != Lock::Other);
-
-            Element::Plate(Plate {
-                about: about.to_owned(),
-                end,
-                is_chosen: nearby.is_joined,
-                means: can_be_joined.then(|| M::from(Asked::Join(Box::new(nearby.clone())))),
-                menu: menu_of(nearby),
-                ..Plate::of(icon_of(nearby.strength), &nearby.name)
-            })
-        };
-
-        Element::column(networks.iter().map(plate).collect())
+        Some(Element::apart(
+            8,
+            word.into_iter().chain([switch]).collect(),
+        ))
     }
 
-    fn password_for<M: Clone + From<Asked> + 'static>(&self, nearby: &Nearby) -> [Element<M>; 3] {
-        let can_be_right = self.can_be_right();
-        let of = match &self.account {
-            Some(identity) if !identity.is_empty() => identity,
-            _ => &nearby.name,
+    pub fn list<M: Clone + From<Asked> + 'static>(&self, is_narrow: bool) -> Option<Element<M>> {
+        let list = self.what_is_in_range(is_narrow)?;
+        let of_the_list = self.failed.as_deref().filter(|_| self.asks.is_none());
+        let failed = self.wifi.failed().into_iter().chain(of_the_list);
+
+        let parts = failed
+            .flat_map(|why| {
+                let why = Element::around(2.0, 0.0, small(why, Tone::Danger));
+
+                [why, Element::gap(6.0)]
+            })
+            .chain([list])
+            .collect();
+
+        Some(Element::stacked(parts))
+    }
+
+    fn what_is_in_range<M: Clone + From<Asked> + 'static>(
+        &self,
+        is_narrow: bool,
+    ) -> Option<Element<M>> {
+        const TALL: f32 = 150.0;
+
+        let around = self
+            .around
+            .as_ref()
+            .filter(|around| around.has_an_antenna)?;
+        let card = (Ground::Card, TALL);
+
+        if !self.wifi.is_on(around.is_on) {
+            let sign = in_a_card::sign_of(30.0, Icon::Cut, Tone::Faint);
+            let told = (words::wifi_off(), words::wifi_off_hint());
+
+            return Some(in_a_card::hollow("wifi is off", card, sign, told));
+        }
+
+        let is_waiting = self.wifi.is_working() || around.networks.is_empty();
+
+        if is_waiting && !self.asks_something() {
+            let told = (
+                words::looking_for_networks(),
+                words::saved_connect_by_themselves(),
+            );
+
+            return Some(in_a_card::hollow(
+                "looking for networks",
+                card,
+                in_a_card::working(26.0),
+                told,
+            ));
+        }
+
+        Some(in_a_card::card(
+            "networks in range",
+            self.rows_in_range(is_narrow, around),
+        ))
+    }
+
+    fn rows_in_range<M: Clone + From<Asked> + 'static>(
+        &self,
+        is_narrow: bool,
+        around: &Around,
+    ) -> Vec<Element<M>> {
+        let seen = self.form.as_ref().and_then(|form| form.seen.as_deref());
+        let asked = self
+            .asks
+            .as_ref()
+            .or(seen)
+            .filter(|asked| !asked.is_by_cable());
+        let is_listed = |asked: &&Nearby| around.networks.iter().any(|one| is_the_same(one, asked));
+        let gone = asked.filter(|asked| !is_listed(asked));
+
+        let in_range = around
+            .networks
+            .iter()
+            .filter(|nearby| {
+                !nearby.is_joined || asked.is_some_and(|asked| is_the_same(asked, nearby))
+            })
+            .chain(gone)
+            .map(|nearby| {
+                let is_asked = asked.is_some_and(|asked| is_the_same(asked, nearby));
+
+                match (&self.form, is_asked) {
+                    (Some(form), true) => self.opened_form(is_narrow, form),
+                    (None, true) => self.opened_password(is_narrow, nearby),
+                    (_, false) => self.row_in_range(nearby),
+                }
+            });
+
+        let hidden = match &self.form {
+            Some(form) if form.seen.is_none() => self.opened_form(is_narrow, form),
+
+            _ => CardRow {
+                least: 34.0,
+                named: Some(words::join_hidden().to_owned()),
+                means: Some(M::from(Asked::JoinHidden)),
+                ..CardRow::of(
+                    "hidden network",
+                    vec![
+                        in_a_card::sign(Icon::Plus, Tone::Faint),
+                        in_a_card::words(words::join_hidden(), ""),
+                    ],
+                )
+            }
+            .view(),
         };
+
+        in_range.chain([hidden]).collect()
+    }
+
+    fn row_in_range<M: Clone + From<Asked> + 'static>(&self, nearby: &Nearby) -> Element<M> {
+        let is_joining = self
+            .joining
+            .as_ref()
+            .is_some_and(|joining| is_the_same(joining, nearby));
+        let about = match nearby.lock {
+            _ if is_joining => words::connecting(),
+            _ if nearby.is_known() => words::saved(),
+            Lock::Open => words::open_network(),
+            Lock::Account => words::needs_an_account(),
+            Lock::StrongAccount => words::needs_a_certificate(),
+            Lock::Other => words::not_supported(),
+            Lock::Password | Lock::NewerPassword => "",
+        };
+        let can_be_joined =
+            self.joining.is_none() && (nearby.is_known() || nearby.lock != Lock::Other);
+        let sign = match nearby.lock {
+            _ if is_joining => Some(in_a_card::working(13.0)),
+            Lock::Open => None,
+            _ => Some(in_a_card::small_sign(Icon::Lock, Tone::Faint)),
+        };
+        let told = (!about.is_empty()).then(|| in_a_card::small(about, Tone::Faint));
+
+        let parts = [
+            in_a_card::sign(icon_of(nearby.strength), Tone::Faint),
+            in_a_card::words(&nearby.name, ""),
+        ]
+        .into_iter()
+        .chain(told)
+        .chain(sign)
+        .collect();
+        let named = [nearby.name.as_str(), about].join(" ").trim().to_owned();
+
+        CardRow {
+            named: Some(named),
+            means: can_be_joined.then(|| M::from(Asked::Join(Box::new(nearby.clone())))),
+            menu: menu_of(nearby),
+            ..CardRow::of(format!("network {}", nearby.name), parts)
+        }
+        .view()
+    }
+
+    pub fn cabled_in_a_card<M: Clone + From<Asked> + 'static>(
+        &self,
+        is_narrow: bool,
+    ) -> Vec<Element<M>> {
+        self.cabled()
+            .map(|nearby| {
+                let is_it =
+                    |one: &Option<Nearby>| one.as_ref().is_some_and(|one| is_the_same(one, nearby));
+
+                if is_it(&self.asks) {
+                    return self.opened_password(is_narrow, nearby);
+                }
+
+                let is_joining = is_it(&self.joining);
+                let (told, sign) = if is_joining {
+                    (words::connecting(), in_a_card::working(13.0))
+                } else {
+                    (
+                        words::needs_an_account(),
+                        in_a_card::small_sign(Icon::Lock, Tone::Faint),
+                    )
+                };
+                let can_be_joined = self.joining.is_none();
+
+                CardRow {
+                    least: CardRow::<M>::TWO_LINES,
+                    named: Some(nearby.name.clone()),
+                    means: can_be_joined.then(|| M::from(Asked::Join(Box::new(nearby.clone())))),
+                    menu: menu_of(nearby),
+                    ..CardRow::of(
+                        format!("cable {}", nearby.name),
+                        vec![
+                            in_a_card::sign(Icon::Cable, Tone::Faint),
+                            in_a_card::words(&nearby.name, words::by_cable()),
+                            in_a_card::small(told, Tone::Faint),
+                            sign,
+                        ],
+                    )
+                }
+                .view()
+            })
+            .collect()
+    }
+
+    fn opened_password<M: Clone + From<Asked> + 'static>(
+        &self,
+        is_narrow: bool,
+        nearby: &Nearby,
+    ) -> Element<M> {
+        const FIELD: f32 = 32.0;
+        const HEAD: f32 = 44.0;
+        const BETWEEN: f32 = 8.0;
+
+        let can_be_right = self.can_be_right();
         let join = M::from(Asked::JoinWithThePassword);
-        let mut button = vde_toolkit::Button {
+        let account = self.account.clone().unwrap_or_default();
+
+        let head = CardRow {
+            least: HEAD,
+            ..CardRow::of(
+                "head of the asked network",
+                vec![
+                    in_a_card::sign(sign_of(nearby), Tone::Faint),
+                    in_a_card::words(&nearby.name, account),
+                    in_a_card::small_sign(Icon::Lock, Tone::Faint),
+                ],
+            )
+        };
+        let typing = SecretTyping {
+            key: "password".to_owned(),
+            text: self.password.clone(),
+            unless_typed: words::password().to_owned(),
+            icon: None,
+            takes_the_keys: true,
+            is_wide: true,
+            is_hidden: !self.shows_the_password,
+            typed: Rc::new(|password| M::from(Asked::Typed(password))),
+            entered: can_be_right.then(|| join.clone()),
+        };
+        let password = Element::from(Quick::Password(Password {
+            typing,
+            is_wrong: self.failed.is_some(),
+            show: M::from(Asked::ShowThePassword),
+        }));
+
+        let told = match (&self.failed, &self.account) {
+            (Some(_), None) => Some(small(words::wrong_password(), Tone::Danger)),
+            (Some(why), Some(_)) => Some(small(why, Tone::Danger)),
+            (None, Some(_)) => None,
+            (None, None) => Some(small(words::password_hint(), Tone::Faint)),
+        };
+        let automatic = ticked(nearby.joins_by_itself);
+        let tick = Element::tick(
+            words::connect_by_itself(),
+            automatic,
+            M::from(Asked::JoinByItself(!nearby.joins_by_itself)),
+        );
+        let connect = Element::Button(vde_toolkit::Button {
             text: common::connect().to_owned(),
             icon: None,
             is_main: true,
-            means: None,
+            means: can_be_right.then_some(join),
+        });
+
+        let tick = at_the_edge_of_its_box(tick);
+        let answers = vec![
+            Element::Spread,
+            Element::button(common::cancel(), M::from(Asked::NotNow)),
+            connect,
+        ];
+
+        let (tick, answers) = if is_narrow {
+            (Some(tick), answers)
+        } else {
+            (None, [tick].into_iter().chain(answers).collect())
         };
 
-        if can_be_right {
-            button.means = Some(join.clone());
+        let mut parts = vec![Element::as_tall_as(FIELD, password)];
+
+        for part in told
+            .into_iter()
+            .chain(tick)
+            .chain([Element::apart(8, answers)])
+        {
+            parts.extend([Element::gap(BETWEEN), part]);
         }
 
-        [
-            Element::text(words::password_of(of)),
-            Element::Secret(SecretTyping {
-                key: "password".to_owned(),
-                text: self.password.clone(),
-                unless_typed: words::password().to_owned(),
-                icon: Some(Icon::Lock),
-                takes_the_keys: true,
-                is_wide: true,
-                is_hidden: true,
-                typed: Rc::new(|password| M::from(Asked::Typed(password))),
-                entered: can_be_right.then_some(join),
-            }),
-            Element::answers(vec![
-                Element::button(common::not_now(), M::from(Asked::NotNow)),
-                Element::Button(button),
-            ]),
-        ]
+        in_a_card::opened("asked network", vec![head.view(), hung(parts)])
     }
+
+    fn opened_form<M: Clone + From<Asked> + 'static>(
+        &self,
+        is_narrow: bool,
+        form: &Form,
+    ) -> Element<M> {
+        const HEAD: f32 = 40.0;
+
+        let seen = form.seen.as_ref();
+        let sign = seen.map_or(Icon::Plus, |seen| icon_of(seen.strength));
+        let lock = seen.map(|_| in_a_card::small_sign(Icon::Lock, Tone::Faint));
+
+        let head = [
+            in_a_card::sign(sign, Tone::Faint),
+            in_a_card::words(title_of(form), ""),
+        ]
+        .into_iter()
+        .chain(lock)
+        .collect();
+        let head = CardRow {
+            least: HEAD,
+            ..CardRow::of("head of the form", head)
+        };
+
+        in_a_card::opened(
+            "form of a network",
+            vec![head.view(), hung(form.lines(is_narrow))],
+        )
+    }
+}
+
+fn not_running<M>() -> Element<M> {
+    in_a_card::hollow(
+        "no network service",
+        (Ground::Clear, 240.0),
+        in_a_card::sign_of(32.0, Icon::Network, Tone::Faint),
+        (
+            words::networkmanager_off(),
+            words::networkmanager_off_about(),
+        ),
+    )
+}
+
+const fn ticked(is_on: bool) -> Ticked {
+    if is_on { Ticked::Yes } else { Ticked::No }
+}
+
+fn at_the_edge_of_its_box<M>(tick: Element<M>) -> Element<M> {
+    const ROUND_THE_BOX: f32 = -4.0;
+
+    Element::with_room(
+        Room {
+            before: ROUND_THE_BOX,
+            ..Room::default()
+        },
+        tick,
+    )
+}
+
+fn hung<M>(parts: Vec<Element<M>>) -> Element<M> {
+    let room = Room {
+        before: 42.0,
+        after: 12.0,
+        above: 0.0,
+        below: 12.0,
+    };
+
+    Element::with_room(room, Element::stacked(parts))
 }
 
 fn ending_of(why: &NotJoined, nearby: Nearby) -> Ending {
@@ -941,7 +1186,7 @@ fn card_of<M: Clone + From<Asked> + 'static>(form: &Form) -> Element<M> {
         )
     };
 
-    opened(name, under_the_name(None, vec![form.view(false)]))
+    opened(name, under_the_name(None, vec![form.view()]))
 }
 
 fn is_the_same(one: &Nearby, other: &Nearby) -> bool {
@@ -966,17 +1211,23 @@ pub const fn icon_of(strength: u8) -> Icon {
 
 fn by_cable<M>(network: &Network) -> Element<M> {
     let about = if network.reaches_the_internet {
-        words::connected_by_cable()
+        words::connected()
     } else {
-        words::by_cable_without_internet()
+        words::connected_without_internet()
     };
 
-    Element::Plate(Plate {
-        about: about.to_owned(),
-        end: End::Icon(Icon::Check),
-        is_chosen: true,
-        ..Plate::of(Icon::Cable, &network.name)
-    })
+    CardRow {
+        least: CardRow::<M>::TWO_LINES,
+        ..CardRow::of(
+            "cable in use",
+            vec![
+                in_a_card::sign(Icon::Cable, Tone::Accent),
+                in_a_card::words(&network.name, about),
+                in_a_card::small_sign(Icon::Check, Tone::Accent),
+            ],
+        )
+    }
+    .view()
 }
 
 fn menu_of<M: Clone + From<Asked> + 'static>(nearby: &Nearby) -> Option<Menus<M>> {

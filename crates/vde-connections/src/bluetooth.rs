@@ -86,6 +86,14 @@ impl Teeth {
         self.state.as_ref()
     }
 
+    pub fn joining(&self) -> Option<&str> {
+        self.joining.as_deref()
+    }
+
+    pub fn failed(&self) -> Option<&str> {
+        self.failed.as_deref()
+    }
+
     pub const fn turning(&self) -> &Awaited {
         &self.turning
     }

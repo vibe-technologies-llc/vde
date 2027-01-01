@@ -5,7 +5,7 @@ use vde_toolkit::{
         Buttons, Glass, Hiding, Hours, OwnSign, Page, Panel as Taskbar, Part, Settings, Shows,
         StartLists,
     },
-    sheet::{Body, Change, Group, Reach, Row, Sheet},
+    sheet::{Body, Change, Group, Lies, Reach, Row, Sheet},
 };
 use vde_words::common;
 
@@ -314,6 +314,7 @@ fn listed(rows: Vec<Row<Message>>) -> Element<Message> {
     Group {
         name: String::new(),
         body: Body::Rows(rows),
+        lies: Lies::Ruled,
     }
     .view()
 }

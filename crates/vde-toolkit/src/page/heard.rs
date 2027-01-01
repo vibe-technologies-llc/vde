@@ -239,6 +239,16 @@ impl<M: Clone> Pen<'_, '_, M> {
         match element {
             Element::Text(text) => self.note_a_text(text, rect, who, Role::Label),
 
+            Element::Words(words) => {
+                let whole: Vec<&str> = [&words.name, &words.beside, &words.about]
+                    .into_iter()
+                    .map(String::as_str)
+                    .filter(|part| !part.is_empty())
+                    .collect();
+
+                self.note_words(rect, who, Role::Label, &whole.join(", "));
+            }
+
             Element::Prose(text) | Element::Centred(text) => {
                 self.note_a_text(text, rect, who, Role::Paragraph);
             }

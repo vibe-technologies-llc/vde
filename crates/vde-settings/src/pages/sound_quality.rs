@@ -1,9 +1,14 @@
-use std::{collections::BTreeSet, path::Path};
+use std::{collections::BTreeSet, path::Path, rc::Rc};
 
-use vde_config::{Codec, Depth, ProgramSound, Resampling, Settings, Sound};
-use vde_programs::Entry;
-use vde_status::{Jack, Shape, Sounding, Tuned, Tuner, Wireless, is_called};
-use vde_toolkit::{Element, Offer, Offers, Post, Setting, Tone};
+use vde_config::{Codec, Depth, DeviceSound, ProgramSound, Resampling, Settings, Sound};
+use vde_connections::sound;
+use vde_programs::Entry as Program;
+use vde_status::{Jack, Shape, Sounding, Tuned, Tuner, Way, Wireless, is_called};
+use vde_toolkit::{
+    Area, Drops, Element, Menus, Offer, Offers, Post, Setting, Tone,
+    in_a_card::{self, CardRow},
+    widgets::{Entry, Icon},
+};
 use vde_words::numbers;
 
 use crate::{
@@ -12,18 +17,35 @@ use crate::{
     words,
 };
 
+const DEEPER: f32 = 24.0;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Unfolded {
+    Device(String),
+    Peer(String),
+    Player(u32),
+    Program(String),
+}
+
 #[derive(Default)]
 pub struct Quality {
-    is_open: bool,
+    is_deeper: bool,
+    comes_from: f32,
     tuner: Option<Tuner>,
     tuned: Option<Tuned>,
-    unfolded: Option<String>,
+    unfolded: Option<Unfolded>,
+}
+
+#[derive(Clone)]
+struct Apart {
+    id: String,
+    heard_as: Vec<String>,
 }
 
 #[derive(Clone, Debug)]
 pub enum Asked {
-    Open(bool),
-    Unfold(Option<String>),
+    Deeper(bool),
+    Unfold(Option<Unfolded>),
     Add { id: String, heard_as: Vec<String> },
     Heard(Option<Tuned>),
 }
@@ -37,22 +59,26 @@ impl From<Asked> for Message {
 impl Quality {
     pub fn take(&mut self, asked: Asked, post: &Post<Message>) -> Option<Change> {
         match asked {
-            Asked::Open(true) => {
-                let post = post.clone();
-                let watched =
-                    Tuner::watching(move |tuned| post.send(Message::Quality(Asked::Heard(tuned))));
+            Asked::Deeper(is_deeper) => {
+                self.comes_from = if is_deeper { DEEPER } else { -DEEPER };
+                self.is_deeper = is_deeper;
+                self.unfolded = None;
 
-                self.is_open = true;
-                self.tuner = watched
-                    .inspect_err(|error| eprintln!("vde-settings: sound is not watched: {error}"))
-                    .ok();
+                if is_deeper {
+                    self.watch(post);
+                }
             }
 
-            Asked::Open(false) => self.close(),
-            Asked::Unfold(program) => self.unfolded = program,
+            Asked::Unfold(unfolded) => {
+                if unfolded.is_some() {
+                    self.watch(post);
+                }
+
+                self.unfolded = unfolded;
+            }
 
             Asked::Add { id, heard_as } => {
-                self.unfolded = Some(id.clone());
+                self.unfolded = Some(Unfolded::Program(id.clone()));
 
                 return Some(Change::by(move |settings| {
                     apart(settings, &id).heard_as.clone_from(&heard_as);
@@ -60,7 +86,7 @@ impl Quality {
             }
 
             Asked::Heard(tuned) => {
-                if self.is_open {
+                if self.tuner.is_some() {
                     self.tuned = tuned;
                 }
             }
@@ -69,62 +95,164 @@ impl Quality {
         None
     }
 
+    fn watch(&mut self, post: &Post<Message>) {
+        if self.tuner.is_some() {
+            return;
+        }
+
+        let post = post.clone();
+        let watched =
+            Tuner::watching(move |tuned| post.send(Message::Quality(Asked::Heard(tuned))));
+
+        self.tuner = watched
+            .inspect_err(|error| eprintln!("vde-settings: sound is not watched: {error}"))
+            .ok();
+    }
+
+    pub const fn is_deeper(&self) -> bool {
+        self.is_deeper
+    }
+
+    pub fn goes_back(&self) -> Option<Message> {
+        if self.is_deeper {
+            return Some(Asked::Deeper(false).into());
+        }
+
+        self.unfolded.is_some().then(|| Asked::Unfold(None).into())
+    }
+
+    pub const fn depth(&self) -> (&'static str, f32) {
+        let key = if self.is_deeper { "audio quality" } else { "" };
+
+        (key, self.comes_from)
+    }
+
+    pub const fn tuned(&self) -> Option<&Tuned> {
+        self.tuned.as_ref()
+    }
+
+    pub fn is_unfolded(&self, what: &Unfolded) -> bool {
+        self.unfolded.as_ref() == Some(what)
+    }
+
     pub fn close(&mut self) {
         *self = Self::default();
     }
 
     #[cfg(test)]
-    pub fn showing(tuned: Tuned, unfolded: Option<&str>) -> Self {
+    pub fn showing(tuned: Tuned, is_deeper: bool, unfolded: Option<Unfolded>) -> Self {
         Self {
-            is_open: true,
+            is_deeper,
+            comes_from: 0.0,
             tuner: None,
             tuned: Some(tuned),
-            unfolded: unfolded.map(str::to_owned),
+            unfolded,
         }
     }
 }
 
-pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {
-    let page = &app.quality;
-    let turned = Asked::Open(!page.is_open).into();
-
-    let fold = Element::setting(
-        words::quality(),
-        words::quality_about(),
-        Setting::Folds {
-            is_open: page.is_open,
-            turned,
-        },
-        None,
-    );
-
-    sheet.group(
-        "",
-        vec![Row::of(words::quality(), words::quality_about(), fold)],
-    );
-
-    if !page.is_open {
-        return;
+impl Apart {
+    fn within<'a>(&self, settings: &'a mut Settings) -> &'a mut ProgramSound {
+        settings
+            .sound
+            .programs
+            .entry(self.id.clone())
+            .or_insert_with(|| ProgramSound {
+                heard_as: self.heard_as.clone(),
+                ..ProgramSound::default()
+            })
     }
+}
 
-    let Some(tuned) = &page.tuned else {
+pub fn head() -> Element<Message> {
+    in_a_card::back_head(
+        Asked::Deeper(false).into(),
+        words::network_back(),
+        words::quality_for_all(),
+        None,
+    )
+}
+
+pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {
+    let Some(tuned) = &app.quality.tuned else {
         let waiting = Element::toned(words::quality_waiting(), Tone::Faint);
 
-        sheet.group("", vec![Row::of("", "", waiting)]);
+        sheet.free("", waiting);
         return;
     };
 
     for_all_sound(sheet, &app.settings, tuned);
-
-    for jack in &tuned.jacks {
-        for_a_device(sheet, &app.settings, jack);
-    }
-
-    for device in &tuned.wireless {
-        for_a_wireless_device(sheet, &app.settings, device);
-    }
-
+    for_the_cards(sheet, app);
     for_programs(sheet, app, tuned);
+}
+
+fn for_the_cards(sheet: &mut Sheet, app: &SettingsApp) {
+    let cards = app.connections.sound().map(|sound| &sound.cards);
+    let rows: Vec<Row> = cards
+        .into_iter()
+        .flatten()
+        .filter(|card| card.ways.len() > 1)
+        .map(|card| {
+            let index = card.index;
+            let chosen = drop_of_ways(&card.ways, move |way| sound::Asked::Set(index, way));
+
+            Row::of(
+                &card.name,
+                "",
+                Element::setting(&card.name, "", chosen, None),
+            )
+        })
+        .collect();
+
+    if !rows.is_empty() {
+        sheet.card(words::sound_cards(), None, in_rows("card", rows));
+    }
+}
+
+pub fn drop_of_ways(
+    ways: &[Way],
+    asked: impl Fn(String) -> sound::Asked + 'static,
+) -> Setting<Message> {
+    let text = ways
+        .iter()
+        .find(|way| way.is_taken)
+        .map_or_else(String::new, |way| way.name.clone());
+    let ways = ways.to_vec();
+
+    let menu: Menus<Message> = Rc::new(move || {
+        let entry = |way: &Way| Entry {
+            means: Message::Sound(asked(way.id.clone())),
+            icon: if way.is_taken {
+                Icon::Check
+            } else {
+                Icon::Blank
+            },
+            text: way.name.clone(),
+            about: String::new(),
+            chords: Vec::new(),
+            marked: None,
+        };
+
+        vec![ways.iter().map(entry).collect()]
+    });
+
+    Setting::Drops {
+        text,
+        drops: Drops::Menu(menu),
+    }
+}
+
+fn in_rows(of: &str, rows: Vec<Row>) -> Vec<Row> {
+    rows.into_iter()
+        .enumerate()
+        .map(|(place, row)| Row {
+            element: Element::from(Area {
+                least: CardRow::<Message>::TWO_LINES,
+                ..Area::of(format!("{of} {place}"), in_a_card::setting(row.element))
+            }),
+            ..row
+        })
+        .collect()
 }
 
 fn for_all_sound(sheet: &mut Sheet, settings: &Settings, tuned: &Tuned) {
@@ -147,7 +275,7 @@ fn for_all_sound(sheet: &mut Sheet, settings: &Settings, tuned: &Tuned) {
         ),
     ];
 
-    sheet.group(words::quality_everything(), rows);
+    sheet.card("", None, in_rows("for all", rows));
 }
 
 fn rates_row(sound: &Sound, tuned: &Tuned) -> Row {
@@ -204,25 +332,8 @@ fn toggled(chosen: &[u32], rate: u32) -> Option<Vec<u32>> {
     Some(next)
 }
 
-fn for_a_device(sheet: &mut Sheet, settings: &Settings, jack: &Jack) {
-    if jack.depths.is_empty() && jack.rates.is_empty() {
-        return;
-    }
-
-    let title = if jack.is_input {
-        words::quality_recording(&jack.title)
-    } else {
-        jack.title.clone()
-    };
-    let chosen = settings
-        .sound
-        .devices
-        .get(&jack.name)
-        .copied()
-        .unwrap_or_default();
-    let now = jack
-        .now
-        .map_or_else(String::new, |now| words::quality_now(told(now)));
+pub fn rows_of_a_jack(sheet: &mut Sheet, settings: &Settings, jack: &Jack) -> Vec<Row> {
+    let chosen = chosen_for(settings, &jack.name);
     let mut rows = Vec::new();
 
     if !jack.depths.is_empty() {
@@ -240,7 +351,7 @@ fn for_a_device(sheet: &mut Sheet, settings: &Settings, jack: &Jack) {
         let name = jack.name.clone();
 
         rows.push(
-            sheet.drops(words::quality_bits(), &now, options, move |settings| {
+            sheet.drops(words::quality_bits(), "", options, move |settings| {
                 &mut settings.sound.devices.entry(name.clone()).or_default().bits
             }),
         );
@@ -251,25 +362,41 @@ fn for_a_device(sheet: &mut Sheet, settings: &Settings, jack: &Jack) {
 
         rows.push(sheet.drops(
             words::quality_rate(),
-            words::quality_device_waits_about(),
+            "",
             rate_options(&jack.rates, chosen.rate),
             move |settings| &mut settings.sound.devices.entry(name.clone()).or_default().rate,
         ));
     }
 
-    sheet.group(title, rows);
+    rows
 }
 
-fn for_a_wireless_device(sheet: &mut Sheet, settings: &Settings, device: &Wireless) {
-    let chosen = settings
+pub fn told_of_a_jack(settings: &Settings, jack: &Jack) -> Option<String> {
+    let chosen = chosen_for(settings, &jack.name);
+    let now = jack.now?;
+    let told = told(now);
+
+    let waits = chosen.rate.is_some_and(|rate| rate != now.rate)
+        || chosen.bits.is_some_and(|bits| now.depth != Some(bits));
+
+    Some(if waits {
+        words::quality_now_and_waits(told)
+    } else {
+        words::quality_now(told)
+    })
+}
+
+fn chosen_for(settings: &Settings, device: &str) -> DeviceSound {
+    settings
         .sound
         .devices
-        .get(&device.name)
-        .and_then(|chosen| chosen.codec);
-    let about = device.now.map_or_else(
-        || words::quality_codec_about().to_owned(),
-        |now| words::quality_codec_now(name_of_a_codec(now)),
-    );
+        .get(device)
+        .copied()
+        .unwrap_or_default()
+}
+
+pub fn row_of_the_codec(sheet: &mut Sheet, settings: &Settings, device: &Wireless) -> Row {
+    let chosen = chosen_for(settings, &device.name).codec;
     let not_offered = chosen.filter(|chosen| !device.codecs.contains(chosen));
 
     let options = std::iter::once((words::quality_as_usual().to_owned(), None))
@@ -284,16 +411,21 @@ fn for_a_wireless_device(sheet: &mut Sheet, settings: &Settings, device: &Wirele
         .collect();
     let name = device.name.clone();
 
-    let row = sheet.drops(words::quality_codec(), &about, options, move |settings| {
+    sheet.drops(words::quality_codec(), "", options, move |settings| {
         &mut settings
             .sound
             .devices
             .entry(name.clone())
             .or_default()
             .codec
-    });
+    })
+}
 
-    sheet.group(device.title.clone(), vec![row]);
+pub fn told_of_the_codec(device: &Wireless) -> String {
+    device.now.map_or_else(
+        || words::quality_codec_about().to_owned(),
+        |now| words::quality_codec_now(name_of_a_codec(now)),
+    )
 }
 
 const fn name_of_a_codec(codec: Codec) -> &'static str {
@@ -375,7 +507,7 @@ fn for_programs(sheet: &mut Sheet, app: &SettingsApp, tuned: &Tuned) {
     }
 
     rows.push(row_to_add(app));
-    sheet.group(words::quality_programs(), rows);
+    sheet.card(words::quality_programs(), None, in_rows("app", rows));
 }
 
 fn rows_of_a_program(
@@ -392,10 +524,12 @@ fn rows_of_a_program(
         .filter(|sounding| is_called(id, program, &sounding.called))
         .min_by_key(|sounding| (sounding.now.is_none(), sounding.is_recording))
         .map_or_else(|| words::quality_program_quiet().to_owned(), line_of);
-    let is_unfolded = app.quality.unfolded.as_ref() == Some(id);
+    let itself = Unfolded::Program(id.clone());
+    let is_unfolded = app.quality.is_unfolded(&itself);
+
     let control = Setting::Folds {
         is_open: is_unfolded,
-        turned: Asked::Unfold((!is_unfolded).then(|| id.clone())).into(),
+        turned: Asked::Unfold((!is_unfolded).then_some(itself)).into(),
     };
 
     let head = app
@@ -407,47 +541,60 @@ fn rows_of_a_program(
         return vec![head];
     }
 
-    let crackles = buffer_about(program.buffer, words::quality_program_buffer_about());
-    let of_rate = id.clone();
-    let of_resampling = id.clone();
-    let of_buffer = id.clone();
     let removed = id.clone();
     let remove = Change::by(move |settings| {
         settings.sound.programs.remove(&removed);
     });
+    let remove = Element::setting(
+        "",
+        "",
+        Setting::Press {
+            text: words::quality_remove().to_owned(),
+            means: Some(remove.into()),
+        },
+        None,
+    );
+    let crackles = buffer_about(program.buffer, words::quality_program_buffer_about());
+    let of_the_program = rows_of_its_quality(sheet, tuned, (id, &[]), program, crackles);
 
-    vec![
-        head,
+    [head]
+        .into_iter()
+        .chain(of_the_program)
+        .chain([Row::of("", "", remove)])
+        .collect()
+}
+
+pub fn rows_of_its_quality(
+    sheet: &mut Sheet,
+    tuned: &Tuned,
+    (id, heard_as): (&str, &[String]),
+    program: &ProgramSound,
+    buffer_about: &str,
+) -> [Row; 3] {
+    let itself = Apart {
+        id: id.to_owned(),
+        heard_as: heard_as.to_vec(),
+    };
+    let (of_rate, of_resampling) = (itself.clone(), itself.clone());
+
+    [
         sheet.drops(
             words::quality_program_rate(),
             "",
             rate_options(&tuned.rates, program.rate),
-            move |settings| &mut apart(settings, &of_rate).rate,
+            move |settings| &mut of_rate.within(settings).rate,
         ),
         sheet.drops(
             words::quality_resampling(),
             "",
             resampling_options(),
-            move |settings| &mut apart(settings, &of_resampling).resampling,
+            move |settings| &mut of_resampling.within(settings).resampling,
         ),
         sheet.drops(
             words::quality_program_buffer(),
-            crackles,
+            buffer_about,
             buffer_options(tuned.rate),
-            move |settings| &mut apart(settings, &of_buffer).buffer,
-        ),
-        Row::of(
-            "",
-            "",
-            Element::setting(
-                "",
-                "",
-                Setting::Press {
-                    text: words::quality_remove().to_owned(),
-                    means: Some(remove.into()),
-                },
-                None,
-            ),
+            move |settings| &mut itself.within(settings).buffer,
         ),
     ]
 }
@@ -486,7 +633,7 @@ fn apart<'a>(settings: &'a mut Settings, id: &str) -> &'a mut ProgramSound {
     settings.sound.programs.entry(id.to_owned()).or_default()
 }
 
-fn added(entry: &Entry, called: &[String]) -> Message {
+fn added(entry: &Program, called: &[String]) -> Message {
     Asked::Add {
         id: entry.id.clone(),
         heard_as: heard_as(entry, called),
@@ -494,7 +641,7 @@ fn added(entry: &Entry, called: &[String]) -> Message {
     .into()
 }
 
-fn heard_as(entry: &Entry, called: &[String]) -> Vec<String> {
+pub fn heard_as(entry: &Program, called: &[String]) -> Vec<String> {
     const OF_MANY_PROGRAMS: [&str; 11] = [
         "bash",
         "electron",
@@ -541,7 +688,7 @@ fn heard_as(entry: &Entry, called: &[String]) -> Vec<String> {
     heard_as
 }
 
-fn entry_of<'a>(installed: &'a [Entry], called: &[String]) -> Option<&'a Entry> {
+pub fn entry_of<'a>(installed: &'a [Program], called: &[String]) -> Option<&'a Program> {
     let by_its_id = installed.iter().find(|entry| {
         called
             .iter()
@@ -560,7 +707,7 @@ fn entry_of<'a>(installed: &'a [Entry], called: &[String]) -> Option<&'a Entry> 
     })
 }
 
-fn line_of(sounding: &Sounding) -> String {
+pub fn line_of(sounding: &Sounding) -> String {
     let Some(now) = sounding.now else {
         return words::quality_program_quiet().to_owned();
     };
@@ -679,7 +826,10 @@ mod tests {
     use vde_status::{Jack, Shape, Sounding, Tuned, Wireless};
     use vde_toolkit::{App, Desk, Drops, Element, Setting};
 
-    use super::{Asked, Quality, fill, heard_as, toggled};
+    use super::{
+        Asked, Quality, fill, heard_as, rates_row, row_of_the_codec, rows_of_a_jack, toggled,
+        told_of_a_jack, told_of_the_codec,
+    };
     use crate::{
         Message, SettingsApp,
         sheet::{Body, Row, Sheet},
@@ -706,11 +856,7 @@ mod tests {
     fn open(settings: Settings, tuned: Tuned) -> SettingsApp {
         let mut app = SettingsApp {
             settings,
-            quality: Quality {
-                is_open: true,
-                tuned: Some(tuned),
-                ..Quality::default()
-            },
+            quality: Quality::showing(tuned, true, None),
             ..SettingsApp::default()
         };
 
@@ -776,19 +922,14 @@ mod tests {
     }
 
     #[test]
-    fn folded_there_is_one_row_and_unfolded_every_part_has_its_own() {
-        let closed = SettingsApp::default();
-
-        assert_eq!(rows(&closed).len(), 1);
-
+    fn what_is_set_for_all_devices_stands_first_and_then_every_app() {
         let app = open(Settings::default(), heard());
         let groups = rows(&app);
         let names: Vec<&str> = groups.iter().map(|(name, _)| name.as_str()).collect();
 
-        assert_eq!(names, ["", "General", "Speakers", "App settings"]);
-        assert_eq!(groups[2].1[0].about, "Currently 32-bit, 48 kHz");
+        assert_eq!(names, ["", "App settings"]);
 
-        let playing = &groups[3].1[0];
+        let playing = &groups[1].1[0];
 
         assert_eq!(
             (playing.name.as_str(), playing.about.as_str()),
@@ -797,7 +938,7 @@ mod tests {
     }
 
     #[test]
-    fn a_bluetooth_device_has_a_group_with_the_codecs_it_offers() {
+    fn a_bluetooth_device_shows_the_codecs_it_offers_and_the_one_that_was_chosen() {
         let mut tuned = heard();
 
         tuned.wireless = vec![Wireless {
@@ -819,16 +960,15 @@ mod tests {
             .devices
             .insert("bluez_card.00".to_owned(), chosen);
 
-        let app = open(settings, tuned);
-        let groups = rows(&app);
-        let (name, rows) = &groups[3];
+        let app = open(settings, tuned.clone());
+        let mut sheet = Sheet::of(&app.settings);
 
-        assert_eq!(name, "Headphones");
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].name, "Codec");
+        let row = row_of_the_codec(&mut sheet, &app.settings, &tuned.wireless[0]);
+
+        assert_eq!(row.name, "Codec");
         assert_eq!(
-            rows[0].about,
-            "Currently SBC. Changing it interrupts the sound briefly"
+            told_of_the_codec(&tuned.wireless[0]),
+            "Currently SBC. Changing it interrupts the sound briefly."
         );
 
         let Element::Setting {
@@ -838,7 +978,7 @@ mod tests {
                     drops: Drops::Menu(menu),
                 },
             ..
-        } = &rows[0].element
+        } = &row.element
         else {
             panic!("a codec is chosen from a list");
         };
@@ -863,13 +1003,47 @@ mod tests {
     }
 
     #[test]
+    fn a_device_says_in_what_form_it_plays_and_that_a_change_waits_until_it_is_idle() {
+        let mut settings = Settings::default();
+        let tuned = heard();
+        let jack = &tuned.jacks[0];
+
+        assert_eq!(
+            told_of_a_jack(&settings, jack).as_deref(),
+            Some("Currently 32-bit, 48 kHz")
+        );
+
+        settings.sound.devices.insert(
+            jack.name.clone(),
+            DeviceSound {
+                bits: Some(Depth::Sixteen),
+                ..DeviceSound::default()
+            },
+        );
+
+        assert_eq!(
+            told_of_a_jack(&settings, jack).as_deref(),
+            Some("Currently 32-bit, 48 kHz. Changes take effect once the device is idle.")
+        );
+
+        let mut sheet = Sheet::of(&settings);
+
+        let names: Vec<String> = rows_of_a_jack(&mut sheet, &settings, jack)
+            .into_iter()
+            .map(|row| row.name)
+            .collect();
+
+        assert_eq!(names, ["Bit depth", "Sample rate"]);
+    }
+
+    #[test]
     fn rates_are_chosen_several_at_once_and_one_always_stays() {
         assert_eq!(toggled(&[48_000], 44_100), Some(vec![44_100, 48_000]));
         assert_eq!(toggled(&[44_100, 48_000], 48_000), Some(vec![44_100]));
         assert_eq!(toggled(&[48_000], 48_000), None);
 
         let app = open(Settings::default(), heard());
-        let options = several(&rows(&app)[1].1[0]);
+        let options = several(&rates_row(&app.settings.sound, &heard()));
         let shown: Vec<(&str, bool)> = options
             .iter()
             .map(|(name, is_chosen, _)| (name.as_str(), *is_chosen))
@@ -913,7 +1087,7 @@ mod tests {
 
         let app = open(settings, tuned);
         let groups = rows(&app);
-        let program = &groups[3].1[0];
+        let program = &groups[1].1[0];
 
         assert_eq!(
             (program.name.as_str(), program.about.as_str()),
@@ -937,7 +1111,7 @@ mod tests {
         let app = open(Settings::default(), tuned.clone());
 
         assert_eq!(
-            rows(&app)[3].1[0].about,
+            rows(&app)[1].1[0].about,
             "Recording at 16-bit, 44.1 kHz, resampled from 48 kHz"
         );
 
@@ -955,7 +1129,7 @@ mod tests {
 
         for settings in [Settings::default(), set_apart] {
             let app = open(settings, tuned.clone());
-            let programs = &rows(&app)[3].1;
+            let programs = &rows(&app)[1].1;
 
             assert_eq!(programs.len(), 2);
             assert_eq!(programs[0].about, "16-bit, 44.1 kHz, resampled to 48 kHz");
@@ -979,7 +1153,7 @@ mod tests {
         );
 
         let groups = rows(&app);
-        let names: Vec<&str> = groups[3].1.iter().map(|row| row.name.as_str()).collect();
+        let names: Vec<&str> = groups[1].1.iter().map(|row| row.name.as_str()).collect();
 
         assert_eq!(
             names,

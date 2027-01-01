@@ -25,7 +25,7 @@ use vde_toolkit::{
     About, App, Command, Desk, Dialog, Element, Leaf, Neighbour, OwnAsked, OwnSettings, Pick,
     Setting, SettingsTab, TabAsked,
     config::Settings,
-    sheet::{Body, Change as SheetChange, Group, Row as SheetRow},
+    sheet::{Body, Change as SheetChange, Group, Lies, Row as SheetRow},
     theme::Appearance,
     wayland::Files,
     widgets::{Icon, Pane, Tab, TabId, TabSign, Tabs},
@@ -357,10 +357,12 @@ impl ArchiveApp {
             rows.sheet.groups.push(Group {
                 name: words::settings_group().to_owned(),
                 body: Body::Rows(vec![bin_row]),
+                lies: Lies::Ruled,
             });
             rows.sheet.groups.push(Group {
                 name: words::app_name().to_owned(),
                 body: Body::Rows(vec![rows.font(), rows.text_size()]),
+                lies: Lies::Ruled,
             });
         })
     }

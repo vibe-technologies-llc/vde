@@ -348,7 +348,7 @@ pub fn draw_control(
                 rect,
                 typed.is_none(),
                 style,
-                touch,
+                (on.wear.accent, touch),
                 on,
             );
 
@@ -714,7 +714,9 @@ pub fn draw_slider(
         Touch::Rest
     };
 
-    draw_a_touched_slider((key, number), rect, has_its_value, style, touch, on);
+    let light = (on.wear.accent, touch);
+
+    draw_a_touched_slider((key, number), rect, has_its_value, style, light, on);
 }
 
 pub fn light_around_a_knob(key: &str, knob: Rect, colour: Rgb, touch: Touch, on: &mut Sketch<'_>) {
@@ -728,7 +730,7 @@ pub fn draw_a_touched_slider(
     rect: Rect,
     has_its_value: bool,
     style: &Style,
-    touch: Touch,
+    (colour, touch): (Rgb, Touch),
     on: &mut Sketch<'_>,
 ) {
     let wear = *on.wear;
@@ -747,7 +749,7 @@ pub fn draw_a_touched_slider(
     );
 
     on.fill(track, wear.off, round);
-    light_around_a_knob(key, knob, wear.accent, touch, on);
+    light_around_a_knob(key, knob, colour, touch, on);
 
     let filled = Rect {
         width: done,
@@ -756,8 +758,8 @@ pub fn draw_a_touched_slider(
     let inner = knob.inset(on.of(3.0));
 
     for (part, rect, colour, radius) in [
-        ("filled", filled, wear.accent, round),
-        ("knob", knob, wear.accent, side / 2.0),
+        ("filled", filled, colour, round),
+        ("knob", knob, colour, side / 2.0),
         ("inner", inner, style.ground, inner.width / 2.0),
     ] {
         on.moving(Moving::Gliding {

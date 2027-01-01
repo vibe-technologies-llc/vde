@@ -6,15 +6,19 @@ use std::{
 use vde_core::Secret;
 use vde_status::{Domain, EapWay, Joining, Lock, Login, Nearby, Protection, Server};
 use vde_toolkit::{
-    Button, Choice, Element, Password, Quick, SecretTyping, Setting, Tone, Typing, widgets::Icon,
+    Area, Button, Choice, Drops, Element, Password, Quick, Room, SecretTyping, Setting, Tone,
+    Typing,
+    widgets::{Entry, Icon},
 };
 use vde_words::common;
 
-use crate::{network::Asked, words};
+use crate::{network::Asked, shared::small, words};
 
 const LONGEST_NAME: usize = 32;
 const SHORTEST_PASSWORD: usize = 8;
 const LONGEST_PASSWORD: usize = 63;
+const FIELD: f32 = 32.0;
+const BESIDE_A_NAME: u16 = 12;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Kind {
@@ -245,7 +249,7 @@ impl Form {
         })
     }
 
-    pub fn view<M: Clone + From<Asked> + 'static>(&self, is_full: bool) -> Element<M> {
+    pub fn view<M: Clone + From<Asked> + 'static>(&self) -> Element<M> {
         let mut parts = Vec::new();
 
         if self.seen.is_none() {
@@ -264,8 +268,8 @@ impl Form {
 
         match self.kind {
             Kind::Open => {}
-            Kind::Password => parts.push(self.secret(words::password(), is_full, true)),
-            Kind::Account => self.account(&mut parts, is_full),
+            Kind::Password => parts.push(self.secret(words::password(), true)),
+            Kind::Account => self.account(&mut parts),
         }
 
         if let Some(why) = &self.failed {
@@ -295,67 +299,157 @@ impl Form {
         !self.is_joining && self.joining().is_some()
     }
 
-    fn account<M: Clone + From<Asked> + 'static>(
-        &self,
-        parts: &mut Vec<Element<M>>,
-        is_full: bool,
-    ) {
-        let takes_a_certificate = self.way == WayIn::Certificate;
-
+    fn account<M: Clone + From<Asked> + 'static>(&self, parts: &mut Vec<Element<M>>) {
         parts.push(self.field(words::account_name(), Field::Identity, self.seen.is_some()));
 
-        if takes_a_certificate {
+        if self.way == WayIn::Certificate {
             parts.push(self.path(words::certificate_of_yours(), Field::Certificate));
             parts.push(self.path(words::key_of_yours(), Field::Key));
-            parts.push(self.secret(words::key_password(), is_full, false));
+            parts.push(self.secret(words::key_password(), false));
         } else {
-            parts.push(self.secret(words::password(), is_full, false));
+            parts.push(self.secret(words::password(), false));
         }
 
         if !self.is_unchecked {
-            if is_full {
-                let by = [(words::by_the_system(), false), (words::by_a_file(), true)];
-
-                parts.push(labelled(
-                    words::check_the_server(),
-                    switcher(&by, self.has_an_own_authority, Told::OwnAuthority),
-                ));
-
-                if self.has_an_own_authority {
-                    parts.push(self.path(words::authority_file(), Field::Authority));
-                }
-            }
-
             parts.push(Element::close(vec![
                 self.field(words::server_domain(), Field::Domain, false),
                 Element::prose(words::server_domain_hint(), Tone::Faint),
             ]));
         }
+    }
 
-        if !is_full {
-            return;
+    pub fn lines<M: Clone + From<Asked> + 'static>(&self, is_narrow: bool) -> Vec<Element<M>> {
+        const BETWEEN: f32 = 8.0;
+        const ABOVE_THE_ANSWERS: f32 = 4.0;
+
+        let mut lines = Vec::new();
+
+        if self.seen.is_none() {
+            let securities = [
+                (common::none(), Kind::Open),
+                (words::by_a_password(), Kind::Password),
+                (words::by_an_account(), Kind::Account),
+            ];
+
+            lines.push(self.typed_line(is_narrow, words::network_name(), Field::Name, true));
+            lines.push(self.line(
+                is_narrow,
+                words::protection(),
+                drop_down(&securities, self.kind, Told::Kind),
+            ));
         }
 
-        parts.push(Element::Rows(vec![Element::setting(
-            words::more(),
-            "",
-            Setting::Folds {
-                is_open: self.shows_more,
-                turned: told(Told::ShowMore(!self.shows_more)),
+        match self.kind {
+            Kind::Open => {}
+            Kind::Password => lines.push(self.secret_line(is_narrow, words::password())),
+            Kind::Account => self.lines_of_an_account(is_narrow, &mut lines),
+        }
+
+        if let Some(why) = &self.failed {
+            lines.push(small(why, Tone::Danger));
+        }
+
+        let connect = Element::Button(Button {
+            text: if self.is_joining {
+                words::connecting().to_owned()
+            } else {
+                common::connect().to_owned()
             },
-            None,
-        )]));
+            icon: None,
+            is_main: true,
+            means: self.can_join().then(|| M::from(Asked::Submit)),
+        });
+        let answers = Element::apart(
+            8,
+            vec![
+                Element::Spread,
+                Element::button(common::cancel(), M::from(Asked::NotNow)),
+                connect,
+            ],
+        );
+
+        lines.push(Element::stacked(vec![
+            Element::gap(ABOVE_THE_ANSWERS),
+            answers,
+        ]));
+
+        let mut parted = Vec::with_capacity(lines.len() * 2);
+
+        for (place, line) in lines.into_iter().enumerate() {
+            if place > 0 {
+                parted.push(Element::gap(BETWEEN));
+            }
+
+            parted.push(line);
+        }
+
+        parted
+    }
+
+    fn lines_of_an_account<M: Clone + From<Asked> + 'static>(
+        &self,
+        is_narrow: bool,
+        lines: &mut Vec<Element<M>>,
+    ) {
+        let takes_the_keys = self.seen.is_some();
+
+        lines.push(self.typed_line(
+            is_narrow,
+            words::account_name(),
+            Field::Identity,
+            takes_the_keys,
+        ));
+
+        if self.way == WayIn::Certificate {
+            lines.push(self.path_line(
+                is_narrow,
+                words::certificate_of_yours(),
+                Field::Certificate,
+            ));
+            lines.push(self.path_line(is_narrow, words::key_of_yours(), Field::Key));
+            lines.push(self.secret_line(is_narrow, words::key_password()));
+        } else {
+            lines.push(self.secret_line(is_narrow, words::password()));
+        }
+
+        if !self.is_unchecked {
+            let by = [(words::by_the_system(), false), (words::by_a_file(), true)];
+
+            lines.push(self.line(
+                is_narrow,
+                words::check_the_server(),
+                drop_down(&by, self.has_an_own_authority, Told::OwnAuthority),
+            ));
+
+            if self.has_an_own_authority {
+                lines.push(self.path_line(is_narrow, words::authority_file(), Field::Authority));
+            }
+
+            lines.push(Element::stacked(vec![
+                self.typed_line(is_narrow, words::server_domain(), Field::Domain, false),
+                self.below(is_narrow, small(words::server_domain_hint(), Tone::Faint)),
+            ]));
+        }
+
+        let fold = Setting::Folds {
+            is_open: self.shows_more,
+            turned: told(Told::ShowMore(!self.shows_more)),
+        };
+
+        lines.push(Element::setting(words::more(), "", fold, None));
 
         if self.shows_more {
-            self.more(parts);
-        }
-
-        if self.is_unchecked && !self.shows_more {
-            parts.push(Element::prose(words::unchecked_warning(), Tone::Danger));
+            self.further_lines(is_narrow, lines);
+        } else if self.is_unchecked {
+            lines.push(small(words::unchecked_warning(), Tone::Danger));
         }
     }
 
-    fn more<M: Clone + From<Asked> + 'static>(&self, parts: &mut Vec<Element<M>>) {
+    fn further_lines<M: Clone + From<Asked> + 'static>(
+        &self,
+        is_narrow: bool,
+        lines: &mut Vec<Element<M>>,
+    ) {
         let ways = [
             ("PEAP", WayIn::Peap),
             ("TTLS · PAP", WayIn::TtlsPap),
@@ -364,14 +458,15 @@ impl Form {
         ];
 
         if !self.takes_only_a_certificate() {
-            parts.push(labelled(
+            lines.push(self.line(
+                is_narrow,
                 words::way_in(),
-                switcher(&ways, self.way, Told::WayIn),
+                drop_down(&ways, self.way, Told::WayIn),
             ));
         }
 
-        parts.push(self.field(words::anonymous_name(), Field::Anonymous, false));
-        parts.push(Element::Rows(vec![Element::setting(
+        lines.push(self.typed_line(is_narrow, words::anonymous_name(), Field::Anonymous, false));
+        lines.push(Element::setting(
             words::do_not_check(),
             words::unchecked_warning(),
             Setting::Switch {
@@ -379,7 +474,124 @@ impl Form {
                 turned: told(Told::Unchecked(!self.is_unchecked)),
             },
             None,
-        )]));
+        ));
+    }
+
+    const fn room_for_a_name(&self) -> f32 {
+        match self.kind {
+            Kind::Open | Kind::Password => 104.0,
+            Kind::Account => 144.0,
+        }
+    }
+
+    fn line<M>(&self, is_narrow: bool, name: &str, control: Element<M>) -> Element<M> {
+        const BELOW_A_NAME: f32 = 4.0;
+
+        let control = Element::as_tall_as(FIELD, control);
+
+        if is_narrow {
+            return Element::stacked(vec![
+                small(name, Tone::Faint),
+                Element::gap(BELOW_A_NAME),
+                control,
+            ]);
+        }
+
+        let name = Element::row(vec![Element::toned(name, Tone::Faint), Element::Spread]);
+
+        Element::apart(
+            BESIDE_A_NAME,
+            vec![Element::at_most(self.room_for_a_name(), name), control],
+        )
+    }
+
+    fn below<M>(&self, is_narrow: bool, element: Element<M>) -> Element<M> {
+        let room = Room {
+            before: if is_narrow {
+                0.0
+            } else {
+                self.room_for_a_name() + f32::from(BESIDE_A_NAME)
+            },
+            above: 4.0,
+            ..Room::default()
+        };
+
+        Element::with_room(room, element)
+    }
+
+    fn with_trouble_below<M>(
+        &self,
+        is_narrow: bool,
+        line: Element<M>,
+        trouble: Option<&'static str>,
+    ) -> Element<M> {
+        match trouble {
+            Some(trouble) => Element::stacked(vec![
+                line,
+                self.below(is_narrow, small(trouble, Tone::Danger)),
+            ]),
+
+            None => line,
+        }
+    }
+
+    fn typed_line<M: Clone + From<Asked> + 'static>(
+        &self,
+        is_narrow: bool,
+        name: &str,
+        field: Field,
+        takes_the_keys: bool,
+    ) -> Element<M> {
+        let typing = Element::Typing(self.typing(field, takes_the_keys));
+
+        self.with_trouble_below(
+            is_narrow,
+            self.line(is_narrow, name, typing),
+            self.trouble(field),
+        )
+    }
+
+    fn path_line<M: Clone + From<Asked> + 'static>(
+        &self,
+        is_narrow: bool,
+        name: &str,
+        field: Field,
+    ) -> Element<M> {
+        let typing = Element::as_tall_as(FIELD, Element::Typing(self.typing(field, false)));
+        let choose = Element::button(words::choose_a_file(), M::from(Asked::Choose(field)));
+
+        let both = Element::apart(8, vec![typing, choose]);
+
+        self.with_trouble_below(
+            is_narrow,
+            self.line(is_narrow, name, both),
+            self.trouble(field),
+        )
+    }
+
+    fn secret_line<M: Clone + From<Asked> + 'static>(
+        &self,
+        is_narrow: bool,
+        name: &str,
+    ) -> Element<M> {
+        let (secret, is_of_the_key) = self.secret_typing(false);
+        let typing = SecretTyping {
+            icon: None,
+            unless_typed: if self.kind == Kind::Password {
+                words::password_hint().to_owned()
+            } else {
+                String::new()
+            },
+            ..secret
+        };
+        let field = Element::from(Quick::Password(Password {
+            typing,
+            is_wrong: self.failed.is_some(),
+            show: told(Told::ShowThePassword),
+        }));
+        let trouble = self.password_trouble().filter(|_| !is_of_the_key);
+
+        self.with_trouble_below(is_narrow, self.line(is_narrow, name, field), trouble)
     }
 
     fn typing<M: Clone + From<Asked> + 'static>(
@@ -432,9 +644,23 @@ impl Form {
     fn secret<M: Clone + From<Asked> + 'static>(
         &self,
         name: &str,
-        is_full: bool,
         takes_the_keys: bool,
     ) -> Element<M> {
+        let (typing, is_of_the_key) = self.secret_typing(takes_the_keys);
+        let typed = Quick::Password(Password {
+            typing,
+            is_wrong: self.failed.is_some(),
+            show: told(Told::ShowThePassword),
+        });
+        let trouble = self.password_trouble().filter(|_| !is_of_the_key);
+
+        with_trouble(labelled(name, typed.into()), trouble)
+    }
+
+    fn secret_typing<M: Clone + From<Asked> + 'static>(
+        &self,
+        takes_the_keys: bool,
+    ) -> (SecretTyping<M>, bool) {
         let is_of_the_key = self.kind == Kind::Account && self.way == WayIn::Certificate;
         let (key, text, typed): (_, _, fn(Secret) -> Told) = if is_of_the_key {
             ("join key password", &self.key_password, Told::KeyPassword)
@@ -454,19 +680,7 @@ impl Form {
             entered: self.can_join().then(|| M::from(Asked::Submit)),
         };
 
-        let typed = if is_full {
-            Element::Secret(typing)
-        } else {
-            Quick::Password(Password {
-                typing,
-                is_wrong: self.failed.is_some(),
-                show: told(Told::ShowThePassword),
-            })
-            .into()
-        };
-        let trouble = self.password_trouble().filter(|_| !is_of_the_key);
-
-        with_trouble(labelled(name, typed), trouble)
+        (typing, is_of_the_key)
     }
 }
 
@@ -490,6 +704,42 @@ fn switcher<M: Clone + From<Asked> + 'static, T: Copy + PartialEq>(
     let chosen = options.iter().position(|(_, value)| *value == chosen);
 
     Element::Switcher(choices, chosen)
+}
+
+fn drop_down<M: Clone + From<Asked> + 'static, T: Copy + PartialEq + 'static>(
+    options: &[(&str, T)],
+    chosen: T,
+    means: fn(T) -> Told,
+) -> Element<M> {
+    let text = options
+        .iter()
+        .find(|(_, value)| *value == chosen)
+        .map(|(name, _)| (*name).to_owned())
+        .unwrap_or_default();
+    let entries: Vec<Entry<M>> = options
+        .iter()
+        .map(|(name, value)| Entry {
+            means: told(means(*value)),
+            icon: if *value == chosen {
+                Icon::Check
+            } else {
+                Icon::Blank
+            },
+            text: (*name).to_owned(),
+            about: String::new(),
+            chords: Vec::new(),
+            marked: None,
+        })
+        .collect();
+    let drops = Drops::Menu(Rc::new(move || vec![entries.clone()]));
+
+    let drop = Element::setting("", "", Setting::Drops { text, drops }, None);
+
+    Area::of(
+        format!("options {}", options[0].0),
+        Element::as_tall_as(FIELD, drop),
+    )
+    .into()
 }
 
 fn labelled<M>(name: &str, control: Element<M>) -> Element<M> {

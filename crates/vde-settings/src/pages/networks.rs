@@ -1,4 +1,7 @@
+mod details;
+mod kept;
 pub mod openvpn;
+mod top;
 pub mod tunnel;
 
 use std::{
@@ -12,18 +15,27 @@ use std::{
 use vde_connections::network;
 use vde_core::Secret;
 use vde_status::{
-    Address, Domain, Family, Medium, Metered, Method, OpenVpn, Profile, Proxy, Routes, Saved,
-    Tunnel, Values, WireGuard, WireGuardKey, WireGuardPeer, endpoint, is_a_server, longest_prefix,
+    Address, Domain, Family, Metered, Method, OpenVpn, Profile, Proxy, Routes, Saved, Tunnel,
+    Values, WireGuard, WireGuardKey, WireGuardPeer, endpoint, is_a_server, longest_prefix,
 };
 use vde_toolkit::{
-    Awaited, Button, Desk, Dialog, Drops, Element, End, Menus, Plate, Post, SecretTyping, Setting,
-    Tone, Typing,
-    widgets::{Entry, Icon, Question},
+    Button, Desk, Dialog, Element, Post, SecretTyping, Tone, Typing, in_a_card,
+    widgets::{Icon, Question},
 };
 use vde_words::common;
 use vde_work::{Choosing, Rule, Sort};
 
-use crate::{Message, SettingsApp, chosen_by, pages::connections::Connection, sheet::Sheet, words};
+use crate::{Message, SettingsApp, chosen_by, sheet::Sheet, words};
+
+const DEEPER: f32 = 24.0;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Place {
+    #[default]
+    Top,
+    Saved,
+    Vpn,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Of {
@@ -55,6 +67,7 @@ pub enum VpnLine {
 
 #[derive(Clone, Debug)]
 pub enum Asked {
+    Go(Place),
     Open(Box<Saved>),
     Read(u64, Box<Result<Profile, String>>),
     Back,
@@ -64,10 +77,13 @@ pub enum Asked {
     Typed(Line, String),
     AddAddress(Of),
     RemoveAddress(Of, usize),
+    OwnDns(bool),
     OwnDnsOnly(bool),
     Proxy(bool),
     Save,
     Saved(u64, Box<Result<Profile, String>>),
+    SavedAtOnce(u64, Box<Result<Profile, String>>),
+    TakeBack,
     UseNow,
     Used(u64, Result<(), String>),
     AskToForget,
@@ -123,6 +139,7 @@ struct Edited {
     pac: String,
     v4: EditedFamily,
     v6: EditedFamily,
+    has_own_dns: bool,
     dns: String,
     ignores_the_networks_dns: bool,
 }
@@ -170,6 +187,8 @@ enum Changed {
 
 #[derive(Default)]
 pub struct Networks {
+    place: Place,
+    comes_from: f32,
     open: Option<Open>,
     changing: Option<Changed>,
     adding: Option<Adding>,
@@ -178,6 +197,13 @@ pub struct Networks {
 }
 
 impl Changed {
+    fn name(&self) -> &str {
+        match self {
+            Self::WireGuard(changing) => changing.name(),
+            Self::OpenVpn(changing) => changing.name(),
+        }
+    }
+
     fn view(&self) -> Element<Message> {
         match self {
             Self::WireGuard(changing) => changing.view(),
@@ -283,6 +309,7 @@ impl Edited {
             pac,
             v4: EditedFamily::of(&values.v4),
             v6: EditedFamily::of(&values.v6),
+            has_own_dns: !values.dns.is_empty() || values.ignores_the_networks_dns,
             dns: values.dns.join(", "),
             ignores_the_networks_dns: values.ignores_the_networks_dns,
         }
@@ -328,9 +355,17 @@ impl Edited {
             },
             v4: self.v4.values(Of::V4, &before.v4)?,
             v6: self.v6.values(Of::V6, &before.v6)?,
-            dns: listed(&self.dns),
-            ignores_the_networks_dns: self.ignores_the_networks_dns,
+            dns: self.servers(),
+            ignores_the_networks_dns: self.has_own_dns && self.ignores_the_networks_dns,
         })
+    }
+
+    fn servers(&self) -> Vec<String> {
+        if self.has_own_dns {
+            listed(&self.dns)
+        } else {
+            Vec::new()
+        }
     }
 
     fn trouble(&self, line: Line) -> Option<String> {
@@ -365,7 +400,7 @@ impl Edited {
                 )
             }
 
-            Line::Dns => listed(&self.dns).iter().find_map(|server| {
+            Line::Dns => self.servers().iter().find_map(|server| {
                 let Some(is_v4) = is_a_server(server) else {
                     return Some(words::network_bad_server(server));
                 };
@@ -384,6 +419,22 @@ impl Edited {
 }
 
 impl Open {
+    fn is_touched(&self) -> bool {
+        self.read_values()
+            .is_some_and(|read| self.edited.values(read).as_ref() != Some(read))
+    }
+
+    fn with_what_acts_at_once(&self) -> Option<Values> {
+        let read = self.read_values()?;
+        let values = Values {
+            joins_by_itself: self.edited.joins_by_itself,
+            metered: self.edited.metered,
+            ..read.clone()
+        };
+
+        (values != *read && !self.is_saving).then_some(values)
+    }
+
     fn read_values(&self) -> Option<&Values> {
         match &self.profile {
             Some(Ok(profile)) => Some(&profile.values),
@@ -556,7 +607,34 @@ impl Networks {
         }
     }
 
+    pub fn is_deeper(&self) -> bool {
+        self.open.is_some() || self.changing.is_some() || self.place != Place::Top
+    }
+
+    pub fn goes_back(&self, air: &network::Air) -> Option<Message> {
+        if self.is_deeper() {
+            return Some(Message::Networks(Asked::Back));
+        }
+
+        air.asks_something()
+            .then_some(Message::Network(network::Asked::NotNow))
+    }
+
+    pub fn depth(&self) -> (&'static str, f32) {
+        let key = match (&self.changing, &self.open, self.place) {
+            (Some(_), ..) => "tunnel",
+            (None, Some(_), _) => "details",
+            (None, None, Place::Saved) => "saved networks",
+            (None, None, Place::Vpn) => "tunnels",
+            (None, None, Place::Top) => "",
+        };
+
+        (key, self.comes_from)
+    }
+
     pub fn leave(&mut self) {
+        self.place = Place::Top;
+        self.comes_from = 0.0;
         self.open = None;
         self.changing = None;
         self.adding = None;
@@ -566,7 +644,16 @@ impl Networks {
 
     pub fn take(&mut self, asked: Asked, desk: &mut Desk<Message>) {
         match asked {
-            Asked::Open(saved) => self.open(*saved, desk.post()),
+            Asked::Go(place) => {
+                self.comes_from = DEEPER;
+                self.failed = None;
+                self.place = place;
+            }
+
+            Asked::Open(saved) => {
+                self.comes_from = DEEPER;
+                self.open(*saved, desk.post());
+            }
 
             Asked::Read(turn, profile) => {
                 if let Some(open) = self.open_in(turn) {
@@ -575,9 +662,51 @@ impl Networks {
             }
 
             Asked::Back => {
-                self.open = None;
-                self.changing = None;
+                self.comes_from = -DEEPER;
                 self.turn += 1;
+
+                if self.open.take().is_none() && self.changing.take().is_none() {
+                    self.place = Place::Top;
+                }
+            }
+
+            Asked::TakeBack => {
+                if let Some(open) = &mut self.open
+                    && let Some(read) = open.read_values().cloned()
+                {
+                    open.edited = Edited::of(&read);
+                    open.failed = None;
+                }
+            }
+
+            Asked::JoinByItself(_) | Asked::Metered(_) => {
+                self.edit(asked);
+                self.save_at_once(desk.post());
+            }
+
+            Asked::SavedAtOnce(turn, profile) => {
+                if let Some(open) = self.open_in(turn) {
+                    open.is_saving = false;
+
+                    match *profile {
+                        Ok(profile) => {
+                            let was_metered = open.read_values().map(|read| read.metered);
+
+                            open.is_saved |= was_metered != Some(profile.values.metered);
+                            open.profile = Some(Ok(profile));
+                            self.save_at_once(desk.post());
+                        }
+
+                        Err(why) => {
+                            if let Some(read) = open.read_values().cloned() {
+                                open.edited.joins_by_itself = read.joins_by_itself;
+                                open.edited.metered = read.metered;
+                            }
+
+                            open.failed = Some(why);
+                        }
+                    }
+                }
             }
 
             Asked::Save => self.save(desk.post()),
@@ -630,6 +759,7 @@ impl Networks {
             Asked::Forgot(turn, name, done) => match done {
                 Ok(()) => {
                     if self.turn == turn {
+                        self.comes_from = -DEEPER;
                         self.open = None;
                     }
 
@@ -662,6 +792,7 @@ impl Networks {
                 (Err(why), _) if turn != self.turn => desk.say(why),
 
                 (Ok(()), _) => {
+                    self.comes_from = -DEEPER;
                     self.changing = None;
                     self.failed = None;
                 }
@@ -672,6 +803,7 @@ impl Networks {
             },
 
             Asked::OpenTunnel(of) => {
+                self.comes_from = DEEPER;
                 self.turn += 1;
                 self.failed = None;
 
@@ -819,6 +951,7 @@ impl Networks {
         match asked {
             Asked::JoinByItself(joins) => edited.joins_by_itself = joins,
             Asked::Metered(metered) => edited.metered = metered,
+            Asked::OwnDns(has_own) => edited.has_own_dns = has_own,
             Asked::OwnDnsOnly(ignores) => edited.ignores_the_networks_dns = ignores,
             Asked::Proxy(has_a_pac) => edited.has_a_pac = has_a_pac,
 
@@ -917,6 +1050,27 @@ impl Networks {
             let saved = saved.map_err(|why| why.to_string());
 
             post.send(Message::Networks(Asked::Saved(turn, Box::new(saved))));
+        });
+    }
+
+    fn save_at_once(&mut self, post: Post<Message>) {
+        let turn = self.turn;
+        let Some(open) = &mut self.open else {
+            return;
+        };
+        let (Some(values), Some(Ok(profile))) =
+            (open.with_what_acts_at_once(), open.profile.clone())
+        else {
+            return;
+        };
+
+        open.is_saving = true;
+        open.failed = None;
+
+        profile.save(values, move |saved| {
+            let saved = saved.map_err(|why| why.to_string());
+
+            post.send(Message::Networks(Asked::SavedAtOnce(turn, Box::new(saved))));
         });
     }
 
@@ -1044,389 +1198,59 @@ fn removal(tunnel: Tunnel) -> Question<Message> {
 }
 
 pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {
-    if let Some(changing) = &app.networks.changing {
+    let page = &app.networks;
+
+    if let Some(changing) = &page.changing {
         sheet.free("", changing.view());
         return;
     }
 
-    if let Some(open) = &app.networks.open {
-        sheet.free("", details(open));
+    if let Some(open) = &page.open {
+        let in_use = app
+            .connections
+            .around()
+            .and_then(|around| details::in_use(around, &open.saved));
+
+        details::fill(sheet, open, in_use);
         return;
     }
 
-    if let Some(view) = app.connections.view(Connection::Network) {
-        sheet.free("", view);
+    match page.place {
+        Place::Top => top::fill(sheet, app),
+        Place::Saved => kept::fill_the_saved(sheet, app),
+        Place::Vpn => kept::fill_the_tunnels(sheet, app),
     }
-
-    let Some(around) = app.connections.around() else {
-        return;
-    };
-
-    if !around.saved.is_empty() {
-        let rows = around.saved.iter().map(saved_plate).collect();
-
-        sheet.free(words::network_saved(), Element::column(rows));
-    }
-
-    let mut rows: Vec<Element<Message>> = around
-        .tunnels
-        .iter()
-        .map(|tunnel| tunnel_row(tunnel, &app.connections.tunnel(&tunnel.name)))
-        .collect();
-
-    for why in app
-        .connections
-        .tunnel_failed()
-        .into_iter()
-        .chain(app.networks.failed.as_deref())
-    {
-        rows.push(Element::prose(why, Tone::Danger));
-    }
-
-    rows.push(Element::row(vec![
-        Element::button(
-            words::vpn_from_a_file(),
-            Message::Networks(Asked::ChooseAVpnFile(around.takes_openvpn)),
-        ),
-        Element::button(words::vpn_by_hand(), Message::Networks(Asked::AddByHand)),
-        Element::Spread,
-    ]));
-    sheet.free("VPN", Element::column(rows));
 }
 
-fn saved_plate(saved: &Saved) -> Element<Message> {
-    let (icon, kind) = match saved.medium {
-        Medium::Wireless => (Icon::Strong, "Wi-Fi"),
-        Medium::Wired => (Icon::Cable, words::network_cable()),
-    };
-    let about = if saved.is_active {
-        words::network_connected()
-    } else {
-        kind
-    };
-
-    Element::Plate(Plate {
-        about: about.to_owned(),
-        end: End::Icon(Icon::Right),
-        is_chosen: saved.is_active,
-        means: Some(Message::Networks(Asked::Open(Box::new(saved.clone())))),
-        ..Plate::of(icon, &saved.name)
-    })
-}
-
-fn tunnel_row(tunnel: &Tunnel, awaited: &Awaited) -> Element<Message> {
-    let turned = Message::Network(network::Asked::Turned(Box::new(tunnel.clone())));
-    let remove = Message::Networks(Asked::AskToRemove(Box::new(tunnel.clone())));
-    let of_the_menu = remove.clone();
-    let menu: Menus<Message> = Rc::new(move || {
-        vec![vec![Entry {
-            means: of_the_menu.clone(),
-            icon: Icon::Trash,
-            text: words::vpn_remove().to_owned(),
-            about: String::new(),
-            chords: Vec::new(),
-            marked: None,
-        }]]
-    });
-    let sign = if awaited.is_on(tunnel.is_open) {
-        Icon::Shield
-    } else {
-        Icon::Unshielded
+pub fn head(page: &Networks) -> Option<Element<Message>> {
+    let back = |name: &str, end| {
+        in_a_card::back_head(
+            Message::Networks(Asked::Back),
+            words::network_back(),
+            name,
+            end,
+        )
     };
 
-    let plate = Element::Plate(Plate {
-        about: awaited.word().unwrap_or_default().to_owned(),
-        end: awaited.end_of_a_plate(tunnel.is_open, turned),
-        menu: Some(menu),
-        ..Plate::of(sign, &tunnel.name)
-    });
-    let change = if tunnel.is_wireguard || tunnel.is_openvpn {
-        let open = Message::Networks(Asked::OpenTunnel(Box::new(tunnel.clone())));
-
-        Element::icon(Icon::Pencil, Some(open)).told(words::vpn_change())
-    } else {
-        Element::icon(Icon::Blank, None)
-    };
-
-    Element::row(vec![
-        plate,
-        change,
-        Element::icon(Icon::Trash, Some(remove)).told(words::vpn_remove()),
-    ])
-}
-
-fn details(open: &Open) -> Element<Message> {
-    let back =
-        Element::icon(Icon::Back, Some(Message::Networks(Asked::Back))).told(words::network_back());
-    let head = Element::row(vec![
-        back,
-        Element::heading(open.saved.name.clone()),
-        Element::Spread,
-    ]);
-    let mut parts = vec![head];
-
-    match &open.profile {
-        None => {
-            parts.push(Element::toned(words::network_reading(), Tone::Faint));
-            return Element::column(parts);
-        }
-
-        Some(Err(why)) => {
-            parts.push(Element::prose(why, Tone::Danger));
-            return Element::column(parts);
-        }
-
-        Some(Ok(_)) => {}
+    if let Some(changing) = &page.changing {
+        return Some(back(changing.name(), None));
     }
 
-    let edited = &open.edited;
-    let metered = [
-        (words::network_as_it_says(), Metered::AsTheNetworkSays),
-        (words::network_yes(), Metered::Yes),
-        (words::network_no(), Metered::No),
-    ];
-
-    parts.push(Element::Rows(vec![
-        Element::setting(
-            words::network_join_by_itself(),
-            words::network_join_by_itself_about(),
-            Setting::Switch {
-                is_on: edited.joins_by_itself,
-                turned: Message::Networks(Asked::JoinByItself(!edited.joins_by_itself)),
-            },
-            None,
-        ),
-        Element::setting(
-            words::network_metered(),
-            words::network_metered_about(),
-            drops(&metered, &edited.metered, Asked::Metered),
-            None,
-        ),
-    ]));
-
-    for (of, name) in [(Of::V4, "IPv4"), (Of::V6, "IPv6")] {
-        parts.push(Element::label(name));
-        parts.push(Element::Rows(family_rows(open, of)));
-    }
-
-    parts.push(Element::label("DNS"));
-    parts.push(Element::Rows(vec![
-        line_row(open, words::network_dns(), "", Line::Dns),
-        Element::setting(
-            words::network_own_dns_only(),
-            "",
-            Setting::Switch {
-                is_on: edited.ignores_the_networks_dns,
-                turned: Message::Networks(Asked::OwnDnsOnly(!edited.ignores_the_networks_dns)),
-            },
-            None,
-        ),
-    ]));
-
-    let proxies = [(common::none(), false), (words::network_pac(), true)];
-    let mut proxy = vec![Element::setting(
-        words::network_proxy(),
-        "",
-        drops(&proxies, &edited.has_a_pac, Asked::Proxy),
-        None,
-    )];
-
-    if edited.has_a_pac {
-        proxy.push(line_row(open, words::network_pac_address(), "", Line::Pac));
-    }
-
-    parts.push(Element::label(words::network_proxy()));
-    parts.push(Element::Rows(proxy));
-
-    if let Some(why) = &open.failed {
-        parts.push(Element::prose(why, Tone::Danger));
-    }
-
-    if open.is_saved {
-        let use_now = Element::Button(Button {
-            text: words::network_use_now().to_owned(),
-            icon: None,
-            is_main: true,
-            means: (!open.is_using).then_some(Message::Networks(Asked::UseNow)),
-        });
-
-        parts.push(Element::prose(words::network_saved_line(), Tone::Faint));
-        parts.push(Element::answers(vec![use_now]));
-    }
-
-    let save = Element::Button(Button {
-        text: common::save().to_owned(),
-        icon: None,
-        is_main: !open.is_saved,
-        means: open.changed().map(|_| Message::Networks(Asked::Save)),
-    });
-
-    parts.push(Element::row(vec![
-        Element::button(
+    if let Some(open) = &page.open {
+        let forget = in_a_card::button(
+            "forget the network",
             words::network_forget(),
-            Message::Networks(Asked::AskToForget),
-        ),
-        Element::Spread,
-        save,
-    ]));
+            (Tone::Danger, None),
+            Some(Message::Networks(Asked::AskToForget)),
+        );
 
-    Element::column(parts)
-}
-
-fn family_rows(open: &Open, of: Of) -> Vec<Element<Message>> {
-    let edited = open.edited.family(of);
-    let mut methods = vec![
-        (words::network_automatic(), Method::Automatic),
-        (words::network_fixed(), Method::Fixed),
-        (common::off(), Method::Off),
-    ];
-    let as_it_is = open
-        .read_values()
-        .map(|values| match of {
-            Of::V4 => values.v4.method.clone(),
-            Of::V6 => values.v6.method.clone(),
-        })
-        .filter(|method| matches!(method, Method::Other(_)));
-
-    methods.extend(as_it_is.map(|method| (words::network_other(), method)));
-
-    let mut rows = vec![Element::setting(
-        words::network_addresses(),
-        "",
-        drops(&methods, &edited.method, move |method| {
-            Asked::Method(of, method)
-        }),
-        None,
-    )];
-
-    if edited.method == Method::Fixed {
-        rows.extend([
-            line_row(open, words::network_address(), "", Line::Address(of)),
-            line_row(
-                open,
-                words::network_prefix(),
-                match of {
-                    Of::V4 => words::network_prefix_about(),
-                    Of::V6 => words::network_prefix_about_v6(),
-                },
-                Line::Prefix(of),
-            ),
-            line_row(open, words::network_gateway(), "", Line::Gateway(of)),
-        ]);
-
-        rows.extend((0..edited.others.len()).map(|at| other_row(open, of, at)));
-        rows.push(Element::row(vec![
-            Element::Spread,
-            Element::button(
-                words::network_add_address(),
-                Message::Networks(Asked::AddAddress(of)),
-            ),
-        ]));
+        return Some(back(&open.saved.name, Some(forget)));
     }
 
-    rows
-}
-
-fn drops<T: PartialEq + Clone + 'static>(
-    options: &[(&str, T)],
-    chosen: &T,
-    means: impl Fn(T) -> Asked,
-) -> Setting<Message> {
-    let text = options
-        .iter()
-        .find(|(_, value)| value == chosen)
-        .map(|(name, _)| (*name).to_owned())
-        .unwrap_or_default();
-    let entries: Vec<Entry<Message>> = options
-        .iter()
-        .map(|(name, value)| Entry {
-            means: Message::Networks(means(value.clone())),
-            icon: if value == chosen {
-                Icon::Check
-            } else {
-                Icon::Blank
-            },
-            text: (*name).to_owned(),
-            about: String::new(),
-            chords: Vec::new(),
-            marked: None,
-        })
-        .collect();
-
-    Setting::Drops {
-        text,
-        drops: Drops::Menu(Rc::new(move || vec![entries.clone()])),
-    }
-}
-
-fn other_row(open: &Open, of: Of, at: usize) -> Element<Message> {
-    let remove = Element::icon(
-        Icon::Trash,
-        Some(Message::Networks(Asked::RemoveAddress(of, at))),
-    )
-    .told(words::network_remove_address());
-    let row = line_row(
-        open,
-        words::network_other_address(),
-        "",
-        Line::Other(of, at),
-    );
-
-    Element::row(vec![row, remove])
-}
-
-fn line_row(open: &Open, name: &str, about: &str, line: Line) -> Element<Message> {
-    let edited = &open.edited;
-    let other = |of: Of, at: usize| {
-        let key = match of {
-            Of::V4 => format!("v4 other {at}"),
-            Of::V6 => format!("v6 other {at}"),
-        };
-        let text = edited
-            .family(of)
-            .others
-            .get(at)
-            .cloned()
-            .unwrap_or_default();
-
-        (key, text)
-    };
-    let fixed = |key: &str, text: &String| (key.to_owned(), text.clone());
-
-    let (key, text) = match line {
-        Line::Other(of, at) => other(of, at),
-        Line::Address(Of::V4) => fixed("v4 address", &edited.v4.address),
-        Line::Address(Of::V6) => fixed("v6 address", &edited.v6.address),
-        Line::Prefix(Of::V4) => fixed("v4 prefix", &edited.v4.prefix),
-        Line::Prefix(Of::V6) => fixed("v6 prefix", &edited.v6.prefix),
-        Line::Gateway(Of::V4) => fixed("v4 gateway", &edited.v4.gateway),
-        Line::Gateway(Of::V6) => fixed("v6 gateway", &edited.v6.gateway),
-        Line::Dns => fixed("dns servers", &edited.dns),
-        Line::Pac => fixed("pac address", &edited.pac),
-    };
-    let field = Typing {
-        key,
-        text,
-        unless_typed: match line {
-            Line::Dns => "9.9.9.9, 2620:fe::fe".to_owned(),
-            Line::Pac => words::network_pac_from_the_network().to_owned(),
-            Line::Other(Of::V4, _) => "192.168.1.41/24".to_owned(),
-            Line::Other(Of::V6, _) => "fd00::41/64".to_owned(),
-            _ => String::new(),
-        },
-        icon: None,
-        takes_the_keys: false,
-        is_wide: false,
-        selects: None,
-        typed: Rc::new(move |text| Message::Networks(Asked::Typed(line, text))),
-        entered: open.changed().map(|_| Message::Networks(Asked::Save)),
-    };
-    let setting = Element::setting(name, about, Setting::Typed(field), None);
-
-    match edited.trouble(line) {
-        Some(trouble) => Element::column(vec![setting, Element::prose(trouble, Tone::Danger)]),
-
-        None => setting,
+    match page.place {
+        Place::Top => None,
+        Place::Saved => Some(back(words::network_saved(), None)),
+        Place::Vpn => Some(back("VPN", None)),
     }
 }
 
@@ -1976,6 +1800,7 @@ mod tests {
     fn a_server_of_a_family_that_is_off_is_told_at_its_field() {
         let mut page = opened(Values::default());
 
+        page.edit(Asked::OwnDns(true));
         typed(&mut page, Line::Dns, "1.1.1.1, nonsense");
 
         assert!(trouble(&page, Line::Dns).unwrap().contains("nonsense"));

@@ -699,11 +699,20 @@ impl<M: Clone> Pen<'_, '_, M> {
         let radius = self.on.of(RADIUS);
         let aside = self.on.of(ASIDE);
         let side = self.on.of(CHEVRON);
-        let lit = mixed(wear.lifted, wear.text, 0.07);
+        let is_a_well = self.lies_in_a_card();
 
-        self.on.fill(rect, wear.lifted, radius);
+        let rest = if is_a_well { wear.ground } else { wear.lifted };
+        let lit = mixed(rest, wear.text, 0.07);
 
-        let behind = self.light(who, rect, (wear.lifted, lit), radius, true);
+        self.on.fill(rect, rest, radius);
+
+        let behind = self.light(who, rect, (rest, lit), radius, true);
+
+        if is_a_well {
+            let thin = self.on.thin();
+
+            self.on.border(rect, wear.line, radius, thin);
+        }
 
         let mark = Rect {
             x: rect.right() - aside - side,

@@ -18,6 +18,7 @@ mod greeting;
 mod grid;
 mod heard;
 mod house;
+pub mod in_a_card;
 mod listening;
 pub mod machine;
 mod mirror;
@@ -70,7 +71,7 @@ pub use crate::{
         Look, Many, Menus, Offer, Offers, Pad, Parted, Pen, Piece, Placing, Plate, Room, Ruled,
         Said, SecretTyping, Setting, Shown, Shuffle, Sight, Sign, Spot, Steer, Steered, Stepper,
         Stretches, Stroke, Swatch, Takes, Text, Tick, Ticked, Toggle, Tone, Tool, Tools, Towards,
-        Turned, TypedBy, Typing, Way, Wide, Written, Zoom,
+        Turned, TypedBy, Typing, Way, Wide, Words, Written, Zoom,
     },
     error::{Error, Result},
     extent::Extent,

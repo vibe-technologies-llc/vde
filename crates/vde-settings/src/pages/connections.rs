@@ -3,7 +3,9 @@ use vde_connections::{
     network::{self, Air},
     sound,
 };
-use vde_status::{Around, Link, Mixer, Network, Sound};
+#[cfg(test)]
+use vde_status::Told;
+use vde_status::{Around, Bluetooth, InUse, Link, Mixer, Network, Of, Peer, Sound};
 use vde_toolkit::{Awaited, Element, Post};
 
 use crate::Message;
@@ -28,8 +30,11 @@ pub struct Connections {
     teeth: Option<Teeth>,
     mixer: Option<Mixer>,
     sound: Option<Sound>,
+    is_sound_known: bool,
     network: Option<Network>,
+    is_network_known: bool,
     is_network_heard: bool,
+    wanted_at: Option<String>,
 }
 
 impl From<network::Asked> for Message {
@@ -51,6 +56,20 @@ impl From<sound::Asked> for Message {
 }
 
 impl Connections {
+    #[cfg(test)]
+    pub fn see_the_headphones(&mut self, bluetooth: Bluetooth, wanted: Option<&Peer>) {
+        let mut teeth = Teeth::default();
+
+        teeth.take(bluetooth::Asked::Heard(Told::State(Some(bluetooth))));
+        self.teeth = Some(teeth);
+        self.wanted_at = wanted.and_then(Peer::address);
+    }
+
+    #[cfg(test)]
+    pub fn wish(&mut self, wifi: bool, tunnel: &str) {
+        self.air = Air::wishing(wifi, tunnel);
+    }
+
     pub fn turn_to(&mut self, connection: Option<Connection>, post: &Post<Message>) {
         match self.open.take() {
             Some(Connection::Network) => self.air.end(),
@@ -65,14 +84,18 @@ impl Connections {
         }
 
         self.open = connection;
+        self.wanted_at = None;
 
         match connection {
             Some(Connection::Sound) => {
                 let post = post.clone();
 
                 self.mixer.get_or_insert_with(|| {
+                    let post = post.clone();
+
                     Mixer::watched(move |sound| post.send(Message::Heard(Heard::Sound(sound))))
                 });
+                self.watch_the_teeth(&post);
             }
 
             Some(Connection::Network) => {
@@ -88,17 +111,99 @@ impl Connections {
             }
 
             Some(Connection::Bluetooth) => {
-                let teeth = self.teeth.get_or_insert_with(|| {
-                    let mut teeth = Teeth::default();
-
-                    teeth.watch(post);
-                    teeth
-                });
-
-                teeth.turned(true);
+                self.watch_the_teeth(post).turned(true);
             }
 
             None => {}
+        }
+    }
+
+    fn watch_the_teeth(&mut self, post: &Post<Message>) -> &mut Teeth {
+        self.teeth.get_or_insert_with(|| {
+            let mut teeth = Teeth::default();
+
+            teeth.watch(post);
+            teeth
+        })
+    }
+
+    pub const fn air(&self) -> &Air {
+        &self.air
+    }
+
+    pub const fn sound(&self) -> Option<&Sound> {
+        self.sound.as_ref()
+    }
+
+    pub const fn is_sound_known(&self) -> bool {
+        self.is_sound_known
+    }
+
+    pub const fn can_measure(&self) -> bool {
+        self.mixer.is_some()
+    }
+
+    pub fn bluetooth(&self) -> Option<&Bluetooth> {
+        self.teeth.as_ref().and_then(Teeth::state)
+    }
+
+    pub fn headphones_failed(&self) -> Option<&str> {
+        self.teeth.as_ref().and_then(Teeth::failed)
+    }
+
+    pub fn is_connecting(&self, peer: &Peer) -> bool {
+        let is_joining = self.teeth.as_ref().and_then(Teeth::joining) == Some(peer.name.as_str());
+
+        is_joining || (self.wanted_at.is_some() && self.wanted_at == peer.address())
+    }
+
+    pub const fn has_no_network_service(&self) -> bool {
+        self.is_network_known && self.network.is_none()
+    }
+
+    pub fn leave_the_network(used: InUse) {
+        used.leave();
+    }
+
+    pub fn connect_the_headphones(&mut self, peer: Peer) {
+        self.wanted_at = peer.address();
+
+        if peer.is_joined {
+            self.give_the_headphones_their_sound(&peer);
+        } else if let Some(teeth) = &mut self.teeth {
+            teeth.take(bluetooth::Asked::Join(Box::new(peer)));
+        }
+    }
+
+    fn give_the_headphones_their_sound(&self, peer: &Peer) {
+        let written = peer.address().map(|address| address.replace(':', "_"));
+        let (Some(written), Some(sound), Some(mixer)) = (written, &self.sound, &self.mixer) else {
+            return;
+        };
+
+        let card = sound.cards.iter().find(|card| card.id.contains(&written));
+        let way = card.and_then(|card| card.ways.iter().find(|way| way.id.starts_with("a2dp")));
+
+        if let (Some(card), Some(way)) = (card, way) {
+            mixer.set_the_card(card.index, way.id.clone());
+        }
+    }
+
+    fn choose_what_was_waited_for(&mut self) {
+        let Some(sound) = self.sound.as_ref().filter(|_| self.wanted_at.is_some()) else {
+            return;
+        };
+        let came = sound
+            .outputs
+            .iter()
+            .find(|output| output.wireless_at == self.wanted_at);
+
+        if let Some(output) = came {
+            if let Some(mixer) = self.mixer.as_ref().filter(|_| !output.is_chosen) {
+                mixer.choose(Of::Output(output.index));
+            }
+
+            self.wanted_at = None;
         }
     }
 
@@ -131,12 +236,17 @@ impl Connections {
 
     pub fn hear(&mut self, heard: Heard) {
         match heard {
-            Heard::Sound(sound) => self.sound = sound,
+            Heard::Sound(sound) => {
+                self.sound = sound;
+                self.is_sound_known = true;
+                self.choose_what_was_waited_for();
+            }
 
             Heard::Network(network) => {
                 self.air
                     .hear_of_the_wifi(network.as_ref().and_then(|network| network.radios.wifi));
                 self.network = network;
+                self.is_network_known = true;
             }
         }
     }
@@ -148,6 +258,10 @@ impl Connections {
     pub fn of_bluetooth(&mut self, asked: bluetooth::Asked) {
         if let Some(teeth) = &mut self.teeth {
             teeth.take(asked);
+
+            if teeth.failed().is_some() {
+                self.wanted_at = None;
+            }
         }
     }
 
@@ -157,20 +271,11 @@ impl Connections {
         }
     }
 
-    pub fn view(&self, connection: Connection) -> Option<Element<Message>> {
-        Some(match connection {
-            Connection::Sound => {
-                let of_the_cards = self
-                    .sound
-                    .as_ref()
-                    .map_or_else(Vec::new, |sound| sound::cards(&sound.cards));
-                let whole = [sound::view(self.sound.as_ref(), |_| None)];
+    pub fn view_of_the_network(&self) -> Element<Message> {
+        self.air.view(self.network.as_ref())
+    }
 
-                Element::column(whole.into_iter().chain(of_the_cards).collect())
-            }
-
-            Connection::Network => self.air.view(self.network.as_ref()),
-            Connection::Bluetooth => self.teeth.as_ref()?.view(),
-        })
+    pub fn view_of_bluetooth(&self) -> Option<Element<Message>> {
+        Some(self.teeth.as_ref()?.view())
     }
 }

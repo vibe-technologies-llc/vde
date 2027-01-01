@@ -21,7 +21,6 @@ use crate::{
     large,
     pages::{
         accent, appearance,
-        connections::Connection,
         keyboard::{self, LAYOUT},
     },
     sheet::{Change, Row, Sheet},
@@ -211,13 +210,9 @@ impl Welcome {
             Step::Network => {
                 const TALLEST: f32 = 270.0;
 
-                let view = self.app.connections.view(Connection::Network);
+                let view = self.app.connections.view_of_the_network();
 
-                Element::no_taller_than(
-                    TALLEST,
-                    "networks",
-                    view.unwrap_or_else(|| Element::column(Vec::new())),
-                )
+                Element::no_taller_than(TALLEST, "networks", view)
             }
 
             Step::End => self.keys_worth_knowing(),

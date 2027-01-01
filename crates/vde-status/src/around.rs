@@ -1,5 +1,6 @@
 use std::{
     collections::HashMap,
+    net::IpAddr,
     path::Path,
     sync::{
         Arc,
@@ -16,7 +17,7 @@ use zbus::{Connection, ObjectPath, OwnedObjectPath, OwnedVariant, Variant, block
 use crate::{
     network::{MANAGER, MANAGER_AT, is_nothing, listen},
     openvpn::{self, OpenVpn, certificates_folder, forget_the_files},
-    profile::{Medium, Saved},
+    profile::{Addresses, Medium, Saved},
     said::{Said, taken},
     served::{NotDone, answered, called},
     words,
@@ -30,8 +31,12 @@ const WIRELESS: &str = "org.freedesktop.NetworkManager.Device.Wireless";
 const POINT: &str = "org.freedesktop.NetworkManager.AccessPoint";
 const ACTIVE: &str = "org.freedesktop.NetworkManager.Connection.Active";
 const VPN_ACTIVE: &str = "org.freedesktop.NetworkManager.VPN.Connection";
+const WIRED: &str = "org.freedesktop.NetworkManager.Device.Wired";
+const IP4: &str = "org.freedesktop.NetworkManager.IP4Config";
+const IP6: &str = "org.freedesktop.NetworkManager.IP6Config";
 const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
 pub(crate) const OF_THE_AIR: &str = "802-11-wireless";
+const AUTOCONNECT: &str = "autoconnect";
 pub(crate) const SECURITY: &str = "802-11-wireless-security";
 pub(crate) const ACCOUNT: &str = "802-1x";
 const BY_CABLE: &str = "802-3-ethernet";
@@ -55,11 +60,54 @@ pub struct Nearby {
     pub strength: u8,
     pub lock: Lock,
     pub is_joined: bool,
+    pub joins_by_itself: bool,
     pub(crate) ssid: Vec<u8>,
     pub(crate) device: OwnedObjectPath,
     pub(crate) point: OwnedObjectPath,
     kept: Option<OwnedObjectPath>,
     by_cable: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Band {
+    Two,
+    Five,
+    Six,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Security {
+    #[default]
+    Open,
+    Wep,
+    Wpa,
+    Wpa2,
+    Wpa2AndWpa3,
+    Wpa3,
+    Enterprise,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Through {
+    Air {
+        strength: u8,
+        security: Security,
+        band: Option<Band>,
+    },
+    Cable,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InUse {
+    pub saved: Saved,
+    pub through: Through,
+    pub kilobits_a_second: Option<u64>,
+    pub v4: Option<IpAddr>,
+    pub v6: Option<IpAddr>,
+    pub dns: Vec<IpAddr>,
+    pub reaches_the_internet: bool,
+    pub goes_first: bool,
+    device: OwnedObjectPath,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -76,6 +124,7 @@ pub struct Tunnel {
 pub struct Around {
     pub has_an_antenna: bool,
     pub is_on: bool,
+    pub in_use: Vec<InUse>,
     pub networks: Vec<Nearby>,
     pub cabled: Vec<Nearby>,
     pub tunnels: Vec<Tunnel>,
@@ -117,6 +166,7 @@ pub(crate) struct Kept {
     pub(crate) interface: String,
     account: Option<String>,
     is_openvpn: bool,
+    joins_by_itself: bool,
 }
 
 impl Lock {
@@ -154,6 +204,127 @@ impl Lock {
     }
 }
 
+impl Band {
+    const fn of(megahertz: u32) -> Option<Self> {
+        match megahertz {
+            2_400..=2_500 => Some(Self::Two),
+            4_900..=5_924 => Some(Self::Five),
+            5_925..=7_125 => Some(Self::Six),
+            _ => None,
+        }
+    }
+}
+
+impl InUse {
+    pub fn unknown(name: impl Into<String>, through: Through) -> Self {
+        let medium = match through {
+            Through::Air { .. } => Medium::Wireless,
+            Through::Cable => Medium::Wired,
+        };
+
+        Self {
+            saved: Saved::unknown(name, medium, true),
+            through,
+            kilobits_a_second: None,
+            v4: None,
+            v6: None,
+            dns: Vec::new(),
+            reaches_the_internet: true,
+            goes_first: false,
+            device: OwnedObjectPath::default(),
+        }
+    }
+
+    pub fn leave(self) {
+        leave(self.device);
+    }
+
+    async fn read(connection: &Connection, active: &Said, saved: &Saved) -> Option<Self> {
+        const IS_JOINED: u32 = 2;
+
+        let flag = |key| taken::<bool>(active, key).unwrap_or(false);
+        let is_joined = taken::<u32>(active, "State") == Some(IS_JOINED);
+        let device = taken::<Vec<OwnedObjectPath>>(active, "Devices")?
+            .into_iter()
+            .next()
+            .filter(|_| is_joined)?;
+        let about = said_of(connection, &device, DEVICE)
+            .await
+            .unwrap_or_default();
+
+        let (through, kilobits_a_second) = match saved.medium {
+            Medium::Wireless => {
+                let air = said_of(connection, &device, WIRELESS)
+                    .await
+                    .unwrap_or_default();
+                let point = taken::<OwnedObjectPath>(&air, "ActiveAccessPoint")?;
+                let point = said_of(connection, &point, POINT).await.unwrap_or_default();
+                let speed = taken::<u32>(&air, "Bitrate").map(u64::from);
+
+                (Through::over_the_air(&point), speed)
+            }
+
+            Medium::Wired => {
+                const KILOBITS: u64 = 1_000;
+
+                let cable = said_of(connection, &device, WIRED)
+                    .await
+                    .unwrap_or_default();
+                let speed = taken::<u32>(&cable, "Speed");
+
+                (
+                    Through::Cable,
+                    speed.map(|megabits| u64::from(megabits) * KILOBITS),
+                )
+            }
+        };
+        let (v4, mut dns) = addresses_in_use(connection, active, ("Ip4Config", IP4)).await;
+        let (v6, more_dns) = addresses_in_use(connection, active, ("Ip6Config", IP6)).await;
+
+        dns.extend(more_dns);
+
+        Some(Self {
+            saved: saved.clone(),
+            through,
+            kilobits_a_second: kilobits_a_second.filter(|speed| *speed > 0),
+            v4,
+            v6,
+            dns,
+            reaches_the_internet: reaches_the_internet(&about),
+            goes_first: flag("Default") || flag("Default6"),
+            device,
+        })
+    }
+}
+
+impl Security {
+    const fn of(flags: u32, older: u32, newer: u32) -> Self {
+        const SAE: u32 = 0x400;
+
+        match Lock::of(flags, older, newer) {
+            Lock::Open => Self::Open,
+            Lock::NewerPassword => Self::Wpa3,
+            Lock::Password if newer & SAE != 0 => Self::Wpa2AndWpa3,
+            Lock::Password if newer != 0 => Self::Wpa2,
+            Lock::Password => Self::Wpa,
+            Lock::Account | Lock::StrongAccount => Self::Enterprise,
+            Lock::Other => Self::Wep,
+        }
+    }
+}
+
+impl Through {
+    fn over_the_air(point: &Said) -> Self {
+        let number = |key| taken::<u32>(point, key).unwrap_or(0);
+
+        Self::Air {
+            strength: taken::<u8>(point, "Strength").unwrap_or(0).min(100),
+            security: Security::of(number("Flags"), number("WpaFlags"), number("RsnFlags")),
+            band: Band::of(number("Frequency")),
+        }
+    }
+}
+
 impl Nearby {
     pub fn unknown(name: impl Into<String>, strength: u8, lock: Lock) -> Self {
         let name = name.into();
@@ -164,10 +335,18 @@ impl Nearby {
             strength,
             lock,
             is_joined: false,
+            joins_by_itself: true,
             device: OwnedObjectPath::default(),
             point: OwnedObjectPath::default(),
             kept: None,
             by_cable: false,
+        }
+    }
+
+    pub fn known(name: impl Into<String>, strength: u8, lock: Lock) -> Self {
+        Self {
+            kept: Some(OwnedObjectPath::default()),
+            ..Self::unknown(name, strength, lock)
         }
     }
 
@@ -215,14 +394,7 @@ impl Nearby {
     }
 
     pub fn leave(self) {
-        thread::spawn(move || {
-            block_on(async {
-                Connection::system()
-                    .await?
-                    .call_method(Some(MANAGER), &self.device, Some(DEVICE), "Disconnect", &())
-                    .await
-            })
-        });
+        leave(self.device);
     }
 
     pub fn forget(self) {
@@ -313,6 +485,14 @@ impl Nearby {
         );
         group.remove(&format!("{key}-flags"));
 
+        if let Some(about) = settings.get_mut("connection") {
+            if self.joins_by_itself {
+                about.remove(AUTOCONNECT);
+            } else {
+                about.insert(AUTOCONNECT.to_owned(), OwnedVariant::from(false));
+            }
+        }
+
         let updated = connection
             .call_method(Some(MANAGER), kept, Some(KEPT), "Update", &(&settings,))
             .await;
@@ -337,6 +517,13 @@ impl Nearby {
                     ("key-mgmt", Variant::from(way)),
                     ("psk", Variant::from(password.reveal())),
                 ]),
+            );
+        }
+
+        if !self.joins_by_itself {
+            settings.insert(
+                "connection",
+                HashMap::from([(AUTOCONNECT, Variant::from(false))]),
             );
         }
 
@@ -534,12 +721,14 @@ impl Around {
         let manager = said_of(connection, MANAGER_AT, MANAGER).await?;
         let kept = kept(connection).await?;
         let mut active = HashMap::new();
+        let mut used = Vec::new();
 
         for path in paths(&manager, "ActiveConnections") {
             let said = said_of(connection, &path, ACTIVE).await.unwrap_or_default();
 
             if let Some(kept) = taken::<OwnedObjectPath>(&said, "Connection") {
-                active.insert(kept, path);
+                active.insert(kept.clone(), path);
+                used.push((kept, said));
             }
         }
 
@@ -575,6 +764,16 @@ impl Around {
 
         saved.sort_by_cached_key(|saved| (!saved.is_active, saved.name.to_lowercase()));
 
+        let mut in_use = Vec::new();
+
+        for (kept, active) in &used {
+            if let Some(saved) = saved.iter().find(|saved| saved.kept == *kept) {
+                in_use.extend(InUse::read(connection, active, saved).await);
+            }
+        }
+
+        in_use.sort_by_key(|used| !used.goes_first);
+
         let mut networks: Vec<Nearby> = Vec::new();
         let antennas = antennas(connection, &manager).await;
 
@@ -598,12 +797,83 @@ impl Around {
         Ok(Self {
             has_an_antenna: !antennas.is_empty(),
             is_on: taken(&manager, "WirelessEnabled").unwrap_or(false),
+            in_use,
             networks: strongest_of_each(networks),
             cabled: cabled(connection, &manager, &kept).await,
             tunnels,
             saved,
             takes_openvpn: OpenVpn::is_installed(),
         })
+    }
+}
+
+fn leave(device: OwnedObjectPath) {
+    thread::spawn(move || {
+        block_on(async {
+            Connection::system()
+                .await?
+                .call_method(Some(MANAGER), &device, Some(DEVICE), "Disconnect", &())
+                .await
+        })
+    });
+}
+
+fn reaches_the_internet(device: &Said) -> bool {
+    const NOT_LOOKED: u32 = 0;
+    const ALL_OF_IT: u32 = 4;
+
+    let known: Vec<u32> = ["Ip4Connectivity", "Ip6Connectivity"]
+        .into_iter()
+        .filter_map(|key| taken::<u32>(device, key))
+        .filter(|reached| *reached != NOT_LOOKED)
+        .collect();
+
+    known.is_empty() || known.contains(&ALL_OF_IT)
+}
+
+async fn addresses_in_use(
+    connection: &Connection,
+    active: &Said,
+    (key, of): (&str, &str),
+) -> (Option<IpAddr>, Vec<IpAddr>) {
+    let Some(path) = taken::<OwnedObjectPath>(active, key).filter(|path| !is_nothing(path)) else {
+        return (None, Vec::new());
+    };
+    let said = said_of(connection, &path, of).await.unwrap_or_default();
+
+    let all = |key: &str| -> Vec<IpAddr> {
+        taken::<Addresses>(&said, key)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|entry| taken::<String>(entry, "address")?.parse().ok())
+            .collect()
+    };
+    let addresses = all("AddressData");
+    let own = addresses
+        .iter()
+        .find(|address| !is_of_the_link_alone(**address))
+        .or(addresses.first())
+        .copied();
+
+    let mut servers = all("NameserverData");
+
+    if of == IP6 {
+        let written = taken::<Vec<Vec<u8>>>(&said, "Nameservers").unwrap_or_default();
+
+        servers.extend(
+            written
+                .into_iter()
+                .filter_map(|bytes| <[u8; 16]>::try_from(bytes).ok().map(IpAddr::from)),
+        );
+    }
+
+    (own, servers)
+}
+
+const fn is_of_the_link_alone(address: IpAddr) -> bool {
+    match address {
+        IpAddr::V4(address) => address.is_link_local(),
+        IpAddr::V6(address) => address.is_unicast_link_local(),
     }
 }
 
@@ -637,6 +907,9 @@ fn nearby(
     kept: &[Kept],
 ) -> Option<Nearby> {
     let ssid: Vec<u8> = taken(told, "Ssid")?;
+    let saved = kept
+        .iter()
+        .find(|kept| kept.kind == OF_THE_AIR && kept.ssid == ssid);
     let number = |key| taken::<u32>(told, key).unwrap_or(0);
 
     if ssid.iter().all(|byte| *byte == 0) {
@@ -648,12 +921,10 @@ fn nearby(
         strength: taken::<u8>(told, "Strength").unwrap_or(0).min(100),
         lock: Lock::of(number("Flags"), number("WpaFlags"), number("RsnFlags")),
         is_joined,
+        joins_by_itself: saved.is_none_or(|saved| saved.joins_by_itself),
         device: device.clone(),
         point,
-        kept: kept
-            .iter()
-            .find(|kept| kept.kind == OF_THE_AIR && kept.ssid == ssid)
-            .map(|kept| kept.path.clone()),
+        kept: saved.map(|saved| saved.path.clone()),
         ssid,
         by_cable: false,
     })
@@ -806,6 +1077,7 @@ pub(crate) async fn kept(connection: &Connection) -> zbus::Result<Vec<Kept>> {
                 .unwrap_or_default(),
             interface: taken(about, "interface-name").unwrap_or_default(),
             account: account_in(&settings),
+            joins_by_itself: taken(about, AUTOCONNECT).unwrap_or(true),
             is_openvpn: settings
                 .get("vpn")
                 .and_then(|vpn| taken::<String>(vpn, "service-type"))
@@ -979,7 +1251,8 @@ pub(crate) mod tests {
     };
 
     use super::{
-        Around, Lock, MANAGER_AT, NotJoined, SETTINGS_AT, Tunnel, said_of, waits_for_the_person,
+        Around, Band, Lock, MANAGER_AT, NotJoined, SETTINGS_AT, Security, Through, Tunnel, said_of,
+        waits_for_the_person,
     };
     use crate::{
         profile::Medium,
@@ -999,6 +1272,9 @@ pub(crate) mod tests {
     const CABLE: &str = "/org/freedesktop/NetworkManager/Devices/2";
     const NEW: &str = "/org/freedesktop/NetworkManager/Settings/9";
     const JOINING: &str = "/org/freedesktop/NetworkManager/ActiveConnection/9";
+    const OVER_THE_AIR: &str = "/org/freedesktop/NetworkManager/ActiveConnection/1";
+    const BY_THE_CABLE: &str = "/org/freedesktop/NetworkManager/ActiveConnection/2";
+    const ADDRESSES: &str = "/org/freedesktop/NetworkManager/IP4Config/1";
     const NEW_TUNNEL: &str = "/org/freedesktop/NetworkManager/Settings/12";
     pub(crate) const WORKS: &str = "right password";
     pub(crate) const PRIVATE: &str = "dwdtCnMYpX08FsFyUbJmRd9ML4frwJkqsXf7pR25LCo=";
@@ -1024,12 +1300,15 @@ pub(crate) mod tests {
         pub(crate) updated: Arc<Mutex<Vec<(Settings, u32)>>>,
         pub(crate) refuses: Arc<Mutex<Option<&'static str>>>,
         cable_state: Arc<Mutex<u32>>,
+        is_joined: Arc<Mutex<bool>>,
     }
 
     struct Manager(Done);
     struct Antenna;
     struct Cable(Done);
-    struct Air;
+    struct Air(Done);
+    struct Used(&'static str, &'static str);
+    struct Plug;
 
     struct Kept {
         name: &'static str,
@@ -1125,7 +1404,11 @@ pub(crate) mod tests {
 
         #[zbus(property)]
         fn active_connections(&self) -> Vec<OwnedObjectPath> {
-            Vec::new()
+            if *self.0.is_joined.lock() {
+                vec![path(BY_THE_CABLE), path(OVER_THE_AIR)]
+            } else {
+                Vec::new()
+            }
         }
 
         #[zbus(property)]
@@ -1191,6 +1474,66 @@ pub(crate) mod tests {
         fn interface(&self) -> &str {
             "enp1s0"
         }
+
+        #[zbus(property, name = "Ip4Connectivity")]
+        fn reaches(&self) -> u32 {
+            3
+        }
+    }
+
+    #[interface(name = "org.freedesktop.NetworkManager.Device.Wired")]
+    impl Plug {
+        #[zbus(property)]
+        fn speed(&self) -> u32 {
+            1_000
+        }
+    }
+
+    #[interface(name = "org.freedesktop.NetworkManager.Connection.Active")]
+    impl Used {
+        #[zbus(property)]
+        fn connection(&self) -> OwnedObjectPath {
+            path(self.0)
+        }
+
+        #[zbus(property)]
+        fn devices(&self) -> Vec<OwnedObjectPath> {
+            vec![path(self.1)]
+        }
+
+        #[zbus(property)]
+        fn state(&self) -> u32 {
+            2
+        }
+
+        #[zbus(property)]
+        fn default(&self) -> bool {
+            self.0 == HOME
+        }
+
+        #[zbus(property, name = "Ip4Config")]
+        fn addresses(&self) -> OwnedObjectPath {
+            path(ADDRESSES)
+        }
+    }
+
+    struct Numbers;
+
+    #[interface(name = "org.freedesktop.NetworkManager.IP4Config")]
+    impl Numbers {
+        #[zbus(property)]
+        fn address_data(&self) -> Vec<HashMap<String, OwnedVariant>> {
+            ["169.254.3.4", "192.168.1.24"].map(an_address).into()
+        }
+
+        #[zbus(property)]
+        fn nameserver_data(&self) -> Vec<HashMap<String, OwnedVariant>> {
+            vec![an_address("192.168.1.1")]
+        }
+    }
+
+    fn an_address(address: &'static str) -> HashMap<String, OwnedVariant> {
+        HashMap::from([("address".to_owned(), said(address))])
     }
 
     #[interface(name = "org.freedesktop.NetworkManager.Device.Wireless")]
@@ -1202,7 +1545,12 @@ pub(crate) mod tests {
 
         #[zbus(property)]
         fn active_access_point(&self) -> OwnedObjectPath {
-            path("/")
+            path(if *self.0.is_joined.lock() { NEAR } else { "/" })
+        }
+
+        #[zbus(property)]
+        fn bitrate(&self) -> u32 {
+            866_000
         }
     }
 
@@ -1216,6 +1564,11 @@ pub(crate) mod tests {
         #[zbus(property)]
         fn strength(&self) -> u8 {
             self.strength
+        }
+
+        #[zbus(property)]
+        fn frequency(&self) -> u32 {
+            5_180
         }
 
         #[zbus(property)]
@@ -1627,8 +1980,12 @@ pub(crate) mod tests {
                 .serve_at(MANAGER_AT, Manager(done.clone()))
                 .serve_at(SETTINGS_AT, List(done.clone()))
                 .serve_at(ANTENNA, Antenna)
-                .serve_at(ANTENNA, Air)
+                .serve_at(ANTENNA, Air(done.clone()))
                 .serve_at(CABLE, Cable(done.clone()))
+                .serve_at(CABLE, Plug)
+                .serve_at(OVER_THE_AIR, Used(HOME, ANTENNA))
+                .serve_at(BY_THE_CABLE, Used(WIRED, CABLE))
+                .serve_at(ADDRESSES, Numbers)
                 .serve_at(NEAR, point("Home", 80, 0x100))
                 .serve_at(FAR, point("Home", 20, 0x100))
                 .serve_at(OTHER, point("Cafe", 90, 0))
@@ -1712,6 +2069,85 @@ pub(crate) mod tests {
         );
         assert_eq!(around.tunnels.len(), 1);
         assert_eq!(around.tunnels[0].name, "Office");
+    }
+
+    #[test]
+    fn what_is_in_use_is_told_with_its_speed_signal_and_address_and_the_way_out_first() {
+        let done = Done::default();
+        let (client, _server, ..) = reached(&done);
+
+        assert!(block_on(Around::read(&client)).unwrap().in_use.is_empty());
+
+        *done.is_joined.lock() = true;
+
+        let around = block_on(Around::read(&client)).unwrap();
+        let [air, cable] = &around.in_use[..] else {
+            panic!("{:?}", around.in_use);
+        };
+
+        assert_eq!(
+            (air.saved.name.as_str(), air.kilobits_a_second),
+            ("Home", Some(866_000))
+        );
+        assert_eq!(
+            air.through,
+            Through::Air {
+                strength: 80,
+                security: Security::Wpa2,
+                band: Some(Band::Five),
+            }
+        );
+        assert_eq!(air.v4, "192.168.1.24".parse().ok());
+        assert_eq!(
+            air.dns,
+            ["192.168.1.1".parse::<std::net::IpAddr>().unwrap()]
+        );
+        assert!(air.reaches_the_internet && air.goes_first);
+
+        assert_eq!(cable.saved.name, "Desk");
+        assert_eq!(cable.through, Through::Cable);
+        assert_eq!(cable.kilobits_a_second, Some(1_000_000));
+        assert!(!cable.reaches_the_internet && !cable.goes_first);
+    }
+
+    #[test]
+    fn the_security_of_a_network_is_told_by_the_name_people_know() {
+        for (flags, older, newer, security) in [
+            (0, 0, 0, Security::Open),
+            (1, 0, 0, Security::Wep),
+            (1, 0x100, 0, Security::Wpa),
+            (1, 0x100, 0x100, Security::Wpa2),
+            (1, 0, 0x500, Security::Wpa2AndWpa3),
+            (1, 0, 0x400, Security::Wpa3),
+            (1, 0, 0x200, Security::Enterprise),
+        ] {
+            assert_eq!(
+                Security::of(flags, older, newer),
+                security,
+                "{flags} {newer}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_network_joined_once_only_is_kept_as_one_that_does_not_connect_automatically() {
+        let done = Done::default();
+        let (client, _server, home, _work) = reached(&done);
+        let mut near = block_on(Around::read(&client)).unwrap().networks.remove(0);
+
+        assert!(near.joins_by_itself);
+
+        for joins_by_itself in [false, true] {
+            near.joins_by_itself = joins_by_itself;
+            block_on(near.joined_over(&client, Some(Secret::of(WORKS)))).unwrap();
+
+            let kept = home.lock()["connection"].get("autoconnect").cloned();
+
+            assert_eq!(
+                kept.map(|kept| bool::try_from(kept).unwrap()),
+                (!joins_by_itself).then_some(false)
+            );
+        }
     }
 
     #[test]
