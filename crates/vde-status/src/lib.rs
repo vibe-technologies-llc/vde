@@ -33,6 +33,7 @@ mod radio;
 mod region;
 mod said;
 mod secret_agent;
+mod security_keys;
 mod served;
 mod signals;
 mod sound;
@@ -45,8 +46,6 @@ mod wireguard;
 mod words;
 mod x25519;
 
-#[cfg(any(test, feature = "stand-in"))]
-pub use crate::fingers::stand_in::StandIn;
 pub use crate::{
     accounts::{Account, AccountDeed, accounts},
     address::{Address, Domain, longest_prefix},
@@ -80,6 +79,9 @@ pub use crate::{
     progress::Progress,
     region::{Region, RegionDeed, region},
     secret_agent::{VpnReply, VpnSignIn, Wanted},
+    security_keys::{
+        Enrolling, KeyFault, KeyStands, KeyWink, Keyholes, KeysEnrolment, KeysWatching, Proves,
+    },
     served::{Asks, NotDone, Told as Served},
     signals::names_that_leave,
     sound::{Card, Device, Error as SoundError, Listener, Mixer, Of, Player, Sound, Way},
@@ -89,3 +91,5 @@ pub use crate::{
     tuning::{Jack, Shape, Sounding, Tuned, Tuner, Wireless, is_called},
     wireguard::{Key as WireGuardKey, NotRead, Peer as WireGuardPeer, Routes, WireGuard, endpoint},
 };
+#[cfg(any(test, feature = "stand-in"))]
+pub use crate::{fingers::stand_in::StandIn, security_keys::stand_in::KeyRack};

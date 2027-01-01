@@ -26,6 +26,7 @@ members = [
     "crates/vde-edid",
     "crates/vde-editor",
     "crates/vde-emoji",
+    "crates/vde-fido",
     "crates/vde-files",
     "crates/vde-film",
     "crates/vde-filming",
@@ -143,6 +144,7 @@ kwallet-parser = { version = "0.7.3", default-features = false }
 lewton = { version = "0.10.2", default-features = false, features = ["ogg"] }
 libc = { version = "0.2.192", default-features = false }
 opus-pure = "0.2.7"
+p256 = { version = "0.14.0", default-features = false, features = ["ecdh", "ecdsa"] }
 lzma-rust2 = {
     version = "0.27.0",
     default-features = false,
@@ -199,6 +201,7 @@ vde-drives = { version = "0.1.0", path = "crates/vde-drives" }
 vde-document = { version = "0.1.0", path = "crates/vde-document" }
 vde-edid = { version = "0.1.0", path = "crates/vde-edid" }
 vde-emoji = { version = "0.1.0", path = "crates/vde-emoji" }
+vde-fido = { version = "0.1.0", path = "crates/vde-fido" }
 vde-filming = { version = "0.1.0", path = "crates/vde-filming" }
 vde-greet = { version = "0.1.0", path = "crates/vde-greet" }
 vde-input = { version = "0.1.0", path = "crates/vde-input" }

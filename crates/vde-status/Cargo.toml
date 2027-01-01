@@ -8,7 +8,7 @@ license.workspace = true
 doctest = false
 
 [features]
-stand-in = []
+stand-in = ["vde-fido/stand-in"]
 
 [dependencies]
 crypto-bigint.workspace = true
@@ -25,6 +25,7 @@ vde-config.workspace = true
 vde-core.workspace = true
 vde-dates.workspace = true
 vde-edid.workspace = true
+vde-fido.workspace = true
 vde-stream.workspace = true
 vde-words.workspace = true
 zbus = { workspace = true, features = ["service"] }
@@ -34,6 +35,7 @@ zeroize.workspace = true
 vde-words-build.workspace = true
 
 [dev-dependencies]
+vde-fido = { workspace = true, features = ["stand-in"] }
 zbus = { workspace = true, features = ["p2p"] }
 
 [lints]

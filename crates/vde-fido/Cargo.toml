@@ -1,0 +1,32 @@
+[package]
+name = "vde-fido"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+doctest = false
+
+[features]
+stand-in = ["dep:parking_lot"]
+
+[dependencies]
+aes.workspace = true
+cbc.workspace = true
+getrandom.workspace = true
+hmac.workspace = true
+p256.workspace = true
+parking_lot = { workspace = true, optional = true }
+rustix.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+unicode-normalization.workspace = true
+vde-core.workspace = true
+vde-password.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+parking_lot.workspace = true
+
+[lints]
+workspace = true

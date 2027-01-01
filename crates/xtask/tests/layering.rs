@@ -48,6 +48,7 @@ const ALLOWED: Allowed<'static> = &[
         ],
     ),
     ("vde-password", &["vde-core"]),
+    ("vde-fido", &["vde-core", "vde-password"]),
     (
         "vde-greeter",
         &[
@@ -552,6 +553,7 @@ const ALLOWED: Allowed<'static> = &[
             "vde-core",
             "vde-dates",
             "vde-edid",
+            "vde-fido",
             "vde-stream",
             "vde-words",
             "vde-words-build",
