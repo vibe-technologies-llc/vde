@@ -133,15 +133,7 @@ impl Target {
     }
 
     pub(crate) fn make_room(&self, size: u64) -> Result<(), Reason> {
-        let free = free_space(&self.path);
-
-        if free.is_some_and(|free| free < size) {
-            return Err(Reason::DiskFull {
-                folder: folder_of(&self.path),
-                needed: size,
-                free: free.unwrap_or_default(),
-            });
-        }
+        has_room(&self.path, size)?;
 
         let is_in_memory =
             rustix::fs::fstatfs(&*self.file).is_ok_and(|stat| stat.f_type == HELD_IN_MEMORY);
@@ -173,30 +165,7 @@ impl Target {
     }
 
     pub(crate) fn finish(&self, clash: Clash) -> Result<PathBuf, Reason> {
-        let from = unfinished(&self.path);
-
-        for number in 0..MOST_NUMBERS {
-            let path = if number == 0 {
-                self.path.clone()
-            } else {
-                with_number(&self.path, number)
-            };
-
-            match moved(&from, &path, clash == Clash::Replace) {
-                Ok(()) => {
-                    let _ = std::fs::remove_file(journal_of(&self.path));
-
-                    return Ok(path);
-                }
-
-                Err(trouble) if trouble.kind() == io::ErrorKind::AlreadyExists => {}
-                Err(trouble) => return Err(disk_reason(&path, &trouble, 0)),
-            }
-        }
-
-        Err(Reason::NotWritable {
-            path: self.path.clone(),
-        })
+        moved_into_place(&self.path, clash)
     }
 
     pub(crate) fn give_up(&self) {
@@ -353,6 +322,79 @@ impl Journal {
     }
 }
 
+pub(crate) fn has_room(path: &Path, size: u64) -> Result<(), Reason> {
+    match free_space(path) {
+        Some(free) if free < size => Err(Reason::DiskFull {
+            folder: folder_of(path),
+            needed: size,
+            free,
+        }),
+        _ => Ok(()),
+    }
+}
+
+pub(crate) fn reserve(wanted: &Path, clash: Clash, is_folder: bool) -> Result<PathBuf, CannotOpen> {
+    if !is_folder {
+        return Target::open(wanted, clash).map(|target| target.path);
+    }
+
+    let folder = folder_of(wanted);
+
+    std::fs::create_dir_all(&folder)
+        .map_err(|trouble| CannotOpen::Reason(disk_reason(&folder, &trouble, 0)))?;
+
+    for number in 0..MOST_NUMBERS {
+        let path = if number == 0 {
+            wanted.to_owned()
+        } else {
+            with_number(wanted, number)
+        };
+
+        if path.symlink_metadata().is_ok() {
+            if clash == Clash::Ask {
+                return Err(CannotOpen::Taken(path));
+            }
+
+            continue;
+        }
+
+        match std::fs::create_dir(unfinished(&path)) {
+            Ok(()) => return Ok(path),
+            Err(trouble) if trouble.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(trouble) => return Err(CannotOpen::Reason(disk_reason(&path, &trouble, 0))),
+        }
+    }
+
+    Err(CannotOpen::Taken(wanted.to_owned()))
+}
+
+pub(crate) fn moved_into_place(path: &Path, clash: Clash) -> Result<PathBuf, Reason> {
+    let from = unfinished(path);
+
+    for number in 0..MOST_NUMBERS {
+        let to = if number == 0 {
+            path.to_owned()
+        } else {
+            with_number(path, number)
+        };
+
+        match moved(&from, &to, clash == Clash::Replace) {
+            Ok(()) => {
+                let _ = std::fs::remove_file(journal_of(path));
+
+                return Ok(to);
+            }
+
+            Err(trouble) if trouble.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(trouble) => return Err(disk_reason(&to, &trouble, 0)),
+        }
+    }
+
+    Err(Reason::NotWritable {
+        path: path.to_owned(),
+    })
+}
+
 pub(crate) fn unfinished(path: &Path) -> PathBuf {
     let mut name = path.file_name().map(OsString::from).unwrap_or_default();
 
@@ -431,7 +473,7 @@ fn folder_of(path: &Path) -> PathBuf {
     path.parent().unwrap_or(Path::new("/")).to_owned()
 }
 
-fn journal_of(path: &Path) -> PathBuf {
+pub(crate) fn journal_of(path: &Path) -> PathBuf {
     let mut name = OsString::from(".");
 
     name.push(path.file_name().unwrap_or_default());

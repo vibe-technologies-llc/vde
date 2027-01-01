@@ -12,6 +12,7 @@ doctest = false
 base64.workspace = true
 bytes.workspace = true
 crc32fast.workspace = true
+crypto-bigint.workspace = true
 getrandom.workspace = true
 h2.workspace = true
 http.workspace = true

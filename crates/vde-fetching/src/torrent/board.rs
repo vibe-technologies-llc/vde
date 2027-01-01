@@ -1,0 +1,409 @@
+use std::{collections::BTreeMap, net::SocketAddr};
+
+use super::{
+    bits::Bits,
+    metainfo::{BLOCK, Metainfo},
+};
+use crate::Priority;
+
+const MOST_ASKED_TWICE: u8 = 3;
+
+pub(crate) type Block = (u32, u32);
+
+pub(crate) struct Board {
+    pub(crate) have: Bits,
+    wanted: Vec<Priority>,
+    seen: Vec<u32>,
+    works: BTreeMap<u32, Work>,
+    sizes: Sizes,
+}
+
+#[derive(Clone, Copy)]
+struct Sizes {
+    size: u64,
+    piece_length: u32,
+}
+
+struct Work {
+    blocks: Vec<BlockState>,
+    from: Vec<SocketAddr>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BlockState {
+    Free,
+    Asked(u8),
+    Got,
+}
+
+pub(crate) enum Put {
+    Unwanted,
+    Kept,
+    PieceIsFull,
+}
+
+impl Sizes {
+    fn piece_size(self, piece: u32) -> u32 {
+        let start = u64::from(piece) * u64::from(self.piece_length);
+
+        (self.size - start).min(u64::from(self.piece_length)) as u32
+    }
+}
+
+impl Board {
+    pub(crate) fn new(metainfo: &Metainfo, have: Bits, files: &[Priority]) -> Self {
+        let mut board = Self {
+            have,
+            wanted: Vec::new(),
+            seen: vec![0; metainfo.piece_count() as usize],
+            works: BTreeMap::new(),
+            sizes: Sizes {
+                size: metainfo.size,
+                piece_length: metainfo.piece_length,
+            },
+        };
+
+        board.choose(metainfo, files);
+        board
+    }
+
+    pub(crate) fn choose(&mut self, metainfo: &Metainfo, files: &[Priority]) {
+        let mut wanted = vec![Priority::Skip; metainfo.piece_count() as usize];
+        let mut at = 0;
+
+        for (place, file) in metainfo.files.iter().enumerate() {
+            let end = at + file.size;
+            let priority = if file.is_padding {
+                Priority::Skip
+            } else {
+                files.get(place).copied().unwrap_or_default()
+            };
+
+            if file.size > 0 {
+                let first = at / u64::from(metainfo.piece_length);
+                let last = (end - 1) / u64::from(metainfo.piece_length);
+
+                for piece in &mut wanted[first as usize..=last as usize] {
+                    *piece = (*piece).max(priority);
+                }
+            }
+
+            at = end;
+        }
+
+        self.wanted = wanted;
+    }
+
+    pub(crate) fn block_length(&self, (piece, begin): Block) -> u32 {
+        (self.sizes.piece_size(piece) - begin).min(BLOCK)
+    }
+
+    pub(crate) fn sees(&mut self, bits: &Bits) {
+        for (piece, seen) in self.seen.iter_mut().enumerate() {
+            *seen += u32::from(bits.has(piece as u32));
+        }
+    }
+
+    pub(crate) fn sees_one(&mut self, piece: u32) {
+        if let Some(seen) = self.seen.get_mut(piece as usize) {
+            *seen += 1;
+        }
+    }
+
+    pub(crate) fn loses(&mut self, bits: &Bits) {
+        for (piece, seen) in self.seen.iter_mut().enumerate() {
+            *seen = seen.saturating_sub(u32::from(bits.has(piece as u32)));
+        }
+    }
+
+    pub(crate) fn is_interesting(&self, bits: &Bits) -> bool {
+        (0..self.wanted.len() as u32).any(|piece| self.wants(piece) && bits.has(piece))
+    }
+
+    pub(crate) fn wants(&self, piece: u32) -> bool {
+        !self.have.has(piece)
+            && self
+                .wanted
+                .get(piece as usize)
+                .is_some_and(|priority| *priority != Priority::Skip)
+    }
+
+    pub(crate) fn has_all_it_wants(&self) -> bool {
+        (0..self.wanted.len() as u32).all(|piece| !self.wants(piece))
+    }
+
+    pub(crate) fn begun(&self) -> impl Iterator<Item = (u32, u64)> {
+        self.works.iter().map(|(piece, work)| {
+            let got = work
+                .blocks
+                .iter()
+                .filter(|state| **state == BlockState::Got)
+                .count() as u64
+                * u64::from(BLOCK);
+
+            (*piece, got.min(self.sizes.piece_size(*piece).into()))
+        })
+    }
+
+    pub(crate) fn pick(
+        &mut self,
+        has: &Bits,
+        asked: &[Block],
+        count: usize,
+        chance: u32,
+    ) -> Vec<Block> {
+        const MOST_AGAIN: usize = 8;
+
+        let mut picked = Vec::new();
+
+        loop {
+            self.pick_from_begun(has, &mut picked, count);
+
+            if picked.len() >= count || !self.begin_another(has, chance) {
+                break;
+            }
+        }
+
+        if picked.is_empty() && asked.is_empty() {
+            self.pick_again(has, &mut picked, count.min(MOST_AGAIN));
+        }
+
+        picked
+    }
+
+    pub(crate) fn give_back(&mut self, block: Block) {
+        if let Some(state) = self.state(block)
+            && let BlockState::Asked(times) = *state
+        {
+            *state = if times > 1 {
+                BlockState::Asked(times - 1)
+            } else {
+                BlockState::Free
+            };
+        }
+    }
+
+    pub(crate) fn needs(&mut self, block: Block) -> bool {
+        self.state(block)
+            .is_some_and(|state| *state != BlockState::Got)
+    }
+
+    pub(crate) fn put(&mut self, block: Block, from: SocketAddr) -> Put {
+        let Some(state) = self.state(block).filter(|state| **state != BlockState::Got) else {
+            return Put::Unwanted;
+        };
+
+        *state = BlockState::Got;
+
+        let Some(work) = self.works.get_mut(&block.0) else {
+            return Put::Unwanted;
+        };
+
+        if !work.from.contains(&from) {
+            work.from.push(from);
+        }
+
+        if work.blocks.iter().all(|state| *state == BlockState::Got) {
+            Put::PieceIsFull
+        } else {
+            Put::Kept
+        }
+    }
+
+    pub(crate) fn checked(&mut self, piece: u32, is_right: bool) -> Vec<SocketAddr> {
+        let from = self
+            .works
+            .remove(&piece)
+            .map(|work| work.from)
+            .unwrap_or_default();
+
+        if is_right {
+            self.have.set(piece);
+
+            Vec::new()
+        } else {
+            from
+        }
+    }
+
+    fn state(&mut self, (piece, begin): Block) -> Option<&mut BlockState> {
+        if !begin.is_multiple_of(BLOCK) {
+            return None;
+        }
+
+        self.works
+            .get_mut(&piece)?
+            .blocks
+            .get_mut((begin / BLOCK) as usize)
+    }
+
+    fn pick_from_begun(&mut self, has: &Bits, picked: &mut Vec<Block>, count: usize) {
+        for (piece, work) in self.works.iter_mut().filter(|(piece, _)| has.has(**piece)) {
+            for (place, state) in work.blocks.iter_mut().enumerate() {
+                if picked.len() >= count {
+                    return;
+                }
+
+                if *state == BlockState::Free {
+                    *state = BlockState::Asked(1);
+                    picked.push((*piece, place as u32 * BLOCK));
+                }
+            }
+        }
+    }
+
+    fn pick_again(&mut self, has: &Bits, picked: &mut Vec<Block>, count: usize) {
+        for (piece, work) in self.works.iter_mut().filter(|(piece, _)| has.has(**piece)) {
+            for (place, state) in work.blocks.iter_mut().enumerate() {
+                if picked.len() >= count {
+                    return;
+                }
+
+                if let BlockState::Asked(times) = *state
+                    && times < MOST_ASKED_TWICE
+                {
+                    *state = BlockState::Asked(times + 1);
+                    picked.push((*piece, place as u32 * BLOCK));
+                }
+            }
+        }
+    }
+
+    fn begin_another(&mut self, has: &Bits, chance: u32) -> bool {
+        let count = self.wanted.len() as u32;
+        let next = (0..count)
+            .map(|place| (place + chance % count) % count)
+            .filter(|piece| {
+                self.wants(*piece) && has.has(*piece) && !self.works.contains_key(piece)
+            })
+            .min_by_key(|piece| {
+                (
+                    std::cmp::Reverse(self.wanted[*piece as usize]),
+                    self.seen[*piece as usize],
+                )
+            });
+        let Some(piece) = next else {
+            return false;
+        };
+        let blocks = self.sizes.piece_size(piece).div_ceil(BLOCK);
+
+        self.works.insert(
+            piece,
+            Work {
+                blocks: vec![BlockState::Free; blocks as usize],
+                from: Vec::new(),
+            },
+        );
+
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::torrent::metainfo::example;
+
+    fn board(files: &[Priority]) -> (Board, Metainfo) {
+        let content = vec![7; 100_000];
+        let (bytes, _) = example(&[(&["a"], &content), (&["b"], &content)], 32 * 1024);
+        let metainfo = Metainfo::read(&bytes).expect("a torrent");
+
+        (
+            Board::new(&metainfo, Bits::new(metainfo.piece_count()), files),
+            metainfo,
+        )
+    }
+
+    fn all_but(metainfo: &Metainfo, missing: Option<u32>) -> Bits {
+        let mut bits = Bits::new(metainfo.piece_count());
+
+        for piece in (0..metainfo.piece_count()).filter(|piece| Some(*piece) != missing) {
+            bits.set(piece);
+        }
+
+        bits
+    }
+
+    fn peer(number: u16) -> SocketAddr {
+        SocketAddr::from(([127, 0, 0, 1], number))
+    }
+
+    #[test]
+    fn rare_pieces_are_begun_first_and_begun_ones_go_before_all_others() {
+        let (mut board, metainfo) = board(&[]);
+        let all = all_but(&metainfo, None);
+
+        board.sees(&all);
+        board.sees(&all_but(&metainfo, Some(4)));
+
+        let picked = board.pick(&all, &[], 1, 0);
+
+        assert_eq!(picked, [(4, 0)]);
+        assert_eq!(board.pick(&all, &picked, 1, 3), [(4, BLOCK)]);
+    }
+
+    #[test]
+    fn skipped_files_are_left_out_but_pieces_they_share_are_not() {
+        let (board, _) = board(&[Priority::Skip, Priority::First]);
+
+        assert!(!board.wants(0));
+        assert!(board.wants(3));
+        assert!(board.wants(6));
+    }
+
+    #[test]
+    fn a_torrent_is_whole_once_every_block_came_from_somebody() {
+        let (mut board, metainfo) = board(&[]);
+        let has = all_but(&metainfo, None);
+
+        while !board.has_all_it_wants() {
+            for block in board.pick(&has, &[], 5, 1) {
+                if matches!(board.put(block, peer(1)), Put::PieceIsFull) {
+                    board.checked(block.0, true);
+                }
+            }
+        }
+
+        assert!(board.have.is_full());
+    }
+
+    #[test]
+    fn the_last_blocks_are_asked_from_others_too_and_kept_once() {
+        let (mut board, metainfo) = board(&[]);
+        let has = all_but(&metainfo, None);
+
+        let first = board.pick(&has, &[], 1000, 0);
+        let second = board.pick(&has, &[], 1000, 0);
+
+        assert_eq!(second.len(), 8);
+        assert!(first.contains(&second[0]));
+        assert!(!matches!(board.put(second[0], peer(1)), Put::Unwanted));
+        assert!(matches!(board.put(second[0], peer(2)), Put::Unwanted));
+    }
+
+    #[test]
+    fn a_broken_piece_is_asked_for_again_and_its_givers_are_named() {
+        let (mut board, metainfo) = board(&[]);
+        let has = all_but(&metainfo, None);
+
+        for block in board.pick(&has, &[], 2, 0) {
+            board.put(block, peer(9));
+        }
+
+        assert_eq!(board.checked(0, false), [peer(9)]);
+        assert!(board.wants(0));
+    }
+
+    #[test]
+    fn what_was_given_back_is_picked_again() {
+        let (mut board, metainfo) = board(&[]);
+        let has = all_but(&metainfo, None);
+
+        let picked = board.pick(&has, &[], 3, 0);
+
+        board.give_back(picked[1]);
+
+        assert_eq!(board.pick(&has, &picked, 1, 0), [picked[1]]);
+    }
+}

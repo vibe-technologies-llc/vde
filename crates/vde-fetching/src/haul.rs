@@ -18,7 +18,7 @@ use smol::{
 
 use crate::{
     Address, Checksum, Clash, Connection, ConnectionState, Found, Garbled, Link, Reason, Source,
-    Via, WorkedPart,
+    Torrent, Via, WorkedPart,
     checksum::{Hasher, to_hex},
     disk::{CannotOpen, Journal, SMALL, Target, Version, forget_unfinished},
     http::{Arrived, Ask, Bit, Body, Client, Crew, Halt, Head, Manners, Place},
@@ -65,6 +65,7 @@ pub(crate) struct Facts {
     pub(crate) came_from: Option<Address>,
     pub(crate) checksum: Option<Checksum>,
     pub(crate) matches: Option<bool>,
+    pub(crate) torrent: Option<Torrent>,
 }
 
 #[derive(Clone, Debug)]

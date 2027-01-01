@@ -63,6 +63,7 @@ pub(crate) enum Command {
 enum Message {
     Command(Command),
     Ended(Id, Outcome),
+    IsWhole(Id, PathBuf),
     Inspected(Inquiry, Result<Found, Halt>),
     Settled(Vec<Id>),
     Written,
@@ -315,6 +316,7 @@ impl Entry {
                 came_from: kept.came_from.clone(),
                 checksum: kept.checksum.clone(),
                 matches: kept.matches,
+                torrent: None,
             })),
             about: Mutex::new(About {
                 source: kept.source.clone(),
@@ -382,6 +384,11 @@ impl Entry {
 
         if facts.checksum.is_some() && kept.checksum != facts.checksum {
             kept.checksum.clone_from(&facts.checksum);
+        }
+
+        if let (Some(torrent), Source::Magnet(_)) = (&facts.torrent, &kept.source) {
+            kept.source = Source::Torrent(torrent.clone());
+            self.shown.about.lock().source = kept.source.clone();
         }
 
         kept.matches = facts.matches;
@@ -498,6 +505,7 @@ impl Keeper {
             while self.entries.iter().any(|entry| entry.running.is_some()) {
                 match self.messages.recv().await {
                     Ok(Message::Ended(id, outcome)) => self.ended(id, outcome),
+                    Ok(Message::IsWhole(id, path)) => self.is_whole(id, path),
                     Ok(_) => {}
                     Err(_) => break,
                 }
@@ -555,6 +563,7 @@ impl Keeper {
             Message::Command(Command::Stop) => return true,
             Message::Command(command) => self.obey(command),
             Message::Ended(id, outcome) => self.ended(id, outcome),
+            Message::IsWhole(id, path) => self.is_whole(id, path),
 
             Message::Inspected(inquiry, answer) => {
                 if self.inquiries.remove(&inquiry).is_some() {
@@ -672,7 +681,9 @@ impl Keeper {
                     entry.kept.files = files;
                     swarm.choose(id, &entry.kept.files);
 
-                    if matches!(entry.state, State::Finished { .. }) {
+                    if matches!(entry.state, State::Finished { .. } | State::Sharing) {
+                        entry.stop(Then::Wait);
+                        entry.kept.stage = Stage::Waits;
                         entry.wait_again();
                     }
                 }
@@ -957,6 +968,27 @@ impl Keeper {
         }
     }
 
+    fn is_whole(&mut self, id: Id, path: PathBuf) {
+        let Some(entry) = self.entry(id) else {
+            return;
+        };
+
+        entry.learn();
+        entry.kept.path = Some(path.clone());
+
+        if !matches!(entry.kept.stage, Stage::Finished { .. }) {
+            entry.kept.stage = Stage::Finished {
+                at: SystemTime::now(),
+                is_settled: true,
+            };
+            entry.set(State::Sharing);
+            self.events.push(Event::Finished { id, path });
+        }
+
+        self.is_changed = true;
+        self.is_unwritten = true;
+    }
+
     fn settled(&mut self, ids: &[Id]) {
         for entry in &mut self.entries {
             if ids.contains(&entry.id)
@@ -1068,6 +1100,13 @@ impl Keeper {
                     up: [self.throttles[1].clone(), entry.throttles[1].clone()],
                     people: self.limits.people_by_torrent.max(1),
                     share_until: self.limits.share_until_ratio,
+                    tell_whole: Box::new({
+                        let told = told.clone();
+
+                        move |path| {
+                            let _ = told.try_send(Message::IsWhole(id, path));
+                        }
+                    }),
                     stop: stopped,
                 };
                 let swarm = self.swarm.clone();
@@ -1280,7 +1319,7 @@ fn clean_up(entry: &Entry, leftover: Leftover) {
     };
 
     if entry.kept.source.is_torrent() {
-        torrent::clean_up(entry.id, &entry.kept, leftover);
+        torrent::clean_up(&entry.kept, leftover);
     } else if !matches!(entry.kept.stage, Stage::Finished { .. }) {
         forget_unfinished(path);
     } else if leftover == Leftover::Delete {

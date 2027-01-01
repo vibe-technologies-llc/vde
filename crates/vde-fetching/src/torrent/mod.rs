@@ -1,19 +1,64 @@
 pub(crate) mod bencode;
+mod bits;
+mod board;
+mod crowd;
+mod dht;
+mod files;
+mod info;
 pub(crate) mod metainfo;
+mod pipe;
+mod swarm;
+mod tracker;
+mod words;
 
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    collections::HashMap,
+    net::{SocketAddr, TcpListener},
+    path::{Path, PathBuf},
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Duration, Instant},
+};
 
 use parking_lot::Mutex;
-use smol::channel::Receiver;
+use smol::{Async, Task, Timer, channel::Receiver, future::FutureExt};
 
+use self::{
+    bits::Bits,
+    board::Board,
+    crowd::Crowd,
+    dht::Dht,
+    files::{Files, keep_bits, kept_bits},
+    info::{ask_around, reach},
+    metainfo::{InfoHash, Metainfo},
+    swarm::Swarm,
+    tracker::{Announcer, Occasion},
+};
 use crate::{
     Clash, Found, Id, Leftover, Magnet, Priority, Reason, Setup, SharedFile, Source, Torrent,
+    disk::{CannotOpen, disk_reason, has_room, journal_of, moved_into_place, reserve, unfinished},
     haul::{Facts, Outcome},
     http::{Client, Crew},
-    list::Kept,
+    list::{Kept, Stage},
     progress::Progress,
     throttle::Throttle,
 };
+
+const TICK: Duration = Duration::from_millis(500);
+const NOTED_EVERY: Duration = Duration::from_secs(5);
+const SERVES_ANEW: Duration = Duration::from_secs(5);
+const PASSES_PEOPLE_ON: Duration = Duration::from_secs(60);
+const LOOKS_AROUND_EVERY: Duration = Duration::from_secs(300);
+const LOOKS_AROUND_SOON: Duration = Duration::from_secs(5);
+const TO_FIND_ANYBODY: Duration = Duration::from_secs(90);
+const TO_BE_WELCOMED: Duration = Duration::from_secs(10);
+const MEETS_AT_ONCE: usize = 16;
+const MOST_WAITING: usize = 64;
+const MOST_TRACKERS: usize = 40;
+
+type Running = HashMap<InfoHash, (Id, Arc<Swarm>)>;
 
 pub(crate) struct Share {
     pub(crate) id: Id,
@@ -29,31 +74,485 @@ pub(crate) struct Share {
     pub(crate) up: [Arc<Throttle>; 2],
     pub(crate) people: u32,
     pub(crate) share_until: Option<f32>,
+    pub(crate) tell_whole: Box<dyn Fn(PathBuf) + Send + Sync>,
     pub(crate) stop: Receiver<()>,
 }
 
-pub(crate) struct Swarms;
+pub(crate) struct Swarms {
+    crew: Crew,
+    client: Arc<Client>,
+    own_id: [u8; 20],
+    shares: bool,
+    meeting_points: Vec<String>,
+    wanted_port: u16,
+    open: OnceLock<Open>,
+    running: Arc<Mutex<Running>>,
+}
+
+#[derive(Default)]
+struct Open {
+    port: Option<u16>,
+    dht: Option<Arc<Dht>>,
+}
+
+struct Begun {
+    path: PathBuf,
+    root: PathBuf,
+    have: Bits,
+}
 
 impl Swarms {
-    pub(crate) fn new(_crew: Crew, _client: Arc<Client>, _setup: &Setup) -> Arc<Self> {
-        Arc::new(Self)
+    pub(crate) fn new(crew: Crew, client: Arc<Client>, setup: &Setup) -> Arc<Self> {
+        let mut own_id = *b"-VF0100-000000000000";
+
+        let _ = getrandom::fill(&mut own_id[8..]);
+
+        Arc::new(Self {
+            crew,
+            client,
+            own_id,
+            shares: setup.share_with_strangers,
+            meeting_points: setup.meeting_points.clone(),
+            wanted_port: setup.port.unwrap_or(0),
+            open: OnceLock::new(),
+            running: Arc::default(),
+        })
     }
 
-    pub(crate) fn choose(&self, _id: Id, _files: &[Priority]) {}
-
-    pub(crate) async fn inspect(&self, _magnet: Magnet) -> Result<Found, Reason> {
-        Err(Reason::NobodyHasTheList)
-    }
-
-    pub(crate) async fn run(&self, _share: Share) -> Outcome {
-        Outcome::Failed {
-            reason: Reason::NobodyHasTheList,
-            wait: None,
+    pub(crate) fn choose(&self, id: Id, files: &[Priority]) {
+        for (running, swarm) in self.running.lock().values() {
+            if *running == id {
+                swarm.board.lock().choose(&swarm.metainfo, files);
+                *swarm.priorities.lock() = files.to_vec();
+                swarm.tell_of_a_change();
+            }
         }
+    }
+
+    pub(crate) async fn inspect(&self, magnet: Magnet) -> Result<Found, Reason> {
+        let crowd = Arc::new(Crowd::default());
+        let torrent = self.described(&magnet, &crowd, &Arc::default()).await?;
+
+        Ok(found(torrent, crowd.size()))
+    }
+
+    pub(crate) async fn run(&self, share: Share) -> Outcome {
+        let stop = share.stop.clone();
+        let crowd = Arc::new(Crowd::default());
+        let described = async {
+            Some(match &share.source {
+                Source::Torrent(torrent) => Ok(torrent.clone()),
+                Source::Magnet(magnet) => self.described(magnet, &crowd, &share.progress).await,
+                Source::Link(_) => Err(Reason::NobodyHasTheList),
+            })
+        };
+
+        let torrent = described
+            .or(async {
+                let _ = stop.recv().await;
+
+                None
+            })
+            .await;
+
+        match torrent {
+            None => Outcome::Stopped,
+            Some(Err(reason)) => Outcome::Failed { reason, wait: None },
+
+            Some(Ok(torrent)) => {
+                share.facts.lock().torrent = Some(torrent.clone());
+                self.share(share, torrent, crowd)
+                    .await
+                    .unwrap_or_else(|reason| Outcome::Failed { reason, wait: None })
+            }
+        }
+    }
+
+    fn open(&self) -> &Open {
+        self.open.get_or_init(|| {
+            if !self.shares {
+                return Open::default();
+            }
+
+            let port = self.welcome_everybody();
+
+            Open {
+                port,
+                dht: Dht::start(
+                    &self.crew,
+                    self.client.clone(),
+                    port.unwrap_or(0),
+                    self.meeting_points.clone(),
+                ),
+            }
+        })
+    }
+
+    fn welcome_everybody(&self) -> Option<u16> {
+        let any = |port| SocketAddr::from(([0, 0, 0, 0], port));
+        let listener = Async::<TcpListener>::bind(any(self.wanted_port))
+            .or_else(|_| Async::<TcpListener>::bind(any(0)))
+            .ok()?;
+        let port = listener.get_ref().local_addr().ok()?.port();
+        let running = self.running.clone();
+        let crew = self.crew.clone();
+        let own_id = self.own_id;
+
+        self.crew
+            .spawn(async move {
+                let waiting = Arc::new(());
+
+                loop {
+                    let Ok((socket, address)) = listener.accept().await else {
+                        Timer::after(Duration::from_secs(1)).await;
+                        continue;
+                    };
+                    let shared: Vec<InfoHash> = running.lock().keys().copied().collect();
+
+                    if shared.is_empty() || Arc::strong_count(&waiting) > MOST_WAITING {
+                        continue;
+                    }
+
+                    let (running, waiting) = (running.clone(), waiting.clone());
+
+                    crew.spawn(async move {
+                        let met = async { pipe::welcome(socket, &shared, &own_id).await.ok() }
+                            .or(async {
+                                Timer::after(TO_BE_WELCOMED).await;
+
+                                None
+                            })
+                            .await
+                            .filter(|met| met.their_id != own_id);
+
+                        drop(waiting);
+
+                        let Some(met) = met else {
+                            return;
+                        };
+                        let swarm = running
+                            .lock()
+                            .get(&met.info_hash)
+                            .map(|(_, swarm)| swarm.clone());
+
+                        if let Some(swarm) = swarm
+                            && !swarm.crowd.is_banned(address)
+                            && swarm.peer_count() < swarm.most_people
+                        {
+                            swarm.attend(met, address, false).await;
+                        }
+                    })
+                    .detach();
+                }
+            })
+            .detach();
+
+        Some(port)
+    }
+
+    fn announcer(
+        &self,
+        info_hash: InfoHash,
+        crowd: &Arc<Crowd>,
+        progress: &Arc<Progress>,
+    ) -> Announcer {
+        Announcer {
+            client: self.client.clone(),
+            crowd: crowd.clone(),
+            progress: progress.clone(),
+            info_hash,
+            own_id: self.own_id,
+            port: self.open().port.unwrap_or(1),
+        }
+    }
+
+    fn search(
+        &self,
+        announcer: &Announcer,
+        trackers: &[String],
+        is_private: bool,
+    ) -> Vec<Task<()>> {
+        let mut tasks: Vec<Task<()>> = trackers
+            .iter()
+            .take(MOST_TRACKERS)
+            .map(|tracker| {
+                self.crew
+                    .spawn(announcer.clone().keep_announcing(tracker.clone()))
+            })
+            .collect();
+
+        if let Some(dht) = self.open().dht.clone().filter(|_| !is_private) {
+            let (crew, crowd) = (self.crew.clone(), announcer.crowd.clone());
+            let (info_hash, port) = (announcer.info_hash, self.open().port);
+
+            tasks.push(self.crew.spawn(async move {
+                let mut soon = LOOKS_AROUND_SOON;
+
+                loop {
+                    dht.find(&crew, info_hash, &crowd, port).await;
+                    Timer::after(if crowd.is_empty() {
+                        soon
+                    } else {
+                        LOOKS_AROUND_EVERY
+                    })
+                    .await;
+                    soon = (soon * 2).min(LOOKS_AROUND_EVERY);
+                }
+            }));
+        }
+
+        tasks
+    }
+
+    async fn described(
+        &self,
+        magnet: &Magnet,
+        crowd: &Arc<Crowd>,
+        progress: &Arc<Progress>,
+    ) -> Result<Torrent, Reason> {
+        for person in &magnet.people {
+            if let Some((host, port)) = person.rsplit_once(':')
+                && let Ok(port) = port.parse()
+                && let Ok(addresses) = self.client.resolve(host, port).await
+            {
+                crowd.add(addresses);
+            }
+        }
+
+        let announcer = self.announcer(magnet.info_hash, crowd, progress);
+        let _searching = self.search(&announcer, &magnet.trackers, false);
+        let asked =
+            async { Ok(ask_around(&self.crew, crowd, magnet.info_hash, self.own_id).await) };
+        let mut metainfo = asked
+            .or(async {
+                Timer::after(TO_FIND_ANYBODY).await;
+
+                Err(Reason::NobodyHasTheList)
+            })
+            .await?;
+
+        metainfo.trackers = magnet
+            .trackers
+            .iter()
+            .map(|tracker| vec![tracker.clone()])
+            .collect();
+
+        Ok(Torrent(Arc::new(metainfo)))
+    }
+
+    async fn share(
+        &self,
+        share: Share,
+        torrent: Torrent,
+        crowd: Arc<Crowd>,
+    ) -> Result<Outcome, Reason> {
+        let metainfo = torrent.0;
+        let progress = share.progress.clone();
+        let begun = match begin(&share, &metainfo).await {
+            Ok(begun) => begun,
+            Err(CannotOpen::Taken(path)) => return Ok(Outcome::NameTaken(path)),
+            Err(CannotOpen::Reason(reason)) => return Err(reason),
+        };
+        let (changed, heard) = smol::channel::bounded(1);
+
+        let swarm = Arc::new(Swarm {
+            crew: self.crew.clone(),
+            files: Files::new(metainfo.clone(), begun.root),
+            board: Mutex::new(Board::new(&metainfo, begun.have, &share.files)),
+            priorities: Mutex::new(share.files.clone()),
+            peers: Mutex::default(),
+            crowd: crowd.clone(),
+            progress: progress.clone(),
+            down: share.down.clone(),
+            up: share.up.clone(),
+            broken: Mutex::new(None),
+            changed,
+            own_port: self.open().port,
+            shares_people: self.shares && !metainfo.private,
+            most_people: share.people as usize,
+            metainfo: metainfo.clone(),
+        });
+
+        swarm.files.make_empty(&share.files)?;
+        progress.set_size(Some(swarm.amounts().1));
+        progress.show(swarm.clone());
+        progress.can_go_on.store(true, Ordering::Relaxed);
+        progress.is_checking.store(false, Ordering::Relaxed);
+        progress.is_loading.store(true, Ordering::Relaxed);
+        self.running
+            .lock()
+            .insert(metainfo.info_hash, (share.id, swarm.clone()));
+
+        let trackers: Vec<String> = metainfo.trackers.iter().flatten().cloned().collect();
+        let announcer = self.announcer(metainfo.info_hash, &crowd, &progress);
+
+        let searching = self.search(&announcer, &trackers, metainfo.private);
+        let tell_trackers = |occasion| {
+            for tracker in trackers.iter().take(MOST_TRACKERS) {
+                let (announcer, tracker) = (announcer.clone(), tracker.clone());
+
+                self.crew
+                    .spawn(async move {
+                        announcer.announce(&tracker, occasion).await;
+                    })
+                    .detach();
+            }
+        };
+        let outcome = self
+            .lead(&share, &swarm, &begun.path, &heard, &tell_trackers)
+            .await;
+
+        self.running.lock().remove(&metainfo.info_hash);
+        drop(searching);
+        swarm.let_all_go();
+        tell_trackers(Occasion::Ends);
+
+        outcome
+    }
+
+    async fn lead(
+        &self,
+        share: &Share,
+        swarm: &Arc<Swarm>,
+        path: &Path,
+        heard: &Receiver<()>,
+        tell_trackers: &(impl Fn(Occasion) + Sync),
+    ) -> Result<Outcome, Reason> {
+        let began = Instant::now();
+        let journal = journal_of(path);
+        let mut whole: Option<PathBuf> = None;
+        let mut meeting: Vec<Task<()>> = Vec::new();
+        let mut round = 0;
+        let (mut noted_at, mut served_at, mut passed_at) = (began, began, began);
+        let mut noted = swarm.board.lock().have.ones();
+
+        loop {
+            let now = Instant::now();
+            let is_due = |at: Instant, after| now.saturating_duration_since(at) >= after;
+
+            if let Some(reason) = swarm.broken.lock().take() {
+                return Err(reason);
+            }
+
+            let (done, size) = swarm.amounts();
+
+            swarm.progress.done.store(done, Ordering::Relaxed);
+
+            if whole.is_none() {
+                swarm.progress.set_size(Some(size));
+
+                if swarm.board.lock().has_all_it_wants() {
+                    let finished = make_whole(share, swarm, path).await?;
+
+                    swarm.progress.is_sharing.store(true, Ordering::Relaxed);
+                    (share.tell_whole)(finished.clone());
+                    tell_trackers(Occasion::IsWhole);
+                    whole = Some(finished);
+                }
+            }
+
+            if let Some(path) = &whole
+                && share.share_until.is_none_or(|ratio| swarm.ratio() >= ratio)
+            {
+                return Ok(finished(path.clone()));
+            }
+
+            meeting.retain(|task| !task.is_finished());
+
+            while meeting.len() < MEETS_AT_ONCE
+                && swarm.peer_count() + meeting.len() < swarm.most_people
+                && let Some(address) = swarm.crowd.next(now)
+            {
+                meeting.push(self.meet(swarm, address));
+            }
+
+            swarm.look_after(now, whole.is_some());
+
+            if is_due(served_at, SERVES_ANEW)
+                || is_due(served_at, TICK) && !is_due(began, SERVES_ANEW)
+            {
+                round += 1;
+                served_at = now;
+                swarm.choose_whom_to_serve(round, whole.is_some());
+            }
+
+            if is_due(passed_at, PASSES_PEOPLE_ON) {
+                passed_at = now;
+                swarm.pass_people_on();
+            }
+
+            let have = swarm.board.lock().have.ones();
+
+            if whole.is_none() && have != noted && is_due(noted_at, NOTED_EVERY) {
+                noted_at = now;
+                noted = have;
+                note(swarm, &journal).await?;
+            }
+
+            let is_stopped = async {
+                let _ = share.stop.recv().await;
+
+                true
+            }
+            .or(async {
+                let _ = heard.recv().await;
+
+                false
+            })
+            .or(async {
+                Timer::at(now + TICK).await;
+
+                false
+            })
+            .await;
+
+            if is_stopped {
+                return match whole {
+                    Some(path) => Ok(finished(path)),
+
+                    None => {
+                        note(swarm, &journal).await?;
+
+                        Ok(Outcome::Stopped)
+                    }
+                };
+            }
+        }
+    }
+
+    fn meet(&self, swarm: &Arc<Swarm>, address: SocketAddr) -> Task<()> {
+        let swarm = swarm.clone();
+        let own_id = self.own_id;
+        let crew = self.crew.clone();
+
+        self.crew.spawn(async move {
+            if swarm.knows(address) {
+                return;
+            }
+
+            match reach(address, &swarm.metainfo.info_hash, &own_id).await {
+                Some(met) => crew
+                    .spawn(swarm.clone().attend(met, address, true))
+                    .detach(),
+                None => swarm.crowd.left(address, false),
+            }
+        })
     }
 }
 
-pub(crate) fn clean_up(_id: Id, _kept: &Kept, _leftover: Leftover) {}
+pub(crate) fn clean_up(kept: &Kept, leftover: Leftover) {
+    let Some(path) = &kept.path else {
+        return;
+    };
+
+    if !matches!(kept.stage, Stage::Finished { .. }) {
+        remove_all(&unfinished(path));
+
+        let _ = std::fs::remove_file(journal_of(path));
+    } else if leftover == Leftover::Delete {
+        remove_all(path);
+    }
+}
 
 pub(crate) fn found(torrent: Torrent, people: u32) -> Found {
     Found {
@@ -68,19 +567,165 @@ pub(crate) fn found(torrent: Torrent, people: u32) -> Found {
 
 pub(crate) fn files_of(source: &Source, priorities: &[Priority]) -> Arc<[SharedFile]> {
     match source {
-        Source::Torrent(torrent) => torrent
-            .0
-            .files
-            .iter()
-            .enumerate()
-            .filter(|(_, file)| !file.is_padding)
-            .map(|(place, file)| SharedFile {
-                path: file.path.clone(),
-                size: file.size,
-                done: 0,
-                priority: priorities.get(place).copied().unwrap_or_default(),
-            })
-            .collect(),
+        Source::Torrent(torrent) => {
+            Files::new(torrent.0.clone(), PathBuf::new()).shown(&Bits::default(), priorities)
+        }
+
         Source::Link(_) | Source::Magnet(_) => Arc::default(),
     }
+}
+
+const fn finished(path: PathBuf) -> Outcome {
+    Outcome::Finished {
+        path,
+        is_settled: true,
+    }
+}
+
+async fn begin(share: &Share, metainfo: &Arc<Metainfo>) -> Result<Begun, CannotOpen> {
+    if let Some(path) = &share.kept {
+        let part = unfinished(path);
+
+        if part.symlink_metadata().is_ok() {
+            let have = match kept_bits(&journal_of(path), metainfo) {
+                Some(have) => have,
+                None => look_through(share, metainfo, &part).await,
+            };
+
+            return Ok(Begun {
+                path: path.clone(),
+                root: part,
+                have,
+            });
+        }
+
+        if path.symlink_metadata().is_ok() {
+            return Ok(Begun {
+                path: path.clone(),
+                root: path.clone(),
+                have: look_through(share, metainfo, path).await,
+            });
+        }
+    }
+
+    let wanted = share.kept.clone().unwrap_or_else(|| {
+        share
+            .folder
+            .join(share.name.as_deref().unwrap_or(&metainfo.name))
+    });
+    let size = metainfo
+        .files
+        .iter()
+        .enumerate()
+        .filter(|(place, _)| share.files.get(*place) != Some(&Priority::Skip))
+        .map(|(_, file)| file.size)
+        .sum();
+    let path = reserve(&wanted, share.clash, metainfo.in_a_folder)?;
+    let root = unfinished(&path);
+
+    if let Err(reason) = has_room(&root, size) {
+        remove_all(&root);
+
+        return Err(CannotOpen::Reason(reason));
+    }
+
+    share.facts.lock().path = Some(path.clone());
+
+    Ok(Begun {
+        path,
+        root,
+        have: Bits::new(metainfo.piece_count()),
+    })
+}
+
+async fn look_through(share: &Share, metainfo: &Arc<Metainfo>, root: &Path) -> Bits {
+    let files = Files::new(metainfo.clone(), root.to_owned());
+    let metainfo = metainfo.clone();
+    let progress = share.progress.clone();
+    let is_stopped = Arc::new(AtomicBool::new(false));
+    let stops = is_stopped.clone();
+
+    progress.checked.store(0, Ordering::Relaxed);
+    progress.is_checking.store(true, Ordering::Relaxed);
+
+    let looking = smol::unblock(move || {
+        let mut have = Bits::new(metainfo.piece_count());
+
+        for piece in 0..metainfo.piece_count() {
+            if is_stopped.load(Ordering::Relaxed) {
+                break;
+            }
+
+            if files.is_right(piece) {
+                have.set(piece);
+            }
+
+            progress
+                .checked
+                .fetch_add(metainfo.piece_size(piece).into(), Ordering::Relaxed);
+        }
+
+        have
+    });
+
+    async {
+        let _ = share.stop.recv().await;
+
+        stops.store(true, Ordering::Relaxed);
+        std::future::pending().await
+    }
+    .or(looking)
+    .await
+}
+
+async fn note(swarm: &Arc<Swarm>, journal: &Path) -> Result<(), Reason> {
+    let swarm = swarm.clone();
+    let journal = journal.to_owned();
+
+    smol::unblock(move || {
+        let have = swarm.board.lock().have.clone();
+
+        swarm.files.settle()?;
+        keep_bits(&journal, &swarm.metainfo, &have)
+            .map_err(|trouble| disk_reason(&journal, &trouble, 0))
+    })
+    .await
+}
+
+async fn make_whole(share: &Share, swarm: &Arc<Swarm>, path: &Path) -> Result<PathBuf, Reason> {
+    let whole = swarm.clone();
+    let clash = share.clash;
+    let path = path.to_owned();
+
+    let finished = smol::unblock(move || {
+        whole.files.settle()?;
+
+        if unfinished(&path).symlink_metadata().is_err() {
+            return Ok(path);
+        }
+
+        whole.files.drop_skipped(&whole.priorities.lock());
+
+        let finished = moved_into_place(&path, clash)?;
+
+        whole.files.moved_to(finished.clone());
+
+        Ok(finished)
+    })
+    .await?;
+
+    share.facts.lock().path = Some(finished.clone());
+
+    Ok(finished)
+}
+
+fn remove_all(path: &Path) {
+    let is_folder = path
+        .symlink_metadata()
+        .is_ok_and(|metadata| metadata.is_dir());
+    let _ = if is_folder {
+        std::fs::remove_dir_all(path)
+    } else {
+        std::fs::remove_file(path)
+    };
 }

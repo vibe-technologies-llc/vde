@@ -3622,6 +3622,7 @@ dependencies = [
  "base64",
  "bytes",
  "crc32fast",
+ "crypto-bigint",
  "getrandom 0.4.4",
  "h2",
  "http",

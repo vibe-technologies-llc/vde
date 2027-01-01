@@ -1583,6 +1583,7 @@ vde-drives            drives and their parts through UDisks: made, resized, lock
 vde-status            sound and how it is played, network, Bluetooth, battery and missed notifications, as they change
 vde-search            what the start menu and the search find beside programs: sums, settings, files, commands, ways to leave
 vde-sums              a sum as a person types it, with units, reckoned exactly where it can be; no drawing
+vde-fetching          downloads over HTTP and BitTorrent: queued, split over connections and mirrors, gone on with after a crash; no window
 vde-words             the language that is spoken, its numbers and plurals, and the words crates share
   └── vde-words-build     Fluent catalogues turned into functions while a crate is built
 vde-dates             days and times in the words of the person's language, and when a night is warm
@@ -1617,6 +1618,24 @@ The start menu and the search over the whole screen ask the same `Search` in `vd
   typed. In a terminal, a shell stays open after it.
 - **What ends something asks first**, a sum is only reckoned up to 200 letters, and files are looked for on a thread of their own
   that stops when another letter is typed.
+
+## Downloads
+
+`vde-fetching` loads what it is handed and knows no window. A `Fetcher` takes orders and gives snapshots, each at once and without waiting: one thread keeps
+the list, and a few more load. `vde-fetch` is its window.
+
+- **A file is split while it loads.** The first answer tells its length, and as many connections as the server may be asked for begin at even parts. One that is
+  done takes from the connection that needs longest, in the measure of how fast both are, so that all end together. What stands still loses all it had left.
+- **A file has its own name only once it is whole.** Until then it is `name.part`, with a journal beside it. The journal is written only after the bytes it
+  names were brought to the disk, each note with a checksum, so after a power cut it never tells of more than there is. A download goes on only where `ETag`,
+  `Last-Modified` and length are those of before; where the server gives none, the last bytes are loaded again and compared. A file of less than 1 MiB has no
+  journal. It is brought to the disk with others some seconds after its end, and loaded again if the computer went down before.
+- **Nothing a server says is believed.** A name is cut to its last step and to letters one can see. A part that is not the one asked for ends the use of parts.
+  Sign-ins and cookies go to the server they were given for and to no other one after a redirect, and nobody is led from HTTPS to HTTP without being asked.
+  Sign-ins are never written down.
+- **HTTP/1.1 and SOCKS are its own**, and so are magnet links, peers, trackers and the DHT. `examples/measure.rs` measures it against `aria2c` over loopback.
+- **A torrent's pieces are checked before they count**, and a peer that gave a wrong one alone is not asked again. Peers are met encrypted first and openly if
+  they know no encryption. Trackers of a private torrent are the only ones asked about it.
 
 ## Sums
 
@@ -2820,6 +2839,10 @@ Pure Rust, and few. What was chosen:
   `libsecret` asks for.
 - **`p256`** checks the signatures of security keys and agrees on the secret their PINs are sent under. It is RustCrypto's and pure Rust.
 - **`kwallet-parser`** reads KDE's wallets. It is of the authors of `oo7`, only reads, and has no `unsafe`.
+- **`rustls`** encrypts downloads, with **`rustls-graviola`**: Rust and assembly in it, without a C compiler. It needs a processor with AVX2 and ADX, which x86 has
+  since about 2014; on an older one HTTPS is refused with its own reason.
+- **`h2`** speaks HTTP/2, over `tokio`'s traits for reading and writing alone: nothing of its runtime is built.
+- **`roxmltree`** reads Metalink files.
 - **`rustix`** for system calls and **`signal-hook`** for signals, both behind safe APIs.
 - **`fuser`** speaks the kernel's side of FUSE, without libfuse. SFTP is spoken by `vde-afar` itself, and SSH by OpenSSH.
 - **`i2cdev`** opens the wires a monitor is asked over, as that takes an `ioctl` no other crate here has without `unsafe`.
