@@ -39,6 +39,15 @@ impl Turn {
         }
     }
 
+    pub fn way(self, [right, down]: [f64; 2]) -> [f64; 2] {
+        match self {
+            Self::Upright => [right, down],
+            Self::Quarter => [down, -right],
+            Self::Half => [-right, -down],
+            Self::ThreeQuarters => [-down, right],
+        }
+    }
+
     pub const fn size(self, Size { width, height }: Size) -> Size {
         if self.lies_on_its_side() {
             Size {

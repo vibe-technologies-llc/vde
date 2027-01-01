@@ -403,7 +403,10 @@ impl Shell {
                 true
             }
 
-            Input::PointedAt { .. } | Input::PointedInAWindow(_) | Input::Gesture(_) => true,
+            Input::PointedAt { .. }
+            | Input::PointedInAWindow(_)
+            | Input::MovedInAWindow(_)
+            | Input::Gesture(_) => true,
             Input::Touch(_) | Input::Pen(_) | Input::Pad(_) => false,
         };
 

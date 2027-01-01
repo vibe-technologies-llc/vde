@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use vde_config::Stands;
 use vde_core::{Point, Rect, Scale, Size, Turn};
-use vde_input::{Input, PlaceInAWindow, ScreenWindow, Touch};
+use vde_input::{Input, MovementInAWindow, PlaceInAWindow, ScreenWindow, Touch};
 use wayland_client::protocol::wl_output::WlOutput;
 use wayland_protocols::xdg::shell::client::xdg_toplevel::State;
 
@@ -460,6 +460,151 @@ fn a_window_that_shows_another_screen_points_to_it_and_what_is_black_around_to_i
     assert_eq!(pointed(&mut desk, 1, 0.9, 0.5), (999, 400));
 }
 
+fn moved_in_a_window(window: usize, right: f64, down: f64) -> MovementInAWindow {
+    MovementInAWindow {
+        window: ScreenWindow(window),
+        right,
+        down,
+        bare: (4.0, 2.0),
+    }
+}
+
+fn goes_as_far_held_as_free(
+    desk: &mut Desk,
+    window: usize,
+    picture: Size,
+    [from, to]: [[f64; 2]; 2],
+) {
+    let movement = moved_in_a_window(
+        window,
+        (to[0] - from[0]) * f64::from(picture.width),
+        (to[1] - from[1]) * f64::from(picture.height),
+    );
+
+    desk.hear(Input::PointedInAWindow(in_a_window(window, to[0], to[1])));
+
+    let pointed_to = desk.shell.seat.place().unwrap();
+
+    desk.hear(Input::PointedInAWindow(in_a_window(
+        window, from[0], from[1],
+    )));
+
+    let stood = desk.shell.seat.place().unwrap();
+
+    let told = desk.shell.moved_from_a_window(movement);
+
+    desk.hear(Input::MovedInAWindow(movement));
+
+    let moved_to = desk.shell.seat.place().unwrap();
+
+    let Some(Input::Moved { right, down, .. }) = told else {
+        panic!("{told:?}");
+    };
+    let near = |one: f64, other: f64| (one - other).abs() < 1e-9;
+
+    assert!(near(right, pointed_to.0 - stood.0), "{told:?}");
+    assert!(near(down, pointed_to.1 - stood.1), "{told:?}");
+    assert!(
+        near(moved_to.0, pointed_to.0),
+        "{moved_to:?} {pointed_to:?}"
+    );
+    assert!(
+        near(moved_to.1, pointed_to.1),
+        "{moved_to:?} {pointed_to:?}"
+    );
+}
+
+#[test]
+fn a_held_movement_in_a_window_goes_as_far_as_the_places_it_lies_between() {
+    let picture = Size {
+        width: 1200,
+        height: 900,
+    };
+
+    for factor in [1.0, 1.5, 2.0] {
+        for turned in [
+            Turn::Upright,
+            Turn::Quarter,
+            Turn::Half,
+            Turn::ThreeQuarters,
+        ] {
+            let mut desk = Desk::new();
+            let size = turned.size(picture);
+            let shown = Shown {
+                turned,
+                scale: Scale::nearest(factor).unwrap(),
+                ..in_window(0, (size.width, size.height), (0, 0))
+            };
+
+            desk.shell.show_on(vec![shown]);
+
+            goes_as_far_held_as_free(&mut desk, 0, picture, [[0.25, 0.25], [0.5, 0.75]]);
+        }
+    }
+}
+
+#[test]
+fn a_held_movement_is_turned_and_what_is_not_accelerated_is_not_scaled() {
+    for (turned, right, down, bare) in [
+        (Turn::Upright, (5.0, 0.0), (0.0, 5.0), (4.0, 2.0)),
+        (Turn::Quarter, (0.0, 5.0), (-5.0, 0.0), (-2.0, 4.0)),
+        (Turn::Half, (-5.0, 0.0), (0.0, -5.0), (-4.0, -2.0)),
+        (Turn::ThreeQuarters, (0.0, -5.0), (5.0, 0.0), (2.0, -4.0)),
+    ] {
+        let mut desk = Desk::new();
+        let shown = Shown {
+            turned,
+            scale: Scale::nearest(2.0).unwrap(),
+            ..in_window(0, (800, 800), (0, 0))
+        };
+
+        desk.shell.show_on(vec![shown]);
+
+        for (across, along, (to_the_right, downwards)) in [(10.0, 0.0, right), (0.0, 10.0, down)] {
+            let told = desk
+                .shell
+                .moved_from_a_window(moved_in_a_window(0, across, along));
+
+            assert_eq!(
+                told,
+                Some(Input::Moved {
+                    right: to_the_right,
+                    down: downwards,
+                    bare,
+                }),
+                "{turned:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_held_movement_in_a_window_that_repeats_a_screen_goes_over_that_screen() {
+    let mut desk = Desk::new();
+    let onto = Size {
+        width: 2000,
+        height: 800,
+    };
+    let source = Stage::own(
+        &ScreenWindow(0).name(),
+        Size {
+            width: 1000,
+            height: 800,
+        },
+        Scale::nearest(1.0).unwrap(),
+    );
+
+    desk.shell.show_on(vec![in_window(0, (1000, 800), (0, 0))]);
+    desk.shell.repeats_on(vec![Repeating {
+        name: ScreenWindow(1).name(),
+        turned: Turn::Upright,
+        size: onto,
+        stage: source.repeated(onto).unwrap(),
+    }]);
+
+    goes_as_far_held_as_free(&mut desk, 1, onto, [[0.375, 0.25], [0.5, 0.75]]);
+}
+
 #[test]
 fn a_window_that_shows_nothing_known_moves_no_pointer() {
     let mut desk = Desk::new();
@@ -468,4 +613,10 @@ fn a_window_that_shows_nothing_known_moves_no_pointer() {
     pointed(&mut desk, 0, 0.5, 0.5);
 
     assert_eq!(pointed(&mut desk, 4, 0.1, 0.1), (500, 400));
+
+    desk.hear(Input::MovedInAWindow(moved_in_a_window(4, 100.0, 100.0)));
+
+    let at = desk.shell.pointer().unwrap().at;
+
+    assert_eq!((at.x, at.y), (500, 400));
 }

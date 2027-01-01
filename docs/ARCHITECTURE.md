@@ -262,7 +262,8 @@ seen is the flip. Of the pointer it says which window it is in and where in that
 how it is scaled and turned and which other one it repeats only the compositor knows, so it makes the place on the desk of that, and
 of a place on the desk the windows that show it. What is black around a repeated screen points to its nearest edge. Once a program
 inside locks or confines the pointer, the real one is locked by the desktop around and only its movement is heard, and when it is let go
-of it stands where the one inside does. All else is the compositor as it is. It is one more way to look, not a test of what only real screens do:
+of it stands where the one inside does. That movement is told in pixels of the window's picture with the window it
+came from, and the compositor turns and scales it as it does a place; what is not accelerated is only turned. All else is the compositor as it is. It is one more way to look, not a test of what only real screens do:
 planes, tearing, HDR, consoles and the machine's own login stay with `vm-test`, which is run before a merge.
 
 **It is tried, not trusted.** `cargo xtask vm-test` runs a session in a virtual machine and kills every part in

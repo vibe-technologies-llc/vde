@@ -3,7 +3,7 @@ use std::time::Duration;
 use vde_color::Described;
 use vde_config::{Side, Stands};
 use vde_core::{Point, Rect, Scale, Size, Turn};
-use vde_input::{Input, PlaceInAWindow, ScreenWindow, Tablet};
+use vde_input::{Input, MovementInAWindow, PlaceInAWindow, ScreenWindow, Tablet};
 use vde_wm::{Beside, Stand, Standing, stood};
 use wayland_protocols::xdg::xdg_output::zv1::server::zxdg_output_v1::ZxdgOutputV1;
 use wayland_server::{
@@ -391,6 +391,65 @@ impl Shell {
                 within(across, repeating.size.width, origin.x, size.width),
                 within(down, repeating.size.height, origin.y, size.height),
             ],
+        ))
+    }
+
+    pub(super) fn moved_from_a_window(&self, movement: MovementInAWindow) -> Option<Input> {
+        let MovementInAWindow {
+            window,
+            right,
+            down,
+            bare,
+        } = movement;
+        let shows_it = |name: &str| ScreenWindow::named(name) == Some(window);
+
+        let shares_moved = |turned: Turn, size: Size| {
+            let picture = turned.size(size);
+            let share = |moved: f64, side: i32| moved / f64::from(side.max(1));
+
+            turned
+                .back()
+                .way([share(right, picture.width), share(down, picture.height)])
+        };
+        let moved = |turned: Turn, [across, down]: [f64; 2], area: Rect| {
+            let [bare_right, bare_down] = turned.back().way([bare.0, bare.1]);
+
+            Input::Moved {
+                right: across * f64::from(area.size.width),
+                down: down * f64::from(area.size.height),
+                bare: (bare_right, bare_down),
+            }
+        };
+
+        if let Some(screen) = self.screens.iter().find(|one| shows_it(&one.shown.name)) {
+            let turned = screen.shown.turned;
+
+            return Some(moved(
+                turned,
+                shares_moved(turned, screen.shown.size),
+                screen.area,
+            ));
+        }
+
+        let repeating = self.repeating.iter().find(|one| shows_it(&one.name))?;
+        let source = self
+            .screens
+            .iter()
+            .find(|screen| screen.shown.name == repeating.stage.of)?;
+
+        let [across, down] = shares_moved(repeating.turned, repeating.size);
+        let within = |share: f64, whole: i32, length: i32| {
+            share * f64::from(whole) / f64::from(length.max(1))
+        };
+        let stage = repeating.stage.area.size;
+
+        Some(moved(
+            repeating.turned,
+            [
+                within(across, repeating.size.width, stage.width),
+                within(down, repeating.size.height, stage.height),
+            ],
+            source.area,
         ))
     }
 

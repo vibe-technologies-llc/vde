@@ -1523,6 +1523,7 @@ impl Server {
                 Input::Moved { .. }
                 | Input::PointedAt { .. }
                 | Input::PointedInAWindow(_)
+                | Input::MovedInAWindow(_)
                 | Input::GlideEnds(_)
                 | Input::Pen(_) => None,
             };

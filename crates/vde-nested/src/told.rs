@@ -1,7 +1,7 @@
 use std::{collections::HashSet, fs::File, os::unix::fs::FileExt, time::Duration};
 
 use vde_core::Size;
-use vde_input::{Drives, Input, PlaceInAWindow, ScreenWindow};
+use vde_input::{Drives, Input, MovementInAWindow, PlaceInAWindow, ScreenWindow};
 use wayland_client::{
     Connection, Dispatch, QueueHandle, WEnum, delegate_noop,
     globals::GlobalListContents,
@@ -196,10 +196,12 @@ impl Told {
             return;
         }
 
-        if let Some(stretch) = self.points_at.and_then(|at| self.stretch_of(at)) {
-            let (right, down) = stretch.drawn(by);
+        if let Some(at) = self.points_at
+            && let Some(stretch) = self.stretch_of(at)
+        {
+            let movement = moved_in(ScreenWindow(at), stretch, by, bare);
 
-            self.inputs.push(Input::Moved { right, down, bare });
+            self.inputs.push(Input::MovedInAWindow(movement));
         }
     }
 
@@ -609,6 +611,22 @@ fn placed_in(window: ScreenWindow, seen: Size, (x, y): (f64, f64)) -> PlaceInAWi
     }
 }
 
+fn moved_in(
+    window: ScreenWindow,
+    stretch: Stretch,
+    by: (f64, f64),
+    bare: (f64, f64),
+) -> MovementInAWindow {
+    let (right, down) = stretch.drawn(by);
+
+    MovementInAWindow {
+        window,
+        right,
+        down,
+        bare,
+    }
+}
+
 fn on_the_surface(place: PlaceInAWindow, seen: Size) -> (f64, f64) {
     (
         place.across * f64::from(seen.width),
@@ -637,7 +655,8 @@ mod tests {
     use vde_core::Size;
     use vde_input::{Drives, Input, PlaceInAWindow, ScreenWindow};
 
-    use super::{Told, Turned, layouts_in, on_the_surface, placed_in};
+    use super::{Told, Turned, layouts_in, moved_in, on_the_surface, placed_in};
+    use crate::hold::Stretch;
 
     #[test]
     fn a_table_of_layouts_is_read_entry_by_entry_and_what_is_cut_short_is_left() {
@@ -673,6 +692,31 @@ mod tests {
         );
         assert_eq!((beyond.across, beyond.down), (0.0, 1.0));
         assert_eq!(on_the_surface(place, seen), (320.0, 540.0));
+    }
+
+    #[test]
+    fn a_held_movement_is_as_far_in_the_picture_as_the_places_it_goes_between() {
+        let stretch = Stretch {
+            drawn: Size {
+                width: 1920,
+                height: 1080,
+            },
+            seen: Size {
+                width: 1280,
+                height: 720,
+            },
+        };
+        let from = placed_in(ScreenWindow(1), stretch.seen, (320.0, 540.0));
+        let to = placed_in(ScreenWindow(1), stretch.seen, (360.0, 500.0));
+
+        let movement = moved_in(ScreenWindow(1), stretch, (40.0, -40.0), (10.0, -8.0));
+
+        let near = |one: f64, other: f64| (one - other).abs() < 1e-9;
+
+        assert_eq!(movement.window, ScreenWindow(1));
+        assert!(near(movement.right, (to.across - from.across) * 1920.0));
+        assert!(near(movement.down, (to.down - from.down) * 1080.0));
+        assert_eq!(movement.bare, (10.0, -8.0));
     }
 
     #[test]

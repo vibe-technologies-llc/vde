@@ -18,7 +18,10 @@ use evdev::{AbsoluteAxisCode, KeyCode, PropType, RelativeAxisCode};
 
 use crate::plugged::Claims;
 pub use crate::{
-    device::{Device, Drives, Gesture, Input, Lights, Manners, PlaceInAWindow, ScreenWindow},
+    device::{
+        Device, Drives, Gesture, Input, Lights, Manners, MovementInAWindow, PlaceInAWindow,
+        ScreenWindow,
+    },
     error::{Error, Result},
     keys::{Change, KEY_LENT_TO_A_LETTER, Keys, Modifiers, layout_of_one_letter, letter_of},
     motion::{Manner, Pace},

@@ -45,6 +45,7 @@ pub enum Input {
         down: f64,
     },
     PointedInAWindow(PlaceInAWindow),
+    MovedInAWindow(MovementInAWindow),
     Scrolled {
         right: i32,
         down: i32,
@@ -71,6 +72,14 @@ pub struct PlaceInAWindow {
     pub window: ScreenWindow,
     pub across: f64,
     pub down: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MovementInAWindow {
+    pub window: ScreenWindow,
+    pub right: f64,
+    pub down: f64,
+    pub bare: (f64, f64),
 }
 
 impl ScreenWindow {

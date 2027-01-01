@@ -371,6 +371,14 @@ impl Shell {
     pub fn hear(&mut self, input: Input, at: Duration) {
         let time = at.as_millis() as u32;
 
+        if let Input::MovedInAWindow(movement) = input {
+            if let Some(input) = self.moved_from_a_window(movement) {
+                self.hear(input, at);
+            }
+
+            return;
+        }
+
         if let Input::Key {
             code,
             is_pressed: false,
@@ -449,6 +457,7 @@ impl Shell {
                 is_inverted,
             } => self.glide((right, down), by, is_inverted, time),
             Input::GlideEnds(by) => self.stop_gliding(by, time),
+            Input::MovedInAWindow(_) => {}
             Input::Gesture(gesture) => self.gestured(gesture, time),
             Input::Touch(touch) => self.touched(touch, time),
             Input::Pen(pen) => self.penned(pen),
