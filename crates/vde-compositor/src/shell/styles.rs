@@ -20,6 +20,7 @@ pub struct Hinge {
 pub enum Case {
     Window { icon: Option<Point> },
     PutAway { into: Rect, toward: Edge },
+    PutAwayInPlace,
     AnotherDesk { is_backwards: bool },
     Leaf(Hinge),
     Preview(Hinge),
@@ -139,6 +140,10 @@ pub fn plan(style: Movement, case: Case, stand: Stand, passage: Passage) -> Plan
 
     if case == Case::Question && style != Movement::Calm {
         return question(stand, passage);
+    }
+
+    if case == Case::PutAwayInPlace && style != Movement::Calm {
+        return in_place(stand, passage);
     }
 
     match style {
@@ -304,6 +309,20 @@ fn level(style: Movement, Stand { goes, .. }: Stand, passage: Passage) -> Plan {
     )
 }
 
+fn in_place(Stand { goes, .. }: Stand, passage: Passage) -> Plan {
+    const SMALLER: f64 = 0.9;
+
+    let (shrinks, fades) = match passage {
+        Passage::Comes => (By::spring(30.0).led(0.5), By::spring(50.0).led(0.8)),
+        Passage::Goes => (By::spring(34.0).led(0.35), VANISHES.after(0.03)),
+    };
+
+    Plan::of(
+        Look::whole(scaled(goes, SMALLER, middle_of(goes))).unseen(),
+        Moves::by(shrinks).fading(fades),
+    )
+}
+
 fn calm(Stand { goes, .. }: Stand, passage: Passage) -> Plan {
     Plan::of(
         Look::whole(goes).unseen(),
@@ -446,7 +465,7 @@ fn flow(case: Case, Stand { goes, card, screen }: Stand, passage: Passage) -> Pl
         )
         .within(screen),
 
-        (Case::Ground | Case::Question | Case::Level | Case::Lock, _) => {
+        (Case::PutAwayInPlace | Case::Ground | Case::Question | Case::Level | Case::Lock, _) => {
             Plan::of(Look::whole(goes).unseen(), Moves::by(By::spring(30.0)))
         }
     }
@@ -553,11 +572,13 @@ fn hinge(case: Case, Stand { goes, card, screen }: Stand, passage: Passage) -> P
         )
         .within(screen),
 
-        (Case::Ground | Case::Question | Case::Level | Case::Lock, _) => Plan::of(
-            Look::whole(moved(goes, out_of_sight(Edge::Top, goes.size))),
-            Moves::by(MOVE),
-        )
-        .within(screen),
+        (Case::PutAwayInPlace | Case::Ground | Case::Question | Case::Level | Case::Lock, _) => {
+            Plan::of(
+                Look::whole(moved(goes, out_of_sight(Edge::Top, goes.size))),
+                Moves::by(MOVE),
+            )
+            .within(screen)
+        }
     }
 }
 
@@ -649,7 +670,7 @@ fn depth(case: Case, Stand { goes, card, screen }: Stand, passage: Passage) -> P
         )
         .within(screen),
 
-        (Case::Ground | Case::Question | Case::Level | Case::Lock, _) => {
+        (Case::PutAwayInPlace | Case::Ground | Case::Question | Case::Level | Case::Lock, _) => {
             const BIGGER: f64 = 1.05;
 
             Plan::of(

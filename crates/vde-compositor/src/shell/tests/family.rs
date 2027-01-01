@@ -78,6 +78,32 @@ fn a_child_opens_over_its_parent_and_stays_above_it() {
 }
 
 #[test]
+fn a_child_whose_parent_closed_before_it_was_shown_has_a_button_of_its_own() {
+    let mut desk = Desk::new();
+
+    let mut panel = watching(&mut desk);
+    let mut program = desk.enter();
+
+    let splash = program.named(&mut desk, "Splash");
+    let child = program.pane();
+
+    child.toplevel.set_title("Main".to_owned());
+    child.toplevel.set_parent(Some(&splash.toplevel));
+    desk.talk(&mut program);
+    splash.toplevel.destroy();
+    splash.shell.destroy();
+    splash.surface.destroy();
+    desk.talk(&mut program);
+    program.show(&child, 100, 100);
+    desk.talk(&mut program);
+    desk.talk(&mut panel);
+
+    let named: Vec<&str> = panel.told().into_iter().map(|(title, _)| title).collect();
+
+    assert_eq!(named, ["Main"]);
+}
+
+#[test]
 fn a_window_that_must_be_answered_gets_the_keys_of_its_parent() {
     let mut desk = Desk::new();
 

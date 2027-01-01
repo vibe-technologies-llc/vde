@@ -730,26 +730,45 @@ impl Shell {
         ))
     }
 
-    pub(super) fn goal_of(&self, window: WindowId) -> Goal {
+    pub(super) fn goal_of(&self, window: WindowId) -> Option<Goal> {
         let listed = self.desktop.head_of(window);
-        let Some(screen) = self
-            .desktop
-            .window(window)
-            .and_then(|known| self.screen_below(known.floating))
-        else {
-            return Goal::default();
-        };
-        let panel = self.parts.iter().find(|part| {
-            matches!(part.station, Station::Panel { .. }) && part.screen == screen.shown.name
-        });
+        let screens: Vec<&Screen> = [window, listed]
+            .into_iter()
+            .filter_map(|known| self.screen_below(self.desktop.window(known)?.floating))
+            .collect();
+        let has_a_panel_beside_it = screens
+            .first()
+            .is_some_and(|screen| self.panels_on(screen).next().is_some());
 
+        screens
+            .into_iter()
+            .chain(self.screens.iter().filter(|_| !has_a_panel_beside_it))
+            .find_map(|screen| self.goal_on(screen, listed))
+    }
+
+    fn panels_on(&self, screen: &Screen) -> impl Iterator<Item = (&ShellPart, Edge)> {
+        self.parts
+            .iter()
+            .filter(|part| part.is_shown && part.screen == screen.shown.name)
+            .filter_map(|part| match part.station {
+                Station::Panel { edge, .. } => Some((part, edge)),
+                _ => None,
+            })
+    }
+
+    fn goal_on(&self, screen: &Screen, listed: WindowId) -> Option<Goal> {
         let on_ours = || {
-            let panel = panel?.surface;
-            let button = [screen.shown.name.clone(), String::new()]
+            let told = [screen.shown.name.clone(), String::new()];
+            let button = told
                 .into_iter()
                 .find_map(|told| self.buttons.get(&(listed, told)))?;
 
-            self.button_on(panel, *button, screen.area)
+            self.panels_on(screen).find_map(|(panel, edge)| {
+                Some(Goal {
+                    button: self.button_on(panel.surface, *button, screen.area)?,
+                    edge: Some(edge),
+                })
+            })
         };
         let on_another = || {
             self.buttons_elsewhere
@@ -759,13 +778,10 @@ impl Shell {
                     Some((panel.0, self.button_on(*panel, *button, screen.area)?))
                 })
                 .max_by_key(|(panel, _)| *panel)
-                .map(|(_, button)| button)
+                .map(|(_, button)| Goal { button, edge: None })
         };
 
-        Goal {
-            button: on_ours().or_else(on_another),
-            panel: panel.and_then(|panel| self.bar_of_a_panel(panel, screen.area)),
-        }
+        on_ours().or_else(on_another)
     }
 
     fn button_on(&self, panel: SurfaceId, button: Rect, screen: Rect) -> Option<Rect> {

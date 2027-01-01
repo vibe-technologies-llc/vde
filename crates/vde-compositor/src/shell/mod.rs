@@ -1061,7 +1061,11 @@ impl Shell {
         }
 
         let along = |start: i32, end: i32, first: i32, last: i32| {
-            if start - first <= NEAR && start - first <= last - end {
+            let is_by_both = start - first <= NEAR && last - end <= NEAR;
+
+            if is_by_both {
+                start + (end - start) / 2
+            } else if start - first <= NEAR {
                 start
             } else if last - end <= NEAR {
                 end

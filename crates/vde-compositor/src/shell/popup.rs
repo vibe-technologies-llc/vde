@@ -1,7 +1,7 @@
 use std::{iter, mem};
 
 use vde_core::{Point, Rect, Size};
-use vde_wm::{Rules, Toward, WindowId};
+use vde_wm::{Placement, Rules, Toward, WindowId};
 use wayland_protocols::xdg::shell::server::{
     xdg_popup::{self, XdgPopup},
     xdg_positioner::{self, Anchor, ConstraintAdjustment, Gravity, XdgPositioner},
@@ -327,7 +327,12 @@ impl Shell {
             .lowest_first()
             .find(|open| open.id == window)
             .map(|open| {
-                let Point { x, y } = self.area_of_window(&self.as_it_is_shown(open)).origin;
+                let shown = self.as_it_is_shown(open);
+                let Point { x, y } = Some(&shown)
+                    .filter(|shown| shown.placement == Placement::Fullscreen)
+                    .and_then(|shown| self.where_a_window_lies(shown))
+                    .unwrap_or_else(|| self.area_of_window(&shown))
+                    .origin;
                 let bar = self.toplevels.get(&window).map_or(0, Toplevel::bar);
 
                 Point {

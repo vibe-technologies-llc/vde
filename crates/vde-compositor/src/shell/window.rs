@@ -543,7 +543,9 @@ impl Shell {
                 matches!(placement, Placement::Fullscreen | Placement::Maximized)
                     && stood.is_none()
                     && ruled.is_none();
-            opened.parent = toplevel.parent;
+            opened.parent = toplevel
+                .parent
+                .filter(|parent| self.desktop.window(*parent).is_some());
             opened.is_modal = toplevel.is_modal;
             opened.desk = Some(stood.as_ref().and_then(|stood| stood.desk).map_or_else(
                 || self.desktop.shown_at(opened.floating),

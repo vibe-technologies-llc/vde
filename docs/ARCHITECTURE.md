@@ -932,7 +932,8 @@ another by number (`use_layout` of `vde_shell_v1`). That goes through the same s
 the same way. The panel shows it only where there are two.
 
 **What moves comes from where it belongs.** The panel says where the button of each window lies on it, and a window put away
-shrinks into that and comes back out of it. The place a dragged window would take grows out of the window, glides from one to the
+shrinks into that and comes back out of it, also where the only panel stands on another screen. One without a button shrinks a
+little and fades where it stands. The place a dragged window would take grows out of the window, glides from one to the
 next and is gone while the window glides there. An overlay covers a whole screen and says where its card lies, so that only the
 card is seen to grow, from the point that was clicked or from the edge it is at; nothing in it moves by itself then.
 

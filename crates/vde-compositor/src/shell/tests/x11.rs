@@ -468,6 +468,62 @@ fn a_window_of_x11_that_its_program_hides_far_away_while_it_is_put_away_stays_wh
 }
 
 #[test]
+fn a_window_of_x11_that_its_own_program_moved_is_seen_going_once_it_is_put_away() {
+    const AT_REST: Duration = Duration::from_secs(9);
+
+    let mut old = Old::on(Desk::moving());
+
+    let (window, _surface) = old.opened(Rect::new(0, 0, 300, 200), Manner::empty());
+
+    old.desk.at(Duration::ZERO);
+    old.desk.at(AT_REST);
+    window.lies(40, 30, 300, 200);
+    window.done();
+    old.talk();
+    old.desk.at(AT_REST);
+    old.desk.at(AT_REST * 2);
+    old.desk.shell.minimize_the_focused();
+    old.desk.at(AT_REST * 2);
+    old.desk.at(AT_REST * 2 + Duration::from_millis(16));
+
+    assert_eq!(old.desk.pictures().len(), 1);
+}
+
+#[test]
+fn a_loose_window_of_x11_that_nearly_fills_the_screen_goes_about_its_middle() {
+    const AT_REST: Duration = Duration::from_secs(9);
+    const NEARLY: Rect = Rect::new(0, 0, 1000, 798);
+
+    let mut old = Old::on(Desk::moving());
+
+    let game = old.manager.get_loose(&old.part.handle, ());
+
+    describe(&game, SERIAL, NEARLY, Manner::empty());
+
+    let surface = old.drawn(SERIAL);
+
+    old.shows(&surface, NEARLY.size.width, NEARLY.size.height);
+    old.talk();
+    old.desk.at(Duration::ZERO);
+    old.desk.at(AT_REST);
+
+    assert_eq!(old.desk.pictures(), [NEARLY]);
+
+    game.destroy();
+    old.talk();
+    old.desk.at(AT_REST);
+    old.desk.at(AT_REST + Duration::from_millis(30));
+
+    let going = old.desk.pictures()[0];
+
+    assert!(going.size.width < 1000, "{going:?}");
+    assert!(
+        (going.origin.x + going.right() - 1000).abs() <= 2,
+        "{going:?}"
+    );
+}
+
+#[test]
 fn a_toast_of_x11_that_slides_off_its_screen_is_not_seen_on_the_next_one() {
     let mut desk = Desk::new();
 

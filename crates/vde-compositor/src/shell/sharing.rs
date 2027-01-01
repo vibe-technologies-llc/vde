@@ -325,6 +325,18 @@ impl Shell {
             return area.origin;
         }
 
+        let is_of_wayland = self
+            .toplevels
+            .get(&window.id)
+            .is_some_and(|toplevel| !toplevel.is_of_x11());
+
+        if window.placement == Placement::Fullscreen && is_of_wayland {
+            return Point {
+                x: area.origin.x + (area.size.width - size.width) / 2,
+                y: area.origin.y + (area.size.height - size.height) / 2,
+            };
+        }
+
         if window.placement == Placement::Arranged {
             let (across, down) = self.is_led_from_its_far_sides(window);
 
