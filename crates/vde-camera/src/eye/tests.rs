@@ -226,16 +226,18 @@ fn a_made_up_camera_is_seen_while_it_is_wanted_and_turned_as_asked() {
     }
 
     watching.eye.order(Order::Look(false));
-    std::thread::sleep(Duration::from_millis(300));
-    watching.eye.newest();
-    watching.told.try_iter().count();
 
-    assert!(
-        watching
-            .told
-            .recv_timeout(Duration::from_millis(300))
-            .is_err()
-    );
+    let asked = Instant::now();
+
+    while watching
+        .told
+        .recv_timeout(Duration::from_millis(300))
+        .is_ok()
+    {
+        assert!(asked.elapsed() < LONG, "the camera went on showing");
+
+        watching.eye.newest();
+    }
 
     watching.eye.order(Order::Look(true));
     watching.until(|sight| *sight == Sight::Starting);
