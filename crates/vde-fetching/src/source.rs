@@ -1,0 +1,455 @@
+use std::{fmt, path::PathBuf, sync::Arc};
+
+use base64::{Engine, engine::general_purpose::STANDARD};
+use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as _};
+use thiserror::Error;
+
+use crate::{
+    Address, Algorithm, Checksum, SignIn,
+    address::percent_decoded,
+    checksum::to_hex,
+    names::{name_from_address, safe_name},
+    torrent::metainfo::{InfoHash, Metainfo},
+};
+
+const MOST_MIRRORS: usize = 64;
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub enum Source {
+    Link(Link),
+    Magnet(Magnet),
+    Torrent(Torrent),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub struct Link {
+    pub address: Address,
+    pub mirrors: Vec<Address>,
+    pub name: Option<String>,
+    pub size: Option<u64>,
+    pub checksum: Option<Checksum>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub struct Magnet {
+    pub name: Option<String>,
+    pub(crate) info_hash: InfoHash,
+    pub(crate) trackers: Vec<String>,
+    pub(crate) people: Vec<String>,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct Torrent(pub(crate) Arc<Metainfo>);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TorrentFile {
+    pub path: PathBuf,
+    pub size: u64,
+    pub is_padding: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+pub enum NotASource {
+    #[error("neither a link nor a magnet link")]
+    Unknown,
+    #[error("the address cannot be read: {0}")]
+    Address(#[from] crate::NotAnAddress),
+    #[error("the magnet link names nothing that can be shared")]
+    Magnet,
+    #[error("the torrent cannot be read")]
+    Torrent,
+    #[error("the Metalink file cannot be read")]
+    Metalink,
+}
+
+impl Source {
+    pub fn read(text: &str) -> Result<Self, NotASource> {
+        Self::read_with_sign_in(text).map(|(source, _)| source)
+    }
+
+    pub fn read_with_sign_in(text: &str) -> Result<(Self, Option<SignIn>), NotASource> {
+        let text = text.trim();
+        let starts = |with: &str| {
+            text.get(..with.len())
+                .is_some_and(|start| start.eq_ignore_ascii_case(with))
+        };
+
+        if starts("magnet:") {
+            return Magnet::read(text)
+                .map(|magnet| (Self::Magnet(magnet), None))
+                .ok_or(NotASource::Magnet);
+        }
+
+        if starts("http://") || starts("https://") {
+            let (address, sign_in) = Address::read_with_sign_in(text)?;
+
+            return Ok((Self::Link(Link::to(address)), sign_in));
+        }
+
+        Err(NotASource::Unknown)
+    }
+
+    pub fn all_in(text: &str) -> Vec<Self> {
+        let mut found = Vec::new();
+
+        for word in text.split(|letter: char| letter.is_whitespace() || "<>\"".contains(letter)) {
+            if let Ok(source) = Self::read(word)
+                && !found.contains(&source)
+            {
+                found.push(source);
+            }
+        }
+
+        found
+    }
+
+    pub fn torrent(bytes: &[u8]) -> Result<Self, NotASource> {
+        Metainfo::read(bytes)
+            .map(|metainfo| Self::Torrent(Torrent(Arc::new(metainfo))))
+            .ok_or(NotASource::Torrent)
+    }
+
+    pub fn metalink(bytes: &[u8]) -> Result<Vec<Self>, NotASource> {
+        let text = std::str::from_utf8(bytes).map_err(|_| NotASource::Metalink)?;
+        let document = roxmltree::Document::parse(text).map_err(|_| NotASource::Metalink)?;
+        let links: Vec<Self> = document
+            .descendants()
+            .filter(|node| node.has_tag_name_of("file"))
+            .filter_map(link_of)
+            .map(Self::Link)
+            .collect();
+
+        if links.is_empty() {
+            Err(NotASource::Metalink)
+        } else {
+            Ok(links)
+        }
+    }
+
+    pub fn name(&self) -> String {
+        match self {
+            Self::Link(link) => link
+                .name
+                .clone()
+                .unwrap_or_else(|| name_from_address(&link.address)),
+            Self::Magnet(magnet) => magnet
+                .name
+                .clone()
+                .unwrap_or_else(|| to_hex(&magnet.info_hash)),
+            Self::Torrent(torrent) => torrent.0.name.clone(),
+        }
+    }
+
+    pub fn size(&self) -> Option<u64> {
+        match self {
+            Self::Link(link) => link.size,
+            Self::Magnet(_) => None,
+            Self::Torrent(torrent) => Some(torrent.0.size),
+        }
+    }
+
+    pub const fn is_torrent(&self) -> bool {
+        matches!(self, Self::Magnet(_) | Self::Torrent(_))
+    }
+}
+
+impl fmt::Display for Source {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Link(link) => link.address.fmt(formatter),
+            Self::Magnet(magnet) => magnet.fmt(formatter),
+            Self::Torrent(torrent) => torrent.magnet().fmt(formatter),
+        }
+    }
+}
+
+impl Link {
+    pub const fn to(address: Address) -> Self {
+        Self {
+            address,
+            mirrors: Vec::new(),
+            name: None,
+            size: None,
+            checksum: None,
+        }
+    }
+}
+
+impl Magnet {
+    fn read(text: &str) -> Option<Self> {
+        let (_, query) = text.split_once('?')?;
+        let mut info_hash = None;
+        let mut magnet = Self {
+            name: None,
+            info_hash: [0; 20],
+            trackers: Vec::new(),
+            people: Vec::new(),
+        };
+
+        for (key, value) in query.split('&').filter_map(|pair| pair.split_once('=')) {
+            let value =
+                String::from_utf8_lossy(&percent_decoded(&value.replace('+', " "))).into_owned();
+            let key = key.split_once('.').map_or(key, |(key, _)| key);
+
+            match key {
+                "xt" => {
+                    info_hash = info_hash
+                        .or_else(|| value.strip_prefix("urn:btih:").and_then(info_hash_from));
+                }
+
+                "dn" => magnet.name = safe_name(&value),
+                "tr" if magnet.trackers.len() < MOST_MIRRORS => magnet.trackers.push(value),
+                "x" if magnet.people.len() < MOST_MIRRORS => magnet.people.push(value),
+                _ => {}
+            }
+        }
+
+        magnet.info_hash = info_hash?;
+
+        Some(magnet)
+    }
+
+    pub fn digits(&self) -> String {
+        to_hex(&self.info_hash)
+    }
+}
+
+impl fmt::Display for Magnet {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "magnet:?xt=urn:btih:{}", self.digits())?;
+
+        if let Some(name) = &self.name {
+            write!(formatter, "&dn={}", encoded(name))?;
+        }
+
+        for tracker in &self.trackers {
+            write!(formatter, "&tr={}", encoded(tracker))?;
+        }
+
+        Ok(())
+    }
+}
+
+impl Torrent {
+    pub fn name(&self) -> &str {
+        &self.0.name
+    }
+
+    pub fn size(&self) -> u64 {
+        self.0.size
+    }
+
+    pub fn files(&self) -> &[TorrentFile] {
+        &self.0.files
+    }
+
+    pub fn magnet(&self) -> Magnet {
+        Magnet {
+            name: Some(self.0.name.clone()),
+            info_hash: self.0.info_hash,
+            trackers: self.0.trackers.iter().flatten().cloned().collect(),
+            people: Vec::new(),
+        }
+    }
+}
+
+impl fmt::Debug for Torrent {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "Torrent({})", to_hex(&self.0.info_hash))
+    }
+}
+
+impl Serialize for Torrent {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.0.written().serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for Torrent {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let bytes = Vec::<u8>::deserialize(deserializer)?;
+
+        Metainfo::read(&bytes)
+            .map(|metainfo| Self(Arc::new(metainfo)))
+            .ok_or_else(|| D::Error::custom(NotASource::Torrent))
+    }
+}
+
+trait Named {
+    fn has_tag_name_of(&self, name: &str) -> bool;
+}
+
+impl Named for roxmltree::Node<'_, '_> {
+    fn has_tag_name_of(&self, name: &str) -> bool {
+        self.is_element() && self.tag_name().name() == name
+    }
+}
+
+fn link_of(file: roxmltree::Node<'_, '_>) -> Option<Link> {
+    let mut addresses: Vec<(u32, Address)> = file
+        .descendants()
+        .filter(|node| node.has_tag_name_of("url"))
+        .filter_map(|node| {
+            let address = Address::read(node.text()?).ok()?;
+            let order = node
+                .attribute("priority")
+                .and_then(|text| text.parse::<u32>().ok())
+                .or_else(|| {
+                    node.attribute("preference")
+                        .and_then(|text| text.parse::<u32>().ok())
+                        .map(|liked| 1000_u32.saturating_sub(liked))
+                })
+                .unwrap_or(999_999);
+
+            Some((order, address))
+        })
+        .take(MOST_MIRRORS)
+        .collect();
+
+    addresses.sort_by_key(|(order, _)| *order);
+
+    let mut addresses = addresses.into_iter().map(|(_, address)| address);
+    let checksum = file
+        .descendants()
+        .filter(|node| {
+            node.has_tag_name_of("hash")
+                && node
+                    .parent()
+                    .is_none_or(|parent| !parent.has_tag_name_of("pieces"))
+        })
+        .filter_map(|node| {
+            let algorithm = Algorithm::named(node.attribute("type")?)?;
+
+            Checksum::read(node.text()?)
+                .ok()
+                .filter(|checksum| checksum.algorithm() == algorithm)
+        })
+        .max_by_key(Checksum::algorithm);
+
+    Some(Link {
+        address: addresses.next()?,
+        mirrors: addresses.collect(),
+        name: file.attribute("name").and_then(safe_name),
+        size: file
+            .descendants()
+            .find(|node| node.has_tag_name_of("size"))
+            .and_then(|node| node.text())
+            .and_then(|text| text.trim().parse().ok()),
+        checksum,
+    })
+}
+
+fn info_hash_from(text: &str) -> Option<InfoHash> {
+    match text.len() {
+        40 => (0..20)
+            .map(|place| {
+                text.get(place * 2..place * 2 + 2)
+                    .and_then(|pair| u8::from_str_radix(pair, 16).ok())
+            })
+            .collect::<Option<Vec<u8>>>()?
+            .try_into()
+            .ok(),
+
+        32 => {
+            let mut bits = 0_u64;
+            let mut count = 0;
+            let mut bytes = Vec::with_capacity(20);
+
+            for letter in text.bytes() {
+                let value = match letter.to_ascii_lowercase() {
+                    letter @ b'a'..=b'z' => letter - b'a',
+                    letter @ b'2'..=b'7' => letter - b'2' + 26,
+                    _ => return None,
+                };
+
+                bits = (bits << 5) | u64::from(value);
+                count += 5;
+
+                if count >= 8 {
+                    count -= 8;
+                    bytes.push((bits >> count) as u8);
+                }
+            }
+
+            bytes.try_into().ok()
+        }
+
+        _ => None,
+    }
+}
+
+fn encoded(text: &str) -> String {
+    text.bytes()
+        .map(|byte| {
+            if byte.is_ascii_alphanumeric() || b"-_.~".contains(&byte) {
+                char::from(byte).to_string()
+            } else {
+                format!("%{byte:02X}")
+            }
+        })
+        .collect()
+}
+
+pub(crate) fn checksum_from_base64(algorithm: &str, text: &str) -> Option<Checksum> {
+    let value = STANDARD.decode(text.trim()).ok()?;
+
+    Checksum::of_bytes(Algorithm::named(algorithm)?, value)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pasted_text_gives_every_link_in_it_once() {
+        let text = "see https://a.example/x.iso and <http://b.example/y>\n\
+            https://a.example/x.iso magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=Atlas+2027";
+        let names: Vec<String> = Source::all_in(text).iter().map(Source::name).collect();
+
+        assert_eq!(names, ["x.iso", "y", "Atlas 2027"]);
+    }
+
+    #[test]
+    fn a_magnet_link_is_read_in_both_ways_of_writing() {
+        let digits = "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&tr=udp%3A%2F%2Ft.example%3A80";
+        let letters = "magnet:?tr.1=x&xt=urn:btih:AERUKZ4JVPG66AJDIVTYTK6N54ASGRLH";
+
+        let Ok(Source::Magnet(first)) = Source::read(digits) else {
+            panic!("no magnet");
+        };
+        let Ok(Source::Magnet(second)) = Source::read(letters) else {
+            panic!("no magnet");
+        };
+
+        assert_eq!(first.info_hash, second.info_hash);
+        assert_eq!(first.trackers, ["udp://t.example:80"]);
+        assert_eq!(first.to_string(), digits);
+    }
+
+    #[test]
+    fn a_metalink_gives_mirrors_in_their_order_with_the_strongest_checksum() {
+        let text = format!(
+            r#"<metalink xmlns="urn:ietf:params:xml:ns:metalink"><file name="../x.iso"><size>12</size>
+            <hash type="md5">{}</hash><hash type="sha-256">{}</hash>
+            <pieces length="4" type="sha-256"><hash>{}</hash></pieces>
+            <url priority="2">http://b.example/x</url><url priority="1">http://a.example/x</url>
+            <url>ftp://c.example/x</url></file></metalink>"#,
+            "a".repeat(32),
+            "b".repeat(64),
+            "c".repeat(64)
+        );
+        let sources = Source::metalink(text.as_bytes()).expect("a metalink");
+        let [Source::Link(link)] = &sources[..] else {
+            panic!("one link");
+        };
+
+        assert_eq!(link.name.as_deref(), Some("x.iso"));
+        assert_eq!(link.size, Some(12));
+        assert_eq!(link.address.host(), "a.example");
+        assert_eq!(link.mirrors.len(), 1);
+        assert_eq!(
+            link.checksum.as_ref().map(Checksum::digits),
+            Some("b".repeat(64))
+        );
+    }
+}

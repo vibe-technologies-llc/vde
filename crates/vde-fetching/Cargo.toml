@@ -1,0 +1,36 @@
+[package]
+name = "vde-fetching"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+base64.workspace = true
+bytes.workspace = true
+crc32fast.workspace = true
+getrandom.workspace = true
+h2.workspace = true
+http.workspace = true
+jiff.workspace = true
+md-5.workspace = true
+parking_lot.workspace = true
+postcard.workspace = true
+roxmltree.workspace = true
+rustix.workspace = true
+rustls.workspace = true
+rustls-graviola.workspace = true
+serde.workspace = true
+sha1.workspace = true
+sha2.workspace = true
+smol.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+unicode-normalization.workspace = true
+zeroize.workspace = true
+
+[lints]
+workspace = true

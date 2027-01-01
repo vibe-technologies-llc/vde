@@ -29,6 +29,7 @@ members = [
     "crates/vde-edid",
     "crates/vde-editor",
     "crates/vde-emoji",
+    "crates/vde-fetching",
     "crates/vde-fido",
     "crates/vde-files",
     "crates/vde-film",
@@ -113,6 +114,7 @@ ash = { version = "0.38.0", default-features = false, features = ["loaded", "std
 base64 = { version = "0.23.1", default-features = false, features = ["std"] }
 bitflags = { version = "2.13.4", default-features = false }
 blake3 = { version = "1.8.9", default-features = false, features = ["pure"] }
+bytes = { version = "1.12.2", default-features = false, features = ["std"] }
 bzip2 = "0.6.1"
 cbc = {
     version = "0.2.1",
@@ -139,7 +141,9 @@ fuser = { version = "0.23.0", default-features = false }
 futures-core = { version = "0.3.34", default-features = false, features = ["std"] }
 gif = { version = "0.14.2", default-features = false, features = ["std"] }
 getrandom = { version = "0.4.4", default-features = false, features = ["std"] }
+h2 = { version = "0.4.21", default-features = false }
 hmac = { version = "0.13.0", default-features = false, features = ["zeroize"] }
+http = { version = "1.4.0", default-features = false, features = ["std"] }
 i2cdev = { version = "0.6.2", default-features = false }
 image-webp = { version = "0.2.5", default-features = false }
 jiff = {
@@ -172,6 +176,7 @@ regex = {
     features = ["perf", "std", "unicode-case", "unicode-perl"]
 }
 resvg = { version = "0.51.0", default-features = false }
+roxmltree = { version = "0.21.3", default-features = false, features = ["std"] }
 rustix = {
     version = "1.1.7",
     default-features = false,
@@ -189,6 +194,8 @@ rustix = {
         "time"
     ]
 }
+rustls = { version = "0.23.49", default-features = false, features = ["std", "tls12"] }
+rustls-graviola = { version = "0.4.6", default-features = false }
 ruzstd = { version = "0.9.1", default-features = false, features = ["hash", "std"] }
 seccompiler = { version = "0.5.0", default-features = false }
 serde = { version = "1.0.230", default-features = false, features = ["derive", "std"] }
@@ -205,6 +212,7 @@ simdutf8 = { version = "0.1.5", default-features = false, features = ["std"] }
 smb2 = { version = "0.46.2", default-features = false, features = ["smol"] }
 smol = { version = "2.0.2", default-features = false }
 thiserror = { version = "2.0.30", default-features = false, features = ["std"] }
+tokio = { version = "1.55.1", default-features = false }
 toml = { version = "1.2.3", default-features = false, features = ["parse", "serde", "std"] }
 toml_edit = {
     version = "0.25.22",
@@ -231,6 +239,7 @@ vde-drives = { version = "0.1.0", path = "crates/vde-drives" }
 vde-document = { version = "0.1.0", path = "crates/vde-document" }
 vde-edid = { version = "0.1.0", path = "crates/vde-edid" }
 vde-emoji = { version = "0.1.0", path = "crates/vde-emoji" }
+vde-fetching = { version = "0.1.0", path = "crates/vde-fetching" }
 vde-fido = { version = "0.1.0", path = "crates/vde-fido" }
 vde-filming = { version = "0.1.0", path = "crates/vde-filming" }
 vde-greet = { version = "0.1.0", path = "crates/vde-greet" }
