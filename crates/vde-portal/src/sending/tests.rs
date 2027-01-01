@@ -569,6 +569,49 @@ fn what_is_taken_is_told_over_ei_and_the_bus_and_a_release_lets_go_of_it() {
 }
 
 #[test]
+fn nothing_is_enabled_before_the_program_can_be_told_what_is_taken() {
+    let stand = Stand::capturing(false);
+    let enable = || {
+        stand
+            .answered("Enable", &(session(), "app", nothing_more()))
+            .0
+    };
+
+    assert_eq!(enable(), 2);
+
+    let _connected = stand.connects();
+
+    assert_eq!(enable(), 0);
+
+    stand.waits_until(|stand| stand.asked().contains(&Asked::Enable));
+
+    assert_eq!(
+        stand
+            .asked()
+            .iter()
+            .filter(|asked| **asked == Asked::Enable)
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn barriers_past_what_the_desktop_keeps_are_said_to_have_failed() {
+    let stand = Stand::capturing(false);
+    let barriers: Vec<_> = (1..=66)
+        .map(|number| barrier(number, (0, 0, 0, 799)))
+        .collect();
+    let said = (request(), session(), "app", nothing_more(), barriers, 1_u32);
+
+    let (_, mut results) = stand.answered("SetPointerBarriers", &said);
+
+    assert_eq!(
+        Vec::<u32>::try_from(results.remove("failed_barriers").unwrap()).unwrap(),
+        [65, 66]
+    );
+}
+
+#[test]
 fn screens_that_change_are_told_of_over_the_bus() {
     let stand = Stand::capturing(false);
 

@@ -63,7 +63,7 @@ impl Remotes {
         })
     }
 
-    fn touch(&self) -> bool {
+    fn may_touch(&self) -> bool {
         self.open
             .iter()
             .any(|remote| !remote.is_over && remote.devices & TOUCH != 0)
@@ -204,7 +204,7 @@ impl Shell {
     }
 
     fn remotes_have_changed(&mut self) {
-        self.can_be_touched_from_afar(self.remotes.touch());
+        self.can_be_touched_from_afar(self.remotes.may_touch());
         self.is_stale = true;
         self.tell_the_watchers();
         self.look_who_is_seen();

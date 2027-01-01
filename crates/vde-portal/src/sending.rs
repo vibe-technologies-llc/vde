@@ -160,6 +160,15 @@ impl Sessions {
         ])))
     }
 
+    fn is_connected(&self, session: &str) -> bool {
+        self.0.lock().get(session).is_some_and(|session| {
+            session
+                .sending
+                .as_ref()
+                .is_some_and(|sending| sending.is_connected)
+        })
+    }
+
     fn sends<T>(&self, session: &str, does: impl FnOnce(&Sent) -> T) -> Option<T> {
         let sessions = self.0.lock();
 
@@ -391,6 +400,10 @@ impl InputCapture {
         #[zbus(connection)] bus: &Connection,
         #[zbus(header)] header: Header<'_>,
     ) -> (u32, Results) {
+        if !self.0.is_connected(session_handle.as_str()) {
+            return (Answered::Failed as u32, Results::new());
+        }
+
         self.passes_on(&session_handle, AskedElsewhere::Enable, bus, &header)
             .await
     }
@@ -581,6 +594,8 @@ fn sorted_out(
     zone_set: u32,
     barriers: &[HashMap<String, OwnedVariant>],
 ) -> (Vec<(u32, [i32; 4])>, Vec<u32>) {
+    const MOST_KEPT: usize = 64;
+
     let mut kept = Vec::new();
     let mut failed = Vec::new();
 
@@ -592,6 +607,7 @@ fn sorted_out(
         match place {
             Some(place)
                 if number != 0
+                    && kept.len() < MOST_KEPT
                     && zone_set == zones.zone_set
                     && lies_outside(&zones.screens, place) =>
             {
