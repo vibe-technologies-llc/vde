@@ -11,7 +11,7 @@ use wayland_protocols::{
 };
 use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1::ZwlrLayerShellV1;
 
-use super::{Desk, Guest, Program, every_power_allowed, leaves::Told, parts::PART};
+use super::{Desk, Guest, Program, TEXT, every_power_allowed, leaves::Told, parts::PART};
 use crate::shell::Visitor;
 
 const BAR: &str = "/usr/bin/bar";
@@ -86,6 +86,54 @@ fn what_nobody_allowed_is_refused_and_told_once() {
         part.heard.leaves,
         [refusal(BAR, Power::Clipboard), refusal(BAR, Power::Windows)]
     );
+}
+
+#[test]
+fn a_program_without_leave_copies_and_pastes_only_while_it_is_typed_into() {
+    let mut desk = Desk::over(saying(&[]));
+
+    let mut writes = desk.enter();
+    let mut bar = desk.let_in_as(named(Guest::Program));
+    let (manager, device) = writes.clipboard();
+    let keeper = bar.global::<ExtDataControlManagerV1>();
+
+    let held = keeper.get_data_device(&bar.global::<WlSeat>(), &bar.handle, ());
+    let _writes = writes.opened(&mut desk, 100, 100);
+    let source = manager.create_data_source(&writes.handle, ());
+
+    source.offer(TEXT.to_owned());
+    device.set_selection(Some(&source), 0);
+    desk.talk(&mut writes);
+    desk.talk(&mut bar);
+
+    assert!(bar.heard.controlled.iter().all(Option::is_none));
+
+    let early = keeper.create_data_source(&bar.handle, ());
+
+    early.offer(TEXT.to_owned());
+    held.set_selection(Some(&early));
+    desk.talk(&mut bar);
+    desk.talk(&mut writes);
+
+    assert!(!writes.heard.is_cancelled);
+
+    let _window = bar.opened(&mut desk, 100, 100);
+
+    assert!(bar.heard.controlled.iter().any(Option::is_some));
+
+    let copied = keeper.create_data_source(&bar.handle, ());
+
+    copied.offer(TEXT.to_owned());
+    held.set_selection(Some(&copied));
+    desk.talk(&mut bar);
+    desk.talk(&mut writes);
+
+    assert!(writes.heard.is_cancelled);
+
+    desk.shell.offers(saying(&[]));
+    desk.talk(&mut bar);
+
+    assert_eq!(bar.heard.over, [""; 0]);
 }
 
 #[test]

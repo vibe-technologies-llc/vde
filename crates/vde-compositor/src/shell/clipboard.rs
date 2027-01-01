@@ -77,6 +77,18 @@ enum Device {
     OlderControl(ZwlrDataControlDeviceV1),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Reach {
+    Always,
+    WithTheKeys,
+}
+
+#[derive(Debug)]
+struct Known {
+    device: Device,
+    reach: Reach,
+}
+
 #[derive(Debug)]
 pub struct Given {
     pub kinds: Vec<String>,
@@ -93,7 +105,7 @@ struct Lent {
 
 #[derive(Default)]
 pub struct Clipboard {
-    devices: Vec<Device>,
+    devices: Vec<Known>,
     heard_where_from: Vec<VdeCopiesV1>,
     given: HashMap<Source, Given>,
     copied: Option<Source>,
@@ -173,10 +185,6 @@ impl Device {
         }
     }
 
-    const fn is_told_always(&self) -> bool {
-        matches!(self, Self::Control(_) | Self::OlderControl(_))
-    }
-
     fn shows_nothing(&self) {
         match self {
             Self::Data(device) => device.selection(None),
@@ -230,10 +238,14 @@ impl Clipboard {
         &'a self,
         of: &'a impl Resource,
     ) -> impl Iterator<Item = &'a WlDataDevice> {
-        self.devices.iter().filter_map(|device| match device {
-            Device::Data(raw) if device.is_of(of) => Some(raw),
+        self.devices.iter().filter_map(|known| match &known.device {
+            Device::Data(raw) if known.device.is_of(of) => Some(raw),
             _ => None,
         })
+    }
+
+    fn forgets(&mut self, device: &Device) {
+        self.devices.retain(|known| known.device != *device);
     }
 
     fn may_give(&mut self, source: &Source, kind: String) {
@@ -249,21 +261,18 @@ impl Clipboard {
 
 impl Shell {
     pub(super) fn take_back_the_clipboard(&mut self) {
-        let devices = std::mem::take(&mut self.clipboard.devices);
-        let (kept, refused): (Vec<Device>, Vec<Device>) =
-            devices.into_iter().partition(|device| match device {
+        for known in std::mem::take(&mut self.clipboard.devices) {
+            let is_let = match &known.device {
                 Device::Control(raw) => self.still_lets::<ExtDataControlManagerV1>(raw),
                 Device::OlderControl(raw) => self.still_lets::<ZwlrDataControlManagerV1>(raw),
-                Device::Data(_) | Device::Primary(_) => true,
-            });
+                Device::Data(_) | Device::Primary(_) => false,
+            };
 
-        self.clipboard.devices = kept;
-
-        for device in refused {
-            match device {
-                Device::Control(raw) => raw.finished(),
-                Device::OlderControl(raw) => raw.finished(),
-                Device::Data(_) | Device::Primary(_) => {}
+            match (known.reach, &known.device) {
+                (Reach::Always, Device::Control(raw)) if !is_let => raw.finished(),
+                (Reach::Always, Device::OlderControl(raw)) if !is_let => raw.finished(),
+                (Reach::WithTheKeys, _) if is_let => self.is_known_now(known.device, Reach::Always),
+                _ => self.clipboard.devices.push(known),
             }
         }
     }
@@ -273,8 +282,8 @@ impl Shell {
             return;
         };
 
-        for device in &self.clipboard.devices {
-            if device.is_of(&focused.raw) && !device.is_told_always() {
+        for Known { device, reach } in &self.clipboard.devices {
+            if device.is_of(&focused.raw) && *reach == Reach::WithTheKeys {
                 self.offer_to(device, Shelf::Copied);
                 self.offer_to(device, Shelf::Selected);
             }
@@ -382,8 +391,8 @@ impl Shell {
     }
 
     pub(super) fn tell_the_controllers(&self) {
-        for device in &self.clipboard.devices {
-            if device.is_told_always() {
+        for Known { device, reach } in &self.clipboard.devices {
+            if *reach == Reach::Always {
                 self.offer_to(device, Shelf::Copied);
                 self.offer_to(device, Shelf::Selected);
             }
@@ -541,50 +550,54 @@ impl Shell {
     }
 
     fn tell_of(&self, shelf: Shelf) {
-        let focused = self.seat.typed_into.and_then(|id| self.surfaces.get(&id));
-
-        for device in &self.clipboard.devices {
-            let is_told = device.is_told_always()
-                || focused.is_some_and(|focused| device.is_of(&focused.raw));
-
-            if is_told {
+        for Known { device, reach } in &self.clipboard.devices {
+            if self.is_told(device, *reach) {
                 self.offer_to(device, shelf);
             }
         }
     }
 
-    fn is_handed_a_device(&mut self, device: Device, may: bool) {
-        if may {
-            self.is_known_now(device);
-        } else {
-            device.shows_nothing();
-        }
-    }
-
-    fn is_known_now(&mut self, device: Device) {
-        let is_told = device.is_told_always()
+    fn is_told(&self, device: &Device, reach: Reach) -> bool {
+        reach == Reach::Always
             || self
                 .seat
                 .typed_into
                 .and_then(|id| self.surfaces.get(&id))
-                .is_some_and(|surface| device.is_of(&surface.raw));
+                .is_some_and(|surface| device.is_of(&surface.raw))
+    }
 
-        if is_told {
+    fn is_handed_a_device(&mut self, device: Device, may: bool) {
+        let reach = if may {
+            Reach::Always
+        } else {
+            Reach::WithTheKeys
+        };
+
+        if !self.is_told(&device, reach) {
+            device.shows_nothing();
+        }
+
+        self.is_known_now(device, reach);
+    }
+
+    fn is_known_now(&mut self, device: Device, reach: Reach) {
+        if self.is_told(&device, reach) {
             self.offer_to(&device, Shelf::Copied);
             self.offer_to(&device, Shelf::Selected);
         }
 
-        self.clipboard.devices.push(device);
+        self.clipboard.devices.push(Known { device, reach });
+    }
+
+    fn is_typed_into(&self, device: &impl Resource) -> bool {
+        self.seat
+            .typed_into
+            .and_then(|id| self.surfaces.get(&id))
+            .is_some_and(|surface| surface.raw.id().same_client_as(&device.id()))
     }
 
     fn put_if_typed_into(&mut self, device: &impl Resource, shelf: Shelf, source: Option<Source>) {
-        let is_typed_into = self
-            .seat
-            .typed_into
-            .and_then(|id| self.surfaces.get(&id))
-            .is_some_and(|surface| surface.raw.id().same_client_as(&device.id()));
-
-        if is_typed_into {
+        if self.is_typed_into(device) {
             self.put_on(shelf, source);
         } else if let Some(source) = source {
             source.cancelled();
@@ -697,7 +710,7 @@ impl Dispatch<WlDataDeviceManager, ()> for Shell {
             }
 
             wl_data_device_manager::Request::GetDataDevice { id, .. } => {
-                shell.is_known_now(Device::Data(data.init(id, ())));
+                shell.is_known_now(Device::Data(data.init(id, ())), Reach::WithTheKeys);
             }
 
             _ => {}
@@ -721,7 +734,7 @@ impl Dispatch<ZwpPrimarySelectionDeviceManagerV1, ()> for Shell {
             }
 
             zwp_primary_selection_device_manager_v1::Request::GetDevice { id, .. } => {
-                shell.is_known_now(Device::Primary(data.init(id, ())));
+                shell.is_known_now(Device::Primary(data.init(id, ())), Reach::WithTheKeys);
             }
 
             _ => {}
@@ -940,9 +953,7 @@ impl Dispatch<WlDataDevice, ()> for Shell {
     }
 
     fn destroyed(shell: &mut Self, _: ClientId, device: &WlDataDevice, (): &()) {
-        let device = Device::Data(device.clone());
-
-        shell.clipboard.devices.retain(|known| *known != device);
+        shell.clipboard.forgets(&Device::Data(device.clone()));
     }
 }
 
@@ -962,9 +973,7 @@ impl Dispatch<ZwpPrimarySelectionDeviceV1, ()> for Shell {
     }
 
     fn destroyed(shell: &mut Self, _: ClientId, device: &ZwpPrimarySelectionDeviceV1, (): &()) {
-        let device = Device::Primary(device.clone());
-
-        shell.clipboard.devices.retain(|known| *known != device);
+        shell.clipboard.forgets(&Device::Primary(device.clone()));
     }
 }
 
@@ -993,7 +1002,7 @@ impl Dispatch<ExtDataControlDeviceV1, ()> for Shell {
         let device = device.clone();
 
         shell.after_the_question::<ExtDataControlManagerV1>(client, move |shell, may| {
-            if !may {
+            if !may && !shell.is_typed_into(&device) {
                 if let Some(source) = source {
                     source.cancelled();
                 }
@@ -1007,9 +1016,7 @@ impl Dispatch<ExtDataControlDeviceV1, ()> for Shell {
     }
 
     fn destroyed(shell: &mut Self, _: ClientId, device: &ExtDataControlDeviceV1, (): &()) {
-        let device = Device::Control(device.clone());
-
-        shell.clipboard.devices.retain(|known| *known != device);
+        shell.clipboard.forgets(&Device::Control(device.clone()));
     }
 }
 
@@ -1038,7 +1045,7 @@ impl Dispatch<ZwlrDataControlDeviceV1, ()> for Shell {
         let device = device.clone();
 
         shell.after_the_question::<ZwlrDataControlManagerV1>(client, move |shell, may| {
-            if !may {
+            if !may && !shell.is_typed_into(&device) {
                 if let Some(source) = source {
                     source.cancelled();
                 }
@@ -1052,9 +1059,9 @@ impl Dispatch<ZwlrDataControlDeviceV1, ()> for Shell {
     }
 
     fn destroyed(shell: &mut Self, _: ClientId, device: &ZwlrDataControlDeviceV1, (): &()) {
-        let device = Device::OlderControl(device.clone());
-
-        shell.clipboard.devices.retain(|known| *known != device);
+        shell
+            .clipboard
+            .forgets(&Device::OlderControl(device.clone()));
     }
 }
 
@@ -1078,14 +1085,14 @@ impl Dispatch<ExtDataControlOfferV1, Source> for Shell {
     fn request(
         shell: &mut Self,
         client: &Client,
-        _: &ExtDataControlOfferV1,
+        offer: &ExtDataControlOfferV1,
         request: ext_data_control_offer_v1::Request,
         source: &Source,
         _: &DisplayHandle,
         _: &mut DataInit<'_, Self>,
     ) {
         if let ext_data_control_offer_v1::Request::Receive { mime_type, fd } = request
-            && shell.lets::<ExtDataControlManagerV1>(client)
+            && (shell.lets::<ExtDataControlManagerV1>(client) || shell.is_typed_into(offer))
         {
             shell.receive_from_control(source, mime_type, fd);
         }
@@ -1096,14 +1103,14 @@ impl Dispatch<ZwlrDataControlOfferV1, Source> for Shell {
     fn request(
         shell: &mut Self,
         client: &Client,
-        _: &ZwlrDataControlOfferV1,
+        offer: &ZwlrDataControlOfferV1,
         request: zwlr_data_control_offer_v1::Request,
         source: &Source,
         _: &DisplayHandle,
         _: &mut DataInit<'_, Self>,
     ) {
         if let zwlr_data_control_offer_v1::Request::Receive { mime_type, fd } = request
-            && shell.lets::<ZwlrDataControlManagerV1>(client)
+            && (shell.lets::<ZwlrDataControlManagerV1>(client) || shell.is_typed_into(offer))
         {
             shell.receive_from_control(source, mime_type, fd);
         }
