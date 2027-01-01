@@ -1,4 +1,4 @@
-use std::{env, rc::Rc, sync::mpsc::channel, thread};
+use std::{env, rc::Rc, sync::mpsc::channel, thread, time::Instant};
 
 use vde_config::{Pane, Settings, state_file};
 use vde_core::{Chord, DeviceNumber, Edge, KeyEvent, Modifiers, Picture, Size};
@@ -181,6 +181,10 @@ pub trait App {
 
     fn catches_up(&mut self) -> bool {
         false
+    }
+
+    fn catches_up_at(&self) -> Option<Instant> {
+        None
     }
 
     fn draw_what_is_behind(&self, _whole: Rect, _on: &mut Sketch<'_>) {}

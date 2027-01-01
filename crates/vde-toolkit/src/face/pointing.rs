@@ -70,7 +70,16 @@ impl<A: App> Face<A> {
                     };
                     let by = (of(across), of(down));
 
-                    self.scroll_the_cells(by, is_smooth, now);
+                    if !is_smooth && self.glides_over_the_cells() && self.can_glide() {
+                        self.glide_by(by, now);
+                    } else {
+                        self.scroll_the_cells(by, is_smooth, now);
+                    }
+
+                    if is_smooth {
+                        self.remember(by, now);
+                    }
+
                     return;
                 }
 
@@ -214,9 +223,14 @@ impl<A: App> Face<A> {
         let took = last.saturating_duration_since(*first).as_secs_f32();
         let has_rested = now.saturating_duration_since(*last) > REMEMBERED / 2;
 
-        let is_wheeled = self.wheeled().is_some();
+        let is_led_in_steps =
+            self.wheeled().is_some() || self.is_over_cells() && !self.glides_over_the_cells();
 
-        if moves.len() >= LEAST_MOVES && !is_wheeled && took > 0.0 && !has_rested && !self.is_still
+        if moves.len() >= LEAST_MOVES
+            && !is_led_in_steps
+            && took > 0.0
+            && !has_rested
+            && !self.is_still
         {
             let (across, down) = moves
                 .iter()
@@ -314,7 +328,7 @@ impl<A: App> Face<A> {
     fn scrolled_below(&self) -> Option<f32> {
         let at = self.pointed.filter(|_| self.over.is_none())?;
 
-        if self.editor_at(at).is_some() {
+        if self.editor_at(at).is_some() || self.is_over_cells() {
             return None;
         }
 
@@ -464,7 +478,8 @@ impl<A: App> Face<A> {
             return;
         }
 
-        if self.scroll_the_editor(at, (0.0, by), now) {
+        if self.scroll_the_editor(at, (0.0, by), now) || self.scroll_the_cells((0.0, by), true, now)
+        {
             return;
         }
 

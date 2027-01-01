@@ -11,7 +11,7 @@ use vde_vk::{
 use vde_widgets::Shape;
 
 use crate::{
-    cells::{KeptCells, RowAt},
+    cells::{KeptCells, Piece, Pressed, RowAt},
     error::{Error, Result},
     letters::{Letters, Mark, Sheet},
     picture::Picture,
@@ -205,7 +205,7 @@ impl Canvas {
                 |sheet| {
                     paint(
                         &mut self.painter,
-                        &with_ink(&steps, sheet),
+                        &with_ink(&steps, &pressed_in(&steps, sheet), sheet),
                         &self.correction,
                         &cut,
                     )
@@ -434,11 +434,7 @@ fn marks_in(steps: &[Step<'_>], known_in: Option<u64>) -> Vec<Mark> {
         match step {
             Step::Ink(inked) => marks.push(inked.mark),
 
-            Step::Row(RowAt { row, .. }) => {
-                if known_in.is_none_or(|sheet| !row.is_found_in(sheet)) {
-                    marks.extend(row.inks.iter().map(|ink| ink.mark));
-                }
-            }
+            Step::Row(RowAt { row, .. }) => row.marks(known_in, &mut marks),
 
             Step::Stroke(_) => {}
         }
@@ -447,66 +443,60 @@ fn marks_in(steps: &[Step<'_>], known_in: Option<u64>) -> Vec<Mark> {
     marks
 }
 
-fn with_ink<'a>(steps: &[Step<'a>], sheet: &'a Sheet) -> Vec<Stroke<'a>> {
+fn pressed_in(steps: &[Step<'_>], sheet: &Sheet) -> Vec<Rc<Pressed>> {
+    steps
+        .iter()
+        .filter_map(|step| match step {
+            Step::Row(row) => Some(row.pressed(sheet)),
+            Step::Ink(_) | Step::Stroke(_) => None,
+        })
+        .collect()
+}
+
+fn with_ink<'a>(
+    steps: &'a [Step<'a>],
+    pressed: &'a [Rc<Pressed>],
+    sheet: &'a Sheet,
+) -> Vec<Stroke<'a>> {
     let mut strokes = Vec::with_capacity(steps.len());
+    let mut pressed = pressed.iter();
 
     for step in steps {
         match step {
             Step::Stroke(stroke) => strokes.push(*stroke),
             Step::Ink(inked) => strokes.extend(stroke_of(inked, sheet)),
-            Step::Row(row) => strokes_of_a_row(row, sheet, &mut strokes),
+
+            Step::Row(_) => {
+                let pieces = pressed.next().into_iter().flat_map(|row| &row.pieces);
+
+                strokes.extend(pieces.map(|piece| stroke_of_a_piece(piece, sheet)));
+            }
         }
     }
 
     strokes
 }
 
-fn strokes_of_a_row<'a>(placed: &RowAt, sheet: &'a Sheet, strokes: &mut Vec<Stroke<'a>>) {
-    let RowAt {
-        row,
-        at,
-        opacity,
-        under_the_cursor,
-        stretch,
-    } = placed;
-    let texture = sheet.texture();
+fn stroke_of_a_piece<'a>(piece: &'a Piece, sheet: &'a Sheet) -> Stroke<'a> {
+    match piece {
+        Piece::Letters(letters) => Stroke::Letters {
+            letters,
+            sheet: sheet.texture(),
+        },
 
-    for (ink, spot) in row.inks.iter().zip(&*row.spots_in(sheet)) {
-        let Some(spot) = spot else {
-            continue;
-        };
-        let worn = under_the_cursor
-            .as_ref()
-            .filter(|(columns, _)| columns.contains(&ink.column))
-            .map_or(ink.ink, |(_, ink)| *ink);
-
-        let [red, green, blue, alpha] = worn.colour;
-        let area = stretch.applied_to([
-            (at.x + ink.at.x + spot.area.origin.x) as f32,
-            (at.y + ink.at.y + spot.area.origin.y) as f32,
-            spot.area.size.width as f32,
-            spot.area.size.height as f32,
-        ]);
-
-        strokes.push(if spot.is_coloured {
-            Stroke::Picture {
-                area,
-                seen: spot.seen,
-                opacity: alpha * opacity,
-                stored: vde_vk::Stored::AS_USUAL,
-                colours: None,
-                texture,
-                content: None,
-            }
-        } else {
-            Stroke::Letter {
-                area,
-                seen: spot.seen,
-                colour: [red, green, blue, alpha * opacity],
-                behind: worn.behind,
-                sheet: texture,
-            }
-        });
+        Piece::Coloured {
+            area,
+            seen,
+            opacity,
+        } => Stroke::Picture {
+            area: *area,
+            seen: *seen,
+            opacity: *opacity,
+            stored: vde_vk::Stored::AS_USUAL,
+            colours: None,
+            texture: sheet.texture(),
+            content: None,
+        },
     }
 }
 

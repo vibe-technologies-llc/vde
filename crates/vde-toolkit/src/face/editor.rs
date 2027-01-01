@@ -895,7 +895,7 @@ impl<A: App> Face<A> {
 
         if self.scroll_the_editor(at, (by, 0.0), now) {
             self.is_stale = true;
-        } else {
+        } else if by == 0.0 || !self.scroll_the_cells((by, 0.0), true, now) {
             self.scroll_what_goes_sideways(at, by);
         }
     }

@@ -8,6 +8,7 @@ use vde_toolkit::{
 use super::{Message, Terminals};
 use crate::{
     asked::Start,
+    early::ThoseEarly,
     keeper::{Keeper, Lain, WindowKey},
     kept::{self, KeptTab, KeptWindow},
     pane::Pane,
@@ -25,10 +26,10 @@ pub(super) struct Keeping {
 }
 
 impl Terminals {
-    pub fn asked(said: &str, keeper: Option<&Arc<Keeper>>) -> Self {
+    pub fn asked(said: &str, keeper: Option<&Arc<Keeper>>, mut early: ThoseEarly) -> Self {
         let starting = || Self::starting(Start::heard(said));
         let Some(keeper) = keeper else {
-            return starting();
+            return starting().with(early.fresh.take());
         };
 
         let mut windows = if let Some(text) = said.strip_prefix(KEPT) {
@@ -41,10 +42,12 @@ impl Terminals {
         .into_iter();
 
         match windows.next() {
-            Some(window) => starting()
-                .kept_by(Some(keeper))
-                .bringing_back(window, windows.collect()),
-            None => starting().kept_by(Some(keeper)),
+            Some(window) => starting().kept_by(Some(keeper)).bringing_back(
+                window,
+                windows.collect(),
+                &mut early,
+            ),
+            None => starting().kept_by(Some(keeper)).with(early.fresh.take()),
         }
     }
 
@@ -59,12 +62,22 @@ impl Terminals {
         }
     }
 
-    fn bringing_back(mut self, window: KeptWindow, others: Vec<KeptWindow>) -> Self {
+    fn bringing_back(
+        mut self,
+        window: KeptWindow,
+        others: Vec<KeptWindow>,
+        early: &mut ThoseEarly,
+    ) -> Self {
         let mut panes = Vec::new();
+
+        if let Some(keeping) = &self.keeping {
+            early.starts_what_is_missing(keeping.keeper.seen_at_once(&window));
+        }
+
         let mut tabs: Option<Tabs> = None;
 
         for tab in window.tabs {
-            let Some(tab) = self.brought_back(tab, &mut panes) else {
+            let Some(tab) = self.brought_back(tab, &mut panes, early) else {
                 continue;
             };
 
@@ -87,8 +100,13 @@ impl Terminals {
         self
     }
 
-    fn brought_back(&self, kept: KeptTab, panes: &mut Vec<Pane>) -> Option<Tab> {
-        let keeper = &self.keeping.as_ref()?.keeper;
+    fn brought_back(
+        &mut self,
+        kept: KeptTab,
+        panes: &mut Vec<Pane>,
+        early: &mut ThoseEarly,
+    ) -> Option<Tab> {
+        let keeper = Arc::clone(&self.keeping.as_ref()?.keeper);
         let mut places = Vec::new();
 
         let split = Split::from_shape(kept.split, &mut |leaf| {
@@ -101,7 +119,18 @@ impl Terminals {
             };
             let written = keeper.brings_back(id, leaf.number);
 
-            panes.push(Pane::restored(id, start, &self.dress, written));
+            let pane = match early.of_kept.remove(&leaf.number) {
+                Some(early) => {
+                    let pane = Pane::arriving(id, Arc::clone(&early.shell), &self.dress);
+
+                    self.early.push((id, early));
+                    pane
+                }
+
+                None => Pane::restored(id, start, &self.dress, written),
+            };
+
+            panes.push(pane.had(leaf.fit));
             places.push(place);
             Some(id)
         })?;
@@ -211,6 +240,7 @@ impl Terminals {
                     number: keeper.number_of(pane.id),
                     shell: pane.shell().map(Arc::downgrade).unwrap_or_default(),
                     folder,
+                    fit: pane.fit(),
                 })
             }),
 

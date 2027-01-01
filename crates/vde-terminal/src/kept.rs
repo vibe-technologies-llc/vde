@@ -8,7 +8,7 @@ use std::{
     str::SplitWhitespace,
 };
 
-use vde_toolkit::widgets::SplitShape;
+use vde_toolkit::{GridFit, widgets::SplitShape};
 
 use crate::errand::{in_hex, out_of_hex};
 
@@ -20,6 +20,7 @@ const DEEPEST: usize = 64;
 pub struct Leaf {
     pub number: u64,
     pub folder: Option<PathBuf>,
+    pub fit: Option<GridFit>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -46,6 +47,21 @@ impl<L> Default for KeptWindow<L> {
 }
 
 impl<L> KeptWindow<L> {
+    pub fn seen_at_once(&self) -> Vec<&L> {
+        let Some(tab) = self.tabs.get(self.focused).or_else(|| self.tabs.last()) else {
+            return Vec::new();
+        };
+        let mut leaves = Vec::new();
+
+        gather(&tab.split, &mut leaves);
+
+        if tab.is_filled {
+            leaves = leaves.get(tab.focused).copied().into_iter().collect();
+        }
+
+        leaves
+    }
+
     pub fn leaves(&self) -> Vec<&L> {
         let mut leaves = Vec::new();
 
@@ -216,7 +232,14 @@ fn write_split(split: &SplitShape<Leaf>, text: &mut String) {
 
             line(
                 text,
-                format_args!("pane {} {}", leaf.number, hex_or_nothing(folder)),
+                format_args!(
+                    "pane {} {}{}",
+                    leaf.number,
+                    hex_or_nothing(folder),
+                    leaf.fit
+                        .map(|fit| format!(" {}", fit_told(fit)))
+                        .unwrap_or_default()
+                ),
             );
         }
 
@@ -245,6 +268,7 @@ fn read_split<'a>(
         return Some(SplitShape::One(Leaf {
             number: words.next()?.parse().ok()?,
             folder: value(&mut words)?.map(PathBuf::from),
+            fit: fit_in(&mut words),
         }));
     }
 
@@ -264,6 +288,26 @@ fn read_split<'a>(
     })
 }
 
+pub fn fit_told(
+    GridFit {
+        columns,
+        rows,
+        cell: (wide, tall),
+    }: GridFit,
+) -> String {
+    format!("{columns} {rows} {wide} {tall}")
+}
+
+pub fn fit_in(words: &mut SplitWhitespace<'_>) -> Option<GridFit> {
+    let mut side = || words.next()?.parse::<u16>().ok().filter(|side| *side > 0);
+
+    Some(GridFit {
+        columns: side()?,
+        rows: side()?,
+        cell: (side()?.into(), side()?.into()),
+    })
+}
+
 fn number(words: &mut SplitWhitespace<'_>) -> Option<usize> {
     words.next()?.parse().ok()
 }
@@ -279,7 +323,7 @@ fn value(words: &mut SplitWhitespace<'_>) -> Option<Option<std::ffi::OsString>> 
 mod tests {
     use std::path::PathBuf;
 
-    use vde_toolkit::widgets::SplitShape;
+    use vde_toolkit::{GridFit, widgets::SplitShape};
 
     use super::{KeptTab, KeptWindow, Leaf, understood, written};
 
@@ -287,6 +331,11 @@ mod tests {
         SplitShape::One(Leaf {
             number,
             folder: folder.map(PathBuf::from),
+            fit: (number % 2 == 1).then_some(GridFit {
+                columns: 80,
+                rows: 24,
+                cell: (8, 17),
+            }),
         })
     }
 
@@ -333,6 +382,44 @@ mod tests {
         ];
 
         assert_eq!(understood(&written(&windows)), Some(windows));
+    }
+
+    #[test]
+    fn a_pane_kept_without_its_size_is_still_understood() {
+        let text = "vde terminal windows 1\nwindow 0\ntab 0 0 -\npane 2 -\n";
+
+        let windows = understood(text).unwrap();
+
+        assert_eq!(windows[0].seen_at_once()[0].fit, None);
+    }
+
+    #[test]
+    fn only_the_panes_in_front_are_seen_at_once() {
+        let two = |is_filled, numbers: [u64; 2]| KeptTab {
+            name: None,
+            focused: 1,
+            is_filled,
+            split: SplitShape::Two {
+                is_across: true,
+                share: 0.5,
+                both: Box::new(numbers.map(|number| leaf(number, None))),
+            },
+        };
+        let seen = |focused| -> Vec<u64> {
+            let window = KeptWindow {
+                focused,
+                tabs: vec![two(false, [0, 1]), two(true, [2, 3])],
+            };
+
+            window
+                .seen_at_once()
+                .iter()
+                .map(|leaf| leaf.number)
+                .collect()
+        };
+
+        assert_eq!(seen(0), [0, 1]);
+        assert_eq!(seen(1), [3]);
     }
 
     #[test]

@@ -117,7 +117,9 @@ impl Terminals {
     }
 
     pub(super) fn rings(&mut self, pane: PaneId) {
-        self.marks(pane, Mark::Called);
+        if self.own.now().terminal.rings {
+            self.marks(pane, Mark::Called);
+        }
     }
 
     pub(super) fn is_notified(&mut self, pane: PaneId, said: Notification) {
@@ -424,6 +426,7 @@ mod tests {
     use vde_toolkit::{
         App, Desk, Offscreen, Wish,
         config::Settings,
+        sheet::Change,
         widgets::{Measure, PaneId, Side, State, TabId},
     };
     use vde_vt::{Event, Notification, Occasion, Progress};
@@ -521,6 +524,17 @@ mod tests {
         window.says(Message::NextTab);
 
         assert_eq!(state_of(&window, tab), State::Idle);
+    }
+
+    #[test]
+    fn a_bell_that_is_turned_off_marks_nothing() {
+        let (mut window, told, (tab, pane)) = two_tabs();
+
+        window.says(Change::by(|settings| settings.terminal.rings = false).into());
+        said(&mut window, pane, Event::Rang);
+
+        assert_eq!(state_of(&window, tab), State::Idle);
+        assert_eq!(told.all(), []);
     }
 
     #[test]

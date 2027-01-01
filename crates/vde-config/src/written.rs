@@ -794,8 +794,46 @@ impl Settings {
                 unless_usual(&self.terminal.restores, &usual.terminal.restores),
             ),
             (
+                ["terminal", "cursor-blinks"],
+                unless_usual(&self.terminal.cursor_blinks, &usual.terminal.cursor_blinks),
+            ),
+            (
+                ["terminal", "weight"],
+                unless_usual(&self.terminal.weight, &usual.terminal.weight),
+            ),
+            (
+                ["terminal", "ligatures"],
+                unless_usual(&self.terminal.ligatures, &usual.terminal.ligatures),
+            ),
+            (
+                ["terminal", "padding"],
+                unless_usual(&self.terminal.padding, &usual.terminal.padding),
+            ),
+            (
                 ["terminal", "shell"],
-                self.terminal.shell.as_deref().map(Value::from),
+                unless_usual(&self.terminal.shell, &usual.terminal.shell),
+            ),
+            (
+                ["terminal", "bell"],
+                unless_usual(&self.terminal.rings, &usual.terminal.rings),
+            ),
+            (
+                ["terminal", "copy-on-select"],
+                unless_usual(
+                    &self.terminal.copies_on_select,
+                    &usual.terminal.copies_on_select,
+                ),
+            ),
+            (
+                ["terminal", "right-click"],
+                unless_usual(&self.terminal.right_click, &usual.terminal.right_click),
+            ),
+            (
+                ["terminal", "asks-before-closing"],
+                unless_usual(
+                    &self.terminal.asks_before_closing,
+                    &usual.terminal.asks_before_closing,
+                ),
             ),
             (
                 ["tasks", "each-core"],
@@ -1786,9 +1824,9 @@ mod tests {
         QuickPart, QuickTile, RemoteControl, Resampling, Rest, Rule, Ruled, Screen,
         ScreenWallpaper, Session, SessionPart, Settings, SideBySide, SidePart, Sorted, Sound,
         Start, StartButton, StartLists, StartPlace, Strangers, Stroked, SuperAlone, SuperScroll,
-        Switcher, Tasks, Terminal, TerminalCursor, Text, Tiles, Time, TipFeel, TitleBars,
-        TitleButtons, Touchpad, Touchscreen, Turns, Typing, Varies, Wallpaper, When, WhenEmpty,
-        Windows, X11Scale,
+        Switcher, Tasks, Terminal, TerminalCursor, TerminalRightClick, Text, Tiles, Time, TipFeel,
+        TitleBars, TitleButtons, Touchpad, Touchscreen, Turns, Typing, Varies, Wallpaper, When,
+        WhenEmpty, Windows, X11Scale,
     };
 
     struct Folder(PathBuf);
@@ -2190,7 +2228,15 @@ mod tests {
                 cursor: TerminalCursor::Bar,
                 scrollback_lines: 50_000,
                 restores: false,
+                cursor_blinks: true,
+                weight: 500,
+                ligatures: true,
+                padding: 12,
                 shell: Some("/usr/bin/fish".to_owned()),
+                rings: false,
+                copies_on_select: true,
+                right_click: TerminalRightClick::Extend,
+                asks_before_closing: false,
                 keys: BTreeMap::from([("copy".to_owned(), "ctrl+alt+c".parse().unwrap())]),
             },
             tasks: Tasks {

@@ -4,6 +4,7 @@ mod changed;
 mod device;
 mod error;
 mod filming;
+mod handing;
 mod instance;
 mod measuring;
 mod memory;
@@ -14,6 +15,7 @@ mod pipelines;
 mod priority;
 mod texture;
 mod version;
+mod written;
 
 pub use crate::{
     adapter::{Adapter, Extension, Kind},
@@ -22,6 +24,7 @@ pub use crate::{
     device::{Depth, Device},
     error::{Error, Op, Result},
     filming::{Fetcher, Filmer, Parted, Parting, Sheet, Together},
+    handing::is_drawn_once,
     instance::Instance,
     measuring::{Gauge, Gauging, LIGHT_STEPS, MeasuredCurve, Written},
     pages::Pages,
@@ -34,4 +37,5 @@ pub use crate::{
     priority::{Priority, Standing},
     texture::Texture,
     version::{BASELINE, Version},
+    written::{Letter, Letters},
 };

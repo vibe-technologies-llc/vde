@@ -16,14 +16,20 @@ pub struct Content {
     pub rows: Vec<(u64, Range<u32>)>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Told {
+    colours: Option<Colours>,
+    yuv: Option<Yuv>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Print {
     laid: Laid,
     round: Option<Round>,
     within: Option<[i32; 4]>,
-    colours: Option<Colours>,
-    yuv: Option<Yuv>,
+    told: Option<Box<Told>>,
     shown: Option<(u64, u64)>,
+    count: usize,
     lies: Rect,
 }
 
@@ -119,6 +125,8 @@ impl Print {
                     behind,
                     ..
                 } => (Laid::letter(*area, *seen, *colour, *behind), None),
+
+                Stroke::Letters { .. } => (Laid::NOTHING, None),
             };
             let lies = shared(pixels_around(stroke.area()), whole);
             let lies = within.map_or(lies, |[x, y, width, height]| {
@@ -129,9 +137,9 @@ impl Print {
                 laid,
                 round,
                 within,
-                colours,
-                yuv,
+                told: (colours.is_some() || yuv.is_some()).then(|| Box::new(Told { colours, yuv })),
                 shown: stroke.shown(),
+                count: stroke.count(),
                 lies,
             });
         }
@@ -141,6 +149,10 @@ impl Print {
 
     pub const fn lies(&self) -> Rect {
         self.lies
+    }
+
+    pub const fn count(&self) -> usize {
+        self.count
     }
 
     fn changed_into(&self, now: &Self, stroke: &Stroke<'_>) -> Vec<Rect> {

@@ -5,8 +5,8 @@ use std::rc::Rc;
 
 use vde_toolkit::{
     Element, OwnAsked, Rows, TitleButton,
-    config::{self, TerminalCursor},
-    sheet::{Change, POINTS, Reach, Sheet as Page},
+    config::{self, TerminalCursor, TerminalRightClick},
+    sheet::{Change, POINTS, Reach, Row, Sheet as Page},
     widgets::{Entry, Icon},
 };
 use vde_words::common;
@@ -18,7 +18,7 @@ use crate::{
     pane::Pane,
     paned,
     schemes::SCHEMES,
-    words,
+    shells, words,
 };
 
 pub fn of(terminals: &Terminals) -> Element<Message> {
@@ -177,6 +177,11 @@ fn settings(rows: &mut Rows<'_, Message>) {
     let text = vec![
         rows.fixed_font(words::font()),
         Page::slid((words::size(), ""), (points(zoom), reach), undo, zoomed),
+        weight(rows),
+        rows.sheet
+            .switch(words::ligatures(), words::ligatures_about(), |settings| {
+                &mut settings.terminal.ligatures
+            }),
     ];
     let colours = vec![
         rows.sheet
@@ -187,6 +192,9 @@ fn settings(rows: &mut Rows<'_, Message>) {
             .choice(words::cursor(), "", &cursors, |settings| {
                 &mut settings.terminal.cursor
             }),
+        rows.sheet.switch(words::blinking_cursor(), "", |settings| {
+            &mut settings.terminal.cursor_blinks
+        }),
     ];
     let scrolling = vec![rows.sheet.drops(
         words::scrollback_lines(),
@@ -201,13 +209,105 @@ fn settings(rows: &mut Rows<'_, Message>) {
                     &mut settings.terminal.restores
                 }),
         ];
-    let around = vec![rows.font(), rows.text_size()];
+    let behaviour = behaviour(rows);
+    let around = vec![padding(rows), rows.font(), rows.text_size()];
 
     rows.sheet.group(words::text(), text);
     rows.sheet.group(words::colors(), colours);
     rows.sheet.group(words::scrolling(), scrolling);
     rows.sheet.group(words::starting(), starting);
+    rows.sheet.group(words::behavior(), behaviour);
     rows.sheet.group(words::menus_and_buttons(), around);
+}
+
+fn weight(rows: &mut Rows<'_, Message>) -> Row<Message> {
+    let named = [
+        (words::light(), 300),
+        (words::regular(), 400),
+        (words::medium(), 500),
+        (words::semibold(), 600),
+        (words::bold(), 700),
+    ];
+    let weight = rows.sheet.now(|settings| &mut settings.terminal.weight);
+    let weights = named
+        .iter()
+        .map(|(name, weight)| ((*name).to_owned(), *weight))
+        .chain(
+            (!named.iter().any(|(_, known)| *known == weight))
+                .then(|| (weight.to_string(), weight)),
+        )
+        .collect();
+
+    rows.sheet
+        .drops(words::font_weight(), "", weights, |settings| {
+            &mut settings.terminal.weight
+        })
+}
+
+fn padding(rows: &mut Rows<'_, Message>) -> Row<Message> {
+    let reach = Reach {
+        least: 0,
+        most: config::Terminal::MOST_PADDING,
+        step: 1.0,
+        unit: "px",
+    };
+
+    rows.sheet.number(
+        words::padding(),
+        words::padding_about(),
+        reach,
+        |settings| &mut settings.terminal.padding,
+    )
+}
+
+fn behaviour(rows: &mut Rows<'_, Message>) -> Vec<Row<Message>> {
+    let right_clicks = [
+        (words::show_menu(), TerminalRightClick::Menu),
+        (common::paste(), TerminalRightClick::Paste),
+        (words::extend_selection(), TerminalRightClick::Extend),
+    ]
+    .map(|(name, click)| (name.to_owned(), click))
+    .to_vec();
+    let shell = rows.sheet.now(|settings| &mut settings.terminal.shell);
+    let installed = shells::installed();
+    let another = shell
+        .filter(|shell| !installed.iter().any(|(_, path)| path == shell))
+        .map(|shell| (shells::name_of(&shell).to_owned(), Some(shell)));
+
+    let shells = [(words::default_shell().to_owned(), None)]
+        .into_iter()
+        .chain(
+            installed
+                .iter()
+                .map(|(name, path)| (name.clone(), Some(path.clone()))),
+        )
+        .chain(another)
+        .collect();
+
+    vec![
+        rows.sheet
+            .drops(words::shell(), words::shell_about(), shells, |settings| {
+                &mut settings.terminal.shell
+            }),
+        rows.sheet.switch(
+            words::copy_on_select(),
+            words::copy_on_select_about(),
+            |settings| &mut settings.terminal.copies_on_select,
+        ),
+        rows.sheet
+            .drops(words::right_click(), "", right_clicks, |settings| {
+                &mut settings.terminal.right_click
+            }),
+        rows.sheet
+            .switch(words::bell(), words::bell_about(), |settings| {
+                &mut settings.terminal.rings
+            }),
+        rows.sheet.switch(
+            words::ask_before_closing(),
+            words::ask_before_closing_about(),
+            |settings| &mut settings.terminal.asks_before_closing,
+        ),
+    ]
 }
 
 fn grouped(lines: u32) -> String {

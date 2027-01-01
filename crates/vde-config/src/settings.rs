@@ -538,6 +538,15 @@ pub enum TerminalCursor {
     Underline,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TerminalRightClick {
+    #[default]
+    Menu,
+    Paste,
+    Extend,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct Terminal {
@@ -547,7 +556,17 @@ pub struct Terminal {
     #[serde(rename = "scrollback")]
     pub scrollback_lines: u32,
     pub restores: bool,
+    pub cursor_blinks: bool,
+    pub weight: u32,
+    pub ligatures: bool,
+    pub padding: u32,
     pub shell: Option<String>,
+    #[serde(rename = "bell")]
+    pub rings: bool,
+    #[serde(rename = "copy-on-select")]
+    pub copies_on_select: bool,
+    pub right_click: TerminalRightClick,
+    pub asks_before_closing: bool,
     pub keys: BTreeMap<String, Chord>,
 }
 
@@ -1000,7 +1019,15 @@ impl Default for Terminal {
             cursor: TerminalCursor::default(),
             scrollback_lines: Self::USUAL_SCROLLBACK,
             restores: true,
+            cursor_blinks: false,
+            weight: Self::USUAL_WEIGHT,
+            ligatures: false,
+            padding: Self::USUAL_PADDING,
             shell: None,
+            rings: true,
+            copies_on_select: false,
+            right_click: TerminalRightClick::default(),
+            asks_before_closing: true,
             keys: BTreeMap::new(),
         }
     }
@@ -1012,6 +1039,11 @@ impl Terminal {
     pub const LARGEST: u32 = 300;
     pub const USUAL_SCROLLBACK: u32 = 10_000;
     pub const MOST_SCROLLBACK: u32 = 1_000_000;
+    pub const LIGHTEST: u32 = 100;
+    pub const USUAL_WEIGHT: u32 = 400;
+    pub const HEAVIEST: u32 = 900;
+    pub const USUAL_PADDING: u32 = 8;
+    pub const MOST_PADDING: u32 = 48;
 
     pub fn zoomed(&self) -> u32 {
         self.zoom.clamp(Self::SMALLEST, Self::LARGEST)
@@ -1019,6 +1051,14 @@ impl Terminal {
 
     pub fn lines_kept(&self) -> u32 {
         self.scrollback_lines.min(Self::MOST_SCROLLBACK)
+    }
+
+    pub fn weighed(&self) -> u32 {
+        self.weight.clamp(Self::LIGHTEST, Self::HEAVIEST)
+    }
+
+    pub fn padded(&self) -> u32 {
+        self.padding.min(Self::MOST_PADDING)
     }
 }
 

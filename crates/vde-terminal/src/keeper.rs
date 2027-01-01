@@ -11,7 +11,7 @@ use std::{
 };
 
 use parking_lot::{Condvar, Mutex};
-use vde_toolkit::{config::state_file, widgets::PaneId};
+use vde_toolkit::{GridFit, config::state_file, widgets::PaneId};
 
 use crate::{
     kept::{self, KeptWindow, Leaf},
@@ -32,6 +32,7 @@ pub struct Lain {
     pub number: u64,
     pub shell: Weak<Shell>,
     pub folder: Option<PathBuf>,
+    pub fit: Option<GridFit>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -121,6 +122,20 @@ impl Keeper {
         let keeper = Arc::clone(self);
 
         thread::spawn(move || keeper.saves_when_asked());
+    }
+
+    pub fn waits_first(&self) -> Option<Vec<(Leaf, Option<PathBuf>)>> {
+        let known = self.known.lock();
+
+        Some(self.seen_at_once(known.waiting.first()?))
+    }
+
+    pub fn seen_at_once(&self, window: &KeptWindow) -> Vec<(Leaf, Option<PathBuf>)> {
+        window
+            .seen_at_once()
+            .into_iter()
+            .map(|leaf| (leaf.clone(), self.places.written_in(leaf.number)))
+            .collect()
     }
 
     pub fn takes_what_waits(&self) -> Vec<KeptWindow> {
@@ -360,6 +375,7 @@ impl OnDisk {
             number,
             shell,
             folder,
+            fit,
         } = lain;
         let found = shell
             .upgrade()
@@ -373,6 +389,7 @@ impl OnDisk {
         Leaf {
             number,
             folder: self.folders.get(&number).cloned().or(folder),
+            fit,
         }
     }
 

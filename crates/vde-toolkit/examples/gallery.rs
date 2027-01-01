@@ -518,6 +518,7 @@ impl Gallery {
             takes_the_keys: false,
             takes_the_pointer: false,
             follows_the_pointer: false,
+            glides: false,
             pointer: "text",
             said: Rc::new(|_| Message::Screen),
             menu: None,

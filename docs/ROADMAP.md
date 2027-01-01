@@ -255,17 +255,7 @@ the settings say so. For one in a sandbox it is a wall.
   remembers it for a while (`shell.rs`, `may_be_from_elsewhere`).
 - [M] `vde-terminal`: what is written told to screen readers, and the lines walked by their keys. A grid is an editor without text to them now.
   `vde-vt` has `ScreenAloud` and `LineAloud`. From vibeterm `aloud.rs`, `app/speaking.rs` and `vibeterm-ui/src/aloud.rs`.
-- [S] `vde-terminal`: the time from a key to its picture, the speed through a large file, the time to the first text and the memory of a full
-  scrollback, measured against vibeterm side by side (0.23 ms, 564 MB/s, 17 ms and 33 MB there). In a window of an invisible KWin, built without LTO and run
-  at the lowest priority, a log went by with 222 MB/s, the shell began 17 to 19 ms after the start, and nothing woke up in 4 s of quiet. From a
-  key to its picture was not measured at all. From vibeterm `app/measuring.rs`.
-- [S] `vde-terminal`: a screen of 200 by 60 on which every row is new takes 2.5 ms to set and draw, and one new row 0.08 ms. Where the time goes was not
-  looked into: the places of plain letters in a table instead of a map, and rows kept that only moved up, are what to try first (`vde-render/src/cells/set.rs`).
-- [S] `vde-terminal`: what is left of the settings: the room around the letters, another shell and other keys (`shell` and `keys` of `[terminal]` are
-  heeded, but have no row), the bell, copying at once what is chosen, what the right button
-  does, a blinking cursor, ligatures and the heavier font, and whether closing asks. From vibeterm `vibeterm-config/src/config.rs`.
-- [S] `vde-terminal`: a wheel that glides, a flick of the touchpad that runs out, and touch. `Terminal` can coast already (`coast`, `glides_at`). From
-  vibeterm `app/flick.rs`, `app/touch.rs` and `motion.rs`.
+- [S] `vde-terminal`: other keys (`keys` of `[terminal]`) are heeded, but have no row in its settings.
 - [L] `vde-fetch`: a download manager that is measurably faster and safer than aria2, with a window that is pleasant to use.
   - Use: what the window still lacks: a speed limit for one download, a folder for each kind of file, the computer kept awake while something downloads, and the
     list of what runs over the button in the taskbar.

@@ -77,6 +77,7 @@ pub struct Grid<M> {
     pub takes_the_keys: bool,
     pub takes_the_pointer: bool,
     pub follows_the_pointer: bool,
+    pub glides: bool,
     pub pointer: &'static str,
     pub said: Turned<M, GridSaid>,
     pub menu: Option<Menus<M>>,

@@ -1,4 +1,4 @@
-use std::{ops::Range, os::fd::OwnedFd, rc::Rc, slice};
+use std::{mem, ops::Range, os::fd::OwnedFd, rc::Rc, slice};
 
 use ash::{prelude::VkResult, vk};
 use vde_core::{DmaBuf, Rect, Seen, Size, Turn};
@@ -14,6 +14,7 @@ use crate::{
         Stored, Yuv,
     },
     texture::Texture,
+    written::Letters,
 };
 
 const FIRST_QUADS: usize = 256;
@@ -93,6 +94,10 @@ pub enum Stroke<'a> {
         behind: f32,
         sheet: &'a Rc<Texture>,
     },
+    Letters {
+        letters: &'a Letters,
+        sheet: &'a Rc<Texture>,
+    },
 }
 
 impl<'a> Stroke<'a> {
@@ -100,11 +105,19 @@ impl<'a> Stroke<'a> {
         !matches!(self, Self::Within(_) | Self::Round(_))
     }
 
+    pub(crate) const fn count(&self) -> usize {
+        match self {
+            Self::Within(_) | Self::Round(_) => 0,
+            Self::Letters { letters, .. } => letters.laid.len(),
+            _ => 1,
+        }
+    }
+
     fn laid(&self, beside: &mut Beside<'_>) -> Option<Laid> {
         let blur = beside.shared.next(self);
         let laid = match self {
             Self::Quad(quad) => Laid::quad(quad),
-            Self::Within(_) => return None,
+            Self::Within(_) | Self::Letters { .. } => return None,
 
             Self::Blurred(pane) => {
                 let blur = &beside.blurs[blur];
@@ -162,6 +175,17 @@ impl<'a> Stroke<'a> {
             Self::Quad(quad) => quad.area,
             Self::Blurred(pane) => pane.area,
 
+            Self::Letters { letters, .. } => {
+                let Rect { origin, size } = letters.lies;
+
+                [
+                    origin.x as f32,
+                    origin.y as f32,
+                    size.width as f32,
+                    size.height as f32,
+                ]
+            }
+
             Self::Picture { area, .. } | Self::Yuv { area, .. } | Self::Letter { area, .. } => {
                 *area
             }
@@ -172,6 +196,7 @@ impl<'a> Stroke<'a> {
         match self {
             Self::Quad(_) | Self::Within(_) | Self::Round(_) | Self::Blurred(_) => None,
             Self::Letter { sheet, .. } => Some((sheet.number, 0)),
+            Self::Letters { letters, sheet } => Some((sheet.number, letters.number)),
 
             Self::Picture {
                 texture, content, ..
@@ -221,7 +246,7 @@ impl<'a> Stroke<'a> {
         match self {
             Self::Quad(_) | Self::Within(_) | Self::Round(_) | Self::Blurred(_) => None,
             Self::Picture { texture, .. } | Self::Yuv { texture, .. } => Some(*texture),
-            Self::Letter { sheet, .. } => Some(*sheet),
+            Self::Letter { sheet, .. } | Self::Letters { sheet, .. } => Some(*sheet),
         }
     }
 
@@ -234,11 +259,57 @@ impl<'a> Stroke<'a> {
         match (self, other) {
             (Self::Quad(_), Self::Quad(_)) => true,
 
-            (Self::Letter { sheet, .. }, Self::Letter { sheet: other, .. }) => {
-                Rc::ptr_eq(sheet, other)
-            }
+            (
+                Self::Letter { sheet, .. } | Self::Letters { sheet, .. },
+                Self::Letter { sheet: other, .. } | Self::Letters { sheet: other, .. },
+            ) => Rc::ptr_eq(sheet, other),
 
             _ => false,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct LettersAt {
+    first: usize,
+    number: u64,
+    round: usize,
+}
+
+#[derive(Default)]
+struct Quads<'a> {
+    count: usize,
+    others: Vec<(usize, Vec<Laid>)>,
+    letters: Vec<(LettersAt, &'a Letters)>,
+}
+
+impl<'a> Quads<'a> {
+    fn lay(&mut self, stroke: &Stroke<'a>, beside: &mut Beside<'_>) {
+        let Stroke::Letters { letters, .. } = stroke else {
+            self.put(stroke.laid(beside));
+            return;
+        };
+
+        beside.shared.next(stroke);
+        self.letters.push((
+            LettersAt {
+                first: self.count,
+                number: letters.number,
+                round: beside.round,
+            },
+            *letters,
+        ));
+        self.count += letters.laid.len();
+    }
+
+    fn put(&mut self, laid: impl IntoIterator<Item = Laid>) {
+        for laid in laid {
+            match self.others.last_mut() {
+                Some((first, run)) if *first + run.len() == self.count => run.push(laid),
+                _ => self.others.push((self.count, vec![laid])),
+            }
+
+            self.count += 1;
         }
     }
 }
@@ -465,6 +536,7 @@ pub struct Painter {
     finished: vk::Fence,
     done: vk::Semaphore,
     quads: Mapped,
+    written: Vec<LettersAt>,
     light: Image,
     sheets: Sheets,
     extent: vk::Extent2D,
@@ -533,6 +605,7 @@ impl Painter {
             set: vk::DescriptorSet::null(),
             finished: vk::Fence::null(),
             done: vk::Semaphore::null(),
+            written: Vec::new(),
             quads: Mapped::of(opened, FIRST_QUADS * size_of::<Laid>(), For::Quads)?,
             light: Image::of_light(opened, upright)?,
             sheets,
@@ -722,7 +795,7 @@ impl Painter {
         }
 
         let mut beside = Beside {
-            first: strokes.iter().filter(|stroke| stroke.is_drawn()).count(),
+            first: strokes.iter().map(Stroke::count).sum(),
             colours: Vec::new(),
             rounds: Vec::new(),
             laid: Vec::new(),
@@ -731,25 +804,26 @@ impl Painter {
             shared: Shared::default(),
         };
 
-        let mut quads: Vec<Laid> = strokes
-            .iter()
-            .filter_map(|stroke| stroke.laid(&mut beside))
-            .collect();
+        let mut quads = Quads::default();
 
-        quads.extend(beside.laid);
+        for stroke in strokes {
+            quads.lay(stroke, &mut beside);
+        }
 
-        let first_of_the_blurs = quads.len();
+        quads.put(beside.laid);
 
-        quads.extend(self.blurs.iter().flat_map(Blur::laid));
+        let first_of_the_blurs = quads.count;
 
-        let first_of_the_table = quads.len();
+        quads.put(self.blurs.iter().flat_map(Blur::laid));
+
+        let first_of_the_table = quads.count;
 
         if let Curve::Table(table) = &correction.curve {
-            quads.extend(Laid::packed(table.iter().flatten().copied()));
+            quads.put(Laid::packed(table.iter().flatten().copied()));
         }
 
         self.wait()?;
-        self.hold(&quads)?;
+        self.hold(quads)?;
         self.held = held;
         self.paper = match onto {
             Target::Shown(_) | Target::Read => None,
@@ -1032,15 +1106,36 @@ impl Painter {
         Ok(())
     }
 
-    fn hold(&mut self, quads: &[Laid]) -> Result<()> {
-        if size_of_val(quads) > self.quads.length {
-            let length = quads.len().next_power_of_two() * size_of::<Laid>();
+    fn hold(&mut self, quads: Quads<'_>) -> Result<()> {
+        let mut written = mem::take(&mut self.written);
+
+        if quads.count * size_of::<Laid>() > self.quads.length {
+            let length = quads.count.next_power_of_two() * size_of::<Laid>();
 
             self.quads = Mapped::of(self.opened(), length, For::Quads)?;
             self.read_from_the_set();
+            written.clear();
         }
 
-        self.quads.write(quads);
+        for (place, (at, letters)) in quads.letters.iter().enumerate() {
+            if written.get(place) == Some(at) {
+                continue;
+            }
+
+            if at.round == 0 {
+                self.quads.write_at(at.first, &letters.laid);
+            } else {
+                let within = letters.laid.iter().map(|laid| laid.within(at.round));
+
+                self.quads.write_at(at.first, &within.collect::<Vec<_>>());
+            }
+        }
+
+        for (first, run) in &quads.others {
+            self.quads.write_at(*first, run);
+        }
+
+        self.written = quads.letters.into_iter().map(|(at, _)| at).collect();
         Ok(())
     }
 
@@ -1365,6 +1460,7 @@ impl Painter {
 
     fn stroke(&self, strokes: &[Stroke<'_>], prints: &[Print], area: Rect, sight: Sight) {
         let mut at = 0;
+        let mut laid_before = 0;
         let mut shared = Shared::default();
 
         self.keep_within(sight.of(area));
@@ -1390,12 +1486,16 @@ impl Painter {
             at += alike.len();
 
             let is_seen = |print: &Print| print.lies().meets(&area);
+            let begun = laid_before;
+
+            laid_before += alike.iter().map(Stroke::count).sum::<usize>();
+
             let mut runs = prints[first..at]
                 .chunk_by(|one, other| is_seen(one) == is_seen(other))
-                .scan(first, |start, run| {
+                .scan(begun, |start, run| {
                     let from = *start;
 
-                    *start += run.len();
+                    *start += run.iter().map(Print::count).sum::<usize>();
                     Some((from..*start, is_seen(&run[0])))
                 })
                 .filter_map(|(run, is_seen)| is_seen.then_some(run))
@@ -1417,7 +1517,7 @@ impl Painter {
                 Stroke::Blurred(_) => self.pipelines.panes,
                 Stroke::Picture { .. } => self.pipelines.picture,
                 Stroke::Yuv { .. } => self.pipelines.yuv,
-                Stroke::Letter { .. } => self.pipelines.letters,
+                Stroke::Letter { .. } | Stroke::Letters { .. } => self.pipelines.letters,
             };
 
             for run in runs {

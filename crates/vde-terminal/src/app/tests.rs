@@ -2,6 +2,7 @@ mod finding;
 mod keeping;
 mod panes;
 mod reaching;
+mod settings;
 
 use std::{
     sync::Arc,

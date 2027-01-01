@@ -179,6 +179,7 @@ impl<A: App> Window<A> {
         }
 
         face.fits(extent, None);
+        face.awaits_its_size = true;
         face.raises_menus = true;
         face.stands_its_dialogs_apart();
         face.shows_live_windows = wire.can_show_windows();
@@ -1296,6 +1297,7 @@ impl<A: App> Window<A> {
 
         self.real_states = states;
         self.stage.serial = Some(serial);
+        self.face.awaits_its_size = false;
         self.face.fits(
             Extent {
                 states: if self.mirror.is_leftward {

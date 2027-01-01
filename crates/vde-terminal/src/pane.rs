@@ -4,21 +4,22 @@ mod reaching;
 use std::{
     fs,
     num::{NonZeroU16, NonZeroU32},
-    path::{Path, PathBuf},
+    path::PathBuf,
     rc::Rc,
     sync::Arc,
+    time::Instant,
 };
 
 use vde_core::{Key, KeyEvent, Modifiers, Stroke};
 use vde_pty::Program;
 use vde_toolkit::{
     Element, GridAt, GridFit, GridSaid, Menus, Tone,
-    config::{self, TerminalCursor, state_file},
+    config::{self, TerminalCursor, TerminalRightClick, state_file},
     wayland::PointerButton,
     widgets::PaneId,
 };
 use vde_vt::{
-    Button, By, CellSize, CommandSeen, CursorShape, GridSize, MouseAction, MouseEncoding,
+    Button, By, CellSize, Colours, CommandSeen, CursorShape, GridSize, MouseAction, MouseEncoding,
     MouseEvent, MouseTracking, NamedPointer, Pasting, Point, Position, Scroll, Settings, Terminal,
     pasted, reported, typed,
 };
@@ -26,6 +27,7 @@ use vde_vt::{
 pub use self::reaching::{Offered, Output};
 use crate::{
     asked::Start,
+    blinking::Blinking,
     cells::{Dress, Screen, Showing},
     shell::{Before, Shell, Tell},
     things::{self, Thing},
@@ -38,10 +40,14 @@ const LINES_A_STEP: f32 = 3.0;
 pub struct Manner {
     pub cursor: CursorShape,
     pub lines_kept: usize,
+    pub cursor_blinks: bool,
+    pub around: u32,
+    pub right_click: TerminalRightClick,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Wanted {
+    Paste,
     PastePrimary,
     CopyAsPrimary(String),
     Menu,
@@ -68,6 +74,7 @@ pub struct Pane {
     state: State,
     screen: Screen,
     fit: Option<GridFit>,
+    last_fit: Option<GridFit>,
     is_touched: bool,
     has_the_keys: bool,
     is_told_of_the_mouse: bool,
@@ -76,12 +83,25 @@ pub struct Pane {
     holding: Option<Holding>,
     unscrolled: (f32, f32),
     told_at: Option<(Position, u32, u32)>,
+    manner: Option<Manner>,
+    blinking: Option<Blinking>,
+    is_out: bool,
     pointer: Option<NamedPointer>,
     reaching: reaching::Reaching,
     written_before: Option<PathBuf>,
 }
 
 impl Manner {
+    pub fn settings_for(&self, fit: GridFit) -> Settings {
+        Settings {
+            size: size_of(fit),
+            cell: cell_of(fit),
+            scrollback_lines: self.lines_kept,
+            cursor: self.cursor,
+            cursor_blinks: self.cursor_blinks,
+        }
+    }
+
     pub fn of(terminal: &config::Terminal) -> Self {
         Self {
             cursor: match terminal.cursor {
@@ -90,6 +110,9 @@ impl Manner {
                 TerminalCursor::Underline => CursorShape::Underline,
             },
             lines_kept: terminal.lines_kept() as usize,
+            cursor_blinks: terminal.cursor_blinks,
+            around: terminal.padded(),
+            right_click: terminal.right_click,
         }
     }
 }
@@ -97,6 +120,15 @@ impl Manner {
 impl Pane {
     pub fn starting(id: PaneId, start: Start, dress: &Dress) -> Self {
         Self::of(id, State::Awaits(start), dress)
+    }
+
+    pub const fn had(mut self, fit: Option<GridFit>) -> Self {
+        self.last_fit = fit;
+        self
+    }
+
+    pub fn fit(&self) -> Option<GridFit> {
+        self.fit.or(self.last_fit)
     }
 
     pub fn restored(id: PaneId, start: Start, dress: &Dress, written: Option<PathBuf>) -> Self {
@@ -123,6 +155,7 @@ impl Pane {
             state,
             screen: Screen::new(dress),
             fit: None,
+            last_fit: None,
             is_touched: true,
             has_the_keys: false,
             is_told_of_the_mouse: false,
@@ -131,6 +164,9 @@ impl Pane {
             holding: None,
             unscrolled: (0.0, 0.0),
             told_at: None,
+            manner: None,
+            blinking: None,
+            is_out: false,
             pointer: None,
             reaching: reaching::Reaching::default(),
             written_before: None,
@@ -142,10 +178,6 @@ impl Pane {
             State::Runs(shell) => Some(shell),
             State::Awaits(_) | State::Failed(_) => None,
         }
-    }
-
-    pub const fn fit(&self) -> Option<GridFit> {
-        self.fit
     }
 
     pub fn failure(&self) -> Option<&str> {
@@ -190,6 +222,40 @@ impl Pane {
     }
 
     pub fn catches_up(&mut self, dress: &Dress) -> bool {
+        let now = Instant::now();
+        let cursor = self.screen.view.cursor;
+        let has_looked = self.looks(dress);
+
+        if has_looked && self.screen.view.cursor != cursor || self.blinking.is_none() {
+            self.blinking = Some(Blinking::since(now));
+        }
+
+        let is_out = self
+            .blinking_cursor()
+            .is_some_and(|blinking| blinking.is_out_at(now));
+        let turns = is_out != std::mem::replace(&mut self.is_out, is_out);
+
+        if turns || has_looked && is_out {
+            self.screen
+                .lights_the_cursor(!is_out, dress, self.has_the_keys);
+        }
+
+        has_looked || turns
+    }
+
+    pub fn catches_up_at(&self, now: Instant) -> Option<Instant> {
+        self.blinking_cursor()?.turns_at(now)
+    }
+
+    fn blinking_cursor(&self) -> Option<Blinking> {
+        let blinks = self.has_the_keys
+            && self.manner.is_some_and(|manner| manner.cursor_blinks)
+            && self.screen.view.cursor.is_some_and(|cursor| cursor.blinks);
+
+        self.blinking.filter(|_| blinks)
+    }
+
+    fn looks(&mut self, dress: &Dress) -> bool {
         if !std::mem::take(&mut self.is_touched) {
             return false;
         }
@@ -218,17 +284,13 @@ impl Pane {
         true
     }
 
-    pub fn fits(
-        &mut self,
-        fit: GridFit,
-        (dress, usual_shell): (&Dress, Option<&Path>),
-        manner: Manner,
-        tell: Tell,
-    ) {
+    pub fn fits(&mut self, fit: GridFit, dress: &Dress, terminal: &config::Terminal, tell: Tell) {
+        let manner = Manner::of(terminal);
         let size = size_of(fit);
         let cell = cell_of(fit);
 
         self.fit = Some(fit);
+        self.manner = Some(manner);
         self.is_touched = true;
 
         match &self.state {
@@ -236,30 +298,30 @@ impl Pane {
             State::Failed(_) => {}
 
             State::Awaits(start) => {
-                let settings = Settings {
-                    size,
-                    cell,
-                    scrollback_lines: manner.lines_kept,
-                    cursor: manner.cursor,
-                    cursor_blinks: false,
-                };
+                let settings = manner.settings_for(fit);
 
                 let before = Before {
                     written: self
                         .written_before
                         .take()
-                        .and_then(|written| fs::read_to_string(written).ok())
+                        .map(written_in)
                         .unwrap_or_default(),
                     is_a_command: !start.command.is_empty(),
                 };
 
-                self.state = started((before, start, usual_shell), settings, dress, tell);
+                self.state = started(
+                    (before, start),
+                    terminal.shell.as_deref(),
+                    (settings, dress),
+                    tell,
+                );
             }
         }
     }
 
     pub fn is_dressed(&mut self, dress: &Dress, manner: Manner, was: Option<Manner>) {
         self.is_touched = true;
+        self.manner = Some(manner);
 
         let Some(shell) = self.shell() else {
             return;
@@ -273,8 +335,11 @@ impl Pane {
 
         let mut terminal = shell.terminal();
 
-        if was.is_none_or(|was| was.cursor != manner.cursor) {
-            terminal.use_cursor(manner.cursor, false);
+        let is_same_cursor =
+            |was: Manner| (was.cursor, was.cursor_blinks) == (manner.cursor, manner.cursor_blinks);
+
+        if !was.is_some_and(is_same_cursor) {
+            terminal.use_cursor(manner.cursor, manner.cursor_blinks);
         }
 
         if was.is_none_or(|was| was.lines_kept != manner.lines_kept) {
@@ -429,6 +494,12 @@ impl Pane {
         self.shell()?.terminal().selected_text()
     }
 
+    fn right_click(&self) -> TerminalRightClick {
+        self.manner
+            .map(|manner| manner.right_click)
+            .unwrap_or_default()
+    }
+
     fn tells_programs(&self, held: Modifiers) -> bool {
         self.is_told_of_the_mouse && !held.has(Modifiers::SHIFT)
     }
@@ -478,7 +549,26 @@ impl Pane {
             }
 
             PointerButton::Middle => Some(Wanted::PastePrimary),
-            PointerButton::Right => Some(Wanted::Menu),
+            PointerButton::Right => match self.right_click() {
+                TerminalRightClick::Menu => Some(Wanted::Menu),
+                TerminalRightClick::Paste => Some(Wanted::Paste),
+
+                TerminalRightClick::Extend => {
+                    let mut terminal = shell.terminal();
+
+                    let point = point_in(&terminal, at);
+
+                    if terminal.has_selection() {
+                        terminal.select_to(point);
+                    } else {
+                        terminal.select(By::Letter, point);
+                    }
+
+                    self.holding = Some(Holding::Selecting);
+                    self.is_touched = true;
+                    None
+                }
+            },
             PointerButton::Back | PointerButton::Forward => None,
         }
     }
@@ -664,8 +754,14 @@ impl Pane {
                 key: format!("{:?}", self.id),
                 name,
                 takes_the_keys: true,
-                takes_the_pointer: self.is_told_of_the_mouse,
+                takes_the_pointer: self.is_told_of_the_mouse
+                    || self.right_click() != TerminalRightClick::Menu,
                 follows_the_pointer: true,
+                glides: !self.is_told_of_the_mouse,
+                around: self
+                    .manner
+                    .map_or(config::Terminal::USUAL_PADDING, |manner| manner.around)
+                    as f32,
                 pointer: self
                     .pointer_over_a_link()
                     .or(self.pointer)
@@ -701,20 +797,38 @@ impl Drop for Pane {
     }
 }
 
-fn started(
-    (before, start, usual_shell): (Before, &Start, Option<&Path>),
-    settings: Settings,
-    dress: &Dress,
-    tell: Tell,
-) -> State {
-    let (program, folder) = program_of(start, usual_shell);
+pub fn written_in(path: PathBuf) -> String {
+    fs::read_to_string(path).unwrap_or_default()
+}
 
-    match Shell::start_after(
+pub fn shell_for(
+    (before, start): (Before, &Start),
+    shell: Option<&str>,
+    (settings, colours): (Settings, Colours),
+    tell: Tell,
+) -> vde_pty::Result<Arc<Shell>> {
+    let (program, folder) = program_of(start, shell);
+
+    Shell::start_after(
         before,
         &program,
         (folder.as_deref(), start.environment.as_deref()),
         settings,
-        dress.colours.clone(),
+        colours,
+        tell,
+    )
+}
+
+fn started(
+    (before, start): (Before, &Start),
+    shell: Option<&str>,
+    (settings, dress): (Settings, &Dress),
+    tell: Tell,
+) -> State {
+    match shell_for(
+        (before, start),
+        shell,
+        (settings, dress.colours.clone()),
         tell,
     ) {
         Ok(shell) => State::Runs(shell),
@@ -731,7 +845,7 @@ fn started(
     }
 }
 
-fn program_of(start: &Start, usual_shell: Option<&Path>) -> (Program, Option<PathBuf>) {
+fn program_of(start: &Start, shell: Option<&str>) -> (Program, Option<PathBuf>) {
     let folder = start
         .folder
         .clone()
@@ -748,11 +862,17 @@ fn program_of(start: &Start, usual_shell: Option<&Path>) -> (Program, Option<Pat
     }
 
     let environment = start.environment.as_deref();
-    let shell = match usual_shell {
-        Some(shell) => Program::shell(shell.to_path_buf()),
-        None if cfg!(test) => Program::shell(PathBuf::from("/bin/cat")),
-        None => Program::shell_of_this_person(environment),
+    let usual = || {
+        if cfg!(test) {
+            Program::shell(PathBuf::from("/bin/cat"))
+        } else {
+            Program::shell_of_this_person(environment)
+        }
     };
+    let shell = shell
+        .map(PathBuf::from)
+        .filter(|shell| shell.is_file())
+        .map_or_else(usual, Program::shell);
 
     let marked = state_file("terminal-shells").map(|scripts| {
         shell

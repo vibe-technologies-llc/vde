@@ -106,6 +106,15 @@ impl Stored {
 }
 
 impl Laid {
+    pub const NOTHING: Self = Self {
+        area: [0.0; 4],
+        colour: [0.0; 4],
+        across_and_down: [[0.0; 2]; 2],
+        origin: [0.0; 2],
+        corner: 0.0,
+        round: 0.0,
+    };
+
     pub const fn within(self, round: usize) -> Self {
         Self {
             round: round as f32,

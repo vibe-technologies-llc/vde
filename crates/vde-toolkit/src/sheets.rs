@@ -1,15 +1,18 @@
-use std::os::fd::OwnedFd;
+use std::os::fd::{AsFd, OwnedFd};
 
 use vde_color::Display;
 use vde_core::{DmaBuf, Rect, Size};
-use vde_render::{Canvas, Depth, Half, Onto, Renderer, Scene};
+use vde_render::{Canvas, Depth, Half, Onto, Renderer, Scene, is_drawn_once};
 use vde_wayland::{Brightness, Buffer, LINEAR_LIGHT, Window};
 
 use crate::error::{Error, Result};
 
+const HEEDS_NO_FENCE_OF_A_MEMORY: &str = "NVIDIA";
+
 struct Sheet {
     half: Half,
     is_free: bool,
+    memory: OwnedFd,
     buffer: Buffer,
 }
 
@@ -24,6 +27,7 @@ pub struct Sheets {
     pub asked: Asked,
     sheets: [Sheet; 2],
     canvas: Canvas,
+    is_handed_over_undrawn: bool,
 }
 
 impl Sheets {
@@ -86,6 +90,7 @@ impl Sheets {
             Ok::<_, Error>(Sheet {
                 half,
                 is_free: true,
+                memory: drawn.memory,
                 buffer: match asked {
                     Asked::InLight(light) => buffer.in_linear_light(light),
                     Asked::Plain => buffer,
@@ -98,6 +103,7 @@ impl Sheets {
             asked,
             sheets: [sheet(Half::First)?, sheet(Half::Second)?],
             canvas,
+            is_handed_over_undrawn: renderer.adapter().driver != HEEDS_NO_FENCE_OF_A_MEMORY,
         })
     }
 
@@ -115,8 +121,15 @@ impl Sheets {
         };
         let done = self.canvas.draw(scene, self.sheets[at].half)?;
 
-        self.sheets[at].is_free = false;
-        Ok(Some((at, done)))
+        let sheet = &mut self.sheets[at];
+
+        sheet.is_free = false;
+
+        let left = done.filter(|done| {
+            !self.is_handed_over_undrawn || !is_drawn_once(sheet.memory.as_fd(), done)
+        });
+
+        Ok(Some((at, left)))
     }
 
     pub fn changed(&self) -> &[Rect] {

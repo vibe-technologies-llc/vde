@@ -811,6 +811,19 @@ impl Mapped {
         }
     }
 
+    pub fn write_at<T: Copy>(&mut self, first: usize, values: &[T]) {
+        let skipped = first * size_of::<T>();
+
+        assert!(skipped + size_of_val(values) <= self.length);
+
+        unsafe {
+            self.at
+                .add(skipped)
+                .cast::<T>()
+                .copy_from_nonoverlapping(NonNull::from(values).cast(), values.len());
+        }
+    }
+
     pub fn bytes_mut(&mut self) -> &mut [u8] {
         unsafe { slice::from_raw_parts_mut(self.at.as_ptr(), self.length) }
     }

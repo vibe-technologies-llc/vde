@@ -47,6 +47,7 @@ pub struct Screen {
     pictures: HashMap<u64, Picture>,
     dressed_in: Option<Dress>,
     labels: Vec<Label>,
+    first_line: u64,
 }
 
 pub struct Showing<M> {
@@ -55,6 +56,8 @@ pub struct Showing<M> {
     pub takes_the_keys: bool,
     pub takes_the_pointer: bool,
     pub follows_the_pointer: bool,
+    pub glides: bool,
+    pub around: f32,
     pub pointer: &'static str,
     pub said: Turned<M, GridSaid>,
     pub menu: Option<Menus<M>>,
@@ -85,6 +88,7 @@ impl Screen {
             pictures: HashMap::new(),
             dressed_in: None,
             labels: Vec::new(),
+            first_line: 0,
         }
     }
 
@@ -105,6 +109,7 @@ impl Screen {
             dress,
         };
         let before = &self.cells.rows;
+        let moved = self.view.first_line.wrapping_sub(self.first_line) as usize;
 
         let rows = (self.view.first_line..)
             .zip(&self.view.rows)
@@ -114,7 +119,14 @@ impl Screen {
                     .get(place)
                     .filter(|_| !seen.has_changed && !is_dressed_anew)
                     .map_or_else(
-                        || Arc::new(self.labelled(inking.row(seen), line, dress)),
+                        || {
+                            let row = self.labelled(inking.row(seen), line, dress);
+
+                            before
+                                .get(place.wrapping_add(moved))
+                                .filter(|known| ***known == row)
+                                .map_or_else(|| Arc::new(row), Arc::clone)
+                        },
                         Arc::clone,
                     )
             })
@@ -122,6 +134,7 @@ impl Screen {
 
         let cursor = inking.cursor(has_the_keys);
 
+        self.first_line = self.view.first_line;
         self.pictures.retain(|serial, _| {
             self.view
                 .pictures
@@ -160,6 +173,16 @@ impl Screen {
         )
     }
 
+    pub fn lights_the_cursor(&mut self, is_lit: bool, dress: &Dress, has_the_keys: bool) {
+        let inking = Inking {
+            view: &self.view,
+            dress,
+        };
+        let cursor = is_lit.then(|| inking.cursor(has_the_keys)).flatten();
+
+        Rc::make_mut(&mut self.cells).cursor = cursor;
+    }
+
     #[cfg(test)]
     pub fn cells(&self) -> &Rc<Cells> {
         &self.cells
@@ -170,15 +193,13 @@ impl Screen {
     }
 
     pub fn grid<M>(&self, showing: Showing<M>) -> Grid<M> {
-        const AROUND: f32 = 8.0;
-
         Grid {
             key: showing.key,
             name: showing.name,
             place: self.place.clone(),
             cells: Rc::clone(&self.cells),
             ground: self.ground(),
-            around: AROUND,
+            around: showing.around,
             tall: None,
             scroll: GridScroll {
                 above: self.view.lines_above,
@@ -187,6 +208,7 @@ impl Screen {
             takes_the_keys: showing.takes_the_keys,
             takes_the_pointer: showing.takes_the_pointer,
             follows_the_pointer: showing.follows_the_pointer,
+            glides: showing.glides && !self.view.is_alternate,
             pointer: showing.pointer,
             said: showing.said,
             menu: showing.menu,

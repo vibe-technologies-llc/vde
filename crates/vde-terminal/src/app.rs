@@ -8,7 +8,7 @@ mod reaching;
 mod tests;
 mod watching;
 
-use std::{collections::HashMap, path::Path, sync::Arc, thread};
+use std::{collections::HashMap, sync::Arc, thread, time::Instant};
 
 use vde_core::{Chord, Key, Modifiers, Picture, Size};
 use vde_programs::{Dress as IconDress, own_icons};
@@ -39,6 +39,7 @@ use crate::{
     asked::Start,
     asking::{Lodging, Rooms},
     cells::Dress,
+    early::{Early, LastFit},
     errand::{Awaited, Told},
     keybinds,
     outside::Outside,
@@ -97,6 +98,8 @@ pub struct Terminals {
     arriving: Option<Moved>,
     pulled: Option<Pulled>,
     keeping: Option<Keeping>,
+    early: Vec<(PaneId, Early)>,
+    last_fit: LastFit,
     has_the_keys: bool,
     icon: Option<Picture>,
     big_icon: Option<Picture>,
@@ -138,6 +141,8 @@ impl Terminals {
             arriving: None,
             pulled: None,
             keeping: None,
+            early: Vec::new(),
+            last_fit: LastFit::default(),
             has_the_keys: false,
             icon: None,
             big_icon: None,
@@ -148,6 +153,47 @@ impl Terminals {
         Self {
             watch: Watch::told_to(outside),
             ..self
+        }
+    }
+
+    pub fn remembering_its_size(self) -> Self {
+        Self {
+            last_fit: LastFit::kept(),
+            ..self
+        }
+    }
+
+    pub fn with(mut self, early: Option<Early>) -> Self {
+        let id = self.tabs.focused().focused();
+
+        if let Some(early) = early {
+            let pane = Pane::arriving(id, Arc::clone(&early.shell), &self.dress);
+
+            self.panes.insert(id, pane);
+            self.early.push((id, early));
+        }
+
+        self
+    }
+
+    fn hears_who_came_early(&mut self) {
+        for (id, Early { shell, news }) in std::mem::take(&mut self.early) {
+            shell.tells(self.tell_of(id));
+
+            let has_ended = shell.has_ended();
+            let Some(post) = &self.post else {
+                continue;
+            };
+
+            for news in news.try_iter().filter(|news| *news != News::Ended) {
+                post.send(Message::News(id, news));
+            }
+
+            post.send(Message::News(id, News::Touched));
+
+            if has_ended {
+                post.send(Message::News(id, News::Ended));
+            }
         }
     }
 
@@ -210,6 +256,10 @@ impl Terminals {
         }
     }
 
+    fn asks_before_closing(&self) -> bool {
+        self.own.now().terminal.asks_before_closing
+    }
+
     fn running_in(&self, tab: &Tab) -> Vec<String> {
         tab.panes()
             .iter()
@@ -224,7 +274,7 @@ impl Terminals {
             .map(|tab| self.running_in(tab))
             .unwrap_or_default();
 
-        if running.is_empty() {
+        if running.is_empty() || !self.asks_before_closing() {
             self.closes_for_sure(tab, desk);
             return;
         }
@@ -343,8 +393,17 @@ impl Terminals {
 
     fn do_what_is_wanted(&mut self, pane: PaneId, wanted: Wanted, desk: &mut Desk<Message>) {
         match wanted {
+            Wanted::Paste => desk.paste(),
             Wanted::PastePrimary => desk.paste_the_primary(),
-            Wanted::CopyAsPrimary(text) => desk.copy_as_primary(text),
+
+            Wanted::CopyAsPrimary(text) => {
+                if self.own.now().terminal.copies_on_select {
+                    desk.copy(text.clone());
+                }
+
+                desk.copy_as_primary(text);
+            }
+
             Wanted::Larger(steps) => self.zooms(steps, desk),
             Wanted::Seek(wanted) => self.seeks(pane, wanted, desk),
             Wanted::Open(thing) => self.opens_a_thing(thing, desk),
@@ -424,10 +483,13 @@ impl Terminals {
         match message {
             Message::Grid(id, GridSaid::Fits(fit)) => {
                 let tell = self.tell_of(id);
-                let usual_shell = self.own.now().terminal.shell.as_deref().map(Path::new);
+
+                if !self.is_split() {
+                    self.last_fit.is_now(fit);
+                }
 
                 if let Some(pane) = self.panes.get_mut(&id) {
-                    pane.fits(fit, (&self.dress, usual_shell), self.manner, tell);
+                    pane.fits(fit, &self.dress, &self.own.now().terminal, tell);
                 }
 
                 self.searches_what_is_new(id);
@@ -601,6 +663,7 @@ impl App for Terminals {
 
         self.post = Some(desk.post());
         self.moves_in(desk);
+        self.hears_who_came_early();
         thread::spawn(move || {
             let settings = Settings::load().unwrap_or_default();
             let dress = IconDress {
@@ -646,6 +709,12 @@ impl App for Terminals {
         }
 
         has_changed
+    }
+
+    fn catches_up_at(&self) -> Option<Instant> {
+        let pane = self.focused().filter(|_| !self.own.is_in_front())?;
+
+        pane.catches_up_at(Instant::now())
     }
 
     fn view(&self) -> Element<Message> {
@@ -711,7 +780,7 @@ impl App for Terminals {
             .flat_map(|tab| self.running_in(tab))
             .collect();
 
-        if running.is_empty() {
+        if running.is_empty() || !self.asks_before_closing() {
             self.handle(Message::LeaveForSure, desk);
             return;
         }
@@ -860,9 +929,11 @@ fn still_running(running: &[String]) -> String {
 
 fn dress_of(settings: &Settings) -> Dress {
     const WHOLE: f32 = 100.0;
+    const BOLDER_BY: u32 = 300;
 
     let text = settings.text_of("vde-terminal");
     let zoom = settings.terminal.zoomed() as f32 / WHOLE;
+    let weight = settings.terminal.weighed();
 
     Dress {
         colours: colours_for(settings),
@@ -870,13 +941,13 @@ fn dress_of(settings: &Settings) -> Dress {
         lettered: Lettered {
             family: Arc::from(text.fixed_font.unwrap_or_default()),
             points: POINTS_OF_A_CELL * zoom,
-            weight: 400,
-            bold_weight: 700,
+            weight: weight as u16,
+            bold_weight: (weight + BOLDER_BY).min(config::Terminal::HEAVIEST) as u16,
             bold: None,
             features: Arc::default(),
             letter_spacing: 0.0,
             line_spacing: 0.0,
-            joins: false,
+            joins: settings.terminal.ligatures,
         },
     }
 }

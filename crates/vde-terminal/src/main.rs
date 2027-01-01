@@ -2,9 +2,11 @@ mod app;
 mod asked;
 mod asking;
 mod before;
+mod blinking;
 #[cfg(test)]
 mod cell_pictures;
 mod cells;
+mod early;
 mod errand;
 mod error;
 mod flood;
@@ -21,6 +23,7 @@ mod pictures;
 mod schemes;
 mod searching;
 mod shell;
+mod shells;
 mod things;
 mod view;
 mod waiting;
@@ -40,6 +43,7 @@ use crate::{
     app::{AGAIN, Terminals},
     asked::{Asked, HELP, Start, TOKEN},
     asking::Rooms,
+    early::ComesEarly,
     errand::{Asker, Awaited, Does, Errand},
     error::{Error, Result},
     keeper::{Keeper, Places},
@@ -147,6 +151,13 @@ fn runs(
     before::takes_over_what_was_set_in_vibeterm();
 
     let keeper = alone.as_ref().and_then(|_| kept_in(Places::usual()?));
+    let early = ComesEarly::starting(
+        &start,
+        keeper
+            .as_ref()
+            .filter(|_| asks_for_nothing)
+            .and_then(|keeper| keeper.waits_first()),
+    );
 
     let rooms = Arc::<Rooms>::default();
     let place = asking::place().filter(|_| alone.is_some());
@@ -173,7 +184,8 @@ fn runs(
         Arrival::Asked(said) => {
             let ticket = Start::heard(&said).ticket;
 
-            Terminals::asked(&said, keeper.as_ref())
+            Terminals::asked(&said, keeper.as_ref(), early.taken())
+                .remembering_its_size()
                 .telling(Session::default())
                 .lodged_in(&rooms, ticket)
         }

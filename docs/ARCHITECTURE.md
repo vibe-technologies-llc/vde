@@ -1866,6 +1866,9 @@ Where a plane does not say how large it is, or the card asks for more than paddi
 imported as large as the card asks, since Vulkan allows no less for a picture's own memory, and ANV refuses a file shorter than that by itself.
 On a Radeon RX 9070 XT no picture that GBM made in a named layout (1566) and no plane of VA-API's (464), from 1x1 to 8K, was short by a byte.
 
+**A window of ours is handed over before it is drawn.** The fence of its frame is put into the memory of its sheet (`is_drawn_once` of `vde-vk`),
+which a compositor waits for, ours as KWin. Where the kernel does not take it, and with NVIDIA's own driver, the window waits for the card itself.
+
 **No frame waits for a program.** A commit is taken on once its picture is drawn, which the kernel tells by a
 timeline of the program's or by the memory itself. Until then the window shows what it showed, and later commits
 wait behind it. A window waits for the parts that were committed before it. A fence is waited for no longer once it is
@@ -1978,6 +1981,8 @@ Its look is vibeterm's, and its parts can be taken one by one.
 - **`Element::Grid` is a screen of letters in cells**, as a terminal has. The application hands over `Cells` of `vde-render`: rows behind an
   `Arc`, the cursor, and pictures with their places. A row that has not changed is the same `Arc`, and that is all the damage there is to
   tell: what was worked out for a row is kept by its pointer for as long as the `CellPlace` of the grid lives, which the application owns.
+  A letter in it is a number (`Marks`), and where that letter lies on the sheet is looked up once for the grid, not once for each row. A row reaches
+  the painter as one piece (`Letters` of `vde-vk`): one that is where it was is neither compared letter by letter nor sent to the card again.
   Box, block, Braille and Powerline signs are drawn to the edges of their cells (`cells/signs.rs`), so that they meet whatever the font. A
   grid takes every key but the application's own shortcuts, with its release, and says what happens in letters (`GridSaid`): how many fit, a
   key, a paste, the pointer, the wheel and the bar.
@@ -2162,9 +2167,15 @@ up which are still there, their icons and their dates for the start screen and "
 - **The window is woken once for all that came since it last looked** (`awaits_a_look`), and looks when a frame is due. `View` of `vde-vt` says
   which rows changed since then, and only those become new `CellRow`s (`cells.rs`), which is where colours are settled: inverse, dim,
   chosen, and a letter that could not be read on the ground of the selection.
+- **The person's own shell is started before the window is there** (`early.rs`), in the size it had last, while the card is still being opened. So is
+  that of every pane of a window that comes back, as far as it will be seen; one in a tab behind, or hidden by one that fills the tab, waits until it is
+  turned to. A command asked for with `-e` waits for its real size, as it may ask for it only once.
 - **A screen a program is in the middle of writing is not shown** until it says that it is done, or 150 ms are over. The reading thread keeps
   that time by how long it waits for more, so no timer runs.
-- **Nothing runs while nothing happens.** The cursor does not blink, also where a program asks for it.
+- **Nothing runs while nothing happens.** The cursor blinks only where the settings ask for it (`blinking.rs`), and stays lit for good after 10 s without a
+  change, so that nothing is woken by it any more. `App::catches_up_at` says when the next turn is due.
+- **The wheel glides and a flick coasts by the toolkit**, along the same curve as on every page, and arrive as smooth steps. Where a program counts
+  the steps of the wheel, or on the second screen, a notch stays one step (`Grid::glides`).
 - **A `Pane` is one program in one grid** and knows nothing of tabs. `Terminals` holds panes by the `PaneId` that `Tab` of `vde-widgets` has. What a shell has to say goes through `News`.
 - **Several panes in a tab are nested `Element::Halves`** (`paned.rs`), shaped as the `Split` of the tab. Each grid is drawn and changed for itself, and
   one that is not shown is neither looked at nor set. Among several grids the one that `takes_the_keys` has them: the toolkit says `GridSaid::Entered` where a

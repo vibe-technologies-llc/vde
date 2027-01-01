@@ -10,6 +10,7 @@ use vde_toolkit::widgets::Side;
 use super::*;
 use crate::{
     app::{AGAIN, Paning},
+    early::ThoseEarly,
     keeper::{Keeper, Places},
     kept,
 };
@@ -62,7 +63,11 @@ fn asked(keeper: &Arc<Keeper>, folder: &Path) -> Window {
     };
 
     Offscreen::of(
-        Terminals::asked(&format!("{AGAIN}{}", start.said()), Some(keeper)),
+        Terminals::asked(
+            &format!("{AGAIN}{}", start.said()),
+            Some(keeper),
+            ThoseEarly::default(),
+        ),
         &Settings::default(),
         Measure::like(1.0, 8.0, 17.0),
     )
@@ -129,6 +134,62 @@ fn a_window_comes_back_with_its_tabs_panes_folders_and_text() {
 }
 
 #[test]
+fn panes_in_front_start_before_there_is_a_window_and_those_behind_wait() {
+    let folder = Folder::new();
+
+    {
+        let keeper = folder.keeper();
+        let mut window = asked(&keeper, &folder.0);
+
+        writes(&mut window, "mauve");
+        window.says(Message::Panes(Paning::Split(Side::Below)));
+        writes(&mut window, "teal");
+        window.says(Message::NewTab);
+        writes(&mut window, "ochre");
+        window.says(Message::PreviousTab);
+        window.says(Message::LeaveForSure);
+    }
+
+    let text = |folder: &Folder| fs::read_to_string(folder.places().windows).unwrap();
+    let sizes = |text: &str| -> Vec<_> {
+        let windows = kept::understood(text).unwrap();
+
+        windows[0].leaves().iter().map(|leaf| leaf.fit).collect()
+    };
+
+    let before = sizes(&text(&folder));
+
+    assert_eq!(before.len(), 3);
+    assert!(before.iter().all(Option::is_some));
+
+    let keeper = folder.keeper();
+    let terminals = Terminals::asked(AGAIN, Some(&keeper), ThoseEarly::default());
+    let tabs = terminals.tabs.open();
+
+    let runs = |tab: usize| -> Vec<bool> {
+        let panes = tabs[tab].panes().iter();
+
+        panes
+            .map(|place| terminals.panes[&place.id].shell().is_some())
+            .collect()
+    };
+
+    assert_eq!(runs(0), [true, true]);
+    assert_eq!(runs(1), [false]);
+
+    let mut window: Window = Offscreen::of(
+        terminals,
+        &Settings::default(),
+        Measure::like(1.0, 8.0, 17.0),
+    );
+
+    shows(&mut window, "teal");
+    window.says(Message::LeaveForSure);
+
+    assert_eq!(sizes(&text(&folder)), before);
+}
+
+#[test]
 fn what_was_kept_survives_a_crash_and_a_window_that_was_asked_for_something() {
     let folder = Folder::new();
 
@@ -144,7 +205,11 @@ fn what_was_kept_survives_a_crash_and_a_window_that_was_asked_for_something() {
     {
         let keeper = folder.keeper();
         let window: Window = Offscreen::of(
-            Terminals::asked(&running("read word").said(), Some(&keeper)),
+            Terminals::asked(
+                &running("read word").said(),
+                Some(&keeper),
+                ThoseEarly::default(),
+            ),
             &Settings::default(),
             Measure::like(1.0, 8.0, 17.0),
         );
@@ -218,6 +283,7 @@ fn a_program_that_was_asked_for_is_not_started_again() {
         Terminals::asked(
             &running("echo --password=x; read word").said(),
             Some(&keeper),
+            ThoseEarly::default(),
         ),
         &Settings::default(),
         Measure::like(1.0, 8.0, 17.0),
@@ -246,7 +312,11 @@ fn several_windows_wait_in_one_file() {
     assert_eq!(kept::understood(&text).unwrap().len(), 2);
 
     let mut another: Window = Offscreen::of(
-        Terminals::asked(&format!("kept {text}"), Some(&folder.keeper())),
+        Terminals::asked(
+            &format!("kept {text}"),
+            Some(&folder.keeper()),
+            ThoseEarly::default(),
+        ),
         &Settings::default(),
         Measure::like(1.0, 8.0, 17.0),
     );

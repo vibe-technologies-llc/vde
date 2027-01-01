@@ -216,6 +216,12 @@ impl<A: App> Face<A> {
         self.over.is_none() && self.cells_below().is_some()
     }
 
+    pub(super) fn glides_over_the_cells(&self) -> bool {
+        self.cells_below()
+            .and_then(|who| self.grid_of(who))
+            .is_some_and(|grid| grid.glides)
+    }
+
     pub(super) fn tell_the_cells_of_the_pointer(&mut self, now: Instant) {
         let below = self.cells_below().filter(|_| self.over.is_none());
         let before = self.pointed_cells;
@@ -268,6 +274,10 @@ impl<A: App> Face<A> {
     }
 
     pub(super) fn tell_the_grids_how_they_fit(&mut self, now: Instant) {
+        if self.awaits_its_size {
+            return;
+        }
+
         let fits: Vec<_> = self
             .page
             .grids
@@ -297,7 +307,11 @@ impl<A: App> Face<A> {
 
 #[cfg(test)]
 mod tests {
-    use std::{rc::Rc, sync::Arc, time::Instant};
+    use std::{
+        rc::Rc,
+        sync::Arc,
+        time::{Duration, Instant},
+    };
 
     use vde_config::Settings;
     use vde_core::{Chord, Key, KeyEvent, Modifiers, Rgb, Stroke};
@@ -319,6 +333,7 @@ mod tests {
         kept: f32,
         takes_the_pointer: bool,
         follows_the_pointer: bool,
+        glides: bool,
         said: Vec<GridSaid>,
         searched: usize,
     }
@@ -352,6 +367,7 @@ mod tests {
                 takes_the_keys: true,
                 takes_the_pointer: self.takes_the_pointer,
                 follows_the_pointer: self.follows_the_pointer,
+                glides: self.glides,
                 pointer: "text",
                 said: Rc::new(Message::Said),
                 menu: Some(Rc::new(|| {
@@ -419,6 +435,7 @@ mod tests {
             kept: 0.0,
             takes_the_pointer: false,
             follows_the_pointer: false,
+            glides: true,
             said: Vec::new(),
             searched: 0,
         };
@@ -496,6 +513,28 @@ mod tests {
 
         assert!(face.has_news());
         assert_eq!(face.cells[0].cells.cursor, None);
+    }
+
+    #[test]
+    fn a_grid_says_nothing_of_its_size_before_its_window_has_one() {
+        let mut face = face_of(|_| {});
+        let says_how_it_fits = |face: &mut Face<Screen>| {
+            face.is_stale = true;
+
+            heard(face)
+                .iter()
+                .any(|said| matches!(said, GridSaid::Fits(_)))
+        };
+
+        heard(&mut face);
+        face.fits_told.clear();
+        face.awaits_its_size = true;
+
+        assert!(!says_how_it_fits(&mut face));
+
+        face.awaits_its_size = false;
+
+        assert!(says_how_it_fits(&mut face));
     }
 
     #[test]
@@ -725,6 +764,128 @@ mod tests {
         press(&mut face, PointerButton::Left, 100);
 
         assert_eq!(heard(&mut face), [GridSaid::ScrolledTo(0.0)]);
+    }
+
+    fn wheeled(said: &[GridSaid]) -> Vec<(f32, bool)> {
+        said.iter()
+            .filter_map(|said| match said {
+                GridSaid::Wheeled {
+                    down, is_smooth, ..
+                } => Some((*down, *is_smooth)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn goes_on_for(face: &mut Face<Screen>, from: Instant, frames: u32) -> Vec<(f32, bool)> {
+        const FRAME: Duration = Duration::from_millis(8);
+
+        for passed in 1..=frames {
+            face.go_on(from + passed * FRAME);
+            face.settle(from + passed * FRAME);
+        }
+
+        wheeled(&std::mem::take(&mut face.app.said))
+    }
+
+    const A_NOTCH: Pointed = Pointed::Scrolled {
+        across: 0.0,
+        down: 1.0,
+        is_smooth: false,
+    };
+
+    #[test]
+    fn a_notch_of_the_wheel_glides_as_far_as_it_would_have_gone_at_once() {
+        let mut at_once = face_of(|screen| screen.kept = 200.0);
+
+        point_at(&mut at_once, (4.5, 1.5));
+        heard(&mut at_once);
+        point(&mut at_once, A_NOTCH);
+
+        let whole = wheeled(&heard(&mut at_once))[0].0;
+        let mut face = face_of(|screen| screen.kept = 200.0);
+
+        face.is_still = false;
+        point_at(&mut face, (4.5, 1.5));
+        heard(&mut face);
+        point(&mut face, A_NOTCH);
+
+        let steps = goes_on_for(&mut face, Instant::now(), 90);
+        let went: f32 = steps.iter().map(|(down, _)| down).sum();
+
+        assert!(steps.len() > 4, "{steps:?}");
+        assert!(steps.iter().all(|(_, is_smooth)| *is_smooth));
+        assert!((went - whole).abs() < 0.01, "{went} of {whole}");
+        assert_eq!(goes_on_for(&mut face, Instant::now(), 9), []);
+    }
+
+    #[test]
+    fn a_notch_over_a_program_that_counts_them_is_told_once() {
+        let mut face = face_of(|screen| {
+            screen.kept = 200.0;
+            screen.glides = false;
+        });
+
+        face.is_still = false;
+        point_at(&mut face, (4.5, 1.5));
+        heard(&mut face);
+        point(&mut face, A_NOTCH);
+
+        let steps = goes_on_for(&mut face, Instant::now(), 90);
+
+        assert!(matches!(steps[..], [(_, false)]), "{steps:?}");
+    }
+
+    fn flicked(glides: bool) -> Vec<(f32, bool)> {
+        const BETWEEN: Duration = Duration::from_millis(8);
+        const MOVES: u32 = 10;
+
+        let mut face = face_of(|screen| {
+            screen.kept = 200.0;
+            screen.glides = glides;
+        });
+        let began = Instant::now();
+
+        face.is_still = false;
+        point_at(&mut face, (4.5, 1.5));
+
+        for step in 0..MOVES {
+            let moved = Pointed::Scrolled {
+                across: 0.0,
+                down: 1.0,
+                is_smooth: true,
+            };
+
+            face.point(moved, began + step * BETWEEN);
+        }
+
+        heard(&mut face);
+        face.point(Pointed::Lifted, began + MOVES * BETWEEN);
+        goes_on_for(&mut face, began + MOVES * BETWEEN, 400)
+    }
+
+    #[test]
+    fn a_flick_of_the_touchpad_runs_out_but_not_over_a_program_that_counts_steps() {
+        let steps = flicked(true);
+
+        assert!(steps.len() > 20, "{steps:?}");
+        assert!(steps[0].0 > steps[steps.len() - 1].0);
+        assert!(steps.len() < 399);
+        assert_eq!(flicked(false), []);
+    }
+
+    #[test]
+    fn a_finger_on_the_screen_moves_the_lines_with_it() {
+        let mut face = face_of(|screen| screen.kept = 200.0);
+
+        point_at(&mut face, (4.5, 1.5));
+        heard(&mut face);
+        face.scroll(-34.0, true, Instant::now());
+
+        let steps = wheeled(&heard(&mut face));
+        let tall = face.page.grids[0].cell.1;
+
+        assert_eq!(steps, [(-34.0 / tall, true)]);
     }
 
     #[test]

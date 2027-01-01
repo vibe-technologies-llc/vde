@@ -294,6 +294,7 @@ pub struct Face<A: App> {
     editors: Viewports,
     rows: KeptRows,
     fits_told: HashMap<u64, GridFit>,
+    pub awaits_its_size: bool,
     pointed_cells: Option<u64>,
     pub cells: Vec<PlacedCells>,
     clicked: Option<Clicked>,
@@ -471,6 +472,7 @@ impl<A: App> Face<A> {
             editors: Viewports::new(),
             rows: KeptRows::default(),
             fits_told: HashMap::new(),
+            awaits_its_size: false,
             pointed_cells: None,
             cells: Vec::new(),
             clicked: None,
@@ -791,6 +793,7 @@ impl<A: App> Face<A> {
             self.pulled_due(now),
             self.peeking.due(),
             self.branching.due(),
+            self.app.catches_up_at(),
         ]
         .into_iter()
         .flatten()

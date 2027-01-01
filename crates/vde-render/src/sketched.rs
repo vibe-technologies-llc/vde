@@ -16,7 +16,7 @@ use crate::{
     scene::Sketched,
 };
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Stretch {
     from: (f32, f32),
     by: (f32, f32),
@@ -36,7 +36,7 @@ pub(crate) enum Step<'a> {
     Row(RowAt),
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Ink {
     pub colour: [f32; 4],
     pub behind: f32,
@@ -75,7 +75,7 @@ impl Stretch {
     fn stretches(self, step: &mut Step<'_>) {
         match step {
             Step::Ink(inked) => inked.stretch = self,
-            Step::Row(row) => row.stretch = self,
+            Step::Row(row) => row.lies.stretch = self,
 
             Step::Stroke(Stroke::Quad(quad)) => {
                 let scale = self.by.0.min(self.by.1);
@@ -113,7 +113,7 @@ impl Stretch {
                     .map(|side| side.round() as i32);
             }
 
-            Step::Stroke(Stroke::Within(None) | Stroke::Round(_)) => {}
+            Step::Stroke(Stroke::Within(None) | Stroke::Round(_) | Stroke::Letters { .. }) => {}
         }
     }
 }

@@ -6,7 +6,7 @@ use std::{
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use parking_lot::{Mutex, MutexGuard};
@@ -65,6 +65,7 @@ pub struct Shell {
     tell: Mutex<Tell>,
     deletes_words_as: Option<Program>,
     awaits_a_look: AtomicBool,
+    unfinished_since: Mutex<Option<Instant>>,
     has_ended: AtomicBool,
 }
 
@@ -133,6 +134,7 @@ impl Shell {
                 .filter(|program| program.knows_how_to_delete_words())
                 .cloned(),
             awaits_a_look: AtomicBool::new(false),
+            unfinished_since: Mutex::new(None),
             has_ended: AtomicBool::new(false),
         });
         let read = Arc::clone(&shell);
@@ -414,9 +416,8 @@ impl Shell {
     fn read_a_piece(&self, into: &mut [u8]) -> Option<usize> {
         loop {
             let within = self
-                .terminal
+                .unfinished_since
                 .lock()
-                .synchronized_since()
                 .map(|since| LONGEST_UPDATE.saturating_sub(since.elapsed()))
                 .filter(|left| !left.is_zero());
 
@@ -466,12 +467,14 @@ impl Shell {
 
             let replies = terminal.take_replies();
             let events = terminal.take_events();
-            let is_whole = terminal.synchronized_since().is_none();
+            let unfinished_since = terminal.synchronized_since();
 
             MutexGuard::unlock_fair(terminal);
             self.answer(&replies);
 
-            if is_whole {
+            *self.unfinished_since.lock() = unfinished_since;
+
+            if unfinished_since.is_none() {
                 self.asks_for_a_look();
             }
 
