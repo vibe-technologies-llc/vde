@@ -14,6 +14,10 @@ const CHECKSUM: std::ops::Range<usize> = 148..156;
 const SORT: usize = 156;
 const LINK: std::ops::Range<usize> = 157..257;
 const MAGIC: std::ops::Range<usize> = 257..265;
+const OWNER_NAME: std::ops::Range<usize> = 265..297;
+const GROUP_NAME: std::ops::Range<usize> = 297..329;
+const MAJOR: std::ops::Range<usize> = 329..337;
+const MINOR: std::ops::Range<usize> = 337..345;
 const PREFIX: std::ops::Range<usize> = 345..500;
 const GNU_SPARSE_SLOTS: usize = 386;
 const GNU_HEADER_SLOTS: usize = 4;
@@ -27,6 +31,7 @@ const MOST_SPARSE_BLOCKS: usize = 4_096;
 const MOST_SPARSE_MAP_BYTES: u64 = 3 << 20;
 const POSIX_MAGIC: &[u8; 8] = b"ustar\x0000";
 const LARGEST_IN_DIGITS: u64 = 0o77_777_777_777;
+const LARGEST_IN_FEW_DIGITS: u64 = 0o7_777_777;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TarSort {
@@ -49,6 +54,23 @@ pub(crate) struct Sparse {
     pub extents: Vec<SparseExtent>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Special {
+    pub sort: u8,
+    pub major: u64,
+    pub minor: u64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Kept {
+    pub owner: u64,
+    pub group: u64,
+    pub owner_name: Vec<u8>,
+    pub group_name: Vec<u8>,
+    pub special: Option<Special>,
+    pub records: Vec<(Vec<u8>, Vec<u8>)>,
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct TarEntry {
     pub name: Vec<u8>,
@@ -59,6 +81,7 @@ pub(crate) struct TarEntry {
     pub mode: u32,
     pub changed: i64,
     pub sparse: Option<Sparse>,
+    pub kept: Kept,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -81,6 +104,11 @@ struct Extended {
     link: Option<Vec<u8>>,
     size: Option<u64>,
     changed: Option<i64>,
+    owner: Option<u64>,
+    group: Option<u64>,
+    owner_name: Option<Vec<u8>>,
+    group_name: Option<Vec<u8>>,
+    records: Vec<(Vec<u8>, Vec<u8>)>,
     sparse_name: Option<Vec<u8>>,
     sparse_major: Option<u64>,
     sparse_minor: Option<u64>,
@@ -205,7 +233,18 @@ impl Extended {
                 }
 
                 key if key.starts_with(b"GNU.sparse.") => self.has_sparse_key = true,
-                _ => {}
+
+                b"uid" => {
+                    self.owner = Some(parsed(value).ok_or_else(|| fault(TarFault::BadNumber))?);
+                }
+
+                b"gid" => {
+                    self.group = Some(parsed(value).ok_or_else(|| fault(TarFault::BadNumber))?);
+                }
+
+                b"uname" => self.owner_name = Some(value.to_vec()),
+                b"gname" => self.group_name = Some(value.to_vec()),
+                key => self.records.push((key.to_vec(), value.to_vec())),
             }
 
             records = &records[length..];
@@ -312,6 +351,7 @@ impl<R: Read> TarReader<R> {
             None => signed(&header[CHANGED])?,
         };
         let mode = u32::try_from(number(&header[MODE])? & 0o7777).unwrap_or_default();
+        let (kept, extended) = kept_of(header, extended);
 
         if header[SORT] == b'S' {
             let sparse = self.read_gnu_sparse(header, extended.sparse_size, stored_size)?;
@@ -328,6 +368,7 @@ impl<R: Read> TarReader<R> {
                 mode,
                 changed,
                 sparse: Some(sparse),
+                kept,
             });
         }
 
@@ -343,6 +384,7 @@ impl<R: Read> TarReader<R> {
                 mode,
                 changed,
                 sparse: Some(sparse),
+                kept,
             });
         }
 
@@ -367,6 +409,7 @@ impl<R: Read> TarReader<R> {
             mode,
             changed,
             sparse: None,
+            kept,
         })
     }
 
@@ -593,6 +636,7 @@ impl<W: Write> TarWriter<W> {
             mode: entry.mode,
             changed: entry.changed,
             sparse: None,
+            kept: entry.kept.clone(),
         };
 
         self.begin_with(records, &stand_in)?;
@@ -621,10 +665,43 @@ impl<W: Write> TarWriter<W> {
             record(&mut records, "mtime", entry.changed.to_string().as_bytes());
         }
 
+        let kept = &entry.kept;
+
+        for (key, id) in [("uid", kept.owner), ("gid", kept.group)] {
+            if id > LARGEST_IN_FEW_DIGITS {
+                record(&mut records, key, id.to_string().as_bytes());
+            }
+        }
+
+        for (key, name, field) in [
+            ("uname", &kept.owner_name, OWNER_NAME),
+            ("gname", &kept.group_name, GROUP_NAME),
+        ] {
+            if name.len() > field.len() {
+                record(&mut records, key, name);
+            }
+        }
+
+        for (key, value) in &kept.records {
+            record(&mut records, key, value);
+        }
+
         if !records.is_empty() {
             let size = records.len() as u64;
 
-            self.header(b"PaxHeader", b'x', b"", 0o644, size, 0)?;
+            let plain = TarEntry {
+                name: b"PaxHeader".to_vec(),
+                sort: TarSort::File,
+                link: Vec::new(),
+                size,
+                stored_size: size,
+                mode: 0o644,
+                changed: 0,
+                sparse: None,
+                kept: Kept::default(),
+            };
+
+            self.header(&plain, b'x', size, 0)?;
             self.inner.write_all(&records)?;
             self.pad(size)?;
         }
@@ -633,7 +710,7 @@ impl<W: Write> TarWriter<W> {
             TarSort::Folder => b'5',
             TarSort::Link => b'2',
             TarSort::HardLink => b'1',
-            TarSort::Device => b'3',
+            TarSort::Device => kept.special.map_or(b'3', |special| special.sort),
             TarSort::File => b'0',
         };
         let size = if entry.size > LARGEST_IN_DIGITS {
@@ -642,14 +719,7 @@ impl<W: Write> TarWriter<W> {
             entry.size
         };
 
-        self.header(
-            &entry.name,
-            sort,
-            &entry.link,
-            entry.mode,
-            size,
-            changed.unwrap_or_default(),
-        )
+        self.header(entry, sort, size, changed.unwrap_or_default())
     }
 
     pub(crate) fn pad(&mut self, size: u64) -> io::Result<()> {
@@ -663,23 +733,36 @@ impl<W: Write> TarWriter<W> {
         Ok(self.inner)
     }
 
-    fn header(
-        &mut self,
-        name: &[u8],
-        sort: u8,
-        link: &[u8],
-        mode: u32,
-        size: u64,
-        changed: u64,
-    ) -> io::Result<()> {
+    fn header(&mut self, entry: &TarEntry, sort: u8, size: u64, changed: u64) -> io::Result<()> {
+        let (name, link, kept) = (&entry.name, &entry.link, &entry.kept);
         let mut header = [0; BLOCK];
-        let cut = |text: &[u8]| text.len().min(NAME.len());
+        let cut = |text: &[u8], most: usize| text.len().min(most);
 
-        header[..cut(name)].copy_from_slice(&name[..cut(name)]);
-        header[LINK][..cut(link)].copy_from_slice(&link[..cut(link)]);
-        in_digits(&mut header[MODE], u64::from(mode));
-        in_digits(&mut header[OWNER], 0);
-        in_digits(&mut header[GROUP], 0);
+        header[..cut(name, NAME.len())].copy_from_slice(&name[..cut(name, NAME.len())]);
+        header[LINK][..cut(link, LINK.len())].copy_from_slice(&link[..cut(link, LINK.len())]);
+
+        for (field, named) in [
+            (OWNER_NAME, &kept.owner_name),
+            (GROUP_NAME, &kept.group_name),
+        ] {
+            let length = cut(named, field.len());
+
+            header[field][..length].copy_from_slice(&named[..length]);
+        }
+
+        in_digits(&mut header[MODE], u64::from(entry.mode));
+
+        for (field, id) in [(OWNER, kept.owner), (GROUP, kept.group)] {
+            let fits = id <= LARGEST_IN_FEW_DIGITS;
+
+            in_digits(&mut header[field], if fits { id } else { 0 });
+        }
+
+        if let Some(special) = kept.special {
+            in_digits(&mut header[MAJOR], special.major);
+            in_digits(&mut header[MINOR], special.minor);
+        }
+
         in_digits(&mut header[SIZE], size);
         in_digits(&mut header[CHANGED], changed);
         header[SORT] = sort;
@@ -847,6 +930,39 @@ fn up_to_a_nul(field: &[u8]) -> &[u8] {
     field.split(|byte| *byte == 0).next().unwrap_or_default()
 }
 
+fn kept_of(header: &[u8; BLOCK], mut extended: Extended) -> (Kept, Extended) {
+    let is_ustar = header[MAGIC].starts_with(b"ustar");
+    let named = |field| {
+        if is_ustar {
+            up_to_a_nul(&header[field]).to_vec()
+        } else {
+            Vec::new()
+        }
+    };
+    let counted = |field| number(&header[field]).unwrap_or_default();
+
+    let kept = Kept {
+        owner: extended.owner.unwrap_or_else(|| counted(OWNER)),
+        group: extended.group.unwrap_or_else(|| counted(GROUP)),
+        owner_name: extended
+            .owner_name
+            .take()
+            .unwrap_or_else(|| named(OWNER_NAME)),
+        group_name: extended
+            .group_name
+            .take()
+            .unwrap_or_else(|| named(GROUP_NAME)),
+        special: matches!(header[SORT], b'3' | b'4' | b'6').then(|| Special {
+            sort: header[SORT],
+            major: counted(MAJOR),
+            minor: counted(MINOR),
+        }),
+        records: std::mem::take(&mut extended.records),
+    };
+
+    (kept, extended)
+}
+
 fn name_in(header: &[u8; BLOCK]) -> Vec<u8> {
     let name = up_to_a_nul(&header[NAME]);
     let prefix = up_to_a_nul(&header[PREFIX]);
@@ -871,7 +987,8 @@ fn in_digits(field: &mut [u8], number: u64) {
     field[..room].copy_from_slice(&digits.as_bytes()[digits.len() - room..]);
 }
 
-fn record(records: &mut Vec<u8>, key: &str, value: &[u8]) {
+fn record(records: &mut Vec<u8>, key: impl AsRef<[u8]>, value: &[u8]) {
+    let key = key.as_ref();
     let body = key.len() + value.len() + 3;
     let mut length = body + body.to_string().len();
 
@@ -879,7 +996,9 @@ fn record(records: &mut Vec<u8>, key: &str, value: &[u8]) {
         length = body + length.to_string().len();
     }
 
-    records.extend_from_slice(format!("{length} {key}=").as_bytes());
+    records.extend_from_slice(format!("{length} ").as_bytes());
+    records.extend_from_slice(key);
+    records.push(b'=');
     records.extend_from_slice(value);
     records.push(b'\n');
 }
@@ -888,10 +1007,11 @@ fn record(records: &mut Vec<u8>, key: &str, value: &[u8]) {
 mod tests {
     use std::io::{Read, Write};
 
-    use super::{TarEntry, TarReader, TarSort, TarWriter};
+    use super::{Kept, TarEntry, TarReader, TarSort, TarWriter};
 
     fn file(name: &[u8], size: u64, changed: i64) -> TarEntry {
         TarEntry {
+            kept: Kept::default(),
             name: name.to_vec(),
             sort: TarSort::File,
             link: Vec::new(),

@@ -19,7 +19,7 @@ use sevenz_rust2::{ArchiveEntry, ArchiveWriter};
 
 use crate::{
     Watching,
-    tar::{TarEntry, TarSort, TarWriter},
+    tar::{Kept, TarEntry, TarSort, TarWriter},
 };
 
 #[derive(Default)]
@@ -154,6 +154,7 @@ pub fn in_tar(name: &[u8], sort: TarSort, link: &[u8], data: &[u8]) -> (TarEntry
         mode: 0o644,
         changed: 1_600_000_000,
         sparse: None,
+        kept: Kept::default(),
     };
 
     (entry, data.to_vec())

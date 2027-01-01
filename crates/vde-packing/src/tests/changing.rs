@@ -11,7 +11,9 @@ use zip::ZipArchive;
 use super::{InZip, everything_below, file_in_tar, gzipped, in_tar, link_in_tar, tar_of, zip_of};
 use crate::{
     Change, Error, Format, Level, Packing, Reading, Unwatched, edit, list, pack_with,
-    scratch::Scratch, tar::TarSort, unpack,
+    scratch::Scratch,
+    tar::{Kept, Special, TarReader, TarSort},
+    unpack,
 };
 
 fn packed(scratch: &Scratch, name: &str, format: Format, password: Option<&Secret>) -> PathBuf {
@@ -456,4 +458,106 @@ fn entries_locked_the_old_way_still_open_after_their_zip_is_changed() {
         fs::read(scratch.at("old.txt")).unwrap()
     );
     assert_eq!(fs::read_to_string(out.join("more.txt")).unwrap(), "more");
+}
+
+#[test]
+fn an_edited_tar_keeps_whose_its_files_are_their_attributes_and_its_devices_and_pipes() {
+    let scratch = Scratch::new("edit-tar-kept");
+    let kept = |special| Kept {
+        owner: 1234,
+        group: 3_000_000,
+        owner_name: b"somebody".to_vec(),
+        group_name: b"a group whose name is longer than a header has room for".to_vec(),
+        special,
+        records: vec![
+            (
+                b"SCHILY.xattr.user.note".to_vec(),
+                b"two\nlines = and \0 bytes".to_vec(),
+            ),
+            (b"SCHILY.fflags".to_vec(), b"nodump".to_vec()),
+        ],
+    };
+    let device = |sort| {
+        Some(Special {
+            sort,
+            major: 8,
+            minor: 300,
+        })
+    };
+
+    let entries = [
+        ("file", TarSort::File, None),
+        ("folder/", TarSort::Folder, None),
+        ("link", TarSort::Link, None),
+        ("character", TarSort::Device, device(b'3')),
+        ("block", TarSort::Device, device(b'4')),
+        ("pipe", TarSort::Device, device(b'6')),
+    ]
+    .map(|(name, sort, special)| {
+        let data: &[u8] = if sort == TarSort::File { b"data" } else { b"" };
+        let (mut entry, data) = in_tar(name.as_bytes(), sort, b"file", data);
+
+        if sort != TarSort::Link {
+            entry.link.clear();
+        }
+
+        entry.kept = kept(special);
+        (entry, data)
+    });
+    let archive = scratch.written("whole.tar", &tar_of(&entries));
+    let rename = Change::Rename {
+        from: "file".into(),
+        to: "renamed".into(),
+    };
+
+    let to = changed(&scratch, &archive, &[rename], None).unwrap();
+
+    let mut tar = TarReader::new(File::open(&to).unwrap());
+    let mut found = Vec::new();
+
+    while let Some(entry) = tar.next_entry().unwrap() {
+        found.push((entry.name, entry.sort, entry.kept));
+    }
+
+    let wanted: Vec<_> = entries
+        .into_iter()
+        .map(|(entry, _)| {
+            let name = if entry.name == b"file" {
+                b"renamed".to_vec()
+            } else {
+                entry.name
+            };
+
+            (name, entry.sort, entry.kept)
+        })
+        .collect();
+
+    assert_eq!(found, wanted);
+
+    let listed = std::process::Command::new("tar")
+        .args(["--numeric-owner", "-tvf"])
+        .arg(&to)
+        .output()
+        .unwrap();
+    let listed = String::from_utf8_lossy(&listed.stdout);
+    let told: Vec<_> = listed
+        .lines()
+        .map(|line| {
+            let mut words = line.split_whitespace();
+
+            let sort = words.next().and_then(|rights| rights.chars().next());
+
+            (sort.unwrap(), words.next().unwrap(), words.next().unwrap())
+        })
+        .collect();
+
+    assert_eq!(
+        told[3..],
+        [
+            ('c', "1234/3000000", "8,300"),
+            ('b', "1234/3000000", "8,300"),
+            ('p', "1234/3000000", "0")
+        ],
+        "{listed}"
+    );
 }

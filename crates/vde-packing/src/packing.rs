@@ -29,7 +29,7 @@ pub use self::editing::{Change, edit};
 pub(crate) use self::editing::{Editing, edited};
 use crate::{
     error::{Error, Result},
-    tar::{TarEntry, TarSort, TarWriter},
+    tar::{Kept, TarEntry, TarSort, TarWriter},
     tree::{LeftOut, PIECE, Why},
     unpacking::Owner,
     watching::{HeldUp, Unwatched, Watching},
@@ -563,6 +563,7 @@ fn write_tar<W: Write>(supply: &mut dyn Supply, mut tar: TarWriter<W>, to: &Path
             mode: item.mode,
             changed: item.changed,
             sparse: None,
+            kept: Kept::default(),
         })
         .map_err(written)?;
 

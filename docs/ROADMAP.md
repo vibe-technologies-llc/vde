@@ -293,8 +293,8 @@ the settings say so. For one in a sandbox it is a wall.
 - [S] `vde-packing`: the files of a plain tar are copied by the program out of the archive, at the place its reader names, rather than through the
   reader, which takes half as long again on one core.
 - [S] `vde-packing`: RAR read once a sound pure Rust reader with a free licence exists.
-- [S] `vde-packing`: an edited tar archive keeps who its files belong to, their extended attributes, and what devices and pipes are, all of which are
-  dropped now, and an edited ZIP archive keeps every entry of a name that is in it twice.
+- [S] `vde-packing`: an edited ZIP archive keeps every entry of a name that is in it twice.
+- [S] `vde-packing`: an edited tar archive keeps its global headers, which are dropped now.
 - [S] `vde-packing`: what the `zip` crate works out of a password for the old ZIP lock, and what it and `sevenz-rust2` leave on the stack, is wiped from
   memory once those crates do it.
 - [S] `vde-archive`: searching and sorting a very large listing, and reading the settings and the default folder at the start, are done off the thread that draws.

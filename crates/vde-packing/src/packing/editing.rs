@@ -33,7 +33,7 @@ use crate::{
     error::{Error, Result},
     kind::Kind,
     names::{Splits, decoded, placed},
-    tar::{TarEntry, TarReader, TarSort, TarWriter},
+    tar::{Kept, TarEntry, TarReader, TarSort, TarWriter},
     tree::{LeftOut, MOST_MEMORY, PIECE},
     unpacking::{Owner, Reading, opened, told_of, unsqueezed},
     watching::{Followed, Watching},
@@ -944,6 +944,7 @@ fn edit_tar(
                 mode: entry.mode,
                 changed: entry.changed,
                 sparse: None,
+                kept: entry.kept.clone(),
             };
 
             let stored = match &entry.sparse {
@@ -989,6 +990,7 @@ fn edit_tar(
                     mode: 0o755,
                     changed: now,
                     sparse: None,
+                    kept: Kept::default(),
                 })
                 .map_err(written)?;
         }

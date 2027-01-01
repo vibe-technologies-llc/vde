@@ -558,7 +558,7 @@ unpacked. Devices are left out, and owners and setuid bits are not taken. What f
 read and written and never by what the archive claims. GNU and PAX sparse tar files are unpacked with their holes kept by seeking
 between extents; locked ZIP entries squeezed by LZMA, xz or zstd are decrypted and verified in constant memory; and new archives
 can be sealed with WinZip AES-256 (AE-2) or encrypted 7z headers, or changed by writing the new file beside the old. A change keeps the file's rights, the holes of a
-tar and the lock of what it adds to, and is refused where it would leave the folder or give two things one name. A listing is refused
+tar, whose each thing in it is, its extended attributes and its devices and pipes, and the lock of what it adds to, and is refused where it would leave the folder or give two things one name. A listing is refused
 for the same names that unpacking refuses, and names each entry as unpacking asks for it. To unpack or pack is a work of `vde-work` like a copy: it is made under a
 hidden name beside its goal, moved there once it is whole, and undone by the bin. What an administrator unpacks is given to whom the folder
 belongs by descriptor, each folder after all it holds, so that nothing can be swapped for a link while root still writes.
