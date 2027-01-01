@@ -477,3 +477,56 @@ fn a_covered_picture_that_changes_draws_nothing_anew() {
     assert_ne!(shown(false), []);
     assert_ne!(shown(false), []);
 }
+
+#[test]
+#[ignore = "draws on a graphics card"]
+fn a_shadow_lies_beside_a_card_that_is_seen_through_and_never_under_it() {
+    const SIZE: Size = Size {
+        width: 60,
+        height: 40,
+    };
+
+    let renderer = Renderer::open_to_draw().unwrap();
+    let card = vde_widgets::Rect::new(10.0, 10.0, 40.0, 20.0);
+    let fill = |rect, grey, opacity| vde_widgets::Shape::Fill {
+        rect,
+        tint: vde_widgets::Tint::solid(vde_core::Rgb::new(grey, grey, grey)).faded(opacity),
+        radius: 0.0,
+    };
+    let shadow = vde_widgets::Shape::Shadow {
+        rect: card.inset(4.0).moved(0.0, 3.0),
+        reach: 9.0,
+        tint: vde_widgets::Tint::solid(vde_core::Rgb::new(0, 0, 0)),
+    };
+    let drawn = |shapes: Vec<vde_widgets::Shape>| {
+        let mut canvas = renderer
+            .canvas_to_read(Onto::plain(SIZE), &Display::SRGB)
+            .unwrap();
+        let mut scene = Scene::default();
+
+        scene.sketched(Sketched {
+            shapes,
+            from: (0.0, 0.0),
+            scale: 1.0,
+            stretched: (1.0, 1.0),
+        });
+        canvas.draw_to_read(&scene).unwrap();
+        canvas.read().unwrap().unwrap().to_vec()
+    };
+
+    let ground = fill(vde_widgets::Rect::new(0.0, 0.0, 60.0, 40.0), 200, 1.0);
+    let glass = fill(card, 60, 0.5);
+
+    let bare = drawn(vec![ground.clone(), glass.clone()]);
+    let shaded = drawn(vec![ground, shadow, glass]);
+
+    let at = |pixels: &[u8], x: usize, y: usize| {
+        <[u8; 4]>::try_from(&pixels[(y * SIZE.width as usize + x) * 4..][..4]).unwrap()
+    };
+
+    for (x, y) in [(11, 11), (30, 11), (30, 20), (48, 28)] {
+        assert_eq!(at(&shaded, x, y), at(&bare, x, y), "{x} {y}");
+    }
+
+    assert_ne!(at(&shaded, 30, 32), at(&bare, 30, 32));
+}

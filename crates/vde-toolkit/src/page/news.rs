@@ -303,8 +303,15 @@ impl<M: Clone> Pen<'_, '_, M> {
                     radius + peek,
                 );
 
+                let clip = self.on.clip_within(Rect {
+                    y: card.bottom(),
+                    height: peek,
+                    ..edge
+                });
+
                 self.on.fill(edge, paper.raised, radius);
                 self.on.border(edge, paper.line, radius, thin);
+                self.on.clip_to(clip);
             }
 
             return;

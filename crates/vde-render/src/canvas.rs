@@ -281,6 +281,7 @@ impl Canvas {
                     into_light: &self.kept.from_plain,
                     pictures,
                     coloured,
+                    is_cut_round: round.is_some(),
                 }
                 .draw(sketched),
 

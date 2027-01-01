@@ -93,7 +93,6 @@ pub fn glazed(shapes: &[Shape], seen_through: f32) -> Glazed {
         panes: Vec::new(),
     };
     let mut grounds: Vec<Ground> = Vec::new();
-    let mut shadow: Option<(Rect, f32)> = None;
 
     for shape in shapes {
         let shape = match shape {
@@ -114,10 +113,7 @@ pub fn glazed(shapes: &[Shape], seen_through: f32) -> Glazed {
                     }
 
                     None => {
-                        let shaded = shadow
-                            .take_if(|(shadow, _)| is_the_same(shadow, rect))
-                            .map_or(0.0, |(_, opacity)| opacity);
-                        let (pane, appears) = pane_of(tint.colour, seen_through, shaded);
+                        let (pane, appears) = pane_of(tint.colour, seen_through);
 
                         glazed.panes.push(Pane {
                             rect: *rect,
@@ -156,11 +152,6 @@ pub fn glazed(shapes: &[Shape], seen_through: f32) -> Glazed {
                 shape.clone()
             }
 
-            Shape::Shadow { rect, tint, .. } => {
-                shadow = Some((*rect, tint.opacity));
-                shape.clone()
-            }
-
             _ => shape.clone(),
         };
 
@@ -177,28 +168,19 @@ const fn is_unseen(shape: &Shape) -> bool {
 }
 
 fn under(grounds: &[Ground], rect: Rect) -> Option<&Ground> {
+    const HARDLY: f32 = 1.0;
+
     let (across, down) = (rect.x + rect.width / 2.0, rect.y + rect.height / 2.0);
 
-    grounds
-        .iter()
-        .rev()
-        .find(|ground| ground.rect.holds(across, down))
+    grounds.iter().rev().find(|ground| {
+        let has_room =
+            ground.rect.width + HARDLY >= rect.width && ground.rect.height + HARDLY >= rect.height;
+
+        has_room && ground.rect.holds(across, down)
+    })
 }
 
-fn is_the_same(one: &Rect, other: &Rect) -> bool {
-    const NEARLY: f32 = 1.0;
-
-    let apart = [
-        one.x - other.x,
-        one.y - other.y,
-        one.right() - other.right(),
-        one.bottom() - other.bottom(),
-    ];
-
-    apart.iter().all(|apart| apart.abs() <= NEARLY)
-}
-
-fn pane_of(colour: Rgb, seen_through: f32, shaded: f32) -> (Tint, [f32; 3]) {
+fn pane_of(colour: Rgb, seen_through: f32) -> (Tint, [f32; 3]) {
     const MIDDLE: f32 = 0.5;
     const LEAST: f32 = 0.05;
     const OF_A_BRIGHT_ONE: f32 = 0.6;
@@ -221,8 +203,7 @@ fn pane_of(colour: Rgb, seen_through: f32, shaded: f32) -> (Tint, [f32; 3]) {
         1.0 - (wanted - ground) / (behind - ground)
     };
 
-    let left_of_the_shadow = (1.0 - shaded).max(LEAST);
-    let own = (1.0 - (1.0 - opacity) / left_of_the_shadow).clamp(LEAST, 1.0);
+    let own = opacity.clamp(LEAST, 1.0);
     let light = plain.map(|channel| light_of(channel) * opacity / own);
 
     (
@@ -370,6 +351,18 @@ mod tests {
     }
 
     #[test]
+    fn a_card_that_peeks_out_from_behind_another_is_glass_of_its_own() {
+        let ground = Rgb::new(20, 20, 22);
+        let behind = Rect::new(20.0, 2.0, 260.0, 22.0);
+        let before = Rect::new(10.0, 10.0, 280.0, 22.0);
+
+        let seen = glazed(&[fill(behind, ground), fill(before, ground)], 0.3);
+
+        assert_eq!(seen.panes.len(), 2);
+        assert_eq!(tints(&seen)[0], tints(&seen)[1]);
+    }
+
+    #[test]
     fn on_a_picture_nothing_is_seen_through() {
         let picture = Shape::Picture {
             rect: CARD,
@@ -386,37 +379,5 @@ mod tests {
 
         assert!(seen.panes.is_empty());
         assert_eq!(tints(&seen), [Tint::solid(bar)]);
-    }
-
-    #[test]
-    fn a_shadow_below_a_card_does_not_darken_what_is_seen_through_it() {
-        let ground = Rgb::new(15, 15, 17);
-        let shadow = Tint {
-            colour: Rgb::new(0, 0, 0),
-            opacity: 0.4,
-        };
-
-        let shaded = [
-            Shape::Shadow {
-                rect: CARD,
-                reach: 20.0,
-                tint: shadow,
-            },
-            fill(CARD, ground),
-        ];
-
-        let plain = tints(&glazed(&[fill(CARD, ground)], 0.3));
-        let below = tints(&glazed(&shaded, 0.3));
-
-        for grey in [0, 120, 255] {
-            let behind = Rgb::new(grey, grey, grey);
-            let [one, other] = [
-                seen_over(behind, &plain),
-                seen_over(behind, &[shadow, below[0]]),
-            ]
-            .map(|seen| i32::from(seen.green));
-
-            assert!((one - other).abs() <= 2, "{grey}: {one} {other}");
-        }
     }
 }

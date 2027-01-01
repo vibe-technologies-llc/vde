@@ -4,7 +4,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use vde_color::Matrix;
 use vde_core::{Point, Rgb, Rgba, Seen, columns};
 use vde_text::{Family, Fonts, Line, Voice};
-use vde_vk::{Colours, Paint, Pane, Quad, Stroke};
+use vde_vk::{Colours, Paint, Pane, Quad, Round, Stroke};
 use vde_widgets::{Icon, Lettered, Rect, SetLine, Shape, Size, Tint, Word};
 
 use crate::{
@@ -46,6 +46,7 @@ pub(crate) struct Drawing<'s, 'a> {
     pub into_light: &'s Matrix,
     pub pictures: &'a HashMap<Sent, Picture>,
     pub coloured: &'a HashMap<usize, Colours>,
+    pub is_cut_round: bool,
 }
 
 impl Stretch {
@@ -134,11 +135,11 @@ impl<'a> Drawing<'_, 'a> {
             shapes,
             from,
             scale,
-            ..
+            stretched,
         } = sketched;
         let placed = |rect: &Rect| rect.moved(from.0, from.1);
 
-        for shape in shapes {
+        for (at, shape) in shapes.iter().enumerate() {
             match shape {
                 Shape::Moving(_) | Shape::Island(_) | Shape::Mainland(_) => {}
 
@@ -238,16 +239,40 @@ impl<'a> Drawing<'_, 'a> {
                     },
                 ),
 
-                Shape::Shadow { rect, reach, tint } => self.quad(
-                    placed(rect).inset(-reach),
-                    *tint,
-                    0.0,
-                    Paint::Shade {
-                        reach: *reach,
-                        corner: reach / 2.0,
-                        is_of_the_window: false,
-                    },
-                ),
+                Shape::Shadow { rect, reach, tint } => {
+                    let card = seen_through_above(rect, shapes.get(at + 1))
+                        .filter(|_| !self.is_cut_round && *stretched == Stretch::NONE.by);
+
+                    if let Some((card, corner)) = card {
+                        let Rect {
+                            x,
+                            y,
+                            width,
+                            height,
+                        } = placed(&card);
+
+                        self.rounds(Some(Round {
+                            window: [x, y, width, height],
+                            corner,
+                            opacity: 1.0,
+                        }));
+                    }
+
+                    self.quad(
+                        placed(rect).inset(-reach),
+                        *tint,
+                        0.0,
+                        Paint::Shade {
+                            reach: *reach,
+                            corner: reach / 2.0,
+                            is_of_the_window: card.is_some(),
+                        },
+                    );
+
+                    if card.is_some() {
+                        self.rounds(None);
+                    }
+                }
 
                 Shape::Text {
                     x,
@@ -330,6 +355,10 @@ impl<'a> Drawing<'_, 'a> {
         }
 
         self.steps.push(Step::Stroke(Stroke::Within(None)));
+    }
+
+    fn rounds(&mut self, round: Option<Round>) {
+        self.steps.push(Step::Stroke(Stroke::Round(round)));
     }
 
     fn quad(&mut self, rect: Rect, tint: Tint, radius: f32, paint: Paint) {
@@ -496,5 +525,24 @@ impl<'a> Drawing<'_, 'a> {
             behind: ink.behind,
             stretch: Stretch::NONE,
         }));
+    }
+}
+
+fn seen_through_above(shadow: &Rect, next: Option<&Shape>) -> Option<(Rect, f32)> {
+    const SOLID: f32 = 0.999;
+    const HARDLY_ROUND: f32 = 0.01;
+
+    match next {
+        Some(Shape::Fill { rect, tint, radius }) if tint.opacity < SOLID => {
+            let (across, down) = (
+                shadow.x + shadow.width / 2.0,
+                shadow.y + shadow.height / 2.0,
+            );
+
+            rect.holds(across, down)
+                .then_some((*rect, radius.max(HARDLY_ROUND)))
+        }
+
+        _ => None,
     }
 }

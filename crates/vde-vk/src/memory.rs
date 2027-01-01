@@ -388,7 +388,11 @@ impl Image {
         let _ = memory.into_raw_fd();
 
         image.bind()?;
-        image.look(drawn.format, drawn.alpha)?;
+
+        if usage != vk::ImageUsageFlags::TRANSFER_SRC {
+            image.look(drawn.format, drawn.alpha)?;
+        }
+
         Ok(image)
     }
 
