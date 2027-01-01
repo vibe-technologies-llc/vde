@@ -26,6 +26,7 @@ mod frames;
 mod gamma;
 mod gestures;
 mod heads;
+mod headsets;
 mod holding_back;
 mod icons;
 mod idle;
@@ -222,6 +223,7 @@ use self::{
     gamma::Gamma,
     gestures::Gestures,
     heads::Heads,
+    headsets::Headsets,
     icons::Icons,
     idle::Idle,
     inhibiting::Inhibitor,
@@ -270,6 +272,7 @@ pub use self::{
     frames::{Bars, Frame, Order, Piece, Round},
     gamma::Table,
     heads::{Head, HeadMode, HeadShown},
+    headsets::HeadsetsOf,
     overview::{CORNER_FROM_ABOVE, CORNER_OF_A_DESK, Fill, Laid, Plate, RING, SIDE_OF_AN_ICON},
     pacing::{Beat, Haste},
     presented::Due,
@@ -459,6 +462,7 @@ pub struct Shell {
     timelines: Option<Timelines>,
     offers_timelines: bool,
     heads: Heads,
+    headsets: Headsets,
     assembled: Assembled,
     forgotten: Vec<SurfaceId>,
     discarded: Vec<u64>,
@@ -671,6 +675,7 @@ impl Shell {
             timelines: None,
             offers_timelines: false,
             heads: Heads::default(),
+            headsets: Headsets::default(),
             assembled: HashMap::new(),
             forgotten: Vec::new(),
             discarded: Vec::new(),

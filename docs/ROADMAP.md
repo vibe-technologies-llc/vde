@@ -61,7 +61,9 @@ the settings say so. For one in a sandbox it is a wall.
 - [S] What a program calls the buttons, rings, strips and dials of a pad shown while they are used, and their keys that open settings or help.
 - [M] Input methods tried in a real session: fcitx5, ibus, squeekboard and wtype, what programs that do not speak
   `text-input-v3` need to be told by the session, and one that stops answering while it holds the keys.
-- [M] A headset for virtual reality lent to a program by `drm-lease-v1`.
+- [M] Headsets for virtual reality tried for real, with SteamVR and with Monado: that one is offered and lit in all its modes beside the screens, also where these leave
+  little bandwidth, that the program goes on after another console was shown, whether SteamVR asks itself or through Xwayland, which is refused, and whether the machine
+  rests while only the headset is used. What Steam from Flathub needs, as no sandbox is lent one.
 - [S] The stick of a laptop's keyboard, which scrolls while the middle button is held, felt on a real one.
 - [S] `vde-toolkit`: a page that coasts stopped by fingers that rest on the touchpad, which the compositor tells by `zwp_pointer_gesture_hold_v1`.
 - [S] `vde-toolkit`: a tab pulled off its window by a finger, which stays where it was now, as a finger cannot start that drag.

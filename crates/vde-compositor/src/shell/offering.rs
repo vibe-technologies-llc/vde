@@ -5,6 +5,7 @@ use std::{
 };
 
 use vde_config::{Kind, Offered, Permitted, Power, Protocol, Strangers};
+use vde_core::DeviceNumber;
 use vde_protocol::{
     server::{
         vde_asking_v1::VdeAskingV1, vde_film_colours_v1::VdeFilmColoursV1,
@@ -63,7 +64,9 @@ type Maker = Box<dyn Fn(&DisplayHandle, Audience) -> GlobalId>;
 
 struct Shelf {
     protocol: &'static Protocol,
+    of: Option<DeviceNumber>,
     make: Maker,
+    own: GlobalId,
     programs: Option<GlobalId>,
     sandboxed: Option<GlobalId>,
 }
@@ -211,6 +214,46 @@ impl Offering {
         U: Send + Sync + 'static,
         Shell: GlobalDispatch<I, U>,
     {
+        self.offer_of::<I, U>(handle, version, None, data);
+    }
+
+    pub fn offer_of_a_card<I, U>(
+        &mut self,
+        handle: &DisplayHandle,
+        version: u32,
+        card: DeviceNumber,
+        data: impl Fn(Audience) -> U + 'static,
+    ) where
+        I: Resource + 'static,
+        U: Send + Sync + 'static,
+        Shell: GlobalDispatch<I, U>,
+    {
+        self.offer_of::<I, U>(handle, version, Some(card), data);
+    }
+
+    pub fn offers_no_more_of(&mut self, handle: &DisplayHandle, now: Duration, card: DeviceNumber) {
+        for shelf in self.shelves.extract_if(.., |shelf| shelf.of == Some(card)) {
+            for global in [Some(shelf.own), shelf.programs, shelf.sandboxed]
+                .into_iter()
+                .flatten()
+            {
+                handle.disable_global::<Shell>(global.clone());
+                self.withdrawn.push((now, Withdrawn::Global(global)));
+            }
+        }
+    }
+
+    fn offer_of<I, U>(
+        &mut self,
+        handle: &DisplayHandle,
+        version: u32,
+        of: Option<DeviceNumber>,
+        data: impl Fn(Audience) -> U + 'static,
+    ) where
+        I: Resource + 'static,
+        U: Send + Sync + 'static,
+        Shell: GlobalDispatch<I, U>,
+    {
         let make = move |handle: &DisplayHandle, audience| {
             handle.create_global::<Shell, I, U>(version, data(audience))
         };
@@ -221,10 +264,10 @@ impl Offering {
             return;
         };
 
-        make(handle, Audience::Own);
-
         let mut shelf = Shelf {
             protocol,
+            of,
+            own: make(handle, Audience::Own),
             make: Box::new(make),
             programs: None,
             sandboxed: None,
@@ -389,6 +432,7 @@ impl Shell {
         self.take_back_the_layers();
         self.take_back_the_desktops();
         self.take_back_the_arranging();
+        self.take_back_the_headsets();
         self.take_back_the_virtual_pointers();
         self.take_back_the_power();
         self.take_back_all_keys();

@@ -15,6 +15,7 @@ use crate::{
     card::{Connector, Mode},
     error::{Error, Result},
     glow::Glow,
+    lending::Lease,
     node::{HEIGHT, NOTHING, Node, Properties},
     picture::{LaidAs, Picture},
     pipeline::{Chain, PIPELINE, Pipeline},
@@ -233,6 +234,15 @@ impl Output {
 
     pub const fn crtc(&self) -> crtc::Handle {
         self.route.crtc
+    }
+
+    pub(crate) fn planes(&self) -> impl Iterator<Item = plane::Handle> {
+        let pointer = self.pointer.as_ref().map(|pointer| pointer.plane);
+        let above = self.above.as_ref().map(|above| above.plane);
+
+        [Some(self.route.plane), pointer, above]
+            .into_iter()
+            .flatten()
     }
 
     pub const fn place(&self) -> usize {
@@ -842,7 +852,7 @@ const fn sides_of(Rect { origin, size }: Rect) -> [i32; 4] {
     ]
 }
 
-fn take_off(plane: &Properties, request: &mut AtomicModeReq) -> Result<()> {
+pub(crate) fn take_off(plane: &Properties, request: &mut AtomicModeReq) -> Result<()> {
     plane.set(request, &[("FB_ID", NOTHING), ("CRTC_ID", NOTHING)])?;
     plane.set_if_known(request, &[(PIPELINE, NOTHING)]);
     Ok(())
@@ -923,7 +933,7 @@ impl Drop for Output {
     }
 }
 
-pub(crate) fn clear_for(node: &Node, outputs: &[&Output]) -> Result<()> {
+pub(crate) fn clear_for(node: &Node, outputs: &[&Output], lent: &[Lease]) -> Result<()> {
     let mut request = AtomicModeReq::new();
     let mut kept = Vec::new();
     let mut is_empty = true;
@@ -935,6 +945,21 @@ pub(crate) fn clear_for(node: &Node, outputs: &[&Output]) -> Result<()> {
         let lights = told.value("CRTC_ID");
 
         if lights == NOTHING {
+            continue;
+        }
+
+        let lit_by_its_program = handles
+            .crtcs()
+            .iter()
+            .filter(|crtc| u64::from(u32::from(**crtc)) == lights)
+            .find_map(|crtc| {
+                let lease = lent.iter().find(|lease| lease.lights(*connector, *crtc))?;
+
+                Some((*crtc, lease))
+            });
+
+        if let Some((crtc, lease)) = lit_by_its_program {
+            kept.extend(lease.planes().map(|plane| (crtc, plane)));
             continue;
         }
 

@@ -20,10 +20,7 @@ use wayland_protocols::{
         session_lock::v1::client::ext_session_lock_manager_v1::ExtSessionLockManagerV1,
         workspace::v1::client::ext_workspace_manager_v1::ExtWorkspaceManagerV1,
     },
-    wp::{
-        linux_drm_syncobj::v1::client::wp_linux_drm_syncobj_manager_v1::WpLinuxDrmSyncobjManagerV1,
-        viewporter::client::wp_viewporter::WpViewporter,
-    },
+    wp::viewporter::client::wp_viewporter::WpViewporter,
     xwayland::shell::v1::client::xwayland_shell_v1::XwaylandShellV1,
 };
 use wayland_protocols_wlr::{
@@ -65,7 +62,7 @@ const ALL_WHO_CAN_BE_SAID: [Offered; 3] = [
 ];
 const LATER: Duration = Duration::from_secs(11);
 const BAR: Rect = Rect::new(0, 0, 1000, 30);
-const NEEDS_A_CARD: &str = "wp_linux_drm_syncobj_manager_v1";
+const NEEDS_A_CARD: [&str; 2] = ["wp_drm_lease_device_v1", "wp_linux_drm_syncobj_manager_v1"];
 
 fn saying(said: &[(&str, Offered)]) -> Permitted {
     Permitted {
@@ -130,7 +127,7 @@ fn assert_offered_as_said(desk: &mut Desk, said: Option<Offered>, has_a_card: bo
         let program = desk.let_in(guest);
 
         for protocol in &PROTOCOLS {
-            let is_there = has_a_card || protocol.interface != NEEDS_A_CARD;
+            let is_there = has_a_card || !NEEDS_A_CARD.contains(&protocol.interface);
             let expected = is_there && is_meant_for(protocol.interface, protocol.kind, said, guest);
 
             assert_eq!(
@@ -166,7 +163,10 @@ fn every_global_that_is_offered_is_named_in_the_table() {
     let mut desk = Desk::with_a_gpu(None);
     let mut expected = named_for_a_part();
 
-    assert!(expected.remove(WpLinuxDrmSyncobjManagerV1::interface().name));
+    for interface in NEEDS_A_CARD {
+        assert!(expected.remove(interface));
+    }
+
     assert_eq!(what_a_part_is_offered(&mut desk), expected);
 }
 
@@ -174,6 +174,8 @@ fn every_global_that_is_offered_is_named_in_the_table() {
 #[ignore = "needs a GPU"]
 fn every_global_that_a_graphics_card_brings_is_named_and_offered_as_said() {
     let mut desk = Desk::with_a_gpu(Some(timelines()));
+
+    desk.has_headsets(true, &[]);
 
     assert_eq!(what_a_part_is_offered(&mut desk), named_for_a_part());
 

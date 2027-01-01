@@ -80,7 +80,7 @@ const fn needed(
     }
 }
 
-pub const PROTOCOLS: [Protocol; 69] = [
+pub const PROTOCOLS: [Protocol; 70] = [
     power(
         "ext_image_copy_capture_manager_v1",
         words::protocol_pictures_of_the_screen,
@@ -165,6 +165,11 @@ pub const PROTOCOLS: [Protocol; 69] = [
         "ext_workspace_manager_v1",
         words::protocol_desktops_listed,
         words::protocol_desktops_listed_about,
+    ),
+    power(
+        "wp_drm_lease_device_v1",
+        words::protocol_headsets,
+        words::protocol_headsets_about,
     ),
     harmless(
         "zwp_primary_selection_device_manager_v1",

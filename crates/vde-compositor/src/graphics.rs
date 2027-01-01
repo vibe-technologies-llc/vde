@@ -29,7 +29,7 @@ use crate::{
     measures::Measures,
     monitor::{AsItIs, Course, Monitor, Whole, Wishes},
     outside::{
-        kms::{self, Card, Connector, Found, Level, Mode, Output, Picture as Shown},
+        kms::{self, Card, Connector, Found, Headset, Level, Mode, Output, Picture as Shown},
         seat::{Control, DeviceId, Taken},
     },
     planned::Way,
@@ -107,6 +107,9 @@ pub struct Graphics {
     pub id: DeviceId,
     pub card: Card,
     pub monitors: Vec<Monitor>,
+    pub number: DeviceNumber,
+    pub headsets: Vec<Headset>,
+    pub may_a_lease_be_over: bool,
     renderer: Renderer,
     titles: Titles,
     kept: HashMap<SurfaceId, Kept>,
@@ -1968,7 +1971,12 @@ impl Graphics {
         Ok(found_on(&self.card, wishes, &self.refused)?)
     }
 
-    pub fn take_up(&mut self, Found { outputs, dark }: Found, wishes: &Wishes) -> bool {
+    pub fn take_up(&mut self, found: Found, wishes: &Wishes) -> bool {
+        let Found {
+            outputs,
+            dark,
+            headsets,
+        } = found;
         let mut before = mem::take(&mut self.monitors);
         let mut has_changed = false;
         let mut unset = Vec::new();
@@ -1996,6 +2004,7 @@ impl Graphics {
 
         has_changed |= !before.is_empty() || self.dark != dark;
         self.dark = dark;
+        self.headsets = headsets;
         self.forget_the_refused_of_those_unplugged(&unset);
         self.tries_other_modes(unset);
         drop(before);
@@ -2045,6 +2054,15 @@ impl Graphics {
 
         self.refused.retain(|name, _| here.contains(name.as_str()));
         self.failures.retain(|name, _| here.contains(name.as_str()));
+    }
+
+    pub fn has_room_for_the_dark(&mut self) {
+        self.looks_again |= !self.dark.is_empty();
+    }
+
+    pub const fn has_to_be_cleared(&mut self) {
+        self.needs_clear = true;
+        self.looks_again = true;
     }
 
     pub fn looks_again(&mut self) -> bool {
@@ -2111,8 +2129,13 @@ impl Graphics {
 
     fn over(taken: Taken, path: &Path, wishes: &Wishes) -> Result<Self> {
         let card = Card::given(path, taken.fd);
-        let Found { outputs, dark } = found_on(&card, wishes, &HashMap::new())?;
-        let renderer = Renderer::open_at(Some(card.number()?), SCREENS_ARE_DRAWN_AT)?;
+        let Found {
+            outputs,
+            dark,
+            headsets,
+        } = found_on(&card, wishes, &HashMap::new())?;
+        let number = card.number()?;
+        let renderer = Renderer::open_at(Some(number), SCREENS_ARE_DRAWN_AT)?;
         let mut monitors = Vec::new();
         let mut unset = Vec::new();
 
@@ -2134,6 +2157,9 @@ impl Graphics {
             id: taken.id,
             card,
             monitors,
+            number,
+            headsets,
+            may_a_lease_be_over: true,
             titles: Titles::of(wishes.head.clone(), renderer.letters()),
             lights: lights_of(&renderer),
             readable: renderer.layouts().into_iter().collect(),

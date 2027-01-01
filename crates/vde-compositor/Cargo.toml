@@ -47,6 +47,7 @@ xcursor.workspace = true
 vde-words-build.workspace = true
 
 [dev-dependencies]
+drm.workspace = true
 futures-core.workspace = true
 zbus.workspace = true
 vde-protocol = { workspace = true, features = ["client"] }

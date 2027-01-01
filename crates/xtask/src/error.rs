@@ -54,6 +54,11 @@ pub enum Error {
         #[source]
         source: io::Error,
     },
+    #[error("could not plug a headset into the virtual machine")]
+    Headset {
+        #[source]
+        source: io::Error,
+    },
     #[error("in the virtual machine this did not come true: {check}")]
     CheckFailed { check: String },
     #[error("the virtual machine stopped before its checks were done; {} may say why", boot_log.display())]

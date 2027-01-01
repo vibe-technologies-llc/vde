@@ -17,6 +17,7 @@ const FROM_UDEV: &[u8] = b"libudev\0";
 pub struct Plugged {
     pub inputs: bool,
     pub screens: bool,
+    pub leases: bool,
 }
 
 pub struct Plugs {
@@ -31,7 +32,7 @@ impl AsFd for Plugs {
 
 impl Plugged {
     pub const fn is_nothing(self) -> bool {
-        !self.inputs && !self.screens
+        !self.inputs && !self.screens && !self.leases
     }
 
     fn heard(&mut self, told: &[u8]) {
@@ -46,13 +47,16 @@ impl Plugged {
             Some(told)
         };
 
-        for property in properties.unwrap_or_default().split(|byte| *byte == 0) {
-            match property {
-                b"SUBSYSTEM=input" => self.inputs = true,
-                b"SUBSYSTEM=drm" => self.screens = true,
-                _ => {}
-            }
-        }
+        let said: Vec<&[u8]> = properties
+            .unwrap_or_default()
+            .split(|byte| *byte == 0)
+            .collect();
+        let is_of_a_card = said.contains(&b"SUBSYSTEM=drm".as_slice());
+        let is_of_a_lease = said.contains(&b"LEASE=1".as_slice());
+
+        self.inputs |= said.contains(&b"SUBSYSTEM=input".as_slice());
+        self.screens |= is_of_a_card && !is_of_a_lease;
+        self.leases |= is_of_a_card && is_of_a_lease;
     }
 }
 
@@ -90,6 +94,7 @@ impl Plugs {
                     plugged = Plugged {
                         inputs: true,
                         screens: true,
+                        leases: true,
                     };
                 }
 
@@ -131,6 +136,20 @@ mod tests {
         plugged.heard(b"change@/devices/card1\0ACTION=change\0SUBSYSTEM=drm\0HOTPLUG=1\0");
 
         assert_eq!((plugged.inputs, plugged.screens), (true, true));
+    }
+
+    #[test]
+    fn a_lease_that_ended_is_no_screen_to_look_for() {
+        let mut plugged = Plugged::default();
+
+        plugged.heard(&told_by_udev(b"ACTION=change\0SUBSYSTEM=drm\0LEASE=1\0"));
+
+        assert!(plugged.leases && !plugged.screens);
+        assert!(!plugged.is_nothing());
+
+        plugged.heard(&told_by_udev(b"ACTION=change\0SUBSYSTEM=drm\0HOTPLUG=1\0"));
+
+        assert!(plugged.leases && plugged.screens);
     }
 
     #[test]

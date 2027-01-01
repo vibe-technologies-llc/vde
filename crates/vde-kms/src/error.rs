@@ -81,6 +81,24 @@ pub enum Error {
         #[source]
         source: io::Error,
     },
+    #[error("{} is another graphics card by now", path.display())]
+    AnotherCard { path: PathBuf },
+    #[error("whoever opens {} now would steer its screens", path.display())]
+    WouldSteer { path: PathBuf },
+    #[error("{} has nothing to spare that the headset could be lit by", path.display())]
+    NothingToSpare { path: PathBuf },
+    #[error("{} did not lend a headset", path.display())]
+    Lending {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+    #[error("{} did not take a headset back", path.display())]
+    TakingBack {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
     #[error("{} did not say what it has shown", path.display())]
     Flips {
         path: PathBuf,
@@ -113,10 +131,15 @@ impl Error {
             .is_some_and(|source| source.kind() == io::ErrorKind::OutOfMemory)
     }
 
+    pub const fn is_for_want_of_a_master(&self) -> bool {
+        matches!(self, Self::WouldSteer { .. })
+    }
+
     pub fn is_for_want_of_the_screen(&self) -> bool {
         matches!(
             self,
-            Self::Commit { source, .. } if source.kind() == io::ErrorKind::PermissionDenied
+            Self::Commit { source, .. } | Self::TakingBack { source, .. }
+                if source.kind() == io::ErrorKind::PermissionDenied
         )
     }
 }

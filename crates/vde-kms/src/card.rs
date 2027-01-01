@@ -1,4 +1,5 @@
 use std::{
+    cell::RefCell,
     ffi::OsStr,
     fs::{self, OpenOptions},
     io,
@@ -21,6 +22,7 @@ use vde_core::{DeviceNumber, DmaBuf, Size};
 use crate::{
     error::{Error, Result},
     layouts::modifiers_of,
+    lending::{Headset, Lease, LentRoute},
     node::{NOTHING, Node, Properties},
     output::{Output, PointerPlane, RaisedPlane, Read, Route, clear_for},
     pairing::paired,
@@ -86,9 +88,9 @@ pub struct Flip {
 }
 
 #[derive(Default)]
-struct Stack {
-    planes: Vec<plane::Handle>,
-    stacked: Vec<Stacked>,
+pub(crate) struct Stack {
+    pub planes: Vec<plane::Handle>,
+    pub stacked: Vec<Stacked>,
 }
 
 impl Stack {
@@ -111,10 +113,12 @@ struct Screen {
 pub struct Found {
     pub outputs: Vec<Output>,
     pub dark: Vec<Connector>,
+    pub headsets: Vec<Headset>,
 }
 
 pub struct Card {
     pub(crate) node: Rc<Node>,
+    pub(crate) lent: RefCell<Vec<Lease>>,
 }
 
 impl AsFd for Card {
@@ -125,16 +129,7 @@ impl AsFd for Card {
 
 impl Card {
     pub fn open(path: &Path) -> Result<Self> {
-        let node = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(path)
-            .map_err(|source| Error::Open {
-                path: path.to_path_buf(),
-                source,
-            })?;
-
-        Ok(Self::given(path, node.into()))
+        Ok(Self::given(path, opened(path)?))
     }
 
     pub fn given(path: &Path, fd: OwnedFd) -> Self {
@@ -143,6 +138,7 @@ impl Card {
                 path: path.to_path_buf(),
                 fd,
             }),
+            lent: RefCell::default(),
         }
     }
 
@@ -202,7 +198,7 @@ impl Card {
     }
 
     pub fn clear_for(&self, outputs: &[&Output]) -> Result<()> {
-        clear_for(&self.node, outputs)
+        clear_for(&self.node, outputs, &self.lent.borrow())
     }
 
     pub fn flips(&self) -> Result<Vec<Flip>> {
@@ -242,8 +238,8 @@ impl Card {
     fn found_outputs(&self, chosen: &dyn Fn(&Connector) -> Option<usize>) -> io::Result<Found> {
         let handles = self.node.resource_handles()?;
         let crtcs = handles.crtcs();
-        let (lit, dark): (Vec<_>, Vec<_>) = self
-            .screens(&handles)?
+        let (screens, headsets) = self.screens_and_headsets(&handles)?;
+        let (lit, dark): (Vec<_>, Vec<_>) = screens
             .into_iter()
             .map(|screen| (chosen(&screen.connector), screen))
             .partition(|(mode, _)| mode.is_some());
@@ -286,11 +282,11 @@ impl Card {
                 dark.push(screen.connector);
                 continue;
             };
-            let (plane, _) = planes.swap_remove(plane);
+            let (plane, _) = planes.remove(plane);
             let pointer = pointers
                 .iter()
                 .position(|(_, lies_on)| lies_on.contains(&crtc))
-                .map(|at| pointers.swap_remove(at).0);
+                .map(|at| pointers.remove(at).0);
 
             outputs.push(Output::on(
                 &self.node,
@@ -319,35 +315,48 @@ impl Card {
             )?);
         }
 
-        Ok(Found { outputs, dark })
+        Ok(Found {
+            outputs,
+            dark,
+            headsets,
+        })
     }
 
-    fn screens(&self, handles: &drm::control::ResourceHandles) -> io::Result<Vec<Screen>> {
+    fn screens_and_headsets(
+        &self,
+        handles: &drm::control::ResourceHandles,
+    ) -> io::Result<(Vec<Screen>, Vec<Headset>)> {
         const PROBES_THE_CABLE: bool = true;
 
+        let lent = self.lent.borrow();
+        let is_lent = |crtc: crtc::Handle| {
+            lent.iter()
+                .flat_map(|lease| &lease.routes)
+                .any(|lent| lent.route.crtc == crtc)
+        };
         let mut screens = Vec::new();
+        let mut headsets = Vec::new();
 
         for handle in handles.connectors() {
             let info = self.node.get_connector(*handle, PROBES_THE_CABLE)?;
             let told = Properties::of(&self.node, *handle)?;
 
-            if info.state() != connector::State::Connected || told.value("non-desktop") != NOTHING {
+            if info.state() != connector::State::Connected {
                 continue;
             }
 
-            let mut reachable = Vec::new();
-
-            for encoder in info.encoders() {
-                let encoder = self.node.get_encoder(*encoder)?;
-
-                reachable.extend(handles.filter_crtcs(encoder.possible_crtcs()));
+            if told.value("non-desktop") != NOTHING {
+                headsets.push(Headset {
+                    number: (*handle).into(),
+                    connector: self.described(&info, &told)?,
+                });
+                continue;
             }
 
             let lit = told.value("CRTC_ID");
-            let mut possible: Vec<usize> = (0..handles.crtcs().len())
-                .filter(|place| reachable.contains(&handles.crtcs()[*place]))
-                .collect();
+            let mut possible = reached_by(&self.node, &info, handles)?;
 
+            possible.retain(|place| !is_lent(handles.crtcs()[*place]));
             possible.sort_by_key(|place| u64::from(u32::from(handles.crtcs()[*place])) != lit);
 
             screens.push(Screen {
@@ -357,7 +366,7 @@ impl Card {
             });
         }
 
-        Ok(screens)
+        Ok((screens, headsets))
     }
 
     fn pointer_on(&self, plane: plane::Handle) -> io::Result<PointerPlane> {
@@ -385,7 +394,7 @@ impl Card {
         })
     }
 
-    fn stack(&self, handles: &drm::control::ResourceHandles) -> io::Result<Stack> {
+    pub(crate) fn stack(&self, handles: &drm::control::ResourceHandles) -> io::Result<Stack> {
         const KINDS: [PlaneType; 3] = [PlaneType::Primary, PlaneType::Overlay, PlaneType::Cursor];
 
         let mut stack = Stack::default();
@@ -459,9 +468,19 @@ impl Card {
         handles: &drm::control::ResourceHandles,
         wanted: PlaneType,
     ) -> io::Result<Vec<(plane::Handle, Vec<crtc::Handle>)>> {
+        let lent = self.lent.borrow();
+        let lent: Vec<plane::Handle> = lent
+            .iter()
+            .flat_map(|lease| &lease.routes)
+            .flat_map(LentRoute::planes)
+            .collect();
         let mut found = Vec::new();
 
         for plane in self.node.plane_handles()? {
+            if lent.contains(&plane) {
+                continue;
+            }
+
             let kind = Properties::of(&self.node, plane)?.value("type");
 
             if kind == wanted as u64 {
@@ -526,6 +545,36 @@ impl Card {
             has_variable_refresh: told.value("vrr_capable") != NOTHING,
         })
     }
+}
+
+pub(crate) fn opened(path: &Path) -> Result<OwnedFd> {
+    OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(path)
+        .map(Into::into)
+        .map_err(|source| Error::Open {
+            path: path.to_path_buf(),
+            source,
+        })
+}
+
+pub(crate) fn reached_by(
+    node: &Node,
+    info: &connector::Info,
+    handles: &drm::control::ResourceHandles,
+) -> io::Result<Vec<usize>> {
+    let mut reachable = Vec::new();
+
+    for encoder in info.encoders() {
+        let encoder = node.get_encoder(*encoder)?;
+
+        reachable.extend(handles.filter_crtcs(encoder.possible_crtcs()));
+    }
+
+    Ok((0..handles.crtcs().len())
+        .filter(|place| reachable.contains(&handles.crtcs()[*place]))
+        .collect())
 }
 
 pub fn cards() -> Result<Vec<PathBuf>> {

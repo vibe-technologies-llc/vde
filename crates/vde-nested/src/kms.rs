@@ -1,6 +1,6 @@
 use std::{
     fs,
-    os::fd::{AsFd, BorrowedFd},
+    os::fd::{AsFd, BorrowedFd, OwnedFd},
     path::{Path, PathBuf},
     rc::Rc,
     time::Duration,
@@ -10,7 +10,9 @@ use rustix::fs::stat;
 use vde_color::Conversion;
 use vde_core::{DeviceNumber, DmaBuf, Point, Rect, Size};
 use vde_input::ScreenWindow;
-pub use vde_kms::{ColourRange, Connector, Glow, Level, Mode, Timeline, Timelines};
+pub use vde_kms::{
+    ColourRange, Connector, Glow, Headset, LeaseId, Lent, Level, Mode, Timeline, Timelines,
+};
 use wayland_client::protocol::wl_buffer::WlBuffer;
 use wayland_protocols::wp::linux_dmabuf::zv1::client::zwp_linux_buffer_params_v1::Flags;
 
@@ -20,6 +22,7 @@ use crate::{outer::Outer, window::Held};
 pub(crate) const WINDOWS: &str = "windows";
 
 pub const A_FLIP_COMES_WITHIN: Option<Duration> = None;
+pub const LENDS_HEADSETS: bool = false;
 
 pub type Result<T> = std::result::Result<T, Error>;
 
@@ -37,6 +40,8 @@ pub enum Error {
     NoPipeline,
     #[error("a window does not show the pointer")]
     NoPointer,
+    #[error("a window lends no headset")]
+    NothingToLend,
     #[error("a window shows nothing before the desktop is ready for it")]
     NeverAtOnce,
 }
@@ -46,6 +51,7 @@ pub struct Card(Rc<Outer>);
 pub struct Found {
     pub outputs: Vec<Output>,
     pub dark: Vec<Connector>,
+    pub headsets: Vec<Headset>,
 }
 
 pub struct Picture(WlBuffer);
@@ -128,6 +134,10 @@ impl Error {
         false
     }
 
+    pub const fn is_for_want_of_a_master(&self) -> bool {
+        false
+    }
+
     pub const fn is_for_want_of_the_screen(&self) -> bool {
         false
     }
@@ -183,6 +193,7 @@ impl Card {
         let mut found = Found {
             outputs: Vec::new(),
             dark: Vec::new(),
+            headsets: Vec::new(),
         };
 
         for (at, window) in told.open() {
@@ -207,6 +218,22 @@ impl Card {
         }
 
         Ok(found)
+    }
+
+    pub const fn file_to_look_through(&self) -> Result<OwnedFd> {
+        Err(Error::NothingToLend)
+    }
+
+    pub const fn lend(&self, _: &[u32], _: &[&Output]) -> Result<Lent> {
+        Err(Error::NothingToLend)
+    }
+
+    pub const fn leases_that_go_on(&self) -> Result<Vec<LeaseId>> {
+        Ok(Vec::new())
+    }
+
+    pub const fn take_back(&self, _: LeaseId) -> Result<()> {
+        Ok(())
     }
 
     pub const fn clear_for(&self, _: &[&Output]) -> Result<()> {

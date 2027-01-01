@@ -18,6 +18,7 @@ pub enum Power {
     Overlay,
     Lock,
     Screens,
+    Headset,
     InputMethod,
     Typing,
     DesktopKeys,
@@ -42,7 +43,7 @@ pub struct Powers {
 }
 
 impl Power {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::Clipboard,
         Self::Windows,
         Self::ControlWindows,
@@ -50,6 +51,7 @@ impl Power {
         Self::Overlay,
         Self::Lock,
         Self::Screens,
+        Self::Headset,
         Self::InputMethod,
         Self::Typing,
         Self::DesktopKeys,
@@ -68,6 +70,7 @@ impl Power {
             "zwlr_output_manager_v1"
             | "zwlr_output_power_manager_v1"
             | "zwlr_gamma_control_manager_v1" => Self::Screens,
+            "wp_drm_lease_device_v1" => Self::Headset,
             "zwp_input_method_manager_v2" => Self::InputMethod,
             "zwlr_virtual_pointer_manager_v1" | "zwp_virtual_keyboard_manager_v1" => Self::Typing,
             "zwp_keyboard_shortcuts_inhibit_manager_v1" => Self::DesktopKeys,
@@ -86,6 +89,7 @@ impl Power {
             Self::Overlay => "overlay",
             Self::Lock => "lock",
             Self::Screens => "screens",
+            Self::Headset => "headset",
             Self::InputMethod => "input-method",
             Self::Typing => "typing",
             Self::DesktopKeys => "desktop-keys",
@@ -107,6 +111,7 @@ impl Power {
             Self::Overlay => words::power_overlay(),
             Self::Lock => words::power_lock(),
             Self::Screens => words::power_screens(),
+            Self::Headset => words::power_headset(),
             Self::InputMethod => words::power_input_method(),
             Self::Typing => words::power_typing(),
             Self::DesktopKeys => words::power_desktop_keys(),

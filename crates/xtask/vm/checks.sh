@@ -139,6 +139,51 @@ takes_a_picture() {
     [ "$(head -c 4 "${picture//%20/ }" | tail -c 3)" = PNG ]
 }
 
+settings_of_the_person() {
+    local home
+
+    home=$(getent passwd "$(stat -c %u /run/user/*/wayland-0)" | cut -d: -f6)
+    echo "$home/.config/vde/settings.toml"
+}
+
+is_noted_as_refused() {
+    grep -A1 examples/headset "$(settings_of_the_person)" | grep -q "^headset = false"
+}
+
+may_use_a_headset() {
+    sed -i 's/^headset = false/headset = true/' "$(settings_of_the_person)"
+}
+
+wears_a_headset() {
+    local socket
+
+    : > /tmp/headset
+    socket=$(echo /run/user/*/wayland-0)
+    WAYLAND_DISPLAY=$socket setpriv --clear-groups \
+        --reuid "$(stat -c %u "$socket")" --regid "$(stat -c %g "$socket")" \
+        /vde/programs/examples/headset "$@" > /tmp/headset 2>&1 &
+    wearer=$!
+}
+
+says_of_the_headset() {
+    [ "$(grep -c "$1" /tmp/headset)" -ge "${2:-1}" ]
+}
+
+lights_screens() {
+    [ "$(grep -c "active=1" /sys/kernel/debug/dri/0/state)" = "$1" ]
+}
+
+shows_more_on_the_headset() {
+    local before
+
+    before=$(grep -c "^shown" /tmp/headset)
+    soon says_of_the_headset "^shown" $((before + 1))
+}
+
+has_left() {
+    ! kill -0 "$wearer" 2> /dev/null
+}
+
 has_shown_its_window() {
     grep -q shown /tmp/window
 }
@@ -242,6 +287,46 @@ check "a program of VDE's own opens" stays_open
 kill -KILL "$files"
 wait "$files" 2> /dev/null
 check "a notice is taken" notify
+
+/vde/programs/examples/headset edid > /tmp/edid
+cat /tmp/edid > /sys/kernel/debug/dri/0/Virtual-2/edid_override
+echo "vm: plug headset"
+wears_a_headset
+check "a headset is offered" says_of_the_headset "^offered VR headset (Virtual-2)"
+check "it is lent to nobody before the person said yes" says_of_the_headset "^refused"
+wait "$wearer"
+check "the refusal is noted where the person can change it" is_noted_as_refused
+may_use_a_headset
+sleep 0.5
+wears_a_headset
+check "it is lent to a program that may have it" says_of_the_headset "^lent"
+check "that program lights it" says_of_the_headset "^shown 30"
+check "the card shows both" is_shown_by headset
+check "the screen stays lit beside it" lights_screens 2
+open_a_window
+check "a window is shown meanwhile" has_shown_its_window
+kill -KILL "$window"
+wait "$window" 2> /dev/null
+check "the headset goes on beside it" shows_more_on_the_headset
+chvt 2
+check "another console is given the screen while a headset is lent" is_shown_by '\[fbcon\]'
+chvt 1
+check "the program lights the headset again afterwards" says_of_the_headset "^lit" 2
+check "the screen is back beside it" is_shown_by vde-compositor
+check "the headset goes on after that too" shows_more_on_the_headset
+kill -KILL "$wearer"
+wait "$wearer" 2> /dev/null
+check "the headset of a program that is killed is dark" lights_screens 1
+wears_a_headset briefly
+check "it is lent again, and offered once it is given back" says_of_the_headset "^given back"
+wait "$wearer"
+check "a headset that is given back is dark" lights_screens 1
+wears_a_headset
+check "it is lent a third time" says_of_the_headset "^shown 30"
+echo "vm: unplug headset"
+check "a headset that is unplugged is taken back" says_of_the_headset "^finished"
+check "its program leaves by itself" has_left
+check "the screen never went out" lights_screens 1
 check "nobody notices" are_unharmed nobody "$before"
 
 echo "vm: press lock"

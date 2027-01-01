@@ -22,6 +22,7 @@ mod games;
 mod gamma;
 mod gestures;
 mod heads;
+mod headsets;
 mod idle;
 mod inhibiting;
 mod knobs;
@@ -109,6 +110,7 @@ use wayland_client::{
 use wayland_protocols::{
     ext::foreign_toplevel_list::v1::client::ext_foreign_toplevel_handle_v1::ExtForeignToplevelHandleV1,
     wp::{
+        drm_lease::v1::client::wp_drm_lease_connector_v1::WpDrmLeaseConnectorV1,
         fractional_scale::v1::client::{
             wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1,
             wp_fractional_scale_v1::{self, WpFractionalScaleV1},
@@ -177,6 +179,8 @@ struct Heard {
     offered: Vec<String>,
     copied: Option<WlDataOffer>,
     is_cancelled: bool,
+    headsets: Vec<headsets::Told>,
+    connectors: Vec<WpDrmLeaseConnectorV1>,
     dragged: Vec<clipboard::Dragged>,
     dragged_in: Option<WlDataOffer>,
     selected: Vec<Option<clipboard::Selected>>,

@@ -111,6 +111,27 @@ anew. A screen that only changed stays the same one to programs. Its windows go 
 with it, unless they were moved meanwhile, and the panel goes to the first screen there is. Where the last one goes,
 as many do when they are switched off, everything stays where it was until one comes.
 
+**A headset for virtual reality is lent and never drawn on** (`lending.rs` in `vde-kms`, `headsets.rs` in the compositor and in its `shell`). A
+connector of which the kernel says `non-desktop` is no screen: it is offered over `wp_drm_lease_device_v1`, and the program that is lent it
+draws on it by itself through a file of the kernel's, without the compositor in between.
+- **It gets what no screen uses**: a CRTC that neither a lit screen nor another lease has, of those the one that the fewest connectors of screens
+  reach, a primary plane that reaches as little else as can be, and a cursor plane only where it reaches that CRTC alone. Planes that lie over others
+  stay with the screens. Where no CRTC is free the program is refused, as freeing one would mean to light a screen anew. Several headsets
+  in one lease each get their own, or none is lent.
+- **The kernel keeps the program out of the rest, and nothing but `Card` keeps the compositor out of what is lent.** So `Card` itself knows its
+  leases: what is lent is not looked for, not cleared and given to no screen as long as it is, and nobody above it has to remember that. A screen
+  that is plugged in while every CRTC is taken stays dark and is lit once the headset is given back; who wears one does not lose it to a cable.
+- **A lease ends** when the program lets go of it or is gone, closes its file, of which the kernel tells by a `uevent` with `LEASE=1`, when the headset
+  is unplugged, its card is gone, or the person takes the leave back. The compositor then revokes it, puts out what was lent with its colours and its
+  pace, as the kernel would leave those as they are, and offers it again as a new connector. Such a `uevent` asks no cable what is on it.
+- **Another console ends no lease.** The kernel refuses the program everything meanwhile and lets it go on afterwards, where it has to set the mode anew as
+  the console may have put it out. Only what is free is withdrawn until the card is back, as nothing can be lent or taken back without it.
+- **Each who asks gets a file of its own to look through**, opened anew, as two that share one would share the buffers in it. It must not
+  steer the card, and whoever opens a card that nobody steers does. So it is opened only while the card is the compositor's, and looked at before it is
+  handed over. A program that comes while another console has the card waits for it.
+
+In a window (`vde-nested`) no headset is offered.
+
 **A screen shows its own size as fast as it goes**, unless the settings name another mode, and one that a card refuses is
 not asked for again. So is a mode in which a screen cannot be set up: another is tried, a few at most, and a screen for
 which none is left is listed with the dark ones, where the settings still know it. Where no memory is left or the
@@ -269,6 +290,8 @@ planes, tearing, HDR, consoles and the machine's own login stay with `vm-test`, 
 **It is tried, not trusted.** `cargo xtask vm-test` runs a session in a virtual machine and kills every part in
 turn. Parts of the shell and programs die alone. A dead compositor is replaced, the shell's parts are started
 again and programs of the toolkit live on, but those that cannot connect anew are lost with it.
+The second output of its card is plugged and unplugged by a viewer of QEMU and given the EDID of a headset through `debugfs`, so lending one is tried there
+too, by a small program (`examples/headset.rs`).
 
 **Nothing that draws or listens runs as root.** What needs more than the person may do is asked of services that
 ask polkit, and `vde-consent` is where polkit asks the person: it shows what is wanted over every window, and hands the
@@ -2747,7 +2770,7 @@ offered to VDE's own programs alone.
   in by the ordinary door and gain rights.
 - *Powers*, which a sandbox never has: pictures of the screen and of windows, the list of windows, the clipboard
   unasked, control of windows, steering the pointer, lying over the desktop, locking, arranging and darkening screens,
-  desktops, being the input method and typing into programs as a keyboard would. An input method sees what is typed into
+  desktops, being the input method, typing into programs as a keyboard would and a headset for virtual reality. An input method sees what is typed into
   text fields, so a person who uses none can keep it from every program.
 - *Harmless*: all the rest, offered to everybody as long as nothing else is said.
 
@@ -2763,7 +2786,7 @@ zwp_primary_selection_device_manager_v1 = "outside-sandboxes"
 
 **Each program has what it was allowed.** What a protocol lets a program do to others is a `Power` (`powers.rs` in
 `vde-config`): the clipboard at any time, the list of windows, control of them, desktops, lying over the desktop, locking,
-screens, being the input method, typing and clicking. Without a word of the person a program is refused them. Taking the
+screens, being the input method, typing, clicking and a headset. Without a word of the person a program is refused them. Taking the
 shortcuts of the desktop, holding the pointer and keeping the screen lit are usual: every program has them until it is
 refused.
 
@@ -2796,6 +2819,10 @@ control-windows = false
   next try, as it does for a program that left before the answer.
   `vde-portal` makes one question of what a program wants at once, refuses for good after three noes, and asks about nothing for five minutes after five noes
   within one.
+- *A headset is a power because it is sight of the screen*: the kernel counts who holds a lease as one who steers the card and hands it every picture that lies on
+  a plane of it, those of the desktop too (`GETFB`), and no compositor can narrow that. It is asked about when a headset is wanted and not when a program only looks
+  which there are. No sandbox gets one, so Steam from Flathub does not either, and Xwayland, which would hand it on to any X11 program without saying to whom, does
+  only where every unknown program is allowed everything.
 - VDE's own programs, run from the folder of the compositor, have every power that is offered at all without being asked about, and Xwayland has
   what is usual.
 
@@ -2858,7 +2885,7 @@ is an ordinary program: where it is not offered the clipboard at any time, it co
 VDE, which never goes. What is refused is announced as removed, and what is allowed again as new. A removed global is
 kept for ten seconds, so that a program which binds it just then is not cut off; a power bound that late answers as
 one taken back does. Who holds a power already gets no further: capture sessions are stopped and waiting frames fail, layer surfaces are closed, clipboard devices and lists of
-windows are finished, the desktops are removed, the arranging of screens and the control of windows are finished, a steered
+windows are finished, the desktops are removed, the arranging of screens and the control of windows are finished, a headset is taken back, a steered
 pointer lets go of its buttons and rests, and the hold on a screen's light fails. A new request for any of them
 is answered the same way. A lock that holds the session stays. What is harmless counts for who binds from then on; who
 has it keeps it.

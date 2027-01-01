@@ -11,11 +11,15 @@ use std::{
 
 use xtask::{Error, Result, Tool};
 
-use crate::run::lay_the_pointers;
+use crate::{
+    headset::{self, Extent},
+    run::lay_the_pointers,
+};
 
 const FILES_SOCKET: &str = "files.sock";
 const KEYS_SOCKET: &str = "keys.sock";
-const PATIENCE: Duration = Duration::from_secs(60);
+const HEADSET_SOCKET: &str = "headset.sock";
+const PATIENCE: Duration = Duration::from_secs(90);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Purpose {
@@ -27,6 +31,7 @@ enum Purpose {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum News<'a> {
     Press(&'static [&'static str]),
+    Headset(Extent),
     Failed(&'a str),
     Done,
     Else,
@@ -59,6 +64,8 @@ impl<'a> News<'a> {
                 r#"{"execute":"input-send-event","arguments":{"events":[{"type":"btn","data":{"button":"left","down":true}}]}}"#,
                 r#"{"execute":"input-send-event","arguments":{"events":[{"type":"btn","data":{"button":"left","down":false}}]}}"#,
             ]),
+            Some(("plug", "headset")) => Self::Headset(headset::PLUGGED_IN),
+            Some(("unplug", "headset")) => Self::Headset(headset::UNPLUGGED),
             Some(("FAILED", check)) => Self::Failed(check.trim_start()),
             None if said == "done" => Self::Done,
             _ => Self::Else,
@@ -140,6 +147,7 @@ pub fn tested() -> Result<()> {
 
         match News::of(&line) {
             News::Press(commands) => machine.press(commands)?,
+            News::Headset(extent) => machine.has_a_headset(extent)?,
 
             News::Failed(check) => {
                 return Err(Error::CheckFailed {
@@ -207,10 +215,12 @@ impl Machine {
             .args(["-chardev", &format!("socket,id=files,path={FILES_SOCKET}")])
             .args(["-device", "vhost-user-fs-pci,chardev=files,tag=root"])
             .args(["-vga", "none", "-nic", "none", "-monitor", "none"])
-            .args([
-                "-device",
-                "virtio-gpu-gl-pci,blob=on,hostmem=4G,drm_native_context=on,xres=1280,yres=800",
-            ])
+            .arg("-device")
+            .arg(format!(
+                "virtio-gpu-gl-pci,id=gpu,blob=on,hostmem=4G,drm_native_context=on,\
+                 xres=1280,yres=800,max_outputs={}",
+                if purpose == Purpose::Test { 2 } else { 1 }
+            ))
             .args(["-device", "virtio-keyboard-pci"])
             .args(["-device", "virtio-tablet-pci"])
             .arg("-serial")
@@ -225,6 +235,7 @@ impl Machine {
 
             Purpose::Test => {
                 qemu.args(["-display", "egl-headless"])
+                    .args(["-vnc", &format!("unix:{HEADSET_SOCKET},display=gpu,head=1")])
                     .args(["-qmp", &format!("unix:{KEYS_SOCKET},server=on,wait=off")])
                     .stdout(Stdio::piped());
             }
@@ -252,6 +263,11 @@ impl Machine {
                 code: status.code(),
             })
         }
+    }
+
+    fn has_a_headset(&self, extent: Extent) -> Result<()> {
+        headset::turns_into(&self.folder.0.join(HEADSET_SOCKET), extent)
+            .map_err(|source| Error::Headset { source })
     }
 
     fn press(&self, commands: &[&str]) -> Result<()> {
@@ -374,6 +390,7 @@ pub fn lines_of(output: Option<ChildStdout>) -> Receiver<String> {
 #[cfg(test)]
 mod tests {
     use super::News;
+    use crate::headset;
 
     #[test]
     fn what_the_machine_says_is_told_from_what_runs_in_it() {
@@ -391,5 +408,13 @@ mod tests {
         assert!(is_pressed("vm: press leave", "backspace"));
         assert!(is_pressed("vm: press mouse", "abs"));
         assert_eq!(News::of("vm: press nothing"), News::Else);
+        assert_eq!(
+            News::of("vm: plug headset"),
+            News::Headset(headset::PLUGGED_IN)
+        );
+        assert_eq!(
+            News::of("vm: unplug headset"),
+            News::Headset(headset::UNPLUGGED)
+        );
     }
 }

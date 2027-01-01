@@ -7,6 +7,7 @@ mod dusk;
 mod error;
 mod fineness;
 mod graphics;
+mod headsets;
 mod images;
 mod lens;
 mod lights;

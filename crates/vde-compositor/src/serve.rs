@@ -42,6 +42,7 @@ use crate::{
     dusk::{Alarm, Dusk},
     error::{Error, Result},
     graphics::{DrawnAnew, Graphics},
+    headsets::lend_the_headsets,
     lens::Lens,
     measured::Profiles,
     measures::Measures,
@@ -384,6 +385,7 @@ impl Server {
         self.rest_or_wake();
         self.heed_the_wished_heads()?;
         self.look_at_the_screens();
+        lend_the_headsets(&mut self.graphics, &mut self.wayland.shell);
         self.hold_the_real_pointer();
         self.take_pictures();
         self.warm_the_screens();
@@ -517,6 +519,12 @@ impl Server {
 
         if plugged.inputs {
             self.find_inputs()?;
+        }
+
+        if plugged.leases {
+            for graphics in &mut self.graphics {
+                graphics.may_a_lease_be_over = true;
+            }
         }
 
         if plugged.screens {

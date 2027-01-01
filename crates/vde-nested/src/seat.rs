@@ -30,6 +30,7 @@ pub enum Event {
 pub struct Plugged {
     pub inputs: bool,
     pub screens: bool,
+    pub leases: bool,
 }
 
 pub struct Seat;
@@ -106,6 +107,7 @@ impl Plugs {
         Plugged {
             inputs: false,
             screens: std::mem::take(&mut self.0.told().has_other_screens),
+            leases: false,
         }
     }
 }
