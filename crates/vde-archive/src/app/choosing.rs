@@ -1,13 +1,13 @@
-use std::{path::PathBuf, thread};
+use std::{
+    path::{Path, PathBuf},
+    thread,
+};
 
 use vde_toolkit::Desk;
 use vde_work::{Asked, Choosing, Rule, Sort as FileSort, Wanted};
 
-use super::{ArchiveApp, Message};
-use crate::{
-    words,
-    worker::{self},
-};
+use super::{ArchiveApp, Message, folder_of};
+use crate::words;
 
 const ARCHIVE_MIMES: [&str; 17] = [
     "application/zip",
@@ -30,17 +30,17 @@ const ARCHIVE_MIMES: [&str; 17] = [
 ];
 
 impl ArchiveApp {
-    pub(super) fn open_folder_chooser(
+    pub(super) fn choose_a_folder(
         &self,
-        current: PathBuf,
-        for_new: bool,
+        from: &Path,
+        said: impl FnOnce(PathBuf) -> Message + Send + 'static,
         desk: &Desk<Message>,
     ) {
         let choosing = Choosing {
             title: words::choose_folder_title().to_owned(),
             accept: None,
             wanted: Wanted::Folders { several: false },
-            folder: Some(current),
+            folder: Some(from.to_path_buf()),
             parent: desk.post().name_of_the_window(),
             ..Choosing::default()
         };
@@ -50,23 +50,24 @@ impl ArchiveApp {
             if let Ok(Some(chosen)) = choosing.put(&Asked::default())
                 && let Some(folder) = chosen.paths.into_iter().next()
             {
-                if for_new {
-                    post.send(Message::NewFolderChosen(folder));
-                } else {
-                    let free = worker::free_space(&folder);
-
-                    post.send(Message::TargetFolderChosen(folder, free));
-                }
+                post.send(said(folder));
             }
         });
+    }
+
+    fn folder_to_choose_in(&self) -> PathBuf {
+        self.shown()
+            .path
+            .as_deref()
+            .map_or_else(|| self.downloads.clone(), folder_of)
     }
 
     pub(super) fn open_archive_file_chooser(&self, desk: &Desk<Message>) {
         let choosing = Choosing {
             title: words::choose_archive_title().to_owned(),
             accept: None,
-            wanted: Wanted::Files { several: false },
-            folder: Some(self.target_folder.clone()),
+            wanted: Wanted::Files { several: true },
+            folder: Some(self.folder_to_choose_in()),
             sorts: vec![FileSort {
                 name: words::filter_archives().to_owned(),
                 rules: ARCHIVE_MIMES
@@ -80,10 +81,10 @@ impl ArchiveApp {
         let post = desk.post();
 
         thread::spawn(move || {
-            if let Ok(Some(chosen)) = choosing.put(&Asked::default())
-                && let Some(path) = chosen.paths.into_iter().next()
-            {
-                post.send(Message::ArchiveChosen(path));
+            if let Ok(Some(chosen)) = choosing.put(&Asked::default()) {
+                for path in chosen.paths {
+                    post.send(Message::Open(path));
+                }
             }
         });
     }
@@ -98,11 +99,12 @@ impl ArchiveApp {
             title,
             accept: None,
             wanted: Wanted::Files { several: true },
-            folder: Some(self.target_folder.clone()),
+            folder: Some(self.folder_to_choose_in()),
             parent: desk.post().name_of_the_window(),
             ..Choosing::default()
         };
         let post = desk.post();
+        let (tab, folder) = (self.tabs.focused().id, self.shown().folder.clone());
 
         thread::spawn(move || {
             if let Ok(Some(chosen)) = choosing.put(&Asked::default())
@@ -111,7 +113,7 @@ impl ArchiveApp {
                 if for_new_archive {
                     post.send(Message::NewArchiveSourcesChosen(chosen.paths));
                 } else {
-                    post.send(Message::FilesAdded(chosen.paths));
+                    post.send(Message::Add(tab, chosen.paths, folder));
                 }
             }
         });

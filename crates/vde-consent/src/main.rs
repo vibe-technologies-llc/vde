@@ -27,10 +27,9 @@ use vde_status::{Consent, Heard, Person, Reply, VpnSignIn};
 use vde_toolkit::{
     App, Command, Desk, Element, Item, Place, Plea, Post, SecretTyping, Text, Tone,
     config::Settings,
-    darkened,
     theme::Appearance,
     wayland::OpenWindows,
-    widgets::{Icon, Rect, Size, Sketch},
+    widgets::{Icon, Size},
 };
 use vde_words::common;
 use vde_work::{
@@ -341,10 +340,6 @@ impl App for Asking {
 
     fn settled(&mut self, settings: &Settings, desk: &mut Desk<Message>) {
         self.look_for_the_picture(settings, desk.post());
-    }
-
-    fn draw_what_is_behind(&self, whole: Rect, on: &mut Sketch<'_>) {
-        darkened(whole, on);
     }
 
     fn view(&self) -> Element<Message> {

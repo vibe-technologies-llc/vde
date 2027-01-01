@@ -472,7 +472,7 @@ fn change_form(app: &Keyring, item: &Item, typed: vde_core::Secret, is_hidden: b
             key: NEW_SECRET.to_owned(),
             text: typed,
             unless_typed: String::new(),
-            icon: None,
+            icon: Some(Icon::Lock),
             takes_the_keys: true,
             is_wide: true,
             is_hidden,

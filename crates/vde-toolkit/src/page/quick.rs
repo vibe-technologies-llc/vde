@@ -1,12 +1,15 @@
 use vde_aloud::Role;
 use vde_core::Rgb;
 use vde_widgets::{
-    Along, Entrance, Glider, Icon, Ink, Measure, Moving, Rect, Size, Tint, Touch, Wear,
+    Along, Coming, Entrance, Glider, Icon, Ink, Measure, Moving, Rect, Size, Tint, Touch, Wear,
     draw_a_touched_switch, light_around_a_knob, mixed,
 };
 use vde_words::{common, numbers};
 
-use super::{Deed, OVER_THE_MAIN_ONE, Pen, heard::name_of_a_sign, line_height, named, tall, wide};
+use super::{
+    Deed, GIVES_WAY_FOR, OVER_THE_MAIN_ONE, Pen, Turn, heard::name_of_a_sign, line_height, named,
+    tall, wide,
+};
 use crate::{
     element::{Element, Tone},
     heard::Label,
@@ -73,15 +76,27 @@ impl<M: Clone> Pen<'_, '_, M> {
             Quick::Opened(inner) => self.draw_what_is_boxed(inner, 0.0, rect, who),
             Quick::Footed(inner) => self.draw_the_foot(inner, rect, who),
 
-            Quick::Arriving(name, inner) => {
-                let from_the_side = self.look.pages_come_from;
+            Quick::Arriving(name, place, inner) => {
+                let is_pushed = self.look.pages_come_from > 0.0;
+                let fills_the_card = rect.width + self.on.of(FOOT) > self.view.width;
+                let within = if fills_the_card {
+                    self.view
+                } else {
+                    rect.shared_with(&self.view)
+                };
+                let side = self.side_it_comes_from(who, *place);
 
-                self.on.enter(
-                    Entrance::Of(named(("arriving", name))),
-                    (from_the_side, 0.0),
-                );
-                self.draw(inner, rect, who);
+                let aside = if is_pushed { side * within.width } else { 0.0 };
+                let outer = self.on.clip_within(within);
+
+                self.on.come(Coming {
+                    is_there_with_what_holds_it: true,
+                    takes_the_place_of_another: !is_pushed,
+                    ..Coming::from(Entrance::Page(named(("arriving", name))), (aside, 0.0))
+                });
+                self.draw(inner, rect, named((who, name)));
                 self.on.entered();
+                self.on.clip_to(outer);
             }
 
             Quick::Switch(toggle) => self.draw_a_switch(toggle, rect, who),
@@ -98,6 +113,24 @@ impl<M: Clone> Pen<'_, '_, M> {
             Quick::Password(password) => self.draw_a_password(password, rect, who),
             Quick::Unlock(unlock) => self.draw_an_unlock(unlock, rect, who),
         }
+    }
+
+    fn side_it_comes_from(&mut self, who: u64, place: usize) -> f32 {
+        let turned = match self.look.turned.get(&who) {
+            Some(before) if before.place != place => Turn {
+                place,
+                is_back: place < before.place,
+            },
+            Some(before) => *before,
+            None => Turn {
+                place,
+                is_back: false,
+            },
+        };
+
+        self.turned.insert(who, turned);
+
+        if turned.is_back { -1.0 } else { 1.0 }
     }
 
     fn draw_the_pairs(&mut self, all: &[Element<M>], rect: Rect, who: u64) {
@@ -119,7 +152,16 @@ impl<M: Clone> Pen<'_, '_, M> {
                     height,
                 );
 
+                let moves = self.alone(named(("pair", name_of_one(element))));
+
+                self.on.come(Coming {
+                    is_there_with_what_holds_it: true,
+                    waits: GIVES_WAY_FOR,
+                    ..Coming::from(Entrance::Of(moves), (0.0, 0.0))
+                        .at((at.x - rect.x, at.y - rect.y))
+                });
                 self.draw(element, at, named((who, "pair", row, place)));
+                self.on.entered();
             }
 
             top += height + between;
@@ -1283,7 +1325,11 @@ impl<M: Clone> Pen<'_, '_, M> {
             width: self.on.of(14.0),
             ..rect
         };
-        let left = icon.right() + self.on.of(9.0);
+
+        let left = match typing.icon {
+            Some(_) => icon.right() + self.on.of(9.0),
+            None => icon.x,
+        };
 
         let field = Rect {
             x: left,
@@ -1301,8 +1347,11 @@ impl<M: Clone> Pen<'_, '_, M> {
         self.on.fill(rect, ground, radius);
         self.light_a_field(field_of, rect, ground, radius);
         self.on.border(rect, edge, radius, thin);
-        self.on
-            .icon_within(icon, 14.0, Icon::Lock, wear.faint, ground);
+
+        if let Some(sign) = typing.icon {
+            self.on.icon_within(icon, 14.0, sign, wear.faint, ground);
+        }
+
         self.write_secret_in(typing, field, is_focused);
         self.take_what_is_secret(typing, rect, field);
 
@@ -1403,6 +1452,13 @@ impl<M: Clone> Pen<'_, '_, M> {
     }
 }
 
+fn name_of_one<M>(element: &Element<M>) -> &str {
+    match element.bare() {
+        Element::Quick(quick) => quick.name(),
+        _ => "",
+    }
+}
+
 fn label_of_a_row<M>(row: &Row<M>) -> Label {
     let end = match &row.end {
         RowEnd::Told(told) | RowEnd::Into { told, .. } => told.clone(),
@@ -1437,7 +1493,7 @@ pub fn wide_of<M>(quick: &Quick<M>, measure: &Measure) -> f32 {
             measure.of(*side) * all.len() as f32 + between
         }
 
-        Quick::Arriving(_, inner) => wide(inner, measure),
+        Quick::Arriving(.., inner) => wide(inner, measure),
 
         Quick::Chip(chip) => {
             let padding = if chip.is_flat { 16.0 } else { 20.0 };
@@ -1483,7 +1539,7 @@ pub fn tall_of<M>(quick: &Quick<M>, width: f32, measure: &Measure) -> f32 {
         }
 
         Quick::Footed(_) => measure.of(FOOT),
-        Quick::Arriving(_, inner) | Quick::Opened(inner) => tall(inner, width, measure),
+        Quick::Arriving(.., inner) | Quick::Opened(inner) => tall(inner, width, measure),
         Quick::Switch(_) => measure.of(TOGGLE).max(text + measure.of(8.0)),
         Quick::Slider(_) => measure.of(LEVEL),
         Quick::Seek(_) => measure.of(SEEK).max(measure.small.height),

@@ -137,6 +137,15 @@ impl Shell {
         }
 
         if takes_the_window {
+            let (chosen, _) = switching.latest_first[switching.at];
+            let head = self.desktop.head_of(chosen);
+            let family = self
+                .toplevels
+                .keys()
+                .copied()
+                .filter(|window| self.desktop.head_of(*window) == head);
+
+            self.moving.are_there_at_once(family);
             self.desktop.arrange(switching.with_the_chosen_in_front());
             self.tell_windows();
         }

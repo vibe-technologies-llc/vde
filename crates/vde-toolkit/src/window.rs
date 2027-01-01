@@ -1,3 +1,5 @@
+mod apart;
+
 use std::{
     os::fd::BorrowedFd,
     rc::Rc,
@@ -14,6 +16,7 @@ use vde_wayland::{
 };
 use vde_widgets::Stand;
 
+use self::apart::{Behind, Growth};
 use crate::{
     app::{App, Place, own_name, reached},
     card::Growing,
@@ -26,7 +29,7 @@ use crate::{
     listening::Listening,
     mirror::{self, Mirror},
     picking,
-    raised::Raised,
+    raised::{Follows, Raised},
     sheets::Sheets,
     slip::{Bundle, Slip},
     stage::{Picture, Stage},
@@ -57,6 +60,8 @@ pub struct Window<A: App> {
     stage: Stage,
     desktop: Rc<Desktop>,
     wire: vde_wayland::Window,
+    behind: Option<Behind>,
+    growth: Growth,
     renderer: Rc<Renderer>,
     carrier: Option<Carrier>,
     growing: Option<Growing>,
@@ -126,6 +131,7 @@ impl<A: App> Window<A> {
 
         face.fits(extent, None);
         face.raises_menus = true;
+        face.stands_its_dialogs_apart();
         face.shows_live_windows = wire.can_show_windows();
 
         let is_leftward = mirror::is_leftward_now();
@@ -147,6 +153,8 @@ impl<A: App> Window<A> {
             stage: Stage::on(wire.canvas(), format),
             desktop,
             wire,
+            behind: None,
+            growth: Growth::default(),
             renderer,
             carrier: None,
             growing: None,
@@ -194,6 +202,12 @@ impl<A: App> Window<A> {
             let measure = self.renderer.letters().measure(extent.factor());
 
             self.face.fits(extent, Some(measure));
+            self.turned_around(|window| {
+                let extent = window.face.extent;
+                let measure = window.renderer.letters().measure(extent.factor());
+
+                window.face.fits(extent, Some(measure));
+            });
         }
 
         self.face
@@ -319,6 +333,7 @@ impl<A: App> Window<A> {
         let now = Instant::now();
 
         self.sync_mirror();
+        self.turned_around(Self::sync_mirror);
         self.listening.hears(&mut self.face, now);
         self.face.go_on(now);
 
@@ -327,8 +342,10 @@ impl<A: App> Window<A> {
         }
 
         self.do_what_is_wished();
+        self.heed_the_dialog()?;
         self.fit_the_page();
         self.face.settle(now);
+        self.grow_the_dialog(now);
 
         if self.face.is_pulled_by_what_hangs() {
             self.wire.take_what_hangs(self.face.takes_what_hangs());
@@ -345,6 +362,7 @@ impl<A: App> Window<A> {
             raised.stage.show();
         }
 
+        self.draw_what_is_behind(now)?;
         self.grow_the_card(now);
         self.wait(now)?;
 
@@ -369,13 +387,22 @@ impl<A: App> Window<A> {
     }
 
     fn tell_the_screen_reader(&mut self) {
-        let has_the_keys = self.wire.has_the_keys()
-            || self
-                .raised
-                .as_ref()
-                .is_some_and(|raised| raised.wire.has_the_keys());
+        let has_the_keys = self.has_the_keys();
 
         self.listening.tells(&mut self.face, has_the_keys);
+    }
+
+    fn has_the_keys(&self) -> bool {
+        let of_the_others = [
+            self.raised.as_ref().map(|raised| &raised.wire),
+            self.behind.as_ref().map(|behind| &behind.wire),
+        ];
+
+        of_the_others
+            .into_iter()
+            .flatten()
+            .chain([&self.wire])
+            .any(vde_wayland::Window::has_the_keys)
     }
 
     fn draws_anew(&mut self) -> Result<()> {
@@ -383,6 +410,10 @@ impl<A: App> Window<A> {
 
         self.renderer = Rc::new(self.renderer.opened_anew(card)?);
         self.stage.forget_what_is_drawn();
+        self.turned_around(|window| {
+            window.stage.forget_what_is_drawn();
+            window.face.needs_a_frame();
+        });
 
         if let Some(raised) = &mut self.raised {
             raised.stage.forget_what_is_drawn();
@@ -396,6 +427,8 @@ impl<A: App> Window<A> {
     fn comes_back(&mut self, mut lost: Error) -> Result<()> {
         const BETWEEN_TRIES: Duration = Duration::from_millis(100);
         const TRIES: u32 = 10;
+
+        self.close_the_dialog();
 
         for _ in 0..TRIES {
             match self.opened_anew() {
@@ -455,20 +488,44 @@ impl<A: App> Window<A> {
 
     fn wait(&mut self, now: Instant) -> Result<()> {
         let until = self.until(now);
+        let mut ready: Vec<BorrowedFd<'_>> = self.stage.done().into_iter().collect();
+        let mut others: Vec<&mut vde_wayland::Window> = Vec::new();
+
+        if let Some(Raised { wire, stage, .. }) = &mut self.raised {
+            ready.extend(stage.done());
+            others.push(wire);
+        }
+
+        if let Some(Behind { wire, stage, .. }) = &mut self.behind {
+            ready.extend(stage.done());
+            others.push(wire);
+        }
+
+        let below = self.wire.wait_among(&mut others, until, &ready)?;
+        let of_the_window = match &mut self.behind {
+            Some(behind) => behind.wire.hears_what_came()?,
+            None => Vec::new(),
+        };
+
+        self.hear_what_came(below)?;
+
+        for event in of_the_window {
+            self.hear_behind(event, Instant::now());
+        }
+
+        Ok(())
+    }
+
+    fn hear_what_came(&mut self, below: Vec<Event>) -> Result<()> {
+        let now = Instant::now();
         let Some(raised) = &mut self.raised else {
-            for event in self.wire.wait_for(until, self.stage.done())? {
-                self.hear(event, Instant::now());
+            for event in below {
+                self.hear(event, now);
             }
 
             return Ok(());
         };
-
-        let ready: Vec<BorrowedFd<'_>> = [self.stage.done(), raised.stage.done()]
-            .into_iter()
-            .flatten()
-            .collect();
-        let (below, above) = self.wire.wait_with(&mut raised.wire, until, &ready)?;
-        let now = Instant::now();
+        let above = raised.wire.hears_what_came()?;
         let is_on_the_menu = raised.wire.is_pointed_at();
         let is_below = self.wire.is_pointed_at();
         let is_offered_above = raised.wire.is_offered_to();
@@ -559,7 +616,12 @@ impl<A: App> Window<A> {
                     self.face.extent.factor(),
                     self.face.risen_factor(),
                     &self.mirror,
-                    self.face.shows_windows_on_what_is_raised(),
+                    Follows {
+                        now,
+                        shows_windows: self.face.shows_windows_on_what_is_raised(),
+                        glides: self.face.glides_as_it_is_raised(),
+                        has_news: self.face.has_news_of_what_is_raised(),
+                    },
                 );
             }
 
@@ -607,10 +669,12 @@ impl<A: App> Window<A> {
             .into_iter()
             .chain(self.stage.moves_at)
             .chain(self.is_to_be_lower().then_some(now))
+            .chain(self.is_to_grow().then_some(now))
             .filter(|until| *until > now || can_draw);
 
         of_the_frame
             .chain(of_the_menu)
+            .chain(self.behind.as_ref().and_then(|behind| behind.moves_at(now)))
             .chain(self.touch.until())
             .chain(self.growing.as_ref().and_then(|growing| {
                 growing.goes_on_at(!self.wire.is_what_is_carried_wanted(), now)
@@ -639,6 +703,10 @@ impl<A: App> Window<A> {
             }
         }
 
+        self.draw_the_window(now)
+    }
+
+    fn draw_the_window(&mut self, now: Instant) -> Result<()> {
         let is_due = self.face.has_news() || self.stage.moves_by(now);
 
         if !is_due || !self.stage.can_draw() {
@@ -725,7 +793,11 @@ impl<A: App> Window<A> {
                 width: extent.width,
                 height: extent.height,
                 margins: real_margins,
-                grip: extent.grip(),
+                grip: if self.is_the_dialog() {
+                    0
+                } else {
+                    extent.grip()
+                },
                 scale: extent.scale,
                 is_opaque: real_margins == Margins::default()
                     && extent.logical_radius() == 0
@@ -827,6 +899,17 @@ impl<A: App> Window<A> {
 
     fn hear(&mut self, event: Event, now: Instant) {
         match event {
+            Event::CloseAsked if self.is_the_dialog() => {
+                self.face.close_the_dialog(now);
+            }
+
+            Event::Configured(configured) if self.is_the_dialog() => {
+                self.fit_the_dialog(&configured);
+            }
+
+            Event::Recoloured if self.is_the_dialog() => self.face.needs_a_frame(),
+            Event::Focused(false) if self.behind.is_some() && self.has_the_keys() => {}
+
             Event::CloseAsked if self.face.is_a_window() => self.face.asks_to_close(now),
             Event::CloseAsked => self.ended = Some(Ended::ByTheCompositor),
             Event::Seen => self.stage.is_seen(),
@@ -1125,8 +1208,6 @@ impl<A: App> Window<A> {
     }
 
     fn do_what_is_wished(&mut self) {
-        let extent = self.face.extent;
-
         for wish in self.face.wishes() {
             match wish {
                 Wish::Copy(text) => self.wire.copy(Clipboard::Clipboard, &text),
@@ -1139,13 +1220,15 @@ impl<A: App> Window<A> {
                 } else {
                     sides
                 }),
-                Wish::Minimize => self.wire.minimize(),
-                Wish::ComeForward(token) => self.wire.come_forward(token),
+                Wish::Minimize => self.wire_of_the_window().minimize(),
+                Wish::ComeForward(token) => self.wire_of_the_window().come_forward(token),
                 Wish::CarryATab(lifted) => self.carry_a_tab(lifted),
                 Wish::CarryACard(told, toward) => self.carry_a_card(&told, toward),
                 Wish::RaiseAnother(window) => self.raise_another(window),
-                Wish::Maximize => self.wire.maximize(!extent.states.is_maximized),
-                Wish::FillTheScreen(on) => self.wire.fill_the_screen(on),
+                Wish::Maximize => self
+                    .wire_of_the_window()
+                    .maximize(!self.face.states_of_the_window().is_maximized),
+                Wish::FillTheScreen(on) => self.wire_of_the_window().fill_the_screen(on),
                 Wish::TakeTheKeys(wanted) => self.wire.asks_for_the_keys(wanted),
                 Wish::Stay(wanted) => self.wire.stays(wanted),
 
@@ -1250,7 +1333,7 @@ impl<A: App> Window<A> {
         let title = self.face.title();
 
         if title != self.title {
-            self.wire.set_title(&title);
+            self.wire_of_the_window().set_title(&title);
             self.title = title;
 
             if let Some(lodger) = &self.face.lodger {

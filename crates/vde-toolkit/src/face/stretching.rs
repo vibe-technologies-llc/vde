@@ -26,6 +26,12 @@ pub struct Stretching {
 }
 
 #[derive(Clone, Copy, Debug)]
+pub struct HoldsTo {
+    pub is_its_end: bool,
+    pub at: (f32, f32),
+}
+
+#[derive(Clone, Copy, Debug)]
 struct Axis {
     from: f32,
     to: f32,
@@ -250,7 +256,7 @@ impl<A: App> Face<A> {
     pub(super) fn card_within(&self, open: &Open<A::Message>, put: Rect, card: Rect) -> Rect {
         const ROUNDED_BY: f32 = 2.0;
 
-        if self.app.stretches(open.name).is_none() {
+        if open.beside.is_none() || open.is_of_windows() {
             return put;
         }
 
@@ -267,6 +273,22 @@ impl<A: App> Face<A> {
         let (width, height) = (width.min(across.length()), height.min(down.length()));
 
         Rect::new(across.start_of(width), down.start_of(height), width, height)
+    }
+
+    pub(super) fn holds_to(&self, open: &Open<A::Message>, card: Rect) -> HoldsTo {
+        let (_, down) = self.axes(open, self.put.unwrap_or(card));
+
+        HoldsTo {
+            is_its_end: down.is_held_at_the_end,
+            at: (
+                card.x,
+                match down.middle {
+                    Some(middle) => middle.round(),
+                    None if down.is_held_at_the_end => down.to,
+                    None => down.from,
+                },
+            ),
+        }
     }
 
     fn leaf_that_stretches(&self) -> Option<&Open<A::Message>> {
@@ -309,7 +331,8 @@ impl<A: App> Face<A> {
                     _ => put.bottom(),
                 },
                 middle: is_upright.then_some((beside.y + beside.height / 2.0) * ratio),
-                is_held_at_the_end: edge == Some(Edge::Bottom),
+                is_held_at_the_end: edge == Some(Edge::Bottom)
+                    || edge.is_none() && lies_above(put, beside, ratio),
             },
         )
     }
@@ -340,4 +363,8 @@ impl<A: App> Face<A> {
             bottom,
         }
     }
+}
+
+fn lies_above(put: Rect, beside: Rect, ratio: f32) -> bool {
+    put.y + put.height / 2.0 < (beside.y + beside.height / 2.0) * ratio
 }

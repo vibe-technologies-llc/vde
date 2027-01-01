@@ -889,6 +889,7 @@ mod tests {
 
     mod drawn {
         mod celled;
+        mod fading;
         mod hidden;
         mod measured;
         mod shrunk;

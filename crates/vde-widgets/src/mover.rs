@@ -23,13 +23,14 @@ const LONGEST_STEP: f32 = 0.05;
 const FIRST_STEP: f32 = 0.008;
 const NEAR: f32 = 0.25;
 const NEARLY_THERE: f32 = 0.004;
-const LIGHTS_UP: f32 = 54.0;
+const GOES_DARK: f32 = 120.0;
 const MAKES_ROOM: f32 = 54.0;
 const LEADS: f32 = 1.55;
 const FOLLOWS: f32 = 0.8;
 const DEEP: f32 = 1e5;
 const READABLE: f32 = 0.4;
 const RESTING_SQUARE: f32 = 0.3;
+const PAGES_ARE_PUSHED: f32 = 0.6 * COMES;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Stand {
@@ -56,8 +57,15 @@ struct Gliding {
     y: Spring,
     width: Spring,
     height: Spring,
+    ends_as_high_as: f32,
     shown: Rect,
     is_seen: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Holding {
+    shown: Rect,
+    ends_as_high_as: f32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -81,6 +89,7 @@ struct Group {
     parent: Option<Entrance>,
     is_new: bool,
     clip: Option<Rect>,
+    hung_at: (f32, f32),
     moved: (f32, f32),
     drawn: Range<usize>,
 }
@@ -97,6 +106,7 @@ struct Leaving {
     clip: Option<Rect>,
     width: Option<Spring>,
     left: f32,
+    hung_at: (f32, f32),
     moved: (f32, f32),
 }
 
@@ -109,6 +119,7 @@ struct Level {
     clip: Option<Rect>,
     outer: Option<Rect>,
     asked: Option<Rect>,
+    holding: Option<Holding>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -132,8 +143,6 @@ pub struct Mover {
     tiling: Tiling,
     gliding: HashMap<Glider, Gliding>,
     glowing: HashMap<u64, Glowing>,
-    unlit: HashSet<u64>,
-    were_unlit: HashSet<u64>,
     groups: HashMap<Entrance, Group>,
     here: HashSet<Entrance>,
     leaving: Vec<Leaving>,
@@ -206,6 +215,10 @@ impl Offset {
 }
 
 impl Level {
+    fn lies_at(&self) -> (f32, f32) {
+        (self.base.0 + self.by.x, self.base.1 + self.by.y)
+    }
+
     fn carried(&self, rect: Rect) -> Rect {
         let moved = self.by.rect(rect);
 
@@ -234,6 +247,21 @@ impl Level {
     }
 }
 
+impl Holding {
+    fn lets_reach_its_end(&self, rect: Rect) -> Rect {
+        let end_at_rest = self.shown.y + self.ends_as_high_as;
+
+        if rect.bottom() + 1.0 < end_at_rest {
+            return rect;
+        }
+
+        Rect {
+            height: (self.shown.bottom() - rect.y).max(0.0),
+            ..rect
+        }
+    }
+}
+
 impl Gliding {
     fn resting(at: Rect) -> Self {
         Self {
@@ -241,6 +269,7 @@ impl Gliding {
             y: Spring::resting(at.y),
             width: Spring::resting(at.width),
             height: Spring::resting(at.height),
+            ends_as_high_as: at.height,
             shown: at,
             is_seen: true,
         }
@@ -313,6 +342,22 @@ impl Mover {
             carried(clip);
         }
 
+        let hung_on_another = self
+            .leaving
+            .iter_mut()
+            .filter(|leaving| leaving.parent.is_some())
+            .map(|leaving| &mut leaving.hung_at)
+            .chain(
+                self.groups
+                    .values_mut()
+                    .filter(|group| group.parent.is_some())
+                    .map(|group| &mut group.hung_at),
+            );
+
+        for hung_at in hung_on_another {
+            hung_at.1 += down;
+        }
+
         for gliding in self.gliding.values_mut() {
             gliding.y.at += down;
             gliding.shown = by.rect(gliding.shown);
@@ -368,8 +413,6 @@ impl Mover {
         self.leaving
             .iter_mut()
             .for_each(|leaving| leaving.is_laid = false);
-        mem::swap(&mut self.unlit, &mut self.were_unlit);
-        self.unlit.clear();
         self.part_with_those_gone(shapes.clone());
 
         let mut level = Level {
@@ -380,6 +423,7 @@ impl Mover {
             clip: None,
             outer: None,
             asked: None,
+            holding: None,
         };
         let mut around = Vec::new();
 
@@ -388,8 +432,19 @@ impl Mover {
                 Shape::Moving(Moving::Enter(coming)) => {
                     let kind = discriminant(&coming.who);
 
+                    if is_pushed_aside(coming.who, coming.from) {
+                        self.leaving
+                            .iter_mut()
+                            .filter(|leaving| {
+                                leaving.parent == level.who
+                                    && is_pushed_aside(leaving.who, leaving.from)
+                            })
+                            .for_each(|leaving| leaving.from.0 = -coming.from.0);
+                    }
+
                     self.let_leave(
                         |leaving| leaving.parent == level.who && discriminant(&leaving.who) == kind,
+                        Some(&level),
                         now,
                     );
 
@@ -400,7 +455,7 @@ impl Mover {
 
                 Shape::Moving(Moving::Entered) => {
                     if level.who.is_some() {
-                        self.let_leave(|leaving| leaving.parent == level.who, now);
+                        self.let_leave(|leaving| leaving.parent == level.who, Some(&level), now);
                     }
 
                     if let Some(group) = level.who.and_then(|who| self.groups.get_mut(&who)) {
@@ -418,9 +473,13 @@ impl Mover {
                 }
 
                 Shape::Moving(Moving::ClipTo(who)) => {
-                    let shown = self.gliding.get(who).map(|gliding| gliding.shown);
+                    let holding = self.gliding.get(who).map(|gliding| Holding {
+                        shown: gliding.shown,
+                        ends_as_high_as: gliding.ends_as_high_as,
+                    });
 
-                    level.clip = narrowed(level.clip, shown);
+                    level.holding = holding.or(level.holding);
+                    level.clip = narrowed(level.clip, holding.map(|holding| holding.shown));
                     self.clip_to(self.clip, level.clip);
                 }
 
@@ -435,7 +494,7 @@ impl Mover {
             }
         }
 
-        self.let_leave(|_| true, now);
+        self.let_leave(|_| true, None, now);
         self.gliding.retain(|_, gliding| gliding.is_seen);
         self.glowing.retain(|_, glowing| glowing.is_seen);
         self.last = (self.wakes_at == Some(now)).then_some(now);
@@ -511,18 +570,28 @@ impl Mover {
                 parent: group.parent,
                 is_laid: false,
                 shapes: before.get(group.drawn.clone()).unwrap_or_default().to_vec(),
-                presence: group.presence,
+                presence: if is_pushed_aside(*who, group.from) {
+                    group.presence.pushed_by(-PAGES_ARE_PUSHED)
+                } else {
+                    group.presence
+                },
                 drawn_at: group.presence.at,
                 from: group.from,
                 clip: group.clip,
                 width: group.width,
                 left: group.left,
+                hung_at: group.hung_at,
                 moved: group.moved,
             });
         }
     }
 
-    fn let_leave(&mut self, goes_now: impl Fn(&Leaving) -> bool, now: Instant) {
+    fn let_leave(
+        &mut self,
+        goes_now: impl Fn(&Leaving) -> bool,
+        level: Option<&Level>,
+        now: Instant,
+    ) {
         if self.leaving.is_empty() {
             return;
         }
@@ -554,7 +623,9 @@ impl Mover {
                 by.x = tile.moved.0 - leaving.moved.0;
                 by.y = tile.moved.1 - leaving.moved.1;
             } else {
+                let is_pushed = is_pushed_aside(leaving.who, leaving.from);
                 let quickness = match (leaving.width, leaving.parent) {
+                    _ if is_pushed => COMES,
                     (Some(_), _) => COMES,
                     (None, Some(_)) => MAKES_ROOM,
                     (None, None) => GOES,
@@ -573,11 +644,29 @@ impl Mover {
                 let presence = leaving.presence.at.min(leaving.drawn_at);
                 let moved = leaving.drawn_at - presence;
 
+                let carried = level.map_or((0.0, 0.0), |level| {
+                    let (x, y) = level.lies_at();
+
+                    (x - leaving.hung_at.0, y - leaving.hung_at.1)
+                });
+
                 by = Offset {
-                    x: (leaving.from.0 * moved).round(),
-                    y: (leaving.from.1 * moved).round(),
+                    x: (leaving.from.0 * moved + carried.0).round(),
+                    y: (leaving.from.1 * moved + carried.1).round(),
                     opacity: inked(presence) / inked(leaving.drawn_at),
                 };
+
+                if is_pushed {
+                    let (across, down) = carried;
+                    let holding = level.and_then(|level| level.holding);
+                    let place = self
+                        .clip
+                        .map(|clip| holding.map_or(clip, |holds| holds.lets_reach_its_end(clip)));
+
+                    clip = narrowed(clip.map(|clip| clip.moved(across, down)), place);
+                }
+
+                clip = narrowed(clip, level.and_then(|level| level.clip));
 
                 if let Some(width) = leaving.width {
                     clip = narrowed(clip, Some(column(leaving.left, width.at)));
@@ -645,6 +734,15 @@ impl Mover {
 
                 (leaving.presence, leaving.width)
             });
+        let arrives_at = |seen: f32| {
+            let arrives = Spring::resting(seen);
+
+            if seen < 1.0 && is_pushed_aside(who, from) {
+                arrives.pushed_by(PAGES_ARE_PUSHED)
+            } else {
+                arrives
+            }
+        };
 
         let seen_at_first = match (is_there, takes_the_place_of_another) {
             (true, _) => 1.0,
@@ -656,7 +754,7 @@ impl Mover {
         let group = self.groups.entry(who).or_insert_with(|| Group {
             x: Spring::resting(at.0),
             y: Spring::resting(at.1),
-            presence: come_back.map_or(Spring::resting(seen_at_first), |(presence, _)| presence),
+            presence: come_back.map_or_else(|| arrives_at(seen_at_first), |(presence, _)| presence),
             width: width.map(|_| {
                 come_back
                     .and_then(|(_, width)| width)
@@ -671,6 +769,7 @@ impl Mover {
             parent: None,
             is_new,
             clip: None,
+            hung_at: (0.0, 0.0),
             drawn: 0..0,
         });
 
@@ -680,6 +779,7 @@ impl Mover {
         group.takes_the_place_of_another = takes_the_place_of_another;
         group.parent = level.who;
         group.clip = self.clip;
+        group.hung_at = level.lies_at();
 
         let step = self.step;
         let mut is_moving = false;
@@ -761,6 +861,7 @@ impl Mover {
             clip: narrowed(level.clip, within),
             outer,
             asked: self.asked,
+            holding: level.holding,
         }
     }
 
@@ -1099,6 +1200,7 @@ impl Mover {
             .or_insert_with(|| Gliding::resting(own));
 
         gliding.is_seen = true;
+        gliding.ends_as_high_as = own.height;
 
         let is_moving = if settles {
             *gliding = Gliding::resting(own);
@@ -1276,19 +1378,13 @@ impl Mover {
     }
 
     fn glowed(&mut self, who: u64, tint: Tint, is_on: bool, now: Instant) -> Option<Tint> {
-        if !is_on {
-            self.unlit.insert(who);
-        }
-
         if !is_on && !self.glowing.contains_key(&who) {
             return None;
         }
 
-        let was_unlit = self.were_unlit.contains(&who);
         let step = self.step;
-        let to = f32::from(u8::from(is_on));
         let glowing = self.glowing.entry(who).or_insert(Glowing {
-            strength: Spring::resting(if was_unlit { 0.0 } else { 1.0 }),
+            strength: Spring::resting(1.0),
             tint,
             is_seen: true,
         });
@@ -1297,13 +1393,11 @@ impl Mover {
             glowing.tint = tint;
         }
 
-        let is_moving = if self.snaps {
-            glowing.strength = Spring::resting(to);
+        let is_moving = if self.snaps || is_on {
+            glowing.strength = Spring::resting(f32::from(u8::from(is_on)));
             false
         } else {
-            let quickness = if is_on { LIGHTS_UP } else { GOES };
-
-            glowing.strength.go(to, step, quickness, NEARLY_THERE)
+            glowing.strength.go(0.0, step, GOES_DARK, NEARLY_THERE)
         };
         let strength = glowing.strength.at.clamp(0.0, 1.0);
         let shown = glowing.tint.faded(strength);
@@ -1361,6 +1455,10 @@ fn rounded(rect: Rect) -> Rect {
 
 const fn inked(presence: f32) -> f32 {
     presence * (2.0 - presence)
+}
+
+fn is_pushed_aside(who: Entrance, from: (f32, f32)) -> bool {
+    matches!(who, Entrance::Page(_)) && from.0 != 0.0
 }
 
 fn pane_of(who: Entrance) -> Option<PaneId> {
@@ -1536,6 +1634,187 @@ mod tests {
 
         assert!(opacity >= READABLE, "{opacity}");
         assert!(rect.y > 0.0);
+    }
+
+    #[test]
+    fn one_page_pushes_the_other_out_to_the_side_it_lies_on_and_back_again() {
+        const WIDE: f32 = 300.0;
+
+        let page = |who: u64, side: f32| {
+            within(
+                Coming::from(Entrance::Page(who), (side * WIDE, 0.0)),
+                vec![fill(0.0, who as f32)],
+            )
+        };
+        let (home, deeper) = (page(1, -1.0), page(2, 1.0));
+        let mut watched = Watched::new();
+
+        for frame in 1..40 {
+            watched.at(frame, &home);
+        }
+
+        let lies = |shown: &[(Rect, f32)], who: f32| {
+            shown
+                .iter()
+                .find(|(rect, _)| rect.y == who)
+                .map(|(rect, _)| rect.x)
+        };
+
+        for (first, shown, (old, new), side) in [
+            (40, &deeper, (1.0, 2.0), 1.0),
+            (80, &home, (2.0, 1.0), -1.0),
+        ] {
+            let mut before = side * WIDE;
+
+            for frame in first..first + 6 {
+                let (seen, moves) = watched.at(frame, shown);
+                let (goes, comes) = (lies(&seen, old).unwrap(), lies(&seen, new).unwrap());
+
+                assert!(moves);
+                assert!((comes - goes - side * WIDE).abs() <= 1.0, "{goes} {comes}");
+                assert!(comes.abs() < before.abs(), "{comes} {before}");
+
+                before = comes;
+            }
+
+            let (seen, moves) = (first + 6..first + 38)
+                .map(|frame| watched.at(frame, shown))
+                .last()
+                .unwrap();
+
+            assert_eq!((lies(&seen, new), seen.len(), moves), (Some(0.0), 1, false));
+        }
+    }
+
+    const WIDE: f32 = 300.0;
+
+    fn in_a_card(tall: f32, shapes: Vec<Shape>) -> Vec<Shape> {
+        let rect = Rect::new(0.0, 0.0, WIDE, tall);
+        let mut all = vec![
+            Shape::Moving(Moving::Card {
+                who: Glider::Lens,
+                along: Along::Both,
+                rect,
+                tint: TINT,
+                edge: TINT.colour,
+                radius: 0.0,
+                width: 1.0,
+                reach: 0.0,
+            }),
+            Shape::Moving(Moving::ClipTo(Glider::Lens)),
+            Shape::ClipTo(Some(rect)),
+        ];
+
+        all.extend(shapes);
+
+        within(
+            Coming {
+                is_there: true,
+                ..Coming::from(Entrance::Menu, (0.0, 0.0))
+            },
+            all,
+        )
+    }
+
+    fn shown_of_the_card(watched: &Watched) -> Rect {
+        watched.mover.gliding[&Glider::Lens].shown
+    }
+
+    fn clip_of(watched: &Watched, is_it: impl Fn(&Rect) -> bool) -> Option<Rect> {
+        let mut clip = None;
+        let mut found = None;
+
+        for shape in watched.mover.placed() {
+            match shape {
+                Shape::ClipTo(rect) => clip = *rect,
+                Shape::Fill { rect, .. } if is_it(rect) => found = clip,
+                _ => {}
+            }
+        }
+
+        found
+    }
+
+    #[test]
+    fn a_page_that_is_pushed_out_is_seen_down_to_the_end_of_a_card_that_still_shrinks() {
+        let page = |who: u64, side: f32| {
+            within(
+                Coming::from(Entrance::Page(who), (side * WIDE, 0.0)),
+                vec![fill(0.0, 0.0)],
+            )
+        };
+        let mut watched = Watched::new();
+
+        for frame in 1..40 {
+            watched.at(frame, &in_a_card(600.0, page(1, 1.0)));
+        }
+
+        for frame in 40..44 {
+            watched.at(frame, &in_a_card(200.0, page(2, -1.0)));
+
+            let shown = shown_of_the_card(&watched);
+            let clip = clip_of(&watched, |rect| rect.x > 0.0).unwrap();
+
+            assert!(shown.height > 200.0, "{shown:?}");
+            assert_eq!(clip.bottom(), shown.bottom());
+        }
+    }
+
+    #[test]
+    fn what_leaves_a_card_that_shrinks_is_never_seen_outside_of_it() {
+        const LOW: f32 = 560.0;
+
+        let rows = within(
+            Coming::from(Entrance::Of(1), (0.0, 0.0)),
+            vec![fill(7.0, LOW)],
+        );
+        let mut watched = Watched::new();
+
+        for frame in 1..40 {
+            watched.at(frame, &in_a_card(600.0, rows.clone()));
+        }
+
+        for frame in 40..43 {
+            watched.at(frame, &in_a_card(200.0, Vec::new()));
+
+            let shown = shown_of_the_card(&watched);
+            let clip = clip_of(&watched, |rect| rect.x == 7.0).unwrap();
+
+            assert!(clip.bottom() <= shown.bottom(), "{clip:?} {shown:?}");
+        }
+    }
+
+    #[test]
+    fn what_leaves_goes_along_with_what_it_lies_in() {
+        let list = |y: f32, rows: Vec<Shape>| {
+            within(
+                Coming {
+                    is_there: true,
+                    ..Coming::from(Entrance::List, (0.0, 0.0)).at((0.0, y))
+                },
+                rows,
+            )
+        };
+        let row = |who, y: f32| {
+            within(
+                Coming {
+                    is_there: true,
+                    ..Coming::from(Entrance::Row(who), (0.0, 0.0))
+                },
+                vec![fill(who as f32, y)],
+            )
+        };
+        let mut watched = Watched::new();
+
+        watched.at(1, &list(0.0, [row(1, 0.0), row(2, 20.0)].concat()));
+
+        for frame in 2..4 {
+            let (shown, _) = watched.at(frame, &list(100.0, row(2, 120.0)));
+            let of = |who: f32| shown.iter().find(|(rect, _)| rect.x == who).unwrap().0.y;
+
+            assert!(of(1.0) > 0.0);
+            assert!((of(2.0) - of(1.0) - 20.0).abs() <= 1.0);
+        }
     }
 
     #[test]
@@ -1943,24 +2222,24 @@ mod tests {
     }
 
     #[test]
-    fn a_glow_fades_in_and_out_and_then_nothing_is_kept_of_it() {
+    fn a_glow_is_there_at_once_fades_out_soon_and_then_nothing_is_kept_of_it() {
         let mut watched = Watched::new();
 
         assert!(watched.at(1, &glow(false)).0.is_empty());
 
         let (first, moves) = watched.at(2, &glow(true));
 
-        assert!(first[0].1 < 1.0 && moves);
+        assert_eq!((first[0].1, moves), (1.0, false));
 
-        for frame in 3..60 {
-            watched.at(frame, &glow(true));
+        for frame in 3..6 {
+            watched.at(frame, &glow(false));
         }
 
-        let (going, _) = watched.at(60, &glow(false));
+        let hardly = watched.at(6, &glow(false)).0;
 
-        assert!(going[0].1 > 0.0 && going[0].1 < 1.0);
+        assert!(hardly.iter().all(|(_, strength)| *strength < 0.1));
 
-        for frame in 61..120 {
+        for frame in 7..20 {
             watched.at(frame, &glow(false));
         }
 

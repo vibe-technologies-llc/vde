@@ -904,6 +904,7 @@ impl Shell {
                 || self.x11.placed_by_their_programs.contains(&window.id),
             has_a_desk: self.desktop.desk_of(window.id).is_some(),
             is_still: toplevel.ruled.animated == Some(false),
+            is_a_dialog: toplevel.parent.is_some() || toplevel.is_modal,
         };
         let screen = self.screen_area_below(area);
         let is_dressed = !cast.is_undressed;
@@ -951,6 +952,7 @@ impl Shell {
         let kind = Kind::Menu {
             grows_from,
             shows_windows: self.has_miniatures(popup.surface),
+            is_the_switcher: false,
             card: None,
             hinge: self.hinge_of(popup, area, screen),
         };

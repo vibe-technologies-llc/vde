@@ -48,7 +48,7 @@ impl RecentFiles {
         }
     }
 
-    pub(crate) fn remember(files: &[PathBuf], by: &Entry) {
+    pub fn remember(files: &[PathBuf], by: &Entry) {
         let files: Vec<&PathBuf> = files.iter().filter(|path| is_told(path)).collect();
         let is_wanted = Settings::load().unwrap_or_default().start.recent_files;
 

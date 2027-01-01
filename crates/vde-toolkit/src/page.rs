@@ -1,3 +1,4 @@
+mod acts;
 mod afloat;
 mod areas;
 mod bars;
@@ -37,14 +38,20 @@ use std::{
 use jiff::civil::Date;
 use vde_aloud::{Node, Role};
 use vde_core::{Chord, Rgb, Secret};
+use vde_render::PlacedCells;
 use vde_theme::Wear;
 use vde_widgets::{
-    Coming, Entrance, Entry, Glider, GrowsFrom, Icon, Ink, Measure, Moving, Number, Rect,
+    Answer, Coming, Entrance, Entry, Glider, GrowsFrom, Icon, Ink, Measure, Moving, Number, Rect,
     SecretField, Size, Sketch, Style, TextField, Tint, Touch, draw_a_touched_choice,
     draw_a_touched_sign_before, draw_a_touched_slider, draw_a_touched_switch, draw_bound,
     draw_field, draw_secret_field, mixed, named, options_in, track_of, width_of_chords, wrapped,
 };
 
+use self::{
+    afloat::Dropped,
+    bars::{LANE, room_left_for_a_bar},
+    framed::{Lead, ROOMY, SNUG},
+};
 pub use self::{
     areas::who_of_an_area,
     bars::{Bar, BarOf},
@@ -54,10 +61,6 @@ pub use self::{
     offers::TALL_DROP_DOWN,
     previews::who_of_a_preview,
     tools::said_of,
-};
-use self::{
-    bars::{LANE, leaves_room_for_a_bar},
-    framed::{Lead, ROOMY, SNUG},
 };
 use crate::{
     dock::THE_PARTS,
@@ -91,6 +94,7 @@ const ASIDE_IN_A_SIGN: f32 = 7.0;
 const BEFORE_THE_TEXT: f32 = 6.0;
 const CHOICE: f32 = 24.0;
 const RADIUS: f32 = 7.0;
+const GIVES_WAY_FOR: f32 = 0.06;
 const UNDO: f32 = 22.0;
 const SWITCH: (f32, f32) = (42.0, 24.0);
 const WORKING: f32 = 14.0;
@@ -140,6 +144,13 @@ impl Field {
 
 pub type Fields = HashMap<String, Field>;
 pub type Regions = HashMap<String, f32>;
+pub type Turns = HashMap<u64, Turn>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Turn {
+    pub place: usize,
+    pub is_back: bool,
+}
 
 #[derive(Clone, Copy, Debug)]
 pub struct Look<'a> {
@@ -156,6 +167,7 @@ pub struct Look<'a> {
     pub editors: &'a Viewports,
     pub rows: &'a KeptRows,
     pub regions: &'a Regions,
+    pub turned: &'a Turns,
     pub band: Option<Band>,
     pub hung: Option<u64>,
     pub landing: Option<(u64, usize)>,
@@ -295,6 +307,8 @@ pub enum Deed<M> {
     Look(Option<Gives>),
     Copy(String),
     LeaveTheAbout,
+    LeaveTheLeaf,
+    Answer(Answer),
     Days {
         days: Vec<Date>,
         parts: Vec<Rect>,
@@ -400,10 +414,12 @@ pub struct Page<M> {
     pub chosen_spots: Vec<u64>,
     pub areas: Vec<Placed>,
     pub grids: Vec<LaidGrid>,
+    pub turned: Turns,
     pub scrolled: f32,
     pub most: f32,
     pub bar: Option<Bar>,
     pub heard: Option<Hearing>,
+    pub main: Option<u64>,
 }
 
 struct Pen<'a, 'b, M> {
@@ -429,6 +445,7 @@ struct Pen<'a, 'b, M> {
     zooms: Vec<(Rect, Turned<M, Zoom>)>,
     areas: Vec<Placed>,
     grids: Vec<LaidGrid>,
+    turned: Turns,
     is_in_a_table: bool,
     is_dimmed: bool,
     is_bare: bool,
@@ -442,6 +459,9 @@ struct Pen<'a, 'b, M> {
     begins: Vec<(u64, M)>,
     targets: Vec<Target<M>>,
     hearing: Option<Hearing>,
+    dropped: Option<Dropped<M>>,
+    is_one_with: Option<Rect>,
+    main: Option<u64>,
 }
 
 pub fn pressed(over: Rgb, wear: &Wear) -> Rgb {
@@ -567,10 +587,12 @@ impl<M> Default for Page<M> {
             chosen_spots: Vec::new(),
             areas: Vec::new(),
             grids: Vec::new(),
+            turned: Turns::new(),
             scrolled: 0.0,
             most: 0.0,
             bar: None,
             heard: None,
+            main: None,
         }
     }
 }
@@ -664,6 +686,7 @@ impl<M: Clone> Page<M> {
             zooms: Vec::new(),
             areas: Vec::new(),
             grids: Vec::new(),
+            turned: Turns::new(),
             is_in_a_table: false,
             is_dimmed: false,
             is_bare: false,
@@ -677,9 +700,13 @@ impl<M: Clone> Page<M> {
             begins: Vec::new(),
             targets: Vec::new(),
             hearing: look.is_heard.then(Hearing::default),
+            dropped: None,
+            is_one_with: None,
+            main: None,
         };
 
         pen.draw(root, whole, 0);
+        pen.draw_what_is_dropped();
 
         let mut heard = pen.hearing.take();
 
@@ -690,8 +717,9 @@ impl<M: Clone> Page<M> {
         let (targets, regions) = (pen.targets, pen.regions);
         let (easels, marks, zooms, holds) = (pen.easels, pen.marks, pen.zooms, pen.holds);
         let (cards, begins, ticks) = (pen.cards, pen.begins, pen.ticks);
-        let (areas, miniatures) = (pen.areas, pen.miniatures);
+        let (areas, miniatures, turned) = (pen.areas, pen.miniatures, pen.turned);
         let (chosen_spots, grids) = (pen.chosen_spots, pen.grids);
+        let main = pen.main;
 
         on.clip_to(outer);
 
@@ -718,10 +746,12 @@ impl<M: Clone> Page<M> {
             chosen_spots,
             areas,
             grids,
+            turned,
             scrolled,
             most,
             bar,
             heard,
+            main,
         }
     }
 
@@ -745,6 +775,10 @@ impl<M: Clone> Page<M> {
         let within = (width - 2.0 * measure.of(beside)).max(1.0);
 
         Some(tall_unscrolled(root, within, measure)? + 2.0 * measure.of(above))
+    }
+
+    pub fn cells(&self) -> Vec<PlacedCells> {
+        self.grids.iter().map(|laid| laid.placed.clone()).collect()
     }
 
     pub fn at(&self, x: f32, y: f32) -> Option<&Target<M>> {
@@ -1176,6 +1210,8 @@ impl<M: Clone> Pen<'_, '_, M> {
                 self.draw_the_crumbs(crumbs, rest.as_ref(), rect, who);
             }
 
+            Element::Tools(tools) => self.draw_the_tools(tools, rect, who),
+
             Element::Scrolled(key, inner) | Element::Low(_, key, inner) => {
                 self.draw_scrolled(key, inner, rect, who);
             }
@@ -1499,6 +1535,10 @@ impl<M: Clone> Pen<'_, '_, M> {
                 self.draw(inner, rect, who);
             }
 
+            Element::Dropping(inner, below) => {
+                self.draw_a_field_that_drops(inner, below, rect, who)
+            }
+
             Element::Afloat(below, afloat) => {
                 let easels = self.easels.len();
 
@@ -1561,7 +1601,11 @@ impl<M: Clone> Pen<'_, '_, M> {
                 let who = self.alone(named(("gliding", key)));
 
                 self.glides(who, rect);
+
+                let lies_from = std::mem::replace(&mut self.lies_from, rect.y);
+
                 self.draw(inner, rect, who);
+                self.lies_from = lies_from;
                 self.on.entered();
             }
 
@@ -1930,7 +1974,6 @@ impl<M: Clone> Pen<'_, '_, M> {
 
     fn glides(&mut self, who: u64, rect: Rect) {
         const FALLS_BY: f32 = 6.0;
-        const GIVES_WAY_FOR: f32 = 0.06;
 
         self.on.come(Coming {
             is_there_with_what_holds_it: true,
@@ -1940,12 +1983,13 @@ impl<M: Clone> Pen<'_, '_, M> {
     }
 
     fn draw_scrolled(&mut self, key: &str, inner: &Element<M>, rect: Rect, who: u64) {
-        let wide = self.on.of(LANE);
+        let left = room_left_for_a_bar(inner);
+        let wide = self.on.of(left.unwrap_or(LANE));
         let free_beside = std::mem::take(&mut self.free_beside);
         let free_below = std::mem::take(&mut self.free_below);
         let is_too_tall = tall(inner, rect.width, self.on.measure) + free_below > rect.height;
 
-        let has_no_room = is_too_tall && free_beside <= 0.0 && !leaves_room_for_a_bar(inner);
+        let has_no_room = is_too_tall && free_beside <= 0.0 && left.is_none();
         let width = if has_no_room {
             (rect.width - wide).max(1.0)
         } else {
@@ -2294,6 +2338,8 @@ impl<M: Clone> Pen<'_, '_, M> {
 
     fn draw_the_crumbs(&mut self, crumbs: &[Crumb<M>], rest: Option<&M>, rect: Rect, who: u64) {
         const APART: f32 = 12.0;
+        const PICTURE: f32 = 16.0;
+        const AFTER_THE_PICTURE: f32 = 8.0;
 
         let wear = *self.on.wear;
         let radius = self.on.of(RADIUS);
@@ -2301,6 +2347,9 @@ impl<M: Clone> Pen<'_, '_, M> {
         let edge = self.on.of(3.0);
         let room = rect.width - 2.0 * edge;
         let last = crumbs.len().saturating_sub(1);
+        let side = self.on.of(PICTURE).round();
+        let pictured = side + self.on.of(AFTER_THE_PICTURE);
+        let before_the_text = |crumb: &Crumb<M>| crumb.picture.as_ref().map_or(0.0, |_| pictured);
 
         let wides: Vec<f32> = crumbs
             .iter()
@@ -2312,7 +2361,7 @@ impl<M: Clone> Pen<'_, '_, M> {
                     .measure
                     .width_as(Size::default(), is_bold, &crumb.text);
 
-                written.ceil() + 2.0 * aside
+                written.ceil() + 2.0 * aside + before_the_text(crumb)
             })
             .collect();
         let mut first = last;
@@ -2351,9 +2400,11 @@ impl<M: Clone> Pen<'_, '_, M> {
                 wides[place].min(rect.right() - edge - left).max(0.0),
                 rect.height - 2.0 * edge,
             );
+            let before = before_the_text(crumb);
+
             let text = Rect {
-                x: around.x + aside,
-                width: (around.width - 2.0 * aside).max(0.0),
+                x: around.x + aside + before,
+                width: (around.width - 2.0 * aside - before).max(0.0),
                 ..around
             };
             let ink = if place == last { wear.text } else { wear.faint };
@@ -2365,6 +2416,16 @@ impl<M: Clone> Pen<'_, '_, M> {
                 radius - edge / 2.0,
                 true,
             );
+
+            if let Some(picture) = &crumb.picture {
+                let at = Rect {
+                    x: around.x + aside,
+                    width: side,
+                    ..around
+                };
+
+                self.on.picture_amid(at, side, picture);
+            }
 
             self.on.left(
                 text,
@@ -2594,6 +2655,11 @@ impl<M: Clone> Pen<'_, '_, M> {
         let radius = self.on.of(RADIUS);
         let deed = self.deed_of(button.means.as_ref(), None);
         let can_be_pressed = !matches!(deed, Deed::Nothing);
+
+        if button.is_main && can_be_pressed {
+            self.main = Some(who);
+        }
+
         let is_held = can_be_pressed && self.touch_of(who, rect) == Touch::Held;
 
         let is_an_icon = button.text.is_empty();
@@ -3491,10 +3557,16 @@ impl<M: Clone> Pen<'_, '_, M> {
             ..rect
         };
 
-        self.on.fill(rect, ground, radius);
-        self.light_a_field(who, rect, ground, radius);
+        let whole = self.is_one_with.take();
+        let outer = whole.map(|_| self.on.clip_within(rect));
 
-        let edge = if is_focused {
+        self.on.fill(whole.unwrap_or(rect), ground, radius);
+
+        if whole.is_none() {
+            self.light_a_field(who, rect, ground, radius);
+        }
+
+        let edge = if is_focused || whole.is_some() {
             Some(wear.accent_ink)
         } else {
             (self.behind == ground_of_a_card(&wear)).then_some(wear.line)
@@ -3503,7 +3575,11 @@ impl<M: Clone> Pen<'_, '_, M> {
         if let Some(edge) = edge {
             let thin = self.on.thin();
 
-            self.on.border(rect, edge, radius, thin);
+            self.on.border(whole.unwrap_or(rect), edge, radius, thin);
+        }
+
+        if let Some(outer) = outer {
+            self.on.clip_to(outer);
         }
 
         if let Some(icon) = icon {
@@ -3959,6 +4035,7 @@ fn wide<M>(element: &Element<M>, measure: &Measure) -> f32 {
         | Element::Stroked(_, inner)
         | Element::Steered(_, inner)
         | Element::Afloat(inner, _)
+        | Element::Dropping(inner, _)
         | Element::Lettered(_, inner)
         | Element::Copies(_, inner)
         | Element::LookedAt(_, inner)
@@ -4081,6 +4158,7 @@ fn wide<M>(element: &Element<M>, measure: &Measure) -> f32 {
         | Element::Line(_)
         | Element::Heads(_)
         | Element::Crumbs(..)
+        | Element::Tools(_)
         | Element::Many(_)
         | Element::Middle(_)
         | Element::Framed(_)
@@ -4170,6 +4248,7 @@ fn tall<M>(element: &Element<M>, width: f32, measure: &Measure) -> f32 {
         | Element::Stroked(_, inner)
         | Element::Steered(_, inner)
         | Element::Afloat(inner, _)
+        | Element::Dropping(inner, _)
         | Element::Lettered(_, inner)
         | Element::Copies(_, inner)
         | Element::Keyed(_, inner)
@@ -4265,7 +4344,7 @@ fn tall<M>(element: &Element<M>, width: f32, measure: &Measure) -> f32 {
         Element::Item(_) => row(ROW),
         Element::Entry(_) => row(ENTRY),
         Element::Line(_) => row(LINE),
-        Element::Heads(_) | Element::Crumbs(..) => row(CONTROL),
+        Element::Heads(_) | Element::Crumbs(..) | Element::Tools(_) => row(CONTROL),
 
         Element::Setting {
             name,
@@ -4466,8 +4545,16 @@ fn tall_unscrolled<M>(element: &Element<M>, width: f32, measure: &Measure) -> Op
 
         Element::Scrolled(_, inner) => tall_unscrolled(inner, width, measure),
 
-        Element::Several(Way::Down | Way::Close, all) if all.iter().any(stretches) => {
-            let between: f32 = gaps(all, measure).iter().sum();
+        Element::Quick(quick) => match quick.page() {
+            Some(page) => tall_unscrolled(page, width, measure),
+            None => Some(quick::tall_of(quick, width, measure)),
+        },
+
+        Element::Several(way @ (Way::Down | Way::Close), all) if all.iter().any(stretches) => {
+            let between: f32 = match way {
+                Way::Down => gaps(all, measure).iter().sum(),
+                _ => measure.of(BETWEEN_ITEMS) * all.len().saturating_sub(1) as f32,
+            };
 
             all.iter()
                 .map(|element| tall_unscrolled(element, width, measure))
@@ -4500,6 +4587,7 @@ pub fn stretches<M>(element: &Element<M>) -> bool {
         | Element::Around(_, inner) => stretches(inner),
 
         Element::Area(area) => stretches(&area.inner),
+        Element::Quick(quick) => quick.page().is_some_and(stretches),
 
         _ => false,
     }
@@ -4789,6 +4877,7 @@ mod tests {
                 editors: &HashMap::new(),
                 rows: &crate::editor::KeptRows::default(),
                 regions: &HashMap::new(),
+                turned: &HashMap::new(),
                 canvases: &HashMap::new(),
                 band: None,
                 widened: None,

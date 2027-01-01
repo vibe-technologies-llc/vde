@@ -71,7 +71,7 @@ use wayland_server::{
     },
 };
 
-use super::{AROUND, Raised};
+use super::{AROUND, Follows, Raised};
 use crate::{
     app::App,
     desk::{Desk as AppDesk, Wish},
@@ -1115,6 +1115,15 @@ fn pump(below: &mut WireWindow, raised: &mut Raised) -> (Vec<Event>, Vec<Event>)
     (all_below, all_above)
 }
 
+fn follows(now: Instant) -> Follows {
+    Follows {
+        now,
+        shows_windows: false,
+        glides: false,
+        has_news: false,
+    }
+}
+
 #[test]
 fn a_finger_taps_scrolls_long_presses_and_cancels_in_a_leaf_and_in_a_menu() {
     let (_desk, wire) = Desk::new();
@@ -1869,7 +1878,7 @@ fn a_popup_follows_its_owners_move_once_and_not_when_nothing_changed() {
             face.extent.factor(),
             face.risen_factor(),
             &Mirror::default(),
-            false,
+            follows(now),
         );
     }
 
@@ -1890,7 +1899,7 @@ fn a_popup_follows_its_owners_move_once_and_not_when_nothing_changed() {
             face.extent.factor(),
             face.risen_factor(),
             &Mirror::default(),
-            false,
+            follows(now),
         );
     }
 
@@ -1965,10 +1974,76 @@ fn a_popup_follows_its_owners_move_once_and_not_when_nothing_changed() {
         old_face.extent.factor(),
         old_face.risen_factor(),
         &Mirror::default(),
-        false,
+        follows(now),
     );
 
     let _ = pump(&mut old_below, &mut old_raised);
 
     assert_eq!(old_desk.on(|server| server.repositioned.len()), 0);
+}
+
+#[test]
+fn a_leaf_that_gets_lower_keeps_its_room_until_its_card_has_arrived() {
+    let (desk, wire) = Desk::new();
+    let mut below = WireWindow::open(&wire, Opening::default()).unwrap();
+    let (mut face, now) = bench();
+    let owner = face
+        .page
+        .targets
+        .iter()
+        .find(|target| matches!(target.deed, Deed::Raise("leaf")))
+        .unwrap()
+        .rect;
+
+    click_target(&mut face, owner, now);
+
+    let mut raised = raise_over(&mut face, &below);
+
+    face.settle(now);
+
+    let follow = |raised: &mut Raised, face: &Face<Bench>, height: f32, has_news, now| {
+        let mut rise = face.to_raise().unwrap();
+
+        rise.card.height = height;
+        raised.follow(
+            rise,
+            face.extent.factor(),
+            face.risen_factor(),
+            &Mirror::default(),
+            Follows {
+                glides: true,
+                has_news,
+                ..follows(now)
+            },
+        );
+    };
+    let height = face.to_raise().unwrap().card.height;
+    let asked = |below: &mut WireWindow, raised: &mut Raised| {
+        let _ = pump(below, raised);
+
+        desk.on(|server| server.repositioned.len())
+    };
+
+    follow(&mut raised, &face, height - 60.0, true, now);
+
+    assert_eq!(asked(&mut below, &mut raised), 0);
+
+    follow(&mut raised, &face, height - 60.0, false, now);
+
+    assert_eq!(asked(&mut below, &mut raised), 1);
+
+    follow(&mut raised, &face, height + 40.0, true, now);
+
+    assert_eq!(asked(&mut below, &mut raised), 2);
+    assert!(raised.awaits_its_place);
+
+    let much_later = now + Duration::from_secs(1);
+
+    follow(&mut raised, &face, height, true, now);
+
+    assert_eq!(asked(&mut below, &mut raised), 2);
+
+    follow(&mut raised, &face, height, true, much_later);
+
+    assert_eq!(asked(&mut below, &mut raised), 3);
 }

@@ -1,13 +1,16 @@
 use std::time::Instant;
 
 use vde_core::{Key, KeyEvent, Modifiers};
-use vde_widgets::{Coming, Entrance, Glider, Ink, Menu, Rect, Sketch, mixed, named};
+use vde_widgets::{
+    Answer, Coming, Entrance, Glider, Ink, Measure, Menu, Question, Rect, Sketch, mixed, named,
+};
 
 use super::{Face, Holding, Over, all_by_the_app};
 use crate::{
     app::App,
-    element::{Dialog, Element, Offers},
-    page::{AROUND, Deed, Look, Page},
+    desk::Wish,
+    element::{Dialog, Element, Leaf, Offers, Text, Tone},
+    page::{AROUND, Deed, Look, Page, around_of},
     words,
 };
 
@@ -25,18 +28,30 @@ const NARROWEST_LIST_OF_A_WORD: f32 = 180.0;
 const BEFORE_THE_WORD: f32 = 16.0;
 const AS_WIDE_AS_THE_ABOUT: f32 = 440.0;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Of {
+    TheProgram,
+    TheAbout,
+    AQuestion,
+    ALeaf(&'static str),
+}
+
 pub(super) struct Front<M> {
+    of: Of,
     title: String,
     icon: vde_widgets::Icon,
     pub view: Element<M>,
     wide: f32,
     tall: Option<f32>,
+    tallest: Option<f32>,
     closing: Deed<M>,
 }
 
 impl<M> From<Dialog<M>> for Front<M> {
     fn from(dialog: Dialog<M>) -> Self {
         Self {
+            of: Of::TheProgram,
+            tallest: None,
             title: dialog.title,
             icon: dialog.icon,
             view: dialog.view,
@@ -47,21 +62,138 @@ impl<M> From<Dialog<M>> for Front<M> {
     }
 }
 
+impl<M: Clone> Front<M> {
+    fn asking(question: &Question<M>, title: String) -> Self {
+        const WIDE: f32 = 420.0;
+
+        let means = || question.means.clone();
+        let mut parts = vec![Element::Prose(Text {
+            text: question.asked.clone(),
+            is_bold: true,
+            ..Text::default()
+        })];
+
+        if !question.about.is_empty() {
+            parts.push(Element::prose(question.about.clone(), Tone::Faint));
+        }
+
+        parts.extend(question.lines().iter().map(Element::text));
+        parts.push(Element::answers(
+            question
+                .names_of_its_answers()
+                .into_iter()
+                .map(|(answer, name)| match answer {
+                    Answer::Yes => Element::main_button(name, means()),
+                    Answer::Other | Answer::No => Element::button(name, means()),
+                })
+                .collect(),
+        ));
+
+        Self {
+            of: Of::AQuestion,
+            title,
+            icon: vde_widgets::Icon::Info,
+            view: Element::column(parts),
+            wide: WIDE,
+            tall: None,
+            tallest: None,
+            closing: Deed::Answer(Answer::No),
+        }
+    }
+
+    fn of_a_leaf(name: &'static str, leaf: Leaf<M>, title: String) -> Self {
+        Self {
+            of: Of::ALeaf(name),
+            title,
+            icon: vde_widgets::Icon::Info,
+            view: leaf.view,
+            wide: leaf.wide,
+            tall: None,
+            tallest: Some(leaf.tallest),
+            closing: Deed::LeaveTheLeaf,
+        }
+    }
+
+    fn height(&self, wide: f32, measure: &Measure) -> f32 {
+        let around = around_of(&self.view, (AROUND, AROUND));
+        let fitted = || {
+            let height = Page::height_unscrolled(&self.view, wide, around, measure)
+                .unwrap_or_else(|| Page::height_of(&self.view, wide, around, measure));
+
+            measure.of(BAR) + height
+        };
+        let height = self.tall.map_or_else(fitted, |tall| measure.of(tall));
+
+        self.tallest.map_or(height, |tallest| {
+            height.min(measure.of(BAR) + measure.of(tallest))
+        })
+    }
+}
+
 impl<A: App> Face<A> {
+    pub(super) fn dialog_is_of(&self) -> Option<Of> {
+        self.dialog.as_ref().map(|dialog| dialog.of)
+    }
+
+    pub(super) fn size_of_the_dialog(&self, tallest: Option<u32>) -> (u32, u32) {
+        let Some(dialog) = &self.dialog else {
+            return (1, 1);
+        };
+        let factor = self.extent.factor();
+        let logical = |length: f32| ((length / factor).ceil() as u32).max(1);
+
+        let wide = logical(self.measure.of(dialog.wide));
+        let height = logical(dialog.height(self.extent.pixels(wide) as f32, &self.measure));
+
+        (
+            wide,
+            tallest.map_or(height, |tallest| height.min(tallest.max(1))),
+        )
+    }
+
+    fn name_of_the_program(&self) -> String {
+        self.app
+            .about()
+            .map_or_else(|| self.app.title(), |about| about.name.to_owned())
+    }
+
+    fn what_stands_in_front(&self) -> Option<Front<A::Message>> {
+        if let Some(question) = &self.asked_apart {
+            return Some(Front::asking(question, self.name_of_the_program()));
+        }
+
+        if let Some((name, leaf)) = self
+            .leaf_apart
+            .and_then(|name| Some((name, self.app.leaf(name)?)))
+        {
+            return Some(Front::of_a_leaf(name, leaf, self.name_of_the_program()));
+        }
+
+        self.about
+            .as_ref()
+            .map(|about| Front {
+                of: Of::TheAbout,
+                title: words::about().to_owned(),
+                icon: vde_widgets::Icon::Info,
+                view: about.view(),
+                wide: AS_WIDE_AS_THE_ABOUT,
+                tall: None,
+                tallest: None,
+                closing: Deed::LeaveTheAbout,
+            })
+            .or_else(|| self.app.dialog().map(Front::from))
+    }
+
     pub(super) fn dialog_title(&self) -> Option<&str> {
         self.dialog.as_ref().map(|dialog| dialog.title.as_str())
     }
 
     pub(super) fn take_the_dialog(&mut self) {
-        let about = self.about.as_ref().map(|about| Front {
-            title: words::about().to_owned(),
-            icon: vde_widgets::Icon::Info,
-            view: about.view(),
-            wide: AS_WIDE_AS_THE_ABOUT,
-            tall: None,
-            closing: Deed::LeaveTheAbout,
-        });
-        let dialog = about.or_else(|| self.app.dialog().map(Front::from));
+        let dialog = self.what_stands_in_front();
+        let turns_to_another = self
+            .dialog_is_of()
+            .zip(dialog.as_ref())
+            .is_some_and(|(before, dialog)| before != dialog.of);
 
         if self.dialog_title() != dialog.as_ref().map(|dialog| dialog.title.as_str()) {
             self.dialog_moved = (0.0, 0.0);
@@ -86,6 +218,15 @@ impl<A: App> Face<A> {
                 self.leave_what_is_raised();
             }
 
+            _ if turns_to_another => {
+                self.scrolled = 0.0;
+                self.focused = None;
+                self.rests();
+                self.hint = None;
+                self.was_there.clear();
+                self.leave_what_is_raised();
+            }
+
             _ => {}
         }
 
@@ -102,18 +243,7 @@ impl<A: App> Face<A> {
         let room = body.inset(on.of(FROM_THE_WINDOW));
         let wide = on.of(dialog.wide).min(room.width).max(1.0);
 
-        let tall = dialog
-            .tall
-            .map_or_else(
-                || {
-                    let around = (AROUND, AROUND);
-
-                    on.of(BAR) + Page::height_of(&dialog.view, wide, around, on.measure)
-                },
-                |tall| on.of(tall),
-            )
-            .min(room.height)
-            .max(1.0);
+        let tall = dialog.height(wide, on.measure).min(room.height).max(1.0);
         let centred = body.centered(wide, tall);
         let (moved_across, moved_down) = kept_inside(
             (on.of(self.dialog_moved.0), on.of(self.dialog_moved.1)),
@@ -126,6 +256,31 @@ impl<A: App> Face<A> {
             y: centred.y.round() + moved_down,
             ..centred
         };
+        let (round, thin) = (on.of(ROUND), on.thin());
+
+        on.faded(body, wear.floor, DIM, 0.0);
+        on.come(Coming {
+            is_held: matches!(self.holding, Some(Holding::Dialog { .. })),
+            ..Coming::from(Entrance::Of(named("dialog")), (0.0, on.of(8.0)))
+                .at((moved_across, moved_down))
+        });
+        on.card(card, wear.ground, round);
+
+        let page = self.draw_what_the_dialog_holds(dialog, card, on);
+
+        on.border(card, wear.line, round, thin);
+        on.entered();
+
+        (page, card)
+    }
+
+    pub(super) fn draw_what_the_dialog_holds(
+        &self,
+        dialog: &Front<A::Message>,
+        card: Rect,
+        on: &mut Sketch<'_>,
+    ) -> Page<A::Message> {
+        let wear = *on.wear;
         let bar = Rect {
             height: on.of(BAR).min(card.height),
             ..card
@@ -138,14 +293,6 @@ impl<A: App> Face<A> {
         };
         let (round, thin) = (on.of(ROUND), on.thin());
         let is_covered = self.over.is_some();
-
-        on.faded(body, wear.floor, DIM, 0.0);
-        on.come(Coming {
-            is_held: matches!(self.holding, Some(Holding::Dialog { .. })),
-            ..Coming::from(Entrance::Of(named("dialog")), (0.0, on.of(8.0)))
-                .at((moved_across, moved_down))
-        });
-        on.card(card, wear.ground, round);
 
         let outer = on.clip_within(bar);
 
@@ -238,6 +385,7 @@ impl<A: App> Face<A> {
                 editors: &self.editors,
                 rows: &self.rows,
                 regions: &self.regions,
+                turned: &self.turned,
                 canvases: &self.canvases,
                 band: self.band(),
                 hung: self.hung_in_light(),
@@ -251,23 +399,28 @@ impl<A: App> Face<A> {
             on,
         );
 
+        if let Some(question) = self
+            .asked_apart
+            .as_ref()
+            .filter(|_| dialog.of == Of::AQuestion)
+        {
+            for (target, (answer, _)) in
+                page.targets.iter_mut().zip(question.names_of_its_answers())
+            {
+                target.deed = Deed::Answer(answer);
+            }
+        }
+
         page.take_a_button(bar, button, closer, dialog.closing.clone());
 
         if self.is_led_by_keys && self.focused == Some(closer) && !is_covered {
             on.ring(Glider::Ring, button, on.of(7.0));
         }
 
-        on.border(card, wear.line, round, thin);
-        on.entered();
-
-        (page, card)
+        page
     }
 
-    pub(super) fn take_the_dialog_by_its_bar(
-        &mut self,
-        (x, y): (f32, f32),
-        is_again: bool,
-    ) -> bool {
+    pub(super) fn is_on_the_bar_of_the_dialog(&self, (x, y): (f32, f32)) -> bool {
         let Some(card) = self.dialog_card.filter(|_| self.dialog.is_some()) else {
             return false;
         };
@@ -280,8 +433,21 @@ impl<A: App> Face<A> {
             .at(x, y)
             .is_some_and(|target| target.who == who_closes_the_dialog());
 
-        if self.has_a_leaf() || !bar.holds(x, y) || is_on_the_closer {
+        !self.has_a_leaf() && bar.holds(x, y) && !is_on_the_closer
+    }
+
+    pub(super) fn take_the_dialog_by_its_bar(
+        &mut self,
+        (x, y): (f32, f32),
+        is_again: bool,
+    ) -> bool {
+        if !self.is_on_the_bar_of_the_dialog((x, y)) {
             return false;
+        }
+
+        if self.is_apart() {
+            self.desk.wishes.push(Wish::Move);
+            return true;
         }
 
         if self.about.is_some() {
@@ -327,6 +493,7 @@ impl<A: App> Face<A> {
         const STEP: f32 = 32.0;
 
         let is_for_the_dialog = self.dialog.is_some()
+            && !self.is_apart()
             && self.about.is_none()
             && self.over.is_none()
             && !self.is_writing()
@@ -418,21 +585,34 @@ impl<A: App> Face<A> {
         self.is_stale = true;
     }
 
-    pub(super) fn close_the_dialog(&mut self, now: Instant) -> bool {
+    pub(crate) fn close_the_dialog(&mut self, now: Instant) -> bool {
         let Some(closing) = self.dialog.as_ref().map(|dialog| dialog.closing.clone()) else {
             return false;
         };
 
         match closing {
             Deed::Say(means) => self.say(means, now),
+            Deed::Answer(answer) => self.answer_the_question(answer, now),
+            Deed::LeaveTheLeaf => self.back_out_of_the_leaf_apart(now),
             _ => self.leave_the_about(now),
         }
 
         true
     }
 
+    pub(super) fn back_out_of_the_leaf_apart(&mut self, now: Instant) {
+        match self.leaf_apart.and_then(|name| self.app.backs_out(name)) {
+            Some(back) => self.say(back, now),
+
+            None => {
+                self.leave_the_leaf_apart();
+                self.take_back(now);
+            }
+        }
+    }
+
     pub(super) fn is_outside_the_dialog(&self, (x, y): (f32, f32)) -> bool {
-        let is_the_front = self.dialog.is_some() && !self.has_a_leaf();
+        let is_the_front = self.dialog.is_some() && !self.has_a_leaf() && !self.is_apart();
 
         is_the_front && !self.dialog_card.is_some_and(|card| card.holds(x, y))
     }

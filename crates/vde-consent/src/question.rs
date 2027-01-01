@@ -2,8 +2,8 @@ use std::rc::Rc;
 
 use vde_core::{Chord, Key, Modifiers, Secret};
 use vde_toolkit::{
-    App, Button, Command, Desk, Element, Place, Plea, SecretTyping, Text, Tone, darkened,
-    widgets::{Icon, Rect, Size as Letters, Sketch},
+    App, Button, Command, Desk, Element, Place, Plea, SecretTyping, Text, Tone,
+    widgets::{Icon, Size as Letters},
 };
 use vde_words::common;
 use vde_work::{Answered, Asker, Missed, Question, WantsAnAnswer};
@@ -350,10 +350,6 @@ impl App for Answering {
 
     fn is_worked_by_screen_readers(&self) -> bool {
         false
-    }
-
-    fn draw_what_is_behind(&self, whole: Rect, on: &mut Sketch<'_>) {
-        darkened(whole, on);
     }
 
     fn view(&self) -> Element<Message> {

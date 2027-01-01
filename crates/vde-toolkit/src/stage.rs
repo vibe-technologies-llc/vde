@@ -18,6 +18,7 @@ struct Drawing {
     at: usize,
     done: Option<OwnedFd>,
     shown: Shown,
+    serial: Option<u32>,
     behind: Vec<(vde_core::Rect, u32)>,
 }
 
@@ -68,6 +69,10 @@ impl Stage {
             former: Vec::new(),
             canvas,
         }
+    }
+
+    pub const fn is_unseen_yet(&self) -> bool {
+        self.sheets.is_none() && self.drawing.is_none()
     }
 
     pub const fn can_draw(&self) -> bool {
@@ -197,6 +202,7 @@ impl Stage {
             at,
             done,
             shown,
+            serial: self.serial,
             behind,
         });
         Ok(true)
@@ -212,19 +218,17 @@ impl Stage {
 
         if let (
             Some(Drawing {
-                at, shown, behind, ..
+                at,
+                shown,
+                serial,
+                behind,
+                ..
             }),
             Some(sheets),
         ) = (self.drawing.take_if(is_done), &self.sheets)
         {
             self.canvas.blurs_behind(behind);
-            self.canvas.prepare(
-                &Shown {
-                    serial: self.serial,
-                    ..shown
-                },
-                false,
-            );
+            self.canvas.prepare(&Shown { serial, ..shown }, false);
             self.canvas
                 .show_changed(sheets.buffer(at), sheets.changed());
             self.awaits_a_frame = true;

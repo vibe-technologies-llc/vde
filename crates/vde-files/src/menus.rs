@@ -5,7 +5,7 @@ use std::{
 };
 
 use vde_core::Chord;
-use vde_programs::{FOLDER, Openers};
+use vde_programs::{FOLDER, Kinds, Openers};
 use vde_shares::{Computer, Joined};
 use vde_status::{Drive, Make};
 use vde_toolkit::{
@@ -20,7 +20,7 @@ use crate::{
     beside::Siding,
     doing::{Deed, Naming},
     drive::{Said, Subject},
-    files::{Arranging, Files, Kinds, Message},
+    files::{Arranging, Files, Message},
     keys,
     packing::{Packs, is_an_archive},
     places::Places,

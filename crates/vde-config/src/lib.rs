@@ -48,7 +48,7 @@ pub use crate::{
     error::{Error, Result},
     films::Films,
     first_start::FirstStart,
-    glass::{Glass, Pane},
+    glass::{BEHIND_A_PANE, Glass, Pane, hidden_by_a_pane, light_of},
     layouts::Layout,
     lock::Lock,
     menus::{QuickMenu, QuickPart, QuickTile, StartButton, StartLists, StartPlace},

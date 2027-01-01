@@ -1,7 +1,10 @@
 use std::{
     collections::HashMap,
     rc::Rc,
-    sync::{Arc, mpsc::Receiver},
+    sync::{
+        Arc,
+        mpsc::{Receiver, RecvTimeoutError},
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -25,6 +28,7 @@ const AROUND: i32 = 34;
 const BETWEEN: i32 = 10;
 const NAME: i32 = 36;
 const WITHIN: i32 = 10;
+const HELD_BEFORE_IT_IS_SHOWN: Duration = Duration::from_millis(120);
 
 #[derive(Clone, Default)]
 pub struct Pictures {
@@ -315,17 +319,11 @@ impl App for Switcher {
 
         if let Some(steps) = self.steps.take() {
             thread::spawn(move || {
-                const LONG_ENOUGH_TO_BE_SEEN: Duration = Duration::from_millis(160);
-
-                let began = Instant::now();
-
                 for at in steps {
                     if !post.send(Message::Chosen(at)) {
                         return;
                     }
                 }
-
-                thread::sleep(LONG_ENOUGH_TO_BE_SEEN.saturating_sub(began.elapsed()));
 
                 post.send(Message::Over);
             });
@@ -399,7 +397,7 @@ pub fn show(
     faces: Faces,
     ready: &Ready,
 ) -> Result<()> {
-    let Some(at) = latest_of(&steps) else {
+    let Some(at) = chosen_once_held(&steps, HELD_BEFORE_IT_IS_SHOWN) else {
         return Ok(());
     };
     let looks = match by {
@@ -426,10 +424,17 @@ pub fn show(
     })?)
 }
 
-fn latest_of(steps: &Receiver<usize>) -> Option<usize> {
-    let first = steps.recv().ok()?;
+fn chosen_once_held(steps: &Receiver<usize>, held: Duration) -> Option<usize> {
+    let until = Instant::now() + held;
+    let mut chosen = None;
 
-    Some(steps.try_iter().last().unwrap_or(first))
+    loop {
+        match steps.recv_timeout(until.saturating_duration_since(Instant::now())) {
+            Ok(at) => chosen = Some(at),
+            Err(RecvTimeoutError::Timeout) => return chosen.or_else(|| steps.recv().ok()),
+            Err(RecvTimeoutError::Disconnected) => return None,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -449,7 +454,7 @@ mod tests {
         widgets::{Measure, Rect},
     };
 
-    use super::{Faces, Grid, Looks, Message, Pictures, Programs, Switcher, latest_of};
+    use super::{Faces, Grid, Looks, Message, Pictures, Programs, Switcher, chosen_once_held};
 
     #[test]
     fn windows_are_switched_while_the_icons_are_still_being_read() {
@@ -498,15 +503,20 @@ mod tests {
     }
 
     #[test]
-    fn even_a_quick_switch_shows_the_list_with_the_one_that_was_chosen_last() {
+    fn a_quick_switch_shows_no_list_and_one_that_is_held_shows_what_was_chosen_last() {
+        const HELD: Duration = Duration::from_millis(40);
+
         let (says, steps) = channel();
 
         says.send(1).unwrap();
         says.send(2).unwrap();
+
+        assert_eq!(chosen_once_held(&steps, HELD), Some(2));
+
+        says.send(3).unwrap();
         drop(says);
 
-        assert_eq!(latest_of(&steps), Some(2));
-        assert_eq!(latest_of(&steps), None);
+        assert_eq!(chosen_once_held(&steps, HELD), None);
     }
 
     #[test]

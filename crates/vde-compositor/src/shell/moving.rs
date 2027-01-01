@@ -32,15 +32,18 @@ pub enum Kind {
         is_led_by_hand: bool,
         has_a_desk: bool,
         is_still: bool,
+        is_a_dialog: bool,
     },
     Menu {
         grows_from: Option<Point>,
         shows_windows: bool,
+        is_the_switcher: bool,
         card: Option<Rect>,
         hinge: Option<Hinge>,
     },
     At(Edge),
     Ground,
+    Question,
     Lock,
     Cover,
     Carried,
@@ -109,6 +112,7 @@ pub struct Moving {
     screens: Vec<Rect>,
     free: Vec<Free>,
     put_away: HashSet<WindowId>,
+    there_at_once: HashSet<WindowId>,
     courses: HashMap<Who, Course>,
     gone: Vec<Gone>,
     was_moving: bool,
@@ -153,6 +157,16 @@ impl Kind {
 
     const fn is_still(self) -> bool {
         matches!(self, Self::Window { is_still: true, .. })
+    }
+
+    const fn is_the_switcher(self) -> bool {
+        matches!(
+            self,
+            Self::Menu {
+                is_the_switcher: true,
+                ..
+            }
+        )
     }
 
     const fn has_a_desk(self) -> bool {
@@ -555,6 +569,10 @@ impl Moving {
                 .is_none_or(|course| course.is_over(now))
     }
 
+    pub(super) fn are_there_at_once(&mut self, windows: impl IntoIterator<Item = WindowId>) {
+        self.there_at_once.extend(windows);
+    }
+
     fn is_going_on(&self, now: Duration) -> bool {
         let courses = self.gone.iter().map(|gone| &gone.course);
 
@@ -596,6 +614,15 @@ impl Moving {
             return None;
         }
 
+        if actor.kind.is_the_switcher() && way(wished, actor, cause).is_some() {
+            return Some(styles::plan(
+                wished.style,
+                Case::Switcher,
+                actor.stands(),
+                passage,
+            ));
+        }
+
         if wished.style == Movement::Custom {
             return plan_of_ones_own(wished, actor, cause, passage);
         }
@@ -615,6 +642,14 @@ impl Moving {
                         .map_or_else(|| nearest_edge(into, actor.screen), |(edge, _)| edge),
                 }
             }
+
+            (
+                Kind::Window {
+                    is_a_dialog: true, ..
+                }
+                | Kind::Question,
+                _,
+            ) => Case::Question,
 
             (Kind::Window { .. }, Cause::Itself) => Case::Window { icon: None },
 
@@ -745,7 +780,12 @@ impl Moving {
                 })
                 .map(|at| self.gone.remove(at));
 
-            if actor.kind == Kind::Lock {
+            let is_there_at_once = match actor.who {
+                Who::Window(window) => self.there_at_once.contains(&window),
+                Who::Of(_) => false,
+            };
+
+            if actor.kind == Kind::Lock || is_there_at_once {
                 continue;
             }
 
@@ -1106,6 +1146,7 @@ impl Shell {
 
         moving.put_away.retain(|window| put_away.contains(window));
         moving.put_away.extend(&put_away);
+        moving.there_at_once.clear();
         moving.shown = shown;
         moving.screens = screens;
         moving.free = free;
@@ -1275,6 +1316,7 @@ fn way(wished: &Motion, actor: &Actor, cause: Cause) -> Option<(Way, Duration)> 
         }
 
         (Kind::Ground, _) => (Some(Way::Fades), OF_THE_GROUND),
+        (Kind::Question, _) => (comes(wished.windows), wished.windows_last),
         (Kind::Lock, _) => (Some(Way::Fades), wished.windows_last),
         (Kind::Cover | Kind::Carried | Kind::AtTheText, _) => (None, 0),
     };

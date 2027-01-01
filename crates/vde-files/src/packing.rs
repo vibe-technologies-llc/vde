@@ -121,10 +121,7 @@ impl Files {
                         .map(|exe| exe.with_file_name("vde-archive"))
                         .filter(|path| path.is_file())
                         .unwrap_or_else(|| PathBuf::from("vde-archive"));
-                    let _ = std::process::Command::new(program)
-                        .arg("--inside")
-                        .arg(archive)
-                        .spawn();
+                    let _ = std::process::Command::new(program).arg(archive).spawn();
                 });
             }
 

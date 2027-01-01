@@ -202,6 +202,7 @@ enum Role<'a> {
     Window(Option<(KnownPlace, Reason)>),
     Station(Station, Option<Screen>),
     Popup(&'a Window, Spot),
+    Dialog(&'a Window),
 }
 
 pub struct Window {
@@ -271,6 +272,22 @@ impl Window {
             Opening::default(),
             Role::Popup(self, spot),
             None,
+        )
+    }
+
+    pub fn dialog(&self, app_id: &str, title: &str) -> Result<Self> {
+        let opening = Opening {
+            app_id,
+            title,
+            token: None,
+            hung: None,
+        };
+
+        Self::open_as(
+            &self.wire(),
+            opening,
+            Role::Dialog(self),
+            Some(self.waker()),
         )
     }
 
@@ -376,7 +393,7 @@ impl Window {
 
         let pressed = match &role {
             Role::Popup(of, _) => of.state.pressed.clone(),
-            Role::Window(_) | Role::Station(_, _) => Pressed::default(),
+            Role::Window(_) | Role::Dialog(_) | Role::Station(_, _) => Pressed::default(),
         };
         let mut state = State::new(arrived, waker, wire.set_to, wire.clerk.clone(), pressed);
 
@@ -421,6 +438,29 @@ impl Window {
 
                 farewell.push(Box::new(move || base.destroy()));
                 (Frame::Popup(raised), None)
+            }
+
+            Role::Dialog(of) => {
+                let base = based()?;
+                let window = base.get_xdg_surface(&surface, &handle, ());
+                let top = window.get_toplevel(&handle, ());
+
+                top.set_app_id(app_id.to_owned());
+                top.set_title(title.to_owned());
+                top.set_parent(of.top.as_ref());
+                farewell.push(Box::new(move || base.destroy()));
+
+                if let Ok(dialogs) = globals.bind::<XdgWmDialogV1, _, _>(&handle, 1..=1, ()) {
+                    let dialog = dialogs.get_xdg_dialog(&top, &handle, ());
+
+                    dialog.set_modal();
+                    farewell.push(Box::new(move || {
+                        dialog.destroy();
+                        dialogs.destroy();
+                    }));
+                }
+
+                (Frame::Window(window), Some(top))
             }
 
             Role::Window(place) => {
@@ -685,7 +725,7 @@ impl Window {
         self.dispatch()?;
 
         if self.state.events.is_empty() {
-            self.sleep(None, until, ready.as_slice())?;
+            self.sleep(&mut [], until, ready.as_slice())?;
             self.dispatch()?;
         }
 
@@ -698,16 +738,42 @@ impl Window {
         until: Option<Instant>,
         ready: &[BorrowedFd<'_>],
     ) -> Result<(Vec<Event>, Vec<Event>)> {
-        self.dispatch()?;
-        popup.dispatch()?;
+        let of_its_own = self.wait_among(&mut [&mut *popup], until, ready)?;
 
-        if self.state.events.is_empty() && popup.state.events.is_empty() {
-            self.sleep(Some(popup), until, ready)?;
-            self.dispatch()?;
-            popup.dispatch()?;
+        Ok((of_its_own, popup.heard()?))
+    }
+
+    pub fn wait_among(
+        &mut self,
+        others: &mut [&mut Self],
+        until: Option<Instant>,
+        ready: &[BorrowedFd<'_>],
+    ) -> Result<Vec<Event>> {
+        self.dispatch_all(others)?;
+
+        let is_told_nothing = self.state.events.is_empty()
+            && others.iter().all(|other| other.state.events.is_empty());
+
+        if is_told_nothing {
+            self.sleep(others, until, ready)?;
+            self.dispatch_all(others)?;
         }
 
-        Ok((self.heard()?, popup.heard()?))
+        self.heard()
+    }
+
+    pub fn hears_what_came(&mut self) -> Result<Vec<Event>> {
+        self.heard()
+    }
+
+    fn dispatch_all(&mut self, others: &mut [&mut Self]) -> Result<bool> {
+        let mut has_heard = self.dispatch()?;
+
+        for other in others {
+            has_heard |= other.dispatch()?;
+        }
+
+        Ok(has_heard)
     }
 
     fn heard(&mut self) -> Result<Vec<Event>> {
@@ -739,7 +805,7 @@ impl Window {
 
     fn sleep(
         &mut self,
-        mut popup: Option<&mut Self>,
+        others: &mut [&mut Self],
         until: Option<Instant>,
         ready: &[BorrowedFd<'_>],
     ) -> Result<()> {
@@ -748,28 +814,20 @@ impl Window {
         let Some(reading) = self.queue.prepare_read() else {
             return Ok(());
         };
-        let has_heard = self.dispatch()?
-            || match &mut popup {
-                Some(popup) => popup.dispatch()?,
-                None => false,
-            };
 
-        if has_heard {
+        if self.dispatch_all(others)? {
             return Ok(());
         }
 
         self.flush()?;
 
-        let of_the_popup = popup
-            .as_ref()
-            .and_then(|popup| popup.state.repeat.as_ref())
+        let of_the_others = others
+            .iter()
+            .filter_map(|other| other.state.repeat.as_ref())
             .map(|held| held.next);
         let of_its_own = self.state.repeat.as_ref().map(|held| held.next);
 
-        let next = [until, of_its_own, of_the_popup]
-            .into_iter()
-            .flatten()
-            .min();
+        let next = of_the_others.chain(of_its_own).chain(until).min();
 
         let longest = next.map(|next| {
             let left = next.saturating_duration_since(Instant::now());

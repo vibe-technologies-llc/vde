@@ -1,109 +1,43 @@
 app-name = Archive
 app-about = Open, extract and create archives
 
-unpack = Extract
 unpack-all = Extract all
 unpack-chosen =
     { $count ->
-        [one] Extract { $count } file
-       *[other] Extract { $count } files
+        [one] Extract { $count } item
+       *[other] Extract { $count } items
     }
-look-inside = Browse files
-change = Change
-to = To
+extract-to-folder = Extract to { $folder }
+extract-and-bin = Extract and move archive to trash
 show-in-files = Show in Files
 pack = Compress
 open-archive = Open archive
-back-to-card = Back
+recent = Recent
+recent-about = { $folder } · { $day }
 
-facts-packed-unpacked =
-    { $count ->
-        [one] { $count } file · { $packed } compressed · { $unpacked } extracted
-       *[other] { $count } files · { $packed } compressed · { $unpacked } extracted
-    }
-facts-saved =
-    { $count ->
-        [one] { $count } file · { $packed } compressed · { $unpacked } extracted · { $share } % saved
-       *[other] { $count } files · { $packed } compressed · { $unpacked } extracted · { $share } % saved
-    }
-facts-unpacked =
-    { $count ->
-        [one] { $count } file · { $unpacked } extracted
-       *[other] { $count } files · { $unpacked } extracted
-    }
 facts-reading =
     { $count ->
         [one] Reading · { $count } file so far
        *[other] Reading · { $count } files so far
     }
-facts-locked = Encrypted { $kind } archive · { $size }
-facts-kind = { $kind } archive · { $size }
-
-one-folder = 1 folder: { $name }
-one-file = 1 file: { $name }
-many-files-one-folder =
-    { $count ->
-        [one] { $count } file, extracted to a new folder
-       *[other] { $count } files, extracted to a new folder
-    }
 empty-archive = This archive is empty
-
-kind-photos =
-    { $count ->
-        [one] { $count } photo
-       *[other] { $count } photos
-    }
-kind-films =
-    { $count ->
-        [one] { $count } video
-       *[other] { $count } videos
-    }
-kind-music =
-    { $count ->
-        [one] { $count } audio file
-       *[other] { $count } audio files
-    }
-kind-documents =
-    { $count ->
-        [one] { $count } document
-       *[other] { $count } documents
-    }
-kind-other =
-    { $count ->
-        [one] { $count } other file
-       *[other] { $count } other files
-    }
-
-new-folder-in = New folder in { $folder } · { $free } free
-into-folder = Into { $folder } · { $free } free
+empty-folder = { $name } is empty
+failed-title = This archive could not be opened
 move-afterwards = Move archive to trash afterward
 move-archive-to-bin = Move archive to trash
 move-to-bin = Move to trash
 
-warn-loose-title =
-    { $count ->
-        [one] { $count } file without a folder
-       *[other] { $count } files without a folder
-    }
-warn-loose-about = They will be extracted to a new folder
-warn-grows-title = { $times } times larger when extracted
-warn-grows-about = { $packed } becomes { $unpacked }. { $free } free
-warn-programs-title =
-    { $count ->
-        [one] Contains { $count } program
-       *[other] Contains { $count } programs
-    }
-warn-programs-about = { $names }. They are not run when you extract them
-program-chip = Program
-
 locked-title = Password required
 locked-names-hidden = File names are encrypted too
-locked-files-only = The files in this archive are encrypted
+locked-strip = Password required to open or extract files
+unlock = Unlock
 password-placeholder = Password
-password-wrong = Wrong password.
+password-wrong = Wrong password
 
-unpacking-title = Extracting { $name }
 packing-title = Compressing { $name }
+unpacking-title = Extracting { $name }
+unpacking-to = Extracting to { $folder }
+unpacked-to = Extracted to { $folder }
 testing-title = Testing { $name }
 editing-title = Updating { $name }
 progress-of = { $done } of { $whole }
@@ -119,17 +53,13 @@ left-minutes =
        *[other] about { $count } minutes left
     }
 left-moment = almost done
-
-unpacked-title = Extracted
-unpacked-undo = Extracted · Undo
 unpacked-summary =
     { $count ->
-        [one] { $name } in { $folder } · { $count } file
-       *[other] { $name } in { $folder } · { $count } files
+        [one] { $name } · { $count } file
+       *[other] { $name } · { $count } files
     }
 packed-title = Archive created
 packed-summary = { $name } in { $folder } · { $size }
-drag-where-you-want = Drag it to where you need it
 
 damaged-title = This archive is damaged
 damaged-about = The end is missing. The download may be incomplete. Try downloading it again.
@@ -143,7 +73,6 @@ not-archive-title = This file is not an archive
 not-archive-about = Its format is not supported.
 unknown-method-title = Unsupported compression
 unknown-method-about = This archive uses a compression method that is not supported.
-
 tested-title = No errors found
 tested-about =
     { $count ->
@@ -181,30 +110,58 @@ password-label = Password
 search-placeholder = Search archive
 column-name = Name
 column-size = Size
+column-packed = Compressed
+column-changed = Modified
+column-folder = Folder
+today-at = Today, { $time }
+yesterday-at = Yesterday, { $time }
+date-at = { $date }, { $time }
+foot-items = { $items } · { $size }
+foot-packed = { $kind } · { $size } compressed
+foot-kind = { $kind } · { $size }
+foot-encrypted = { $kind } · encrypted
 chosen-summary =
     { $count ->
         [one] { $count } selected · { $size }
        *[other] { $count } selected · { $size }
     }
-drag-hint = Drag files out to extract them
+chosen-items =
+    { $count ->
+        [one] { $count } selected item
+       *[other] { $count } selected items
+    }
+drag-hint = Drag them out to extract them
 search-empty-title = No results
 search-empty-about = Try a different name.
 
 menu-add-files = Add files…
+tool-add-files = Add files
+menu-open-archive = Open archive…
+menu-properties = Properties
+more = More
+go-back = Back
+go-forward = Forward
+go-up = Up
+new-tab = New tab
+close-tab = Close tab
+next-tab = Next tab
+previous-tab = Previous tab
 menu-new-folder = New folder…
 menu-test = Check for errors
 menu-new-archive = New archive…
 menu-show-in-folder = Show in folder
-menu-open = Open
 menu-preview = Preview
 menu-unpack-here = Extract here
 menu-unpack-to = Extract to…
-menu-copy-path = Copy path
-menu-rename = Rename
 menu-delete = Delete from archive
+needs-one-item = Select one item
+needs-one-file = Select one file
+needs-an-item = Select an item first
+off-locked = Enter the password first
+off-working = Wait until the current task is done
+off-kind = { $kind } archives cannot be changed
 
 dialog-new-folder = New folder
-dialog-rename = Rename
 dialog-create = Create
 dialog-keep-going = Continue
 dialog-stop-and-close = Stop and close
@@ -214,12 +171,20 @@ dialog-close-about = The work can continue in the background after you close thi
 preview-loading = Loading preview…
 preview-unavailable = No preview available.
 preview-open = Open
+fact-kind = Type
+fact-items = Selected
+fact-contents = Contents
+fact-location = Location
+fact-encrypted = Encrypted
+fact-files =
+    { $count ->
+        [one] { $count } file
+       *[other] { $count } files
+    }
+yes = Yes
+no = No
 
 settings-group = Archive
-settings-open-how = When opening an archive
-settings-open-how-about = What to show first
-settings-ask = Extract options
-settings-inside = File list
 settings-bin-about = Move the archive to the trash after extracting
 
 choose-archive-title = Open archive
@@ -227,12 +192,13 @@ choose-folder-title = Choose a folder
 choose-files-title = Add files to archive
 filter-archives = Archives
 
-status-copied-path = Path copied
 status-binned = Moved to trash
+status-copied = Copied
 status-undone = Archive restored
 status-added = Added to archive
 status-removed = Deleted from archive
 status-renamed = Renamed
+status-no-name = This name cannot be used
 status-folder-made = Folder created
 status-open-failed = Could not open { $name }
 status-name-taken = { $name } already exists in this archive

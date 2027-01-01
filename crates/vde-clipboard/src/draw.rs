@@ -18,11 +18,12 @@ use crate::{
     history::{Answer, History, Part, Quick},
     kept::Kept,
     kind::{Sort, What, Written},
-    layout::{AROUND_THE_ROWS, Asked, BESIDE_THE_TEXT, Layout, List, Row},
+    layout::{AROUND_THE_ROWS, Asked, BESIDE_THE_TEXT, HEAD, Layout, List, Row},
     words,
 };
 
-const ONCE_THE_LISTS_MADE_ROOM: f32 = 0.12;
+const COMES_FROM: f32 = 8.0;
+const ONCE_THE_LISTS_MADE_ROOM: f32 = 0.08;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Colours {
@@ -95,15 +96,16 @@ impl History {
             draw_nothing_copied(laid.card, colours, on);
         } else {
             self.draw_the_head(&laid, colours, on);
-            self.draw_the_lists(&laid, colours, on);
 
-            if let Some(asked) = laid.asked {
-                self.draw_the_question(asked, colours, on);
+            if let Some(question) = laid.question {
+                self.draw_the_question(question, &laid, colours, on);
             }
+
+            self.draw_the_lists(&laid, colours, on);
 
             if let Some((strip, button)) = laid.undo {
                 on.come(
-                    Coming::from(Entrance::Of(named("the undo")), (0.0, 0.0))
+                    Coming::from(Entrance::Of(named("the undo")), (0.0, on.of(COMES_FROM)))
                         .at((strip.x, strip.y))
                         .after(ONCE_THE_LISTS_MADE_ROOM),
                 );
@@ -168,15 +170,30 @@ impl History {
         }
     }
 
-    fn draw_the_question(&self, asked: Asked, colours: Colours, on: &mut Sketch<'_>) {
+    fn draw_the_question(
+        &self,
+        asked: Asked,
+        laid: &Layout,
+        colours: Colours,
+        on: &mut Sketch<'_>,
+    ) {
         let ground = colours.block;
         let (radius, thin) = (on.of(10.0), on.thin());
         let edge = mixed(ground, on.wear.warning, 0.4);
 
-        on.come(Coming::from(
-            Entrance::Of(named("the question")),
-            (0.0, -on.of(6.0)),
-        ));
+        let head = on.of(HEAD).round();
+
+        on.clip_to(Some(Rect {
+            y: laid.card.y + head,
+            height: laid.card.height - head,
+            ..laid.card
+        }));
+        on.come(Coming {
+            is_there: true,
+            fades: false,
+            ..Coming::from(Entrance::Of(named("the question")), (0.0, 0.0))
+                .at((asked.rect.x, asked.rect.y))
+        });
         on.fill(asked.rect, ground, radius);
         on.border(asked.rect, edge, radius, thin);
 
@@ -194,7 +211,7 @@ impl History {
 
         on.left(
             words,
-            &words::clear_count(self.unpinned().count()),
+            &words::clear_count(self.asked_about),
             Ink::of(colours.ink, ground).bold(),
         );
         on.left(
@@ -248,6 +265,7 @@ impl History {
         }
 
         on.entered();
+        on.clip_to(None);
     }
 
     fn draw_the_lists(&self, laid: &Layout, colours: Colours, on: &mut Sketch<'_>) {
@@ -280,10 +298,10 @@ impl History {
             is_held: false,
         });
         on.come(Coming {
-            is_there: true,
+            is_there: self.is_searching(),
+            is_there_with_what_holds_it: true,
             is_held: self.is_scrolled_by_hand,
-            fades: false,
-            ..Coming::from(Entrance::Of(named("the rows")), (0.0, 0.0))
+            ..Coming::from(Entrance::Of(named("the rows")), (0.0, -on.of(COMES_FROM)))
                 .at((0.0, list.view.y - scrolled))
         });
         on.moving(Moving::ClipTo(view));
@@ -359,8 +377,16 @@ impl History {
             ..place
         };
 
+        on.come(
+            Coming {
+                is_there_with_what_holds_it: true,
+                ..Coming::from(Entrance::Of(named("nothing")), (0.0, 0.0))
+            }
+            .after(ONCE_THE_LISTS_MADE_ROOM),
+        );
         on.icon_within(sign, 22.0, icon, colours.mute, colours.card);
         on.middle(name, words, Ink::of(colours.mute, colours.card));
+        on.entered();
     }
 
     fn draw_a_row(&self, row: &Row, at: f32, laid: &Layout, colours: Colours, on: &mut Sketch<'_>) {

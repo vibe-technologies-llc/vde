@@ -154,6 +154,19 @@ impl<T> Question<T> {
         }
     }
 
+    pub fn names_of_its_answers(&self) -> Vec<(Answer, &str)> {
+        let other = self
+            .other
+            .as_ref()
+            .map(|(name, _)| (Answer::Other, name.as_str()));
+
+        [(Answer::No, self.no.as_str())]
+            .into_iter()
+            .chain(other)
+            .chain([(Answer::Yes, self.yes.as_str())])
+            .collect()
+    }
+
     pub fn lines(&self) -> &[String] {
         &self.lines
     }

@@ -122,9 +122,11 @@ pub struct History {
     pub pointed: Option<Part>,
     pub pressed: Option<Part>,
     pointed_since: Option<(usize, Instant)>,
+    pointer_is_at: Option<(f32, f32)>,
     pub bar_held_at: Option<f32>,
     pub is_scrolled_by_hand: bool,
     pub asking: Option<Answer>,
+    pub asked_about: usize,
     pub look: Option<Look>,
     pub edit: Option<Edit>,
     pub cleared: Option<Undo>,
@@ -218,9 +220,11 @@ impl History {
             pointed: None,
             pressed: None,
             pointed_since: None,
+            pointer_is_at: None,
             bar_held_at: None,
             is_scrolled_by_hand: false,
             asking: None,
+            asked_about: 0,
             look: None,
             edit: None,
             cleared: None,
@@ -479,6 +483,11 @@ impl History {
             None if self.can_be_swept() => Some(Answer::Keep),
             _ => None,
         };
+
+        if self.asking.is_some() {
+            self.asked_about = self.unpinned().count();
+        }
+
         self.look = None;
     }
 
@@ -775,6 +784,52 @@ impl History {
         self.is_scrolled_by_hand = false;
         self.arrange();
         self.chosen = self.latest();
+    }
+
+    fn heeds(
+        &mut self,
+        input: Input<'_>,
+        whole: Rect,
+        measure: &Measure,
+        desk: &mut Desk<Message>,
+    ) -> Heeded {
+        match input {
+            Input::Key(event) if self.edit.is_some() => match event.key {
+                Key::Escape => {
+                    self.edit = None;
+                    Heeded::Anew
+                }
+
+                Key::Enter | Key::Keypad(Keypad::Enter)
+                    if event.modifiers.without_locks() == Modifiers::CONTROL =>
+                {
+                    self.save_the_edit();
+                    Heeded::Anew
+                }
+
+                _ => Heeded::Not,
+            },
+
+            Input::Key(event) => {
+                self.typed(event, whole, measure, desk);
+                Heeded::Anew
+            }
+
+            Input::Text(_) if self.edit.is_some() => Heeded::Not,
+
+            Input::Text(text) => {
+                self.field.insert(text);
+                self.seeks();
+                Heeded::Anew
+            }
+
+            Input::Held(held) => self.is_held_down(held, desk),
+            Input::Pointed(at) => self.is_pointed_at(at, whole, measure),
+            Input::Pressed(at, button) => self.is_pressed_at(at, button, whole, measure, desk),
+            Input::Released(at, button) => self.is_let_go_at(at, button, whole, measure, desk),
+            Input::Wheeled(at, by) => self.is_wheeled(at, by, whole, measure),
+            Input::Rested(_) => Heeded::AsBefore,
+        }
     }
 
     fn is_pointed_at(&mut self, at: Option<(f32, f32)>, whole: Rect, measure: &Measure) -> Heeded {
@@ -1145,43 +1200,21 @@ impl App for History {
         measure: &Measure,
         desk: &mut Desk<Message>,
     ) -> Heeded {
-        match input {
-            Input::Key(event) if self.edit.is_some() => match event.key {
-                Key::Escape => {
-                    self.edit = None;
-                    Heeded::Anew
-                }
-
-                Key::Enter | Key::Keypad(Keypad::Enter)
-                    if event.modifiers.without_locks() == Modifiers::CONTROL =>
-                {
-                    self.save_the_edit();
-                    Heeded::Anew
-                }
-
-                _ => Heeded::Not,
-            },
-
-            Input::Key(event) => {
-                self.typed(event, whole, measure, desk);
-                Heeded::Anew
-            }
-
-            Input::Text(_) if self.edit.is_some() => Heeded::Not,
-
-            Input::Text(text) => {
-                self.field.insert(text);
-                self.seeks();
-                Heeded::Anew
-            }
-
-            Input::Held(held) => self.is_held_down(held, desk),
-            Input::Pointed(at) => self.is_pointed_at(at, whole, measure),
-            Input::Pressed(at, button) => self.is_pressed_at(at, button, whole, measure, desk),
-            Input::Released(at, button) => self.is_let_go_at(at, button, whole, measure, desk),
-            Input::Wheeled(at, by) => self.is_wheeled(at, by, whole, measure),
-            Input::Rested(_) => Heeded::AsBefore,
+        if let Input::Pointed(at) = input {
+            self.pointer_is_at = at;
         }
+
+        let moves_the_rows = |history: &Self| (history.asking.is_some(), history.cleared.is_some());
+        let before = moves_the_rows(self);
+        let heeded = self.heeds(input, whole, measure, desk);
+
+        if moves_the_rows(self) != before {
+            self.pointed = self
+                .pointer_is_at
+                .map(|at| self.laid(whole, measure).part_at(at, measure));
+        }
+
+        heeded
     }
 
     fn update(&mut self, message: Message, desk: &mut Desk<Message>) {
@@ -1585,6 +1618,35 @@ mod tests {
         clipboard.strikes(Key::Letter('z'), Modifiers::CONTROL);
 
         assert_eq!(clipboard.shown(), ["one", "two"]);
+    }
+
+    #[test]
+    fn the_row_under_a_pointer_at_rest_is_lit_as_a_question_moves_the_rows_and_after_it() {
+        let mut clipboard = Clipboard::words(&["one", "two", "three", "four", "five"]);
+
+        let resting = clipboard.row_at(3);
+        let under_it = |clipboard: &Clipboard| {
+            clipboard
+                .history
+                .laid(WHOLE, &measure())
+                .part_at(resting, &measure())
+        };
+
+        clipboard.hears(Input::Pointed(Some(resting)));
+
+        for key in [Key::Delete, Key::Escape] {
+            let held = if key == Key::Delete {
+                Modifiers::CONTROL | Modifiers::SHIFT
+            } else {
+                Modifiers::NONE
+            };
+            let before = clipboard.history.pointed;
+
+            clipboard.strikes(key, held);
+
+            assert_ne!(clipboard.history.pointed, before);
+            assert_eq!(clipboard.history.pointed, Some(under_it(&clipboard)));
+        }
     }
 
     #[test]

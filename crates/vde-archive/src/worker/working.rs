@@ -1,7 +1,7 @@
 use std::{
-    collections::HashSet,
-    ffi::OsStr,
+    ffi::{OsStr, OsString},
     fs::{self},
+    io,
     path::{Path, PathBuf},
     process,
     sync::{
@@ -20,7 +20,7 @@ use vde_toolkit::{Post, Stay};
 use vde_work::{Bin, Done, Going, Work, name_of};
 
 use super::{
-    WorkOutcome, next_work_number,
+    WorkOutcome, free_space, next_work_number,
     ongoing::{ONGOING_BUS, ProgressWatcher, notify_behind},
     placing::{move_to_free, moved_over_nothing},
 };
@@ -31,7 +31,7 @@ pub fn start_unpack(
     number: u64,
     archive: PathBuf,
     into: PathBuf,
-    chosen: Option<HashSet<PathBuf>>,
+    (chosen, needed): (Option<Vec<PathBuf>>, u64),
     password: Option<Secret>,
     move_to_bin: Option<Bin>,
     stop: Arc<AtomicBool>,
@@ -49,7 +49,7 @@ pub fn start_unpack(
         let outcome = run_unpack(
             &archive,
             &into,
-            chosen.as_ref(),
+            (chosen.as_deref(), needed),
             password.as_ref(),
             move_to_bin.as_ref(),
             &watcher,
@@ -195,11 +195,17 @@ pub fn start_edit(
 pub(super) fn run_unpack(
     archive: &Path,
     into: &Path,
-    chosen: Option<&HashSet<PathBuf>>,
+    (chosen, needed): (Option<&[PathBuf]>, u64),
     password: Option<&Secret>,
     move_to_bin: Option<&Bin>,
     watcher: &ProgressWatcher,
 ) -> WorkOutcome {
+    let free = free_space(into);
+
+    if free > 0 && needed > free {
+        return WorkOutcome::NoRoom { needed, free };
+    }
+
     let name = archive.file_name().unwrap_or_default();
     let staging = into.join(format!(
         ".vde-archive-part-{}-{}",
@@ -214,12 +220,7 @@ pub(super) fn run_unpack(
     };
 
     let result = match chosen {
-        Some(selected) => {
-            let selected: Vec<PathBuf> = selected.iter().cloned().collect();
-
-            unpack_chosen(archive, &staging, &reading, &selected)
-        }
-
+        Some(chosen) => unpack_chosen(archive, &staging, &reading, chosen),
         None => unpack(archive, &staging, &reading),
     };
 
@@ -228,26 +229,27 @@ pub(super) fn run_unpack(
         Err(error) => return map_work_error(error),
     };
 
-    let (source, wanted) = match &unpacked.top {
-        Top::One(top) => (staging.join(top), top.clone()),
-        Top::Several => (staging.clone(), name_without_ending(name)),
+    let goods: Vec<(PathBuf, OsString)> = match (chosen, &unpacked.top) {
+        (Some(chosen), _) => chosen
+            .iter()
+            .map(|entry| (staging.join(entry), entry))
+            .filter(|(source, _)| fs::symlink_metadata(source).is_ok())
+            .filter_map(|(source, entry)| Some((source, entry.file_name()?.to_owned())))
+            .collect(),
+        (None, Top::One(top)) => vec![(staging.join(top), top.clone())],
+        (None, Top::Several) => vec![(staging.clone(), name_without_ending(name))],
     };
+    let moved: io::Result<Vec<PathBuf>> = goods
+        .iter()
+        .map(|(source, wanted)| move_to_free(source, into, wanted))
+        .collect();
+    let _ = fs::remove_dir_all(&staging);
 
-    let final_path = match move_to_free(&source, into, &wanted) {
-        Ok(path) => path,
-
-        Err(error) => {
-            let _ = fs::remove_dir_all(&staging);
-
-            return WorkOutcome::Failed(Arc::new(Failure::written(into, error)));
-        }
+    let results = match moved {
+        Ok(results) => results,
+        Err(error) => return WorkOutcome::Failed(Arc::new(Failure::written(into, error))),
     };
-
-    if matches!(unpacked.top, Top::One(_)) {
-        let _ = fs::remove_dir_all(&staging);
-    }
-
-    let files = count_files_below(&final_path);
+    let files = results.iter().map(|path| count_files_below(path)).sum();
     let binned_archive = move_to_bin.and_then(|bin| {
         let outcome = Work::Bin(vec![archive.to_path_buf()]).done_by(bin, &Going::new(|_| {}));
 
@@ -255,7 +257,7 @@ pub(super) fn run_unpack(
     });
 
     WorkOutcome::Unpacked {
-        result_path: final_path,
+        results,
         into: into.to_path_buf(),
         files,
         left_out: unpacked.left_out.len() as u64,

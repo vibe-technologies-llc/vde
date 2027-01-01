@@ -2,6 +2,7 @@ use std::{
     collections::BTreeMap,
     env, fs, io,
     path::{Path, PathBuf},
+    process,
     time::Duration,
 };
 
@@ -1529,7 +1530,14 @@ pub(crate) fn place() -> Result<PathBuf> {
             .filter(|path| path.is_absolute())
     };
 
+    let of_a_test = || {
+        env::var_os("NEXTEST")?;
+
+        Some(env::temp_dir().join(format!("vde-tested-{}", process::id())))
+    };
+
     absolute("XDG_CONFIG_HOME")
+        .or_else(of_a_test)
         .or_else(|| absolute("HOME").map(|home| home.join(".config")))
         .map(|folder| folder.join(FILE))
         .ok_or(Error::NoHome)

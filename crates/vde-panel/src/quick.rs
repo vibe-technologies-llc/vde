@@ -249,7 +249,7 @@ impl Quick {
         let network_settings = || Message::OpenTheSettings("Network");
 
         let view = match self.page {
-            Page::Home => self.home(seen),
+            Page::Home => Element::stacked(vec![Part::Arriving("home", 0, self.home(seen)).into()]),
 
             Page::Wifi => Element::stacked(vec![arriving(
                 "wifi",
@@ -346,12 +346,16 @@ impl Quick {
             .map(|run| {
                 let shown: Vec<Element<Message>> = run
                     .iter()
-                    .filter_map(|part| made.iter_mut().find(|(known, _)| known == part)?.1.take())
+                    .filter_map(|part| {
+                        let shown = made.iter_mut().find(|(known, _)| known == part)?.1.take()?;
+
+                        Some(Element::gliding(format!("{part:?}"), shown))
+                    })
                     .collect();
 
                 (!shown.is_empty()).then(|| Element::stacked(shown))
             })
-            .chain([listening(seen.sound)])
+            .chain([listening(seen.sound).map(|row| Element::gliding("listening", row))])
             .collect::<Vec<_>>();
         let body = parts
             .into_iter()
@@ -482,6 +486,7 @@ impl Quick {
             .map(|light| {
                 let share = light.share();
                 let screen = light.screen.clone();
+                let key = format!("brightness {screen}");
                 let lead = if are_several {
                     Lead::Named {
                         icon: Icon::Sun,
@@ -497,8 +502,8 @@ impl Quick {
                     }
                 };
 
-                Part::Slider(Slider {
-                    key: format!("brightness {screen}"),
+                let slider = Part::Slider(Slider {
+                    key: key.clone(),
                     lead,
                     number: sound::number_of(share),
                     said: sound::percent(share),
@@ -508,8 +513,9 @@ impl Quick {
                     }),
                     end: None,
                     keeps_room,
-                })
-                .into()
+                });
+
+                Element::gliding(key, slider.into())
             })
             .collect();
 
@@ -648,7 +654,7 @@ pub fn antennas(seen: &Seen<'_>) -> Antennas {
 }
 
 fn arriving(name: &'static str, page: Element<Message>) -> Element<Message> {
-    Part::Arriving(name, page).into()
+    Part::Arriving(name, 1, page).into()
 }
 
 fn wifi_tile(is_on: bool, seen: &Seen<'_>) -> Element<Message> {
@@ -1019,7 +1025,7 @@ mod tests {
                 into.push(part);
 
                 match &**part {
-                    Part::Boxed(inner) | Part::Footed(inner) | Part::Arriving(_, inner) => {
+                    Part::Boxed(inner) | Part::Footed(inner) | Part::Arriving(.., inner) => {
                         parts(inner, into);
                     }
 
@@ -1033,7 +1039,10 @@ mod tests {
                 }
             }
 
-            Element::Around(_, inner) | Element::Middle(inner) | Element::AtMost(_, inner) => {
+            Element::Around(_, inner)
+            | Element::Middle(inner)
+            | Element::AtMost(_, inner)
+            | Element::Gliding(_, inner) => {
                 parts(inner, into);
             }
 

@@ -1,10 +1,5 @@
 use vde_core::{Chord, Key, Modifiers};
-use vde_toolkit::{
-    App, Command, Desk, Element, Place, Plea,
-    config::Settings,
-    darkened,
-    widgets::{Icon, Rect, Sketch},
-};
+use vde_toolkit::{App, Command, Desk, Element, Place, Plea, config::Settings, widgets::Icon};
 use vde_work::{Given, WantsToSee};
 
 use crate::{
@@ -77,10 +72,6 @@ impl App for Seeing {
         let programs = vec![self.wants.program.clone()];
 
         looked_up(programs, settings, desk.post(), Answer::Known);
-    }
-
-    fn draw_what_is_behind(&self, whole: Rect, on: &mut Sketch<'_>) {
-        darkened(whole, on);
     }
 
     fn view(&self) -> Element<Answer> {

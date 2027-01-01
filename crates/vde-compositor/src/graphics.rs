@@ -1968,8 +1968,6 @@ fn blur_behind(
     on_screen: impl Fn(Rect) -> Rect,
     scene: &mut Scene,
 ) {
-    const COMES_BEFORE_ITS_CARD: i32 = 4;
-
     let Placed { area, opacity, .. } = placed;
     let whole = placed.uncut.unwrap_or(*area);
     let along = |length: i32, of: i32, whole: i32| {
@@ -2023,7 +2021,7 @@ fn blur_behind(
             shape,
             spread: (glass.spreads() * scale.factor()) as f32,
             grain: glass.grain(),
-            opacity: 1.0 - (1.0 - opacity).powi(COMES_BEFORE_ITS_CARD),
+            opacity: vde_render::Blurred::share_while_it_fades(*opacity, glass.hides()),
         });
     }
 

@@ -4,10 +4,8 @@ use parking_lot::Mutex;
 use vde_core::{Chord, Key as Pressed, Modifiers, Picture, Secret};
 use vde_password::{Checker, People, waits_after};
 use vde_toolkit::{
-    App, Command, Desk, Element, Item, Place, Plea, Post, SecretTyping, Tone,
-    config::Settings,
-    darkened,
-    widgets::{Icon, Rect, Sketch},
+    App, Command, Desk, Element, Item, Place, Plea, Post, SecretTyping, Tone, config::Settings,
+    widgets::Icon,
 };
 use vde_vault::{Line, Reply, Request, Stands, UNKNOWN_PROGRAM};
 use vde_words::common;
@@ -175,10 +173,6 @@ impl App for Reading {
             .collect();
 
         looked_up(programs, settings, desk.post(), Answer::Known);
-    }
-
-    fn draw_what_is_behind(&self, whole: Rect, on: &mut Sketch<'_>) {
-        darkened(whole, on);
     }
 
     fn view(&self) -> Element<Answer> {
@@ -374,10 +368,6 @@ impl App for Opening {
             desk.post(),
             Message::Known,
         );
-    }
-
-    fn draw_what_is_behind(&self, whole: Rect, on: &mut Sketch<'_>) {
-        darkened(whole, on);
     }
 
     fn view(&self) -> Element<Message> {

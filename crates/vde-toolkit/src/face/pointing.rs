@@ -1289,17 +1289,18 @@ impl<A: App> Face<A> {
 
         if button == PointerButton::Left
             && self.over.is_none()
-            && let Some(sides) = self.surface.and_then(|(x, y)| self.extent.edges_at(x, y))
+            && let Some(sides) = self.surface.and_then(|(x, y)| self.edges_at(x, y))
         {
             self.wish(Wish::Resize(sides));
             return;
         }
 
-        let is_on_the_message = self.message.as_ref().is_some_and(|message| {
-            message
-                .card_above_the_foot(&self.room_for_messages(), &self.measure)
-                .holds(x, y)
-        });
+        let is_on_the_message = !self.is_apart()
+            && self.message.as_ref().is_some_and(|message| {
+                message
+                    .card_above_the_foot(&self.room_for_messages(), &self.measure)
+                    .holds(x, y)
+            });
 
         if is_on_the_message {
             self.message = None;
@@ -2211,6 +2212,8 @@ impl<A: App> Face<A> {
             Some(Deed::Copy(text)) => self.wish(Wish::Copy(text)),
 
             Some(Deed::LeaveTheAbout) => self.leave_the_about(now),
+            Some(Deed::LeaveTheLeaf) => self.back_out_of_the_leaf_apart(now),
+            Some(Deed::Answer(answer)) => self.answer_the_question(answer, now),
 
             Some(Deed::Raise(leaf) | Deed::Spin { leaf, .. }) => {
                 if let Some(rect) = self.page.of(who).map(|target| target.rect) {
@@ -2323,7 +2326,7 @@ impl<A: App> Face<A> {
         }
 
         if !self.has_a_leaf() {
-            if let Some(sides) = self.extent.edges_at(x, y) {
+            if let Some(sides) = self.edges_at(x, y) {
                 return PointerShape::Resize(sides);
             }
 
@@ -2380,6 +2383,10 @@ impl<A: App> Face<A> {
             return false;
         }
 
+        if self.is_apart() && self.is_on_the_bar_of_the_dialog((x, y)) {
+            return true;
+        }
+
         if self.app.place().shows_cards()
             && self
                 .page
@@ -2392,7 +2399,7 @@ impl<A: App> Face<A> {
         if !self.has_a_leaf() {
             let is_on_an_edge = self
                 .surface
-                .is_some_and(|(x, y)| self.extent.edges_at(x, y).is_some());
+                .is_some_and(|(x, y)| self.edges_at(x, y).is_some());
 
             if is_on_an_edge || self.part_at().is_some() || self.is_on_a_bar_of_an_editor((x, y)) {
                 return true;

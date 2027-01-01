@@ -353,7 +353,8 @@ impl Shell {
             .seat
             .place()
             .and_then(|place| self.below(place))
-            .map(|placed| placed.surface);
+            .map(|placed| placed.surface)
+            .filter(|surface| !self.is_a_tab_of_another_program(*surface));
         let Some(drag) = &self.dragging.now else {
             return;
         };
@@ -389,6 +390,22 @@ impl Shell {
                 self.move_over_an_x11_window(x11, time);
             }
         }
+    }
+
+    fn is_a_tab_of_another_program(&self, below: SurfaceId) -> bool {
+        const A_TAB: &str = "application/x-vde-tab-";
+
+        let owner = self
+            .dragging
+            .now
+            .as_ref()
+            .and_then(|drag| self.clipboard.given(&Source::Data(drag.source.clone()?)))
+            .and_then(|given| given.kinds.iter().find_map(|kind| kind.strip_prefix(A_TAB)));
+
+        owner.is_some_and(|owner| {
+            self.process_of(below)
+                .is_none_or(|process| process.to_string() != owner)
+        })
     }
 
     fn hold_over(&mut self, below: Option<SurfaceId>) {

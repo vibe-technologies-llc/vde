@@ -35,6 +35,35 @@ impl Kind {
         Self::of_the_file(&mut file).map_err(|source| Error::read(path, source))
     }
 
+    pub fn told_by(name: &str) -> Option<Self> {
+        const ENDINGS: [(&str, Kind); 16] = [
+            (".zip", Kind::Zip),
+            (".7z", Kind::SevenZip),
+            (".tar", Kind::Tar),
+            (".tar.gz", Kind::TarGzip),
+            (".tgz", Kind::TarGzip),
+            (".tar.xz", Kind::TarXz),
+            (".txz", Kind::TarXz),
+            (".tar.zst", Kind::TarZstd),
+            (".tzst", Kind::TarZstd),
+            (".tar.bz2", Kind::TarBzip2),
+            (".tbz2", Kind::TarBzip2),
+            (".gz", Kind::Gzip),
+            (".xz", Kind::Xz),
+            (".zst", Kind::Zstd),
+            (".bz2", Kind::Bzip2),
+            (".rar", Kind::Rar),
+        ];
+
+        let name = name.to_lowercase();
+
+        ENDINGS
+            .into_iter()
+            .filter(|(ending, _)| name.ends_with(ending))
+            .max_by_key(|(ending, _)| ending.len())
+            .map(|(_, kind)| kind)
+    }
+
     pub fn of_the_file(file: &mut File) -> io::Result<Option<Self>> {
         let start = first_block(&mut *file)?;
         let squeeze = Squeeze::told_by(&start);

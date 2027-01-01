@@ -1,8 +1,5 @@
 use vde_core::{Chord, Key, Modifiers, Picture};
-use vde_toolkit::{
-    App, Command, Desk, Drawn, Element, Place, Plea, Setting, darkened,
-    widgets::{Icon, Rect, Sketch},
-};
+use vde_toolkit::{App, Command, Desk, Drawn, Element, Place, Plea, Setting, widgets::Icon};
 use vde_words::common;
 use vde_work::{Ask, Granted, Leave};
 
@@ -90,10 +87,6 @@ impl App for Asking {
 
     fn is_worked_by_screen_readers(&self) -> bool {
         false
-    }
-
-    fn draw_what_is_behind(&self, whole: Rect, on: &mut Sketch<'_>) {
-        darkened(whole, on);
     }
 
     fn view(&self) -> Element<Message> {

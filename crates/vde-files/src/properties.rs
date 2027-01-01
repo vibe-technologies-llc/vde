@@ -143,15 +143,6 @@ impl Files {
 }
 
 pub fn dialog(files: &Files) -> Option<Dialog<Message>> {
-    const BAR: f32 = 40.0;
-    const WHAT_STAYS: f32 = 56.0 + 14.0 + 34.0 + 14.0 + 2.0 * 16.0;
-    const PICTURE: f32 = 400.0;
-    const A_FILE: f32 = 286.0;
-    const FILM_OR_MUSIC: f32 = 360.0;
-    const ANYTHING: f32 = 256.0;
-    const UNFOLDED: f32 = 298.0;
-    const CHECKED: f32 = 440.0;
-
     let shown = files.doing.properties.as_ref()?;
     let told = Told {
         files,
@@ -159,22 +150,6 @@ pub fn dialog(files: &Files) -> Option<Dialog<Message>> {
         now: ZonedDateTime::now(),
     };
 
-    let body = match told.only() {
-        Some(_) if told.is_a_picture() => PICTURE,
-        Some(_) if shown.facts.media.is_some() => FILM_OR_MUSIC,
-        Some(one) if !one.is_folder => A_FILE,
-        _ => ANYTHING,
-    };
-    let body = if shown.is_advanced {
-        body.max(UNFOLDED)
-    } else {
-        body
-    };
-    let body = if shown.sums.are_known() {
-        body.max(CHECKED)
-    } else {
-        body
-    };
     let tabs = [
         (words::properties_tab_general(), Tab::General),
         (words::properties_tab_permissions(), Tab::Permissions),
@@ -208,7 +183,7 @@ pub fn dialog(files: &Files) -> Option<Dialog<Message>> {
             Element::scrolled(key, Element::close(parts)),
         ]),
         wide: WIDE,
-        tall: BAR + WHAT_STAYS + body,
+        tall: 0.0,
         closed: Message::Do(Deed::Properties(Asked::Close)),
     })
 }
@@ -1501,8 +1476,6 @@ mod tests {
         .concat();
         let picture = scratch.file("small.png", png, 0o644);
         let mut files = told_about(&scratch.0, &[picture], &["image/png"]);
-
-        assert_eq!(files.dialog().unwrap().tall, 40.0 + 150.0 + 400.0);
 
         let general = shown(&files);
 

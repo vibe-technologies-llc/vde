@@ -185,12 +185,19 @@ thin rails, and lie flat.
   The answers to a question stand together at the end of their row, on the right (`Element::answers`), in every dialog, popup and question.
 - **A menu** is for actions on the one thing it was opened on. Groups lie apart, keys stand at the end, dangerous ones come last. What ends something is
   in `danger`, what halts it in `warning`. Where no entry has an icon there is no room for one.
+- **A row of tools** (`Element::Tools`) lies under the bar of a window whose things can be changed: the main button first, the others bare on the bar in groups
+  parted by a line of 18, 44 high with 8 around. What the main button can do in other ways is in a menu behind its chevron. What cannot be done just now is
+  at 45 % and says why while it is pointed at. Where the row is too narrow the words go and the signs stay.
 - **How something looks is not in its menu.** It is in a leaf or a page with one switch or choice in a row, and the menu leads there.
+- **What a field offers while it is typed in** is one box with it (`Element::drops`): one outline around both, a thin line between them, over what lies there, so that nothing moves. What was typed is
+  bold in each row, the arrows walk through them, Tab takes one over and Enter goes to the marked one.
 - **A drop-down** is for one choice among a few names. Fonts are shown in themselves, colours as dots, places as small pictures.
 - **A row of names to choose several from** (`Setting::Several`) goes below its name where there is no room beside it, and breaks into even lines where one is
   too short, so no name is cut.
-- **A dialog** asks one question. What can be undone is done without asking, with a way to undo it. It opens in the middle of its window and is
-  moved aside by its bar, or with Alt and the arrows, without leaving the window.
+- **A dialog** asks one question. What can be undone is done without asking, with a way to undo it. It is a window of its own, as About, a
+  question and a leaf that hangs at nothing are: it opens over the middle of the window it belongs to and is carried by its bar anywhere, to another screen too.
+  It is as high as what it holds and scrolls only where the screen ends. Its window hears nothing until it is answered, Escape and the cross close it,
+  and Enter does what the filled button does. A leaf beside what was pressed stays one.
 - **Settings** of a program are a page of its own (`OwnSettings`), which follows the system until something in it is changed. A changed row has an arrow back.
 - **Panes** (`Element::halves`) part what is left by a thin line that is dragged, side by side or one above the other. With the keys the line shows a
   grip: the arrows move it, Home and End take it as far as it goes, and Enter gives it back its usual place, as a double click does.
@@ -212,6 +219,8 @@ thin rails, and lie flat.
   the window has not the keys.
 - **Nothing here yet**: an icon, a bold line, and a quiet one that says what will come here or what to do.
 - **A message** of a program stands at the foot of its window, in the middle, over nothing that is pressed. A click on it puts it away.
+- **What a window works on** shows in its foot (`Ground::Foot`, a line above it): what is done, how far it is and how long it takes, with Cancel at the end. What is
+  above it can be used meanwhile. When it is done the foot says so, with what to do next.
 - **What takes long** goes on without its window. Closing it offers "Keep going" first, then "Stop and close", then "Not now". The end of the taskbar shows how far it is,
   and a notice says when it is done. Leaving says what is not finished by its name.
 - **What went wrong** is said where it happened, in one sentence and with what to do, and leaves what was typed as it was.
@@ -225,6 +234,10 @@ dragged it stays an arrow, with a plus where it would be copied, as a hand hides
 
 - Inside a window the toolkit moves things by springs (`Mover`): give a thing a lasting name and it glides, comes and goes by itself. There
   are no timers and no curves of one's own.
+- **What is behind a question holds still.** When a dialog or a prompt of the system opens, the window behind it does not move, fade, grow, darken or lose its
+  colours. Only the question comes forward, in 170 ms, and goes back in 120 ms, in every style.
+- **A dialog grows to what it holds.** Where another part is opened or something arrives, its window goes from the old height to the new one in about 180 ms. Its
+  top edge stays where it is and the bottom moves. What it holds is uncovered, never stretched. With less movement it is there at once.
 - What the compositor moves goes by one of four styles, which the person chooses in Settings → Animations. Each is one material and one idea:
   - **Depth**, the usual one: slow and even. Things come forward and sink back, and nothing crosses the screen. What lies around an open leaf of the panel
     is neither darker nor blurred, in no style.
@@ -240,6 +253,16 @@ dragged it stays an arrow, with a plus where it would be copied, as a hand hides
 - **What takes the place of another** (a page, a part, a folder, what was found) is there at once: the old one is gone in the same picture, and the new one can be read from
   the first, a little pale, and glides the last 14 or 24 into place (`Element::turning`). It comes from the side it lies on: from below what is further down the list, from the
   right what is deeper or the next part. Two pages are never seen through one another. While words are typed to search for, what is found is simply there.
+- **The pages of a card push one another** (`Quick::Arriving`), in a leaf of the panel and wherever else it is used: what is deeper or further along comes in from the right and what was
+  there leaves to the left, and back the other way, side by side and never over one another. Meanwhile the card glides to its new height from the side that holds it to the panel.
+  What is pressed on the new page counts from the first picture. In Calm the one is there in place of the other.
+- A card that gets higher or lower glides, and what lies in it hangs from its top. A part that comes or goes in it is a `Element::gliding` of a lasting name.
+- Something pointed at is lit in the same picture and dark again after two or three, so that a pointer which goes down a list leaves no trail.
+- **What fades crosses over with what lies behind it as one picture**: of glass, the blur gets no stronger than its card. It is solid after a twentieth of a second while it still moves, and
+  gone as soon once it leaves.
+- **Alt+Tab switches as the keys are let go.** The list comes only for who holds Alt longer than 120 ms, is there within 80 ms and gone within 80, in every style. The window that is switched to is
+  simply in front, also one that was minimized.
+- A question asked in a list pushes its rows down as one with them and takes them up again. What was cleared fades out as a whole before the words that say so come.
 - A leaf that opens again begins at its top, with nothing typed and on its first page, however it was left.
 - What is on as it comes into sight is on from the first picture. Only a change that is made is shown as one.
 - An icon stays until another is there to take its place, whatever is looked up anew.

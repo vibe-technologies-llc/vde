@@ -1,4 +1,9 @@
-use std::{ops::Range, path::PathBuf, rc::Rc};
+use std::{
+    ops::Range,
+    path::PathBuf,
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 use vde_core::Picture;
 use vde_widgets::Rect;
@@ -59,6 +64,61 @@ pub struct Listed<M> {
     pub step: (f32, f32),
     pub size: (f32, f32),
     pub picks: Picks<M>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct TypedAhead {
+    letters: String,
+    last: Option<Instant>,
+}
+
+impl TypedAhead {
+    pub fn place_of<'a>(
+        &mut self,
+        (letter, now): (char, Instant),
+        stands_at: Option<usize>,
+        count: usize,
+        named: impl Fn(usize) -> Option<&'a str>,
+    ) -> Option<usize> {
+        const TOGETHER: Duration = Duration::from_millis(900);
+
+        let is_going_on = self
+            .last
+            .is_some_and(|at| now.saturating_duration_since(at) < TOGETHER);
+
+        if !is_going_on {
+            self.letters.clear();
+        }
+
+        self.last = Some(now);
+        self.letters.extend(letter.to_lowercase());
+
+        let is_one_again = {
+            let mut letters = self.letters.chars();
+
+            let first = letters.next();
+
+            letters.clone().next().is_some() && letters.all(|letter| Some(letter) == first)
+        };
+        let sought: String = if is_one_again {
+            self.letters.chars().take(1).collect()
+        } else {
+            self.letters.clone()
+        };
+        let stood = stands_at.unwrap_or_default();
+
+        let from = if is_going_on && !is_one_again {
+            stood
+        } else {
+            stood + usize::from(stands_at.is_some())
+        };
+
+        (0..count)
+            .map(|place| (from + place) % count)
+            .find(|place| {
+                named(*place).is_some_and(|name| name.to_lowercase().starts_with(&sought))
+            })
+    }
 }
 
 impl Spans {

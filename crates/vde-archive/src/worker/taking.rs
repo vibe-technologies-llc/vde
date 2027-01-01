@@ -190,6 +190,22 @@ pub fn private_folder_below(base: &Path) -> io::Result<Held> {
     Err(io::ErrorKind::AlreadyExists.into())
 }
 
+pub fn copy_out(
+    archive: PathBuf,
+    entries: Vec<PathBuf>,
+    password: Option<Secret>,
+    post: Post<Message>,
+) {
+    thread::spawn(move || {
+        let copied = unpacked_for_now(&archive, &entries, password.as_ref(), &|_| {});
+
+        post.send(match copied {
+            Ok(paths) => Message::CopiedOut(paths),
+            Err(failure) => Message::Status(failure.to_string()),
+        })
+    });
+}
+
 pub fn open_entry(archive: PathBuf, entry: PathBuf, password: Option<Secret>, post: Post<Message>) {
     thread::spawn(move || {
         let not_opened = || post.send(Message::Status(words::status_open_failed(name_of(&entry))));

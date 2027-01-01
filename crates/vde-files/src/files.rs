@@ -11,16 +11,16 @@ use std::{
 
 use vde_core::{Chord, Key, Modifiers, Picture, Size};
 use vde_dates::Dates;
-use vde_programs::{Dress, FOLDER, Mimes, Openers, is_a_program};
+use vde_programs::{Dress, FOLDER, Kinds, Mimes, Openers, is_a_program};
 use vde_shares::Meant;
 use vde_toolkit::{
-    About, App, Command, Desk, Dialog, Element, Leaf, Neighbour, OwnAsked, OwnSettings, Parcel,
-    Pick, SettingsTab, Shuffle, TabAsked, Zoom,
+    About, App, Command, Desk, Dialog, Element, Heeded, Input, Leaf, Neighbour, OwnAsked,
+    OwnSettings, Parcel, Pick, SettingsTab, Shuffle, TabAsked, Zoom,
     config::{self, Arranged, Detail, Settings, Sorted},
     sheet::Change,
     theme::Appearance,
     wayland,
-    widgets::{Icon, Pane, Question, Tab, TabId, TabSign, Tabs},
+    widgets::{Icon, Measure, Pane, Question, Rect, Tab, TabId, TabSign, Tabs},
 };
 use vde_words::common;
 use vde_work::{Bin, Echoes, Folder, Found, Orders, Sorting, Trouble, Watch, Way, Why, title_of};
@@ -67,8 +67,6 @@ pub enum Arranging {
     Column(Detail, bool),
     ColumnWide(Detail, Option<f32>),
 }
-
-pub type Kinds = LazyLock<Mimes>;
 
 #[derive(Clone, Debug)]
 pub enum Message {
@@ -156,6 +154,7 @@ pub struct Files {
     pub places: Rc<Places>,
     pub is_the_bin_full: bool,
     pub typed: Option<String>,
+    pub marked_below: Option<usize>,
     pub below: Arc<Below>,
     pub opening: Opening,
     pub doing: Doing,
@@ -221,6 +220,7 @@ impl Files {
             places: Rc::default(),
             is_the_bin_full: false,
             typed: None,
+            marked_below: None,
             below: Arc::default(),
             opening: Opening::default(),
             doing: Doing::default(),
@@ -1605,6 +1605,19 @@ impl App for Files {
 
         self.mark_the_tabs_that_are_read();
         self.glance_at_what_lies_far(desk);
+    }
+
+    fn hears(
+        &mut self,
+        input: Input<'_>,
+        _: Rect,
+        _: &Measure,
+        desk: &mut Desk<Message>,
+    ) -> Heeded {
+        match input {
+            Input::Key(event) => self.marks_what_could_be_meant(event, desk),
+            _ => Heeded::Not,
+        }
     }
 
     fn commands(&self) -> Vec<Command<Message>> {

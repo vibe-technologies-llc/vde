@@ -8,6 +8,7 @@ use std::{
     thread,
 };
 
+use vde_programs::Kinds;
 use vde_toolkit::{
     Button, Desk, Element, Leaf, Setting, Tone, Typing,
     widgets::{Icon, Question},
@@ -17,7 +18,7 @@ use vde_work::{Ask, Choosing, Chosen, Entry, Sort, Wanted, is_a_name, name_of};
 
 use crate::{
     error::Error,
-    files::{Files, Kinds, Message, told},
+    files::{Files, Message, told},
     words,
 };
 

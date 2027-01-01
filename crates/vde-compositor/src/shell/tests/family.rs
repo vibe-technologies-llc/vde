@@ -9,6 +9,7 @@ use wayland_protocols::xdg::{
         zxdg_imported_v2::{self, ZxdgImportedV2},
         zxdg_importer_v2::ZxdgImporterV2,
     },
+    shell::client::xdg_toplevel::State,
 };
 
 use super::{Desk, Heard, Typed, watcher::watching};
@@ -110,6 +111,15 @@ fn a_window_that_must_be_answered_gets_the_keys_of_its_parent() {
     desk.talk(&mut asking);
 
     assert_eq!(desk.active(&mut panel), ["Parent"]);
+
+    desk.talk(&mut program);
+
+    let (_, _, states) = program.heard.configured.last().unwrap();
+
+    assert!(
+        states.contains(&State::Activated),
+        "the window behind what must be answered looks as it did"
+    );
 
     let area = desk.areas()[0];
 

@@ -93,8 +93,6 @@ pub fn of(files: &Files) -> Element<Message> {
     let is_admin = files.admin.helper().is_some();
     let mut head = vec![toolbar(files)];
 
-    head.extend(completing::shown(files));
-
     let searched = files.shown().sought.as_ref();
 
     head.extend(
@@ -330,7 +328,7 @@ fn toolbar(files: &Files) -> Element<Message> {
     };
     let above = seen.path().parent().map(|_| Message::Up);
     let path = if let Some(typed) = &files.typed {
-        Element::Typing(Typing {
+        let field = Element::Typing(Typing {
             key: "path".to_owned(),
             text: typed.clone(),
             unless_typed: words::toolbar_type_path().to_owned(),
@@ -339,8 +337,17 @@ fn toolbar(files: &Files) -> Element<Message> {
             is_wide: true,
             selects: Some(typed.len()),
             typed: Rc::new(Message::Typed),
-            entered: Some(Message::GoToWhatIsTyped),
-        })
+            entered: Some(
+                files
+                    .path_marked()
+                    .map_or(Message::GoToWhatIsTyped, Message::Go),
+            ),
+        });
+
+        match completing::shown(files) {
+            Some(folders) => field.drops(folders),
+            None => field,
+        }
     } else if let Some(sought) = &seen.sought {
         Element::Typing(Typing {
             key: "sought".to_owned(),
@@ -481,6 +488,7 @@ fn crumbs(path: &Path, files: &Files) -> Vec<Crumb<Message>> {
             let path = files.as_the_one_bin(folder);
 
             Crumb {
+                picture: None,
                 text: drive
                     .as_ref()
                     .filter(|(at, _)| *at == folder)
@@ -1211,6 +1219,7 @@ impl Shown {
                 side: side as f32,
                 text: written,
                 tone,
+                after: None,
                 columns: self.columns_of(entry),
                 is_chosen,
                 means: None,

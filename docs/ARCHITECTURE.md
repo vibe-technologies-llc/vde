@@ -121,7 +121,9 @@ turns the picture for a screen that was turned. A screen that is off is lit all 
 
 **A dialog belongs to its window**, that of another program too, over `xdg-foreign-v2`. It opens over it, stays above it,
 goes with it when it is put away, and the panel shows one button for both. Which window is used last and which lies above
-are kept apart, so a window can be written in below its own dialog, unless the dialog has to be answered first.
+are kept apart, so a window can be written in below its own dialog, unless the dialog has to be answered first. Then
+the window behind is still told that it is active (`Desktop::looks_used`), so it does not change its colours. Dialogs and the prompts of the desktop
+come forward in the same way in every style (`Case::Question`). A floating window that changes its own size keeps its top and the middle of its width, picture by picture (`StandsAbout`).
 Every window of the toolkit has a name for that (`Post::name_of_the_window`), which it hands to the chooser of files it opens.
 
 **`vde-portal` answers what other programs ask of a desktop**: files to choose, a program to open one with, pictures of
@@ -599,7 +601,13 @@ for the same names that unpacking refuses, and names each entry as unpacking ask
 hidden name beside its goal, moved there once it is whole, and undone by the bin. What an administrator unpacks is given to whom the folder
 belongs by descriptor, each folder after all it holds, so that nothing can be swapped for a link while root still writes.
 
-**`vde-archive` opens, looks inside, unpacks and makes archives.** Opening an archive first shows a compact card of what comes out, warnings for loose files, high growth or programs, and where it goes, with one press to unpack or look inside. Looking inside streams entries on a worker thread into a virtualised tree (`Element::Many`), previews a file without unpacking the rest, opens one into a private session folder, edits writable formats with bin-backed undo, and drags entries out lazily over Wayland so nothing is unpacked until dropped. Such a drag says that its files are only made when
+**`vde-archive` opens an archive as a folder is opened, unpacks it and makes new ones.** Each tab holds one archive with its own
+listing, place, choice and work, and whatever a thread sends back carries a number that is given once in the running program, so
+that it finds its tab, or is dropped where that one has gone on. The listing streams in from a worker thread and is kept whole
+(`tree.rs`), while the rows (`Element::Many`) are those of one folder, or of all below it while something is searched for. A file is
+previewed without unpacking the rest, or opened from a private session folder. Archives that can be written are edited with
+an undo through the bin, and entries are dragged out lazily over Wayland so nothing is unpacked until dropped. Work goes on in the foot of
+its tab. The icons of kinds are drawn by `DrawnIcons` of `vde-programs`, which `vde-files` uses too. Such a drag says that its files are only made when
 asked for, so that who takes the drop waits for them longer than for files that are there. What is opened from inside loses the right
 to run, and what is started by its ending or is a binary program is not opened at all. Undo moves the changed archive to the bin
 before the former one comes back. A listing of more than two thousand entries is searched and sorted on a thread of its own, and the
@@ -1702,7 +1710,8 @@ from what the passes read: the whole blocks of four pixels the change touches, a
 else (`blurring.rs`): the rectangles of the region are laid out in rows, those that form a card with round corners, as most
 programs tell theirs, are one card with a smooth edge, and any other shape is drawn piece by piece out of one blur. How far it spreads and
 how much grain is strewn into it as it is enlarged are of the settings (`[glass]`), and hold for every program. Where it is turned off, all are told by
-`capabilities`, so that they can turn solid. While a thing fades, its blur is there sooner than the thing, so nothing sharp shines through, and
+`capabilities`, so that they can turn solid. While a thing fades, it and its blur cross over with what lies behind as one picture (`share_while_it_fades`):
+the blur is laid on only as strongly as leaves every pixel between what was there and what will be, so nothing is brighter or busier on the way than at both ends, and
 what is closed keeps it for as long as its last picture is shown. A window that is captured alone, and its small picture in the overview, are shown without it: what lies behind
 is not theirs to give away.
 
@@ -1816,6 +1825,10 @@ Its look is vibeterm's, and its parts can be taken one by one.
 - **A menu that is opened within a leaf lies on that leaf** and is drawn into its picture, so that nothing new is asked of the compositor and what it was
   opened from stays in sight. Escape or a press beside it closes the menu alone, a press beside the leaf both. One that is larger than the leaf takes its
   place instead. Letters typed into a leaf go to its search field again, whatever was pressed in it before.
+- **A leaf whose height changes glides within a popup that is as high as the higher of both** (`height_while_it_glides` of `raised.rs`). It grows before anything is
+  drawn and shrinks once its card has arrived, or after half a second where something in it never rests. The card and what lies in it are held to
+  the side by the panel (`holds_to`), so a popup that only moves takes them along. A picture is shown with the serial it was drawn for, never with
+  a later one, as the popup would be at its new place with its old picture.
 - **A leaf that stretches has its largest size while it is dragged** (`App::stretches`). The popup is asked to grow once, only the card in it follows
   the hand, held to the panel, and the popup shrinks to it when it is let go of. So the popup never moves below the pointer that pulls it.
 - **What is dragged to another width is the toolkit's until it is let go of.** The side of a `Frame` and the columns of
@@ -1828,9 +1841,12 @@ Its look is vibeterm's, and its parts can be taken one by one.
 - **Settings are a `Book`** for a program that wants no page of its own: sections and fields as data. The page, its search and
   its keyboard come from `Panel`, as does what a screen reader hears of it (`Panel::told`) and may press (`Panel::reaches`), since a panel is drawn
   past the walk that notes elements.
-- **A dialog is drawn in its window**, not as a surface of its own: `App::dialog` says what it shows, and it has a bar, holds
-  the keys and the pointer, and lets menus, popups and questions rise above it. Whatever is behind it hears nothing. Where it was moved to is kept by the
-  toolkit and not told to the program, and is forgotten with the dialog.
+- **A dialog is a window of its own** (`face/apart.rs`, `window/apart.rs`): what `App::dialog` says, About, a question (`Desk::ask`) and a leaf that is raised
+  beside nothing. The program knows nothing of it. One `Face` holds both windows, and one thread, connection and `Renderer` serve them: the window of the dialog takes the place of the wire, the stage and the
+  extent in front, so that menus, leaves, fields and clipboards work on it as on any window, and what belongs to the window lies in `Behind` until the dialog is gone. What is
+  told to the window behind is heard by turning both around (`turned_around`). Keys go to the dialog wherever the focus is, and the pointer does nothing behind it, so that it works on desktops without `xdg_dialog_v1` too. What is no window, such as the lock, draws its dialog within itself.
+- **A dialog tells its height itself.** `Dialog::tall` is 0 wherever what it holds can tell, which is the rule. What it wants is measured with each
+  drawing and bounded by what the compositor allows, and `Growth` lets the window follow by a spring while the page is laid out at its final height from the start.
 - **Tabs of programs fold** (`chrome/folded.rs` of `vde-widgets`). Where each one goes is laid out at once and clicks are read against that; `Mover` lets
   the edges follow, and `Moving::Unfolding` is a ground as wide as its tab is by now. What has to be known from one layout to the next, how
   far the bar is scrolled and which widths are kept after a close, is in `Folds`. `App::sign_of_tab` gives the picture of a file or folder.

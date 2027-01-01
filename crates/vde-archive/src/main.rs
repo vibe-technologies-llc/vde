@@ -54,32 +54,19 @@ fn done() -> Result<()> {
 }
 
 fn parse_args(args: impl Iterator<Item = std::ffi::OsString>) -> Result<Launch> {
-    let mut inside = false;
-    let mut pack = false;
-    let mut paths = Vec::new();
+    const PACK: &str = "--pack";
 
-    for arg in args {
-        if arg == "--inside" {
-            inside = true;
-        } else if arg == "--pack" {
-            pack = true;
-        } else {
-            paths.push(resolve_arg(&arg)?);
-        }
-    }
+    let (flags, paths): (Vec<_>, Vec<_>) = args.partition(|arg| arg == PACK);
+    let paths = paths
+        .iter()
+        .map(|arg| resolve_arg(arg))
+        .collect::<Result<Vec<_>>>()?;
 
-    if pack && !paths.is_empty() {
-        return Ok(Launch::Pack(paths));
-    }
-
-    if let Some(first) = paths.into_iter().next() {
-        return Ok(Launch::Open {
-            path: first,
-            inside,
-        });
-    }
-
-    Ok(Launch::Empty)
+    Ok(match paths.as_slice() {
+        [] => Launch::Empty,
+        _ if !flags.is_empty() => Launch::Pack(paths),
+        [first, ..] => Launch::Open(first.clone()),
+    })
 }
 
 fn resolve_arg(said: &OsStr) -> Result<PathBuf> {

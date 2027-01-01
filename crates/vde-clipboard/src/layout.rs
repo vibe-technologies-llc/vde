@@ -60,6 +60,7 @@ pub struct Layout {
     pub field: Option<Rect>,
     pub sweep: Option<Rect>,
     pub asked: Option<Asked>,
+    pub question: Option<Asked>,
     pub nothing: Option<Rect>,
     pub list: Option<List>,
     pub rows: Vec<Row>,
@@ -84,7 +85,7 @@ pub struct Frame {
 
 struct Placed {
     card: Rect,
-    asked: Option<Rect>,
+    asked: Rect,
     nothing: Option<Rect>,
     list: Option<List>,
     undo: Option<Rect>,
@@ -196,11 +197,11 @@ impl Frame {
             card.width - 2.0 * of(BESIDE),
             0.0,
         );
-        let asked = self.is_asked.then(|| Rect {
-            y: card.y + of(HEAD) + of(BETWEEN),
+        let asked = Rect {
+            y: card.y + above - of(BETWEEN + ASKED),
             height: of(ASKED),
             ..within
-        });
+        };
         let middle = Rect {
             y: card.y + above,
             height: room,
@@ -335,6 +336,7 @@ impl History {
             field: None,
             sweep: None,
             asked: None,
+            question: None,
             nothing: None,
             list: None,
             rows: Vec::new(),
@@ -360,7 +362,10 @@ impl History {
         laid.note = placed.note;
         self.lay_the_head(&mut laid, measure);
 
-        laid.asked = placed.asked.map(|rect| asked_in(rect, measure));
+        let question = asked_in(placed.asked, measure);
+
+        laid.asked = self.asking.is_some().then_some(question);
+        laid.question = Some(question);
         laid.undo = placed.undo.map(|strip| {
             let wide = of(9.0 + 13.0 + 6.0 + 6.0 + 9.0 + 8.0)
                 + measure.width_in(Size::Small, common::undo()).ceil()

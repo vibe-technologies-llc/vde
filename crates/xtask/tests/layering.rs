@@ -303,6 +303,7 @@ const ALLOWED: Allowed<'static> = &[
         &[
             "vde-apart",
             "vde-core",
+            "vde-dates",
             "vde-packing",
             "vde-picture",
             "vde-programs",

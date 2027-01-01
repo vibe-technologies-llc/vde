@@ -78,6 +78,8 @@ impl<M: Clone> Pen<'_, '_, M> {
     }
 
     pub(super) fn draw_line(&mut self, line: &Line<M>, rect: Rect, who: u64) {
+        const BEFORE_THE_SIGN: f32 = 10.0;
+
         let deed = self.deed_of(line.means.as_ref(), line.menu.as_ref());
         let aside = self.on.of(ASIDE);
 
@@ -151,7 +153,24 @@ impl<M: Clone> Pen<'_, '_, M> {
         let name = self.name_of_a_line(line, rect);
         let ink = mixed(behind, self.colour_of(line.tone), strength);
 
-        let written = self.on.left(name, &line.text, Ink::of(ink, behind));
+        let room = match line.after {
+            Some(_) => Rect {
+                width: (name.width - self.on.of(ICON + BEFORE_THE_SIGN)).max(0.0),
+                ..name
+            },
+            None => name,
+        };
+        let written = self.on.left(room, &line.text, Ink::of(ink, behind));
+
+        if let Some(icon) = line.after {
+            let at = Rect {
+                x: (name.x + written + self.on.of(BEFORE_THE_SIGN)).round(),
+                width: self.on.of(ICON),
+                ..rect
+            };
+
+            self.on.icon_within(at, 13.0, icon, wear.faint, behind);
+        }
 
         if !self.is_in_a_table {
             self.ring(who, rect);
@@ -217,15 +236,17 @@ impl<M: Clone> Pen<'_, '_, M> {
         let radius = self.on.of(RADIUS);
         let thin = self.on.thin();
 
-        self.on.fill(
-            Rect {
-                y: rect.bottom() + self.on.of(BETWEEN_THE_LINE),
-                height: thin,
-                ..rect
-            },
-            wear.line,
-            0.0,
-        );
+        if !self.is_bare {
+            self.on.fill(
+                Rect {
+                    y: rect.bottom() + self.on.of(BETWEEN_THE_LINE),
+                    height: thin,
+                    ..rect
+                },
+                wear.line,
+                0.0,
+            );
+        }
 
         let Some((first, others)) = heads.split_first() else {
             return;

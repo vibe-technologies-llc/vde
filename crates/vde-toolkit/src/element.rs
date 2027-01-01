@@ -199,6 +199,7 @@ pub struct Line<M> {
     pub side: f32,
     pub text: String,
     pub tone: Tone,
+    pub after: Option<Icon>,
     pub columns: Vec<Column>,
     pub is_chosen: bool,
     pub means: Option<M>,
@@ -218,9 +219,26 @@ pub struct Head<M> {
 
 #[derive(Clone)]
 pub struct Crumb<M> {
+    pub picture: Option<Picture>,
     pub text: String,
     pub means: M,
     pub menu: Option<Menus<M>>,
+}
+
+#[derive(Clone)]
+pub struct Tool<M> {
+    pub icon: Icon,
+    pub text: String,
+    pub told: String,
+    pub means: Option<M>,
+    pub menu: Option<Menus<M>>,
+}
+
+#[derive(Clone)]
+pub struct Tools<M> {
+    pub main: Option<Tool<M>>,
+    pub groups: Vec<Vec<Tool<M>>>,
+    pub at_the_end: Vec<Tool<M>>,
 }
 
 #[derive(Clone, Debug)]
@@ -278,6 +296,34 @@ pub struct Sign<M> {
     pub means: Option<M>,
     pub menu: Option<Menus<M>>,
     pub wheeled: Option<Turned<M, i32>>,
+}
+
+impl<M> Tool<M> {
+    pub fn of(icon: Icon, text: impl Into<String>, means: Option<M>) -> Self {
+        Self {
+            icon,
+            text: text.into(),
+            told: String::new(),
+            means,
+            menu: None,
+        }
+    }
+
+    #[must_use]
+    pub fn told(self, told: impl Into<String>) -> Self {
+        Self {
+            told: told.into(),
+            ..self
+        }
+    }
+
+    #[must_use]
+    pub fn opening(self, menu: Menus<M>) -> Self {
+        Self {
+            menu: Some(menu),
+            ..self
+        }
+    }
 }
 
 impl<M> Offers<M> {
@@ -487,6 +533,7 @@ pub enum Ground {
     Card,
     Well,
     Strip,
+    Foot,
     Warning,
     Button,
     Ruled(Ruled),
@@ -832,6 +879,7 @@ pub enum Element<M> {
     Line(Line<M>),
     Heads(Vec<Head<M>>),
     Crumbs(Vec<Crumb<M>>, Option<M>),
+    Tools(Box<Tools<M>>),
     Scrolled(String, Box<Self>),
     Low(f32, String, Box<Self>),
     Sideways(String, Box<Self>),
@@ -899,6 +947,7 @@ pub enum Element<M> {
     Steered(Steered<M>, Box<Self>),
     Shuffled(String, Turned<M, Shuffle>, Box<Self>),
     Afloat(Box<Self>, Vec<Afloat<M>>),
+    Dropping(Box<Self>, Box<Self>),
     Lettered(Lettered<M>, Box<Self>),
     Editor(Editor<M>),
     Grid(Box<Grid<M>>),
@@ -988,6 +1037,10 @@ impl<M> fmt::Debug for Element<M> {
             Self::Crumbs(crumbs, _) => formatter
                 .debug_tuple("Crumbs")
                 .field(&crumbs.len())
+                .finish(),
+            Self::Tools(tools) => formatter
+                .debug_list()
+                .entries(tools.groups.iter().flatten().map(|tool| &tool.text))
                 .finish(),
             Self::Many(many) => formatter.debug_tuple("Many").field(&many.count).finish(),
             Self::Scrolled(key, inner) => formatter
@@ -1102,6 +1155,11 @@ impl<M> fmt::Debug for Element<M> {
                 .field(&lettered.key)
                 .field(inner)
                 .finish(),
+            Self::Dropping(inner, below) => formatter
+                .debug_tuple("Dropping")
+                .field(inner)
+                .field(below)
+                .finish(),
             Self::Afloat(below, afloat) => formatter
                 .debug_tuple("Afloat")
                 .field(below)
@@ -1134,7 +1192,10 @@ impl<M> fmt::Debug for Element<M> {
                 .finish(),
             Self::Editor(editor) => named("Editor", &editor.key),
             Self::Grid(grid) => named("Grid", &grid.key),
-            Self::Quick(quick) => named("Quick", quick.name()),
+            Self::Quick(quick) => match quick.page() {
+                Some(page) => formatter.debug_tuple("Arriving").field(page).finish(),
+                None => named("Quick", quick.name()),
+            },
             Self::Dock(dock) => formatter
                 .debug_tuple("Dock")
                 .field(&dock.parts.len())
@@ -1252,6 +1313,10 @@ impl<M> Element<M> {
     }
 
     #[must_use]
+    pub fn drops(self, below: Self) -> Self {
+        Self::Dropping(Box::new(self), Box::new(below))
+    }
+
     pub fn under(self, afloat: Vec<Afloat<M>>) -> Self {
         Self::Afloat(Box::new(self), afloat)
     }
@@ -1348,7 +1413,7 @@ impl<M> Element<M> {
         Self::Branch(Box::new(branch), Box::new(row))
     }
 
-    fn blank(wide: f32, tall: f32) -> Self {
+    pub fn blank(wide: f32, tall: f32) -> Self {
         Self::Drawn(Drawn {
             wide: Some(wide),
             tall,
@@ -1558,6 +1623,10 @@ impl<M> Element<M> {
         Self::Several(Way::Beside, all)
     }
 
+    pub const fn joined(all: Vec<Self>) -> Self {
+        Self::Several(Way::Joined, all)
+    }
+
     pub const fn close(all: Vec<Self>) -> Self {
         Self::Several(Way::Close, all)
     }
@@ -1680,6 +1749,7 @@ impl<M> Element<M> {
             | Self::Keeps(_, inner)
             | Self::OpensWhenHeld(_, inner)
             | Self::Afloat(inner, _)
+            | Self::Dropping(inner, _)
             | Self::Lettered(_, inner)
             | Self::Zooms(_, inner)
             | Self::Dimmed(inner)
@@ -1775,6 +1845,11 @@ impl<M> Element<M> {
                 .iter()
                 .filter_map(|one| one.foot.as_ref())
                 .for_each(|element| element.each_part(done)),
+
+            Self::Dropping(inner, below) => {
+                inner.each_part(done);
+                below.each_part(done);
+            }
 
             Self::Afloat(below, afloat) => {
                 below.each_part(done);

@@ -1,6 +1,6 @@
 use std::{env, path::PathBuf, sync::Arc};
 
-use vde_programs::Openers;
+use vde_programs::{Kinds, Openers};
 use vde_toolkit::{
     Desk, Parcel, config,
     widgets::{Tab, TabId, Tabs},
@@ -9,7 +9,7 @@ use vde_work::Orders;
 
 use crate::{
     beside::Beside,
-    files::{Files, Kinds, Message, tab_of},
+    files::{Files, Message, tab_of},
     finding::Scope,
     seen::Seen,
 };

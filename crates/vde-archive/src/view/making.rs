@@ -9,21 +9,17 @@ use vde_toolkit::{
 use vde_words::{common, sized};
 use vde_work::name_of;
 
-use super::{CARD_PAD, NEW_NAME_KEY, NEW_PASSWORD_KEY, archive_badge, card::empty_view};
+use super::{NEW_NAME_KEY, NEW_PASSWORD_KEY, picture_of};
 use crate::{
     app::{ArchiveApp, Message, NewArchiveState, can_be_a_name},
     words,
 };
 
-pub(super) fn new_archive_view(app: &ArchiveApp) -> Element<Message> {
-    let Some(state) = &app.new_archive else {
-        return empty_view();
-    };
-
-    new_archive_form(app, state)
-}
-
 pub(super) fn new_archive_form(app: &ArchiveApp, state: &NewArchiveState) -> Element<Message> {
+    const WIDE: f32 = 460.0;
+    const AROUND: f32 = 16.0;
+    const SIDE: u32 = 48;
+
     let first_name = state
         .sources
         .first()
@@ -39,7 +35,7 @@ pub(super) fn new_archive_form(app: &ArchiveApp, state: &NewArchiveState) -> Ele
         )
     };
     let header = Element::row(vec![
-        archive_badge(app, 48.0),
+        picture_of(app, "application/zip", SIDE),
         Element::close(vec![
             Element::heading(words::new_archive()),
             Element::Text(Text {
@@ -149,7 +145,7 @@ pub(super) fn new_archive_form(app: &ArchiveApp, state: &NewArchiveState) -> Ele
                 key: NEW_PASSWORD_KEY.to_owned(),
                 text: state.password.clone(),
                 unless_typed: common::none().to_owned(),
-                icon: None,
+                icon: Some(Icon::Lock),
                 takes_the_keys: false,
                 is_wide: true,
                 is_hidden: !state.show_password,
@@ -173,10 +169,9 @@ pub(super) fn new_archive_form(app: &ArchiveApp, state: &NewArchiveState) -> Ele
         }),
     ]));
 
-    Element::scrolled(
-        "archive-new",
-        Element::around(CARD_PAD, CARD_PAD, Element::column(form)),
-    )
+    let form = Element::around(AROUND, AROUND, Element::column(form));
+
+    Element::scrolled("archive-new", Element::page_as_wide_as(WIDE, form))
 }
 
 pub(super) fn form_row(label: &str, control: Element<Message>) -> Element<Message> {

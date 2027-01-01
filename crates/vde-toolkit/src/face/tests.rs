@@ -36,6 +36,7 @@ use crate::{
     touch::{Finger, Touch},
 };
 
+mod apart;
 mod dialogs;
 mod months;
 mod pads;
@@ -2353,6 +2354,7 @@ impl App for Rack {
                         side: 20.0,
                         text: at.to_string(),
                         tone: Tone::Plain,
+                        after: None,
                         columns: Vec::new(),
                         is_chosen: false,
                         means: None,
@@ -3892,6 +3894,7 @@ impl App for Table {
                     side,
                     text: format!("n{at}"),
                     tone: Tone::Plain,
+                    after: None,
                     columns: vec![Column {
                         text: "1 kB".to_owned(),
                         wide: 100.0,
@@ -5966,7 +5969,7 @@ fn card_of(face: &Face<Larder>) -> Rect {
     face.risen
         .iter()
         .find_map(|shape| match shape {
-            Shape::Fill { rect, .. } => Some(*rect),
+            Shape::Fill { rect, .. } | Shape::Moving(Moving::Card { rect, .. }) => Some(*rect),
             _ => None,
         })
         .unwrap()

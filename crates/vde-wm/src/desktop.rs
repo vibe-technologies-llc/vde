@@ -480,6 +480,12 @@ impl Desktop {
         }
     }
 
+    pub fn looks_used(&self, id: WindowId) -> bool {
+        self.focused().is_some_and(|focused| {
+            focused.id == id || focused.is_modal && self.elders(focused.id).any(|elder| elder == id)
+        })
+    }
+
     pub fn head_of(&self, id: WindowId) -> WindowId {
         self.elders(id).last().unwrap_or(id)
     }

@@ -1,6 +1,6 @@
 use vde_core::Edge;
 use vde_toolkit::{
-    Area, Element, Leaf, Setting, Tone,
+    Area, Element, Leaf, Quick, Setting, Tone,
     config::{
         Buttons, Glass, Hiding, Hours, OwnSign, Page, Panel as Taskbar, Part, Settings, Shows,
         StartLists,
@@ -71,7 +71,12 @@ impl Panel {
         let view = Element::column(vec![
             Element::heading(words::customise_the_taskbar()),
             Element::row(tabs),
-            Element::no_taller_than(OF_A_PAGE, shown.key(), page),
+            Quick::Arriving(
+                shown.key(),
+                shown as usize,
+                Element::no_taller_than(OF_A_PAGE, shown.key(), page),
+            )
+            .into(),
             Element::answers(vec![
                 Element::button(words::as_at_first(), Message::Parts(Asked::AsAtFirst)),
                 Element::main_button(words::done(), Message::Parts(Asked::Done)),

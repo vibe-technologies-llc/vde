@@ -107,6 +107,8 @@ fn place(sign: Icon, name: String, size: Option<String>, is_chosen: bool, means:
 }
 
 pub fn unreadable_dialog(app: &SpaceApp) -> Dialog<Message> {
+    const TALLEST_LIST: f32 = 200.0;
+
     let paths: Vec<View> = app
         .snapshot
         .unreadable
@@ -136,7 +138,11 @@ pub fn unreadable_dialog(app: &SpaceApp) -> Dialog<Message> {
         faint(words::unreadable_folders(
             app.snapshot.unreadable.count as u64,
         )),
-        Element::scrolled("unreadable-list", Element::Several(Way::Close, paths)),
+        Element::no_taller_than(
+            TALLEST_LIST,
+            "unreadable-list",
+            Element::Several(Way::Close, paths),
+        ),
         Element::answers(vec![button(
             common::close(),
             None,
@@ -149,7 +155,7 @@ pub fn unreadable_dialog(app: &SpaceApp) -> Dialog<Message> {
         icon: Icon::Warning,
         view: body,
         wide: 440.0,
-        tall: 320.0,
+        tall: 0.0,
         closed: Message::ToggleUnreadable(false),
     }
 }

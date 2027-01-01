@@ -1146,6 +1146,68 @@ fn a_leaf_opens(style: Movement) -> (Desk, Rect, (Program, parts::Part, Menu)) {
 }
 
 #[test]
+fn a_window_that_is_switched_to_is_there_at_once_in_every_style() {
+    for style in [
+        Movement::Flow,
+        Movement::Hinge,
+        Movement::Depth,
+        Movement::Calm,
+        Movement::Custom,
+    ] {
+        let mut desk = Desk::moving_as(style);
+
+        let mut program = desk.enter();
+
+        let first = program.opened(&mut desk, 400, 300);
+        let _second = program.opened(&mut desk, 300, 200);
+
+        desk.at(Duration::ZERO);
+        desk.at(AT_REST);
+        first.toplevel.set_minimized();
+        desk.talk(&mut program);
+        desk.at(AT_REST);
+        desk.at(AT_REST * 2);
+        desk.shell.switch_windows(false);
+        desk.shell.stop_switching(true);
+        desk.at(AT_REST * 2);
+
+        assert_eq!(desk.pictures().len(), 2, "{style:?}");
+        assert!(desk.opacities().iter().all(|opacity| *opacity == 1.0));
+        assert_eq!(desk.pictures(), desk.areas(), "{style:?}");
+    }
+}
+
+#[test]
+fn what_is_closed_is_gone_within_a_tenth_of_a_second_in_every_style() {
+    for style in [
+        Movement::Flow,
+        Movement::Hinge,
+        Movement::Depth,
+        Movement::Calm,
+    ] {
+        let (mut desk, _, (mut shell, _part, menu)) = a_leaf_opens(style);
+
+        desk.at(AT_REST * 2);
+
+        let at_rest = desk.pictures().len();
+
+        menu.popup.destroy();
+        menu.shell.destroy();
+        desk.talk(&mut shell);
+        desk.at(AT_REST * 2);
+        desk.at(AT_REST * 2 + Duration::from_millis(125));
+
+        let is_seen = desk.pictures().len() == at_rest
+            && desk
+                .opacities()
+                .last()
+                .is_some_and(|opacity| *opacity > 0.0);
+
+        assert!(!is_seen, "{style:?} {:?}", desk.opacities());
+    }
+}
+
+#[test]
 fn a_hinged_leaf_slides_out_from_behind_the_panel_and_never_over_it() {
     let (mut desk, rests, _shell) = a_leaf_opens(Movement::Hinge);
 
@@ -1325,4 +1387,130 @@ fn in_every_style_a_notice_comes_and_goes_on_its_own_screen_alone() {
         desk.talk(&mut other);
         stays_there(&mut desk, AT_REST);
     }
+}
+
+#[test]
+fn nothing_behind_a_question_or_a_dialog_moves_or_fades() {
+    for style in STYLES {
+        let mut desk = Desk::moving_as(style);
+
+        let mut program = desk.enter();
+        let mut shell = desk.let_in(parts::PART);
+
+        let pane = program.opened(&mut desk, 400, 300);
+
+        desk.at(Duration::ZERO);
+        desk.at(AT_REST);
+
+        let behind = desk.pictures()[0];
+        let overlay = shell.shown_part(&mut desk, parts::overlay);
+        let dialog = program.pane();
+
+        dialog.toplevel.set_parent(Some(&pane.toplevel));
+        desk.talk(&mut program);
+        program.show(&dialog, 200, 100);
+        desk.talk(&mut program);
+        desk.at(AT_REST);
+
+        for step in 1..20 {
+            desk.at(AT_REST + Duration::from_millis(8) * step);
+
+            assert_eq!(desk.pictures()[0], behind, "{style:?}");
+            assert_eq!(desk.opacities()[0], 1.0, "{style:?}");
+
+            if step == 1 {
+                assert!(
+                    desk.opacities()[1..].iter().all(|seen| *seen < 1.0),
+                    "{style:?}"
+                );
+            }
+        }
+
+        overlay.raw.destroy();
+        dialog.toplevel.destroy();
+        desk.talk(&mut shell);
+        desk.talk(&mut program);
+        desk.at(AT_REST * 2);
+        desk.at(AT_REST * 2 + HALF_WAY);
+
+        assert_eq!(desk.pictures()[0], behind, "{style:?}");
+        assert_eq!(desk.opacities()[0], 1.0, "{style:?}");
+    }
+}
+
+#[test]
+fn a_dialog_comes_forward_within_170_milliseconds_and_goes_within_120() {
+    let mut desk = Desk::moving();
+
+    let mut program = desk.enter();
+
+    let pane = program.opened(&mut desk, 600, 500);
+    let dialog = program.pane();
+
+    dialog.toplevel.set_parent(Some(&pane.toplevel));
+    desk.talk(&mut program);
+    desk.at(Duration::ZERO);
+    desk.at(AT_REST);
+    program.show(&dialog, 400, 300);
+    desk.talk(&mut program);
+    desk.at(AT_REST);
+
+    let area = desk.areas()[1];
+
+    desk.at(AT_REST + Duration::from_millis(20));
+
+    let coming = desk.pictures()[1];
+
+    assert!(coming.size.width < area.size.width && coming.size.width > area.size.width * 9 / 10);
+
+    desk.at(AT_REST + Duration::from_millis(171));
+
+    assert_eq!(desk.pictures()[1], area);
+
+    dialog.toplevel.destroy();
+    desk.talk(&mut program);
+    desk.at(AT_REST * 2);
+    desk.at(AT_REST * 2 + Duration::from_millis(60));
+
+    assert_eq!(desk.pictures().len(), 2);
+
+    desk.at(AT_REST * 2 + Duration::from_millis(121));
+
+    assert_eq!(desk.pictures().len(), 1);
+}
+
+#[test]
+fn a_window_that_changes_its_own_size_goes_with_each_picture_and_keeps_its_top() {
+    let mut desk = Desk::moving();
+
+    let mut program = desk.enter();
+
+    let pane = program.opened(&mut desk, 400, 300);
+
+    desk.at(Duration::ZERO);
+    desk.at(AT_REST);
+
+    let at_first = desk.areas()[0];
+    let middle = 2 * at_first.origin.x + at_first.size.width;
+
+    for height in (301..=420)
+        .step_by(7)
+        .chain((290..420).rev().step_by(9))
+        .chain([300])
+    {
+        let width = height + 100;
+
+        program.show(&pane, width, height);
+        desk.talk(&mut program);
+        desk.at(AT_REST);
+
+        let now = desk.areas()[0];
+
+        assert_eq!(desk.pictures(), [now]);
+        assert_eq!(now.size, Size { width, height });
+        assert_eq!(now.origin.y, at_first.origin.y);
+        assert!((0..=1).contains(&(middle - 2 * now.origin.x - width)));
+    }
+
+    assert_eq!(desk.areas(), [at_first]);
 }

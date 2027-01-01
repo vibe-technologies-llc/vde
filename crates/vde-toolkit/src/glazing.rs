@@ -1,3 +1,4 @@
+use vde_config::{BEHIND_A_PANE, hidden_by_a_pane, light_of};
 use vde_core::Rgb;
 use vde_widgets::{Rect, Shape, Tint};
 
@@ -220,29 +221,21 @@ fn under(grounds: &[Ground], rect: Rect) -> Option<&Ground> {
 }
 
 fn pane_of(colour: Rgb, seen_through: f32) -> (Tint, [f32; 3]) {
-    const MIDDLE: f32 = 0.5;
     const LEAST: f32 = 0.05;
     const OF_A_BRIGHT_ONE: f32 = 0.6;
 
     let plain = channels(colour);
     let brightness = 0.2126 * plain[0] + 0.7152 * plain[1] + 0.0722 * plain[2];
-    let behind = light_of(MIDDLE);
-    let ground = light_of(brightness);
-    let share = if brightness > MIDDLE {
+    let behind = light_of(BEHIND_A_PANE);
+    let share = if brightness > BEHIND_A_PANE {
         seen_through * OF_A_BRIGHT_ONE
     } else {
         seen_through
     };
 
-    let wanted = light_of(brightness + (MIDDLE - brightness) * share);
-
-    let opacity = if (behind - ground).abs() < f32::EPSILON {
-        1.0 - share
-    } else {
-        1.0 - (wanted - ground) / (behind - ground)
-    };
-
+    let opacity = hidden_by_a_pane(brightness, share);
     let own = opacity.clamp(LEAST, 1.0);
+
     let light = plain.map(|channel| light_of(channel) * opacity / own);
 
     (
@@ -262,14 +255,6 @@ fn of_channels(shown: [f32; 3]) -> Rgb {
     let [red, green, blue] = shown.map(|channel| (channel.clamp(0.0, 1.0) * 255.0).round() as u8);
 
     Rgb::new(red, green, blue)
-}
-
-fn light_of(shown: f32) -> f32 {
-    if shown <= 0.040_45 {
-        shown / 12.92
-    } else {
-        ((shown + 0.055) / 1.055).powf(2.4)
-    }
 }
 
 fn shown_of(light: f32) -> f32 {

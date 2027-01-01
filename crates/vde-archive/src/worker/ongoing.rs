@@ -211,8 +211,8 @@ pub(super) fn notify_behind(outcome: &WorkOutcome, archive: &Path) {
 
     let tidings = match outcome {
         WorkOutcome::Unpacked { into, files, .. } => told(
-            words::unpacked_title().to_owned(),
-            words::unpacked_summary(*files, name_of(into), name_of(archive)),
+            words::unpacked_to(name_of(into)),
+            words::unpacked_summary(*files, name_of(archive)),
         ),
 
         WorkOutcome::Packed {

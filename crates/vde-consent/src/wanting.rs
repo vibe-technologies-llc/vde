@@ -2,8 +2,7 @@ use vde_core::{Chord, Key, Modifiers};
 use vde_toolkit::{
     App, Choice, Command, Desk, Element, Place, Plea, Tone,
     config::{Power, Settings},
-    darkened,
-    widgets::{Icon, Rect, Sketch},
+    widgets::Icon,
 };
 use vde_words::common;
 use vde_work::{Lasting, WantsPowers};
@@ -106,10 +105,6 @@ impl App for Wanting {
         let programs = vec![self.wants.program.clone()];
 
         looked_up(programs, settings, desk.post(), Message::Known);
-    }
-
-    fn draw_what_is_behind(&self, whole: Rect, on: &mut Sketch<'_>) {
-        darkened(whole, on);
     }
 
     fn view(&self) -> Element<Message> {

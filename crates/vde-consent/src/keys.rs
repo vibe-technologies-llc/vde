@@ -4,8 +4,7 @@ use vde_core::{Chord, Key, Modifiers};
 use vde_toolkit::{
     App, Command, Desk, Element, Place, Plea, Setting, Tone,
     config::{Bindings, Settings},
-    darkened,
-    widgets::{Icon, Rect, Sketch, keys_in_words},
+    widgets::{Icon, keys_in_words},
 };
 use vde_words::common;
 use vde_work::{GivenKeys, WantsKeys};
@@ -109,10 +108,6 @@ impl App for Giving {
 
     fn is_worked_by_screen_readers(&self) -> bool {
         false
-    }
-
-    fn draw_what_is_behind(&self, whole: Rect, on: &mut Sketch<'_>) {
-        darkened(whole, on);
     }
 
     fn settled(&mut self, settings: &Settings, _: &mut Desk<Message>) {

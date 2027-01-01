@@ -22,7 +22,7 @@ fn ground_of(ground: Ground, wear: &Wear, behind: Rgb) -> Rgb {
             }
         }
 
-        Ground::Bar => wear.bar,
+        Ground::Bar | Ground::Foot => wear.bar,
         Ground::Card | Ground::Strip => wear.raised,
         Ground::Well => wear.ground,
         Ground::Warning => mixed(wear.ground, wear.warning, 0.13),
@@ -61,7 +61,7 @@ impl<M: Clone> Pen<'_, '_, M> {
         let can_be_pressed = area.means.is_some() || area.menu.is_some();
         let radius = self.on.of(match area.ground {
             Ground::Clear => RADIUS + 1.0,
-            Ground::Bar | Ground::Ruled(_) => 0.0,
+            Ground::Bar | Ground::Foot | Ground::Ruled(_) => 0.0,
             Ground::Card | Ground::Strip => CARD,
             Ground::Well | Ground::Warning => WELL,
             Ground::Button => BUTTON,
@@ -127,6 +127,15 @@ impl<M: Clone> Pen<'_, '_, M> {
             };
 
             self.on.fill(edge, line, 0.0);
+        }
+
+        if area.ground == Ground::Foot {
+            let edge = Rect {
+                height: self.on.thin(),
+                ..rect
+            };
+
+            self.on.fill(edge, wear.line, 0.0);
         }
 
         self.note_the_area(who, &area.key, rect);

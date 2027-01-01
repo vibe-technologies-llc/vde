@@ -1,128 +1,222 @@
-mod card;
 mod dialogs;
-mod facts;
-mod inside;
+mod foot;
+mod listing;
+mod locked;
 mod making;
-mod outcome;
+mod menus;
+mod nothing;
 mod preview;
+mod tools;
 
-use std::rc::Rc;
+use std::path::PathBuf;
 
-use vde_core::Rgb;
+use jiff::{Timestamp, ZonedDateTime};
+use vde_dates::Dates;
 use vde_toolkit::{
-    Drawn, Element, Mark, Text, Tone,
-    widgets::{Icon, Rect, Size},
+    Area, Crumb, Element, Ground, Sign, Text, Tone, Typing, Wide,
+    widgets::{Icon, Size},
 };
+use vde_work::name_of;
 
-pub use self::dialogs::{close_while_working_dialog, new_folder_dialog, rename_dialog};
-use self::{
-    card::{card_view, empty_view},
-    inside::inside_view,
-    making::new_archive_view,
-    outcome::{done_view, fault_view, tested_view, working_view},
+pub use self::dialogs::dialog;
+use crate::{
+    app::{Archive, ArchiveApp, FaultKind, Message},
+    words,
 };
-use crate::app::{ArchiveApp, Message, Stage};
 
 pub const SEARCH_KEY: &str = "archive-search";
 pub const PASSWORD_KEY: &str = "archive-password";
 pub const NEW_NAME_KEY: &str = "archive-new-name";
 pub const NEW_PASSWORD_KEY: &str = "archive-new-password";
 pub const DIALOG_FIELD_KEY: &str = "archive-dialog-field";
-const CARD_PAD: f32 = 16.0;
+pub const SIDE_OF_AN_ICON: u32 = 20;
 
 pub fn page(app: &ArchiveApp) -> Element<Message> {
-    let inner = match app.stage {
-        Stage::Empty => empty_view(),
-        Stage::Card => card_view(app),
-        Stage::Inside => inside_view(app),
-        Stage::NewArchive => new_archive_view(app),
-        Stage::Working => working_view(app),
-        Stage::Done => done_view(app),
-        Stage::Tested => tested_view(app),
-        Stage::Fault => fault_view(app),
-    };
-
-    Element::turning(app.stage_key(), app.turn_from, inner)
-}
-
-fn archive_header(app: &ArchiveApp, facts: &str, side: f32) -> Element<Message> {
-    let icon = archive_badge(app, side);
-    let name = Element::Text(Text {
-        text: app.archive_stem(),
-        size: Size::Plain,
-        tone: Tone::Plain,
-        is_bold: true,
-    });
-    let details = Element::Text(Text {
-        text: facts.to_owned(),
-        size: Size::Small,
-        tone: Tone::Faint,
-        is_bold: false,
-    });
-
-    Element::row(vec![icon, Element::close(vec![name, details])])
-}
-
-fn archive_badge(app: &ArchiveApp, side: f32) -> Element<Message> {
-    let picture = if side >= 40.0 {
-        app.icons.archive_large.as_ref()
-    } else {
-        app.icons.archive_small.as_ref()
-    };
-
-    if let Some(picture) = picture {
-        return Element::Picture(picture.clone(), side);
+    if let Some(state) = &app.new_archive {
+        return making::new_archive_form(app, state);
     }
 
-    let kind = app.kind;
-    let is_locked = app.locked.is_some();
+    let archive = app.shown();
 
-    Element::Drawn(Drawn {
-        wide: Some(side),
-        tall: side,
-        draw: Rc::new(move |rect, sketch| {
-            let corner = sketch.of(if side >= 40.0 { 6.0 } else { 5.0 });
-            let body = if matches!(kind, Some(vde_packing::Kind::SevenZip)) || is_locked {
-                Rgb::new(72, 134, 210)
-            } else if matches!(kind, None | Some(vde_packing::Kind::Zip)) {
-                Rgb::new(238, 202, 74)
-            } else {
-                Rgb::new(224, 158, 66)
-            };
-            let track = Rgb::new(255, 255, 255);
+    if archive.is_empty() {
+        nothing::view(app, archive)
+    } else if archive.hides_its_names() {
+        locked::whole_page(app, archive)
+    } else if archive.fault.is_some() && archive.tree.nodes.is_empty() {
+        nothing::could_be_read(app, archive)
+    } else {
+        listing::view(app, archive)
+    }
+}
 
-            sketch.fill(rect, body, corner);
+pub fn when(second: i64, now: &ZonedDateTime, dates: &Dates) -> String {
+    let Ok(then) = Timestamp::from_second(second) else {
+        return String::new();
+    };
+    let then = then.to_zoned_datetime(now.time_zone().clone());
+    let (day, time) = (then.date(), dates.time(then.time()));
 
-            let zip_w = sketch.of((side * 0.11).max(3.0));
-            let zip_x = rect.x + (rect.width - zip_w) * 0.5;
-            let zip_h = rect.height * 0.48;
+    if day == now.date() {
+        words::today_at(time)
+    } else if Some(day) == now.date().yesterday().ok() {
+        words::yesterday_at(time)
+    } else {
+        words::date_at(dates.date_in_short(day), time)
+    }
+}
 
-            sketch.faded(Rect::new(zip_x, rect.y, zip_w, zip_h), track, 0.78, 1.0);
+pub fn told_of(fault: &FaultKind) -> (String, String) {
+    let (title, about) = match fault {
+        FaultKind::Damaged => (words::damaged_title(), words::damaged_about()),
+        FaultKind::UnsafeNames => (words::unsafe_title(), words::unsafe_about()),
+        FaultKind::Rar => (words::rar_title(), words::rar_about()),
+        FaultKind::NotAnArchive => (words::not_archive_title(), words::not_archive_about()),
 
-            let pull_w = sketch.of((side * 0.17).max(4.0));
-            let pull_h = sketch.of((side * 0.17).max(4.0));
-            let pull_x = rect.x + (rect.width - pull_w) * 0.5;
-            let pull_y = rect.y + zip_h - pull_h * 0.25;
+        FaultKind::UnknownMethod => (words::unknown_method_title(), words::unknown_method_about()),
 
-            sketch.faded(
-                Rect::new(pull_x, pull_y, pull_w, pull_h),
-                track,
-                0.92,
-                sketch.of(2.0),
-            );
-        }),
+        FaultKind::NoRoom { needed, free } => {
+            let about = words::no_room_about(vde_words::sized(*free), vde_words::sized(*needed));
+
+            return (words::no_room_title().to_owned(), about);
+        }
+
+        FaultKind::Other(failure) => {
+            return (words::failed_title().to_owned(), failure.to_string());
+        }
+    };
+
+    (title.to_owned(), about.to_owned())
+}
+
+fn nav(app: &ArchiveApp, archive: &Archive) -> Element<Message> {
+    const SIDE: u32 = 16;
+    const AROUND: (f32, f32) = (10.0, 8.0);
+    const BETWEEN: f32 = 4.0;
+    const AROUND_THE_PATH: f32 = 12.0;
+    const SEARCH: f32 = 210.0;
+
+    let step = |icon, means: Message, can_go: bool, told: &str| {
+        Element::icon(icon, can_go.then_some(means)).told(told)
+    };
+    let root = Crumb {
+        picture: app.icon_of_the(archive, SIDE),
+        text: archive.title(),
+        means: Message::Go(PathBuf::new()),
+        menu: None,
+    };
+    let folders = archive
+        .folder
+        .ancestors()
+        .filter(|folder| !folder.as_os_str().is_empty());
+
+    let mut crumbs: Vec<Crumb<Message>> = folders
+        .map(|folder| Crumb {
+            picture: None,
+            text: name_of(folder),
+            means: Message::Go(folder.to_path_buf()),
+            menu: None,
+        })
+        .chain([root])
+        .collect();
+
+    crumbs.reverse();
+
+    let search = Element::Typing(Typing {
+        key: SEARCH_KEY.to_owned(),
+        text: archive.search.clone(),
+        unless_typed: words::search_placeholder().to_owned(),
+        icon: Some(Icon::Search),
+        takes_the_keys: false,
+        is_wide: true,
+        selects: None,
+        typed: std::rc::Rc::new(Message::SearchTyped),
+        entered: (!archive.tree.shown.is_empty())
+            .then_some(Message::Picked(vde_toolkit::Pick::Open(0))),
+    });
+    let row = vec![
+        step(
+            Icon::Back,
+            Message::GoBack,
+            !archive.before.is_empty(),
+            words::go_back(),
+        ),
+        room(BETWEEN),
+        step(
+            Icon::Arrow,
+            Message::GoForward,
+            !archive.after.is_empty(),
+            words::go_forward(),
+        ),
+        room(BETWEEN),
+        step(
+            Icon::Above,
+            Message::GoUp,
+            !archive.folder.as_os_str().is_empty(),
+            words::go_up(),
+        ),
+        room(AROUND_THE_PATH),
+        Element::Crumbs(crumbs, None),
+        room(AROUND_THE_PATH),
+        fixed("search", SEARCH, search),
+    ];
+
+    Element::around(AROUND.0, AROUND.1, Element::joined(row))
+}
+
+fn held(key: &str, wide: Wide, inner: Element<Message>) -> Element<Message> {
+    Element::from(Area {
+        ground: Ground::Clear,
+        wide,
+        least: 0.0,
+        around: (0.0, 0.0),
+        ..Area::of(format!("archive {key}"), inner)
     })
 }
 
-fn folder_mark(app: &ArchiveApp, large: bool) -> Mark {
-    let picture = if large {
-        app.icons.folder_large.as_ref()
-    } else {
-        app.icons.folder_small.as_ref()
-    };
+fn fixed(key: &str, wide: f32, inner: Element<Message>) -> Element<Message> {
+    held(key, Wide::Fixed(wide), inner)
+}
 
-    match picture {
-        Some(picture) => Mark::Picture(picture.clone(), if large { 22.0 } else { 16.0 }),
-        None => Mark::Icon(Icon::Folder),
+fn stretched(key: &str, inner: Element<Message>) -> Element<Message> {
+    held(key, Wide::Stretched, inner)
+}
+
+fn snug(key: &str, inner: Element<Message>) -> Element<Message> {
+    held(key, Wide::Snug, inner)
+}
+
+fn room(wide: f32) -> Element<Message> {
+    Element::blank(wide, 1.0)
+}
+
+fn small(text: impl Into<String>, tone: Tone) -> Element<Message> {
+    Element::Text(Text {
+        text: text.into(),
+        size: Size::Small,
+        tone,
+        is_bold: false,
+    })
+}
+
+fn bold(text: impl Into<String>, tone: Tone) -> Element<Message> {
+    Element::Text(Text {
+        text: text.into(),
+        size: Size::Plain,
+        tone,
+        is_bold: true,
+    })
+}
+
+fn sign(icon: Icon, tone: Tone) -> Element<Message> {
+    Element::Sign(Sign {
+        tone,
+        ..Sign::of(icon)
+    })
+}
+
+fn picture_of(app: &ArchiveApp, name: &str, side: u32) -> Element<Message> {
+    match app.icon_at(name, side) {
+        Some(picture) => Element::Picture(picture, side as f32),
+        None => sign(Icon::File, Tone::Faint),
     }
 }

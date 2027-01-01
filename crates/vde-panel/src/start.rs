@@ -5,8 +5,8 @@ use vde_programs::{Dress, Entry as Program, Group, Mimes, Shelf, Used, own_folde
 use vde_search::{Does, Ending, Finding, Learned, OwnFile, Search, away_from};
 use vde_status::Ongoing;
 use vde_toolkit::{
-    BarButton, Drawn, Element, End, Item, Leads, Leaf, Many, Menus, Parted, Plate, Room, Text,
-    Tone, Typing,
+    BarButton, Drawn, Element, End, Item, Leads, Leaf, Many, Menus, Parted, Plate, Quick, Room,
+    Text, Tone, Typing,
     config::{Page, Settings, StartButton, StartLists, StartPlace},
     sheet::Change,
     widgets::{Entry, Icon, Ink, Size},
@@ -36,6 +36,15 @@ pub struct Lately {
 pub struct Place {
     pub kind: StartPlace,
     pub path: PathBuf,
+}
+
+impl Pane {
+    const fn key(self) -> &'static str {
+        match self {
+            Self::Pinned => "pinned",
+            Self::All => "all",
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -302,7 +311,12 @@ impl Start {
         };
 
         if has_both_lists(settings) {
-            Element::stacked(vec![switch, content])
+            let is_first = (shown == Pane::All) == (settings.start.lists == StartLists::AllFirst);
+
+            Element::stacked(vec![
+                switch,
+                Quick::Arriving(shown.key(), usize::from(!is_first), content).into(),
+            ])
         } else {
             content
         }

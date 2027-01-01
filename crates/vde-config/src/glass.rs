@@ -1,5 +1,7 @@
 use serde::Deserialize;
 
+pub const BEHIND_A_PANE: f32 = 0.5;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pane {
     Taskbar,
@@ -66,12 +68,38 @@ impl Glass {
         within(self.grain, 0.0, 1.0) as f32
     }
 
+    pub fn hides(&self) -> f32 {
+        const OF_A_DARK_CARD: f32 = 0.06;
+
+        hidden_by_a_pane(OF_A_DARK_CARD, self.seen_through())
+    }
+
     pub fn seen_through(&self) -> f32 {
         within(
             self.see_through,
             Self::LEAST_SEEN_THROUGH,
             Self::MOST_SEEN_THROUGH,
         ) as f32
+    }
+}
+
+pub fn hidden_by_a_pane(brightness: f32, seen_through: f32) -> f32 {
+    let behind = light_of(BEHIND_A_PANE);
+    let ground = light_of(brightness);
+    let wanted = light_of(brightness + (BEHIND_A_PANE - brightness) * seen_through);
+
+    if (behind - ground).abs() < f32::EPSILON {
+        1.0 - seen_through
+    } else {
+        1.0 - (wanted - ground) / (behind - ground)
+    }
+}
+
+pub fn light_of(shown: f32) -> f32 {
+    if shown <= 0.040_45 {
+        shown / 12.92
+    } else {
+        ((shown + 0.055) / 1.055).powf(2.4)
     }
 }
 
@@ -99,6 +127,21 @@ mod tests {
         glass.is_on = false;
 
         assert!(!glass.is_behind(Pane::Taskbar));
+    }
+
+    #[test]
+    fn the_more_is_seen_through_a_pane_the_less_it_hides() {
+        let hides = |see_through| {
+            Glass {
+                see_through,
+                ..Glass::default()
+            }
+            .hides()
+        };
+
+        assert!(hides(0.15) > 0.9 && hides(0.15) < 1.0);
+        assert!(hides(0.3) < hides(0.15));
+        assert!(hides(0.8) < hides(0.3) && hides(0.8) > 0.0);
     }
 
     #[test]

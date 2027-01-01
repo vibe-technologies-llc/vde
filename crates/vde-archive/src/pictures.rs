@@ -1,27 +1,32 @@
 use std::{
     fs::{self, File},
     path::Path,
+    time::Duration,
 };
 
 use vde_picture::write_a_png;
-use vde_toolkit::{Offscreen, config::Settings, render::Renderer, theme::Appearance};
+use vde_toolkit::{
+    App, Offscreen,
+    config::Settings,
+    render::Renderer,
+    theme::Appearance,
+    wayland::{Pointed, PointerButton},
+};
 use vde_words::Language;
 
 use crate::{
-    app::{ArchiveApp, Launch},
-    tests::{
-        demo_damaged_app, demo_done_app, demo_harbour_app, demo_locked_app, demo_new_archive_app,
-        demo_preview_app, demo_tested_app, demo_warned_app, demo_working_app,
-    },
+    app::{Archive, ArchiveApp, Message},
+    tests,
 };
 
 const INTO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/look/archive");
+
+type Made = fn() -> Archive;
 
 struct Look {
     name: &'static str,
     appearance: Appearance,
     text: f64,
-    language: Language,
 }
 
 struct Stage<'a> {
@@ -30,9 +35,10 @@ struct Stage<'a> {
 }
 
 impl Stage<'_> {
-    fn snap(&self, name: &str, app: ArchiveApp, width: i32, height: i32) {
+    fn window(&self, app: ArchiveApp, (width, height): (u32, u32)) -> Offscreen<ArchiveApp> {
         let mut settings = Settings {
             appearance: self.look.appearance,
+            language: Some(Language::English),
             ..Settings::default()
         };
 
@@ -41,98 +47,126 @@ impl Stage<'_> {
         let measure = Offscreen::<ArchiveApp>::measure_of(self.renderer, &settings);
         let mut window = Offscreen::of(app, &settings, measure);
 
-        window.is_sized(width as u32, height as u32);
+        window.is_sized(width, height);
+        window
+    }
+
+    fn takes(&self, name: &str, window: &mut Offscreen<ArchiveApp>) {
+        const PATIENCE: usize = 40;
+
+        for _ in 0..PATIENCE {
+            let _ = window.pictured(self.renderer).unwrap();
+
+            std::thread::sleep(Duration::from_millis(15));
+            window.hears_what_is_posted();
+        }
+
+        window.waits(Duration::from_secs(2));
 
         let pixels = window.pictured(self.renderer).unwrap();
         let path = Path::new(INTO).join(format!("{}-{name}.png", self.look.name));
 
         write_a_png(&pixels, File::create(path).unwrap()).unwrap();
-    }
 
-    fn takes_all(&self) {
-        let scale = if self.look.text > 1.2 { 1.45 } else { 1.0 };
-        let w_card = (460.0 * scale) as i32;
-        let h_card = (450.0 * scale) as i32;
-        let w_inside = (760.0 * scale) as i32;
-        let h_inside = (560.0 * scale) as i32;
+        if let Some(raised) = window.pictured_raised(self.renderer).unwrap() {
+            let path = Path::new(INTO).join(format!("{}-{name}-raised.png", self.look.name));
 
-        self.snap("01-card", demo_harbour_app(false), w_card, h_card);
-        self.snap("02-inside", demo_harbour_app(true), w_inside, h_inside);
-        self.snap(
-            "03-locked",
-            demo_locked_app(),
-            w_card,
-            (460.0 * scale) as i32,
-        );
-        self.snap(
-            "04-warned",
-            demo_warned_app(),
-            w_card,
-            (500.0 * scale) as i32,
-        );
-
-        if matches!(self.look.name, "dark" | "light" | "right-to-left") {
-            self.snap(
-                "05-new-archive",
-                demo_new_archive_app(),
-                w_card,
-                (470.0 * scale) as i32,
-            );
-            self.snap(
-                "06-empty",
-                ArchiveApp::new(Launch::MadeUp),
-                w_card,
-                (360.0 * scale) as i32,
-            );
-            self.snap(
-                "07-working",
-                demo_working_app(),
-                w_card,
-                (270.0 * scale) as i32,
-            );
-            self.snap("08-done", demo_done_app(), w_card, (290.0 * scale) as i32);
-            self.snap(
-                "09-damaged",
-                demo_damaged_app(),
-                w_card,
-                (310.0 * scale) as i32,
-            );
-            self.snap(
-                "10-tested",
-                demo_tested_app(),
-                w_card,
-                (180.0 * scale) as i32,
-            );
-            self.snap("11-preview", demo_preview_app(), w_inside, h_inside);
+            write_a_png(&raised, File::create(path).unwrap()).unwrap();
         }
     }
+
+    fn snaps(&self, name: &str, app: ArchiveApp, size: (u32, u32)) {
+        self.takes(name, &mut self.window(app, size));
+    }
+}
+
+fn presses(window: &mut Offscreen<ArchiveApp>, button: PointerButton, at: (f32, f32)) {
+    let (x, y) = window.on_the_surface(at);
+
+    window.points(Pointed::Moved { x, y });
+    window.points(Pointed::Pressed { button, at: 0 });
+    window.points(Pointed::Released { button });
 }
 
 #[test]
 #[ignore = "needs a GPU"]
 fn every_state_is_drawn_to_look_at() {
+    const USUAL: (u32, u32) = (920, 560);
+
     let renderer = Renderer::open_to_draw().unwrap();
-    let look = |name, appearance, text, language| Look {
-        name,
-        appearance,
-        text,
-        language,
-    };
+    let states: [(&str, Made); 11] = [
+        ("01-opened", tests::lisbon),
+        ("02-selected", tests::photos),
+        ("03-extracting", tests::extracting),
+        ("04-encrypted", tests::taxes),
+        ("05-names-encrypted", tests::diary),
+        ("08-extracted", tests::extracted),
+        ("09-no-room", tests::without_room),
+        ("10-damaged", tests::damaged),
+        ("11-preview", tests::previewed),
+        ("12-found", tests::found),
+        ("13-read-only", || {
+            let mut archive = tests::lisbon();
+
+            archive.kind = Some(vde_packing::Kind::TarZstd);
+            archive
+        }),
+    ];
 
     fs::create_dir_all(INTO).unwrap();
+    vde_words::settle(Some(Language::English));
 
-    for look in [
-        look("dark", Appearance::Dark, 1.0, Language::English),
-        look("light", Appearance::Light, 1.0, Language::English),
-        look("large", Appearance::Dark, 1.5, Language::English),
-        look("right-to-left", Appearance::Dark, 1.0, Language::Arabic),
+    for (name, appearance, text) in [
+        ("dark", Appearance::Dark, 1.0),
+        ("light", Appearance::Light, 1.0),
+        ("large", Appearance::Dark, 1.5),
     ] {
-        vde_words::settle(Some(look.language));
-
-        Stage {
+        let stage = Stage {
             renderer: &renderer,
-            look,
+            look: Look {
+                name,
+                appearance,
+                text,
+            },
+        };
+
+        for (name, archive) in states {
+            stage.snaps(name, tests::with(archive()), USUAL);
         }
-        .takes_all();
+
+        stage.snaps("06-nothing-open", tests::nothing_open(), USUAL);
+        stage.snaps("07-new-archive", tests::new_archive(), USUAL);
+        stage.snaps("14-narrow", tests::with(tests::photos()), (520, 420));
+
+        let mut extract = stage.window(tests::with(tests::lisbon()), USUAL);
+
+        presses(&mut extract, PointerButton::Left, (134.0, 101.0));
+        stage.takes("15-extract-menu", &mut extract);
+
+        let mut row = stage.window(tests::with(tests::photos()), USUAL);
+
+        presses(&mut row, PointerButton::Right, (384.0, 242.0));
+        stage.takes("16-row-menu", &mut row);
+
+        let mut about = stage.window(tests::with(tests::photos()), USUAL);
+
+        about.says(Message::TellAboutTheArchive);
+        stage.takes("17-properties", &mut about);
+
+        let mut several = stage.window(tests::with(tests::lisbon()), USUAL);
+        let mut desk = vde_toolkit::Desk::default();
+
+        several.app_mut().update(Message::NewTab, &mut desk);
+        several.says(Message::ClosePreview);
+        stage.takes("18-two-tabs", &mut several);
+
+        let mut naming = tests::photos();
+
+        naming.is_chosen_anew(vde_toolkit::Chosen::only(3));
+
+        let mut naming = stage.window(tests::with(naming), USUAL);
+
+        naming.says(Message::StartRename);
+        stage.takes("19-rename", &mut naming);
     }
 }

@@ -484,10 +484,7 @@ impl Shell {
                 can_minimize: toplevel.parent.is_none(),
                 can_maximize: toplevel.can_be_resized(),
                 is_maximized: known.placement == Placement::Maximized,
-                is_active: self
-                    .desktop
-                    .focused()
-                    .is_some_and(|focused| focused.id == window),
+                is_active: self.desktop.looks_used(window),
                 thickness: bars.thickness,
                 has_an_icon: bars.shows_icons && self.may_have_an_icon(toplevel),
                 is_a_strip: says_only_that_it_hangs || self.wears_a_strip(known),

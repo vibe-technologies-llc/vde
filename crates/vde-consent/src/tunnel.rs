@@ -2,10 +2,7 @@ use std::{rc::Rc, sync::mpsc::Receiver, thread};
 
 use vde_core::{Chord, Key, Modifiers, Secret};
 use vde_status::{VpnReply, VpnSignIn, Wanted};
-use vde_toolkit::{
-    App, Command, Desk, Element, Place, Plea, SecretTyping, Tone, darkened,
-    widgets::{Icon, Rect, Sketch},
-};
+use vde_toolkit::{App, Command, Desk, Element, Place, Plea, SecretTyping, Tone, widgets::Icon};
 use vde_words::common;
 
 use crate::{keyring::in_the_middle, words};
@@ -124,10 +121,6 @@ impl App for SigningIn {
                 }
             });
         }
-    }
-
-    fn draw_what_is_behind(&self, whole: Rect, on: &mut Sketch<'_>) {
-        darkened(whole, on);
     }
 
     fn view(&self) -> Element<Message> {

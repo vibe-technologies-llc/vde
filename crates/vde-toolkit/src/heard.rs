@@ -569,7 +569,9 @@ fn role_of<M>(deed: &Deed<M>) -> Option<Role> {
         | Deed::Strike(_)
         | Deed::Zoom { .. }
         | Deed::Copy(_)
-        | Deed::LeaveTheAbout => Role::Button,
+        | Deed::LeaveTheAbout
+        | Deed::LeaveTheLeaf
+        | Deed::Answer(_) => Role::Button,
         Deed::Offer(_) => Role::ComboBox,
         Deed::Card { .. } => Role::Notification,
         Deed::Choose { .. } => Role::Group,
@@ -719,7 +721,9 @@ fn node_of<M>(
         | Deed::Strike(_)
         | Deed::Zoom { .. }
         | Deed::Copy(_)
-        | Deed::LeaveTheAbout => node.acts.press = true,
+        | Deed::LeaveTheAbout
+        | Deed::LeaveTheLeaf
+        | Deed::Answer(_) => node.acts.press = true,
 
         Deed::Raise(_) | Deed::Spin { .. } | Deed::OpenTheMenu => {
             node.acts.press = true;

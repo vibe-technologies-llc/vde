@@ -283,10 +283,6 @@ pub fn rows(facts: &Facts) -> Vec<(&'static str, String)> {
 
 pub fn dialog(files: &Files) -> Option<Dialog<Message>> {
     const WIDE: f32 = 440.0;
-    const WHAT_STAYS: f32 = 40.0 + 56.0 + 14.0 + 2.0 * 16.0;
-    const ROW: f32 = 44.0;
-    const HOW_FULL: f32 = 66.0;
-    const NAMING: f32 = 78.0;
     const SIDE: u32 = 52;
 
     let shown = files.drive.as_ref()?;
@@ -319,13 +315,11 @@ pub fn dialog(files: &Files) -> Option<Dialog<Message>> {
     ]);
 
     let mut parts = vec![Element::row(vec![sign, named]), Element::gap(10.0)];
-    let mut tall = WHAT_STAYS;
 
     if let Some(facts) = &shown.facts {
         let how_full = facts.space.and_then(how_full);
         let told = rows(facts);
 
-        tall += how_full.as_ref().map_or(0.0, |_| HOW_FULL) + ROW * told.len() as f32;
         parts.push(Element::Snug(
             how_full
                 .into_iter()
@@ -339,7 +333,6 @@ pub fn dialog(files: &Files) -> Option<Dialog<Message>> {
     {
         let renames = shown.renamed_to().map(|_| Message::Drive(Said::Rename));
 
-        tall += NAMING;
         parts.push(Element::gap(10.0));
         parts.push(Element::label(common::name()));
         parts.push(Element::gap(2.0));
@@ -369,7 +362,7 @@ pub fn dialog(files: &Files) -> Option<Dialog<Message>> {
         icon: Icon::Info,
         view: Element::close(parts),
         wide: WIDE,
-        tall,
+        tall: 0.0,
         closed: Message::Drive(Said::Close),
     })
 }

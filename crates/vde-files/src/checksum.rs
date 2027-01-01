@@ -28,10 +28,6 @@ pub enum Sums {
 }
 
 impl Sums {
-    pub const fn are_known(&self) -> bool {
-        matches!(self, Self::Known(_))
-    }
-
     fn of(&self, algorithm: Algorithm) -> Option<&str> {
         let Self::Known(sums) = self else {
             return None;

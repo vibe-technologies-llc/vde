@@ -56,6 +56,18 @@ pub struct Framed {
     pub shadow: f32,
 }
 
+impl Blurred {
+    pub fn share_while_it_fades(opacity: f32, hides: f32) -> f32 {
+        let seen_past_it = 1.0 - opacity * hides;
+
+        if seen_past_it <= f32::EPSILON {
+            1.0
+        } else {
+            opacity * (1.0 - hides) / seen_past_it
+        }
+    }
+}
+
 impl Framed {
     pub const fn see_through(size: Size) -> Self {
         Self {
@@ -156,7 +168,26 @@ impl Scene {
 mod tests {
     use vde_core::{Rect, Rgba};
 
-    use super::{Quad, Scene, Sketched};
+    use super::{Blurred, Quad, Scene, Sketched};
+
+    #[test]
+    fn a_card_and_the_blur_behind_it_come_and_go_as_one_picture() {
+        let near = |one: f32, other: f32| (one - other).abs() < 1e-5;
+
+        for hides in [0.0, 0.5, 0.95, 1.0] {
+            for step in 0..=20 {
+                let opacity = step as f32 / 20.0;
+                let blurred = Blurred::share_while_it_fades(opacity, hides);
+                let past_the_card = 1.0 - opacity * hides;
+
+                assert!((0.0..=1.0).contains(&blurred));
+                assert!(near((1.0 - blurred) * past_the_card, 1.0 - opacity));
+                assert!(near(blurred * past_the_card, opacity * (1.0 - hides)));
+            }
+        }
+
+        assert!(near(Blurred::share_while_it_fades(1.0, 0.95), 1.0));
+    }
 
     #[test]
     fn what_cannot_be_seen_is_not_kept() {

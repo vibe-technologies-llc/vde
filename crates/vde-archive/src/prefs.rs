@@ -12,7 +12,6 @@ const STATE_NAME: &str = "vde/archive.toml";
 #[serde(default, rename_all = "kebab-case")]
 pub struct Prefs {
     pub move_to_bin: bool,
-    pub open_inside: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -81,10 +80,5 @@ fn write_to(path: &PathBuf, prefs: Prefs) -> Result<(), std::io::Error> {
         fs::create_dir_all(parent)?;
     }
 
-    let text = format!(
-        "move-to-bin = {}\nopen-inside = {}\n",
-        prefs.move_to_bin, prefs.open_inside
-    );
-
-    fs::write(path, text)
+    fs::write(path, format!("move-to-bin = {}\n", prefs.move_to_bin))
 }

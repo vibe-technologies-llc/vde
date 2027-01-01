@@ -150,6 +150,10 @@ impl OwnSettings {
         }
     }
 
+    pub fn share_of_the_text(&self) -> f64 {
+        self.settings.text_of(&self.program).share()
+    }
+
     pub fn settled(&mut self, settings: &Settings) {
         self.settings = settings.clone();
 

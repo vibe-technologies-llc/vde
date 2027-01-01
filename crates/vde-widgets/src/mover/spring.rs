@@ -12,6 +12,10 @@ impl Spring {
         Self { at, speed: 0.0 }
     }
 
+    pub const fn pushed_by(self, speed: f32) -> Self {
+        Self { speed, ..self }
+    }
+
     pub fn go(&mut self, to: f32, step: f32, quickness: f32, near: f32) -> bool {
         const SLOW: f32 = 20.0;
 

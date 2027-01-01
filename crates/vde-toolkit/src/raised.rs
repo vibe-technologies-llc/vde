@@ -1,9 +1,9 @@
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use vde_core::{Secret, Size};
 use vde_render::{Framed, Renderer};
 use vde_wayland::{Event, Files, Margins, Pointed, SCALE_ONE, Shown, Source, Spot, Touched};
-use vde_widgets::{Measure, Rect, Stand, Tiles};
+use vde_widgets::{GrowsFrom, Measure, Rect, Stand, Tiles};
 
 use crate::{
     app::App,
@@ -28,6 +28,21 @@ pub struct Raised {
     last_at: Option<(f64, f64)>,
     drawn_at: Option<vde_core::Rect>,
     awaits_its_place: bool,
+    shrinks: Option<Shrinking>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Shrinking {
+    to: i32,
+    since: Instant,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Follows {
+    pub now: Instant,
+    pub shows_windows: bool,
+    pub glides: bool,
+    pub has_news: bool,
 }
 
 impl Raised {
@@ -58,6 +73,7 @@ impl Raised {
             last_at: None,
             drawn_at: None,
             awaits_its_place: false,
+            shrinks: None,
         })
     }
 
@@ -83,20 +99,57 @@ impl Raised {
         window_factor: f32,
         risen_factor: f32,
         beneath: &Mirror,
-        shows_windows: bool,
+        follows: Follows,
     ) {
         self.mirror.is_leftward = beneath.is_leftward;
 
-        let spot = spot_of(&rise, window_factor, risen_factor, beneath);
+        let mut spot = spot_of(&rise, window_factor, risen_factor, beneath);
+
+        spot.size.height = self.height_while_it_glides(spot.size, follows);
 
         if spot != self.spot {
+            let grows = spot.size.height > self.spot.size.height;
             let is_moved = self.wire.put_anew(spot);
 
-            self.awaits_its_place |= is_moved && shows_windows;
+            self.awaits_its_place |= is_moved && (follows.shows_windows || grows);
             self.spot = spot;
         }
 
         self.rise = rise;
+    }
+
+    fn height_while_it_glides(&mut self, wanted: Size, follows: Follows) -> i32 {
+        const AT_MOST: Duration = Duration::from_millis(500);
+
+        let given = self.spot.size;
+        let shrinks = follows.glides && wanted.width == given.width && wanted.height < given.height;
+
+        if !shrinks {
+            self.shrinks = None;
+            return wanted.height;
+        }
+
+        let Shrinking { since, .. } = self
+            .shrinks
+            .filter(|shrinks| shrinks.to == wanted.height)
+            .unwrap_or(Shrinking {
+                to: wanted.height,
+                since: follows.now,
+            });
+
+        self.shrinks = Some(Shrinking {
+            to: wanted.height,
+            since,
+        });
+
+        let has_come_to_rest = !follows.has_news && self.stage.moves_at.is_none();
+
+        if has_come_to_rest || follows.now.saturating_duration_since(since) > AT_MOST {
+            self.shrinks = None;
+            wanted.height
+        } else {
+            given.height
+        }
     }
 
     pub fn picture_extent(&self, extent: Extent) -> Extent {
@@ -152,7 +205,7 @@ impl Raised {
                 from: (around - card.x, around - card.y),
                 framed: Some(Framed::see_through(size)),
                 size,
-                grows_from: None,
+                grows_from: face.has_a_leaf().then_some(GrowsFrom::Above),
                 stand: Stand {
                     size: (size.width as u32, size.height as u32),
                     scale: extent.factor(),

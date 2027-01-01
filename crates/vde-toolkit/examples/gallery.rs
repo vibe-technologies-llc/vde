@@ -12,7 +12,7 @@ use vde_toolkit::{
     Desk, Dialog, Drawn, Element, Face, Fold, Folded, Footed, Gathered, Greeting, Grid, GridScroll,
     Ground, Guest, Head, Item, Line, Many, Mixer, MixerPart, Offer, Offers, PasswordPill, Pick,
     Picks, Piece, Ruled, Said, SecretTyping, Setting, Sign, Stepper, Stroke, Swatch, Tag, Ticked,
-    Tone, Tried, Way, Wide, Word,
+    Tone, Tool, Tools, Tried, Way, Wide, Word,
     document::{Action, Document},
     render::{
         CellCursor, CellCursorShape, CellLetter, CellLine, CellPlace, CellRow, CellText, Cells,
@@ -108,6 +108,33 @@ impl Gallery {
             Element::Spread,
             Element::spinner("copies", "A number", number, Message::Copies),
         ])
+    }
+
+    fn tools(&self) -> Element<Message> {
+        let greets = Some(Message::Greet);
+        let of = |icon, text: &str| Tool::of(icon, text, greets.clone());
+        let menu = || {
+            vec![vec![vde_toolkit::widgets::Entry {
+                means: Message::Greet,
+                icon: Icon::Folder,
+                text: "Somewhere else…".to_owned(),
+                about: String::new(),
+                chords: Vec::new(),
+                marked: None,
+            }]]
+        };
+
+        Element::Tools(Box::new(Tools {
+            main: Some(of(Icon::Upload, "Extract all").opening(Rc::new(menu))),
+            groups: vec![
+                vec![of(Icon::Plus, "Add files"), of(Icon::Folder, "New folder")],
+                vec![
+                    Tool::of(Icon::Pencil, "Rename", None).told("Select one item to rename it"),
+                    of(Icon::Trash, "Delete"),
+                ],
+            ],
+            at_the_end: vec![of(Icon::Info, "Properties")],
+        }))
     }
 
     fn boxes(&self) -> Element<Message> {
@@ -691,6 +718,7 @@ impl App for Gallery {
         let crumbs = ["Home", "Pictures", "Holiday"]
             .into_iter()
             .map(|text| Crumb {
+                picture: None,
                 text: text.to_owned(),
                 means: Message::Greet,
                 menu: None,
@@ -714,6 +742,7 @@ impl App for Gallery {
             side: 20.0,
             text: "A line".to_owned(),
             tone: Tone::Plain,
+            after: None,
             columns: vec![Column {
                 text: "12 kB".to_owned(),
                 wide: SIZE,
@@ -785,6 +814,7 @@ impl App for Gallery {
             item(Icon::File, "A file", "yesterday", true),
             Element::Parting,
             Element::Crumbs(crumbs, Some(Message::Greet)),
+            self.tools(),
             Element::Heads(heads),
             line,
             Element::heading("A part that takes what is left"),
@@ -890,7 +920,7 @@ impl App for Gallery {
                 Element::scrolled("dialog", body),
             ]),
             wide: 440.0,
-            tall: 360.0,
+            tall: 0.0,
             closed: Message::AskAbout(false),
         })
     }

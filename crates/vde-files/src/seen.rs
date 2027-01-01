@@ -4,11 +4,11 @@ use std::{
     ffi::{OsStr, OsString},
     path::{Path, PathBuf},
     sync::Arc,
-    time::{Duration, Instant},
+    time::Instant,
 };
 
 use vde_programs::{FOLDER, Mimes};
-use vde_toolkit::{Chosen, Pick, config};
+use vde_toolkit::{Chosen, Pick, TypedAhead, config};
 use vde_work::{Entry, Folder, UNKNOWN, folded};
 
 use crate::{
@@ -86,8 +86,7 @@ pub struct Seen {
     arranging: u64,
     before: Vec<PathBuf>,
     after: Vec<PathBuf>,
-    letters: String,
-    lettered_at: Option<Instant>,
+    typed_ahead: TypedAhead,
 }
 
 impl Listing {
@@ -216,8 +215,7 @@ impl Seen {
             arranging: 0,
             before: Vec::new(),
             after: Vec::new(),
-            letters: String::new(),
-            lettered_at: None,
+            typed_ahead: TypedAhead::default(),
         }
     }
 
@@ -538,47 +536,14 @@ impl Seen {
     }
 
     fn found_by(&mut self, letter: char, now: Instant) -> Option<usize> {
-        const TOGETHER: Duration = Duration::from_millis(900);
+        let listing = &self.listing;
 
-        let is_going_on = self
-            .lettered_at
-            .is_some_and(|at| now.saturating_duration_since(at) < TOGETHER);
-
-        if !is_going_on {
-            self.letters.clear();
-        }
-
-        self.lettered_at = Some(now);
-        self.letters.extend(letter.to_lowercase());
-
-        let count = self.listing.order.len();
-        let is_one_again = {
-            let mut letters = self.letters.chars();
-
-            let first = letters.next();
-
-            letters.clone().next().is_some() && letters.all(|letter| Some(letter) == first)
-        };
-        let sought: String = if is_one_again {
-            self.letters.chars().take(1).collect()
-        } else {
-            self.letters.clone()
-        };
-        let stands_at = self.listing.chosen.stands_at().unwrap_or_default();
-
-        let from = if is_going_on && !is_one_again {
-            stands_at
-        } else {
-            stands_at + usize::from(self.listing.chosen.stands_at().is_some())
-        };
-
-        (0..count)
-            .map(|place| (from + place) % count)
-            .find(|place| {
-                self.listing
-                    .entry(*place)
-                    .is_some_and(|entry| entry.shown.to_lowercase().starts_with(&sought))
-            })
+        self.typed_ahead.place_of(
+            (letter, now),
+            listing.chosen.stands_at(),
+            listing.order.len(),
+            |place| listing.entry(place).map(|entry| entry.shown.as_str()),
+        )
     }
 
     pub fn title(&self) -> String {

@@ -1,4 +1,5 @@
 use std::{
+    collections::HashSet,
     fs::{self},
     io,
     path::{Path, PathBuf},
@@ -10,50 +11,60 @@ use std::{
     thread,
 };
 
+use jiff::Timestamp;
 use vde_core::{Picture, Secret};
-use vde_packing::{Error as PackingError, Listed};
-use vde_programs::{Dress, icon_of};
+use vde_packing::{Error as PackingError, Kind, Listed};
+use vde_programs::{Kinds, Mimes, RecentFiles};
 use vde_toolkit::Post;
 use vde_work::name_of;
 
 use super::{
-    ArchiveMeta, Icons, PreviewContent, ScanOutcome, SourceProbe,
+    ArchiveMeta, PreviewContent, Recent, ScanOutcome, SourceProbe,
     apart::{self, Refusal, Told, What},
-    free_space,
 };
 use crate::{
     app::Message,
     error::Failure,
-    tree::{Arranging, FileKind, classify_file, is_photo_previewable, is_text_previewable},
+    tree::{Arranging, Kinded, is_hardly_packed, is_photo_previewable, is_text_previewable},
 };
 
 pub(super) const FIRST_BATCH: usize = 200;
-
 pub(super) const NEXT_BATCH: usize = 2_000;
+const PREVIEW_IMAGE_MAX: u64 = 16 << 20;
+const PREVIEW_TEXT_MAX: u64 = 128 << 10;
+const PREVIEW_SIDE: u32 = 520;
 
-pub(super) const THUMB_MAX_FILE: u64 = 16 << 20;
+#[derive(Default)]
+struct KnownKinds(HashSet<Arc<str>>);
 
-pub(super) const THUMB_MAX_TOTAL: u64 = 48 << 20;
+impl KnownKinds {
+    fn of(&mut self, listed: Listed, mimes: &Mimes) -> Kinded {
+        const ANYTHING: &str = "application/octet-stream";
 
-pub(super) const PREVIEW_IMAGE_MAX: u64 = 16 << 20;
+        let name = listed.name.file_name().unwrap_or_default();
+        let kind = mimes.of_a_name(&name.to_string_lossy()).unwrap_or(ANYTHING);
 
-pub(super) const PREVIEW_TEXT_MAX: u64 = 128 << 10;
+        if let Some(known) = self.0.get(kind) {
+            return (listed, Arc::clone(known));
+        }
 
-pub(super) const THUMB_SIDE: u32 = 96;
+        let kind: Arc<str> = Arc::from(kind);
 
-pub(super) const PREVIEW_SIDE: u32 = 520;
+        self.0.insert(Arc::clone(&kind));
+        (listed, kind)
+    }
+}
 
 pub fn scan_archive(
     scan_id: u64,
     path: PathBuf,
-    target_folder: PathBuf,
     password: Option<Secret>,
+    kinds: Arc<Kinds>,
     stop: Arc<AtomicBool>,
     post: Post<Message>,
 ) {
     thread::spawn(move || {
         let archive_bytes = fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0);
-        let free_bytes = free_space(&target_folder);
         let file = match vde_packing::opened(&path) {
             Ok(file) => file,
 
@@ -67,8 +78,7 @@ pub fn scan_archive(
                 return;
             }
         };
-        let mut photo_candidates: Vec<PathBuf> = Vec::new();
-        let mut any_locked = false;
+        let mut known = KnownKinds::default();
         let mut refused = None;
 
         let read = apart::asks(
@@ -84,25 +94,15 @@ pub fn scan_archive(
                         ArchiveMeta {
                             kind,
                             archive_bytes,
-                            free_bytes,
                         },
                     ));
                 }
 
                 Told::Listed(entries) => {
-                    let batch: Vec<Listed> = entries.into_iter().map(Listed::from).collect();
-
-                    for entry in &batch {
-                        any_locked |= entry.is_locked;
-
-                        if photo_candidates.len() < 4
-                            && entry.sort == vde_packing::Sort::File
-                            && !entry.is_locked
-                            && is_photo_previewable(&entry.name.to_string_lossy())
-                        {
-                            photo_candidates.push(entry.name.clone());
-                        }
-                    }
+                    let batch = entries
+                        .into_iter()
+                        .map(|entry| known.of(entry.into(), &kinds))
+                        .collect();
 
                     post.send(Message::ScanBatch(scan_id, batch));
                 }
@@ -119,16 +119,7 @@ pub fn scan_archive(
         let outcome = match (refused, read) {
             (Some(refusal), _) => outcome_of(refusal, &path),
 
-            (None, Ok(())) => {
-                let thumbs = if !photo_candidates.is_empty() && !any_locked {
-                    load_card_thumbs(&path, &photo_candidates, password.as_ref(), &stop)
-                } else {
-                    Vec::new()
-                };
-
-                ScanOutcome::Done { thumbs }
-            }
-
+            (None, Ok(())) => ScanOutcome::Done,
             (None, Err(vde_apart::Error::CalledOff)) => return,
 
             (
@@ -221,10 +212,7 @@ pub fn probe_sources(sources: Vec<PathBuf>, post: Post<Message>) {
                 files += 1;
                 bytes = bytes.saturating_add(meta.len());
 
-                if matches!(
-                    classify_file(&name_of(&path)),
-                    FileKind::Photo | FileKind::Film | FileKind::Archive
-                ) {
+                if is_hardly_packed(&name_of(&path)) {
                     media += 1;
                 }
             }
@@ -240,94 +228,79 @@ pub fn probe_sources(sources: Vec<PathBuf>, post: Post<Message>) {
     });
 }
 
-pub fn load_icons(dress: Dress, post: Post<Message>) {
+pub fn check_password(
+    (archive, entry): (PathBuf, (PathBuf, u64)),
+    password: Secret,
+    post: Post<Message>,
+) {
+    const MOST_READ: u64 = 32 << 20;
+
     thread::spawn(move || {
-        let pick = |names: &[&str], size: u32| -> Option<Picture> {
-            names.iter().find_map(|name| icon_of(name, &dress, size))
-        };
-        let by_kind = [
-            (FileKind::Folder, pick(&["folder", "inode-directory"], 20)),
-            (
-                FileKind::Photo,
-                pick(&["image-x-generic", "image-jpeg", "image-png"], 20),
-            ),
-            (FileKind::Film, pick(&["video-x-generic", "video-mp4"], 20)),
-            (
-                FileKind::Music,
-                pick(&["audio-x-generic", "audio-mpeg"], 20),
-            ),
-            (
-                FileKind::Document,
-                pick(
-                    &["application-pdf", "x-office-document", "text-x-generic"],
-                    20,
-                ),
-            ),
-            (
-                FileKind::Code,
-                pick(&["text-x-script", "text-x-generic"], 20),
-            ),
-            (
-                FileKind::Archive,
-                pick(&["application-zip", "package-x-generic"], 20),
-            ),
-            (
-                FileKind::Program,
-                pick(&["application-x-executable", "text-x-script"], 20),
-            ),
-            (FileKind::Other, pick(&["text-x-generic", "unknown"], 20)),
-        ]
-        .into_iter()
-        .filter_map(|(kind, picture)| Some((kind, picture?)))
-        .collect();
+        let (entry, size) = entry;
+        let most = size.clamp(1, MOST_READ);
 
-        let icons = Icons {
-            archive_large: pick(
-                &[
-                    "application-zip",
-                    "package-x-generic",
-                    "application-x-archive",
-                ],
-                48,
-            ),
-            archive_small: pick(
-                &[
-                    "application-zip",
-                    "package-x-generic",
-                    "application-x-archive",
-                ],
-                32,
-            ),
-            folder_large: pick(&["folder-download", "folder", "inode-directory"], 24),
-            folder_small: pick(&["folder", "inode-directory"], 16),
-            by_kind,
-        };
+        let held = apart::entries(
+            &archive,
+            slice::from_ref(&entry),
+            Some(&password),
+            &AtomicBool::new(false),
+            most,
+            most,
+        );
 
-        post.send(Message::IconsLoaded(Box::new(icons)));
+        post.send(Message::PasswordChecked(
+            archive,
+            password,
+            !held.is_empty(),
+        ));
     });
 }
 
-pub(super) fn load_card_thumbs(
-    path: &Path,
-    candidates: &[PathBuf],
-    password: Option<&Secret>,
-    stop: &AtomicBool,
-) -> Vec<(PathBuf, Picture)> {
-    apart::entries(
-        path,
-        candidates,
-        password,
-        stop,
-        THUMB_MAX_FILE,
-        THUMB_MAX_TOTAL,
-    )
-    .into_iter()
-    .filter_map(|(entry_path, bytes)| {
-        let small = vde_picture::made_small(&bytes, THUMB_SIDE).ok()?;
+pub fn remember(path: PathBuf) {
+    if cfg!(test) {
+        return;
+    }
 
-        Some((entry_path, Picture::from(small.pixels)))
-    })
-    .collect()
+    thread::spawn(move || {
+        if let Some(own) = vde_programs::own("vde-archive") {
+            RecentFiles::remember(&[path], &own);
+        }
+    });
+}
+
+pub fn find_recent(kinds: Arc<Kinds>, post: Post<Message>) {
+    const MOST: usize = 5;
+
+    if cfg!(test) {
+        return;
+    }
+
+    thread::spawn(move || {
+        let mut opened = RecentFiles::opened();
+
+        opened.sort_by_key(|(when, _)| std::cmp::Reverse(*when));
+
+        let recent = opened
+            .into_iter()
+            .filter(|(_, path)| Kind::told_by(&name_of(path)).is_some() && path.is_file())
+            .take(MOST)
+            .map(|(when, path)| Recent {
+                kind: kinds.of_a_name(&name_of(&path)).map(Arc::from),
+                opened: Timestamp::try_from(when).ok(),
+                path,
+            })
+            .collect();
+
+        post.send(Message::RecentFound(recent));
+    });
+}
+
+pub fn name_the_kind(kind: Arc<str>, kinds: Arc<Kinds>, post: Post<Message>) {
+    thread::spawn(move || {
+        let name = kinds.name_of(&kind);
+
+        post.send(Message::KindNamed(kind, name))
+    });
 }
 
 fn outcome_of(refusal: Refusal, path: &Path) -> ScanOutcome {

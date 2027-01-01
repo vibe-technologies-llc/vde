@@ -97,6 +97,14 @@ pub struct Toplevel {
     fills_its_place: bool,
     is_to_be_told_again: bool,
     left_its_place: Vec<Duration>,
+    stands_about: Option<StandsAbout>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct StandsAbout {
+    floating: Rect,
+    twice_its_middle: i32,
+    top: i32,
 }
 
 impl Told {
@@ -106,6 +114,23 @@ impl Told {
         };
 
         told.width == drawn.width && told.height - self.bar == drawn.height
+    }
+}
+
+impl StandsAbout {
+    const fn of(floating: Rect) -> Self {
+        Self {
+            floating,
+            twice_its_middle: 2 * floating.origin.x + floating.size.width,
+            top: floating.origin.y,
+        }
+    }
+
+    const fn origin_of(&self, size: Size) -> Point {
+        Point {
+            x: (self.twice_its_middle - size.width).div_euclid(2),
+            y: self.top,
+        }
     }
 }
 
@@ -164,6 +189,7 @@ impl Toplevel {
             fills_its_place: false,
             is_to_be_told_again: false,
             left_its_place: Vec::new(),
+            stands_about: None,
         }
     }
 
@@ -422,7 +448,14 @@ impl Shell {
                         self.desktop.place_for(size, self.free_on(screen)).origin
                     });
                 let origin = held.map_or_else(
-                    || self.stays_below_the_hand(window, size).unwrap_or(origin),
+                    || {
+                        self.stays_below_the_hand(window, size)
+                            .or_else(|| {
+                                self.stays_about_its_middle(window, size)
+                                    .filter(|_| !has_chosen_its_size)
+                            })
+                            .unwrap_or(origin)
+                    },
                     |(edges, from)| edges.origin(from, size),
                 );
                 let floating = Rect { origin, size };
@@ -550,6 +583,36 @@ impl Shell {
         }
 
         self.has_opened_by_its_rule(window, had_the_keys);
+    }
+
+    fn stays_about_its_middle(&mut self, window: WindowId, size: Size) -> Option<Point> {
+        let before = self.desktop.window(window)?.floating;
+        let free = self.screen_below(before).map(|screen| self.free_on(screen));
+        let toplevel = self.toplevels.get_mut(&window)?;
+
+        if before.size == size || toplevel.is_of_x11() {
+            return None;
+        }
+
+        let stood = toplevel
+            .stands_about
+            .filter(|stood| stood.floating == before)
+            .unwrap_or(StandsAbout::of(before));
+        let origin = stood.origin_of(size);
+
+        let origin = free
+            .filter(|free| free.shared_with(&before) == Some(before))
+            .map_or(origin, |free| Point {
+                x: origin.x.min(free.right() - size.width).max(free.origin.x),
+                y: origin.y.min(free.bottom() - size.height).max(free.origin.y),
+            });
+
+        toplevel.stands_about = Some(StandsAbout {
+            floating: Rect { origin, size },
+            ..stood
+        });
+
+        Some(origin)
     }
 
     pub(super) fn tell_windows(&mut self) {
@@ -801,10 +864,7 @@ impl Shell {
             (screen.area, self.free_on(screen))
         });
         let split = known.map_or_else(Default::default, |known| self.desktop.split_around(&known));
-        let is_focused = self
-            .desktop
-            .focused()
-            .is_some_and(|focused| focused.id == window);
+        let is_focused = self.desktop.looks_used(window);
         let arranged = screen
             .filter(|_| is_arranged)
             .map(|screen| match &known {

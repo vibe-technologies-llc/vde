@@ -225,10 +225,13 @@ impl Basket {
             Element::link(words::clear_all(), Message::Missed(Asked::Clear(all)))
         });
         let listed = if self.kept.is_empty() {
-            Element::Hollow(
-                Icon::Bell,
-                words::nothing_new().to_owned(),
-                words::what_you_miss().to_owned(),
+            Element::gliding(
+                "nothing missed",
+                Element::Hollow(
+                    Icon::Bell,
+                    words::nothing_new().to_owned(),
+                    words::what_you_miss().to_owned(),
+                ),
             )
         } else {
             let groups = self
@@ -237,7 +240,10 @@ impl Basket {
                 .map(|(program, kept)| self.group_of(program, &kept, wanted, now, dates))
                 .collect();
 
-            Element::no_taller_than(TALLEST_LIST, "missed", Element::column(groups))
+            Element::gliding(
+                "what was missed",
+                Element::no_taller_than(TALLEST_LIST, "missed", Element::column(groups)),
+            )
         };
 
         let quiet = Element::setting(
@@ -674,7 +680,7 @@ mod tests {
     fn answers(element: &Element<Message>) -> Vec<Option<(String, String, bool)>> {
         match element {
             Element::Several(_, all) => all.iter().flat_map(answers).collect(),
-            Element::Low(_, _, inner) => answers(inner),
+            Element::Low(_, _, inner) | Element::Gliding(_, inner) => answers(inner),
             Element::News(news) => vec![news.reply.as_ref().map(|reply| {
                 (
                     reply.typing.unless_typed.clone(),
@@ -780,7 +786,7 @@ mod tests {
     fn cards_in(element: &Element<Message>) -> usize {
         match element {
             Element::Several(_, all) => all.iter().map(cards_in).sum(),
-            Element::Low(_, _, inner) => cards_in(inner),
+            Element::Low(_, _, inner) | Element::Gliding(_, inner) => cards_in(inner),
             Element::News(_) => 1,
             _ => 0,
         }

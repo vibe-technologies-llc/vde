@@ -9,6 +9,7 @@ doctest = false
 
 [dependencies]
 jiff.workspace = true
+parking_lot.workspace = true
 rustix.workspace = true
 thiserror.workspace = true
 vde-config.workspace = true

@@ -14,6 +14,7 @@ use std::{
     time::Instant,
 };
 
+use jiff::Timestamp;
 use rustix::fs::statvfs;
 use vde_core::Picture;
 use vde_packing::Kind;
@@ -22,8 +23,11 @@ use vde_work::Done;
 pub use self::{
     apart::ARCHIVES,
     placing::{bin_archive, undo_bin},
-    reading::{arrange, load_icons, load_preview, probe_sources, scan_archive},
-    taking::{cleanup_session_dir, clear_what_was_left, open_entry, unpacked_for_now},
+    reading::{
+        arrange, check_password, find_recent, load_preview, name_the_kind, probe_sources, remember,
+        scan_archive,
+    },
+    taking::{cleanup_session_dir, clear_what_was_left, copy_out, open_entry, unpacked_for_now},
     working::{start_edit, start_pack, start_test, start_unpack},
 };
 #[cfg(test)]
@@ -33,7 +37,7 @@ pub use self::{
         Session, clear_what_was_left_in, opened_as, private_folder_below, without_the_right_to_run,
     },
 };
-use crate::{error::Failure, tree::FileKind};
+use crate::error::Failure;
 
 const PROGRAM_ID: &str = "vde-archive";
 static WORK_NUMBERS: AtomicU64 = AtomicU64::new(1);
@@ -42,12 +46,11 @@ static WORK_NUMBERS: AtomicU64 = AtomicU64::new(1);
 pub struct ArchiveMeta {
     pub kind: Kind,
     pub archive_bytes: u64,
-    pub free_bytes: u64,
 }
 
 #[derive(Clone, Debug)]
 pub enum ScanOutcome {
-    Done { thumbs: Vec<(PathBuf, Picture)> },
+    Done,
     LockedNamesHidden,
     WrongPassword,
     Damaged,
@@ -69,7 +72,7 @@ pub struct WorkProgress {
 #[derive(Clone, Debug)]
 pub enum WorkOutcome {
     Unpacked {
-        result_path: PathBuf,
+        results: Vec<PathBuf>,
         into: PathBuf,
         files: u64,
         left_out: u64,
@@ -116,20 +119,18 @@ pub struct SourceProbe {
     pub mostly_media: bool,
 }
 
-#[derive(Clone, Debug, Default)]
-pub struct Icons {
-    pub archive_large: Option<Picture>,
-    pub archive_small: Option<Picture>,
-    pub folder_large: Option<Picture>,
-    pub folder_small: Option<Picture>,
-    pub by_kind: Vec<(FileKind, Picture)>,
+#[derive(Clone, Debug)]
+pub struct Recent {
+    pub path: PathBuf,
+    pub kind: Option<Arc<str>>,
+    pub opened: Option<Timestamp>,
 }
 
 pub fn next_work_number() -> u64 {
     WORK_NUMBERS.fetch_add(1, Ordering::Relaxed)
 }
 
-pub fn free_space(folder: &Path) -> u64 {
+fn free_space(folder: &Path) -> u64 {
     let target = if folder.exists() {
         folder
     } else {
@@ -139,6 +140,23 @@ pub fn free_space(folder: &Path) -> u64 {
     statvfs(target)
         .map(|stat| stat.f_bavail.saturating_mul(stat.f_frsize))
         .unwrap_or(0)
+}
+
+pub const fn mime_of(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Zip => "application/zip",
+        Kind::SevenZip => "application/x-7z-compressed",
+        Kind::Tar => "application/x-tar",
+        Kind::TarGzip => "application/x-compressed-tar",
+        Kind::TarXz => "application/x-xz-compressed-tar",
+        Kind::TarZstd => "application/x-zstd-compressed-tar",
+        Kind::TarBzip2 => "application/x-bzip2-compressed-tar",
+        Kind::Gzip => "application/gzip",
+        Kind::Xz => "application/x-xz",
+        Kind::Zstd => "application/zstd",
+        Kind::Bzip2 => "application/x-bzip2",
+        Kind::Rar => "application/vnd.rar",
+    }
 }
 
 pub fn kind_name(kind: Kind) -> &'static str {

@@ -801,6 +801,35 @@ fn a_window_that_was_carried_is_back_where_it_was_once_the_drag_is_escaped_from(
 }
 
 #[test]
+fn a_tab_is_only_offered_to_windows_of_the_program_it_is_from() {
+    let is_offered = |kind: String| {
+        let (
+            Dragging {
+                mut desk,
+                mut gives,
+                mut takes,
+                source,
+                _held,
+            },
+            _drag,
+        ) = carrying_a_window();
+
+        source.offer(kind);
+        desk.talk(&mut gives);
+        takes.heard.dragged_in = None;
+        desk.point_at(500, 300);
+        desk.point_at(350, 300);
+        desk.talk(&mut takes);
+
+        takes.heard.dragged_in.is_some()
+    };
+    let of_a_tab = |process: u32| format!("application/x-vde-tab-{process}");
+
+    assert!(is_offered(of_a_tab(std::process::id())));
+    assert!(!is_offered(of_a_tab(1)));
+}
+
+#[test]
 fn a_carried_window_is_seen_through_while_another_takes_it_which_comes_to_the_front() {
     let (
         Dragging {

@@ -1,14 +1,18 @@
-use std::{fs, path::PathBuf, sync::Arc, thread};
+use std::{fs, path::PathBuf, rc::Rc, sync::Arc, thread};
 
+use vde_core::{Chord, Key, KeyEvent, Modifiers};
 use vde_shares::Meant;
-use vde_toolkit::{Desk, Element, Item, Room, Tone, widgets::Icon};
+use vde_toolkit::{
+    Area, Desk, Drawn, Element, Heeded, Text, Tone, Way,
+    widgets::{Ink, Rect, Size},
+};
 
 use crate::{
     files::{Files, Message},
     view,
 };
 
-const MOST_SHOWN: usize = 6;
+const ROW: f32 = 34.0;
 
 #[derive(Clone, Debug, Default)]
 pub struct Below {
@@ -38,6 +42,7 @@ impl Files {
             .then(|| self.path_meant_by(begun_in(&typed).0));
 
         self.typed = Some(typed);
+        self.marked_below = None;
 
         let Some(folder) = folder.filter(|folder| self.below.folder != *folder) else {
             return;
@@ -77,6 +82,41 @@ impl Files {
             .collect()
     }
 
+    pub fn path_marked(&self) -> Option<PathBuf> {
+        let could_be = self.could_be_meant();
+        let name = could_be.get(self.marked_below?)?;
+
+        Some(self.below.folder.join(name))
+    }
+
+    pub(crate) fn marks_what_could_be_meant(
+        &mut self,
+        event: &KeyEvent,
+        desk: &mut Desk<Message>,
+    ) -> Heeded {
+        let could_be = self.could_be_meant();
+
+        if could_be.is_empty() || !event.modifiers.without_locks().is_empty() {
+            return Heeded::Not;
+        }
+
+        let last = could_be.len() - 1;
+        let marked = match (event.key, self.marked_below) {
+            (Key::Down, None) => Some(0),
+            (Key::Down, Some(at)) => (at < last).then_some(at + 1),
+            (Key::Up, None) => Some(last),
+            (Key::Up, Some(at)) => at.checked_sub(1),
+            _ => return Heeded::Not,
+        };
+
+        if let Some(name) = marked.and_then(|at| could_be.get(at)) {
+            desk.bring_into_view(key_of(name));
+        }
+
+        self.marked_below = marked;
+        Heeded::Anew
+    }
+
     pub fn complete_what_is_typed(&mut self, desk: &Desk<Message>) {
         let Some(typed) = &self.typed else {
             return;
@@ -89,7 +129,11 @@ impl Files {
         };
         let shared = shared_by(&could_be);
 
-        let completed = if could_be.len() > 1 && shared.chars().count() > begun.chars().count() {
+        let marked = self.marked_below.and_then(|at| could_be.get(at));
+
+        let completed = if let Some(marked) = marked {
+            format!("{before}{marked}/")
+        } else if could_be.len() > 1 && shared.chars().count() > begun.chars().count() {
             format!("{before}{shared}")
         } else {
             format!("{before}{first}/")
@@ -100,36 +144,93 @@ impl Files {
 }
 
 pub fn shown(files: &Files) -> Option<Element<Message>> {
-    let rows: Vec<Element<Message>> = files
-        .could_be_meant()
-        .into_iter()
-        .take(MOST_SHOWN)
-        .map(|name| {
-            Element::Item(Item {
-                icon: Some(Icon::Folder),
-                picture: view::icon(&files.pictures, "folder", 20),
-                text: name.to_owned(),
-                tone: Tone::Plain,
-                about: String::new(),
-                is_chosen: false,
-                means: Some(Message::Go(files.below.folder.join(name))),
-                menu: None,
-            })
+    const TALLEST: f32 = 8.5 * ROW;
+
+    let could_be = files.could_be_meant();
+    let begun = files.typed.as_deref().map_or("", |typed| begun_in(typed).1);
+    let next = files.marked_below.unwrap_or_default();
+
+    let rows: Vec<Element<Message>> = could_be
+        .iter()
+        .enumerate()
+        .map(|(at, name)| {
+            let is_marked = files.marked_below == Some(at);
+
+            row(files, name, begun.chars().count(), (is_marked, at == next))
         })
         .collect();
 
-    let below_the_path = Room {
-        before: 114.0,
-        after: if files.chooser.is_some() {
-            170.0
-        } else {
-            208.0
-        },
-        above: 0.0,
-        below: 2.0,
-    };
+    (!rows.is_empty()).then(|| {
+        Element::Low(
+            TALLEST,
+            "folders to go to".to_owned(),
+            Box::new(Element::Several(Way::Flush, rows)),
+        )
+    })
+}
 
-    (!rows.is_empty()).then(|| Element::Around(below_the_path, Box::new(Element::close(rows))))
+fn row(
+    files: &Files,
+    name: &str,
+    begun: usize,
+    (is_marked, is_next): (bool, bool),
+) -> Element<Message> {
+    const PICTURE: u32 = 16;
+
+    let picture = view::icon(&files.pictures, "folder", PICTURE);
+    let completes = is_next.then(|| {
+        Element::Text(Text {
+            text: Chord::new(Modifiers::NONE, Key::Tab).told(),
+            size: Size::Small,
+            tone: Tone::Faint,
+            is_bold: false,
+        })
+    });
+    let inner = picture
+        .map(|picture| Element::Picture(picture, PICTURE as f32))
+        .into_iter()
+        .chain([with_what_is_begun(name.to_owned(), begun)])
+        .chain(completes)
+        .collect();
+
+    Element::from(Area {
+        least: ROW,
+        around: (6.0, 4.0),
+        is_chosen: is_marked,
+        means: Some(Message::Go(files.below.folder.join(name))),
+        ..Area::of(key_of(name), Element::row(inner))
+    })
+    .spoken(name.to_owned())
+}
+
+fn with_what_is_begun(name: String, begun: usize) -> Element<Message> {
+    const TALL: f32 = 20.0;
+
+    Element::Drawn(Drawn {
+        wide: None,
+        tall: TALL,
+        draw: Rc::new(move |rect, on| {
+            let end = name
+                .char_indices()
+                .nth(begun)
+                .map_or(name.len(), |(end, _)| end);
+            let (typed, rest) = name.split_at(end);
+            let wide = on.measure.width_as(Size::Plain, true, typed);
+            let left = Rect {
+                x: rect.x + wide,
+                width: (rect.width - wide).max(0.0),
+                ..rect
+            };
+            let ink = Ink::of(on.wear.text, on.wear.raised);
+
+            on.left(rect, typed, ink.bold());
+            on.left(left, rest, ink);
+        }),
+    })
+}
+
+fn key_of(name: &str) -> String {
+    format!("folder to go to {name}")
 }
 
 fn begun_in(typed: &str) -> (&str, &str) {
@@ -228,6 +329,31 @@ mod tests {
         window.types(&KeyEvent::pressed(Key::Tab, Modifiers::NONE));
 
         assert_eq!(window.app_mut().typed.as_deref(), Some("/srv/Pictures/"));
+    }
+
+    #[test]
+    fn the_arrows_walk_through_the_folders_below_the_path_and_enter_goes_to_the_marked_one() {
+        let files = typing("/srv/", &["Music", "Pictures"]);
+        let measure = Measure::like(1.0, 8.0, 17.0);
+
+        let mut window = Offscreen::of(files, &Settings::default(), measure);
+
+        window.is_sized(1100, 800);
+
+        for (key, marked) in [
+            (Key::Down, Some("/srv/Music")),
+            (Key::Down, Some("/srv/Pictures")),
+            (Key::Down, None),
+            (Key::Up, Some("/srv/Pictures")),
+        ] {
+            window.types(&KeyEvent::pressed(key, Modifiers::NONE));
+
+            assert_eq!(window.app_mut().path_marked(), marked.map(PathBuf::from));
+        }
+
+        window.types(&KeyEvent::pressed(Key::Enter, Modifiers::NONE));
+
+        assert_eq!(window.app_mut().typed, None);
     }
 
     #[test]

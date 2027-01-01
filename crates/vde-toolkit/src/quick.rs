@@ -150,7 +150,7 @@ pub enum Quick<M> {
     Boxed(Element<M>),
     Opened(Element<M>),
     Footed(Element<M>),
-    Arriving(&'static str, Element<M>),
+    Arriving(&'static str, usize, Element<M>),
     Switch(Switch<M>),
     Slider(Slider<M>),
     Seek(Seek<M>),
@@ -203,7 +203,7 @@ impl<M> Quick<M> {
             Self::Boxed(_) => "Boxed",
             Self::Opened(_) => "Opened",
             Self::Footed(_) => "Footed",
-            Self::Arriving(name, _) => name,
+            Self::Arriving(name, ..) => name,
             Self::Switch(toggle) => &toggle.name,
             Self::Slider(level) => &level.key,
             Self::Seek(seek) => &seek.gone,
@@ -220,6 +220,13 @@ impl<M> Quick<M> {
         }
     }
 
+    pub(crate) const fn page(&self) -> Option<&Element<M>> {
+        match self {
+            Self::Arriving(.., inner) => Some(inner),
+            _ => None,
+        }
+    }
+
     pub(crate) fn each_inner(&self, done: &mut impl FnMut(&Element<M>)) {
         match self {
             Self::Pairs(all) => all.iter().for_each(done),
@@ -228,7 +235,7 @@ impl<M> Quick<M> {
             | Self::Boxed(inner)
             | Self::Opened(inner)
             | Self::Footed(inner)
-            | Self::Arriving(_, inner) => done(inner),
+            | Self::Arriving(.., inner) => done(inner),
 
             _ => {}
         }

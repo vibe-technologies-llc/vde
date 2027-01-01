@@ -1,8 +1,11 @@
 use std::time::{Duration, Instant};
 
-use vde_core::Edge;
+use vde_core::{Edge, Rgb};
 use vde_wayland::Along;
-use vde_widgets::{Entrance, Ink, Menu, Rect, Size, Sketch, TabId, draw_chords, width_of_chords};
+use vde_widgets::{
+    Along::Both, Coming, Entrance, Glider, Ink, Menu, Moving, Rect, Size, Sketch, TabId, Tint,
+    draw_chords, named, width_of_chords,
+};
 
 use super::{Face, Meant, Over, typing::MARGIN};
 use crate::{
@@ -380,6 +383,10 @@ impl<A: App> Face<A> {
                 self.raise_a_leaf(leaf, 0, Some(self.beside(self.room.window)));
             }
 
+            None if self.stands_dialogs_apart && !self.app.is_a_list(leaf) => {
+                self.stand_a_leaf_apart(leaf);
+            }
+
             None if self.app.place() == Place::Window => self.raise_a_leaf(leaf, 0, None),
             None => {}
         }
@@ -406,6 +413,13 @@ impl<A: App> Face<A> {
     }
 
     pub(super) fn turn_the_leaf_over(&mut self) {
+        if self
+            .leaf_apart
+            .is_some_and(|name| self.app.leaf(name).is_none())
+        {
+            self.leave_the_leaf_apart();
+        }
+
         let Some(Over::Leaf(open)) = &mut self.over else {
             return;
         };
@@ -420,8 +434,15 @@ impl<A: App> Face<A> {
         }
     }
 
-    pub(super) const fn has_a_leaf(&self) -> bool {
+    pub const fn has_a_leaf(&self) -> bool {
         matches!(self.over, Some(Over::Leaf(_)))
+    }
+
+    pub fn glides_as_it_is_raised(&self) -> bool {
+        !self.is_still
+            && !self.only_fades
+            && self.stretched().is_none()
+            && matches!(&self.over, Some(Over::Leaf(open)) if !open.is_of_windows())
     }
 
     pub(super) fn is_live_below(&self) -> bool {
@@ -745,6 +766,54 @@ impl<A: App> Face<A> {
         Rect::new(0.0, 0.0, width.min(measure.of(420.0)).ceil(), height.ceil())
     }
 
+    fn lay_the_card_of(
+        &self,
+        open: &Open<A::Message>,
+        card: Rect,
+        (ground, radius): (Rgb, f32),
+        on: &mut Sketch<'_>,
+    ) {
+        let holds_to = self.holds_to(open, card);
+        let (left, line) = holds_to.at;
+
+        let named = |part: &str| named((part, open.name, holds_to.is_its_end));
+        let glides = self.stretched().is_none() && !open.is_of_windows();
+        let who = Glider::Of(named("leaf"));
+
+        on.come(Coming {
+            is_there: true,
+            is_held: true,
+            ..Coming::from(Entrance::Of(named("holds to")), (0.0, 0.0)).at(holds_to.at)
+        });
+
+        if glides {
+            let (width, reach) = (on.thin(), on.of(22.0));
+
+            on.moving(Moving::Card {
+                who,
+                along: Both,
+                rect: card,
+                tint: Tint::solid(ground),
+                edge: on.wear.line,
+                radius,
+                width,
+                reach,
+            });
+        } else {
+            on.card(card, ground, radius);
+        }
+
+        on.come(Coming {
+            is_there: true,
+            is_held: !glides,
+            ..Coming::from(Entrance::Menu, (0.0, 0.0)).at((card.x - left, card.y - line))
+        });
+
+        if glides {
+            on.moving(Moving::ClipTo(who));
+        }
+    }
+
     pub(super) fn draw_what_is_raised(&mut self, on: &mut Sketch<'_>) {
         let wear = *on.wear;
         let put = self.put;
@@ -755,15 +824,15 @@ impl<A: App> Face<A> {
             Some(Over::Leaf(open)) => {
                 let card = self.shown_card_of(open);
 
-                on.enter(Entrance::Menu, (0.0, 0.0));
-
-                if self.app.is_of_cards(open.name) {
-                    on.card(card, ground_of_cards(&wear), on.of(12.0));
+                let (ground, radius) = if self.app.is_of_cards(open.name) {
+                    (ground_of_cards(&wear), 12.0)
                 } else if self.app.is_a_list(open.name) {
-                    on.card(card, wear.raised, on.of(9.0));
+                    (wear.raised, 9.0)
                 } else {
-                    on.card(card, wear.ground, on.of(12.0));
-                }
+                    (wear.ground, 12.0)
+                };
+
+                self.lay_the_card_of(open, card, (ground, on.of(radius)), on);
 
                 let page = Page::drawn(
                     &open.leaf.view,
@@ -782,6 +851,7 @@ impl<A: App> Face<A> {
                         editors: &self.editors,
                         rows: &self.rows,
                         regions: &self.regions,
+                        turned: &self.turned,
                         canvases: &self.canvases,
                         band: None,
                         widened: None,
@@ -822,6 +892,7 @@ impl<A: App> Face<A> {
                     draw_a_hint(&hint.text, hinted, on);
                 }
 
+                on.entered();
                 on.entered();
 
                 if let Some(menu) = &open.menu {

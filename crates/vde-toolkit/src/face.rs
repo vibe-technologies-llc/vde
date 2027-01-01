@@ -1,4 +1,5 @@
 mod afloat;
+mod apart;
 mod dialog;
 mod editor;
 mod fields;
@@ -36,6 +37,7 @@ use vde_widgets::{
 pub(crate) use self::tearing::Departure;
 use self::{
     afloat::Afloat,
+    apart::Behind,
     dialog::Front,
     editor::{CarriedText, Clicked, Unit, is_for_an_editor},
     hanging::{HeldOver, Pulled},
@@ -64,7 +66,7 @@ use crate::{
     news::{Lies, Lift},
     page::{
         AROUND, AROUND_A_DOCK, Among, BarOf, Canvases, Deed, Easel, Field, Fields, Look, Marked,
-        Page, Regions, Widened, who_of_an_area,
+        Page, Regions, Turns, Widened, who_of_an_area,
     },
     words,
 };
@@ -244,6 +246,10 @@ pub struct Face<A: App> {
     about: Option<About>,
     title_buttons: Vec<TitleButton<A::Message>>,
     dialog_card: Option<Rect>,
+    stands_dialogs_apart: bool,
+    asked_apart: Option<Question<A::Message>>,
+    leaf_apart: Option<&'static str>,
+    behind: Option<Behind>,
     dialog_moved: (f32, f32),
     scrolled_behind: f32,
     pub(crate) page: Page<A::Message>,
@@ -294,6 +300,7 @@ pub struct Face<A: App> {
     holds_at: Option<(Instant, u64)>,
     regions: Regions,
     regions_of_the_leaf: Vec<String>,
+    turned: Turns,
     ends: Regions,
     canvases: Canvases,
     marks: Vec<(String, vde_core::Rect)>,
@@ -397,6 +404,10 @@ impl<A: App> Face<A> {
             about: None,
             title_buttons: app.title_buttons(),
             dialog_card: None,
+            stands_dialogs_apart: false,
+            asked_apart: None,
+            leaf_apart: None,
+            behind: None,
             dialog_moved: (0.0, 0.0),
             scrolled_behind: 0.0,
             wear: worn_at(app.place(), app.theme(settled.theme_in(app.appearance()))),
@@ -467,6 +478,7 @@ impl<A: App> Face<A> {
             holds_at: None,
             regions: Regions::new(),
             regions_of_the_leaf: Vec::new(),
+            turned: Turns::new(),
             ends: Regions::new(),
             canvases: Canvases::new(),
             marks: Vec::new(),
@@ -669,6 +681,14 @@ impl<A: App> Face<A> {
     }
 
     pub fn fits(&mut self, mut extent: Extent, measure: Option<Measure>) {
+        if self.is_apart() {
+            self.extent = extent;
+            self.measure = measure.unwrap_or_else(|| self.measure.clone());
+            self.is_stale = true;
+            self.is_unseen = true;
+            return;
+        }
+
         if self.app.place().shows_cards() {
             extent.states.tiled = Sides {
                 left: true,
@@ -1045,7 +1065,11 @@ impl<A: App> Face<A> {
         }
 
         if let Some(question) = self.desk.asked.take() {
-            self.over = Some(Over::Question(question));
+            if self.stands_dialogs_apart {
+                self.asks_apart(question);
+            } else {
+                self.over = Some(Over::Question(question));
+            }
         }
 
         if let Some(offered) = self.desk.offered.take() {
@@ -1060,6 +1084,7 @@ impl<A: App> Face<A> {
 
         if std::mem::take(&mut self.desk.leaves_the_leaf) {
             self.leave_what_is_raised();
+            self.leave_the_leaf_apart();
         }
 
         self.raise_what_is_wished();
@@ -1155,6 +1180,8 @@ impl<A: App> Face<A> {
         for region in &self.page.regions {
             self.regions.insert(region.key.clone(), region.scrolled);
         }
+
+        self.turned.extend(&self.page.turned);
     }
 
     fn follows_the_ends(&mut self) -> bool {
@@ -1648,6 +1675,11 @@ impl<A: App> Face<A> {
     }
 
     fn sketch(&mut self, now: Instant) {
+        if self.is_apart() {
+            self.sketch_apart(now);
+            return;
+        }
+
         self.lay_out();
         self.turn_to_the_section(now);
         self.take_the_fields();
@@ -1673,97 +1705,15 @@ impl<A: App> Face<A> {
             .tab_with_its_menu()
             .map(Part::Tab)
             .or_else(|| self.part_shown().filter(|_| !is_covered));
-        let look = self.look();
 
         let (measure, composing) = (self.measure.clone(), self.composing.clone());
         let mut on = Sketch::new(&wear, &measure);
 
         on.composing = composing.reveal();
 
-        if self.is_afloat() {
-            self.draw_the_strip(&mut on);
-        } else if !self.is_see_through() {
-            on.fill(window, wear.ground, 0.0);
-        }
+        let mut shown = self.draw_what_the_window_holds((scrolled, pointed, is_behind), &mut on);
 
-        self.app.draw_what_is_behind(window, &mut on);
-
-        if let Some(book) = self.app.book() {
-            self.panel.get_or_insert_default().draw(
-                &Around {
-                    room: self.room,
-                    book,
-                    measure: &self.measure,
-                },
-                &mut on,
-            );
-        }
-
-        let sheet = if self.is_a_book() {
-            self.chapter.map(|chapter| (chapter, (0.0, 0.0)))
-        } else {
-            Some((self.room.body, around(self.app.place())))
-        };
-
-        let mut shown = None;
-
-        if let Some((sheet, around)) = sheet {
-            shown = Some(Page::drawn(
-                &self.view,
-                sheet,
-                scrolled,
-                &Look {
-                    around,
-                    is_in_the_middle: matches!(
-                        self.app.place(),
-                        Place::Panel {
-                            edge: Edge::Top | Edge::Bottom,
-                            ..
-                        }
-                    ),
-                    is_a_list: false,
-                    pointed,
-                    focused: self.focused.filter(|_| !is_behind),
-                    is_led_by_keys: self.is_led_by_keys,
-                    held: self.held().filter(|_| !is_behind),
-                    copied: self.copied.map(|(who, _)| who),
-                    fields: &self.fields,
-                    editors: &self.editors,
-                    rows: &self.rows,
-                    regions: &self.regions,
-                    canvases: &self.canvases,
-                    band: self.band(),
-                    hung: self.hung_in_light(),
-                    landing: self.lands_in_a_field,
-                    striking: self.striking,
-                    shuffled: self.shuffled(),
-                    bar_held: self.bar_held(),
-                    hovered: self.rests_on.as_ref().map(|(who, _)| *who),
-                    swiped: self.swiped(),
-                    lifted: self.lifted(),
-                    takes_a_card: self.takes_a_card_at,
-                    slides: self.slides(),
-                    pages_come_from: self.pages_come_from,
-                    is_adrift: self.afloat.is_gliding(),
-                    shows_live_windows: false,
-                    peeked: self.peeked_tile(),
-                    marked: self.marked(),
-                    is_heard: self.is_heard,
-                    widened: self.widened(),
-                    raised: match &self.over {
-                        Some(Over::Leaf(open)) => Some(open.name),
-                        _ => None,
-                    },
-                },
-                &mut on,
-            ));
-        }
-
-        let cells: Vec<PlacedCells> = shown
-            .iter()
-            .flat_map(|page| &page.grids)
-            .map(|laid| laid.placed.clone())
-            .collect();
+        let cells = shown.as_ref().map_or_else(Vec::new, Page::cells);
 
         if let Some(dialog) = &self.dialog {
             on.mainland(window);
@@ -1776,49 +1726,9 @@ impl<A: App> Face<A> {
             self.take_the_title_bar(shown.get_or_insert_default());
         }
 
-        self.below = None;
-
-        if let Some(page) = shown {
-            self.easels.clone_from(&page.easels);
-            self.spots_of_the_bar = if is_on_a_bar {
-                page.targets.iter().map(|target| target.rect).collect()
-            } else {
-                Vec::new()
-            };
-
-            if self.follow_raised_owner(Some(&page)) {
-                self.sketch(now);
-                return;
-            }
-
-            if !self.has_a_leaf() {
-                self.scrolled = page.scrolled;
-                self.page = page;
-                self.keep_the_regions();
-                self.tell_what_was_marked();
-                self.keep_where_input_is_taken();
-
-                let has_been_followed = self.follow_the_cursor()
-                    | self.shows_who_has_the_keys()
-                    | self.follows_the_ends();
-                let has_been_kept = self.keeps_what_is_under_the_pointer();
-
-                if has_been_kept || self.shows_where_it_stands() || has_been_followed {
-                    self.sketch(now);
-                    return;
-                }
-            } else if self.keeps_what_is_below() {
-                self.below = Some(page);
-            }
-        } else {
-            if self.follow_raised_owner(None) {
-                self.sketch(now);
-                return;
-            }
-
-            if !self.has_a_leaf() {
-                self.page = Page::default();
-            }
+        if self.takes_up_the_page(shown, is_on_a_bar) {
+            self.sketch(now);
+            return;
         }
 
         if let Place::Panel { edge, .. } = self.app.place()
@@ -1832,43 +1742,8 @@ impl<A: App> Face<A> {
             on.fill(inner_side(edge, window, thin), quiet, 0.0);
         }
 
-        if let Some(chrome) = &self.chrome {
-            match self.strip_tabs() {
-                Some(tabs) => chrome.draw(&tabs, part, look, &mut on),
-
-                None => {
-                    let title = self.app.title();
-
-                    chrome.draw_titled(&title, part, look, &mut on);
-
-                    if let Some(beside) = self.app.title_beside() {
-                        chrome.draw_beside_the_title(&title, &beside, &mut on);
-                    }
-                }
-            }
-
-            self.draw_what_lies_behind_the_icon(&mut on);
-
-            if let Some(icon) = self.icon() {
-                chrome.draw_the_icon(&icon, &mut on);
-            }
-
-            self.draw_the_title_buttons(&mut on);
-        }
-
-        match &self.over {
-            Some(Over::Menu(_) | Over::Leaf(_)) | None => {}
-
-            Some(Over::Question(question)) => {
-                on.mainland(window);
-                question.draw(&self.room, &mut on);
-            }
-
-            Some(Over::Palette(palette)) => {
-                on.mainland(window);
-                palette.draw(&self.room, &mut on);
-            }
-        }
+        self.draw_the_title_bar(part, &mut on);
+        self.draw_what_lies_over(&mut on);
 
         if !self.raises_menus {
             self.draw_what_is_raised(&mut on);
@@ -1878,26 +1753,212 @@ impl<A: App> Face<A> {
             message.draw_above_the_foot(&self.room_for_messages(), &mut on);
         }
 
-        if look.is_active || !self.extent.is_floating() {
+        if self.look().is_active || !self.extent.is_floating() {
             self.typed_at = on.typed_at;
         } else {
             self.typed_at = None;
         }
 
+        self.shows(on, cells);
+        self.sketch_what_is_raised(&wear);
+
+        self.is_untold |= self.is_heard;
+    }
+
+    fn draw_what_the_window_holds(
+        &mut self,
+        (scrolled, pointed, is_behind): (f32, Option<(f32, f32)>, bool),
+        on: &mut Sketch<'_>,
+    ) -> Option<Page<A::Message>> {
+        let window = self.room.window;
+
+        if self.is_afloat() {
+            self.draw_the_strip(on);
+        } else if !self.is_see_through() {
+            on.fill(window, on.wear.ground, 0.0);
+        }
+
+        self.app.draw_what_is_behind(window, on);
+
+        if let Some(book) = self.app.book() {
+            self.panel.get_or_insert_default().draw(
+                &Around {
+                    room: self.room,
+                    book,
+                    measure: &self.measure,
+                },
+                on,
+            );
+        }
+
+        let (sheet, around) = if self.is_a_book() {
+            (self.chapter?, (0.0, 0.0))
+        } else {
+            (self.room.body, around(self.app.place()))
+        };
+
+        Some(Page::drawn(
+            &self.view,
+            sheet,
+            scrolled,
+            &Look {
+                around,
+                is_in_the_middle: matches!(
+                    self.app.place(),
+                    Place::Panel {
+                        edge: Edge::Top | Edge::Bottom,
+                        ..
+                    }
+                ),
+                is_a_list: false,
+                pointed,
+                focused: self.focused.filter(|_| !is_behind),
+                is_led_by_keys: self.is_led_by_keys,
+                held: self.held().filter(|_| !is_behind),
+                copied: self.copied.map(|(who, _)| who),
+                fields: &self.fields,
+                editors: &self.editors,
+                rows: &self.rows,
+                regions: &self.regions,
+                turned: &self.turned,
+                canvases: &self.canvases,
+                band: self.band(),
+                hung: self.hung_in_light(),
+                landing: self.lands_in_a_field,
+                striking: self.striking,
+                shuffled: self.shuffled(),
+                bar_held: self.bar_held(),
+                hovered: self.rests_on.as_ref().map(|(who, _)| *who),
+                swiped: self.swiped(),
+                lifted: self.lifted(),
+                takes_a_card: self.takes_a_card_at,
+                slides: self.slides(),
+                pages_come_from: self.pages_come_from,
+                is_adrift: self.afloat.is_gliding(),
+                shows_live_windows: false,
+                peeked: self.peeked_tile(),
+                marked: self.marked(),
+                is_heard: self.is_heard,
+                widened: self.widened(),
+                raised: match &self.over {
+                    Some(Over::Leaf(open)) => Some(open.name),
+                    _ => None,
+                },
+            },
+            on,
+        ))
+    }
+
+    fn takes_up_the_page(&mut self, shown: Option<Page<A::Message>>, is_on_a_bar: bool) -> bool {
+        self.below = None;
+
+        let Some(page) = shown else {
+            if self.follow_raised_owner(None) {
+                return true;
+            }
+
+            if !self.has_a_leaf() {
+                self.page = Page::default();
+            }
+
+            return false;
+        };
+
+        self.easels.clone_from(&page.easels);
+        self.spots_of_the_bar = if is_on_a_bar {
+            page.targets.iter().map(|target| target.rect).collect()
+        } else {
+            Vec::new()
+        };
+
+        if self.follow_raised_owner(Some(&page)) {
+            return true;
+        }
+
+        if !self.has_a_leaf() {
+            self.scrolled = page.scrolled;
+            self.page = page;
+            self.keep_the_regions();
+            self.tell_what_was_marked();
+            self.keep_where_input_is_taken();
+
+            let has_been_followed =
+                self.follow_the_cursor() | self.shows_who_has_the_keys() | self.follows_the_ends();
+            let has_been_kept = self.keeps_what_is_under_the_pointer();
+
+            return has_been_kept || self.shows_where_it_stands() || has_been_followed;
+        }
+
+        if self.keeps_what_is_below() {
+            self.below = Some(page);
+        }
+
+        false
+    }
+
+    fn draw_the_title_bar(&self, part: Option<Part>, on: &mut Sketch<'_>) {
+        let Some(chrome) = &self.chrome else {
+            return;
+        };
+        let look = self.look();
+
+        match self.strip_tabs() {
+            Some(tabs) => chrome.draw(&tabs, part, look, on),
+
+            None => {
+                let title = self.app.title();
+
+                chrome.draw_titled(&title, part, look, on);
+
+                if let Some(beside) = self.app.title_beside() {
+                    chrome.draw_beside_the_title(&title, &beside, on);
+                }
+            }
+        }
+
+        self.draw_what_lies_behind_the_icon(on);
+
+        if let Some(icon) = self.icon() {
+            chrome.draw_the_icon(&icon, on);
+        }
+
+        self.draw_the_title_buttons(on);
+    }
+
+    fn draw_what_lies_over(&self, on: &mut Sketch<'_>) {
+        let window = self.room.window;
+
+        match &self.over {
+            Some(Over::Menu(_) | Over::Leaf(_)) | None => {}
+
+            Some(Over::Question(question)) => {
+                on.mainland(window);
+                question.draw(&self.room, on);
+            }
+
+            Some(Over::Palette(palette)) => {
+                on.mainland(window);
+                palette.draw(&self.room, on);
+            }
+        }
+    }
+
+    fn shows(&mut self, mut on: Sketch<'_>, cells: Vec<PlacedCells>) {
         if self.extent.has_an_edge() {
             let thin = on.thin();
 
-            on.border(window, wear.line, self.extent.radius(), thin);
+            on.border(self.room.window, on.wear.line, self.extent.radius(), thin);
         }
 
         self.is_unseen |= on.shapes != self.shapes || cells != self.cells;
         self.shapes = on.shapes;
-        self.cells = cells;
+    }
 
+    fn sketch_what_is_raised(&mut self, wear: &Wear) {
         if self.to_raise().is_some() {
             let measure = self.measure_for_what_is_raised().clone();
             let composing = std::mem::take(&mut self.composing);
-            let mut on = Sketch::new(&wear, &measure);
+            let mut on = Sketch::new(wear, &measure);
 
             on.composing = composing.reveal();
             self.draw_what_is_raised(&mut on);
@@ -1909,8 +1970,6 @@ impl<A: App> Face<A> {
         } else {
             self.risen_typed_at = None;
         }
-
-        self.is_untold |= self.is_heard;
     }
 
     pub fn moves_as(&mut self, motion: &Motion) {

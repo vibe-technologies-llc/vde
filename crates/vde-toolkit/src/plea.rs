@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
-use vde_core::{Picture, Rgb};
-use vde_widgets::{Icon, Rect, Sketch};
+use vde_core::Picture;
+use vde_widgets::{Icon, Rect};
 
 use crate::element::{Button, Drawn, Element, Text, Tone};
 
@@ -70,13 +70,6 @@ impl<M> Element<M> {
 
         Self::beside(vec![sign, told])
     }
-}
-
-pub fn darkened(whole: Rect, on: &mut Sketch<'_>) {
-    const BLACK: Rgb = Rgb::new(0, 0, 0);
-    const DIM: f32 = 0.45;
-
-    on.faded(whole, BLACK, DIM, 0.0);
 }
 
 fn sign_of<M>(icon: Icon, side: f32) -> Element<M> {

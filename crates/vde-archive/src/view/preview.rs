@@ -44,10 +44,7 @@ pub(super) fn preview_overlay(preview: &PreviewState) -> Afloat<Message> {
         body,
         Element::answers(vec![
             Element::button(common::close(), Message::ClosePreview),
-            Element::main_button(
-                words::preview_open(),
-                Message::OpenEntry(preview.path.clone()),
-            ),
+            Element::main_button(words::preview_open(), Message::OpenThePreviewed),
         ]),
     ]);
     let card = Element::Floating(460.0, Box::new(Element::around(10.0, 10.0, content)));

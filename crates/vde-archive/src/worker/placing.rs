@@ -11,33 +11,41 @@ use rustix::{
     io::Errno,
 };
 use vde_toolkit::Post;
-use vde_work::{Bin, Done, Going, Work, names_to_try};
+use vde_work::{Bin, Going, Work, names_to_try};
 
-use crate::{app::Message, words};
+use crate::{
+    app::{Binned, Message},
+    words,
+};
 
 pub fn bin_archive(path: PathBuf, bin: Bin, post: Post<Message>) {
     thread::spawn(move || {
-        let work = Work::Bin(vec![path]);
+        let work = Work::Bin(vec![path.clone()]);
         let outcome = work.done_by(&bin, &Going::new(|_| {}));
 
         if outcome.failed.is_empty() && !outcome.done.is_empty() {
-            post.send(Message::ArchiveBinned(outcome.done));
+            let binned = Binned {
+                archive: path.clone(),
+                done: outcome.done,
+            };
+
+            post.send(Message::ArchiveBinned(path, binned));
         } else {
             post.send(Message::Status(words::status_bin_failed().to_owned()));
         }
     });
 }
 
-pub fn undo_bin(done: Vec<Done>, reopen: Option<PathBuf>, bin: Bin, post: Post<Message>) {
+pub fn undo_bin(binned: Binned, bin: Bin, post: Post<Message>) {
     thread::spawn(move || {
-        let work = Work::Undo(done.clone());
+        let work = Work::Undo(binned.done.clone());
         let outcome = work.done_by(&bin, &Going::new(|_| {}));
 
         if outcome.failed.is_empty() {
-            post.send(Message::UndoFinished(reopen));
+            post.send(Message::UndoFinished(binned.archive));
         } else {
             if outcome.done.is_empty() {
-                post.send(Message::NotUndone(done, reopen));
+                post.send(Message::NotUndone(binned));
             }
 
             post.send(Message::Status(words::status_undo_failed().to_owned()));

@@ -12,16 +12,14 @@ use std::{
 };
 
 use vde_core::Secret;
-use vde_packing::{
-    Format, Level, Listed, Packing, Reading, Sort, Unwatched, Watching, list, pack_with,
-};
+use vde_packing::{Format, Level, Listed, Packing, Reading, Unwatched, Watching, list, pack_with};
 use vde_programs::Mimes;
-use vde_toolkit::{App, Desk, Wish};
+use vde_toolkit::{App, Desk, Pick, Wish};
 use vde_work::Bin;
 
-use super::{Scratch, pump_until};
+use super::{Scratch, entry, is_read, kinded, pump_until};
 use crate::{
-    app::{ActiveDialog, ArchiveApp, Launch, Message, Stage},
+    app::{ActiveDialog, ArchiveApp, Ended, Launch, Message, Naming, Where},
     tree::ArchiveTree,
     worker::{
         Session, clear_what_was_left_in, move_to_free, opened_as, private_folder_below,
@@ -54,15 +52,13 @@ fn packed(scratch: &Scratch) -> PathBuf {
 }
 
 fn looked_into(archive: &Path) -> (ArchiveApp, Desk<Message>) {
-    let mut app = ArchiveApp::new(Launch::Open {
-        path: archive.to_path_buf(),
-        inside: true,
-    });
+    let mut app = ArchiveApp::new(Launch::Open(archive.to_path_buf()));
     let mut desk = Desk::default();
 
     app.bin = Bin::at(archive.with_file_name("Trash"));
     app.begin(&mut desk);
-    pump_until(&mut app, &mut desk, |app| !app.scanning);
+    pump_until(&mut app, &mut desk, is_read);
+    app.update(Message::Go(PathBuf::from("box")), &mut desk);
     (app, desk)
 }
 
@@ -78,8 +74,11 @@ fn names_in(archive: &Path) -> Vec<String> {
 }
 
 fn removed_from(app: &mut ArchiveApp, desk: &mut Desk<Message>, name: &str) {
-    app.update(Message::DeleteEntries(vec![PathBuf::from(name)]), desk);
-    pump_until(app, desk, |app| app.working.is_none() && !app.scanning);
+    let place = app.shown().tree.place_of(Path::new(name)).unwrap();
+
+    app.update(Message::Picked(Pick::Only(place)), desk);
+    app.update(Message::Delete, desk);
+    pump_until(app, desk, is_read);
 }
 
 #[test]
@@ -94,10 +93,8 @@ fn undo_puts_the_archive_back_under_its_own_name() {
     assert_eq!(names_in(&archive), ["box", "box/keep.txt"]);
 
     app.update(Message::UndoLast, &mut desk);
-    pump_until(&mut app, &mut desk, |app| {
-        app.scanning || app.stage == Stage::Fault
-    });
-    pump_until(&mut app, &mut desk, |app| !app.scanning);
+    pump_until(&mut app, &mut desk, |app| app.shown().scanning);
+    pump_until(&mut app, &mut desk, is_read);
 
     assert_eq!(fs::read(&archive).unwrap(), before);
     assert!(!scratch.at("box (2).zip").exists());
@@ -126,18 +123,19 @@ fn a_name_that_is_no_name_changes_nothing() {
     let (mut app, mut desk) = looked_into(&archive);
 
     for name in ["..", ".", "a\\b"] {
-        app.dialog = Some(ActiveDialog::Rename {
-            from: PathBuf::from("box/keep.txt"),
-            name: name.to_owned(),
+        app.shown_mut().naming = Some(Naming {
+            path: PathBuf::from("box/keep.txt"),
+            typed: name.to_owned(),
+            selects: 0,
         });
-        app.update(Message::ConfirmRename, &mut desk);
+        app.update(Message::TakeTheName, &mut desk);
 
-        assert!(app.working.is_none(), "{name}");
+        assert!(app.shown().working.is_none(), "{name}");
 
         app.dialog = Some(ActiveDialog::NewFolder(name.to_owned()));
         app.update(Message::ConfirmNewFolder, &mut desk);
 
-        assert!(app.working.is_none(), "{name}");
+        assert!(app.shown().working.is_none(), "{name}");
     }
 }
 
@@ -147,7 +145,7 @@ fn what_was_dragged_out_and_let_go_over_its_own_window_is_not_added_again() {
     let archive = packed(&scratch);
     let (mut app, mut desk) = looked_into(&archive);
 
-    app.chosen = vde_toolkit::Chosen::only(0);
+    app.update(Message::Picked(Pick::Only(0)), &mut desk);
 
     assert!(app.carry_deferred(&mut desk));
 
@@ -162,44 +160,20 @@ fn what_was_dragged_out_and_let_go_over_its_own_window_is_not_added_again() {
 
     assert!(!dragged.is_empty());
 
-    app.update(Message::DropOnInside(dragged), &mut desk);
+    app.update(Message::Drop(dragged, PathBuf::new()), &mut desk);
 
-    assert!(app.working.is_none());
-}
-
-#[test]
-fn the_drive_is_not_asked_for_room_on_the_thread_that_draws() {
-    let scratch = Scratch::new("room");
-    let archive = packed(&scratch);
-    let mut app = ArchiveApp::new(Launch::Open {
-        path: archive,
-        inside: false,
-    });
-    let mut desk = Desk::default();
-
-    app.begin(&mut desk);
-
-    assert_eq!(app.free_bytes, 0);
-
-    pump_until(&mut app, &mut desk, |app| !app.scanning);
-
-    assert!(app.free_bytes > 0);
+    assert!(app.shown().working.is_none());
 }
 
 #[test]
 fn a_name_that_is_no_text_is_asked_for_as_it_is_written() {
-    let mut tree = ArchiveTree::new();
+    let mut tree = ArchiveTree::default();
     let name = PathBuf::from(OsStr::from_bytes(b"in/caf\xe9"));
 
-    tree.insert_batch(vec![Listed {
+    tree.insert_batch(vec![kinded(Listed {
         name: name.clone(),
-        size: 1,
-        packed_size: None,
-        changed: None,
-        sort: Sort::File,
-        runs: false,
-        is_locked: false,
-    }]);
+        ..entry("", 1)
+    })]);
 
     assert!(tree.nodes.iter().any(|node| node.path == name));
 }
@@ -300,20 +274,16 @@ fn a_preview_that_is_no_longer_wanted_is_stopped() {
     let scratch = Scratch::new("preview-stop");
     let archive = packed(&scratch);
     let (mut app, mut desk) = looked_into(&archive);
+    let stop_of = |app: &ArchiveApp| app.shown().preview_stop.as_ref().map(|stop| stop.shared());
 
-    app.update(
-        Message::ShowPreview(PathBuf::from("box/keep.txt")),
-        &mut desk,
-    );
+    app.update(Message::Picked(Pick::Only(0)), &mut desk);
+    app.update(Message::ShowPreview, &mut desk);
 
-    let first = app.preview_stop.clone().unwrap();
+    let first = stop_of(&app).unwrap();
 
-    app.update(
-        Message::ShowPreview(PathBuf::from("box/drop.txt")),
-        &mut desk,
-    );
+    app.update(Message::Picked(Pick::Only(1)), &mut desk);
 
-    let second = app.preview_stop.clone().unwrap();
+    let second = stop_of(&app).unwrap();
 
     assert!(first.load(Ordering::Relaxed));
     assert!(!second.load(Ordering::Relaxed));
@@ -330,8 +300,8 @@ fn the_page_is_drawn_from_the_listing_itself_and_no_copy_of_it() {
     let (app, _desk) = looked_into(&archive);
     let _page = app.view();
 
-    assert!(Arc::strong_count(&app.tree.nodes) > 1);
-    assert!(Rc::strong_count(&app.tree.visible) > 1);
+    assert!(Arc::strong_count(&app.shown().tree.nodes) > 1);
+    assert!(Rc::strong_count(&app.shown().tree.shown) > 1);
 }
 
 #[test]
@@ -357,11 +327,13 @@ fn what_was_left_out_of_an_unpacking_is_said() {
 
     let (mut app, mut desk) = looked_into(&archive);
 
-    app.target_folder = scratch.at(".");
-    app.update(Message::UnpackAll, &mut desk);
-    pump_until(&mut app, &mut desk, |app| app.stage == Stage::Done);
+    app.update(Message::Extract(Where::Here, false), &mut desk);
+    pump_until(&mut app, &mut desk, is_read);
 
-    assert_eq!(app.done.as_ref().unwrap().left_out, 1);
+    assert!(matches!(
+        app.shown().ended,
+        Some(Ended::Extracted { left_out: 1, .. })
+    ));
 }
 
 #[test]
@@ -382,27 +354,22 @@ fn a_locked_archive_that_was_changed_is_not_asked_for_its_password_again() {
     )
     .unwrap();
 
-    let mut app = ArchiveApp::new(Launch::Open {
-        path: archive,
-        inside: true,
-    });
+    let mut app = ArchiveApp::new(Launch::Open(archive));
     let mut desk = Desk::default();
 
     app.bin = Bin::at(scratch.at("Trash"));
     app.begin(&mut desk);
-    pump_until(&mut app, &mut desk, |app| !app.scanning);
+    pump_until(&mut app, &mut desk, is_read);
     app.update(Message::PasswordTyped(secret), &mut desk);
-    app.update(Message::LookInside, &mut desk);
-    pump_until(&mut app, &mut desk, |app| !app.scanning);
+    app.update(Message::Unlock, &mut desk);
+    pump_until(&mut app, &mut desk, is_read);
     app.dialog = Some(ActiveDialog::NewFolder("new".to_owned()));
     app.update(Message::ConfirmNewFolder, &mut desk);
-    pump_until(&mut app, &mut desk, |app| {
-        app.working.is_none() && !app.scanning
-    });
+    pump_until(&mut app, &mut desk, is_read);
 
-    assert_eq!(app.stage, Stage::Inside);
-    assert_eq!(app.tree.nodes.len(), 2);
-    assert!(app.active_password().is_some());
+    assert!(app.shown().locked.is_none());
+    assert_eq!(app.shown().tree.nodes.len(), 2);
+    assert!(app.shown().password.is_some());
 }
 
 #[test]

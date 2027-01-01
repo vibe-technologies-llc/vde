@@ -1,10 +1,19 @@
-use vde_widgets::{Rect, named};
+use vde_core::Rgb;
+use vde_widgets::{Coming, Entrance, Rect, named};
 
 use super::{Deed, Pen, tall, tools::wide_of_a_bar_within, wide};
 use crate::element::{Afloat, Element};
 
 const AROUND: f32 = 6.0;
 const RADIUS: f32 = 11.0;
+const BESIDE_A_ROW: f32 = 4.0;
+
+pub(super) struct Dropped<M> {
+    whole: Rect,
+    from: f32,
+    ground: Rgb,
+    inner: Element<M>,
+}
 
 impl<M: Clone> Pen<'_, '_, M> {
     pub(super) fn draw_what_is_afloat(
@@ -72,6 +81,89 @@ impl<M: Clone> Pen<'_, '_, M> {
         self.on.card(card, ground, radius);
         self.target(named((who, "ground")), card, Deed::Nothing, None);
         self.draw(&afloat.inner, card.inset(around), who);
+        self.behind = behind;
+    }
+
+    pub(super) fn draw_a_field_that_drops(
+        &mut self,
+        inner: &Element<M>,
+        below: &Element<M>,
+        rect: Rect,
+        who: u64,
+    ) {
+        let (beside, around) = (self.on.of(BESIDE_A_ROW), self.on.of(AROUND));
+        let room = (self.view.bottom() - rect.bottom() - around).max(1.0);
+        let wanted = tall(below, rect.width - 2.0 * beside, self.on.measure) + 2.0 * beside;
+
+        let whole = Rect {
+            height: rect.height + wanted.min(room),
+            ..rect
+        };
+
+        self.dropped = Some(Dropped {
+            whole,
+            from: rect.bottom(),
+            ground: self.ground_of_a_field(),
+            inner: below.clone(),
+        });
+        self.is_one_with = Some(whole);
+        self.draw(inner, rect, who);
+        self.is_one_with = None;
+    }
+
+    pub(super) fn draw_what_is_dropped(&mut self) {
+        const SHADE: f32 = 30.0;
+
+        let Some(Dropped {
+            whole,
+            from,
+            ground,
+            inner,
+        }) = self.dropped.take()
+        else {
+            return;
+        };
+        let (beside, shade, thin) = (self.on.of(BESIDE_A_ROW), self.on.of(SHADE), self.on.thin());
+        let (radius, accent, line) = (
+            self.on.of(super::RADIUS),
+            self.on.wear.accent_ink,
+            self.on.wear.line,
+        );
+
+        let below = Rect {
+            y: from,
+            height: whole.bottom() - from,
+            ..whole
+        };
+        let behind = std::mem::replace(&mut self.behind, ground);
+        let who = named("what is dropped");
+
+        self.on.come(Coming::from(Entrance::Of(who), (0.0, 0.0)));
+        self.on.mainland(below);
+
+        let outer = self.on.clip_within(Rect {
+            x: below.x - shade,
+            width: below.width + 2.0 * shade,
+            height: below.height + shade,
+            ..below
+        });
+
+        self.on.card(whole, ground, radius);
+        self.on.border(whole, accent, radius, thin);
+        self.on.fill(
+            Rect {
+                x: below.x + thin,
+                width: below.width - 2.0 * thin,
+                height: thin,
+                ..below
+            },
+            line,
+            0.0,
+        );
+        self.on.clip_to(outer);
+        self.target(named((who, "ground")), below, Deed::Nothing, None);
+        self.draw(&inner, below.inset(beside), who);
+        self.on.entered();
         self.behind = behind;
     }
 

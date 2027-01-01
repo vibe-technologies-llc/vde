@@ -2070,7 +2070,7 @@ fn a_window_resized_at_its_left_keeps_its_right_side_in_place() {
     program.show(&pane, 170, 100);
     desk.talk(&mut program);
 
-    assert_eq!(desk.areas(), [Rect::new(450, 350, 170, 100)]);
+    assert_eq!(desk.areas(), [Rect::new(440, 350, 170, 100)]);
 }
 
 #[test]

@@ -639,6 +639,7 @@ impl Shell {
             (_, Layer::Lock) => Kind::Lock,
             (_, Layer::Ground | Layer::Below) => Kind::Ground,
             (Station::Layered(_), _) if area == screen => Kind::Cover,
+            (Station::Overlay, _) if part.card.is_none() => Kind::Question,
 
             _ => {
                 let card = part.card.map(|card| moved_by(card, area.origin));
@@ -647,6 +648,7 @@ impl Shell {
                 Kind::Menu {
                     grows_from,
                     shows_windows: false,
+                    is_the_switcher: part.station == Station::List && self.switching.is_some(),
                     card,
                     hinge: card.zip(grows_from).and_then(|(card, from)| {
                         self.hinge_at(card, Rect::new(from.x, from.y, 0, 0), screen)

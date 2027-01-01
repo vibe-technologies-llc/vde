@@ -1,23 +1,19 @@
 use std::{
     cell::RefCell,
-    collections::{HashMap, HashSet, VecDeque},
+    collections::{HashMap, VecDeque},
     path::{Path, PathBuf},
-    sync::{Arc, OnceLock},
-    thread,
+    sync::Arc,
 };
 
-use parking_lot::{Condvar, Mutex};
-use vde_core::{Picture, Pixels, Size};
-use vde_programs::{Dress, FOLDER, Mimes, Shelf};
+use vde_core::Picture;
+pub use vde_programs::FINER;
+use vde_programs::{DrawnIcons, Dress, Kinds, WantedIcon};
 use vde_work::{Mounts, is_far_away};
 
 use crate::{
     apart::{Apart, Next},
-    files::Kinds,
     previews::Source,
 };
-
-pub const FINER: u32 = 2;
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
 pub enum Wanted {
@@ -40,27 +36,10 @@ pub enum Made {
 }
 
 #[derive(Debug, Default)]
-struct Asked {
-    icons: Vec<Wanted>,
-    dress: Dress,
-    is_over: bool,
-}
-
-#[derive(Debug, Default)]
-struct Asks(Arc<(Mutex<Asked>, Condvar)>);
-
-#[derive(Clone, Debug, Hash, PartialEq, Eq)]
-enum Subject {
-    Icon(String),
-    Preview(PathBuf, i64),
-}
-
-#[derive(Debug, Default)]
 struct Kept {
     known: HashMap<Wanted, Option<Picture>>,
-    drawn_last: HashMap<Subject, Wanted>,
+    drawn_last: HashMap<(PathBuf, i64), Wanted>,
     shown_first: HashMap<Wanted, bool>,
-    on_their_way: HashSet<Wanted>,
     previews: VecDeque<(Wanted, usize)>,
     bytes: usize,
 }
@@ -68,37 +47,25 @@ struct Kept {
 #[derive(Debug, Default)]
 pub struct Pictures {
     kept: RefCell<Kept>,
-    asked: Asks,
+    icons: DrawnIcons,
     previews: Apart<Wanted>,
     wholes: Apart<Wanted>,
 }
 
 impl Wanted {
-    fn subject(&self) -> Subject {
+    fn subject(&self) -> Option<(PathBuf, i64)> {
         match self {
-            Self::Icon { name, .. } => Subject::Icon(name.clone()),
-            Self::Preview { path, changed, .. } => Subject::Preview(path.clone(), *changed),
+            Self::Icon { .. } => None,
+            Self::Preview { path, changed, .. } => Some((path.clone(), *changed)),
         }
     }
 }
 
 impl Kept {
     fn meanwhile(&self, wanted: &Wanted) -> Option<Picture> {
-        let last = self.drawn_last.get(&wanted.subject())?;
+        let last = self.drawn_last.get(&wanted.subject()?)?;
 
         self.known.get(last)?.clone()
-    }
-
-    fn nothing_yet(&self, wanted: &Wanted) -> Option<Picture> {
-        static UNSEEN: OnceLock<Picture> = OnceLock::new();
-        const SIZE: Size = Size {
-            width: 1,
-            height: 1,
-        };
-
-        self.on_their_way
-            .contains(wanted)
-            .then(|| UNSEEN.get_or_init(|| Pixels::clear(SIZE).into()).clone())
     }
 
     fn counts_anew(&mut self, wanted: &Wanted, bytes: usize) {
@@ -132,13 +99,6 @@ impl Kept {
     }
 }
 
-impl Drop for Asks {
-    fn drop(&mut self) {
-        self.0.0.lock().is_over = true;
-        self.0.1.notify_all();
-    }
-}
-
 impl Pictures {
     pub fn drawn_by(
         mimes: &Arc<Kinds>,
@@ -149,7 +109,10 @@ impl Pictures {
 
         let (previews, wholes) = (told.clone(), told.clone());
 
-        let pictures = Self {
+        Self {
+            icons: DrawnIcons::drawn_by(mimes, move |WantedIcon { name, side }, picture| {
+                told(Wanted::Icon { name, side }, Made::Whole(picture))
+            }),
             previews: Apart::worked(
                 MOST_HANDS_FOR_A_FILESYSTEM,
                 Next::Newest,
@@ -171,60 +134,37 @@ impl Pictures {
                 },
             ),
             ..Self::default()
-        };
-        let (asked, mimes) = (Arc::clone(&pictures.asked.0), Arc::clone(mimes));
-
-        thread::spawn(move || draw_icons(&asked, &mimes, &told));
-        pictures
-    }
-
-    pub fn dress(&self, dress: Dress) {
-        let mut asked = self.asked.0.0.lock();
-
-        if asked.dress != dress {
-            asked.dress = dress;
-
-            let mut kept = self.kept.borrow_mut();
-
-            kept.known
-                .retain(|wanted, _| matches!(wanted, Wanted::Preview { .. }));
-            kept.drawn_last
-                .retain(|subject, _| matches!(subject, Subject::Preview(..)));
-            kept.on_their_way.clear();
         }
     }
 
+    pub fn dress(&self, dress: Dress) {
+        self.icons.dress(dress);
+    }
+
     pub fn of(&self, wanted: Wanted) -> Option<Picture> {
+        let path = match &wanted {
+            Wanted::Icon { name, side } => {
+                return self.icons.of(WantedIcon {
+                    name: name.clone(),
+                    side: *side,
+                });
+            }
+
+            Wanted::Preview { path, .. } => path.clone(),
+        };
         let mut kept = self.kept.borrow_mut();
 
         if let Some(picture) = kept.known.get(&wanted).cloned() {
             self.ask_for_the_whole(&mut kept, &wanted);
-            return picture
-                .or_else(|| kept.meanwhile(&wanted))
-                .or_else(|| kept.nothing_yet(&wanted));
+            return picture.or_else(|| kept.meanwhile(&wanted));
         }
 
-        if matches!(wanted, Wanted::Icon { .. }) {
-            kept.on_their_way.insert(wanted.clone());
-        }
-
-        let meanwhile = kept
-            .meanwhile(&wanted)
-            .or_else(|| kept.nothing_yet(&wanted));
+        let meanwhile = kept.meanwhile(&wanted);
 
         kept.known.insert(wanted.clone(), None);
 
-        match &wanted {
-            Wanted::Icon { .. } => {
-                self.asked.0.0.lock().icons.push(wanted);
-                self.asked.0.1.notify_one();
-            }
-
-            Wanted::Preview { path, .. } => {
-                if let Some(passed) = self.previews.ask(path.clone(), wanted) {
-                    kept.known.remove(&passed);
-                }
-            }
+        if let Some(passed) = self.previews.ask(path, wanted) {
+            kept.known.remove(&passed);
         }
 
         meanwhile
@@ -252,9 +192,17 @@ impl Pictures {
     }
 
     pub fn learn(&self, wanted: Wanted, made: Made) {
-        let mut kept = self.kept.borrow_mut();
+        if let Wanted::Icon { name, side } = wanted {
+            let picture = match made {
+                Made::First(picture) => Some(picture),
+                Made::Whole(picture) => picture,
+            };
 
-        kept.on_their_way.remove(&wanted);
+            self.icons.learn(WantedIcon { name, side }, picture);
+            return;
+        }
+
+        let mut kept = self.kept.borrow_mut();
 
         let (picture, follows_a_first) = match made {
             Made::First(picture) => {
@@ -273,7 +221,7 @@ impl Pictures {
             }
         };
 
-        if let (Wanted::Preview { .. }, Some(picture)) = (&wanted, &picture) {
+        if let Some(picture) = &picture {
             let bytes = picture.bytes.len();
 
             if follows_a_first {
@@ -283,8 +231,8 @@ impl Pictures {
             }
         }
 
-        if picture.is_some() {
-            kept.drawn_last.insert(wanted.subject(), wanted.clone());
+        if let Some(subject) = wanted.subject().filter(|_| picture.is_some()) {
+            kept.drawn_last.insert(subject, wanted.clone());
         }
 
         kept.known.insert(wanted, picture);
@@ -304,58 +252,6 @@ impl Pictures {
                 *is_asked = false;
             }
         }
-    }
-}
-
-fn draw_icons(
-    asked: &(Mutex<Asked>, Condvar),
-    mimes: &Mimes,
-    told: &impl Fn(Wanted, Made) -> bool,
-) {
-    let mut icons = Shelf::default();
-
-    loop {
-        let (wanted, dress) = {
-            let mut asking = asked.0.lock();
-
-            loop {
-                if asking.is_over {
-                    return;
-                }
-
-                if let Some(wanted) = asking.icons.pop() {
-                    break (wanted, asking.dress.clone());
-                }
-
-                asked.1.wait(&mut asking);
-            }
-        };
-
-        let picture = match &wanted {
-            Wanted::Icon { name, side } => {
-                let icons = icons.icons(&dress);
-
-                names_of(name, mimes)
-                    .iter()
-                    .find_map(|name| icons.drawn_for(None, name, &[*side / FINER, *side]))
-            }
-
-            Wanted::Preview { .. } => None,
-        };
-
-        if !told(wanted, Made::Whole(picture)) {
-            return;
-        }
-    }
-}
-
-fn names_of(name: &str, mimes: &Mimes) -> Vec<String> {
-    if name == FOLDER {
-        vec!["folder".to_owned(), "inode-directory".to_owned()]
-    } else if name.contains('/') && !name.starts_with('/') {
-        mimes.icons_of(name)
-    } else {
-        vec![name.to_owned()]
     }
 }
 
@@ -395,7 +291,6 @@ mod tests {
 
     use vde_core::{Pixels, Size};
     use vde_picture::Format;
-    use vde_programs::Dress;
 
     use super::{Made, Pictures, Wanted};
     use crate::previews::Source;
@@ -583,79 +478,6 @@ mod tests {
 
         assert_eq!(kept.previews.len(), 1);
         assert_eq!(kept.bytes, 8 * 8 * 4);
-    }
-
-    #[test]
-    fn a_picture_is_asked_for_once_and_kept_until_the_theme_changes() {
-        let pictures = Pictures::default();
-        let icon = Wanted::Icon {
-            name: "folder".to_owned(),
-            side: 1,
-        };
-        let drawn = Pixels::clear(Size {
-            width: 2,
-            height: 2,
-        });
-        let width = |wanted| pictures.of(wanted).map(|picture| picture.size.width);
-
-        assert_eq!(width(icon.clone()), Some(1));
-        assert_eq!(width(icon.clone()), Some(1));
-        assert_eq!(pictures.asked.0.0.lock().icons.len(), 1);
-
-        pictures.learn(icon.clone(), Made::Whole(Some(drawn.into())));
-
-        assert_eq!(width(icon.clone()), Some(2));
-
-        pictures.dress(Dress {
-            theme: Some("other".to_owned()),
-            ..Dress::default()
-        });
-
-        assert_eq!(width(icon), Some(1));
-    }
-
-    #[test]
-    fn the_place_of_an_icon_stays_empty_until_it_is_known_that_there_is_none() {
-        let pictures = Pictures::default();
-        let icon = Wanted::Icon {
-            name: "nobody-has-this".to_owned(),
-            side: 32,
-        };
-
-        assert!(pictures.of(icon.clone()).is_some());
-
-        pictures.learn(icon.clone(), Made::Whole(None));
-
-        assert_eq!(pictures.of(icon), None);
-    }
-
-    #[test]
-    fn an_icon_wanted_at_a_new_size_is_shown_at_the_old_one_until_it_is_drawn() {
-        let pictures = Pictures::default();
-        let icon = |side| Wanted::Icon {
-            name: "folder".to_owned(),
-            side,
-        };
-        let drawn = |side| {
-            Pixels::clear(Size {
-                width: side,
-                height: side,
-            })
-            .into()
-        };
-        let width = |wanted| pictures.of(wanted).map(|picture| picture.size.width);
-
-        assert_eq!(width(icon(4)), Some(1));
-
-        pictures.learn(icon(4), Made::Whole(Some(drawn(4))));
-
-        assert_eq!(width(icon(2)), Some(4));
-        assert_eq!(width(icon(2)), Some(4));
-        assert_eq!(pictures.asked.0.0.lock().icons.len(), 2);
-
-        pictures.learn(icon(2), Made::Whole(Some(drawn(2))));
-
-        assert_eq!(width(icon(2)), Some(2));
     }
 
     #[test]

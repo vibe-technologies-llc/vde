@@ -156,6 +156,11 @@ fn turned(rect: Rect, is_across: bool) -> Rect {
     }
 }
 
-pub fn leaves_room_for_a_bar<M>(inner: &Element<M>) -> bool {
-    matches!(inner.bare(), Element::Around(room, _) if room.after >= LANE)
+pub fn room_left_for_a_bar<M>(inner: &Element<M>) -> Option<f32> {
+    const LEAST: f32 = 8.0;
+
+    match inner.bare() {
+        Element::Around(room, _) if room.after >= LEAST => Some(room.after.min(LANE)),
+        _ => None,
+    }
 }

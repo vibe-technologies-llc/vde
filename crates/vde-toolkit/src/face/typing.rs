@@ -42,6 +42,7 @@ impl<A: App> Face<A> {
 
         if self.type_over(event, now)
             || self.moves_the_dialog(event)
+            || self.answers_the_dialog(event, now)
             || self.tell_the_app_of_a_key(event, now)
             || self.is_a_shortcut(event, now)
             || self.zooms_by_a_key(event, now)
@@ -912,6 +913,8 @@ impl<A: App> Face<A> {
                     | Deed::Look(_)
                     | Deed::Copy(_)
                     | Deed::LeaveTheAbout
+                    | Deed::LeaveTheLeaf
+                    | Deed::Answer(_)
                     | Deed::Card { .. },
                 ),
                 Key::Enter | Key::Letter(' '),

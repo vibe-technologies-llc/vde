@@ -2,6 +2,7 @@ mod beginning;
 mod chromium;
 mod command;
 mod double_click;
+mod drawn_icons;
 mod entry;
 mod error;
 mod folders;
@@ -26,6 +27,7 @@ pub use crate::{
     beginning::{Beginner, Beginners, Sandboxed, is_an_app_id},
     command::{begin, can_run, found, open, open_a_terminal, open_the_drive, run, start, visit},
     double_click::{DoubleClickRuns, holds_text, is_a_program, run_a_file},
+    drawn_icons::{DrawnIcons, FINER, Kinds, WantedIcon},
     entry::{Action, Entry, Group, Kind, said_in},
     error::{Error, Result},
     folders::{of_data, own_folder, own_folder_said_in, own_folders},

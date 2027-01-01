@@ -1,241 +1,174 @@
-use std::{
-    collections::HashSet,
-    path::PathBuf,
-    sync::{Arc, atomic::AtomicBool},
-    thread,
-};
+use std::{path::PathBuf, sync::Arc};
 
-use vde_core::Secret;
 use vde_packing::Change;
-use vde_toolkit::{Desk, Stay};
-use vde_work::{Asked, Choosing, Wanted};
+use vde_toolkit::{Desk, Stay, widgets::TabId};
+use vde_work::name_of;
 
-use super::{ArchiveApp, DoneState, FaultKind, LockedState, Message, Stage, Target, WorkingState};
+use super::{
+    Archive, ArchiveApp, Binned, Ended, Extraction, FaultKind, LockedState, Message, Where,
+    WorkingState, folder_of,
+};
 use crate::{
     words,
     worker::{self, WorkOutcome},
 };
 
+impl Archive {
+    pub(super) fn begins_to_work(&mut self, working: WorkingState) {
+        self.working = Some(working);
+        self.ended = None;
+    }
+}
+
 impl ArchiveApp {
-    pub(super) fn usual_target(&self) -> Target {
-        Target {
-            folder: self.target_folder.clone(),
-            free_bytes: self.free_bytes,
+    pub(super) fn extract(&mut self, to: &Where, is_binned_after: bool, desk: &mut Desk<Message>) {
+        let archive = self.shown();
+
+        if Self::says_why_not(archive.why_nothing_comes_out(), desk) {
+            return;
+        }
+
+        let Some(here) = archive.path.as_deref().map(folder_of) else {
+            return;
+        };
+        let chosen = archive.chosen_paths();
+
+        let extraction = Extraction {
+            tab: self.tabs.focused().id,
+            is_binned_after: is_binned_after || self.prefs.move_to_bin && chosen.is_empty(),
+            entries: (!chosen.is_empty()).then_some(chosen),
+            into: self.downloads.clone(),
+        };
+
+        match to {
+            Where::Downloads => self.extract_into(extraction, desk),
+
+            Where::Here => self.extract_into(
+                Extraction {
+                    into: here,
+                    ..extraction
+                },
+                desk,
+            ),
+
+            Where::Choose => self.choose_a_folder(
+                &here,
+                move |into| Message::ExtractInto(Extraction { into, ..extraction }),
+                desk,
+            ),
         }
     }
 
-    pub(super) fn start_unpack_work(
-        &mut self,
-        into: Target,
-        chosen: Option<HashSet<PathBuf>>,
-        desk: &mut Desk<Message>,
-    ) {
-        let Some(archive) = self.path.clone() else {
+    pub(super) fn extract_into(&mut self, extraction: Extraction, desk: &mut Desk<Message>) {
+        let Extraction {
+            tab,
+            entries,
+            into,
+            is_binned_after,
+        } = extraction;
+        let bin = is_binned_after.then(|| self.bin.clone());
+        let Some(archive) = self.open.get_mut(&tab) else {
+            return;
+        };
+        let Some(path) = archive.path.clone() else {
             return;
         };
 
-        if self.working.is_some() {
+        if Self::says_why_not(archive.why_nothing_comes_out(), desk) {
             return;
         }
 
-        if let Some(locked) = &self.locked
-            && locked.secret.is_empty()
-        {
-            return;
-        }
-
-        let needed = chosen
+        let needed = entries
             .as_ref()
-            .map_or(self.tree.summary.unpacked_bytes, |chosen| {
-                self.tree.bytes_within(chosen)
+            .map_or(archive.tree.summary.unpacked_bytes, |entries| {
+                entries
+                    .iter()
+                    .filter_map(|entry| archive.tree.id_of(entry))
+                    .fold(0, |sum, id| sum.saturating_add(archive.tree.nodes[id].size))
             });
-
-        if needed > 0 && into.free_bytes > 0 && needed > into.free_bytes {
-            self.fault = Some(FaultKind::NoRoom {
-                needed,
-                free: into.free_bytes,
-            });
-            self.set_stage(Stage::Fault);
-            return;
-        }
-
-        let number = worker::next_work_number();
-        let stop = Arc::new(AtomicBool::new(false));
-        let behind = Arc::new(AtomicBool::new(false));
-        let stay = stay_of(desk);
-        let return_stage = self.stage;
-        let move_to_bin = (self.prefs.move_to_bin && chosen.is_none()).then(|| self.bin.clone());
-
-        self.working = Some(WorkingState {
-            number,
-            title: words::unpacking_title(self.archive_stem()),
-            progress: None,
-            stop: Arc::clone(&stop),
-            behind: Arc::clone(&behind),
-            return_stage,
-            needed,
-        });
-        self.set_stage(Stage::Working);
+        let working = WorkingState::begun(words::unpacking_to(name_of(&into)), Some(into.clone()));
 
         worker::start_unpack(
-            number,
-            archive,
-            into.folder,
-            chosen,
-            self.active_password(),
-            move_to_bin,
-            stop,
-            behind,
-            stay,
-            desk.post(),
-        );
-    }
-
-    pub(super) fn start_pack_work(&mut self, desk: &mut Desk<Message>) {
-        let Some(state) = self.new_archive.clone() else {
-            return;
-        };
-        let trimmed = state.name.trim();
-
-        if trimmed.is_empty() || trimmed.contains('/') || trimmed == "." || trimmed == ".." {
-            return;
-        }
-
-        let file_name = format!("{trimmed}{}", state.format.ending());
-        let password = (state.format.supports_password() && !state.password.is_empty())
-            .then_some(state.password);
-        let number = worker::next_work_number();
-        let stop = Arc::new(AtomicBool::new(false));
-        let behind = Arc::new(AtomicBool::new(false));
-        let stay = stay_of(desk);
-
-        self.working = Some(WorkingState {
-            number,
-            title: words::packing_title(trimmed),
-            progress: None,
-            stop: Arc::clone(&stop),
-            behind: Arc::clone(&behind),
-            return_stage: Stage::NewArchive,
-            needed: self.tree.summary.unpacked_bytes,
-        });
-        self.set_stage(Stage::Working);
-
-        worker::start_pack(
-            number,
-            state.sources,
-            state.save_in,
-            file_name,
-            state.format,
-            state.level,
-            password,
-            stop,
-            behind,
-            stay,
-            desk.post(),
-        );
-    }
-
-    pub(super) fn start_edit_work(
-        &mut self,
-        changes: Vec<Change>,
-        summary: String,
-        desk: &mut Desk<Message>,
-    ) {
-        let Some(archive) = self.path.clone() else {
-            return;
-        };
-
-        if !self.can_edit() || self.working.is_some() {
-            return;
-        }
-
-        let number = worker::next_work_number();
-        let stop = Arc::new(AtomicBool::new(false));
-        let behind = Arc::new(AtomicBool::new(false));
-
-        self.working = Some(WorkingState {
-            number,
-            title: words::editing_title(self.archive_stem()),
-            progress: None,
-            stop: Arc::clone(&stop),
-            behind: Arc::clone(&behind),
-            return_stage: Stage::Inside,
-            needed: self.tree.summary.unpacked_bytes,
-        });
-        self.set_stage(Stage::Working);
-
-        worker::start_edit(
-            number,
-            archive,
-            changes,
-            self.active_password(),
-            summary,
-            self.bin.clone(),
-            stop,
-            behind,
+            working.number,
+            path,
+            into,
+            (entries, needed),
+            archive.password.clone(),
+            bin,
+            working.stop.clone(),
+            working.behind.clone(),
             stay_of(desk),
             desk.post(),
         );
+        archive.begins_to_work(working);
     }
 
-    pub(super) fn choose_where_to_unpack(&self, entries: Vec<PathBuf>, desk: &Desk<Message>) {
-        let choosing = Choosing {
-            title: words::choose_folder_title().to_owned(),
-            accept: Some(words::unpack().to_owned()),
-            wanted: Wanted::Folders { several: false },
-            folder: Some(self.target_folder.clone()),
-            parent: desk.post().name_of_the_window(),
-            ..Choosing::default()
+    pub(super) fn change(
+        &mut self,
+        tab: TabId,
+        changes: Vec<Change>,
+        (summary, to_choose): (&str, Vec<PathBuf>),
+        desk: &mut Desk<Message>,
+    ) {
+        let bin = self.bin.clone();
+        let Some(archive) = self.open.get_mut(&tab) else {
+            return;
         };
-        let post = desk.post();
+        let Some(path) = archive
+            .path
+            .clone()
+            .filter(|_| archive.why_it_cannot_be_changed().is_none())
+        else {
+            return;
+        };
 
-        thread::spawn(move || {
-            if let Ok(Some(chosen)) = choosing.put(&Asked::default())
-                && let Some(folder) = chosen.paths.into_iter().next()
-                && let Some(first) = entries.into_iter().next()
-            {
-                let free_bytes = worker::free_space(&folder);
+        let working = WorkingState::begun(words::editing_title(name_of(&path)), None);
 
-                post.send(Message::UnpackSingleTo(
-                    first,
-                    Target { folder, free_bytes },
-                ));
-            }
-        });
+        worker::start_edit(
+            working.number,
+            path,
+            changes,
+            archive.password.clone(),
+            summary.to_owned(),
+            bin,
+            working.stop.clone(),
+            working.behind.clone(),
+            stay_of(desk),
+            desk.post(),
+        );
+        archive.to_choose = to_choose;
+        archive.begins_to_work(working);
     }
 
     pub(super) fn test_archive(&mut self, desk: &mut Desk<Message>) {
-        let Some(archive) = self.path.clone() else {
-            return;
-        };
+        let archive = self.shown_mut();
 
-        if self.working.is_some() {
+        if Self::says_why_not(archive.why_nothing_comes_out(), desk) {
             return;
         }
 
-        let number = worker::next_work_number();
-        let stop = Arc::new(AtomicBool::new(false));
-        let behind = Arc::new(AtomicBool::new(false));
+        let Some(path) = archive.path.clone() else {
+            return;
+        };
+        let working = WorkingState::begun(words::testing_title(name_of(&path)), None);
 
-        self.working = Some(WorkingState {
-            number,
-            title: words::testing_title(self.archive_stem()),
-            progress: None,
-            stop: Arc::clone(&stop),
-            behind: Arc::clone(&behind),
-            return_stage: self.stage,
-            needed: self.tree.summary.unpacked_bytes,
-        });
-        self.set_stage(Stage::Working);
         worker::start_test(
-            number,
-            archive,
-            self.active_password(),
-            stop,
-            behind,
+            working.number,
+            path,
+            archive.password.clone(),
+            working.stop.clone(),
+            working.behind.clone(),
             stay_of(desk),
             desk.post(),
         );
+        archive.begins_to_work(working);
+    }
+
+    pub(super) fn work_of(&mut self, number: u64) -> Option<&mut WorkingState> {
+        self.open
+            .values_mut()
+            .filter_map(|archive| archive.working.as_mut())
+            .find(|working| working.number == number)
     }
 
     pub(super) fn work_finished(
@@ -244,131 +177,132 @@ impl ArchiveApp {
         outcome: WorkOutcome,
         desk: &mut Desk<Message>,
     ) {
-        let Some(working) = self.working.take_if(|working| working.number == number) else {
+        let working = self.open.iter_mut().find_map(|(tab, archive)| {
+            archive
+                .working
+                .take_if(|working| working.number == number)
+                .map(|_| *tab)
+        });
+        let Some(tab) = working else {
             return;
         };
 
-        self.dialog = None;
+        if matches!(self.dialog, Some(super::ActiveDialog::CloseWhileWorking(_))) {
+            self.dialog = None;
+        }
 
         match outcome {
             WorkOutcome::Unpacked {
-                result_path,
+                results,
                 into,
                 files,
                 left_out,
                 binned_archive,
-            } => {
-                let can_bin_archive = binned_archive.is_none() && self.path.is_some();
-
-                self.done = Some(DoneState {
-                    is_unpack: true,
-                    result_path,
-                    into,
-                    files,
-                    size: 0,
-                    left_out,
-                    binned_archive,
-                    can_bin_archive,
-                });
-                self.set_stage(Stage::Done);
-            }
+            } => self.came_out(
+                tab,
+                (results, into),
+                (files, left_out),
+                binned_archive,
+                desk,
+            ),
 
             WorkOutcome::Packed {
                 archive,
-                into,
                 size,
                 left_out,
+                ..
             } => {
-                self.new_archive = None;
-                self.done = Some(DoneState {
-                    is_unpack: false,
-                    result_path: archive,
-                    into,
-                    files: 0,
+                let ended = Ended::Packed {
+                    archive: archive.clone(),
                     size,
                     left_out,
-                    binned_archive: None,
-                    can_bin_archive: false,
-                });
-                self.set_stage(Stage::Done);
+                };
+                let made = Archive {
+                    ended: Some(ended),
+                    ..Archive::of(archive)
+                };
+
+                self.fill(tab, made, desk);
             }
 
-            WorkOutcome::Tested { files } => {
-                self.tested_files = files;
-                self.set_stage(Stage::Tested);
-            }
+            WorkOutcome::Tested { files } => self.ends(tab, Some(Ended::Tested { files })),
 
             WorkOutcome::Edited {
-                archive,
+                archive: path,
                 undo,
                 summary,
             } => {
-                let locked = self.locked.take();
-
-                self.last_undo = Some((undo, archive.clone()));
                 desk.say(summary);
-                self.open_archive(archive, true, desk);
 
-                if locked.is_some() {
-                    self.locked = locked;
-                    self.rescan_with_password(desk);
+                if let Some(archive) = self.open.get_mut(&tab) {
+                    archive.last_undo = Some(Binned {
+                        archive: path,
+                        done: undo,
+                    });
+                }
+
+                self.read_anew(tab, desk);
+            }
+
+            WorkOutcome::WrongPassword | WorkOutcome::NeedsPassword => {
+                if let Some(archive) = self.open.get_mut(&tab) {
+                    archive.password = None;
+                    archive.locked = Some(LockedState {
+                        is_wrong: matches!(outcome, WorkOutcome::WrongPassword),
+                        ..LockedState::default()
+                    });
                 }
             }
 
-            WorkOutcome::WrongPassword => {
-                let locked = self.locked.get_or_insert_with(|| LockedState {
-                    names_hidden: false,
-                    secret: Secret::default(),
-                    show_password: false,
-                    is_wrong: true,
-                });
-
-                locked.is_wrong = true;
-                self.set_stage(Stage::Card);
-            }
-
-            WorkOutcome::NeedsPassword => {
-                self.locked.get_or_insert_with(|| LockedState {
-                    names_hidden: false,
-                    secret: Secret::default(),
-                    show_password: false,
-                    is_wrong: false,
-                });
-                self.set_stage(Stage::Card);
-            }
-
             WorkOutcome::NoRoom { needed, free } => {
-                self.fault = Some(FaultKind::NoRoom {
-                    needed: needed.max(working.needed),
-                    free,
-                });
-                self.set_stage(Stage::Fault);
+                self.fails(tab, FaultKind::NoRoom { needed, free });
             }
 
-            WorkOutcome::Damaged => {
-                self.fault = Some(FaultKind::Damaged);
-                self.set_stage(Stage::Fault);
-            }
-
-            WorkOutcome::UnsafeNames => {
-                self.fault = Some(FaultKind::UnsafeNames);
-                self.set_stage(Stage::Fault);
-            }
-
-            WorkOutcome::NameTaken(name) => {
-                desk.say(words::status_name_taken(name));
-                self.set_stage(working.return_stage);
-            }
-
-            WorkOutcome::Stopped => {
-                self.set_stage(working.return_stage);
-            }
-
-            WorkOutcome::Failed(why) => {
-                self.fault = Some(FaultKind::Other(why));
-                self.set_stage(Stage::Fault);
-            }
+            WorkOutcome::Damaged => self.fails(tab, FaultKind::Damaged),
+            WorkOutcome::UnsafeNames => self.fails(tab, FaultKind::UnsafeNames),
+            WorkOutcome::Failed(why) => self.fails(tab, FaultKind::Other(why)),
+            WorkOutcome::NameTaken(name) => desk.say(words::status_name_taken(name)),
+            WorkOutcome::Stopped => {}
         }
+    }
+
+    fn came_out(
+        &mut self,
+        tab: TabId,
+        (results, into): (Vec<PathBuf>, PathBuf),
+        (files, left_out): (u64, u64),
+        binned: Option<Vec<vde_work::Done>>,
+        desk: &Desk<Message>,
+    ) {
+        let path = self.open.get(&tab).and_then(|archive| archive.path.clone());
+        let binned = binned
+            .zip(path)
+            .map(|(done, archive)| Binned { archive, done });
+        let is_binned = binned.is_some();
+
+        let ended = Ended::Extracted {
+            results,
+            into,
+            files,
+            left_out,
+            binned,
+        };
+
+        if is_binned {
+            self.empties(tab, ended, desk);
+        } else {
+            self.ends(tab, Some(ended));
+        }
+    }
+
+    fn ends(&mut self, tab: TabId, ended: Option<Ended>) {
+        if let Some(archive) = self.open.get_mut(&tab) {
+            archive.ended = ended;
+        }
+    }
+
+    fn fails(&mut self, tab: TabId, fault: FaultKind) {
+        self.ends(tab, Some(Ended::Failed(fault)));
     }
 }
 

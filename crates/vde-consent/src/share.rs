@@ -5,9 +5,8 @@ use vde_programs::Shelf;
 use vde_toolkit::{
     App, Button, Command, Desk, Drawn, Element, Place, Plea, Post, Sight, Text, Tone,
     config::Settings,
-    darkened,
     wayland::{ToCast, picture_of},
-    widgets::{Icon, Rect, Size as Letters, Sketch},
+    widgets::{Icon, Size as Letters},
 };
 use vde_words::common;
 use vde_work::{Seen, Shared, Sharing, ToShare};
@@ -319,10 +318,6 @@ impl App for Choosing {
 
     fn settled(&mut self, settings: &Settings, desk: &mut Desk<Message>) {
         self.look_for_the_signs(settings, desk.post());
-    }
-
-    fn draw_what_is_behind(&self, whole: Rect, on: &mut Sketch<'_>) {
-        darkened(whole, on);
     }
 
     fn view(&self) -> Element<Message> {

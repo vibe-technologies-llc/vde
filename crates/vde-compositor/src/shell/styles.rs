@@ -6,6 +6,8 @@ use vde_core::{Edge, Point, Rect, Size};
 use super::springs::{By, Curve, Cut, Look, Moves};
 
 const HARDLY_PAST: f64 = 0.92;
+const VANISHES: By = By::spring(52.0).led(0.7);
+const VANISHES_ONCE_THERE: By = By::spring(52.0).led(0.8).after(0.07);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Hinge {
@@ -25,7 +27,9 @@ pub enum Case {
     Notice(Edge),
     Panel(Edge),
     Ground,
+    Question,
     Lock,
+    Switcher,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -127,6 +131,14 @@ pub fn plan(style: Movement, case: Case, stand: Stand, passage: Passage) -> Plan
         };
 
         return Plan::of(Look::whole(stand.goes).unseen(), Moves::by(fades));
+    }
+
+    if case == Case::Switcher {
+        return switcher(style, stand, passage);
+    }
+
+    if case == Case::Question && style != Movement::Calm {
+        return question(stand, passage);
     }
 
     match style {
@@ -252,12 +264,45 @@ pub fn before_it_is_indicated(style: Movement, window: Rect, landing: Rect, scre
     }
 }
 
+fn switcher(style: Movement, Stand { goes, .. }: Stand, passage: Passage) -> Plan {
+    const SMALLER: f64 = 0.97;
+
+    let quickly = By::spring(60.0).led(0.8);
+
+    if style == Movement::Calm {
+        return Plan::of(Look::whole(goes).unseen(), only_fading(quickly));
+    }
+
+    let away = match passage {
+        Passage::Comes => scaled(goes, SMALLER, middle_of(goes)),
+        Passage::Goes => goes,
+    };
+
+    Plan::of(Look::whole(away).unseen(), Moves::by(quickly))
+}
+
+fn question(Stand { goes, .. }: Stand, passage: Passage) -> Plan {
+    const COMES: Duration = Duration::from_millis(170);
+    const GOES: Duration = Duration::from_millis(120);
+
+    let (smaller, lasts, fades) = match passage {
+        Passage::Comes => (0.965, COMES, Curve::ShowsEarly),
+        Passage::Goes => (0.985, GOES, Curve::FadesLate),
+    };
+    let by = |curve| By::Curve { lasts, curve };
+
+    Plan::of(
+        Look::whole(scaled(goes, smaller, middle_of(goes))).unseen(),
+        Moves::by(by(Curve::Settles)).fading(by(fades)),
+    )
+}
+
 fn calm(Stand { goes, .. }: Stand, passage: Passage) -> Plan {
     Plan::of(
         Look::whole(goes).unseen(),
         only_fading(match passage {
-            Passage::Comes => By::spring(26.0),
-            Passage::Goes => By::spring(32.0),
+            Passage::Comes => By::spring(40.0).led(0.4),
+            Passage::Goes => VANISHES,
         }),
     )
 }
@@ -292,7 +337,7 @@ fn flow(case: Case, Stand { goes, card, screen }: Stand, passage: Passage) -> Pl
 
             Plan::of(
                 Look::whole(area).unseen(),
-                Moves::by(BACK).fading(By::spring(34.0).after(0.02)),
+                Moves::by(BACK).fading(VANISHES.after(0.02)),
             )
         }
 
@@ -307,7 +352,10 @@ fn flow(case: Case, Stand { goes, card, screen }: Stand, passage: Passage) -> Pl
             let dives = |quickness: f64| By::spring(quickness).led(0.35);
             let moves = narrowing(toward, dives(28.0), (dives(26.0), dives(22.0)));
 
-            Plan::of(Look::whole(into).unseen(), moves.fading(By::spring(24.0)))
+            Plan::of(
+                Look::whole(into).unseen(),
+                moves.fading(VANISHES_ONCE_THERE),
+            )
         }
 
         (Case::AnotherDesk { is_backwards }, _) => {
@@ -334,7 +382,7 @@ fn flow(case: Case, Stand { goes, card, screen }: Stand, passage: Passage) -> Pl
                 away,
                 match passage {
                     Passage::Comes => Moves::by(FLOW).fading(By::spring(60.0).led(1.0)),
-                    Passage::Goes => Moves::by(BACK).fading(By::spring(36.0).after(0.07)),
+                    Passage::Goes => Moves::by(BACK).fading(VANISHES.after(0.05)),
                 },
             )
             .uncovering(card, goes)
@@ -343,7 +391,7 @@ fn flow(case: Case, Stand { goes, card, screen }: Stand, passage: Passage) -> Pl
         (Case::Preview(hinge), _) => {
             let (smaller, nearer, moves) = match passage {
                 Passage::Comes => (0.8, 16, Moves::by(POP).fading(INK)),
-                Passage::Goes => (0.9, 10, Moves::by(BACK).fading(By::spring(38.0))),
+                Passage::Goes => (0.9, 10, Moves::by(BACK).fading(VANISHES)),
             };
             let area = scaled(goes, smaller, hinge.point_of(card));
 
@@ -356,7 +404,7 @@ fn flow(case: Case, Stand { goes, card, screen }: Stand, passage: Passage) -> Pl
         (Case::Menu { about }, _) => {
             let (smaller, moves) = match passage {
                 Passage::Comes => (0.86, Moves::by(POP).fading(INK)),
-                Passage::Goes => (0.92, Moves::by(BACK).fading(By::spring(38.0))),
+                Passage::Goes => (0.92, Moves::by(BACK).fading(VANISHES)),
             };
 
             Plan::of(Look::whole(scaled(goes, smaller, about)).unseen(), moves)
@@ -377,7 +425,7 @@ fn flow(case: Case, Stand { goes, card, screen }: Stand, passage: Passage) -> Pl
 
             Plan::of(
                 Look::whole(moved(goes, toward(edge, TO))).unseen(),
-                Moves::by(By::spring(30.0).led(0.3)).fading(By::spring(34.0).after(0.03)),
+                Moves::by(By::spring(30.0).led(0.3)).fading(VANISHES.after(0.02)),
             )
             .within(screen)
         }
@@ -391,7 +439,7 @@ fn flow(case: Case, Stand { goes, card, screen }: Stand, passage: Passage) -> Pl
         )
         .within(screen),
 
-        (Case::Ground | Case::Lock, _) => {
+        (Case::Ground | Case::Question | Case::Lock | Case::Switcher, _) => {
             Plan::of(Look::whole(goes).unseen(), Moves::by(By::spring(30.0)))
         }
     }
@@ -411,7 +459,7 @@ fn hinge(case: Case, Stand { goes, card, screen }: Stand, passage: Passage) -> P
             let title = Rect::new(goes.origin.x, goes.origin.y, goes.size.width, TITLE_BAR);
             let (higher, moves) = match passage {
                 Passage::Comes => (HIGHER, Moves::by(MOVE).fading(INK).unrolling(DRAWER)),
-                Passage::Goes => (0, Moves::by(SNAP).fading(By::spring(45.0).after(0.07))),
+                Passage::Goes => (0, Moves::by(SNAP).fading(VANISHES.after(0.05))),
             };
 
             Plan::of(
@@ -435,7 +483,7 @@ fn hinge(case: Case, Stand { goes, card, screen }: Stand, passage: Passage) -> P
                 Look::whole(square).unseen(),
                 Moves::by(MOVE).fading(match passage {
                     Passage::Comes => INK,
-                    Passage::Goes => By::spring(28.0),
+                    Passage::Goes => VANISHES_ONCE_THERE,
                 }),
             )
         }
@@ -475,9 +523,7 @@ fn hinge(case: Case, Stand { goes, card, screen }: Stand, passage: Passage) -> P
             let moves = match passage {
                 Passage::Comes => Moves::by(DRAWER).fading(INK),
 
-                Passage::Goes => {
-                    Moves::by(By::spring(48.0).led(0.6)).fading(By::spring(45.0).after(0.05))
-                }
+                Passage::Goes => Moves::by(By::spring(48.0).led(0.6)).fading(VANISHES.after(0.04)),
             };
 
             Plan::of(
@@ -500,7 +546,7 @@ fn hinge(case: Case, Stand { goes, card, screen }: Stand, passage: Passage) -> P
         )
         .within(screen),
 
-        (Case::Ground | Case::Lock, _) => Plan::of(
+        (Case::Ground | Case::Question | Case::Lock | Case::Switcher, _) => Plan::of(
             Look::whole(moved(goes, out_of_sight(Edge::Top, goes.size))),
             Moves::by(MOVE),
         )
@@ -520,7 +566,7 @@ fn depth(case: Case, Stand { goes, card, screen }: Stand, passage: Passage) -> P
                 Passage::Goes => (
                     0.88,
                     12,
-                    Moves::by(By::spring(20.0)).fading(By::spring(26.0).after(0.03)),
+                    Moves::by(By::spring(20.0)).fading(VANISHES.after(0.02)),
                 ),
             };
             let area = scaled(goes, smaller, middle_of(goes));
@@ -532,7 +578,7 @@ fn depth(case: Case, Stand { goes, card, screen }: Stand, passage: Passage) -> P
             Look::whole(into).unseen(),
             Moves::by(FAR).fading(match passage {
                 Passage::Comes => FADE,
-                Passage::Goes => By::spring(22.0),
+                Passage::Goes => VANISHES_ONCE_THERE,
             }),
         ),
 
@@ -559,7 +605,7 @@ fn depth(case: Case, Stand { goes, card, screen }: Stand, passage: Passage) -> P
             let (smaller, nearer, moves) = match (case, passage) {
                 (Case::Preview(_), Passage::Comes) => (0.92, 8, Moves::by(NEAR).fading(FADE)),
                 (_, Passage::Comes) => (0.94, 16, Moves::by(NEAR).fading(FADE)),
-                (_, Passage::Goes) => (0.95, 12, Moves::by(By::spring(36.0))),
+                (_, Passage::Goes) => (0.95, 12, Moves::by(By::spring(36.0)).fading(VANISHES)),
             };
             let area = scaled(goes, smaller, hinge.point_of(card));
 
@@ -583,7 +629,7 @@ fn depth(case: Case, Stand { goes, card, screen }: Stand, passage: Passage) -> P
 
             let (by, moves) = match passage {
                 Passage::Comes => (28, Moves::by(NEAR).fading(FADE)),
-                Passage::Goes => (20, Moves::by(By::spring(24.0)).fading(By::spring(30.0))),
+                Passage::Goes => (20, Moves::by(By::spring(24.0)).fading(VANISHES)),
             };
             let area = scaled(goes, SMALLER, middle_of(goes));
 
@@ -596,7 +642,7 @@ fn depth(case: Case, Stand { goes, card, screen }: Stand, passage: Passage) -> P
         )
         .within(screen),
 
-        (Case::Ground | Case::Lock, _) => {
+        (Case::Ground | Case::Question | Case::Lock | Case::Switcher, _) => {
             const BIGGER: f64 = 1.05;
 
             Plan::of(

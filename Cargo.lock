@@ -3129,6 +3129,7 @@ dependencies = [
  "toml",
  "vde-apart",
  "vde-core",
+ "vde-dates",
  "vde-packing",
  "vde-picture",
  "vde-programs",
@@ -3811,6 +3812,7 @@ name = "vde-programs"
 version = "0.1.0"
 dependencies = [
  "jiff",
+ "parking_lot 0.13.0",
  "rustix",
  "thiserror 2.0.30",
  "vde-config",

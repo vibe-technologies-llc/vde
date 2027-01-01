@@ -347,6 +347,7 @@ fn controls() -> Vec<(&'static str, Made)> {
                     side: 20.0,
                     text: "A file".to_owned(),
                     tone: Tone::Plain,
+                    after: None,
                     columns: Vec::<Column>::new(),
                     is_chosen: false,
                     means: Some(1),
@@ -373,6 +374,7 @@ fn controls() -> Vec<(&'static str, Made)> {
             of(|| {
                 Element::Crumbs(
                     vec![Crumb {
+                        picture: None,
                         text: "Home".to_owned(),
                         means: 1,
                         menu: None,
