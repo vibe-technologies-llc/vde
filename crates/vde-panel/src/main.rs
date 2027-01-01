@@ -52,8 +52,8 @@ use vde_status::{
 use vde_toolkit::{
     App, Crew, Desk, Element, Heeded, Input, Keys, Leaf, Place, Ready, Seat, Shuffle, Stretches,
     config::{
-        self, Aeroplane, Arranged, Hiding, OwnSign, Panel as Taskbar, Part, Rule, SeenIcon,
-        Settings, Shows, THE_SECOND_SCREEN, THE_TASK_MANAGER,
+        self, Aeroplane, Hiding, OwnSign, Panel as Taskbar, Part, Rule, SeenIcon, Settings, Shows,
+        THE_SECOND_SCREEN, THE_TASK_MANAGER,
     },
     theme::Appearance,
     wayland::{
@@ -80,7 +80,7 @@ use crate::{
     plugged::Plugged,
     quick::{Night, Page, Quick, Seen},
     stacks::{Belongs, Stack, put_in_order, shuffled, stacks},
-    start::{Asked, Start, Who},
+    start::{Asked, Lately, Place as Own, Start},
     status::{News, Status},
 };
 
@@ -205,7 +205,6 @@ enum Message {
     Shuffled(String, usize, Shuffle),
     PinToTheMenu(String, bool),
     Start(Asked),
-    Arrange(Arranged),
     OpenTheFile(PathBuf),
     End(Ending),
     Leave(Ending),
@@ -458,11 +457,7 @@ impl App for Panel {
 
     fn leaf(&self, name: &str) -> Option<Leaf<Message>> {
         match name {
-            start::NAME => {
-                let today = self.dates.day_in_short(self.now.date());
-
-                Some(self.start.leaf(&self.settings, today, self.at_work.all()))
-            }
+            start::NAME => Some(self.start.leaf(&self.settings, self.at_work.all())),
 
             missed::NAME => {
                 let now = ZonedDateTime::now();
@@ -580,7 +575,7 @@ impl App for Panel {
             read_what_was_used(desk.post());
 
             if is_open {
-                read_who_is_here(desk.post());
+                read_what_was_opened_lately(self.settings.clone(), desk.post());
             }
 
             if let Some(faces) = self.faces.as_ref().filter(|_| is_open) {
@@ -1613,10 +1608,6 @@ impl Panel {
                 self.start.take(Asked::Typed(typed));
             }
 
-            Message::Arrange(arranged) => {
-                self.change(|settings| settings.start.arranged = arranged, desk);
-            }
-
             Message::OpenTheFile(path) => open_the_file(path, desk),
 
             Message::Start(asked) => self.start.take(asked),
@@ -1862,8 +1853,12 @@ fn read_what_was_used(post: vde_toolkit::Post<Message>) {
     thread::spawn(move || post.send(Message::Start(Asked::Used(Used::load()))));
 }
 
-fn read_who_is_here(post: vde_toolkit::Post<Message>) {
-    thread::spawn(move || post.send(Message::Start(Asked::Who(Who::here()))));
+fn read_what_was_opened_lately(settings: Settings, post: vde_toolkit::Post<Message>) {
+    thread::spawn(move || {
+        let lately = Lately::all(&settings);
+
+        post.send(Message::Start(Asked::Lately(lately, Own::all())));
+    });
 }
 
 fn open_the_rules_for(identifier: &str, desk: &mut Desk<Message>) {

@@ -928,9 +928,10 @@ It lies on the first screen, or on the one that is named once that one is there.
 
 **Programs are chosen from a menu or by a search**, whichever the person has the Super key open. The menu is a leaf of
 the panel, and the search is `vde-launcher`. The compositor asks for the one that is wanted, and for the other where
-there is none. The menu has a rail down its side for what is pinned, all programs and each kind, and finds programs, pages of the settings and
-files of one's own. Files are walked anew for each thing typed, on a thread of their own that gives up once more is typed, no further than a
-few folders down and for less than half a second, never through a link. What rises from the rail lies inside the menu, as a menu of its own
+there is none. The menu has two panes: programs, which are the pinned ones or all, and beside them the files that were used last and the
+places of one's own. It finds programs, pages of the settings and files of one's own. What was used last is read by `lately.rs` of `vde-search` from
+`recently-used.xbel`, which other programs write as well, and from what is newest in one's own folders. Files are walked anew for each thing typed, on a thread of their own that gives up once more is typed, no further than a
+few folders down and for less than half a second, never through a link. What rises from its foot lies inside the menu, as a menu of its own
 would close it.
 
 **The panel waits for no disk while it draws or is pressed.** What was used, the settings a new program is told and the token it
@@ -1585,7 +1586,8 @@ is not theirs to give away.
 **Parts of VDE are of glass by one step** (`glazing.rs` of `vde-toolkit`), after all is placed and before it is drawn, so no program knows of it. The
 lowest ground of a surface lets through as much as is wished, and is blurred behind, wherever it is and as it moves. What lies on it in a
 shade of it becomes a thin veil of white, black or the accent that is told apart from the ground as before, and what is strong, such as a button in the
-accent, stays solid. The shares are worked out in light, as that is what the compositor mixes. On a picture, in high contrast and where nobody blurs,
+accent, stays solid. What reaches beyond the ground it lies on, such as a card that peeks out from behind another, is a ground of its own. A
+shadow is drawn beside what is seen through and never under it, as it would darken its edge. The shares are worked out in light, as that is what the compositor mixes. On a picture, in high contrast and where nobody blurs,
 all stays solid.
 
 ## The toolkit

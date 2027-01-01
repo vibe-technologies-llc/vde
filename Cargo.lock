@@ -3822,6 +3822,7 @@ dependencies = [
 name = "vde-search"
 version = "0.1.0"
 dependencies = [
+ "jiff",
  "thiserror 2.0.28",
  "vde-programs",
  "vde-status",

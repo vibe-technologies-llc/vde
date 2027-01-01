@@ -352,9 +352,11 @@ pub struct Room {
 }
 
 #[derive(Clone)]
-pub struct Railed<M> {
-    pub rail: Element<M>,
+pub struct Parted<M> {
+    pub head: Element<M>,
     pub body: Element<M>,
+    pub beside: Element<M>,
+    pub foot: Element<M>,
     pub rising: Option<Element<M>>,
 }
 
@@ -816,7 +818,7 @@ pub enum Element<M> {
         before: Option<Before<M>>,
     },
     Framed(Box<Frame<M>>),
-    Railed(Box<Railed<M>>),
+    Parted(Box<Parted<M>>),
     Halves(Box<Halves<M>>),
     Around(Room, Box<Self>),
     Rows(Vec<Self>),
@@ -978,7 +980,7 @@ impl<M> fmt::Debug for Element<M> {
             Self::Sign(sign) => named("Sign", &sign.text),
             Self::Setting { name, .. } => named("Setting", name),
             Self::Framed(frame) => formatter.debug_tuple("Framed").field(&frame.body).finish(),
-            Self::Railed(railed) => formatter.debug_tuple("Railed").field(&railed.body).finish(),
+            Self::Parted(parted) => formatter.debug_tuple("Parted").field(&parted.body).finish(),
             Self::Halves(halves) => formatter
                 .debug_tuple("Halves")
                 .field(&halves.first)
@@ -1495,8 +1497,8 @@ impl<M> Element<M> {
         Self::Halves(Box::new(halves))
     }
 
-    pub fn railed(railed: Railed<M>) -> Self {
-        Self::Railed(Box::new(railed))
+    pub fn parted(parted: Parted<M>) -> Self {
+        Self::Parted(Box::new(parted))
     }
 
     pub fn around(across: f32, down: f32, inner: Self) -> Self {
@@ -1676,13 +1678,16 @@ impl<M> Element<M> {
                 }
             }
 
-            Self::Railed(railed) => {
-                let Railed { rail, body, rising } = &**railed;
+            Self::Parted(parted) => {
+                let Parted {
+                    head,
+                    body,
+                    beside,
+                    foot,
+                    rising,
+                } = &**parted;
 
-                for part in [Some(body), Some(rail), rising.as_ref()]
-                    .into_iter()
-                    .flatten()
-                {
+                for part in [head, body, beside, foot].into_iter().chain(rising) {
                     part.each_part(done);
                 }
             }

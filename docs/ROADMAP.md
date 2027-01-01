@@ -276,6 +276,8 @@ the settings say so. For one in a sandbox it is a wall.
   `vde-helper` has the kernel mount them, which sends from a reserved port, makes the mount call of NFSv3 itself and speaks v4. Ours to do is
   then to find the computers (`_nfs._tcp` over mDNS) and to list what they export, by `EXPORT` of MOUNT for v3 and by reading the root of the
   server for v4. A server goes by the numbers of who asks (`AUTH_SYS`), so what may not be written has to be said plainly.
+- [S] What was opened with a program of VDE is written into `recently-used.xbel`, which the start menu reads, with a way to forget it and to
+  keep nothing.
 - [S] `vde-files`: a folder of a share of the network is not watched for what somebody else changes there, as that of another computer over
   SSH now is.
 - [S] Screen readers: the editor, the settings below their list, the side lists of Settings and Files, questions and the overview tried with Orca

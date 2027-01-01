@@ -207,21 +207,10 @@ next-one = التالي
 one-before = السابق
 pinned = المثبتة
 all-programs = كل البرامج
-type-to-search = اكتب للبحث في البرامج
+type-to-search = ابحث في البرامج والملفات والإعدادات
 used-most = الأكثر استخدامًا
 right-click-to-keep = انقر برنامجًا بالزر الأيمن لإبقائه هنا
-program-count =
-    { $count ->
-        [zero] لا برامج
-        [one] برنامج واحد
-        [two] برنامجان
-        [few] { $count } برامج
-        [many] { $count } برنامجًا
-       *[other] { $count } برنامج
-    }
-results = النتائج
 nothing-called-that = لا يوجد شيء بهذا الاسم
-everything-else = كل ما عدا ذلك
 keep-at-top = إبقاء في الأعلى
 no = لا
 still-going-on = ما زال جاريًا
@@ -242,3 +231,9 @@ drive-can-be-taken-out = يمكن إخراج { $name } الآن
 drive-stays = لا يمكن إخراج { $name } بعد
 locked-drive = مقفل، اضغط لفتحه
 free-of = { $free } فارغ من { $whole }
+recent-files = الملفات الأخيرة
+places = الأماكن
+to-do = إجراءات
+home = المجلد الشخصي
+documents = المستندات
+downloads = التنزيلات

@@ -64,7 +64,7 @@ pub use crate::{
         Afloat, Area, Aside, BarButton, Before, Branch, Brought, Button, Calendar, Canvas, Cell,
         Choice, Closer, Column, Crumb, Dialog, Drawn, Drops, Editor, Element, End, Fold, Folded,
         Footed, Frame, Ground, Halves, Hand, Head, Item, Leads, Leaf, Lettered, Line, Look, Many,
-        Menus, Offer, Offers, Pad, Pen, Piece, Placing, Plate, Railed, Room, Ruled, Said,
+        Menus, Offer, Offers, Pad, Parted, Pen, Piece, Placing, Plate, Room, Ruled, Said,
         SecretTyping, Setting, Shown, Shuffle, Sight, Sign, Spot, Steer, Steered, Stepper,
         Stretches, Stroke, Swatch, Takes, Text, Tick, Ticked, Toggle, Tone, Towards, Turned,
         Typing, Way, Wide, Written, Zoom,

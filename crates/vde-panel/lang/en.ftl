@@ -179,17 +179,10 @@ next-one = The next one
 one-before = The one before
 pinned = Pinned
 all-programs = All programs
-type-to-search = Type to search programs
+type-to-search = Search programs, files and settings
 used-most = Used most
 right-click-to-keep = Right click a program to keep it here
-program-count =
-    { $count ->
-        [one] 1 program
-       *[other] { $count } programs
-    }
-results = Results
 nothing-called-that = Nothing is called that
-everything-else = Everything else
 keep-at-top = Keep at the top
 no = No
 still-going-on = Still going on
@@ -208,3 +201,9 @@ drive-can-be-taken-out = { $name } can be taken out now
 drive-stays = { $name } cannot be taken out yet
 locked-drive = Locked, press to open it
 free-of = { $free } free of { $whole }
+recent-files = Recent files
+places = Places
+to-do = Actions
+home = Home
+documents = Documents
+downloads = Downloads

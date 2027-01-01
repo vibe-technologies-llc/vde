@@ -1,4 +1,4 @@
-use vde_config::{Arranged, Opens, Start};
+use vde_config::{Opens, Start};
 
 use crate::{
     sheet::{Reach, Sheet},
@@ -9,10 +9,6 @@ pub fn fill(sheet: &mut Sheet) {
     let opens = [
         (words::start_opens_menu(), Opens::Menu),
         (words::start_opens_search(), Opens::Search),
-    ];
-    let arranged = [
-        (words::icons(), Arranged::Grid),
-        (words::start_arranged_list(), Arranged::List),
     ];
 
     let length = Reach {
@@ -25,14 +21,6 @@ pub fn fill(sheet: &mut Sheet) {
         sheet.choice(words::start_super_opens(), "", &opens, |settings| {
             &mut settings.start.opens
         }),
-        sheet.choice(words::start_programs_as(), "", &arranged, |settings| {
-            &mut settings.start.arranged
-        }),
-        sheet.switch(
-            words::start_kinds_of_programs(),
-            words::start_kinds_of_programs_about(),
-            |settings| &mut settings.start.shows_kinds,
-        ),
         sheet.number(
             words::start_used_most(),
             words::start_used_most_about(),

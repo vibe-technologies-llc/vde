@@ -1,16 +1,14 @@
-use std::{env, rc::Rc};
+use std::{env, path::PathBuf, rc::Rc};
 
-use vde_connections::heading;
 use vde_core::Picture;
-use vde_password::{People, picture_of};
-use vde_programs::{Entry as Program, Group, Used};
-use vde_search::{Does, Ending, Finding, Learned, Search, away_from};
+use vde_programs::{Dress, Entry as Program, Group, Mimes, Shelf, Used, own_folder};
+use vde_search::{Does, Ending, Finding, Learned, OwnFile, Search, away_from};
 use vde_status::Ongoing;
 use vde_toolkit::{
-    BarButton, Cell, Drawn, Element, End, Item, Leads, Leaf, Many, Menus, Plate, Railed, Room,
-    Setting, Tone, Typing,
-    config::{Arranged, Settings},
-    widgets::{Entry, Icon, Ink, mixed},
+    BarButton, Drawn, Element, End, Item, Leads, Leaf, Many, Menus, Parted, Plate, Room, Text,
+    Tone, Typing,
+    config::Settings,
+    widgets::{Entry, Icon, Ink, Size},
 };
 use vde_words::common;
 
@@ -18,21 +16,26 @@ use crate::{Message, faces::Known, words};
 
 pub const NAME: &str = "start";
 
-const ASIDE: f32 = 12.0;
+const ASIDE: f32 = 8.0;
 const ROW: f32 = 34.0;
-const FACE: f32 = 28.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pane {
     Pinned,
     All,
-    Of(Group),
 }
 
-#[derive(Clone, Debug, Default)]
-pub struct Who {
-    pub called: String,
+#[derive(Clone, Debug)]
+pub struct Lately {
+    pub file: OwnFile,
     pub picture: Option<Picture>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Place {
+    pub icon: Icon,
+    pub name: &'static str,
+    pub path: PathBuf,
 }
 
 #[derive(Clone, Debug)]
@@ -44,18 +47,18 @@ pub enum Asked {
     End(Option<Ending>),
     Learned(Learned),
     Used(Used),
-    Who(Who),
+    Lately(Vec<Lately>, Vec<Place>),
 }
 
 #[derive(Debug, Default)]
 pub struct Start {
     programs: Rc<Vec<Known>>,
     used: Used,
-    who: Who,
     known: Vec<Program>,
+    lately: Vec<Lately>,
+    places: Vec<Place>,
     pub search: Search,
     pane: Option<Pane>,
-    narrowed: Option<Group>,
     ending: Option<Ending>,
     shows_power: bool,
 }
@@ -72,7 +75,6 @@ impl Start {
     pub fn begin(&mut self, told: impl Fn(Learned) + Clone + Send + 'static) {
         self.search.begin(told);
         self.pane = None;
-        self.narrowed = None;
         self.ending = None;
         self.shows_power = false;
     }
@@ -80,27 +82,21 @@ impl Start {
     pub fn take(&mut self, asked: Asked) {
         match asked {
             Asked::Used(used) => self.used = used,
-            Asked::Who(who) => self.who = who,
+
+            Asked::Lately(lately, places) => {
+                self.lately = lately;
+                self.places = places;
+            }
 
             Asked::Typed(_) => {
-                self.narrowed = None;
+                self.ending = None;
                 self.shows_power = false;
             }
 
             Asked::Shown(pane) => {
+                self.search.clear();
+                self.pane = Some(pane);
                 self.shows_power = false;
-
-                match pane {
-                    Pane::Of(group) if self.is_searching() => {
-                        self.narrowed = (self.narrowed != Some(group)).then_some(group);
-                    }
-
-                    pane => {
-                        self.search.clear();
-                        self.narrowed = None;
-                        self.pane = Some(pane);
-                    }
-                }
             }
 
             Asked::Power(shows_power) => self.shows_power = shows_power,
@@ -116,26 +112,37 @@ impl Start {
     }
 
     pub fn first(&self) -> Option<Message> {
-        if let Some(sum) = self.sum() {
+        if let Some(sum) = self.search.sum() {
             return Some(meant_by(sum.does));
         }
 
         let program = self
-            .found_programs()
+            .sought()
             .first()
             .and_then(|place| self.programs[*place].entry.clone())
             .map(|entry| Message::Begin(Box::new(entry)));
 
-        program.or_else(|| Some(meant_by(self.found_besides().into_iter().next()?.does)))
+        program.or_else(|| {
+            Some(meant_by(
+                self.search.found(&self.known).into_iter().next()?.does,
+            ))
+        })
     }
 
-    pub fn leaf(&self, settings: &Settings, today: String, going_on: &[Ongoing]) -> Leaf<Message> {
+    pub fn leaf(&self, settings: &Settings, going_on: &[Ongoing]) -> Leaf<Message> {
         let (wide, tallest) = settings.start.size();
+        let (body, beside) = if self.is_searching() {
+            self.found(settings)
+        } else {
+            (self.programs_shown(settings), self.files_and_places())
+        };
 
         Leaf {
-            view: Element::railed(Railed {
-                rail: self.rail(settings),
-                body: self.body(settings, today, going_on),
+            view: Element::parted(Parted {
+                head: self.head(),
+                body,
+                beside: self.question(going_on).unwrap_or(beside),
+                foot: self.foot(),
                 rising: self.shows_power.then(|| self.power()),
             }),
             wide: wide as f32,
@@ -148,24 +155,9 @@ impl Start {
             return None;
         }
 
-        let panes: Vec<Pane> = [Pane::Pinned, Pane::All]
-            .into_iter()
-            .chain(self.kinds(settings).map(Pane::Of))
-            .collect();
-        let shown = self.pane(settings);
+        let next = if by > 0 { Pane::All } else { Pane::Pinned };
 
-        let at = panes.iter().position(|pane| *pane == shown).unwrap_or(1);
-        let next = at.saturating_add_signed(by).min(panes.len() - 1);
-
-        Some(Asked::Shown(panes[next]))
-    }
-
-    fn kinds(&self, settings: &Settings) -> impl Iterator<Item = Group> {
-        let shows_kinds = settings.start.shows_kinds;
-
-        Group::ALL
-            .into_iter()
-            .filter(move |group| shows_kinds && !self.of_the_group(*group).is_empty())
+        (self.pane(settings) != next).then_some(Asked::Shown(next))
     }
 
     fn is_searching(&self) -> bool {
@@ -181,11 +173,7 @@ impl Start {
             }
         };
 
-        match self.pane {
-            Some(Pane::Of(group)) if self.of_the_group(group).is_empty() => Pane::All,
-            Some(pane) => pane,
-            None => usual(),
-        }
+        self.pane.unwrap_or_else(usual)
     }
 
     fn placed<'a>(&self, ids: impl Iterator<Item = &'a str>) -> Vec<usize> {
@@ -205,12 +193,6 @@ impl Start {
         let most = self.used.most(settings.start.most_used as usize);
 
         self.placed(most.into_iter())
-    }
-
-    fn of_the_group(&self, group: Group) -> Vec<usize> {
-        (0..self.programs.len())
-            .filter(|place| self.group_of(*place) == Some(group))
-            .collect()
     }
 
     fn group_of(&self, place: usize) -> Option<Group> {
@@ -249,299 +231,215 @@ impl Start {
         found.into_iter().map(|(_, _, place)| place).collect()
     }
 
-    fn found_programs(&self) -> Vec<usize> {
-        let mut found = self.sought();
-
-        found.retain(|place| self.narrowed.is_none() || self.group_of(*place) == self.narrowed);
-        found
-    }
-
-    fn sum(&self) -> Option<Finding> {
-        self.search.sum().filter(|_| self.narrowed.is_none())
-    }
-
-    fn found_besides(&self) -> Vec<Finding> {
-        if self.narrowed.is_some() {
-            Vec::new()
-        } else {
-            self.search.found(&self.known)
-        }
-    }
-
-    fn rail(&self, settings: &Settings) -> Element<Message> {
-        const BESIDE_THE_PARTING: f32 = 7.0;
-
-        let beside = Room {
-            before: ASIDE,
-            after: ASIDE,
-            ..Room::default()
-        };
-        let is_searching = self.is_searching();
-        let shown = self.pane(settings);
-        let lit: Vec<Group> = if is_searching {
-            self.sought()
-                .into_iter()
-                .filter_map(|place| self.group_of(place))
-                .collect()
-        } else {
-            Vec::new()
+    fn head(&self) -> Element<Message> {
+        const AROUND: Room = Room {
+            before: 12.0,
+            after: 12.0,
+            above: 10.0,
+            below: 10.0,
         };
 
-        let pane = |icon, name: &str, pane: Pane, is_lit: bool| {
-            let is_chosen = match pane {
-                Pane::Of(group) if is_searching => self.narrowed == Some(group),
-                _ => !is_searching && shown == pane,
-            };
-            let means = is_lit.then_some(Message::Start(Asked::Shown(pane)));
-
-            rail_button(icon, name, is_chosen, means)
-        };
-
-        let top = vec![
-            pane(Icon::Pin, words::pinned(), Pane::Pinned, true),
-            pane(Icon::Start, words::all_programs(), Pane::All, true),
-        ];
-        let kinds: Vec<Element<Message>> = self
-            .kinds(settings)
-            .map(|group| {
-                let is_lit = !is_searching || lit.contains(&group);
-
-                pane(sign_of(group), group.name(), Pane::Of(group), is_lit)
-            })
-            .collect();
-
-        let begun = |icon, name: &str, id: &str| {
-            let entry = self.own(id)?.clone();
-            let means = Message::Begin(Box::new(entry));
-
-            Some(rail_button(icon, name, false, Some(means)))
-        };
-        let power = rail_button(
-            Icon::Power,
-            words::power(),
-            self.shows_power,
-            Some(Message::Start(Asked::Power(!self.shows_power))),
-        );
-
-        let bottom = begun(Icon::Folder, common::files(), "vde-files")
-            .into_iter()
-            .chain(begun(Icon::Settings, common::settings(), "vde-settings"))
-            .chain([power])
-            .collect();
-
-        let parting = (!kinds.is_empty())
-            .then(|| Element::around(ASIDE, BESIDE_THE_PARTING, Element::Edge))
-            .into_iter();
-        let first = Room {
-            above: ASIDE,
-            ..beside
-        };
-
-        Element::stacked(
-            std::iter::once(Element::with_room(first, Element::close(top)))
-                .chain(parting)
-                .chain([
-                    Element::scrolled("rail", Element::with_room(beside, Element::close(kinds))),
-                    Element::around(ASIDE, ASIDE, Element::close(bottom)),
-                ])
-                .collect(),
+        Element::with_room(
+            AROUND,
+            Element::Typing(Typing {
+                key: NAME.to_owned(),
+                text: self.search.typed().to_owned(),
+                unless_typed: words::type_to_search().to_owned(),
+                icon: Some(Icon::Search),
+                takes_the_keys: true,
+                is_wide: true,
+                selects: None,
+                typed: Rc::new(|typed| Message::Start(Asked::Typed(typed))),
+                entered: Some(Message::Start(Asked::First)),
+            }),
         )
     }
 
-    fn body(&self, settings: &Settings, today: String, going_on: &[Ongoing]) -> Element<Message> {
-        const ROUND_THE_FOOT: Room = Room {
-            before: ASIDE,
-            after: ASIDE - BESIDE_A_SIGN,
-            above: 8.0,
-            below: 8.0,
+    fn programs_shown(&self, settings: &Settings) -> Element<Message> {
+        let shown = self.pane(settings);
+        let turns = |name: &str, pane| {
+            Element::BarButton(BarButton {
+                icon: None,
+                swatch: None,
+                text: name.to_owned(),
+                is_chosen: shown == pane,
+                is_main: false,
+                is_small: true,
+                leads: Leads::Nowhere,
+                means: Some(Message::Start(Asked::Shown(pane))),
+                menu: None,
+            })
         };
-        const BESIDE_A_SIGN: f32 = 7.0;
+        let switch = Element::with_room(
+            Room {
+                before: ASIDE,
+                after: ASIDE,
+                above: 10.0,
+                below: 2.0,
+            },
+            Element::close(vec![Element::row(vec![
+                turns(words::pinned(), Pane::Pinned),
+                turns(words::all_programs(), Pane::All),
+                Element::Spread,
+            ])]),
+        );
 
-        let search = Element::Typing(Typing {
-            key: "start".to_owned(),
-            text: self.search.typed().to_owned(),
-            unless_typed: words::type_to_search().to_owned(),
-            icon: Some(Icon::Search),
-            takes_the_keys: true,
-            is_wide: true,
-            selects: None,
-            typed: Rc::new(|typed| Message::Start(Asked::Typed(typed))),
-            entered: Some(Message::Start(Asked::First)),
-        });
-        let content = if self.is_searching() {
-            self.found(settings)
-        } else {
-            match self.pane(settings) {
-                Pane::Pinned => self.kept(settings),
-                Pane::All => self.all(settings),
-                Pane::Of(group) => self.kind(group, settings),
+        let content = match shown {
+            Pane::Pinned => self.kept(settings),
+
+            Pane::All => {
+                let all = (0..self.programs.len()).collect();
+
+                scrolled("all", vec![self.lettered(all, settings)])
             }
         };
 
-        Element::stacked(vec![
-            Element::around(ASIDE, ASIDE, search),
-            content,
-            Element::Edge,
-            Element::with_room(ROUND_THE_FOOT, self.foot(settings, today, going_on)),
-        ])
+        Element::stacked(vec![switch, content])
     }
 
     fn kept(&self, settings: &Settings) -> Element<Message> {
         let (pinned, most) = (self.pinned(settings), self.most_used(settings));
-
-        let title = if pinned.is_empty() && !most.is_empty() {
-            words::used_most()
-        } else {
-            words::pinned()
-        };
         let mut parts = Vec::new();
 
-        if pinned.is_empty() && most.is_empty() {
-            parts.push(Element::toned(words::right_click_to_keep(), Tone::Faint));
-        }
-
-        if !pinned.is_empty() {
-            parts.push(self.arranged(pinned, settings));
-
-            if !most.is_empty() {
-                parts.push(heading(words::used_most()));
-            }
+        if pinned.is_empty() {
+            parts.push(Element::around(
+                ASIDE,
+                4.0,
+                Element::prose(words::right_click_to_keep(), Tone::Faint),
+            ));
+        } else {
+            parts.push(self.listed(pinned, settings));
         }
 
         if !most.is_empty() {
-            let rows = most
-                .into_iter()
-                .map(|place| item(&self.programs[place], settings))
-                .collect();
-
-            parts.push(Element::column(rows));
+            parts.push(named(words::used_most()));
+            parts.push(self.listed(most, settings));
         }
 
-        Element::stacked(vec![
-            titled(title, String::new(), settings),
-            scrolled("pinned", parts),
-        ])
+        scrolled("pinned", parts)
     }
 
-    fn all(&self, settings: &Settings) -> Element<Message> {
-        let places: Vec<usize> = (0..self.programs.len()).collect();
-        let count = places.len().to_string();
+    fn files_and_places(&self) -> Element<Message> {
+        let mut parts = Vec::new();
 
-        let programs = match settings.start.arranged {
-            Arranged::Grid => self.arranged(places, settings),
-            Arranged::List => self.lettered(places, settings),
-        };
-
-        Element::stacked(vec![
-            titled(words::all_programs(), count, settings),
-            scrolled("all", vec![programs]),
-        ])
-    }
-
-    fn kind(&self, group: Group, settings: &Settings) -> Element<Message> {
-        let places = self.of_the_group(group);
-        let count = words::program_count(places.len());
-
-        let programs = match settings.start.arranged {
-            Arranged::Grid => self.arranged(places, settings),
-            Arranged::List => Element::column(
-                places
-                    .into_iter()
-                    .map(|place| plate(&self.programs[place], false, End::Nothing, settings))
-                    .collect(),
-            ),
-        };
-
-        Element::stacked(vec![
-            titled(group.name(), count, settings),
-            scrolled(&format!("kind {group:?}"), vec![programs]),
-        ])
-    }
-
-    fn found(&self, settings: &Settings) -> Element<Message> {
-        let programs = self.found_programs();
-        let (sum, others) = (self.sum(), self.found_besides());
-        let title = Element::around(ASIDE, 0.0, Element::heading(words::results()));
-        let key = format!("found {} {:?}", self.search.typed(), self.narrowed);
-
-        if sum.is_none() && programs.is_empty() && others.is_empty() {
-            let nothing = Element::toned(words::nothing_called_that(), Tone::Faint);
-
-            return Element::stacked(vec![title, scrolled(&key, vec![nothing])]);
+        if !self.lately.is_empty() {
+            parts.push(named(words::recent_files()));
+            parts.push(Element::close(
+                self.lately.iter().map(Lately::shown).collect(),
+            ));
         }
 
-        let (has_a_sum, has_programs) = (sum.is_some(), !programs.is_empty());
-        let mut parts: Vec<Element<Message>> =
-            sum.into_iter().map(|sum| told_of(sum, true)).collect();
+        let settings = self.own("vde-settings").map(|entry| {
+            let means = Message::Begin(Box::new(entry.clone()));
 
-        if has_programs {
-            let plates = programs
-                .into_iter()
-                .enumerate()
-                .map(|(order, place)| {
-                    let group = self.group_of(place).unwrap_or_default();
-                    let end = End::Told(group.name().to_owned());
+            row_of(Icon::Settings, None, common::settings(), means)
+        });
 
-                    plate(
-                        &self.programs[place],
-                        order == 0 && !has_a_sum,
-                        end,
-                        settings,
-                    )
+        parts.push(named(words::places()));
+        parts.push(Element::close(
+            self.places
+                .iter()
+                .map(|place| {
+                    let means = Message::OpenTheFile(place.path.clone());
+
+                    row_of(place.icon, None, place.name, means)
                 })
-                .collect();
+                .chain(settings)
+                .collect(),
+        ));
 
-            parts.push(Element::column(plates));
-        }
-
-        if !others.is_empty() {
-            let rows = others
-                .into_iter()
-                .enumerate()
-                .map(|(order, finding)| told_of(finding, order == 0 && !has_programs && !has_a_sum))
-                .collect();
-
-            if has_programs || has_a_sum {
-                parts.push(heading(words::everything_else()));
-            }
-
-            parts.push(Element::column(rows));
-        }
-
-        Element::stacked(vec![title, scrolled(&key, parts)])
+        scrolled("files and places", parts)
     }
 
-    fn arranged(&self, places: Vec<usize>, settings: &Settings) -> Element<Message> {
-        const WIDE: f32 = 96.0;
-        const SIDE: f32 = 40.0;
-        const AROUND: f32 = 22.0;
-        const TWO_LINES: f32 = 40.0;
+    fn found(&self, settings: &Settings) -> (Element<Message>, Element<Message>) {
+        let programs = self.sought();
+        let sum = self.search.sum();
 
+        let mut is_first = true;
+
+        let mut is_led_to = move || std::mem::take(&mut is_first);
+
+        let mut left = Vec::new();
+        let mut done = Vec::new();
+        let mut files = Vec::new();
+        let mut pages = Vec::new();
+
+        left.extend(sum.map(|sum| told_of(sum, is_led_to())));
+
+        if !programs.is_empty() {
+            left.push(named(words::programs()));
+            left.push(Element::close(
+                programs
+                    .into_iter()
+                    .map(|place| {
+                        let known = &self.programs[place];
+
+                        if is_led_to() {
+                            plate(known, settings)
+                        } else {
+                            let group = self.group_of(place).unwrap_or_default();
+
+                            item(known, group.name(), settings)
+                        }
+                    })
+                    .collect(),
+            ));
+        }
+
+        for finding in self.search.found(&self.known) {
+            let kind = match finding.does {
+                Does::OpensAFile(_) => &mut files,
+                Does::OpensAPage(_) | Does::ShowsASetting(_) => &mut pages,
+                _ => &mut done,
+            };
+
+            kind.push(told_of(finding, is_led_to()));
+        }
+
+        if !done.is_empty() {
+            left.push(named(words::to_do()));
+            left.push(Element::close(done));
+        }
+
+        if left.is_empty() {
+            left.push(Element::around(
+                ASIDE,
+                8.0,
+                Element::toned(words::nothing_called_that(), Tone::Faint),
+            ));
+        }
+
+        let mut right = Vec::new();
+
+        for (name, all) in [(common::files(), files), (common::settings(), pages)] {
+            if !all.is_empty() {
+                right.push(named(name));
+                right.push(Element::close(all));
+            }
+        }
+
+        let typed = self.search.typed();
+
+        (
+            scrolled(&format!("found {typed}"), left),
+            scrolled(&format!("found beside {typed}"), right),
+        )
+    }
+
+    fn listed(&self, places: Vec<usize>, settings: &Settings) -> Element<Message> {
         let share = settings.text.share() as f32;
         let programs = Rc::clone(&self.programs);
         let settings = Rc::new(settings.clone());
 
-        Element::Many(match settings.start.arranged {
-            Arranged::Grid => Many {
-                is_a_table: false,
-                count: places.len(),
-                wide: Some(WIDE),
-                tall: SIDE + AROUND + TWO_LINES * share,
-                made: Rc::new(move |at| cell(&programs[places[at]], SIDE, &settings)),
-                picks: None,
-                naming: None,
-                named: None,
-            },
-            Arranged::List => Many {
-                is_a_table: false,
-                count: places.len(),
-                wide: None,
-                tall: ROW * share.max(1.0),
-                made: Rc::new(move |at| item(&programs[places[at]], &settings)),
-                picks: None,
-                naming: None,
-                named: None,
-            },
+        Element::Many(Many {
+            is_a_table: false,
+            count: places.len(),
+            wide: None,
+            tall: ROW * share.max(1.0),
+            made: Rc::new(move |at| item(&programs[places[at]], "", &settings)),
+            picks: None,
+            naming: None,
+            named: None,
         })
     }
 
@@ -561,7 +459,7 @@ impl Start {
 
                 let margin = margin(letter(at).filter(|_| is_new));
 
-                Element::row(vec![margin, item(&programs[places[at]], &settings)])
+                Element::row(vec![margin, item(&programs[places[at]], "", &settings)])
             }),
             picks: None,
             naming: None,
@@ -570,122 +468,169 @@ impl Start {
     }
 
     fn power(&self) -> Element<Message> {
-        let ending = |ending: Ending| {
-            let means = Message::Start(Asked::End(Some(ending)));
-
-            choice(ending.icon(), ending.name(), means)
-        };
-        let mut all = vec![
-            choice(Icon::Lock, common::lock(), Message::Lock),
-            ending(Ending::LogOut),
-        ];
-
-        if !self.search.ends().is_empty() {
-            all.push(Element::Parting);
-            all.extend(
-                self.search
-                    .ends()
-                    .iter()
-                    .copied()
-                    .map(Ending::Machine)
-                    .map(ending),
-            );
-        }
-
-        Element::close(all)
+        Element::close(
+            self.search
+                .ends()
+                .iter()
+                .copied()
+                .map(Ending::Machine)
+                .map(|ending| {
+                    choice(
+                        ending.icon(),
+                        ending.name(),
+                        Message::Start(Asked::End(Some(ending))),
+                    )
+                })
+                .collect(),
+        )
     }
 
-    fn foot(&self, settings: &Settings, today: String, going_on: &[Ongoing]) -> Element<Message> {
-        const NARROW: u32 = 480;
+    fn question(&self, going_on: &[Ongoing]) -> Option<Element<Message>> {
+        let ending = self.ending?;
+        let question = ending.question_while(going_on);
 
-        if let Some(ending) = self.ending {
-            let question = ending.question_while(going_on);
-            let is_narrow = settings.start.size().0 < NARROW || !question.can_be_done;
-
-            let written = |text: String, tone| {
-                if is_narrow {
-                    Element::prose(text, tone)
-                } else {
-                    Element::toned(text, tone)
-                }
-            };
-            let about = (!question.about.is_empty()).then(|| written(question.about, Tone::Faint));
-
-            let asked = Element::close(
-                about
-                    .into_iter()
-                    .chain([written(question.asks, Tone::Plain)])
-                    .collect(),
-            );
-
-            let refuses = if question.can_be_done {
-                words::no()
-            } else {
-                common::close()
-            };
-            let ends = question
-                .can_be_done
-                .then(|| Element::main_button(ending.name(), Message::End(ending)));
-
-            let answers = [
-                Element::Spread,
-                Element::button(refuses, Message::Start(Asked::End(None))),
-            ]
-            .into_iter()
-            .chain(ends);
-
-            return if is_narrow {
-                Element::column(vec![asked, Element::row(answers.collect())])
-            } else {
-                Element::row(std::iter::once(asked).chain(answers).collect())
-            };
-        }
-
-        let person = if self.who.called.is_empty() {
-            env::var("USER").unwrap_or_default()
+        let about =
+            (!question.about.is_empty()).then(|| Element::prose(question.about, Tone::Faint));
+        let refuses = if question.can_be_done {
+            words::no()
         } else {
-            self.who.called.clone()
+            common::close()
         };
-        let face = self.who.picture.clone().map_or_else(
-            || avatar(initial(&person)),
-            |picture| Element::Picture(picture, FACE),
-        );
+        let ends = question
+            .can_be_done
+            .then(|| Element::main_button(ending.name(), Message::End(ending)));
 
-        Element::row(vec![
-            face,
-            Element::heading(person),
+        let answers = [
             Element::Spread,
-            Element::toned(today, Tone::Faint),
-            Element::icon(Icon::Lock, Some(Message::Lock)).told(common::lock()),
-        ])
+            Element::button(refuses, Message::Start(Asked::End(None))),
+        ]
+        .into_iter()
+        .chain(ends)
+        .collect();
+
+        let parts = about
+            .into_iter()
+            .chain([
+                Element::prose(question.asks, Tone::Plain),
+                Element::row(answers),
+            ])
+            .collect();
+
+        Some(Element::scrolled(
+            "question",
+            Element::around(14.0, 14.0, Element::column(parts)),
+        ))
+    }
+
+    fn foot(&self) -> Element<Message> {
+        const AROUND: Room = Room {
+            before: ASIDE,
+            after: ASIDE,
+            above: 6.0,
+            below: 6.0,
+        };
+
+        let power = (!self.search.ends().is_empty()).then(|| {
+            Element::BarButton(BarButton {
+                icon: Some(Icon::Power),
+                swatch: None,
+                text: words::power().to_owned(),
+                is_chosen: self.shows_power,
+                is_main: false,
+                is_small: true,
+                leads: Leads::ToAList,
+                means: Some(Message::Start(Asked::Power(!self.shows_power))),
+                menu: None,
+            })
+        });
+        let leaves = Message::Start(Asked::End(Some(Ending::LogOut)));
+
+        Element::with_room(
+            AROUND,
+            Element::row(
+                power
+                    .into_iter()
+                    .chain([
+                        Element::Spread,
+                        Element::icon(Icon::Lock, Some(Message::Lock)).told(common::lock()),
+                        Element::icon(Ending::LogOut.icon(), Some(leaves))
+                            .told(Ending::LogOut.name()),
+                    ])
+                    .collect(),
+            ),
+        )
     }
 }
 
-impl Who {
-    pub fn here() -> Self {
-        const SIDE: u32 = 56;
+impl Lately {
+    pub fn all(settings: &Settings) -> Vec<Self> {
+        const MOST: usize = 5;
+        const SIDE: u32 = 48;
 
-        let me = match People::who_runs_this() {
-            Ok(me) => me,
+        let files = vde_search::used_lately(MOST);
 
-            Err(error) => {
-                eprintln!("vde-panel: who is here is not known: {error}");
-                return Self::default();
-            }
-        };
-        let picture = picture_of(&me.name).and_then(|path| {
-            vde_picture::made_small_outside(&path, SIDE, vde_picture::Cut::Round)
-                .inspect_err(|error| {
-                    eprintln!("vde-panel: the picture of who is here is not shown: {error}");
-                })
-                .ok()
-                .map(Into::into)
-        });
-
-        Self {
-            called: me.called,
-            picture,
+        if files.is_empty() {
+            return Vec::new();
         }
+
+        let (mimes, mut icons) = (Mimes::load(), Shelf::default());
+        let dress = Dress {
+            theme: settings.icons.theme.clone(),
+            folders: settings.folders(),
+            is_on_dark: settings.appearance == vde_toolkit::theme::Appearance::Dark,
+            accent: Some(settings.accent_on_dark()),
+        };
+
+        files
+            .into_iter()
+            .map(|file| {
+                let mime = mimes.of_a_name(&file.name).unwrap_or("text/plain");
+
+                let picture = mimes
+                    .icons_of(mime)
+                    .iter()
+                    .find_map(|icon| icons.icons(&dress).drawn(icon, SIDE));
+
+                Self { file, picture }
+            })
+            .collect()
+    }
+
+    fn shown(&self) -> Element<Message> {
+        row_of(
+            Icon::File,
+            self.picture.clone(),
+            &self.file.name,
+            Message::OpenTheFile(self.file.path.clone()),
+        )
+        .told(self.file.path.display().to_string())
+    }
+}
+
+impl Place {
+    pub fn all() -> Vec<Self> {
+        let own = [
+            (
+                Icon::Page,
+                words::documents(),
+                own_folder("XDG_DOCUMENTS_DIR", "Documents"),
+            ),
+            (
+                Icon::Fetch,
+                words::downloads(),
+                own_folder("XDG_DOWNLOAD_DIR", "Downloads"),
+            ),
+        ];
+
+        [(Icon::House, words::home(), env::home_dir())]
+            .into_iter()
+            .chain(own)
+            .filter_map(|(icon, name, path)| {
+                let path = path.filter(|path| path.is_dir())?;
+
+                Some(Self { icon, name, path })
+            })
+            .collect()
     }
 }
 
@@ -712,73 +657,34 @@ fn margin(letter: Option<char>) -> Element<Message> {
     })
 }
 
-fn avatar(letter: char) -> Element<Message> {
-    const TINTED: f32 = 0.2;
-
-    let letter = String::from(letter);
-
-    Element::Drawn(Drawn {
-        wide: Some(FACE),
-        tall: FACE,
-        draw: Rc::new(move |within, on| {
-            let side = on.of(FACE);
-            let circle = within.centered(side, side);
-            let ground = mixed(on.wear.ground, on.wear.accent, TINTED);
-            let ink = Ink::of(on.wear.accent_ink, ground).bold_if(true);
-
-            on.fill(circle, ground, side / 2.0);
-            on.middle(circle, &letter, ink);
+fn named(name: &str) -> Element<Message> {
+    Element::with_room(
+        Room {
+            before: ASIDE,
+            after: ASIDE,
+            above: 6.0,
+            below: 0.0,
+        },
+        Element::Text(Text {
+            text: name.to_owned(),
+            size: Size::Small,
+            is_bold: true,
+            tone: Tone::Faint,
         }),
-    })
+    )
 }
 
-fn rail_button(
-    icon: Icon,
-    name: &str,
-    is_chosen: bool,
-    means: Option<Message>,
-) -> Element<Message> {
-    Element::BarButton(BarButton {
+fn row_of(icon: Icon, picture: Option<Picture>, text: &str, means: Message) -> Element<Message> {
+    Element::Item(Item {
         icon: Some(icon),
-        swatch: None,
-        text: String::new(),
-        is_chosen,
-        is_main: false,
-        is_small: true,
-        leads: Leads::Nowhere,
-        means,
+        picture,
+        text: text.to_owned(),
+        tone: Tone::Plain,
+        about: String::new(),
+        is_chosen: false,
+        means: Some(means),
         menu: None,
     })
-    .told(name)
-}
-
-fn titled(name: &str, note: String, settings: &Settings) -> Element<Message> {
-    let arranged = [(Icon::Grid, Arranged::Grid), (Icon::Rows, Arranged::List)];
-    let switch = Element::setting(
-        "",
-        "",
-        Setting::Icons {
-            chosen: arranged
-                .iter()
-                .position(|(_, one)| *one == settings.start.arranged),
-            options: arranged
-                .into_iter()
-                .map(|(icon, one)| (icon, Message::Arrange(one)))
-                .collect(),
-        },
-        None,
-    );
-
-    Element::around(
-        ASIDE,
-        0.0,
-        Element::row(vec![
-            Element::heading(name),
-            Element::toned(note, Tone::Faint),
-            Element::Spread,
-            switch,
-        ]),
-    )
 }
 
 fn scrolled(key: &str, parts: Vec<Element<Message>>) -> Element<Message> {
@@ -830,24 +736,7 @@ fn meant_by(does: Does) -> Message {
     }
 }
 
-fn cell(known: &Known, side: f32, settings: &Settings) -> Element<Message> {
-    let Some(entry) = &known.entry else {
-        return Element::Spread;
-    };
-
-    Element::Cell(Cell {
-        name: entry.name.clone(),
-        icon: Icon::Window,
-        picture: known.picture.clone(),
-        side,
-        tone: Tone::Plain,
-        is_chosen: false,
-        means: Some(Message::Begin(Box::new(entry.clone()))),
-        menu: Some(menu_of(entry, settings)),
-    })
-}
-
-fn item(known: &Known, settings: &Settings) -> Element<Message> {
+fn item(known: &Known, about: &str, settings: &Settings) -> Element<Message> {
     let Some(entry) = &known.entry else {
         return Element::Spread;
     };
@@ -857,7 +746,7 @@ fn item(known: &Known, settings: &Settings) -> Element<Message> {
         picture: known.picture.clone(),
         text: entry.name.clone(),
         tone: Tone::Plain,
-        about: entry.about.clone(),
+        about: about.to_owned(),
         is_chosen: false,
         means: Some(Message::Begin(Box::new(entry.clone()))),
         menu: Some(menu_of(entry, settings)),
@@ -865,12 +754,7 @@ fn item(known: &Known, settings: &Settings) -> Element<Message> {
     .about_beside()
 }
 
-fn plate(
-    known: &Known,
-    is_chosen: bool,
-    end: End<Message>,
-    settings: &Settings,
-) -> Element<Message> {
+fn plate(known: &Known, settings: &Settings) -> Element<Message> {
     let Some(entry) = &known.entry else {
         return Element::Spread;
     };
@@ -878,27 +762,12 @@ fn plate(
     Element::Plate(Plate {
         picture: known.picture.clone(),
         about: entry.about.clone(),
-        end,
-        is_chosen,
+        end: End::Nothing,
+        is_chosen: true,
         means: Some(Message::Begin(Box::new(entry.clone()))),
         menu: Some(menu_of(entry, settings)),
         ..Plate::of(Icon::Window, &entry.name)
     })
-}
-
-const fn sign_of(group: Group) -> Icon {
-    match group {
-        Group::Internet => Icon::Globe,
-        Group::Office => Icon::Page,
-        Group::Pictures => Icon::Image,
-        Group::Media => Icon::Music,
-        Group::Games => Icon::Games,
-        Group::Building => Icon::Code,
-        Group::Learning => Icon::Font,
-        Group::Tools => Icon::Sliders,
-        Group::System => Icon::Settings,
-        Group::Other => Icon::Window,
-    }
 }
 
 fn menu_of(program: &Program, settings: &Settings) -> Menus<Message> {
@@ -945,13 +814,12 @@ fn menu_of(program: &Program, settings: &Settings) -> Menus<Message> {
 
 #[cfg(test)]
 mod tests {
-    use vde_core::{Pixels, Size};
     use vde_programs::{Action, Entry, Group, Kind};
-    use vde_search::{Does, Ending, Learned, OwnFile};
+    use vde_search::{Ending, Learned, OwnFile};
     use vde_status::Leaving;
     use vde_toolkit::{config::Settings, widgets::Icon};
 
-    use super::{Asked, Pane, Start, Who, menu_of};
+    use super::{Asked, Pane, Start, menu_of};
     use crate::{Message, faces::Known};
 
     fn entry(name: &str, about: &str, group: Group) -> Entry {
@@ -1008,33 +876,6 @@ mod tests {
     }
 
     #[test]
-    fn the_foot_names_who_is_here_and_shows_their_picture_once_it_is_read() {
-        let mut start = Start::default();
-        let foot = |start: &Start| {
-            format!(
-                "{:?}",
-                start.foot(&Settings::default(), "today".to_owned(), &[])
-            )
-        };
-
-        assert!(!foot(&start).contains("Picture("));
-
-        start.take(Asked::Who(Who {
-            called: "Ada Nowak".to_owned(),
-            picture: Some(
-                Pixels::clear(Size {
-                    width: 2,
-                    height: 2,
-                })
-                .into(),
-            ),
-        }));
-
-        assert!(foot(&start).contains("Ada Nowak"));
-        assert!(foot(&start).contains("Picture("));
-    }
-
-    #[test]
     fn programs_are_found_by_name_first_and_then_by_what_they_are() {
         let mut start = start_with(&[
             ("Web Browser", "Reads pages", Group::Internet),
@@ -1046,7 +887,7 @@ mod tests {
         typed(&mut start, "brow");
 
         assert_eq!(
-            names(&start, start.found_programs()),
+            names(&start, start.sought()),
             ["Brow", "Web Browser", "Files"]
         );
         assert!(matches!(start.first(), Some(Message::Begin(program)) if program.name == "Brow"));
@@ -1067,43 +908,38 @@ mod tests {
 
         assert_eq!(start.pane(&settings), Pane::Pinned);
 
-        start.take(Asked::Shown(Pane::Of(Group::Tools)));
-
-        assert_eq!(start.pane(&settings), Pane::Of(Group::Tools));
-
-        start.take(Asked::Shown(Pane::Of(Group::Games)));
+        start.take(Asked::Shown(Pane::All));
 
         assert_eq!(start.pane(&settings), Pane::All);
     }
 
     #[test]
-    fn arrows_go_through_the_rail_and_stop_at_its_ends_until_something_is_typed() {
+    fn arrows_go_between_what_is_pinned_and_all_programs_until_something_is_typed() {
         let mut start = start_with(&[("Notes", "", Group::Tools), ("Chess", "", Group::Games)]);
-        let settings = Settings::default();
-        let mut shown = Vec::new();
+        let mut settings = Settings::default();
 
-        for by in [1, 1, 1, -1, -1, -1, -1] {
-            let turned = start.turned(&settings, by).unwrap();
+        settings.start.pinned = vec!["notes".to_owned()];
 
-            start.take(turned);
-            shown.push(start.pane(&settings));
+        for (by, shown) in [
+            (1, Some(Pane::All)),
+            (1, None),
+            (-1, Some(Pane::Pinned)),
+            (-1, None),
+        ] {
+            let turned = start.turned(&settings, by);
+
+            assert_eq!(
+                turned.as_ref().map(|asked| match asked {
+                    Asked::Shown(pane) => *pane,
+                    _ => unreachable!(),
+                }),
+                shown
+            );
+
+            if let Some(turned) = turned {
+                start.take(turned);
+            }
         }
-
-        let kinds: Vec<Pane> = start.kinds(&settings).map(Pane::Of).collect();
-
-        assert_eq!(kinds.len(), 2);
-        assert_eq!(
-            shown,
-            [
-                kinds[0],
-                kinds[1],
-                kinds[1],
-                kinds[0],
-                Pane::All,
-                Pane::Pinned,
-                Pane::Pinned
-            ]
-        );
 
         typed(&mut start, "no");
 
@@ -1111,32 +947,17 @@ mod tests {
     }
 
     #[test]
-    fn a_kind_narrows_what_is_sought_and_another_page_ends_the_search() {
-        let mut start = start_with(&[
-            ("Filelight", "", Group::System),
-            ("Firefox", "", Group::Internet),
-        ]);
+    fn files_and_settings_that_are_found_stand_beside_the_programs() {
+        let mut start = start_with(&[("Filelight", "", Group::System)]);
 
         typed(&mut start, "fi");
         start.take(Asked::Learned(Learned::Files(vec![file("field notes.md")])));
-        start.take(Asked::Shown(Pane::Of(Group::Internet)));
 
-        assert_eq!(names(&start, start.found_programs()), ["Firefox"]);
-        assert!(start.found_besides().is_empty());
+        let (left, right) = start.found(&Settings::default());
+        let (left, right) = (format!("{left:?}"), format!("{right:?}"));
 
-        start.take(Asked::Shown(Pane::Of(Group::Internet)));
-
-        assert_eq!(start.found_programs().len(), 2);
-        assert!(
-            start
-                .found_besides()
-                .iter()
-                .any(|finding| matches!(finding.does, Does::OpensAFile(_)))
-        );
-
-        start.take(Asked::Shown(Pane::All));
-
-        assert!(!start.is_searching());
+        assert!(left.contains("Filelight") && !left.contains("field notes.md"));
+        assert!(right.contains("field notes.md") && !right.contains("Filelight"));
     }
 
     #[test]

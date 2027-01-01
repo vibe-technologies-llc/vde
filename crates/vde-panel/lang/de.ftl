@@ -179,17 +179,10 @@ next-one = Nächster Titel
 one-before = Voriger Titel
 pinned = Angeheftet
 all-programs = Alle Programme
-type-to-search = Tippen, um Programme zu suchen
+type-to-search = Programme, Dateien, Einstellungen suchen
 used-most = Am häufigsten benutzt
 right-click-to-keep = Ein Programm rechtsklicken, um es hier zu behalten
-program-count =
-    { $count ->
-        [one] 1 Programm
-       *[other] { $count } Programme
-    }
-results = Ergebnisse
 nothing-called-that = Nichts heißt so
-everything-else = Alles andere
 keep-at-top = Oben behalten
 no = Nein
 still-going-on = Läuft noch
@@ -208,3 +201,9 @@ drive-can-be-taken-out = { $name } kann jetzt entfernt werden
 drive-stays = { $name } kann noch nicht entfernt werden
 locked-drive = Gesperrt, zum Öffnen anklicken
 free-of = { $free } von { $whole } frei
+recent-files = Zuletzt verwendete Dateien
+places = Orte
+to-do = Aktionen
+home = Persönlicher Ordner
+documents = Dokumente
+downloads = Downloads

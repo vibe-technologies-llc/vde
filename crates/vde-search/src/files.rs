@@ -92,7 +92,7 @@ pub fn open(path: &Path, environment: &[(&str, String)]) -> Result<()> {
     )?)
 }
 
-fn own_roots() -> Vec<PathBuf> {
+pub fn own_roots() -> Vec<PathBuf> {
     const FOLDERS: [(&str, &str); 6] = [
         ("XDG_DESKTOP_DIR", "Desktop"),
         ("XDG_DOCUMENTS_DIR", "Documents"),

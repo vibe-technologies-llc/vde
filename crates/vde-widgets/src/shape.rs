@@ -55,6 +55,7 @@ pub enum Icon {
     Equals,
     Arrow,
     Lock,
+    SignOut,
     Together,
     Grid,
     Rows,

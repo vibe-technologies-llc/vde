@@ -278,14 +278,6 @@ impl Settings {
                 unless_usual(&self.start.opens, &usual.start.opens),
             ),
             (
-                ["start", "arranged"],
-                unless_usual(&self.start.arranged, &usual.start.arranged),
-            ),
-            (
-                ["start", "kinds"],
-                unless_usual(&self.start.shows_kinds, &usual.start.shows_kinds),
-            ),
-            (
                 ["start", "most-used"],
                 unless_usual(&self.start.most_used, &usual.start.most_used),
             ),
@@ -1805,8 +1797,6 @@ mod tests {
             },
             start: Start {
                 opens: Opens::Search,
-                arranged: Arranged::List,
-                shows_kinds: false,
                 most_used: 0,
                 pinned: vec!["org.example.Editor".to_owned()],
                 width: 500,

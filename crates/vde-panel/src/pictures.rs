@@ -10,10 +10,11 @@ use vde_connections::{
 };
 use vde_core::{Edge, Picture, Pixels, Secret, Size};
 use vde_picture::write_a_png;
-use vde_search::Ending;
+use vde_programs::{Entry, Group, Kind};
+use vde_search::{Ending, Learned, OwnFile};
 use vde_status::{
-    Around, Battery, Device, Drive, Emblem, Image, Light, Link, Lock, Missed, Nearby, Network,
-    NotJoined, Notice, OfADrive, Ongoing, Playing, Power, Radios, Sound, Tunnel,
+    Around, Battery, Device, Drive, Emblem, Image, Leaving, Light, Link, Lock, Missed, Nearby,
+    Network, NotJoined, Notice, OfADrive, Ongoing, Playing, Power, Radios, Sound, Tunnel,
 };
 use vde_toolkit::{
     App, BESIDE_WHAT_IS_RAISED, Crew, Desk, Dock, Docked, Element, Leaf, Offscreen, Peek, Place,
@@ -27,12 +28,30 @@ use vde_toolkit::{
 use vde_words::{Language, common};
 
 use crate::{
-    Message, Panel, arranging, missed, ongoing, plugged, quick, start, status::News, words,
+    Message, Panel, arranging,
+    faces::{Found, Known},
+    missed, ongoing, plugged, quick, start,
+    status::News,
+    words,
 };
 
 const INTO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/h/pictures");
 const LONG: u32 = 900;
 const TALL: u32 = 560;
+const PROGRAMS: [(&str, Group, [u8; 3]); 12] = [
+    ("Files", Group::System, [0x5b, 0x8d, 0xd9]),
+    ("Fiddle", Group::Media, [0xd9, 0x7a, 0x4a]),
+    ("Text Editor", Group::Tools, [0x4c, 0xa8, 0x73]),
+    ("Harbour", Group::Internet, [0x6b, 0x6b, 0x78]),
+    ("Lantern", Group::Pictures, [0xc4, 0x9a, 0x3a]),
+    ("Tide Tables", Group::Office, [0x3a, 0x9a, 0xc4]),
+    ("Anchor", Group::Games, [0xa0, 0x5b, 0xd9]),
+    ("Beacon", Group::Internet, [0xd9, 0x5b, 0x7a]),
+    ("Compass", Group::Tools, [0x5b, 0xd9, 0xa0]),
+    ("Drift", Group::Games, [0x8a, 0x8a, 0xd9]),
+    ("Ferry", Group::Office, [0xd9, 0xc0, 0x5b]),
+    ("Gull", Group::Media, [0x9a, 0xd9, 0x5b]),
+];
 const BEHIND: [u8; 4] = [0x6a, 0x58, 0x4c, 0xff];
 const BEHIND_IN_THE_LIGHT: [u8; 4] = [0xd8, 0xc8, 0xb8, 0xff];
 
@@ -1157,6 +1176,121 @@ fn what_goes_on_and_what_is_plugged_in_are_drawn_in_every_look() {
         bar.says(Message::Start(start::Asked::End(Some(Ending::LogOut))));
         bar.waits(Duration::from_secs(2));
         stage.takes("leaving", &mut bar);
+    }
+}
+
+#[test]
+#[ignore = "draws the start menu in every state, to be looked at"]
+fn the_start_is_drawn_in_every_state() {
+    let renderer = Renderer::open_to_draw().unwrap();
+
+    for (name, appearance, language) in [
+        ("dark", Appearance::Dark, Language::English),
+        ("light", Appearance::Light, Language::English),
+        ("german", Appearance::Dark, Language::German),
+        ("arabic", Appearance::Dark, Language::Arabic),
+    ] {
+        let stage = Stage {
+            renderer: &renderer,
+            look: Look {
+                name,
+                appearance,
+                language,
+                edge: Edge::Bottom,
+                thickness: 46,
+            },
+        };
+
+        for (scene, asked) in [
+            ("start-usual", None),
+            ("start-all", Some(start::Asked::Shown(start::Pane::All))),
+            ("start-power", Some(start::Asked::Power(true))),
+            ("start-sought", Some(start::Asked::Typed("fi".to_owned()))),
+        ] {
+            let mut settings = stage.settings();
+
+            settings.start.pinned = PROGRAMS[..6]
+                .iter()
+                .map(|(name, ..)| name.to_lowercase())
+                .collect();
+
+            let mut bar = stage.bar(settings);
+
+            bar.raises(start::NAME);
+            bar.says(Message::Found(Found::All(
+                PROGRAMS
+                    .iter()
+                    .map(|(name, group, colour)| program(name, *group, *colour))
+                    .collect(),
+            )));
+            bar.waits(Duration::from_millis(600));
+            bar.says(Message::Start(start::Asked::Lately(
+                [
+                    "field notes.md",
+                    "harbour plan.pdf",
+                    "lake map.png",
+                    "budget.ods",
+                ]
+                .into_iter()
+                .map(|name| start::Lately {
+                    file: OwnFile {
+                        name: name.to_owned(),
+                        place: "Documents".to_owned(),
+                        path: name.into(),
+                    },
+                    picture: None,
+                })
+                .collect(),
+                [
+                    (Icon::House, words::home()),
+                    (Icon::Page, words::documents()),
+                    (Icon::Fetch, words::downloads()),
+                ]
+                .into_iter()
+                .map(|(icon, name)| start::Place {
+                    icon,
+                    name,
+                    path: "/".into(),
+                })
+                .collect(),
+            )));
+            bar.says(Message::Start(start::Asked::Learned(Learned::Ends(vec![
+                Leaving::Sleep,
+                Leaving::Restart,
+                Leaving::TurnOff,
+            ]))));
+            bar.waits(Duration::from_millis(600));
+
+            if let Some(asked) = asked {
+                bar.says(Message::Start(asked));
+            }
+
+            bar.waits(Duration::from_secs(2));
+            stage.takes(scene, &mut bar);
+        }
+    }
+}
+
+fn program(name: &str, group: Group, colour: [u8; 3]) -> Known {
+    let entry = Entry {
+        id: name.to_lowercase(),
+        name: name.to_owned(),
+        about: "Does what it is for".to_owned(),
+        kind: Kind::Other,
+        group,
+        icon: None,
+        window: None,
+        command: name.to_lowercase(),
+        folder: None,
+        needs: None,
+        is_in_a_terminal: false,
+        opens: Vec::new(),
+        actions: Vec::new(),
+    };
+
+    Known {
+        entry: Some(entry),
+        picture: Some(picture_of(&square(colour))),
     }
 }
 

@@ -186,18 +186,10 @@ next-one = Następny
 one-before = Poprzedni
 pinned = Przypięte
 all-programs = Wszystkie programy
-type-to-search = Pisz, aby szukać programów
+type-to-search = Szukaj programów, plików i ustawień
 used-most = Najczęściej używane
 right-click-to-keep = Kliknij program prawym przyciskiem, aby go tu zachować
-program-count =
-    { $count ->
-        [one] 1 program
-        [few] { $count } programy
-       *[other] { $count } programów
-    }
-results = Wyniki
 nothing-called-that = Nic się tak nie nazywa
-everything-else = Wszystko inne
 keep-at-top = Zachowaj na górze
 no = Nie
 still-going-on = Jeszcze trwa
@@ -217,3 +209,9 @@ drive-can-be-taken-out = Można teraz wyjąć { $name }
 drive-stays = Nie można jeszcze wyjąć { $name }
 locked-drive = Zablokowany, naciśnij, aby otworzyć
 free-of = Wolne { $free } z { $whole }
+recent-files = Ostatnie pliki
+places = Miejsca
+to-do = Działania
+home = Folder domowy
+documents = Dokumenty
+downloads = Pobrane

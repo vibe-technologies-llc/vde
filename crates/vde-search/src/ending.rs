@@ -26,7 +26,7 @@ pub struct Question {
 impl Ending {
     pub const fn icon(self) -> Icon {
         match self {
-            Self::LogOut => Icon::Open,
+            Self::LogOut => Icon::SignOut,
             Self::Machine(Leaving::Sleep) => Icon::Moon,
             Self::Machine(Leaving::Restart) => Icon::Restart,
             Self::Machine(Leaving::TurnOff) => Icon::Power,

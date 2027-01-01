@@ -285,9 +285,6 @@ pub enum Arranged {
 #[serde(default, rename_all = "kebab-case")]
 pub struct Start {
     pub opens: Opens,
-    pub arranged: Arranged,
-    #[serde(rename = "kinds")]
-    pub shows_kinds: bool,
     pub most_used: u32,
     pub pinned: Vec<String>,
     pub width: u32,
@@ -1084,18 +1081,16 @@ impl Default for Start {
     fn default() -> Self {
         Self {
             opens: Opens::default(),
-            arranged: Arranged::default(),
-            shows_kinds: true,
-            most_used: 6,
+            most_used: 4,
             pinned: Vec::new(),
-            width: 640,
-            height: 580,
+            width: 524,
+            height: 478,
         }
     }
 }
 
 impl Start {
-    pub const SMALLEST: u32 = 360;
+    pub const SMALLEST: u32 = 400;
     pub const LARGEST: u32 = 1200;
 
     pub fn size(&self) -> (u32, u32) {

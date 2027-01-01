@@ -15,10 +15,10 @@ mod months;
 mod news;
 mod offers;
 mod pads;
+mod parted;
 mod plates;
 mod previews;
 mod quick;
-mod railed;
 mod sights;
 mod stepped;
 mod swatches;
@@ -1135,7 +1135,7 @@ impl<M: Clone> Pen<'_, '_, M> {
             } => self.draw_setting((name, about), control, before.as_ref(), rect, who),
 
             Element::Framed(frame) => self.draw_the_frame(frame, rect, who),
-            Element::Railed(railed) => self.draw_the_railed(railed, rect, who),
+            Element::Parted(parted) => self.draw_the_parted(parted, rect, who),
             Element::Halves(halves) => self.draw_two_halves(halves, rect, who),
             Element::Rows(all) => self.draw_the_rows(all, ROOMY, rect, who),
             Element::Snug(all) => self.draw_the_rows(all, SNUG, rect, who),
@@ -3361,7 +3361,7 @@ pub fn around_of<M>(root: &Element<M>, around: (f32, f32)) -> (f32, f32) {
         root,
         Element::Framed(_)
             | Element::Previews(_)
-            | Element::Railed(_)
+            | Element::Parted(_)
             | Element::Halves(_)
             | Element::Greeting(_)
             | Element::Several(Way::Flush | Way::Joined, _)
@@ -3803,7 +3803,7 @@ fn wide<M>(element: &Element<M>, measure: &Measure) -> f32 {
         | Element::Many(_)
         | Element::Middle(_)
         | Element::Framed(_)
-        | Element::Railed(_)
+        | Element::Parted(_)
         | Element::Halves(_)
         | Element::Rows(_)
         | Element::Snug(_)
@@ -3915,7 +3915,7 @@ fn tall<M>(element: &Element<M>, width: f32, measure: &Measure) -> f32 {
                 .fold(0.0, f32::max)
         }
 
-        Element::Scrolled(..) | Element::Framed(_) | Element::Railed(_) | Element::Halves(_) => 0.0,
+        Element::Scrolled(..) | Element::Framed(_) | Element::Parted(_) | Element::Halves(_) => 0.0,
         Element::Editor(editor) => editor.tall.map_or(0.0, |tall| measure.of(tall)),
         Element::Low(most, _, inner) => tall(inner, width, measure).min(measure.of(*most)),
 
@@ -4176,7 +4176,7 @@ const fn side_of<M>(sign: &Sign<M>) -> f32 {
 
 fn tall_unscrolled<M>(element: &Element<M>, width: f32, measure: &Measure) -> Option<f32> {
     match element.bare() {
-        Element::Framed(_) | Element::Railed(_) | Element::Halves(_) | Element::Canvas(_) => None,
+        Element::Framed(_) | Element::Parted(_) | Element::Halves(_) | Element::Canvas(_) => None,
 
         Element::Scrolled(_, inner) => tall_unscrolled(inner, width, measure),
 
@@ -4198,7 +4198,7 @@ pub fn stretches<M>(element: &Element<M>) -> bool {
     match element.bare() {
         Element::Scrolled(..)
         | Element::Framed(_)
-        | Element::Railed(_)
+        | Element::Parted(_)
         | Element::Halves(_)
         | Element::Filling(_)
         | Element::Canvas(_) => true,
@@ -4457,7 +4457,7 @@ mod tests {
     use vde_widgets::{Icon, Measure, Rect, Ruler, Size, Sketch};
 
     use super::{Deed, Look, Page, in_two_lines, lines_of_prose, who_of_an_area};
-    use crate::element::{Element, Fold, Folded, Item, Railed, Setting, Text, Tone};
+    use crate::element::{Element, Fold, Folded, Item, Parted, Setting, Text, Tone};
 
     const VIEW: Rect = Rect::new(0.0, 40.0, 400.0, 200.0);
 
@@ -4756,35 +4756,38 @@ mod tests {
     }
 
     #[test]
-    fn a_rail_stands_beside_the_body_and_what_rises_from_it_lies_over_both() {
-        let railed = |rising| {
-            Element::railed(Railed {
-                rail: Element::button("a", 1),
-                body: Element::column(vec![Element::button("b", 2), Element::Spread]),
+    fn what_is_beside_the_body_has_a_foot_and_what_rises_from_it_lies_over_it() {
+        let parted = |rising| {
+            Element::parted(Parted {
+                head: Element::button("head", 0),
+                body: Element::column(vec![Element::button("a", 1), Element::Spread]),
+                beside: Element::column(vec![Element::button("b", 2), Element::Spread]),
+                foot: Element::button("foot", 4),
                 rising,
             })
         };
-        let closed = page(&railed(None), 0.0);
-        let open = page(&railed(Some(Element::column(vec![item(3)]))), 0.0);
-        let at_the_foot = VIEW.bottom() - 30.0;
+        let meant = |page: &Page<u8>| -> Vec<u8> {
+            let mut met = Vec::new();
+            let mut who = None;
 
-        assert_eq!(said(&closed, 20.0, 50.0), Some(1));
-        assert_eq!(said(&closed, 70.0, 50.0), Some(2));
-        assert_eq!(said(&closed, 100.0, at_the_foot), None);
-        assert_eq!(said(&open, 100.0, at_the_foot), Some(3));
+            while let Some(next) = page.beside(who, 1).filter(|_| met.len() < 5) {
+                if let Some(Deed::Say(means)) = page.of(next).map(|target| target.deed.clone()) {
+                    if met.contains(&means) {
+                        break;
+                    }
 
-        let first = open.beside(None, 1);
-        let second = open.beside(first, 1);
-        let last = open.beside(second, 1);
-        let meant = |who| match open.of(who?)?.deed {
-            Deed::Say(means) => Some(means),
-            _ => None,
+                    met.push(means);
+                }
+
+                who = Some(next);
+            }
+
+            met
         };
+        let open = page(&parted(Some(Element::column(vec![item(3)]))), 0.0);
 
-        assert_eq!(
-            [meant(first), meant(second), meant(last)],
-            [Some(2), Some(1), Some(3)]
-        );
+        assert_eq!(meant(&page(&parted(None), 0.0)), [0, 1, 2, 4]);
+        assert_eq!(meant(&open), [0, 1, 2, 4, 3]);
     }
 
     #[test]
