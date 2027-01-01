@@ -107,7 +107,7 @@ impl Shell {
     }
 
     fn may_tell_the_keys(&self) -> bool {
-        !self.is_out_of_reach() && !self.is_a_secret_typed()
+        !self.is_out_of_reach() && !self.is_a_secret_typed() && !self.is_asking()
     }
 
     fn held_from_the_windows(&self) -> u32 {

@@ -1,5 +1,6 @@
 use vde_input::Input;
 use vde_protocol::client::{
+    vde_asking_v1::VdeAskingV1,
     vde_reader_v1::{self, VdeReaderV1},
     vde_shell_surface_v1::VdeShellSurfaceV1,
     vde_shell_v1::VdeShellV1,
@@ -9,9 +10,12 @@ use wayland_protocols::wp::text_input::zv3::client::{
     zwp_text_input_manager_v3::ZwpTextInputManagerV3,
     zwp_text_input_v3::{ContentHint, ContentPurpose, ZwpTextInputV3},
 };
+use wayland_protocols_wlr::layer_shell::v1::client::{
+    zwlr_layer_shell_v1::Layer, zwlr_layer_surface_v1::Anchor,
+};
 
 use super::{
-    Desk, Heard, Program, Typed,
+    Desk, Guest, Heard, Program, Typed,
     locking::lock_with,
     parts::{PART, overlay},
 };
@@ -392,6 +396,34 @@ fn no_key_is_told_or_kept_on_a_surface_that_hides_its_keys() {
     let surface: &VdeShellSurfaceV1 = &asked.raw;
 
     surface.hides_its_keys();
+    desk.talk(&mut consent);
+    orca.raw.grabs_all(1);
+    desk.talk(&mut orca.program);
+
+    assert_eq!(tapped(&mut desk, A), [false, false]);
+    assert_eq!(orca.read(&mut desk), []);
+}
+
+#[test]
+fn no_key_is_told_or_kept_while_a_question_of_the_desktop_is_there() {
+    let mut desk = Desk::new();
+
+    let mut orca = Orca::watches(&mut desk);
+    let mut consent = desk.let_in(Guest::Helper);
+
+    consent.seat();
+
+    let question = consent.layered(Layer::Overlay);
+
+    question
+        .raw
+        .set_anchor(Anchor::Top | Anchor::Bottom | Anchor::Left | Anchor::Right);
+    consent.show_layered(&mut desk, &question);
+
+    assert_eq!(tapped(&mut desk, A), [false, false]);
+    assert_eq!(orca.read(&mut desk).len(), 2);
+
+    consent.global::<VdeAskingV1>().ask(&question.surface);
     desk.talk(&mut consent);
     orca.raw.grabs_all(1);
     desk.talk(&mut orca.program);
