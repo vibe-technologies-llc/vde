@@ -4277,6 +4277,7 @@ dependencies = [
  "vde-config",
  "vde-core",
  "vde-protocol",
+ "vde-seat",
  "wayland-client",
  "wayland-protocols",
  "x11rb",

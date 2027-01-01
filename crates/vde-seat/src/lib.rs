@@ -11,6 +11,6 @@ pub use crate::{
     error::{Error, Op, Permitting, Raising, Result},
     permission::Permission,
     plugged::{Plugged, Plugs},
-    priority::{go_first, nicest_offered},
+    priority::{go_first, let_go_first, nicest_offered},
     seat::Seat,
 };

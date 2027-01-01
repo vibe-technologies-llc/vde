@@ -22,7 +22,11 @@ trait RealtimeKit {
 }
 
 pub fn go_first() -> Result<i32> {
-    let process = u64::from(getpid().as_raw_nonzero().get().unsigned_abs());
+    let_go_first(getpid().as_raw_nonzero().get().unsigned_abs())
+}
+
+pub fn let_go_first(process: u32) -> Result<i32> {
+    let process = u64::from(process);
 
     raised_over(&system_bus()?, process, process)
 }

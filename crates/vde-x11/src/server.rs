@@ -5,6 +5,7 @@ use std::{
         unix::net::{UnixListener, UnixStream},
     },
     process::{Child, Command, Stdio},
+    thread,
 };
 
 use rustix::io::{FdFlags, fcntl_setfd};
@@ -56,6 +57,7 @@ impl Server {
             .map_err(|source| Error::NotStarted { source })?;
 
         drop(handed);
+        let_it_go_first(process.id());
 
         Ok(Self {
             process,
@@ -69,6 +71,16 @@ impl Drop for Server {
         let _ = self.process.kill();
         let _ = self.process.wait();
     }
+}
+
+fn let_it_go_first(process: u32) {
+    thread::spawn(move || match vde_seat::let_go_first(process) {
+        Ok(nice) => tracing::info!(nice, "Xwayland goes before other programs"),
+        Err(error) => tracing::info!(
+            error = &error as &dyn std::error::Error,
+            "Xwayland takes its turn with other programs"
+        ),
+    });
 }
 
 pub fn display() -> Result<String> {

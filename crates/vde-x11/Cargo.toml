@@ -12,6 +12,7 @@ tracing-subscriber.workspace = true
 vde-config.workspace = true
 vde-core.workspace = true
 vde-protocol = { workspace = true, features = ["client"] }
+vde-seat.workspace = true
 wayland-client.workspace = true
 wayland-protocols = { workspace = true, features = ["client", "staging"] }
 x11rb.workspace = true

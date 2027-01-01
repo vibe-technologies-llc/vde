@@ -2114,6 +2114,8 @@ keys from the keyboard.
   is not permitted, as to a process without `CAP_SYS_NICE` by the AMD driver. Toolkit programs, films and captures made in programs
   ask for nothing, and neither does the nested build. Without RealtimeKit or permission all goes on in turn, and `doctor` says which
   it is.
+- **Xwayland goes before other programs as well**, as the mouse and the keys of most games come through it and a game that fills the machine would hold
+  up its own. `vde-x11` asks RealtimeKit for it once it has begun, in a thread nobody waits for.
 - **Moving the pointer draws nothing.** It lies on a plane of its own where the card has one, and only its place
   is told. A card that refuses that has it drawn with the rest. A program's new picture, surface or shape for it counts as a
   move, so no screen is gone through anew, and a new surface is told its screen and scale on its own; a frame in which only the plane changes still answers the cursor's frame callbacks, and
