@@ -48,6 +48,7 @@ pub enum Asked {
     Read(u64, Box<Facts>),
     ApplyInside,
     OpenAlways(String, String),
+    RunOnDoubleClick(bool),
     Sum(Sum),
 }
 
@@ -81,6 +82,7 @@ impl Files {
     pub fn tell_the_facts(&self, desk: &mut Desk<Message>, number: u64) {
         let (post, all) = (desk.post(), self.doing.about.all.clone());
         let mimes = Arc::clone(&self.mimes);
+        let runs = self.double_click_runs();
         let kinds = self
             .doing
             .properties
@@ -89,7 +91,7 @@ impl Files {
             .unwrap_or_default();
 
         thread::spawn(move || {
-            let facts = Box::new(Facts::read(&all, &kinds, &mimes));
+            let facts = Box::new(Facts::read(&all, &kinds, &mimes, runs.as_ref()));
 
             post.send(Message::Do(Deed::Properties(Asked::Read(number, facts))))
         });
@@ -121,6 +123,8 @@ impl Files {
                     shown.facts = *facts;
                 }
             }
+
+            Asked::RunOnDoubleClick(is_run) => self.run_on_double_click(is_run, desk),
 
             Asked::ApplyInside => desk.ask(
                 Question::new(
@@ -478,6 +482,7 @@ impl Told<'_> {
         }
 
         rows.extend(self.opens_with());
+        rows.extend(self.runs_on_double_click());
 
         let weight = about.weight;
         let size = match weight.bytes {
@@ -572,6 +577,21 @@ impl Told<'_> {
                 chosen,
                 unless_chosen: words::properties_nothing_yet().to_owned(),
             }),
+            None,
+        ))
+    }
+
+    fn runs_on_double_click(&self) -> Option<Element<Message>> {
+        let is_run = self.shown.facts.is_run_by_double_click?;
+        let turned = Message::Do(Deed::Properties(Asked::RunOnDoubleClick(!is_run)));
+
+        Some(Element::setting(
+            words::properties_run_on_double_click(),
+            words::properties_run_on_double_click_about(),
+            Setting::Switch {
+                is_on: is_run,
+                turned,
+            },
             None,
         ))
     }
@@ -1181,11 +1201,18 @@ mod tests {
 
         tell_about(&mut files, paths);
 
+        let runs = files.double_click_runs();
+
         let shown = files.doing.properties.as_mut().unwrap();
 
         shown.kinds = kinds.iter().map(|kind| (*kind).to_owned()).collect();
 
-        let facts = Facts::read(&files.doing.about.all, &shown.kinds, &files.mimes);
+        let facts = Facts::read(
+            &files.doing.about.all,
+            &shown.kinds,
+            &files.mimes,
+            runs.as_ref(),
+        );
 
         let number = files.doing.about.number;
 
@@ -1786,6 +1813,41 @@ mod tests {
         tell_about(&mut files, &[scratch.at("never")]);
 
         assert!(files.dialog().is_none());
+    }
+
+    #[test]
+    fn the_switch_of_a_program_file_allows_that_file_and_takes_it_back() {
+        let folder = Scratch::new("double-click");
+        let script = folder.file("tidy.sh", "#!/bin/sh\n", 0o755);
+
+        let mut files = told_about(
+            &folder.0,
+            std::slice::from_ref(&script),
+            &["application/x-shellscript"],
+        );
+
+        files.runs_kept_in = Some(folder.at("double-click-runs"));
+
+        assert!(row(&shown(&files), "Run on double click").is_some());
+
+        let runs = files.double_click_runs().unwrap();
+        let is_kept = |wanted: bool| {
+            let began = Instant::now();
+
+            while runs.holds(&script) != wanted && began.elapsed() < Duration::from_secs(10) {
+                thread::sleep(Duration::from_millis(10));
+            }
+
+            runs.holds(&script) == wanted
+        };
+
+        ask(&mut files, Asked::RunOnDoubleClick(true));
+
+        assert!(is_kept(true));
+
+        ask(&mut files, Asked::RunOnDoubleClick(false));
+
+        assert!(is_kept(false));
     }
 
     #[test]

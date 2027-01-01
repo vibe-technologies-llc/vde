@@ -63,6 +63,15 @@ pub fn run(command: &str, environment: &[(&str, String)]) -> Result<()> {
 pub fn open_a_terminal(folder: Option<&Path>, environment: &[(&str, String)]) -> Result<()> {
     let words = terminal().ok_or(Error::NoTerminalFound)?.alone;
     let name = words[0].to_string_lossy().into_owned();
+    run_words(name, words, folder, environment)
+}
+
+pub(crate) fn run_words(
+    name: String,
+    words: Vec<OsString>,
+    folder: Option<&Path>,
+    environment: &[(&str, String)],
+) -> Result<()> {
     let entry = Entry {
         folder: folder.map(|folder| folder.to_string_lossy().into_owned()),
         ..Entry::of_a_command(name.clone(), name)

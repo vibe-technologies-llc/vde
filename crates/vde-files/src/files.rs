@@ -11,7 +11,7 @@ use std::{
 
 use vde_core::{Chord, Key, Modifiers, Picture, Size};
 use vde_dates::Dates;
-use vde_programs::{Dress, FOLDER, Mimes, Openers};
+use vde_programs::{Dress, FOLDER, Mimes, Openers, is_a_program};
 use vde_shares::Meant;
 use vde_toolkit::{
     About, App, Command, Desk, Dialog, Element, Leaf, Neighbour, OwnAsked, OwnSettings, Parcel,
@@ -145,6 +145,7 @@ pub struct Files {
     pub mimes: Arc<Kinds>,
     pub openers: Arc<Openers>,
     pub usual_kept_in: Option<PathBuf>,
+    pub runs_kept_in: Option<PathBuf>,
     pub pictures: Rc<Pictures>,
     pub counts: Rc<Counts>,
     pub places: Rc<Places>,
@@ -205,6 +206,7 @@ impl Files {
             mimes: Arc::new(LazyLock::new(Mimes::load)),
             openers: Arc::default(),
             usual_kept_in: None,
+            runs_kept_in: None,
             pictures: Rc::default(),
             counts: Rc::default(),
             places: Rc::default(),
@@ -684,12 +686,18 @@ impl Files {
     fn open_now(&mut self, paths: Vec<PathBuf>, desk: &mut Desk<Message>) {
         let mut together: Vec<(String, Vec<PathBuf>)> = Vec::new();
         let mut unknown = Vec::new();
+        let mut programs = Vec::new();
 
         for path in paths {
             let kind = self.kind_of(&path);
 
             if kind == FOLDER {
                 self.open_in_a_tab(path, desk);
+                continue;
+            }
+
+            if is_a_program(&self.mimes, &kind) {
+                programs.push((path, kind));
                 continue;
             }
 
@@ -710,6 +718,10 @@ impl Files {
 
         for (id, files) in together {
             self.start(&id, &files, desk);
+        }
+
+        if !programs.is_empty() {
+            self.open_program_files(programs, desk);
         }
 
         if !unknown.is_empty() {

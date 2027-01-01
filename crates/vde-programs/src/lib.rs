@@ -1,6 +1,7 @@
 mod beginning;
 mod chromium;
 mod command;
+mod double_click;
 mod entry;
 mod error;
 mod folders;
@@ -23,6 +24,7 @@ pub use vde_kin::{APP_IMAGE, FLATPAK, SCRIPT, is_the_portal, of_a_command, of_a_
 pub use crate::{
     beginning::{Beginner, Beginners, Sandboxed, is_an_app_id},
     command::{begin, can_run, found, open, open_a_terminal, open_the_drive, run, start, visit},
+    double_click::{DoubleClickRuns, holds_text, is_a_program, run_a_file},
     entry::{Action, Entry, Group, Kind, said_in},
     error::{Error, Result},
     folders::{of_data, own_folder, own_folder_said_in, own_folders},

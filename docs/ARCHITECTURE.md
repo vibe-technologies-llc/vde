@@ -472,6 +472,12 @@ read last, and reads them anew meanwhile. What is changed is shown at once and w
 is not believed, as some turn a thing over and would do so twice; it is read again once they are written. Tests hold this with a
 FIFO, which nobody can open until the test says so.
 
+**A double click or Enter in `vde-files` runs no program file** until that one file was allowed in its properties: a script opens
+in a text editor instead, and for a program, a jar or the like Files says that it was not run, whatever program says that it opens
+it. What was allowed is a list in the state of the desktop that names the place of each file with its device and inode
+(`double_click.rs` of `vde-programs`), so that a file fetched over it is not run, and it is no attribute of the file, which an
+archive could bring along.
+
 **A search in `vde-files` goes below the folder** on a few threads of its own, at low priority (`finding.rs` of `vde-work`). It walks
 level by level, the folders that programs fill last, follows no link and enters no other filesystem than the one it began on,
 as `/proc/self/mountinfo` tells it, and stops at 5,000 results. Names are folded for case and accents (`sought.rs`), and files

@@ -1,7 +1,7 @@
 use std::fs;
 
 use vde_picture::Shot;
-use vde_programs::Mimes;
+use vde_programs::{DoubleClickRuns, Mimes, is_a_program};
 use vde_work::{MOUNTED, One, Space, can_be_run};
 
 use crate::{
@@ -18,10 +18,16 @@ pub struct Facts {
     pub shot: Option<Shot>,
     pub media: Option<Media>,
     pub program: Option<Program>,
+    pub is_run_by_double_click: Option<bool>,
 }
 
 impl Facts {
-    pub fn read(all: &[One], kinds: &[String], mimes: &Mimes) -> Self {
+    pub fn read(
+        all: &[One],
+        kinds: &[String],
+        mimes: &Mimes,
+        runs: Option<&DoubleClickRuns>,
+    ) -> Self {
         let kind = kinds
             .first()
             .filter(|first| kinds.iter().all(|kind| kind == *first));
@@ -50,6 +56,10 @@ impl Facts {
                 .and_then(|one| media::of(&one.path)),
             program: of_a_file
                 .and_then(|one| Installed::here().program(&one.path, can_be_run(one.mode))),
+            is_run_by_double_click: of_a_file
+                .filter(|_| kind.is_some_and(|kind| is_a_program(mimes, kind)))
+                .zip(runs)
+                .map(|(one, runs)| runs.holds(&one.path)),
         }
     }
 }

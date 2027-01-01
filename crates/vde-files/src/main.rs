@@ -25,6 +25,7 @@ mod plugged;
 mod previews;
 mod properties;
 mod renaming;
+mod running;
 mod seen;
 mod shares;
 mod sizes;

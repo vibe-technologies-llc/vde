@@ -18,6 +18,10 @@ pub enum Error {
         #[source]
         source: io::Error,
     },
+    #[error("{}", words::not_marked_as_a_program(name))]
+    NotMarkedAsAProgram { name: String },
+    #[error("{}", words::nothing_runs_it(name))]
+    NothingRunsIt { name: String },
     #[error("{}", words::no_folder_for_settings())]
     NoFolderForSettings,
     #[error("{id:?} is no name of a program")]
