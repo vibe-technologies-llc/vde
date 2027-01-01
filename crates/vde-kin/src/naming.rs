@@ -1,5 +1,6 @@
 use std::{
-    fs,
+    fs::{self, File},
+    io::Read,
     os::unix::fs::MetadataExt,
     path::{Component, Path, PathBuf},
 };
@@ -25,6 +26,86 @@ pub fn of_a_process(process: u32) -> Option<String> {
             Some(named(&program))
         }
     })
+}
+
+pub fn of_a_command(command: &str, folders: &[PathBuf]) -> Option<String> {
+    let mut words = command
+        .split_whitespace()
+        .map(|word| word.trim_matches(['"', '\'']))
+        .skip_while(|word| word.contains('=') || *word == "env" || word.ends_with("/env"));
+
+    let first = words.next()?;
+
+    if Path::new(first).file_name()? == "flatpak" {
+        return words
+            .skip_while(|word| *word != "run")
+            .skip(1)
+            .find(|word| !word.starts_with('-'))
+            .map(|id| format!("{FLATPAK}{id}"));
+    }
+
+    of_a_file(&found(first, folders)?, folders, 0)
+}
+
+fn found(word: &str, folders: &[PathBuf]) -> Option<PathBuf> {
+    const MAY_BE_RUN: u32 = 0o111;
+
+    let runs = |path: &PathBuf| {
+        fs::metadata(path).is_ok_and(|told| told.is_file() && told.mode() & MAY_BE_RUN != 0)
+    };
+
+    if word.starts_with('/') {
+        Some(PathBuf::from(word)).filter(runs)
+    } else {
+        folders.iter().map(|folder| folder.join(word)).find(runs)
+    }
+}
+
+fn of_a_file(path: &Path, folders: &[PathBuf], followed: u8) -> Option<String> {
+    const MOST_READ: u64 = 16 * 1024;
+    const MOST_FOLLOWED: u8 = 3;
+
+    let mut head = Vec::new();
+
+    File::open(path)
+        .ok()?
+        .take(MOST_READ)
+        .read_to_end(&mut head)
+        .ok()?;
+
+    let Some(script) = head.strip_prefix(b"#!") else {
+        return Some(named(&fs::canonicalize(path).ok()?));
+    };
+    let script = String::from_utf8_lossy(script);
+    let mut lines = script.lines();
+
+    let shebang = lines.next()?;
+    let mut runner = shebang.split_whitespace();
+
+    let interpreter = runner.next()?;
+    let interpreter = match Path::new(interpreter).file_name()? {
+        name if name == "env" => found(runner.find(|word| !word.starts_with('-'))?, folders)?,
+        _ => PathBuf::from(interpreter),
+    };
+
+    if !is_an_interpreter(&interpreter) {
+        return None;
+    }
+
+    let handed_on = lines
+        .rev()
+        .map(str::trim)
+        .find(|line| !line.is_empty() && !line.starts_with('#'))
+        .and_then(|line| line.strip_prefix("exec "))
+        .and_then(|rest| rest.split_whitespace().next())
+        .map(|word| word.trim_matches(['"', '\'']))
+        .filter(|word| word.starts_with('/'))
+        .and_then(|word| found(word, folders));
+
+    match handed_on {
+        Some(next) if followed < MOST_FOLLOWED => of_a_file(&next, folders, followed + 1),
+        _ => Some(format!("{SCRIPT}{}", path.display())),
+    }
 }
 
 pub fn is_the_portal(process: u32) -> bool {
@@ -188,6 +269,7 @@ fn whole(path: &Path) -> PathBuf {
 mod tests {
     use std::{
         fs,
+        os::unix::fs::{PermissionsExt, symlink},
         path::Path,
         process::{Child, Command, Stdio},
         thread,
@@ -196,7 +278,7 @@ mod tests {
 
     use super::{
         flatpak_in, is_an_interpreter, is_in_our_mounts, is_the_portal,
-        is_where_the_portal_is_installed, named, of_a_process, script_in,
+        is_where_the_portal_is_installed, named, of_a_command, of_a_process, script_in,
     };
 
     fn once_it_runs(mut child: Child, program: &str) -> Child {
@@ -367,6 +449,46 @@ mod tests {
         for program in ["/usr/bin/waybar", "/usr/bin/pythonista", "/opt/python/tool"] {
             assert!(!is_an_interpreter(Path::new(program)), "{program}");
         }
+    }
+
+    #[test]
+    fn a_program_chosen_before_it_runs_is_named_as_it_will_be() {
+        let folder = std::env::temp_dir().join(format!("vde-kin-commands-{}", std::process::id()));
+        let written = |name: &str, said: &[u8]| {
+            let path = folder.join(name);
+
+            fs::write(&path, said).unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+            path.display().to_string()
+        };
+
+        fs::create_dir_all(&folder).unwrap();
+
+        let binary = written("tool-2", b"\x7fELF");
+        let script = written("script", b"#!/usr/bin/env python3\nprint()\n");
+        let _wrapper = written(
+            "wrapper",
+            format!("#!/bin/sh\nexport A=1\nexec \"{binary}\" \"$@\"\n").as_bytes(),
+        );
+        let _runner = written("python3", b"\x7fELF");
+
+        symlink(&binary, folder.join("tool")).unwrap();
+
+        let folders = [folder.clone()];
+        let named = |command: &str| of_a_command(command, &folders);
+        let whole = fs::canonicalize(&binary).unwrap().display().to_string();
+
+        assert_eq!(named("tool --new-window %U"), Some(whole.clone()));
+        assert_eq!(named("env A=1 tool"), Some(whole.clone()));
+        assert_eq!(named("wrapper %f"), Some(whole));
+        assert_eq!(named(&script), Some(format!("script:{script}")));
+        assert_eq!(
+            named("/usr/bin/flatpak run --branch=stable --command=x org.example.Mail @@u %U @@"),
+            Some("flatpak:org.example.Mail".to_owned())
+        );
+        assert_eq!(named("no-such-program"), None);
+
+        fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

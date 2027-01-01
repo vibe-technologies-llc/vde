@@ -39,6 +39,10 @@ pub enum Seer {
         program: String,
         power: String,
     },
+    Used {
+        program: String,
+        power: String,
+    },
     Wants {
         number: u32,
         program: String,
@@ -132,6 +136,8 @@ impl Dispatch<VdeCapturesV1, ()> for Told {
             vde_captures_v1::Event::Refused { program, power } => {
                 Some(Seer::Refused { program, power })
             }
+
+            vde_captures_v1::Event::Used { program, power } => Some(Seer::Used { program, power }),
 
             vde_captures_v1::Event::Wanted {
                 asked,

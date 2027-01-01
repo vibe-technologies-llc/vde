@@ -22,7 +22,7 @@ const ESCAPE: u16 = 1;
 delegate_noop!(Heard: VdeAskingV1);
 
 impl Desk {
-    fn after(&mut self, milliseconds: u64) {
+    pub fn after(&mut self, milliseconds: u64) {
         let now = self.shell.now + Duration::from_millis(milliseconds);
 
         self.shell.time_is(now);

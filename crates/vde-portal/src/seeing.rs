@@ -8,12 +8,14 @@ use std::{
 
 use parking_lot::Mutex;
 use vde_config::{Captures, Settings};
+use vde_programs::LastUsed;
 use vde_wayland::{Answering, Seer, Seers};
 use vde_work::{Asked, Given, WantsToSee};
 
 use crate::{refusals::Refusals, wanting::Wants};
 
 const UNKNOWN: &str = "?";
+const SCREEN: &str = "screen";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Leave {
@@ -229,6 +231,7 @@ impl Sight {
                 match seer {
                     Seer::Left { number } => self.watchers.lock().leaves(number),
                     Seer::Refused { program, power } => refusals.comes(&program, &power),
+                    Seer::Used { program, power } => remembers_the_use(&program, &power),
 
                     Seer::Wants {
                         number,
@@ -252,7 +255,14 @@ impl Sight {
 
         match watchers.comes(number, program.clone()) {
             Step::Wait => {}
-            Step::Answer(may) => watchers.tells(vec![(number, may)]),
+
+            Step::Answer(may) => {
+                watchers.tells(vec![(number, may)]);
+
+                if may && program != UNKNOWN {
+                    remembers_the_use(&program, SCREEN);
+                }
+            }
 
             Step::Ask => {
                 let asked = Asked::default();
@@ -304,6 +314,10 @@ impl Sight {
         watchers.tells(answers);
         drop(watchers);
 
+        if given.is_some() && program != UNKNOWN {
+            remembers_the_use(program, SCREEN);
+        }
+
         if let Some(may) = is_for_good {
             let kept = Settings::change(|settings| {
                 settings.captures.programs.insert(program.to_owned(), may);
@@ -313,6 +327,12 @@ impl Sight {
                 eprintln!("vde-portal: what was said about the screen is not kept: {error}");
             }
         }
+    }
+}
+
+fn remembers_the_use(program: &str, permission: &str) {
+    if let Err(error) = LastUsed::remember(program, permission) {
+        eprintln!("vde-portal: when a program used a permission is not kept: {error}");
     }
 }
 

@@ -3,5 +3,5 @@ mod naming;
 
 pub use crate::{
     kin::{Kin, Session},
-    naming::{APP_IMAGE, FLATPAK, SCRIPT, is_the_portal, of_a_process},
+    naming::{APP_IMAGE, FLATPAK, SCRIPT, is_the_portal, of_a_command, of_a_process},
 };

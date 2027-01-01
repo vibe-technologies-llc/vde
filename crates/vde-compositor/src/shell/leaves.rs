@@ -37,6 +37,12 @@ impl Leaves {
         }
     }
 
+    pub fn tells_of_a_use(&self, program: &str, power: Power) {
+        if let Some(keeper) = &self.keeper {
+            keeper.used(program.to_owned(), power.key().to_owned());
+        }
+    }
+
     pub fn tells_of_a_want(&self, number: u32, program: &str, power: Power) -> bool {
         let Some(keeper) = &self.keeper else {
             return false;
@@ -120,6 +126,10 @@ impl Shell {
 
         for (program, power) in self.offering.refused() {
             self.leaves.tells_of_a_refusal(program, power);
+        }
+
+        for (program, power) in self.offering.used() {
+            self.leaves.tells_of_a_use(program, power);
         }
 
         self.tells_what_is_wanted();

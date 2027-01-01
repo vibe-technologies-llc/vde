@@ -125,7 +125,16 @@ impl Shell {
     ) {
         match self.offering.would_ask(client, I::interface().name) {
             Some((program, power)) => {
-                self.asks_the_person_for(client.id(), program, power, Some(Box::new(then)));
+                let asker = client.clone();
+                let noted = move |shell: &mut Self, may| {
+                    if may {
+                        shell.notes_a_use(&asker, I::interface().name);
+                    }
+
+                    then(shell, may);
+                };
+
+                self.asks_the_person_for(client.id(), program, power, Some(Box::new(noted)));
             }
 
             None => {

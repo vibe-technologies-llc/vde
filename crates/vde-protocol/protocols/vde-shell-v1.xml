@@ -806,6 +806,11 @@
       <arg name="program" type="string" summary="as the settings name it"/>
       <arg name="power" type="string" summary="as the settings name it"/>
     </event>
+    <event name="used">
+      <description summary="says that a program was given a power, for when it last used it to be kept"/>
+      <arg name="program" type="string" summary="as the settings name it"/>
+      <arg name="power" type="string" summary="as the settings name it"/>
+    </event>
     <event name="refused">
       <description summary="says that a program wanted a power nobody gave it">
         Sent once for each program and power until the settings change. Nothing is sent of what the settings refuse by name.

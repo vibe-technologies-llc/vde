@@ -1,4 +1,8 @@
-use std::{collections::BTreeSet, fmt, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt,
+    time::Duration,
+};
 
 use vde_config::{Kind, Offered, Permitted, Power, Protocol, Strangers};
 use vde_protocol::{
@@ -32,6 +36,7 @@ use super::{
 };
 
 const UNTIL_ALL_KNOW: Duration = Duration::from_secs(10);
+const A_USE_IS_NEWS_AFTER: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Audience {
@@ -67,6 +72,7 @@ pub struct Offering {
     shelves: Vec<Shelf>,
     withdrawn: Vec<(Duration, Withdrawn)>,
     refused: BTreeSet<(Option<String>, Power)>,
+    used: BTreeMap<(String, Power), Duration>,
     pub wanting: Wanting,
 }
 
@@ -306,6 +312,28 @@ impl Offering {
             .map(|(program, power)| (program.as_deref(), *power))
     }
 
+    fn is_a_new_use(&mut self, program: &str, power: Power, now: Duration) -> bool {
+        const PROGRAMS_REMEMBERED: usize = 500;
+
+        let key = (program.to_owned(), power);
+        let is_new = self
+            .used
+            .get(&key)
+            .is_none_or(|last| now.saturating_sub(*last) >= A_USE_IS_NEWS_AFTER);
+
+        if is_new && (self.used.len() < PROGRAMS_REMEMBERED || self.used.contains_key(&key)) {
+            self.used.insert(key, now);
+        }
+
+        is_new
+    }
+
+    pub fn used(&self) -> impl Iterator<Item = (&str, Power)> {
+        self.used
+            .keys()
+            .map(|(program, power)| (program.as_str(), *power))
+    }
+
     pub fn withdraw(&mut self, since: Duration, what: Withdrawn) {
         self.withdrawn.push((since, what));
     }
@@ -366,7 +394,13 @@ impl Shell {
         let interface = I::interface().name;
 
         if let Some((program, power)) = self.offering.would_ask(client, interface) {
-            return self.asks_the_person_for(client.id(), program, power, None) == Some(true);
+            let may = self.asks_the_person_for(client.id(), program, power, None) == Some(true);
+
+            if may {
+                self.notes_a_use(client, interface);
+            }
+
+            return may;
         }
 
         let news = client.get_data::<Visitor>().and_then(|visitor| {
@@ -384,7 +418,28 @@ impl Shell {
             self.leaves.tells_of_a_refusal(program, power);
         }
 
-        self.lets::<I>(client)
+        let may = self.lets::<I>(client);
+
+        if may {
+            self.notes_a_use(client, interface);
+        }
+
+        may
+    }
+
+    pub(super) fn notes_a_use(&mut self, client: &Client, interface: &str) {
+        let Some(visitor) = client.get_data::<Visitor>() else {
+            return;
+        };
+        let power = Power::behind(interface).filter(|power| !visitor.is_ours && !power.is_usual());
+
+        let (Some(program), Some(power)) = (visitor.program.as_deref(), power) else {
+            return;
+        };
+
+        if self.offering.is_a_new_use(program, power, self.now) {
+            self.leaves.tells_of_a_use(program, power);
+        }
     }
 
     pub fn meets(&self, visitor: Visitor) -> Visitor {

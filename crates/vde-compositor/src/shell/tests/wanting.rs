@@ -283,6 +283,65 @@ fn a_request_that_cannot_wait_is_refused_and_a_yes_holds_for_the_next_try() {
     assert_eq!(keeper.wanted(&mut desk).len(), 1);
 }
 
+fn uses(keeper: &mut Keeper, desk: &mut Desk) -> Vec<String> {
+    desk.talk(&mut keeper.program);
+    keeper
+        .program
+        .heard
+        .leaves
+        .iter()
+        .filter_map(|told| match told {
+            Told::Used(program, power) => {
+                assert_eq!(program, BAR);
+                Some(power.clone())
+            }
+
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn each_use_of_a_power_is_told_once_to_whoever_keeps_the_record() {
+    let (mut desk, mut keeper) = asking();
+    let mut program = bar(&mut desk);
+
+    let _bar = lays_a_bar(&mut desk, &mut program);
+
+    assert_eq!(uses(&mut keeper, &mut desk), [""; 0]);
+
+    keeper.answers(&mut desk, WHILE_IT_RUNS);
+
+    let _second = lays_a_bar(&mut desk, &mut program);
+
+    assert_eq!(uses(&mut keeper, &mut desk), ["overlay"]);
+
+    desk.after(61_000);
+
+    let _third = lays_a_bar(&mut desk, &mut program);
+
+    assert_eq!(uses(&mut keeper, &mut desk), ["overlay", "overlay"]);
+}
+
+#[test]
+fn a_use_before_anybody_keeps_the_record_is_told_later() {
+    let mut desk = Desk::over(saying(Strangers::Refused, &[(Power::Overlay, true)]));
+
+    let mut program = bar(&mut desk);
+
+    let _bar = lays_a_bar(&mut desk, &mut program);
+
+    let part = desk.let_in(PART);
+    let captures = part.global::<VdeShellV1>().get_captures(&part.handle, ());
+
+    let mut keeper = Keeper {
+        program: part,
+        captures,
+    };
+
+    assert_eq!(uses(&mut keeper, &mut desk), ["overlay"]);
+}
+
 #[test]
 fn with_nobody_there_to_ask_it_is_refused_at_once() {
     let mut desk = Desk::over(saying(Strangers::Asked, &[]));

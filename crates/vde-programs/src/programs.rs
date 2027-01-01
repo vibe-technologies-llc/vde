@@ -4,7 +4,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use vde_kin::{APP_IMAGE, FLATPAK, SCRIPT};
+use vde_kin::{APP_IMAGE, FLATPAK, SCRIPT, of_a_command};
 use vde_words::common;
 
 use crate::{
@@ -257,6 +257,14 @@ pub fn kept_by<'a>(entries: &'a [Entry], program: &str) -> (Option<&'a Entry>, O
     });
 
     (entry, name)
+}
+
+pub fn kept_as(entry: &Entry) -> Option<String> {
+    let folders: Vec<PathBuf> = env::var_os("PATH")
+        .map(|path| env::split_paths(&path).collect())
+        .unwrap_or_default();
+
+    of_a_command(&entry.command, &folders)
 }
 
 pub fn behind<'a>(entries: &'a [Entry], program: &Path) -> Option<&'a Entry> {
