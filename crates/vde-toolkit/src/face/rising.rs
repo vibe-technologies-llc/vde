@@ -855,6 +855,7 @@ impl<A: App> Face<A> {
                         canvases: &self.canvases,
                         band: None,
                         widened: None,
+                        lower_edge: None,
                         hung: self.hung_in_light(),
                         landing: self.lands_in_a_field,
                         striking: self.striking,

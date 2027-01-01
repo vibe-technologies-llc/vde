@@ -133,7 +133,8 @@ pub struct Blank {
 pub struct Password<M> {
     pub typing: SecretTyping<M>,
     pub is_wrong: bool,
-    pub show: M,
+    pub is_busy: bool,
+    pub show: Option<M>,
 }
 
 #[derive(Clone)]

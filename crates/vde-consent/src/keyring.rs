@@ -4,14 +4,22 @@ use parking_lot::Mutex;
 use vde_core::{Chord, Key as Pressed, Modifiers, Picture, Secret};
 use vde_password::{Checker, People, waits_after};
 use vde_toolkit::{
-    App, Command, Desk, Element, Item, Place, Plea, Post, SecretTyping, Tone, config::Settings,
-    widgets::Icon,
+    Answer as Button, App, Command, Desk, Element, Heeded, Input, Item, Place, Plea, Post,
+    SecretTyping, Tone,
+    config::Settings,
+    widgets::{Icon, Measure, Rect},
 };
 use vde_vault::{Error as VaultError, Line, Reply, Request, Stands, UNKNOWN_PROGRAM};
 use vde_words::common;
 use vde_work::{Doing, Given, WantsSecrets, WantsTheKeyring};
 
-use crate::{dress_of, words};
+use crate::{
+    dress_of,
+    parts::{self, caps_lock_turned, emblem_of},
+    words,
+};
+
+const SECRET: &str = "secret";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Known {
@@ -66,6 +74,8 @@ pub struct Opening {
     is_new: bool,
     typed: Secret,
     is_tried: bool,
+    is_revealed: bool,
+    has_caps_lock: bool,
     wrong: u32,
     trouble: Option<String>,
 }
@@ -78,6 +88,8 @@ pub enum Message {
     Try,
     Anew,
     Came(Came),
+    Reveal,
+    CapsLock(bool),
     NotNow,
 }
 
@@ -96,15 +108,11 @@ impl Reading {
         }
     }
 
-    fn for_good(&self) -> Option<(String, Answer)> {
+    fn for_good(&self) -> Option<Button<Answer>> {
         let is_for_reading = self.wants.doing == Doing::Reads;
 
-        (is_for_reading && self.wants.program != UNKNOWN_PROGRAM).then(|| {
-            (
-                words::always_allow().to_owned(),
-                Answer::Give(Given::Always),
-            )
-        })
+        (is_for_reading && self.wants.program != UNKNOWN_PROGRAM)
+            .then(|| Button::quiet(words::always_allow(), Answer::Give(Given::Always)))
     }
 
     fn worded(&self) -> (String, &'static str, &'static str) {
@@ -143,6 +151,13 @@ impl Reading {
         let asker = known(&self.wants.program);
 
         let (title, about, grants) = self.worded();
+        let once = Answer::Give(Given::Once);
+
+        let grants = if self.wants.doing == Doing::Deletes {
+            Button::deletes(grants, once)
+        } else {
+            Button::main(grants, Some(once))
+        };
         let kept = self.wants.kept.iter().map(|kept| {
             let owner = known(&kept.by);
 
@@ -159,14 +174,19 @@ impl Reading {
         });
 
         Plea {
-            icon: Icon::Lock,
+            icon: Icon::Key,
+            heading: words::saved_passwords().to_owned(),
+            emblem: emblem_of(asker.picture.clone(), Icon::Lock),
             title,
             about: vec![about.to_owned()],
             within: kept.collect(),
-            denies: (words::do_not_allow().to_owned(), Answer::Deny),
-            also: self.for_good(),
-            grants: (grants.to_owned(), Some(Answer::Give(Given::Once))),
-            picture: asker.picture,
+            tick: None,
+            answers: [Button::quiet(words::do_not_allow(), Answer::Deny)]
+                .into_iter()
+                .chain(self.for_good())
+                .chain([grants])
+                .collect(),
+            closes: Answer::Deny,
         }
         .into()
     }
@@ -204,7 +224,7 @@ impl App for Reading {
     }
 
     fn view(&self) -> Element<Answer> {
-        in_the_middle(self.asked())
+        self.asked()
     }
 
     fn commands(&self) -> Vec<Command<Answer>> {
@@ -238,6 +258,8 @@ impl Opening {
             is_new: false,
             typed: Secret::default(),
             is_tried: false,
+            is_revealed: false,
+            has_caps_lock: false,
             wrong: 0,
             trouble: None,
         }
@@ -326,32 +348,48 @@ impl Opening {
         };
         let may_try = !self.is_tried && !self.typed.is_empty();
 
-        let password = Element::Secret(SecretTyping {
-            key: "secret".to_owned(),
+        let typing = SecretTyping {
+            key: SECRET.to_owned(),
             text: self.typed.clone(),
             unless_typed: unless_typed.to_owned(),
             icon: Some(Icon::Lock),
             takes_the_keys: true,
             is_wide: true,
-            is_hidden: true,
+            is_hidden: !self.is_revealed,
             typed: Rc::new(Message::Typed),
             entered: may_try.then_some(Message::Try),
-        });
+        };
+        let password = parts::password(
+            typing,
+            (self.trouble.is_some(), self.is_tried),
+            Message::Reveal,
+        );
         let trouble = self
             .trouble
-            .iter()
-            .map(|trouble| Element::prose(trouble.clone(), Tone::Danger));
+            .as_ref()
+            .map(|trouble| Element::went_wrong(trouble.clone()))
+            .or_else(|| parts::caps_lock(self.has_caps_lock));
 
         Plea {
-            icon: Icon::Lock,
-            picture: asker.picture,
+            icon: Icon::Key,
+            heading: words::unlock_keyring().to_owned(),
+            emblem: emblem_of(asker.picture, Icon::Lock),
             title,
             about: vec![about.to_owned()],
             within: [password].into_iter().chain(trouble).collect(),
-            denies: (common::not_now().to_owned(), Message::NotNow),
-            also: wants_the_former
-                .then(|| (words::start_a_new_keyring().to_owned(), Message::Anew)),
-            grants: (common::open().to_owned(), may_try.then_some(Message::Try)),
+            tick: None,
+            answers: [Button::quiet(common::cancel(), Message::NotNow)]
+                .into_iter()
+                .chain(
+                    wants_the_former
+                        .then(|| Button::quiet(words::start_a_new_keyring(), Message::Anew)),
+                )
+                .chain([
+                    Button::main(words::unlock(), may_try.then_some(Message::Try))
+                        .busy_if(self.is_tried),
+                ])
+                .collect(),
+            closes: Message::NotNow,
         }
         .into()
     }
@@ -403,13 +441,27 @@ impl App for Opening {
         );
     }
 
+    fn hears(
+        &mut self,
+        input: Input<'_>,
+        _: Rect,
+        _: &Measure,
+        desk: &mut Desk<Message>,
+    ) -> Heeded {
+        if let Some(is_on) = caps_lock_turned(input, self.has_caps_lock) {
+            desk.post().send(Message::CapsLock(is_on));
+        }
+
+        Heeded::Not
+    }
+
     fn view(&self) -> Element<Message> {
-        in_the_middle(self.asked())
+        self.asked()
     }
 
     fn commands(&self) -> Vec<Command<Message>> {
         vec![
-            Command::new(Icon::Close, common::not_now(), Message::NotNow)
+            Command::new(Icon::Close, common::cancel(), Message::NotNow)
                 .on(Chord::new(Modifiers::NONE, Pressed::Escape)),
         ]
     }
@@ -428,6 +480,12 @@ impl App for Opening {
             }
 
             Message::Typed(typed) => self.typed = typed,
+            Message::CapsLock(is_on) => self.has_caps_lock = is_on,
+
+            Message::Reveal => {
+                self.is_revealed = !self.is_revealed;
+                desk.give_the_keys_to_a_field(SECRET);
+            }
 
             Message::Try => {
                 let typed = std::mem::take(&mut self.typed);
@@ -545,20 +603,6 @@ pub fn looked_up<M: Send + 'static>(
 
         post.send(means(known))
     });
-}
-
-pub fn in_the_middle<M>(asked: Element<M>) -> Element<M> {
-    const WIDE: f32 = 420.0;
-
-    Element::column(vec![
-        Element::Spread,
-        Element::row(vec![
-            Element::Spread,
-            Element::at_most(WIDE, Element::card(asked)),
-            Element::Spread,
-        ]),
-        Element::Spread,
-    ])
 }
 
 #[cfg(test)]

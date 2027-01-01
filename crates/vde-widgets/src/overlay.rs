@@ -34,6 +34,13 @@ pub struct Room {
     above: f32,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Weight {
+    Quiet,
+    Main,
+    Deletes,
+}
+
 impl Room {
     pub fn within(chrome: Option<&Chrome>, window: Rect, body: Rect) -> Self {
         Self {
@@ -348,20 +355,26 @@ pub fn secret_cursor_at(
 fn draw_choice(
     rect: Rect,
     text: &str,
-    is_the_deed: bool,
+    weight: Weight,
     is_chosen: bool,
     radius: f32,
     on: &mut Sketch<'_>,
 ) {
+    const DANGER: f32 = 0.15;
+
     let wear = *on.wear;
-    let (behind, colour) = if is_the_deed {
-        (wear.accent, wear.on_accent)
-    } else {
-        (wear.lifted, wear.text)
+    let (behind, colour) = match weight {
+        Weight::Main => (wear.accent, wear.on_accent),
+        Weight::Deletes => (mixed(wear.ground, wear.danger, DANGER), wear.danger),
+        Weight::Quiet => (wear.lifted, wear.text),
     };
 
     on.fill(rect, behind, radius);
-    on.middle(rect, text, Ink::of(colour, behind));
+    on.middle(
+        rect,
+        text,
+        Ink::of(colour, behind).bold_if(weight != Weight::Quiet),
+    );
 
     if is_chosen {
         on.ring(Glider::Answer, rect, radius);

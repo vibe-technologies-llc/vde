@@ -544,7 +544,7 @@ impl People {
             Message::People(Asked::Remove(number, self.takes_the_files)),
         );
 
-        Some(question.or(common::cancel()).unless_sure())
+        Some(question.or(common::cancel()).deletes())
     }
 
     fn name_trouble(&self, name: &str) -> Option<NameTrouble> {

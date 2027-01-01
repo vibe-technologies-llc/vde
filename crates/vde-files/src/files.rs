@@ -27,6 +27,7 @@ use vde_work::{Bin, Echoes, Folder, Found, Orders, Sorting, Trouble, Watch, Way,
 
 use crate::{
     admin::{Admin, Asking, Pending},
+    asking,
     beside::{Beside, Siding},
     choosing::{self, Choice, Chooser},
     completing::Below,
@@ -1395,7 +1396,9 @@ impl App for Files {
     }
 
     fn dialog(&self) -> Option<Dialog<Message>> {
-        drive::dialog(self).or_else(|| properties::dialog(self))
+        asking::dialog(self)
+            .or_else(|| drive::dialog(self))
+            .or_else(|| properties::dialog(self))
     }
 
     fn leaf(&self, name: &str) -> Option<Leaf<Message>> {
@@ -1409,7 +1412,7 @@ impl App for Files {
             view::OPENING => Some(view::opening(self)),
             view::NAMING => view::naming(self),
             view::RENAMING => renaming::leaf(self),
-            view::CLASHING => view::clashing(self),
+            view::CLASHING => asking::clashing(self),
             view::UNLOCKING => view::unlocking(self),
             view::VISITING => view::visiting(self),
             view::PACKING => packing::leaf(self),

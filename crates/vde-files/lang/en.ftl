@@ -225,6 +225,10 @@ clashing-leave =
        *[other] Skip these
     }
 clashing-replace = Replace
+clashing-in = In { $folder }
+clashing-new = New
+clashing-existing = Existing
+clashing-newer = Newer
 clashing-keep-both = Keep both
 
 troubles-heading = { $count } items could not be processed

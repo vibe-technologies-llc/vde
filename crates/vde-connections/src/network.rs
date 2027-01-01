@@ -731,7 +731,8 @@ impl Air {
         let password: Element<M> = Quick::Password(Password {
             typing,
             is_wrong: self.failed.is_some(),
-            show: M::from(Asked::ShowThePassword),
+            is_busy: false,
+            show: Some(M::from(Asked::ShowThePassword)),
         })
         .into();
         let hint = (self.failed.is_none() && self.account.is_none())
@@ -1037,7 +1038,8 @@ impl Air {
         let password = Element::from(Quick::Password(Password {
             typing,
             is_wrong: self.failed.is_some(),
-            show: M::from(Asked::ShowThePassword),
+            is_busy: false,
+            show: Some(M::from(Asked::ShowThePassword)),
         }));
 
         let told = match (&self.failed, &self.account) {

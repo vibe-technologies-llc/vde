@@ -41,6 +41,7 @@ mod dialogs;
 mod months;
 mod pads;
 mod panes;
+mod prompts;
 mod scales;
 mod spins;
 mod ticks;

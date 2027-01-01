@@ -32,6 +32,9 @@ the programs the person allowed it.
 A program without a sandbox runs as the person and can do what the person can, so what it is refused keeps honest programs in bounds and is no wall;
 the settings say so. For one in a sandbox it is a wall.
 
+- [L] `vde-consent`: a region of a screen is shared, as a third tab beside Screens and Windows, dragged on the picture of the screen. Left out, as a stream hands an app the whole picture it was taken into: a crop beside
+  it (`SPA_META_VideoCrop`) would give away the rest. It wants a source of its own in the compositor that draws only the part into the buffer, as `ToCast` knows screens and windows alone, and with it the passes, the sizes that are
+  offered, what is remembered of a share and where a remote pointer lands.
 - [S] Permissions seen to work with a panel, a dock and an automation tool of others, and which of them are so bound to a program that it is no use without them that they are
   asked for in one go.
 - [S] `vendor/wayland-backend` given up for the published one once that hears each program for a share as well (issue 994 of `wayland-rs`).

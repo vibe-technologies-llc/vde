@@ -114,6 +114,12 @@ enum Next {
     Stuck(String),
 }
 
+impl Person {
+    pub const fn of(name: String, number: u32) -> Self {
+        Self { name, number }
+    }
+}
+
 impl Reply {
     pub fn to_nobody() -> Self {
         Self {

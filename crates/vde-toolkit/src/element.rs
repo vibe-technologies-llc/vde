@@ -17,6 +17,7 @@ use crate::{
     news::{Caption, Level, News, Pile},
     picking::{Gives, Picks},
     previews::Previews,
+    prompt::{Answer, Answered, Part, Prompt},
     quick::Quick,
     words,
 };
@@ -466,7 +467,6 @@ pub struct Shown<M> {
 #[derive(Clone, Debug)]
 pub struct Sight<M> {
     pub picture: Option<Picture>,
-    pub tall: f32,
     pub icon: Icon,
     pub sign: Option<Picture>,
     pub name: String,
@@ -904,10 +904,15 @@ pub enum Element<M> {
     },
     Framed(Box<Frame<M>>),
     Parted(Box<Parted<M>>),
+    Prompt(Box<Prompt<M>>),
+    Answered(Box<Answered<M>>),
+    Answer(Answer<M>),
+    Parts(Vec<Part<M>>, Option<usize>),
     Halves(Box<Halves<M>>),
     Around(Room, Box<Self>),
     Rows(Vec<Self>),
     Snug(Vec<Self>),
+    Properties(Vec<Self>),
     Offering {
         name: String,
         about: Offers<M>,
@@ -1077,6 +1082,39 @@ impl<M> fmt::Debug for Element<M> {
             Self::Setting { name, .. } => named("Setting", name),
             Self::Framed(frame) => formatter.debug_tuple("Framed").field(&frame.body).finish(),
             Self::Parted(parted) => formatter.debug_tuple("Parted").field(&parted.body).finish(),
+
+            Self::Prompt(prompt) => formatter
+                .debug_tuple("Prompt")
+                .field(&prompt.title)
+                .field(&prompt.view)
+                .finish(),
+
+            Self::Answered(answered) => formatter
+                .debug_tuple("Answered")
+                .field(&answered.body)
+                .field(&answered.tick.as_ref().map(|tick| &tick.text))
+                .field(
+                    &answered
+                        .answers
+                        .iter()
+                        .map(|answer| answer.text.as_str())
+                        .collect::<Vec<_>>(),
+                )
+                .finish(),
+
+            Self::Answer(answer) => named("Answer", &answer.text),
+
+            Self::Parts(parts, chosen) => formatter
+                .debug_tuple("Parts")
+                .field(
+                    &parts
+                        .iter()
+                        .map(|part| part.text.as_str())
+                        .collect::<Vec<_>>(),
+                )
+                .field(chosen)
+                .finish(),
+
             Self::Halves(halves) => formatter
                 .debug_tuple("Halves")
                 .field(&halves.first)
@@ -1086,6 +1124,7 @@ impl<M> fmt::Debug for Element<M> {
             Self::Around(_, inner) => formatter.debug_tuple("Around").field(inner).finish(),
             Self::Rows(all) => formatter.debug_tuple("Rows").field(all).finish(),
             Self::Snug(all) => formatter.debug_tuple("Snug").field(all).finish(),
+            Self::Properties(all) => formatter.debug_tuple("Properties").field(all).finish(),
             Self::Offering { name, .. } => named("Offering", name),
             Self::Switcher(choices, _) => formatter
                 .debug_tuple("Switcher")
@@ -1843,6 +1882,7 @@ impl<M> Element<M> {
             | Self::Pile(Pile { all, .. })
             | Self::Rows(all)
             | Self::Snug(all)
+            | Self::Properties(all)
             | Self::Wrapped(.., all)
             | Self::Flowing(_, all)
             | Self::Bar(all) => all.iter().for_each(|element| element.each_part(done)),
@@ -1923,6 +1963,8 @@ impl<M> Element<M> {
             | Self::Branch(_, inner) => inner.each_part(done),
             Self::Quick(quick) => quick.each_inner(&mut |element| element.each_part(done)),
             Self::Area(area) => area.inner.each_part(done),
+            Self::Prompt(prompt) => prompt.view.each_part(done),
+            Self::Answered(answered) => answered.body.each_part(done),
 
             Self::Greeting(greeting) => {
                 greeting.each_inner(&mut |element| element.each_part(done));

@@ -1,13 +1,19 @@
-use vde_core::{Key, KeyEvent, Modifiers, Rgb, Stroke};
+use vde_core::{Key, KeyEvent, Modifiers, Stroke};
 
-use super::{Room, draw_choice};
-use crate::{Entrance, Ink, Measure, Rect, Size, Sketch, words};
+use super::{Room, Weight, draw_choice};
+use crate::{Entrance, Icon, Ink, Measure, Rect, Size, Sketch, mixed, words};
 
-const WIDTH: f32 = 300.0;
-const PADDING: f32 = 14.0;
-const BUTTON: f32 = 28.0;
+const WIDTH: f32 = 460.0;
+const BAR: f32 = 34.0;
+const PADDING: f32 = 16.0;
+const EMBLEM: f32 = 32.0;
+const AFTER_THE_EMBLEM: f32 = 14.0;
+const BUTTON: f32 = 30.0;
 const BESIDE: f32 = 13.0;
+const BETWEEN: f32 = 8.0;
+const AROUND_THE_ANSWERS: f32 = 10.0;
 const MOST_LINES: usize = 6;
+const MOST_LINES_ABOUT: usize = 4;
 const WIDEST_LINES: f32 = 560.0;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -20,6 +26,7 @@ pub struct Question<T> {
     pub(crate) lines: Vec<String>,
     other: Option<(String, T)>,
     chosen: Answer,
+    is_a_deletion: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,6 +39,9 @@ pub enum Answer {
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Laid {
     card: Rect,
+    bar: Rect,
+    foot: Rect,
+    emblem: Rect,
     asked: Rect,
     about: Rect,
     lines: Rect,
@@ -51,6 +61,7 @@ impl<T> Question<T> {
             lines: Vec::new(),
             other: None,
             chosen: Answer::Yes,
+            is_a_deletion: false,
         }
     }
 
@@ -95,6 +106,22 @@ impl<T> Question<T> {
             chosen: Answer::No,
             ..self
         }
+    }
+
+    pub fn deletes(self) -> Self {
+        Self {
+            chosen: Answer::No,
+            is_a_deletion: true,
+            ..self
+        }
+    }
+
+    pub const fn rests_on_no(&self) -> bool {
+        matches!(self.chosen, Answer::No)
+    }
+
+    pub const fn deletes_something(&self) -> bool {
+        self.is_a_deletion
     }
 
     pub(crate) fn answer_to_be_given(&self) -> &str {
@@ -192,40 +219,139 @@ impl<T> Question<T> {
     }
 
     pub fn draw(&self, room: &Room, on: &mut Sketch<'_>) {
-        const BLACK: Rgb = Rgb::new(0, 0, 0);
-        const DIM: f32 = 0.35;
+        const ROUND: f32 = 12.0;
+        const ROUND_AN_ANSWER: f32 = 7.0;
 
         let laid = self.laid_out(room, on.measure);
         let wear = *on.wear;
-
-        let radius = on.of(7.0);
+        let (round, thin) = (on.of(ROUND), on.thin());
 
         on.enter(Entrance::Question, (0.0, -6.0));
 
         if let Some(from) = room.from {
             draw_the_hook(from, laid.card, on);
-        } else {
-            on.faded(room.window, BLACK, DIM, 0.0);
         }
 
-        on.card(laid.card, wear.raised, on.of(10.0));
+        on.card(laid.card, wear.ground, round);
+        self.draw_the_bar(&laid, round, on);
+
+        let outer = on.clip_within(laid.foot);
+
+        on.fill(
+            Rect {
+                y: laid.foot.y - round,
+                height: laid.foot.height + round,
+                ..laid.foot
+            },
+            wear.bar,
+            round,
+        );
+        on.fill(
+            Rect {
+                height: thin,
+                ..laid.foot
+            },
+            wear.raised,
+            0.0,
+        );
+        on.clip_to(outer);
+        on.border(laid.card, wear.line, round, thin);
+
+        let (circle, ink) = if self.is_a_deletion {
+            (mixed(wear.ground, wear.danger, 0.13), wear.danger)
+        } else {
+            (mixed(wear.ground, wear.accent, 0.2), wear.accent_ink)
+        };
+
+        on.fill(laid.emblem, circle, laid.emblem.width / 2.0);
+        on.icon_within(laid.emblem, 18.0, self.sign(), ink, circle);
         on.left(
             laid.asked,
             &self.asked,
-            Ink::of(wear.text, wear.raised).bold(),
+            Ink::of(wear.text, wear.ground).bold(),
         );
-        on.left(
-            laid.about,
-            &self.about,
-            Ink::of(wear.faint, wear.raised).small(),
-        );
+
+        let about = self.lines_about(laid.about.width, on.measure);
+        let tall = laid.about.height / about.len().max(1) as f32;
+
+        for (place, line) in about.iter().enumerate() {
+            let at = Rect {
+                y: laid.about.y + tall * place as f32,
+                height: tall,
+                ..laid.about
+            };
+
+            on.left(at, line, Ink::of(wear.faint, wear.ground));
+        }
+
         self.draw_the_lines(laid.lines, on);
 
+        let radius = on.of(ROUND_AN_ANSWER);
+
         for (answer, name, rect, is_chosen) in self.answers(room, on.measure) {
-            draw_choice(rect, name, answer == Answer::Yes, is_chosen, radius, on);
+            let weight = match answer {
+                Answer::Yes if self.is_a_deletion => Weight::Deletes,
+                Answer::Yes => Weight::Main,
+                Answer::Other | Answer::No => Weight::Quiet,
+            };
+
+            draw_choice(rect, name, weight, is_chosen, radius, on);
         }
 
         on.entered();
+    }
+
+    const fn sign(&self) -> Icon {
+        if self.is_a_deletion {
+            Icon::Trash
+        } else {
+            Icon::Info
+        }
+    }
+
+    fn draw_the_bar(&self, laid: &Laid, round: f32, on: &mut Sketch<'_>) {
+        const SIGN: f32 = 15.0;
+        const BEFORE_THE_SIGN: f32 = 12.0;
+        const AFTER_THE_SIGN: f32 = 8.0;
+
+        let wear = *on.wear;
+        let outer = on.clip_within(laid.bar);
+
+        on.fill(
+            Rect {
+                height: laid.bar.height + round,
+                ..laid.bar
+            },
+            wear.bar,
+            round,
+        );
+        on.clip_to(outer);
+
+        let sign = Rect {
+            x: laid.bar.x + on.of(BEFORE_THE_SIGN),
+            width: on.of(SIGN),
+            ..laid.bar
+        };
+        let left = sign.right() + on.of(AFTER_THE_SIGN);
+
+        on.icon_within(sign, SIGN, self.sign(), wear.faint, wear.bar);
+        on.left(
+            Rect {
+                x: left,
+                width: (laid.bar.right() - left).max(0.0),
+                ..laid.bar
+            },
+            &self.yes,
+            Ink::of(wear.faint, wear.bar).bold(),
+        );
+    }
+
+    fn lines_about(&self, width: f32, measure: &Measure) -> Vec<String> {
+        if self.about.is_empty() {
+            return Vec::new();
+        }
+
+        measure.wrapped(Size::Plain, &self.about, width, MOST_LINES_ABOUT)
     }
 
     fn draw_the_lines(&self, rect: Rect, on: &mut Sketch<'_>) {
@@ -242,13 +368,13 @@ impl<T> Question<T> {
             height: tall,
         };
 
-        on.fill(rect, wear.ground, on.of(6.0));
+        on.fill(rect, wear.raised, on.of(10.0));
 
         for (place, line) in self.lines.iter().enumerate() {
             on.left(
                 inner.moved(0.0, tall * place as f32),
                 line,
-                Ink::of(wear.text, wear.ground).sized(Size::Code),
+                Ink::of(wear.text, wear.raised).sized(Size::Code),
             );
         }
     }
@@ -257,43 +383,52 @@ impl<T> Question<T> {
         const ABOVE: f32 = 0.38;
 
         let padding = measure.of(PADDING);
-        let line = measure.plain.height + measure.of(3.0);
-        let button = |text: &str| measure.width_of(text) + 2.0 * measure.of(BESIDE);
-        let tall = measure.of(BUTTON).max(measure.plain.height + 4.0);
-        let gap = measure.of(8.0);
+        let line = measure.plain.height + measure.of(1.0);
+        let button = |text: &str| {
+            (measure.width_as(Size::Plain, true, text) + 2.0 * measure.of(BESIDE)).ceil()
+        };
+        let tall = measure.of(BUTTON).max(measure.plain.height + 4.0).round();
+        let around = measure.of(AROUND_THE_ANSWERS);
+        let between = measure.of(BETWEEN);
         let yes = button(&self.yes);
         let no = button(&self.no);
-        let between = (tall / 4.0).round();
         let other = self.other.as_ref().map(|(name, _)| button(name));
         let beside_both = other.map_or(0.0, |other| other + between);
+        let emblem = measure.of(EMBLEM);
+        let before = emblem + measure.of(AFTER_THE_EMBLEM);
+        let within_the_lines = (measure.of(9.0), measure.of(6.0));
         let widest = self
             .lines
             .iter()
-            .map(|line| measure.width_in(Size::Code, line) + 2.0 * measure.of(9.0))
+            .map(|line| measure.width_in(Size::Code, line) + 2.0 * within_the_lines.0)
             .fold(0.0, f32::max)
             .min(measure.of(WIDEST_LINES));
         let lines = if self.lines.is_empty() {
             0.0
         } else {
-            self.lines.len() as f32 * measure.code.height + 2.0 * measure.of(6.0)
+            self.lines.len() as f32 * measure.code.height + 2.0 * within_the_lines.1
         };
 
         let width = measure
             .of(WIDTH)
-            .max(measure.width_in(Size::Small, &self.about) + 2.0 * padding)
-            .max(measure.width_as(Size::Plain, true, &self.asked) + 2.0 * padding)
+            .max(measure.width_as(Size::Plain, true, &self.asked) + before + 2.0 * padding)
             .max(widest + 2.0 * padding)
-            .max(no + between + beside_both + yes + 2.0 * padding)
-            .min(room.window.width - 2.0 * gap)
+            .max(no + between + beside_both + yes + 2.0 * around)
+            .min(room.window.width - 2.0 * between)
             .round();
+        let across = width - 2.0 * padding;
+        let words = (across - before).max(1.0);
+        let about = line * self.lines_about(words, measure).len() as f32;
+        let head = (line + about).max(emblem);
         let below = if lines > 0.0 {
-            lines + padding * 0.5
+            lines + padding * 0.75
         } else {
             0.0
         };
-        let about = if self.about.is_empty() { 0.0 } else { line };
+        let bar = measure.of(BAR).round();
+        let foot = (tall + 2.0 * around + measure.of(1.0).max(1.0)).round();
 
-        let height = line + about + below + tall + 2.5 * padding;
+        let height = bar + padding + head + below + padding + foot;
 
         let (left, top) = match room.from {
             Some(from) => (from.x + from.width / 2.0 - measure.of(60.0), from.bottom()),
@@ -302,7 +437,10 @@ impl<T> Question<T> {
                 room.body.y + (room.body.height - height) * ABOVE,
             ),
         };
-        let left = left.min(room.window.width - gap - width).max(gap).round();
+        let left = left
+            .min(room.window.width - between - width)
+            .max(between)
+            .round();
 
         let card = Rect::new(
             left,
@@ -311,19 +449,26 @@ impl<T> Question<T> {
             height.round(),
         );
         let inner = card.x + padding;
-        let first = card.y + padding;
-        let across = width - 2.0 * padding;
-
-        let told = (first + line + about + padding * 0.5).round();
-        let buttons = (told + below).round();
-        let right = card.right() - padding;
+        let first = (card.y + bar + padding).round();
+        let asked = first + (head - line - about) / 2.0;
+        let foot = Rect::new(card.x, card.bottom() - foot, width, foot);
+        let buttons = foot.bottom() - around - tall;
+        let right = card.right() - around;
         let left_of_yes = right - yes - between;
 
         Laid {
             card,
-            asked: Rect::new(inner, first, across, line),
-            about: Rect::new(inner, first + line, across, about),
-            lines: Rect::new(inner, told, across, lines),
+            bar: Rect::new(card.x, card.y, width, bar),
+            foot,
+            emblem: Rect::new(inner, first, emblem, emblem),
+            asked: Rect::new(inner + before, asked.round(), words, line),
+            about: Rect::new(inner + before, (asked + line).round(), words, about),
+            lines: Rect::new(
+                inner,
+                (first + head + padding * 0.75).round(),
+                across,
+                lines,
+            ),
             yes: Rect::new(right - yes, buttons, yes, tall),
             other: other.map(|other| Rect::new(left_of_yes - other, buttons, other, tall)),
             no: Rect::new(left_of_yes - beside_both - no, buttons, no, tall),
@@ -428,7 +573,8 @@ mod tests {
             assert_eq!(answer(laid.no.x, laid.no.y), Some(Answer::No));
             assert_eq!(answer(laid.asked.x, laid.asked.y), None);
             assert!(laid.no.right() < laid.yes.x);
-            assert_eq!(laid.yes.right(), laid.asked.right());
+            assert!(laid.yes.right() < laid.card.right());
+            assert!(laid.asked.right() < laid.card.right());
             assert_eq!(laid.yes.shared_with(&WINDOW), laid.yes);
             assert_eq!(laid.no.shared_with(&WINDOW), laid.no);
             assert!(laid.asked.width >= measure.width_of("Close?"));

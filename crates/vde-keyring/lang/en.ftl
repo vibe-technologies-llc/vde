@@ -227,7 +227,6 @@ remove-the-keyring-about =
     }
 remove-the-empty-keyring-about = It is empty.
 remove-for-good = Delete permanently
-keep-it = Cancel
 save-a-copy-title = Create encrypted backup
 save-a-copy-about = You need this password to restore the backup.
 copy-password = Backup password

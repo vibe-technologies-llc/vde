@@ -236,7 +236,11 @@ impl<M: Clone> Pen<'_, '_, M> {
         } else {
             Size::Plain
         };
-        let ink = mixed(wear.text, wear.faint, SAID_SHARE);
+        let ink = if self.tells_facts {
+            wear.text
+        } else {
+            mixed(wear.text, wear.faint, SAID_SHARE)
+        };
         let mut right = rect.right();
 
         if let Some((icon, means)) = &said.beside {

@@ -153,7 +153,8 @@ pub(super) fn new_archive_form(app: &ArchiveApp, state: &NewArchiveState) -> Ele
                 entered: pack_means.clone(),
             },
             is_wrong: false,
-            show: Message::NewTogglePassword,
+            is_busy: false,
+            show: Some(Message::NewTogglePassword),
         }));
 
         form.push(form_row(words::password_label(), pass));

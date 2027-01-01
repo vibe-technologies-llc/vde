@@ -1,8 +1,8 @@
 use std::{path::PathBuf, rc::Rc};
 
 use vde_toolkit::{
-    Afloat, Button, Dialog, Drawn, Element, End, Leaf, Menus, OwnAsked, Plate, Rows, Sign, Text,
-    Toggle, Tone, Typing, config,
+    Afloat, Answer, Answered, Button, Dialog, Drawn, Element, Emblem, End, Leaf, Menus, OwnAsked,
+    Plate, Rows, Sign, Text, Toggle, Tone, Typing, config,
     document::{Encoding, Ending, Indentation, OneByte, Snapshot, TabStop},
     sheet::{Change, POINTS, Reach, Sheet as Page},
     syntax::Language,
@@ -167,21 +167,22 @@ pub fn asks_to_save(editor: &Editor) -> Option<Dialog<Message>> {
         .filter(|closing| *closing == editor.focused())
         .map(|_| editor.sheet())?;
 
+    let body = Element::asked(
+        Emblem::Sign(Icon::Page),
+        words::save_changes_in(sheet.name()),
+        vec![words::changes_are_lost().to_owned()],
+    );
     let answers = vec![
-        Element::button(common::not_now(), Message::DoNotClose),
-        Element::button(words::close_without_saving(), Message::CloseWithoutSaving),
-        Element::main_button(common::save(), Message::SaveAndClose),
+        Answer::quiet(words::close_without_saving(), Message::CloseWithoutSaving),
+        Answer::quiet(common::cancel(), Message::DoNotClose),
+        Answer::main(common::save(), Some(Message::SaveAndClose)),
     ];
 
     Some(Dialog {
         title: words::unsaved_changes().to_owned(),
-        icon: Icon::Save,
-        view: Element::column(vec![
-            Element::heading(words::save_changes_in(sheet.name())),
-            Element::prose(words::changes_are_lost(), Tone::Faint),
-            Element::answers(answers),
-        ]),
-        wide: 440.0,
+        icon: Icon::Edit,
+        view: Answered::by(body, answers).into(),
+        wide: 460.0,
         tall: 0.0,
         closed: Message::DoNotClose,
     })

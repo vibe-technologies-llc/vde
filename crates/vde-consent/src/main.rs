@@ -2,6 +2,7 @@ mod error;
 mod keyring;
 mod keys;
 mod leave;
+mod parts;
 #[cfg(test)]
 mod pictures;
 mod question;
@@ -25,11 +26,12 @@ use vde_password::Pam;
 use vde_programs::Dress;
 use vde_status::{Consent, Heard, Person, Reply, VpnSignIn};
 use vde_toolkit::{
-    App, Command, Desk, Element, Item, Place, Plea, Post, SecretTyping, Text, Tone,
+    Answer, App, Area, Command, Desk, Drawn, Element, Emblem, Ground, Heeded, Input, Menus, Place,
+    Plea, Post, Room, SecretTyping, Text, Tone,
     config::Settings,
     theme::Appearance,
     wayland::OpenWindows,
-    widgets::{Icon, Size},
+    widgets::{Entry, Icon, Measure, Rect, Size},
 };
 use vde_words::common;
 use vde_work::{
@@ -37,7 +39,12 @@ use vde_work::{
     WantsPowers, WantsSecrets, WantsTheKeyring, WantsToSee,
 };
 
-use crate::error::{Error, Result};
+use crate::{
+    error::{Error, Result},
+    parts::{caps_lock_turned, letters_of},
+};
+
+const SECRET: &str = "secret";
 
 struct Asking {
     about: String,
@@ -50,11 +57,16 @@ struct Asking {
     heard: Option<Receiver<Heard>>,
     waits_for_a_touch: bool,
     is_shown: bool,
-    finger: Option<ForAFinger>,
+    finger: Option<Finger>,
     wants: Option<(String, bool)>,
     typed: Secret,
     said: String,
     is_wrong: bool,
+    is_revealed: bool,
+    is_checking: bool,
+    is_ready: bool,
+    prefers_typing: bool,
+    has_caps_lock: bool,
     is_over: bool,
 }
 
@@ -69,6 +81,12 @@ enum ForAFinger {
     Missed,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Finger {
+    stands: ForAFinger,
+    called: Option<String>,
+}
+
 #[derive(Clone, Debug)]
 enum Message {
     Heard(Heard),
@@ -77,6 +95,9 @@ enum Message {
     Typed(Secret),
     Answer,
     As(usize),
+    Reveal,
+    PreferTyping,
+    CapsLock(bool),
     NotNow,
 }
 
@@ -98,6 +119,11 @@ impl Asking {
             typed: Secret::default(),
             said: String::new(),
             is_wrong: false,
+            is_revealed: false,
+            is_checking: false,
+            is_ready: false,
+            prefers_typing: false,
+            has_caps_lock: false,
             is_over: false,
         }
     }
@@ -112,6 +138,11 @@ impl Asking {
                 }
 
                 self.wants = Some((asked, is_secret));
+                self.is_checking = false;
+
+                if std::mem::take(&mut self.is_ready) && was_typed_ahead {
+                    self.answer();
+                }
             }
 
             Heard::Says(said) => self.hears_said(said, ForAFinger::Waits),
@@ -120,6 +151,8 @@ impl Asking {
             Heard::Wrong => {
                 self.typed.clear();
                 self.is_wrong = true;
+                self.is_checking = false;
+                self.is_ready = false;
             }
 
             Heard::Unreachable(why) => {
@@ -127,6 +160,8 @@ impl Asking {
                 self.finger = None;
                 self.wants = None;
                 self.is_wrong = false;
+                self.is_checking = false;
+                self.is_ready = false;
                 self.said = words::nobody_to_ask(why);
             }
 
@@ -138,9 +173,12 @@ impl Asking {
         }
     }
 
-    fn hears_said(&mut self, said: String, finger: ForAFinger) {
+    fn hears_said(&mut self, said: String, stands: ForAFinger) {
         if self.waits_for_a_touch && self.wants.is_none() && names_a_finger(&said) {
-            self.finger = Some(finger);
+            let called =
+                named_finger(&said).or_else(|| self.finger.take().and_then(|finger| finger.called));
+
+            self.finger = Some(Finger { stands, called });
             self.said.clear();
         } else {
             self.said = said;
@@ -165,34 +203,75 @@ impl Asking {
     }
 
     fn touched(&self) -> Option<Element<Message>> {
-        const BESIDE_THE_SIGN: f32 = 2.0;
+        const SIDE: f32 = 32.0;
+        const AFTER_THE_SIGN: f32 = 4.0;
 
-        let (text, tone) = match self.finger? {
-            ForAFinger::Waits => (words::touch_the_reader(), Tone::Plain),
-            ForAFinger::Missed => (words::finger_not_read(), Tone::Warning),
-        };
+        let finger = self.finger.as_ref().filter(|_| !self.prefers_typing)?;
+        let has_missed = finger.stands == ForAFinger::Missed;
+        let sign = Element::Drawn(Drawn {
+            wide: Some(SIDE),
+            tall: SIDE,
+            draw: Rc::new(move |whole, on| {
+                let ink = if has_missed {
+                    on.wear.danger
+                } else {
+                    on.wear.accent_ink
+                };
 
-        let told = Element::close(vec![
-            Element::toned(text, tone),
+                on.icon_within(whole, SIDE, Icon::Fingerprint, ink, on.wear.raised);
+            }),
+        });
+        let below = finger.called.as_ref().map(|called| {
             Element::Text(Text {
-                text: words::password_once_the_reader_gives_up().to_owned(),
+                text: called.clone(),
                 size: Size::Small,
                 tone: Tone::Faint,
                 is_bold: false,
-            }),
+            })
+        });
+        let told = [Element::text(words::touch_the_reader())]
+            .into_iter()
+            .chain(below)
+            .collect();
+
+        let row = Element::row(vec![
+            sign,
+            Element::Around(
+                Room {
+                    before: AFTER_THE_SIGN,
+                    ..Room::default()
+                },
+                Box::new(Element::close(told)),
+            ),
         ]);
 
-        Some(Element::row(vec![
-            Element::around(BESIDE_THE_SIGN, 0.0, Element::icon(Icon::Fingerprint, None)),
-            told,
-        ]))
+        Some(
+            Area {
+                ground: Ground::Card,
+                around: (12.0, 10.0),
+                ..Area::of("finger", row)
+            }
+            .into(),
+        )
+    }
+
+    fn may_answer(&self) -> bool {
+        let is_ahead_of_the_reader =
+            self.finger.is_some() && self.prefers_typing && !self.typed.is_empty();
+
+        !self.is_checking && (self.wants.is_some() || is_ahead_of_the_reader)
     }
 
     fn answer(&mut self) {
         if self.wants.take().is_some() {
             self.is_wrong = false;
+            self.is_checking = true;
             self.said.clear();
             self.reply.secret(std::mem::take(&mut self.typed));
+        } else if self.may_answer() {
+            self.is_wrong = false;
+            self.is_checking = true;
+            self.is_ready = true;
         }
     }
 
@@ -205,78 +284,174 @@ impl Asking {
             self.typed.clear();
             self.said.clear();
             self.is_wrong = false;
+            self.is_checking = false;
+            self.is_ready = false;
         }
     }
 
-    fn who(&self) -> Vec<Element<Message>> {
-        let item = |(place, person): (usize, &Person)| {
-            Element::Item(Item {
-                icon: Some(if place == self.person {
-                    Icon::Check
-                } else {
-                    Icon::Minus
-                }),
-                picture: None,
-                text: person.name.clone(),
-                tone: Tone::Plain,
-                about: String::new(),
-                is_chosen: place == self.person,
-                means: Some(Message::As(place)),
-                menu: None,
-            })
+    fn who(&self) -> Option<Element<Message>> {
+        const FACE: f32 = 30.0;
+        const LIT: f32 = 6.0;
+
+        let person = self.people.get(self.person)?;
+        let can_be_another = self.people.len() > 1;
+        let told = Element::close(vec![
+            Element::text(person.name.clone()),
+            Element::Text(Text {
+                text: words::administrator().to_owned(),
+                size: Size::Small,
+                tone: Tone::Faint,
+                is_bold: false,
+            }),
+        ]);
+        let chevron = Element::Drawn(Drawn {
+            wide: Some(13.0),
+            tall: 13.0,
+            draw: Rc::new(|whole, on| {
+                on.icon_within(whole, 13.0, Icon::Down, on.wear.faint, on.wear.ground);
+            }),
+        });
+
+        let row = Element::row(
+            [
+                Element::emblem(Emblem::Letters(letters_of(&person.name)), FACE),
+                told,
+            ]
+            .into_iter()
+            .chain(can_be_another.then_some(Element::Spread))
+            .chain(can_be_another.then_some(chevron))
+            .collect(),
+        );
+
+        let names: Vec<String> = self
+            .people
+            .iter()
+            .map(|person| person.name.clone())
+            .collect();
+        let chosen = self.person;
+
+        let menu: Menus<Message> = Rc::new(move || {
+            let entries = names
+                .iter()
+                .enumerate()
+                .map(|(place, name)| Entry {
+                    means: Message::As(place),
+                    icon: if place == chosen {
+                        Icon::Check
+                    } else {
+                        Icon::Blank
+                    },
+                    text: name.clone(),
+                    about: String::new(),
+                    chords: Vec::new(),
+                    marked: None,
+                })
+                .collect();
+
+            vec![entries]
+        });
+        let area = Area {
+            around: (LIT, 3.0),
+            menu: can_be_another.then_some(menu),
+            ..Area::of("person", row)
         };
 
-        if self.people.len() > 1 {
-            self.people.iter().enumerate().map(item).collect()
-        } else {
-            Vec::new()
-        }
+        Some(Element::Around(
+            Room {
+                before: -LIT,
+                after: -LIT,
+                ..Room::default()
+            },
+            Box::new(area.into()),
+        ))
     }
 
-    fn asked(&self) -> Element<Message> {
+    fn password(&self) -> Element<Message> {
         let (asked, is_secret) = self
             .wants
             .clone()
             .unwrap_or_else(|| (words::password().to_owned(), true));
 
-        let password = Element::Secret(SecretTyping {
-            key: "secret".to_owned(),
+        let typing = SecretTyping {
+            key: SECRET.to_owned(),
             text: self.typed.clone(),
             unless_typed: asked.trim_end_matches(':').to_owned(),
-            icon: Some(Icon::Lock),
+            icon: None,
             takes_the_keys: true,
             is_wide: true,
-            is_hidden: is_secret,
+            is_hidden: is_secret && !self.is_revealed,
             typed: Rc::new(Message::Typed),
-            entered: self.wants.is_some().then_some(Message::Answer),
-        });
-        let wrong = self
-            .is_wrong
-            .then(|| Element::toned(words::that_was_not_it(), Tone::Danger));
+            entered: self.may_answer().then_some(Message::Answer),
+        };
+
+        if is_secret {
+            parts::password(typing, (self.is_wrong, self.is_checking), Message::Reveal)
+        } else {
+            Element::Secret(typing)
+        }
+    }
+
+    fn told(&self) -> Option<Element<Message>> {
+        let has_missed = self
+            .finger
+            .as_ref()
+            .is_some_and(|finger| finger.stands == ForAFinger::Missed);
+
+        if has_missed && !self.prefers_typing {
+            Some(Element::went_wrong(words::finger_not_read()))
+        } else if self.is_wrong {
+            Some(Element::went_wrong(words::that_was_not_it()))
+        } else if self.is_ready {
+            Some(Element::prose(
+                words::checked_once_the_reader_gives_up(),
+                Tone::Faint,
+            ))
+        } else {
+            parts::caps_lock(self.has_caps_lock)
+        }
+    }
+
+    fn asked(&self) -> Element<Message> {
+        let touched = self.touched();
+        let denies = Answer::quiet(common::cancel(), Message::NotNow);
+
+        let answers = if touched.is_some() {
+            vec![
+                Answer::quiet(words::use_password(), Message::PreferTyping),
+                denies,
+            ]
+        } else {
+            vec![
+                denies,
+                Answer::main(
+                    common::allow(),
+                    self.may_answer().then_some(Message::Answer),
+                )
+                .busy_if(self.is_checking),
+            ]
+        };
         let said = (!self.said.is_empty()).then(|| Element::prose(self.said.clone(), Tone::Faint));
+        let asks = touched.unwrap_or_else(|| self.password());
 
         Plea {
             icon: Icon::Shield,
-            picture: self.picture.clone(),
+            heading: words::administrator_password().to_owned(),
+            emblem: parts::emblem_of(self.picture.clone(), Icon::Shield),
             title: match &self.program {
-                Some(program) => words::named_asks_for_the_password(program),
-                None => words::program_asks_for_the_password().to_owned(),
+                Some(program) => words::named_wants_to_make_changes(program),
+                None => words::program_wants_to_make_changes().to_owned(),
             },
             about: vec![self.about.clone()],
             within: self
                 .who()
                 .into_iter()
-                .chain(self.touched())
-                .chain([password])
-                .chain(wrong)
+                .chain([asks])
+                .chain(self.told())
                 .chain(said)
                 .collect(),
-            denies: (words::do_not_allow().to_owned(), Message::NotNow),
-            also: None,
-            grants: (
-                common::allow().to_owned(),
-                self.wants.is_some().then_some(Message::Answer),
-            ),
+            tick: None,
+            answers,
+            closes: Message::NotNow,
         }
         .into()
     }
@@ -342,23 +517,27 @@ impl App for Asking {
         self.look_for_the_picture(settings, desk.post());
     }
 
-    fn view(&self) -> Element<Message> {
-        const WIDE: f32 = 420.0;
+    fn hears(
+        &mut self,
+        input: Input<'_>,
+        _: Rect,
+        _: &Measure,
+        desk: &mut Desk<Message>,
+    ) -> Heeded {
+        if let Some(is_on) = caps_lock_turned(input, self.has_caps_lock) {
+            desk.post().send(Message::CapsLock(is_on));
+        }
 
-        Element::column(vec![
-            Element::Spread,
-            Element::row(vec![
-                Element::Spread,
-                Element::at_most(WIDE, Element::card(self.asked())),
-                Element::Spread,
-            ]),
-            Element::Spread,
-        ])
+        Heeded::Not
+    }
+
+    fn view(&self) -> Element<Message> {
+        self.asked()
     }
 
     fn commands(&self) -> Vec<Command<Message>> {
         vec![
-            Command::new(Icon::Close, words::do_not_allow(), Message::NotNow)
+            Command::new(Icon::Close, common::cancel(), Message::NotNow)
                 .on(Chord::new(Modifiers::NONE, Key::Escape)),
         ]
     }
@@ -375,7 +554,19 @@ impl App for Asking {
 
             Message::Typed(typed) => self.typed = typed,
             Message::Answer => self.answer(),
-            Message::As(person) => self.answers_as(person),
+            Message::CapsLock(is_on) => self.has_caps_lock = is_on,
+
+            Message::As(person) => {
+                self.answers_as(person);
+                desk.give_the_keys_to_a_field(SECRET);
+            }
+
+            Message::Reveal => {
+                self.is_revealed = !self.is_revealed;
+                desk.give_the_keys_to_a_field(SECRET);
+            }
+
+            Message::PreferTyping => self.prefers_typing = true,
 
             Message::NotNow => {
                 self.typed.clear();
@@ -399,6 +590,19 @@ fn names_a_finger(said: &str) -> bool {
     let said = said.to_lowercase();
 
     NAMES.iter().any(|name| said.contains(name))
+}
+
+fn named_finger(said: &str) -> Option<String> {
+    const LONGEST: usize = 24;
+
+    let (_, after) = said.split_once("your ")?;
+    let (called, _) = after.split_once(" on ")?;
+    let is_a_finger = called.ends_with("finger") || called.ends_with("thumb");
+    let mut letters = called.chars();
+
+    let first = letters.next()?;
+
+    (is_a_finger && called.len() <= LONGEST).then(|| first.to_uppercase().chain(letters).collect())
 }
 
 fn follow_the_lock(post: Post<Message>) {
@@ -589,6 +793,11 @@ mod tests {
                 typed: Secret::default(),
                 said: String::new(),
                 is_wrong: false,
+                is_revealed: false,
+                is_checking: false,
+                is_ready: false,
+                prefers_typing: false,
+                has_caps_lock: false,
                 is_over: false,
             },
             Desk::default(),
@@ -642,6 +851,10 @@ mod tests {
         assert!(asking.typed.is_empty());
     }
 
+    fn stands(asking: &Asking) -> Option<ForAFinger> {
+        asking.finger.as_ref().map(|finger| finger.stands)
+    }
+
     fn says(asking: &mut Asking, desk: &mut Desk<Message>, heard: Heard) {
         asking.update(Message::Heard(heard), desk);
     }
@@ -666,7 +879,7 @@ mod tests {
         ] {
             says(&mut asking, &mut desk, Heard::Says(said.to_owned()));
 
-            assert_eq!(asking.finger, Some(ForAFinger::Waits), "{said}");
+            assert_eq!(stands(&asking), Some(ForAFinger::Waits), "{said}");
             assert!(asking.said.is_empty());
         }
 
@@ -676,7 +889,7 @@ mod tests {
             Heard::Warns("Failed to match fingerprint".to_owned()),
         );
 
-        assert_eq!(asking.finger, Some(ForAFinger::Missed));
+        assert_eq!(stands(&asking), Some(ForAFinger::Missed));
 
         says(
             &mut asking,
@@ -720,6 +933,47 @@ mod tests {
 
         assert_eq!(asking.typed.reveal(), "ahead");
         assert_eq!(asking.finger, None);
+    }
+
+    #[test]
+    fn a_password_allowed_ahead_of_the_reader_is_given_as_soon_as_it_is_asked_for() {
+        let (mut asking, mut desk) = asking();
+
+        asking.waits_for_a_touch = true;
+        says(
+            &mut asking,
+            &mut desk,
+            Heard::Says("Place your right index finger on the reader".to_owned()),
+        );
+
+        assert!(asking.touched().is_some());
+        assert_eq!(
+            asking
+                .finger
+                .as_ref()
+                .and_then(|finger| finger.called.as_deref()),
+            Some("Right index finger")
+        );
+
+        asking.update(Message::PreferTyping, &mut desk);
+
+        assert!(asking.touched().is_none());
+
+        asking.update(Message::Typed(Secret::of("ahead")), &mut desk);
+        asking.update(Message::Answer, &mut desk);
+
+        assert!(asking.is_checking);
+        assert_eq!(asking.typed.reveal(), "ahead");
+
+        says(&mut asking, &mut desk, asks_for_the_password());
+
+        assert!(asking.is_checking);
+        assert!(asking.typed.is_empty());
+        assert_eq!(asking.wants, None);
+
+        says(&mut asking, &mut desk, Heard::Wrong);
+
+        assert!(asking.is_wrong && !asking.is_checking);
     }
 
     #[test]

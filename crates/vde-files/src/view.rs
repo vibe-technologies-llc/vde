@@ -22,7 +22,7 @@ use vde_toolkit::{
     widgets::{Icon, Size, TabId, named as item_of},
 };
 use vde_words::{common, mid_sentence, numbers, sized};
-use vde_work::{Clash, Entry, Error as WorkError, checked_name, name_of, spelled};
+use vde_work::{Entry, Error as WorkError, checked_name, name_of, spelled};
 
 use crate::{
     admin::Asking,
@@ -1549,53 +1549,6 @@ pub fn naming(files: &Files) -> Option<Leaf<Message>> {
         view: Element::column(parts),
         wide: 400.0,
         tallest: 240.0,
-    })
-}
-
-pub fn clashing(files: &Files) -> Option<Leaf<Message>> {
-    const SHOWN: usize = 6;
-
-    let there = &files.doing.clashing.as_ref()?.there;
-    let asked = match there.as_slice() {
-        [path] => words::clashing_one(name_of(path)),
-        several => words::clashing_many(several.len() as u64),
-    };
-    let decide = |clash| Message::Do(Deed::Decide(clash));
-    let mut parts = vec![Element::heading(asked)];
-
-    if there.len() > 1 {
-        let left = there.len().saturating_sub(SHOWN);
-
-        parts.extend(
-            there
-                .iter()
-                .take(SHOWN)
-                .map(|path| Element::text(name_of(path))),
-        );
-
-        if left > 0 {
-            parts.push(Element::toned(
-                words::clashing_and_more(left as u64),
-                Tone::Faint,
-            ));
-        }
-    }
-
-    parts.push(Element::prose(words::clashing_about(), Tone::Faint));
-    parts.push(Element::answers(vec![
-        Element::button(common::not_now(), Message::Do(Deed::NotNow)),
-        Element::button(
-            words::clashing_leave(there.len() as u64),
-            decide(Clash::Skip),
-        ),
-        Element::button(words::clashing_replace(), decide(Clash::Replace)),
-        Element::main_button(words::clashing_keep_both(), decide(Clash::KeepBoth)),
-    ]));
-
-    Some(Leaf {
-        view: Element::column(parts),
-        wide: 480.0,
-        tallest: 420.0,
     })
 }
 

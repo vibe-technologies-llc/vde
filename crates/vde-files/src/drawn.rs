@@ -1,6 +1,8 @@
 use std::{
+    env,
     fs::{self, File},
     path::{Path, PathBuf},
+    process,
     sync::Arc,
     thread,
     time::Duration,
@@ -15,9 +17,10 @@ use vde_toolkit::{
     theme::Appearance,
     widgets::Icon,
 };
-use vde_work::{Choosing, Orders, Sort};
+use vde_work::{Choosing, Clash, Orders, Sort, Way, Work};
 
 use crate::{
+    doing::Deed,
     files::{Files, Message},
     places::{Place, Places},
 };
@@ -148,4 +151,102 @@ fn the_window_and_the_dialog_are_drawn() {
             (folder().size(), &format!("{look}-files-icons")),
         );
     }
+}
+
+#[test]
+#[ignore = "draws with a graphics card and is looked at by a person"]
+fn what_is_asked_about_files_is_drawn() {
+    let renderer = Renderer::open_to_draw().unwrap();
+    let scratch = env::temp_dir().join(format!("vde-files-asked-{}", process::id()));
+    let (here, there) = (scratch.join("Rowing club"), scratch.join("Harbour"));
+    let names = [
+        "Boat trip, uncut.mp4",
+        "Old pictures of the harbour from before the storm and after it.zip",
+        "Ferry timetable 2025.pdf",
+        "Budget 2027.ods",
+    ];
+
+    fs::create_dir_all(INTO).unwrap();
+
+    for folder in [&here, &there] {
+        fs::create_dir_all(folder).unwrap();
+
+        for (length, name) in (1..).zip(names) {
+            fs::write(folder.join(name), vec![b'x'; length * 84_000]).unwrap();
+        }
+    }
+
+    let all = |folder: &Path, many: usize| -> Vec<PathBuf> {
+        names
+            .iter()
+            .take(many)
+            .map(|name| folder.join(name))
+            .collect()
+    };
+    let bring = |many: usize| {
+        Message::Do(Deed::Start(Work::Bring {
+            paths: all(&here, many),
+            into: there.clone(),
+            way: Way::Copy,
+            clash: Clash::KeepBoth,
+        }))
+    };
+
+    for (look, appearance, text) in [
+        ("dark", Appearance::Dark, 1.0),
+        ("light", Appearance::Light, 1.0),
+        ("large", Appearance::Dark, 1.5),
+    ] {
+        let mut settings = Settings {
+            appearance,
+            ..Settings::default()
+        };
+
+        settings.text.size = text;
+
+        for (name, says) in [
+            (
+                "delete",
+                Message::Do(Deed::DeleteAfterAsking(all(&here, 3))),
+            ),
+            ("exists", bring(1)),
+            ("several-exist", bring(4)),
+            ("properties", Message::Do(Deed::TellAbout(all(&here, 1)))),
+        ] {
+            let measure = Offscreen::<Files>::measure_of(&renderer, &settings);
+            let mut window = Offscreen::of(Files::new(here.clone()), &settings, measure);
+
+            window.is_sized(900, 760);
+            window.stands_its_dialogs_apart();
+            window.says(Message::Begun(Orders::default()));
+            window.says(Message::Placed(Arc::new(places())));
+
+            for _ in 0..ROUNDS {
+                thread::sleep(A_MOMENT);
+                window.hears_what_is_posted();
+            }
+
+            window.says(says);
+
+            for _ in 0..ROUNDS {
+                thread::sleep(A_MOMENT);
+                window.hears_what_is_posted();
+            }
+
+            window.turns_to_its_dialog();
+
+            for _ in 0..ROUNDS {
+                thread::sleep(A_MOMENT);
+                window.hears_what_is_posted();
+                window.pictured(&renderer).unwrap();
+            }
+
+            let path = Path::new(INTO).join(format!("{look}-asked-{name}.png"));
+            let pixels = window.pictured(&renderer).unwrap();
+
+            write_a_png(&pixels, File::create(path).unwrap()).unwrap();
+        }
+    }
+
+    fs::remove_dir_all(&scratch).unwrap();
 }

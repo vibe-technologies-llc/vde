@@ -68,7 +68,7 @@ States are mixed from these too:
 - **Has the keys:** a ring of 2 in `accent_ink`, 3 away from the thing. Only once the keyboard is used.
 - **Cannot be used now:** half way to the ground. Not shown at all if it can never be used on this computer.
 - **Needs heed:** a strip of the ground with 13 % of `warning`, its text in `warning`, and the button that settles it at the end.
-- **Dangerous:** `danger` on the text or icon of the last action, away from the others. The main button is never the one that destroys.
+- **Dangerous:** `danger` on the text or icon of the last action, away from the others. The main button is never the one that destroys: the answer that deletes has the ground with 15 % of `danger`, 26 % when pointed at.
 
 Colour never says something alone. An icon, a word or a place says it as well.
 
@@ -192,6 +192,15 @@ thin rails, and lie flat.
 - **What is chosen in a sidebar is in sight**, however the page was reached. The toolkit scrolls to it as it changes.
 - **Buttons**: one main button at most, last in the row, named after what it does ("Connect"). The way out stands before it and is quiet ("Not now").
   The answers to a question stand together at the end of their row, on the right (`Element::answers`), in every dialog, popup and question.
+- **Everything that asks looks the same** (`Prompt`, `Answered`, `Plea` of `vde-toolkit`): an administrator password, a permission, sharing the screen, the keyring, SSH and git, a file that
+  exists, saving changes. From the top: a bar of 34 with a faint sign and what kind of question it is, and a cross; then who asks, its icon at 32 and 14 beside it the question in bold with a faint
+  line below; then what belongs to it, 12 apart; and a foot on `bar`, with a line of `raised` above it. On the foot the answers lie at the right, 30 high, 8 apart and 10 from the edge, and a box to
+  tick at the left, such as "Don't ask again". It is 460 wide, 760 where pictures are chosen from. In a dialog a last row of `Element::answers` comes to lie on the foot by itself.
+  - Nothing behind it is dimmed or moved. What is asked stays where it is while a line comes or goes, the buttons go with the lower edge, and nothing stretches.
+  - While an answer is looked at, the main button shows that it works and the field keeps its dots. What went wrong is one line with a sign below the field, which has an edge of 2 in `danger`.
+  - A password has an eye that shows it. "Caps Lock is on" is said before anything is wrong.
+  - Enter gives the main answer and Escape the quiet one. Where an answer deletes, or cannot be taken back, the keys rest on Cancel from the start, with the ring seen.
+  - Who asks is what the system knows of it, never what the app says of itself. Where nothing is known it is "An app".
 - **A menu** is for actions on the one thing it was opened on. Groups lie apart, keys stand at the end, dangerous ones come last. What ends something is
   in `danger`, what halts it in `warning`. Where no entry has an icon there is no room for one.
 - **A row of tools** (`Element::Tools`) lies under the bar of a window whose things can be changed: the main button first, the others bare on the bar in groups

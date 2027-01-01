@@ -496,7 +496,8 @@ fn change_form(app: &Keyring, item: &Item, typed: vde_core::Secret, is_hidden: b
             entered: can_be_saved.then_some(Message::Saves),
         },
         is_wrong: false,
-        show: Message::ShowsWhatIsTyped,
+        is_busy: false,
+        show: Some(Message::ShowsWhatIsTyped),
     })));
     let mut all = vec![faint(words::new_secret()), gap(4.0), field, gap(4.0)];
 

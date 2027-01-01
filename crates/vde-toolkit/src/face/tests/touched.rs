@@ -418,7 +418,6 @@ fn controls() -> Vec<(&'static str, Made)> {
             of(|| {
                 Element::Sight(Sight {
                     picture: None,
-                    tall: 60.0,
                     icon: Icon::Screen,
                     sign: None,
                     name: "A screen".to_owned(),

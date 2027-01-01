@@ -2,10 +2,12 @@ use std::{rc::Rc, sync::mpsc::Receiver, thread};
 
 use vde_core::{Chord, Key, Modifiers, Secret};
 use vde_status::{VpnReply, VpnSignIn, Wanted};
-use vde_toolkit::{App, Command, Desk, Element, Place, Plea, SecretTyping, Tone, widgets::Icon};
+use vde_toolkit::{
+    Answer, App, Command, Desk, Element, Emblem, Place, Plea, SecretTyping, widgets::Icon,
+};
 use vde_words::common;
 
-use crate::{keyring::in_the_middle, words};
+use crate::{parts, words};
 
 pub struct SigningIn {
     name: String,
@@ -13,6 +15,7 @@ pub struct SigningIn {
     wanted: Vec<Wanted>,
     typed: Vec<Secret>,
     is_again: bool,
+    is_revealed: bool,
     reply: VpnReply,
     over: Option<Receiver<()>>,
 }
@@ -20,6 +23,7 @@ pub struct SigningIn {
 #[derive(Clone, Debug)]
 pub enum Message {
     Typed(usize, Secret),
+    Reveal(usize),
     Answer,
     NotNow,
     Over,
@@ -33,6 +37,7 @@ impl SigningIn {
             typed: vec![Secret::default(); sign_in.wanted.len()],
             wanted: sign_in.wanted,
             is_again: sign_in.is_again,
+            is_revealed: false,
             reply: sign_in.reply,
             over: Some(sign_in.over),
         }
@@ -46,8 +51,8 @@ impl SigningIn {
         let label = label_of(wanted);
         let is_alone = self.wanted.len() == 1;
 
-        let field = Element::Secret(SecretTyping {
-            key: format!("tunnel {at}"),
+        let typing = SecretTyping {
+            key: key_of(at),
             text: self.typed[at].clone(),
             unless_typed: if is_alone {
                 label.clone()
@@ -57,10 +62,15 @@ impl SigningIn {
             icon: Some(Icon::Lock),
             takes_the_keys: at == 0,
             is_wide: true,
-            is_hidden: !wanted.is_shown(),
+            is_hidden: !wanted.is_shown() && !self.is_revealed,
             typed: Rc::new(move |typed| Message::Typed(at, typed)),
             entered: self.may_answer().then_some(Message::Answer),
-        });
+        };
+        let field = if wanted.is_shown() {
+            Element::Secret(typing)
+        } else {
+            parts::password(typing, (self.is_again, false), Message::Reveal(at))
+        };
 
         if is_alone {
             field
@@ -77,20 +87,24 @@ impl SigningIn {
             .map(|(at, wanted)| self.field(at, wanted));
         let wrong = self
             .is_again
-            .then(|| Element::toned(words::that_was_not_it(), Tone::Danger));
+            .then(|| Element::went_wrong(words::that_was_not_it()));
 
         Plea {
             icon: Icon::Shield,
-            picture: None,
+            heading: words::vpn().to_owned(),
+            emblem: Emblem::Sign(Icon::Shield),
             title: words::sign_in_to(&self.name),
             about: self.said.iter().cloned().collect(),
             within: fields.chain(wrong).collect(),
-            denies: (common::not_now().to_owned(), Message::NotNow),
-            also: None,
-            grants: (
-                common::connect().to_owned(),
-                self.may_answer().then_some(Message::Answer),
-            ),
+            tick: None,
+            answers: vec![
+                Answer::quiet(common::cancel(), Message::NotNow),
+                Answer::main(
+                    common::connect(),
+                    self.may_answer().then_some(Message::Answer),
+                ),
+            ],
+            closes: Message::NotNow,
         }
         .into()
     }
@@ -124,12 +138,12 @@ impl App for SigningIn {
     }
 
     fn view(&self) -> Element<Message> {
-        in_the_middle(self.asked())
+        self.asked()
     }
 
     fn commands(&self) -> Vec<Command<Message>> {
         vec![
-            Command::new(Icon::Close, common::not_now(), Message::NotNow)
+            Command::new(Icon::Close, common::cancel(), Message::NotNow)
                 .on(Chord::new(Modifiers::NONE, Key::Escape)),
         ]
     }
@@ -140,6 +154,11 @@ impl App for SigningIn {
                 if let Some(field) = self.typed.get_mut(at) {
                     *field = typed;
                 }
+            }
+
+            Message::Reveal(at) => {
+                self.is_revealed = !self.is_revealed;
+                desk.give_the_keys_to_a_field(key_of(at));
             }
 
             Message::Answer => {
@@ -155,6 +174,10 @@ impl App for SigningIn {
             }
         }
     }
+}
+
+fn key_of(at: usize) -> String {
+    format!("tunnel {at}")
 }
 
 fn label_of(wanted: &Wanted) -> String {

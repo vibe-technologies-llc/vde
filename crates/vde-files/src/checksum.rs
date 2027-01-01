@@ -101,7 +101,7 @@ const fn means(sum: Sum) -> Message {
 }
 
 pub fn rows(sums: &Sums) -> Element<Message> {
-    Element::Snug(match sums {
+    Element::Properties(match sums {
         Sums::NotYet => vec![Element::setting(
             words::checksum_heading(),
             words::checksum_kinds(),

@@ -23,6 +23,7 @@ use vde_work::{
 
 use crate::{
     admin::Pending,
+    asking::{Compared, Doomed},
     behind::{self, Line},
     checksum::Sums,
     files::{Files, Message},
@@ -67,6 +68,9 @@ pub enum Deed {
     LeaveAnyway,
     GoOnBehind,
     CutIsBrought(Arc<Vec<PathBuf>>),
+    Compared(PathBuf, Compared),
+    Doom,
+    Spare,
     NotNow,
 }
 
@@ -93,6 +97,7 @@ pub struct Clashing {
     work: Work,
     cut: Option<Cut>,
     pub there: Vec<PathBuf>,
+    pub compared: Option<Compared>,
 }
 
 pub struct Looking {
@@ -119,6 +124,7 @@ pub struct Doing {
     pub looking: Vec<Looking>,
     pub clashing: Option<Clashing>,
     clashing_next: VecDeque<Clashing>,
+    pub doomed: Option<Doomed>,
     pub naming: Option<Naming>,
     pub renaming: Option<Renaming>,
     pub is_named_in_place: bool,
@@ -217,6 +223,28 @@ impl Naming {
             .or_else(|| name.rfind('.'))
             .filter(|at| *at > 0 && !is_a_folder)
             .unwrap_or(name.len())
+    }
+}
+
+impl Clashing {
+    fn the_only_two(&self) -> Option<(PathBuf, PathBuf)> {
+        let [existing] = self.there.as_slice() else {
+            return None;
+        };
+        let Work::Bring { paths, .. } = &self.work else {
+            return None;
+        };
+
+        let new = paths
+            .iter()
+            .find(|path| path.file_name() == existing.file_name())?;
+
+        Some((new.clone(), existing.clone()))
+    }
+
+    pub fn is_of_a_folder(&self) -> bool {
+        self.compared
+            .is_some_and(|compared| compared.existing.is_folder())
     }
 }
 
@@ -437,6 +465,25 @@ impl Files {
                     desk.forget_the_cut();
                 }
             }
+
+            Deed::Compared(existing, both) => {
+                if let Some(clashing) = self
+                    .doing
+                    .clashing
+                    .as_mut()
+                    .filter(|clashing| clashing.there.as_slice() == [existing.as_path()])
+                {
+                    clashing.compared = Some(both);
+                }
+            }
+
+            Deed::Doom => {
+                if let Some(doomed) = self.doing.doomed.take() {
+                    self.does(doomed.starts, desk);
+                }
+            }
+
+            Deed::Spare => self.doing.doomed = None,
 
             Deed::NotNow => {
                 self.doing.clashing = None;
@@ -747,9 +794,12 @@ impl Files {
             .any(|clashing| clashing.work == work);
 
         if !is_asked_about {
-            self.doing
-                .clashing_next
-                .push_back(Clashing { work, cut, there });
+            self.doing.clashing_next.push_back(Clashing {
+                work,
+                cut,
+                there,
+                compared: None,
+            });
         }
 
         if self.doing.clashing.is_none() {
@@ -762,7 +812,11 @@ impl Files {
     pub fn ask_about_the_next_clash(&mut self, desk: &mut Desk<Message>) {
         self.doing.clashing = self.doing.clashing_next.pop_front();
 
-        if self.doing.clashing.is_some() {
+        if let Some(clashing) = &self.doing.clashing {
+            if let Some((new, existing)) = clashing.the_only_two() {
+                self.compares(new, existing, desk);
+            }
+
             desk.answer_a_press();
             desk.raise(view::CLASHING);
         }
@@ -958,8 +1012,10 @@ impl Files {
         self.show_what_came(outcome, desk);
         self.tell_what_failed(&outcome.failed, desk);
 
-        if let Some(Work::Bring { way, .. }) = finished {
-            ask_whether_to_replace_for_good(way, &outcome.failed, desk);
+        if let Some(Work::Bring { way, .. }) = finished
+            && let Some(doomed) = what_would_be_replaced_for_good(way, &outcome.failed)
+        {
+            self.asks_before(doomed, desk);
         }
 
         self.leave_once_done(desk);
@@ -1060,14 +1116,16 @@ impl Files {
                 several => words::unbinned_many(several.len() as u64),
             };
 
-            desk.ask(
-                Question::new(
+            self.asks_before(
+                Doomed {
                     asked,
-                    words::unbinned_about().to_owned(),
-                    common::delete(),
-                    Message::Do(Deed::Start(Work::Delete(unbinned))),
-                )
-                .unless_sure(),
+                    about: words::unbinned_about(),
+                    title: common::delete(),
+                    answer: common::delete(),
+                    paths: unbinned.clone(),
+                    starts: Deed::Start(Work::Delete(unbinned)),
+                },
+                desk,
             );
         }
 
@@ -1279,21 +1337,23 @@ impl Files {
         });
     }
 
-    fn ask_to_delete(&self, paths: Vec<PathBuf>, desk: &mut Desk<Message>) {
+    fn ask_to_delete(&mut self, paths: Vec<PathBuf>, desk: &mut Desk<Message>) {
         let asked = match paths.as_slice() {
             [] => return,
             [path] => words::delete_one(self.shown_name_of(path)),
             several => words::delete_many(several.len() as u64),
         };
 
-        desk.ask(
-            Question::new(
+        self.asks_before(
+            Doomed {
                 asked,
-                words::delete_about().to_owned(),
-                common::delete(),
-                Message::Do(Deed::Start(Work::Delete(paths))),
-            )
-            .unless_sure(),
+                about: words::delete_about(),
+                title: common::delete(),
+                answer: common::delete(),
+                paths: paths.clone(),
+                starts: Deed::Start(Work::Delete(paths)),
+            },
+            desk,
         );
     }
 
@@ -1381,7 +1441,7 @@ pub fn typed_name(was: &OsStr, typed: &str) -> OsString {
     OsString::from_vec(bytes)
 }
 
-fn ask_whether_to_replace_for_good(way: Way, failed: &[Trouble], desk: &mut Desk<Message>) {
+fn what_would_be_replaced_for_good(way: Way, failed: &[Trouble]) -> Option<Doomed> {
     let all: Vec<(PathBuf, PathBuf)> = failed
         .iter()
         .filter_map(|trouble| match &trouble.why {
@@ -1390,20 +1450,19 @@ fn ask_whether_to_replace_for_good(way: Way, failed: &[Trouble], desk: &mut Desk
         })
         .collect();
     let asked = match all.as_slice() {
-        [] => return,
+        [] => return None,
         [(by, _)] => words::no_bin_one(name_of(by)),
         several => words::no_bin_many(several.len() as u64),
     };
 
-    desk.ask(
-        Question::new(
-            asked,
-            words::no_bin_about().to_owned(),
-            words::clashing_replace(),
-            Message::Do(Deed::ReplaceForGood(way, all)),
-        )
-        .unless_sure(),
-    );
+    Some(Doomed {
+        asked,
+        about: words::no_bin_about(),
+        title: words::clashing_replace(),
+        answer: words::clashing_replace(),
+        paths: all.iter().map(|(by, _)| by.clone()).collect(),
+        starts: Deed::ReplaceForGood(way, all),
+    })
 }
 
 #[cfg(test)]
@@ -2086,7 +2145,11 @@ mod tests {
             };
 
             files.does(Deed::IsDone(7, Arc::new(outcome)), &mut desk);
-            desk.question().map(|question| question.yes.clone())
+            files
+                .doing
+                .doomed
+                .map(|doomed| doomed.answer.to_owned())
+                .or_else(|| desk.question().map(|question| question.yes.clone()))
         };
         let (here, there) = (PathBuf::from("/etc/hosts"), share.join("a"));
 

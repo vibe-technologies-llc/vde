@@ -21,6 +21,7 @@ mod pads;
 mod parted;
 mod plates;
 mod previews;
+mod prompts;
 mod quick;
 mod sights;
 mod stepped;
@@ -50,7 +51,8 @@ use vde_widgets::{
 use self::{
     afloat::Dropped,
     bars::{LANE, room_left_for_a_bar},
-    framed::{Lead, ROOMY, SNUG},
+    framed::{FACTS, Lead, ROOMY, SNUG},
+    prompts::keeps_within_its_view,
 };
 pub use self::{
     areas::{ground_of_what_is_opened, who_of_an_area},
@@ -60,6 +62,7 @@ pub use self::{
     news::ground_of_cards,
     offers::TALL_DROP_DOWN,
     previews::who_of_a_preview,
+    prompts::{BAR as BAR_OF_A_PROMPT, ROUND as ROUND_OF_A_PROMPT, draw_the_bar, who_answers},
     tools::said_of,
 };
 use crate::{
@@ -187,6 +190,7 @@ pub struct Look<'a> {
     pub peeked: Option<u64>,
     pub marked: Option<Marked>,
     pub is_heard: bool,
+    pub lower_edge: Option<f32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -458,6 +462,7 @@ struct Pen<'a, 'b, M> {
     is_dimmed: bool,
     is_bare: bool,
     is_told_beside: bool,
+    tells_facts: bool,
     is_in_a_block: bool,
     lies_on: LiesOn,
     is_in_the_side_bar: bool,
@@ -651,7 +656,11 @@ impl<M: Clone> Page<M> {
         let (beside, above) = (on.of(around.0), on.of(around.1));
         let width = (view.width - 2.0 * beside).max(1.0);
 
-        let tall = tall(root, width, on.measure);
+        let tall = if keeps_within_its_view(root) {
+            view.height
+        } else {
+            tall(root, width, on.measure)
+        };
         let most = (tall + 2.0 * above - view.height).max(0.0).round();
         let scrolled = scrolled.clamp(0.0, most);
 
@@ -701,6 +710,7 @@ impl<M: Clone> Page<M> {
             is_dimmed: false,
             is_bare: false,
             is_told_beside: false,
+            tells_facts: false,
             is_in_a_block: false,
             lies_on: LiesOn::Anything,
             is_in_the_side_bar: false,
@@ -1241,9 +1251,14 @@ impl<M: Clone> Pen<'_, '_, M> {
 
             Element::Framed(frame) => self.draw_the_frame(frame, rect, who),
             Element::Parted(parted) => self.draw_the_parted(parted, rect, who),
+            Element::Prompt(prompt) => self.draw_the_prompt(prompt, rect, who),
+            Element::Answered(answered) => self.draw_the_answered(answered, rect, who),
+            Element::Answer(answer) => self.draw_an_answer(answer, rect, who),
+            Element::Parts(parts, chosen) => self.draw_the_parts(parts, *chosen, rect, who),
             Element::Halves(halves) => self.draw_two_halves(halves, rect, who),
             Element::Rows(all) => self.draw_the_rows(all, ROOMY, rect, who),
             Element::Snug(all) => self.draw_the_rows(all, SNUG, rect, who),
+            Element::Properties(all) => self.draw_the_rows(all, FACTS, rect, who),
             Element::Offering {
                 name,
                 about,
@@ -3485,7 +3500,13 @@ impl<M: Clone> Pen<'_, '_, M> {
         let row = Rect { width, ..rect };
 
         if about.is_empty() {
-            self.on.left(row, name, Ink::of(wear.text, self.behind));
+            let ink = if self.tells_facts {
+                wear.faint
+            } else {
+                wear.text
+            };
+
+            self.on.left(row, name, Ink::of(ink, self.behind));
             return;
         }
 
@@ -3798,6 +3819,8 @@ pub fn around_of<M>(root: &Element<M>, around: (f32, f32)) -> (f32, f32) {
         Element::Framed(_)
             | Element::Previews(_)
             | Element::Parted(_)
+            | Element::Prompt(_)
+            | Element::Answered(_)
             | Element::Halves(_)
             | Element::Greeting(_)
             | Element::Several(Way::Flush | Way::Joined, _)
@@ -4269,9 +4292,13 @@ fn wide<M>(element: &Element<M>, measure: &Measure) -> f32 {
         | Element::Middle(_)
         | Element::Framed(_)
         | Element::Parted(_)
+        | Element::Prompt(_)
+        | Element::Answered(_)
+        | Element::Parts(..)
         | Element::Halves(_)
         | Element::Rows(_)
         | Element::Snug(_)
+        | Element::Properties(_)
         | Element::Offering { .. }
         | Element::Switcher(..)
         | Element::Spot(_)
@@ -4315,6 +4342,7 @@ fn wide<M>(element: &Element<M>, measure: &Measure) -> f32 {
                 .fold(gaps, |whole, one| (whole + one).min(f32::MAX))
         }
 
+        Element::Answer(answer) => prompts::wide_of_an_answer(answer, measure),
         Element::Quick(quick) => quick::wide_of(quick, measure),
         Element::Previews(previews) => previews::wide_of(previews, measure),
         Element::Greeting(greeting) => greeting::wide_of(greeting, measure),
@@ -4386,7 +4414,15 @@ fn tall<M>(element: &Element<M>, width: f32, measure: &Measure) -> f32 {
                 .fold(0.0, f32::max)
         }
 
-        Element::Scrolled(..) | Element::Framed(_) | Element::Parted(_) | Element::Halves(_) => 0.0,
+        Element::Scrolled(..)
+        | Element::Framed(_)
+        | Element::Parted(_)
+        | Element::Halves(_)
+        | Element::Prompt(_) => 0.0,
+
+        Element::Answered(answered) => prompts::tall_of_the_answered(answered, width, measure),
+        Element::Answer(_) => row(prompts::ANSWER),
+        Element::Parts(..) => prompts::tall_of_the_parts(measure),
         Element::Grid(grid) => grid.tall.map_or(0.0, |tall| measure.of(tall)),
         Element::Editor(editor) => editor.tall.map_or(0.0, |tall| measure.of(tall)),
         Element::Low(most, _, inner) => tall(inner, width, measure).min(measure.of(*most)),
@@ -4406,11 +4442,12 @@ fn tall<M>(element: &Element<M>, width: f32, measure: &Measure) -> f32 {
 
         Element::Rows(all) => framed::tall_of_rows(all, ROOMY, width, measure),
         Element::Snug(all) => framed::tall_of_rows(all, SNUG, width, measure),
+        Element::Properties(all) => framed::tall_of_rows(all, FACTS, width, measure),
         Element::Offering { .. } => row(TOLD_ROW),
         Element::Switcher(..) => offers::tall_of_the_switcher(measure),
         Element::Spot(spot) => framed::tall_of_a_spot(spot, measure),
         Element::Shown(shown) => framed::tall_of_what_is_shown(shown, measure),
-        Element::Sight(sight) => sights::tall_of_a_sight(sight, measure),
+        Element::Sight(_) => sights::tall_of_a_sight(width, measure),
         Element::Plate(_) => plates::tall_of_a_plate(measure),
         Element::Link(..) => plates::tall_of_a_link(measure),
 
@@ -4680,7 +4717,18 @@ const fn side_of<M>(sign: &Sign<M>) -> f32 {
 
 fn tall_unscrolled<M>(element: &Element<M>, width: f32, measure: &Measure) -> Option<f32> {
     match element.bare() {
-        Element::Framed(_) | Element::Parted(_) | Element::Halves(_) | Element::Canvas(_) => None,
+        Element::Framed(_)
+        | Element::Parted(_)
+        | Element::Halves(_)
+        | Element::Prompt(_)
+        | Element::Canvas(_) => None,
+
+        Element::Answered(answered) => {
+            let within = (width - 2.0 * measure.of(AROUND)).max(1.0);
+            let body = tall_unscrolled(&answered.body, within, measure)?;
+
+            Some(body.ceil() + prompts::tall_around_the_body(answered, width, measure))
+        }
 
         Element::Scrolled(_, inner) => tall_unscrolled(inner, width, measure),
 
@@ -4711,9 +4759,12 @@ pub fn stretches<M>(element: &Element<M>) -> bool {
         Element::Scrolled(..)
         | Element::Framed(_)
         | Element::Parted(_)
+        | Element::Prompt(_)
         | Element::Halves(_)
         | Element::Filling(_)
         | Element::Canvas(_) => true,
+
+        Element::Answered(answered) => stretches(&answered.body),
 
         Element::Grid(grid) => grid.tall.is_none(),
         Element::Editor(editor) => editor.tall.is_none(),
@@ -5196,6 +5247,7 @@ mod tests {
                 canvases: &HashMap::new(),
                 band: None,
                 widened: None,
+                lower_edge: None,
                 hung: None,
                 landing: None,
                 shuffled: None,

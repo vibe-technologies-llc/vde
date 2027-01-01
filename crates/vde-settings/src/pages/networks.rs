@@ -749,7 +749,7 @@ impl Networks {
                             Message::Networks(Asked::Forget),
                         )
                         .or(common::cancel())
-                        .unless_sure(),
+                        .deletes(),
                     );
                 }
             }
@@ -1194,7 +1194,7 @@ fn removal(tunnel: Tunnel) -> Question<Message> {
         Message::Networks(Asked::Remove(Box::new(tunnel))),
     )
     .or(common::cancel())
-    .unless_sure()
+    .deletes()
 }
 
 pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {

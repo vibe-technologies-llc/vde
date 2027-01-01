@@ -1,5 +1,7 @@
 use vde_core::{Chord, Key, Modifiers, Picture};
-use vde_toolkit::{App, Command, Desk, Drawn, Element, Place, Plea, Setting, widgets::Icon};
+use vde_toolkit::{
+    Answer, App, Command, Desk, Drawn, Element, Emblem, Place, Plea, Setting, widgets::Icon,
+};
 use vde_words::common;
 use vde_work::{Ask, Granted, Leave};
 
@@ -46,25 +48,34 @@ impl Asking {
             })
         });
 
+        let answers = [Answer::quiet(
+            label(&self.leave.denies, words::do_not_allow()),
+            Message::Deny,
+        )]
+        .into_iter()
+        .chain(
+            (!self.leave.also.is_empty())
+                .then(|| Answer::quiet(self.leave.also.clone(), Message::Otherwise)),
+        )
+        .chain([Answer::main(
+            label(&self.leave.grants, common::allow()),
+            Some(Message::Grant),
+        )])
+        .collect();
+
         Plea {
             icon: Icon::Shield,
-            picture: None,
+            heading: words::consent().to_owned(),
+            emblem: Emblem::Sign(Icon::Shield),
             title: self.leave.title.clone(),
             about: vec![self.leave.about.clone(), self.leave.more.clone()],
             within: picture
                 .into_iter()
                 .chain(self.leave.asks.iter().enumerate().map(control_of))
                 .collect(),
-            denies: (
-                label(&self.leave.denies, words::do_not_allow()),
-                Message::Deny,
-            ),
-            also: (!self.leave.also.is_empty())
-                .then(|| (self.leave.also.clone(), Message::Otherwise)),
-            grants: (
-                label(&self.leave.grants, common::allow()),
-                Some(Message::Grant),
-            ),
+            tick: None,
+            answers,
+            closes: Message::Deny,
         }
         .into()
     }
@@ -90,17 +101,7 @@ impl App for Asking {
     }
 
     fn view(&self) -> Element<Message> {
-        const WIDE: f32 = 420.0;
-
-        Element::column(vec![
-            Element::Spread,
-            Element::row(vec![
-                Element::Spread,
-                Element::at_most(WIDE, Element::card(self.asked())),
-                Element::Spread,
-            ]),
-            Element::Spread,
-        ])
+        self.asked()
     }
 
     fn commands(&self) -> Vec<Command<Message>> {

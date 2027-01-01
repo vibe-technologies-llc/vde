@@ -2,27 +2,25 @@ use std::time::Instant;
 
 use vde_core::{Key, KeyEvent, Modifiers};
 use vde_widgets::{
-    Answer, Coming, Entrance, Glider, Ink, Measure, Menu, Question, Rect, Sketch, mixed, named,
+    Answer as Answering, Coming, Entrance, Glider, Icon, Measure, Menu, Question, Rect, Sketch,
+    named,
 };
 
 use super::{Face, Holding, Over, all_by_the_app};
 use crate::{
     app::App,
     desk::Wish,
-    element::{Dialog, Element, Leaf, Offers, Text, Tone},
-    page::{AROUND, Deed, Look, Page, around_of},
+    element::{Dialog, Element, Leaf, Offers},
+    page::{
+        AROUND, BAR_OF_A_PROMPT as BAR, Deed, Look, Page, ROUND_OF_A_PROMPT as ROUND, around_of,
+        draw_the_bar,
+    },
+    plea::spaced,
+    prompt::{Answer, Answered, Emblem},
     words,
 };
 
-const BAR: f32 = 40.0;
 const FROM_THE_WINDOW: f32 = 12.0;
-const ROUND: f32 = 12.0;
-const BESIDE_THE_BAR: f32 = 14.0;
-const SIGN: f32 = 17.0;
-const AFTER_THE_SIGN: f32 = 9.0;
-const CLOSING_SIGN: f32 = 15.0;
-const CLOSING_BUTTON: f32 = 28.0;
-const DIM: f32 = 0.55;
 const BELOW_THE_WORD: f32 = 4.0;
 const NARROWEST_LIST_OF_A_WORD: f32 = 180.0;
 const BEFORE_THE_WORD: f32 = 16.0;
@@ -39,7 +37,7 @@ pub(super) enum Of {
 pub(super) struct Front<M> {
     of: Of,
     title: String,
-    icon: vde_widgets::Icon,
+    icon: Icon,
     pub view: Element<M>,
     wide: f32,
     tall: Option<f32>,
@@ -64,40 +62,43 @@ impl<M> From<Dialog<M>> for Front<M> {
 
 impl<M: Clone> Front<M> {
     fn asking(question: &Question<M>, title: String) -> Self {
-        const WIDE: f32 = 420.0;
+        const WIDE: f32 = 460.0;
 
-        let means = || question.means.clone();
-        let mut parts = vec![Element::Prose(Text {
-            text: question.asked.clone(),
-            is_bold: true,
-            ..Text::default()
-        })];
+        let deletes = question.deletes_something();
+        let (icon, emblem) = if deletes {
+            (Icon::Trash, Emblem::Danger(Icon::Trash))
+        } else {
+            (Icon::Info, Emblem::Sign(Icon::Info))
+        };
+        let head = Element::asked(emblem, question.asked.clone(), vec![question.about.clone()]);
+        let lines = (!question.lines().is_empty()).then(|| Element::quoted(question.lines()));
+        let answers = question
+            .names_of_its_answers()
+            .into_iter()
+            .map(|(answer, name)| {
+                let means = question.means.clone();
 
-        if !question.about.is_empty() {
-            parts.push(Element::prose(question.about.clone(), Tone::Faint));
-        }
-
-        parts.extend(question.lines().iter().map(Element::text));
-        parts.push(Element::answers(
-            question
-                .names_of_its_answers()
-                .into_iter()
-                .map(|(answer, name)| match answer {
-                    Answer::Yes => Element::main_button(name, means()),
-                    Answer::Other | Answer::No => Element::button(name, means()),
-                })
-                .collect(),
-        ));
+                match answer {
+                    Answering::Yes if deletes => Answer::deletes(name, means),
+                    Answering::Yes => Answer::main(name, Some(means)),
+                    Answering::Other | Answering::No => Answer::quiet(name, means),
+                }
+            })
+            .collect();
 
         Self {
             of: Of::AQuestion,
             title,
-            icon: vde_widgets::Icon::Info,
-            view: Element::column(parts),
+            icon,
+            view: Answered {
+                is_careful: question.rests_on_no(),
+                ..Answered::by(spaced([head].into_iter().chain(lines).collect()), answers)
+            }
+            .into(),
             wide: WIDE,
             tall: None,
             tallest: None,
-            closing: Deed::Answer(Answer::No),
+            closing: Deed::Answer(Answering::No),
         }
     }
 
@@ -105,7 +106,7 @@ impl<M: Clone> Front<M> {
         Self {
             of: Of::ALeaf(name),
             title,
-            icon: vde_widgets::Icon::Info,
+            icon: Icon::Info,
             view: leaf.view,
             wide: leaf.wide,
             tall: None,
@@ -127,6 +128,13 @@ impl<M: Clone> Front<M> {
         self.tallest.map_or(height, |tallest| {
             height.min(measure.of(BAR) + measure.of(tallest))
         })
+    }
+
+    fn with_its_answers_on_a_foot(self) -> Self {
+        Self {
+            view: self.view.with_its_answers_on_a_foot(),
+            ..self
+        }
     }
 }
 
@@ -174,7 +182,7 @@ impl<A: App> Face<A> {
             .map(|about| Front {
                 of: Of::TheAbout,
                 title: words::about().to_owned(),
-                icon: vde_widgets::Icon::Info,
+                icon: Icon::Info,
                 view: about.view(),
                 wide: AS_WIDE_AS_THE_ABOUT,
                 tall: None,
@@ -230,7 +238,7 @@ impl<A: App> Face<A> {
             _ => {}
         }
 
-        self.dialog = dialog;
+        self.dialog = dialog.map(Front::with_its_answers_on_a_foot);
     }
 
     pub(super) fn draw_the_dialog(
@@ -258,7 +266,6 @@ impl<A: App> Face<A> {
         };
         let (round, thin) = (on.of(ROUND), on.thin());
 
-        on.faded(body, wear.floor, DIM, 0.0);
         on.come(Coming {
             is_held: matches!(self.holding, Some(Holding::Dialog { .. })),
             ..Coming::from(Entrance::Of(named("dialog")), (0.0, on.of(8.0)))
@@ -280,7 +287,6 @@ impl<A: App> Face<A> {
         card: Rect,
         on: &mut Sketch<'_>,
     ) -> Page<A::Message> {
-        let wear = *on.wear;
         let bar = Rect {
             height: on.of(BAR).min(card.height),
             ..card
@@ -291,67 +297,13 @@ impl<A: App> Face<A> {
             height: card.height - bar.height,
             ..card
         };
-        let (round, thin) = (on.of(ROUND), on.thin());
         let is_covered = self.over.is_some();
-
-        let outer = on.clip_within(bar);
-
-        on.fill(
-            Rect {
-                height: bar.height + round,
-                ..bar
-            },
-            wear.bar,
-            round,
-        );
-        on.clip_to(outer);
-        on.fill(
-            Rect {
-                y: bar.bottom() - thin,
-                height: thin,
-                ..bar
-            },
-            wear.line,
-            0.0,
-        );
-
-        let sign = Rect {
-            x: bar.x + on.of(BESIDE_THE_BAR),
-            width: on.of(SIGN),
-            ..bar
-        };
-        let closing = Rect {
-            x: bar.right() - on.of(BESIDE_THE_BAR) - on.of(CLOSING_SIGN),
-            width: on.of(CLOSING_SIGN),
-            ..bar
-        };
-        let button = closing.centered(on.of(CLOSING_BUTTON), on.of(CLOSING_BUTTON));
-        let left = sign.right() + on.of(AFTER_THE_SIGN);
-
-        on.icon_within(sign, SIGN, dialog.icon, wear.accent_ink, wear.bar);
-        on.left(
-            Rect {
-                x: left,
-                width: (button.x - left).max(0.0),
-                ..bar
-            },
-            &dialog.title,
-            Ink::of(wear.text, wear.bar).small().bold(),
-        );
 
         let closer = who_closes_the_dialog();
         let pointed = self.pointed.filter(|_| !is_covered);
-        let is_pointed = pointed.is_some_and(|(x, y)| button.holds(x, y));
-        let behind = if is_pointed { wear.raised } else { wear.bar };
+        let is_pointed = |button: Rect| pointed.is_some_and(|(x, y)| button.holds(x, y));
 
-        on.glow(closer, button, wear.raised, on.of(7.0), is_pointed);
-        on.icon_within(
-            closing,
-            CLOSING_SIGN,
-            vde_widgets::Icon::Close,
-            mixed(wear.text, wear.faint, 0.65),
-            behind,
-        );
+        let button = draw_the_bar(bar, (dialog.icon, &dialog.title), (closer, is_pointed), on);
 
         let opened = self
             .menu_of
@@ -395,6 +347,7 @@ impl<A: App> Face<A> {
                 bar_held: self.bar_held(),
                 raised: None,
                 widened: None,
+                lower_edge: self.is_apart().then(|| self.extent.window().height),
             },
             on,
         );
@@ -548,7 +501,7 @@ impl<A: App> Face<A> {
             .iter()
             .map(|offer| vde_widgets::Entry {
                 means: offer.means.clone(),
-                icon: vde_widgets::Icon::Blank,
+                icon: Icon::Blank,
                 text: offer.text.clone(),
                 about: String::new(),
                 chords: Vec::new(),

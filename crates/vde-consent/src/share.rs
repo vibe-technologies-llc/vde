@@ -1,21 +1,30 @@
-use std::{collections::HashMap, rc::Rc, thread};
+use std::{
+    collections::{HashMap, HashSet},
+    thread,
+    time::Duration,
+};
 
 use vde_core::{Chord, Key, Modifiers, Picture, Pixels, Size};
 use vde_programs::Shelf;
 use vde_toolkit::{
-    App, Button, Command, Desk, Drawn, Element, Place, Plea, Post, Sight, Text, Tone,
+    Answer, Answered, App, Command, Desk, Element, Part, Place, Plea, Post, Prompt, Room, Setting,
+    Sight, Tick, Ticked, Tone,
     config::Settings,
-    wayland::{ToCast, picture_of},
-    widgets::{Icon, Size as Letters},
+    spaced,
+    wayland::{ToCast, picture_of, windows_here},
+    widgets::Icon,
 };
 use vde_words::common;
 use vde_work::{Seen, Shared, Sharing, ToShare};
 
-use crate::{dress_of, words};
+use crate::{dress_of, parts::emblem_of, words};
 
 pub struct Choosing {
     asked: Sharing,
+    shown: Seen,
     chosen: Vec<usize>,
+    gone: HashSet<usize>,
+    has_lost_its_choice: bool,
     is_remembered: bool,
     is_controlled: bool,
     pictures: HashMap<usize, Picture>,
@@ -23,9 +32,11 @@ pub struct Choosing {
     says: Box<dyn Fn(&Shared)>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Message {
     Seen(usize, Picture),
+    Gone(usize),
+    Turn(Seen),
     Known(HashMap<String, Picture>),
     Choose(usize),
     Remember(bool),
@@ -50,6 +61,13 @@ impl Choosing {
             } else {
                 Vec::new()
             },
+            shown: if asked.all.iter().any(|one| one.seen == Seen::Screen) {
+                Seen::Screen
+            } else {
+                Seen::Window
+            },
+            gone: HashSet::new(),
+            has_lost_its_choice: false,
             asked,
             is_remembered: false,
             is_controlled: false,
@@ -60,12 +78,33 @@ impl Choosing {
     }
 
     fn choose(&mut self, at: usize) {
+        self.has_lost_its_choice = false;
+
         if !self.asked.takes_several {
             self.chosen = vec![at];
         } else if self.chosen.contains(&at) {
             self.chosen.retain(|chosen| *chosen != at);
         } else {
             self.chosen.push(at);
+        }
+    }
+
+    fn turns_to(&mut self, seen: Seen) {
+        if self.shown != seen && !self.asked.takes_several {
+            self.chosen.clear();
+        }
+
+        self.shown = seen;
+        self.has_lost_its_choice = false;
+    }
+
+    fn is_gone(&mut self, at: usize) {
+        self.gone.insert(at);
+        self.pictures.remove(&at);
+
+        if self.chosen.contains(&at) {
+            self.chosen.retain(|chosen| *chosen != at);
+            self.has_lost_its_choice = true;
         }
     }
 
@@ -102,57 +141,93 @@ impl Choosing {
         });
     }
 
-    fn all_of(&self, seen: Seen, heading: &str) -> Vec<Element<Message>> {
-        let (in_a_row, tall) = match seen {
-            Seen::Screen => (2, 198.0),
-            Seen::Window => (4, 96.0),
+    fn count_of(&self, seen: Seen) -> usize {
+        self.asked
+            .all
+            .iter()
+            .enumerate()
+            .filter(|(at, one)| one.seen == seen && !self.gone.contains(at))
+            .count()
+    }
+
+    fn all_of(&self, seen: Seen) -> Element<Message> {
+        const TALLEST: f32 = 382.0;
+        const PAST_THE_EDGES: f32 = 12.0;
+        const UP_TO_THE_BAR: f32 = 16.0;
+        const WITHIN: f32 = 6.0;
+        const BEFORE_THE_BAR: f32 = 10.0;
+
+        let (in_a_row, least, key) = match seen {
+            Seen::Screen => (2, 300.0, "screens"),
+            Seen::Window => (4, 150.0, "windows"),
         };
-        let mut sights: Vec<_> = self
+        let sights = self
             .asked
             .all
             .iter()
             .enumerate()
             .filter(|(_, one)| one.seen == seen)
             .map(|(at, one)| {
+                let is_gone = self.gone.contains(&at);
+
                 Element::Sight(Sight {
                     picture: self.pictures.get(&at).cloned(),
-                    tall,
                     icon: match seen {
+                        _ if is_gone => Icon::Prohibited,
                         Seen::Screen => Icon::Screen,
                         Seen::Window => Icon::Window,
                     },
                     sign: self.signs.get(&one.program).cloned(),
                     name: one.name.clone(),
-                    about: one.about.clone(),
+                    about: if is_gone {
+                        words::closed().to_owned()
+                    } else {
+                        one.about.clone()
+                    },
                     is_chosen: self.chosen.contains(&at),
-                    means: Some(Message::Choose(at)),
+                    means: (!is_gone).then_some(Message::Choose(at)),
                 })
             })
             .collect();
 
-        if sights.is_empty() {
-            return Vec::new();
-        }
+        let inner = Element::Around(
+            Room {
+                before: WITHIN,
+                after: BEFORE_THE_BAR,
+                ..Room::default()
+            },
+            Box::new(Element::Wrapped(in_a_row, least, sights)),
+        );
 
-        while !sights.len().is_multiple_of(in_a_row) {
-            sights.push(nothing());
-        }
+        Element::Around(
+            Room {
+                before: -PAST_THE_EDGES,
+                after: -UP_TO_THE_BAR,
+                ..Room::default()
+            },
+            Box::new(Element::no_taller_than(TALLEST, key, inner)),
+        )
+    }
 
-        let heading = Element::Text(Text {
-            text: heading.to_owned(),
-            size: Letters::Small,
-            tone: Tone::Faint,
-            is_bold: true,
-        });
+    fn kinds(&self) -> Option<Element<Message>> {
+        let parts: Vec<Part<Message>> = [
+            (Seen::Screen, Icon::Screen, words::screens()),
+            (Seen::Window, Icon::Window, words::windows()),
+        ]
+        .into_iter()
+        .filter(|(seen, ..)| self.asked.all.iter().any(|one| one.seen == *seen))
+        .map(|(seen, icon, text)| Part {
+            icon: Some(icon),
+            text: text.to_owned(),
+            count: Some(self.count_of(seen)),
+            means: Message::Turn(seen),
+        })
+        .collect();
+        let chosen = parts
+            .iter()
+            .position(|part| part.means == Message::Turn(self.shown));
 
-        [heading]
-            .into_iter()
-            .chain(
-                sights
-                    .chunks(in_a_row)
-                    .map(|row| Element::row(row.to_vec())),
-            )
-            .collect()
+        (parts.len() > 1).then_some(Element::Parts(parts, chosen))
     }
 
     fn is_of_control_alone(&self) -> bool {
@@ -168,113 +243,115 @@ impl Choosing {
         }
     }
 
-    fn whether_to_remember(&self) -> Option<Element<Message>> {
-        let words = if self.is_controlled || self.is_of_control_alone() {
+    fn whether_to_remember(&self) -> Option<Tick<Message>> {
+        let text = if self.is_controlled || self.is_of_control_alone() {
             words::do_not_ask_again_even_for_control()
         } else {
             words::do_not_ask_again()
         };
 
-        self.asked.can_be_remembered.then(|| {
-            Element::switch(
-                words,
-                self.is_remembered,
-                Message::Remember(!self.is_remembered),
-            )
+        self.asked.can_be_remembered.then(|| Tick {
+            ticked: if self.is_remembered {
+                Ticked::Yes
+            } else {
+                Ticked::No
+            },
+            text: text.to_owned(),
+            means: Some(Message::Remember(!self.is_remembered)),
         })
     }
 
-    fn asks_to_send(&self) -> Element<Message> {
+    fn asks_for_its_input(&self, about: [&str; 2], allows: &str) -> Element<Message> {
         Plea {
             icon: Icon::Mouse,
-            picture: self.signs.get(&self.asked.program).cloned(),
+            heading: words::remote_control().to_owned(),
+            emblem: emblem_of(self.signs.get(&self.asked.program).cloned(), Icon::Mouse),
             title: self.asked.title.clone(),
-            about: vec![
-                words::sending_takes().to_owned(),
-                words::sending_comes_back().to_owned(),
+            about: about.map(str::to_owned).to_vec(),
+            within: Vec::new(),
+            tick: self.whether_to_remember(),
+            answers: vec![
+                Answer::quiet(common::cancel(), Message::Deny),
+                Answer::main(allows, Some(Message::Share)),
             ],
-            within: self.whether_to_remember().into_iter().collect(),
-            denies: (common::not_now().to_owned(), Message::Deny),
-            also: None,
-            grants: (words::allow_sending().to_owned(), Some(Message::Share)),
-        }
-        .into()
-    }
-
-    fn asks_for_control(&self) -> Element<Message> {
-        Plea {
-            icon: Icon::Mouse,
-            picture: self.signs.get(&self.asked.program).cloned(),
-            title: self.asked.title.clone(),
-            about: vec![
-                self.what_control_does().to_owned(),
-                words::yours_come_first().to_owned(),
-            ],
-            within: self.whether_to_remember().into_iter().collect(),
-            denies: (common::not_now().to_owned(), Message::Deny),
-            also: None,
-            grants: (words::allow_control().to_owned(), Some(Message::Share)),
+            closes: Message::Deny,
         }
         .into()
     }
 
     fn asks(&self) -> Element<Message> {
-        const MOST: f32 = 500.0;
+        const WIDE: f32 = 760.0;
+        const USUAL: f32 = 570.0;
+        const COMES_FROM: f32 = 20.0;
 
-        let mut all = self.all_of(Seen::Screen, words::screens());
+        let (key, from) = match self.shown {
+            Seen::Screen => ("all screens", -COMES_FROM),
+            Seen::Window => ("all windows", COMES_FROM),
+        };
 
-        all.extend(self.all_of(Seen::Window, words::windows()));
-
-        if all.is_empty() {
-            all.push(Element::toned(words::nothing_to_share(), Tone::Faint));
-        }
-
+        let all = if self.asked.all.is_empty() {
+            Element::toned(words::nothing_to_share(), Tone::Faint)
+        } else {
+            Element::turning(key, (from, 0.0), self.all_of(self.shown))
+        };
         let head = Element::asked(
-            Icon::Screen,
-            self.signs.get(&self.asked.program).cloned(),
+            emblem_of(self.signs.get(&self.asked.program).cloned(), Icon::Screen),
             self.asked.title.clone(),
-            vec![words::choose_what_it_may_see().to_owned()],
+            vec![words::an_icon_is_shown().to_owned()],
         );
         let control = (self.asked.controls != 0).then(|| {
-            [
-                Element::switch(
-                    words::let_it_control(),
-                    self.is_controlled,
-                    Message::Control(!self.is_controlled),
-                ),
-                Element::prose(self.what_control_does(), Tone::Faint),
-                Element::prose(words::yours_come_first(), Tone::Faint),
-            ]
+            Element::setting(
+                words::let_it_control(),
+                self.what_control_does(),
+                Setting::Switch {
+                    is_on: self.is_controlled,
+                    turned: Message::Control(!self.is_controlled),
+                },
+                None,
+            )
         });
-        let remember = self
-            .whether_to_remember()
-            .map(|remember| Element::at_most(320.0, remember));
+        let priority = self
+            .is_controlled
+            .then(|| Element::prose(words::yours_come_first(), Tone::Faint));
+        let lost = self
+            .has_lost_its_choice
+            .then(|| Element::went_wrong(words::window_was_closed()));
         let grants = if self.is_controlled {
             words::share_and_allow()
         } else {
             words::share()
         };
-        let buttons = [
-            Element::Spread,
-            Element::button(common::not_now(), Message::Deny),
-            Element::Button(Button {
-                text: grants.to_owned(),
-                icon: None,
-                is_main: true,
-                means: (!self.chosen.is_empty()).then_some(Message::Share),
-            }),
-        ];
 
-        Element::column(
-            [
-                head,
-                Element::no_taller_than(MOST, "all", Element::column(all)),
-            ]
-            .into_iter()
-            .chain(control.into_iter().flatten())
-            .chain([Element::row(remember.into_iter().chain(buttons).collect())])
-            .collect(),
+        let body = spaced(
+            [head]
+                .into_iter()
+                .chain(self.kinds())
+                .chain([all])
+                .chain(control)
+                .chain(priority)
+                .chain(lost)
+                .collect(),
+        );
+        let view = Answered::by(
+            body,
+            vec![
+                Answer::quiet(common::cancel(), Message::Deny),
+                Answer::main(grants, (!self.chosen.is_empty()).then_some(Message::Share)),
+            ],
         )
+        .with_a_tick(self.whether_to_remember());
+
+        Prompt {
+            wide: WIDE,
+            usual_height: USUAL,
+            ..Prompt::of(
+                Icon::Screen,
+                words::share_screen(),
+                view.into(),
+                Message::Deny,
+            )
+        }
+        .into()
     }
 }
 
@@ -298,22 +375,34 @@ impl App for Choosing {
     }
 
     fn begin(&mut self, desk: &mut Desk<Message>) {
-        let windows = self
+        const LOOKS_AGAIN_AFTER: Duration = Duration::from_millis(250);
+
+        let windows: Vec<(usize, ToShare)> = self
             .asked
             .all
             .iter()
             .enumerate()
-            .filter(|(at, one)| one.seen == Seen::Window && !self.pictures.contains_key(at));
+            .filter(|(_, one)| one.seen == Seen::Window)
+            .map(|(at, one)| (at, one.clone()))
+            .collect();
 
-        for (at, one) in windows {
-            let (one, post) = (one.clone(), desk.post());
+        for (at, one) in windows.clone() {
+            let post = desk.post();
 
-            thread::spawn(move || {
-                if let Some(picture) = seen_small(&one) {
-                    post.send(Message::Seen(at, picture));
-                }
-            });
+            thread::spawn(move || tells_how_it_looks(at, &one, &post));
         }
+
+        let post = desk.post();
+
+        thread::spawn(move || {
+            for (at, one) in windows.iter().cycle() {
+                thread::sleep(LOOKS_AGAIN_AFTER);
+
+                if !tells_how_it_looks(*at, one, &post) {
+                    return;
+                }
+            }
+        });
     }
 
     fn settled(&mut self, settings: &Settings, desk: &mut Desk<Message>) {
@@ -321,27 +410,24 @@ impl App for Choosing {
     }
 
     fn view(&self) -> Element<Message> {
-        const WIDE: f32 = 800.0;
-        const OF_ONE_QUESTION: f32 = 420.0;
-
-        let card = if self.asked.sends != 0 {
-            Element::at_most(OF_ONE_QUESTION, Element::card(self.asks_to_send()))
+        if self.asked.sends != 0 {
+            self.asks_for_its_input(
+                [words::sending_takes(), words::sending_comes_back()],
+                words::allow_sending(),
+            )
         } else if self.is_of_control_alone() {
-            Element::at_most(OF_ONE_QUESTION, Element::card(self.asks_for_control()))
+            self.asks_for_its_input(
+                [self.what_control_does(), words::yours_come_first()],
+                words::allow_control(),
+            )
         } else {
-            Element::at_most(WIDE, Element::card(Element::around(6.0, 4.0, self.asks())))
-        };
-
-        Element::column(vec![
-            Element::Spread,
-            Element::row(vec![Element::Spread, card, Element::Spread]),
-            Element::Spread,
-        ])
+            self.asks()
+        }
     }
 
     fn commands(&self) -> Vec<Command<Message>> {
         vec![
-            Command::new(Icon::Close, common::not_now(), Message::Deny)
+            Command::new(Icon::Close, common::cancel(), Message::Deny)
                 .on(Chord::new(Modifiers::NONE, Key::Escape)),
         ]
     }
@@ -351,6 +437,9 @@ impl App for Choosing {
             Message::Seen(at, picture) => {
                 self.pictures.insert(at, picture);
             }
+
+            Message::Gone(at) => self.is_gone(at),
+            Message::Turn(seen) => self.turns_to(seen),
 
             Message::Known(signs) => self.signs = signs,
             Message::Choose(at) => self.choose(at),
@@ -372,15 +461,24 @@ impl App for Choosing {
     }
 }
 
-fn nothing() -> Element<Message> {
-    Element::Drawn(Drawn {
-        wide: None,
-        tall: 0.0,
-        draw: Rc::new(|_, _| {}),
-    })
+fn tells_how_it_looks(at: usize, one: &ToShare, post: &Post<Message>) -> bool {
+    match looked_at(one) {
+        Ok(Some(picture)) => post.send(Message::Seen(at, picture)),
+        Ok(None) if is_closed(one) => post.send(Message::Gone(at)),
+        _ => true,
+    }
+}
+
+fn is_closed(one: &ToShare) -> bool {
+    windows_here()
+        .is_ok_and(|here| !here.is_empty() && here.iter().all(|window| window.identifier != one.id))
 }
 
 fn seen_small(one: &ToShare) -> Option<Picture> {
+    looked_at(one).ok().flatten()
+}
+
+fn looked_at(one: &ToShare) -> Result<Option<Picture>, vde_toolkit::wayland::Error> {
     let (what, longest) = match one.seen {
         Seen::Screen => (ToCast::Screen(one.id.clone()), 720),
         Seen::Window => (ToCast::Window(one.id.clone()), 400),
@@ -388,9 +486,7 @@ fn seen_small(one: &ToShare) -> Option<Picture> {
 
     picture_of(&what)
         .inspect_err(|error| eprintln!("vde-consent: {} is not seen: {error}", one.name))
-        .ok()
-        .flatten()
-        .map(|pixels| Picture::from(no_longer_than(pixels, longest)))
+        .map(|seen| seen.map(|pixels| Picture::from(no_longer_than(pixels, longest))))
 }
 
 fn no_longer_than(pixels: Pixels, most: i32) -> Pixels {
@@ -416,7 +512,7 @@ fn no_longer_than(pixels: Pixels, most: i32) -> Pixels {
 #[cfg(test)]
 mod tests {
     use std::{
-        collections::HashMap,
+        collections::{HashMap, HashSet},
         fs::{self, File},
         sync::mpsc::channel,
     };
@@ -553,7 +649,7 @@ mod tests {
         });
 
         for (at, pixel) in pixels.bytes.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-            let down = (at as i32 / wide * 90 / tall) as u8;
+            let down = (at as i32 / wide * 60 / tall) as u8;
 
             *pixel = [shade + down, shade / 2 + down, 40 + down / 2, 255];
         }
@@ -573,8 +669,17 @@ mod tests {
             vec![
                 screen("DP-1", "Lumen 27", "DP-1 · 2560 × 1440"),
                 screen("HDMI-1", "Northwind Wide", "HDMI-1 · 1920 × 1080"),
-                window("Quarterly plan — Writer"),
+                window("Ferry timetable for the whole harbour, winter and spring"),
+                window("Harbour notes.txt"),
+                window("~/Projects/lantern"),
+                window("Pictures"),
+                window("Rowing club budget 2027, second draft.ods"),
+                window("Rowing club"),
+                window("Boat building, part 4.mp4"),
+                window("Lighthouse at dusk.jpg"),
                 window("Mail"),
+                window("Calendar"),
+                window("Notes"),
             ]
         } else {
             Vec::new()
@@ -586,10 +691,13 @@ mod tests {
         };
 
         Choosing {
+            shown: Seen::Screen,
+            gone: HashSet::new(),
+            has_lost_its_choice: false,
             pictures: all
                 .iter()
                 .enumerate()
-                .map(|(at, _)| (at, made_up(320, 180, 60 + at as u8 * 30)))
+                .map(|(at, _)| (at, made_up(320, 180, 40 + at as u8 * 10)))
                 .collect(),
             chosen: if has_screens { vec![0] } else { Vec::new() },
             asked: Sharing {
@@ -606,6 +714,25 @@ mod tests {
             signs: HashMap::new(),
             says: Box::new(|_| {}),
         }
+    }
+
+    #[test]
+    fn another_tab_lets_go_of_a_choice_that_would_no_longer_be_seen() {
+        let mut choosing = asking_about(0, true, false);
+
+        choosing.turns_to(Seen::Window);
+
+        assert!(choosing.chosen.is_empty());
+
+        choosing.choose(3);
+        choosing.is_gone(3);
+
+        assert!(choosing.chosen.is_empty() && choosing.has_lost_its_choice);
+
+        choosing.choose(4);
+
+        assert_eq!(choosing.chosen, [4]);
+        assert!(!choosing.has_lost_its_choice);
     }
 
     #[test]
@@ -627,7 +754,20 @@ mod tests {
         ] {
             vde_words::settle(Some(language));
 
+            let mut of_windows = asking_about(0, true, false);
+
+            of_windows.turns_to(Seen::Window);
+            of_windows.choose(2);
+
+            let mut of_a_closed_one = asking_about(0, true, false);
+
+            of_a_closed_one.turns_to(Seen::Window);
+            of_a_closed_one.choose(3);
+            of_a_closed_one.is_gone(3);
+
             for (state, asked) in [
+                ("windows", of_windows),
+                ("closed", of_a_closed_one),
                 ("see-only", asking_about(0, true, false)),
                 ("control-offered", asking_about(BOTH, true, false)),
                 ("control-turned-on", asking_about(BOTH, true, true)),

@@ -1,96 +1,203 @@
 use std::rc::Rc;
 
-use vde_core::Picture;
-use vde_widgets::{Icon, Rect};
+use vde_widgets::{Icon, Ink, Rect, Size, mixed};
 
-use crate::element::{Button, Drawn, Element, Text, Tone};
+use crate::{
+    element::{Area, Drawn, Element, Ground, Room, Text, Tick, Tone},
+    prompt::{Answer, Answered, Emblem, Prompt},
+};
 
-#[derive(Clone, Debug)]
+const EMBLEM: f32 = 32.0;
+
+#[derive(Clone)]
 pub struct Plea<M> {
     pub icon: Icon,
-    pub picture: Option<Picture>,
+    pub heading: String,
+    pub emblem: Emblem,
     pub title: String,
     pub about: Vec<String>,
     pub within: Vec<Element<M>>,
-    pub denies: (String, M),
-    pub also: Option<(String, M)>,
-    pub grants: (String, Option<M>),
+    pub tick: Option<Tick<M>>,
+    pub answers: Vec<Answer<M>>,
+    pub closes: M,
 }
 
-impl<M: Clone> From<Plea<M>> for Element<M> {
+impl<M> From<Plea<M>> for Prompt<M> {
     fn from(plea: Plea<M>) -> Self {
-        const ABOVE_THE_BUTTONS: f32 = 6.0;
+        let head = Element::asked(plea.emblem, plea.title, plea.about);
+        let body = spaced([head].into_iter().chain(plea.within).collect());
 
-        let head = Self::asked(plea.icon, plea.picture, plea.title, plea.about);
-        let (denies, means) = plea.denies;
+        let view = Answered {
+            body,
+            tick: plea.tick,
+            answers: plea.answers,
+            is_careful: false,
+        };
 
-        let grants = Self::Button(Button {
-            text: plea.grants.0,
-            icon: None,
-            is_main: true,
-            means: plea.grants.1,
-        });
-        let buttons = Self::answers(
-            [Self::button(denies, means)]
-                .into_iter()
-                .chain(plea.also.map(|(also, means)| Self::button(also, means)))
-                .chain([grants])
-                .collect(),
-        );
+        Self::of(plea.icon, plea.heading, view.into(), plea.closes)
+    }
+}
 
-        Self::column(
-            [head]
-                .into_iter()
-                .chain(plea.within)
-                .chain([Self::around(0.0, ABOVE_THE_BUTTONS, buttons)])
-                .collect(),
-        )
+impl<M> From<Plea<M>> for Element<M> {
+    fn from(plea: Plea<M>) -> Self {
+        Prompt::from(plea).into()
     }
 }
 
 impl<M> Element<M> {
-    pub fn asked(icon: Icon, picture: Option<Picture>, title: String, about: Vec<String>) -> Self {
-        const SIDE: f32 = 38.0;
+    pub fn asked(emblem: Emblem, title: String, about: Vec<String>) -> Self {
+        const BESIDE_THE_EMBLEM: f32 = 4.0;
 
-        let sign = picture.map_or_else(
-            || sign_of(icon, SIDE),
-            |picture| Self::Picture(picture, SIDE),
-        );
         let title = Self::Prose(Text {
             text: title,
             is_bold: true,
             ..Text::default()
         });
-        let about = about
+        let about: Vec<Self> = about
             .into_iter()
             .filter(|about| !about.is_empty())
-            .map(|about| Self::prose(about, Tone::Faint));
+            .map(|about| Self::prose(about, Tone::Faint))
+            .collect();
+        let is_alone = about.is_empty();
 
-        let told = Self::close(std::iter::once(title).chain(about).collect());
+        let told = Self::Around(
+            Room {
+                before: BESIDE_THE_EMBLEM,
+                ..Room::default()
+            },
+            Box::new(Self::close(std::iter::once(title).chain(about).collect())),
+        );
+        let parts = vec![Self::emblem(emblem, EMBLEM), told];
 
-        Self::beside(vec![sign, told])
+        if is_alone {
+            Self::row(parts)
+        } else {
+            Self::beside(parts)
+        }
+    }
+
+    pub fn emblem(emblem: Emblem, side: f32) -> Self {
+        if let Emblem::Picture(picture) = emblem {
+            return Self::Picture(picture, side);
+        }
+
+        Self::Drawn(Drawn {
+            wide: Some(side),
+            tall: side,
+            draw: Rc::new(move |whole, on| {
+                const OF_THE_SIDE: f32 = 0.56;
+                const CHOSEN: f32 = 0.2;
+                const DANGER: f32 = 0.13;
+
+                let wear = *on.wear;
+                let across = on.of(side);
+                let round = Rect {
+                    height: across,
+                    width: across,
+                    ..whole
+                };
+
+                let (ground, ink) = if matches!(emblem, Emblem::Danger(_)) {
+                    (mixed(wear.ground, wear.danger, DANGER), wear.danger)
+                } else {
+                    (mixed(wear.ground, wear.accent, CHOSEN), wear.accent_ink)
+                };
+
+                on.fill(round, ground, across / 2.0);
+
+                match &emblem {
+                    Emblem::Sign(icon) | Emblem::Danger(icon) => {
+                        on.icon_within(round, (side * OF_THE_SIDE).round(), *icon, ink, ground);
+                    }
+
+                    Emblem::Letters(letters) => {
+                        on.middle(round, letters, Ink::of(ink, ground).bold().small());
+                    }
+
+                    Emblem::Picture(_) => {}
+                }
+            }),
+        })
+    }
+
+    pub(crate) fn quoted(lines: &[String]) -> Self {
+        let lines = lines
+            .iter()
+            .map(|line| {
+                Self::Text(Text {
+                    text: line.clone(),
+                    size: Size::Code,
+                    ..Text::default()
+                })
+            })
+            .collect();
+
+        Area {
+            ground: Ground::Card,
+            around: (9.0, 6.0),
+            ..Area::of("lines", Self::close(lines))
+        }
+        .into()
+    }
+
+    pub fn went_wrong(said: impl Into<String>) -> Self {
+        Self::told_with_a_sign("went wrong", Icon::Trouble, said, Tone::Danger)
+    }
+
+    pub fn warned(said: impl Into<String>) -> Self {
+        Self::told_with_a_sign("warned", Icon::Warning, said, Tone::Warning)
+    }
+
+    fn told_with_a_sign(key: &str, icon: Icon, said: impl Into<String>, tone: Tone) -> Self {
+        const SIGN: f32 = 15.0;
+        const CLOSER: f32 = -3.0;
+
+        let sign = Self::Drawn(Drawn {
+            wide: Some(SIGN),
+            tall: SIGN,
+            draw: Rc::new(move |whole, on| {
+                let ink = if tone == Tone::Danger {
+                    on.wear.danger
+                } else {
+                    on.wear.warning
+                };
+
+                on.icon_within(whole, SIGN, icon, ink, on.wear.ground);
+            }),
+        });
+        let words = Self::Around(
+            Room {
+                before: CLOSER,
+                ..Room::default()
+            },
+            Box::new(Self::prose(said, tone)),
+        );
+
+        Self::gliding(key, Self::row(vec![sign, words]))
     }
 }
 
-fn sign_of<M>(icon: Icon, side: f32) -> Element<M> {
-    const WITHIN: f32 = 20.0;
+pub fn spaced<M>(all: Vec<Element<M>>) -> Element<M> {
+    const MORE: f32 = 2.0;
 
-    Element::Drawn(Drawn {
-        wide: Some(side),
-        tall: side,
-        draw: Rc::new(move |whole, on| {
-            let (ink, ground) = (on.wear.accent, on.wear.lifted);
-            let across = on.of(side);
-            let round = Rect {
-                height: across,
-                width: across,
-                ..whole
-            };
-
-            on.fill(round, ground, across / 2.0);
-            on.icon_within(round, WITHIN, icon, ink, ground);
-        }),
-    })
+    Element::column(
+        all.into_iter()
+            .enumerate()
+            .map(|(place, element)| {
+                if place == 0 {
+                    element
+                } else {
+                    Element::Around(
+                        Room {
+                            above: MORE,
+                            ..Room::default()
+                        },
+                        Box::new(element),
+                    )
+                }
+            })
+            .collect(),
+    )
 }
 
 #[cfg(test)]
@@ -98,22 +205,31 @@ mod tests {
     use vde_widgets::Icon;
 
     use super::Plea;
-    use crate::element::Element;
+    use crate::{
+        element::Element,
+        prompt::{Answer, Emblem},
+    };
 
     #[test]
-    fn the_answers_to_a_question_stand_at_the_end_of_their_row() {
+    fn a_plea_says_what_it_is_who_asks_and_what_can_be_answered() {
         let plea = Plea {
             icon: Icon::Shield,
-            picture: None,
+            heading: "Permission".to_owned(),
+            emblem: Emblem::Sign(Icon::Shield),
             title: "May it?".to_owned(),
             about: Vec::new(),
             within: Vec::new(),
-            denies: ("No".to_owned(), 0),
-            also: Some(("Always".to_owned(), 1)),
-            grants: ("Once".to_owned(), Some(2)),
+            tick: None,
+            answers: vec![
+                Answer::quiet("No", 0),
+                Answer::quiet("Always", 1),
+                Answer::main("Once", Some(2)),
+            ],
+            closes: 0,
         };
         let shown = format!("{:?}", Element::from(plea));
-        let places = ["Spread", "\"No\"", "\"Always\"", "\"Once\""].map(|part| shown.find(part));
+        let places = ["Permission", "May it?", "\"No\"", "\"Always\"", "\"Once\""]
+            .map(|part| shown.find(part));
 
         assert!(places.iter().all(Option::is_some), "{shown}");
         assert!(places.is_sorted(), "{shown}");

@@ -279,9 +279,11 @@ impl<A: App> Face<A> {
     }
 
     pub(super) fn answers_the_dialog(&mut self, event: &KeyEvent, now: Instant) -> bool {
+        let is_a_letter_of_a_question =
+            self.dialog_is_of() == Some(Of::AQuestion) && matches!(event.key, Key::Letter(_));
         let is_for_the_dialog = self.dialog.is_some()
             && self.over.is_none()
-            && self.focused.is_none()
+            && (self.focused.is_none() || is_a_letter_of_a_question)
             && event.stroke != Stroke::Release
             && event.modifiers.without_locks().is_empty();
 

@@ -102,7 +102,8 @@ fn password(locked: &LockedState) -> Element<Message> {
             entered: can_unlock(locked).then_some(Message::Unlock),
         },
         is_wrong: locked.is_wrong,
-        show: Message::TogglePasswordVisible,
+        is_busy: false,
+        show: Some(Message::TogglePasswordVisible),
     }))
 }
 

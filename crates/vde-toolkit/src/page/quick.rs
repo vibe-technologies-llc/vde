@@ -1306,6 +1306,9 @@ impl<M: Clone> Pen<'_, '_, M> {
     }
 
     fn draw_a_password(&mut self, password: &Password<M>, rect: Rect, who: u64) {
+        const BORDER_OF_WHAT_IS_TYPED_INTO: f32 = 2.0;
+        const WHILE_IT_IS_CHECKED: &str = "••••••••••";
+
         let wear = *self.on.wear;
         let radius = self.on.of(RADIUS);
         let thin = self.on.thin();
@@ -1320,42 +1323,61 @@ impl<M: Clone> Pen<'_, '_, M> {
             ..rect
         }
         .centered(square, square);
-        let sign = typing.icon.map(|icon| {
-            let at = Rect {
-                x: rect.x + self.on.of(10.0),
-                width: self.on.of(14.0),
-                ..rect
-            };
+        let icon = Rect {
+            x: rect.x + self.on.of(10.0),
+            width: self.on.of(14.0),
+            ..rect
+        };
 
-            (icon, at)
-        });
-        let left = sign.map_or(rect.x + self.on.of(10.0), |(_, at)| {
-            at.right() + self.on.of(9.0)
-        });
+        let left = if typing.icon.is_some() {
+            icon.right() + self.on.of(9.0)
+        } else {
+            icon.x + self.on.of(1.0)
+        };
 
+        let ends = if password.show.is_some() {
+            eye.x - self.on.of(4.0)
+        } else {
+            rect.right() - self.on.of(10.0)
+        };
         let field = Rect {
             x: left,
-            width: (eye.x - self.on.of(4.0) - left).max(0.0),
+            width: (ends - left).max(0.0),
             ..rect
         };
         let edge = if password.is_wrong {
             wear.danger
         } else if is_focused {
-            wear.accent
+            wear.accent_ink
         } else {
             wear.line
+        };
+        let thick = if password.is_wrong || is_focused {
+            self.on.of(BORDER_OF_WHAT_IS_TYPED_INTO)
+        } else {
+            thin
         };
 
         self.on.fill(rect, ground, radius);
         self.light_a_field(field_of, rect, ground, radius);
-        self.on.border(rect, edge, radius, thin);
+        self.on.border(rect, edge, radius, thick);
 
-        if let Some((icon, at)) = sign {
-            self.on.icon_within(at, 14.0, icon, wear.faint, ground);
+        if let Some(sign) = typing.icon {
+            self.on.icon_within(icon, 14.0, sign, wear.faint, ground);
         }
 
-        self.write_secret_in(typing, field, is_focused);
+        if password.is_busy && typing.text.is_empty() {
+            self.on
+                .left(field, WHILE_IT_IS_CHECKED, Ink::of(wear.faint, ground));
+        } else {
+            self.write_secret_in(typing, field, is_focused);
+        }
+
         self.take_what_is_secret(typing, rect, field);
+
+        let Some(show) = &password.show else {
+            return;
+        };
 
         let shows = named((who, "eye"));
         let sign = if typing.is_hidden {
@@ -1365,9 +1387,15 @@ impl<M: Clone> Pen<'_, '_, M> {
         };
         let behind = std::mem::replace(&mut self.behind, ground);
 
-        self.draw_a_square(eye, sign, 15.0, wear.faint, shows);
+        let ink = if typing.is_hidden {
+            wear.faint
+        } else {
+            wear.accent_ink
+        };
+
+        self.draw_a_square(eye, sign, 15.0, ink, shows);
         self.behind = behind;
-        self.target(shows, eye, Deed::Say(password.show.clone()), None);
+        self.target(shows, eye, Deed::Say(show.clone()), None);
 
         if let Some(target) = self.targets.last_mut() {
             target.told = Some(if typing.is_hidden {

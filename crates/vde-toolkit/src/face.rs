@@ -66,7 +66,7 @@ use crate::{
     news::{Lies, Lift},
     page::{
         AROUND, AROUND_A_DOCK, Among, BarOf, Canvases, Deed, Easel, Field, Fields, Look, Marked,
-        Page, Regions, Turns, Widened, who_of_an_area,
+        Page, Regions, Turns, Widened, who_answers, who_of_an_area,
     },
     words,
 };
@@ -1611,7 +1611,22 @@ impl<A: App> Face<A> {
             there.push(who);
         });
 
+        let mut rests_on_an_answer = false;
+
         view.each_part(&mut |part| {
+            if let Element::Answered(answered) = part
+                && let Some(place) = answered.rests_on()
+            {
+                let who = who_answers(place);
+
+                if !self.was_there.contains(&who) {
+                    taking = taking.or(Some(who));
+                    rests_on_an_answer = taking == Some(who);
+                }
+
+                there.push(who);
+            }
+
             if let Element::Lettered(lettered, _) = part {
                 let who = vde_widgets::named(("letters", &lettered.key));
 
@@ -1624,6 +1639,7 @@ impl<A: App> Face<A> {
         });
 
         self.focused = taking.or(self.focused);
+        self.is_led_by_keys |= rests_on_an_answer;
 
         let is_lost = self.focused.is_none_or(|who| !there.contains(&who));
 
@@ -1841,6 +1857,7 @@ impl<A: App> Face<A> {
                 marked: self.marked(),
                 is_heard: self.is_heard,
                 widened: self.widened(),
+                lower_edge: None,
                 raised: match &self.over {
                     Some(Over::Leaf(open)) => Some(open.name),
                     _ => None,

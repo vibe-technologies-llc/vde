@@ -11,7 +11,7 @@ use super::{
     lines_of_several, table::GRIP, tall,
 };
 use crate::{
-    element::{Element, Frame, Shown, Spot},
+    element::{Element, Frame, Setting, Shown, Spot},
     heard::Label,
     words,
 };
@@ -33,6 +33,7 @@ const OVER_THE_ROW: f32 = 0.09;
 pub struct Spacing {
     least: f32,
     above: f32,
+    is_ruled: bool,
 }
 
 pub enum Lead<'a> {
@@ -44,10 +45,17 @@ pub enum Lead<'a> {
 pub const ROOMY: Spacing = Spacing {
     least: 54.0,
     above: 8.0,
+    is_ruled: true,
 };
 pub const SNUG: Spacing = Spacing {
     least: 42.0,
     above: 1.0,
+    is_ruled: true,
+};
+pub const FACTS: Spacing = Spacing {
+    least: 34.0,
+    above: 1.0,
+    is_ruled: false,
 };
 
 impl<M: Clone> Pen<'_, '_, M> {
@@ -265,7 +273,15 @@ impl<M: Clone> Pen<'_, '_, M> {
         let radius = self.on.of(RADIUS + 4.0);
         let thin = self.on.thin();
         let line = self.on.wear.line;
-        let raised = ground_of_a_card(self.on.wear);
+        let raised = if spacing.is_ruled {
+            ground_of_a_card(self.on.wear)
+        } else {
+            self.on.wear.raised
+        };
+
+        let edge = if spacing.is_ruled { line } else { raised };
+        let tells_facts = !spacing.is_ruled && all.first().is_some_and(is_a_fact);
+        let outer_facts = std::mem::replace(&mut self.tells_facts, tells_facts);
         let beside = self.on.of(BESIDE_A_ROW);
         let behind = std::mem::replace(&mut self.behind, raised);
 
@@ -273,7 +289,7 @@ impl<M: Clone> Pen<'_, '_, M> {
             who: Glider::Of(named((who, "rows"))),
             rect,
             tint: Tint::solid(raised),
-            line: Tint::solid(line),
+            line: Tint::solid(edge),
             radius,
             thin,
         });
@@ -315,7 +331,7 @@ impl<M: Clone> Pen<'_, '_, M> {
                 self.on.clip_to(outer);
             }
 
-            if place > 0 {
+            if place > 0 && spacing.is_ruled {
                 self.on
                     .fill(Rect::new(rect.x, top, rect.width, thin), line, 0.0);
             }
@@ -335,6 +351,7 @@ impl<M: Clone> Pen<'_, '_, M> {
             above = goes_with.or(name);
         }
 
+        self.tells_facts = outer_facts;
         self.lies_from = lies_from;
         self.behind = behind;
     }
@@ -777,6 +794,16 @@ fn name_of_a_row<M>(element: &Element<M>) -> Option<&str> {
 
         _ => None,
     }
+}
+
+fn is_a_fact<M>(element: &Element<M>) -> bool {
+    matches!(
+        element.bare(),
+        Element::Setting {
+            control: Setting::Said(_),
+            ..
+        }
+    )
 }
 
 fn says_only_its_name<M>(element: &Element<M>) -> bool {

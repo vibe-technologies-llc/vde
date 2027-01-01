@@ -1,6 +1,6 @@
 use vde_core::{Chord, Key, Modifiers};
 use vde_toolkit::{
-    App, Choice, Command, Desk, Element, Place, Plea, Tone,
+    Answer, App, Choice, Command, Desk, Element, Place, Plea, Tone,
     config::{Power, Settings},
     widgets::Icon,
 };
@@ -8,7 +8,8 @@ use vde_words::common;
 use vde_work::{Lasting, WantsPowers};
 
 use crate::{
-    keyring::{Programs, in_the_middle, looked_up},
+    keyring::{Programs, looked_up},
+    parts::emblem_of,
     words,
 };
 
@@ -70,13 +71,17 @@ impl Wanting {
 
         Plea {
             icon: Icon::Shield,
+            heading: words::consent().to_owned(),
+            emblem: emblem_of(asker.picture.clone(), Icon::Shield),
             title: words::wants_a_permission(on_one_line(asker.called())),
             about,
-            within: vec![Element::Segmented(choices, chosen)],
-            denies: (words::do_not_allow().to_owned(), Message::Deny),
-            also: None,
-            grants: (common::allow().to_owned(), Some(Message::Give)),
-            picture: asker.picture,
+            within: vec![Element::Switcher(choices, chosen)],
+            tick: None,
+            answers: vec![
+                Answer::quiet(words::do_not_allow(), Message::Deny),
+                Answer::main(common::allow(), Some(Message::Give)),
+            ],
+            closes: Message::Deny,
         }
         .into()
     }
@@ -108,7 +113,7 @@ impl App for Wanting {
     }
 
     fn view(&self) -> Element<Message> {
-        in_the_middle(self.asked())
+        self.asked()
     }
 
     fn commands(&self) -> Vec<Command<Message>> {

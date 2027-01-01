@@ -29,7 +29,7 @@ use crate::{
     words,
 };
 
-const WIDE: f32 = 440.0;
+const WIDE: f32 = 460.0;
 const FINER: u32 = 2;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -321,12 +321,21 @@ impl Told<'_> {
     fn head(&self) -> Element<Message> {
         let title = Element::Text(Text {
             text: self.title(),
-            size: Size::Large,
+            size: Size::Plain,
             tone: Tone::Plain,
             is_bold: true,
         });
+        let size = self
+            .only()
+            .filter(|one| !one.is_folder)
+            .map(|_| self.size());
         let kind = Element::Text(Text {
-            text: self.kind_in_words(),
+            text: [Some(self.kind_in_words()), size]
+                .into_iter()
+                .flatten()
+                .filter(|part| !part.is_empty())
+                .collect::<Vec<_>>()
+                .join(" · "),
             size: Size::Small,
             tone: Tone::Faint,
             is_bold: false,
@@ -337,111 +346,95 @@ impl Told<'_> {
         Element::row(vec![self.sign(), named])
     }
 
-    fn sign(&self) -> Element<Message> {
-        const SIDE: f32 = 56.0;
-        const ICON: u32 = 52;
-        const SMALL: u32 = 24;
-        const THUMBNAIL: u32 = 128;
-        const ROUND: f32 = 5.0;
+    fn size(&self) -> String {
+        let about = &self.files.doing.about;
 
-        let is_a_picture = self.is_a_picture();
-        let shown: Vec<Picture> = match self.only() {
-            Some(one) => {
-                let preview = is_a_picture.then(|| self.preview(one, THUMBNAIL)).flatten();
-
-                preview
-                    .or_else(|| self.icon_of(one, 0, ICON))
-                    .into_iter()
-                    .collect()
-            }
-
-            None => self
-                .all()
-                .iter()
-                .take(4)
-                .enumerate()
-                .filter_map(|(place, one)| self.icon_of(one, place, SMALL))
-                .collect(),
-        };
-        let several = self.only().is_none();
-        let ground = |on: &Sketch<'_>| on.wear.ground;
-
-        Element::Drawn(Drawn {
-            wide: Some(SIDE),
-            tall: SIDE,
-            draw: Rc::new(move |rect, on| {
-                if several {
-                    let (side, apart) = (on.of(SMALL as f32), on.of(4.0));
-
-                    let top = rect.y + (rect.height - 2.0 * side - apart) / 2.0;
-
-                    for (place, picture) in shown.iter().enumerate() {
-                        let at = Rect::new(
-                            rect.x + (side + apart) * (place % 2) as f32,
-                            top + (side + apart) * (place / 2) as f32,
-                            side,
-                            side,
-                        );
-
-                        on.picture(at, picture);
-                    }
-                } else if let Some(picture) = shown.first() {
-                    let side = on.of(ICON as f32);
-                    let at = rect.centered(side, side);
-                    let fitted = fitted(at, picture);
-
-                    on.picture(fitted, picture);
-
-                    if is_a_picture {
-                        round(fitted, on.of(ROUND), ground(on), on);
-                    }
-                }
-            }),
-        })
+        match about.weight.bytes {
+            0 if !about.is_counted => words::properties_counting().to_owned(),
+            bytes => so_far(sized(bytes), about.is_counted),
+        }
     }
 
-    fn well(&self, one: &One) -> Element<Message> {
-        const TALL: f32 = 192.0;
-        const SIDE: u32 = 816;
-        const AROUND: f32 = 8.0;
-        const ROUND: f32 = 11.0;
-        const ROUND_THE_PICTURE: f32 = 5.0;
+    fn sign(&self) -> Element<Message> {
+        const ICON: u32 = 40;
+        const SMALL: u32 = 18;
+        const APART: f32 = 4.0;
+        const PREVIEW: (f32, f32) = (64.0, 42.0);
+        const SHARPNESS: u32 = 256;
+        const ROUND: f32 = 5.0;
 
-        let picture = self.preview(one, SIDE);
+        let preview = self
+            .only()
+            .filter(|_| self.is_a_picture())
+            .and_then(|one| self.preview(one, SHARPNESS));
+
+        if let Some(preview) = preview {
+            let (wide, tall) = PREVIEW;
+
+            let fitted = fitted(Rect::new(0.0, 0.0, wide, tall), &preview);
+
+            return Element::Drawn(Drawn {
+                wide: Some(fitted.width),
+                tall,
+                draw: Rc::new(move |rect, on| {
+                    let at = rect.centered(rect.width, on.of(fitted.height));
+
+                    on.picture(at, &preview);
+                    round(at, on.of(ROUND), on.wear.ground, on);
+                }),
+            });
+        }
+
+        if let Some(one) = self.only() {
+            let shown = self.icon_of(one, 0, ICON);
+
+            return Element::Drawn(Drawn {
+                wide: Some(ICON as f32),
+                tall: ICON as f32,
+                draw: Rc::new(move |rect, on| {
+                    if let Some(picture) = &shown {
+                        on.picture(fitted(rect, picture), picture);
+                    }
+                }),
+            });
+        }
+
+        let shown: Vec<Picture> = self
+            .all()
+            .iter()
+            .take(4)
+            .enumerate()
+            .filter_map(|(place, one)| self.icon_of(one, place, SMALL))
+            .collect();
 
         Element::Drawn(Drawn {
-            wide: None,
-            tall: TALL,
+            wide: Some(ICON as f32),
+            tall: ICON as f32,
             draw: Rc::new(move |rect, on| {
-                let (floor, line) = (on.wear.floor, on.wear.line);
-                let (radius, thin) = (on.of(ROUND), on.thin());
+                let (side, apart) = (on.of(SMALL as f32), on.of(APART));
 
-                on.fill(rect, floor, radius);
-
-                if let Some(picture) = &picture {
-                    let room = rect.inset(on.of(AROUND));
-                    let own = Rect::new(
-                        0.0,
-                        0.0,
-                        on.of(picture.size.width as f32),
-                        on.of(picture.size.height as f32),
+                for (place, picture) in shown.iter().enumerate() {
+                    let at = Rect::new(
+                        rect.x + (side + apart) * (place % 2) as f32,
+                        rect.y + (side + apart) * (place / 2) as f32,
+                        side,
+                        side,
                     );
 
-                    let at = room.centered(room.width.min(own.width), room.height.min(own.height));
-                    let fitted = fitted(at, picture);
-
-                    on.picture(fitted, picture);
-                    round(fitted, on.of(ROUND_THE_PICTURE), floor, on);
+                    on.picture(at, picture);
                 }
-
-                on.border(rect, line, radius, thin);
             }),
         })
     }
 
     fn general(&self) -> Vec<Element<Message>> {
         let about = &self.files.doing.about;
+        let kind = self.kind_in_words();
         let mut rows = Vec::new();
+
+        if !kind.is_empty() && self.only().is_some() {
+            rows.push(said(words::sort_kind(), kind));
+        }
 
         if let Some(folder) = about.shared(|one| one.path.parent().map(Path::to_path_buf)) {
             rows.extend(folder.map(|folder| copied(words::properties_where(), folder)));
@@ -456,32 +449,20 @@ impl Told<'_> {
             rows.push(self.holds());
         }
 
-        rows.extend(self.opens_with());
-        rows.extend(self.runs_on_double_click());
-
-        let weight = about.weight;
-        let size = match weight.bytes {
-            0 if !about.is_counted => words::properties_counting().to_owned(),
-            bytes => so_far(sized(bytes), about.is_counted),
-        };
-
-        rows.push(said(words::sort_size(), size));
+        rows.push(said(words::sort_size(), self.size()));
 
         if let Some(one) = self.only() {
             rows.push(said(words::sort_changed(), self.dated(one.changed)));
-
-            if !self.is_a_picture() {
-                rows.extend(
-                    one.made
-                        .map(|made| said(words::sort_created(), self.dated(made))),
-                );
-            }
+            rows.extend(
+                one.made
+                    .map(|made| said(words::sort_created(), self.dated(made))),
+            );
         }
 
-        match self.only().filter(|_| self.is_a_picture()) {
-            Some(one) => vec![self.well(one), Element::gap(8.0), Element::Snug(rows)],
-            None => vec![Element::Snug(rows)],
-        }
+        rows.extend(self.opens_with());
+        rows.extend(self.runs_on_double_click());
+
+        vec![Element::Properties(rows)]
     }
 
     fn holds(&self) -> Element<Message> {
@@ -707,7 +688,7 @@ impl Told<'_> {
                 .collect();
 
             rows.push(numbers);
-            return vec![Element::Snug(rows)];
+            return vec![Element::Properties(rows)];
         }
 
         let mut rows = vec![
@@ -769,7 +750,7 @@ impl Told<'_> {
             rows.push(numbers);
         }
 
-        let mut parts = vec![Element::Snug(rows)];
+        let mut parts = vec![Element::Properties(rows)];
 
         if self.only().is_none() {
             parts.push(Element::gap(4.0));
@@ -788,7 +769,7 @@ impl Told<'_> {
         let mut parts = Vec::new();
 
         if let Some(to) = self.only().and_then(|one| one.points_to.clone()) {
-            parts.push(Element::Snug(vec![copied(
+            parts.push(Element::Properties(vec![copied(
                 words::properties_points_to(),
                 to,
             )]));
@@ -802,7 +783,7 @@ impl Told<'_> {
 
         if !of_its_kind.is_empty() {
             parts.push(headed(heading));
-            parts.push(Element::Snug(of_its_kind));
+            parts.push(Element::Properties(of_its_kind));
         }
 
         if self.is_a_drive() {
@@ -817,7 +798,7 @@ impl Told<'_> {
             parts.push(headed(words::properties_file()));
         }
 
-        parts.push(Element::Snug(self.of_the_file()));
+        parts.push(Element::Properties(self.of_the_file()));
 
         if self.only().is_some_and(|one| !one.is_folder) {
             parts.push(Element::gap(6.0));
@@ -843,7 +824,7 @@ impl Told<'_> {
                 .as_ref()
                 .map(|formatted| said(words::drive_formatted_as(), formatted)),
         );
-        Element::Snug(rows)
+        Element::Properties(rows)
     }
 
     fn of_its_kind(&self) -> (&'static str, Vec<Element<Message>>) {
@@ -946,13 +927,6 @@ impl Told<'_> {
         let mut rows = Vec::new();
 
         if let Some(one) = self.only() {
-            if is_a_picture {
-                rows.extend(
-                    one.made
-                        .map(|made| said(words::sort_created(), self.dated(made))),
-                );
-            }
-
             rows.push(said(words::properties_last_opened(), self.dated(one.read)));
         }
 
@@ -1226,7 +1200,7 @@ mod tests {
 
     fn words(element: &Element<Message>, into: &mut Vec<String>) {
         match element {
-            Element::Several(_, all) | Element::Snug(all) => {
+            Element::Several(_, all) | Element::Properties(all) => {
                 all.iter().for_each(|element| words(element, into));
             }
 
@@ -1277,7 +1251,7 @@ mod tests {
 
     fn offers_of<'a>(element: &'a Element<Message>, row: &str) -> Option<&'a Offers<Message>> {
         match element {
-            Element::Several(_, all) | Element::Snug(all) => {
+            Element::Several(_, all) | Element::Properties(all) => {
                 all.iter().find_map(|element| offers_of(element, row))
             }
 
@@ -1484,7 +1458,7 @@ mod tests {
             Some("Opens with: Nothing yet ▾")
         );
         assert_eq!(row(&general, "Contents"), None);
-        assert_eq!(row(&general, "Created"), None);
+        assert!(row(&general, "Created").is_some());
 
         let permissions = tab(&mut files, Tab::Permissions);
 
@@ -1661,7 +1635,7 @@ mod tests {
 
     fn group_list(element: &Element<Message>) -> Option<&Offers<Message>> {
         match element {
-            Element::Several(_, all) | Element::Snug(all) => all.iter().find_map(group_list),
+            Element::Several(_, all) | Element::Properties(all) => all.iter().find_map(group_list),
             Element::Scrolled(_, inner) => group_list(inner),
             Element::Offering { name, about, .. } if name == "Group" => Some(about),
             _ => None,

@@ -320,7 +320,7 @@ pub fn dialog(files: &Files) -> Option<Dialog<Message>> {
         let how_full = facts.space.and_then(how_full);
         let told = rows(facts);
 
-        parts.push(Element::Snug(
+        parts.push(Element::Properties(
             how_full
                 .into_iter()
                 .chain(told.iter().map(|(name, told)| said(name, told)))

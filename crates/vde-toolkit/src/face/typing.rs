@@ -7,7 +7,7 @@ use vde_widgets::{Number, Panel};
 
 use super::{Face, Meant, Over, is_for_an_editor};
 use crate::{
-    app::{App, Input},
+    app::{App, Input, Place},
     calendar::A_WEEK,
     desk::Wish,
     element::{ShownField, Steer, Towards, Written, Zoom},
@@ -573,6 +573,14 @@ impl<A: App> Face<A> {
                 return;
             }
 
+            Key::Enter
+                if event.stroke == Stroke::Press
+                    && held.is_empty()
+                    && self.gives_the_main_answer(now) =>
+            {
+                return;
+            }
+
             key => {
                 self.use_the_focused(key, held, now);
                 return;
@@ -588,6 +596,21 @@ impl<A: App> Face<A> {
             by => self.page.beside(self.focused, by),
         };
         self.goes_on_by_keys(now);
+    }
+
+    fn gives_the_main_answer(&mut self, now: Instant) -> bool {
+        let is_asking = self.dialog.is_none() && self.app.place() == Place::Overlay;
+
+        let Some(main) = self
+            .page
+            .main
+            .filter(|_| is_asking && self.focused.is_none() && self.over.is_none())
+        else {
+            return false;
+        };
+
+        self.do_the_deed(main, now);
+        true
     }
 
     fn moves_an_edge(&mut self, key: Key, held: Modifiers, now: Instant) -> bool {

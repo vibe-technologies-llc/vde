@@ -587,7 +587,8 @@ impl Form {
         let field = Element::from(Quick::Password(Password {
             typing,
             is_wrong: self.failed.is_some(),
-            show: told(Told::ShowThePassword),
+            is_busy: false,
+            show: Some(told(Told::ShowThePassword)),
         }));
         let trouble = self.password_trouble().filter(|_| !is_of_the_key);
 
@@ -650,7 +651,8 @@ impl Form {
         let typed = Quick::Password(Password {
             typing,
             is_wrong: self.failed.is_some(),
-            show: told(Told::ShowThePassword),
+            is_busy: false,
+            show: Some(told(Told::ShowThePassword)),
         });
         let trouble = self.password_trouble().filter(|_| !is_of_the_key);
 

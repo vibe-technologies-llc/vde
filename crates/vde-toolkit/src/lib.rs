@@ -32,6 +32,7 @@ mod picking;
 mod pictures;
 mod plea;
 mod previews;
+mod prompt;
 mod quick;
 mod raised;
 mod resting;
@@ -84,8 +85,9 @@ pub use crate::{
     offscreen::{BESIDE_WHAT_IS_RAISED, Offscreen, Walked},
     own::{Neighbour, OwnAsked, OwnSettings, Rows},
     picking::{Carried, Chosen, Gives, Pick, Picks, TypedAhead},
-    plea::Plea,
+    plea::{Plea, spaced},
     previews::{Peek, Preview, Previews, Spread},
+    prompt::{Answer, AnswerKind, Answered, Emblem, Part, Prompt},
     quick::{
         Beside, Blank, Chip, Heed, Lead, Mark, Password, Quick, Row, RowEnd, Seek, Slider, Square,
         Switch, Title, Unlock,

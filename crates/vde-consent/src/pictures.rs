@@ -7,7 +7,7 @@ use std::{
 
 use vde_core::{Pixels, Secret, Size};
 use vde_picture::write_a_png;
-use vde_status::{Consent, Heard, Reply, VpnReply, VpnSignIn, Wanted};
+use vde_status::{Consent, Heard, Person, Reply, VpnReply, VpnSignIn, Wanted};
 use vde_toolkit::{
     App, Offscreen,
     config::{Bindings, Settings},
@@ -16,26 +16,25 @@ use vde_toolkit::{
 };
 use vde_words::Language;
 use vde_work::{
-    Asker, Doing, KeptSecret, Leave, Missed, Question, Seen, Sharing, ToShare, ToStrike,
-    WantsAnAnswer, WantsKeys, WantsPowers, WantsSecrets, WantsTheKeyring, WantsToSee,
+    Asker, Doing, KeptSecret, Leave, Missed, Question, ToStrike, WantsAnAnswer, WantsKeys,
+    WantsPowers, WantsSecrets, WantsTheKeyring, WantsToSee,
 };
 
 use crate::{
-    Asking, Message as OfPolkit, keyring, keys, leave,
+    Asking, Message as OfPolkit, dress_of, keyring, keys, leave,
     question::{Answering, Message},
-    seeing, share,
+    seeing,
     tunnel::{self, SigningIn},
     wanting::Wanting,
 };
 
 const INTO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/look/askpass");
-const PICTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/h/pictures");
 const CELL: Size = Size {
-    width: 480,
-    height: 640,
+    width: 500,
+    height: 460,
 };
 const ACROSS: usize = 4;
-const TALL_CELL: u32 = 780;
+const TALL_CELL: u32 = 620;
 const FINGERPRINT: &str = "SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s";
 
 struct State {
@@ -386,84 +385,27 @@ fn every_question_of_a_program_is_drawn_to_look_at() {
 
 #[test]
 #[ignore = "needs a GPU"]
-fn the_question_of_polkit_with_a_finger_is_drawn_to_look_at() {
+fn the_administrator_password_is_drawn_in_every_state_to_look_at() {
     let renderer = Renderer::open_to_draw().unwrap();
-    let says = |text: &str| Heard::Says(text.to_owned());
-    let states = [
-        (
-            "touch",
-            vec![says(
-                "Place your right index finger on the fingerprint reader",
-            )],
-        ),
-        (
-            "missed",
-            vec![
-                says("Place your right index finger on the fingerprint reader"),
-                Heard::Warns("Failed to match fingerprint".to_owned()),
-            ],
-        ),
-        (
-            "password",
-            vec![
-                says("Place your right index finger on the fingerprint reader"),
-                Heard::Wants {
-                    asked: "Password:".to_owned(),
-                    is_secret: true,
-                },
-            ],
-        ),
-    ];
 
-    for (look, appearance, language) in [
-        ("dark", Appearance::Dark, Language::English),
-        ("light", Appearance::Light, Language::English),
-        ("right-to-left", Appearance::Dark, Language::Arabic),
+    fs::create_dir_all(INTO).unwrap();
+    vde_words::settle(Some(Language::English));
+
+    for (name, appearance, text) in [
+        ("dark", Appearance::Dark, 1.0),
+        ("light", Appearance::Light, 1.0),
+        ("large", Appearance::Dark, 1.5),
     ] {
         let settings = settings_of(Look {
-            name: look,
+            name,
             appearance,
-            text: 1.0,
-            language,
+            text,
+            language: Language::English,
         });
+        let path = Path::new(INTO).join(format!("{name}-polkit.png"));
+        let pictures = states_of_polkit(&renderer, &settings);
 
-        vde_words::settle(Some(language));
-
-        for (state, heard) in &states {
-            let (_, nobody) = channel();
-            let asked = Asking {
-                about: "Authentication is required to install software".to_owned(),
-                program: Some("Software".to_owned()),
-                asker: None,
-                picture: None,
-                people: Vec::new(),
-                person: 0,
-                reply: Reply::to_nobody(),
-                heard: Some(nobody),
-                waits_for_a_touch: true,
-                is_shown: false,
-                finger: None,
-                wants: None,
-                typed: Secret::default(),
-                said: String::new(),
-                is_wrong: false,
-                is_over: false,
-            };
-            let measure = Offscreen::<Asking>::measure_of(&renderer, &settings);
-
-            let mut window = Offscreen::of(asked, &settings, measure);
-
-            window.is_sized(CELL.width as u32, CELL.height as u32);
-
-            for heard in heard {
-                window.says(crate::Message::Heard(heard.clone()));
-            }
-
-            let path = Path::new(PICTURES).join(format!("{look}-polkit-{state}.png"));
-
-            fs::create_dir_all(PICTURES).unwrap();
-            write_a_png(&taken(&renderer, window), File::create(path).unwrap()).unwrap();
-        }
+        write_a_png(&sheet(&pictures), File::create(path).unwrap()).unwrap();
     }
 }
 
@@ -476,29 +418,90 @@ fn drawn_of<A: App>(renderer: &Renderer, settings: &Settings, app: A) -> Pixels 
     taken(renderer, window)
 }
 
-fn polkit(renderer: &Renderer, settings: &Settings, heard: Vec<Heard>) -> Pixels {
+fn polkit(
+    renderer: &Renderer,
+    settings: &Settings,
+    (people, takes_a_finger): (&[&str], bool),
+    says: Vec<OfPolkit>,
+) -> Pixels {
+    const SIDE: u32 = 76;
+
     let measure = Offscreen::<Asking>::measure_of(renderer, settings);
     let app = Asking::new(
         Consent {
-            about: "Authentication is required to install software".to_owned(),
-            action: "org.example.install".to_owned(),
+            about: "Authentication is required to format a drive".to_owned(),
+            action: "org.example.format".to_owned(),
             program: None,
-            people: Vec::new(),
+            people: (1000..)
+                .zip(people)
+                .map(|(number, name)| Person::of((*name).to_owned(), number))
+                .collect(),
             heard: channel().1,
             reply: Reply::to_nobody(),
         },
-        false,
+        takes_a_finger,
     );
 
     let mut window = Offscreen::of(app, settings, measure);
 
-    window.is_sized(CELL.width as u32, TALL_CELL);
+    window.is_sized(CELL.width as u32, CELL.height as u32);
+    window.says(OfPolkit::Known(
+        "Disks".to_owned(),
+        vde_programs::icon_of("vde-disks", &dress_of(settings), SIDE),
+    ));
 
-    for heard in heard {
-        window.says(OfPolkit::Heard(heard));
+    for message in says {
+        window.says(message);
     }
 
     taken(renderer, window)
+}
+
+fn states_of_polkit(renderer: &Renderer, settings: &Settings) -> Vec<Pixels> {
+    const ONE: [&str; 1] = ["Nora Lind"];
+    const TWO: [&str; 2] = ["Nora Lind", "Ada"];
+
+    let asks = || {
+        OfPolkit::Heard(Heard::Wants {
+            asked: "Password:".to_owned(),
+            is_secret: true,
+        })
+    };
+    let typed = || OfPolkit::Typed(Secret::of("maple-harbour"));
+    let finger = || {
+        OfPolkit::Heard(Heard::Says(
+            "Place your right index finger on the fingerprint reader".to_owned(),
+        ))
+    };
+    let missed = || OfPolkit::Heard(Heard::Warns("Failed to match fingerprint".to_owned()));
+
+    [
+        (&TWO[..], false, vec![asks()]),
+        (&ONE[..], false, vec![asks(), typed()]),
+        (
+            &TWO[..],
+            false,
+            vec![asks(), OfPolkit::Heard(Heard::Wrong), asks()],
+        ),
+        (&TWO[..], false, vec![asks(), typed(), OfPolkit::Answer]),
+        (
+            &TWO[..],
+            false,
+            vec![asks(), typed(), OfPolkit::Reveal, OfPolkit::CapsLock(true)],
+        ),
+        (&TWO[..], true, vec![finger()]),
+        (&TWO[..], true, vec![finger(), missed()]),
+        (
+            &ONE[..],
+            true,
+            vec![finger(), OfPolkit::PreferTyping, typed(), OfPolkit::Answer],
+        ),
+    ]
+    .into_iter()
+    .map(|(people, takes_a_finger, says)| {
+        polkit(renderer, settings, (people, takes_a_finger), says)
+    })
+    .collect()
 }
 
 fn a_picture_to_hang() -> PathBuf {
@@ -529,16 +532,6 @@ fn a_picture_to_hang() -> PathBuf {
     path
 }
 
-fn to_share(seen: Seen, name: &str, about: &str, program: &str) -> ToShare {
-    ToShare {
-        seen,
-        id: name.to_owned(),
-        name: name.to_owned(),
-        about: about.to_owned(),
-        program: program.to_owned(),
-    }
-}
-
 #[test]
 #[ignore = "needs a GPU"]
 fn every_leave_a_program_asks_for_is_drawn_to_look_at() {
@@ -563,16 +556,6 @@ fn every_leave_a_program_asks_for_is_drawn_to_look_at() {
         let leave =
             |leave: Leave| drawn_of(&renderer, &settings, leave::Asking::new(leave, |_| {}));
 
-        let asks = || Heard::Wants {
-            asked: "Password:".to_owned(),
-            is_secret: true,
-        };
-
-        written("polkit", polkit(&renderer, &settings, vec![asks()]));
-        written(
-            "polkit-wrong",
-            polkit(&renderer, &settings, vec![asks(), Heard::Wrong, asks()]),
-        );
         written(
             "background",
             leave(Leave {
@@ -593,35 +576,6 @@ fn every_leave_a_program_asks_for_is_drawn_to_look_at() {
                 grants: "Set as wallpaper".to_owned(),
                 ..Leave::default()
             }),
-        );
-        written(
-            "share",
-            drawn_of(
-                &renderer,
-                &settings,
-                share::Choosing::new(
-                    Sharing {
-                        title: "Parley wants to share your screen".to_owned(),
-                        program: "Parley".to_owned(),
-                        all: vec![
-                            to_share(Seen::Screen, "Screen 1", "2560 × 1440", ""),
-                            to_share(Seen::Screen, "Screen 2", "1920 × 1080", ""),
-                            to_share(
-                                Seen::Window,
-                                "Trip to the lake",
-                                "Text Editor",
-                                "vde-editor",
-                            ),
-                            to_share(Seen::Window, "Home", "Files", "vde-files"),
-                        ],
-                        takes_several: false,
-                        can_be_remembered: true,
-                        controls: 0,
-                        sends: 0,
-                    },
-                    |_| {},
-                ),
-            ),
         );
         written(
             "keys",
@@ -666,6 +620,24 @@ fn every_leave_a_program_asks_for_is_drawn_to_look_at() {
                                 by: "Postbox".to_owned(),
                             },
                         ],
+                    },
+                    |_| {},
+                ),
+            ),
+        );
+        written(
+            "secret-deleted",
+            drawn_of(
+                &renderer,
+                &settings,
+                keyring::Reading::new(
+                    WantsSecrets {
+                        program: "Parley".to_owned(),
+                        doing: Doing::Deletes,
+                        kept: vec![KeptSecret {
+                            label: "Mail at example.org".to_owned(),
+                            by: "Postbox".to_owned(),
+                        }],
                     },
                     |_| {},
                 ),

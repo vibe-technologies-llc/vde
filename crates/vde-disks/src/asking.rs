@@ -3,7 +3,7 @@ use std::{path::PathBuf, rc::Rc};
 use vde_core::Secret;
 use vde_drives::{Deed, Disk, Fill, Free, Holds, Image, Part, Resizes, Table};
 use vde_toolkit::{
-    Dialog, Drops, Element, Menus, SecretTyping, Setting, Tone, Typing,
+    Answer, Dialog, Drops, Element, Menus, SecretTyping, Setting, Tone, Typing,
     widgets::{Entry, Icon, Size},
 };
 use vde_words::{common, sized};
@@ -12,7 +12,7 @@ use crate::{
     app::Message,
     bench::{Errand, Seen},
     naming::{file_called, format_called, format_is_for, part_called},
-    parts::{View, button, dangerous, main_button, prose},
+    parts::{View, button, main_button, prose},
     sizing::{MEBIBYTE, Sizing},
     words,
 };
@@ -328,7 +328,7 @@ impl Asks {
         Element::answers(vec![
             button(None, common::cancel(), Some(Message::NotNow)),
             if is_dangerous {
-                dangerous("does-it", word, does)
+                Answer::deletes(word, does).into()
             } else {
                 main_button(None, word, does)
             },

@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use vde_core::Secret;
 use vde_toolkit::{
-    Dialog, Drops, Element, Menus, SecretTyping, Setting, Tone, Typing,
+    Answer, Dialog, Drops, Element, Menus, SecretTyping, Setting, Tone, Typing,
     widgets::{Icon, Size},
 };
 use vde_wallets::Wallet;
@@ -14,11 +14,11 @@ use crate::{
     },
     keeper::InTheWallet,
     looking::place_of,
-    parts::{View, button, dangerous, gap, main_button, prose},
+    parts::{View, button, main_button, prose},
     words,
 };
 
-const WIDE: f32 = 360.0;
+const WIDE: f32 = 460.0;
 
 fn dialog_of(title: &str, icon: Icon, view: Vec<View>) -> Dialog<Message> {
     Dialog {
@@ -118,15 +118,9 @@ pub fn dialog(app: &Keyring) -> Option<Dialog<Message>> {
                         Tone::Plain,
                     ),
                     said(about),
-                    gap(2.0),
                     Element::answers(vec![
-                        dangerous(
-                            "remove-for-good",
-                            Icon::Trash,
-                            words::remove_for_good(),
-                            Message::RemovesTheRing,
-                        ),
-                        main_button(words::keep_it(), Some(Message::ClosesTheDialog)),
+                        cancel(),
+                        Answer::deletes(words::remove_for_good(), Message::RemovesTheRing).into(),
                     ]),
                 ],
             )
@@ -237,15 +231,9 @@ pub fn dialog(app: &Keyring) -> Option<Dialog<Message>> {
                     Tone::Plain,
                 ),
                 said(words::forget_the_own_about()),
-                gap(2.0),
                 Element::answers(vec![
-                    dangerous(
-                        "forget-the-own",
-                        Icon::Trash,
-                        words::remove_for_good(),
-                        Message::ForgetsTheOwn,
-                    ),
-                    main_button(words::keep_it(), Some(Message::ClosesTheDialog)),
+                    cancel(),
+                    Answer::deletes(words::remove_for_good(), Message::ForgetsTheOwn).into(),
                 ]),
             ],
         ),
@@ -261,7 +249,6 @@ pub fn dialog(app: &Keyring) -> Option<Dialog<Message>> {
                 ),
                 said(words::was_at(place_of(program))),
                 said(words::is_now_at(place_of(to))),
-                gap(2.0),
                 Element::answers(vec![
                     cancel(),
                     main_button(words::move_it(), Some(Message::MovesTheProgram)),

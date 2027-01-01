@@ -1,9 +1,12 @@
 use vde_core::{Chord, Key, Modifiers};
-use vde_toolkit::{App, Command, Desk, Element, Place, Plea, config::Settings, widgets::Icon};
+use vde_toolkit::{
+    Answer as Button, App, Command, Desk, Element, Place, Plea, config::Settings, widgets::Icon,
+};
 use vde_work::{Given, WantsToSee};
 
 use crate::{
-    keyring::{Answer, Programs, in_the_middle, looked_up},
+    keyring::{Answer, Programs, looked_up},
+    parts::emblem_of,
     words,
 };
 
@@ -31,19 +34,18 @@ impl Seeing {
 
         Plea {
             icon: Icon::Screen,
+            heading: words::consent().to_owned(),
+            emblem: emblem_of(asker.picture.clone(), Icon::Screen),
             title: words::wants_to_see(asker.called()),
             about: vec![words::would_see_everything().to_owned()],
             within: Vec::new(),
-            denies: (words::do_not_allow().to_owned(), Answer::Deny),
-            also: Some((
-                words::always_allow().to_owned(),
-                Answer::Give(Given::Always),
-            )),
-            grants: (
-                words::allow_once().to_owned(),
-                Some(Answer::Give(Given::Once)),
-            ),
-            picture: asker.picture,
+            tick: None,
+            answers: vec![
+                Button::quiet(words::do_not_allow(), Answer::Deny),
+                Button::quiet(words::always_allow(), Answer::Give(Given::Always)),
+                Button::main(words::allow_once(), Some(Answer::Give(Given::Once))),
+            ],
+            closes: Answer::Deny,
         }
         .into()
     }
@@ -75,7 +77,7 @@ impl App for Seeing {
     }
 
     fn view(&self) -> Element<Answer> {
-        in_the_middle(self.asked())
+        self.asked()
     }
 
     fn commands(&self) -> Vec<Command<Answer>> {

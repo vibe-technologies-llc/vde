@@ -50,6 +50,17 @@ impl<A: App> Offscreen<A> {
         &mut self.face.app
     }
 
+    pub fn stands_its_dialogs_apart(&mut self) {
+        self.face.stands_its_dialogs_apart();
+    }
+
+    pub fn turns_to_its_dialog(&mut self) {
+        if self.face.wants_a_window_for_its_dialog() {
+            self.face.dialog_stands_apart();
+            self.face.settle(Instant::now());
+        }
+    }
+
     pub fn says(&mut self, message: A::Message) {
         self.face.say(message, Instant::now());
         self.face.settle(Instant::now());

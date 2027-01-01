@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use vde_core::{Chord, Key, Modifiers};
 use vde_toolkit::{
-    App, Command, Desk, Element, Place, Plea, Setting, Tone,
+    Answer, App, Command, Desk, Element, Emblem, Place, Plea, Setting, Tone,
     config::{Bindings, Settings},
     widgets::{Icon, keys_in_words},
 };
@@ -79,13 +79,17 @@ impl Giving {
 
         Plea {
             icon: Icon::Keys,
-            picture: None,
+            heading: words::global_shortcuts().to_owned(),
+            emblem: Emblem::Sign(Icon::Keys),
             title: self.wants.title.clone(),
             about: vec![words::keys_work_everywhere().to_owned()],
             within: keys.chain(refused).collect(),
-            denies: (words::do_not_allow().to_owned(), Message::Deny),
-            also: None,
-            grants: (common::allow().to_owned(), Some(Message::Give)),
+            tick: None,
+            answers: vec![
+                Answer::quiet(words::do_not_allow(), Message::Deny),
+                Answer::main(common::allow(), Some(Message::Give)),
+            ],
+            closes: Message::Deny,
         }
         .into()
     }
@@ -115,17 +119,7 @@ impl App for Giving {
     }
 
     fn view(&self) -> Element<Message> {
-        const WIDE: f32 = 460.0;
-
-        Element::column(vec![
-            Element::Spread,
-            Element::row(vec![
-                Element::Spread,
-                Element::at_most(WIDE, Element::card(self.asked())),
-                Element::Spread,
-            ]),
-            Element::Spread,
-        ])
+        self.asked()
     }
 
     fn commands(&self) -> Vec<Command<Message>> {
