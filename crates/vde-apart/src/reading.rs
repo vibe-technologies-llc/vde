@@ -2,7 +2,7 @@ use std::{
     env,
     ffi::OsStr,
     fs::{self, File},
-    io::{self, IoSlice, IoSliceMut, Read, Write},
+    io::{self, IoSlice, IoSliceMut, Read, Seek, Write},
     mem::MaybeUninit,
     ops::ControlFlow,
     os::{
@@ -18,6 +18,7 @@ use std::{
 use parking_lot::Mutex;
 use rustix::{
     event::{PollFd, PollFlags, Timespec, poll},
+    fs::{MemfdFlags, memfd_create},
     io::Errno,
     net::{
         RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, SendAncillaryBuffer,
@@ -47,8 +48,10 @@ pub type Tells<'a> = dyn FnMut(&[u8]) -> io::Result<()> + 'a;
 #[derive(Debug)]
 pub struct Reader {
     pub asked: &'static str,
+    pub prepares: fn(),
     pub reads: fn(File, &[u8], &mut Tells<'_>) -> io::Result<()>,
     pub patience: Duration,
+    pub seconds_of_work: u64,
     pub most_told: u64,
 }
 
@@ -275,9 +278,29 @@ pub fn serves(readers: &[&'static Reader]) -> Option<ExitCode> {
 pub fn served_over(talk: &File, reader: &Reader) -> Result<()> {
     let _ = fs::write("/proc/thread-self/comm", NAMED);
 
-    held_back().map_err(|source| Error::NotLimited { source })?;
+    (reader.prepares)();
+    held_back(reader.seconds_of_work).map_err(|source| Error::NotLimited { source })?;
     is_shut_in(Besides::AskingAboutFiles)?;
     serve(talk, reader).map_err(|source| Error::NotAnswered { source })
+}
+
+pub fn read_shut_in(reader: &'static Reader, file: File, said: &[u8]) -> Result<Vec<Vec<u8>>> {
+    let said = said.to_vec();
+    let reads = thread::spawn(move || {
+        let mut parts = Vec::new();
+
+        (reader.prepares)();
+        is_shut_in(Besides::AskingAboutFiles)?;
+        (reader.reads)(file, &said, &mut |part| {
+            parts.push(part.to_vec());
+            Ok(())
+        })
+        .map_err(|source| Error::Broke { source })?;
+
+        Ok(parts)
+    });
+
+    reads.join().map_err(|_| Error::NotRead)?
 }
 
 pub fn read(
@@ -367,6 +390,14 @@ fn read_here(
     }
 }
 
+pub fn held(bytes: &[u8]) -> io::Result<File> {
+    let mut held = File::from(memfd_create("what is read apart", MemfdFlags::CLOEXEC)?);
+
+    held.write_all(bytes)?;
+    held.rewind()?;
+    Ok(held)
+}
+
 fn this_program(asked: &'static str) -> Command {
     let mut program = Command::new("/proc/self/exe");
 
@@ -374,13 +405,12 @@ fn this_program(asked: &'static str) -> Command {
     program
 }
 
-fn held_back() -> io::Result<()> {
+fn held_back(seconds_of_work: u64) -> io::Result<()> {
     const MEMORY: u64 = 2 << 30;
-    const SECONDS_IN_ALL: u64 = 120;
 
     for (resource, most) in [
         (Resource::As, MEMORY),
-        (Resource::Cpu, SECONDS_IN_ALL),
+        (Resource::Cpu, seconds_of_work),
         (Resource::Core, 0),
         (Resource::Fsize, 0),
     ] {
@@ -488,8 +518,10 @@ mod tests {
 
     static ECHO: Reader = Reader {
         asked: ASKED_OF_A_TEST,
+        prepares: || {},
         reads: tries_everything,
         patience: PATIENCE,
+        seconds_of_work: 60,
         most_told: 1 << 20,
     };
 

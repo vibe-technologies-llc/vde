@@ -51,6 +51,10 @@ fn main() -> ExitCode {
         return made;
     }
 
+    if let Some(read) = vde_apart::serves(&[&media::SONGS, &vde_work::DOCUMENTS]) {
+        return read;
+    }
+
     vde_toolkit::config::speak();
     vde_core::outcome("vde-files", done())
 }

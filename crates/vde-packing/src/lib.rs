@@ -23,8 +23,8 @@ pub use crate::{
     parts::{Part, parts_of_a_zip},
     tree::{LeftOut, Limits, Top, Unpacked, Why},
     unpacking::{
-        Listed, Owner, Reading, Sort, list, list_each, poured_from, read_entries, test, unpack,
-        unpack_chosen,
+        Listed, Owner, Reading, Sort, list, list_each, list_each_in, opened, poured_from,
+        read_entries, read_entries_in, test, unpack, unpack_chosen,
     },
     watching::{Unwatched, Watching},
 };

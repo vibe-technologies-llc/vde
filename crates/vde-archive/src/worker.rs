@@ -1,3 +1,4 @@
+mod apart;
 mod ongoing;
 mod placing;
 mod reading;
@@ -5,30 +6,30 @@ mod taking;
 mod working;
 
 use std::{
-    ffi::OsStr,
     path::{Path, PathBuf},
     sync::{
         Arc,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicU64, Ordering},
     },
     time::Instant,
 };
 
 use rustix::fs::statvfs;
 use vde_core::Picture;
-use vde_packing::{Kind, Watching};
+use vde_packing::Kind;
 use vde_work::Done;
 
-#[cfg(test)]
 pub use self::{
-    placing::move_to_free,
-    taking::{opened_as, private_folder_below, without_the_right_to_run},
-};
-pub use self::{
+    apart::ARCHIVES,
     placing::{bin_archive, undo_bin},
     reading::{load_icons, load_preview, probe_sources, scan_archive},
     taking::{cleanup_session_dir, extract_into, next_item_folder, open_entry},
     working::{start_edit, start_pack, start_test, start_unpack},
+};
+#[cfg(test)]
+pub use self::{
+    placing::move_to_free,
+    taking::{opened_as, private_folder_below, without_the_right_to_run},
 };
 use crate::{error::Failure, tree::FileKind};
 
@@ -152,19 +153,5 @@ pub fn kind_name(kind: Kind) -> &'static str {
         Kind::Zstd => "zstd",
         Kind::Bzip2 => "bzip2",
         Kind::Rar => "RAR",
-    }
-}
-
-struct StopOnly(Arc<AtomicBool>);
-
-impl Watching for StopOnly {
-    fn expect(&self, _: u64) {}
-
-    fn advance(&self, _: u64) {}
-
-    fn at(&self, _: &OsStr) {}
-
-    fn is_stopped(&self) -> bool {
-        self.0.load(Ordering::Relaxed)
     }
 }

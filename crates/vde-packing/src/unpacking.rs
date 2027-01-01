@@ -10,6 +10,7 @@ use std::{
 };
 
 use rustix::fs::{Gid, OFlags, Uid};
+use serde::{Deserialize, Serialize};
 use vde_core::Secret;
 
 use crate::{
@@ -40,7 +41,7 @@ pub struct Reading<'a> {
     pub watching: &'a dyn Watching,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub enum Sort {
     File,
     Folder,
@@ -165,7 +166,16 @@ pub fn list_each(
     reading: &Reading,
     each: &mut dyn FnMut(Listed) -> bool,
 ) -> Result<()> {
-    let (file, kind) = told(path)?;
+    list_each_in(opened(path)?, path, reading, each)
+}
+
+pub fn list_each_in(
+    file: File,
+    path: &Path,
+    reading: &Reading,
+    each: &mut dyn FnMut(Listed) -> bool,
+) -> Result<()> {
+    let (file, kind) = told_of(file, path)?;
     let splits = match kind {
         Kind::Zip | Kind::SevenZip => Splits::AtBothSlashes,
         _ => Splits::AtSlashes,
@@ -246,7 +256,25 @@ pub fn read_entries(
     most_per_file: u64,
     most_total: u64,
 ) -> Result<Vec<(PathBuf, Vec<u8>)>> {
-    let (file, kind) = told(path)?;
+    read_entries_in(
+        opened(path)?,
+        path,
+        wanted,
+        reading,
+        most_per_file,
+        most_total,
+    )
+}
+
+pub fn read_entries_in(
+    file: File,
+    path: &Path,
+    wanted: &dyn Fn(&Path) -> bool,
+    reading: &Reading,
+    most_per_file: u64,
+    most_total: u64,
+) -> Result<Vec<(PathBuf, Vec<u8>)>> {
+    let (file, kind) = told_of(file, path)?;
 
     let read = match kind {
         Kind::Zip => zipped::read_entries(path, file, wanted, reading, most_per_file, most_total),
@@ -310,7 +338,7 @@ pub fn poured_from<'a>(path: &Path, watching: &'a dyn Watching) -> Result<Box<dy
     }
 }
 
-pub(crate) fn opened(path: &Path) -> Result<File> {
+pub fn opened(path: &Path) -> Result<File> {
     let failed = |source| Error::read(path, source);
     let file = OpenOptions::new()
         .read(true)
@@ -326,8 +354,10 @@ pub(crate) fn opened(path: &Path) -> Result<File> {
 }
 
 pub(crate) fn told(path: &Path) -> Result<(File, Kind)> {
-    let mut file = opened(path)?;
+    told_of(opened(path)?, path)
+}
 
+fn told_of(mut file: File, path: &Path) -> Result<(File, Kind)> {
     let kind = Kind::of_the_file(&mut file)
         .map_err(|source| Error::read(path, source))?
         .ok_or_else(|| Error::not_an_archive(path))?;

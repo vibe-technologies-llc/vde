@@ -1,16 +1,29 @@
 use std::{
-    io::{Read, Seek, SeekFrom},
+    fs::File,
+    io::{self, Read, Seek, SeekFrom},
+    ops::ControlFlow,
     path::Path,
     time::Duration,
 };
+
+use serde::{Deserialize, Serialize};
+use vde_apart::{Reader, Tells};
 
 const MOST_PARTS: usize = 4096;
 const MOST_TEXT: u64 = 64 << 10;
 const MOST_LETTERS: usize = 200;
 const MOST_TRACKS: usize = 16;
 const UNDETERMINED: &str = "und";
+pub static SONGS: Reader = Reader {
+    asked: "--reads-songs",
+    prepares: || {},
+    reads: reads_a_song,
+    patience: Duration::from_secs(20),
+    seconds_of_work: 120,
+    most_told: 64 << 10,
+};
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 pub struct Media {
     pub length: Option<Duration>,
     pub size: Option<(u32, u32)>,
@@ -25,9 +38,26 @@ impl Media {
             return;
         };
 
-        if self.sound.len() < MOST_TRACKS && !self.sound.iter().any(|known| known == name) {
-            self.sound.push(name.to_owned());
+        let is_known = self
+            .sound
+            .iter()
+            .any(|known| language_of(known) == Some(name));
+
+        if self.sound.len() < MOST_TRACKS && !is_known {
+            self.sound.push(code.to_owned());
         }
+    }
+
+    fn named(mut self) -> Self {
+        self.sound = self
+            .sound
+            .iter()
+            .take(MOST_TRACKS)
+            .filter_map(|code| language_of(code))
+            .map(str::to_owned)
+            .collect();
+
+        self
     }
 
     fn says(&mut self, name: &str, value: &str) {
@@ -53,12 +83,29 @@ impl Media {
 }
 
 pub fn of(path: &Path) -> Option<Media> {
-    let (mut file, size) = vde_picture::opened(path).ok()?;
+    let (file, size) = vde_picture::opened(path).ok()?;
+    let mut said = Vec::new();
 
-    Some(media_in(&mut file, size))
+    vde_apart::read(&SONGS, &file, &size.to_ne_bytes(), &|| false, &mut |part| {
+        said.extend_from_slice(part);
+        ControlFlow::Continue(())
+    })
+    .ok()?;
+
+    postcard::from_bytes::<Media>(&said).ok().map(Media::named)
 }
 
-pub fn media_in(from: &mut (impl Read + Seek), size: u64) -> Media {
+fn reads_a_song(mut file: File, said: &[u8], tells: &mut Tells<'_>) -> io::Result<()> {
+    let size = said
+        .try_into()
+        .map(u64::from_ne_bytes)
+        .map_err(|_| io::ErrorKind::InvalidData)?;
+    let media = found_in(&mut file, size);
+
+    tells(&postcard::to_stdvec(&media).map_err(io::Error::other)?)
+}
+
+fn found_in(from: &mut (impl Read + Seek), size: u64) -> Media {
     let mut media = Media::default();
 
     let Some(start) = exactly::<12>(from, 0) else {
@@ -1043,7 +1090,11 @@ fn of_a_matroska(from: &mut (impl Read + Seek), size: u64, media: &mut Media) {
 mod tests {
     use std::{io::Cursor, time::Duration};
 
-    use super::{Media, media_in};
+    use super::{Media, SONGS, found_in, of};
+
+    fn media_in(from: &mut (impl std::io::Read + std::io::Seek), size: u64) -> Media {
+        found_in(from, size).named()
+    }
 
     fn told(bytes: &[u8]) -> Media {
         media_in(&mut Cursor::new(bytes), bytes.len() as u64)
@@ -1341,6 +1392,24 @@ mod tests {
         let tag = [b"ID3\x03\0\0".to_vec(), said.to_vec(), parts].concat();
 
         wave(&[chunk(b"id3 ", &tag)])
+    }
+
+    #[test]
+    fn what_is_told_of_a_song_is_read_by_who_may_open_nothing() {
+        let bytes = film();
+        let path = std::env::temp_dir().join(format!("vde-files-song-{}", std::process::id()));
+
+        std::fs::write(&path, &bytes).unwrap();
+
+        let file = std::fs::File::open(&path).unwrap();
+        let told_apart =
+            vde_apart::read_shut_in(&SONGS, file, &(bytes.len() as u64).to_ne_bytes()).unwrap();
+        let apart: Media = postcard::from_bytes(&told_apart.concat()).unwrap();
+
+        assert_eq!(apart.named(), told(&bytes));
+        assert_eq!(of(&path), Some(told(&bytes)));
+
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

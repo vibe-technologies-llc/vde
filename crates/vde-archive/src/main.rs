@@ -27,6 +27,10 @@ fn main() -> ExitCode {
         return made;
     }
 
+    if let Some(read) = vde_apart::serves(&[&worker::ARCHIVES]) {
+        return read;
+    }
+
     vde_picture::warms_up();
     vde_toolkit::config::speak();
     vde_core::outcome("vde-archive", done())

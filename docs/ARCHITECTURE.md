@@ -1132,6 +1132,18 @@ A notification waits for no picture that lies in a file, which may be on a share
 meanwhile.
 A program has to call `makes_pictures` first in its `main`; one that does not decodes by itself, as tests do.
 
+**Icons go the same way, but those of the system.** An icon that only root can write and that lies below `/usr` came with a
+package of the machine, whose maker can already do all that a broken decoder could, and it is drawn where it is asked for, so
+that the first picture of the panel, the launcher and Files waits no longer than before (`is_of_the_system` of `vde-apart`).
+What lies anywhere else is drawn by the other process: what a person or a program put below their home, what a tray program or a
+notification points to, and what Flatpak exports, which root owns but whoever publishes the program wrote.
+
+**What is read by other decoders has such a process too** (`vde-apart`): the sounds of notifications, what is told of a song or a
+film, the words and the first page of a document, and what an archive holds, its listing and what is looked at inside. The program
+opens the file and hands it over, with what is wanted of it, to itself started anew, which may read that file, reckon and answer, as
+above. It rests for ten seconds and reads the next one. A program names what it reads so in its `main` (`vde_apart::serves`).
+Unpacking, changing and making an archive write files, so they read in the program, with the bounds of `vde-packing`.
+
 **What is looked at comes back without a copy.** The program makes memory by `memfd_create`, forbids it to grow or shrink and hands
 it over with the file. The process decodes straight into it (`Pages` of `vde-vk`, the one crate that may map memory), with huge
 pages where the kernel gives them, and a thread beside the decoder has the pages of a large picture made ready ahead of it, which
@@ -1257,7 +1269,8 @@ vde-words             the language that is spoken, its numbers and plurals, and 
 vde-dates             days and times in the words of the person's language, and when a night is warm
 vde-programs          desktop entries, icon themes, starting programs
   └── vde-picture         PNG, JPEG, GIF, WebP and SVG read, played and scaled
-      └── vde-color           the curves and primaries their colours are brought into sRGB by
+      ├── vde-color           the curves and primaries their colours are brought into sRGB by
+      └── vde-apart           a process that may only read what it is handed, for decoders
 vde-stream            PipeWire's own protocol: pictures handed to other programs and taken from cameras, and the sound graph heard and tuned
 vde-filming           a film written as it is made, for vde-film and vde-camera: what is heard coded in Opus beside the pictures
   └── vde-reel              MP4 written in parts, so that a film cut off still plays

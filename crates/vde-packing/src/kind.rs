@@ -4,13 +4,15 @@ use std::{
     path::Path,
 };
 
+use serde::{Deserialize, Serialize};
+
 use crate::{
     error::{Error, Result},
     streams::{Squeeze, squeezed},
     tar,
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub enum Kind {
     Zip,
     SevenZip,
@@ -33,7 +35,7 @@ impl Kind {
         Self::of_the_file(&mut file).map_err(|source| Error::read(path, source))
     }
 
-    pub(crate) fn of_the_file(file: &mut File) -> io::Result<Option<Self>> {
+    pub fn of_the_file(file: &mut File) -> io::Result<Option<Self>> {
         let start = first_block(&mut *file)?;
         let squeeze = Squeeze::told_by(&start);
 

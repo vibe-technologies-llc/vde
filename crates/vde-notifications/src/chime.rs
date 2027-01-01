@@ -1,15 +1,27 @@
 use std::{
-    io::{Cursor, Read},
+    fs::File,
+    io::{self, Cursor, Read},
+    ops::ControlFlow,
     path::{Path, PathBuf},
     sync::mpsc::{Receiver, SyncSender, sync_channel},
     thread,
     time::Duration,
 };
 
-use lewton::{VorbisError, inside_ogg::OggStreamReader};
+use lewton::inside_ogg::OggStreamReader;
+use serde::{Deserialize, Serialize};
+use vde_apart::{Reader, Tells};
 use vde_status::Clip;
 
 pub const LARGEST_FILE: usize = 4 << 20;
+pub static SOUNDS: Reader = Reader {
+    asked: "--reads-sounds",
+    prepares: || {},
+    reads: reads_a_sound,
+    patience: Duration::from_secs(20),
+    seconds_of_work: 120,
+    most_told: 16 << 20,
+};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Wanted {
@@ -31,6 +43,13 @@ struct Shape {
     width: usize,
 }
 
+#[derive(Deserialize, Serialize)]
+struct Heard {
+    rate: u32,
+    channels: u8,
+    samples: Vec<u8>,
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum Unplayable {
     #[error("the sound could not be opened")]
@@ -39,14 +58,26 @@ pub enum Unplayable {
     NotRead {
         path: PathBuf,
         #[source]
-        source: std::io::Error,
+        source: io::Error,
     },
+    #[error("a sound that was sent could not be held")]
+    NotHeld(#[source] io::Error),
+    #[error("the sound was not read by the program that reads sounds")]
+    NotReadApart(#[source] vde_apart::Error),
+    #[error("the program that reads sounds said nothing that can be played")]
+    Garbled,
+    #[error(transparent)]
+    Flawed(#[from] Flaw),
+}
+
+#[derive(Debug, Deserialize, thiserror::Error, Serialize)]
+pub enum Flaw {
     #[error("a sound may be {LARGEST_FILE} bytes at most")]
     TooLarge,
     #[error("only Ogg Vorbis and WAV are played")]
     UnknownKind,
-    #[error("the Ogg Vorbis is broken")]
-    BrokenVorbis(#[source] Box<VorbisError>),
+    #[error("the Ogg Vorbis is broken: {why}")]
+    BrokenVorbis { why: String },
     #[error("the WAV is broken")]
     BrokenWave,
     #[error("WAV samples of kind {kind} with {bits} bits are not played")]
@@ -74,7 +105,7 @@ impl Wanted {
             clip.inspect_err(|error| eprintln!("vde-notifications: no sound: {error}"))
                 .ok()
         };
-        let sent = || heeded(decoded(self.data.as_deref()?));
+        let sent = || heeded(sent_as(self.data.as_deref()?));
         let of_the_file = || heeded(read(self.file.as_deref()?));
         let of_the_name = || {
             let path = found(folders, self.theme.as_deref(), self.name.as_deref()?)?;
@@ -87,7 +118,7 @@ impl Wanted {
 }
 
 impl Shape {
-    fn of(channels: u16, rate: u32, width: usize) -> Result<Self, Unplayable> {
+    fn of(channels: u16, rate: u32, width: usize) -> Result<Self, Flaw> {
         const RATES: std::ops::RangeInclusive<u32> = 8_000..=192_000;
 
         match u8::try_from(channels) {
@@ -97,7 +128,7 @@ impl Shape {
                 width,
             }),
 
-            _ => Err(Unplayable::UnknownShape { channels, rate }),
+            _ => Err(Flaw::UnknownShape { channels, rate }),
         }
     }
 
@@ -186,32 +217,93 @@ fn rings(asked: &Receiver<Wanted>, folders: &[PathBuf], mut plays: impl FnMut(&C
 fn read(path: &Path) -> Result<Clip, Unplayable> {
     let (file, _) =
         vde_picture::opened(path).map_err(|source| Unplayable::NotOpened(Box::new(source)))?;
-    let mut bytes = Vec::new();
 
-    file.take(LARGEST_FILE as u64 + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|source| Unplayable::NotRead {
-            path: path.to_path_buf(),
-            source,
-        })?;
+    if !vde_apart::is_of_the_system(&file) {
+        return read_apart(&file);
+    }
 
-    decoded(&bytes)
+    let bytes = bytes_of(file).map_err(|source| Unplayable::NotRead {
+        path: path.to_path_buf(),
+        source,
+    })?;
+
+    Ok(decoded(&bytes)?)
 }
 
-fn decoded(bytes: &[u8]) -> Result<Clip, Unplayable> {
+fn sent_as(data: &[u8]) -> Result<Clip, Unplayable> {
+    if data.len() > LARGEST_FILE {
+        return Err(Flaw::TooLarge.into());
+    }
+
+    read_apart(&vde_apart::held(data).map_err(Unplayable::NotHeld)?)
+}
+
+fn read_apart(file: &File) -> Result<Clip, Unplayable> {
+    let mut said = Vec::new();
+
+    vde_apart::read(&SOUNDS, file, &[], &|| false, &mut |part| {
+        said.extend_from_slice(part);
+        ControlFlow::Continue(())
+    })
+    .map_err(Unplayable::NotReadApart)?;
+
+    let heard: Result<Heard, Flaw> =
+        postcard::from_bytes(&said).map_err(|_| Unplayable::Garbled)?;
+
+    clip_of(heard?)
+}
+
+fn clip_of(heard: Heard) -> Result<Clip, Unplayable> {
+    let shape = Shape::of(heard.channels.into(), heard.rate, size_of::<i16>())?;
+    let samples = heard
+        .samples
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .take(shape.most_samples())
+        .map(|sample| i16::from_le_bytes(*sample))
+        .collect();
+
+    Ok(shape.clip(samples))
+}
+
+fn bytes_of(file: File) -> io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+
+    file.take(LARGEST_FILE as u64 + 1).read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
+fn reads_a_sound(file: File, _: &[u8], tells: &mut Tells<'_>) -> io::Result<()> {
+    let heard = decoded(&bytes_of(file)?).map(|clip| Heard {
+        rate: clip.rate,
+        channels: clip.channels,
+        samples: clip
+            .samples
+            .iter()
+            .flat_map(|sample| sample.to_le_bytes())
+            .collect(),
+    });
+
+    tells(&postcard::to_stdvec(&heard).map_err(io::Error::other)?)
+}
+
+fn decoded(bytes: &[u8]) -> Result<Clip, Flaw> {
     if bytes.len() > LARGEST_FILE {
-        Err(Unplayable::TooLarge)
+        Err(Flaw::TooLarge)
     } else if bytes.starts_with(b"OggS") {
         of_an_ogg(bytes)
     } else if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WAVE") {
         of_a_wave(&bytes[12..])
     } else {
-        Err(Unplayable::UnknownKind)
+        Err(Flaw::UnknownKind)
     }
 }
 
-fn of_an_ogg(bytes: &[u8]) -> Result<Clip, Unplayable> {
-    let broken = |source| Unplayable::BrokenVorbis(Box::new(source));
+fn of_an_ogg(bytes: &[u8]) -> Result<Clip, Flaw> {
+    let broken = |source: lewton::VorbisError| Flaw::BrokenVorbis {
+        why: source.to_string(),
+    };
     let mut reader = OggStreamReader::new(Cursor::new(bytes)).map_err(broken)?;
 
     let shape = Shape::of(
@@ -232,7 +324,7 @@ fn of_an_ogg(bytes: &[u8]) -> Result<Clip, Unplayable> {
     Ok(shape.clip(samples))
 }
 
-fn of_a_wave(mut chunks: &[u8]) -> Result<Clip, Unplayable> {
+fn of_a_wave(mut chunks: &[u8]) -> Result<Clip, Flaw> {
     let mut shape = None;
 
     while let Some((header, rest)) = chunks.split_first_chunk::<8>() {
@@ -244,7 +336,7 @@ fn of_a_wave(mut chunks: &[u8]) -> Result<Clip, Unplayable> {
             b"fmt " => shape = Some(shape_of_a_wave(body)?),
 
             b"data" => {
-                let shape: Shape = shape.ok_or(Unplayable::BrokenWave)?;
+                let shape: Shape = shape.ok_or(Flaw::BrokenWave)?;
                 let samples = body
                     .chunks_exact(shape.width)
                     .take(shape.most_samples())
@@ -266,10 +358,10 @@ fn of_a_wave(mut chunks: &[u8]) -> Result<Clip, Unplayable> {
             .unwrap_or_default();
     }
 
-    Err(Unplayable::BrokenWave)
+    Err(Flaw::BrokenWave)
 }
 
-fn shape_of_a_wave(body: &[u8]) -> Result<Shape, Unplayable> {
+fn shape_of_a_wave(body: &[u8]) -> Result<Shape, Flaw> {
     const PLAIN: u16 = 1;
     const EXTENSIBLE: u16 = 0xfffe;
 
@@ -277,7 +369,7 @@ fn shape_of_a_wave(body: &[u8]) -> Result<Shape, Unplayable> {
         body.get(at..at + 2)
             .and_then(|bytes| bytes.try_into().ok())
             .map(u16::from_le_bytes)
-            .ok_or(Unplayable::BrokenWave)
+            .ok_or(Flaw::BrokenWave)
     };
 
     let kind = match number(0)? {
@@ -289,7 +381,7 @@ fn shape_of_a_wave(body: &[u8]) -> Result<Shape, Unplayable> {
     let bits = number(14)?;
 
     if kind != PLAIN || !matches!(bits, 8 | 16 | 24 | 32) {
-        return Err(Unplayable::UnknownSamples { kind, bits });
+        return Err(Flaw::UnknownSamples { kind, bits });
     }
 
     Shape::of(channels, rate, usize::from(bits / 8))
@@ -308,7 +400,9 @@ pub mod tests {
 
     use vde_status::Clip;
 
-    use super::{LARGEST_FILE, Unplayable, Wanted, decoded, found, rings};
+    use super::{
+        Flaw, Heard, LARGEST_FILE, SOUNDS, Wanted, clip_of, decoded, found, rings, sent_as,
+    };
 
     const PATIENCE: Duration = Duration::from_secs(5);
 
@@ -361,13 +455,32 @@ pub mod tests {
     }
 
     #[test]
+    fn a_sound_that_a_program_sent_sounds_as_it_does_when_it_is_read_here() {
+        let sent = wave(2, 44100, 16, &[1, 0, 0, 1, 9]);
+        let apart = sent_as(&sent).unwrap();
+        let here = decoded(&sent).unwrap();
+
+        assert_eq!(told(&apart), told(&here));
+
+        let held = vde_apart::held(&sent).unwrap();
+        let shut_in = vde_apart::read_shut_in(&SOUNDS, held, &[])
+            .unwrap()
+            .concat();
+        let heard: Result<Heard, Flaw> = postcard::from_bytes(&shut_in).unwrap();
+
+        assert_eq!(told(&clip_of(heard.unwrap()).unwrap()), told(&here));
+        assert!(sent_as(b"ID3 mp3").is_err());
+        assert!(sent_as(&vec![0; LARGEST_FILE + 1]).is_err());
+    }
+
+    #[test]
     fn a_sound_is_cut_after_ten_seconds_and_one_that_is_too_large_is_not_read() {
         let long = decoded(&wave(1, 8000, 8, &vec![128; 100_000])).unwrap();
 
         assert_eq!(long.samples.len(), 80_000);
         assert!(matches!(
             decoded(&vec![0; LARGEST_FILE + 1]),
-            Err(Unplayable::TooLarge)
+            Err(Flaw::TooLarge)
         ));
     }
 
@@ -375,23 +488,23 @@ pub mod tests {
     fn what_is_no_sound_or_an_unknown_one_is_told_of() {
         let whole = wave(1, 8000, 16, &[1, 0]);
 
-        assert!(matches!(decoded(b"ID3 mp3"), Err(Unplayable::UnknownKind)));
+        assert!(matches!(decoded(b"ID3 mp3"), Err(Flaw::UnknownKind)));
         assert!(matches!(
             decoded(b"OggS but no more"),
-            Err(Unplayable::BrokenVorbis(_))
+            Err(Flaw::BrokenVorbis { .. })
         ));
-        assert!(matches!(decoded(&whole[..30]), Err(Unplayable::BrokenWave)));
+        assert!(matches!(decoded(&whole[..30]), Err(Flaw::BrokenWave)));
         assert!(matches!(
             decoded(&wave(6, 8000, 16, &[])),
-            Err(Unplayable::UnknownShape { channels: 6, .. })
+            Err(Flaw::UnknownShape { channels: 6, .. })
         ));
         assert!(matches!(
             decoded(&wave(1, 1, 16, &[])),
-            Err(Unplayable::UnknownShape { rate: 1, .. })
+            Err(Flaw::UnknownShape { rate: 1, .. })
         ));
         assert!(matches!(
             decoded(&wave(1, 8000, 12, &[])),
-            Err(Unplayable::UnknownSamples { bits: 12, .. })
+            Err(Flaw::UnknownSamples { bits: 12, .. })
         ));
 
         for end in 0..whole.len() {

@@ -368,6 +368,10 @@ fn main() -> ExitCode {
         return made;
     }
 
+    if let Some(read) = vde_apart::serves(&[&chime::SOUNDS]) {
+        return read;
+    }
+
     vde_toolkit::config::speak();
     vde_core::outcome("vde-notifications", done())
 }

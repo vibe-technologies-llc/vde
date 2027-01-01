@@ -1,22 +1,41 @@
 use std::{
     env,
     fs::File,
+    io,
+    ops::ControlFlow,
     path::{Path, PathBuf},
+    time::Duration,
 };
 
 use md5::{Digest, Md5};
+use serde::{Deserialize, Serialize};
+use vde_apart::{Reader, Tells};
 use vde_core::address_of;
 use vde_packing::parts_of_a_zip;
 
 pub const MOST_READ_OF_A_DOCUMENT: u64 = 64 << 20;
+pub static DOCUMENTS: Reader = Reader {
+    asked: "--reads-documents",
+    prepares: || {},
+    reads: reads_a_document,
+    patience: Duration::from_secs(20),
+    seconds_of_work: 600,
+    most_told: 2 * MOST_READ_OF_A_DOCUMENT,
+};
 
-#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq, Deserialize, Serialize)]
 pub enum Document {
     Open,
     Word,
     Sheet,
     Slides,
     Book,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+enum Wanted {
+    Words { most: u64 },
+    Picture,
 }
 
 impl Document {
@@ -99,6 +118,29 @@ impl Document {
     }
 
     pub fn text(self, file: File, most: u64) -> Option<String> {
+        let text = self.read_apart(&file, Wanted::Words { most })?;
+
+        String::from_utf8(text).ok()
+    }
+
+    pub fn picture(self, file: File) -> Option<Vec<u8>> {
+        self.read_apart(&file, Wanted::Picture)
+    }
+
+    fn read_apart(self, file: &File, wanted: Wanted) -> Option<Vec<u8>> {
+        let asked = postcard::to_stdvec(&(self, wanted)).ok()?;
+        let mut read = Vec::new();
+
+        vde_apart::read(&DOCUMENTS, file, &asked, &|| false, &mut |part| {
+            read.extend_from_slice(part);
+            ControlFlow::Continue(())
+        })
+        .ok()?;
+
+        Some(read)
+    }
+
+    fn words_in(self, file: File, most: u64) -> Option<String> {
         let parts = parts_of_a_zip(file, |part| self.says_in(part), most)?;
         let mut text = String::new();
 
@@ -110,7 +152,7 @@ impl Document {
         Some(text)
     }
 
-    pub fn picture(self, file: File) -> Option<Vec<u8>> {
+    fn picture_in(self, file: File) -> Option<Vec<u8>> {
         const MOST: u64 = 16 << 20;
 
         parts_of_a_zip(file, |part| self.is_pictured_by(part), MOST)?
@@ -118,6 +160,22 @@ impl Document {
             .next()
             .map(|part| part.bytes)
     }
+}
+
+fn reads_a_document(file: File, said: &[u8], tells: &mut Tells<'_>) -> io::Result<()> {
+    const AT_ONCE: usize = 1 << 20;
+
+    let (document, wanted): (Document, Wanted) =
+        postcard::from_bytes(said).map_err(io::Error::other)?;
+
+    let read = match wanted {
+        Wanted::Words { most } => document.words_in(file, most).map(String::into_bytes),
+        Wanted::Picture => document.picture_in(file),
+    };
+
+    read.ok_or(io::ErrorKind::InvalidData)?
+        .chunks(AT_ONCE)
+        .try_for_each(tells)
 }
 
 fn text_in_xml(xml: &str) -> String {
@@ -292,7 +350,7 @@ mod tests {
 
     use zip::{ZipWriter, write::SimpleFileOptions};
 
-    use super::{Document, pictures_kept_in, text_in_xml};
+    use super::{DOCUMENTS, Document, Wanted, pictures_kept_in, text_in_xml};
     use crate::scratch::Scratch;
 
     #[test]
@@ -338,6 +396,20 @@ mod tests {
         assert_eq!(document.text(opened(), 1000).unwrap().trim(), "Dear Mira");
         assert_eq!(document.picture(opened()).unwrap(), b"a page");
         assert_eq!(Document::called(Path::new("a.txt")), None);
+
+        let shut_in = |wanted| {
+            let asked = postcard::to_stdvec(&(document, wanted)).unwrap();
+
+            vde_apart::read_shut_in(&DOCUMENTS, opened(), &asked)
+                .unwrap()
+                .concat()
+        };
+
+        assert_eq!(
+            shut_in(Wanted::Words { most: 1000 }).trim_ascii(),
+            b"Dear Mira"
+        );
+        assert_eq!(shut_in(Wanted::Picture), b"a page");
     }
 
     #[test]

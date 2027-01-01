@@ -7,8 +7,11 @@ license.workspace = true
 [dependencies]
 lewton.workspace = true
 parking_lot.workspace = true
+postcard.workspace = true
 rustix.workspace = true
+serde.workspace = true
 thiserror.workspace = true
+vde-apart.workspace = true
 vde-core.workspace = true
 vde-kin.workspace = true
 vde-picture.workspace = true

@@ -1,6 +1,8 @@
 use std::{
     fs::{self},
+    io,
     path::{Path, PathBuf},
+    slice,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -9,12 +11,16 @@ use std::{
 };
 
 use vde_core::{Picture, Secret};
-use vde_packing::{Error as PackingError, Kind, Limits, Reading, list_each, read_entries};
+use vde_packing::{Error as PackingError, Listed};
 use vde_programs::{Dress, icon_of};
 use vde_toolkit::Post;
 use vde_work::name_of;
 
-use super::{ArchiveMeta, Icons, PreviewContent, ScanOutcome, SourceProbe, StopOnly, free_space};
+use super::{
+    ArchiveMeta, Icons, PreviewContent, ScanOutcome, SourceProbe,
+    apart::{self, Refusal, Told, What},
+    free_space,
+};
 use crate::{
     app::Message,
     error::Failure,
@@ -48,13 +54,8 @@ pub fn scan_archive(
     thread::spawn(move || {
         let archive_bytes = fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0);
         let free_bytes = free_space(&target_folder);
-        let kind = match Kind::of(&path) {
-            Ok(Some(kind)) => kind,
-
-            Ok(None) => {
-                post.send(Message::ScanFinished(scan_id, ScanOutcome::NotAnArchive));
-                return;
-            }
+        let file = match vde_packing::opened(&path) {
+            Ok(file) => file,
 
             Err(error) => {
                 let failure = Failure::from(error);
@@ -66,74 +67,61 @@ pub fn scan_archive(
                 return;
             }
         };
-
-        post.send(Message::ScanMeta(
-            scan_id,
-            ArchiveMeta {
-                kind,
-                archive_bytes,
-                free_bytes,
-            },
-        ));
-
-        if kind == Kind::Rar {
-            post.send(Message::ScanFinished(scan_id, ScanOutcome::Rar));
-            return;
-        }
-
-        let watcher = StopOnly(Arc::clone(&stop));
-        let reading = Reading {
-            owner: None,
-            password: password.as_ref(),
-            limits: Limits::default(),
-            watching: &watcher,
-        };
-        let mut batch = Vec::with_capacity(FIRST_BATCH);
-        let mut first_sent = false;
         let mut photo_candidates: Vec<PathBuf> = Vec::new();
         let mut any_locked = false;
+        let mut refused = None;
 
-        let result = list_each(&path, &reading, &mut |entry| {
-            if stop.load(Ordering::Relaxed) {
-                return false;
-            }
+        let read = apart::asks(
+            &file,
+            &path,
+            password.as_ref(),
+            What::List,
+            &stop,
+            &mut |told| match told {
+                Told::Kind(kind) => {
+                    post.send(Message::ScanMeta(
+                        scan_id,
+                        ArchiveMeta {
+                            kind,
+                            archive_bytes,
+                            free_bytes,
+                        },
+                    ));
+                }
 
-            if entry.is_locked {
-                any_locked = true;
-            }
+                Told::Listed(entries) => {
+                    let batch: Vec<Listed> = entries.into_iter().map(Listed::from).collect();
 
-            if photo_candidates.len() < 4
-                && entry.sort == vde_packing::Sort::File
-                && !entry.is_locked
-                && is_photo_previewable(&entry.name.to_string_lossy())
-            {
-                photo_candidates.push(entry.name.clone());
-            }
+                    for entry in &batch {
+                        any_locked |= entry.is_locked;
 
-            batch.push(entry);
+                        if photo_candidates.len() < 4
+                            && entry.sort == vde_packing::Sort::File
+                            && !entry.is_locked
+                            && is_photo_previewable(&entry.name.to_string_lossy())
+                        {
+                            photo_candidates.push(entry.name.clone());
+                        }
+                    }
 
-            let limit = if first_sent { NEXT_BATCH } else { FIRST_BATCH };
+                    post.send(Message::ScanBatch(scan_id, batch));
+                }
 
-            if batch.len() >= limit {
-                first_sent = true;
-                post.send(Message::ScanBatch(scan_id, std::mem::take(&mut batch)));
-            }
-
-            true
-        });
-
-        if !batch.is_empty() && !stop.load(Ordering::Relaxed) {
-            post.send(Message::ScanBatch(scan_id, batch));
-        }
+                Told::Refused(refusal) => refused = Some(refusal),
+                Told::Held(..) => {}
+            },
+        );
 
         if stop.load(Ordering::Relaxed) {
             return;
         }
 
-        let outcome = match result {
-            Ok(()) => {
+        let outcome = match (refused, read) {
+            (Some(refusal), _) => outcome_of(refusal, &path),
+
+            (None, Ok(())) => {
                 let thumbs = if !photo_candidates.is_empty() && !any_locked {
-                    load_card_thumbs(&path, &photo_candidates, &reading)
+                    load_card_thumbs(&path, &photo_candidates, password.as_ref(), &stop)
                 } else {
                     Vec::new()
                 };
@@ -141,23 +129,19 @@ pub fn scan_archive(
                 ScanOutcome::Done { thumbs }
             }
 
-            Err(PackingError::NeedsPassword { .. }) => ScanOutcome::LockedNamesHidden,
-            Err(PackingError::WrongPassword { .. }) => ScanOutcome::WrongPassword,
-            Err(PackingError::Rar { .. }) => ScanOutcome::Rar,
+            (None, Err(vde_apart::Error::CalledOff)) => return,
 
-            Err(PackingError::NotAnArchive { .. } | PackingError::HoldsFiles { .. }) => {
-                ScanOutcome::NotAnArchive
-            }
-
-            Err(PackingError::UnsafeName { .. }) => ScanOutcome::UnsafeNames,
-            Err(PackingError::UnknownMethod { .. }) => ScanOutcome::UnknownMethod,
-            Err(
-                PackingError::Damaged { .. }
-                | PackingError::DamagedZip { .. }
-                | PackingError::DamagedSevenZip { .. },
+            (
+                None,
+                Err(
+                    vde_apart::Error::Broke { .. }
+                    | vde_apart::Error::Silent
+                    | vde_apart::Error::TooMuch { .. }
+                    | vde_apart::Error::NotRead,
+                ),
             ) => ScanOutcome::Damaged,
-            Err(PackingError::Stopped) => return,
-            Err(error) => ScanOutcome::Failed(Arc::new(error.into())),
+
+            (None, Err(error)) => ScanOutcome::Failed(Arc::new(error.into())),
         };
 
         post.send(Message::ScanFinished(scan_id, outcome));
@@ -174,18 +158,18 @@ pub fn load_preview(
 ) {
     thread::spawn(move || {
         let name = entry.to_string_lossy().into_owned();
-        let watching = StopOnly(Arc::clone(&stop));
-        let reading = Reading {
-            owner: None,
-            password: password.as_ref(),
-            limits: Limits::default(),
-            watching: &watching,
-        };
         let bytes_of = |most| {
-            read_entries(&archive, &|path| path == entry, &reading, most, most)
-                .ok()
-                .and_then(|items| items.into_iter().next())
-                .map(|(_, bytes)| bytes)
+            apart::entries(
+                &archive,
+                slice::from_ref(&entry),
+                password.as_ref(),
+                &stop,
+                most,
+                most,
+            )
+            .into_iter()
+            .next()
+            .map(|(_, bytes)| bytes)
         };
 
         let content = if is_photo_previewable(&name) {
@@ -319,24 +303,44 @@ pub fn load_icons(dress: Dress, post: Post<Message>) {
 pub(super) fn load_card_thumbs(
     path: &Path,
     candidates: &[PathBuf],
-    reading: &Reading,
+    password: Option<&Secret>,
+    stop: &AtomicBool,
 ) -> Vec<(PathBuf, Picture)> {
-    let Ok(items) = read_entries(
+    apart::entries(
         path,
-        &|entry| candidates.iter().any(|candidate| candidate == entry),
-        reading,
+        candidates,
+        password,
+        stop,
         THUMB_MAX_FILE,
         THUMB_MAX_TOTAL,
-    ) else {
-        return Vec::new();
-    };
+    )
+    .into_iter()
+    .filter_map(|(entry_path, bytes)| {
+        let small = vde_picture::made_small(&bytes, THUMB_SIDE).ok()?;
 
-    items
-        .into_iter()
-        .filter_map(|(entry_path, bytes)| {
-            let small = vde_picture::made_small(&bytes, THUMB_SIDE).ok()?;
+        Some((entry_path, Picture::from(small.pixels)))
+    })
+    .collect()
+}
 
-            Some((entry_path, Picture::from(small.pixels)))
-        })
-        .collect()
+fn outcome_of(refusal: Refusal, path: &Path) -> ScanOutcome {
+    let path = path.to_path_buf();
+    let failed = |error: PackingError| ScanOutcome::Failed(Arc::new(error.into()));
+
+    match refusal {
+        Refusal::LockedNames => ScanOutcome::LockedNamesHidden,
+        Refusal::WrongPassword => ScanOutcome::WrongPassword,
+        Refusal::Damaged => ScanOutcome::Damaged,
+        Refusal::UnsafeNames => ScanOutcome::UnsafeNames,
+        Refusal::Rar => ScanOutcome::Rar,
+        Refusal::NotAnArchive => ScanOutcome::NotAnArchive,
+        Refusal::UnknownMethod => ScanOutcome::UnknownMethod,
+        Refusal::TooMany { most } => failed(PackingError::TooMany { path, most }),
+        Refusal::TooMuchMemory => failed(PackingError::TooMuchMemory { path }),
+
+        Refusal::Unreadable { errno } => failed(PackingError::Read {
+            path,
+            source: io::Error::from_raw_os_error(errno),
+        }),
+    }
 }

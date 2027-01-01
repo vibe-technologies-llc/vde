@@ -2911,10 +2911,12 @@ version = "0.1.0"
 dependencies = [
  "jiff",
  "parking_lot 0.13.0",
+ "postcard",
  "rustix",
  "serde",
  "thiserror 2.0.28",
  "toml",
+ "vde-apart",
  "vde-core",
  "vde-packing",
  "vde-picture",
@@ -2924,6 +2926,7 @@ dependencies = [
  "vde-words",
  "vde-words-build",
  "vde-work",
+ "zeroize",
 ]
 
 [[package]]
@@ -3247,8 +3250,11 @@ version = "0.1.0"
 dependencies = [
  "jiff",
  "parking_lot 0.13.0",
+ "postcard",
  "rustix",
+ "serde",
  "thiserror 2.0.28",
+ "vde-apart",
  "vde-core",
  "vde-dates",
  "vde-picture",
@@ -3440,8 +3446,11 @@ dependencies = [
  "futures-core",
  "lewton",
  "parking_lot 0.13.0",
+ "postcard",
  "rustix",
+ "serde",
  "thiserror 2.0.28",
+ "vde-apart",
  "vde-core",
  "vde-kin",
  "vde-picture",
@@ -4057,6 +4066,7 @@ dependencies = [
  "sha2",
  "thiserror 2.0.28",
  "unicode-normalization",
+ "vde-apart",
  "vde-config",
  "vde-core",
  "vde-load",

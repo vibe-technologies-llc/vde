@@ -26,6 +26,8 @@ pub enum Failure {
     Bin(Trouble),
     #[error("{}", words::status_edit_failed())]
     NoFolderAbove { archive: PathBuf },
+    #[error(transparent)]
+    NotReadApart(#[from] vde_apart::Error),
 }
 
 impl Failure {

@@ -57,8 +57,8 @@ the settings say so. For one in a sandbox it is a wall.
 - [S] The keyring: a program that nobody was asked about yet reads the names and attributes of all entries, as `libsecret` loads them before it asks to
   unlock. One that is refused still learns that an entry is there while all is locked, and from the answer when it keeps one of the same attributes.
 - [M] The keyring reviewed for its security by somebody who did not write it, before anyone relies on it: the file, the keys, who is let in and what is asked.
-- [M] What is still decoded in the program itself given to `vde_picture::outside` too: icons, the picture that `vde-shot` opens to mark, the faces that the panel
-  and the settings show, the pictures of a question for a permission, and songs, sounds and archives, which are read by other decoders.
+- [M] Unpacking, changing and testing an archive, and pouring a packed image onto a drive, read it in the program that writes: the reading done by a process
+  that may write below the goal alone, or hand what it read to one that does.
 - [S] What the parts of the shell, the greeter and the services are started with is cut to what each needs, in their systemd units.
 
 ## 3. A window
