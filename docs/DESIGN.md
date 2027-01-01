@@ -173,7 +173,8 @@ thin rails, and lie flat.
 - **A drop-down** is for one choice among a few names. Fonts are shown in themselves, colours as dots, places as small pictures.
 - **A row of names to choose several from** (`Setting::Several`) goes below its name where there is no room beside it, and breaks into even lines where one is
   too short, so no name is cut.
-- **A dialog** asks one question. What can be undone is done without asking, with a way to undo it.
+- **A dialog** asks one question. What can be undone is done without asking, with a way to undo it. It opens in the middle of its window and is
+  moved aside by its bar, or with Alt and the arrows, without leaving the window.
 - **Settings** of a program are a page of its own (`OwnSettings`), which follows the system until something in it is changed. A changed row has an arrow back.
 - **Panes** (`Element::halves`) part what is left by a thin line that is dragged, side by side or one above the other. With the keys the line shows a
   grip: the arrows move it, Home and End take it as far as it goes, and Enter gives it back its usual place, as a double click does.

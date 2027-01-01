@@ -35,6 +35,7 @@ impl<A: App> Face<A> {
         let event = &*event.on_the_main_keys();
 
         if self.type_over(event, now)
+            || self.moves_the_dialog(event)
             || self.tell_the_app_of_a_key(event, now)
             || self.is_a_shortcut(event, now)
             || self.zooms_by_a_key(event, now)

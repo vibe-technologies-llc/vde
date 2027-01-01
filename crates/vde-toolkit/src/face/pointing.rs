@@ -865,6 +865,11 @@ impl<A: App> Face<A> {
             Holding::Band(band) => self.stretch(band, (x, y), now),
             Holding::Widen { .. } => self.widen((x, y)),
             Holding::Stretched(_) => self.stretch_the_leaf((x, y)),
+
+            Holding::Dialog { from, began } => {
+                self.move_the_dialog_to((began.0 + x - from.0, began.1 + y - from.1));
+            }
+
             Holding::Bar { of, aside } => self.scroll_by_the_bar(of, (x, y), aside),
             Holding::Item { list, from, .. } => self.carry_what_is_chosen(list, from, (x, y)),
             Holding::Shuffled { .. } => self.shuffle((x, y), now),
@@ -1591,6 +1596,10 @@ impl<A: App> Face<A> {
             return;
         }
 
+        if button == PointerButton::Left && self.take_the_dialog_by_its_bar((x, y), is_again) {
+            return;
+        }
+
         if button == PointerButton::Left
             && let Some(target) = self.page.at(x, y)
             && let Deed::Widen(widening) = &target.deed
@@ -2201,6 +2210,10 @@ impl<A: App> Face<A> {
 
             PointerShape::named(name).unwrap_or(PointerShape::Arrow)
         };
+
+        if matches!(self.holding, Some(Holding::Dialog { .. })) {
+            return PointerShape::Arrow;
+        }
 
         if let Some(Holding::Widen { is_stacked, .. }) = self.holding {
             return widens(is_stacked);

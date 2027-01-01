@@ -116,6 +116,10 @@ enum Holding {
         wide: f32,
     },
     Stretched(Stretching),
+    Dialog {
+        from: (f32, f32),
+        began: (f32, f32),
+    },
     Bar {
         of: BarOf,
         aside: f32,
@@ -227,6 +231,7 @@ pub struct Face<A: App> {
     about: Option<Shown>,
     title_buttons: Vec<TitleButton<A::Message>>,
     dialog_card: Option<Rect>,
+    dialog_moved: (f32, f32),
     scrolled_behind: f32,
     pub(crate) page: Page<A::Message>,
     easels: Vec<(u64, Easel)>,
@@ -365,6 +370,7 @@ impl<A: App> Face<A> {
             about: None,
             title_buttons: app.title_buttons(),
             dialog_card: None,
+            dialog_moved: (0.0, 0.0),
             scrolled_behind: 0.0,
             wear: worn_at(app.place(), app.theme(settled.theme_in(app.appearance()))),
             app,

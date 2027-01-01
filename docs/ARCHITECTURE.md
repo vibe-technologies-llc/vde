@@ -1592,7 +1592,8 @@ Its look is vibeterm's, and its parts can be taken one by one.
 - **Settings are a `Book`** for a program that wants no page of its own: sections and fields as data. The page, its search and
   its keyboard come from `Panel`.
 - **A dialog is drawn in its window**, not as a surface of its own: `App::dialog` says what it shows, and it has a bar, holds
-  the keys and the pointer, and lets menus, popups and questions rise above it. Whatever is behind it hears nothing.
+  the keys and the pointer, and lets menus, popups and questions rise above it. Whatever is behind it hears nothing. Where it was moved to is kept by the
+  toolkit and not told to the program, and is forgotten with the dialog.
 - **Tabs of programs fold** (`chrome/folded.rs` of `vde-widgets`). Where each one goes is laid out at once and clicks are read against that; `Mover` lets
   the edges follow, and `Moving::Unfolding` is a ground as wide as its tab is by now. What has to be known from one layout to the next, how
   far the bar is scrolled and which widths are kept after a close, is in `Folds`. `App::sign_of_tab` gives the picture of a file or folder.

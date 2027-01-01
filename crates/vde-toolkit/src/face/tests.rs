@@ -35,6 +35,7 @@ use crate::{
     touch::{Finger, Touch},
 };
 
+mod dialogs;
 mod months;
 mod pads;
 mod panes;

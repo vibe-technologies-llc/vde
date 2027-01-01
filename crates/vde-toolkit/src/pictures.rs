@@ -1,3 +1,4 @@
+mod dialogs;
 mod mixers;
 mod months;
 mod panes;
@@ -21,7 +22,11 @@ use vde_wayland::{Pointed, PointerButton};
 use vde_words::Language;
 
 use crate::{
-    app::App, desk::Desk, element::Element, glazing::glazed, mirror::is_leftward_now,
+    app::App,
+    desk::Desk,
+    element::{Dialog, Element},
+    glazing::glazed,
+    mirror::is_leftward_now,
     offscreen::Offscreen,
 };
 
@@ -64,6 +69,7 @@ pub const LOOKS: [Look; 4] = [
 
 pub struct Shown {
     pub view: Rc<dyn Fn() -> Element<()>>,
+    pub asks: Option<Rc<dyn Fn() -> Dialog<()>>>,
 }
 
 pub struct Camera {
@@ -81,6 +87,10 @@ impl App for Shown {
         (self.view)()
     }
 
+    fn dialog(&self) -> Option<Dialog<()>> {
+        self.asks.as_ref().map(|asks| asks())
+    }
+
     fn update(&mut self, (): (), _: &mut Desk<()>) {}
 }
 
@@ -96,8 +106,22 @@ impl Camera {
     pub fn window(
         &self,
         look: Look,
-        (width, height): (u32, u32),
+        size: (u32, u32),
         view: impl Fn() -> Element<()> + 'static,
+    ) -> Offscreen<Shown> {
+        let shown = Shown {
+            view: Rc::new(view),
+            asks: None,
+        };
+
+        self.window_of(look, size, shown)
+    }
+
+    pub fn window_of(
+        &self,
+        look: Look,
+        (width, height): (u32, u32),
+        shown: Shown,
     ) -> Offscreen<Shown> {
         let mut settings = Settings {
             appearance: look.appearance,
@@ -108,9 +132,6 @@ impl Camera {
         settings.text.size = look.text;
         vde_words::settle(settings.language);
 
-        let shown = Shown {
-            view: Rc::new(view),
-        };
         let measure = Offscreen::<Shown>::measure_of(&self.renderer, &settings);
 
         let mut window = Offscreen::of(shown, &settings, measure);

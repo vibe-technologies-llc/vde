@@ -98,7 +98,6 @@ the settings say so. For one in a sandbox it is a wall.
 - [S] Pictures and links dragged out of a browser, which names no file, kept by Files where they are dropped.
 - [S] `vde-toolkit`: a tab pulled off its window by a finger, which stays where it was now, as a finger cannot start that drag.
 - [S] Tabs dragged out of Files, the editor, Firefox and Chromium tried in a real session, on a scaled screen and on two screens.
-- [M] `vde-toolkit`: trees, dates, colours, boxes to tick, a spinner and panes with a line to drag, as elements of their own.
 
 ## 4. Nothing brings it down
 
@@ -285,8 +284,8 @@ the settings say so. For one in a sandbox it is a wall.
 - [S] Screen readers: `org.freedesktop.a11y.PointerLocator` is not offered, so Orca does not read what the pointer is on.
 - [S] Screen readers: text by the rows it is wrapped into and the place of each letter. A line is a line as written, and every letter lies
   where its whole field does.
-- [S] Screen readers: what only a pointer does: arranging screens, choosing the area of a picture of the screen, drawing on a picture and
-  dragging files.
+- [S] Screen readers: what only a pointer does: arranging screens, choosing the area of a picture of the screen, drawing on a picture,
+  widening the columns of a table and dragging files.
 - [S] Screen readers: settings shown from a `Book` tell only what is chosen in them, not the page.
 - [S] `vde-files`: what is written in PDF documents found by the search, which reads plain text, office documents and e-books.
 - [S] `vde-work`: archives an administrator unpacks are read by a process without root, and what an administrator puts into a folder of another
@@ -331,4 +330,5 @@ the settings say so. For one in a sandbox it is a wall.
 - [S] `vde-calculator`: amounts of money turned into other currencies, once rates can be had without asking the network.
 - [S] `vde-calculator` kept on top of other windows by Ctrl+T, which needs a way for a program to ask that for a window of its own.
 - [S] `vde-files`: Properties told of the version of programs that RPM or Snap installed, and of what an AppImage says inside itself.
-- [M] `vde-toolkit`: a dialog that is moved by its bar, or is a window of its own that stays while the window behind it is used.
+- [M] `vde-toolkit`: a dialog that is a window of its own and stays while the window behind it is used, which needs a second surface drawn from
+  one program's state.

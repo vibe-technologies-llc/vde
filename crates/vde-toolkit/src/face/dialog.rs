@@ -1,8 +1,9 @@
 use std::time::Instant;
 
-use vde_widgets::{Entrance, Glider, Ink, Menu, Rect, Sketch, mixed, named};
+use vde_core::{Key, KeyEvent, Modifiers};
+use vde_widgets::{Coming, Entrance, Glider, Ink, Menu, Rect, Sketch, mixed, named};
 
-use super::{Face, Over, all_by_the_app};
+use super::{Face, Holding, Over, all_by_the_app};
 use crate::{
     app::App,
     element::{Dialog, Element, Offers},
@@ -62,6 +63,10 @@ impl<A: App> Face<A> {
         });
         let dialog = about.or_else(|| self.app.dialog().map(Front::from));
 
+        if self.dialog_title() != dialog.as_ref().map(|dialog| dialog.title.as_str()) {
+            self.dialog_moved = (0.0, 0.0);
+        }
+
         match (self.dialog.is_some(), dialog.is_some()) {
             (false, true) => {
                 self.scrolled_behind = std::mem::take(&mut self.scrolled);
@@ -110,9 +115,15 @@ impl<A: App> Face<A> {
             .min(room.height)
             .max(1.0);
         let centred = body.centered(wide, tall);
+        let (moved_across, moved_down) = kept_inside(
+            (on.of(self.dialog_moved.0), on.of(self.dialog_moved.1)),
+            centred,
+            body,
+        );
+
         let card = Rect {
-            x: centred.x.round(),
-            y: centred.y.round(),
+            x: centred.x.round() + moved_across,
+            y: centred.y.round() + moved_down,
             ..centred
         };
         let bar = Rect {
@@ -129,7 +140,11 @@ impl<A: App> Face<A> {
         let is_covered = self.over.is_some();
 
         on.faded(body, wear.floor, DIM, 0.0);
-        on.enter(Entrance::Of(named("dialog")), (0.0, 8.0));
+        on.come(Coming {
+            is_held: matches!(self.holding, Some(Holding::Dialog { .. })),
+            ..Coming::from(Entrance::Of(named("dialog")), (0.0, on.of(8.0)))
+                .at((moved_across, moved_down))
+        });
         on.card(card, wear.ground, round);
 
         let outer = on.clip_within(bar);
@@ -246,6 +261,90 @@ impl<A: App> Face<A> {
         (page, card)
     }
 
+    pub(super) fn take_the_dialog_by_its_bar(
+        &mut self,
+        (x, y): (f32, f32),
+        is_again: bool,
+    ) -> bool {
+        let Some(card) = self.dialog_card.filter(|_| self.dialog.is_some()) else {
+            return false;
+        };
+        let bar = Rect {
+            height: self.measure_for_the_page().of(BAR),
+            ..card
+        };
+        let is_on_the_closer = self
+            .page
+            .at(x, y)
+            .is_some_and(|target| target.who == who_closes_the_dialog());
+
+        if self.has_a_leaf() || !bar.holds(x, y) || is_on_the_closer {
+            return false;
+        }
+
+        if is_again {
+            self.dialog_moved = (0.0, 0.0);
+        } else {
+            self.holding = Some(Holding::Dialog {
+                from: (x, y),
+                began: self.dialog_offset(),
+            });
+        }
+
+        true
+    }
+
+    pub(super) fn move_the_dialog_to(&mut self, wanted: (f32, f32)) {
+        let Some(card) = self.dialog_card else {
+            return;
+        };
+        let body = self.room.body;
+
+        let centred = body.centered(card.width, card.height);
+        let scale = self.measure_for_the_page().scale;
+        let (across, down) = kept_inside(wanted, centred, body);
+
+        self.dialog_moved = (across / scale, down / scale);
+        self.is_stale = true;
+    }
+
+    fn dialog_offset(&self) -> (f32, f32) {
+        let measure = self.measure_for_the_page();
+
+        (
+            measure.of(self.dialog_moved.0),
+            measure.of(self.dialog_moved.1),
+        )
+    }
+
+    pub(super) fn moves_the_dialog(&mut self, event: &KeyEvent) -> bool {
+        const STEP: f32 = 32.0;
+
+        let is_for_the_dialog = self.dialog.is_some()
+            && self.over.is_none()
+            && !self.is_writing()
+            && event.modifiers.without_locks() == Modifiers::ALT;
+
+        if !is_for_the_dialog {
+            return false;
+        }
+
+        let step = self.measure_for_the_page().of(STEP);
+        let (across, down) = self.dialog_offset();
+
+        let wanted = match event.key {
+            Key::Left => (across - step, down),
+            Key::Right => (across + step, down),
+            Key::Up => (across, down - step),
+            Key::Down => (across, down + step),
+            Key::Home => (0.0, 0.0),
+            _ => return false,
+        };
+
+        self.move_the_dialog_to(wanted);
+        true
+    }
+
     pub(super) fn open_the_list(&mut self, who: u64, offers: &Offers<A::Message>) {
         let Some(rect) = self.page.of(who).map(|target| target.rect) else {
             return;
@@ -328,4 +427,14 @@ impl<A: App> Face<A> {
 
 pub(super) fn who_closes_the_dialog() -> u64 {
     named("close the dialog")
+}
+
+fn kept_inside((across, down): (f32, f32), centred: Rect, body: Rect) -> (f32, f32) {
+    let most_across = ((body.width - centred.width) / 2.0).floor().max(0.0);
+    let most_down = ((body.height - centred.height) / 2.0).floor().max(0.0);
+
+    (
+        across.round().clamp(-most_across, most_across),
+        down.round().clamp(-most_down, most_down),
+    )
 }
