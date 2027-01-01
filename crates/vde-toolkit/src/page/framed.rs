@@ -415,11 +415,20 @@ impl<M: Clone> Pen<'_, '_, M> {
 
             let rest = if spot.is_chosen { chosen } else { self.behind };
 
-            if spot.is_chosen {
-                self.on.fill(whole, chosen, radius);
-            }
+            let behind = if spot.is_chosen && self.has_one_mark() {
+                let ground = self.behind;
 
-            let behind = self.light(who, whole, (rest, rest), radius, can_be_pressed);
+                self.lay_the_mark(named(&spot.text), (whole, chosen, radius), |pen| {
+                    pen.light(who, whole, (ground, ground), radius, can_be_pressed);
+                });
+                chosen
+            } else {
+                if spot.is_chosen {
+                    self.on.fill(whole, chosen, radius);
+                }
+
+                self.light(who, whole, (rest, rest), radius, can_be_pressed)
+            };
 
             let aside = self.on.of(ASIDE);
             let side = self.on.of(SIGN);

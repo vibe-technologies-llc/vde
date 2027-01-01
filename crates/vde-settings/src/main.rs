@@ -70,7 +70,7 @@ use crate::{
         permitting::{self, Permitting},
         picker, pointing,
         region::{self, Regions, Written},
-        screens::{Known, Screens},
+        screens::{self, Known, Screens},
         security_keys, sheet_of,
         shortcuts::{self, Shortcuts, Struck, Wanted},
         sound::{Level, Levels, Side, to_measure},
@@ -657,7 +657,7 @@ impl SettingsApp {
         Element::stacked(vec![
             search,
             Element::gap(BELOW_THE_SEARCH),
-            Element::scrolled("pages", Element::column(parts)),
+            Element::with_one_mark("pages", Element::scrolled("pages", Element::column(parts))),
         ])
     }
 
@@ -677,29 +677,52 @@ impl SettingsApp {
         };
         let marked = self.marked.as_deref().and_then(|id| id.split_once('\t'));
 
-        let groups = sheet
+        let mut groups: Vec<Element<Message>> = sheet
             .groups
             .into_iter()
             .map(|group| match marked {
                 Some((of, name)) if of == group.name => group.with_one_marked(name),
                 _ => group,
             })
-            .map(Group::view);
+            .map(Group::view)
+            .collect();
 
-        if let Some(key) = depth_of(self.page, self) {
+        if let Some(turned) =
+            screens::turned_by_the_tabs(self).filter(|_| self.page == Page::Screens)
+        {
+            let screens::Turned {
+                groups: of_the_screen,
+                place,
+                name,
+            } = turned;
+            let first = of_the_screen.start;
+            let of_the_screen = groups.drain(of_the_screen).collect();
+
+            groups.insert(
+                first,
+                Element::tab_of("screens", (place, name), Element::column(of_the_screen)),
+            );
+        }
+
+        if depth_of(self.page, self).is_some() {
             let head = head_of(self.page, self);
-            let parts = vec![head, Element::column(groups.collect())];
+            let parts = vec![head, Element::column(groups)];
 
-            return Element::turning(key, Element::stacked(parts));
+            return Element::stacked(parts);
         }
 
         let mut parts = vec![large(self.page.name()).spoken(self.page.name())];
 
         if is_in_parts {
-            let shown = Element::column(groups.collect());
+            let shown = Element::column(groups);
+            let place = Part::ALL.iter().position(|part| *part == self.part);
 
             parts.push(appearance::parts(self.part));
-            parts.push(Element::turning(self.part.key(), shown));
+            parts.push(Element::tab_of(
+                "parts of appearance",
+                (place.unwrap_or_default(), self.part.key()),
+                shown,
+            ));
         } else {
             parts.push(Element::prose(self.page.about(), Tone::Faint));
             parts.extend(groups);
@@ -1005,8 +1028,14 @@ impl App for SettingsApp {
     fn view(&self) -> Element<Message> {
         const ROOM: (f32, f32) = (36.0, 24.0);
 
-        let inner = Element::turning(self.page.id(), self.body());
+        let place = Page::all().position(|page| page == self.page);
         let deeper = depth_of(self.page, self).unwrap_or_default();
+        let shown = Element::scrolled(
+            format!("{}{deeper}", self.page.name()),
+            Element::around(ROOM.0, ROOM.1, Element::page(self.body())),
+        );
+
+        let shown = Element::tab_of("deeper", (usize::from(!deeper.is_empty()), deeper), shown);
 
         Element::framed(Frame {
             aside: Some(Aside {
@@ -1015,10 +1044,7 @@ impl App for SettingsApp {
                 resized: Rc::new(Message::Widen),
             }),
             head: None,
-            body: Element::scrolled(
-                format!("{}{deeper}", self.page.name()),
-                Element::around(ROOM.0, ROOM.1, Element::page(inner)),
-            ),
+            body: Element::entry_of("pages", (place.unwrap_or_default(), self.page.id()), shown),
             foot: window_rules::foot(self).filter(|_| self.page == Page::WindowRules),
         })
     }

@@ -431,8 +431,8 @@ impl Asking {
 
         let answers = if touched.is_some() {
             vec![
-                Answer::quiet(words::use_password(), Message::PreferTyping),
                 denies,
+                Answer::quiet(words::use_password(), Message::PreferTyping),
             ]
         } else {
             vec![

@@ -87,11 +87,20 @@ impl<M: Clone> Pen<'_, '_, M> {
 
         let ink = if can_be_pressed { ink } else { wear.dim };
 
-        if rest != self.behind {
-            self.on.fill(rect, rest, radius);
-        }
+        let behind = if button.is_chosen && self.has_one_mark() {
+            let ground = self.behind;
 
-        let behind = self.light(who, rect, (rest, over), radius, can_be_pressed);
+            self.lay_the_mark(named(&button.text), (rect, rest, radius), |pen| {
+                pen.light(who, rect, (ground, wear.lifted), radius, can_be_pressed);
+            });
+            rest
+        } else {
+            if rest != self.behind {
+                self.on.fill(rect, rest, radius);
+            }
+
+            self.light(who, rect, (rest, over), radius, can_be_pressed)
+        };
 
         if let Some(colour) = button.swatch {
             let side = self.on.of(SIGN).round();

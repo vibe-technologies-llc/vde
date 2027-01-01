@@ -351,22 +351,21 @@ impl Choosing {
         const WIDE: f32 = 760.0;
         const USUAL: f32 = 570.0;
 
-        let all = match (self.shown, &self.region) {
-            _ if self.asked.all.is_empty() => {
-                Element::toned(words::nothing_to_share(), Tone::Faint)
-            }
-
-            (Tab::Region, Some(region)) => {
-                Element::turning("a region", spaced(region.view(Message::Region)))
-            }
-
-            (Tab::Of(Seen::Window), _) => {
-                Element::turning("all windows", self.all_of(Seen::Window))
-            }
-
+        let (shown, view) = match (self.shown, &self.region) {
+            (Tab::Region, Some(region)) => (
+                (2, "a region"),
+                spaced(region.view(Message::Region)),
+            ),
+            (Tab::Of(Seen::Window), _) => ((1, "all windows"), self.all_of(Seen::Window)),
             (Tab::Of(Seen::Screen) | Tab::Region, _) => {
-                Element::turning("all screens", self.all_of(Seen::Screen))
+                ((0, "all screens"), self.all_of(Seen::Screen))
             }
+        };
+
+        let all = if self.asked.all.is_empty() {
+            Element::toned(words::nothing_to_share(), Tone::Faint)
+        } else {
+            Element::tab_of("what can be shared", shown, view)
         };
         let head = Element::asked(
             emblem_of(self.signs.get(&self.asked.program).cloned(), Icon::Screen),

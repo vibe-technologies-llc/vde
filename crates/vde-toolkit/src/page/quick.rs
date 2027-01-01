@@ -7,8 +7,8 @@ use vde_widgets::{
 use vde_words::{common, numbers};
 
 use super::{
-    Deed, GIVES_WAY_FOR, OVER_THE_MAIN_ONE, Pen, Turn, heard::name_of_a_sign, line_height, named,
-    tall, wide,
+    Deed, GIVES_WAY_FOR, OVER_THE_MAIN_ONE, Pen, heard::name_of_a_sign, line_height, named, tall,
+    wide,
 };
 use crate::{
     element::{Element, Tone},
@@ -84,9 +84,13 @@ impl<M: Clone> Pen<'_, '_, M> {
                 } else {
                     rect.shared_with(&self.view)
                 };
-                let side = self.side_it_comes_from(who, *place);
+                let side = self.side_it_comes_from(who, (*place, named(name)));
 
-                let aside = if is_pushed { side * within.width } else { 0.0 };
+                let aside = if is_pushed {
+                    side.share() * within.width
+                } else {
+                    0.0
+                };
                 let outer = self.on.clip_within(within);
 
                 self.on.come(Coming {
@@ -113,24 +117,6 @@ impl<M: Clone> Pen<'_, '_, M> {
             Quick::Password(password) => self.draw_a_password(password, rect, who),
             Quick::Unlock(unlock) => self.draw_an_unlock(unlock, rect, who),
         }
-    }
-
-    fn side_it_comes_from(&mut self, who: u64, place: usize) -> f32 {
-        let turned = match self.look.turned.get(&who) {
-            Some(before) if before.place != place => Turn {
-                place,
-                is_back: place < before.place,
-            },
-            Some(before) => *before,
-            None => Turn {
-                place,
-                is_back: false,
-            },
-        };
-
-        self.turned.insert(who, turned);
-
-        if turned.is_back { -1.0 } else { 1.0 }
     }
 
     fn draw_the_pairs(&mut self, all: &[Element<M>], rect: Rect, who: u64) {

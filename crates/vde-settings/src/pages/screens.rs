@@ -1,5 +1,6 @@
 use std::{
-    cell::RefCell, collections::BTreeMap, fs, path::PathBuf, rc::Rc, thread, time::Duration,
+    cell::RefCell, collections::BTreeMap, fs, ops::Range, path::PathBuf, rc::Rc, thread,
+    time::Duration,
 };
 
 use vde_config::{
@@ -51,6 +52,12 @@ pub struct Screens {
 }
 
 #[derive(Clone, Debug)]
+pub struct Turned {
+    pub groups: Range<usize>,
+    pub place: usize,
+    pub name: String,
+}
+
 struct Map {
     screens: Vec<(Area, String, String, bool)>,
     picked: Option<usize>,
@@ -824,6 +831,21 @@ pub fn fill(sheet: &mut Sheet, app: &SettingsApp) {
     );
 
     sheet.group("", vec![of_x11]);
+}
+
+pub fn turned_by_the_tabs(app: &SettingsApp) -> Option<Turned> {
+    const THE_MAP_AND_THE_TABS: usize = 2;
+    const OF_ONE_SCREEN: usize = 2;
+
+    let screens = &app.screens;
+    let place = screens.picked().filter(|_| screens.here.len() > 1)?;
+
+    screens.map(&app.settings)?;
+    Some(Turned {
+        groups: THE_MAP_AND_THE_TABS..THE_MAP_AND_THE_TABS + OF_ONE_SCREEN,
+        place,
+        name: screens.here[place].name().to_owned(),
+    })
 }
 
 fn of_the_screens(sheet: &mut Sheet, app: &SettingsApp) {

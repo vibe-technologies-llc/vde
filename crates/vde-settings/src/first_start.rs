@@ -619,8 +619,9 @@ impl App for Welcome {
             ..Area::of(format!("body:{:?}", self.step), self.body())
         });
 
-        let page = Element::turning(
-            format!("page:{:?}", self.step),
+        let page = Element::tab_of(
+            "steps",
+            (self.step as usize, format!("{:?}", self.step)),
             Element::column(vec![Element::around(BESIDE_A_ROW, 8.0, head), body]),
         );
         let card = Element::card(Element::column(vec![page, self.foot()]));

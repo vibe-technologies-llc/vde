@@ -5,7 +5,6 @@ use vde_toolkit::{
 };
 use vde_words::{common, sized};
 
-use super::title;
 use crate::{
     app::{Disks, Message, Page},
     bench::Errand,
@@ -31,7 +30,7 @@ pub fn view(app: &Disks, disk: &Disk) -> View {
                 words::back(),
                 Some(Message::Goes(Page::Drive)),
             )),
-            Some(fill("title", title(&disk.name))),
+            Some(Element::Spread),
             looks.map(|looks| button(Some(Icon::Restart), words::look_again(), Some(looks))),
         ]
         .into_iter()

@@ -26,6 +26,7 @@ mod prompts;
 mod quick;
 mod sights;
 mod stepped;
+mod strips;
 mod swatches;
 mod table;
 mod ticks;
@@ -160,8 +161,26 @@ pub type Turns = HashMap<u64, Turn>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Turn {
+    pub page: u64,
     pub place: usize,
-    pub is_back: bool,
+    pub side: Side,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Side {
+    Before,
+    There,
+    After,
+}
+
+impl Side {
+    const fn share(self) -> f32 {
+        match self {
+            Self::Before => -1.0,
+            Self::There => 0.0,
+            Self::After => 1.0,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -487,6 +506,8 @@ struct Pen<'a, 'b, M> {
     is_one_with: Option<Rect>,
     main: Option<u64>,
     prompt: Option<Rect>,
+    mark: Option<strips::Mark>,
+    card: Option<Rect>,
 }
 
 pub fn pressed(over: Rgb, wear: &Wear) -> Rgb {
@@ -737,6 +758,8 @@ impl<M: Clone> Page<M> {
             is_one_with: None,
             main: None,
             prompt: None,
+            mark: None,
+            card: None,
         };
 
         pen.draw(root, whole, 0);
@@ -1422,7 +1445,11 @@ impl<M: Clone> Pen<'_, '_, M> {
 
                 self.on.fill(rect, raised, radius);
                 self.on.border(rect, line, radius, thin);
+
+                let outer = self.card.replace(rect.inset(thin));
+
                 self.draw(inner, rect.inset(self.on.of(AROUND)), named((who, "card")));
+                self.card = outer;
                 self.behind = behind;
             }
 
@@ -1685,6 +1712,9 @@ impl<M: Clone> Pen<'_, '_, M> {
                 self.draw(inner, rect, who);
                 self.on.entered();
             }
+
+            Element::Paged(paged) => self.draw_a_page_of_a_strip(paged, rect, who),
+            Element::OneMark(list, inner) => self.draw_with_one_mark(list, inner, rect, who),
 
             Element::AboutBeside(inner) => {
                 let outer = std::mem::replace(&mut self.is_told_beside, true);
@@ -2108,6 +2138,7 @@ impl<M: Clone> Pen<'_, '_, M> {
         let place = self.regions.len() - 1;
         let region = self.region.replace(place);
         let view = std::mem::replace(&mut self.view, rect);
+        let card = self.card.take();
         let outer = self.on.clip_within(rect);
 
         let lies_from = std::mem::replace(&mut self.lies_from, whole.y);
@@ -2121,6 +2152,7 @@ impl<M: Clone> Pen<'_, '_, M> {
         self.on.entered();
         self.lies_from = lies_from;
         self.on.clip_to(outer);
+        self.card = card;
         self.regions[place].bar = Bar::drawn(
             BarOf::Region(place),
             rect,
@@ -3897,7 +3929,7 @@ impl<M: Clone> Pen<'_, '_, M> {
 
 pub fn around_of<M>(root: &Element<M>, around: (f32, f32)) -> (f32, f32) {
     if matches!(
-        root,
+        root.within_its_strip(),
         Element::Framed(_)
             | Element::Previews(_)
             | Element::Parted(_)
@@ -4325,6 +4357,7 @@ fn wide<M>(element: &Element<M>, measure: &Measure) -> f32 {
         | Element::Gliding(_, inner)
         | Element::Bare(inner)
         | Element::Turning(.., inner)
+        | Element::OneMark(_, inner)
         | Element::Stroked(_, inner)
         | Element::Steered(_, inner)
         | Element::Afloat(inner, _)
@@ -4336,6 +4369,7 @@ fn wide<M>(element: &Element<M>, measure: &Measure) -> f32 {
         | Element::Ended(_, inner)
         | Element::Off(inner)
         | Element::Shuffled(.., inner) => wide(inner, measure),
+        Element::Paged(_) => f32::MAX,
 
         Element::Keyed(key, inner) => {
             let inner = wide(inner, measure);
@@ -4559,6 +4593,7 @@ fn tall<M>(element: &Element<M>, width: f32, measure: &Measure) -> f32 {
         | Element::Bare(inner)
         | Element::Ruled(_, inner)
         | Element::Turning(.., inner)
+        | Element::OneMark(_, inner)
         | Element::Stroked(_, inner)
         | Element::Steered(_, inner)
         | Element::Afloat(inner, _)
@@ -4569,6 +4604,7 @@ fn tall<M>(element: &Element<M>, width: f32, measure: &Measure) -> f32 {
         | Element::LookedAt(_, inner)
         | Element::Off(inner)
         | Element::Shuffled(.., inner) => tall(inner, width, measure),
+        Element::Paged(paged) => tall(&paged.inner, width, measure),
 
         Element::Ended(..) => row(forms::FIELD),
         Element::Tiles(..) => row(forms::TILE),
@@ -4955,6 +4991,10 @@ fn tall_unscrolled<M>(element: &Element<M>, width: f32, measure: &Measure) -> Op
 }
 
 pub fn stretches<M>(element: &Element<M>) -> bool {
+    if let Element::Paged(paged) = element {
+        return stretches(&paged.inner) || ends_with_free_room(&paged.inner);
+    }
+
     match element.bare() {
         Element::Scrolled(..)
         | Element::Framed(_)
@@ -4982,6 +5022,10 @@ pub fn stretches<M>(element: &Element<M>) -> bool {
 
         _ => false,
     }
+}
+
+fn ends_with_free_room<M>(element: &Element<M>) -> bool {
+    matches!(element.bare(), Element::Several(_, all) if matches!(all.last(), Some(Element::Spread)))
 }
 
 fn takes_what_is_left<M>(element: &Element<M>) -> bool {

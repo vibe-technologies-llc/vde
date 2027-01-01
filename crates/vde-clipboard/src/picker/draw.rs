@@ -119,6 +119,16 @@ impl Picker {
 
         on.fill(laid.parting, colours.edge, 0.0);
 
+        if let Some(chosen) = now.and_then(|now| laid.tabs.get(now)) {
+            on.gliding(
+                Glider::Of(named("tab of the picker")),
+                Along::Across,
+                *chosen,
+                colours.chosen,
+                radius,
+            );
+        }
+
         for (place, (tab, rect)) in Tab::ALL.into_iter().zip(&laid.tabs).enumerate() {
             let is_now = now == Some(place);
             let is_pointed = self.pointed == Some(Part::Tab(place));
@@ -138,7 +148,7 @@ impl Picker {
                 colours.soft
             };
 
-            if behind != colours.card {
+            if is_pointed && !is_now {
                 on.fill(*rect, behind, radius);
             }
 

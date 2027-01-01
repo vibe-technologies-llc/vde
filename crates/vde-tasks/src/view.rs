@@ -77,7 +77,32 @@ pub fn window(app: &Tasks) -> View {
         }),
     };
 
-    Element::Several(Way::Joined, vec![sidebar::view(app), fill("page", page)])
+    let (place, key, depth) = match &app.page {
+        Page::Machine => (0, "machine".to_owned(), 0),
+
+        Page::Task(key) => {
+            let at = app
+                .in_front()
+                .chain(app.in_the_background())
+                .position(|task| task.key == *key)
+                .unwrap_or_default();
+
+            (1 + at, format!("{key:?}"), 0)
+        }
+
+        Page::Services => (usize::MAX - 1, "services".to_owned(), 0),
+        Page::Log(..) => (usize::MAX - 1, "services".to_owned(), 1),
+        Page::Processes => (usize::MAX, "processes".to_owned(), 0),
+    };
+    let shown = Element::tab_of("deeper", (depth, depth.to_string()), page);
+
+    Element::Several(
+        Way::Joined,
+        vec![
+            sidebar::view(app),
+            fill("page", Element::entry_of("places", (place, key), shown)),
+        ],
+    )
 }
 
 fn scrolled(key: &str, inner: View) -> View {

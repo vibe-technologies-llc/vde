@@ -33,10 +33,12 @@ pub fn window(app: &Camera) -> Element<Message> {
         });
     }
 
-    match &app.looking {
-        Some(looking) => looked(app, looking),
-        None => live(app),
-    }
+    let (depth, shown) = match &app.looking {
+        Some(looking) => ((1, "looked at"), looked(app, looking)),
+        None => ((0, "live"), live(app)),
+    };
+
+    Element::tab_of("deeper", depth, shown)
 }
 
 fn live(app: &Camera) -> Element<Message> {

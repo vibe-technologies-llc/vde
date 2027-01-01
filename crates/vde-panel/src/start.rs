@@ -297,7 +297,10 @@ impl Start {
                 above: 10.0,
                 below: 2.0,
             },
-            Element::close(vec![Element::row(panes)]),
+            Element::with_one_mark(
+                "lists of programs",
+                Element::close(vec![Element::row(panes)]),
+            ),
         );
 
         let content = match shown {

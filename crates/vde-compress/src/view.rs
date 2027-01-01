@@ -49,25 +49,28 @@ impl Compress {
             means: says(Said::Turned(part)),
         });
 
-        let mut all = vec![
-            Element::Switcher(
-                parts.into(),
-                Part::ALL.iter().position(|part| *part == self.part),
+        let place = Part::ALL.iter().position(|part| *part == self.part);
+        let mut shown = match self.part {
+            Part::Archive => self.archive(art, says),
+            Part::Password if self.format.supports_password() => self.password(says),
+            Part::Password => self.no_password(says).into_iter().collect(),
+            Part::Files => self.files(says),
+        };
+
+        shown.push(Element::Spread);
+
+        let all = vec![
+            Element::Switcher(parts.into(), place),
+            Element::gap(12.0),
+            Element::tab_of(
+                "parts of compressing",
+                (place.unwrap_or_default(), self.part.name()),
+                Element::stacked(shown),
             ),
             Element::gap(12.0),
+            self.foot(says),
+            Element::gap(16.0),
         ];
-
-        match self.part {
-            Part::Archive => all.extend(self.archive(art, says)),
-            Part::Password if self.format.supports_password() => all.extend(self.password(says)),
-            Part::Password => all.extend(self.no_password(says)),
-            Part::Files => all.extend(self.files(says)),
-        }
-
-        all.push(Element::Spread);
-        all.push(Element::gap(12.0));
-        all.push(self.foot(says));
-        all.push(Element::gap(16.0));
 
         Dialog {
             title,

@@ -135,3 +135,6 @@ fn beside_one_another(pictures: &[Pixels], across: usize) -> Pixels {
         bytes,
     }
 }
+
+#[cfg(test)]
+mod tests;

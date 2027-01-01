@@ -263,7 +263,7 @@ impl<A: App> Face<A> {
                 self.fields.retain(|_, field| !field.is_secret());
                 self.composing.clear();
                 self.app.leaf_turned(open.name, false, &mut self.desk);
-                self.view = self.app.view();
+                self.view = super::view_of(&self.app);
             }
 
             self.menu_of = None;
@@ -332,11 +332,11 @@ impl<A: App> Face<A> {
         self.leave_what_is_raised();
 
         self.app.leaf_turned(name, true, &mut self.desk);
-        self.view = self.app.view();
+        self.view = super::view_of(&self.app);
 
         let Some(leaf) = self.app.leaf(name) else {
             self.app.leaf_turned(name, false, &mut self.desk);
-            self.view = self.app.view();
+            self.view = super::view_of(&self.app);
             self.is_stale = true;
             return;
         };

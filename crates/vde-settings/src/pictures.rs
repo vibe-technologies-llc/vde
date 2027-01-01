@@ -2156,6 +2156,7 @@ fn a_change_of_page_is_filmed_and_the_top_of_the_sidebar_is_drawn_under_every_ti
         for (name, said) in [
             ("page", Message::Turn(Page::Keyboard)),
             ("page-far", Message::Turn(Page::Appearance)),
+            ("part", Message::Part(Part::Windows)),
         ] {
             window.says(said);
             kept(

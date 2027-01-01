@@ -80,7 +80,10 @@ pub fn view(app: &Disks) -> View {
             app.grown(SIDEBAR)
         }),
         around: (8.0, 10.0),
-        ..Area::of("sidebar-ground", Element::stacked(column))
+        ..Area::of(
+            "sidebar-ground",
+            Element::with_one_mark("disks", Element::stacked(column)),
+        )
     }
     .into()
 }

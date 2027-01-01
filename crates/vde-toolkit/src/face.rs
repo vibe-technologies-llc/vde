@@ -297,6 +297,7 @@ pub struct Face<A: App> {
     pub awaits_its_size: bool,
     pointed_cells: Option<u64>,
     pub cells: Vec<PlacedCells>,
+    cells_here: usize,
     clicked: Option<Clicked>,
     drags_at: Option<Instant>,
     holds_at: Option<(Instant, u64)>,
@@ -401,7 +402,7 @@ impl<A: App> Face<A> {
 
         let settled = Settled::by(settings);
         let mut face = Self {
-            view: app.view(),
+            view: view_of(&app),
             dialog: None,
             about: None,
             title_buttons: app.title_buttons(),
@@ -475,6 +476,7 @@ impl<A: App> Face<A> {
             awaits_its_size: false,
             pointed_cells: None,
             cells: Vec::new(),
+            cells_here: 0,
             clicked: None,
             drags_at: None,
             holds_at: None,
@@ -1112,7 +1114,7 @@ impl<A: App> Face<A> {
 
         self.dress(now);
         self.turn_to(self.app.page());
-        self.view = self.app.view();
+        self.view = view_of(&self.app);
         self.title_buttons = self.app.title_buttons();
         self.take_the_dialog();
         self.hand_the_keys_over();
@@ -1990,16 +1992,33 @@ impl<A: App> Face<A> {
         }
     }
 
-    fn shows(&mut self, mut on: Sketch<'_>, cells: Vec<PlacedCells>) {
+    fn shows(&mut self, mut on: Sketch<'_>, mut cells: Vec<PlacedCells>) {
         if self.extent.has_an_edge() {
             let thin = on.thin();
 
             on.border(self.room.window, on.wear.line, self.extent.radius(), thin);
         }
 
+        let here = cells.len();
+
+        cells.extend(self.cells_of_the_page_before(&cells));
+        self.cells_here = here;
         self.is_unseen |= on.shapes != self.shapes || cells != self.cells;
         self.shapes = on.shapes;
         self.cells = cells;
+    }
+
+    fn cells_of_the_page_before(&self, now: &[PlacedCells]) -> Vec<PlacedCells> {
+        let number = |placed: &PlacedCells| placed.place.picture().number();
+        let (here, before) = self.cells.split_at(self.cells_here.min(self.cells.len()));
+
+        let is_the_same_page = here.iter().map(number).eq(now.iter().map(number));
+
+        if is_the_same_page { before } else { here }
+            .iter()
+            .filter(|placed| now.iter().all(|now| number(now) != number(placed)))
+            .cloned()
+            .collect()
     }
 
     fn sketch_what_is_raised(&mut self, wear: &Wear) {
@@ -2154,6 +2173,21 @@ impl<A: App> Face<A> {
     pub fn is_a_book(&self) -> bool {
         self.app.book().is_some()
     }
+}
+
+fn view_of<A: App>(app: &A) -> Element<A::Message> {
+    let view = app.view();
+
+    if app.place() != Place::Window || !app.has_settings() {
+        return view;
+    }
+
+    let shown = match app.settings_tab() {
+        SettingsTab::InFront => (1, "settings"),
+        SettingsTab::Behind | SettingsTab::Closed => (0, "app"),
+    };
+
+    Element::tab_of("the app and its settings", shown, view)
 }
 
 fn nobody_looks_into_this_process() {

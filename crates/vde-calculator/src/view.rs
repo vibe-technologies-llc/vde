@@ -36,7 +36,8 @@ pub fn window(app: &Calculator) -> View {
         });
     }
 
-    let mut parts = vec![sub_bar(app), Element::Edge];
+    let place = Mode::ALL.iter().position(|mode| *mode == app.mode);
+    let mut parts = Vec::new();
 
     if app.sought.is_some() {
         let search = Element::gliding("search", search_strip(app));
@@ -62,7 +63,15 @@ pub fn window(app: &Calculator) -> View {
         parts.extend([Element::Edge, foot(app)]);
     }
 
-    Element::stacked(parts)
+    Element::stacked(vec![
+        sub_bar(app),
+        Element::Edge,
+        Element::tab_of(
+            "modes",
+            (place.unwrap_or_default(), format!("{:?}", app.mode)),
+            Element::stacked(parts),
+        ),
+    ])
 }
 
 fn sheet_and_tray(app: &Calculator) -> View {

@@ -133,7 +133,12 @@ pub fn of(files: &Files) -> Element<Message> {
         }),
         _ => folder(files, Side::of(files, files.in_use())),
     };
-    let body = Element::turning(format!("{:?}", files.tabs.focused().id), body);
+    let tab = (
+        files.tabs.focused_place(),
+        format!("{:?}", files.tabs.focused().id),
+    );
+
+    let body = Element::tab_of("tabs of the window", tab, body);
     let body = body.zooms(|zoom| Message::Arrange(Arranging::Zoom(zoom)));
 
     Element::framed(Frame {

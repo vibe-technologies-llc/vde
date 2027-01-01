@@ -920,7 +920,11 @@ impl<A: App> Window<A> {
                 size: (window.width as u32, window.height as u32),
                 scale: extent.factor(),
             },
-            grows_from: self.face.grows_from(),
+            grows_from: if self.is_the_dialog() {
+                Some(vde_widgets::GrowsFrom::Above)
+            } else {
+                self.face.grows_from()
+            },
             is_still: self.face.is_still,
             only_fades: self.face.only_fades,
             pace: self.face.pace,

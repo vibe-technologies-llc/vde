@@ -24,9 +24,8 @@ use crate::{
 const MAP: f32 = 64.0;
 
 pub fn view(app: &Disks, disk: &Disk) -> View {
-    let mut all = vec![head(app, disk)];
+    let mut all: Vec<View> = app.underway_on(disk).map(goes_on).collect();
 
-    all.extend(app.underway_on(disk).map(goes_on));
     all.extend(app.move_left_on(disk).map(|left| half_moved(disk, left)));
 
     all.push(Element::close(vec![map(app, disk), below_the_map(disk)]));
@@ -41,7 +40,7 @@ pub fn view(app: &Disks, disk: &Disk) -> View {
     Element::column(all)
 }
 
-fn head(app: &Disks, disk: &Disk) -> View {
+pub fn head(app: &Disks, disk: &Disk) -> View {
     let mut about = vec![
         small(kind_of(disk), Tone::Faint),
         small("\u{b7}", Tone::Faint),

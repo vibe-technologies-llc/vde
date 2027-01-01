@@ -30,7 +30,13 @@ pub fn of(terminals: &Terminals) -> Element<Message> {
         };
     }
 
-    paned::of(terminals)
+    let tab = terminals.tabs.focused();
+
+    Element::tab_of(
+        "tabs of the window",
+        (terminals.tabs.focused_place(), format!("{:?}", tab.id)),
+        paned::of(terminals),
+    )
 }
 
 pub fn shown(terminals: &Terminals, pane: &Pane, title: &str) -> Element<Message> {

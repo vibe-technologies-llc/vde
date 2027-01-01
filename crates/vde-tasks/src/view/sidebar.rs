@@ -64,14 +64,17 @@ pub fn view(app: &Tasks) -> View {
         around: (8.0, 8.0),
         ..Area::of(
             "sidebar-ground",
-            Element::stacked(vec![
-                Element::scrolled("sidebar", Element::Several(Way::Flush, list)),
-                Element::gap(6.0),
-                line(),
-                Element::gap(6.0),
-                services,
-                processes,
-            ]),
+            Element::with_one_mark(
+                "places",
+                Element::stacked(vec![
+                    Element::scrolled("sidebar", Element::Several(Way::Flush, list)),
+                    Element::gap(6.0),
+                    line(),
+                    Element::gap(6.0),
+                    services,
+                    processes,
+                ]),
+            ),
         )
     }
     .into()

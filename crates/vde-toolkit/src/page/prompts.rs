@@ -464,7 +464,10 @@ pub fn tall_of_the_parts(measure: &Measure) -> f32 {
 }
 
 pub fn keeps_within_its_view<M>(root: &Element<M>) -> bool {
-    matches!(root, Element::Prompt(_) | Element::Answered(_))
+    matches!(
+        root.within_its_strip(),
+        Element::Prompt(_) | Element::Answered(_)
+    )
 }
 
 fn place_of_a_prompt<M>(prompt: &Prompt<M>, rect: Rect, measure: &Measure) -> Rect {

@@ -590,6 +590,21 @@ pub enum Wide {
 }
 
 #[derive(Clone)]
+pub struct Paged<M> {
+    pub strip: String,
+    pub page: String,
+    pub place: usize,
+    pub lie: PagesLie,
+    pub inner: Element<M>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PagesLie {
+    BesideOneAnother,
+    BelowOneAnother,
+}
+
+#[derive(Clone)]
 pub struct Area<M> {
     pub key: String,
     pub ground: Ground,
@@ -994,6 +1009,8 @@ pub enum Element<M> {
     AboutBeside(Box<Self>),
     Gliding(String, Box<Self>),
     Turning(String, (f32, f32), Box<Self>),
+    Paged(Box<Paged<M>>),
+    OneMark(String, Box<Self>),
     Stroked(Turned<M, Stroke>, Box<Self>),
     Steered(Steered<M>, Box<Self>),
     Shuffled(String, Turned<M, Shuffle>, Box<Self>),
@@ -1274,6 +1291,19 @@ impl<M> fmt::Debug for Element<M> {
             Self::Gliding(key, inner) => formatter
                 .debug_tuple("Gliding")
                 .field(key)
+                .field(inner)
+                .finish(),
+            Self::Paged(paged) => formatter
+                .debug_struct("Paged")
+                .field("strip", &paged.strip)
+                .field("page", &paged.page)
+                .field("place", &paged.place)
+                .field("lie", &paged.lie)
+                .field("inner", &paged.inner)
+                .finish(),
+            Self::OneMark(list, inner) => formatter
+                .debug_tuple("OneMark")
+                .field(list)
                 .field(inner)
                 .finish(),
             Self::Turning(key, from, inner) => formatter
@@ -1813,6 +1843,46 @@ impl<M> Element<M> {
         Self::arriving(key, (0.0, 0.0), inner)
     }
 
+    pub fn tab_of(
+        strip: impl Into<String>,
+        (place, page): (usize, impl Into<String>),
+        inner: Self,
+    ) -> Self {
+        Self::paged(
+            strip.into(),
+            (place, page.into()),
+            PagesLie::BesideOneAnother,
+            inner,
+        )
+    }
+
+    pub fn entry_of(
+        list: impl Into<String>,
+        (place, page): (usize, impl Into<String>),
+        inner: Self,
+    ) -> Self {
+        Self::paged(
+            list.into(),
+            (place, page.into()),
+            PagesLie::BelowOneAnother,
+            inner,
+        )
+    }
+
+    fn paged(strip: String, (place, page): (usize, String), lie: PagesLie, inner: Self) -> Self {
+        Self::Paged(Box::new(Paged {
+            strip,
+            page,
+            place,
+            lie,
+            inner,
+        }))
+    }
+
+    pub fn with_one_mark(list: impl Into<String>, inner: Self) -> Self {
+        Self::OneMark(list.into(), Box::new(inner))
+    }
+
     pub fn arriving(key: impl Into<String>, from: (f32, f32), inner: Self) -> Self {
         Self::Turning(key.into(), from, Box::new(inner))
     }
@@ -1897,6 +1967,13 @@ impl<M> Element<M> {
         Self::AboutBeside(Box::new(self))
     }
 
+    pub(crate) fn within_its_strip(&self) -> &Self {
+        match self {
+            Self::Paged(paged) => paged.inner.within_its_strip(),
+            _ => self,
+        }
+    }
+
     pub(crate) fn bare(&self) -> &Self {
         match self {
             Self::Told(_, inner)
@@ -1915,12 +1992,14 @@ impl<M> Element<M> {
             | Self::AboutBeside(inner)
             | Self::Gliding(_, inner)
             | Self::Turning(.., inner)
+            | Self::OneMark(_, inner)
             | Self::Copies(_, inner)
             | Self::Keyed(_, inner)
             | Self::Bare(inner)
             | Self::Steered(_, inner)
             | Self::LookedAt(_, inner)
             | Self::Shuffled(.., inner) => inner.bare(),
+            Self::Paged(paged) => paged.inner.bare(),
             _ => self,
         }
     }
@@ -2039,6 +2118,7 @@ impl<M> Element<M> {
             | Self::AboutBeside(inner)
             | Self::Gliding(_, inner)
             | Self::Turning(.., inner)
+            | Self::OneMark(_, inner)
             | Self::Copies(_, inner)
             | Self::Floating(_, inner)
             | Self::Strip(inner)
@@ -2051,6 +2131,7 @@ impl<M> Element<M> {
             | Self::Branch(_, inner) => inner.each_part(done),
             Self::Quick(quick) => quick.each_inner(&mut |element| element.each_part(done)),
             Self::Area(area) => area.inner.each_part(done),
+            Self::Paged(paged) => paged.inner.each_part(done),
             Self::Prompt(prompt) => prompt.view.each_part(done),
             Self::Answered(answered) => answered.body.each_part(done),
 

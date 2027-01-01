@@ -70,7 +70,7 @@ impl Panel {
         };
         let view = Element::column(vec![
             Element::heading(words::customise_the_taskbar()),
-            Element::row(tabs),
+            Element::with_one_mark("parts of editing", Element::row(tabs)),
             Quick::Arriving(
                 shown.key(),
                 shown as usize,

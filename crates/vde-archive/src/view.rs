@@ -29,6 +29,15 @@ pub const DIALOG_FIELD_KEY: &str = "archive-dialog-field";
 pub const SIDE_OF_AN_ICON: u32 = 20;
 
 pub fn page(app: &ArchiveApp) -> Element<Message> {
+    let tab = (
+        app.tabs.focused_place(),
+        format!("{:?}", app.tabs.focused().id),
+    );
+
+    Element::tab_of("tabs of the window", tab, page_of_the_tab(app))
+}
+
+fn page_of_the_tab(app: &ArchiveApp) -> Element<Message> {
     let archive = app.shown();
 
     if app.is_still_to_open() {

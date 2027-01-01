@@ -23,7 +23,7 @@ pub fn view(app: &Tasks) -> View {
         Whose::Yours => (words::services_about(), app.has_no_services),
         Whose::TheSystems => (words::system_services_about(), app.has_no_system_services),
     };
-    let mut all = vec![head(app, about)];
+    let mut all = Vec::new();
 
     all.extend(
         services
@@ -43,22 +43,37 @@ pub fn view(app: &Tasks) -> View {
         ));
     }
 
-    Element::column(all)
+    with_the_head(app, about, all)
 }
 
-fn head(app: &Tasks, about: &str) -> View {
+fn with_the_head(app: &Tasks, about: &str, below: Vec<View>) -> View {
+    let (place, key) = match app.shown_services {
+        Shown::Of(Whose::Yours) => (0, "yours"),
+        Shown::Of(Whose::TheSystems) => (1, "the system's"),
+        Shown::OfOthers => (2, "others"),
+    };
+
+    Element::column(vec![
+        head(app),
+        Element::tab_of(
+            "whose services",
+            (place, key),
+            Element::column([vec![wrapping(about, Tone::Faint)], below].concat()),
+        ),
+    ])
+}
+
+fn head(app: &Tasks) -> View {
     const ROOM_FOR_WHAT_THEY_ARE: f32 = 520.0;
 
-    let name = if has_room(app, ROOM_FOR_WHAT_THEY_ARE) {
+    if has_room(app, ROOM_FOR_WHAT_THEY_ARE) {
         Element::row(vec![fill("title", title(words::services())), whose(app)])
     } else {
         Element::close(vec![
             title(words::services()),
             Element::row(vec![whose(app), Element::Spread]),
         ])
-    };
-
-    Element::close(vec![name, wrapping(about, Tone::Faint)])
+    }
 }
 
 fn whose(app: &Tasks) -> View {
@@ -90,9 +105,7 @@ fn whose(app: &Tasks) -> View {
 
 fn of_others(app: &Tasks) -> View {
     let all = app.services_of_others();
-    let mut shown = vec![head(app, words::services_of_others_about())];
-
-    shown.push(if all.is_empty() {
+    let shown = if all.is_empty() {
         wrapping(words::no_services_of_others(), Tone::Faint)
     } else {
         card(
@@ -101,8 +114,9 @@ fn of_others(app: &Tasks) -> View {
                 .map(|service| row_of_others(app, service))
                 .collect(),
         )
-    });
-    Element::column(shown)
+    };
+
+    with_the_head(app, words::services_of_others_about(), vec![shown])
 }
 
 fn row_of_others(app: &Tasks, service: &Anothers) -> View {

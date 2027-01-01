@@ -71,6 +71,7 @@ fn page(app: &Keyring) -> View {
             Page::Lately => ("lately".to_owned(), pages::lately(app)),
         }
     };
+    let place = place_in_the_sidebar(app);
     let content = if is_folded(app.width) {
         Element::column(vec![search_field(app), content])
     } else {
@@ -97,7 +98,30 @@ fn page(app: &Keyring) -> View {
         all.push(Element::around(around.0, 10.0, Element::column(strips)));
     }
 
-    fill("page", stacked(all))
+    fill(
+        "page",
+        Element::entry_of("pages", (place, key), stacked(all)),
+    )
+}
+
+fn place_in_the_sidebar(app: &Keyring) -> usize {
+    let programs = model::programs(&app.listed, &app.gone);
+    let rings = &app.listed.rings;
+
+    match app.page() {
+        Page::Program(shown) => programs
+            .iter()
+            .position(|program| program.id == shown)
+            .unwrap_or_default(),
+
+        Page::Ring(shown) => {
+            let place = rings.iter().position(|ring| ring.id == shown);
+
+            programs.len() + place.unwrap_or_default()
+        }
+
+        Page::Lately => programs.len() + rings.len(),
+    }
 }
 
 fn search_field(app: &Keyring) -> View {
@@ -331,7 +355,10 @@ fn sidebar(app: &Keyring) -> View {
             wide_of_the_sidebar(app.text_share)
         }),
         around: (if is_folded { 8.0 } else { 10.0 }, 10.0),
-        ..Area::of("sidebar-ground", stacked(column))
+        ..Area::of(
+            "sidebar-ground",
+            Element::with_one_mark("pages", stacked(column)),
+        )
     }
     .into()
 }

@@ -26,14 +26,19 @@ use vde_work::{Choosing, Orders, Sort, Wanted};
 
 use crate::{
     beside::Siding,
+    doing::Deed,
     files::{Arranging, Files, Message},
     places::{Place, Places},
+    properties::{Asked, Tab},
     seen::Step,
     words,
 };
 
 const INTO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/look/paging");
 const A_MOMENT: Duration = Duration::from_millis(5);
+const WHAT_GLIDES: [&str; 3] = [ANOTHER_TAB, "b-new-tab", PROPERTIES];
+const ANOTHER_TAB: &str = "6-tab";
+const PROPERTIES: &str = "c-properties";
 const SIZE: (u32, u32) = (760, 560);
 const FOLDERS: [(&str, &[&str]); 6] = [
     (
@@ -165,7 +170,7 @@ fn scenes() -> Vec<Scene> {
             |home| vec![Message::Go(home.at("Pictures"))],
         ),
         scene(
-            "6-tab",
+            ANOTHER_TAB,
             Arranged::List,
             |home| vec![Message::GoInATab(home.at("Downloads"))],
             |_| vec![Message::NextTab],
@@ -200,6 +205,16 @@ fn scenes() -> Vec<Scene> {
             |_| Vec::new(),
             |home| vec![Message::GoInATab(home.at("Downloads"))],
         ),
+        scene(
+            PROPERTIES,
+            Arranged::List,
+            |home| {
+                vec![Message::Do(Deed::TellAbout(vec![
+                    home.at("Documents/Notes.txt"),
+                ]))]
+            },
+            |_| vec![Message::Do(Deed::Properties(Asked::Show(Tab::Permissions)))],
+        ),
     ]
 }
 
@@ -219,6 +234,21 @@ fn takes(window: &mut Offscreen<Files>, messages: Vec<Message>) {
         window.says(message);
         reads(window);
     }
+}
+
+fn knows_the_properties(window: &mut Offscreen<Files>) {
+    const PATIENCE: usize = 2_000;
+
+    for _ in 0..PATIENCE {
+        if window.app().doing.properties.is_some() {
+            return;
+        }
+
+        thread::sleep(A_MOMENT);
+        window.hears_what_is_posted();
+    }
+
+    panic!("the properties never came");
 }
 
 fn knows_the_real_places(window: &mut Offscreen<Files>) {
@@ -298,11 +328,14 @@ fn middle_of(window: &Offscreen<Files>, measure: &Measure, sought: &str) -> Opti
 }
 
 #[test]
-fn another_folder_place_tab_or_view_is_there_whole_and_in_its_place_from_the_first_picture() {
+fn another_folder_place_or_view_is_there_whole_and_in_its_place_from_the_first_picture() {
     let home = Home::made("still");
 
     for style in [Movement::Depth, Movement::Flow, Movement::Calm] {
-        for scene in scenes() {
+        for scene in scenes()
+            .into_iter()
+            .filter(|scene| !WHAT_GLIDES.contains(&scene.name))
+        {
             let mut settings = set(scene.arranged);
 
             settings.motion.style = style;
@@ -334,6 +367,46 @@ fn another_folder_place_tab_or_view_is_there_whole_and_in_its_place_from_the_fir
             assert!(!is_moving, "{}", scene.name);
         }
     }
+}
+
+#[test]
+fn another_tab_of_the_window_moves_beside_the_sidebar_which_stands_still() {
+    let home = Home::made("tabs");
+    let settings = set(Arranged::List);
+    let measure = Measure::like(1.0, 8.0, 17.0);
+
+    let mut window = opened(
+        Files::new(home.at("Documents")),
+        &home,
+        &settings,
+        measure.clone(),
+    );
+
+    takes(&mut window, vec![Message::GoInATab(home.at("Downloads"))]);
+
+    let mut film = Film::of(&settings.motion);
+
+    window.rests(&mut film);
+
+    let of_the_sidebar = |shapes: Vec<Shape>| -> Vec<Shape> {
+        below_the_title_bar(shapes)
+            .into_iter()
+            .filter(|shape| matches!(shape, Shape::Text { x, .. } if *x < 150.0))
+            .collect()
+    };
+
+    takes(&mut window, vec![Message::NextTab]);
+
+    let (between, is_moving) = window.goes_on(&mut film, Duration::from_millis(96));
+    let (last, goes_on) = window.goes_on(&mut film, Duration::from_secs(1));
+
+    assert!(is_moving && !goes_on);
+    assert_ne!(
+        below_the_title_bar(between.clone()),
+        below_the_title_bar(last.clone())
+    );
+    assert!(!of_the_sidebar(last.clone()).is_empty());
+    assert_eq!(of_the_sidebar(between), of_the_sidebar(last));
 }
 
 #[test]
@@ -557,6 +630,10 @@ fn every_change_of_what_is_shown_is_filmed() {
 
         takes(&mut window, (scene.before)(&home));
         awaits_the_icons(&mut window);
+
+        if scene.name == PROPERTIES {
+            knows_the_properties(&mut window);
+        }
 
         let mut film = Film::of(&settings.motion);
 

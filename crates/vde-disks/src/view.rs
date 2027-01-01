@@ -3,7 +3,7 @@ mod page;
 mod sidebar;
 
 use vde_toolkit::{
-    Element, Way,
+    Element, Room, Way,
     widgets::{Icon, Size},
 };
 
@@ -36,19 +36,46 @@ pub fn window(app: &Disks) -> View {
     let Some(disk) = app.disk() else {
         return hollow(app, words::no_drives(), words::no_drives_about());
     };
-    let (key, content) = match app.page {
-        Page::Drive => ("drive", page::view(app, disk)),
-        Page::Health => ("health", health::view(app, disk)),
+    let (place, key, content) = match app.page {
+        Page::Drive => (0, "drive", page::view(app, disk)),
+        Page::Health => (1, "health", health::view(app, disk)),
     };
+    let at = app
+        .seen
+        .disks
+        .iter()
+        .filter(|one| !one.is_plugged_in)
+        .chain(app.seen.disks.iter().filter(|one| one.is_plugged_in))
+        .position(|one| one.id() == disk.id())
+        .unwrap_or_default();
 
     let scrolled = Element::scrolled(
         format!("{key}:{}", disk.id()),
-        Element::around(AROUND, AROUND, Element::page_as_wide_as(WIDEST, content)),
+        Element::Around(
+            Room {
+                above: 0.0,
+                below: AROUND,
+                before: AROUND,
+                after: AROUND,
+            },
+            Box::new(Element::page_as_wide_as(WIDEST, content)),
+        ),
     );
+    let shown = Element::stacked(vec![
+        Element::around(
+            AROUND,
+            AROUND,
+            Element::page_as_wide_as(WIDEST, page::head(app, disk)),
+        ),
+        Element::tab_of("parts of a disk", (place, key), scrolled),
+    ]);
 
     Element::Several(
         Way::Joined,
-        vec![sidebar::view(app), fill("page", scrolled)],
+        vec![
+            sidebar::view(app),
+            fill("page", Element::entry_of("disks", (at, disk.id()), shown)),
+        ],
     )
 }
 

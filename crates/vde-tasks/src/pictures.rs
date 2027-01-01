@@ -7,7 +7,12 @@ use std::{
 use vde_load::{State, Thread, Who};
 use vde_picture::write_a_png;
 use vde_programs::own_icons;
-use vde_toolkit::{Offscreen, config::Settings, render::Renderer, theme::Appearance};
+use vde_toolkit::{
+    Film, Offscreen,
+    config::{Motion, Settings},
+    render::Renderer,
+    theme::Appearance,
+};
 use vde_words::Language;
 
 use crate::{
@@ -512,5 +517,50 @@ fn every_page_is_drawn_to_look_at() {
             look,
         }
         .takes_all();
+    }
+}
+
+#[test]
+#[ignore = "needs a GPU"]
+fn another_page_and_other_services_are_filmed_to_look_at() {
+    const MOMENTS: [u64; 8] = [0, 8, 24, 40, 64, 96, 136, 200];
+
+    let renderer = Renderer::open_to_draw().unwrap();
+    let moments = MOMENTS.map(Duration::from_millis);
+
+    fs::create_dir_all(INTO).unwrap();
+
+    for (name, appearance) in [("dark", Appearance::Dark), ("light", Appearance::Light)] {
+        let stage = Stage {
+            renderer: &renderer,
+            look: Look {
+                name,
+                appearance,
+                text: 1.0,
+                language: Language::English,
+            },
+        };
+
+        for (film, before, pressed) in [
+            ("services", Page::Machine, Message::Goes(Page::Services)),
+            ("machine", Page::Processes, Message::Goes(Page::Machine)),
+            (
+                "the-systems",
+                Page::Services,
+                Message::ShowsTheServices(Shown::Of(Whose::TheSystems)),
+            ),
+        ] {
+            let mut window = stage.open(|seen| seen);
+            let mut reel = Film::of(&Motion::default());
+
+            window.says(Message::Goes(before));
+            window.rests(&mut reel);
+            window.says(pressed);
+
+            let pictures = window.filmed(&renderer, &mut reel, &moments, 4).unwrap();
+            let path = Path::new(INTO).join(format!("film-{film}-{name}.png"));
+
+            write_a_png(&pictures, File::create(path).unwrap()).unwrap();
+        }
     }
 }

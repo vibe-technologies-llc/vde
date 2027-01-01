@@ -102,14 +102,26 @@ impl<M: Clone> Pen<'_, '_, M> {
             rect
         };
 
-        if rest != self.behind || area.ground == Ground::Ruled(Ruled::Page) {
-            self.on.fill(filled, rest, radius);
-        }
+        let behind = if area.is_chosen && self.has_one_mark() {
+            let ground = ground_of(area.ground, &wear, self.behind);
+            let over = mixed(ground, wear.text, 0.07);
 
-        let behind = if can_be_pressed {
-            self.light(who, filled, (rest, over), radius, true)
-        } else {
+            self.lay_the_mark(who, (filled, rest, radius), |pen| {
+                if can_be_pressed {
+                    pen.light(who, filled, (ground, over), radius, true);
+                }
+            });
             rest
+        } else {
+            if rest != self.behind || area.ground == Ground::Ruled(Ruled::Page) {
+                self.on.fill(filled, rest, radius);
+            }
+
+            if can_be_pressed {
+                self.light(who, filled, (rest, over), radius, true)
+            } else {
+                rest
+            }
         };
 
         let edge_of_the_line = match area.ground {

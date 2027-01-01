@@ -155,6 +155,8 @@ pub fn dialog(files: &Files) -> Option<Dialog<Message>> {
         (words::properties_tab_permissions(), Tab::Permissions),
         (words::properties_tab_details(), Tab::Details),
     ];
+    let chosen = tabs.iter().position(|(_, tab)| *tab == shown.tab);
+
     let switcher = Element::Switcher(
         tabs.iter()
             .map(|(text, tab)| Choice {
@@ -163,7 +165,7 @@ pub fn dialog(files: &Files) -> Option<Dialog<Message>> {
                 means: Message::Do(Deed::Properties(Asked::Show(*tab))),
             })
             .collect(),
-        tabs.iter().position(|(_, tab)| *tab == shown.tab),
+        chosen,
     );
     let parts = match shown.tab {
         Tab::General => told.general(),
@@ -180,7 +182,11 @@ pub fn dialog(files: &Files) -> Option<Dialog<Message>> {
             Element::gap(10.0),
             switcher,
             Element::gap(10.0),
-            Element::scrolled(key, Element::close(parts)),
+            Element::tab_of(
+                format!("properties {}", files.doing.about.number),
+                (chosen.unwrap_or_default(), key.clone()),
+                Element::scrolled(key, Element::close(parts)),
+            ),
         ]),
         wide: WIDE,
         tall: 0.0,
@@ -1206,6 +1212,7 @@ mod tests {
             }
 
             Element::Scrolled(_, inner) => words(inner, into),
+            Element::Paged(paged) => words(&paged.inner, into),
             Element::Text(text) => into.push(text.text.clone()),
 
             Element::Setting {
@@ -1257,6 +1264,7 @@ mod tests {
             }
 
             Element::Scrolled(_, inner) => offers_of(inner, row),
+            Element::Paged(paged) => offers_of(&paged.inner, row),
 
             Element::Setting {
                 name,
@@ -1698,6 +1706,7 @@ mod tests {
         match element {
             Element::Several(_, all) | Element::Properties(all) => all.iter().find_map(group_list),
             Element::Scrolled(_, inner) => group_list(inner),
+            Element::Paged(paged) => group_list(&paged.inner),
             Element::Offering { name, about, .. } if name == "Group" => Some(about),
             _ => None,
         }
