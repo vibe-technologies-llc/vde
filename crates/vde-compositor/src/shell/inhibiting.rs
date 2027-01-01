@@ -67,6 +67,26 @@ impl Shell {
         }
     }
 
+    pub(super) fn take_back_all_keys(&mut self) {
+        let all = std::mem::take(&mut self.inhibitors);
+        let (kept, refused): (Vec<Inhibitor>, Vec<Inhibitor>) =
+            all.into_iter().partition(|inhibitor| {
+                match &inhibitor.by {
+                    Asked::ByAProgram(raw) => raw.client(),
+                    Asked::ByAGrab(raw) => raw.client(),
+                }
+                .is_some_and(|client| self.lets::<ZwpKeyboardShortcutsInhibitManagerV1>(&client))
+            });
+
+        self.inhibitors = kept;
+
+        for gone in refused.iter().filter(|gone| gone.is_active) {
+            if let Asked::ByAProgram(raw) = &gone.by {
+                raw.inactive();
+            }
+        }
+    }
+
     pub(super) fn gives_all_keys_to(&mut self, surface: SurfaceId) {
         self.ruling.hears_the_shortcuts = None;
 
@@ -85,7 +105,7 @@ impl Shell {
 impl Dispatch<ZwpKeyboardShortcutsInhibitManagerV1, ()> for Shell {
     fn request(
         shell: &mut Self,
-        _: &Client,
+        client: &Client,
         raw: &ZwpKeyboardShortcutsInhibitManagerV1,
         request: zwp_keyboard_shortcuts_inhibit_manager_v1::Request,
         (): &(),
@@ -117,12 +137,19 @@ impl Dispatch<ZwpKeyboardShortcutsInhibitManagerV1, ()> for Shell {
             return;
         }
 
+        if !shell.lets::<ZwpKeyboardShortcutsInhibitManagerV1>(client) {
+            return;
+        }
+
         shell.inhibitors.push(Inhibitor {
             by: Asked::ByAProgram(made),
             surface,
             is_active: false,
         });
-        shell.gives_all_keys_to(surface);
+
+        if shell.typed_into() == Some(surface) {
+            shell.gives_all_keys_to(surface);
+        }
     }
 }
 

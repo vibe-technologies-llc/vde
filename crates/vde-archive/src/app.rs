@@ -107,6 +107,13 @@ pub struct WorkingState {
     pub stop: Arc<AtomicBool>,
     pub behind: Arc<AtomicBool>,
     pub return_stage: Stage,
+    pub needed: u64,
+}
+
+#[derive(Clone, Debug)]
+pub struct Target {
+    pub folder: PathBuf,
+    pub free_bytes: u64,
 }
 
 #[derive(Clone, Debug)]
@@ -153,7 +160,8 @@ pub enum Message {
     BackToCard,
     UnpackAll,
     UnpackChosen,
-    UnpackSingleTo(PathBuf, PathBuf),
+    UnpackSingle(PathBuf),
+    UnpackSingleTo(PathBuf, Target),
     UnpackEntriesTo(Vec<PathBuf>),
     Picked(Pick),
     ToggleTick(usize),
@@ -789,30 +797,29 @@ impl App for ArchiveApp {
             }
 
             Message::UnpackAll => {
-                let into = self.target_folder.clone();
-
-                self.start_unpack_work(into, None, desk);
+                self.start_unpack_work(self.usual_target(), None, desk);
             }
 
             Message::UnpackChosen => {
                 let paths = self.tree.chosen_paths();
 
                 if paths.is_empty() {
-                    let into = self.target_folder.clone();
-
-                    self.start_unpack_work(into, None, desk);
+                    self.start_unpack_work(self.usual_target(), None, desk);
                 } else {
-                    let into = self.target_folder.clone();
-
-                    self.start_unpack_work(into, Some(paths.into_iter().collect()), desk);
+                    self.start_unpack_work(
+                        self.usual_target(),
+                        Some(paths.into_iter().collect()),
+                        desk,
+                    );
                 }
             }
 
-            Message::UnpackSingleTo(entry, into) => {
-                let mut set = HashSet::new();
+            Message::UnpackSingle(entry) => {
+                self.start_unpack_work(self.usual_target(), Some(HashSet::from([entry])), desk);
+            }
 
-                set.insert(entry);
-                self.start_unpack_work(into, Some(set), desk);
+            Message::UnpackSingleTo(entry, into) => {
+                self.start_unpack_work(into, Some(HashSet::from([entry])), desk);
             }
 
             Message::UnpackEntriesTo(entries) => self.choose_where_to_unpack(entries, desk),

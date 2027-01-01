@@ -284,10 +284,11 @@ impl Actor {
     fn stays_on_its_screen(&self, before: &Self) -> Option<Rect> {
         let lies_within = |actor: &Self| actor.goes.shared_with(&self.screen) == Some(actor.goes);
         let is_put = |actor: &Self| {
-            actor
-                .kind
-                .placement()
-                .is_some_and(|placement| placement != Placement::Floating)
+            matches!(actor.kind, Kind::At(_))
+                || actor
+                    .kind
+                    .placement()
+                    .is_some_and(|placement| placement != Placement::Floating)
         };
         let stays = self.screen == before.screen && lies_within(self) && lies_within(before);
 
@@ -523,6 +524,21 @@ impl Moving {
     }
 
     fn plan(&self, wished: &Motion, actor: &Actor, cause: Cause, passage: Passage) -> Option<Plan> {
+        let plan = self.plan_in_its_style(wished, actor, cause, passage)?;
+
+        Some(match (actor.kind, plan.within) {
+            (Kind::At(_), None) => plan.within(actor.screen),
+            _ => plan,
+        })
+    }
+
+    fn plan_in_its_style(
+        &self,
+        wished: &Motion,
+        actor: &Actor,
+        cause: Cause,
+        passage: Passage,
+    ) -> Option<Plan> {
         if actor.kind.is_still() {
             return None;
         }

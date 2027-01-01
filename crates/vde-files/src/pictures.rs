@@ -43,7 +43,11 @@ pub enum Made {
 struct Asked {
     icons: Vec<Wanted>,
     dress: Dress,
+    is_over: bool,
 }
+
+#[derive(Debug, Default)]
+struct Asks(Arc<(Mutex<Asked>, Condvar)>);
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
 enum Subject {
@@ -64,7 +68,7 @@ struct Kept {
 #[derive(Debug, Default)]
 pub struct Pictures {
     kept: RefCell<Kept>,
-    asked: Arc<(Mutex<Asked>, Condvar)>,
+    asked: Asks,
     previews: Apart<Wanted>,
     wholes: Apart<Wanted>,
 }
@@ -128,6 +132,13 @@ impl Kept {
     }
 }
 
+impl Drop for Asks {
+    fn drop(&mut self) {
+        self.0.0.lock().is_over = true;
+        self.0.1.notify_all();
+    }
+}
+
 impl Pictures {
     pub fn drawn_by(
         mimes: &Arc<Kinds>,
@@ -161,14 +172,14 @@ impl Pictures {
             ),
             ..Self::default()
         };
-        let (asked, mimes) = (Arc::clone(&pictures.asked), Arc::clone(mimes));
+        let (asked, mimes) = (Arc::clone(&pictures.asked.0), Arc::clone(mimes));
 
         thread::spawn(move || draw_icons(&asked, &mimes, &told));
         pictures
     }
 
     pub fn dress(&self, dress: Dress) {
-        let mut asked = self.asked.0.lock();
+        let mut asked = self.asked.0.0.lock();
 
         if asked.dress != dress {
             asked.dress = dress;
@@ -205,8 +216,8 @@ impl Pictures {
 
         match &wanted {
             Wanted::Icon { .. } => {
-                self.asked.0.lock().icons.push(wanted);
-                self.asked.1.notify_one();
+                self.asked.0.0.lock().icons.push(wanted);
+                self.asked.0.1.notify_one();
             }
 
             Wanted::Preview { path, .. } => {
@@ -308,6 +319,10 @@ fn draw_icons(
             let mut asking = asked.0.lock();
 
             loop {
+                if asking.is_over {
+                    return;
+                }
+
                 if let Some(wanted) = asking.icons.pop() {
                     break (wanted, asking.dress.clone());
                 }
@@ -585,7 +600,7 @@ mod tests {
 
         assert_eq!(width(icon.clone()), Some(1));
         assert_eq!(width(icon.clone()), Some(1));
-        assert_eq!(pictures.asked.0.lock().icons.len(), 1);
+        assert_eq!(pictures.asked.0.0.lock().icons.len(), 1);
 
         pictures.learn(icon.clone(), Made::Whole(Some(drawn.into())));
 
@@ -636,7 +651,7 @@ mod tests {
 
         assert_eq!(width(icon(2)), Some(4));
         assert_eq!(width(icon(2)), Some(4));
-        assert_eq!(pictures.asked.0.lock().icons.len(), 2);
+        assert_eq!(pictures.asked.0.0.lock().icons.len(), 2);
 
         pictures.learn(icon(2), Made::Whole(Some(drawn(2))));
 

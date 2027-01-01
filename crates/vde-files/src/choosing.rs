@@ -548,11 +548,11 @@ pub fn asked(files: &Files) -> Option<Leaf<Message>> {
 mod tests {
     use std::{ffi::OsStr, path::PathBuf, sync::Arc, time::Duration};
 
-    use vde_toolkit::{App, Desk, Pick};
+    use vde_toolkit::{App, Desk, Pick, config::Arranged};
     use vde_work::{Choosing, Folder, Rule, Sort, Trouble, Wanted};
 
     use super::Choice;
-    use crate::files::{Files, Message};
+    use crate::files::{Arranging, Files, Message};
 
     fn settle(files: &mut Files, desk: &mut Desk<Message>) {
         let (tab, asked) = {
@@ -619,6 +619,28 @@ mod tests {
 
         assert!(!names(&folders).contains(&"passwd".to_owned()));
         assert_eq!(folders.wanted_paths(), [PathBuf::from("/etc")]);
+    }
+
+    #[test]
+    fn the_rows_of_a_dialog_are_lower_and_say_nothing_of_those_of_a_window() {
+        let mut files = choosing(Choosing::default());
+        let row = |files: &Files| files.sized_as_shown().icon_in_a_row();
+        let usual = files.by.icon_in_a_row();
+
+        files.update(
+            Message::Arrange(Arranging::As(Arranged::List)),
+            &mut Desk::default(),
+        );
+
+        assert!(row(&files) < usual);
+
+        files.update(
+            Message::Arrange(Arranging::Size(usual + 6)),
+            &mut Desk::default(),
+        );
+
+        assert_eq!(row(&files), usual + 6);
+        assert_eq!(files.by.icon_in_a_row(), usual);
     }
 
     #[test]

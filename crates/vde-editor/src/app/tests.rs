@@ -446,6 +446,20 @@ fn saving_over_what_somebody_else_wrote_is_asked_for_first() {
 }
 
 #[test]
+fn a_file_that_is_gone_as_it_is_read_again_leaves_the_text_where_it_is() {
+    let folder = Folder::new("gone-as-it-is-read");
+    let path = folder.holds("a.txt", "still here");
+    let mut trial = Trial::opening(&path);
+
+    fs::remove_file(&path).unwrap();
+    trial.say(Message::Reload);
+
+    assert_eq!(trial.editor.sheet().warning, Some(Warning::Gone));
+    assert_eq!(trial.text(), "still here");
+    assert_eq!(trial.titles(), ["• a.txt"]);
+}
+
+#[test]
 fn a_file_that_went_away_is_made_again_by_saving() {
     let folder = Folder::new("gone");
     let path = folder.holds("a.txt", "still here");

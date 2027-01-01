@@ -1,6 +1,7 @@
 mod guarded;
 
 use std::{
+    collections::HashSet,
     env, fs,
     path::{Path, PathBuf},
     process,
@@ -309,6 +310,7 @@ pub fn demo_working_app() -> ArchiveApp {
         stop: Arc::new(AtomicBool::new(false)),
         behind: Arc::new(AtomicBool::new(false)),
         return_stage: Stage::Card,
+        needed: 291 * 1024 * 1024,
     });
     app
 }
@@ -402,6 +404,12 @@ fn a_hundred_thousand_entries_load_sort_search_and_tick_smoothly() {
 
     assert_eq!(tree.chosen_summary().0, 100_000);
     assert_eq!(tree.chosen_paths(), [PathBuf::from("pkg")]);
+
+    let only_one = HashSet::from([PathBuf::from("pkg/dir-000/file-000004.txt")]);
+    let a_folder = HashSet::from([PathBuf::from("pkg/dir-000")]);
+
+    assert_eq!(tree.bytes_within(&only_one), 5);
+    assert_eq!(tree.bytes_within(&a_folder), (1..=500).sum());
 
     let first_dir = tree.nodes[root].children[0];
 

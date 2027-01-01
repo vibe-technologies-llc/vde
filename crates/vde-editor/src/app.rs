@@ -518,6 +518,12 @@ impl Sheet {
             && !(self.stamp.is_none() && self.document.text().is_empty())
     }
 
+    fn is_gone_from_the_disk(&mut self) {
+        self.stamp = None;
+        self.document.is_unsaved();
+        self.warning = Some(Warning::Gone);
+    }
+
     fn is_blank(&self) -> bool {
         self.state == State::Ready
             && self.path.is_none()
@@ -729,6 +735,8 @@ impl Editor {
         let is_read_again = sheet.state == State::Ready;
 
         match read {
+            Ok(held) if is_read_again && held.stamp.is_none() => sheet.is_gone_from_the_disk(),
+
             Ok(held) => {
                 if is_read_again {
                     sheet.document.replace_all_by(held.text.clone());
@@ -1096,9 +1104,7 @@ impl Editor {
                 sheet.warning = None;
             }
         } else if is.is_none() {
-            sheet.stamp = None;
-            sheet.document.is_unsaved();
-            sheet.warning = Some(Warning::Gone);
+            sheet.is_gone_from_the_disk();
         } else {
             sheet.warning = Some(Warning::Changed(is));
         }
@@ -1162,11 +1168,12 @@ impl Editor {
     }
 
     fn save_as(&mut self, tab: TabId) {
-        let Some(sheet) = self.sheets.get(&tab) else {
+        let Some(sheet) = self.sheets.get_mut(&tab) else {
             return;
         };
 
         if self.is_choosing || sheet.state != State::Ready {
+            sheet.closes_once_saved = false;
             return;
         }
 

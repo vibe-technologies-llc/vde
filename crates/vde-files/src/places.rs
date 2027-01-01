@@ -4,7 +4,7 @@ use std::{
 };
 
 use vde_core::{address_of, path_of};
-use vde_programs::{own_folder_said_in, own_folders};
+use vde_programs::{own_folder_said_in, own_folders, written_whole};
 use vde_toolkit::widgets::Icon;
 use vde_work::{Bin, name_of};
 
@@ -84,11 +84,7 @@ fn write_into(file: &Path, path: &Path, is_kept: bool) -> io::Result<()> {
         .map(|line| format!("{line}\n"))
         .collect();
 
-    if let Some(folder) = file.parent() {
-        fs::create_dir_all(folder)?;
-    }
-
-    fs::write(file, after)
+    written_whole(file, &after)
 }
 
 fn home() -> PathBuf {

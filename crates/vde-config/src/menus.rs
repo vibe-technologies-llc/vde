@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+use crate::known;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum StartLists {
@@ -59,7 +61,9 @@ pub enum QuickTile {
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct QuickMenu {
+    #[serde(deserialize_with = "known::each_once")]
     pub parts: Vec<QuickPart>,
+    #[serde(deserialize_with = "known::each_once")]
     pub tiles: Vec<QuickTile>,
 }
 

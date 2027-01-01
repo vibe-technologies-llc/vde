@@ -294,6 +294,10 @@ impl Picker {
             return;
         };
 
+        if self.pastes.is_none() {
+            self.give_what_was_gathered();
+        }
+
         self.copy(&text);
         self.remembered.uses(&[plain]);
         self.leave(desk);

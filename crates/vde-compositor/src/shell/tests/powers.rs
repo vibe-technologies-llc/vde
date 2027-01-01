@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use vde_config::{Permitted, Power, Powers};
 use vde_protocol::client::vde_shell_v1::VdeShellV1;
 use wayland_client::{Proxy, protocol::wl_seat::WlSeat};
@@ -7,7 +9,13 @@ use wayland_protocols::{
         foreign_toplevel_list::v1::client::ext_foreign_toplevel_list_v1::ExtForeignToplevelListV1,
         workspace::v1::client::ext_workspace_manager_v1::ExtWorkspaceManagerV1,
     },
-    wp::pointer_constraints::zv1::client::zwp_pointer_constraints_v1::ZwpPointerConstraintsV1,
+    wp::{
+        idle_inhibit::zv1::client::zwp_idle_inhibit_manager_v1::ZwpIdleInhibitManagerV1,
+        keyboard_shortcuts_inhibit::zv1::client::zwp_keyboard_shortcuts_inhibit_manager_v1::ZwpKeyboardShortcutsInhibitManagerV1,
+        pointer_constraints::zv1::client::zwp_pointer_constraints_v1::{
+            Lifetime, ZwpPointerConstraintsV1,
+        },
+    },
 };
 use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1::ZwlrLayerShellV1;
 
@@ -241,4 +249,68 @@ fn programs_of_ours_and_programs_nobody_named_have_what_is_said_of_them() {
 
     assert!(!sees::<ExtForeignToplevelListV1>(&bar));
     assert!(other.heard.over.is_empty());
+}
+
+#[test]
+fn what_a_program_holds_is_taken_back_with_its_permission_and_not_given_anew() {
+    let mut desk = Desk::over(saying(&[]));
+
+    let mut bar = desk.let_in_as(named(Guest::Program));
+
+    let pane = bar.opened(&mut desk, 200, 100);
+    let pointer = bar.global::<WlSeat>().get_pointer(&bar.handle, ());
+    let pointers: ZwpPointerConstraintsV1 = bar.global();
+    let keys: ZwpKeyboardShortcutsInhibitManagerV1 = bar.global();
+    let awake: ZwpIdleInhibitManagerV1 = bar.global();
+
+    let holds = |bar: &Program| {
+        let lock = pointers.lock_pointer(
+            &pane.surface,
+            &pointer,
+            None,
+            Lifetime::Persistent,
+            &bar.handle,
+            (),
+        );
+        let all_keys = keys.inhibit_shortcuts(&pane.surface, &bar.global(), &bar.handle, ());
+        let lit = awake.create_inhibitor(&pane.surface, &bar.handle, ());
+
+        (lock, all_keys, lit)
+    };
+    let held = |desk: &mut Desk| {
+        desk.shell.was_stale(Duration::ZERO);
+        desk.shell.time_is(Duration::ZERO);
+
+        [
+            desk.shell.is_the_pointer_held(),
+            desk.shell.takes_all_keys(),
+            desk.shell.idle.kept_lit_by.is_some(),
+        ]
+    };
+
+    desk.point_at(500, 400);
+
+    let (lock, all_keys, lit) = holds(&bar);
+
+    desk.talk(&mut bar);
+
+    assert_eq!(held(&mut desk), [true; 3]);
+
+    desk.shell.offers(saying(&[
+        (Power::HoldPointer, false),
+        (Power::DesktopKeys, false),
+        (Power::KeepAwake, false),
+    ]));
+
+    assert_eq!(held(&mut desk), [false; 3]);
+
+    lock.destroy();
+    all_keys.destroy();
+    lit.destroy();
+
+    let _again = holds(&bar);
+
+    desk.talk(&mut bar);
+
+    assert_eq!(held(&mut desk), [false; 3]);
 }

@@ -204,7 +204,7 @@ impl Kept {
     }
 
     pub fn rename(&mut self, id: &SessionId, from: &str, to: &str) -> bool {
-        let Some(place) = self.place_of(id, from) else {
+        let Some(place) = self.place_of(id, from).filter(|_| to.len() <= LONGEST_NAME) else {
             return false;
         };
 

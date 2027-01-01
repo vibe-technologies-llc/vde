@@ -545,6 +545,7 @@ impl Manager {
                     &self.atoms,
                     desktop,
                     asked,
+                    self.root,
                     self.focused.is_some(),
                 )?;
             }

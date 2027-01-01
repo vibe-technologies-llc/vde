@@ -250,8 +250,14 @@ impl Shell {
             .map(|root| (root.screen, root.path))
     }
 
-    pub(super) const fn keeps_the_windows_next(&self) -> Option<Duration> {
-        self.returning.keeps_at
+    pub(super) fn keeps_the_windows_next(&self) -> Option<Duration> {
+        let Returning {
+            keeps_at,
+            awaits_until,
+            ..
+        } = self.returning;
+
+        keeps_at.into_iter().chain(awaits_until).min()
     }
 
     pub(super) fn keep_the_windows(&mut self) {

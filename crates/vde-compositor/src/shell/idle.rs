@@ -49,6 +49,7 @@ pub struct Idle {
     inhibitors: HashMap<ZwpIdleInhibitorV1, SurfaceId>,
     awake: HashMap<VdeAwakeV1, String>,
     dark: HashSet<String>,
+    darkened: Duration,
     power: Vec<PowerControl>,
     pub kept_lit_by: Option<String>,
 }
@@ -94,6 +95,23 @@ impl Shell {
         self.tell_the_power();
     }
 
+    pub fn someone_touches_something(&mut self, now: Duration) {
+        const UNTIL_THE_KEYS_ARE_LET_GO: Duration = Duration::from_secs(1);
+
+        let lights = !self.idle.dark.is_empty()
+            && now.saturating_sub(self.idle.darkened) >= UNTIL_THE_KEYS_ARE_LET_GO;
+
+        if lights {
+            self.idle.dark.clear();
+        }
+
+        self.someone_is_here(now);
+
+        if lights {
+            self.look_who_is_seen();
+        }
+    }
+
     pub const fn rests_after(&mut self, after: Option<Duration>) {
         self.idle.rests_after = after;
     }
@@ -134,6 +152,15 @@ impl Shell {
                     .all(|screen| self.idle.dark.contains(&screen.shown.name)))
     }
 
+    pub(super) fn take_back_what_keeps_awake(&mut self) {
+        let held = std::mem::take(&mut self.idle.inhibitors);
+
+        self.idle.inhibitors = held
+            .into_iter()
+            .filter(|(raw, _)| self.still_lets::<ZwpIdleInhibitManagerV1>(raw))
+            .collect();
+    }
+
     pub(super) fn take_back_the_power(&mut self) {
         let power = std::mem::take(&mut self.idle.power);
         let (kept, refused): (Vec<PowerControl>, Vec<PowerControl>) = power
@@ -143,8 +170,11 @@ impl Shell {
         self.idle.power = kept;
 
         for control in refused {
+            self.idle.dark.remove(&control.screen);
             control.raw.failed();
         }
+
+        self.tell_the_power();
     }
 
     pub(super) fn power_without_gone_screens(&mut self) {
@@ -345,7 +375,7 @@ impl Dispatch<ExtIdleNotificationV1, ()> for Shell {
 impl Dispatch<ZwpIdleInhibitManagerV1, ()> for Shell {
     fn request(
         shell: &mut Self,
-        _: &Client,
+        client: &Client,
         _: &ZwpIdleInhibitManagerV1,
         request: zwp_idle_inhibit_manager_v1::Request,
         (): &(),
@@ -355,7 +385,10 @@ impl Dispatch<ZwpIdleInhibitManagerV1, ()> for Shell {
         if let zwp_idle_inhibit_manager_v1::Request::CreateInhibitor { id, surface } = request {
             let inhibitor = data.init(id, ());
 
-            if let Some(&surface) = surface.data::<SurfaceId>() {
+            if let Some(&surface) = surface
+                .data::<SurfaceId>()
+                .filter(|_| shell.lets::<ZwpIdleInhibitManagerV1>(client))
+            {
                 shell.idle.inhibitors.insert(inhibitor, surface);
             }
         }
@@ -471,6 +504,7 @@ impl Dispatch<ZwlrOutputPowerV1, ()> for Shell {
         match mode {
             Mode::Off => {
                 shell.idle.dark.insert(screen);
+                shell.idle.darkened = shell.now;
             }
 
             Mode::On => {

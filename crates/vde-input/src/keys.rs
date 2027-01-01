@@ -90,6 +90,10 @@ impl Keys {
 
         let mut changes = Vec::new();
 
+        if !self.has_the_layout(layout) {
+            return changes;
+        }
+
         for _ in 0..MOST_LAYOUTS {
             if self.components.group.0 == layout {
                 break;
@@ -101,6 +105,16 @@ impl Keys {
 
         changes.dedup();
         changes
+    }
+
+    fn has_the_layout(&self, layout: u32) -> bool {
+        let layout = GroupIndex(layout);
+
+        (0..=u16::from(u8::MAX)).any(|code| {
+            let code = Keycode::from_evdev(code.into());
+
+            self.lookup.effective_group(layout, code) == Some(layout)
+        })
     }
 
     pub const fn lights(&self) -> Lights {
@@ -449,6 +463,18 @@ mod tests {
                 .collect();
 
             assert_eq!(typed, [Some(letter)]);
+        }
+    }
+
+    #[test]
+    fn of_three_layouts_the_one_in_use_stays_where_a_missing_one_is_asked_for() {
+        let mut keys = keys("us,it,de");
+
+        keys.use_the_layout(2);
+
+        for missing in [3, 4, u32::MAX] {
+            assert!(keys.use_the_layout(missing).is_empty());
+            assert_eq!(keys.modifiers().group, 2);
         }
     }
 

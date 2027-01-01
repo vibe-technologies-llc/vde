@@ -123,7 +123,6 @@ pub(super) fn inside_body(app: &ArchiveApp) -> Element<Message> {
         let icons: Rc<worker::Icons> = Rc::new(app.icons.clone());
         let chosen_state = Rc::new(app.chosen.clone());
         let can_edit = app.can_edit();
-        let target_folder = app.target_folder.clone();
         let rows_for_menu = Rc::clone(&rows);
         let rows_for_name = Rc::clone(&rows);
         let nodes_for_menu = Rc::clone(&nodes);
@@ -155,7 +154,7 @@ pub(super) fn inside_body(app: &ArchiveApp) -> Element<Message> {
                     };
                     let node = &nodes_for_menu[visible.node_id];
 
-                    row_context_menu(node, can_edit, &target_folder)
+                    row_context_menu(node, can_edit)
                 })),
                 gives: Some(Rc::new(Carried::default)),
             }),
@@ -308,7 +307,6 @@ pub(super) fn inside_foot(app: &ArchiveApp) -> Element<Message> {
 pub(super) fn row_context_menu(
     node: &Node,
     can_edit: bool,
-    target_folder: &std::path::Path,
 ) -> Vec<Vec<vde_toolkit::widgets::Entry<Message>>> {
     let entry = |icon, text: &str, means| vde_toolkit::widgets::Entry {
         icon,
@@ -342,7 +340,7 @@ pub(super) fn row_context_menu(
         entry(
             Icon::Upload,
             words::menu_unpack_here(),
-            Message::UnpackSingleTo(path.clone(), target_folder.to_path_buf()),
+            Message::UnpackSingle(path.clone()),
         ),
         entry(
             Icon::Folder,

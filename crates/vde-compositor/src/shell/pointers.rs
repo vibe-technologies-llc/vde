@@ -93,6 +93,13 @@ impl Holder {
             Self::Confines(raw) => raw.unconfined(),
         }
     }
+
+    fn client(&self) -> Option<Client> {
+        match self {
+            Self::Locks(raw) => raw.client(),
+            Self::Confines(raw) => raw.client(),
+        }
+    }
 }
 
 impl Hold {
@@ -234,6 +241,25 @@ impl Shell {
 
         if let Some((surface, at)) = left_at {
             self.put_the_pointer(surface, at);
+        }
+    }
+
+    pub(super) fn take_back_the_pointer(&mut self) {
+        let holds = std::mem::take(&mut self.pointers.holds);
+        let (kept, refused): (Vec<Hold>, Vec<Hold>) = holds.into_iter().partition(|hold| {
+            hold.by
+                .client()
+                .is_some_and(|client| self.lets::<ZwpPointerConstraintsV1>(&client))
+        });
+
+        self.pointers.holds = kept;
+
+        for gone in refused {
+            self.pointers.have_locked.remove(&gone.surface);
+
+            if gone.is_active {
+                gone.by.ends();
+            }
         }
     }
 
@@ -423,7 +449,7 @@ impl Shell {
 impl Dispatch<ZwpPointerConstraintsV1, ()> for Shell {
     fn request(
         shell: &mut Self,
-        _: &Client,
+        client: &Client,
         constraints: &ZwpPointerConstraintsV1,
         request: zwp_pointer_constraints_v1::Request,
         (): &(),
@@ -465,7 +491,7 @@ impl Dispatch<ZwpPointerConstraintsV1, ()> for Shell {
                 zwp_pointer_constraints_v1::Error::AlreadyConstrained,
                 "the pointer is held there already",
             );
-        } else {
+        } else if shell.lets::<ZwpPointerConstraintsV1>(client) {
             shell.hold_by(by, surface, region.as_ref(), lifetime);
         }
     }

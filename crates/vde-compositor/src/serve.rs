@@ -1453,7 +1453,7 @@ impl Server {
         const A_STEP: f64 = 1.5;
 
         if !heard.is_empty() {
-            self.wayland.shell.someone_is_here(now());
+            self.wayland.shell.someone_touches_something(now());
         }
 
         let holds_a_pen = heard

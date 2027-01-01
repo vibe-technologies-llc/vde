@@ -473,6 +473,23 @@ fn where_nothing_is_typed_into_it_is_copied() {
         Some("🎉".as_bytes())
     );
 
+    let mut trial = Trial::of(&["🎉"], None, OpensAt::Pointer((100, 100)));
+
+    trial.strikes(Key::Enter, Modifiers::CONTROL);
+    trial.strikes(Key::Enter, Modifiers::CONTROL);
+    trial.strikes(Key::Letter('c'), Modifiers::CONTROL);
+
+    assert!(trial.is_closed());
+    assert_eq!(
+        trial
+            .given
+            .copied
+            .lock()
+            .last()
+            .and_then(|last| last.of("text/plain").map(<[u8]>::to_vec)),
+        Some("🎉".as_bytes().to_vec())
+    );
+
     let mut trial = Trial::having_used(&["🎉"]);
 
     trial.strikes(Key::Letter('c'), Modifiers::CONTROL);

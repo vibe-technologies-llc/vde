@@ -470,18 +470,20 @@ impl Safe {
         replaces: bool,
         asker: &Asker,
     ) -> Result<Place, Refusal> {
-        let known = self
+        is_short_enough(&item)?;
+
+        let replaced = self
             .ring(ring)?
             .the_same_as(&item)
             .filter(|_| replaces)
-            .map(|known| placed(ring, known.id));
+            .cloned();
+        let known = replaced.as_ref().map(|known| placed(ring, known.id));
 
         if let Some(known) = &known {
             self.may(known, asker)?;
         }
 
-        is_short_enough(&item)?;
-        self.has_room_for(ring, &item)?;
+        self.has_room_for(ring, &item, replaced.as_ref())?;
 
         let id = self.content_mut(ring)?.keeps(ring, item, replaces, now())?;
         let place = placed(ring, id);
@@ -505,15 +507,14 @@ impl Safe {
         place: &Place,
         change: impl FnOnce(&mut Item),
     ) -> Result<(), Refusal> {
-        self.item(place)?;
-
-        let item = self.content_mut(&place.ring)?.item_mut(place.item)?;
-        let mut changed = item.clone();
+        let before = self.item(place)?.clone();
+        let mut changed = before.clone();
 
         change(&mut changed);
         is_short_enough(&changed)?;
+        self.has_room_for(&place.ring, &changed, Some(&before))?;
         changed.changed = now();
-        *item = changed;
+        *self.content_mut(&place.ring)?.item_mut(place.item)? = changed;
         self.has_changed(&place.ring)?;
         self.tells(News::Changed(place.clone()));
         Ok(())
@@ -823,15 +824,25 @@ impl Safe {
         }
     }
 
-    fn has_room_for(&self, ring: &str, item: &Item) -> Result<(), Refusal> {
+    fn has_room_for(
+        &self,
+        ring: &str,
+        item: &Item,
+        replaced: Option<&Item>,
+    ) -> Result<(), Refusal> {
         const MOST_ENTRIES: usize = 10_000;
         const MOST_BYTES: usize = 16 << 20;
+
+        if replaced.is_some_and(|replaced| item.length() <= replaced.length()) {
+            return Ok(());
+        }
 
         let (entries, bytes) = self
             .content_with(ring)?
             .rings
             .iter()
             .flat_map(|ring| &ring.items)
+            .filter(|known| replaced.is_none_or(|replaced| known.id != replaced.id))
             .fold((1, item.length()), |(entries, bytes), item| {
                 (entries + 1, bytes + item.length())
             });
@@ -1013,6 +1024,17 @@ mod tests {
             safe.keeps(PASSING, heavy(1 << 19), false, &git),
             Err(Refusal::Full)
         ));
+        assert!(matches!(
+            safe.changes(&place, |item| item.value = Bytes::owned(vec![7; 1 << 19])),
+            Err(Refusal::Full)
+        ));
+        assert!(matches!(
+            safe.keeps(PASSING, heavy(1 << 19), true, &git),
+            Err(Refusal::Full)
+        ));
+
+        safe.keeps(PASSING, item("ada", "git"), true, &git).unwrap();
+
         assert!(matches!(
             safe.adds_a_ring(&"a".repeat(5000), false, "git"),
             Err(Refusal::TooLong { .. })

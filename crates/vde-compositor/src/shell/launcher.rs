@@ -159,9 +159,11 @@ impl Shell {
             asked_at,
             ..
         } = &mut self.launchers;
+
+        let is_asked_already = *is_on_its_way && *asked_for == way;
         let asked = all.iter().find(|launcher| launcher.way == way);
 
-        if let Some(launcher) = asked.filter(|_| !*is_on_its_way) {
+        if let Some(launcher) = asked.filter(|_| !is_asked_already) {
             launcher.raw.over(over);
             launcher.raw.pointed(pointed.x, pointed.y);
 
@@ -365,7 +367,29 @@ impl Shell {
         true
     }
 
+    fn is_too_late(&self, surface: SurfaceId) -> bool {
+        let Launchers {
+            all,
+            is_on_its_way,
+            asked_for,
+            ..
+        } = &self.launchers;
+        let by = |launcher: &Launcher| self.is_of_the_same_process(surface, &launcher.raw);
+
+        *is_on_its_way
+            && all
+                .iter()
+                .find(|launcher| launcher.way == *asked_for)
+                .is_some_and(|asked| !by(asked))
+            && all.iter().any(by)
+    }
+
     pub(super) fn has_come(&mut self, surface: SurfaceId) {
+        if self.is_too_late(surface) {
+            self.close_the_part(surface);
+            return;
+        }
+
         if self.launchers.is_on_its_way {
             self.launchers.came = Some((self.launchers.asked_for, surface));
         }

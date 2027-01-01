@@ -279,9 +279,14 @@ impl Shelf {
         let Some(at) = self.place_of(copied) else {
             return Ok(false);
         };
+        let other = self.place_of(&into).filter(|other| *other != at);
         let known = &self.latest_first[at];
+
+        let pinned_at = known
+            .pinned_at
+            .or_else(|| self.latest_first[other?].pinned_at);
         let changed = Kept {
-            pinned_at: known.pinned_at,
+            pinned_at,
             copied_at: known.copied_at,
             program: known.program.clone(),
             ..Kept::of(into)
@@ -294,8 +299,6 @@ impl Shelf {
                 self.pinned.forget(copied)?;
             }
         }
-
-        let other = self.place_of(&changed.copied).filter(|other| *other != at);
 
         self.latest_first[at] = changed;
 
@@ -467,5 +470,8 @@ pub mod tests {
         assert!(shelf.all()[1].is_pinned());
         assert!(shelf.changes(&text("three"), text("one")).unwrap());
         assert_eq!(said(&shelf), ["one", "changed"]);
+        assert!(shelf.changes(&text("one"), text("changed")).unwrap());
+        assert_eq!(said(&shelf), ["changed"]);
+        assert!(shelf.all()[0].is_pinned());
     }
 }

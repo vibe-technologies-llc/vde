@@ -1,7 +1,7 @@
 use std::{
     env,
     ffi::{OsStr, OsString},
-    fs, io,
+    fs, io, mem,
     os::unix::{ffi::OsStrExt, fs::PermissionsExt, process::CommandExt},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
@@ -25,6 +25,60 @@ const APART: [&str; 3] = ["/usr/bin/setsid", "--fork", "--"];
 enum Given<'a> {
     Files(&'a [PathBuf]),
     Address(&'a str),
+}
+
+#[derive(Debug, Default)]
+struct Word {
+    text: Option<OsString>,
+    stands_for_nothing: bool,
+}
+
+impl Word {
+    fn begins(&mut self) -> &mut OsString {
+        self.text.get_or_insert_default()
+    }
+
+    fn is_empty(&self) -> bool {
+        self.text.as_ref().is_none_or(|text| text.is_empty())
+    }
+
+    fn takes_what_is_given(&self, after: &str) -> bool {
+        let is_all_there_is = after
+            .strip_prefix(['f', 'F', 'u', 'U'])
+            .is_some_and(|after| after.starts_with('"'));
+        let is_plain = self.text.as_ref().is_none_or(|text| {
+            text.as_bytes()
+                .iter()
+                .all(|letter| letter.is_ascii_alphanumeric() || b"-_=:./".contains(letter))
+        });
+
+        is_all_there_is && is_plain
+    }
+
+    fn takes(&mut self, given: Option<OsString>) {
+        match given {
+            Some(given) => self.begins().push(given),
+            None => self.stands_for_nothing = true,
+        }
+    }
+
+    fn takes_all(&mut self, given: impl IntoIterator<Item = OsString>) -> Vec<OsString> {
+        let mut given = given.into_iter();
+
+        if self.is_empty() {
+            self.stands_for_nothing = true;
+            given.collect()
+        } else {
+            self.takes(given.next());
+            Vec::new()
+        }
+    }
+
+    fn said(self) -> Option<OsString> {
+        let is_left_out = self.stands_for_nothing && self.is_empty();
+
+        self.text.filter(|_| !is_left_out)
+    }
 }
 
 impl Given<'_> {
@@ -278,7 +332,7 @@ pub(crate) fn words_of(command: &str, name: &str, files: &[PathBuf]) -> Vec<OsSt
 
 fn words_given(command: &str, name: &str, given: &Given<'_>) -> Vec<OsString> {
     let mut words: Vec<OsString> = Vec::new();
-    let mut word: Option<String> = None;
+    let mut word = Word::default();
     let mut is_quoted = false;
     let mut letters = command.chars();
 
@@ -286,34 +340,41 @@ fn words_given(command: &str, name: &str, given: &Given<'_>) -> Vec<OsString> {
         match letter {
             '"' => {
                 is_quoted = !is_quoted;
-                word.get_or_insert_default();
+                word.begins();
             }
 
-            '\\' if is_quoted => word.get_or_insert_default().extend(letters.next()),
+            '\\' if is_quoted => word.begins().extend(
+                letters
+                    .next()
+                    .map(|letter| OsString::from(String::from(letter))),
+            ),
+            ' ' | '\t' | '\n' if !is_quoted => words.extend(mem::take(&mut word).said()),
 
-            '%' if is_quoted && letters.as_str().starts_with('%') => {
-                letters.next();
-                word.get_or_insert_default().push('%');
+            '%' if is_quoted && !word.takes_what_is_given(letters.as_str()) => {
+                word.begins().push("%");
+
+                if letters.as_str().starts_with('%') {
+                    letters.next();
+                }
             }
 
-            ' ' | '\t' | '\n' if !is_quoted => words.extend(word.take().map(OsString::from)),
+            '%' => match letters.next() {
+                Some('%') => word.begins().push("%"),
+                Some('c') => word.begins().push(name),
+                Some('f') => word.takes(given.files().first().map(OsString::from)),
+                Some('u') => word.takes(given.addresses().into_iter().next()),
 
-            '%' if !is_quoted => match letters.next() {
-                Some('%') => word.get_or_insert_default().push('%'),
-                Some('c') => word.get_or_insert_default().push_str(name),
-                Some('f') => words.extend(given.files().first().map(OsString::from)),
-                Some('F') => words.extend(given.files().iter().map(OsString::from)),
-                Some('u') => words.extend(given.addresses().into_iter().next()),
-                Some('U') => words.extend(given.addresses()),
+                Some('F') => words.extend(word.takes_all(given.files().iter().map(OsString::from))),
+                Some('U') => words.extend(word.takes_all(given.addresses())),
 
                 _ => {}
             },
 
-            letter => word.get_or_insert_default().push(letter),
+            letter => word.begins().push(letter.encode_utf8(&mut [0; 4])),
         }
     }
 
-    words.extend(word.map(OsString::from));
+    words.extend(word.said());
     words
 }
 
@@ -371,6 +432,16 @@ mod tests {
             ["editor", "/a b", "/c", "-n"]
         );
         assert_eq!(words_of("editor %f", "", &files), ["editor", "/a b"]);
+        assert_eq!(
+            words_of("editor --file=%f --on", "", &files),
+            ["editor", "--file=/a b", "--on"]
+        );
+        assert_eq!(words_of("editor \"%f\"", "", &files), ["editor", "/a b"]);
+        assert_eq!(words_of("editor \"%f\" %f", "", &[]), ["editor"]);
+        assert_eq!(
+            words_of("sh -c \"show %f; %f\"", "", &files),
+            ["sh", "-c", "show %f; %f"]
+        );
     }
 
     #[test]

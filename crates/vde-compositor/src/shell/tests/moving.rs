@@ -6,7 +6,7 @@ use wayland_protocols_wlr::layer_shell::v1::client::{
     zwlr_layer_shell_v1::Layer, zwlr_layer_surface_v1::Anchor,
 };
 
-use super::{Desk, Guest, LEFT, Menu, Pane, Program, Stale, locking::Locker, parts};
+use super::{Desk, Guest, LEFT, Menu, Pane, Program, Stale, locking::Locker, parts, screen};
 use crate::shell::{
     Fill, Laid, Subject,
     styles::{self, Case, Passage, Stand},
@@ -979,5 +979,46 @@ fn a_window_that_closes_over_another_is_seen_going_above_it() {
         assert_eq!(pictures.len(), 2, "{style:?}");
         assert!(pictures[1].size.width <= 400, "{style:?}: {pictures:?}");
         assert!(desk.opacities()[1] > 0.0, "{style:?}");
+    }
+}
+
+#[test]
+fn in_every_style_a_notice_comes_and_goes_on_its_own_screen_alone() {
+    const STEP: Duration = Duration::from_millis(15);
+    const STEPS: u32 = 40;
+
+    for style in STYLES {
+        let mut desk = Desk::moving_as(style);
+
+        desk.shell
+            .show_on(vec![screen("DP-1", 1.0), screen("DP-2", 1.0)]);
+
+        let first = desk.shell.screens[0].area;
+        let mut program = desk.let_in(Guest::Part);
+        let stays_there = |desk: &mut Desk, since: Duration| {
+            let mut was_seen = false;
+
+            for step in 0..STEPS {
+                desk.at(since + STEP * step);
+
+                for picture in desk.pictures() {
+                    was_seen = true;
+
+                    assert_eq!(picture.shared_with(&first), Some(picture), "{style:?}");
+                }
+            }
+
+            assert!(was_seen, "{style:?}");
+        };
+
+        program.shown_part(&mut desk, parts::notices);
+        stays_there(&mut desk, Duration::ZERO);
+        desk.at(AT_REST);
+        drop(program);
+
+        let mut other = desk.enter();
+
+        desk.talk(&mut other);
+        stays_there(&mut desk, AT_REST);
     }
 }

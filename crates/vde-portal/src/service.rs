@@ -529,7 +529,7 @@ pub fn tells_of_changes(
             sight.settled(&settings.captures);
             refusals.settled(&settings.powers);
             reading.settled(settings.ease.reads_the_screen);
-            settles_who_may_take_the_input(bus, settings);
+            settles_who_may_control_and_take_the_input(bus, settings);
             wants.settled(&settings.powers);
 
             if settings.rest != rest {
@@ -564,13 +564,14 @@ pub fn tells_of_changes(
     }
 }
 
-fn settles_who_may_take_the_input(bus: &Connection, settings: &Settings) {
+fn settles_who_may_control_and_take_the_input(bus: &Connection, settings: &Settings) {
     let served = block_on(bus.object_server().interface::<_, InputCapture>(PLACE));
 
     if let Ok(served) = served {
         let sessions = block_on(async { Arc::clone(&served.get().await.0) });
 
         sessions.settled_who_may_take_the_input(&settings.input_capture, bus);
+        sessions.settled_who_may_control(&settings.remote_control, bus);
     }
 }
 

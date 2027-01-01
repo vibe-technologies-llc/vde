@@ -43,8 +43,15 @@ impl Machine {
             .map(|mount| mount.source.as_path())
             .chain(swaps.iter().map(PathBuf::as_path));
 
+        let mounted: BTreeSet<String> =
+            sources.filter_map(|path| kernel_name(root, path)).collect();
+        let beside = all_of_each_btrfs(root)
+            .into_iter()
+            .filter(|all| !all.is_disjoint(&mounted))
+            .flatten();
+
         Self {
-            devices: sources.filter_map(|path| kernel_name(root, path)).collect(),
+            devices: beside.chain(mounted.iter().cloned()).collect(),
             numbers: of_the_machine
                 .iter()
                 .map(|mount| mount.number.clone())
@@ -116,6 +123,19 @@ fn kernel_name(root: &Path, device: &Path) -> Option<String> {
     let real = fs::canonicalize(root.join("dev").join(within)).ok()?;
 
     Some(real.file_name()?.to_str()?.to_owned())
+}
+
+fn all_of_each_btrfs(root: &Path) -> Vec<BTreeSet<String>> {
+    let known = root.join("sys/fs/btrfs");
+
+    names_in(&known)
+        .into_iter()
+        .map(|one| {
+            names_in(&known.join(one).join("devices"))
+                .into_iter()
+                .collect()
+        })
+        .collect()
 }
 
 fn parts_in(about: &Path) -> Vec<String> {
@@ -231,6 +251,28 @@ mod tests {
         fs::write(machine.0.join("sys/class/block/md126p1/dev"), "259:7\n").unwrap();
 
         assert!(machine.lies_on("/dev/sda1", Some("linux_raid_member")));
+    }
+
+    #[test]
+    fn every_drive_of_a_btrfs_on_several_holds_the_system_and_those_of_another_do_not() {
+        let machine = Imagined::of("btrfs", "29 1 0:26 /@ / rw - btrfs /dev/sda1 rw\n", "")
+            .device("sda1", "8:1", &[])
+            .device("sdb1", "8:17", &[])
+            .device("sdc1", "8:33", &[])
+            .device("sdd1", "8:49", &[]);
+
+        for (one, devices) in [("1111", ["sda1", "sdb1"]), ("2222", ["sdc1", "sdd1"])] {
+            for device in devices {
+                let about = machine.0.join("sys/fs/btrfs").join(one).join("devices");
+
+                fs::create_dir_all(&about).unwrap();
+                fs::write(about.join(device), "").unwrap();
+            }
+        }
+
+        assert!(machine.lies_on("/dev/sda1", Some("btrfs")));
+        assert!(machine.lies_on("/dev/sdb1", Some("btrfs")));
+        assert!(!machine.lies_on("/dev/sdc1", Some("btrfs")));
     }
 
     #[test]

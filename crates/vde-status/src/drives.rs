@@ -50,6 +50,7 @@ pub struct Drive {
     pub device: PathBuf,
     pub format: String,
     pub label: String,
+    pub id: String,
     pub is_read_only: bool,
     block: OwnedObjectPath,
     whole: Option<OwnedObjectPath>,
@@ -79,7 +80,11 @@ pub struct Use {
 #[derive(Clone, Debug)]
 pub struct Drives {
     asks: Sender<Ask>,
+    _lasts: Arc<Lasts>,
 }
+
+#[derive(Debug)]
+struct Lasts(Sender<Ask>);
 
 #[derive(Clone, Debug)]
 enum Ask {
@@ -90,12 +95,22 @@ enum Ask {
     Rename(Drive, String),
     Changed,
     Lost,
+    Over,
+}
+
+impl Drop for Lasts {
+    fn drop(&mut self) {
+        let _ = self.0.send(Ask::Over);
+    }
 }
 
 impl Drives {
     pub fn watched(told: impl Fn(OfADrive) -> bool + Send + Sync + 'static) -> Self {
         let (asks, asked) = channel();
-        let drives = Self { asks: asks.clone() };
+        let drives = Self {
+            asks: asks.clone(),
+            _lasts: Arc::new(Lasts(asks.clone())),
+        };
 
         thread::spawn(move || keep_up(&asks, &asked, &Arc::new(told)));
         drives
@@ -133,6 +148,7 @@ impl Drive {
             device: PathBuf::from(device),
             format: String::new(),
             label: String::new(),
+            id: String::new(),
             is_read_only: false,
             block: OwnedObjectPath::default(),
             whole: None,
@@ -302,6 +318,7 @@ impl Drive {
                 .unwrap_or_default(),
             format: taken(block, "IdType").unwrap_or_default(),
             label: taken(block, "IdLabel").unwrap_or_default(),
+            id: taken(block, "IdUUID").unwrap_or_default(),
             is_read_only: taken(block, "ReadOnly").unwrap_or(false),
             block: path.clone(),
             whole,
@@ -356,15 +373,22 @@ fn keep_up<T: Fn(OfADrive) -> bool + Send + Sync + 'static>(
     let mut patience = Patience::default();
 
     loop {
-        if let Ok(connection) = block_on(Connection::system()) {
-            let asks = asks.clone();
+        let reached = block_on(async {
+            zbus::Result::Ok((Connection::system().await?, Connection::system().await?))
+        });
+
+        if let Ok((connection, heard_on)) = reached {
+            let (asks, hears) = (asks.clone(), heard_on.clone());
 
             thread::spawn(move || {
-                let _ = block_on(listen(&asks));
+                let _ = block_on(listen(&hears, &asks));
                 let _ = asks.send(Ask::Lost);
             });
 
-            if !follow(&connection, asked, told, &mut patience) {
+            let goes_on = follow(&connection, asked, told, &mut patience);
+            let _ = block_on(heard_on.close());
+
+            if !goes_on {
                 return;
             }
         }
@@ -411,6 +435,7 @@ fn follow<T: Fn(OfADrive) -> bool + Send + Sync + 'static>(
         for ask in std::iter::once(first).chain(asked.try_iter()) {
             match ask {
                 Ask::Lost => return true,
+                Ask::Over => return false,
                 Ask::Changed => {}
 
                 ask => {
@@ -470,7 +495,7 @@ impl Ask {
                 Ok(OfADrive::Failed(String::new()))
             }
 
-            Self::Changed | Self::Lost => Ok(OfADrive::Failed(String::new())),
+            Self::Changed | Self::Lost | Self::Over => Ok(OfADrive::Failed(String::new())),
         }
     }
 }
@@ -565,14 +590,13 @@ async fn read(connection: &Connection) -> zbus::Result<Objects> {
         .deserialize()
 }
 
-async fn listen(asks: &Sender<Ask>) -> zbus::Result<()> {
-    let connection = Connection::system().await?;
+async fn listen(connection: &Connection, asks: &Sender<Ask>) -> zbus::Result<()> {
     let changed = MatchRule::builder()
         .msg_type(Type::Signal)
         .sender(UDISKS)
         .build()?;
 
-    heard(&connection, UDISKS, changed, || {
+    heard(connection, UDISKS, changed, || {
         asks.send(Ask::Changed).is_ok()
     })
     .await
@@ -646,6 +670,7 @@ mod tests {
             device: PathBuf::new(),
             format: String::new(),
             label: String::new(),
+            id: String::new(),
             is_read_only: false,
             block: path("/secret"),
             whole: None,
@@ -683,6 +708,7 @@ mod tests {
             device: PathBuf::new(),
             format: String::new(),
             label: String::new(),
+            id: String::new(),
             is_read_only: false,
             block: path("/secret"),
             whole: None,

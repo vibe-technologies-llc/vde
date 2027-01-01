@@ -16,50 +16,9 @@ seen answer sooner goes first.
 
 Found by reading the code, not by running it: each begins with a test that shows it.
 
-### What costs work, or stops the desktop
-
-- [S] `vde-work`: what an administrator threw away and takes back by Undo is put where it was by following links, as root, so who owns a folder on the way sends it anywhere. It goes
-  the way that restoring from the Bin goes already (`put_where_it_was` in place of `Bin::put_back`, `work.rs`, `undo`).
-- [S] `vde-compositor`: every buffer of a single pixel holds a file of its own that is counted for nobody, so one program, in a sandbox too, uses up all files of the compositor. A pixel needs no file
-  (`shell/shm.rs`, `of_one`).
-- [S] `vde-compositor`: a pointer that a program draws stands still on a screen where only the pointer moves, as the program is never told that its picture was shown
-  (`monitor.rs`, `was_shown`, which returns before it answers).
-- [S] `vde-kin`: who a program is gets read from `.flatpak-info` in the root the program sees, whatever lies there and however long it is. A pipe in its place stops the compositor as the program
-  connects. Opened without waiting and without following a link, a plain file alone, and only so much of it (`naming.rs`, `of_a_process`).
-- [S] `vde-drives`: of a Btrfs that lies on several drives only the mounted one is known as the machine's, and the others are offered to be erased. All that `/sys/fs/btrfs` names count
-  (`machine.rs`). Whether UDisks refuses to format or delete them is not known.
-- [S] `vde-session`: a pipe that another person leaves at `/tmp/.X0-lock` keeps every session from starting. It is opened without waiting and without following a link, and what is no plain file counts as held
-  (`x11_door.rs`, `is_still_held`).
-- [S] `vde-secrets`: while the keyring is locked, how large an entry is gets looked at only once it is open, so any program on the bus has gigabytes held for it. Looked at before it waits
-  (`safe.rs`, `keeps`).
-- [S] `vde-camera`: two photos taken quickly one after the other may get the same name, and one replaces the other without a word. Each is written beside under a name of its own and never
-  put over another (`takes.rs`, `keep_photo`).
-- [S] `vde-x11`: a program that asks for what was copied in the name of the root window makes the window manager deaf to all windows. The root is refused (`selections.rs`).
-- [M] `vde-portal`: a program that loses control from afar in the settings keeps the session it has, and what it films, until it is ended by hand. It ends at once, as input capture does
-  (`controlling.rs`).
-- [S] `vde-notifications`: a program whose process cannot be found out counts as one outside a sandbox, and may replace and take away the notifications of others. It may do neither
-  (`service.rs`, `Notify` and `CloseNotification`). Whether a program in a Flatpak can bring that about was not tried.
-- [S] `vde-secrets`: many small entries that are changed to larger ones pass the 16 MiB a keyring may hold. What makes it larger is refused there, and what makes it smaller is not (`safe.rs`, `changes`).
-- [S] `vde-kms`: one layout that a plane does not take throws away all it does take, so that hardly any program's picture is shown as it is. The others stay, as they do for the plane above
-  (`card.rs`, `taken_as_they_are_by`).
-- [S] `vde-drives`: a stick for Windows is emptied before it is known whether files larger than 4 GiB can be split. Known first (`starting.rs`, `fill_from_a_disc`).
-- [S] `vde-files`: two drives of the same name are one at the side, and hiding it hides both. What was hidden and put in order before stays so (`side.rs`, `key_of_a_drive`).
-- [S] `vde-files`: a dialog to open or save, once its view is changed, makes the rows of every window of Files 20 high, and with the usual settings its own rows are not made lower at all
-  (`files.rs`, `MOST_IN_A_DIALOG`).
-- [S] `vde-archive`: one entry that is unpacked by itself is weighed by all that is ticked, and "Unpack to…" asks for the room of another drive than the chosen one (`app/working.rs`). Where there is no
-  room, the size of the whole archive is told in place of what was asked for (`worker/working.rs`).
-
 ### The compositor and its parts
 
-- [S] Screens that a program made dark stay so as somebody types or moves the pointer, though the architecture says that lights them, and also once the program may no longer do it. `wlopm --off` ends at
-  once and its screens stay dark by intent, so only real input or the permission taken back lights them (`shell/idle.rs`).
-- [S] A program that names the edge of its panel before it says where the panel lies is thrown out. It is looked at once all is said, and an edge that does not exist is refused (`shell/layer.rs`).
-- [S] A program with a valid token brings its window to the front behind the lock. While locked, the window only asks to be seen (`shell/manners.rs`).
-- [S] A window whose place is kept and that is given a name of more than 256 bytes loses its place (`shell/kept_sessions.rs`, `rename`).
-- [S] The places held for windows that do not come back stay until something else wakes the compositor (`shell/returning.rs`, `keeps_the_windows_next`).
-- [S] Another launcher asked for while the first is on its way is not opened (`shell/launcher.rs`).
 - [S] An input device that cannot be given back to logind ends the compositor. It is written down, and the device counts as given back (`vde-seat`, `control.rs`).
-- [S] `vde-input`: with three layouts, one that does not exist moves to the next in place of doing nothing (`keys.rs`, `use_the_layout`).
 - [S] Small ones in one go: what was copied is set to a source that is gone once the question is answered (`shell/clipboard.rs`), a frame of `wlr-screencopy` that failed is offered again
   (`shell/screencopy.rs`), after 500 programs every use counts as new (`shell/offering.rs`), a program whose process is not told counts as the person's own (`wayland.rs`, `who_is`), and a reader that
   takes nothing holds a thread of `vde-shot` (`vde-wayland`, `keeping.rs`).
@@ -68,30 +27,20 @@ Found by reading the code, not by running it: each begins with a test that shows
 
 - [S] `vde-secrets`: any program may say which keyring is the usual one, where later passwords are kept (`service.rs`, `SetAlias`).
 - [S] `vde-secrets`: a question that the program took back is written down as a no of the person (`host.rs`, `are_allowed`).
-- [S] `vde-secrets`: a full keyring refuses an entry that replaces one and makes it no larger, as both are counted (`safe.rs`, `keeps`).
 - [S] `vde-dm`: on a computer with around a thousand people, what the login screen is told is too long and it is turned away. Names are cut and the list ends before that, and a name can be typed
   (`door.rs`).
 - [S] `vde-work`: shares are mounted over one another, and as many as a program likes, without a question. A taken place is refused, and each person has only so many (`share.rs`).
 
 ### The shell
 
-- [S] `vde-status`: the signs of programs in the panel have no limit, and those under a name that nobody owns are never taken away (`emblems.rs`).
 - [S] `vde-notifications`: any program shows cards as if the volume had changed, through Do not disturb and for programs that were silenced. Only parts of VDE may (`service.rs`, `cards.rs`).
 - [S] Any program on the bus can say that a button of a notification was pressed or that it was closed. Who says so is held against who owns the name, as a filter of `zbus` is not enough
   (`vde-status/src/tidings.rs`, `vde-shot/src/kept.rs` and `waiting.rs`).
 - [S] `vde-notifications`: 200 made-up names fill the list of programs for good, and no later one can be silenced (`vde-config`, `notifiers.rs`).
-- [S] `vde-clipboard`: a pinned entry is gone until the next start once another is changed into the same (`kept.rs`).
 - [S] `vde-clipboard`: a picture of one pixel by a thousand takes 110 MiB for a moment to be made small (`kind.rs`, `thumbnail_of`).
-- [S] `vde-clipboard`: with no window to write into, an emoji copied after others were gathered by Ctrl+Enter is replaced by those as the picker closes (`picker.rs`, `copy_and_leave`).
-- [S] `vde-programs`: a desktop file with `--file=%f` or a quoted `%f` starts its program with words that were taken apart (`command.rs`).
-- [S] `vde-programs`: what starts by itself and what was opened lately is written in place, so a crash leaves half of it, and for a moment others may read it (`beginning.rs`, `recent_files.rs`).
-- [S] `vde-portal`: a program that keeps the screen lit and lets go again and again leaves a task behind each time, may hold as many as it likes, and where it goes at the wrong moment the screen stays lit
-  for good. One task for each program, known before it is waited for (`awake.rs`).
 
 ### Settings
 
-- [S] `vde-config`: one unknown name in the lists of the start menu, quick settings or Files makes the whole settings file unreadable, and a name that is there twice is shown twice, against what the
-  architecture says. An empty list stays empty, as that can be chosen (`menus.rs`).
 - [S] A new password or a new person that is canceled while the password is worked out is sent all the same (`pages/people.rs`).
 - [S] Where the question whether new screens are kept cannot be opened, they stay until the next start. They are taken back at once (`second_screen.rs`).
 - [S] A setting that could not be written is still shown as set, and what another program wrote meanwhile is not read (`main.rs`, `kept`).
@@ -102,10 +51,6 @@ Found by reading the code, not by running it: each begins with a test that shows
 
 ### Files, archives and drives
 
-- [M] `vde-files`: every window that is closed leaves its threads behind, and one that watches folders, for as long as Files runs (`files.rs`, `vde-work/src/watch.rs`).
-- [S] `vde-work`: a folder that is deleted and made again under the same name is not watched any more (`watch.rs`).
-- [S] `vde-files`: the bookmarks are written in place, so a full drive or a crash loses them (`places.rs`).
-- [S] `vde-files`: where a drive lies inside another, the way to a folder begins at whichever comes first and not at the nearest (`view.rs`, `crumbs`).
 - [M] `vde-archive`: what cannot be undone is forgotten, and the archive is offered to be thrown away again (`app/changing.rs`).
 - [S] `vde-archive`: of two entries of the same name the last is unpacked but the first is shown, which can hide that it is a program or how large it is (`tree.rs`).
 - [S] `vde-archive`: a made-up size makes the saved share wrong, and ends a debug build (`view/facts.rs`).
@@ -120,8 +65,6 @@ Found by reading the code, not by running it: each begins with a test that shows
 ### Editor, calculator and toolkit
 
 - [S] `vde-document`: a letter with more than 4 KiB of marks on it makes empty rows, and what follows it is not seen (`rows.rs`).
-- [S] `vde-editor`: a file read again once it is gone empties its tab, until Undo. The text stays, and the tab says that the file is gone (`disk.rs`, `app.rs`).
-- [S] `vde-editor`: after "Save and close" met a dialog that was open already, the next plain Save closes the tab (`app.rs`, `closes_once_saved`).
 - [M] `vde-syntax`: lines of nothing but `[`, `/[` or ` _a` are searched to their end for each letter, 30 to 75 ms for 16 KiB, on the thread that draws (`markdown.rs`, `specials.rs`).
 - [L] `vde-calculator`: its keys go by the end of the sum and write at the cursor, so in the middle they make `0x10x2` or `()3`. The toolkit tells what stands before the cursor (`app.rs`, `writes_a_digit`).
 - [S] `vde-toolkit`: in a menu on a screen of another scale than its window's, scrolling sideways goes too far or not far enough, and a screen reader is told wrong places (`face/pointing.rs`, `face/heard.rs`).
@@ -136,7 +79,6 @@ Found by reading the code, not by running it: each begins with a test that shows
 
 - [S] `vde-picture`: a PNG in HDR with fewer than eight bits cannot be cropped, as its reader fails (`cutting/of_png.rs`).
 - [S] `vde-view`: a picture that is dropped on the window while another is cropped loses what the crop has to tell (`viewer.rs`).
-- [S] `vde-camera`: "Open" on a photo starts the program for films (`app.rs`, `opens_the_take`).
 - [S] `vde-camera`: a source that makes its memory smaller while it is read ends the program. A file that can be sealed and is not sealed against it is refused, and a dma-buf, which has no seals, is not
   (`vde-stream`, `sink.rs`).
 - [S] `vde-stream`: sizes and rates from PipeWire near the end of 32 bits run over (`source.rs`, `sink.rs`, `camera.rs`).
@@ -155,10 +97,6 @@ the settings say so. For one in a sandbox it is a wall.
   asked for or set on its own now.
 - [S] A window rule that hides a dialog from pictures and films of the screen does nothing, as only the rule of the window it belongs to is looked at. Either of them hides it
   (`shell/ruling.rs`, `is_kept_from_captures`).
-- [M] A program that is refused all keys, holding the pointer or keeping the screen lit after it had them keeps what it holds and may ask for more until it ends. What it holds is taken back and a new
-  request is refused, as with every other permission (`shell/inhibiting.rs`, `pointers.rs`, `idle.rs`, `offering.rs`).
-- [S] Super+Escape gives the shortcuts back to the desktop, until any program asks for all keys, even for a window behind: then a window that has them by a rule has them again. Only what
-  the window in front asks for counts, and one behind is not told that it has them (`shell/inhibiting.rs`).
 - [S] The window that learns a shortcut, and so is given the keys of volume, brightness and pictures too, is known by the name it gives itself, `vde-settings`, which any program can. It is known by who
   it is instead (`shell/inhibiting.rs`, `learns_a_key`).
 - [S] What one program may hold in the compositor is bounded for surfaces and files alone. Doors for sandboxes, icons not yet given to a window (32 MiB each), the steps of a region and open

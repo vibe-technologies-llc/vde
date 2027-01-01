@@ -68,7 +68,7 @@ fn done() -> Result<()> {
     block_on(service::shows_files(&bus))?;
     background::watches(&bus, &windows);
 
-    plugged::told_on(&bus)?;
+    let _drives = plugged::told_on(&bus)?;
 
     let sight = Arc::<Sight>::default();
     let refusals = Refusals::told_on(&bus)?;

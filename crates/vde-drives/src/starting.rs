@@ -103,6 +103,10 @@ impl Disk {
             });
         }
 
+        for file in listed.iter().filter(|file| file.is_split()) {
+            disc.parts_of(file)?;
+        }
+
         watching.expect(sum.saturating_mul(2));
 
         let into = self.made_ready(&bus)?;
@@ -264,20 +268,23 @@ impl<'a> Disc<'a> {
         Ok(())
     }
 
-    fn sources_of(&self, file: &Listed, to: &Path) -> Result<Vec<(Source, PathBuf)>> {
+    fn parts_of(&self, file: &Listed) -> Result<Vec<WimPart>> {
         const LARGEST_PART: u64 = 3_800 << 20;
 
-        let from = self.at.join(&file.name);
+        Wim::open(&self.at.join(&file.name))?.split(LARGEST_PART)
+    }
 
-        if file.size > LONGEST_FILE {
-            return Ok(Wim::open(&from)?
-                .split(LARGEST_PART)?
+    fn sources_of(&self, file: &Listed, to: &Path) -> Result<Vec<(Source, PathBuf)>> {
+        if file.is_split() {
+            return Ok(self
+                .parts_of(file)?
                 .into_iter()
                 .zip(1..)
                 .map(|(part, number)| (Source::Part(part), named_as_a_part(to, number)))
                 .collect());
         }
 
+        let from = self.at.join(&file.name);
         let source = File::open(&from).map_err(|source| Error::Read { path: from, source })?;
 
         Ok(vec![(Source::File(source), to.to_path_buf())])
@@ -298,6 +305,10 @@ impl Drop for Disc<'_> {
 }
 
 impl Listed {
+    const fn is_split(&self) -> bool {
+        self.size > LONGEST_FILE
+    }
+
     fn starts_a_computer(&self) -> bool {
         let name = self.name.to_string_lossy().to_lowercase();
 

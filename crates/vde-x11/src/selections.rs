@@ -202,8 +202,13 @@ impl Selections {
         atoms: &Atoms,
         desktop: &Desktop,
         asked: SelectionRequestEvent,
+        root: Window,
         is_let: bool,
     ) -> Result<()> {
+        if asked.requestor == root {
+            return Ok(());
+        }
+
         let kinds = shelf_named(asked.selection, atoms)
             .filter(|shelf| (is_let || *shelf == Shelf::Dragged) && asked.owner == self.window)
             .map(|shelf| (shelf, desktop.heard.kinds_on(shelf)));

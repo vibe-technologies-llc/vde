@@ -1,5 +1,5 @@
 use std::{
-    fs::{self, File, OpenOptions},
+    fs::{self, OpenOptions},
     io::{self, Write},
     os::{
         fd::{AsFd, OwnedFd},
@@ -12,7 +12,7 @@ use std::{
     process,
 };
 
-use rustix::{io::Errno, process::Pid};
+use rustix::{fs::OFlags, io::Errno, process::Pid};
 
 use crate::error::{Error, Result};
 
@@ -167,8 +167,17 @@ fn is_still_held(lock: &Path) -> bool {
 
     let mut text = String::new();
 
-    let read = File::open(lock)
-        .and_then(|file| io::Read::read_to_string(&mut io::Read::take(file, LONGEST), &mut text));
+    let opened = OpenOptions::new()
+        .read(true)
+        .custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK).bits().cast_signed())
+        .open(lock);
+    let read = opened.and_then(|file| {
+        if !file.metadata()?.is_file() {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+
+        io::Read::read_to_string(&mut io::Read::take(file, LONGEST), &mut text)
+    });
 
     if let Err(error) = read {
         return error.kind() != io::ErrorKind::NotFound;
@@ -185,10 +194,15 @@ fn is_still_held(lock: &Path) -> bool {
 mod tests {
     use std::{
         env, fs,
-        os::unix::{fs::PermissionsExt, net::UnixStream},
+        os::unix::{
+            fs::{PermissionsExt, symlink},
+            net::UnixStream,
+        },
         path::PathBuf,
         process,
     };
+
+    use rustix::fs::{CWD, FileType, Mode, mknodat};
 
     use super::X11Door;
 
@@ -239,6 +253,17 @@ mod tests {
         fs::write(sockets.join("X1"), "").unwrap();
 
         assert_eq!(X11Door::opened_in(&folder.0).unwrap().name(), ":1");
+    }
+
+    #[test]
+    fn what_another_person_leaves_in_place_of_a_lock_holds_up_nobody() {
+        let folder = Folder::new("pipes");
+        let at = |name: &str| folder.0.join(name);
+
+        mknodat(CWD, at(".X0-lock"), FileType::Fifo, Mode::RUSR, 0).unwrap();
+        symlink("/dev/zero", at(".X1-lock")).unwrap();
+
+        assert_eq!(X11Door::opened_in(&folder.0).unwrap().name(), ":2");
     }
 
     #[test]

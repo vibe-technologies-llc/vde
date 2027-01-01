@@ -378,6 +378,9 @@ impl Shell {
         self.take_back_the_arranging();
         self.take_back_the_virtual_pointers();
         self.take_back_the_power();
+        self.take_back_all_keys();
+        self.take_back_the_pointer();
+        self.take_back_what_keeps_awake();
         self.take_back_the_tables();
         self.take_back_the_input_methods();
         self.take_back_the_virtual_keyboards();

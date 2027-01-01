@@ -10,16 +10,23 @@ use vde_packing::Change;
 use vde_toolkit::{Desk, Stay};
 use vde_work::{Asked, Choosing, Wanted};
 
-use super::{ArchiveApp, DoneState, FaultKind, LockedState, Message, Stage, WorkingState};
+use super::{ArchiveApp, DoneState, FaultKind, LockedState, Message, Stage, Target, WorkingState};
 use crate::{
     words,
     worker::{self, WorkOutcome},
 };
 
 impl ArchiveApp {
+    pub(super) fn usual_target(&self) -> Target {
+        Target {
+            folder: self.target_folder.clone(),
+            free_bytes: self.free_bytes,
+        }
+    }
+
     pub(super) fn start_unpack_work(
         &mut self,
-        into: PathBuf,
+        into: Target,
         chosen: Option<HashSet<PathBuf>>,
         desk: &mut Desk<Message>,
     ) {
@@ -37,16 +44,16 @@ impl ArchiveApp {
             return;
         }
 
-        let needed = if chosen.is_some() {
-            self.tree.chosen_summary().1
-        } else {
-            self.tree.summary.unpacked_bytes
-        };
+        let needed = chosen
+            .as_ref()
+            .map_or(self.tree.summary.unpacked_bytes, |chosen| {
+                self.tree.bytes_within(chosen)
+            });
 
-        if needed > 0 && self.free_bytes > 0 && needed > self.free_bytes {
+        if needed > 0 && into.free_bytes > 0 && needed > into.free_bytes {
             self.fault = Some(FaultKind::NoRoom {
                 needed,
-                free: self.free_bytes,
+                free: into.free_bytes,
             });
             self.set_stage(Stage::Fault);
             return;
@@ -66,13 +73,14 @@ impl ArchiveApp {
             stop: Arc::clone(&stop),
             behind: Arc::clone(&behind),
             return_stage,
+            needed,
         });
         self.set_stage(Stage::Working);
 
         worker::start_unpack(
             number,
             archive,
-            into,
+            into.folder,
             chosen,
             self.active_password(),
             move_to_bin,
@@ -108,6 +116,7 @@ impl ArchiveApp {
             stop: Arc::clone(&stop),
             behind: Arc::clone(&behind),
             return_stage: Stage::NewArchive,
+            needed: self.tree.summary.unpacked_bytes,
         });
         self.set_stage(Stage::Working);
 
@@ -151,6 +160,7 @@ impl ArchiveApp {
             stop: Arc::clone(&stop),
             behind: Arc::clone(&behind),
             return_stage: Stage::Inside,
+            needed: self.tree.summary.unpacked_bytes,
         });
         self.set_stage(Stage::Working);
 
@@ -184,7 +194,12 @@ impl ArchiveApp {
                 && let Some(folder) = chosen.paths.into_iter().next()
                 && let Some(first) = entries.into_iter().next()
             {
-                post.send(Message::UnpackSingleTo(first, folder));
+                let free_bytes = worker::free_space(&folder);
+
+                post.send(Message::UnpackSingleTo(
+                    first,
+                    Target { folder, free_bytes },
+                ));
             }
         });
     }
@@ -209,6 +224,7 @@ impl ArchiveApp {
             stop: Arc::clone(&stop),
             behind: Arc::clone(&behind),
             return_stage: self.stage,
+            needed: self.tree.summary.unpacked_bytes,
         });
         self.set_stage(Stage::Working);
         worker::start_test(
@@ -323,7 +339,7 @@ impl ArchiveApp {
 
             WorkOutcome::NoRoom { needed, free } => {
                 self.fault = Some(FaultKind::NoRoom {
-                    needed: needed.max(self.tree.summary.unpacked_bytes),
+                    needed: needed.max(working.needed),
                     free,
                 });
                 self.set_stage(Stage::Fault);

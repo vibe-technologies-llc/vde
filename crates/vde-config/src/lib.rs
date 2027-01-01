@@ -9,6 +9,7 @@ mod films;
 mod first_start;
 mod glass;
 pub mod gtk;
+mod known;
 mod layouts;
 mod lock;
 mod login_look;

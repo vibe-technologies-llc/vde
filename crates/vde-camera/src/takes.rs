@@ -1,4 +1,5 @@
 use std::{
+    ffi::OsString,
     fs,
     io::{self, Write},
     ops::Deref,
@@ -134,10 +135,22 @@ impl Folders {
             })
     }
 
+    fn kept_free(&self, sort: Sort, when: &ZonedDateTime) -> Result<PathBuf> {
+        loop {
+            let path = self.free_path(sort, when)?;
+
+            match fs::File::create_new(&path) {
+                Ok(_) => return Ok(path),
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(source) => return Err(Error::NotWritten { path, source }),
+            }
+        }
+    }
+
     pub fn keep_photo(&self, pixels: &Pixels, when: &ZonedDateTime) -> Result<PathBuf> {
         let bytes = Format::Jpeg.encoded(pixels)?;
-        let path = self.free_path(Sort::Photo, when)?;
-        let beside = self.photos.join(".being-taken");
+        let path = self.kept_free(Sort::Photo, when)?;
+        let beside = being_taken(&path);
 
         let written = fs::File::create(&beside)
             .and_then(|mut file| file.write_all(&bytes).and_then(|()| file.sync_all()))
@@ -148,11 +161,20 @@ impl Folders {
 
             Err(source) => {
                 let _ = fs::remove_file(&beside);
+                let _ = fs::remove_file(&path);
 
                 Err(Error::NotWritten { path, source })
             }
         }
     }
+}
+
+fn being_taken(path: &Path) -> PathBuf {
+    let mut name = OsString::from(".");
+
+    name.push(path.file_name().unwrap_or_default());
+    name.push(".being-taken");
+    path.with_file_name(name)
 }
 
 pub fn made_small<Held: Deref<Target = [u8]>>(pixels: &Pixels<Held>) -> Picture {
@@ -187,9 +209,10 @@ pub fn room_in(folder: &Path) -> Result<u64> {
 #[cfg(test)]
 mod tests {
     use std::{
+        collections::HashSet,
         env, fs,
         path::PathBuf,
-        process,
+        process, thread,
         time::{Duration, SystemTime},
     };
 
@@ -227,6 +250,21 @@ mod tests {
         assert_eq!(second, folders.photos.join("Photo 2026-12-31 14.52 2.jpg"));
         assert!(fs::read(&first).unwrap().starts_with(b"\xff\xd8\xff"));
         assert_eq!(folders.takes().len(), 2);
+
+        let at_once: HashSet<PathBuf> = thread::scope(|scope| {
+            let taken: Vec<_> = (0..8)
+                .map(|_| scope.spawn(|| folders.keep_photo(&pixels, &when).unwrap()))
+                .collect();
+
+            taken
+                .into_iter()
+                .map(|taken| taken.join().unwrap())
+                .collect()
+        });
+
+        assert_eq!(at_once.len(), 8);
+        assert_eq!(folders.takes().len(), 10);
+        assert_eq!(fs::read_dir(&folders.photos).unwrap().count(), 10);
         assert!(room_in(&folders.films).unwrap() > 0);
 
         fs::remove_dir_all(folder).unwrap();

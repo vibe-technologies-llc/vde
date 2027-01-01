@@ -129,14 +129,29 @@ impl Watcher {
         &self,
         service: String,
         #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] connection: &Connection,
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
     ) -> fdo::Result<()> {
         let sender = header.sender().map(|sender| sender.as_str());
         let item = item_of(&service, sender.unwrap_or_default());
+        let bus = item.split('/').next().unwrap_or_default();
+
+        if owner_of(connection, bus).await.is_none() {
+            return Err(fdo::Error::ServiceUnknown(
+                "nobody is called so on the bus".to_owned(),
+            ));
+        }
+
         let is_known = {
             let mut items = self.items.lock();
 
             let is_known = items.contains(&item);
+
+            if !is_known && items.len() >= MOST_EMBLEMS {
+                return Err(fdo::Error::LimitsExceeded(
+                    "the panel holds no more signs".to_owned(),
+                ));
+            }
 
             if !is_known {
                 items.push(item.clone());

@@ -42,6 +42,6 @@ pub use crate::{
     screen_reader::{begin_the_screen_reader, can_speak, end_the_screen_reader, screen_reader},
     sounds::{SoundTheme, sound_themes},
     terminals::{choose_the_terminal, terminals},
-    used::Used,
+    used::{Used, written_whole},
     were_open::WereOpen,
 };

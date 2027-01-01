@@ -71,9 +71,16 @@ enum Callers {
     Anybody,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Home {
+    Outside,
+    Sandbox(String),
+    Unknown,
+}
+
 struct Sandboxes {
     of_a_process: fn(u32) -> Option<String>,
-    of_a_caller: Mutex<HashMap<String, Option<String>>>,
+    of_a_caller: Mutex<HashMap<String, Home>>,
 }
 
 struct Service {
@@ -106,29 +113,41 @@ impl Sandboxes {
         }
     }
 
-    async fn of(&self, header: &Header<'_>, bus: &Connection) -> Option<String> {
+    async fn of(&self, header: &Header<'_>, bus: &Connection) -> Home {
         const MOST_REMEMBERED: usize = 256;
 
-        let caller = caller_of(header)?;
+        let Some(caller) = caller_of(header) else {
+            return Home::Outside;
+        };
 
         if let Some(known) = self.of_a_caller.lock().get(&caller) {
             return known.clone();
         }
 
-        let process = process_of(header, bus).await?;
-        let sandbox = (self.of_a_process)(process);
+        let Some(process) = process_of(header, bus).await else {
+            return Home::Unknown;
+        };
+        let home = (self.of_a_process)(process).map_or(Home::Outside, Home::Sandbox);
         let mut known = self.of_a_caller.lock();
 
         if known.len() >= MOST_REMEMBERED {
             known.clear();
         }
 
-        known.insert(caller, sandbox.clone());
-        sandbox
+        known.insert(caller, home.clone());
+        home
     }
 }
 
 impl Service {
+    fn may_change(&self, id: u32, home: &Home) -> bool {
+        match home {
+            Home::Outside => true,
+            Home::Sandbox(own) => self.board.is_of(id, own),
+            Home::Unknown => false,
+        }
+    }
+
     fn picture_for(&self, hints: &Hints, is_round: bool) -> (Option<PathBuf>, Option<Art>) {
         let drawn = |name| sent(hints, name).map(|pixels| art_of(&pixels, is_round));
         let encoded = || {
@@ -296,10 +315,15 @@ impl Service {
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] bus: &Connection,
     ) -> u32 {
-        let sandbox = self.sandboxes.of(&header, bus).await;
-        let replaces_id = match &sandbox {
-            Some(own) if !self.board.is_of(replaces_id, own) => 0,
-            _ => replaces_id,
+        let home = self.sandboxes.of(&header, bus).await;
+        let replaces_id = if self.may_change(replaces_id, &home) {
+            replaces_id
+        } else {
+            0
+        };
+        let sandbox = match home {
+            Home::Sandbox(own) => Some(own),
+            Home::Outside | Home::Unknown => None,
         };
         let urgency = Urgency::of(said::<u8>(&hints, "urgency").unwrap_or(1));
         let plain = Notice::new(app_name, summary, body, &actions);
@@ -401,9 +425,9 @@ impl Service {
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] bus: &Connection,
     ) {
-        let sandbox = self.sandboxes.of(&header, bus).await;
+        let home = self.sandboxes.of(&header, bus).await;
 
-        if sandbox.is_none_or(|own| self.board.is_of(id, &own)) {
+        if self.may_change(id, &home) {
             self.board.close(&[id], Why::Withdrawn);
         }
     }
@@ -897,8 +921,11 @@ mod tests {
     #[interface(name = "org.freedesktop.DBus")]
     impl Bus {
         #[zbus(name = "GetConnectionUnixProcessID")]
-        fn process_of(&self, name: &str) -> u32 {
-            name.rsplit('.').next().unwrap().parse().unwrap()
+        fn process_of(&self, name: &str) -> zbus::fdo::Result<u32> {
+            name.rsplit('.')
+                .next()
+                .and_then(|number| number.parse().ok())
+                .ok_or_else(|| zbus::fdo::Error::UnixProcessIdUnknown(name.to_owned()))
         }
 
         fn name_has_owner(&self, name: &str) -> bool {
@@ -1040,6 +1067,7 @@ mod tests {
         const OUTSIDE: &str = ":1.5";
         const ONE: &str = ":1.1001";
         const OTHER: &str = ":1.1002";
+        const NOT_KNOWN: &str = ":1.nobody";
 
         let (says, _said) = channel();
         let board = Arc::new(Board::new(says));
@@ -1099,6 +1127,14 @@ mod tests {
         closes(ONE, own);
 
         assert_eq!(notify(":1.6", theirs, "Balance"), theirs);
+
+        closes(NOT_KNOWN, theirs);
+
+        let of_somebody = notify(NOT_KNOWN, theirs, "Somebody");
+
+        assert_ne!(of_somebody, theirs);
+
+        closes(OUTSIDE, of_somebody);
 
         closes(OUTSIDE, squatting);
 

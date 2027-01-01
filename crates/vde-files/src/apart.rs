@@ -33,6 +33,7 @@ struct State<T> {
     unsorted: VecDeque<Job<T>>,
     lanes: HashMap<Filesystem, Lane<T>>,
     asked: u64,
+    is_over: bool,
 }
 
 struct Held<T> {
@@ -81,10 +82,26 @@ impl<T> Default for Apart<T> {
                     unsorted: VecDeque::new(),
                     lanes: HashMap::new(),
                     asked: 0,
+                    is_over: false,
                 }),
                 is_asked: Condvar::new(),
             }),
         }
+    }
+}
+
+impl<T> Drop for Apart<T> {
+    fn drop(&mut self) {
+        let mut state = self.held.state.lock();
+
+        state.is_over = true;
+        state.unsorted.clear();
+
+        for lane in state.lanes.values_mut() {
+            lane.waiting.clear();
+        }
+
+        self.held.is_asked.notify_all();
     }
 }
 
@@ -155,8 +172,12 @@ fn sort<T: Send + 'static, S: Fn(&Path) -> Filesystem>(
         let unsorted: Vec<(u64, PathBuf)> = {
             let mut state = held.state.lock();
 
-            while state.unsorted.is_empty() {
+            while state.unsorted.is_empty() && !state.is_over {
                 held.is_asked.wait(&mut state);
+            }
+
+            if state.is_over {
+                return;
             }
 
             state

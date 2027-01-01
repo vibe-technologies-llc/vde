@@ -1,6 +1,9 @@
 use std::{
     collections::HashMap,
-    env, fs, io,
+    env,
+    fs::{self, OpenOptions},
+    io::{self, Write},
+    os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
     process,
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -116,15 +119,28 @@ impl Used {
     }
 }
 
-pub(crate) fn written_whole(path: &Path, text: &str) -> io::Result<()> {
-    let beside = path.with_added_extension(format!("{}.new", process::id()));
+pub fn written_whole(path: &Path, text: &str) -> io::Result<()> {
+    const FOR_ONESELF: u32 = 0o600;
 
-    if let Some(folder) = path.parent() {
+    let real = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let beside = real.with_added_extension(format!("{}.new", process::id()));
+
+    if let Some(folder) = real.parent() {
         fs::create_dir_all(folder)?;
     }
 
-    fs::write(&beside, text)
-        .and_then(|()| fs::rename(&beside, path))
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(FOR_ONESELF)
+        .open(&beside)?;
+
+    fs::metadata(&real)
+        .map_or(Ok(()), |before| file.set_permissions(before.permissions()))
+        .and_then(|()| file.write_all(text.as_bytes()))
+        .and_then(|()| file.sync_all())
+        .and_then(|()| fs::rename(&beside, &real))
         .inspect_err(|_| {
             let _ = fs::remove_file(&beside);
         })

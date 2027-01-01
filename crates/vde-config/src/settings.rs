@@ -17,6 +17,7 @@ use crate::{
     error::{Error, Result},
     films::Films,
     glass::Glass,
+    known,
     menus::{QuickMenu, StartButton, StartLists, StartPlace},
     motion::Motion,
     night_light::NightLight,
@@ -177,6 +178,7 @@ pub struct Panel {
     pub put_away: Vec<String>,
     pub never_shown: Vec<String>,
     pub icon_order: Vec<String>,
+    #[serde(deserialize_with = "known::each_once")]
     pub parts: Vec<Part>,
     #[serde(rename = "locked")]
     pub is_locked: bool,
@@ -293,7 +295,9 @@ pub enum Arranged {
 pub struct Start {
     pub opens: Opens,
     pub lists: StartLists,
+    #[serde(deserialize_with = "known::each_once")]
     pub places: Vec<StartPlace>,
+    #[serde(deserialize_with = "known::each_once")]
     pub buttons: Vec<StartButton>,
     pub most_used: u32,
     pub recent_files: bool,
@@ -489,11 +493,14 @@ pub struct Files {
     pub icon_size: u32,
     pub row_size: u32,
     pub sidebar: Option<u32>,
+    #[serde(deserialize_with = "known::each_once")]
     pub columns: Vec<Detail>,
     pub column_widths: BTreeMap<Detail, u32>,
+    #[serde(deserialize_with = "known::each_once")]
     pub side_parts: Vec<SidePart>,
     pub side_order: Vec<String>,
     pub side_hidden: Vec<String>,
+    #[serde(deserialize_with = "known::each_once")]
     pub menu: Vec<InTheMenu>,
 }
 
@@ -1452,10 +1459,10 @@ mod tests {
     use vde_theme::Appearance;
 
     use super::{
-        Buttons, Fitting, Lid, Painted, Panel, Part, Rest, Settings, Shows, SideBySide, Text,
-        Tiles, VERSION, Wall, WhenEmpty,
+        Buttons, Detail, Fitting, Lid, Painted, Panel, Part, Rest, Settings, Shows, SideBySide,
+        SidePart, StartButton, Text, Tiles, VERSION, Wall, WhenEmpty,
     };
-    use crate::Error;
+    use crate::{Error, QuickPart, QuickTile};
 
     fn parsed(text: &str) -> crate::Result<Settings> {
         Settings::parsed(Path::new("settings.toml"), text)
@@ -1471,6 +1478,27 @@ mod tests {
                 ..Settings::default()
             }
         );
+    }
+
+    #[test]
+    fn what_a_list_names_twice_or_nobody_knows_is_passed_over_and_an_empty_one_stays_empty() {
+        let settings = parsed(
+            "[panel]\nparts = [\"start\", \"weather\", \"time\", \"start\"]\n\
+             [start]\nplaces = []\nbuttons = [\"lock\", \"explode\"]\n\
+             [files]\nside-parts = [\"drives\", \"drives\"]\nmenu = [\"new\"]\n\
+             columns = [\"size\", \"colour\"]\n\
+             [quick-menu]\nparts = [\"tiles\", \"\"]\ntiles = [\"dark\", \"dark\"]",
+        )
+        .unwrap();
+
+        assert_eq!(settings.panel.parts, [Part::Start, Part::Time]);
+        assert_eq!(settings.start.places, []);
+        assert_eq!(settings.start.buttons, [StartButton::Lock]);
+        assert_eq!(settings.files.side_parts, [SidePart::Drives]);
+        assert_eq!(settings.files.menu, []);
+        assert_eq!(settings.files.columns, [Detail::Size]);
+        assert_eq!(settings.quick_menu.parts, [QuickPart::Tiles]);
+        assert_eq!(settings.quick_menu.tiles, [QuickTile::Dark]);
     }
 
     #[test]

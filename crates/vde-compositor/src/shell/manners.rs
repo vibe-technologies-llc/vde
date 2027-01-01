@@ -143,7 +143,7 @@ impl Dispatch<WpSinglePixelBufferManagerV1, ()> for Shell {
         {
             let pixel = [b, g, r, a].map(|part| (part >> 24) as u8);
 
-            data.init(id, shm::Buffer::of_one(pixel).ok().map(Buffer::Written));
+            data.init(id, Some(Buffer::Written(shm::Buffer::of_one(pixel))));
         }
     }
 }
@@ -220,7 +220,11 @@ impl Dispatch<XdgActivationV1, ()> for Shell {
                     .and_then(|id| shell.window_of(*id));
 
                 match window {
-                    Some(window) if shell.tokens.take(&token) && shell.may_come_forward(window) => {
+                    Some(window)
+                        if !shell.is_locked()
+                            && shell.tokens.take(&token)
+                            && shell.may_come_forward(window) =>
+                    {
                         shell.bring(window);
                     }
 

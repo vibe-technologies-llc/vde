@@ -465,11 +465,13 @@ impl Card {
         let mut taken = Vec::new();
 
         for format in AS_THEY_ARE {
-            let Some(layouts) = self.layouts_of(plane, format)? else {
-                return Ok(vec![(DmaBuf::XRGB8888, DmaBuf::LINEAR)]);
-            };
+            let layouts = self.layouts_of(plane, format)?.unwrap_or_default();
 
             taken.extend(layouts.into_iter().map(|modifier| (format, modifier)));
+        }
+
+        if taken.is_empty() {
+            taken.push((DmaBuf::XRGB8888, DmaBuf::LINEAR));
         }
 
         Ok(taken)

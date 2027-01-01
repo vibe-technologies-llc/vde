@@ -69,14 +69,30 @@ impl Layered {
         if self.zone < 0 { screen } else { free }
     }
 
-    pub const fn fault(&self) -> Option<&'static str> {
+    pub fn fault(&self) -> Option<(zwlr_layer_surface_v1::Error, &'static str)> {
+        use zwlr_layer_surface_v1::Error;
+
         let is_wide = self.anchor.contains(Anchor::Left) && self.anchor.contains(Anchor::Right);
         let is_tall = self.anchor.contains(Anchor::Top) && self.anchor.contains(Anchor::Bottom);
 
         if self.size.width == 0 && !is_wide {
-            Some("a surface without a width reaches from left to right")
+            Some((
+                Error::InvalidSize,
+                "a surface without a width reaches from left to right",
+            ))
         } else if self.size.height == 0 && !is_tall {
-            Some("a surface without a height reaches from top to bottom")
+            Some((
+                Error::InvalidSize,
+                "a surface without a height reaches from top to bottom",
+            ))
+        } else if self
+            .exclusive_edge
+            .is_some_and(|edge| !self.anchor.contains(anchor_of(edge)))
+        {
+            Some((
+                Error::InvalidExclusiveEdge,
+                "the surface does not lie at the edge it keeps free",
+            ))
         } else {
             None
         }
@@ -367,14 +383,11 @@ impl Dispatch<ZwlrLayerSurfaceV1, Option<SurfaceId>> for Shell {
             ),
 
             Request::SetExclusiveEdge { edge } => {
-                let edge = edge.into_result().unwrap_or(Anchor::empty());
-                let is_held = next.anchor.contains(edge);
+                let edge = edge.into_result().ok();
 
-                next.exclusive_edge = edge_of(edge);
-                (!edge.is_empty() && (next.exclusive_edge.is_none() || !is_held)).then_some((
-                    Error::InvalidExclusiveEdge,
-                    "the surface is not at that edge alone",
-                ))
+                next.exclusive_edge = edge.and_then(edge_of);
+                (edge != Some(Anchor::empty()) && next.exclusive_edge.is_none())
+                    .then_some((Error::InvalidExclusiveEdge, "there is no such edge"))
             }
 
             _ => None,
@@ -389,6 +402,15 @@ impl Dispatch<ZwlrLayerSurfaceV1, Option<SurfaceId>> for Shell {
         if let Some(id) = *id {
             shell.leave_a_part_of(id, &raw.id());
         }
+    }
+}
+
+const fn anchor_of(edge: Edge) -> Anchor {
+    match edge {
+        Edge::Top => Anchor::Top,
+        Edge::Bottom => Anchor::Bottom,
+        Edge::Left => Anchor::Left,
+        Edge::Right => Anchor::Right,
     }
 }
 
@@ -454,6 +476,14 @@ mod tests {
         assert_eq!(bar.leaves_free(SCREEN), Rect::new(0, 35, 1000, 765));
         assert_eq!(bar.fault(), None);
         assert!(layered(Anchor::Top | Anchor::Left, 0, 30).fault().is_some());
+
+        let keeps = |edge| Layered {
+            exclusive_edge: Some(edge),
+            ..bar
+        };
+
+        assert_eq!(keeps(Edge::Left).fault(), None);
+        assert!(keeps(Edge::Bottom).fault().is_some());
     }
 
     #[test]

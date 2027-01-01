@@ -279,7 +279,7 @@ fn side_rows(sheet: &mut Sheet<Message>, kept_off: &[Beside]) -> Vec<Row<Message
     let shows_again = kept_off.iter().map(|beside| {
         let without = hidden
             .iter()
-            .filter(|key| **key != beside.key)
+            .filter(|key| !beside.goes_by(key))
             .cloned()
             .collect();
         let shown = Change::to(
@@ -448,7 +448,10 @@ fn crumbs(path: &Path, files: &Files) -> Vec<Crumb<Message>> {
         .iter()
         .map(|joined| (joined.at(), name_of_a_joined(files, joined)));
 
-    let drive = drives.chain(shares).find(|(at, _)| path.starts_with(at));
+    let drive = drives
+        .chain(shares)
+        .filter(|(at, _)| path.starts_with(at))
+        .max_by_key(|(at, _)| at.components().count());
     let of_the_drive = drive.as_ref().map(|(at, _)| *at);
     let home = env::home_dir().filter(|home| path.starts_with(home));
 
@@ -1037,7 +1040,8 @@ fn contents(files: &Files, side: Side, (beside, above): (f32, f32)) -> Element<M
         return Element::scrolled(key, nothing);
     }
 
-    let large = sizes::shown(&files.by);
+    let by = files.sized_as_shown();
+    let large = sizes::shown(&by);
     let named = files
         .named_in_place()
         .filter(|_| side.is_in_use)
@@ -1049,7 +1053,7 @@ fn contents(files: &Files, side: Side, (beside, above): (f32, f32)) -> Element<M
         listing: seen.listing.clone(),
         pictures: Rc::clone(&files.pictures),
         places: Rc::clone(&files.places),
-        by: files.by.clone(),
+        by,
         menu,
         now: ZonedDateTime::now(),
         dates: files.dates,
@@ -1573,7 +1577,7 @@ pub fn arranging(files: &Files) -> Leaf<Message> {
     };
     let size = Setting::Slider {
         number: Number {
-            value: f64::from(sizes::shown(&by)),
+            value: f64::from(sizes::shown(&files.sized_as_shown())),
             least: f64::from(smallest),
             most: f64::from(largest),
             step: 1.0,

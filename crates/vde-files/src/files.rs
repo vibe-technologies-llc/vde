@@ -144,6 +144,7 @@ pub struct Files {
     pub beside: HashMap<TabId, Beside>,
     pub share: Option<f32>,
     pub by: config::Files,
+    row_in_the_dialog: Option<u32>,
     pub orders: Orders,
     pub drive: Option<drive::Shown>,
     pub text: f32,
@@ -207,6 +208,7 @@ impl Files {
             beside: HashMap::new(),
             share: None,
             by: config::Files::default(),
+            row_in_the_dialog: None,
             orders: Orders::default(),
             drive: None,
             text: 1.0,
@@ -238,6 +240,34 @@ impl Files {
             echoes: Echoes::default(),
             keeper: None,
         }
+    }
+
+    pub fn sized_as_shown(&self) -> config::Files {
+        const MOST_IN_A_DIALOG: u32 = 20;
+
+        let row_size = match (&self.chooser, self.row_in_the_dialog) {
+            (None, _) => self.by.row_size,
+            (Some(_), Some(row)) => row,
+            (Some(_), None) => self.by.row_size.min(MOST_IN_A_DIALOG),
+        };
+
+        config::Files {
+            row_size,
+            ..self.by.clone()
+        }
+    }
+
+    fn keep_the_size(&mut self, size: u32) {
+        let mut by = self.sized_as_shown();
+
+        sizes::keep(&mut by, size);
+
+        if self.chooser.is_some() {
+            self.row_in_the_dialog = Some(by.row_size);
+            by.row_size = self.by.row_size;
+        }
+
+        self.by = by;
     }
 
     pub fn by_for(&self, folder: &Path) -> config::Files {
@@ -852,12 +882,10 @@ impl Files {
                 }
             }
 
-            Arranging::Size(size) => sizes::keep(&mut self.by, size),
+            Arranging::Size(size) => self.keep_the_size(size),
 
             Arranging::Zoom(zoom) => {
-                let size = sizes::zoomed(&self.by, zoom);
-
-                sizes::keep(&mut self.by, size);
+                self.keep_the_size(sizes::zoomed(&self.sized_as_shown(), zoom));
             }
 
             Arranging::Sidebar(wide) => self.by.sidebar = wide.map(|wide| wide.round() as u32),
@@ -1272,8 +1300,6 @@ impl App for Files {
     }
 
     fn settled(&mut self, settings: &Settings, desk: &mut Desk<Message>) {
-        const MOST_IN_A_DIALOG: u32 = 20;
-
         self.pictures.dress(Dress {
             theme: settings.icons.theme.clone(),
             folders: settings.folders(),
@@ -1298,10 +1324,6 @@ impl App for Files {
 
             self.in_the_settings = settings.files.clone();
             self.by = settings.files.clone();
-
-            if self.chooser.is_some() {
-                self.by.row_size = self.by.row_size.min(MOST_IN_A_DIALOG);
-            }
 
             if before != Sorting::of(&self.by)
                 || shown

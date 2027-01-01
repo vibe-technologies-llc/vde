@@ -1,5 +1,11 @@
 use std::{
-    collections::HashMap, env, future::poll_fn, path::PathBuf, pin::Pin, sync::Arc, thread,
+    collections::{HashMap, HashSet},
+    env,
+    future::poll_fn,
+    path::PathBuf,
+    pin::Pin,
+    sync::Arc,
+    thread,
     time::Duration,
 };
 
@@ -51,6 +57,7 @@ struct Holds {
 #[derive(Default)]
 pub struct Keeper {
     holds: Mutex<Holds>,
+    waited_for: Mutex<HashSet<String>>,
     changed: Condvar,
     told_of_the_lock: Mutex<Vec<OwnedObjectPath>>,
     listeners: Mutex<Vec<Box<dyn Fn() + Send>>>,
@@ -109,7 +116,16 @@ impl Keeper {
     }
 
     pub fn hold(&self, who: Option<String>, program: String, keeps: Kept) -> u32 {
+        const MOST_OF_A_PROGRAM: usize = 64;
+        const NOTHING_IS_HELD: u32 = 0;
+
         let mut holds = self.holds.lock();
+
+        if who.is_some()
+            && holds.held.values().filter(|hold| hold.who == who).count() >= MOST_OF_A_PROGRAM
+        {
+            return NOTHING_IS_HELD;
+        }
 
         let number = (1..=u32::MAX)
             .map(|step| holds.last.wrapping_add(step))
@@ -151,20 +167,13 @@ impl Keeper {
     }
 
     fn is_gone(&self, who: &str) {
+        self.waited_for.lock().remove(who);
         self.holds
             .lock()
             .held
             .retain(|_, hold| hold.who.as_deref() != Some(who));
         self.changed.notify_all();
         self.tell_listeners();
-    }
-
-    fn is_known(&self, who: &str) -> bool {
-        self.holds
-            .lock()
-            .held
-            .values()
-            .any(|hold| hold.who.as_deref() == Some(who))
     }
 
     pub fn keeps(&self) -> Kept {
@@ -492,7 +501,9 @@ async fn held_for_the_caller(
 ) -> u32 {
     let who = header.sender().map(ToString::to_string);
 
-    if let Some(who) = who.clone().filter(|who| !keeper.is_known(who)) {
+    let number = keeper.hold(who.clone(), program, keeps);
+
+    if let Some(who) = who.filter(|who| keeper.waited_for.lock().insert(who.clone())) {
         let (keeper, bus) = (Arc::clone(keeper), bus.clone());
 
         smol::spawn(async move {
@@ -503,7 +514,7 @@ async fn held_for_the_caller(
         .detach();
     }
 
-    keeper.hold(who, program, keeps)
+    number
 }
 
 async fn is_gone(bus: &Connection, who: &str) -> zbus::Result<()> {

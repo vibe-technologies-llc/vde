@@ -9,6 +9,7 @@ use crate::{
     entry::{Entry, Person},
     error::{Error, Result},
     folders::said,
+    used::written_whole,
 };
 
 const FOLDER: &str = "autostart";
@@ -206,12 +207,10 @@ impl Beginners {
     }
 
     fn write(&self, file: &Path, text: &str) -> Result<()> {
-        fs::create_dir_all(&self.own)
-            .and_then(|()| fs::write(file, text))
-            .map_err(|source| Error::NotKept {
-                path: file.to_path_buf(),
-                source,
-            })
+        written_whole(file, text).map_err(|source| Error::NotKept {
+            path: file.to_path_buf(),
+            source,
+        })
     }
 }
 

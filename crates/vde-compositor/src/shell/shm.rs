@@ -8,7 +8,6 @@ use std::{
     },
 };
 
-use rustix::fs::{MemfdFlags, memfd_create};
 use vde_core::{DmaBuf, Size};
 use vde_render::Depth;
 use wayland_server::{
@@ -26,9 +25,12 @@ use super::{
 };
 
 #[derive(Debug)]
-struct Memory {
-    file: File,
-    _counted: Option<Counted>,
+enum Memory {
+    Shared {
+        file: File,
+        _counted: Option<Counted>,
+    },
+    Pixel([u8; 4]),
 }
 
 pub struct Pool {
@@ -44,6 +46,32 @@ pub struct Buffer {
     pub stride: u32,
     pub format: Format,
     pub has_alpha: bool,
+}
+
+impl Memory {
+    fn write_at(&self, bytes: &[u8], at: u64) -> io::Result<()> {
+        match self {
+            Self::Shared { file, .. } => file.write_all_at(bytes, at),
+            Self::Pixel(_) => Err(io::ErrorKind::ReadOnlyFilesystem.into()),
+        }
+    }
+
+    fn read_at(&self, into: &mut [u8], at: u64) -> io::Result<()> {
+        match self {
+            Self::Shared { file, .. } => file.read_exact_at(into, at),
+
+            Self::Pixel(pixel) => {
+                let start = usize::try_from(at).unwrap_or(usize::MAX);
+                let asked = pixel
+                    .get(start..)
+                    .and_then(|rest| rest.get(..into.len()))
+                    .ok_or(io::ErrorKind::UnexpectedEof)?;
+
+                into.copy_from_slice(asked);
+                Ok(())
+            }
+        }
+    }
 }
 
 impl Buffer {
@@ -92,16 +120,9 @@ impl Buffer {
         matches!(self.format, Format::Argb8888 | Format::Xrgb8888)
     }
 
-    pub fn of_one(pixel: [u8; 4]) -> io::Result<Self> {
-        let memory = File::from(memfd_create("pixel", MemfdFlags::CLOEXEC)?);
-
-        memory.write_all_at(&pixel, 0)?;
-
-        Ok(Self {
-            memory: Arc::new(Memory {
-                file: memory,
-                _counted: None,
-            }),
+    pub fn of_one(pixel: [u8; 4]) -> Self {
+        Self {
+            memory: Arc::new(Memory::Pixel(pixel)),
             offset: 0,
             size: Size {
                 width: 1,
@@ -110,7 +131,7 @@ impl Buffer {
             stride: Depth::Eight.bytes_of_a_pixel() as u32,
             format: Format::Argb8888,
             has_alpha: true,
-        })
+        }
     }
 
     pub fn write(&self, rows: &[u8]) -> io::Result<()> {
@@ -125,13 +146,13 @@ impl Buffer {
         }
 
         if self.stride as usize == row {
-            return self.memory.file.write_all_at(rows, self.offset);
+            return self.memory.write_at(rows, self.offset);
         }
 
         for (at, pixels) in rows.chunks_exact(row).enumerate() {
             let start = self.offset + at as u64 * u64::from(self.stride);
 
-            self.memory.file.write_all_at(pixels, start)?;
+            self.memory.write_at(pixels, start)?;
         }
 
         Ok(())
@@ -140,7 +161,7 @@ impl Buffer {
     pub fn read(&self, from_row: u32, into: &mut [u8]) -> io::Result<()> {
         let row = u64::from(from_row) * u64::from(self.stride);
 
-        self.memory.file.read_exact_at(into, self.offset + row)
+        self.memory.read_at(into, self.offset + row)
     }
 }
 
@@ -191,7 +212,7 @@ impl Dispatch<WlShm, ()> for Shell {
             data.init(
                 id,
                 Pool {
-                    memory: Arc::new(Memory {
+                    memory: Arc::new(Memory::Shared {
                         file: memory.into(),
                         _counted: shell.count(shm, Counts::Files),
                     }),

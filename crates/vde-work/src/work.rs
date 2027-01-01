@@ -987,7 +987,7 @@ impl Worker<'_> {
         for done in done.into_iter().rev() {
             let undone = match done {
                 Done::Made(path) => self.throw_away(&path),
-                Done::Binned(binned) => self.bin.put_back(&binned).map(|to| {
+                Done::Binned(binned) => self.put_where_it_was(&binned).map(|to| {
                     self.outcome.shows.push(to.clone());
                     self.outcome.done.push(Done::Made(to));
                 }),
@@ -1059,9 +1059,10 @@ mod tests {
         sync::Arc,
     };
 
-    use super::{Allowed, Bin, Clash, Going, NewName, Outcome, Way, Work};
+    use super::{Allowed, Bin, Clash, Done, Going, NewName, Outcome, Way, Work};
     use crate::{
         about::{May, Whose},
+        bin::Binned,
         copying::checked_name,
         error::Error,
         scratch::Scratch,
@@ -1653,6 +1654,22 @@ mod tests {
             assert_eq!(listed(), ["old"], "{told}");
             assert!(kept.join("a").is_file(), "{told}");
         }
+
+        fs::write(kept.join("binned"), "binned").unwrap();
+
+        let binned = Binned {
+            was_at: way.join("binned"),
+            ..bin.take(&kept.join("binned")).unwrap()
+        };
+        let undone = Work::Undo(vec![Done::Binned(binned.clone())]).done_trusting(
+            &bin,
+            &Going::new(|_| {}),
+            Some(Vec::new()),
+        );
+
+        assert!(undone.done.is_empty());
+        assert!(binned.file.is_file());
+        assert_eq!(listed(), ["old"]);
 
         let own = Some(vec![rustix::process::getuid().as_raw()]);
 

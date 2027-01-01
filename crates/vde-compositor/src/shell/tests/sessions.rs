@@ -388,6 +388,7 @@ fn what_is_removed_is_forgotten_and_what_is_renamed_is_not() {
 
     shown(&mut desk, &mut again, (300, 200));
     again.window.rename("other".to_owned());
+    again.window.rename("o".repeat(300));
     desk.talk(&mut again.program);
 
     drop(desk);

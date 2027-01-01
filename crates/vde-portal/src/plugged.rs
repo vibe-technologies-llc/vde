@@ -29,7 +29,7 @@ struct Plugged {
     bus: Connection,
 }
 
-pub fn told_on(bus: &Connection) -> Result<()> {
+pub fn told_on(bus: &Connection) -> Result<Drives> {
     let plugged = Arc::new(Plugged {
         held: Mutex::default(),
         bus: bus.clone(),
@@ -37,11 +37,10 @@ pub fn told_on(bus: &Connection) -> Result<()> {
     let hearing = Arc::clone(&plugged);
 
     listens_to_notices(bus, move |message| hearing.hears(message))?;
-    Drives::watched(move |told| {
+    Ok(Drives::watched(move |told| {
         plugged.sees(told);
         true
-    });
-    Ok(())
+    }))
 }
 
 impl Held {

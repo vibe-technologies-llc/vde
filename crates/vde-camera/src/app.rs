@@ -829,17 +829,22 @@ impl Camera {
     }
 
     fn opens_the_take(&self, desk: &Desk<Message>) {
+        const PHOTOS: &str = "image/jpeg";
         const FILMS: &str = "video/mp4";
 
-        let Some(path) = self.in_hand().map(|take| take.path.clone()) else {
+        let Some(Take { path, sort }) = self.in_hand().cloned() else {
             return;
+        };
+        let kind = match sort {
+            Sort::Photo => PHOTOS,
+            Sort::Film => FILMS,
         };
         let post = desk.post();
 
         thread::spawn(move || {
             let mimes = vde_programs::Mimes::load();
             let opened = vde_programs::Openers::load()
-                .of(FILMS, &mimes)
+                .of(kind, &mimes)
                 .first()
                 .map(|program| {
                     vde_programs::open(

@@ -857,8 +857,8 @@ impl Shell {
         let mut has_moved = false;
 
         if let (Some(next), Raw::Layered(raw)) = (part.next, &part.raw) {
-            if let Some(why) = next.fault() {
-                raw.post_error(zwlr_layer_surface_v1::Error::InvalidSize, why);
+            if let Some((fault, why)) = next.fault() {
+                raw.post_error(fault, why);
                 return;
             }
 
@@ -1019,12 +1019,20 @@ impl Shell {
             return false;
         };
 
-        self.dismiss_those_of(self.parts[at].surface);
-        self.parts.remove(at).raw.close();
+        self.close_the_part(self.parts[at].surface);
         self.forget_what_was_typed_ahead();
+        true
+    }
+
+    pub(super) fn close_the_part(&mut self, surface: SurfaceId) {
+        self.dismiss_those_of(surface);
+
+        for closed in self.parts.extract_if(.., |part| part.surface == surface) {
+            closed.raw.close();
+        }
+
         self.is_stale = true;
         self.focus();
-        true
     }
 
     fn screen_named(&self, name: &str) -> Option<&Screen> {

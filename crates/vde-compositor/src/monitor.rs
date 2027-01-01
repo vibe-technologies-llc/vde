@@ -1627,7 +1627,9 @@ impl Monitor {
         let frame = self.rhythm.under_way();
         let haste = self.rhythm.was_shown(at)?;
         let had_one_raised = self.raising.shown().is_some();
-        let has_raised = self.raising.was_shown();
+
+        self.raising.was_shown();
+
         let has_one_raised = self.raising.shown().is_some();
 
         self.is_left_to_the_flip = false;
@@ -1641,7 +1643,6 @@ impl Monitor {
         }
 
         self.shown = match self.comes.take() {
-            None if !has_raised => return frame,
             None => self.shown.take(),
 
             Some(Comes::Drawn) => {

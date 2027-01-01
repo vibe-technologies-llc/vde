@@ -269,9 +269,19 @@ fn output_power_management_darkens_and_wakes_individual_screens_and_follows_idle
         Some(&PowerEvent::Mode(Mode::On))
     );
 
+    power.set_mode(Mode::Off);
+    desk.talk(&mut waker);
+    desk.shell.someone_touches_something(ms(300));
+
+    assert!(desk.shell.is_screen_at_rest("DP-1"));
+
+    desk.shell.someone_touches_something(ms(1100));
+
+    assert!(!desk.shell.is_screen_at_rest("DP-1"));
+
     desk.shell.rests_after(Some(ms(500)));
-    desk.shell.time_is(ms(1000));
-    desk.shell.time_is(ms(1500));
+    desk.shell.time_is(ms(1200));
+    desk.shell.time_is(ms(1700));
     desk.talk(&mut watcher);
 
     assert!(desk.shell.is_at_rest());

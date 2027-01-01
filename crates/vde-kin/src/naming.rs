@@ -1,17 +1,18 @@
 use std::{
-    fs::{self, File},
+    fs::{self, File, OpenOptions},
     io::Read,
-    os::unix::fs::MetadataExt,
+    os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::{Component, Path, PathBuf},
 };
+
+use rustix::fs::OFlags;
 
 pub const FLATPAK: &str = "flatpak:";
 pub const APP_IMAGE: &str = "appimage:";
 pub const SCRIPT: &str = "script:";
 
 pub fn of_a_process(process: u32) -> Option<String> {
-    let sandbox = fs::read_to_string(format!("/proc/{process}/root/.flatpak-info"))
-        .ok()
+    let sandbox = told_plainly(Path::new(&format!("/proc/{process}/root/.flatpak-info")))
         .and_then(|about| flatpak_in(&about));
 
     sandbox.or_else(|| {
@@ -26,6 +27,21 @@ pub fn of_a_process(process: u32) -> Option<String> {
             Some(named(&program))
         }
     })
+}
+
+fn told_plainly(path: &Path) -> Option<String> {
+    const MOST_READ: u64 = 64 * 1024;
+
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK).bits().cast_signed())
+        .open(path)
+        .ok()
+        .filter(|file| file.metadata().is_ok_and(|about| about.is_file()))?;
+    let mut told = String::new();
+
+    file.take(MOST_READ).read_to_string(&mut told).ok()?;
+    Some(told)
 }
 
 pub fn of_a_command(command: &str, folders: &[PathBuf]) -> Option<String> {
@@ -276,9 +292,12 @@ mod tests {
         time::{Duration, Instant},
     };
 
+    use rustix::fs::{CWD, FileType, Mode, mknodat};
+
     use super::{
         flatpak_in, is_an_interpreter, is_in_our_mounts, is_the_portal,
         is_where_the_portal_is_installed, named, of_a_command, of_a_process, script_in,
+        told_plainly,
     };
 
     fn once_it_runs(mut child: Child, program: &str) -> Child {
@@ -313,6 +332,25 @@ mod tests {
         ] {
             assert_eq!(named(Path::new(path)), name);
         }
+    }
+
+    #[test]
+    fn only_a_plain_file_says_who_a_program_is_and_nobody_waits_for_it() {
+        let folder = std::env::temp_dir().join(format!("vde-naming-{}", std::process::id()));
+        let at = |name: &str| folder.join(name);
+
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(at("plain"), "told").unwrap();
+        std::os::unix::fs::symlink(at("plain"), at("link")).unwrap();
+        mknodat(CWD, at("pipe"), FileType::Fifo, Mode::RUSR, 0).unwrap();
+
+        assert_eq!(told_plainly(&at("plain")).as_deref(), Some("told"));
+
+        for other in ["link", "pipe", ".", "gone"] {
+            assert_eq!(told_plainly(&at(other)), None, "{other}");
+        }
+
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

@@ -241,6 +241,10 @@ impl Stand {
     }
 
     fn controlled(devices: u32) -> Self {
+        Self::controlled_for(devices, None)
+    }
+
+    fn controlled_for(devices: u32, kept_for: Option<&str>) -> Self {
         let stand = Self::new();
         let (ours, theirs) = UnixStream::pair().unwrap();
 
@@ -276,6 +280,7 @@ impl Stand {
             remote: Some((remote, desk)),
             devices,
             aims,
+            kept_for: kept_for.map(str::to_owned),
             results: HashMap::new(),
         };
 
@@ -889,4 +894,35 @@ fn what_is_asked_for_is_read_as_the_portal_says_it() {
             restored: Some((Sharing::POINTER, vec!["screen\nDP-1".to_owned()])),
         }
     );
+}
+
+#[test]
+fn a_program_the_person_takes_control_back_from_loses_it_at_once() {
+    const PROGRAM: &str = "org.example.Afar";
+
+    let may = |is_let: Option<bool>| RemoteControl {
+        programs: is_let
+            .map(|is_let| BTreeMap::from([(PROGRAM.to_owned(), is_let)]))
+            .unwrap_or_default(),
+    };
+
+    for (kept_for, is_let, stays) in [
+        (Some(PROGRAM), Some(true), true),
+        (Some(PROGRAM), Some(false), false),
+        (Some(PROGRAM), None, false),
+        (None, Some(false), true),
+        (None, None, true),
+    ] {
+        let stand = Stand::controlled_for(DEVICES, kept_for);
+
+        stand
+            .sessions
+            .settled_who_may_control(&may(is_let), &stand._server);
+
+        assert_eq!(stand.is_open(), stays, "{kept_for:?} {is_let:?}");
+
+        if !stays {
+            stand.waits_until(|stand| stand.asked().last() == Some(&Asked::Gone));
+        }
+    }
 }

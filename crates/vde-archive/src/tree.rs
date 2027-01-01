@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     ffi::OsString,
     path::{Component, Path, PathBuf},
     rc::Rc,
@@ -265,6 +265,14 @@ impl ArchiveTree {
         }
 
         (count, bytes)
+    }
+
+    pub fn bytes_within(&self, chosen: &HashSet<PathBuf>) -> u64 {
+        self.nodes
+            .iter()
+            .filter(|node| !node.is_folder)
+            .filter(|node| node.path.ancestors().any(|above| chosen.contains(above)))
+            .fold(0, |sum, node| sum.saturating_add(node.size))
     }
 
     pub fn chosen_paths(&self) -> Vec<PathBuf> {

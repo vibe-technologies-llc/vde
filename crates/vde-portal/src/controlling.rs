@@ -39,6 +39,7 @@ struct Control {
     devices: u32,
     aims: HashMap<u32, Aim>,
     is_handed_over: bool,
+    kept_for: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -55,6 +56,7 @@ struct Granted {
     remote: Option<(vde_wayland::Remote, Desk)>,
     devices: u32,
     aims: HashMap<u32, Aim>,
+    kept_for: Option<String>,
     results: Results,
 }
 
@@ -157,7 +159,35 @@ impl Asking {
     }
 }
 
+impl Control {
+    fn is_no_longer_allowed(&self, may: &RemoteControl) -> bool {
+        self.kept_for
+            .as_ref()
+            .is_some_and(|program| may.programs.get(program) != Some(&true))
+    }
+}
+
 impl Sessions {
+    pub fn settled_who_may_control(&self, may: &RemoteControl, bus: &Connection) {
+        let refused: Vec<String> = self
+            .0
+            .lock()
+            .iter()
+            .filter(|(_, session)| {
+                session
+                    .remoting
+                    .as_ref()
+                    .and_then(|remoting| remoting.control.as_ref())
+                    .is_some_and(|control| control.is_no_longer_allowed(may))
+            })
+            .map(|(name, _)| name.clone())
+            .collect();
+
+        for session in refused {
+            self.closes(&session, bus);
+        }
+    }
+
     fn selects_devices(&self, session: &str, asking: Asking) -> bool {
         let mut sessions = self.0.lock();
 
@@ -200,6 +230,7 @@ impl Sessions {
             remote,
             devices,
             aims,
+            kept_for,
             results,
         } = granted;
         let relay = match remote {
@@ -228,6 +259,7 @@ impl Sessions {
             devices,
             aims,
             is_handed_over: false,
+            kept_for,
         });
 
         match self
@@ -831,11 +863,15 @@ fn controlled(
         results.insert("persist_mode", Variant::from(0_u32));
     }
 
+    let is_kept = answer.is_controlled && answer.is_remembered && !program.is_empty();
+    let kept_for = is_kept.then(|| program.to_owned());
+
     Ok(Some(Granted {
         running,
         remote,
         devices,
         aims,
+        kept_for,
         results,
     }))
 }
