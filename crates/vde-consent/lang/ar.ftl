@@ -87,3 +87,7 @@ code = الرمز
 touch-the-reader = المس قارئ البصمة
 finger-not-read = لم تُقرأ البصمة. أعد المحاولة
 password-once-the-reader-gives-up = تُطلب كلمة المرور إن لم ينجح ذلك
+wants-a-permission = يطلب { $program } إذنًا
+once = مرة واحدة
+until-it-closes = حتى يُغلق
+always = دائمًا

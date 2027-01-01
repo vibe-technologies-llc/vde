@@ -392,16 +392,22 @@ impl GlobalDispatch<ExtForeignToplevelListV1, Audience> for Shell {
     ) {
         let raw = data.init(new, ());
 
-        if !shell.gives::<ExtForeignToplevelListV1>(client) {
-            raw.finished();
-            return;
-        }
+        shell.gives_or_asks::<ExtForeignToplevelListV1>(client, move |shell, may| {
+            if !raw.is_alive() {
+                return;
+            }
 
-        shell.listeners.push(Listener {
-            raw,
-            known: Vec::new(),
+            if !may {
+                raw.finished();
+                return;
+            }
+
+            shell.listeners.push(Listener {
+                raw,
+                known: Vec::new(),
+            });
+            shell.tell_the_listeners();
         });
-        shell.tell_the_listeners();
     }
 
     fn can_view(client: Client, audience: &Audience) -> bool {
@@ -456,18 +462,24 @@ impl GlobalDispatch<ZwlrForeignToplevelManagerV1, Audience> for Shell {
     ) {
         let raw = data.init(new, ());
 
-        if !shell.gives::<ZwlrForeignToplevelManagerV1>(client) {
-            shell
-                .offering
-                .withdraw(shell.now, Withdrawn::WindowManager(raw));
-            return;
-        }
+        shell.gives_or_asks::<ZwlrForeignToplevelManagerV1>(client, move |shell, may| {
+            if !raw.is_alive() {
+                return;
+            }
 
-        shell.foreign_managers.push(ForeignManager {
-            raw,
-            shown: Vec::new(),
+            if !may {
+                shell
+                    .offering
+                    .withdraw(shell.now, Withdrawn::WindowManager(raw));
+                return;
+            }
+
+            shell.foreign_managers.push(ForeignManager {
+                raw,
+                shown: Vec::new(),
+            });
+            shell.tell_the_foreign_managers();
         });
-        shell.tell_the_foreign_managers();
     }
 
     fn can_view(client: Client, audience: &Audience) -> bool {

@@ -99,27 +99,36 @@ impl Dispatch<ZwlrGammaControlManagerV1, ()> for Shell {
             return;
         };
         let raw = data.init(id, ());
-        let may = shell.gives::<ZwlrGammaControlManagerV1>(client);
+        let wanted = output.data::<String>().cloned();
 
-        let free = output
-            .data::<String>()
-            .filter(|_| may)
-            .filter(|screen| shell.gamma.control_of(screen).is_none())
-            .and_then(|screen| Some((screen.clone(), *shell.gamma.lengths.get(screen)?)));
-
-        match free {
-            Some((screen, length)) => {
-                raw.gamma_size(u32::try_from(length).unwrap_or(u32::MAX));
-                shell.gamma.controls.push(GammaControl {
-                    raw,
-                    screen,
-                    length,
-                    table: None,
-                });
+        shell.gives_or_asks::<ZwlrGammaControlManagerV1>(client, move |shell, may| {
+            if !raw.is_alive() {
+                return;
             }
 
-            None => raw.failed(),
-        }
+            let free = wanted
+                .filter(|_| may)
+                .filter(|screen| shell.gamma.control_of(screen).is_none())
+                .and_then(|screen| {
+                    let length = *shell.gamma.lengths.get(&screen)?;
+
+                    Some((screen, length))
+                });
+
+            match free {
+                Some((screen, length)) => {
+                    raw.gamma_size(u32::try_from(length).unwrap_or(u32::MAX));
+                    shell.gamma.controls.push(GammaControl {
+                        raw,
+                        screen,
+                        length,
+                        table: None,
+                    });
+                }
+
+                None => raw.failed(),
+            }
+        });
     }
 }
 

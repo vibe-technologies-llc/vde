@@ -1,6 +1,6 @@
 use std::{collections::BTreeSet, fmt, time::Duration};
 
-use vde_config::{Kind, Offered, Permitted, Power, Protocol};
+use vde_config::{Kind, Offered, Permitted, Power, Protocol, Strangers};
 use vde_protocol::{
     server::{
         vde_asking_v1::VdeAskingV1, vde_film_colours_v1::VdeFilmColoursV1,
@@ -22,12 +22,13 @@ use wayland_protocols_wlr::{
 };
 use wayland_server::{
     Client, DisplayHandle, GlobalDispatch, Resource,
-    backend::{GlobalId, ObjectId},
+    backend::{ClientId, GlobalId, ObjectId},
 };
 
 use super::{
     Shell,
     sandbox::{Guest, Visitor},
+    wanting::Wanting,
 };
 
 const UNTIL_ALL_KNOW: Duration = Duration::from_secs(10);
@@ -66,6 +67,7 @@ pub struct Offering {
     shelves: Vec<Shelf>,
     withdrawn: Vec<(Duration, Withdrawn)>,
     refused: BTreeSet<(Option<String>, Power)>,
+    pub wanting: Wanting,
 }
 
 impl Withdrawn {
@@ -236,8 +238,8 @@ impl Offering {
         visitor
     }
 
-    fn lets(&self, visitor: &Visitor, interface: &str) -> bool {
-        self.offers(visitor.guest, interface) && self.lacks(visitor, interface).is_none()
+    fn lets(&self, client: &ClientId, visitor: &Visitor, interface: &str) -> bool {
+        self.offers(visitor.guest, interface) && self.lacks(client, visitor, interface).is_none()
     }
 
     fn offers(&self, guest: Guest, interface: &str) -> bool {
@@ -252,18 +254,42 @@ impl Offering {
         }
     }
 
-    fn lacks(&self, visitor: &Visitor, interface: &str) -> Option<Power> {
+    fn lacks(&self, client: &ClientId, visitor: &Visitor, interface: &str) -> Option<Power> {
         let power = Power::behind(interface).filter(|_| !visitor.is_ours)?;
-        let is_allowed = self
-            .permitted
-            .powers
-            .allow(visitor.program.as_deref(), power);
+        let program = visitor.program.as_deref();
+        let is_allowed = self.permitted.powers.allow(program, power)
+            || program
+                .and_then(|program| self.permitted.powers.said_of(program, power))
+                .is_none()
+                && self.wanting.has_given(client, power);
 
         (!is_allowed).then_some(power)
     }
 
-    fn is_news(&mut self, visitor: &Visitor, interface: &str) -> Option<Power> {
-        let power = self.lacks(visitor, interface)?;
+    pub fn would_ask(&self, client: &Client, interface: &str) -> Option<(String, Power)> {
+        let visitor = client.get_data::<Visitor>()?;
+        let power = Power::behind(interface).filter(|_| !visitor.is_ours)?;
+        let program = visitor.program.as_ref()?;
+
+        let is_asked_about = visitor.guest == Guest::Program
+            && self.offers(visitor.guest, interface)
+            && !self.is_said_without_asking(program, power);
+
+        is_asked_about.then(|| (program.clone(), power))
+    }
+
+    pub fn is_said_without_asking(&self, program: &str, power: Power) -> bool {
+        power.is_usual()
+            || self.permitted.powers.unknown != Strangers::Asked
+            || self.permitted.powers.said_of(program, power).is_some()
+    }
+
+    pub fn would_allow(&self, program: &str, power: Power) -> bool {
+        self.permitted.powers.allow(Some(program), power)
+    }
+
+    fn is_news(&mut self, client: &ClientId, visitor: &Visitor, interface: &str) -> Option<Power> {
+        let power = self.lacks(client, visitor, interface)?;
         let is_undecided = self.offers(visitor.guest, interface)
             && visitor.guest == Guest::Program
             && visitor
@@ -303,6 +329,7 @@ impl Shell {
             shelves,
             withdrawn,
             refused,
+            ..
         } = &mut self.offering;
 
         *held = permitted;
@@ -314,6 +341,7 @@ impl Shell {
             });
         }
 
+        self.settles_what_was_wanted();
         self.take_back_the_captures();
         self.take_back_the_lists_of_windows();
         self.take_back_the_clipboard();
@@ -328,15 +356,21 @@ impl Shell {
     }
 
     pub(super) fn lets<I: Resource>(&self, client: &Client) -> bool {
-        client
-            .get_data::<Visitor>()
-            .is_some_and(|visitor| self.offering.lets(visitor, I::interface().name))
+        client.get_data::<Visitor>().is_some_and(|visitor| {
+            self.offering
+                .lets(&client.id(), visitor, I::interface().name)
+        })
     }
 
     pub(super) fn gives<I: Resource>(&mut self, client: &Client) -> bool {
         let interface = I::interface().name;
+
+        if let Some((program, power)) = self.offering.would_ask(client, interface) {
+            return self.asks_the_person_for(client.id(), program, power, None) == Some(true);
+        }
+
         let news = client.get_data::<Visitor>().and_then(|visitor| {
-            let power = self.offering.is_news(visitor, interface)?;
+            let power = self.offering.is_news(&client.id(), visitor, interface)?;
 
             Some((visitor.program.as_deref(), power))
         });

@@ -131,27 +131,33 @@ fn what_each_may(
     faces: &Faces,
 ) -> Vec<Row> {
     let powers = sheet.now(|settings| &mut settings.powers);
-    let says_of_others = |may: bool| {
-        Change::by(move |settings: &mut Settings| {
-            settings.powers.unknown = if may {
-                Strangers::Allowed
-            } else {
-                Strangers::Refused
-            };
-        })
+    let says_of_others = |unknown: Strangers| {
+        Change::by(move |settings: &mut Settings| settings.powers.unknown = unknown)
     };
-    let are_allowed = powers.unknown == Strangers::Allowed;
-    let about = if are_allowed {
-        words::security_other_programs_allowed()
-    } else {
-        words::security_other_programs_refused()
+    let choices = [
+        (words::security_allowed(), Strangers::Allowed),
+        (words::security_ask_me(), Strangers::Asked),
+        (words::security_not_allowed(), Strangers::Refused),
+    ];
+    let about = match powers.unknown {
+        Strangers::Allowed => words::security_other_programs_allowed(),
+        Strangers::Asked => words::security_other_programs_asked(),
+        Strangers::Refused => words::security_other_programs_refused(),
     };
 
     let others = Element::setting(
         words::security_other_programs(),
         about,
-        allowed_or_not(are_allowed, says_of_others),
-        are_allowed.then(|| says_of_others(false).into()),
+        Setting::Choice {
+            chosen: choices
+                .iter()
+                .position(|(_, unknown)| *unknown == powers.unknown),
+            options: choices
+                .iter()
+                .map(|&(name, unknown)| (name.to_owned(), says_of_others(unknown).into()))
+                .collect(),
+        },
+        (powers.unknown != Strangers::Refused).then(|| says_of_others(Strangers::Refused).into()),
     );
     let others = Row::of(words::security_other_programs(), about, others);
     let named = powers.programs.into_iter().flat_map(|(program, said)| {
@@ -335,7 +341,9 @@ mod tests {
         process,
     };
 
-    use vde_config::{Administrator, Kind, Offered, PROTOCOLS, Power, Protocol, Settings};
+    use vde_config::{
+        Administrator, Kind, Offered, PROTOCOLS, Power, Protocol, Settings, Strangers,
+    };
     use vde_toolkit::{Element, Setting};
 
     use super::{
@@ -584,6 +592,29 @@ mod tests {
 
         assert_eq!(rows.len(), 1);
         assert!(rows[0].is_about(&["helper".to_owned()]));
+    }
+
+    #[test]
+    fn what_is_said_of_other_programs_is_one_of_three() {
+        let mut settings = Settings::default();
+
+        settings.powers.unknown = Strangers::Asked;
+
+        let rows = what_each_may(
+            &mut Sheet::of(&settings),
+            &Administrator::Silent,
+            &[],
+            &Faces::default(),
+        );
+
+        assert!(matches!(
+            &rows[0].element,
+            Element::Setting {
+                control: Setting::Choice { chosen: Some(1), options },
+                undo: Some(_),
+                ..
+            } if options.len() == 3
+        ));
     }
 
     #[test]

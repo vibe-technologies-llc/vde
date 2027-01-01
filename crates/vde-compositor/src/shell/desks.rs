@@ -397,18 +397,24 @@ impl GlobalDispatch<ExtWorkspaceManagerV1, Audience> for Shell {
     ) {
         let raw = data.init(new, ());
 
-        if !shell.gives::<ExtWorkspaceManagerV1>(client) {
-            raw.done();
-            shell.offering.withdraw(shell.now, Withdrawn::Pager(raw));
-            return;
-        }
+        shell.gives_or_asks::<ExtWorkspaceManagerV1>(client, move |shell, may| {
+            if !raw.is_alive() {
+                return;
+            }
 
-        shell.pagers.push(Pager {
-            raw,
-            groups: Vec::new(),
-            wanted: None,
+            if !may {
+                raw.done();
+                shell.offering.withdraw(shell.now, Withdrawn::Pager(raw));
+                return;
+            }
+
+            shell.pagers.push(Pager {
+                raw,
+                groups: Vec::new(),
+                wanted: None,
+            });
+            shell.tell_the_pagers();
         });
-        shell.tell_the_pagers();
     }
 
     fn can_view(client: Client, audience: &Audience) -> bool {

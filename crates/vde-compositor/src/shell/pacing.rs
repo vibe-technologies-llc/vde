@@ -63,6 +63,7 @@ impl Shell {
         self.look_once_covered_long_enough();
         self.pace_what_is_out_of_sight();
         self.forget_who_left();
+        self.forget_what_the_gone_wanted();
         self.count_the_films();
         self.give_up_on_the_silent();
         self.keep_the_windows();

@@ -302,19 +302,25 @@ impl GlobalDispatch<ZwlrOutputManagerV1, Audience> for Shell {
     ) {
         let raw = data.init(new, ());
 
-        if !shell.gives::<ZwlrOutputManagerV1>(client) {
-            raw.done(shell.heads.serial);
-            shell.offering.withdraw(shell.now, Withdrawn::Arranger(raw));
-            return;
-        }
+        shell.gives_or_asks::<ZwlrOutputManagerV1>(client, move |shell, may| {
+            if !raw.is_alive() {
+                return;
+            }
 
-        let mut manager = Manager {
-            raw,
-            heads: Vec::new(),
-        };
+            if !may {
+                raw.done(shell.heads.serial);
+                shell.offering.withdraw(shell.now, Withdrawn::Arranger(raw));
+                return;
+            }
 
-        shell.tell_a_manager(&mut manager);
-        shell.heads.managers.push(manager);
+            let mut manager = Manager {
+                raw,
+                heads: Vec::new(),
+            };
+
+            shell.tell_a_manager(&mut manager);
+            shell.heads.managers.push(manager);
+        });
     }
 
     fn can_view(client: Client, audience: &Audience) -> bool {

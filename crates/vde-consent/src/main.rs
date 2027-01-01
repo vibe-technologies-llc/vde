@@ -8,6 +8,7 @@ mod question;
 mod seeing;
 mod share;
 mod tunnel;
+mod wanting;
 mod words;
 
 use std::{
@@ -33,8 +34,8 @@ use vde_toolkit::{
 };
 use vde_words::common;
 use vde_work::{
-    Answered, Given, GivenKeys, Granted, Leave, Shared, Sharing, WantsAnAnswer, WantsKeys,
-    WantsSecrets, WantsTheKeyring, WantsToSee,
+    Answered, Given, GivenKeys, Granted, Lasting, Leave, Shared, Sharing, WantsAnAnswer, WantsKeys,
+    WantsPowers, WantsSecrets, WantsTheKeyring, WantsToSee,
 };
 
 use crate::error::{Error, Result};
@@ -496,6 +497,18 @@ fn done() -> Result<()> {
         };
 
         return Ok(vde_toolkit::run(seeing::Seeing::new(wants, says))?);
+    }
+
+    if env::args().nth(1).as_deref() == Some(WantsPowers::ASKED_BY) {
+        let wants =
+            WantsPowers::heard(io::stdin().lock()).map_err(|source| Error::NotAsked { source })?;
+        let says = |lasting: Lasting| {
+            if let Err(error) = lasting.told(io::stdout().lock()) {
+                eprintln!("vde-consent: nobody heard that leave was given: {error}");
+            }
+        };
+
+        return Ok(vde_toolkit::run(wanting::Wanting::new(wants, says))?);
     }
 
     if env::args().nth(1).as_deref() == Some(WantsTheKeyring::ASKED_BY) {

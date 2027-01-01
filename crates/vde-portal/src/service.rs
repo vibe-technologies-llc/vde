@@ -30,6 +30,7 @@ use crate::{
     shots::{self, Shot},
     shown::{FileManager, MANAGER, MANAGER_AT},
     wall,
+    wanting::Wants,
     wishes::{self, Wishes},
 };
 
@@ -505,7 +506,7 @@ pub fn tells_of_changes(
     keys: &Keys,
     mut looks: Option<Looks>,
     power: &Power,
-    (sight, refusals, reading): (&Sight, &Refusals, &Arc<Reading>),
+    (sight, refusals, wants, reading): (&Sight, &Refusals, &Wants, &Arc<Reading>),
 ) -> Result<()> {
     let watch = Watch::new().map_err(|source| Error::NotWatched { source })?;
     let initial = Settings::load().unwrap_or_default();
@@ -522,6 +523,7 @@ pub fn tells_of_changes(
             sight.settled(&settings.captures);
             refusals.settled(&settings.powers);
             reading.settled(settings.ease.reads_the_screen);
+            wants.settled(&settings.powers);
 
             if settings.rest != rest {
                 rest = settings.rest.clone();

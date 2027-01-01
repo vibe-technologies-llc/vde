@@ -9,12 +9,13 @@ use vde_picture::write_a_png;
 use vde_status::{Heard, Reply, VpnReply, VpnSignIn, Wanted};
 use vde_toolkit::{App, Offscreen, config::Settings, render::Renderer, theme::Appearance};
 use vde_words::Language;
-use vde_work::{Asker, Missed, Question, WantsAnAnswer};
+use vde_work::{Asker, Missed, Question, WantsAnAnswer, WantsPowers};
 
 use crate::{
     Asking,
     question::{Answering, Message},
     tunnel::{self, SigningIn},
+    wanting::Wanting,
 };
 
 const INTO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/look/askpass");
@@ -238,6 +239,20 @@ fn drawn_of_a_tunnel(renderer: &Renderer, look: Look, tunnel: &OfATunnel) -> Pix
     taken(renderer, window)
 }
 
+fn drawn_of_powers(renderer: &Renderer, look: Look, powers: &[&str]) -> Pixels {
+    let settings = settings_of(look);
+    let measure = Offscreen::<Wanting>::measure_of(renderer, &settings);
+    let wants = WantsPowers {
+        program: "/usr/bin/bar".to_owned(),
+        powers: powers.iter().map(|power| (*power).to_owned()).collect(),
+    };
+
+    let mut window = Offscreen::of(Wanting::new(wants, |_| {}), &settings, measure);
+
+    window.is_sized(CELL.width as u32, CELL.height as u32);
+    taken(renderer, window)
+}
+
 fn tunnels() -> Vec<OfATunnel> {
     vec![
         OfATunnel {
@@ -353,6 +368,10 @@ fn every_question_of_a_program_is_drawn_to_look_at() {
             .collect();
 
         written(format!("{}-tunnels", look.name), &sheet(&pictures));
+
+        let powers = drawn_of_powers(&renderer, look, &["overlay", "windows", "clipboard"]);
+
+        written(format!("{}-powers", look.name), &powers);
     }
 }
 

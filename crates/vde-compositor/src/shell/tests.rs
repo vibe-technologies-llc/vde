@@ -50,6 +50,7 @@ mod toplevels;
 mod touching;
 mod unused;
 mod voiced;
+mod wanting;
 mod watcher;
 mod writing;
 mod x11;

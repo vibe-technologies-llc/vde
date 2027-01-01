@@ -2313,8 +2313,18 @@ control-windows = false
   quiet notice with "Allow", whose click leads to the settings. A clipboard that is refused looks empty and is not
   `finished`, as `wl-clipboard` falls over that.
 - *Taken back* it ends at once what is running by it, as below. Allowed anew it counts from the next start of the program.
+- *Who chose to be asked* (`unknown = "asked"`, `shell/wanting.rs`) is asked by `vde-consent` before a program that nobody decided about gets anything: once,
+  until it closes, or always. The program waits meanwhile where its protocol lets it: a bar is told no size, a clipboard manager no selection, and the lists of
+  windows, desktops and screens stay silent. Typing, an input method and a lock cannot wait, so they are refused and a yes counts for the next try.
+  `vde-portal` makes one question of what a program wants at once, refuses for good after three noes, and asks about nothing for five minutes after five noes
+  within one.
 - VDE's own programs, run from the folder of the compositor, have every power that is offered at all without being asked about, and Xwayland has
   what is usual.
+
+**A question of VDE's own is above everything** (`shell/asking.rs`, `vde_asking_v1`, offered to VDE's programs alone). Its surface lies over every layer
+any program puts up and has the keys. For 700 ms after it appears, and again when the lock opens, it takes no press and no key but Escape, so that nothing meant
+for something else answers it. While one is there, what programs type and point with goes nowhere, so that no program answers for the person. Dialogs that
+ask for a password are not questions in this sense, as an on-screen keyboard has to type into them.
 
 **The administrator says it in `/etc/vde/protocols.toml`**, in the same words, and the stricter of the two holds. It is
 watched like the settings.

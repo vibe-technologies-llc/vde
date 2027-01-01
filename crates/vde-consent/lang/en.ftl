@@ -83,3 +83,7 @@ code = Code
 touch-the-reader = Touch the fingerprint reader
 finger-not-read = The finger was not read. Try again
 password-once-the-reader-gives-up = The password is asked if this fails
+wants-a-permission = { $program } asks for a permission
+once = Once
+until-it-closes = Until it closes
+always = Always

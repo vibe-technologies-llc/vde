@@ -85,3 +85,7 @@ code = Kod
 touch-the-reader = Dotknij czytnika linii papilarnych
 finger-not-read = Nie odczytano palca. Spróbuj ponownie
 password-once-the-reader-gives-up = W razie niepowodzenia: hasło
+wants-a-permission = { $program } prosi o pozwolenie
+once = Raz
+until-it-closes = Do zamknięcia
+always = Zawsze

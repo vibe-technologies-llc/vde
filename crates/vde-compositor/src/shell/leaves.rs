@@ -2,7 +2,7 @@ use vde_config::Power;
 use vde_protocol::server::vde_captures_v1::{self, VdeCapturesV1};
 use wayland_server::{Client, DataInit, Dispatch, DisplayHandle, backend::ClientId};
 
-use super::{Shell, sandbox::Guest};
+use super::{Shell, sandbox::Guest, wanting::Span};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Leave {
@@ -35,6 +35,15 @@ impl Leaves {
                 power.key().to_owned(),
             );
         }
+    }
+
+    pub fn tells_of_a_want(&self, number: u32, program: &str, power: Power) -> bool {
+        let Some(keeper) = &self.keeper else {
+            return false;
+        };
+
+        keeper.wanted(number, program.to_owned(), power.key().to_owned());
+        true
     }
 }
 
@@ -112,6 +121,8 @@ impl Shell {
         for (program, power) in self.offering.refused() {
             self.leaves.tells_of_a_refusal(program, power);
         }
+
+        self.tells_what_is_wanted();
     }
 
     pub(super) fn forget_who_left(&mut self) {
@@ -124,6 +135,23 @@ impl Shell {
             if let Some(keeper) = &self.leaves.keeper {
                 keeper.left(asked.number);
             }
+        }
+    }
+
+    fn is_answered_for(&mut self, number: u32, may: u32) {
+        let known = self
+            .leaves
+            .asked
+            .iter_mut()
+            .find(|known| known.number == number);
+
+        if let Some(known) = known {
+            known.leave = if may == 0 {
+                Leave::Refused
+            } else {
+                Leave::Given
+            };
+            self.the_leaves_have_changed();
         }
     }
 
@@ -143,31 +171,29 @@ impl Dispatch<VdeCapturesV1, ()> for Shell {
         _: &DisplayHandle,
         _: &mut DataInit<'_, Self>,
     ) {
-        let vde_captures_v1::Request::Answer { asked, may } = request else {
-            return;
-        };
-
         if shell.leaves.keeper.as_ref() != Some(raw) {
             return;
         }
 
-        let known = shell
-            .leaves
-            .asked
-            .iter_mut()
-            .find(|known| known.number == asked);
+        match request {
+            vde_captures_v1::Request::Answer { asked, may } => shell.is_answered_for(asked, may),
 
-        if let Some(known) = known {
-            known.leave = if may == 0 {
-                Leave::Refused
-            } else {
-                Leave::Given
-            };
-            shell.the_leaves_have_changed();
+            vde_captures_v1::Request::AnswerWanted { asked, span } => {
+                shell.is_answered(asked, Span::of(span));
+            }
+
+            _ => {}
         }
     }
 
     fn destroyed(shell: &mut Self, _: ClientId, raw: &VdeCapturesV1, (): &()) {
-        shell.leaves.keeper.take_if(|keeper| keeper == raw);
+        if shell
+            .leaves
+            .keeper
+            .take_if(|keeper| keeper == raw)
+            .is_some()
+        {
+            shell.refuses_what_nobody_answers();
+        }
     }
 }

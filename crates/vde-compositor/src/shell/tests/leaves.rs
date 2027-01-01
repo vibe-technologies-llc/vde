@@ -29,6 +29,7 @@ pub enum Told {
     Asked(u32, u32),
     Left(u32),
     Refused(String, String),
+    Wanted(u32, String, String),
 }
 
 impl Dispatch<VdeCapturesV1, ()> for Heard {
@@ -47,6 +48,12 @@ impl Dispatch<VdeCapturesV1, ()> for Heard {
             vde_captures_v1::Event::Refused { program, power } => {
                 Some(Told::Refused(program, power))
             }
+
+            vde_captures_v1::Event::Wanted {
+                asked,
+                program,
+                power,
+            } => Some(Told::Wanted(asked, program, power)),
 
             _ => None,
         });

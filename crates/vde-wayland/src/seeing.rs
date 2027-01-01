@@ -28,9 +28,22 @@ pub struct Seers {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Seer {
-    Asks { number: u32, process: u32 },
-    Left { number: u32 },
-    Refused { program: String, power: String },
+    Asks {
+        number: u32,
+        process: u32,
+    },
+    Left {
+        number: u32,
+    },
+    Refused {
+        program: String,
+        power: String,
+    },
+    Wants {
+        number: u32,
+        program: String,
+        power: String,
+    },
 }
 
 #[derive(Debug, Default)]
@@ -39,6 +52,12 @@ struct Told(Vec<Seer>);
 impl Answering {
     pub fn answers(&self, number: u32, may: bool) {
         self.raw.answer(number, may.into());
+
+        let _ = self.connection.flush();
+    }
+
+    pub fn answers_wanted(&self, number: u32, span: u32) {
+        self.raw.answer_wanted(number, span);
 
         let _ = self.connection.flush();
     }
@@ -113,6 +132,16 @@ impl Dispatch<VdeCapturesV1, ()> for Told {
             vde_captures_v1::Event::Refused { program, power } => {
                 Some(Seer::Refused { program, power })
             }
+
+            vde_captures_v1::Event::Wanted {
+                asked,
+                program,
+                power,
+            } => Some(Seer::Wants {
+                number: asked,
+                program,
+                power,
+            }),
 
             _ => None,
         });

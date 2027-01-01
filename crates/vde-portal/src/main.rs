@@ -23,6 +23,7 @@ mod shown;
 mod strangers;
 mod surroundings;
 mod wall;
+mod wanting;
 mod wishes;
 mod words;
 
@@ -39,6 +40,7 @@ use crate::{
     reading::{Finds, Reading},
     refusals::Refusals,
     seeing::Sight,
+    wanting::Wants,
 };
 
 fn main() -> ExitCode {
@@ -69,9 +71,12 @@ fn done() -> Result<()> {
     let sight = Arc::<Sight>::default();
     let refusals = Refusals::told_on(&bus)?;
 
+    let wants = Arc::new(Wants::taking_turns_with(sight.turns()));
+
     sight.settled(&settings.captures);
     refusals.settled(&settings.powers);
-    sight.is_kept(&refusals);
+    wants.settled(&settings.powers);
+    sight.is_kept(&refusals, &wants);
 
     let keeper = block_on(service::keeps_awake(&bus))?;
     let power = Power::watch(bus.clone(), keeper, settings.rest);
@@ -86,6 +91,6 @@ fn done() -> Result<()> {
         &keys,
         looks,
         &power,
-        (&sight, &refusals, &reading),
+        (&sight, &refusals, &wants, &reading),
     )
 }

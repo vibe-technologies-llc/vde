@@ -410,29 +410,31 @@ impl Dispatch<ZwlrOutputPowerManagerV1, ()> for Shell {
             return;
         };
         let raw = data.init(id, ());
-        let may = shell.gives::<ZwlrOutputPowerManagerV1>(client);
+        let wanted = output.data::<String>().cloned();
 
-        let screen = output
-            .data::<String>()
-            .filter(|_| may)
-            .filter(|name| {
+        shell.gives_or_asks::<ZwlrOutputPowerManagerV1>(client, move |shell, may| {
+            if !raw.is_alive() {
+                return;
+            }
+
+            let screen = wanted.filter(|_| may).filter(|name| {
                 shell
                     .screens
                     .iter()
-                    .any(|screen| screen.shown.name == **name)
-            })
-            .cloned();
+                    .any(|screen| screen.shown.name == *name)
+            });
 
-        match screen {
-            Some(screen) => {
-                let told = shell.power_mode_of(&screen);
+            match screen {
+                Some(screen) => {
+                    let told = shell.power_mode_of(&screen);
 
-                raw.mode(told);
-                shell.idle.power.push(PowerControl { raw, screen, told });
+                    raw.mode(told);
+                    shell.idle.power.push(PowerControl { raw, screen, told });
+                }
+
+                None => raw.failed(),
             }
-
-            None => raw.failed(),
-        }
+        });
     }
 }
 

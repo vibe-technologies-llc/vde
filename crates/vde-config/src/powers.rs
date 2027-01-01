@@ -8,7 +8,7 @@ use crate::{
     words,
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Power {
     Clipboard,
@@ -31,6 +31,7 @@ pub enum Strangers {
     #[default]
     Refused,
     Allowed,
+    Asked,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -227,6 +228,11 @@ mod tests {
 
         assert!(powers.allow(None, Power::Overlay));
         assert!(!powers.allow(Some(BAR), Power::Lock));
+
+        powers.unknown = Strangers::Asked;
+
+        assert!(!powers.allow(Some(BAR), Power::Clipboard));
+        assert!(powers.allow(Some(BAR), Power::Overlay));
     }
 
     #[test]

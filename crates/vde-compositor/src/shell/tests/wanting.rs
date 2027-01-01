@@ -1,0 +1,347 @@
+use vde_config::{Permitted, Power, Powers, Strangers};
+use vde_protocol::client::{vde_captures_v1::VdeCapturesV1, vde_shell_v1::VdeShellV1};
+use wayland_client::protocol::wl_seat::WlSeat;
+use wayland_protocols::ext::{
+    data_control::v1::client::ext_data_control_manager_v1::ExtDataControlManagerV1,
+    foreign_toplevel_list::v1::client::ext_foreign_toplevel_list_v1::ExtForeignToplevelListV1,
+};
+use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1::Layer;
+
+use super::{
+    Desk, Guest, LETTER, Program, Typed,
+    layer::Layered,
+    leaves::Told,
+    parts::PART,
+    writing::{keymap_of, strikes, types_keymap},
+};
+use crate::shell::Visitor;
+
+const BAR: &str = "/usr/bin/bar";
+const NO: u32 = 0;
+const ONCE: u32 = 1;
+const WHILE_IT_RUNS: u32 = 2;
+
+struct Keeper {
+    program: Program,
+    captures: VdeCapturesV1,
+}
+
+impl Keeper {
+    fn wanted(&mut self, desk: &mut Desk) -> Vec<(u32, Power)> {
+        desk.talk(&mut self.program);
+        self.program
+            .heard
+            .leaves
+            .iter()
+            .filter_map(|told| match told {
+                Told::Wanted(number, program, power) => {
+                    assert_eq!(program, BAR);
+                    Some((*number, Power::called(power).unwrap()))
+                }
+
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn answers(&mut self, desk: &mut Desk, span: u32) {
+        let (number, _) = *self.wanted(desk).last().unwrap();
+
+        self.captures.answer_wanted(number, span);
+        desk.talk(&mut self.program);
+    }
+}
+
+fn saying(unknown: Strangers, said: &[(Power, bool)]) -> Permitted {
+    let mut powers = Powers {
+        unknown,
+        ..Powers::default()
+    };
+
+    for (power, may) in said {
+        powers.say(BAR, *power, *may);
+    }
+
+    Permitted {
+        powers,
+        ..Permitted::default()
+    }
+}
+
+fn asking() -> (Desk, Keeper) {
+    let mut desk = Desk::over(saying(Strangers::Asked, &[]));
+
+    let mut program = desk.let_in(PART);
+
+    let captures = program
+        .global::<VdeShellV1>()
+        .get_captures(&program.handle, ());
+
+    desk.talk(&mut program);
+    (desk, Keeper { program, captures })
+}
+
+fn bar(desk: &mut Desk) -> Program {
+    desk.let_in_as(Visitor {
+        program: Some(BAR.to_owned()),
+        ..Guest::Program.into()
+    })
+}
+
+fn lays_a_bar(desk: &mut Desk, program: &mut Program) -> Layered {
+    let bar = program.layered(Layer::Top);
+
+    bar.raw.set_size(200, 30);
+    bar.surface.commit();
+    desk.talk(program);
+    bar
+}
+
+fn sizes(program: &Program) -> Vec<(u32, u32)> {
+    program
+        .heard
+        .told_sizes
+        .iter()
+        .map(|(_, width, height)| (*width, *height))
+        .collect()
+}
+
+#[test]
+fn a_bar_waits_for_its_size_until_the_person_said_yes() {
+    let (mut desk, mut keeper) = asking();
+    let mut program = bar(&mut desk);
+
+    let _bar = lays_a_bar(&mut desk, &mut program);
+
+    assert_eq!(sizes(&program), []);
+    assert_eq!(program.heard.closed, 0);
+    assert_eq!(keeper.wanted(&mut desk), [(1, Power::Overlay)]);
+
+    keeper.answers(&mut desk, WHILE_IT_RUNS);
+    desk.talk(&mut program);
+
+    assert_eq!(sizes(&program), [(200, 30)]);
+
+    let _second = lays_a_bar(&mut desk, &mut program);
+
+    assert_eq!(sizes(&program).len(), 2);
+    assert_eq!(keeper.wanted(&mut desk).len(), 1);
+}
+
+#[test]
+fn what_was_given_once_is_asked_for_again() {
+    let (mut desk, mut keeper) = asking();
+    let mut program = bar(&mut desk);
+
+    let _bar = lays_a_bar(&mut desk, &mut program);
+
+    keeper.answers(&mut desk, ONCE);
+    desk.talk(&mut program);
+
+    let _second = lays_a_bar(&mut desk, &mut program);
+
+    assert_eq!(sizes(&program), [(200, 30)]);
+    assert_eq!(program.heard.closed, 0);
+    assert_eq!(keeper.wanted(&mut desk).len(), 2);
+
+    desk.shell
+        .offers(saying(Strangers::Asked, &[(Power::Windows, true)]));
+    desk.talk(&mut program);
+
+    assert_eq!(program.heard.closed, 0);
+}
+
+#[test]
+fn what_the_person_said_no_to_is_closed_and_not_asked_about_again() {
+    let (mut desk, mut keeper) = asking();
+    let mut program = bar(&mut desk);
+
+    let _bar = lays_a_bar(&mut desk, &mut program);
+
+    keeper.answers(&mut desk, NO);
+    desk.talk(&mut program);
+
+    assert_eq!(program.heard.closed, 1);
+
+    let _second = lays_a_bar(&mut desk, &mut program);
+
+    assert_eq!(program.heard.closed, 2);
+    assert_eq!(sizes(&program), []);
+    assert_eq!(keeper.wanted(&mut desk).len(), 1);
+
+    let mut again = bar(&mut desk);
+
+    let _third = lays_a_bar(&mut desk, &mut again);
+
+    assert_eq!(keeper.wanted(&mut desk).len(), 2);
+}
+
+#[test]
+fn a_question_is_asked_once_however_often_the_program_tries() {
+    let (mut desk, mut keeper) = asking();
+    let mut first = bar(&mut desk);
+    let mut second = bar(&mut desk);
+
+    for _ in 0..40 {
+        lays_a_bar(&mut desk, &mut first);
+    }
+
+    lays_a_bar(&mut desk, &mut second);
+
+    assert_eq!(keeper.wanted(&mut desk).len(), 1);
+    assert_eq!(sizes(&first), []);
+
+    keeper.answers(&mut desk, WHILE_IT_RUNS);
+    desk.talk(&mut first);
+    desk.talk(&mut second);
+
+    assert_eq!(sizes(&first).len(), 40);
+    assert_eq!(sizes(&second).len(), 1);
+}
+
+#[test]
+fn the_list_of_windows_is_not_told_before_the_answer() {
+    let (mut desk, mut keeper) = asking();
+    let mut program = bar(&mut desk);
+
+    let _windows = program.global::<ExtForeignToplevelListV1>();
+
+    desk.talk(&mut program);
+
+    assert_eq!(keeper.wanted(&mut desk), [(1, Power::Windows)]);
+    assert!(program.heard.over.is_empty());
+
+    keeper.answers(&mut desk, NO);
+    desk.talk(&mut program);
+
+    assert_eq!(program.heard.over, ["windows"]);
+}
+
+#[test]
+fn what_is_copied_before_the_answer_is_kept_for_it() {
+    for (span, is_taken) in [(ONCE, false), (NO, true)] {
+        let (mut desk, mut keeper) = asking();
+        let mut program = bar(&mut desk);
+
+        let manager = program.global::<ExtDataControlManagerV1>();
+        let device = manager.get_data_device(&program.global::<WlSeat>(), &program.handle, ());
+        let source = manager.create_data_source(&program.handle, ());
+
+        source.offer("text/plain".to_owned());
+        device.set_selection(Some(&source));
+        desk.talk(&mut program);
+
+        assert!(!program.heard.is_cancelled);
+        assert_eq!(program.heard.times_empty, 0);
+        assert_eq!(keeper.wanted(&mut desk), [(1, Power::Clipboard)]);
+
+        keeper.answers(&mut desk, span);
+        desk.talk(&mut program);
+
+        assert_eq!(program.heard.is_cancelled, is_taken);
+    }
+}
+
+#[test]
+fn a_request_that_cannot_wait_is_refused_and_a_yes_holds_for_the_next_try() {
+    let (mut desk, mut keeper) = asking();
+    let mut window = desk.enter();
+    let mut program = bar(&mut desk);
+
+    let _seat = window.seat();
+    let _pane = window.opened(&mut desk, 100, 100);
+    let keymap = keymap_of(&window);
+    let typed = |window: &Program| {
+        window
+            .heard
+            .typed
+            .iter()
+            .filter(|typed| matches!(typed, Typed::Key { .. }))
+            .count()
+    };
+
+    let refused = program.virtual_keyboard();
+
+    types_keymap(&refused, &keymap);
+    strikes(&refused, LETTER);
+    desk.talk(&mut program);
+    desk.talk(&mut window);
+
+    assert_eq!(typed(&window), 0);
+    assert_eq!(keeper.wanted(&mut desk), [(1, Power::Typing)]);
+
+    keeper.answers(&mut desk, ONCE);
+
+    let given = program.virtual_keyboard();
+
+    types_keymap(&given, &keymap);
+    strikes(&given, LETTER);
+    desk.talk(&mut program);
+    desk.talk(&mut window);
+
+    assert_eq!(typed(&window), 2);
+    assert_eq!(keeper.wanted(&mut desk).len(), 1);
+}
+
+#[test]
+fn with_nobody_there_to_ask_it_is_refused_at_once() {
+    let mut desk = Desk::over(saying(Strangers::Asked, &[]));
+
+    let mut program = bar(&mut desk);
+
+    let _bar = lays_a_bar(&mut desk, &mut program);
+
+    assert_eq!(program.heard.closed, 1);
+}
+
+#[test]
+fn whoever_was_to_ask_leaves_and_what_waited_is_refused() {
+    let (mut desk, mut keeper) = asking();
+    let mut program = bar(&mut desk);
+
+    let _bar = lays_a_bar(&mut desk, &mut program);
+
+    keeper.captures.destroy();
+    desk.talk(&mut keeper.program);
+    desk.talk(&mut program);
+
+    assert_eq!(program.heard.closed, 1);
+}
+
+#[test]
+fn what_the_settings_say_meanwhile_answers_for_the_person() {
+    for (may, closed) in [(true, 0), (false, 1)] {
+        let (mut desk, mut keeper) = asking();
+        let mut program = bar(&mut desk);
+
+        let _bar = lays_a_bar(&mut desk, &mut program);
+
+        desk.shell
+            .offers(saying(Strangers::Asked, &[(Power::Overlay, may)]));
+        desk.talk(&mut program);
+
+        assert_eq!(program.heard.closed, closed);
+        assert_eq!(sizes(&program).len(), 1 - closed);
+        assert_eq!(keeper.wanted(&mut desk).len(), 1);
+    }
+}
+
+#[test]
+fn a_change_of_other_settings_leaves_what_waits_waiting() {
+    let (mut desk, mut keeper) = asking();
+    let mut program = bar(&mut desk);
+
+    let _bar = lays_a_bar(&mut desk, &mut program);
+
+    desk.shell
+        .offers(saying(Strangers::Asked, &[(Power::Windows, true)]));
+    desk.talk(&mut program);
+
+    assert_eq!(program.heard.closed, 0);
+    assert_eq!(sizes(&program), []);
+
+    keeper.answers(&mut desk, ONCE);
+    desk.talk(&mut program);
+
+    assert_eq!(sizes(&program), [(200, 30)]);
+}

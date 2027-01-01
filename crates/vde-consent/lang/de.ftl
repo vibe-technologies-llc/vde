@@ -83,3 +83,7 @@ code = Code
 touch-the-reader = Berühre den Fingerabdruckleser
 finger-not-read = Der Finger wurde nicht gelesen. Versuch es noch einmal
 password-once-the-reader-gives-up = Sonst wird nach dem Passwort gefragt
+wants-a-permission = { $program } bittet um eine Erlaubnis
+once = Einmal
+until-it-closes = Bis es beendet wird
+always = Immer

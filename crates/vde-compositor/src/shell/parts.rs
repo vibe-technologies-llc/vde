@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::{collections::HashMap, mem};
 
 use vde_config::Corner;
 use vde_core::{Edge, Point, Rect, Scale, Size};
@@ -61,6 +61,13 @@ pub enum Station {
     Layered(Layered),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Hold {
+    Free,
+    Held,
+    Asking,
+}
+
 #[derive(Debug)]
 pub enum Raw {
     Own(VdeShellSurfaceV1),
@@ -83,6 +90,7 @@ pub struct ShellPart {
     card: Option<Rect>,
     wants_keys: bool,
     pub(super) hides_its_keys: bool,
+    hold: Hold,
 }
 
 impl Station {
@@ -872,7 +880,8 @@ impl Shell {
             .parts
             .iter()
             .filter(|part| {
-                matches!(&part.raw, Raw::Layered(raw) if !self.still_lets::<ZwlrLayerShellV1>(raw))
+                part.hold == Hold::Free
+                    && matches!(&part.raw, Raw::Layered(raw) if !self.still_lets::<ZwlrLayerShellV1>(raw))
             })
             .map(|part| part.surface)
             .collect();
@@ -925,6 +934,22 @@ impl Shell {
         }
 
         self.is_stale = true;
+    }
+
+    pub(super) fn holds_a_part(&mut self, id: SurfaceId) {
+        if let Some(part) = self.parts.iter_mut().find(|part| part.surface == id) {
+            part.hold = Hold::Held;
+        }
+    }
+
+    pub(super) fn lets_a_part_go(&mut self, id: SurfaceId) {
+        let Some(part) = self.parts.iter_mut().find(|part| part.surface == id) else {
+            return;
+        };
+
+        if mem::replace(&mut part.hold, Hold::Free) == Hold::Asking {
+            self.tell_a_part(id);
+        }
     }
 
     pub(super) fn leave_a_part(&mut self, id: SurfaceId) {
@@ -1017,6 +1042,11 @@ impl Shell {
         };
         let part = &mut self.parts[at];
 
+        if part.hold != Hold::Free {
+            part.hold = Hold::Asking;
+            return;
+        }
+
         if part.told.last().is_some_and(|(_, told)| *told == area.size) {
             return;
         }
@@ -1076,6 +1106,7 @@ impl Shell {
             },
             raw,
             told: Vec::new(),
+            hold: Hold::Free,
             is_accepted: false,
             is_shown: false,
             card: None,

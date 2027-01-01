@@ -553,6 +553,14 @@ impl Shell {
         }
     }
 
+    fn is_handed_a_device(&mut self, device: Device, may: bool) {
+        if may {
+            self.is_known_now(device);
+        } else {
+            device.shows_nothing();
+        }
+    }
+
     fn is_known_now(&mut self, device: Device) {
         let is_told = device.is_told_always()
             || self
@@ -737,13 +745,13 @@ impl Dispatch<ExtDataControlManagerV1, ()> for Shell {
             }
 
             ext_data_control_manager_v1::Request::GetDataDevice { id, .. } => {
-                let device = Device::Control(data.init(id, ()));
+                let raw = data.init(id, ());
 
-                if shell.gives::<ExtDataControlManagerV1>(client) {
-                    shell.is_known_now(device);
-                } else {
-                    device.shows_nothing();
-                }
+                shell.gives_or_asks::<ExtDataControlManagerV1>(client, move |shell, may| {
+                    if raw.is_alive() {
+                        shell.is_handed_a_device(Device::Control(raw), may);
+                    }
+                });
             }
 
             _ => {}
@@ -767,13 +775,13 @@ impl Dispatch<ZwlrDataControlManagerV1, ()> for Shell {
             }
 
             zwlr_data_control_manager_v1::Request::GetDataDevice { id, .. } => {
-                let device = Device::OlderControl(data.init(id, ()));
+                let raw = data.init(id, ());
 
-                if shell.gives::<ZwlrDataControlManagerV1>(client) {
-                    shell.is_known_now(device);
-                } else {
-                    device.shows_nothing();
-                }
+                shell.gives_or_asks::<ZwlrDataControlManagerV1>(client, move |shell, may| {
+                    if raw.is_alive() {
+                        shell.is_handed_a_device(Device::OlderControl(raw), may);
+                    }
+                });
             }
 
             _ => {}
@@ -982,16 +990,20 @@ impl Dispatch<ExtDataControlDeviceV1, ()> for Shell {
             _ => return,
         };
 
-        if !shell.lets::<ExtDataControlManagerV1>(client) {
-            if let Some(source) = source {
-                source.cancelled();
+        let device = device.clone();
+
+        shell.after_the_question::<ExtDataControlManagerV1>(client, move |shell, may| {
+            if !may {
+                if let Some(source) = source {
+                    source.cancelled();
+                }
+            } else if !shell.set_from_control(shelf, source) {
+                device.post_error(
+                    ext_data_control_device_v1::Error::UsedSource,
+                    "the source is in use already",
+                );
             }
-        } else if !shell.set_from_control(shelf, source) {
-            device.post_error(
-                ext_data_control_device_v1::Error::UsedSource,
-                "the source is in use already",
-            );
-        }
+        });
     }
 
     fn destroyed(shell: &mut Self, _: ClientId, device: &ExtDataControlDeviceV1, (): &()) {
@@ -1023,16 +1035,20 @@ impl Dispatch<ZwlrDataControlDeviceV1, ()> for Shell {
             _ => return,
         };
 
-        if !shell.lets::<ZwlrDataControlManagerV1>(client) {
-            if let Some(source) = source {
-                source.cancelled();
+        let device = device.clone();
+
+        shell.after_the_question::<ZwlrDataControlManagerV1>(client, move |shell, may| {
+            if !may {
+                if let Some(source) = source {
+                    source.cancelled();
+                }
+            } else if !shell.set_from_control(shelf, source) {
+                device.post_error(
+                    zwlr_data_control_device_v1::Error::UsedSource,
+                    "the source is in use already",
+                );
             }
-        } else if !shell.set_from_control(shelf, source) {
-            device.post_error(
-                zwlr_data_control_device_v1::Error::UsedSource,
-                "the source is in use already",
-            );
-        }
+        });
     }
 
     fn destroyed(shell: &mut Self, _: ClientId, device: &ZwlrDataControlDeviceV1, (): &()) {

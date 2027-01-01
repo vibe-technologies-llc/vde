@@ -29,6 +29,7 @@ mod sharing;
 mod sought;
 mod system;
 mod trouble;
+mod wanting;
 mod watch;
 mod words;
 mod work;
@@ -64,6 +65,7 @@ pub use crate::{
         is_a_service, is_needed, serve_system, system_does,
     },
     trouble::{Trouble, Why},
+    wanting::{Lasting, WantsPowers},
     watch::Watch,
     work::{Done, NewName, Outcome, Way, Work, is_on_the_same_drive},
 };

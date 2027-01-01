@@ -11,7 +11,7 @@ use vde_config::{Captures, Settings};
 use vde_wayland::{Answering, Seer, Seers};
 use vde_work::{Asked, Given, WantsToSee};
 
-use crate::refusals::Refusals;
+use crate::{refusals::Refusals, wanting::Wants};
 
 const UNKNOWN: &str = "?";
 
@@ -50,7 +50,7 @@ struct Watchers {
 #[derive(Default)]
 pub struct Sight {
     watchers: Mutex<Watchers>,
-    one_at_a_time: Mutex<()>,
+    one_at_a_time: Arc<Mutex<()>>,
 }
 
 impl Leave {
@@ -182,10 +182,14 @@ impl Watchers {
 }
 
 impl Sight {
-    pub fn is_kept(self: &Arc<Self>, refusals: &Arc<Refusals>) {
-        let (sight, refusals) = (Arc::clone(self), Arc::clone(refusals));
+    pub fn is_kept(self: &Arc<Self>, refusals: &Arc<Refusals>, wants: &Arc<Wants>) {
+        let (sight, refusals, wants) = (Arc::clone(self), Arc::clone(refusals), Arc::clone(wants));
 
-        thread::spawn(move || sight.hears_for_ever(&refusals));
+        thread::spawn(move || sight.hears_for_ever(&refusals, &wants));
+    }
+
+    pub fn turns(&self) -> Arc<Mutex<()>> {
+        Arc::clone(&self.one_at_a_time)
     }
 
     pub fn settled(&self, captures: &Captures) {
@@ -196,29 +200,41 @@ impl Sight {
         watchers.tells(answers);
     }
 
-    fn hears_for_ever(self: &Arc<Self>, refusals: &Arc<Refusals>) {
+    fn hears_for_ever(self: &Arc<Self>, refusals: &Arc<Refusals>, wants: &Arc<Wants>) {
         const UNTIL_ANOTHER_IS_THERE: Duration = Duration::from_millis(500);
 
         loop {
-            if let Err(error) = self.hears(refusals) {
+            if let Err(error) = self.hears(refusals, wants) {
                 eprintln!("vde-portal: no program may see the screen for now: {error}");
             }
 
             self.watchers.lock().all_are_gone();
+            wants.all_are_gone();
             thread::sleep(UNTIL_ANOTHER_IS_THERE);
         }
     }
 
-    fn hears(self: &Arc<Self>, refusals: &Arc<Refusals>) -> vde_wayland::Result<()> {
+    fn hears(
+        self: &Arc<Self>,
+        refusals: &Arc<Refusals>,
+        wants: &Arc<Wants>,
+    ) -> vde_wayland::Result<()> {
         let mut seers = Seers::heard()?;
 
         self.watchers.lock().answering = Some(seers.answering());
+        wants.is_answered_by(seers.answering());
 
         loop {
             for seer in seers.wait()? {
                 match seer {
                     Seer::Left { number } => self.watchers.lock().leaves(number),
                     Seer::Refused { program, power } => refusals.comes(&program, &power),
+
+                    Seer::Wants {
+                        number,
+                        program,
+                        power,
+                    } => wants.comes(number, program, &power),
 
                     Seer::Asks { number, process } => {
                         let program = vde_programs::of_a_process(process)

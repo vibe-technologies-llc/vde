@@ -793,6 +793,19 @@
       <description summary="says that a program is gone, whether it was answered for or not"/>
       <arg name="asked" type="uint"/>
     </event>
+    <request name="answer_wanted">
+      <description summary="says what the person said to a program that wants a power"/>
+      <arg name="asked" type="uint" summary="the number the question came with"/>
+      <arg name="span" type="uint" summary="0 refuses it, 1 gives it this once, 2 while the program runs"/>
+    </request>
+    <event name="wanted">
+      <description summary="asks for a power a program wants, where the person chose to be asked">
+        The program waits where its protocol lets it wait. Sent once for each program and power until it was answered.
+      </description>
+      <arg name="asked" type="uint" summary="a number that is used once"/>
+      <arg name="program" type="string" summary="as the settings name it"/>
+      <arg name="power" type="string" summary="as the settings name it"/>
+    </event>
     <event name="refused">
       <description summary="says that a program wanted a power nobody gave it">
         Sent once for each program and power until the settings change. Nothing is sent of what the settings refuse by name.

@@ -504,6 +504,8 @@ security-what-each-may = What programs may do
 security-other-programs = Programs that are not listed
 security-other-programs-refused = What they ask for is refused, and a notice says so once
 security-other-programs-allowed = They get whatever they ask for, unless it is refused below
+security-other-programs-asked = You are asked before they get what they ask for
+security-ask-me = Ask me
 security-powers = What is offered at all
 security-everything-else = Everything else
 

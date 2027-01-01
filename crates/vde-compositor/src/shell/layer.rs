@@ -225,7 +225,12 @@ impl Dispatch<ZwlrLayerShellV1, ()> for Shell {
             return;
         }
 
-        if !shell.gives::<ZwlrLayerShellV1>(client) {
+        let is_asked_about = shell
+            .offering
+            .would_ask(client, ZwlrLayerShellV1::interface().name)
+            .is_some();
+
+        if !is_asked_about && !shell.gives::<ZwlrLayerShellV1>(client) {
             made.closed();
             return;
         }
@@ -233,11 +238,24 @@ impl Dispatch<ZwlrLayerShellV1, ()> for Shell {
         let screen = output.map(|output| output.data::<String>().cloned().unwrap_or_default());
         let station = Station::Layered(Layered::on(layer));
 
-        if !shell.take_a_part(made.into(), &surface, screen, station) {
+        if !shell.take_a_part(made.clone().into(), &surface, screen, station) {
             raw.post_error(
                 zwlr_layer_shell_v1::Error::Role,
                 "the surface is something else already",
             );
+            return;
+        }
+
+        if let Some(&id) = surface.data::<SurfaceId>().filter(|_| is_asked_about) {
+            shell.holds_a_part(id);
+            shell.gives_or_asks::<ZwlrLayerShellV1>(client, move |shell, may| {
+                if may {
+                    shell.lets_a_part_go(id);
+                } else if made.is_alive() {
+                    made.closed();
+                    shell.leave_a_part(id);
+                }
+            });
         }
     }
 }

@@ -77,6 +77,7 @@ mod touching;
 mod typed;
 mod unused;
 mod voiced;
+mod wanting;
 mod watcher;
 mod window;
 mod writing;

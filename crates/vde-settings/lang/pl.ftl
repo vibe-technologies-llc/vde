@@ -506,6 +506,8 @@ security-what-each-may = Co wolno programom
 security-other-programs = Programy, których tu nie ma
 security-other-programs-refused = To, o co proszą, jest odrzucane, a powiadomienie mówi o tym raz
 security-other-programs-allowed = Dostają to, o co proszą, chyba że niżej im tego odmówiono
+security-other-programs-asked = Pojawi się pytanie, zanim dostaną to, o co proszą
+security-ask-me = Pytaj
 security-powers = Co w ogóle jest udostępniane
 security-everything-else = Wszystko inne
 
