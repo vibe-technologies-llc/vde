@@ -4,7 +4,6 @@ language-about = Język VDE i jego programów. Inne programy zachowują język s
 
 search-settings = Szukaj w ustawieniach
 settings-about = Zmienia wygląd i działanie VDE.
-found = Znaleziono
 nothing-is-called-that = Nic tak się nie nazywa
 not-saved = Nie udało się zapisać: { $error }
 no-picture-chosen = Nie można wybrać obrazu: { $error }
@@ -268,6 +267,8 @@ panel-part-desks-about = Numery 1, 2, 3, 4, aby przejść na pulpit
 panel-part-windows-about = I przypięte programy
 panel-part-space = Odstęp
 panel-part-space-about = Przesuwa dalsze elementy na koniec
+panel-part-stays-lit = Nie wygaszaj ekranu
+panel-part-stays-lit-about = Przycisk, który nie pozwala wygasić ekranu, dopóki nie naciśniesz go ponownie
 panel-part-clipboard-about = To, co skopiowano wcześniej
 panel-part-signs = Ikony stanu
 panel-part-signs-about = Dźwięk, sieć, Bluetooth, bateria i powiadomienia
@@ -300,7 +301,10 @@ panel-icons-on-the-right = Ikony po prawej
 panel-icon-always = Zawsze
 panel-icon-behind = Za strzałką
 panel-icon-never = Nigdy
+panel-icon-music = Odtwarzacz
 panel-icon-drives = Podłączone dyski
+panel-icon-microphone = Mikrofon w użyciu
+panel-icon-lit-screen = Ekran pozostaje włączony
 panel-icon-power = Bateria i zasilanie
 
 delay-2s = 2 s

@@ -1521,7 +1521,7 @@ mod tests {
 
         assert_eq!(app.part, Part::Windows);
 
-        app.update(Message::FoundIn(Part::TextAndIcons), &mut desk);
+        app.update(Message::Seek("font for code".to_owned()), &mut desk);
 
         assert_eq!(app.part, Part::TextAndIcons);
     }

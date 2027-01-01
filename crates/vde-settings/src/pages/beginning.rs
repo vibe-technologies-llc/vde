@@ -1,7 +1,7 @@
 use std::{rc::Rc, thread};
 
 use vde_programs::{Beginner, Beginners, Entry};
-use vde_toolkit::{Desk, Element, Post, Resting, Setting, Tone, Typing, widgets::Icon};
+use vde_toolkit::{Before, Desk, Element, Post, Resting, Setting, Tone, Typing, widgets::Icon};
 use vde_words::common;
 
 use crate::{Message, faces::Faces, sheet::heading, words, writing::Write};
@@ -168,15 +168,10 @@ impl Beginning {
 
     fn line_of(&self, Beginner { entry, is_on }: &Beginner, faces: &Faces) -> Element<Message> {
         let turned = Message::Beginning(Asked::Turn(entry.id.clone(), !is_on));
-        let switch = Element::setting(
-            &entry.name,
-            &entry.about,
-            Setting::Switch {
-                is_on: *is_on,
-                turned,
-            },
-            None,
-        );
+        let switch = Setting::Switch {
+            is_on: *is_on,
+            turned,
+        };
         let is_ones_own = self
             .kept
             .as_ref()
@@ -185,12 +180,15 @@ impl Beginning {
         let row = if is_ones_own {
             let means = Message::Beginning(Asked::TakeAway(entry.id.clone()));
 
-            Element::row(vec![
-                switch,
-                Element::icon(Icon::Trash, Some(means)).told(words::beginning_take_off()),
-            ])
+            let take_away = Before {
+                icon: Icon::Trash,
+                told: words::beginning_take_off().to_owned(),
+                means,
+            };
+
+            Element::setting_after(take_away, &entry.name, &entry.about, switch)
         } else {
-            switch
+            Element::setting(&entry.name, &entry.about, switch, None)
         };
 
         faces.beside(Some(entry), row)

@@ -25,7 +25,7 @@ enum Face {
     Program(Picture),
 }
 
-const PARTS: [(Part, Said, Said); 8] = [
+const PARTS: [(Part, Said, Said); 9] = [
     (Part::Start, words::panel_part_start, || ""),
     (
         Part::Desks,
@@ -41,6 +41,11 @@ const PARTS: [(Part, Said, Said); 8] = [
         Part::Space,
         words::panel_part_space,
         words::panel_part_space_about,
+    ),
+    (
+        Part::StaysLit,
+        words::panel_part_stays_lit,
+        words::panel_part_stays_lit_about,
     ),
     (
         Part::Clipboard,
@@ -227,8 +232,11 @@ fn remembered(list: &Path) -> Vec<Remembered> {
 fn icons_of(taskbar: &Panel, remembered: &[Remembered]) -> Vec<Row> {
     let own = OwnSign::ALL.into_iter().map(|sign| {
         let (name, icon) = match sign {
+            OwnSign::Music => (words::panel_icon_music(), Icon::Playing),
             OwnSign::Clipboard => (words::clipboard(), Icon::Paste),
             OwnSign::Drives => (words::panel_icon_drives(), Icon::Usb),
+            OwnSign::Microphone => (words::panel_icon_microphone(), Icon::Microphone),
+            OwnSign::LitScreen => (words::panel_icon_lit_screen(), Icon::Sun),
             OwnSign::Bluetooth => (Page::Bluetooth.name(), Icon::Bluetooth),
             OwnSign::Network => (Page::Network.name(), Icon::Strong),
             OwnSign::Sound => (Page::Sound.name(), Icon::Loud),
@@ -424,8 +432,11 @@ mod tests {
             [
                 "Parley",
                 "Cloud",
+                "Media player",
                 "Clipboard",
                 "Drives you plugged in",
+                "Microphone in use",
+                "Screen kept on",
                 "Bluetooth",
                 "Network",
                 "Sound",

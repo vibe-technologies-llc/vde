@@ -534,7 +534,7 @@ fn nameless(control: Setting<Message>) -> Element<Message> {
         name: String::new(),
         about: String::new(),
         control,
-        undo: None,
+        before: None,
     }
 }
 

@@ -937,7 +937,7 @@ mod tests {
             &rows[0].element,
             Element::Setting {
                 control: Setting::Choice { chosen: Some(1), options },
-                undo: Some(_),
+                before: Some(_),
                 ..
             } if options.len() == 3
         ));

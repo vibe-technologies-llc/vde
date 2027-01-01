@@ -147,7 +147,6 @@ pub struct SettingsApp {
 pub enum Message {
     Turn(Page),
     Part(Part),
-    FoundIn(Part),
     Widen(Option<f32>),
     Seek(String),
     SeekInTheLeaf(String),
@@ -430,7 +429,10 @@ impl SettingsApp {
         self.page = page;
         self.turned_from = 0.0;
         self.marked = None;
-        self.sought.clear();
+
+        if !self.finds(page) {
+            self.sought.clear();
+        }
 
         match page {
             Page::Beginning => self.beginning.look(&desk.post()),
@@ -465,6 +467,7 @@ impl SettingsApp {
         let window = said.next().filter(|window| !window.is_empty());
 
         if let Some(page) = Page::named(page) {
+            self.sought.clear();
             self.turn_to(page, desk);
         }
 
@@ -563,17 +566,32 @@ impl SettingsApp {
             words::search_settings(),
             Message::Seek,
         );
+        let listed = self.pages_listed();
         let mut parts = Vec::new();
 
         for (name, pages) in Page::GROUPS {
+            let mut shown = pages.iter().filter(|page| listed.contains(page)).peekable();
+
+            if shown.peek().is_none() {
+                continue;
+            }
+
             parts.push(Element::gap(ABOVE_A_NAME));
             parts.push(Element::around(BESIDE_A_NAME, 0.0, Element::label(name())));
-            parts.extend(pages.iter().map(|page| {
+            parts.extend(shown.map(|page| {
                 Element::Spot(Spot {
-                    is_chosen: *page == self.page && self.sought.trim().is_empty(),
+                    is_chosen: *page == self.page,
                     ..Spot::of(icon_of(*page), page.name(), Message::Turn(*page))
                 })
             }));
+        }
+
+        if parts.is_empty() {
+            parts.push(Element::around(
+                BESIDE_A_NAME,
+                ABOVE_A_NAME,
+                Element::prose(words::nothing_is_called_that(), Tone::Faint),
+            ));
         }
 
         Element::column(vec![
@@ -625,59 +643,79 @@ impl SettingsApp {
         Element::column(parts)
     }
 
-    fn found(&self, sought: &[String]) -> Element<Message> {
-        let mut parts = vec![large(words::found())];
+    fn pages_listed(&self) -> Vec<Page> {
+        let sought = self.words_sought();
 
-        for page in Page::all() {
-            let named = format!("{} {} {}", page.name(), page.about(), page.id()).to_lowercase();
-            let groups: Vec<(String, Vec<Element<Message>>)> = sheet_of(page, self)
-                .groups
-                .into_iter()
-                .filter_map(|group| match group.body {
-                    Body::Rows(rows) => {
-                        let rows: Vec<Element<Message>> = rows
-                            .into_iter()
-                            .filter(|row| row.is_about(sought))
-                            .map(|row| row.element)
-                            .collect();
+        Page::all()
+            .filter(|page| sought.is_empty() || self.is_found_on(*page, &sought))
+            .collect()
+    }
 
-                        (!rows.is_empty()).then_some((group.name, rows))
-                    }
+    fn words_sought(&self) -> Vec<String> {
+        self.sought
+            .split_whitespace()
+            .map(str::to_lowercase)
+            .collect()
+    }
 
-                    Body::Free(_) => None,
-                })
-                .collect();
+    fn finds(&self, page: Page) -> bool {
+        let sought = self.words_sought();
 
-            if groups.is_empty() && !sought.iter().all(|word| named.contains(word)) {
-                continue;
-            }
+        !sought.is_empty() && self.is_found_on(page, &sought)
+    }
 
-            let is_told_apart = groups.len() > 1;
-            let found_in = (page == Page::Appearance)
-                .then(|| appearance::part_with(self, |_, row| row.is_about(sought)))
-                .flatten();
-            let leads_there = found_in.map_or(Message::Turn(page), Message::FoundIn);
+    fn is_found_on(&self, page: Page, sought: &[String]) -> bool {
+        let named = format!("{} {} {}", page.name(), page.about(), page.id()).to_lowercase();
 
-            parts.push(Element::Spot(Spot::of(
-                icon_of(page),
-                page.name(),
-                leads_there,
-            )));
+        sought.iter().all(|word| named.contains(word))
+            || self.first_found_on(page, sought).is_some()
+    }
 
-            for (group, rows) in groups {
-                if is_told_apart && !group.is_empty() {
-                    parts.push(sheet::heading(group));
-                }
+    fn first_found_on(&self, page: Page, sought: &[String]) -> Option<String> {
+        sheet_of(page, self)
+            .groups
+            .into_iter()
+            .find_map(|group| match group.body {
+                Body::Rows(rows) => rows
+                    .iter()
+                    .find(|row| !row.name.is_empty() && row.is_about(sought))
+                    .map(|row| format!("{}\t{}", group.name, row.name)),
 
-                parts.push(Element::Rows(rows));
-            }
+                Body::Free(_) => None,
+            })
+    }
+
+    fn turn_to_what_is_found(&mut self, desk: &mut Desk<Message>) {
+        let sought = self.words_sought();
+
+        self.marked = None;
+
+        if sought.is_empty() {
+            return;
         }
 
-        if parts.len() == 1 {
-            parts.push(Element::prose(words::nothing_is_called_that(), Tone::Faint));
+        let first = [self.page]
+            .into_iter()
+            .chain(Page::all())
+            .find(|page| self.is_found_on(*page, &sought));
+
+        if let Some(page) = first.filter(|page| *page != self.page) {
+            self.turn_to(page, desk);
         }
 
-        Element::column(parts)
+        if first.is_some() {
+            self.mark_what_is_found(desk);
+        }
+    }
+
+    fn mark_what_is_found(&mut self, desk: &mut Desk<Message>) {
+        let sought = self.words_sought();
+
+        if let Some(marked) = self.first_found_on(self.page, &sought) {
+            self.turn_to_the_part_of(&marked);
+            self.marked = Some(marked);
+            desk.bring_into_view(sheet::MARKED);
+        }
     }
 
     fn options_of(&self, leaf: &str) -> Vec<(String, Message)> {
@@ -777,7 +815,7 @@ impl App for SettingsApp {
             return Heeded::Not;
         };
 
-        if self.page == Page::WindowRules && self.sought.trim().is_empty() {
+        if self.page == Page::WindowRules {
             return self.window_rules_hear(event, desk);
         }
 
@@ -786,7 +824,7 @@ impl App for SettingsApp {
             Key::PageDown => 1,
             _ => return Heeded::Not,
         };
-        let is_in_parts = self.page == Page::Appearance && self.sought.trim().is_empty();
+        let is_in_parts = self.page == Page::Appearance;
 
         if !is_in_parts || event.modifiers.without_locks() != Modifiers::CONTROL {
             return Heeded::Not;
@@ -882,26 +920,8 @@ impl App for SettingsApp {
     fn view(&self) -> Element<Message> {
         const ROOM: (f32, f32) = (36.0, 24.0);
 
-        let sought: Vec<String> = self
-            .sought
-            .split_whitespace()
-            .map(str::to_lowercase)
-            .collect();
-        let (key, inner) = if sought.is_empty() {
-            let from = (0.0, self.page_comes_from);
-
-            (
-                self.page.name(),
-                Element::turning(self.page.id(), from, self.body()),
-            )
-        } else {
-            let found = format!("found {}", sought.join(" "));
-
-            (
-                "Found",
-                Element::turning(found, (0.0, 0.0), self.found(&sought)),
-            )
-        };
+        let from = (0.0, self.page_comes_from);
+        let inner = Element::turning(self.page.id(), from, self.body());
 
         Element::framed(Frame {
             aside: Some(Aside {
@@ -910,9 +930,11 @@ impl App for SettingsApp {
                 resized: Rc::new(Message::Widen),
             }),
             head: None,
-            body: Element::scrolled(key, Element::around(ROOM.0, ROOM.1, Element::page(inner))),
-            foot: window_rules::foot(self)
-                .filter(|_| self.page == Page::WindowRules && sought.is_empty()),
+            body: Element::scrolled(
+                self.page.name(),
+                Element::around(ROOM.0, ROOM.1, Element::page(inner)),
+            ),
+            foot: window_rules::foot(self).filter(|_| self.page == Page::WindowRules),
         })
     }
 
@@ -1000,14 +1022,16 @@ impl App for SettingsApp {
 
     fn update(&mut self, message: Message, desk: &mut Desk<Message>) {
         match message {
-            Message::Turn(page) => self.turn_to(page, desk),
+            Message::Turn(page) => {
+                self.turn_to(page, desk);
+
+                if self.finds(page) {
+                    self.mark_what_is_found(desk);
+                }
+            }
+
             Message::WindowRules(asked) => self.window_rules_asked(asked, desk),
             Message::Part(part) => self.turn_the_part(part),
-
-            Message::FoundIn(part) => {
-                self.turn_to(Page::Appearance, desk);
-                self.part = part;
-            }
 
             Message::AskedAgain(AskedAgain { said, token }) => {
                 self.show(&said, desk);
@@ -1036,6 +1060,7 @@ impl App for SettingsApp {
                 }
 
                 self.sought = sought;
+                self.turn_to_what_is_found(desk);
             }
 
             Message::SeekInTheLeaf(sought) => self.sought_in_the_leaf = sought,
@@ -1457,7 +1482,7 @@ mod tests {
     use vde_core::Edge;
     use vde_toolkit::{App, Desk};
 
-    use super::{Message, SettingsApp, follow_the_notifiers_at};
+    use super::{Message, Page, SettingsApp, follow_the_notifiers_at};
     use crate::{
         colour_profiles::{self, Refused, tests::profile},
         sheet::Change,
@@ -1470,6 +1495,31 @@ mod tests {
 
         fs::create_dir_all(&folder).unwrap();
         folder
+    }
+
+    #[test]
+    fn what_is_sought_leaves_only_the_pages_that_have_it_and_shows_the_first() {
+        let mut app = SettingsApp::default();
+        let mut desk = Desk::default();
+        let all = app.pages_listed();
+
+        app.update(Message::Turn(Page::Sound), &mut desk);
+        app.update(Message::Seek("night light".to_owned()), &mut desk);
+
+        let found = app.pages_listed();
+
+        assert!(!found.is_empty() && found.len() < all.len());
+        assert!(found.contains(&app.page));
+        assert!(app.marked.is_some());
+
+        app.update(Message::Seek("no such thing".to_owned()), &mut desk);
+
+        assert_eq!(app.pages_listed(), []);
+
+        app.update(Message::Seek(String::new()), &mut desk);
+
+        assert_eq!(app.pages_listed(), all);
+        assert_eq!(app.marked, None);
     }
 
     #[test]

@@ -1168,7 +1168,7 @@ mod tests {
     use vde_config::{ColourRange, Screen, Settings, Stands};
     use vde_core::{Point, Rect as Area};
     use vde_toolkit::{
-        Drops, Element, Setting, Stroke,
+        Before, Drops, Element, Setting, Stroke,
         wayland::{ModeHere, ScreenHere},
     };
 
@@ -1489,7 +1489,7 @@ mod tests {
 
         let Element::Setting {
             control: Setting::Press { means, .. },
-            undo,
+            before,
             ..
         } = &found.element
         else {
@@ -1498,7 +1498,11 @@ mod tests {
 
         assert!(matches!(means, Some(Message::ChooseAColourProfile(screen)) if screen == "DP-1"));
 
-        let Some(Message::Change(back)) = undo else {
+        let Some(Before {
+            means: Message::Change(back),
+            ..
+        }) = before
+        else {
             panic!("there is no way back");
         };
 
@@ -1512,7 +1516,7 @@ mod tests {
         assert_eq!(found.about, words::screens_profile_about());
         assert!(matches!(
             &found.element,
-            Element::Setting { undo: None, .. }
+            Element::Setting { before: None, .. }
         ));
     }
 
@@ -1554,7 +1558,7 @@ mod tests {
                 .unwrap();
             let Element::Setting {
                 control: Setting::Drops { text, drops },
-                undo,
+                before,
                 ..
             } = found.element
             else {
@@ -1564,7 +1568,7 @@ mod tests {
                 panic!("the white is no menu");
             };
 
-            (text, menu().concat(), undo)
+            (text, menu().concat(), before.map(|undo| undo.means))
         };
         let mut settings = Settings::default();
 

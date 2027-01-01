@@ -4,7 +4,6 @@ language-about = لغة VDE وبرامجه. تبقى البرامج الأخرى
 
 search-settings = ابحث في الإعدادات
 settings-about = يغيّر شكل VDE وطريقة عمله.
-found = النتائج
 nothing-is-called-that = لا يوجد شيء بهذا الاسم
 not-saved = تعذّر الحفظ: { $error }
 no-picture-chosen = تعذّر اختيار صورة: { $error }
@@ -271,6 +270,8 @@ panel-part-desks-about = الأرقام 1، 2، 3، 4، للانتقال إلى 
 panel-part-windows-about = والبرامج التي ثبّتّها
 panel-part-space = فراغ بيني
 panel-part-space-about = يدفع ما بعده إلى الطرف
+panel-part-stays-lit = إبقاء الشاشة مضاءة
+panel-part-stays-lit-about = زر يُبقي الشاشة مضاءة إلى أن تضغط عليه مرة أخرى
 panel-part-clipboard-about = ما نسخته من قبل
 panel-part-signs = العلامات
 panel-part-signs-about = الصوت والشبكة والبلوتوث والبطارية والإشعارات
@@ -303,7 +304,10 @@ panel-icons-on-the-right = أيقونات طرف الشريط
 panel-icon-always = دائمًا
 panel-icon-behind = خلف السهم
 panel-icon-never = أبدًا
+panel-icon-music = مشغل الوسائط
 panel-icon-drives = الأقراص الموصولة
+panel-icon-microphone = الميكروفون قيد الاستخدام
+panel-icon-lit-screen = الشاشة تبقى مضاءة
 panel-icon-power = البطارية والطاقة
 
 delay-2s = 2 ث
