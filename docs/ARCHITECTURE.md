@@ -1270,7 +1270,9 @@ keyring asks for the old one once.
 **Both sessions are units of systemd**, begun by `systemd-run` with `PAMName=`. So systemd opens the PAM session, logind
 knows it and it has a console of its own (7). A login screen lets one person in: what it granted is worth nothing once it is gone, and
 everything of its account is ended before the next one begins. Console 1 keeps its plain login,
-and is shown when the login screen fails five times in a row. `vde-dm` started anew finds a session that is open, and waits for it.
+and is shown when the login screen fails five times in a row. `vde-dm` started anew finds a session that is open, and waits for it. An upgrade
+of the package therefore kills it (`packaging/vde.install`), and systemd starts the new one under the open session: it and a login screen of another version
+need not understand each other, and a stop of its unit would end the sessions.
 `pam_systemd` gives a login `CAP_WAKE_ALARM`, and a unit hands that on to all it begins. `bwrap` refuses to run with it, and with it
 Steam and Flatpak, so `setpriv` takes it away before the shell of the person begins.
 

@@ -5,4 +5,9 @@ post_install() {
 
 post_upgrade() {
   post_install
+
+  if systemctl is-active --quiet vde-dm.service; then
+    systemctl kill --kill-whom=main --signal=KILL vde-dm.service ||
+      echo 'vde: the login screen waits for the next start of the computer, as what logs people in could not be renewed'
+  fi
 }
