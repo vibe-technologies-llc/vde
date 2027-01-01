@@ -1,5 +1,6 @@
 mod afloat;
 mod apart;
+mod branching;
 mod dialog;
 mod editor;
 mod fields;
@@ -38,6 +39,7 @@ pub(crate) use self::tearing::Departure;
 use self::{
     afloat::Afloat,
     apart::Behind,
+    branching::Branching,
     dialog::Front,
     editor::{CarriedText, Clicked, Unit, is_for_an_editor},
     hanging::{HeldOver, Pulled},
@@ -272,8 +274,7 @@ pub struct Face<A: App> {
     menu_owner_at: Option<(f32, f32)>,
     menu_takes_the_keys: bool,
     is_taking_posted: bool,
-    offered_at: Option<(f32, f32)>,
-    has_just_picked: bool,
+    branching: Branching<A::Message>,
     put: Option<Rect>,
     risen_scale: Option<u32>,
     risen_measure: Option<Measure>,
@@ -450,8 +451,7 @@ impl<A: App> Face<A> {
             menu_owner_at: None,
             menu_takes_the_keys: true,
             is_taking_posted: false,
-            offered_at: None,
-            has_just_picked: false,
+            branching: Branching::default(),
             put: None,
             risen_scale: None,
             risen_measure: None,
@@ -790,6 +790,7 @@ impl<A: App> Face<A> {
             self.held_due(),
             self.pulled_due(now),
             self.peeking.due(),
+            self.branching.due(),
         ]
         .into_iter()
         .flatten()
@@ -820,6 +821,7 @@ impl<A: App> Face<A> {
         self.drift(now);
         self.show_the_hint(now);
         self.peek_when_due(now);
+        self.turns_when_due(now);
         self.tell_of_the_rest(now);
         self.lets_go_of_what_is_rested_on(now);
         self.coast(now);
@@ -1699,6 +1701,7 @@ impl<A: App> Face<A> {
         self.lay_out();
         self.turn_to_the_section(now);
         self.take_the_fields();
+        self.drops_submenus_without_a_menu();
         self.is_stale = false;
 
         let wear = self.worn(now);
@@ -1764,6 +1767,7 @@ impl<A: App> Face<A> {
 
         if !self.raises_menus {
             self.draw_what_is_raised(&mut on);
+            self.draws_the_submenus(&mut on);
         }
 
         if let Some(message) = &self.message {
@@ -1997,6 +2001,7 @@ impl<A: App> Face<A> {
             self.risen = on.shapes;
             self.composing = composing;
             self.keep_where_windows_are_seen();
+            self.sketches_the_submenus(wear);
         } else {
             self.risen_typed_at = None;
         }

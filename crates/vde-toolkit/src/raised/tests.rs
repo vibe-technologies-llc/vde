@@ -914,6 +914,8 @@ enum Note {
     Dropped(Vec<PathBuf>),
     Shifted(usize),
     Menu(usize),
+    LeadsOn,
+    Beneath,
 }
 
 #[derive(Default)]
@@ -1021,6 +1023,27 @@ impl App for Bench {
             Note::Tapped(who) => self.tapped.push(who),
             Note::Dropped(paths) => self.dropped.push(paths),
             Note::Shifted(leading) => self.leading = leading,
+
+            Note::LeadsOn => desk.offer_at(
+                vec![vec![Entry {
+                    means: Note::Beneath,
+                    icon: Icon::Open,
+                    text: "More".to_owned(),
+                    about: String::new(),
+                    chords: vec![Entry::<Note>::LEADS_ON.to_owned()],
+                    marked: None,
+                }]],
+                (60, 60),
+            ),
+
+            Note::Beneath => desk.offer(vec![vec![Entry {
+                means: Note::Tapped(30),
+                icon: Icon::Open,
+                text: "Beneath".to_owned(),
+                about: String::new(),
+                chords: Vec::new(),
+                marked: None,
+            }]]),
 
             Note::Menu(count) => {
                 let entries = (0..count)
@@ -2046,4 +2069,48 @@ fn a_leaf_that_gets_lower_keeps_its_room_until_its_card_has_arrived() {
     follow(&mut raised, &face, height, true, much_later);
 
     assert_eq!(asked(&mut below, &mut raised), 3);
+}
+
+#[test]
+fn a_submenu_is_a_popup_of_its_menu_beside_the_row_it_hangs_from() {
+    let (desk, wire) = Desk::new();
+    let mut below = WireWindow::open(&wire, Opening::default()).unwrap();
+    let (mut face, now) = bench();
+
+    face.say(Note::LeadsOn, now);
+    face.settle(now);
+
+    let mut menu = raise_over(&mut face, &below);
+
+    let _ = pump(&mut below, &mut menu);
+
+    for key in [Key::Down, Key::Enter] {
+        face.typed(&KeyEvent::pressed(key, Modifiers::NONE), now);
+    }
+
+    face.settle(now);
+
+    let rise = face.submenus_to_raise()[0];
+    let submenu = Raised::beside_a_row(&mut face, (0, rise), &menu, 0).unwrap();
+
+    let _ = pump(&mut below, &mut menu);
+
+    let wide = menu.at.size.width;
+    let size = submenu.spot.size;
+    let asked: Vec<Positioned> = desk.on(|server| {
+        server
+            .popups
+            .values()
+            .map(|(_, _, positioned, _)| *positioned)
+            .collect()
+    });
+
+    let of_the_submenu = Positioned {
+        beside: Rect::new(4, 0, wide - 8, 30),
+        size,
+    };
+
+    assert_eq!(submenu.spot.toward, Some(vde_core::Edge::Right));
+    assert!(submenu.spot.takes_the_keys);
+    assert!(asked.contains(&of_the_submenu), "{asked:?}");
 }

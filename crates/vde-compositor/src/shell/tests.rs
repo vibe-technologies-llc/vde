@@ -2204,7 +2204,7 @@ fn a_menu_has_the_keys_until_it_is_gone() {
 }
 
 #[test]
-fn a_click_outside_closes_every_menu_and_reaches_what_it_hit() {
+fn a_click_outside_closes_every_menu_and_goes_no_further() {
     let mut desk = Desk::new();
 
     let mut other = desk.enter();
@@ -2236,11 +2236,27 @@ fn a_click_outside_closes_every_menu_and_reaches_what_it_hit() {
     desk.talk(&mut other);
 
     assert_eq!(program.heard.dismissed, 2);
+    assert_eq!(desk.sizes(), [(600, 600), (200, 100)]);
+
+    let was_clicked = |program: &Program| {
+        program
+            .heard
+            .pointed
+            .iter()
+            .any(|pointed| matches!(pointed, Pointed::Button { .. }))
+    };
+
+    desk.release(LEFT);
+    desk.talk(&mut other);
+
+    assert!(!was_clicked(&other));
+
+    desk.press(LEFT);
+    desk.release(LEFT);
+    desk.talk(&mut other);
+
+    assert!(was_clicked(&other));
     assert_eq!(desk.sizes(), [(200, 100), (600, 600)]);
-    assert!(other.heard.pointed.contains(&Pointed::Button {
-        code: LEFT.into(),
-        is_pressed: true
-    }));
 }
 
 #[test]

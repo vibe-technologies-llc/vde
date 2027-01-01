@@ -91,6 +91,7 @@ pub struct Post<M> {
 pub struct Offered<M> {
     pub menu: Vec<Vec<Entry<M>>>,
     pub at: Option<(i32, i32)>,
+    pub is_only_a_submenu: bool,
 }
 
 #[derive(Debug)]
@@ -273,11 +274,27 @@ impl<M> Desk<M> {
     }
 
     pub fn offer(&mut self, menu: Vec<Vec<Entry<M>>>) {
-        self.offered = Some(Offered { menu, at: None });
+        self.offered = Some(Offered {
+            menu,
+            at: None,
+            is_only_a_submenu: false,
+        });
     }
 
     pub fn offer_at(&mut self, menu: Vec<Vec<Entry<M>>>, at: (i32, i32)) {
-        self.offered = Some(Offered { menu, at: Some(at) });
+        self.offered = Some(Offered {
+            menu,
+            at: Some(at),
+            is_only_a_submenu: false,
+        });
+    }
+
+    pub fn offer_as_a_submenu(&mut self, menu: Vec<Vec<Entry<M>>>) {
+        self.offered = Some(Offered {
+            menu,
+            at: None,
+            is_only_a_submenu: true,
+        });
     }
 
     pub fn announce(&mut self, words: impl Into<String>) {

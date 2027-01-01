@@ -162,7 +162,10 @@ impl Shell {
         }
 
         self.stop_switching(true);
-        self.dismiss_menus_away_from(at);
+
+        if self.dismiss_menus_away_from(at) {
+            return;
+        }
 
         let touched = self.below(at).map(|placed| placed.surface);
 

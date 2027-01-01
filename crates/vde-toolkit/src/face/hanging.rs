@@ -353,15 +353,18 @@ impl<A: App> Face<A> {
     }
 
     pub(super) fn open_what_is_offered(&mut self, offered: Offered<A::Message>) {
+        let is_taken =
+            offered.at.is_none() && self.branches_out(all_by_the_app(offered.menu.clone()));
+
+        if is_taken || offered.is_only_a_submenu {
+            return;
+        }
+
         if self.has_a_leaf() && offered.at.is_none() {
-            let at = self
-                .offered_at
-                .filter(|_| self.has_just_picked)
-                .or(self.pointed)
-                .unwrap_or_default();
+            let at = self.pointed.unwrap_or_default();
             let menu = Menu::of(all_by_the_app(offered.menu.clone()), at);
 
-            if menu.is_some_and(|menu| self.lays_on_the_leaf(&menu, at)) {
+            if menu.is_some_and(|menu| self.lays_on_the_leaf(&menu)) {
                 return;
             }
         }
@@ -372,34 +375,16 @@ impl<A: App> Face<A> {
             .map(|(x, y)| self.extent.within(x.into(), y.into()));
         let pointed = self.surface.map(|(x, y)| self.extent.within(x, y));
 
-        let goes_on_from = self
-            .menu_of
-            .filter(|_| self.has_just_picked)
-            .and_then(|who| {
-                let owner = self.page.of(who)?;
-                let is_in_a_list = matches!(owner.deed, Deed::Pick { .. } | Deed::Picks(_));
-
-                (!is_in_a_list).then_some((who, owner.rect))
-            });
-        let chosen_at = self
-            .menu_at
-            .filter(|_| self.has_just_picked && goes_on_from.is_none());
         let at = wished
-            .or(chosen_at)
-            .or(self.offered_at.filter(|_| self.has_just_picked))
             .or(pointed)
             .unwrap_or((window.width / 2.0, window.height / 2.0));
 
         self.begin_to_rise();
-        self.menu_of = goes_on_from.map(|(who, _)| who);
-        self.menu_beside = goes_on_from.map(|(_, rect)| self.beside(rect));
-        self.menu_owner_at = goes_on_from.map(|(_, rect)| (rect.x, rect.y));
+        self.menu_of = None;
+        self.menu_beside = None;
+        self.menu_owner_at = None;
         self.menu_takes_the_keys = self.takes_the_keys_now();
-
-        let at = goes_on_from.map_or(at, |(_, rect)| (rect.x, rect.bottom()));
-
         self.menu_at = Some(at);
-        self.offered_at = Some(at);
         self.over = Menu::of(all_by_the_app(offered.menu), at).map(Over::Menu);
     }
 

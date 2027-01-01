@@ -900,7 +900,8 @@ fn titles_of_the_buttons(editor: &Editor) -> Vec<(&'static str, Tone, bool)> {
         .title_buttons()
         .into_iter()
         .map(|button| {
-            let is_pressable = button.means.is_some() || button.raises.is_some();
+            let is_pressable =
+                button.means.is_some() || button.menu.is_some() || button.raises.is_some();
 
             (button.name, button.tone, is_pressable)
         })
@@ -1459,11 +1460,13 @@ fn what_is_typed_on_the_start_screen_begins_a_text_with_those_letters() {
 fn nothing_typed_into_a_menu_or_the_settings_begins_a_text() {
     let mut trial = Trial::new();
 
-    trial.editor.leaf_turned(view::MORE, true, &mut trial.desk);
+    trial.editor.leaf_turned(view::GO_TO, true, &mut trial.desk);
 
     assert_eq!(trial.hears(Input::Text("a")), Heeded::Not);
 
-    trial.editor.leaf_turned(view::MORE, false, &mut trial.desk);
+    trial
+        .editor
+        .leaf_turned(view::GO_TO, false, &mut trial.desk);
     trial.say(OwnAsked::Open.into());
 
     assert_eq!(trial.hears(Input::Text("a")), Heeded::Not);

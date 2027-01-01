@@ -57,7 +57,6 @@ pub enum Message {
     Asked,
     Sure,
     Shuffled(&'static str, Shuffle),
-    Offers(Option<(i32, i32)>),
 }
 
 #[derive(Default)]
@@ -200,22 +199,6 @@ impl App for Sample {
             Message::Shuffled(name, Shuffle::To(place)) => {
                 self.order.retain(|other| *other != name);
                 self.order.insert(place, name);
-            }
-
-            Message::Offers(at) => {
-                let menu = vec![vec![Entry {
-                    means: Message::Offers(None),
-                    icon: Icon::Right,
-                    text: "More".to_owned(),
-                    about: String::new(),
-                    chords: Vec::new(),
-                    marked: None,
-                }]];
-
-                match at {
-                    Some(at) => desk.offer_at(menu, at),
-                    None => desk.offer(menu),
-                }
             }
 
             Message::Asked => desk.ask(Question::new(
@@ -2689,30 +2672,6 @@ fn a_leaf_that_belongs_to_no_button_is_raised_in_the_middle_of_a_window() {
     assert_eq!(rise.beside, None);
     assert!((rise.card.x + rise.card.width / 2.0 - window.width / 2.0).abs() <= 1.0);
     assert!((rise.card.y + rise.card.height / 2.0 - window.height / 2.0).abs() <= 1.0);
-}
-
-#[test]
-fn a_menu_that_goes_on_from_another_opens_where_that_one_was() {
-    let mut face = face(Sample::default());
-    let at = |face: &Face<Sample>| match &face.over {
-        Some(Over::Menu(menu)) => Some(menu.card(face.room_for_menus(), &face.measure)),
-        _ => None,
-    };
-
-    point(&mut face, (300.0, 200.0));
-    face.say(Message::Offers(Some((120, 70))), Instant::now());
-
-    let first = at(&face);
-
-    press(&mut face, Key::Down, Modifiers::NONE);
-    press(&mut face, Key::Enter, Modifiers::NONE);
-
-    assert!(first.is_some());
-    assert_eq!(at(&face), first);
-
-    face.say(Message::Offers(None), Instant::now());
-
-    assert_ne!(at(&face), first);
 }
 
 #[derive(Clone, Debug, PartialEq)]

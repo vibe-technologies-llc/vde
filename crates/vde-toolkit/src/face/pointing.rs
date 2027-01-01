@@ -446,7 +446,7 @@ impl<A: App> Face<A> {
         let Some(at) = self.pointed else {
             return;
         };
-        let (room, for_menus) = (self.room, self.room_for_menus());
+        let room = self.room;
         let is_on_the_panel = self.is_on_the_panel();
         let wheeled = self.wheeled();
 
@@ -465,10 +465,8 @@ impl<A: App> Face<A> {
             return;
         }
 
-        let measure = self.measure_for_what_is_raised().clone();
-
-        if let Some(menu) = self.menu_in_use() {
-            menu.scroll(by, at, for_menus, &measure);
+        if self.menu_in_use().is_some() {
+            self.scrolls_a_menu(by, at);
             return;
         }
 
@@ -596,8 +594,7 @@ impl<A: App> Face<A> {
 
         self.is_stale |= self.bar_below() != bar_before || self.spot_of_the_bar() != spot_before;
 
-        let (room, for_menus) = (self.room, self.room_for_menus());
-        let raised_measure = self.measure_for_what_is_raised().clone();
+        let room = self.room;
         let at = self.pointed;
 
         self.tell_the_cells_of_the_pointer(now);
@@ -606,9 +603,9 @@ impl<A: App> Face<A> {
             return;
         }
 
-        if let Some(menu) = self.menu_in_use() {
-            if let Some((x, y)) = at {
-                self.is_stale |= menu.point(x, y, for_menus, &raised_measure);
+        if self.menu_in_use().is_some() {
+            if let Some(at) = at {
+                self.points_at_the_menus(at, now);
             }
 
             return;
@@ -1362,6 +1359,10 @@ impl<A: App> Face<A> {
             return self.press_beside_the_windows((x, y), button, now);
         }
 
+        if self.menu_in_use().is_some() && self.presses_a_menu((x, y), now) {
+            return true;
+        }
+
         if self.has_a_menu_on_the_leaf() && !for_menus.holds(x, y) {
             self.leave_what_is_raised();
             return true;
@@ -1443,10 +1444,8 @@ impl<A: App> Face<A> {
 
         match picked {
             Picked::Taken(Meant::ByTheApp(means)) => {
-                self.has_just_picked = self.menu_in_use().is_some();
                 self.put_away_what_was_picked_from();
                 self.say(means, now);
-                self.has_just_picked = false;
             }
 
             Picked::Taken(Meant::TheAbout) => {
@@ -1458,11 +1457,6 @@ impl<A: App> Face<A> {
             Picked::Taken(Meant::MoveOut(tab)) => {
                 self.put_away_what_was_picked_from();
                 self.moves_out(tab);
-            }
-
-            Picked::Taken(Meant::ChooseAWindow(tab)) => {
-                self.put_away_what_was_picked_from();
-                self.offer_the_windows(tab);
             }
 
             Picked::Taken(Meant::MoveTo(tab, window)) => {
@@ -1494,7 +1488,7 @@ impl<A: App> Face<A> {
                 }
             }
 
-            Picked::Moved | Picked::Nothing => {}
+            Picked::Taken(Meant::ChooseAWindow(_)) | Picked::Moved | Picked::Nothing => {}
         }
     }
 
@@ -1928,7 +1922,6 @@ impl<A: App> Face<A> {
         self.menu_at = Some(at);
         self.menu_owner_at = None;
         self.menu_takes_the_keys = self.takes_the_keys_now();
-        self.offered_at = Some(at);
         self.over = Some(Over::Menu(if is_led_by_keys {
             menu.led_by_keys()
         } else {
@@ -1957,7 +1950,7 @@ impl<A: App> Face<A> {
                 }
             });
 
-        if of_the_leaf.is_some_and(|menu| self.lays_on_the_leaf(&menu, at)) {
+        if of_the_leaf.is_some_and(|menu| self.lays_on_the_leaf(&menu)) {
             self.menu_on_the_leaf_of = Some(Marked {
                 who,
                 is_outlined: true,
@@ -2066,15 +2059,10 @@ impl<A: App> Face<A> {
         self.settle(now);
         self.is_stale = true;
 
-        let for_menus = self.room_for_menus();
-        let raised_measure = self.measure_for_what_is_raised().clone();
-
-        if let Some((x, y)) = self.pointed
-            && let Some(menu) = self.menu_in_use()
+        if let Some(at) = self.pointed
+            && self.menu_in_use().is_some()
         {
-            let picked = menu.released(x, y, for_menus, &raised_measure);
-
-            self.take(picked, now);
+            self.lets_go_over_a_menu(at, now);
             return;
         }
 

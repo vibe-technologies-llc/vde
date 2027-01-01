@@ -203,6 +203,11 @@ thin rails, and lie flat.
   - Who asks is what the system knows of it, never what the app says of itself. Where nothing is known it is "An app".
 - **A menu** is for actions on the one thing it was opened on. Groups lie apart, keys stand at the end, dangerous ones come last. What ends something is
   in `danger`, what halts it in `warning`. Where no entry has an icon there is no room for one.
+- **A submenu** never takes the place of its menu. It opens beside its row, with its first row level with it and 4 over the edge of the menu, which stays open
+  with the row marked. It goes to the other side where there is no room, and up where the bottom has none, and it may leave its window.
+  It opens 150 ms after the pointer came to rest on the row, and at once on a click, Right or Enter. Left and Esc close it alone. On the way to it the pointer
+  may cross other rows, as long as it heads for the near edge and rests on none for 300 ms. Resting on another row closes it after 150 ms. A row that leads to one has `›` at its end (`Entry::LEADS_ON`), and
+  its message only offers the menu (`Desk::offer`, or `Desk::offer_as_a_submenu` where it is known only later), as it is sent when the row is pointed at: it may change nothing.
 - **A row of tools** (`Element::Tools`) lies under the bar of a window whose things can be changed: the main button first, the others bare on the bar in groups
   parted by a line of 18, 44 high with 8 around. What the main button can do in other ways is in a menu behind its chevron. What cannot be done just now is
   at 45 % and says why while it is pointed at. Where the row is too narrow the words go and the signs stay.
@@ -290,6 +295,8 @@ dragged it stays an arrow, with a plus where it would be copied, as a hand hides
   keeps its place and its speed. A new surface gets a plan in each style, not a movement of its own.
 - Coming is a little slower than going. Nothing takes longer than about a quarter of a second, and nothing can only be done once it rests.
 - With a leaf of the panel open, a press on another button of the panel opens that one at once. It never only closes the first.
+- A submenu comes from the edge it shares with its menu. From one to the next, the old one goes as the new one comes, and their menu does not move.
+- A click outside closes a menu with all its submenus and does nothing else, wherever it lands. Only the buttons of the panel take it as their own.
 - A menu grows out of the button that opened it, and returns there wherever the pointer is by then. A window put away goes into its button.
 - What comes among others waits for the room it needs, and what goes is gone before the others close over it: words never lie on words.
 - The tab that is shown lies over all others while it moves.

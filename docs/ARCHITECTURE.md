@@ -1276,9 +1276,11 @@ whole, and so is one shown again (`crates/vde-stream/src/damage.rs`). In a film 
 one point of colour further right where the last column that changed is odd, as colour at the left is mixed from it too.
 
 **A menu holds the keys no longer than its window does.** A program gets them for a menu only while its window has
-them. A click outside, another window or another console closes every menu, whether its program answers or not.
+them. A click outside, another window or another console closes every menu, whether its program answers or not. That click
+goes no further, unless it lands on a panel.
 A part of the shell has no keys of its own, and its menus get them all the same. The toolkit gives each menu a
-surface of its own, so that none is cut off by the window it belongs to.
+surface of its own, so that none is cut off by the window it belongs to. A submenu is a popup of that popup
+(`crates/vde-toolkit/src/face/branching.rs`): a row that leads on sends its message, and the menu the app then offers opens beside it.
 
 **Behind a lock nothing is told.** While the session is locked no picture is given out, not even of the lock itself: what waits for one waits until it is
 unlocked, films by VDE's own programs too. Lists of windows and desktops stand still and are brought up to date afterwards, the clipboard is neither read

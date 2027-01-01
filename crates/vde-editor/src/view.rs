@@ -21,7 +21,6 @@ pub const LANGUAGES: &str = "language";
 pub const INDENTATION: &str = "indentation";
 pub const ENDINGS: &str = "endings";
 pub const GO_TO: &str = "go to a line";
-pub const MORE: &str = "more";
 
 pub fn of(editor: &Editor) -> Element<Message> {
     if editor.own.is_in_front() {
@@ -304,8 +303,8 @@ fn said(key: &str, text: String, offer: Option<Element<Message>>) -> Element<Mes
     )
 }
 
-fn entry(icon: Icon, text: &str, key: &str, means: Message) -> Element<Message> {
-    Element::Entry(Entry {
+fn offered(icon: Icon, text: &str, key: &str, means: Message) -> Entry<Message> {
+    Entry {
         means,
         icon,
         text: text.to_owned(),
@@ -315,7 +314,7 @@ fn entry(icon: Icon, text: &str, key: &str, means: Message) -> Element<Message> 
             .into_iter()
             .collect(),
         marked: None,
-    })
+    }
 }
 
 fn context_menu(snapshot: &Snapshot, sheet: &Sheet) -> Menus<Message> {
@@ -679,88 +678,97 @@ fn lately_row(file: &Lately, means: impl Fn(PathBuf) -> Message) -> Element<Mess
     })
 }
 
-fn more(editor: &Editor) -> Element<Message> {
-    let is_at_the_start = editor.is_at_the_start();
-    let from_it = |icon, text: &str, key: &str, means| {
-        entry(icon, text, key, Message::FromTheMenu(Box::new(means)))
-    };
-    let mut all = vec![
-        from_it(Icon::Plus, words::new_text(), "Ctrl+N", Message::New),
-        from_it(
+pub fn more(editor: &Editor) -> Vec<Vec<Entry<Message>>> {
+    let files = vec![
+        offered(Icon::Plus, words::new_text(), "ctrl+n", Message::New),
+        offered(
             Icon::FolderOpen,
             words::open_a_file_more(),
-            "Ctrl+O",
+            "ctrl+o",
             Message::Open,
         ),
-        from_it(
+        offered(
             Icon::Clock,
             words::open_recent(),
             Entry::<Message>::LEADS_ON,
             Message::ShowLately,
         ),
     ];
-
-    if !is_at_the_start {
-        all.extend([
-            from_it(Icon::Save, common::save(), "Ctrl+S", Message::Save),
-            from_it(
-                Icon::SaveAs,
-                words::save_under_another_name_more(),
-                "Ctrl+Shift+S",
-                Message::SaveAs,
-            ),
-            Element::Rule,
-            from_it(Icon::Undo, common::undo(), "Ctrl+Z", Message::Undo),
-            from_it(Icon::Redo, common::redo(), "Ctrl+Shift+Z", Message::Redo),
-            Element::Rule,
-            from_it(
-                Icon::Search,
-                words::find_and_replace(),
-                "Ctrl+H",
-                Message::Replace,
-            ),
-            from_it(Icon::Bend, words::go_to_a_line(), "Ctrl+L", Message::GoTo),
-        ]);
-    }
-
-    all.extend([
-        Element::Rule,
-        from_it(
+    let program = vec![
+        offered(
             Icon::Settings,
             common::settings(),
-            "Ctrl+,",
+            "ctrl+,",
             OwnAsked::Open.into(),
         ),
-        from_it(Icon::Info, words::about_text_editor(), "", Message::About),
-    ]);
+        offered(Icon::Info, words::about_text_editor(), "", Message::About),
+    ];
 
-    Element::around(0.0, 0.0, Element::stacked(all))
-}
-
-fn lately_list(editor: &Editor) -> Element<Message> {
-    let back = entry(
-        Icon::Left,
-        words::open_recent(),
-        "",
-        Message::FromTheMenu(Box::new(Message::ShowTheMenu)),
-    );
-    let mut all = vec![back, Element::Rule];
-
-    if editor.lately.is_empty() {
-        all.push(Element::around(
-            9.0,
-            4.0,
-            Element::toned(words::nothing_opened_lately(), Tone::Faint),
-        ));
+    if editor.is_at_the_start() {
+        return vec![files, program];
     }
 
-    all.extend(editor.lately.iter().map(|file| {
-        lately_row(file, |path| {
-            Message::FromTheMenu(Box::new(Message::OpenLately(path)))
-        })
-    }));
+    let saves = [
+        offered(Icon::Save, common::save(), "ctrl+s", Message::Save),
+        offered(
+            Icon::SaveAs,
+            words::save_under_another_name_more(),
+            "ctrl+shift+s",
+            Message::SaveAs,
+        ),
+    ];
 
-    Element::around(0.0, 0.0, Element::stacked(all))
+    vec![
+        files.into_iter().chain(saves).collect(),
+        vec![
+            offered(Icon::Undo, common::undo(), "ctrl+z", Message::Undo),
+            offered(Icon::Redo, common::redo(), "ctrl+shift+z", Message::Redo),
+        ],
+        vec![
+            offered(
+                Icon::Search,
+                words::find_and_replace(),
+                "ctrl+h",
+                Message::Replace,
+            ),
+            offered(Icon::Bend, words::go_to_a_line(), "ctrl+l", Message::GoTo),
+        ],
+        program,
+    ]
+}
+
+pub fn lately(files: &[Lately]) -> Vec<Vec<Entry<Message>>> {
+    if files.is_empty() {
+        return vec![vec![Entry {
+            about: words::nothing_opened_lately().to_owned(),
+            ..offered(Icon::Blank, "", "", Message::ShowLately)
+        }]];
+    }
+
+    let is_named_twice = |name: &str| files.iter().filter(|file| file.name == name).count() > 1;
+
+    vec![
+        files
+            .iter()
+            .map(|file| {
+                let text = if is_named_twice(&file.name) {
+                    format!("{} ({})", file.name, file.folder)
+                } else {
+                    file.name.clone()
+                };
+
+                Entry {
+                    about: file.folder.clone(),
+                    ..offered(
+                        Icon::Page,
+                        &text,
+                        "",
+                        Message::OpenLately(file.path.clone()),
+                    )
+                }
+            })
+            .collect(),
+    ]
 }
 
 fn go_to(editor: &Editor) -> Element<Message> {
@@ -854,7 +862,12 @@ fn language_list(editor: &Editor) -> Element<Message> {
                 Icon::Blank
             };
 
-            found.push(entry(icon, name, sheet.guessed.shown(), means));
+            found.push(Element::Entry(offered(
+                icon,
+                name,
+                sheet.guessed.shown(),
+                means,
+            )));
             found.push(Element::Rule);
         }
     }
@@ -903,7 +916,6 @@ fn ending_list(sheet: &Sheet) -> Element<Message> {
 
 pub fn leaf(editor: &Editor, name: &str) -> Option<Leaf<Message>> {
     const TALLEST: f32 = 420.0;
-    const TALLEST_MENU: f32 = 580.0;
     const TALLEST_LANGUAGES: f32 = 336.0;
 
     let (view, wide, tallest) = match name {
@@ -911,8 +923,6 @@ pub fn leaf(editor: &Editor, name: &str) -> Option<Leaf<Message>> {
         INDENTATION => (indentation_list(editor.sheet()), 210.0, TALLEST),
         ENDINGS => (ending_list(editor.sheet()), 210.0, TALLEST),
         GO_TO => (go_to(editor), 244.0, TALLEST),
-        MORE if editor.shows_lately => (lately_list(editor), 324.0, TALLEST_MENU),
-        MORE => (more(editor), 324.0, TALLEST_MENU),
         _ => return None,
     };
 

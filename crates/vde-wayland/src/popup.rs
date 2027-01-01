@@ -109,6 +109,8 @@ impl Spot {
             (Some(Edge::Top), Along::End) => (Anchor::TopRight, Gravity::TopLeft),
             (Some(Edge::Top), Along::Middle) => (Anchor::Top, Gravity::Top),
             (Some(Edge::Bottom), Along::Middle) => (Anchor::Bottom, Gravity::Bottom),
+            (Some(Edge::Left), Along::Start) => (Anchor::TopLeft, Gravity::BottomLeft),
+            (Some(Edge::Right), Along::Start) => (Anchor::TopRight, Gravity::BottomRight),
             (Some(Edge::Left), _) => (Anchor::Left, Gravity::Left),
             (Some(Edge::Right), _) => (Anchor::Right, Gravity::Right),
         };
@@ -122,7 +124,13 @@ impl Spot {
         );
         positioner.set_anchor(anchor);
         positioner.set_gravity(gravity);
-        positioner.set_constraint_adjustment(ConstraintAdjustment::all());
+        positioner.set_constraint_adjustment(match (toward, along) {
+            (Some(Edge::Left | Edge::Right), Along::Start) => {
+                ConstraintAdjustment::all() - ConstraintAdjustment::FlipY
+            }
+
+            _ => ConstraintAdjustment::all(),
+        });
         positioner
     }
 }

@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use vde_core::{Secret, Size};
+use vde_core::{Edge, Point, Secret, Size};
 use vde_render::{Framed, Renderer};
 use vde_wayland::{Event, Files, Margins, Pointed, SCALE_ONE, Shown, Source, Spot, Touched};
 use vde_widgets::{GrowsFrom, Measure, Rect, Stand, Tiles};
@@ -21,6 +21,7 @@ pub struct Raised {
     pub wire: vde_wayland::Window,
     pub stage: Stage,
     rise: Rise,
+    above: Option<usize>,
     spot: Spot,
     at: vde_core::Rect,
     scale: Option<u32>,
@@ -66,6 +67,7 @@ impl Raised {
             stage: Stage::on(wire.canvas(), format),
             wire,
             rise,
+            above: None,
             spot,
             at,
             scale: None,
@@ -75,6 +77,95 @@ impl Raised {
             awaits_its_place: false,
             shrinks: None,
         })
+    }
+
+    pub fn beside_a_row<A: App>(
+        face: &mut Face<A>,
+        (above, rise): (usize, Rise),
+        below: &Self,
+        format: u32,
+    ) -> Result<Self> {
+        let is_leftward = below.mirror.is_leftward;
+        let scale = face.risen_scale();
+        let spot = below.spot_beside_a_row(&rise, face.extent, face.risen_factor());
+        let wire = below.wire.popup(spot)?;
+
+        let raised = Self {
+            stage: Stage::on(wire.canvas(), format),
+            at: moved_by(wire.put_at(), below.at.origin),
+            wire,
+            rise,
+            above: Some(above),
+            spot,
+            scale: Some(scale),
+            mirror: Mirror::for_window(is_leftward, 0.0),
+            last_at: None,
+            drawn_at: None,
+            awaits_its_place: false,
+            shrinks: None,
+        };
+
+        raised.tells_the_submenu_its_place(above, face);
+        Ok(raised)
+    }
+
+    pub fn follows_its_row<A: App>(
+        &mut self,
+        face: &mut Face<A>,
+        (above, rise): (usize, Rise),
+        below: &Self,
+    ) {
+        let spot = below.spot_beside_a_row(&rise, face.extent, face.risen_factor());
+
+        if spot != self.spot {
+            self.wire.put_anew(spot);
+            self.spot = spot;
+        }
+
+        self.rise = rise;
+        self.scale = Some(face.risen_scale());
+        self.mirror.is_leftward = below.mirror.is_leftward;
+        self.at = moved_by(self.wire.put_at(), below.at.origin);
+        self.tells_the_submenu_its_place(above, face);
+    }
+
+    fn tells_the_submenu_its_place<A: App>(&self, above: usize, face: &mut Face<A>) {
+        let card = within(self.face_at(face.extent), self.factor(face.extent));
+
+        face.submenu_is_put(above, card);
+    }
+
+    fn spot_beside_a_row(&self, rise: &Rise, extent: Extent, factor: f32) -> Spot {
+        let is_leftward = self.mirror.is_leftward;
+        let face_at = self.face_at(extent);
+        let row = rise.beside.map(|(beside, _)| beside).unwrap_or_default();
+        let logical = |length: f32| (length / factor).round() as i32;
+
+        let (left, width) = (logical(row.x) - face_at.origin.x, logical(row.width).max(1));
+
+        Spot {
+            beside: vde_core::Rect::new(
+                if is_leftward {
+                    face_at.size.width - left - width
+                } else {
+                    left
+                },
+                logical(row.y) - face_at.origin.y,
+                width,
+                logical(row.height).max(1),
+            ),
+            toward: Some(if is_leftward { Edge::Left } else { Edge::Right }),
+            along: rise.along,
+            size: Size {
+                width: (rise.card.width / factor).ceil() as i32,
+                height: (rise.card.height / factor).ceil() as i32,
+            },
+            takes_the_keys: rise.takes_the_keys,
+        }
+    }
+
+    pub const fn is_drawn(&self) -> bool {
+        self.drawn_at.is_some()
     }
 
     pub const fn is_of(&self, number: u64) -> bool {
@@ -191,12 +282,19 @@ impl Raised {
 
         self.mirror.set(is_leftward, card.x, card.width);
 
+        let risen = match self.above {
+            Some(above) => face.shapes_of_the_submenu(above),
+            None => &face.risen,
+        };
         let turned = is_leftward.then(|| {
             let measure = renderer.letters().measure(extent.factor());
 
-            self.mirror.shapes(&face.risen, &measure)
+            self.mirror.shapes(risen, &measure)
         });
-        let shapes = turned.as_deref().unwrap_or(&face.risen);
+
+        let shapes = turned.as_deref().unwrap_or(risen);
+        let is_a_leaf = self.above.is_none() && face.has_a_leaf();
+
         let is_drawn = self.stage.draw(
             &Picture {
                 cells: &[],
@@ -205,7 +303,7 @@ impl Raised {
                 from: (around - card.x, around - card.y),
                 framed: Some(Framed::see_through(size)),
                 size,
-                grows_from: face.has_a_leaf().then_some(GrowsFrom::Above),
+                grows_from: is_a_leaf.then_some(GrowsFrom::Above),
                 stand: Stand {
                     size: (size.width as u32, size.height as u32),
                     scale: extent.factor(),
@@ -218,7 +316,11 @@ impl Raised {
                     width,
                     height,
                     margins: Margins::all(AROUND),
-                    grip: face.grip_of_the_leaf(),
+                    grip: if is_a_leaf {
+                        face.grip_of_the_leaf()
+                    } else {
+                        0
+                    },
                     scale: extent.scale,
                     is_opaque: false,
                     blur_radius: None,
@@ -233,7 +335,7 @@ impl Raised {
         if is_drawn {
             self.drawn_at = Some(self.at);
 
-            if face.shows_windows_on_what_is_raised() {
+            if is_a_leaf && face.shows_windows_on_what_is_raised() {
                 let seen: Vec<(String, vde_core::Rect)> = face
                     .risen_miniatures
                     .iter()
@@ -259,6 +361,34 @@ impl Raised {
         measure: impl FnOnce(f32) -> Measure,
         now: Instant,
     ) {
+        if let Some(above) = self.above {
+            match event {
+                Event::CloseAsked => {
+                    face.keeps_submenus(above);
+                    return;
+                }
+
+                Event::Seen => {
+                    self.stage.is_seen();
+                    return;
+                }
+
+                Event::Recoloured => {
+                    face.submenu_needs_a_frame(above);
+                    return;
+                }
+
+                Event::Configured(configured) => {
+                    self.stage.serial = Some(configured.serial);
+                    face.submenu_needs_a_frame(above);
+                    return;
+                }
+
+                Event::Scaled(_) => return,
+                _ => {}
+            }
+        }
+
         match event {
             Event::CloseAsked => face.has_what_is_raised_taken_away(now),
 
@@ -476,6 +606,15 @@ impl Raised {
             (at.height / factor).ceil() as i32,
         )
     }
+}
+
+fn moved_by(at: vde_core::Rect, by: Point) -> vde_core::Rect {
+    vde_core::Rect::new(
+        at.origin.x + by.x,
+        at.origin.y + by.y,
+        at.size.width,
+        at.size.height,
+    )
 }
 
 fn mirror_put_at(at: vde_core::Rect, window_width: u32, is_leftward: bool) -> vde_core::Rect {

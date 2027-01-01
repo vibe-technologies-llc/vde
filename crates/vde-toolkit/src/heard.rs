@@ -39,7 +39,7 @@ pub(crate) enum Does {
     Item(u64, usize),
     Part(Part),
     Tab(TabId),
-    Line(usize),
+    Line(usize, usize),
     Row(usize),
     Answer(Answer),
     Voiced(usize),
@@ -1274,13 +1274,13 @@ mod tests {
     fn two_things_of_one_number_are_told_apart() {
         let all = vec![
             Built::doing(at(7, Role::Button, "One", 0), Does::Deed(7)),
-            Built::doing(at(7, Role::Button, "Two", 40), Does::Line(1)),
+            Built::doing(at(7, Role::Button, "Two", 40), Does::Line(0, 1)),
         ];
         let heard = Heard::of(at(0, Role::Window, "", 0), all);
         let ids: Vec<u64> = heard.window.children.iter().map(|node| node.id).collect();
 
         assert_ne!(ids[0], ids[1]);
         assert_eq!(heard.does[&ids[0]], Does::Deed(7));
-        assert_eq!(heard.does[&ids[1]], Does::Line(1));
+        assert_eq!(heard.does[&ids[1]], Does::Line(0, 1));
     }
 }

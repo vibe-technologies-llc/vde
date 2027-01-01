@@ -418,18 +418,19 @@ impl<A: App> Face<A> {
 
     fn heard_what_is_over(&self) -> Option<Built> {
         match &self.over {
-            Some(Over::Menu(menu)) => Some(self.heard_menu(menu)),
-            Some(Over::Leaf(open)) => open.menu().map(|menu| self.heard_menu(menu)),
+            Some(Over::Menu(menu)) => Some(self.heard_menu(0, menu)),
+            Some(Over::Leaf(open)) => open.menu().map(|menu| self.heard_menu(0, menu)),
             Some(Over::Question(question)) => Some(self.heard_question(question)),
             Some(Over::Palette(palette)) => Some(self.heard_palette(palette)),
             None => None,
         }
     }
 
-    fn heard_menu(&self, menu: &Menu<Meant<A::Message>>) -> Built {
-        let room = self.room_for_menus();
+    fn heard_menu(&self, level: usize, menu: &Menu<Meant<A::Message>>) -> Built {
+        let room = self.room_at(level).unwrap_or_else(|| self.room_for_menus());
         let measure = self.measure_for_what_is_raised();
-        let takes_the_keys = self.menu_takes_the_keys || !self.raises_menus;
+        let takes_the_keys =
+            self.is_the_front_menu(level) && (self.menu_takes_the_keys || !self.raises_menus);
 
         let entries = menu
             .rows(room, measure)
@@ -441,7 +442,9 @@ impl<A: App> Face<A> {
                 } else {
                     Role::MenuItem
                 };
-                let mut node = Node::of(named(("menu line", row.place)), role)
+                let submenu = self.submenu_of(level, row.place);
+                let leads_on = menu.leads_on(row.place);
+                let mut node = Node::of(named(("menu line", level, row.place)), role)
                     .named(row.name)
                     .described(row.about)
                     .lying_at(bounds_of(row.rect));
@@ -456,13 +459,17 @@ impl<A: App> Face<A> {
                     .with_if(row.is_chosen && takes_the_keys, State::Focused)
                     .with_if(row.is_chosen, State::Selected)
                     .with_if(row.is_ticked.is_some(), State::Checkable)
-                    .with_if(row.is_ticked == Some(true), State::Checked);
+                    .with_if(row.is_ticked == Some(true), State::Checked)
+                    .with_if(leads_on, State::HasPopup)
+                    .with_if(leads_on, State::Expandable)
+                    .with_if(submenu.is_some(), State::Expanded);
 
-                Built::doing(node, Does::Line(row.place))
+                Built::doing(node, Does::Line(level, row.place))
+                    .holding(submenu.map(|submenu| self.heard_menu(level + 1, submenu)))
             })
             .collect();
 
-        let node = Node::of(named("the menu"), Role::Menu)
+        let node = Node::of(named(("the menu", level)), Role::Menu)
             .named(menu.aloud().within)
             .lying_at(bounds_of(menu.card(room, measure)));
 
@@ -610,12 +617,8 @@ impl<A: App> Face<A> {
                 self.ask_for_a_tab(TabAsked::Focus(tab), now);
             }
 
-            Does::Line(place) if act == Act::Press => {
-                let picked = self.menu_in_use().map(|menu| menu.take_the_line(place));
-
-                if let Some(picked) = picked {
-                    self.take(picked, now);
-                }
+            Does::Line(level, place) if act == Act::Press => {
+                self.takes_the_line((level, place), now);
             }
 
             Does::Row(row) if act == Act::Press => {
@@ -639,7 +642,7 @@ impl<A: App> Face<A> {
             Does::Booked(_)
             | Does::Part(_)
             | Does::Tab(_)
-            | Does::Line(_)
+            | Does::Line(..)
             | Does::Row(_)
             | Does::Answer(_)
             | Does::Voiced(_) => {}

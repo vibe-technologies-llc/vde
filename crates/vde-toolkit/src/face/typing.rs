@@ -151,9 +151,6 @@ impl<A: App> Face<A> {
     }
 
     fn type_over(&mut self, event: &KeyEvent, now: Instant) -> bool {
-        let window = self.room_for_menus();
-        let raised_measure = self.measure_for_what_is_raised().clone();
-
         if let Some(Over::Palette(palette)) = &self.over
             && let Some(Meant::ByTheApp(means)) = palette.meant_beside(event).cloned()
         {
@@ -168,10 +165,8 @@ impl<A: App> Face<A> {
             return true;
         }
 
-        if let Some(menu) = self.menu_in_use() {
-            let picked = menu.typed(event, window, &raised_measure);
-
-            self.take(picked, now);
+        if self.menu_in_use().is_some() {
+            self.types_in_a_menu(event, now);
             return true;
         }
 

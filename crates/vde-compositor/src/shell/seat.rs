@@ -168,6 +168,7 @@ pub struct Seat {
     keyboards: Vec<WlKeyboard>,
     pointers: Vec<WlPointer>,
     buttons: Vec<u16>,
+    closes_a_menu_by: Option<u16>,
     place: Option<(f64, f64)>,
     pointed_to: Option<(f64, f64)>,
     said_by_the_input: Option<(f64, f64)>,
@@ -246,6 +247,7 @@ impl Seat {
             keyboards: Vec::new(),
             pointers: Vec::new(),
             buttons: Vec::new(),
+            closes_a_menu_by: None,
             place: None,
             pointed_to: None,
             said_by_the_input: None,
@@ -1210,7 +1212,13 @@ impl Shell {
             if self.seat.buttons.is_empty()
                 && let Some(place) = self.seat.place
             {
-                self.dismiss_menus_away_from(place);
+                let only_closes_a_menu = self.dismiss_menus_away_from(place);
+
+                if only_closes_a_menu {
+                    self.seat.closes_a_menu_by = Some(code);
+                    self.look_below_the_pointer(time);
+                    return;
+                }
             }
 
             self.look_below_the_pointer(time);
@@ -1248,6 +1256,13 @@ impl Shell {
             }
 
             self.press_the_desktop(code);
+        } else if self
+            .seat
+            .closes_a_menu_by
+            .take_if(|button| *button == code)
+            .is_some()
+        {
+            return;
         } else {
             self.seat.buttons.retain(|button| *button != code);
             self.release_the_frame();
@@ -1300,15 +1315,17 @@ impl Shell {
         }
     }
 
-    pub(super) fn dismiss_menus_away_from(&mut self, place: (f64, f64)) {
-        let is_outside = self
-            .below(place)
-            .is_none_or(|placed| self.is_kept_out_by_a_menu(placed.surface));
+    pub(super) fn dismiss_menus_away_from(&mut self, place: (f64, f64)) -> bool {
+        let below = self.below(place).map(|placed| placed.surface);
+        let is_outside = below.is_none_or(|below| self.is_kept_out_by_a_menu(below));
+        let closes_one = is_outside && self.menu().is_some();
 
         if is_outside {
             self.dismiss_menus();
             self.focus();
         }
+
+        closes_one && !below.is_some_and(|below| self.is_a_panel(self.root_of(below)))
     }
 
     pub(super) fn glide(

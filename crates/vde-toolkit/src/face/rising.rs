@@ -249,6 +249,8 @@ impl<A: App> Face<A> {
     }
 
     pub(super) fn leave_what_is_raised(&mut self) {
+        self.forget_the_submenus();
+
         if let Some(over) = self
             .over
             .take_if(|over| matches!(over, Over::Menu(_) | Over::Leaf(_)))
@@ -305,6 +307,7 @@ impl<A: App> Face<A> {
 
     pub(super) fn begin_to_rise(&mut self) {
         self.menus += 1;
+        self.forget_the_submenus();
         self.menu_of_the_tab = None;
         self.clear_risen_scale();
         self.hint = None;
@@ -465,11 +468,7 @@ impl<A: App> Face<A> {
         }
     }
 
-    pub(super) fn lays_on_the_leaf(
-        &mut self,
-        menu: &Menu<Meant<A::Message>>,
-        at: (f32, f32),
-    ) -> bool {
+    pub(super) fn lays_on_the_leaf(&mut self, menu: &Menu<Meant<A::Message>>) -> bool {
         let Some(Over::Leaf(open)) = &self.over else {
             return false;
         };
@@ -488,8 +487,8 @@ impl<A: App> Face<A> {
             open.menu = Some(menu.clone());
         }
 
+        self.forget_the_submenus();
         self.menu_on_the_leaf_of = None;
-        self.offered_at = Some(at);
         self.hint = None;
         self.is_stale = true;
         true
@@ -517,6 +516,8 @@ impl<A: App> Face<A> {
     }
 
     pub(super) fn put_away_what_was_picked_from(&mut self) {
+        self.forget_the_submenus();
+
         if let Some(Over::Leaf(open)) = &mut self.over
             && open.menu.take().is_some()
         {
@@ -534,7 +535,7 @@ impl<A: App> Face<A> {
         }
     }
 
-    const fn unconstrained_room() -> Rect {
+    pub(super) const fn unconstrained_room() -> Rect {
         const FAR: f32 = 1e5;
 
         Rect::new(-FAR, -FAR, 2.0 * FAR, 2.0 * FAR)

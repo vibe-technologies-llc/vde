@@ -581,7 +581,7 @@ impl<A: App> Face<A> {
             entries.push(entry(
                 Icon::Arrow,
                 words::move_to_a_window(),
-                Vec::new(),
+                vec![Entry::<A::Message>::LEADS_ON.to_owned()],
                 Meant::ChooseAWindow(tab),
             ));
         }
@@ -598,10 +598,8 @@ impl<A: App> Face<A> {
         }
     }
 
-    pub(super) fn offer_the_windows(&mut self, tab: TabId) {
-        let at = self.menu_at.or(self.pointed).unwrap_or_default();
-        let windows = self
-            .other_windows(tab)
+    pub(super) fn windows_to_move_to(&self, tab: TabId) -> Vec<Entry<Meant<A::Message>>> {
+        self.other_windows(tab)
             .into_iter()
             .map(|(window, title)| Entry {
                 means: Meant::MoveTo(tab, window),
@@ -611,9 +609,7 @@ impl<A: App> Face<A> {
                 chords: Vec::new(),
                 marked: None,
             })
-            .collect();
-
-        self.open_at(vec![windows], at);
+            .collect()
     }
 
     pub(super) fn open_at(&mut self, menu: Vec<Vec<Entry<Meant<A::Message>>>>, at: (f32, f32)) {
@@ -621,7 +617,7 @@ impl<A: App> Face<A> {
 
         if self.has_a_leaf() {
             if let Some(menu) = menu {
-                self.lays_on_the_leaf(&menu, at);
+                self.lays_on_the_leaf(&menu);
             }
 
             return;
@@ -633,7 +629,6 @@ impl<A: App> Face<A> {
         self.menu_owner_at = None;
         self.menu_takes_the_keys = self.takes_the_keys_now();
         self.menu_at = Some(at);
-        self.offered_at = Some(at);
         self.over = menu.map(Over::Menu);
     }
 }

@@ -332,7 +332,10 @@ fn entry_of(key: &str, line: &MenuLine) -> Entry<Message> {
         },
         text,
         about,
-        chords: Vec::new(),
+        chords: has_more
+            .then(|| Entry::<Message>::LEADS_ON.to_owned())
+            .into_iter()
+            .collect(),
         marked: None,
     }
 }

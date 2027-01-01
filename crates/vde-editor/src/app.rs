@@ -2,6 +2,7 @@ use std::{
     collections::HashMap,
     env, io,
     path::{Path, PathBuf},
+    rc::Rc,
     sync::Arc,
     thread,
 };
@@ -65,9 +66,7 @@ pub enum Message {
     Lately(Vec<Lately>),
     Pictured(Vec<(PathBuf, Option<Picture>)>),
     ShowLately,
-    ShowTheMenu,
     OpenLately(PathBuf),
-    FromTheMenu(Box<Message>),
     Own(OwnAsked),
     About,
     Replaces(bool),
@@ -277,11 +276,11 @@ pub struct Editor {
     pub recent_at: Option<PathBuf>,
     pub typed_line: String,
     pub lately: Vec<Lately>,
-    pub shows_lately: bool,
     pub big_icon: Option<Picture>,
     awaits_a_text: bool,
     is_narrow: bool,
     is_raised: bool,
+    offers_lately: bool,
     post: Option<Post<Message>>,
     kept: config::Editor,
     echoes: Echoes<config::Editor>,
@@ -553,12 +552,12 @@ impl Editor {
             recent_at: Recent::place(),
             typed_line: String::new(),
             lately: Vec::new(),
-            shows_lately: false,
             big_icon: None,
             own: OwnSettings::new(),
             awaits_a_text: paths.is_empty(),
             is_narrow: false,
             is_raised: false,
+            offers_lately: false,
             post: None,
             kept: choice,
             echoes: Echoes::default(),
@@ -1590,27 +1589,28 @@ impl Editor {
                 self.big_icon = big_icon;
             }
 
-            Message::Lately(lately) => self.lately = lately,
+            Message::Lately(lately) => {
+                self.lately = lately;
+
+                if std::mem::take(&mut self.offers_lately) {
+                    desk.offer_as_a_submenu(view::lately(&self.lately));
+                }
+            }
+
             Message::Pictured(pictures) => self.pictures.extend(pictures),
 
             Message::ShowLately => {
-                self.shows_lately = true;
+                self.offers_lately = self.recent_at.is_some();
                 self.recall();
-            }
 
-            Message::ShowTheMenu => self.shows_lately = false,
+                if !self.offers_lately {
+                    desk.offer_as_a_submenu(view::lately(&self.lately));
+                }
+            }
 
             Message::OpenLately(path) => {
                 self.open(path);
                 self.turned_to_another();
-            }
-
-            Message::FromTheMenu(message) => {
-                if !matches!(*message, Message::ShowLately | Message::ShowTheMenu) {
-                    desk.leave_the_leaf();
-                }
-
-                self.handle(*message, desk);
             }
 
             Message::Own(asked) => self.own.update(asked, desk),
@@ -1962,8 +1962,9 @@ impl App for Editor {
         };
 
         let open = button(Icon::FolderOpen, common::open(), 'o', Some(Message::Open));
+        let entries = view::more(self);
         let more = TitleButton {
-            raises: Some(view::MORE),
+            menu: Some(Rc::new(move || entries.clone())),
             ..TitleButton::of(Icon::More, words::more())
         };
 
@@ -2133,10 +2134,6 @@ impl App for Editor {
         if name == view::GO_TO && is_open {
             self.typed_line.clear();
             self.finding.number += 1;
-        }
-
-        if name == view::MORE {
-            self.shows_lately = false;
         }
     }
 

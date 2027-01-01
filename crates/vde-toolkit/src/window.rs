@@ -51,6 +51,7 @@ pub struct Window<A: App> {
     ended: Option<Ended>,
     touch: Touch,
     listening: Listening,
+    submenus: Vec<Raised>,
     raised: Option<Raised>,
     card: Option<vde_core::Rect>,
     stands: Place,
@@ -66,6 +67,50 @@ pub struct Window<A: App> {
     carrier: Option<Carrier>,
     growing: Option<Growing>,
     glass: Glass,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct Held {
+    is_pointed_at: bool,
+    is_offered_to: bool,
+    is_composing: bool,
+    has_the_keys: bool,
+}
+
+impl Held {
+    fn by(wire: &vde_wayland::Window) -> Self {
+        Self {
+            is_pointed_at: wire.is_pointed_at(),
+            is_offered_to: wire.is_offered_to(),
+            is_composing: wire.is_composing(),
+            has_the_keys: wire.has_the_keys(),
+        }
+    }
+
+    const fn or(self, other: Self) -> Self {
+        Self {
+            is_pointed_at: self.is_pointed_at || other.is_pointed_at,
+            is_offered_to: self.is_offered_to || other.is_offered_to,
+            is_composing: self.is_composing || other.is_composing,
+            has_the_keys: self.has_the_keys || other.has_the_keys,
+        }
+    }
+
+    fn hands_over(self, event: &Event, others: Self) -> bool {
+        match event {
+            Event::Pointer(Pointed::Left) => others.is_pointed_at,
+            Event::Offered { at: None } => others.is_offered_to,
+            Event::Composing { text } => text.is_empty() && others.is_composing,
+            Event::Held(_) => others.has_the_keys && !self.has_the_keys,
+            _ => false,
+        }
+    }
+}
+
+impl<A: App> Drop for Window<A> {
+    fn drop(&mut self) {
+        self.lower_the_submenus(0);
+    }
 }
 
 impl<A: App> Window<A> {
@@ -147,6 +192,7 @@ impl<A: App> Window<A> {
             ended: None,
             touch: Touch::default(),
             listening: Listening::woken_by(wire.waker()),
+            submenus: Vec::new(),
             raised: None,
             card: None,
             stands,
@@ -358,7 +404,7 @@ impl<A: App> Window<A> {
         self.place_the_composing();
         self.stage.show();
 
-        if let Some(raised) = &mut self.raised {
+        for raised in self.raised.iter_mut().chain(&mut self.submenus) {
             raised.stage.show();
         }
 
@@ -401,6 +447,7 @@ impl<A: App> Window<A> {
         of_the_others
             .into_iter()
             .flatten()
+            .chain(self.submenus.iter().map(|submenu| &submenu.wire))
             .chain([&self.wire])
             .any(vde_wayland::Window::has_the_keys)
     }
@@ -418,6 +465,11 @@ impl<A: App> Window<A> {
         if let Some(raised) = &mut self.raised {
             raised.stage.forget_what_is_drawn();
             self.face.what_is_raised_needs_a_frame();
+        }
+
+        for (above, submenu) in self.submenus.iter_mut().enumerate() {
+            submenu.stage.forget_what_is_drawn();
+            self.face.submenu_needs_a_frame(above);
         }
 
         self.face.needs_a_frame();
@@ -466,6 +518,7 @@ impl<A: App> Window<A> {
         } = self.face.extent.states;
         let least = self.face.app.least_size();
 
+        self.lower_the_submenus(0);
         self.raised = None;
         self.touch = Touch::default();
         self.face.point(Pointed::Left, now);
@@ -491,7 +544,7 @@ impl<A: App> Window<A> {
         let mut ready: Vec<BorrowedFd<'_>> = self.stage.done().into_iter().collect();
         let mut others: Vec<&mut vde_wayland::Window> = Vec::new();
 
-        if let Some(Raised { wire, stage, .. }) = &mut self.raised {
+        for Raised { wire, stage, .. } in self.raised.iter_mut().chain(&mut self.submenus) {
             ready.extend(stage.done());
             others.push(wire);
         }
@@ -518,54 +571,53 @@ impl<A: App> Window<A> {
 
     fn hear_what_came(&mut self, below: Vec<Event>) -> Result<()> {
         let now = Instant::now();
-        let Some(raised) = &mut self.raised else {
-            for event in below {
-                self.hear(event, now);
+        let held = Held::by(&self.wire);
+
+        let risen: Vec<Held> = self
+            .raised
+            .iter()
+            .chain(&self.submenus)
+            .map(|raised| Held::by(&raised.wire))
+            .collect();
+
+        for (place, raised) in self.raised.iter_mut().chain(&mut self.submenus).enumerate() {
+            let others = risen
+                .iter()
+                .enumerate()
+                .filter(|(other, _)| *other != place)
+                .map(|(_, held)| *held)
+                .fold(held, Held::or);
+
+            for event in raised.wire.hears_what_came()? {
+                if risen[place].hands_over(&event, others) {
+                    continue;
+                }
+
+                let is_pointer = matches!(event, Event::Pointer(_));
+                let is_taken_with_the_keys =
+                    place == 0 && matches!(event, Event::CloseAsked) && !held.has_the_keys;
+
+                raised.hear(
+                    event,
+                    &mut self.face,
+                    &mut self.touch,
+                    |factor| self.renderer.letters().measure(factor),
+                    now,
+                );
+
+                if is_taken_with_the_keys {
+                    self.face.left_the_keys(now);
+                }
+
+                if is_pointer && raised.wire.is_pointed_at() {
+                    self.face.settle(now);
+                    raised
+                        .wire
+                        .point_with(pointer_shape_of(&self.face, &self.mirror));
+                }
             }
 
-            return Ok(());
-        };
-        let above = raised.wire.hears_what_came()?;
-        let is_on_the_menu = raised.wire.is_pointed_at();
-        let is_below = self.wire.is_pointed_at();
-        let is_offered_above = raised.wire.is_offered_to();
-        let is_offered_below = self.wire.is_offered_to();
-        let is_composing_above = raised.wire.is_composing();
-        let is_composing_below = self.wire.is_composing();
-        let has_keys_above = raised.wire.has_the_keys();
-        let has_keys_below = self.wire.has_the_keys();
-        let has_left = |event: &Event| matches!(event, Event::Pointer(Pointed::Left));
-        let drag_left = |event: &Event| matches!(event, Event::Offered { at: None });
-        let compose_left =
-            |event: &Event| matches!(event, Event::Composing { text } if text.is_empty());
-        let held_only = |event: &Event| matches!(event, Event::Held(_));
-        let keys_left = |event: &Event| matches!(event, Event::Focused(false));
-
-        for event in above {
-            if is_below && has_left(&event)
-                || is_offered_below && drag_left(&event)
-                || is_composing_below && compose_left(&event)
-                || has_keys_below && !has_keys_above && held_only(&event)
-            {
-                continue;
-            }
-
-            let is_pointer = matches!(event, Event::Pointer(_));
-            let is_taken_with_the_keys = matches!(event, Event::CloseAsked) && !has_keys_below;
-
-            raised.hear(
-                event,
-                &mut self.face,
-                &mut self.touch,
-                |factor| self.renderer.letters().measure(factor),
-                now,
-            );
-
-            if is_taken_with_the_keys {
-                self.face.left_the_keys(now);
-            }
-
-            if is_pointer && raised.wire.is_pointed_at() {
+            if raised.wire.is_pointed_at() {
                 self.face.settle(now);
                 raised
                     .wire
@@ -573,25 +625,19 @@ impl<A: App> Window<A> {
             }
         }
 
-        if raised.wire.is_pointed_at() {
-            self.face.settle(now);
-            raised
-                .wire
-                .point_with(pointer_shape_of(&self.face, &self.mirror));
+        if !risen.is_empty() {
+            self.do_what_is_wished();
         }
 
-        self.do_what_is_wished();
+        let above = risen.into_iter().fold(Held::default(), Held::or);
 
         for event in below {
-            if is_on_the_menu && has_left(&event)
-                || is_offered_above && drag_left(&event)
-                || is_composing_above && compose_left(&event)
-                || has_keys_above && !has_keys_below && (held_only(&event) || keys_left(&event))
-            {
-                continue;
-            }
+            let is_still_typed_with =
+                above.has_the_keys && !held.has_the_keys && matches!(event, Event::Focused(false));
 
-            self.hear(event, now);
+            if !is_still_typed_with && !held.hands_over(&event, above) {
+                self.hear(event, now);
+            }
         }
 
         Ok(())
@@ -599,6 +645,16 @@ impl<A: App> Window<A> {
 
     fn raise_what_is_open(&mut self, now: Instant) -> Result<()> {
         let rise = self.face.to_raise();
+        let goes_on = self
+            .raised
+            .as_ref()
+            .zip(rise)
+            .is_some_and(|(raised, rise)| raised.is_of(rise.number));
+
+        if !goes_on {
+            self.lower_the_submenus(0);
+        }
+
         let was_closed = self
             .raised
             .take_if(|raised| rise.is_none_or(|rise| !raised.is_of(rise.number)))
@@ -638,15 +694,60 @@ impl<A: App> Window<A> {
             _ => {}
         }
 
+        self.raise_the_submenus()
+    }
+
+    fn raise_the_submenus(&mut self) -> Result<()> {
+        let rises = self.face.submenus_to_raise();
+
+        let kept = self
+            .submenus
+            .iter()
+            .zip(&rises)
+            .take_while(|(submenu, rise)| submenu.is_of(rise.number))
+            .count();
+
+        self.lower_the_submenus(kept);
+
+        for (above, rise) in rises.into_iter().enumerate() {
+            let (lower, upper) = self.submenus.split_at_mut(above);
+            let Some(below) = lower.last().or(self.raised.as_ref()) else {
+                break;
+            };
+
+            if let Some(submenu) = upper.first_mut() {
+                submenu.follows_its_row(&mut self.face, (above, rise), below);
+                continue;
+            }
+
+            if !below.is_drawn() {
+                break;
+            }
+
+            let submenu = Raised::beside_a_row(&mut self.face, (above, rise), below, self.format)?;
+
+            self.submenus.push(submenu);
+        }
+
         Ok(())
+    }
+
+    fn lower_the_submenus(&mut self, kept: usize) {
+        while self.submenus.len() > kept {
+            self.submenus.pop();
+        }
     }
 
     fn sync_pointer(&mut self, now: Instant) {
         self.face.settle(now);
 
-        if let Some(raised) = &mut self.raised
-            && raised.wire.is_pointed_at()
-        {
+        let pointed = self
+            .raised
+            .iter_mut()
+            .chain(&mut self.submenus)
+            .find(|raised| raised.wire.is_pointed_at());
+
+        if let Some(raised) = pointed {
             raised
                 .wire
                 .point_with(pointer_shape_of(&self.face, &self.mirror));
@@ -657,12 +758,16 @@ impl<A: App> Window<A> {
 
     fn until(&self, now: Instant) -> Option<Instant> {
         let can_draw = self.stage.can_draw();
-        let of_the_menu = self.raised.as_ref().and_then(|raised| {
-            raised
-                .stage
-                .moves_at
-                .filter(|until| *until > now || raised.stage.can_draw())
-        });
+        let of_the_menus = self
+            .raised
+            .iter()
+            .chain(&self.submenus)
+            .filter_map(|raised| {
+                raised
+                    .stage
+                    .moves_at
+                    .filter(|until| *until > now || raised.stage.can_draw())
+            });
         let of_the_frame = self
             .face
             .until(now)
@@ -673,7 +778,7 @@ impl<A: App> Window<A> {
             .filter(|until| *until > now || can_draw);
 
         of_the_frame
-            .chain(of_the_menu)
+            .chain(of_the_menus)
             .chain(self.behind.as_ref().and_then(|behind| behind.moves_at(now)))
             .chain(self.touch.until())
             .chain(self.growing.as_ref().and_then(|growing| {
@@ -703,7 +808,33 @@ impl<A: App> Window<A> {
             }
         }
 
+        self.draw_the_submenus(now)?;
         self.draw_the_window(now)
+    }
+
+    fn draw_the_submenus(&mut self, now: Instant) -> Result<()> {
+        let seen_through = self.seen_through(Some(Pane::Menu));
+
+        for (above, submenu) in self.submenus.iter_mut().enumerate() {
+            let is_due = self.face.submenu_has_news(above) || submenu.stage.moves_by(now);
+
+            if !is_due || !submenu.stage.can_draw() {
+                continue;
+            }
+
+            self.face.settle(now);
+
+            if submenu.draw(
+                &self.face,
+                &self.renderer,
+                now,
+                (self.mirror.is_leftward, seen_through),
+            )? {
+                self.face.submenu_is_seen(above);
+            }
+        }
+
+        Ok(())
     }
 
     fn draw_the_window(&mut self, now: Instant) -> Result<()> {

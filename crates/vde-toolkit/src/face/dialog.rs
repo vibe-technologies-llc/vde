@@ -524,7 +524,7 @@ impl<A: App> Face<A> {
             menu
         };
 
-        if self.lays_on_the_leaf(&menu, at) {
+        if self.lays_on_the_leaf(&menu) {
             return;
         }
 

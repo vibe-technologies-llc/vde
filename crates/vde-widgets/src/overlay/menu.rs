@@ -4,7 +4,7 @@ use vde_core::{Key, KeyEvent, Modifiers, Picture, Stroke};
 
 use super::{Entry, Picked};
 use crate::{
-    Entrance, Icon, Ink, Measure, Rect, Row, Size, Sketch, keycaps::keys_in_short,
+    Entrance, Icon, Ink, Measure, Rect, Row, Size, Sketch, keycaps::keys_in_short, named,
     overlay::behind_the_chosen,
 };
 
@@ -21,6 +21,7 @@ const TURN: f32 = 10.0;
 const NARROWEST: f32 = 190.0;
 const WIDEST: f32 = 420.0;
 const FROM_THE_EDGE: f32 = 4.0;
+const OVER_ITS_PARENT: f32 = 4.0;
 const MOVES_AFTER: f32 = 6.0;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -149,6 +150,80 @@ impl<T: Clone> Menu<T> {
             chosen: self.chosen.or(Some(0)),
             is_let_go_of: true,
             ..self
+        }
+    }
+
+    pub const fn chosen_place(&self) -> Option<usize> {
+        self.chosen
+    }
+
+    pub fn leads_on(&self, place: usize) -> bool {
+        self.entry_at(place).is_some_and(Entry::leads_on)
+    }
+
+    pub fn means_at(&self, place: usize) -> Option<&T> {
+        self.entry_at(place).map(|entry| &entry.means)
+    }
+
+    pub fn marks(&mut self, place: Option<usize>) -> bool {
+        let is_another = self.chosen != place;
+
+        self.chosen = place;
+        is_another
+    }
+
+    fn entry_at(&self, place: usize) -> Option<&Entry<T>> {
+        self.lines.get(place)?.item()
+    }
+
+    pub fn row_at(&self, place: usize, window: Rect, measure: &Measure) -> Option<Rect> {
+        self.entry_at(place)?;
+
+        let laid = self.laid_out(window, measure);
+        let row = Rect {
+            y: laid.list.y + self.top_of(place, measure) - self.scrolled.min(laid.most),
+            height: self.lines[place].height(ROW, measure),
+            ..laid.list
+        };
+
+        Some(Rect {
+            y: row.y.min(laid.list.bottom() - row.height).max(laid.list.y),
+            ..row
+        })
+    }
+
+    pub fn hangs_beside(row: Rect, card: Rect, measure: &Measure) -> Rect {
+        let over = measure.of(OVER_ITS_PARENT);
+
+        Rect {
+            x: card.x + over,
+            y: row.y - measure.of(AROUND),
+            width: (card.width - 2.0 * over).max(1.0),
+            height: row.height,
+        }
+    }
+
+    pub fn card_beside(&self, beside: Rect, window: Rect, measure: &Measure) -> Rect {
+        let edge = measure.of(FROM_THE_EDGE);
+        let card = self.card(window, measure);
+
+        let (first, last) = (window.x + edge, window.right() - edge - card.width);
+        let (after, before) = (beside.right(), beside.x - card.width);
+
+        let x = if after <= last || before < first {
+            after
+        } else {
+            before
+        };
+
+        Rect {
+            x: x.min(last).max(first).round(),
+            y: beside
+                .y
+                .min(window.bottom() - edge - card.height)
+                .max(window.y + edge)
+                .round(),
+            ..card
         }
     }
 
@@ -459,13 +534,42 @@ impl<T: Clone> Menu<T> {
     }
 
     pub fn draw(&self, window: Rect, on: &mut Sketch<'_>) {
+        self.draw_as(0, (Entrance::Menu, (0.0, -6.0)), window, on);
+    }
+
+    pub fn draw_beneath(
+        &self,
+        level: usize,
+        is_before_its_parent: bool,
+        window: Rect,
+        on: &mut Sketch<'_>,
+    ) {
+        const COMES_FROM: f32 = 6.0;
+
+        let across = if is_before_its_parent {
+            COMES_FROM
+        } else {
+            -COMES_FROM
+        };
+        let who = Entrance::Of(named(("menu beneath", level)));
+
+        self.draw_as(level, (who, (across, 0.0)), window, on);
+    }
+
+    fn draw_as(
+        &self,
+        level: usize,
+        (who, from): (Entrance, (f32, f32)),
+        window: Rect,
+        on: &mut Sketch<'_>,
+    ) {
         let wear = *on.wear;
         let laid = self.laid_out(window, on.measure);
         let scrolled = self.scrolled.min(laid.most).round();
 
         let radius = if self.list.is_some() { 12.0 } else { 9.0 };
 
-        on.enter(Entrance::Menu, (0.0, -6.0));
+        on.enter(who, from);
         on.card(laid.card, wear.raised, on.of(radius));
 
         let outer = on.clip_within(laid.list);
@@ -487,7 +591,10 @@ impl<T: Clone> Menu<T> {
 
                     match &self.list {
                         Some(list) => item.draw_in_a_list(list, place, row, is_chosen, on),
-                        None => item.draw_at(place, row, (is_chosen, self.has_icons()), on),
+
+                        None => {
+                            item.draw_at((level, place), row, (is_chosen, self.has_icons()), on)
+                        }
                     }
                 }
 
@@ -513,7 +620,12 @@ impl<T: Clone> Menu<T> {
         }
 
         on.clip_to(outer);
-        on.scrolled("menu", laid.list, (scrolled, laid.most), true);
+        on.scrolled(
+            &format!("menu {level}"),
+            laid.list,
+            (scrolled, laid.most),
+            true,
+        );
         on.entered();
     }
 }
@@ -919,6 +1031,41 @@ mod tests {
 
         assert!(menu.scrolled > 0.0);
         assert_eq!(menu.place_at(x, y, window, &measure), Some(3));
+    }
+
+    #[test]
+    fn a_submenu_has_its_first_row_level_with_the_row_it_hangs_from() {
+        let measure = measure();
+        let parent = menu((100.0, 100.0));
+
+        let card = parent.card(WINDOW, &measure);
+        let row = parent.row_at(1, WINDOW, &measure).unwrap();
+
+        let beneath = menu((0.0, 0.0));
+        let beside = Menu::<&str>::hangs_beside(row, card, &measure);
+
+        let placed = beneath.card_beside(beside, WINDOW, &measure);
+        let first = beneath
+            .row_at(0, Menu::<&str>::window_for(placed, &measure), &measure)
+            .unwrap();
+
+        assert_eq!(first.y, row.y);
+        assert!(placed.x < card.right() && placed.x > card.right() - 10.0);
+    }
+
+    #[test]
+    fn a_submenu_without_room_goes_to_the_other_side_and_up() {
+        let measure = measure();
+        let parent = menu((WINDOW.right() - 1.0, WINDOW.bottom() - 1.0));
+
+        let card = parent.card(WINDOW, &measure);
+        let row = parent.row_at(3, WINDOW, &measure).unwrap();
+
+        let beside = Menu::<&str>::hangs_beside(row, card, &measure);
+        let placed = menu((0.0, 0.0)).card_beside(beside, WINDOW, &measure);
+
+        assert!(placed.right() > card.x && placed.right() < card.x + 10.0);
+        assert!(placed.y < row.y && placed.bottom() <= WINDOW.bottom());
     }
 
     #[test]
