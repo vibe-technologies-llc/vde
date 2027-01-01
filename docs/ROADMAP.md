@@ -39,12 +39,10 @@ the settings say so. For one in a sandbox it is a wall.
 - [S] Permissions seen to work with a panel, a dock and an automation tool of others, and which of them are so bound to a program that it is no use without them that they are
   asked for in one go.
 - [S] A program run by an interpreter is named by what its own words say, which it can change. Named by what the kernel knows instead, where there is a way.
-- [S] A pass for one capture: the part that starts `vde-shot` or `vde-cast` has the compositor let it in for the screen or the window that was chosen, once, instead of
-  every helper of a part seeing everything.
 - [S] A program chosen under Security whose desktop file starts a script that hands on in another way than `exec` of a whole path is named as the script, and so
   what is said of it does not hold; it is then listed again under its own name once it asks.
-- [S] `vde-shot`: the window that marks a picture, opened from the notice, is no child of a part any more and counts as an ordinary program, so it cannot copy where the clipboard at
-  any time is offered to nobody.
+- [S] `vde-shot`: the window that marks a picture, opened from Files or another program, counts as an ordinary program, so it cannot copy where the clipboard at any time is
+  offered to nobody. It could copy as any window does, if the toolkit let a program copy a picture.
 - [S] A program that sends requests without a pause holds the compositor for as long as it does, since `wayland-backend` hears one program out before the next. Each
 - [S] The keyring: a program that nobody was asked about yet reads the names and attributes of all entries, as `libsecret` loads them before it asks to
   unlock. One that is refused still learns that an entry is there while all is locked, and from the answer when it keeps one of the same attributes.
@@ -61,18 +59,13 @@ the settings say so. For one in a sandbox it is a wall.
 - [S] Touchpads, touchscreens and pointers that are quicker with haste felt on real hardware, and their numbers set by it.
 - [S] Drawing tablets and pen displays of Wacom, Huion and XP-Pen tried on real hardware: tilt, rotation, the airbrush, pads with their rings,
   strips, dials and the lamps of their modes, and how long a stroke takes to be seen.
-- [S] Settings: how hard a pen presses before it counts and how pressure grows from there, and what each of its buttons does.
-- [S] Settings: the screen a tablet or a pen display belongs to, the part of the tablet that is used, and its proportions kept, which are stretched
-  over all screens now.
 - [S] A hand that rests on a pen display while the pen is near is not taken for fingers.
 - [S] What a program calls the buttons, rings, strips and dials of a pad shown while they are used, and their keys that open settings or help.
-- [S] Pads with a mode on the left and another on the right, of which only the first is followed now.
 - [M] Input methods tried in a real session: fcitx5, ibus, squeekboard and wtype, what programs that do not speak
   `text-input-v3` need to be told by the session, and one that stops answering while it holds the keys.
 - [M] A headset for virtual reality lent to a program by `drm-lease-v1`.
 - [S] The stick of a laptop's keyboard, which scrolls while the middle button is held, felt on a real one.
-- [S] The screen a touchscreen belongs to chosen in the settings, where it is not the built-in one.
-- [S] Fingers that rest on a touchpad told to programs, which stop a page that coasts by it.
+- [S] `vde-toolkit`: a page that coasts stopped by fingers that rest on the touchpad, which the compositor tells by `zwp_pointer_gesture_hold_v1`.
 - [S] The pointer's plane used in virtual machines too, which want to know where its tip is.
 - [S] Pictures taken over `wlr-screencopy-v1` of a screen that is turned, given the way the screen itself lies.
 - [S] `vde-toolkit`: a tab pulled off its window by a finger, which stays where it was now, as a finger cannot start that drag.
@@ -135,7 +128,6 @@ the settings say so. For one in a sandbox it is a wall.
 - [S] A hidden network of WPA3 with keys of 192 bits cannot be joined, as nothing says beforehand that it is one. None of this was tried with a real
   one.
 - [S] Networks where no NetworkManager runs.
-- [S] The pointer captured apart from the screen, for programs that lay it over the picture themselves.
 - [M] The questions of polkit answered by a security key, and the lock and those questions by a smart card.
 - [S] The lock's security key tried with real keys: of several makers, with a PIN, with a finger on the key and with neither, plugged in while
   locked and across a sleep, and added and removed in Settings. Only a key written in the tests has answered.
@@ -152,8 +144,8 @@ the settings say so. For one in a sandbox it is a wall.
 - [S] Which parts the session starts, from the settings.
 - [S] A sound of a notification in Opus, as a program in a sandbox may hand one over, or of more than two channels is not played.
 - [S] A wallet of KDE that is sealed with a key of GnuPG cannot be opened, only told of.
-- [S] The keyring told by hand that a program moved to another place, whose entries it is asked about now.
-- [S] Programs built on Chromium that are begun from a terminal, or that live in a sandbox, are not told of the keyring.
+- [S] Programs built on Chromium that are begun from a terminal, or that live in a sandbox, are not told of the keyring. They take it from a word of their command line or from
+  the name of the desktop, and a session that gave itself out as GNOME for their sake would be taken for it by all others as well.
 - [S] OpenSSH's own `ssh-agent` begun by the session where none runs, for who forwards an agent or adds keys by hand. A passphrase that is
   remembered makes it unneeded for most, and a distribution's `ssh-agent.socket` does it where it is turned on.
 - [S] The passphrase of a key that signs commits, which `ssh-keygen` asks for, is typed each time and never remembered.
@@ -166,7 +158,6 @@ the settings say so. For one in a sandbox it is a wall.
   beside them.
 - [M] Settings: passkeys and security keys: what is kept, taken away one by one, the PIN of a key set and changed, a key emptied, and fingers added.
 - [M] People who are not in `/etc/passwd`, such as those of `systemd-homed` or a company, are offered as administrators.
-- [S] `vde-shot`: with or without the pointer, chosen in the tool before anything is taken, once the pointer can be captured apart from the screen.
 - [S] Pictures and films across screens tried on real screens of different scales, with one turned and with a gap between them.
 - [S] The first day of the week chosen apart from the region of dates, which Linux has no setting of its own for.
 - [S] An icon of the panel carried by a finger, to put it behind the arrow, and VDE's own signs carried as programs' icons are.
@@ -183,7 +174,6 @@ the settings say so. For one in a sandbox it is a wall.
 - [L] System security: what only the kernel's command line sets, such as lockdown from the first moment, `init_on_free`, `slab_nomerge`, `module.sig_enforce`, IOMMU and the mitigations of the processor. The
   loader is recognised (systemd-boot, GRUB, Limine, rEFInd, a unified kernel image), changed by its own means, and the entry that started this time stays to go back to. Where the loader is
   not known, the words to add are shown to be copied and nothing is written.
-- [S] Text written on a picture in `vde-shot` goes by whole letters and by what is seen from right to left, as fields of the toolkit do.
 - [S] The paper plane of an answer, `Icon::Send`, points the other way where the language is written from right to left.
 - [S] The codec of a Bluetooth device tried with real headphones: changed, refused, from music to a call and back, taken back, and connected anew. No device was
   there when it was built.
@@ -211,20 +201,11 @@ the settings say so. For one in a sandbox it is a wall.
 
 ## 8. Applications
 
-- [S] `vde-editor`: a line of more than 8 KiB that is not wrapped is written letter by letter into cells, so that Arabic in it is not
-  joined, nothing in it goes from right to left, and an emoji of several people leaves the room of all its parts.
-- [S] `vde-editor`: a Markdown heading with Arabic, Hebrew or other letters of their own widths is not written bold.
-- [S] `vde-editor`: every row that is set is worked out again for each key. In a debug build that was 5 ms where every line in sight had
-  Arabic, Hebrew or joined emoji (2.8 ms before they were shaped), and 15 ms near the start of a very long wrapped line of Arabic, where
-  each key moves the letters of every row. Rows kept while they do not change, and put together from words shaped once, would cost less.
-- [S] `vde-editor`: colours past the first 16 KiB of a line, and what such a line opens carried to the lines below.
+- [S] `vde-editor`: a line of more than 128 KiB with Arabic, Hebrew or joined emoji that is not wrapped is written letter by letter into cells,
+  and a line of more than 16 KiB of YAML, TOML, INI, a diff, a Makefile, a Dockerfile or a shell is coloured in its first 16 KiB alone.
 - [S] `vde-files`: previews of films and PDF documents that no other program made one of, which needs decoders of our own.
 - [S] `vde-picture`: the raw files of cameras tried against ones that cameras wrote, as CR2, CR3, NEF, ARW, DNG, RAF, ORF, RW2 and PEF
   are read from their descriptions alone, and older ones such as CRW, 3FR and IIQ not at all.
-- [S] `vde-keyring`: a saved copy brought back over a file that cannot be read, which the keeper refuses now, and such a file told of
-  before a password is tried.
-- [S] `vde-keyring`: the keys that programs in a sandbox were given for their own files, listed and forgotten.
-- [S] `vde-keyring`: rows that glide when they are searched or removed, and an entry that grows open while those below it make room.
 - [S] `vde-files`: the finding of Windows computers tried with real ones. A firewall that lets no answer in hides them, as do answers that come
   over IPv6 from a link-local address alone, which are passed over.
 - [M] `vde-files`: shares over NFS. Looked into, and nothing of it tried. Without root a program sends from a port above 1024, which a Linux server
@@ -246,8 +227,8 @@ the settings say so. For one in a sandbox it is a wall.
   itself.
 - [S] Screen readers: the places of the letters in a field of a `Book`, in what a program paints itself (`voiced`) and in letters typed onto a
   drawing, which lie where their whole field does.
-- [S] `vde-shot`: choosing and sizing a part, and putting and moving marks, by the keys and told to screen readers. It is written for one screen
-  in `f4c531a2` of the branch `spoken` and has to be made anew for a part that reaches across screens (`screens.rs`).
+- [S] `vde-shot`: a mark that was made is chosen by the page keys and moved or sized by the arrows, but its colour and the rest are only reached
+  with Tab, and a freehand line is drawn in straight pieces by the keys. Neither was tried with a screen reader.
 - [S] Screen readers: a number of settings shown from a `Book` cannot be set by the screen reader, as a slider elsewhere can, and what a book draws at
   the head of a page is not told.
 - [S] `vde-files`: what is written in PDF documents found by the search, which reads plain text, office documents and e-books.
@@ -255,8 +236,7 @@ the settings say so. For one in a sandbox it is a wall.
 - [S] `vde-packing`: what the `zip` crate works out of a password for the old ZIP lock, and what it and `sevenz-rust2` leave on the stack, is wiped from
   memory once those crates do it.
 - [S] `vde-space`: smooth spring angle transitions when zooming into a ring wedge or when batches arrive mid-scan, and curved labels along outer Ring 2 arcs.
-- [S] `vde-disks`: partitions moved to another place, a drive erased by its own command, the thorough self-test offered beside the short one, and the
-  numbers of a drive kept over the months, so that one that gets worse is told of.
+- [S] `vde-disks`: partitions moved to another place, and a drive erased by its own command.
 - [S] `vde-drives`: how fast a drive writes, measured in a file on it. A stick for Windows whose setup is packed as one piece larger than 4 GiB (`.esd`).
 - [L] `vde-tasks`: the network of each program. Nothing read without root gives an honest number, so none is shown. The kernel counts the bytes of each TCP socket
   (`sock_diag`, `tcp_info`, readable by anybody, and tied to one's own processes by their open files, which takes some milliseconds) and none of UDP, so QUIC, calls
@@ -264,7 +244,6 @@ the settings say so. For one in a sandbox it is a wall.
   the system alone, not for the person's units, where programs are. It takes a helper that runs as root while it is looked at, with what that costs to be allowed: programs
   in the kernel at each program's cgroup that count (eBPF, which `aya` loads without C) or a packet socket that reads the head of every packet. To be decided first.
 - [S] `vde-tasks`: ending and pausing what is another's and turning services of the system tried in a real session, with polkit asking and being said no to.
-- [S] `vde-tasks`: the priority of another's process changed with the administrator's password, and the services of other people's sessions.
 - [S] `vde-view`: gain maps tried against photos that phones wrote, Apple's above all, whose curve is taken from what others measured of
   it, as no such photo and no HDR screen were at hand.
 - [S] `vde-view`: deep pictures that are still brought to eight bits: see-through ones, which need a format of their own, as ten bits

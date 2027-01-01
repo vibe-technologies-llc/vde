@@ -14,6 +14,7 @@ use vde_work::{Asked, Choosing, Rule, Sort, Wanted};
 use crate::{
     asking::{Asks, Erase, Erasing},
     bench::{BENCH, Errand, Finished, Outcome, Seen, Underway},
+    history::History,
     naming::{part_called, told_of_an_error, told_of_the_end},
     view, words,
 };
@@ -39,6 +40,7 @@ pub enum Message {
     Finished(Finished),
     Measured(String, Speed),
     Readings(String, Readings),
+    Remembered(History),
     Chooses(String),
     ChoosesPiece(u64),
     Goes(Page),
@@ -63,6 +65,7 @@ pub struct Disks {
     pub width: f32,
     pub height: f32,
     pub asking: Option<Asks>,
+    pub history: History,
     chosen: Option<String>,
     piece: Option<u64>,
     underway: Vec<Underway>,
@@ -99,6 +102,16 @@ impl Disks {
         const GROWS_BY: f32 = 0.5;
 
         (wide * (1.0 + (self.text_share - 1.0).max(0.0) * GROWS_BY)).round()
+    }
+
+    pub fn room(&self) -> f32 {
+        let sidebar = if view::is_folded(self.width) {
+            view::FOLDED
+        } else {
+            self.grown(view::SIDEBAR)
+        };
+
+        self.width - sidebar - 2.0 * view::AROUND
     }
 
     pub fn underway_on(&self, disk: &Disk) -> impl Iterator<Item = &Underway> {
@@ -142,14 +155,10 @@ impl Disks {
     }
 
     pub fn verdict(&self, disk: &Disk) -> Option<Verdict> {
-        const WORN_OUT: u8 = 100;
-
         let verdict = disk.health.as_ref()?.verdict;
-        let is_worth_watching = self.readings_of(disk).is_some_and(|readings| {
-            readings.life_used.is_some_and(|used| used >= WORN_OUT)
-                || readings.errors.is_some_and(|errors| errors > 0)
-                || readings.all.iter().any(|reading| reading.is_failing)
-        });
+        let is_worth_watching = self
+            .readings_of(disk)
+            .is_some_and(Readings::are_worth_watching);
 
         Some(if is_worth_watching {
             verdict.max(Verdict::Watch)
@@ -329,6 +338,7 @@ impl App for Disks {
 
         self.seen = BENCH.joined_by(desk.post(), desk.door().cloned());
         self.reads_the_health();
+        reads_the_history(desk.post());
         thread::spawn(move || {
             const SMALL: u32 = 20;
             const LARGE: u32 = 96;
@@ -400,6 +410,8 @@ impl App for Disks {
                 }
             }
 
+            Message::Remembered(history) => self.history = history,
+
             Message::Chooses(disk) => {
                 self.chosen = Some(disk);
                 self.piece = None;
@@ -408,7 +420,12 @@ impl App for Disks {
             }
 
             Message::ChoosesPiece(start) => self.piece = Some(start),
-            Message::Goes(page) => self.page = page,
+
+            Message::Goes(page) => {
+                self.page = page;
+                reads_the_history(desk.post());
+            }
+
             Message::Asks(asks) => self.asking = Some(*asks),
             Message::NotNow => self.asking = None,
 
@@ -476,6 +493,14 @@ impl App for Disks {
             }
         }
     }
+}
+
+fn reads_the_history(post: Post<Message>) {
+    if cfg!(test) {
+        return;
+    }
+
+    thread::spawn(move || post.send(Message::Remembered(History::read())));
 }
 
 fn chosen(

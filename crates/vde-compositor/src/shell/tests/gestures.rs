@@ -7,6 +7,7 @@ use wayland_client::{
     },
 };
 use wayland_protocols::wp::pointer_gestures::zv1::client::{
+    zwp_pointer_gesture_hold_v1::{self, ZwpPointerGestureHoldV1},
     zwp_pointer_gesture_pinch_v1::{self, ZwpPointerGesturePinchV1},
     zwp_pointer_gesture_swipe_v1::{self, ZwpPointerGestureSwipeV1},
     zwp_pointer_gestures_v1::ZwpPointerGesturesV1,
@@ -84,6 +85,28 @@ impl Dispatch<ZwpPointerGesturePinchV1, ()> for Heard {
     }
 }
 
+impl Dispatch<ZwpPointerGestureHoldV1, ()> for Heard {
+    fn event(
+        heard: &mut Self,
+        _: &ZwpPointerGestureHoldV1,
+        event: zwp_pointer_gesture_hold_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        heard.gestured.push(match event {
+            zwp_pointer_gesture_hold_v1::Event::Begin { fingers, .. } => {
+                Gestured::Begins { fingers }
+            }
+
+            zwp_pointer_gesture_hold_v1::Event::End { cancelled, .. } => Gestured::Ends {
+                is_cancelled: cancelled != 0,
+            },
+            _ => return,
+        });
+    }
+}
+
 delegate_noop!(Heard: ZwpPointerGesturesV1);
 
 fn swipe(desk: &mut Desk, fingers: u32, by: &[(f64, f64)]) {
@@ -151,6 +174,49 @@ fn what_fingers_do_on_a_touchpad_is_told_to_the_program_below_the_pointer() {
             Gestured::Ends { is_cancelled: true },
         ]
     );
+}
+
+#[test]
+fn fingers_that_rest_on_a_touchpad_are_told_to_the_program_below_the_pointer() {
+    let mut desk = Desk::new();
+
+    let mut program = desk.enter();
+
+    let (_, pointer) = program.seat();
+    let _pane = program.opened(&mut desk, 200, 100);
+    let gestures: ZwpPointerGesturesV1 = program.global();
+
+    let hold = gestures.get_hold_gesture(&pointer, &program.handle, ());
+
+    let rests = |desk: &mut Desk, is_cancelled| {
+        desk.hear(Input::Gesture(Gesture::HoldBegins { fingers: 2 }));
+        desk.hear(Input::Gesture(Gesture::HoldEnds { is_cancelled }));
+    };
+
+    desk.talk(&mut program);
+    rests(&mut desk, false);
+    desk.talk(&mut program);
+
+    assert_eq!(program.heard.gestured, []);
+
+    desk.point_at(450, 380);
+    rests(&mut desk, true);
+    desk.talk(&mut program);
+
+    assert_eq!(
+        program.heard.gestured,
+        [
+            Gestured::Begins { fingers: 2 },
+            Gestured::Ends { is_cancelled: true },
+        ]
+    );
+
+    hold.destroy();
+    desk.talk(&mut program);
+    rests(&mut desk, false);
+    desk.talk(&mut program);
+
+    assert_eq!(program.heard.gestured.len(), 2);
 }
 
 #[test]

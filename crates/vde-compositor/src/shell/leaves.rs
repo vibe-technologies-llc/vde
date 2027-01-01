@@ -2,7 +2,7 @@ use vde_config::Power;
 use vde_protocol::server::vde_captures_v1::{self, VdeCapturesV1};
 use wayland_server::{Client, DataInit, Dispatch, DisplayHandle, backend::ClientId};
 
-use super::{Shell, sandbox::Guest, wanting::Span};
+use super::{Shell, capture::Source, sandbox::Guest, wanting::Span};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Leave {
@@ -59,11 +59,23 @@ impl Shell {
         self.the_leaves_have_changed();
     }
 
-    pub(super) fn leave_of(&self, client: &Client) -> Option<Leave> {
-        let is_ours = matches!(Guest::of(client), Some(Guest::Part | Guest::Helper));
-
-        if is_ours || self.leaves.needs_none {
+    pub(super) fn leave_of(&self, client: &Client, source: &Source) -> Option<Leave> {
+        if self.leaves.needs_none {
             return Some(Leave::Given);
+        }
+
+        match Guest::of(client) {
+            Some(Guest::Part) => return Some(Leave::Given),
+
+            Some(Guest::Helper) => {
+                return Some(if self.was_let_in_to(client, source) {
+                    Leave::Given
+                } else {
+                    Leave::Refused
+                });
+            }
+
+            _ => {}
         }
 
         self.leaves
@@ -73,12 +85,12 @@ impl Shell {
             .map(|asked| asked.leave)
     }
 
-    pub(super) fn may_see_the_screens(&self, client: &Client) -> bool {
-        self.leave_of(client) == Some(Leave::Given)
+    pub(super) fn may_see(&self, client: &Client, source: &Source) -> bool {
+        self.leave_of(client, source) == Some(Leave::Given)
     }
 
-    pub(super) fn asks_for_leave(&mut self, client: &Client) -> Leave {
-        if let Some(leave) = self.leave_of(client) {
+    pub(super) fn asks_for_leave(&mut self, client: &Client, source: &Source) -> Leave {
+        if let Some(leave) = self.leave_of(client, source) {
             return leave;
         }
 
@@ -146,6 +158,9 @@ impl Shell {
                 keeper.left(asked.number);
             }
         }
+
+        self.passes
+            .forget_who_left(|client| clients.get_client_data(client.clone()).is_ok());
     }
 
     fn is_answered_for(&mut self, number: u32, may: u32) {

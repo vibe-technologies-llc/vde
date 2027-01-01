@@ -9,7 +9,10 @@ use std::{
 };
 
 use vde_core::{Rect, Size, address_of, door_of_the_film};
-use vde_toolkit::config::Films;
+use vde_toolkit::{
+    config::Films,
+    wayland::{Pass, ToCast},
+};
 use vde_words::common;
 use zbus::block_on;
 
@@ -52,6 +55,18 @@ impl Filmed {
             }
 
             None => Err(Error::NothingChosen),
+        }
+    }
+
+    fn seen(&self) -> Vec<ToCast> {
+        match self {
+            Self::Part(screen, _) => vec![ToCast::Screen(screen.clone())],
+            Self::Window(window) => vec![ToCast::Window(window.clone())],
+
+            Self::Across(_, pieces) => pieces
+                .iter()
+                .map(|(screen, _)| ToCast::Screen(screen.clone()))
+                .collect(),
         }
     }
 
@@ -104,9 +119,14 @@ pub fn begins(what: &Filmed, films: &Films, seen: Option<&Path>) -> Result<()> {
 
     let path = kept::unused(&folder, &kept::name_now(""), "mp4");
     let this = env::current_exe().map_err(not_kept)?;
+    let pass = Pass::for_these(&what.seen())
+        .inspect_err(|error| eprintln!("vde-shot: nothing is let in to what is filmed: {error}"))
+        .ok();
     let mut camera = Command::new(this.with_file_name("vde-film"));
 
-    camera.args(what.arguments(&path));
+    camera
+        .args(what.arguments(&path))
+        .envs(pass.as_ref().map(Pass::handed_over));
 
     for (is_wanted, said) in [
         (films.shows_the_pointer, "--pointer"),

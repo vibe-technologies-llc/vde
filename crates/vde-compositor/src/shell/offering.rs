@@ -9,6 +9,7 @@ use vde_protocol::{
     server::{
         vde_asking_v1::VdeAskingV1, vde_film_colours_v1::VdeFilmColoursV1,
         vde_film_frames_v1::VdeFilmFramesV1, vde_lookout_v1::VdeLookoutV1,
+        vde_passes_v1::VdePassesV1,
     },
     x11::server::vde_x11_v1::VdeX11V1,
 };
@@ -124,6 +125,7 @@ impl Audience {
         } else if interface == VdeFilmFramesV1::interface().name
             || interface == VdeAskingV1::interface().name
             || interface == VdeLookoutV1::interface().name
+            || interface == VdePassesV1::interface().name
             || interface == VdeFilmColoursV1::interface().name
             || Protocol::named(interface).is_none()
         {

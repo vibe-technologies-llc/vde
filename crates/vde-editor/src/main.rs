@@ -8,6 +8,8 @@ mod pictures;
 mod recent;
 mod remembered;
 mod seeker;
+#[cfg(test)]
+mod speed;
 mod view;
 mod words;
 

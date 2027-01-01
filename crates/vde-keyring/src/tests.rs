@@ -12,8 +12,8 @@ use vde_core::{Key, KeyEvent, Modifiers, Secret, Stroke};
 use vde_password::Checker;
 use vde_toolkit::{Offscreen, Wish, config::Settings, widgets::Measure};
 use vde_vault::{
-    Bytes, Change, Id, Item, Listed, Outcome, PASSING, Place, Read, Recipe, Reply, Request, Ring,
-    RingChange, Rule, Stands, USUAL,
+    By, Bytes, Change, Id, Item, Listed, Outcome, PASSING, Place, Read, Recipe, Reply, Request,
+    Ring, RingChange, Rule, Stands, Trouble, USUAL, Vault,
 };
 use vde_wallets::{Desktop, Wallet, kept_in};
 
@@ -234,6 +234,7 @@ fn stands(is_open: bool, wants_the_former_password: bool) -> Stands {
         is_new: false,
         is_open,
         wants_the_former_password,
+        trouble: None,
     }
 }
 
@@ -832,7 +833,7 @@ fn a_keyring_that_will_not_open_says_so_and_stays_so_while_it_stays_closed() {
     window.answers(Answer::WillNotOpen);
     window.answers(Answer::Stands(stands(false, false)));
 
-    assert_eq!(window.app().stage, Stage::WillNotOpen);
+    assert_eq!(window.app().stage, Stage::WillNotOpen(Trouble::IsDamaged));
     assert!(window.drawn().contains("Its file is damaged."));
 
     window.says(Message::AsksToBringBack);
@@ -943,6 +944,202 @@ fn a_saved_copy_is_brought_back_with_its_own_password() {
     window.answers(Answer::BroughtBack(Ok(2)));
 
     assert!(window.app().asking.is_none());
+}
+
+#[test]
+fn a_file_that_cannot_be_read_is_told_of_at_once_and_a_copy_takes_its_place() {
+    let mut window = Window::of_nothing();
+    let standing = Stands {
+        trouble: Some(Trouble::IsOfANewerVersion),
+        ..stands(false, false)
+    };
+    let from = PathBuf::from("/nowhere/Keyring copy.vde-keyring");
+
+    window.answers(Answer::Stands(standing));
+
+    assert_eq!(
+        window.app().stage,
+        Stage::WillNotOpen(Trouble::IsOfANewerVersion)
+    );
+    assert!(window.drawn().contains("newer version of VDE"));
+
+    window.answers(Answer::ChoseACopy(from.clone()));
+    window.says(Message::TypedTheCopyPassword(Secret::of("copy")));
+    window.says(Message::BringsTheCopyBack);
+
+    assert_eq!(window.errands(), []);
+
+    window.says(Message::TypedTheLoginPassword(Secret::of("login")));
+    window.says(Message::BringsTheCopyBack);
+
+    assert_eq!(
+        window.errands(),
+        [Errand::BeginsWithACopy {
+            from,
+            password: Secret::of("copy"),
+            recipe: standing.recipe,
+            login: Secret::of("login"),
+        }]
+    );
+
+    window.answers(Answer::BroughtBack(Err(
+        NotBroughtBack::NotTheLoginPassword,
+    )));
+
+    assert!(window.drawn().contains("Wrong login password."));
+
+    window.answers(Answer::BroughtBack(Ok(3)));
+    window.answers(Answer::Listed(listed()));
+
+    assert!(window.app().asking.is_none());
+    assert_eq!(window.app().stage, Stage::Open);
+}
+
+#[test]
+fn a_copy_goes_over_a_file_that_cannot_be_read_only_with_the_password_of_the_login() {
+    let (checker, folder) = checker_that_takes("login", "over");
+    let from = folder.join("copy");
+    let recipe = Recipe::fresh().unwrap();
+    let key = recipe.makes(&Secret::of("copy")).unwrap();
+
+    let copy = Vault::new(By::Password, recipe, &key)
+        .and_then(|vault| vault.closed())
+        .unwrap()
+        .0;
+
+    fs::write(&from, copy).unwrap();
+
+    let (hands, heard) = hands(vec![vec![
+        Reply::BroughtBack { many: 2 },
+        Reply::Stands(stands(false, false)),
+        Reply::Stands(stands(false, false)),
+    ]]);
+    let mut hands = hands.checking(
+        move || {
+            Some(Who {
+                checker: checker.clone(),
+                name: "someone".to_owned(),
+            })
+        },
+        |_| Duration::ZERO,
+    );
+    let begins = |login: &str| Errand::BeginsWithACopy {
+        from: from.clone(),
+        password: Secret::of("copy"),
+        recipe,
+        login: Secret::of(login),
+    };
+
+    assert_eq!(hands.does(begins("login"))[0], Answer::BroughtBack(Ok(2)));
+    assert!(
+        heard
+            .try_iter()
+            .any(|told| told.starts_with("BeginsWithACopy"))
+    );
+    assert_eq!(
+        hands.does(begins("wrong"))[0],
+        Answer::BroughtBack(Err(NotBroughtBack::NotTheLoginPassword))
+    );
+    assert!(
+        heard
+            .try_iter()
+            .all(|told| !told.starts_with("BeginsWithACopy"))
+    );
+
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn keys_of_programs_in_a_sandbox_are_listed_and_deleted_only_after_a_question() {
+    const NOTES: &str = "flatpak:org.example.Notes";
+
+    let mut window = Window::with(Listed {
+        own: vec![NOTES.to_owned()],
+        ..listed()
+    });
+
+    window.face.is_sized(1180, 1400);
+    window.says(Message::Goes(Page::Ring(USUAL.to_owned())));
+
+    assert!(window.drawn().contains("Keys of sandboxed apps"));
+    assert!(window.drawn().contains("Notes"));
+
+    window.says(Message::AsksToForgetTheOwn(NOTES.to_owned()));
+
+    assert_eq!(window.errands(), []);
+
+    window.says(Message::ForgetsTheOwn);
+
+    assert_eq!(
+        window.errands(),
+        [Errand::Tells(vec![Request::ForgetsTheOwn {
+            program: NOTES.to_owned()
+        }])]
+    );
+    assert!(!window.drawn().contains("Keys of sandboxed apps"));
+
+    let only_a_key = Window::with(Listed {
+        own: vec![NOTES.to_owned()],
+        ..Listed::default()
+    });
+
+    assert!(!only_a_key.app().is_empty());
+}
+
+#[test]
+fn a_program_is_said_to_have_moved_to_one_that_is_known_or_to_a_chosen_file() {
+    const NEW: &str = "/opt/thunderbird/thunderbird";
+
+    let mut window = Window::with(listed());
+    let asks = |to: &str| Message::AsksToMoveTheProgram {
+        program: THUNDERBIRD.to_owned(),
+        to: to.to_owned(),
+    };
+    let offered: Vec<Message> = window
+        .app()
+        .places_menu(THUNDERBIRD)
+        .into_iter()
+        .flatten()
+        .map(|entry| entry.means)
+        .collect();
+
+    assert!(matches!(
+        &offered[..],
+        [
+            Message::AsksToMoveTheProgram { to: first, .. },
+            Message::AsksToMoveTheProgram { to: second, .. },
+            Message::ChoosesAProgram(_),
+        ] if first != THUNDERBIRD && second != THUNDERBIRD
+    ));
+
+    window.says(asks(THUNDERBIRD));
+
+    assert!(window.app().asking.is_none());
+
+    window.says(Message::ChoosesAProgram(THUNDERBIRD.to_owned()));
+
+    assert_eq!(
+        window.errands(),
+        [Errand::ChoosesAProgram(THUNDERBIRD.to_owned())]
+    );
+
+    window.answers(Answer::ChoseAProgram {
+        program: THUNDERBIRD.to_owned(),
+        to: Some(NEW.to_owned()),
+    });
+
+    assert_eq!(window.errands(), []);
+
+    window.says(Message::MovesTheProgram);
+
+    assert_eq!(
+        window.errands(),
+        [Errand::Tells(vec![Request::HasMoved {
+            program: THUNDERBIRD.to_owned(),
+            to: NEW.to_owned(),
+        }])]
+    );
+    assert_eq!(window.app().page(), Page::Program(NEW.to_owned()));
 }
 
 #[test]

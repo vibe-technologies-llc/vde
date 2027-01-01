@@ -1,10 +1,13 @@
 use std::{ops::Range, sync::Arc};
 
 use vde_core::{Columns, LetterSpan, columns, is_read_leftward, stands_in_columns};
-use vde_document::{Advances, Rope, Row, TabStop};
+use vde_document::{Advances, Piece, Rope, Row};
 use vde_widgets::{Caret, RowFont, runs_of};
 
-use super::Board;
+use super::{
+    Board,
+    kept::{Manner, Written},
+};
 
 pub const LONGEST_SET: usize = 8 * 1024;
 
@@ -16,6 +19,7 @@ pub struct SetRow {
     pub columns: Columns,
     pub offset: f32,
     pub composed: Range<usize>,
+    pub is_bold: bool,
 }
 
 impl SetRow {
@@ -85,24 +89,18 @@ impl SetRow {
         self.place_from(Caret::nearest(&self.spans, x - self.offset))
     }
 
+    pub fn width(&self) -> f32 {
+        self.spans.iter().map(|span| span.right).fold(0.0, f32::max)
+    }
+
     pub fn right(&self) -> f32 {
-        self.offset + self.spans.iter().map(|span| span.right).fold(0.0, f32::max)
+        self.offset + self.width()
     }
 
     pub fn left(&self) -> f32 {
         let leftmost = self.spans.iter().map(|span| span.left);
 
         self.offset + leftmost.reduce(f32::min).unwrap_or(0.0)
-    }
-
-    pub fn keeps_to_columns(&self) -> bool {
-        const OF_ROUNDING: f32 = 0.01;
-
-        self.spans.iter().all(|span| {
-            let wide = (span.right - span.left) / self.columns.width;
-
-            (wide - wide.round()).abs() < OF_ROUNDING
-        })
     }
 
     pub fn has_leftward_letters(&self) -> bool {
@@ -168,36 +166,102 @@ impl Board {
         }
     }
 
-    fn columns_of(&self, stop: TabStop, is_leftward: bool) -> Columns {
-        Columns {
-            width: self.cell,
-            tab: stop.columns(),
-            are_kept: !self.is_of_the_interface,
-            is_leftward,
+    pub fn manner_of(&self, text: &Rope, line: usize) -> Manner {
+        Manner {
+            tab: text.tab_stop().columns(),
+            is_leftward: self.is_leftward(text, line),
+            is_bold: self.is_a_heading(text, line),
         }
     }
 
-    pub fn set(&self, text: &Rope, row: Row, (at, composing): (usize, &str)) -> Option<SetRow> {
+    fn is_a_heading(&self, text: &Rope, line: usize) -> bool {
+        self.headings
+            .as_ref()
+            .is_some_and(|colouring| colouring.is_a_heading(text, line))
+    }
+
+    fn columns_of(&self, manner: Manner) -> Columns {
+        Columns {
+            width: self.cell,
+            tab: manner.tab,
+            are_kept: !self.is_of_the_interface,
+            is_leftward: manner.is_leftward,
+        }
+    }
+
+    fn spans(&self, text: &str, manner: Manner) -> Option<Arc<[LetterSpan]>> {
         let ruler = self.ruler.as_ref()?;
+        let (font, columns) = (self.font(), self.columns_of(manner));
+
+        if manner.is_bold
+            && let Some(spans) = ruler.bold_spans_in_columns(text, font, columns)
+        {
+            return Some(spans);
+        }
+
+        ruler.spans_in_columns(text, font, columns)
+    }
+
+    pub fn written(&self, text: &str, manner: Manner) -> Option<Written> {
+        if let Some(known) = self.kept.written.lock().find(manner, text) {
+            return Some(known);
+        }
+
+        let written = Written {
+            text: Arc::from(text),
+            spans: self.spans(text, manner)?,
+        };
+
+        self.kept
+            .written
+            .lock()
+            .put(manner, Box::from(text), written.clone());
+        Some(written)
+    }
+
+    pub fn set(&self, text: &Rope, row: Row, (at, composing): (usize, &str)) -> Option<SetRow> {
+        self.ruler.as_ref()?;
 
         if row.end - row.start > LONGEST_SET {
-            return None;
+            return self.piece_of_the_long(text, row, (at, composing));
         }
 
         let is_plain = !self.is_of_the_interface
             && stands_in_columns(composing)
-            && text.chunks(row.start..row.end).all(stands_in_columns);
+            && text.stands_in_columns(row.start..row.end);
 
-        if is_plain && (self.columns.is_none() || is_a_whole_line(text, row)) {
+        if is_plain
+            && (self.columns.is_none()
+                || is_a_whole_line(text, row)
+                || !self.is_leftward(text, row.line))
+        {
             return None;
         }
 
-        let is_leftward = self.is_leftward(text, row.line);
+        self.set_as(text, row, (at, composing), self.manner_of(text, row.line))
+    }
 
-        if is_plain && !is_leftward {
-            return None;
+    pub fn sets_in_sight(
+        &self,
+        text: &Rope,
+        row: Row,
+        typed: (usize, &str),
+        across: f32,
+    ) -> Vec<SetRow> {
+        if row.end - row.start > LONGEST_SET {
+            return self.pieces_in_sight(text, row, typed, (across, across + self.area.width));
         }
 
+        self.set(text, row, typed).into_iter().collect()
+    }
+
+    pub fn set_as(
+        &self,
+        text: &Rope,
+        row: Row,
+        (at, composing): (usize, &str),
+        manner: Manner,
+    ) -> Option<SetRow> {
         let mut held = text.slice(row.start..row.end);
 
         let from = if composing.is_empty() {
@@ -208,10 +272,9 @@ impl Board {
 
         held.insert_str(from, composing);
 
-        let columns = self.columns_of(text.tab_stop(), is_leftward);
-        let spans = ruler.spans_in_columns(&held, self.font(), columns)?;
+        let Written { text, spans } = self.written(&held, manner)?;
 
-        let offset = if is_leftward {
+        let offset = if manner.is_leftward {
             self.offset_from_the_right(&held, &spans)
         } else {
             0.0
@@ -219,12 +282,17 @@ impl Board {
 
         Some(SetRow {
             row,
-            text: Arc::from(held),
+            text,
             spans,
-            columns,
+            columns: self.columns_of(manner),
             offset,
             composed: from..from + composing.len(),
+            is_bold: manner.is_bold,
         })
+    }
+
+    fn is_plain(&self, text: &str) -> bool {
+        !self.is_of_the_interface && stands_in_columns(text)
     }
 
     fn offset_from_the_right(&self, held: &str, spans: &[LetterSpan]) -> f32 {
@@ -239,33 +307,66 @@ impl Board {
 }
 
 impl Advances for Board {
-    fn advances(&self, piece: &str) -> Option<Vec<f32>> {
-        let ruler = self.ruler.as_ref()?;
+    fn advances(&self, piece: Piece<'_>) -> Option<Vec<f32>> {
+        self.ruler.as_ref()?;
 
-        if !self.is_of_the_interface && stands_in_columns(piece) {
+        if self.is_plain(piece.text) {
             return None;
         }
 
+        let is_bold = self.is_a_heading(piece.of, piece.line);
         let mut advances = Vec::new();
 
-        for word in words_of(piece) {
+        for word in words_of(piece.text) {
             if !self.is_of_the_interface && word.is_ascii() {
                 advances.extend(std::iter::repeat_n(1.0, word.len()));
                 continue;
             }
 
-            let is_leftward = is_read_leftward(word) == Some(true);
-            let columns = self.columns_of(TabStop::default(), is_leftward);
-            let spans = ruler.spans_in_columns(word, self.font(), columns)?;
+            let manner = Manner {
+                tab: piece.of.tab_stop().columns(),
+                is_leftward: is_read_leftward(word) == Some(true),
+                is_bold,
+            };
 
             advances.extend(
-                spans
+                self.spans(word, manner)?
                     .iter()
                     .map(|span| (span.right - span.left) / self.cell),
             );
         }
 
         Some(advances)
+    }
+
+    fn kept(&self, piece: Piece<'_>, cut: &dyn Fn() -> Vec<usize>) -> Arc<[usize]> {
+        let is_plain = self.is_plain(piece.text);
+        let fits = || {
+            self.columns
+                .is_some_and(|columns| piece.text.len() <= columns)
+        };
+
+        if is_plain && fits() {
+            return Arc::from(cut());
+        }
+
+        let manner = Manner {
+            tab: piece.of.tab_stop().columns(),
+            is_leftward: false,
+            is_bold: !is_plain && self.is_a_heading(piece.of, piece.line),
+        };
+
+        if let Some(known) = self.kept.cuts.lock().find(manner, piece.text) {
+            return known;
+        }
+
+        let rows = Arc::from(cut());
+
+        self.kept
+            .cuts
+            .lock()
+            .put(manner, Box::from(piece.text), Arc::clone(&rows));
+        rows
     }
 }
 

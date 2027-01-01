@@ -28,10 +28,18 @@ const SHELL: [&str; 9] = [
     "vde-lock",
     TELLS_OF_THE_LOCK,
 ];
+const WATCHES_THE_DRIVES: (&str, &str) = ("vde-disks", "--watches");
 
 pub fn all(door: &Door, x11: Option<&X11Door>) -> Result<Vec<Part>> {
     let program = own_place()?;
     let beside = |name: &str| program.with_file_name(name);
+
+    let (watcher, watches) = WATCHES_THE_DRIVES;
+
+    let watches_the_drives = Part {
+        arguments: vec![watches.into()],
+        ..shell_part(watcher, beside(watcher), door, x11)
+    };
 
     let speaks_x11 = match x11 {
         Some(door_of_x11) => Some(Part {
@@ -47,6 +55,7 @@ pub fn all(door: &Door, x11: Option<&X11Door>) -> Result<Vec<Part>> {
                 .into_iter()
                 .map(|name| shell_part(name, beside(name), door, x11)),
         )
+        .chain([watches_the_drives])
         .chain(speaks_x11)
         .collect())
 }

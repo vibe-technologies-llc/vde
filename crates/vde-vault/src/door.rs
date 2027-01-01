@@ -71,6 +71,16 @@ pub enum Request {
         copy: Bytes,
         key: Key,
     },
+    BeginsWithACopy {
+        copy: Bytes,
+        key: Key,
+        recipe: Recipe,
+        login: Key,
+    },
+    HasMoved {
+        program: String,
+        to: String,
+    },
     Watches,
 }
 
@@ -111,6 +121,15 @@ pub struct Stands {
     pub is_new: bool,
     pub is_open: bool,
     pub wants_the_former_password: bool,
+    #[serde(default)]
+    pub trouble: Option<Trouble>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub enum Trouble {
+    IsDamaged,
+    IsOfANewerVersion,
+    IsNotReached,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]

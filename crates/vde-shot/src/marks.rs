@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use vde_core::{Pixels, Point, Rect, Rgb};
+use vde_core::{LetterSpan, Pixels, Point, Rect, Rgb};
 use vde_toolkit::{
     config::{Backing, Filling, Stroked},
     render::{Family, Fonts, Voice},
@@ -657,8 +657,8 @@ impl Brush {
             .collect()
     }
 
-    pub fn wide(self, fonts: &mut Fonts, text: &str) -> f32 {
-        fonts.line(text, &self.voice()).width
+    pub fn letter_spans(self, fonts: &mut Fonts, line: &str) -> Arc<[LetterSpan]> {
+        fonts.line(line, &self.voice()).letter_spans(line)
     }
 
     pub fn line_height(self, fonts: &mut Fonts) -> f32 {

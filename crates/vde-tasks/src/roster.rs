@@ -75,6 +75,13 @@ impl Seen {
         self.tasks.iter().find(|task| task.key == *key)
     }
 
+    pub fn called(&self, person: u32) -> String {
+        self.people
+            .get(&person)
+            .cloned()
+            .unwrap_or_else(|| person.to_string())
+    }
+
     pub fn processes(&self) -> impl Iterator<Item = &Process> {
         self.tasks.iter().flat_map(|task| &task.processes)
     }

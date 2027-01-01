@@ -1,4 +1,4 @@
-use std::{cell::RefCell, fmt};
+use std::{cell::RefCell, fmt, sync::Arc};
 
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -11,7 +11,18 @@ const PIECE: usize = 4096;
 const PARTS: usize = 256;
 
 pub trait Advances: fmt::Debug {
-    fn advances(&self, piece: &str) -> Option<Vec<f32>>;
+    fn advances(&self, piece: Piece<'_>) -> Option<Vec<f32>>;
+
+    fn kept(&self, _piece: Piece<'_>, cut: &dyn Fn() -> Vec<usize>) -> Arc<[usize]> {
+        Arc::from(cut())
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Piece<'a> {
+    pub of: &'a Rope,
+    pub line: usize,
+    pub text: &'a str,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -23,9 +34,29 @@ pub struct Row {
 
 #[derive(Debug, Default)]
 struct Cut {
+    line: usize,
     start: usize,
     end: usize,
-    rows: Vec<usize>,
+    rows: Arc<[usize]>,
+}
+
+impl Cut {
+    fn row_at(&self, at: usize) -> Row {
+        let place = self
+            .rows
+            .partition_point(|begins| self.start + begins <= at)
+            - 1;
+        let end = self
+            .rows
+            .get(place + 1)
+            .map_or(self.end, |next| self.start + next);
+
+        Row {
+            start: self.start + self.rows[place],
+            end,
+            line: self.line,
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -57,8 +88,6 @@ impl<'a> Rows<'a> {
     }
 
     pub fn of(&self, at: usize) -> Row {
-        const OF_ROUNDING: f32 = 0.01;
-
         let line = self.text.line_of(at);
         let (from, to) = (self.text.line_start(line), self.text.line_end(line));
 
@@ -71,11 +100,35 @@ impl<'a> Rows<'a> {
                 line,
             };
         };
+        let mut last = self.last.borrow_mut();
+
+        let is_in_the_last = !last.rows.is_empty()
+            && last.line == line
+            && last.start <= at
+            && (at < last.end || last.end == to);
+
+        if !is_in_the_last {
+            let (start, end) = self.piece_around(at, from, to);
+
+            *last = Cut {
+                line,
+                start,
+                end,
+                rows: self.cut(line, (start, end), columns),
+            };
+        }
+
+        last.row_at(at)
+    }
+
+    fn piece_around(&self, at: usize, from: usize, to: usize) -> (usize, usize) {
         let cut = |piece: usize| {
-            if piece * PIECE >= to - from {
+            if piece == 0 {
+                from
+            } else if piece * PIECE >= to - from {
                 to
             } else {
-                self.text.floor_to_a_shown_letter(from + piece * PIECE)
+                self.after_a_blank(from + piece * PIECE, to)
             }
         };
         let mut piece = (at - from).min((to - from).saturating_sub(1)) / PIECE;
@@ -88,12 +141,43 @@ impl<'a> Rows<'a> {
             }
         }
 
-        let (start, end) = (cut(piece), cut(piece + 1));
-        let mut last = self.last.borrow_mut();
+        while piece > 0 && (cut(piece) > at || cut(piece) >= to) {
+            piece -= 1;
+        }
 
-        if last.rows.is_empty() || (last.start, last.end) != (start, end) {
-            let held = self.text.slice(start..end);
-            let each = self.measured.and_then(|measured| measured.advances(&held));
+        (cut(piece), cut(piece + 1))
+    }
+
+    fn after_a_blank(&self, at: usize, to: usize) -> usize {
+        const LOOKED_AT: usize = 256;
+
+        let from = self.text.floor_to_a_letter(at - 1);
+        let end = self.text.floor_to_a_letter(to.min(at + LOOKED_AT));
+
+        let around = self.text.slice(from..end);
+
+        let blank = around
+            .match_indices([' ', '\t'])
+            .map(|(found, _)| found + 1)
+            .find(|after| !around[*after..].starts_with([' ', '\t']))
+            .map(|after| from + after)
+            .filter(|after| *after >= at && self.text.is_between_letters(*after));
+
+        blank.unwrap_or_else(|| self.text.floor_to_a_shown_letter(at))
+    }
+
+    fn cut(&self, line: usize, (start, end): (usize, usize), columns: f32) -> Arc<[usize]> {
+        const OF_ROUNDING: f32 = 0.01;
+
+        let held = self.text.slice(start..end);
+        let piece = Piece {
+            of: self.text,
+            line,
+            text: &held,
+        };
+
+        let cut = || {
+            let each = self.measured.and_then(|measured| measured.advances(piece));
 
             let parts: Option<Vec<usize>> = each.map(|each| {
                 each.into_iter()
@@ -105,19 +189,12 @@ impl<'a> Rows<'a> {
                 None => columns as usize,
             };
 
-            *last = Cut {
-                start,
-                end,
-                rows: wrapped(&held, width, self.text.tab_stop(), parts.as_deref()),
-            };
-        }
+            wrapped(&held, width, self.text.tab_stop(), parts.as_deref())
+        };
 
-        let place = last.rows.partition_point(|begins| start + begins <= at) - 1;
-
-        Row {
-            start: start + last.rows[place],
-            end: last.rows.get(place + 1).map_or(end, |next| start + next),
-            line,
+        match self.measured {
+            Some(measured) => measured.kept(piece, &cut),
+            None => Arc::from(cut()),
         }
     }
 
@@ -207,6 +284,11 @@ fn reached_after(
 
 fn wrapped(text: &str, width: usize, stop: TabStop, parts: Option<&[usize]>) -> Vec<usize> {
     let width = width.max(1);
+
+    if parts.is_none() && text.len() <= width && text.is_ascii() && !text.contains('\t') {
+        return vec![0];
+    }
+
     let mut starts = vec![0];
     let mut row = 0;
     let (mut after_a_space, mut after_a_space_from) = (0, 0);
@@ -258,7 +340,7 @@ fn wrapped(text: &str, width: usize, stop: TabStop, parts: Option<&[usize]>) -> 
 
 #[cfg(test)]
 mod tests {
-    use super::{Advances, PIECE, Row, Rows, wrapped};
+    use super::{Advances, PIECE, Piece, Row, Rows, wrapped};
     use crate::{rope::Rope, span::TabStop};
 
     fn all(rows: &Rows<'_>) -> Vec<Row> {
@@ -306,9 +388,10 @@ mod tests {
         struct WideM;
 
         impl Advances for WideM {
-            fn advances(&self, piece: &str) -> Option<Vec<f32>> {
+            fn advances(&self, piece: Piece<'_>) -> Option<Vec<f32>> {
                 Some(
                     piece
+                        .text
                         .chars()
                         .map(|letter| if letter == 'm' { 2.5 } else { 0.5 })
                         .collect(),
@@ -392,6 +475,22 @@ mod tests {
 
             assert!((rows.of(within).start..rows.of(within).end).contains(&within));
         }
+    }
+
+    #[test]
+    fn a_long_line_is_cut_between_words_so_that_a_letter_typed_moves_few_rows() {
+        let words: String = (0..4000).map(|nth| format!("word{nth} ")).collect();
+        let text = Rope::from(&*words);
+        let typed = text.replaced(4..4, "x");
+
+        let (before, after) = (Rows::new(&text, Some(80)), Rows::new(&typed, Some(80)));
+
+        let (before, after) = (shown(&before), shown(&after));
+
+        let moved = before.iter().filter(|row| !after.contains(row)).count();
+
+        assert!(before.iter().all(|row| row.ends_with(' ')));
+        assert!(moved < before.len() / 3, "{moved} of {}", before.len());
     }
 
     #[test]

@@ -8,7 +8,7 @@ use vde_core::{Key, KeyEvent, Modifiers, Picture, Pixels, Secret, Size, Stroke};
 use vde_picture::write_a_png;
 use vde_toolkit::{Offscreen, config::Settings, render::Renderer, theme::Appearance};
 use vde_vault::{
-    Bytes, Id, Item, Listed, Outcome, PASSING, Place, Read, Recipe, Ring, Stands, USUAL,
+    Bytes, Id, Item, Listed, Outcome, PASSING, Place, Read, Recipe, Ring, Stands, Trouble, USUAL,
 };
 use vde_wallets::{Desktop, kept_in, keyrings_in};
 use vde_words::Language;
@@ -216,6 +216,7 @@ fn stands(is_open: bool, wants_the_former_password: bool) -> Stands {
         is_new: false,
         is_open,
         wants_the_former_password,
+        trouble: None,
     }
 }
 
@@ -301,6 +302,40 @@ impl Stage<'_> {
         self.after(
             "06-keyring",
             vec![Message::Goes(Page::Ring(USUAL.to_owned()))],
+        );
+        self.after(
+            "22-restores-over",
+            vec![
+                Message::Answered(Answer::Stands(Stands {
+                    trouble: Some(Trouble::IsOfANewerVersion),
+                    ..stands(false, false)
+                })),
+                Message::Answered(Answer::ChoseACopy("/x/Keyring backup.vde-keyring".into())),
+            ],
+        );
+        self.after(
+            "23-program",
+            vec![Message::Goes(Page::Program("/usr/bin/git".to_owned()))],
+        );
+        self.after(
+            "20-own-keys",
+            vec![
+                Message::Answered(Answer::Listed(Listed {
+                    own: vec![
+                        "flatpak:org.example.Notes".to_owned(),
+                        "flatpak:org.example.Chat".to_owned(),
+                    ],
+                    ..listed(self.now)
+                })),
+                Message::Goes(Page::Ring(USUAL.to_owned())),
+            ],
+        );
+        self.after(
+            "21-moves",
+            vec![Message::AsksToMoveTheProgram {
+                program: FIREFOX.to_owned(),
+                to: "/opt/firefox/firefox".to_owned(),
+            }],
         );
         self.after("07-search", vec![Message::Searched("git".to_owned())]);
 

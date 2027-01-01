@@ -41,6 +41,12 @@ pub struct Frame {
     is_used: AtomicBool,
 }
 
+impl Framed {
+    fn source(&self) -> Source {
+        Source::Screen(self.screen.clone())
+    }
+}
+
 impl Older {
     pub fn was_taken(
         &self,
@@ -123,7 +129,7 @@ impl Shell {
         for (raw, framed) in awaited {
             let leave = raw
                 .client()
-                .and_then(|client| self.leave_of(&client))
+                .and_then(|client| self.leave_of(&client, &framed.source()))
                 .unwrap_or(Leave::Refused);
 
             match leave {
@@ -186,7 +192,7 @@ impl Dispatch<ZwlrScreencopyManagerV1, ()> for Shell {
             return;
         };
 
-        match shell.asks_for_leave(client) {
+        match shell.asks_for_leave(client, &framed.source()) {
             Leave::Awaited => shell.captures.awaited.push((made, framed)),
             Leave::Given => shell.offer_a_frame(&made, &framed),
             Leave::Refused => made.failed(),
@@ -221,8 +227,8 @@ impl Dispatch<ZwlrScreencopyFrameV1, Frame> for Shell {
             return;
         }
 
-        let may_capture =
-            shell.lets::<ZwlrScreencopyManagerV1>(client) && shell.may_see_the_screens(client);
+        let may_capture = shell.lets::<ZwlrScreencopyManagerV1>(client)
+            && shell.may_see(client, &framed.source());
 
         if !may_capture {
             shell.captures.awaited.retain(|(frame, _)| frame != raw);
@@ -246,7 +252,7 @@ impl Dispatch<ZwlrScreencopyFrameV1, Frame> for Shell {
             .filter(|_| tells_what_changed);
 
         shell.capture_later(
-            Source::Screen(framed.screen.clone()),
+            (framed.source(), false),
             Some(framed.region),
             Display::SRGB,
             false,

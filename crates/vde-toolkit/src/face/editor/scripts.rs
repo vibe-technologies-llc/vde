@@ -133,6 +133,24 @@ impl Ruler for Typesetter {
 
         Some(spans.into())
     }
+
+    fn bold_spans_in_columns(
+        &self,
+        text: &str,
+        font: RowFont,
+        set_in: Columns,
+    ) -> Option<Arc<[LetterSpan]>> {
+        const WIDER: f32 = 1.5;
+
+        let plain = self.spans_in_columns(text, font, set_in)?;
+        let widened = plain.iter().map(|span| LetterSpan {
+            left: span.left * WIDER,
+            right: span.right * WIDER,
+            ..*span
+        });
+
+        Some(widened.collect())
+    }
 }
 
 impl App for Reader {
@@ -477,6 +495,206 @@ fn a_long_line_that_is_not_wrapped_is_scrolled_to_where_its_letters_end() {
 
     assert!(across > 0.0);
     assert!(201.0 * CELL - across <= board.text.width);
+}
+
+fn in_markdown(reader: &mut Reader) {
+    reader.colouring = Some(Colouring::new(Language::Markdown, |_| {}));
+}
+
+#[test]
+fn a_heading_in_letters_of_their_own_widths_is_bold_and_the_cursor_goes_by_the_bold_letters() {
+    let hebrew = "\u{5d0}\u{5d1}\u{5d2}";
+    let mut face = read(
+        &format!("# ab {hebrew}\n\nab {hebrew}\n```\n# {hebrew}\n"),
+        in_markdown,
+    );
+
+    let bold: Vec<(&str, bool)> = face
+        .shapes
+        .iter()
+        .filter_map(|shape| match shape {
+            Shape::Line { line, .. } => Some((&*line.text, line.is_bold)),
+            _ => None,
+        })
+        .collect();
+
+    assert_eq!(
+        bold,
+        [
+            (&*format!("# ab {hebrew}"), true),
+            (&*format!("ab {hebrew}"), false),
+            (&*format!("# {hebrew}"), false),
+        ]
+    );
+
+    for _ in 0..4 {
+        walk(&mut face, Key::Right);
+    }
+
+    assert_eq!(caret(&mut face).0, 4.0 * CELL * 1.5);
+}
+
+#[test]
+fn a_heading_is_wrapped_by_the_room_its_bold_letters_take() {
+    let words = "\u{5d0}\u{5d1}\u{5d2} ".repeat(100);
+    let first_row_of = |text: &str| {
+        let mut face = read(text, in_markdown);
+
+        let board = board(&mut face);
+        let shown = face.app.document.snapshot();
+
+        let row = board.rows(&shown.text).of(0);
+
+        shown.text.slice(row.start..row.end).chars().count()
+    };
+
+    let plain = first_row_of(&format!("x {words}"));
+    let bold = first_row_of(&format!("# {words}"));
+
+    assert!(bold * 3 <= plain * 2 + 8, "{bold} {plain}");
+}
+
+fn lines_placed(face: &Face<Reader>) -> Vec<(String, i32)> {
+    face.shapes
+        .iter()
+        .filter_map(|shape| match shape {
+            Shape::Line { line, rect, .. } => Some((line.text.to_string(), rect.x as i32)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_very_long_line_that_is_not_wrapped_is_set_as_its_letters_join_where_it_is_looked_at() {
+    let hebrew = "\u{5d0}\u{5d1}\u{5d2}";
+    let text = format!("ab {hebrew} {FAMILY} cd, ").repeat(600);
+    let in_a_piece = text.floor_char_boundary(text.len() / 2);
+
+    let at = in_a_piece + text[in_a_piece..].find("cd").unwrap();
+    let mut face = read(&text, |reader| reader.wraps = false);
+
+    face.say(
+        Action::Select {
+            selection: Selection::at(at),
+            follows: true,
+        },
+        Instant::now(),
+    );
+    face.settle(Instant::now());
+
+    let repeated = text[..at].matches(FAMILY).count() as f32;
+    let letters_before = (repeated - 1.0) * 14.0 + 10.0;
+    let board = board(&mut face);
+    let across = face.editors["text"].across;
+    let (x, _) = caret(&mut face);
+
+    assert!(!lines_set(&face).is_empty());
+    assert!(lines_set(&face).iter().all(|line| line.len() < 4096));
+    assert_eq!(x + across, letters_before * CELL);
+    assert!((0.0..board.text.width).contains(&x));
+
+    point_at(&mut face, x - 9.0 * CELL, 0);
+
+    assert_eq!(caret(&mut face).0, x - 9.0 * CELL);
+
+    let onward: Vec<f32> = (0..60)
+        .map(|_| {
+            walk(&mut face, Key::Right);
+            caret(&mut face).0 + face.editors["text"].across
+        })
+        .collect();
+
+    assert!(onward.is_sorted(), "{onward:?}");
+}
+
+#[test]
+fn a_very_long_line_typed_into_lies_as_one_that_is_read_anew() {
+    let hebrew = "\u{5d0}\u{5d1}\u{5d2}";
+
+    for begins in ["ab", hebrew] {
+        let text = format!(
+            "x\n{begins} {}\ny",
+            format!("{hebrew} cd {FAMILY}, ").repeat(700)
+        );
+        let middle = text.floor_char_boundary(text.len() / 2);
+
+        let at = middle + text[middle..].find("cd").unwrap();
+        let mut face = read(&text, |reader| reader.wraps = false);
+
+        face.say(
+            Action::Select {
+                selection: Selection::at(at),
+                follows: true,
+            },
+            Instant::now(),
+        );
+        face.settle(Instant::now());
+
+        for nth in 0..30 {
+            let typed = ["e", "\u{5d4}", " ", "\u{301}"][nth % 4];
+
+            face.say(Action::Type(typed.to_owned()), Instant::now());
+            face.settle(Instant::now());
+        }
+
+        face.say(Action::Erase { by_word: true }, Instant::now());
+        face.settle(Instant::now());
+
+        let shown = face.app.document.snapshot();
+        let whole = shown.text.slice(0..shown.text.len());
+
+        let mut anew = read(&whole, |reader| reader.wraps = false);
+
+        anew.say(
+            Action::Select {
+                selection: shown.selection,
+                follows: true,
+            },
+            Instant::now(),
+        );
+        anew.settle(Instant::now());
+        anew.editors.insert("text".to_owned(), face.editors["text"]);
+        anew.is_stale = true;
+        anew.settle(Instant::now());
+
+        let (typed, read_anew) = (caret(&mut face), caret(&mut anew));
+
+        assert_eq!(typed, read_anew);
+
+        let widest = |face: &mut Face<Reader>| {
+            let view = face.editors["text"];
+            let text = face.app.document.snapshot().text;
+
+            board(face).furthest_across(&view, &text)
+        };
+
+        assert_eq!(widest(&mut face), widest(&mut anew));
+        assert!(!lines_placed(&face).is_empty());
+    }
+}
+
+#[test]
+fn what_is_composed_in_a_very_long_line_moves_what_follows_it() {
+    let text = "\u{5d0} cd, ".repeat(2000);
+    let mut face = read(&text, |reader| reader.wraps = false);
+
+    let wide = |face: &Face<Reader>| {
+        lines_placed(face)
+            .into_iter()
+            .map(|(_, left)| left)
+            .max()
+            .unwrap()
+    };
+    let before = wide(&face);
+
+    face.extent.states.is_full_screen = true;
+    face.focused = Some(face.page.targets[0].who);
+    face.composing = Secret::of("xyz");
+    face.is_stale = true;
+    face.settle(Instant::now());
+
+    assert!(lines_set(&face)[0].starts_with("xyz"));
+    assert!(wide(&face) >= before);
 }
 
 #[test]

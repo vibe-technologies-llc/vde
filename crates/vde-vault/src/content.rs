@@ -303,6 +303,36 @@ impl Content {
         }
     }
 
+    pub fn has_moved(&mut self, program: &str, to: &str) {
+        for ring in &mut self.rings {
+            if ring.by == program {
+                to.clone_into(&mut ring.by);
+            }
+
+            for item in &mut ring.items {
+                if item.by == program {
+                    to.clone_into(&mut item.by);
+                }
+
+                if let Some(since) = item.readers.remove(program) {
+                    item.readers.entry(to.to_owned()).or_insert(since);
+                }
+            }
+        }
+
+        for read in self
+            .lately
+            .iter_mut()
+            .filter(|read| read.program == program)
+        {
+            to.clone_into(&mut read.program);
+        }
+
+        if let Some(rule) = self.rules.remove(program) {
+            self.rules.entry(to.to_owned()).or_insert(rule);
+        }
+    }
+
     pub fn was_asked_for(
         &mut self,
         id: Id,
@@ -451,6 +481,41 @@ mod tests {
 
         assert_eq!(may(&content, "/usr/bin/gh"), May::Never);
         assert_eq!(may(&content, "/usr/bin/kio"), May::Read);
+    }
+
+    #[test]
+    fn a_program_that_moved_reads_at_its_new_place_what_it_read_at_the_old_one() {
+        const OLD: &str = "/usr/bin/git";
+        const NEW: &str = "/opt/git/bin/git";
+
+        let mut content = Content::default();
+
+        let own = content.keeps(USUAL, item("ada", b"1"), true, 1).unwrap();
+        let of_another = Item {
+            by: "/usr/bin/gh".to_owned(),
+            readers: [(OLD.to_owned(), 5)].into(),
+            ..item("ben", b"2")
+        };
+        let allowed = content.keeps(USUAL, of_another, true, 2).unwrap();
+
+        content.is_ruled("/usr/bin/gh".to_owned(), Rule::Never);
+        content.was_asked_for(own, OLD, Outcome::Read, 3).unwrap();
+        content.has_moved(OLD, NEW);
+
+        for id in [own, allowed] {
+            let item = content.item(id).unwrap();
+
+            assert_eq!(content.may(NEW, item), May::Read);
+            assert_eq!(content.may(OLD, item), May::Ask);
+        }
+
+        assert_eq!(content.lately[0].program, NEW);
+
+        content.is_ruled(NEW.to_owned(), Rule::Always);
+        content.has_moved(NEW, "/usr/bin/gh");
+
+        assert_eq!(content.rules.get("/usr/bin/gh"), Some(&Rule::Never));
+        assert!(!content.rules.contains_key(NEW));
     }
 
     #[test]

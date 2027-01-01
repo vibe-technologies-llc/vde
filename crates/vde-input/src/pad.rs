@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
     time::Duration,
@@ -6,7 +7,11 @@ use std::{
 
 use evdev::{AbsoluteAxisCode, EventSummary, KeyCode, RelativeAxisCode, SynchronizationCode};
 
-use crate::{Input, device::Axis, tablet::TabletId};
+use crate::{
+    Input,
+    device::Axis,
+    tablet::{PadSide, TabletId, side_of},
+};
 
 const A_NOTCH: i32 = 120;
 
@@ -64,30 +69,37 @@ pub(crate) struct Reader {
     pressed: Vec<(u32, bool)>,
     tells_when_let_go: bool,
     is_let_go: bool,
-    lamps: Lamps,
+    lamps: Vec<Lamps>,
 }
 
 impl Lamps {
-    pub fn of(folder: &Path) -> Self {
-        const FIRST_GROUP: &str = "wacom-0.";
+    pub fn from_left_to_right(folder: &Path) -> Vec<Self> {
+        const OF_A_MODE: &str = "::wacom-";
 
-        let mut found: Vec<(u32, PathBuf)> = fs::read_dir(folder)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter_map(|entry| {
-                let name = entry.file_name().into_string().ok()?;
-                let (_, mode) = name.split_once(FIRST_GROUP)?;
+        let mut groups: BTreeMap<u32, BTreeMap<u32, PathBuf>> = BTreeMap::new();
 
-                Some((mode.parse().ok()?, entry.path().join("brightness")))
-            })
-            .collect();
+        for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+            let name = entry.file_name();
+            let numbers = name
+                .to_str()
+                .and_then(|name| name.split_once(OF_A_MODE)?.1.split_once('.'))
+                .and_then(|(group, mode)| Some((group.parse().ok()?, mode.parse().ok()?)));
 
-        found.sort();
-
-        Self {
-            brightnesses: found.into_iter().map(|(_, path)| path).collect(),
+            if let Some((group, mode)) = numbers {
+                groups
+                    .entry(group)
+                    .or_default()
+                    .insert(mode, entry.path().join("brightness"));
+            }
         }
+
+        groups
+            .into_values()
+            .rev()
+            .map(|lamps| Self {
+                brightnesses: lamps.into_values().collect(),
+            })
+            .collect()
     }
 
     pub fn count(&self) -> u32 {
@@ -109,7 +121,7 @@ impl Reader {
         keys: impl Iterator<Item = KeyCode>,
         axes: &[(AbsoluteAxisCode, Axis)],
         relative: impl Fn(RelativeAxisCode) -> bool,
-        lamps: Lamps,
+        mut lamps: Vec<Lamps>,
     ) -> Self {
         const BUTTONS: std::ops::Range<u16> = 0x100..0x140;
 
@@ -138,6 +150,10 @@ impl Reader {
         .collect();
 
         buttons.sort_unstable();
+
+        if lamps.is_empty() {
+            lamps.push(Lamps::default());
+        }
 
         Self {
             pad,
@@ -171,12 +187,14 @@ impl Reader {
         self.dials.len() as u32
     }
 
-    pub fn modes(&self) -> u32 {
-        self.lamps.count()
-    }
-
-    pub fn mode(&self) -> u32 {
-        self.lamps.lit()
+    pub fn sides(&self) -> Vec<PadSide> {
+        self.lamps
+            .iter()
+            .map(|lamps| PadSide {
+                modes: lamps.count(),
+                mode: lamps.lit(),
+            })
+            .collect()
     }
 
     pub fn heard(&mut self, event: EventSummary, at: Duration, inputs: &mut Vec<Input>) {
@@ -233,9 +251,11 @@ impl Reader {
         let is_let_go = std::mem::take(&mut self.is_let_go);
 
         if !self.pressed.is_empty() {
-            let mode = self.lamps.lit();
+            let (count, sides) = (self.buttons.len() as u32, self.lamps.len());
 
             for (number, is_pressed) in self.pressed.drain(..) {
+                let mode = self.lamps[side_of(number, count, sides)].lit();
+
                 inputs.push(Input::Pad(Pad::Button {
                     pad,
                     at,
@@ -313,12 +333,16 @@ fn position_of(strip: Axis) -> u16 {
 
 #[cfg(test)]
 mod tests {
-    use std::{env, fs, process, time::Duration};
+    use std::{env, fs, path::Path, process, time::Duration};
 
     use evdev::{AbsoluteAxisCode, EventType, InputEvent, KeyCode, RelativeAxisCode};
 
     use super::{Lamps, Pad, Reader};
-    use crate::{Input, device::Axis, tablet::TabletId};
+    use crate::{
+        Input,
+        device::Axis,
+        tablet::{PadSide, TabletId},
+    };
 
     const KEY: u16 = EventType::KEY.0;
     const REL: u16 = EventType::RELATIVE.0;
@@ -341,7 +365,7 @@ mod tests {
         )
     }
 
-    fn pad(lamps: Lamps) -> Reader {
+    fn pad(lamps: Vec<Lamps>) -> Reader {
         Reader::of(
             ID,
             [
@@ -393,13 +417,14 @@ mod tests {
 
     #[test]
     fn the_buttons_of_a_pad_are_numbered_as_the_kernel_orders_them() {
-        let mut reader = pad(Lamps::default());
+        let mut reader = pad(Vec::new());
 
         assert_eq!(
             (reader.buttons(), reader.rings(), reader.strips()),
             (3, 1, 1)
         );
-        assert_eq!((reader.dials(), reader.modes()), (1, 1));
+        assert_eq!(reader.dials(), 1);
+        assert_eq!(reader.sides(), [PadSide { modes: 1, mode: 0 }]);
         assert_eq!(
             read(
                 &mut reader,
@@ -417,7 +442,7 @@ mod tests {
 
     #[test]
     fn a_ring_tells_its_angle_from_the_top_and_when_the_finger_leaves_it() {
-        let mut reader = pad(Lamps::default());
+        let mut reader = pad(Vec::new());
         let ring = |angle| Pad::Ring {
             pad: ID,
             at: AT,
@@ -442,7 +467,7 @@ mod tests {
 
     #[test]
     fn a_strip_tells_how_far_down_the_finger_is_and_when_it_leaves() {
-        let mut reader = pad(Lamps::default());
+        let mut reader = pad(Vec::new());
         let strip = |position| Pad::Strip {
             pad: ID,
             at: AT,
@@ -459,7 +484,7 @@ mod tests {
 
     #[test]
     fn a_dial_tells_how_far_it_was_turned() {
-        let mut reader = pad(Lamps::default());
+        let mut reader = pad(Vec::new());
 
         assert_eq!(
             read(&mut reader, &[(REL, 7, 2), (REL, 7, -3), DONE, DONE]),
@@ -472,20 +497,32 @@ mod tests {
         );
     }
 
-    #[test]
-    fn the_mode_of_a_pad_is_the_lamp_the_kernel_has_lit() {
-        let folder = env::temp_dir().join(format!("vde-lamps-{}", process::id()));
-
-        for (name, brightness) in [("wacom-0.0", "0\n"), ("wacom-0.1", "32\n")] {
-            let lamp = folder.join(format!("0003:056A:0357.0001::{name}"));
+    fn lit(folder: &Path, lamps: &[(&str, &str)]) -> Vec<Lamps> {
+        for (name, brightness) in lamps {
+            let lamp = folder.join(format!("input23::{name}"));
 
             fs::create_dir_all(&lamp).unwrap();
             fs::write(lamp.join("brightness"), brightness).unwrap();
         }
 
-        let mut reader = pad(Lamps::of(&folder));
+        Lamps::from_left_to_right(folder)
+    }
 
-        assert_eq!((reader.modes(), reader.mode()), (2, 1));
+    #[test]
+    fn the_mode_of_a_pad_is_the_lamp_the_kernel_has_lit() {
+        let folder = env::temp_dir().join(format!("vde-lamps-{}", process::id()));
+        let lamps = lit(
+            &folder,
+            &[
+                ("wacom-0.0", "0\n"),
+                ("wacom-0.1", "32\n"),
+                ("capslock", "1\n"),
+            ],
+        );
+
+        let mut reader = pad(lamps);
+
+        assert_eq!(reader.sides(), [PadSide { modes: 2, mode: 1 }]);
         assert_eq!(
             read(&mut reader, &[(KEY, 0x101, 1), DONE]),
             [button(1, true, 1)]
@@ -493,9 +530,35 @@ mod tests {
 
         fs::remove_dir_all(&folder).unwrap();
 
-        assert_eq!(
-            (Lamps::of(&folder).count(), Lamps::of(&folder).lit()),
-            (1, 0)
+        assert!(Lamps::from_left_to_right(&folder).is_empty());
+    }
+
+    #[test]
+    fn a_pad_with_a_mode_on_each_side_tells_every_button_the_mode_of_its_own_side() {
+        let folder = env::temp_dir().join(format!("vde-lamps-of-two-sides-{}", process::id()));
+        let lamps = lit(
+            &folder,
+            &[
+                ("wacom-0.0", "0\n"),
+                ("wacom-0.1", "0\n"),
+                ("wacom-0.2", "32\n"),
+                ("wacom-1.0", "0\n"),
+                ("wacom-1.1", "32\n"),
+                ("wacom-1.2", "0\n"),
+            ],
         );
+
+        let mut reader = pad(lamps);
+
+        assert_eq!(
+            reader.sides(),
+            [PadSide { modes: 3, mode: 1 }, PadSide { modes: 3, mode: 2 }]
+        );
+        assert_eq!(
+            read(&mut reader, &[(KEY, 0x100, 1), (KEY, 0x130, 1), DONE]),
+            [button(0, true, 1), button(2, true, 2)]
+        );
+
+        fs::remove_dir_all(&folder).unwrap();
     }
 }

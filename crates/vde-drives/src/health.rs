@@ -161,8 +161,7 @@ impl Health {
         drive: &OwnedObjectPath,
         is_thorough: bool,
     ) -> zbus::Result<()> {
-        let kind = if is_thorough { "extended" } else { "short" };
-        let about = (kind, Options::new());
+        let about = (kind_of_a_test(is_thorough), Options::new());
 
         asked_of(bus, drive, (self.interface(), "SmartSelftestStart"), &about)
             .await
@@ -225,6 +224,14 @@ impl Test {
 }
 
 impl Readings {
+    pub fn are_worth_watching(&self) -> bool {
+        const WORN_OUT: u8 = 100;
+
+        self.life_used.is_some_and(|used| used >= WORN_OUT)
+            || self.errors.is_some_and(|errors| errors > 0)
+            || self.all.iter().any(|reading| reading.is_failing)
+    }
+
     fn of_nvme(said: &Said) -> Self {
         let count = |key| taken::<u64>(said, key);
 
@@ -293,6 +300,10 @@ impl Reading {
             threshold,
         }
     }
+}
+
+const fn kind_of_a_test(is_thorough: bool) -> &'static str {
+    if is_thorough { "extended" } else { "short" }
 }
 
 fn warmth(kelvin: Option<f64>) -> Option<f64> {

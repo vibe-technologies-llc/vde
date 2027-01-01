@@ -5,6 +5,7 @@ use std::{
     time::Duration,
 };
 
+use vde_drives::Readings;
 use vde_picture::write_a_png;
 use vde_programs::own_icons;
 use vde_toolkit::{Offscreen, config::Settings, render::Renderer, theme::Appearance};
@@ -14,6 +15,7 @@ use crate::{
     app::{Disks, Message, Page},
     asking::{Asks, Filling, Place, Resizing},
     bench::{Seen, Underway},
+    history::History,
     tests::{GIGABYTE, closed, disk, part_of, readings, seen, speed, writing},
 };
 
@@ -93,6 +95,7 @@ impl Stage<'_> {
 
         self.after("01-drive", vec![measured.clone()]);
         self.after("02-health", vec![measured, Message::Goes(Page::Health)]);
+        self.after("15-changed", changed());
         self.after("03-large", vec![chooses("Boreal")]);
         self.after(
             "04-unused",
@@ -166,6 +169,26 @@ impl Stage<'_> {
             self.takes(name, &mut window);
         }
     }
+}
+
+fn changed() -> Vec<Message> {
+    let machine = disk("Norden");
+    let mut history = History::default();
+    let later = Readings {
+        life_used: Some(6),
+        was_written: readings().was_written.map(|bytes| bytes + 912 * GIGABYTE),
+        errors: Some(3),
+        ..readings()
+    };
+
+    history.learns(&machine, &readings(), 100);
+    history.learns(&machine, &later, 250);
+
+    vec![
+        Message::Readings(machine.id().to_owned(), later),
+        Message::Remembered(history),
+        Message::Goes(Page::Health),
+    ]
 }
 
 #[test]

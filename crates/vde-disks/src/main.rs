@@ -2,6 +2,7 @@ mod app;
 mod asking;
 mod bench;
 mod error;
+mod history;
 mod naming;
 mod parts;
 #[cfg(test)]
@@ -10,9 +11,10 @@ mod sizing;
 #[cfg(test)]
 mod tests;
 mod view;
+mod watcher;
 mod words;
 
-use std::process::ExitCode;
+use std::{env, process::ExitCode};
 
 use vde_toolkit::Started;
 
@@ -24,6 +26,12 @@ fn main() -> ExitCode {
     }
 
     vde_toolkit::config::speak();
+
+    if env::args().nth(1).as_deref() == Some(watcher::WATCHES) {
+        watcher::watches();
+        return ExitCode::FAILURE;
+    }
+
     vde_core::outcome("vde-disks", done())
 }
 

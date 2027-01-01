@@ -33,8 +33,8 @@ use crate::{
     shapes::Shaped,
     shell::{
         Attached, Beat, Behind, Buffer, Drawn, Fill, Gpu, Haste, Head, HeadMode, HeadShown, Laid,
-        Look, Piece, Placed, Plate, Pointer, Rows, Shape, Shell, Stale, Subject, SurfaceId, View,
-        Written,
+        Look, Piece, Placed, Plate, Pointer, PointerLook, Rows, Shape, Shell, Stale, Subject,
+        SurfaceId, View, Written,
     },
     stage::Stage,
     titles::{Titles, cut_of},
@@ -597,6 +597,18 @@ impl Graphics {
 
     fn take_a_picture(&mut self, monitor: &mut Monitor, shell: &mut Shell, now: Duration) {
         let shown = monitor.rhythm.shows_at(now);
+
+        if shell.watches_the_pointer() {
+            let look = self
+                .pointed_on(monitor, shell, now)
+                .map(|pointed| PointerLook {
+                    number: pointed.number,
+                    area: pointed.area,
+                    tip: pointed.tip,
+                });
+
+            shell.the_pointer_looks(monitor.name(), look);
+        }
 
         for capture in shell.captures_due(monitor.name()) {
             let pointed = self
@@ -1299,6 +1311,10 @@ impl Graphics {
         (pointed, frames): (Option<&Pointed>, &[(Rect, f32)]),
         view: &View,
     ) -> Scene {
+        if view.subject == Subject::Pointer {
+            return scene_of_the_pointer(pointed, view.area);
+        }
+
         let mut scene = if matches!(view.subject, Subject::Window(_)) {
             let mut scene = Scene::default();
 
@@ -1522,6 +1538,7 @@ impl Graphics {
         Some(Pointed {
             number,
             area,
+            tip,
             seen,
             picture,
             colours,
@@ -1750,6 +1767,29 @@ const fn written_in(placed: &Placed) -> lights::Written {
         colours: placed.colours,
         stored: placed.stored,
     }
+}
+
+fn scene_of_the_pointer(pointed: Option<&Pointed>, area: Rect) -> Scene {
+    let mut scene = Scene::default();
+
+    scene.framed = Some(Framed::see_through(area.size));
+
+    if let Some(pointed) = pointed {
+        let image = pointed.image();
+
+        scene.image(Image {
+            area: Rect {
+                origin: Point {
+                    x: image.area.origin.x.saturating_sub(area.origin.x),
+                    y: image.area.origin.y.saturating_sub(area.origin.y),
+                },
+                ..image.area
+            },
+            ..image
+        });
+    }
+
+    scene
 }
 
 fn shows_a_picture(laid: &Laid, screen: Option<Rect>) -> Option<&Placed> {

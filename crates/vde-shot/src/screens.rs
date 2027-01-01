@@ -63,17 +63,22 @@ impl Density {
 
 impl Placed {
     fn pixels_of(&self, part: Rect) -> Rect {
+        let whole = Rect::new(0, 0, self.pixels.width, self.pixels.height);
+
+        self.away_from_its_corner(part)
+            .shared_with(&whole)
+            .unwrap_or_default()
+    }
+
+    fn away_from_its_corner(&self, part: Rect) -> Rect {
         let within = Rect::new(
             part.origin.x - self.area.origin.x,
             part.origin.y - self.area.origin.y,
             part.size.width,
             part.size.height,
         );
-        let whole = Rect::new(0, 0, self.pixels.width, self.pixels.height);
 
         times(within, self.density)
-            .shared_with(&whole)
-            .unwrap_or_default()
     }
 
     fn desk_of(&self, part: Rect) -> Rect {
@@ -219,6 +224,28 @@ impl Screens {
             .unwrap_or(Density::even(1.0))
     }
 
+    pub fn seen_on(&self, part: Rect) -> (usize, Rect) {
+        let corner = At::new(part.origin.x as f32, part.origin.y as f32);
+        let screen = self
+            .holding(corner)
+            .or_else(|| self.main_of(part))
+            .unwrap_or_default();
+
+        (screen, self.placed[screen].away_from_its_corner(part))
+    }
+
+    pub fn number_of(&self, screen: usize) -> usize {
+        let place = |screen: usize| {
+            let Point { x, y } = self.placed[screen].area.origin;
+
+            (x, y, screen)
+        };
+
+        1 + (0..self.count())
+            .filter(|other| place(*other) < place(screen))
+            .count()
+    }
+
     pub fn step(&self, part: Rect) -> i32 {
         (self.density(part).across.recip().round() as i32).max(1)
     }
@@ -294,14 +321,8 @@ impl Screens {
 
         let mut as_seen = touched.into_iter().map(|(screen, _)| {
             let placed = &self.placed[screen];
-            let from_its_corner = Rect::new(
-                part.origin.x - placed.area.origin.x,
-                part.origin.y - placed.area.origin.y,
-                part.size.width,
-                part.size.height,
-            );
 
-            LastPart::on(&placed.name, times(from_its_corner, placed.density))
+            LastPart::on(&placed.name, placed.away_from_its_corner(part))
         });
 
         let mut first = as_seen.next()?;

@@ -10,7 +10,7 @@ use std::{
 
 use rustix::fs::{MemfdFlags, SealFlags, fcntl_add_seals, memfd_create};
 use vde_core::{Key, Point, Rect, Size};
-use vde_input::{Change, Drives, Input, Keys, Lights, Modifiers};
+use vde_input::{Change, Drives, Gesture, Input, Keys, Lights, Modifiers};
 use vde_wm::{Placement, Window, WindowId};
 use wayland_protocols::{
     wp::{
@@ -373,13 +373,23 @@ impl Shell {
             return;
         }
 
-        if !matches!(input, Input::Key { .. } | Input::Touch(_) | Input::Pad(_)) {
+        if !matches!(
+            input,
+            Input::Key { .. }
+                | Input::Touch(_)
+                | Input::Pad(_)
+                | Input::Gesture(Gesture::HoldBegins { .. } | Gesture::HoldEnds { .. })
+        ) {
             self.show_the_pointer();
         }
 
         if !matches!(
             input,
-            Input::Key { .. } | Input::Touch(_) | Input::Pen(_) | Input::Pad(_)
+            Input::Key { .. }
+                | Input::Touch(_)
+                | Input::Pen(_)
+                | Input::Pad(_)
+                | Input::Gesture(Gesture::HoldBegins { .. } | Gesture::HoldEnds { .. })
         ) {
             self.take_the_pointer_from_the_pen();
         }

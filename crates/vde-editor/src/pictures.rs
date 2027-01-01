@@ -31,6 +31,11 @@ const PROGRAM: &str = "fn greeting(name: &str) -> String {\n    \
                        let arabic = \"أهلاً وسهلاً\";\n    \
                        let hebrew = \"שלום\"; // and 👨‍👩‍👧 waves ✌🏽\n    \
                        format!(\"{arabic}, {name}! {hebrew}\")\n}\n";
+const NOTES: &str = "# The ferry, العبارة الأخيرة تغادر في السادسة\n\n\
+                     العبارة الأخيرة تغادر في السادسة\n\n\
+                     ## שלום וברוכים הבאים to the lake\n\n\
+                     שלום וברוכים הבאים to the lake\n\n\
+                     ### Plain letters beside them\n";
 
 struct Look {
     name: &'static str,
@@ -39,7 +44,7 @@ struct Look {
     language: Language,
 }
 
-fn opened(path: &Path) -> Editor {
+pub fn opened(path: &Path) -> Editor {
     let mut editor = Editor::opening(Vec::new());
     let mut desk = vde_toolkit::Desk::default();
 
@@ -69,11 +74,15 @@ fn chosen(text: &str, from: &str, to: &str) -> Action {
 fn drawn(look: &Look) {
     let folder = std::env::temp_dir().join(format!("vde-editor-pictures-{}", look.name));
     let (letter, program) = (folder.join("letter.txt"), folder.join("greeting.rs"));
+    let (notes, long) = (folder.join("notes.md"), folder.join("long.json"));
+    let data = "{\"name\": \"العبارة الأخيرة\", \"by\": \"👨‍👩‍👧\", \"at\": 7}, ".repeat(400);
 
     fs::create_dir_all(INTO).unwrap();
     fs::create_dir_all(&folder).unwrap();
     fs::write(&letter, LETTER).unwrap();
     fs::write(&program, PROGRAM).unwrap();
+    fs::write(&notes, NOTES).unwrap();
+    fs::write(&long, &data).unwrap();
     vde_words::settle(Some(look.language));
 
     let renderer = Renderer::open_to_draw().unwrap();
@@ -125,6 +134,23 @@ fn drawn(look: &Look) {
         vec![
             Message::Wrap(false),
             Message::Edit(tab, chosen(LETTER, "العبارة الأخيرة", "الأخيرة")),
+        ]
+    });
+    took("6-headings", &notes, &|_| vec![Message::Numbers(true)]);
+    took("7-long", &long, &|editor| {
+        let tab = editor.focused();
+        let middle = data.floor_char_boundary(data.len() * 3 / 4);
+        let head = middle + data[middle..].find("at").unwrap();
+
+        vec![
+            Message::Wrap(false),
+            Message::Edit(
+                tab,
+                Action::Select {
+                    selection: Selection::at(head),
+                    follows: true,
+                },
+            ),
         ]
     });
     took("5-zoomed", &letter, &|_| vec![Message::Zoom(8)]);

@@ -6,7 +6,7 @@ use crate::{
     specials::{Regexes, special},
 };
 
-#[derive(Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Line {
     pub after_value: bool,
     pub continues: bool,
@@ -17,9 +17,9 @@ pub(crate) struct Line {
 }
 
 pub(crate) fn scan(rules: &Rules, cursor: &mut Cursor<'_>, frames: &mut Vec<Frame>, base: usize) {
-    let mut line = Line::default();
+    let mut line = std::mem::take(&mut cursor.carried.line);
 
-    while !cursor.is_done() {
+    while !cursor.is_far_enough() {
         match frames.get(base..).and_then(<[Frame]>::last) {
             Some(Frame::Comment { .. }) => comment(rules, cursor, frames),
 
@@ -60,7 +60,15 @@ pub(crate) fn scan(rules: &Rules, cursor: &mut Cursor<'_>, frames: &mut Vec<Fram
         }
     }
 
-    ends(rules, frames, base, line);
+    if cursor.is_at_the_end_of_the_line() {
+        ends(rules, frames, base, line);
+    } else {
+        cursor.carried.line = Line {
+            regexes: None,
+            string_from: None,
+            ..line
+        };
+    }
 }
 
 fn ends(rules: &Rules, frames: &mut Vec<Frame>, base: usize, line: Line) {
@@ -126,7 +134,7 @@ pub(crate) fn until(cursor: &mut Cursor<'_>, frames: &mut Vec<Frame>) {
             cursor.paint_next(length, kind);
         }
 
-        None => cursor.paint_rest(kind),
+        None => cursor.paint_onward(kind),
     }
 }
 
@@ -161,7 +169,7 @@ pub(crate) fn closed_by_a_line(cursor: &mut Cursor<'_>, frames: &mut Vec<Frame>)
     }
 
     if !has_holes {
-        cursor.paint_rest(kind);
+        cursor.paint_onward(kind);
         return;
     }
 

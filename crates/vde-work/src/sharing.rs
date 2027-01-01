@@ -3,7 +3,7 @@ use std::io;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    asking::{Asked, answered_by},
+    asking::{Asked, answered_with},
     said::{heard, told},
 };
 
@@ -47,13 +47,27 @@ impl Sharing {
     pub const TOUCH: u32 = 4;
 
     pub fn put(&self, asked: &Asked) -> io::Result<Option<Shared>> {
+        self.put_to_one_who_has(None, asked)
+    }
+
+    pub fn put_to_one_who_has(
+        &self,
+        handed_over: Option<(&str, &str)>,
+        asked: &Asked,
+    ) -> io::Result<Option<Shared>> {
         const CONSENT: &str = "vde-consent";
 
         let mut told = Vec::new();
 
         self.told(&mut told)?;
 
-        let answer = answered_by(CONSENT, [Self::ASKED_BY.to_owned()], &told, asked)?;
+        let answer = answered_with(
+            CONSENT,
+            [Self::ASKED_BY.to_owned()],
+            handed_over,
+            &told,
+            asked,
+        )?;
 
         Ok(answer.and_then(|answer| Shared::heard(answer.as_slice()).ok()))
     }

@@ -160,7 +160,7 @@ impl Faces {
     }
 }
 
-fn is_of(face: &FaceInfo, family: &str) -> bool {
+pub(crate) fn is_of(face: &FaceInfo, family: &str) -> bool {
     face.families.iter().any(|(name, _)| name == family)
 }
 

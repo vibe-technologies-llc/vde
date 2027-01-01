@@ -35,6 +35,7 @@ use vde_config::{
 use vde_connections::{bluetooth, network, sound};
 use vde_core::{Chord, Key, Modifiers, Picture, Size};
 use vde_dates::Place;
+use vde_input::PluggedIn;
 use vde_programs::{Dress, SoundTheme, own_icons};
 use vde_status::{Battery, Fprint, Leaving, Light, PowerProfiles, Profiles, has_a_lid};
 use vde_theme::{Accent, Appearance, Theme};
@@ -66,7 +67,7 @@ use crate::{
         panel::{self, Remembered},
         people::{self, People},
         permitting::{self, Permitting},
-        picker,
+        picker, pointing,
         region::{self, Regions, Written},
         screens::{Known, Screens},
         security_keys, sheet_of,
@@ -114,6 +115,7 @@ pub struct SettingsApp {
     about: About,
     notifiers: Notifiers,
     remembered: Vec<Remembered>,
+    plugged_in: Vec<PluggedIn>,
     connections: Connections,
     networks: Networks,
     quality: Quality,
@@ -196,6 +198,7 @@ pub enum Message {
     CopyAbout,
     Notifiers(Notifiers),
     Remembered(Vec<Remembered>),
+    PluggedIn(Vec<PluggedIn>),
     PowerProfiles(Option<PowerProfiles>),
     ChooseProfile(String),
     ChooseAColourProfile(String),
@@ -873,6 +876,7 @@ impl App for SettingsApp {
         Self::follow_the_administrator(desk);
         Self::follow_the_notifiers(desk);
         panel::follow_the_icons(desk.post());
+        pointing::follow_what_is_plugged_in(desk.post());
         Self::look_for_what_is_here(desk);
 
         self.has_a_battery = Battery::is_here();
@@ -1271,6 +1275,7 @@ impl App for SettingsApp {
 
             Message::Notifiers(notifiers) => self.notifiers = notifiers,
             Message::Remembered(remembered) => self.remembered = remembered,
+            Message::PluggedIn(plugged_in) => self.plugged_in = plugged_in,
 
             Message::PowerProfiles(profiles) => self.power_profiles = profiles,
 

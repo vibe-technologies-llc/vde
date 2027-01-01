@@ -34,7 +34,9 @@ mod overview;
 mod pacing;
 mod panels;
 mod parts;
+mod passes;
 mod pointers;
+mod pointings;
 mod powers;
 mod reader;
 mod remote;
@@ -207,6 +209,8 @@ struct Heard {
     from_elsewhere: Vec<elsewhere::Told>,
     told_elsewhere: Vec<u32>,
     leaves: Vec<leaves::Told>,
+    keys_of_passes: Vec<String>,
+    pointed_in: Vec<pointings::PointedIn>,
     is_given_all_keys: Option<bool>,
     asked_on: String,
     asked_over: String,

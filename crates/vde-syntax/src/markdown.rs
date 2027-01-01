@@ -30,13 +30,13 @@ pub(crate) fn scan(cursor: &mut Cursor<'_>, frames: &mut Vec<Frame>, base: usize
 
     let is_within_a_comment = frames.len() > base;
 
-    if !is_within_a_comment && block(cursor, frames) {
+    if !is_within_a_comment && !cursor.is_resumed() && block(cursor, frames) {
         return;
     }
 
     let mut searched = Searched::default();
 
-    while !cursor.is_done() {
+    while !cursor.is_far_enough() {
         if frames.len() > base {
             code::until(cursor, frames);
         } else {
@@ -52,7 +52,8 @@ fn fenced(
     (mark, length): (u8, usize),
 ) {
     let written = cursor.rest().trim();
-    let closes = written.len() >= length && written.bytes().all(|byte| byte == mark);
+    let closes =
+        !cursor.is_resumed() && written.len() >= length && written.bytes().all(|byte| byte == mark);
 
     if closes {
         frames.truncate(base);

@@ -117,6 +117,15 @@ pub trait Ruler: fmt::Debug + Send + Sync {
     ) -> Option<Arc<[LetterSpan]>> {
         None
     }
+
+    fn bold_spans_in_columns(
+        &self,
+        _text: &str,
+        _font: RowFont,
+        _columns: Columns,
+    ) -> Option<Arc<[LetterSpan]>> {
+        None
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

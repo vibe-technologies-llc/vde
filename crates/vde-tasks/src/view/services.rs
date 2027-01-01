@@ -10,28 +10,20 @@ use crate::{
     app::{Message, Tasks},
     naming::at_the_microsecond,
     parts::{View, button, card, entry, fill, fixed, icon, more, small, text, title, wrapping},
-    services::{Order, Service, Standing, Whose},
+    services::{Anothers, Order, Service, Shown, Standing, Whose, named_by_its_unit},
     words,
 };
 
 pub fn view(app: &Tasks) -> View {
-    const ROOM_FOR_WHAT_THEY_ARE: f32 = 520.0;
-
-    let services = app.services_of(app.whose);
-    let (about, is_missing) = match app.whose {
+    let Shown::Of(whose) = app.shown_services else {
+        return of_others(app);
+    };
+    let services = app.services_of(whose);
+    let (about, is_missing) = match whose {
         Whose::Yours => (words::services_about(), app.has_no_services),
         Whose::TheSystems => (words::system_services_about(), app.has_no_system_services),
     };
-    let name = if has_room(app, ROOM_FOR_WHAT_THEY_ARE) {
-        Element::row(vec![fill("title", title(words::services())), whose(app)])
-    } else {
-        Element::close(vec![
-            title(words::services()),
-            Element::row(vec![whose(app), Element::Spread]),
-        ])
-    };
-
-    let mut all = vec![Element::close(vec![name, wrapping(about, Tone::Faint)])];
+    let mut all = vec![head(app, about)];
 
     all.extend(
         services
@@ -46,7 +38,7 @@ pub fn view(app: &Tasks) -> View {
 
     if !services.is_empty() {
         all.push(card(
-            format!("services-card:{:?}", app.whose),
+            format!("services-card:{whose:?}"),
             services.iter().map(|service| row(app, service)).collect(),
         ));
     }
@@ -54,26 +46,142 @@ pub fn view(app: &Tasks) -> View {
     Element::column(all)
 }
 
-fn whose(app: &Tasks) -> View {
-    const ALL: [Whose; 2] = [Whose::Yours, Whose::TheSystems];
+fn head(app: &Tasks, about: &str) -> View {
+    const ROOM_FOR_WHAT_THEY_ARE: f32 = 520.0;
 
-    let choices = ALL
-        .map(|whose| Choice {
-            text: match whose {
-                Whose::Yours => words::your_services(),
-                Whose::TheSystems => words::system_services(),
+    let name = if has_room(app, ROOM_FOR_WHAT_THEY_ARE) {
+        Element::row(vec![fill("title", title(words::services())), whose(app)])
+    } else {
+        Element::close(vec![
+            title(words::services()),
+            Element::row(vec![whose(app), Element::Spread]),
+        ])
+    };
+
+    Element::close(vec![name, wrapping(about, Tone::Faint)])
+}
+
+fn whose(app: &Tasks) -> View {
+    const OF_ONE: f32 = 90.0;
+
+    let mut all = vec![Shown::Of(Whose::Yours), Shown::Of(Whose::TheSystems)];
+    let has_others = app.shown_services == Shown::OfOthers || !app.services_of_others().is_empty();
+
+    all.extend(has_others.then_some(Shown::OfOthers));
+
+    let chosen = all.iter().position(|shown| *shown == app.shown_services);
+    let wide = app.grown_by_the_text(OF_ONE * all.len() as f32);
+    let choices = all
+        .into_iter()
+        .map(|shown| Choice {
+            text: match shown {
+                Shown::Of(Whose::Yours) => words::your_services(),
+                Shown::Of(Whose::TheSystems) => words::system_services(),
+                Shown::OfOthers => words::services_of_others(),
             }
             .to_owned(),
             tone: Tone::Plain,
-            means: Message::ShowsTheServices(whose),
+            means: Message::ShowsTheServices(shown),
         })
-        .into();
+        .collect();
 
+    fixed("whose", wide, Element::Segmented(choices, chosen))
+}
+
+fn of_others(app: &Tasks) -> View {
+    let all = app.services_of_others();
+    let mut shown = vec![head(app, words::services_of_others_about())];
+
+    shown.push(if all.is_empty() {
+        wrapping(words::no_services_of_others(), Tone::Faint)
+    } else {
+        card(
+            "services-card:others",
+            all.iter()
+                .map(|service| row_of_others(app, service))
+                .collect(),
+        )
+    });
+    Element::column(shown)
+}
+
+fn row_of_others(app: &Tasks, service: &Anothers) -> View {
+    let Anothers {
+        person,
+        unit,
+        is_running,
+        memory,
+    } = service;
+    let key = format!("{person}:{unit}");
+    let name = named_by_its_unit(unit);
+
+    let order = |order| Message::OrdersAnothers(*person, unit.clone(), order);
+    let tone = if *is_running {
+        Tone::Plain
+    } else {
+        Tone::Faint
+    };
+
+    let mut all = vec![
+        icon(Icon::Settings, 18.0, tone),
+        fill(
+            format!("service-told:{key}"),
+            Element::Several(
+                Way::Flush,
+                vec![
+                    text(name, Size::Plain, Tone::Plain, false),
+                    small(app.seen.called(*person), Tone::Faint),
+                ],
+            ),
+        ),
+    ];
+
+    if *memory > 0 {
+        all.push(small(sized(*memory), Tone::Faint));
+    }
+
+    if service.can_be_turned() {
+        all.push(icon(Icon::Lock, 14.0, Tone::Faint));
+        all.push(switch(
+            &key,
+            *is_running,
+            order(if *is_running {
+                Order::Stop
+            } else {
+                Order::Start
+            }),
+        ));
+
+        if *is_running {
+            let restarts = entry(Icon::Lock, words::restart(), order(Order::Restart));
+
+            all.push(more(words::more(), vec![vec![restarts]]));
+        }
+    }
+
+    one_row(&key, all)
+}
+
+fn switch(key: &str, is_on: bool, turned: Message) -> View {
     fixed(
-        "whose",
-        app.grown_by_the_text(180.0),
-        Element::Segmented(choices, ALL.iter().position(|whose| *whose == app.whose)),
+        format!("service-switch:{key}"),
+        48.0,
+        Element::Setting {
+            name: String::new(),
+            about: String::new(),
+            control: Setting::Switch { is_on, turned },
+            before: None,
+        },
     )
+}
+
+fn one_row(key: &str, all: Vec<View>) -> View {
+    Area {
+        around: (14.0, 4.0),
+        least: 48.0,
+        ..Area::of(format!("service:{key}"), Element::row(all))
+    }
+    .into()
 }
 
 fn has_failed(app: &Tasks, service: &Service) -> View {
@@ -131,7 +239,10 @@ fn row(app: &Tasks, service: &Service) -> View {
         .seen
         .processes()
         .filter(|process| match &*process.belongs {
-            Belongs::Service(unit) => !is_the_systems && *unit == service.unit,
+            Belongs::Service(unit) => {
+                !is_the_systems && *unit == service.unit && !app.is_of_another(process)
+            }
+
             Belongs::System(unit) => is_the_systems && *unit == service.unit,
             _ => false,
         })
@@ -197,31 +308,17 @@ fn row(app: &Tasks, service: &Service) -> View {
             all.push(icon(Icon::Lock, 14.0, Tone::Faint));
         }
 
-        all.push(fixed(
-            format!("service-switch:{}", service.unit),
-            48.0,
-            Element::Setting {
-                name: String::new(),
-                about: String::new(),
-                control: Setting::Switch {
-                    is_on: is_running,
-                    turned: order(if is_running {
-                        Order::Stop
-                    } else {
-                        Order::Start
-                    }),
-                },
-                before: None,
-            },
+        all.push(switch(
+            &service.unit,
+            is_running,
+            order(if is_running {
+                Order::Stop
+            } else {
+                Order::Start
+            }),
         ));
     }
 
     all.push(more(words::more(), vec![acts]));
-
-    Area {
-        around: (14.0, 4.0),
-        least: 48.0,
-        ..Area::of(format!("service:{}", service.unit), Element::row(all))
-    }
-    .into()
+    one_row(&service.unit, all)
 }

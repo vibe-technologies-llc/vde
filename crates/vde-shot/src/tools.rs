@@ -251,6 +251,13 @@ pub fn remember(brush: Brush, recent: Vec<Marking>) {
     });
 }
 
+pub fn remember_the_pointer(is_shown: bool) {
+    if let Err(error) = Settings::change(|settings| settings.pictures.shows_the_pointer = is_shown)
+    {
+        eprintln!("vde-shot: whether the pointer is shown is not remembered: {error}");
+    }
+}
+
 pub fn remember_the_part(screens: &Screens, area: Rect) {
     let is_whole = area == screens.everything()
         || (0..screens.count()).any(|screen| area == screens.area(screen));

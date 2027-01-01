@@ -741,6 +741,7 @@ impl<A: App> Face<A> {
                         copied: self.copied.map(|(who, _)| who),
                         fields: &self.fields,
                         editors: &self.editors,
+                        rows: &self.rows,
                         regions: &self.regions,
                         canvases: &self.canvases,
                         band: None,

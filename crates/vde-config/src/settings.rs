@@ -28,6 +28,7 @@ use crate::{
     rules::Rule,
     screens::Screen,
     sound::Sound,
+    tablets::{DrawingTablet, Touchscreen},
     understood::{Skipped, understood},
 };
 
@@ -654,6 +655,8 @@ pub struct Settings {
     pub icons: Icons,
     pub pointer: Pointer,
     pub touchpad: Touchpad,
+    pub tablets: BTreeMap<String, DrawingTablet>,
+    pub touchscreens: BTreeMap<String, Touchscreen>,
     pub windows: Windows,
     pub side_by_side: SideBySide,
     pub rules: Vec<Rule>,
@@ -1368,6 +1371,8 @@ impl Default for Settings {
             icons: Icons::default(),
             pointer: Pointer::default(),
             touchpad: Touchpad::default(),
+            tablets: BTreeMap::new(),
+            touchscreens: BTreeMap::new(),
             windows: Windows::default(),
             side_by_side: SideBySide::default(),
             rules: Vec::new(),

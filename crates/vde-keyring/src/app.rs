@@ -18,7 +18,8 @@ use vde_toolkit::{
     widgets::{Entry, Icon, Measure, Rect},
 };
 use vde_vault::{
-    Bytes, Change, Listed, PASSING, Place, Recipe, Request, RingChange, Rule, Stands, USUAL,
+    Bytes, Change, Listed, PASSING, Place, Recipe, Request, RingChange, Rule, Stands, Trouble,
+    USUAL,
 };
 use vde_wallets::{Desktop, Wallet};
 use vde_work::{Asked, Choosing, Wanted};
@@ -26,7 +27,7 @@ use vde_work::{Asked, Choosing, Wanted};
 use crate::{
     error::{NotBroughtBack, NotBroughtOver, Refusal},
     keeper::{Answer, Courier, Door, Errand, Hands, InTheWallet, Purpose},
-    looking::{Face, Faces, Looker},
+    looking::{Face, Faces, Looker, place_of, program_at},
     model::{self, NOBODY},
     times::Times,
     words,
@@ -43,6 +44,7 @@ pub const RING_NAME: &str = "ring-name";
 pub const NEW_RING: &str = "new-ring";
 pub const COPY_PASSWORD: &str = "copy-password";
 pub const COPY_PASSWORD_AGAIN: &str = "copy-password-again";
+pub const LOGIN_PASSWORD: &str = "login-password";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Stage {
@@ -52,7 +54,7 @@ pub enum Stage {
     Locked {
         has_a_former_password: bool,
     },
-    WillNotOpen,
+    WillNotOpen(Trouble),
     Open,
 }
 
@@ -111,8 +113,16 @@ pub enum Asks {
     BringBack {
         from: PathBuf,
         password: Secret,
+        login: Option<Secret>,
         problem: Option<NotBroughtBack>,
         is_working: bool,
+    },
+    ForgetTheOwn {
+        program: String,
+    },
+    MoveTheProgram {
+        program: String,
+        to: String,
     },
     BringOver {
         wallet: Wallet,
@@ -178,7 +188,14 @@ pub enum Message {
     SavesTheCopy,
     AsksToBringBack,
     TypedTheCopyPassword(Secret),
+    TypedTheLoginPassword(Secret),
     BringsTheCopyBack,
+    AsksToForgetTheOwn(String),
+    ForgetsTheOwn,
+    OffersNewPlaces(String),
+    ChoosesAProgram(String),
+    AsksToMoveTheProgram { program: String, to: String },
+    MovesTheProgram,
     AsksToBringOver(Desktop),
     ChoosesTheWallet(Wallet),
     TypedTheWalletPassword(Secret),
@@ -308,6 +325,7 @@ impl Keyring {
         model::everything(&self.listed, &self.gone).next().is_none()
             && self.listed.lately.is_empty()
             && self.listed.rules.is_empty()
+            && self.listed.own.is_empty()
             && self.removal.is_none()
             && self
                 .listed
@@ -414,40 +432,50 @@ impl Keyring {
 
         for errand in std::mem::take(&mut self.errands) {
             match errand {
-                Errand::ChoosesWhereToSave(password) => self.chooses(Some(password)),
-                Errand::ChoosesACopy => self.chooses(None),
+                Errand::ChoosesWhereToSave(_)
+                | Errand::ChoosesACopy
+                | Errand::ChoosesAProgram(_) => self.chooses(errand),
+
                 errand => courier.sends(errand),
             }
         }
     }
 
-    fn chooses(&self, to_save_with: Option<Secret>) {
+    fn chooses(&self, errand: Errand) {
         let Some(post) = self.post.clone() else {
             return;
         };
 
         thread::spawn(move || {
             let parent = post.name_of_the_window();
-            let choosing = if to_save_with.is_some() {
-                Choosing {
-                    title: words::choose_where_to_save().to_owned(),
-                    wanted: Wanted::ANewFile {
+            let (title, wanted) = match &errand {
+                Errand::ChoosesWhereToSave(_) => (
+                    words::choose_where_to_save(),
+                    Wanted::ANewFile {
                         name: words::copy_file_name().to_owned(),
                     },
-                    parent,
-                    ..Choosing::default()
-                }
-            } else {
-                Choosing {
-                    title: words::choose_the_copy().to_owned(),
-                    parent,
-                    ..Choosing::default()
-                }
+                ),
+
+                Errand::ChoosesAProgram(_) => (words::choose_the_app(), Choosing::default().wanted),
+                _ => (words::choose_the_copy(), Choosing::default().wanted),
+            };
+
+            let choosing = Choosing {
+                title: title.to_owned(),
+                wanted,
+                parent,
+                ..Choosing::default()
             };
             let answer = match chosen(&choosing) {
-                Ok(Some(path)) => match to_save_with {
-                    Some(password) => Answer::ChoseWhere(path, password),
-                    None => Answer::ChoseACopy(path),
+                Ok(Some(path)) => match errand {
+                    Errand::ChoosesWhereToSave(password) => Answer::ChoseWhere(path, password),
+
+                    Errand::ChoosesAProgram(program) => Answer::ChoseAProgram {
+                        to: program_at(&path),
+                        program,
+                    },
+
+                    _ => Answer::ChoseACopy(path),
                 },
                 Ok(None) => return,
                 Err(error) => Answer::NoChooser {
@@ -487,6 +515,7 @@ impl Keyring {
         let programs: Vec<String> = model::programs(&self.listed, &self.gone)
             .into_iter()
             .map(|program| program.id)
+            .chain(self.listed.own.iter().cloned())
             .filter(|program| {
                 !NOBODY.contains(&program.as_str())
                     && !self.faces.knows(program)
@@ -755,7 +784,11 @@ impl Keyring {
             self.unlocking = Unlocking::Awaited;
         }
 
-        if self.stage != Stage::WillNotOpen {
+        if let Some(trouble) = stands.trouble {
+            self.password.clear();
+            self.unlocking = Unlocking::Awaited;
+            self.stage = Stage::WillNotOpen(trouble);
+        } else if !matches!(self.stage, Stage::WillNotOpen(_)) {
             self.stage = Stage::Locked {
                 has_a_former_password: stands.wants_the_former_password,
             };
@@ -866,7 +899,7 @@ impl Keyring {
             Answer::WillNotOpen => {
                 self.password.clear();
                 self.unlocking = Unlocking::Awaited;
-                self.stage = Stage::WillNotOpen;
+                self.stage = Stage::WillNotOpen(Trouble::IsDamaged);
             }
 
             Answer::Revealed(place, purpose, value) => {
@@ -916,10 +949,16 @@ impl Keyring {
                 self.asking = Some(Asks::BringBack {
                     from,
                     password: Secret::default(),
+                    login: matches!(self.stage, Stage::WillNotOpen(_)).then(Secret::default),
                     problem: None,
                     is_working: false,
                 });
             }
+
+            Answer::ChoseAProgram { program, to } => match to {
+                Some(to) => self.asks_to_move(program, to),
+                None => desk.say(words::not_an_app()),
+            },
 
             Answer::NoChooser { why } => desk.say(words::no_file_chooser(why)),
 
@@ -937,7 +976,7 @@ impl Keyring {
             Ok(many) => {
                 self.asking = None;
 
-                if self.stage == Stage::WillNotOpen {
+                if matches!(self.stage, Stage::WillNotOpen(_)) {
                     self.stage = Stage::Reaching;
                 }
 
@@ -956,6 +995,12 @@ impl Keyring {
 
                 _ => desk.say(words::not_brought_back(why)),
             },
+        }
+    }
+
+    fn asks_to_move(&mut self, program: String, to: String) {
+        if self.stage == Stage::Open && program != to {
+            self.asking = Some(Asks::MoveTheProgram { program, to });
         }
     }
 
@@ -1193,6 +1238,33 @@ impl Keyring {
                     )
                 })
                 .collect(),
+        ]
+    }
+
+    pub fn places_menu(&self, program: &str) -> Vec<Vec<Entry<Message>>> {
+        let others = model::programs(&self.listed, &self.gone)
+            .into_iter()
+            .filter(|other| other.id != program && !NOBODY.contains(&other.id.as_str()))
+            .map(|other| Entry {
+                about: place_of(&other.id),
+                ..entry(
+                    Icon::Window,
+                    self.faces.called(&other.id),
+                    Message::AsksToMoveTheProgram {
+                        program: program.to_owned(),
+                        to: other.id,
+                    },
+                )
+            })
+            .collect();
+
+        vec![
+            others,
+            vec![entry(
+                Icon::Folder,
+                words::choose_another_file(),
+                Message::ChoosesAProgram(program.to_owned()),
+            )],
         ]
     }
 
@@ -1640,20 +1712,67 @@ impl Keyring {
                 }
             }
 
+            Message::TypedTheLoginPassword(typed) => {
+                if let Some(Asks::BringBack {
+                    login: Some(login),
+                    problem,
+                    ..
+                }) = &mut self.asking
+                {
+                    *login = typed;
+                    *problem = None;
+                }
+            }
+
             Message::BringsTheCopyBack => {
                 if let Some(Asks::BringBack {
                     from,
                     password,
+                    login,
                     is_working,
                     ..
                 }) = &mut self.asking
                     && !password.is_empty()
+                    && login.as_ref().is_none_or(|login| !login.is_empty())
                     && !*is_working
                 {
                     let (from, password) = (from.clone(), password.clone());
+                    let login = login.clone().zip(self.recipe);
 
                     *is_working = true;
-                    self.sends(Errand::BringsBack { from, password });
+                    self.sends(match login {
+                        Some((login, recipe)) => Errand::BeginsWithACopy {
+                            from,
+                            password,
+                            recipe,
+                            login,
+                        },
+                        None => Errand::BringsBack { from, password },
+                    });
+                }
+            }
+
+            Message::AsksToForgetTheOwn(program) => {
+                self.asking = Some(Asks::ForgetTheOwn { program });
+            }
+
+            Message::ForgetsTheOwn => {
+                if let Some(Asks::ForgetTheOwn { program }) = self.asking.take() {
+                    self.listed.own.retain(|known| *known != program);
+                    self.sends(Errand::Tells(vec![Request::ForgetsTheOwn { program }]));
+                }
+            }
+
+            Message::OffersNewPlaces(program) => desk.offer(self.places_menu(&program)),
+
+            Message::ChoosesAProgram(program) => self.sends(Errand::ChoosesAProgram(program)),
+
+            Message::AsksToMoveTheProgram { program, to } => self.asks_to_move(program, to),
+
+            Message::MovesTheProgram => {
+                if let Some(Asks::MoveTheProgram { program, to }) = self.asking.take() {
+                    self.goes(Page::Program(to.clone()));
+                    self.sends(Errand::Tells(vec![Request::HasMoved { program, to }]));
                 }
             }
 

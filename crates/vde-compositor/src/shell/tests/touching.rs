@@ -1,3 +1,4 @@
+use vde_config::Touchscreen;
 use vde_core::{Rect, Turn};
 use vde_input::{Input, Touch};
 use wayland_client::{
@@ -267,4 +268,45 @@ fn a_finger_on_a_turned_screen_touches_what_is_seen_below_it() {
             "{turned:?} {at_y}"
         );
     }
+}
+
+#[test]
+fn a_touchscreen_belongs_to_the_screen_that_was_chosen_for_it_alone() {
+    let mut desk = Desk::new();
+
+    desk.shell
+        .show_on(vec![screen("DP-1", 1.0), screen("eDP-1", 1.0)]);
+    desk.shell.can_be_touched(true);
+    desk.shell.has_touchscreens(
+        &[(
+            "A panel".to_owned(),
+            Touchscreen {
+                screen: Some("DP-1".to_owned()),
+            },
+        )]
+        .into(),
+    );
+
+    let touched = |desk: &mut Desk, through: &str| {
+        desk.shell.is_touched_through(through);
+        desk.lands(0, (500, 400));
+        desk.lifts(0);
+
+        let at = desk.shell.seat.place().unwrap();
+
+        (at.0 as i32, at.1 as i32)
+    };
+
+    assert_eq!(touched(&mut desk, "Another"), (1500, 400));
+    assert_eq!(touched(&mut desk, "A panel"), (500, 400));
+    assert_eq!(
+        desk.shell
+            .screen_answering(Input::Touch(Touch::AllTold))
+            .unwrap(),
+        "DP-1"
+    );
+
+    desk.shell.show_on(vec![screen("eDP-1", 1.0)]);
+
+    assert_eq!(touched(&mut desk, "A panel"), (500, 400));
 }

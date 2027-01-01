@@ -1076,7 +1076,7 @@ impl Shell {
         self.focus();
     }
 
-    fn screen_named(&self, name: &str) -> Option<&Screen> {
+    pub(super) fn screen_named(&self, name: &str) -> Option<&Screen> {
         self.screens.iter().find(|screen| screen.shown.name == name)
     }
 

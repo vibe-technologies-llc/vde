@@ -1,3 +1,6 @@
+use std::collections::BTreeMap;
+
+use vde_config::DrawingTablet;
 use vde_core::Point;
 use vde_input::{Pad, PadShape, Pen, Tablet, TabletDevice, TabletId, Tool, ToolKind};
 use wayland_protocols::wp::tablet::zv2::server::{
@@ -18,7 +21,7 @@ use wayland_server::{
 
 use super::{
     Piece, Shell,
-    screens::Screen,
+    screens::{Screen, placed_within},
     seat::{LEFT, Look},
     surface::{Role, SurfaceId},
 };
@@ -37,6 +40,7 @@ enum Way {
 #[derive(Debug)]
 struct Plugged {
     about: Tablet,
+    wished: DrawingTablet,
     raws: Vec<(ZwpTabletSeatV2, ZwpTabletV2)>,
 }
 
@@ -59,7 +63,7 @@ struct Stylus {
 struct Bound {
     seat: ZwpTabletSeatV2,
     pad: ZwpTabletPadV2,
-    group: ZwpTabletPadGroupV2,
+    sides: Vec<ZwpTabletPadGroupV2>,
     rings: Vec<ZwpTabletPadRingV2>,
     strips: Vec<ZwpTabletPadStripV2>,
     dials: Vec<ZwpTabletPadDialV2>,
@@ -70,7 +74,7 @@ struct KnownPad {
     shape: PadShape,
     raws: Vec<Bound>,
     focus: Option<(SurfaceId, WlSurface, TabletId)>,
-    mode: u32,
+    modes: Vec<u32>,
 }
 
 #[derive(Debug, Default)]
@@ -81,6 +85,7 @@ pub struct Tablets {
     pads: Vec<KnownPad>,
     leader: Option<u32>,
     last_number: u32,
+    wished: BTreeMap<String, DrawingTablet>,
 }
 
 impl Stylus {
@@ -118,6 +123,13 @@ impl Plugged {
 }
 
 impl Tablets {
+    fn wished_of(&self, tablet: &Tablet) -> DrawingTablet {
+        self.wished
+            .get(&tablet.about.name)
+            .cloned()
+            .unwrap_or_default()
+    }
+
     fn stylus(&self, number: u32) -> Option<&Stylus> {
         self.styluses.iter().find(|stylus| stylus.number == number)
     }
@@ -157,6 +169,15 @@ impl Tablets {
 }
 
 impl Shell {
+    pub fn has_tablets(&mut self, wished: &BTreeMap<String, DrawingTablet>) {
+        self.tablets.wished.clone_from(wished);
+
+        for place in 0..self.tablets.plugged.len() {
+            self.tablets.plugged[place].wished =
+                self.tablets.wished_of(&self.tablets.plugged[place].about);
+        }
+    }
+
     pub fn a_tablet_comes(&mut self, device: TabletDevice) {
         self.a_tablet_goes(device.about().id);
 
@@ -165,6 +186,7 @@ impl Shell {
         match device {
             TabletDevice::Tablet(about) => {
                 self.tablets.plugged.push(Plugged {
+                    wished: self.tablets.wished_of(&about),
                     about,
                     raws: Vec::new(),
                 });
@@ -175,13 +197,13 @@ impl Shell {
             }
 
             TabletDevice::Pad(shape) => {
-                let mode = shape.mode;
+                let modes = shape.sides.iter().map(|side| side.mode).collect();
 
                 self.tablets.pads.push(KnownPad {
                     shape,
                     raws: Vec::new(),
                     focus: None,
-                    mode,
+                    modes,
                 });
 
                 for seat in &seats {
@@ -269,7 +291,7 @@ impl Shell {
             return;
         }
 
-        let at = self.pen_place(&plugged_tablet.about, [pen.across, pen.down]);
+        let at = self.pen_place(plugged_tablet, [pen.across, pen.down]);
         let number = number.unwrap_or_else(|| self.a_pen_is_new(pen));
         let Some(stylus) = self.tablets.stylus_mut(number) else {
             return;
@@ -317,7 +339,7 @@ impl Shell {
     }
 
     pub(super) fn screen_of_the_pen(&self, pen: Pen) -> Option<&Screen> {
-        let tablet = &self.tablets.plugged_tablet(pen.tablet)?.about;
+        let tablet = self.tablets.plugged_tablet(pen.tablet)?;
         let (x, y) = self.pen_place(tablet, [pen.across, pen.down]);
 
         let point = Point {
@@ -328,9 +350,27 @@ impl Shell {
         self.screens.iter().find(|screen| screen.area.holds(point))
     }
 
-    fn pen_place(&self, tablet: &Tablet, share: [f64; 2]) -> (f64, f64) {
-        if tablet.is_a_screen {
-            self.placed_on_the_screen(self.screen_of_the_tablet(tablet), share)
+    fn pen_place(&self, tablet: &Plugged, share: [f64; 2]) -> (f64, f64) {
+        let Plugged { about, wished, .. } = tablet;
+        let chosen = wished
+            .screen
+            .as_deref()
+            .and_then(|name| self.screen_named(name));
+
+        if about.is_a_screen {
+            let own = chosen.or_else(|| self.screen_of_the_tablet(about));
+
+            return self.placed_on_the_screen(own, share);
+        }
+
+        let area = chosen
+            .map(|screen| screen.area)
+            .or_else(|| self.whole_desk())
+            .unwrap_or_default();
+        let share = wished.part_used(about.millimetres, area.size).found(share);
+
+        if chosen.is_some() {
+            placed_within(area, share)
         } else {
             self.placed_on_the_desk(share)
         }
@@ -870,7 +910,10 @@ impl Shell {
 
         if bound.pad.id().same_client_as(&raw.id()) {
             bound.pad.enter(entry, tablet, raw);
-            bound.group.mode_switch(time, switch, known.mode);
+
+            for (side, mode) in bound.sides.iter().zip(&known.modes) {
+                side.mode_switch(time, switch, *mode);
+            }
         }
     }
 
@@ -889,12 +932,21 @@ impl Shell {
         else {
             return;
         };
-        let mode_now = match pad {
-            Pad::Button { mode, .. } => mode,
-            _ => known.mode,
-        };
+        let switched = match pad {
+            Pad::Button { number, mode, .. } => {
+                let side = known.shape.side_of_the_button(number);
+                let before = known
+                    .modes
+                    .get_mut(side)
+                    .map(|known| std::mem::replace(known, mode));
 
-        let has_switched = std::mem::replace(&mut known.mode, mode_now) != mode_now;
+                before
+                    .filter(|before| *before != mode)
+                    .map(|_| (side, mode))
+            }
+
+            _ => None,
+        };
         let Some((_, raw, _)) = &known.focus else {
             return;
         };
@@ -905,8 +957,10 @@ impl Shell {
                 continue;
             }
 
-            if has_switched {
-                bound.group.mode_switch(time, switch, mode_now);
+            if let Some((side, mode)) = switched
+                && let Some(side) = bound.sides.get(side)
+            {
+                side.mode_switch(time, switch, mode);
             }
 
             bound.tells(pad, time);
@@ -1018,50 +1072,64 @@ impl Shell {
 
         seat.pad_added(&pad);
 
-        let group = client
-            .create_resource::<ZwpTabletPadGroupV2, _, Self>(&self.handle, version, ())
-            .ok()?;
+        let mut bound = Bound {
+            seat: seat.clone(),
+            pad: pad.clone(),
+            sides: Vec::new(),
+            rings: Vec::new(),
+            strips: Vec::new(),
+            dials: Vec::new(),
+        };
 
-        pad.group(&group);
-        group.buttons((0..shape.buttons).flat_map(u32::to_ne_bytes).collect());
+        for (place, side) in shape.sides.iter().enumerate() {
+            let group = client
+                .create_resource::<ZwpTabletPadGroupV2, _, Self>(&self.handle, version, ())
+                .ok()?;
 
-        let rings = (0..shape.rings)
-            .map(|_| {
+            pad.group(&group);
+            group.buttons(
+                shape
+                    .on_the_side(place, shape.buttons)
+                    .flat_map(u32::to_ne_bytes)
+                    .collect(),
+            );
+
+            for _ in shape.on_the_side(place, shape.rings) {
                 let ring = client
                     .create_resource::<ZwpTabletPadRingV2, _, Self>(&self.handle, version, ())
                     .ok()?;
 
                 group.ring(&ring);
-                Some(ring)
-            })
-            .collect::<Option<Vec<_>>>()?;
-        let strips = (0..shape.strips)
-            .map(|_| {
+                bound.rings.push(ring);
+            }
+
+            for _ in shape.on_the_side(place, shape.strips) {
                 let strip = client
                     .create_resource::<ZwpTabletPadStripV2, _, Self>(&self.handle, version, ())
                     .ok()?;
 
                 group.strip(&strip);
-                Some(strip)
-            })
-            .collect::<Option<Vec<_>>>()?;
-        let dials = (0..shape.dials)
-            .filter(|_| version >= DIALS_SINCE)
-            .map(|_| {
+                bound.strips.push(strip);
+            }
+
+            let dials = shape.on_the_side(place, shape.dials);
+
+            for _ in dials.filter(|_| version >= DIALS_SINCE) {
                 let dial = client
                     .create_resource::<ZwpTabletPadDialV2, _, Self>(&self.handle, version, ())
                     .ok()?;
 
                 group.dial(&dial);
-                Some(dial)
-            })
-            .collect::<Option<Vec<_>>>()?;
+                bound.dials.push(dial);
+            }
 
-        if shape.modes > 1 {
-            group.modes(shape.modes);
+            if side.modes > 1 {
+                group.modes(side.modes);
+            }
+
+            group.done();
+            bound.sides.push(group);
         }
-
-        group.done();
 
         if let Some(path) = &shape.about.path {
             pad.path(path.display().to_string());
@@ -1072,15 +1140,7 @@ impl Shell {
         }
 
         pad.done();
-
-        Some(Bound {
-            seat: seat.clone(),
-            pad,
-            group,
-            rings,
-            strips,
-            dials,
-        })
+        Some(bound)
     }
 
     fn a_tablet_seat_is_asked_for(&mut self, seat: ZwpTabletSeatV2) {

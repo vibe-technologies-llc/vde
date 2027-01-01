@@ -163,6 +163,21 @@ impl Thing {
         Self::of(self.brush, What::Along(points), fonts)
     }
 
+    pub fn far_grip(&self) -> Option<Grip> {
+        match self.brush.tool {
+            Tool::Line | Tool::Arrow => Some(Grip::End(1)),
+
+            Tool::Box | Tool::Ellipse | Tool::Pixelate | Tool::Blur => Some(Grip::Sides(Sides {
+                left: false,
+                top: false,
+                right: true,
+                bottom: true,
+            })),
+
+            _ => None,
+        }
+    }
+
     fn corners(&self) -> Option<(At, At)> {
         let What::Along(points) = &self.what else {
             return None;

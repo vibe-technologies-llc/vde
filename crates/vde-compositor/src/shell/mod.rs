@@ -44,6 +44,7 @@ mod overview;
 mod pacing;
 mod panels;
 mod parts;
+mod passes;
 mod pointers;
 mod popup;
 mod presented;
@@ -103,7 +104,8 @@ use vde_protocol::{
     server::{
         vde_asking_v1::VdeAskingV1, vde_film_colours_v1::VdeFilmColoursV1,
         vde_film_frames_v1::VdeFilmFramesV1, vde_knobs_v1::VdeKnobsV1,
-        vde_lookout_v1::VdeLookoutV1, vde_shell_v1::VdeShellV1, vde_switching_v1::VdeSwitchingV1,
+        vde_lookout_v1::VdeLookoutV1, vde_passes_v1::VdePassesV1, vde_shell_v1::VdeShellV1,
+        vde_switching_v1::VdeSwitchingV1,
     },
     session_management::server::xdg_session_manager_v1::XdgSessionManagerV1,
     x11::server::vde_x11_v1::VdeX11V1,
@@ -231,6 +233,7 @@ use self::{
     offering::{Audience, Offering},
     overview::Overview,
     parts::{Depth, Layer, ShellPart},
+    passes::Passes,
     pointers::Pointers,
     popup::Popup,
     profiles::ProfileReader,
@@ -259,7 +262,7 @@ use self::{
 pub use self::{
     blurring::Behind,
     buffer::{Attached, Buffer, Fence, Lending},
-    capture::{Capture, Subject, View},
+    capture::{Capture, PointerLook, Subject, View},
     drawn::{Drawn, Gpu},
     filling::Stale,
     frames::{Bars, Frame, Order, Piece, Round},
@@ -391,6 +394,7 @@ pub struct Shell {
     elsewhere: Elsewhere,
     asking: Asking,
     leaves: Leaves,
+    passes: Passes,
     gates: Vec<Gate>,
     offering: Offering,
     pub is_left: bool,
@@ -553,6 +557,7 @@ impl Shell {
         offering.offer::<VdeAskingV1>(&handle, PARTS);
         offering.offer::<VdeFilmFramesV1>(&handle, PARTS);
         offering.offer::<VdeLookoutV1>(&handle, PARTS);
+        offering.offer::<VdePassesV1>(&handle, PARTS);
         offering.offer::<VdeFilmColoursV1>(&handle, PARTS);
         offering.offer::<VdeX11V1>(&handle, PARTS);
         offering.offer::<XwaylandShellV1>(&handle, PARTS);
@@ -600,6 +605,7 @@ impl Shell {
             elsewhere: Elsewhere::default(),
             asking: Asking::default(),
             leaves: Leaves::default(),
+            passes: Passes::default(),
             gates: Vec::new(),
             offering,
             is_left: false,

@@ -14,9 +14,9 @@ use unicode_segmentation::UnicodeSegmentation;
 use vde_core::{Columns, LetterSpan, Point, Rect, Size};
 
 use crate::{
-    faces::{Faces, Look},
+    faces::{Faces, Look, is_of},
     installed::Installed,
-    voice::{Family, Metrics, Voice},
+    voice::{Family, Metrics, REGULAR, Voice},
 };
 
 mod columns;
@@ -384,19 +384,25 @@ impl Fonts {
             .cache_key_flags(CacheKeyFlags::DISABLE_HINTING)
             .font_features(features);
         let weight = voice.weight.max(1);
-        let family = match &voice.family {
+        let family = Arc::clone(match &voice.family {
             Family::Named(name) if self.faces.has(name) => name,
             Family::Interface | Family::Named(_) => &self.chosen.interface,
             Family::Fixed => &self.chosen.fixed,
-        };
+        });
 
-        let Some(look) = self.faces.look(family, weight, &mut self.system) else {
+        let Some(look) = self.faces.look(&family, weight, &mut self.system) else {
             return Line::default();
         };
         let on_one_line = on_one_line(text);
 
         let line = self.laid_out([(&*on_one_line, look.dresses(plain.clone()))], voice.pixels);
-        let missing = missing_in(&line, &on_one_line);
+        let lighter = if weight > REGULAR {
+            self.lighter_in(&line, &family, weight)
+        } else {
+            Vec::new()
+        };
+
+        let missing = missing_in(&line, &on_one_line, lighter);
 
         if missing.is_empty() {
             return line;
@@ -438,6 +444,21 @@ impl Fonts {
                 .map(|(part, look)| (&on_one_line[part.clone()], look.dresses(plain.clone()))),
             voice.pixels,
         )
+    }
+
+    fn lighter_in(&self, line: &Line, family: &str, weight: u16) -> Vec<Range<usize>> {
+        let asked = line
+            .glyphs
+            .iter()
+            .filter(|glyph| {
+                self.system
+                    .db()
+                    .face(glyph.font_id)
+                    .is_some_and(|face| face.weight.0 < weight && !is_of(face, family))
+            })
+            .map(|glyph| glyph.start..glyph.end);
+
+        asked.collect()
     }
 
     fn laid_out<'text>(
@@ -554,7 +575,7 @@ fn on_one_line(text: &str) -> Cow<'_, str> {
         .collect()
 }
 
-fn missing_in(line: &Line, text: &str) -> Vec<Range<usize>> {
+fn missing_in(line: &Line, text: &str, lighter: Vec<Range<usize>>) -> Vec<Range<usize>> {
     const NO_GLYPH: u16 = 0;
     const AS_A_PICTURE: char = '\u{fe0f}';
 
@@ -570,6 +591,7 @@ fn missing_in(line: &Line, text: &str) -> Vec<Range<usize>> {
         .iter()
         .filter(|glyph| glyph.glyph_id == NO_GLYPH)
         .map(|glyph| glyph.start..glyph.end)
+        .chain(lighter)
         .filter(|letter| {
             text.get(letter.clone())
                 .is_some_and(|part| !part.is_empty())
@@ -621,6 +643,30 @@ mod tests {
             .count();
 
         assert_eq!(coloured, 1);
+    }
+
+    #[test]
+    fn a_bold_letter_of_another_font_is_bold_though_the_light_one_was_asked_for_before() {
+        let text = "\u{633}\u{644}\u{627}\u{645} \u{5d0}\u{5d1}";
+        let light = Voice::of(Family::Fixed, 40.0);
+        let bold = light.clone().bold_if(true);
+
+        let mut asked_before = Fonts::default();
+        let mut anew = Fonts::default();
+
+        asked_before.line(text, &light);
+
+        let weights = |fonts: &mut Fonts| -> Vec<(String, u16)> {
+            let line = fonts.line(text, &bold);
+
+            line.glyphs
+                .iter()
+                .filter_map(|glyph| fonts.system.db().face(glyph.font_id))
+                .map(|face| (face.post_script_name.clone(), face.weight.0))
+                .collect()
+        };
+
+        assert_eq!(weights(&mut asked_before), weights(&mut anew));
     }
 
     #[test]

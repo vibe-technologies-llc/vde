@@ -1,7 +1,7 @@
 use std::{collections::HashMap, io};
 
-use vde_wayland::Sight;
-use vde_work::{Asked, answered_by};
+use vde_wayland::{Pass, Sight};
+use vde_work::{Asked, answered_with};
 use zbus::Variant;
 
 use crate::files::{Options, Results, said};
@@ -80,7 +80,12 @@ impl Shot {
             .into_iter()
             .chain(on.into_iter().flatten())
             .chain(seen);
-        let said = answered_by("vde-shot", arguments, &[], asked)?;
+        let pass = Pass::for_everything()
+            .inspect_err(|error| eprintln!("vde-portal: nothing is let in to the screens: {error}"))
+            .ok();
+        let handed_over = pass.as_ref().map(Pass::handed_over);
+
+        let said = answered_with("vde-shot", arguments, handed_over, &[], asked)?;
 
         Ok(said.map(|said| String::from_utf8_lossy(&said).into_owned()))
     }

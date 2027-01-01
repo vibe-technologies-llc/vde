@@ -1,11 +1,14 @@
 use std::{collections::HashMap, ops::Range, sync::Arc};
 
-use vde_core::stands_in_columns;
 use vde_document::{Rope, Row, Rows};
+use vde_syntax::{Colouring, Language};
 use vde_widgets::{Measure, Rect, Ruler};
 
-pub use self::set::SetRow;
+use self::kept::{Kept, Setting};
+pub use self::{kept::KeptRows, set::SetRow};
 
+mod kept;
+mod long;
 mod set;
 
 const ASIDE: f32 = 14.0;
@@ -43,6 +46,8 @@ pub struct Board {
     pub is_code: bool,
     pub is_of_the_interface: bool,
     pub ruler: Option<Arc<dyn Ruler>>,
+    headings: Option<Colouring>,
+    kept: Arc<Kept>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -96,6 +101,8 @@ impl Board {
             is_code: false,
             is_of_the_interface: false,
             ruler: measure.ruler.clone(),
+            headings: None,
+            kept: Arc::default(),
         }
     }
 
@@ -124,6 +131,44 @@ impl Board {
     }
 
     #[must_use]
+    pub fn with_headings_of(self, colouring: Option<&Colouring>) -> Self {
+        Self {
+            headings: colouring
+                .filter(|colouring| colouring.language() == Language::Markdown)
+                .cloned(),
+            ..self
+        }
+    }
+
+    #[must_use]
+    pub fn keeping_in(self, rows: &KeptRows) -> Self {
+        let Some(ruler) = self.ruler.clone() else {
+            return self;
+        };
+        let setting = Setting {
+            ruler,
+            font: self.font(),
+            cell: self.cell,
+            wraps_at: self.wraps_at(),
+        };
+
+        Self {
+            kept: rows.of(setting),
+            ..self
+        }
+    }
+
+    fn wraps_at(&self) -> Option<f32> {
+        self.columns.map(|columns| {
+            if self.is_of_the_interface {
+                self.text.width / self.cell
+            } else {
+                columns as f32
+            }
+        })
+    }
+
+    #[must_use]
     pub fn pushed_down(self, by: f32) -> Self {
         Self {
             text: Rect {
@@ -142,15 +187,7 @@ impl Board {
             return rows;
         }
 
-        let wraps_at = self.columns.map(|columns| {
-            if self.is_of_the_interface {
-                self.text.width / self.cell
-            } else {
-                columns as f32
-            }
-        });
-
-        rows.measured_by(self, wraps_at)
+        rows.measured_by(self, self.wraps_at())
     }
 
     pub fn x_of(&self, rows: &Rows<'_>, row: Row, at: usize, leans_ahead: bool) -> f32 {
@@ -161,7 +198,10 @@ impl Board {
     }
 
     pub fn place_in(&self, rows: &Rows<'_>, row: Row, x: f32) -> (usize, bool) {
-        let Some(set) = self.set(rows.text, row, (row.start, "")) else {
+        let set = self
+            .piece_under(rows.text, row, x)
+            .or_else(|| self.set(rows.text, row, (row.start, "")));
+        let Some(set) = set else {
             let column = (x / self.cell).round().max(0.0);
 
             return (rows.at_column(row, column as usize), false);
@@ -215,16 +255,17 @@ impl Board {
             self.rows_shown(view, text)
                 .1
                 .into_iter()
-                .filter_map(|row| self.set(text, row, (row.start, "")))
-                .fold(counted, |widest, set| widest.max(set.right() + self.cell))
+                .filter_map(|row| {
+                    self.width_of_the_long(text, row)
+                        .or_else(|| self.set(text, row, (row.start, "")).map(|set| set.right()))
+                })
+                .fold(counted, |widest, right| widest.max(right + self.cell))
         };
 
         (widest - self.text.width).max(0.0)
     }
 
     fn is_plain_in_sight(&self, view: &Viewport, text: &Rope) -> bool {
-        const LOOKED_AT: usize = 64 * 1024;
-
         if self.is_of_the_interface {
             return false;
         }
@@ -232,9 +273,7 @@ impl Board {
         let top = view.top.min(text.len());
         let last = (text.line_of(top) + self.rows_in_sight() + 2).min(text.lines() - 1);
 
-        let end = text.line_end(last).max(top);
-
-        end - top <= LOOKED_AT && text.chunks(top..end).all(stands_in_columns)
+        text.stands_in_columns(top..text.line_end(last).max(top))
     }
 
     pub fn row_at(&self, view: &Viewport, text: &Rope, y: f32) -> (Row, f32) {
@@ -296,8 +335,14 @@ impl Board {
     }
 
     pub fn shown_of(&self, view: &Viewport, rows: &Rows<'_>, row: Row) -> Range<usize> {
-        if self.columns.is_some() || self.set(rows.text, row, (row.start, "")).is_some() {
+        if self.columns.is_some() {
             return row.start..row.end;
+        }
+
+        let sets = self.sets_in_sight(rows.text, row, (row.start, ""), view.across);
+
+        if let (Some(first), Some(last)) = (sets.first(), sets.last()) {
+            return first.row.start..last.row.end;
         }
 
         let first = (view.across / self.cell) as usize;

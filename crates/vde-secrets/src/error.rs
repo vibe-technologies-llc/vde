@@ -52,7 +52,11 @@ impl From<Refusal> for Refused {
                 zbus::fdo::Error::LimitsExceeded(said),
             ))),
 
-            Refusal::Unreadable | Refusal::Vault(_) => {
+            Refusal::Unreadable
+            | Refusal::CanBeRead
+            | Refusal::NotPutAside { .. }
+            | Refusal::NobodyByThatName { .. }
+            | Refusal::Vault(_) => {
                 Self::ZBus(zbus::Error::FDO(Box::new(zbus::fdo::Error::Failed(said))))
             }
         }

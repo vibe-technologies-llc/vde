@@ -472,7 +472,11 @@ impl Shell {
     }
 
     pub(super) fn screen_touched(&self) -> Option<&Screen> {
-        self.built_in_screen().or_else(|| self.screens.first())
+        self.touches
+            .wished_screen()
+            .and_then(|name| self.screen_named(name))
+            .or_else(|| self.built_in_screen())
+            .or_else(|| self.screens.first())
     }
 
     fn screen_typed_into(&self) -> Option<&Screen> {
@@ -566,7 +570,7 @@ fn the_only<T>(mut found: impl Iterator<Item = T>) -> Option<T> {
     first.filter(|_| found.next().is_none())
 }
 
-fn placed_within(area: Rect, [across, down]: [f64; 2]) -> (f64, f64) {
+pub(super) fn placed_within(area: Rect, [across, down]: [f64; 2]) -> (f64, f64) {
     let along = |from: i32, length: i32, share: f64| {
         (f64::from(from) + share * f64::from(length)).min(f64::from(from + length) - 1.0)
     };

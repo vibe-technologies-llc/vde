@@ -16,6 +16,7 @@ use vde_core::{DmaBuf, Pixels, Rect, Size};
 use vde_protocol::client::{
     vde_film_colour_v1::{self, Curve, Primaries, VdeFilmColourV1},
     vde_film_colours_v1::VdeFilmColoursV1,
+    vde_passes_v1::VdePassesV1,
 };
 use wayland_client::{
     Connection, Dispatch, Proxy, QueueHandle, WEnum,
@@ -55,6 +56,7 @@ use wayland_protocols::{
 use crate::{
     Error, Result,
     hearing::{Globals, Offers, Queue},
+    passes::enters_with_its_pass,
 };
 
 const NAMED_SINCE: u32 = 4;
@@ -523,7 +525,11 @@ fn connected() -> Result<Connection> {
 }
 
 fn known(connection: &Connection) -> Result<(Globals, Queue<Heard>)> {
-    Globals::offered(connection).map_err(|source| Error::NoRegistry { source })
+    let (globals, queue) =
+        Globals::offered(connection).map_err(|source| Error::NoRegistry { source })?;
+
+    enters_with_its_pass(&globals, &queue.handle());
+    Ok((globals, queue))
 }
 
 fn bound<I: Proxy + 'static>(globals: &Globals, handle: &QueueHandle<Heard>) -> Result<I>
@@ -849,6 +855,7 @@ impl Dispatch<ExtImageCopyCaptureFrameV1, ()> for Heard {
 
 delegate_noop!(Heard: ExtImageCaptureSourceV1);
 delegate_noop!(Heard: VdeFilmColoursV1);
+delegate_noop!(Heard: VdePassesV1);
 delegate_noop!(Heard: ExtOutputImageCaptureSourceManagerV1);
 delegate_noop!(Heard: ExtForeignToplevelImageCaptureSourceManagerV1);
 delegate_noop!(Heard: ExtImageCopyCaptureManagerV1);

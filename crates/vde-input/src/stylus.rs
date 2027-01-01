@@ -59,6 +59,13 @@ pub struct Pen {
     pub buttons: Buttons,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PenManner {
+    pub counts_from: f64,
+    pub bend: f64,
+    pub sends: [Option<u16>; 3],
+}
+
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Told {
     pub code: AbsoluteAxisCode,
@@ -87,10 +94,61 @@ pub(crate) struct Stylus {
     near: Option<Tool>,
     serial: u32,
     hardware_id: u32,
+    manner: PenManner,
+    touches: bool,
     is_down: bool,
     has_rotated: bool,
     turned: i32,
     buttons: Buttons,
+}
+
+impl PenManner {
+    pub const BUTTONS: [u16; 3] = [0x14b, 0x14c, 0x149];
+
+    fn counts(&self, share: f64, is_down: bool) -> bool {
+        const KEEPS_COUNTING: f64 = 0.8;
+
+        let needed = if is_down {
+            self.counts_from * KEEPS_COUNTING
+        } else {
+            self.counts_from
+        };
+
+        share >= needed
+    }
+
+    fn felt(&self, share: f64) -> f64 {
+        ((share - self.counts_from) / (1.0 - self.counts_from))
+            .clamp(0.0, 1.0)
+            .powf(self.bend)
+    }
+
+    fn sent(&self, held: Buttons) -> Buttons {
+        if held.is_empty() {
+            return held;
+        }
+
+        let others = Self::BUTTONS
+            .into_iter()
+            .fold(held, |left, code| left.with(code, false));
+
+        Self::BUTTONS
+            .into_iter()
+            .zip(self.sends)
+            .filter(|(code, _)| held.holds(*code))
+            .filter_map(|(_, sent)| sent)
+            .fold(others, |all, code| all.with(code, true))
+    }
+}
+
+impl Default for PenManner {
+    fn default() -> Self {
+        Self {
+            counts_from: 0.0,
+            bend: 1.0,
+            sends: Self::BUTTONS.map(Some),
+        }
+    }
 }
 
 impl ToolKind {
@@ -189,11 +247,17 @@ impl Stylus {
             near: None,
             serial: 0,
             hardware_id: axis(AbsoluteAxisCode::ABS_MISC).map_or(0, |axis| axis.at.cast_unsigned()),
+            manner: PenManner::default(),
+            touches: false,
             is_down: false,
             has_rotated: false,
             turned: 0,
             buttons: Buttons::default(),
         }
+    }
+
+    pub const fn is_held_by(&mut self, manner: PenManner) {
+        self.manner = manner;
     }
 
     pub fn holds(&mut self, key: KeyCode) {
@@ -229,7 +293,7 @@ impl Stylus {
                 self.coming = None;
             }
         } else if key == KeyCode::BTN_TOUCH {
-            self.is_down = is_pressed;
+            self.touches = is_pressed;
         } else {
             self.buttons = self.buttons.with(key.0, is_pressed);
         }
@@ -277,6 +341,7 @@ impl Stylus {
         }
 
         let Some(kind) = self.coming else {
+            self.is_down = false;
             return;
         };
         let tool = self.near.unwrap_or_else(|| Tool {
@@ -286,6 +351,10 @@ impl Stylus {
             can: self.abilities(kind),
         });
 
+        let pressed = self.pressure.filter(|_| tool.can.pressure);
+
+        self.is_down = self.touches
+            && pressed.is_none_or(|axis| self.manner.counts(axis.share(), self.is_down));
         self.near = Some(tool);
         inputs.push(Input::Pen(self.told(tool, at, turned)));
     }
@@ -305,13 +374,7 @@ impl Stylus {
 
     fn told(&self, tool: Tool, at: Duration, turned: i32) -> Pen {
         let share = |axis: Option<Axis>| axis.map_or(0.0, Axis::share);
-        let whole = |is_able: bool, axis: Option<Axis>| {
-            if is_able {
-                (share(axis) * WHOLE).round() as u16
-            } else {
-                0
-            }
-        };
+        let whole = |share: f64| (share * WHOLE).round() as u16;
         let degrees = |tilt: Option<Tilt>| tilt.map_or(0.0, Tilt::degrees);
         let rotation = self
             .rotation
@@ -331,8 +394,14 @@ impl Stylus {
             is_down: self.is_down,
             across: share(self.across),
             down: share(self.down),
-            pressure: whole(tool.can.pressure, self.pressure),
-            distance: whole(tool.can.distance, self.distance),
+            pressure: self
+                .pressure
+                .filter(|_| tool.can.pressure)
+                .map_or(0, |axis| whole(self.manner.felt(axis.share()))),
+            distance: self
+                .distance
+                .filter(|_| tool.can.distance)
+                .map_or(0, |axis| whole(axis.share())),
             tilt: if tool.can.tilt {
                 (degrees(self.tilts.0), degrees(self.tilts.1))
             } else {
@@ -343,7 +412,7 @@ impl Stylus {
                 ((axis.share() * 2.0 - 1.0) * WHOLE).round() as i32
             }),
             turned: if tool.can.wheel { turned } else { 0 },
-            buttons: self.buttons,
+            buttons: self.manner.sent(self.buttons),
         }
     }
 
@@ -364,7 +433,7 @@ mod tests {
 
     use evdev::{AbsoluteAxisCode, EventType, InputEvent, KeyCode};
 
-    use super::{Abilities, Pen, Stylus, Told, ToolKind};
+    use super::{Abilities, Pen, PenManner, Stylus, Told, ToolKind};
     use crate::{Input, device::Axis, tablet::TabletId};
 
     const KEY: u16 = EventType::KEY.0;
@@ -520,6 +589,88 @@ mod tests {
                 (false, 0, vec![]),
             ]
         );
+    }
+
+    fn pressed_by(manner: PenManner, pressures: &[i32]) -> Vec<(bool, u16)> {
+        let mut stylus = tablet();
+
+        stylus.is_held_by(manner);
+        read(&mut stylus, &[(KEY, PEN, 1), (KEY, TOUCH, 1), DONE]);
+
+        pressures
+            .iter()
+            .flat_map(|pressure| read(&mut stylus, &[(ABS, PRESSURE, *pressure), DONE]))
+            .map(|pen| (pen.is_down, pen.pressure))
+            .collect()
+    }
+
+    #[test]
+    fn a_pen_counts_only_once_it_is_pressed_hard_enough_and_then_does_not_flicker() {
+        let hard = PenManner {
+            counts_from: 0.5,
+            ..PenManner::default()
+        };
+
+        assert_eq!(
+            pressed_by(hard, &[2000, 4096, 3500, 3200, 3500, 8191]),
+            [
+                (false, 0),
+                (true, 8),
+                (true, 0),
+                (false, 0),
+                (false, 0),
+                (true, 65535)
+            ]
+        );
+    }
+
+    #[test]
+    fn pressure_grows_sooner_with_a_soft_tip_and_later_with_a_firm_one() {
+        let felt = |bend| {
+            pressed_by(
+                PenManner {
+                    bend,
+                    ..PenManner::default()
+                },
+                &[0, 2048, 8191],
+            )
+            .into_iter()
+            .map(|(_, pressure)| pressure)
+            .collect::<Vec<_>>()
+        };
+
+        assert_eq!(felt(1.0), [0, 16386, 65535]);
+        assert_eq!(felt(0.5), [0, 32770, 65535]);
+        assert_eq!(felt(2.0), [0, 4097, 65535]);
+    }
+
+    #[test]
+    fn a_button_of_the_pen_sends_what_it_was_given_or_nothing() {
+        let mut stylus = tablet();
+
+        stylus.is_held_by(PenManner {
+            sends: [Some(0x113), None, Some(0x149)],
+            ..PenManner::default()
+        });
+
+        let pens = read(
+            &mut stylus,
+            &[
+                (KEY, PEN, 1),
+                (KEY, STYLUS, 1),
+                (KEY, 0x14c, 1),
+                (KEY, 0x110, 1),
+                DONE,
+                (KEY, STYLUS, 0),
+                DONE,
+            ],
+        );
+        let sent: Vec<Vec<u16>> = pens
+            .iter()
+            .map(|pen| pen.buttons.codes().collect())
+            .collect();
+
+        assert_eq!(sent, [vec![0x110, 0x113], vec![0x110]]);
     }
 
     #[test]

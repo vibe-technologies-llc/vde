@@ -41,7 +41,7 @@ pub use vde_packing::{Format, reads_apart};
 
 pub use crate::{
     about::{About, Allowed, May, Names, One, Weight, Whose, can_be_run, spelled},
-    asking::{Asked, answered_by},
+    asking::{Asked, answered_by, answered_with},
     bin::{Bin, Binned, holds as is_a_bin},
     checksum::{Algorithm, Checksum, checksums_of},
     choosing::{Ask, Choosing, Chosen, Rule, Sort, Wanted},

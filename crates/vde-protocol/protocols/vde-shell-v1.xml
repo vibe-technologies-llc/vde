@@ -1030,6 +1030,49 @@
       <arg name="power" type="string" summary="as the settings name it"/>
     </event>
   </interface>
+  <interface name="vde_passes_v1" version="1">
+    <description summary="lets what the parts of the shell start see a screen or a window">
+      A program of VDE that is no part of the shell itself sees no screen and no window until it enters with the key of a pass.
+      Who starts it makes the pass, for what was chosen, and hands the key over. A part may let in to everything, and a program
+      that entered with a pass only to what that pass is for.
+    </description>
+    <request name="destroy" type="destructor">
+      <description summary="makes no more of them"/>
+    </request>
+    <request name="make">
+      <description summary="makes a pass that is for nothing yet"/>
+      <arg name="id" type="new_id" interface="vde_pass_v1"/>
+    </request>
+    <request name="enter">
+      <description summary="lets this client in to what a pass is for">
+        The first process that enters is the only one. Nothing happens if there is no such pass.
+      </description>
+      <arg name="key" type="string" summary="as it was told to who made the pass"/>
+    </request>
+  </interface>
+  <interface name="vde_pass_v1" version="1">
+    <description summary="what one program may capture, once">
+      It ends with this object, or once who entered with it is gone, whichever is later.
+    </description>
+    <request name="destroy" type="destructor">
+      <description summary="lets nobody in by it who has not entered"/>
+    </request>
+    <request name="allow_everything">
+      <description summary="lets in to every screen and every window"/>
+    </request>
+    <request name="allow_screen">
+      <description summary="lets in to a screen"/>
+      <arg name="name" type="string" summary="the name of the output"/>
+    </request>
+    <request name="allow_window">
+      <description summary="lets in to a window"/>
+      <arg name="identifier" type="string" summary="what ext_foreign_toplevel_list_v1 calls it"/>
+    </request>
+    <event name="key">
+      <description summary="tells what it is entered with, once it was made"/>
+      <arg name="key" type="string"/>
+    </event>
+  </interface>
   <interface name="vde_windows_seen_v1" version="1">
     <description summary="where the windows are that are seen, the highest first"/>
     <request name="destroy" type="destructor">

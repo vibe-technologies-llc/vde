@@ -16,7 +16,7 @@ use crate::{
     held::{Held, MIDDLE},
     motion::{Haste, Manner, mouse_factor},
     pad::{Lamps, Pad, Reader},
-    stylus::{Pen, Stylus, Told},
+    stylus::{Pen, PenManner, Stylus, Told},
     tablet::{About, PadShape, Tablet, TabletDevice, TabletId, group_of},
     touchpad::{MOST_FINGERS, Sheet, TouchManner, Touchpad},
     touchscreen::{Touch, Touchscreen},
@@ -115,6 +115,12 @@ pub enum Gesture {
         turned: f64,
     },
     PinchEnds {
+        is_cancelled: bool,
+    },
+    HoldBegins {
+        fingers: u32,
+    },
+    HoldEnds {
         is_cancelled: bool,
     },
 }
@@ -534,6 +540,12 @@ impl Device {
         }
     }
 
+    pub const fn draws_by(&mut self, manner: PenManner) {
+        if let Some(stylus) = &mut self.reading.stylus {
+            stylus.is_held_by(manner);
+        }
+    }
+
     pub fn a_key_was_pressed(&mut self, now: Duration) {
         if let Some(touchpad) = &mut self.reading.touchpad {
             touchpad.a_key_was_pressed(now);
@@ -647,11 +659,7 @@ fn pad_of(raw: &evdev::Device, path: Option<PathBuf>) -> io::Result<(Reader, Pad
         .as_deref()
         .and_then(Path::file_name)
         .map(|node| {
-            Lamps::of(
-                &Path::new("/sys/class/input")
-                    .join(node)
-                    .join("device/device/leds"),
-            )
+            Lamps::from_left_to_right(&Path::new("/sys/class/input").join(node).join("device"))
         })
         .unwrap_or_default();
     let about = about(raw, path);
@@ -675,8 +683,7 @@ fn pad_of(raw: &evdev::Device, path: Option<PathBuf>) -> io::Result<(Reader, Pad
         rings: reader.rings(),
         strips: reader.strips(),
         dials: reader.dials(),
-        modes: reader.modes(),
-        mode: reader.mode(),
+        sides: reader.sides(),
         about,
     };
 

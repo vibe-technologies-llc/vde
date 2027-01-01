@@ -19,7 +19,7 @@ pub mod people;
 pub mod permitting;
 pub mod picker;
 pub mod pictures;
-mod pointing;
+pub mod pointing;
 pub mod region;
 mod rest;
 pub mod screens;
@@ -96,7 +96,7 @@ pub fn sheet_of(page: Page, app: &SettingsApp) -> Sheet {
         }
 
         Page::Keyboard => keyboard::fill(&mut sheet, app),
-        Page::Pointing => pointing::fill(&mut sheet),
+        Page::Pointing => pointing::fill(&mut sheet, app),
 
         Page::Security => {
             fingers::fill(&mut sheet, &app.fingers);

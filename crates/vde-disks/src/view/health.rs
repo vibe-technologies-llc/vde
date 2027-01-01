@@ -9,9 +9,11 @@ use super::title;
 use crate::{
     app::{Disks, Message, Page},
     bench::Errand,
+    history::Past,
     naming::{speed_told, verdict_told, warmth_told},
     parts::{
-        View, badge, button, card, fill, graph, main_button, pair, row_of_a_card, small, text,
+        View, badge, button, card, fill, graph, main_button, pair, prose, row_of_a_card, small,
+        text,
     },
     words,
 };
@@ -42,6 +44,7 @@ pub fn view(app: &Disks, disk: &Disk) -> View {
 
         all.push(told_in_short(app, disk, verdict, health.test));
         all.extend(readings.map(|readings| numbers(disk, readings)));
+        all.extend(app.history.of(disk).and_then(change));
     } else {
         all.push(card(
             "no-health",
@@ -75,7 +78,6 @@ pub fn view(app: &Disks, disk: &Disk) -> View {
 }
 
 fn told_in_short(app: &Disks, disk: &Disk, verdict: Verdict, test: Test) -> View {
-    let does = |deed: Deed| Message::Begins(Box::new(Errand::Does(deed)));
     let used = app
         .readings_of(disk)
         .and_then(|readings| readings.life_used);
@@ -92,40 +94,11 @@ fn told_in_short(app: &Disks, disk: &Disk, verdict: Verdict, test: Test) -> View
     } else {
         Icon::Info
     };
-    let (tested, press) = match test {
-        Test::Goes { left } => (
-            Some(words::test_goes_on(u32::from(100 - left.min(100)))),
-            button(
-                None,
-                common::stop(),
-                Some(does(Deed::StopTheTest(Box::new(disk.clone())))),
-            ),
-        ),
 
-        test => (
-            match test {
-                Test::Passed => Some(words::test_passed().to_owned()),
-                Test::Failed => Some(words::test_failed().to_owned()),
-                Test::Broken => Some(words::test_broken().to_owned()),
-                Test::Never | Test::Goes { .. } => None,
-            },
-            button(
-                None,
-                words::test_it(),
-                Some(does(Deed::Test {
-                    disk: Box::new(disk.clone()),
-                    is_thorough: false,
-                })),
-            ),
-        ),
-    };
-
-    let mut lines = vec![
+    let lines = vec![
         text(sentence, Size::Plain, Tone::Plain, true),
-        crate::parts::prose(about, Size::Small, Tone::Faint),
+        prose(about, Size::Small, Tone::Faint),
     ];
-
-    lines.extend(tested.map(|tested| small(tested, Tone::Faint)));
 
     card(
         "in-short",
@@ -137,13 +110,123 @@ fn told_in_short(app: &Disks, disk: &Disk, verdict: Verdict, test: Test) -> View
                     Element::row(vec![
                         badge(sign, verdict_told(verdict).1),
                         fill("in-short-told", Element::close(lines)),
-                        press,
                     ]),
                 )
             }
             .into(),
+            self_test(app, disk, test),
         ],
     )
+}
+
+fn self_test(app: &Disks, disk: &Disk, test: Test) -> View {
+    const ROOM_FOR_BOTH_BESIDE: f32 = 620.0;
+
+    let does = |deed: Deed| Some(Message::Begins(Box::new(Errand::Does(deed))));
+    let tests = |is_thorough| {
+        does(Deed::Test {
+            disk: Box::new(disk.clone()),
+            is_thorough,
+        })
+    };
+
+    let told = match test {
+        Test::Goes { left } => Some(words::test_goes_on(u32::from(100 - left.min(100)))),
+        Test::Passed => Some(words::test_passed().to_owned()),
+        Test::Failed => Some(words::test_failed().to_owned()),
+        Test::Broken => Some(words::test_broken().to_owned()),
+        Test::Never => None,
+    };
+    let presses = if matches!(test, Test::Goes { .. }) {
+        let stops = does(Deed::StopTheTest(Box::new(disk.clone())));
+
+        vec![button(None, common::stop(), stops)]
+    } else {
+        vec![
+            button(None, words::test_shortly(), tests(false)),
+            button(None, words::test_thoroughly(), tests(true)),
+        ]
+    };
+
+    let mut lines = vec![text(words::self_test(), Size::Plain, Tone::Plain, false)];
+
+    lines.extend(told.map(|told| small(told, Tone::Faint)));
+    lines.push(prose(words::tests_about(), Size::Small, Tone::Faint));
+
+    let lines = Element::close(lines);
+    let inner = if app.room() < app.grown(ROOM_FOR_BOTH_BESIDE) {
+        Element::column(vec![lines, Element::answers(presses)])
+    } else {
+        Element::row(
+            std::iter::once(fill("self-test-told", lines))
+                .chain(presses)
+                .collect(),
+        )
+    };
+
+    Area {
+        around: (14.0, 10.0),
+        ..Area::of("self-test", inner)
+    }
+    .into()
+}
+
+fn change(past: &Past) -> Option<View> {
+    const MONTH: u64 = 30;
+
+    let change = past.change()?;
+    let numbers = vde_words::numbers();
+    let grew = |is_more: bool, amount: String| {
+        if is_more {
+            words::grew_by(amount)
+        } else {
+            words::has_not_changed().to_owned()
+        }
+    };
+
+    let flaws = |many: u64| grew(many > 0, numbers.whole(many));
+    let bad_if = |many: u64| {
+        if many > 0 { Tone::Danger } else { Tone::Plain }
+    };
+
+    let all: Vec<(&str, String, Tone)> = [
+        change.life_used.map(|used| {
+            let told = grew(used > 0, words::percent(u32::from(used)));
+
+            (words::life_used(), told, Tone::Plain)
+        }),
+        change.was_written.map(|bytes| {
+            let told = grew(bytes > 0, sized(bytes));
+
+            (words::was_written(), told, Tone::Plain)
+        }),
+        change
+            .errors
+            .map(|errors| (words::errors(), flaws(errors), bad_if(errors))),
+        (change.bad_sectors > 0).then(|| {
+            (
+                words::bad_sectors(),
+                flaws(change.bad_sectors),
+                bad_if(change.bad_sectors),
+            )
+        }),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let over = match change.days / MONTH {
+        0 | 1 => words::change_over_days(change.days),
+        months => words::change_over_months(months),
+    };
+
+    let head = row_of_a_card("change-head", 34.0, vec![small(over, Tone::Faint)]);
+
+    Some(card(
+        "change",
+        std::iter::once(head)
+            .chain(in_pairs("change", &all))
+            .collect(),
+    ))
 }
 
 fn numbers(disk: &Disk, readings: &Readings) -> View {
@@ -210,24 +293,25 @@ fn numbers(disk: &Disk, readings: &Readings) -> View {
     .flatten()
     .collect();
 
-    let rows = all
-        .chunks(2)
+    card("numbers", in_pairs("numbers", &all))
+}
+
+fn in_pairs(key: &str, all: &[(&str, String, Tone)]) -> Vec<View> {
+    all.chunks(2)
         .enumerate()
         .map(|(place, both)| {
             let cell = |number: usize| {
-                both.get(number).map_or_else(
-                    || fill(format!("cell:{place}:{number}"), Element::gap(34.0)),
-                    |(name, value, tone)| {
-                        fill(format!("cell:{place}:{number}"), pair(name, value, *tone))
-                    },
-                )
+                let inner = both.get(number).map_or_else(
+                    || Element::gap(34.0),
+                    |(name, value, tone)| pair(name, value, *tone),
+                );
+
+                fill(format!("{key}:cell:{place}:{number}"), inner)
             };
 
             Element::Several(vde_toolkit::Way::Across, vec![cell(0), cell(1)])
         })
-        .collect();
-
-    card("numbers", rows)
+        .collect()
 }
 
 fn speed(app: &Disks, disk: &Disk) -> View {

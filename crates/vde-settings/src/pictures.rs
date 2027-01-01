@@ -6,9 +6,9 @@ use std::{
 };
 
 use vde_config::{
-    Codec, ColourRange, Depth, DeviceSound, OfDay, Page, Power, ProgramSound, Resampling, Screen,
-    ScreenWallpaper, SeenIcon, Settings, Shows, SideBySide, Sound as SoundSettings, Strangers,
-    Tiles, Turns, Typing,
+    Codec, ColourRange, Depth, DeviceSound, DrawingTablet, OfDay, Page, PenButton, Power,
+    ProgramSound, Resampling, Screen, ScreenWallpaper, SeenIcon, Settings, Shows, SideBySide,
+    Sound as SoundSettings, Strangers, Tiles, Turns, Typing,
 };
 use vde_connections::{
     joining::{Field, Told},
@@ -16,6 +16,7 @@ use vde_connections::{
 };
 use vde_core::{Picture, Pixels, Secret, Size};
 use vde_dates::Place;
+use vde_input::{Kind as InputKind, PluggedIn};
 use vde_password::{FingerForPolkit, People, SecurityKey};
 use vde_picture::write_a_png;
 use vde_programs::{Entry, Group, Kind};
@@ -293,6 +294,66 @@ fn the_page_of_the_taskbar_is_drawn_in_every_look() {
 
         let pixels = window.pictured(&renderer).unwrap();
         let path = Path::new(INTO).join(format!("{name}-settings.png"));
+
+        write_a_png(&pixels, File::create(path).unwrap()).unwrap();
+    }
+}
+
+#[test]
+#[ignore = "draws with a graphics card and is looked at by a person"]
+fn the_page_of_the_mouse_with_a_tablet_is_drawn_in_every_look() {
+    fs::create_dir_all(INTO).unwrap();
+
+    let renderer = Renderer::open_to_draw().unwrap();
+    let plugged = |name: &str, kind| PluggedIn {
+        name: name.to_owned(),
+        kind,
+        feels_pressure: kind != InputKind::Touchscreen,
+        pen_buttons: [true, true, true],
+    };
+
+    for (look, appearance, text, width) in [
+        ("dark", Appearance::Dark, 1.0, 1060),
+        ("light", Appearance::Light, 1.0, 1060),
+        ("large-text", Appearance::Dark, 1.5, 1060),
+        ("narrow", Appearance::Dark, 1.0, 640),
+    ] {
+        let mut settings = Settings {
+            appearance,
+            ..Settings::default()
+        };
+
+        settings.text.size = text;
+        settings.tablets.insert(
+            "Wacom Intuos Pro M Pen".to_owned(),
+            DrawingTablet {
+                keeps_its_proportions: true,
+                lower_button: PenButton::MiddleClick,
+                ..DrawingTablet::default()
+            },
+        );
+
+        let app = SettingsApp {
+            page: Page::Pointing,
+            settings: settings.clone(),
+            plugged_in: vec![
+                plugged("Wacom Intuos Pro M Pen", InputKind::PenTablet),
+                plugged(
+                    "HUION Huion Tablet with a very long name that goes on and on Pen",
+                    InputKind::PenDisplay,
+                ),
+                plugged("ELAN2514:00 04F3:2BCE", InputKind::Touchscreen),
+            ],
+            ..SettingsApp::default()
+        };
+        let measure = Offscreen::<SettingsApp>::measure_of(&renderer, &settings);
+
+        let mut window = Offscreen::of(app, &settings, measure);
+
+        window.is_sized(width, if text > 1.0 { 2900 } else { 2100 });
+
+        let pixels = window.pictured(&renderer).unwrap();
+        let path = Path::new(INTO).join(format!("{look}-settings-pointing.png"));
 
         write_a_png(&pixels, File::create(path).unwrap()).unwrap();
     }

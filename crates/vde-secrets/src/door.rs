@@ -141,6 +141,17 @@ pub fn answer(safe: &mut Safe, request: Request, locks_with_the_screen: fn() -> 
             .brings_back(&copy, &key)
             .map(|many| Reply::BroughtBack { many }),
 
+        Request::BeginsWithACopy {
+            copy,
+            key,
+            recipe,
+            login,
+        } => safe
+            .begins_with_a_copy(&copy, &key, (recipe, &login))
+            .map(|many| Reply::BroughtBack { many }),
+
+        Request::HasMoved { program, to } => safe.has_moved(&program, &to).map(|()| Reply::Done),
+
         Request::Watches => Ok(Reply::Done),
     };
 

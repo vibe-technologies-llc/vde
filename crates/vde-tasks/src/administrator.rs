@@ -37,8 +37,18 @@ pub fn ends(victim: Victim, post: Post<Message>) {
 }
 
 pub fn signals(signal: Signal, victim: Victim, post: Post<Message>) {
+    reaches(errand(signal, &victim), victim, post);
+}
+
+pub fn prioritises(nice: i32, victim: Victim, post: Post<Message>) {
+    let errand = SystemErrand::Prioritise(nice, targets_of(&victim));
+
+    reaches(errand, victim, post);
+}
+
+fn reaches(errand: SystemErrand, victim: Victim, post: Post<Message>) {
     thread::spawn(move || {
-        let done = does(errand(signal, &victim));
+        let done = does(errand);
 
         match done {
             Err(trouble) => tell_of(trouble, victim.name, &post),
@@ -62,6 +72,25 @@ pub fn turns(unit: String, name: String, order: Order, post: Post<Message>) {
     });
 }
 
+pub fn turns_anothers(person: u32, unit: String, order: Order, post: Post<Message>) {
+    thread::spawn(move || {
+        let name = services::named_by_its_unit(&unit).to_owned();
+        let turned = does(SystemErrand::TurnOf {
+            person,
+            verb: order.verb(),
+            unit: unit.clone(),
+        });
+
+        match turned {
+            Err(trouble) => tell_of(trouble, name, &post),
+
+            Ok(_) => {
+                post.send(Message::TurnedAnothers(person, unit, order));
+            }
+        }
+    });
+}
+
 fn does(errand: SystemErrand) -> Result<SystemDone, SystemTrouble> {
     if cfg!(test) {
         return Err(SystemTrouble::NoHelper);
@@ -71,19 +100,21 @@ fn does(errand: SystemErrand) -> Result<SystemDone, SystemTrouble> {
 }
 
 fn errand(signal: Signal, victim: &Victim) -> SystemErrand {
-    let targets = victim
+    SystemErrand::Signal(signal, targets_of(victim))
+}
+
+fn targets_of(victim: &Victim) -> Vec<Target> {
+    victim
         .processes
         .iter()
         .map(|who| Target::from(*who))
-        .collect();
-
-    SystemErrand::Signal(signal, targets)
+        .collect()
 }
 
 fn was_done(done: &SystemDone) -> bool {
     match done {
         SystemDone::Turned => true,
-        SystemDone::Signalled(all) => all
+        SystemDone::Reached(all) => all
             .iter()
             .all(|reached| matches!(reached, Reached::Done | Reached::Gone)),
     }
@@ -93,7 +124,7 @@ fn ended(done: &SystemDone, victim: Victim) -> Ended {
     let Victim { name, memory, .. } = victim;
     let is_still_there = matches!(
         done,
-        SystemDone::Signalled(all)
+        SystemDone::Reached(all)
             if all.iter().all(|reached| !matches!(reached, Reached::Refused | Reached::Guarded))
     );
 
@@ -113,6 +144,8 @@ fn told_of(trouble: SystemTrouble, name: String) -> Option<String> {
         SystemTrouble::NoHelper => words::no_helper().to_owned(),
         SystemTrouble::TooMany => words::too_many_at_once(name),
         SystemTrouble::NotAService | SystemTrouble::IsNeeded => words::is_needed(name),
+        SystemTrouble::NotAPriority { .. } => words::not_allowed(name),
+        SystemTrouble::NotSignedIn { .. } => words::is_signed_out().to_owned(),
         SystemTrouble::NoSystemctl | SystemTrouble::NotTurned { .. } => words::not_turned(name),
     })
 }
@@ -158,7 +191,7 @@ mod tests {
 
     #[test]
     fn what_the_helper_reached_is_told_as_ended_refused_or_not_yet() {
-        let of = |reached: [Reached; 2]| ended(&SystemDone::Signalled(reached.to_vec()), victim());
+        let of = |reached: [Reached; 2]| ended(&SystemDone::Reached(reached.to_vec()), victim());
 
         assert!(matches!(
             of([Reached::Done, Reached::Gone]),

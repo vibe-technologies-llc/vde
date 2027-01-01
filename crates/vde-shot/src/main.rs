@@ -12,8 +12,10 @@ mod marks;
 mod outline;
 mod part;
 mod placing;
+mod pointer;
 mod screens;
 mod signs;
+mod steering;
 mod straight;
 mod taker;
 mod things;
@@ -26,7 +28,7 @@ use std::{
     env,
     ffi::{OsStr, OsString},
     io::{self, Read},
-    os::unix::ffi::OsStrExt,
+    os::unix::{ffi::OsStrExt, process::CommandExt},
     path::{self, PathBuf},
     process::{Command, ExitCode, Stdio},
     sync::{
@@ -41,7 +43,7 @@ use vde_core::{Picture, Pixels, Rect, address_of, scaled};
 use vde_toolkit::{
     config::{Afterwards, Films, Pictures, Settings},
     reached, run_on_each_screen,
-    wayland::{Screen, SeenWindow, Taken, ToCast, picture_of},
+    wayland::{Pass, PointerApart, Screen, SeenWindow, Taken, TakenApart, ToCast, picture_of},
 };
 use vde_work::Asked as AskedAlong;
 
@@ -54,7 +56,7 @@ use crate::{
     screens::{Screens, Seen},
     signs::Signs,
     taker::{Answer, Captured, How, Message, Others, Selection, Take, Taker},
-    tools::{remember, remember_the_part},
+    tools::{remember, remember_the_part, remember_the_pointer},
     waiting::{UNTIL_THE_COVER_IS_GONE, waits},
 };
 
@@ -66,6 +68,7 @@ const TELL: &str = "--tell";
 const SEES: &str = "--sees";
 const ON: &str = "--on";
 const WAIT: &str = "wait";
+const STAYS: &str = "--stays";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Wish {
@@ -84,15 +87,39 @@ struct Asked {
     seen: Vec<SeenWindow>,
     screen: Option<String>,
     can_ask: bool,
+    stays: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Starter {
+    is_told: bool,
+    waits_for_all: bool,
 }
 
 struct Shown {
     taken: Taken,
     picture: Picture,
+    pointed: Option<Picture>,
     windows: Vec<Lit>,
 }
 
+impl Shown {
+    fn seen(&self, has_the_pointer: bool) -> &Picture {
+        self.pointed
+            .as_ref()
+            .filter(|_| has_the_pointer)
+            .unwrap_or(&self.picture)
+    }
+}
+
 impl Asked {
+    const fn starter(&self) -> Starter {
+        Starter {
+            is_told: self.is_told,
+            waits_for_all: self.stays,
+        }
+    }
+
     fn by(arguments: impl IntoIterator<Item = String>) -> Result<Self> {
         let mut arguments = arguments.into_iter();
         let mut asked = Self {
@@ -102,6 +129,7 @@ impl Asked {
             seen: Vec::new(),
             screen: None,
             can_ask: false,
+            stays: false,
         };
 
         while let Some(said) = arguments.next() {
@@ -113,6 +141,7 @@ impl Asked {
                 "film" => asked.wish = Wish::AFilm,
                 "of" => asked.window = Some(arguments.next().ok_or(Error::NothingChosen)?),
                 TELL => asked.is_told = true,
+                STAYS => asked.stays = true,
                 ON => asked.screen = arguments.next(),
                 SeenWindow::CAN_BE_ASKED_FOR => asked.can_ask = true,
                 SEES => asked
@@ -182,10 +211,12 @@ fn done() -> Result<()> {
         pictures, films, ..
     } = Settings::load().unwrap_or_default();
 
+    let starter = asked.starter();
+
     if let Some(identifier) = asked.window {
         let pixels = picture_of(&ToCast::Window(identifier))?.ok_or(Error::NothingTaken)?;
 
-        return keep(&pixels, How::AsUsual, &pictures, asked.is_told);
+        return keep(&pixels, How::AsUsual, &pictures, starter);
     }
 
     let mut pictures_to_take = pictures.clone();
@@ -193,15 +224,7 @@ fn done() -> Result<()> {
     let mut is_a_film = asked.wish == Wish::AFilm;
 
     let (shown, screens, take) = loop {
-        let shown: Vec<Shown> = reached()?
-            .pictures_of_the_screens(pictures.shows_the_pointer && asked.wish != Wish::AColour)?
-            .into_iter()
-            .map(|taken| Shown {
-                windows: windows_on(&taken, &seen),
-                picture: taken.pixels.clone().into(),
-                taken,
-            })
-            .collect();
+        let shown = all_shown(asked.wish, pictures.shows_the_pointer, &seen)?;
 
         if shown.is_empty() {
             return Err(Error::NothingTaken);
@@ -225,9 +248,14 @@ fn done() -> Result<()> {
                 match part_chosen(&shown, &screens, &pictures_to_take, (is_a_film, films))? {
                     Some(Answer::Take(take)) => Some(take),
 
-                    Some(Answer::Again { delay, films }) => {
+                    Some(Answer::Again {
+                        delay,
+                        films,
+                        has_the_pointer,
+                    }) => {
                         is_a_film = films;
                         pictures_to_take.delay = delay;
+                        pictures_to_take.shows_the_pointer = has_the_pointer;
 
                         if waits(delay) {
                             seen = if asked.can_ask {
@@ -250,6 +278,7 @@ fn done() -> Result<()> {
                 &screens,
                 asked.wish,
                 asked.screen.as_deref(),
+                pictures.shows_the_pointer,
             )),
         };
 
@@ -261,9 +290,16 @@ fn done() -> Result<()> {
 
     if matches!(asked.wish, Wish::APart | Wish::AFilm) {
         remember_the_part(&screens, take.area);
+
+        if take.has_the_pointer != pictures.shows_the_pointer {
+            remember_the_pointer(take.has_the_pointer);
+        }
     }
 
-    let captured: Vec<&Pixels> = shown.iter().map(|shown| &shown.taken.pixels).collect();
+    let captured: Vec<_> = shown
+        .iter()
+        .map(|shown| &**shown.seen(take.has_the_pointer))
+        .collect();
 
     if let How::Film(films) = take.how {
         let first = screens.picture(take.area, &captured);
@@ -298,7 +334,44 @@ fn done() -> Result<()> {
         None => screens.picture(take.area, &captured),
     };
 
-    keep(&pixels, take.how, &pictures, asked.is_told)
+    keep(&pixels, take.how, &pictures, starter)
+}
+
+fn all_shown(wish: Wish, shows_the_pointer: bool, seen: &[SeenWindow]) -> Result<Vec<Shown>> {
+    let wire = reached()?;
+    let taken = if wish == Wish::AColour {
+        TakenApart {
+            screens: wire.pictures_of_the_screens(false)?,
+            pointer: PointerApart::On(Vec::new()),
+        }
+    } else {
+        wire.pictures_and_the_pointer()?
+    };
+
+    let (screens, pointed) = match taken.pointer {
+        PointerApart::On(pointed) => (taken.screens, pointed),
+
+        PointerApart::NotTold if shows_the_pointer => {
+            (wire.pictures_of_the_screens(true)?, Vec::new())
+        }
+
+        PointerApart::NotTold => (taken.screens, Vec::new()),
+    };
+
+    Ok(screens
+        .into_iter()
+        .map(|taken| Shown {
+            windows: windows_on(&taken, seen),
+            picture: taken.pixels.clone().into(),
+            pointed: pointed
+                .iter()
+                .find(|pointed| pointed.screen == taken.screen)
+                .map(|pointed| {
+                    pointer::laid_over(&taken.pixels, &pointed.pixels, pointed.origin).into()
+                }),
+            taken,
+        })
+        .collect())
 }
 
 fn laid_out(shown: &[Shown]) -> Screens {
@@ -335,12 +408,12 @@ fn path_said(said: OsString) -> PathBuf {
     path::absolute(&path).unwrap_or(path)
 }
 
-fn keep(pixels: &Pixels, how: How, pictures: &Pictures, is_told: bool) -> Result<()> {
+fn keep(pixels: &Pixels, how: How, pictures: &Pictures, starter: Starter) -> Result<()> {
     if pixels.bytes.is_empty() {
         return Err(Error::NothingChosen);
     }
 
-    if is_told {
+    if starter.is_told {
         println!("{}", address_of(&kept::for_a_program(pixels)?));
         return Ok(());
     }
@@ -372,14 +445,16 @@ fn keep(pixels: &Pixels, how: How, pictures: &Pictures, is_told: bool) -> Result
     let mut next = Command::new(env::current_exe().map_err(not_kept)?);
 
     if how == How::Edit || how == How::AsUsual && pictures.afterwards == Afterwards::Edit {
-        return next
-            .arg(EDIT)
+        next.arg(EDIT)
             .arg(&path)
             .envs(vde_toolkit::said_to_a_new_program())
-            .stdin(Stdio::null())
-            .spawn()
-            .map(drop)
-            .map_err(not_kept);
+            .stdin(Stdio::null());
+
+        if starter.waits_for_all {
+            return Err(not_kept(takes_the_place_of_this(&mut next)));
+        }
+
+        return next.spawn().map(drop).map_err(not_kept);
     }
 
     let offer = Offer {
@@ -393,7 +468,19 @@ fn keep(pixels: &Pixels, how: How, pictures: &Pictures, is_told: bool) -> Result
     }
 
     next.arg(KEEP).args(offer.arguments()).arg(&path);
+
+    if starter.waits_for_all {
+        return Err(not_kept(takes_the_place_of_this(&mut next)));
+    }
+
     once_it_is_in(next).map_err(not_kept)
+}
+
+fn takes_the_place_of_this(next: &mut Command) -> io::Error {
+    next.env_remove(Pass::ENTERED_WITH)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .exec()
 }
 
 fn once_it_is_in(mut keeper: Command) -> io::Result<()> {
@@ -406,7 +493,13 @@ fn once_it_is_in(mut keeper: Command) -> io::Result<()> {
     Ok(())
 }
 
-fn at_once(shown: &[Shown], screens: &Screens, wish: Wish, in_use: Option<&str>) -> Take {
+fn at_once(
+    shown: &[Shown],
+    screens: &Screens,
+    wish: Wish,
+    in_use: Option<&str>,
+    has_the_pointer: bool,
+) -> Take {
     let active = shown.iter().enumerate().find_map(|(screen, shown)| {
         shown
             .windows
@@ -437,6 +530,7 @@ fn at_once(shown: &[Shown], screens: &Screens, wish: Wish, in_use: Option<&str>)
         ),
         window: None,
         marked: None,
+        has_the_pointer,
         how: How::AsUsual,
     }
 }
@@ -467,11 +561,14 @@ fn part_chosen(
         .as_ref()
         .and_then(|last| screens.found_again(last));
 
-    let captured = Arc::new(Captured::of(
-        screens.clone(),
-        shown.iter().map(|shown| shown.picture.clone()).collect(),
-        &windows,
-    ));
+    let captured = Arc::new(
+        Captured::of(
+            screens.clone(),
+            shown.iter().map(|shown| shown.picture.clone()).collect(),
+            &windows,
+        )
+        .pointed_at(shown.iter().map(|shown| shown.pointed.clone()).collect()),
+    );
     let selection = Arc::new(Mutex::new(
         Selection::new(&pictures)
             .filming(is_a_film, films)
@@ -572,7 +669,7 @@ mod tests {
     use vde_core::Rect;
     use vde_toolkit::wayland::SeenWindow;
 
-    use super::{Asked, Error, ON, SEES, TELL, Wish, once_it_is_in, whole_one};
+    use super::{Asked, Error, ON, SEES, STAYS, TELL, Wish, once_it_is_in, whole_one};
 
     #[test]
     fn the_keeper_is_waited_for_until_it_says_that_it_is_in() {
@@ -624,6 +721,8 @@ mod tests {
         assert!(!told.can_ask);
         assert_eq!(told.screen.as_deref(), Some("DP-2"));
         assert!(asked(&[SeenWindow::CAN_BE_ASKED_FOR]).unwrap().can_ask);
+        assert!(!told.starter().waits_for_all);
+        assert!(asked(&[STAYS]).unwrap().starter().waits_for_all);
         assert_eq!(told.wish, Wish::TheWindow);
         assert_eq!(told.seen, [window]);
         assert!(matches!(asked(&["moon"]), Err(Error::UnknownWish { .. })));

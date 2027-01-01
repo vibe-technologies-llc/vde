@@ -5,7 +5,8 @@ use vde_document::Rope;
 
 use crate::{
     language::Language,
-    scan::{Span, State, scan},
+    long::{LongLine, LongLines},
+    scan::{Kind, Span, State, is_scanned_in_parts, scan},
 };
 
 const LINES_BETWEEN_MARKS: usize = 256;
@@ -27,6 +28,7 @@ struct Known {
     text: Rope,
     marks: Vec<State>,
     last_seen: Option<(usize, State)>,
+    long: LongLines,
     wanted: usize,
     is_asked: bool,
 }
@@ -37,7 +39,12 @@ impl Known {
             return;
         }
 
-        let line = text.line_of(self.text.alike_from_the_start(text));
+        let begins = self.text.alike_from_the_start(text);
+        let line = text.line_of(begins);
+
+        if !self.long.is_empty() {
+            self.long.follow(&self.text.change_into(text));
+        }
 
         self.marks.truncate(line / LINES_BETWEEN_MARKS + 1);
         self.last_seen.take_if(|(seen, _)| *seen > line);
@@ -72,6 +79,7 @@ impl Colouring {
                 text: Rope::default(),
                 marks: vec![State::default()],
                 last_seen: None,
+                long: LongLines::default(),
                 wanted: 0,
                 is_asked: false,
             }),
@@ -82,10 +90,52 @@ impl Colouring {
         self.0.language
     }
 
-    pub fn lines(&self, text: &Rope, lines: Range<usize>) -> Vec<Vec<Span>> {
+    pub fn is_a_heading(&self, text: &Rope, line: usize) -> bool {
+        const LOOKED_AT: usize = 64;
+
+        let start = text.line_start(line);
+        let end = text.floor_to_a_letter(text.line_end(line).min(start + LOOKED_AT));
+
+        let may_be_one = self.language() == Language::Markdown
+            && text
+                .chunks(start..end)
+                .find_map(|chunk| chunk.trim_start().chars().next())
+                .is_some_and(|first| matches!(first, '#' | '='));
+
+        may_be_one
+            && self
+                .spans_of(text, line..line + 1, &|_| 0..1, false)
+                .iter()
+                .flatten()
+                .any(|span| span.kind == Kind::Heading)
+    }
+
+    pub fn lines(
+        &self,
+        text: &Rope,
+        lines: Range<usize>,
+        seen: &dyn Fn(usize) -> Range<usize>,
+    ) -> Vec<Vec<Span>> {
+        self.spans_of(text, lines, seen, true)
+    }
+
+    fn spans_of(
+        &self,
+        text: &Rope,
+        lines: Range<usize>,
+        seen: &dyn Fn(usize) -> Range<usize>,
+        is_kept: bool,
+    ) -> Vec<Vec<Span>> {
         let language = self.language();
         let last = lines.end.min(text.lines());
         let first = lines.start.min(last);
+
+        let has_long_lines = is_scanned_in_parts(language)
+            && text.line_start(last) - text.line_start(first) > LONGEST_LINE;
+        let seen: Vec<Range<usize>> = (first..last)
+            .take_while(|_| has_long_lines)
+            .map(seen)
+            .collect();
 
         let mut found = Vec::with_capacity(last - first);
         let mut asks = false;
@@ -105,25 +155,54 @@ impl Colouring {
                 (from, state) = (first, State::default());
             }
 
+            let goes_in_parts = is_scanned_in_parts(language);
+            let mut left = SCANNED_WHILE_DRAWING;
+            let mut is_sure = is_near;
+
             each_line(text, from..last, |line, written, is_whole| {
-                if is_near {
+                if is_sure {
                     known.mark(line, &state);
 
-                    if line == first {
+                    if line == first && is_kept {
                         known.last_seen = Some((line, state.clone()));
                     }
                 }
 
                 let mut spans = Vec::new();
+                let is_wanted = line >= first;
 
-                let wanted = (line >= first).then_some(&mut spans);
+                if is_whole || !goes_in_parts {
+                    let wanted = is_wanted.then_some(&mut spans);
 
-                scan_a_line(language, &mut state, (written, is_whole), wanted);
+                    scan_a_line(language, &mut state, (written, is_whole), wanted);
+                } else {
+                    let place = (text.line_start(line), text.line_end(line));
+                    let long = known.long.line(place, &state);
 
-                if line >= first {
+                    if is_wanted {
+                        spans = long.spans_within(
+                            (language, text),
+                            seen[line - first].clone(),
+                            &mut left,
+                        );
+                    }
+
+                    if line + 1 < last {
+                        match long.ends((language, text), &mut left) {
+                            Some(ended) => state = ended.clone(),
+                            None => is_sure = false,
+                        }
+                    }
+                }
+
+                if is_wanted {
                     found.push(spans);
                 }
             });
+
+            if left == 0 {
+                asks |= !std::mem::replace(&mut known.is_asked, true);
+            }
         }
 
         if asks {
@@ -158,8 +237,19 @@ impl Colouring {
             let lines = at * LINES_BETWEEN_MARKS..(at + 1) * LINES_BETWEEN_MARKS;
             let next = lines.end;
 
-            each_line(&text, lines, |_, written, is_whole| {
-                scan_a_line(language, &mut state, (written, is_whole), None);
+            each_line(&text, lines, |line, written, is_whole| {
+                if is_whole || !is_scanned_in_parts(language) {
+                    scan_a_line(language, &mut state, (written, is_whole), None);
+                    return;
+                }
+
+                let place = (text.line_start(line), text.line_end(line));
+                let mut long = LongLine::new(place, &state);
+                let mut left = usize::MAX;
+
+                if let Some(ended) = long.ends((language, &text), &mut left) {
+                    state = ended.clone();
+                }
             });
 
             let mut known = self.0.known.lock();
@@ -241,6 +331,7 @@ fn each_line(text: &Rope, lines: Range<usize>, mut done: impl FnMut(usize, &str,
 #[cfg(test)]
 mod tests {
     use std::{
+        ops::Range,
         sync::{
             Arc,
             atomic::{AtomicUsize, Ordering},
@@ -255,6 +346,10 @@ mod tests {
         language::Language,
         scan::{Span, State, scan},
     };
+
+    fn everything(_: usize) -> Range<usize> {
+        0..usize::MAX
+    }
 
     fn whole(language: Language, text: &Rope) -> Vec<Vec<Span>> {
         let mut state = State::default();
@@ -363,11 +458,11 @@ mod tests {
 
                 let first = drawn(&mut seed, text.lines());
                 let lines = first..(first + 40).min(text.lines());
-                let mut seen = colouring.lines(&text, lines.clone());
+                let mut seen = colouring.lines(&text, lines.clone(), &everything);
 
                 if seen != whole(language, &text)[lines.clone()] {
                     colouring.clone().catch_up();
-                    seen = colouring.lines(&text, lines.clone());
+                    seen = colouring.lines(&text, lines.clone(), &everything);
                 }
 
                 assert_eq!(seen, whole(language, &text)[lines], "{language:?} {round}");
@@ -387,28 +482,31 @@ mod tests {
         let far = 30_000..30_005;
         let truth = whole(Language::Rust, &text);
 
-        let guessed = colouring.lines(&text, far.clone());
+        let guessed = colouring.lines(&text, far.clone(), &everything);
 
         assert_eq!(asked.load(Ordering::Relaxed), 1);
         assert!(guessed.iter().all(Vec::is_empty), "{guessed:?}");
 
-        colouring.lines(&text, far.clone());
+        colouring.lines(&text, far.clone(), &everything);
 
         assert_eq!(asked.load(Ordering::Relaxed), 1);
 
         colouring.clone().catch_up();
 
-        assert_eq!(colouring.lines(&text, far.clone()), truth[far.clone()]);
+        assert_eq!(
+            colouring.lines(&text, far.clone(), &everything),
+            truth[far.clone()]
+        );
         assert_eq!(asked.load(Ordering::Relaxed), 1);
 
         let edited = text.replaced(3..3, "x");
 
         assert_eq!(
-            colouring.lines(&edited, 0..5),
+            colouring.lines(&edited, 0..5, &everything),
             whole(Language::Rust, &edited)[0..5]
         );
 
-        colouring.lines(&edited, far.clone());
+        colouring.lines(&edited, far.clone(), &everything);
 
         assert_eq!(asked.load(Ordering::Relaxed), 2);
     }
@@ -420,16 +518,136 @@ mod tests {
         let (colouring, asked) = counted(Language::Rust);
         let shown = 400..405;
 
-        colouring.lines(&text, shown.clone());
+        colouring.lines(&text, shown.clone(), &everything);
         colouring.clone().catch_up();
 
-        let seen = colouring.lines(&text, shown.clone());
+        let seen = colouring.lines(&text, shown.clone(), &everything);
         let before = asked.load(Ordering::Relaxed);
 
-        colouring.lines(&text, shown.clone());
+        colouring.lines(&text, shown.clone(), &everything);
 
         assert_eq!(asked.load(Ordering::Relaxed), before);
         assert_eq!(seen, whole(Language::Rust, &text)[shown]);
+    }
+
+    fn as_one_line_each(language: Language, text: &Rope) -> Vec<Vec<Span>> {
+        let mut state = State::default();
+
+        text.slice(0..text.len())
+            .split('\n')
+            .map(|line| {
+                let mut spans = Vec::new();
+
+                scan(language, &mut state, line, Some(&mut spans));
+                spans
+            })
+            .collect()
+    }
+
+    fn joined(spans: &[Vec<Span>]) -> Vec<Vec<Span>> {
+        let joins = |line: &Vec<Span>| {
+            let mut joined: Vec<Span> = Vec::new();
+
+            for span in line {
+                match joined.last_mut() {
+                    Some(last) if last.end == span.start && last.kind == span.kind => {
+                        last.end = span.end;
+                    }
+
+                    _ => joined.push(*span),
+                }
+            }
+
+            joined
+        };
+
+        spans.iter().map(joins).collect()
+    }
+
+    fn seen_at_last(colouring: &Colouring, text: &Rope, asked: &AtomicUsize) -> Vec<Vec<Span>> {
+        loop {
+            let before = asked.load(Ordering::Relaxed);
+            let seen = colouring.lines(text, 0..text.lines(), &everything);
+
+            if asked.load(Ordering::Relaxed) == before {
+                return joined(&seen);
+            }
+
+            colouring.clone().catch_up();
+        }
+    }
+
+    #[test]
+    fn a_long_line_is_coloured_to_its_end_and_what_it_opens_goes_on_below() {
+        let data = "{\"name\": \"jetty \\\" /*\", \"opens\": 7, \"is\": true}, ".repeat(20_000);
+        let code = "let a=\"one // two\";call(a/2,/re[/]x/,`t ${a+1} t`);/* so */".repeat(2000);
+        let style = ".a>b{color:#fff;background:url(x.png) no-repeat}/* so */".repeat(2000);
+        let page = "<p class=\"a\">one &amp; two</p><script>let a='b';</script>".repeat(2000);
+        let words = "one *two* `three` [four](five) six ".repeat(3000);
+
+        for (language, text) in [
+            (Language::Json, data),
+            (
+                Language::JavaScript,
+                format!("{code}/* goes on\nover here */ let b;"),
+            ),
+            (Language::JavaScript, format!("{code}// {code}\nlet b = 1;")),
+            (
+                Language::Css,
+                format!("{style}/* goes on\nover here */ a{{}}"),
+            ),
+            (
+                Language::Html,
+                format!("{page}<!-- goes on\nover here --><b>"),
+            ),
+            (
+                Language::Markdown,
+                format!("{words}<!-- goes on\nover here --> *b*"),
+            ),
+            (Language::Markdown, format!("# {words}\n*b*")),
+        ] {
+            let text = Rope::from(&*text);
+            let (colouring, asked) = counted(language);
+
+            let seen = seen_at_last(&colouring, &text, &asked);
+
+            assert!(
+                seen == joined(&as_one_line_each(language, &text)),
+                "{language:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_long_line_changed_bit_by_bit_is_coloured_as_one_coloured_anew() {
+        const PIECES: [&str; 9] = ["\"", "/*", "*/", "x", " ", "'", "\n", "`", "//"];
+
+        let mut seed = 0x1096_u64;
+        let line = "let a=\"one two\";call(a,1);/* so */b();".repeat(1200);
+        let mut text = Rope::from(&*format!(
+            "let first;\n{line}\nlet middle;\n{line}\nlast();"
+        ));
+        let (colouring, asked) = counted(Language::JavaScript);
+
+        for round in 0..120 {
+            let start = drawn(&mut seed, text.len() + 1);
+            let end = (start + drawn(&mut seed, 30)).min(text.len());
+
+            text = text.replaced(start..end, PIECES[drawn(&mut seed, PIECES.len())]);
+
+            let (anew, asked_anew) = counted(Language::JavaScript);
+
+            let changed = seen_at_last(&colouring, &text, &asked).concat();
+            let read_anew = seen_at_last(&anew, &text, &asked_anew).concat();
+
+            let differing = changed
+                .iter()
+                .zip(&read_anew)
+                .find(|(one, other)| one != other);
+
+            assert_eq!(differing, None, "{round}");
+            assert_eq!(changed.len(), read_anew.len(), "{round}");
+        }
     }
 
     #[test]
@@ -441,9 +659,9 @@ mod tests {
         let (colouring, _) = counted(Language::Rust);
         let middle = 100_000..100_050;
 
-        colouring.lines(&text, middle.clone());
+        colouring.lines(&text, middle.clone(), &everything);
         colouring.clone().catch_up();
-        colouring.lines(&text, middle.clone());
+        colouring.lines(&text, middle.clone(), &everything);
 
         let started = Instant::now();
 
@@ -451,14 +669,14 @@ mod tests {
             let at = text.line_start(middle.start + 10) + 4;
 
             text = text.replaced(at..at, "x");
-            colouring.lines(&text, middle.start + round..middle.end + round);
+            colouring.lines(&text, middle.start + round..middle.end + round, &everything);
         }
 
         assert!(started.elapsed() < ENOUGH * 10, "{:?}", started.elapsed());
 
         let started = Instant::now();
 
-        colouring.lines(&text, 199_900..199_950);
+        colouring.lines(&text, 199_900..199_950, &everything);
 
         assert!(started.elapsed() < ENOUGH, "{:?}", started.elapsed());
 
@@ -467,7 +685,7 @@ mod tests {
         let started = Instant::now();
 
         for _ in 0..20 {
-            colouring.lines(&single, 0..1);
+            colouring.lines(&single, 0..1, &|_| 4000..8000);
         }
 
         assert!(started.elapsed() < ENOUGH * 10, "{:?}", started.elapsed());

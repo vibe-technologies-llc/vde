@@ -1,9 +1,10 @@
 use std::{path::PathBuf, time::Duration};
 
+use vde_config::DrawingTablet;
 use vde_core::{Rect, Size};
 use vde_input::{
-    Abilities, About, Buttons, Input, Pad, PadShape, Pen, Tablet, TabletDevice, TabletId, Tool,
-    ToolKind, Touch,
+    Abilities, About, Buttons, Gesture, Input, Pad, PadShape, PadSide, Pen, Tablet, TabletDevice,
+    TabletId, Tool, ToolKind, Touch,
 };
 use wayland_client::{
     Connection, Dispatch, Proxy, QueueHandle, WEnum, event_created_child,
@@ -368,8 +369,7 @@ fn pad() -> TabletDevice {
         rings: 1,
         strips: 1,
         dials: 1,
-        modes: 2,
-        mode: 0,
+        sides: vec![PadSide { modes: 2, mode: 0 }],
     })
 }
 
@@ -856,6 +856,218 @@ fn a_pen_display_reaches_its_own_screen_and_a_tablet_without_one_all_of_them() {
         .a_tablet_comes(tablet(TabletId(6), false, (476.0, 268.0)));
 
     assert_eq!(place(&mut desk, TabletId(6)), (1000, 400));
+}
+
+fn drawn_at(desk: &mut Desk, at: (i32, i32)) -> (i32, i32) {
+    desk.draws(pen(at));
+
+    let at = desk.shell.pointer().unwrap().at;
+
+    (at.x, at.y)
+}
+
+fn wishes(desk: &mut Desk, wished: DrawingTablet) {
+    desk.shell
+        .has_tablets(&[("A tablet".to_owned(), wished)].into());
+}
+
+#[test]
+fn a_tablet_is_mapped_to_the_screen_and_by_the_part_that_were_chosen() {
+    let mut desk = Desk::new();
+
+    desk.shell
+        .show_on(vec![screen("DP-1", 1.0), screen("DP-2", 1.0)]);
+    desk.has_a_tablet();
+
+    assert_eq!(drawn_at(&mut desk, (500, 400)), (1000, 400));
+
+    let on_the_second = DrawingTablet {
+        screen: Some("DP-2".to_owned()),
+        ..DrawingTablet::default()
+    };
+
+    wishes(&mut desk, on_the_second.clone());
+
+    assert_eq!(drawn_at(&mut desk, (500, 400)), (1500, 400));
+    assert_eq!(drawn_at(&mut desk, (0, 0)), (1000, 0));
+    assert_eq!(drawn_at(&mut desk, (1000, 800)), (1999, 799));
+    assert_eq!(
+        desk.shell
+            .screen_answering(Input::Pen(pen((10, 10))))
+            .unwrap(),
+        "DP-2"
+    );
+
+    wishes(
+        &mut desk,
+        DrawingTablet {
+            area_width: 0.5,
+            area_across: 0.0,
+            ..on_the_second.clone()
+        },
+    );
+
+    assert_eq!(drawn_at(&mut desk, (250, 400)), (1500, 400));
+    assert_eq!(drawn_at(&mut desk, (900, 400)), (1999, 400));
+
+    wishes(
+        &mut desk,
+        DrawingTablet {
+            screen: Some("HDMI-1".to_owned()),
+            ..on_the_second
+        },
+    );
+
+    assert_eq!(drawn_at(&mut desk, (500, 400)), (1000, 400));
+}
+
+#[test]
+fn what_was_drawn_keeps_its_aspect_ratio_where_that_was_chosen() {
+    let mut desk = Desk::new();
+
+    desk.shell
+        .show_on(vec![screen("DP-1", 1.0), screen("DP-2", 1.0)]);
+    wishes(
+        &mut desk,
+        DrawingTablet {
+            keeps_its_proportions: true,
+            ..DrawingTablet::default()
+        },
+    );
+    desk.has_a_tablet();
+
+    let (left, top) = drawn_at(&mut desk, (400, 400));
+    let (right, _) = drawn_at(&mut desk, (600, 400));
+    let (_, bottom) = drawn_at(&mut desk, (400, 480));
+    let millimetres = (0.2 * 200.0, 0.1 * 125.0);
+
+    let density = (
+        f64::from(right - left) / millimetres.0,
+        f64::from(bottom - top) / millimetres.1,
+    );
+
+    assert!((density.0 - density.1).abs() < 0.2, "{density:?}");
+}
+
+#[test]
+fn a_pen_display_belongs_to_the_screen_that_was_chosen_for_it() {
+    let mut desk = Desk::new();
+
+    desk.shell
+        .show_on(vec![screen("DP-1", 1.0), screen("eDP-1", 1.0)]);
+    desk.shell
+        .a_tablet_comes(tablet(TABLET, true, (476.0, 268.0)));
+
+    assert_eq!(drawn_at(&mut desk, (500, 400)), (1500, 400));
+
+    wishes(
+        &mut desk,
+        DrawingTablet {
+            screen: Some("DP-1".to_owned()),
+            area_width: 0.5,
+            keeps_its_proportions: true,
+            ..DrawingTablet::default()
+        },
+    );
+
+    assert_eq!(drawn_at(&mut desk, (500, 400)), (500, 400));
+}
+
+#[test]
+fn a_pad_with_a_mode_on_each_side_has_a_group_for_each_and_switches_only_one() {
+    let mut desk = Desk::new();
+    let two_sided = TabletDevice::Pad(PadShape {
+        about: about(PAD, "Its pad"),
+        buttons: 4,
+        rings: 2,
+        strips: 0,
+        dials: 0,
+        sides: vec![PadSide { modes: 3, mode: 1 }, PadSide { modes: 3, mode: 2 }],
+    });
+
+    desk.has_a_tablet();
+    desk.shell.a_tablet_comes(two_sided);
+
+    let mut program = desk.enter();
+
+    let _seat = program.knows_tablets();
+
+    desk.talk(&mut program);
+
+    let groups: Vec<Drawn> = program
+        .of_the_pen()
+        .into_iter()
+        .filter(|drawn| {
+            matches!(
+                drawn,
+                Drawn::Group | Drawn::GroupButtons(_) | Drawn::Ring | Drawn::Modes(_)
+            )
+        })
+        .collect();
+
+    assert_eq!(
+        groups,
+        [
+            Drawn::Group,
+            Drawn::GroupButtons(vec![0, 1]),
+            Drawn::Ring,
+            Drawn::Modes(3),
+            Drawn::Group,
+            Drawn::GroupButtons(vec![2, 3]),
+            Drawn::Ring,
+            Drawn::Modes(3),
+        ]
+    );
+
+    let _pane = program.opened(&mut desk, 200, 100);
+
+    assert_eq!(
+        program.of_the_pen(),
+        [Drawn::PadEntered, Drawn::Mode(1), Drawn::Mode(2)]
+    );
+
+    for (number, mode) in [(0, 1), (2, 0), (3, 0), (1, 1)] {
+        desk.hear(Input::Pad(Pad::Button {
+            pad: PAD,
+            at: Duration::from_millis(8),
+            number,
+            is_pressed: true,
+            mode,
+        }));
+    }
+
+    desk.talk(&mut program);
+
+    assert_eq!(
+        program.of_the_pen(),
+        [
+            Drawn::PadButton(0, true),
+            Drawn::Mode(0),
+            Drawn::PadButton(2, true),
+            Drawn::PadButton(3, true),
+            Drawn::PadButton(1, true),
+        ]
+    );
+}
+
+#[test]
+fn a_hand_that_rests_on_the_touchpad_does_not_take_the_pointer_from_the_pen() {
+    let mut desk = Desk::new();
+
+    let (mut program, _pane) = drawing(&mut desk);
+
+    desk.draws(touching((410, 360)));
+    desk.talk(&mut program);
+    program.of_the_pen();
+
+    desk.hear(Input::Gesture(Gesture::HoldBegins { fingers: 1 }));
+    desk.draws(touching((420, 360)));
+    desk.talk(&mut program);
+
+    assert!(matches!(
+        program.of_the_pen()[..],
+        [Drawn::Motion(..), Drawn::Frame(_)]
+    ));
 }
 
 #[test]

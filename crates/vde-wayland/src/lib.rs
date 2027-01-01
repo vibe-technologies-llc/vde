@@ -28,6 +28,7 @@ mod miniatures;
 mod nameplate;
 mod open_windows;
 mod pace;
+mod passes;
 mod places;
 mod pointer;
 mod popup;
@@ -78,6 +79,7 @@ pub use crate::{
         Desks, Open, OpenWindow, OpenWindows, StuckKeys, open_windows_now, tell_of_the_open_windows,
     },
     pace::Pace,
+    passes::Pass,
     places::KnownPlace,
     popup::{Along, Spot},
     reader::{ForTheReader, Grabbing, KeyRead, Reader, UnderPointer},
@@ -89,7 +91,7 @@ pub use crate::{
     station::{Bearing, Hides, Screen, Station},
     summons::{Bell, Caret, Choosing, Summons},
     switching::{Shows, Switches, Switching, ToSwitchTo},
-    taking::Taken,
+    taking::{PointedOn, PointerApart, Taken, TakenApart},
     token::token_to_come_to_the_front,
     transfer::{Arrived, Source},
     wake::Waker,

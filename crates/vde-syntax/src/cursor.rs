@@ -1,26 +1,85 @@
-use crate::scan::{Kind, Span};
+use crate::{
+    code,
+    scan::{Kind, Span},
+};
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Carried {
+    pub line: code::Line,
+    pub is_in_a_value: bool,
+    pub rest: Option<Kind>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Reach {
+    pub from: usize,
+    pub until: usize,
+    pub is_cut: bool,
+}
 
 pub(crate) struct Cursor<'a> {
     pub line: &'a str,
     pub at: usize,
+    pub carried: &'a mut Carried,
     spans: Option<&'a mut Vec<Span>>,
+    reach: Reach,
+}
+
+impl Reach {
+    pub const WHOLE: Self = Self {
+        from: 0,
+        until: usize::MAX,
+        is_cut: false,
+    };
 }
 
 impl<'a> Cursor<'a> {
-    pub fn new(line: &'a str, spans: Option<&'a mut Vec<Span>>) -> Self {
-        Self { line, at: 0, spans }
+    pub fn new(
+        line: &'a str,
+        reach: Reach,
+        carried: &'a mut Carried,
+        spans: Option<&'a mut Vec<Span>>,
+    ) -> Self {
+        Self {
+            line,
+            at: reach.from,
+            carried,
+            spans,
+            reach,
+        }
     }
 
     pub fn narrowed(&mut self, end: usize) -> Cursor<'_> {
         Cursor {
             line: &self.line[..end],
             at: self.at,
+            carried: self.carried,
             spans: self.spans.as_deref_mut(),
+            reach: Reach {
+                is_cut: self.reach.is_cut && end == self.line.len(),
+                ..self.reach
+            },
         }
     }
 
     pub fn is_done(&self) -> bool {
         self.at >= self.line.len()
+    }
+
+    pub fn is_far_enough(&self) -> bool {
+        self.is_done() || self.at >= self.reach.until
+    }
+
+    pub fn is_cut(&self) -> bool {
+        self.reach.is_cut
+    }
+
+    pub fn is_at_the_end_of_the_line(&self) -> bool {
+        self.is_done() && !self.is_cut()
+    }
+
+    pub fn is_resumed(&self) -> bool {
+        self.reach.from > 0
     }
 
     pub fn is_coloured(&self) -> bool {
@@ -51,7 +110,7 @@ impl<'a> Cursor<'a> {
     }
 
     pub fn is_first_of_the_line(&self) -> bool {
-        self.line[..self.at].trim_start().is_empty()
+        !self.is_resumed() && self.line[..self.at].trim_start().is_empty()
     }
 
     pub fn eats(&mut self, what: &str) -> bool {
@@ -112,6 +171,14 @@ impl<'a> Cursor<'a> {
     }
 
     pub fn paint_rest(&mut self, kind: Kind) {
+        if self.is_cut() && kind != Kind::String {
+            self.carried.rest = Some(kind);
+        }
+
+        self.paint_onward(kind);
+    }
+
+    pub fn paint_onward(&mut self, kind: Kind) {
         self.paint_next(self.line.len() - self.at, kind);
     }
 

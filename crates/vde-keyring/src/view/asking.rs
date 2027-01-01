@@ -9,9 +9,11 @@ use vde_wallets::Wallet;
 
 use crate::{
     app::{
-        Asks, BroughtOver, COPY_PASSWORD, COPY_PASSWORD_AGAIN, Keyring, Message, NEW_RING, name_of,
+        Asks, BroughtOver, COPY_PASSWORD, COPY_PASSWORD_AGAIN, Keyring, LOGIN_PASSWORD, Message,
+        NEW_RING, name_of,
     },
     keeper::InTheWallet,
+    looking::place_of,
     parts::{View, button, dangerous, gap, main_button, prose},
     words,
 };
@@ -177,6 +179,7 @@ pub fn dialog(app: &Keyring) -> Option<Dialog<Message>> {
         Asks::BringBack {
             from,
             password,
+            login,
             problem,
             is_working,
         } => {
@@ -184,18 +187,31 @@ pub fn dialog(app: &Keyring) -> Option<Dialog<Message>> {
                 .file_name()
                 .map(|name| name.to_string_lossy().into_owned())
                 .unwrap_or_default();
-            let can_be_brought = !password.is_empty() && !is_working;
+            let is_typed = login.as_ref().is_none_or(|login| !login.is_empty());
+            let can_be_brought = !password.is_empty() && is_typed && !is_working;
             let mut all = vec![
                 said(words::bring_back_about(file)),
                 secret_field(
                     COPY_PASSWORD,
                     password.clone(),
-                    words::password(),
+                    words::copy_password(),
                     true,
                     Message::TypedTheCopyPassword,
                     Some(Message::BringsTheCopyBack),
                 ),
             ];
+
+            if let Some(login) = login {
+                all.push(secret_field(
+                    LOGIN_PASSWORD,
+                    login.clone(),
+                    words::login_password(),
+                    false,
+                    Message::TypedTheLoginPassword,
+                    Some(Message::BringsTheCopyBack),
+                ));
+                all.push(said(words::bring_back_over_about()));
+            }
 
             if let Some(problem) = problem {
                 all.push(prose(problem.to_string(), Size::Small, Tone::Danger));
@@ -210,6 +226,48 @@ pub fn dialog(app: &Keyring) -> Option<Dialog<Message>> {
             ]));
             dialog_of(words::bring_back_title(), Icon::Upload, all)
         }
+
+        Asks::ForgetTheOwn { program } => dialog_of(
+            words::forget_the_own_title(),
+            Icon::Trash,
+            vec![
+                prose(
+                    words::forget_the_own(app.faces.called(program)),
+                    Size::Plain,
+                    Tone::Plain,
+                ),
+                said(words::forget_the_own_about()),
+                gap(2.0),
+                Element::answers(vec![
+                    dangerous(
+                        "forget-the-own",
+                        Icon::Trash,
+                        words::remove_for_good(),
+                        Message::ForgetsTheOwn,
+                    ),
+                    main_button(words::keep_it(), Some(Message::ClosesTheDialog)),
+                ]),
+            ],
+        ),
+
+        Asks::MoveTheProgram { program, to } => dialog_of(
+            words::move_the_app_title(),
+            Icon::Exchange,
+            vec![
+                prose(
+                    words::move_the_app(app.faces.called(program), app.faces.called(to)),
+                    Size::Plain,
+                    Tone::Plain,
+                ),
+                said(words::was_at(place_of(program))),
+                said(words::is_now_at(place_of(to))),
+                gap(2.0),
+                Element::answers(vec![
+                    cancel(),
+                    main_button(words::move_it(), Some(Message::MovesTheProgram)),
+                ]),
+            ],
+        ),
 
         Asks::BringOver {
             wallet,

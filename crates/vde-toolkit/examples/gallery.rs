@@ -9,10 +9,10 @@ use vde_dates::Dates;
 use vde_theme::Appearance;
 use vde_toolkit::{
     App, Area, Branch, Button, Calendar, Canvas, Cell, Choice, Chosen, Column, Command, Crumb,
-    Desk, Dialog, Drawn, Element, Face, Fold, Folded, Footed, Greeting, Ground, Guest, Head, Item,
-    Line, Many, Mixer, MixerPart, Offer, Offers, PasswordPill, Pick, Picks, Piece, Ruled, Said,
-    SecretTyping, Setting, Sign, Stepper, Stroke, Swatch, Tag, Ticked, Tone, Tried, Way, Wide,
-    Word,
+    Desk, Dialog, Drawn, Element, Face, Fold, Folded, Footed, Gathered, Greeting, Ground, Guest,
+    Head, Item, Line, Many, Mixer, MixerPart, Offer, Offers, PasswordPill, Pick, Picks, Piece,
+    Ruled, Said, SecretTyping, Setting, Sign, Stepper, Stroke, Swatch, Tag, Ticked, Tone, Tried,
+    Way, Wide, Word,
     document::{Action, Document},
     widgets::{Icon, Number, Question},
 };
@@ -352,6 +352,39 @@ impl Gallery {
         )
     }
 
+    fn gathering(&self) -> Element<Message> {
+        let row = |key: String, text: String, means: Message| {
+            Element::from(Area {
+                around: (12.0, 5.0),
+                least: 48.0,
+                means: Some(means),
+                ..Area::of(key, Element::text(text))
+            })
+        };
+        let below = || {
+            vec![(
+                "what it holds".to_owned(),
+                Element::around(12.0, 10.0, Element::button("Inside it", Message::Greet)),
+            )]
+        };
+
+        Element::Gathering(
+            ["An entry that opens", "The one below it"]
+                .into_iter()
+                .enumerate()
+                .map(|(place, name)| Gathered {
+                    key: name.to_owned(),
+                    head: row(
+                        format!("gathered {name}"),
+                        name.to_owned(),
+                        Message::UnfoldRow(place),
+                    ),
+                    below: (self.unfolded_row == Some(place)).then(below),
+                })
+                .collect(),
+        )
+    }
+
     fn time(&self) -> Setting<Message> {
         let minutes = (19 * 60 + 15 * self.quarters).rem_euclid(24 * 60);
 
@@ -642,6 +675,7 @@ impl App for Gallery {
             Element::button("A dialog", Message::AskAbout(true)),
             Element::heading("Rows that open into cards"),
             self.folding(),
+            self.gathering(),
             Element::heading("A date"),
             self.calendar(),
             Element::heading("A colour of one's own"),

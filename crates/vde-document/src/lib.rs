@@ -17,7 +17,7 @@ pub use crate::{
     manners::{Indentation, Manners},
     needle::{Needle, Tally},
     one_byte::OneByte,
-    rope::Rope,
-    rows::{Advances, Row, Rows},
+    rope::{Change, Rope},
+    rows::{Advances, Piece, Row, Rows},
     span::{TabStop, advanced},
 };

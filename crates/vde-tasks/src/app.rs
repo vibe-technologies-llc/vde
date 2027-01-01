@@ -1,5 +1,5 @@
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     process, slice,
     sync::{
         Arc,
@@ -31,7 +31,7 @@ use crate::{
     log::Log,
     naming::{Resource, called},
     roster::{Key, Pane, Seen, Task},
-    services::{self, Order, Service, Standing, Whose},
+    services::{self, Anothers, Order, Service, Shown, Standing, Whose},
     threads::Watched,
     view,
     watch::{self, Nudge},
@@ -72,7 +72,7 @@ pub enum Message {
     Seen(Box<Seen>),
     Windows(Vec<OpenWindow>),
     Services(Whose, Arc<[Service]>),
-    ShowsTheServices(Whose),
+    ShowsTheServices(Shown),
     Goes(Page),
     SortsBy(Resource),
     SortsByName,
@@ -93,6 +93,8 @@ pub enum Message {
     Ended(Ended),
     Waits(Key),
     Orders(Whose, String, Order),
+    OrdersAnothers(u32, String, Order),
+    TurnedAnothers(u32, String, Order),
     ShowsTheLog(Whose, String),
     Logged(u64, Told),
     SearchesTheLog(String),
@@ -116,7 +118,8 @@ pub struct Tasks {
     pub has_no_services: bool,
     pub system_services: Arc<[Service]>,
     pub has_no_system_services: bool,
-    pub whose: Whose,
+    pub shown_services: Shown,
+    stopped_of_others: BTreeSet<(u32, String)>,
     pub sort: Sort,
     pub resource: Resource,
     pub grown: Option<Resource>,
@@ -242,6 +245,14 @@ impl Tasks {
             Whose::Yours => &self.services,
             Whose::TheSystems => &self.system_services,
         }
+    }
+
+    pub fn services_of_others(&self) -> Vec<Anothers> {
+        services::of_others(
+            self.seen.processes(),
+            self.seen.person,
+            &self.stopped_of_others,
+        )
     }
 
     pub fn stopped(&self) -> usize {
@@ -423,7 +434,8 @@ impl Tasks {
             services::are_asked_for(Whose::Yours, desk.post());
         }
 
-        let are_the_systems_shown = self.page == Page::Services && self.whose == Whose::TheSystems;
+        let are_the_systems_shown =
+            self.page == Page::Services && self.shown_services == Shown::Of(Whose::TheSystems);
 
         if are_the_systems_shown
             && self
@@ -574,19 +586,28 @@ impl Tasks {
     fn does(&self, who: Who, deed: Deed, desk: &Desk<Message>) {
         let process = self.seen.process(who);
         let name = process.map(called).unwrap_or_default();
-        let signal = match deed {
-            Deed::Pauses => Some(Signal::Pause),
-            Deed::GoesOn => Some(Signal::GoOn),
-            Deed::AsksToEnd | Deed::Gives(_) => None,
-        };
 
-        if let Some(signal) = signal
-            && let Some(process) = process.filter(|process| self.is_of_another(process))
-        {
-            let victim = victim_of_a_process(process, self.seen.person);
+        if let Some(process) = process.filter(|process| self.is_of_another(process)) {
+            let victim = || victim_of_a_process(process, self.seen.person);
 
-            administrator::signals(signal, victim, desk.post());
-            return;
+            match deed {
+                Deed::Pauses => {
+                    administrator::signals(Signal::Pause, victim(), desk.post());
+                    return;
+                }
+
+                Deed::GoesOn => {
+                    administrator::signals(Signal::GoOn, victim(), desk.post());
+                    return;
+                }
+
+                Deed::Gives(nice) => {
+                    administrator::prioritises(nice, victim(), desk.post());
+                    return;
+                }
+
+                Deed::AsksToEnd => {}
+            }
         }
 
         match acting::does(who, deed) {
@@ -816,8 +837,8 @@ impl App for Tasks {
                 self.has_no_system_services = false;
             }
 
-            Message::ShowsTheServices(whose) => {
-                self.whose = whose;
+            Message::ShowsTheServices(shown) => {
+                self.shown_services = shown;
                 self.asked_the_system_at = None;
                 self.asks_for_the_services(desk);
             }
@@ -954,6 +975,16 @@ impl App for Tasks {
 
                 administrator::turns(unit, name, order, desk.post());
             }
+
+            Message::OrdersAnothers(person, unit, order) => {
+                administrator::turns_anothers(person, unit, order, desk.post());
+            }
+
+            Message::TurnedAnothers(person, unit, Order::Stop) => {
+                self.stopped_of_others.insert((person, unit));
+            }
+
+            Message::TurnedAnothers(..) => {}
 
             Message::ShowsTheLog(whose, unit) => self.goes(Page::Log(whose, unit), desk),
 

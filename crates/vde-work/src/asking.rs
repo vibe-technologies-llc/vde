@@ -53,9 +53,23 @@ pub fn answered_by(
     told: &[u8],
     asked: &Asked,
 ) -> io::Result<Option<Vec<u8>>> {
+    answered_with(program, arguments, None, told, asked)
+}
+
+pub fn answered_with(
+    program: &str,
+    arguments: impl IntoIterator<Item = String>,
+    handed_over: Option<(&str, &str)>,
+    told: &[u8],
+    asked: &Asked,
+) -> io::Result<Option<Vec<u8>>> {
     let program = env::current_exe()?.with_file_name(program);
 
-    answered(Command::new(program).args(arguments), told, asked)
+    answered(
+        Command::new(program).args(arguments).envs(handed_over),
+        told,
+        asked,
+    )
 }
 
 fn answered(program: &mut Command, told: &[u8], asked: &Asked) -> io::Result<Option<Vec<u8>>> {

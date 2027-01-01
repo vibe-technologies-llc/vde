@@ -165,6 +165,7 @@ pub fn typed_on<M: Clone + 'static>(
             key: format!("words-{}", writing.turn),
             field: writing.field.clone(),
             caret: Rc::new(move |rect| caret_of(caret, scene(rect), 1.0)),
+            typed: drawing.typing(),
             written: Rc::new(written),
             entered,
         },

@@ -445,16 +445,16 @@ pub fn details(app: &Tasks, process: &Process, ground: Ground) -> View {
     ]
     .into_iter()
     .map(|(name, nice)| {
-        let sign = if name == priority_told(process) {
-            Icon::Check
-        } else {
-            Icon::Blank
+        let sign = match (name == priority_told(process), is_own) {
+            (true, _) => Icon::Check,
+            (false, true) => Icon::Blank,
+            (false, false) => Icon::Lock,
         };
 
         entry(sign, name, Message::Does(who, Deed::Gives(nice)))
     })
     .collect();
-    let priority = if is_own {
+    let priority = if can_be_signalled {
         drops(priority_told(process), vec![priorities])
     } else {
         small(priority_told(process), Tone::Plain)
@@ -635,11 +635,7 @@ fn person_told(app: &Tasks, process: &Process) -> String {
     if process.person == app.seen.person {
         words::you().to_owned()
     } else {
-        app.seen
-            .people
-            .get(&process.person)
-            .cloned()
-            .unwrap_or_else(|| process.person.to_string())
+        app.seen.called(process.person)
     }
 }
 

@@ -11,9 +11,9 @@ pub(crate) fn scan(
     frames: &mut Vec<Frame>,
     base: usize,
 ) {
-    let mut is_in_a_value = false;
+    let mut is_in_a_value = std::mem::take(&mut cursor.carried.is_in_a_value);
 
-    while !cursor.is_done() {
+    while !cursor.is_far_enough() {
         if matches!(
             frames.get(base..).and_then(<[Frame]>::last),
             Some(Frame::Until { .. })
@@ -23,6 +23,8 @@ pub(crate) fn scan(
             code(language, cursor, frames, base, &mut is_in_a_value);
         }
     }
+
+    cursor.carried.is_in_a_value = is_in_a_value && !cursor.is_at_the_end_of_the_line();
 }
 
 fn is_of_a_name(letter: char) -> bool {
@@ -105,7 +107,20 @@ fn code(
 
         match end {
             Some((end, _)) => cursor.paint_next(end + 1, Kind::String),
-            None => cursor.paint_rest(Kind::String),
+
+            None => {
+                if cursor.is_cut() {
+                    push(
+                        frames,
+                        Frame::Until {
+                            end: first.to_string().into(),
+                            kind: Kind::String,
+                        },
+                    );
+                }
+
+                cursor.paint_rest(Kind::String);
+            }
         }
     } else if matches!(first, '@' | '!') {
         named(cursor, 1, Kind::Keyword);

@@ -1,5 +1,7 @@
 use std::{
+    fs,
     io::{Read, Write},
+    os::unix::{fs::MetadataExt, process::CommandExt},
     path::PathBuf,
     process::{Command, Stdio},
     time::{Duration, Instant},
@@ -40,7 +42,13 @@ pub struct Target {
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub enum SystemErrand {
     Signal(Signal, Vec<Target>),
+    Prioritise(i32, Vec<Target>),
     Turn(Verb, String),
+    TurnOf {
+        person: u32,
+        verb: Verb,
+        unit: String,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -54,7 +62,7 @@ pub enum Reached {
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub enum SystemDone {
-    Signalled(Vec<Reached>),
+    Reached(Vec<Reached>),
     Turned,
 }
 
@@ -72,6 +80,10 @@ pub enum SystemTrouble {
     NotAService,
     #[error("the computer needs this service")]
     IsNeeded,
+    #[error("{nice} is not a priority")]
+    NotAPriority { nice: i32 },
+    #[error("nobody with the number {person} is signed in")]
+    NotSignedIn { person: u32 },
     #[error("systemctl could not be started")]
     NoSystemctl,
     #[error("systemd did not do it (exit code {code:?})")]
@@ -80,6 +92,7 @@ pub enum SystemTrouble {
 
 struct Machine {
     systemctl: PathBuf,
+    people: PathBuf,
 }
 
 impl Signal {
@@ -120,14 +133,27 @@ impl Machine {
     fn does(&self, errand: SystemErrand) -> std::result::Result<SystemDone, SystemTrouble> {
         match errand {
             SystemErrand::Signal(signal, targets) => {
-                signals(signal, &targets).map(SystemDone::Signalled)
+                signals(signal, &targets).map(SystemDone::Reached)
             }
 
-            SystemErrand::Turn(verb, unit) => self.turns(verb, &unit).map(|()| SystemDone::Turned),
+            SystemErrand::Prioritise(nice, targets) => {
+                prioritises(nice, &targets).map(SystemDone::Reached)
+            }
+
+            SystemErrand::Turn(verb, unit) => self.turns(verb, &unit, self.command(verb, &unit)),
+
+            SystemErrand::TurnOf { person, verb, unit } => {
+                self.turns(verb, &unit, self.command_as(person, verb, &unit)?)
+            }
         }
     }
 
-    fn turns(&self, verb: Verb, unit: &str) -> std::result::Result<(), SystemTrouble> {
+    fn turns(
+        &self,
+        verb: Verb,
+        unit: &str,
+        mut command: Command,
+    ) -> std::result::Result<SystemDone, SystemTrouble> {
         if !is_a_service(unit) {
             return Err(SystemTrouble::NotAService);
         }
@@ -136,23 +162,44 @@ impl Machine {
             return Err(SystemTrouble::IsNeeded);
         }
 
-        let ended = self
-            .command(verb, unit)
-            .status()
-            .map_err(|_| SystemTrouble::NoSystemctl)?;
+        let ended = command.status().map_err(|_| SystemTrouble::NoSystemctl)?;
 
         if ended.success() {
-            Ok(())
+            Ok(SystemDone::Turned)
         } else {
             Err(SystemTrouble::NotTurned { code: ended.code() })
         }
     }
 
     fn command(&self, verb: Verb, unit: &str) -> Command {
+        self.command_for("--system", verb, unit)
+    }
+
+    fn command_as(
+        &self,
+        person: u32,
+        verb: Verb,
+        unit: &str,
+    ) -> std::result::Result<Command, SystemTrouble> {
+        let folder = self.people.join(person.to_string());
+        let theirs = fs::symlink_metadata(&folder)
+            .ok()
+            .filter(|about| about.is_dir() && about.uid() == person)
+            .ok_or(SystemTrouble::NotSignedIn { person })?;
+        let mut command = self.command_for("--user", verb, unit);
+
+        command
+            .uid(person)
+            .gid(theirs.gid())
+            .env("XDG_RUNTIME_DIR", &folder);
+        Ok(command)
+    }
+
+    fn command_for(&self, manager: &str, verb: Verb, unit: &str) -> Command {
         let mut command = Command::new(&self.systemctl);
 
         command
-            .args(["--system", "--no-ask-password", verb.word(), "--", unit])
+            .args([manager, "--no-ask-password", verb.word(), "--", unit])
             .env_clear()
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -164,6 +211,7 @@ impl Machine {
 pub fn serve_system(from: impl Read, into: impl Write) -> Result<()> {
     let machine = Machine {
         systemctl: PathBuf::from("/usr/bin/systemctl"),
+        people: PathBuf::from("/run/user"),
     };
 
     machine.serves(from, into)
@@ -210,15 +258,17 @@ pub fn is_needed(unit: &str) -> bool {
     NEEDED.contains(&unit) || unit.starts_with(OF_A_PERSONS_SESSION)
 }
 
-fn signals(signal: Signal, targets: &[Target]) -> std::result::Result<Vec<Reached>, SystemTrouble> {
-    const PATIENCE: Duration = Duration::from_secs(3);
-
+fn held_for(
+    targets: &[Target],
+    done: impl Fn(&Held) -> vde_load::Result<()>,
+) -> std::result::Result<Vec<std::result::Result<Held, Reached>>, SystemTrouble> {
     if targets.len() > MOST_AT_ONCE {
         return Err(SystemTrouble::TooMany);
     }
 
     let own = std::process::id();
-    let sent: Vec<std::result::Result<Held, Reached>> = targets
+
+    Ok(targets
         .iter()
         .map(|&Target { pid, began }| {
             if pid <= 1 || pid == own {
@@ -231,10 +281,29 @@ fn signals(signal: Signal, targets: &[Target]) -> std::result::Result<Vec<Reache
             };
             let held = Held::of(Who { pid, began }).map_err(reached)?;
 
-            signal.sent_to(&held).map_err(reached)?;
+            done(&held).map_err(reached)?;
             Ok(held)
         })
-        .collect();
+        .collect())
+}
+
+fn prioritises(nice: i32, targets: &[Target]) -> std::result::Result<Vec<Reached>, SystemTrouble> {
+    if !(-20..=19).contains(&nice) {
+        return Err(SystemTrouble::NotAPriority { nice });
+    }
+
+    let held = held_for(targets, |held| held.gives_it_the_priority(nice))?;
+
+    Ok(held
+        .into_iter()
+        .map(|held| held.map_or_else(|reached| reached, |_| Reached::Done))
+        .collect())
+}
+
+fn signals(signal: Signal, targets: &[Target]) -> std::result::Result<Vec<Reached>, SystemTrouble> {
+    const PATIENCE: Duration = Duration::from_secs(3);
+
+    let sent = held_for(targets, |held| signal.sent_to(held))?;
     let until = Instant::now() + PATIENCE;
 
     Ok(sent
@@ -256,17 +325,19 @@ fn signals(signal: Signal, targets: &[Target]) -> std::result::Result<Vec<Reache
 #[cfg(test)]
 mod tests {
     use std::{
+        env,
         ffi::OsStr,
         fs, io,
+        os::unix::fs::MetadataExt,
         path::PathBuf,
-        process::{Child, Command},
+        process::{self, Child, Command},
         thread,
         time::Duration,
     };
 
     use super::{
         MOST_AT_ONCE, Machine, Reached, Signal, SystemDone, SystemErrand, SystemTrouble, Target,
-        Verb, is_a_service, is_needed, signals,
+        Verb, is_a_service, is_needed, prioritises, signals,
     };
     use crate::helper::{hear_secret, say_secret};
 
@@ -309,6 +380,7 @@ mod tests {
     fn standing_in(systemctl: &str) -> Machine {
         Machine {
             systemctl: PathBuf::from(systemctl),
+            people: PathBuf::from("/nowhere"),
         }
     }
 
@@ -339,7 +411,7 @@ mod tests {
         assert_eq!(
             signals(
                 Signal::End,
-                &[another, nobody(0), nobody(1), nobody(std::process::id())]
+                &[another, nobody(0), nobody(1), nobody(process::id())]
             ),
             Ok(vec![
                 Reached::Gone,
@@ -353,6 +425,75 @@ mod tests {
             signals(Signal::End, &vec![another; MOST_AT_ONCE + 1]),
             Err(SystemTrouble::TooMany)
         );
+    }
+
+    #[test]
+    fn a_process_gets_the_priority_that_was_asked_for_and_nothing_gets_one_there_is_not() {
+        let sleeper = Sleeper::begun();
+        let target = sleeper.target();
+        let nobody = Target { pid: 1, began: 0 };
+
+        assert_eq!(
+            prioritises(19, &[target, nobody]),
+            Ok(vec![Reached::Done, Reached::Guarded])
+        );
+        assert_eq!(sleeper.told()[16], "19");
+
+        for nice in [-21, 20] {
+            assert_eq!(
+                prioritises(nice, &[target]),
+                Err(SystemTrouble::NotAPriority { nice })
+            );
+        }
+    }
+
+    #[test]
+    fn a_service_of_another_person_is_turned_as_that_person_and_only_while_they_are_signed_in() {
+        let people = env::temp_dir().join(format!("vde-people-{}", process::id()));
+
+        fs::create_dir_all(&people).unwrap();
+
+        let person = fs::metadata(&people).unwrap().uid();
+        let folder = people.join(person.to_string());
+        let machine = Machine {
+            people: people.clone(),
+            ..standing_in("true")
+        };
+
+        let turns = |unit: &str| {
+            machine.does(SystemErrand::TurnOf {
+                person,
+                verb: Verb::Stop,
+                unit: unit.to_owned(),
+            })
+        };
+
+        assert_eq!(
+            turns("sync.service"),
+            Err(SystemTrouble::NotSignedIn { person })
+        );
+
+        fs::create_dir(&folder).unwrap();
+
+        let command = machine
+            .command_as(person, Verb::Stop, "sync.service")
+            .unwrap();
+        let said: Vec<&OsStr> = command.get_args().collect();
+        let environment: Vec<_> = command.get_envs().collect();
+
+        assert_eq!(
+            said,
+            ["--user", "--no-ask-password", "stop", "--", "sync.service"]
+        );
+        assert_eq!(
+            environment,
+            [(OsStr::new("XDG_RUNTIME_DIR"), Some(folder.as_os_str()))]
+        );
+        assert_eq!(turns("sync.service"), Ok(SystemDone::Turned));
+        assert_eq!(turns("sync"), Err(SystemTrouble::NotAService));
+        assert_eq!(turns("dbus.service"), Err(SystemTrouble::IsNeeded));
+
+        fs::remove_dir_all(people).unwrap();
     }
 
     #[test]

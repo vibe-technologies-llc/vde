@@ -1,7 +1,7 @@
 use std::{collections::HashMap, os::unix::net::UnixStream, process::Child, sync::Arc};
 
 use vde_config::{RemoteControl, Settings};
-use vde_wayland::{RemoteInput, screens_here, windows_here};
+use vde_wayland::{Pass, RemoteInput, screens_here, windows_here};
 use vde_work::{Asked, Seen, Shared, Sharing, ToShare};
 use zbus::{Connection, ObjectServer, OwnedObjectPath, Variant, fdo, interface, message::Header};
 
@@ -11,7 +11,8 @@ use crate::{
     remote::{Desk, Ending, Meant, Relay, Stopped},
     service::{Answered, answered, done_in_turn},
     sharing::{
-        Restored, Session, Sessions, Unshared, VENDOR, Wanted, filmed_each, name_of, stopped,
+        Restored, Session, Sessions, Unshared, VENDOR, Wanted, filmed_each, name_of, pass_for,
+        stopped,
     },
     words,
 };
@@ -759,7 +760,12 @@ fn controlled(
             controls: asking.devices,
             sends: 0,
         }
-        .put(asked)
+        .put_to_one_who_has(
+            pass_for(all.iter().map(|(shown, _)| shown))
+                .as_ref()
+                .map(Pass::handed_over),
+            asked,
+        )
         .map_err(Unshared::from)?,
     };
     let Some(answer) = answer else {

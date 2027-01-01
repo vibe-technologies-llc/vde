@@ -1,7 +1,7 @@
 use std::{fmt, path::PathBuf, rc::Rc, sync::Arc};
 
 use jiff::civil::Date;
-use vde_core::{Chord, Picture, Rgb, Secret};
+use vde_core::{Chord, KeyEvent, Picture, Rgb, Secret};
 use vde_dates::Dates;
 use vde_document::{Action, Needle, Snapshot};
 use vde_syntax::Colouring;
@@ -695,6 +695,13 @@ pub enum Folded<M> {
     Whole(Element<M>),
 }
 
+#[derive(Clone)]
+pub struct Gathered<M> {
+    pub key: String,
+    pub head: Element<M>,
+    pub below: Option<Vec<(String, Element<M>)>>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shuffle {
     To(usize),
@@ -784,11 +791,14 @@ pub struct Written {
     pub composing: String,
 }
 
+pub type TypedBy = Rc<dyn Fn(&mut TextField, &KeyEvent) -> bool>;
+
 #[derive(Clone)]
 pub struct Lettered<M> {
     pub key: String,
     pub field: TextField,
     pub caret: Rc<dyn Fn(Rect) -> Rect>,
+    pub typed: TypedBy,
     pub written: Turned<M, Written>,
     pub entered: M,
 }
@@ -909,6 +919,7 @@ pub enum Element<M> {
     Footed(Vec<Footed<M>>),
     Wrapped(usize, f32, Vec<Self>),
     Folding(Vec<Fold<M>>),
+    Gathering(Vec<Gathered<M>>),
     LookedAt(Turned<M, bool>, Box<Self>),
     Flowing(f32, Vec<Self>),
     Tick(Tick<M>),
@@ -1158,6 +1169,10 @@ impl<M> fmt::Debug for Element<M> {
             Self::Folding(all) => formatter
                 .debug_list()
                 .entries(all.iter().map(|fold| &fold.key))
+                .finish(),
+            Self::Gathering(all) => formatter
+                .debug_list()
+                .entries(all.iter().map(|one| (&one.key, &one.head, &one.below)))
                 .finish(),
             Self::Flowing(_, all) => formatter.debug_tuple("Flowing").field(all).finish(),
             Self::LookedAt(_, inner) => formatter.debug_tuple("LookedAt").field(inner).finish(),
@@ -1734,6 +1749,16 @@ impl<M> Element<M> {
 
                         Folded::Whole(element) => element.each_part(done),
                         Folded::Band(_) => {}
+                    }
+                }
+            }
+
+            Self::Gathering(all) => {
+                for one in all {
+                    one.head.each_part(done);
+
+                    for (_, part) in one.below.iter().flatten() {
+                        part.each_part(done);
                     }
                 }
             }

@@ -105,7 +105,10 @@ is-worth-watching = This drive has had errors
 is-worth-watching-about = It still works. Back up your files and check it regularly.
 is-failing = This drive is failing
 is-failing-about = Back up your files now and replace the drive.
-test-it = Run self-test
+self-test = Self-test
+tests-about = The extended test reads the whole drive and can take hours. You can keep using the drive.
+test-shortly = Run short test
+test-thoroughly = Run extended test
 test-goes-on = Self-test running, { $share }% complete
 test-passed = Last self-test: no errors
 test-failed = Last self-test: errors found
@@ -120,6 +123,23 @@ was-begun = Power cycles
 was-cut-off = Unsafe shutdowns
 errors = Read and write errors
 bad-sectors = Bad sectors
+change-over-days =
+    { $count ->
+        [one] Change in { $count } day
+       *[other] Change in { $count } days
+    }
+change-over-months =
+    { $count ->
+        [one] Change in { $count } month
+       *[other] Change in { $count } months
+    }
+grew-by = +{ $amount }
+has-not-changed = No change
+told-is-failing = “{ $name }” is failing
+told-has-errors = “{ $name }” has new errors
+told-has-errors-about = It still works. Back up your files and run an extended self-test.
+told-is-worn = “{ $name }” has reached its rated lifetime
+show-the-drive = Show
 all-readings = All values
 reads-at = Read speed
 answers-after = Access time

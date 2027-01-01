@@ -20,6 +20,9 @@ enum Made {
     Pinch {
         surface: SurfaceId,
     },
+    Hold {
+        surface: SurfaceId,
+    },
     OfTheDesktop {
         right: f64,
         down: f64,
@@ -31,6 +34,7 @@ enum Made {
 pub struct Gestures {
     swipes: Vec<ZwpPointerGestureSwipeV1>,
     pinches: Vec<ZwpPointerGesturePinchV1>,
+    holds: Vec<ZwpPointerGestureHoldV1>,
     made: Option<Made>,
 }
 
@@ -82,7 +86,17 @@ impl Shell {
                 self.tell_the_pinched(|pinch, _| pinch.update(time, right, down, scale, turned));
             }
 
-            Gesture::SwipeEnds { is_cancelled } | Gesture::PinchEnds { is_cancelled } => {
+            Gesture::HoldBegins { fingers } => {
+                self.gestures.made = self.seat.pointed_at.map(|surface| Made::Hold { surface });
+
+                let serial = self.next_serial();
+
+                self.tell_the_held(|hold, surface| hold.begin(serial, time, surface, fingers));
+            }
+
+            Gesture::SwipeEnds { is_cancelled }
+            | Gesture::PinchEnds { is_cancelled }
+            | Gesture::HoldEnds { is_cancelled } => {
                 self.end_the_gesture(is_cancelled, time);
             }
         }
@@ -106,6 +120,7 @@ impl Shell {
 
         self.tell_the_swiped(|swipe, _| swipe.end(serial, time, is_cancelled.into()));
         self.tell_the_pinched(|pinch, _| pinch.end(serial, time, is_cancelled.into()));
+        self.tell_the_held(|hold, _| hold.end(serial, time, is_cancelled.into()));
         self.gestures.made = None;
     }
 
@@ -182,6 +197,18 @@ impl Shell {
         }
     }
 
+    fn tell_the_held(&self, tell: impl Fn(&ZwpPointerGestureHoldV1, &WlSurface)) {
+        if let Some(Made::Hold { surface }) = self.gestures.made
+            && let Some(surface) = self.surfaces.get(&surface)
+        {
+            self.gestures
+                .holds
+                .iter()
+                .filter(|hold| hold.id().same_client_as(&surface.raw.id()))
+                .for_each(|hold| tell(hold, &surface.raw));
+        }
+    }
+
     pub(super) fn stop_gesturing(&mut self) {
         if self.gestures.made.is_some() {
             self.end_the_gesture(true, 0);
@@ -209,7 +236,7 @@ impl Dispatch<ZwpPointerGesturesV1, ()> for Shell {
             }
 
             zwp_pointer_gestures_v1::Request::GetHoldGesture { id, .. } => {
-                data.init(id, ());
+                shell.gestures.holds.push(data.init(id, ()));
             }
 
             _ => {}
@@ -261,5 +288,9 @@ impl Dispatch<ZwpPointerGestureHoldV1, ()> for Shell {
         _: &DisplayHandle,
         _: &mut DataInit<'_, Self>,
     ) {
+    }
+
+    fn destroyed(shell: &mut Self, _: ClientId, raw: &ZwpPointerGestureHoldV1, (): &()) {
+        shell.gestures.holds.retain(|known| known != raw);
     }
 }

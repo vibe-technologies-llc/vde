@@ -59,6 +59,12 @@ pub enum Errand {
         from: PathBuf,
         password: Secret,
     },
+    BeginsWithACopy {
+        from: PathBuf,
+        password: Secret,
+        recipe: Recipe,
+        login: Secret,
+    },
     FindsWallets,
     OpensAWallet {
         wallet: Wallet,
@@ -68,6 +74,7 @@ pub enum Errand {
     LeavesTheWallet,
     ChoosesWhereToSave(Secret),
     ChoosesACopy,
+    ChoosesAProgram(String),
     Reconnects,
 }
 
@@ -90,6 +97,7 @@ pub enum Answer {
     CameOver(Result<usize, NotBroughtOver>),
     ChoseWhere(PathBuf, Secret),
     ChoseACopy(PathBuf),
+    ChoseAProgram { program: String, to: Option<String> },
     NoChooser { why: String },
     Lost,
 }
@@ -243,6 +251,19 @@ impl Hands {
                 answers
             }
 
+            Errand::BeginsWithACopy {
+                from,
+                password,
+                recipe,
+                login,
+            } => {
+                let brought = self.begins_with_a_copy((&from, &password), (recipe, &login));
+                let mut answers = vec![Answer::BroughtBack(brought)];
+
+                answers.extend(self.looks());
+                answers
+            }
+
             Errand::FindsWallets => {
                 vec![Answer::FoundWallets(self.data.as_deref().map_or_else(
                     Vec::new,
@@ -273,7 +294,9 @@ impl Hands {
                 Vec::new()
             }
 
-            Errand::ChoosesWhereToSave(_) | Errand::ChoosesACopy => Vec::new(),
+            Errand::ChoosesWhereToSave(_) | Errand::ChoosesACopy | Errand::ChoosesAProgram(_) => {
+                Vec::new()
+            }
         }
     }
 
@@ -334,25 +357,28 @@ impl Hands {
         }
     }
 
+    fn is_of_the_login(&mut self, password: &Secret) -> Option<bool> {
+        let who = (self.who)()?;
+        let is_right = who
+            .checker
+            .is_right(&who.name, password)
+            .inspect_err(|error| eprintln!("vde-keyring: {error}"))
+            .ok()?;
+
+        if !is_right {
+            thread::sleep((self.pause)(self.wrong));
+            self.wrong = self.wrong.saturating_add(1);
+        }
+
+        Some(is_right)
+    }
+
     fn opens(&mut self, recipe: Recipe, password: &Secret, is_former: bool) -> Vec<Answer> {
         if !is_former {
-            let Some(who) = (self.who)() else {
-                return vec![Answer::CannotCheck];
-            };
-
-            match who.checker.is_right(&who.name, password) {
-                Ok(true) => {}
-
-                Ok(false) => {
-                    thread::sleep((self.pause)(self.wrong));
-                    self.wrong = self.wrong.saturating_add(1);
-                    return vec![Answer::NotThePassword];
-                }
-
-                Err(error) => {
-                    eprintln!("vde-keyring: {error}");
-                    return vec![Answer::CannotCheck];
-                }
+            match self.is_of_the_login(password) {
+                Some(true) => {}
+                Some(false) => return vec![Answer::NotThePassword],
+                None => return vec![Answer::CannotCheck],
             }
         }
 
@@ -436,26 +462,35 @@ impl Hands {
     }
 
     fn brings_back(&mut self, from: &Path, password: &Secret) -> Result<usize, NotBroughtBack> {
-        let copy = read_whole(from).map_err(|error| NotBroughtBack::NotRead {
-            why: error.to_string(),
-        })?;
-        let closed = Closed::understood(copy.reveal()).map_err(|_| NotBroughtBack::NotACopy)?;
-        let recipe = closed
-            .recipe(By::Password)
-            .or_else(|| closed.recipe(By::Login))
-            .ok_or(NotBroughtBack::NotACopy)?;
-        let key = recipe
-            .makes(password)
-            .map_err(|error| NotBroughtBack::KeyNotMade {
-                why: error.to_string(),
-            })?;
+        let (copy, key) = copy_with_its_key(from, password)?;
 
-        match self.asks(&Request::BringsBack { copy, key }) {
-            Ok(Reply::BroughtBack { many }) => Ok(many),
-            Ok(Reply::WrongKey) => Err(NotBroughtBack::NotThePassword),
-            Ok(other) => Err(NotBroughtBack::Refused(refusal_in(other))),
-            Err(refusal) => Err(NotBroughtBack::Refused(refusal)),
+        let replied = self.asks(&Request::BringsBack { copy, key });
+
+        many_brought_back(replied)
+    }
+
+    fn begins_with_a_copy(
+        &mut self,
+        (from, password): (&Path, &Secret),
+        (recipe, login): (Recipe, &Secret),
+    ) -> Result<usize, NotBroughtBack> {
+        match self.is_of_the_login(login) {
+            Some(true) => {}
+            Some(false) => return Err(NotBroughtBack::NotTheLoginPassword),
+            None => return Err(NotBroughtBack::CannotCheck),
         }
+
+        let (copy, key) = copy_with_its_key(from, password)?;
+        let login = key_made(&recipe, login)?;
+
+        let replied = self.asks(&Request::BeginsWithACopy {
+            copy,
+            key,
+            recipe,
+            login,
+        });
+
+        many_brought_back(replied)
     }
 
     fn opens_a_wallet(
@@ -534,6 +569,37 @@ impl Drop for Courier {
         {
             eprintln!("vde-keyring: the last things to be done were not done");
         }
+    }
+}
+
+fn key_made(recipe: &Recipe, password: &Secret) -> Result<Key, NotBroughtBack> {
+    recipe
+        .makes(password)
+        .map_err(|error| NotBroughtBack::KeyNotMade {
+            why: error.to_string(),
+        })
+}
+
+fn copy_with_its_key(from: &Path, password: &Secret) -> Result<(Bytes, Key), NotBroughtBack> {
+    let copy = read_whole(from).map_err(|error| NotBroughtBack::NotRead {
+        why: error.to_string(),
+    })?;
+    let closed = Closed::understood(copy.reveal()).map_err(|_| NotBroughtBack::NotACopy)?;
+    let recipe = closed
+        .recipe(By::Password)
+        .or_else(|| closed.recipe(By::Login))
+        .ok_or(NotBroughtBack::NotACopy)?;
+    let key = key_made(&recipe, password)?;
+
+    Ok((copy, key))
+}
+
+fn many_brought_back(replied: Result<Reply, Refusal>) -> Result<usize, NotBroughtBack> {
+    match replied {
+        Ok(Reply::BroughtBack { many }) => Ok(many),
+        Ok(Reply::WrongKey) => Err(NotBroughtBack::NotThePassword),
+        Ok(other) => Err(NotBroughtBack::Refused(refusal_in(other))),
+        Err(refusal) => Err(NotBroughtBack::Refused(refusal)),
     }
 }
 

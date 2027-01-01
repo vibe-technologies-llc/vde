@@ -103,7 +103,14 @@ fn is_meant_for(interface: &str, kind: Kind, said: Option<Offered>, guest: Guest
     match (interface, kind, guest) {
         ("vde_shell_v1" | "vde_x11_v1", ..) => guest == Guest::Part,
 
-        ("vde_asking_v1" | "vde_film_frames_v1" | "vde_film_colours_v1" | "vde_lookout_v1", ..) => {
+        (
+            "vde_asking_v1"
+            | "vde_film_frames_v1"
+            | "vde_film_colours_v1"
+            | "vde_lookout_v1"
+            | "vde_passes_v1",
+            ..,
+        ) => {
             matches!(guest, Guest::Part | Guest::Helper)
         }
 

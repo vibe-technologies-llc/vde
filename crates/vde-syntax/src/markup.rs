@@ -12,7 +12,7 @@ pub(crate) fn scan(
     frames: &mut Vec<Frame>,
     base: usize,
 ) {
-    while !cursor.is_done() {
+    while !cursor.is_far_enough() {
         let inside = frames
             .iter()
             .enumerate()
@@ -59,10 +59,12 @@ fn within_the_markup(inner: Language, cursor: &mut Cursor<'_>, frames: &mut Vec<
         .position(|window| window.eq_ignore_ascii_case(closer));
     let end = found.map_or(cursor.line.len(), |found| cursor.at + found);
 
-    within(inner, &mut cursor.narrowed(end), frames, at + 1);
-    cursor.at = end;
+    let mut narrowed = cursor.narrowed(end);
 
-    if found.is_some() {
+    within(inner, &mut narrowed, frames, at + 1);
+    cursor.at = narrowed.at;
+
+    if found.is_some() && cursor.at == end {
         frames.truncate(at);
     }
 }

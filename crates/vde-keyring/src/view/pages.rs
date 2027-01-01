@@ -1,8 +1,8 @@
 use std::rc::Rc;
 
 use vde_toolkit::{
-    Area, Choice, Element, Ground, Menus, Password, Quick, SecretTyping, Setting, Tone, Typing,
-    Way, Wide,
+    Area, Choice, Element, Gathered, Ground, Menus, Password, Quick, SecretTyping, Setting, Tone,
+    Typing, Way, Wide,
     widgets::{Icon, Size},
 };
 use vde_vault::{Item, Outcome, PASSING, Place, Read, Rule};
@@ -12,6 +12,7 @@ use crate::{
         Editing, Keyring, Message, NEW_NAME, NEW_SECRET, RING_NAME, first_button_key, name_of,
         rest_time, row_key,
     },
+    looking::place_of,
     model::{self, Held, NOBODY},
     parts::{
         View, bold, button, card, dangerous, faint, fill, fixed, gap, icon, large, main_button,
@@ -90,16 +91,16 @@ pub fn program(app: &Keyring, program: &str) -> View {
 
     if !kept.is_empty() {
         left.push(heading("kept", words::what_it_keeps()));
-        left.extend(entries(app, &kept));
+        left.push(entries(app, &kept));
     }
 
     if !allowed.is_empty() {
         let rows = allowed
             .iter()
-            .map(|held| allowed_row(app, program, *held))
+            .map(|held| (row_key(&held.place()), allowed_row(app, program, *held)))
             .collect();
 
-        left.extend(section("allowed", words::allowed_for_good(), rows));
+        left.push(gliding_section("allowed", words::allowed_for_good(), rows));
     }
 
     if kept.is_empty() {
@@ -120,6 +121,11 @@ pub fn program(app: &Keyring, program: &str) -> View {
 
     if !NOBODY.contains(&program) {
         right.extend(rules(app, program));
+        right.extend(section(
+            "place",
+            words::place_of_the_app(),
+            vec![place_row(app, program)],
+        ));
     }
 
     if !kept.is_empty() {
@@ -199,30 +205,62 @@ fn rules(app: &Keyring, program: &str) -> Vec<View> {
     ]
 }
 
-fn entries(app: &Keyring, kept: &[Held<'_>]) -> Vec<View> {
-    let mut all = Vec::new();
-    let mut closed = Vec::new();
+fn place_row(app: &Keyring, program: &str) -> View {
+    let change = button(
+        words::change_the_place(),
+        Some(Message::OffersNewPlaces(program.to_owned())),
+    );
+    let told = stacked(vec![
+        prose(place_of(program), Size::Small, Tone::Plain),
+        gap(4.0),
+        prose(
+            words::place_of_the_app_about(known(app, program)),
+            Size::Small,
+            Tone::Faint,
+        ),
+        gap(8.0),
+        Element::answers(vec![change]),
+    ]);
 
-    for held in kept {
+    padded("place-inside", (BESIDE_A_ROW, 10.0), 0.0, told)
+}
+
+fn gathered(rows: Vec<(String, View)>) -> View {
+    Element::Gathering(
+        rows.into_iter()
+            .map(|(key, head)| Gathered {
+                key,
+                head,
+                below: None,
+            })
+            .collect(),
+    )
+}
+
+fn gliding_section(key: &str, name: &str, rows: Vec<(String, View)>) -> View {
+    Element::gliding(
+        format!("section:{key}"),
+        Element::column(vec![heading(key, name), gathered(rows)]),
+    )
+}
+
+fn entries(app: &Keyring, kept: &[Held<'_>]) -> View {
+    let one = |held: &Held<'_>| {
         let place = held.place();
+        let is_open = app.open.as_ref() == Some(&place);
 
-        if app.open.as_ref() == Some(&place) {
-            if !closed.is_empty() {
-                all.push(card(format!("card:before:{}", place.item.0), closed));
-                closed = Vec::new();
-            }
-
-            all.push(open_entry(app, *held));
-        } else {
-            closed.push(closed_entry(app, *held));
+        Gathered {
+            key: row_key(&place),
+            head: if is_open {
+                open_head(app, *held)
+            } else {
+                closed_entry(app, *held)
+            },
+            below: is_open.then(|| below_an_open_entry(app, *held)),
         }
-    }
+    };
 
-    if !closed.is_empty() {
-        all.push(card("card:closed", closed));
-    }
-
-    all
+    Element::Gathering(kept.iter().map(one).collect())
 }
 
 fn menu_of(app: &Keyring, place: &Place) -> Menus<Message> {
@@ -472,10 +510,10 @@ fn change_form(app: &Keyring, item: &Item, typed: vde_core::Secret, is_hidden: b
     padded("change-around", (8.0, 8.0), 0.0, well.into())
 }
 
-fn open_entry(app: &Keyring, held: Held<'_>) -> View {
+fn below_an_open_entry(app: &Keyring, held: Held<'_>) -> Vec<(String, View)> {
     let place = held.place();
     let item = held.item;
-    let mut all = vec![open_head(app, held), secret_line(app, held)];
+    let mut all = vec![("secret".to_owned(), secret_line(app, held))];
     let details: Vec<View> = item
         .attributes
         .iter()
@@ -484,7 +522,9 @@ fn open_entry(app: &Keyring, held: Held<'_>) -> View {
         .collect();
 
     if !details.is_empty() {
-        all.push(padded("details", (0.0, 4.0), 0.0, stacked(details)));
+        let details = padded("details", (0.0, 4.0), 0.0, stacked(details));
+
+        all.push(("details".to_owned(), details));
     }
 
     let readers: Vec<(&String, u64)> = item
@@ -501,7 +541,9 @@ fn open_entry(app: &Keyring, held: Held<'_>) -> View {
             .map(|(at, (program, since))| reader_row(app, &place, at, program, *since))
             .collect();
 
-        all.push(padded("readers", (0.0, 2.0), 0.0, stacked(rows)));
+        let readers = padded("readers", (0.0, 2.0), 0.0, stacked(rows));
+
+        all.push(("readers".to_owned(), readers));
     }
 
     let made = if NOBODY.contains(&item.by.as_str()) {
@@ -517,7 +559,7 @@ fn open_entry(app: &Keyring, held: Held<'_>) -> View {
         )
     };
 
-    all.push(row(
+    let last = row(
         "made-row",
         44.0,
         vec![
@@ -526,11 +568,13 @@ fn open_entry(app: &Keyring, held: Held<'_>) -> View {
                 "remove-entry",
                 Icon::Trash,
                 words::remove(),
-                Message::Removes(vec![place.clone()]),
+                Message::Removes(vec![place]),
             ),
         ],
-    ));
-    card(format!("card:open:{}", place.item.0), all)
+    );
+
+    all.push(("made".to_owned(), last));
+    all
 }
 
 fn detail(app: &Keyring, name: &str, value: &str) -> View {
@@ -829,9 +873,40 @@ pub fn ring(app: &Keyring, ring: &str) -> View {
             words::remove_keyring(),
             Message::AsksToRemoveTheRing(ring.to_owned()),
         )]));
+        all.extend(own_keys(app));
     }
 
     Element::column(all)
+}
+
+fn own_keys(app: &Keyring) -> Option<View> {
+    let rows: Vec<(String, View)> = app
+        .listed
+        .own
+        .iter()
+        .map(|program| (program.clone(), own_key_row(app, program)))
+        .collect();
+
+    (!rows.is_empty()).then(|| gliding_section("own-keys", words::own_keys(), rows))
+}
+
+fn own_key_row(app: &Keyring, program: &str) -> View {
+    row(
+        format!("own-key:{program}"),
+        48.0,
+        vec![
+            sign_of(app, program, 20.0),
+            two_lines(
+                format!("own-key-words:{program}"),
+                plain(known(app, program)),
+                faint(words::own_keys_about()),
+            ),
+            button(
+                words::forget_ellipsis(),
+                Some(Message::AsksToForgetTheOwn(program.to_owned())),
+            ),
+        ],
+    )
 }
 
 fn setting_row(key: &str, setting: View) -> View {
@@ -988,7 +1063,10 @@ pub fn search(app: &Keyring) -> View {
         [first, second] => words::found_in_two(app.called_ring(first), app.called_ring(second)),
         _ => words::found_in_several().to_owned(),
     };
-    let rows = found.iter().map(|held| found_row(app, *held)).collect();
+    let rows = found
+        .iter()
+        .map(|held| (row_key(&held.place()), found_row(app, *held)))
+        .collect();
 
     Element::column(vec![
         head(
@@ -997,7 +1075,7 @@ pub fn search(app: &Keyring) -> View {
             within,
             None,
         ),
-        card("card:found", rows),
+        gathered(rows),
     ])
 }
 

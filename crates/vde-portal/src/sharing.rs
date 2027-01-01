@@ -10,7 +10,7 @@ use std::{
 };
 
 use parking_lot::Mutex;
-use vde_wayland::{ScreenHere, WindowHere, screens_here, windows_here};
+use vde_wayland::{Pass, ScreenHere, ToCast, WindowHere, screens_here, windows_here};
 use vde_work::{Asked, Seen, Shared, Sharing, ToShare};
 use zbus::{
     Connection, ObjectPath, ObjectServer, OwnedObjectPath, OwnedVariant, Variant, block_on,
@@ -427,7 +427,12 @@ fn shared(
             controls: 0,
             sends: 0,
         }
-        .put(asked)?,
+        .put_to_one_who_has(
+            pass_for(all.iter().map(|(shown, _)| shown))
+                .as_ref()
+                .map(Pass::handed_over),
+            asked,
+        )?,
     };
     let Some(answer) = answer.filter(|answer| !answer.chosen.is_empty()) else {
         return Ok(None);
@@ -507,9 +512,12 @@ fn filmed(what: &ToShare, has_the_pointer: bool) -> Result<(Child, Node), Unshar
         Seen::Screen => "screen",
         Seen::Window => "window",
     };
+    let pass = pass_for([what]);
+
     let mut child = Command::new(env::current_exe()?.with_file_name(FILMS))
         .args([kind, &what.id])
         .args(has_the_pointer.then_some("--pointer"))
+        .envs(pass.as_ref().map(Pass::handed_over))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()?;
@@ -527,6 +535,20 @@ fn filmed(what: &ToShare, has_the_pointer: bool) -> Result<(Child, Node), Unshar
             Err(error)
         }
     }
+}
+
+pub fn pass_for<'a>(all: impl IntoIterator<Item = &'a ToShare>) -> Option<Pass> {
+    let all: Vec<_> = all
+        .into_iter()
+        .map(|one| match one.seen {
+            Seen::Screen => ToCast::Screen(one.id.clone()),
+            Seen::Window => ToCast::Window(one.id.clone()),
+        })
+        .collect();
+
+    Pass::for_these(&all)
+        .inspect_err(|error| eprintln!("vde-portal: nothing is let in to what is shared: {error}"))
+        .ok()
 }
 
 fn first_line(of: impl Read + Send + 'static, patience: Duration) -> Result<String, Unshared> {

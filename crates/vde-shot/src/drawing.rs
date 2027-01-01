@@ -1,4 +1,6 @@
 use std::{
+    ops::Range,
+    rc::Rc,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -6,9 +8,10 @@ use std::{
 use parking_lot::Mutex;
 use vde_core::{Pixels, Rect, Size};
 use vde_toolkit::{
+    TypedBy,
     config::{Backing, Filling, Pictures, Stroked},
     render::Fonts,
-    widgets::TextField,
+    widgets::{Caret, TextField, runs_of},
 };
 
 use crate::{
@@ -77,6 +80,7 @@ pub struct Drawing {
     hand: Option<Hand>,
     reached: Option<At>,
     is_held_straight: bool,
+    is_by_keys: bool,
     clicked: Option<(Instant, At)>,
     awaits_paint: bool,
     turns: u32,
@@ -125,40 +129,76 @@ impl Writing {
         })
     }
 
-    fn place_of(&self, until: usize, fonts: &mut Fonts) -> At {
-        let told = self.told();
-        let before = &told[..until.min(told.len())];
-        let line = before.rsplit('\n').next().unwrap_or_default();
-        let row = before.matches('\n').count() as f32;
+    fn caret(&self) -> Caret {
+        let caret = self.field.caret();
 
-        At::new(
-            self.at.x + self.brush.wide(fonts, line),
-            self.at.y + (row - 0.5) * self.line,
-        )
+        if self.composing.is_empty() {
+            caret
+        } else {
+            Caret::behind(caret.place + self.composing.len())
+        }
     }
 
-    fn cursor_at(&self, at: At, fonts: &mut Fonts) -> usize {
+    fn place_of(&self, caret: Caret, fonts: &mut Fonts) -> At {
+        let told = self.told();
+        let before = &told[..caret.place];
+        let start = before.rfind('\n').map_or(0, |at| at + 1);
+
+        let line = told[start..].split('\n').next().unwrap_or_default();
+        let row = before.matches('\n').count() as f32;
+
+        let along = Caret {
+            place: caret.place - start,
+            ..caret
+        }
+        .x_among(&self.brush.letter_spans(fonts, line));
+
+        self.at.moved(along, (row - 0.5) * self.line)
+    }
+
+    fn caret_at(&self, at: At, fonts: &mut Fonts) -> Caret {
         let row = ((at.y - self.at.y) / self.line + 0.5).max(0.0) as usize;
         let lines: Vec<&str> = self.field.text.split('\n').collect();
 
         let row = row.min(lines.len() - 1);
         let start: usize = lines[..row].iter().map(|line| line.len() + 1).sum();
-        let line = lines[row];
-        let along = at.x - self.at.x;
+        let spans = self.brush.letter_spans(fonts, lines[row]);
 
-        let nearest = line
-            .char_indices()
-            .map(|(place, _)| place)
-            .chain([line.len()])
-            .min_by(|one, other| {
-                let away = |place: usize, fonts: &mut Fonts| {
-                    (self.brush.wide(fonts, &line[..place]) - along).abs()
-                };
+        let caret = Caret::nearest(&spans, at.x - self.at.x);
 
-                away(*one, fonts).total_cmp(&away(*other, fonts))
-            });
+        Caret {
+            place: start + caret.place,
+            ..caret
+        }
+    }
 
-        start + nearest.unwrap_or_default()
+    fn lines_of(&self, range: &Range<usize>, fonts: &mut Fonts) -> Vec<Area> {
+        let mut areas = Vec::new();
+        let mut start = 0;
+
+        for (row, line) in self.field.text.split('\n').enumerate() {
+            let end = start + line.len();
+            let (from, to) = (range.start.max(start), range.end.min(end));
+
+            if from < to {
+                let corner = self.at.moved(0.0, (row as f32 - 0.5) * self.line);
+
+                runs_of(
+                    &self.brush.letter_spans(fonts, line),
+                    from - start..to - start,
+                    |left, right| {
+                        areas.push(Area {
+                            from: corner.moved(left, 0.0),
+                            to: corner.moved(right, self.line),
+                        });
+                    },
+                );
+            }
+
+            start = end + 1;
+        }
+
+        areas
     }
 }
 
@@ -184,6 +224,7 @@ impl Drawing {
             hand: None,
             reached: None,
             is_held_straight: false,
+            is_by_keys: false,
             clicked: None,
             awaits_paint: false,
             turns: 0,
@@ -288,6 +329,10 @@ impl Drawing {
 
     pub fn begin(&mut self, at: At) -> bool {
         const AGAIN_WITHIN: Duration = Duration::from_millis(400);
+
+        if self.is_by_keys {
+            self.end();
+        }
 
         self.reached = None;
 
@@ -526,6 +571,7 @@ impl Drawing {
 
         self.paint();
 
+        let is_by_keys = std::mem::take(&mut self.is_by_keys);
         let Some(hand) = self.hand.take() else {
             return;
         };
@@ -542,7 +588,13 @@ impl Drawing {
                 }
             }
 
-            Hand::Draws { .. } => self.keep_and_choose(),
+            Hand::Draws { .. } => {
+                self.keep_and_choose();
+
+                if is_by_keys && self.brush.tool == Tool::Number {
+                    self.chosen = self.board.as_ref().and_then(Board::topmost);
+                }
+            }
 
             Hand::Carries {
                 is_lifted: true, ..
@@ -567,9 +619,9 @@ impl Drawing {
 
     fn put_the_caret(&mut self, at: At) {
         if let (Some(writing), Some(fonts)) = (&mut self.writing, &self.fonts) {
-            let place = writing.cursor_at(at, &mut fonts.lock());
+            let caret = writing.caret_at(at, &mut fonts.lock());
 
-            writing.field.put_the_cursor(place, false);
+            writing.field.put_the_caret(caret, false);
         }
     }
 
@@ -649,6 +701,18 @@ impl Drawing {
         }
     }
 
+    pub fn typing(&self) -> TypedBy {
+        let (Some(writing), Some(fonts)) = (&self.writing, &self.fonts) else {
+            return Rc::new(TextField::typed);
+        };
+        let brush = writing.brush;
+        let fonts = Arc::clone(fonts);
+
+        Rc::new(move |field, event| {
+            field.typed_on_its_lines(event, |line| brush.letter_spans(&mut fonts.lock(), line))
+        })
+    }
+
     pub fn write(&mut self, field: TextField, composing: String) {
         if let Some(writing) = &mut self.writing {
             writing.field = field;
@@ -718,7 +782,156 @@ impl Drawing {
         }
     }
 
+    pub fn puts_down(&mut self, within: Rect) {
+        const SHARE: f32 = 0.25;
+
+        self.settle();
+        self.chosen = None;
+
+        let Rect { origin, size } = within;
+
+        let middle = At::new(
+            origin.x as f32 + size.width as f32 / 2.0,
+            origin.y as f32 + size.height as f32 / 2.0,
+        );
+        let (across, down) = (
+            size.width as f32 * SHARE / 2.0,
+            size.height as f32 * SHARE / 2.0,
+        );
+
+        let points = match self.brush.tool {
+            Tool::Select => return,
+            Tool::Text => return self.write_at(middle),
+            Tool::Pen | Tool::Highlighter | Tool::Number => vec![middle],
+
+            Tool::Line | Tool::Arrow => {
+                vec![middle.moved(-across, 0.0), middle.moved(across, 0.0)]
+            }
+
+            Tool::Crop | Tool::Box | Tool::Ellipse | Tool::Pixelate | Tool::Blur => {
+                vec![middle.moved(-across, -down), middle.moved(across, down)]
+            }
+        };
+
+        self.hand = Some(Hand::Draws { points, freely: 1 });
+        self.is_by_keys = true;
+        self.paint();
+    }
+
+    pub const fn is_put_down(&self) -> bool {
+        self.is_by_keys && self.hand.is_some()
+    }
+
+    pub fn steers(&mut self, (across, down): (i32, i32), is_sizing: bool) -> bool {
+        let (across, down) = (across as f32, down as f32);
+
+        if !self.is_put_down() {
+            return self.steers_what_is_chosen((across, down), is_sizing);
+        }
+
+        let Some(Hand::Draws { points, .. }) = &mut self.hand else {
+            return false;
+        };
+
+        match self.brush.tool {
+            Tool::Pen | Tool::Highlighter => {
+                if let Some(last) = points.last().copied() {
+                    points.push(last.moved(across, down));
+                }
+            }
+
+            _ if is_sizing => {
+                if let [_, end] = points.as_mut_slice() {
+                    *end = end.moved(across, down);
+                }
+            }
+
+            _ => {
+                for at in points {
+                    *at = at.moved(across, down);
+                }
+            }
+        }
+
+        self.paint();
+        true
+    }
+
+    fn steers_what_is_chosen(&mut self, by: (f32, f32), is_sizing: bool) -> bool {
+        if self.writing.is_some() || self.hand.is_some() {
+            return false;
+        }
+
+        let (Some(place), Some(board), Some(fonts)) = (self.chosen, &mut self.board, &self.fonts)
+        else {
+            return false;
+        };
+
+        let Some(thing) = board.thing(place).cloned() else {
+            return false;
+        };
+        let mut fonts = fonts.lock();
+
+        let changed = match (is_sizing, thing.far_grip()) {
+            (false, _) => thing.moved(by, &mut fonts),
+            (true, Some(grip)) => thing.pulled(grip, by, false, &mut fonts),
+            (true, None) => None,
+        };
+
+        if let Some(changed) = changed {
+            board.lift(place);
+            board.draw(changed);
+
+            if board.commit() {
+                self.chosen = board.topmost();
+            }
+        }
+
+        true
+    }
+
+    pub fn has_marks(&self) -> bool {
+        self.board.as_ref().and_then(Board::topmost).is_some()
+    }
+
+    pub fn chooses(&mut self, is_forward: bool) {
+        self.settle();
+
+        let Some(last) = self.board.as_ref().and_then(Board::topmost) else {
+            return;
+        };
+
+        self.chosen = Some(match self.chosen {
+            Some(at) if is_forward && at < last => at + 1,
+            Some(at) if !is_forward && at > 0 => at - 1,
+            _ if is_forward => 0,
+            _ => last,
+        });
+    }
+
+    pub fn marked(&self) -> Option<(Tool, Rect)> {
+        match &self.hand {
+            _ if self.writing.is_some() => None,
+
+            Some(Hand::Draws { points, .. }) if self.is_by_keys => {
+                let to = *points.last()?;
+                let from = match self.brush.tool {
+                    Tool::Pen | Tool::Highlighter => to,
+                    _ => *points.first()?,
+                };
+
+                Some((self.brush.tool, between(from.rounded(), to.rounded())))
+            }
+
+            Some(_) => None,
+            None => self
+                .chosen_thing()
+                .map(|thing| (thing.brush.tool, thing.bounds)),
+        }
+    }
+
     pub fn cancel(&mut self) {
+        self.is_by_keys = false;
         self.writing = None;
         self.hand = None;
         self.chosen = None;
@@ -775,14 +988,13 @@ impl Drawing {
 
         if let Some(writing) = &self.writing {
             let mut fonts = fonts.lock();
-            let before = writing.field.before_the_cursor().len() + writing.composing.len();
 
-            let caret = writing.place_of(before, &mut fonts);
+            let caret = writing.place_of(writing.caret(), &mut fonts);
             let selected = writing
                 .field
                 .selected()
                 .filter(|_| writing.composing.is_empty())
-                .map(|range| lines_of(writing, range, &mut fonts))
+                .map(|range| writing.lines_of(&range, &mut fonts))
                 .unwrap_or_default();
 
             return Shown {
@@ -833,33 +1045,9 @@ fn cut_out_by(hand: &Hand) -> Option<Rect> {
     Some(between(points.first()?.rounded(), points.last()?.rounded()))
 }
 
-fn lines_of(writing: &Writing, range: std::ops::Range<usize>, fonts: &mut Fonts) -> Vec<Area> {
-    let mut areas = Vec::new();
-    let mut start = 0;
-
-    for line in writing.field.text.split('\n') {
-        let end = start + line.len();
-        let (from, to) = (range.start.max(start), range.end.min(end));
-
-        if from < to {
-            let left = writing.place_of(from, fonts);
-            let right = writing.place_of(to, fonts);
-
-            areas.push(Area {
-                from: left,
-                to: right.moved(0.0, writing.line),
-            });
-        }
-
-        start = end + 1;
-    }
-
-    areas
-}
-
 #[cfg(test)]
 mod tests {
-    use vde_core::Size;
+    use vde_core::{Key, KeyEvent, Modifiers, Size};
     use vde_toolkit::{config::Pictures, widgets::TextField};
 
     use super::{Drawing, Opened};
@@ -1097,5 +1285,79 @@ mod tests {
             drawn_along(&drawing),
             [At::new(160.0, 100.0), At::new(360.0, 200.0)]
         );
+    }
+
+    fn press(key: Key) -> KeyEvent {
+        KeyEvent::pressed(key, Modifiers::NONE)
+    }
+
+    fn caret_across(drawing: &Drawing) -> f32 {
+        drawing.shown().caret.unwrap().from.x
+    }
+
+    #[test]
+    fn the_caret_in_text_on_a_picture_goes_by_whole_letters() {
+        const FAMILY: &str = "👨‍👩‍👧";
+
+        let mut drawing = drawing(Tool::Text);
+
+        click(&mut drawing, (100.0, 100.0));
+        write(&mut drawing, &format!("a{FAMILY}b"));
+
+        let end = caret_across(&drawing);
+
+        click(&mut drawing, (end - 1.0, 100.0));
+
+        let typed = drawing.typing();
+        let mut field = drawing.writing.as_ref().unwrap().field.clone();
+
+        assert_eq!(field.cursor(), field.text.len());
+
+        for left in [1 + FAMILY.len(), 1, 0] {
+            assert!(typed(&mut field, &press(Key::Left)));
+            assert_eq!(field.cursor(), left);
+        }
+
+        for across in 0..(end - 100.0) as i32 {
+            click(&mut drawing, (100.0 + across as f32, 100.0));
+
+            let cursor = drawing.writing.as_ref().unwrap().field.cursor();
+
+            assert!([0, 1, 1 + FAMILY.len(), 2 + FAMILY.len()].contains(&cursor));
+        }
+    }
+
+    #[test]
+    fn what_is_read_from_right_to_left_is_walked_and_marked_as_it_is_seen() {
+        const WORD: &str = "שלום";
+
+        let mut drawing = drawing(Tool::Text);
+
+        click(&mut drawing, (100.0, 100.0));
+        write(&mut drawing, WORD);
+
+        let end = caret_across(&drawing);
+
+        assert!(end < 101.0, "{end}");
+
+        let typed = drawing.typing();
+        let mut field = TextField::with(WORD);
+
+        assert!(typed(&mut field, &press(Key::Right)));
+        assert_eq!(field.cursor(), WORD.len() - 2);
+
+        drawing.write(field.clone(), String::new());
+
+        assert!(caret_across(&drawing) > end);
+
+        field.put_the_cursor(0, false);
+        field.put_the_cursor(2, true);
+        drawing.write(field, String::new());
+
+        let marked = drawing.shown().selected;
+        let around = drawing.writing.as_ref().unwrap().area;
+
+        assert_eq!(marked.len(), 1);
+        assert!(marked[0].from.x > (around.from.x + around.to.x) / 2.0);
     }
 }

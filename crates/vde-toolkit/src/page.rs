@@ -8,6 +8,7 @@ mod editor;
 mod folding;
 mod footed;
 mod framed;
+mod gathering;
 mod greeting;
 mod halves;
 mod heard;
@@ -59,11 +60,11 @@ use self::{
 };
 use crate::{
     dock::THE_PARTS,
-    editor::{Board, Viewports},
+    editor::{Board, KeptRows, Viewports},
     element::{
         Before, Brought, Button, Cell, Choice, Crumb, Drawn, Drops, Element, Item, Keeps, Many,
         Menus, Offers, SecretTyping, Setting, Shuffle, Sign, Steer, Stroke, Takes, Text, Tone,
-        Turned, Typing, Way, Written, Zoom,
+        Turned, TypedBy, Typing, Way, Written, Zoom,
     },
     face::Band,
     heard::{Hearing, Label, said_and_chord},
@@ -148,6 +149,7 @@ pub struct Look<'a> {
     pub striking: Option<u64>,
     pub fields: &'a Fields,
     pub editors: &'a Viewports,
+    pub rows: &'a KeptRows,
     pub regions: &'a Regions,
     pub band: Option<Band>,
     pub hung: Option<u64>,
@@ -233,6 +235,7 @@ pub enum Deed<M> {
     },
     Letters {
         field: TextField,
+        typed: TypedBy,
         written: Turned<M, Written>,
         entered: M,
     },
@@ -1448,6 +1451,7 @@ impl<M: Clone> Pen<'_, '_, M> {
                     (lettered.caret)(rect),
                     Deed::Letters {
                         field: lettered.field.clone(),
+                        typed: Rc::clone(&lettered.typed),
                         written: lettered.written.clone(),
                         entered: lettered.entered.clone(),
                     },
@@ -1594,6 +1598,7 @@ impl<M: Clone> Pen<'_, '_, M> {
             }
 
             Element::Folding(all) => self.draw_the_folding(all, rect, who),
+            Element::Gathering(all) => self.draw_the_gathering(all, rect, who),
 
             Element::LookedAt(said, inner) => {
                 let place = self.targets.len();
@@ -3884,6 +3889,7 @@ fn wide<M>(element: &Element<M>, measure: &Measure) -> f32 {
         | Element::Segmented(..)
         | Element::Footed(_)
         | Element::Folding(_)
+        | Element::Gathering(_)
         | Element::Wrapped(..) => f32::MAX,
 
         Element::Flowing(_, all) if all.iter().any(|one| matches!(one, Element::Spread)) => {
@@ -3957,6 +3963,7 @@ fn tall<M>(element: &Element<M>, width: f32, measure: &Measure) -> f32 {
 
         Element::Choices(..) => measure.of(CHOICE).max(measure.plain.height),
         Element::Folding(all) => folding::tall_of_the_folding(all, width, measure),
+        Element::Gathering(all) => gathering::tall_of_the_gathering(all, width, measure),
 
         Element::Flowing(gap, all) => {
             let whole = Rect::new(0.0, 0.0, width, 0.0);
@@ -4506,10 +4513,12 @@ mod tests {
     use std::{collections::HashMap, rc::Rc};
 
     use vde_theme::{Appearance, Theme, Wear};
-    use vde_widgets::{Icon, Measure, Rect, Ruler, Size, Sketch};
+    use vde_widgets::{Icon, Measure, Moving, Rect, Ruler, Shape, Size, Sketch};
 
     use super::{Deed, Look, Page, in_two_lines, lines_of_prose, who_of_an_area};
-    use crate::element::{Element, Fold, Folded, Item, Parted, Setting, Text, Tone};
+    use crate::element::{
+        Area, Element, Fold, Folded, Gathered, Item, Parted, Setting, Text, Tone,
+    };
 
     const VIEW: Rect = Rect::new(0.0, 40.0, 400.0, 200.0);
 
@@ -4522,12 +4531,20 @@ mod tests {
     }
 
     fn page_within(root: &Element<u8>, view: Rect, scrolled: f32) -> Page<u8> {
+        drawn_within(root, view, scrolled).0
+    }
+
+    fn shapes_of(root: &Element<u8>) -> Vec<Shape> {
+        drawn_within(root, VIEW, 0.0).1
+    }
+
+    fn drawn_within(root: &Element<u8>, view: Rect, scrolled: f32) -> (Page<u8>, Vec<Shape>) {
         let wear = Wear::of(Theme::of(Appearance::Dark));
         let measure = Measure::like(1.0, 8.0, 17.0);
 
         let mut sketch = Sketch::new(&wear, &measure);
 
-        Page::drawn(
+        let page = Page::drawn(
             root,
             view,
             scrolled,
@@ -4542,6 +4559,7 @@ mod tests {
                 striking: None,
                 fields: &HashMap::new(),
                 editors: &HashMap::new(),
+                rows: &crate::editor::KeptRows::default(),
                 regions: &HashMap::new(),
                 canvases: &HashMap::new(),
                 band: None,
@@ -4564,7 +4582,9 @@ mod tests {
                 is_heard: false,
             },
             &mut sketch,
-        )
+        );
+
+        (page, sketch.shapes)
     }
 
     #[test]
@@ -4605,6 +4625,68 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    fn gathering(open: Option<usize>) -> Element<u8> {
+        let row = |key: String, means: u8| {
+            Element::from(Area {
+                least: 40.0,
+                means: Some(means),
+                ..Area::of(key, Element::text("row"))
+            })
+        };
+
+        Element::Gathering(
+            (0..3_usize)
+                .map(|place| Gathered {
+                    key: place.to_string(),
+                    head: row(place.to_string(), place as u8),
+                    below: (open == Some(place))
+                        .then(|| vec![("below".to_owned(), row("below".to_owned(), 9))]),
+                })
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn gathered_rows_lie_in_one_card_and_the_open_one_holds_what_lies_below_it() {
+        let tops = |open| {
+            said_by(&page(&gathering(open), 0.0))
+                .into_iter()
+                .map(|(means, rect)| (means, rect.y - VIEW.y))
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(tops(None), [(0, 0.0), (1, 40.0), (2, 80.0)]);
+        assert_eq!(tops(Some(1)), [(0, 0.0), (1, 48.0), (9, 88.0), (2, 136.0)]);
+    }
+
+    #[test]
+    fn what_opens_or_leaves_among_gathered_rows_moves_the_others_by_springs() {
+        let lies_at = |element: &Element<u8>| {
+            shapes_of(element)
+                .into_iter()
+                .filter_map(|shape| match shape {
+                    Shape::Moving(Moving::Enter(coming)) => Some((coming.who, coming.at)),
+                    _ => None,
+                })
+                .collect::<HashMap<_, _>>()
+        };
+        let Element::Gathering(mut left) = gathering(None) else {
+            unreachable!()
+        };
+
+        left.remove(0);
+
+        let all = lies_at(&gathering(None));
+        let without = lies_at(&Element::Gathering(left));
+
+        let moved = without
+            .iter()
+            .filter(|(who, at)| all.get(who).is_some_and(|before| before != *at))
+            .count();
+
+        assert_eq!(moved, 2);
     }
 
     fn folding(open: Option<usize>) -> Element<u8> {

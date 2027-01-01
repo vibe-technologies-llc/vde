@@ -169,14 +169,19 @@ the screens the part touches, as dense as the densest of them, so a sparser scre
 one screen keeps that screen's own pixels. Where no screen is it stays clear, in PNG and WebP. The marks lie on one board
 of the whole desk, made off the drawing thread once a part is chosen. Only the screens whose sight changes are told as
 the pointer moves. Where the windows are only parts of the shell are told, and they hand it on. The picture is
-a file and lies in the clipboard, which a process of its own keeps until something else is copied. A wait chosen in the
+a file and lies in the clipboard, which a process of its own keeps until something else is copied. Where a part of the shell began it
+(`--stays`), `vde-shot` itself becomes that process, and it stays until the window that marks the picture is closed. That window is then still one
+of VDE's helpers and copies even where the clipboard at any time is offered to nobody. A wait chosen in the
 tool takes it off the screens, waits and captures them anew. The windows were told once, at its start, so after a wait
 only parts are dragged. Of covers that one program lays over several screens and that all want the keys, the one
 pressed last has them, and before any press the one under the pointer (`one_in_use_beside`), so a key is meant for the screen that
 is looked at. The whole screen that a key takes is the one the pointer is on.
 
 **What is dragged over stays until it is taken.** `Taker` lies over every screen with the picture that was taken, and
-all of them change one `Selection`. The frame can be moved and sized by its handles or the arrows, and what the editor marks with is there too, drawn by the same `Drawing`
+all of them change one `Selection`. The frame can be moved and sized by its handles or the arrows, Shift sizing and Ctrl going ten at once. An arrow begins
+one where there is none, a moved one leaps over where no screen is, and the page keys go through the windows. A mark is put down by M, shaped by the same
+keys, kept by Enter and dropped by Escape (`steering.rs`). What is framed or marked is spoken, in the pixels of its own screen, by the screen whose keys
+or button changed it last. What the editor marks with is there too, drawn by the same `Drawing`
 on the same `Board`. The whole picture is drawn as it came and only the tiles that were marked lie over it, so nothing
 has to be prepared before the first frame. The bar of tools and the size stand whole on one screen each, the bar on the
 one that holds the most of the part. What Enter does, where the
@@ -193,7 +198,12 @@ screen is a popup handed to that surface by `get_popup` of `wlr-layer-shell`.
 **What is marked stays a thing and never becomes paint.** The board holds the bare picture and a list of `Thing`s over it, each with
 the brush and the points it was made of, so it can be picked up, moved, pulled by its ends, given another colour or taken away. A step
 back is the list as it was. What is in the hand is taken out of the list and drawn on top, and only the tiles it touches are made anew.
-Text is typed on the picture itself: `Element::Lettered` gives the keys and the input method to a field that the application draws.
+Text is typed on the picture itself: `Element::Lettered` gives the keys and the input method to a field that the application draws. The application
+says how a key changes it (`TypedBy`), as only it knows where its letters stand: the arrows, a click and what is marked go by them, line by line, as in a field.
+
+**The pointer is captured apart from the screens**, so that it can be put into the picture or left out after it was taken. The line at the top has a
+button for it, and P does the same, until a part is chosen; what was chosen is kept as `[pictures] pointer`. Where a compositor does not tell the pointer apart, that
+setting says whether the screens are taken with it.
 
 **While a picture waits it is counted down where the volume is shown**, by a passing notice that is told anew each second and taken back
 600 ms before the picture, so it is never on it. The wait is the clock's: a desktop that shows no notices still takes its picture in time.
@@ -1023,7 +1033,9 @@ where what is filmed lies whenever they change, are offered red-first half float
 pictures straight from the working space in sRGB, PQ in BT.2020 or unclamped linear light with BT.709, Display P3 or
 BT.2020 corners. Each session keeps an easel of its own for its size, depth and colours, so two programs filming one
 screen in different colours never get in each other's way and keep their own damage. Night light, colours for weak eyes
-and the magnifier stay out of captures, and a window is captured whole even where others cover it. Programs outside
+and the magnifier stay out of captures, and a window is captured whole even where others cover it. The pointer can be captured apart
+(`create_pointer_cursor_session`): the program is told where it is in what it captures, where its tip is, and when it comes and goes, and gets a picture of
+it that one can see through each time it looks different. Programs outside
 sandboxes are offered both capture protocols, unless the person or the administrator turned that off.
 
 **A program sees the screen once the person said yes** (`leaves.rs`). The first time one that is not VDE's own wants a picture, the
@@ -1523,6 +1535,9 @@ followed through `holders` in `/sys/class/block` (`machine.rs`).
   taskbar as `Ongoing`, and shows again in the next window. Its end is said in the window if there is one, else as a notification.
 - **What is not empty is only erased once its name was typed.** Drives the system runs from offer neither that nor an image to be written.
 - **A drive counts as worth watching** when it says so itself, when the life it was rated for is used up, or when it had errors.
+- **The health of a drive is kept over the months.** The session runs `vde-disks --watches`, which has no window. It reads the numbers a drive tells UDisks every six hours, and
+  at once when its state changes, and keeps one set a day for two years in `~/.local/state/vde/drives` (`history.rs`). A drive that gets worse is told of by one notice for each time it does:
+  when it says that it is failing, when its errors more than double, and when the life it was rated for is used up. Being warm is none of these.
 - **It is tried on drives that are made up.** `cargo xtask drives-test` does all of this in a virtual machine. The tests are not even built without the feature
   `throwaway-drives`, and refuse to run anywhere else, since they empty drives.
 
@@ -1547,6 +1562,8 @@ is told by its driver, and where it tells nothing, by adding up what each progra
   seen and every 16th time after, as that is the slow part. NVIDIA's own driver tells nothing there.
 - **A process is a number and when it began.** It is ended, paused and given a priority through a pidfd that was opened and then compared with that, so a number
   that was given to another process is never hit.
+- **What is another person's is changed by `vde-helper`**, which asks for the password: processes are ended, paused and given a priority, and services are turned. Which services
+  of others run is told by the groups their processes are in, which anybody may read. The helper runs `systemctl --user` as that person, so nothing of theirs is run as root.
 - **The threads** of a process are read from `/proc/<pid>/task` once a second on a thread of their own, only while their list is open and the window is
   not put away. Their share of the processor is of the whole machine, as that of a process is.
 - **The past** is kept by the second for five minutes and by twelve seconds for an hour.
@@ -1730,6 +1747,16 @@ Its look is vibeterm's, and its parts can be taken one by one.
   but never in a file of a programming language. Direction marks that override or set apart are shown as dots and change no
   order, so that no code reads otherwise than it is. `vde-clipboard` sets every row this way in the letters of the interface,
   with their own widths.
+- **What was worked out for a row of an editor is kept by what is written in it** (`editor/kept.rs`), not by where it stands: its letters with
+  their places, and where a line that needs setting breaks. A key so pays for the row it changes. A line of several KiB is wrapped in pieces that end
+  between words, so that a letter typed near its start seldom moves the later ones. One of more than 8 KiB that is not wrapped is set in pieces
+  too (`editor/long.rs`), cut where the letters on both sides go the way of the line, and only those in sight are. Their widths are
+  known from then on, and a change sets the piece it is in again.
+- **A heading of Markdown is measured in bold where it is set**, as `Colouring` of `vde-syntax` says which lines are headings, so that the cursor and where
+  it breaks go by the bold letters.
+- **A line of more than 16 KiB is coloured from the last place it stopped at** (`long.rs` of `vde-syntax`). Reading stops every 2 KiB between two
+  tokens and keeps what is open there. After a change it goes on from the stop before it until it meets one it knew with the
+  same things open, and what is open at the end of the line goes on below. One drawing reads 256 KiB at most, and the next goes on.
 - **A field goes by letters as they are seen**, grapheme clusters, and its cursor, a click and what is marked go by where each of
   them stands in the shaped line (`LetterSpan`, worked out once for a line), so that they land right in Arabic mixed with Latin and
   numbers. The arrows go to the side that is pressed. A `TextField` keeps the steps back of what was typed, a run of typing as one and a
@@ -1887,7 +1914,8 @@ up which are still there, their icons and their dates for the start screen and "
   (`vde_stuck_keys_v1`) only as it changes, and stands before the other icons for as long as one does.
 - **A `Touchpad` is a state of fingers, in millimetres.** What they do is decided once they moved far enough and kept
   until their number changes: one moves, two scroll or pinch, three or more swipe. A hand that types or lies on the edge
-  is not heard. It holds no clock: `due` says when it wants to be asked again.
+  is not heard. It holds no clock: `due` says when it wants to be asked again. Fingers that came and stay where they are for 40 ms rest, which is told as a
+  hold, so that a page that coasts stops. One that is left behind after scrolling does not rest.
 - **Three fingers belong to the program below the pointer**, over `pointer-gestures-v1`. Four belong to the desktop: up shows all windows,
   and to the side goes through the windows.
 - **A finger on a screen is a finger** to a program that knows them, and the pointer to one that does not. One
@@ -1897,7 +1925,8 @@ up which are still there, their icons and their dates for the start screen and "
   it, and its pad. `Pen` is all there is to know of a tool after one report of the kernel, with the kernel's time, and
   the compositor tells the program what changed, in one frame for each report. Nothing is smoothed, held back or put
   together, and what was heard of a pen is sent before anything is drawn. The mode of a pad is the lamp that the
-  kernel's driver has lit for it.
+  kernel's driver has lit for it, below the input device itself. Where it has lamps on both sides, each side is a group of its own with half
+  of the buttons, and the kernel counts the left side last.
 - **The pen is the pointer where it has to be.** A program that speaks `tablet-v2` hears the pen on its own picture and
   no pointer beside it. Everywhere else, on title bars, the parts of the shell and programs that know no tablets, the
   pen moves and clicks as the pointer, its button as the right one. While the tip is down it stays with whom it began
@@ -1905,6 +1934,10 @@ up which are still there, their icons and their dates for the start screen and "
   the screen: it is where the pen or the mouse was moved last, with the look its program gave that one.
 - **A pen display is its own screen**: the built-in one where the pen is built in, else the one that is alone in having
   its size, else as a touchscreen. A tablet without a screen is stretched over all of them. A pad follows the keys.
+- **Tablets and touchscreens have settings by their name** (`[tablets]`, `[touchscreens]`): the screen they belong to, and of a tablet the part that is
+  used, its aspect ratio, how hard its pen presses before it counts, how pressure grows, and what its buttons send. How a pen presses is settled
+  in `Stylus` of its own device and where it points in the shell, so a mouse and a keyboard pay nothing for it. A screen that is not there counts as
+  none chosen. The settings find what is plugged in by `plugged_in` of `vde-input`, from `/sys/class/input`, as only the session may open the devices, and show nothing of what is not.
 
 ## Programs that speak X11
 
@@ -2302,6 +2335,9 @@ those in a sandbox. No keyring of another desktop is started or asked.
   found by, so that a program that looks for its password while all is locked learns that it is there and waits, and does not make a new one.
   The key of the marks lies beside them, as it has to be there before the password is. So who has the file can count the entries and try out whether one is kept for
   an address or a name they guess, but learns no secret by it.
+- **A file that cannot be read is told of before a password is asked for**, with why: damaged, of a newer VDE, or not reached. A backup is brought back over it with its own
+  password and that of the login, which locks the new file. The old one is put aside first, and where that fails nothing is written.
+- **A program that moved is said to have by the person.** What it kept, what it may read and how it is treated go to its new place. Where the new one has a rule already, that one stays.
 - **It is written whole beside the old one**, brought to the disk and then put in its place. The file of the day before stays next to it. One that is
   damaged, or of a newer VDE, is never written over.
 - **The password of the login opens it.** `vde-dm` holds that password for two minutes at most and hands over not it but the key made of it, once,
@@ -2593,7 +2629,7 @@ to them. If it is there and cannot be read, parsed or trusted, or names anything
 kept from everybody but VDE's own, and the log and the settings say so. Where it lies is never taken from the
 environment.
 
-**VDE's own keep everything**: the parts of the shell, and the programs they start, such as `vde-cast`, `vde-shot` and
+**VDE's own keep everything** but sight of the screens: the parts of the shell, and the programs they start, such as `vde-cast`, `vde-shot` and
 the windows of `vde-settings` that ask over the screens; `vde_film_frames_v1` and `vde_film_colours_v1` are offered to
 them alone. The compositor knows such a helper by the kernel's word alone
 (`session.rs`). Every process from it up to the session must run a program from the folder the compositor runs from
@@ -2602,9 +2638,14 @@ while it is looked at, and looked at again afterwards. A process that made itsel
 password was typed into it, cannot be looked at: a child of the session is a part all the same, and one further down
 counts only if it was seen to be ours before.
 
+**A helper sees a screen or a window only with a pass** (`shell/passes.rs`, `vde_passes_v1`). The part that starts it makes the pass, for all there is or
+for what was chosen, and hands its key over in `VDE_PASS`. The first process that enters with the key is the only one, and the pass ends once it is gone. Who entered may make
+passes of its own for no more than it was let in to: `vde-shot` sees everything while one chooses, and `vde-film` only what is filmed. The preview of
+`vde-consent` is let in to what is offered and `vde-cast` to what was shared. A helper without a pass is refused at once and nobody is asked.
+
 **Nothing that lost its parent becomes a part or a helper.** `vde-session` takes no orphans in, even where what started
-it did, and what is started for the person is made an orphan on purpose. `vde-shot` therefore stays until the keeper of
-its clipboard has been let in.
+it did, and what is started for the person is made an orphan on purpose. `vde-shot` therefore becomes the keeper of
+its clipboard where a part began it, and stays until that has been let in where nobody did.
 
 **A change holds at once.** Each switchable protocol has a global of its own for programs, one for sandboxes and one for
 VDE, which never goes. What is refused is announced as removed, and what is allowed again as new. A removed global is

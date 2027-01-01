@@ -1,6 +1,6 @@
 use std::{
     collections::{HashMap, HashSet},
-    fs,
+    fs, io,
     path::PathBuf,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -8,7 +8,7 @@ use std::{
 use smol::channel::{Receiver, Sender, bounded, unbounded};
 use vde_vault::{
     Attributes, By, Bytes, Closed, Content, Error as VaultError, Id, Index, Item, Key, Listed, May,
-    Outcome, PASSING, Place, Recipe, Ring, Rule, Stands, UNKNOWN_PROGRAM, Vault,
+    Outcome, PASSING, Place, Recipe, Ring, Rule, Stands, Trouble, UNKNOWN_PROGRAM, Vault,
 };
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
@@ -59,6 +59,15 @@ pub enum Refusal {
     #[error("the keyring is full")]
     Full,
 
+    #[error("the keyring can be read, and a copy is brought back into it")]
+    CanBeRead,
+
+    #[error("the file that cannot be read could not be put aside")]
+    NotPutAside { source: io::Error },
+
+    #[error("nobody can be told by the name {name}")]
+    NobodyByThatName { name: String },
+
     #[error(transparent)]
     Vault(VaultError),
 }
@@ -67,7 +76,7 @@ enum State {
     New,
     Closed(Closed),
     Open(Vault),
-    Unreadable,
+    Unreadable(Trouble),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -128,10 +137,12 @@ impl Safe {
 
                 match error {
                     VaultError::NoVault | VaultError::HeadNotUnderstood { .. } => {
-                        Closed::former(&path).map_or(State::Unreadable, State::Closed)
+                        Closed::former(&path)
+                            .map_or(State::Unreadable(Trouble::IsDamaged), State::Closed)
                     }
 
-                    _ => State::Unreadable,
+                    VaultError::Newer { .. } => State::Unreadable(Trouble::IsOfANewerVersion),
+                    _ => State::Unreadable(Trouble::IsNotReached),
                 }
             }
         };
@@ -164,6 +175,10 @@ impl Safe {
             is_new: matches!(self.state, State::New),
             is_open: self.is_open(),
             wants_the_former_password: self.newer.is_some() && !self.is_open(),
+            trouble: match self.state {
+                State::Unreadable(trouble) => Some(trouble),
+                State::New | State::Closed(_) | State::Open(_) => None,
+            },
         }
     }
 
@@ -172,7 +187,7 @@ impl Safe {
     }
 
     pub const fn is_unreadable(&self) -> bool {
-        matches!(self.state, State::Unreadable)
+        matches!(self.state, State::Unreadable(_))
     }
 
     pub const fn is_shut_for_now(&self) -> bool {
@@ -206,7 +221,7 @@ impl Safe {
         is_checked: bool,
     ) -> Result<Opened, Refusal> {
         let opened = match &mut self.state {
-            State::Unreadable => return Err(Refusal::Unreadable),
+            State::Unreadable(_) => return Err(Refusal::Unreadable),
             State::New => Vault::new(By::Login, recipe, key)?,
 
             State::Open(vault) => {
@@ -231,11 +246,21 @@ impl Safe {
                 }
 
                 Err(error @ (VaultError::Damaged | VaultError::NotUnderstood { .. })) => {
-                    let former = Closed::former(&self.path)
-                        .and_then(|former| former.opened(By::Login, key))
-                        .map_err(|_| error)?;
+                    let former =
+                        Closed::former(&self.path).and_then(|former| former.opened(By::Login, key));
 
-                    self.puts_aside("damaged");
+                    let Ok(former) = former else {
+                        self.state = State::Unreadable(Trouble::IsDamaged);
+                        self.newer = None;
+                        self.wakes_who_waits();
+                        self.tells(News::Else);
+                        return Err(error.into());
+                    };
+
+                    if let Err(error) = self.puts_aside("damaged") {
+                        eprintln!("vde-secrets: {error}");
+                    }
+
                     former
                 }
 
@@ -274,7 +299,10 @@ impl Safe {
             return Err(Refusal::Closed);
         };
 
-        self.puts_aside("forgotten");
+        if let Err(error) = self.puts_aside("forgotten") {
+            eprintln!("vde-secrets: {error}");
+        }
+
         self.state = State::New;
         self.opens(recipe, &key, true)
     }
@@ -754,14 +782,69 @@ impl Safe {
         Ok(Bytes::owned(vault.copied(By::Password, recipe, key)?))
     }
 
-    pub fn brings_back(&mut self, copy: &Bytes, key: &Key) -> Result<usize, Refusal> {
-        let copy = Closed::understood(copy.reveal())?;
-        let by = [By::Password, By::Login]
-            .into_iter()
-            .find(|by| copy.recipe(*by).is_some())
-            .unwrap_or(By::Password);
+    pub fn begins_with_a_copy(
+        &mut self,
+        copy: &Bytes,
+        key: &Key,
+        (recipe, login): (Recipe, &Key),
+    ) -> Result<usize, Refusal> {
+        if !self.is_unreadable() {
+            return Err(Refusal::CanBeRead);
+        }
 
-        let copy = copy.opened(by, key)?;
+        let copy = opened_copy(copy, key)?;
+        let mut vault = Vault::new(By::Login, recipe, login)?;
+
+        for ring in &mut vault.content.rings {
+            ring.made = now();
+        }
+
+        let many = vault.content.takes_in(copy.content, now());
+
+        self.puts_aside("damaged")?;
+        self.newer = None;
+        self.state = State::Open(vault);
+        self.is_unsaved = true;
+        self.used = Instant::now();
+        self.is_shut_for_now = false;
+
+        let saved = self.saves();
+
+        self.wakes_who_waits();
+        self.tells(News::Opened);
+        saved.map(|()| many)
+    }
+
+    pub fn has_moved(&mut self, program: &str, to: &str) -> Result<(), Refusal> {
+        if let Some(name) = [program, to]
+            .into_iter()
+            .find(|name| name.is_empty() || *name == UNKNOWN_PROGRAM)
+        {
+            return Err(Refusal::NobodyByThatName {
+                name: name.to_owned(),
+            });
+        }
+
+        is_a_short_name(to)?;
+        self.vault_mut()?.has_moved(program, to);
+        self.passing.has_moved(program, to);
+        self.is_unsaved = true;
+        self.saves()?;
+
+        for ring in self.rings() {
+            for place in self.within(&ring) {
+                if self.item(&place).is_ok_and(|item| item.by == to) {
+                    self.tells(News::Changed(place));
+                }
+            }
+        }
+
+        self.tells(News::Else);
+        Ok(())
+    }
+
+    pub fn brings_back(&mut self, copy: &Bytes, key: &Key) -> Result<usize, Refusal> {
+        let copy = opened_copy(copy, key)?;
         let before = self.rings();
         let many = self.vault_mut()?.takes_in(copy.content, now());
 
@@ -799,7 +882,7 @@ impl Safe {
         match &self.state {
             State::Closed(closed) => closed.recipe(By::Login),
             State::Open(vault) => vault.recipe(By::Login),
-            State::New | State::Unreadable => None,
+            State::New | State::Unreadable(_) => None,
         }
         .unwrap_or(self.fresh)
     }
@@ -808,7 +891,7 @@ impl Safe {
         match &self.state {
             _ if ring == PASSING => Ok(&self.passing),
             State::Open(vault) => Ok(&vault.content),
-            State::Unreadable => Err(Refusal::Unreadable),
+            State::Unreadable(_) => Err(Refusal::Unreadable),
             State::New | State::Closed(_) => Err(Refusal::Closed),
         }
     }
@@ -826,7 +909,7 @@ impl Safe {
 
         match &mut self.state {
             State::Open(vault) => Ok(&mut vault.content),
-            State::Unreadable => Err(Refusal::Unreadable),
+            State::Unreadable(_) => Err(Refusal::Unreadable),
             State::New | State::Closed(_) => Err(Refusal::Closed),
         }
     }
@@ -872,16 +955,21 @@ impl Safe {
         }
     }
 
-    fn puts_aside(&self, named: &str) {
+    fn puts_aside(&self, named: &str) -> Result<(), Refusal> {
         let aside = self.path.with_added_extension(format!("{named}-{}", now()));
 
-        if let Err(error) = fs::rename(&self.path, &aside) {
-            eprintln!(
-                "vde-secrets: {} is not put aside: {error}",
-                self.path.display()
-            );
-        }
+        fs::rename(&self.path, &aside).map_err(|source| Refusal::NotPutAside { source })
     }
+}
+
+fn opened_copy(copy: &Bytes, key: &Key) -> Result<Vault, Refusal> {
+    let copy = Closed::understood(copy.reveal())?;
+    let by = [By::Password, By::Login]
+        .into_iter()
+        .find(|by| copy.recipe(*by).is_some())
+        .unwrap_or(By::Password);
+
+    Ok(copy.opened(by, key)?)
 }
 
 fn is_short_enough(item: &Item) -> Result<(), Refusal> {
@@ -924,7 +1012,8 @@ mod tests {
 
     use vde_core::Secret;
     use vde_vault::{
-        Attributes, Bytes, Item, Key, Outcome, PASSING, Place, Recipe, Rule, UNKNOWN_PROGRAM, USUAL,
+        Attributes, Bytes, Item, Key, Outcome, PASSING, Place, Recipe, Rule, Trouble,
+        UNKNOWN_PROGRAM, USUAL,
     };
 
     use super::{Asker, Deed, News, Opened, Refusal, Safe};
@@ -1310,6 +1399,123 @@ mod tests {
             Err(Refusal::Unreadable)
         ));
         assert_eq!(fs::read(&path).unwrap(), b"VDEVAULT\x07 of a newer VDE");
+
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_copy_is_brought_back_over_a_file_that_cannot_be_read_and_that_file_is_put_aside() {
+        const ODD: &[u8] = b"VDEVAULT\x07 of a newer VDE";
+
+        let (from, path) = (at("copied-from"), at("brought-over"));
+        let mut before = Safe::at(from.clone()).unwrap();
+
+        opens(&mut before, "open", true).unwrap();
+        before
+            .keeps(
+                USUAL,
+                item("ada", "/usr/bin/git"),
+                true,
+                &asker("/usr/bin/git"),
+            )
+            .unwrap();
+
+        let of_the_copy = Recipe::fresh().unwrap();
+        let copy = before
+            .copied(of_the_copy, &key(&of_the_copy, "copy"))
+            .unwrap();
+
+        fs::write(&path, ODD).unwrap();
+
+        let mut safe = Safe::at(path.clone()).unwrap();
+
+        let recipe = safe.stands().recipe;
+        let login = key(&recipe, "login");
+
+        assert_eq!(safe.stands().trouble, Some(Trouble::IsOfANewerVersion));
+        assert!(matches!(
+            safe.begins_with_a_copy(&copy, &key(&of_the_copy, "wrong"), (recipe, &login)),
+            Err(Refusal::Vault(vde_vault::Error::WrongKey))
+        ));
+        assert_eq!(fs::read(&path).unwrap(), ODD);
+
+        let many = safe
+            .begins_with_a_copy(&copy, &key(&of_the_copy, "copy"), (recipe, &login))
+            .unwrap();
+
+        assert_eq!(many, 1);
+        assert_eq!(safe.stands().trouble, None);
+        assert!(safe.is_open());
+        assert!(matches!(
+            safe.begins_with_a_copy(&copy, &key(&of_the_copy, "copy"), (recipe, &login)),
+            Err(Refusal::CanBeRead)
+        ));
+
+        let is_put_aside = fs::read_dir(path.parent().unwrap())
+            .unwrap()
+            .flatten()
+            .any(|file| fs::read(file.path()).unwrap() == ODD);
+
+        assert!(is_put_aside);
+
+        let mut again = Safe::at(path.clone()).unwrap();
+
+        opens(&mut again, "login", true).unwrap();
+
+        assert_eq!(again.with_all(&wanted("ada")).len(), 1);
+
+        fs::remove_dir_all(from.parent().unwrap()).unwrap();
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_keyring_that_proves_damaged_as_it_is_opened_says_so_before_the_next_password() {
+        let path = at("damaged");
+        let mut safe = Safe::at(path.clone()).unwrap();
+
+        opens(&mut safe, "open", true).unwrap();
+        safe.closes().unwrap();
+
+        let mut bytes = fs::read(&path).unwrap();
+
+        *bytes.last_mut().unwrap() ^= 1;
+        fs::write(&path, &bytes).unwrap();
+
+        let mut safe = Safe::at(path.clone()).unwrap();
+
+        assert_eq!(safe.stands().trouble, None);
+        assert!(opens(&mut safe, "open", true).is_err());
+        assert_eq!(safe.stands().trouble, Some(Trouble::IsDamaged));
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_program_that_moved_is_not_asked_about_and_nobody_moves_to_what_cannot_be_told() {
+        let path = at("moved");
+        let mut safe = Safe::at(path.clone()).unwrap();
+        let (old, new) = (asker("/usr/bin/git"), asker("/opt/git/bin/git"));
+
+        opens(&mut safe, "open", true).unwrap();
+
+        let place = safe
+            .keeps(USUAL, item("ada", &old.program), true, &old)
+            .unwrap();
+
+        assert!(matches!(safe.may(&place, &new), Err(Refusal::MustAsk)));
+
+        for nobody in ["", UNKNOWN_PROGRAM] {
+            assert!(matches!(
+                safe.has_moved(&old.program, nobody),
+                Err(Refusal::NobodyByThatName { .. })
+            ));
+        }
+
+        safe.has_moved(&old.program, &new.program).unwrap();
+
+        assert!(safe.may(&place, &new).is_ok());
+        assert!(matches!(safe.may(&place, &old), Err(Refusal::MustAsk)));
 
         fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }

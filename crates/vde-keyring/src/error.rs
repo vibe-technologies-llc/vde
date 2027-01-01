@@ -35,6 +35,12 @@ pub enum NotBroughtBack {
     #[error("{}", words::not_the_copy_password())]
     NotThePassword,
 
+    #[error("{}", words::not_the_password())]
+    NotTheLoginPassword,
+
+    #[error("{}", words::cannot_check())]
+    CannotCheck,
+
     #[error("{}", words::not_a_copy())]
     NotACopy,
 

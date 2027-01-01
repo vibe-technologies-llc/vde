@@ -39,13 +39,21 @@ struct Awaited {
 
 impl Tidings {
     pub fn told(self, entry: &'static str, heeded: impl FnOnce(Heeded) + Send + 'static) {
+        thread::spawn(move || heeded(or_put_away(block_on(self.told_and_awaited(entry)), entry)));
+    }
+
+    pub fn told_once_somebody_shows_it(
+        self,
+        entry: &'static str,
+        heeded: impl FnOnce(Heeded) + Send + 'static,
+    ) {
         thread::spawn(move || {
-            let answer = block_on(self.told_and_awaited(entry)).unwrap_or_else(|error| {
-                eprintln!("{entry}: nobody was told: {error}");
-                Heeded::PutAway
+            let answer = block_on(async {
+                until_somebody_shows_them(&session().await?).await?;
+                self.told_and_awaited(entry).await
             });
 
-            heeded(answer);
+            heeded(or_put_away(answer, entry));
         });
     }
 
@@ -144,6 +152,13 @@ impl Awaited {
             _ => None,
         }
     }
+}
+
+fn or_put_away(answer: zbus::Result<Heeded>, entry: &str) -> Heeded {
+    answer.unwrap_or_else(|error| {
+        eprintln!("{entry}: nobody was told: {error}");
+        Heeded::PutAway
+    })
 }
 
 async fn session() -> zbus::Result<Connection> {

@@ -31,6 +31,7 @@ use crate::{
     placing,
     screens::Screens,
     signs::{Sign, Signs},
+    steering,
     straight::square,
     tools::{self, Keeps, Rack, Turn},
     words,
@@ -57,13 +58,18 @@ pub struct Take {
     pub area: Rect,
     pub window: Option<String>,
     pub marked: Option<Flat>,
+    pub has_the_pointer: bool,
     pub how: How,
 }
 
 #[derive(Debug)]
 pub enum Answer {
     Take(Take),
-    Again { delay: u32, films: bool },
+    Again {
+        delay: u32,
+        films: bool,
+        has_the_pointer: bool,
+    },
 }
 
 #[derive(Clone)]
@@ -86,6 +92,10 @@ pub enum Message {
     TheLast,
     Move(i32, i32),
     Size(i32, i32),
+    Draw,
+    Next(bool),
+    Enter,
+    WithThePointer(bool),
     Films(bool),
     Wish(Films),
     Take(How),
@@ -112,6 +122,7 @@ struct Here {
 pub struct Captured {
     pub screens: Screens,
     pictures: Vec<Picture>,
+    pointed: Vec<Option<Picture>>,
     windows: Vec<Here>,
 }
 
@@ -126,6 +137,8 @@ pub struct Selection {
     is_opening: bool,
     clicked: Option<Instant>,
     last: Option<Rect>,
+    has_the_pointer: bool,
+    led_on: Option<usize>,
 }
 
 #[derive(Clone, Copy)]
@@ -197,20 +210,40 @@ impl Captured {
         Self {
             screens,
             pictures,
+            pointed: Vec::new(),
             windows,
         }
     }
 
-    fn put_together(&self) -> Pixels {
-        let pictures: Vec<_> = self.pictures.iter().map(|picture| &**picture).collect();
+    #[must_use]
+    pub fn pointed_at(self, pointed: Vec<Option<Picture>>) -> Self {
+        Self { pointed, ..self }
+    }
+
+    fn can_show_the_pointer(&self) -> bool {
+        self.pointed.iter().any(Option::is_some)
+    }
+
+    fn picture(&self, screen: usize, has_the_pointer: bool) -> &Picture {
+        self.pointed
+            .get(screen)
+            .and_then(Option::as_ref)
+            .filter(|_| has_the_pointer)
+            .unwrap_or(&self.pictures[screen])
+    }
+
+    fn put_together(&self, has_the_pointer: bool) -> Pixels {
+        let pictures: Vec<_> = (0..self.pictures.len())
+            .map(|screen| &**self.picture(screen, has_the_pointer))
+            .collect();
 
         self.screens.picture(self.screens.everything(), &pictures)
     }
 
-    fn opened(&self) -> Opened {
+    fn opened(&self, has_the_pointer: bool) -> Opened {
         Opened {
             measured: self.screens.largest(),
-            ..Opened::of(&self.put_together())
+            ..Opened::of(&self.put_together(has_the_pointer))
         }
     }
 }
@@ -228,6 +261,8 @@ impl Selection {
             is_opening: false,
             clicked: None,
             last: None,
+            has_the_pointer: pictures.shows_the_pointer,
+            led_on: None,
         }
     }
 
@@ -452,6 +487,7 @@ impl Taker {
                     .window_that_is_framed(selection)
                     .map(|window| window.identifier.clone()),
                 marked,
+                has_the_pointer: selection.has_the_pointer,
                 how,
             })),
             desk,
@@ -469,10 +505,13 @@ impl Taker {
         if selection.drawing.board.is_none() && !selection.is_opening {
             let captured = Arc::clone(&self.captured);
             let post = desk.post();
+            let has_the_pointer = selection.has_the_pointer;
 
             selection.is_opening = true;
 
-            thread::spawn(move || post.send(Message::Opened(Arc::new(captured.opened()))));
+            thread::spawn(move || {
+                post.send(Message::Opened(Arc::new(captured.opened(has_the_pointer))))
+            });
         }
     }
 
@@ -609,20 +648,179 @@ impl Taker {
         }
     }
 
-    fn change_the_frame(
+    fn steers(
         &self,
         selection: &mut Selection,
-        change: impl FnOnce(Rect, i32, Size) -> Rect,
+        (across, down): (i32, i32),
+        is_sizing: bool,
+        desk: &mut Desk<Message>,
     ) {
-        let screens = &self.captured.screens;
+        const FAR_SIDES: Sides = Sides {
+            left: false,
+            top: false,
+            right: true,
+            bottom: true,
+        };
 
-        if let Some(frame) = selection.frame.filter(|_| selection.held.is_none()) {
-            let changed = change(frame, screens.step(frame), screens.whole());
+        let screens = &self.captured.screens;
+        let step = selection.frame.map_or(1, |frame| screens.step(frame));
+        let (across, down) = (across * step, down * step);
+
+        if selection.drawing.steers((across, down), is_sizing) || selection.held.is_some() {
+            return;
+        }
+
+        let Some(frame) = selection.frame else {
+            let Rect { origin, size } = screens.area(self.screen_pointed_at(selection));
+
+            let middle = Rect::new(
+                origin.x + size.width / 4,
+                origin.y + size.height / 4,
+                size.width / 2,
+                size.height / 2,
+            );
+
+            self.frames_by_keys(selection, middle, desk);
+            return;
+        };
+
+        if is_sizing {
+            let by = (
+                across.max(1 - frame.size.width),
+                down.max(1 - frame.size.height),
+            );
+            let changed = sized(frame, FAR_SIDES, by, screens.whole());
 
             if screens.touches(changed) {
                 selection.frame = Some(changed);
             }
+        } else {
+            selection.frame = Some(self.moved_on(frame, (across, down)));
         }
+    }
+
+    fn moved_on(&self, frame: Rect, by: (i32, i32)) -> Rect {
+        let screens = &self.captured.screens;
+        let further = |from: Rect| moved(from, by, screens.whole());
+        let mut next = further(frame);
+
+        while !screens.touches(next) {
+            let after = further(next);
+
+            if after == next {
+                return frame;
+            }
+
+            next = after;
+        }
+
+        next
+    }
+
+    fn frames_by_keys(&self, selection: &mut Selection, area: Rect, desk: &mut Desk<Message>) {
+        if self.is_adjusted {
+            self.settle_on(selection, area, desk);
+        } else {
+            selection.frame = Some(area);
+        }
+    }
+
+    fn puts_a_mark_down(&self, selection: &mut Selection) {
+        if selection.drawing.is_put_down() {
+            selection.drawing.settle();
+            return;
+        }
+
+        let screens = &self.captured.screens;
+        let seen = selection
+            .frame
+            .filter(|_| !selection.films && selection.held.is_none())
+            .and_then(|frame| screens.area(screens.main_of(frame)?).shared_with(&frame));
+
+        if let Some(seen) = seen {
+            selection.drawing.puts_down(seen);
+        }
+    }
+
+    fn chooses_the_next(
+        &self,
+        selection: &mut Selection,
+        is_forward: bool,
+        desk: &mut Desk<Message>,
+    ) {
+        if selection.held.is_some() {
+            return;
+        }
+
+        if selection.frame.is_some() && selection.drawing.has_marks() {
+            selection.drawing.chooses(is_forward);
+            return;
+        }
+
+        let windows = &self.captured.windows;
+        let Some(last) = windows.len().checked_sub(1) else {
+            return;
+        };
+        let shown = selection
+            .frame
+            .and_then(|frame| windows.iter().position(|window| window.area == frame));
+
+        let next = match shown {
+            Some(at) if is_forward && at < last => at + 1,
+            Some(at) if !is_forward && at > 0 => at - 1,
+            _ if is_forward => 0,
+            _ => last,
+        };
+
+        self.frames_by_keys(selection, windows[next].area, desk);
+    }
+
+    fn told(&self, selection: &Selection) -> String {
+        if selection.is_being_framed() || selection.led_on != Some(self.screen) {
+            return String::new();
+        }
+
+        let screens = &self.captured.screens;
+
+        if let Some((tool, area)) = selection.drawing.marked() {
+            return steering::told_of_a_mark(tool, screens.seen_on(area).1);
+        }
+
+        let Some(frame) = selection.frame else {
+            return String::new();
+        };
+        let size = steering::told_size(screens.size_of(frame));
+
+        if let Some(window) = self.window_that_is_framed(selection) {
+            let name = self
+                .signs
+                .of(&window.program)
+                .map_or(window.program.as_str(), |sign| sign.name.as_str());
+
+            return words::window_framed(name, size);
+        }
+
+        let touched = screens.touched(frame).count();
+
+        if touched > 1 {
+            return words::part_across(touched, size);
+        }
+
+        let (screen, Rect { origin, .. }) = screens.seen_on(frame);
+
+        if screens.count() == 1 {
+            let whole = steering::told_size(screens.get(screen).pixels);
+
+            return words::part_at(origin.x, origin.y, size, whole);
+        }
+
+        words::part_on(
+            origin.x,
+            screens.count(),
+            origin.y,
+            screens.number_of(screen),
+            size,
+        )
     }
 
     fn hear(&self, selection: &mut Selection, message: Message, desk: &mut Desk<Message>) {
@@ -698,25 +896,28 @@ impl Taker {
             }
 
             Message::Move(across, down) => {
-                self.change_the_frame(selection, |frame, step, whole| {
-                    moved(frame, (across * step, down * step), whole)
-                });
+                self.steers(selection, (across, down), false, desk);
             }
 
             Message::Size(across, down) => {
-                const FAR_SIDES: Sides = Sides {
-                    left: false,
-                    top: false,
-                    right: true,
-                    bottom: true,
-                };
+                self.steers(selection, (across, down), true, desk);
+            }
 
-                self.change_the_frame(selection, |frame, step, whole| {
-                    let across = (across * step).max(1 - frame.size.width);
-                    let down = (down * step).max(1 - frame.size.height);
+            Message::Draw => self.puts_a_mark_down(selection),
+            Message::Next(is_forward) => self.chooses_the_next(selection, is_forward, desk),
 
-                    sized(frame, FAR_SIDES, (across, down), whole)
-                });
+            Message::Enter => {
+                if selection.drawing.is_put_down() {
+                    selection.drawing.settle();
+                } else {
+                    self.take(selection, How::AsUsual, desk);
+                }
+            }
+
+            Message::WithThePointer(is_shown) => {
+                if selection.frame.is_none() {
+                    selection.has_the_pointer = is_shown;
+                }
             }
 
             Message::Films(films) => {
@@ -733,9 +934,13 @@ impl Taker {
             Message::Take(how) => self.take(selection, how, desk),
 
             Message::Again(delay) => {
-                let films = selection.films;
+                let again = Answer::Again {
+                    delay,
+                    films: selection.films,
+                    has_the_pointer: selection.has_the_pointer,
+                };
 
-                self.say(Some(Answer::Again { delay, films }), desk);
+                self.say(Some(again), desk);
             }
 
             Message::Leave => self.say(None, desk),
@@ -808,6 +1013,21 @@ impl Taker {
             .told(format!("{}\tCtrl+R", words::the_part_taken_last()))
         });
 
+        let pointer = (self.captured.can_show_the_pointer() && !selection.films).then(|| {
+            Element::BarButton(BarButton {
+                icon: Some(Icon::Pointer),
+                swatch: None,
+                text: String::new(),
+                is_chosen: selection.has_the_pointer,
+                is_main: false,
+                is_small: false,
+                leads: Leads::Nowhere,
+                means: Some(Message::WithThePointer(!selection.has_the_pointer)),
+                menu: None,
+            })
+            .told(format!("{}\tP", words::film_the_pointer()))
+        });
+
         let choosing = [
             camera,
             film,
@@ -841,66 +1061,10 @@ impl Taker {
                 .into_iter()
                 .chain(everything)
                 .chain(last)
+                .chain(pointer)
                 .chain(later)
                 .collect(),
         )
-    }
-
-    fn moves() -> impl Iterator<Item = Command<Message>> {
-        type Word = fn() -> &'static str;
-        type Way = (Key, Icon, [Word; 3], (i32, i32));
-
-        const WAYS: [Way; 4] = [
-            (
-                Key::Left,
-                Icon::Left,
-                [
-                    words::move_left,
-                    words::move_far_left,
-                    words::move_corner_left,
-                ],
-                (-1, 0),
-            ),
-            (
-                Key::Right,
-                Icon::Right,
-                [
-                    words::move_right,
-                    words::move_far_right,
-                    words::move_corner_right,
-                ],
-                (1, 0),
-            ),
-            (
-                Key::Up,
-                Icon::Up,
-                [words::move_up, words::move_far_up, words::move_corner_up],
-                (0, -1),
-            ),
-            (
-                Key::Down,
-                Icon::Down,
-                [
-                    words::move_down,
-                    words::move_far_down,
-                    words::move_corner_down,
-                ],
-                (0, 1),
-            ),
-        ];
-        const FAR: i32 = 10;
-
-        WAYS.into_iter()
-            .flat_map(|(key, icon, [moved, far, corner], (across, down))| {
-                [
-                    Command::new(icon, moved(), Message::Move(across, down))
-                        .on(Chord::new(Modifiers::NONE, key)),
-                    Command::new(icon, far(), Message::Move(across * FAR, down * FAR))
-                        .on(Chord::new(Modifiers::SHIFT, key)),
-                    Command::new(icon, corner(), Message::Size(across, down))
-                        .on(Chord::new(Modifiers::CONTROL, key)),
-                ]
-            })
     }
 
     fn camera_or_film(is_filming: bool, is_named: bool) -> [Element<Message>; 2] {
@@ -1166,7 +1330,10 @@ impl Taker {
     }
 
     fn drawn(&self, selection: &Selection) -> Element<Message> {
-        let picture = self.captured.pictures[self.screen].clone();
+        let picture = self
+            .captured
+            .picture(self.screen, selection.has_the_pointer)
+            .clone();
         let mine = self.area();
         let screens = &self.captured.screens;
         let frame = selection.frame;
@@ -1179,11 +1346,9 @@ impl Taker {
             .window_under_the_pointer(selection)
             .and_then(|window| self.signs.of(&window.program))
             .cloned();
-        let told = frame.or(pointed_at).map(|part| {
-            let Size { width, height } = screens.size_of(part);
-
-            format!("{width} × {height}")
-        });
+        let told = frame
+            .or(pointed_at)
+            .map(|part| steering::told_size(screens.size_of(part)));
         let has_the_tag = frame.is_some_and(|frame| self.shows_the_tag(frame));
         let has_handles = self.is_adjusted;
         let marked: Vec<_> = selection
@@ -1259,6 +1424,11 @@ impl Taker {
             }),
         })
         .stroked(Message::Stroke)
+        .called(match frame {
+            Some(_) => words::picture_of_the_screen(),
+            None => words::nothing_chosen_yet(),
+        })
+        .spoken(self.told(selection))
     }
 }
 
@@ -1366,6 +1536,10 @@ impl App for Taker {
 
         let before = selection.sight();
 
+        if !is_a_motion && !matches!(message, Message::Paint | Message::Opened(_)) {
+            selection.led_on = Some(self.screen);
+        }
+
         self.hear(&mut selection, message, desk);
         self.tell_of_a_change(before, selection.sight(), is_a_motion);
     }
@@ -1388,8 +1562,27 @@ impl App for Taker {
                 Message::StepBack,
             )
             .on(plain(Key::Escape)),
-            new(Icon::Check, words::take_it(), Message::Take(How::AsUsual)).on(plain(Key::Enter)),
+            new(Icon::Check, words::take_it(), Message::Enter).on(plain(Key::Enter)),
         ];
+
+        if selection.drawing.writing.is_none() {
+            commands.extend(steering::arrows(Message::Move, Message::Size));
+            commands.extend(steering::choosing(Message::Next));
+        }
+
+        let can_turn_the_pointer =
+            self.captured.can_show_the_pointer() && !selection.films && selection.frame.is_none();
+
+        if can_turn_the_pointer {
+            commands.push(
+                new(
+                    Icon::Pointer,
+                    words::film_the_pointer(),
+                    Message::WithThePointer(!selection.has_the_pointer),
+                )
+                .on(plain(Key::Letter('p'))),
+            );
+        }
 
         if !self.is_adjusted {
             return commands;
@@ -1407,7 +1600,6 @@ impl App for Taker {
         }
 
         if selection.films {
-            commands.extend(Self::moves());
             return commands;
         }
 
@@ -1465,9 +1657,12 @@ impl App for Taker {
 
                 commands.push(new(icon, name, Message::Pick(tool)).on(plain(Key::Letter(key))));
             }
+
+            if selection.drawing.brush.tool != Tool::Select {
+                commands.push(steering::putting_down(Message::Draw));
+            }
         }
 
-        commands.extend(Self::moves());
         commands
     }
 }
@@ -1832,7 +2027,7 @@ mod tests {
     }
 
     fn opened(taker: &mut Taker) {
-        let opened = Arc::new(taker.captured.opened());
+        let opened = Arc::new(taker.captured.opened(false));
 
         told(taker, [Message::Opened(opened)]);
     }
@@ -2194,7 +2389,8 @@ mod tests {
             said.try_recv(),
             Ok(Some(Answer::Again {
                 delay: 5,
-                films: false
+                films: false,
+                has_the_pointer: false,
             }))
         ));
     }
@@ -2249,5 +2445,202 @@ mod tests {
         shift(&mut taker, Modifiers::NONE, &mut desk);
 
         assert_eq!(framed(&taker), Some(Rect::new(20, 20, 80, 40)));
+    }
+
+    fn spoken(taker: &Taker) -> String {
+        taker.told(&taker.selection.lock())
+    }
+
+    #[test]
+    fn a_part_is_begun_moved_sized_and_taken_by_the_keys_alone() {
+        let (mut taker, said) = taker(&Pictures::default());
+
+        assert_eq!(spoken(&taker), "");
+
+        told(&mut taker, [Message::Move(1, 0)]);
+
+        assert_eq!(framed(&taker), Some(Rect::new(100, 50, 200, 100)));
+
+        told(&mut taker, [Message::Move(-10, 0), Message::Size(0, 10)]);
+
+        assert_eq!(framed(&taker), Some(Rect::new(90, 50, 200, 110)));
+        assert_eq!(spoken(&taker), "200 × 110 at 90, 50, of 400 × 200");
+        assert!(said.try_recv().is_err());
+
+        told(&mut taker, [Message::Enter]);
+
+        assert_eq!(taken(&said).area, Rect::new(90, 50, 200, 110));
+    }
+
+    #[test]
+    fn a_part_goes_by_the_keys_from_one_screen_to_the_other_and_only_who_led_it_speaks() {
+        let ([mut left, mut right], _said) = two_screens(&Pictures::default());
+
+        told(
+            &mut left.taker,
+            [Message::Move(1, 0), Message::Move(150, 0)],
+        );
+
+        assert_eq!(framed(&left.taker), Some(Rect::new(250, 50, 200, 100)));
+        assert_eq!(spoken(&left.taker), "200 × 100, across 2 screens");
+        assert_eq!(spoken(&right.taker), "");
+
+        told(&mut right.taker, [Message::Move(150, 0)]);
+
+        assert_eq!(
+            spoken(&right.taker),
+            "200 × 100 at 0, -10, on screen 2 of 2"
+        );
+        assert_eq!(spoken(&left.taker), "");
+    }
+
+    #[test]
+    fn a_part_that_is_moved_by_the_keys_leaps_over_where_no_screen_is() {
+        let captured = captured(&[Rect::new(0, 0, 400, 200), Rect::new(600, 0, 400, 200)]);
+        let (says, _said) = channel();
+
+        let mut taker = Taker::over(
+            (0, captured),
+            Shared::new(Mutex::new(Selection::new(&Pictures::default()))),
+            &Pictures::default(),
+            says,
+            Others::default(),
+        );
+
+        dragged(&mut taker, (350.0, 20.0), (390.0, 60.0));
+        told(&mut taker, [Message::Move(20, 0)]);
+
+        assert_eq!(framed(&taker), Some(Rect::new(370, 20, 40, 40)));
+
+        told(&mut taker, [Message::Move(20, 0), Message::Move(20, 0)]);
+
+        assert_eq!(framed(&taker), Some(Rect::new(570, 20, 40, 40)));
+    }
+
+    #[test]
+    fn a_mark_is_put_down_and_shaped_by_the_keys_and_enter_keeps_it_before_it_takes() {
+        let (mut taker, said) = taker(&Pictures::default());
+
+        dragged(&mut taker, (20.0, 20.0), (220.0, 120.0));
+        opened(&mut taker);
+        told(&mut taker, [Message::Pick(Tool::Box), Message::Draw]);
+
+        assert!(taker.selection.lock().drawing.is_put_down());
+        assert_eq!(spoken(&taker), "Rectangle, 50 × 25 at 95, 58");
+
+        told(&mut taker, [Message::Move(10, 0), Message::Size(10, 5)]);
+
+        assert_eq!(framed(&taker), Some(Rect::new(20, 20, 200, 100)));
+        assert_eq!(spoken(&taker), "Rectangle, 60 × 30 at 105, 58");
+
+        told(&mut taker, [Message::Enter]);
+
+        assert!(!taker.selection.lock().drawing.is_put_down());
+        assert!(said.try_recv().is_err());
+
+        told(&mut taker, [Message::Move(-10, 0)]);
+
+        assert_eq!(framed(&taker), Some(Rect::new(20, 20, 200, 100)));
+        assert!(spoken(&taker).starts_with("Rectangle, "));
+
+        told(&mut taker, [Message::Enter]);
+
+        assert!(taken(&said).marked.is_some());
+    }
+
+    #[test]
+    fn escape_drops_a_mark_that_was_put_down_and_takes_nothing() {
+        let (mut taker, said) = taker(&Pictures::default());
+
+        dragged(&mut taker, (20.0, 20.0), (220.0, 120.0));
+        opened(&mut taker);
+        told(
+            &mut taker,
+            [Message::Pick(Tool::Arrow), Message::Draw, Message::StepBack],
+        );
+
+        assert!(!taker.selection.lock().drawing.is_put_down());
+        assert!(!taker.selection.lock().drawing.has_marks());
+        assert!(said.try_recv().is_err());
+    }
+
+    #[test]
+    fn a_mark_is_put_down_on_the_screen_that_shows_the_most_of_the_part() {
+        let ([mut left, _right], _said) = two_screens(&Pictures::default());
+
+        dragged(&mut left.taker, (300.0, 100.0), (700.0, 200.0));
+        opened(&mut left.taker);
+        told(&mut left.taker, [Message::Pick(Tool::Box), Message::Draw]);
+
+        assert_eq!(
+            left.taker.selection.lock().drawing.marked(),
+            Some((Tool::Box, Rect::new(513, 138, 75, 25)))
+        );
+    }
+
+    #[test]
+    fn the_windows_are_gone_through_by_the_page_keys() {
+        let (mut taker, _said) = taker(&Pictures::default());
+
+        told(&mut taker, [Message::Next(true)]);
+
+        assert_eq!(framed(&taker), Some(WINDOW));
+
+        told(&mut taker, [Message::Next(false)]);
+
+        assert_eq!(framed(&taker), Some(WINDOW));
+        assert_eq!(spoken(&taker), "Window of , 200 × 100");
+    }
+
+    fn strikes(taker: &Taker, key: Key) -> bool {
+        taker
+            .commands()
+            .iter()
+            .any(|command| command.chord == Some(Chord::new(Modifiers::NONE, key)))
+    }
+
+    #[test]
+    fn the_pointer_is_put_into_the_picture_or_left_out_before_a_part_is_chosen() {
+        let bare = captured(&[Rect::new(0, 0, SIZE.width, SIZE.height)]);
+        let mut with = striped(SIZE);
+
+        with.bytes[..4].copy_from_slice(&[9, 8, 7, 255]);
+
+        let captured = Arc::into_inner(bare)
+            .unwrap()
+            .pointed_at(vec![Some(with.into())]);
+        let (says, said) = channel();
+
+        let mut taker = Taker::over(
+            (0, Arc::new(captured)),
+            Shared::new(Mutex::new(Selection::new(&Pictures::default()))),
+            &Pictures::default(),
+            says,
+            Others::default(),
+        );
+        let first_dot = |taker: &Taker| {
+            let shown = taker.selection.lock().has_the_pointer;
+
+            taker.captured.put_together(shown).bytes[..4].to_vec()
+        };
+
+        assert!(strikes(&taker, Key::Letter('p')));
+        assert_ne!(first_dot(&taker), [9, 8, 7, 255]);
+
+        told(&mut taker, [Message::WithThePointer(true)]);
+
+        assert_eq!(first_dot(&taker), [9, 8, 7, 255]);
+
+        dragged(&mut taker, (0.0, 0.0), (100.0, 100.0));
+        told(&mut taker, [Message::WithThePointer(false), Message::Enter]);
+
+        assert!(taken(&said).has_the_pointer);
+    }
+
+    #[test]
+    fn where_no_pointer_was_none_is_offered() {
+        let (taker, _said) = taker(&Pictures::default());
+
+        assert!(!strikes(&taker, Key::Letter('p')));
     }
 }

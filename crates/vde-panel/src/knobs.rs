@@ -11,12 +11,16 @@ use vde_status::{Device, Said};
 use vde_toolkit::{
     Crew,
     config::Settings,
-    wayland::{Knob, Knobs, OpenWindow, SeenWindow, Sight, Struck, what_is_seen, windows_seen},
+    wayland::{
+        Knob, Knobs, OpenWindow, Pass, SeenWindow, Sight, Struck, ToCast, what_is_seen,
+        windows_seen,
+    },
 };
 use vde_words::common;
 
 use crate::Message;
 
+const STAYS: &str = "--stays";
 const WAITS: Duration = Duration::from_millis(400);
 const BETWEEN: Duration = Duration::from_millis(60);
 
@@ -78,7 +82,7 @@ pub fn watch(crew: Crew<Message>) {
 pub fn take_a_picture(what: &'static str) {
     thread::spawn(move || {
         let waits = Settings::load().unwrap_or_default().pictures.delay > 0;
-        let is_stopped = waits && !shoot(["wait".to_owned()]);
+        let is_stopped = waits && !shoot(["wait".to_owned()], None);
 
         if !is_stopped {
             shoot_what_is_seen(what);
@@ -89,7 +93,16 @@ pub fn take_a_picture(what: &'static str) {
 pub fn take_a_picture_of(window: &OpenWindow) {
     let identifier = window.identifier.clone();
 
-    thread::spawn(move || shoot(["of".to_owned(), identifier]));
+    thread::spawn(move || {
+        let pass = Pass::for_these(&[ToCast::Window(identifier.clone())])
+            .inspect_err(|error| eprintln!("vde-panel: nothing is let in to a window: {error}"))
+            .ok();
+
+        shoot(
+            ["of".to_owned(), identifier, STAYS.to_owned()],
+            pass.as_ref(),
+        )
+    });
 }
 
 pub fn film_or_stop() {
@@ -106,13 +119,16 @@ fn shoot_what_is_seen(what: &str) {
         .iter()
         .flat_map(|window| ["--sees".to_owned(), window.to_string()]);
 
-    let arguments = [what, SeenWindow::CAN_BE_ASKED_FOR]
+    let arguments = [what, SeenWindow::CAN_BE_ASKED_FOR, STAYS]
         .map(str::to_owned)
         .into_iter()
         .chain(on.into_iter().flatten())
         .chain(seen);
 
-    let begun = shot(arguments)
+    let pass = Pass::for_everything()
+        .inspect_err(|error| eprintln!("vde-panel: nothing is let in to the screens: {error}"))
+        .ok();
+    let begun = shot(arguments, pass.as_ref())
         .and_then(|mut shot| shot.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn());
     let Ok(mut child) = begun else {
         return;
@@ -138,18 +154,18 @@ fn tell_the_windows_when_asked(asks: ChildStdout, mut told: ChildStdin) {
     }
 }
 
-fn shoot(arguments: impl IntoIterator<Item = String>) -> bool {
-    shot(arguments)
+fn shoot(arguments: impl IntoIterator<Item = String>, pass: Option<&Pass>) -> bool {
+    shot(arguments, pass)
         .and_then(|mut shot| shot.spawn()?.wait())
         .is_ok_and(|ended| ended.success())
 }
 
-fn shot(arguments: impl IntoIterator<Item = String>) -> io::Result<Command> {
+fn shot(arguments: impl IntoIterator<Item = String>, pass: Option<&Pass>) -> io::Result<Command> {
     const SHOT: &str = "vde-shot";
 
     let mut shot = Command::new(env::current_exe()?.with_file_name(SHOT));
 
-    shot.args(arguments);
+    shot.args(arguments).envs(pass.map(Pass::handed_over));
     Ok(shot)
 }
 

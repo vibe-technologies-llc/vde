@@ -1,11 +1,11 @@
 use std::{collections::VecDeque, fmt, ops::Range, sync::Arc};
 
 use unicode_segmentation::UnicodeSegmentation;
-use vde_core::{Key, KeyEvent, Modifiers, Secret, Stroke};
+use vde_core::{Key, KeyEvent, LetterSpan, Modifiers, Secret, Stroke};
 
 use crate::{
     Measure, Rect,
-    caret::{Caret, Walk},
+    caret::{Caret, Walk, begins_at_the_right},
 };
 
 const HIDDEN: char = '•';
@@ -87,7 +87,7 @@ impl TextField {
         }
     }
 
-    pub(crate) const fn caret(&self) -> Caret {
+    pub const fn caret(&self) -> Caret {
         Caret {
             place: self.cursor,
             leans_ahead: self.leans_ahead,
@@ -279,6 +279,64 @@ impl TextField {
         }
     }
 
+    pub fn typed_on_its_lines(
+        &mut self,
+        event: &KeyEvent,
+        spans_of: impl FnOnce(&str) -> Arc<[LetterSpan]>,
+    ) -> bool {
+        let event = &*event.on_the_main_keys();
+
+        let start = self.before_the_cursor().rfind('\n').map_or(0, |at| at + 1);
+        let end = self.text[self.cursor..]
+            .find('\n')
+            .map_or(self.text.len(), |at| self.cursor + at);
+
+        let line = &self.text[start..end];
+        let chosen = self.selected();
+
+        if chosen
+            .as_ref()
+            .is_some_and(|chosen| chosen.start < start || chosen.end > end)
+        {
+            return self.typed(event);
+        }
+
+        let here = Caret {
+            place: self.cursor - start,
+            ..self.caret()
+        };
+        let chosen = chosen.map(|chosen| chosen.start - start..chosen.end - start);
+
+        match here.walks(line, || spans_of(line), chosen, event) {
+            Some(Walk::To(caret)) if caret == here => {
+                let goes_on = begins_at_the_right(line) == (event.key == Key::Left);
+
+                self.typed(&KeyEvent {
+                    key: if goes_on { Key::Right } else { Key::Left },
+                    ..event.clone()
+                })
+            }
+
+            Some(Walk::To(caret)) => {
+                self.put_the_caret(
+                    Caret {
+                        place: start + caret.place,
+                        ..caret
+                    },
+                    false,
+                );
+                true
+            }
+
+            Some(Walk::By(key)) => self.typed(&KeyEvent {
+                key,
+                ..event.clone()
+            }),
+
+            None => self.typed(event),
+        }
+    }
+
     pub fn typed(&mut self, event: &KeyEvent) -> bool {
         let event = &*event.on_the_main_keys();
 
@@ -361,7 +419,7 @@ impl TextField {
         true
     }
 
-    fn put_the_caret(&mut self, caret: Caret, keeps_the_other_end: bool) {
+    pub fn put_the_caret(&mut self, caret: Caret, keeps_the_other_end: bool) {
         self.put_the_cursor(caret.place, keeps_the_other_end);
         self.leans_ahead = caret.leans_ahead;
     }
@@ -1380,5 +1438,35 @@ mod tests {
             narrow.right() - CARET
         );
         assert_eq!(TextField::with("abc").x_of(0, wide, &measure), wide.x);
+    }
+
+    #[test]
+    fn the_arrows_go_from_line_to_line_where_one_is_read_from_right_to_left() {
+        const LINES: &str = "ab\nשל\ncd";
+
+        let leftward = |line: &str| -> Arc<[LetterSpan]> {
+            let wide = line.chars().count() as f32;
+
+            line.char_indices()
+                .enumerate()
+                .map(|(place, (start, letter))| LetterSpan {
+                    start,
+                    end: start + letter.len_utf8(),
+                    left: wide - place as f32 - 1.0,
+                    right: wide - place as f32,
+                    is_leftward: true,
+                })
+                .collect()
+        };
+        let mut field = TextField::with(LINES);
+
+        field.put_the_cursor(3, false);
+
+        for place in [5, 7, 8] {
+            assert!(
+                field.typed_on_its_lines(&KeyEvent::pressed(Key::Left, Modifiers::NONE), leftward)
+            );
+            assert_eq!(field.cursor(), place);
+        }
     }
 }

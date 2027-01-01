@@ -19,15 +19,16 @@ use rustix::{
 };
 use vde_color::{Filter, Measured, Sight};
 use vde_config::{
-    Bindings, Clicks, Colours, Console, Does, Keyboard, NightLight, Numbered, Opens, Pace, Pointer,
-    Settings, Stands, SuperAlone, SuperScroll, THE_SECOND_SCREEN, THE_TASK_MANAGER, Text,
-    TitleBars, TitleButtons, Trial, Varies, Watch, When, WishedMode, X11Scale, repeated_by,
+    Bindings, Clicks, Colours, Console, Does, DrawingTablet, Keyboard, NightLight, Numbered, Opens,
+    Pace, PenButton, Pointer, Settings, Stands, SuperAlone, SuperScroll, THE_SECOND_SCREEN,
+    THE_TASK_MANAGER, Text, TitleBars, TitleButtons, Trial, Varies, Watch, When, WishedMode,
+    X11Scale, repeated_by,
 };
 use vde_core::{Edge, Scale};
 use vde_dates::{Place, ZoneWatch, warmth_changes_after};
 use vde_input::{
-    Chords, Command, Input, Keys, Knob, Lights, Manner, Manners, Shortcuts, Steady, Struck, Touch,
-    TouchManner, Ways, is_held_with_others,
+    Chords, Command, Gesture, Input, Keys, Knob, Lights, Manner, Manners, PenManner, Shortcuts,
+    Steady, Struck, TabletDevice, Touch, TouchManner, Ways, is_held_with_others,
 };
 use vde_protocol::server::vde_shell_v1::Way;
 use vde_render::Writing;
@@ -1187,6 +1188,7 @@ impl Server {
 
         for input in self.inputs.values_mut() {
             input.behaves(&manners);
+            draws_as_wished(input, &self.settings.tablets);
         }
 
         self.steady_the_keys();
@@ -1222,6 +1224,8 @@ impl Server {
 
         let shell = &mut self.wayland.shell;
 
+        shell.has_tablets(&self.settings.tablets);
+        shell.has_touchscreens(&self.settings.touchscreens);
         shell.rests_after(self.settings.rest.darkens());
         shell.locks_when_left(self.settings.rest.locks_when_left);
         shell.repeats(self.settings.keyboard.repeats());
@@ -1329,6 +1333,10 @@ impl Server {
             return Course::Stay;
         };
 
+        if input.is_a_touchscreen() {
+            self.wayland.shell.is_touched_through(input.name());
+        }
+
         let heard = input.inputs(now()).unwrap_or_else(|error| {
             tracing::debug!(
                 error = &error as &dyn std::error::Error,
@@ -1392,6 +1400,7 @@ impl Server {
 
     fn use_an_input(&mut self, device: DeviceId, mut input: Device) {
         input.behaves(&manners_of(&self.settings));
+        draws_as_wished(&mut input, &self.settings.tablets);
         input.lights_up(self.wayland.shell.lights());
 
         if let Some(tablet) = input.tablet_device() {
@@ -1486,6 +1495,8 @@ impl Server {
 
             let command = match input {
                 Input::Key { code, is_pressed } => self.shortcuts.heard(code, is_pressed),
+
+                Input::Gesture(Gesture::HoldBegins { .. } | Gesture::HoldEnds { .. }) => None,
 
                 Input::Button { .. }
                 | Input::Scrolled { .. }
@@ -2229,6 +2240,45 @@ fn manners_of(settings: &Settings) -> Manners {
             },
             rests_while_typing: touchpad.rests_while_typing,
         },
+    }
+}
+
+fn draws_as_wished(input: &mut Device, wished: &BTreeMap<String, DrawingTablet>) {
+    if let Some(TabletDevice::Tablet(tablet)) = input.tablet_device() {
+        let wished = wished.get(&tablet.about.name).cloned().unwrap_or_default();
+
+        input.draws_by(pen_manner_of(&wished));
+    }
+}
+
+fn pen_manner_of(wished: &DrawingTablet) -> PenManner {
+    const RIGHT: u16 = 0x14b;
+    const MIDDLE: u16 = 0x14c;
+    const BACK: u16 = 0x113;
+    const FORWARD: u16 = 0x114;
+
+    let buttons = [
+        wished.lower_button,
+        wished.upper_button,
+        wished.third_button,
+    ];
+    let mut sends = PenManner::BUTTONS.map(Some);
+
+    for (sent, button) in sends.iter_mut().zip(buttons) {
+        *sent = match button {
+            PenButton::Default => *sent,
+            PenButton::RightClick => Some(RIGHT),
+            PenButton::MiddleClick => Some(MIDDLE),
+            PenButton::Back => Some(BACK),
+            PenButton::Forward => Some(FORWARD),
+            PenButton::Nothing => None,
+        };
+    }
+
+    PenManner {
+        counts_from: wished.presses_from(),
+        bend: wished.tip_feel.bend(),
+        sends,
     }
 }
 

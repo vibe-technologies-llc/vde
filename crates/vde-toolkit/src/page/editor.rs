@@ -195,7 +195,8 @@ impl<M: Clone> Pen<'_, '_, M> {
             editor.is_numbered,
             editor.shown.text.lines(),
         )
-        .of_code(is_code);
+        .of_code(is_code)
+        .with_headings_of(editor.colouring.as_ref());
         let board = if editor.is_written_as_the_interface {
             board.in_the_letters_of_the_interface(self.on.measure)
         } else {
@@ -208,7 +209,7 @@ impl<M: Clone> Pen<'_, '_, M> {
             .copied()
             .unwrap_or_default();
 
-        let board = board.pushed_down(view.pushed);
+        let board = board.pushed_down(view.pushed).keeping_in(self.look.rows);
 
         let is_focused = self.look.focused == Some(who);
         let behind = self.behind;
@@ -296,7 +297,7 @@ impl<M: Clone> Pen<'_, '_, M> {
 
         let origin = board.text.x - across + first_column as f32 * board.cell;
         let stop = text.tab_stop();
-        let coloured = self.coloured(editor, &shown);
+        let coloured = self.coloured(editor, (board, view), &shown);
         let (mut written, mut numbers) = (
             Line {
                 stop,
@@ -336,15 +337,21 @@ impl<M: Clone> Pen<'_, '_, M> {
             let has_the_caret = row.start == head_row.start && row.line == head_row.line;
             let typed = if has_the_caret { composing } else { "" };
 
-            if let Some(set) = board.set(text, row, (selection.head, typed)) {
+            let sets = board.sets_in_sight(text, row, (selection.head, typed), across);
+
+            if let (Some(first), Some(last)) = (sets.first(), sets.last()) {
                 let at = (board.text.x - across, y);
                 let lean = view.leans_ahead == Some(selection.head);
+                let shown = first.row.start..last.row.end;
 
-                self.write_a_set_row(editor, board, &set, (&coloured, at), &mut marks);
+                for set in &sets {
+                    self.write_a_set_row(editor, board, set, (&coloured, at), &mut marks);
+                }
 
                 if let Some(seen) = &mut seen {
-                    let letters = set
-                        .letters()
+                    let letters = sets
+                        .iter()
+                        .flat_map(SetRow::letters)
                         .map(|(range, left, right)| SeenLetter {
                             start: range.start,
                             end: range.end,
@@ -353,11 +360,19 @@ impl<M: Clone> Pen<'_, '_, M> {
                         })
                         .collect();
 
-                    seen.push(seen_row(text, row, row.start..row.end, (y, board), letters));
+                    seen.push(seen_row(text, row, shown, (y, board), letters));
                 }
 
-                if has_the_caret && is_focused {
-                    self.mark_the_caret_of_a_set_row(board, &set, at, lean, &mut marks, editor);
+                let holds_the_caret = |set: &&SetRow| {
+                    set.row.start <= selection.head
+                        && (selection.head < set.row.end || set.row.end == row.end)
+                };
+
+                if has_the_caret
+                    && is_focused
+                    && let Some(set) = sets.iter().find(holds_the_caret)
+                {
+                    self.mark_the_caret_of_a_set_row(board, set, at, lean, &mut marks, editor);
                 }
 
                 continue;
@@ -535,16 +550,34 @@ impl<M: Clone> Pen<'_, '_, M> {
         }
     }
 
-    fn coloured(&self, editor: &Editor<M>, shown: &[Row]) -> Coloured {
+    fn coloured(
+        &self,
+        editor: &Editor<M>,
+        (board, view): (&Board, &Viewport),
+        shown: &[Row],
+    ) -> Coloured {
         let (Some(colouring), Some(first), Some(last)) =
             (&editor.colouring, shown.first(), shown.last())
         else {
             return Coloured::default();
         };
 
+        let text = &editor.shown.text;
+
+        let seen = |line: usize| {
+            let start = text.line_start(line);
+            let seen = shown
+                .iter()
+                .filter(|row| row.line == line)
+                .map(|row| looked_at(board, view, text, *row))
+                .reduce(|first, next| first.start..next.end);
+
+            seen.map_or(0..0, |seen| seen.start - start..seen.end - start)
+        };
+
         Coloured {
             first_line: first.line,
-            spans: colouring.lines(&editor.shown.text, first.line..last.line + 1),
+            spans: colouring.lines(text, first.line..last.line + 1, &seen),
             colours: Some(CodeColours::of(self.on.wear)),
         }
     }
@@ -555,24 +588,12 @@ impl<M: Clone> Pen<'_, '_, M> {
         (board, view, coloured): (&Board, &Viewport, &Coloured),
         (top, shown): (f32, &[Row]),
     ) {
-        const LOOKED_BESIDE: usize = 4096;
-
         let text = &editor.shown.text;
         let rows = board.rows(text);
 
         let looked_at: Vec<Range<usize>> = shown
             .iter()
-            .map(|row| {
-                if board.columns.is_some() {
-                    return row.start..row.end;
-                }
-
-                let seen = board.shown_of(view, &rows, *row);
-                let start = seen.start.saturating_sub(LOOKED_BESIDE).max(row.start);
-                let end = (seen.end + LOOKED_BESIDE).min(row.end);
-
-                text.floor_to_a_letter(start)..text.floor_to_a_letter(end)
-            })
+            .map(|row| looked_at(board, view, text, *row))
             .collect();
         let found = matching_bracket(text, editor.shown.selection.head, &looked_at, |at| {
             let line = text.line_of(at);
@@ -597,7 +618,7 @@ impl<M: Clone> Pen<'_, '_, M> {
             let origin = board.text.x - view.across.round();
             let mut span = None;
 
-            match board.set(text, row, (row.start, "")) {
+            match board.set(text, row, (at, "")) {
                 Some(set) => set.runs(at..text.next_letter(at), |left, right| {
                     span = Some((origin + left, right - left));
                 }),
@@ -763,8 +784,6 @@ impl<M: Clone> Pen<'_, '_, M> {
             marks.underlines.push(below);
         });
 
-        let is_a_heading = spans.iter().any(|span| span.kind == Kind::Heading);
-
         marks.lines.push(Shape::Line {
             rect: Rect::new(
                 x + set.offset,
@@ -778,7 +797,7 @@ impl<M: Clone> Pen<'_, '_, M> {
                 columns: set.columns,
                 colour: wear.text,
                 inks,
-                is_bold: is_a_heading && set.keeps_to_columns(),
+                is_bold: set.is_bold,
             },
             behind: self.behind,
             opacity: 1.0,
@@ -848,6 +867,20 @@ impl<M: Clone> Pen<'_, '_, M> {
             self.on.fill(bar.thumb, colour, radius);
         }
     }
+}
+
+fn looked_at(board: &Board, view: &Viewport, text: &Rope, row: Row) -> Range<usize> {
+    const LOOKED_BESIDE: usize = 4096;
+
+    if board.columns.is_some() {
+        return row.start..row.end;
+    }
+
+    let seen = board.shown_of(view, &board.rows(text), row);
+    let start = seen.start.saturating_sub(LOOKED_BESIDE).max(row.start);
+    let end = (seen.end + LOOKED_BESIDE).min(row.end);
+
+    text.floor_to_a_letter(start)..text.floor_to_a_letter(end)
 }
 
 fn seen_row(

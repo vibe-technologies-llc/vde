@@ -1,4 +1,5 @@
 use std::{
+    cell::RefCell,
     collections::HashMap,
     env,
     ffi::{OsStr, OsString},
@@ -428,7 +429,21 @@ async fn notice(path: &Path, offer: Offer) -> zbus::Result<()> {
         actions,
     };
 
-    told_and_heard(&note, |action| follow(action, path)).await
+    let begun = RefCell::new(Vec::new());
+
+    let heard = told_and_heard(&note, |action| {
+        begun.borrow_mut().extend(follow(action, path));
+    })
+    .await;
+
+    stays_with(begun.into_inner());
+    heard
+}
+
+fn stays_with(begun: Vec<Child>) {
+    for mut editor in begun {
+        let _ = editor.wait();
+    }
 }
 
 pub async fn told(note: &Note<'_>) -> zbus::Result<()> {
@@ -540,7 +555,7 @@ fn heard(message: &Message, noted: &Noted) -> Option<Heard> {
     }
 }
 
-fn follow(action: &str, path: &Path) {
+fn follow(action: &str, path: &Path) -> Option<Child> {
     if action == EDITS {
         let edited = env::current_exe().and_then(|program| {
             Command::new(program)
@@ -551,11 +566,11 @@ fn follow(action: &str, path: &Path) {
                 .spawn()
         });
 
-        if let Err(error) = edited {
-            eprintln!("vde-shot: the picture could not be edited: {error}");
-        }
-
-        return;
+        return edited
+            .inspect_err(|error| {
+                eprintln!("vde-shot: the picture could not be edited: {error}");
+            })
+            .ok();
     }
 
     if action == SHOWS {
@@ -563,6 +578,8 @@ fn follow(action: &str, path: &Path) {
     } else {
         open_with_its_program(path, "image/png");
     }
+
+    None
 }
 
 pub fn show_in_its_folder(path: &Path) {
@@ -587,14 +604,17 @@ pub fn open_with_its_program(path: &Path, mime: &str) {
 
 #[cfg(test)]
 mod tests {
-    use std::{env, fs, process};
+    use std::{
+        env, fs,
+        process::{self, Command},
+    };
 
     use vde_core::{Pixels, Size};
     use zbus::Message;
 
     use super::{
         DBUS, Format, Heard, NOTIFICATIONS, NOTIFICATIONS_AT, Noted, Offer, as_a_png,
-        can_be_written_over, heard, name_now, saved, written,
+        can_be_written_over, heard, name_now, saved, stays_with, written,
     };
 
     #[test]
@@ -618,6 +638,20 @@ mod tests {
         assert!(offer.arguments().all(|said| heard.hears(said.as_ref())));
         assert_eq!(heard, offer);
         assert!(!heard.hears("/a.png".as_ref()));
+    }
+
+    #[test]
+    fn who_keeps_a_picture_stays_until_what_it_began_has_ended() {
+        let told = env::temp_dir().join(format!("vde-edited-{}", process::id()));
+        let script = format!("sleep 0.2; : > '{}'", told.display());
+
+        stays_with(vec![
+            Command::new("sh").args(["-c", &script]).spawn().unwrap(),
+        ]);
+
+        assert!(told.exists());
+
+        fs::remove_file(told).unwrap();
     }
 
     #[test]

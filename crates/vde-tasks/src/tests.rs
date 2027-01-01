@@ -1,6 +1,7 @@
 use std::{
     collections::{HashMap, HashSet},
     sync::Arc,
+    thread,
     time::{Duration, Instant},
 };
 
@@ -9,16 +10,17 @@ use vde_load::{
     State, Thread, Who,
 };
 use vde_programs::Entry;
-use vde_toolkit::{App, Desk};
+use vde_toolkit::{App, Desk, Offscreen, config::Settings, widgets::Measure};
 
 use crate::{
+    acting::Deed,
     app::{Message, Page, Tasks, victim_of_a_task},
     graph::Curve,
     journal::{Line, Told},
     listing::listed,
     naming::Resource,
     roster::{Group, Key, Pane, Seen, Task, grouped, numbers_of},
-    services::{Service, Standing, Whose},
+    services::{Order, Service, Shown, Standing, Whose},
     threads::Watched,
     words,
 };
@@ -555,4 +557,121 @@ fn a_service_the_computer_needs_is_offered_no_switch() {
     assert!(service(Whose::TheSystems, "cups.service").can_be_turned());
     assert!(!service(Whose::Yours, "dbus-broker.service").can_be_turned());
     assert!(service(Whose::Yours, "pipewire.service").can_be_turned());
+}
+
+fn seen_of(processes: Vec<Process>) -> Seen {
+    let tasks = grouped(programs(processes), &[], &[])
+        .into_iter()
+        .map(|group| task_of(group, &[]))
+        .collect();
+
+    Seen {
+        tasks,
+        person: 1000,
+        ..Seen::default()
+    }
+}
+
+fn of_a_service(unit: &str, person: u32, process: Process) -> Process {
+    Process {
+        belongs: Arc::new(Belongs::Service(unit.to_owned())),
+        person,
+        ..process
+    }
+}
+
+pub fn seen_with_others() -> Seen {
+    let mut seen = seen_of(vec![
+        of_a_service("pipewire.service", 1001, process(30, 1, "pipewire")),
+        of_a_service("dbus-broker.service", 1001, process(31, 1, "broker")),
+        of_a_service("backup-of-pictures.service", 1002, process(32, 1, "copy")),
+    ]);
+
+    seen.people = Arc::new([(1001, "ada".to_owned()), (1002, "ben".to_owned())].into());
+    seen
+}
+
+#[test]
+fn services_of_others_are_listed_with_whose_they_are_and_one_that_was_stopped_stays() {
+    let yours = of_a_service("sync.service", 1000, process(20, 1, "sync"));
+    let theirs = of_a_service("sync.service", 1001, process(30, 1, "sync"));
+    let their_bus = of_a_service("dbus-broker.service", 1001, process(31, 1, "broker"));
+    let all_seen = |processes: Vec<Process>| {
+        let mut seen = seen_of(processes);
+
+        seen.people = Arc::new([(1001, "ada".to_owned())].into());
+        Box::new(seen)
+    };
+    let mut app = Tasks::default();
+    let mut desk = Desk::default();
+    let listed = |app: &Tasks| {
+        app.services_of_others()
+            .into_iter()
+            .map(|one| {
+                (
+                    one.person,
+                    one.unit.clone(),
+                    one.is_running,
+                    one.can_be_turned(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+
+    app.update(
+        Message::Seen(all_seen(vec![yours.clone(), theirs, their_bus.clone()])),
+        &mut desk,
+    );
+    app.update(Message::ShowsTheServices(Shown::OfOthers), &mut desk);
+
+    assert_eq!(
+        listed(&app),
+        [
+            (1001, "dbus-broker.service".to_owned(), true, false),
+            (1001, "sync.service".to_owned(), true, true),
+        ]
+    );
+
+    app.update(
+        Message::TurnedAnothers(1001, "sync.service".to_owned(), Order::Stop),
+        &mut desk,
+    );
+    app.update(
+        Message::Seen(all_seen(vec![yours.clone(), their_bus])),
+        &mut desk,
+    );
+
+    assert_eq!(
+        listed(&app)[1],
+        (1001, "sync.service".to_owned(), false, true)
+    );
+
+    app.update(Message::Seen(all_seen(vec![yours])), &mut desk);
+
+    assert!(listed(&app).is_empty());
+}
+
+#[test]
+fn the_priority_of_what_is_another_persons_is_changed_by_the_helper() {
+    let theirs = Process {
+        person: 0,
+        ..process(7001, 1, "tidepool")
+    };
+    let who = theirs.who;
+    let mut window = Offscreen::of(
+        Tasks::default(),
+        &Settings::default(),
+        Measure::like(1.0, 8.0, 17.0),
+    );
+
+    window.says(Message::Seen(Box::new(seen_of(vec![theirs]))));
+    window.says(Message::Does(who, Deed::Gives(10)));
+
+    let is_told = (0..200).any(|_| {
+        thread::sleep(Duration::from_millis(5));
+        window.hears_what_is_posted();
+        format!("{:?}", window.shapes()).contains(words::no_helper())
+    });
+
+    assert!(is_told);
 }

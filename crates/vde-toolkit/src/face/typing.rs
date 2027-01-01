@@ -318,6 +318,7 @@ impl<A: App> Face<A> {
     fn type_letters(&mut self, event: &KeyEvent, now: Instant) -> bool {
         let Some(Deed::Letters {
             mut field,
+            typed,
             written,
             entered,
         }) = self.focused.and_then(|who| self.deed(who))
@@ -345,7 +346,7 @@ impl<A: App> Face<A> {
             if event.key == Key::Letter('x') {
                 field.delete_selected();
             }
-        } else if !field.typed(event) {
+        } else if !typed(&mut field, event) {
             return false;
         } else if is_marking(event) {
             self.offer_as_primary(field.selected_text().map(str::to_owned));

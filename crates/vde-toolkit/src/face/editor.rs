@@ -942,14 +942,14 @@ fn walked_as_seen(
         return None;
     }
 
-    let set = board.set(rows.text, row, (row.start, ""))?;
+    let set = board.set(rows.text, row, (selection.head, ""))?;
 
     if !set.has_leftward_letters() {
         return None;
     }
 
     let chosen = selection.range();
-    let is_within_the_row = chosen.start >= row.start && chosen.end <= row.end;
+    let is_within_the_row = chosen.start >= set.row.start && chosen.end <= set.row.end;
     let collapses = !chosen.is_empty() && event.modifiers.without_locks().is_empty();
 
     if collapses && !is_within_the_row {
@@ -972,7 +972,11 @@ fn walked_as_seen(
 
         Walk::To(_) => {
             let is_onward = (event.key == Key::Right) != set.columns.is_leftward;
-            let beyond = if is_onward {
+            let beyond = if is_onward && set.row.end < row.end {
+                Some((set.row.end, true))
+            } else if !is_onward && set.row.start > row.start {
+                Some((rows.text.previous_letter(set.row.start), false))
+            } else if is_onward {
                 rows.after(row).map(|next| (next.start, true))
             } else {
                 rows.before(row)

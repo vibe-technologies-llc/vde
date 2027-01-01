@@ -20,6 +20,7 @@ use crate::{
     lock::Lock,
     screens::{ColourRange, Screen, Varies, turning},
     settings::place,
+    tablets::DrawingTablet,
     understood::{keep_what_was_skipped, understood},
 };
 
@@ -988,6 +989,7 @@ impl Settings {
         self.write_who_may_have_global_shortcuts(file.as_table_mut());
         self.write_the_powers(file.as_table_mut());
         self.write_the_sound(file.as_table_mut());
+        self.write_the_tablets(file.as_table_mut());
         self.write_the_rules(file.as_table_mut());
 
         for (name, screen) in &self.screens {
@@ -1039,6 +1041,65 @@ impl Settings {
         }
 
         file
+    }
+
+    fn write_the_tablets(&self, file: &mut Table) {
+        let usual = DrawingTablet::default();
+
+        for (name, tablet) in &self.tablets {
+            put_all(
+                file,
+                ["tablets", name],
+                vec![
+                    ("screen", tablet.screen.as_deref().map(Value::from)),
+                    (
+                        "keep-aspect-ratio",
+                        unless_usual(&tablet.keeps_its_proportions, &usual.keeps_its_proportions),
+                    ),
+                    (
+                        "area-width",
+                        unless_usual(&tablet.area_width, &usual.area_width),
+                    ),
+                    (
+                        "area-height",
+                        unless_usual(&tablet.area_height, &usual.area_height),
+                    ),
+                    (
+                        "area-across",
+                        unless_usual(&tablet.area_across, &usual.area_across),
+                    ),
+                    (
+                        "area-down",
+                        unless_usual(&tablet.area_down, &usual.area_down),
+                    ),
+                    (
+                        "tip-pressure",
+                        unless_usual(&tablet.tip_pressure, &usual.tip_pressure),
+                    ),
+                    ("tip-feel", unless_usual(&tablet.tip_feel, &usual.tip_feel)),
+                    (
+                        "lower-button",
+                        unless_usual(&tablet.lower_button, &usual.lower_button),
+                    ),
+                    (
+                        "upper-button",
+                        unless_usual(&tablet.upper_button, &usual.upper_button),
+                    ),
+                    (
+                        "third-button",
+                        unless_usual(&tablet.third_button, &usual.third_button),
+                    ),
+                ],
+            );
+        }
+
+        for (name, touchscreen) in &self.touchscreens {
+            put_all(
+                file,
+                ["touchscreens", name],
+                vec![("screen", touchscreen.screen.as_deref().map(Value::from))],
+            );
+        }
     }
 
     fn write_the_rules(&self, file: &mut Table) {
@@ -1419,6 +1480,18 @@ impl Settings {
     }
 }
 
+fn put_all(file: &mut Table, [group, name]: [&str; 2], told: Vec<(&str, Option<Value>)>) {
+    let is_needed = told.iter().any(|(_, value)| value.is_some());
+
+    if let Some(table) =
+        table_in(file, group, is_needed).and_then(|group| table_in(group, name, is_needed))
+    {
+        for (key, value) in told {
+            put(table, key, value);
+        }
+    }
+}
+
 fn table_in<'a>(within: &'a mut Table, name: &str, is_needed: bool) -> Option<&'a mut Table> {
     if !within.contains_key(name) {
         if !is_needed {
@@ -1642,16 +1715,16 @@ mod tests {
     use crate::{
         Afterwards, Arranged, AskedFor, Backing, Bindings, Buttons, Captures, Clicks, Clipboard,
         Codec, ColourRange, Colours, Comes, Corner, Corners, Crosses, Day, Depth, Desks, Detail,
-        DeviceSound, Does, Ease, Editor, Error, Files, Filling, Films, Fitting, Glass,
-        GlobalShortcuts, Hiding, Hours, Icons, InACorner, InTheMenu, InputCapture, Keyboard,
+        DeviceSound, Does, DrawingTablet, Ease, Editor, Error, Files, Filling, Films, Fitting,
+        Glass, GlobalShortcuts, Hiding, Hours, Icons, InACorner, InTheMenu, InputCapture, Keyboard,
         Keyring, LastPart, Lid, Marking, Motion, Movement, NightLight, Notifications, Numbered,
-        OfDay, Offered, OnDesktop, Opens, OpensAt, OwnText, Pace, Painted, Panel, Part,
+        OfDay, Offered, OnDesktop, Opens, OpensAt, OwnText, Pace, Painted, Panel, Part, PenButton,
         PictureFile, Pictures, Pointer, Power, Powers, Preferences, ProgramSound, QuickMenu,
         QuickPart, QuickTile, RemoteControl, Resampling, Rest, Rule, Ruled, Screen,
         ScreenWallpaper, Settings, SideBySide, SidePart, Sorted, Sound, Start, StartButton,
         StartLists, StartPlace, Strangers, Stroked, SuperAlone, SuperScroll, Switcher, Tasks, Text,
-        Tiles, Time, TitleBars, TitleButtons, Touchpad, Turns, Typing, Varies, Wallpaper, When,
-        WhenEmpty, Windows, X11Scale,
+        Tiles, Time, TipFeel, TitleBars, TitleButtons, Touchpad, Touchscreen, Turns, Typing,
+        Varies, Wallpaper, When, WhenEmpty, Windows, X11Scale,
     };
 
     struct Folder(PathBuf);
@@ -1820,6 +1893,28 @@ mod tests {
                 clicks: Clicks::ByPlace,
                 rests_while_typing: false,
             },
+            tablets: BTreeMap::from([(
+                "A tablet Pen".to_owned(),
+                DrawingTablet {
+                    screen: Some("DP-1".to_owned()),
+                    keeps_its_proportions: true,
+                    area_width: 0.5,
+                    area_height: 0.25,
+                    area_across: 1.0,
+                    area_down: 0.0,
+                    tip_pressure: 0.1,
+                    tip_feel: TipFeel::VeryFirm,
+                    lower_button: PenButton::MiddleClick,
+                    upper_button: PenButton::Nothing,
+                    third_button: PenButton::Back,
+                },
+            )]),
+            touchscreens: BTreeMap::from([(
+                "ELAN2514:00 04F3:2BCE".to_owned(),
+                Touchscreen {
+                    screen: Some("HDMI-A-1".to_owned()),
+                },
+            )]),
             windows: Windows {
                 title_bars: TitleBars::Large,
                 shows_icons: false,

@@ -1,5 +1,9 @@
 use crate::{
-    code, cursor::Cursor, data, language::Language, markdown, markup, recipes, rules, shell, style,
+    code,
+    cursor::{Carried, Cursor, Reach},
+    data,
+    language::Language,
+    markdown, markup, recipes, rules, shell, style,
 };
 
 const MOST_FRAMES: usize = 32;
@@ -84,6 +88,21 @@ pub struct State {
     pub(crate) frames: Vec<Frame>,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Halfway {
+    pub state: State,
+    carried: Carried,
+}
+
+impl From<&State> for Halfway {
+    fn from(state: &State) -> Self {
+        Self {
+            state: state.clone(),
+            carried: Carried::default(),
+        }
+    }
+}
+
 pub(crate) fn push(frames: &mut Vec<Frame>, frame: Frame) {
     if frames.len() < MOST_FRAMES {
         frames.push(frame);
@@ -117,7 +136,41 @@ pub(crate) fn within(
 }
 
 pub fn scan(language: Language, state: &mut State, line: &str, spans: Option<&mut Vec<Span>>) {
-    let mut cursor = Cursor::new(line, spans);
+    let mut carried = Carried::default();
+
+    let mut cursor = Cursor::new(line, Reach::WHOLE, &mut carried, spans);
 
     within(language, &mut cursor, &mut state.frames, 0);
+}
+
+pub(crate) const fn is_scanned_in_parts(language: Language) -> bool {
+    !matches!(
+        language,
+        Language::Plain
+            | Language::Yaml
+            | Language::Toml
+            | Language::Ini
+            | Language::Diff
+            | Language::Makefile
+            | Language::Dockerfile
+            | Language::Shell
+            | Language::Fish
+    )
+}
+
+pub(crate) fn scan_a_part(
+    language: Language,
+    halfway: &mut Halfway,
+    (part, reach): (&str, Reach),
+    spans: Option<&mut Vec<Span>>,
+) -> usize {
+    let rest = halfway.carried.rest.take();
+    let mut cursor = Cursor::new(part, reach, &mut halfway.carried, spans);
+
+    if let Some(kind) = rest {
+        cursor.paint_rest(kind);
+    }
+
+    within(language, &mut cursor, &mut halfway.state.frames, 0);
+    cursor.at
 }

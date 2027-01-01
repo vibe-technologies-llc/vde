@@ -57,6 +57,20 @@ pub enum Subject {
     AllAsItMoves,
     AllAtRest,
     Window(WindowId),
+    Pointer,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PointerLook {
+    pub number: u64,
+    pub area: Rect,
+    pub tip: Point,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PointedAt {
+    place: Point,
+    tip: Point,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -71,6 +85,7 @@ pub struct View {
 pub struct Version {
     pub pictures: u64,
     pub moves: u64,
+    pub looks: u64,
 }
 
 #[derive(Debug)]
@@ -94,6 +109,7 @@ pub struct Capture {
 #[derive(Debug)]
 struct Waiting {
     source: Source,
+    is_of_the_pointer: bool,
     region: Option<Rect>,
     colours: Display,
     offers_floats: bool,
@@ -117,6 +133,7 @@ struct Session {
     number: u64,
     raw: ExtImageCopyCaptureSessionV1,
     source: Option<Source>,
+    is_of_the_pointer: bool,
     colours: Display,
     coloured: Option<VdeFilmColourV1>,
     offers_floats: bool,
@@ -130,6 +147,14 @@ struct Session {
     pictures: u32,
     waits_for_a_change: bool,
     _counted: Option<Counted>,
+}
+
+#[derive(Debug)]
+struct Pointing {
+    raw: ExtImageCopyCaptureCursorSessionV1,
+    source: Option<Source>,
+    has_a_session: bool,
+    told: Option<PointedAt>,
 }
 
 #[derive(Debug)]
@@ -159,19 +184,63 @@ pub struct Captures {
     device: Option<u64>,
     layouts: Vec<Layout>,
     sessions: Vec<Session>,
+    pointings: Vec<Pointing>,
+    looks: Vec<(String, PointerLook)>,
     frames: Vec<Frame>,
     waiting: Vec<Waiting>,
 }
 
 impl Session {
     const fn is_a_film(&self) -> bool {
-        self.waits_for_a_change || self.pictures >= MORE_THAN_A_PICTURE
+        !self.is_of_the_pointer && (self.waits_for_a_change || self.pictures >= MORE_THAN_A_PICTURE)
     }
 }
 
 impl Version {
     const fn differs(self, seen: Self, has_the_pointer: bool) -> bool {
         self.pictures != seen.pictures || has_the_pointer && self.moves != seen.moves
+    }
+}
+
+impl PointerLook {
+    fn looks_like(&self, other: &Self) -> bool {
+        (self.number, self.area.size, self.tip) == (other.number, other.area.size, other.tip)
+    }
+
+    fn within(&self, area: Rect) -> Option<PointedAt> {
+        self.area.meets(&area).then(|| PointedAt {
+            place: Point {
+                x: self.area.origin.x + self.tip.x - area.origin.x,
+                y: self.area.origin.y + self.tip.y - area.origin.y,
+            },
+            tip: self.tip,
+        })
+    }
+}
+
+impl Pointing {
+    fn tell(&mut self, at: Option<PointedAt>) {
+        let before = std::mem::replace(&mut self.told, at);
+
+        let Some(PointedAt { place, tip }) = at else {
+            if before.is_some() {
+                self.raw.leave();
+            }
+
+            return;
+        };
+
+        if before.is_none() {
+            self.raw.enter();
+        }
+
+        if before.is_none_or(|before| before.place != place) {
+            self.raw.position(place.x, place.y);
+        }
+
+        if before.is_none_or(|before| before.tip != tip) {
+            self.raw.hotspot(tip.x, tip.y);
+        }
     }
 }
 
@@ -200,6 +269,13 @@ impl Captures {
 
     pub(super) fn watches(&self, window: WindowId) -> bool {
         self.watched_windows().any(|watched| watched == window)
+    }
+
+    fn look_on(&self, screen: &str) -> Option<PointerLook> {
+        self.looks
+            .iter()
+            .find(|(known, _)| known == screen)
+            .map(|(_, look)| *look)
     }
 
     pub(super) fn watches_a_window(&self) -> bool {
@@ -364,7 +440,7 @@ impl Shell {
     }
 
     fn may_capture(&self, client: &Client, source: &Source) -> bool {
-        self.may_ask_to_capture(client, source) && self.may_see_the_screens(client)
+        self.may_ask_to_capture(client, source) && self.may_see(client, source)
     }
 
     fn may_ask_to_capture(&self, client: &Client, source: &Source) -> bool {
@@ -387,7 +463,7 @@ impl Shell {
                     && older
                         .frame
                         .client()
-                        .is_some_and(|client| self.may_see_the_screens(&client))
+                        .is_some_and(|client| self.may_see(&client, source))
             }
         }
     }
@@ -399,9 +475,11 @@ impl Shell {
         let Some(client) = session.raw.client() else {
             return true;
         };
-        let may_wait = session.awaits_leave && self.leave_of(&client) == Some(Leave::Awaited);
 
-        !self.may_ask_to_capture(&client, source) || !may_wait && !self.may_see_the_screens(&client)
+        let may_wait =
+            session.awaits_leave && self.leave_of(&client, source) == Some(Leave::Awaited);
+
+        !self.may_ask_to_capture(&client, source) || !may_wait && !self.may_see(&client, source)
     }
 
     pub(super) fn take_back_the_captures(&mut self) {
@@ -425,6 +503,8 @@ impl Shell {
                 session.raw.stopped();
             }
         }
+
+        self.tell_where_it_is_pointed(|_| true);
 
         let waiting = std::mem::take(&mut self.captures.waiting);
         let (kept, refused): (Vec<Waiting>, Vec<Waiting>) = waiting
@@ -453,7 +533,7 @@ impl Shell {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn capture_later(
         &mut self,
-        source: Source,
+        (source, is_of_the_pointer): (Source, bool),
         region: Option<Rect>,
         colours: Display,
         offers_floats: bool,
@@ -464,6 +544,7 @@ impl Shell {
     ) {
         self.captures.waiting.push(Waiting {
             source,
+            is_of_the_pointer,
             region,
             colours,
             offers_floats,
@@ -483,7 +564,7 @@ impl Shell {
         let mut due = Vec::new();
 
         for waiting in std::mem::take(&mut self.captures.waiting) {
-            let Some(mut view) = self.view_of(&waiting.source) else {
+            let Some(mut view) = self.view_for(&waiting.source, waiting.is_of_the_pointer) else {
                 waiting.asks.refuse(FailureReason::Stopped);
                 continue;
             };
@@ -492,11 +573,17 @@ impl Shell {
                 view.area = region;
             }
 
-            let is_early = waiting
-                .seen
-                .is_some_and(|seen| !version.differs(seen, waiting.has_the_pointer));
+            let is_early = waiting.seen.is_some_and(|seen| {
+                if waiting.is_of_the_pointer {
+                    version.looks == seen.looks
+                } else {
+                    !version.differs(seen, waiting.has_the_pointer)
+                }
+            });
+            let is_elsewhere =
+                waiting.is_of_the_pointer && self.pointed_at_in(&waiting.source).is_none();
 
-            if view.screen != screen || is_early {
+            if view.screen != screen || is_early || is_elsewhere {
                 self.captures.waiting.push(waiting);
                 continue;
             }
@@ -528,7 +615,7 @@ impl Shell {
             due.push(Capture {
                 view,
                 colours: waiting.colours,
-                has_the_pointer: waiting.has_the_pointer,
+                has_the_pointer: waiting.has_the_pointer || waiting.is_of_the_pointer,
                 buffer: waiting.buffer,
                 asks: waiting.asks,
             });
@@ -601,8 +688,9 @@ impl Shell {
             let Some(source) = source else {
                 continue;
             };
+
             let found = self
-                .view_of(&source)
+                .view_for(&source, session.is_of_the_pointer)
                 .map(|view| (view.area.size, self.light_of_screen(&view.screen)));
             let told = (self.captures.device, self.captures.layouts.as_slice());
             let session = &self.captures.sessions[at];
@@ -674,6 +762,11 @@ impl Shell {
     }
 
     pub(super) fn stop_the_films(&mut self) {
+        for pointing in &mut self.captures.pointings {
+            pointing.source = None;
+            pointing.tell(None);
+        }
+
         for session in &mut self.captures.sessions {
             if session.source.take().is_some() {
                 session.raw.stopped();
@@ -768,22 +861,103 @@ impl Shell {
         }
     }
 
+    fn view_for(&self, source: &Source, is_of_the_pointer: bool) -> Option<View> {
+        let view = self.view_of(source)?;
+
+        if !is_of_the_pointer {
+            return Some(view);
+        }
+
+        let area = self.captures.look_on(&view.screen).map_or_else(
+            || self.area_of_a_usual_pointer(&view.screen),
+            |look| look.area,
+        );
+
+        Some(View {
+            area,
+            subject: Subject::Pointer,
+            ..view
+        })
+    }
+
+    fn area_of_a_usual_pointer(&self, screen: &str) -> Rect {
+        const SIDE: i32 = 24;
+
+        self.screens
+            .iter()
+            .find(|known| known.shown.name == screen)
+            .map_or(Rect::new(0, 0, SIDE, SIDE), |known| {
+                known.shown.scale.area(Rect::new(0, 0, SIDE, SIDE))
+            })
+    }
+
+    fn pointed_at_in(&self, source: &Source) -> Option<PointedAt> {
+        let view = self.view_of(source).filter(|_| !self.is_locked())?;
+
+        self.captures.look_on(&view.screen)?.within(view.area)
+    }
+
+    pub const fn watches_the_pointer(&self) -> bool {
+        !self.captures.pointings.is_empty()
+    }
+
+    pub fn the_pointer_looks(&mut self, screen: &str, look: Option<PointerLook>) {
+        let before = self.captures.look_on(screen);
+
+        self.captures.looks.retain(|(known, _)| known != screen);
+        self.captures
+            .looks
+            .extend(look.map(|look| (screen.to_owned(), look)));
+
+        let is_as_it_was = look
+            .zip(before)
+            .is_some_and(|(look, before)| look.looks_like(&before));
+
+        if look.is_some() && !is_as_it_was {
+            self.captures.version.looks += 1;
+            self.tell_the_captures();
+        }
+
+        self.tell_where_it_is_pointed(|known| known == screen);
+    }
+
+    fn tell_where_it_is_pointed(&mut self, is_known_on: impl Fn(&str) -> bool) {
+        for at in 0..self.captures.pointings.len() {
+            let Pointing { raw, source, .. } = &self.captures.pointings[at];
+
+            let seen = source.as_ref().filter(|source| {
+                raw.client()
+                    .is_some_and(|client| self.may_capture(&client, source))
+            });
+            let is_told_now = seen
+                .and_then(|source| self.view_of(source))
+                .is_none_or(|view| is_known_on(&view.screen));
+
+            if is_told_now {
+                let place = seen.and_then(|source| self.pointed_at_in(source));
+
+                self.captures.pointings[at].tell(place);
+            }
+        }
+    }
+
     fn begin_a_session(
         &mut self,
         raw: ExtImageCopyCaptureSessionV1,
-        source: Option<Source>,
+        (source, is_of_the_pointer): (Option<Source>, bool),
         awaits_leave: bool,
         has_the_pointer: bool,
     ) {
         let number = self.next_number();
         let size = source
             .as_ref()
-            .and_then(|source| self.view_of(source))
+            .and_then(|source| self.view_for(source, is_of_the_pointer))
             .map(|view| view.area.size);
 
         let session = Session {
             number,
             source: source.filter(|_| size.is_some()),
+            is_of_the_pointer,
             colours: Display::SRGB,
             coloured: None,
             offers_floats: false,
@@ -852,7 +1026,8 @@ impl Shell {
             asks.refuse(FailureReason::Stopped);
             return;
         };
-        let (colours, offers_floats, has_the_pointer, seen) = (
+        let (is_of_the_pointer, colours, offers_floats, has_the_pointer, seen) = (
+            session.is_of_the_pointer,
             session.colours.clone(),
             session.offers_floats,
             session.has_the_pointer,
@@ -864,7 +1039,7 @@ impl Shell {
 
         session.waits_for_a_change |= session.seen.is_some();
         self.capture_later(
-            source,
+            (source, is_of_the_pointer),
             None,
             colours,
             offers_floats,
@@ -975,14 +1150,14 @@ impl Dispatch<ExtImageCopyCaptureManagerV1, ()> for Shell {
                     .cloned()
                     .flatten()
                     .filter(|source| shell.may_ask_to_capture(client, source));
-                let leave = match source {
-                    Some(_) => shell.asks_for_leave(client),
+                let leave = match &source {
+                    Some(source) => shell.asks_for_leave(client, source),
                     None => Leave::Refused,
                 };
 
                 shell.begin_a_session(
                     made,
-                    source.filter(|_| leave != Leave::Refused),
+                    (source.filter(|_| leave != Leave::Refused), false),
                     leave == Leave::Awaited,
                     options.contains(Options::PaintCursors),
                 );
@@ -990,9 +1165,23 @@ impl Dispatch<ExtImageCopyCaptureManagerV1, ()> for Shell {
 
             ext_image_copy_capture_manager_v1::Request::CreatePointerCursorSession {
                 session,
+                source,
                 ..
             } => {
-                data.init(session, ());
+                let raw = data.init(session, ());
+                let source = source
+                    .data::<Option<Source>>()
+                    .cloned()
+                    .flatten()
+                    .filter(|source| shell.may_ask_to_capture(client, source))
+                    .filter(|source| shell.asks_for_leave(client, source) != Leave::Refused);
+
+                shell.captures.pointings.push(Pointing {
+                    raw,
+                    source,
+                    has_a_session: false,
+                    told: None,
+                });
             }
 
             _ => {}
@@ -1003,8 +1192,8 @@ impl Dispatch<ExtImageCopyCaptureManagerV1, ()> for Shell {
 impl Dispatch<ExtImageCopyCaptureCursorSessionV1, ()> for Shell {
     fn request(
         shell: &mut Self,
-        _: &Client,
-        _: &ExtImageCopyCaptureCursorSessionV1,
+        client: &Client,
+        raw: &ExtImageCopyCaptureCursorSessionV1,
         request: ext_image_copy_capture_cursor_session_v1::Request,
         (): &(),
         _: &DisplayHandle,
@@ -1014,8 +1203,49 @@ impl Dispatch<ExtImageCopyCaptureCursorSessionV1, ()> for Shell {
             request
         {
             let made = data.init(session, ());
+            let known = shell
+                .captures
+                .pointings
+                .iter_mut()
+                .find(|pointing| pointing.raw == *raw);
 
-            shell.begin_a_session(made, None, false, false);
+            let source = match known {
+                Some(pointing) => {
+                    if std::mem::replace(&mut pointing.has_a_session, true) {
+                        raw.post_error(
+                            ext_image_copy_capture_cursor_session_v1::Error::DuplicateSession,
+                            "the pointer is captured by it already",
+                        );
+                        return;
+                    }
+
+                    pointing.source.clone()
+                }
+
+                None => None,
+            };
+            let leave = source
+                .as_ref()
+                .and_then(|source| shell.leave_of(client, source))
+                .unwrap_or(Leave::Refused);
+
+            shell.begin_a_session(
+                made,
+                (source.filter(|_| leave != Leave::Refused), true),
+                leave == Leave::Awaited,
+                false,
+            );
+        }
+    }
+
+    fn destroyed(shell: &mut Self, _: ClientId, raw: &ExtImageCopyCaptureCursorSessionV1, (): &()) {
+        shell
+            .captures
+            .pointings
+            .retain(|pointing| pointing.raw != *raw);
+
+        if shell.captures.pointings.is_empty() {
+            shell.captures.looks.clear();
         }
     }
 }
@@ -1151,7 +1381,8 @@ impl Shell {
                     && session
                         .raw
                         .client()
-                        .is_some_and(|client| self.may_see_the_screens(&client))
+                        .zip(session.source.as_ref())
+                        .is_some_and(|(client, source)| self.may_see(&client, source))
             })
             .map(|session| session.number)
             .collect();

@@ -28,6 +28,7 @@ mod screens;
 mod seen;
 mod settings;
 mod sound;
+mod tablets;
 mod trial;
 mod understood;
 mod watch;
@@ -74,6 +75,7 @@ pub use crate::{
         Turns, Typing, VERSION, Wall, Wallpaper, WhenEmpty, Windows, X11Scale, speak,
     },
     sound::{Codec, Depth, DeviceSound, ProgramSound, Resampling, Sound},
+    tablets::{DrawingTablet, PartUsed, PenButton, TipFeel, Touchscreen},
     trial::Trial,
     understood::Skipped,
     watch::Watch,

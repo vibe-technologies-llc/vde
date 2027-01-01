@@ -50,7 +50,7 @@ pub fn window(app: &Keyring) -> View {
         Stage::Locked {
             has_a_former_password,
         } => shut::locked(app, *has_a_former_password),
-        Stage::WillNotOpen => shut::will_not_open(),
+        Stage::WillNotOpen(trouble) => shut::will_not_open(*trouble),
         Stage::Open if app.is_empty() => shut::nothing_kept(app),
         Stage::Open => open(app),
     }

@@ -155,6 +155,8 @@ thin rails, and lie flat.
   to what holds it, and Space ticks it. Where a row is too long only its words give way, each with "…".
 - **Things that are changed where they lie** (`Element::Folding`) are rows of one card. The one that is opened parts from the others into a card of its
   own, outlined towards the accent, and what it holds lies in named rows below it.
+- **Entries that open where they lie** (`Element::Gathering`) do the same with rows and parts of any kind, such as the passwords of an app: what is removed or found
+  glides, and those below an entry that opens make room.
 - **A press is seen.** What is held down is lighter than what is pointed at, its sign dips by 2, and it fades back when it is let go. What was copied is answered on the button itself: its sign
   turns into a tick for 1.4 s.
 - **What lies beside a row goes with it.** One card for all of them: it glides to the next row, and grows into a larger one instead of being put in its place. What turns to the other side at

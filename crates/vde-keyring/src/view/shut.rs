@@ -4,6 +4,7 @@ use vde_toolkit::{
     Area, Element, Ground, Quick, SecretTyping, Tone, Unlock, Wide,
     widgets::{Icon, Size},
 };
+use vde_vault::Trouble;
 
 use crate::{
     app::{Keyring, Message, PASSWORD, Unlocking, name_of},
@@ -195,13 +196,15 @@ pub fn nothing_kept(app: &Keyring) -> View {
     ])
 }
 
-pub fn will_not_open() -> View {
+pub fn will_not_open(trouble: Trouble) -> View {
+    let why = match trouble {
+        Trouble::IsDamaged => words::will_not_open(),
+        Trouble::IsOfANewerVersion => words::is_of_a_newer_version(),
+        Trouble::IsNotReached => words::file_not_reached(),
+    };
     let heed = Element::row(vec![
         icon(Icon::Warning, 16.0, Tone::Warning),
-        fill(
-            "heed-words",
-            prose(words::will_not_open(), Size::Plain, Tone::Warning),
-        ),
+        fill("heed-words", prose(why, Size::Plain, Tone::Warning)),
         button(words::bring_back_a_copy(), Some(Message::AsksToBringBack)),
     ]);
     let strip = Area {

@@ -168,6 +168,14 @@ impl Sheet {
     }
 }
 
+impl Ruling {
+    fn spans_as(&self, voice: &Voice, text: &str, columns: Columns) -> Arc<[LetterSpan]> {
+        let line = self.fonts.lock().line_in_columns(text, voice, columns);
+
+        line.letter_spans(text)
+    }
+}
+
 impl fmt::Debug for Ruling {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
@@ -197,10 +205,18 @@ impl Ruler for Ruling {
         font: RowFont,
         columns: Columns,
     ) -> Option<Arc<[LetterSpan]>> {
-        let voice = voice_of_a_row(font, self.scale);
-        let line = self.fonts.lock().line_in_columns(text, &voice, columns);
+        Some(self.spans_as(&voice_of_a_row(font, self.scale), text, columns))
+    }
 
-        Some(line.letter_spans(text))
+    fn bold_spans_in_columns(
+        &self,
+        text: &str,
+        font: RowFont,
+        columns: Columns,
+    ) -> Option<Arc<[LetterSpan]>> {
+        let voice = voice_of_a_row(font, self.scale).bold_if(true);
+
+        Some(self.spans_as(&voice, text, columns))
     }
 
     fn cells_at(&self, share: f32) -> Option<Metrics> {

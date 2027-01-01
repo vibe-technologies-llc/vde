@@ -1,5 +1,9 @@
-use std::{collections::HashMap, thread};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap},
+    thread,
+};
 
+use vde_load::{Belongs, Process};
 use vde_toolkit::Post;
 use zbus::{Connection, OwnedObjectPath, OwnedVariant, Proxy, block_on};
 
@@ -30,6 +34,12 @@ pub enum Whose {
     TheSystems,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shown {
+    Of(Whose),
+    OfOthers,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Standing {
     HasFailed,
@@ -47,6 +57,14 @@ pub struct Service {
     pub begins_with_the_session: Option<bool>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Anothers {
+    pub person: u32,
+    pub unit: String,
+    pub is_running: bool,
+    pub memory: u64,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Order {
     Start,
@@ -55,19 +73,76 @@ pub enum Order {
     BeginWithTheSession(bool),
 }
 
+impl Default for Shown {
+    fn default() -> Self {
+        Self::Of(Whose::Yours)
+    }
+}
+
+impl Anothers {
+    pub fn can_be_turned(&self) -> bool {
+        is_not_needed(Whose::Yours, &self.unit)
+    }
+}
+
 impl Service {
     pub fn short(&self) -> &str {
         self.unit.strip_suffix(ENDING).unwrap_or(&self.unit)
     }
 
     pub fn can_be_turned(&self) -> bool {
-        const NEEDED_BY_YOU: [&str; 3] = ["dbus.service", "dbus-broker.service", "init.service"];
+        is_not_needed(self.whose, &self.unit)
+    }
+}
 
-        match self.whose {
-            Whose::Yours => !NEEDED_BY_YOU.contains(&self.unit.as_str()),
-            Whose::TheSystems => !vde_work::is_needed(&self.unit),
+fn is_not_needed(whose: Whose, unit: &str) -> bool {
+    const NEEDED_BY_A_PERSON: [&str; 3] = ["dbus.service", "dbus-broker.service", "init.service"];
+
+    match whose {
+        Whose::Yours => !NEEDED_BY_A_PERSON.contains(&unit),
+        Whose::TheSystems => !vde_work::is_needed(unit),
+    }
+}
+
+pub fn of_others<'a>(
+    processes: impl Iterator<Item = &'a Process>,
+    person: u32,
+    stopped: &BTreeSet<(u32, String)>,
+) -> Vec<Anothers> {
+    let mut all: BTreeMap<(u32, String), u64> = BTreeMap::new();
+    let mut signed_in = BTreeSet::new();
+
+    for process in processes.filter(|process| process.person != person) {
+        signed_in.insert(process.person);
+
+        if let Belongs::Service(unit) = &*process.belongs {
+            *all.entry((process.person, unit.clone())).or_default() += process.memory;
         }
     }
+
+    let resting: Vec<Anothers> = stopped
+        .iter()
+        .filter(|one| !all.contains_key(one) && signed_in.contains(&one.0))
+        .map(|(person, unit)| Anothers {
+            person: *person,
+            unit: unit.clone(),
+            is_running: false,
+            memory: 0,
+        })
+        .collect();
+    let mut all: Vec<Anothers> = all
+        .into_iter()
+        .map(|((person, unit), memory)| Anothers {
+            is_running: true,
+            person,
+            unit,
+            memory,
+        })
+        .chain(resting)
+        .collect();
+
+    all.sort_unstable();
+    all
 }
 
 pub fn are_asked_for(whose: Whose, post: Post<Message>) {
@@ -183,7 +258,7 @@ fn told(
     })
 }
 
-fn named_by_its_unit(unit: &str) -> &str {
+pub fn named_by_its_unit(unit: &str) -> &str {
     const BEGUN_BY_THE_BUS: &str = "dbus-";
 
     let short = unit.strip_suffix(ENDING).unwrap_or(unit);

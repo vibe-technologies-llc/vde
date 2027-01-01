@@ -91,6 +91,13 @@ enum Tapped {
     Drags,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Rest {
+    fingers: u32,
+    since: Duration,
+    is_told: bool,
+}
+
 #[derive(Clone, Debug)]
 pub struct Touchpad {
     pub manner: TouchManner,
@@ -98,6 +105,8 @@ pub struct Touchpad {
     fingers: [Finger; MOST_FINGERS],
     slot: usize,
     does: Does,
+    down: usize,
+    rests: Option<Rest>,
     since: Duration,
     most: usize,
     has_moved: bool,
@@ -116,6 +125,8 @@ impl Touchpad {
             fingers: [Finger::default(); MOST_FINGERS],
             slot: 0,
             does: Does::Nothing,
+            down: 0,
+            rests: None,
             since: Duration::ZERO,
             most: 0,
             has_moved: false,
@@ -168,11 +179,21 @@ impl Touchpad {
         }
     }
 
-    pub const fn due(&self) -> Option<Duration> {
-        match self.tapped {
+    pub fn due(&self) -> Option<Duration> {
+        let tap = match self.tapped {
             Tapped::Holds { until } => Some(until),
             _ => None,
-        }
+        };
+
+        tap.into_iter().chain(self.rest_due()).min()
+    }
+
+    fn rest_due(&self) -> Option<Duration> {
+        const RESTS_AFTER: Duration = Duration::from_millis(40);
+
+        self.rests
+            .filter(|rest| !rest.is_told && self.does == Does::Undecided)
+            .map(|rest| rest.since + RESTS_AFTER)
     }
 
     pub fn is_due(&mut self, now: Duration, inputs: &mut Vec<Input>) {
@@ -181,6 +202,15 @@ impl Touchpad {
         {
             self.tapped = Tapped::Not;
             inputs.push(button(LEFT, false));
+        }
+
+        if self.rest_due().is_some_and(|due| due <= now)
+            && let Some(rest) = &mut self.rests
+        {
+            rest.is_told = true;
+            inputs.push(Input::Gesture(Gesture::HoldBegins {
+                fingers: rest.fingers,
+            }));
         }
     }
 
@@ -192,6 +222,7 @@ impl Touchpad {
         if is_pressed {
             let code = self.button_below();
 
+            self.rests_no_more(true, inputs);
             self.leave_what_it_does(inputs, true);
             self.let_go_of_a_tap(inputs);
             self.clicked = Some(code);
@@ -265,6 +296,10 @@ impl Touchpad {
 
         let count = down.len();
 
+        if count != self.down {
+            self.others_rest(count, now, inputs);
+        }
+
         if count == 0 {
             if self.does != Does::Nothing {
                 self.lift(now, inputs);
@@ -314,6 +349,26 @@ impl Touchpad {
         self.do_it(&down, now, inputs);
     }
 
+    fn others_rest(&mut self, count: usize, now: Duration, inputs: &mut Vec<Input>) {
+        let has_landed = count > std::mem::replace(&mut self.down, count);
+
+        self.rests_no_more(has_landed, inputs);
+
+        if has_landed && self.clicked.is_none() && self.tapped == Tapped::Not {
+            self.rests = Some(Rest {
+                fingers: count as u32,
+                since: now,
+                is_told: false,
+            });
+        }
+    }
+
+    fn rests_no_more(&mut self, is_cancelled: bool, inputs: &mut Vec<Input>) {
+        if self.rests.take().is_some_and(|rest| rest.is_told) {
+            inputs.push(Input::Gesture(Gesture::HoldEnds { is_cancelled }));
+        }
+    }
+
     fn most_now(&self) -> usize {
         match self.does {
             Does::Nothing | Does::Undecided => 0,
@@ -337,6 +392,7 @@ impl Touchpad {
 
         if self.clicked.is_some() || down.len() == 1 {
             if farthest > STARTS_TO_MOVE {
+                self.rests_no_more(true, inputs);
                 self.does = Does::Moves;
                 self.has_moved = true;
             }
@@ -347,6 +403,8 @@ impl Touchpad {
         if farthest < STARTS_TO_SCROLL {
             return;
         }
+
+        self.rests_no_more(true, inputs);
 
         let (first, last) = (went(&down[0]), went(&down[down.len() - 1]));
 
@@ -926,6 +984,77 @@ mod tests {
         stand.slide(&[(400, 300)], (0, 4), 10);
 
         assert!(stand.moved().1 > 10.0);
+    }
+
+    fn held(stand: &mut Stand) -> Vec<Input> {
+        std::mem::take(&mut stand.heard)
+            .into_iter()
+            .filter(|input| {
+                matches!(
+                    input,
+                    Input::Gesture(Gesture::HoldBegins { .. } | Gesture::HoldEnds { .. })
+                )
+            })
+            .collect()
+    }
+
+    const fn begins(fingers: u32) -> Input {
+        Input::Gesture(Gesture::HoldBegins { fingers })
+    }
+
+    const fn ends(is_cancelled: bool) -> Input {
+        Input::Gesture(Gesture::HoldEnds { is_cancelled })
+    }
+
+    #[test]
+    fn fingers_that_rest_are_told_once_and_again_as_they_are_lifted() {
+        let mut stand = Stand::new();
+
+        stand.slide(&[(300, 200), (500, 200)], (0, 0), 0).waits(10);
+
+        assert_eq!(held(&mut stand), []);
+        assert!(stand.pad.due().is_some());
+
+        stand.waits(30).waits(300);
+
+        assert_eq!(held(&mut stand), [begins(2)]);
+        assert_eq!(stand.pad.due(), None);
+
+        stand.lift(2);
+
+        assert_eq!(held(&mut stand), [ends(false)]);
+    }
+
+    #[test]
+    fn fingers_that_rest_and_then_move_click_or_are_joined_rest_no_more() {
+        let rested = || {
+            let mut stand = Stand::new();
+
+            stand.put(&[(0, Some((400, 300)))]).waits(50);
+            stand
+        };
+        let mut moved = rested();
+        let mut clicked = rested();
+        let mut joined = rested();
+
+        moved.slide(&[(400, 300)], (20, 0), 3).waits(500);
+        clicked.pad.is_pressed(true, &mut clicked.heard);
+        clicked.waits(500);
+        joined.put(&[(1, Some((600, 300)))]).waits(50);
+
+        assert_eq!(held(&mut moved), [begins(1), ends(true)]);
+        assert_eq!(held(&mut clicked), [begins(1), ends(true)]);
+        assert_eq!(held(&mut joined), [begins(1), ends(true), begins(2)]);
+    }
+
+    #[test]
+    fn a_finger_left_behind_after_scrolling_does_not_stop_the_page_that_coasts() {
+        let mut stand = Stand::new();
+
+        stand.slide(&[(300, 200), (500, 200)], (0, 15), 10);
+        stand.put(&[(1, None)]).waits(500);
+
+        assert_eq!(held(&mut stand), []);
     }
 
     #[test]

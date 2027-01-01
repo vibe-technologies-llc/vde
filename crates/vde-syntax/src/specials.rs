@@ -7,7 +7,7 @@ use crate::{
     shell::heredoc_end,
 };
 
-#[derive(Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Regexes {
     from: usize,
     closers: Vec<usize>,

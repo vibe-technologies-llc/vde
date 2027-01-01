@@ -4,6 +4,7 @@ mod held;
 mod keys;
 mod motion;
 mod pad;
+mod plugged;
 mod shortcut;
 mod steady;
 mod stylus;
@@ -15,16 +16,18 @@ use std::{fs, path::PathBuf};
 
 use evdev::{AbsoluteAxisCode, KeyCode, PropType, RelativeAxisCode};
 
+use crate::plugged::Claims;
 pub use crate::{
     device::{Device, Drives, Gesture, Input, Lights, Manners, PlaceInAWindow, ScreenWindow},
     error::{Error, Result},
     keys::{Change, KEY_LENT_TO_A_LETTER, Keys, Modifiers, layout_of_one_letter, letter_of},
     motion::{Manner, Pace},
     pad::Pad,
+    plugged::{PluggedIn, plugged_in},
     shortcut::{Chords, Command, Knob, Numbered, Shortcuts},
     steady::{Steady, Struck, Stuck, Ways, is_held_with_others},
-    stylus::{Abilities, Buttons, Pen, Tool, ToolKind},
-    tablet::{About, PadShape, Tablet, TabletDevice, TabletId},
+    stylus::{Abilities, Buttons, Pen, PenManner, Tool, ToolKind},
+    tablet::{About, PadShape, PadSide, Tablet, TabletDevice, TabletId},
     touchpad::{Clicks, TouchManner},
     touchscreen::Touch,
 };
@@ -63,38 +66,34 @@ struct Traits {
 
 impl Traits {
     fn of(device: &evdev::Device) -> Self {
-        let has_key = |key| {
-            device
-                .supported_keys()
-                .is_some_and(|keys| keys.contains(key))
-        };
+        Self::claimed(&Claims::of(device))
+    }
+
+    fn claimed(claims: &Claims) -> Self {
+        let Claims {
+            keys,
+            relative,
+            absolute,
+            properties,
+        } = claims;
+        let has_key = |KeyCode(code)| keys.has(code);
 
         let holds_a_pen = has_key(KeyCode::BTN_TOOL_PEN)
             || has_key(KeyCode::BTN_STYLUS) && has_key(KeyCode::BTN_TOUCH);
         let has_pad_controls = has_key(KeyCode::BTN_STYLUS)
             && !holds_a_pen
             && !has_key(KeyCode::BTN_TOUCH)
-            && (device.supported_keys().is_some_and(|keys| {
-                keys.iter()
-                    .any(|KeyCode(code)| (0x100..0x140).contains(&code))
-            }) || device
-                .supported_absolute_axes()
-                .is_some_and(|axes| axes.contains(AbsoluteAxisCode::ABS_WHEEL)));
+            && ((0x100..0x140).any(|code| keys.has(code))
+                || absolute.has(AbsoluteAxisCode::ABS_WHEEL.0));
 
         Self {
             holds_a_pen,
             has_pad_controls,
             types_letters: has_key(KeyCode::KEY_A) && has_key(KeyCode::KEY_ENTER),
-            moves_by_steps: device
-                .supported_relative_axes()
-                .is_some_and(|axes| axes.contains(RelativeAxisCode::REL_X)),
-            knows_positions: device
-                .supported_absolute_axes()
-                .is_some_and(|axes| axes.contains(AbsoluteAxisCode::ABS_MT_POSITION_X)),
-            points_at_places: device
-                .supported_absolute_axes()
-                .is_some_and(|axes| axes.contains(AbsoluteAxisCode::ABS_X)),
-            is_a_screen: device.properties().contains(PropType::DIRECT),
+            moves_by_steps: relative.has(RelativeAxisCode::REL_X.0),
+            knows_positions: absolute.has(AbsoluteAxisCode::ABS_MT_POSITION_X.0),
+            points_at_places: absolute.has(AbsoluteAxisCode::ABS_X.0),
+            is_a_screen: properties.has(PropType::DIRECT.0),
             clicks: has_key(KeyCode::BTN_LEFT),
         }
     }

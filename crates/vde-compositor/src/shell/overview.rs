@@ -395,16 +395,17 @@ impl Shell {
     }
 
     pub fn laid(&self, subject: Subject) -> Vec<Laid> {
-        let is_a_window = matches!(subject, Subject::Window(_));
+        let is_shown_alone = matches!(subject, Subject::Window(_) | Subject::Pointer);
         let Some(overview) = self
             .overview
             .as_ref()
-            .filter(|_| !is_a_window && !self.is_locked())
+            .filter(|_| !is_shown_alone && !self.is_locked())
         else {
             return match subject {
                 Subject::AllAsItMoves => self.laid_as_it_moves(),
                 Subject::AllAtRest => self.cast().placed.into_iter().map(Laid::of).collect(),
                 Subject::Window(_) => self.placed_of(subject).into_iter().map(Laid::of).collect(),
+                Subject::Pointer => Vec::new(),
             };
         };
         let share = overview.share(self.now);

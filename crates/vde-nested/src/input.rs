@@ -5,7 +5,7 @@ use std::{
     time::Duration,
 };
 
-use vde_input::{Input, Lights, Manners, PlaceInAWindow, Result, TabletDevice};
+use vde_input::{Input, Lights, Manners, PenManner, PlaceInAWindow, Result, TabletDevice};
 
 use crate::outer::Outer;
 
@@ -51,6 +51,8 @@ impl Device {
     }
 
     pub const fn behaves(&mut self, _: &Manners) {}
+
+    pub const fn draws_by(&mut self, _: PenManner) {}
 
     pub const fn a_key_was_pressed(&mut self, _: Duration) {}
 

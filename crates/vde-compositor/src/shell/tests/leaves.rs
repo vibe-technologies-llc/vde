@@ -16,7 +16,7 @@ use wayland_protocols_wlr::screencopy::v1::client::{
 };
 
 use super::{
-    Desk, Guest, Heard, Program,
+    Desk, Heard, Program,
     capture::{Taken, take_what_is_due},
     locking::Locker,
     parts::PART,
@@ -231,7 +231,7 @@ fn what_was_asked_before_somebody_was_there_to_answer_is_told_once_one_is() {
     desk.shell.asks_before_a_capture(true);
 
     let mut program = desk.enter();
-    let mut ours = desk.let_in(Guest::Helper);
+    let mut ours = desk.let_in(PART);
     let _session = program.session_of_the_screen();
     let _frame = older_frame(&ours);
 

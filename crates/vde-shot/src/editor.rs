@@ -27,7 +27,7 @@ use crate::{
     kept,
     marks::{At, Tool},
     outline::{self, Scene},
-    placing,
+    placing, steering,
     tools::{self, Keeps, Rack, Turn},
     words,
 };
@@ -60,6 +60,11 @@ pub enum Message {
         kept: Arc<Result<PathBuf>>,
     },
     Usual,
+    Enter,
+    Move(i32, i32),
+    Size(i32, i32),
+    Draw,
+    Next(bool),
     Close,
     Discard,
     Icons(Option<Picture>, Option<Picture>),
@@ -466,7 +471,18 @@ impl Editor {
 
             return Element::stacked(vec![
                 Element::gap(ABOVE_THE_PICTURE),
-                Element::around(beside, above, self.typed_on(canvas, crop)),
+                Element::around(
+                    beside,
+                    above,
+                    self.typed_on(canvas, crop)
+                        .called(words::picture_by_keys())
+                        .spoken(
+                            self.drawing
+                                .marked()
+                                .map(|(tool, area)| steering::told_of_a_mark(tool, area))
+                                .unwrap_or_default(),
+                        ),
+                ),
                 bar,
                 Element::gap(BELOW_THE_BAR),
             ])
@@ -623,6 +639,33 @@ impl App for Editor {
             Message::Typed(Written { field, composing }) => self.drawing.write(field, composing),
             Message::Written => self.drawing.settle(),
             Message::Cancel => self.drawing.cancel(),
+
+            Message::Move(across, down) => {
+                self.drawing.steers((across, down), false);
+            }
+
+            Message::Size(across, down) => {
+                self.drawing.steers((across, down), true);
+            }
+
+            Message::Draw => {
+                if self.drawing.is_put_down() {
+                    self.drawing.settle();
+                } else if let Some(crop) = self.drawing.board.as_ref().map(Board::crop) {
+                    self.drawing.puts_down(crop);
+                }
+            }
+
+            Message::Next(is_forward) => self.drawing.chooses(is_forward),
+
+            Message::Enter => {
+                if self.drawing.is_put_down() {
+                    self.drawing.settle();
+                } else {
+                    self.usual(desk);
+                }
+            }
+
             Message::Undo => self.drawing.undo(),
             Message::Redo => self.drawing.redo(),
             Message::Copy => self.copy(desk),
@@ -746,9 +789,21 @@ impl App for Editor {
         }
 
         commands.push(
-            Command::new(Icon::Check, words::finish(), Message::Usual)
+            Command::new(Icon::Check, words::finish(), Message::Enter)
                 .on(Chord::new(Modifiers::NONE, Key::Enter)),
         );
+
+        if self.drawing.is_put_down() || self.drawing.has_chosen() {
+            commands.extend(steering::arrows(Message::Move, Message::Size));
+        }
+
+        if self.drawing.has_marks() {
+            commands.extend(steering::choosing(Message::Next));
+        }
+
+        if self.drawing.brush.tool != Tool::Select {
+            commands.push(steering::putting_down(Message::Draw));
+        }
 
         for tool in self
             .rack
@@ -911,6 +966,45 @@ mod tests {
         let middle = (100 * 200 + 100) * 4;
 
         assert_eq!(pixels.bytes[middle..middle + 3], [0x24, 0x1b, 0xe0]);
+    }
+
+    #[test]
+    fn a_picture_is_marked_and_cut_by_the_keys_alone() {
+        let mut editor = editor();
+
+        told(
+            &mut editor,
+            [
+                Message::Pick(Tool::Line),
+                Message::Draw,
+                Message::Move(0, -10),
+                Message::Size(10, 0),
+            ],
+        );
+
+        assert_eq!(
+            editor.drawing.marked(),
+            Some((Tool::Line, Rect::new(150, 140, 110, 0)))
+        );
+        assert_eq!(editor.closing(), Closing::Now);
+
+        told(&mut editor, [Message::Enter]);
+
+        assert_eq!(editor.closing(), Closing::AsksFirst);
+        assert_ne!(shown(&editor), striped(SIZE));
+
+        told(
+            &mut editor,
+            [Message::Pick(Tool::Crop), Message::Draw, Message::Enter],
+        );
+
+        assert_eq!(
+            shown(&editor).size,
+            Size {
+                width: 100,
+                height: 75,
+            }
+        );
     }
 
     #[test]

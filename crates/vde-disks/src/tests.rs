@@ -11,6 +11,7 @@ use crate::{
     app::{Disks, Message, Page},
     asking::{Asks, Erase, Erasing, Filling, Place, Resizing},
     bench::{Errand, Finished, Outcome, Seen, Underway},
+    history::History,
     sizing::{MEBIBYTE, Sizing},
 };
 
@@ -461,6 +462,57 @@ fn a_drive_whose_life_is_used_up_is_worth_watching() {
     ));
 
     assert_eq!(window.app().verdict(&machine), Some(Verdict::Watch));
+}
+
+#[test]
+fn the_thorough_self_test_is_offered_beside_the_short_one_until_one_runs() {
+    let mut window = window();
+
+    window.is_sized(980, 1200);
+    window.says(Message::Goes(Page::Health));
+
+    let drawn = |window: &Offscreen<Disks>| format!("{:?}", window.shapes());
+    let offered = drawn(&window);
+
+    assert!(offered.contains("Run short test"));
+    assert!(offered.contains("Run extended test"));
+
+    let mut tested = seen();
+
+    tested.disks[0].health.as_mut().unwrap().test = Test::Goes { left: 30 };
+    window.says(Message::Seen(Arc::new(tested)));
+
+    assert!(!drawn(&window).contains("Run extended test"));
+    assert!(drawn(&window).contains("Self-test running, 70% complete"));
+}
+
+#[test]
+fn what_changed_over_the_months_is_shown_once_it_is_known() {
+    let mut window = window();
+    let machine = disk("Norden");
+    let mut history = History::default();
+
+    history.learns(&machine, &readings(), 100);
+    history.learns(
+        &machine,
+        &Readings {
+            life_used: Some(6),
+            ..readings()
+        },
+        250,
+    );
+    window.is_sized(980, 1200);
+    window.says(Message::Readings(machine.id().to_owned(), readings()));
+    window.says(Message::Goes(Page::Health));
+
+    assert!(!format!("{:?}", window.shapes()).contains("Change in"));
+
+    window.says(Message::Remembered(history));
+
+    let drawn = format!("{:?}", window.shapes());
+
+    assert!(drawn.contains("Change in 5 months"));
+    assert!(drawn.contains("+4"));
 }
 
 #[test]

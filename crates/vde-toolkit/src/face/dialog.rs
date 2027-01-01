@@ -235,6 +235,7 @@ impl<A: App> Face<A> {
                 is_heard: self.is_heard,
                 fields: &self.fields,
                 editors: &self.editors,
+                rows: &self.rows,
                 regions: &self.regions,
                 canvases: &self.canvases,
                 band: self.band(),

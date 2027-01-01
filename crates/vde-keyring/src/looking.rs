@@ -1,21 +1,20 @@
 use std::{
     collections::HashMap,
-    io,
+    fs, io,
+    os::unix::fs::PermissionsExt,
     path::Path,
     sync::mpsc::{Sender, channel},
     thread,
 };
 
 use vde_core::Picture;
-use vde_programs::{Dress, Entry, Shelf, own_icons};
+use vde_programs::{APP_IMAGE, Dress, Entry, FLATPAK, SCRIPT, Shelf, own_icons};
 use vde_toolkit::Post;
 
 use crate::{app::Message, model::NOBODY, words};
 
 const SMALL: u32 = 48;
 const LARGE: u32 = 128;
-const FLATPAK: &str = "flatpak:";
-const APP_IMAGE: &str = "appimage:";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Face {
@@ -141,9 +140,61 @@ pub fn name_of(program: &str) -> String {
     }
 }
 
+pub fn place_of(program: &str) -> String {
+    if program.starts_with(FLATPAK) {
+        "Flatpak".to_owned()
+    } else if program.starts_with(APP_IMAGE) {
+        "AppImage".to_owned()
+    } else {
+        program.strip_prefix(SCRIPT).unwrap_or(program).to_owned()
+    }
+}
+
+pub fn program_at(path: &Path) -> Option<String> {
+    const MAY_BE_RUN: u32 = 0o111;
+
+    let path = fs::canonicalize(path).ok()?;
+    let about = fs::metadata(&path).ok()?;
+    let written = path.to_str()?;
+
+    if !about.is_file() || about.permissions().mode() & MAY_BE_RUN == 0 {
+        return None;
+    }
+
+    if written.contains(|letter: char| letter.is_whitespace() || letter == '=') {
+        Some(written.to_owned())
+    } else {
+        vde_programs::of_a_command(written, &[])
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::name_of;
+    use std::{env, fs, os::unix::fs::PermissionsExt, process};
+
+    use super::{name_of, place_of, program_at};
+
+    #[test]
+    fn a_chosen_file_is_the_program_it_would_run_as_and_a_document_is_none() {
+        let folder = env::temp_dir().join(format!("vde-keyring-chosen-{}", process::id()));
+        let program = folder.join("browser");
+        let document = folder.join("letter");
+
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(&document, "Dear").unwrap();
+        fs::copy(env::current_exe().unwrap(), &program).unwrap();
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let whole = fs::canonicalize(&program).unwrap().display().to_string();
+
+        assert_eq!(program_at(&program), Some(whole.clone()));
+        assert_eq!(program_at(&document), None);
+        assert_eq!(program_at(&folder), None);
+        assert_eq!(place_of(&whole), whole);
+        assert_eq!(place_of("flatpak:org.example.Mail"), "Flatpak");
+
+        fs::remove_dir_all(folder).unwrap();
+    }
 
     #[test]
     fn a_program_nobody_knows_is_called_by_its_file() {

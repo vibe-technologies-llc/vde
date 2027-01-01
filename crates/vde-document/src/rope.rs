@@ -5,6 +5,8 @@ use std::{
     sync::{Arc, OnceLock},
 };
 
+use vde_core::stands_in_columns;
+
 use crate::span::{Span, TabStop, advanced};
 
 const LONGEST_LEAF: usize = 1024;
@@ -14,11 +16,12 @@ const MOST_CHILDREN: usize = 16;
 const FEWEST_CHILDREN: usize = 6;
 const MOST_COMPARED: usize = 4 * 1024 * 1024;
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug)]
 struct Summary {
     bytes: usize,
     breaks: usize,
     span: Span,
+    stands_in_columns: bool,
 }
 
 #[derive(Debug)]
@@ -43,12 +46,26 @@ pub struct Rope {
     stop: TabStop,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Change {
+    pub begins: usize,
+    pub ended: usize,
+    pub ends: usize,
+}
+
+impl Change {
+    pub const fn moved(&self, at: usize) -> usize {
+        at - self.ended + self.ends
+    }
+}
+
 impl Summary {
     fn of(text: &str) -> Self {
         Self {
             bytes: text.len(),
             breaks: breaks_in(text),
             span: Span::of(text),
+            stands_in_columns: stands_in_columns(text),
         }
     }
 
@@ -57,6 +74,7 @@ impl Summary {
             bytes: self.bytes + next.bytes,
             breaks: self.breaks + next.breaks,
             span: self.span.then(next.span),
+            stands_in_columns: self.stands_in_columns && next.stands_in_columns,
         }
     }
 }
@@ -79,7 +97,7 @@ impl Node {
                     .iter()
                     .map(|child| child.summary)
                     .reduce(Summary::then)
-                    .unwrap_or_default(),
+                    .unwrap_or_else(|| Summary::of("")),
                 letters: OnceLock::new(),
                 content: Content::Branch {
                     height: children[0].height() + 1,
@@ -150,6 +168,30 @@ impl Node {
         }
 
         span
+    }
+
+    fn stands_in_columns(&self, range: Range<usize>) -> bool {
+        if range.is_empty() || self.summary.stands_in_columns {
+            return true;
+        }
+
+        if range.start == 0 && range.end >= self.summary.bytes {
+            return false;
+        }
+
+        if self.height() == 0 {
+            return stands_in_columns(&self.text()[range]);
+        }
+
+        let mut start = 0;
+
+        self.children().iter().all(|child| {
+            let from = range.start.saturating_sub(start).min(child.summary.bytes);
+            let to = range.end.saturating_sub(start).min(child.summary.bytes);
+
+            start += child.summary.bytes;
+            child.stands_in_columns(from..to)
+        })
     }
 
     fn reached(
@@ -309,6 +351,59 @@ impl Rope {
         }
 
         at
+    }
+
+    fn alike_from_the_end(&self, other: &Self) -> usize {
+        let shortest = self.len().min(other.len());
+        let mut alike = shared_at_the_end(&self.root, &other.root).min(shortest);
+        let mut compared = 0;
+
+        while compared < MOST_COMPARED && alike < shortest {
+            let (one_ends, two_ends) = (self.len() - alike, other.len() - alike);
+            let (one, one_starts) = self.chunk_at(one_ends - 1);
+            let (two, two_starts) = other.chunk_at(two_ends - 1);
+
+            let one = &one.as_bytes()[..one_ends - one_starts];
+            let two = &two.as_bytes()[..two_ends - two_starts];
+
+            let length = one.len().min(two.len());
+            let (one, two) = (&one[one.len() - length..], &two[two.len() - length..]);
+
+            if !std::ptr::eq(one.as_ptr(), two.as_ptr()) {
+                compared += length;
+
+                if one != two {
+                    return alike
+                        + one
+                            .iter()
+                            .rev()
+                            .zip(two.iter().rev())
+                            .take_while(|(one, two)| one == two)
+                            .count();
+                }
+            }
+
+            alike += length;
+        }
+
+        alike
+    }
+
+    pub fn change_into(&self, now: &Self) -> Change {
+        let shortest = self.len().min(now.len());
+        let begins = self.alike_from_the_start(now).min(shortest);
+
+        let after = self.alike_from_the_end(now).min(shortest - begins);
+
+        Change {
+            begins,
+            ended: self.len() - after,
+            ends: now.len() - after,
+        }
+    }
+
+    pub fn stands_in_columns(&self, range: Range<usize>) -> bool {
+        self.root.stands_in_columns(range)
     }
 
     #[must_use]
@@ -551,6 +646,28 @@ fn shared_at_the_start(one: &Arc<Node>, two: &Arc<Node>) -> usize {
     shared
 }
 
+fn shared_at_the_end(one: &Arc<Node>, two: &Arc<Node>) -> usize {
+    if Arc::ptr_eq(one, two) {
+        return one.summary.bytes;
+    }
+
+    if one.height() != two.height() || one.height() == 0 {
+        return 0;
+    }
+
+    let mut shared = 0;
+
+    for (one, two) in one.children().iter().rev().zip(two.children().iter().rev()) {
+        if !Arc::ptr_eq(one, two) {
+            return shared + shared_at_the_end(one, two);
+        }
+
+        shared += one.summary.bytes;
+    }
+
+    shared
+}
+
 fn breaks_in(text: &str) -> usize {
     text.bytes().filter(|byte| *byte == b'\n').count()
 }
@@ -667,6 +784,8 @@ fn split(node: &Arc<Node>, at: usize) -> (Arc<Node>, Arc<Node>) {
 mod tests {
     use std::sync::Arc;
 
+    use vde_core::stands_in_columns;
+
     use super::{LONGEST_LEAF, MOST_CHILDREN, Node, Rope};
     use crate::span::{TabStop, advanced};
 
@@ -715,6 +834,44 @@ mod tests {
         *seed ^= *seed >> 7;
         *seed ^= *seed << 17;
         (*seed % below.max(1) as u64) as usize
+    }
+
+    #[test]
+    fn what_two_ropes_end_alike_with_and_where_letters_stand_in_columns_is_told() {
+        const PIECES: [&str; 5] = ["a", "\n", "\u{627}", "word ", ""];
+
+        let mut seed = 0xa11ce_u64;
+        let mut text = "start of it\n".repeat(900);
+
+        let mut rope = Rope::from(&*text);
+
+        for round in 0..300 {
+            let (before, held) = (rope.clone(), text.clone());
+            let start = text.floor_char_boundary(drawn(&mut seed, text.len() + 1));
+            let end = text.floor_char_boundary((start + drawn(&mut seed, 40)).min(text.len()));
+            let put = PIECES[drawn(&mut seed, PIECES.len())];
+
+            text.replace_range(start..end, put);
+            rope = rope.replaced(start..end, put);
+
+            let alike = held
+                .bytes()
+                .rev()
+                .zip(text.bytes().rev())
+                .take_while(|(one, two)| one == two)
+                .count();
+
+            assert_eq!(before.alike_from_the_end(&rope), alike, "{round}");
+
+            let from = text.floor_char_boundary(drawn(&mut seed, text.len()));
+            let to = text.floor_char_boundary(from + drawn(&mut seed, 3000));
+
+            assert_eq!(
+                rope.stands_in_columns(from..to),
+                stands_in_columns(&text[from..to]),
+                "{round}"
+            );
+        }
     }
 
     #[test]

@@ -156,7 +156,7 @@ impl<M: Clone> Pen<'_, '_, M> {
         });
     }
 
-    fn rule_off(&mut self, at: Rect) {
+    pub(super) fn rule_off(&mut self, at: Rect) {
         let thin = self.on.thin();
         let line = self.on.wear.line;
 

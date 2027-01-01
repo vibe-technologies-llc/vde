@@ -15,8 +15,8 @@ use crate::{
     journal::{Failure, Line, Told},
     naming::Resource,
     roster::{Key, Seen},
-    services::{Service, Standing, Whose},
-    tests::{seen, services},
+    services::{Service, Shown, Standing, Whose},
+    tests::{seen, seen_with_others, services},
 };
 
 const INTO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/look/tasks");
@@ -134,7 +134,16 @@ impl Stage<'_> {
                 960,
                 vec![
                     Message::Goes(Page::Services),
-                    Message::ShowsTheServices(Whose::TheSystems),
+                    Message::ShowsTheServices(Shown::Of(Whose::TheSystems)),
+                ],
+            ),
+            (
+                "26-services-of-others",
+                960,
+                vec![
+                    Message::Seen(Box::new(seen_with_others())),
+                    Message::Goes(Page::Services),
+                    Message::ShowsTheServices(Shown::OfOthers),
                 ],
             ),
             (
@@ -142,7 +151,7 @@ impl Stage<'_> {
                 480,
                 vec![
                     Message::Goes(Page::Services),
-                    Message::ShowsTheServices(Whose::TheSystems),
+                    Message::ShowsTheServices(Shown::Of(Whose::TheSystems)),
                 ],
             ),
         ] {

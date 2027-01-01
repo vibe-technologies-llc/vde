@@ -1,3 +1,6 @@
+use std::collections::BTreeMap;
+
+use vde_config::Touchscreen;
 use vde_input::Touch;
 use wayland_server::{
     Client, DataInit, Dispatch, DisplayHandle, Resource,
@@ -28,6 +31,8 @@ pub struct Touches {
     fingers: Vec<Finger>,
     steers: Option<i32>,
     unframed: Vec<WlTouch>,
+    through: String,
+    wished: BTreeMap<String, Touchscreen>,
 }
 
 impl Touches {
@@ -51,6 +56,10 @@ impl Touches {
 
     pub fn is_down(&self, number: i32) -> bool {
         self.steers == Some(number) || self.fingers.iter().any(|finger| finger.number == number)
+    }
+
+    pub fn wished_screen(&self) -> Option<&str> {
+        self.wished.get(&self.through)?.screen.as_deref()
     }
 
     fn capabilities(&self) -> Capability {
@@ -81,6 +90,16 @@ impl Shell {
 
         if !is_possible {
             self.lift_every_finger();
+        }
+    }
+
+    pub fn has_touchscreens(&mut self, wished: &BTreeMap<String, Touchscreen>) {
+        self.touches.wished.clone_from(wished);
+    }
+
+    pub fn is_touched_through(&mut self, touchscreen: &str) {
+        if self.touches.through != touchscreen {
+            touchscreen.clone_into(&mut self.touches.through);
         }
     }
 

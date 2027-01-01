@@ -13,6 +13,7 @@ use crate::{
 pub struct Pointed {
     pub number: u64,
     pub area: Rect,
+    pub tip: Point,
     pub seen: Seen,
     pub picture: Drawn,
     pub colours: Described,
