@@ -134,7 +134,7 @@ hmac = { version = "0.13.0", default-features = false, features = ["zeroize"] }
 i2cdev = { version = "0.6.2", default-features = false }
 image-webp = { version = "0.2.5", default-features = false }
 jiff = {
-    version = "1.1.1",
+    version = "1.2.0",
     default-features = false,
     features = ["std", "tz-system", "tzdb-zoneinfo"]
 }
@@ -176,7 +176,7 @@ sha2 = { version = "0.11.3", default-features = false }
 signal-hook = { version = "0.4.7", default-features = false }
 smb2 = { version = "0.46.2", default-features = false, features = ["smol"] }
 smol = { version = "2.0.2", default-features = false }
-thiserror = { version = "2.0.28", default-features = false, features = ["std"] }
+thiserror = { version = "2.0.30", default-features = false, features = ["std"] }
 toml = { version = "1.2.3", default-features = false, features = ["parse", "serde", "std"] }
 toml_edit = {
     version = "0.25.22",

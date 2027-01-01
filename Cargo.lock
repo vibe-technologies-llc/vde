@@ -211,13 +211,13 @@ checksum = "ba73fde82d895a41b0f864a3657264424d9804474e343edc5ca2a4a804218736"
 
 [[package]]
 name = "async-trait"
-version = "0.1.95"
+version = "0.1.96"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1e479a42d1e9018dfd6bc42c7c719078ec5a9f697a53520cbdf076569af6fcf9"
+checksum = "6491e096401d419d2abba99a285e935e36e791093ff7cb9ce1fc2f45ee595ae6"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.14",
+ "syn 3.0.15",
 ]
 
 [[package]]
@@ -371,7 +371,7 @@ checksum = "6a1f896587b6f2c069c73d2f0913e2d590c3990285cd2f0b6aa02b786b4c679c"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.14",
+ "syn 3.0.15",
 ]
 
 [[package]]
@@ -511,7 +511,7 @@ dependencies = [
  "heck",
  "proc-macro2",
  "quote",
- "syn 3.0.14",
+ "syn 3.0.15",
 ]
 
 [[package]]
@@ -543,7 +543,7 @@ version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0fa961b519f0b462e3a3b4a34b64d119eeaca1d59af726fe450bbba07a9fc0a1"
 dependencies = [
- "thiserror 2.0.28",
+ "thiserror 2.0.30",
 ]
 
 [[package]]
@@ -1023,7 +1023,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "54f0d287c53ffd184d04d8677f590f4ac5379785529e5e08b1c8083acdd5c198"
 dependencies = [
  "memchr",
- "thiserror 2.0.28",
+ "thiserror 2.0.30",
 ]
 
 [[package]]
@@ -1162,7 +1162,7 @@ checksum = "9fb9654ba8355388abeb8dcb4fc62f511300867002afc858860463bdd9fe0c44"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.14",
+ "syn 3.0.15",
 ]
 
 [[package]]
@@ -1378,9 +1378,9 @@ checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
 name = "jiff"
-version = "1.1.1"
+version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9d5393684dfd5427b4d4082e58d89fcbf1d7ed781ccb099fa4abd2274a77c2ec"
+checksum = "a0555a5f2ac759c253a55f129e234c771e6fc23d9c904f4ac86b58a6628f1318"
 dependencies = [
  "jiff-core",
  "jiff-static",
@@ -1393,23 +1393,23 @@ dependencies = [
 
 [[package]]
 name = "jiff-core"
-version = "1.1.1"
+version = "1.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b1f918f02a7e79250969f68b51dd20caaf737427f9d48d66067690338cbce62c"
+checksum = "5696afae4d60b0c721d361e00360451209d2319fcf23867ad0563e6931f04726"
 dependencies = [
  "log",
 ]
 
 [[package]]
 name = "jiff-static"
-version = "1.1.1"
+version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b59343d353d716f83000dd6cb7aad197cdb44001e4ada78d71f93d4e57bb851b"
+checksum = "d9a9558b2642928ea592329a003faa905f360fd458e4abf7d5e9b801c67d300b"
 dependencies = [
  "jiff-core",
  "proc-macro2",
  "quote",
- "syn 3.0.14",
+ "syn 3.0.15",
 ]
 
 [[package]]
@@ -1448,7 +1448,7 @@ dependencies = [
  "pkg-config",
  "secure-execution",
  "smallvec",
- "thiserror 2.0.28",
+ "thiserror 2.0.30",
  "unicode-width",
 ]
 
@@ -1460,7 +1460,7 @@ checksum = "634c57aa7634150e449ddee5625e759a71077e9f71d44677bea5ad7196ca91da"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.14",
+ "syn 3.0.15",
 ]
 
 [[package]]
@@ -1559,7 +1559,7 @@ checksum = "401d53eac39730352d7443646e75fda6cb933bf6dff060fe20a4f0d979f1bef3"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.14",
+ "syn 3.0.15",
 ]
 
 [[package]]
@@ -1811,7 +1811,7 @@ dependencies = [
  "proc-macro-crate",
  "proc-macro2",
  "quote",
- "syn 3.0.14",
+ "syn 3.0.15",
 ]
 
 [[package]]
@@ -2166,9 +2166,9 @@ checksum = "63b8176103e19a2643978565ca18b50549f6101881c443590420e4dc998a3c69"
 
 [[package]]
 name = "rangemap"
-version = "1.10.0"
+version = "1.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "29c02dfcabcb2d496f41c9cdf9d5a33e115455225c68012e1a98f589e04dbffd"
+checksum = "9c7cc9ec95ad7daadfc4870229eadc056a25f4e76f53a9c4935011a9c0170f88"
 
 [[package]]
 name = "read-fonts"
@@ -2371,7 +2371,7 @@ checksum = "b0ae7ca74a3d1f19b1f0505dd53c9be96d8f4b54175516764124da7422cfb85e"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.14",
+ "syn 3.0.15",
 ]
 
 [[package]]
@@ -2395,7 +2395,7 @@ checksum = "8d3b1629de253c70a0508c3899572da79ca359fdab27c7920ff00406df418906"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.14",
+ "syn 3.0.15",
 ]
 
 [[package]]
@@ -2599,7 +2599,7 @@ dependencies = [
  "sha1",
  "sha2",
  "smol",
- "thiserror 2.0.28",
+ "thiserror 2.0.30",
  "tokio",
 ]
 
@@ -2687,9 +2687,9 @@ dependencies = [
 
 [[package]]
 name = "syn"
-version = "3.0.14"
+version = "3.0.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "eb102dd243519ded5f695c9d8e4dcf10756668fc35e65f6ed224d41b6f616c01"
+checksum = "6748d478e5cb88a3b8c8c10c8fc0923473780cb4dd5daab8a4218d868aa75347"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2704,7 +2704,7 @@ checksum = "901704edd0dfe137f1987838ee4f259e4e063c31371bdb423f7ae38ec6f77f02"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.14",
+ "syn 3.0.15",
 ]
 
 [[package]]
@@ -2746,11 +2746,11 @@ dependencies = [
 
 [[package]]
 name = "thiserror"
-version = "2.0.28"
+version = "2.0.30"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4dc5c747d4823c24c0773989248e657999da4f3e6eba09d54d797c5f3f74dced"
+checksum = "e72bd5725cd8a3a56d81a92de131c7ee547b4197a9936e3002faa58f2ab4fbf9"
 dependencies = [
- "thiserror-impl 2.0.28",
+ "thiserror-impl 2.0.30",
 ]
 
 [[package]]
@@ -2766,13 +2766,13 @@ dependencies = [
 
 [[package]]
 name = "thiserror-impl"
-version = "2.0.28"
+version = "2.0.30"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "285a655135c72c8fd80c76908cedb9aeff76faef0b3dc113efee16578a50aa0d"
+checksum = "8ae202eebd806adbad2b4f062a93543f8994f95f6fb710b3a6a57b4b1a3f6b38"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.14",
+ "syn 3.0.15",
  "unicode-ident",
 ]
 
@@ -3041,7 +3041,7 @@ dependencies = [
  "parking_lot 0.13.0",
  "rustix",
  "signal-hook",
- "thiserror 2.0.28",
+ "thiserror 2.0.30",
  "vde-core",
  "vde-shares",
 ]
@@ -3052,7 +3052,7 @@ version = "0.1.0"
 dependencies = [
  "futures-core",
  "parking_lot 0.13.0",
- "thiserror 2.0.28",
+ "thiserror 2.0.30",
  "zbus",
 ]
 
@@ -3064,7 +3064,7 @@ dependencies = [
  "parking_lot 0.13.0",
  "rustix",
  "seccompiler",
- "thiserror 2.0.28",
+ "thiserror 2.0.30",
  "vde-core",
  "zeroize",
 ]
@@ -3078,7 +3078,7 @@ dependencies = [
  "postcard",
  "rustix",
  "serde",
- "thiserror 2.0.28",
+ "thiserror 2.0.30",
  "toml",
  "vde-apart",
  "vde-core",
@@ -3099,7 +3099,7 @@ version = "0.1.0"
 dependencies = [
  "parking_lot 0.13.0",
  "rustix",
- "thiserror 2.0.28",
+ "thiserror 2.0.30",
  "vde-config",
  "vde-core",
  "vde-kin",
@@ -3124,7 +3124,7 @@ name = "vde-calculator"
 version = "0.1.0"
 dependencies = [
  "jiff",
- "thiserror 2.0.28",
+ "thiserror 2.0.30",
  "vde-core",
  "vde-dates",
  "vde-picture",
@@ -3145,7 +3145,7 @@ dependencies = [
  "parking_lot 0.13.0",
  "rustix",
  "serde",
- "thiserror 2.0.28",
+ "thiserror 2.0.30",
  "toml_edit",
  "vde-core",
  "vde-filming",
@@ -3165,7 +3165,7 @@ name = "vde-cast"
 version = "0.1.0"
 dependencies = [
  "rustix",
- "thiserror 2.0.28",
+ "thiserror 2.0.30",
  "vde-color",
  "vde-core",
  "vde-protocol",
@@ -3181,7 +3181,7 @@ name = "vde-clipboard"
 version = "0.1.0"
 dependencies = [
  "parking_lot 0.13.0",
- "thiserror 2.0.28",
+ "thiserror 2.0.30",
  "vde-core",
  "vde-emoji",
  "vde-picture",
@@ -3196,7 +3196,7 @@ name = "vde-coding"
 version = "0.1.0"
 dependencies = [
  "rustix",
- "thiserror 2.0.28",
+ "thiserror 2.0.30",
  "vde-core",
 ]
 
@@ -3217,7 +3217,7 @@ dependencies = [
  "jiff",
  "parking_lot 0.13.0",
  "rustix",
- "thiserror 2.0.28",
+ "thiserror 2.0.30",
  "tracing",
  "tracing-subscriber",
  "vde-aloud",
@@ -3257,7 +3257,7 @@ version = "0.1.0"
 dependencies = [
  "rustix",
  "serde",
- "thiserror 2.0.28",
+ "thiserror 2.0.30",
  "toml",
  "toml_edit",
  "vde-core",
@@ -3283,7 +3283,7 @@ version = "0.1.0"
 dependencies = [
  "parking_lot 0.13.0",
  "rustix",
- "thiserror 2.0.28",
+ "thiserror 2.0.30",
  "vde-core",
  "vde-password",
  "vde-picture",
@@ -3301,7 +3301,7 @@ name = "vde-core"
 version = "0.1.0"
 dependencies = [
  "serde",
- "thiserror 2.0.28",
+ "thiserror 2.0.30",
  "unicode-width",
  "vde-color",
  "zeroize",
@@ -3322,7 +3322,7 @@ name = "vde-disks"
 version = "0.1.0"
 dependencies = [
  "parking_lot 0.13.0",
- "thiserror 2.0.28",
+ "thiserror 2.0.30",
  "vde-core",
  "vde-drives",
  "vde-picture",
@@ -3340,7 +3340,7 @@ version = "0.1.0"
 dependencies = [
  "parking_lot 0.13.0",
  "rustix",
- "thiserror 2.0.28",
+ "thiserror 2.0.30",
  "tracing",
  "tracing-subscriber",
  "vde-core",
@@ -3355,7 +3355,7 @@ name = "vde-document"
 version = "0.1.0"
 dependencies = [
  "encoding_rs",
- "thiserror 2.0.28",
+ "thiserror 2.0.30",
  "unicode-segmentation",
  "vde-core",
 ]
@@ -3367,7 +3367,7 @@ dependencies = [
  "futures-core",
  "rustix",
  "serde",
- "thiserror 2.0.28",
+ "thiserror 2.0.30",
  "vde-core",
  "vde-packing",
  "zbus",
@@ -3377,7 +3377,7 @@ dependencies = [
 name = "vde-edid"
 version = "0.1.0"
 dependencies = [
- "thiserror 2.0.28",
+ "thiserror 2.0.30",
 ]
 
 [[package]]
@@ -3387,7 +3387,7 @@ dependencies = [
  "jiff",
  "parking_lot 0.13.0",
  "rustix",
- "thiserror 2.0.28",
+ "thiserror 2.0.30",
  "vde-core",
  "vde-dates",
  "vde-picture",
@@ -3402,7 +3402,7 @@ dependencies = [
 name = "vde-emoji"
 version = "0.1.0"
 dependencies = [
- "thiserror 2.0.28",
+ "thiserror 2.0.30",
  "unicode-normalization",
  "vde-config",
  "vde-words",
@@ -3420,7 +3420,7 @@ dependencies = [
  "parking_lot 0.13.0",
  "rustix",
  "sha2",
- "thiserror 2.0.28",
+ "thiserror 2.0.30",
  "unicode-normalization",
  "vde-core",
  "vde-password",
@@ -3436,7 +3436,7 @@ dependencies = [
  "postcard",
  "rustix",
  "serde",
- "thiserror 2.0.28",
+ "thiserror 2.0.30",
  "vde-apart",
  "vde-core",
  "vde-dates",
@@ -3455,7 +3455,7 @@ name = "vde-film"
 version = "0.1.0"
 dependencies = [
  "rustix",
- "thiserror 2.0.28",
+ "thiserror 2.0.30",
  "vde-core",
  "vde-filming",
  "vde-render",
@@ -3469,7 +3469,7 @@ version = "0.1.0"
 dependencies = [
  "opus-pure",
  "parking_lot 0.13.0",
- "thiserror 2.0.28",
+ "thiserror 2.0.30",
  "vde-coding",
  "vde-core",
  "vde-reel",
@@ -3482,7 +3482,7 @@ version = "0.1.0"
 dependencies = [
  "postcard",
  "serde",
- "thiserror 2.0.28",
+ "thiserror 2.0.30",
  "vde-core",
  "zeroize",
 ]
@@ -3494,7 +3494,7 @@ dependencies = [
  "jiff",
  "parking_lot 0.13.0",
  "rustix",
- "thiserror 2.0.28",
+ "thiserror 2.0.30",
  "vde-core",
  "vde-dates",
  "vde-greet",
@@ -3512,7 +3512,7 @@ name = "vde-helper"
 version = "0.1.0"
 dependencies = [
  "rustix",
- "thiserror 2.0.28",
+ "thiserror 2.0.30",
  "vde-core",
  "vde-password",
  "vde-work",
@@ -3524,7 +3524,7 @@ version = "0.1.0"
 dependencies = [
  "evdev",
  "kbvm",
- "thiserror 2.0.28",
+ "thiserror 2.0.30",
  "vde-core",
 ]
 
@@ -3534,7 +3534,7 @@ version = "0.1.0"
 dependencies = [
  "jiff",
  "rustix",
- "thiserror 2.0.28",
+ "thiserror 2.0.30",
  "vde-core",
  "vde-dates",
  "vde-password",
@@ -3561,7 +3561,7 @@ version = "0.1.0"
 dependencies = [
  "drm",
  "rustix",
- "thiserror 2.0.28",
+ "thiserror 2.0.30",
  "vde-core",
 ]
 
@@ -3570,7 +3570,7 @@ name = "vde-launcher"
 version = "0.1.0"
 dependencies = [
  "parking_lot 0.13.0",
- "thiserror 2.0.28",
+ "thiserror 2.0.30",
  "vde-core",
  "vde-picture",
  "vde-programs",
@@ -3586,7 +3586,7 @@ name = "vde-load"
 version = "0.1.0"
 dependencies = [
  "rustix",
- "thiserror 2.0.28",
+ "thiserror 2.0.30",
 ]
 
 [[package]]
@@ -3596,7 +3596,7 @@ dependencies = [
  "jiff",
  "parking_lot 0.13.0",
  "rustix",
- "thiserror 2.0.28",
+ "thiserror 2.0.30",
  "vde-config",
  "vde-core",
  "vde-dates",
@@ -3616,7 +3616,7 @@ name = "vde-nested"
 version = "0.1.0"
 dependencies = [
  "rustix",
- "thiserror 2.0.28",
+ "thiserror 2.0.30",
  "vde-core",
  "vde-input",
  "vde-kms",
@@ -3634,7 +3634,7 @@ dependencies = [
  "postcard",
  "rustix",
  "serde",
- "thiserror 2.0.28",
+ "thiserror 2.0.30",
  "vde-apart",
  "vde-core",
  "vde-kin",
@@ -3668,7 +3668,7 @@ dependencies = [
  "serde",
  "sevenz-rust2",
  "sha1",
- "thiserror 2.0.28",
+ "thiserror 2.0.30",
  "vde-apart",
  "vde-core",
  "zeroize",
@@ -3682,7 +3682,7 @@ dependencies = [
  "jiff",
  "parking_lot 0.13.0",
  "rustix",
- "thiserror 2.0.28",
+ "thiserror 2.0.30",
  "vde-connections",
  "vde-core",
  "vde-dates",
@@ -3702,7 +3702,7 @@ name = "vde-password"
 version = "0.1.0"
 dependencies = [
  "rustix",
- "thiserror 2.0.28",
+ "thiserror 2.0.30",
  "vde-core",
  "zeroize",
 ]
@@ -3718,7 +3718,7 @@ dependencies = [
  "png",
  "resvg",
  "rustix",
- "thiserror 2.0.28",
+ "thiserror 2.0.30",
  "vde-apart",
  "vde-color",
  "vde-core",
@@ -3730,7 +3730,7 @@ dependencies = [
 name = "vde-pointers"
 version = "0.1.0"
 dependencies = [
- "thiserror 2.0.28",
+ "thiserror 2.0.30",
  "vde-core",
  "vde-picture",
  "xcursor",
@@ -3744,7 +3744,7 @@ dependencies = [
  "parking_lot 0.13.0",
  "rustix",
  "smol",
- "thiserror 2.0.28",
+ "thiserror 2.0.30",
  "vde-config",
  "vde-core",
  "vde-programs",
@@ -3765,7 +3765,7 @@ version = "0.1.0"
 dependencies = [
  "jiff",
  "rustix",
- "thiserror 2.0.28",
+ "thiserror 2.0.30",
  "vde-config",
  "vde-core",
  "vde-kin",
@@ -3790,7 +3790,7 @@ dependencies = [
 name = "vde-reel"
 version = "0.1.0"
 dependencies = [
- "thiserror 2.0.28",
+ "thiserror 2.0.30",
 ]
 
 [[package]]
@@ -3799,7 +3799,7 @@ version = "0.1.0"
 dependencies = [
  "parking_lot 0.13.0",
  "rustix",
- "thiserror 2.0.28",
+ "thiserror 2.0.30",
  "unicode-segmentation",
  "vde-coding",
  "vde-color",
@@ -3825,7 +3825,7 @@ dependencies = [
 name = "vde-search"
 version = "0.1.0"
 dependencies = [
- "thiserror 2.0.28",
+ "thiserror 2.0.30",
  "vde-programs",
  "vde-status",
  "vde-sums",
@@ -3841,7 +3841,7 @@ version = "0.1.0"
 dependencies = [
  "futures-core",
  "rustix",
- "thiserror 2.0.28",
+ "thiserror 2.0.30",
  "zbus",
 ]
 
@@ -3854,7 +3854,7 @@ dependencies = [
  "rustix",
  "serde",
  "smol",
- "thiserror 2.0.28",
+ "thiserror 2.0.30",
  "vde-config",
  "vde-core",
  "vde-kin",
@@ -3874,7 +3874,7 @@ version = "0.1.0"
 dependencies = [
  "futures-core",
  "serde",
- "thiserror 2.0.28",
+ "thiserror 2.0.30",
  "vde-core",
  "vde-vault",
  "zbus",
@@ -3885,7 +3885,7 @@ name = "vde-session"
 version = "0.1.0"
 dependencies = [
  "rustix",
- "thiserror 2.0.28",
+ "thiserror 2.0.30",
  "tracing",
  "tracing-subscriber",
  "vde-config",
@@ -3903,7 +3903,7 @@ dependencies = [
  "parking_lot 0.13.0",
  "rustix",
  "serde_json",
- "thiserror 2.0.28",
+ "thiserror 2.0.30",
  "vde-color",
  "vde-config",
  "vde-connections",
@@ -3933,7 +3933,7 @@ dependencies = [
  "rustix",
  "smb2",
  "smol",
- "thiserror 2.0.28",
+ "thiserror 2.0.30",
  "vde-core",
  "vde-secrets-client",
  "vde-vault",
@@ -3949,7 +3949,7 @@ dependencies = [
  "futures-core",
  "jiff",
  "parking_lot 0.13.0",
- "thiserror 2.0.28",
+ "thiserror 2.0.30",
  "vde-core",
  "vde-picture",
  "vde-programs",
@@ -3967,7 +3967,7 @@ version = "0.1.0"
 dependencies = [
  "parking_lot 0.13.0",
  "rustix",
- "thiserror 2.0.28",
+ "thiserror 2.0.30",
  "vde-core",
  "vde-picture",
  "vde-programs",
@@ -3991,7 +3991,7 @@ dependencies = [
  "pulseaudio",
  "rustix",
  "serde",
- "thiserror 2.0.28",
+ "thiserror 2.0.30",
  "vde-config",
  "vde-core",
  "vde-dates",
@@ -4010,7 +4010,7 @@ name = "vde-stream"
 version = "0.1.0"
 dependencies = [
  "rustix",
- "thiserror 2.0.28",
+ "thiserror 2.0.30",
  "vde-core",
 ]
 
@@ -4019,7 +4019,7 @@ name = "vde-sums"
 version = "0.1.0"
 dependencies = [
  "rustix",
- "thiserror 2.0.28",
+ "thiserror 2.0.30",
 ]
 
 [[package]]
@@ -4028,7 +4028,7 @@ version = "0.1.0"
 dependencies = [
  "rustix",
  "signal-hook",
- "thiserror 2.0.28",
+ "thiserror 2.0.30",
  "tracing",
 ]
 
@@ -4049,7 +4049,7 @@ dependencies = [
  "jiff",
  "parking_lot 0.13.0",
  "rustix",
- "thiserror 2.0.28",
+ "thiserror 2.0.30",
  "vde-core",
  "vde-dates",
  "vde-load",
@@ -4092,7 +4092,7 @@ dependencies = [
  "parking_lot 0.13.0",
  "png",
  "rustix",
- "thiserror 2.0.28",
+ "thiserror 2.0.30",
  "vde-aloud",
  "vde-color",
  "vde-config",
@@ -4126,7 +4126,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
- "thiserror 2.0.28",
+ "thiserror 2.0.30",
  "vde-core",
  "zeroize",
 ]
@@ -4139,7 +4139,7 @@ dependencies = [
  "jiff",
  "parking_lot 0.13.0",
  "png",
- "thiserror 2.0.28",
+ "thiserror 2.0.30",
  "vde-core",
  "vde-dates",
  "vde-picture",
@@ -4156,7 +4156,7 @@ version = "0.1.0"
 dependencies = [
  "ash",
  "rustix",
- "thiserror 2.0.28",
+ "thiserror 2.0.30",
  "vde-core",
 ]
 
@@ -4170,7 +4170,7 @@ dependencies = [
  "md-5",
  "serde_json",
  "sha2",
- "thiserror 2.0.28",
+ "thiserror 2.0.30",
  "vde-core",
  "vde-vault",
  "zeroize",
@@ -4197,7 +4197,7 @@ dependencies = [
  "kbvm",
  "parking_lot 0.13.0",
  "rustix",
- "thiserror 2.0.28",
+ "thiserror 2.0.30",
  "vde-color",
  "vde-core",
  "vde-protocol",
@@ -4242,7 +4242,7 @@ name = "vde-words-build"
 version = "0.1.0"
 dependencies = [
  "fluent-syntax",
- "thiserror 2.0.28",
+ "thiserror 2.0.30",
 ]
 
 [[package]]
@@ -4259,7 +4259,7 @@ dependencies = [
  "serde",
  "sha1",
  "sha2",
- "thiserror 2.0.28",
+ "thiserror 2.0.30",
  "unicode-normalization",
  "vde-apart",
  "vde-config",
@@ -4278,7 +4278,7 @@ name = "vde-x11"
 version = "0.1.0"
 dependencies = [
  "rustix",
- "thiserror 2.0.28",
+ "thiserror 2.0.30",
  "tracing",
  "tracing-subscriber",
  "vde-config",
@@ -4333,7 +4333,7 @@ dependencies = [
  "bumpalo",
  "proc-macro2",
  "quote",
- "syn 3.0.14",
+ "syn 3.0.15",
  "wasm-bindgen-shared",
 ]
 
@@ -4564,7 +4564,7 @@ checksum = "083a6e8d274c0502e7dc9b37f9bc26fdaf666efc9002c38815ea50d19a179aac"
 name = "xtask"
 version = "0.1.0"
 dependencies = [
- "thiserror 2.0.28",
+ "thiserror 2.0.30",
  "toml",
  "unicode-normalization",
  "vde-emoji",
@@ -4612,7 +4612,7 @@ checksum = "ec8ebde2db3681e8c9980cc27822030e68752690ddfa9473e739aeb4dbde6d71"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.14",
+ "syn 3.0.15",
  "synstructure",
 ]
 
@@ -4650,7 +4650,7 @@ checksum = "bb4adef236520c0d218d9fa3bb383b48298a1b7e4985adca4c1645abf30065c5"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.14",
+ "syn 3.0.15",
  "zbus_utils",
 ]
 
@@ -4663,7 +4663,7 @@ dependencies = [
  "proc-macro2",
  "quote",
  "serde",
- "syn 3.0.14",
+ "syn 3.0.15",
  "winnow",
 ]
 
@@ -4719,7 +4719,7 @@ checksum = "f75b4683f6c7f45248d4d64056a24298c6281e0993356d7d1b4a1a962ef10d4a"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.14",
+ "syn 3.0.15",
  "synstructure",
 ]
 
