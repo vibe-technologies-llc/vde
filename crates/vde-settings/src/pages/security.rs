@@ -991,7 +991,7 @@ mod tests {
                     chosen: Some(0),
                     ..
                 },
-                undo: Some(_),
+                before: Some(_),
                 ..
             })
         ));
