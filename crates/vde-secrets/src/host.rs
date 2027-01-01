@@ -337,13 +337,9 @@ impl Host {
                 replaces,
             } => {
                 let same = self.looks(|safe| {
-                    safe.ring(&ring)
+                    safe.would_replace(&ring, &item, asker)
                         .ok()
-                        .and_then(|known| known.the_same_as(&item))
-                        .map(|known| Place {
-                            ring: ring.clone(),
-                            item: known.id,
-                        })
+                        .flatten()
                         .filter(|place| safe.may_put(place, &item, asker).is_err())
                 });
                 let same: Vec<Place> = same.into_iter().filter(|_| replaces).collect();
@@ -512,7 +508,6 @@ impl Host {
 
             let was_stopped = asked.is_stopped() || stops.is_stopped();
 
-            drop(turn);
             stops.stop();
 
             let safe = self.safe.lock();
@@ -530,6 +525,8 @@ impl Host {
 
                 return false;
             }
+
+            drop(turn);
         }
     }
 
@@ -595,9 +592,15 @@ impl Host {
         }
 
         let (places, items): (Vec<Place>, Vec<Item>) = open_ones.into_iter().unzip();
+        let takes_over = self.looks(|safe| {
+            places
+                .iter()
+                .all(|place| safe.was_left_by_its_runtime(place, asker))
+        });
+
         let wants = Wants {
             program: asker.program.clone(),
-            doing,
+            doing: if takes_over { Doing::TakesOver } else { doing },
             items,
         };
         let (questions, question) = (Arc::clone(&self.questions), asked.clone());
@@ -619,6 +622,8 @@ impl Host {
 
         let is_kept = self
             .does(move |safe| match leave {
+                Some(_) if takes_over => safe.takes_over(&about, &who),
+
                 Some(Given::Always) if doing == Doing::Reads => {
                     safe.is_always_read_by(&about, &who)
                 }
@@ -712,11 +717,12 @@ impl Host {
 
     pub fn shown_to(&self, asker: &Asker, places: Vec<Place>) -> Vec<OwnedObjectPath> {
         self.looks(|safe| {
-            places
-                .iter()
+            let (open, locked): (Vec<Place>, Vec<Place>) = places
+                .into_iter()
                 .filter(|place| !safe.is_refused(place, asker))
-                .map(paths::of)
-                .collect()
+                .partition(|place| safe.may(place, asker).is_ok());
+
+            open.iter().chain(&locked).map(paths::of).collect()
         })
     }
 

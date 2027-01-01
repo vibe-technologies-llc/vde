@@ -11,7 +11,8 @@ use rustix::{fs::OFlags, process::getuid};
 use crate::{
     begun::script_noted_for,
     runtime::{
-        Runtime, runtime_of, told_to_a_loader, told_to_dotnet, told_to_electron, words_of_a_title,
+        Runtime, drives_in, runtime_of, told_to_a_loader, told_to_dotnet, told_to_electron,
+        told_to_wine, words_of_a_title,
     },
     wrapper::{HandsOn, Word, handed_on_by, words_in},
 };
@@ -37,6 +38,12 @@ pub(crate) enum Told {
     Nothing,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Names {
+    pub own: Option<String>,
+    pub others: Vec<String>,
+}
+
 pub fn of_a_process(process: u32) -> Option<String> {
     let sandbox = told_plainly(Path::new(&format!("/proc/{process}/root/.flatpak-info")))
         .and_then(|about| flatpak_in(&about));
@@ -53,21 +60,60 @@ pub fn of_a_process(process: u32) -> Option<String> {
 }
 
 pub fn lasting_name_of(process: u32) -> Option<String> {
-    let name = of_a_process(process)?;
+    let name = of_a_process(process).filter(|name| is_its_own(process, name))?;
 
-    let is_lasting = if name.starts_with(FLATPAK) {
+    if !name.starts_with(SCRIPT) {
+        return Some(name).filter(|name| runtime_file_of(process).as_ref() != Some(name));
+    }
+
+    if runtime_file_of(process).is_some() && is_of_a_wrapper(&name) {
+        return said_by(process).filter(|said| said.starts_with(SCRIPT));
+    }
+
+    says_it_runs(process, &name).then_some(name)
+}
+
+pub fn names_of(process: u32) -> Names {
+    let (own, borrowed) = match of_a_process(process) {
+        Some(name) if is_its_own(process, &name) => (Some(name), None),
+        name => (None, name),
+    };
+
+    if own.as_ref().is_some_and(|own| own.starts_with(FLATPAK)) {
+        return Names {
+            own,
+            others: Vec::new(),
+        };
+    }
+
+    let mut others = Vec::new();
+
+    for name in [borrowed, said_by(process), runtime_file_of(process)]
+        .into_iter()
+        .flatten()
+    {
+        if own.as_ref() != Some(&name) && !others.contains(&name) {
+            others.push(name);
+        }
+    }
+
+    Names { own, others }
+}
+
+fn is_its_own(process: u32, name: &str) -> bool {
+    if name.starts_with(FLATPAK) {
         told_plainly(Path::new(&format!("/proc/{process}/root/.flatpak-info")))
             .is_some_and(|about| is_told_by_flatpak_too(&about, &runtime_folder()))
     } else {
         sandbox_of(process).is_none()
-            && if name.starts_with(SCRIPT) {
-                says_it_runs(process, &name)
-            } else {
-                runtime_file_of(process).as_ref() != Some(&name)
-            }
-    };
+    }
+}
 
-    is_lasting.then_some(name)
+fn is_of_a_wrapper(noted: &str) -> bool {
+    noted
+        .strip_prefix(SCRIPT)
+        .and_then(|script| head_of(Path::new(script)))
+        .is_some_and(|head| head.starts_with(SHEBANG))
 }
 
 fn runtime_folder() -> PathBuf {
@@ -102,10 +148,13 @@ fn is_named_by_its_words(program: &Path) -> bool {
 }
 
 fn says_it_runs(process: u32, script: &str) -> bool {
-    fs::read_link(format!("/proc/{process}/exe"))
-        .ok()
-        .and_then(|program| script_run_by(&program, process, None))
-        .is_some_and(|said| said == script)
+    said_by(process).is_some_and(|said| said == script)
+}
+
+fn said_by(process: u32) -> Option<String> {
+    let program = fs::read_link(format!("/proc/{process}/exe")).ok()?;
+
+    script_run_by(&program, process, None)
 }
 
 fn script_run_by(program: &Path, process: u32, noted: Option<String>) -> Option<String> {
@@ -121,7 +170,13 @@ fn script_run_by(program: &Path, process: u32, noted: Option<String>) -> Option<
         .flatten();
     let words = title.as_deref().unwrap_or(&words);
 
-    match told_by(program, words, &folder, is_run_as_node)? {
+    let told = if runtime == Some(Runtime::Wine) {
+        told_to_wine(words, &folder, drives_of(process).as_deref())
+    } else {
+        told_by(program, words, &folder, is_run_as_node)?
+    };
+
+    match told {
         Told::Named(said) if said.starts_with(SCRIPT) => noted.or(Some(said)),
         Told::Named(said) => Some(said),
         Told::Nothing if runtime.is_some() => noted.or_else(|| Some(named(program))),
@@ -136,6 +191,20 @@ fn is_told_to_be_node(process: u32) -> bool {
             .split(|byte| *byte == 0)
             .any(|variable| variable.starts_with(RUNS_AS_NODE.as_bytes()))
     })
+}
+
+fn drives_of(process: u32) -> Option<PathBuf> {
+    let environment = fs::read(format!("/proc/{process}/environ")).ok()?;
+    let environment = String::from_utf8_lossy(&environment);
+    let said = |name: &str| {
+        environment
+            .split('\0')
+            .filter_map(|line| line.split_once('='))
+            .find(|(known, value)| *known == name && value.starts_with('/'))
+            .map(|(_, value)| PathBuf::from(value))
+    };
+
+    drives_in(said("WINEPREFIX"), said("HOME"))
 }
 
 pub(crate) fn told_by(
@@ -153,6 +222,7 @@ pub(crate) fn told_by(
         Runtime::Electron => told_to_electron(words, folder),
         Runtime::Dotnet => told_to_dotnet(words, folder),
         Runtime::Loader => told_to_a_loader(words, folder, is_run_as_node),
+        Runtime::Wine => told_to_wine(words, folder, None),
     })
 }
 
@@ -246,7 +316,11 @@ fn of_what_is_begun(words: &[Word], folders: &[PathBuf], followed: u8) -> Option
 
         return of_a_file(&program, &arguments, folders, followed);
     };
-    let is_a_runtime = runtime_of(canonical).is_some();
+    let runtime = runtime_of(canonical);
+    let is_a_runtime = runtime.is_some();
+    let is_all_told = rest
+        .iter()
+        .all(|word| word.is_known || word.is_a_whole_list() || word.hands_the_arguments_on());
     let told: Vec<&str> = [first.text.as_str()]
         .into_iter()
         .chain(
@@ -257,10 +331,28 @@ fn of_what_is_begun(words: &[Word], folders: &[PathBuf], followed: u8) -> Option
         )
         .collect();
 
-    match told_by(canonical, &told.join("\0"), Path::new(""), is_run_as_node)? {
+    let told = told.join("\0");
+    let told = if runtime == Some(Runtime::Wine) {
+        let prefix = environment
+            .iter()
+            .rev()
+            .filter(|word| word.is_known)
+            .find_map(|word| word.text.strip_prefix("WINEPREFIX="))
+            .map(PathBuf::from);
+
+        told_to_wine(
+            &told,
+            Path::new(""),
+            drives_in(prefix, env::home_dir()).as_deref(),
+        )
+    } else {
+        told_by(canonical, &told, Path::new(""), is_run_as_node)?
+    };
+
+    match told {
         Told::Named(name) => Some(name)
             .filter(|name| name.starts_with('/') || name.starts_with(&format!("{SCRIPT}/"))),
-        Told::Nothing if is_a_runtime => Some(named(canonical)),
+        Told::Nothing if is_a_runtime && is_all_told => Some(named(canonical)),
         Told::Code | Told::Nothing => None,
     }
 }
@@ -665,10 +757,10 @@ mod tests {
     use rustix::fs::{CWD, FileType, Mode, mknodat};
 
     use super::{
-        Told, flatpak_in, is_an_interpreter, is_in_our_mounts, is_the_portal,
-        is_told_by_flatpak_too, is_where_the_portal_is_installed, lasting_name_of, mounts_of,
-        named, of_a_command, of_a_process, sandbox_of, says_it_runs, script_run_by, told_in,
-        told_plainly,
+        Names, Told, flatpak_in, is_an_interpreter, is_in_our_mounts, is_of_a_wrapper,
+        is_the_portal, is_told_by_flatpak_too, is_where_the_portal_is_installed, lasting_name_of,
+        mounts_of, named, of_a_command, of_a_process, sandbox_of, says_it_runs, script_run_by,
+        told_in, told_plainly,
     };
 
     fn script_in(interpreter: &str, words: &str, folder: &Path) -> Option<String> {
@@ -1279,12 +1371,20 @@ mod tests {
         let mut child = once_it_runs(child, NAME);
 
         let (borrowed, lasting) = (of_a_process(child.id()), lasting_name_of(child.id()));
+        let names = super::names_of(child.id());
 
         child.kill().unwrap();
         child.wait().unwrap();
 
         assert_eq!(borrowed.as_deref(), Some(NAME));
         assert_eq!(lasting, None);
+        assert_eq!(
+            names,
+            Names {
+                own: None,
+                others: vec![NAME.to_owned()],
+            }
+        );
         assert!(lasting_name_of(std::process::id()).is_some());
     }
 
@@ -1537,5 +1637,116 @@ mod tests {
                 "{command}"
             );
         }
+    }
+
+    #[test]
+    fn what_was_refused_to_a_runtime_is_known_to_the_app_on_it_by_another_name() {
+        let installed = Installed::new("other-names");
+        let electron = installed.path("electron43/electron");
+        let mail = installed.app("apps/mail/app.asar");
+
+        let names = |words: &[&str]| {
+            let mut command = Command::new(&electron);
+
+            command.args(words);
+            while_it_runs(command, &electron, super::names_of)
+        };
+        let of_the_runtime = vec![electron.clone()];
+
+        assert_eq!(
+            names(&[&mail]),
+            Names {
+                own: Some(format!("script:{mail}")),
+                others: of_the_runtime.clone(),
+            }
+        );
+        assert_eq!(
+            names(&["-e", &mail]),
+            Names {
+                own: None,
+                others: of_the_runtime,
+            }
+        );
+        assert_eq!(
+            names(&[]),
+            Names {
+                own: Some(electron.clone()),
+                others: Vec::new(),
+            }
+        );
+        assert_eq!(
+            super::names_of(std::process::id()),
+            Names {
+                own: of_a_process(std::process::id()),
+                others: Vec::new(),
+            }
+        );
+    }
+
+    #[test]
+    fn a_wrapper_that_cannot_be_foreseen_is_not_taken_for_the_bare_runtime() {
+        let installed = Installed::new("unforeseen");
+        let electron = installed.path("electron43/electron");
+        let wrapper = installed.holds(
+            "bin/guessed",
+            &format!("#!/bin/sh\nexec {electron} $FLAGS /usr/lib/h/app.asar \"$@\"\n"),
+        );
+        let name = format!("script:{wrapper}");
+
+        assert_eq!(of_a_command(&wrapper, &[]).as_ref(), Some(&name));
+        assert!(is_of_a_wrapper(&name));
+        assert!(!is_of_a_wrapper(&format!(
+            "script:{}",
+            installed.app("app.asar")
+        )));
+        assert!(!is_of_a_wrapper("script:/no/such/app.asar"));
+    }
+
+    #[test]
+    fn a_running_windows_program_is_named_by_its_place_in_the_folder_of_wine() {
+        let installed = Installed::new("wine");
+
+        installed.holds_a_shell_as("bin/wine64-preloader");
+        installed.app("prefix/drive_c/mail/mail.exe");
+        fs::create_dir_all(installed.path("prefix/dosdevices")).unwrap();
+        symlink("../drive_c", installed.path("prefix/dosdevices/c:")).unwrap();
+
+        let wine = installed.path("bin/wine64-preloader");
+        let run = |words: &[&str]| {
+            let mut command = Command::new(&wine);
+
+            command
+                .args(["-s"])
+                .arg0(words[0])
+                .args(&words[1..])
+                .env("WINEPREFIX", installed.path("prefix"));
+            names_of(command, &wine)
+        };
+
+        assert_eq!(
+            run(&["C:\\mail\\mail.exe"]),
+            both(&format!(
+                "script:{}",
+                installed.path("prefix/drive_c/mail/mail.exe")
+            ))
+        );
+        assert_eq!(run(&["wine", "explorer"]), (None, None));
+        assert_eq!(run(&["wine"]), (Some(wine.clone()), None));
+    }
+
+    #[test]
+    fn a_command_for_wine_is_named_by_the_windows_program_it_begins() {
+        let installed = Installed::new("for-wine");
+
+        installed.holds_a_shell_as("bin/wine");
+
+        let folders = [std::path::PathBuf::from(installed.path("bin"))];
+        let named = |command: &str| of_a_command(command, &folders);
+
+        assert_eq!(
+            named("env WINEPREFIX=/games/one wine C:\\\\a\\\\b.exe").as_deref(),
+            Some("script:/games/one/dosdevices/c:/a/b.exe")
+        );
+        assert_eq!(named("wine start /unix /opt/a.exe"), None);
     }
 }

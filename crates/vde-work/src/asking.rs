@@ -1,11 +1,15 @@
 use std::{
     env,
+    ffi::OsString,
     io::{self, Read, Write},
     process::{Child, ChildStdin, ChildStdout, Command, Stdio},
     sync::Arc,
 };
 
 use parking_lot::Mutex;
+
+pub const TUNABLES: &str = "GLIBC_TUNABLES";
+pub const TUNABLES_BEFORE: &str = "VDE_TUNABLES_BEFORE";
 
 #[derive(Debug, Default)]
 struct Asking {
@@ -64,12 +68,25 @@ pub fn answered_with(
     asked: &Asked,
 ) -> io::Result<Option<Vec<u8>>> {
     let program = env::current_exe()?.with_file_name(program);
+    let mut command = Command::new(program);
 
-    answered(
-        Command::new(program).args(arguments).envs(handed_over),
-        told,
-        asked,
-    )
+    command.args(arguments).envs(handed_over);
+    is_tuned_as_before(&mut command, env::var_os(TUNABLES_BEFORE));
+    answered(&mut command, told, asked)
+}
+
+fn is_tuned_as_before(program: &mut Command, before: Option<OsString>) {
+    let Some(before) = before else {
+        return;
+    };
+
+    program.env_remove(TUNABLES_BEFORE);
+
+    if before.is_empty() {
+        program.env_remove(TUNABLES);
+    } else {
+        program.env(TUNABLES, before);
+    }
 }
 
 fn answered(program: &mut Command, told: &[u8], asked: &Asked) -> io::Result<Option<Vec<u8>>> {
@@ -109,7 +126,26 @@ fn put(mut stdin: ChildStdin, mut stdout: ChildStdout, told: &[u8]) -> io::Resul
 mod tests {
     use std::{process::Command, thread, time::Duration};
 
-    use super::{Asked, answered};
+    use super::{Asked, TUNABLES, answered, is_tuned_as_before};
+
+    #[test]
+    fn a_window_that_asks_is_not_tuned_as_who_has_it_ask_is() {
+        let tuned = |before: Option<&str>| {
+            let mut program = Command::new("window");
+
+            program.env(TUNABLES, "wipes");
+            is_tuned_as_before(&mut program, before.map(Into::into));
+
+            program
+                .get_envs()
+                .find(|(name, _)| *name == TUNABLES)
+                .and_then(|(_, value)| value?.to_str().map(str::to_owned))
+        };
+
+        assert_eq!(tuned(None).as_deref(), Some("wipes"));
+        assert_eq!(tuned(Some("")), None);
+        assert_eq!(tuned(Some("theirs")).as_deref(), Some("theirs"));
+    }
 
     #[test]
     fn a_question_that_was_called_off_before_its_turn_is_never_put() {

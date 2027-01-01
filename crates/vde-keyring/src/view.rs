@@ -11,15 +11,15 @@ use vde_toolkit::{
     Area, Element, Ground, Tone, Typing, Way, Wide,
     widgets::{Icon, Size},
 };
-use vde_vault::PASSING;
+use vde_vault::{Heed, PASSING};
 
 pub use self::asking::dialog;
 use crate::{
     app::{CLIPBOARD_KEEPS, Keyring, Message, Page, SEARCH, Stage, UNDO_LASTS, seconds_left},
     model,
     parts::{
-        View, bold, button, dangerous, faint, fill, gap, icon, line, padded, pictured, plain,
-        running_bar, sign_button, signed_button, stacked,
+        View, bold, button, dangerous, faint, fill, gap, icon, line, needs_heed, padded, pictured,
+        plain, running_bar, sign_button, signed_button, stacked,
     },
     words,
 };
@@ -76,6 +76,14 @@ fn page(app: &Keyring) -> View {
         Element::column(vec![search_field(app), content])
     } else {
         content
+    };
+    let mut above = heeds(app);
+
+    let content = if above.is_empty() {
+        content
+    } else {
+        above.extend([gap(6.0), content]);
+        Element::column(above)
     };
     let around = if is_stacked(app.width) {
         (16.0, 16.0)
@@ -378,6 +386,28 @@ fn strip(key: &str, row: Vec<View>, runs_until: Option<(Instant, Duration)>) -> 
         ..Area::of(key, stacked(all))
     }
     .into()
+}
+
+pub fn heeds(app: &Keyring) -> Vec<View> {
+    let of_the_file = app.listed.heed.map(|heed| {
+        let why = match heed {
+            Heed::AnotherFileWasPutThere => words::another_file_was_put_there(),
+            Heed::FileOfTheDayBeforeWasUsed => words::file_of_the_day_before_was_used(),
+        };
+
+        needs_heed(
+            "of-the-file",
+            why,
+            Some(button(words::dismiss(), Some(Message::TakesTheHeed))),
+        )
+    });
+    let of_another = app
+        .listed
+        .answered_by_another
+        .as_ref()
+        .map(|name| needs_heed("of-another", words::another_app_answers(name), None));
+
+    of_the_file.into_iter().chain(of_another).collect()
 }
 
 fn strips(app: &Keyring) -> Vec<View> {

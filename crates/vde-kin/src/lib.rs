@@ -11,5 +11,9 @@ pub use crate::{
     behind::{Behind, what_is_behind},
     game::was_begun_as_a_game,
     kin::{Keeper, Kin, Known, Process, Session, who_is},
-    naming::{APP_IMAGE, FLATPAK, SCRIPT, is_the_portal, of_a_command, of_a_process, sandbox_of},
+    naming::{
+        APP_IMAGE, FLATPAK, Names, SCRIPT, is_the_portal, names_of, of_a_command, of_a_process,
+        sandbox_of,
+    },
+    runtime::is_of_one_runtime,
 };

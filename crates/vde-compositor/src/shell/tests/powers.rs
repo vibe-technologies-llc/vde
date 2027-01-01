@@ -135,6 +135,33 @@ fn what_nobody_allowed_is_refused_and_told_once() {
 }
 
 #[test]
+fn a_name_that_is_not_its_own_gives_a_program_no_leave_and_keeps_from_it_what_was_refused() {
+    let borrowed = || Visitor {
+        program: None,
+        other_names: vec![BAR.to_owned()],
+        ..Guest::Program.into()
+    };
+    let mut desk = Desk::over(saying(&[
+        (Power::Windows, true),
+        (Power::DesktopKeys, false),
+    ]));
+
+    let mut bar = desk.let_in_as(named(Guest::Program));
+    let mut other = desk.let_in_as(borrowed());
+
+    for program in [&mut bar, &mut other] {
+        let _windows = program.global::<ExtForeignToplevelListV1>();
+
+        desk.talk(program);
+
+        assert!(!sees::<ZwpKeyboardShortcutsInhibitManagerV1>(program));
+    }
+
+    assert!(bar.heard.over.is_empty());
+    assert_eq!(other.heard.over, ["windows"]);
+}
+
+#[test]
 fn a_program_without_leave_copies_and_pastes_only_while_it_is_typed_into() {
     let mut desk = Desk::over(saying(&[]));
 

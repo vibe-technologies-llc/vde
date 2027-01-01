@@ -1,4 +1,7 @@
-use std::path::Path;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 use crate::naming::{SCRIPT, Told, told_by, whole, without_its_version};
 
@@ -9,19 +12,37 @@ pub(crate) enum Runtime {
     Electron,
     Dotnet,
     Loader,
+    Wine,
+}
+
+pub fn is_of_one_runtime(one: &str, other: &str) -> bool {
+    let runtime = |name: &str| {
+        Some(Path::new(name))
+            .filter(|program| program.is_absolute())
+            .and_then(runtime_of)
+    };
+
+    runtime(one).is_some_and(|known| runtime(other) == Some(known))
 }
 
 pub(crate) fn runtime_of(program: &Path) -> Option<Runtime> {
+    const LOADERS: [&str; 4] = ["ld-linux", "ld-musl", "ld.so", "ld64.so"];
+    const WINE_LOADERS: [&str; 2] = ["wine-preloader", "wine64-preloader"];
+
     let program = program.to_string_lossy();
     let program = Path::new(program.strip_suffix(IS_GONE).unwrap_or(&program));
     let name = program.file_name()?.to_str()?;
 
-    let is_a_loader =
-        (name.starts_with("ld-linux") || name.starts_with("ld-musl")) && name.contains(".so");
+    let is_a_loader = LOADERS.iter().any(|loader| name.starts_with(loader)) && name.contains(".so");
+
+    if WINE_LOADERS.contains(&name) {
+        return Some(Runtime::Wine);
+    }
 
     match without_its_version(name) {
         "electron" => (!has_its_app_beside(program.parent()?)).then_some(Runtime::Electron),
         "dotnet" => Some(Runtime::Dotnet),
+        "wine" => Some(Runtime::Wine),
         _ => is_a_loader.then_some(Runtime::Loader),
     }
 }
@@ -46,7 +67,15 @@ pub(crate) fn told_to_electron(words: &str, folder: &Path) -> Told {
     ];
     const APP: &str = "--app=";
     const IS_A_HELPER: &str = "--type=";
+    const IS_A_PAGE: &str = "://";
 
+    let app_at = |word: &str| {
+        if word.contains(IS_A_PAGE) {
+            Told::Nothing
+        } else {
+            script_at(word, folder)
+        }
+    };
     let words = given(words);
 
     if words.clone().any(|word| word.starts_with(IS_A_HELPER)) {
@@ -61,11 +90,11 @@ pub(crate) fn told_to_electron(words: &str, folder: &Path) -> Told {
         }
 
         if let Some(app) = word.strip_prefix(APP) {
-            return script_at(app, folder);
+            return app_at(app);
         }
 
         if !word.starts_with('-') {
-            return script_at(word, folder);
+            return app_at(word);
         }
     }
 
@@ -81,7 +110,7 @@ pub(crate) fn told_to_dotnet(words: &str, folder: &Path) -> Told {
         "--runtimeconfig",
     ];
     const RUNS: &str = "exec";
-    const ASSEMBLY: &str = "dll";
+    const ASSEMBLIES: [&str; 2] = ["dll", "exe"];
 
     let mut words = given(words).peekable();
 
@@ -95,9 +124,7 @@ pub(crate) fn told_to_dotnet(words: &str, folder: &Path) -> Told {
         if TAKE_THE_NEXT.contains(&word) {
             words.next();
         } else if !word.starts_with('-') {
-            let is_an_assembly = Path::new(word)
-                .extension()
-                .is_some_and(|ending| ending.eq_ignore_ascii_case(ASSEMBLY));
+            let is_an_assembly = ASSEMBLIES.iter().any(|ending| ends_in(word, ending));
 
             return if is_an_assembly {
                 script_at(word, folder)
@@ -154,7 +181,7 @@ pub(crate) fn told_to_a_loader(words: &str, folder: &Path, is_run_as_node: bool)
                 return Told::Nothing;
             }
 
-            let program = std::fs::canonicalize(&path).unwrap_or(path);
+            let program = fs::canonicalize(&path).unwrap_or(path);
             let rest: Vec<&str> = [word].into_iter().chain(words).collect();
 
             return told_by(&program, &rest.join("\0"), folder, is_run_as_node)
@@ -163,6 +190,59 @@ pub(crate) fn told_to_a_loader(words: &str, folder: &Path, is_run_as_node: bool)
     }
 
     Told::Nothing
+}
+
+pub(crate) fn told_to_wine(words: &str, folder: &Path, drives: Option<&Path>) -> Told {
+    let given = words
+        .split('\0')
+        .filter(|word| !word.is_empty() && !word.starts_with('-'))
+        .find(|word| runtime_of(Path::new(word)) != Some(Runtime::Wine));
+    let Some(given) = given else {
+        return Told::Nothing;
+    };
+
+    let place = if let Some((drive, rest)) = on_a_drive(given) {
+        drives.map(|drives| {
+            let drive = drives.join(format!("{drive}:"));
+            let top = fs::read_link(&drive).map_or(drive, |leads_to| drives.join(leads_to));
+
+            top.join(rest)
+        })
+    } else {
+        let place = folder.join(given);
+
+        Some(place).filter(|place| ends_in(given, "exe") && place.is_absolute() && place.exists())
+    };
+
+    place.map_or(Told::Code, |place| {
+        Told::Named(format!("{SCRIPT}{}", whole(&place).display()))
+    })
+}
+
+pub(crate) fn drives_in(prefix: Option<PathBuf>, home: Option<PathBuf>) -> Option<PathBuf> {
+    const USUAL: &str = ".wine";
+    const DRIVES: &str = "dosdevices";
+
+    prefix
+        .or_else(|| home.map(|home| home.join(USUAL)))
+        .map(|prefix| prefix.join(DRIVES))
+}
+
+fn on_a_drive(word: &str) -> Option<(char, String)> {
+    let (drive, rest) = word.split_once(':')?;
+    let letter = drive
+        .chars()
+        .next()
+        .filter(|letter| drive.len() == 1 && letter.is_ascii_alphabetic())?;
+    let rest = rest.strip_prefix(['\\', '/'])?;
+
+    Some((letter.to_ascii_lowercase(), rest.replace('\\', "/")))
+}
+
+fn ends_in(word: &str, ending: &str) -> bool {
+    Path::new(word)
+        .extension()
+        .is_some_and(|known| known.eq_ignore_ascii_case(ending))
 }
 
 pub(crate) fn words_of_a_title(words: &str, program: &Path, folder: &Path) -> Option<String> {
@@ -219,9 +299,9 @@ fn script_at(word: &str, folder: &Path) -> Told {
 
 #[cfg(test)]
 mod tests {
-    use std::{env, fs, path::Path, process};
+    use std::{env, fs, os::unix::fs::symlink, path::Path, process};
 
-    use super::{Runtime, runtime_of, words_of_a_title};
+    use super::{Runtime, is_of_one_runtime, runtime_of, told_to_wine, words_of_a_title};
     use crate::naming::{Told, told_by};
 
     const ELECTRON: &str = "/usr/lib/electron43/electron";
@@ -488,5 +568,82 @@ mod tests {
         }
 
         fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_page_gives_electron_no_name_and_a_managed_exe_gives_dotnet_one() {
+        all(
+            ELECTRON,
+            &[
+                (&["https://example.org/x.asar"], "runtime"),
+                (&["--app=https://example.org"], "runtime"),
+            ],
+        );
+        all(DOTNET, &[(&["/opt/h/H.exe"], "script:/opt/h/H.exe")]);
+    }
+
+    #[test]
+    fn a_windows_program_is_named_by_where_it_lies_and_not_by_wine() {
+        let prefix = env::temp_dir().join(format!("vde-kin-drives-{}", process::id()));
+        let drives = prefix.join("dosdevices");
+        let own = env::current_exe().unwrap();
+
+        fs::create_dir_all(&drives).unwrap();
+        symlink("../drive_c", drives.join("c:")).unwrap();
+        symlink("/", drives.join("z:")).unwrap();
+
+        let named = |words: &str| match told_to_wine(words, Path::new("/"), Some(&drives)) {
+            Told::Named(script) => script.strip_prefix("script:").unwrap().to_owned(),
+            Told::Code => "nobody".to_owned(),
+            Told::Nothing => "runtime".to_owned(),
+        };
+        let on_c = prefix.join("drive_c/Program Files/Mail/mail.exe");
+
+        for words in [
+            "C:\\Program Files\\Mail\\mail.exe\0--quiet\0",
+            "/usr/bin/wine\0c:/Program Files/Mail/mail.exe\0",
+            "/usr/lib/wine/x86_64-unix/wine-preloader\0/usr/lib/wine/x86_64-unix/wine\0C:\\Program Files\\Mail\\mail.exe\0",
+        ] {
+            assert_eq!(named(words), on_c.display().to_string(), "{words:?}");
+        }
+
+        assert_eq!(named("Z:\\opt\\a.exe\0"), "/opt/a.exe");
+        assert_eq!(
+            named("D:\\a.exe\0"),
+            drives.join("d:/a.exe").display().to_string()
+        );
+        assert_eq!(named("wine\0notepad\0"), "nobody");
+        assert_eq!(named("wine\0no-such.exe\0"), "nobody");
+        assert_eq!(named(&format!("wine\0{}\0", own.display())), "nobody");
+        assert_eq!(named("wine\0--version\0"), "runtime");
+
+        fs::remove_dir_all(prefix).unwrap();
+    }
+
+    #[test]
+    fn one_runtime_is_known_in_every_version_and_wherever_it_lies() {
+        for (one, other) in [
+            (ELECTRON, "/usr/lib/electron42/electron"),
+            (DOTNET, "/usr/share/dotnet/dotnet"),
+            (LOADER, "/lib/ld-musl-x86_64.so.1"),
+            (LOADER, "/lib64/ld64.so.2"),
+            ("/usr/bin/wine", "/usr/lib/wine/x86_64-unix/wine-preloader"),
+            ("/usr/bin/wine", "/opt/old/bin/wine64-preloader"),
+        ] {
+            assert!(is_of_one_runtime(one, other), "{one} {other}");
+        }
+
+        for (one, other) in [
+            (ELECTRON, DOTNET),
+            (ELECTRON, "script:/usr/lib/electron"),
+            (ELECTRON, "flatpak:org.example.Mail"),
+            (ELECTRON, "appimage:Chat/usr/lib/electron"),
+            (ELECTRON, "electron"),
+            (ELECTRON, "?"),
+            ("/usr/bin/git", "/usr/bin/git"),
+            ("/usr/bin/python3.14", "/usr/bin/python3.14"),
+        ] {
+            assert!(!is_of_one_runtime(one, other), "{one} {other}");
+        }
     }
 }

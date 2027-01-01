@@ -279,16 +279,23 @@ impl Offering {
     }
 
     pub fn knows(&self, mut visitor: Visitor) -> Visitor {
-        if let Some(program) = &visitor.program
-            && !visitor.is_ours
-        {
+        if !visitor.is_ours {
             visitor.kept_from = Power::ALL
                 .into_iter()
-                .filter(|power| self.permitted.powers.said_of(program, *power) == Some(false))
+                .filter(|power| self.is_refused_by_name(&visitor, *power))
                 .collect();
         }
 
         visitor
+    }
+
+    fn is_refused_by_name(&self, visitor: &Visitor, power: Power) -> bool {
+        let said = |name: &String| self.permitted.powers.said_of(name, power);
+
+        match visitor.program.as_ref().and_then(said) {
+            Some(may) => !may,
+            None => visitor.other_names.iter().filter_map(said).any(|may| !may),
+        }
     }
 
     fn lets(&self, client: &ClientId, visitor: &Visitor, interface: &str) -> bool {
@@ -310,11 +317,12 @@ impl Offering {
     fn lacks(&self, client: &ClientId, visitor: &Visitor, interface: &str) -> Option<Power> {
         let power = Power::behind(interface).filter(|_| !visitor.is_ours)?;
         let program = visitor.program.as_deref();
-        let is_allowed = self.permitted.powers.allow(program, power)
-            || program
-                .and_then(|program| self.permitted.powers.said_of(program, power))
-                .is_none()
-                && self.wanting.has_given(client, power);
+        let is_allowed = !self.is_refused_by_name(visitor, power)
+            && (self.permitted.powers.allow(program, power)
+                || program
+                    .and_then(|program| self.permitted.powers.said_of(program, power))
+                    .is_none()
+                    && self.wanting.has_given(client, power));
 
         (!is_allowed).then_some(power)
     }

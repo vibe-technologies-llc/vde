@@ -8,7 +8,8 @@ use vde_core::{Key, KeyEvent, Modifiers, Picture, Pixels, Secret, Size, Stroke};
 use vde_picture::write_a_png;
 use vde_toolkit::{Offscreen, config::Settings, render::Renderer, theme::Appearance};
 use vde_vault::{
-    Bytes, Id, Item, Listed, Outcome, PASSING, Place, Read, Recipe, Ring, Stands, Trouble, USUAL,
+    Bytes, Heed, Id, Item, Listed, Outcome, PASSING, Place, Read, Recipe, Ring, Stands, Trouble,
+    USUAL,
 };
 use vde_wallets::{Desktop, kept_in, keyrings_in};
 use vde_words::Language;
@@ -367,6 +368,14 @@ impl Stage<'_> {
                 Message::Changes(mail()),
                 Message::Typed(Secret::of("not-so-long")),
             ],
+        );
+        self.after(
+            "33-heeds",
+            vec![Message::Answered(Answer::Listed(Listed {
+                heed: Some(Heed::AnotherFileWasPutThere),
+                answered_by_another: Some("GNOME Keyring".to_owned()),
+                ..listed(self.now)
+            }))],
         );
         self.after("12-renaming", vec![Message::Renames(mail())]);
         self.after("13-removed", vec![Message::Removes(vec![place(USUAL, 3)])]);

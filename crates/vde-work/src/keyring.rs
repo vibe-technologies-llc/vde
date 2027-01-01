@@ -32,6 +32,7 @@ pub enum Doing {
     Reads,
     Changes,
     Deletes,
+    TakesOver,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]

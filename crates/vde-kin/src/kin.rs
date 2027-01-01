@@ -13,7 +13,7 @@ use rustix::{
     process::{Pid, PidfdFlags, getpid, getppid, pidfd_open},
 };
 
-use crate::naming::{lasting_name_of, named, runtime_file_of};
+use crate::naming::{FLATPAK, lasting_name_of, named, runtime_file_of};
 
 const FURTHEST: usize = 16;
 
@@ -252,10 +252,15 @@ pub fn who_is(process: u32, held: Option<OwnedFd>) -> Option<Known> {
         Some(pidfd) => Held { pid, pidfd },
         None => Held::of(pid)?,
     };
+    let program = lasting_name_of(process);
+    let is_a_flatpak = program
+        .as_ref()
+        .is_some_and(|name| name.starts_with(FLATPAK));
+
     let known = Known {
         process: Process::of(process)?,
-        program: lasting_name_of(process),
-        runtime: runtime_file_of(process),
+        program,
+        runtime: runtime_file_of(process).filter(|_| !is_a_flatpak),
     };
 
     held.is_alive().then_some(known)

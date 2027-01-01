@@ -19,6 +19,10 @@ pub struct Content {
     pub rules: BTreeMap<String, Rule>,
     pub lately: VecDeque<Read>,
     pub own: BTreeMap<String, Bytes>,
+    pub asks: Option<bool>,
+    pub heed: Option<Heed>,
+    pub saved: u64,
+    pub vault: Bytes,
     next: u64,
 }
 
@@ -31,6 +35,12 @@ pub struct Ring {
     pub changed: u64,
     pub by: String,
     pub items: Vec<Item>,
+}
+
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq, Deserialize, Serialize)]
+pub enum Heed {
+    AnotherFileWasPutThere,
+    FileOfTheDayBeforeWasUsed,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -91,6 +101,10 @@ impl Content {
             rules: BTreeMap::new(),
             lately: VecDeque::new(),
             own: BTreeMap::new(),
+            asks: None,
+            heed: None,
+            saved: 0,
+            vault: Bytes::default(),
             next: 1,
         }
     }
@@ -174,12 +188,7 @@ impl Content {
 
         let id = match known {
             Some(id) => {
-                let known = self.item_mut(id)?;
-
-                known.label = item.label;
-                known.value = item.value;
-                known.content = item.content;
-                known.changed = now;
+                self.renews(id, item, now)?;
                 id
             }
 
@@ -198,6 +207,23 @@ impl Content {
 
         self.ring_mut(ring)?.changed = now;
         Ok(id)
+    }
+
+    pub fn renews(&mut self, id: Id, item: Item, now: u64) -> Result<()> {
+        let known = self.item_mut(id)?;
+
+        known.label = item.label;
+        known.value = item.value;
+        known.content = item.content;
+        known.changed = now;
+
+        for ring in &mut self.rings {
+            if ring.items.iter().any(|item| item.id == id) {
+                ring.changed = now;
+            }
+        }
+
+        Ok(())
     }
 
     pub fn forgets(&mut self, id: Id, now: u64) -> Result<Item> {

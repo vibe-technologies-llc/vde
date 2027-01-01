@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use vde_toolkit::{
-    Area, Element, Ground, Quick, SecretTyping, Tone, Unlock, Wide,
+    Area, Element, Quick, SecretTyping, Tone, Unlock, Wide,
     widgets::{Icon, Size},
 };
 use vde_vault::Trouble;
@@ -9,9 +9,9 @@ use vde_vault::Trouble;
 use crate::{
     app::{Keyring, Message, PASSWORD, Unlocking, name_of},
     parts::{
-        View, button, centred, fill, fixed, gap, icon, padded, pictured, prose, signed_button,
-        small,
+        View, button, centred, fixed, gap, icon, needs_heed, padded, pictured, signed_button, small,
     },
+    view::heeds,
     words,
 };
 
@@ -193,7 +193,7 @@ pub fn nothing_kept(app: &Keyring) -> View {
         )
     }));
 
-    page(vec![
+    let middle = vec![
         own_sign(app, SMALLER_OWN_SIGN),
         gap(4.0),
         title(words::nothing_kept_title()),
@@ -201,7 +201,21 @@ pub fn nothing_kept(app: &Keyring) -> View {
         gap(4.0),
         in_the_middle(ways),
         note(state),
-    ])
+    ];
+    let heeds = heeds(app);
+
+    if heeds.is_empty() {
+        return page(middle);
+    }
+
+    Element::column(
+        heeds
+            .into_iter()
+            .chain([Element::Spread])
+            .chain(middle)
+            .chain([Element::Spread])
+            .collect(),
+    )
 }
 
 pub fn will_not_open(trouble: Trouble) -> View {
@@ -210,20 +224,17 @@ pub fn will_not_open(trouble: Trouble) -> View {
         Trouble::IsOfANewerVersion => words::is_of_a_newer_version(),
         Trouble::IsNotReached => words::file_not_reached(),
     };
-    let heed = Element::row(vec![
-        icon(Icon::Warning, 16.0, Tone::Warning),
-        fill("heed-words", prose(why, Size::Plain, Tone::Warning)),
-        button(words::bring_back_a_copy(), Some(Message::AsksToBringBack)),
-    ]);
-    let strip = Area {
-        ground: Ground::Warning,
-        around: (12.0, 8.0),
-        least: 44.0,
-        ..Area::of("heed", heed)
-    };
+    let strip = needs_heed(
+        "heed",
+        why,
+        Some(button(
+            words::bring_back_a_copy(),
+            Some(Message::AsksToBringBack),
+        )),
+    );
 
     Element::column(vec![
-        padded("heed-around", (0.0, 0.0), 0.0, strip.into()),
+        padded("heed-around", (0.0, 0.0), 0.0, strip),
         Element::Spread,
         Element::row(vec![
             Element::Spread,

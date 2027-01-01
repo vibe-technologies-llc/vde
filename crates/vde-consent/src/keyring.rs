@@ -114,6 +114,13 @@ impl Reading {
         }
     }
 
+    const fn says_yes_with(&self) -> Given {
+        match self.wants.doing {
+            Doing::TakesOver => Given::Always,
+            Doing::Reads | Doing::Changes | Doing::Deletes => Given::Once,
+        }
+    }
+
     fn for_good(&self) -> Option<Button<Answer>> {
         let is_for_reading = self.wants.doing == Doing::Reads;
 
@@ -138,6 +145,18 @@ impl Reading {
                 common::delete(),
             ),
 
+            (Doing::TakesOver, [_]) => (
+                words::take_over_one(owner.called(), asker.called()),
+                words::would_belong_to_the_app(),
+                common::allow(),
+            ),
+
+            (Doing::TakesOver, several) => (
+                words::take_over_several(several.len(), owner.called(), asker.called()),
+                words::would_belong_to_the_app(),
+                common::allow(),
+            ),
+
             (Doing::Reads, [_]) => (
                 words::read_one(owner.called_within_a_sentence(), asker.called()),
                 words::would_see_the_secret(),
@@ -157,7 +176,7 @@ impl Reading {
         let asker = known(&self.wants.program);
 
         let (title, about, grants) = self.worded();
-        let once = Answer::Give(Given::Once);
+        let once = Answer::Give(self.says_yes_with());
 
         let grants = if self.wants.doing == Doing::Deletes {
             Button::deletes(grants, once)
@@ -696,6 +715,7 @@ mod tests {
             (Doing::Reads, "wants to read a password saved by"),
             (Doing::Changes, "wants to change a password saved by"),
             (Doing::Deletes, "wants to delete a password saved by"),
+            (Doing::TakesOver, "wants to use a password saved by"),
         ] {
             let wants = WantsSecrets {
                 program: "/usr/bin/gh".to_owned(),
@@ -705,6 +725,25 @@ mod tests {
             let (asked, ..) = Reading::new(wants, |_| ()).worded();
 
             assert!(asked.contains(said), "{asked}");
+        }
+    }
+
+    #[test]
+    fn what_a_program_takes_over_is_its_own_for_good_and_nothing_else_is() {
+        for (doing, given) in [
+            (Doing::Reads, Given::Once),
+            (Doing::Changes, Given::Once),
+            (Doing::Deletes, Given::Once),
+            (Doing::TakesOver, Given::Always),
+        ] {
+            let wants = WantsSecrets {
+                doing,
+                ..WantsSecrets::default()
+            };
+            let reading = Reading::new(wants, |_| ());
+
+            assert_eq!(reading.says_yes_with(), given);
+            assert_eq!(reading.for_good().is_some(), doing == Doing::Reads);
         }
     }
 

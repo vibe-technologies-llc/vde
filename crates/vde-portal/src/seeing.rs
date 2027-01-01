@@ -240,7 +240,8 @@ impl Sight {
                     } => wants.comes(number, program, &power),
 
                     Seer::Asks { number, process } => {
-                        let program = vde_programs::of_a_process(process)
+                        let program = vde_programs::names_of(process)
+                            .own
                             .unwrap_or_else(|| UNKNOWN.to_owned());
 
                         self.comes(number, program);

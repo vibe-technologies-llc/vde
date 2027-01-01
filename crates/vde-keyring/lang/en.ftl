@@ -200,6 +200,10 @@ bring-back-a-copy-button = Restore backup
 open-and-locks-with-the-screen = The keyring is unlocked. It locks with the screen.
 open-now = The keyring is unlocked.
 
+another-file-was-put-there = The keyring file was replaced by an older or different version. Recently saved passwords may be missing.
+file-of-the-day-before-was-used = The keyring file was damaged or missing, so an automatic backup was restored. Recently saved passwords may be missing.
+another-app-answers = { $name } manages saved passwords instead of this keyring. To use this one, close { $name } and turn off its autostart.
+dismiss = Dismiss
 will-not-open = The keyring could not be opened. Its file is damaged.
 bring-back-a-copy = Restore backup
 nothing-to-show = Nothing to show

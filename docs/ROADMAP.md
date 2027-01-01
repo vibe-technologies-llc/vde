@@ -16,8 +16,6 @@ seen answer sooner goes first.
 
 Look here before an item is begun, and push a line of its own here first, so that nothing is built twice. A line goes as its work lands.
 
-- Finished, on its way to `master`: the keyring (an older file put back is noticed, its memory is kept out of swap, whether it asks lies in the sealed file, programs of Wine told apart), security keys
-  and fingers at the login screen and for polkit, keys looked after in Settings.
 - Begun: the Task Manager laid out anew (`vde-tasks` whole), progress while files are deleted, recording and sharing stopped apart, start menu and panels in screenshots, `vde-pdf` (reading), the color picker, the
   keyboard on the screen and the pointer without a mouse, windows that no longer answer, a desktop that stands when memory for its pictures runs out, and for `vde-terminal` sent files and screen readers.
 - Chosen by the user and built one after another, so please leave how these look: Files, Disks, Disk Usage, Archives, Downloads, Keyring and Settings (begun); the taskbar with every item set up by itself and a new
@@ -26,8 +24,7 @@ Look here before an item is begun, and push a line of its own here first, so tha
   window.
 - Begun on a third computer: the window of `vde-fonts`; the app for Android in `phones/android`; the page of printers in Settings, with its errand in `vde-helper`;
   long fields of one line, and the clock that is drawn twice as the panel changes its width;
-  the icon of a window in the list of Alt+Tab, and a torn-off tab put back in reach; for who hears little: one sound for both ears, balance, a flash, notices that stay. Programs of Wine told apart in the keyring is already finished
-  (`Runtime::Wine` in `vde-kin`, on its way with the keyring above): please leave it.
+  the icon of a window in the list of Alt+Tab, and a torn-off tab put back in reach; for who hears little: one sound for both ears, balance, a flash, notices that stay.
 
 ## 1. What goes wrong today
 
@@ -55,13 +52,6 @@ the settings say so. For one in a sandbox it is a wall.
 - [S] Permissions seen to work with a panel, a dock and an automation tool of others, and which of them are so bound to a program that it is no use without them that they are
   asked for in one go.
 - [S] `vendor/wayland-backend` given up for the published one once that hears each program for a share as well (issue 994 of `wayland-rs`).
-- [S] The keyring: a program that nobody was asked about yet reads the names and attributes of all entries, as `libsecret` loads them before it asks to
-  unlock. One that is refused still learns that an entry is there while all is locked, and from the answer when it keeps one of the same attributes.
-- [S] Programs of Wine are told apart in the keyring: they all run the loader of Wine, so each reads unasked what another kept. `runtime.rs` of `vde-kin` has to name them by the `.exe` they were given, as it does for Electron and `dotnet`.
-- [S] The compositor gives a program in mounts of its own no name of one outside either (`lasting_name_of` in `vde-kin`), for what it was allowed.
-- [S] An older file of the keyring put back is noticed: a counter in what is sealed, the last one seen kept elsewhere, and a word to the person where the file of the day before had to be used.
-- [S] Memory of the keyring is kept out of swap, and what a `plain` session sends is wiped in the buffers of D-Bus.
-- [S] Whether the keyring asks at all is kept in its sealed file and not in the settings, which any program with the home folder can write.
 
 ## 3. A window
 

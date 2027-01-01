@@ -175,6 +175,7 @@ pub enum Message {
     OffersRestTimes,
     LocksAfter(u32),
     AsksBeforeReading(bool),
+    TakesTheHeed,
     AsksForARing,
     NamedTheNewRing(String),
     MakesTheRing,
@@ -261,7 +262,6 @@ pub struct Keyring {
 pub enum SettingsChange {
     LocksWithTheScreen(bool),
     LocksAfter(u32),
-    Asks(bool),
 }
 
 impl SettingsChange {
@@ -269,7 +269,6 @@ impl SettingsChange {
         match self {
             Self::LocksWithTheScreen(locks) => keyring.locks_with_the_screen = locks,
             Self::LocksAfter(minutes) => keyring.locks_after = minutes,
-            Self::Asks(asks) => keyring.asks = asks,
         }
     }
 }
@@ -1387,10 +1386,11 @@ impl Keyring {
 
     pub fn main_menu(&self) -> Vec<Vec<Entry<Message>>> {
         let config::Keyring {
-            asks,
             locks_with_the_screen,
             locks_after,
+            ..
         } = self.settings;
+        let asks = self.listed.asks;
 
         vec![
             vec![keyed(
@@ -1622,7 +1622,15 @@ impl Keyring {
                 self.settings_change(SettingsChange::LocksAfter(minutes));
             }
 
-            Message::AsksBeforeReading(asks) => self.settings_change(SettingsChange::Asks(asks)),
+            Message::AsksBeforeReading(asks) => {
+                self.listed.asks = asks;
+                self.sends(Errand::Tells(vec![Request::AsksBeforeReading(asks)]));
+            }
+
+            Message::TakesTheHeed => {
+                self.listed.heed = None;
+                self.sends(Errand::Tells(vec![Request::HeedIsTaken]));
+            }
 
             Message::AsksForARing => {
                 self.asking = Some(Asks::NewKeyring {

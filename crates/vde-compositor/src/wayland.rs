@@ -11,7 +11,7 @@ use std::{
 use rustix::net::sockopt::socket_peercred;
 use vde_config::Permitted;
 use vde_input::Keys;
-use vde_kin::{Kin, Session, of_a_process};
+use vde_kin::{Kin, Names, Session, names_of};
 use wayland_server::{Display, DisplayHandle};
 
 use crate::{
@@ -108,9 +108,14 @@ fn who_is(session: &mut Session, client: &UnixStream) -> Visitor {
         .flatten()
         .map(|peer| peer.pid);
 
+    let Names { own, others } = stranger
+        .map(|process| names_of(process.as_raw_pid().unsigned_abs()))
+        .unwrap_or_default();
+
     Visitor {
-        program: stranger.and_then(|process| of_a_process(process.as_raw_pid().unsigned_abs())),
+        program: own,
         process: stranger,
+        other_names: others,
         is_ours: kin != Kin::Stranger
             || stranger.is_some_and(|process| session.is_from_home(process)),
         ..Guest::from(kin).into()

@@ -4,11 +4,13 @@ use sha2::Sha256;
 
 use crate::{
     bytes::Bytes,
-    content::Content,
+    content::{Content, Rule},
     error::Result,
     item::{Attributes, Id},
     key::fill,
 };
+
+const NEVER: &str = "may never read";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default)]
@@ -17,6 +19,7 @@ pub struct Index {
     pub rings: Vec<String>,
     pub usual: String,
     pub known: Vec<Known>,
+    never: Vec<Bytes>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -42,12 +45,25 @@ impl Index {
             })
             .collect();
 
+        let never = content
+            .rules
+            .iter()
+            .filter(|(_, rule)| **rule == Rule::Never)
+            .map(|(program, _)| mark(&salt, NEVER, program))
+            .collect();
+
         Ok(Self {
             salt: Bytes::of(&salt),
             rings: content.rings.iter().map(|ring| ring.id.clone()).collect(),
             usual: content.usual.clone(),
             known,
+            never,
         })
+    }
+
+    pub fn is_never_read_by(&self, program: &str) -> bool {
+        self.never
+            .contains(&mark(self.salt.reveal(), NEVER, program))
     }
 
     pub fn with_all(&self, wanted: &Attributes) -> impl Iterator<Item = &Known> {
@@ -60,26 +76,28 @@ impl Index {
 }
 
 fn marks(salt: &[u8], attributes: &Attributes) -> Vec<Bytes> {
-    const LONG: usize = 16;
-
     attributes
         .iter()
-        .map(|(name, value)| {
-            let mut mark = Hmac::<Sha256>::new_from_slice(salt).expect("any length is taken");
-
-            mark.update(&(name.len() as u64).to_le_bytes());
-            mark.update(name.as_bytes());
-            mark.update(value.as_bytes());
-            Bytes::of(&mark.finalize().into_bytes()[..LONG])
-        })
+        .map(|(name, value)| mark(salt, name, value))
         .collect()
+}
+
+fn mark(salt: &[u8], name: &str, value: &str) -> Bytes {
+    const LONG: usize = 16;
+
+    let mut mark = Hmac::<Sha256>::new_from_slice(salt).expect("any length is taken");
+
+    mark.update(&(name.len() as u64).to_le_bytes());
+    mark.update(name.as_bytes());
+    mark.update(value.as_bytes());
+    Bytes::of(&mark.finalize().into_bytes()[..LONG])
 }
 
 #[cfg(test)]
 mod tests {
     use super::Index;
     use crate::{
-        content::{Content, USUAL},
+        content::{Content, Rule, USUAL},
         item::{Attributes, Item},
     };
 
@@ -119,5 +137,21 @@ mod tests {
         let told = serde_json::to_string(&index).unwrap();
 
         assert!(!told.contains("example") && !told.contains("nora"));
+    }
+
+    #[test]
+    fn who_may_never_read_is_known_without_being_opened_and_is_not_named() {
+        let mut content = Content::default();
+
+        content.is_ruled("/usr/bin/gh".to_owned(), Rule::Never);
+        content.is_ruled("/usr/bin/git".to_owned(), Rule::Always);
+
+        let index = Index::of(&content).unwrap();
+        let told = serde_json::to_string(&index).unwrap();
+
+        assert!(index.is_never_read_by("/usr/bin/gh"));
+        assert!(!index.is_never_read_by("/usr/bin/git"));
+        assert!(!Index::default().is_never_read_by("/usr/bin/gh"));
+        assert!(!told.contains("/usr/bin"));
     }
 }

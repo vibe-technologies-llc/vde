@@ -14,7 +14,7 @@ use crate::{
     door::worded,
     error::{Error, Result},
     index::Index,
-    key::{Key, Recipe},
+    key::{Key, Recipe, fill},
 };
 
 const BEGINS: &[u8; 8] = b"VDEVAULT";
@@ -94,6 +94,19 @@ impl Closed {
             path: former,
             source,
         })
+    }
+
+    pub fn puts_the_former_aside(path: &Path, named: &str) -> Result<()> {
+        let former = path.with_added_extension(FORMER);
+
+        match fs::rename(&former, path.with_added_extension(named)) {
+            Err(source) if source.kind() != io::ErrorKind::NotFound => Err(Error::NotWritten {
+                path: former,
+                source,
+            }),
+
+            _ => Ok(()),
+        }
     }
 
     pub fn understood(bytes: &[u8]) -> Result<Self> {
@@ -227,10 +240,16 @@ impl Vault {
         Ok((bytes, head.index))
     }
 
-    pub fn is_kept_at(&self, path: &Path) -> Result<Index> {
+    pub fn is_kept_at(&mut self, path: &Path) -> Result<Index> {
+        if self.content.vault.is_empty() {
+            self.content.vault = named_by_chance()?;
+        }
+
+        self.content.saved += 1;
+
         let (bytes, index) = self.closed()?;
 
-        written(path, &bytes).map_err(|source| Error::NotWritten {
+        written(path, &bytes, keep_the_former).map_err(|source| Error::NotWritten {
             path: path.to_path_buf(),
             source,
         })?;
@@ -242,7 +261,20 @@ fn bound_to(by: By, recipe: &Recipe) -> Result<Vec<u8>> {
     serde_json::to_vec(&(VERSION, by, recipe)).map_err(|source| Error::NotWorded { source })
 }
 
-fn written(path: &Path, bytes: &[u8]) -> io::Result<()> {
+fn named_by_chance() -> Result<Bytes> {
+    const LONG: usize = 16;
+
+    let mut name = [0; LONG];
+
+    fill(&mut name)?;
+    Ok(Bytes::of(&name))
+}
+
+pub(crate) fn written(
+    path: &Path,
+    bytes: &[u8],
+    before_it_is_there: fn(&Path) -> io::Result<()>,
+) -> io::Result<()> {
     const ONLY_THE_OWNER: u32 = 0o600;
     const ONLY_THE_OWNER_ENTERS: u32 = 0o700;
 
@@ -265,7 +297,7 @@ fn written(path: &Path, bytes: &[u8]) -> io::Result<()> {
     file.sync_all()?;
     drop(file);
 
-    keep_the_former(path)?;
+    before_it_is_there(path)?;
     fs::rename(&beside, path)?;
     File::open(folder)?.sync_all()
 }
@@ -340,7 +372,7 @@ mod tests {
         let recipe = Recipe::fresh().unwrap();
         let folder = folder("back");
         let path = folder.join("deeper").join("secrets");
-        let vault = vault(recipe);
+        let mut vault = vault(recipe);
 
         vault.is_kept_at(&path).unwrap();
 
@@ -471,6 +503,56 @@ mod tests {
             Closed::understood(b"something else"),
             Err(Error::NoVault)
         ));
+    }
+
+    #[test]
+    fn each_time_it_is_written_a_vault_counts_on_and_keeps_its_name() {
+        let folder = folder("counts");
+        let path = folder.join("secrets");
+        let recipe = Recipe::fresh().unwrap();
+        let mut vault = vault(recipe);
+
+        vault.is_kept_at(&path).unwrap();
+
+        let name = vault.content.vault.clone();
+
+        vault.is_kept_at(&path).unwrap();
+
+        let content = Closed::read(&path)
+            .unwrap()
+            .opened(By::Login, &key(&recipe, "open"))
+            .unwrap()
+            .content;
+
+        assert!(!name.is_empty());
+        assert_eq!((content.saved, content.vault), (2, name));
+
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_vault_of_an_older_vde_is_read_with_all_it_holds() {
+        let recipe = Recipe::fresh().unwrap();
+        let mut vault = vault(recipe);
+
+        let told = serde_json::to_value(&vault.content).unwrap();
+        let mut older = told.as_object().unwrap().clone();
+
+        for newer in ["asks", "heed", "saved", "vault"] {
+            assert!(older.remove(newer).is_some());
+        }
+
+        let read: crate::content::Content =
+            serde_json::from_value(serde_json::Value::Object(older)).unwrap();
+
+        assert_eq!(read, vault.content);
+        assert_eq!(read.asks, None);
+
+        vault.content = read;
+
+        let closed = Closed::understood(&vault.closed().unwrap().0).unwrap();
+
+        assert!(closed.opened(By::Login, &key(&recipe, "open")).is_ok());
     }
 
     #[test]

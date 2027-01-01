@@ -746,6 +746,24 @@ fn every_leave_a_program_asks_for_is_drawn_to_look_at() {
             ),
         );
         written(
+            "secrets-taken-over",
+            drawn_of(
+                &renderer,
+                &settings,
+                keyring::Reading::new(
+                    WantsSecrets {
+                        program: "Parley".to_owned(),
+                        doing: Doing::TakesOver,
+                        kept: vec![KeptSecret {
+                            label: "Chromium Safe Storage".to_owned(),
+                            by: "/usr/lib/electron43/electron".to_owned(),
+                        }],
+                    },
+                    |_| {},
+                ),
+            ),
+        );
+        written(
             "screen",
             drawn_of(
                 &renderer,

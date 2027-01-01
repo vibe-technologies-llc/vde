@@ -347,7 +347,7 @@ fn what_was_found(app: &Keyring, InTheWallet { many, missing }: InTheWallet) -> 
     if missing > 0 {
         all.push(said(words::would_come_over(missing as u64)));
 
-        if app.settings.asks {
+        if app.listed.asks {
             all.push(said(words::asked_when_a_program_reads_them()));
         }
     }

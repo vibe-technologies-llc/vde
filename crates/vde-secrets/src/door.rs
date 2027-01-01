@@ -158,6 +158,14 @@ pub fn answer(safe: &mut Safe, request: Request, locks_with_the_screen: fn() -> 
             .rules(|content| content.lately.clear())
             .map(|()| Reply::Done),
 
+        Request::AsksBeforeReading(asks) => safe
+            .rules(|content| content.asks = Some(asks))
+            .map(|()| Reply::Done),
+
+        Request::HeedIsTaken => safe
+            .rules(|content| content.heed = None)
+            .map(|()| Reply::Done),
+
         Request::Copies { recipe, key } => safe.copied(recipe, &key).map(Reply::Copied),
 
         Request::BringsBack { copy, key } => safe

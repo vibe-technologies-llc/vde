@@ -16,8 +16,8 @@ use vde_toolkit::{
     widgets::{Icon, Measure},
 };
 use vde_vault::{
-    By, Bytes, Change, Id, Item, Listed, Outcome, PASSING, Place, Read, Recipe, Reply, Request,
-    Ring, RingChange, Rule, Stands, Trouble, USUAL, Vault,
+    By, Bytes, Change, Heed, Id, Item, Listed, Outcome, PASSING, Place, Read, Recipe, Reply,
+    Request, Ring, RingChange, Rule, Stands, Trouble, USUAL, Vault,
 };
 use vde_wallets::{Desktop, Wallet, kept_in};
 
@@ -1213,6 +1213,42 @@ fn a_wallet_is_opened_counted_and_brought_over_only_when_it_is_wished() {
     window.answers(Answer::CameOver(Ok(2)));
 
     assert!(window.app().asking.is_none());
+}
+
+#[test]
+fn whether_it_asks_is_told_to_the_keyring_and_not_to_the_settings() {
+    let mut window = Window::with(listed());
+
+    assert!(window.app().listed.asks);
+
+    window.says(Message::AsksBeforeReading(false));
+
+    assert!(!window.app().listed.asks);
+    assert_eq!(
+        window.errands(),
+        [Errand::Tells(vec![Request::AsksBeforeReading(false)])]
+    );
+}
+
+#[test]
+fn an_older_file_and_another_keyring_are_told_of_above_the_page_until_they_are_settled() {
+    let mut window = Window::with(Listed {
+        heed: Some(Heed::AnotherFileWasPutThere),
+        answered_by_another: Some("GNOME Keyring".to_owned()),
+        ..listed()
+    });
+
+    assert!(window.drawn().contains("replaced by an older"));
+    assert!(window.drawn().contains("GNOME Keyring manages"));
+
+    window.says(Message::TakesTheHeed);
+
+    assert!(!window.drawn().contains("replaced by an older"));
+    assert!(window.drawn().contains("GNOME Keyring manages"));
+    assert_eq!(
+        window.errands(),
+        [Errand::Tells(vec![Request::HeedIsTaken])]
+    );
 }
 
 #[test]

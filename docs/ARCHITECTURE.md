@@ -3207,6 +3207,10 @@ those in a sandbox. No keyring of another desktop is started or asked.
 - **A file that cannot be read is told of before a password is asked for**, with why: damaged, of a newer VDE, or not reached. A backup is brought back over it with its own
   password and that of the login, which locks the new file. The old one is put aside first, and where that fails nothing is written.
 - **A program that moved is said to have by the person.** What it kept, what it may read and how it is treated go to its new place. Where the new one has a rule already, that one stays.
+- **An older file put back is noticed** (`seen.rs` in `vde-vault`). What is sealed has a name of chance and counts each time it is written, and the last count lies in
+  `~/.local/state/vde/keyring-seen`, written only once the file is on the disk. A file of another name or a lower count is used as it is, as it may be all there is, and the person is told
+  by a notice and above the page of `vde-keyring` until they dismiss it. What lay there from the day before may be newer and is put aside. The same is said where the file of the day before had to be used. Who puts back both files together, or the whole
+  home folder, is not noticed, nor who takes the mark away, as then nothing says what came last.
 - **It is written whole beside the old one**, brought to the disk and then put in its place. The file of the day before stays next to it. One that is
   damaged, or of a newer VDE, is never written over. Where it cannot be written, as on a full disk, it locks all the same and is written once it is open again.
 - **A new password means a new key of chance**, so who knew the former password and has an old file reads nothing that is kept afterwards. A file that
@@ -3226,21 +3230,27 @@ those in a sandbox. No keyring of another desktop is started or asked.
   saves the very same again changes nothing and is not asked about. `SetSecret` and the attributes have no question of their own in the interface, so they wait for it, as a new name of a keyring does.
 - **A no lasts until the program ends**, however often it connects and even where the keyring locks meanwhile. The program is told by its process and when that began, and where that is not
   known by its connection. "Once" lasts for the connection, or until the keyring locks. "Not now" to opening the keyring lets a program ask once more at once, then makes it wait 1, 5 and 30 minutes, counted by program with unknown programs as one; while it waits, its prompt ends at once as dismissed without opening a window. Opening the keyring by any way forgets the wait, and VDE's own programs never wait.
-- **When another program already answers for `org.freedesktop.secrets`**, `vde-secrets` waits in the queue and shows one notice per session naming that program (or without a name where it cannot be told) and saying that VDE's keyring takes over once it is closed. The notice waits for `org.freedesktop.Notifications` on the bus without holding up start or answers, and is taken back once `NameAcquired` arrives. The portal's name alone in other hands stays a line in the log.
+- **When another program already answers for `org.freedesktop.secrets`**, `vde-secrets` waits in the queue and shows one notice per session naming that program (or without a name where it cannot be told) and saying that VDE's keyring takes over once it is closed. The notice waits for `org.freedesktop.Notifications` on the bus without holding up start or answers, and is taken back once `NameAcquired` arrives. `vde-keyring` says who it is for as long as it lasts. The portal's name alone in other hands stays a line in the log.
 - **A runtime that runs the apps of others is told apart by what it was given** (`runtime.rs` in `vde-kin`), or every app on it would read what
   another kept. A file called `electron`, with or without a version, that has no `resources/app.asar` or `resources/app` beside it is named
   `script:<path of the app>` after the first word that is no option, or `--app=`; with its app beside it, it is a program of its own. With
   `ELECTRON_RUN_AS_NODE` it is `node`. Chromium writes its words over as one title, switches first, so the title is read back, and the app is the first word
-  in it that is a file or folder there is. `dotnet` is named by the `.dll` it runs, and `ld-linux` and `ld-musl` by the program they were given,
+  in it that is a file or folder there is. `dotnet` is named by the `.dll` or `.exe` it runs, and `ld-linux` and `ld-musl` by the program they were given,
   which is then named as if it ran itself. What loads code in (`-r`, `-e`, `-i`, `-p` and their long forms for Electron, `--additional-deps`,
   `--additionalprobingpath` and `--depsfile` for `dotnet`, `--preload` and `--audit` for the loader) leaves it nobody. Where nothing is named, as in
   Electron's helper processes or `dotnet run`, the name is the runtime's own file, which nothing of the keyring goes by.
-  `of_a_command` gives the same name for the same command, through wrappers too, handing on the words a wrapper was given and passing
-  over a list of options it put together itself, as the launcher of Arch does with `"${flags[@]}"`.
+  A page that Electron is given is no app. `of_a_command` gives the same name for the same command, through wrappers too, handing on the words a wrapper was given and passing
+  over a list of options it put together itself, as the launcher of Arch does with `"${flags[@]}"`. A wrapper whose words cannot be foreseen is named as the script it is,
+  and the keyring then goes by what the runtime itself says it runs.
+- **Programs of Wine are named by their `.exe`** in the same way, as `script:` and its place outside of Wine: `C:\…` is looked up in the `dosdevices` of its `WINEPREFIX`, or of `~/.wine`. What is no
+  file that can be found so, as `wine notepad`, is nobody, and Wine itself goes by its own file.
 - **What was kept under a runtime's own name goes over one entry at a time.** The app is another program than the runtime, so it is asked about like
-  anyone, and "Always allow" makes the entry its own where the file that kept it is the very one it runs on. The runtime keeps no leave by it, and
-  neither "once" nor a no moves anything. Rules for the runtime as a whole stay written and count for no app on it. Powers given or refused to
-  `electron` are asked anew for each app.
+  anyone. Where all it asks for was kept by a runtime of the same kind, whatever its version or folder, the one question is whether these become its own (`Doing::TakesOver`), with no
+  "once"; where other entries are among them, "Always allow" makes its own what the very file it runs on kept. The runtime keeps no leave by it, and a no moves nothing. No Flatpak
+  and nobody who cannot be told is asked about so. Rules for the runtime as a whole stay written and count for no app on it. Powers given to
+  `electron` are asked anew for each app, and what was refused to it holds for each until the app has an answer of its own (`names_of`).
+- **Whether it asks at all lies in the sealed file** and is changed only through VDE's own door, as any program with the home folder can write the settings. What the settings said before is
+  taken over as an existing keyring opens for the first time, or once they can be read, and their line goes once the keyring is written. A new keyring always asks.
 - **A program that cannot be told is nobody** (`?`, such as `python -c`, or one that closed itself to inspection). It is asked about each time it comes,
   even for what one like it kept, and nothing is offered to it or kept for it for good. Only the connection that kept an entry reads it back unasked.
   So is one in mounts of its own that is no Flatpak, as there any file can have any name, and one that says it is a Flatpak where Flatpak itself keeps nothing of it under that number in the runtime directory.
@@ -3250,7 +3260,10 @@ those in a sandbox. No keyring of another desktop is started or asked.
 - **This holds back the curious and not the wicked.** A program is known by the file the kernel says it runs from, or by its sandbox. Outside a sandbox,
   one that runs as the person can start another's program and borrow its name. Only a sandbox is a wall.
 - **Names of entries are not called out.** A change is told to the programs that may read the entry, and the others hear no more than its number. Who was not asked about yet
-  finds an entry by attributes it knows, but reads no name or attribute of it; they are told once it is allowed. A program that was refused finds nothing and sees no entry listed. A question that came to nothing ends with an empty result
+  finds an entry by attributes it knows, but reads no name or attribute of it; they are told once it is allowed. That it finds the entry has to stay: `libsecret`, Chromium and Python's
+  `SecretStorage` search first, unlock what they found and read it then, and where nothing is found Chromium makes a new key and can no longer read what the old one sealed. None of them needs a
+  name or an attribute before. A program that was refused finds nothing and sees no entry listed, also while all is locked: whom the person set to never stands as a keyed mark in front of what is
+  sealed. Where it keeps an entry with the attributes of one it was refused, it gets one of its own beside it and no answer that tells of the other. A question that came to nothing ends with an empty result
   of the kind that was waited for, as `libsecret` waits for ever on any other.
 - **No program fills the keyring**: an entry takes at most 1 MiB, all of them 10,000 and 16 MiB, one program makes at most 20 of the 200 keyrings, and of
   the sessions and questions of one program the oldest go once there are too many.
@@ -3271,6 +3284,10 @@ those in a sandbox. No keyring of another desktop is started or asked.
   follows one goes on until a key that is known. The files in `tests/keyrings` were written by GNOME's own daemon.
 - What is told to last for the session is held in memory alone. Every secret is wiped when it is let go of, and other programs cannot look into
   `vde-secrets`.
+- **Its memory is never swapped out** (`memory.rs`). `mlockall` cannot do it: a person may lock 8 MiB, threads alone reserve more than that, and each later allocation beyond it would fail. So it
+  has systemd put it into a scope of its own with `MemorySwapMax=0`, which needs no right. It then begins itself anew, so that no page from before is left, with the allocator of glibc told to write over
+  all that is freed. That wipes the buffers of D-Bus too, which hold what a `plain` session sends and nobody else could reach. `vde-consent` is begun without that. Without systemd or
+  glibc it says so in the log or goes without, hibernation writes all memory to the disk as it does everywhere, and what the bus itself held is not ours to wipe.
 
 ## What `ssh`, `git` and `sudo` ask
 
@@ -3657,6 +3674,8 @@ control-windows = false
   scope bears in its name. So a script that gives itself another title keeps its name. What was noted counts only for a program in the mounts of who asks, and never for one
   whose words hold code. A runtime that runs the apps of others is no name for any of them (below). The name the keyring keeps by (`lasting_name_of`) is stricter: what was noted and what the script says must be the same, or it has none. One begun elsewhere, as from a terminal, is named by its own words, as the
   kernel keeps nothing else of it. A command given to an interpreter in words has no name and cannot be allowed.
+  A program in mounts of its own that is no Flatpak has no name either, as any file there can be called anything. What was refused to the name it shows holds for it all the same, as does what
+  was refused to the runtime it shares with others.
 - *What it was refused by name it never sees*: the global is hidden from it for as long as it is connected, so that it does
   without, as it would on a desktop that has none. What nobody decided yet is shown, answered with nothing, and told
   to `vde-portal` over `vde_captures_v1`, once.

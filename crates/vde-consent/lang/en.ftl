@@ -63,6 +63,14 @@ read-several =
 
 change-one = { $program } wants to change a password saved by { $owner }
 delete-one = { $program } wants to delete a password saved by { $owner }
+take-over-one = { $program } wants to use a password saved by { $owner }
+take-over-several =
+    { $count ->
+        [one] { $program } wants to use { $count } password saved by { $owner }
+       *[other] { $program } wants to use { $count } passwords saved by { $owner }
+    }
+
+would-belong-to-the-app = Apps built on the same runtime used to share their saved passwords. If you allow this, only this app can use it without asking.
 would-see-the-secret = The app will see the password itself.
 would-replace-the-secret = The saved password or its details will be changed.
 would-delete-the-secret = The saved password will be permanently deleted.

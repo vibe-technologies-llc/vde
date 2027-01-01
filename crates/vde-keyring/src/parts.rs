@@ -98,6 +98,24 @@ pub fn line() -> View {
     })
 }
 
+pub fn needs_heed(key: &str, why: impl Into<String>, settles: Option<View>) -> View {
+    let told = [
+        icon(Icon::Warning, 16.0, Tone::Warning),
+        fill(
+            format!("{key}-words"),
+            prose(why, Size::Plain, Tone::Warning),
+        ),
+    ];
+
+    Area {
+        ground: Ground::Warning,
+        around: (12.0, 8.0),
+        least: 44.0,
+        ..Area::of(key, Element::row(told.into_iter().chain(settles).collect()))
+    }
+    .into()
+}
+
 pub fn stacked(all: Vec<View>) -> View {
     Element::stacked(all)
 }

@@ -6,10 +6,11 @@ use std::{
 };
 
 use smol::channel::{Receiver, Sender, bounded, unbounded};
-use vde_kin::Process;
+use vde_kin::{Process, SCRIPT, is_of_one_runtime};
 use vde_vault::{
-    Attributes, By, Bytes, Closed, Content, Error as VaultError, Id, Index, Item, Key, Listed, May,
-    Outcome, PASSING, Place, Recipe, Ring, Rule, Stands, Trouble, UNKNOWN_PROGRAM, Vault,
+    Attributes, By, Bytes, Closed, Content, Error as VaultError, Heed, Id, Index, Item, Key,
+    Listed, May, Outcome, PASSING, Place, Recipe, Ring, Rule, Seen, Stands, Trouble,
+    UNKNOWN_PROGRAM, Vault,
 };
 use vde_work::Doing;
 
@@ -32,6 +33,7 @@ pub enum News {
     RingWent(String),
     Opened,
     Closed,
+    Heed(Heed),
     Else,
 }
 
@@ -105,6 +107,7 @@ struct Refusals {
 
 pub struct Safe {
     path: PathBuf,
+    seen_at: Option<PathBuf>,
     state: State,
     index: Index,
     fresh: Recipe,
@@ -118,8 +121,11 @@ pub struct Safe {
     is_unsaved: bool,
     has_a_new_password: bool,
     openings: u64,
+    is_of_the_day_before: bool,
+    asks_while_closed: bool,
     used: Instant,
-    pub asks: bool,
+    asks_by_the_settings: Option<bool>,
+    answered_by_another: Option<String>,
     pub rests_for: Option<Duration>,
 }
 
@@ -134,6 +140,13 @@ impl From<VaultError> for Refusal {
 
 impl Safe {
     pub fn at(path: PathBuf) -> Result<Self, VaultError> {
+        let mut is_of_the_day_before = false;
+
+        let mut of_the_day_before = |former| {
+            is_of_the_day_before = true;
+            State::Closed(former)
+        };
+
         let state = match Closed::read(&path) {
             Ok(closed) => State::Closed(closed),
             Err(error) if !path.exists() => Closed::former(&path).map_or_else(
@@ -142,7 +155,7 @@ impl Safe {
 
                     State::New
                 },
-                State::Closed,
+                &mut of_the_day_before,
             ),
 
             Err(error) => {
@@ -157,7 +170,7 @@ impl Safe {
                             eprintln!("vde-secrets: {error}");
                         }
 
-                        State::Closed(former)
+                        of_the_day_before(former)
                     }),
 
                     VaultError::Newer { .. } => State::Unreadable(Trouble::IsOfANewerVersion),
@@ -172,6 +185,7 @@ impl Safe {
 
         Ok(Self {
             path,
+            seen_at: None,
             state,
             index,
             fresh: Recipe::fresh()?,
@@ -185,10 +199,20 @@ impl Safe {
             is_unsaved: false,
             has_a_new_password: false,
             openings: 0,
+            is_of_the_day_before,
+            asks_while_closed: true,
             used: Instant::now(),
-            asks: true,
+            asks_by_the_settings: None,
+            answered_by_another: None,
             rests_for: None,
         })
+    }
+
+    pub fn that_marks_what_it_saw_at(self, path: PathBuf) -> Self {
+        Self {
+            seen_at: Some(path),
+            ..self
+        }
     }
 
     pub fn stands(&self) -> Stands {
@@ -288,6 +312,7 @@ impl Safe {
                         eprintln!("vde-secrets: {error}");
                     }
 
+                    self.is_of_the_day_before = true;
                     former
                 }
 
@@ -303,6 +328,8 @@ impl Safe {
                 ring.made = now();
             }
         }
+
+        let heed = self.takes_over_what_was_there(is_new);
 
         self.used = Instant::now();
 
@@ -320,7 +347,102 @@ impl Safe {
         self.openings += 1;
         self.wakes_who_waits();
         self.tells(News::Opened);
+
+        if let Some(heed) = heed {
+            self.tells(News::Heed(heed));
+        }
+
         saved.map(|()| Opened::Open)
+    }
+
+    fn takes_over_what_was_there(&mut self, is_new: bool) -> Option<Heed> {
+        let seen = self.seen_last();
+        let is_of_the_day_before = std::mem::take(&mut self.is_of_the_day_before);
+        let asks = if is_new {
+            Some(true)
+        } else {
+            self.asks_by_the_settings
+        };
+
+        let State::Open(Vault { content, .. }) = &mut self.state else {
+            return None;
+        };
+
+        if content.asks.is_none() && asks.is_some() {
+            content.asks = asks;
+            self.is_unsaved = true;
+        }
+
+        let is_another = !is_new
+            && seen
+                .as_ref()
+                .is_some_and(|seen| seen.is_of_another_or_later_than(content));
+        let heed = if is_of_the_day_before {
+            Heed::FileOfTheDayBeforeWasUsed
+        } else if is_another {
+            Heed::AnotherFileWasPutThere
+        } else {
+            return None;
+        };
+
+        content.saved = content.saved.max(seen.map_or(0, |seen| seen.saved()));
+        content.heed = Some(heed);
+        self.is_unsaved = true;
+
+        if heed == Heed::AnotherFileWasPutThere
+            && let Err(error) =
+                Closed::puts_the_former_aside(&self.path, &format!("before-{}", now()))
+        {
+            eprintln!("vde-secrets: {error}");
+        }
+
+        Some(heed)
+    }
+
+    fn seen_last(&self) -> Option<Seen> {
+        Seen::read(self.seen_at.as_ref()?)
+            .inspect_err(|error| {
+                eprintln!("vde-secrets: it is not known which file was used last: {error}");
+            })
+            .ok()
+            .flatten()
+    }
+
+    fn marks_what_it_saw(&self) {
+        if let (Some(at), State::Open(vault)) = (&self.seen_at, &self.state)
+            && let Err(error) = Seen::of(&vault.content).is_kept_at(at)
+        {
+            eprintln!("vde-secrets: an older file put back would not be noticed: {error}");
+        }
+    }
+
+    pub fn is_told_by_the_settings(&mut self, asks: bool) -> Result<(), Refusal> {
+        self.asks_by_the_settings = Some(asks);
+
+        if let State::Open(Vault { content, .. }) = &mut self.state
+            && content.asks.is_none()
+        {
+            content.asks = Some(asks);
+            self.is_unsaved = true;
+            self.saves()?;
+            self.tells(News::Else);
+        }
+
+        Ok(())
+    }
+
+    pub fn asks(&self) -> bool {
+        match &self.state {
+            State::Open(vault) => vault.content.asks.unwrap_or(true),
+            State::New | State::Closed(_) | State::Unreadable(_) => self.asks_while_closed,
+        }
+    }
+
+    pub fn has_taken_over_whether_it_asks(&self) -> bool {
+        match &self.state {
+            State::Open(vault) => vault.content.asks.is_some() && !self.is_unsaved,
+            State::New | State::Closed(_) | State::Unreadable(_) => false,
+        }
     }
 
     pub fn begins_anew(&mut self) -> Result<Opened, Refusal> {
@@ -334,6 +456,7 @@ impl Safe {
 
         self.allowed_once.clear();
         self.refusals.clear();
+        self.is_of_the_day_before = false;
         self.state = State::New;
         self.opens(recipe, &key, true)
     }
@@ -346,6 +469,7 @@ impl Safe {
         };
         let (bytes, index) = vault.closed()?;
 
+        self.asks_while_closed = self.asks();
         self.state = State::Closed(Closed::understood(&bytes)?);
         self.index = index;
         self.allowed_once.clear();
@@ -464,32 +588,39 @@ impl Safe {
     }
 
     pub fn may_do(&self, place: &Place, doing: Doing, asker: &Asker) -> Result<(), Refusal> {
-        let item = self.item(place)?;
-
         if self.rule_of(&asker.program) == Rule::Never {
             return Err(Refusal::Never);
         }
 
-        let content = self.content_with(&place.ring)?;
-        let may = match doing {
-            Doing::Reads => content.may(&asker.program, item),
-            Doing::Changes | Doing::Deletes => content.may_change(&asker.program, item),
-        };
-
         let sought = (place.clone(), doing);
-        let is_allowed_once = self
-            .allowed_once
-            .get(&asker.name)
-            .is_some_and(|allowed| allowed.contains(&sought));
         let is_refused = self
             .refusals
             .get(&refused(asker))
             .is_some_and(|refusals| refusals.entries.contains(&sought));
 
+        let item = match self.item(place) {
+            Err(Refusal::Closed) if is_refused => return Err(Refusal::Never),
+            found => found?,
+        };
+        let content = self.content_with(&place.ring)?;
+
+        let may = match doing {
+            Doing::Reads => content.may(&asker.program, item),
+
+            Doing::Changes | Doing::Deletes | Doing::TakesOver => {
+                content.may_change(&asker.program, item)
+            }
+        };
+
+        let is_allowed_once = self
+            .allowed_once
+            .get(&asker.name)
+            .is_some_and(|allowed| allowed.contains(&sought));
+
         match may {
             May::Never => Err(Refusal::Never),
             May::Read => Ok(()),
-            May::Ask if !self.asks || is_allowed_once => Ok(()),
+            May::Ask if !self.asks() || is_allowed_once => Ok(()),
             May::Ask if is_refused => Err(Refusal::Never),
             May::Ask => Err(Refusal::MustAsk),
         }
@@ -546,8 +677,75 @@ impl Safe {
                 .get(program)
                 .copied()
                 .unwrap_or_default(),
+
+            _ if self.index.is_never_read_by(program) => Rule::Never,
             _ => Rule::Ask,
         }
+    }
+
+    pub fn would_replace(
+        &self,
+        ring: &str,
+        item: &Item,
+        asker: &Asker,
+    ) -> Result<Option<Place>, Refusal> {
+        let mut to_be_asked_about = None;
+
+        for known in &self.ring(ring)?.items {
+            if known.attributes != item.attributes {
+                continue;
+            }
+
+            let place = placed(ring, known.id);
+
+            match self.may_put(&place, item, asker) {
+                Ok(()) => return Ok(Some(place)),
+                Err(Refusal::Never) if known.by != asker.program => {}
+
+                Err(_) => {
+                    to_be_asked_about.get_or_insert(place);
+                }
+            }
+        }
+
+        Ok(to_be_asked_about)
+    }
+
+    pub fn was_left_by_its_runtime(&self, place: &Place, asker: &Asker) -> bool {
+        let Some(runtime) = asker
+            .runtime
+            .as_deref()
+            .filter(|_| asker.program != UNKNOWN_PROGRAM)
+        else {
+            return false;
+        };
+
+        self.item(place).is_ok_and(|item| {
+            let is_its_file_as_a_script =
+                item.by.strip_prefix(SCRIPT) == Some(asker.program.as_str());
+
+            is_its_file_as_a_script
+                || item.by != asker.program && is_of_one_runtime(&item.by, runtime)
+        })
+    }
+
+    pub fn takes_over(&mut self, places: &[Place], asker: &Asker) -> Result<(), Refusal> {
+        for place in places {
+            let item = self.content_mut(&place.ring)?.item_mut(place.item)?;
+
+            item.readers.remove(&item.by);
+            item.readers.remove(&asker.program);
+            item.by.clone_from(&asker.program);
+            self.is_unsaved |= place.ring != PASSING;
+        }
+
+        self.saves()?;
+
+        for place in places {
+            self.tells(News::Changed(place.clone()));
+        }
+
+        Ok(())
     }
 
     pub fn keeps(
@@ -559,21 +757,33 @@ impl Safe {
     ) -> Result<Place, Refusal> {
         is_short_enough(&item)?;
 
-        let replaced = self
-            .ring(ring)?
-            .the_same_as(&item)
-            .filter(|_| replaces)
-            .cloned();
-        let known = replaced.as_ref().map(|known| placed(ring, known.id));
+        self.ring(ring)?;
 
-        if let Some(known) = &known {
-            self.may_put(known, &item, asker)?;
-        }
+        let known = if replaces {
+            self.would_replace(ring, &item, asker)?
+        } else {
+            None
+        };
+        let replaced = match &known {
+            Some(known) => {
+                self.may_put(known, &item, asker)?;
+                Some(self.item(known)?.clone())
+            }
+
+            None => None,
+        };
 
         self.has_room_for(ring, &item, replaced.as_ref())?;
 
-        let id = self.content_mut(ring)?.keeps(ring, item, replaces, now())?;
-        let place = placed(ring, id);
+        let content = self.content_mut(ring)?;
+        let place = match &known {
+            Some(known) => {
+                content.renews(known.item, item, now())?;
+                known.clone()
+            }
+
+            None => placed(ring, content.keeps(ring, item, false, now())?),
+        };
 
         self.has_changed(ring)?;
 
@@ -697,7 +907,7 @@ impl Safe {
             return Err(Refusal::Never);
         }
 
-        if !self.asks || rule == Rule::Always && asker.program != UNKNOWN_PROGRAM {
+        if !self.asks() || rule == Rule::Always && asker.program != UNKNOWN_PROGRAM {
             return Ok(());
         }
 
@@ -873,6 +1083,9 @@ impl Safe {
             rules: content.rules.clone(),
             lately: content.lately.iter().cloned().collect(),
             own: content.own.keys().cloned().collect(),
+            asks: self.asks(),
+            heed: content.heed,
+            answered_by_another: self.answered_by_another.clone(),
         })
     }
 
@@ -896,6 +1109,8 @@ impl Safe {
 
         let copy = opened_copy(copy, key)?;
         let mut vault = Vault::new(By::Login, recipe, login)?;
+
+        vault.content.asks = Some(copy.content.asks.unwrap_or(true));
 
         for ring in &mut vault.content.rings {
             ring.made = now();
@@ -968,11 +1183,12 @@ impl Safe {
     }
 
     pub fn saves(&mut self) -> Result<(), Refusal> {
-        if let State::Open(vault) = &self.state
+        if let State::Open(vault) = &mut self.state
             && self.is_unsaved
         {
             self.index = vault.is_kept_at(&self.path)?;
             self.is_unsaved = false;
+            self.marks_what_it_saw();
 
             if self.has_a_new_password {
                 match Closed::forgets_the_former(&self.path) {
@@ -983,6 +1199,13 @@ impl Safe {
         }
 
         Ok(())
+    }
+
+    pub fn is_answered_by_another(&mut self, called: Option<String>) {
+        if self.answered_by_another != called {
+            self.answered_by_another = called;
+            self.tells(News::Else);
+        }
     }
 
     pub fn tells(&mut self, news: News) {
@@ -1126,13 +1349,18 @@ pub fn now() -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use std::{env, fs, path::PathBuf, process, time::UNIX_EPOCH};
+    use std::{
+        env, fs,
+        path::{Path, PathBuf},
+        process,
+        time::UNIX_EPOCH,
+    };
 
     use vde_core::Secret;
     use vde_kin::Process;
     use vde_vault::{
-        Attributes, Bytes, Closed, Item, Key, Outcome, PASSING, Place, Recipe, Rule, Trouble,
-        UNKNOWN_PROGRAM, USUAL,
+        Attributes, Bytes, Closed, Heed, Item, Key, Outcome, PASSING, Place, Recipe, Rule, Seen,
+        Trouble, UNKNOWN_PROGRAM, USUAL,
     };
     use vde_work::Doing;
 
@@ -1311,7 +1539,7 @@ mod tests {
         );
 
         safe.rules(|content| content.rules.clear()).unwrap();
-        safe.asks = false;
+        safe.rules(|content| content.asks = Some(false)).unwrap();
 
         assert!(safe.reads(&place, &asker("third")).is_ok());
 
@@ -2019,6 +2247,508 @@ mod tests {
 
         assert!(safe.may(&place, &new).is_ok());
         assert!(matches!(safe.may(&place, &old), Err(Refusal::MustAsk)));
+
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    fn remembers(path: &Path) -> Safe {
+        Safe::at(path.to_path_buf())
+            .unwrap()
+            .that_marks_what_it_saw_at(path.with_file_name("seen"))
+    }
+
+    fn heed_of(safe: &Safe) -> Option<Heed> {
+        safe.listed().unwrap().heed
+    }
+
+    fn holds(path: &Path) -> Vec<String> {
+        let mut safe = Safe::at(path.to_path_buf()).unwrap();
+
+        opens(&mut safe, "open", true).unwrap();
+
+        safe.ring(USUAL)
+            .unwrap()
+            .items
+            .iter()
+            .map(|item| item.label.clone())
+            .collect()
+    }
+
+    #[test]
+    fn an_older_file_that_was_put_back_is_noticed_once_and_loses_nothing() {
+        let path = at("older");
+        let older = path.with_file_name("older");
+        let git = asker("git");
+        let mut safe = remembers(&path);
+
+        opens(&mut safe, "open", true).unwrap();
+        safe.keeps(USUAL, item("ada", "git"), true, &git).unwrap();
+        fs::copy(&path, &older).unwrap();
+        safe.keeps(USUAL, item("ben", "git"), true, &git).unwrap();
+
+        let mut again = remembers(&path);
+
+        let news = again.listens();
+
+        opens(&mut again, "open", true).unwrap();
+
+        assert_eq!(heed_of(&again), None);
+        assert_eq!(news.try_recv(), Ok(News::Opened));
+        assert!(news.try_recv().is_err());
+
+        for _ in 0..2 {
+            let former = path.with_added_extension("before");
+            let newer = fs::read(&path).unwrap();
+
+            fs::write(&former, &newer).unwrap();
+            fs::copy(&older, &path).unwrap();
+
+            let mut put_back = remembers(&path);
+
+            let news = put_back.listens();
+
+            opens(&mut put_back, "open", true).unwrap();
+
+            let is_kept_aside =
+                fs::read_dir(path.parent().unwrap())
+                    .unwrap()
+                    .flatten()
+                    .any(|file| {
+                        file.file_name().to_string_lossy().contains("before-")
+                            && fs::read(file.path()).unwrap() == newer
+                    });
+
+            assert!(is_kept_aside);
+            assert_eq!(heed_of(&put_back), Some(Heed::AnotherFileWasPutThere));
+            assert_eq!(news.try_recv(), Ok(News::Opened));
+            assert_eq!(
+                news.try_recv(),
+                Ok(News::Heed(Heed::AnotherFileWasPutThere))
+            );
+            assert_eq!(put_back.with_all(&wanted("ada")).len(), 1);
+
+            let mut once_more = remembers(&path);
+
+            let news = once_more.listens();
+
+            opens(&mut once_more, "open", true).unwrap();
+
+            assert_eq!(heed_of(&once_more), Some(Heed::AnotherFileWasPutThere));
+            assert_eq!(news.try_recv(), Ok(News::Opened));
+            assert!(news.try_recv().is_err());
+
+            once_more.rules(|content| content.heed = None).unwrap();
+
+            assert_eq!(heed_of(&once_more), None);
+        }
+
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_keyring_that_is_begun_anew_is_no_older_file() {
+        let path = at("anew-unnoticed");
+        let mut safe = remembers(&path);
+
+        opens(&mut safe, "old", true).unwrap();
+        safe.closes().unwrap();
+
+        let mut safe = remembers(&path);
+
+        opens(&mut safe, "new", true).unwrap();
+
+        assert_eq!(safe.begins_anew().unwrap(), Opened::Open);
+        assert_eq!(heed_of(&safe), None);
+
+        let mut again = remembers(&path);
+
+        opens(&mut again, "new", true).unwrap();
+
+        assert_eq!(heed_of(&again), None);
+
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn the_person_is_told_where_the_file_of_the_day_before_had_to_be_used() {
+        type Breaks = fn(&Path);
+
+        let damages_the_front: Breaks = |path| fs::write(path, "zeroes").unwrap();
+        let damages_the_end: Breaks = |path| {
+            let mut bytes = fs::read(path).unwrap();
+
+            *bytes.last_mut().unwrap() ^= 1;
+            fs::write(path, bytes).unwrap();
+        };
+        let takes_it_away: Breaks = |path| fs::remove_file(path).unwrap();
+
+        for breaks in [damages_the_front, damages_the_end, takes_it_away] {
+            let path = at("day-before");
+            let git = asker("git");
+            let mut safe = remembers(&path);
+
+            opens(&mut safe, "open", true).unwrap();
+            safe.keeps(USUAL, item("ada", "git"), true, &git).unwrap();
+            fs::copy(&path, path.with_added_extension("before")).unwrap();
+            safe.keeps(USUAL, item("ben", "git"), true, &git).unwrap();
+            breaks(&path);
+
+            let mut safe = remembers(&path);
+
+            opens(&mut safe, "open", true).unwrap();
+
+            assert_eq!(heed_of(&safe), Some(Heed::FileOfTheDayBeforeWasUsed));
+            assert_eq!(safe.with_all(&wanted("ada")).len(), 1);
+
+            fs::remove_dir_all(path.parent().unwrap()).unwrap();
+        }
+    }
+
+    #[test]
+    fn wherever_writing_was_cut_off_the_keyring_opens_with_all_that_was_written() {
+        let path = at("cut-off");
+        let [new, before, seen] = [
+            path.with_added_extension("new"),
+            path.with_added_extension("before"),
+            path.with_file_name("seen"),
+        ];
+        let git = asker("git");
+        let mut safe = remembers(&path);
+
+        opens(&mut safe, "open", true).unwrap();
+        safe.keeps(USUAL, item("ada", "git"), true, &git).unwrap();
+
+        let (old_file, old_mark) = (fs::read(&path).unwrap(), fs::read(&seen).unwrap());
+
+        safe.keeps(USUAL, item("ben", "git"), true, &git).unwrap();
+        drop(safe);
+
+        let (new_file, new_mark) = (fs::read(&path).unwrap(), fs::read(&seen).unwrap());
+        let half = new_file[..new_file.len() / 2].to_vec();
+
+        let steps = [
+            (Some(&old_file), Some(&half), true, &old_mark, 1, None),
+            (Some(&old_file), Some(&new_file), true, &old_mark, 1, None),
+            (Some(&old_file), Some(&new_file), false, &old_mark, 1, None),
+            (Some(&new_file), None, true, &old_mark, 2, None),
+            (Some(&new_file), None, true, &new_mark, 2, None),
+            (
+                None,
+                Some(&new_file),
+                true,
+                &old_mark,
+                1,
+                Some(Heed::FileOfTheDayBeforeWasUsed),
+            ),
+        ];
+
+        for (at, (file, beside, has_a_former, mark, many, heed)) in steps.into_iter().enumerate() {
+            for (place, bytes) in [
+                (&path, file),
+                (&new, beside),
+                (&before, has_a_former.then_some(&old_file)),
+                (&seen, Some(mark)),
+            ] {
+                let _ = fs::remove_file(place);
+
+                if let Some(bytes) = bytes {
+                    fs::write(place, bytes).unwrap();
+                }
+            }
+
+            let mut safe = remembers(&path);
+
+            opens(&mut safe, "open", true).unwrap();
+
+            assert_eq!(heed_of(&safe), heed, "step {at}");
+
+            safe.keeps(USUAL, item("cleo", "git"), true, &git).unwrap();
+
+            assert_eq!(holds(&path).len(), many + 1, "step {at}");
+        }
+
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn whether_it_asks_goes_over_from_the_settings_once_and_is_then_read_from_the_keyring_alone() {
+        for asked in [true, false] {
+            let path = at("asks-taken-over");
+            let git = asker("git");
+            let mut safe = Safe::at(path.clone()).unwrap();
+
+            opens(&mut safe, "open", true).unwrap();
+
+            let place = safe.keeps(USUAL, item("ada", "git"), true, &git).unwrap();
+
+            safe.rules(|content| content.asks = None).unwrap();
+
+            let mut safe = Safe::at(path.clone()).unwrap();
+
+            safe.is_told_by_the_settings(asked).unwrap();
+
+            assert!(!safe.has_taken_over_whether_it_asks());
+
+            opens(&mut safe, "open", true).unwrap();
+
+            assert!(safe.has_taken_over_whether_it_asks());
+            assert_eq!(safe.asks(), asked);
+
+            let mut again = Safe::at(path.clone()).unwrap();
+
+            again.is_told_by_the_settings(!asked).unwrap();
+            opens(&mut again, "open", true).unwrap();
+
+            assert_eq!(again.asks(), asked);
+            assert_eq!(again.may(&place, &asker("other")).is_ok(), !asked);
+
+            again.closes().unwrap();
+
+            assert_eq!(again.asks(), asked);
+
+            fs::remove_dir_all(path.parent().unwrap()).unwrap();
+        }
+    }
+
+    #[test]
+    fn settings_that_are_read_only_later_still_say_whether_it_asks() {
+        let path = at("asks-later");
+        let mut safe = Safe::at(path.clone()).unwrap();
+
+        opens(&mut safe, "open", true).unwrap();
+        safe.rules(|content| content.asks = None).unwrap();
+
+        let mut safe = Safe::at(path.clone()).unwrap();
+
+        opens(&mut safe, "open", true).unwrap();
+
+        assert!(safe.asks());
+        assert!(!safe.has_taken_over_whether_it_asks());
+
+        safe.is_told_by_the_settings(false).unwrap();
+
+        assert!(!safe.asks());
+        assert!(safe.has_taken_over_whether_it_asks());
+
+        safe.is_told_by_the_settings(true).unwrap();
+
+        assert!(!safe.asks());
+
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_new_keyring_asks_whatever_the_settings_say() {
+        let path = at("asks-anew");
+        let mut safe = Safe::at(path.clone()).unwrap();
+
+        safe.is_told_by_the_settings(false).unwrap();
+        opens(&mut safe, "open", true).unwrap();
+
+        assert!(safe.asks());
+
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn who_was_refused_learns_nothing_while_all_is_locked_nor_as_it_keeps_the_same() {
+        let path = at("refused-locked");
+        let mut safe = Safe::at(path.clone()).unwrap();
+        let (git, never, denied) = (asker("git"), asker("never"), asker("denied"));
+
+        opens(&mut safe, "open", true).unwrap();
+
+        let place = safe.keeps(USUAL, item("ada", "git"), true, &git).unwrap();
+        let places = [place.clone()];
+
+        safe.rules(|content| content.is_ruled(never.program.clone(), Rule::Never))
+            .unwrap();
+        safe.was_answered(&places, Doing::Reads, &denied, false);
+        safe.was_answered(&places, Doing::Changes, &denied, false);
+        safe.closes().unwrap();
+
+        for refused in [&never, &denied] {
+            assert!(safe.is_refused(&place, refused));
+        }
+
+        assert!(!safe.is_refused(&place, &git));
+        assert!(!safe.is_refused(&place, &asker("nobody asked about")));
+        assert!(Safe::at(path.clone()).unwrap().is_refused(&place, &never));
+
+        opens(&mut safe, "open", true).unwrap();
+
+        for refused in [&denied, &never] {
+            let theirs = Item {
+                value: Bytes::of(b"theirs"),
+                ..item("ada", &refused.program)
+            };
+            let kept = safe.keeps(USUAL, theirs, true, refused).unwrap();
+
+            assert_ne!(kept, place);
+        }
+
+        let theirs = Item {
+            value: Bytes::of(b"newer"),
+            ..item("ada", &denied.program)
+        };
+
+        safe.keeps(USUAL, theirs, true, &denied).unwrap();
+
+        assert_eq!(safe.with_all(&wanted("ada")).len(), 3);
+        assert_eq!(safe.reads(&place, &git).unwrap().0.reveal(), b"hunter2");
+        assert_eq!(
+            safe.would_replace(USUAL, &item("ada", "git"), &git)
+                .unwrap(),
+            Some(place)
+        );
+
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn what_was_kept_under_the_name_of_a_runtime_belongs_to_the_program_that_took_it_over() {
+        const OLDER: &str = "/usr/lib/electron42/electron";
+
+        let path = at("taken-over");
+        let mut safe = Safe::at(path.clone()).unwrap();
+        let on = |runtime: &str, program: &str| Asker {
+            runtime: Some(runtime.to_owned()),
+            ..asker(program)
+        };
+        let chat = on(
+            "/usr/lib/electron43/electron",
+            "script:/usr/lib/chat/app.asar",
+        );
+        let notes = on("/usr/lib/electron43/electron", "script:/usr/lib/notes");
+        let server = on("/usr/share/dotnet/dotnet", "script:/usr/lib/s/s.dll");
+
+        opens(&mut safe, "open", true).unwrap();
+
+        let old = safe
+            .keeps(USUAL, item("ada", OLDER), true, &asker(OLDER))
+            .unwrap();
+        let of_git = safe
+            .keeps(USUAL, item("ben", "git"), true, &asker("git"))
+            .unwrap();
+
+        assert!(safe.was_left_by_its_runtime(&old, &chat));
+        assert!(!safe.was_left_by_its_runtime(&of_git, &chat));
+        assert!(!safe.was_left_by_its_runtime(&old, &server));
+        assert!(!safe.was_left_by_its_runtime(&old, &asker("git")));
+        assert!(!safe.was_left_by_its_runtime(&old, &on(OLDER, UNKNOWN_PROGRAM)));
+        assert!(matches!(safe.may(&old, &chat), Err(Refusal::MustAsk)));
+
+        safe.takes_over(std::slice::from_ref(&old), &chat).unwrap();
+
+        let mut again = Safe::at(path.clone()).unwrap();
+
+        opens(&mut again, "open", true).unwrap();
+
+        for doing in [Doing::Reads, Doing::Changes, Doing::Deletes] {
+            assert!(again.may_do(&old, doing, &chat).is_ok());
+            assert!(matches!(
+                again.may_do(&old, doing, &notes),
+                Err(Refusal::MustAsk)
+            ));
+        }
+
+        assert!(!again.was_left_by_its_runtime(&old, &notes));
+        assert!(matches!(
+            again.may(&old, &asker(OLDER)),
+            Err(Refusal::MustAsk)
+        ));
+
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn what_was_kept_by_either_way_of_naming_is_taken_over_by_its_own_program_alone() {
+        const LOADER: &str = "/usr/lib/ld-linux-x86-64.so.2";
+        const TOOL: &str = "/opt/tool/bin/tool";
+        const MAIL_ON_WINE: &str = "script:/home/ada/.wine/drive_c/mail.exe";
+
+        let path = at("either-way");
+        let mut safe = Safe::at(path.clone()).unwrap();
+        let on = |runtime: &str, program: &str| Asker {
+            runtime: Some(runtime.to_owned()),
+            ..asker(program)
+        };
+        let tool = on(LOADER, TOOL);
+        let mail = on("/usr/bin/wine", MAIL_ON_WINE);
+
+        opens(&mut safe, "open", true).unwrap();
+
+        let mut kept_by = |name: &str| {
+            safe.keeps(USUAL, item(name, name), false, &asker(name))
+                .unwrap()
+        };
+
+        let by_the_loader = kept_by(LOADER);
+        let as_a_script = kept_by(&format!("script:{TOOL}"));
+        let by_wine = kept_by("/usr/lib/wine/x86_64-unix/wine-preloader");
+
+        for (place, theirs) in [
+            (&by_the_loader, &tool),
+            (&as_a_script, &tool),
+            (&by_wine, &mail),
+        ] {
+            assert!(safe.was_left_by_its_runtime(place, theirs));
+            assert!(matches!(safe.may(place, theirs), Err(Refusal::MustAsk)));
+        }
+
+        for other in [
+            &on(LOADER, "/opt/other"),
+            &on(ELECTRON, MAIL),
+            &mail,
+            &asker("flatpak:org.example.Mail"),
+            &asker(UNKNOWN_PROGRAM),
+            &on(LOADER, UNKNOWN_PROGRAM),
+        ] {
+            assert!(!safe.was_left_by_its_runtime(&as_a_script, other));
+            assert!(matches!(
+                safe.may(&as_a_script, other),
+                Err(Refusal::MustAsk)
+            ));
+        }
+
+        safe.takes_over(&[by_the_loader.clone(), as_a_script.clone()], &tool)
+            .unwrap();
+        safe.takes_over(std::slice::from_ref(&by_wine), &mail)
+            .unwrap();
+
+        for (place, theirs, other) in [
+            (&by_the_loader, &tool, &mail),
+            (&as_a_script, &tool, &mail),
+            (&by_wine, &mail, &tool),
+        ] {
+            assert!(safe.may_do(place, Doing::Changes, theirs).is_ok());
+            assert!(!safe.was_left_by_its_runtime(place, theirs));
+            assert!(!safe.was_left_by_its_runtime(place, other));
+            assert!(matches!(safe.may(place, other), Err(Refusal::MustAsk)));
+        }
+
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_mark_that_cannot_be_read_or_written_keeps_nobody_from_the_keyring() {
+        let path = at("no-mark");
+        let seen = path.with_file_name("seen");
+        let git = asker("git");
+
+        fs::create_dir(&seen).unwrap();
+
+        let mut safe = remembers(&path);
+
+        opens(&mut safe, "open", true).unwrap();
+        safe.keeps(USUAL, item("ada", "git"), true, &git).unwrap();
+
+        assert_eq!(heed_of(&safe), None);
+
+        fs::remove_dir(&seen).unwrap();
+        safe.keeps(USUAL, item("ben", "git"), true, &git).unwrap();
+
+        assert!(Seen::read(&seen).unwrap().is_some());
 
         fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }

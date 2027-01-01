@@ -118,11 +118,12 @@ fn entry_of<'a>(entries: &'a [Entry], program: &str) -> Option<&'a Entry> {
     } else if NOBODY.contains(&program) {
         None
     } else {
-        vde_programs::behind(entries, Path::new(program))
+        vde_programs::kept_by(entries, program).0
     }
 }
 
 pub fn name_of(program: &str) -> String {
+    let (_, name) = vde_programs::kept_by(&[], program);
     let bare = if NOBODY.contains(&program) {
         ""
     } else if let Some(id) = program.strip_prefix(FLATPAK) {
@@ -130,7 +131,7 @@ pub fn name_of(program: &str) -> String {
     } else if let Some(within) = program.strip_prefix(APP_IMAGE) {
         within.split_once('/').map_or(within, |(name, _)| name)
     } else {
-        program.rsplit('/').next().unwrap_or(program)
+        name.as_deref().unwrap_or(program)
     };
     let mut letters = bare.chars();
 
@@ -202,6 +203,7 @@ mod tests {
             ("/usr/bin/git", "Git"),
             ("flatpak:org.gnome.Geary", "Geary"),
             ("appimage:Cursor/usr/bin/cursor", "Cursor"),
+            ("script:/usr/lib/heroic/app.asar", "Heroic"),
             ("", "Unknown app"),
             ("?", "Unknown app"),
             ("next to us", "Unknown app"),

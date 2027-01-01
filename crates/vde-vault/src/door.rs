@@ -17,7 +17,7 @@ use zeroize::Zeroizing;
 
 use crate::{
     bytes::Bytes,
-    content::{Read as WasRead, Ring, Rule},
+    content::{Heed, Read as WasRead, Ring, Rule},
     error::{Error, Result},
     item::Id,
     key::{Key, Recipe},
@@ -64,6 +64,8 @@ pub enum Request {
         program: String,
     },
     ForgetsWhatWasRead,
+    AsksBeforeReading(bool),
+    HeedIsTaken,
     Copies {
         recipe: Recipe,
         key: Key,
@@ -133,17 +135,36 @@ pub enum Trouble {
     IsNotReached,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(default)]
 pub struct Listed {
     pub rings: Vec<Ring>,
     pub usual: String,
     pub rules: BTreeMap<String, Rule>,
     pub lately: Vec<WasRead>,
     pub own: Vec<String>,
+    pub asks: bool,
+    pub heed: Option<Heed>,
+    pub answered_by_another: Option<String>,
 }
 
 #[derive(Debug)]
 pub struct Line(UnixStream);
+
+impl Default for Listed {
+    fn default() -> Self {
+        Self {
+            rings: Vec::new(),
+            usual: String::new(),
+            rules: BTreeMap::new(),
+            lately: Vec::new(),
+            own: Vec::new(),
+            asks: true,
+            heed: None,
+            answered_by_another: None,
+        }
+    }
+}
 
 impl Line {
     const LONGEST: usize = 64 * 1024 * 1024;

@@ -1,5 +1,6 @@
 use std::{collections::HashMap, sync::Arc};
 
+use parking_lot::Mutex;
 use smol::channel::Receiver;
 use vde_vault::{Attributes, Item as Kept, Place, Sealing};
 use vde_work::{Asked, Doing};
@@ -11,6 +12,7 @@ use zbus::{
     message::Header,
     object_server::SignalEmitter,
 };
+use zeroize::Zeroizing;
 
 use crate::{
     askers,
@@ -19,7 +21,8 @@ use crate::{
     notice,
     paths::{self, ALIASES, COLLECTIONS, PROMPTS, SERVICE, SESSIONS},
     portal::{self, Portal},
-    safe::{Asker, Deed, News, Refusal},
+    safe::{Asker, Deed, News, Refusal, Safe},
+    telling,
 };
 
 const NAME: &str = "org.freedesktop.secrets";
@@ -318,7 +321,7 @@ impl Collection {
                 .cloned()
                 .or_else(|| said(&properties, ITEM, "Type"))
                 .unwrap_or_default(),
-            value: received(&self.0, session.as_str(), &begins, &sent, &asker)?,
+            value: received(&self.0, session.as_str(), &begins, sent, &asker)?,
             by: asker.program.clone(),
             attributes,
             content,
@@ -501,7 +504,7 @@ impl Item {
         let asker = asker(&self.0, &header, bus).await;
         let (session, begins, sent, content) = secret;
 
-        let value = received(&self.0, session.as_str(), &begins, &sent, &asker)?;
+        let value = received(&self.0, session.as_str(), &begins, sent, &asker)?;
 
         let asked = Asked::default();
         let is_let = self.0.is_let_do(&asker, &place, Doing::Changes, &asked);
@@ -927,6 +930,11 @@ async fn tells(host: &Host, bus: &Connection, news: News) -> zbus::Result<()> {
             Ok(())
         }
 
+        News::Heed(heed) => {
+            telling::in_the_background(bus, telling::of_the_file(heed));
+            Ok(())
+        }
+
         News::Else => Ok(()),
     }
 }
@@ -1000,11 +1008,13 @@ fn received(
     host: &Host,
     session: &str,
     begins: &[u8],
-    sent: &[u8],
+    sent: Vec<u8>,
     asker: &Asker,
 ) -> Result<vde_vault::Bytes> {
+    let sent = Zeroizing::new(sent);
+
     host.line_of(session, asker)?
-        .receives(begins, sent)
+        .receives(begins, &sent)
         .ok_or_else(|| {
             Refused::ZBus(zbus::Error::FDO(Box::new(fdo::Error::InvalidArgs(
                 "the secret is not sealed for this session".to_owned(),
@@ -1072,7 +1082,7 @@ pub async fn offered(
     Ok(bus)
 }
 
-pub async fn takes_its_names(bus: &Connection) {
+pub async fn takes_its_names(bus: &Connection, safe: &Arc<Mutex<Safe>>) {
     for name in [NAME, portal::NAME] {
         let taken = bus
             .request_name_with_flags(name, RequestNameFlags::REPLACE_EXISTING)
@@ -1084,6 +1094,7 @@ pub async fn takes_its_names(bus: &Connection) {
 
                 if name == NAME {
                     notice::of_another(bus.clone(), NAME);
+                    telling::of_who_answers_for(name, bus, Arc::clone(safe));
                 }
             }
 
@@ -1575,7 +1586,7 @@ mod tests {
                     .await
                     .unwrap();
 
-                takes_its_names(&service).await;
+                takes_its_names(&service, &safe).await;
                 service
             });
 
@@ -2156,6 +2167,36 @@ mod tests {
                     .any(|message| says(message, "Savings") && says(message, "ada@example.org"))
             );
         });
+    }
+
+    #[test]
+    #[ignore = "needs dbus-daemon"]
+    fn who_answers_in_place_of_the_keyring_is_known_until_it_leaves() {
+        let bus = Bus::new("secrets-another");
+        let another = bus.joined();
+
+        block_on(another.request_name_with_flags(NAME, RequestNameFlags::DO_NOT_QUEUE)).unwrap();
+
+        let (_service, safe) = bus.served();
+
+        opened(&safe);
+
+        let who = || safe.lock().listed().unwrap().answered_by_another;
+        let until = |is_done: &dyn Fn() -> bool| {
+            for _ in 0..500 {
+                if is_done() {
+                    return;
+                }
+
+                std::thread::sleep(Duration::from_millis(10));
+            }
+
+            panic!("it took too long");
+        };
+
+        until(&|| who().is_some());
+        block_on(another.release_name(NAME)).unwrap();
+        until(&|| who().is_none());
     }
 
     #[test]
