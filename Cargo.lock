@@ -3691,6 +3691,7 @@ version = "0.1.0"
 dependencies = [
  "futures-core",
  "lewton",
+ "opus-pure",
  "parking_lot 0.13.0",
  "postcard",
  "rustix",

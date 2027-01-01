@@ -359,6 +359,50 @@ fn what_is_remembered_is_given_to_nobody_but_the_tool_that_reads_it_itself() {
 }
 
 #[test]
+#[ignore = "needs dbus-daemon and OpenSSH"]
+fn a_commit_is_signed_with_a_passphrase_that_is_typed_once_and_no_other_use_of_the_key_gets_it() {
+    let stage = Stage::new("signing");
+    let key = stage.key("id_sign", "kept secret");
+    let message = stage.folder.join("message").display().to_string();
+
+    let signs = ["-Y", "sign", "-n", "git", "-f", &key, &message];
+    let without_an_agent = |words: &[&str]| {
+        fs::write(&message, "a commit").unwrap();
+
+        let _ = fs::remove_file(format!("{message}.sig"));
+
+        stage
+            .command("ssh-keygen")
+            .env_remove("SSH_AUTH_SOCK")
+            .args(words)
+            .output()
+            .unwrap()
+            .status
+            .success()
+    };
+
+    stage.will_answer(1, true, "mistyped");
+
+    assert!(!without_an_agent(&signs));
+    assert_eq!(stage.kept(), []);
+
+    stage.will_answer(2, true, "kept secret");
+
+    assert!(without_an_agent(&signs));
+    assert!(stage.question(2).can_be_remembered);
+    assert_eq!(stage.kept(), [pair("SSH key id_sign", "kept secret")]);
+
+    assert!(without_an_agent(&signs));
+    assert_eq!(stage.asked(), 2);
+
+    stage.will_answer(3, false, "no");
+
+    assert!(!without_an_agent(&["-p", "-N", "", "-f", &key]));
+    assert_eq!(stage.asked(), 3);
+    assert!(!stage.question(3).can_be_remembered);
+}
+
+#[test]
 #[ignore = "needs dbus-daemon and OpenSSH with its server"]
 fn ssh_asks_about_an_unknown_host_and_the_passphrase_once() {
     let stage = Stage::new("ssh");

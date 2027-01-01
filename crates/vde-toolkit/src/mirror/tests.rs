@@ -896,3 +896,39 @@ fn arabic_is_leftward_and_an_arabic_notice_is_not_turned_twice() {
         20.0
     );
 }
+
+#[test]
+fn the_paper_plane_of_an_answer_flies_the_other_way_where_a_layout_is_turned() {
+    let sent = |rect: Rect| Shape::Icon {
+        rect,
+        icon: Icon::Send,
+        tint: Tint::solid(Rgb::new(255, 255, 255)),
+        behind: Rgb::new(0, 0, 0),
+    };
+    let flies_to = |shapes: &[Shape]| match shapes {
+        [.., Shape::Icon { rect, .. }] => (rect.x.min(rect.right()), rect.width),
+        other => panic!("unexpected shapes: {other:?}"),
+    };
+    let mut mirror = Mirror::for_window(true, 400.0);
+    let plain = Rect::new(20.0, 10.0, 14.0, 14.0);
+
+    assert_eq!(
+        flies_to(&mirror.shapes(&[sent(plain)], &measure())),
+        (366.0, -14.0)
+    );
+    assert_eq!(
+        flies_to(&mirror.shapes(&[sent(plain.turned_round())], &measure())),
+        (366.0, 14.0)
+    );
+    assert_eq!(
+        flies_to(&mirror.shapes(
+            &[
+                Shape::Island(Some(Rect::new(0.0, 0.0, 400.0, 40.0))),
+                sent(plain)
+            ],
+            &measure()
+        ))
+        .1,
+        14.0
+    );
+}

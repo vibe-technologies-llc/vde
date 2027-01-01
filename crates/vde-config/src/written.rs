@@ -142,6 +142,10 @@ impl Settings {
                 unless_usual(&self.windows.comes_forward, &usual.windows.comes_forward),
             ),
             (
+                ["session", "without"],
+                unless_usual(&self.session.without, &usual.session.without),
+            ),
+            (
                 ["windows", "come-back"],
                 unless_usual(&self.windows.come_back, &usual.windows.come_back),
             ),
@@ -1753,10 +1757,11 @@ mod tests {
         OfDay, Offered, OnDesktop, Opens, OpensAt, OwnText, Pace, Painted, Panel, Part, PenButton,
         PictureFile, Pictures, Pointer, Power, Powers, Preferences, ProgramSound, QuickMenu,
         QuickPart, QuickTile, RemoteControl, Resampling, Rest, Rule, Ruled, Screen,
-        ScreenWallpaper, Settings, SideBySide, SidePart, Sorted, Sound, Start, StartButton,
-        StartLists, StartPlace, Strangers, Stroked, SuperAlone, SuperScroll, Switcher, Tasks,
-        Terminal, TerminalCursor, Text, Tiles, Time, TipFeel, TitleBars, TitleButtons, Touchpad,
-        Touchscreen, Turns, Typing, Varies, Wallpaper, When, WhenEmpty, Windows, X11Scale,
+        ScreenWallpaper, Session, SessionPart, Settings, SideBySide, SidePart, Sorted, Sound,
+        Start, StartButton, StartLists, StartPlace, Strangers, Stroked, SuperAlone, SuperScroll,
+        Switcher, Tasks, Terminal, TerminalCursor, Text, Tiles, Time, TipFeel, TitleBars,
+        TitleButtons, Touchpad, Touchscreen, Turns, Typing, Varies, Wallpaper, When, WhenEmpty,
+        Windows, X11Scale,
     };
 
     struct Folder(PathBuf);
@@ -2225,6 +2230,9 @@ mod tests {
                     ),
                     ("org.example.Other".to_owned(), ProgramSound::default()),
                 ]),
+            },
+            session: Session {
+                without: vec![SessionPart::Clipboard, SessionPart::DriveHealth],
             },
             ease: Ease {
                 is_in_high_contrast: true,

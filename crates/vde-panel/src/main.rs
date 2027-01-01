@@ -54,7 +54,7 @@ use vde_status::{
 use vde_toolkit::{
     App, Crew, Desk, Element, Heeded, Input, Keys, Leaf, Place, Ready, Seat, Shuffle, Stretches,
     config::{
-        self, Aeroplane, Hiding, Panel as Taskbar, Part, Rule, SeenIcon, Settings, Shows,
+        self, Aeroplane, Hiding, OwnSign, Panel as Taskbar, Part, Rule, SeenIcon, Settings, Shows,
         THE_SECOND_SCREEN, THE_TASK_MANAGER,
     },
     sheet::Change,
@@ -919,8 +919,24 @@ impl Panel {
             return;
         };
 
-        self.shelf
-            .dragged_to(&mut dragged.taskbar, id, place, self.is_unfolded);
+        if is_our_own(id) {
+            let seen = if dragged.taskbar.parts.contains(&Part::Signs) {
+                self.shelf.seen_behind(&dragged.taskbar, self.is_unfolded)
+            } else {
+                0
+            };
+            let shows = if place <= seen {
+                Shows::BehindTheArrow
+            } else {
+                Shows::Always
+            };
+
+            dragged.taskbar.show(id, shows);
+        } else {
+            self.shelf
+                .dragged_to(&mut dragged.taskbar, id, place, self.is_unfolded);
+        }
+
         self.is_unfolded |= dragged.taskbar.shows(id) == Shows::BehindTheArrow;
     }
 
@@ -948,9 +964,15 @@ impl Panel {
 
     fn forget_what_was_dragged_away(&mut self) {
         let is_gone = |dragged: &Dragged| {
-            self.shelf
-                .all()
-                .all(|(emblem, _)| emblem.id != dragged.id || emblem.is_hidden)
+            let has_our_own = OwnSign::ALL
+                .into_iter()
+                .any(|sign| sign.id() == dragged.id && self.has_the_sign(sign));
+
+            !has_our_own
+                && self
+                    .shelf
+                    .all()
+                    .all(|(emblem, _)| emblem.id != dragged.id || emblem.is_hidden)
         };
 
         if self.dragged.as_ref().is_some_and(is_gone) {
@@ -1878,6 +1900,10 @@ impl Panel {
     }
 }
 
+fn is_our_own(id: &str) -> bool {
+    OwnSign::ALL.into_iter().any(|sign| sign.id() == id)
+}
+
 fn read_what_was_used(post: vde_toolkit::Post<Message>) {
     thread::spawn(move || post.send(Message::Start(Asked::Used(Used::load()))));
 }
@@ -2161,7 +2187,7 @@ mod tests {
     use vde_toolkit::{
         App, Desk, Docked, Offscreen, Place,
         config::{Buttons, Part, Settings},
-        wayland::{Pointed, PointerButton},
+        wayland::{Pointed, PointerButton, Touched},
         widgets::Measure,
     };
 
@@ -2236,6 +2262,112 @@ mod tests {
             bar.app().taskbar().icon_order,
             ["Parley", "Jukebox", "Cloud"]
         );
+    }
+
+    #[test]
+    fn a_finger_carries_an_icon_behind_the_arrow_and_a_tap_only_presses_it() {
+        const ARROW: &str = "Show hidden icons";
+
+        let mut bar = a_bar_with_three_programs();
+
+        let (x, y) = middle_of(&bar, "Cloud");
+
+        bar.feels(Touched::Down { id: 1, x, y, at: 0 });
+        bar.feels(Touched::Moved {
+            id: 1,
+            x: x - 3.0,
+            y,
+        });
+
+        assert!(bar.app().dragged.is_none());
+
+        bar.feels(Touched::Moved {
+            id: 1,
+            x: x - 10.0,
+            y,
+        });
+
+        let (x, y) = middle_of(&bar, ARROW);
+
+        bar.feels(Touched::Moved { id: 1, x, y });
+
+        assert_eq!(bar.app().taskbar().put_away, ["Cloud"]);
+
+        bar.feels(Touched::Up { id: 1 });
+
+        assert!(bar.app().dragged.is_none());
+
+        let (x, y) = middle_of(&bar, "Parley");
+
+        bar.feels(Touched::Down {
+            id: 2,
+            x,
+            y,
+            at: 900,
+        });
+        bar.feels(Touched::Up { id: 2 });
+
+        assert!(bar.app().dragged.is_none());
+    }
+
+    #[test]
+    fn our_own_signs_are_carried_onto_the_arrow_and_off_it_as_those_of_programs_are() {
+        const ARROW: &str = "Show hidden icons";
+
+        for (told, id) in [
+            ("Notifications", "vde:notifications"),
+            ("Clipboard history (Super+V)", "vde:clipboard"),
+        ] {
+            let mut bar = a_bar_with_three_programs();
+
+            bar.says(Message::Missed(crate::missed::Asked::Heard(Some(
+                vde_status::Missed::default(),
+            ))));
+
+            let (x, y) = middle_of(&bar, told);
+
+            bar.points(Pointed::Moved { x, y });
+            bar.points(Pointed::Pressed {
+                button: PointerButton::Left,
+                at: 0,
+            });
+            bar.points(Pointed::Moved { x: x - 12.0, y });
+
+            assert!(bar.app().taskbar().put_away.is_empty(), "{told}");
+
+            let (arrow, y) = middle_of(&bar, ARROW);
+
+            bar.points(Pointed::Moved { x: arrow, y });
+
+            assert_eq!(bar.app().taskbar().put_away, [id]);
+            assert!(
+                bar.app().taskbar().icon_order.is_empty(),
+                "{told} keeps its place"
+            );
+
+            bar.points(Pointed::Moved { x, y });
+
+            assert!(bar.app().taskbar().put_away.is_empty(), "{told}");
+        }
+    }
+
+    #[test]
+    fn a_locked_bar_lets_none_of_our_own_signs_be_dragged() {
+        let mut bar = a_bar_with_three_programs();
+
+        bar.app_mut().settings.panel.is_locked = true;
+        bar.says(Message::Tallied);
+
+        let (x, y) = middle_of(&bar, "Clipboard history (Super+V)");
+
+        bar.points(Pointed::Moved { x, y });
+        bar.points(Pointed::Pressed {
+            button: PointerButton::Left,
+            at: 0,
+        });
+        bar.points(Pointed::Moved { x: x - 60.0, y });
+
+        assert!(bar.app().dragged.is_none());
     }
 
     #[test]

@@ -52,6 +52,9 @@ neither the GPU, nor Wayland, nor the toolkit.
 - A *vital* part is started again too, until it fails five times in a minute. Then the session ends and
   the person is back at the login screen rather than before a black one.
 - A part that ends with success meant to. When the compositor does, the person logged out.
+- Which parts begin is read from the settings once, as the session begins (`[session] without`, `SessionPart` of `vde-config`, Settings → Startup apps). The compositor,
+  the lock, the questions about rights and the portal are no such parts, so no word in the file turns them off, and the launcher begins where the panel does not, so that something
+  opens apps. Settings that are broken, or are not read within two seconds, leave every part on.
 - A part gets a pidfd, so nothing is polled for and no other process can be taken for it.
 
 **The compositor can crash and applications live.**
@@ -937,8 +940,8 @@ The panel looks for them where it looks for icons, never where it draws. Ctrl+Sh
 program do, by the knobs, under the name `vde:task-manager`.
 
 **An icon at the end of the panel is shown always, behind the arrow or never**, a program's and one of our own alike, by a name of
-its own in the settings (`put-away`, `never-shown`, `icon-order`). One that is dragged is taken out of and put behind the arrow as
-it goes, and written down once it is let go. Only the panel sees which programs have an icon, so it keeps their names and pictures
+its own in the settings (`put-away`, `never-shown`, `icon-order`). One that is dragged, by the pointer or a finger, is taken out of and put behind the arrow as
+it goes, and written down once it is let go. One of our own keeps its place among the others and is only put behind the arrow or taken out. Only the panel sees which programs have an icon, so it keeps their names and pictures
 in the state folder (`taskbar-icons`), where `vde-settings` reads them while they are not running.
 
 **What a program is in the middle of is told on the session bus for as long as it lasts** (`ongoing.rs` of `vde-status`). There is
@@ -2682,6 +2685,9 @@ unsets in systemd what it set once it ends. `git` asks by `SSH_ASKPASS` too, so 
 `vde-consent` puts it to the person, and what is to be remembered is kept in the keyring over `org.freedesktop.secrets`, the passphrase of a
 key under the names `gcr` looks for. So VDE writes no cryptography of its own for this, and begins no agent.
 
+- **`ssh-keygen` is answered from memory only while it signs** (`-Y sign`, as `git` begins it for a commit), as with the same passphrase it would also take it off a key or show the key. It asks
+  once and ends, so a wrong answer would never come back to be told of: what is typed or remembered is tried first by the same program, which hears it over a pipe (`trial.rs`), and one that does
+  not open the key is not kept, and forgotten if it was.
 - **What is remembered goes only to the tool that uses it.** The parent has to be the very file of `ssh`, `ssh-add` or `git-remote-http` of
   the system, left alone (no tracer, nothing mapped that is not of the system), and holding the reading end of the pipe the answer is written
   to. Plain `git` is not believed, as `git credential fill` prints what it is given. A password of `sudo` is never kept, nor a PIN, a code a
@@ -2778,7 +2784,8 @@ Pure Rust, and few. What was chosen:
 - **`kbvm`** reads the machine's XKB layouts and says what a key does, without libxkbcommon.
 - **`png`**, **`zune-jpeg`**, **`gif`**, **`image-webp`** and **`resvg`** read pictures. An SVG reaches no other file.
 - **`pulseaudio`** speaks the sound server's protocol, which PipeWire speaks too, without libpulse.
-- **`lewton`** decodes the Ogg Vorbis of sound themes, without libvorbis. It is small and has no `unsafe`.
+- **`lewton`** decodes the Ogg Vorbis of sound themes, without libvorbis. It is small and has no `unsafe`. The Opus that a program hands over is decoded by
+  `opus-pure`, which films are written with too, and what has more than two channels is mixed for two ears.
 - **`toml_edit`** changes the settings file and keeps what else is in it.
 - **`jiff`** reads the system's time zones, for the clock.
 - **`zbus`** speaks to logind and to the settings portal, to NetworkManager, and serves notifications, without libdbus or libsystemd.

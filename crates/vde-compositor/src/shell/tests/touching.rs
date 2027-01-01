@@ -4,10 +4,12 @@ use vde_input::{Input, Touch};
 use wayland_client::{
     Connection, Dispatch, QueueHandle,
     protocol::{
+        wl_data_device_manager::DndAction,
         wl_seat::WlSeat,
         wl_touch::{self, WlTouch},
     },
 };
+use wayland_protocols::xdg::toplevel_drag::v1::client::xdg_toplevel_drag_manager_v1::XdgToplevelDragManagerV1;
 
 use super::{Desk, Heard, LEFT, Look, MENU, Pointed, Program, screen};
 
@@ -190,6 +192,69 @@ fn a_window_is_moved_by_the_finger_on_it() {
 
     assert_eq!(desk.areas(), [Rect::new(300, 370, 200, 100)]);
     assert!(!desk.shell.seat.is_pressed());
+}
+
+#[test]
+fn a_finger_that_is_past_the_edge_before_the_window_asks_to_be_moved_still_moves_it() {
+    let mut desk = Desk::new();
+
+    let mut program = desk.is_touchable();
+
+    let _touch = program.touch();
+    let pane = program.opened(&mut desk, 200, 100);
+
+    desk.lands(2, (410, 360));
+    desk.slides(2, (410, 300));
+    pane.toplevel._move(&program.global(), 0);
+    desk.talk(&mut program);
+    desk.slides(2, (510, 320));
+
+    assert_eq!(desk.areas(), [Rect::new(500, 370, 200, 100)]);
+
+    desk.lifts(2);
+
+    assert!(!desk.shell.seat.is_pressed());
+}
+
+#[test]
+fn a_finger_carries_what_is_dragged_from_under_it_and_a_window_that_hangs_on_it() {
+    let mut desk = Desk::new();
+
+    let mut program = desk.is_touchable();
+
+    let _pointer = program.seat();
+    let _touch = program.touch();
+    let (manager, device) = program.clipboard();
+    let drags: XdgToplevelDragManagerV1 = program.global();
+    let pane = program.opened(&mut desk, 200, 100);
+    let source = manager.create_data_source(&program.handle, ());
+
+    let drag = drags.get_xdg_toplevel_drag(&source, &program.handle, ());
+
+    desk.lands(2, (410, 360));
+    desk.slides(2, (420, 480));
+    source.offer("text/plain".to_owned());
+    source.set_actions(DndAction::Move);
+    device.start_drag(Some(&source), &pane.surface, None, 0);
+    desk.talk(&mut program);
+
+    assert_eq!(program.heard.touched.last(), Some(&Touched::Cancel));
+    assert!(desk.shell.is_dragging());
+
+    let torn = program.opened(&mut desk, 200, 150);
+
+    drag.attach(&torn.toplevel, 30, 10);
+    desk.talk(&mut program);
+    desk.slides(2, (350, 300));
+
+    assert!(desk.areas().contains(&Rect::new(320, 290, 200, 150)));
+
+    desk.lifts(2);
+    desk.talk(&mut program);
+
+    assert!(!desk.shell.is_dragging());
+    assert!(!desk.shell.seat.is_pressed());
+    assert!(desk.areas().contains(&Rect::new(320, 290, 200, 150)));
 }
 
 #[test]

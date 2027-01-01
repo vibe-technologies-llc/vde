@@ -1,10 +1,23 @@
 use std::{rc::Rc, thread};
 
+use vde_config::{Session, SessionPart};
 use vde_programs::{Beginner, Beginners, Entry};
 use vde_toolkit::{Before, Desk, Element, Post, Resting, Setting, Tone, Typing, widgets::Icon};
 use vde_words::common;
 
-use crate::{Message, faces::Faces, sheet::heading, words, writing::Write};
+use crate::{
+    Message,
+    faces::Faces,
+    sheet::{Change, Row, Sheet, heading},
+    words,
+    writing::Write,
+};
+
+struct Spoken {
+    name: &'static str,
+    gives: &'static str,
+    lacks: &'static str,
+}
 
 #[derive(Clone, Debug)]
 pub enum Asked {
@@ -212,16 +225,132 @@ impl Beginning {
     }
 }
 
+pub fn fill_the_parts(sheet: &mut Sheet) {
+    let session = sheet.now(|settings| &mut settings.session);
+    let rows = SessionPart::ALL
+        .into_iter()
+        .map(|part| row_of_a_part(&session, part))
+        .collect();
+
+    sheet.group(words::beginning_parts(), rows);
+    sheet.free(
+        "",
+        Element::prose(words::beginning_parts_always().to_owned(), Tone::Faint),
+    );
+}
+
+fn row_of_a_part(session: &Session, part: SessionPart) -> Row {
+    let Spoken { name, gives, lacks } = spoken_of(part);
+
+    if session.is_needed(part) {
+        let about = words::part_launcher_is_needed();
+        let stays = Setting::Told(words::part_stays_on().to_owned());
+
+        return Row::of(name, about, Element::setting(name, about, stays, None));
+    }
+
+    let is_on = session.begins(part);
+    let about = if is_on { gives } else { lacks };
+    let turned = Change::by(move |settings| settings.session.turn(part));
+
+    let undo = (!is_on).then(|| turned.clone().into());
+    let control = Setting::Switch {
+        is_on,
+        turned: turned.into(),
+    };
+
+    Row::of(
+        name,
+        &format!("{gives} {lacks}"),
+        Element::setting(name, about, control, undo),
+    )
+}
+
+fn spoken_of(part: SessionPart) -> Spoken {
+    let (name, gives, lacks) = match part {
+        SessionPart::Panel => (
+            words::part_taskbar(),
+            words::part_taskbar_gives(),
+            words::part_taskbar_lacks(),
+        ),
+        SessionPart::Launcher => (
+            words::part_launcher(),
+            words::part_launcher_gives(),
+            words::part_launcher_lacks(),
+        ),
+        SessionPart::Wallpaper => (
+            words::part_wallpaper(),
+            words::part_wallpaper_gives(),
+            words::part_wallpaper_lacks(),
+        ),
+        SessionPart::Notifications => (
+            words::part_notifications(),
+            words::part_notifications_gives(),
+            words::part_notifications_lacks(),
+        ),
+        SessionPart::Clipboard => (
+            words::part_clipboard(),
+            words::part_clipboard_gives(),
+            words::part_clipboard_lacks(),
+        ),
+        SessionPart::Keyring => (
+            words::part_keyring(),
+            words::part_keyring_gives(),
+            words::part_keyring_lacks(),
+        ),
+        SessionPart::DriveHealth => (
+            words::part_drive_health(),
+            words::part_drive_health_gives(),
+            words::part_drive_health_lacks(),
+        ),
+        SessionPart::X11 => (
+            words::part_x11(),
+            words::part_x11_gives(),
+            words::part_x11_lacks(),
+        ),
+    };
+
+    Spoken { name, gives, lacks }
+}
+
 #[cfg(test)]
 mod tests {
     use std::{env, fs, process, sync::mpsc::channel, thread, time::Duration};
 
     use rustix::fs::{CWD, FileType, Mode, mknodat};
+    use vde_config::{Session, SessionPart};
     use vde_programs::{Beginner, Beginners, Entry};
-    use vde_toolkit::{Desk, Resting};
+    use vde_toolkit::{Desk, Element, Resting};
 
-    use super::{Asked, Beginning};
-    use crate::{Message, writing::Write};
+    use super::{Asked, Beginning, row_of_a_part, spoken_of};
+    use crate::{Message, words, writing::Write};
+
+    fn said_in_the_row_of(part: SessionPart, without: &[SessionPart]) -> String {
+        let session = Session {
+            without: without.to_vec(),
+        };
+
+        match row_of_a_part(&session, part).element {
+            Element::Setting { about, .. } => about,
+            _ => panic!("a part is a setting"),
+        }
+    }
+
+    #[test]
+    fn a_part_that_is_off_says_what_is_missing_without_it() {
+        for part in SessionPart::ALL {
+            let spoken = spoken_of(part);
+
+            assert_ne!(spoken.gives, spoken.lacks);
+            assert_eq!(said_in_the_row_of(part, &[]), spoken.gives);
+            assert_eq!(said_in_the_row_of(part, &[part]), spoken.lacks);
+        }
+
+        assert_eq!(
+            said_in_the_row_of(SessionPart::Launcher, &[SessionPart::Panel]),
+            words::part_launcher_is_needed()
+        );
+    }
 
     #[test]
     fn what_begins_is_read_and_written_off_the_thread_that_draws() {

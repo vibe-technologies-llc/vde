@@ -5,6 +5,7 @@ mod memory;
 mod prompt;
 #[cfg(test)]
 mod stand_in;
+mod trial;
 mod words;
 
 use std::{
@@ -26,12 +27,14 @@ use crate::{
     mark::{Mark, Source},
     memory::{Entry, Kept},
     prompt::{Hint, Prompt, Reply},
+    trial::{REPEATS_WHAT_IT_HEARS, Trial},
 };
 
 struct Memory {
     client: Client,
     entry: Entry,
     mark: Mark,
+    trial: Option<Trial>,
 }
 
 #[derive(Debug)]
@@ -60,7 +63,22 @@ impl Memory {
             client,
             entry,
             mark,
+            trial: Trial::of(trusted),
         })
+    }
+
+    fn is_known_to_be_wrong(&self, value: &Secret) -> bool {
+        let Some((trial, key)) = self.trial.as_ref().zip(self.entry.key()) else {
+            return false;
+        };
+
+        trial.opens(key, value).map_or_else(
+            |error| {
+                eprintln!("vde-askpass: the passphrase was not tried: {error}");
+                true
+            },
+            |opens| !opens,
+        )
     }
 
     fn recalled(&self, is_retry: bool) -> Recalled {
@@ -74,6 +92,11 @@ impl Memory {
         }
 
         match self.entry.remembered(&self.client) {
+            Ok(Kept::Value(value)) if self.is_known_to_be_wrong(&value) => {
+                self.forgets();
+                Recalled::Nothing(Some(Missed::Remembered))
+            }
+
             Ok(Kept::Value(value)) => match self.mark.is_answered_by(Source::Memory) {
                 Ok(()) => Recalled::Value(value),
 
@@ -100,6 +123,7 @@ impl Memory {
     fn typed(&self, value: &Secret, is_remembered: bool) {
         if is_remembered
             && !value.is_empty()
+            && !self.is_known_to_be_wrong(value)
             && let Err(error) = self.entry.keeps(&self.client, value)
         {
             eprintln!("vde-askpass: it is not remembered: {error}");
@@ -143,6 +167,11 @@ fn done() -> Result<bool> {
         .map(|word| word.to_string_lossy().into_owned());
 
     let question = words.next().ok_or(Error::NoQuestion)?;
+
+    if env::var_os(REPEATS_WHAT_IT_HEARS).is_some() {
+        repeats_what_it_hears()?;
+        return Ok(true);
+    }
 
     if question == AS_A_HELPER_OF_GIT
         && let Some(operation) = words.next()
@@ -207,6 +236,20 @@ fn answers(question: &str) -> Result<bool> {
     Ok(true)
 }
 
+fn repeats_what_it_hears() -> Result<()> {
+    const MOST: usize = 4 << 10;
+
+    let mut heard = Zeroizing::new(String::with_capacity(MOST));
+
+    keeps_to_itself();
+    io::stdin()
+        .lock()
+        .take(MOST as u64)
+        .read_to_string(&mut heard)
+        .map_err(|source| Error::NotHeard { source })?;
+    says(heard.lines().next().unwrap_or_default())
+}
+
 fn hears_git(operation: &str) -> Result<()> {
     const MOST: usize = 64 << 10;
 
@@ -246,7 +289,13 @@ fn says(answer: &str) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use std::{env, fs, os::unix::net::UnixStream, path::PathBuf, process};
+    use std::{
+        env,
+        fs::{self, Permissions},
+        os::unix::{fs::PermissionsExt, net::UnixStream},
+        path::PathBuf,
+        process,
+    };
 
     use vde_core::Secret;
     use vde_secrets_client::Client;
@@ -259,6 +308,7 @@ mod tests {
         memory::{Entry, forgets_a_rejected_login},
         prompt::{self, Hint},
         stand_in::{Shelf, Stored, keeps},
+        trial::Trial,
     };
 
     struct Desk {
@@ -307,6 +357,22 @@ mod tests {
             let client = Client::over(self.bus.clone()).unwrap();
 
             Memory::at(client, entry, &self.folder, &trusted).unwrap()
+        }
+
+        fn signing(&self, question: &str, process: i32) -> Memory {
+            let keygen = self.folder.join("keygen");
+
+            fs::write(
+                &keygen,
+                "#!/bin/sh\nread -r said\n[ \"$said\" = \"$(cat \"$3\")\" ]\n",
+            )
+            .unwrap();
+            fs::set_permissions(&keygen, Permissions::from_mode(0o755)).unwrap();
+
+            Memory {
+                trial: Some(Trial::by(keygen)),
+                ..self.asked(question, Tool::SshKeygen, process)
+            }
         }
 
         fn kept(&self) -> Vec<(String, String)> {
@@ -407,6 +473,35 @@ mod tests {
             value(desk.asked(&question, Tool::Ssh, 3).recalled(false)),
             "pass phrase ö"
         );
+    }
+
+    #[test]
+    fn a_passphrase_to_sign_with_is_kept_and_given_only_once_it_is_known_to_open_the_key() {
+        let desk = Desk::new("signing");
+        let key = desk.key();
+        let question = format!("Enter passphrase for \"{key}\": ");
+
+        desk.signing(&question, 1)
+            .typed(&Secret::of("mistyped"), true);
+
+        assert_eq!(desk.kept(), []);
+
+        desk.signing(&question, 2).typed(&Secret::of("a key"), true);
+
+        assert_eq!(value(desk.signing(&question, 3).recalled(false)), "a key");
+        assert_eq!(
+            value(desk.asked(&question, Tool::Ssh, 4).recalled(false)),
+            "a key"
+        );
+
+        desk.asked(&question, Tool::Ssh, 5)
+            .typed(&Secret::of("wrong for ssh"), true);
+
+        assert_eq!(
+            nothing(desk.signing(&question, 6).recalled(false)),
+            Some(Missed::Remembered)
+        );
+        assert_eq!(desk.kept(), []);
     }
 
     #[test]

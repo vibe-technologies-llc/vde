@@ -278,6 +278,10 @@ pub fn icon(icon: Icon) -> Icon {
     }
 }
 
+const fn is_turned_round(icon: Icon) -> bool {
+    matches!(icon, Icon::Send)
+}
+
 pub fn key_event(event: KeyEvent, turns_its_arrows: bool) -> KeyEvent {
     if !turns_its_arrows {
         return event;
@@ -423,7 +427,11 @@ fn turn_shape(shape: &Shape, axis: f32, shift: Option<f32>, measure: &Measure) -
             tint,
             behind,
         } => Shape::Icon {
-            rect: rect(*r),
+            rect: if shift.is_none() && is_turned_round(*glyph) {
+                rect(*r).turned_round()
+            } else {
+                rect(*r)
+            },
             icon: if shift.is_some() {
                 *glyph
             } else {

@@ -5615,6 +5615,43 @@ fn a_notch_of_a_wheel_glides_sideways_and_a_flick_of_the_fingers_coasts() {
 }
 
 #[test]
+fn a_page_that_coasts_stops_as_fingers_rest_on_the_touchpad() {
+    let start = Instant::now();
+    let mut face = broad(false);
+
+    face.is_still = false;
+
+    let (_, _, view) = sideways(&mut face);
+
+    point(&mut face, middle(view));
+
+    for step in 0..4 {
+        turn(
+            &mut face,
+            (1.0, 0.0),
+            true,
+            start + Duration::from_millis(step * 10),
+        );
+    }
+
+    face.point(Pointed::Lifted, start + Duration::from_millis(31));
+    face.coast(start + Duration::from_millis(47));
+
+    let coasted = sideways(&mut face).0;
+
+    turn(
+        &mut face,
+        (0.0, 0.0),
+        true,
+        start + Duration::from_millis(60),
+    );
+    face.coast(start + Duration::from_millis(76));
+
+    assert!(coasted > 0.0);
+    assert_eq!(sideways(&mut face).0, coasted);
+}
+
+#[test]
 fn the_bar_below_what_is_scrolled_sideways_is_dragged() {
     let mut face = broad(false);
 

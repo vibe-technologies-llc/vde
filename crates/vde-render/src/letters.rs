@@ -33,6 +33,7 @@ const BYTES_OF_A_PIXEL: usize = 4;
 pub(crate) enum Mark {
     Glyph(GlyphId),
     Icon(Icon, u32),
+    IconTurnedRound(Icon, u32),
     Drawn(Drawn, SignRoom),
 }
 
@@ -416,18 +417,53 @@ fn shape_of(mark: Mark, fonts: &mut Fonts) -> Option<Shape> {
             })
         }
 
-        Mark::Icon(icon, side) => {
-            let length = i32::try_from(side).ok()?;
+        Mark::Icon(icon, side) => shape_of_an_icon(side, icon.drawn(side)),
+        Mark::IconTurnedRound(icon, side) => shape_of_an_icon(side, turned_round(icon, side)),
+    }
+}
 
-            (length > 0).then(|| Shape {
-                area: Rect::new(0, 0, length, length),
-                is_coloured: false,
-                pixels: icon
-                    .drawn(side)
-                    .into_iter()
-                    .flat_map(|covered| [covered; BYTES_OF_A_PIXEL])
-                    .collect(),
-            })
-        }
+fn turned_round(icon: Icon, side: u32) -> Vec<u8> {
+    let mut covered = icon.drawn(side);
+
+    for row in covered.chunks_exact_mut((side as usize).max(1)) {
+        row.reverse();
+    }
+
+    covered
+}
+
+fn shape_of_an_icon(side: u32, covered: Vec<u8>) -> Option<Shape> {
+    let length = i32::try_from(side).ok()?;
+
+    (length > 0).then(|| Shape {
+        area: Rect::new(0, 0, length, length),
+        is_coloured: false,
+        pixels: covered
+            .into_iter()
+            .flat_map(|covered| [covered; BYTES_OF_A_PIXEL])
+            .collect(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use vde_widgets::Icon;
+
+    use super::turned_round;
+
+    #[test]
+    fn a_sign_that_is_turned_round_is_the_same_seen_in_a_mirror() {
+        const SIDE: usize = 16;
+
+        let (plain, turned) = (
+            Icon::Send.drawn(SIDE as u32),
+            turned_round(Icon::Send, SIDE as u32),
+        );
+
+        assert_ne!(plain, turned);
+        assert!(
+            (0..SIDE * SIDE).all(|at| plain[at] == turned[at / SIDE * SIDE + SIDE - 1 - at % SIDE])
+        );
+        assert!(turned_round(Icon::Send, 0).is_empty());
     }
 }

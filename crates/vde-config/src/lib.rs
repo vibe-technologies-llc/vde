@@ -26,6 +26,7 @@ mod protocols;
 mod rules;
 mod screens;
 mod seen;
+mod session;
 mod settings;
 mod sound;
 mod tablets;
@@ -66,6 +67,7 @@ pub use crate::{
         profiles_folder, repeated_by, turning,
     },
     seen::SeenIcon,
+    session::{Session, SessionPart},
     settings::{
         Arranged, Buttons, Captures, Clicks, Clipboard, Corner, Day, Desks, Detail, Editor, Files,
         Fitting, GlobalShortcuts, Hiding, Hours, Icons, InTheMenu, InputCapture, Keyboard, Keyring,

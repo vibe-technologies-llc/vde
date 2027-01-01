@@ -42,6 +42,7 @@ use wayland_protocols::{
             zwp_keyboard_shortcuts_inhibitor_v1::ZwpKeyboardShortcutsInhibitorV1,
         },
         linux_dmabuf::zv1::client::zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1,
+        pointer_gestures::zv1::client::zwp_pointer_gestures_v1::ZwpPointerGesturesV1,
         presentation_time::client::wp_presentation::WpPresentation,
         primary_selection::zv1::client::zwp_primary_selection_device_manager_v1::ZwpPrimarySelectionDeviceManagerV1,
         text_input::zv3::client::zwp_text_input_manager_v3::ZwpTextInputManagerV3,
@@ -406,6 +407,10 @@ impl Window {
 
         state.shapes = globals
             .bind::<WpCursorShapeManagerV1, _, _>(&handle, 1..=1, ())
+            .ok();
+
+        state.gestures = globals
+            .bind::<ZwpPointerGesturesV1, _, _>(&handle, 3..=3, ())
             .ok();
 
         let pointer = (state.shapes.is_none() && wire.themes.prepare(&globals))

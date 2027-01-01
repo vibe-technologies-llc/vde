@@ -64,7 +64,9 @@ pub use crate::{
     awaited::Awaited,
     crew::{Crew, Seat},
     desk::{Desk, Fitted, Keys, Post, Wish},
-    dock::{Block, DeskTile, Dock, Docked, Half, Knob, Music, Ordered, Small, Tile, Told},
+    dock::{
+        Block, CarriedSign, DeskTile, Dock, Docked, Half, Knob, Music, Ordered, Small, Tile, Told,
+    },
     element::{
         Afloat, Area, Aside, BarButton, Before, Branch, Brought, Button, Calendar, Canvas, Cell,
         Choice, Closer, Column, Crumb, Dialog, Drawn, Drops, Editor, Element, End, Fold, Folded,

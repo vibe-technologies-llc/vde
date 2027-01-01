@@ -67,8 +67,6 @@ the settings say so. For one in a sandbox it is a wall.
   little bandwidth, that the program goes on after another console was shown, whether SteamVR asks itself or through Xwayland, which is refused, and whether the machine
   rests while only the headset is used. What Steam from Flathub needs, as no sandbox is lent one.
 - [S] The stick of a laptop's keyboard, which scrolls while the middle button is held, felt on a real one.
-- [S] `vde-toolkit`: a page that coasts stopped by fingers that rest on the touchpad, which the compositor tells by `zwp_pointer_gesture_hold_v1`.
-- [S] `vde-toolkit`: a tab pulled off its window by a finger, which stays where it was now, as a finger cannot start that drag.
 - [S] Tabs dragged out of Files, the editor, Firefox and Chromium tried in a real session, on a scaled screen and on two screens.
 
 ## 4. Nothing brings it down
@@ -146,14 +144,11 @@ the settings say so. For one in a sandbox it is a wall.
 - [S] The pointer and the keys sent to another computer tried with Deskflow and Input Leap, over a real `xdg-desktop-portal` and two computers.
 - [S] A pointer that tells places and not movement, such as that of a virtual machine, passes no barrier, so nothing is sent from such a computer.
 - [M] What is copied carried along to the other computer and back, by the Clipboard portal, for input capture and control from afar.
-- [S] Which parts the session starts, from the settings.
-- [S] A sound of a notification in Opus, as a program in a sandbox may hand one over, or of more than two channels is not played.
 - [S] A wallet of KDE that is sealed with a key of GnuPG cannot be opened, only told of.
 - [S] Programs built on Chromium that are begun from a terminal, or that live in a sandbox, are not told of the keyring. They take it from a word of their command line or from
   the name of the desktop, and a session that gave itself out as GNOME for their sake would be taken for it by all others as well.
 - [S] OpenSSH's own `ssh-agent` begun by the session where none runs, for who forwards an agent or adds keys by hand. A passphrase that is
   remembered makes it unneeded for most, and a distribution's `ssh-agent.socket` does it where it is turned on.
-- [S] The passphrase of a key that signs commits, which `ssh-keygen` asks for, is typed each time and never remembered.
 - [S] What both kinds of `sudo` ask, and a security key that is touched for `ssh`, tried with real ones.
 - [L] Passkeys for browsers and programs, those in a sandbox too: making one and signing in with it, asked by VDE in a window that names the program and
   the site. By `credentialsd` and `libwebauthn` of Credentials for Linux if they hold, whose portal is still a proposal: to be decided.
@@ -165,7 +160,6 @@ the settings say so. For one in a sandbox it is a wall.
 - [M] People who are not in `/etc/passwd`, such as those of `systemd-homed` or a company, are offered as administrators.
 - [S] Pictures and films across screens tried on real screens of different scales, with one turned, which `grim` pictures too, and with a gap between them.
 - [S] The first day of the week chosen apart from the region of dates, which Linux has no setting of its own for.
-- [S] An icon of the panel carried by a finger, to put it behind the arrow, and VDE's own signs carried as programs' icons are.
 - [S] A tunnel read from an OpenVPN file (`.ovpn`) tried with the plugin and real servers, with the files of the common providers. A file that
   lists its servers in `<connection>` blocks is refused.
 - [S] One's own password changed without AccountsService, which would mean driving `passwd` by the words of whatever PAM asks.
@@ -179,7 +173,6 @@ the settings say so. For one in a sandbox it is a wall.
 - [L] System security: what only the kernel's command line sets, such as lockdown from the first moment, `init_on_free`, `slab_nomerge`, `module.sig_enforce`, IOMMU and the mitigations of the processor. The
   loader is recognised (systemd-boot, GRUB, Limine, rEFInd, a unified kernel image), changed by its own means, and the entry that started this time stays to go back to. Where the loader is
   not known, the words to add are shown to be copied and nothing is written.
-- [S] The paper plane of an answer, `Icon::Send`, points the other way where the language is written from right to left.
 - [S] The codec of a Bluetooth device tried with real headphones: changed, refused, from music to a call and back, taken back, and connected anew. No device was
   there when it was built.
 - [M] AirPods and the headphones like them tried with real ones, as none were there when they were built: that BlueZ hands the line over, left and right are not swapped, each model offers

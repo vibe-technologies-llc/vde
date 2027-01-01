@@ -6,11 +6,12 @@ mod x11_door;
 use std::{
     env,
     process::{Command, ExitCode, Stdio},
+    sync::mpsc::channel,
     thread,
     time::Duration,
 };
 
-use vde_config::Settings;
+use vde_config::{Session, SessionPart, Settings};
 use vde_greet::{LOOKS_LIKE, look_of};
 use vde_supervisor::{Ended, Supervisor};
 
@@ -19,6 +20,8 @@ use crate::{
     error::{Error, Result},
     x11_door::X11Door,
 };
+
+const UNTIL_THE_SETTINGS_ARE_READ: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Shows {
@@ -67,25 +70,36 @@ fn done() -> Result<()> {
         return outcome_of(Supervisor::new(parts::of_the_login_screen(&door)?)?.run()?);
     }
 
-    let x11 = X11Door::opened()
-        .inspect_err(|error| {
-            tracing::warn!(
-                error = error as &dyn std::error::Error,
-                "programs that speak X11 do not open"
-            );
-        })
-        .ok();
+    let chosen = chosen_by(Settings::load, UNTIL_THE_SETTINGS_ARE_READ);
+    let x11 = chosen
+        .begins(SessionPart::X11)
+        .then(X11Door::opened)
+        .and_then(|opened| {
+            opened
+                .inspect_err(|error| {
+                    tracing::warn!(
+                        error = error as &dyn std::error::Error,
+                        "programs that speak X11 do not open"
+                    );
+                })
+                .ok()
+        });
 
-    let of_the_keyring = door::of_the_keyring(&runtime_folder)
-        .inspect_err(|error| {
-            tracing::warn!(
-                error = error as &dyn std::error::Error,
-                "the keyring opens its door itself"
-            );
-        })
-        .ok();
+    let of_the_keyring = chosen
+        .begins(SessionPart::Keyring)
+        .then(|| door::of_the_keyring(&runtime_folder))
+        .and_then(|opened| {
+            opened
+                .inspect_err(|error| {
+                    tracing::warn!(
+                        error = error as &dyn std::error::Error,
+                        "the keyring opens its door itself"
+                    );
+                })
+                .ok()
+        });
 
-    let parts = parts::all(&door, x11.as_ref(), of_the_keyring)?;
+    let parts = parts::all(&door, x11.as_ref(), of_the_keyring, &chosen)?;
     let told_for_secrets = parts::told_for_secrets()?;
 
     tracing::info!(display = door.name(), "the session begins");
@@ -101,6 +115,34 @@ fn done() -> Result<()> {
     }
 
     outcome_of(ended?)
+}
+
+fn chosen_by(
+    reads: impl FnOnce() -> vde_config::Result<Settings> + Send + 'static,
+    patience: Duration,
+) -> Session {
+    let (tells, told) = channel();
+
+    thread::spawn(move || {
+        let _ = tells.send(reads().map(|settings| settings.session));
+    });
+
+    match told.recv_timeout(patience) {
+        Ok(Ok(session)) => session,
+
+        Ok(Err(error)) => {
+            tracing::warn!(
+                error = &error as &dyn std::error::Error,
+                "every part begins, as the settings cannot be read"
+            );
+            Session::default()
+        }
+
+        Err(_) => {
+            tracing::warn!("every part begins, as the settings were not read in time");
+            Session::default()
+        }
+    }
 }
 
 fn looks_like_the_last_desktop() {
@@ -213,8 +255,54 @@ fn systemd_is_told(words: &[&str]) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Shows, words_that_take_back};
+    use std::{env, path::Path, thread, time::Duration};
+
+    use vde_config::{Session, SessionPart, Settings};
+
+    use super::{Shows, chosen_by, words_that_take_back};
     use crate::error::Error;
+
+    #[test]
+    fn settings_that_are_broken_or_never_read_leave_every_part_on_and_the_way_in_open() {
+        const PATIENCE: Duration = Duration::from_secs(5);
+        const SHORT: Duration = Duration::from_millis(20);
+
+        let without_the_panel = Session {
+            without: vec![SessionPart::Panel],
+        };
+        let wanted = without_the_panel.clone();
+
+        assert_eq!(
+            chosen_by(
+                move || {
+                    Ok(Settings {
+                        session: wanted,
+                        ..Settings::default()
+                    })
+                },
+                PATIENCE
+            ),
+            without_the_panel
+        );
+        assert_eq!(
+            chosen_by(|| Settings::read(&env::temp_dir()), PATIENCE),
+            Session::default()
+        );
+        assert_eq!(
+            chosen_by(|| panic!("the settings are worse than broken"), PATIENCE),
+            Session::default()
+        );
+        assert_eq!(
+            chosen_by(
+                || {
+                    thread::sleep(PATIENCE);
+                    Settings::read(Path::new("/nowhere"))
+                },
+                SHORT
+            ),
+            Session::default()
+        );
+    }
 
     #[test]
     fn a_word_that_means_nothing_starts_no_second_desktop() {

@@ -3,7 +3,8 @@ use std::{collections::HashMap, rc::Rc};
 use vde_core::Modifiers;
 use vde_status::Sound;
 use vde_toolkit::{
-    DeskTile, Dock, Docked, Half, Knob, Menus, Shuffle, Sign, Small, Tile, Told, Tone, Turned,
+    DeskTile, Dock, Docked, Half, Knob, Menus, Music, Ordered, Shuffle, Sign, Small, Tile, Told,
+    Tone, Turned,
     config::{Buttons, Console, Layout, OwnSign, Page, Panel as Taskbar, Part, Settings, Shows},
     wayland::{Desks, OpenWindow, StuckKeys},
     widgets::Icon,
@@ -68,11 +69,13 @@ impl Panel {
 
                 Part::Clipboard => {
                     let arrow = self.arrow();
-                    let is_alone_behind = !parts.contains(&Part::Signs)
-                        && arrow.taskbar.shows(OwnSign::Clipboard.id()) == Shows::BehindTheArrow;
+                    let is_behind =
+                        arrow.taskbar.shows(OwnSign::Clipboard.id()) == Shows::BehindTheArrow;
+                    let has_its_own_arrow = !parts.contains(&Part::Signs)
+                        && (is_behind || self.is_dragging(OwnSign::Clipboard));
 
-                    docked.extend(is_alone_behind.then(|| arrow.sign()));
-                    docked.extend(arrow.shows(OwnSign::Clipboard.id(), false).then(clipboard));
+                    docked.extend(has_its_own_arrow.then(|| arrow.sign()));
+                    docked.extend(clipboard_behind(&arrow));
                 }
 
                 Part::Signs => {
@@ -93,7 +96,7 @@ impl Panel {
                     for part in &parts[among..place] {
                         docked.extend(match part {
                             Part::Keyboard => self.keyboard(),
-                            _ => arrow.shows(OwnSign::Clipboard.id(), false).then(clipboard),
+                            _ => clipboard_behind(&arrow),
                         });
                     }
 
@@ -146,7 +149,13 @@ impl Panel {
         }
     }
 
-    fn has_the_sign(&self, sign: OwnSign) -> bool {
+    fn is_dragging(&self, sign: OwnSign) -> bool {
+        self.dragged
+            .as_ref()
+            .is_some_and(|dragged| dragged.id == sign.id())
+    }
+
+    pub fn has_the_sign(&self, sign: OwnSign) -> bool {
         let parts = &self.settings.panel.parts;
         let has_signs = parts.contains(&Part::Signs);
 
@@ -184,13 +193,17 @@ impl Panel {
     }
 
     fn music(&self) -> Option<Docked<Message>> {
+        let arrow = self.arrow();
         let playing = self
             .quick
             .in_the_bar(&self.playing)
             .filter(|_| !is_upright(&self.settings))
-            .filter(|_| self.arrow().shows(OwnSign::Music.id(), false))?;
+            .filter(|_| arrow.shows(OwnSign::Music.id(), false))?;
 
-        Some(Docked::Music(Box::new(music(playing, self.faces.as_ref()))))
+        Some(Docked::Music(Box::new(Music {
+            carried: arrow.carries(OwnSign::Music),
+            ..music(playing, self.faces.as_ref())
+        })))
     }
 
     pub fn halves(&self, clock: Option<Told<Message>>) -> Vec<Half<Message>> {
@@ -201,6 +214,7 @@ impl Panel {
                 self.teeth.sign(),
                 self.what_keeps_the_screens_lit(),
                 |sign, asks| arrow.shows(sign.id(), asks),
+                |sign, told| arrow.told(sign, told),
             ),
         };
 
@@ -214,6 +228,10 @@ impl Panel {
                 OwnSign::Notifications.id(),
                 has_missed && !self.keeps_quiet(),
             )
+        });
+        let waiting = waiting.map(|told| match told {
+            Told::Sign(..) => arrow.told(OwnSign::Notifications, told),
+            _ => told,
         });
         let told: Vec<Told<Message>> = waiting.chain(clock).collect();
         let clock = (!told.is_empty()).then_some(Half {
@@ -389,10 +407,16 @@ impl Panel {
         let is_awaited =
             self.plugged.is_letting_go() || self.open_leaf == Some(crate::plugged::NAME);
 
-        self.arrow()
-            .shows(OwnSign::Drives.id(), is_awaited)
-            .then(|| self.plugged.sign())
-            .flatten()
+        let arrow = self.arrow();
+        let sign = self
+            .plugged
+            .sign()
+            .filter(|_| arrow.shows(OwnSign::Drives.id(), is_awaited))?;
+
+        Some(Small {
+            order: arrow.carries(OwnSign::Drives).map(Ordered::Apart),
+            ..sign
+        })
     }
 
     fn what_keeps_the_screens_lit(&self) -> Option<(Sign<Message>, String)> {
@@ -465,6 +489,20 @@ pub fn all_windows() -> Docked<Message> {
         words::show_all_windows(),
         Message::ShowAllWindows,
     )
+}
+
+fn clipboard_behind(arrow: &Arrow<'_>) -> Option<Docked<Message>> {
+    let sign = arrow
+        .shows(OwnSign::Clipboard.id(), false)
+        .then(clipboard)?;
+
+    Some(match sign {
+        Docked::Small(small) => Docked::Small(Box::new(Small {
+            order: arrow.carries(OwnSign::Clipboard).map(Ordered::Apart),
+            ..*small
+        })),
+        sign => sign,
+    })
 }
 
 pub fn clipboard() -> Docked<Message> {

@@ -8,7 +8,7 @@ use super::{Face, Glide, Holding, Meant, Over, Press, Removable, all_by_the_app}
 use crate::{
     app::{App, Input, Place, TabAsked},
     desk::{Looks, Wish},
-    dock::THE_PARTS,
+    dock::{THE_ICONS, THE_PARTS},
     element::{Look, Shuffle, Stroke, Turned, Zoom},
     news::Lifting,
     page::{Among, BarOf, Deed, Field, Marked, Seeing, Typed, Widening},
@@ -44,6 +44,12 @@ impl<A: App> Face<A> {
 
             Pointed::Pressed { button, at } => self.press(button, at, now),
             Pointed::Released { button } => self.release(button, now),
+
+            Pointed::Scrolled {
+                across: 0.0,
+                down: 0.0,
+                ..
+            } => self.rests(),
 
             Pointed::Scrolled {
                 across,
@@ -799,6 +805,18 @@ impl<A: App> Face<A> {
                 .pointed
                 .and_then(|(x, y)| self.page.at(x, y))
                 .is_some_and(|target| matches!(target.deed, Deed::Card { .. }))
+    }
+
+    pub fn is_carried_by_a_finger(&self) -> bool {
+        self.pointed
+            .filter(|_| !self.is_covered())
+            .and_then(|(x, y)| self.page.at(x, y))
+            .is_some_and(|target| {
+                target.shuffled.is_some()
+                    && target
+                        .among
+                        .is_some_and(|among| among.group == named(THE_ICONS))
+            })
     }
 
     fn under(&self) -> (Option<Part>, Option<(u64, usize)>) {

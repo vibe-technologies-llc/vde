@@ -231,6 +231,7 @@ pub fn music(playing: &Playing, faces: Option<&Faces>) -> Music<Message> {
                 told: words::next_one().to_owned(),
             },
         ],
+        carried: None,
     }
 }
 

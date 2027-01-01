@@ -3,8 +3,8 @@ use std::{rc::Rc, thread};
 use vde_core::Picture;
 use vde_status::{Emblem, Emblems, MenuLine, OfEmblems};
 use vde_toolkit::{
-    Docked, Menus, Ordered, Sign, Small, Tone,
-    config::{Panel as Taskbar, Shows},
+    CarriedSign, Docked, Menus, Ordered, Shuffle, Sign, Small, Told, Tone, Turned,
+    config::{OwnSign, Panel as Taskbar, Shows},
     widgets::{Entry, Icon},
 };
 
@@ -39,6 +39,24 @@ impl Arrow<'_> {
             Shows::Always => true,
             Shows::BehindTheArrow => self.is_unfolded || asks_to_be_seen,
             Shows::Never => false,
+        }
+    }
+
+    pub fn carries(&self, sign: OwnSign) -> Option<Turned<Message, Shuffle>> {
+        (!self.taskbar.is_locked).then(|| -> Turned<Message, Shuffle> {
+            Rc::new(move |shuffle| Message::DraggedAnIcon(sign.id().to_owned(), shuffle))
+        })
+    }
+
+    pub fn told(&self, sign: OwnSign, told: Told<Message>) -> Told<Message> {
+        match self.carries(sign) {
+            Some(said) => Told::Carried(Box::new(CarriedSign {
+                key: sign.id().to_owned(),
+                told,
+                said,
+            })),
+
+            None => told,
         }
     }
 
@@ -211,6 +229,14 @@ impl Shelf {
         order.extend(gone);
         taskbar.icon_order = order;
         taskbar.show(id, shows);
+    }
+
+    pub fn seen_behind(&self, taskbar: &Taskbar, is_unfolded: bool) -> usize {
+        self.either_side(taskbar)
+            .0
+            .iter()
+            .filter(|(emblem, _)| is_unfolded || emblem.asks_to_be_seen)
+            .count()
     }
 
     fn either_side(&self, taskbar: &Taskbar) -> (Vec<&Pictured>, Vec<&Pictured>) {

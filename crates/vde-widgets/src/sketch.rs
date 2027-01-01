@@ -229,6 +229,24 @@ impl<'a> Sketch<'a> {
         self.icon(rect.centered(side, side), icon, colour, behind);
     }
 
+    pub fn icon_turned_round_within(
+        &mut self,
+        rect: Rect,
+        side: f32,
+        icon: Icon,
+        colour: Rgb,
+        behind: Rgb,
+    ) {
+        let side = with_as_much_on_both_sides(rect.height, self.of(side));
+
+        self.icon(
+            rect.centered(side, side).turned_round(),
+            icon,
+            colour,
+            behind,
+        );
+    }
+
     pub fn picture_amid(&mut self, around: Rect, side: f32, picture: &Picture) {
         let near = picture.fitted_side_near(side.round());
         let side = with_as_much_on_both_sides(around.height, near);

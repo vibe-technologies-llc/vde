@@ -44,7 +44,9 @@ struct Remote {
 impl Entry {
     pub fn of(question: &Question, tool: Tool, folder: Option<&Path>) -> Option<Self> {
         match (question, tool) {
-            (Question::Passphrase { key }, Tool::Ssh) => Self::of_a_key(key, folder),
+            (Question::Passphrase { key }, Tool::Ssh | Tool::SshKeygen) => {
+                Self::of_a_key(key, folder)
+            }
 
             (Question::Password { person, host }, Tool::Ssh) => Some(Self {
                 wanted: attributes([
@@ -99,6 +101,10 @@ impl Entry {
             label: words::kept_key(name),
             key: Some(path),
         })
+    }
+
+    pub fn key(&self) -> Option<&Path> {
+        self.key.as_deref()
     }
 
     pub fn named(&self) -> Vec<(&str, &str)> {

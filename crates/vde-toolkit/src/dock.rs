@@ -8,6 +8,7 @@ use crate::{
 };
 
 pub const THE_PARTS: &str = "parts of the bar";
+pub const THE_ICONS: &str = "icons of the bar";
 
 #[derive(Clone)]
 pub struct Dock<M> {
@@ -89,6 +90,7 @@ pub struct Small<M> {
 #[derive(Clone)]
 pub enum Ordered<M> {
     Taken(Turned<M, Shuffle>),
+    Apart(Turned<M, Shuffle>),
     Passed,
 }
 
@@ -98,6 +100,7 @@ pub struct Music<M> {
     pub told: String,
     pub leaf: &'static str,
     pub buttons: Vec<Square<M>>,
+    pub carried: Option<Turned<M, Shuffle>>,
 }
 
 #[derive(Clone)]
@@ -111,6 +114,14 @@ pub enum Told<M> {
     Sign(Sign<M>, String),
     Count { text: String, is_quiet: bool },
     Lines(Vec<(String, Tone)>, String),
+    Carried(Box<CarriedSign<M>>),
+}
+
+#[derive(Clone)]
+pub struct CarriedSign<M> {
+    pub key: String,
+    pub told: Told<M>,
+    pub said: Turned<M, Shuffle>,
 }
 
 impl<M> From<Dock<M>> for Element<M> {

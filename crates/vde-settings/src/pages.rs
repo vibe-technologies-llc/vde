@@ -129,6 +129,7 @@ pub fn sheet_of(page: Page, app: &SettingsApp) -> Sheet {
 
             sheet.group("", vec![comes_back]);
             sheet.free("", app.beginning.view(&app.faces));
+            beginning::fill_the_parts(&mut sheet);
         }
 
         Page::Network => networks::fill(&mut sheet, app),

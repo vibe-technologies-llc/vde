@@ -9,6 +9,7 @@ use std::{
 };
 
 use lewton::inside_ogg::OggStreamReader;
+use opus_pure::{MAX_PACKET_SAMPLES, OggOpusReader, OpusHead, OpusMSDecoder, Trim};
 use serde::{Deserialize, Serialize};
 use vde_apart::{Reader, Tells};
 use vde_status::Clip;
@@ -34,6 +35,17 @@ pub struct Wanted {
 #[derive(Debug)]
 pub struct Speaker {
     asks: SyncSender<Wanted>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Seat {
+    Left,
+    Right,
+    Middle,
+    BehindLeft,
+    BehindRight,
+    Behind,
+    Deep,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -74,10 +86,12 @@ pub enum Unplayable {
 pub enum Flaw {
     #[error("a sound may be {LARGEST_FILE} bytes at most")]
     TooLarge,
-    #[error("only Ogg Vorbis and WAV are played")]
+    #[error("only Ogg Vorbis, Ogg Opus and WAV are played")]
     UnknownKind,
     #[error("the Ogg Vorbis is broken: {why}")]
     BrokenVorbis { why: String },
+    #[error("the Ogg Opus is broken: {why}")]
+    BrokenOpus { why: String },
     #[error("the WAV is broken")]
     BrokenWave,
     #[error("WAV samples of kind {kind} with {bits} bits are not played")]
@@ -117,12 +131,75 @@ impl Wanted {
     }
 }
 
+impl Seat {
+    const fn heard_by_each_ear(self) -> [f32; 2] {
+        const SHARED: f32 = std::f32::consts::FRAC_1_SQRT_2;
+
+        match self {
+            Self::Left => [1.0, 0.0],
+            Self::Right => [0.0, 1.0],
+            Self::Middle => [SHARED, SHARED],
+            Self::BehindLeft => [SHARED, 0.0],
+            Self::BehindRight => [0.0, SHARED],
+            Self::Behind => [0.5, 0.5],
+            Self::Deep => [0.0, 0.0],
+        }
+    }
+
+    const fn in_an_ogg(channels: u8) -> &'static [Self] {
+        use Seat::{Behind, BehindLeft, BehindRight, Deep, Left, Middle, Right};
+
+        match channels {
+            3 => &[Left, Middle, Right],
+            4 => &[Left, Right, BehindLeft, BehindRight],
+            5 => &[Left, Middle, Right, BehindLeft, BehindRight],
+            6 => &[Left, Middle, Right, BehindLeft, BehindRight, Deep],
+            7 => &[Left, Middle, Right, BehindLeft, BehindRight, Behind, Deep],
+            8 => &[
+                Left,
+                Middle,
+                Right,
+                BehindLeft,
+                BehindRight,
+                BehindLeft,
+                BehindRight,
+                Deep,
+            ],
+            _ => &[],
+        }
+    }
+
+    const fn in_a_wave(channels: u8) -> &'static [Self] {
+        use Seat::{Behind, BehindLeft, BehindRight, Deep, Left, Middle, Right};
+
+        match channels {
+            3 => &[Left, Right, Middle],
+            4 => &[Left, Right, BehindLeft, BehindRight],
+            5 => &[Left, Right, Middle, BehindLeft, BehindRight],
+            6 => &[Left, Right, Middle, Deep, BehindLeft, BehindRight],
+            7 => &[Left, Right, Middle, Deep, Behind, BehindLeft, BehindRight],
+            8 => &[
+                Left,
+                Right,
+                Middle,
+                Deep,
+                BehindLeft,
+                BehindRight,
+                BehindLeft,
+                BehindRight,
+            ],
+            _ => &[],
+        }
+    }
+}
+
 impl Shape {
     fn of(channels: u16, rate: u32, width: usize) -> Result<Self, Flaw> {
         const RATES: std::ops::RangeInclusive<u32> = 8_000..=192_000;
+        const MOST_CHANNELS: u8 = 8;
 
         match u8::try_from(channels) {
-            Ok(channels @ (1 | 2)) if RATES.contains(&rate) => Ok(Self {
+            Ok(channels @ 1..=MOST_CHANNELS) if RATES.contains(&rate) => Ok(Self {
                 channels,
                 rate,
                 width,
@@ -147,6 +224,38 @@ impl Shape {
             rate: self.rate,
             channels: self.channels,
             samples,
+        }
+    }
+
+    fn clip_for_two_ears(self, samples: Vec<i16>, seats: &[Seat]) -> Clip {
+        let all = self.clip(samples);
+
+        if self.channels <= 2 {
+            return all;
+        }
+
+        let heard: Vec<[f32; 2]> = seats.iter().map(|seat| seat.heard_by_each_ear()).collect();
+        let loudest = |ear: usize| heard.iter().map(|shares| shares[ear]).sum::<f32>();
+        let whole = loudest(0).max(loudest(1)).max(1.0);
+
+        Clip {
+            rate: all.rate,
+            channels: 2,
+            samples: all
+                .samples
+                .chunks_exact(usize::from(all.channels))
+                .flat_map(|moment| {
+                    [0, 1].map(|ear| {
+                        let sum: f32 = moment
+                            .iter()
+                            .zip(&heard)
+                            .map(|(sample, shares)| f32::from(*sample) * shares[ear])
+                            .sum();
+
+                        (sum / whole).round() as i16
+                    })
+                })
+                .collect(),
         }
     }
 }
@@ -254,7 +363,14 @@ fn read_apart(file: &File) -> Result<Clip, Unplayable> {
 }
 
 fn clip_of(heard: Heard) -> Result<Clip, Unplayable> {
+    const EARS: u8 = 2;
+
     let shape = Shape::of(heard.channels.into(), heard.rate, size_of::<i16>())?;
+
+    if shape.channels > EARS {
+        return Err(Unplayable::Garbled);
+    }
+
     let samples = heard
         .samples
         .as_chunks::<2>()
@@ -291,8 +407,10 @@ fn reads_a_sound(file: File, _: &[u8], tells: &mut Tells<'_>) -> io::Result<()> 
 fn decoded(bytes: &[u8]) -> Result<Clip, Flaw> {
     if bytes.len() > LARGEST_FILE {
         Err(Flaw::TooLarge)
+    } else if bytes.starts_with(b"OggS") && is_opus(bytes) {
+        of_an_opus(bytes)
     } else if bytes.starts_with(b"OggS") {
-        of_an_ogg(bytes)
+        of_a_vorbis(bytes)
     } else if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WAVE") {
         of_a_wave(&bytes[12..])
     } else {
@@ -300,7 +418,70 @@ fn decoded(bytes: &[u8]) -> Result<Clip, Flaw> {
     }
 }
 
-fn of_an_ogg(bytes: &[u8]) -> Result<Clip, Flaw> {
+fn is_opus(ogg: &[u8]) -> bool {
+    const PARTS_ARE_COUNTED_AT: usize = 26;
+
+    ogg.get(PARTS_ARE_COUNTED_AT)
+        .and_then(|parts| ogg.get(PARTS_ARE_COUNTED_AT + 1 + usize::from(*parts)..))
+        .is_some_and(|first| first.starts_with(b"OpusHead"))
+}
+
+fn of_an_opus(bytes: &[u8]) -> Result<Clip, Flaw> {
+    const RATE: i32 = 48_000;
+
+    let broken = |source: opus_pure::Error| Flaw::BrokenOpus {
+        why: source.to_string(),
+    };
+    let mut reader = OggOpusReader::new(Cursor::new(bytes)).map_err(broken)?;
+
+    let shape = Shape::of(
+        reader.head().channel_count.into(),
+        RATE.cast_unsigned(),
+        size_of::<i16>(),
+    )?;
+    let channels = usize::from(shape.channels);
+    let mut decoder = decoder_of(reader.head(), RATE).map_err(broken)?;
+    let mut trim = Trim::new(reader.head(), RATE, channels).map_err(broken)?;
+    let mut block = vec![0; MAX_PACKET_SAMPLES * channels];
+    let mut samples = Vec::new();
+
+    while samples.len() < shape.most_samples() {
+        let Some(packet) = reader.read_packet().map_err(broken)? else {
+            break;
+        };
+        let count = decoder
+            .decode_s16(&packet.data, MAX_PACKET_SAMPLES, &mut block)
+            .map_err(broken)?;
+
+        samples.extend(trim.keep(&packet, &block[..count * channels]));
+    }
+
+    Ok(shape.clip_for_two_ears(samples, Seat::in_an_ogg(shape.channels)))
+}
+
+fn decoder_of(head: &OpusHead, rate: i32) -> opus_pure::Result<OpusMSDecoder> {
+    let mut decoder = OpusMSDecoder::new(rate, head.channel_count.into(), head.mapping_family)?;
+
+    let layout = decoder.layout();
+    let is_laid_out_as_usual = head.mapping_family == 0
+        || layout.mapping == head.channel_mapping
+            && layout.nb_streams == usize::from(head.stream_count)
+            && layout.nb_coupled_streams == usize::from(head.coupled_count);
+
+    if !is_laid_out_as_usual {
+        return Err(opus_pure::Error::InvalidStream(
+            "its channels are laid out in a way of its own",
+        ));
+    }
+
+    for stream in decoder.streams_mut() {
+        stream.gain_q8 = head.output_gain_q8.into();
+    }
+
+    Ok(decoder)
+}
+
+fn of_a_vorbis(bytes: &[u8]) -> Result<Clip, Flaw> {
     let broken = |source: lewton::VorbisError| Flaw::BrokenVorbis {
         why: source.to_string(),
     };
@@ -321,7 +502,7 @@ fn of_an_ogg(bytes: &[u8]) -> Result<Clip, Flaw> {
         samples.extend(packet);
     }
 
-    Ok(shape.clip(samples))
+    Ok(shape.clip_for_two_ears(samples, Seat::in_an_ogg(shape.channels)))
 }
 
 fn of_a_wave(mut chunks: &[u8]) -> Result<Clip, Flaw> {
@@ -347,7 +528,7 @@ fn of_a_wave(mut chunks: &[u8]) -> Result<Clip, Flaw> {
                     })
                     .collect();
 
-                return Ok(shape.clip(samples));
+                return Ok(shape.clip_for_two_ears(samples, Seat::in_a_wave(shape.channels)));
             }
 
             _ => {}
@@ -398,6 +579,7 @@ pub mod tests {
         time::Duration,
     };
 
+    use opus_pure::{Application, MAX_PACKET_BYTES, OggOpusWriter, OpusHead, OpusMSEncoder};
     use vde_status::Clip;
 
     use super::{
@@ -495,8 +677,8 @@ pub mod tests {
         ));
         assert!(matches!(decoded(&whole[..30]), Err(Flaw::BrokenWave)));
         assert!(matches!(
-            decoded(&wave(6, 8000, 16, &[])),
-            Err(Flaw::UnknownShape { channels: 6, .. })
+            decoded(&wave(9, 8000, 16, &[])),
+            Err(Flaw::UnknownShape { channels: 9, .. })
         ));
         assert!(matches!(
             decoded(&wave(1, 1, 16, &[])),
@@ -510,6 +692,108 @@ pub mod tests {
         for end in 0..whole.len() {
             let _ = decoded(&whole[..end]);
         }
+    }
+
+    fn opus(channels: u8, family: u8, moments: usize) -> Vec<u8> {
+        const RATE: i32 = 48_000;
+        const OF_A_PACKET: usize = 960;
+
+        let many = usize::from(channels);
+        let mut coder =
+            OpusMSEncoder::new(RATE, many, family, Application::RestrictedLowDelay).unwrap();
+
+        let head = OpusHead::for_ms_encoder(&coder, 48_000);
+        let mut writer = OggOpusWriter::new(Vec::new(), head).unwrap();
+        let mut packet = vec![0; 8 * MAX_PACKET_BYTES];
+        let on_the_first_channel: Vec<f32> = (0..OF_A_PACKET * many)
+            .map(|at| {
+                let turn = (at / many) as f32 * std::f32::consts::TAU / 96.0;
+
+                if at % many == 0 {
+                    turn.sin() / 2.0
+                } else {
+                    0.0
+                }
+            })
+            .collect();
+
+        for _ in 0..moments {
+            let length = coder
+                .encode(&on_the_first_channel, OF_A_PACKET, &mut packet)
+                .unwrap();
+
+            writer.write_packet(&packet[..length]).unwrap();
+        }
+
+        writer.finish().unwrap()
+    }
+
+    fn loudness(clip: &Clip, ear: usize) -> i32 {
+        let all = clip.samples.iter().skip(ear).step_by(clip.channels.into());
+
+        all.map(|sample| i32::from(*sample).abs()).max().unwrap()
+    }
+
+    #[test]
+    fn opus_in_an_ogg_is_heard_with_as_many_channels_as_two_ears_take() {
+        let one = decoded(&opus(1, 0, 10)).unwrap();
+        let two = decoded(&opus(2, 0, 10)).unwrap();
+        let six = decoded(&opus(6, 1, 10)).unwrap();
+
+        assert_eq!((one.channels, two.channels, six.channels), (1, 2, 2));
+        assert!([&one, &two, &six].iter().all(|clip| clip.rate == 48_000));
+        assert!((8_000..=9_600).contains(&one.samples.len()));
+        assert!(loudness(&one, 0) > 10_000);
+
+        for clip in [&two, &six] {
+            assert!(loudness(clip, 0) > 3_000);
+            assert!(loudness(clip, 1) < loudness(clip, 0) / 8);
+        }
+
+        let apart = sent_as(&opus(6, 1, 10)).unwrap();
+
+        assert_eq!(told(&apart), told(&six));
+    }
+
+    #[test]
+    fn a_broken_opus_is_told_of_and_ends_nothing() {
+        let whole = opus(2, 0, 3);
+
+        for end in (0..whole.len()).step_by(7) {
+            let _ = decoded(&whole[..end]);
+        }
+
+        assert!(matches!(
+            decoded(&whole[..60]),
+            Err(Flaw::BrokenOpus { .. })
+        ));
+    }
+
+    #[test]
+    fn a_sound_for_more_than_two_ears_is_mixed_for_two_and_never_grows_too_loud() {
+        let moment = |samples: [i16; 6]| -> Vec<u8> {
+            samples
+                .iter()
+                .flat_map(|sample| sample.to_le_bytes())
+                .collect()
+        };
+        let heard = |samples| {
+            let clip = decoded(&wave(6, 48_000, 16, &moment(samples))).unwrap();
+
+            assert_eq!(clip.channels, 2);
+            [clip.samples[0], clip.samples[1]]
+        };
+
+        let [left, right] = heard([10_000, 0, 0, 0, 0, 0]);
+
+        assert!(left > 3_000 && right == 0);
+
+        let [left, right] = heard([0, 0, 10_000, 0, 0, 0]);
+
+        assert!(left > 2_000 && left == right);
+        assert_eq!(heard([0, 0, 0, 10_000, 0, 0]), [0, 0]);
+        assert_eq!(heard([i16::MAX; 6]), [i16::MAX; 2]);
+        assert_eq!(heard([i16::MIN; 6]), [i16::MIN; 2]);
     }
 
     fn themes(name: &str, files: &[&str]) -> (PathBuf, Vec<PathBuf>) {

@@ -70,8 +70,23 @@ pub struct Caller {
 }
 
 impl Tool {
-    pub const fn may_be_answered_from_memory(self) -> bool {
-        matches!(self, Self::Ssh | Self::GitRemote)
+    pub fn may_be_answered_from_memory(self, begun_with: &[&[u8]]) -> bool {
+        const SIGNS: [&[u8]; 2] = [b"-Y", b"sign"];
+        const GOES_WITH_SIGNING: [&[u8]; 5] = [b"-n", b"-f", b"-U", b"-q", b"-O"];
+
+        match self {
+            Self::Ssh | Self::GitRemote => true,
+
+            Self::SshKeygen => {
+                begun_with.get(1..3) == Some(&SIGNS)
+                    && begun_with[3..]
+                        .iter()
+                        .filter(|word| word.starts_with(b"-"))
+                        .all(|word| GOES_WITH_SIGNING.contains(word))
+            }
+
+            Self::Git => false,
+        }
     }
 
     const fn asker(self) -> Asker {
@@ -111,7 +126,7 @@ impl Caller {
             }
         });
         let trusted = tool
-            .filter(|tool| tool.may_be_answered_from_memory())
+            .filter(|tool| is_begun_to_be_answered(*tool, &told))
             .filter(|tool| is_in_the_first_world() && is_left_alone(&told, *tool))
             .filter(|_| is_read_by(&told))
             .zip(began(&told))
@@ -138,6 +153,14 @@ pub fn tool_of(program: &Metadata, known: &[(Tool, &str)]) -> Option<Tool> {
                 .is_ok_and(|there| (there.dev(), there.ino()) == (program.dev(), program.ino()))
         })
         .map(|(tool, _)| *tool)
+}
+
+fn is_begun_to_be_answered(tool: Tool, told: &Path) -> bool {
+    fs::read(told.join("cmdline")).is_ok_and(|words| {
+        let words: Vec<&[u8]> = words.split(|byte| *byte == 0).collect();
+
+        tool.may_be_answered_from_memory(&words)
+    })
 }
 
 fn is_of_the_system(file: &Metadata) -> bool {
@@ -287,9 +310,35 @@ mod tests {
     #[test]
     fn only_ssh_and_the_part_of_git_that_talks_to_servers_are_answered_from_memory() {
         let answered = [Tool::Ssh, Tool::SshKeygen, Tool::Git, Tool::GitRemote]
-            .map(Tool::may_be_answered_from_memory);
+            .map(|tool| tool.may_be_answered_from_memory(&[b"tool", b"key"]));
 
         assert_eq!(answered, [true, false, false, true]);
+    }
+
+    #[test]
+    fn ssh_keygen_is_answered_from_memory_while_it_signs_and_never_to_change_or_show_a_key() {
+        let is_answered = |line: &str| {
+            let words: Vec<&[u8]> = line.split(' ').map(str::as_bytes).collect();
+
+            Tool::SshKeygen.may_be_answered_from_memory(&words)
+        };
+
+        assert!(is_answered(
+            "ssh-keygen -Y sign -n git -f /home/ada/.ssh/id /tmp/buffer"
+        ));
+        assert!(is_answered("ssh-keygen -Y sign -n git -f id -U -q buffer"));
+
+        for other in [
+            "ssh-keygen",
+            "ssh-keygen -p -N new -f id",
+            "ssh-keygen -y -f id",
+            "ssh-keygen -p -N new -f id -C -Y sign",
+            "ssh-keygen -Y verify -f id",
+            "ssh-keygen -Y sign -f id -p -N new",
+            "-Y sign",
+        ] {
+            assert!(!is_answered(other), "{other}");
+        }
     }
 
     #[test]

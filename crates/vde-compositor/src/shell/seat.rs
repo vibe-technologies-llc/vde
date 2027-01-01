@@ -991,11 +991,13 @@ impl Shell {
     }
 
     fn grabbed(&mut self, window: WindowId) -> Option<(Point, Window)> {
-        self.steer_with_the_finger_on(|shell, surface| shell.window_of(surface) == Some(window));
-        self.steer_with_the_pen_on(|shell, surface| shell.window_of(surface) == Some(window));
+        let is_of_it = |shell: &Self, surface| shell.window_of(surface) == Some(window);
+        let touched = self.steer_with_the_finger_on(is_of_it);
 
-        let pointed_at = self.seat.pointed_at?;
-        let is_held = !self.seat.buttons.is_empty() && self.window_of(pointed_at) == Some(window);
+        self.steer_with_the_pen_on(is_of_it);
+
+        let pressed = touched.or(self.seat.pointed_at)?;
+        let is_held = !self.seat.buttons.is_empty() && self.window_of(pressed) == Some(window);
         let started = self.pointer().filter(|_| is_held)?.at;
         let known = self.desktop.window(window)?;
 

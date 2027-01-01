@@ -285,25 +285,26 @@ impl Shell {
         }
     }
 
-    pub(super) fn steer_with_the_finger_on(&mut self, is_on: impl Fn(&Self, SurfaceId) -> bool) {
+    pub(super) fn steer_with_the_finger_on(
+        &mut self,
+        is_on: impl Fn(&Self, SurfaceId) -> bool,
+    ) -> Option<SurfaceId> {
         if self.seat.is_pressed() || self.touches.is_steering() {
-            return;
+            return None;
         }
 
-        let Some(finger) = self
+        let finger = self
             .touches
             .fingers
             .iter()
             .find(|finger| is_on(self, finger.surface))
-            .copied()
-        else {
-            return;
-        };
+            .copied()?;
 
         self.take_the_fingers_from(finger.surface);
         self.touches.steers = Some(finger.number);
         self.point_at(finger.at, 0);
         self.seat.is_held_by_hand();
+        Some(finger.surface)
     }
 
     fn take_the_fingers_from(&mut self, surface: SurfaceId) {

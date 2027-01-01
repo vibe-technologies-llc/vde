@@ -40,6 +40,10 @@ use wayland_protocols::{
             wp_fractional_scale_v1::{self, WpFractionalScaleV1},
         },
         linux_dmabuf::zv1::server::zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1,
+        pointer_gestures::zv1::server::{
+            zwp_pointer_gesture_hold_v1::{self, ZwpPointerGestureHoldV1},
+            zwp_pointer_gestures_v1::{self, ZwpPointerGesturesV1},
+        },
         primary_selection::zv1::server::{
             zwp_primary_selection_device_manager_v1::{self, ZwpPrimarySelectionDeviceManagerV1},
             zwp_primary_selection_device_v1::{self, ZwpPrimarySelectionDeviceV1},
@@ -90,7 +94,7 @@ use wayland_server::{
 };
 
 use super::{Opening, PointerShape, Window, Wire};
-use crate::{Along, Bearing, Clipboard, Event, Files, Sides, Spot, Station, Writes};
+use crate::{Along, Bearing, Clipboard, Event, Files, Pointed, Sides, Spot, Station, Writes};
 
 const LEFT: u32 = 0x110;
 const KEY_C: u32 = 46;
@@ -117,6 +121,7 @@ struct Server {
     parts: HashMap<ObjectId, (VdeShellSurfaceV1, bool)>,
     positioners: HashMap<ObjectId, Positioned>,
     pointers: Vec<WlPointer>,
+    holds: Vec<ZwpPointerGestureHoldV1>,
     keyboards: Vec<WlKeyboard>,
     touches: Vec<WlTouch>,
     inputs: Vec<ZwpTextInputV3>,
@@ -163,6 +168,14 @@ impl Server {
         for pointer in &self.pointers {
             pointer.enter(serial, &surface, x, y);
             pointer.frame();
+        }
+    }
+
+    fn fingers_rest_on(&self, surface: usize, serial: u32) {
+        let surface = self.surface(surface);
+
+        for hold in &self.holds {
+            hold.begin(serial, 0, &surface, 2);
         }
     }
 
@@ -295,6 +308,7 @@ fn run_server(stream: UnixStream, wake: OwnedFd, incoming: Receiver<Command>, xd
     handle.create_global::<Server, WlDataDeviceManager, _>(3, ());
     handle.create_global::<Server, ZwpPrimarySelectionDeviceManagerV1, _>(1, ());
     handle.create_global::<Server, WpCursorShapeManagerV1, _>(1, ());
+    handle.create_global::<Server, ZwpPointerGesturesV1, _>(3, ());
     handle.create_global::<Server, WpViewporter, _>(1, ());
     handle.create_global::<Server, WpFractionalScaleManagerV1, _>(1, ());
     handle.create_global::<Server, ZwpTextInputManagerV3, _>(1, ());
@@ -592,6 +606,48 @@ impl Dispatch<WlPointer, ()> for Server {
         _: &Client,
         _: &WlPointer,
         _: wl_pointer::Request,
+        (): &(),
+        _: &DisplayHandle,
+        _: &mut DataInit<'_, Self>,
+    ) {
+    }
+}
+
+impl GlobalDispatch<ZwpPointerGesturesV1, ()> for Server {
+    fn bind(
+        _: &mut Self,
+        _: &DisplayHandle,
+        _: &Client,
+        new: New<ZwpPointerGesturesV1>,
+        (): &(),
+        data: &mut DataInit<'_, Self>,
+    ) {
+        data.init(new, ());
+    }
+}
+
+impl Dispatch<ZwpPointerGesturesV1, ()> for Server {
+    fn request(
+        server: &mut Self,
+        _: &Client,
+        _: &ZwpPointerGesturesV1,
+        request: zwp_pointer_gestures_v1::Request,
+        (): &(),
+        _: &DisplayHandle,
+        data: &mut DataInit<'_, Self>,
+    ) {
+        if let zwp_pointer_gestures_v1::Request::GetHoldGesture { id, .. } = request {
+            server.holds.push(data.init(id, ()));
+        }
+    }
+}
+
+impl Dispatch<ZwpPointerGestureHoldV1, ()> for Server {
+    fn request(
+        _: &mut Self,
+        _: &Client,
+        _: &ZwpPointerGestureHoldV1,
+        _: zwp_pointer_gesture_hold_v1::Request,
         (): &(),
         _: &DisplayHandle,
         _: &mut DataInit<'_, Self>,
@@ -1652,4 +1708,32 @@ fn a_window_knows_the_name_by_which_another_program_can_belong_to_it() {
 
     assert_eq!(window.nameplate().name().as_deref(), Some("window 0"));
     assert_eq!(popup.nameplate().name(), None);
+}
+
+#[test]
+fn fingers_that_rest_on_the_touchpad_scroll_by_nothing_in_the_window_below_them_alone() {
+    let (desk, wire) = Desk::new();
+    let mut window = Window::open(&wire, Opening::default()).unwrap();
+    let mut other = Window::open(&wire, Opening::default()).unwrap();
+
+    sync(&mut window);
+    sync(&mut other);
+
+    desk.on(|server| {
+        server.pointer_enter(0, 70, 10.0, 10.0);
+        server.fingers_rest_on(0, 71);
+    });
+
+    let rests = Event::Pointer(Pointed::Scrolled {
+        across: 0.0,
+        down: 0.0,
+        is_smooth: true,
+    });
+    let heard = |window: &mut Window| {
+        window.queue.catch_up(&mut window.state).unwrap();
+        window.wait(Some(std::time::Instant::now())).unwrap()
+    };
+
+    assert!(heard(&mut window).contains(&rests));
+    assert!(!heard(&mut other).contains(&rests));
 }

@@ -285,7 +285,7 @@ impl Shell {
             .get(&origin)
             .map(|surface| surface.raw.clone());
 
-        if let Some(origin) = &origin {
+        let touched = origin.as_ref().and_then(|origin| {
             let is_of_its_program = |shell: &Self, surface| {
                 shell
                     .surfaces
@@ -293,14 +293,18 @@ impl Shell {
                     .is_some_and(|surface| surface.raw.id().same_client_as(&origin.id()))
             };
 
-            self.steer_with_the_finger_on(is_of_its_program);
-            self.steer_with_the_pen_on(is_of_its_program);
-        }
+            let touched = self.steer_with_the_finger_on(is_of_its_program);
 
-        let pointed_at = self.seat.pointed_at.and_then(|id| self.surfaces.get(&id));
+            self.steer_with_the_pen_on(is_of_its_program);
+            touched
+        });
+
+        let pressed = touched
+            .or(self.seat.pointed_at)
+            .and_then(|id| self.surfaces.get(&id));
         let is_held = self.seat.is_pressed()
             && !self.is_dragging()
-            && pointed_at
+            && pressed
                 .zip(origin.as_ref())
                 .is_some_and(|(at, origin)| at.raw.id().same_client_as(&origin.id()));
         let Some(origin) = origin.filter(|_| is_held) else {

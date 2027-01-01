@@ -5,6 +5,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use vde_config::{Session, SessionPart};
 use vde_supervisor::{Importance, Part};
 
 use crate::{
@@ -19,15 +20,15 @@ const LETS_IN: &str = "vde-greeter";
 const SPEAKS_X11: &str = "vde-x11";
 const OPEN_WHILE: &str = "VDE_OPEN_WHILE_THERE_IS";
 const KEEPS_SECRETS: &str = "vde-secrets";
-const SHELL: [&str; 8] = [
-    "vde-wallpaper",
-    "vde-panel",
-    "vde-launcher",
-    "vde-clipboard",
-    "vde-notifications",
-    "vde-consent",
-    "vde-lock",
-    TELLS_OF_THE_LOCK,
+const SHELL: [(&str, Option<SessionPart>); 8] = [
+    ("vde-wallpaper", Some(SessionPart::Wallpaper)),
+    ("vde-panel", Some(SessionPart::Panel)),
+    ("vde-launcher", Some(SessionPart::Launcher)),
+    ("vde-clipboard", Some(SessionPart::Clipboard)),
+    ("vde-notifications", Some(SessionPart::Notifications)),
+    ("vde-consent", None),
+    ("vde-lock", None),
+    (TELLS_OF_THE_LOCK, None),
 ];
 const WATCHES_THE_DRIVES: (&str, &str) = ("vde-disks", "--watches");
 
@@ -35,21 +36,22 @@ pub fn all(
     door: &Door,
     x11: Option<&X11Door>,
     of_the_keyring: Option<OwnedFd>,
+    chosen: &Session,
 ) -> Result<Vec<Part>> {
     let program = own_place()?;
     let beside = |name: &str| program.with_file_name(name);
 
     let (watcher, watches) = WATCHES_THE_DRIVES;
 
-    let watches_the_drives = Part {
+    let watches_the_drives = chosen.begins(SessionPart::DriveHealth).then(|| Part {
         arguments: vec![watches.into()],
         ..shell_part(watcher, beside(watcher), door, x11)
-    };
+    });
 
-    let keeps_secrets = Part {
+    let keeps_secrets = chosen.begins(SessionPart::Keyring).then(|| Part {
         stdin: of_the_keyring,
         ..shell_part(KEEPS_SECRETS, beside(KEEPS_SECRETS), door, x11)
-    };
+    });
 
     let speaks_x11 = match x11 {
         Some(door_of_x11) => Some(Part {
@@ -59,14 +61,10 @@ pub fn all(
         None => None,
     };
 
-    Ok([compositor(&program, door)?, keeps_secrets]
-        .into_iter()
-        .chain(
-            SHELL
-                .into_iter()
-                .map(|name| shell_part(name, beside(name), door, x11)),
-        )
-        .chain([watches_the_drives])
+    Ok(std::iter::once(compositor(&program, door)?)
+        .chain(keeps_secrets)
+        .chain(shell_of(chosen).map(|name| shell_part(name, beside(name), door, x11)))
+        .chain(watches_the_drives)
         .chain(speaks_x11)
         .collect())
 }
@@ -79,6 +77,13 @@ pub fn of_the_login_screen(door: &Door) -> Result<Vec<Part>> {
     };
 
     Ok(vec![compositor(&program, door)?, screen])
+}
+
+fn shell_of(chosen: &Session) -> impl Iterator<Item = &'static str> {
+    SHELL
+        .into_iter()
+        .filter(|(_, part)| part.is_none_or(|part| chosen.begins(part)))
+        .map(|(name, _)| name)
 }
 
 fn own_place() -> Result<PathBuf> {
@@ -239,7 +244,27 @@ fn before(name: &str, first: &Path, usual: &str) -> OsString {
 mod tests {
     use std::{env, ffi::OsString, fs, process};
 
-    use super::asking_beside;
+    use vde_config::{Session, SessionPart};
+
+    use super::{SHELL, asking_beside, shell_of};
+
+    #[test]
+    fn the_lock_the_questions_about_rights_and_the_portal_begin_whatever_is_turned_off() {
+        let nothing_optional = Session {
+            without: SessionPart::ALL.into(),
+        };
+        let without_the_clipboard = Session {
+            without: vec![SessionPart::Clipboard],
+        };
+
+        assert_eq!(shell_of(&Session::default()).count(), SHELL.len());
+        assert_eq!(
+            shell_of(&nothing_optional).collect::<Vec<_>>(),
+            ["vde-launcher", "vde-consent", "vde-lock", "vde-portal"]
+        );
+        assert!(shell_of(&without_the_clipboard).all(|name| name != "vde-clipboard"));
+        assert_eq!(shell_of(&without_the_clipboard).count(), SHELL.len() - 1);
+    }
 
     #[test]
     fn secrets_are_asked_for_by_us_only_where_the_person_has_not_said_otherwise() {

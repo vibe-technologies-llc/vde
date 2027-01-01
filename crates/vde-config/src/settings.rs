@@ -28,6 +28,7 @@ use crate::{
     protocols::Offered,
     rules::Rule,
     screens::Screen,
+    session::Session,
     sound::Sound,
     tablets::{DrawingTablet, Touchscreen},
     understood::{Skipped, understood},
@@ -710,6 +711,7 @@ pub struct Settings {
     pub films: Films,
     pub sound: Sound,
     pub ease: Ease,
+    pub session: Session,
     #[serde(rename = "settings")]
     pub preferences: Preferences,
 }
@@ -1464,6 +1466,7 @@ impl Default for Settings {
             films: Films::default(),
             sound: Sound::default(),
             ease: Ease::default(),
+            session: Session::default(),
             preferences: Preferences::default(),
         }
     }

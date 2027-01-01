@@ -7,7 +7,7 @@ use vde_color::Display;
 use vde_config::Settings;
 use vde_core::{KeyEvent, Pixels, Size};
 use vde_render::{Framed, Onto, PlacedCells, Renderer, Scene, Sketched};
-use vde_wayland::Pointed;
+use vde_wayland::{Pointed, Touched};
 use vde_widgets::{Entry, Measure, Moment, Mover, Rect, Shape, Stand, Tiles};
 
 pub use self::{film::Film, walk::Walked};
@@ -17,6 +17,7 @@ use crate::{
     error::{Error, Result},
     face::Face,
     mirror::{self, Mirror},
+    touch::{Surface, Touch},
     window::writing_of,
 };
 
@@ -24,6 +25,7 @@ pub const BESIDE_WHAT_IS_RAISED: i32 = 32;
 
 pub struct Offscreen<A: App> {
     face: Face<A>,
+    touch: Touch,
 }
 
 impl<A: App> Offscreen<A> {
@@ -35,7 +37,10 @@ impl<A: App> Offscreen<A> {
         face.fits(face.extent, None);
         face.is_settled(settings, Instant::now());
         face.settle(Instant::now());
-        Self { face }
+        Self {
+            face,
+            touch: Touch::default(),
+        }
     }
 
     pub fn measure_of(renderer: &Renderer, settings: &Settings) -> Measure {
@@ -69,6 +74,20 @@ impl<A: App> Offscreen<A> {
 
     pub fn points(&mut self, pointed: Pointed) {
         self.face.point(pointed, Instant::now());
+        self.face.settle(Instant::now());
+    }
+
+    pub fn feels(&mut self, touched: Touched) {
+        let factor = self.face.extent.factor();
+
+        self.touch.hear(
+            Surface::Window,
+            touched,
+            &mut self.face,
+            |x, y| (x, y),
+            factor,
+            Instant::now(),
+        );
         self.face.settle(Instant::now());
     }
 

@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 lewton.workspace = true
+opus-pure.workspace = true
 parking_lot.workspace = true
 postcard.workspace = true
 rustix.workspace = true

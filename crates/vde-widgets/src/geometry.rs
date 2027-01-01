@@ -55,6 +55,14 @@ impl Rect {
         }
     }
 
+    pub fn turned_round(&self) -> Self {
+        Self {
+            x: self.right(),
+            width: -self.width,
+            ..*self
+        }
+    }
+
     pub fn centered(&self, width: f32, height: f32) -> Self {
         Self {
             x: (self.x + (self.width - width) / 2.0).round(),

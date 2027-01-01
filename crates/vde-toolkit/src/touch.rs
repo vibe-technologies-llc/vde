@@ -183,8 +183,8 @@ impl Touch {
 
             Finger::Moved { x, y, across, down }
                 if !self.is_scrolling
-                    && across.abs() > down.abs()
-                    && face.is_swiped_by_a_finger() =>
+                    && (face.is_carried_by_a_finger()
+                        || across.abs() > down.abs() && face.is_swiped_by_a_finger()) =>
             {
                 let at = self.touching.map_or(0, |touching| touching.at);
 

@@ -59,6 +59,10 @@ use wayland_protocols::{
             zwp_linux_dmabuf_feedback_v1::{self, ZwpLinuxDmabufFeedbackV1},
             zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1,
         },
+        pointer_gestures::zv1::client::{
+            zwp_pointer_gesture_hold_v1::{self, ZwpPointerGestureHoldV1},
+            zwp_pointer_gestures_v1::ZwpPointerGesturesV1,
+        },
         presentation_time::client::{
             wp_presentation::WpPresentation,
             wp_presentation_feedback::{self, WpPresentationFeedback},
@@ -175,6 +179,8 @@ pub struct State {
     pub(crate) touch: Option<WlTouch>,
     pub(crate) shapes: Option<WpCursorShapeManagerV1>,
     pub(crate) shape: Option<WpCursorShapeDeviceV1>,
+    pub(crate) gestures: Option<ZwpPointerGesturesV1>,
+    hold: Option<ZwpPointerGestureHoldV1>,
     pub(crate) entered: Option<u32>,
     pub(crate) scale: u32,
     pub(crate) has_fractional_scale: bool,
@@ -223,6 +229,8 @@ impl State {
             touch: None,
             shapes: None,
             shape: None,
+            gestures: None,
+            hold: None,
             entered: None,
             scale: SCALE_ONE,
             has_fractional_scale: false,
@@ -258,6 +266,14 @@ impl State {
 
         if let Some(shapes) = self.shapes.take() {
             shapes.destroy();
+        }
+
+        if let Some(hold) = self.hold.take() {
+            hold.destroy();
+        }
+
+        if let Some(gestures) = self.gestures.take() {
+            gestures.release();
         }
 
         if let Some(pointer) = self.pointer.take() {
@@ -647,11 +663,19 @@ impl Dispatch<WlSeat, ()> for State {
                     .shapes
                     .as_ref()
                     .map(|shapes| shapes.get_pointer(&pointer, queue, ()));
+                state.hold = state
+                    .gestures
+                    .as_ref()
+                    .map(|gestures| gestures.get_hold_gesture(&pointer, queue, ()));
                 state.pointer = Some(pointer);
             }
         } else if let Some(pointer) = state.pointer.take() {
             if let Some(shape) = state.shape.take() {
                 shape.destroy();
+            }
+
+            if let Some(hold) = state.hold.take() {
+                hold.destroy();
             }
 
             pointer.release();
@@ -904,6 +928,27 @@ impl Dispatch<WlPointer, ()> for State {
     }
 }
 
+impl Dispatch<ZwpPointerGestureHoldV1, ()> for State {
+    fn event(
+        state: &mut Self,
+        _: &ZwpPointerGestureHoldV1,
+        event: zwp_pointer_gesture_hold_v1::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let zwp_pointer_gesture_hold_v1::Event::Begin { surface, .. } = event
+            && state.is_ours(&surface)
+        {
+            state.events.push(Event::Pointer(Pointed::Scrolled {
+                across: 0.0,
+                down: 0.0,
+                is_smooth: true,
+            }));
+        }
+    }
+}
+
 impl Dispatch<WlTouch, ()> for State {
     fn event(
         state: &mut Self,
@@ -1088,6 +1133,7 @@ impl Dispatch<ExtBackgroundEffectManagerV1, ()> for State {
 
 delegate_noop!(State: VdeAskingV1);
 delegate_noop!(State: XdgWmDialogV1);
+delegate_noop!(State: ZwpPointerGesturesV1);
 delegate_noop!(State: ZwpKeyboardShortcutsInhibitManagerV1);
 delegate_noop!(State: ignore ZwpKeyboardShortcutsInhibitorV1);
 delegate_noop!(State: XdgDialogV1);

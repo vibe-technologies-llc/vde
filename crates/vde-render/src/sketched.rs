@@ -527,12 +527,17 @@ impl<'a> Drawing<'_, 'a> {
     }
 
     fn draw_an_icon(&mut self, rect: Rect, icon: Icon, ink: Ink) {
-        let side = rect.width.min(rect.height).round().max(0.0) as u32;
+        let side = rect.width.abs().min(rect.height).round().max(0.0) as u32;
+        let is_turned_round = rect.width < 0.0;
 
         self.steps.push(Step::Ink(Inked {
-            mark: Mark::Icon(icon, side),
+            mark: if is_turned_round {
+                Mark::IconTurnedRound(icon, side)
+            } else {
+                Mark::Icon(icon, side)
+            },
             at: Point {
-                x: rect.x.round() as i32,
+                x: rect.x.min(rect.right()).round() as i32,
                 y: rect.y.round() as i32,
             },
             colour: ink.colour,

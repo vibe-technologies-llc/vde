@@ -7,7 +7,8 @@ use vde_widgets::{
 use super::{Among, Deed, Pen, areas::who_of_an_area, shuffled};
 use crate::{
     dock::{
-        Block, DeskTile, Dock, Docked, Half, Knob, Music, Ordered, Small, THE_PARTS, Tile, Told,
+        Block, CarriedSign, DeskTile, Dock, Docked, Half, Knob, Music, Ordered, Small, THE_ICONS,
+        THE_PARTS, Tile, Told,
     },
     element::{Sign, Tone, Turned},
     heard::{Label, said_and_chord},
@@ -27,6 +28,7 @@ const COUNT: f32 = 16.0;
 const BESIDE_A_COUNT: f32 = 5.0;
 const BEFORE_A_SHARE: f32 = 4.0;
 const AROUND_THE_MUSIC: f32 = 6.0;
+const AROUND_WHAT_IS_TOLD: f32 = 8.0;
 const COVER: f32 = 20.0;
 const BUTTON: f32 = 24.0;
 const TALL_DESK: f32 = 20.0;
@@ -69,6 +71,8 @@ struct Segment {
 enum InTheHand<'a, M> {
     Program(&'a Tile<M>),
     Small(&'a Small<M>),
+    Music(&'a Music<M>),
+    Told(&'a CarriedSign<M>),
     Block(usize, &'a Block<M>),
 }
 
@@ -235,7 +239,7 @@ impl<M: Clone> Pen<'_, '_, M> {
                 Docked::Small(small) => {
                     let held = self.look.shuffled.filter(|(held, _)| {
                         *held == who_of_a_small(small)
-                            && matches!(small.order, Some(Ordered::Taken(_)))
+                            && matches!(small.order, Some(Ordered::Taken(_) | Ordered::Apart(_)))
                     });
 
                     if let Some((_, at)) = held {
@@ -257,6 +261,44 @@ impl<M: Clone> Pen<'_, '_, M> {
 
                     if let Some((_, at)) = held {
                         in_the_hand = Some((InTheHand::Block(place, block), at, segment));
+                    }
+                }
+
+                Docked::Music(music) => {
+                    let held = self.look.shuffled.filter(|(held, _)| {
+                        *held == who_of_the_music(music) && music.carried.is_some()
+                    });
+
+                    if let Some((_, at)) = held {
+                        let slot = run.centered(segment, self.on.of(fit.small));
+
+                        self.draw_the_slot(slot, &fit);
+                        in_the_hand = Some((InTheHand::Music(music), at, segment));
+                    } else {
+                        self.draw_the_music(music, segment, run, &fit);
+                    }
+                }
+
+                Docked::Halves(halves) => {
+                    let held = self.look.shuffled.and_then(|(held, at)| {
+                        let carried = carried_in(halves)
+                            .find(|carried| who_of_what_is_carried(carried) == held)?;
+
+                        Some((carried, at))
+                    });
+
+                    self.draw_the_halves(halves, place, segment, run, &fit);
+
+                    if let Some((carried, at)) = held {
+                        let length =
+                            length_of(&carried.told, run.is_upright, &fit, self.on.measure);
+                        let segment = Segment {
+                            start: segment.start,
+                            length,
+                        }
+                        .wider(self.on.of(AROUND_WHAT_IS_TOLD));
+
+                        in_the_hand = Some((InTheHand::Told(carried), at, segment));
                     }
                 }
 
@@ -598,7 +640,10 @@ impl<M: Clone> Pen<'_, '_, M> {
     ) {
         let half = match part {
             InTheHand::Block(..) => 0.0,
-            InTheHand::Program(_) | InTheHand::Small(_) => self.on.of(BETWEEN) / 2.0,
+            InTheHand::Program(_)
+            | InTheHand::Small(_)
+            | InTheHand::Music(_)
+            | InTheHand::Told(_) => self.on.of(BETWEEN) / 2.0,
         };
         let start = if run.is_upright { y } else { x } + half;
         let most = (run.whole().end() - segment.length).max(run.start());
@@ -609,7 +654,10 @@ impl<M: Clone> Pen<'_, '_, M> {
         };
         let slot = match part {
             InTheHand::Program(_) | InTheHand::Block(..) => run.at(held),
-            InTheHand::Small(_) => run.centered(held, self.on.of(fit.small)),
+
+            InTheHand::Small(_) | InTheHand::Music(_) | InTheHand::Told(_) => {
+                run.centered(held, self.on.of(fit.small))
+            }
         };
         let radius = self.on.of(fit.round);
         let raised = self.on.wear.raised;
@@ -621,6 +669,13 @@ impl<M: Clone> Pen<'_, '_, M> {
             InTheHand::Program(tile) => self.draw_what_a_program_is(tile, held, edge, run, fit),
 
             InTheHand::Small(small) => self.draw_what_a_small_is(small, held, run, fit),
+            InTheHand::Music(music) => self.draw_what_the_music_is(music, held, run, fit),
+
+            InTheHand::Told(CarriedSign { told, .. }) => {
+                let within = held.wider(-self.on.of(AROUND_WHAT_IS_TOLD));
+
+                self.draw_what_is_told(told, run.at(within), run, fit);
+            }
 
             InTheHand::Block(place, block) => {
                 self.draw_what_is_in(block, (place, held), edge, run, fit);
@@ -1013,13 +1068,9 @@ impl<M: Clone> Pen<'_, '_, M> {
             target.wheeled.clone_from(&sign.wheeled);
 
             if let Some(order) = &small.order {
-                target.among = Some(Among {
-                    group: named("icons of the bar"),
-                    is_upright: run.is_upright,
-                    is_brought: false,
-                });
+                target.among = Some(among_the_icons(run, matches!(order, Ordered::Apart(_))));
                 target.shuffled = match order {
-                    Ordered::Taken(said) => Some(said.clone()),
+                    Ordered::Taken(said) | Ordered::Apart(said) => Some(said.clone()),
                     Ordered::Passed => None,
                 };
             }
@@ -1029,23 +1080,37 @@ impl<M: Clone> Pen<'_, '_, M> {
     }
 
     fn draw_the_music(&mut self, music: &Music<M>, segment: Segment, run: Run, fit: &Fit) {
+        let pill = run.centered(segment, self.on.of(fit.small));
+
+        self.come_along("music", pill, run);
+        self.draw_what_the_music_is(music, segment, run, fit);
+        self.on.entered();
+    }
+
+    fn draw_what_the_music_is(&mut self, music: &Music<M>, segment: Segment, run: Run, fit: &Fit) {
         const ICON: f32 = 16.0;
         const ROUND_OF_A_COVER: f32 = 5.0;
 
         let wear = *self.on.wear;
-        let who = named(("music", music.leaf));
+        let who = who_of_the_music(music);
         let pill = run.centered(segment, self.on.of(fit.small));
         let radius = self.on.of(8.0);
         let reach = self.reach(segment, run);
         let is_pointed = self.is_pointed(reach);
 
-        self.come_along("music", pill, run);
         self.on.fill(pill, wear.raised, radius);
 
         let under = self.light_within_a_reach(who, pill, reach, radius);
 
         self.target(who, reach, Deed::Raise(music.leaf), None);
         self.told(&music.told);
+
+        if let Some(target) = self.targets.last_mut()
+            && let Some(said) = &music.carried
+        {
+            target.among = Some(among_the_icons(run, true));
+            target.shuffled = Some(said.clone());
+        }
 
         let (around, side) = (self.on.of(AROUND_THE_MUSIC), self.on.of(COVER));
 
@@ -1111,7 +1176,6 @@ impl<M: Clone> Pen<'_, '_, M> {
             left += button;
         }
 
-        self.on.entered();
         self.ring_in(who, pill, radius);
     }
 
@@ -1249,8 +1313,25 @@ impl<M: Clone> Pen<'_, '_, M> {
         for (place, told) in half.parts.iter().enumerate() {
             let length = length_of(told, run.is_upright, fit, self.on.measure);
             let at = Segment { start, length };
+            let carried = match told {
+                Told::Carried(carried) => Some(&**carried),
+                _ => None,
+            };
+            let is_in_the_hand = carried.is_some_and(|carried| {
+                let who = who_of_what_is_carried(carried);
 
-            self.draw_what_is_told(told, around.at(at), run, fit);
+                self.look.shuffled.is_some_and(|(held, _)| held == who)
+            });
+
+            if is_in_the_hand {
+                let wider = at.wider(self.on.of(fit.between_signs / 2.0));
+                let slot = around.centered(wider, self.on.of(fit.line + fit.between_signs));
+
+                self.draw_the_slot(slot, fit);
+            } else {
+                self.draw_what_is_told(told, around.at(at), run, fit);
+            }
+
             start = at.end();
 
             let after = match half.parts.get(place + 1) {
@@ -1267,7 +1348,7 @@ impl<M: Clone> Pen<'_, '_, M> {
 
             if let Some((text, wheeled)) = hint_of(told) {
                 self.target(
-                    named((who, place)),
+                    carried.map_or_else(|| named((who, place)), who_of_what_is_carried),
                     run.within(self.view).at(sensed),
                     Deed::Raise(half.leaf),
                     None,
@@ -1276,6 +1357,11 @@ impl<M: Clone> Pen<'_, '_, M> {
 
                 if let Some(target) = self.targets.last_mut() {
                     target.wheeled = wheeled;
+
+                    if let Some(carried) = carried {
+                        target.among = Some(among_the_icons(run, true));
+                        target.shuffled = Some(carried.said.clone());
+                    }
                 }
 
                 reached = sensed.end();
@@ -1300,6 +1386,8 @@ impl<M: Clone> Pen<'_, '_, M> {
         let behind = self.behind;
 
         match told {
+            Told::Carried(carried) => self.draw_what_is_told(&carried.told, slot, run, fit),
+
             Told::Sign(sign, _) => {
                 let ink = self.colour_of(sign.tone);
                 let side = self.on.of(fit.line);
@@ -1695,6 +1783,7 @@ fn marks_in(
 
 const fn before_a<M>(told: &Told<M>, fit: &Fit) -> f32 {
     match told {
+        Told::Carried(_) => fit.between_signs,
         Told::Count { .. } => BETWEEN,
         Told::Sign(..) | Told::Lines(..) => fit.between_signs,
     }
@@ -1702,6 +1791,7 @@ const fn before_a<M>(told: &Told<M>, fit: &Fit) -> f32 {
 
 fn length_of<M>(told: &Told<M>, is_upright: bool, fit: &Fit, measure: &Measure) -> f32 {
     match told {
+        Told::Carried(carried) => length_of(&carried.told, is_upright, fit, measure),
         Told::Sign(sign, _) if is_upright || sign.text.is_empty() => measure.of(fit.line),
 
         Told::Sign(sign, _) => {
@@ -1728,6 +1818,7 @@ fn length_of<M>(told: &Told<M>, is_upright: bool, fit: &Fit, measure: &Measure) 
 
 fn hint_of<M>(told: &Told<M>) -> Option<(&str, Option<Turned<M, i32>>)> {
     match told {
+        Told::Carried(carried) => hint_of(&carried.told),
         Told::Sign(sign, hint) => Some((hint, sign.wheeled.clone())),
         Told::Lines(_, hint) => Some((hint, None)),
         Told::Count { .. } => None,
@@ -1776,6 +1867,32 @@ fn who_of<M>(tile: &Tile<M>) -> u64 {
 
 fn who_of_a_small<M>(small: &Small<M>) -> u64 {
     named(("small", &small.key))
+}
+
+fn who_of_the_music<M>(music: &Music<M>) -> u64 {
+    named(("music", music.leaf))
+}
+
+fn who_of_what_is_carried<M>(carried: &CarriedSign<M>) -> u64 {
+    named(("carried", &carried.key))
+}
+
+fn carried_in<M>(halves: &[Half<M>]) -> impl Iterator<Item = &CarriedSign<M>> {
+    halves
+        .iter()
+        .flat_map(|half| &half.parts)
+        .filter_map(|told| match told {
+            Told::Carried(carried) => Some(&**carried),
+            _ => None,
+        })
+}
+
+fn among_the_icons(run: Run, is_apart: bool) -> Among {
+    Among {
+        group: named(THE_ICONS),
+        is_upright: run.is_upright,
+        is_brought: is_apart,
+    }
 }
 
 #[cfg(test)]

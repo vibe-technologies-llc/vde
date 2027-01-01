@@ -2,7 +2,7 @@ use std::{collections::HashMap, time::Instant};
 
 use vde_config::Settings;
 use vde_core::{Key, KeyEvent, Modifiers};
-use vde_wayland::{Pointed, PointerButton};
+use vde_wayland::{Pointed, PointerButton, Touched};
 use vde_widgets::{Measure, Pane, Tab, TabId, Tabs};
 
 use super::Lifted;
@@ -12,6 +12,7 @@ use crate::{
     element::Element,
     face::Face,
     house::{House, Parcel},
+    touch::{Surface, Touch},
 };
 
 type Note = (Tab, String);
@@ -203,6 +204,63 @@ fn a_tab_pulled_away_leaves_the_strip_and_hangs_as_a_picture_of_itself() {
     assert_eq!(card.lines, ["note of b"]);
     assert_eq!(shown(&face), ["a", "c"]);
     assert_eq!(face.app.tabs.focused().id, c);
+}
+
+#[test]
+fn a_finger_pulls_a_tab_off_and_it_hangs_on_once_the_desktop_takes_the_finger_over() {
+    let mut face = lodged(&house(), shelf("one", &["a", "b", "c"]));
+    let mut touch = Touch::default();
+
+    let mut feels = |face: &mut Face<Shelf>, touched| {
+        touch.hear(
+            Surface::Window,
+            touched,
+            face,
+            |x, y| (x, y),
+            1.0,
+            Instant::now(),
+        );
+        face.settle(Instant::now());
+        face.wishes()
+    };
+    let b = ids(&face)[1];
+    let (x, y) = on_the_surface(&face, middle_of(&face, b));
+
+    feels(&mut face, Touched::Down { id: 1, x, y, at: 0 });
+
+    assert!(
+        feels(
+            &mut face,
+            Touched::Moved {
+                id: 1,
+                x,
+                y: y + 12.0
+            }
+        )
+        .is_empty()
+    );
+
+    let wishes = feels(
+        &mut face,
+        Touched::Moved {
+            id: 1,
+            x: x + 30.0,
+            y: y + 200.0,
+        },
+    );
+
+    assert!(matches!(
+        &wishes[..],
+        [Wish::CarryATab(Lifted::Card(card))] if card.title == "b"
+    ));
+
+    assert!(feels(&mut face, Touched::Cancelled).is_empty());
+    assert_eq!(shown(&face), ["a", "c"]);
+
+    face.tab_carried_over(true, Instant::now());
+
+    assert_eq!(face.departures().len(), 1);
+    assert!(!ids(&face).contains(&b));
 }
 
 #[test]

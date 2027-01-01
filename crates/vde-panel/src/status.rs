@@ -97,6 +97,7 @@ impl Status {
         bluetooth: Option<(Sign<Message>, String)>,
         lit_screen: Option<(Sign<Message>, String)>,
         is_shown: impl Fn(OwnSign, bool) -> bool,
+        carried: impl Fn(OwnSign, Told<Message>) -> Told<Message>,
     ) -> Vec<Told<Message>> {
         let network = self
             .network
@@ -121,7 +122,7 @@ impl Status {
         .filter(|(own, (sign, _))| {
             is_shown(*own, matches!(sign.tone, Tone::Warning | Tone::Danger))
         })
-        .map(|(_, (sign, told))| Told::Sign(sign, told))
+        .map(|(own, (sign, told))| carried(own, Told::Sign(sign, told)))
         .collect();
 
         if signs.is_empty() {

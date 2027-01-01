@@ -762,7 +762,12 @@ impl<M: Clone> Pen<'_, '_, M> {
             reply.sent.is_some(),
         );
 
-        self.on.icon_within(end, 14.0, Icon::Send, ink, behind);
+        if facing.is_mirrored {
+            self.on
+                .icon_turned_round_within(end, 14.0, Icon::Send, ink, behind);
+        } else {
+            self.on.icon_within(end, 14.0, Icon::Send, ink, behind);
+        }
 
         if let Some(sent) = &reply.sent {
             let who = named((who, "send"));
