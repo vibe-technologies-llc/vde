@@ -5234,6 +5234,69 @@ fn what_is_wider_than_its_place_is_scrolled_sideways_by_wheel_touchpad_and_shift
 }
 
 #[test]
+fn a_picture_is_zoomed_bit_by_bit_around_the_pointer_and_follows_a_hand_at_once() {
+    let mut face = face(Drawing::default());
+
+    face.is_still = false;
+
+    let start = Instant::now();
+    let after = |steps: u64| start + Duration::from_millis(steps * 16);
+    let easel = |face: &Face<Drawing>| face.page.easels[0].1.clone();
+    let wheel = |is_smooth| Pointed::Scrolled {
+        across: 0.0,
+        down: -3.0,
+        is_smooth,
+    };
+    let fitted = easel(&face);
+    let at = (
+        fitted.picture.x + fitted.picture.width * 0.25,
+        fitted.picture.y + fitted.picture.height * 0.5,
+    );
+    let share = |easel: &crate::page::Easel| (at.0 - easel.picture.x) / easel.picture.width;
+
+    point(&mut face, at);
+    face.holds(Modifiers::CONTROL);
+    face.point(wheel(false), start);
+    face.point(wheel(false), start);
+
+    let widths: Vec<f32> = (1..60)
+        .map(|step| {
+            face.go_on(after(step));
+            face.settle(after(step));
+            easel(&face).picture.width
+        })
+        .collect();
+
+    let goal = fitted.picture.width * 1.25 * 1.25;
+    let most = widths
+        .windows(2)
+        .map(|pair| pair[1] - pair[0])
+        .fold(0.0, f32::max);
+
+    assert!(widths.is_sorted());
+    assert!(widths[0] > fitted.picture.width && widths[0] < goal);
+    assert!(most < (goal - fitted.picture.width) * 0.4);
+    assert!((widths[58] - goal).abs() <= 1.0);
+    assert!(!face.is_nearing());
+
+    let whole = easel(&face);
+
+    face.point(wheel(false), after(60));
+
+    for step in 61..120 {
+        face.go_on(after(step));
+        face.settle(after(step));
+
+        assert!((share(&easel(&face)) - share(&whole)).abs() < 0.01);
+    }
+
+    face.point(wheel(false), after(120));
+    face.point(wheel(true), after(121));
+
+    assert!(!face.is_nearing());
+}
+
+#[test]
 fn a_notch_of_a_wheel_glides_sideways_and_a_flick_of_the_fingers_coasts() {
     let start = Instant::now();
     let mut face = broad(false);

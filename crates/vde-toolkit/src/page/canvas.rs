@@ -35,6 +35,28 @@ impl Seeing {
             middle: (0.5, 0.5),
         }
     }
+
+    pub fn nearer_to(&self, goal: &Self, share: f32) -> Self {
+        const HARDLY_LARGER: f32 = 0.001;
+        const HARDLY_ASIDE: f32 = 0.0002;
+
+        let between = |from: f32, to: f32| from + (to - from) * share;
+
+        let seen = Self {
+            size: goal.size,
+            zoom: between(self.zoom.recip(), goal.zoom.recip()).recip(),
+            middle: (
+                between(self.middle.0, goal.middle.0),
+                between(self.middle.1, goal.middle.1),
+            ),
+        };
+
+        let is_there = (seen.zoom / goal.zoom - 1.0).abs() < HARDLY_LARGER
+            && (seen.middle.0 - goal.middle.0).abs() < HARDLY_ASIDE
+            && (seen.middle.1 - goal.middle.1).abs() < HARDLY_ASIDE;
+
+        if is_there { *goal } else { seen }
+    }
 }
 
 impl Easel {

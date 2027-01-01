@@ -4,6 +4,7 @@ mod editor;
 mod fields;
 mod hanging;
 mod heard;
+mod nearing;
 mod peeking;
 mod picking;
 mod pointing;
@@ -36,6 +37,7 @@ use self::{
     dialog::Front,
     editor::{CarriedText, Clicked, Unit, is_for_an_editor},
     hanging::{HeldOver, Pulled},
+    nearing::Nearing,
     peeking::Peeking,
     picking::Laid,
     rising::{Hint, Open},
@@ -315,6 +317,7 @@ pub struct Face<A: App> {
     unscrolled_across: f32,
     speed: Option<((f32, f32), Instant)>,
     glide: Option<Glide>,
+    nearing: Option<Nearing>,
     is_let_go: bool,
     moves: Vec<(Instant, (f32, f32))>,
     steps_at: Option<Instant>,
@@ -473,6 +476,7 @@ impl<A: App> Face<A> {
             unscrolled_across: 0.0,
             speed: None,
             glide: None,
+            nearing: None,
             is_let_go: false,
             moves: Vec::new(),
             steps_at: None,
@@ -681,6 +685,7 @@ impl<A: App> Face<A> {
         let moving = (self.changing.is_some()
             || self.speed.is_some()
             || self.glide.is_some()
+            || self.is_nearing()
             || self.afloat.is_gliding())
         .then_some(now);
         let said = self.message.as_ref().map(|message| message.until);
@@ -735,6 +740,7 @@ impl<A: App> Face<A> {
         self.lets_go_of_what_is_rested_on(now);
         self.coast(now);
         self.glide_on(now);
+        self.near(now);
         self.step_on(now);
         self.drag_on(now);
         self.scroll_at_the_edge(now);

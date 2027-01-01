@@ -119,6 +119,12 @@ impl<A: App> Face<A> {
         let Some((_, easel)) = self.page.easel_at(x, y) else {
             return false;
         };
+        let easel = easel.clone();
+        let goal = if is_smooth {
+            easel.clone()
+        } else {
+            self.where_it_goes(&easel)
+        };
         let pixels = |turned: f64| {
             let by = turned * PIXELS_A_LINE * f64::from(self.extent.factor());
 
@@ -128,20 +134,24 @@ impl<A: App> Face<A> {
         let is_zooming = self.keys_held.has(Modifiers::CONTROL);
 
         let seeing = if is_zooming {
-            easel.zoomed((x, y), (-down / LINES_A_NOTCH) as f32)
+            goal.zoomed((x, y), (-down / LINES_A_NOTCH) as f32)
         } else if self.keys_held.has(Modifiers::SHIFT) {
-            easel.panned((pixels(across + down), 0.0))
+            goal.panned((pixels(across + down), 0.0))
         } else {
-            easel.panned((pixels(across), pixels(down)))
+            goal.panned((pixels(across), pixels(down)))
         };
 
-        if !is_zooming && seeing == easel.seeing {
-            return easel.is_larger_than_its_view();
+        if !is_zooming && seeing == goal.seeing {
+            return goal.is_larger_than_its_view();
         }
 
-        self.canvases.insert(easel.key.clone(), seeing);
+        if is_smooth {
+            self.sees_at_once(&easel, seeing);
+        } else {
+            self.goes_to_see(&easel, seeing, now);
+        }
+
         self.rests();
-        self.is_stale = true;
         true
     }
 
@@ -854,10 +864,10 @@ impl<A: App> Face<A> {
             }
 
             Holding::Canvas { who, from } => {
-                if let Some(easel) = self.page.easel_of(who) {
+                if let Some(easel) = self.page.easel_of(who).cloned() {
                     let seeing = easel.panned((from.0 - x, from.1 - y));
 
-                    self.canvases.insert(easel.key.clone(), seeing);
+                    self.sees_at_once(&easel, seeing);
                     self.holding = Some(Holding::Canvas { who, from: (x, y) });
                 }
             }
@@ -1716,14 +1726,13 @@ impl<A: App> Face<A> {
             }
 
             (PointerButton::Left, Deed::Look(gives)) => {
-                if let Some(easel) = self.page.easel_of(who) {
+                if let Some(easel) = self.page.easel_of(who).cloned() {
                     let is_carried = gives.is_some() && !easel.is_larger_than_its_view();
 
                     if is_again {
                         let seeing = easel.between_fitted_and_whole((x, y));
 
-                        self.canvases.insert(easel.key.clone(), seeing);
-                        self.is_stale = true;
+                        self.goes_to_see(&easel, seeing, now);
                     } else if is_carried {
                         self.holding = Some(Holding::Picture { who, from: (x, y) });
                     } else {
@@ -1914,8 +1923,13 @@ impl<A: App> Face<A> {
         self.is_stale = true;
     }
 
-    fn zoom_a_canvas(&mut self, key: &str, notches: Option<f32>) {
-        let Some((_, easel)) = self.easels.iter().find(|(_, easel)| easel.key == key) else {
+    fn zoom_a_canvas(&mut self, key: &str, notches: Option<f32>, now: Instant) {
+        let Some((_, easel)) = self
+            .easels
+            .iter()
+            .find(|(_, easel)| easel.key == key)
+            .cloned()
+        else {
             return;
         };
         let middle = (
@@ -1925,32 +1939,37 @@ impl<A: App> Face<A> {
 
         let seeing = notches.map_or_else(
             || Seeing::fitted(easel.seeing.size),
-            |notches| easel.zoomed(middle, notches),
+            |notches| self.where_it_goes(&easel).zoomed(middle, notches),
         );
 
-        self.canvases.insert(easel.key.clone(), seeing);
-        self.is_stale = true;
+        self.goes_to_see(&easel, seeing, now);
     }
 
     pub(super) fn do_the_looks(&mut self, now: Instant) {
         for (key, looks) in std::mem::take(&mut self.desk.looks) {
-            let Some((_, easel)) = self.easels.iter().find(|(_, easel)| easel.key == key) else {
+            let Some((_, easel)) = self
+                .easels
+                .iter()
+                .find(|(_, easel)| easel.key == key)
+                .cloned()
+            else {
                 continue;
             };
+            let goal = self.where_it_goes(&easel);
             let middle = (
                 easel.view.x + easel.view.width / 2.0,
                 easel.view.y + easel.view.height / 2.0,
             );
 
             let seeing = match looks {
-                Looks::As(Look::Closer(notches)) => easel.zoomed(middle, notches),
+                Looks::As(Look::Closer(notches)) => goal.zoomed(middle, notches),
                 Looks::As(Look::Fitted) => Seeing::fitted(easel.seeing.size),
                 Looks::As(Look::PixelByPixel) => easel.at_scale(middle, 1.0),
 
                 Looks::Aside {
                     by: (across, down), ..
-                } if easel.is_larger_than_its_view() => {
-                    easel.panned((across * easel.view.width, down * easel.view.height))
+                } if goal.is_larger_than_its_view() => {
+                    goal.panned((across * easel.view.width, down * easel.view.height))
                 }
 
                 Looks::Aside { otherwise, .. } => {
@@ -1959,8 +1978,7 @@ impl<A: App> Face<A> {
                 }
             };
 
-            self.canvases.insert(key, seeing);
-            self.is_stale = true;
+            self.goes_to_see(&easel, seeing, now);
         }
     }
 
@@ -2100,7 +2118,7 @@ impl<A: App> Face<A> {
             Some(Deed::Peek) => self.show_the_windows_of(who, true, now),
 
             Some(Deed::OpenTheMenu) => self.open_the_menu_beside(who, self.is_led_by_keys),
-            Some(Deed::Zoom { key, notches }) => self.zoom_a_canvas(&key, notches),
+            Some(Deed::Zoom { key, notches }) => self.zoom_a_canvas(&key, notches, now),
 
             Some(Deed::Offer(offers)) => self.open_the_list(who, &offers),
 
