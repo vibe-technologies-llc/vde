@@ -33,7 +33,11 @@ read-several =
        *[other] { $program } wants to read { $count } passwords of other apps
     }
 
+change-one = { $program } wants to change a password saved by { $owner }
+delete-one = { $program } wants to delete a password saved by { $owner }
 would-see-the-secret = The app will see the password itself.
+would-replace-the-secret = The saved password or its details will be changed.
+would-delete-the-secret = The saved password will be permanently deleted.
 kept-by = Saved by { $owner }
 allow-once = Allow once
 always-allow = Always allow
@@ -48,6 +52,7 @@ not-this-computers-password = Wrong login password.
 not-the-former-password = Wrong old password.
 start-a-new-keyring = Create new keyring
 keyring-cannot-be-opened = The keyring cannot be unlocked right now.
+keyring-not-verified = The keyring could not be verified. Another app may be answering in its place, so your password was not sent.
 wants-to-see = { $program } wants to capture your screen
 would-see-everything = It can see everything on the screen, including other apps and what you type.
 needs-the-passphrase = { $program } needs the passphrase for the key { $key }

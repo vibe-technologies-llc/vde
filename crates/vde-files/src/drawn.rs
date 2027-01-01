@@ -6,6 +6,7 @@ use std::{
     time::Duration,
 };
 
+use vde_core::Size;
 use vde_picture::write_a_png;
 use vde_toolkit::{
     App, Offscreen,
@@ -45,8 +46,13 @@ fn places() -> Places {
     }
 }
 
-fn draw(renderer: &Renderer, settings: &Settings, files: Files, typed: Option<&str>, called: &str) {
-    let size = files.size();
+fn draw(
+    renderer: &Renderer,
+    settings: &Settings,
+    files: Files,
+    typed: Option<&str>,
+    (size, called): (Size, &str),
+) {
     let measure = Offscreen::<Files>::measure_of(renderer, settings);
 
     let mut window = Offscreen::of(files, settings, measure);
@@ -74,17 +80,27 @@ fn draw(renderer: &Renderer, settings: &Settings, files: Files, typed: Option<&s
 #[test]
 #[ignore = "draws with a graphics card and is looked at by a person"]
 fn the_window_and_the_dialog_are_drawn() {
+    const NARROW: Size = Size {
+        width: 560,
+        height: 420,
+    };
+
     let renderer = Renderer::open_to_draw().unwrap();
 
     fs::create_dir_all(INTO).unwrap();
 
-    for (look, appearance) in [("dark", Appearance::Dark), ("light", Appearance::Light)] {
+    for (look, appearance, text) in [
+        ("dark", Appearance::Dark, 1.0),
+        ("light", Appearance::Light, 1.0),
+        ("large", Appearance::Dark, 1.5),
+    ] {
         let mut settings = Settings {
             appearance,
             ..Settings::default()
         };
 
         settings.files.arranged = Arranged::List;
+        settings.text.size = text;
 
         let asked = || Choosing {
             title: "Open a picture".to_owned(),
@@ -104,13 +120,32 @@ fn the_window_and_the_dialog_are_drawn() {
             ("dialog", dialog(), None),
             ("dialog-typed", dialog(), Some("/usr/l")),
         ] {
+            let size = files.size();
+
             draw(
                 &renderer,
                 &settings,
                 files,
                 typed,
-                &format!("{look}-files-{name}"),
+                (size, &format!("{look}-files-{name}")),
             );
         }
+
+        draw(
+            &renderer,
+            &settings,
+            folder(),
+            None,
+            (NARROW, &format!("{look}-files-narrow")),
+        );
+
+        settings.files.arranged = Arranged::Grid;
+        draw(
+            &renderer,
+            &settings,
+            folder(),
+            None,
+            (folder().size(), &format!("{look}-files-icons")),
+        );
     }
 }

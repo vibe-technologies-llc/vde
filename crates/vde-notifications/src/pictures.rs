@@ -246,7 +246,7 @@ fn the_volume_the_light_and_a_countdown_are_drawn() {
         let measure = Offscreen::<Levels>::measure_of(&renderer, &settings);
         let mut window = Offscreen::of(Levels { board }, &settings, measure);
 
-        window.is_sized(272, 86);
+        window.is_sized(272, 80);
         window.waits(Duration::from_secs(1));
 
         taken(

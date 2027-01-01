@@ -9,6 +9,7 @@ doctest = false
 
 [dependencies]
 thiserror.workspace = true
+vde-core.workspace = true
 vde-programs.workspace = true
 vde-status.workspace = true
 vde-sums.workspace = true

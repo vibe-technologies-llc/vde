@@ -1,12 +1,6 @@
-use std::{
-    fs, io,
-    os::unix::fs::MetadataExt,
-    path::PathBuf,
-    sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel},
-    thread,
-    time::Duration,
-};
+use std::{fs, io, os::unix::fs::MetadataExt, path::PathBuf, thread, time::Duration};
 
+use vde_shares::{Heard, KeyringLine, Notice, Notices, Stopped, Stops, stoppable};
 use vde_toolkit::Desk;
 
 use crate::files::{Files, Message};
@@ -18,7 +12,20 @@ pub struct Glances {
     was_in_front: bool,
     has_been_away: bool,
     of: Vec<(PathBuf, i64)>,
-    stops: Option<Sender<()>>,
+    stops: Option<Stops>,
+    notices: Notices,
+    heard: Vec<(PathBuf, Stops)>,
+}
+
+struct Glanced {
+    folder: PathBuf,
+    changed: Option<Changed>,
+}
+
+#[derive(Clone, Copy)]
+struct Changed {
+    seconds: i64,
+    within_the_second: Option<i64>,
 }
 
 impl Default for Glances {
@@ -31,6 +38,8 @@ impl Default for Glances {
             has_been_away: false,
             of: Vec::new(),
             stops: None,
+            notices: Notices::default(),
+            heard: Vec::new(),
         }
     }
 }
@@ -42,7 +51,7 @@ impl Glances {
 
     #[cfg(test)]
     pub fn are_cast(&self) -> bool {
-        self.stops.is_some()
+        self.stops.is_some() || !self.heard.is_empty()
     }
 
     fn cast_at(
@@ -56,12 +65,104 @@ impl Glances {
 
         self.of.clone_from(&folders);
         self.stops = (!folders.is_empty()).then(|| {
-            let (stops, stopped) = channel();
+            let (stops, stopped) = stoppable();
             let every = self.every;
+            let glanced = folders.into_iter().map(Glanced::from).collect();
 
-            thread::spawn(move || glance(folders, every, &stopped, told));
+            thread::spawn(move || glance(glanced, every, &stopped, &told));
             stops
         });
+    }
+
+    fn listen_at(
+        &mut self,
+        folders: Vec<(PathBuf, i64)>,
+        keyring: &KeyringLine,
+        told: impl Fn(PathBuf) -> bool + Clone + Send + 'static,
+    ) {
+        self.heard
+            .retain(|(heard, _)| folders.iter().any(|(folder, _)| folder == heard));
+
+        for folder in folders {
+            if self.heard.iter().any(|(heard, _)| *heard == folder.0) {
+                continue;
+            }
+
+            let (stops, stopped) = stoppable();
+            let (notices, keyring, told) = (self.notices.clone(), keyring.clone(), told.clone());
+            let every = self.every;
+
+            self.heard.push((folder.0.clone(), stops));
+            thread::spawn(move || {
+                let mut glanced = Glanced::from(folder);
+
+                let folder = glanced.folder.clone();
+
+                let heard = notices.listens(&folder, &keyring, &stopped, |notice| match notice {
+                    Notice::Silent => glanced.looks(&told),
+
+                    Notice::Changed => {
+                        glanced.catches_up();
+                        told(folder.clone())
+                    }
+                });
+
+                if heard == Heard::NoMore {
+                    glance(vec![glanced], every, &stopped, &told);
+                }
+            });
+        }
+    }
+}
+
+impl From<(PathBuf, i64)> for Glanced {
+    fn from((folder, changed): (PathBuf, i64)) -> Self {
+        Self {
+            folder,
+            changed: Some(Changed {
+                seconds: changed,
+                within_the_second: None,
+            }),
+        }
+    }
+}
+
+impl Changed {
+    fn is_the_same_as(self, now: Self) -> bool {
+        self.seconds == now.seconds
+            && (self.within_the_second.is_none() || self.within_the_second == now.within_the_second)
+    }
+}
+
+impl Glanced {
+    fn now(&self) -> io::Result<Option<Changed>> {
+        match fs::metadata(&self.folder) {
+            Ok(about) => Ok(Some(Changed {
+                seconds: about.mtime(),
+                within_the_second: Some(about.mtime_nsec()),
+            })),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    fn catches_up(&mut self) {
+        if let Ok(now) = self.now() {
+            self.changed = now;
+        }
+    }
+
+    fn looks(&mut self, told: &impl Fn(PathBuf) -> bool) -> bool {
+        let Ok(now) = self.now() else {
+            return false;
+        };
+
+        let is_the_same = match (std::mem::replace(&mut self.changed, now), now) {
+            (Some(before), Some(now)) => before.is_the_same_as(now),
+            (before, now) => before.is_none() && now.is_none(),
+        };
+
+        is_the_same || told(self.folder.clone())
     }
 }
 
@@ -73,7 +174,11 @@ impl Files {
         if was_in_front && !is_in_front {
             self.glances.has_been_away = true;
         } else if is_in_front && std::mem::take(&mut self.glances.has_been_away) {
-            let far: Vec<PathBuf> = self.far_folders_in_view().map(|(path, _)| path).collect();
+            let far: Vec<PathBuf> = self
+                .far_folders_in_view()
+                .into_iter()
+                .map(|(path, _)| path)
+                .collect();
 
             for path in far {
                 self.read_again(&path, desk);
@@ -85,54 +190,43 @@ impl Files {
 
     pub fn glance_at_what_lies_far(&mut self, desk: &Desk<Message>) {
         let folders = if self.glances.is_in_front() {
-            self.far_folders_in_view().collect()
+            self.far_folders_in_view()
         } else {
             Vec::new()
         };
+        let (of_computers, of_shares): (Vec<_>, Vec<_>) = folders
+            .into_iter()
+            .partition(|(folder, _)| self.shares.computer_holding(folder).is_some());
         let post = desk.post();
+        let told = move |folder| post.send(Message::Changed(folder));
 
         self.glances
-            .cast_at(folders, move |folder| post.send(Message::Changed(folder)));
+            .listen_at(of_shares, &self.shares.keyring, told.clone());
+        self.glances.cast_at(of_computers, told);
     }
 
-    fn far_folders_in_view(&self) -> impl Iterator<Item = (PathBuf, i64)> {
+    fn far_folders_in_view(&self) -> Vec<(PathBuf, i64)> {
         self.sides()
             .into_iter()
             .filter(|_| !self.own.is_in_front())
             .filter_map(|side| self.seen.get(&side))
             .filter(|seen| seen.is_read && seen.search.is_none())
             .map(|seen| &seen.listing.folder)
-            .filter(|folder| self.shares.computer_holding(&folder.path).is_some())
+            .filter(|folder| self.shares.hold(&folder.path))
             .map(|folder| (folder.path.clone(), folder.changed))
+            .collect()
     }
 }
 
 fn glance(
-    folders: Vec<(PathBuf, i64)>,
+    mut folders: Vec<Glanced>,
     every: Duration,
-    stopped: &Receiver<()>,
-    told: impl Fn(PathBuf) -> bool,
+    stopped: &Stopped,
+    told: &impl Fn(PathBuf) -> bool,
 ) {
-    let mut known: Vec<(PathBuf, Option<i64>)> = folders
-        .into_iter()
-        .map(|(folder, changed)| (folder, Some(changed)))
-        .collect();
-
-    while stopped.recv_timeout(every) == Err(RecvTimeoutError::Timeout) {
-        for (folder, changed) in &mut known {
-            let now = match fs::metadata(&folder) {
-                Ok(about) => Some(about.mtime()),
-                Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-                Err(_) => return,
-            };
-
-            if now != *changed {
-                *changed = now;
-
-                if !told(folder.clone()) {
-                    return;
-                }
-            }
+    while !stopped.is_within(every) {
+        if !folders.iter_mut().all(|folder| folder.looks(told)) {
+            return;
         }
     }
 }
@@ -206,14 +300,32 @@ mod tests {
     }
 
     fn at_another_computer(scratch: &Scratch) -> (Files, Desk<Message>) {
+        at_what_is_joined(
+            scratch,
+            Joined::Computer {
+                computer: Computer::read("sftp://box").unwrap(),
+                at: scratch.0.clone(),
+            },
+        )
+    }
+
+    fn at_a_share(scratch: &Scratch) -> (Files, Desk<Message>) {
+        at_what_is_joined(
+            scratch,
+            Joined::Share {
+                host: "box".to_owned(),
+                share: "photos".to_owned(),
+                at: scratch.0.clone(),
+            },
+        )
+    }
+
+    fn at_what_is_joined(scratch: &Scratch, joined: Joined) -> (Files, Desk<Message>) {
         let mut files = Files::new(scratch.0.clone());
         let mut desk = Desk::default();
 
         files.glances.every = Duration::from_millis(20);
-        files.shares.joined = vec![Joined::Computer {
-            computer: Computer::read("sftp://box").unwrap(),
-            at: scratch.0.clone(),
-        }];
+        files.shares.joined = vec![joined];
         files.update(Message::Begun(Orders::default()), &mut desk);
         hears_until(&mut files, &mut desk, |files| lists(files, "here"));
         (files, desk)
@@ -238,6 +350,27 @@ mod tests {
             files.shown().listing.chosen_paths(),
             [scratch.0.join("here")]
         );
+    }
+
+    #[test]
+    fn what_somebody_else_changes_on_a_share_without_notices_appears_while_it_is_seen() {
+        let scratch = Scratch::new("share");
+        let (mut files, mut desk) = at_a_share(&scratch);
+
+        assert!(!files.glances.are_cast());
+
+        files.keys_came(&mut desk);
+
+        assert!(files.glances.are_cast());
+
+        for name in ["one", "two"] {
+            fs::write(scratch.0.join(name), name).unwrap();
+            hears_until(&mut files, &mut desk, |files| lists(files, name));
+        }
+
+        files.keys_left(&mut desk);
+
+        assert!(!files.glances.are_cast());
     }
 
     #[test]

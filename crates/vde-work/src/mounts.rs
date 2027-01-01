@@ -39,6 +39,13 @@ impl Mount {
 
         self.format.starts_with("fuse.") || OF_ANOTHER.contains(&self.format.as_str())
     }
+
+    fn takes_several_over_the_network(&self) -> bool {
+        matches!(
+            self.format.as_str(),
+            "cifs" | "fuse.vde-afar" | "nfs" | "nfs4" | "smb3"
+        )
+    }
 }
 
 impl Mounts {
@@ -197,6 +204,7 @@ impl Mounts {
             .filter(|mount| mount.at.ancestors().any(|at| from.contains(at)));
         let takes_several = |mount: &Mount| {
             matches!(mount.format.as_str(), "tmpfs" | "ramfs")
+                || mount.takes_several_over_the_network()
                 || !mount.may_not_answer() && spins(&mount.filesystem.0, &mount.from) == Some(false)
         };
 
@@ -398,14 +406,16 @@ mod tests {
     }
 
     #[test]
-    fn several_copy_at_once_only_where_no_drive_spins_and_nothing_is_far() {
+    fn several_copy_at_once_to_and_from_a_share_but_not_where_a_drive_spins() {
         let table = "\
 22 1 0:20 / / rw shared:1 - btrfs /dev/nvme0n1p2 rw\n\
 40 22 8:1 / /mnt/disk rw shared:9 - ext4 /dev/sda1 rw\n\
 41 22 0:30 / /tmp rw shared:10 - tmpfs tmpfs rw\n\
 50 22 0:44 / /mnt/box rw shared:20 - cifs //box/photos rw\n\
 52 22 8:17 / /mnt/stick rw shared:22 - vfat /dev/sdb1 rw\n\
-53 22 0:45 / /home/a/deep/disk rw shared:23 - ext4 /dev/sda2 rw\n";
+53 22 0:45 / /home/a/deep/disk rw shared:23 - ext4 /dev/sda2 rw\n\
+54 22 0:46 / /mnt/afar rw shared:24 - fuse.vde-afar sftp://box rw\n\
+55 22 0:47 / /mnt/other rw shared:25 - fuse.other other rw\n";
         let mounts = Mounts::read(table);
         let hands = |paths: &[&str], into: &str| {
             let paths: Vec<PathBuf> = paths.iter().map(PathBuf::from).collect();
@@ -414,7 +424,11 @@ mod tests {
                 match from.to_str().unwrap() {
                     "/dev/nvme0n1p2" => Some(false),
                     "/dev/sdb1" => None,
-                    "//box/photos" => panic!("a share is asked of no drive"),
+
+                    "//box/photos" | "sftp://box" | "other" => {
+                        panic!("a share is asked of no drive")
+                    }
+
                     _ => Some(true),
                 }
             })
@@ -424,8 +438,12 @@ mod tests {
         assert!(hands(&["/tmp/x"], "/home/b") > 1);
         assert_eq!(hands(&["/home/a/x", "/mnt/disk/y"], "/home/b"), 1);
         assert_eq!(hands(&["/home/a/x"], "/mnt/disk"), 1);
-        assert_eq!(hands(&["/home/a/x"], "/mnt/box"), 1);
-        assert_eq!(hands(&["/mnt/box/x"], "/home/b"), 1);
+        assert!(hands(&["/home/a/x"], "/mnt/box") > 1);
+        assert!(hands(&["/mnt/box/x"], "/home/b") > 1);
+        assert!(hands(&["/mnt/box/x"], "/mnt/afar") > 1);
+        assert_eq!(hands(&["/mnt/disk/x"], "/mnt/box"), 1);
+        assert_eq!(hands(&["/mnt/box/x"], "/mnt/stick"), 1);
+        assert_eq!(hands(&["/home/a/x"], "/mnt/other"), 1);
         assert_eq!(hands(&["/home/a/x"], "/mnt/stick"), 1);
         assert_eq!(hands(&["/home/a/deep"], "/home/b"), 1);
     }

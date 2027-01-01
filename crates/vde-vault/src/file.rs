@@ -87,6 +87,15 @@ impl Closed {
         Self::read(&path.with_added_extension(FORMER))
     }
 
+    pub fn forgets_the_former(path: &Path) -> Result<()> {
+        let former = path.with_added_extension(FORMER);
+
+        is_gone(&former).map_err(|source| Error::NotWritten {
+            path: former,
+            source,
+        })
+    }
+
     pub fn understood(bytes: &[u8]) -> Result<Self> {
         let version = *bytes
             .strip_prefix(BEGINS)

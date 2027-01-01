@@ -12,7 +12,10 @@ use cosmic_text::{
 };
 use fontconfig_parser::{Alias, FontConfig};
 
-use crate::shelf::{Reader, Writer};
+use crate::{
+    faces::covers,
+    shelf::{Reader, Writer},
+};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Watched {
@@ -277,7 +280,7 @@ fn family_for(kind: &str, aliases: &[Alias], faces: &[FaceInfo]) -> Option<Strin
     let is_installed = |family: &&String| {
         faces
             .iter()
-            .any(|face| face.families.iter().any(|(name, _)| name == *family))
+            .any(|face| face.families.iter().any(|(name, _)| name == *family) && is_read(face))
     };
 
     aliases
@@ -292,6 +295,12 @@ fn family_for(kind: &str, aliases: &[Alias], faces: &[FaceInfo]) -> Option<Strin
         })
         .find(is_installed)
         .cloned()
+}
+
+fn is_read(face: &FaceInfo) -> bool {
+    const ANY_TEXT_HAS: &str = "agMR0";
+
+    covers(face, ANY_TEXT_HAS)
 }
 
 fn is_a_font(path: &Path) -> bool {
@@ -430,6 +439,17 @@ mod tests {
         folder.install(&a_font());
 
         assert!(!found.is_true_of(&folder.settings()));
+    }
+
+    #[test]
+    fn a_font_of_signs_alone_is_never_the_usual_one() {
+        let installed = Installed::searched(super::settings());
+
+        for usual in [&installed.plain, &installed.fixed].into_iter().flatten() {
+            assert!(installed.faces.iter().any(|face| {
+                face.families.iter().any(|(name, _)| name == usual) && super::is_read(face)
+            }));
+        }
     }
 
     #[test]

@@ -19,6 +19,7 @@ mod leave;
 mod mounts;
 mod orders;
 mod packed;
+mod pdf;
 mod question;
 mod said;
 mod saving;
@@ -56,7 +57,7 @@ pub use crate::{
         Standing, Sysctl, Weakness, hardening_does, serve_hardening,
     },
     helper::{Answer, Helper, answer_in, join, part_with, serve, serve_shares},
-    keyring::{Given, KeptSecret, WantsSecrets, WantsTheKeyring},
+    keyring::{Doing, Given, KeptSecret, WantsSecrets, WantsTheKeyring},
     keys::{GivenKeys, ToStrike, WantsKeys},
     leave::{Granted, Leave},
     mounts::{Filesystem, MOUNTED, Mounts, unescaped},

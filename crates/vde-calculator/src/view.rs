@@ -72,7 +72,7 @@ fn sheet_and_tray(app: &Calculator) -> View {
         let tray = Area {
             ground: Ground::Ruled(Ruled::Rail),
             wide: Wide::Fixed(TRAY_BESIDE),
-            around: (8.0, 8.0),
+            around: (keypad::BESIDE_THE_KEYS, 8.0),
             is_from_the_top: true,
             ..Area::of("tray", science::beside(app))
         };
@@ -86,7 +86,12 @@ fn sheet_and_tray(app: &Calculator) -> View {
             Element::Edge,
             Element::gliding(
                 "tray below",
-                rail("tray", (8.0, 8.0), 0.0, science::below(app)),
+                rail(
+                    "tray",
+                    (keypad::BESIDE_THE_KEYS, 8.0),
+                    0.0,
+                    science::below(app),
+                ),
             ),
         ])
     }

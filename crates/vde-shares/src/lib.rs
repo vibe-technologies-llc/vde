@@ -8,6 +8,7 @@ mod error;
 mod joined;
 mod keyring;
 mod listed;
+mod noticed;
 mod words;
 
 pub use crate::{
@@ -20,4 +21,5 @@ pub use crate::{
     joined::Joined,
     keyring::{Keyring, KeyringLine, Knocked, Place, Remembered, knocked},
     listed::{Login, Share, shares_of, try_the_door},
+    noticed::{Heard, Notice, Notices, Stopped, Stops, stoppable},
 };

@@ -1,3 +1,6 @@
+mod finding;
+mod reaching;
+
 use std::{
     num::{NonZeroU16, NonZeroU32},
     path::PathBuf,
@@ -14,15 +17,17 @@ use vde_toolkit::{
     widgets::PaneId,
 };
 use vde_vt::{
-    Button, By, CellSize, CursorShape, GridSize, MouseAction, MouseEncoding, MouseEvent,
-    MouseTracking, NamedPointer, Pasting, Point, Position, Scroll, Settings, Terminal, pasted,
-    reported, typed,
+    Button, By, CellSize, CommandSeen, CursorShape, GridSize, MouseAction, MouseEncoding,
+    MouseEvent, MouseTracking, NamedPointer, Pasting, Point, Position, Scroll, Settings, Terminal,
+    pasted, reported, typed,
 };
 
+pub use self::reaching::{Offered, Output};
 use crate::{
     asked::Start,
     cells::{Dress, Screen, Showing},
     shell::{Shell, Tell},
+    things::{self, Thing},
     words,
 };
 
@@ -41,6 +46,8 @@ pub enum Wanted {
     Menu,
     Larger(i32),
     AskToPaste(String, Pasting),
+    Seek(things::Wanted),
+    Open(Thing),
 }
 
 enum State {
@@ -69,6 +76,7 @@ pub struct Pane {
     unscrolled: (f32, f32),
     told_at: Option<(Position, u32, u32)>,
     pointer: Option<NamedPointer>,
+    reaching: reaching::Reaching,
 }
 
 impl Manner {
@@ -108,6 +116,7 @@ impl Pane {
             unscrolled: (0.0, 0.0),
             told_at: None,
             pointer: None,
+            reaching: reaching::Reaching::default(),
         }
     }
 
@@ -137,6 +146,7 @@ impl Pane {
         }
 
         self.is_touched = true;
+        self.leaves_the_labels();
 
         if let Some(shell) = self.shell() {
             shell.tell_focus(has_the_keys);
@@ -160,7 +170,11 @@ impl Pane {
             return false;
         };
 
-        if !shell.look(&mut self.screen.view) {
+        self.forgets_what_moved(&shell.terminal());
+
+        let pointed = self.link_shown().cloned();
+
+        if !shell.look(&mut self.screen.view, pointed.as_ref()) {
             return false;
         }
 
@@ -228,6 +242,14 @@ impl Pane {
     pub fn hears(&mut self, said: GridSaid) -> Option<Wanted> {
         let shell = self.shell().cloned()?;
 
+        if let GridSaid::Key(event) = &said {
+            self.heeds_control(event);
+
+            if self.is_labelled() {
+                return self.types_a_label(event);
+            }
+        }
+
         match said {
             GridSaid::Fits(_) => None,
 
@@ -259,11 +281,13 @@ impl Pane {
             GridSaid::Released { at, button } => self.released(&shell, at, button),
 
             GridSaid::Pointed(at) => {
-                if let Some(at) = at.filter(|_| self.holding.is_none()) {
+                let at = at.filter(|_| self.holding.is_none());
+
+                if let Some(at) = at.filter(|_| self.follows_the_pointer) {
                     self.tells_of_a_move(&shell, at, None);
                 }
 
-                None
+                self.points(&shell, at)
             }
 
             GridSaid::Wheeled {
@@ -362,10 +386,6 @@ impl Pane {
         self.shell()?.terminal().selected_text()
     }
 
-    pub const fn has_a_selection(&self) -> bool {
-        self.has_a_selection
-    }
-
     fn tells_programs(&self, held: Modifiers) -> bool {
         self.is_told_of_the_mouse && !held.has(Modifiers::SHIFT)
     }
@@ -377,6 +397,12 @@ impl Pane {
         button: PointerButton,
         times: u8,
     ) -> Option<Wanted> {
+        self.leaves_the_labels();
+
+        if let Some(opened) = self.opened_by_a_press(&shell.terminal(), at, button) {
+            return Some(opened);
+        }
+
         if self.tells_programs(at.held) {
             self.holding = Some(Holding::Told);
             self.tells(shell, MouseAction::Press(told(button)), at);
@@ -590,16 +616,32 @@ impl Pane {
             NamedPointer::Text
         };
 
-        Element::Grid(Box::new(self.screen.grid(Showing {
-            key: format!("{:?}", self.id),
-            name,
-            takes_the_keys: true,
-            takes_the_pointer: self.is_told_of_the_mouse,
-            follows_the_pointer: self.follows_the_pointer,
-            pointer: self.pointer.unwrap_or(usual).name(),
-            said: Rc::new(said),
-            menu: Some(menu),
-        })))
+        Element::Grid(Box::new(
+            self.screen.grid(Showing {
+                key: format!("{:?}", self.id),
+                name,
+                takes_the_keys: true,
+                takes_the_pointer: self.is_told_of_the_mouse,
+                follows_the_pointer: true,
+                pointer: self
+                    .pointer_over_a_link()
+                    .or(self.pointer)
+                    .unwrap_or(usual)
+                    .name(),
+                said: Rc::new(said),
+                menu: Some(menu),
+            }),
+        ))
+    }
+
+    pub fn command_above(&self) -> Option<(&CommandSeen, u64)> {
+        let view = &self.screen.view;
+
+        Some((view.command.as_ref()?, view.first_line))
+    }
+
+    pub fn rows_shown(&self) -> f32 {
+        f32::from(self.screen.view.size.rows.get())
     }
 
     #[cfg(test)]

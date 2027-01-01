@@ -14,6 +14,9 @@ pub enum Refusal {
     #[error("{}", words::unreachable_title())]
     Unreached,
 
+    #[error("{}", words::not_verified_title())]
+    NotVerified,
+
     #[error("{}", words::not_understood())]
     NotUnderstood,
 }

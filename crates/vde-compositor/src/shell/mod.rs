@@ -368,6 +368,17 @@ pub struct Placed {
     pub is_former: bool,
 }
 
+#[derive(Clone, Copy, Debug)]
+enum Act<'a> {
+    Parts(Layer),
+    Edge(Depth),
+    Window(&'a Window),
+    Loose,
+    OpenedByThePanels,
+    InputPopups,
+    Dragged,
+}
+
 pub struct Shell {
     handle: DisplayHandle,
     surfaces: HashMap<SurfaceId, Surface>,
@@ -842,39 +853,90 @@ impl Shell {
     }
 
     fn cast_onto(&self, mut cast: Cast) -> Cast {
-        if self.is_locked() {
-            self.cast_parts(Layer::Lock, &mut cast);
-            return cast;
+        for act in self.acts() {
+            self.cast_an_act(act, &mut cast);
         }
-
-        self.cast_parts(Layer::Ground, &mut cast);
-        self.cast_parts(Layer::Below, &mut cast);
-
-        self.cast_the_edge(Depth::BelowTheWindows, &mut cast);
-
-        for window in self.desktop.lowest_first() {
-            self.cast_a_window(window, &mut cast);
-        }
-
-        self.cast_the_edge(Depth::AboveTheWindows, &mut cast);
-        self.cast_the_loose(&mut cast);
-        self.cast_parts(Layer::Corner, &mut cast);
-        self.cast_what_the_panels_opened(&mut cast);
-        self.cast_parts(Layer::Above, &mut cast);
-        self.cast_input_popups(&mut cast);
-
-        if let Some(picture) = self.what_is_dragged() {
-            cast.enters(
-                (Who::Of(picture), Kind::Carried),
-                (Rect::default(), Rect::default()),
-                Rect::default(),
-                |placed| self.place_what_is_dragged(placed),
-            );
-        }
-
-        self.cast_parts(Layer::Question, &mut cast);
 
         cast
+    }
+
+    fn acts(&self) -> impl DoubleEndedIterator<Item = Act<'_>> {
+        const BELOW_THE_WINDOWS: [Act<'_>; 3] = [
+            Act::Parts(Layer::Ground),
+            Act::Parts(Layer::Below),
+            Act::Edge(Depth::BelowTheWindows),
+        ];
+        const ABOVE_THE_WINDOWS: [Act<'_>; 8] = [
+            Act::Edge(Depth::AboveTheWindows),
+            Act::Loose,
+            Act::Parts(Layer::Corner),
+            Act::OpenedByThePanels,
+            Act::Parts(Layer::Above),
+            Act::InputPopups,
+            Act::Dragged,
+            Act::Parts(Layer::Question),
+        ];
+
+        let is_locked = self.is_locked();
+
+        BELOW_THE_WINDOWS
+            .into_iter()
+            .chain(self.desktop.lowest_first().map(Act::Window))
+            .chain(ABOVE_THE_WINDOWS)
+            .chain([Act::Parts(Layer::Lock)])
+            .filter(move |act| matches!(act, Act::Parts(Layer::Lock)) == is_locked)
+    }
+
+    fn cast_an_act(&self, act: Act<'_>, cast: &mut Cast) {
+        match act {
+            Act::Parts(layer) => self.cast_parts(layer, cast),
+            Act::Edge(depth) => self.cast_the_edge(depth, cast),
+            Act::Window(window) => self.cast_a_window(window, cast),
+            Act::Loose => self.cast_the_loose(cast),
+            Act::OpenedByThePanels => self.cast_what_the_panels_opened(cast),
+            Act::InputPopups => self.cast_input_popups(cast),
+
+            Act::Dragged => {
+                if let Some(picture) = self.what_is_dragged() {
+                    cast.enters(
+                        (Who::Of(picture), Kind::Carried),
+                        (Rect::default(), Rect::default()),
+                        Rect::default(),
+                        |placed| self.place_what_is_dragged(placed),
+                    );
+                }
+            }
+        }
+    }
+
+    fn placed_from_above<T>(&self, mut found: impl FnMut(&[Placed]) -> Option<T>) -> Option<T> {
+        if self.methods.has_popups() {
+            return found(&self.placed());
+        }
+
+        let mut cast = Cast::default();
+
+        self.acts().rev().find_map(|act| {
+            cast.is_cleared();
+            self.cast_an_act(act, &mut cast);
+            cast.placed.retain(|placed| !placed.is_a_miniature);
+            found(&cast.placed)
+        })
+    }
+
+    fn highest_placed(&self, is_meant: impl Fn(&Placed) -> bool) -> Option<Placed> {
+        self.placed_from_above(|placed| {
+            placed.iter().rev().find(|placed| is_meant(placed)).copied()
+        })
+    }
+
+    fn placed_as(&self, surface: SurfaceId) -> Option<Placed> {
+        self.placed_from_above(|placed| {
+            placed
+                .iter()
+                .find(|placed| placed.surface == surface)
+                .copied()
+        })
     }
 
     fn cast_a_window(&self, window: &Window, cast: &mut Cast) {

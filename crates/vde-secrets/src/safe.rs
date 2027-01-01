@@ -6,14 +6,17 @@ use std::{
 };
 
 use smol::channel::{Receiver, Sender, bounded, unbounded};
+use vde_kin::Process;
 use vde_vault::{
     Attributes, By, Bytes, Closed, Content, Error as VaultError, Id, Index, Item, Key, Listed, May,
     Outcome, PASSING, Place, Recipe, Ring, Rule, Stands, Trouble, UNKNOWN_PROGRAM, Vault,
 };
+use vde_work::Doing;
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
 pub struct Asker {
     pub name: String,
+    pub process: Option<Process>,
     pub program: String,
 }
 
@@ -86,11 +89,16 @@ pub enum Deed {
     BecomesTheUsual,
 }
 
+#[derive(Clone, Debug, Hash, PartialEq, Eq)]
+enum Refused {
+    Process(Process),
+    Connection(String),
+}
+
 #[derive(Default)]
-struct Answers {
-    once: HashSet<Place>,
-    refused: HashSet<Place>,
-    kept_as_they_are: HashSet<String>,
+struct Refusals {
+    entries: HashSet<(Place, Doing)>,
+    rings: HashSet<String>,
 }
 
 pub struct Safe {
@@ -100,11 +108,13 @@ pub struct Safe {
     fresh: Recipe,
     newer: Option<(Recipe, Key)>,
     passing: Content,
-    answers: HashMap<String, Answers>,
+    allowed_once: HashMap<String, HashSet<(Place, Doing)>>,
+    refusals: HashMap<Refused, Refusals>,
     waiting: Vec<Sender<()>>,
     listeners: Vec<Sender<News>>,
     is_shut_for_now: bool,
     is_unsaved: bool,
+    has_a_new_password: bool,
     used: Instant,
     pub asks: bool,
     pub rests_for: Option<Duration>,
@@ -164,11 +174,13 @@ impl Safe {
             fresh: Recipe::fresh()?,
             newer: None,
             passing: Content::with_one_ring(PASSING),
-            answers: HashMap::new(),
+            allowed_once: HashMap::new(),
+            refusals: HashMap::new(),
             waiting: Vec::new(),
             listeners: Vec::new(),
             is_shut_for_now: false,
             is_unsaved: false,
+            has_a_new_password: false,
             used: Instant::now(),
             asks: true,
             rests_for: None,
@@ -234,6 +246,7 @@ impl Safe {
                 if is_checked && !vault.is_opened_by(By::Login, key)? {
                     vault.is_locked_by(By::Login, recipe, key)?;
                     self.is_unsaved = true;
+                    self.has_a_new_password = true;
                     self.saves()?;
                 }
 
@@ -288,6 +301,7 @@ impl Safe {
         if let (State::Open(vault), Some((recipe, key))) = (&mut self.state, self.newer.take()) {
             vault.is_locked_by(By::Login, recipe, &key)?;
             self.is_unsaved = true;
+            self.has_a_new_password = true;
         }
 
         self.is_unsaved |= is_new;
@@ -309,6 +323,8 @@ impl Safe {
             eprintln!("vde-secrets: {error}");
         }
 
+        self.allowed_once.clear();
+        self.refusals.clear();
         self.state = State::New;
         self.opens(recipe, &key, true)
     }
@@ -323,7 +339,7 @@ impl Safe {
 
         self.state = State::Closed(Closed::understood(&bytes)?);
         self.index = index;
-        self.answers.clear();
+        self.allowed_once.clear();
         self.tells(News::Closed);
         saved
     }
@@ -423,22 +439,49 @@ impl Safe {
     }
 
     pub fn may(&self, place: &Place, asker: &Asker) -> Result<(), Refusal> {
+        self.may_do(place, Doing::Reads, asker)
+    }
+
+    pub fn may_put(&self, place: &Place, item: &Item, asker: &Asker) -> Result<(), Refusal> {
+        let kept = self.item(place)?;
+        let changes_nothing =
+            (&kept.value, &kept.label, &kept.content) == (&item.value, &item.label, &item.content);
+
+        if changes_nothing && self.may(place, asker).is_ok() {
+            return Ok(());
+        }
+
+        self.may_do(place, Doing::Changes, asker)
+    }
+
+    pub fn may_do(&self, place: &Place, doing: Doing, asker: &Asker) -> Result<(), Refusal> {
         let item = self.item(place)?;
 
         if self.rule_of(&asker.program) == Rule::Never {
             return Err(Refusal::Never);
         }
 
-        let answers = self.answers.get(&asker.name);
-        let has = |answered: fn(&Answers) -> &HashSet<Place>| {
-            answers.is_some_and(|answers| answered(answers).contains(place))
+        let content = self.content_with(&place.ring)?;
+        let may = match doing {
+            Doing::Reads => content.may(&asker.program, item),
+            Doing::Changes | Doing::Deletes => content.may_change(&asker.program, item),
         };
 
-        match self.content_with(&place.ring)?.may(&asker.program, item) {
+        let sought = (place.clone(), doing);
+        let is_allowed_once = self
+            .allowed_once
+            .get(&asker.name)
+            .is_some_and(|allowed| allowed.contains(&sought));
+        let is_refused = self
+            .refusals
+            .get(&refused(asker))
+            .is_some_and(|refusals| refusals.entries.contains(&sought));
+
+        match may {
             May::Never => Err(Refusal::Never),
             May::Read => Ok(()),
-            May::Ask if !self.asks || has(|answers| &answers.once) => Ok(()),
-            May::Ask if has(|answers| &answers.refused) => Err(Refusal::Never),
+            May::Ask if !self.asks || is_allowed_once => Ok(()),
+            May::Ask if is_refused => Err(Refusal::Never),
             May::Ask => Err(Refusal::MustAsk),
         }
     }
@@ -515,7 +558,7 @@ impl Safe {
         let known = replaced.as_ref().map(|known| placed(ring, known.id));
 
         if let Some(known) = &known {
-            self.may(known, asker)?;
+            self.may_put(known, &item, asker)?;
         }
 
         self.has_room_for(ring, &item, replaced.as_ref())?;
@@ -526,7 +569,9 @@ impl Safe {
         self.has_changed(ring)?;
 
         if asker.program == UNKNOWN_PROGRAM {
-            self.was_answered(std::slice::from_ref(&place), asker, true);
+            for doing in [Doing::Reads, Doing::Changes, Doing::Deletes] {
+                self.was_answered(std::slice::from_ref(&place), doing, asker, true);
+            }
         }
 
         self.tells(if known.is_some() {
@@ -648,11 +693,15 @@ impl Safe {
         }
 
         let is_their_own = known.by == asker.program && asker.program != UNKNOWN_PROGRAM;
-        let reads_all_of_it = || within.iter().all(|place| self.may(place, asker).is_ok());
+        let may_delete_all_of_it = || {
+            within
+                .iter()
+                .all(|place| self.may_do(place, Doing::Deletes, asker).is_ok())
+        };
 
         let is_theirs_to_do = match deed {
             Deed::Renames(_) => is_their_own,
-            Deed::Removes => is_their_own && reads_all_of_it(),
+            Deed::Removes => is_their_own && may_delete_all_of_it(),
             Deed::BecomesTheUsual => false,
         };
 
@@ -661,9 +710,9 @@ impl Safe {
         }
 
         let has_said_no = self
-            .answers
-            .get(&asker.name)
-            .is_some_and(|answers| answers.kept_as_they_are.contains(ring));
+            .refusals
+            .get(&refused(asker))
+            .is_some_and(|refusals| refusals.rings.contains(ring));
 
         Err(if has_said_no {
             Refusal::Never
@@ -673,33 +722,55 @@ impl Safe {
     }
 
     pub fn is_kept_as_it_is(&mut self, ring: &str, asker: &Asker) {
-        self.answers
-            .entry(asker.name.clone())
+        self.refusals
+            .entry(refused(asker))
             .or_default()
-            .kept_as_they_are
+            .rings
             .insert(ring.to_owned());
     }
 
-    pub fn was_answered(&mut self, places: &[Place], asker: &Asker, is_allowed: bool) {
-        let answers = self.answers.entry(asker.name.clone()).or_default();
-        let answered = if is_allowed {
-            &mut answers.once
-        } else {
-            &mut answers.refused
-        };
+    pub fn was_answered(
+        &mut self,
+        places: &[Place],
+        doing: Doing,
+        asker: &Asker,
+        is_allowed: bool,
+    ) {
+        let answered = places.iter().map(|place| (place.clone(), doing));
 
-        answered.extend(places.iter().cloned());
-
-        if !is_allowed {
-            for place in places {
-                let _ = self.reads(place, asker);
-            }
+        if is_allowed {
+            self.allowed_once
+                .entry(asker.name.clone())
+                .or_default()
+                .extend(answered);
+            return;
         }
+
+        self.refusals
+            .entry(refused(asker))
+            .or_default()
+            .entries
+            .extend(answered);
+
+        for place in places {
+            let noted = self.content_mut(&place.ring).and_then(|content| {
+                Ok(content.was_asked_for(
+                    place.item,
+                    &asker.program,
+                    Outcome::PersonSaidNo,
+                    now(),
+                )?)
+            });
+
+            self.is_unsaved |= noted.is_ok() && place.ring != PASSING;
+        }
+
+        self.tells(News::Else);
     }
 
     pub fn is_always_read_by(&mut self, places: &[Place], asker: &Asker) -> Result<(), Refusal> {
         if asker.program == UNKNOWN_PROGRAM {
-            self.was_answered(places, asker, true);
+            self.was_answered(places, Doing::Reads, asker, true);
             return Ok(());
         }
 
@@ -717,7 +788,11 @@ impl Safe {
     }
 
     pub fn is_gone(&mut self, name: &str) {
-        self.answers.remove(name);
+        self.allowed_once.remove(name);
+        self.refusals.retain(|refused, _| match refused {
+            Refused::Process(process) => process.is_there(),
+            Refused::Connection(known) => known != name,
+        });
     }
 
     pub fn own_of(&mut self, program: &str) -> Result<Bytes, Refusal> {
@@ -809,6 +884,8 @@ impl Safe {
 
         put_aside(&self.path, "damaged")?;
         self.newer = None;
+        self.allowed_once.clear();
+        self.refusals.clear();
         self.state = State::Open(vault);
         self.is_unsaved = true;
         self.used = Instant::now();
@@ -874,6 +951,13 @@ impl Safe {
         {
             self.index = vault.is_kept_at(&self.path)?;
             self.is_unsaved = false;
+
+            if self.has_a_new_password {
+                match Closed::forgets_the_former(&self.path) {
+                    Ok(()) => self.has_a_new_password = false,
+                    Err(error) => eprintln!("vde-secrets: {error}"),
+                }
+            }
         }
 
         Ok(())
@@ -968,6 +1052,12 @@ fn put_aside(path: &Path, named: &str) -> Result<(), Refusal> {
     fs::rename(path, &aside).map_err(|source| Refusal::NotPutAside { source })
 }
 
+fn refused(asker: &Asker) -> Refused {
+    asker
+        .process
+        .map_or_else(|| Refused::Connection(asker.name.clone()), Refused::Process)
+}
+
 fn opened_copy(copy: &Bytes, key: &Key) -> Result<Vault, Refusal> {
     let copy = Closed::understood(copy.reveal())?;
     let by = [By::Password, By::Login]
@@ -1017,10 +1107,12 @@ mod tests {
     use std::{env, fs, path::PathBuf, process, time::UNIX_EPOCH};
 
     use vde_core::Secret;
+    use vde_kin::Process;
     use vde_vault::{
         Attributes, Bytes, Closed, Item, Key, Outcome, PASSING, Place, Recipe, Rule, Trouble,
         UNKNOWN_PROGRAM, USUAL,
     };
+    use vde_work::Doing;
 
     use super::{Asker, Deed, News, Opened, Refusal, Safe};
 
@@ -1046,6 +1138,7 @@ mod tests {
     fn asker(program: &str) -> Asker {
         Asker {
             name: format!(":1.{}", program.len()),
+            process: None,
             program: program.to_owned(),
         }
     }
@@ -1162,7 +1255,7 @@ mod tests {
             Err(Refusal::MustAsk)
         ));
 
-        safe.was_answered(&places, &other, true);
+        safe.was_answered(&places, Doing::Reads, &other, true);
 
         assert!(safe.reads(&place, &other).is_ok());
 
@@ -1170,7 +1263,7 @@ mod tests {
 
         assert!(matches!(safe.reads(&place, &other), Err(Refusal::MustAsk)));
 
-        safe.was_answered(&places, &other, false);
+        safe.was_answered(&places, Doing::Reads, &other, false);
 
         assert!(matches!(safe.reads(&place, &other), Err(Refusal::Never)));
 
@@ -1202,11 +1295,147 @@ mod tests {
     }
 
     #[test]
+    fn who_may_read_an_entry_changes_or_deletes_it_only_once_that_was_allowed() {
+        let path = at("doing");
+        let mut safe = Safe::at(path.clone()).unwrap();
+        let (git, other) = (asker("git"), asker("other"));
+
+        opens(&mut safe, "open", true).unwrap();
+
+        let place = safe.keeps(USUAL, item("ada", "git"), true, &git).unwrap();
+        let places = [place.clone()];
+        let newer = Item {
+            value: Bytes::of(b"newer"),
+            ..item("ada", "other")
+        };
+
+        safe.is_always_read_by(&places, &other).unwrap();
+
+        assert!(safe.may(&place, &other).is_ok());
+        assert!(
+            safe.keeps(USUAL, item("ada", "other"), true, &other)
+                .is_ok()
+        );
+        assert!(matches!(
+            safe.keeps(USUAL, newer.clone(), true, &other),
+            Err(Refusal::MustAsk)
+        ));
+
+        safe.was_answered(&places, Doing::Changes, &other, true);
+
+        assert!(safe.keeps(USUAL, newer, true, &other).is_ok());
+        assert!(matches!(
+            safe.may_do(&place, Doing::Deletes, &other),
+            Err(Refusal::MustAsk)
+        ));
+
+        safe.was_answered(&places, Doing::Deletes, &other, false);
+
+        assert!(matches!(
+            safe.may_do(&place, Doing::Deletes, &other),
+            Err(Refusal::Never)
+        ));
+        assert!(safe.may(&place, &other).is_ok());
+        assert!(safe.may_do(&place, Doing::Deletes, &git).is_ok());
+
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_refusal_lasts_until_the_program_ends_however_often_it_connects() {
+        let path = at("refused-for-good");
+        let mut safe = Safe::at(path.clone()).unwrap();
+        let git = asker("git");
+        let mut program = process::Command::new("sleep").arg("30").spawn().unwrap();
+
+        let running = Process::of(program.id());
+        let comes = |name: &str, process| Asker {
+            name: name.to_owned(),
+            process,
+            program: "other".to_owned(),
+        };
+
+        let (first, again) = (comes(":1.1", running), comes(":1.2", running));
+
+        opens(&mut safe, "open", true).unwrap();
+
+        let place = safe.keeps(USUAL, item("ada", "git"), true, &git).unwrap();
+        let ring = safe.adds_a_ring("Work", false, "git").unwrap();
+
+        safe.was_answered(std::slice::from_ref(&place), Doing::Reads, &first, false);
+        safe.is_kept_as_it_is(&ring, &first);
+        safe.is_gone(&first.name);
+        safe.closes().unwrap();
+        opens(&mut safe, "open", true).unwrap();
+
+        assert!(matches!(safe.may(&place, &again), Err(Refusal::Never)));
+        assert!(matches!(
+            safe.may_reshape(&ring, &again, &Deed::Removes),
+            Err(Refusal::Never)
+        ));
+
+        program.kill().unwrap();
+        program.wait().unwrap();
+        safe.is_gone(&again.name);
+
+        assert!(safe.refusals.is_empty());
+        assert!(matches!(
+            safe.may(&place, &comes(":1.3", None)),
+            Err(Refusal::MustAsk)
+        ));
+
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn once_the_password_changed_no_file_opens_with_the_former_one() {
+        for is_open_meanwhile in [true, false] {
+            let path = at(if is_open_meanwhile {
+                "changed-open"
+            } else {
+                "changed-shut"
+            });
+            let former = path.with_added_extension("before");
+            let mut safe = Safe::at(path.clone()).unwrap();
+            let git = asker("git");
+
+            opens(&mut safe, "first", true).unwrap();
+            safe.keeps(USUAL, item("ada", "git"), true, &git).unwrap();
+
+            assert!(former.exists());
+
+            if !is_open_meanwhile {
+                safe.closes().unwrap();
+
+                assert_eq!(opens(&mut safe, "second", true).unwrap(), Opened::WrongKey);
+                assert_eq!(opens(&mut safe, "first", false).unwrap(), Opened::Open);
+            } else {
+                assert_eq!(opens(&mut safe, "second", true).unwrap(), Opened::Open);
+            }
+
+            assert!(!former.exists());
+
+            let mut again = Safe::at(path.clone()).unwrap();
+
+            assert_eq!(opens(&mut again, "first", false).unwrap(), Opened::WrongKey);
+            assert_eq!(opens(&mut again, "second", true).unwrap(), Opened::Open);
+            assert_eq!(again.with_all(&wanted("ada")).len(), 1);
+
+            again.keeps(USUAL, item("ben", "git"), true, &git).unwrap();
+
+            assert!(former.exists());
+
+            fs::remove_dir_all(path.parent().unwrap()).unwrap();
+        }
+    }
+
+    #[test]
     fn a_program_that_cannot_be_told_is_asked_about_each_time_it_comes() {
         let path = at("nobody");
         let mut safe = Safe::at(path.clone()).unwrap();
         let comes = |name: &str| Asker {
             name: name.to_owned(),
+            process: None,
             program: UNKNOWN_PROGRAM.to_owned(),
         };
         let (first, second) = (comes(":1.1"), comes(":1.2"));

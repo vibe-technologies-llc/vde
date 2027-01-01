@@ -16,8 +16,8 @@ use vde_toolkit::{
 };
 use vde_words::Language;
 use vde_work::{
-    Asker, KeptSecret, Leave, Missed, Question, Seen, Sharing, ToShare, ToStrike, WantsAnAnswer,
-    WantsKeys, WantsPowers, WantsSecrets, WantsTheKeyring, WantsToSee,
+    Asker, Doing, KeptSecret, Leave, Missed, Question, Seen, Sharing, ToShare, ToStrike,
+    WantsAnAnswer, WantsKeys, WantsPowers, WantsSecrets, WantsTheKeyring, WantsToSee,
 };
 
 use crate::{
@@ -655,6 +655,7 @@ fn every_leave_a_program_asks_for_is_drawn_to_look_at() {
                 keyring::Reading::new(
                     WantsSecrets {
                         program: "Parley".to_owned(),
+                        doing: Doing::Reads,
                         kept: vec![
                             KeptSecret {
                                 label: "Password for chat.example.org".to_owned(),

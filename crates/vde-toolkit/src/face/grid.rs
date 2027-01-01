@@ -521,6 +521,16 @@ mod tests {
     }
 
     #[test]
+    fn the_cells_of_a_grid_are_handed_on_to_be_drawn() {
+        let mut face = face_of(|_| {});
+
+        face.settle(Instant::now());
+
+        assert_eq!(face.cells.len(), 1);
+        assert!(Rc::ptr_eq(&face.cells[0].cells, &face.app.cells));
+    }
+
+    #[test]
     fn keys_reach_the_grid_with_their_release_but_shortcuts_of_the_app_do_not() {
         let mut face = face_of(|_| {});
         let typed = KeyEvent {

@@ -20,17 +20,17 @@ pub fn page(app: &Calculator) -> Vec<View> {
     }
 
     let parts = Element::stacked(vec![
-        bases(app),
+        level_with_the_keys(bases(app)),
         Element::gap(SPACED),
-        word(app),
+        level_with_the_keys(word(app)),
         Element::gap(SPACED),
         operators(),
         Element::gap(SPACED),
-        bits(app),
+        level_with_the_keys(bits(app)),
     ]);
     let below = Area {
         ground: Ground::Ruled(Ruled::Page),
-        around: (10.0, 8.0),
+        around: (10.0 - APART, 8.0),
         ..Area::of("word", parts)
     };
 
@@ -39,6 +39,10 @@ pub fn page(app: &Calculator) -> Vec<View> {
         Element::Edge,
         Element::no_taller_than(tallest_panel(app), "panel", below.into()),
     ]
+}
+
+fn level_with_the_keys(part: View) -> View {
+    Element::around(APART, 0.0, part)
 }
 
 fn tallest_panel(app: &Calculator) -> f32 {

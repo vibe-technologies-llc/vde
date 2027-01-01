@@ -18,6 +18,14 @@ pub enum Error {
         #[source]
         source: io::Error,
     },
+    #[error("could not open the door of the keyring at {}", path.display())]
+    Secrets {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+    #[error("{} is open to others, so the door of the keyring is not put there", folder.display())]
+    OpenToOthers { folder: PathBuf },
     #[error("could not open a display for X11 at {}", path.display())]
     X11Display {
         path: PathBuf,

@@ -51,6 +51,17 @@ impl Place {
         ])
     }
 
+    fn wanted(&self) -> Attributes {
+        let mut wanted = self.attributes();
+
+        wanted.extend(
+            self.person
+                .clone()
+                .map(|person| ("user".to_owned(), person)),
+        );
+        wanted
+    }
+
     fn lowercase_share(&self) -> Option<String> {
         self.share.as_ref().map(|share| share.to_lowercase())
     }
@@ -82,15 +93,17 @@ impl Keyring {
     }
 
     pub fn remembered(&self, place: &Place) -> Result<Option<Remembered>, KeyringError> {
-        let mut wanted = place.attributes();
+        self.best_of(place, self.client.found(&place.wanted())?)
+    }
 
-        if let Some(person) = &place.person {
-            wanted.insert("user".to_owned(), person.clone());
-        }
+    pub fn remembered_if_open(&self, place: &Place) -> Result<Option<Remembered>, KeyringError> {
+        self.best_of(place, self.client.found_open(&place.wanted())?)
+    }
 
+    fn best_of(&self, place: &Place, found: Vec<Item>) -> Result<Option<Remembered>, KeyringError> {
         let mut best: Option<(u8, Item, Attributes)> = None;
 
-        for item in self.client.found(&wanted)? {
+        for item in found {
             let attributes = self.client.attributes_of(&item)?;
             let rank = place.rank(&attributes);
 

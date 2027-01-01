@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use rustix::process::getuid;
 use vde_core::Secret;
 use vde_vault::{Error, Line, Reply, Request, Result, handed_over_at, key_handed_over};
@@ -26,8 +28,20 @@ pub fn opens_with_the_key_handed_over() {
     is_told_of_the_opening();
 }
 
+fn reached() -> Result<Line> {
+    const PATIENCE: Duration = Duration::from_secs(15);
+
+    let line = Line::here()?;
+
+    line.stream()
+        .set_read_timeout(Some(PATIENCE))
+        .and_then(|()| line.stream().set_write_timeout(Some(PATIENCE)))
+        .map_err(|source| Error::LineBroke { source })?;
+    Ok(line)
+}
+
 fn opened_by_who_signed_in() -> Result<()> {
-    let mut line = Line::here()?;
+    let mut line = reached()?;
 
     if let Reply::Stands(stands) = line.asks(&Request::Stands)?
         && let Some(key) = key_handed_over(&handed_over_at(getuid().as_raw()), &stands.recipe)?
@@ -43,7 +57,7 @@ fn opened_by_who_signed_in() -> Result<()> {
 }
 
 fn opened(password: &Secret) -> Result<()> {
-    let mut line = Line::here()?;
+    let mut line = reached()?;
 
     if let Reply::Stands(stands) = line.asks(&Request::Stands)? {
         line.asks(&Request::Opens {
@@ -57,7 +71,7 @@ fn opened(password: &Secret) -> Result<()> {
 }
 
 fn tells(request: &Request) {
-    if let Err(error) = Line::here().and_then(|mut line| line.asks(request)) {
+    if let Err(error) = reached().and_then(|mut line| line.asks(request)) {
         is_missed(&error);
     }
 }

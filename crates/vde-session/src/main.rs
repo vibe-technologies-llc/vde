@@ -57,7 +57,8 @@ fn main() -> ExitCode {
 fn done() -> Result<()> {
     let shows = Shows::asked_for(env::args().skip(1))?;
 
-    let door = Door::opened(&door::runtime_folder()?)?;
+    let runtime_folder = door::runtime_folder()?;
+    let door = Door::opened(&runtime_folder)?;
 
     if shows == Shows::LoginScreen {
         door.begins_locked()?;
@@ -75,7 +76,16 @@ fn done() -> Result<()> {
         })
         .ok();
 
-    let parts = parts::all(&door, x11.as_ref())?;
+    let of_the_keyring = door::of_the_keyring(&runtime_folder)
+        .inspect_err(|error| {
+            tracing::warn!(
+                error = error as &dyn std::error::Error,
+                "the keyring opens its door itself"
+            );
+        })
+        .ok();
+
+    let parts = parts::all(&door, x11.as_ref(), of_the_keyring)?;
     let told_for_secrets = parts::told_for_secrets()?;
 
     tracing::info!(display = door.name(), "the session begins");

@@ -391,7 +391,7 @@ fn thumb(app: &Camera, is_beside_the_bar: bool) -> Afloat<Message> {
 
 fn card(app: &Camera) -> Element<Message> {
     const WIDE: f32 = 300.0;
-    const AROUND_THE_CARD: f32 = 178.0;
+    const AROUND_THE_CARD: f32 = 182.0;
     const LEAST_TALL: f32 = 120.0;
 
     let Some(camera) = app.lensed() else {
@@ -479,7 +479,7 @@ fn card(app: &Camera) -> Element<Message> {
         grown(app, WIDE),
         Box::new(Element::around(
             10.0,
-            8.0,
+            10.0,
             Element::no_taller_than(tallest, "camera card", Element::close(rows)),
         )),
     )

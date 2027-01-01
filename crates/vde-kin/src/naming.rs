@@ -1,17 +1,24 @@
 use std::{
+    env,
     fs::{self, File, OpenOptions},
     io::{self, Read},
     os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::{Component, Path, PathBuf},
 };
 
-use rustix::fs::OFlags;
+use rustix::{fs::OFlags, process::getuid};
 
 pub const FLATPAK: &str = "flatpak:";
 pub const APP_IMAGE: &str = "appimage:";
 pub const SCRIPT: &str = "script:";
 const MOUNTS: &str = "mounts:";
 const PROCESS: &str = "process:";
+
+enum Short {
+    HoldsTheCode,
+    TakesTheNext,
+    StandsAlone,
+}
 
 pub fn of_a_process(process: u32) -> Option<String> {
     let sandbox = told_plainly(Path::new(&format!("/proc/{process}/root/.flatpak-info")))
@@ -20,15 +27,49 @@ pub fn of_a_process(process: u32) -> Option<String> {
     sandbox.or_else(|| {
         let program = fs::read_link(format!("/proc/{process}/exe")).ok()?;
 
-        if is_an_interpreter(&program) {
+        if let Some(interpreter) = interpreter_in(&program) {
             let words = fs::read(format!("/proc/{process}/cmdline")).ok()?;
             let folder = fs::read_link(format!("/proc/{process}/cwd")).ok()?;
 
-            script_in(&String::from_utf8_lossy(&words), &folder)
+            script_in(interpreter, &String::from_utf8_lossy(&words), &folder)
         } else {
             Some(named(&program))
         }
     })
+}
+
+pub fn lasting_name_of(process: u32) -> Option<String> {
+    let name = of_a_process(process)?;
+
+    let is_lasting = if name.starts_with(FLATPAK) {
+        told_plainly(Path::new(&format!("/proc/{process}/root/.flatpak-info")))
+            .is_some_and(|about| is_told_by_flatpak_too(&about, &runtime_folder()))
+    } else {
+        sandbox_of(process).is_none()
+    };
+
+    is_lasting.then_some(name)
+}
+
+fn runtime_folder() -> PathBuf {
+    env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .filter(|folder| folder.is_absolute())
+        .unwrap_or_else(|| PathBuf::from(format!("/run/user/{}", getuid().as_raw())))
+}
+
+fn is_told_by_flatpak_too(about: &str, runtime_folder: &Path) -> bool {
+    let Some(number) = said_in(about, "[Instance]", "instance-id=")
+        .filter(|number| number.bytes().all(|digit| digit.is_ascii_digit()))
+        .filter(|number| !number.is_empty())
+    else {
+        return false;
+    };
+    let kept = runtime_folder.join(".flatpak").join(number).join("info");
+
+    told_plainly(&kept)
+        .and_then(|kept| flatpak_in(&kept))
+        .is_some_and(|kept| Some(kept) == flatpak_in(about))
 }
 
 pub fn sandbox_of(process: u32) -> Option<String> {
@@ -191,16 +232,20 @@ fn mounts_of(told: &Path) -> io::Result<u64> {
 }
 
 fn flatpak_in(about: &str) -> Option<String> {
-    about
-        .lines()
-        .skip_while(|line| line.trim() != "[Application]")
-        .skip(1)
-        .take_while(|line| !line.starts_with('['))
-        .find_map(|line| line.strip_prefix("name="))
-        .map(|name| format!("{FLATPAK}{}", name.trim()))
+    said_in(about, "[Application]", "name=").map(|name| format!("{FLATPAK}{name}"))
 }
 
-fn named(program: &Path) -> String {
+fn said_in<'a>(about: &'a str, group: &str, key: &str) -> Option<&'a str> {
+    about
+        .lines()
+        .skip_while(|line| line.trim() != group)
+        .skip(1)
+        .take_while(|line| !line.starts_with('['))
+        .find_map(|line| line.strip_prefix(key))
+        .map(str::trim)
+}
+
+pub(crate) fn named(program: &Path) -> String {
     const IS_GONE: &str = " (deleted)";
     const MOUNTED: &str = "/tmp/.mount_";
     const BY_CHANCE: usize = 6;
@@ -220,6 +265,10 @@ fn named(program: &Path) -> String {
 }
 
 fn is_an_interpreter(program: &Path) -> bool {
+    interpreter_in(program).is_some()
+}
+
+fn interpreter_in(program: &Path) -> Option<&'static str> {
     const INTERPRETERS: [&str; 24] = [
         "bash",
         "bun",
@@ -252,10 +301,10 @@ fn is_an_interpreter(program: &Path) -> bool {
     let name = name
         .trim_end_matches(|letter: char| letter.is_ascii_digit() || matches!(letter, '.' | '-'));
 
-    INTERPRETERS.contains(&name)
+    INTERPRETERS.into_iter().find(|known| *known == name)
 }
 
-fn script_in(words: &str, folder: &Path) -> Option<String> {
+fn script_in(interpreter: &str, words: &str, folder: &Path) -> Option<String> {
     const TAKE_THE_NEXT: [&str; 9] = [
         "-I",
         "-W",
@@ -267,8 +316,8 @@ fn script_in(words: &str, folder: &Path) -> Option<String> {
         "--module-path",
         "--require",
     ];
-    const HAVE_NO_FILE: [&str; 10] = [
-        "-C", "-E", "-c", "-e", "-ec", "-lc", "-m", "-p", "--eval", "--print",
+    const HAVE_NO_FILE: [&str; 11] = [
+        "-", "-C", "-E", "-c", "-e", "-ec", "-lc", "-m", "-p", "--eval", "--print",
     ];
 
     let mut words = words.split('\0').skip(1).filter(|word| !word.is_empty());
@@ -278,14 +327,71 @@ fn script_in(words: &str, folder: &Path) -> Option<String> {
             return None;
         }
 
-        if TAKE_THE_NEXT.contains(&word) {
-            words.next();
-        } else if !word.starts_with('-') {
+        if !word.starts_with('-') {
             return Some(format!("{SCRIPT}{}", whole(&folder.join(word)).display()));
+        }
+
+        let takes_the_next = match short_in(interpreter, word) {
+            Some(Short::HoldsTheCode) => return None,
+            Some(Short::TakesTheNext) => true,
+            Some(Short::StandsAlone) => false,
+            None => TAKE_THE_NEXT.contains(&word),
+        };
+
+        if takes_the_next {
+            words.next();
         }
     }
 
     None
+}
+
+fn short_in(interpreter: &str, word: &str) -> Option<Short> {
+    let letters = word
+        .strip_prefix('-')
+        .filter(|rest| !rest.starts_with('-'))?;
+
+    let (code, takes_a_word, ends_it) = match interpreter {
+        "bash" | "dash" | "fish" | "ksh" | "mksh" | "sh" | "zsh" => {
+            return Some(if letters.contains(['c', 's']) {
+                Short::HoldsTheCode
+            } else if letters.contains(['o', 'O']) {
+                Short::TakesTheNext
+            } else {
+                Short::StandsAlone
+            });
+        }
+
+        "python" | "pypy" => ("cm", "WX", ""),
+        "perl" => ("eE", "I", "CDFMVdimx"),
+        "ruby" => ("e", "CEIr", "FKTWix"),
+        "lua" | "luajit" => ("e", "l", ""),
+        "php" => ("BERr", "Scdtz", ""),
+        "node" => ("ep", "Cr", ""),
+        _ => return None,
+    };
+
+    for (at, letter) in letters.char_indices() {
+        if code.contains(letter) {
+            return Some(Short::HoldsTheCode);
+        }
+
+        if takes_a_word.contains(letter) {
+            let is_last = at + letter.len_utf8() == letters.len();
+
+            return Some(if is_last {
+                Short::TakesTheNext
+            } else {
+                Short::StandsAlone
+            });
+        }
+
+        if ends_it.contains(letter) {
+            break;
+        }
+    }
+
+    Some(Short::StandsAlone)
 }
 
 fn whole(path: &Path) -> PathBuf {
@@ -310,6 +416,7 @@ fn whole(path: &Path) -> PathBuf {
 mod tests {
     use std::{
         fs,
+        io::Read as _,
         os::unix::fs::{PermissionsExt, symlink},
         path::Path,
         process::{Child, Command, Stdio},
@@ -320,9 +427,9 @@ mod tests {
     use rustix::fs::{CWD, FileType, Mode, mknodat};
 
     use super::{
-        flatpak_in, is_an_interpreter, is_in_our_mounts, is_the_portal,
-        is_where_the_portal_is_installed, mounts_of, named, of_a_command, of_a_process, sandbox_of,
-        script_in, told_plainly,
+        flatpak_in, is_an_interpreter, is_in_our_mounts, is_the_portal, is_told_by_flatpak_too,
+        is_where_the_portal_is_installed, lasting_name_of, mounts_of, named, of_a_command,
+        of_a_process, sandbox_of, script_in, told_plainly,
     };
 
     fn once_it_runs(mut child: Child, program: &str) -> Child {
@@ -621,10 +728,145 @@ mod tests {
             ("bash\0", None),
         ] {
             assert_eq!(
-                script_in(words, Path::new("/home")),
+                script_in(
+                    words.split('\0').next().unwrap().trim_end_matches('3'),
+                    words,
+                    Path::new("/home")
+                ),
                 name.map(|name| format!("script:{name}")),
                 "{words:?}"
             );
         }
+    }
+
+    #[test]
+    fn code_that_is_glued_to_its_letter_is_not_taken_for_the_file_that_follows() {
+        const KNOWN: &str = "/usr/bin/known";
+
+        for (interpreter, word) in [
+            ("python", "-cimport x"),
+            ("python", "-Ic"),
+            ("python", "-mx"),
+            ("python", "-"),
+            ("bash", "-xc"),
+            ("bash", "-oc"),
+            ("bash", "-s"),
+            ("perl", "-eprint"),
+            ("perl", "-lne"),
+            ("ruby", "-eputs"),
+            ("lua", "-eprint()"),
+            ("php", "-recho"),
+            ("node", "-pe"),
+        ] {
+            let words = format!("{interpreter}\0{word}\0{KNOWN}\0");
+
+            assert_eq!(
+                script_in(interpreter, &words, Path::new("/")),
+                None,
+                "{words:?}"
+            );
+        }
+
+        for (interpreter, words) in [
+            ("python", "-I"),
+            ("python", "-Wignore::SyntaxWarning"),
+            ("python", "-W\0ignore"),
+            ("bash", "-eu"),
+            ("bash", "-eo\0pipefail"),
+            ("perl", "-w"),
+            ("perl", "-Ilib/recent"),
+            ("perl", "-i.before"),
+            ("ruby", "-rset"),
+            ("node", "-r\0module"),
+        ] {
+            let words = format!("{interpreter}\0{words}\0{KNOWN}\0");
+
+            assert_eq!(
+                script_in(interpreter, &words, Path::new("/")),
+                Some(format!("script:{KNOWN}")),
+                "{words:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_running_shell_whose_code_is_glued_to_other_letters_has_no_name() {
+        let shell = fs::canonicalize("/usr/bin/bash").unwrap();
+        let mut child = Command::new(&shell)
+            .args(["-xc", "read answer", "/usr/bin/known.sh"])
+            .stdin(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+
+        let mut traced = [0];
+
+        child
+            .stderr
+            .take()
+            .unwrap()
+            .read_exact(&mut traced)
+            .unwrap();
+
+        let name = of_a_process(child.id());
+
+        child.kill().unwrap();
+        child.wait().unwrap();
+
+        assert_eq!(name, None);
+    }
+
+    #[test]
+    fn a_flatpak_is_believed_only_where_flatpak_itself_keeps_the_same_of_it() {
+        let folder = std::env::temp_dir().join(format!("vde-kin-told-{}", std::process::id()));
+        let kept = folder.join(".flatpak/42");
+        let told = |name: &str, number: &str| {
+            format!("[Application]\nname={name}\n\n[Instance]\ninstance-id={number}\n")
+        };
+
+        fs::create_dir_all(&kept).unwrap();
+        fs::write(kept.join("info"), told("org.example.Mail", "42")).unwrap();
+
+        assert!(is_told_by_flatpak_too(
+            &told("org.example.Mail", "42"),
+            &folder
+        ));
+
+        for (name, number) in [
+            ("org.example.Bank", "42"),
+            ("org.example.Mail", "43"),
+            ("org.example.Mail", ""),
+            ("org.example.Mail", "../.flatpak/42"),
+        ] {
+            assert!(!is_told_by_flatpak_too(&told(name, number), &folder));
+        }
+
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    #[ignore = "needs unshare with user namespaces"]
+    fn a_program_in_mounts_of_its_own_does_not_take_the_name_of_one_outside() {
+        const NAME: &str = "/usr/bin/umount";
+
+        let takes_its_place =
+            format!("mount --bind /usr/bin/bash {NAME} && exec {NAME} -c 'read answer'");
+        let child = Command::new("unshare")
+            .args(["--user", "--map-root-user", "--mount", "sh", "-c"])
+            .arg(takes_its_place)
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+
+        let mut child = once_it_runs(child, NAME);
+
+        let (borrowed, lasting) = (of_a_process(child.id()), lasting_name_of(child.id()));
+
+        child.kill().unwrap();
+        child.wait().unwrap();
+
+        assert_eq!(borrowed.as_deref(), Some(NAME));
+        assert_eq!(lasting, None);
+        assert!(lasting_name_of(std::process::id()).is_some());
     }
 }

@@ -86,7 +86,10 @@ fn drawn(look: &Look) {
     vde_words::settle(Some(look.language));
 
     let renderer = Renderer::open_to_draw().unwrap();
-    let took = |name: &str, path: &PathBuf, messages: &dyn Fn(&Editor) -> Vec<Message>| {
+    let took_at = |name: &str,
+                   path: &PathBuf,
+                   (width, height): (u32, u32),
+                   messages: &dyn Fn(&Editor) -> Vec<Message>| {
         let mut settings = Settings {
             appearance: look.appearance,
             ..Settings::default()
@@ -97,7 +100,7 @@ fn drawn(look: &Look) {
         let measure = Offscreen::<Editor>::measure_of(&renderer, &settings);
         let mut window = Offscreen::of(opened(path), &settings, measure);
 
-        window.is_sized(760, 520);
+        window.is_sized(width, height);
 
         for message in messages(window.app()) {
             window.says(message);
@@ -107,6 +110,10 @@ fn drawn(look: &Look) {
         let into = Path::new(INTO).join(format!("{}-{name}.png", look.name));
 
         write_a_png(&pixels, File::create(into).unwrap()).unwrap();
+    };
+
+    let took = |name: &str, path: &PathBuf, messages: &dyn Fn(&Editor) -> Vec<Message>| {
+        took_at(name, path, (760, 520), messages);
     };
 
     took("1-text", &letter, &|editor| {
@@ -154,6 +161,9 @@ fn drawn(look: &Look) {
         ]
     });
     took("5-zoomed", &letter, &|_| vec![Message::Zoom(8)]);
+    took_at("8-narrow-found", &letter, (440, 400), &|_| {
+        vec![Message::Find, Message::Seek("the".to_owned())]
+    });
 
     fs::remove_dir_all(&folder).unwrap();
 }
@@ -176,6 +186,17 @@ fn every_script_is_drawn_to_look_at_while_it_is_light() {
         name: "light",
         appearance: Appearance::Light,
         text: 1.0,
+        language: Language::English,
+    });
+}
+
+#[test]
+#[ignore = "needs a GPU"]
+fn every_script_is_drawn_to_look_at_while_its_text_is_large() {
+    drawn(&Look {
+        name: "large",
+        appearance: Appearance::Dark,
+        text: 1.5,
         language: Language::English,
     });
 }

@@ -7,6 +7,7 @@ use crate::element::{Afloat, Element};
 const AROUND: f32 = 6.0;
 const RADIUS: f32 = 11.0;
 const BESIDE_A_ROW: f32 = 4.0;
+const BESIDE_A_CARD: f32 = 8.0;
 
 pub(super) struct Dropped<M> {
     whole: Rect,
@@ -33,7 +34,13 @@ impl<M: Clone> Pen<'_, '_, M> {
         } else {
             self.on.of(AROUND)
         };
-        let widest = (over.width - 2.0 * around).max(1.0);
+        let beside = if matches!(afloat.inner.bare(), Element::Floating(..)) {
+            self.on.of(BESIDE_A_CARD)
+        } else {
+            0.0
+        };
+
+        let widest = (over.width - 2.0 * (around + beside)).max(1.0);
         let wanted = match afloat.inner.bare() {
             Element::Bar(all) => wide_of_a_bar_within(all, widest, self.on.measure),
             Element::AtMost(most, inner) => wide(inner, self.on.measure).min(self.on.of(*most)),
@@ -48,7 +55,11 @@ impl<M: Clone> Pen<'_, '_, M> {
         let (x, y) = (afloat.place)(over, size, self.on.measure);
 
         let card = Rect::new(
-            x.clamp(over.x, (over.right() - size.0).max(over.x)).round(),
+            x.clamp(
+                over.x + beside,
+                (over.right() - beside - size.0).max(over.x + beside),
+            )
+            .round(),
             y.clamp(over.y, (over.bottom() - size.1).max(over.y))
                 .round(),
             size.0,

@@ -62,10 +62,18 @@ pub fn reaching() -> View {
 }
 
 pub fn unreachable() -> View {
+    without_a_keeper(words::unreachable_title(), words::unreachable_about())
+}
+
+pub fn not_verified() -> View {
+    without_a_keeper(words::not_verified_title(), words::not_verified_about())
+}
+
+fn without_a_keeper(named: &'static str, about: &'static str) -> View {
     page(vec![
         sign(icon(Icon::Trouble, 40.0, Tone::Faint)),
-        title(words::unreachable_title()),
-        said(words::unreachable_about()),
+        title(named),
+        said(about),
         gap(4.0),
         in_the_middle(vec![button(words::try_again(), Some(Message::TriesAgain))]),
     ])

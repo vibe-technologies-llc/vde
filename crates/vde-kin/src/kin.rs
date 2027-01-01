@@ -1,5 +1,5 @@
 use std::{
-    fs, io,
+    fs, io, iter,
     os::{
         fd::OwnedFd,
         unix::{fs::MetadataExt, net::UnixStream},
@@ -10,8 +10,10 @@ use std::{
 use rustix::{
     event::{PollFd, PollFlags, Timespec, poll},
     net::sockopt::socket_peercred,
-    process::{Pid, PidfdFlags, getppid, pidfd_open},
+    process::{Pid, PidfdFlags, getpid, getppid, pidfd_open},
 };
+
+use crate::naming::{lasting_name_of, named};
 
 const FURTHEST: usize = 16;
 
@@ -20,6 +22,25 @@ pub enum Kin {
     Part,
     Helper,
     Stranger,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Keeper {
+    OfTheSession,
+    Another,
+    CannotBeTold,
+}
+
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+pub struct Process {
+    id: u32,
+    began: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Known {
+    pub process: Process,
+    pub program: Option<String>,
 }
 
 #[derive(Debug)]
@@ -46,6 +67,21 @@ pub struct Session {
     leader: Option<Held>,
     home: Option<Home>,
     helpers: Vec<Held>,
+}
+
+impl Process {
+    pub fn of(id: u32) -> Option<Self> {
+        let told = fs::read_to_string(format!("/proc/{id}/stat")).ok()?;
+
+        Some(Self {
+            id,
+            began: began_in(&told)?,
+        })
+    }
+
+    pub fn is_there(self) -> bool {
+        Self::of(self.id) == Some(self)
+    }
 }
 
 impl Held {
@@ -90,16 +126,41 @@ impl Home {
             _ => Seen::Elsewhere,
         }
     }
+
+    fn runs(&self, process: Pid, name: &str) -> bool {
+        let program = fs::read_link(format!("/proc/{}/exe", process.as_raw_nonzero()));
+
+        self.sees(process) == Seen::AtHome
+            && program.is_ok_and(|program| {
+                Path::new(&named(&program))
+                    .file_name()
+                    .is_some_and(|known| known == name)
+            })
+    }
 }
 
 impl Session {
     pub fn of_this_process() -> Self {
         let leader = getppid().filter(|parent| !parent.is_init());
-        let folder = fs::read_link("/proc/self/exe")
-            .ok()
-            .and_then(|program| program.parent().map(Path::to_path_buf));
 
-        Self::led_by(leader, folder)
+        Self::led_by(leader, own_folder())
+    }
+
+    pub fn that_began_this_process(leader_named: &str) -> Self {
+        let home = own_folder().and_then(Home::at);
+        let leader = home.as_ref().and_then(|home| {
+            iter::successors(Some(getpid()), |below| parent_of(*below))
+                .skip(1)
+                .take(FURTHEST)
+                .map_while(Held::of)
+                .find(|above| home.runs(above.pid, leader_named) && above.is_alive())
+        });
+
+        Self {
+            leader,
+            home,
+            helpers: Vec::new(),
+        }
     }
 
     pub fn led_by(leader: Option<Pid>, folder: Option<PathBuf>) -> Self {
@@ -117,6 +178,21 @@ impl Session {
     pub fn knows_the_process(&mut self, process: Pid) -> Kin {
         self.helpers.retain(Held::is_alive);
         self.looks_up_from(process).unwrap_or(Kin::Stranger)
+    }
+
+    pub fn who_keeps(&mut self, door: &UnixStream) -> Keeper {
+        let leader = self.leader.as_ref().filter(|leader| leader.is_alive());
+
+        let (Some(leader), Ok(peer)) = (leader.map(|leader| leader.pid), socket_peercred(door))
+        else {
+            return Keeper::CannotBeTold;
+        };
+
+        if peer.pid == leader || self.knows_the_process(peer.pid) == Kin::Part {
+            Keeper::OfTheSession
+        } else {
+            Keeper::Another
+        }
     }
 
     pub fn is_from_home(&self, process: Pid) -> bool {
@@ -169,6 +245,26 @@ impl Session {
     }
 }
 
+pub fn who_is(process: u32, held: Option<OwnedFd>) -> Option<Known> {
+    let pid = Pid::from_raw(process.cast_signed())?;
+    let held = match held {
+        Some(pidfd) => Held { pid, pidfd },
+        None => Held::of(pid)?,
+    };
+    let known = Known {
+        process: Process::of(process)?,
+        program: lasting_name_of(process),
+    };
+
+    held.is_alive().then_some(known)
+}
+
+fn own_folder() -> Option<PathBuf> {
+    fs::read_link("/proc/self/exe")
+        .ok()
+        .and_then(|program| program.parent().map(Path::to_path_buf))
+}
+
 fn up_to(leader: Pid, process: Pid) -> Option<Vec<Held>> {
     let mut chain = vec![Held::of(process)?];
 
@@ -206,6 +302,12 @@ fn parent_in(told: &str) -> Option<i32> {
     let (_, after_the_name) = told.rsplit_once(')')?;
 
     after_the_name.split_whitespace().nth(1)?.parse().ok()
+}
+
+fn began_in(told: &str) -> Option<u64> {
+    let (_, after_the_name) = told.rsplit_once(')')?;
+
+    after_the_name.split_whitespace().nth(19)?.parse().ok()
 }
 
 #[cfg(test)]

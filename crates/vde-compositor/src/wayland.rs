@@ -5,6 +5,7 @@ use std::{
         unix::net::{UnixListener, UnixStream},
     },
     sync::Arc,
+    time::{Duration, Instant},
 };
 
 use rustix::net::sockopt::socket_peercred;
@@ -71,9 +72,21 @@ impl Wayland {
     }
 
     pub fn hear(&mut self) -> Result<()> {
-        self.display
-            .dispatch_clients(&mut self.shell)
-            .map_err(|source| Error::Clients { source })?;
+        const SHARE_OF_A_TURN: Duration = Duration::from_millis(1);
+
+        let until = Instant::now() + SHARE_OF_A_TURN;
+
+        loop {
+            let heard = self
+                .display
+                .dispatch_clients(&mut self.shell)
+                .map_err(|source| Error::Clients { source })?;
+
+            if heard == 0 || Instant::now() >= until {
+                break;
+            }
+        }
+
         self.shell.answers_what_was_asked_of_colours();
         Ok(())
     }
@@ -135,7 +148,7 @@ mod tests {
     use std::{
         collections::{BTreeMap, BTreeSet},
         env, fs,
-        io::{PipeWriter, Read, pipe},
+        io::{self, PipeWriter, Read, pipe},
         os::{
             fd::{AsFd, OwnedFd},
             unix::{
@@ -146,7 +159,7 @@ mod tests {
         path::{Path, PathBuf},
         process::{self, Command, Stdio},
         thread,
-        time::Duration,
+        time::{Duration, Instant},
     };
 
     use rustix::process::getpid;
@@ -154,8 +167,15 @@ mod tests {
     use vde_input::Keys;
     use vde_kin::Session;
     use wayland_client::{
-        Connection, Dispatch, EventQueue, QueueHandle, delegate_noop,
-        protocol::wl_registry::{self, WlRegistry},
+        Connection, Dispatch, EventQueue, QueueHandle,
+        backend::WaylandError,
+        delegate_noop,
+        protocol::{
+            wl_callback::{self, WlCallback},
+            wl_compositor::WlCompositor,
+            wl_registry::{self, WlRegistry},
+            wl_surface::WlSurface,
+        },
     };
     use wayland_protocols::wp::security_context::v1::client::{
         wp_security_context_manager_v1::WpSecurityContextManagerV1,
@@ -177,7 +197,10 @@ mod tests {
     const HARMLESS_SHOWN: &str = "wp_viewporter";
 
     #[derive(Default)]
-    struct Heard(Vec<(u32, String)>);
+    struct Heard {
+        offers: Vec<(u32, String)>,
+        answers: usize,
+    }
 
     impl Dispatch<WlRegistry, ()> for Heard {
         fn event(
@@ -192,13 +215,30 @@ mod tests {
                 name, interface, ..
             } = event
             {
-                heard.0.push((name, interface));
+                heard.offers.push((name, interface));
+            }
+        }
+    }
+
+    impl Dispatch<WlCallback, ()> for Heard {
+        fn event(
+            heard: &mut Self,
+            _: &WlCallback,
+            event: wl_callback::Event,
+            (): &(),
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+            if let wl_callback::Event::Done { .. } = event {
+                heard.answers += 1;
             }
         }
     }
 
     delegate_noop!(Heard: WpSecurityContextManagerV1);
     delegate_noop!(Heard: WpSecurityContextV1);
+    delegate_noop!(Heard: WlCompositor);
+    delegate_noop!(Heard: ignore WlSurface);
 
     struct Doors(PathBuf);
 
@@ -256,7 +296,7 @@ mod tests {
         }
 
         fn is_offered(&self, name: &str) -> bool {
-            self.heard.0.iter().any(|(_, offered)| offered == name)
+            self.heard.offers.iter().any(|(_, offered)| offered == name)
         }
 
         fn makes_a_sandbox(&mut self, at: &UnixListener, wayland: &mut Wayland) -> PipeWriter {
@@ -264,7 +304,7 @@ mod tests {
             let handle = self.queue.handle();
             let name = self
                 .heard
-                .0
+                .offers
                 .iter()
                 .find(|(_, offered)| offered == "wp_security_context_manager_v1")
                 .unwrap()
@@ -277,6 +317,87 @@ mod tests {
             sandbox.commit();
             self.talks_to(wayland);
             open
+        }
+    }
+
+    impl Program {
+        fn surface(&self) -> WlSurface {
+            let name = self
+                .heard
+                .offers
+                .iter()
+                .find(|(_, offered)| offered == "wl_compositor")
+                .unwrap()
+                .0;
+
+            self.registry
+                .bind::<WlCompositor, _, _>(name, 4, &self.queue.handle(), ())
+                .create_surface(&self.queue.handle(), ())
+        }
+
+        fn never_pauses_until(self, until: Instant, asks: fn(&WlSurface)) {
+            let surface = self.surface();
+
+            while Instant::now() < until {
+                for _ in 0..256 {
+                    asks(&surface);
+                }
+
+                while Instant::now() < until
+                    && let Err(WaylandError::Io(error)) = self.connection.flush()
+                    && error.kind() == io::ErrorKind::WouldBlock
+                {
+                    thread::sleep(Duration::from_micros(20));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_program_that_never_pauses_keeps_nobody_waiting() {
+        const GREEDY_FOR: Duration = Duration::from_millis(1000);
+        const TURNS_AT_LEAST: usize = 20;
+
+        type Asks = fn(&WlSurface);
+
+        let floods: [(&str, Asks); 2] = [
+            ("damage", |surface| surface.damage(0, 0, 1, 1)),
+            ("commit", WlSurface::commit),
+        ];
+
+        for (name, asks) in floods {
+            let doors = Doors(env::temp_dir().join(format!("vde-greedy-{}", process::id())));
+
+            fs::create_dir_all(&doors.0).unwrap();
+
+            let door = OwnedFd::from(UnixListener::bind(doors.at("door")).unwrap());
+            let mut wayland = over(door);
+
+            let greedy = Program::at(doors.at("door"), &mut wayland);
+            let mut quiet = Program::at(doors.at("door"), &mut wayland);
+
+            let until = Instant::now() + GREEDY_FOR;
+            let greed = thread::spawn(move || greedy.never_pauses_until(until, asks));
+
+            thread::sleep(Duration::from_millis(20));
+
+            let mut longest = Duration::ZERO;
+            let mut turns = 0;
+
+            while Instant::now() < until {
+                let asked = Instant::now();
+                let _answer = quiet.connection.display().sync(&quiet.queue.handle(), ());
+
+                quiet.talks_to(&mut wayland);
+                longest = longest.max(asked.elapsed());
+                turns += 1;
+            }
+
+            greed.join().unwrap();
+            println!("{name}: {turns} turns, the longest {longest:?}");
+
+            assert!(turns > TURNS_AT_LEAST, "{name}: {turns}");
+            assert_eq!(quiet.heard.answers, turns, "{name}");
         }
     }
 
@@ -352,7 +473,7 @@ mod tests {
 
         queue.roundtrip(&mut heard).unwrap();
 
-        for (_, interface) in heard.0 {
+        for (_, interface) in heard.offers {
             println!("\noffered {interface}");
         }
     }

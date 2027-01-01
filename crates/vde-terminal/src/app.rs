@@ -1,4 +1,6 @@
+mod finding;
 mod moving;
+mod reaching;
 #[cfg(test)]
 mod tests;
 
@@ -20,13 +22,18 @@ use vde_toolkit::{
 use vde_vt::{Clipboard, Event, Scroll};
 use vde_words::common;
 
-pub use self::moving::Moved;
+pub use self::{
+    finding::{Find, Finding},
+    moving::Moved,
+    reaching::Reach,
+};
 use crate::{
     asked::Start,
     cells::Dress,
     pane::{Manner, Pane, Wanted},
     schemes::colours_for,
     shell::{News, Tell},
+    things::Seeker,
     view, words,
 };
 
@@ -55,12 +62,16 @@ pub enum Message {
     Zoom(i32),
     UsualZoom,
     About,
+    Find(Find),
+    Reach(Reach),
 }
 
 pub struct Terminals {
     pub own: OwnSettings,
     pub tabs: Tabs,
     pub panes: HashMap<PaneId, Pane>,
+    pub finding: Finding,
+    seeker: Option<Seeker>,
     dress: Dress,
     manner: Manner,
     post: Option<Post<Message>>,
@@ -94,6 +105,8 @@ impl Terminals {
             own: OwnSettings::new(),
             panes: HashMap::from([(pane.id, pane)]),
             tabs: Tabs::with(tab),
+            finding: Finding::default(),
+            seeker: None,
             dress,
             manner: Manner::of(&settings.terminal),
             post: None,
@@ -144,6 +157,7 @@ impl Terminals {
 
     fn turned_to_another(&mut self) {
         self.tells_the_focus();
+        self.searches_where_one_is();
 
         if let Some(pane) = self.focused_mut() {
             pane.is_touched();
@@ -225,6 +239,8 @@ impl Terminals {
     fn heard(&mut self, pane: PaneId, news: News, desk: &mut Desk<Message>) {
         match news {
             News::Touched => {
+                self.searches_what_is_new(pane);
+
                 if let Some(pane) = self.panes.get_mut(&pane) {
                     pane.is_touched();
                 }
@@ -284,11 +300,13 @@ impl Terminals {
             Wanted::PastePrimary => desk.paste_the_primary(),
             Wanted::CopyAsPrimary(text) => desk.copy_as_primary(text),
             Wanted::Larger(steps) => self.zooms(steps, desk),
+            Wanted::Seek(wanted) => self.seeks(pane, wanted, desk),
+            Wanted::Open(thing) => self.opens_a_thing(thing, desk),
 
             Wanted::Menu => {
-                let has_a_selection = self.focused().is_some_and(Pane::has_a_selection);
-
-                desk.offer(view::menu(has_a_selection));
+                if let Some(pane) = self.panes.get(&pane) {
+                    desk.offer(view::menu_of(&pane.offered()));
+                }
             }
 
             Wanted::AskToPaste(text, pasting) => {
@@ -356,12 +374,14 @@ impl Terminals {
 
     fn handle(&mut self, message: Message, desk: &mut Desk<Message>) {
         match message {
-            Message::Grid(pane, GridSaid::Fits(fit)) => {
-                let tell = self.tell_of(pane);
+            Message::Grid(id, GridSaid::Fits(fit)) => {
+                let tell = self.tell_of(id);
 
-                if let Some(pane) = self.panes.get_mut(&pane) {
+                if let Some(pane) = self.panes.get_mut(&id) {
                     pane.fits(fit, &self.dress, self.manner, tell);
                 }
+
+                self.searches_what_is_new(id);
             }
 
             Message::Grid(pane, said) => {
@@ -439,6 +459,8 @@ impl Terminals {
             }
 
             Message::About => desk.show_the_about(),
+            Message::Find(find) => self.finds(find),
+            Message::Reach(reach) => self.reaches(reach, desk),
         }
     }
 
@@ -675,6 +697,10 @@ impl App for Terminals {
             new(Icon::Font, words::text_of_usual_size(), Message::UsualZoom)
                 .on(control(letter('0'))),
         ]
+        .into_iter()
+        .chain(self.commands_to_find())
+        .chain(self.commands_to_reach())
+        .collect()
     }
 
     fn tabs(&self) -> Option<&Tabs> {

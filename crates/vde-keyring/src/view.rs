@@ -47,6 +47,7 @@ pub fn window(app: &Keyring) -> View {
     match &app.stage {
         Stage::Reaching => shut::reaching(),
         Stage::Unreachable => shut::unreachable(),
+        Stage::NotVerified => shut::not_verified(),
         Stage::Locked {
             has_a_former_password,
         } => shut::locked(app, *has_a_former_password),

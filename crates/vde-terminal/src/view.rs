@@ -1,3 +1,6 @@
+mod above;
+mod offered;
+
 use std::rc::Rc;
 
 use vde_toolkit::{
@@ -8,6 +11,7 @@ use vde_toolkit::{
 };
 use vde_words::common;
 
+pub use self::offered::menu as menu_of;
 use crate::{
     app::{Message, Terminals},
     pane::Pane,
@@ -27,16 +31,18 @@ pub fn of(terminals: &Terminals) -> Element<Message> {
 
 fn shown(terminals: &Terminals, pane: &Pane) -> Element<Message> {
     let id = pane.id;
-    let has_a_selection = pane.has_a_selection();
+    let offered = pane.offered();
 
-    Element::stacked(vec![pane.view(
+    let grid = pane.view(
         terminals.tabs.focused().title().to_owned(),
         move |said| Message::Grid(id, said),
-        Rc::new(move || menu(has_a_selection)),
-    )])
+        Rc::new(move || menu_of(&offered)),
+    );
+
+    Element::stacked(vec![above::with_what_lies_above(grid, terminals, pane)])
 }
 
-pub fn menu(has_a_selection: bool) -> Vec<Vec<Entry<Message>>> {
+fn menu(has_a_selection: bool) -> Vec<Vec<Entry<Message>>> {
     let mut text = vec![
         entry(Icon::Paste, common::paste(), "Ctrl+Shift+V", Message::Paste),
         entry(

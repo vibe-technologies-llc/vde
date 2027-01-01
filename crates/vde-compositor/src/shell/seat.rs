@@ -33,7 +33,7 @@ use wayland_server::{
 };
 
 use super::{
-    Placed, Shell,
+    Piece, Placed, Shell,
     arranging::Held,
     offering::Audience,
     sharing::Lines,
@@ -742,14 +742,14 @@ impl Shell {
         }
     }
 
-    pub(super) fn look_below_the_pointer(&mut self, time: u32) {
+    pub(super) fn look_below_the_pointer(&mut self, time: u32) -> Option<Placed> {
         self.seat.looks_again_at = None;
         self.look_at_the_panels();
 
         let is_taken = self.seat.grab.is_some() || self.is_dragging() && !self.is_x11_dragging();
 
         if self.seat.is_pressed() && !is_taken {
-            return;
+            return None;
         }
 
         let place = self
@@ -760,22 +760,21 @@ impl Shell {
             .filter(|_| !self.is_sent_elsewhere() || self.touches.is_steering())
             .filter(|_| !self.tablets.leads_a_program());
         let is_at_another_line = !is_taken && self.look_at_the_line(place);
-        let below = place
+        let found = place
             .filter(|_| self.seat.line.is_none())
             .and_then(|place| self.below(place))
-            .map(|placed| placed.surface)
-            .filter(|below| !self.is_kept_out_by_a_menu(*below));
+            .filter(|found| !self.is_kept_out_by_a_menu(found.surface));
         let below = self
             .what_locks_the_pointer()
             .filter(|_| !self.seat.is_asleep && !is_taken)
-            .or(below);
+            .or(found.map(|found| found.surface));
 
         if below == self.seat.pointed_at {
             if is_at_another_line {
                 self.look_as_the_line_wants();
             }
 
-            return;
+            return found;
         }
 
         let serial = self.next_serial();
@@ -798,7 +797,7 @@ impl Shell {
         self.is_stale = true;
 
         if let Some(now) = below.and_then(|id| self.surfaces.get(&id)) {
-            let (x, y) = self.place_within(below);
+            let (x, y) = self.place_within_what_was_found(below, found);
 
             for pointer in self.pointers_of(&now.raw) {
                 pointer.enter(serial, &now.raw, x, y);
@@ -811,6 +810,7 @@ impl Shell {
         self.look_at_the_frame();
         self.hold_the_pointer();
         self.keys_follow_to_the_part_in_use();
+        found
     }
 
     fn look_at_the_line(&mut self, place: Option<(f64, f64)>) -> bool {
@@ -1382,7 +1382,8 @@ impl Shell {
 
         let before = self.seat.pointed_at;
 
-        self.look_below_the_pointer(time);
+        let found = self.look_below_the_pointer(time);
+
         self.look_at_the_frame();
         self.point_from_above();
 
@@ -1394,7 +1395,7 @@ impl Shell {
             && is_heard
             && let Some(surface) = before.and_then(|id| self.surfaces.get(&id))
         {
-            let (x, y) = self.place_within(before);
+            let (x, y) = self.place_within_what_was_found(before, found);
 
             for pointer in self.pointers_of(&surface.raw) {
                 pointer.motion(time, x, y);
@@ -1647,35 +1648,46 @@ impl Shell {
             y: y.floor() as i32,
         };
 
-        let mut placed = self.placed();
+        let is_dragging = self.is_dragging();
+        let carries_for_x11 = self.x11.drags.are_under_way();
+        let is_seen_from_above = self.is_seen_from_above();
 
-        if self.is_dragging() {
-            placed.retain(|placed| !self.is_dragged_itself(placed.surface));
-        }
-
-        if self.x11.drags.are_under_way() {
-            placed.retain(|placed| !self.x11.is_carried(placed.surface));
-        }
-
-        if self.is_seen_from_above() {
-            placed.retain(|placed| self.lies_above_the_windows(placed.surface));
-        }
-
-        placed
-            .into_iter()
-            .rev()
-            .find(|placed| self.is_hit(placed, point))
+        self.highest_placed(|placed| {
+            self.is_hit(placed, point)
+                && !(is_dragging && self.is_dragged_itself(placed.surface))
+                && !(carries_for_x11 && self.x11.is_carried(placed.surface))
+                && !(is_seen_from_above && !self.lies_above_the_windows(placed.surface))
+        })
     }
 
     pub(super) fn place_within(&self, surface: Option<SurfaceId>) -> (f64, f64) {
         self.place_on(surface, self.seat.place.unwrap_or_default())
     }
 
+    fn place_within_what_was_found(
+        &self,
+        surface: Option<SurfaceId>,
+        found: Option<Placed>,
+    ) -> (f64, f64) {
+        let (x, y) = self.seat.place.unwrap_or_default();
+
+        match found {
+            Some(Placed {
+                surface: lies_there,
+                area: Rect { origin, .. },
+                piece: Piece::Picture,
+                ..
+            }) if surface == Some(lies_there) => self
+                .density_of(surface)
+                .exactly_in_pixels((x - f64::from(origin.x), y - f64::from(origin.y))),
+
+            _ => self.place_within(surface),
+        }
+    }
+
     pub(super) fn place_on(&self, surface: Option<SurfaceId>, (x, y): (f64, f64)) -> (f64, f64) {
-        let origin = self
-            .placed()
-            .iter()
-            .find(|placed| Some(placed.surface) == surface)
+        let origin = surface
+            .and_then(|surface| self.placed_as(surface))
             .map_or_else(Point::default, |placed| placed.area.origin);
 
         self.density_of(surface)

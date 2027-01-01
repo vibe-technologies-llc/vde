@@ -872,6 +872,11 @@ fn a_keeper_that_goes_away_is_told_of_and_asked_for_again() {
     assert!(window.app().listed.rings.is_empty());
     assert!(window.drawn().contains("The keyring is not available"));
 
+    window.answers(Answer::NotVerified);
+
+    assert_eq!(window.app().stage, Stage::NotVerified);
+    assert!(window.drawn().contains("The keyring could not be verified"));
+
     window.says(Message::TriesAgain);
 
     assert_eq!(window.app().stage, Stage::Reaching);

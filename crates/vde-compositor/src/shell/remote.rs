@@ -289,11 +289,7 @@ impl Shell {
             .toplevels
             .iter()
             .find(|(window, _)| identifier_of(**window) == identifier)
-            .filter(|(_, toplevel)| {
-                self.placed()
-                    .iter()
-                    .any(|placed| placed.surface == toplevel.surface)
-            })
+            .filter(|(_, toplevel)| self.placed_as(toplevel.surface).is_some())
             .and_then(|(window, _)| self.desktop.window(*window))
             .map(|window| self.area_of_window(window))
             .filter(|_| wide > 0 && tall > 0)?;

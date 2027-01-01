@@ -68,10 +68,7 @@ impl Shell {
             .area_of(screen)
             .filter(|_| is_filled && self.is_at_rest_on(screen))?;
 
-        let highest = self
-            .placed()
-            .into_iter()
-            .rfind(|placed| placed.area.meets(&area))?;
+        let highest = self.highest_placed(|placed| placed.area.meets(&area))?;
         let is_whole = highest.area == area && highest.seen == Seen::WHOLE;
         let hides_what_is_below = highest.opacity >= 1.0
             && self

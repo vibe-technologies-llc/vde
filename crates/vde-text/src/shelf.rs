@@ -5,7 +5,7 @@ use std::{
     str,
 };
 
-const HEAD: &[u8] = b"vde fonts 1\n";
+const HEAD: &[u8] = b"vde fonts 2\n";
 
 pub(crate) struct Writer(Vec<u8>);
 

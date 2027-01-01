@@ -7,6 +7,7 @@ use vde_toolkit::{
 
 use super::{Editor, Job, Message, Safe, Safekeeping, Sheet, State};
 use crate::{
+    asked::{Asked, Place},
     kept::{self, Heard, KeptWriter},
     words,
 };
@@ -50,6 +51,38 @@ impl Editor {
         Self {
             safekeeping,
             ..Self::opening(paths)
+        }
+    }
+
+    pub fn asked_for(asked: Asked, safekeeping: Arc<Safekeeping>) -> Self {
+        let paths = asked.0.iter().map(|(path, _)| path.clone()).collect();
+        let places = asked
+            .0
+            .into_iter()
+            .filter_map(|(path, place)| Some((path, place?)))
+            .collect();
+
+        Self {
+            places,
+            ..Self::kept_with(paths, safekeeping)
+        }
+    }
+
+    pub(super) fn goes_to_the_place_asked_for(&mut self, tab: TabId) {
+        let Some(sheet) = self
+            .sheets
+            .get_mut(&tab)
+            .filter(|sheet| sheet.state == State::Ready)
+        else {
+            return;
+        };
+        let place = sheet
+            .path
+            .as_ref()
+            .and_then(|path| self.places.remove(path));
+
+        if let Some(Place { line, column }) = place {
+            sheet.document.go_to(line, column);
         }
     }
 

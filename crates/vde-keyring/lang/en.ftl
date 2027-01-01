@@ -210,6 +210,8 @@ file-left-as-it-was = The file was not changed, so no more data is lost.
 
 unreachable-title = The keyring is not available
 unreachable-about = The keyring service is not responding.
+not-verified-title = The keyring could not be verified
+not-verified-about = Another app may be answering in its place, so nothing was sent to it. Sign out and sign in again to restore it.
 try-again = Try again
 reaching = Connecting to the keyring…
 

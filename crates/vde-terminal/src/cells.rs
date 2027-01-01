@@ -1,3 +1,5 @@
+mod labelled;
+
 use std::{collections::HashMap, num::NonZeroU32, rc::Rc, sync::Arc};
 
 use vde_core::{Picture, Pixels, Rgb, Seen, Size};
@@ -14,6 +16,9 @@ use vde_vt::{
     Attributes, Cell, CellSize, Colours, CursorShape, GridSize, Highlight, PLACEHOLDER, Reason,
     RowSeen, Shown, Span, Underline, View,
 };
+
+use self::labelled::labelled;
+use crate::labels::Label;
 
 const LEAST_CONTRAST: f32 = 1.6;
 
@@ -41,6 +46,7 @@ pub struct Screen {
     cells: Rc<Cells>,
     pictures: HashMap<u64, Picture>,
     dressed_in: Option<Dress>,
+    labels: Vec<Label>,
 }
 
 pub struct Showing<M> {
@@ -78,7 +84,13 @@ impl Screen {
             }),
             pictures: HashMap::new(),
             dressed_in: None,
+            labels: Vec::new(),
         }
+    }
+
+    pub fn wears_labels(&mut self, labels: Vec<Label>) {
+        self.labels = labels;
+        self.view.look_again_at_all();
     }
 
     pub fn shows_what_was_seen(&mut self, dress: &Dress, has_the_keys: bool) {
@@ -94,16 +106,17 @@ impl Screen {
         };
         let before = &self.cells.rows;
 
-        let rows = self
-            .view
-            .rows
-            .iter()
+        let rows = (self.view.first_line..)
+            .zip(&self.view.rows)
             .enumerate()
-            .map(|(place, seen)| {
+            .map(|(place, (line, seen))| {
                 before
                     .get(place)
                     .filter(|_| !seen.has_changed && !is_dressed_anew)
-                    .map_or_else(|| Arc::new(inking.row(seen)), Arc::clone)
+                    .map_or_else(
+                        || Arc::new(self.labelled(inking.row(seen), line, dress)),
+                        Arc::clone,
+                    )
             })
             .collect();
 
@@ -131,6 +144,20 @@ impl Screen {
             cursor,
             pictures,
         });
+    }
+
+    fn labelled(&self, row: CellRow, line: u64, dress: &Dress) -> CellRow {
+        if self.labels.is_empty() {
+            return row;
+        }
+
+        labelled(
+            row,
+            line,
+            self.view.size.columns.get(),
+            &self.labels,
+            &dress.wear,
+        )
     }
 
     #[cfg(test)]

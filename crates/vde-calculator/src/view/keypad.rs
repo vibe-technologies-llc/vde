@@ -75,6 +75,7 @@ const OF_PROGRAMMERS: [[Key; 6]; 4] = [
 
 const APART: f32 = 2.5;
 const AROUND: f32 = 8.0;
+pub const BESIDE_THE_KEYS: f32 = 7.0;
 
 pub fn keypad(app: &Calculator) -> View {
     let rows = if app.mode == Mode::Programmer {
@@ -85,7 +86,12 @@ pub fn keypad(app: &Calculator) -> View {
 
     Element::gliding(
         "keypad",
-        rail("keypad", (AROUND, AROUND), 0.0, Element::stacked(rows)),
+        rail(
+            "keypad",
+            (BESIDE_THE_KEYS, AROUND),
+            0.0,
+            Element::stacked(rows),
+        ),
     )
 }
 

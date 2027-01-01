@@ -32,7 +32,7 @@ impl App for Levels {
 
         Size {
             width: LEVEL + 2 * AROUND,
-            height: 86,
+            height: 80,
         }
     }
 

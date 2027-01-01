@@ -16,6 +16,7 @@ mod family;
 mod filling;
 mod following;
 mod frames;
+mod full_desk;
 mod gamma;
 mod gestures;
 mod heads;
@@ -421,7 +422,7 @@ impl Desk {
         for _ in 0..3 {
             let _ = program.connection.flush();
 
-            self.display.dispatch_clients(&mut self.shell).unwrap();
+            while self.display.dispatch_clients(&mut self.shell).unwrap() > 0 {}
 
             while !self.holds_reads
                 && let Some(ready) = self.shell.profiles_ready()

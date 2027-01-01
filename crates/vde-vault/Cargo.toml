@@ -21,6 +21,7 @@ serde_json.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
 vde-core.workspace = true
+vde-kin.workspace = true
 zeroize.workspace = true
 
 [lints]

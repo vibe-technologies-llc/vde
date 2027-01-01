@@ -29,6 +29,7 @@ const HEAD_SIGN: f32 = 44.0;
 const PLAIN_SIGN: f32 = 30.0;
 const HIDDEN: &str = "••••••••••••••••";
 const BESIDE_A_ROW: f32 = 12.0;
+const AROUND_A_WELL: f32 = 4.0;
 
 fn head(sign: View, name: String, about: String, end: Option<View>) -> View {
     let mut all = vec![
@@ -200,7 +201,12 @@ fn rules(app: &Keyring, program: &str) -> Vec<View> {
         heading("rules", words::what_it_may_read()),
         card(
             "card:rules",
-            vec![padded("rule-inside", (BESIDE_A_ROW, 10.0), 0.0, inner)],
+            vec![padded(
+                "rule-inside",
+                (BESIDE_A_ROW, BESIDE_A_ROW),
+                0.0,
+                inner,
+            )],
         ),
     ]
 }
@@ -222,7 +228,7 @@ fn place_row(app: &Keyring, program: &str) -> View {
         Element::answers(vec![change]),
     ]);
 
-    padded("place-inside", (BESIDE_A_ROW, 10.0), 0.0, told)
+    padded("place-inside", (BESIDE_A_ROW, BESIDE_A_ROW), 0.0, told)
 }
 
 fn gathered(rows: Vec<(String, View)>) -> View {
@@ -457,12 +463,17 @@ fn secret_line(app: &Keyring, held: Held<'_>) -> View {
     };
     let well = Area {
         ground: Ground::Well,
-        around: (10.0, 6.0),
-        least: 46.0,
+        around: (BESIDE_A_ROW - AROUND_A_WELL, 4.0),
+        least: 44.0,
         ..Area::of("secret-well", inner)
     };
 
-    padded("secret-around", (8.0, 8.0), 0.0, well.into())
+    padded(
+        "secret-around",
+        (AROUND_A_WELL, AROUND_A_WELL),
+        0.0,
+        well.into(),
+    )
 }
 
 fn change_form(app: &Keyring, item: &Item, typed: vde_core::Secret, is_hidden: bool) -> View {
@@ -503,11 +514,16 @@ fn change_form(app: &Keyring, item: &Item, typed: vde_core::Secret, is_hidden: b
 
     let well = Area {
         ground: Ground::Well,
-        around: (12.0, 10.0),
+        around: (BESIDE_A_ROW - AROUND_A_WELL, 8.0),
         ..Area::of("change-well", stacked(all))
     };
 
-    padded("change-around", (8.0, 8.0), 0.0, well.into())
+    padded(
+        "change-around",
+        (AROUND_A_WELL, AROUND_A_WELL),
+        0.0,
+        well.into(),
+    )
 }
 
 fn below_an_open_entry(app: &Keyring, held: Held<'_>) -> Vec<(String, View)> {
@@ -561,7 +577,7 @@ fn below_an_open_entry(app: &Keyring, held: Held<'_>) -> Vec<(String, View)> {
 
     let last = row(
         "made-row",
-        44.0,
+        52.0,
         vec![
             made,
             dangerous(

@@ -12,6 +12,7 @@ use std::{
 
 use rustix::{net::sockopt::socket_peercred, process::getuid};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use vde_kin::{Keeper, Session};
 use zeroize::Zeroizing;
 
 use crate::{
@@ -152,7 +153,16 @@ impl Line {
     }
 
     pub fn here() -> Result<Self> {
-        Self::at(&door())
+        const LEADER: &str = "vde-session";
+
+        let path = door();
+        let line = Self::at(&path)?;
+
+        match Session::that_began_this_process(LEADER).who_keeps(line.stream()) {
+            Keeper::OfTheSession => Ok(line),
+            Keeper::Another => Err(Error::AnotherAtTheDoor { path }),
+            Keeper::CannotBeTold => Err(Error::DoorNotKnown { path }),
+        }
     }
 
     pub fn at(path: &Path) -> Result<Self> {
@@ -288,13 +298,147 @@ pub(crate) fn worded(message: &impl Serialize) -> Result<Zeroizing<Vec<u8>>> {
 mod tests {
     use std::{
         env, fs,
-        io::Write,
-        os::unix::{fs::PermissionsExt, net::UnixStream},
-        process, thread,
+        io::{Read as _, Write},
+        os::unix::{
+            fs::PermissionsExt,
+            net::{UnixListener, UnixStream},
+        },
+        path::{Path, PathBuf},
+        process::{self, Command},
+        thread,
     };
 
     use super::{Line, Reply, Request, opened_door};
     use crate::{bytes::Bytes, error::Error};
+
+    const ROLE: &str = "VDE_TEST_ROLE_AT_THE_DOOR";
+    const PLAYS: &str = "door::tests::whoever_plays_a_role_at_the_door";
+
+    fn plays(role: &str, program: &Path, folder: &Path) -> String {
+        let played = Command::new(program)
+            .args(["--exact", PLAYS, "--nocapture"])
+            .env(ROLE, role)
+            .env("XDG_RUNTIME_DIR", folder)
+            .output()
+            .unwrap();
+
+        assert!(played.status.success());
+
+        String::from_utf8_lossy(&played.stdout).into_owned()
+    }
+
+    fn all_heard_at(door: &UnixListener) -> Vec<u8> {
+        let mut heard = Vec::new();
+
+        door.accept().unwrap().0.read_to_end(&mut heard).unwrap();
+        heard
+    }
+
+    struct Stage {
+        programs: PathBuf,
+        runtime: PathBuf,
+    }
+
+    impl Drop for Stage {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.programs);
+            let _ = fs::remove_dir_all(&self.runtime);
+        }
+    }
+
+    fn with_our_programs(name: &str) -> Stage {
+        let tests = env::current_exe().unwrap();
+        let folder = tests.with_file_name(format!("vde-door-{name}-{}", process::id()));
+
+        let runtime = env::temp_dir().join(format!("vde-at-{name}-{}", process::id()));
+
+        fs::create_dir_all(&folder).unwrap();
+        fs::create_dir_all(&runtime).unwrap();
+
+        for program in ["vde-session", "vde-visitor"] {
+            let program = folder.join(program);
+
+            fs::hard_link(&tests, &program)
+                .or_else(|_| fs::copy(&tests, &program).map(drop))
+                .unwrap();
+        }
+
+        Stage {
+            programs: folder,
+            runtime,
+        }
+    }
+
+    #[test]
+    fn whoever_plays_a_role_at_the_door() {
+        let Ok(role) = env::var(ROLE) else {
+            return;
+        };
+        let folder = PathBuf::from(env::var_os("XDG_RUNTIME_DIR").unwrap());
+        let visitor = env::current_exe().unwrap().with_file_name("vde-visitor");
+
+        match role.as_str() {
+            "session" => {
+                let door = UnixListener::bind(folder.join("vde-secrets")).unwrap();
+                let visits = thread::spawn(move || plays("visitor", &visitor, &folder));
+
+                println!("heard {} bytes", all_heard_at(&door).len());
+                println!("{}", visits.join().unwrap());
+            }
+
+            "session without a door" => println!("{}", plays("visitor", &visitor, &folder)),
+
+            _ => match Line::here() {
+                Ok(mut line) => line.says(&Request::Closes).unwrap(),
+                Err(error) => println!("{error}"),
+            },
+        }
+    }
+
+    #[test]
+    fn what_the_session_keeps_open_is_spoken_to() {
+        let stage = with_our_programs("kept");
+        let said = plays(
+            "session",
+            &stage.programs.join("vde-session"),
+            &stage.runtime,
+        );
+
+        assert!(
+            said.contains("heard ") && !said.contains("heard 0 bytes"),
+            "{said}"
+        );
+    }
+
+    #[test]
+    fn who_took_the_door_over_hears_nothing_and_is_told_of() {
+        let stage = with_our_programs("taken");
+        let door = UnixListener::bind(stage.runtime.join("vde-secrets")).unwrap();
+        let hears = thread::spawn(move || all_heard_at(&door));
+        let said = plays(
+            "session without a door",
+            &stage.programs.join("vde-session"),
+            &stage.runtime,
+        );
+
+        assert_eq!(hears.join().unwrap(), b"");
+        assert!(said.contains("another program answers"), "{said}");
+    }
+
+    #[test]
+    fn where_no_session_is_above_nothing_is_said_and_that_is_told() {
+        let stage = with_our_programs("unknown");
+        let door = UnixListener::bind(stage.runtime.join("vde-secrets")).unwrap();
+        let hears = thread::spawn(move || all_heard_at(&door));
+        let said = plays(
+            "visitor",
+            &stage.programs.join("vde-visitor"),
+            &stage.runtime,
+        );
+
+        assert_eq!(hears.join().unwrap(), b"");
+        assert!(said.contains("cannot be told who answers"), "{said}");
+    }
 
     #[test]
     fn what_is_asked_at_the_door_is_answered() {

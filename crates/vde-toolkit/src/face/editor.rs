@@ -100,10 +100,14 @@ impl<A: App> Face<A> {
         self.view_in_use().each_editor(&mut |editor| {
             has_an_editor_that_keeps_them |= editor.takes_the_keys;
         });
+        self.view_in_use().each_grid(&mut |grid| {
+            has_an_editor_that_keeps_them |= grid.takes_the_keys;
+        });
 
         let is_a_lock = self.app.place() == Place::Lock;
 
-        has_an_editor_that_keeps_them && self.is_writing()
+        has_an_editor_that_keeps_them
+            && (self.is_writing() || self.who_types_into_cells().is_some())
             || (has_an_editor_that_keeps_them || is_a_lock) && self.is_typing_in_a_field()
     }
 

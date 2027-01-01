@@ -211,7 +211,7 @@ fn is_drawn_at(face: &FaceInfo, weight: u16) -> bool {
         .unwrap_or(false)
 }
 
-fn covers(face: &FaceInfo, letter: &str) -> bool {
+pub(crate) fn covers(face: &FaceInfo, letter: &str) -> bool {
     read(face, |font| {
         let glyphs = font.charmap();
 

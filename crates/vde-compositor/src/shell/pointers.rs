@@ -389,10 +389,7 @@ impl Shell {
     }
 
     fn where_is(&self, surface: SurfaceId) -> Option<Rect> {
-        self.placed()
-            .iter()
-            .find(|placed| placed.surface == surface)
-            .map(|placed| placed.area)
+        self.placed_as(surface).map(|placed| placed.area)
     }
 
     pub(super) fn holds_without(&mut self, gone: SurfaceId) {

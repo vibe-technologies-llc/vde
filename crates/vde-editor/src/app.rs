@@ -26,6 +26,7 @@ use vde_words::common;
 use vde_work::{Echoes, Stamp, Unsaved, Watch};
 
 use crate::{
+    asked::Place,
     disk::{self, Foreign, Held, Unread, Unwritten},
     keeper::{Keep, Keeper},
     kept::{
@@ -285,6 +286,7 @@ pub struct Editor {
     kept: config::Editor,
     echoes: Echoes<config::Editor>,
     opening: Vec<PathBuf>,
+    places: HashMap<PathBuf, Place>,
     is_leaving: bool,
     is_choosing: bool,
     being_named: Option<TabId>,
@@ -561,6 +563,7 @@ impl Editor {
             kept: choice,
             echoes: Echoes::default(),
             opening: paths,
+            places: HashMap::new(),
             is_leaving: false,
             is_choosing: false,
             being_named: None,
@@ -616,6 +619,7 @@ impl Editor {
 
         if let Some(tab) = held {
             self.turn_to(tab);
+            self.goes_to_the_place_asked_for(tab);
             return;
         }
 
@@ -780,6 +784,7 @@ impl Editor {
             Err(error) => sheet.state = State::Refused(error.told()),
         }
 
+        self.goes_to_the_place_asked_for(tab);
         self.colour_in(tab);
         self.watch_what_is_open();
 

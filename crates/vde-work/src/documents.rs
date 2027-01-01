@@ -1,7 +1,7 @@
 use std::{
     env,
     fs::File,
-    io,
+    io::{self, Read},
     ops::ControlFlow,
     path::{Path, PathBuf},
     time::Duration,
@@ -12,6 +12,8 @@ use serde::{Deserialize, Serialize};
 use vde_apart::{Reader, Tells};
 use vde_core::address_of;
 use vde_packing::parts_of_a_zip;
+
+use crate::pdf;
 
 pub const MOST_READ_OF_A_DOCUMENT: u64 = 64 << 20;
 pub static DOCUMENTS: Reader = Reader {
@@ -30,6 +32,7 @@ pub enum Document {
     Sheet,
     Slides,
     Book,
+    Pdf,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
@@ -48,6 +51,7 @@ impl Document {
             "xlsx" | "xltx" | "xlsm" => Self::Sheet,
             "pptx" | "potx" | "pptm" | "ppsx" => Self::Slides,
             "epub" => Self::Book,
+            "pdf" => Self::Pdf,
             _ => return None,
         })
     }
@@ -94,6 +98,8 @@ impl Document {
             Self::Book => [".xhtml", ".html", ".htm"]
                 .into_iter()
                 .any(|ending| part.ends_with(ending)),
+
+            Self::Pdf => false,
         }
     }
 
@@ -114,6 +120,8 @@ impl Document {
                         .into_iter()
                         .any(|ending| name.ends_with(ending))
             }
+
+            Self::Pdf => false,
         }
     }
 
@@ -141,6 +149,15 @@ impl Document {
     }
 
     fn words_in(self, file: File, most: u64) -> Option<String> {
+        if self == Self::Pdf {
+            let mut bytes = Vec::new();
+
+            file.take(MOST_READ_OF_A_DOCUMENT)
+                .read_to_end(&mut bytes)
+                .ok()?;
+            return pdf::text_of(&bytes, most);
+        }
+
         let parts = parts_of_a_zip(file, |part| self.says_in(part), most)?;
         let mut text = String::new();
 

@@ -56,6 +56,12 @@ pub enum Error {
     #[error("nobody keeps secrets at {}", path.display())]
     NobodyHome { path: PathBuf, source: io::Error },
 
+    #[error("another program answers at {} in place of the keyring, so nothing was sent to it", path.display())]
+    AnotherAtTheDoor { path: PathBuf },
+
+    #[error("it cannot be told who answers at {}, so nothing was sent there", path.display())]
+    DoorNotKnown { path: PathBuf },
+
     #[error("the line to the keeper of secrets broke")]
     LineBroke { source: io::Error },
 

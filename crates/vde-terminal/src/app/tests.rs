@@ -1,3 +1,6 @@
+mod finding;
+mod reaching;
+
 use std::{
     sync::Arc,
     thread,

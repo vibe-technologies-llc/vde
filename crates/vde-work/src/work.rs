@@ -1121,6 +1121,7 @@ mod tests {
         },
         path::PathBuf,
         sync::Arc,
+        thread,
     };
 
     use super::{Allowed, Bin, Clash, Done, Going, NewName, Outcome, Way, Work};
@@ -1425,6 +1426,44 @@ mod tests {
 
         assert!(!desk.scratch.at("Empty").exists());
         assert_eq!(fs::read_dir(desk.scratch.at("into")).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn one_stop_ends_all_that_is_copied_at_once_and_leaves_nothing_half_done() {
+        const MANY: usize = 3000;
+
+        let desk = Desk::new("stopped-midway");
+        let many = desk.scratch.at("many");
+        let into = desk.scratch.at("empty");
+        let going = Going::new(|_| {});
+
+        fs::create_dir(&many).unwrap();
+        fs::create_dir(&into).unwrap();
+
+        for number in 0..MANY {
+            fs::write(many.join(number.to_string()), "a").unwrap();
+        }
+
+        let outcome = thread::scope(|scope| {
+            scope.spawn(|| {
+                while fs::read_dir(&into).unwrap().next().is_none() {
+                    thread::yield_now();
+                }
+
+                going.stop();
+            });
+            Work::Bring {
+                paths: vec![many],
+                into: into.clone(),
+                way: Way::Copy,
+                clash: Clash::Skip,
+            }
+            .done_by(&desk.bin, &going)
+        });
+
+        assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
+        assert!(outcome.done.is_empty());
+        assert_eq!(fs::read_dir(&into).unwrap().count(), 0);
     }
 
     #[test]

@@ -255,7 +255,7 @@ fn table(app: &Tasks, task: &Task) -> View {
     all.push(
         Area {
             ground: Ground::Card,
-            around: (4.0, 4.0),
+            around: (processes::AROUND_THE_ROWS, processes::AROUND_THE_ROWS),
             ..Area::of("table", Element::stacked(table))
         }
         .into(),

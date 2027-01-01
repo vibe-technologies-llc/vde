@@ -66,6 +66,12 @@ pub struct Methods {
     keys_of_the_grab: Vec<u32>,
 }
 
+impl Methods {
+    pub(super) const fn has_popups(&self) -> bool {
+        !self.popups.is_empty()
+    }
+}
+
 impl Method {
     fn describe(&self, written: &Written) {
         if let Some(surrounding) = &written.surrounding {
@@ -91,7 +97,7 @@ impl Shell {
         let field = self
             .written_into()
             .and_then(|field| Some((field.raw.clone(), field.written.clone()?)));
-        let has_popups = !self.methods.popups.is_empty();
+        let has_popups = self.methods.has_popups();
         let Some(method) = &mut self.methods.method else {
             return;
         };

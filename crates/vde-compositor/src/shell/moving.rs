@@ -415,6 +415,11 @@ impl Cast {
         }
     }
 
+    pub fn is_cleared(&mut self) {
+        self.actors.clear();
+        self.placed.clear();
+    }
+
     pub fn enters(
         &mut self,
         (who, kind): (Who, Kind),

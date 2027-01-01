@@ -8,7 +8,7 @@ use std::{
 };
 
 use vde_config::{Settings, Text};
-use vde_core::{Chord, Rgb};
+use vde_core::{Chord, Rgb, is_found_in};
 use vde_widgets::{Entry, Icon, Number};
 use vde_words::common;
 
@@ -105,7 +105,7 @@ impl<M> Row<M> {
     pub fn is_about(&self, sought: &[String]) -> bool {
         let words = format!("{} {}", self.name, self.about).to_lowercase();
 
-        sought.iter().all(|word| words.contains(word))
+        sought.iter().all(|word| is_found_in(&words, word))
     }
 }
 

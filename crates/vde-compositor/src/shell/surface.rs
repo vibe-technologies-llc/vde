@@ -1,4 +1,5 @@
 use std::{
+    cell::Cell,
     collections::VecDeque,
     mem,
     ops::{Deref, Range},
@@ -351,7 +352,15 @@ pub struct Surface {
     source: Option<[f64; 4]>,
     destination: Option<Size>,
     touched: Option<Region>,
+    covered: Cell<Option<Covered>>,
     _counted: Option<Counted>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Covered {
+    drawn: Size,
+    density: Density,
+    size: Size,
 }
 
 impl Surface {
@@ -399,17 +408,34 @@ impl Surface {
             source: None,
             destination: None,
             touched: None,
+            covered: Cell::new(None),
         }
     }
 
     pub fn size(&self) -> Option<Size> {
-        let drawn = self.drawn()?;
-        let covering = self.density.covering_size(drawn);
+        let (drawn, density) = (self.drawn()?, self.density);
 
-        Some(Size {
+        let known = self
+            .covered
+            .get()
+            .filter(|known| (known.drawn, known.density) == (drawn, density));
+
+        if let Some(known) = known {
+            return Some(known.size);
+        }
+
+        let covering = density.covering_size(drawn);
+        let size = Size {
             width: covering.width.max(1),
             height: covering.height.max(1),
-        })
+        };
+
+        self.covered.set(Some(Covered {
+            drawn,
+            density,
+            size,
+        }));
+        Some(size)
     }
 
     pub fn drawn(&self) -> Option<Size> {

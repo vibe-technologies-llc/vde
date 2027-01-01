@@ -7,6 +7,15 @@ pub enum Error {
     #[error(transparent)]
     Toolkit(#[from] vde_toolkit::Error),
 
+    #[error(transparent)]
+    Programs(#[from] vde_programs::Error),
+
+    #[error("no app opens links that begin with {scheme:?}")]
+    NothingOpensLinks { scheme: String },
+
+    #[error("no app opens folders")]
+    NothingOpensFolders,
+
     #[error("`{option}` is not an option of vde-terminal; see --help")]
     UnknownOption { option: String },
 

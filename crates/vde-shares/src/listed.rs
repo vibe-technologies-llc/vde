@@ -62,7 +62,7 @@ pub fn try_the_door(host: &str, share: &str, login: &Login) -> Result<()> {
     opened.map_err(|source| Error::told_by(host, Some(share), source))
 }
 
-fn meant(host: &str, login: &Login) -> ClientConfig {
+pub(crate) fn meant(host: &str, login: &Login) -> ClientConfig {
     const PORT: u16 = 445;
     const LONGEST: Duration = Duration::from_secs(10);
 

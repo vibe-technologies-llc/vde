@@ -2,7 +2,7 @@ use std::{collections::HashMap, sync::Arc};
 
 use smol::channel::Receiver;
 use vde_vault::{Attributes, Item as Kept, Place, Sealing};
-use vde_work::Asked;
+use vde_work::{Asked, Doing};
 use zbus::{
     Connection, ObjectPath, OwnedObjectPath, OwnedVariant, Variant,
     connection::Builder,
@@ -221,7 +221,12 @@ impl Service {
 
         let asker = asker(&self.0, &header, bus).await;
 
-        is_let_while_it_waits(&self.0, &asker, &ring, Deed::BecomesTheUsual, bus).await?;
+        let asked = Asked::default();
+        let is_let = self
+            .0
+            .is_let_reshape(&asker, &ring, Deed::BecomesTheUsual, &asked);
+
+        while_it_waits(is_let, &asked, &asker, bus).await?;
 
         Ok(self.0.does(move |safe| safe.makes_usual(&ring)).await?)
     }
@@ -388,7 +393,12 @@ impl Collection {
         };
         let asker = asker(&self.0, &header, bus).await;
 
-        is_let_while_it_waits(&self.0, &asker, &ring, Deed::Renames(label.clone()), bus)
+        let asked = Asked::default();
+        let is_let = self
+            .0
+            .is_let_reshape(&asker, &ring, Deed::Renames(label.clone()), &asked);
+
+        while_it_waits(is_let, &asked, &asker, bus)
             .await
             .map_err(Refused::from)?;
 
@@ -451,7 +461,9 @@ impl Item {
         let place = self.place(path_of(&header))?;
         let asker = asker(&self.0, &header, bus).await;
 
-        let may = self.0.looks(|safe| safe.may(&place, &asker));
+        let may = self
+            .0
+            .looks(|safe| safe.may_do(&place, Doing::Deletes, &asker));
 
         match may {
             Ok(()) => {
@@ -490,9 +502,13 @@ impl Item {
 
         let value = received(&self.0, session.as_str(), &begins, &sent, &asker)?;
 
+        let asked = Asked::default();
+        let is_let = self.0.is_let_do(&asker, &place, Doing::Changes, &asked);
+
+        while_it_waits(is_let, &asked, &asker, bus).await?;
+
         self.0
             .does(move |safe| {
-                safe.may(&place, &asker)?;
                 safe.changes(&place, |item| {
                     item.value = value;
                     item.content = content;
@@ -620,7 +636,7 @@ impl Item {
         Ok(self.0.looks(|safe| {
             safe.item(&place)
                 .ok()
-                .filter(|_| !safe.is_refused(&place, &asker))
+                .filter(|_| safe.may(&place, &asker).is_ok())
                 .map(of)
                 .unwrap_or_default()
         }))
@@ -637,11 +653,15 @@ impl Item {
         let name = header.as_ref().and_then(Header::sender);
         let asker = self.0.who(name.map(|name| name.as_str()), bus).await;
 
+        let asked = Asked::default();
+        let is_let = self.0.is_let_do(&asker, &place, Doing::Changes, &asked);
+
+        while_it_waits(is_let, &asked, &asker, bus)
+            .await
+            .map_err(Refused::from)?;
+
         self.0
-            .does(move |safe| {
-                safe.may(&place, &asker)?;
-                safe.changes(&place, change)
-            })
+            .does(move |safe| safe.changes(&place, change))
             .await
             .map_err(|refusal: Refusal| Refused::from(refusal).into())
     }
@@ -715,16 +735,12 @@ impl Prompt {
     ) -> zbus::Result<()>;
 }
 
-async fn is_let_while_it_waits(
-    host: &Host,
+async fn while_it_waits(
+    is_let: impl Future<Output = Result<(), Refusal>>,
+    asked: &Asked,
     asker: &Asker,
-    ring: &str,
-    deed: Deed,
     bus: &Connection,
-) -> std::result::Result<(), Refusal> {
-    let asked = Asked::default();
-
-    let is_let = host.is_let_reshape(asker, ring, deed, &asked);
+) -> Result<(), Refusal> {
     let is_gone = async {
         if askers::is_gone(&asker.name, bus).await.is_ok() {
             asked.stop();
@@ -750,10 +766,23 @@ async fn answers(
                 continue;
             };
 
-            if paths::place_at(path.as_str()).is_some() && !is_locked(host, path.as_str(), asker) {
-                let emitter = emitter_to(bus, path.as_str().to_owned(), asker)?;
+            let read = paths::place_at(path.as_str()).and_then(|place| {
+                host.looks(|safe| {
+                    safe.may(&place, asker).ok()?;
+                    safe.item(&place).ok().cloned()
+                })
+            });
 
-                changed(&emitter, ITEM, [("Locked", Variant::from(false))]).await?;
+            if let Some(item) = read {
+                let emitter = emitter_to(bus, path.as_str().to_owned(), asker)?;
+                let attributes: HashMap<String, String> = item.attributes.into_iter().collect();
+                let now = [
+                    ("Locked", Variant::from(false)),
+                    ("Label", Variant::from(item.label)),
+                    ("Attributes", Variant::from(attributes)),
+                ];
+
+                changed(&emitter, ITEM, now).await?;
             }
         }
     }
@@ -1082,7 +1111,7 @@ mod tests {
     use vde_core::Secret;
     use vde_shares::{Keyring, KeyringError, KeyringLine, Login, Place, knocked};
     use vde_vault::{Bytes, Item as Kept, Rule, USUAL};
-    use vde_work::{Asked, Given};
+    use vde_work::{Asked, Doing, Given};
     use zbus::{
         Connection, Guid, MatchRule, MessageStream, OwnedObjectPath, OwnedVariant, Variant,
         block_on, connection::Builder, message::Type,
@@ -1630,6 +1659,7 @@ mod tests {
     fn kept_by_git(safe: &Mutex<Safe>, label: &str, user: &str) -> crate::safe::Asker {
         let git = crate::safe::Asker {
             name: ":1.0".to_owned(),
+            process: None,
             program: "/usr/bin/git".to_owned(),
         };
 
@@ -1669,7 +1699,7 @@ mod tests {
     }
 
     #[test]
-    fn a_program_that_is_refused_finds_nothing_and_is_told_no_names() {
+    fn no_names_are_told_before_it_was_allowed_and_who_is_refused_finds_nothing() {
         let served = Served::opening("told-nothing");
         let bus = served.keyring.bus().clone();
         let usual = format!("{SERVICE}/collection/{USUAL}");
@@ -1707,6 +1737,16 @@ mod tests {
                     .len(),
             )
         };
+
+        assert_eq!(told(), (String::new(), 0));
+
+        served
+            .safe
+            .lock()
+            .rules(|content| {
+                content.is_ruled("next to us".to_owned(), Rule::Always);
+            })
+            .unwrap();
 
         assert_eq!(told(), ("Bank".to_owned(), 1));
 
@@ -1759,6 +1799,79 @@ mod tests {
             assert!(is_dismissed);
             assert!(Vec::<OwnedObjectPath>::try_from(result).unwrap().is_empty());
         });
+    }
+
+    #[derive(Default)]
+    struct Allows(Mutex<Vec<Doing>>);
+
+    impl Asks for Arc<Allows> {
+        fn to_open(&self, _: &str, _: &Asked) -> Result<(), NotAsked> {
+            Ok(())
+        }
+
+        fn for_leave(&self, wants: &Wants, _: &Asked) -> Result<Option<Given>, NotAsked> {
+            self.0.lock().push(wants.doing);
+            Ok(Some(Given::Always))
+        }
+
+        fn to_reshape(&self, _: &Reshaping, _: &Asked) -> Result<bool, NotAsked> {
+            Ok(false)
+        }
+    }
+
+    #[test]
+    fn leave_to_read_is_none_to_change_or_delete_and_each_is_asked_for_by_its_name() {
+        let allows = Arc::<Allows>::default();
+        let asks = Arc::clone(&allows);
+        let served = Served::new("doing", move |_| Arc::new(asks));
+        let bus = served.keyring.bus().clone();
+        let item = format!("{SERVICE}/collection/{USUAL}/1");
+
+        opened(&served.safe);
+        kept_by_git(&served.safe, "Bank", "ada");
+
+        let answers = async |prompt: OwnedObjectPath| {
+            let mut heard = MessageStream::from(&bus);
+
+            asked(&bus, prompt.as_str(), "Prompt.Prompt", ("",)).await;
+            heard_until_quiet(&mut heard).await;
+        };
+
+        block_on(async {
+            let at = OwnedObjectPath::try_from(item.as_str()).unwrap();
+            let unlocked = asked(&bus, SERVICE, "Service.Unlock", (vec![at],)).await;
+            let (_, prompt): (Vec<OwnedObjectPath>, OwnedObjectPath) =
+                unlocked.body().deserialize().unwrap();
+
+            answers(prompt).await;
+
+            assert_eq!(*allows.0.lock(), [Doing::Reads]);
+
+            bus.call_method(
+                None::<&str>,
+                item.as_str(),
+                Some("org.freedesktop.DBus.Properties"),
+                "Set",
+                &(ITEM, "Label", Variant::from("Savings")),
+            )
+            .await
+            .unwrap();
+
+            assert_eq!(*allows.0.lock(), [Doing::Reads, Doing::Changes]);
+
+            let deleted = asked(&bus, &item, "Item.Delete", ()).await;
+            let prompt: OwnedObjectPath = deleted.body().deserialize().unwrap();
+
+            assert_ne!(prompt.as_str(), "/");
+
+            answers(prompt).await;
+        });
+
+        assert_eq!(
+            *allows.0.lock(),
+            [Doing::Reads, Doing::Changes, Doing::Deletes]
+        );
+        assert!(served.safe.lock().ring(USUAL).unwrap().items.is_empty());
     }
 
     #[test]
@@ -2064,7 +2177,7 @@ mod tests {
 
         let (_, said) = ran(&["search", "--all", "user", "ben"]);
 
-        assert!(said.contains("label = Forge"), "{said}");
+        assert!(!said.contains("Forge"), "{said}");
         assert!(!said.contains("hunter2"), "{said}");
         assert!(!ran(&["lookup", "user", "ben"]).0);
 

@@ -2,6 +2,8 @@ mod error;
 mod fuse;
 mod line;
 mod link;
+#[cfg(test)]
+mod many_at_once;
 mod mount;
 mod names;
 mod nodes;

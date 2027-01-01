@@ -278,13 +278,24 @@ impl Content {
     }
 
     pub fn may(&self, program: &str, item: &Item) -> May {
+        self.may_where(
+            program,
+            item.by == program || item.readers.contains_key(program),
+        )
+    }
+
+    pub fn may_change(&self, program: &str, item: &Item) -> May {
+        self.may_where(program, item.by == program)
+    }
+
+    fn may_where(&self, program: &str, is_theirs: bool) -> May {
         let rule = self.rules.get(program).copied().unwrap_or_default();
 
         match rule {
             Rule::Never => May::Never,
             _ if program == UNKNOWN_PROGRAM => May::Ask,
             Rule::Always => May::Read,
-            Rule::Ask if item.by == program || item.readers.contains_key(program) => May::Read,
+            Rule::Ask if is_theirs => May::Read,
             Rule::Ask => May::Ask,
         }
     }
@@ -473,6 +484,10 @@ mod tests {
             .insert("/usr/bin/gh".to_owned(), 2);
 
         assert_eq!(may(&content, "/usr/bin/gh"), May::Read);
+        assert_eq!(
+            content.may_change("/usr/bin/gh", content.item(id).unwrap()),
+            May::Ask
+        );
 
         content.rules.insert("/usr/bin/gh".to_owned(), Rule::Never);
         content

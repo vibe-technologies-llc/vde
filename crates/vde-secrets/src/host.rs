@@ -9,7 +9,7 @@ use std::{
 use parking_lot::Mutex;
 use smol::channel::{Receiver, Sender, bounded};
 use vde_vault::{Attributes, Bytes, Item, Place, Sealing};
-use vde_work::{Asked, Given};
+use vde_work::{Asked, Doing, Given};
 use zbus::{Connection, OwnedObjectPath, OwnedVariant, Variant};
 
 use crate::{
@@ -21,6 +21,7 @@ use crate::{
 
 pub struct Wants {
     pub program: String,
+    pub doing: Doing,
     pub items: Vec<Item>,
 }
 
@@ -284,7 +285,7 @@ impl Host {
                     .iter()
                     .filter_map(|path| paths::place_at(path.as_str()))
                     .collect();
-                let refused = self.are_allowed(asker, &places, asked).await;
+                let refused = self.are_allowed(asker, &places, Doing::Reads, asked).await;
                 let unlocked: Vec<OwnedObjectPath> = paths
                     .into_iter()
                     .filter(|path| {
@@ -309,10 +310,15 @@ impl Host {
                             ring: ring.clone(),
                             item: known.id,
                         })
+                        .filter(|place| safe.may_put(place, &item, asker).is_err())
                 });
                 let same: Vec<Place> = same.into_iter().filter(|_| replaces).collect();
 
-                if !self.are_allowed(asker, &same, asked).await.is_empty() {
+                if !self
+                    .are_allowed(asker, &same, Doing::Changes, asked)
+                    .await
+                    .is_empty()
+                {
                     return None;
                 }
 
@@ -327,7 +333,7 @@ impl Host {
 
             Wish::Forgets(place) => {
                 if !self
-                    .are_allowed(asker, std::slice::from_ref(&place), asked)
+                    .are_allowed(asker, std::slice::from_ref(&place), Doing::Deletes, asked)
                     .await
                     .is_empty()
                 {
@@ -465,13 +471,38 @@ impl Host {
         }
     }
 
-    async fn are_allowed(&self, asker: &Asker, places: &[Place], asked: &Asked) -> Vec<Place> {
+    pub async fn is_let_do(
+        &self,
+        asker: &Asker,
+        place: &Place,
+        doing: Doing,
+        asked: &Asked,
+    ) -> Result<(), Refusal> {
+        match self.looks(|safe| safe.may_do(place, doing, asker)) {
+            Err(Refusal::MustAsk) => {}
+            settled => return settled,
+        }
+
+        self.are_allowed(asker, std::slice::from_ref(place), doing, asked)
+            .await
+            .is_empty()
+            .then_some(())
+            .ok_or(Refusal::Never)
+    }
+
+    async fn are_allowed(
+        &self,
+        asker: &Asker,
+        places: &[Place],
+        doing: Doing,
+        asked: &Asked,
+    ) -> Vec<Place> {
         let (mut refused, mut open_ones) = (Vec::new(), Vec::new());
         let turn = self.turn.lock().await;
 
         self.looks(|safe| {
             for place in places {
-                match safe.may(place, asker) {
+                match safe.may_do(place, doing, asker) {
                     Ok(()) => {}
 
                     Err(Refusal::MustAsk) => {
@@ -492,6 +523,7 @@ impl Host {
         let (places, items): (Vec<Place>, Vec<Item>) = open_ones.into_iter().unzip();
         let wants = Wants {
             program: asker.program.clone(),
+            doing,
             items,
         };
         let (questions, question) = (Arc::clone(&self.questions), asked.clone());
@@ -513,10 +545,12 @@ impl Host {
 
         let is_kept = self
             .does(move |safe| match leave {
-                Some(Given::Always) => safe.is_always_read_by(&about, &who),
+                Some(Given::Always) if doing == Doing::Reads => {
+                    safe.is_always_read_by(&about, &who)
+                }
 
                 _ => {
-                    safe.was_answered(&about, &who, leave.is_some());
+                    safe.was_answered(&about, doing, &who, leave.is_some());
                     Ok(())
                 }
             })

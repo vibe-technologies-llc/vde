@@ -566,8 +566,9 @@ fn quick_in(row: Rect, measure: &Measure) -> [(Quick, Rect); 2] {
 fn asked_in(rect: Rect, measure: &Measure) -> Asked {
     let of = |length: f32| measure.of(length).round();
 
-    let (tall, end) = (of(28.0), of(8.0));
+    let tall = of(28.0);
     let top = (rect.y + (rect.height - tall) / 2.0).round();
+    let end = top - rect.y;
 
     let clear =
         of(10.0 + 13.0 + 6.0 + 10.0) + measure.width_in(Size::Small, words::clear_all()).ceil();
@@ -619,4 +620,22 @@ pub fn hung(
         wide,
         tall,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use vde_toolkit::widgets::{Measure, Rect};
+
+    use super::asked_in;
+
+    #[test]
+    fn the_answers_in_the_question_have_the_same_gap_at_their_side_above_and_below() {
+        let measure = Measure::like(1.0, 8.0, 17.0);
+        let rect = Rect::new(5.0, 40.0, 332.0, 52.0);
+
+        let clear = asked_in(rect, &measure).clear;
+
+        assert_eq!(clear.y - rect.y, rect.right() - clear.right());
+        assert_eq!(rect.bottom() - clear.bottom(), rect.right() - clear.right());
+    }
 }

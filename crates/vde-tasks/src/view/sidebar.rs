@@ -16,6 +16,8 @@ use crate::{
     words,
 };
 
+const FACE: f32 = 18.0;
+
 pub fn view(app: &Tasks) -> View {
     let is_folded = is_folded(app);
     let mut list = vec![this_computer(app), heading_of_the_programs(app)];
@@ -181,7 +183,7 @@ fn program(app: &Tasks, task: &Task) -> View {
         Element::middle(if is_hung {
             icon(Icon::Warning, 18.0, Tone::Warning)
         } else {
-            picture_of(task, 20.0)
+            picture_of(task, FACE)
         })
     } else {
         let mut lines = vec![text(&task.name, Size::Plain, tone, false)];
@@ -191,7 +193,7 @@ fn program(app: &Tasks, task: &Task) -> View {
         }
 
         let mut row = vec![
-            picture_of(task, 20.0),
+            picture_of(task, FACE),
             fill(
                 format!("name:{:?}", task.key),
                 Element::Several(Way::Flush, lines),

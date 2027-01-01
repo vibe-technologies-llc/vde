@@ -7,9 +7,9 @@ use vde_toolkit::{
     App, Command, Desk, Element, Item, Place, Plea, Post, SecretTyping, Tone, config::Settings,
     widgets::Icon,
 };
-use vde_vault::{Line, Reply, Request, Stands, UNKNOWN_PROGRAM};
+use vde_vault::{Error as VaultError, Line, Reply, Request, Stands, UNKNOWN_PROGRAM};
 use vde_words::common;
-use vde_work::{Given, KeptSecret, WantsSecrets, WantsTheKeyring};
+use vde_work::{Doing, Given, WantsSecrets, WantsTheKeyring};
 
 use crate::{dress_of, words};
 
@@ -45,6 +45,7 @@ pub enum Came {
     Opened,
     Wrong,
     WantsTheFormer,
+    NotVerified(String),
     Failed(String),
 }
 
@@ -96,7 +97,9 @@ impl Reading {
     }
 
     fn for_good(&self) -> Option<(String, Answer)> {
-        (self.wants.program != UNKNOWN_PROGRAM).then(|| {
+        let is_for_reading = self.wants.doing == Doing::Reads;
+
+        (is_for_reading && self.wants.program != UNKNOWN_PROGRAM).then(|| {
             (
                 words::always_allow().to_owned(),
                 Answer::Give(Given::Always),
@@ -104,14 +107,42 @@ impl Reading {
         })
     }
 
+    fn worded(&self) -> (String, &'static str, &'static str) {
+        let known = |program: &str| self.programs.get(program).cloned().unwrap_or_default();
+        let asker = known(&self.wants.program);
+        let owner = known(self.wants.kept.first().map_or("", |kept| kept.by.as_str()));
+        match (self.wants.doing, self.wants.kept.as_slice()) {
+            (Doing::Changes, _) => (
+                words::change_one(owner.called(), asker.called()),
+                words::would_replace_the_secret(),
+                words::allow_once(),
+            ),
+
+            (Doing::Deletes, _) => (
+                words::delete_one(owner.called(), asker.called()),
+                words::would_delete_the_secret(),
+                common::delete(),
+            ),
+
+            (Doing::Reads, [_]) => (
+                words::read_one(owner.called(), asker.called()),
+                words::would_see_the_secret(),
+                words::allow_once(),
+            ),
+
+            (Doing::Reads, several) => (
+                words::read_several(several.len(), asker.called()),
+                words::would_see_the_secret(),
+                words::allow_once(),
+            ),
+        }
+    }
+
     fn asked(&self) -> Element<Answer> {
         let known = |program: &str| self.programs.get(program).cloned().unwrap_or_default();
         let asker = known(&self.wants.program);
 
-        let title = match self.wants.kept.as_slice() {
-            [KeptSecret { by, .. }] => words::read_one(known(by).called(), asker.called()),
-            several => words::read_several(several.len(), asker.called()),
-        };
+        let (title, about, grants) = self.worded();
         let kept = self.wants.kept.iter().map(|kept| {
             let owner = known(&kept.by);
 
@@ -130,14 +161,11 @@ impl Reading {
         Plea {
             icon: Icon::Lock,
             title,
-            about: vec![words::would_see_the_secret().to_owned()],
+            about: vec![about.to_owned()],
             within: kept.collect(),
             denies: (words::do_not_allow().to_owned(), Answer::Deny),
             also: self.for_good(),
-            grants: (
-                words::allow_once().to_owned(),
-                Some(Answer::Give(Given::Once)),
-            ),
+            grants: (grants.to_owned(), Some(Answer::Give(Given::Once))),
             picture: asker.picture,
         }
         .into()
@@ -259,6 +287,11 @@ impl Opening {
                 self.wrong = 0;
             }
 
+            Came::NotVerified(why) => {
+                eprintln!("vde-consent: the keyring is not opened: {why}");
+                self.trouble = Some(words::keyring_not_verified().to_owned());
+            }
+
             Came::Failed(why) => {
                 eprintln!("vde-consent: the keyring is not opened: {why}");
                 self.trouble = Some(words::keyring_cannot_be_opened().to_owned());
@@ -356,7 +389,7 @@ impl App for Opening {
                 }
 
                 Ok(_) => false,
-                Err(error) => post.send(Message::Came(Came::Failed(error.to_string()))),
+                Err(error) => post.send(Message::Came(unreached(&error))),
             }
         });
     }
@@ -416,8 +449,9 @@ impl App for Opening {
 pub fn opened_here(line: &Mutex<Option<Line>>, what: Try) -> Came {
     let mut line = line.lock();
 
-    let Some(line) = line.as_mut() else {
-        return Came::Failed("an answer to something else came".to_owned());
+    let line = match line.take().map_or_else(Line::here, Ok) {
+        Ok(reached) => line.insert(reached),
+        Err(error) => return unreached(&error),
     };
 
     match what {
@@ -456,6 +490,18 @@ pub fn opened_here(line: &Mutex<Option<Line>>, what: Try) -> Came {
                 Err(error) => Came::Failed(error.to_string()),
             }
         }
+    }
+}
+
+fn unreached(error: &VaultError) -> Came {
+    let why = error.to_string();
+
+    match error {
+        VaultError::AnotherAtTheDoor { .. } | VaultError::DoorNotKnown { .. } => {
+            Came::NotVerified(why)
+        }
+
+        _ => Came::Failed(why),
     }
 }
 
@@ -522,9 +568,9 @@ mod tests {
     use vde_core::Secret;
     use vde_toolkit::{App, Desk, Wish};
     use vde_vault::UNKNOWN_PROGRAM;
-    use vde_work::{Given, KeptSecret, WantsSecrets, WantsTheKeyring};
+    use vde_work::{Doing, Given, KeptSecret, WantsSecrets, WantsTheKeyring};
 
-    use super::{Answer, Came, Message, Opening, Reading, Try, Typed};
+    use super::{Answer, Came, Message, Opening, Reading, Try, Typed, unreached};
 
     const PATIENCE: Duration = Duration::from_secs(10);
 
@@ -556,6 +602,7 @@ mod tests {
         let wants = WantsSecrets {
             program: "/usr/bin/gh".to_owned(),
             kept: vec![KeptSecret::default()],
+            ..WantsSecrets::default()
         };
 
         let mut reading = Reading::new(wants, move |given| sender.send(given).unwrap());
@@ -573,17 +620,56 @@ mod tests {
 
     #[test]
     fn a_program_that_cannot_be_told_is_not_offered_to_read_for_good() {
-        let asking = |program: &str| {
+        let asking = |program: &str, doing| {
             let wants = WantsSecrets {
                 program: program.to_owned(),
+                doing,
                 kept: vec![KeptSecret::default()],
             };
 
             Reading::new(wants, |_| ()).for_good()
         };
 
-        assert!(asking("/usr/bin/gh").is_some());
-        assert!(asking(UNKNOWN_PROGRAM).is_none());
+        assert!(asking("/usr/bin/gh", Doing::Reads).is_some());
+        assert!(asking("/usr/bin/gh", Doing::Changes).is_none());
+        assert!(asking("/usr/bin/gh", Doing::Deletes).is_none());
+        assert!(asking(UNKNOWN_PROGRAM, Doing::Reads).is_none());
+    }
+
+    #[test]
+    fn the_question_says_what_the_program_will_do() {
+        for (doing, said) in [
+            (Doing::Reads, "wants to read a password saved by"),
+            (Doing::Changes, "wants to change a password saved by"),
+            (Doing::Deletes, "wants to delete a password saved by"),
+        ] {
+            let wants = WantsSecrets {
+                program: "/usr/bin/gh".to_owned(),
+                doing,
+                kept: vec![KeptSecret::default()],
+            };
+            let (asked, ..) = Reading::new(wants, |_| ()).worded();
+
+            assert!(asked.contains(said), "{asked}");
+        }
+    }
+
+    #[test]
+    fn a_keyring_that_somebody_else_answers_for_is_told_of_plainly() {
+        let (mut opening, mut desk) = (opening(), Desk::default());
+        let another = vde_vault::Error::AnotherAtTheDoor {
+            path: "/run/user/1000/vde-secrets".into(),
+        };
+
+        opening.update(Message::Came(unreached(&another)), &mut desk);
+
+        assert!(
+            opening
+                .trouble
+                .as_deref()
+                .is_some_and(|said| said.contains("your password was not sent"))
+        );
+        assert!(desk.wishes().is_empty());
     }
 
     #[test]

@@ -13,7 +13,7 @@ use parking_lot::{Mutex, MutexGuard};
 use rustix::system::uname;
 use vde_core::{Key, KeyEvent, Modifiers, Stroke};
 use vde_pty::{Program, Session};
-use vde_vt::{CellSize, Colours, Event, GridSize, Read, Settings, Terminal, View};
+use vde_vt::{CellSize, Colours, Event, GridSize, LinkSeen, Read, Settings, Terminal, View};
 
 use crate::flood::{Flood, Rush};
 
@@ -112,7 +112,7 @@ impl Shell {
         self.terminal.lock()
     }
 
-    pub fn look(&self, view: &mut View) -> bool {
+    pub fn look(&self, view: &mut View, pointed: Option<&LinkSeen>) -> bool {
         let mut terminal = self.terminal.lock();
 
         self.awaits_a_look.store(false, Ordering::Release);
@@ -125,7 +125,7 @@ impl Shell {
             return false;
         }
 
-        terminal.look(view, None);
+        terminal.look(view, pointed);
         true
     }
 
@@ -192,6 +192,10 @@ impl Shell {
             .filter(|_| !self.session.leads_elsewhere())
             .map(|folder| folder.path)
             .or_else(|| self.session.folder())
+    }
+
+    pub fn folder_here(&self) -> Option<PathBuf> {
+        (!self.session.leads_elsewhere()).then(|| self.folder())?
     }
 
     pub fn hang_up(&self) {
@@ -361,7 +365,7 @@ fn tell_if_unwritten(written: vde_pty::Result<()>) {
     }
 }
 
-fn is_here(told: &str) -> bool {
+pub fn is_here(told: &str) -> bool {
     told.is_empty() || told == "localhost" || told.as_bytes() == uname().nodename().to_bytes()
 }
 
@@ -432,7 +436,7 @@ pub mod tests {
     fn first_row(shell: &Shell) -> String {
         let mut view = View::new(GridSize::CLASSIC, CELL);
 
-        assert!(shell.look(&mut view));
+        assert!(shell.look(&mut view, None));
 
         view.rows[0]
             .row
@@ -479,11 +483,11 @@ pub mod tests {
         let begun = Instant::now();
         let mut view = View::new(GridSize::CLASSIC, CELL);
 
-        if !shell.look(&mut view) {
+        if !shell.look(&mut view, None) {
             heard_until(&heard, &News::Touched);
 
             assert!(begun.elapsed() < LONGEST_UPDATE + DEADLINE);
-            assert!(shell.look(&mut view));
+            assert!(shell.look(&mut view, None));
         }
 
         shell.hang_up();

@@ -1080,7 +1080,7 @@ impl App for History {
     }
 
     fn view(&self) -> Element<Message> {
-        const WIDE: f32 = 270.0;
+        const WIDE: f32 = 278.0;
 
         let Some(edit) = &self.edit else {
             return Element::Spread;

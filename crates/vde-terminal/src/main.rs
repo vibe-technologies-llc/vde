@@ -3,11 +3,15 @@ mod asked;
 mod cells;
 mod error;
 mod flood;
+mod labels;
+mod opening;
 mod pane;
 #[cfg(test)]
 mod pictures;
 mod schemes;
+mod searching;
 mod shell;
+mod things;
 mod view;
 mod words;
 

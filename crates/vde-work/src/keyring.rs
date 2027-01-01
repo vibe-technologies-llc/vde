@@ -15,6 +15,8 @@ pub struct WantsTheKeyring {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 pub struct WantsSecrets {
     pub program: String,
+    #[serde(default)]
+    pub doing: Doing,
     pub kept: Vec<KeptSecret>,
 }
 
@@ -22,6 +24,14 @@ pub struct WantsSecrets {
 pub struct KeptSecret {
     pub label: String,
     pub by: String,
+}
+
+#[derive(Clone, Copy, Debug, Default, Hash, PartialEq, Eq, Deserialize, Serialize)]
+pub enum Doing {
+    #[default]
+    Reads,
+    Changes,
+    Deletes,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -78,12 +88,13 @@ pub fn put<A: DeserializeOwned>(
 
 #[cfg(test)]
 mod tests {
-    use super::{Given, KeptSecret, WantsSecrets};
+    use super::{Doing, Given, KeptSecret, WantsSecrets};
     use crate::said::{heard, told};
 
     #[test]
     fn a_question_about_secrets_and_its_answer_come_through_a_pipe() {
         let wants = WantsSecrets {
+            doing: Doing::Deletes,
             program: "/usr/bin/gh".to_owned(),
             kept: vec![KeptSecret {
                 label: "A token".to_owned(),

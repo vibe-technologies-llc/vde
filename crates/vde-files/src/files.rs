@@ -144,6 +144,7 @@ pub struct Files {
     pub orders: Orders,
     pub drive: Option<drive::Shown>,
     pub text: f32,
+    pub width: f32,
     pub dates: Dates,
     pub mimes: Arc<Kinds>,
     pub openers: Arc<Openers>,
@@ -210,6 +211,7 @@ impl Files {
             orders: Orders::default(),
             drive: None,
             text: 1.0,
+            width: f32::MAX,
             dates: Dates::default(),
             mimes: Arc::new(LazyLock::new(Mimes::load)),
             openers: Arc::default(),
@@ -1269,6 +1271,13 @@ impl App for Files {
         }
     }
 
+    fn is_fitted(&mut self, width: f32, _: f32) -> bool {
+        let has_changed = self.width != width;
+
+        self.width = width;
+        has_changed
+    }
+
     fn least_size(&self) -> Size {
         Size {
             width: 480,
@@ -1944,6 +1953,7 @@ mod tests {
     use crate::{
         doing::Deed,
         places::{Place, Places},
+        words,
     };
 
     const PATIENCE: Duration = Duration::from_secs(10);
@@ -2025,6 +2035,26 @@ mod tests {
         assert!(walked.stops > 3, "{walked:#?}");
         assert_eq!(walked.nameless, Vec::<String>::new(), "{walked:#?}");
         assert_eq!(walked.unreached, Vec::<String>::new(), "{walked:#?}");
+    }
+
+    #[test]
+    fn the_path_keeps_room_for_a_name_however_narrow_the_window_is() {
+        const ROOM_FOR_A_NAME: f32 = 60.0;
+
+        let scratch = Scratch::new("narrow");
+        let files = Files::showing(std::slice::from_ref(&scratch.0), false);
+        let settings = Settings::default();
+
+        let mut window = Offscreen::of(files, &settings, Measure::like(1.0, 8.0, 17.0));
+
+        for width in [480, 560, 640, 720, 800, 1100] {
+            window.is_sized(width, 420);
+
+            let before = window.lies_at(words::toolbar_folder_above()).unwrap();
+            let after = window.lies_at(words::toolbar_find_in_folder()).unwrap();
+
+            assert!(after.x - before.right() >= ROOM_FOR_A_NAME, "{width}");
+        }
     }
 
     #[test]

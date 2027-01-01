@@ -4,6 +4,8 @@ mod error;
 mod facts;
 mod folder;
 mod loading;
+#[cfg(test)]
+mod pictures;
 mod playing;
 mod programs;
 #[cfg(test)]

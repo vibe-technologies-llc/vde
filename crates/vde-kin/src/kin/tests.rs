@@ -1,7 +1,10 @@
 use std::{
     array, env, fs,
     io::{BufRead, BufReader, Write, stdin},
-    os::unix::{fs::PermissionsExt, net::UnixStream},
+    os::unix::{
+        fs::PermissionsExt,
+        net::{UnixListener, UnixStream},
+    },
     path::{Path, PathBuf},
     process::{self, Child, Command, Stdio},
     slice, thread,
@@ -12,7 +15,7 @@ use rustix::process::{
     DumpableBehavior, Pid, Signal, getpid, getppid, kill_process, set_dumpable_behavior,
 };
 
-use super::{Held, Kin, Session, parent_in, parent_of, still_stands};
+use super::{Held, Keeper, Kin, Process, Session, parent_in, parent_of, still_stands, who_is};
 
 const STARTS_AND_WAITS: &str = r#""$0" 30 & echo $!; wait"#;
 const RUNS_ANOTHER_AND_WAITS: &str = r#""$0" -c '"$0" 30 & echo $!; wait' "$1" & echo $!; wait"#;
@@ -152,6 +155,55 @@ fn who_was_started_beside_is_known_and_nobody_is_without_a_session() {
         Session::led_by(Some(getpid()), None).knows(&one),
         Kin::Stranger
     );
+}
+
+#[test]
+fn a_pid_that_was_used_again_is_not_taken_for_who_came() {
+    let mut gone = Command::new("sleep").arg("30").spawn().unwrap();
+
+    let held = Held::of(Pid::from_child(&gone)).unwrap();
+
+    assert!(who_is(process::id(), None).is_some());
+
+    gone.kill().unwrap();
+    gone.wait().unwrap();
+
+    assert_eq!(who_is(process::id(), Some(held.pidfd)), None);
+    assert_eq!(who_is(gone.id(), None), None);
+}
+
+#[test]
+fn a_process_is_the_same_until_it_ends() {
+    let mut child = Command::new("sleep").arg("30").spawn().unwrap();
+
+    let process = Process::of(child.id()).unwrap();
+
+    assert!(process.is_there());
+    assert_ne!(Some(process), Process::of(process::id()));
+
+    child.kill().unwrap();
+    child.wait().unwrap();
+
+    assert!(!process.is_there());
+}
+
+#[test]
+fn a_door_is_kept_by_the_session_or_what_it_began_and_by_nobody_else() {
+    let mut home = Home::new("door");
+
+    let path = home.at("door");
+    let _listener = UnixListener::bind(&path).unwrap();
+    let door = UnixStream::connect(&path).unwrap();
+    let another = home.starts(Command::new("/usr/bin/sleep").arg("30"));
+    let led_by = |leader| Session::led_by(leader, None);
+
+    assert_eq!(
+        led_by(Some(getpid())).who_keeps(&door),
+        Keeper::OfTheSession
+    );
+    assert_eq!(led_by(getppid()).who_keeps(&door), Keeper::OfTheSession);
+    assert_eq!(led_by(Some(another)).who_keeps(&door), Keeper::Another);
+    assert_eq!(led_by(None).who_keeps(&door), Keeper::CannotBeTold);
 }
 
 #[test]

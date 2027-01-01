@@ -22,6 +22,7 @@ impl Asks for Windows {
     fn for_leave(&self, wants: &Wants, asked: &Asked) -> Result<Option<Given>, NotAsked> {
         WantsSecrets {
             program: wants.program.clone(),
+            doing: wants.doing,
             kept: wants
                 .items
                 .iter()

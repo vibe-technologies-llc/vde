@@ -85,7 +85,7 @@ fn whose(app: &Tasks) -> View {
         })
         .collect();
 
-    fixed("whose", wide, Element::Segmented(choices, chosen))
+    Element::at_most(wide, Element::Segmented(choices, chosen))
 }
 
 fn of_others(app: &Tasks) -> View {

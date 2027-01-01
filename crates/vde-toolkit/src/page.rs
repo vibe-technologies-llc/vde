@@ -441,6 +441,7 @@ struct Pen<'a, 'b, M> {
     opened: Option<u64>,
     region: Option<usize>,
     lies_from: f32,
+    ground_ends_at: Option<f32>,
     grows_from: GrowsFrom,
     known: HashSet<u64>,
     free_beside: f32,
@@ -683,6 +684,7 @@ impl<M: Clone> Page<M> {
             opened,
             region: None,
             lies_from: whole.y,
+            ground_ends_at: None,
             grows_from: GrowsFrom::Above,
             known: HashSet::new(),
             free_beside,
@@ -3349,8 +3351,6 @@ impl<M: Clone> Pen<'_, '_, M> {
         rect: Rect,
         who: u64,
     ) {
-        const LOOSEST: f32 = 1.25;
-
         let wear = *self.on.wear;
         let style = Style {
             ground: self.behind,
@@ -3358,11 +3358,9 @@ impl<M: Clone> Pen<'_, '_, M> {
             ..Style::of(&wear, self.on.measure)
         };
         let names: Vec<&str> = choices.iter().map(|choice| choice.text.as_str()).collect();
-        let wanted: f32 = widths_of_options(names.iter().copied(), self.on.measure)
-            .iter()
-            .sum();
+        let widest = widest_of_the_segmented(choices, self.on.measure);
         let rect = Rect {
-            width: rect.width.min((wanted * LOOSEST).round()),
+            width: rect.width.min(widest),
             ..rect
         };
 
@@ -4568,6 +4566,9 @@ fn places_of_wrapped<M>(
 
     let wide = ((within.width - between * (columns - 1) as f32) / columns as f32).floor();
 
+    let taken = (wide + between) * columns as f32 - between;
+    let spare = (within.width - taken).clamp(0.0, columns as f32);
+
     let mut top = within.y;
 
     all.chunks(columns)
@@ -4581,8 +4582,10 @@ fn places_of_wrapped<M>(
             top += tallest + between;
 
             row.iter().enumerate().map(move |(column, _)| {
+                let before = (spare * column as f32 / (columns - 1).max(1) as f32).round();
+
                 Rect::new(
-                    within.x + (wide + between) * column as f32,
+                    within.x + (wide + between) * column as f32 + before,
                     above,
                     wide,
                     tallest,
@@ -4764,9 +4767,29 @@ fn is_a_sign<M>(element: &Element<M>) -> bool {
     }
 }
 
+fn widest_of_the_segmented<M>(choices: &[Choice<M>], measure: &Measure) -> f32 {
+    const LOOSEST: f32 = 1.25;
+
+    let names = choices.iter().map(|choice| choice.text.as_str());
+    let wanted: f32 = widths_of_options(names, measure).iter().sum();
+
+    (wanted * LOOSEST).round()
+}
+
 fn most_of<M>(element: &Element<M>, measure: &Measure) -> Option<f32> {
     match element.bare() {
-        Element::AtMost(most, _) => Some(measure.of(*most)),
+        Element::AtMost(most, inner) => {
+            let most = measure.of(*most);
+
+            Some(match inner.bare() {
+                Element::Segmented(choices, _) => {
+                    most.min(widest_of_the_segmented(choices, measure))
+                }
+
+                _ => most,
+            })
+        }
+
         _ => None,
     }
 }
@@ -4782,11 +4805,10 @@ fn laid_joined<M>(all: &[Element<M>], within: Rect, measure: &Measure) -> Vec<Re
     wanted
         .into_iter()
         .map(|wide| {
-            let width = if wide >= f32::MAX { share } else { wide }.round();
-            let rect = Rect::new(left, within.y, width, within.height);
+            let begins = left.round();
 
-            left += width;
-            rect
+            left += if wide >= f32::MAX { share } else { wide };
+            Rect::new(begins, within.y, left.round() - begins, within.height)
         })
         .collect()
 }
@@ -4969,7 +4991,10 @@ mod tests {
 
     use super::{Deed, Look, Page, in_two_lines, lines_of_prose, who_of_an_area};
     use crate::{
-        element::{Area, Element, Fold, Folded, Gathered, Item, Parted, Setting, Text, Tone},
+        element::{
+            Afloat, Area, Choice, Drawn, Element, Fold, Folded, Gathered, Ground, Item, Parted,
+            Setting, Text, Tone, Way,
+        },
         in_a_card::{self, CardRow},
     };
 
@@ -4985,6 +5010,159 @@ mod tests {
 
     fn page_within(root: &Element<u8>, view: Rect, scrolled: f32) -> Page<u8> {
         drawn_within(root, view, scrolled).0
+    }
+
+    fn button_of(root: &Element<u8>) -> Rect {
+        let page = page(root, 0.0);
+
+        page.targets
+            .iter()
+            .find(|target| matches!(target.deed, Deed::Say(7)))
+            .map(|target| target.rect)
+            .unwrap()
+    }
+
+    fn row_with_a_button(words: Vec<Element<u8>>) -> Element<u8> {
+        let words = Area::of("words", Element::Several(Way::Flush, words)).into();
+
+        Element::row(vec![words, Element::button("Show", 7)])
+    }
+
+    #[test]
+    fn a_button_at_the_end_of_a_card_has_the_same_gap_at_its_side_above_and_below() {
+        let one_line = || vec![Element::text("Window")];
+        let two_lines = || vec![Element::text("Window"), Element::text("Desktop 1")];
+
+        for (ground, across, down, words) in [
+            (Ground::Card, 14.0, 4.0, one_line()),
+            (Ground::Strip, 12.0, 4.0, one_line()),
+            (Ground::Warning, 14.0, 8.0, two_lines()),
+            (Ground::Well, 6.0, 8.0, two_lines()),
+        ] {
+            let card: Element<u8> = Area {
+                ground,
+                around: (across, down),
+                ..Area::of("card", row_with_a_button(words))
+            }
+            .into();
+
+            let height = super::tall(&card, VIEW.width, &Measure::like(1.0, 8.0, 17.0));
+            let button = button_of(&Element::stacked(vec![card]));
+
+            let above = button.y - VIEW.y;
+            let below = VIEW.y + height - button.bottom();
+            let beside = VIEW.right() - button.right();
+
+            assert_eq!((above, below), (beside, beside), "{ground:?}");
+        }
+    }
+
+    #[test]
+    fn a_row_that_fills_a_card_gives_its_button_the_same_gaps_as_a_card_of_its_own() {
+        let row = Area {
+            around: (14.0, 3.0),
+            least: 36.0,
+            ..Area::of("row", row_with_a_button(vec![Element::text("Window")]))
+        };
+        let card = |around| {
+            let card = Area {
+                ground: Ground::Card,
+                around,
+                ..Area::of("card", Element::stacked(vec![row.clone().into()]))
+            };
+
+            Element::stacked(vec![card.into()])
+        };
+
+        assert_eq!(
+            VIEW.right() - button_of(&card((0.0, 0.0))).right(),
+            button_of(&card((0.0, 0.0))).y - VIEW.y
+        );
+        assert_eq!(
+            VIEW.right() - button_of(&card((5.0, 0.0))).right(),
+            5.0 + 14.0
+        );
+    }
+
+    #[test]
+    fn a_sign_lies_in_the_middle_of_its_row_whatever_the_height_of_the_words_beside_it() {
+        let sign = Element::Drawn(Drawn {
+            wide: Some(16.0),
+            tall: 16.0,
+            draw: Rc::new(|rect, on| on.fill(rect, on.wear.danger, 0.0)),
+        });
+        let row: Element<u8> = Area {
+            least: 34.0,
+            ..Area::of("row", Element::row(vec![sign, Element::text("Services")]))
+        }
+        .into();
+
+        let drawn = shapes_of(&Element::stacked(vec![row]))
+            .into_iter()
+            .find_map(|shape| match shape {
+                Shape::Fill { rect, .. } if rect.height == 16.0 => Some(rect),
+                _ => None,
+            })
+            .unwrap();
+
+        assert_eq!(drawn.y - VIEW.y, 9.0);
+    }
+
+    #[test]
+    fn tiles_beside_one_another_end_where_everything_else_on_their_page_does() {
+        let measure = Measure::like(1.0, 8.0, 17.0);
+        let all: Vec<Element<u8>> = (0..4).map(|_| Element::text("Tile")).collect();
+
+        for width in 600..640 {
+            let within = Rect::new(16.0, 0.0, width as f32, 0.0);
+            let places = super::places_of_wrapped((4, 100.0), &all, within, &measure);
+            let apart = |place: usize| places[place + 1].x - places[place].right();
+
+            assert_eq!(places[3].right(), within.right());
+            assert!((0..3).all(|place| (10.0..=11.0).contains(&apart(place))));
+        }
+    }
+
+    #[test]
+    fn options_side_by_side_end_with_their_row() {
+        let choice = |text: &str| Choice {
+            text: text.to_owned(),
+            tone: Tone::Plain,
+            means: 7,
+        };
+        let options = Element::Segmented(vec![choice("User"), choice("System")], Some(0));
+        let title = Area::of("title", Element::title("Services")).into();
+
+        let root = Element::row(vec![title, Element::at_most(300.0, options)]);
+
+        let page = page(&root, 0.0);
+        let options = page
+            .targets
+            .iter()
+            .find(|target| matches!(target.deed, Deed::Choose { .. }))
+            .unwrap();
+
+        assert!(options.rect.width < 300.0);
+        assert_eq!(options.rect.right(), VIEW.right());
+    }
+
+    #[test]
+    fn a_card_afloat_that_is_too_wide_keeps_the_same_gap_on_both_sides() {
+        let card = Element::Floating(900.0, Box::new(Element::button("Find", 7)));
+        let root = Element::Spread.under(vec![Afloat {
+            place: Rc::new(|over, (width, _), _| (over.right() - width - 16.0, over.y)),
+            inner: card,
+        }]);
+
+        let card = shapes_of(&root)
+            .into_iter()
+            .find_map(|shape| match shape {
+                Shape::Mainland(rect) => Some(rect),
+                _ => None,
+            })
+            .unwrap();
+
+        assert_eq!((card.x - VIEW.x, VIEW.right() - card.right()), (8.0, 8.0));
     }
 
     fn shapes_of(root: &Element<u8>) -> Vec<Shape> {

@@ -10,6 +10,8 @@ doctest = false
 [dependencies]
 blake3.workspace = true
 crc32fast.workspace = true
+encoding_rs.workspace = true
+flate2.workspace = true
 jiff.workspace = true
 md-5.workspace = true
 parking_lot.workspace = true

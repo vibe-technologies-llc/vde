@@ -321,7 +321,20 @@ fn name_in_the_menu(part: InTheMenu) -> &'static str {
     }
 }
 
+fn room_of_the_toolbar(files: &Files) -> f32 {
+    const USUAL_SIDEBAR: f32 = 236.0;
+    const SHARE_OF_THE_SIDEBAR: f32 = 0.36;
+
+    let usual = USUAL_SIDEBAR.min(files.width * SHARE_OF_THE_SIDEBAR);
+
+    files.width - files.by.sidebar.map_or(usual, |wide| wide as f32)
+}
+
 fn toolbar(files: &Files) -> Element<Message> {
+    const ROOM_FOR_THE_ARRANGEMENTS: f32 = 450.0;
+    const ROOM_FOR_EVERY_SIGN: f32 = 380.0;
+
+    let room = room_of_the_toolbar(files);
     let seen = files.shown();
     let step = |icon, step, told: &str| {
         Element::icon(icon, seen.can_go(step).then_some(Message::Step(step))).told(told)
@@ -394,7 +407,7 @@ fn toolbar(files: &Files) -> Element<Message> {
         None,
     );
 
-    let beside = files.chooser.is_none().then(|| {
+    let beside = (files.chooser.is_none() && room >= ROOM_FOR_EVERY_SIGN).then(|| {
         Element::icon(Icon::Halves, Some(Message::Side(Siding::Turn))).told(
             match files.the_other() {
                 Some(_) => words::side_close(),
@@ -409,10 +422,11 @@ fn toolbar(files: &Files) -> Element<Message> {
         Element::icon(Icon::Above, above).told(words::toolbar_folder_above()),
         path,
         Element::icon(seeking.0, Some(seeking.1)).told(seeking.2),
-        shown_as,
     ];
-    let sorts =
-        Element::icon(Icon::Sort, Some(Message::OfferSorting)).told(words::menu_sort_by_more());
+    let shown_as = (room >= ROOM_FOR_THE_ARRANGEMENTS).then_some(shown_as);
+    let sorts = (room >= ROOM_FOR_EVERY_SIGN).then(|| {
+        Element::icon(Icon::Sort, Some(Message::OfferSorting)).told(words::menu_sort_by_more())
+    });
     let settings = files.chooser.is_none().then(|| {
         Element::icon(Icon::Settings, Some(OwnAsked::Open.into())).told(common::settings())
     });
@@ -420,7 +434,8 @@ fn toolbar(files: &Files) -> Element<Message> {
     Element::row(
         parts
             .into_iter()
-            .chain([sorts])
+            .chain(shown_as)
+            .chain(sorts)
             .chain(beside)
             .chain(settings)
             .collect(),

@@ -1,6 +1,7 @@
 use std::{
     env,
     ffi::OsString,
+    os::fd::OwnedFd,
     path::{Path, PathBuf},
 };
 
@@ -17,8 +18,8 @@ const TELLS_OF_THE_LOCK: &str = "vde-portal";
 const LETS_IN: &str = "vde-greeter";
 const SPEAKS_X11: &str = "vde-x11";
 const OPEN_WHILE: &str = "VDE_OPEN_WHILE_THERE_IS";
-const SHELL: [&str; 9] = [
-    "vde-secrets",
+const KEEPS_SECRETS: &str = "vde-secrets";
+const SHELL: [&str; 8] = [
     "vde-wallpaper",
     "vde-panel",
     "vde-launcher",
@@ -30,7 +31,11 @@ const SHELL: [&str; 9] = [
 ];
 const WATCHES_THE_DRIVES: (&str, &str) = ("vde-disks", "--watches");
 
-pub fn all(door: &Door, x11: Option<&X11Door>) -> Result<Vec<Part>> {
+pub fn all(
+    door: &Door,
+    x11: Option<&X11Door>,
+    of_the_keyring: Option<OwnedFd>,
+) -> Result<Vec<Part>> {
     let program = own_place()?;
     let beside = |name: &str| program.with_file_name(name);
 
@@ -41,6 +46,11 @@ pub fn all(door: &Door, x11: Option<&X11Door>) -> Result<Vec<Part>> {
         ..shell_part(watcher, beside(watcher), door, x11)
     };
 
+    let keeps_secrets = Part {
+        stdin: of_the_keyring,
+        ..shell_part(KEEPS_SECRETS, beside(KEEPS_SECRETS), door, x11)
+    };
+
     let speaks_x11 = match x11 {
         Some(door_of_x11) => Some(Part {
             stdin: Some(door_of_x11.handed_over()?),
@@ -49,7 +59,8 @@ pub fn all(door: &Door, x11: Option<&X11Door>) -> Result<Vec<Part>> {
         None => None,
     };
 
-    Ok(std::iter::once(compositor(&program, door)?)
+    Ok([compositor(&program, door)?, keeps_secrets]
+        .into_iter()
         .chain(
             SHELL
                 .into_iter()

@@ -14,6 +14,7 @@ impl<M: Clone> Pen<'_, '_, M> {
         let ground = self.on.wear.raised;
         let behind = std::mem::replace(&mut self.behind, ground);
         let lies_from = std::mem::replace(&mut self.lies_from, rect.y);
+        let ground_ends_at = self.ground_ends_at.take();
         let mut top = rect.y;
 
         for section in all.chunk_by(|one, next| one.below.is_none() && next.below.is_none()) {
@@ -49,6 +50,7 @@ impl<M: Clone> Pen<'_, '_, M> {
             top += apart;
         }
 
+        self.ground_ends_at = ground_ends_at;
         self.lies_from = lies_from;
         self.behind = behind;
     }

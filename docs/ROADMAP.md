@@ -43,10 +43,15 @@ the settings say so. For one in a sandbox it is a wall.
   what is said of it does not hold; it is then listed again under its own name once it asks.
 - [S] `vde-shot`: the window that marks a picture, opened from Files or another program, counts as an ordinary program, so it cannot copy where the clipboard at any time is
   offered to nobody. It could copy as any window does, if the toolkit let a program copy a picture.
-- [S] A program that sends requests without a pause holds the compositor for as long as it does, since `wayland-backend` hears one program out before the next. Each
+- [S] `vendor/wayland-backend` given up for the published one once that hears each program for a share as well (issue 994 of `wayland-rs`).
 - [S] The keyring: a program that nobody was asked about yet reads the names and attributes of all entries, as `libsecret` loads them before it asks to
   unlock. One that is refused still learns that an entry is there while all is locked, and from the answer when it keeps one of the same attributes.
-- [M] The keyring reviewed for its security by somebody who did not write it, before anyone relies on it: the file, the keys, who is let in and what is asked.
+- [M] Programs on the system's Electron are told apart in the keyring: they all run `/usr/lib/electronNN/electron`, so each reads unasked what another kept. `of_a_process` has to name them by the `.asar` or folder they were given and fall back to the file, `of_a_command` has to say the same for what a wrapper starts, and what was kept under the old name has to go over by a question. `dotnet`, `wine` and what is begun through `ld-linux` have the same.
+- [S] The compositor gives a program in mounts of its own no name of one outside either (`lasting_name_of` in `vde-kin`), for what it was allowed.
+- [S] An older file of the keyring put back is noticed: a counter in what is sealed, the last one seen kept elsewhere, and a word to the person where the file of the day before had to be used.
+- [S] Memory of the keyring is kept out of swap, and what a `plain` session sends is wiped in the buffers of D-Bus.
+- [S] Whether the keyring asks at all is kept in its sealed file and not in the settings, which any program with the home folder can write.
+- [S] The person is told where another program answers for `org.freedesktop.secrets`, which only the log says now, and a program that asks to open the keyring again and again after "Not now" has to wait.
 - [S] What the parts of the shell, the greeter and the services are started with is cut to what each needs, in their systemd units.
 
 ## 3. A window
@@ -118,8 +123,6 @@ the settings say so. For one in a sandbox it is a wall.
 
 ## 6. A shell
 
-- [S] `vde-files`: many small files to or from a share are still copied one after the other. Several at once would likely be much sooner, which wants
-  measuring against a real one first.
 - [S] Movement, Flow and Hinge: the rows of menus and leaves after one another, the icon in the taskbar that answers a window put away, and the lock's clock
   that rises.
 - [S] What a VPN asks as it is turned on, tried with real servers of OpenVPN and vpnc, a code from them among it.
@@ -216,8 +219,6 @@ the settings say so. For one in a sandbox it is a wall.
   `vde-helper` has the kernel mount them, which sends from a reserved port, makes the mount call of NFSv3 itself and speaks v4. Ours to do is
   then to find the computers (`_nfs._tcp` over mDNS) and to list what they export, by `EXPORT` of MOUNT for v3 and by reading the root of the
   server for v4. A server goes by the numbers of who asks (`AUTH_SYS`), so what may not be written has to be said plainly.
-- [S] `vde-files`: a folder of a share of the network is not watched for what somebody else changes there, as that of another computer over
-  SSH now is.
 - [S] Screen readers: the editor, the settings below their list, the side lists of Settings and Files, questions and the overview tried with Orca
   itself, as the login screen, the start menu, Files, the window switcher, the clipboard and the lock were.
 - [S] Screen readers: Orca is told the keys of a password that nothing says is one, such as at the prompt of a terminal, in a program of X11
@@ -231,7 +232,6 @@ the settings say so. For one in a sandbox it is a wall.
   with Tab, and a freehand line is drawn in straight pieces by the keys. Neither was tried with a screen reader.
 - [S] Screen readers: a number of settings shown from a `Book` cannot be set by the screen reader, as a slider elsewhere can, and what a book draws at
   the head of a page is not told.
-- [S] `vde-files`: what is written in PDF documents found by the search, which reads plain text, office documents and e-books.
 - [S] `vde-packing`: RAR read once a sound pure Rust reader with a free licence exists.
 - [S] `vde-packing`: what the `zip` crate works out of a password for the old ZIP lock, and what it and `sevenz-rust2` leave on the stack, is wiped from
   memory once those crates do it.
@@ -262,11 +262,6 @@ the settings say so. For one in a sandbox it is a wall.
 - [M] `vde-terminal`: several panes in one tab, split, moved, sized and filled by one, and typing into all of them. `Tab` and `Split` of
   `vde-widgets` have the order of it, and `Terminals` keeps its panes by `PaneId`. From vibeterm `app/panes.rs`, `app/carrying.rs`, `layout.rs` and
   `vibeterm-ui/src/panes.rs`.
-- [M] `vde-terminal`: search in what was written, with every find marked and the next and the one before. `Terminal` of `vde-vt` finds and marks
-  already, and `cells.rs` draws it. From vibeterm `searching.rs`, `seeking.rs` and `vibeterm-ui/src/overlay/search.rs`.
-- [M] `vde-terminal`: addresses, paths and what a program marks as a link, underlined below the pointer and opened by a click, a path with the program the person
-  chose for it. From vibeterm `opening.rs`, `app/reaching.rs` and `own_labels.rs`.
-- [S] `vde-terminal`: links and paths opened by letters typed over them. From vibeterm `app/by_letters.rs`.
 - [M] `vde-terminal`: notifications of programs, progress in the tab and the taskbar, the bell, and a word when a long command ends unseen. Each
   arrives as `News::Said` and is dropped in `heard_from_a_program`. From vibeterm `news.rs`, `bell.rs`, `app/awaiting.rs` and `desktop.rs`.
 - [M] `vde-terminal`: windows, tabs, folders and what was written kept for the next start. From vibeterm `record.rs`, `layouts.rs`, `scrollback.rs`
@@ -275,8 +270,6 @@ the settings say so. For one in a sandbox it is a wall.
   along, which a command from `-e` lacks now when a window is open already. From vibeterm `joining.rs`, `telling.rs`, `app/telling.rs` and `cli.rs`.
 - [M] `vde-terminal`: a tab says which computer it is on, a new one goes there too, and files are sent over the line. From vibeterm `elsewhere.rs`,
   `remote.rs`, `transfer.rs` and `vibeterm-ui/src/host.rs`.
-- [S] `vde-terminal`: prompts used: gone to one by one, the output of a command chosen or copied, the command above shown while its output is looked
-  through. The shells mark them already (`vde-pty/shells`). From vibeterm `app/marking.rs` and `app/menu.rs`.
 - [S] `vde-terminal`: pictures tried with the programs that send them (`kitten icat`, `chafa`, `yazi`), in kitty's protocol with and without placeholders. They are
   decoded and drawn, but a picture from a file of another computer is only known by who is in front at that moment, while vibeterm also
   remembers it for a while (`shell.rs`, `may_be_from_elsewhere`).

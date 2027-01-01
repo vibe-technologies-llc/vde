@@ -25,6 +25,7 @@ use crate::{
 const TALLEST_COMMAND: f32 = 80.0;
 const TALL: f32 = 32.0;
 const BESIDE: f32 = 8.0;
+pub const AROUND_THE_ROWS: f32 = 4.0;
 const FACE: f32 = 18.0;
 const NAME_BESIDE_ITS_COMMAND: f32 = 250.0;
 const ROOM_FOR_ONE_ROW: f32 = 520.0;
@@ -47,6 +48,13 @@ impl Table {
         const ROOM_FOR_THE_COMMAND: f32 = 1000.0;
 
         self == Self::OfAll && has_room(app, ROOM_FOR_THE_COMMAND)
+    }
+
+    const fn beside(self) -> f32 {
+        match self {
+            Self::OfAll => AROUND,
+            Self::OfAProgram => AROUND_THE_ROWS + AROUND - BESIDE,
+        }
     }
 
     fn columns(self, app: &Tasks) -> Vec<Column> {
@@ -259,7 +267,7 @@ pub fn heads(app: &Tasks, table: Table) -> View {
     }));
 
     Area {
-        around: (AROUND, 0.0),
+        around: (table.beside(), 0.0),
         least: 30.0,
         ..Area::of("heads", Element::row(row))
     }
@@ -545,6 +553,7 @@ fn threads(app: &Tasks, watched: &Watched) -> View {
     const TALL: f32 = 22.0;
     const SHARE_OF_THE_WINDOW: f32 = 0.2;
     const LEAST_AND_MOST: (f32, f32) = (66.0, 242.0);
+    const BESIDE_A_BAR: f32 = 10.0;
 
     let state_wide = app.grown_by_the_text(if has_room(app, ROOM_FOR_ONE_ROW) {
         136.0
@@ -605,8 +614,19 @@ fn threads(app: &Tasks, watched: &Watched) -> View {
 
     let tallest = (app.height * SHARE_OF_THE_WINDOW).clamp(least, most);
 
+    let room_of_the_heads = Room {
+        before: 0.0,
+        after: if watched.threads.len() as f32 * TALL > tallest {
+            BESIDE_A_BAR
+        } else {
+            0.0
+        },
+        above: 0.0,
+        below: 0.0,
+    };
+
     Element::stacked(vec![
-        heads,
+        Element::with_room(room_of_the_heads, heads),
         Element::no_taller_than(tallest, format!("threads:{}", watched.who.pid), list),
     ])
 }

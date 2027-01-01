@@ -131,9 +131,13 @@ impl Thickness {
     }
 
     pub fn side_of_an_icon(self, scale: f32) -> f32 {
-        const SIDE: f32 = 18.0;
+        let side = match self {
+            Self::Small => 16.0,
+            Self::Usual => 18.0,
+            Self::Large => 20.0,
+        };
 
-        ((SIDE + self.more() / 4.0) * scale).round()
+        (side * scale).round()
     }
 
     fn icon(self, height: f32, measure: &Measure) -> Rect {
@@ -1665,5 +1669,17 @@ mod tests {
 
         assert!(chrome.tab_rect(awaited).unwrap().width > 140.0);
         assert!(chrome.tab_rect(tabs.focused().id).unwrap().width < 60.0);
+    }
+
+    #[test]
+    fn the_icon_has_as_much_room_above_it_as_below_it_in_bars_of_every_thickness() {
+        let measure = measure();
+
+        for thickness in [Thickness::Small, Thickness::Usual, Thickness::Large] {
+            let height = super::beside::height(&measure, thickness);
+            let icon = thickness.icon(height, &measure);
+
+            assert_eq!(icon.y, height - icon.bottom(), "{thickness:?}");
+        }
     }
 }

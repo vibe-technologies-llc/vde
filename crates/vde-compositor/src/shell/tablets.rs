@@ -377,7 +377,7 @@ impl Shell {
     }
 
     fn may_still_hear(&self, surface: SurfaceId) -> bool {
-        !self.is_asleep() && self.placed().iter().any(|placed| placed.surface == surface)
+        !self.is_asleep() && self.placed_as(surface).is_some()
     }
 
     fn way_for_the_pen(&self, number: u32) -> Way {

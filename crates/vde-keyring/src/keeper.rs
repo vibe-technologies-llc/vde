@@ -99,6 +99,7 @@ pub enum Answer {
     ChoseACopy(PathBuf),
     ChoseAProgram { program: String, to: Option<String> },
     NoChooser { why: String },
+    NotVerified,
     Lost,
 }
 
@@ -308,7 +309,12 @@ impl Hands {
                 let keeper = self.reach.opens_the_door().map_err(|error| {
                     eprintln!("vde-keyring: {error}");
                     self.reach.shuts_out_the_others();
-                    Refusal::Unreached
+
+                    match error {
+                        vde_vault::Error::AnotherAtTheDoor { .. }
+                        | vde_vault::Error::DoorNotKnown { .. } => Refusal::NotVerified,
+                        _ => Refusal::Unreached,
+                    }
                 })?;
 
                 self.is_shut = false;
@@ -436,7 +442,7 @@ impl Hands {
             }
         }
 
-        if !answers.contains(&Answer::Lost) {
+        if !answers.contains(&Answer::Lost) && !answers.contains(&Answer::NotVerified) {
             answers.extend(self.looks());
         }
 
@@ -636,6 +642,7 @@ fn refusal_in(reply: Reply) -> Refusal {
 fn said(refusal: Refusal) -> Answer {
     match refusal {
         Refusal::Unreached => Answer::Lost,
+        Refusal::NotVerified => Answer::NotVerified,
         refusal => Answer::Refused(refusal),
     }
 }

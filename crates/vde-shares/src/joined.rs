@@ -17,7 +17,7 @@ use crate::{
     computer::Computer,
 };
 
-const MOUNTED: &str = "/proc/self/mountinfo";
+pub(crate) const MOUNTED: &str = "/proc/self/mountinfo";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Joined {
@@ -117,7 +117,7 @@ fn in_the_table(text: &str, computers: Option<&Path>) -> Vec<Joined> {
         .collect()
 }
 
-fn plain(escaped: &str) -> OsString {
+pub(crate) fn plain(escaped: &str) -> OsString {
     let mut bytes = Vec::with_capacity(escaped.len());
     let mut left = escaped.as_bytes();
 

@@ -198,8 +198,9 @@ impl Desktop {
     }
 
     pub fn split_around(&self, window: &Window) -> Split {
-        self.name_of_the_screen_below(window)
-            .map(|screen| self.split_on(&screen, self.desk_it_is_on(window)))
+        self.screen_at(window.floating)
+            .filter(|_| !self.parted.is_empty())
+            .map(|at| self.split_on(&self.screens[at].name, self.desk_it_is_on(window)))
             .unwrap_or_default()
     }
 
@@ -798,6 +799,13 @@ impl Desktop {
     }
 
     pub fn is_seen(&self, window: &Window) -> bool {
+        if window.parent.is_none() {
+            return !window.is_minimized
+                && window
+                    .desk
+                    .is_none_or(|desk| desk == self.shown_at(window.floating));
+        }
+
         self.is_here(window.id)
             && self
                 .elders(window.id)

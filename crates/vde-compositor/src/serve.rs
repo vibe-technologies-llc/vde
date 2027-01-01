@@ -907,7 +907,6 @@ impl Server {
         let mut sources = vec![
             (Source::Seat, self.control.as_fd()),
             (Source::Door, self.wayland.door()),
-            (Source::Clients, self.wayland.clients()),
         ];
 
         for gate in self.wayland.shell.gates() {
@@ -969,6 +968,8 @@ impl Server {
         for (device, input) in &self.inputs {
             sources.push((Source::Input { device: *device }, input.as_fd()));
         }
+
+        sources.push((Source::Clients, self.wayland.clients()));
 
         let mut polled: Vec<_> = sources
             .iter()

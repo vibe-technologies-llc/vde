@@ -10,6 +10,7 @@ const WELL: f32 = 8.0;
 const INSIDE_A_ROW: f32 = 3.0;
 const TOWARDS_THE_TEXT: f32 = 0.06;
 const EDGE_OF_WHAT_IS_WRITTEN: f32 = 3.0;
+const FARTHEST_FROM_THE_EDGE: f32 = 16.0;
 
 pub fn ground_of_what_is_opened(wear: &Wear) -> Rgb {
     mixed(wear.raised, wear.text, TOWARDS_THE_TEXT)
@@ -165,11 +166,16 @@ impl<M: Clone> Pen<'_, '_, M> {
         let (across, down) = (self.on.of(area.around.0), self.on.of(area.around.1));
         let width = (rect.width - 2.0 * across).max(1.0);
         let height = (rect.height - 2.0 * down).max(0.0);
+        let tallest = if area.is_from_the_top {
+            height
+        } else {
+            rect.height
+        };
 
         let inner = if super::stretches(&area.inner) {
             height
         } else {
-            tall(&area.inner, width, self.on.measure).min(height)
+            tall(&area.inner, width, self.on.measure).min(tallest)
         };
         let above = if area.is_from_the_top {
             down
@@ -177,20 +183,34 @@ impl<M: Clone> Pen<'_, '_, M> {
             (rect.height - inner) / 2.0
         };
 
-        let closer_to_the_edge = if ends_with_a_button_on_a_ground(area) {
-            (across - above).max(0.0)
-        } else {
-            0.0
-        };
+        let is_on_a_ground = is_a_ground_to_lie_on(area.ground);
+        let reaches_the_edge = is_on_a_ground || self.ground_ends_at == Some(rect.right());
 
+        let lies_at_the_edge = (is_on_a_ground && ends_with_a_button(&area.inner))
+            || (reaches_the_edge && ends_with_a_named_button(&area.inner));
+        let beside = beside_a_last_button(&area.inner, (width, inner), self.on.measure)
+            .map(|beside| above + beside)
+            .filter(|beside| lies_at_the_edge && *beside <= self.on.of(FARTHEST_FROM_THE_EDGE));
+
+        let top = rect.y + above;
         let within = Rect::new(
             rect.x + across,
-            (rect.y + above).round(),
-            width + closer_to_the_edge,
+            if rounds_what_it_holds(&area.inner) {
+                top
+            } else {
+                top.round()
+            },
+            width + beside.map_or(0.0, |beside| across - beside),
             inner,
         );
         let outer = std::mem::replace(&mut self.behind, behind);
         let lay_on = self.lies_on;
+        let ground_ends_at = if is_on_a_ground {
+            Some(rect.right())
+        } else {
+            self.ground_ends_at
+        };
+        let outer_end = std::mem::replace(&mut self.ground_ends_at, ground_ends_at);
 
         self.lies_on = match area.ground {
             Ground::Clear => lay_on,
@@ -200,6 +220,7 @@ impl<M: Clone> Pen<'_, '_, M> {
         };
         self.draw(&area.inner, within, named((who, "within")));
         self.lies_on = lay_on;
+        self.ground_ends_at = outer_end;
         self.behind = outer;
 
         if can_be_pressed {
@@ -210,13 +231,66 @@ impl<M: Clone> Pen<'_, '_, M> {
     }
 }
 
-fn ends_with_a_button_on_a_ground<M>(area: &Area<M>) -> bool {
-    let is_on_a_ground = matches!(
-        area.ground,
+const fn is_a_ground_to_lie_on(ground: Ground) -> bool {
+    matches!(
+        ground,
         Ground::Card | Ground::Strip | Ground::Well | Ground::Warning
-    );
+    )
+}
 
-    is_on_a_ground && ends_with_a_button(&area.inner)
+fn rounds_what_it_holds<M>(element: &Element<M>) -> bool {
+    matches!(
+        element.bare(),
+        Element::Several(Way::Across | Way::Fitted, _)
+    )
+}
+
+fn beside_a_last_button<M>(
+    element: &Element<M>,
+    (width, height): (f32, f32),
+    measure: &Measure,
+) -> Option<f32> {
+    let of_the_last = |all: &[Element<M>], is_in_the_middle: bool| {
+        all.last().and_then(|last| {
+            let own = tall(last, width, measure);
+            let around = if is_in_the_middle {
+                ((height - own) / 2.0).max(0.0)
+            } else {
+                0.0
+            };
+
+            beside_a_last_button(last, (width, own), measure).map(|beside| around + beside)
+        })
+    };
+
+    match element.bare() {
+        Element::Button(_) => Some(0.0),
+        Element::Area(area) => (area.ground == Ground::Button).then_some(0.0),
+        Element::Several(Way::Across, all) => of_the_last(all, true),
+        Element::Several(Way::Down | Way::Beside, all) => of_the_last(all, false),
+
+        Element::Around(room, inner) if room.after == 0.0 => {
+            let (above, below) = (measure.of(room.above), measure.of(room.below));
+
+            beside_a_last_button(inner, (width, height - above - below), measure)
+                .map(|beside| below + beside)
+        }
+
+        _ => None,
+    }
+}
+
+fn ends_with_a_named_button<M>(element: &Element<M>) -> bool {
+    match element.bare() {
+        Element::Button(button) => !button.text.is_empty(),
+        Element::Area(area) => area.ground == Ground::Button,
+
+        Element::Several(Way::Down | Way::Across | Way::Beside, all) => {
+            all.last().is_some_and(ends_with_a_named_button)
+        }
+
+        _ => false,
+    }
 }
 
 pub(super) fn ends_with_a_button<M>(element: &Element<M>) -> bool {
@@ -258,13 +332,23 @@ pub fn wide_of_an_area<M>(area: &Area<M>, measure: &Measure) -> f32 {
 pub fn tall_of_an_area<M>(area: &Area<M>, width: f32, measure: &Measure) -> f32 {
     let within = (width - 2.0 * measure.of(area.around.0)).max(1.0);
 
-    (tall(&area.inner, within, measure) + 2.0 * measure.of(area.around.1))
-        .max(measure.of(area.least))
+    let inner = tall(&area.inner, within, measure);
+    let least = measure.of(area.least);
+
+    let fits_a_button = area.ground == Ground::Button && inner <= least;
+
+    if fits_a_button {
+        least
+    } else {
+        (inner + 2.0 * measure.of(area.around.1)).max(least)
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{ends_with_a_button, ends_with_a_button_on_a_ground};
+    use vde_widgets::Measure;
+
+    use super::{beside_a_last_button, ends_with_a_button, tall_of_an_area};
     use crate::element::{Area, Element, Ground};
 
     #[test]
@@ -282,24 +366,41 @@ mod tests {
     }
 
     #[test]
-    fn a_button_at_the_end_of_a_card_lies_as_far_from_its_side_as_from_its_top() {
+    fn a_last_button_is_as_far_from_the_side_as_it_is_from_the_top_of_what_holds_it() {
+        let measure = Measure::like(1.0, 8.0, 17.0);
+        let told = || Element::text("Window");
         let button = || Element::button("Show", 0);
-        let card = |inner| Area {
-            ground: Ground::Card,
-            ..Area::of("card", inner)
+        let beside = |element| beside_a_last_button(&element, (300.0, 40.0), &measure);
+
+        assert_eq!(beside(button()), Some(0.0));
+        assert_eq!(beside(Element::row(vec![told(), button()])), Some(6.0));
+        assert_eq!(beside(Element::column(vec![told(), button()])), Some(0.0));
+        assert_eq!(beside(Element::row(vec![button(), told()])), None);
+    }
+
+    #[test]
+    fn a_button_of_an_area_is_as_tall_as_any_other_button_in_every_font() {
+        let drawn = Area {
+            ground: Ground::Button,
+            around: (12.0, 4.0),
+            least: 28.0,
+            ..Area::of("remove", Element::<u8>::text("Delete"))
+        };
+        let lines = Area {
+            ground: Ground::Button,
+            around: (12.0, 4.0),
+            least: 28.0,
+            ..Area::of(
+                "two lines",
+                Element::column(vec![Element::<u8>::text("Delete"), Element::text("All")]),
+            )
         };
 
-        assert!(ends_with_a_button_on_a_ground(&card(Element::row(vec![
-            Element::text("Window"),
-            button(),
-        ]))));
-        assert!(!ends_with_a_button_on_a_ground(&card(Element::row(vec![
-            button(),
-            Element::text("Window"),
-        ]))));
-        assert!(!ends_with_a_button_on_a_ground(&Area {
-            ground: Ground::Clear,
-            ..card(button())
-        }));
+        for height in [17.0, 19.0, 21.0, 22.0] {
+            let measure = Measure::like(1.0, 8.0, height);
+
+            assert_eq!(tall_of_an_area(&drawn, 200.0, &measure), 28.0);
+            assert!(tall_of_an_area(&lines, 200.0, &measure) >= 2.0 * height + 8.0);
+        }
     }
 }

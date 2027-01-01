@@ -15,6 +15,7 @@ mod scale;
 mod scaled;
 mod secret;
 mod seen;
+mod sought;
 
 pub use crate::{
     address::{address_of, path_of, without_percents},
@@ -33,4 +34,5 @@ pub use crate::{
     scaled::{centred, covering, fitting, scaled, tiled},
     secret::Secret,
     seen::{Seen, Turn, Turned},
+    sought::{is_found_in, is_found_without_signs},
 };

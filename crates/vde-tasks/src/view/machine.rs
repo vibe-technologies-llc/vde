@@ -89,8 +89,7 @@ fn spans(app: &Tasks) -> View {
         })
         .into();
 
-    fixed(
-        "spans",
+    Element::at_most(
         app.grown_by_the_text(180.0),
         Element::Segmented(choices, Span::ALL.iter().position(|span| *span == app.span)),
     )

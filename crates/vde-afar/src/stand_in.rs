@@ -1,11 +1,13 @@
 use std::{
     env, fs,
-    io::Write,
+    io::{Read, Write},
+    net::{Ipv4Addr, Shutdown, TcpListener, TcpStream},
     os::unix::net::UnixStream,
     path::{Path, PathBuf},
-    process::{self, Child, Command, Stdio},
-    sync::Arc,
+    process::{self, Child, ChildStdin, ChildStdout, Command, Stdio},
+    sync::{Arc, mpsc},
     thread,
+    time::{Duration, Instant},
 };
 
 use parking_lot::Mutex;
@@ -61,6 +63,50 @@ impl Drop for Folder {
 
 impl Server {
     pub fn started() -> (Self, Sftp) {
+        let (server, from, into) = Self::begun();
+        let hung_up = server.hangs_up();
+
+        (server, Sftp::over(from, into, hung_up).unwrap())
+    }
+
+    pub fn far_away(each_way: Duration) -> (Self, Sftp) {
+        let (server, from, into) = Self::begun();
+        let hung_up = server.hangs_up();
+
+        let door = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let ours = TcpStream::connect(door.local_addr().unwrap()).unwrap();
+        let (theirs, _) = door.accept().unwrap();
+
+        for line in [&ours, &theirs] {
+            line.set_nodelay(true).unwrap();
+        }
+
+        let closes = ours.try_clone().unwrap();
+
+        carries(theirs.try_clone().unwrap(), into, each_way);
+        carries(from, theirs, each_way);
+
+        let sftp = Sftp::over(ours.try_clone().unwrap(), ours, move || {
+            let _ = closes.shutdown(Shutdown::Both);
+
+            hung_up();
+        });
+
+        (server, sftp.unwrap())
+    }
+
+    fn hangs_up(&self) -> impl FnOnce() + Send + 'static {
+        let child = Arc::clone(&self.child);
+
+        move || {
+            let mut child = child.lock();
+
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+
+    fn begun() -> (Self, ChildStdout, ChildStdin) {
         let program = [
             "/usr/lib/ssh/sftp-server",
             "/usr/lib/openssh/sftp-server",
@@ -78,17 +124,8 @@ impl Server {
 
         let (into, from) = (child.stdin.take().unwrap(), child.stdout.take().unwrap());
         let child = Arc::new(Mutex::new(child));
-        let hung_up = Arc::clone(&child);
 
-        let sftp = Sftp::over(from, into, move || {
-            let mut child = hung_up.lock();
-
-            let _ = child.kill();
-            let _ = child.wait();
-        })
-        .unwrap();
-
-        (Self { child }, sftp)
+        (Self { child }, from, into)
     }
 
     pub fn dies(&self) {
@@ -169,6 +206,37 @@ impl Says {
     }
 }
 
+fn carries(
+    mut from: impl Read + Send + 'static,
+    mut into: impl Write + Send + 'static,
+    takes: Duration,
+) {
+    const MOST_ON_THE_WAY: usize = 1 << 10;
+
+    let (sends, arrives) = mpsc::sync_channel::<(Instant, Vec<u8>)>(MOST_ON_THE_WAY);
+
+    thread::spawn(move || {
+        let mut held = vec![0; 1 << 16];
+
+        while let Ok(length @ 1..) = from.read(&mut held) {
+            let due = Instant::now() + takes;
+
+            if sends.send((due, held[..length].to_vec())).is_err() {
+                return;
+            }
+        }
+    });
+    thread::spawn(move || {
+        for (due, bytes) in arrives {
+            thread::sleep(due.saturating_duration_since(Instant::now()));
+
+            if into.write_all(&bytes).and_then(|()| into.flush()).is_err() {
+                return;
+            }
+        }
+    });
+}
+
 pub fn made_up(mut answers: impl FnMut(&Asked) -> Says + Send + 'static) -> Sftp {
     let (ours, mut theirs) = UnixStream::pair().unwrap();
 
@@ -190,7 +258,7 @@ pub fn made_up(mut answers: impl FnMut(&Asked) -> Says + Send + 'static) -> Sftp
     let closes = ours.try_clone().unwrap();
 
     Sftp::over(ours.try_clone().unwrap(), ours, move || {
-        let _ = closes.shutdown(std::net::Shutdown::Both);
+        let _ = closes.shutdown(Shutdown::Both);
     })
     .unwrap()
 }

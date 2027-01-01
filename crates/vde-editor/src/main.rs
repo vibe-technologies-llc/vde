@@ -1,4 +1,5 @@
 mod app;
+mod asked;
 mod disk;
 mod error;
 mod keeper;
@@ -15,16 +16,14 @@ mod words;
 
 use std::{
     env,
-    ffi::OsString,
     io::{self, IsTerminal},
-    path::PathBuf,
     process::ExitCode,
     sync::Arc,
 };
 
 use vde_toolkit::{Alone, Arrival, Started};
 
-use crate::{app::Editor, error::Result, kept::Safekeeping};
+use crate::{app::Editor, asked::Asked, error::Result, kept::Safekeeping};
 
 fn main() -> ExitCode {
     if let Some(made) = vde_picture::makes_pictures(&vde_toolkit::render::Pages) {
@@ -36,8 +35,7 @@ fn main() -> ExitCode {
 }
 
 fn done() -> Result<()> {
-    let paths: Vec<PathBuf> = env::args_os().skip(1).map(path_said).collect();
-    let said = vde_toolkit::paths_as_said(&paths);
+    let said = Asked::by(env::args_os().skip(1)).said();
     let alone = if io::stdin().is_terminal() {
         None
     } else {
@@ -59,21 +57,10 @@ fn opened(alone: Option<Alone>, said: String) -> Result<()> {
     let safekeeping = Arc::new(Safekeeping::default());
 
     vde_toolkit::run_in_a_house(alone, said, move |arrival| match arrival {
-        Arrival::Asked(said) => {
-            Editor::kept_with(vde_toolkit::paths_heard(&said), Arc::clone(&safekeeping))
-        }
+        Arrival::Asked(said) => Editor::asked_for(Asked::heard(&said), Arc::clone(&safekeeping)),
 
         Arrival::Moved(parcel) => Editor::welcoming(parcel, Arc::clone(&safekeeping)),
     })?;
 
     Ok(())
-}
-
-fn path_said(said: OsString) -> PathBuf {
-    let path = said
-        .to_str()
-        .and_then(vde_core::path_of)
-        .unwrap_or_else(|| PathBuf::from(&said));
-
-    std::path::absolute(&path).unwrap_or(path)
 }

@@ -51,6 +51,7 @@ pub enum Stage {
     #[default]
     Reaching,
     Unreachable,
+    NotVerified,
     Locked {
         has_a_former_password: bool,
     },
@@ -962,13 +963,16 @@ impl Keyring {
 
             Answer::NoChooser { why } => desk.say(words::no_file_chooser(why)),
 
-            Answer::Lost => {
-                self.forgets_the_contents(desk);
-                self.password.clear();
-                self.unlocking = Unlocking::Awaited;
-                self.stage = Stage::Unreachable;
-            }
+            Answer::Lost => self.loses_the_keeper(Stage::Unreachable, desk),
+            Answer::NotVerified => self.loses_the_keeper(Stage::NotVerified, desk),
         }
+    }
+
+    fn loses_the_keeper(&mut self, stage: Stage, desk: &mut Desk<Message>) {
+        self.forgets_the_contents(desk);
+        self.password.clear();
+        self.unlocking = Unlocking::Awaited;
+        self.stage = stage;
     }
 
     fn brought_back(&mut self, brought: Result<usize, NotBroughtBack>, desk: &mut Desk<Message>) {

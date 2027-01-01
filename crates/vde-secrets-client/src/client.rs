@@ -82,10 +82,7 @@ impl Client {
     pub fn found(&self, wanted: &Attributes) -> Result<Vec<Item>> {
         block_on(async {
             let root = OwnedObjectPath::try_from(ROOT).map_err(|_| Error::Garbled)?;
-            let answer = self
-                .asked(&root, SERVICE, "SearchItems", &(wanted,))
-                .await?;
-            let (mut open, locked): (Vec<OwnedObjectPath>, Vec<OwnedObjectPath>) = read(&answer)?;
+            let (mut open, locked) = self.sought(&root, wanted).await?;
 
             if !locked.is_empty() {
                 let answer = self.asked(&root, SERVICE, "Unlock", &(&locked,)).await?;
@@ -97,6 +94,25 @@ impl Client {
 
             Ok(open.into_iter().map(Item).collect())
         })
+    }
+
+    pub fn found_open(&self, wanted: &Attributes) -> Result<Vec<Item>> {
+        block_on(async {
+            let root = OwnedObjectPath::try_from(ROOT).map_err(|_| Error::Garbled)?;
+            let (open, _) = self.sought(&root, wanted).await?;
+
+            Ok(open.into_iter().map(Item).collect())
+        })
+    }
+
+    async fn sought(
+        &self,
+        root: &OwnedObjectPath,
+        wanted: &Attributes,
+    ) -> Result<(Vec<OwnedObjectPath>, Vec<OwnedObjectPath>)> {
+        let answer = self.asked(root, SERVICE, "SearchItems", &(wanted,)).await?;
+
+        read(&answer)
     }
 
     pub fn attributes_of(&self, item: &Item) -> Result<Attributes> {

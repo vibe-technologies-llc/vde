@@ -33,7 +33,7 @@ use vde_config::{
     profiles_folder,
 };
 use vde_connections::{bluetooth, network, sound};
-use vde_core::{Chord, Key, Modifiers, Picture, Size};
+use vde_core::{Chord, Key, Modifiers, Picture, Size, is_found_in};
 use vde_dates::Place;
 use vde_input::PluggedIn;
 use vde_programs::{Dress, SoundTheme, own_icons};
@@ -742,7 +742,7 @@ impl SettingsApp {
     fn is_found_on(&self, page: Page, sought: &[String]) -> bool {
         let named = format!("{} {} {}", page.name(), page.about(), page.id()).to_lowercase();
 
-        sought.iter().all(|word| named.contains(word))
+        sought.iter().all(|word| is_found_in(&named, word))
             || self.first_found_on(page, sought).is_some()
     }
 

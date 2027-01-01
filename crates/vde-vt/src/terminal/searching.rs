@@ -527,7 +527,40 @@ impl Terminal {
         !at_end
     }
 
-    pub fn take_matches(&mut self, mut searching: Searching) -> usize {
+    pub fn take_matches(&mut self, searching: Searching) -> usize {
+        if !self.keep_matches(searching) {
+            return 0;
+        }
+
+        if self.marker.as_ref().is_some_and(|marker| marker.seeks) {
+            self.show_the_match_under_the_marker();
+        } else {
+            self.match_shown = self.matches.len().saturating_sub(1);
+            self.show_the_match();
+        }
+
+        self.matches.len()
+    }
+
+    pub fn renew_matches(&mut self, searching: Searching) {
+        let shown = self.matches.get(self.match_shown).copied();
+
+        if self.keep_matches(searching) {
+            let last = self.matches.len().saturating_sub(1);
+
+            self.match_shown = shown.map_or(last, |shown| {
+                self.matches
+                    .partition_point(|found| found.from < shown.from)
+                    .min(last)
+            });
+        }
+    }
+
+    pub fn place_of_the_match(&self) -> Option<usize> {
+        (self.match_shown < self.matches.len()).then_some(self.match_shown + 1)
+    }
+
+    fn keep_matches(&mut self, mut searching: Searching) -> bool {
         searching.match_lines(|| true);
 
         if matches!(searching.matcher, Matcher::Empty | Matcher::Invalid)
@@ -535,7 +568,7 @@ impl Terminal {
         {
             self.matches.clear();
             self.match_shown = 0;
-            return 0;
+            return false;
         }
 
         let first = self.first_line_kept();
@@ -549,15 +582,7 @@ impl Terminal {
 
         searching.matches.drain(..over);
         self.matches = searching.matches;
-
-        if self.marker.as_ref().is_some_and(|marker| marker.seeks) {
-            self.show_the_match_under_the_marker();
-        } else {
-            self.match_shown = self.matches.len().saturating_sub(1);
-            self.show_the_match();
-        }
-
-        self.matches.len()
+        true
     }
 
     pub fn go_to_a_match(&mut self, is_forward: bool) -> bool {

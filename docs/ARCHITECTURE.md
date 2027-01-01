@@ -329,6 +329,11 @@ keys, which closes the card of Files: `Desk::is_taken_away` tells that from a pe
 SFTP tells of no change, so a window that comes to the front, with the keys and not hidden, reads the shown
 folder of another computer again, and while it stays there asks every ten seconds when the folder was changed, and no more
 (`glancing.rs`). What is added, taken away or renamed appears by that; a file that only grew shows it when the window is come back to.
+**A share over SMB tells of changes itself** (`noticed.rs` of `vde-shares`): the kernel passes none on, so while its folder is seen and
+the window in use Files listens over a line of its own, as the guest or with the password kept in the keyring, and never asks for one
+or has the keyring opened for it. A share that turned this line away is not tried again while Files runs, so that no account is
+locked by it. Beside the notices the folder is asked once a minute when it was changed, as some servers tell only of what came
+through them. Where there is no password, no notice or no SMB (NFS), it is asked every ten seconds like a folder over SSH.
 Of a picture that lies far away, on a share or through FUSE, the preview is the small one a camera wrote into the JPEG, read
 from its head, or from where the head says a larger one lies (MPF). It is taken only where it has the shape of the picture, which one
 left over from before a crop has not, and is large enough for the size shown. Black bars that fit it into another shape are cut
@@ -528,13 +533,15 @@ archive could bring along.
 **A search in `vde-files` goes below the folder** on a few threads of its own, at low priority (`finding.rs` of `vde-work`). It walks
 level by level, the folders that programs fill last, follows no link and enters no other filesystem than the one it began on,
 as `/proc/self/mountinfo` tells it, and stops at 5,000 results. Names are folded for case and accents (`sought.rs`), and files
-up to 8 MiB that are text are read where the person asks for it. What is found is an ordinary listing whose names are the way
+up to 8 MiB that are text are read where the person asks for it,
+and of a PDF document what its pages say, by a small reader of our own (`pdf.rs`) in the process that may open nothing; one that is
+locked or only holds scanned pictures says nothing. What is found is an ordinary listing whose names are the way
 from the folder, so that all that can be done with a file can be done with a result.
 
 **Many small files are copied eight at once** (`copiers.rs` of `vde-work`): threads of their own take them while one walks the
-tree, large files one at a time, and a folder is given its rights and times once all that goes into it is there. Where a drive at
-either end spins, says nothing of itself or lies on a share they go one after the other, so that no head is sent back and forth
-and no line is asked for more at once.
+tree, large files one at a time, and a folder is given its rights and times once all that goes into it is there. A share of the
+network and another computer over SSH take eight as well, since a small file there is mostly waiting for answers. Where a drive of
+this computer at either end spins or says nothing of itself they go one after the other, so that no head is sent back and forth.
 
 **A tab that is pulled off its window is dragged like anything else**, with a drag object of `xdg-toplevel-drag` beside it. Where
 the button is let go over nothing the compositor says that a drop was performed before it cancels, so that Esc is told apart from
@@ -1949,6 +1956,14 @@ up which are still there, their icons and their dates for the start screen and "
   the one that runs (`asked.rs`) is the folder and the command, each byte written in hexadecimal, so that any name of a file arrives.
 - **The colours are the desktop's** unless a scheme is chosen (`schemes.rs`): ground, text and cursor of the theme, and sixteen colours to match.
 - **Several lines are not pasted unasked** where the program would run each as it comes, nor is a text with letters that cannot be seen.
+- **A search runs on a thread of its own** (`searching.rs`), which takes the lock for one piece of the lines at a time and gives up once something else is
+  sought. What is written while the strip is open is searched at most every 200 ms, and the match shown stays the one it was (`renew_matches`).
+- **What can be opened is found by `vde-vt` and looked up elsewhere** (`things.rs`): whether a path is there is asked on another thread, and only a link that
+  leads somewhere is underlined. Nothing opens without Ctrl and a click, the menu or its letters. A scheme that is not one of the web, and `ssh`, are asked about.
+- **A file goes to the app that usually opens it** (`opening.rs`), and to an editor with its line, each told in its own way; `vde-editor` takes `+LINE:COLUMN`
+  before a file. What may run is never started: its folder is shown instead.
+- **The letters over links are cells** (`cells/labelled.rs`), so they stand where the text does. While they are shown, keys go to them and not to the program.
+- **Prompts are known by the marks of the shell** (`vde-pty/shells`). By them prompts are gone to, and the output of a command is selected and copied.
 
 ## Input
 
@@ -2392,26 +2407,37 @@ those in a sandbox. No keyring of another desktop is started or asked.
 - **It is written whole beside the old one**, brought to the disk and then put in its place. The file of the day before stays next to it. One that is
   damaged, or of a newer VDE, is never written over. Where it cannot be written, as on a full disk, it locks all the same and is written once it is open again.
 - **A new password means a new key of chance**, so who knew the former password and has an old file reads nothing that is kept afterwards. A file that
-  asks for a cheaper key than VDE makes is refused, as its password would be quick to guess.
+  asks for a cheaper key than VDE makes is refused, as its password would be quick to guess. Once the new file is written the one of the day before is
+  removed, as it would still open with the former password; the next write leaves a new one.
+- **The door of VDE's own programs is opened by `vde-session`**, before it starts anything, in the runtime directory and only where that is open to nobody else,
+  and is handed to `vde-secrets` as its standard input. Who speaks there first looks at who listens (`Line::here`, `who_keeps` of `vde-kin`): it has to be the
+  `vde-session` above them, or what that one started. Anybody else hears nothing, no key and no question, and the lock writes it down while the windows say that the keyring could not be verified.
+  The same is said where it cannot be told who listens. So a program that takes the socket over keeps the keyring shut, and gets no key.
 - **The password of the login opens it.** `vde-dm` holds that password for two minutes at most and hands over not it but the key made of it, once,
   to a process that the session itself began. `vde-lock` does the same after a right password, and the screen locks the keyring too unless the
   settings say otherwise. Under another login screen the first program that needs it has `vde-consent` ask. Once the password was changed the
   former one is asked for a single time.
 - **A program reads what it kept itself.** Another one is locked out of it, as the interface has it, until the person was asked: once, always or
   not. A program can be allowed all or nothing for good, and who read what is kept.
+- **The question says whether an entry is read, changed or deleted**, and leave for one is none for the others. Only reading is allowed for good. Who may read an entry and
+  saves the very same again changes nothing and is not asked about. `SetSecret` and the attributes have no question of their own in the interface, so they wait for it, as a new name of a keyring does.
+- **A no lasts until the program ends**, however often it connects and even where the keyring locks meanwhile. The program is told by its process and when that began, and where that is not
+  known by its connection. "Once" lasts for the connection, or until the keyring locks. "Not now" to opening the keyring is no no, and is asked again.
 - **A program that cannot be told is nobody** (`?`, such as `python -c`, or one that closed itself to inspection). It is asked about each time it comes,
   even for what one like it kept, and nothing is offered to it or kept for it for good. Only the connection that kept an entry reads it back unasked.
+  So is one in mounts of its own that is no Flatpak, as there any file can have any name, and one that says it is a Flatpak where Flatpak itself keeps nothing of it under that number in the runtime directory.
+- **Who is behind a connection** is looked up by the process the bus names, held by the descriptor of it the bus gives where it does, so that a number that was used again names nobody.
 - **Programs built on Chromium are told of the keyring** when VDE begins them, as they take one only on desktops they know by name and otherwise keep
   passwords under a key everybody has. They are known by the files that lie beside them (`chromium.rs` in `vde-programs`), and what the person set instead stays.
 - **This holds back the curious and not the wicked.** A program is known by the file the kernel says it runs from, or by its sandbox. Outside a sandbox,
   one that runs as the person can start another's program and borrow its name. Only a sandbox is a wall.
-- **Names of entries are not called out.** A change is told to the programs that may read the entry, and the others hear no more than its number. A
-  program that was refused finds nothing, sees no entry listed and reads no name or attribute. A question that came to nothing ends with an empty result
+- **Names of entries are not called out.** A change is told to the programs that may read the entry, and the others hear no more than its number. Who was not asked about yet
+  finds an entry by attributes it knows, but reads no name or attribute of it; they are told once it is allowed. A program that was refused finds nothing and sees no entry listed. A question that came to nothing ends with an empty result
   of the kind that was waited for, as `libsecret` waits for ever on any other.
 - **No program fills the keyring**: an entry takes at most 1 MiB, all of them 10,000 and 16 MiB, one program makes at most 20 of the 200 keyrings, and of
   the sessions and questions of one program the oldest go once there are too many.
 - **A keyring is renamed or removed once the person said so**, by one question that says what would become of it. Who made it does as they like with it,
-  and removes it unasked where they may read all that is in it. `libsecret` waits some 25 s for a new name; what is said later still counts.
+  and removes it unasked where they may delete all that is in it. `libsecret` waits some 25 s for a new name; what is said later still counts.
   Which keyring is the usual one is asked about even where a program made that keyring. A question that its program took back is no answer of the person.
 - **Files connects to the keyring as it starts and stays on that line**, as it closes itself to inspection once a password field is shown and could not be told after that.
 - **`vde-kin` tells the programs of VDE from all others** by who started them, for the compositor, the keyring,
@@ -2714,6 +2740,12 @@ compositor may hold as many files open as the machine lets it, and one program 4
 windows, 65536 steps of regions, 1024 icons with 128 MiB of pictures and 64 doors for sandboxes, Xwayland eight times that. Surfaces share the steps of a
 region until it is changed, and then each copy counts. Who goes beyond, or lets a thousand pictures of one surface wait, is cut off alone. What is told to a program that is busy is kept for it, up to 1 MiB, so that a
 mouse that moves over a program which hangs for a moment does not end it, and one that is known not to answer is told no more of the mouse.
+
+**No program holds the others up by never pausing** (`Wayland::hear`). Programs are heard in rounds, 4 KiB of each in a round, for a millisecond of a turn or one round; what
+is left waits for the next turn. Input and what the screens have shown are heard before them, so a program that floods the compositor makes the pointer, a
+key and a frame late by that share and not by as long as it likes. The published `wayland-backend` hears one program out before the next and offers no
+way to stop it, so `vendor/wayland-backend` is version 0.3.17 with that changed in `common_poll.rs` and `client.rs`, without the parts that bind
+`libwayland`. Nothing else in it is ours, and its comments stay.
 
 **Only the portal is believed when it speaks for a program.** `vde-portal` and `vde-secrets` answer `xdg-desktop-portal`, which asked the person or knows
 the sandbox. Anybody on the bus can call them as well and claim that a picture was allowed, that a screen was shared before, or to be another Flatpak. So

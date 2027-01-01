@@ -9,7 +9,7 @@ const ROOT_FILES: [&str; 4] = [
     "rust-formatter.toml",
     "rust-toolchain.toml",
 ];
-const NOT_SOURCE: [&str; 3] = ["target", ".git", "worktrees"];
+const NOT_SOURCE: [&str; 4] = ["target", ".git", "worktrees", "vendor"];
 
 fn scratch_folder(name: &str) -> PathBuf {
     let folder = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
