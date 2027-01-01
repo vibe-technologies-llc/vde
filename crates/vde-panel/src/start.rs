@@ -429,14 +429,6 @@ impl Start {
             left.push(Element::close(done));
         }
 
-        if left.is_empty() {
-            left.push(Element::around(
-                ASIDE,
-                8.0,
-                Element::toned(words::nothing_called_that(), Tone::Faint),
-            ));
-        }
-
         let mut right = Vec::new();
 
         for (name, all) in [(common::files(), files), (common::settings(), pages)] {
@@ -444,6 +436,18 @@ impl Start {
                 right.push(named(name));
                 right.push(Element::close(all));
             }
+        }
+
+        if left.is_empty() {
+            left.append(&mut right);
+        }
+
+        if left.is_empty() {
+            left.push(Element::around(
+                ASIDE,
+                8.0,
+                Element::toned(words::nothing_called_that(), Tone::Faint),
+            ));
         }
 
         let typed = self.search.typed();
@@ -1078,6 +1082,28 @@ mod tests {
 
         assert!(left.contains("Filelight") && !left.contains("field notes.md"));
         assert!(right.contains("field notes.md") && !right.contains("Filelight"));
+    }
+
+    #[test]
+    fn what_is_found_without_a_program_stands_where_the_programs_would_and_nothing_says_no_results()
+    {
+        let mut start = start_with(&[("Notes", "", Group::Tools)]);
+
+        typed(&mut start, "bluetooth");
+
+        let (found, beside) = start.found(&Settings::default());
+        let found = format!("{found:?}");
+
+        assert!(found.contains("Bluetooth"));
+        assert!(!found.contains(crate::words::nothing_called_that()));
+        assert!(beside.is_none());
+
+        typed(&mut start, "zzzz");
+
+        let (found, beside) = start.found(&Settings::default());
+
+        assert!(format!("{found:?}").contains(crate::words::nothing_called_that()));
+        assert!(beside.is_none());
     }
 
     #[test]
