@@ -27,7 +27,7 @@ const STEPS: [Step; 16] = [
     Step::PromptBefore,
     Step::PromptAfter,
 ];
-const SAID: [&str; 60] = [
+const SAID: [&str; 63] = [
     "\x1b]133;A\x07",
     "\x1b]133;C\x07",
     " src/a.rs:3:4) 'b c' https://d.e ",
@@ -52,6 +52,9 @@ const SAID: [&str; 60] = [
     "\x1b[?2026h",
     "\x1b[?2026l",
     "\x1b[?2027h",
+    "\x1b[?2027l",
+    "❤\u{fe0f}",
+    "⌚\u{fe0e}",
     "\x1b[4h",
     "\x1b[?7l",
     "\x1b[99999;99999H",
@@ -247,7 +250,7 @@ fn many_lines_at_once_leave_what_the_same_lines_leave_byte_by_byte() {
         "\x1b[4h",
         "\x1b[1;32m",
         "\x1b[1\"q",
-        "\x1b[?2027h",
+        "\x1b[?2027l",
         "\x1b[4G\x1bH\x1b[9G\x1bH\r",
         "\x1b[?5W\x1b[3g",
     ];

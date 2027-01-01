@@ -63,7 +63,7 @@ impl Default for Modes {
             alternate_scroll: true,
             paste_bracketed: false,
             synchronized: false,
-            by_grapheme: false,
+            by_grapheme: true,
             appearance_told: false,
             resize_told: false,
             mouse: MouseTracking::Off,

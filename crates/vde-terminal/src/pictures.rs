@@ -25,7 +25,7 @@ printf '\033[1;34mboats\033[0m  \033[32mferry.sh\033[0m  timetable.txt\r\n'
 printf 'plain \033[1mbold\033[0m \033[3mitalic\033[0m \033[2mdim\033[0m \033[7minverse\033[0m '
 printf '\033[4monce\033[0m \033[4:2mtwice\033[0m \033[4:3mwavy\033[0m \033[9mstruck\033[0m\r\n'
 for n in 0 1 2 3 4 5 6 7; do printf "\033[4${n}m  \033[10${n}m  \033[0m"; done; printf '\r\n'
-printf '╭────────┬───────╮\r\n│ 湖の北岸│ 👋🏽 🇵🇱 │\r\n╰────────┴───────╯\r\n'
+printf '╭─────────┬───────╮\r\n│ 湖の北岸│ 👋🏽 🇵🇱 │\r\n╰─────────┴───────╯\r\n'
 printf '▁▂▃▄▅▆▇█ ░▒▓ ⠋⠙⠹ \r\n'
 printf 'docs at https://vde.org/terminal and /etc/hostname\r\n'
 printf '\033]133;A\007\033[32m❯\033[0m \033]133;B\007cargo build --release\r\n\033]133;C\007'; seq 1 30

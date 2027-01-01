@@ -237,15 +237,16 @@ impl KeptCells {
                     self.letters.clear();
                 }
 
-                let mut text = [0; 4];
-
                 let set: Rc<[Placed]> = if count == 1 && is_drawn(*plain) {
                     Rc::new([Placed {
                         mark: Mark::Drawn(Drawn::Sign(*plain), self.cut.room),
                         at: Point::default(),
                     }])
                 } else {
-                    self.set(plain.encode_utf8(&mut text), manner, letter, fonts)
+                    let form = (count == 1 && may_be_an_emoji(*plain)).then_some('\u{fe0e}');
+                    let text: String = [Some(*plain), form].into_iter().flatten().collect();
+
+                    self.set(&text, manner, letter, fonts)
                 };
 
                 self.letters.insert(asked, Rc::clone(&set));
@@ -621,4 +622,8 @@ const fn is_a_symbol(letter: char) -> bool {
         letter,
         '\u{e000}'..='\u{f8ff}' | '\u{f0000}'..='\u{10fffd}' | '\u{2190}'..='\u{2bff}'
     )
+}
+
+const fn may_be_an_emoji(letter: char) -> bool {
+    matches!(letter, '\u{2190}'..='\u{2bff}' | '\u{1f000}'..='\u{1faff}')
 }

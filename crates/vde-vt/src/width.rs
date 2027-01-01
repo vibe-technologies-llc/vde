@@ -39,9 +39,19 @@ pub fn width_of(letter: char) -> Option<usize> {
 }
 
 pub fn is_apart(letter: char) -> bool {
-    KINDS
-        .get(letter as usize)
-        .is_some_and(|kind| kind & APART != 0)
+    match KINDS.get(letter as usize) {
+        Some(kind) => kind & APART != 0,
+
+        None => matches!(
+            letter,
+            '\u{1f000}'..='\u{1f1e5}'
+                | '\u{1f200}'..='\u{1f3fa}'
+                | '\u{1f400}'..='\u{1faff}'
+                | '\u{1fb00}'..='\u{1fbff}'
+                | '\u{20000}'..='\u{3fffd}'
+                | '\u{f0000}'..='\u{10fffd}'
+        ),
+    }
 }
 
 fn kind_of(letter: char) -> u8 {
@@ -50,14 +60,36 @@ fn kind_of(letter: char) -> u8 {
     let is_apart = matches!(
         letter,
         ' '..='~'
-            | '\u{c0}'..='\u{2ff}'
+            | '\u{a1}'..='\u{ac}'
+            | '\u{ae}'..='\u{2ff}'
             | '\u{391}'..='\u{3a1}'
             | '\u{3a3}'..='\u{482}'
-            | '\u{2190}'..='\u{2193}'
-            | '\u{2500}'..='\u{259f}'
-            | '\u{3041}'..='\u{3096}'
-            | '\u{30a1}'..='\u{30fa}'
-            | '\u{4e00}'..='\u{9fff}'
+            | '\u{48a}'..='\u{52f}'
+            | '\u{531}'..='\u{556}'
+            | '\u{561}'..='\u{587}'
+            | '\u{5d0}'..='\u{5ea}'
+            | '\u{620}'..='\u{64a}'
+            | '\u{671}'..='\u{6d3}'
+            | '\u{e01}'..='\u{e30}'
+            | '\u{e40}'..='\u{e46}'
+            | '\u{10d0}'..='\u{10ff}'
+            | '\u{1e00}'..='\u{1eff}'
+            | '\u{2010}'..='\u{2027}'
+            | '\u{2030}'..='\u{205e}'
+            | '\u{20a0}'..='\u{20c0}'
+            | '\u{2100}'..='\u{2bff}'
+            | '\u{2e80}'..='\u{2ffb}'
+            | '\u{3000}'..='\u{3029}'
+            | '\u{3030}'..='\u{3096}'
+            | '\u{309b}'..='\u{30ff}'
+            | '\u{3105}'..='\u{312f}'
+            | '\u{3131}'..='\u{3163}'
+            | '\u{3165}'..='\u{318e}'
+            | '\u{3190}'..='\u{a48c}'
+            | '\u{ac00}'..='\u{d7a3}'
+            | '\u{e000}'..='\u{faff}'
+            | '\u{fe30}'..='\u{fe6f}'
+            | '\u{ff01}'..='\u{ff9d}'
     );
 
     width | if is_apart { APART } else { 0 }
@@ -91,5 +123,20 @@ mod tests {
 
         assert_eq!(text.graphemes(true).count(), apart.len());
         assert_eq!(twice.graphemes(true).count(), 2 * apart.len());
+    }
+
+    #[test]
+    fn a_letter_that_stands_apart_joins_none_of_any_other_script() {
+        const OTHERS: [char; 8] = ['a', 'é', 'ب', 'ก', '가', '각', '漢', '👩'];
+
+        for letter in ('\0'..=char::MAX).filter(|letter| is_apart(*letter)) {
+            assert!(width_of(letter) > Some(0), "{letter:?}");
+
+            for other in OTHERS {
+                let text = String::from_iter([other, letter, other]);
+
+                assert_eq!(text.graphemes(true).count(), 3, "{text:?}");
+            }
+        }
     }
 }

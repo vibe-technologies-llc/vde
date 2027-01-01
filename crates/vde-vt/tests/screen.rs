@@ -72,15 +72,15 @@ fn a_flag_is_one_wide_letter_and_two_flags_are_two() {
 }
 
 #[test]
-fn clusters_are_one_letter_where_a_program_asks_for_it() {
+fn clusters_are_one_letter_until_a_program_asks_for_letters_alone() {
     let family = "👩\u{200d}🚀";
-    let by_letter = fed(12, 1, &format!("{family}x"));
-    let by_cluster = fed(12, 1, &format!("\x1b[?2027h{family}x"));
+    let by_letter = fed(12, 1, &format!("\x1b[?2027l{family}x"));
+    let by_cluster = fed(12, 1, &format!("{family}x"));
 
     assert_eq!(at(&by_letter), (0, 5));
     assert_eq!(at(&by_cluster), (0, 3));
     assert_eq!(rows(&by_cluster), [format!("{family}x")]);
-    assert_eq!(at(&fed(12, 1, "\x1b[?2027h❤\u{fe0f}x")), (0, 3));
+    assert_eq!(at(&fed(12, 1, "❤\u{fe0f}x")), (0, 3));
 }
 
 #[test]
@@ -88,7 +88,7 @@ fn a_sign_widened_by_what_joins_it_keeps_its_own_colours_and_link() {
     let terminal = fed(
         8,
         1,
-        "\x1b[?2027h\x1b[1;31;44;58:2::1:2:3m\x1b]8;;https://a.org\x07❤\x1b[0;32;43;58:2::9:8:7m\x1b]8;;https://b.org\x07\u{fe0f}",
+        "\x1b[1;31;44;58:2::1:2:3m\x1b]8;;https://a.org\x07❤\x1b[0;32;43;58:2::9:8:7m\x1b]8;;https://b.org\x07\u{fe0f}",
     );
 
     let row = terminal.grid().whole_row(0);

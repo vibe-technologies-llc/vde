@@ -346,6 +346,30 @@ fn a_wide_letter_and_a_picture_of_one_keep_to_their_two_cells() {
 
 #[test]
 #[ignore = "needs a Vulkan driver"]
+fn a_sign_in_one_cell_is_drawn_as_text_and_in_two_as_an_emoji() {
+    let mut board = Board::of(5, 1);
+    let wide = CellLetter {
+        columns: 3..5,
+        text: CellText::Joined(Box::from("❤\u{fe0f}")),
+        ..letter(3, ' ')
+    };
+    let row = CellRow {
+        letters: vec![letter(0, '❤'), wide],
+        ..CellRow::default()
+    };
+
+    let seen = board.drawn(cells_of(vec![Arc::new(row)], 5));
+    let has_colours = |column: usize| {
+        (seen.cell(column, 0).iter()).any(|[red, _, blue]| red.abs_diff(*blue) > 60)
+    };
+
+    assert!(seen.ink_in(0, 0) > 0);
+    assert!(!has_colours(0));
+    assert!(has_colours(3));
+}
+
+#[test]
+#[ignore = "needs a Vulkan driver"]
 fn a_picture_lies_below_or_above_the_letters_and_shows_the_part_asked_for() {
     let mut board = Board::of(2, 1);
     let size = Size {

@@ -3,13 +3,14 @@ use unicode_width::UnicodeWidthStr;
 
 use super::Terminal;
 use crate::{
-    Cell, Colour, Pen, Position, Span,
+    Cell, Pen, Position, Span,
     charset::Charset,
     screen::Margins,
     width::{is_apart, is_half_a_flag, width_of},
 };
 
 const MOST_JOINED: usize = 64;
+const SHOWN_AS_TEXT: char = '\u{fe0e}';
 const SHOWN_AS_AN_EMOJI: char = '\u{fe0f}';
 
 impl Terminal {
@@ -31,20 +32,17 @@ impl Terminal {
             self.writes_letters_as_they_are() && !self.screen().cursor.pen.writes_more();
 
         let mut rest = run;
-        let mut follows_one_apart = false;
 
         while let Some(letter) = rest.chars().next() {
             let taken = if !is_simple {
                 0
             } else if !self.modes.by_grapheme {
                 self.write_run(rest, |letter| !is_half_a_flag(letter))
-            } else if follows_one_apart {
+            } else if is_apart(letter) && self.follows_one_apart() {
                 self.write_run(rest, is_apart)
             } else {
                 0
             };
-
-            follows_one_apart = taken > 0 || is_apart(letter);
 
             if taken > 0 {
                 rest = &rest[taken..];
@@ -183,6 +181,14 @@ impl Terminal {
         screen.cursor.wraps_next = after > right && wraps;
     }
 
+    fn follows_one_apart(&self) -> bool {
+        self.last_written().is_none_or(|at| {
+            let cell = self.screen().grid.row(at.row)[usize::from(at.column)];
+
+            !cell.has_more && is_apart(cell.letter)
+        })
+    }
+
     fn joined_to_the_last(&mut self, letter: char, width: usize) -> bool {
         let by_grapheme = self.modes.by_grapheme;
         let is_flag = is_half_a_flag(letter);
@@ -228,45 +234,86 @@ impl Terminal {
             return false;
         }
 
-        let is_wider = cell.span == Span::One && cluster.width() > 1;
+        let is_wide = cluster.width() > 1;
+        let widens =
+            cell.span == Span::One && is_wide && (width > 0 || letter == SHOWN_AS_AN_EMOJI);
+        let narrows = cell.span == Span::Two && !is_wide && letter == SHOWN_AS_TEXT;
 
         screen
             .grid
             .row_mut(at.row)
             .join(at.column, letter, MOST_JOINED);
 
-        if is_wider && (width > 0 || letter == SHOWN_AS_AN_EMOJI) {
+        if widens {
             self.widen(at);
+        } else if narrows {
+            self.write_again(at, false);
         }
 
         true
     }
 
     fn widen(&mut self, at: Position) {
+        if at.column < self.right_edge() {
+            self.write_again(at, true);
+        } else if self.modes.wraps && at.column > self.left_edge() {
+            self.take_to_the_next_row(at);
+        }
+    }
+
+    fn take_to_the_next_row(&mut self, at: Position) {
+        let row = self.screen_mut().grid.row_mut(at.row);
+        let cell = row.cells()[usize::from(at.column)];
+        let more = row.more(at.column).cloned().unwrap_or_default();
+
+        self.leave_the_last_cell();
+        self.wrap();
+
+        let to = self.screen().cursor.at;
+        let inserts = self.modes.inserts;
+        let end = self.right_edge() + 1;
+        let row = self.screen_mut().grid.row_mut(to.row);
+
+        if inserts {
+            row.insert(to.column, 1, end, Cell::default());
+        }
+
+        row.write(to.column, cell.letter, false, &Pen::of(&cell, Some(&more)));
+        row.keep_more(to.column, more);
+        self.write_again(to, true);
+    }
+
+    fn write_again(&mut self, at: Position, is_wide: bool) {
         let right = self.right_edge();
         let wraps = self.modes.wraps;
+        let inserts = self.modes.inserts;
         let screen = self.screen_mut();
-
-        if at.column >= right {
-            return;
-        }
 
         let row = screen.grid.row_mut(at.row);
         let cell = row.cells()[usize::from(at.column)];
         let more = row.more(at.column).cloned();
-        let pen = Pen {
-            style: cell.style(),
-            underline: more.as_ref().map_or(Colour::DEFAULT, |more| more.underline),
-            link: more.as_ref().and_then(|more| more.link.clone()),
-        };
+        let beside = at.column + 1;
 
-        row.write(at.column, cell.letter, true, &pen);
+        if inserts && is_wide {
+            row.insert(beside, 1, right + 1, Cell::default());
+        }
+
+        row.write(
+            at.column,
+            cell.letter,
+            is_wide,
+            &Pen::of(&cell, more.as_ref()),
+        );
+
+        if inserts && !is_wide {
+            row.delete(beside, 1, right + 1, Cell::default());
+        }
 
         if let Some(more) = more {
             row.keep_more(at.column, more);
         }
 
-        let after = at.column + 2;
+        let after = beside + u16::from(is_wide);
 
         screen.cursor.at.column = after.min(right);
         screen.cursor.wraps_next = after > right && wraps;

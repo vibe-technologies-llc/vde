@@ -14,7 +14,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use vde_core::{Columns, LetterSpan, Point, Rect, Size};
 
 use crate::{
-    faces::{Faces, Look, is_of},
+    faces::{AS_TEXT, EMOJI, Faces, Look, is_of},
     installed::Installed,
     voice::{Family, Metrics, REGULAR, Voice},
 };
@@ -446,7 +446,8 @@ impl Fonts {
             Vec::new()
         };
 
-        let missing = missing_in(&line, &on_one_line, lighter);
+        let coloured = self.coloured_though_text(&line, &on_one_line);
+        let missing = missing_in(&line, &on_one_line, [lighter, coloured].concat());
 
         if missing.is_empty() {
             return line;
@@ -504,6 +505,28 @@ impl Fonts {
                     .is_some_and(|face| face.weight.0 < weight && !is_of(face, family))
             })
             .map(|glyph| glyph.start..glyph.end);
+
+        asked.collect()
+    }
+
+    fn coloured_though_text(&self, line: &Line, text: &str) -> Vec<Range<usize>> {
+        if !text.contains(AS_TEXT) {
+            return Vec::new();
+        }
+
+        let asked = text
+            .grapheme_indices(true)
+            .filter(|(_, letter)| letter.contains(AS_TEXT))
+            .filter(|(start, letter)| {
+                let places = *start..start + letter.len();
+
+                line.glyphs
+                    .iter()
+                    .filter(|glyph| places.contains(&glyph.start))
+                    .filter_map(|glyph| self.system.db().face(glyph.font_id))
+                    .any(|face| face.families.iter().any(|(name, _)| name.contains(EMOJI)))
+            })
+            .map(|(start, letter)| start..start + letter.len());
 
         asked.collect()
     }
@@ -622,7 +645,7 @@ fn on_one_line(text: &str) -> Cow<'_, str> {
         .collect()
 }
 
-fn missing_in(line: &Line, text: &str, lighter: Vec<Range<usize>>) -> Vec<Range<usize>> {
+fn missing_in(line: &Line, text: &str, others: Vec<Range<usize>>) -> Vec<Range<usize>> {
     const NO_GLYPH: u16 = 0;
     const AS_A_PICTURE: char = '\u{fe0f}';
 
@@ -638,7 +661,7 @@ fn missing_in(line: &Line, text: &str, lighter: Vec<Range<usize>>) -> Vec<Range<
         .iter()
         .filter(|glyph| glyph.glyph_id == NO_GLYPH)
         .map(|glyph| glyph.start..glyph.end)
-        .chain(lighter)
+        .chain(others)
         .filter(|letter| {
             text.get(letter.clone())
                 .is_some_and(|part| !part.is_empty())
@@ -690,6 +713,32 @@ mod tests {
             .count();
 
         assert_eq!(coloured, 1);
+    }
+
+    #[test]
+    fn what_is_asked_for_as_text_is_drawn_without_colours_where_a_font_has_it() {
+        let mut fonts = Fonts::default();
+
+        if !fonts
+            .families()
+            .iter()
+            .any(|family| family.contains("Symbols") || family == "DejaVu Sans")
+        {
+            return;
+        }
+
+        for text in ["❤\u{fe0e}", "a ☎\u{fe0e} b"] {
+            for voice in [plain(), Voice::of(Family::Fixed, 13.0)] {
+                let line = fonts.line(text, &voice);
+                let shapes: Vec<_> = line
+                    .glyphs_from(0.0, 20.0)
+                    .filter_map(|glyph| fonts.shape(glyph.id))
+                    .collect();
+
+                assert!(!shapes.is_empty(), "{text}");
+                assert!(shapes.iter().all(|shape| !shape.is_coloured), "{text}");
+            }
+        }
     }
 
     #[test]

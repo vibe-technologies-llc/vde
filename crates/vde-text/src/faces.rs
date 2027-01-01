@@ -12,6 +12,9 @@ use unicode_script::UnicodeScript;
 
 use crate::voice::REGULAR;
 
+pub(crate) const AS_TEXT: char = '\u{fe0e}';
+pub(crate) const EMOJI: &str = "Emoji";
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Look {
     family: Arc<str>,
@@ -130,12 +133,13 @@ impl Faces {
             Some((language, _)) if language != "zh" => language,
             _ => &self.language,
         };
+        let is_text = letter.contains(AS_TEXT);
         let written = PlatformFallback;
         let pictures = self
             .installed
             .iter()
             .filter_map(name_of)
-            .filter(|name| is_a_picture(letter) && name.contains("Emoji"));
+            .filter(|name| is_a_picture(letter) && name.contains(EMOJI));
 
         let of_the_script = letter
             .chars()
@@ -144,6 +148,7 @@ impl Faces {
         let wanted = pictures
             .chain(of_the_script)
             .chain(written.common_fallback().iter().copied())
+            .filter(|family| !is_text || !family.contains(EMOJI))
             .find(|family| {
                 closest(self.installed.iter(), family, (REGULAR, false))
                     .is_some_and(|face| covers(face, letter))
@@ -156,7 +161,11 @@ impl Faces {
                 self.installed
                     .iter()
                     .filter(|face| face.style == Style::Normal && face.weight.0 == REGULAR)
-                    .filter(|face| name_of(face).is_some_and(|name| seen.insert(name)))
+                    .filter(|face| {
+                        name_of(face).is_some_and(|name| {
+                            (!is_text || !name.contains(EMOJI)) && seen.insert(name)
+                        })
+                    })
                     .find(|face| covers(face, letter))
                     .and_then(name_of)
             })
@@ -233,7 +242,8 @@ const fn only_joins(part: char) -> bool {
 }
 
 fn is_a_picture(letter: &str) -> bool {
-    letter
-        .chars()
-        .any(|part| matches!(part, '\u{fe0f}' | '\u{1f000}'..='\u{1faff}'))
+    !letter.contains(AS_TEXT)
+        && letter
+            .chars()
+            .any(|part| matches!(part, '\u{fe0f}' | '\u{1f000}'..='\u{1faff}'))
 }

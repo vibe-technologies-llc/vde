@@ -279,6 +279,14 @@ pub struct Pen {
 }
 
 impl Pen {
+    pub(crate) fn of(cell: &Cell, more: Option<&More>) -> Self {
+        Self {
+            style: cell.style(),
+            underline: more.map_or(Colour::DEFAULT, |more| more.underline),
+            link: more.and_then(|more| more.link.clone()),
+        }
+    }
+
     pub fn is_plain(&self) -> bool {
         self.style == Style::DEFAULT && !self.writes_more()
     }

@@ -1,5 +1,7 @@
 mod app;
 mod asked;
+#[cfg(test)]
+mod cell_pictures;
 mod cells;
 mod error;
 mod flood;

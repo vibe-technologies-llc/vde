@@ -1,4 +1,5 @@
 mod answers;
+mod clusters;
 mod commands;
 mod finding;
 mod hiding;
