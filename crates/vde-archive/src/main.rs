@@ -27,6 +27,10 @@ fn main() -> ExitCode {
         return made;
     }
 
+    if let Some(read) = vde_packing::reads_apart() {
+        return read;
+    }
+
     if let Some(read) = vde_apart::serves(&[&worker::ARCHIVES]) {
         return read;
     }

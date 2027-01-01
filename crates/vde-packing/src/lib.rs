@@ -1,3 +1,4 @@
+mod apart;
 mod error;
 mod kind;
 mod names;
@@ -16,6 +17,7 @@ mod watching;
 mod zipped;
 
 pub use crate::{
+    apart::reads_apart,
     error::{Error, Result},
     kind::Kind,
     names::name_without_ending,

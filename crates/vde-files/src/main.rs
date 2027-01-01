@@ -52,6 +52,10 @@ fn main() -> ExitCode {
         return made;
     }
 
+    if let Some(read) = vde_work::reads_apart() {
+        return read;
+    }
+
     if let Some(read) = vde_apart::serves(&[&media::SONGS, &vde_work::DOCUMENTS]) {
         return read;
     }

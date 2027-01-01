@@ -200,9 +200,7 @@ pub fn extract_into(
         watching: &vde_packing::Unwatched,
     };
 
-    unpack_chosen(archive, folder, &reading, &|path| {
-        entries.iter().any(|wanted| path.starts_with(wanted))
-    })?;
+    unpack_chosen(archive, folder, &reading, entries)?;
 
     Ok(entries
         .iter()

@@ -1166,7 +1166,21 @@ notification points to, and what Flatpak exports, which root owns but whoever pu
 film, the words and the first page of a document, and what an archive holds, its listing and what is looked at inside. The program
 opens the file and hands it over, with what is wanted of it, to itself started anew, which may read that file, reckon and answer, as
 above. It rests for ten seconds and reads the next one. A program names what it reads so in its `main` (`vde_apart::serves`).
-Unpacking, changing and making an archive write files, so they read in the program, with the bounds of `vde-packing`.
+
+**What unpacks, tests, changes or pours an archive reads it in a process that can do nothing else** (`apart.rs` of `vde-packing`,
+`pouring.rs` of `vde-apart`). Each such work starts a process of its own, hands it the archive as an open file and shuts it in
+as above; the one that an administrator's helper starts runs as `nobody`. It finds the kind, checks the password and decodes, and
+tells what lies inside over a pipe, entry by entry. What is more than a little of a file goes through a ring of memory that the
+program made and sealed against growing (`ring.rs`), out of which `sendfile` carries it to the file, and reader and writer work at
+once: with cores to spare it is no slower than a program that reads by itself, on one core a few percent, and a plain tar half as
+long again. The program believes none of what it is told: it takes a name only if it stays inside, counts entries, names,
+bytes and room itself, lays out the holes of a sparse file only where they add up, makes links by its own rules and takes nothing
+that was not asked for. A reader that ends early, says nothing for two minutes or says what cannot be true fails the work with a
+message of its own, and what was being made is taken away. To change an archive the reader is also handed the new file, which the
+program made, and writes it whole, so kept entries cost nothing on the way; what is added is read by the program and fed to it.
+What a drive is filled with is read the same way, and read anew by another reader to compare. A program that unpacks calls
+`reads_apart` first in its `main`; one that does not reads by itself. The tests of `vde-packing` shut every reader in, so that a
+decoder that comes to need more of the system fails them. Making an archive decodes nothing and stays in the program.
 
 **What is looked at comes back without a copy.** The program makes memory by `memfd_create`, forbids it to grow or shrink and hands
 it over with the file. The process decodes straight into it (`Pages` of `vde-vk`, the one crate that may map memory), with huge
@@ -1283,6 +1297,7 @@ the shell and applications    bins
 vde-document          a text being edited: rope, selection, undo, search and wrapped rows; no drawing
 vde-syntax            what in a program or a file of data is what, line by line, in 40 languages; no drawing
 vde-packing           ZIP, 7z and tar with their ways of squeezing, listed, unpacked and made; no drawing
+  └── vde-apart           (below)
 vde-load              what runs and what it uses, from /proc and /sys, as programs
 vde-drives            drives and their parts through UDisks: made, resized, locked, written to and measured
 vde-status            sound and how it is played, network, Bluetooth, battery and missed notifications, as they change

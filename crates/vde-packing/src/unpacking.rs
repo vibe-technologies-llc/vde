@@ -1,5 +1,5 @@
 use std::{
-    ffi::OsStr,
+    ffi::{OsStr, OsString},
     fs::{self, File, OpenOptions},
     io::{self, Read},
     os::unix::{
@@ -14,12 +14,13 @@ use serde::{Deserialize, Serialize};
 use vde_core::Secret;
 
 use crate::{
+    apart::{Heard, Job, Outlet, Teller, Told},
     error::{Error, Result},
     kind::Kind,
     names::{Splits, name_without_ending, placed},
     seven,
     streams::squeezed,
-    tar::{Sparse, TarReader, TarSort, is_unsupported_sparse},
+    tar::{Sparse, TarReader, TarSort, is_unsupported_sparse, validate_sparse},
     tree::{Limits, PIECE, Tree, Unpacked, Why, discard},
     watching::{Followed, Unwatched, Watching},
     zipped,
@@ -58,6 +59,11 @@ pub struct Listed {
     pub sort: Sort,
     pub runs: bool,
     pub is_locked: bool,
+}
+
+struct PouredImage<'a> {
+    heard: Heard<'a>,
+    has_ended: bool,
 }
 
 pub(crate) struct SparseReader<'a, R> {
@@ -148,6 +154,25 @@ impl<R: Read> Read for SparseReader<'_, R> {
         buffer[..count].fill(0);
         self.offset += count as u64;
         Ok(count)
+    }
+}
+
+impl Read for PouredImage<'_> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        if self.has_ended || buffer.is_empty() {
+            return Ok(0);
+        }
+
+        let read = self.heard.reads(buffer).map_err(io::Error::other)?;
+
+        if read == 0 {
+            match self.heard.next().map_err(io::Error::other)? {
+                Told::Done(_) => self.has_ended = true,
+                _ => return Err(io::Error::other(self.heard.garbled())),
+            }
+        }
+
+        Ok(read)
     }
 }
 
@@ -244,9 +269,9 @@ pub fn unpack_chosen(
     path: &Path,
     into: &Path,
     reading: &Reading,
-    wanted: &dyn Fn(&Path) -> bool,
+    chosen: &[PathBuf],
 ) -> Result<Unpacked> {
-    unpack_matching(path, into, reading, Some(wanted))
+    unpack_matching(path, into, reading, Some(chosen))
 }
 
 pub fn read_entries(
@@ -300,9 +325,46 @@ pub fn read_entries_in(
 }
 
 pub fn test(path: &Path, reading: &Reading) -> Result<u64> {
-    let (file, kind) = told(path)?;
+    let file = opened(path)?;
 
-    let checked = match kind {
+    let checked = Heard::asking(
+        path,
+        (&file, None),
+        (reading.password, reading.limits),
+        reading.watching,
+        Job::Test,
+    )
+    .and_then(|mut heard| match heard.next()? {
+        Told::Done(files) => Ok(files),
+        _ => Err(heard.garbled()),
+    });
+
+    checked.map_err(|error| unless_stopped(error, reading.watching))
+}
+
+pub fn poured_from<'a>(path: &Path, watching: &'a dyn Watching) -> Result<Box<dyn Read + 'a>> {
+    let file = opened(path)?;
+    let mut heard = Heard::asking(
+        path,
+        (&file, None),
+        (None, Limits::default()),
+        watching,
+        Job::Pour,
+    )?;
+
+    match heard.next()? {
+        Told::Begins => Ok(Box::new(PouredImage {
+            heard,
+            has_ended: false,
+        })),
+        _ => Err(heard.garbled()),
+    }
+}
+
+pub(crate) fn tested(file: File, path: &Path, reading: &Reading) -> Result<u64> {
+    let (file, kind) = told_of(file, path)?;
+
+    match kind {
         Kind::Zip => zipped::test(path, file, reading),
         Kind::SevenZip => seven::test(path, file, reading),
 
@@ -315,14 +377,15 @@ pub fn test(path: &Path, reading: &Reading) -> Result<u64> {
         Kind::Rar => Err(Error::Rar {
             path: path.to_path_buf(),
         }),
-    };
-
-    checked.map_err(|error| unless_stopped(error, reading.watching))
+    }
 }
 
-pub fn poured_from<'a>(path: &Path, watching: &'a dyn Watching) -> Result<Box<dyn Read + 'a>> {
-    let mut file = opened(path)?;
-
+pub(crate) fn pours_out(
+    mut file: File,
+    path: &Path,
+    watching: &dyn Watching,
+    outlet: &Outlet,
+) -> Result<()> {
     let kind = Kind::of_the_file(&mut file).map_err(|source| Error::read(path, source))?;
     let followed = Followed::counting(file, watching);
 
@@ -332,9 +395,60 @@ pub fn poured_from<'a>(path: &Path, watching: &'a dyn Watching) -> Result<Box<dy
         Some(_) => return Err(Error::holds_files(path)),
     };
 
-    match squeeze {
-        Some(squeeze) => squeezed(squeeze, followed).map_err(|source| Error::damaged(path, source)),
-        None => Ok(Box::new(followed)),
+    let mut image: Box<dyn Read + '_> = match squeeze {
+        Some(squeeze) => {
+            squeezed(squeeze, followed).map_err(|source| Error::damaged(path, source))?
+        }
+
+        None => Box::new(followed),
+    };
+
+    outlet.say(&Told::Begins);
+
+    let mut piece = vec![0; PIECE];
+
+    loop {
+        match image.read(&mut piece) {
+            Ok(0) => break,
+            Ok(read) => outlet.piece(&piece[..read])?,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(Error::damaged(path, error)),
+        }
+    }
+
+    outlet.say(&Told::Ends);
+    Ok(())
+}
+
+pub(crate) fn tells_the_entries(
+    file: File,
+    path: &Path,
+    reading: &Reading,
+    chosen: Option<&[OsString]>,
+    outlet: &Outlet,
+) -> Result<()> {
+    let (file, kind) = told_of(file, path)?;
+    let mut teller = Teller::new(outlet);
+    let is_chosen = |place: &Path| {
+        chosen.is_some_and(|chosen| chosen.iter().any(|wanted| place.starts_with(wanted)))
+    };
+    let wanted: Option<&dyn Fn(&Path) -> bool> = chosen.map(|_| &is_chosen as _);
+
+    match kind {
+        Kind::Zip => zipped::unpack(&mut teller, path, file, reading, wanted),
+        Kind::SevenZip => seven::unpack(&mut teller, path, file, reading, wanted),
+
+        Kind::Tar | Kind::TarGzip | Kind::TarXz | Kind::TarZstd | Kind::TarBzip2 => {
+            unpack_tar(&mut teller, path, file, kind, reading, wanted)
+        }
+
+        Kind::Gzip | Kind::Xz | Kind::Zstd | Kind::Bzip2 => {
+            unpack_alone(&mut teller, path, file, kind, reading, wanted)
+        }
+
+        Kind::Rar => Err(Error::Rar {
+            path: path.to_path_buf(),
+        }),
     }
 }
 
@@ -353,11 +467,7 @@ pub fn opened(path: &Path) -> Result<File> {
     Ok(file)
 }
 
-pub(crate) fn told(path: &Path) -> Result<(File, Kind)> {
-    told_of(opened(path)?, path)
-}
-
-fn told_of(mut file: File, path: &Path) -> Result<(File, Kind)> {
+pub(crate) fn told_of(mut file: File, path: &Path) -> Result<(File, Kind)> {
     let kind = Kind::of_the_file(&mut file)
         .map_err(|source| Error::read(path, source))?
         .ok_or_else(|| Error::not_an_archive(path))?;
@@ -389,34 +499,43 @@ fn unpack_matching(
     path: &Path,
     into: &Path,
     reading: &Reading,
-    wanted: Option<&dyn Fn(&Path) -> bool>,
+    chosen: Option<&[PathBuf]>,
 ) -> Result<Unpacked> {
-    let (file, kind) = told(path)?;
+    let file = opened(path)?;
 
-    if kind == Kind::Rar {
-        return Err(Error::Rar {
-            path: path.to_path_buf(),
-        });
-    }
+    let asks = || {
+        let job = Job::Unpack {
+            chosen: chosen.map(|chosen| {
+                chosen
+                    .iter()
+                    .map(|place| place.as_os_str().to_os_string())
+                    .collect()
+            }),
+        };
 
+        Heard::asking(
+            path,
+            (&file, None),
+            (reading.password, reading.limits),
+            reading.watching,
+            job,
+        )
+    };
+
+    unpacked_by(asks, path, into, reading, chosen)
+}
+
+pub(crate) fn unpacked_by<'a>(
+    asks: impl FnOnce() -> Result<Heard<'a>>,
+    path: &Path,
+    into: &Path,
+    reading: &Reading<'a>,
+    chosen: Option<&[PathBuf]>,
+) -> Result<Unpacked> {
     fs::create_dir(into).map_err(|source| Error::written(into, source))?;
 
     let unpacked = Tree::new(path, into, reading).and_then(|mut tree| {
-        match kind {
-            Kind::Zip => zipped::unpack(&mut tree, path, file, reading, wanted)?,
-            Kind::SevenZip => seven::unpack(&mut tree, path, file, reading, wanted)?,
-
-            Kind::Tar | Kind::TarGzip | Kind::TarXz | Kind::TarZstd | Kind::TarBzip2 => {
-                unpack_tar(&mut tree, path, file, kind, reading, wanted)?;
-            }
-
-            Kind::Gzip | Kind::Xz | Kind::Zstd | Kind::Bzip2 => {
-                unpack_alone(&mut tree, path, file, kind, reading, wanted)?;
-            }
-
-            Kind::Rar => {}
-        }
-
+        made_as_told(&mut tree, &mut asks()?, chosen)?;
         tree.finish()
     });
 
@@ -425,6 +544,79 @@ fn unpack_matching(
     }
 
     unpacked.map_err(|error| unless_stopped(error, reading.watching))
+}
+
+fn made_as_told(tree: &mut Tree, heard: &mut Heard, chosen: Option<&[PathBuf]>) -> Result<()> {
+    loop {
+        tree.goes_on()?;
+
+        let told = heard.next()?;
+        let asked_for = |heard: &Heard, raw: &[u8]| {
+            let place = heard.place(raw)?;
+
+            if chosen.is_some_and(|chosen| !chosen.iter().any(|wanted| place.starts_with(wanted))) {
+                return Err(heard.garbled());
+            }
+
+            Ok(place)
+        };
+
+        match told {
+            Told::Folder { place, changed } => {
+                tree.folder(&asked_for(heard, &place)?, changed)?;
+            }
+
+            Told::File {
+                place,
+                changed,
+                runs,
+            } => {
+                let place = asked_for(heard, &place)?;
+
+                tree.file(&place, changed, runs, heard)?;
+            }
+
+            Told::Sparse {
+                place,
+                changed,
+                runs,
+                sparse,
+            } => {
+                let place = asked_for(heard, &place)?;
+                let stored = sparse
+                    .extents
+                    .iter()
+                    .try_fold(0_u64, |stored, extent| stored.checked_add(extent.length))
+                    .ok_or_else(|| heard.garbled())?;
+                let sparse = validate_sparse(sparse.real_size, stored, sparse.extents)
+                    .map_err(|_| heard.garbled())?;
+
+                tree.sparse_file(&place, changed, runs, &sparse, heard)?;
+            }
+
+            Told::Link {
+                place,
+                target,
+                changed,
+            } => {
+                tree.link(asked_for(heard, &place)?, target, changed)?;
+            }
+
+            Told::HardLink { place, target } => {
+                let place = asked_for(heard, &place)?;
+                let target = target.map(|target| heard.place(&target)).transpose()?;
+
+                tree.hard_link(&place, target.as_deref())?;
+            }
+
+            Told::LeftOut { place, why } => {
+                tree.leave_out(&asked_for(heard, &place)?, why)?;
+            }
+
+            Told::Done(_) => return Ok(()),
+            _ => return Err(heard.garbled()),
+        }
+    }
 }
 
 fn unless_stopped(error: Error, watching: &dyn Watching) -> Error {
@@ -447,7 +639,7 @@ fn tar_fault(path: &Path, source: io::Error) -> Error {
 }
 
 fn unpack_tar(
-    tree: &mut Tree,
+    tree: &mut Teller,
     path: &Path,
     file: File,
     kind: Kind,
@@ -505,7 +697,7 @@ fn unpack_tar(
 }
 
 fn unpack_alone(
-    tree: &mut Tree,
+    tree: &mut Teller,
     path: &Path,
     file: File,
     kind: Kind,

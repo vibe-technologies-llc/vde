@@ -214,11 +214,12 @@ pub(super) fn run_unpack(
     };
 
     let result = match chosen {
-        Some(selected) => unpack_chosen(archive, &staging, &reading, &|path| {
-            selected
-                .iter()
-                .any(|wanted| path == wanted || path.starts_with(wanted))
-        }),
+        Some(selected) => {
+            let selected: Vec<PathBuf> = selected.iter().cloned().collect();
+
+            unpack_chosen(archive, &staging, &reading, &selected)
+        }
+
         None => unpack(archive, &staging, &reading),
     };
 

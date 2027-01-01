@@ -3,7 +3,7 @@ use std::{
     collections::{BTreeMap, BTreeSet, HashMap, VecDeque},
     ffi::{OsStr, OsString},
     fs::{self, File},
-    io::{self, Read, Seek, SeekFrom, Write},
+    io::{self, Seek, SeekFrom},
     os::{
         fd::OwnedFd,
         unix::ffi::{OsStrExt, OsStringExt},
@@ -20,8 +20,10 @@ use rustix::{
     io::Errno,
     process::geteuid,
 };
+use serde::{Deserialize, Serialize};
 
 use crate::{
+    apart::{Heard, Moving},
     error::{Error, Result},
     tar::Sparse,
     unpacking::{Owner, Reading},
@@ -33,7 +35,7 @@ pub(crate) const PIECE: usize = 128 * 1024;
 
 const ONLY_BENEATH: ResolveFlags = ResolveFlags::BENEATH.union(ResolveFlags::NO_SYMLINKS);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub struct Limits {
     pub most_entries: u64,
     pub longest_names: u64,
@@ -41,7 +43,7 @@ pub struct Limits {
     pub free_share: u64,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub enum Why {
     Device,
     LinkOutside,
@@ -164,56 +166,23 @@ impl<'a> Tree<'a> {
         place: &Path,
         changed: Option<i64>,
         runs: bool,
-        source: &mut dyn Read,
-        read_failed: &dyn Fn(io::Error) -> Error,
+        content: &mut Heard,
     ) -> Result<()> {
-        const PLAIN: Mode = Mode::from_raw_mode(0o666);
-        const RUNNABLE: Mode = Mode::from_raw_mode(0o777);
-
-        self.count(place)?;
-
-        let (folder, name) = self.make_room_for(place)?;
-
-        self.watching.at(&name);
-
-        let opened = openat2(
-            &folder,
-            &name,
-            OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-            if runs { RUNNABLE } else { PLAIN },
-            ONLY_BENEATH,
-        )
-        .map_err(|errno| self.not_written(place, errno.into()))?;
-        let mut into = File::from(opened);
-        let mut piece = vec![0; PIECE];
-
-        self.nodes.insert(place.to_path_buf(), Node::File);
+        let mut into = self.begun(place, runs)?;
 
         loop {
             self.goes_on()?;
 
-            let read = match source.read(&mut piece) {
-                Ok(0) => break,
-                Ok(read) => read,
-                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-                Err(error) => return Err(read_failed(error)),
-            };
+            let ready = content.ready()?;
 
-            self.has_room(read as u64)?;
-            into.write_all(&piece[..read])
-                .map_err(|source| self.not_written(place, source))?;
+            if ready == 0 {
+                break;
+            }
+
+            self.moved(place, content, &mut into, ready)?;
         }
 
-        if let Some((person, group)) = self.owner.map(Owner::ids) {
-            fchown(&into, person, group).map_err(|errno| self.not_written(place, errno.into()))?;
-        }
-
-        if let Some(changed) = changed {
-            futimens(&into, &times(changed))
-                .map_err(|errno| self.not_written(place, errno.into()))?;
-        }
-
-        Ok(())
+        self.finished(place, &into, changed)
     }
 
     pub(crate) fn sparse_file(
@@ -222,30 +191,9 @@ impl<'a> Tree<'a> {
         changed: Option<i64>,
         runs: bool,
         sparse: &Sparse,
-        source: &mut dyn Read,
-        read_failed: &dyn Fn(io::Error) -> Error,
+        content: &mut Heard,
     ) -> Result<()> {
-        const PLAIN: Mode = Mode::from_raw_mode(0o666);
-        const RUNNABLE: Mode = Mode::from_raw_mode(0o777);
-
-        self.count(place)?;
-
-        let (folder, name) = self.make_room_for(place)?;
-
-        self.watching.at(&name);
-
-        let opened = openat2(
-            &folder,
-            &name,
-            OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-            if runs { RUNNABLE } else { PLAIN },
-            ONLY_BENEATH,
-        )
-        .map_err(|errno| self.not_written(place, errno.into()))?;
-        let mut into = File::from(opened);
-        let mut piece = vec![0; PIECE];
-
-        self.nodes.insert(place.to_path_buf(), Node::File);
+        let mut into = self.begun(place, runs)?;
 
         for extent in &sparse.extents {
             if extent.length == 0 {
@@ -260,37 +208,27 @@ impl<'a> Tree<'a> {
             while left > 0 {
                 self.goes_on()?;
 
-                let wanted = usize::try_from(left).unwrap_or(usize::MAX).min(piece.len());
-                let read = match source.read(&mut piece[..wanted]) {
-                    Ok(0) => {
-                        return Err(read_failed(io::Error::from(io::ErrorKind::UnexpectedEof)));
-                    }
+                let ready = content
+                    .ready()?
+                    .min(usize::try_from(left).unwrap_or(usize::MAX));
 
-                    Ok(read) => read,
-                    Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-                    Err(error) => return Err(read_failed(error)),
-                };
+                if ready == 0 {
+                    return Err(content.garbled());
+                }
 
-                self.has_room(read as u64)?;
-                into.write_all(&piece[..read])
-                    .map_err(|source| self.not_written(place, source))?;
-                left -= read as u64;
+                self.moved(place, content, &mut into, ready)?;
+                left -= ready as u64;
             }
+        }
+
+        if content.ready()? != 0 {
+            return Err(content.garbled());
         }
 
         into.set_len(sparse.real_size)
             .map_err(|source| self.not_written(place, source))?;
 
-        if let Some((person, group)) = self.owner.map(Owner::ids) {
-            fchown(&into, person, group).map_err(|errno| self.not_written(place, errno.into()))?;
-        }
-
-        if let Some(changed) = changed {
-            futimens(&into, &times(changed))
-                .map_err(|errno| self.not_written(place, errno.into()))?;
-        }
-
-        Ok(())
+        self.finished(place, &into, changed)
     }
 
     pub(crate) fn link(
@@ -353,6 +291,57 @@ impl<'a> Tree<'a> {
             top: only.map_or(Top::Several, |top| Top::One(top.to_os_string())),
             left_out: self.left_out,
         })
+    }
+
+    fn begun(&mut self, place: &Path, runs: bool) -> Result<File> {
+        const PLAIN: Mode = Mode::from_raw_mode(0o666);
+        const RUNNABLE: Mode = Mode::from_raw_mode(0o777);
+
+        self.count(place)?;
+
+        let (folder, name) = self.make_room_for(place)?;
+
+        self.watching.at(&name);
+
+        let opened = openat2(
+            &folder,
+            &name,
+            OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            if runs { RUNNABLE } else { PLAIN },
+            ONLY_BENEATH,
+        )
+        .map_err(|errno| self.not_written(place, errno.into()))?;
+
+        self.nodes.insert(place.to_path_buf(), Node::File);
+        Ok(File::from(opened))
+    }
+
+    fn moved(
+        &mut self,
+        place: &Path,
+        content: &mut Heard,
+        into: &mut File,
+        ready: usize,
+    ) -> Result<()> {
+        self.has_room(ready as u64)?;
+
+        content.moves(into, ready).map_err(|moving| match moving {
+            Moving::NotRead(error) => error,
+            Moving::NotWritten(source) => self.not_written(place, source),
+        })
+    }
+
+    fn finished(&self, place: &Path, into: &File, changed: Option<i64>) -> Result<()> {
+        if let Some((person, group)) = self.owner.map(Owner::ids) {
+            fchown(into, person, group).map_err(|errno| self.not_written(place, errno.into()))?;
+        }
+
+        if let Some(changed) = changed {
+            futimens(into, &times(changed))
+                .map_err(|errno| self.not_written(place, errno.into()))?;
+        }
+
+        Ok(())
     }
 
     fn note_left_out(&mut self, place: &Path, why: Why) {
@@ -587,7 +576,7 @@ impl<'a> Tree<'a> {
         Ok(())
     }
 
-    fn goes_on(&self) -> Result<()> {
+    pub(crate) fn goes_on(&self) -> Result<()> {
         if self.watching.is_stopped() {
             return Err(Error::Stopped);
         }

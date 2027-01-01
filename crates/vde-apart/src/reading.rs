@@ -6,7 +6,7 @@ use std::{
     mem::MaybeUninit,
     ops::ControlFlow,
     os::{
-        fd::{AsFd, OwnedFd},
+        fd::{AsFd, BorrowedFd, OwnedFd},
         unix::{net::UnixStream, process::CommandExt},
     },
     process::{Command, ExitCode, Stdio},
@@ -25,25 +25,29 @@ use rustix::{
         SendAncillaryMessage, SendFlags, recvmsg, sendmsg,
     },
     process::{
-        Pid, PidfdFlags, Resource, Rlimit, Signal, pidfd_open, pidfd_send_signal, setrlimit,
+        Pid, PidfdFlags, Resource, Rlimit, Signal, geteuid, pidfd_open, pidfd_send_signal,
+        setrlimit,
     },
 };
+use zeroize::Zeroizing;
 
 use crate::{
     bounds::{Besides, is_shut_in},
     error::{Error, Result},
 };
 
-const NAMED: &str = "vde-reads";
+pub(crate) const NAMED: &str = "vde-reads";
 const DONE: u32 = u32::MAX;
 const FAILED: u32 = u32::MAX - 1;
 const LARGEST_PART: u32 = 64 << 20;
 const LARGEST_ASKED: u32 = 16 << 20;
+const MOST_HANDED: usize = 2;
 
 static STARTS: OnceLock<Box<dyn Fn(&'static str) -> Command + Send + Sync>> = OnceLock::new();
 static AT_REST: Mutex<Vec<Hand>> = Mutex::new(Vec::new());
 
 pub type Tells<'a> = dyn FnMut(&[u8]) -> io::Result<()> + 'a;
+pub(crate) type Request = (Vec<File>, Zeroizing<Vec<u8>>);
 
 #[derive(Debug)]
 pub struct Reader {
@@ -56,9 +60,9 @@ pub struct Reader {
 }
 
 #[derive(Debug)]
-struct Hand {
+pub(crate) struct Hand {
     of: &'static str,
-    talk: UnixStream,
+    pub(crate) talk: UnixStream,
     process: OwnedFd,
 }
 
@@ -80,13 +84,20 @@ impl Drop for Hand {
 }
 
 impl Hand {
-    fn begins(of: &'static str, mut program: Command) -> io::Result<Self> {
+    pub(crate) fn begins(of: &'static str, mut program: Command, out: Stdio) -> io::Result<Self> {
+        const NOBODY: u32 = 65_534;
+
         let (talk, theirs) = UnixStream::pair()?;
+
+        if geteuid().is_root() {
+            program.uid(NOBODY).gid(NOBODY);
+        }
+
         let mut child = program
             .env_clear()
             .current_dir("/")
             .stdin(OwnedFd::from(theirs))
-            .stdout(Stdio::null())
+            .stdout(out)
             .stderr(Stdio::null())
             .spawn()?;
 
@@ -132,33 +143,6 @@ impl Hand {
         if at_rest.len() < MOST_AT_REST {
             at_rest.push(self);
         }
-    }
-
-    fn asks(&self, file: &File, said: &[u8]) -> io::Result<()> {
-        let length = u32::try_from(said.len())
-            .ok()
-            .filter(|length| *length <= LARGEST_ASKED)
-            .ok_or(io::ErrorKind::InvalidInput)?
-            .to_ne_bytes();
-        let files = [file.as_fd()];
-        let mut room = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
-
-        let mut beside = SendAncillaryBuffer::new(&mut room);
-
-        beside.push(SendAncillaryMessage::ScmRights(&files));
-
-        let sent = sendmsg(
-            &self.talk,
-            &[IoSlice::new(&length)],
-            &mut beside,
-            SendFlags::NOSIGNAL,
-        )?;
-
-        if sent != length.len() {
-            return Err(io::ErrorKind::WriteZero.into());
-        }
-
-        (&self.talk).write_all(said)
     }
 
     fn hears(
@@ -279,13 +263,14 @@ pub fn served_over(talk: &File, reader: &Reader) -> Result<()> {
     let _ = fs::write("/proc/thread-self/comm", NAMED);
 
     (reader.prepares)();
-    held_back(reader.seconds_of_work).map_err(|source| Error::NotLimited { source })?;
+    held_back(Some(reader.seconds_of_work), false)
+        .map_err(|source| Error::NotLimited { source })?;
     is_shut_in(Besides::AskingAboutFiles)?;
     serve(talk, reader).map_err(|source| Error::NotAnswered { source })
 }
 
 pub fn read_shut_in(reader: &'static Reader, file: File, said: &[u8]) -> Result<Vec<Vec<u8>>> {
-    let said = said.to_vec();
+    let said = Zeroizing::new(said.to_vec());
     let reads = thread::spawn(move || {
         let mut parts = Vec::new();
 
@@ -330,11 +315,10 @@ fn read_apart(
         let is_fresh = at_rest.is_none();
         let hand = match at_rest.take() {
             Some(hand) => hand,
-            None => Hand::begins(reader.asked, starts(reader.asked))
+            None => Hand::begins(reader.asked, starts(reader.asked), Stdio::null())
                 .map_err(|source| Error::NotStarted { source })?,
         };
-        let ended = hand
-            .asks(file, said)
+        let ended = asks(&hand.talk, &[file.as_fd()], said)
             .map_err(|source| Unheard {
                 error: Error::Broke { source },
                 is_worth_another_try: true,
@@ -398,22 +382,52 @@ pub fn held(bytes: &[u8]) -> io::Result<File> {
     Ok(held)
 }
 
-fn this_program(asked: &'static str) -> Command {
+pub(crate) fn asks(mut talk: &UnixStream, files: &[BorrowedFd<'_>], said: &[u8]) -> io::Result<()> {
+    let length = u32::try_from(said.len())
+        .ok()
+        .filter(|length| *length <= LARGEST_ASKED)
+        .ok_or(io::ErrorKind::InvalidInput)?
+        .to_ne_bytes();
+    let mut room = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(MOST_HANDED))];
+
+    let mut beside = SendAncillaryBuffer::new(&mut room);
+
+    beside.push(SendAncillaryMessage::ScmRights(files));
+
+    let sent = sendmsg(
+        talk,
+        &[IoSlice::new(&length)],
+        &mut beside,
+        SendFlags::NOSIGNAL,
+    )?;
+
+    if sent != length.len() {
+        return Err(io::ErrorKind::WriteZero.into());
+    }
+
+    talk.write_all(said)
+}
+
+pub(crate) fn this_program(asked: &'static str) -> Command {
     let mut program = Command::new("/proc/self/exe");
 
     program.arg0(NAMED).arg(asked);
     program
 }
 
-fn held_back(seconds_of_work: u64) -> io::Result<()> {
+pub(crate) fn held_back(seconds_of_work: Option<u64>, may_write: bool) -> io::Result<()> {
     const MEMORY: u64 = 2 << 30;
 
     for (resource, most) in [
-        (Resource::As, MEMORY),
+        (Resource::As, Some(MEMORY)),
         (Resource::Cpu, seconds_of_work),
-        (Resource::Core, 0),
-        (Resource::Fsize, 0),
+        (Resource::Core, Some(0)),
+        (Resource::Fsize, (!may_write).then_some(0)),
     ] {
+        let Some(most) = most else {
+            continue;
+        };
+
         setrlimit(
             resource,
             Rlimit {
@@ -440,9 +454,10 @@ fn serve(mut talk: &File, reader: &Reader) -> io::Result<()> {
             Err(errno) => return Err(errno.into()),
         }
 
-        let Some((file, said)) = taken(talk)? else {
+        let Some((mut files, said)) = taken(talk)? else {
             return Ok(());
         };
+        let file = files.pop().ok_or(io::ErrorKind::InvalidData)?;
 
         let done = (reader.reads)(file, &said, &mut |part| {
             let length = u32::try_from(part.len())
@@ -460,9 +475,9 @@ fn serve(mut talk: &File, reader: &Reader) -> io::Result<()> {
     }
 }
 
-fn taken(mut talk: &File) -> io::Result<Option<(File, Vec<u8>)>> {
+pub(crate) fn taken(mut talk: &File) -> io::Result<Option<Request>> {
     let mut length = [0; 4];
-    let mut room = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
+    let mut room = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(MOST_HANDED))];
 
     let mut beside = RecvAncillaryBuffer::new(&mut room);
 
@@ -472,10 +487,14 @@ fn taken(mut talk: &File) -> io::Result<Option<(File, Vec<u8>)>> {
         &mut beside,
         RecvFlags::CMSG_CLOEXEC,
     )?;
-    let file = beside.drain().find_map(|message| match message {
-        RecvAncillaryMessage::ScmRights(mut files) => files.next().map(File::from),
-        _ => None,
-    });
+    let files: Vec<File> = beside
+        .drain()
+        .filter_map(|message| match message {
+            RecvAncillaryMessage::ScmRights(files) => Some(files.map(File::from)),
+            _ => None,
+        })
+        .flatten()
+        .collect();
 
     if heard.bytes == 0 {
         return Ok(None);
@@ -489,11 +508,15 @@ fn taken(mut talk: &File) -> io::Result<Option<(File, Vec<u8>)>> {
         return Err(io::ErrorKind::InvalidData.into());
     }
 
-    let mut said = vec![0; length as usize];
+    let mut said = Zeroizing::new(vec![0; length as usize]);
 
     talk.read_exact(&mut said)?;
 
-    Ok(Some((file.ok_or(io::ErrorKind::InvalidData)?, said)))
+    if files.is_empty() {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+
+    Ok(Some((files, said)))
 }
 
 #[cfg(test)]

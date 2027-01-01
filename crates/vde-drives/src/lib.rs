@@ -18,7 +18,7 @@ mod table_of_files;
 mod tests;
 mod wim;
 
-pub use vde_packing::Watching;
+pub use vde_packing::{Watching, reads_apart};
 
 pub use crate::{
     abilities::{Abilities, Format, Resizes},

@@ -19,6 +19,10 @@ use vde_toolkit::Started;
 use crate::{app::Disks, error::Result};
 
 fn main() -> ExitCode {
+    if let Some(read) = vde_drives::reads_apart() {
+        return read;
+    }
+
     vde_toolkit::config::speak();
     vde_core::outcome("vde-disks", done())
 }

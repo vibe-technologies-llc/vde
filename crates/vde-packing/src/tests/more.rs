@@ -856,9 +856,12 @@ fn streaming_list_selective_unpack_preview_test_and_edit_all_work() {
 
         let only = scratch.at(&format!("only{}", format.ending()));
 
-        unpack_chosen(&archive, &only, &Reading::default(), &|path| {
-            path == Path::new("src/sub/photo.jpg")
-        })
+        unpack_chosen(
+            &archive,
+            &only,
+            &Reading::default(),
+            &[PathBuf::from("src/sub/photo.jpg")],
+        )
         .unwrap();
 
         assert_eq!(

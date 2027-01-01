@@ -1,5 +1,7 @@
 use std::io::{self, Read, Write};
 
+use serde::{Deserialize, Serialize};
+
 pub(crate) const BLOCK: usize = 512;
 
 const NAME: std::ops::Range<usize> = 0..100;
@@ -35,13 +37,13 @@ pub(crate) enum TarSort {
     Device,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub(crate) struct SparseExtent {
     pub offset: u64,
     pub length: u64,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub(crate) struct Sparse {
     pub real_size: u64,
     pub extents: Vec<SparseExtent>,
@@ -735,7 +737,7 @@ fn parse_gnu_slots(raw: &[u8], slots: usize, extents: &mut Vec<SparseExtent>) ->
     Ok(())
 }
 
-fn validate_sparse(
+pub(crate) fn validate_sparse(
     real_size: u64,
     data_size: u64,
     extents: Vec<SparseExtent>,

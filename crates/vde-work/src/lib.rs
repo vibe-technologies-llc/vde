@@ -34,7 +34,7 @@ mod watch;
 mod words;
 mod work;
 
-pub use vde_packing::Format;
+pub use vde_packing::{Format, reads_apart};
 
 pub use crate::{
     about::{About, Allowed, May, Names, One, Weight, Whose, can_be_run, spelled},

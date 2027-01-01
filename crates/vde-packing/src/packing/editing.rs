@@ -1,5 +1,6 @@
 use std::{
     collections::{HashMap, HashSet},
+    ffi::{OsStr, OsString},
     fs::{self, File},
     io::{self, BufReader, BufWriter, Read, Seek, Write},
     os::unix::{
@@ -17,22 +18,24 @@ use rustix::{
     fs::{Gid, fchown},
     io::Errno,
 };
+use serde::{Deserialize, Serialize};
 use sevenz_rust2::{ArchiveEntry, ArchiveReader, ArchiveWriter, EntryDecision, Password};
 use vde_core::Secret;
 use zip::{CompressionMethod, ZipArchive, ZipWriter, write::FullFileOptions};
 
 use super::{
-    EVERY_PERMISSION, Gathered, Item, Level, configure_seven, free_name, seven_not_written,
-    seven_read_fault, without_links_above, write_seven_items, write_tar, write_zip_items,
-    zip_not_written,
+    Content, EVERY_PERMISSION, Gathered, Item, Level, Source, Supply, What, configure_seven,
+    free_name, seven_not_written, seven_read_fault, without_links_above, write_seven_items,
+    write_tar, write_zip_items, zip_not_written,
 };
 use crate::{
+    apart::{Heard, Job, Outlet, Told, framed},
     error::{Error, Result},
     kind::Kind,
     names::{Splits, decoded, placed},
     tar::{TarEntry, TarReader, TarSort, TarWriter},
     tree::{LeftOut, MOST_MEMORY, PIECE},
-    unpacking::{Owner, Reading, told, unsqueezed},
+    unpacking::{Owner, Reading, opened, told_of, unsqueezed},
     watching::{Followed, Watching},
     zipped::{Zipped, end_of_the_directory, prove_the_password, zip_fault},
 };
@@ -83,6 +86,209 @@ struct EditJob<'a> {
     plan: &'a Plan,
     reading: &'a Reading<'a>,
     level: Level,
+    adds: bool,
+}
+
+#[derive(Deserialize, Serialize)]
+pub(crate) struct Editing {
+    changes: Vec<Asked>,
+    level: Level,
+    adds: bool,
+}
+
+#[derive(Deserialize, Serialize)]
+enum Asked {
+    Add { into: OsString },
+    Remove(Vec<OsString>),
+    Rename { from: OsString, to: OsString },
+    NewFolder(OsString),
+}
+
+#[derive(Deserialize, Serialize)]
+enum Sent {
+    Top {
+        addition: usize,
+        name: Vec<u8>,
+    },
+    Item {
+        name: Vec<u8>,
+        what: What,
+        size: u64,
+        mode: u32,
+        changed: i64,
+    },
+    Bytes(u32),
+    End,
+}
+
+struct Top {
+    addition: usize,
+    name: Vec<u8>,
+    items: Vec<Item>,
+}
+
+struct Fed<'a> {
+    from: BufReader<File>,
+    outlet: &'a Outlet,
+    into: &'a [(Vec<PathBuf>, PathBuf)],
+    taken: Places,
+    top: (usize, Vec<u8>),
+    left: u64,
+    of_the_piece: usize,
+    has_asked: bool,
+    has_ended: bool,
+}
+
+struct FedContent<'a, 'b>(&'a mut Fed<'b>);
+
+impl Asked {
+    fn of(change: &Change) -> Self {
+        let text = |path: &PathBuf| path.as_os_str().to_os_string();
+
+        match change {
+            Change::Add { into, .. } => Self::Add { into: text(into) },
+            Change::Remove(paths) => Self::Remove(paths.iter().map(text).collect()),
+            Change::Rename { from, to } => Self::Rename {
+                from: text(from),
+                to: text(to),
+            },
+            Change::NewFolder(folder) => Self::NewFolder(text(folder)),
+        }
+    }
+
+    fn change(self) -> Change {
+        match self {
+            Self::Add { into } => Change::Add {
+                sources: Vec::new(),
+                into: into.into(),
+            },
+            Self::Remove(paths) => Change::Remove(paths.into_iter().map(PathBuf::from).collect()),
+            Self::Rename { from, to } => Change::Rename {
+                from: from.into(),
+                to: to.into(),
+            },
+            Self::NewFolder(folder) => Change::NewFolder(folder.into()),
+        }
+    }
+}
+
+impl<'a> Fed<'a> {
+    fn sent(&mut self) -> Result<Sent> {
+        const LONGEST: usize = 64 << 10;
+
+        let lost = |_| Error::Stopped;
+        let mut length = [0; 4];
+
+        self.from.read_exact(&mut length).map_err(lost)?;
+
+        let length = u32::from_le_bytes(length) as usize;
+
+        if length > LONGEST {
+            return Err(Error::Stopped);
+        }
+
+        let mut message = vec![0; length];
+
+        self.from.read_exact(&mut message).map_err(lost)?;
+        postcard::from_bytes(&message).map_err(|_| Error::Stopped)
+    }
+
+    fn reads_content(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        if self.left == 0 || buffer.is_empty() {
+            return Ok(0);
+        }
+
+        if self.of_the_piece == 0 {
+            match self.sent() {
+                Ok(Sent::Bytes(length)) if length > 0 => self.of_the_piece = length as usize,
+                _ => return Err(io::ErrorKind::UnexpectedEof.into()),
+            }
+        }
+
+        let wanted = self.of_the_piece.min(buffer.len());
+        let read = self.from.read(&mut buffer[..wanted])?;
+
+        if read == 0 {
+            return Err(io::ErrorKind::UnexpectedEof.into());
+        }
+
+        self.of_the_piece -= read;
+        self.left = self.left.saturating_sub(read as u64);
+        Ok(read)
+    }
+}
+
+impl Supply for Fed<'_> {
+    fn next(&mut self) -> Result<Option<Item>> {
+        if self.has_ended {
+            return Ok(None);
+        }
+
+        if !self.has_asked {
+            self.has_asked = true;
+            self.outlet.say(&Told::Wants);
+            self.outlet.flush().map_err(|_| Error::Stopped)?;
+        }
+
+        loop {
+            match self.sent()? {
+                Sent::Top { addition, name } => {
+                    let into = self.into.get(addition).ok_or(Error::Stopped)?;
+                    let wanted = into.1.join(OsStr::from_bytes(&name));
+                    let free = free_name(wanted.as_os_str(), &mut self.taken.0);
+
+                    self.top = (name.len(), free);
+                }
+
+                Sent::Item {
+                    name,
+                    what,
+                    size,
+                    mode,
+                    changed,
+                } => {
+                    let (replaced, free) = &self.top;
+                    let below = name.get(*replaced..).ok_or(Error::Stopped)?;
+
+                    let name = [free.as_slice(), below].concat();
+
+                    self.left = size;
+
+                    return Ok(Some(Item {
+                        path: PathBuf::from(OsStr::from_bytes(&name)),
+                        name,
+                        what,
+                        size,
+                        mode,
+                        changed,
+                    }));
+                }
+
+                Sent::End => {
+                    self.has_ended = true;
+                    return Ok(None);
+                }
+
+                Sent::Bytes(_) => return Err(Error::Stopped),
+            }
+        }
+    }
+
+    fn content<'b>(&'b mut self, _: &Item) -> Result<Box<dyn Content + 'b>> {
+        Ok(Box::new(FedContent(self)))
+    }
+}
+
+impl Read for FedContent<'_, '_> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        self.0.reads_content(buffer)
+    }
+}
+
+impl Content for FedContent<'_, '_> {
+    fn blamed(&mut self, _: &Path) -> Option<Error> {
+        None
+    }
 }
 
 impl Plan {
@@ -240,19 +446,7 @@ pub fn edit(
     reading: &Reading,
     level: Level,
 ) -> Result<Vec<LeftOut>> {
-    let (file, kind) = told(archive)?;
-
-    if !kind.can_edit() {
-        return Err(Error::CannotEdit {
-            path: archive.to_path_buf(),
-        });
-    }
-
-    let splits = match kind {
-        Kind::Zip | Kind::SevenZip => Splits::AtBothSlashes,
-        _ => Splits::AtSlashes,
-    };
-    let plan = Plan::of(archive, changes, splits)?;
+    let file = opened(archive)?;
     let about = file
         .metadata()
         .map_err(|source| Error::read(archive, source))?;
@@ -265,30 +459,33 @@ pub fn edit(
         .open(to)
         .map_err(written)?;
 
-    let job = EditJob {
-        archive,
-        to,
-        plan: &plan,
-        reading,
-        level,
-    };
-    let edited = made.try_clone().map_err(written).and_then(|kept| {
-        let left_out = match kind {
-            Kind::Zip => edit_zip(&job, file, made),
-            Kind::SevenZip => edit_seven(&job, file, made),
+    let rewritten = || {
+        let (tops, left_out) = gathered(changes, &made, to, reading.watching)?;
+        let editing = Editing {
+            changes: changes.iter().map(Asked::of).collect(),
+            level,
+            adds: tops.iter().any(|top| !top.items.is_empty()),
+        };
+        let mut heard = Heard::asking(
+            archive,
+            (&file, Some((&made, to))),
+            (reading.password, reading.limits),
+            reading.watching,
+            Job::Edit(editing),
+        )?;
 
-            Kind::Tar | Kind::TarGzip | Kind::TarXz | Kind::TarBzip2 => {
-                edit_tar(&job, file, kind, made)
+        loop {
+            match heard.next()? {
+                Told::Wants => sends(&mut heard, &tops, reading.watching)?,
+                Told::Done(_) => break,
+                _ => return Err(heard.garbled()),
             }
+        }
 
-            _ => Err(Error::CannotEdit {
-                path: archive.to_path_buf(),
-            }),
-        }?;
-
-        kept_as_it_was(&kept, &about, reading.owner).map_err(written)?;
+        kept_as_it_was(&made, &about, reading.owner).map_err(written)?;
         Ok(left_out)
-    });
+    };
+    let edited = rewritten();
 
     if edited.is_err() {
         let _ = fs::remove_file(to);
@@ -301,6 +498,167 @@ pub fn edit(
             error
         }
     })
+}
+
+pub(crate) fn edited(
+    (file, goal, fed): (File, File, File),
+    archive: &Path,
+    reading: &Reading,
+    editing: Editing,
+    outlet: &Outlet,
+) -> Result<()> {
+    let (file, kind) = told_of(file, archive)?;
+    let cannot = || Error::CannotEdit {
+        path: archive.to_path_buf(),
+    };
+
+    if !kind.can_edit() {
+        return Err(cannot());
+    }
+
+    let splits = match kind {
+        Kind::Zip | Kind::SevenZip => Splits::AtBothSlashes,
+        _ => Splits::AtSlashes,
+    };
+    let changes: Vec<Change> = editing.changes.into_iter().map(Asked::change).collect();
+
+    let plan = Plan::of(archive, &changes, splits)?;
+    let job = EditJob {
+        archive,
+        to: Path::new(""),
+        plan: &plan,
+        reading,
+        level: editing.level,
+        adds: editing.adds,
+    };
+    let mut supply = Fed {
+        from: BufReader::with_capacity(PIECE, fed),
+        outlet,
+        into: &plan.additions,
+        taken: Places::default(),
+        top: (0, Vec::new()),
+        left: 0,
+        of_the_piece: 0,
+        has_asked: false,
+        has_ended: !editing.adds,
+    };
+
+    match kind {
+        Kind::Zip => edit_zip(&job, file, goal, &mut supply),
+        Kind::SevenZip => edit_seven(&job, file, goal, &mut supply),
+
+        Kind::Tar | Kind::TarGzip | Kind::TarXz | Kind::TarBzip2 => {
+            edit_tar(&job, file, kind, goal, &mut supply)
+        }
+
+        _ => Err(cannot()),
+    }
+}
+
+fn gathered(
+    changes: &[Change],
+    made: &File,
+    to: &Path,
+    watching: &dyn Watching,
+) -> Result<(Vec<Top>, Vec<LeftOut>)> {
+    let about = made
+        .metadata()
+        .map_err(|source| Error::written(to, source))?;
+    let mut gathered = Gathered {
+        items: Vec::new(),
+        left_out: Vec::new(),
+        made: (about.dev(), about.ino()),
+        watching,
+    };
+    let additions = changes.iter().filter_map(|change| match change {
+        Change::Add { sources, into } => Some((sources, into)),
+        _ => None,
+    });
+    let mut tops = Vec::new();
+
+    for (addition, (sources, into)) in additions.enumerate() {
+        for source in sources {
+            let (path, name) = without_links_above(source)?;
+            let name = name.into_vec();
+            let before = gathered.left_out.len();
+
+            gathered.take(path, name.clone())?;
+
+            for left_out in &mut gathered.left_out[before..] {
+                left_out.name = into.join(&left_out.name);
+            }
+
+            tops.push(Top {
+                addition,
+                name,
+                items: std::mem::take(&mut gathered.items),
+            });
+        }
+    }
+
+    Ok((tops, gathered.left_out))
+}
+
+fn sends(heard: &mut Heard, tops: &[Top], watching: &dyn Watching) -> Result<()> {
+    const SENT_AT_ONCE: usize = 64 << 10;
+
+    let mut held = Vec::new();
+    let mut piece = vec![0; PIECE];
+
+    for top in tops {
+        framed(
+            &mut held,
+            &Sent::Top {
+                addition: top.addition,
+                name: top.name.clone(),
+            },
+        );
+
+        for item in &top.items {
+            framed(
+                &mut held,
+                &Sent::Item {
+                    name: item.name.clone(),
+                    what: item.what.clone(),
+                    size: item.size,
+                    mode: item.mode,
+                    changed: item.changed,
+                },
+            );
+
+            if matches!(item.what, What::File) {
+                let mut source = Source::of(item, watching)?;
+
+                loop {
+                    let read = match source.read(&mut piece) {
+                        Ok(0) => break,
+                        Ok(read) => read,
+                        Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+
+                        Err(_) => {
+                            return Err(source.blamed(&item.path).unwrap_or(Error::Stopped));
+                        }
+                    };
+
+                    framed(&mut held, &Sent::Bytes(read as u32));
+                    held.extend_from_slice(&piece[..read]);
+
+                    if held.len() >= SENT_AT_ONCE {
+                        heard.feeds(&held)?;
+                        held.clear();
+                    }
+                }
+            }
+
+            if held.len() >= SENT_AT_ONCE {
+                heard.feeds(&held)?;
+                held.clear();
+            }
+        }
+    }
+
+    framed(&mut held, &Sent::End);
+    heard.feeds(&held)
 }
 
 fn kept_as_it_was(made: &File, before: &fs::Metadata, owner: Option<Owner>) -> io::Result<()> {
@@ -317,36 +675,7 @@ fn kept_as_it_was(made: &File, before: &fs::Metadata, owner: Option<Owner>) -> i
     made.sync_all()
 }
 
-fn gather_additions(
-    made: &File,
-    to: &Path,
-    plan: &Plan,
-    existing: &mut Places,
-    watching: &dyn Watching,
-) -> Result<(Vec<Item>, Vec<LeftOut>)> {
-    let about = made
-        .metadata()
-        .map_err(|source| Error::written(to, source))?;
-    let mut gathered = Gathered {
-        items: Vec::new(),
-        left_out: Vec::new(),
-        made: (about.dev(), about.ino()),
-        watching,
-    };
-
-    for (sources, into) in &plan.additions {
-        for source in sources {
-            let (path, name) = without_links_above(source)?;
-            let free = free_name(into.join(name).as_os_str(), &mut existing.0);
-
-            gathered.take(path, free)?;
-        }
-    }
-
-    Ok((gathered.items, gathered.left_out))
-}
-
-fn edit_zip(job: &EditJob<'_>, mut file: File, made: File) -> Result<Vec<LeftOut>> {
+fn edit_zip(job: &EditJob<'_>, mut file: File, made: File, supply: &mut Fed<'_>) -> Result<()> {
     const MARKED_AS_UTF8: u16 = 1 << 11;
 
     let (archive, to, plan, reading) = (job.archive, job.to, job.plan, job.reading);
@@ -403,8 +732,10 @@ fn edit_zip(job: &EditJob<'_>, mut file: File, made: File) -> Result<Vec<LeftOut
         .filter(|(_, place, _)| !plan.is_removed(place))
         .map(|(at, place, is_folder)| (at, plan.renamed(&place), is_folder))
         .collect();
-    let (items, left_out) = gather_additions(&made, to, plan, &mut existing, reading.watching)?;
-    let password = if is_locked && !items.is_empty() {
+
+    supply.taken = std::mem::take(&mut existing);
+
+    let password = if is_locked && job.adds {
         Some(prove_the_password(archive, &mut src, reading)?)
     } else {
         None
@@ -417,7 +748,7 @@ fn edit_zip(job: &EditJob<'_>, mut file: File, made: File) -> Result<Vec<LeftOut
         writer
             .set_raw_comment(comment)
             .map_err(|source| zip_not_written(to, source))?;
-        write_zip_edits(job, &mut src, &mut writer, &keep, &items, password)?;
+        write_zip_edits(job, &mut src, &mut writer, &keep, supply, password)?;
         writer
             .finish()
             .map_err(|source| zip_not_written(to, source))?
@@ -430,7 +761,7 @@ fn edit_zip(job: &EditJob<'_>, mut file: File, made: File) -> Result<Vec<LeftOut
         writer
             .set_raw_comment(comment)
             .map_err(|source| zip_not_written(to, source))?;
-        write_zip_edits(job, &mut src, &mut writer, &keep, &items, None)?;
+        write_zip_edits(job, &mut src, &mut writer, &keep, supply, None)?;
         writer
             .finish()
             .map_err(|source| zip_not_written(to, source))?
@@ -438,7 +769,7 @@ fn edit_zip(job: &EditJob<'_>, mut file: File, made: File) -> Result<Vec<LeftOut
             .map_err(|source| Error::written(to, source))?;
     }
 
-    Ok(left_out)
+    Ok(())
 }
 
 fn write_zip_edits<R: Read + Seek, W: Write + Seek>(
@@ -446,7 +777,7 @@ fn write_zip_edits<R: Read + Seek, W: Write + Seek>(
     src: &mut ZipArchive<R>,
     writer: &mut ZipWriter<W>,
     keep: &[(usize, Option<PathBuf>, bool)],
-    items: &[Item],
+    supply: &mut Fed<'_>,
     password: Option<&Secret>,
 ) -> Result<()> {
     let (to, plan, reading) = (job.to, job.plan, job.reading);
@@ -490,13 +821,13 @@ fn write_zip_edits<R: Read + Seek, W: Write + Seek>(
         writer.add_directory(name, options).map_err(fault)?;
     }
 
-    write_zip_items(writer, items, to, job.level, password, reading.watching)
+    write_zip_items(writer, supply, to, job.level, password)
 }
 
-fn members_of_a_tar(job: &EditJob<'_>, kind: Kind) -> Result<Vec<Member>> {
+fn members_of_a_tar(job: &EditJob<'_>, file: &File, kind: Kind) -> Result<Vec<Member>> {
     let (archive, reading) = (job.archive, job.reading);
     let damaged = |source| Error::damaged(archive, source);
-    let (file, _) = told(archive)?;
+    let file = again(file).map_err(|source| Error::read(archive, source))?;
 
     let mut tar = TarReader::new(unsqueezed(archive, file, kind, reading.watching)?);
     let mut members = Vec::new();
@@ -522,16 +853,28 @@ fn members_of_a_tar(job: &EditJob<'_>, kind: Kind) -> Result<Vec<Member>> {
     Ok(members)
 }
 
-fn edit_tar(job: &EditJob<'_>, file: File, kind: Kind, made: File) -> Result<Vec<LeftOut>> {
+fn again(mut file: &File) -> io::Result<File> {
+    file.rewind()?;
+    file.try_clone()
+}
+
+fn edit_tar(
+    job: &EditJob<'_>,
+    file: File,
+    kind: Kind,
+    made: File,
+    supply: &mut Fed<'_>,
+) -> Result<()> {
     let (archive, to, plan, reading, level) =
         (job.archive, job.to, job.plan, job.reading, job.level);
     let written = |source| Error::written(to, source);
-    let members = members_of_a_tar(job, kind)?;
+    let members = members_of_a_tar(job, &file, kind)?;
+    let file = again(&file).map_err(|source| Error::read(archive, source))?;
     let before = members.iter().map(|member| member.place.as_path());
 
-    let mut existing = plan.places_after(archive, before)?;
+    supply.taken = plan.places_after(archive, before)?;
+
     let links = HardLinks::of(&members, plan);
-    let (items, left_out) = gather_additions(&made, to, plan, &mut existing, reading.watching)?;
 
     let run = |writer: &mut dyn Write| -> Result<()> {
         let mut tar_out = TarWriter::new(writer);
@@ -650,7 +993,7 @@ fn edit_tar(job: &EditJob<'_>, file: File, kind: Kind, made: File) -> Result<Vec
                 .map_err(written)?;
         }
 
-        write_tar(&items, tar_out, to, reading.watching)?;
+        write_tar(supply, tar_out, to)?;
         Ok(())
     };
 
@@ -703,10 +1046,10 @@ fn edit_tar(job: &EditJob<'_>, file: File, kind: Kind, made: File) -> Result<Vec
         }
     }
 
-    Ok(left_out)
+    Ok(())
 }
 
-fn edit_seven(job: &EditJob<'_>, file: File, made: File) -> Result<Vec<LeftOut>> {
+fn edit_seven(job: &EditJob<'_>, file: File, made: File, supply: &mut Fed<'_>) -> Result<()> {
     let (archive, to, plan, reading, level) =
         (job.archive, job.to, job.plan, job.reading, job.level);
     let password = reading
@@ -741,9 +1084,9 @@ fn edit_seven(job: &EditJob<'_>, file: File, made: File) -> Result<Vec<LeftOut>>
                 .flatten()
         })
         .collect();
-    let mut existing = plan.places_after(archive, members.iter().map(PathBuf::as_path))?;
 
-    let (items, left_out) = gather_additions(&made, to, plan, &mut existing, reading.watching)?;
+    supply.taken = plan.places_after(archive, members.iter().map(PathBuf::as_path))?;
+
     let fault = |source| seven_not_written(to, source);
     let mut writer = ArchiveWriter::new(made).map_err(fault)?;
 
@@ -814,11 +1157,11 @@ fn edit_seven(job: &EditJob<'_>, file: File, made: File) -> Result<Vec<LeftOut>>
             .map_err(fault)?;
     }
 
-    write_seven_items(&mut writer, &items, to, reading.watching)?;
+    write_seven_items(&mut writer, supply, to)?;
     writer
         .finish()
         .map_err(|source| Error::written(to, source))?;
-    Ok(left_out)
+    Ok(())
 }
 
 fn copy_checked(

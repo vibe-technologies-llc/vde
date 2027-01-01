@@ -2903,6 +2903,7 @@ dependencies = [
  "seccompiler",
  "thiserror 2.0.28",
  "vde-core",
+ "zeroize",
 ]
 
 [[package]]
@@ -3477,12 +3478,14 @@ dependencies = [
  "hmac",
  "jiff",
  "lzma-rust2",
+ "postcard",
  "rustix",
  "ruzstd",
  "serde",
  "sevenz-rust2",
  "sha1",
  "thiserror 2.0.28",
+ "vde-apart",
  "vde-core",
  "zeroize",
  "zip",

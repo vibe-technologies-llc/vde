@@ -14,6 +14,7 @@ rustix.workspace = true
 seccompiler.workspace = true
 thiserror.workspace = true
 vde-core.workspace = true
+zeroize.workspace = true
 
 [lints]
 workspace = true

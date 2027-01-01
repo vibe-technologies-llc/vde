@@ -89,6 +89,22 @@ pub enum Error {
     PasswordNotSupported { format: Format },
     #[error("{} cannot be changed in place", path.display())]
     CannotEdit { path: PathBuf },
+    #[error("the process that reads {} could not be started", path.display())]
+    ReaderNotStarted {
+        path: PathBuf,
+        #[source]
+        source: vde_apart::Error,
+    },
+    #[error("the process that reads {} ended before it was done", path.display())]
+    ReaderEnded {
+        path: PathBuf,
+        #[source]
+        source: vde_apart::Error,
+    },
+    #[error("the process that reads {} stopped answering", path.display())]
+    ReaderSilent { path: PathBuf },
+    #[error("the process that reads {} said what cannot be true", path.display())]
+    ReaderGarbled { path: PathBuf },
 }
 
 impl Error {

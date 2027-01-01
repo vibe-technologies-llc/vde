@@ -138,6 +138,11 @@ pub fn told(error: &vde_packing::Error) -> String {
         Packing::NeedsPassword { path } => words::needs_a_password(path.display()),
         Packing::WrongPassword { path } => words::wrong_password(path.display()),
         Packing::Stopped => words::was_stopped().to_owned(),
+
+        Packing::ReaderNotStarted { path, .. }
+        | Packing::ReaderEnded { path, .. }
+        | Packing::ReaderGarbled { path } => words::archive_reading_ended(path.display()),
+        Packing::ReaderSilent { path } => words::archive_reading_silent(path.display()),
     }
 }
 

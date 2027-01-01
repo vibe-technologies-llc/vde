@@ -7,9 +7,10 @@ use std::{
 use sevenz_rust2::{ArchiveEntry, ArchiveReader, EntryDecision, Password};
 
 use crate::{
+    apart::Teller,
     error::{Error, Result},
     names::{Splits, placed},
-    tree::{MOST_MEMORY, PIECE, Tree, Why},
+    tree::{MOST_MEMORY, PIECE, Why},
     unpacking::{Listed, Reading, Sort},
     watching::Followed,
 };
@@ -97,7 +98,7 @@ pub(crate) fn list_each(
 }
 
 pub(crate) fn unpack(
-    tree: &mut Tree,
+    tree: &mut Teller,
     path: &Path,
     file: File,
     reading: &Reading,
@@ -311,7 +312,7 @@ pub(crate) fn test(path: &Path, file: File, reading: &Reading) -> Result<u64> {
 }
 
 fn unpacked(
-    tree: &mut Tree,
+    tree: &mut Teller,
     path: &Path,
     entry: &ArchiveEntry,
     data: &mut dyn Read,

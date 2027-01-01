@@ -18,10 +18,11 @@ use zeroize::Zeroizing;
 use zip::{CompressionMethod, ExtraField, ZipArchive, result::ZipError};
 
 use crate::{
+    apart::Teller,
     error::{Error, Result},
     names::{Splits, decoded, placed},
     streams::{Squeeze, squeezed},
-    tree::{MOST_MEMORY, PIECE, Tree, Why},
+    tree::{MOST_MEMORY, PIECE, Why},
     unpacking::{Listed, Reading, Sort},
     watching::Followed,
 };
@@ -455,7 +456,7 @@ pub(crate) fn list_each(
 }
 
 pub(crate) fn unpack(
-    tree: &mut Tree,
+    tree: &mut Teller,
     path: &Path,
     file: File,
     reading: &Reading,

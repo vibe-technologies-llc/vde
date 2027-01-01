@@ -227,9 +227,13 @@ impl<'a> Device<'a> {
                 at,
             },
 
-            Fault::Read(source) => Error::Read {
-                path: from.to_path_buf(),
-                source,
+            Fault::Read(source) => match source.downcast::<vde_packing::Error>() {
+                Ok(vde_packing::Error::Stopped) => Error::Stopped,
+                Ok(error) => Error::Image(error),
+                Err(source) => Error::Read {
+                    path: from.to_path_buf(),
+                    source,
+                },
             },
 
             Fault::Write(source) if source.raw_os_error() == Some(NO_ROOM) => Error::TooLarge {

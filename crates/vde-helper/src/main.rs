@@ -4,6 +4,10 @@ mod login;
 use std::{env, io, process::ExitCode};
 
 fn main() -> ExitCode {
+    if let Some(read) = vde_work::reads_apart() {
+        return read;
+    }
+
     let mut arguments = env::args().skip(1);
 
     let asked = arguments.next().unwrap_or_default();

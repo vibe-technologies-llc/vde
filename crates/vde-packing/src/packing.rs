@@ -26,6 +26,7 @@ use vde_core::Secret;
 use zip::{AesMode, CompressionMethod, ZipWriter, result::ZipError, write::FullFileOptions};
 
 pub use self::editing::{Change, edit};
+pub(crate) use self::editing::{Editing, edited};
 use crate::{
     error::{Error, Result},
     tar::{TarEntry, TarSort, TarWriter},
@@ -64,7 +65,7 @@ pub struct Packing<'a> {
     pub watching: &'a dyn Watching,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 enum What {
     Folder,
     File,
@@ -88,6 +89,11 @@ struct Gathered<'a> {
     watching: &'a dyn Watching,
 }
 
+struct Walked<'a> {
+    items: std::vec::IntoIter<Item>,
+    watching: &'a dyn Watching,
+}
+
 struct Source<'a> {
     file: File,
     left: u64,
@@ -98,6 +104,36 @@ struct Source<'a> {
 enum Fault {
     Changed,
     Read(io::Error),
+}
+
+trait Supply {
+    fn next(&mut self) -> Result<Option<Item>>;
+    fn content<'a>(&'a mut self, item: &Item) -> Result<Box<dyn Content + 'a>>;
+}
+
+trait Content: Read {
+    fn blamed(&mut self, path: &Path) -> Option<Error>;
+}
+
+impl Supply for Walked<'_> {
+    fn next(&mut self) -> Result<Option<Item>> {
+        Ok(self.items.next())
+    }
+
+    fn content<'a>(&'a mut self, item: &Item) -> Result<Box<dyn Content + 'a>> {
+        Ok(Box::new(Source::of(item, self.watching)?))
+    }
+}
+
+impl Content for Source<'_> {
+    fn blamed(&mut self, path: &Path) -> Option<Error> {
+        self.fault.take().map(|fault| match fault {
+            Fault::Changed => Error::Changed {
+                path: path.to_path_buf(),
+            },
+            Fault::Read(source) => Error::read(path, source),
+        })
+    }
 }
 
 impl Format {
@@ -269,16 +305,6 @@ impl<'a> Source<'a> {
             watching,
         })
     }
-
-    fn blame(self, path: &Path, to: &Path, otherwise: io::Error) -> Error {
-        match self.fault {
-            Some(Fault::Changed) => Error::Changed {
-                path: path.to_path_buf(),
-            },
-            Some(Fault::Read(source)) => Error::read(path, source),
-            None => Error::written(to, otherwise),
-        }
-    }
 }
 
 impl Read for Source<'_> {
@@ -398,7 +424,10 @@ fn packed_into(
         .watching
         .expect(gathered.items.iter().map(|item| item.size).sum());
 
-    let items = &gathered.items;
+    let items = &mut Walked {
+        items: gathered.items.into_iter(),
+        watching: packing.watching,
+    };
 
     match packing.format {
         Format::Zip => write_zip(items, made, to, packing)?,
@@ -407,7 +436,7 @@ fn packed_into(
         Format::TarGzip => {
             let squeezed = GzEncoder::new(BufWriter::new(made), packing.level.gzip());
 
-            write_tar(items, TarWriter::new(squeezed), to, packing.watching)?
+            write_tar(items, TarWriter::new(squeezed), to)?
                 .finish()
                 .and_then(|mut file| file.flush())
                 .map_err(written)?;
@@ -420,7 +449,7 @@ fn packed_into(
             )
             .map_err(written)?;
 
-            write_tar(items, TarWriter::new(squeezed), to, packing.watching)?
+            write_tar(items, TarWriter::new(squeezed), to)?
                 .finish()
                 .and_then(|mut file| file.flush())
                 .map_err(written)?;
@@ -469,8 +498,8 @@ fn free_name(name: &OsStr, taken: &mut HashSet<Vec<u8>>) -> Vec<u8> {
     free
 }
 
-fn poured(item: &Item, into: &mut dyn Write, to: &Path, watching: &dyn Watching) -> Result<()> {
-    let mut source = Source::of(item, watching)?;
+fn poured(supply: &mut dyn Supply, item: &Item, into: &mut dyn Write, to: &Path) -> Result<()> {
+    let mut source = supply.content(item)?;
     let mut piece = vec![0; PIECE];
 
     loop {
@@ -478,7 +507,12 @@ fn poured(item: &Item, into: &mut dyn Write, to: &Path, watching: &dyn Watching)
             Ok(0) => return Ok(()),
             Ok(read) => read,
             Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-            Err(error) => return Err(source.blame(&item.path, to, error)),
+
+            Err(error) => {
+                return Err(source
+                    .blamed(&item.path)
+                    .unwrap_or_else(|| Error::written(to, error)));
+            }
         };
 
         into.write_all(&piece[..read])
@@ -486,15 +520,10 @@ fn poured(item: &Item, into: &mut dyn Write, to: &Path, watching: &dyn Watching)
     }
 }
 
-fn write_tar<W: Write>(
-    items: &[Item],
-    mut tar: TarWriter<W>,
-    to: &Path,
-    watching: &dyn Watching,
-) -> Result<W> {
+fn write_tar<W: Write>(supply: &mut dyn Supply, mut tar: TarWriter<W>, to: &Path) -> Result<W> {
     let written = |source| Error::written(to, source);
 
-    for item in items {
+    while let Some(item) = supply.next()? {
         let mut name = item.name.clone();
 
         let (sort, link) = match &item.what {
@@ -520,7 +549,7 @@ fn write_tar<W: Write>(
         .map_err(written)?;
 
         if matches!(item.what, What::File) {
-            poured(item, &mut tar, to, watching)?;
+            poured(supply, &item, &mut tar, to)?;
             tar.pad(item.size).map_err(written)?;
         }
     }
@@ -598,20 +627,13 @@ fn local_time(changed: i64) -> Option<zip::DateTime> {
     .ok()
 }
 
-fn write_zip(items: &[Item], file: File, to: &Path, packing: &Packing) -> Result<()> {
+fn write_zip(supply: &mut dyn Supply, file: File, to: &Path, packing: &Packing) -> Result<()> {
     let fault = |source| zip_not_written(to, source);
 
     if let Some(password) = packing.password {
         let mut zip = ZipWriter::new_stream(BufWriter::new(file));
 
-        write_zip_items(
-            &mut zip,
-            items,
-            to,
-            packing.level,
-            Some(password),
-            packing.watching,
-        )?;
+        write_zip_items(&mut zip, supply, to, packing.level, Some(password))?;
         zip.finish()
             .map_err(fault)?
             .into_inner()
@@ -620,7 +642,7 @@ fn write_zip(items: &[Item], file: File, to: &Path, packing: &Packing) -> Result
     } else {
         let mut zip = ZipWriter::new(file);
 
-        write_zip_items(&mut zip, items, to, packing.level, None, packing.watching)?;
+        write_zip_items(&mut zip, supply, to, packing.level, None)?;
         zip.finish().map_err(fault)?;
     }
 
@@ -629,28 +651,27 @@ fn write_zip(items: &[Item], file: File, to: &Path, packing: &Packing) -> Result
 
 fn write_zip_items<W: Write + Seek>(
     zip: &mut ZipWriter<W>,
-    items: &[Item],
+    supply: &mut dyn Supply,
     to: &Path,
     level: Level,
     password: Option<&Secret>,
-    watching: &dyn Watching,
 ) -> Result<()> {
     let fault = |source| zip_not_written(to, source);
 
-    for item in items {
-        let name = text_of(item, &item.name)?;
-        let options = zip_options(item, to, level, password)?;
+    while let Some(item) = supply.next()? {
+        let name = text_of(&item, &item.name)?;
+        let options = zip_options(&item, to, level, password)?;
 
         match &item.what {
             What::Folder => zip.add_directory(name, options).map_err(fault)?,
 
             What::Link(target) => zip
-                .add_symlink(name, text_of(item, target)?, options)
+                .add_symlink(name, text_of(&item, target)?, options)
                 .map_err(fault)?,
 
             What::File => {
                 zip.start_file(name, options).map_err(fault)?;
-                poured(item, zip, to, watching)?;
+                poured(supply, &item, zip, to)?;
             }
         }
     }
@@ -676,12 +697,12 @@ fn configure_seven<W: Write + Seek>(
     }
 }
 
-fn write_seven(items: &[Item], file: File, to: &Path, packing: &Packing) -> Result<()> {
+fn write_seven(supply: &mut dyn Supply, file: File, to: &Path, packing: &Packing) -> Result<()> {
     let fault = |source| seven_not_written(to, source);
     let mut seven = ArchiveWriter::new(file).map_err(fault)?;
 
     configure_seven(&mut seven, packing.level, packing.password);
-    write_seven_items(&mut seven, items, to, packing.watching)?;
+    write_seven_items(&mut seven, supply, to)?;
     seven
         .finish()
         .map_err(|source| Error::written(to, source))?;
@@ -690,9 +711,8 @@ fn write_seven(items: &[Item], file: File, to: &Path, packing: &Packing) -> Resu
 
 fn write_seven_items<W: Write + Seek>(
     seven: &mut ArchiveWriter<W>,
-    items: &[Item],
+    supply: &mut dyn Supply,
     to: &Path,
-    watching: &dyn Watching,
 ) -> Result<()> {
     const UNIX_ATTRIBUTES: u32 = 0x8000;
     const AS_A_FOLDER: u32 = 0x10;
@@ -702,8 +722,8 @@ fn write_seven_items<W: Write + Seek>(
 
     let fault = |source| seven_not_written(to, source);
 
-    for item in items {
-        let name = text_of(item, &item.name)?;
+    while let Some(item) = supply.next()? {
+        let name = text_of(&item, &item.name)?;
         let (mode, attribute) = match item.what {
             What::Folder => (FOLDER_MODE, AS_A_FOLDER),
             What::File => (FILE_MODE, AS_A_FILE),
@@ -745,16 +765,15 @@ fn write_seven_items<W: Write + Seek>(
             }
 
             What::File => {
-                let mut source = Source::of(item, watching)?;
+                let mut source = supply.content(&item)?;
 
                 match seven.push_archive_entry(entry, Some(&mut source)) {
                     Ok(pushed) => pushed,
 
                     Err(error) => {
-                        return Err(match source.fault {
-                            None => seven_not_written(to, error),
-                            Some(_) => source.blame(&item.path, to, io::ErrorKind::Other.into()),
-                        });
+                        return Err(source
+                            .blamed(&item.path)
+                            .unwrap_or_else(|| seven_not_written(to, error)));
                     }
                 }
             }

@@ -58,8 +58,6 @@ the settings say so. For one in a sandbox it is a wall.
 - [S] The keyring: a program that nobody was asked about yet reads the names and attributes of all entries, as `libsecret` loads them before it asks to
   unlock. One that is refused still learns that an entry is there while all is locked, and from the answer when it keeps one of the same attributes.
 - [M] The keyring reviewed for its security by somebody who did not write it, before anyone relies on it: the file, the keys, who is let in and what is asked.
-- [M] Unpacking, changing and testing an archive, and pouring a packed image onto a drive, read it in the program that writes: the reading done by a process
-  that may write below the goal alone, or hand what it read to one that does.
 - [S] What the parts of the shell, the greeter and the services are started with is cut to what each needs, in their systemd units.
 
 ## 3. A window
@@ -290,8 +288,9 @@ the settings say so. For one in a sandbox it is a wall.
   widening the columns of a table and dragging files.
 - [S] Screen readers: settings shown from a `Book` tell only what is chosen in them, not the page.
 - [S] `vde-files`: what is written in PDF documents found by the search, which reads plain text, office documents and e-books.
-- [S] `vde-work`: archives an administrator unpacks are read by a process without root, and what an administrator puts into a folder of another
-  person refuses that person's links on the way there.
+- [S] `vde-work`: what an administrator puts into a folder of another person refuses that person's links on the way there.
+- [S] `vde-packing`: the files of a plain tar are copied by the program out of the archive, at the place its reader names, rather than through the
+  reader, which takes half as long again on one core.
 - [S] `vde-packing`: RAR read once a sound pure Rust reader with a free licence exists.
 - [S] `vde-packing`: an edited tar archive keeps who its files belong to, their extended attributes, and what devices and pipes are, all of which are
   dropped now, and an edited ZIP archive keeps every entry of a name that is in it twice.

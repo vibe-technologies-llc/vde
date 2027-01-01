@@ -1,6 +1,7 @@
 use std::{
     fs,
     os::unix::fs::{MetadataExt, symlink},
+    slice,
 };
 
 use vde_core::Secret;
@@ -556,9 +557,12 @@ fn what_is_listed_is_named_as_selective_unpacking_asks_for_it() {
 
         let out = scratch.at(&format!("out-{at}"));
 
-        unpack_chosen(archive, &out, &Reading::default(), &|path| {
-            path == listed[0].name
-        })
+        unpack_chosen(
+            archive,
+            &out,
+            &Reading::default(),
+            slice::from_ref(&listed[0].name),
+        )
         .unwrap();
 
         assert_eq!(fs::read_to_string(out.join("in/a")).unwrap(), "a");
