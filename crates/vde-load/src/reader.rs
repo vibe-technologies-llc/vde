@@ -25,7 +25,9 @@ use crate::{
         Graphics, Machine, Moved, Ticks, memory_in, moved_by_disks, moved_by_networks, share,
         ticks_in,
     },
+    network::{Counting, Network},
     process::{Process, Stat, Who, command_in},
+    sockets::holders_of_sockets,
 };
 
 const LOOKS_EVERY: u32 = 16;
@@ -54,6 +56,7 @@ pub struct Reader {
     chip: Option<Chip>,
     cards: Vec<Card>,
     engines: HashMap<(String, Engine), f32>,
+    network: Option<Network>,
 }
 
 #[derive(Debug)]
@@ -75,6 +78,7 @@ struct Known {
     person: u32,
     command: Arc<[String]>,
     belongs: Arc<Belongs>,
+    group: Option<u64>,
     draws_by: Vec<String>,
     clients: Vec<Client>,
 }
@@ -108,7 +112,16 @@ impl Reader {
             chip: None,
             cards: Vec::new(),
             engines: HashMap::new(),
+            network: None,
         }
+    }
+
+    pub fn hears_of_the_network(&mut self, counting: Counting) {
+        self.network.get_or_insert_default().hears(counting);
+    }
+
+    pub fn forgets_the_network(&mut self) {
+        self.network = None;
     }
 
     pub fn read(&mut self, now: Instant) -> Load {
@@ -220,7 +233,32 @@ impl Reader {
 
         self.known.retain(|_, known| known.last == readings);
         processes.sort_unstable_by_key(|process| process.who);
+        self.shares_out_the_network(&mut processes);
         processes
+    }
+
+    fn shares_out_the_network(&mut self, processes: &mut [Process]) {
+        let Some(network) = &mut self.network else {
+            return;
+        };
+        let own: Vec<(u32, Option<u64>)> = processes
+            .iter()
+            .filter(|process| process.person == self.person)
+            .map(|process| {
+                let known = self.known.get(&process.who);
+
+                (process.who.pid, known.and_then(|known| known.group))
+            })
+            .collect();
+        let proc = &self.proc;
+
+        network.is_shared_out(&own, |among| holders_of_sockets(proc, among));
+
+        for process in processes {
+            if process.person == self.person {
+                process.network = network.of(process.who.pid);
+            }
+        }
     }
 
     fn read_a_process(&mut self, pid: u32, since: Since) -> Option<Process> {
@@ -254,6 +292,7 @@ impl Reader {
             person: u32::MAX,
             command: Arc::from([]),
             belongs: Arc::default(),
+            group: None,
             draws_by: Vec::new(),
             clients: Vec::new(),
         });
@@ -262,7 +301,7 @@ impl Reader {
         known.last = self.readings;
 
         if is_new || age == 1 || *known.name != *stat.name {
-            known.learns_who_it_is(&folder, &stat.name, &mut self.text);
+            known.learns_who_it_is(&folder, &self.sys, &stat.name, &mut self.text);
         }
 
         let is_own = known.person == self.person;
@@ -298,6 +337,7 @@ impl Reader {
             processor: share(stat.ticks.saturating_sub(ticks), since.ticks),
             memory: self.memory_of(&folder).unwrap_or_default(),
             disk,
+            network: None,
             graphics,
         })
     }
@@ -320,7 +360,7 @@ impl Reader {
 }
 
 impl Known {
-    fn learns_who_it_is(&mut self, folder: &Path, name: &str, text: &mut Vec<u8>) {
+    fn learns_who_it_is(&mut self, folder: &Path, sys: &Path, name: &str, text: &mut Vec<u8>) {
         self.name = Arc::from(name);
         self.person = fs::metadata(folder).map_or(self.person, |folder| folder.uid());
         self.command = bytes_of(&folder.join("cmdline"), text)
@@ -330,6 +370,8 @@ impl Known {
 
         if let Some(groups) = text_of(&folder.join("cgroup"), text) {
             let belongs = Belongs::told_by(&groups);
+
+            self.group = group_told_by(&groups, &sys.join("fs/cgroup"));
 
             if *self.belongs != belongs {
                 self.belongs = Arc::new(belongs);
@@ -373,6 +415,13 @@ impl Known {
         self.clients = clients;
         drawn
     }
+}
+
+fn group_told_by(groups: &str, among: &Path) -> Option<u64> {
+    let path = groups.lines().find_map(|line| line.strip_prefix("0::/"))?;
+    let group = fs::metadata(among.join(path)).ok()?;
+
+    Some(group.ino())
 }
 
 fn is_a_device(known: &mut HashMap<String, bool>, among: &Path, name: &str) -> bool {

@@ -329,6 +329,9 @@ fn speed(app: &Disks, disk: &Disk) -> View {
     let reads = measured
         .and_then(vde_drives::Speed::reads_at)
         .map_or_else(|| "\u{2013}".to_owned(), speed_told);
+    let writes = measured
+        .and_then(|speed| speed.writes_at)
+        .map_or_else(|| "\u{2013}".to_owned(), speed_told);
     let answers = measured.and_then(|speed| speed.answers_after).map_or_else(
         || "\u{2013}".to_owned(),
         |time| words::milliseconds(vde_words::numbers().shortest(time.as_secs_f64() * 1e3, 2)),
@@ -346,6 +349,8 @@ fn speed(app: &Disks, disk: &Disk) -> View {
     let mut all = vec![Element::row(vec![
         figure(words::reads_at(), reads),
         Element::gap(0.0),
+        figure(words::writes_at(), writes),
+        Element::gap(0.0),
         figure(words::answers_after(), answers),
         Element::Spread,
         press,
@@ -358,8 +363,14 @@ fn speed(app: &Disks, disk: &Disk) -> View {
             Element::Spread,
             small(words::end_of_the_drive(), Tone::Faint),
         ]));
-    } else {
-        all.push(small(words::measure_about(), Tone::Faint));
+    }
+
+    let is_mounted = disk.parts().iter().any(|part| !part.at.is_empty());
+
+    if !is_mounted {
+        all.push(prose(words::measure_unmounted(), Size::Small, Tone::Faint));
+    } else if measured.is_none() {
+        all.push(prose(words::measure_about(), Size::Small, Tone::Faint));
     }
 
     Area {

@@ -67,7 +67,11 @@ impl Sizing {
         (gigabytes * GIGABYTE) as u64 / MEBIBYTE * MEBIBYTE
     }
 
-    pub fn view(&self, changed: impl Fn(Self) -> Message + Clone + 'static) -> [View; 3] {
+    pub fn view(
+        &self,
+        name: &str,
+        changed: impl Fn(Self) -> Message + Clone + 'static,
+    ) -> [View; 3] {
         const WIDE: f32 = 116.0;
 
         let (kept, says) = (self.clone(), changed.clone());
@@ -111,7 +115,7 @@ impl Sizing {
 
         [
             Element::row(vec![
-                text(words::size(), Size::Plain, Tone::Plain, false),
+                text(name, Size::Plain, Tone::Plain, false),
                 Element::Spread,
                 Area {
                     wide: Wide::Fixed(WIDE),

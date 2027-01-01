@@ -24,6 +24,7 @@ pub const TABLE: &str = "org.freedesktop.UDisks2.PartitionTable";
 pub const DRIVE: &str = "org.freedesktop.UDisks2.Drive";
 pub const ATA: &str = "org.freedesktop.UDisks2.Drive.Ata";
 pub const NVME: &str = "org.freedesktop.UDisks2.NVMe.Controller";
+pub const NAMESPACE: &str = "org.freedesktop.UDisks2.NVMe.Namespace";
 pub const JOB: &str = "org.freedesktop.UDisks2.Job";
 const NOWHERE: &str = "/";
 

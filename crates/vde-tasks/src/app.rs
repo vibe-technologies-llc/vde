@@ -23,7 +23,7 @@ use vde_toolkit::{
     widgets::{Icon, Measure, Question, Rect},
 };
 use vde_words::{common, sized};
-use vde_work::Signal;
+use vde_work::{Signal, TrafficTrouble};
 
 use crate::{
     acting::{self, Deed, Ended, Victim},
@@ -34,6 +34,7 @@ use crate::{
     roster::{Key, Pane, Seen, Task},
     services::{self, Anothers, Order, Service, Shown, Standing, Whose},
     threads::Watched,
+    traffic::{self, Traffic},
     view,
     watch::{self, Nudge},
     words,
@@ -82,6 +83,8 @@ pub enum Message {
     Lasts(Span),
     ShowsEachCore(bool),
     ShowsTheCard(usize),
+    TurnsTheNetworkOfApps(bool),
+    NetworkOfAppsTurned(bool, Result<(), TrafficTrouble>),
     LaysOpen(Who),
     ShowsTheThreads(Who),
     Threads(Who, Vec<Thread>),
@@ -146,6 +149,7 @@ pub struct Tasks {
     pub threads: Option<Watched>,
     pub opened_threads: Option<Who>,
     pub log: Option<Log>,
+    pub traffic: Traffic,
     logs_opened: u64,
     is_put_away: bool,
     keeps: Option<Resting<config::Tasks>>,
@@ -200,6 +204,39 @@ impl Tasks {
 
         if let Some(keeps) = &self.keeps {
             keeps.keep(choices);
+        }
+    }
+
+    pub fn past_of(&self, key: &Key, resource: Resource) -> Vec<(Duration, Moment)> {
+        let known_for = match resource {
+            Resource::Network => self.traffic.known_for(self.seen.at).unwrap_or_default(),
+            _ => Duration::MAX,
+        };
+
+        self.pasts
+            .get(key)
+            .map(|past| past.of_the_last(self.span.long().min(known_for), self.seen.at))
+            .unwrap_or_default()
+    }
+
+    fn looks_at_the_network_of_apps(&self) -> bool {
+        let is_sorted_by = self.sort == Sort::By && self.resource == Resource::Network;
+
+        is_sorted_by
+            || match &self.page {
+                Page::Machine => self.grown == Some(Resource::Network),
+                Page::Task(_) => true,
+                Page::Processes => view::shows_the_network_in_the_table(self),
+                Page::Services | Page::Log(..) => false,
+            }
+    }
+
+    fn follows_the_network(&mut self) {
+        let is_looked_at = self.looks_at_the_network_of_apps();
+        let is_wanted = self.traffic.is_wanted(is_looked_at, self.is_put_away);
+
+        if std::mem::replace(&mut self.traffic.is_asked, is_wanted) != is_wanted {
+            self.nudge(Nudge::CountsTheNetwork(is_wanted));
         }
     }
 
@@ -269,6 +306,18 @@ impl Tasks {
     }
 
     fn sees(&mut self, seen: Seen, desk: &mut Desk<Message>) {
+        let had_trouble = self.traffic.could_not_be_counted();
+
+        self.traffic.is_seen(
+            seen.at,
+            seen.knows_the_network_of_apps(),
+            seen.traffic_trouble.filter(|_| self.traffic.is_asked),
+        );
+
+        if self.traffic.could_not_be_counted() && !had_trouble {
+            desk.say(words::network_of_apps_not_measured());
+        }
+
         self.keeps_the_past(&seen);
         self.seen = seen;
         self.sorts_now_and_then();
@@ -289,6 +338,7 @@ impl Tasks {
 
         self.waits_for.retain(|key| still_hung.contains(key));
         self.asks_for_the_services(desk);
+        self.follows_the_network();
     }
 
     fn keeps_the_past(&mut self, seen: &Seen) {
@@ -534,6 +584,7 @@ impl Tasks {
         desk.renew_the_commands();
         self.opens_the_log(desk);
         self.watches_the_threads(desk);
+        self.follows_the_network();
 
         if self.page == Page::Services {
             self.asked_at = None;
@@ -582,6 +633,7 @@ impl Tasks {
 
             self.goes(Page::Machine, desk);
             self.grown = Some(Resource::ALL[at]);
+            self.follows_the_network();
             return Heeded::Anew;
         }
 
@@ -720,6 +772,7 @@ impl Tasks {
         self.is_put_away = is_hidden;
         self.follows_the_log(desk);
         self.watches_the_threads(desk);
+        self.follows_the_network();
     }
 }
 
@@ -778,6 +831,8 @@ impl App for Tasks {
 
             alone.hears(move |asked| again.send(Message::AskedAgain(asked)));
         }
+
+        self.traffic.is_allowed = vde_work::may_count_traffic();
 
         let post = desk.post();
         let (nudges, heard) = channel();
@@ -948,6 +1003,7 @@ impl App for Tasks {
             Message::SortsBy(resource) => {
                 (self.sort, self.resource) = (Sort::By, resource);
                 self.sorts();
+                self.follows_the_network();
             }
 
             Message::SortsByName => {
@@ -955,7 +1011,11 @@ impl App for Tasks {
                 self.sorts();
             }
 
-            Message::Grows(resource) => self.grown = resource,
+            Message::Grows(resource) => {
+                self.grown = resource;
+                self.follows_the_network();
+            }
+
             Message::Lasts(span) => self.span = span,
 
             Message::ShowsEachCore(shows_each_core) => {
@@ -963,6 +1023,30 @@ impl App for Tasks {
             }
 
             Message::ShowsTheCard(card) => self.card = card,
+
+            Message::TurnsTheNetworkOfApps(is_on) => {
+                self.traffic.turning.begin(is_on, self.traffic.is_allowed);
+                traffic::is_turned(is_on, desk.post());
+            }
+
+            Message::NetworkOfAppsTurned(is_on, Ok(())) => {
+                self.traffic.is_turned(is_on);
+
+                if !is_on && self.resource == Resource::Network {
+                    self.resource = Resource::default();
+                    self.sorts();
+                }
+
+                self.follows_the_network();
+            }
+
+            Message::NetworkOfAppsTurned(_, Err(trouble)) => {
+                self.traffic.turning.end();
+
+                if let Some(told) = traffic::told_of(trouble) {
+                    desk.say(told());
+                }
+            }
 
             Message::LaysOpen(who) => {
                 self.laid_open = Some(who).filter(|who| self.laid_open != Some(*who));

@@ -5,10 +5,12 @@ mod error;
 mod graphics;
 mod held;
 mod machine;
+mod network;
 mod past;
 mod process;
 mod programs;
 mod reader;
+mod sockets;
 mod threads;
 
 pub use crate::{
@@ -17,6 +19,7 @@ pub use crate::{
     graphics::{Drawn, Engine},
     held::Held,
     machine::{Flow, Graphics, Machine, Memory},
+    network::{Counted, Counting},
     past::{Moment, Past},
     process::{Process, State, Who},
     programs::{Key, Program},

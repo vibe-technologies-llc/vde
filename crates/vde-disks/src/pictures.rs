@@ -13,7 +13,7 @@ use vde_words::Language;
 
 use crate::{
     app::{Disks, Message, Page},
-    asking::{Asks, Filling, Place, Resizing},
+    asking::{Asks, Filling, Moving, OwnErasing, Place, Resizing},
     bench::{Seen, Underway},
     history::History,
     tests::{GIGABYTE, closed, disk, part_of, readings, seen, speed, writing},
@@ -139,6 +139,34 @@ impl Stage<'_> {
             vec![
                 chooses("Boreal"),
                 asks(Asks::Resizes(Resizing::of(&archive, &seen()).unwrap())),
+            ],
+        );
+
+        let boreal = disk("Boreal");
+        let vault = part_of("Boreal", 1);
+
+        let moving = Moving::of(&boreal, &vault, None).unwrap();
+        let moved = |gigabytes: &str| {
+            asks(Asks::Moves(Moving {
+                before: moving.before.typed(gigabytes.to_owned()),
+                ..moving.clone()
+            }))
+        };
+
+        self.after("16-moves", vec![chooses("Boreal"), moved("100")]);
+        self.after(
+            "17-half-moved",
+            vec![
+                chooses("Boreal"),
+                Message::ChoosesPiece(vault.start),
+                Message::MovesLeft(vec![boreal.move_of(&vault, 3101 * GIGABYTE).unwrap()]),
+            ],
+        );
+        self.after(
+            "18-erases-itself",
+            vec![
+                chooses("Boreal"),
+                asks(Asks::ErasesItself(OwnErasing::of(&boreal).unwrap())),
             ],
         );
         self.after(

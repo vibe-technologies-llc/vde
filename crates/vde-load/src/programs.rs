@@ -25,6 +25,7 @@ pub struct Program {
     pub processor: f32,
     pub memory: u64,
     pub disk: Option<Flow>,
+    pub network: Option<Flow>,
     pub graphics: Option<Drawn>,
 }
 
@@ -38,6 +39,7 @@ impl Program {
             processor: 0.0,
             memory: 0,
             disk: None,
+            network: None,
             graphics: None,
         }
     }
@@ -46,11 +48,16 @@ impl Program {
         self.processor = (self.processor + process.processor).min(1.0);
         self.memory = self.memory.saturating_add(process.memory);
 
-        if let Some(more) = process.disk {
-            let flow = self.disk.get_or_insert_default();
+        for (all, more) in [
+            (&mut self.disk, process.disk),
+            (&mut self.network, process.network),
+        ] {
+            if let Some(more) = more {
+                let flow = all.get_or_insert_default();
 
-            flow.inward += more.inward;
-            flow.outward += more.outward;
+                flow.inward += more.inward;
+                flow.outward += more.outward;
+            }
         }
 
         if let Some(more) = process.graphics {
@@ -171,6 +178,7 @@ mod tests {
             processor: 0.25,
             memory: 10,
             disk: None,
+            network: None,
             graphics: None,
         }
     }

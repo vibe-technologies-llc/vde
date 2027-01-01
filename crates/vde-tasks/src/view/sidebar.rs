@@ -127,8 +127,10 @@ fn heading_of_the_programs(app: &Tasks) -> View {
         Resource::Memory,
         Resource::Graphics,
         Resource::Disk,
+        Resource::Network,
     ]
     .into_iter()
+    .filter(|resource| *resource != Resource::Network || app.traffic.is_shown())
     .map(|resource| {
         let is_chosen = app.sort == Sort::By && app.resource == resource;
 

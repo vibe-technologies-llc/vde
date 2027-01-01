@@ -1,6 +1,6 @@
 use std::{collections::HashMap, rc::Rc};
 
-use vde_load::{Process, State, Thread, Who};
+use vde_load::{Flow, Process, State, Thread, Who};
 use vde_toolkit::{
     Area, BarButton, Element, Ground, Leads, Many, Menus, Room, Tone, Typing, Way, Wide,
     widgets::{Icon, Size},
@@ -58,7 +58,7 @@ impl Table {
     }
 
     fn columns(self, app: &Tasks) -> Vec<Column> {
-        const LEFT_FOR_THE_NAME: f32 = 180.0;
+        const LEFT_FOR_THE_NAME: f32 = 170.0;
 
         let sorted = match app.sort {
             Sort::By => Some(Column::Of(app.resource)),
@@ -70,12 +70,13 @@ impl Table {
             Column::Of(Resource::Graphics),
             Column::Number,
             Column::Of(Resource::Disk),
+            Column::Of(Resource::Network),
             Column::Person,
         ];
         let can_be_shown = |column: &Column| match column {
             Column::Person => self == Self::OfAll,
             Column::Of(Resource::Graphics) => app.has_graphics(),
-            Column::Of(Resource::Network) => false,
+            Column::Of(Resource::Network) => app.traffic.is_shown(),
             _ => true,
         };
 
@@ -118,10 +119,16 @@ impl Column {
             Self::Number => 60.0,
             Self::Person => 90.0,
             Self::Of(Resource::Processor) => 92.0,
-            Self::Of(Resource::Disk) => 88.0,
+            Self::Of(Resource::Disk | Resource::Network) => 88.0,
             Self::Of(_) => 82.0,
         }
     }
+}
+
+pub fn shows_the_network(app: &Tasks) -> bool {
+    Table::OfAll
+        .columns(app)
+        .contains(&Column::Of(Resource::Network))
 }
 
 pub fn view(app: &Tasks) -> View {
@@ -356,16 +363,14 @@ pub fn row(app: &Tasks, process: &Process, table: Table, task: Option<&Task>) ->
 fn amount_told(process: &Process, resource: Resource) -> (String, bool) {
     const UNKNOWN: &str = "\u{2013}";
 
+    let moved = |flow: Option<Flow>| flow.map(|flow| (flow.inward + flow.outward) as f32);
+
     let amount = match resource {
         Resource::Processor => Some(process.processor),
         Resource::Memory => Some(process.memory as f32),
         Resource::Graphics => process.graphics.map(|drawn| drawn.busy),
-
-        Resource::Disk => process
-            .disk
-            .map(|moved| (moved.inward + moved.outward) as f32),
-
-        Resource::Network => None,
+        Resource::Disk => moved(process.disk),
+        Resource::Network => moved(process.network),
     };
 
     match amount {

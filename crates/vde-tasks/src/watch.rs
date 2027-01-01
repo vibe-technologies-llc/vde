@@ -12,6 +12,7 @@ use std::{
 use vde_load::{Machine, Program, Reader};
 use vde_programs::Dress;
 use vde_toolkit::Post;
+use vde_work::{Traffic, TrafficTrouble};
 
 use crate::{
     app::Message,
@@ -23,6 +24,7 @@ use crate::{
 pub enum Nudge {
     Windows { panes: Vec<Pane>, is_hidden: bool },
     Dressed(Dress),
+    CountsTheNetwork(bool),
 }
 
 #[derive(Default)]
@@ -34,6 +36,8 @@ struct Desk {
     machine: Machine,
     readings: u32,
     people: Arc<HashMap<u32, String>>,
+    traffic: Option<Traffic>,
+    traffic_trouble: Option<TrafficTrouble>,
 }
 
 impl Desk {
@@ -45,6 +49,34 @@ impl Desk {
             }
 
             Nudge::Dressed(dress) => self.faces.are_dressed(dress),
+            Nudge::CountsTheNetwork(true) => self.counts_the_network(),
+            Nudge::CountsTheNetwork(false) => self.traffic = None,
+        }
+    }
+
+    fn counts_the_network(&mut self) {
+        self.traffic_trouble = None;
+
+        match Traffic::is_counted() {
+            Ok(traffic) => self.traffic = Some(traffic),
+            Err(trouble) => self.traffic_trouble = Some(trouble),
+        }
+    }
+
+    fn tells_of_the_network(&mut self, reader: &mut Reader) {
+        if let Some(trouble) = self.traffic.as_ref().and_then(Traffic::trouble) {
+            self.traffic_trouble = Some(trouble);
+            self.traffic = None;
+        }
+
+        match &self.traffic {
+            None => reader.forgets_the_network(),
+
+            Some(traffic) => {
+                if let Some(counting) = traffic.newest() {
+                    reader.hears_of_the_network(counting);
+                }
+            }
         }
     }
 
@@ -65,6 +97,7 @@ impl Desk {
             free: free_at_home(),
             person: rustix::process::getuid().as_raw(),
             people: Arc::clone(&self.people),
+            traffic_trouble: self.traffic_trouble,
         }
     }
 }
@@ -105,6 +138,7 @@ fn watches(post: &Post<Message>, nudges: &Receiver<Nudge>) {
 
             Err(RecvTimeoutError::Timeout) => {
                 told_at = Instant::now();
+                desk.tells_of_the_network(&mut reader);
 
                 let load = reader.read(told_at);
 

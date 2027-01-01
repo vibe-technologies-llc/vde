@@ -16,6 +16,7 @@ mod services;
 #[cfg(test)]
 mod tests;
 mod threads;
+mod traffic;
 mod view;
 mod watch;
 mod words;

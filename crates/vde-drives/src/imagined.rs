@@ -4,6 +4,7 @@ use zbus::OwnedObjectPath;
 
 use crate::{
     disk::{Disk, Holds, Kind, Part, Piece, Table},
+    erasing::OwnErases,
     health::{Health, Of, Test, Verdict},
 };
 
@@ -20,6 +21,7 @@ impl Disk {
             serial: "4X7-22A".to_owned(),
             table: Some(Table::Gpt),
             health: None,
+            own_erases: OwnErases::default(),
             is_read_only: false,
             can_be_turned_off: false,
             can_be_ejected: false,
@@ -45,6 +47,7 @@ impl Part {
             begins: None,
             is_in_the_tables: false,
             uuid: String::new(),
+            identity: format!("imagined-{device}"),
             block: block(device),
             opened: None,
             opened_size: None,

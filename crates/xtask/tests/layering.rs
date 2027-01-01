@@ -460,7 +460,15 @@ const ALLOWED: Allowed<'static> = &[
     ("vde-begin", &["vde-kin"]),
     ("vde-reel", &[]),
     ("vde-aloud", &[]),
-    ("vde-helper", &["vde-core", "vde-password", "vde-work"]),
+    (
+        "vde-helper",
+        &[
+            "vde-core",
+            "vde-password",
+            "vde-traffic",
+            "vde-work",
+        ],
+    ),
     (
         "vde-work",
         &[
@@ -641,6 +649,7 @@ const ALLOWED: Allowed<'static> = &[
     ("vde-seeing", &[]),
     ("vde-sums", &[]),
     ("vde-supervisor", &[]),
+    ("vde-traffic", &["vde-load"]),
     ("vde-words", &["vde-words-build"]),
     ("vde-words-build", &[]),
     ("vde-core", &["vde-color"]),

@@ -240,13 +240,11 @@ the settings say so. For one in a sandbox it is a wall.
 - [S] `vde-packing`: what the `zip` crate works out of a password for the old ZIP lock, and what it and `sevenz-rust2` leave on the stack, is wiped from
   memory once those crates do it.
 - [S] `vde-space`: smooth spring angle transitions when zooming into a ring wedge or when batches arrive mid-scan, and curved labels along outer Ring 2 arcs.
-- [S] `vde-disks`: partitions moved to another place, and a drive erased by its own command.
-- [S] `vde-drives`: how fast a drive writes, measured in a file on it. A stick for Windows whose setup is packed as one piece larger than 4 GiB (`.esd`).
-- [L] `vde-tasks`: the network of each program. Nothing read without root gives an honest number, so none is shown. The kernel counts the bytes of each TCP socket
-  (`sock_diag`, `tcp_info`, readable by anybody, and tied to one's own processes by their open files, which takes some milliseconds) and none of UDP, so QUIC, calls
-  and games would read as nothing, and the count of a connection goes with it when it closes. cgroups count no network, and systemd's `IPAccounting` is for services of
-  the system alone, not for the person's units, where programs are. It takes a helper that runs as root while it is looked at, with what that costs to be allowed: programs
-  in the kernel at each program's cgroup that count (eBPF, which `aya` loads without C) or a packet socket that reads the head of every packet. To be decided first.
+- [S] `vde-disks`: a drive erased by its own command tried on real ones. Only NVMe Format was tried, on a made-up drive: QEMU knows neither ATA Secure Erase nor Sanitize. What a drive that
+  ATA left locked after a power cut needs (UDisks sets a password before it erases) is not offered here.
+- [S] `vde-disks`: a partition moved on the drive the system runs from, which takes the kernel being told of one partition alone (`BLKPG`) while others are in use, and one within an extended partition.
+- [S] `vde-drives`: a stick with two partitions, for a Windows whose setup is one piece larger than 4 GiB (`.esd`), tried with a real disc on a real computer.
+- [S] `vde-tasks`: the network of each app tried in a real session with polkit, over a real card and a VPN, and of services of the system, which are in other slices and show "–".
 - [S] `vde-tasks`: ending and pausing what is another's and turning services of the system tried in a real session, with polkit asking and being said no to.
 - [S] `vde-view`: gain maps tried against photos that phones wrote, Apple's above all, whose curve is taken from what others measured of
   it, as no such photo and no HDR screen were at hand.

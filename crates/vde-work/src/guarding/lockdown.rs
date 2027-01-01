@@ -7,10 +7,12 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use crate::guarding::{
-    HardeningTrouble,
-    machine::{Root, SecureBoot},
-    unit::{SKIPPED_BY, is_ours, level_of, written},
+use crate::{
+    guarding::{
+        HardeningTrouble,
+        machine::{Root, SecureBoot},
+        unit::{SKIPPED_BY, is_ours, level_of, written},
+    },
     whole::{gone, held, made, settled, written_whole},
 };
 

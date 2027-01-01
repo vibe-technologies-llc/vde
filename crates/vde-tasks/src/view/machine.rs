@@ -12,10 +12,12 @@ use crate::{
     app::{Message, Page, Span, Tasks},
     graph::{Core, Curve, Told, User, cores, large, most_of, small as small_graph},
     naming::{
-        Resource, clock_ago, clock_told, engine_told, lasting, power_told, share_told, warmth_told,
+        Resource, both_ways_told, clock_ago, clock_told, engine_told, lasting, power_told,
+        share_told, warmth_told,
     },
     parts::{
-        View, button, drops, entry, fill, fixed, picture_of, rail, small, text, title, wrapping,
+        View, button, card, drops, entry, fill, fixed, icon, picture_of, rail, small, text, title,
+        wrapping,
     },
     words,
 };
@@ -43,10 +45,11 @@ pub fn view(app: &Tasks) -> View {
             all.push(in_even_rows(app, NARROWEST_SHORT_CARD, others));
             all.push(grown_card(app, grown));
             all.extend(using_the_most(app, grown));
+            all.extend((grown == Resource::Network).then(|| network_of_apps(app)));
         }
 
         None => {
-            let cards = there.into_iter().map(|resource| card(app, resource));
+            let cards = there.into_iter().map(|resource| card_of(app, resource));
 
             all.push(Element::Several(Way::Down, cards.collect()));
         }
@@ -163,7 +166,7 @@ fn below_the_number(app: &Tasks, resource: Resource) -> String {
     }
 }
 
-fn card(app: &Tasks, resource: Resource) -> View {
+fn card_of(app: &Tasks, resource: Resource) -> View {
     const TALL: f32 = 64.0;
     const ROOM_FOR_WHO_USES_IT: f32 = 520.0;
 
@@ -324,14 +327,14 @@ fn grown_card(app: &Tasks, resource: Resource) -> View {
     let users: Vec<User> = app
         .using_most(resource, USERS)
         .into_iter()
-        .filter_map(|task| {
-            let past = app.pasts.get(&task.key)?.of_the_last(long, app.seen.at);
+        .map(|task| {
+            let past = app.past_of(&task.key, resource);
 
-            Some(User {
+            User {
                 name: task.name.clone(),
                 picture: task.picture.clone(),
                 curve: Curve::of(&past, resource, long),
-            })
+            }
         })
         .collect();
     let dates = app.dates;
@@ -713,6 +716,10 @@ fn using_the_most(app: &Tasks, resource: Resource) -> Vec<View> {
                 around: (8.0, 2.0),
                 least: 32.0,
                 means: Some(Message::Goes(Page::Task(task.key.clone()))),
+                told: task
+                    .network()
+                    .filter(|_| resource == Resource::Network)
+                    .map(both_ways_told),
                 ..Area::of(format!("most:{:?}", task.key), Element::row(row))
             }
             .into()
@@ -723,4 +730,59 @@ fn using_the_most(app: &Tasks, resource: Resource) -> Vec<View> {
         Element::label(words::using_the_most_now()),
         Element::stacked(rows),
     ]
+}
+
+fn network_of_apps(app: &Tasks) -> View {
+    let traffic = &app.traffic;
+    let about = if traffic.could_not_be_counted() {
+        words::network_of_apps_not_measured()
+    } else {
+        traffic
+            .turning
+            .word()
+            .unwrap_or_else(|| words::network_of_apps_about())
+    };
+
+    card(
+        "network-of-apps",
+        vec![
+            Area {
+                around: (14.0, 4.0),
+                least: 48.0,
+                ..Area::of(
+                    "network-of-apps-row",
+                    Element::row(vec![
+                        fill(
+                            "network-of-apps-told",
+                            Element::Several(
+                                Way::Flush,
+                                vec![
+                                    text(words::network_of_apps(), Size::Plain, Tone::Plain, false),
+                                    small(about, Tone::Faint),
+                                ],
+                            ),
+                        ),
+                        icon(Icon::Lock, 14.0, Tone::Faint),
+                        fixed(
+                            "network-of-apps-switch",
+                            if traffic.turning.is_working() {
+                                72.0
+                            } else {
+                                48.0
+                            },
+                            Element::Setting {
+                                name: String::new(),
+                                about: String::new(),
+                                control: traffic
+                                    .turning
+                                    .switch(traffic.is_allowed, Message::TurnsTheNetworkOfApps),
+                                before: None,
+                            },
+                        ),
+                    ]),
+                )
+            }
+            .into(),
+        ],
+    )
 }

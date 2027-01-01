@@ -20,6 +20,10 @@ pub const FOLDED: f32 = 56.0;
 const AROUND: f32 = 16.0;
 const WIDEST: f32 = 1000.0;
 
+pub fn shows_the_network_in_the_table(app: &Tasks) -> bool {
+    processes::shows_the_network(app)
+}
+
 pub fn is_folded(app: &Tasks) -> bool {
     const FOLDS_BELOW: f32 = 720.0;
 

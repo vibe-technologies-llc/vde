@@ -5,7 +5,6 @@ mod own;
 mod plan;
 mod sysctl;
 mod unit;
-mod whole;
 
 use std::{
     io::{Read, Write},

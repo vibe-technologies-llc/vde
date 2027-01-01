@@ -192,6 +192,7 @@ part in turn, opens windows and kills their programs, types and clicks in one, s
 leaves by the keyboard. Before that it holds the colours a card's planes show to those that are drawn. It is no part of the gate either.
 
 `cargo xtask drives-test` does the same for what changes drives, on drives that are made up. No drive of this machine is touched.
+`cargo xtask traffic-test` does the same for what counts the network of apps, over a network that is made up.
 
 ## Licence
 

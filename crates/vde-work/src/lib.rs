@@ -32,9 +32,11 @@ mod sharing;
 mod sought;
 mod state;
 mod system;
+mod traffic;
 mod trouble;
 mod wanting;
 mod watch;
+mod whole;
 mod words;
 mod work;
 
@@ -75,6 +77,10 @@ pub use crate::{
     system::{
         MOST_AT_ONCE, Reached, Signal, SystemDone, SystemErrand, SystemTrouble, Target, Verb,
         is_a_service, is_needed, serve_system, system_does,
+    },
+    traffic::{
+        Traffic, TrafficTrouble, allows_traffic, may_count_traffic, serve_traffic,
+        serve_traffic_access,
     },
     trouble::{Trouble, Why},
     wanting::{Lasting, WantsPowers},

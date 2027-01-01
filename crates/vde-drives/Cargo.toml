@@ -12,6 +12,7 @@ imagined-drives = []
 throwaway-drives = []
 
 [dependencies]
+crc32fast.workspace = true
 futures-core.workspace = true
 rustix.workspace = true
 serde.workspace = true

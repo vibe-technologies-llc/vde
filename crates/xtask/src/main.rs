@@ -5,6 +5,7 @@ mod nested;
 mod pack;
 mod run;
 mod task;
+mod traffic;
 mod vm;
 
 use std::{env, error::Error as _, process::ExitCode};
@@ -52,6 +53,7 @@ fn done() -> Result<()> {
         }
 
         Task::DrivesTest => drives::tested(),
+        Task::TrafficTest => traffic::tested(),
         Task::Pack => pack::packed(program.first().map(String::as_str)),
         Task::Emoji => emoji::made(program.first().map(String::as_str)),
         _ => Ok(()),

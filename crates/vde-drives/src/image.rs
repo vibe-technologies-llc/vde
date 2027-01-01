@@ -51,7 +51,7 @@ enum Fault {
     Write(io::Error),
 }
 
-trait Source {
+pub trait Source {
     fn read_whole(&self, into: &mut [u8], at: u64) -> io::Result<()>;
 }
 
@@ -334,7 +334,7 @@ fn saved(
         if source.read_whole(held, at).is_ok() {
             in_a_row = 0;
         } else {
-            let missing = read_around_what_is_broken(source, held, at)?;
+            let missing = read_around_what_is_broken(source, held, at).map_err(Fault::Read)?;
 
             unreadable += missing;
             in_a_row = if missing < want as u64 {
@@ -362,11 +362,11 @@ fn saved(
     Ok(unreadable)
 }
 
-fn read_around_what_is_broken(
+pub fn read_around_what_is_broken(
     source: &impl Source,
     held: &mut [u8],
     at: u64,
-) -> std::result::Result<u64, Fault> {
+) -> io::Result<u64> {
     const SECTOR: usize = 4096;
 
     let mut unreadable = 0;
@@ -382,7 +382,7 @@ fn read_around_what_is_broken(
                 unreadable += sector.len() as u64;
             }
 
-            Err(error) => return Err(Fault::Read(error)),
+            Err(error) => return Err(error),
         }
     }
 

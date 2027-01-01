@@ -8,7 +8,7 @@ use vde_words::{common, sized};
 use super::{AROUND, FOLDED, SIDEBAR, WIDEST, is_folded, title};
 use crate::{
     app::{Disks, Message, Page, Source},
-    asking::{Asks, Erase, Erasing, Filling, Place, Resizing},
+    asking::{Asks, Erase, Erasing, Filling, Moving, OwnErasing, Place, Resizing},
     bench::{Errand, Underway},
     naming::{
         holds_told, kind_of, part_called, speed_told, table_called, told_left, verdict_told,
@@ -27,6 +27,7 @@ pub fn view(app: &Disks, disk: &Disk) -> View {
     let mut all = vec![head(app, disk)];
 
     all.extend(app.underway_on(disk).map(goes_on));
+    all.extend(app.move_left_on(disk).map(|left| half_moved(disk, left)));
 
     all.push(Element::close(vec![map(app, disk), below_the_map(disk)]));
     all.push(match app.piece(disk) {
@@ -88,6 +89,13 @@ fn head(app: &Disks, disk: &Disk) -> View {
         vec![
             entry(Icon::Trash, words::erase_for_gpt(), erase(Some(Table::Gpt))),
             entry(Icon::Trash, words::erase_for_mbr(), erase(Some(Table::Mbr))),
+            entry(
+                Icon::Trash,
+                words::erase_itself_ellipsis(),
+                OwnErasing::of(disk)
+                    .filter(|_| is_free)
+                    .map(|erasing| Message::Asks(Box::new(Asks::ErasesItself(erasing)))),
+            ),
         ],
     ]
     .into_iter()
@@ -127,6 +135,38 @@ fn head(app: &Disks, disk: &Disk) -> View {
         .chain(end)
         .collect(),
     )
+}
+
+fn half_moved(disk: &Disk, left: &vde_drives::Move) -> View {
+    let name = disk
+        .parts()
+        .into_iter()
+        .find(|part| part.number == Some(left.number))
+        .and_then(|part| part.called())
+        .map_or_else(|| words::part_number(left.number), str::to_owned);
+    let told = Element::close(vec![
+        prose(words::move_was_cut_off(&name), Size::Plain, Tone::Warning),
+        prose(words::move_was_cut_off_about(), Size::Small, Tone::Plain),
+    ]);
+    let goes_on = Message::Begins(Box::new(Errand::Moves {
+        disk: Box::new(disk.clone()),
+        moving: left.clone(),
+        name,
+    }));
+
+    Area {
+        ground: Ground::Warning,
+        around: (14.0, 10.0),
+        ..Area::of(
+            "half-moved",
+            Element::row(vec![
+                icon(Icon::Warning, 18.0, Tone::Warning),
+                fill("half-moved-told", told),
+                button(None, words::move_goes_on(), Some(goes_on)),
+            ]),
+        )
+    }
+    .into()
 }
 
 fn goes_on(underway: &Underway) -> View {
@@ -304,13 +344,18 @@ fn below_the_map(disk: &Disk) -> View {
 }
 
 fn details(app: &Disks, disk: &Disk, part: &Part) -> View {
-    let is_kept = part.is_of_the_machine() || part.is_read_only || app.is_busy(disk);
+    let is_kept = part.is_of_the_machine()
+        || part.is_read_only
+        || app.is_busy(disk)
+        || app.move_left_on(disk).is_some();
     let does = |deed: Deed| Message::Begins(Box::new(Errand::Does(deed)));
     let asks = |asks: Asks| Message::Asks(Box::new(asks));
 
     let mut buttons = Vec::new();
 
     match &part.holds {
+        _ if app.move_left_on(disk).is_some() => {}
+
         Holds::Locked => buttons.push(main_button(
             Some(Icon::Unlocked),
             words::unlock(),
@@ -491,7 +536,7 @@ fn menu_of(app: &Disks, disk: &Disk, part: &Part, is_kept: bool) -> Vec<Vec<Entr
     let is_closed = part.at.is_empty();
     let mut groups: Vec<Vec<Entry<Message>>> = vec![Vec::new(), Vec::new(), Vec::new()];
 
-    if app.is_busy(disk) || part.is_read_only {
+    if app.is_busy(disk) || part.is_read_only || app.move_left_on(disk).is_some() {
         return Vec::new();
     }
 
@@ -502,6 +547,16 @@ fn menu_of(app: &Disks, disk: &Disk, part: &Part, is_kept: bool) -> Vec<Vec<Entr
             Icon::Sliders,
             words::resize_ellipsis(),
             asks(Asks::Resizes(resizing)),
+        ));
+    }
+
+    let reads_at = app.speed_of(disk).and_then(|speed| speed.reads_at());
+
+    if let Some(moving) = Moving::of(disk, part, reads_at) {
+        groups[0].push(entry(
+            Icon::Arrow,
+            words::move_ellipsis(),
+            asks(Asks::Moves(moving)),
         ));
     }
 
@@ -570,7 +625,10 @@ fn menu_of(app: &Disks, disk: &Disk, part: &Part, is_kept: bool) -> Vec<Vec<Entr
 }
 
 fn unused(app: &Disks, disk: &Disk, free: Free) -> View {
-    let can_be_made = disk.table.is_some() && !disk.is_read_only && !app.is_busy(disk);
+    let can_be_made = disk.table.is_some()
+        && !disk.is_read_only
+        && !app.is_busy(disk)
+        && app.move_left_on(disk).is_none();
     let makes = can_be_made.then(|| {
         Message::Asks(Box::new(Asks::Fills(Filling::of(
             Place::Free(Box::new(disk.clone()), free),
@@ -667,7 +725,19 @@ fn summary(app: &Disks, disk: &Disk) -> View {
         words::speed(),
         words::measure(),
         text(speed, Size::Plain, Tone::Plain, true),
-        words::reading().to_owned(),
+        app.speed_of(disk)
+            .and_then(|speed| speed.writes_at)
+            .map_or_else(
+                || words::reading().to_owned(),
+                |writes| {
+                    format!(
+                        "{} \u{b7} {} {}",
+                        words::reading(),
+                        words::writing(),
+                        speed_told(writes)
+                    )
+                },
+            ),
     );
 
     Element::Several(Way::Across, health.into_iter().chain([speed]).collect())

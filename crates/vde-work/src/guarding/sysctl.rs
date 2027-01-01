@@ -4,11 +4,13 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::guarding::{
-    HardeningTrouble,
-    hardening::{Hardening, Joined, Key},
-    own::Own,
-    plan::{OWN_NAME, Plan},
+use crate::{
+    guarding::{
+        HardeningTrouble,
+        hardening::{Hardening, Joined, Key},
+        own::Own,
+        plan::{OWN_NAME, Plan},
+    },
     whole::{gone, held, written_whole},
 };
 

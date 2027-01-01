@@ -1704,6 +1704,7 @@ vde-compress          the dialog that asks how to compress, for vde-files and vd
   ├── vde-toolkit         (above)
   └── vde-work            what is done with files, and how far it is; no drawing
 vde-load              what runs and what it uses, from /proc and /sys, as programs
+  └── vde-traffic         what each socket of a person sends and receives, counted in the kernel; only vde-helper uses it
 vde-drives            drives and their parts through UDisks: made, resized, locked, written to and measured
 vde-status            sound and how it is played, network, Bluetooth, battery and missed notifications, as they change
 vde-search            what the start menu and the search find beside programs: sums, settings, files, commands, ways to leave
@@ -1893,6 +1894,19 @@ followed through `holders` in `/sys/class/block` (`machine.rs`).
   told of it is true for slow sticks as well. An image that is saved leaves out what is empty, and says how much could not be read.
 - **A disc that starts nothing as it is**, such as that of Windows, is put onto a stick file by file (`starting.rs`): one FAT32 part, from which UEFI starts. What is larger than 4 GiB
   is split into `install.swm`, `install2.swm` and so on (`wim.rs`), which setup reads by itself. Computers without UEFI do not start from it.
+- **A setup that is packed as one piece** larger than 4 GiB (`install.esd`) cannot be split. The stick then gets two parts: a FAT32 one with what starts (all but `sources`, and `sources/boot.wim`), and
+  one of NTFS, or exFAT where NTFS cannot be made, with the whole disc, where setup looks for its files. Windows sees the second part of a stick since 10 (1703).
+- **A part is moved** (`moving.rs`) by carrying its bytes and then changing where its entry in the table begins (`layout.rs`: GPT with both its copies, and the four parts of an MBR), as UDisks would make it
+  anew and wipe it. Identity, name and kind stay. It goes in pieces no longer than the way it moves, each written out, read back and then noted, so a piece that was cut off can be done once
+  more. So a move over itself that is cut off goes on from the note in `~/.local/state/vde/drives/moves`, and the page of the drive offers that and nothing else with its parts. While
+  the old place is still whole it begins again instead, as another program may have written there since. Such a move cannot be stopped. One to a place wholly
+  beside the old one leaves the old one as it was until the table is changed, and can. Meanwhile the table never names a place that looks whole and is not: onwards it is changed first, back last. A move is done only
+  once the kernel and UDisks both say that the part lies at its new place, as what is written at the old one would be lost. Files of Windows are told where they begin now. Every part of the drive is closed for it, so a drive the system runs from offers no move, nor does a part within a part.
+- **A drive erases itself** by its own command (`erasing.rs`): ATA Secure Erase, NVMe Format and NVMe Sanitize, through UDisks. Only what the drive says it can is offered, never for a drive
+  that is plugged in from outside, as what lies between may not pass it on, and never where other drives of the list are in the same device, as it would take them along. Its name is typed each time, also when it
+  is empty. What the drive says of how long it takes is told, and what a power cut does: ATA may leave it locked, Format has to be done again, Sanitize goes on by itself.
+- **How fast a drive writes** is measured after reading, in a file without a name (`O_TMPFILE`, or one whose name is taken away at once) on a part that is mounted and may be written to, past the
+  memory (`O_DIRECT`), with bytes that cannot be squeezed: a quarter of what is free, 1 GiB and eight seconds at most. Where nothing is mounted only reading is measured.
 - **Permission is asked once.** Entries in `fstab` and `crypttab` are only touched, which UDisks asks for separately, when a part has one there. Otherwise a part
   is closed and locked first and then emptied.
 - **What was begun belongs to the process and not to the window** (`bench.rs` of `vde-disks`). It holds the process open once the window is closed, is told to the
@@ -1924,6 +1938,22 @@ is told by its driver, and where it tells nothing, by adding up what each progra
   own processes alone, as the kernel keeps the rest to itself.
 - **Graphics** come from the `drm-` lines of `fdinfo`: the busiest engine of a card counts. Which files of a process are a card is looked up a moment after it is first
   seen and every 16th time after, as that is the slow part. NVIDIA's own driver tells nothing there.
+- **The network of each app** is counted in the kernel (`vde-traffic`), as nothing that may be read without root is honest: `tcp_info` knows no UDP, so no QUIC, calls or
+  games, and forgets a connection as it closes. Two programs of 40 steps (eBPF, `cgroup_skb`) hang at the slice of the one who asks and add the length of each packet to a table, by the
+  group and the cookie of its socket. They are written step by step in `program.rs` and loaded by `aya`, so neither C nor a compiler for BPF is needed. They read no packet, change none, and see
+  nothing of other people or of services of the system, as those are in other slices. TCP and UDP, both kinds of addresses and connections of milliseconds are counted, as IP packets are long
+  (so with their headers, a few in a hundred more than what was in them). What stays within the computer is left out. Through a VPN an app counts once, as what it gave to it.
+  - **Who may** is a line in `/etc/vde/network-of-apps`, which `vde-helper network-access` writes once an administrator agreed (the switch on the page of the network). `vde-helper network` then needs no
+    password: it is told who asks by `pkexec`, looks them up there, takes no word from them, and ends on any. Once it counts it holds one right alone, `CAP_BPF`.
+  - **It counts only while it is looked at**: on the page of all processes or of an app, on that of the network, or with the list sorted by it. Ten seconds after that, and at once as
+    the window is put away, its pipe closes, the helper ends, and the kernel lets go of the two programs with it. At rest there is nothing.
+  - **A socket is given to its process** by `vde-load`: the only one of its group, else the one that holds it (`sock_diag` tells cookie and number, `/proc/<pid>/fd` who has it), looked for
+    once as a socket is first seen and only among the processes of that group. What was closed before anybody looked goes to the process of that group that moves most, so the sum of an
+    app is exact and only its split over its processes can be off. Processes of others show "–", as with disks.
+  - **What it costs**, measured in a virtual machine: 0.16 to 0.4 µs for each packet the card hands up. At 125 MB/s over TCP, whose packets come merged, that is 2.3 ms of a second, and 0.1 ms more for the
+    helper (1 ms with 300 sockets). Datagrams of 1.5 kB that nothing merges take 14 ms at that speed, and less than 10 below 85 MB/s. A packet socket took 22 to 72 ms for the
+    same TCP, and would have had to read the heads of everybody's packets.
+  - `cargo xtask traffic-test` tries it in a virtual machine with a network that is made up, and refuses to run elsewhere.
 - **A process is a number and when it began.** It is ended, paused and given a priority through a pidfd that was opened and then compared with that, so a number
   that was given to another process is never hit.
 - **What is another person's is changed by `vde-helper`**, which asks for the password: processes are ended, paused and given a priority, and services are turned. Which services

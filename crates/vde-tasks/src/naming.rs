@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
 use vde_dates::Dates;
-use vde_load::{Engine, Moment, Process};
+use vde_load::{Engine, Flow, Moment, Process};
 use vde_words::{common, numbers, sized};
 
 use crate::words;
@@ -76,6 +76,18 @@ impl Resource {
             self.told(amount)
         }
     }
+}
+
+pub fn both_ways_told(flow: Flow) -> String {
+    let told = |amount: f64| Resource::Network.told(amount as f32);
+
+    format!(
+        "{} {} \u{b7} {} {}",
+        words::received(),
+        told(flow.inward),
+        words::sent(),
+        told(flow.outward)
+    )
 }
 
 pub fn clock_told(hertz: u64) -> String {

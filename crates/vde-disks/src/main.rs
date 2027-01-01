@@ -3,6 +3,7 @@ mod asking;
 mod bench;
 mod error;
 mod history;
+mod moves;
 mod naming;
 mod parts;
 #[cfg(test)]

@@ -47,6 +47,8 @@ impl Stage<'_> {
         let sign = |side| own_icons::drawn(own_icons::TASKS, side, None);
         let mut window = Offscreen::of(Tasks::default(), &settings, measure);
 
+        window.app_mut().traffic.is_allowed = true;
+
         window.says(Message::Icons(sign(18), sign(128)));
         window.says(Message::Services(Whose::Yours, services().into()));
         window.says(Message::Services(
@@ -358,8 +360,37 @@ impl Stage<'_> {
         window.says(Message::Lasts(Span::Minute));
         self.takes("3-grown", &mut window);
 
+        self.after(
+            "27-by-network",
+            vec![
+                Message::Goes(Page::Processes),
+                Message::SortsBy(Resource::Network),
+            ],
+        );
+        self.after(
+            "28-network-of-a-program",
+            vec![task("heron"), Message::SortsBy(Resource::Network)],
+        );
+
+        let mut window = self.open(|mut seen| {
+            for task in &mut seen.tasks {
+                task.numbers.network = 0.0;
+
+                for process in &mut task.processes {
+                    process.network = None;
+                }
+            }
+
+            seen
+        });
+
+        window.app_mut().traffic.is_allowed = false;
+        window.says(Message::Grows(Some(Resource::Network)));
+        self.takes("29-network-off", &mut window);
+
         for (name, resource) in [
             ("10-processor", Resource::Processor),
+            ("13-network", Resource::Network),
             ("12-graphics", Resource::Graphics),
         ] {
             self.after(name, vec![Message::Grows(Some(resource))]);

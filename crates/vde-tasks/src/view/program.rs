@@ -10,7 +10,7 @@ use crate::{
     app::{Message, Tasks, victim_of_a_task},
     graph::{Curve, most_of, small as small_graph},
     listing::listed,
-    naming::{Resource, began_at},
+    naming::{Resource, began_at, both_ways_told},
     parts::{
         View, at_the_end, button, card, dangerous, dangerous_with_the_password, fill, picture_of,
         small, text, title, wrapping,
@@ -137,11 +137,6 @@ fn tiles(app: &Tasks, task: &Task) -> View {
     const NARROWEST: f32 = 140.0;
 
     let long = app.span.long();
-    let past = app
-        .pasts
-        .get(&task.key)
-        .map(|past| past.of_the_last(long, app.seen.at))
-        .unwrap_or_default();
     let whole = app.seen.machine.memory.total as f32;
 
     let tiles: Vec<View> = [
@@ -149,16 +144,22 @@ fn tiles(app: &Tasks, task: &Task) -> View {
         Resource::Memory,
         Resource::Graphics,
         Resource::Disk,
+        Resource::Network,
     ]
     .into_iter()
-    .filter(|resource| *resource != Resource::Graphics || app.has_graphics())
+    .filter(|resource| match resource {
+        Resource::Graphics => app.has_graphics(),
+        Resource::Network => app.traffic.is_shown(),
+        _ => true,
+    })
     .map(|resource| {
-        let curve = Curve::of(&past, resource, long);
+        let curve = Curve::of(&app.past_of(&task.key, resource), resource, long);
         let most = match resource {
             Resource::Memory => (curve.highest() * 1.4).min(whole),
             _ => most_of(resource, &curve, whole),
         };
-        let number = if app.seen.is_measured {
+        let is_known = resource != Resource::Network || task.network().is_some();
+        let number = if app.seen.is_measured && is_known {
             resource.told(resource.of(&task.numbers))
         } else {
             String::new()
@@ -168,6 +169,10 @@ fn tiles(app: &Tasks, task: &Task) -> View {
             ground: Ground::Card,
             around: (12.0, 8.0),
             least: 78.0,
+            told: task
+                .network()
+                .filter(|_| resource == Resource::Network)
+                .map(both_ways_told),
             ..Area::of(
                 format!("tile:{resource:?}"),
                 Element::Several(

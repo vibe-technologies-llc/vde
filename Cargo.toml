@@ -83,6 +83,7 @@ members = [
     "crates/vde-text",
     "crates/vde-theme",
     "crates/vde-toolkit",
+    "crates/vde-traffic",
     "crates/vde-vault",
     "crates/vde-view",
     "crates/vde-vk",
@@ -117,6 +118,7 @@ allocation-counter = { version = "0.8.1", default-features = false }
 argon2 = { version = "0.6.0", default-features = false, features = ["alloc", "zeroize"] }
 aes = { version = "0.9.4", default-features = false, features = ["zeroize"] }
 ash = { version = "0.38.0", default-features = false, features = ["loaded", "std"] }
+aya = { version = "0.16.0", default-features = false }
 base64 = { version = "0.23.1", default-features = false, features = ["std"] }
 bitflags = { version = "2.13.4", default-features = false }
 blake3 = { version = "1.8.9", default-features = false, features = ["pure"] }
@@ -162,6 +164,7 @@ kbvm = { version = "0.2.0", default-features = false }
 kwallet-parser = { version = "0.7.3", default-features = false }
 lewton = { version = "0.10.2", default-features = false, features = ["ogg"] }
 libc = { version = "0.2.192", default-features = false }
+object = { version = "0.40.0", default-features = false, features = ["elf", "write_core"] }
 opus-pure = "0.2.7"
 p256 = { version = "0.14.0", default-features = false, features = ["ecdh", "ecdsa"] }
 lz4_flex = { version = "1.0.1", default-features = false, features = ["alloc"] }
@@ -280,6 +283,7 @@ vde-syntax = { version = "0.1.0", path = "crates/vde-syntax" }
 vde-text = { version = "0.1.0", path = "crates/vde-text" }
 vde-theme = { version = "0.1.0", path = "crates/vde-theme" }
 vde-toolkit = { version = "0.1.0", path = "crates/vde-toolkit" }
+vde-traffic = { version = "0.1.0", path = "crates/vde-traffic" }
 vde-vault = { version = "0.1.0", path = "crates/vde-vault" }
 vde-vk = { version = "0.1.0", path = "crates/vde-vk" }
 vde-vt = { version = "0.1.0", path = "crates/vde-vt" }
