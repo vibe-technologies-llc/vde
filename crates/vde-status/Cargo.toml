@@ -8,7 +8,7 @@ license.workspace = true
 doctest = false
 
 [features]
-stand-in = ["vde-fido/stand-in"]
+stand-in = ["vde-buds/stand-in", "vde-fido/stand-in"]
 
 [dependencies]
 crypto-bigint.workspace = true
@@ -21,6 +21,7 @@ pulseaudio.workspace = true
 rustix.workspace = true
 serde.workspace = true
 thiserror.workspace = true
+vde-buds.workspace = true
 vde-config.workspace = true
 vde-core.workspace = true
 vde-dates.workspace = true
@@ -36,6 +37,7 @@ zeroize.workspace = true
 vde-words-build.workspace = true
 
 [dev-dependencies]
+vde-buds = { workspace = true, features = ["stand-in"] }
 vde-fido = { workspace = true, features = ["stand-in"] }
 zbus = { workspace = true, features = ["p2p"] }
 

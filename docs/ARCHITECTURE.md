@@ -862,6 +862,14 @@ with another is not asked again and again; where the offer changes, as between m
 is noted like any other knob and comes back once it is offered. A codec the settings file names and VDE does not know counts as
 none, and stays in the file as long as something else is set for that device.
 
+**Headphones that tell of themselves are spoken with by `vde-buds`**, which knows their protocol (Apple's AAP) as a state machine over packets: it opens no socket, bounds
+every length, and a broken packet changes nothing. AirPods and some Beats name the service by its UUID. `buds.rs` of `vde-status` registers as the client of that UUID with BlueZ once such a device
+is connected, and BlueZ finds the L2CAP channel over SDP and hands the open socket over, so it takes neither root, nor `unsafe`, nor another Bluetooth daemon. A UUID can be registered only
+once on the whole system, so the panel holds the line and tells the settings over `vde.Buds1` on the session bus, where a mode is chosen too. A device is tried five times for
+each time it connects, ever less often. A mode stands where it was wished until the device says which it took, and goes back after three seconds without an
+answer. A mode is offered only where the device tells of one: adaptive where it tells how strong that is, and off where it does not forbid it. Ears are told as the leading bud and the other one, and the
+bud that comes first among the batteries is taken for the one that leads.
+
 **Screens are arranged by dragging them.** One that is let go of lies against the nearest edge of another, so there is never a
 gap a pointer cannot cross or a part shown twice, and from then on all of them are written down by where they stand.
 
@@ -1524,6 +1532,7 @@ vde-x11               bin: the window manager of programs that speak X11
   └── vde-protocol
 vde-lock, vde-settings  bins
   └── vde-status
+        ├── vde-buds          what AirPods and headphones like them say and are told, as packets; no socket
         └── vde-fido          security keys spoken with, and what they sign checked
               └── vde-password      which of them open whose lock, as only root writes it
 vde-dm, vde-greeter   bins

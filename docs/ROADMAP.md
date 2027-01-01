@@ -182,10 +182,8 @@ the settings say so. For one in a sandbox it is a wall.
 - [S] The paper plane of an answer, `Icon::Send`, points the other way where the language is written from right to left.
 - [S] The codec of a Bluetooth device tried with real headphones: changed, refused, from music to a call and back, taken back, and connected anew. No device was
   there when it was built.
-- [L] AirPods and the headphones like them at home in VDE, in place of LibrePods: how full each bud and the case are, noise cancelling, transparency and
-  adaptive modes, music that pauses when a bud is taken out, what a press does, their name, and going over from another device. It
-  lies in quick settings and on the page of Bluetooth, not in a program of its own, and what a model cannot do is not shown. Their protocol
-  over L2CAP is spoken by a crate of ours, without root and without a patched Bluetooth daemon.
+- [M] AirPods and the headphones like them tried with real ones, as none were there when they were built: that BlueZ hands the line over, left and right are not swapped, each model offers
+  only its modes, AirPods Max tell their battery, and a phone may take them over. Then music that pauses when a bud is taken out, what a press does, their name, and going over from another device.
 
 ## 7. Logging in
 

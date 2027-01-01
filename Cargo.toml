@@ -8,6 +8,7 @@ members = [
     "crates/vde-archive",
     "crates/vde-askpass",
     "crates/vde-begin",
+    "crates/vde-buds",
     "crates/vde-calculator",
     "crates/vde-camera",
     "crates/vde-cast",
@@ -217,6 +218,7 @@ unicode-script = { version = "0.5.9", default-features = false }
 unicode-width = { version = "0.2.3", default-features = false }
 vde-apart = { version = "0.1.0", path = "crates/vde-apart" }
 vde-aloud = { version = "0.1.0", path = "crates/vde-aloud" }
+vde-buds = { version = "0.1.0", path = "crates/vde-buds" }
 vde-coding = { version = "0.1.0", path = "crates/vde-coding" }
 vde-color = { version = "0.1.0", path = "crates/vde-color" }
 vde-config = { version = "0.1.0", path = "crates/vde-config" }

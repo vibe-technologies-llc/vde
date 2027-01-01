@@ -3169,6 +3169,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "vde-buds"
+version = "0.1.0"
+dependencies = [
+ "thiserror 2.0.30",
+]
+
+[[package]]
 name = "vde-calculator"
 version = "0.1.0"
 dependencies = [
@@ -4062,6 +4069,7 @@ dependencies = [
  "rustix",
  "serde",
  "thiserror 2.0.30",
+ "vde-buds",
  "vde-config",
  "vde-core",
  "vde-dates",

@@ -4,6 +4,7 @@ mod around;
 mod battery;
 mod bluetooth;
 mod brightness;
+mod buds;
 mod chime;
 mod clock;
 mod consent;
@@ -48,6 +49,7 @@ mod wireguard;
 mod words;
 mod x25519;
 
+pub use vde_buds::{Buds, Charge, Mode as ListeningMode, Part as BudPart, Place as BudPlace};
 #[cfg(any(test, feature = "stand-in"))]
 pub use vde_fido::stand_in::{Asked as SoftKeyAsked, Make as SoftKeyMake, SoftKey};
 

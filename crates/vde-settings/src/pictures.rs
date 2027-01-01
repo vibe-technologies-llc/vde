@@ -21,11 +21,12 @@ use vde_password::{FingerForPolkit, People, SecurityKey};
 use vde_picture::write_a_png;
 use vde_programs::{Entry, Group, Kind};
 use vde_status::{
-    Address, Around, Band, Bluetooth, Card, Decided, Device, Enrolled, Family, Finger, InUse, Jack,
-    KeptOpenVpn, KeptPeer, KeptTunnel, KeyRack, Link, Lock, Medium, Method, Nearby, Network,
-    NotJoined, OpenVpn, Peer, Permission, Player, Profile, Proxy, Radios, Saved, Scan, Security,
-    Shape, SoftKey, SoftKeyMake, Sort::Headphones, Sound, Sounding, Taken, Through, Tuned, Tunnel,
-    Values, Way, WireGuard, Wireless,
+    Address, Around, Band, Bluetooth, BudPart, BudPlace, Buds, Card, Charge, Decided, Device,
+    Enrolled, Family, Finger, InUse, Jack, KeptOpenVpn, KeptPeer, KeptTunnel, KeyRack, Link,
+    ListeningMode, Lock, Medium, Method, Nearby, Network, NotJoined, OpenVpn, Peer, Permission,
+    Player, Profile, Proxy, Radios, Saved, Scan, Security, Shape, SoftKey, SoftKeyMake,
+    Sort::Headphones, Sound, Sounding, Taken, Through, Tuned, Tunnel, Values, Way, WireGuard,
+    Wireless,
 };
 use vde_theme::{Appearance, Theme};
 use vde_toolkit::{
@@ -904,6 +905,70 @@ fn the_page_of_sound_is_drawn_in_every_look() {
 
             write_a_png(&pixels, File::create(path).unwrap()).unwrap();
         }
+    }
+}
+
+#[test]
+#[ignore = "draws with a graphics card and is looked at by a person"]
+fn the_page_of_bluetooth_is_drawn_with_headphones_that_tell_of_themselves() {
+    fs::create_dir_all(INTO).unwrap();
+
+    let renderer = Renderer::open_to_draw().unwrap();
+    let charge = |part, share, is_charging, place| Charge {
+        part,
+        share,
+        is_charging,
+        place,
+    };
+    let mut worn = Peer::unknown("AirPods Pro", Headphones, HEADSET);
+    let mut bluetooth = Bluetooth::default();
+
+    worn.is_joined = true;
+    worn.buds = Some(Buds {
+        charges: vec![
+            charge(BudPart::Left, 90, false, Some(BudPlace::InEar)),
+            charge(BudPart::Right, 85, true, Some(BudPlace::InCase)),
+            charge(BudPart::Case, 60, false, None),
+        ],
+        mode: Some(ListeningMode::Transparency),
+        modes: ListeningMode::ALL.to_vec(),
+    });
+    bluetooth.is_on = true;
+    bluetooth.peers = vec![worn, the_headset(None)];
+
+    for (look, appearance, width, text) in [
+        ("dark", Appearance::Dark, 1060, 1.0),
+        ("light", Appearance::Light, 1060, 1.0),
+        ("narrow", Appearance::Dark, 620, 1.0),
+        ("large", Appearance::Dark, 760, 1.5),
+    ] {
+        let mut settings = Settings {
+            appearance,
+            language: Some(Language::English),
+            ..Settings::default()
+        };
+
+        settings.text.size = text;
+        vde_words::settle(settings.language);
+
+        let mut app = SettingsApp {
+            page: Page::Bluetooth,
+            settings: settings.clone(),
+            ..SettingsApp::default()
+        };
+
+        app.connections.see_the_headphones(bluetooth.clone(), None);
+
+        let measure = Offscreen::<Drawing>::measure_of(&renderer, &settings);
+        let mut window = Offscreen::of(Drawing(app), &settings, measure);
+
+        window.is_sized(width, 620);
+        window.waits(std::time::Duration::from_secs(2));
+
+        let pixels = window.pictured(&renderer).unwrap();
+        let path = Path::new(INTO).join(format!("{look}-bluetooth-headphones.png"));
+
+        write_a_png(&pixels, File::create(path).unwrap()).unwrap();
     }
 }
 

@@ -564,6 +564,7 @@ const ALLOWED: Allowed<'static> = &[
     ("vde-vt", &["vde-core", "vde-vt-pictures"]),
     ("vde-pty", &["vde-vt"]),
     ("vde-color", &[]),
+    ("vde-buds", &[]),
     ("vde-edid", &[]),
     ("vde-pace", &[]),
     ("vde-packing", &["vde-apart", "vde-core"]),
@@ -587,6 +588,7 @@ const ALLOWED: Allowed<'static> = &[
     (
         "vde-status",
         &[
+            "vde-buds",
             "vde-config",
             "vde-core",
             "vde-dates",

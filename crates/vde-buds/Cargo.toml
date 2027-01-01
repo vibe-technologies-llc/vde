@@ -1,0 +1,17 @@
+[package]
+name = "vde-buds"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+doctest = false
+
+[features]
+stand-in = []
+
+[dependencies]
+thiserror.workspace = true
+
+[lints]
+workspace = true

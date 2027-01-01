@@ -12,6 +12,7 @@ use std::{
 };
 
 use parking_lot::Mutex;
+use vde_buds::{Buds, Mode, SERVICE};
 use vde_core::Secret;
 use zbus::{
     Connection, DBusError, MatchRule, OwnedObjectPath, Variant, block_on, connection::Builder,
@@ -19,6 +20,7 @@ use zbus::{
 };
 
 use crate::{
+    buds::{PROFILE_AT, Profile, Wearables},
     patience::Patience,
     radio,
     said::{Said, taken},
@@ -54,6 +56,8 @@ pub struct Peer {
     pub is_known: bool,
     pub is_joined: bool,
     pub battery: Option<u8>,
+    pub buds: Option<Buds>,
+    tells_of_itself: bool,
     path: OwnedObjectPath,
 }
 
@@ -109,6 +113,8 @@ enum Ask {
     Join(Peer),
     Leave(Peer),
     Forget(Peer),
+    Hear(Peer, Mode),
+    Worn,
     Changed,
     OwnerChanged,
     Lost,
@@ -502,6 +508,8 @@ impl Peer {
             is_known: true,
             is_joined: false,
             battery: None,
+            buds: None,
+            tells_of_itself: false,
             path: OwnedObjectPath::try_from(path).unwrap_or_default(),
         }
     }
@@ -548,6 +556,10 @@ impl Radio {
 
     pub fn forget(&self, peer: Peer) {
         let _ = self.asks.send(Ask::Forget(peer));
+    }
+
+    pub fn hear(&self, peer: Peer, mode: Mode) {
+        let _ = self.asks.send(Ask::Hear(peer, mode));
     }
 }
 
@@ -596,6 +608,9 @@ impl Bluetooth {
                     battery: said
                         .get(BATTERY)
                         .and_then(|battery| taken(battery, "Percentage")),
+                    buds: None,
+                    tells_of_itself: taken::<Vec<String>>(about, "UUIDs")
+                        .is_some_and(|all| all.iter().any(|of| of.eq_ignore_ascii_case(SERVICE))),
                     path: path.clone(),
                 })
             })
@@ -617,6 +632,22 @@ impl Bluetooth {
             adapter: adapter.clone(),
         })
     }
+
+    fn joined_that_tell_of_themselves(&self) -> Vec<&OwnedObjectPath> {
+        self.peers
+            .iter()
+            .filter(|peer| peer.is_joined && peer.tells_of_itself)
+            .map(|peer| &peer.path)
+            .collect()
+    }
+
+    fn wears(&mut self, wearables: &Wearables) {
+        let mut all = wearables.all();
+
+        for peer in self.peers.iter_mut().filter(|peer| peer.is_joined) {
+            peer.buds = all.remove(&peer.path);
+        }
+    }
 }
 
 fn keep_up<T: Fn(Told) -> bool + Send + Sync + 'static>(
@@ -626,11 +657,25 @@ fn keep_up<T: Fn(Told) -> bool + Send + Sync + 'static>(
     is_default: bool,
 ) {
     let mut patience = Patience::default();
+    let changed = {
+        let asks = asks.clone();
+
+        move || asks.send(Ask::Worn).is_ok()
+    };
+    let wearables = if is_default {
+        Wearables::held(None, changed)
+    } else {
+        Wearables::asked(None, changed)
+    };
 
     loop {
         let names = Names::default();
         let agent = Agent::new(Arc::clone(told), Arc::clone(&names));
-        let reached = block_on(Builder::system().serve_at(AGENT_AT, agent).build());
+        let builder = Builder::system().serve_at(AGENT_AT, agent);
+        let reached = block_on(match &wearables {
+            Wearables::Held(lines) => builder.serve_at(PROFILE_AT, Profile(lines.clone())).build(),
+            Wearables::Asked(_) => builder.build(),
+        });
 
         if let Ok(connection) = reached {
             let asks = asks.clone();
@@ -640,7 +685,9 @@ fn keep_up<T: Fn(Told) -> bool + Send + Sync + 'static>(
                 let _ = asks.send(Ask::Lost);
             });
 
-            if !follow(&connection, asked, told, &names, is_default, &mut patience) {
+            let shared = (&names, &wearables);
+
+            if !follow(&connection, asked, told, shared, is_default, &mut patience) {
                 return;
             }
         }
@@ -657,7 +704,7 @@ fn follow<T: Fn(Told) -> bool + Send + Sync + 'static>(
     connection: &Connection,
     asked: &Receiver<Ask>,
     told: &Arc<T>,
-    names: &Names,
+    (names, wearables): (&Names, &Wearables),
     is_default: bool,
     patience: &mut Patience,
 ) -> bool {
@@ -666,14 +713,18 @@ fn follow<T: Fn(Told) -> bool + Send + Sync + 'static>(
     let mut known = None;
     let mut is_registered = false;
 
+    wearables.begin_anew();
+
     loop {
-        let (is_reached, state) = match block_on(Bluetooth::read(connection, names)) {
+        let (is_reached, mut state) = match block_on(Bluetooth::read(connection, names)) {
             Ok(state) => (true, state),
             Err(_) => (false, None),
         };
 
-        if state.is_some() {
+        if let Some(state) = &mut state {
             *patience = Patience::default();
+            wearables.reach(connection, &state.joined_that_tell_of_themselves());
+            state.wears(wearables);
         }
 
         if known.as_ref() != Some(&state) && !told(Told::State(state.clone())) {
@@ -699,8 +750,23 @@ fn follow<T: Fn(Told) -> bool + Send + Sync + 'static>(
         for ask in std::iter::once(first).chain(asked.try_iter()) {
             match (ask, &state) {
                 (Ask::Lost, _) => return true,
-                (Ask::OwnerChanged, _) => is_registered = false,
-                (Ask::Changed, _) | (_, None) => {}
+
+                (Ask::OwnerChanged, _) => {
+                    is_registered = false;
+                    wearables.begin_anew();
+                }
+
+                (Ask::Changed | Ask::Worn, _) | (_, None) => {}
+
+                (Ask::Hear(peer, mode), Some(_)) => {
+                    let (wearables, told) = (wearables.clone(), Arc::clone(told));
+
+                    thread::spawn(move || {
+                        if wearables.choose(&peer.path, mode).is_err() {
+                            told(Told::Failed(words::did_not_work().to_owned()));
+                        }
+                    });
+                }
 
                 (ask, Some(state)) => {
                     let (connection, told) = (connection.clone(), Arc::clone(told));
@@ -813,7 +879,7 @@ impl Ask {
                     .await?;
             }
 
-            Self::Changed | Self::OwnerChanged | Self::Lost => {}
+            Self::Hear(..) | Self::Worn | Self::Changed | Self::OwnerChanged | Self::Lost => {}
         }
 
         Ok(())
@@ -973,13 +1039,14 @@ async fn listen(asks: &Sender<Ask>) -> zbus::Result<()> {
 mod tests {
     use std::{
         collections::HashMap,
-        os::unix::net::UnixStream,
+        os::{fd::OwnedFd, unix::net::UnixStream},
         sync::{Arc, mpsc::channel},
         thread,
-        time::Duration,
+        time::{Duration, Instant},
     };
 
     use parking_lot::Mutex;
+    use vde_buds::{Mode, SERVICE, stand_in::MadeUp};
     use zbus::{
         Connection, Guid, OwnedObjectPath, OwnedVariant, Variant, block_on, connection::Builder,
         interface,
@@ -989,9 +1056,14 @@ mod tests {
         ADAPTER, AGENT_AT, Agent, Answer, Ask, Asking, BATTERY, BLUEZ, Bluetooth, DEVICE, Names,
         Objects, Patience, Peer, Said, Sort, Told, follow, service_name,
     };
+    use crate::{
+        buds::{Lines, PROFILE_AT, Profile, Wearables, stand_in::Worn},
+        said::taken,
+    };
 
     const PHONE: &str = "/org/bluez/hci0/dev_1";
     const OTHER_DEVICE: &str = "/org/bluez/hci0/dev_2";
+    const HEADPHONES: &str = "/org/bluez/hci0/dev_AC_12_2F_6B_00_01";
     const AGENT: &str = "org.bluez.Agent1";
 
     fn path(path: &str) -> OwnedObjectPath {
@@ -1536,7 +1608,10 @@ mod tests {
             let runner = thread::spawn(move || {
                 let mut patience = Patience::default();
 
-                follow(&client, &asked, &told, &names, is_default, &mut patience)
+                let wearables = Wearables::Held(Lines::new(|| true));
+                let shared = (&names, &wearables);
+
+                follow(&client, &asked, &told, shared, is_default, &mut patience)
             });
 
             let _ = heard.recv_timeout(Duration::from_secs(2)).unwrap();
@@ -1579,5 +1654,150 @@ mod tests {
 
             let _ = runner.join().unwrap();
         }
+    }
+
+    struct PretendHeadphones {
+        line: Mutex<Option<OwnedFd>>,
+    }
+
+    #[interface(name = "org.bluez.Device1")]
+    impl PretendHeadphones {
+        async fn connect_profile(
+            &self,
+            #[zbus(connection)] bus: &Connection,
+            uuid: String,
+        ) -> zbus::fdo::Result<()> {
+            assert_eq!(uuid, SERVICE);
+
+            let line = self.line.lock().take();
+            let line = line.ok_or_else(|| zbus::fdo::Error::Failed("busy".to_owned()))?;
+
+            bus.call_method(
+                None::<&str>,
+                PROFILE_AT,
+                Some("org.bluez.Profile1"),
+                "NewConnection",
+                &(path(HEADPHONES), zbus::OwnedFd::from(line), Said::new()),
+            )
+            .await?;
+            Ok(())
+        }
+    }
+
+    struct PretendBluezWithHeadphones;
+
+    #[interface(name = "org.freedesktop.DBus.ObjectManager")]
+    impl PretendBluezWithHeadphones {
+        fn get_managed_objects(&self) -> Objects {
+            let mut headphones = device("AirPods Pro", "audio-headphones", true, true);
+
+            headphones.extend(said(&[("UUIDs", vec![SERVICE.to_uppercase()].into())]));
+
+            HashMap::from([
+                (
+                    path("/org/bluez/hci0"),
+                    HashMap::from([(ADAPTER.to_owned(), said(&[("Powered", true.into())]))]),
+                ),
+                (
+                    path(HEADPHONES),
+                    HashMap::from([(DEVICE.to_owned(), headphones)]),
+                ),
+            ])
+        }
+    }
+
+    struct PretendProfiles;
+
+    #[interface(name = "org.bluez.ProfileManager1")]
+    impl PretendProfiles {
+        fn register_profile(&self, at: OwnedObjectPath, uuid: String, about: Said) {
+            assert_eq!(at, path(PROFILE_AT));
+            assert_eq!(uuid, SERVICE);
+            assert_eq!(taken::<String>(&about, "Role").as_deref(), Some("client"));
+        }
+    }
+
+    #[test]
+    fn headphones_that_tell_of_themselves_are_reached_through_bluez_and_set() {
+        let (worn, line) = Worn::joined(MadeUp::in_both_ears());
+        let (ours, theirs) = UnixStream::pair().unwrap();
+
+        let server = thread::spawn(move || {
+            let served = Builder::unix_stream(theirs)
+                .server(Guid::generate())
+                .p2p()
+                .serve_at("/", PretendBluezWithHeadphones)
+                .serve_at("/org/bluez", PretendProfiles)
+                .serve_at(
+                    HEADPHONES,
+                    PretendHeadphones {
+                        line: Mutex::new(Some(line)),
+                    },
+                );
+
+            block_on(served.build()).unwrap()
+        });
+        let (asks, asked) = channel();
+        let (says, heard) = channel();
+        let changed = asks.clone();
+        let lines = Lines::new(move || changed.send(Ask::Worn).is_ok());
+        let profile = Profile(lines.clone());
+
+        let client = block_on(
+            Builder::unix_stream(ours)
+                .p2p()
+                .serve_at(PROFILE_AT, profile)
+                .build(),
+        )
+        .unwrap();
+        let _server = server.join().unwrap();
+
+        let runner = thread::spawn(move || {
+            let told = Arc::new(move |told| says.send(told).is_ok());
+            let names = Names::default();
+            let wearables = Wearables::Held(lines);
+
+            let shared = (&names, &wearables);
+
+            follow(
+                &client,
+                &asked,
+                &told,
+                shared,
+                false,
+                &mut Patience::default(),
+            )
+        });
+        let until = |mode: Mode| loop {
+            let Told::State(Some(state)) = heard.recv_timeout(Duration::from_secs(10)).unwrap()
+            else {
+                continue;
+            };
+            let peer = state.peers[0].clone();
+            let is_so = peer.buds.as_ref().is_some_and(|buds| {
+                buds.mode == Some(mode) && buds.charges.len() == 3 && buds.modes.len() == 4
+            });
+
+            if is_so {
+                return peer;
+            }
+        };
+
+        let peer = until(Mode::NoiseCancellation);
+
+        asks.send(Ask::Hear(peer, Mode::Transparency)).unwrap();
+        until(Mode::Transparency);
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+
+        while worn.device.lock().mode != Some(Mode::Transparency) {
+            assert!(Instant::now() < deadline);
+
+            thread::sleep(Duration::from_millis(5));
+        }
+
+        asks.send(Ask::Lost).unwrap();
+
+        assert!(runner.join().unwrap());
     }
 }

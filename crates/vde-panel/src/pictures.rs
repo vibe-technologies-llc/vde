@@ -5,6 +5,7 @@ use std::{
 };
 
 use vde_connections::{
+    bluetooth,
     joining::{Field, Told},
     network::{self, Air, Ending as Joined},
 };
@@ -13,8 +14,9 @@ use vde_picture::write_a_png;
 use vde_programs::{Entry, Group, Kind};
 use vde_search::{Ending, Learned, OwnFile};
 use vde_status::{
-    Around, Battery, Device, Drive, Emblem, Image, Leaving, Light, Link, Lock, Missed, Nearby,
-    Network, NotJoined, Notice, OfADrive, Ongoing, Playing, Power, Radios, Sound, Tunnel,
+    Around, Battery, Bluetooth, BudPart, BudPlace, Buds, Charge, Device, Drive, Emblem, Image,
+    Leaving, Light, Link, ListeningMode, Lock, Missed, Nearby, Network, NotJoined, Notice,
+    OfADrive, Ongoing, Peer, Playing, Power, Radios, Sort, Sound, Told as Heard, Tunnel,
 };
 use vde_toolkit::{
     App, BESIDE_WHAT_IS_RAISED, Crew, Desk, Dock, Docked, Element, Leaf, Offscreen, Peek, Place,
@@ -1418,6 +1420,34 @@ fn networks_around() -> Around {
     }
 }
 
+fn headphones_around() -> Bluetooth {
+    let charge = |part, share, is_charging, place| Charge {
+        part,
+        share,
+        is_charging,
+        place,
+    };
+    let mut worn = Peer::unknown("AirPods Pro", Sort::Headphones, "AC:12:2F:6B:00:01");
+    let mut around = Bluetooth::default();
+
+    worn.is_joined = true;
+    worn.buds = Some(Buds {
+        charges: vec![
+            charge(BudPart::Left, 90, false, Some(BudPlace::InEar)),
+            charge(BudPart::Right, 85, true, Some(BudPlace::InCase)),
+            charge(BudPart::Case, 60, false, None),
+        ],
+        mode: Some(ListeningMode::Transparency),
+        modes: ListeningMode::ALL.to_vec(),
+    });
+    around.is_on = true;
+    around.peers = vec![
+        worn,
+        Peer::unknown("Desk keyboard", Sort::Keyboard, "AC:12:2F:6B:00:02"),
+    ];
+    around
+}
+
 #[test]
 #[ignore = "draws with a graphics card and is looked at by a person"]
 fn the_quick_settings_are_drawn_with_a_network_and_music() {
@@ -1450,6 +1480,15 @@ fn the_quick_settings_are_drawn_with_a_network_and_music() {
             (
                 "quick-wifi",
                 vec![Message::Quick(quick::Asked::Go(quick::Page::Wifi))],
+            ),
+            (
+                "quick-bluetooth",
+                vec![
+                    Message::Bluetooth(bluetooth::Asked::Heard(Heard::State(Some(
+                        headphones_around(),
+                    )))),
+                    Message::Quick(quick::Asked::Go(quick::Page::Bluetooth)),
+                ],
             ),
             (
                 "quick-tunnels",

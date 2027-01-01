@@ -1,7 +1,7 @@
 use std::{fmt, rc::Rc, sync::Arc};
 
 use vde_core::Secret;
-use vde_status::{Answer, Asking, Bluetooth, Peer, Question, Radio, Sort, Told};
+use vde_status::{Answer, Asking, Bluetooth, ListeningMode, Peer, Question, Radio, Sort, Told};
 use vde_toolkit::{
     Awaited, Beside, Button, Element, End, Menus, Plate, Post, Quick, Row, RowEnd, SecretTyping,
     Sign, Title, Tone,
@@ -10,6 +10,7 @@ use vde_toolkit::{
 use vde_words::common;
 
 use crate::{
+    buds,
     shared::{blank, framed, heading, opened, said},
     words,
 };
@@ -21,6 +22,7 @@ pub enum Asked {
     Join(Box<Peer>),
     Leave(Box<Peer>),
     Forget(Box<Peer>),
+    Hear(Box<Peer>, ListeningMode),
     Typed(Secret),
     Answer(bool),
     Unfold(Box<Peer>),
@@ -171,6 +173,14 @@ impl Teeth {
 
                 if let Some(radio) = &self.radio {
                     radio.forget(*peer);
+                }
+            }
+
+            Asked::Hear(peer, mode) => {
+                self.failed = None;
+
+                if let Some(radio) = &self.radio {
+                    radio.hear(*peer, mode);
                 }
             }
 
@@ -414,7 +424,10 @@ impl Teeth {
 
         let end = match (is_joining, peer.is_joined, peer.is_known) {
             (true, ..) => RowEnd::Working,
-            (false, true, _) => peer.battery.map_or(RowEnd::Nothing, RowEnd::Charge),
+            (false, true, _) => peer
+                .battery
+                .filter(|_| !buds::tells_its_charges(peer))
+                .map_or(RowEnd::Nothing, RowEnd::Charge),
             (false, false, true) => RowEnd::More {
                 at_rest: words::not_connected().to_owned(),
                 means: M::from(Asked::Unfold(Box::new(peer.clone()))),
@@ -463,7 +476,10 @@ impl Teeth {
             )
         });
 
-        std::iter::once(row).chain(unfolded).collect()
+        std::iter::once(row)
+            .chain(buds::rows_of(peer))
+            .chain(unfolded)
+            .collect()
     }
 
     fn box_for<M: Clone + From<Asked> + 'static>(&self, question: &Question) -> Element<M> {
@@ -639,7 +655,7 @@ impl Teeth {
                 .peers
                 .iter()
                 .filter(|peer| peer.is_known == is_known)
-                .map(|peer| self.plate(peer))
+                .flat_map(|peer| std::iter::once(self.plate(peer)).chain(buds::card_of(peer)))
                 .collect()
         };
         let mut parts = Vec::new();
@@ -662,7 +678,8 @@ impl Teeth {
         let is_joining = self.joining.as_ref() == Some(&peer.name);
         let join = || M::from(Asked::Join(Box::new(peer.clone())));
         let can_join = self.joining.is_none() && !peer.is_joined;
-        let about = match (peer.is_joined, peer.battery) {
+        let battery = peer.battery.filter(|_| !buds::tells_its_charges(peer));
+        let about = match (peer.is_joined, battery) {
             (true, Some(share)) => words::connected_charged(share),
             (true, None) => words::connected().to_owned(),
             (false, _) => String::new(),
