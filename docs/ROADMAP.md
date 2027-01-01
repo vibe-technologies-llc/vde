@@ -317,3 +317,58 @@ In the order they are built:
 - [S] Both apps tried for weeks on real phones of several makers, as those kill what runs from behind each in its own way, and what they need written down.
 - [S] Both apps given out: a key for Android's packages, an Apple developer account for iPhones and the stores, which the person has to get. Until then CI makes an APK that can be installed, and proves that the app
   for iOS builds and passes its tests.
+
+## 10. More applications
+
+Each is a program of its own like those of section 8, begins with designs to choose from, and is small by itself: what one does well is not done again in another. Everything that
+reads a file of a stranger does so in a process that may open nothing (`vde-apart`). None asks the network for anything before the person wanted what takes it, and the page says whom it asks.
+The small ones come first, as they are of use soonest.
+
+- [S] A color picked from the screen by the person: programs can ask for it over the portal now, and nothing offers it to who sits there. From the search, a key and the quick settings: a glass that
+  enlarges what is under the pointer, moved by the arrows one pixel at a time, and the average of a few pixels. Then a small window with the color as hex, RGB, HSL, OKLCH and for CSS, each copied by a click, the last
+  ones picked, and the contrast of two with what WCAG says of it. It is the color the program painted, not what the night light, HDR or the screen's profile made of it.
+- [M] Settings → VPN: a page of its own, for WireGuard, in place of some rows under Network. What is there stays: made by hand or from a file, its keys, servers and addresses. What is missing: a tunnel
+  by QR code, from a picture or the camera; whether it really works, told by the last handshake, what went each way and the address the world sees, rather than "connected" for a tunnel that answers nobody; nothing
+  past the tunnel while it is meant to be on, also as it drops and as the computer starts; programs and networks of the house left out of it or only they within; on by itself on strange Wi-Fi; several at once;
+  names asked only through it. In the panel one tile turns it on and chooses which. Its keys are given to the kernel by `vde-helper` where no NetworkManager runs.
+- [M] `vde-fonts`: every installed font seen with words of one's own, by kind, language and what it can do, and two beside each other. All its letters with their names, found and copied; the axes of a variable one
+  and its OpenType features tried live; its licence and who made it. Installed by opening a file, for the person without a password or for everybody, with a word where one is there twice or is broken. Put away for programs
+  without being deleted, by a rule of fontconfig. Fonts from the network are not part of it.
+- [M] `vde-weather`: now, the hours and the days ahead for a few places, rain by the quarter hour, wind, sun and moon, air and pollen, and warnings of the weather services, drawn so that a day is understood at a
+  glance. It asks Open-Meteo, which wants no key and no name, sends the place rounded to some kilometres, and keeps what it heard for when there is no network. A place is typed, never found out by itself. On the lock screen and in the
+  panel for who wants it there.
+- [M] `vde-scan`: paper made into pictures and PDF. Scanners on the network and on USB without drivers, by eSCL (AirScan) and IPP over USB, which nearly all of the last ten years speak; older ones need SANE,
+  which is C, and are told of as not supported. The preview with the frame found by itself, several pages by the feeder or one after another, straightened, cleaned of shadows, empty backs left out, turned and put in order. Letters read from it
+  (`ocrs`, pure Rust) so that the PDF can be searched. A phone of section 9 is a scanner too.
+- [L] `vde-pdf`: a PDF document read, and the edits people need. Reading comes first: a thousand pages open at once, scrolling keeps the beat of the screen, sharp at any size, found words, the contents at the side,
+  two pages, a talk, a page darkened for the night, and the place it was left at. Then: marked, underlined, drawn and written onto, notes, forms filled in, a signature drawn once and put in, pages moved, turned, deleted, taken from other
+  files and split off, pictures put in, a password set or taken away, and made smaller. What is blacked out is taken out of the file and not covered. Changed text in place is no part of it, as no program does that well. Edits are added to the file as
+  the format means it, so that a signature in it stays good where it can. `hayro` draws pages in pure Rust: measured first against hard files. Files shows previews by it and prints nothing itself. Checks that a signature is
+  genuine and by whom are an item of their own later.
+- [L] `vde-containers`: containers of Podman and Docker in one window, by the sockets both offer and without their command line. What runs and what it costs, with lines over time; begun, stopped, paused, made anew with a newer image,
+  deleted; the log as it comes, searched; a shell inside in `vde-terminal`; files inside looked at; ports that open in the browser; images, volumes and networks, and what can be thrown away with how much that frees. Compose files
+  shown as one thing, begun and edited with what would change. An image is built, and fetched with the progress of each layer. Podman without root is what it offers first. Who may speak to Docker's socket is root in all but name, which it says
+  before it asks for that, and it never adds anybody to the group by itself. Kubernetes is no part of it.
+- [L] `vde-machines`: virtual machines as easy as GNOME Boxes means to be, over QEMU and KVM directly, without libvirt. A system chosen from a list or a file, fetched and checked, set up with sensible sizes, and begun in
+  a minute. Its picture comes as memory of the graphics card over QEMU's D-Bus display, so that the compositor shows it uncopied, with the pointer on its plane, sizes that follow the window, several screens, and 3D by virtio-gpu (Venus). Sound, the
+  clipboard, files dragged in and folders shared by virtiofs, USB devices handed over, TPM and Secure Boot for Windows 11 with its virtio drivers put in. Saved states as a tree to go back to, paused with the computer, copied, imported from VirtualBox and
+  VMware. QEMU runs confined as a stranger's program, as it holds one.
+- [L] `vde-backup`: backups that somebody really makes and can rely on, with an engine of our own and not a window over Borg or restic. Three questions and it is on: what (the home folder, with what is never worth keeping left out by
+  itself), where (a drive, a share, a computer over SSH, S3 and what speaks like it), how long. Then it does its work unseen: as the drive is plugged in, on power and not on a line that is paid for by size, slower while somebody works.
+  - The engine: pieces cut by their content (FastCDC), known by BLAKE3, squeezed by zstd and sealed by XChaCha20-Poly1305 under a key from Argon2id, so the place where they lie learns neither names nor sizes of files. What is
+    there is never rewritten, so a break at any moment costs the last run at most. Taken from a snapshot where the file system is btrfs, so that a file is never kept half written. Several computers in one place, each of them
+    telling the other nothing but shared pieces. What the key is derived from is printed on a sheet, as a forgotten password is the end of it. The format is written down, so that the files can be read without us.
+  - Getting back is the point: a folder as it was on any day, scrolled through like time in Files itself, a file looked at before it is taken, and all of a computer onto a new one at the first start.
+  - Trust: it reads back a part of what is kept every week and restores a sample, and says when the last good backup was. It is loud when none was made for too long, and silent otherwise. Before anybody
+    is offered it, it has been cut off, spoilt and filled up at every point in tests, and measured against restic and Borg.
+- [M] `vde-listen`: which song that is, heard from the microphone or from what the computer plays, by a key, the quick settings or the search. Ten seconds at most, drawn as they are heard. Found songs are kept in a list with their
+  covers, and open in the player or the browser. What is heard is made into a fingerprint here, and only that is sent, never the sound. It never listens by itself. One's own music is known without the network, by prints of one's own.
+- [S] Whom `vde-listen` asks is decided first. Shazam has the songs, and its way is known (`SongRec` speaks it), but it is not offered to others and may end or be forbidden any day. AcoustID is free and open, and
+  knows whole recordings rather than ten noisy seconds from a microphone. ACRCloud and AudD do this well for a key and money.
+- [L] `vde-play`: a small editor of films inside the player, once that stands: begin and end pulled on a strip of pictures with the sound drawn below, pieces cut out and joined, cropped, turned, another size and another number of pictures a second, the
+  sound made quieter, changed or taken away, a still or a GIF. A cut on a key picture copies the film as it is, and one between two codes only the few pictures around it anew, so it takes a second and loses nothing. The file it began
+  with is never written over unasked.
+- [L] The same editor makes films smaller by what is seen and not by guessed numbers. The person says "looks the same", "small" or "at most 10 MB", and sees the two side by side with what it will weigh. Behind that, pieces from all over the film
+  are coded at several rates and sizes and measured against the original by XPSNR and VMAF; the smallest that holds the mark, by the average and by the worst scenes, is taken scene by scene, and the whole is measured again at the end. Both measures are written
+  by us in Rust and on the graphics card, held to the numbers of the reference programs: XPSNR first, which is small, then VMAF with its published models (also for 4K and telephones), which is a little machine learning on top of simple measures.
+  For HDR it has to be said what either is worth. Coded by Vulkan Video in H.264, HEVC and AV1 where the card does, or in AV1 by `rav1e` where quality counts more than time.
