@@ -117,6 +117,15 @@ pub fn notices(
     shell.get_notices(surface, Some(output), handle, ())
 }
 
+pub fn level(
+    shell: &VdeShellV1,
+    surface: &WlSurface,
+    output: &WlOutput,
+    handle: &QueueHandle<Heard>,
+) -> VdeShellSurfaceV1 {
+    shell.get_level(surface, Some(output), handle, ())
+}
+
 pub fn overlay(
     shell: &VdeShellV1,
     surface: &WlSurface,
@@ -272,6 +281,24 @@ fn notices_lie_in_the_corner_beside_the_panel_and_take_no_keys_from_a_window() {
     desk.talk(&mut shell);
 
     assert_eq!(desk.areas().last(), Some(&Rect::new(700, 600, 300, 200)));
+}
+
+#[test]
+fn how_loud_it_is_stands_in_the_middle_of_the_lower_third() {
+    let mut desk = Desk::new();
+
+    let mut shell = desk.let_in(PART);
+
+    let part = shell.part(level);
+
+    desk.talk(&mut shell);
+
+    let (serial, ..) = *shell.heard.told_sizes.last().unwrap();
+
+    shell.show_part(&part, serial, (300, 60));
+    desk.talk(&mut shell);
+
+    assert_eq!(desk.areas(), [Rect::new(350, 503, 300, 60)]);
 }
 
 #[test]

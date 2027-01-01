@@ -1390,6 +1390,48 @@ fn in_every_style_a_notice_comes_and_goes_on_its_own_screen_alone() {
 }
 
 #[test]
+fn how_loud_it_is_fades_away_where_it_stood() {
+    const STEP: Duration = Duration::from_millis(15);
+    const STEPS: u32 = 20;
+
+    for style in STYLES {
+        let mut desk = Desk::moving_as(style);
+
+        let mut shell = desk.let_in(parts::PART);
+
+        let part = shell.shown_part(&mut desk, parts::level);
+
+        desk.at(Duration::ZERO);
+        desk.at(AT_REST);
+
+        let stood = desk.pictures()[0];
+
+        part.raw.destroy();
+        part.surface.destroy();
+        desk.talk(&mut shell);
+        desk.at(AT_REST);
+
+        let mut fading = 0;
+
+        for step in 1..STEPS {
+            desk.at(AT_REST + STEP * step);
+
+            for (picture, opacity) in desk.pictures().into_iter().zip(desk.opacities()) {
+                assert_eq!(picture.shared_with(&stood), Some(picture), "{style:?}");
+
+                fading += u32::from(opacity > 0.05 && opacity < 0.95);
+            }
+        }
+
+        assert!(fading >= 3, "{style:?}: {fading}");
+
+        desk.at(AT_REST * 2);
+
+        assert!(desk.pictures().is_empty(), "{style:?}");
+    }
+}
+
+#[test]
 fn nothing_behind_a_question_or_a_dialog_moves_or_fades() {
     for style in STYLES {
         let mut desk = Desk::moving_as(style);

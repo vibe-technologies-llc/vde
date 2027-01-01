@@ -2390,7 +2390,9 @@ those in a sandbox. No keyring of another desktop is started or asked.
   password and that of the login, which locks the new file. The old one is put aside first, and where that fails nothing is written.
 - **A program that moved is said to have by the person.** What it kept, what it may read and how it is treated go to its new place. Where the new one has a rule already, that one stays.
 - **It is written whole beside the old one**, brought to the disk and then put in its place. The file of the day before stays next to it. One that is
-  damaged, or of a newer VDE, is never written over.
+  damaged, or of a newer VDE, is never written over. Where it cannot be written, as on a full disk, it locks all the same and is written once it is open again.
+- **A new password means a new key of chance**, so who knew the former password and has an old file reads nothing that is kept afterwards. A file that
+  asks for a cheaper key than VDE makes is refused, as its password would be quick to guess.
 - **The password of the login opens it.** `vde-dm` holds that password for two minutes at most and hands over not it but the key made of it, once,
   to a process that the session itself began. `vde-lock` does the same after a right password, and the screen locks the keyring too unless the
   settings say otherwise. Under another login screen the first program that needs it has `vde-consent` ask. Once the password was changed the

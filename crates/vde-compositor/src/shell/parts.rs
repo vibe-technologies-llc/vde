@@ -635,7 +635,7 @@ impl Shell {
         match (part.station, part.station.layer()) {
             (Station::Panel { edge, .. }, _) => Kind::At(edge),
             (Station::Notices, _) => Kind::in_the(self.corner),
-            (Station::Level, _) => Kind::in_the(Corner::Bottom),
+            (Station::Level, _) => Kind::Level,
             (_, Layer::Lock) => Kind::Lock,
             (_, Layer::Ground | Layer::Below) => Kind::Ground,
             (Station::Layered(_), _) if area == screen => Kind::Cover,
@@ -849,7 +849,7 @@ impl Shell {
         Some(match part.station {
             Station::Overlay | Station::List => centred(size, area),
             Station::Notices => in_the_corner(self.corner, size, area),
-            Station::Level => in_the_corner(Corner::Bottom, size, area),
+            Station::Level => in_the_lower_third(size, area),
             Station::Wallpaper | Station::Lock => area.origin,
             Station::Panel { edge, .. } => along_the(edge, size, area),
 
@@ -1236,6 +1236,18 @@ fn in_the_corner(corner: Corner, size: Size, area: Rect) -> Point {
             Corner::TopLeft | Corner::Top | Corner::TopRight => area.origin.y,
             Corner::BottomLeft | Corner::Bottom | Corner::BottomRight => bottom.max(area.origin.y),
         },
+    }
+}
+
+fn in_the_lower_third(size: Size, area: Rect) -> Point {
+    let line = area.origin.y + area.size.height * 2 / 3;
+
+    Point {
+        y: (line - size.height / 2).clamp(
+            area.origin.y,
+            (area.bottom() - size.height).max(area.origin.y),
+        ),
+        ..centred(size, area)
     }
 }
 

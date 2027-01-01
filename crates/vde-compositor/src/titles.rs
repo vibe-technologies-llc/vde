@@ -234,12 +234,13 @@ impl Titles {
             ..Rect::default()
         }));
 
-        let chrome = self
+        let mut chrome = self
             .head
             .order
             .of_the_parts(Chrome::titled(window, measure, frame.look));
         let mut on = Sketch::new(&self.head.wear, measure);
 
+        chrome.presses(frame.pressed);
         on.fill(
             vde_widgets::Rect {
                 height: chrome.whole.height + 1.0,

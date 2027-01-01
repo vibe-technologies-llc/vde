@@ -1,7 +1,7 @@
 use std::{
     collections::{HashMap, HashSet},
     fs, io,
-    path::PathBuf,
+    path::{Path, PathBuf},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -136,10 +136,16 @@ impl Safe {
                 eprintln!("vde-secrets: {error}");
 
                 match error {
-                    VaultError::NoVault | VaultError::HeadNotUnderstood { .. } => {
-                        Closed::former(&path)
-                            .map_or(State::Unreadable(Trouble::IsDamaged), State::Closed)
-                    }
+                    VaultError::NoVault | VaultError::HeadNotUnderstood { .. } => Closed::former(
+                        &path,
+                    )
+                    .map_or(State::Unreadable(Trouble::IsDamaged), |former| {
+                        if let Err(error) = put_aside(&path, "damaged") {
+                            eprintln!("vde-secrets: {error}");
+                        }
+
+                        State::Closed(former)
+                    }),
 
                     VaultError::Newer { .. } => State::Unreadable(Trouble::IsOfANewerVersion),
                     _ => State::Unreadable(Trouble::IsNotReached),
@@ -257,7 +263,7 @@ impl Safe {
                         return Err(error.into());
                     };
 
-                    if let Err(error) = self.puts_aside("damaged") {
+                    if let Err(error) = put_aside(&self.path, "damaged") {
                         eprintln!("vde-secrets: {error}");
                     }
 
@@ -299,7 +305,7 @@ impl Safe {
             return Err(Refusal::Closed);
         };
 
-        if let Err(error) = self.puts_aside("forgotten") {
+        if let Err(error) = put_aside(&self.path, "forgotten") {
             eprintln!("vde-secrets: {error}");
         }
 
@@ -308,10 +314,10 @@ impl Safe {
     }
 
     pub fn closes(&mut self) -> Result<(), Refusal> {
-        self.saves()?;
+        let saved = self.saves();
 
         let State::Open(vault) = &self.state else {
-            return Ok(());
+            return saved;
         };
         let (bytes, index) = vault.closed()?;
 
@@ -319,7 +325,7 @@ impl Safe {
         self.index = index;
         self.answers.clear();
         self.tells(News::Closed);
-        Ok(())
+        saved
     }
 
     pub fn has_rested_for(&self) -> Duration {
@@ -801,7 +807,7 @@ impl Safe {
 
         let many = vault.content.takes_in(copy.content, now());
 
-        self.puts_aside("damaged")?;
+        put_aside(&self.path, "damaged")?;
         self.newer = None;
         self.state = State::Open(vault);
         self.is_unsaved = true;
@@ -954,12 +960,12 @@ impl Safe {
             let _ = waiting.try_send(());
         }
     }
+}
 
-    fn puts_aside(&self, named: &str) -> Result<(), Refusal> {
-        let aside = self.path.with_added_extension(format!("{named}-{}", now()));
+fn put_aside(path: &Path, named: &str) -> Result<(), Refusal> {
+    let aside = path.with_added_extension(format!("{named}-{}", now()));
 
-        fs::rename(&self.path, &aside).map_err(|source| Refusal::NotPutAside { source })
-    }
+    fs::rename(path, &aside).map_err(|source| Refusal::NotPutAside { source })
 }
 
 fn opened_copy(copy: &Bytes, key: &Key) -> Result<Vault, Refusal> {
@@ -1008,11 +1014,11 @@ pub fn now() -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use std::{env, fs, path::PathBuf, process};
+    use std::{env, fs, path::PathBuf, process, time::UNIX_EPOCH};
 
     use vde_core::Secret;
     use vde_vault::{
-        Attributes, Bytes, Item, Key, Outcome, PASSING, Place, Recipe, Rule, Trouble,
+        Attributes, Bytes, Closed, Item, Key, Outcome, PASSING, Place, Recipe, Rule, Trouble,
         UNKNOWN_PROGRAM, USUAL,
     };
 
@@ -1487,6 +1493,72 @@ mod tests {
         assert!(opens(&mut safe, "open", true).is_err());
         assert_eq!(safe.stands().trouble, Some(Trouble::IsDamaged));
         assert_eq!(fs::read(&path).unwrap(), bytes);
+
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_keyring_with_a_damaged_front_is_put_aside_and_the_one_of_the_day_before_is_kept() {
+        const DAMAGED: &[u8] = b"zeroes where a vault was";
+
+        let path = at("damaged-front");
+        let former = path.with_added_extension("before");
+        let mut safe = Safe::at(path.clone()).unwrap();
+        let git = asker("git");
+
+        opens(&mut safe, "open", true).unwrap();
+        safe.keeps(USUAL, item("ada", "git"), true, &git).unwrap();
+        safe.closes().unwrap();
+        fs::rename(&path, &former).unwrap();
+        fs::File::open(&former)
+            .unwrap()
+            .set_modified(UNIX_EPOCH)
+            .unwrap();
+        fs::write(&path, DAMAGED).unwrap();
+
+        let mut safe = Safe::at(path.clone()).unwrap();
+
+        opens(&mut safe, "open", true).unwrap();
+        safe.keeps(USUAL, item("ben", "git"), true, &git).unwrap();
+
+        let is_put_aside = fs::read_dir(path.parent().unwrap())
+            .unwrap()
+            .flatten()
+            .any(|file| {
+                file.file_name().to_string_lossy().contains("damaged-")
+                    && fs::read(file.path()).unwrap() == DAMAGED
+            });
+
+        assert!(is_put_aside);
+        assert!(Closed::former(&path).is_ok());
+
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_keyring_that_cannot_be_written_locks_all_the_same_and_is_written_once_it_can_be() {
+        let path = at("disk-is-full");
+        let in_the_way = path.with_added_extension("new");
+        let mut safe = Safe::at(path.clone()).unwrap();
+        let git = asker("git");
+
+        opens(&mut safe, "open", true).unwrap();
+        fs::create_dir(&in_the_way).unwrap();
+
+        assert!(safe.keeps(USUAL, item("ada", "git"), true, &git).is_err());
+        assert!(safe.closes().is_err());
+        assert!(!safe.is_open());
+
+        fs::remove_dir(&in_the_way).unwrap();
+        opens(&mut safe, "open", true).unwrap();
+
+        assert_eq!(
+            Safe::at(path.clone())
+                .unwrap()
+                .with_all(&wanted("ada"))
+                .len(),
+            1
+        );
 
         fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }

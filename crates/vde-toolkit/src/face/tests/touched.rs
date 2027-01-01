@@ -755,7 +755,7 @@ fn the_row_a_menu_belongs_to_stays_marked_until_the_menu_is_gone() {
 
     presses(&mut face, PointerButton::Right);
     lets_go(&mut face, PointerButton::Right);
-    points_at(&mut face, (700.0, 20.0));
+    points_at(&mut face, (400.0, 20.0));
 
     assert!(face.over.is_some());
     assert_eq!(lit(&face), pointed);

@@ -1742,6 +1742,7 @@ impl<A: App> Face<A> {
             on.fill(inner_side(edge, window, thin), quiet, 0.0);
         }
 
+        self.presses_the_title_bar();
         self.draw_the_title_bar(part, &mut on);
         self.draw_what_lies_over(&mut on);
 
@@ -1896,6 +1897,17 @@ impl<A: App> Face<A> {
         false
     }
 
+    fn presses_the_title_bar(&mut self) {
+        let pressed = match self.holding {
+            Some(Holding::Part(part)) if self.part_at() == Some(part) => Some(part),
+            _ => None,
+        };
+
+        if let Some(chrome) = &mut self.chrome {
+            chrome.presses(pressed);
+        }
+    }
+
     fn draw_the_title_bar(&self, part: Option<Part>, on: &mut Sketch<'_>) {
         let Some(chrome) = &self.chrome else {
             return;
@@ -1952,6 +1964,7 @@ impl<A: App> Face<A> {
 
         self.is_unseen |= on.shapes != self.shapes || cells != self.cells;
         self.shapes = on.shapes;
+        self.cells = cells;
     }
 
     fn sketch_what_is_raised(&mut self, wear: &Wear) {

@@ -219,6 +219,10 @@ impl ArchiveApp {
         }
     }
 
+    pub const fn is_still_to_open(&self) -> bool {
+        matches!(self.launch, Launch::Open(_) | Launch::Pack(_))
+    }
+
     pub fn shown(&self) -> &Archive {
         &self.open[&self.tabs.focused().id]
     }

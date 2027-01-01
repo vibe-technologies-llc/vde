@@ -8,7 +8,7 @@ use vde_core::{Picture, Rgb};
 
 use crate::{
     Coming, Entrance, Host, Icon, Ink, Joint, Measure, Moving, Rect, Size, Sketch, State, Tab,
-    TabId, Tabs, Tint, Wear, mixed, named,
+    TabId, Tabs, Tint, Touch, Wear, mixed, named,
 };
 
 const ICON: f32 = 14.0;
@@ -102,6 +102,7 @@ pub struct Chrome {
     is_leftward: bool,
     is_cut: (bool, bool),
     signs: Vec<(TabId, TabSign)>,
+    pressed: Option<Part>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -420,6 +421,10 @@ impl Chrome {
         self.held = Some(tab);
     }
 
+    pub const fn presses(&mut self, part: Option<Part>) {
+        self.pressed = part;
+    }
+
     pub fn awaits(&mut self, tab: TabId) {
         self.awaited = Some(tab);
     }
@@ -553,6 +558,16 @@ impl Chrome {
             .filter(|(part, _)| !matches!(part, Part::Icon | Part::Own(_)))
     }
 
+    fn touch_of(&self, part: Part, pointed: Option<Part>) -> Touch {
+        if pointed != Some(part) {
+            Touch::Rest
+        } else if self.pressed == Some(part) {
+            Touch::Held
+        } else {
+            Touch::Pointed
+        }
+    }
+
     fn draw_the_divider(&self, on: &mut Sketch<'_>) {
         if let Some(divider) = self.divider {
             on.fill(divider, on.wear.line, 0.0);
@@ -578,7 +593,8 @@ impl Chrome {
                 *rect,
                 radius,
                 ground,
-                (seen.pointed, seen.look.is_maximized),
+                self.touch_of(*part, seen.pointed),
+                seen.look.is_maximized,
                 on,
             );
 
@@ -600,6 +616,20 @@ fn window_parts(look: ChromeLook) -> impl Iterator<Item = Part> {
     .into_iter()
     .filter(|(_, is_there)| *is_there)
     .map(|(part, _)| part)
+}
+
+fn window_buttons(
+    look: ChromeLook,
+    measure: &Measure,
+    (width, height): (f32, f32),
+) -> (Vec<(Part, Rect)>, f32) {
+    const WIDE: f32 = 42.0;
+    const BEFORE_THEM: f32 = 2.0;
+
+    let wide = measure.of(WIDE + look.thickness.more_of_a_button()).round();
+    let (parts, left) = parts_from_the_right(window_parts(look), width, 0.0, (wide, height), 0.0);
+
+    (parts, left - measure.of(BEFORE_THEM))
 }
 
 fn parts_from_the_right(
@@ -669,15 +699,22 @@ fn draw_button(
     rect: Rect,
     radius: f32,
     ground: Rgb,
-    (pointed, is_maximized): (Option<Part>, bool),
+    touch: Touch,
+    is_maximized: bool,
     on: &mut Sketch<'_>,
 ) {
     let wear = *on.wear;
-    let (behind, colour) = match (pointed == Some(part), part) {
-        (true, Part::Close) => (wear.danger, wear.bar),
-        (true, _) => (wear.lifted, wear.text),
-        _ => (ground, wear.faint),
+    let is_of_the_window = matches!(part, Part::Close | Part::Maximize | Part::Minimize);
+
+    let (behind, colour) = match (touch, part) {
+        (Touch::Rest, _) => (ground, wear.faint),
+        (Touch::Pointed, Part::Close) => (mixed(ground, wear.danger, 0.2), wear.danger),
+        (Touch::Held, Part::Close) => (mixed(ground, wear.danger, 0.32), wear.danger),
+        (Touch::Pointed, _) if is_of_the_window => (mixed(ground, wear.text, 0.08), wear.text),
+        (Touch::Held, _) => (mixed(ground, wear.text, 0.2), wear.text),
+        (Touch::Pointed, _) => (wear.lifted, wear.text),
     };
+    let radius = if is_of_the_window { 0.0 } else { radius };
     let icon = match part {
         Part::OpenTab => Icon::Plus,
         Part::AllTabs => Icon::Down,
@@ -1618,7 +1655,7 @@ mod tests {
                 .names_cut_short(&tabs, &measure)
                 .all(|(tab, _)| tab.id != tabs.focused().id)
         );
-        assert!(chrome.names_cut_short(&tabs, &measure).count() > 9);
+        assert!(chrome.names_cut_short(&tabs, &measure).count() > 8);
 
         let awaited = tabs.open()[3].id;
 

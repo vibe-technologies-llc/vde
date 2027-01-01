@@ -163,12 +163,16 @@ impl Shell {
             .iter()
             .copied()
             .find(|surface| self.is_typed_into_beside(*surface));
-        let Some(area) = locker.and_then(|surface| self.where_is(surface)) else {
+        let Some((locker, area)) =
+            locker.and_then(|surface| Some((surface, self.where_is(surface)?)))
+        else {
             return;
         };
         let is_elsewhere = self
             .pointer()
             .is_some_and(|pointer| !area.holds(pointer.at));
+
+        self.pointers.have_locked.remove(&locker);
 
         if is_elsewhere && !self.seat.is_pressed() {
             self.seat.put((
@@ -439,6 +443,10 @@ impl Shell {
             return;
         };
         let hold = self.pointers.holds.remove(at);
+
+        if hold.is_active {
+            self.pointers.have_locked.remove(&hold.surface);
+        }
 
         if let Some(at) = hold.left_at.filter(|_| hold.is_active) {
             self.put_the_pointer(hold.surface, at);

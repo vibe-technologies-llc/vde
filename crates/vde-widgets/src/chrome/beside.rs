@@ -5,7 +5,7 @@ use vde_words::{common, numbers};
 use super::{
     Chrome, ChromeLook, Part, Placed, STATE, Seen, SettingsPlaced, TabStyle, Thickness,
     draw_closing, draw_host, draw_state, own_buttons, parts_from_the_right, scrolled_to_show,
-    width_of_a_host, window_parts,
+    width_of_a_host, window_buttons,
 };
 use crate::{
     Coming, Entrance, Glider, Host, Icon, Ink, Measure, Moving, Name, Rect, Sketch, State, Tab,
@@ -63,15 +63,17 @@ pub fn before_its_tabs(window: Rect, measure: &Measure, look: ChromeLook) -> Chr
         .then(|| look.thickness.icon(height, measure));
     let left = icon.map_or(0.0, |icon| icon.right()) + measure.of(ASIDE);
 
-    let (mut parts, right) = parts_from_the_right(
-        window_parts(look).chain((!look.hides_the_tabs).then_some(Part::Settings)),
-        window.width - measure.of(6.0),
+    let (mut parts, right) = window_buttons(look, measure, (window.width, height));
+    let (settings, right) = parts_from_the_right(
+        (!look.hides_the_tabs).then_some(Part::Settings).into_iter(),
+        right,
         top,
         button,
         measure.of(GAP),
     );
     let (own, divider, right) = own_buttons(look, measure, height, right);
 
+    parts.extend(settings);
     parts.extend(own);
     parts.extend(icon.map(|icon| (Part::Icon, icon)));
     parts.push((Part::OpenTab, Rect::new(left, top, button.0, button.1)));
@@ -93,6 +95,7 @@ pub fn before_its_tabs(window: Rect, measure: &Measure, look: ChromeLook) -> Chr
         is_leftward: false,
         is_cut: (false, false),
         signs: Vec::new(),
+        pressed: None,
     }
 }
 

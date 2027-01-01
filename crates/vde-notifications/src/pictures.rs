@@ -8,7 +8,7 @@ use std::{
 use vde_core::{Pixels, Size};
 use vde_picture::write_a_png;
 use vde_toolkit::{
-    Offscreen,
+    App, Offscreen,
     config::Settings,
     render::Renderer,
     theme::Appearance,
@@ -19,7 +19,8 @@ use vde_words::Language;
 use super::{Message, Notifications};
 use crate::{
     board::Board,
-    notice::{Notice, Urgency},
+    levels::Levels,
+    notice::{Notice, Share, Urgency},
 };
 
 const INTO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/h/pictures");
@@ -68,7 +69,7 @@ fn said(words: &Words) -> Board {
     board
 }
 
-fn taken(window: &mut Offscreen<Notifications>, renderer: &Renderer, is_light: bool, name: &str) {
+fn taken<A: App>(window: &mut Offscreen<A>, renderer: &Renderer, is_light: bool, name: &str) {
     let part = window.pictured(renderer).unwrap();
     let behind: [u8; 4] = if is_light {
         [0xd8, 0xc8, 0xb8, 0xff]
@@ -179,5 +180,80 @@ fn the_cards_are_drawn_in_every_look() {
         });
         window.waits(Duration::from_secs(2));
         taken(&mut window, &renderer, is_light, &format!("{look}-lifted"));
+    }
+}
+
+#[test]
+#[ignore = "draws with a graphics card and is looked at by a person"]
+fn the_volume_the_light_and_a_countdown_are_drawn() {
+    fs::create_dir_all(INTO).unwrap();
+
+    let renderer = Renderer::open_to_draw().unwrap();
+
+    for (name, appearance, (icon, summary), percent, body, actions) in [
+        (
+            "volume",
+            Appearance::Dark,
+            ("audio-volume-high", "Speakers"),
+            62,
+            "",
+            &[][..],
+        ),
+        (
+            "volume-off",
+            Appearance::Dark,
+            (
+                "audio-volume-muted",
+                "Headphones with a name that is much too long",
+            ),
+            0,
+            "",
+            &[],
+        ),
+        (
+            "brightness",
+            Appearance::Light,
+            ("display-brightness", "Brightness"),
+            100,
+            "",
+            &[],
+        ),
+        (
+            "countdown",
+            Appearance::Dark,
+            ("camera-photo", "Capturing in 3 s"),
+            60,
+            "3 s",
+            &["default", "Stop"],
+        ),
+    ] {
+        let settings = Settings {
+            appearance,
+            ..Settings::default()
+        };
+        let board = Arc::new(Board::new(channel().0));
+        let actions: Vec<String> = actions.iter().map(|&said| said.to_owned()).collect();
+        let level = Notice {
+            is_passing: true,
+            is_a_level: true,
+            share: Some(Share::of(percent)),
+            icon: icon.to_owned(),
+            ..Notice::new("vde-panel", summary, body, &actions)
+        };
+
+        board.pin(level, 0, Some(Instant::now() + Duration::from_secs(600)));
+
+        let measure = Offscreen::<Levels>::measure_of(&renderer, &settings);
+        let mut window = Offscreen::of(Levels { board }, &settings, measure);
+
+        window.is_sized(272, 86);
+        window.waits(Duration::from_secs(1));
+
+        taken(
+            &mut window,
+            &renderer,
+            appearance == Appearance::Light,
+            name,
+        );
     }
 }

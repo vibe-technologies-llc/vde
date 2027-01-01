@@ -249,6 +249,37 @@ fn a_game_that_is_typed_into_again_has_the_pointer_back_from_wherever_it_went() 
 }
 
 #[test]
+fn a_game_that_let_the_pointer_go_by_itself_does_not_have_it_back() {
+    let mut game = game();
+
+    let lock = game.holds.lock_pointer(
+        &game.pane.surface,
+        &game.pointer,
+        None,
+        Lifetime::Persistent,
+        &game.program.handle,
+        (),
+    );
+
+    game.desk.talk(&mut game.program);
+    lock.destroy();
+    game.desk.talk(&mut game.program);
+
+    let mut other = game.desk.enter();
+
+    let window = other.opened(&mut game.desk, 100, 100);
+
+    game.desk.talk(&mut game.program);
+    game.desk.point_at(20, 20);
+    window.toplevel.destroy();
+    window.surface.destroy();
+    game.desk.talk(&mut other);
+    game.desk.talk(&mut game.program);
+
+    assert_eq!(game.place(), [20.0, 20.0]);
+}
+
+#[test]
 fn a_pointer_is_let_go_of_when_another_window_is_typed_into() {
     let mut game = game();
 

@@ -456,6 +456,25 @@ mod tests {
     }
 
     #[test]
+    fn the_letters_of_a_grid_are_handed_on_to_be_drawn_and_follow_what_the_app_shows() {
+        let mut face = face_of(|_| {});
+
+        assert_eq!(face.cells, face.page.cells());
+        assert_eq!(face.cells.len(), 1);
+
+        face.is_seen();
+        face.app.cells = Rc::new(Cells {
+            cursor: None,
+            ..cells()
+        });
+        face.take_back(Instant::now());
+        face.settle(Instant::now());
+
+        assert!(face.has_news());
+        assert_eq!(face.cells[0].cells.cursor, None);
+    }
+
+    #[test]
     fn a_grid_says_once_how_many_letters_fit_and_again_when_the_window_changes() {
         let mut face = face_of(|_| {});
         let fits = |said: Vec<GridSaid>| -> Vec<GridFit> {

@@ -38,7 +38,9 @@ pub fn page(app: &ArchiveApp) -> Element<Message> {
 
     let archive = app.shown();
 
-    if archive.is_empty() {
+    if app.is_still_to_open() {
+        Element::Spread
+    } else if archive.is_empty() {
         nothing::view(app, archive)
     } else if archive.hides_its_names() {
         locked::whole_page(app, archive)

@@ -103,7 +103,10 @@ pub fn pump_until(
 }
 
 pub fn is_read(app: &ArchiveApp) -> bool {
-    !app.shown().scanning && app.shown().working.is_none() && !app.shown().is_arranging()
+    !app.is_still_to_open()
+        && !app.shown().scanning
+        && app.shown().working.is_none()
+        && !app.shown().is_arranging()
 }
 
 pub fn with(archive: Archive) -> ArchiveApp {

@@ -16,6 +16,8 @@ use crate::{
 
 const LONG: usize = 32;
 const NONCE: usize = 24;
+const MEMORY: u32 = 64 * 1024;
+const PASSES: u32 = 3;
 
 #[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(try_from = "Bytes", into = "Bytes")]
@@ -113,9 +115,6 @@ impl TryFrom<Bytes> for Key {
 
 impl Recipe {
     pub fn fresh() -> Result<Self> {
-        const MEMORY: u32 = 64 * 1024;
-        const PASSES: u32 = 3;
-
         let mut salt = [0; 16];
 
         fill(&mut salt)?;
@@ -140,7 +139,10 @@ impl Recipe {
             lanes,
         } = *self;
 
-        if memory > MOST_MEMORY || passes > MOST_PASSES || lanes > MOST_LANES {
+        let is_cheap = memory < MEMORY || passes < PASSES;
+        let is_dear = memory > MOST_MEMORY || passes > MOST_PASSES || lanes > MOST_LANES;
+
+        if is_cheap || is_dear {
             return Err(Error::OddRecipe {
                 memory,
                 passes,
@@ -162,15 +164,6 @@ impl Recipe {
 
         Ok(Key(key))
     }
-
-    #[cfg(test)]
-    pub(crate) fn quick() -> Self {
-        Self {
-            memory: 8,
-            passes: 1,
-            ..Self::fresh().unwrap()
-        }
-    }
 }
 
 pub fn fill(bytes: &mut [u8]) -> Result<()> {
@@ -186,7 +179,7 @@ mod tests {
 
     #[test]
     fn only_the_same_password_and_salt_make_the_same_key() {
-        let (recipe, other) = (Recipe::quick(), Recipe::quick());
+        let (recipe, other) = (Recipe::fresh().unwrap(), Recipe::fresh().unwrap());
         let key = recipe.makes(&Secret::of("open")).unwrap();
 
         assert_eq!(recipe.makes(&Secret::of("open")).unwrap(), key);
@@ -195,16 +188,23 @@ mod tests {
     }
 
     #[test]
-    fn a_recipe_that_would_take_all_the_memory_is_refused() {
-        let odd = Recipe {
-            memory: u32::MAX,
-            ..Recipe::quick()
-        };
+    fn a_recipe_that_would_take_all_the_memory_or_make_guessing_cheap_is_refused() {
+        let usual = Recipe::fresh().unwrap();
+        let odd_ones = [
+            Recipe {
+                memory: u32::MAX,
+                ..usual
+            },
+            Recipe { memory: 8, ..usual },
+            Recipe { passes: 1, ..usual },
+        ];
 
-        assert!(matches!(
-            odd.makes(&Secret::of("open")),
-            Err(Error::OddRecipe { .. })
-        ));
+        for odd in odd_ones {
+            assert!(matches!(
+                odd.makes(&Secret::of("open")),
+                Err(Error::OddRecipe { .. })
+            ));
+        }
     }
 
     #[test]

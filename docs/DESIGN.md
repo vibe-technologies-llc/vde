@@ -157,6 +157,8 @@ thin rails, and lie flat.
   such a card are wells: `ground` with a thin `line`. A heading stands 18 below the last card and 6 above its own, with the switch of the whole group at its end.
 - **What is in use stands first** on a page about connections or devices, with what people ask about (speed, signal, address, volume). What is set seldom is one step deeper, on a page with an
   arrow back, which Escape takes as well.
+- **What a key turns up or down**, the volume, the brightness or the microphone, is shown in a card of 248 in the middle of the screen, two thirds of the way down: sign, name and
+  number in one row, and the slider of the quick settings below. It grows in where it stands and fades away there in 260 ms.
 - **A level** is a line of 3 in `success` below its slider, with a mark of 2 at the loudest moment of the last second. It is measured only while it is seen.
 - **A tree** (`Element::branch`) is a list of rows of 34 in which what is inside something is 20 further in. A sign before a row unfolds it, a box
   before that ticks it, and the row itself is chosen like any other. Right unfolds a row and then goes into it, Left folds it and then goes out
@@ -288,6 +290,8 @@ dragged it stays an arrow, with a plus where it would be copied, as a hand hides
   the place of its icon, never sooner, so that nothing flickers.
 - A tab pulled off its bar becomes a small window around itself, the tab staying under the pointer. Over a bar it folds back into a tab, and a gap as wide as
   it opens there.
+- **Minimize, Maximize and Close** are 42 wide, as high as the title bar and reach into its corner without a gap, so that Close is hit in the corner of the screen. Pointed at, their ground
+  takes 8 % of the text, Close 20 % of `danger` with its cross in `danger`; held down 20 and 32 %.
 - Where a tab was closed, the next one's cross comes to lie. Widths are kept until the pointer leaves the bar.
 - Springs go at the speed chosen in the settings, as all motion does. In a pile, what stays closes up and what comes waits until there is room.
 - Words that a mark glides over change their colour where the mark is, not all at once (`on_what_glides`).

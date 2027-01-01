@@ -1,11 +1,6 @@
-use super::{
-    Chrome, ChromeLook, Part, beside, draw_button, own_buttons, parts_from_the_right, window_parts,
-};
+use super::{Chrome, ChromeLook, Part, beside, draw_button, own_buttons, window_buttons};
 use crate::{Ink, Measure, Rect, Size, Sketch, mixed};
 
-const BUTTON: f32 = 28.0;
-const TALL: f32 = 26.0;
-const GAP: f32 = 2.0;
 const CHOSEN: f32 = 0.19;
 const ASIDE: f32 = 14.0;
 
@@ -18,24 +13,12 @@ impl Chrome {
         }
 
         let height = beside::height(measure, look.thickness);
-        let button = (
-            measure.of(BUTTON + look.thickness.more_of_a_button()),
-            measure
-                .of(TALL + look.thickness.more_of_a_button())
-                .max(measure.plain.height + measure.of(2.0)),
-        );
-
-        let (mut parts, right) = parts_from_the_right(
-            window_parts(look),
-            window.width - measure.of(6.0),
-            ((height - button.1) / 2.0).round(),
-            button,
-            measure.of(GAP),
-        );
+        let (mut parts, right) = window_buttons(look, measure, (window.width, height));
         let icon = look
             .has_an_icon
             .then(|| look.thickness.icon(height, measure));
         let left = icon.map_or(measure.of(ASIDE), |icon| icon.right() + measure.of(8.0));
+
         let (own, divider, right) = own_buttons(look, measure, height, right);
 
         parts.extend(own);
@@ -58,6 +41,7 @@ impl Chrome {
             is_leftward: false,
             is_cut: (false, false),
             signs: Vec::new(),
+            pressed: None,
         }
     }
 
@@ -97,6 +81,7 @@ impl Chrome {
             is_leftward: false,
             is_cut: (false, false),
             signs: Vec::new(),
+            pressed: None,
         }
     }
 
@@ -139,7 +124,8 @@ impl Chrome {
                 *rect,
                 on.of(6.0),
                 ground,
-                (pointed, look.is_maximized),
+                self.touch_of(*part, pointed),
+                look.is_maximized,
                 on,
             );
         }
@@ -180,6 +166,7 @@ mod tests {
         assert_eq!(chrome.part_at(40.0, 10.0), Some(Part::Empty));
         assert_eq!(chrome.part_at(385.0, 15.0), Some(Part::Close));
         assert_eq!(chrome.part_at(355.0, 15.0), Some(Part::Maximize));
+        assert_eq!(chrome.part_at(399.0, 0.0), Some(Part::Close));
         assert_eq!(chrome.part_rect(Part::Minimize), None);
         assert_eq!(chrome.part_at(40.0, 60.0), None);
         assert_eq!(chrome.body.bottom(), 300.0);
@@ -211,7 +198,7 @@ mod tests {
         .map(left_of);
 
         assert!(in_order.is_sorted());
-        assert_eq!(left_of(Part::Close), 6.0);
+        assert_eq!(left_of(Part::Close), 0.0);
         assert_eq!(turned.strip.width, usual.strip.width);
         assert!(turned.strip.x >= turned.part_rect(Part::Icon).unwrap().right());
         assert!(turned.strip.right() <= left_of(Part::Own(0)));

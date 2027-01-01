@@ -20,7 +20,9 @@ use vde_work::Bin;
 use super::{Scratch, entry, is_read, kinded, pump_until};
 use crate::{
     app::{ActiveDialog, ArchiveApp, Ended, Launch, Message, Naming, Where},
+    prefs::{AtTheStart, Prefs},
     tree::ArchiveTree,
+    words,
     worker::{
         Session, clear_what_was_left_in, move_to_free, opened_as, private_folder_below,
         without_the_right_to_run,
@@ -60,6 +62,31 @@ fn looked_into(archive: &Path) -> (ArchiveApp, Desk<Message>) {
     pump_until(&mut app, &mut desk, is_read);
     app.update(Message::Go(PathBuf::from("box")), &mut desk);
     (app, desk)
+}
+
+#[test]
+fn an_archive_whose_settings_are_read_late_is_not_taken_for_none() {
+    let scratch = Scratch::new("late");
+    let archive = packed(&scratch);
+    let mut app = ArchiveApp::new(Launch::Open(archive));
+    let mut desk = Desk::default();
+    let says_nothing_is_open =
+        |app: &ArchiveApp| format!("{:?}", app.view()).contains(words::nothing_open_title());
+
+    assert!(says_nothing_is_open(&ArchiveApp::new(Launch::Empty)));
+    assert!(!says_nothing_is_open(&app));
+    assert!(!is_read(&app));
+
+    let read = AtTheStart {
+        prefs: Prefs::default(),
+        folder: scratch.at("Downloads"),
+    };
+
+    app.update(Message::ReadAtTheStart(read), &mut desk);
+    pump_until(&mut app, &mut desk, is_read);
+
+    assert!(!says_nothing_is_open(&app));
+    assert_eq!(app.shown().tree.nodes.len(), 3);
 }
 
 fn names_in(archive: &Path) -> Vec<String> {

@@ -63,6 +63,7 @@ pub struct Frame {
     pub size: Size,
     pub look: ChromeLook,
     pub pointed: Option<Part>,
+    pub pressed: Option<Part>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -495,6 +496,10 @@ impl Shell {
                 Spot::Part(part) if pointed == window => Some(part),
                 _ => None,
             }),
+            pressed: self
+                .frames
+                .pressed
+                .and_then(|(pressed, part)| (pressed == window).then_some(part)),
         })
     }
 
@@ -607,7 +612,12 @@ impl Shell {
             (LEFT, Spot::Edge(edges)) => self.resize_by(window, edges),
             (LEFT, Spot::Part(Part::Empty)) => self.press_the_bar_of(window),
             (LEFT, Spot::Part(Part::Icon)) => self.press_the_icon_of(window),
-            (LEFT, Spot::Part(part)) => self.frames.pressed = Some((window, part)),
+
+            (LEFT, Spot::Part(part)) => {
+                self.frames.pressed = Some((window, part));
+                self.is_stale = true;
+            }
+
             (RIGHT, Spot::Part(_)) => self.show_the_menu_where_it_is_pointed(window),
             _ => {}
         }
@@ -671,6 +681,8 @@ impl Shell {
         let Some(pressed) = self.frames.pressed.take() else {
             return;
         };
+
+        self.is_stale = true;
 
         self.look_at_the_frame();
 

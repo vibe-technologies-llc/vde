@@ -11,8 +11,8 @@ use crate::{
     error::Result,
 };
 
-struct Levels {
-    board: Arc<Board>,
+pub(crate) struct Levels {
+    pub board: Arc<Board>,
 }
 
 impl App for Levels {
@@ -27,12 +27,12 @@ impl App for Levels {
     }
 
     fn size(&self) -> Size {
-        const LEVEL: i32 = 232;
+        const LEVEL: i32 = 248;
         const AROUND: i32 = 12;
 
         Size {
             width: LEVEL + 2 * AROUND,
-            height: 60,
+            height: 86,
         }
     }
 

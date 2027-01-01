@@ -42,6 +42,7 @@ pub enum Kind {
         hinge: Option<Hinge>,
     },
     At(Edge),
+    Level,
     Ground,
     Question,
     Lock,
@@ -675,6 +676,7 @@ impl Moving {
 
             (Kind::At(edge), _) if actor.is_the_panel_on(actor.screen) => Case::Panel(edge),
             (Kind::At(edge), _) => Case::Notice(edge),
+            (Kind::Level, _) => Case::Level,
             (Kind::Ground, _) => Case::Ground,
             (Kind::Lock, _) => Case::Lock,
             (Kind::Cover | Kind::Carried | Kind::AtTheText, _) => return None,
@@ -1315,6 +1317,7 @@ fn way(wished: &Motion, actor: &Actor, cause: Cause) -> Option<(Way, Duration)> 
             (crosses(wished.notices, by), wished.notices_last)
         }
 
+        (Kind::Level, _) => (comes(wished.menus), wished.notices_last),
         (Kind::Ground, _) => (Some(Way::Fades), OF_THE_GROUND),
         (Kind::Question, _) => (comes(wished.windows), wished.windows_last),
         (Kind::Lock, _) => (Some(Way::Fades), wished.windows_last),

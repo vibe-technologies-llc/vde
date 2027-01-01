@@ -351,8 +351,7 @@ fn node_of_news<M>(news: &News<M>) -> Node {
 }
 
 fn node_of_a_level<M>(level: &Level<M>) -> Node {
-    let mut node =
-        Node::of(named(("level", level.key)), Role::ProgressBar).named(name_of_a_sign(level.icon));
+    let mut node = Node::of(named(("level", level.key)), Role::ProgressBar).named(&level.name);
 
     node.amount = Some(Amount {
         now: f64::from(level.percent),

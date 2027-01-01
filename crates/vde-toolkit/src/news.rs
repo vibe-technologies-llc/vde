@@ -109,6 +109,7 @@ pub struct News<M> {
 pub struct Level<M> {
     pub key: u64,
     pub icon: Icon,
+    pub name: String,
     pub percent: u8,
     pub told: String,
     pub stops: Option<M>,

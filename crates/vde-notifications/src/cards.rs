@@ -437,6 +437,7 @@ pub fn level_of(notice: &Notice) -> Level<Message> {
     Level {
         key: named(("level", notice.id)),
         icon,
+        name: notice.summary.clone(),
         percent: if is_off { 0 } else { percent },
         told: match icon {
             _ if is_off => common::off().to_owned(),

@@ -1,7 +1,8 @@
 use vde_core::{Rgb, is_read_leftward};
 use vde_widgets::{
-    Coming, Entrance, GrowsFrom, Icon, Ink, Measure, Moving, Rect, Size, TextField, Tint, Wear,
-    contrast, draw_field, mixed, named, wrapped,
+    Coming, Entrance, GrowsFrom, Icon, Ink, Measure, Moving, Number, Rect, Size, Style, TextField,
+    Tint, Touch, Wear, contrast, draw_a_touched_slider, draw_field, mixed, named, track_of,
+    wrapped,
 };
 use vde_words::{common, numbers};
 
@@ -14,9 +15,9 @@ use crate::{
 };
 
 pub const CARD_WIDE: f32 = 360.0;
-pub const LEVEL_WIDE: f32 = 232.0;
+pub const LEVEL_WIDE: f32 = 248.0;
 
-const LEVEL_TALL: f32 = 36.0;
+const LEVEL_TALL: f32 = 62.0;
 const WAITING_TALL: f32 = 30.0;
 const CAPTION_CARD: f32 = 36.0;
 const CAPTION_BARE: f32 = 26.0;
@@ -899,51 +900,57 @@ impl<M: Clone> Pen<'_, '_, M> {
         self.on.fill(rect, paper.card, radius);
         self.on.border(rect, paper.edge, radius, thin);
 
-        let (around, apart) = (self.on.of(12.0), self.on.of(9.0));
-        let (side, told) = (self.on.of(16.0), self.on.of(38.0));
+        let (around, apart) = (self.on.of(14.0), self.on.of(9.0));
+        let (side, told) = (self.on.of(16.0), self.on.of(46.0));
+        let is_off = level.percent == 0;
+        let (sign_ink, light) = if is_off {
+            (wear.faint, wear.faint)
+        } else {
+            (wear.text, wear.accent)
+        };
 
+        let row = Rect {
+            y: rect.y + self.on.of(10.0),
+            height: self.on.of(20.0),
+            ..rect
+        };
         let sign = Rect {
             x: rect.x + around,
             width: side,
-            ..rect
+            ..row
         };
         let close = level.stops.as_ref().map_or(0.0, |_| self.on.of(CLOSE));
+
         let words = Rect {
             x: rect.right() - around - close - told,
             width: told,
-            ..rect
+            ..row
         };
-
-        let track = Rect {
+        let name = Rect {
             x: sign.right() + apart,
             width: (words.x - sign.right() - 2.0 * apart).max(0.0),
-            ..rect
-        }
-        .centered(
-            (words.x - sign.right() - 2.0 * apart).max(0.0),
-            self.on.of(TRACK),
-        );
-        let full = Rect {
-            width: (track.width * f32::from(level.percent.min(100)) / 100.0).round(),
-            ..track
+            ..row
+        };
+        let slid = Rect {
+            x: rect.x + around,
+            y: row.bottom() + self.on.of(4.0),
+            width: rect.width - 2.0 * around,
+            height: self.on.of(18.0),
         };
 
         self.on
-            .icon_within(sign, 16.0, level.icon, wear.text, paper.card);
-        self.on.fill(track, paper.lifted, track.height / 2.0);
-
-        if level.percent > 0 {
-            self.on.fill(full, wear.accent, track.height / 2.0);
-        }
-
+            .icon_within(sign, 16.0, level.icon, sign_ink, paper.card);
+        self.on
+            .left(name, &level.name, Ink::of(wear.text, paper.card).bold());
         self.on
             .right(words, &level.told, Ink::of(wear.faint, paper.card).small());
+        self.draw_how_high_it_is(level, slid, (light, paper.card));
 
         if let Some(stops) = &level.stops {
             let at = Rect {
                 x: words.right() + around / 2.0,
                 width: close,
-                ..rect
+                ..row
             };
 
             self.close_button(
@@ -957,6 +964,44 @@ impl<M: Clone> Pen<'_, '_, M> {
 
         self.on.entered();
         self.cards.push((who, rect, None));
+    }
+
+    fn draw_how_high_it_is(&mut self, level: &Level<M>, slid: Rect, (light, card): (Rgb, Rgb)) {
+        const HALF_A_KNOB: f32 = 8.0;
+
+        let half = self.on.of(HALF_A_KNOB);
+        let wear = *self.on.wear;
+        let measure = self.on.measure;
+        let beside = slid.width - track_of(slid, measure).width;
+
+        let number = Number {
+            value: f64::from(level.percent.min(100)),
+            least: 0.0,
+            most: 100.0,
+            step: 1.0,
+            unit: "",
+            is_whole: true,
+            is_slid: true,
+            is_said_at_the_end: false,
+        };
+        let style = Style {
+            ground: card,
+            is_slid: false,
+            ..Style::of(&wear, measure)
+        };
+
+        draw_a_touched_slider(
+            (&level.key.to_string(), &number),
+            Rect {
+                x: slid.x + half,
+                width: slid.width - 2.0 * half + beside,
+                ..slid
+            },
+            false,
+            &style,
+            (light, Touch::Rest),
+            self.on,
+        );
     }
 
     pub(super) fn draw_a_caption(&mut self, caption: &Caption<M>, rect: Rect) {

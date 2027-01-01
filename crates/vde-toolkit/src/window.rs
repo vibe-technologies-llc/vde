@@ -842,7 +842,11 @@ impl<A: App> Window<A> {
     }
 
     fn waits_to_be_lower(&self) -> bool {
-        self.face.grows_from().is_some() && (self.face.has_news() || self.stage.moves_at.is_some())
+        let keeps_its_foot = self.face.app.place() != Place::Level;
+
+        keeps_its_foot
+            && self.face.grows_from().is_some()
+            && (self.face.has_news() || self.stage.moves_at.is_some())
     }
 
     fn is_to_be_lower(&self) -> bool {

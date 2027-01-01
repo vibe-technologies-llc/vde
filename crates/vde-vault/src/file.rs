@@ -154,10 +154,23 @@ impl Vault {
     }
 
     pub fn is_locked_by(&mut self, by: By, recipe: Recipe, with: &Key) -> Result<()> {
-        let lock = Lock::new(by, recipe, with, &self.key)?;
+        let mut locks: Vec<Lock> = self
+            .locks
+            .iter()
+            .filter(|known| known.by != by)
+            .cloned()
+            .collect();
 
-        self.locks.retain(|known| known.by != by);
-        self.locks.push(lock);
+        let key = if locks.is_empty() {
+            Key::random()?
+        } else {
+            self.key.clone()
+        };
+
+        locks.push(Lock::new(by, recipe, with, &key)?);
+
+        self.key = key;
+        self.locks = locks;
         Ok(())
     }
 
@@ -315,7 +328,7 @@ mod tests {
 
     #[test]
     fn a_vault_comes_back_from_the_disk_only_with_its_password() {
-        let recipe = Recipe::quick();
+        let recipe = Recipe::fresh().unwrap();
         let folder = folder("back");
         let path = folder.join("deeper").join("secrets");
         let vault = vault(recipe);
@@ -351,7 +364,7 @@ mod tests {
 
     #[test]
     fn nothing_of_what_is_kept_can_be_read_in_the_file() {
-        let (bytes, _) = vault(Recipe::quick()).closed().unwrap();
+        let (bytes, _) = vault(Recipe::fresh().unwrap()).closed().unwrap();
         let holds = |text: &[u8]| bytes.windows(text.len()).any(|part| part == text);
 
         assert!(holds(b"VDEVAULT"));
@@ -362,7 +375,7 @@ mod tests {
 
     #[test]
     fn a_new_password_opens_what_the_old_one_no_longer_does() {
-        let (old, new) = (Recipe::quick(), Recipe::quick());
+        let (old, new) = (Recipe::fresh().unwrap(), Recipe::fresh().unwrap());
         let mut vault = vault(old);
 
         vault
@@ -376,9 +389,27 @@ mod tests {
     }
 
     #[test]
+    fn who_held_the_key_under_the_old_password_reads_nothing_kept_under_the_new_one() {
+        let (old, new) = (Recipe::fresh().unwrap(), Recipe::fresh().unwrap());
+        let mut vault = vault(old);
+
+        let before = Closed::understood(&vault.closed().unwrap().0).unwrap();
+        let held = before.opened(By::Login, &key(&old, "open")).unwrap().key;
+
+        vault
+            .is_locked_by(By::Login, new, &key(&new, "sesame"))
+            .unwrap();
+
+        let after = Closed::understood(&vault.closed().unwrap().0).unwrap();
+
+        assert!(held.opens(&before.sealed, &before.beside).is_some());
+        assert!(held.opens(&after.sealed, &after.beside).is_none());
+    }
+
+    #[test]
     fn a_copy_has_a_password_of_its_own() {
-        let recipe = Recipe::quick();
-        let vault = vault(Recipe::quick());
+        let recipe = Recipe::fresh().unwrap();
+        let vault = vault(Recipe::fresh().unwrap());
 
         let copy = vault
             .copied(By::Password, recipe, &key(&recipe, "travels"))
@@ -396,7 +427,7 @@ mod tests {
 
     #[test]
     fn a_vault_that_was_touched_or_cut_never_opens() {
-        let recipe = Recipe::quick();
+        let recipe = Recipe::fresh().unwrap();
         let with = key(&recipe, "open");
         let (bytes, _) = vault(recipe).closed().unwrap();
 
@@ -419,7 +450,7 @@ mod tests {
 
     #[test]
     fn a_vault_of_a_newer_vde_is_told_apart_from_no_vault() {
-        let (mut bytes, _) = vault(Recipe::quick()).closed().unwrap();
+        let (mut bytes, _) = vault(Recipe::fresh().unwrap()).closed().unwrap();
 
         bytes[8] = 2;
 
@@ -437,7 +468,7 @@ mod tests {
     fn the_vault_of_the_day_before_lies_beside_it() {
         let folder = folder("former");
         let path = folder.join("secrets");
-        let recipe = Recipe::quick();
+        let recipe = Recipe::fresh().unwrap();
         let mut vault = vault(recipe);
 
         vault.is_kept_at(&path).unwrap();
