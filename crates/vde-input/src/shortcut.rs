@@ -69,6 +69,7 @@ pub enum Command {
     Enlarge,
     Reduce,
     ShowTheUsualSize,
+    TurnTheScreenReader,
     StepTheWindow {
         toward: Edge,
     },

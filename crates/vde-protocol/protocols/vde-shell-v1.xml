@@ -182,6 +182,12 @@
       </description>
       <arg name="id" type="new_id" interface="vde_locker_v1"/>
     </request>
+    <request name="get_reader">
+      <description summary="becomes the part that runs the screen reader and hears keys for it">
+        One that asks later takes the place of the one before.
+      </description>
+      <arg name="id" type="new_id" interface="vde_reader_v1"/>
+    </request>
   </interface>
   <interface name="vde_switching_v1" version="1">
     <description summary="windows that are gone through by the keyboard">
@@ -464,6 +470,9 @@
       <description summary="keeps a panel that hides on the screen for as long as it asks for that"/>
       <arg name="wanted" type="uint" summary="1 while it is to stay, 0 once it need not"/>
     </request>
+    <request name="hides_its_keys">
+      <description summary="has what is typed into the surface and its popups told to no screen reader"/>
+    </request>
     <event name="crowded">
       <description summary="says whether a window lies where a panel floats"/>
       <arg name="is" type="uint" summary="1 while one does"/>
@@ -607,6 +616,53 @@
       <arg name="is_pressed" type="uint" summary="1 while it is held"/>
       <arg name="time" type="uint" summary="in milliseconds, from an unknown start"/>
       <arg name="token" type="string" summary="brings a window of the program to the front, empty once it is let go of"/>
+    </event>
+  </interface>
+  <interface name="vde_reader_v1" version="1">
+    <description summary="the part that runs the screen reader">
+      What it asks for of the keyboard is told to it. No key is told or kept from a window while the session is
+      locked, where a password is typed, or on a surface that hides its keys.
+    </description>
+    <request name="destroy" type="destructor">
+      <description summary="hears no more"/>
+    </request>
+    <request name="watches">
+      <description summary="asks to be told of every key, which the windows are given all the same"/>
+      <arg name="is_watching" type="uint" summary="1 while it is"/>
+    </request>
+    <request name="grabs_all">
+      <description summary="asks for every key to be kept from the windows"/>
+      <arg name="is_grabbing" type="uint" summary="1 while it is"/>
+    </request>
+    <request name="grabs_a_modifier">
+      <description summary="names a key that is held together with others, kept with all pressed while it is held">
+        Pressed twice within the delay after which keys repeat, the second press is the window's. Counts from
+        the next grabs_those.
+      </description>
+      <arg name="keysym" type="uint"/>
+    </request>
+    <request name="grabs_a_stroke">
+      <description summary="names a key to be kept while just these modifiers are held">
+        Counts from the next grabs_those.
+      </description>
+      <arg name="keysym" type="uint"/>
+      <arg name="modifiers" type="uint" summary="as XKB numbers them"/>
+    </request>
+    <request name="grabs_those">
+      <description summary="keeps what was named since the last one, and nothing named before that"/>
+    </request>
+    <event name="struck">
+      <description summary="says that a key was pressed or let go of"/>
+      <arg name="is_pressed" type="uint" summary="1 for a press"/>
+      <arg name="modifiers" type="uint" summary="as XKB numbers them"/>
+      <arg name="keysym" type="uint"/>
+      <arg name="unichar" type="uint" summary="the letter it types, 0 for none"/>
+      <arg name="keycode" type="uint" summary="as XKB numbers it"/>
+    </event>
+    <event name="asked">
+      <description summary="says that the key of the screen reader was pressed">
+        What was grabbed is no longer.
+      </description>
     </event>
   </interface>
   <interface name="vde_captures_v1" version="1">

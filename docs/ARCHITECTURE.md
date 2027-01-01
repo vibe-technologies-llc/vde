@@ -1600,6 +1600,11 @@ Its look is vibeterm's, and its parts can be taken one by one.
   `hushed` keeps words back, and an `App` that paints itself lists what it painted in `voiced`. `vde-aloud` keeps the last tree on a thread
   of its own, answers from it and sends only what differs, so the drawing thread never waits for the bus. With nobody listening nothing is
   noted, built or sent, and a frame costs one look at a flag. It speaks AT-SPI2 with `zbus` itself: AccessKit wants a second `zbus`.
+- **A screen reader is begun and hears the keys only where the person turned it on** (`screen-reader` under `[ease]`, Super+Alt+S).
+  `vde-portal` then starts Orca and offers `org.freedesktop.a11y.KeyboardMonitor`, as KWin and Mutter do (`reading.rs`). It asks
+  the compositor for what Orca wants of the keyboard over `vde_reader_v1`, which only a part of the shell can have, and the compositor
+  (`shell/reader.rs`) settles for each key whether it may be told at all. Super+Alt+S is never kept from the desktop and drops every
+  grab, so a screen reader that hangs holds no keyboard.
 - **One colour marks what is chosen**, and `Settings::theme` alone says which. A ready one has a shade for dark and one for
   light, one's own is moved towards the text until it can be seen, and danger and warning go out of its way. That of the
   wallpaper is found by `vde-wallpaper`, which has the picture open anyway, and written beside it for all the others.
@@ -2165,6 +2170,14 @@ The EDID, the colour conversions and the frame clock are VDE's own.
   only say on the session bus that one is wanted. So nothing is taken as hidden from it that the screen shows, except what is `hushed`, a
   secret field never tells its letters or their number, and the lock, the keyring and the windows of `vde-consent` are read
   and never worked over the bus.
+
+- **The keys are told to a screen reader alone, and never those of a password.** Who asks over D-Bus must own
+  `org.gnome.Orca.KeyboardMonitor`, which is all that KWin and Mutter ask, and must be `orca` as a distribution installs it, a file of
+  root in `/usr/bin`, `/usr/local/bin` or a package of Nix, outside any sandbox (`is_the_screen_reader` of `vde-kin`). The compositor
+  tells and keeps no key while the session is locked, which the login screen always is, while the field typed into says over
+  `text-input` that it holds a password, PIN or other secret, as every secret field of the toolkit does, and on a surface that hides
+  its keys, as every question of `vde-consent` does. It can only know what a program says: a prompt in a terminal or a field of an
+  X11 program looks like any other. And as below, this holds no wall against a program without a sandbox.
 
 - **What a program says of its planes is checked before Vulkan hears of it**: how many there are, that they are of one
   layout and lie within their file, and for a film that no side is odd, that every row holds its pixels, that a linear luma

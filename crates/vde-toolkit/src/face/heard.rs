@@ -86,7 +86,7 @@ impl<A: App> Face<A> {
         heard
     }
 
-    fn is_worked_by_screen_readers(&self) -> bool {
+    pub(crate) fn is_worked_by_screen_readers(&self) -> bool {
         self.app.place() != Place::Lock && self.app.is_worked_by_screen_readers()
     }
 

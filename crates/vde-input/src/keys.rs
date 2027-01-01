@@ -134,6 +134,47 @@ impl Keys {
         })
     }
 
+    pub fn symbol_of(&self, code: u16, held: u32) -> (u32, u32) {
+        self.lookup
+            .lookup(
+                self.components.group,
+                ModifierMask(held),
+                Keycode::from_evdev(code.into()),
+            )
+            .into_iter()
+            .next()
+            .map_or((0, 0), |symbol| {
+                let keysym = symbol.keysym();
+
+                (keysym.0, keysym.char().map_or(0, u32::from))
+            })
+    }
+
+    pub fn holds_of(&self, code: u16) -> u32 {
+        let mut alone = self.machine.create_state();
+        let mut events = Vec::new();
+        let mut components = Components::default();
+
+        self.machine.handle_key(
+            &mut alone,
+            &mut events,
+            Keycode::from_evdev(code.into()),
+            Direction::Down,
+        );
+
+        for event in events {
+            components.apply_event(event);
+        }
+
+        components.mods_pressed.0
+    }
+
+    pub const fn in_force(&self) -> u32 {
+        self.components.mods_pressed.0
+            | self.components.mods_latched.0
+            | self.components.mods_locked.0
+    }
+
     pub fn keymap(&self) -> &str {
         &self.keymap
     }
@@ -363,6 +404,25 @@ mod tests {
     fn a_layout_nobody_knows_types_as_an_english_one() {
         assert_eq!(keys("nowhere").keymap(), keys("us").keymap());
         assert_ne!(keys("it").keymap(), keys("us").keymap());
+    }
+
+    #[test]
+    fn a_key_is_named_as_the_modifiers_held_with_it_have_it() {
+        const KEYPAD_SEVEN: u16 = 71;
+
+        let mut keys = keys("us");
+
+        assert_eq!(keys.symbol_of(A, 0), (0x61, u32::from('a')));
+        assert_eq!(keys.symbol_of(A, 1), (0x41, u32::from('A')));
+        assert_eq!(keys.symbol_of(CAPS, 0), (0xffe5, 0));
+        assert_eq!(keys.symbol_of(KEYPAD_SEVEN, 0).0, 0xff95);
+        assert_eq!(keys.holds_of(SHIFT), 1);
+        assert_eq!(keys.holds_of(A), 0);
+        assert_eq!(keys.in_force(), 0);
+
+        keys.heard(SHIFT, true);
+
+        assert_eq!(keys.in_force(), 1);
     }
 
     #[test]

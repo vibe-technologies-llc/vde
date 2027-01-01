@@ -7,6 +7,11 @@ pub enum Error {
         #[source]
         source: Box<zbus::Error>,
     },
+    #[error("who is the screen reader cannot be watched")]
+    ReaderNotWatched {
+        #[source]
+        source: Box<zbus::Error>,
+    },
     #[error("the settings are not watched any more")]
     NotWatched {
         #[source]

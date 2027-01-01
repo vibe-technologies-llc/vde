@@ -81,6 +81,7 @@ pub struct ShellPart {
     pub(super) is_shown: bool,
     card: Option<Rect>,
     wants_keys: bool,
+    pub(super) hides_its_keys: bool,
 }
 
 impl Station {
@@ -1054,6 +1055,7 @@ impl Shell {
             is_shown: false,
             card: None,
             wants_keys: false,
+            hides_its_keys: false,
         });
         true
     }
@@ -1315,6 +1317,10 @@ impl Dispatch<VdeShellV1, ()> for Shell {
                 shell.asked_keys = Some(AskedKeys::told_to(data.init(id, ())));
             }
 
+            vde_shell_v1::Request::GetReader { id } => {
+                shell.reader.is_heard_by(data.init(id, ()));
+            }
+
             vde_shell_v1::Request::GetCaptures { id } => {
                 let made = data.init(id, ());
 
@@ -1391,6 +1397,12 @@ impl Dispatch<VdeShellSurfaceV1, Option<SurfaceId>> for Shell {
 
             vde_shell_surface_v1::Request::TakeKeys { wanted } => {
                 shell.give_keys_to_notices(id, wanted != 0);
+            }
+
+            vde_shell_surface_v1::Request::HidesItsKeys => {
+                if let Some(part) = shell.parts.iter_mut().find(|part| part.surface == id) {
+                    part.hides_its_keys = true;
+                }
             }
 
             vde_shell_surface_v1::Request::Card {

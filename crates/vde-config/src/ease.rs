@@ -27,6 +27,8 @@ pub struct Ease {
     pub do_keys_rest_for: u32,
     #[serde(rename = "shaking-finds-the-pointer")]
     pub enlarges_a_shaken_pointer: bool,
+    #[serde(rename = "screen-reader")]
+    pub reads_the_screen: bool,
 }
 
 impl Default for Ease {
@@ -38,6 +40,7 @@ impl Default for Ease {
             are_keys_held_for: 0,
             do_keys_rest_for: 0,
             enlarges_a_shaken_pointer: true,
+            reads_the_screen: false,
         }
     }
 }

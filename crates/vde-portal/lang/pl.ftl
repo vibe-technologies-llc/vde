@@ -22,3 +22,7 @@ not-allowed-until-said = { $list }. Jeśli na to pozwolisz, uruchom program pono
 a-program-was-not-allowed = Program nie ma na to zgody
 not-allowed-as-not-known = { $list }. Nie wiadomo, który to program.
 was-plugged-in = Podłączono · { $size }
+screen-reader-cannot-speak = Czytnik ekranu nie może mówić
+orca-is-not-installed = Orca nie jest zainstalowana
+orca-did-not-start = Orca się nie uruchomiła
+speech-is-not-installed = Speech Dispatcher nie jest zainstalowany

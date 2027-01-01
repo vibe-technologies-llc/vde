@@ -9,6 +9,7 @@ mod looks;
 mod notification;
 mod plugged;
 mod power;
+mod reading;
 mod refusals;
 mod seeing;
 mod service;
@@ -28,7 +29,13 @@ use vde_config::Settings;
 use zbus::{block_on, connection::Builder};
 
 use crate::{
-    error::Result, keys::Keys, looks::Looks, power::Power, refusals::Refusals, seeing::Sight,
+    error::Result,
+    keys::Keys,
+    looks::Looks,
+    power::Power,
+    reading::{Finds, Reading},
+    refusals::Refusals,
+    seeing::Sight,
 };
 
 fn main() -> ExitCode {
@@ -66,5 +73,16 @@ fn done() -> Result<()> {
     let keeper = block_on(service::keeps_awake(&bus))?;
     let power = Power::watch(bus.clone(), keeper, settings.rest);
 
-    service::tells_of_changes(&bus, &wishes, &keys, looks, &power, (&sight, &refusals))
+    let reading = Reading::over(&bus, Finds::HERE)?;
+
+    reading.hears_the_compositor();
+
+    service::tells_of_changes(
+        &bus,
+        &wishes,
+        &keys,
+        looks,
+        &power,
+        (&sight, &refusals, &reading),
+    )
 }

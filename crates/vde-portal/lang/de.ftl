@@ -22,3 +22,7 @@ not-allowed-until-said = { $list }. Wenn du es erlaubst, starte das Programm neu
 a-program-was-not-allowed = Ein Programm darf das nicht
 not-allowed-as-not-known = { $list }. Welches Programm es war, ist nicht bekannt.
 was-plugged-in = Eingesteckt · { $size }
+screen-reader-cannot-speak = Der Bildschirmleser kann nicht sprechen
+orca-is-not-installed = Orca ist nicht installiert
+orca-did-not-start = Orca ist nicht gestartet
+speech-is-not-installed = Speech Dispatcher ist nicht installiert

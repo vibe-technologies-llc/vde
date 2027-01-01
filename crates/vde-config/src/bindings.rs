@@ -59,6 +59,7 @@ pub enum Does {
     Enlarge,
     Reduce,
     UsualSize,
+    ScreenReader,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -199,7 +200,7 @@ impl Numbers {
 }
 
 impl Does {
-    pub const ALL: [Self; 50] = [
+    pub const ALL: [Self; 51] = [
         Self::SwitchWindows,
         Self::SwitchWindowsBack,
         Self::Close,
@@ -250,6 +251,7 @@ impl Does {
         Self::Enlarge,
         Self::Reduce,
         Self::UsualSize,
+        Self::ScreenReader,
     ];
 
     const fn written(self) -> &'static str {
@@ -304,6 +306,7 @@ impl Does {
             Self::Enlarge => "super+plus",
             Self::Reduce => "super+minus",
             Self::UsualSize => "super+0",
+            Self::ScreenReader => "super+alt+s",
         }
     }
 

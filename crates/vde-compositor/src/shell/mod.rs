@@ -45,6 +45,7 @@ mod pointers;
 mod popup;
 mod presented;
 mod profiles;
+mod reader;
 mod representation;
 mod returning;
 mod ruling;
@@ -224,6 +225,7 @@ use self::{
     pointers::Pointers,
     popup::Popup,
     profiles::ProfileReader,
+    reader::Reader,
     returning::Returning,
     ruling::Ruling,
     sandbox::Gate,
@@ -370,6 +372,7 @@ pub struct Shell {
     tokens: Tokens,
     knobs: Option<VdeKnobsV1>,
     asked_keys: Option<AskedKeys>,
+    reader: Reader,
     leaves: Leaves,
     gates: Vec<Gate>,
     offering: Offering,
@@ -569,6 +572,7 @@ impl Shell {
             tokens: Tokens::default(),
             knobs: None,
             asked_keys: None,
+            reader: Reader::default(),
             leaves: Leaves::default(),
             gates: Vec::new(),
             offering,

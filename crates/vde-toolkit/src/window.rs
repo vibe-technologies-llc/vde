@@ -112,6 +112,10 @@ impl<A: App> Window<A> {
             ..face.extent
         };
 
+        if !face.is_worked_by_screen_readers() {
+            wire.hides_its_keys();
+        }
+
         face.fits(extent, None);
         face.raises_menus = true;
         face.shows_live_windows = wire.can_show_windows();

@@ -29,6 +29,7 @@ mod pace;
 mod places;
 mod pointer;
 mod popup;
+mod reader;
 mod screens;
 mod seeing;
 mod seen_windows;
@@ -74,6 +75,7 @@ pub use crate::{
     pace::Pace,
     places::KnownPlace,
     popup::{Along, Spot},
+    reader::{ForTheReader, Grabbing, KeyRead, Reader},
     screens::{ModeHere, ScreenHere, screens_here},
     seeing::{Answering, Seer, Seers},
     seen_windows::{SeenWindow, Sight, what_is_seen, windows_seen},

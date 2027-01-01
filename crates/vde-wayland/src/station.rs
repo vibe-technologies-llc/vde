@@ -101,6 +101,12 @@ impl Frame {
         }
     }
 
+    pub fn hides_its_keys(&self) {
+        if let Self::Part(part) = self {
+            part.hides_its_keys();
+        }
+    }
+
     pub fn stays(&self, wanted: bool) {
         if let Self::Part(part) = self {
             part.stay(u32::from(wanted));

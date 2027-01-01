@@ -81,6 +81,7 @@ impl Written {
     pub const fn is_secret(&self) -> bool {
         matches!(self.purpose, ContentPurpose::Password | ContentPurpose::Pin)
             || self.hint.contains(ContentHint::HiddenText)
+            || self.hint.contains(ContentHint::SensitiveData)
     }
 }
 
@@ -139,6 +140,15 @@ impl Shell {
             .fields
             .iter()
             .find(|field| field.on.is_some() && field.written.is_some())
+    }
+
+    pub(super) fn is_a_secret_field_written_into(&self) -> bool {
+        self.writing
+            .fields
+            .iter()
+            .filter(|field| field.on.is_some())
+            .filter_map(|field| field.written.as_ref())
+            .any(Written::is_secret)
     }
 
     pub(super) fn write_where_it_is_typed(&mut self) {

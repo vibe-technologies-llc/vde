@@ -272,6 +272,10 @@ impl Window {
         self.canvas.frame.bears_itself(thickness, bearing);
     }
 
+    pub fn hides_its_keys(&self) {
+        self.canvas.frame.hides_its_keys();
+    }
+
     pub fn stays(&self, wanted: bool) {
         self.canvas.frame.stays(wanted);
     }

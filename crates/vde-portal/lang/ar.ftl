@@ -22,3 +22,7 @@ not-allowed-until-said = { $list }. إذا سمحت به، فشغّل البرن
 a-program-was-not-allowed = لا يُسمح لبرنامج بهذا
 not-allowed-as-not-known = { $list }. لا يُعرف أي برنامج كان.
 was-plugged-in = تم التوصيل · { $size }
+screen-reader-cannot-speak = قارئ الشاشة لا يستطيع الكلام
+orca-is-not-installed = Orca غير مثبت
+orca-did-not-start = لم يبدأ Orca
+speech-is-not-installed = Speech Dispatcher غير مثبت

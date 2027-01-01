@@ -1468,6 +1468,16 @@ impl Server {
                 | Input::Pen(_) => None,
             };
 
+            if let Input::Key { code, is_pressed } = input
+                && !is_always_the_desktops(command)
+                && self
+                    .wayland
+                    .shell
+                    .is_kept_for_the_screen_reader(code, is_pressed)
+            {
+                continue;
+            }
+
             let is_barred = self.wayland.shell.is_locked()
                 && !matches!(
                     command,
@@ -1477,6 +1487,7 @@ impl Server {
                             | Command::Enlarge
                             | Command::Reduce
                             | Command::ShowTheUsualSize
+                            | Command::TurnTheScreenReader
                     )
                 );
 
@@ -1484,7 +1495,12 @@ impl Server {
             let is_the_programs = self.wayland.shell.takes_all_keys()
                 && !matches!(
                     command,
-                    Some(Command::SwitchTo { .. } | Command::Leave | Command::HearThemAgain)
+                    Some(
+                        Command::SwitchTo { .. }
+                            | Command::Leave
+                            | Command::HearThemAgain
+                            | Command::TurnTheScreenReader
+                    )
                 )
                 && (is_learned || !matches!(command, Some(Command::Turn { .. })));
 
@@ -1547,6 +1563,10 @@ impl Server {
                 Some(Command::Enlarge) => self.lens.enlarges_by(A_STEP, now()),
                 Some(Command::Reduce) => self.lens.enlarges_by(A_STEP.recip(), now()),
                 Some(Command::ShowTheUsualSize) => self.lens.shows_the_usual_size(now()),
+
+                Some(Command::TurnTheScreenReader) => {
+                    self.wayland.shell.asks_for_the_screen_reader();
+                }
 
                 Some(Command::Search) => self.wayland.shell.search(),
                 Some(Command::MinimizeTheWindow) => self.wayland.shell.minimize_the_focused(),
@@ -2017,7 +2037,15 @@ const fn command_of(does: Does) -> Command {
         Does::Enlarge => Command::Enlarge,
         Does::Reduce => Command::Reduce,
         Does::UsualSize => Command::ShowTheUsualSize,
+        Does::ScreenReader => Command::TurnTheScreenReader,
     }
+}
+
+const fn is_always_the_desktops(command: Option<Command>) -> bool {
+    matches!(
+        command,
+        Some(Command::SwitchTo { .. } | Command::Leave | Command::TurnTheScreenReader)
+    )
 }
 
 const fn sight_of(colours: Colours) -> Sight {

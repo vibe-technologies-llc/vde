@@ -187,6 +187,14 @@ impl Seat {
         self.place
     }
 
+    pub(super) const fn keys(&self) -> &Keys {
+        &self.keys
+    }
+
+    pub(super) const fn repeats_after(&self) -> u32 {
+        self.repeats.1
+    }
+
     pub const fn put(&mut self, place: (f64, f64)) {
         self.place = Some(place);
     }
@@ -519,6 +527,7 @@ impl Shell {
         self.stop_switching(true);
         self.forget_what_was_typed_ahead();
         self.let_go_of_asked_keys();
+        self.let_go_of_the_read_keys();
 
         let changes = self.seat.keys.let_go();
 
@@ -546,6 +555,7 @@ impl Shell {
         self.stop_switching(true);
         self.forget_what_was_typed_ahead();
         self.let_go_of_asked_keys();
+        self.let_go_of_the_read_keys();
 
         let changes = self.seat.keys.let_go();
 

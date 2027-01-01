@@ -11,6 +11,12 @@ pub fn fill(sheet: &mut Sheet) {
     let keys = sheet.now(|settings| &mut settings.keys);
     let seeing = vec![
         sheet.switch(
+            words::ease_screen_reader(),
+            words::ease_screen_reader_about(),
+            |settings| &mut settings.ease.reads_the_screen,
+        ),
+        shortcuts::row_of(sheet, &keys, Does::ScreenReader),
+        sheet.switch(
             words::ease_high_contrast(),
             words::ease_high_contrast_about(),
             |settings| &mut settings.ease.is_in_high_contrast,

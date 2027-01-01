@@ -34,6 +34,7 @@ mod panels;
 mod parts;
 mod pointers;
 mod powers;
+mod reader;
 mod representation;
 mod returning;
 mod ruling;
@@ -193,6 +194,7 @@ struct Heard {
     asked: usize,
     over: Vec<&'static str>,
     asked_keys: Vec<asked_keys::Asked>,
+    read: Vec<reader::Read>,
     leaves: Vec<leaves::Told>,
     is_given_all_keys: Option<bool>,
     asked_on: String,

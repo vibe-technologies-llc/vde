@@ -834,6 +834,10 @@ impl Settings {
                 ),
             ),
             (
+                ["ease", "screen-reader"],
+                unless_usual(&self.ease.reads_the_screen, &usual.ease.reads_the_screen),
+            ),
+            (
                 ["wallpaper", "painted"],
                 unless_usual(&self.wallpaper.painted, &usual.wallpaper.painted),
             ),
@@ -1913,6 +1917,7 @@ mod tests {
                 are_keys_held_for: 250,
                 do_keys_rest_for: 300,
                 enlarges_a_shaken_pointer: false,
+                reads_the_screen: true,
             },
             corners: Corners {
                 top_left: InACorner::AllWindows,
