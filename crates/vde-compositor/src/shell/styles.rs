@@ -451,7 +451,7 @@ fn hinge(case: Case, Stand { goes, card, screen }: Stand, passage: Passage) -> P
 
             let (rolled, nearer) = rolled_toward(about, card);
             let moves = match passage {
-                Passage::Comes => Moves::by(SNAP).fading(INK),
+                Passage::Comes => Moves::by(DRAWER).fading(INK),
 
                 Passage::Goes => {
                     Moves::by(By::spring(48.0).led(0.6)).fading(By::spring(45.0).after(0.05))
