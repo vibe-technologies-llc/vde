@@ -50,6 +50,7 @@ pub struct Guest {
     pub called: String,
     pub picture: Option<PathBuf>,
     pub desktop: Option<String>,
+    pub is_signed_in: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]

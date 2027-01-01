@@ -468,26 +468,31 @@ impl Start {
     }
 
     fn power(&self) -> Element<Message> {
-        Element::close(
-            self.search
-                .ends()
-                .iter()
-                .copied()
-                .map(Ending::Machine)
-                .map(|ending| {
-                    choice(
-                        ending.icon(),
-                        ending.name(),
-                        Message::Start(Asked::End(Some(ending))),
-                    )
-                })
-                .collect(),
-        )
+        let switches = self
+            .search
+            .may_switch_person()
+            .then(|| choice(Icon::Person, common::switch_person(), Message::SwitchPerson));
+
+        let ends = self
+            .search
+            .ends()
+            .iter()
+            .copied()
+            .map(Ending::Machine)
+            .map(|ending| {
+                choice(
+                    ending.icon(),
+                    ending.name(),
+                    Message::Start(Asked::End(Some(ending))),
+                )
+            });
+
+        Element::close(switches.into_iter().chain(ends).collect())
     }
 
     fn question(&self, going_on: &[Ongoing]) -> Option<Element<Message>> {
         let ending = self.ending?;
-        let question = ending.question_while(going_on);
+        let question = ending.question_while(going_on, self.search.are_others_in());
 
         let about =
             (!question.about.is_empty()).then(|| Element::prose(question.about, Tone::Faint));
@@ -530,7 +535,8 @@ impl Start {
             below: 6.0,
         };
 
-        let power = (!self.search.ends().is_empty()).then(|| {
+        let has_choices = self.search.may_switch_person() || !self.search.ends().is_empty();
+        let power = has_choices.then(|| {
             Element::BarButton(BarButton {
                 icon: Some(Icon::Power),
                 swatch: None,
@@ -727,6 +733,7 @@ fn meant_by(does: Does) -> Message {
     match does {
         Does::Copies(text) => Message::Copy(text),
         Does::Locks => Message::Lock,
+        Does::SwitchesPerson => Message::SwitchPerson,
         Does::Ends(ending) => Message::Start(Asked::End(Some(ending))),
         Does::Begins(program) => Message::Begin(program),
         Does::OpensAPage(page) => Message::OpenTheSettings(page.id()),
@@ -818,6 +825,7 @@ mod tests {
     use vde_search::{Ending, Learned, OwnFile};
     use vde_status::Leaving;
     use vde_toolkit::{config::Settings, widgets::Icon};
+    use vde_words::common;
 
     use super::{Asked, Pane, Start, menu_of};
     use crate::{Message, faces::Known};
@@ -873,6 +881,18 @@ mod tests {
             place: "Documents".to_owned(),
             path: format!("/home/alex/Documents/{name}").into(),
         }
+    }
+
+    #[test]
+    fn another_person_is_offered_among_the_ways_of_leaving_only_where_there_may_be_one() {
+        let mut start = Start::default();
+        let choices = |start: &Start| format!("{:?}", start.power());
+
+        assert!(!choices(&start).contains(common::switch_person()));
+
+        start.take(Asked::Learned(Learned::MaySwitchPerson(true)));
+
+        assert!(choices(&start).contains(common::switch_person()));
     }
 
     #[test]

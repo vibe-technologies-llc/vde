@@ -7,11 +7,11 @@ use std::{
 use vde_core::Secret;
 use vde_password::{Checker, People};
 use vde_picture::write_a_png;
-use vde_status::{KeyStands, Proves, Scan, Slip, Touched};
+use vde_status::{KeyStands, Proves, Scan, SigningIn, Slip, Touched};
 use vde_toolkit::{Offscreen, config::Settings, render::Renderer, theme::Appearance};
 use vde_words::Language;
 
-use crate::{Finger, Lock, Message, SecurityKeyWay, Way};
+use crate::{Finger, Lock, Message, SecurityKeyWay, Stands, Switching, Way};
 
 const INTO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/h/pictures");
 
@@ -30,6 +30,63 @@ fn way() -> Way {
         wrong: Arc::default(),
         finger: Arc::new(Finger::new(None)),
         security_key: Arc::new(SecurityKeyWay::new(None)),
+        switching: Arc::new(Switching::new(
+            SigningIn::at(Path::new("/nowhere/session"), 0),
+            Arc::new(Finger::new(None)),
+            Arc::new(SecurityKeyWay::new(None)),
+        )),
+    }
+}
+
+#[test]
+#[ignore = "draws with a graphics card and is looked at by a person"]
+fn the_lock_that_offers_another_person_is_drawn() {
+    const INTO_THE_LOOKS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/h");
+
+    fs::create_dir_all(INTO_THE_LOOKS).unwrap();
+
+    let renderer = Renderer::open_to_draw().unwrap();
+    let offered = Stands {
+        is_offered: true,
+        ..Stands::default()
+    };
+
+    for (look, appearance, language) in [
+        ("dark", Appearance::Dark, Language::English),
+        ("light", Appearance::Light, Language::English),
+        ("german", Appearance::Dark, Language::German),
+        ("polish", Appearance::Dark, Language::Polish),
+        ("arabic", Appearance::Dark, Language::Arabic),
+    ] {
+        let settings = Settings {
+            appearance,
+            language: Some(language),
+            ..Settings::default()
+        };
+
+        vde_words::settle(settings.language);
+
+        for (state, stands) in [
+            ("offered", offered),
+            (
+                "refused",
+                Stands {
+                    has_failed: true,
+                    ..offered
+                },
+            ),
+        ] {
+            let measure = Offscreen::<Lock>::measure_of(&renderer, &settings);
+            let mut window = Offscreen::of(Lock::new(way(), None), &settings, measure);
+
+            window.is_sized(1280, 800);
+            window.says(Message::Switching(stands));
+
+            let pixels = window.pictured(&renderer).unwrap();
+            let path = Path::new(INTO_THE_LOOKS).join(format!("lock-{state}-{look}.png"));
+
+            write_a_png(&pixels, File::create(path).unwrap()).unwrap();
+        }
     }
 }
 

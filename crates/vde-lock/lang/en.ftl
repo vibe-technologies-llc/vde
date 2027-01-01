@@ -39,3 +39,4 @@ security-key-plug-in-again = Too many wrong PINs. Plug the security key in again
 security-key-blocked = The security key is blocked. Type the password
 security-key-may-be-a-copy = This security key may be a copy. Type the password
 security-key-not-believed = The security key answered wrongly. Type the password
+nobody-else-can-sign-in = Nobody else can sign in right now

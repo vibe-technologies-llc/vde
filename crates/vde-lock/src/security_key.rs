@@ -25,6 +25,7 @@ struct Current {
     opens: Option<Opens>,
     is_covered: bool,
     is_asleep: bool,
+    is_kept_away: bool,
     rests_after: Option<Duration>,
     watching: Option<KeysWatching>,
     idle: Option<Idle>,
@@ -89,6 +90,10 @@ impl Current {
         self.screens.retain(|screen| screen(stands));
     }
 
+    const fn lets_go(&self) -> bool {
+        self.is_asleep || self.is_kept_away
+    }
+
     fn rests_once_idle(&self, after: Option<Duration>) {
         if let Some(idle) = &self.idle {
             idle.after(after);
@@ -140,14 +145,26 @@ impl SecurityKeyWay {
     }
 
     pub fn sleeps(&self, is_asleep: bool) {
+        self.changes(|current| current.is_asleep = is_asleep);
+    }
+
+    pub fn is_kept_away(&self, is_kept_away: bool) {
+        self.changes(|current| current.is_kept_away = is_kept_away);
+    }
+
+    fn changes(&self, change: impl FnOnce(&mut Current)) {
         let mut current = self.current.lock();
 
-        current.is_asleep = is_asleep;
+        let let_go = current.lets_go();
 
-        if let Some(watching) = &current.watching {
-            watching.sleeps(is_asleep);
+        change(&mut current);
 
-            if !is_asleep {
+        let lets_go = current.lets_go();
+
+        if let Some(watching) = current.watching.as_ref().filter(|_| lets_go != let_go) {
+            watching.sleeps(lets_go);
+
+            if !lets_go {
                 current.rests_once_idle(current.rests_after);
             }
         }
@@ -214,7 +231,7 @@ impl SecurityKeyWay {
         );
 
         if let Some(watching) = &current.watching
-            && current.is_asleep
+            && current.lets_go()
         {
             watching.sleeps(true);
         }

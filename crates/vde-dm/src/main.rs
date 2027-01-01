@@ -4,30 +4,36 @@ mod door;
 mod error;
 mod handing;
 mod keeper;
+mod machine;
 mod memory;
 mod run;
+mod seating;
+mod sessions_door;
+mod signed_in;
 mod threshold;
 
 use std::{
     env, fs,
     path::{Path, PathBuf},
     process::ExitCode,
-    sync::Arc,
-    thread,
-    time::{Duration, Instant},
+    sync::{Arc, mpsc::channel},
+    time::Instant,
 };
 
 use parking_lot::Mutex;
-use vde_greet::{DOOR, Ending};
+use vde_greet::{DOOR, SESSIONS_DOOR};
 use vde_password::{Checker, People, person_named, who_logs_in_by_themselves};
 
 use crate::{
     desktops::Desktops,
     door::{Door, Host},
     error::{Error, Result},
-    handing::Handing,
+    machine::Computer,
     memory::Memory,
-    run::{Run, SCREEN, SESSION},
+    run::{CONSOLES, SCREEN},
+    seating::Seating,
+    sessions_door::{Served, SessionsDoor},
+    signed_in::SignedIn,
     threshold::{Chosen, Threshold},
 };
 
@@ -45,7 +51,6 @@ fn main() -> ExitCode {
 fn done() -> Result<()> {
     const STARTED_AT: &str = "/var/lib/vde-dm/started-at-boot";
     const THIS_BOOT: &str = "/proc/sys/kernel/random/boot_id";
-    const FIRST_CONSOLE: u32 = 1;
 
     if !rustix::process::geteuid().is_root() {
         return Err(Error::NotRoot);
@@ -63,10 +68,32 @@ fn done() -> Result<()> {
         .with_file_name("vde-session");
     let last = Arc::new(Mutex::new(None));
     let threshold = Threshold::default();
+    let signed_in = SignedIn::default();
     let is_just_started = by_itself::is_the_first_start_since_the_boot(
         Path::new(STARTED_AT),
         &fs::read_to_string(THIS_BOOT).unwrap_or_default(),
     );
+    let (events, heard) = channel();
+
+    let computer = Computer::new(begins, screen, threshold.clone(), events.clone());
+
+    for console in CONSOLES {
+        let unit = run::unit_of(console);
+
+        if !run::is_open(&unit) {
+            continue;
+        }
+
+        let person = run::person_of(&unit).and_then(|name| person_named(&name).ok().flatten());
+
+        if let Some(person) = person {
+            tracing::info!(console, "a session is open already");
+            signed_in.enters(console, &person.name, person.number);
+            computer.awaits_the_end(console, person.name);
+        } else {
+            tracing::error!(console, "whose session is open on the console is not known");
+        }
+    }
 
     Door::opened(
         Path::new(DOOR),
@@ -74,45 +101,37 @@ fn done() -> Result<()> {
         Host {
             memory: Memory::kept_at(PathBuf::from(REMEMBERS_AT)),
             last: Arc::clone(&last),
-            threshold: threshold.clone(),
+            threshold,
+            signed_in: signed_in.clone(),
         },
     )?
     .attended(checker.clone());
 
-    let was_open = run::is_open(SESSION);
-
-    if was_open {
-        tracing::info!("a session is open already");
-        run::wait_for_the_open(SESSION)?;
-    }
+    SessionsDoor::opened(
+        Path::new(SESSIONS_DOOR),
+        Served {
+            signed_in: signed_in.clone(),
+            events,
+            leader_of: |console| run::leader_of(&run::unit_of(console)).ok().flatten(),
+            may_another_sign_in: door::may_another_sign_in,
+        },
+    )?
+    .attended();
 
     run::stop(SCREEN);
 
-    if is_just_started
-        && !was_open
-        && let Some(chosen) = who_is_in_by_themselves(&checker)
-    {
-        match lived(chosen) {
-            Ok(ending) => *last.lock() = Some(ending),
-            Err(error) => tracing::error!(
-                error = &error as &dyn std::error::Error,
-                "nobody was logged in by themselves"
-            ),
-        }
+    let chosen = (is_just_started && signed_in.is_empty())
+        .then(|| who_is_in_by_themselves(&checker))
+        .flatten();
+    let mut seating = Seating::new(computer, signed_in, last);
+
+    seating.starts(chosen, Instant::now())?;
+
+    for event in heard {
+        seating.hears(event, Instant::now())?;
     }
 
-    loop {
-        let shown = until_somebody_is_in(&begins, screen, &threshold);
-
-        match shown {
-            Ok(chosen) => *last.lock() = Some(lived(chosen)?),
-
-            Err(error) => {
-                run::show_the_console(FIRST_CONSOLE);
-                return Err(error);
-            }
-        }
-    }
+    Ok(())
 }
 
 fn who_is_in_by_themselves(checker: &Checker) -> Option<Chosen> {
@@ -132,73 +151,4 @@ fn who_is_in_by_themselves(checker: &Checker) -> Option<Chosen> {
         &Memory::kept_at(PathBuf::from(REMEMBERS_AT)),
         &Desktops::here(),
     )
-}
-
-fn until_somebody_is_in(begins: &Path, screen: u32, threshold: &Threshold) -> Result<Chosen> {
-    const TOO_OFTEN: usize = 5;
-    const AT_ONCE: Duration = Duration::from_secs(20);
-    const BETWEEN: Duration = Duration::from_millis(300);
-
-    let mut ended_at_once = 0;
-
-    while ended_at_once < TOO_OFTEN {
-        let began = Instant::now();
-
-        run::end_all_of(screen);
-        threshold.awaits_one();
-        run::hand_over_the_console();
-
-        let status = Run::screen(DRAWS_THE_SCREEN, begins)?.ended()?;
-
-        if let Some(chosen) = threshold.who_crossed() {
-            return Ok(chosen);
-        }
-
-        tracing::warn!(%status, "the login screen ended and is begun again");
-
-        ended_at_once = if began.elapsed() < AT_ONCE {
-            ended_at_once + 1
-        } else {
-            0
-        };
-        thread::sleep(BETWEEN);
-    }
-
-    Err(Error::ScreenGaveUp)
-}
-
-fn lived(chosen: Chosen) -> Result<Ending> {
-    const AT_ONCE: Duration = Duration::from_secs(5);
-
-    let Chosen {
-        person,
-        found,
-        password,
-    } = chosen;
-    let began = Instant::now();
-
-    let is_checked = password.is_some();
-
-    run::hand_over_the_console();
-
-    if let Some(password) = &password {
-        run::unlock_the_home(&person, password);
-    }
-
-    tracing::info!(desktop = found.desktop.id, "a session begins");
-
-    let handed = password
-        .filter(|_| found.has_our_keyring())
-        .map(|password| Handing::begun(&person, password));
-    let status = Run::session(&person, &found, is_checked)?.ended()?;
-
-    drop(handed);
-
-    tracing::info!(%status, "the session ended");
-
-    Ok(Ending {
-        user: person.name.clone(),
-        desktop: found.desktop.name.clone(),
-        ended_at_once: !status.success() && began.elapsed() < AT_ONCE,
-    })
 }

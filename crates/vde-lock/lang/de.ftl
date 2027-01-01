@@ -39,3 +39,4 @@ security-key-plug-in-again = Zu viele falsche PINs. Stecke den Sicherheitsschlü
 security-key-blocked = Der Sicherheitsschlüssel ist gesperrt. Gib das Passwort ein
 security-key-may-be-a-copy = Dieser Sicherheitsschlüssel ist vielleicht eine Kopie. Gib das Passwort ein
 security-key-not-believed = Der Sicherheitsschlüssel hat falsch geantwortet. Gib das Passwort ein
+nobody-else-can-sign-in = Gerade kann sich niemand sonst anmelden

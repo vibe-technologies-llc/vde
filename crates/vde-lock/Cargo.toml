@@ -21,6 +21,7 @@ vde-vault.workspace = true
 vde-words.workspace = true
 
 [dev-dependencies]
+vde-greet.workspace = true
 vde-status = { workspace = true, features = ["stand-in"] }
 
 [build-dependencies]

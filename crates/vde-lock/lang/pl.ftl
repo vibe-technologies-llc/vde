@@ -41,3 +41,4 @@ security-key-plug-in-again = Zbyt wiele błędnych PIN-ów. Włóż klucz ponown
 security-key-blocked = Klucz zabezpieczeń jest zablokowany. Wpisz hasło
 security-key-may-be-a-copy = Ten klucz może być kopią. Wpisz hasło
 security-key-not-believed = Klucz odpowiedział błędnie. Wpisz hasło
+nobody-else-can-sign-in = Teraz nikt inny nie może się zalogować

@@ -122,7 +122,7 @@ pub fn shown(program: &[String]) -> Result<()> {
 
 pub fn logged_in() -> Result<()> {
     println!("== a window with the login screen of VDE in it");
-    println!("   The password is vde. Closing the window ends it.");
+    println!("   Two people can sign in, the password of both is vde. Closing the window ends it.");
 
     Machine::started(Purpose::Login)?.closed()
 }

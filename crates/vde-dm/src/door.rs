@@ -5,7 +5,7 @@ use std::{
         fs::{PermissionsExt, chown},
         net::{UnixListener, UnixStream},
     },
-    path::Path,
+    path::{Path, PathBuf},
     sync::Arc,
     thread,
     time::{Duration, Instant},
@@ -26,6 +26,7 @@ use crate::{
     keeper::{Granted, Keeper},
     memory::Memory,
     run::{self, SCREEN},
+    signed_in::SignedIn,
     threshold::{Chosen, Threshold, Turn},
 };
 
@@ -40,6 +41,7 @@ pub struct Host {
     pub memory: Memory,
     pub last: Arc<Mutex<Option<Ending>>>,
     pub threshold: Threshold,
+    pub signed_in: SignedIn,
 }
 
 struct Chooses {
@@ -150,6 +152,7 @@ impl Host {
         let turn = self.threshold.asked_by(wire.stream().try_clone().ok());
         let (people, desktops) = (known_here(), Desktops::here());
 
+        let signed_in = self.signed_in.names();
         let elsewhere = those_elsewhere(&people, &self.memory);
 
         wire.say(&Welcome {
@@ -160,6 +163,7 @@ impl Host {
                 &desktops,
                 &self.memory,
                 self.last.lock().take(),
+                &signed_in,
             )
         })?;
 
@@ -185,6 +189,7 @@ impl Host {
             let reply = login.told(request);
 
             if let (Reply::Starting, Some(desktop), Some(whose)) = (&reply, wished, whose)
+                && self.signed_in.console_of(whose.number).is_none()
                 && let Err(error) = self.memory.keep(&whose.name, &desktop)
             {
                 tracing::warn!(
@@ -216,6 +221,19 @@ fn see_the_screen_off() {
     }
 
     run::stop(SCREEN);
+}
+
+pub fn may_another_sign_in() -> bool {
+    let people = known_here();
+
+    may_hold_others()
+        || people.who_may_log_in().count()
+            + those_elsewhere(
+                &people,
+                &Memory::kept_at(PathBuf::from(crate::REMEMBERS_AT)),
+            )
+            .len()
+            > 1
 }
 
 fn known_here() -> People {
@@ -278,6 +296,7 @@ fn welcome(
     desktops: &Desktops,
     memory: &Memory,
     last: Option<Ending>,
+    signed_in: &[String],
 ) -> Welcome {
     let mut known: Vec<&Person> = people.who_may_log_in().chain(elsewhere).collect();
 
@@ -294,6 +313,7 @@ fn welcome(
                     .desktop_of(&person.name)
                     .filter(|desktop| desktops.named(desktop).is_some())
                     .map(str::to_owned),
+                is_signed_in: signed_in.contains(&person.name),
             })
             .collect(),
         desktops: desktops.all().cloned().collect(),
@@ -316,7 +336,7 @@ mod tests {
     use vde_password::{Checker, People};
 
     use super::{Door, Host, welcome};
-    use crate::{desktops::Desktops, memory::Memory, threshold::Threshold};
+    use crate::{desktops::Desktops, memory::Memory, signed_in::SignedIn, threshold::Threshold};
 
     fn folder(name: &str) -> PathBuf {
         let folder = env::temp_dir().join(format!("vde-door-{name}-{}", process::id()));
@@ -333,6 +353,7 @@ mod tests {
                 memory: Memory::kept_at(folder.join("last")),
                 last: Arc::default(),
                 threshold: Threshold::default(),
+                signed_in: SignedIn::default(),
             },
         )
         .unwrap()
@@ -408,6 +429,7 @@ mod tests {
             &Desktops::default(),
             &memory,
             None,
+            &["ada".to_owned()],
         );
         let names: Vec<&str> = welcome
             .people
@@ -416,6 +438,14 @@ mod tests {
             .collect();
 
         assert_eq!(names, ["nora lee", "ada"]);
+        assert_eq!(
+            welcome
+                .people
+                .iter()
+                .map(|guest| guest.is_signed_in)
+                .collect::<Vec<_>>(),
+            [false, true]
+        );
 
         fs::remove_dir_all(folder).unwrap();
     }

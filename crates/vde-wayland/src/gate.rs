@@ -17,6 +17,7 @@ use crate::{
 pub enum Gated {
     IsLocked,
     IsCovered,
+    AnotherIsWanted,
 }
 
 #[derive(Clone, Debug)]
@@ -124,6 +125,7 @@ impl Dispatch<VdeLockerV1, ()> for Heard {
         match event {
             vde_locker_v1::Event::Asked => heard.0.push(Gated::IsLocked),
             vde_locker_v1::Event::Locked => heard.0.push(Gated::IsCovered),
+            vde_locker_v1::Event::AnotherIsWanted => heard.0.push(Gated::AnotherIsWanted),
             _ => {}
         }
     }

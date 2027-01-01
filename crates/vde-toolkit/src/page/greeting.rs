@@ -141,14 +141,29 @@ impl<M: Clone> Pen<'_, '_, M> {
             rect.x + self.on.of(6.0),
             rect.y + self.on.of(ABOVE) + side + self.on.of(4.0),
             rect.width - self.on.of(12.0),
-            self.on.of(28.0),
+            self.on.of(if guest.about.is_empty() { 28.0 } else { 18.0 }),
         );
-        let ink = Ink::of(wear.text, if guest.is_chosen { chosen } else { over })
-            .bold_if(guest.is_chosen);
+        let ground = if guest.is_chosen { chosen } else { over };
+        let ink = Ink::of(wear.text, ground).bold_if(guest.is_chosen);
 
         self.on.middle(named_at, &guest.name, ink);
+
+        if !guest.about.is_empty() {
+            let about_at = Rect::new(
+                named_at.x,
+                named_at.y + named_at.height,
+                named_at.width,
+                self.on.of(16.0),
+            );
+            let quiet = Ink::of(wear.faint, ground).sized(Size::Small);
+
+            self.on.middle(about_at, &guest.about, quiet);
+        }
+
         self.call(who, || {
-            Label::named(guest.name.as_str()).chosen(guest.is_chosen)
+            Label::named(guest.name.as_str())
+                .about(guest.about.as_str())
+                .chosen(guest.is_chosen)
         });
         self.target(who, rect, Deed::Say(guest.means.clone()), None);
         self.ring(who, rect);

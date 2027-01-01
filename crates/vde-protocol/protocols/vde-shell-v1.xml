@@ -205,6 +205,11 @@
       <arg name="id" type="new_id" interface="vde_elsewhere_v1"/>
       <arg name="devices" type="uint" summary="1 for the keyboard and 2 for the pointer, added"/>
     </request>
+    <request name="lock_for_another">
+      <description summary="locks the session and tells the locker that another person wants to sign in">
+        The locker alone brings the login screen, and only once every output shows the lock.
+      </description>
+    </request>
   </interface>
   <interface name="vde_switching_v1" version="1">
     <description summary="windows that are gone through by the keyboard">
@@ -532,6 +537,9 @@
     </event>
     <event name="locked">
       <description summary="says that every output shows nothing but the lock by now"/>
+    </event>
+    <event name="another_is_wanted">
+      <description summary="says that another person wants to sign in, once this session is locked"/>
     </event>
   </interface>
   <interface name="vde_launcher_v1" version="1">

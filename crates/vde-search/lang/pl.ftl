@@ -24,3 +24,5 @@ stop-and-restart = Zatrzymać i uruchomić ponownie?
 stop-and-turn-off = Zatrzymać i wyłączyć?
 cannot-be-stopped = Nie można przerwać w połowie: „{ $what }”. Zaczekaj, aż się skończy.
 did-not-stop = „{ $what }” nie dało się zatrzymać, więc niczego nie zamknięto.
+switch-person-also = przełącz użytkownika, zmień konto, inny użytkownik
+somebody-else-is-signed-in = Ktoś inny ma otwartą sesję. To, co nie jest w niej zapisane, przepadnie.

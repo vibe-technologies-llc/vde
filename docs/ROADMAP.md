@@ -240,7 +240,9 @@ the settings say so. For one in a sandbox it is a wall.
   unlocked, and a password that has run out.
 - [S] A password that has run out changed at the login screen, tried on a real system with shadow's `passwd` and `pam_pwquality`.
 - [S] The keyring opens by itself after a password was changed at the login screen, where it asks for the old one once now.
-- [M] Another person logs in while the session of the first one stays open, and one goes from one to the other.
+- [S] A session left by Ctrl+Alt+F1 to F12 locks itself, as one left by "Switch person" does, so that nobody can switch back into it.
+- [S] Other desktops, and tools such as `dm-tool`, ask `vde-dm` for the login screen over `org.freedesktop.DisplayManager`, and "Switch person"
+  is offered under LightDM and SDDM by asking them.
 - [S] The login screen in the colours and with the picture of who logged in last.
 - [S] What the kernel says on the console is still seen between the login screen and the desktop where the machine lets it speak there. Keeping it off takes
   `KD_GRAPHICS`, which is an `ioctl` that only `vde-vk` may make and that somebody has to take back after a crash.

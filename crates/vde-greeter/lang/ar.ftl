@@ -29,3 +29,6 @@ speech-is-not-installed = Speech Dispatcher غير مثبت، لذا لا يُق
 orca-did-not-start = لم يبدأ Orca، لذا لا تُقرأ الشاشة بصوت عالٍ
 power = الطاقة
 desktop-called = سطح المكتب: { $name }
+signed-in = الجلسة مفتوحة
+somebody-is-still-signed-in = ما زالت هناك جلسة مفتوحة لشخص ما. سيضيع كل ما لم يُحفظ فيها.
+turn-off-from-their-session = ما زالت هناك جلسة مفتوحة لشخص ما. أوقف التشغيل أو أعده من تلك الجلسة.

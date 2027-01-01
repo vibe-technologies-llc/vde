@@ -43,3 +43,4 @@ security-key-plug-in-again = أرقام PIN خاطئة كثيرة. أعد توص
 security-key-blocked = مفتاح الأمان محظور. اكتب كلمة المرور
 security-key-may-be-a-copy = قد يكون مفتاح الأمان هذا نسخة. اكتب كلمة المرور
 security-key-not-believed = أجاب مفتاح الأمان إجابة خاطئة. اكتب كلمة المرور
+nobody-else-can-sign-in = لا يمكن لشخص آخر تسجيل الدخول الآن

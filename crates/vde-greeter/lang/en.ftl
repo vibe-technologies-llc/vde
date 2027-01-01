@@ -29,3 +29,6 @@ speech-is-not-installed = Speech Dispatcher is not installed, so nothing is said
 orca-did-not-start = Orca did not start, so the screen is not read aloud
 power = Power
 desktop-called = Desktop: { $name }
+signed-in = Signed in
+somebody-is-still-signed-in = Somebody is still signed in. What they have not saved is lost.
+turn-off-from-their-session = Somebody is still signed in. Turn off or restart from their session.

@@ -151,6 +151,7 @@ fn welcome(people: &[&str], takes_a_name: bool) -> Welcome {
         people: people
             .iter()
             .map(|called| Guest {
+                is_signed_in: false,
                 name: called.to_lowercase(),
                 called: (*called).to_owned(),
                 picture: None,
@@ -163,6 +164,92 @@ fn welcome(people: &[&str], takes_a_name: bool) -> Welcome {
             speaks_x11: false,
         }],
         last: None,
+    }
+}
+
+#[test]
+#[ignore = "needs a GPU"]
+fn the_login_screen_with_somebody_signed_in_is_drawn() {
+    const INTO_THE_LOOKS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/h");
+    const ONE: &[&str] = &["Ada Lovelace"];
+    const THREE: &[&str] = &["Ada Lovelace", "Grace Hopper", "Alan Turing"];
+
+    let renderer = Renderer::open_to_draw().unwrap();
+
+    fs::create_dir_all(INTO_THE_LOOKS).unwrap();
+
+    for (look, language) in [
+        ("english", Language::English),
+        ("german", Language::German),
+        ("polish", Language::Polish),
+        ("arabic", Language::Arabic),
+    ] {
+        vde_words::settle(Some(language));
+
+        let mut settings = Settings::default();
+
+        settings.keyboard.layout = Some("us".to_owned());
+
+        let pictured = |name: &str, people: &[&str], ends: &[Leaving], then: &[Message]| {
+            let (asks, _asked) = channel();
+            let host = Host {
+                teller: Teller::default(),
+                talk: Talk::heard_by(asks),
+            };
+            let measure = Offscreen::<Greeter>::measure_of(&renderer, &settings);
+            let mut greeter = Greeter::new(host, None);
+
+            greeter.is_on("workshop");
+
+            let mut window = Offscreen::of(greeter, &settings, measure);
+            let mut welcome = welcome(people, false);
+
+            welcome.people[0].is_signed_in = true;
+            window.is_sized(1280, 800);
+            window.raises_what_opens();
+            window.says(Message::Told(Told::Welcome(welcome)));
+            window.says(Message::Ends(ends.to_vec()));
+
+            if !then.is_empty() {
+                window.raises("power");
+
+                for message in then {
+                    window.says(message.clone());
+                }
+            }
+
+            window.waits(Duration::from_secs(2));
+
+            let mut pixels = window.pictured(&renderer).unwrap();
+            let path = Path::new(INTO_THE_LOOKS).join(format!("login-{name}-{look}.png"));
+
+            if let Some(raised) = window.pictured_raised(&renderer).unwrap() {
+                let left = if language.is_leftward() {
+                    0
+                } else {
+                    pixels.size.width - raised.size.width
+                };
+
+                laid_over(&mut pixels, &raised, (left, 760 - raised.size.height));
+            }
+
+            write_a_png(&pixels, File::create(path).unwrap()).unwrap();
+        };
+
+        pictured("signed-in-one", ONE, &Leaving::ALL, &[]);
+        pictured("signed-in-people", THREE, &Leaving::ALL, &[]);
+        pictured(
+            "turn-off-asked",
+            THREE,
+            &Leaving::ALL,
+            &[Message::End(Leaving::TurnOff)],
+        );
+        pictured(
+            "turn-off-left-out",
+            THREE,
+            &[Leaving::Sleep],
+            &[Message::Tick],
+        );
     }
 }
 

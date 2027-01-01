@@ -1321,6 +1321,7 @@ impl Dispatch<VdeShellV1, ()> for Shell {
             }
 
             vde_shell_v1::Request::Lock => shell.ask_to_lock(),
+            vde_shell_v1::Request::LockForAnother => shell.ask_to_lock_for_another(),
 
             vde_shell_v1::Request::GetNotices {
                 id,

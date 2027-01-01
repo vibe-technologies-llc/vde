@@ -75,7 +75,9 @@ pub struct Greeter {
     layouts: Vec<Layout>,
     says_the_layout: bool,
     battery: Option<Battery>,
+    computer: String,
     ends: Vec<Leaving>,
+    asks_to_end: Option<Leaving>,
     leaves: bool,
     unread: Option<Unread>,
 }
@@ -130,6 +132,8 @@ pub enum Message {
     Desktop(String),
     Layout(usize),
     End(Leaving),
+    EndAnyway(Leaving),
+    KeepsOn,
     Unread(Option<Unread>),
     Tick,
 }
@@ -170,10 +174,17 @@ impl Greeter {
             layouts: Vec::new(),
             says_the_layout: false,
             battery: None,
+            computer: computer_name(),
             ends: Vec::new(),
+            asks_to_end: None,
             leaves: false,
             unread: None,
         }
+    }
+
+    #[cfg(test)]
+    pub fn is_on(&mut self, computer: &str) {
+        computer.clone_into(&mut self.computer);
     }
 
     fn is_the_one(&self) -> bool {
@@ -193,6 +204,10 @@ impl Greeter {
 
     fn person(&self) -> Option<&Guest> {
         self.people().get(self.person)
+    }
+
+    fn is_anybody_signed_in(&self) -> bool {
+        self.people().iter().any(|person| person.is_signed_in)
     }
 
     fn desktop(&self) -> Option<&Desktop> {
@@ -403,6 +418,7 @@ impl Greeter {
                     name,
                     picture: None,
                     desktop: None,
+                    is_signed_in: false,
                 };
 
                 match self.typed_in {
@@ -581,11 +597,25 @@ impl Greeter {
                     ..Text::default()
                 });
 
-                vec![
+                let signed_in = person.is_signed_in.then(|| {
+                    let quiet = Element::Text(Text {
+                        text: words::signed_in().to_owned(),
+                        size: Size::Small,
+                        tone: Tone::Faint,
+                        is_bold: false,
+                    });
+
+                    (Hangs::Below(2.0), quiet)
+                });
+
+                [
                     (AT, Greeting::Face(self.face_of(person), FACE).into()),
                     (Hangs::Below(12.0), Element::at_most(WIDEST_NAME, name)),
-                    (Hangs::Below(16.0), Element::gap(0.0)),
                 ]
+                .into_iter()
+                .chain(signed_in)
+                .chain([(Hangs::Below(16.0), Element::gap(0.0))])
+                .collect()
             }
 
             _ => vec![
@@ -614,6 +644,11 @@ impl Greeter {
                 Greeting::Guest(Shown {
                     face: self.face_of(person),
                     name: person.called.clone(),
+                    about: if person.is_signed_in {
+                        words::signed_in().to_owned()
+                    } else {
+                        String::new()
+                    },
                     is_chosen: place == self.person,
                     means: Message::Person(place),
                 })
@@ -701,7 +736,9 @@ impl Greeter {
         let somebody_else = (self.takes_a_name() && !can_go_back && !is_naming)
             .then(|| Element::button(words::somebody_else(), Message::SomebodyElse));
         let is_of_a_person = !is_naming && self.changing.is_none();
-        let desktop = self.desktop().filter(|_| is_of_a_person).map(|desktop| {
+        let begins_anew =
+            is_of_a_person && !self.person().is_some_and(|person| person.is_signed_in);
+        let desktop = self.desktop().filter(|_| begins_anew).map(|desktop| {
             Element::from(Greeting::Tag(Tag {
                 icon: Some(sign_of(desktop)),
                 picture: self.looks.icon_of(&desktop.id).cloned(),
@@ -800,7 +837,7 @@ impl Greeter {
             })
             .into()
         });
-        let power = (!self.ends.is_empty()).then(|| {
+        let power = (!self.ends.is_empty() || self.is_anybody_signed_in()).then(|| {
             Element::from(Greeting::Tag(Tag {
                 icon: Some(Icon::Power),
                 picture: None,
@@ -893,25 +930,52 @@ impl Greeter {
     }
 
     fn leaf_of_ends(&self) -> Leaf<Message> {
-        const WIDE: f32 = 220.0;
+        const WIDE: f32 = 260.0;
+        const AROUND_THE_WORDS: (f32, f32) = (8.0, 6.0);
 
-        let computer = fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default();
-        let heading = Quick::Heading(computer.trim().to_owned(), Beside::Nothing).into();
-        let rows = self.ends.iter().map(|end| {
-            let (icon, name) = match end {
-                Leaving::Sleep => (Icon::Moon, common::sleep()),
-                Leaving::Restart => (Icon::Restart, common::restart()),
-                Leaving::TurnOff => (Icon::Power, common::turn_off()),
-            };
+        let heading = Quick::Heading(self.computer.clone(), Beside::Nothing).into();
+        let said = |text: &str, tone| {
+            let (beside, above) = AROUND_THE_WORDS;
 
+            Element::around(beside, above, Element::prose(text, tone))
+        };
+        let row = |icon, name: &str, means| -> Element<Message> {
             Quick::Row(Row {
-                means: Some(Message::End(*end)),
+                means: Some(means),
                 ..Row::of(icon, name)
             })
             .into()
-        });
+        };
 
-        listed(WIDE, std::iter::once(heading).chain(rows).collect())
+        if let Some(end) = self.asks_to_end {
+            let (icon, name) = told_of_ending(end);
+
+            return listed(
+                WIDE,
+                vec![
+                    heading,
+                    said(words::somebody_is_still_signed_in(), Tone::Plain),
+                    row(icon, name, Message::EndAnyway(end)),
+                    row(Icon::Close, common::cancel(), Message::KeepsOn),
+                ],
+            );
+        }
+
+        let rows = self.ends.iter().map(|end| {
+            let (icon, name) = told_of_ending(*end);
+
+            row(icon, name, Message::End(*end))
+        });
+        let is_left_out = self.is_anybody_signed_in()
+            && [Leaving::Restart, Leaving::TurnOff]
+                .iter()
+                .any(|end| !self.ends.contains(end));
+        let why = is_left_out.then(|| said(words::turn_off_from_their_session(), Tone::Faint));
+
+        listed(
+            WIDE,
+            std::iter::once(heading).chain(rows).chain(why).collect(),
+        )
     }
 }
 
@@ -958,7 +1022,7 @@ impl App for Greeter {
         }
 
         Battery::watched(move |battery| of_the_battery.send(Message::Battery(battery)));
-        Leaving::possible(move |ends| {
+        Leaving::possible_without_asking(move |ends| {
             of_ends.send(Message::Ends(ends));
         });
     }
@@ -1023,6 +1087,12 @@ impl App for Greeter {
 
     fn is_a_list(&self, _: &str) -> bool {
         true
+    }
+
+    fn leaf_turned(&mut self, name: &'static str, is_open: bool, _: &mut Desk<Message>) {
+        if name == POWER && !is_open {
+            self.asks_to_end = None;
+        }
     }
 
     fn hears(
@@ -1148,10 +1218,17 @@ impl App for Greeter {
                 }
             }
 
-            Message::End(end) => {
+            Message::End(end) if end != Leaving::Sleep && self.is_anybody_signed_in() => {
+                self.asks_to_end = Some(end);
+            }
+
+            Message::End(end) | Message::EndAnyway(end) => {
+                self.asks_to_end = None;
                 desk.leave_the_leaf();
                 end.begin(|why| eprintln!("vde-greeter: the computer stays on: {why}"));
             }
+
+            Message::KeepsOn => self.asks_to_end = None,
 
             Message::Tick => {
                 if let Answer::MustWait { until } = self.answer {
@@ -1234,6 +1311,21 @@ fn sign_of(desktop: &Desktop) -> Icon {
     }
 }
 
+fn computer_name() -> String {
+    fs::read_to_string("/proc/sys/kernel/hostname")
+        .unwrap_or_default()
+        .trim()
+        .to_owned()
+}
+
+fn told_of_ending(end: Leaving) -> (Icon, &'static str) {
+    match end {
+        Leaving::Sleep => (Icon::Moon, common::sleep()),
+        Leaving::Restart => (Icon::Restart, common::restart()),
+        Leaving::TurnOff => (Icon::Power, common::turn_off()),
+    }
+}
+
 fn listed(wide: f32, rows: Vec<Element<Message>>) -> Leaf<Message> {
     const TALLEST: f32 = 420.0;
 
@@ -1271,9 +1363,12 @@ mod tests {
 
     use vde_core::{Key, KeyEvent, Modifiers, Secret};
     use vde_greet::{Desktop, Ending, Guest, Refusal, Welcome};
-    use vde_toolkit::{App, Desk, Offscreen, Tone, config::Settings, widgets::Measure};
+    use vde_status::Leaving;
+    use vde_toolkit::{
+        App, Desk, Element, Greeting, Offscreen, Tone, config::Settings, widgets::Measure,
+    };
 
-    use super::{Greeter, Host, Message, Teller};
+    use super::{Greeter, Host, Message, POWER, Teller};
     use crate::{
         reading::Unread,
         talk::{Asked, Attempt, Talk, Told},
@@ -1286,6 +1381,7 @@ mod tests {
             called: name.to_owned(),
             picture: None,
             desktop: desktop.map(str::to_owned),
+            is_signed_in: false,
         }
     }
 
@@ -1676,5 +1772,74 @@ mod tests {
         assert_eq!(attempt.user, "grace");
         assert_eq!(attempt.desktop, "plasma");
         assert_eq!(attempt.password.reveal(), "word");
+    }
+
+    #[test]
+    fn who_is_signed_in_is_said_so_beside_their_name_and_offered_no_desktop() {
+        let (mut greeter, _, _asked) = at_the_door(None);
+
+        assert!(!greeter.is_anybody_signed_in());
+
+        let mut welcome = greeter.welcome.clone().unwrap();
+
+        welcome.people[0].is_signed_in = true;
+        greeter.welcome = Some(welcome);
+
+        let Element::Several(_, row) = greeter.row_of_people() else {
+            panic!("no row of people");
+        };
+        let beside_the_names: Vec<String> = row
+            .into_iter()
+            .filter_map(|part| match part {
+                Element::Greeting(part) => match *part {
+                    Greeting::Guest(shown) => Some(shown.about),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect();
+
+        assert!(greeter.is_anybody_signed_in());
+        assert_eq!(beside_the_names, [words::signed_in(), "", ""]);
+        assert!(!format!("{:?}", greeter.tags()).contains(&words::desktop_called("plasma")));
+
+        greeter.choose(1);
+
+        assert!(format!("{:?}", greeter.tags()).contains(&words::desktop_called("vde")));
+    }
+
+    #[test]
+    fn turning_off_while_somebody_is_signed_in_is_said_and_asked_first() {
+        let (mut greeter, mut desk, _asked) = at_the_door(None);
+        let said = |greeter: &Greeter| format!("{:?}", greeter.leaf_of_ends().view);
+        let mut welcome = greeter.welcome.clone().unwrap();
+
+        welcome.people[2].is_signed_in = true;
+        greeter.welcome = Some(welcome);
+        greeter.update(Message::Ends(vec![Leaving::Sleep]), &mut desk);
+
+        assert!(said(&greeter).contains(words::turn_off_from_their_session()));
+
+        greeter.update(
+            Message::Ends(vec![Leaving::Sleep, Leaving::Restart, Leaving::TurnOff]),
+            &mut desk,
+        );
+
+        assert!(!said(&greeter).contains(words::turn_off_from_their_session()));
+        assert!(!said(&greeter).contains(words::somebody_is_still_signed_in()));
+
+        greeter.update(Message::End(Leaving::TurnOff), &mut desk);
+
+        assert_eq!(greeter.asks_to_end, Some(Leaving::TurnOff));
+        assert!(said(&greeter).contains(words::somebody_is_still_signed_in()));
+
+        greeter.update(Message::KeepsOn, &mut desk);
+
+        assert_eq!(greeter.asks_to_end, None);
+
+        greeter.update(Message::End(Leaving::Restart), &mut desk);
+        greeter.leaf_turned(POWER, false, &mut desk);
+
+        assert_eq!(greeter.asks_to_end, None);
     }
 }

@@ -7,7 +7,7 @@ StartLimitBurst=3
 
 [Service]
 ExecStart=/usr/lib/vde/vde-dm
-ExecStopPost=-/bin/sh -c 'case "$SERVICE_RESULT" in success) systemctl stop vde-greeter.service vde-login.service ;; esac'
+ExecStopPost=-/bin/sh -c 'case "$SERVICE_RESULT" in success) systemctl stop vde-greeter.service "vde-login*.service" ;; esac'
 Restart=on-abnormal
 RestartSec=1
 RuntimeDirectory=vde-dm

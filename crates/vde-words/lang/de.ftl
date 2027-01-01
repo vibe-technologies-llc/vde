@@ -35,6 +35,7 @@ sleep = Bereitschaft
 restart = Neu starten
 turn-off = Ausschalten
 log-out = Abmelden
+switch-person = Person wechseln
 today = Heute
 yesterday = Gestern
 bytes = B

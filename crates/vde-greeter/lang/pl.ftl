@@ -29,3 +29,6 @@ speech-is-not-installed = Speech Dispatcher nie jest zainstalowany, więc nic ni
 orca-did-not-start = Orca się nie uruchomiła, więc ekran nie jest czytany na głos
 power = Zasilanie
 desktop-called = Pulpit: { $name }
+signed-in = Sesja otwarta
+somebody-is-still-signed-in = Czyjaś sesja jest jeszcze otwarta. To, co nie jest w niej zapisane, przepadnie.
+turn-off-from-their-session = Czyjaś sesja jest jeszcze otwarta. Wyłącz lub uruchom ponownie z tej sesji.

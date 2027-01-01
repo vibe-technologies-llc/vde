@@ -15,6 +15,7 @@ struct Current {
     opens: Option<Opens>,
     is_covered: bool,
     is_wanted: bool,
+    is_kept_away: bool,
     rests_after: Option<Duration>,
     watching: Option<Watching>,
     screens: Vec<Screen>,
@@ -70,6 +71,13 @@ impl Finger {
         current.turn
     }
 
+    pub fn is_kept_away(&self, is_kept_away: bool) {
+        let mut current = self.current.lock();
+
+        current.is_kept_away = is_kept_away;
+        self.follows(&mut current);
+    }
+
     pub fn is_covered(&self) {
         let mut current = self.current.lock();
 
@@ -121,8 +129,10 @@ impl Finger {
     }
 
     fn follows(&self, current: &mut Current) {
+        let is_wanted = current.is_wanted && !current.is_kept_away;
+
         if let Some(watching) = &current.watching {
-            watching.is_wanted(current.is_wanted);
+            watching.is_wanted(is_wanted);
             return;
         }
 
@@ -130,7 +140,7 @@ impl Finger {
             return;
         };
 
-        if !current.is_covered || !current.is_wanted {
+        if !current.is_covered || !is_wanted {
             return;
         }
 

@@ -23,3 +23,5 @@ stop-and-restart = Stoppen und neu starten?
 stop-and-turn-off = Stoppen und ausschalten?
 cannot-be-stopped = „{ $what }“ lässt sich nicht mittendrin stoppen. Warte, bis es fertig ist.
 did-not-stop = „{ $what }“ wurde nicht gestoppt, daher wurde nichts geschlossen.
+switch-person-also = benutzer wechseln, konto wechseln, anderer benutzer
+somebody-else-is-signed-in = Jemand anderes ist noch angemeldet. Was nicht gespeichert ist, geht verloren.

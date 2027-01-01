@@ -29,3 +29,6 @@ speech-is-not-installed = Speech Dispatcher ist nicht installiert, nichts wird g
 orca-did-not-start = Orca ist nicht gestartet, der Bildschirm wird nicht vorgelesen
 power = Ein/Aus
 desktop-called = Desktop: { $name }
+signed-in = Angemeldet
+somebody-is-still-signed-in = Jemand ist noch angemeldet. Was nicht gespeichert ist, geht verloren.
+turn-off-from-their-session = Jemand ist noch angemeldet. Fahr aus dieser Sitzung herunter oder starte dort neu.

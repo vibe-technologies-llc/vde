@@ -1,5 +1,6 @@
+use rustix::process::getuid;
 use vde_core::Secret;
-use vde_vault::{Error, Line, Reply, Request, Result};
+use vde_vault::{Error, Line, Reply, Request, Result, handed_over_at, key_handed_over};
 
 pub fn is_told_of_the_lock() {
     tells(&Request::ScreenIsLocked);
@@ -15,6 +16,30 @@ pub fn opens_with(password: &Secret) {
     }
 
     is_told_of_the_opening();
+}
+
+pub fn opens_with_the_key_handed_over() {
+    if let Err(error) = opened_by_who_signed_in() {
+        is_missed(&error);
+    }
+
+    is_told_of_the_opening();
+}
+
+fn opened_by_who_signed_in() -> Result<()> {
+    let mut line = Line::here()?;
+
+    if let Reply::Stands(stands) = line.asks(&Request::Stands)?
+        && let Some(key) = key_handed_over(&handed_over_at(getuid().as_raw()), &stands.recipe)?
+    {
+        line.asks(&Request::Opens {
+            recipe: stands.recipe,
+            key,
+            is_checked: true,
+        })?;
+    }
+
+    Ok(())
 }
 
 fn opened(password: &Secret) -> Result<()> {

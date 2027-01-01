@@ -9,7 +9,7 @@ use std::{
         },
     },
     path::{Path, PathBuf},
-    thread,
+    thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
 
@@ -23,25 +23,28 @@ use vde_kin::{Kin, Session};
 use vde_password::Person;
 use vde_vault::{Line, Recipe};
 
-use crate::run::{self, SESSION};
+use crate::run;
 
+#[derive(Debug)]
 pub struct Handing {
     path: PathBuf,
-    _lasts: Option<OwnedFd>,
+    lasts: Option<(OwnedFd, JoinHandle<()>)>,
 }
 
 impl Handing {
-    pub fn begun(person: &Person, password: Secret) -> Self {
+    pub fn begun(person: &Person, password: Secret, unit: String) -> Self {
         let path = vde_vault::handed_over_at(person.number);
 
-        Self::at(path, person.number, password, is_the_sessions)
+        Self::at(path, person.number, password, move |asking| {
+            is_of_the_unit(asking, &unit)
+        })
     }
 
     fn at(
         path: PathBuf,
         whose: u32,
         password: Secret,
-        may_have_it: fn(&UnixStream) -> bool,
+        may_have_it: impl Fn(&UnixStream) -> bool + Send + 'static,
     ) -> Self {
         const LASTS: Duration = Duration::from_secs(120);
 
@@ -49,7 +52,7 @@ impl Handing {
             let (ends, lasts) = pipe()?;
             let path = path.clone();
 
-            thread::spawn(move || {
+            let handing = thread::spawn(move || {
                 let until = Instant::now() + LASTS;
 
                 while let Some(asking) = next(&listener, &ends, until) {
@@ -74,12 +77,12 @@ impl Handing {
 
                 let _ = fs::remove_file(path);
             });
-            Ok(lasts)
+            Ok((lasts, handing))
         });
 
         Self {
             path,
-            _lasts: lasts
+            lasts: lasts
                 .inspect_err(|error| {
                     tracing::warn!(
                         error = error as &dyn std::error::Error,
@@ -93,6 +96,12 @@ impl Handing {
 
 impl Drop for Handing {
     fn drop(&mut self) {
+        if let Some((lasts, handing)) = self.lasts.take() {
+            drop(lasts);
+
+            let _ = handing.join();
+        }
+
         let _ = fs::remove_file(&self.path);
     }
 }
@@ -128,8 +137,8 @@ fn next(listener: &UnixListener, ends: &OwnedFd, until: Instant) -> Option<UnixS
     }
 }
 
-fn is_the_sessions(asking: &UnixStream) -> bool {
-    run::leader_of(SESSION)
+fn is_of_the_unit(asking: &UnixStream, unit: &str) -> bool {
+    run::leader_of(unit)
         .is_ok_and(|leader| Session::led_by(leader, None).knows(asking) == Kin::Part)
 }
 

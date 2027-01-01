@@ -1107,6 +1107,60 @@ fn the_card_of_the_network_is_drawn_in_every_look() {
 
 #[test]
 #[ignore = "draws with a graphics card and is looked at by a person"]
+fn the_ways_of_leaving_with_another_person_are_drawn_in_every_look() {
+    fs::create_dir_all(INTO).unwrap();
+
+    let renderer = Renderer::open_to_draw().unwrap();
+
+    for (name, appearance, language) in [
+        ("dark", Appearance::Dark, Language::English),
+        ("light", Appearance::Light, Language::English),
+        ("german", Appearance::Dark, Language::German),
+        ("polish", Appearance::Dark, Language::Polish),
+        ("arabic", Appearance::Dark, Language::Arabic),
+    ] {
+        let stage = Stage {
+            renderer: &renderer,
+            look: Look {
+                name,
+                appearance,
+                language,
+                edge: Edge::Bottom,
+                thickness: 48,
+            },
+        };
+        let menu = || {
+            let mut settings = stage.settings();
+
+            settings.start.height = 420;
+
+            let mut bar = stage.bar(settings);
+            let learned = |learned| Message::Start(start::Asked::Learned(learned));
+
+            bar.raises(start::NAME);
+            bar.says(learned(Learned::Ends(Leaving::ALL.to_vec())));
+            bar.says(learned(Learned::MaySwitchPerson(true)));
+            bar.says(learned(Learned::OthersAreIn(true)));
+            bar
+        };
+
+        let mut bar = menu();
+
+        bar.says(Message::Start(start::Asked::Power(true)));
+        bar.waits(Duration::from_secs(2));
+        stage.takes("power", &mut bar);
+
+        let mut bar = menu();
+        let ending = Ending::Machine(Leaving::TurnOff);
+
+        bar.says(Message::Start(start::Asked::End(Some(ending))));
+        bar.waits(Duration::from_secs(2));
+        stage.takes("turn-off-with-others", &mut bar);
+    }
+}
+
+#[test]
+#[ignore = "draws with a graphics card and is looked at by a person"]
 fn what_goes_on_and_what_is_plugged_in_are_drawn_in_every_look() {
     fs::create_dir_all(INTO).unwrap();
 

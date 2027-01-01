@@ -26,6 +26,7 @@ vde-core.workspace = true
 vde-dates.workspace = true
 vde-edid.workspace = true
 vde-fido.workspace = true
+vde-greet.workspace = true
 vde-stream.workspace = true
 vde-words.workspace = true
 zbus = { workspace = true, features = ["service"] }

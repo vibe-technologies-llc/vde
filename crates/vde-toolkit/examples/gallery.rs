@@ -416,6 +416,7 @@ impl Gallery {
             Greeting::Guest(Guest {
                 face,
                 name: name.to_owned(),
+                about: if is_chosen { "Signed in" } else { "" }.to_owned(),
                 is_chosen,
                 means: Message::Greet,
             })

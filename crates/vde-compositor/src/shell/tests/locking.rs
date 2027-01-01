@@ -42,6 +42,7 @@ fn repeating(name: &str, of: &str) -> Repeating {
 pub enum Locked {
     Asked,
     Covered,
+    AnotherIsWanted,
     Finished,
 }
 
@@ -56,6 +57,7 @@ impl Dispatch<VdeLockerV1, ()> for Heard {
     ) {
         heard.locks.push(match event {
             vde_locker_v1::Event::Asked => Locked::Asked,
+            vde_locker_v1::Event::AnotherIsWanted => Locked::AnotherIsWanted,
             _ => Locked::Covered,
         });
     }
@@ -289,6 +291,59 @@ fn a_session_nobody_could_unlock_is_locked_once_somebody_can() {
 
     assert!(desk.shell.is_locked());
     assert_eq!(locker.program.heard.locks, [Locked::Asked]);
+}
+
+#[test]
+fn where_another_person_wants_to_sign_in_the_session_is_locked_first_and_the_locker_told() {
+    let mut desk = Desk::new();
+
+    let mut locker = Locker::enters(&mut desk);
+    let mut panel = desk.let_in(PART);
+
+    let shell = panel.global::<VdeShellV1>();
+
+    shell.lock_for_another();
+    desk.talk(&mut panel);
+    desk.talk(&mut locker.program);
+
+    assert!(desk.shell.is_locked());
+    assert_eq!(
+        locker.program.heard.locks,
+        [Locked::Asked, Locked::AnotherIsWanted]
+    );
+
+    let _cover = locker.covers_the_screen(&mut desk);
+
+    shown(&mut desk);
+    desk.talk(&mut locker.program);
+
+    assert_eq!(locker.program.heard.locks.last(), Some(&Locked::Covered));
+
+    shell.lock_for_another();
+    desk.talk(&mut panel);
+    desk.talk(&mut locker.program);
+
+    assert_eq!(
+        locker.program.heard.locks.last(),
+        Some(&Locked::AnotherIsWanted)
+    );
+}
+
+#[test]
+fn a_session_that_cannot_be_locked_tells_nobody_that_another_person_wants_to_sign_in() {
+    let mut desk = Desk::new();
+
+    let mut unable = desk.let_in(PART);
+
+    unable
+        .global::<VdeShellV1>()
+        .get_unable_locker(&unable.handle, ());
+    desk.talk(&mut unable);
+    desk.shell.ask_to_lock_for_another();
+    desk.talk(&mut unable);
+
+    assert!(!desk.shell.is_locked());
+    assert_eq!(unable.heard.locks, [Locked::Asked]);
 }
 
 #[test]

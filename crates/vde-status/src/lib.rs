@@ -36,6 +36,7 @@ mod secret_agent;
 mod security_keys;
 mod served;
 mod signals;
+mod signing_in;
 mod sound;
 mod tallies;
 mod tidings;
@@ -87,6 +88,7 @@ pub use crate::{
     },
     served::{Asks, NotDone, Told as Served},
     signals::names_that_leave,
+    signing_in::{Awaiting, SigningIn, SigningInError},
     sound::{Card, Device, Error as SoundError, Listener, Mixer, Of, Player, Sound, Way},
     tallies::{Tallies, Tally},
     tidings::{Heeded, Tidings},

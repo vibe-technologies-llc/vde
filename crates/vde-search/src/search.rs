@@ -1,7 +1,7 @@
 use std::{path::PathBuf, sync::Arc, thread};
 
 use vde_programs::Entry;
-use vde_status::Leaving;
+use vde_status::{Leaving, SigningIn};
 use vde_sums::{Answer, DecimalMark, Grouping, Precision, Ways, looks_like_a_sum, reckoned};
 use vde_toolkit::{config::Page, widgets::Icon};
 use vde_words::{Language, common, numbers, spoken};
@@ -19,6 +19,7 @@ use crate::{
 pub enum Does {
     Copies(String),
     Locks,
+    SwitchesPerson,
     Ends(Ending),
     Begins(Box<Entry>),
     OpensAPage(Page),
@@ -38,6 +39,8 @@ pub struct Finding {
 #[derive(Clone, Debug)]
 pub enum Learned {
     Ends(Vec<Leaving>),
+    MaySwitchPerson(bool),
+    OthersAreIn(bool),
     Settings(Arc<Vec<OneSetting>>),
     Files(Vec<OwnFile>),
 }
@@ -51,6 +54,8 @@ pub struct Search {
     files: Vec<OwnFile>,
     seeker: Seeker,
     ends: Vec<Leaving>,
+    may_switch_person: bool,
+    are_others_in: bool,
     settings: Arc<Vec<OneSetting>>,
     settings_are_said_in: Option<Language>,
 }
@@ -83,6 +88,15 @@ impl Search {
         self.clear();
         Leaving::possible(move |ends| of_ends(Learned::Ends(ends)));
 
+        let (of_the_others, of_switching) = (told.clone(), told.clone());
+
+        Leaving::are_others_signed_in(move |are_in| of_the_others(Learned::OthersAreIn(are_in)));
+        thread::spawn(move || {
+            of_switching(Learned::MaySwitchPerson(
+                SigningIn::of_the_system().offers_another(),
+            ));
+        });
+
         if self.settings_are_said_in.replace(language) == Some(language) {
             return;
         }
@@ -105,6 +119,8 @@ impl Search {
     pub fn learn(&mut self, learned: Learned) {
         match learned {
             Learned::Ends(ends) => self.ends = ends,
+            Learned::MaySwitchPerson(may) => self.may_switch_person = may,
+            Learned::OthersAreIn(are_in) => self.are_others_in = are_in,
             Learned::Settings(settings) => self.settings = settings,
             Learned::Files(files) => self.files = files,
         }
@@ -112,6 +128,14 @@ impl Search {
 
     pub fn ends(&self) -> &[Leaving] {
         &self.ends
+    }
+
+    pub const fn may_switch_person(&self) -> bool {
+        self.may_switch_person
+    }
+
+    pub const fn are_others_in(&self) -> bool {
+        self.are_others_in
     }
 
     pub fn sum(&self) -> Option<Finding> {
@@ -152,8 +176,20 @@ impl Search {
             about: String::new(),
             does: Does::Locks,
         });
+        let switches = (self.may_switch_person
+            && is_called(
+                [common::switch_person(), words::switch_person_also()],
+                &self.sought,
+            ))
+        .then(|| Finding {
+            icon: Icon::Person,
+            text: common::switch_person().to_owned(),
+            about: String::new(),
+            does: Does::SwitchesPerson,
+        });
 
         lock.into_iter()
+            .chain(switches)
             .chain(
                 ends.filter(|ending| {
                     is_called([ending.name(), ending.also_called()], &self.sought)
@@ -330,6 +366,26 @@ mod tests {
             .into_iter()
             .map(|finding| finding.does)
             .collect()
+    }
+
+    #[test]
+    fn another_person_is_switched_to_only_where_that_is_offered() {
+        let found = |search: &mut Search, typed: &str| {
+            search.seek(typed.to_owned(), |_| {});
+            search
+                .found(&[])
+                .iter()
+                .any(|finding| finding.does == Does::SwitchesPerson)
+        };
+        let mut search = Search::default();
+
+        assert!(!found(&mut search, "switch"));
+
+        search.learn(Learned::MaySwitchPerson(true));
+
+        for typed in ["switch", "switch person", "switch user"] {
+            assert!(found(&mut search, typed), "{typed}");
+        }
     }
 
     #[test]

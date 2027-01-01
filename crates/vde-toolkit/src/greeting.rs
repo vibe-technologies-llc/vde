@@ -25,6 +25,7 @@ pub enum Face {
 pub struct Guest<M> {
     pub face: Face,
     pub name: String,
+    pub about: String,
     pub is_chosen: bool,
     pub means: M,
 }

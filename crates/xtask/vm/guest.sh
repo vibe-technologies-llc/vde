@@ -144,6 +144,14 @@ if [ "$task" = login ]; then
     mkdir -p $root/var/lib/vde-greeter/{.cache,.config/vde}
     chown $screen:$screen $root/var/lib/vde-greeter/{.cache,.config/vde}
 
+    second=1999
+
+    echo "second:x:$second:$second:Second Person:/home/second:/usr/bin/bash" >> $root/etc/passwd
+    echo "second:x:$second:" >> $root/etc/group
+    printf 'second:%s:1::::::\n' "$(openssl passwd -6 vde)" >> $root/etc/shadow
+    mkdir -p $root/home/second
+    chown $second:$second $root/home/second
+
     for rules in vde-login vde-greeter; do
         cp "$packaging/$rules.pam" $root/etc/pam.d/$rules
     done

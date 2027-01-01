@@ -140,6 +140,12 @@ impl Bell {
         let _ = self.connection.flush();
     }
 
+    pub fn lock_for_another(&self) {
+        self.shell.lock_for_another();
+
+        let _ = self.connection.flush();
+    }
+
     pub fn lock(&self) {
         self.shell.lock();
 

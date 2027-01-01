@@ -102,6 +102,7 @@ impl Launcher {
             }
 
             Does::Locks => self.begin_by(|| rung(Bell::lock), desk),
+            Does::SwitchesPerson => self.begin_by(|| rung(Bell::lock_for_another), desk),
 
             Does::Ends(ending) => {
                 let post = desk.post();
@@ -314,7 +315,11 @@ impl App for Launcher {
 
                 Does::OpensAFile(_) => command.sorted_as(words::sort_file()),
                 Does::Runs(_) => command.sorted_as(words::sort_command()),
-                Does::Copies(_) | Does::Locks | Does::Ends(_) | Does::Begins(_) => command,
+                Does::Copies(_)
+                | Does::Locks
+                | Does::SwitchesPerson
+                | Does::Ends(_)
+                | Does::Begins(_) => command,
             }
         });
 
@@ -357,7 +362,7 @@ impl App for Launcher {
             Message::Does(does) => self.do_what_was_found(does, desk),
 
             Message::Asks(ending, going_on) => {
-                let question = ending.question_while(&going_on);
+                let question = ending.question_while(&going_on, self.search.are_others_in());
 
                 if question.can_be_done {
                     desk.ask(

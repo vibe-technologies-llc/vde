@@ -133,6 +133,14 @@ impl Shell {
         }
     }
 
+    pub fn ask_to_lock_for_another(&mut self) {
+        self.ask_to_lock();
+
+        if let Some(Holder::Ours(locker)) = &self.locking.holder {
+            locker.another_is_wanted();
+        }
+    }
+
     pub fn lock_once_at_rest(&mut self) {
         if !self.locking.is_locked && !self.locking.is_wished {
             self.ask_to_lock();

@@ -1281,6 +1281,49 @@ shows text as ever.
 machine's settings say. No other shell takes its place, so one that holds somebody back does so here too. A desktop of X11 gets its server by `startx`, and is offered only where that is installed. What each
 person used last is remembered. A desktop that closes within seconds is told of at the login screen.
 
+### More than one person at a time
+
+**Each session is a unit of its own on a console of its own**: `vde-login.service` on console 7, `vde-login-8.service` and so on up to 12. The login
+screen takes the lowest console that none of them has and that logind lists nobody on, and a session that begins from it takes that console over.
+`seating.rs` of `vde-dm` keeps who sits where. The login screen comes back when the session in front ends or nobody is left; one that ends behind
+another changes nothing on the screen. Started anew, `vde-dm` finds the units that are open and waits for them. Nobody gets a second desktop: who is
+signed in, or has a graphical session from elsewhere on a console, is brought to it.
+
+**"Switch person" locks, and only then switches.** The start menu and the search ask the compositor (`lock_for_another` of `vde-shell-v1`), which
+locks and tells the locker; the lock screen has the button itself. `vde-lock` asks `vde-dm` for the login screen only once the compositor has said
+that every screen shows the lock, the very word the machine waits for before it sleeps. Where no such word comes, as without a locker, with one that
+could let nobody back in, under another program's lock or not within 5 s, nothing is switched. While it asks, neither a password nor a finger opens
+the lock.
+
+**Who may ask `vde-dm` is very little.** `/run/vde-dm/session` can be connected to by everybody, and is heard only where the kernel says that who
+connected is a direct child of the `vde-session` of a session `vde-dm` began itself, and runs as its person. It has three things to say: whether
+another person can sign in, that it wants the login screen, and that it waits to be opened. The login screen is given to the session in front alone,
+at most once in 2 s. The messages are the bounded ones of `vde-greet`, and at most 16 are heard at once. `vde-dm` does not own
+`org.freedesktop.DisplayManager`, as LightDM and SDDM do: that would put D-Bus into the one process that is root, with a method for anybody to call.
+
+**A right password at the login screen opens that person's lock, so it is asked once.** `vde-lock` holds a connection to `vde-dm` while the session is
+locked. `vde-dm` writes "open" to it after `unix_chkpwd` said the password of this very account is right, only to the session of that account, and only
+once its console is in front. The lock believes only a peer that runs as root, at a socket in a folder that only root writes to, and as it cannot be
+looked into, no program of the person can take the line from it. The keyring gets its key as it does at a login. logind's `Unlock` is not heeded:
+logind lets the person's own programs call `UnlockSession`, so to heed it would let any of them open the lock. Where the line is not there, as
+after the lock or `vde-dm` was started again and gave up reconnecting, the session shows its lock and asks once more.
+
+**What is typed elsewhere reaches no session behind.** logind takes the input devices from a session that is not in front and revokes what it had
+opened, the compositor lets every key go, and new descriptors are handed over when it comes back. A lock that is behind lets go of the reader of
+fingers, so that it is free for who sits there and no finger opens a session that nobody looks at. It asks logind whether it is in front rather
+than believing what a signal says.
+
+**The login screen says who is signed in** and nothing of what they run, and offers them no choice of desktop. While others are signed in logind
+wants an administrator for turning off and restarting. Nobody can answer that at the login screen, so it offers only what needs no answer and says why;
+where the administrator's rules need none, it says that somebody is signed in and asks first. In a session the question before it says so, and then
+`vde-consent` asks for the password as polkit has it.
+
+**There is always a way in.** A login screen that fails five times while somebody is signed in gives way to the session that locked itself to ask for
+it, or else to the text console, and is tried again when asked; no session is ended for it. With nobody signed in, console 1 is shown as before. A
+console that does not come within 2 s leaves who asked where they were.
+
+Ctrl+Alt+F1 to F12 go from console to console as ever and lock nothing *(open)*: a session left that way is open to whoever switches back.
+
 ## Crates
 
 ```
@@ -1309,7 +1352,7 @@ vde-lock, vde-settings  bins
         └── vde-fido          security keys spoken with, and what they sign checked
               └── vde-password      which of them open whose lock, as only root writes it
 vde-dm, vde-greeter   bins
-  ├── vde-greet           what they say to each other, and the order it goes in
+  ├── vde-greet           what they, and a session and `vde-dm`, say to each other, and the order it goes in
   └── vde-password        a password checked by PAM's helper, how long a guess must wait, who may log in
 vde-secrets           bin: the keyring, for programs and for VDE's own
   └── vde-vault           the sealed file, who may read what, and the words spoken at its door

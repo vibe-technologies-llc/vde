@@ -42,7 +42,24 @@ impl Ending {
         }
     }
 
-    pub fn question_while(self, going_on: &[Ongoing]) -> Question {
+    pub fn question_while(self, going_on: &[Ongoing], are_others_in: bool) -> Question {
+        let mut question = self.question_of_what_goes_on(going_on);
+        let ends_their_work = matches!(self, Self::Machine(Leaving::Restart | Leaving::TurnOff));
+
+        if are_others_in && ends_their_work && question.can_be_done {
+            let lost = words::somebody_else_is_signed_in();
+
+            question.about = if question.about.is_empty() {
+                lost.to_owned()
+            } else {
+                format!("{} {lost}", question.about)
+            };
+        }
+
+        question
+    }
+
+    fn question_of_what_goes_on(self, going_on: &[Ongoing]) -> Question {
         let stops_and_ends = match self {
             Self::LogOut => words::stop_and_log_out(),
             Self::Machine(Leaving::Restart) => words::stop_and_restart(),
@@ -133,6 +150,7 @@ mod tests {
     use vde_status::{Leaving, Ongoing};
 
     use super::Ending;
+    use crate::words;
 
     fn going_on(what: &str, can_be_stopped: bool) -> Ongoing {
         Ongoing {
@@ -145,21 +163,45 @@ mod tests {
     #[test]
     fn leaving_asks_about_what_is_not_finished_and_sleep_does_not_mind() {
         let copy = going_on("Copying 3 items", true);
-        let asked = Ending::LogOut.question_while(std::slice::from_ref(&copy));
+        let asked = Ending::LogOut.question_while(std::slice::from_ref(&copy), false);
 
         assert_eq!(asked.asks, "Stop it and log out?");
         assert!(asked.about.contains("Copying 3 items"));
         assert!(asked.can_be_done);
 
         let several = [copy.clone(), copy.clone()];
-        let asked = Ending::Machine(Leaving::Restart).question_while(&several);
+        let asked = Ending::Machine(Leaving::Restart).question_while(&several, false);
 
         assert_eq!(asked.about, "2 things are not finished.");
         assert_eq!(
-            Ending::Machine(Leaving::Sleep).question_while(&several),
-            Ending::Machine(Leaving::Sleep).question_while(&[])
+            Ending::Machine(Leaving::Sleep).question_while(&several, false),
+            Ending::Machine(Leaving::Sleep).question_while(&[], false)
         );
-        assert!(Ending::LogOut.question_while(&[]).about.is_empty());
+        assert!(Ending::LogOut.question_while(&[], false).about.is_empty());
+    }
+
+    #[test]
+    fn that_somebody_else_is_signed_in_is_said_before_the_computer_goes_down_and_only_then() {
+        let lost = words::somebody_else_is_signed_in();
+        let copy = going_on("Copying 3 items", true);
+
+        for (ending, is_said) in [
+            (Ending::Machine(Leaving::TurnOff), true),
+            (Ending::Machine(Leaving::Restart), true),
+            (Ending::Machine(Leaving::Sleep), false),
+            (Ending::LogOut, false),
+        ] {
+            let asked = ending.question_while(&[], true);
+
+            assert_eq!(asked.about.contains(lost), is_said, "{ending:?}");
+            assert!(asked.can_be_done);
+        }
+
+        let asked =
+            Ending::Machine(Leaving::TurnOff).question_while(std::slice::from_ref(&copy), true);
+
+        assert!(asked.about.contains("Copying 3 items"));
+        assert!(asked.about.ends_with(lost));
     }
 
     #[test]
@@ -168,7 +210,7 @@ mod tests {
             going_on("Copying 3 items", true),
             going_on("Formatting Stick", false),
         ];
-        let asked = Ending::Machine(Leaving::TurnOff).question_while(&all);
+        let asked = Ending::Machine(Leaving::TurnOff).question_while(&all, true);
 
         assert!(!asked.can_be_done);
         assert!(asked.asks.contains("Formatting Stick"));

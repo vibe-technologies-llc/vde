@@ -209,6 +209,7 @@ enum Message {
     End(Ending),
     Leave(Ending),
     Lock,
+    SwitchPerson,
     ASecondIsFilmed,
     StopWhatIsShared,
     OpenTheMenu,
@@ -1621,6 +1622,11 @@ impl Panel {
             Message::Lock => {
                 desk.leave_the_leaf();
                 self.ring(Bell::lock);
+            }
+
+            Message::SwitchPerson => {
+                desk.leave_the_leaf();
+                self.ring(Bell::lock_for_another);
             }
 
             Message::End(ending) => {

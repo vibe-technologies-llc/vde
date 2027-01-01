@@ -35,6 +35,7 @@ sleep = Uśpij
 restart = Uruchom ponownie
 turn-off = Wyłącz
 log-out = Wyloguj
+switch-person = Zmień osobę
 today = Dzisiaj
 yesterday = Wczoraj
 bytes = B

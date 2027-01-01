@@ -7,9 +7,10 @@ use std::{
         net::{UnixListener, UnixStream},
     },
     path::{Path, PathBuf},
+    time::Duration,
 };
 
-use rustix::process::getuid;
+use rustix::{net::sockopt::socket_peercred, process::getuid};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use zeroize::Zeroizing;
 
@@ -195,6 +196,26 @@ pub fn door() -> PathBuf {
 
 pub fn handed_over_at(whose: u32) -> PathBuf {
     PathBuf::from(format!("/run/vde-dm/key-{whose}"))
+}
+
+pub fn key_handed_over(path: &Path, recipe: &Recipe) -> Result<Option<Key>> {
+    const PATIENCE: Duration = Duration::from_secs(10);
+
+    let mut line = Line::at(path)?;
+
+    let is_of_root = socket_peercred(line.stream()).is_ok_and(|peer| peer.uid.is_root());
+
+    if !is_of_root {
+        return Ok(None);
+    }
+
+    line.stream()
+        .set_read_timeout(Some(PATIENCE))
+        .and_then(|()| line.stream().set_write_timeout(Some(PATIENCE)))
+        .map_err(|source| Error::LineBroke { source })?;
+
+    line.says(recipe)?;
+    line.hears().map(Some)
 }
 
 pub fn opened_door(path: &Path) -> Result<UnixListener> {

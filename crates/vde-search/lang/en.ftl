@@ -23,3 +23,5 @@ stop-and-restart = Stop it and restart?
 stop-and-turn-off = Stop it and turn off?
 cannot-be-stopped = “{ $what }” cannot be stopped halfway. Wait until it is done.
 did-not-stop = “{ $what }” did not stop, so nothing was closed.
+switch-person-also = switch user, change person, sign in as somebody else
+somebody-else-is-signed-in = Somebody else is signed in. What they have not saved is lost.

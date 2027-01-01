@@ -35,6 +35,7 @@ sleep = سكون
 restart = إعادة التشغيل
 turn-off = إيقاف التشغيل
 log-out = تسجيل الخروج
+switch-person = تبديل الشخص
 today = اليوم
 yesterday = أمس
 bytes = بايت

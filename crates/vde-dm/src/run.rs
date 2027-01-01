@@ -1,7 +1,8 @@
 use std::{
     ffi::{OsStr, OsString},
-    fs::OpenOptions,
+    fs::{self, OpenOptions},
     io::{self, Write},
+    ops::RangeInclusive,
     os::{fd::AsFd, unix::fs::OpenOptionsExt},
     path::Path,
     process::{Child, Command, ExitStatus, Stdio},
@@ -20,22 +21,22 @@ use crate::{
     error::{Error, Result},
 };
 
-pub const CONSOLE: u32 = 7;
+pub const CONSOLES: RangeInclusive<u32> = 7..=12;
 pub const SCREEN: &str = "vde-greeter.service";
-pub const SESSION: &str = "vde-login.service";
+const BEGINS: &str = "systemd-run";
 const PASSWORD: &str = "vde-password.service";
 const BLANK: &str = "\x1b[?25l\x1b[H\x1b[2J\x1b[3J";
 const BLANKS_ITS_CONSOLE: &str = r"printf '\033[?25l\033[H\033[2J\033[3J' 2>/dev/null >&0";
 
 #[derive(Debug)]
 pub struct Run {
-    unit: &'static str,
     waits: Child,
 }
 
 #[derive(Debug, PartialEq, Eq)]
 struct Asked {
-    unit: &'static str,
+    unit: String,
+    console: u32,
     person: String,
     rules: &'static str,
     environment: Vec<(&'static str, String)>,
@@ -43,9 +44,10 @@ struct Asked {
 }
 
 impl Asked {
-    fn screen(person: &'static str, session: &Path) -> Self {
+    fn screen(person: &'static str, session: &Path, console: u32) -> Self {
         Self {
-            unit: SCREEN,
+            unit: SCREEN.to_owned(),
+            console,
             person: person.to_owned(),
             rules: "vde-greeter",
             environment: vec![
@@ -62,7 +64,7 @@ impl Asked {
         }
     }
 
-    fn session(person: &Person, found: &Found, is_checked: bool) -> Self {
+    fn session(person: &Person, found: &Found, is_checked: bool, console: u32) -> Self {
         let kind = if found.desktop.speaks_x11 {
             "x11"
         } else {
@@ -71,7 +73,8 @@ impl Asked {
 
         let checked = is_checked.then(|| (CHECKED_AT_LOGIN, person.name.clone()));
         let mut asked = Self {
-            unit: SESSION,
+            unit: unit_of(console),
+            console,
             person: person.name.clone(),
             rules: "vde-login",
             environment: vec![
@@ -81,7 +84,7 @@ impl Asked {
                 ("XDG_CURRENT_DESKTOP", found.names.clone()),
                 ("DESKTOP_SESSION", found.stem().to_owned()),
             ],
-            command: begun_by(&person.shell, found),
+            command: begun_by(&person.shell, found, console),
         };
 
         asked.environment.extend(checked);
@@ -89,7 +92,8 @@ impl Asked {
     }
 
     fn arguments(&self) -> Vec<OsString> {
-        let console = format!("/dev/tty{CONSOLE}");
+        let number = self.console;
+        let console = format!("/dev/tty{number}");
         let rules = [
             format!("User={}", self.person),
             format!("PAMName={}", self.rules),
@@ -102,12 +106,12 @@ impl Asked {
             "WorkingDirectory=~".to_owned(),
             "SendSIGHUP=yes".to_owned(),
             "TimeoutStopSec=10".to_owned(),
-            format!("UtmpIdentifier=tty{CONSOLE}"),
+            format!("UtmpIdentifier=tty{number}"),
             "UtmpMode=user".to_owned(),
         ];
         let seat = [
             ("XDG_SEAT", "seat0".to_owned()),
-            ("XDG_VTNR", CONSOLE.to_string()),
+            ("XDG_VTNR", number.to_string()),
         ];
 
         let mut arguments: Vec<OsString> = [
@@ -133,8 +137,6 @@ impl Asked {
     }
 
     fn begun(&self) -> Result<Run> {
-        const BEGINS: &str = "systemd-run";
-
         let waits = Command::new(BEGINS)
             .args(self.arguments())
             .stdin(Stdio::null())
@@ -144,33 +146,47 @@ impl Asked {
                 source,
             })?;
 
-        Ok(Run {
-            unit: self.unit,
-            waits,
-        })
+        Ok(Run { waits })
     }
 }
 
 impl Run {
-    pub fn screen(person: &'static str, session: &Path) -> Result<Self> {
-        Asked::screen(person, session).begun()
+    pub fn screen(person: &'static str, session: &Path, console: u32) -> Result<Self> {
+        Asked::screen(person, session, console).begun()
     }
 
-    pub fn session(person: &Person, found: &Found, is_checked: bool) -> Result<Self> {
-        Asked::session(person, found, is_checked).begun()
+    pub fn session(person: &Person, found: &Found, is_checked: bool, console: u32) -> Result<Self> {
+        Asked::session(person, found, is_checked, console).begun()
     }
 
     pub fn ended(mut self) -> Result<ExitStatus> {
         self.waits.wait().map_err(|source| Error::NotStarted {
-            program: self.unit,
+            program: BEGINS,
             source,
         })
     }
 }
 
-pub fn password_change(name: &str) -> Command {
-    const BEGINS: &str = "systemd-run";
+pub fn unit_of(console: u32) -> String {
+    if console == *CONSOLES.start() {
+        "vde-login.service".to_owned()
+    } else {
+        format!("vde-login-{console}.service")
+    }
+}
 
+pub fn person_of(unit: &str) -> Option<String> {
+    let told = Command::new("systemctl")
+        .args(["show", "--property=User", "--value", unit])
+        .stdin(Stdio::null())
+        .output()
+        .ok()?;
+    let name = String::from_utf8(told.stdout).ok()?;
+
+    Some(name.trim().to_owned()).filter(|name| !name.is_empty())
+}
+
+pub fn password_change(name: &str) -> Command {
     stop(PASSWORD);
 
     let mut command = Command::new(BEGINS);
@@ -249,15 +265,23 @@ pub fn wait_for_the_open(unit: &str) -> Result<()> {
     }
 }
 
-pub fn hand_over_the_console() {
-    if let Err(error) = blanked(Path::new(&format!("/dev/tty{CONSOLE}"))) {
+pub fn blank_the_console(number: u32) {
+    if let Err(error) = blanked(Path::new(&format!("/dev/tty{number}"))) {
         tracing::debug!(
+            number,
             error = &error as &dyn std::error::Error,
             "the console is not blanked"
         );
     }
+}
 
-    show_the_console(CONSOLE);
+pub fn front_console(told_at: &Path) -> Option<u32> {
+    fs::read_to_string(told_at)
+        .ok()?
+        .trim()
+        .strip_prefix("tty")?
+        .parse()
+        .ok()
 }
 
 fn blanked(console: &Path) -> io::Result<()> {
@@ -270,7 +294,7 @@ fn blanked(console: &Path) -> io::Result<()> {
         .write_all(BLANK.as_bytes())
 }
 
-pub fn show_the_console(number: u32) {
+pub fn show_the_console(number: u32) -> bool {
     let is_shown = Command::new("busctl")
         .args([
             "call",
@@ -289,6 +313,8 @@ pub fn show_the_console(number: u32) {
     if !is_shown {
         tracing::warn!(number, "the console could not be shown");
     }
+
+    is_shown
 }
 
 fn is_done_by_systemctl<const MANY: usize>(asked: [&str; MANY]) -> bool {
@@ -324,7 +350,7 @@ fn changes_the_password_of(name: &str) -> Vec<String> {
     .collect()
 }
 
-fn begun_by(shell: &Path, found: &Found) -> Vec<OsString> {
+fn begun_by(shell: &Path, found: &Found, console: u32) -> Vec<OsString> {
     const KNOW_A_LOGIN: [&str; 9] = [
         "ash", "bash", "dash", "fish", "ksh", "mksh", "nu", "sh", "zsh",
     ];
@@ -340,7 +366,7 @@ fn begun_by(shell: &Path, found: &Found) -> Vec<OsString> {
     let as_it_begins = format!("{BLANKS_ITS_CONSOLE}; {WITH_THE_PROGRAMS_OF_THE_SYSTEM}");
     let begins = if found.desktop.speaks_x11 {
         format!(
-            "exec startx /usr/bin/env {} -- vt{CONSOLE} -keeptty -nolisten tcp",
+            "exec startx /usr/bin/env {} -- vt{console} -keeptty -nolisten tcp",
             found.begins_with
         )
     } else {
@@ -370,7 +396,9 @@ mod tests {
     use vde_greet::Desktop;
     use vde_password::{People, Person};
 
-    use super::{Asked, BLANK, activating, blanked, changes_the_password_of};
+    use super::{
+        Asked, BLANK, activating, blanked, changes_the_password_of, front_console, unit_of,
+    };
     use crate::desktops::Found;
 
     fn person(shell: &str) -> Person {
@@ -398,7 +426,7 @@ mod tests {
 
     #[test]
     fn a_session_is_begun_as_its_person_after_their_login_shell_was_read() {
-        let asked = Asked::session(&person("/usr/bin/fish"), &plasma(false), true);
+        let asked = Asked::session(&person("/usr/bin/fish"), &plasma(false), true, 7);
         let arguments = asked.arguments();
 
         for argument in [
@@ -423,7 +451,7 @@ mod tests {
         let told = "--setenv=VDE_PASSWORD_CHECKED_OF=ada";
 
         for is_checked in [true, false] {
-            let asked = Asked::session(&person("/bin/sh"), &plasma(false), is_checked);
+            let asked = Asked::session(&person("/bin/sh"), &plasma(false), is_checked, 7);
 
             assert_eq!(has(&asked, told), is_checked);
         }
@@ -432,7 +460,7 @@ mod tests {
     #[test]
     fn a_shell_that_holds_a_person_back_is_begun_and_no_other_in_its_place() {
         for shell in ["/usr/bin/rbash", "/usr/bin/lshell"] {
-            let asked = Asked::session(&person(shell), &plasma(false), true);
+            let asked = Asked::session(&person(shell), &plasma(false), true, 7);
 
             assert_eq!(
                 asked.command[6..],
@@ -443,7 +471,7 @@ mod tests {
 
     #[test]
     fn a_session_finds_the_programs_of_the_system_whatever_the_settings_of_the_machine_say() {
-        let asked = Asked::session(&person("/bin/sh"), &plasma(false), true);
+        let asked = Asked::session(&person("/bin/sh"), &plasma(false), true, 7);
         let told = |path: &str| {
             let told = Command::new(&asked.command[0])
                 .args(&asked.command[1..3])
@@ -474,7 +502,7 @@ mod tests {
             begins_with: "grep -e ^CapInh -e ^CapAmb /proc/self/status".to_owned(),
             ..plasma(false)
         };
-        let asked = Asked::session(&person("/bin/sh"), &tells_its_powers, true);
+        let asked = Asked::session(&person("/bin/sh"), &tells_its_powers, true, 7);
 
         let told = Command::new(&asked.command[0])
             .args(&asked.command[1..])
@@ -523,11 +551,11 @@ mod tests {
         for (name, asked) in [
             (
                 "screen",
-                Asked::screen("vde-greeter", Path::new("/bin/true")),
+                Asked::screen("vde-greeter", Path::new("/bin/true"), 7),
             ),
             (
                 "session",
-                Asked::session(&person("/bin/true"), &plasma(false), true),
+                Asked::session(&person("/bin/true"), &plasma(false), true, 7),
             ),
         ] {
             let console = folder.join(name);
@@ -565,7 +593,7 @@ mod tests {
 
     #[test]
     fn a_desktop_of_x11_gets_its_server_on_the_same_console() {
-        let asked = Asked::session(&person("/bin/bash"), &plasma(true), true);
+        let asked = Asked::session(&person("/bin/bash"), &plasma(true), true, 7);
         let command = asked.command[9].to_string_lossy().into_owned();
 
         assert!(has(&asked, "--setenv=XDG_SESSION_TYPE=x11"));
@@ -574,11 +602,54 @@ mod tests {
 
     #[test]
     fn the_login_screen_is_a_session_of_its_own_account_that_logs_nobody_in() {
-        let asked = Asked::screen("vde-greeter", Path::new("/usr/lib/vde/vde-session"));
+        let asked = Asked::screen("vde-greeter", Path::new("/usr/lib/vde/vde-session"), 7);
 
         assert!(has(&asked, "--property=User=vde-greeter"));
         assert!(has(&asked, "--property=PAMName=vde-greeter"));
         assert!(has(&asked, "--setenv=XDG_SESSION_CLASS=greeter"));
         assert!(has(&asked, "--greeter"));
+    }
+
+    #[test]
+    fn each_session_has_a_console_and_a_unit_of_its_own() {
+        let first = Asked::session(&person("/bin/sh"), &plasma(false), true, 7);
+        let beside = Asked::session(&person("/bin/sh"), &plasma(true), true, 9);
+
+        for (asked, console, unit) in [
+            (&first, 7, "vde-login.service"),
+            (&beside, 9, "vde-login-9.service"),
+        ] {
+            assert_eq!(unit_of(console), unit);
+
+            for argument in [
+                format!("--unit={unit}"),
+                format!("--property=TTYPath=/dev/tty{console}"),
+                format!("--setenv=XDG_VTNR={console}"),
+            ] {
+                assert!(has(asked, &argument), "{argument}");
+            }
+        }
+
+        assert!(beside.command[9].to_string_lossy().contains(" -- vt9 "));
+    }
+
+    #[test]
+    fn the_console_in_front_is_read_as_the_kernel_tells_it() {
+        let told_at = env::temp_dir().join(format!("vde-front-{}", process::id()));
+
+        for (told, console) in [
+            ("tty7\n", Some(7)),
+            ("tty12\n", Some(12)),
+            ("ttyS0\n", None),
+            ("", None),
+        ] {
+            fs::write(&told_at, told).unwrap();
+
+            assert_eq!(front_console(&told_at), console, "{told:?}");
+        }
+
+        fs::remove_file(&told_at).unwrap();
+
+        assert_eq!(front_console(&told_at), None);
     }
 }
