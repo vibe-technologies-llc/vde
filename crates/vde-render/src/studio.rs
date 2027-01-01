@@ -1,5 +1,5 @@
 use vde_core::{DeviceNumber, DmaBuf, Rect, Size};
-use vde_vk::{Depth, Device, Instance};
+use vde_vk::{Depth, Device, Instance, Together};
 
 use crate::{
     error::{Error, Result},
@@ -29,6 +29,10 @@ impl Studio {
 
         modifiers.retain(|modifier| taken.contains(modifier));
         Ok(self.device.lent(size, Depth::Eight, &modifiers)?)
+    }
+
+    pub fn together(&self, size: Size) -> Result<Together> {
+        Ok(Together::new(&self.device, size)?)
     }
 
     pub fn filmer(&self, of: Size, part: Rect, at_most_a_second: u32) -> Result<Filmer> {

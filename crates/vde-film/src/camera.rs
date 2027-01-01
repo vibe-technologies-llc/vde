@@ -11,9 +11,9 @@ use rustix::{
     io::Errno,
     process::nice,
 };
-use vde_core::{DeviceNumber, Rect, Size};
+use vde_core::{DeviceNumber, Point, Rect, Size};
 use vde_filming::{Hears, Microphones, Sound, Writer};
-use vde_render::{Filmer, Sheet, Studio};
+use vde_render::{Filmer, Sheet, Studio, Together};
 use vde_status::Ear;
 use vde_wayland::{Cast, CastNews, Depth, FilmFrame, Pace, Sheet as Lent, ToCast};
 
@@ -27,16 +27,43 @@ const BEGAN: &[u8] = b"it films\n";
 const SHEETS: usize = 3;
 const STILL_FOR: Duration = Duration::from_secs(1);
 
-pub struct Camera {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Piece {
+    pub screen: String,
+    pub from: Rect,
+    pub to: Rect,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Wanted {
+    One(ToCast, Option<Rect>),
+    Across { size: Size, pieces: Vec<Piece> },
+}
+
+struct Lens {
     cast: Cast,
+    what: ToCast,
+    piece: Option<Piece>,
+    sheets: Vec<(Lent, Sheet)>,
+    under_way: Option<usize>,
+    is_seen: bool,
+}
+
+#[derive(Clone, Copy)]
+struct Fresh {
+    since: Instant,
+    shown: Instant,
+}
+
+pub struct Camera {
+    lenses: Vec<Lens>,
     studio: Studio,
     door: Door,
     part: Option<Rect>,
-    what: ToCast,
-    frame: Option<FilmFrame>,
+    together: Option<Together>,
+    fresh: Option<Fresh>,
+    frames: Vec<FilmFrame>,
     filmer: Filmer,
-    sheets: Vec<(Lent, Sheet)>,
-    under_way: Option<usize>,
     last: Option<usize>,
     pace: Pace,
     pictures_a_second: u32,
@@ -48,33 +75,129 @@ pub struct Camera {
     sound: Option<Sound>,
 }
 
+impl Lens {
+    fn of(what: ToCast, piece: Option<Piece>, has_the_pointer: bool) -> Result<Self> {
+        let cast = Cast::of(&what, has_the_pointer)?.ok_or(Error::NotThere)?;
+
+        Ok(Self {
+            cast,
+            what,
+            piece,
+            sheets: Vec::new(),
+            under_way: None,
+            is_seen: false,
+        })
+    }
+
+    fn size(&self) -> Result<Size> {
+        self.cast.size().ok_or(Error::NotThere)
+    }
+
+    fn lay_the_sheets(
+        &mut self,
+        studio: &Studio,
+        filmer: &Filmer,
+        together: Option<&Together>,
+    ) -> Result<()> {
+        let size = self.size()?;
+        let count = if together.is_some() { 1 } else { SHEETS };
+
+        self.sheets.clear();
+
+        for _ in 0..count {
+            let memory = studio.lend(size, self.cast.modifiers(Depth::Eight))?;
+            let lent = self.cast.sheet_of_the_gpu(&memory).ok_or(Error::NoSheet)?;
+            let seen = match together {
+                Some(together) => together.piece(&memory).map_err(vde_render::Error::from)?,
+                None => filmer.sheet(&memory)?,
+            };
+
+            self.sheets.push((lent, seen));
+        }
+
+        Ok(())
+    }
+
+    fn lays_into(&self, together: &mut Together, at: usize) -> Result<()> {
+        let Some(piece) = &self.piece else {
+            return Ok(());
+        };
+
+        if let Some(from) = piece.from.shared_with(&whole(self.size()?)) {
+            together
+                .lay(&self.sheets[at].1, from, piece.to)
+                .map_err(vde_render::Error::from)?;
+        }
+
+        Ok(())
+    }
+
+    fn framed(&self, part: Option<Rect>, film: Size) -> Option<vde_wayland::Result<FilmFrame>> {
+        let size = self.cast.size()?;
+
+        match (&self.what, &self.piece, part) {
+            (ToCast::Screen(screen), Some(piece), _) => {
+                (piece.from != whole(size)).then(|| FilmFrame::around(screen, around(piece, film)))
+            }
+
+            (ToCast::Screen(screen), None, Some(part)) => {
+                (part != whole(size)).then(|| FilmFrame::around(screen, part))
+            }
+
+            (ToCast::Window(window), ..) => Some(FilmFrame::around_a_window(window)),
+            (ToCast::Screen(_), None, None) => None,
+        }
+    }
+}
+
 impl Camera {
-    pub fn before(what: &ToCast, part: Option<Rect>, has_the_pointer: bool) -> Result<Self> {
+    pub fn before(wanted: &Wanted, has_the_pointer: bool) -> Result<Self> {
         const BEHIND_THE_OTHERS: i32 = 10;
 
         let door = Door::open()?;
-        let cast = Cast::of(what, has_the_pointer)?.ok_or(Error::NotThere)?;
-        let studio = Studio::open(cast.device().map(DeviceNumber::of))?;
-        let size = cast.size().ok_or(Error::NotThere)?;
+        let mut lenses = match wanted {
+            Wanted::One(what, _) => vec![Lens::of(what.clone(), None, has_the_pointer)?],
 
-        let filmer = studio.filmer(size, part.unwrap_or(whole(size)), AT_MOST_A_SECOND)?;
+            Wanted::Across { pieces, .. } => pieces
+                .iter()
+                .map(|piece| {
+                    let what = ToCast::Screen(piece.screen.clone());
+
+                    Lens::of(what, Some(piece.clone()), has_the_pointer)
+                })
+                .collect::<Result<_>>()?,
+        };
+
+        let first = lenses.first().ok_or(Error::NotThere)?;
+        let studio = Studio::open(first.cast.device().map(DeviceNumber::of))?;
+
+        let (together, part, seen) = match wanted {
+            Wanted::One(_, part) => (None, *part, first.size()?),
+            Wanted::Across { size, .. } => (Some(studio.together(*size)?), None, *size),
+        };
+
+        let filmer = studio.filmer(seen, part.unwrap_or(whole(seen)), AT_MOST_A_SECOND)?;
 
         if filmer.is_by_the_processor() {
             let _ = nice(BEHIND_THE_OTHERS)
                 .inspect_err(|error| eprintln!("vde-film: this stays ahead: {error}"));
         }
 
+        for lens in &mut lenses {
+            lens.lay_the_sheets(&studio, &filmer, together.as_ref())?;
+        }
+
         let pace = Pace::of(Some(filmer.pictures_a_second()));
-        let mut camera = Self {
-            cast,
+
+        Ok(Self {
+            lenses,
             studio,
             door,
             part,
-            what: what.clone(),
-            frame: None,
+            together,
+            fresh: None,
+            frames: Vec::new(),
             filmer,
-            sheets: Vec::new(),
-            under_way: None,
             last: None,
             pace,
             pictures_a_second: AT_MOST_A_SECOND,
@@ -84,10 +207,7 @@ impl Camera {
             pictures: 0,
             microphones: None,
             sound: None,
-        };
-
-        camera.lay_the_sheets(size)?;
-        Ok(camera)
+        })
     }
 
     pub fn films(mut self, path: &Path, ears: Vec<Ear>) -> Result<()> {
@@ -103,7 +223,7 @@ impl Camera {
 
         let went = self.runs(&writer);
 
-        self.frame = None;
+        self.frames.clear();
 
         let now = Instant::now();
         let lasted = self.time_of(now);
@@ -127,48 +247,70 @@ impl Camera {
         loop {
             let mut taken = None;
 
-            for news in self.cast.look()? {
-                match news {
-                    CastNews::Taken { shown } => {
-                        taken = self.under_way.take().map(|at| (at, shown));
-                    }
+            for lens in 0..self.lenses.len() {
+                for news in self.lenses[lens].cast.look()? {
+                    match news {
+                        CastNews::Taken { shown } => {
+                            let at = self.lenses[lens].under_way.take();
 
-                    CastNews::Failed => self.under_way = None,
-                    CastNews::Lit(_) => {}
-                    CastNews::Over => return Ok(()),
+                            taken = at.map(|at| (lens, at, shown)).or(taken);
 
-                    CastNews::Sized(size) => {
-                        self.last = None;
-                        self.under_way = None;
-                        taken = None;
-                        self.filmer
-                            .looks_at(size, self.part.unwrap_or(whole(size)))?;
-                        self.lay_the_sheets(size)?;
+                            if let (Some(at), Some(together)) = (at, &mut self.together) {
+                                self.lenses[lens].lays_into(together, at)?;
+                                self.lenses[lens].is_seen = true;
+                                self.freshen(shown, writer);
+                            }
+                        }
+
+                        CastNews::Failed => self.lenses[lens].under_way = None,
+                        CastNews::Lit(_) => {}
+                        CastNews::Over => return Ok(()),
+
+                        CastNews::Sized(size) => {
+                            self.last = None;
+                            self.lenses[lens].under_way = None;
+                            taken = None;
+
+                            if self.together.is_none() {
+                                self.filmer
+                                    .looks_at(size, self.part.unwrap_or(whole(size)))?;
+                            }
+
+                            self.lenses[lens].lay_the_sheets(
+                                &self.studio,
+                                &self.filmer,
+                                self.together.as_ref(),
+                            )?;
+                        }
                     }
                 }
             }
 
-            if let Some((at, shown)) = taken {
+            let taken = taken.filter(|_| self.together.is_none());
+
+            if let Some((_, at, shown)) = taken {
                 self.last = Some(at);
                 self.pace.saw_one(shown);
-
-                let begun = *self.begun_at.get_or_insert(shown);
-
-                if let Some(microphones) = self.microphones.take() {
-                    self.sound = Some(microphones.begin(begun, writer.says()));
-                }
+                self.begin_to_hear(shown, writer);
             }
 
             self.take_the_next()?;
 
-            let still = || {
-                let at = self.last.filter(|_| self.is_still())?;
+            if self.together.is_some() {
+                if let Some(shown) = self.is_to_be_filmed() {
+                    self.fresh = None;
+                    self.film(None, shown, writer)?;
+                }
+            } else {
+                let still = || {
+                    let at = self.last.filter(|_| self.is_still())?;
 
-                Some((at, Instant::now()))
-            };
+                    Some((at, Instant::now()))
+                };
 
-            if let Some((at, shown)) = taken.or_else(still) {
-                self.film(at, shown, writer)?;
+                if let Some((at, shown)) = taken.map(|(_, at, shown)| (at, shown)).or_else(still) {
+                    self.film(Some(at), shown, writer)?;
+                }
             }
 
             if self.is_ended()? {
@@ -177,36 +319,82 @@ impl Camera {
         }
     }
 
-    fn lay_the_sheets(&mut self, size: Size) -> Result<()> {
-        self.sheets.clear();
+    fn begin_to_hear(&mut self, shown: Instant, writer: &Writer) {
+        let begun = *self.begun_at.get_or_insert(shown);
 
-        for _ in 0..SHEETS {
-            let memory = self.studio.lend(size, self.cast.modifiers(Depth::Eight))?;
-            let lent = self.cast.sheet_of_the_gpu(&memory).ok_or(Error::NoSheet)?;
-            let seen = self.filmer.sheet(&memory)?;
+        if let Some(microphones) = self.microphones.take() {
+            self.sound = Some(microphones.begin(begun, writer.says()));
+        }
+    }
 
-            self.sheets.push((lent, seen));
+    fn freshen(&mut self, shown: Instant, writer: &Writer) {
+        match &mut self.fresh {
+            Some(fresh) => fresh.shown = fresh.shown.max(shown),
+
+            None => {
+                self.fresh = Some(Fresh {
+                    since: Instant::now(),
+                    shown,
+                });
+                self.pace.saw_one(shown);
+            }
         }
 
-        Ok(())
+        if self.lenses.iter().all(|lens| lens.is_seen) {
+            self.begin_to_hear(shown, writer);
+        }
+    }
+
+    fn is_filmed_in(&self) -> Option<Duration> {
+        if self.together.is_none() || !self.lenses.iter().all(|lens| lens.is_seen) {
+            return None;
+        }
+
+        let step = Duration::from_secs(1) / self.pictures_a_second;
+        let since_the_last = self.filmed_at.map_or(step, |at| at.elapsed());
+
+        let Some(fresh) = self.fresh else {
+            return Some(STILL_FOR.saturating_sub(since_the_last));
+        };
+        let for_the_others = if self.lenses.iter().all(|lens| lens.under_way.is_none()) {
+            Duration::ZERO
+        } else {
+            (step / 2).saturating_sub(fresh.since.elapsed())
+        };
+
+        Some(for_the_others.max((step * 3 / 4).saturating_sub(since_the_last)))
+    }
+
+    fn is_to_be_filmed(&self) -> Option<Instant> {
+        self.is_filmed_in()
+            .filter(Duration::is_zero)
+            .map(|_| self.fresh.map_or_else(Instant::now, |fresh| fresh.shown))
     }
 
     fn take_the_next(&mut self) -> Result<()> {
-        if self.under_way.is_some() || self.cast.is_taking() || !self.is_due_in().is_zero() {
+        if !self.is_due_in().is_zero() {
             return Ok(());
         }
 
-        let free = (0..self.sheets.len()).find(|at| Some(*at) != self.last);
+        let last = self.last.filter(|_| self.together.is_none());
 
-        if let Some(at) = free {
-            self.cast.take(&self.sheets[at].0)?;
-            self.under_way = Some(at);
+        for lens in &mut self.lenses {
+            if lens.under_way.is_some() || lens.cast.is_taking() {
+                continue;
+            }
+
+            let free = (0..lens.sheets.len()).find(|at| Some(*at) != last);
+
+            if let Some(at) = free {
+                lens.cast.take(&lens.sheets[at].0)?;
+                lens.under_way = Some(at);
+            }
         }
 
         Ok(())
     }
 
-    fn film(&mut self, at: usize, shown: Instant, writer: &Writer) -> Result<()> {
+    fn film(&mut self, at: Option<usize>, shown: Instant, writer: &Writer) -> Result<()> {
         const AT_LEAST_APART: Duration = Duration::from_millis(1);
 
         let when = if self.pictures == 0 {
@@ -214,7 +402,12 @@ impl Camera {
         } else {
             self.time_of(shown).max(self.reached + AT_LEAST_APART)
         };
-        let coded = self.filmer.film(&self.sheets[at].1, false)?;
+        let sheet = match (&self.together, at) {
+            (Some(together), _) => together.made(),
+            (None, Some(at)) => &self.lenses[0].sheets[at].1,
+            (None, None) => return Ok(()),
+        };
+        let coded = self.filmer.film(sheet, false)?;
 
         writer.picture(coded.to_vec(), when, vde_filming::is_key(coded))?;
         self.filmed_at = Some(Instant::now());
@@ -243,19 +436,23 @@ impl Camera {
     }
 
     fn frame_what_is_filmed(&mut self) {
-        let part = self
-            .part
-            .filter(|part| self.cast.size().is_some_and(|size| *part != whole(size)));
+        let film = self
+            .together
+            .as_ref()
+            .map_or_else(|| self.filmer.size(), Together::size);
 
-        let framed = match (&self.what, part) {
-            (ToCast::Screen(screen), Some(part)) => FilmFrame::around(screen, part),
-            (ToCast::Window(window), _) => FilmFrame::around_a_window(window),
-            (ToCast::Screen(_), None) => return,
-        };
-
-        self.frame = framed
-            .inspect_err(|error| eprintln!("vde-film: what is filmed is not framed: {error}"))
-            .ok();
+        self.frames = self
+            .lenses
+            .iter()
+            .filter_map(|lens| lens.framed(self.part, film))
+            .filter_map(|framed| {
+                framed
+                    .inspect_err(|error| {
+                        eprintln!("vde-film: what is filmed is not framed: {error}");
+                    })
+                    .ok()
+            })
+            .collect();
     }
 
     fn time_of(&self, now: Instant) -> Duration {
@@ -272,18 +469,38 @@ impl Camera {
     }
 
     fn is_ended(&self) -> Result<bool> {
-        let until = if self.under_way.is_some() {
-            self.filmed_at
-                .map_or(STILL_FOR, |at| STILL_FOR.saturating_sub(at.elapsed()))
-        } else {
-            self.is_due_in()
-        };
+        let is_under_way = |lens: &Lens| lens.under_way.is_some();
+        let still = self
+            .filmed_at
+            .map_or(STILL_FOR, |at| STILL_FOR.saturating_sub(at.elapsed()));
+
+        let until = [
+            self.lenses
+                .iter()
+                .any(|lens| !is_under_way(lens))
+                .then(|| self.is_due_in()),
+            self.lenses
+                .iter()
+                .any(is_under_way)
+                .then_some(still)
+                .filter(|_| self.together.is_none()),
+            self.is_filmed_in(),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
+        .unwrap_or(STILL_FOR);
         let until = Timespec {
             tv_sec: until.as_secs().cast_signed(),
             tv_nsec: until.subsec_nanos().into(),
         };
-        let fds: [BorrowedFd<'_>; 2] = [self.door.as_fd(), self.cast.waits_on()];
-        let mut polled = fds.map(|fd| PollFd::from_borrowed_fd(fd, PollFlags::IN));
+        let fds: Vec<BorrowedFd<'_>> = std::iter::once(self.door.as_fd())
+            .chain(self.lenses.iter().map(|lens| lens.cast.waits_on()))
+            .collect();
+        let mut polled: Vec<_> = fds
+            .iter()
+            .map(|fd| PollFd::from_borrowed_fd(*fd, PollFlags::IN))
+            .collect();
 
         match poll(&mut polled, Some(&until)) {
             Ok(_) | Err(Errno::INTR) => Ok(!polled[0].revents().is_empty()),
@@ -292,6 +509,25 @@ impl Camera {
                 source: errno.into(),
             }),
         }
+    }
+}
+
+fn around(piece: &Piece, film: Size) -> Rect {
+    let along = |length: i32, from: i32, to: i32| {
+        (f64::from(length) * f64::from(from) / f64::from(to.max(1))).round() as i32
+    };
+    let across = |length| along(length, piece.from.size.width, piece.to.size.width);
+    let down = |length| along(length, piece.from.size.height, piece.to.size.height);
+
+    Rect {
+        origin: Point {
+            x: piece.from.origin.x - across(piece.to.origin.x),
+            y: piece.from.origin.y - down(piece.to.origin.y),
+        },
+        size: Size {
+            width: across(film.width),
+            height: down(film.height),
+        },
     }
 }
 
@@ -305,4 +541,31 @@ fn listening(ear: Ear) -> Hears {
 
 const fn whole(size: Size) -> Rect {
     Rect::new(0, 0, size.width, size.height)
+}
+
+#[cfg(test)]
+mod tests {
+    use vde_core::{Rect, Size};
+
+    use super::{Piece, around};
+
+    #[test]
+    fn the_frame_on_a_screen_is_that_of_the_whole_film_also_where_it_goes_past_the_screen() {
+        let film = Size {
+            width: 450,
+            height: 200,
+        };
+        let piece = Piece {
+            screen: "DP-2".to_owned(),
+            from: Rect::new(0, 0, 200, 140),
+            to: Rect::new(250, 60, 200, 140),
+        };
+        let sparser = Piece {
+            from: Rect::new(0, 0, 100, 70),
+            ..piece.clone()
+        };
+
+        assert_eq!(around(&piece, film), Rect::new(-250, -60, 450, 200));
+        assert_eq!(around(&sparser, film), Rect::new(-125, -30, 225, 100));
+    }
 }

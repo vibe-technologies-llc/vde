@@ -13,7 +13,9 @@ mod sketched;
 mod studio;
 
 pub use vde_text::{Family, Fonts, Voice, Writing};
-pub use vde_vk::{Content, Depth, Glass, Half, Onto, Pages, Paper, Parted, Parting, Place, Sheet};
+pub use vde_vk::{
+    Content, Depth, Glass, Half, Onto, Pages, Paper, Parted, Parting, Place, Sheet, Together,
+};
 
 pub use crate::{
     canvas::Canvas,

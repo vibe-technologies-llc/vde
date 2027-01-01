@@ -6,6 +6,7 @@ mod parting;
 mod pass;
 #[cfg(any(test, feature = "stand-ins"))]
 mod stand_in;
+mod together;
 mod written;
 
 use std::rc::Rc;
@@ -13,7 +14,7 @@ use std::rc::Rc;
 use ash::{prelude::VkResult, vk};
 use vde_core::{DmaBuf, Rect, Size};
 
-pub use crate::filming::{fetcher::Fetcher, parted::Parted, parting::Parting};
+pub use crate::filming::{fetcher::Fetcher, parted::Parted, parting::Parting, together::Together};
 use crate::{
     Depth,
     device::{Device, Opened, extent_of},

@@ -1,12 +1,14 @@
 use std::{
-    env, fs,
+    env,
+    ffi::OsString,
+    fs,
     io::Read,
     os::unix::net::UnixStream,
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
 
-use vde_core::{Rect, address_of, door_of_the_film};
+use vde_core::{Rect, Size, address_of, door_of_the_film};
 use vde_toolkit::config::Films;
 use vde_words::common;
 use zbus::block_on;
@@ -14,6 +16,7 @@ use zbus::block_on;
 use crate::{
     error::{Error, Result},
     kept::{self, Note, OPENS, SHOWS},
+    screens::{Piece, Screens},
     words,
 };
 
@@ -22,7 +25,66 @@ const SEEN: &str = "--seen";
 #[derive(Debug)]
 pub enum Filmed {
     Part(String, Rect),
+    Across(Size, Vec<(String, Piece)>),
     Window(String),
+}
+
+impl Filmed {
+    pub fn part_of(screens: &Screens, area: Rect) -> Result<Self> {
+        let size = screens.size_of(area);
+        let mut pieces: Vec<_> = screens
+            .pieces(area)
+            .into_iter()
+            .map(|piece| (screens.get(piece.screen).name.clone(), piece))
+            .collect();
+
+        let is_of_one_screen = matches!(
+            &pieces[..],
+            [(_, piece)] if piece.to == Rect::new(0, 0, size.width, size.height)
+        );
+
+        match pieces.pop() {
+            Some((name, piece)) if is_of_one_screen => Ok(Self::Part(name, piece.from)),
+
+            Some(last) => {
+                pieces.push(last);
+                Ok(Self::Across(size, pieces))
+            }
+
+            None => Err(Error::NothingChosen),
+        }
+    }
+
+    fn arguments(&self, path: &Path) -> Vec<OsString> {
+        let numbers = |Rect { origin, size }: Rect| {
+            [origin.x, origin.y, size.width, size.height].map(|number| number.to_string().into())
+        };
+        let path = path.as_os_str().to_owned();
+
+        match self {
+            Self::Window(window) => vec!["window".into(), window.into(), path],
+
+            Self::Part(screen, part) => ["screen".into(), screen.into(), path, "--part".into()]
+                .into_iter()
+                .chain(numbers(*part))
+                .collect(),
+
+            Self::Across(size, pieces) => {
+                let sized = format!("{}x{}", size.width, size.height);
+                let pieces = pieces.iter().flat_map(|(screen, piece)| {
+                    ["--piece".into(), screen.into()]
+                        .into_iter()
+                        .chain(numbers(piece.from))
+                        .chain(numbers(piece.to))
+                });
+
+                ["screens".into(), sized.into(), path]
+                    .into_iter()
+                    .chain(pieces)
+                    .collect()
+            }
+        }
+    }
 }
 
 pub fn ends() -> bool {
@@ -44,18 +106,7 @@ pub fn begins(what: &Filmed, films: &Films, seen: Option<&Path>) -> Result<()> {
     let this = env::current_exe().map_err(not_kept)?;
     let mut camera = Command::new(this.with_file_name("vde-film"));
 
-    match what {
-        Filmed::Window(window) => {
-            camera.arg("window").arg(window).arg(&path);
-        }
-
-        Filmed::Part(screen, Rect { origin, size }) => {
-            camera.arg("screen").arg(screen).arg(&path).arg("--part");
-            camera.args(
-                [origin.x, origin.y, size.width, size.height].map(|number| number.to_string()),
-            );
-        }
-    }
+    camera.args(what.arguments(&path));
 
     for (is_wanted, said) in [
         (films.shows_the_pointer, "--pointer"),
@@ -97,7 +148,7 @@ pub fn begins(what: &Filmed, films: &Films, seen: Option<&Path>) -> Result<()> {
     Err(Error::NotFilmed)
 }
 
-pub fn offered(mut said: impl Iterator<Item = std::ffi::OsString>) -> Result<()> {
+pub fn offered(mut said: impl Iterator<Item = OsString>) -> Result<()> {
     let first = said.next().ok_or(Error::NothingChosen)?;
     let (seen, path) = if first == SEEN {
         (said.next().map(PathBuf::from), said.next())
@@ -139,5 +190,41 @@ pub fn offered(mut said: impl Iterator<Item = std::ffi::OsString>) -> Result<()>
 fn tell(note: &Note<'_>) {
     if let Err(error) = block_on(kept::told(note)) {
         eprintln!("vde-shot: nobody was told that nothing is filmed: {error}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{ffi::OsString, path::Path};
+
+    use vde_core::Rect;
+
+    use super::Filmed;
+    use crate::screens::tests::two_like_the_desk;
+
+    fn said(area: Rect) -> String {
+        Filmed::part_of(&two_like_the_desk(), area)
+            .unwrap()
+            .arguments(Path::new("/a.mp4"))
+            .join(&OsString::from(" "))
+            .into_string()
+            .unwrap()
+    }
+
+    #[test]
+    fn a_film_of_one_screen_is_of_its_part_and_one_across_screens_is_put_together_from_pieces() {
+        assert_eq!(
+            said(Rect::new(2660, 400, 300, 200)),
+            "screen DP-2 /a.mp4 --part 100 40 300 200"
+        );
+        assert_eq!(
+            said(Rect::new(2460, 300, 200, 100)),
+            "screens 200x100 /a.mp4 --piece DP-1 2460 300 100 100 0 0 100 100 \
+             --piece DP-2 0 0 100 40 100 60 100 40"
+        );
+        assert_eq!(
+            said(Rect::new(2660, 300, 300, 100)),
+            "screens 300x100 /a.mp4 --piece DP-2 100 0 300 40 0 60 300 40"
+        );
     }
 }

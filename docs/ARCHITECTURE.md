@@ -999,6 +999,14 @@ smaller: its texels are decoded by the curve of the film they go into, sRGB for 
 black and white rows by turns would come out with 21 parts in a hundred of the light of white and not half. A picture filmed at
 its own size is sampled as it stands.
 What the computer plays and what the microphone hears are laid over each other by the clock the pictures go by, and coded in Opus.
+**A part across screens is filmed from each of them.** `vde-film` takes pictures of every screen the part touches, as of one, and
+the card copies each one's share into one picture (`filming/together.rs`), scaled where that screen is sparser than the film,
+which is coded as any other. Where no screen is it is black. All screens are asked on one grid of due times, so the film goes
+as quick as the quickest of them up to 60, and a screen that did not change stays as it was last laid. A picture is written once
+every screen that was asked has answered, or half a step after the first did. It costs what filming each of the screens does but
+the coding of one: every screen draws its scene once more for each picture, and the copies take a third of a millisecond for
+2560 by 1440 beside 1920 by 1080. Each screen frames its own share.
+
 `vde-reel` writes the MP4 in parts of a second, so that a film cut off by a crash still plays; at the end one table of the whole
 is added and the head of the file overwritten, after which it is a plain MP4. The film ends when the sign on the panel is clicked, when the
 shortcut is struck again, which knocks at the socket `vde-film` opens, or when the screen is gone.

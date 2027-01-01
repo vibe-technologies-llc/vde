@@ -238,6 +238,23 @@ impl Image {
         )
     }
 
+    pub fn to_copy_from(opened: &Rc<Opened>, drawn: &DmaBuf) -> Result<Self> {
+        let known = known_as(drawn.format)?;
+
+        Self::imported(
+            opened,
+            &Import {
+                memory: &drawn.memory,
+                modifier: drawn.modifier,
+                planes: &drawn.planes,
+                extent: extent_of(drawn.size)?,
+                format: known.format,
+                alpha: alpha_of(known.has_alpha),
+            },
+            vk::ImageUsageFlags::TRANSFER_SRC,
+        )
+    }
+
     pub fn planes_of_a_program(
         opened: &Rc<Opened>,
         drawn: &DmaBuf,

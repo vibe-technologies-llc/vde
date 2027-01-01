@@ -277,7 +277,7 @@ fn done() -> Result<()> {
 
         let what = match take.window {
             Some(window) => Filmed::Window(window),
-            None => filmed_part(&screens, take.area)?,
+            None => Filmed::part_of(&screens, take.area)?,
         };
 
         return filmed::begins(&what, &films, seen.as_deref());
@@ -312,21 +312,6 @@ fn laid_out(shown: &[Shown]) -> Screens {
         .collect();
 
     Screens::laid_out(&seen)
-}
-
-fn filmed_part(screens: &Screens, area: Rect) -> Result<Filmed> {
-    let on_the_main_screen = screens
-        .main_of(area)
-        .and_then(|main| {
-            screens
-                .pieces(area)
-                .into_iter()
-                .find(|piece| piece.screen == main)
-        })
-        .ok_or(Error::NothingChosen)?;
-    let name = screens.get(on_the_main_screen.screen).name.clone();
-
-    Ok(Filmed::Part(name, on_the_main_screen.from))
 }
 
 fn seen_now() -> Vec<SeenWindow> {
