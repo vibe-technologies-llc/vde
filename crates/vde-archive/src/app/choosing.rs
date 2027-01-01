@@ -111,7 +111,9 @@ impl ArchiveApp {
                 && !chosen.paths.is_empty()
             {
                 if for_new_archive {
-                    post.send(Message::NewArchiveSourcesChosen(chosen.paths));
+                    let is_one_file = matches!(chosen.paths.as_slice(), [only] if only.is_file());
+
+                    post.send(Message::Compresses(chosen.paths, is_one_file));
                 } else {
                     post.send(Message::Add(tab, chosen.paths, folder));
                 }

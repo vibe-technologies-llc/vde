@@ -716,7 +716,7 @@ impl<A: App> Face<A> {
         self.is_stale = true;
         self.is_unseen = true;
 
-        let (window, one) = (extent.window(), self.measure.of(1.0));
+        let (window, one) = (extent.window(), self.measure.scale);
 
         if is_seen_anew {
             self.app.comes_into_sight(is_seen, &mut self.desk);

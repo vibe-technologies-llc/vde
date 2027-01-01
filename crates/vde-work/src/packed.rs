@@ -19,6 +19,7 @@ use crate::{
     work::How,
 };
 
+#[derive(Debug)]
 pub struct Made {
     pub paths: Vec<PathBuf>,
     pub left_out: Vec<PathBuf>,
@@ -85,7 +86,7 @@ pub fn packed(
     name: &OsStr,
     how: &How,
     owner: Option<Owner>,
-    going: &Going,
+    watching: &dyn Watching,
 ) -> Result<Made> {
     checked_name(name)?;
 
@@ -98,7 +99,7 @@ pub fn packed(
         skips: Some(&how.skips),
         largest_part: how.largest_part,
         owner,
-        watching: going,
+        watching,
     };
 
     let left_out = vde_packing::pack_with(paths, &part, &packing)
@@ -106,7 +107,7 @@ pub fn packed(
 
     let made = made_at(&part);
     let is_readable = if how.bins_the_originals {
-        proved(&made, how, going).map_err(|error| Error::packing(error, into))
+        proved(&made, how, watching).map_err(|error| Error::packing(error, into))
     } else {
         Ok(())
     };
@@ -129,7 +130,7 @@ fn names_of(left_out: Vec<LeftOut>) -> Vec<PathBuf> {
     left_out.into_iter().map(|left_out| left_out.name).collect()
 }
 
-fn proved(made: &[PathBuf], how: &How, going: &Going) -> vde_packing::Result<()> {
+fn proved(made: &[PathBuf], how: &How, watching: &dyn Watching) -> vde_packing::Result<()> {
     let Some(first) = made.first() else {
         return Ok(());
     };
@@ -151,7 +152,7 @@ fn proved(made: &[PathBuf], how: &How, going: &Going) -> vde_packing::Result<()>
                 most_entries: u64::MAX,
                 ..Limits::default()
             },
-            watching: going,
+            watching,
             ..Reading::default()
         },
     )

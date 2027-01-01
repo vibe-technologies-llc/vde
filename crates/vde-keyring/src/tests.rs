@@ -10,7 +10,11 @@ use std::{
 
 use vde_core::{Key, KeyEvent, Modifiers, Secret, Stroke};
 use vde_password::Checker;
-use vde_toolkit::{Offscreen, Wish, config::Settings, widgets::Measure};
+use vde_toolkit::{
+    Offscreen, Wish,
+    config::Settings,
+    widgets::{Icon, Measure},
+};
 use vde_vault::{
     By, Bytes, Change, Id, Item, Listed, Outcome, PASSING, Place, Read, Recipe, Reply, Request,
     Ring, RingChange, Rule, Stands, Trouble, USUAL, Vault,
@@ -782,7 +786,7 @@ fn a_locked_keyring_is_opened_with_the_password_and_says_when_it_is_wrong() {
 
     assert_eq!(window.app().unlocking, Unlocking::NotThePassword);
     assert_eq!(window.app().password, Secret::of("guess"));
-    assert!(window.drawn().contains("Wrong login password."));
+    assert!(window.drawn().contains("Wrong login password"));
 
     window.says(Message::PasswordTyped(Secret::of("right")));
 
@@ -817,7 +821,7 @@ fn after_a_password_change_the_former_one_is_asked_for_or_a_new_keyring_is_begun
     window.answers(Answer::WrongKey);
 
     assert_eq!(window.app().unlocking, Unlocking::NotTheFormer);
-    assert!(window.drawn().contains("Wrong old password."));
+    assert!(window.drawn().contains("Wrong old password"));
 
     window.says(Message::BeginsAnew);
 
@@ -893,7 +897,7 @@ fn a_locked_copy_needs_its_password_twice_before_a_place_is_chosen() {
     window.says(Message::SavesTheCopy);
 
     assert_eq!(window.errands(), []);
-    assert!(window.drawn().contains("The passwords do not match."));
+    assert!(window.drawn().contains("The passwords do not match"));
 
     window.says(Message::TypedTheSecond(Secret::of("one")));
     window.says(Message::SavesTheCopy);
@@ -991,7 +995,7 @@ fn a_file_that_cannot_be_read_is_told_of_at_once_and_a_copy_takes_its_place() {
         NotBroughtBack::NotTheLoginPassword,
     )));
 
-    assert!(window.drawn().contains("Wrong login password."));
+    assert!(window.drawn().contains("Wrong login password"));
 
     window.answers(Answer::BroughtBack(Ok(3)));
     window.answers(Answer::Listed(listed()));
@@ -1186,7 +1190,7 @@ fn a_wallet_is_opened_counted_and_brought_over_only_when_it_is_wished() {
 
     window.answers(Answer::WalletOpened(Err(NotBroughtOver::NotThePassword)));
 
-    assert!(window.drawn().contains("Wrong password."));
+    assert!(window.drawn().contains("Wrong password"));
 
     window.says(Message::ChoosesTheWallet(old.clone()));
     window.says(Message::TypedTheWalletPassword(Secret::default()));
@@ -1584,4 +1588,37 @@ fn a_saved_copy_is_written_for_the_person_alone_and_takes_the_place_of_what_was_
     assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
 
     fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn a_tick_in_the_menu_of_a_keyring_never_stands_for_something_still_to_be_done() {
+    let window = Window::with(listed());
+
+    let offers_a_tick = window
+        .app()
+        .ring_menu("work")
+        .iter()
+        .flatten()
+        .any(|entry| entry.icon == Icon::Check);
+
+    assert!(!offers_a_tick);
+}
+
+#[test]
+fn a_password_typed_into_a_dialog_is_shown_by_its_eye_and_hidden_again_in_the_next_dialog() {
+    let mut window = Window::with(listed());
+
+    window.says(Message::AsksToSaveACopy);
+    window.says(Message::TypedTheFirst(Secret::of("lantern")));
+
+    assert!(!window.app().shows_what_is_typed);
+
+    window.says(Message::ShowsWhatIsTyped);
+
+    assert!(window.app().shows_what_is_typed);
+
+    window.says(Message::ClosesTheDialog);
+    window.says(Message::AsksToSaveACopy);
+
+    assert!(!window.app().shows_what_is_typed);
 }

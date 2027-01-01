@@ -262,7 +262,10 @@ impl Asking {
         let is_ahead_of_the_reader =
             self.finger.is_some() && self.prefers_typing && !self.typed.is_empty();
 
-        !self.is_checking && (self.wants.is_some() || is_ahead_of_the_reader)
+        let may_be_empty = self.wants.as_ref().is_some_and(|(_, is_secret)| !is_secret);
+        let is_wanted = self.wants.is_some() && (may_be_empty || !self.typed.is_empty());
+
+        !self.is_checking && (is_wanted || is_ahead_of_the_reader)
     }
 
     fn answer(&mut self) {
@@ -293,7 +296,8 @@ impl Asking {
     }
 
     fn who(&self) -> Option<Element<Message>> {
-        const FACE: f32 = 30.0;
+        const FACE: f32 = 32.0;
+        const BESIDE_THE_FACE: f32 = 4.0;
         const LIT: f32 = 6.0;
 
         let person = self.people.get(self.person)?;
@@ -317,7 +321,16 @@ impl Asking {
 
         let row = Element::row(
             [
-                Element::emblem(Emblem::Letters(letters_of(&person.name)), FACE),
+                Element::Around(
+                    Room {
+                        after: BESIDE_THE_FACE,
+                        ..Room::default()
+                    },
+                    Box::new(Element::emblem(
+                        Emblem::Letters(letters_of(&person.name)),
+                        FACE,
+                    )),
+                ),
                 told,
             ]
             .into_iter()
@@ -387,11 +400,9 @@ impl Asking {
             entered: self.may_answer().then_some(Message::Answer),
         };
 
-        if is_secret {
-            parts::password(typing, (self.is_wrong, self.is_checking), Message::Reveal)
-        } else {
-            Element::Secret(typing)
-        }
+        let reveals = is_secret.then_some(Message::Reveal);
+
+        parts::password(typing, (self.is_wrong, self.is_checking), reveals)
     }
 
     fn told(&self) -> Option<Element<Message>> {
@@ -1036,5 +1047,24 @@ mod tests {
 
         assert!(asking.typed.is_empty());
         assert!(asking.is_over);
+    }
+
+    #[test]
+    fn nothing_is_answered_before_a_password_is_typed() {
+        let (mut asking, mut desk) = asking();
+
+        asking.update(
+            Message::Heard(Heard::Wants {
+                asked: "Password:".to_owned(),
+                is_secret: true,
+            }),
+            &mut desk,
+        );
+
+        assert!(!asking.may_answer());
+
+        asking.update(Message::Typed(Secret::of("secret")), &mut desk);
+
+        assert!(asking.may_answer());
     }
 }

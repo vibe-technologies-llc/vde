@@ -19,13 +19,13 @@ use vde_toolkit::Post;
 use vde_work::name_of;
 
 use super::{
-    ArchiveMeta, PreviewContent, Recent, ScanOutcome, SourceProbe,
+    ArchiveMeta, PreviewContent, Recent, ScanOutcome,
     apart::{self, Refusal, Told, What},
 };
 use crate::{
     app::Message,
     error::Failure,
-    tree::{Arranging, Kinded, is_hardly_packed, is_photo_previewable, is_text_previewable},
+    tree::{Arranging, Kinded, is_photo_previewable, is_text_previewable},
 };
 
 pub(super) const FIRST_BATCH: usize = 200;
@@ -190,41 +190,11 @@ pub fn arrange(id: u64, arranging: Arranging, stop: Arc<AtomicBool>, post: Post<
     });
 }
 
-pub fn probe_sources(sources: Vec<PathBuf>, post: Post<Message>) {
+pub fn look_at_sources(sources: Vec<PathBuf>, post: Post<Message>) {
     thread::spawn(move || {
-        let mut files = 0_u64;
-        let mut bytes = 0_u64;
-        let mut media = 0_u64;
-        let mut stack = sources;
+        let is_one_file = matches!(sources.as_slice(), [only] if only.is_file());
 
-        while let Some(path) = stack.pop() {
-            let Ok(meta) = fs::symlink_metadata(&path) else {
-                continue;
-            };
-
-            if meta.is_dir() {
-                if let Ok(entries) = fs::read_dir(&path) {
-                    for entry in entries.flatten() {
-                        stack.push(entry.path());
-                    }
-                }
-            } else if meta.is_file() {
-                files += 1;
-                bytes = bytes.saturating_add(meta.len());
-
-                if is_hardly_packed(&name_of(&path)) {
-                    media += 1;
-                }
-            }
-        }
-
-        let mostly_media = files > 0 && media * 2 >= files;
-
-        post.send(Message::SourcesProbed(SourceProbe {
-            files,
-            bytes,
-            mostly_media,
-        }));
+        post.send(Message::Compresses(sources, is_one_file));
     });
 }
 

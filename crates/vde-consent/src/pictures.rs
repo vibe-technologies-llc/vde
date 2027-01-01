@@ -318,7 +318,9 @@ fn tunnels() -> Vec<OfATunnel> {
 }
 
 fn sheet(pictures: &[Pixels]) -> Pixels {
-    let cell = (CELL.width as usize, CELL.height as usize);
+    let cell = pictures.first().map_or((0, 0), |first| {
+        (first.size.width as usize, first.size.height as usize)
+    });
     let rows = pictures.len().div_ceil(ACROSS);
     let wide = ACROSS * cell.0;
 

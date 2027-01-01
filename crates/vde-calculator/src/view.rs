@@ -50,7 +50,11 @@ pub fn window(app: &Calculator) -> View {
         Mode::Units => parts.push(units::page(app)),
     }
 
-    if app.has_keys() {
+    if app.has_a_tray_beside_the_keys() {
+        let keys = vec![keypad::keypad(app), upright(), tray_beside(app)];
+
+        parts.extend([Element::Edge, Element::Several(Way::Joined, keys)]);
+    } else if app.has_keys() {
         parts.extend([Element::Edge, keypad::keypad(app)]);
     }
 
@@ -64,22 +68,12 @@ pub fn window(app: &Calculator) -> View {
 fn sheet_and_tray(app: &Calculator) -> View {
     let lines = sheet::lines(app, "sheet");
 
-    if !app.choices.is_scientific || app.sought.is_some() {
+    if !app.choices.is_scientific || app.sought.is_some() || app.has_a_tray_beside_the_keys() {
         return lines;
     }
 
     if app.is_wide() {
-        let tray = Area {
-            ground: Ground::Ruled(Ruled::Rail),
-            wide: Wide::Fixed(TRAY_BESIDE),
-            around: (keypad::BESIDE_THE_KEYS, 8.0),
-            is_from_the_top: true,
-            ..Area::of("tray", science::beside(app))
-        };
-
-        let tray = Element::gliding("tray beside", tray.into());
-
-        Element::Several(Way::Joined, vec![lines, upright(), tray])
+        Element::Several(Way::Joined, vec![lines, upright(), tray_beside(app)])
     } else {
         Element::stacked(vec![
             lines,
@@ -95,6 +89,18 @@ fn sheet_and_tray(app: &Calculator) -> View {
             ),
         ])
     }
+}
+
+fn tray_beside(app: &Calculator) -> View {
+    let tray = Area {
+        ground: Ground::Ruled(Ruled::Rail),
+        wide: Wide::Fixed(TRAY_BESIDE),
+        around: (keypad::BESIDE_THE_KEYS, 8.0),
+        is_from_the_top: true,
+        ..Area::of("tray", science::beside(app))
+    };
+
+    Element::gliding("tray beside", tray.into())
 }
 
 fn sub_bar(app: &Calculator) -> View {

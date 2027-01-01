@@ -1,5 +1,6 @@
 use std::rc::Rc;
 
+use vde_core::{Chord, Key, Modifiers};
 use vde_toolkit::{
     Area, Dialog, Drawn, Element, Ground, Leaf, Tone, Way, Wide,
     widgets::{Entry, Icon},
@@ -636,7 +637,7 @@ fn row_menu(row: &DisplayRow, index: usize, can_bin: bool) -> Vec<Vec<Entry<Mess
             icon: Icon::FolderOpen,
             text: words::go_inside().to_owned(),
             about: String::new(),
-            chords: Vec::new(),
+            chords: vec![Chord::new(Modifiers::NONE, Key::Enter).to_string()],
             marked: None,
         });
     }
@@ -658,7 +659,7 @@ fn row_menu(row: &DisplayRow, index: usize, can_bin: bool) -> Vec<Vec<Entry<Mess
             icon: Icon::Trash,
             text: words::put_in_bin().to_owned(),
             about: String::new(),
-            chords: Vec::new(),
+            chords: vec![Chord::new(Modifiers::NONE, Key::Delete).to_string()],
             marked: None,
         }]);
     }

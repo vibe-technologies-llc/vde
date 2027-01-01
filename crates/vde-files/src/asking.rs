@@ -196,6 +196,11 @@ pub fn clashing(files: &Files) -> Option<Leaf<Message>> {
 
         several => (words::clashing_many(several.len() as u64), None),
     };
+    let about = match there.as_slice() {
+        [_] if clashing.is_of_a_folder() => words::clashing_about_a_folder(),
+        [_] => words::clashing_about_a_file(),
+        _ => words::clashing_about(),
+    };
     let place = there
         .first()
         .and_then(|path| path.parent())
@@ -205,10 +210,7 @@ pub fn clashing(files: &Files) -> Option<Leaf<Message>> {
     let head = Element::asked(
         emblem,
         asked,
-        place
-            .into_iter()
-            .chain([words::clashing_about().to_owned()])
-            .collect(),
+        place.into_iter().chain([about.to_owned()]).collect(),
     );
 
     let below = match (there.as_slice(), &clashing.compared) {

@@ -23,6 +23,7 @@ use crate::{
     filming::{Coders, Codes, Reached},
     kept::Kept,
     takes::{Folders, Sort, Take},
+    view,
     world::{Sees, Told, World},
 };
 
@@ -641,4 +642,20 @@ fn drag(window: &mut Offscreen<Camera>, from: (f64, f64), to: (f64, f64)) {
         at: 1,
     });
     window.points(moved(to));
+}
+
+#[test]
+fn a_dial_of_the_camera_is_told_in_percent_and_turned_to_the_same_place() {
+    let dial = Dial::Range {
+        least: -64,
+        most: 64,
+        step: 1,
+    };
+
+    for (value, share) in [(-64, 0.0), (0, 0.5), (64, 1.0)] {
+        let told = view::share_of(&dial, value).unwrap().value;
+
+        assert!((told - share).abs() < f64::EPSILON);
+        assert_eq!(view::turned_to(&dial, told), value);
+    }
 }

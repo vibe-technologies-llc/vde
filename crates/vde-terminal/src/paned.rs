@@ -97,7 +97,7 @@ fn marked(landing: Landing) -> Pen {
 }
 
 fn bar(terminals: &Terminals, place: &Place) -> Element<Message> {
-    const BESIDE: f32 = 10.0;
+    const BESIDE: f32 = 8.0;
     const ABOVE: f32 = 2.0;
 
     let id = place.id;

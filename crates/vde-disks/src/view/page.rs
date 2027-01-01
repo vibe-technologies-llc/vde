@@ -217,7 +217,7 @@ fn map(app: &Disks, disk: &Disk) -> View {
     };
     let gaps = BETWEEN * shown.len().saturating_sub(1) as f32;
 
-    let across = (app.width - sidebar - 2.0 * AROUND).min(app.grown(WIDEST));
+    let across = (app.width - sidebar - 2.0 * AROUND).min(WIDEST);
     let room = (across - gaps - 0.5).max(120.0);
     let widths = widths_of(&shown, room);
     let chosen = app.piece(disk).map(start_of);
@@ -319,28 +319,8 @@ fn below_the_map(disk: &Disk) -> View {
         ),
         None => words::no_table().to_owned(),
     };
-    let unused: u64 = shown_pieces(&disk.pieces)
-        .into_iter()
-        .filter_map(|piece| match piece {
-            Piece::Free(free) => Some(free.size),
-            Piece::Part(_) => None,
-        })
-        .sum();
-    let unused = if unused == 0 {
-        words::all_is_used().to_owned()
-    } else {
-        words::unused(sized(unused))
-    };
 
-    row_of_a_card(
-        "below-the-map",
-        22.0,
-        vec![
-            small(told, Tone::Faint),
-            Element::Spread,
-            small(unused, Tone::Faint),
-        ],
-    )
+    row_of_a_card("below-the-map", 22.0, vec![small(told, Tone::Faint)])
 }
 
 fn details(app: &Disks, disk: &Disk, part: &Part) -> View {
@@ -413,9 +393,9 @@ fn details(app: &Disks, disk: &Disk, part: &Part) -> View {
     let number = part
         .number
         .map(|number| small(words::part_number(number), Tone::Faint));
-    let head = row_of_a_card(
-        "details-head",
-        48.0,
+    let head = with_its_buttons(
+        app,
+        ("details-head", 48.0, 110.0),
         [
             Some(icon(
                 if part.is_encrypted {
@@ -432,8 +412,8 @@ fn details(app: &Disks, disk: &Disk, part: &Part) -> View {
         ]
         .into_iter()
         .flatten()
-        .chain(buttons)
         .collect(),
+        buttons,
     );
 
     let mut rows = vec![head];
@@ -670,6 +650,8 @@ fn told_row(key: &str, name: &str, end: Vec<View>) -> View {
 }
 
 fn summary(app: &Disks, disk: &Disk) -> View {
+    const SIDE_BY_SIDE_FROM: f32 = 380.0;
+
     let half = |key: &str, name: &str, link: &str, told: View, about: String| {
         Area {
             ground: Ground::Card,
@@ -740,7 +722,13 @@ fn summary(app: &Disks, disk: &Disk) -> View {
             ),
     );
 
-    Element::Several(Way::Across, health.into_iter().chain([speed]).collect())
+    let way = if app.room() / app.text_share >= SIDE_BY_SIDE_FROM {
+        Way::Across
+    } else {
+        Way::Down
+    };
+
+    Element::Several(way, health.into_iter().chain([speed]).collect())
 }
 
 fn images(app: &Disks, disk: &Disk) -> View {
@@ -764,17 +752,42 @@ fn images(app: &Disks, disk: &Disk) -> View {
 
     card(
         "images",
-        vec![row_of_a_card(
-            "images-row",
-            52.0,
+        vec![with_its_buttons(
+            app,
+            ("images-row", 52.0, 190.0),
             vec![
                 icon(Icon::Save, 18.0, Tone::Faint),
                 fill("images-told", told),
+            ],
+            vec![
                 button(Some(Icon::Fetch), words::save_an_image(), saves),
                 button(Some(Icon::Upload), words::write_an_image(), writes),
             ],
         )],
     )
+}
+
+fn with_its_buttons(
+    app: &Disks,
+    (key, least, for_the_words): (&str, f32, f32),
+    told: Vec<View>,
+    buttons: Vec<View>,
+) -> View {
+    const FOR_A_BUTTON: f32 = 85.0;
+
+    let needed = for_the_words + FOR_A_BUTTON * buttons.len() as f32;
+
+    if app.room() / app.text_share >= needed {
+        return row_of_a_card(key, least, told.into_iter().chain(buttons).collect());
+    }
+
+    let below = Element::row([Element::Spread].into_iter().chain(buttons).collect());
+
+    Area {
+        around: (14.0, 8.0),
+        ..Area::of(key, Element::column(vec![Element::row(told), below]))
+    }
+    .into()
 }
 
 pub fn shown_pieces(pieces: &[Piece]) -> Vec<&Piece> {

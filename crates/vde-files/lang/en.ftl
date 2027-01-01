@@ -218,6 +218,8 @@ renaming-taken =
 clashing-one = { $name } already exists
 clashing-many = { $count } of these items already exist
 clashing-and-more = and { $count } more
+clashing-about-a-file = If you replace it, the existing file goes to the trash.
+clashing-about-a-folder = The folders are merged unless you keep both. Replaced files go to the trash.
 clashing-about = Folders are merged unless you keep both. Replaced files go to the trash.
 clashing-leave =
     { $count ->
@@ -419,8 +421,8 @@ media-lang-vi = Vietnamese
 media-lang-zh = Chinese
 
 scope-here = This folder
-scope-below = Include subfolders
-scope-inside = Include file contents
+scope-below = Subfolders
+scope-inside = File contents
 column-folder = Folder
 menu-show-in-folder = Show in folder
 command-find-inside = Search file contents

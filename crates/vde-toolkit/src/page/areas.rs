@@ -310,6 +310,20 @@ pub(super) fn ends_with_a_button<M>(element: &Element<M>) -> bool {
     }
 }
 
+pub(super) fn begins_with_a_field_or_button<M>(element: &Element<M>) -> bool {
+    match element.bare() {
+        Element::Button(button) => !button.text.is_empty(),
+        Element::Typing(_) => true,
+        Element::Several(Way::Down, all) => all.iter().any(begins_with_a_field_or_button),
+
+        Element::Several(Way::Across | Way::Beside, all) => {
+            all.first().is_some_and(begins_with_a_field_or_button)
+        }
+
+        _ => false,
+    }
+}
+
 pub fn who_of_an_area(key: &str) -> u64 {
     named(("area", key))
 }
@@ -350,8 +364,26 @@ pub fn tall_of_an_area<M>(area: &Area<M>, width: f32, measure: &Measure) -> f32 
 mod tests {
     use vde_widgets::Measure;
 
-    use super::{beside_a_last_button, ends_with_a_button, tall_of_an_area};
+    use super::{
+        begins_with_a_field_or_button, beside_a_last_button, ends_with_a_button, tall_of_an_area,
+    };
     use crate::element::{Area, Element, Ground};
+
+    #[test]
+    fn a_foot_begins_with_what_can_be_pressed_or_typed_into_but_not_with_words() {
+        let answers = || vec![Element::Spread, Element::button("Open", 1)];
+        let sorts = || Element::button("All files", 0).raises("sorts");
+        let begun = |first| [vec![first], answers()].concat();
+
+        assert!(begins_with_a_field_or_button(&Element::row(begun(sorts()))));
+        assert!(begins_with_a_field_or_button(&Element::column(vec![
+            Element::text("2 items"),
+            Element::row(begun(sorts())),
+        ])));
+        assert!(!begins_with_a_field_or_button(&Element::row(begun(
+            Element::text("2 items")
+        ))));
+    }
 
     #[test]
     fn a_foot_ends_with_a_button_when_its_last_row_does_and_leaves_no_room_after_it() {

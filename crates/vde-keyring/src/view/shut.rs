@@ -225,6 +225,12 @@ pub fn will_not_open(trouble: Trouble) -> View {
     Element::column(vec![
         padded("heed-around", (0.0, 0.0), 0.0, strip.into()),
         Element::Spread,
+        Element::row(vec![
+            Element::Spread,
+            icon(Icon::Key, 32.0, Tone::Faint),
+            Element::Spread,
+        ]),
+        gap(4.0),
         centred(words::nothing_to_show(), Size::Plain, Tone::Plain, true),
         note(words::file_left_as_it_was()),
         Element::Spread,

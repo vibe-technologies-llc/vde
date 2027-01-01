@@ -238,7 +238,10 @@ pub(super) fn notify_behind(outcome: &WorkOutcome, archive: &Path) {
         WorkOutcome::Damaged => about_the_archive(words::damaged_title()),
         WorkOutcome::UnsafeNames => about_the_archive(words::unsafe_title()),
         WorkOutcome::NameTaken(name) => about_the_archive(&words::status_name_taken(name.clone())),
-        WorkOutcome::Failed(failure) => told(name_of(archive), failure.to_string()),
+        WorkOutcome::Failed(failure) => told(
+            name_of(archive),
+            vde_words::as_a_sentence(failure.to_string()),
+        ),
     };
 
     if let Err(error) = tidings.left(PROGRAM_ID, 0) {

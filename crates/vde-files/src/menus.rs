@@ -109,11 +109,14 @@ pub fn of_what_is_chosen(files: &Around) -> Menu {
         _ => None,
     };
     let first = files.listing.chosen.items().next().unwrap_or_default();
-    let mut opened = vec![entry(
-        Icon::Open,
-        common::open(),
-        Message::Picked(Pick::Open(first)),
-    )];
+    let mut opened = vec![
+        entry(
+            Icon::Open,
+            common::open(),
+            Message::Picked(Pick::Open(first)),
+        )
+        .on(keys::OPEN),
+    ];
 
     if let Some(folder) = &folder {
         opened.push(entry(
@@ -170,11 +173,14 @@ pub fn of_what_is_chosen(files: &Around) -> Menu {
                 words::menu_put_back(),
                 Deed::Start(Work::PutBack(paths)),
             )],
-            vec![does(
-                Icon::Trash,
-                words::menu_delete_for_good_more(),
-                Deed::Delete,
-            )],
+            vec![
+                does(
+                    Icon::Trash,
+                    words::menu_delete_for_good_more(),
+                    Deed::Delete,
+                )
+                .on(keys::DELETE),
+            ],
         ];
     }
 

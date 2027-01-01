@@ -13,19 +13,20 @@ use std::{
 };
 
 use jiff::{civil::date, tz::TimeZone};
+use vde_compress::Compress;
 use vde_core::Secret;
-use vde_packing::{Format, Kind, Level, Listed, Sort};
+use vde_packing::{Kind, Listed, Sort};
 use vde_programs::Mimes;
 use vde_toolkit::{Chosen, Desk};
 
 use crate::{
     app::{
-        Archive, ArchiveApp, Ended, FaultKind, Launch, LockedState, Message, NewArchiveState,
-        PreviewState, WorkingState,
+        Archive, ArchiveApp, Ended, FaultKind, Launch, LockedState, Message, PreviewState,
+        WorkingState,
     },
     tree::Kinded,
     words,
-    worker::{PreviewContent, Recent, SourceProbe, WorkProgress},
+    worker::{PreviewContent, Recent, WorkProgress},
 };
 
 pub struct Scratch(PathBuf);
@@ -446,21 +447,12 @@ pub fn nothing_open() -> ArchiveApp {
 pub fn new_archive() -> ArchiveApp {
     let mut app = with(Archive::default());
 
-    app.new_archive = Some(NewArchiveState {
-        sources: ["Garden plans", "Beds", "Notes.txt"]
+    app.compress = Some(Compress::of(
+        ["Garden plans", "Beds", "Notes.txt"]
             .map(|name| Path::new("/home/ines/Documents").join(name))
             .to_vec(),
-        name: "Garden plans".to_owned(),
-        format: Format::Zip,
-        level: Level::Normal,
-        save_in: PathBuf::from("/home/ines/Documents"),
-        password: Secret::default(),
-        show_password: false,
-        probe: SourceProbe {
-            files: 186,
-            bytes: 128_000_000,
-            mostly_media: true,
-        },
-    });
+        PathBuf::from("/home/ines/Documents"),
+        "Garden plans".to_owned(),
+    ));
     app
 }

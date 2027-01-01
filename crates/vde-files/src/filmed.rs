@@ -14,7 +14,7 @@ use std::{
 use vde_core::Pixels;
 use vde_picture::write_a_png;
 use vde_toolkit::{
-    Film, Offscreen, Pick, Wish,
+    Film, Offscreen, OwnAsked, Pick, Wish,
     config::{Arranged, Movement, Settings, SidePart, TitleBars},
     render::Renderer,
     theme::Appearance,
@@ -25,6 +25,7 @@ use vde_words::common;
 use vde_work::{Choosing, Orders, Sort, Wanted};
 
 use crate::{
+    beside::Siding,
     files::{Arranging, Files, Message},
     places::{Place, Places},
     seen::Step,
@@ -625,5 +626,81 @@ fn the_top_of_the_sidebar_is_drawn_under_every_title_bar() {
                 &settings,
             );
         }
+    }
+}
+
+#[test]
+#[ignore = "draws with a graphics card and is looked at by a person"]
+fn two_sides_nothing_found_the_settings_and_the_dialog_to_save_are_drawn() {
+    const SMALL: (u32, u32) = (520, 380);
+    const VAST: (u32, u32) = (1900, 1100);
+
+    fs::create_dir_all(INTO).unwrap();
+
+    let renderer = Renderer::open_to_draw().unwrap();
+    let home = Home::made("rest");
+    let asked = || Choosing {
+        title: "Save the letter".to_owned(),
+        folder: Some(home.at("Documents")),
+        wanted: Wanted::ANewFile {
+            name: "A letter to the harbour office.odt".to_owned(),
+        },
+        ..Choosing::default()
+    };
+
+    for (look, appearance, text) in [
+        ("dark", Appearance::Dark, 1.0),
+        ("light", Appearance::Light, 1.0),
+        ("large", Appearance::Dark, 1.5),
+    ] {
+        let mut settings = Settings {
+            appearance,
+            ..set(Arranged::List)
+        };
+
+        settings.text.size = text;
+
+        let measure = Offscreen::<Files>::measure_of(&renderer, &settings);
+        let draw = |name: &str, files: Files, (wide, tall): (u32, u32), says: Vec<Message>| {
+            let mut window = opened(files, &home, &settings, measure.clone());
+
+            window.is_sized(wide, tall);
+            takes(&mut window, says);
+            window.pictured(&renderer).unwrap();
+            awaits_the_icons(&mut window);
+            kept(
+                &format!("rest-{look}-{name}"),
+                &window.pictured(&renderer).unwrap(),
+            );
+        };
+        let folder = || Files::new(home.at("Documents"));
+
+        draw(
+            "two-sides",
+            folder(),
+            SIZE,
+            vec![Message::Side(Siding::Open(home.at("Pictures")))],
+        );
+        draw(
+            "nothing-found",
+            folder(),
+            SIZE,
+            vec![Message::Seek("nowhere".to_owned())],
+        );
+        draw(
+            "settings",
+            folder(),
+            SIZE,
+            vec![Message::Own(OwnAsked::Open)],
+        );
+        draw(
+            "settings-small",
+            folder(),
+            SMALL,
+            vec![Message::Own(OwnAsked::Open)],
+        );
+        draw("vast", folder(), VAST, Vec::new());
+        draw("small", folder(), SMALL, Vec::new());
+        draw("save", Files::choosing(asked()), SIZE, Vec::new());
     }
 }

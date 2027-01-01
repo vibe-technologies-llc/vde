@@ -305,7 +305,7 @@ impl Files {
                     words::choose_write_over_accept(),
                     Message::Choose(Choice::Over),
                 )
-                .or(common::not_now()),
+                .destroys(Icon::Warning),
             ),
 
             _ => self.answer(paths, desk),

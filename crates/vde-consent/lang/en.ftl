@@ -66,6 +66,7 @@ kept-by = Saved by { $owner }
 allow-once = Allow once
 always-allow = Always allow
 a-program = An app
+a-program-within-a-sentence = an app
 needs-the-keyring = { $program } wants to use the keyring
 keyring-opens-with-the-login = The keyring is locked. Enter your login password to unlock it.
 keyring-is-new = The keyring will be unlocked with your login password.

@@ -61,7 +61,7 @@ impl App for Asking {
 
 fn asking() -> Face<Asking> {
     face(Asking {
-        title: Some("Keep"),
+        title: Some("Cancel"),
         ..Asking::default()
     })
 }

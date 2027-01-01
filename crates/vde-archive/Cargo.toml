@@ -13,6 +13,7 @@ serde.workspace = true
 thiserror.workspace = true
 toml.workspace = true
 vde-apart.workspace = true
+vde-compress.workspace = true
 vde-core.workspace = true
 vde-dates.workspace = true
 vde-packing.workspace = true

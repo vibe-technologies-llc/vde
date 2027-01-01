@@ -1259,6 +1259,6 @@ fn asks_to_end(victim: Victim, desk: &mut Desk<Message>) {
             words::end(),
             Message::Ends(victim),
         )
-        .or(common::cancel()),
+        .destroys(Icon::Warning),
     );
 }

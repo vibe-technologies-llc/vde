@@ -1,7 +1,7 @@
 use vde_aloud::{Node, Role, State};
 use vde_widgets::{Icon, Ink, Measure, Rect, Size, mixed, named, options_in};
 
-use super::{ASIDE, Deed, Pen, RADIUS, Touch};
+use super::{ASIDE, CHOSEN_SHARE, Deed, Pen, RADIUS, Touch};
 use crate::{
     element::{Choice, DropDown, Element, FieldEnd, Keyword, SecretTyping, Typing},
     heard::Label,
@@ -14,7 +14,6 @@ pub const DROP_DOWN: f32 = 30.0;
 pub const KEYWORD: f32 = 24.0;
 
 const BETWEEN_TILES: f32 = 6.0;
-const CHOSEN_SHARE: f32 = 0.2;
 const SIGN_OF_A_FIELD: f32 = 16.0;
 const EYE: f32 = 26.0;
 const BESIDE_A_KEYWORD: f32 = 8.0;

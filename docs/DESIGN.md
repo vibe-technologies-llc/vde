@@ -66,7 +66,7 @@ States are mixed from these too:
   can be chosen from it is chosen instead. A button whose own list hangs below it only stays lit.
 - **Chosen or on:** the ground with 18 to 20 % of the accent, icon and text in `accent_ink`. A tile that is on has its icon on a filled dot.
 - **Has the keys:** a ring of 2 in `accent_ink`, 3 away from the thing. Only once the keyboard is used.
-- **Cannot be used now:** half way to the ground. Not shown at all if it can never be used on this computer.
+- **Cannot be used now:** half way to the ground, the main button as well: its ground and its words. Not shown at all if it can never be used on this computer.
 - **Needs heed:** a strip of the ground with 13 % of `warning`, its text in `warning`, and the button that settles it at the end.
 - **Dangerous:** `danger` on the text or icon of the last action, away from the others. The main button is never the one that destroys: the answer that deletes has the ground with 15 % of `danger`, 26 % when pointed at.
 
@@ -195,6 +195,7 @@ thin rails, and lie flat.
 - **A box to tick** (`Element::Tick`) is for what is chosen now and done later, such as the files to unpack. It is ticked, not, or partly where only
   some of what it stands for is. In a row of a list it is pressed on its own and the row stays unchosen.
 - **What can be pressed or typed into is seen without looking for it.** On a card a button is `lifted`, and a field is `raised` with a thin `line` round it.
+- **The size of a window is told to its app in the lengths of this page**, the same at every scale of the screen, so that its layout does not hang on it.
 - **A page stays as wide as it is read with ease**, in the middle of a larger window (`Element::page`), so that a name and its switch stand together. Lists
   and tables of many columns take the whole width.
 - **A row says its whole sentence.** Options that lie side by side are as wide as their words, on a bar of 26 that is hardly seen, and the chosen one has the tint of what is chosen.
@@ -204,6 +205,7 @@ thin rails, and lie flat.
 - **What is chosen in a sidebar is in sight**, however the page was reached. The toolkit scrolls to it as it changes.
 - **Buttons**: one main button at most, last in the row, named after what it does ("Connect"). The way out stands before it and is quiet ("Not now").
   The answers to a question stand together at the end of their row, on the right (`Element::answers`), in every dialog, popup and question.
+- **A foot that ends with a button** and begins with a field or a button is as far from the edge at both ends.
 - **Everything that asks looks the same** (`Prompt`, `Answered`, `Plea` of `vde-toolkit`): an administrator password, a permission, sharing the screen, the keyring, SSH and git, a file that
   exists, saving changes. From the top: a bar of 34 with a faint sign and what kind of question it is, and a cross; then who asks, its icon at 32 and 14 beside it the question in bold with a faint
   line below; then what belongs to it, 12 apart; and a foot on `bar`, with a line of `raised` above it. On the foot the answers lie at the right, 30 high, 8 apart and 10 from the edge, and a box to
@@ -212,6 +214,7 @@ thin rails, and lie flat.
   - While an answer is looked at, the main button shows that it works and the field keeps its dots. What went wrong is one line with a sign below the field, which has an edge of 2 in `danger`.
   - A password has an eye that shows it. "Caps Lock is on" is said before anything is wrong.
   - Enter gives the main answer and Escape the quiet one. Where an answer deletes, or cannot be taken back, the keys rest on Cancel from the start, with the ring seen.
+    The sign of what is destroyed stands beside the question (`Question::deletes`, and `Question::destroys` with a sign of its own), and its way out is always "Cancel".
   - Who asks is what the system knows of it, never what the app says of itself. Where nothing is known it is "An app".
 - **A menu** is for actions on the one thing it was opened on. Groups lie apart, keys stand at the end, dangerous ones come last. What ends something is
   in `danger`, what halts it in `warning`. Where no entry has an icon there is no room for one.
@@ -241,6 +244,8 @@ thin rails, and lie flat.
   the keys. Where a whole part cannot be had it says so in its middle, and offers what can.
 - **The end of a field** (`Element::ended`) is for what belongs to its text and is not typed: an ending, an eye that shows a password, a tick once it is repeated.
 - **Words that are collected** are keywords of 24, 6 apart (`Element::Keyword`), each pressed to be taken away. The hollow one at their end adds another.
+- **Facts** (`Element::Facts`) are names and what they are, on a raised ground without lines: the names faint, 16 beside them what they are.
+- **The line below the name of a setting** is told in full, on as many as three lines, and its row grows with it. It is never cut.
 - **Settings** of a program are a page of its own (`OwnSettings`), which follows the system until something in it is changed. A changed row has an arrow back.
 - **Panes** (`Element::halves`) part what is left by a thin line that is dragged, side by side or one above the other. With the keys the line shows a
   grip: the arrows move it, Home and End take it as far as it goes, and Enter gives it back its usual place, as a double click does.
@@ -354,6 +359,7 @@ dragged it stays an arrow, with a plus where it would be copied, as a hand hides
 - Say what is and what it does for the person: "Turn on Wi-Fi to see networks."
 - Buttons are verbs. A question can be answered by the words on its buttons.
 - No sentence is written in the code. It lies in the catalogue of its crate, in English: [LANGUAGES.md](LANGUAGES.md) says how.
+- A number and its unit stay on one line ("43 °C", "47 MB/s"), wherever a text breaks.
 - Numbers as people write them: "68 %", "3 h 40 min", "From 20:00", in the person's own hours and dates.
 - Real names of programs, devices and fonts. Never a number, path or bus name where a name is known.
 
@@ -368,7 +374,7 @@ dragged it stays an arrow, with a plus where it would be copied, as a hand hides
 
 - [ ] Built from elements of the toolkit; a new one is in the gallery too.
 - [ ] No colour, length or font of its own that is not from `Wear` and `Measure`.
-- [ ] Looked at in dark and light, with another accent, at 1, 1.25 and 2, and with text at 1.5.
+- [ ] Looked at in dark and light, with another accent, at 1, 1.25 and 2, and with text at 1.5. `VDE_PICTURED_AT=1.25` draws the pictures of the tests at that scale.
 - [ ] Looked at with nothing in it, with one thing, with very many, with very long names, while it works and after it failed.
 - [ ] Pointed at, held down, chosen, used with the keyboard alone.
 - [ ] Opened and closed while the pointer moved elsewhere.

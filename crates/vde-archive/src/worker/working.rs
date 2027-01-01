@@ -1,5 +1,5 @@
 use std::{
-    ffi::{OsStr, OsString},
+    ffi::OsString,
     fs::{self},
     io,
     path::{Path, PathBuf},
@@ -11,13 +11,14 @@ use std::{
     thread,
 };
 
+use vde_compress::Order;
 use vde_core::Secret;
 use vde_packing::{
-    Change, Error as PackingError, Format, Level, Limits, Packing, Reading, Top, edit,
-    name_without_ending, pack_with, test, unpack, unpack_chosen,
+    Change, Error as PackingError, Level, Limits, Reading, Top, Watching, edit,
+    name_without_ending, test, unpack, unpack_chosen,
 };
 use vde_toolkit::{Post, Stay};
-use vde_work::{Bin, Done, Going, Work, name_of};
+use vde_work::{Bin, Done, Going, Work, name_of, packed};
 
 use super::{
     WorkOutcome, free_space, next_work_number,
@@ -68,41 +69,28 @@ pub fn start_unpack(
     });
 }
 
-#[allow(clippy::too_many_arguments)]
 pub fn start_pack(
     number: u64,
-    sources: Vec<PathBuf>,
-    into: PathBuf,
-    file_name: String,
-    format: Format,
-    level: Level,
-    password: Option<Secret>,
+    order: Order,
+    bin: Bin,
     stop: Arc<AtomicBool>,
     behind: Arc<AtomicBool>,
     stay: Option<Arc<Stay>>,
     post: Post<Message>,
 ) {
-    let title = words::packing_title(&file_name);
+    let name = name_of(Path::new(&order.name));
 
-    ONGOING_BUS.register(number, Arc::clone(&stop), title.clone());
+    ONGOING_BUS.register(number, Arc::clone(&stop), words::packing_title(&name));
 
     thread::spawn(move || {
         let watcher =
             ProgressWatcher::new(number, Arc::clone(&stop), post.clone(), Arc::clone(&behind));
-        let outcome = run_pack(
-            &sources,
-            &into,
-            &file_name,
-            format,
-            level,
-            password.as_ref(),
-            &watcher,
-        );
+        let outcome = run_pack(&order, &bin, &watcher);
 
         ONGOING_BUS.finish(number);
 
         if behind.load(Ordering::Relaxed) {
-            notify_behind(&outcome, Path::new(&file_name));
+            notify_behind(&outcome, Path::new(&name));
             drop(stay);
             return;
         }
@@ -265,51 +253,43 @@ pub(super) fn run_unpack(
     }
 }
 
-pub(super) fn run_pack(
-    sources: &[PathBuf],
-    into: &Path,
-    file_name: &str,
-    format: Format,
-    level: Level,
-    password: Option<&Secret>,
-    watcher: &ProgressWatcher,
-) -> WorkOutcome {
-    let staging = into.join(format!(
-        ".vde-archive-new-{}-{}",
-        process::id(),
-        next_work_number()
-    ));
-    let packing = Packing {
-        format,
-        level,
-        password,
-        watching: watcher,
-        ..Packing::default()
+pub fn run_pack(order: &Order, bin: &Bin, watcher: &dyn Watching) -> WorkOutcome {
+    let Order {
+        paths,
+        into,
+        name,
+        how,
+    } = order;
+
+    let made = match packed(paths, (into, into), name, how, None, watcher) {
+        Ok(made) => made,
+        Err(vde_work::Error::Stopped) => return WorkOutcome::Stopped,
+        Err(vde_work::Error::Packing { source }) => return map_work_error(*source),
+        Err(error) => return WorkOutcome::Failed(Arc::new(error.into())),
     };
 
-    let left_out = match pack_with(sources, &staging, &packing) {
-        Ok(left_out) => left_out.len() as u64,
-        Err(error) => return map_work_error(error),
-    };
+    let size = made
+        .paths
+        .iter()
+        .filter_map(|path| fs::metadata(path).ok())
+        .map(|about| about.len())
+        .sum();
 
-    let final_path = match move_to_free(&staging, into, OsStr::new(file_name)) {
-        Ok(path) => path,
+    if how.bins_the_originals && made.left_out.is_empty() {
+        let whole = paths
+            .iter()
+            .filter(|path| !into.starts_with(path))
+            .cloned()
+            .collect();
 
-        Err(error) => {
-            let _ = fs::remove_file(&staging);
-
-            return WorkOutcome::Failed(Arc::new(Failure::written(into, error)));
-        }
-    };
-    let size = fs::metadata(&final_path)
-        .map(|meta| meta.len())
-        .unwrap_or(0);
+        Work::Bin(whole).done_by(bin, &Going::new(|_| {}));
+    }
 
     WorkOutcome::Packed {
-        archive: final_path,
-        into: into.to_path_buf(),
+        archive: made.paths.into_iter().next().unwrap_or_default(),
+        into: into.clone(),
         size,
-        left_out,
+        left_out: made.left_out.len() as u64,
     }
 }
 

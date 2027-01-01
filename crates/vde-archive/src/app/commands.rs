@@ -26,10 +26,6 @@ impl ArchiveApp {
         let step_back = Command::new(Icon::Close, common::cancel(), Message::StepBack)
             .on(Chord::new(Modifiers::NONE, Key::Escape));
 
-        if self.new_archive.is_some() {
-            return vec![step_back];
-        }
-
         let mut all = vec![
             Command::new(
                 Icon::FolderOpen,

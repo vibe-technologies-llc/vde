@@ -67,6 +67,7 @@ pub use crate::{
     leave::{Granted, Leave},
     mounts::{Filesystem, MOUNTED, Mounts, unescaped},
     orders::{Orders, Sorting},
+    packed::{Made, packed},
     question::{Answered, Asker, Missed, Question, WantsAnAnswer},
     saving::{Stamp, Unsaved, saved},
     seeing::WantsToSee,

@@ -7,8 +7,12 @@ use vde_widgets::{
 
 use super::{
     ASIDE, BEFORE_THE_TEXT, Deed, ICON, Pen, RADIUS, ROW, Widened, Widening,
-    areas::ends_with_a_button, ground_of_a_card, heard::name_of_a_sign, line_height,
-    lines_of_several, table::GRIP, tall,
+    areas::{begins_with_a_field_or_button, ends_with_a_button},
+    ground_of_a_card,
+    heard::name_of_a_sign,
+    line_height, lines_of_several,
+    table::GRIP,
+    tall,
 };
 use crate::{
     element::{Element, Frame, Setting, Shown, Spot},
@@ -238,7 +242,13 @@ impl<M: Clone> Pen<'_, '_, M> {
         } else {
             across
         };
-        let width = (within.width - across - after).max(1.0);
+        let before = if !is_above && after == down && begins_with_a_field_or_button(element) {
+            down
+        } else {
+            across
+        };
+
+        let width = (within.width - before - after).max(1.0);
         let inner = tall(element, width, self.on.measure);
 
         let height = tall_within(inner, down);
@@ -262,7 +272,7 @@ impl<M: Clone> Pen<'_, '_, M> {
         );
         self.draw(
             element,
-            Rect::new(within.x + across, top + down, width, inner),
+            Rect::new(within.x + before, top + down, width, inner),
             who,
         );
         height

@@ -10,8 +10,8 @@ use vde_config::Settings;
 use vde_core::{Chord, Edge, Key, KeyEvent, Keypad, Modifiers, Rgb, Size};
 use vde_theme::{Appearance, Theme, Wear};
 use vde_wayland::{
-    Arrived, Bearing, Gift, LINES_A_NOTCH, Pointed, PointerButton, PointerShape, Sides, Source,
-    States,
+    Arrived, Bearing, Gift, LINES_A_NOTCH, Pointed, PointerButton, PointerShape, SCALE_ONE, Sides,
+    Source, States,
 };
 use vde_widgets::{
     Asked, Book, Control, Entrance, Entry, Field, GrowsFrom, Icon, Measure, Moment, Mover, Moving,
@@ -2004,6 +2004,57 @@ impl App for Watched {
     }
 
     fn update(&mut self, (): (), _: &mut Desk<()>) {}
+}
+
+#[derive(Default)]
+struct Fitted {
+    last: (f32, f32),
+}
+
+impl App for Fitted {
+    type Message = ();
+
+    fn title(&self) -> String {
+        "Fitted".to_owned()
+    }
+
+    fn view(&self) -> Element<()> {
+        Element::label("Fitted")
+    }
+
+    fn is_fitted(&mut self, width: f32, height: f32) -> bool {
+        self.last = (width, height);
+        true
+    }
+
+    fn update(&mut self, (): (), _: &mut Desk<()>) {}
+}
+
+#[test]
+fn a_window_is_told_the_same_size_at_every_scale_of_the_screen() {
+    for scale in [1.0, 1.25, 1.5, 1.75, 2.0] {
+        let mut face = Face::new(
+            Fitted::default(),
+            &Settings::default(),
+            Desk::default(),
+            Measure::like(scale, 8.0, 17.0),
+        );
+
+        let extent = Extent {
+            width: 1000,
+            height: 600,
+            scale: (scale * SCALE_ONE as f32) as u32,
+            states: States {
+                is_full_screen: true,
+                ..States::default()
+            },
+            ..face.extent
+        };
+
+        face.fits(extent, None);
+
+        assert_eq!(face.app.last, (1000.0, 600.0), "at {scale}");
+    }
 }
 
 #[test]

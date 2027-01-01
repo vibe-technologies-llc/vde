@@ -14,8 +14,9 @@ use crate::{
     listing::listed,
     naming::{Resource, called, priority_told},
     parts::{
-        View, at_the_end, button, cell, cell_with_a_sign, dangerous, dangerous_with_the_password,
-        drops, entry, fill, fixed, icon, line, picture_of, small, text, title, wrapping,
+        AS_TALL_AS_A_CELL, View, at_the_end, button, cell, cell_with_a_sign, dangerous,
+        dangerous_with_the_password, drops, entry, fill, fixed, icon, line, picture_of, small,
+        text, title, wrapping,
     },
     roster::Task,
     threads::Watched,
@@ -225,7 +226,7 @@ pub fn heads(app: &Tasks, table: Table) -> View {
         ));
         row.push(fill(
             "head:command",
-            text(words::command(), Size::Small, Tone::Faint, true),
+            text(words::command(), Size::Small, Tone::Faint, true).as_tall(AS_TALL_AS_A_CELL),
         ));
     } else {
         row.push(name_of_the_names(app));
@@ -247,7 +248,8 @@ pub fn heads(app: &Tasks, table: Table) -> View {
                 Element::around(
                     12.0,
                     0.0,
-                    text(words::person(), Size::Small, Tone::Faint, true),
+                    text(words::person(), Size::Small, Tone::Faint, true)
+                        .as_tall(AS_TALL_AS_A_CELL),
                 ),
             ),
 
@@ -285,7 +287,8 @@ fn name_of_the_names(app: &Tasks) -> View {
     let is_chosen = app.sort == Sort::Named;
     let tone = if is_chosen { Tone::Accent } else { Tone::Faint };
 
-    let mut inner = vec![text(words::process(), Size::Small, tone, true)];
+    let mut inner =
+        vec![text(words::process(), Size::Small, tone, true).as_tall(AS_TALL_AS_A_CELL)];
 
     if is_chosen {
         inner.push(icon(Icon::Up, 12.0, tone));
@@ -311,7 +314,7 @@ pub fn row(app: &Tasks, process: &Process, table: Table, task: Option<&Task>) ->
     inner.extend(task.map(|task| picture_of(task, FACE)));
     inner.push(fill(
         format!("process-name:{who:?}"),
-        text(named(process), Size::Plain, tone, false),
+        text(named(process), Size::Plain, tone, false).as_tall(AS_TALL_AS_A_CELL),
     ));
 
     if table.tells_the_command(app) {
@@ -323,7 +326,7 @@ pub fn row(app: &Tasks, process: &Process, table: Table, task: Option<&Task>) ->
             ),
             fill(
                 format!("process-command:{who:?}"),
-                small(command_of(process), quiet),
+                small(command_of(process), quiet).as_tall(AS_TALL_AS_A_CELL),
             ),
         ];
     }
@@ -337,7 +340,11 @@ pub fn row(app: &Tasks, process: &Process, table: Table, task: Option<&Task>) ->
             Column::Person => fixed(
                 format!("person:{who:?}"),
                 wide,
-                Element::around(12.0, 0.0, small(person_told(app, process), quiet)),
+                Element::around(
+                    12.0,
+                    0.0,
+                    small(person_told(app, process), quiet).as_tall(AS_TALL_AS_A_CELL),
+                ),
             ),
 
             Column::Of(resource) => {

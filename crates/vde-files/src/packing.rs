@@ -7,9 +7,7 @@ use std::{
 
 use vde_compress::{Art, Compress, Order, Said, Then, kind_of, name_for};
 use vde_core::{KeyEvent, Secret};
-use vde_toolkit::{
-    Button, Desk, Dialog, Element, Heading, Leaf, SecretTyping, Tone, widgets::Icon,
-};
+use vde_toolkit::{Button, Desk, Dialog, Element, Heading, Leaf};
 use vde_words::common;
 use vde_work::{Asked, Choosing, Outcome, Wanted, Why, Work, name_of};
 
@@ -309,21 +307,17 @@ pub fn password_leaf(files: &Files) -> Option<Leaf<Message>> {
 
     let mut parts = vec![
         Element::heading(words::unpack_password_of(name_of(&locked.archive))),
-        Element::Secret(SecretTyping {
-            key: format!("locked {}", locked.archive.display()),
-            text: locked.secret.clone(),
-            unless_typed: words::share_password().to_owned(),
-            icon: Some(Icon::Lock),
-            takes_the_keys: true,
-            is_wide: true,
-            is_hidden: true,
-            typed: Rc::new(|secret| Message::Packs(Packs::Typed(secret))),
-            entered: done.clone(),
-        }),
+        view::password(
+            files,
+            format!("locked {}", locked.archive.display()),
+            (locked.secret.clone(), locked.is_wrong),
+            Rc::new(|secret| Message::Packs(Packs::Typed(secret))),
+            done.clone(),
+        ),
     ];
 
     if locked.is_wrong {
-        parts.push(Element::toned(words::unpack_wrong_password(), Tone::Danger));
+        parts.push(Element::went_wrong(words::unpack_wrong_password()));
     }
 
     parts.push(Element::answers(vec![

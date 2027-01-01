@@ -35,7 +35,10 @@ pub const AMOUNT: &str = "amount";
 pub const ACTIVE: &str = "active";
 pub const MISTAKE: &str = "mistake";
 pub const WIDE_FROM: f32 = 520.0;
+pub const TALL_FROM: f32 = 545.0;
 pub const TRAY_BESIDE: f32 = 186.0;
+const PER_LETTER: f32 = 8.6;
+const AROUND_AN_ANSWER: f32 = 34.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Mode {
@@ -231,7 +234,17 @@ impl Calculator {
     }
 
     pub fn has_a_tray_beside(&self) -> bool {
-        self.mode == Mode::Sheet && self.choices.is_scientific && self.is_wide()
+        let has_a_tray = self.mode == Mode::Sheet && self.choices.is_scientific && self.is_wide();
+
+        has_a_tray && !self.has_a_tray_beside_the_keys()
+    }
+
+    pub fn has_a_tray_beside_the_keys(&self) -> bool {
+        self.mode == Mode::Sheet
+            && self.choices.is_scientific
+            && self.has_keys()
+            && self.is_wide()
+            && self.height / self.text_share < TALL_FROM
     }
 
     pub fn category(&self) -> (&'static Category, usize, usize) {
@@ -263,6 +276,32 @@ impl Calculator {
             .collect()
     }
 
+    fn fitted(&self, answer: &Answer, written: Written) -> String {
+        const BESIDE_THE_DIGITS: usize = 6;
+        const FEWEST_DIGITS: usize = 3;
+
+        let most = self.most_letters_of_an_answer();
+
+        if answer.shown.chars().count() <= most {
+            return answer.shown.clone();
+        }
+
+        let after_the_number = answer.unit.map_or(0, |unit| unit.chars().count() + 1);
+        let most = most.saturating_sub(after_the_number);
+        let significant = most.saturating_sub(BESIDE_THE_DIGITS).max(FEWEST_DIGITS);
+
+        let ways = Ways {
+            room: Room {
+                significant: significant as u32,
+                whole: most * 3 / 4,
+            },
+            ..self.ways(written)
+        };
+
+        vde_sums::reckoned(&answer.copied, &ways)
+            .map_or_else(|_| answer.shown.clone(), |fitted| fitted.shown)
+    }
+
     pub fn shown_answer(&self, sum: &Sum) -> Option<String> {
         let answer = sum.answer.as_ref()?;
 
@@ -271,7 +310,7 @@ impl Calculator {
                 Base::Decimal => answer.shown.clone(),
                 base => programmer::literal(pattern, base, word),
             },
-            _ => answer.shown.clone(),
+            (written, _) => self.fitted(answer, written),
         })
     }
 
@@ -283,7 +322,7 @@ impl Calculator {
                 programmer::literal(pattern, self.choices.base, word)
             }
 
-            _ => answer.shown.clone(),
+            (written, _) => self.fitted(answer, written),
         })
     }
 
@@ -372,9 +411,6 @@ impl Calculator {
 
     pub fn rail(&self) -> f32 {
         const USUAL: f32 = 118.0;
-        const PER_LETTER: f32 = 8.6;
-        const AROUND: f32 = 34.0;
-        const WIDEST_SHARE: f32 = 0.56;
 
         let book = self.book();
         let from = if self.sought.is_some() {
@@ -391,17 +427,28 @@ impl Calculator {
             .max()
             .unwrap_or(0);
 
+        (longest as f32 * PER_LETTER * self.text_share + AROUND_AN_ANSWER)
+            .min(self.widest_rail())
+            .max(USUAL)
+            .round()
+    }
+
+    fn widest_rail(&self) -> f32 {
+        const WIDEST_SHARE: f32 = 0.56;
+
         let tray = if self.has_a_tray_beside() {
             TRAY_BESIDE
         } else {
             0.0
         };
-        let room = (self.width - tray).max(0.0) * WIDEST_SHARE;
 
-        (longest as f32 * PER_LETTER * self.text_share + AROUND)
-            .min(room)
-            .max(USUAL)
-            .round()
+        (self.width - tray).max(0.0) * WIDEST_SHARE
+    }
+
+    fn most_letters_of_an_answer(&self) -> usize {
+        let room = (self.widest_rail() - AROUND_AN_ANSWER).max(0.0);
+
+        (room / (PER_LETTER * self.text_share)) as usize
     }
 
     pub fn kept(&self) -> Kept {
@@ -792,12 +839,15 @@ impl Calculator {
                 }
             }
 
-            Message::AsksToClearHistory => desk.ask(Question::new(
-                words::clear_history_asked().to_owned(),
-                words::clear_history_about().to_owned(),
-                words::clear_history(),
-                Message::ClearsHistory,
-            )),
+            Message::AsksToClearHistory => desk.ask(
+                Question::new(
+                    words::clear_history_asked().to_owned(),
+                    words::clear_history_about().to_owned(),
+                    words::clear_history(),
+                    Message::ClearsHistory,
+                )
+                .deletes(),
+            ),
 
             Message::ClearsHistory => {
                 self.book_mut().forget_all();
@@ -1048,9 +1098,13 @@ impl App for Calculator {
     }
 
     fn least_size(&self) -> Size {
+        const TALLER_FOR_LARGE_TEXT: f32 = 90.0;
+
+        let taller = (self.text_share - 1.0).max(0.0) * TALLER_FOR_LARGE_TEXT;
+
         Size {
             width: 340,
-            height: 480,
+            height: 480 + taller.round() as i32,
         }
     }
 

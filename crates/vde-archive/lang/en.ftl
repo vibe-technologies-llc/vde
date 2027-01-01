@@ -10,7 +10,6 @@ unpack-chosen =
 extract-to-folder = Extract to { $folder }
 extract-and-bin = Extract and move archive to trash
 show-in-files = Show in Files
-pack = Compress
 open-archive = Open archive
 recent = Recent
 recent-about = { $folder } · { $day }
@@ -84,30 +83,7 @@ nothing-open-title = No archive open
 nothing-open-about = Drop an archive here to open it, or files to compress them.
 
 new-archive = New archive
-new-sources-one =
-    { $count ->
-        [one] { $first } · { $count } file · { $size }
-       *[other] { $first } · { $count } files · { $size }
-    }
-new-sources-many =
-    { $count ->
-        [one] { $first } and { $more-count } more · { $count } file · { $size }
-       *[other] { $first } and { $more-count } more · { $count } files · { $size }
-    }
 kind-label = Format
-kind-zip-about = Works on every computer.
-kind-seven-about = Smaller than ZIP, but not supported everywhere.
-kind-tar-gz-about = Common on Linux. Keeps permissions and links.
-kind-tar-xz-about = Smallest, but slow to create.
-kind-tar-zst-about = Very fast and quite small. Made for Linux.
-kind-tar-about = Keeps the files together without making them smaller.
-squeeze-label = Compression
-squeeze-fast = Fast
-squeeze-normal = Normal
-squeeze-small = Maximum
-squeeze-media-hint = Photos and videos barely get smaller.
-save-in = Save to
-password-label = Password
 
 search-placeholder = Search archive
 column-name = Name
@@ -132,7 +108,7 @@ chosen-items =
         [one] { $count } selected item
        *[other] { $count } selected items
     }
-drag-hint = Drag them out to extract them
+drag-hint = Drag out to extract
 search-empty-title = No results
 search-empty-about = Try a different name.
 

@@ -3,7 +3,7 @@ use std::{path::PathBuf, rc::Rc};
 use vde_core::Secret;
 use vde_drives::{Deed, Disk, Fill, Free, Holds, Image, OwnErase, Part, Resizes, Table};
 use vde_toolkit::{
-    Answer, Dialog, Drops, Element, Menus, SecretTyping, Setting, Tone, Typing,
+    Answer, Dialog, Drops, Element, Menus, Password, Quick, SecretTyping, Setting, Tone, Typing,
     widgets::{Entry, Icon, Size},
 };
 use vde_words::{common, sized};
@@ -348,12 +348,12 @@ impl Asks {
         }
     }
 
-    pub fn dialog(&self, seen: &Seen) -> Dialog<Message> {
+    pub fn dialog(&self, seen: &Seen, is_shown: bool) -> Dialog<Message> {
         let (title, icon, view) = match self {
-            Self::Fills(filling) => self.fills(filling, seen),
+            Self::Fills(filling) => self.fills(filling, (seen, is_shown)),
             Self::Erases(erasing) => self.erases(erasing, seen),
             Self::ErasesItself(erasing) => self.erases_itself(erasing, seen),
-            Self::Resizes(resizing) => self.resizes(resizing, seen),
+            Self::Resizes(resizing) => self.resizes(resizing, (seen, is_shown)),
             Self::Moves(moving) => self.moves(moving, seen),
             Self::Names { part, name } => self.names(part, name, seen),
 
@@ -361,10 +361,10 @@ impl Asks {
                 part,
                 secret,
                 is_wrong,
-            } => self.unlocks(part, secret, *is_wrong, seen),
+            } => self.unlocks(part, secret, *is_wrong, (seen, is_shown)),
 
             Self::ChangesPassphrase { part, old, new } => {
-                self.changes_the_passphrase(part, old, new, seen)
+                self.changes_the_passphrase(part, old, new, (seen, is_shown))
             }
         };
 
@@ -395,7 +395,11 @@ impl Asks {
         ])
     }
 
-    fn fills(&self, filling: &Filling, seen: &Seen) -> (String, Icon, Vec<View>) {
+    fn fills(
+        &self,
+        filling: &Filling,
+        (seen, is_shown): (&Seen, bool),
+    ) -> (String, Icon, Vec<View>) {
         let lost = filling.lost(seen);
         let (title, word) = match &filling.place {
             Place::Part(part) if lost.is_some() => (
@@ -472,10 +476,9 @@ impl Asks {
                 let kept = filling.clone();
 
                 all.push(secret_field(
-                    &format!("passphrase-{place}"),
+                    (&format!("passphrase-{place}"), told),
                     &filling.passphrase[place],
-                    told,
-                    false,
+                    (false, false, is_shown),
                     move |secret| {
                         let mut filling = kept.clone();
 
@@ -568,7 +571,11 @@ impl Asks {
         (title, sign, all)
     }
 
-    fn resizes(&self, resizing: &Resizing, seen: &Seen) -> (String, Icon, Vec<View>) {
+    fn resizes(
+        &self,
+        resizing: &Resizing,
+        (seen, is_shown): (&Seen, bool),
+    ) -> (String, Icon, Vec<View>) {
         let kept = resizing.clone();
         let mut all = Vec::from(resizing.sizing.view(words::size(), move |sizing| {
             Message::Asks(Box::new(Self::Resizes(Resizing {
@@ -581,10 +588,9 @@ impl Asks {
             let kept = resizing.clone();
 
             all.push(secret_field(
-                "passphrase",
+                ("passphrase", words::passphrase()),
                 &resizing.passphrase,
-                words::passphrase(),
-                false,
+                (false, false, is_shown),
                 move |passphrase| {
                     Message::Asks(Box::new(Self::Resizes(Resizing {
                         passphrase,
@@ -746,14 +752,13 @@ impl Asks {
         part: &Part,
         secret: &Secret,
         is_wrong: bool,
-        seen: &Seen,
+        (seen, is_shown): (&Seen, bool),
     ) -> (String, Icon, Vec<View>) {
         let kept = Box::new(part.clone());
         let mut all = vec![secret_field(
-            "passphrase",
+            ("passphrase", words::passphrase()),
             secret,
-            words::passphrase(),
-            true,
+            (true, is_wrong, is_shown),
             move |secret| {
                 Message::Asks(Box::new(Self::Unlocks {
                     part: kept.clone(),
@@ -765,11 +770,7 @@ impl Asks {
         )];
 
         if is_wrong {
-            all.push(prose(
-                words::error_wrong_passphrase(),
-                Size::Small,
-                Tone::Danger,
-            ));
+            all.push(Element::went_wrong(words::error_wrong_passphrase()));
         }
 
         all.push(self.answers(words::unlock(), false, seen));
@@ -781,7 +782,7 @@ impl Asks {
         part: &Part,
         old: &Secret,
         new: &[Secret; 2],
-        seen: &Seen,
+        (seen, is_shown): (&Seen, bool),
     ) -> (String, Icon, Vec<View>) {
         let with = |change: fn(&mut Secret, &mut [Secret; 2], Secret)| {
             let (part, old, new) = (Box::new(part.clone()), old.clone(), new.clone());
@@ -803,26 +804,23 @@ impl Asks {
             Icon::Lock,
             vec![
                 secret_field(
-                    "old",
+                    ("old", words::passphrase_now()),
                     old,
-                    words::passphrase_now(),
-                    true,
+                    (true, false, is_shown),
                     with(|old, _, secret| *old = secret),
                     None,
                 ),
                 secret_field(
-                    "new",
+                    ("new", words::passphrase_new()),
                     &new[0],
-                    words::passphrase_new(),
-                    false,
+                    (false, false, is_shown),
                     with(|_, new, secret| new[0] = secret),
                     None,
                 ),
                 secret_field(
-                    "again",
+                    ("again", words::passphrase_again()),
                     &new[1],
-                    words::passphrase_again(),
-                    false,
+                    (false, false, is_shown),
                     with(|_, new, secret| new[1] = secret),
                     self.done(seen),
                 ),
@@ -999,22 +997,27 @@ fn field(
 }
 
 fn secret_field(
-    key: &str,
+    (key, unless_typed): (&str, &str),
     text: &Secret,
-    unless_typed: &str,
-    takes_the_keys: bool,
+    (takes_the_keys, is_wrong, is_shown): (bool, bool, bool),
     typed: impl Fn(Secret) -> Message + 'static,
     entered: Option<Message>,
 ) -> View {
-    Element::Secret(SecretTyping {
-        key: key.to_owned(),
-        text: text.clone(),
-        unless_typed: unless_typed.to_owned(),
-        icon: Some(Icon::Lock),
-        is_wide: true,
-        is_hidden: true,
-        typed: Rc::new(typed),
-        takes_the_keys,
-        entered,
+    Quick::Password(Password {
+        typing: SecretTyping {
+            key: key.to_owned(),
+            text: text.clone(),
+            unless_typed: unless_typed.to_owned(),
+            icon: None,
+            takes_the_keys,
+            is_wide: true,
+            is_hidden: !is_shown,
+            typed: Rc::new(typed),
+            entered,
+        },
+        is_wrong,
+        is_busy: false,
+        show: Some(Message::ShowsPassphrases),
     })
+    .into()
 }

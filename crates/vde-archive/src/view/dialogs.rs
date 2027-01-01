@@ -79,10 +79,6 @@ fn about(app: &ArchiveApp, properties: &Properties) -> Element<Message> {
             bold(properties.name.as_str(), Tone::Plain),
         ]),
         Element::Facts(properties.facts.clone()),
-        Element::answers(vec![Element::main_button(
-            common::close(),
-            Message::CancelDialog,
-        )]),
     ])
 }
 

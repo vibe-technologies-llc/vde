@@ -404,7 +404,7 @@ pub fn wrapped(
     for line in text.lines() {
         let mut row = String::new();
 
-        for word in line.split_whitespace() {
+        for word in words_and_amounts(line) {
             let mut word = word;
 
             if !row.is_empty() && width_of(&format!("{row} {word}")) > across {
@@ -436,6 +436,43 @@ pub fn wrapped(
 
     lines.truncate(most);
     lines
+}
+
+fn words_and_amounts(line: &str) -> Vec<&str> {
+    let is_a_number = |word: &str| {
+        word.ends_with(|last: char| last.is_ascii_digit())
+            && word.starts_with(|first: char| first.is_ascii_digit())
+    };
+    let is_a_unit = |word: &str| {
+        let word = word.trim_end_matches([',', '.', ')']);
+        let size = word.strip_suffix("/s").unwrap_or(word);
+
+        matches!(word, "%" | "°C" | "°F")
+            || matches!(
+                size,
+                "B" | "kB" | "MB" | "GB" | "TB" | "KiB" | "MiB" | "GiB" | "TiB"
+            )
+    };
+
+    let mut all: Vec<&str> = Vec::new();
+    let mut began = 0;
+    let mut before = "";
+
+    for word in line.split_whitespace() {
+        let at = word.as_ptr().addr() - line.as_ptr().addr();
+
+        if is_a_number(before) && is_a_unit(word) {
+            all.pop();
+            all.push(&line[began..at + word.len()]);
+        } else {
+            began = at;
+            all.push(word);
+        }
+
+        before = word;
+    }
+
+    all
 }
 
 pub fn longest(text: &str, fits: impl Fn(usize) -> bool) -> Option<usize> {
@@ -556,6 +593,22 @@ pub mod tests {
         );
         assert_eq!(wrapped("漢字漢字", 5.0, 9, cells), ["漢字", "漢字"]);
         assert_eq!(wrapped("a b c", 1.0, 2, cells), ["a", "b"]);
+    }
+
+    #[test]
+    fn an_amount_is_never_parted_from_its_unit() {
+        assert_eq!(
+            wrapped("3.1 GB of 8.0 GB · 43 °C", 20.0, 9, cells),
+            ["3.1 GB of 8.0 GB ·", "43 °C"]
+        );
+        assert_eq!(
+            wrapped("at 47 MB/s, then", 10.0, 9, cells),
+            ["at", "47 MB/s,", "then"]
+        );
+        assert_eq!(
+            wrapped("take 3 B sides", 7.0, 9, cells),
+            ["take", "3 B", "sides"]
+        );
     }
 
     #[test]

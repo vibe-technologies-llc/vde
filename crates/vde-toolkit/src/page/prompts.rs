@@ -5,7 +5,7 @@ use vde_widgets::{
 };
 use vde_words::common;
 
-use super::{AROUND, Deed, OVER_THE_MAIN_ONE, Pen, WORKING, stretches, tall, ticks};
+use super::{AROUND, Deed, OFF, OVER_THE_MAIN_ONE, Pen, WORKING, stretches, tall, ticks};
 use crate::{
     element::Element,
     heard::Label,
@@ -255,7 +255,6 @@ impl<M: Clone> Pen<'_, '_, M> {
     }
 
     pub(super) fn draw_an_answer(&mut self, answer: &Answer<M>, rect: Rect, who: u64) {
-        const CANNOT: f32 = 0.55;
         const DANGER: (f32, f32) = (0.15, 0.26);
 
         let wear = *self.on.wear;
@@ -279,10 +278,13 @@ impl<M: Clone> Pen<'_, '_, M> {
         };
         let cannot = !can_be_pressed && !answer.is_busy;
 
-        let rest = if cannot {
-            mixed(rest, self.behind, CANNOT)
-        } else {
-            rest
+        let (rest, ink) = match answer.kind {
+            _ if !cannot => (rest, ink),
+            AnswerKind::Main => (mixed(rest, self.behind, OFF), ink),
+
+            AnswerKind::Quiet | AnswerKind::Deletes => {
+                (mixed(rest, self.behind, OFF), mixed(ink, self.behind, OFF))
+            }
         };
 
         self.on.fill(rect, rest, radius);

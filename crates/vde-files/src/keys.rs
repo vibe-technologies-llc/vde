@@ -1,5 +1,7 @@
 use vde_core::{Chord, Key, Modifiers};
 
+pub const OPEN: Chord = Chord::new(Modifiers::NONE, Key::Enter);
+pub const DELETE: Chord = Chord::new(Modifiers::SHIFT, Key::Delete);
 pub const COPY: Chord = Chord::new(Modifiers::CONTROL, Key::Letter('c'));
 pub const CUT: Chord = Chord::new(Modifiers::CONTROL, Key::Letter('x'));
 pub const PASTE: Chord = Chord::new(Modifiers::CONTROL, Key::Letter('v'));

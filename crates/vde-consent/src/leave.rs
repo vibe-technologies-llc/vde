@@ -48,20 +48,18 @@ impl Asking {
             })
         });
 
-        let answers = [Answer::quiet(
+        let also = (!self.leave.also.is_empty())
+            .then(|| Answer::quiet(self.leave.also.clone(), Message::Otherwise));
+        let denies = Answer::quiet(
             label(&self.leave.denies, words::do_not_allow()),
             Message::Deny,
-        )]
-        .into_iter()
-        .chain(
-            (!self.leave.also.is_empty())
-                .then(|| Answer::quiet(self.leave.also.clone(), Message::Otherwise)),
-        )
-        .chain([Answer::main(
+        );
+        let grants = Answer::main(
             label(&self.leave.grants, common::allow()),
             Some(Message::Grant),
-        )])
-        .collect();
+        );
+
+        let answers = also.into_iter().chain([denies, grants]).collect();
 
         Plea {
             icon: Icon::Shield,
@@ -215,5 +213,24 @@ mod tests {
 
         assert!(said.try_recv().unwrap().is_otherwise());
         assert!(!said.try_recv().unwrap().is_otherwise());
+    }
+
+    #[test]
+    fn what_stops_an_app_stands_before_the_answers_that_let_it_go_on() {
+        let asking = Asking::new(
+            Leave {
+                also: "Stop".to_owned(),
+                denies: "Allow once".to_owned(),
+                grants: "Allow".to_owned(),
+                ..Leave::default()
+            },
+            |_: &Granted| {},
+        );
+
+        let shown = format!("{:?}", asking.view());
+        let at = |answer: &str| shown.find(&format!("\"{answer}\"")).unwrap();
+
+        assert!(at("Stop") < at("Allow once"));
+        assert!(at("Allow once") < at("Allow"));
     }
 }

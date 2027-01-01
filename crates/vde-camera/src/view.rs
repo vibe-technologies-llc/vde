@@ -3,6 +3,7 @@ use std::rc::Rc;
 use vde_stream::{Dial, Knob, knobs};
 use vde_toolkit::{
     Afloat, Area, BarButton, Button, Choice, Drops, Element, Frame, Leads, Placing, Setting, Tone,
+    Tool, Tools,
     widgets::{Entry, Icon, Measure, Number, Rect},
 };
 use vde_words::{common, numbers, sized};
@@ -23,7 +24,6 @@ const BESIDE_THE_SHUTTER: f32 = 148.0;
 const BESIDE_THE_FILM_SHUTTER: f32 = 172.0;
 const OUTGROWS_BY: f32 = 1.2;
 const BETWEEN_AS_WELL: f32 = 4.0;
-const BESIDE_A_SEPARATOR: f32 = 0.7;
 
 pub fn window(app: &Camera) -> Element<Message> {
     if app.own.is_in_front() {
@@ -536,6 +536,37 @@ fn microphones(app: &Camera) -> Element<Message> {
     dropped(words::microphone(), name, choices)
 }
 
+pub fn share_of(dial: &Dial, value: i32) -> Option<Number> {
+    let Dial::Range { least, most, step } = *dial else {
+        return None;
+    };
+
+    let reach = f64::from(most) - f64::from(least);
+
+    (reach > 0.0).then(|| Number {
+        value: (f64::from(value) - f64::from(least)) / reach,
+        least: 0.0,
+        most: 1.0,
+        step: (f64::from(step.max(1)) / reach).max(0.01),
+        unit: "%",
+        is_whole: false,
+        is_slid: true,
+        is_said_at_the_end: false,
+    })
+}
+
+pub fn turned_to(dial: &Dial, share: f64) -> i32 {
+    match *dial {
+        Dial::Range { least, most, .. } => {
+            let (least, most) = (f64::from(least), f64::from(most));
+
+            (least + share * (most - least)).round() as i32
+        }
+
+        Dial::Switch | Dial::Choice(_) => share.round() as i32,
+    }
+}
+
 fn turned(dials: &[(Knob, i32)]) -> Vec<Element<Message>> {
     const BY_ITSELF: i32 = 3;
     const BY_ITSELF_TOO: i32 = 0;
@@ -544,21 +575,10 @@ fn turned(dials: &[(Knob, i32)]) -> Vec<Element<Message>> {
     let dial = |id| dials.iter().find(|(knob, _)| knob.id == id);
     let slider = |id| {
         let (knob, value) = dial(id)?;
-        let Dial::Range { least, most, step } = knob.dial else {
-            return None;
-        };
 
-        let number = Number {
-            value: f64::from(*value),
-            least: f64::from(least),
-            most: f64::from(most),
-            step: f64::from(step.max(1)),
-            unit: "",
-            is_whole: true,
-            is_slid: true,
-            is_said_at_the_end: false,
-        };
-        let slid = Rc::new(move |value: f64| Message::Turns(id, value.round() as i32));
+        let number = share_of(&knob.dial, *value)?;
+        let dial = knob.dial.clone();
+        let slid = Rc::new(move |share: f64| Message::Turns(id, turned_to(&dial, share)));
 
         Some(Element::Slider(number, slid))
     };
@@ -671,29 +691,23 @@ fn binned(app: &Camera) -> Afloat<Message> {
 }
 
 fn looked(app: &Camera, looking: &Looking) -> Element<Message> {
-    let button = |icon, text: String, name: &str, means| tool(icon, text, false, name, means);
-    let head = Element::Bar(vec![
-        button(
-            Icon::Back,
-            words::camera().to_owned(),
-            words::camera(),
-            Message::Back,
-        ),
-        Element::Fence(BESIDE_A_SEPARATOR),
-        button(Icon::Copy, String::new(), common::copy(), Message::Copies),
-        button(
-            Icon::Folder,
-            String::new(),
-            words::show_in_folder(),
-            Message::ShowsInFolder,
-        ),
-        button(
-            Icon::Trash,
-            String::new(),
-            words::move_to_bin(),
-            Message::Bins,
-        ),
-    ]);
+    let tool = |icon, name: &str, means| Tool::of(icon, "", Some(means)).told(name);
+    let head = Element::Tools(Box::new(Tools {
+        main: None,
+        groups: vec![
+            vec![Tool::of(Icon::Back, words::camera(), Some(Message::Back))],
+            vec![
+                tool(Icon::Copy, common::copy(), Message::Copies),
+                tool(
+                    Icon::Folder,
+                    words::show_in_folder(),
+                    Message::ShowsInFolder,
+                ),
+                tool(Icon::Trash, words::move_to_bin(), Message::Bins),
+            ],
+        ],
+        at_the_end: Vec::new(),
+    }));
     let is_film = app.looked_at().is_some_and(|take| take.sort == Sort::Film);
     let body = if is_film {
         let name = app

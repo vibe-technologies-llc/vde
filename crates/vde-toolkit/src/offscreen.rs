@@ -1,13 +1,16 @@
 mod film;
 mod walk;
 
-use std::time::{Duration, Instant};
+use std::{
+    env,
+    time::{Duration, Instant},
+};
 
 use vde_color::Display;
 use vde_config::Settings;
 use vde_core::{KeyEvent, Pixels, Size};
 use vde_render::{Framed, Onto, PlacedCells, Renderer, Scene, Sketched};
-use vde_wayland::{Pointed, Touched};
+use vde_wayland::{Pointed, SCALE_ONE, Touched};
 use vde_widgets::{Entry, Measure, Moment, Mover, Rect, Shape, Stand, Tiles};
 
 pub use self::{film::Film, walk::Walked};
@@ -22,6 +25,7 @@ use crate::{
 };
 
 pub const BESIDE_WHAT_IS_RAISED: i32 = 32;
+const SCALE: &str = "VDE_PICTURED_AT";
 
 pub struct Offscreen<A: App> {
     face: Face<A>,
@@ -33,6 +37,7 @@ impl<A: App> Offscreen<A> {
         let mut face = Face::new(app, settings, Desk::default(), measure);
 
         face.is_still = true;
+        face.extent.scale = (scale_of_the_pictures() * SCALE_ONE as f32).round() as u32;
         face.extent.states.is_full_screen = !face.is_a_window();
         face.fits(face.extent, None);
         face.is_settled(settings, Instant::now());
@@ -45,7 +50,7 @@ impl<A: App> Offscreen<A> {
 
     pub fn measure_of(renderer: &Renderer, settings: &Settings) -> Measure {
         renderer.letters().write_with(&writing_of(settings));
-        renderer.letters().measure(1.0)
+        renderer.letters().measure(scale_of_the_pictures())
     }
 
     pub const fn app(&self) -> &A {
@@ -223,7 +228,7 @@ impl<A: App> Offscreen<A> {
             &self.face.tiles(),
             (0.0, 0.0),
             (window.width as i32, window.height as i32),
-            1.0,
+            self.face.extent.factor(),
         )
     }
 
@@ -255,10 +260,18 @@ impl<A: App> Offscreen<A> {
                 card.width.ceil() as i32 + 2 * around,
                 card.height.ceil() as i32 + 2 * around,
             ),
-            1.0,
+            self.face.extent.factor(),
         )
         .map(Some)
     }
+}
+
+fn scale_of_the_pictures() -> f32 {
+    env::var(SCALE)
+        .ok()
+        .and_then(|scale| scale.parse().ok())
+        .filter(|scale| (1.0..=3.0).contains(scale))
+        .unwrap_or(1.0)
 }
 
 pub(crate) fn unmixed(mut pixels: Pixels) -> Pixels {

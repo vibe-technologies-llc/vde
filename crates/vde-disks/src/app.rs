@@ -50,6 +50,7 @@ pub enum Message {
     Goes(Page),
     Steps(Stepping),
     Asks(Box<Asks>),
+    ShowsPassphrases,
     Does,
     NotNow,
     Begins(Box<Errand>),
@@ -71,6 +72,7 @@ pub struct Disks {
     pub width: f32,
     pub height: f32,
     pub asking: Option<Asks>,
+    shows_passphrases: bool,
     pub history: History,
     pub moves_left: Vec<Move>,
     chosen: Option<String>,
@@ -78,7 +80,7 @@ pub struct Disks {
     underway: Vec<Underway>,
     readings: HashMap<String, (u64, Readings)>,
     speeds: HashMap<String, Speed>,
-    text_share: f32,
+    pub text_share: f32,
     icons: (Option<Picture>, Option<Picture>),
 }
 
@@ -358,7 +360,11 @@ impl App for Disks {
     }
 
     fn dialog(&self) -> Option<Dialog<Message>> {
-        Some(self.asking.as_ref()?.dialog(&self.seen))
+        Some(
+            self.asking
+                .as_ref()?
+                .dialog(&self.seen, self.shows_passphrases),
+        )
     }
 
     fn begin(&mut self, desk: &mut Desk<Message>) {
@@ -482,8 +488,13 @@ impl App for Disks {
                 reads_the_history(desk.post());
             }
 
-            Message::Asks(asks) => self.asking = Some(*asks),
+            Message::Asks(asks) => {
+                self.shows_passphrases &= self.asking.is_some();
+                self.asking = Some(*asks);
+            }
+
             Message::NotNow => self.asking = None,
+            Message::ShowsPassphrases => self.shows_passphrases = !self.shows_passphrases,
 
             Message::Does => {
                 let can_be_done = self

@@ -2,7 +2,6 @@ mod dialogs;
 mod foot;
 mod listing;
 mod locked;
-mod making;
 mod menus;
 mod nothing;
 mod preview;
@@ -26,16 +25,10 @@ use crate::{
 
 pub const SEARCH_KEY: &str = "archive-search";
 pub const PASSWORD_KEY: &str = "archive-password";
-pub const NEW_NAME_KEY: &str = "archive-new-name";
-pub const NEW_PASSWORD_KEY: &str = "archive-new-password";
 pub const DIALOG_FIELD_KEY: &str = "archive-dialog-field";
 pub const SIDE_OF_AN_ICON: u32 = 20;
 
 pub fn page(app: &ArchiveApp) -> Element<Message> {
-    if let Some(state) = &app.new_archive {
-        return making::new_archive_form(app, state);
-    }
-
     let archive = app.shown();
 
     if app.is_still_to_open() {
@@ -83,7 +76,9 @@ pub fn told_of(fault: &FaultKind) -> (String, String) {
         }
 
         FaultKind::Other(failure) => {
-            return (words::failed_title().to_owned(), failure.to_string());
+            let about = vde_words::as_a_sentence(failure.to_string());
+
+            return (words::failed_title().to_owned(), about);
         }
     };
 

@@ -46,8 +46,6 @@ parts-counted =
        *[other] { $count } partitions
     }
 unused-space = Unallocated space
-unused = { $size } unallocated
-all-is-used = No unallocated space
 
 copy-the-serial = Copy serial number
 is-copied = Serial number copied
@@ -80,7 +78,7 @@ size = Size
 begins-at-start = Mount at startup
 
 drive-health = Drive health
-view-numbers = View numbers
+view-numbers = Details
 life-left = { $share }% life remaining
 speed = Speed
 measure = Test

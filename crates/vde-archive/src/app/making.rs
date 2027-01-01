@@ -1,113 +1,97 @@
 use std::path::{Path, PathBuf};
 
-use vde_core::Secret;
-use vde_packing::{Format, Level};
-use vde_toolkit::Desk;
+use vde_compress::{Art, Compress, Order, Said, Then, kind_of, name_for};
+use vde_toolkit::{Desk, Dialog, Heading};
+use vde_work::name_of;
 
-use super::{Archive, ArchiveApp, Message, WorkingState, can_be_a_name};
-use crate::{
-    words,
-    worker::{self, SourceProbe},
-};
-
-#[derive(Clone, Debug)]
-pub struct NewArchiveState {
-    pub sources: Vec<PathBuf>,
-    pub name: String,
-    pub format: Format,
-    pub level: Level,
-    pub save_in: PathBuf,
-    pub password: Secret,
-    pub show_password: bool,
-    pub probe: SourceProbe,
-}
+use super::{Archive, ArchiveApp, Message, WorkingState};
+use crate::{words, worker};
 
 impl ArchiveApp {
-    pub(super) fn begin_new_archive(&mut self, sources: Vec<PathBuf>, desk: &Desk<Message>) {
-        if sources.is_empty() {
+    pub(super) fn begins_to_compress(
+        &mut self,
+        sources: Vec<PathBuf>,
+        is_one_file: bool,
+        desk: &Desk<Message>,
+    ) {
+        let Some(first) = sources.first() else {
             return;
-        }
+        };
 
-        let save_in = sources
-            .first()
-            .and_then(|path| path.parent())
+        let into = first
+            .parent()
             .map_or_else(|| self.downloads.clone(), Path::to_path_buf);
-        let default_name = match sources.as_slice() {
-            [only] => {
-                let name = only.file_name().unwrap_or_default();
+        let name = name_for(&sources, &into, is_one_file);
 
-                Path::new(name)
-                    .file_stem()
-                    .unwrap_or(name)
-                    .to_string_lossy()
-                    .into_owned()
-            }
+        let mut compress = Compress::of(sources, into, name);
 
-            _ => save_in
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .filter(|name| !name.is_empty())
-                .unwrap_or_else(|| words::app_name().to_owned()),
-        };
-
+        compress.begins(desk.post(), Message::Compress);
         self.own.step_back();
-        self.new_archive = Some(NewArchiveState {
-            sources: sources.clone(),
-            name: default_name,
-            format: Format::Zip,
-            level: Level::Normal,
-            save_in,
-            password: Secret::default(),
-            show_password: false,
-            probe: SourceProbe::default(),
-        });
-        worker::probe_sources(sources, desk.post());
+        self.compress = Some(compress);
     }
 
-    pub(super) fn shape_new_archive(&mut self, said: Message) {
-        let Some(state) = &mut self.new_archive else {
+    pub(super) fn compresses(&mut self, said: Said, desk: &mut Desk<Message>) {
+        let Some(compress) = &mut self.compress else {
             return;
         };
 
-        match said {
-            Message::SourcesProbed(probe) => state.probe = probe,
-            Message::NewNameTyped(name) => state.name = name,
-            Message::NewFormat(format) => state.format = format,
-            Message::NewLevel(level) => state.level = level,
-            Message::NewFolderChosen(folder) => state.save_in = folder,
-            Message::NewPasswordTyped(secret) => state.password = secret,
-            Message::NewTogglePassword => state.show_password = !state.show_password,
-            _ => {}
+        match compress.hears(said) {
+            Then::Stays => {}
+            Then::Closes => self.compress = None,
+            Then::Counts => compress.counts_anew(desk.post(), Message::Compress),
+
+            Then::ChoosesAFolder => compress.chooses_a_folder(
+                desk.post().name_of_the_window(),
+                desk.post(),
+                Message::Compress,
+            ),
+
+            Then::Starts(order) => {
+                if !cfg!(test) {
+                    compress.keeps_its_choices();
+                }
+
+                self.compress = None;
+                self.starts_to_pack(order, desk);
+            }
         }
     }
 
-    pub(super) fn start_pack_work(&mut self, desk: &mut Desk<Message>) {
-        let ready = |state: &mut NewArchiveState| can_be_a_name(state.name.trim());
-        let Some(state) = self.new_archive.take_if(ready) else {
-            return;
-        };
+    pub(super) fn dialog_to_compress(&self) -> Option<Dialog<Message>> {
+        let compress = self.compress.as_ref()?;
 
-        let file_name = format!("{}{}", state.name.trim(), state.format.ending());
-        let password = (state.format.supports_password() && !state.password.is_empty())
-            .then_some(state.password);
+        Some(compress.dialog(&self.art_of(compress), Message::Compress))
+    }
+
+    pub(super) fn heading_to_compress(&self) -> Option<Heading> {
+        let compress = self.compress.as_ref()?;
+
+        Some(compress.heading(&self.art_of(compress)))
+    }
+
+    fn art_of(&self, compress: &Compress) -> Art {
+        const LARGE: u32 = 32;
+        const SMALL: u32 = 16;
+
+        Art {
+            archive: self.icon_at(kind_of(compress.format()), LARGE),
+            folder: self.icon_at(vde_programs::FOLDER, SMALL),
+        }
+    }
+
+    fn starts_to_pack(&mut self, order: Order, desk: &mut Desk<Message>) {
         let tab = if self.shown().is_empty() && self.shown().working.is_none() {
             self.tabs.focused().id
         } else {
             self.open_a_tab(Archive::default())
         };
-        let working = WorkingState::begun(
-            words::packing_title(&file_name),
-            Some(state.save_in.clone()),
-        );
+        let title = words::packing_title(name_of(Path::new(&order.name)));
+        let working = WorkingState::begun(title, Some(order.into.clone()));
 
         worker::start_pack(
             working.number,
-            state.sources,
-            state.save_in,
-            file_name,
-            state.format,
-            state.level,
-            password,
+            order,
+            self.bin.clone(),
             working.stop.clone(),
             working.behind.clone(),
             super::working::stay_of(desk),

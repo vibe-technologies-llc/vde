@@ -8,15 +8,15 @@ use std::{
 
 use jiff::ZonedDateTime;
 use vde_compress::{Ongoing, card, kind_of};
-use vde_core::{Picture, Pixels, Size as Extent};
+use vde_core::{Picture, Pixels, Secret, Size as Extent};
 use vde_dates::Dates;
 use vde_programs::{Entry as Program, FOLDER};
 use vde_shares::{Address, Joined, Neighbour};
 use vde_status::{Drive, Make};
 use vde_toolkit::{
     Area, Aside, Button, Carried, Cell, Column, Crumb, Element, Frame, Ground, Halves, Head, Item,
-    Leaf, Line, Many, Menus, OwnAsked, Picks, Room, Rows, SecretTyping, Setting, Spot, Text, Tone,
-    Typing, Wide,
+    Leaf, Line, Many, Menus, OwnAsked, Password, Picks, Quick, Room, Rows, SecretTyping, Setting,
+    Spot, Text, Tone, Typing, Wide,
     config::{self, Arranged, Detail, InTheMenu, Settings, SidePart},
     sheet::{Change, Reach, Row, Sheet},
     wayland::Gift,
@@ -831,17 +831,13 @@ pub fn visiting(files: &Files) -> Option<Leaf<Message>> {
         Stage::Login => vec![
             Element::heading(words::share_asks_who(host)),
             field(Field::Name, &visit.login.name, common::name(), false),
-            Element::Secret(SecretTyping {
-                key: SHARE_PASSWORD.to_owned(),
-                text: visit.login.password.clone(),
-                unless_typed: words::share_password().to_owned(),
-                icon: Some(Icon::Lock),
-                takes_the_keys: true,
-                is_wide: true,
-                is_hidden: true,
-                typed: Rc::new(|password| Message::Net(Net::Password(password))),
-                entered: goes_on.clone(),
-            }),
+            password(
+                files,
+                SHARE_PASSWORD.to_owned(),
+                (visit.login.password.clone(), false),
+                Rc::new(|password| Message::Net(Net::Password(password))),
+                goes_on.clone(),
+            ),
             Element::switch(
                 words::share_remember().to_owned(),
                 visit.remembers,
@@ -925,6 +921,32 @@ fn computers_nearby(files: &Files) -> Option<Element<Message>> {
         .then(|| Element::no_taller_than(SIX_ROWS, "computers nearby", Element::column(rows)))
 }
 
+pub fn password(
+    files: &Files,
+    key: String,
+    (text, is_wrong): (Secret, bool),
+    typed: Rc<dyn Fn(Secret) -> Message>,
+    entered: Option<Message>,
+) -> Element<Message> {
+    Quick::Password(Password {
+        typing: SecretTyping {
+            key,
+            text,
+            unless_typed: words::share_password().to_owned(),
+            icon: None,
+            takes_the_keys: true,
+            is_wide: true,
+            is_hidden: !files.shows_passwords,
+            typed,
+            entered,
+        },
+        is_wrong,
+        is_busy: false,
+        show: Some(Message::ShowsPasswords),
+    })
+    .into()
+}
+
 pub fn unlocking(files: &Files) -> Option<Leaf<Message>> {
     let drive = files.plugged.locked.as_ref()?;
     let secret = &files.plugged.secret;
@@ -933,17 +955,13 @@ pub fn unlocking(files: &Files) -> Option<Leaf<Message>> {
     Some(Leaf {
         view: Element::column(vec![
             Element::heading(words::drive_password_of(drive.called())),
-            Element::Secret(SecretTyping {
-                key: "unlocking".to_owned(),
-                text: secret.clone(),
-                unless_typed: words::share_password().to_owned(),
-                icon: Some(Icon::Lock),
-                takes_the_keys: true,
-                is_wide: true,
-                is_hidden: true,
-                typed: Rc::new(|secret| Message::Plug(Plug::Typed(secret))),
-                entered: done.clone(),
-            }),
+            password(
+                files,
+                "unlocking".to_owned(),
+                (secret.clone(), false),
+                Rc::new(|secret| Message::Plug(Plug::Typed(secret))),
+                done.clone(),
+            ),
             Element::answers(vec![
                 Element::button(common::not_now(), Message::Do(Deed::NotNow)),
                 Element::Button(Button {
@@ -1133,7 +1151,7 @@ fn contents(files: &Files, side: Side, (beside, above): (f32, f32)) -> Element<M
 
     let (wide, tall) = match files.by.arranged {
         Arranged::Grid => (
-            Some((large as f32 * 1.5).max(100.0)),
+            Some((large as f32 * 1.5).max(100.0 * text)),
             large as f32 + AROUND + TWO_LINES * text,
         ),
         Arranged::List => (None, (large as f32 + AROUND_A_ROW) * text),

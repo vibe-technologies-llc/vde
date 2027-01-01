@@ -373,6 +373,8 @@ impl Compress {
     }
 
     fn skipped<M: Clone + 'static>(&self, says: fn(Said) -> M) -> Element<M> {
+        const AS_TALL_AS_A_KEYWORD: f32 = 24.0;
+
         let mut all: Vec<Element<M>> = self
             .skips
             .named
@@ -401,7 +403,8 @@ impl Compress {
                 selects: None,
                 typed: Rc::new(move |text| says(Said::Adding(text))),
                 entered: Some(says(Said::Added)),
-            }),
+            })
+            .as_tall(AS_TALL_AS_A_KEYWORD),
 
             None => Element::Keyword(Keyword {
                 text: words::skip_add().to_owned(),

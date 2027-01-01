@@ -113,6 +113,13 @@ fn height_of_a_key(app: &Calculator) -> f32 {
     const MOST: f32 = 60.0;
     const OF_THE_BARS: f32 = 110.0;
     const OF_THE_FUNCTIONS: f32 = 148.0;
+    const FUNCTIONS_BESIDE_AND_THE_BARS: f32 = 363.0;
+    const BESIDE_THE_FUNCTIONS: f32 = 38.0;
+    const UNITS_AND_THE_BARS: f32 = 384.0;
+
+    if app.has_a_tray_beside_the_keys() {
+        return BESIDE_THE_FUNCTIONS;
+    }
 
     let has_functions_above = app.choices.is_scientific && !app.is_wide();
 
@@ -122,7 +129,13 @@ fn height_of_a_key(app: &Calculator) -> f32 {
         Mode::Sheet | Mode::Units => (0.54, OF_THE_BARS),
     };
 
-    let room = (app.height - taken * app.text_share) * share;
+    let left_by = |above: f32| app.height - above * app.text_share - 2.0 * AROUND;
+    let most = match app.mode {
+        Mode::Units => left_by(UNITS_AND_THE_BARS),
+        Mode::Sheet if app.has_a_tray_beside() => left_by(FUNCTIONS_BESIDE_AND_THE_BARS),
+        Mode::Sheet | Mode::Programmer => f32::MAX,
+    };
+    let room = ((app.height - taken * app.text_share) * share).min(most);
 
     (room / rows_of(app) as f32 - 2.0 * APART)
         .clamp(LEAST, MOST)
@@ -139,7 +152,7 @@ fn row_of(app: &Calculator, keys: &[Key]) -> View {
 }
 
 fn drawn(app: &Calculator, key: Key) -> View {
-    const LARGE_FROM: f32 = 34.0;
+    const LARGE_FROM: f32 = 32.0;
 
     let is_in_units = app.mode == Mode::Units;
     let tall = height_of_a_key(app);
