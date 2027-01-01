@@ -637,14 +637,15 @@ impl Shell {
     }
 
     pub(super) fn put_away_or_bring(&mut self, window: WindowId) {
-        let has_the_keys = self.desktop.focused().map(|focused| focused.id) == Some(window);
+        let has_the_keys = self.desktop.focused().map(|focused| focused.id) == Some(window)
+            && self.prompt_that_has_the_keys().is_none();
 
         if has_the_keys && !self.would_come_out_from_below_another(window) {
             self.minimize(window);
         } else {
             self.close_the_overlay();
-            self.turns_away_from_what_waits();
             self.bring(window);
+            self.turns_away_from_what_waits();
         }
     }
 

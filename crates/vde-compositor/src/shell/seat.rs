@@ -1237,10 +1237,6 @@ impl Shell {
 
             self.click_a_part(self.seat.pointed_at);
 
-            if let Some(below) = self.seat.pointed_at {
-                self.turns_by_a_press(below);
-            }
-
             self.dragging.order_before_the_press = Some(self.desktop.order());
 
             if let Some(window) = self.seat.pointed_at.and_then(|id| self.window_of(id)) {
@@ -1249,6 +1245,7 @@ impl Shell {
             }
 
             if let Some(surface) = self.seat.pointed_at {
+                self.turns_by_a_press(surface);
                 self.feel_the_pulse_of(surface);
             }
 

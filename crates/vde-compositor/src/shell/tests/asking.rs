@@ -284,9 +284,7 @@ fn a_prompt_that_waits_lets_the_person_use_a_window_and_come_back_to_it() {
     let window = desk.shell.desktop.focused().unwrap().id;
     let screen = desk.shell.name_of_the_screen_in_use();
 
-    desk.shell.turns_away_from_what_waits();
-    desk.shell.bring(window);
-    desk.shell.focus();
+    desk.shell.put_away_or_bring(window);
 
     assert_eq!(
         taps_the_letter(&mut desk, [&mut program, &mut ours]),
@@ -306,6 +304,37 @@ fn a_prompt_that_waits_lets_the_person_use_a_window_and_come_back_to_it() {
 }
 
 #[test]
+fn a_press_on_the_window_that_lies_in_front_already_takes_the_keys_from_a_prompt() {
+    let mut desk = Desk::new();
+
+    let mut program = desk.enter();
+    let mut ours = desk.let_in(PART);
+
+    let _keys = (program.seat(), ours.seat());
+    let _window = program.opened(&mut desk, 900, 600);
+    let prompt = ours.part(free_overlay);
+
+    desk.talk(&mut ours);
+
+    let (serial, ..) = *ours.heard.told_sizes.last().unwrap();
+
+    ours.show_part(&prompt, serial, (200, 100));
+    ours.global::<VdeAskingV1>().wait(&prompt.surface);
+    desk.talk(&mut ours);
+
+    let window = desk.shell.desktop.focused().unwrap().floating;
+
+    desk.point_at(window.origin.x + 20, window.origin.y + 20);
+    desk.press(LEFT);
+    desk.release(LEFT);
+
+    assert_eq!(
+        taps_the_letter(&mut desk, [&mut program, &mut ours]),
+        [true, false]
+    );
+}
+
+#[test]
 fn a_prompt_has_the_keys_again_once_no_window_could_take_them() {
     let mut desk = Desk::new();
 
@@ -319,7 +348,6 @@ fn a_prompt_has_the_keys_again_once_no_window_could_take_them() {
     ours.global::<VdeAskingV1>().wait(&prompt.surface);
     desk.talk(&mut ours);
     desk.shell.turns_away_from_what_waits();
-    desk.shell.focus();
 
     let window = desk.shell.desktop.focused().unwrap().id;
 

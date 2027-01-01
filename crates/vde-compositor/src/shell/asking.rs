@@ -121,9 +121,15 @@ impl Shell {
     }
 
     pub(super) fn turns_away_from_what_waits(&mut self) {
+        if self.asking.waiting.is_empty() {
+            return;
+        }
+
         for waiting in self.asking.waiting.values_mut() {
             waiting.turned = Turned::Away;
         }
+
+        self.focus();
     }
 
     pub(super) fn turns_by_a_press(&mut self, below: SurfaceId) {
