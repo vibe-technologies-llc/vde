@@ -103,6 +103,10 @@ impl App for Giving {
         Place::Overlay
     }
 
+    fn is_a_question(&self) -> bool {
+        true
+    }
+
     fn is_worked_by_screen_readers(&self) -> bool {
         false
     }

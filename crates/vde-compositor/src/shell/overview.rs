@@ -424,7 +424,11 @@ impl Shell {
             self.lay_a_window(overview, spot, share, &mut laid);
         }
 
-        self.lay_parts(&[Layer::Edge, Layer::Corner, Layer::Above], 1.0, &mut laid);
+        self.lay_parts(
+            &[Layer::Edge, Layer::Corner, Layer::Above, Layer::Question],
+            1.0,
+            &mut laid,
+        );
         laid
     }
 

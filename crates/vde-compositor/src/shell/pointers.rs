@@ -599,7 +599,7 @@ impl Dispatch<ZwlrVirtualPointerV1, ()> for Shell {
         _: &DisplayHandle,
         _: &mut DataInit<'_, Self>,
     ) {
-        if !shell.lets::<ZwlrVirtualPointerManagerV1>(client) {
+        if !shell.lets::<ZwlrVirtualPointerManagerV1>(client) || shell.is_asking() {
             return;
         }
 

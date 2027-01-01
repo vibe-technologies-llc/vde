@@ -11,7 +11,7 @@ use rustix::{
     io::Errno,
 };
 use vde_core::{DmaBuf, Pixels, Rect, Secret};
-use vde_protocol::client::vde_shell_v1::VdeShellV1;
+use vde_protocol::client::{vde_asking_v1::VdeAskingV1, vde_shell_v1::VdeShellV1};
 use wayland_client::{
     Connection,
     backend::WaylandError,
@@ -820,6 +820,18 @@ impl Window {
             Ok(()) => Ok(()),
             Err(WaylandError::Io(error)) if error.kind() == io::ErrorKind::WouldBlock => Ok(()),
             Err(source) => Err(Error::ConnectionLost { source }),
+        }
+    }
+
+    pub fn asks_the_person(&self) {
+        let handle = self.queue.handle();
+        let Ok((globals, _queue)) = Globals::offered::<State>(&self.connection) else {
+            return;
+        };
+
+        if let Ok(asking) = globals.bind::<VdeAskingV1, _, _>(&handle, 1..=1, ()) {
+            asking.ask(&self.canvas.surface);
+            asking.destroy();
         }
     }
 

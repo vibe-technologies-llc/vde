@@ -23,7 +23,7 @@ pub const PART: Guest = Guest::Part;
 type Asks = fn(&VdeShellV1, &WlSurface, &WlOutput, &QueueHandle<Heard>) -> VdeShellSurfaceV1;
 
 pub struct Part {
-    surface: WlSurface,
+    pub surface: WlSurface,
     pub raw: VdeShellSurfaceV1,
 }
 

@@ -216,6 +216,7 @@ impl Shell {
         self.locking.untold.clear();
         self.locking.keep();
         self.close_the_locks();
+        self.the_questions_appear_anew();
         self.is_stale = true;
         self.focus();
         self.tell_the_controllers();

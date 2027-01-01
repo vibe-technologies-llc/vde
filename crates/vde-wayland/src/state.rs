@@ -8,6 +8,7 @@ use std::{
 use parking_lot::Mutex;
 use vde_core::{Rect, Stroke};
 use vde_protocol::client::{
+    vde_asking_v1::VdeAskingV1,
     vde_shell_surface_v1::{self, VdeShellSurfaceV1},
     vde_shell_v1::VdeShellV1,
 };
@@ -1085,6 +1086,7 @@ impl Dispatch<ExtBackgroundEffectManagerV1, ()> for State {
     }
 }
 
+delegate_noop!(State: VdeAskingV1);
 delegate_noop!(State: XdgWmDialogV1);
 delegate_noop!(State: ZwpKeyboardShortcutsInhibitManagerV1);
 delegate_noop!(State: ignore ZwpKeyboardShortcutsInhibitorV1);

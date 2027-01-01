@@ -1004,13 +1004,25 @@ impl Shell {
         }
 
         let serial = self.next_serial();
+        let is_too_soon = self
+            .seat
+            .typed_into
+            .is_some_and(|typed_into| self.is_too_soon_for(typed_into));
+        let escape = self.code_of(Key::Escape).map(u32::from);
         let Some(focused) = self.seat.typed_into.and_then(|id| self.surfaces.get(&id)) else {
             return;
         };
         let modifiers = self.seat.keys.modifiers();
 
+        let is_withheld = |change: &&Change| {
+            matches!(
+                **change,
+                Change::Key { code, is_pressed: true } if is_too_soon && Some(code) != escape
+            )
+        };
+
         for keyboard in self.keyboards_of(&focused.raw) {
-            for change in &changes {
+            for change in changes.iter().filter(|change| !is_withheld(change)) {
                 match *change {
                     Change::Key { code, is_pressed } => keyboard.key(
                         serial,
@@ -1108,6 +1120,15 @@ impl Shell {
             }
 
             self.look_below_the_pointer(time);
+
+            let is_too_soon = self
+                .seat
+                .pointed_at
+                .is_some_and(|below| self.is_too_soon_for(below));
+
+            if is_too_soon {
+                return;
+            }
 
             self.click_a_part(self.seat.pointed_at);
 

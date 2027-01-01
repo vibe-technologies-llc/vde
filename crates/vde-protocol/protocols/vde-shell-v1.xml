@@ -298,6 +298,19 @@
       <description summary="lets the screens go dark again once nobody is here"/>
     </request>
   </interface>
+  <interface name="vde_asking_v1" version="1">
+    <description summary="says which surfaces put a question to the person">
+      Offered to VDE's own programs alone. Such a surface lies above everything but the lock and has the keys. In the moment it
+      appears it takes no click, tap or key but Escape, and while it is there what programs type and point with goes nowhere.
+    </description>
+    <request name="destroy" type="destructor">
+      <description summary="marks no more"/>
+    </request>
+    <request name="ask">
+      <description summary="marks a surface as a question, until the surface is gone"/>
+      <arg name="surface" type="object" interface="wl_surface"/>
+    </request>
+  </interface>
   <interface name="vde_film_frames_v1" version="1">
     <description summary="frames what is filmed">
       Offered to the parts of the shell and to what they start themselves, such as the program that films.

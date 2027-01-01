@@ -104,7 +104,8 @@ impl Layout {
 
 impl Shell {
     fn reached_by_virtual_keys(&self) -> Option<SurfaceId> {
-        self.typed_into().filter(|_| !self.is_out_of_reach())
+        self.typed_into()
+            .filter(|_| !self.is_out_of_reach() && !self.is_asking())
     }
 
     fn virtual_keyboard(&mut self, raw: &ZwpVirtualKeyboardV1) -> Option<&mut Virtual> {

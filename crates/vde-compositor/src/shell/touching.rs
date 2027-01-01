@@ -122,6 +122,11 @@ impl Shell {
         self.dismiss_menus_away_from(at);
 
         let touched = self.below(at).map(|placed| placed.surface);
+
+        if touched.is_some_and(|touched| self.is_too_soon_for(touched)) {
+            return;
+        }
+
         let understands = touched
             .and_then(|id| self.surfaces.get(&id))
             .is_some_and(|surface| self.touches.of(&surface.raw).next().is_some());

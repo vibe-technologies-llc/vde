@@ -1,6 +1,7 @@
 mod answering;
 mod arranging;
 mod asked_keys;
+mod asking;
 mod beating;
 mod blurring;
 mod buffer;
@@ -97,9 +98,9 @@ use vde_input::Keys;
 use vde_kms::Timelines;
 use vde_protocol::{
     server::{
-        vde_film_colours_v1::VdeFilmColoursV1, vde_film_frames_v1::VdeFilmFramesV1,
-        vde_knobs_v1::VdeKnobsV1, vde_lookout_v1::VdeLookoutV1, vde_shell_v1::VdeShellV1,
-        vde_switching_v1::VdeSwitchingV1,
+        vde_asking_v1::VdeAskingV1, vde_film_colours_v1::VdeFilmColoursV1,
+        vde_film_frames_v1::VdeFilmFramesV1, vde_knobs_v1::VdeKnobsV1,
+        vde_lookout_v1::VdeLookoutV1, vde_shell_v1::VdeShellV1, vde_switching_v1::VdeSwitchingV1,
     },
     session_management::server::xdg_session_manager_v1::XdgSessionManagerV1,
     x11::server::vde_x11_v1::VdeX11V1,
@@ -196,6 +197,7 @@ use self::{
     answering::Pulses,
     arranging::Exception,
     asked_keys::AskedKeys,
+    asking::Asking,
     blurring::Panes,
     capture::Captures,
     clipboard::Clipboard,
@@ -379,6 +381,7 @@ pub struct Shell {
     asked_keys: Option<AskedKeys>,
     reader: Reader,
     remotes: Remotes,
+    asking: Asking,
     leaves: Leaves,
     gates: Vec<Gate>,
     offering: Offering,
@@ -535,6 +538,7 @@ impl Shell {
         offering.offer::<ZwlrOutputPowerManagerV1>(&handle, INHIBITS);
         offering.offer::<ZwlrGammaControlManagerV1>(&handle, INHIBITS);
         offering.offer::<VdeShellV1>(&handle, PARTS);
+        offering.offer::<VdeAskingV1>(&handle, PARTS);
         offering.offer::<VdeFilmFramesV1>(&handle, PARTS);
         offering.offer::<VdeLookoutV1>(&handle, PARTS);
         offering.offer::<VdeFilmColoursV1>(&handle, PARTS);
@@ -580,6 +584,7 @@ impl Shell {
             asked_keys: None,
             reader: Reader::default(),
             remotes: Remotes::default(),
+            asking: Asking::default(),
             leaves: Leaves::default(),
             gates: Vec::new(),
             offering,
@@ -843,6 +848,8 @@ impl Shell {
                 |placed| self.place_what_is_dragged(placed),
             );
         }
+
+        self.cast_parts(Layer::Question, &mut cast);
 
         cast
     }
@@ -1375,6 +1382,7 @@ impl Shell {
         self.dismiss_those_of(id);
         self.leave_a_part(id);
         self.forget_the_input_popups_on(id);
+        self.asking.forget(id);
         self.x11_without(id);
 
         if let Some(Role::Toplevel { window }) = surface.role

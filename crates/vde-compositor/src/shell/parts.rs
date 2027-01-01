@@ -41,6 +41,7 @@ pub enum Layer {
     Corner,
     Above,
     Lock,
+    Question,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -310,10 +311,27 @@ impl Shell {
             return self.lock_that_is_typed_into();
         }
 
+        self.a_question_is_shown().or_else(|| {
+            self.parts
+                .iter()
+                .rfind(|part| part.is_shown && self.gets_the_keys(part))
+                .map(|part| self.one_in_use_beside(part).surface)
+        })
+    }
+
+    pub(super) fn a_question_is_shown(&self) -> Option<SurfaceId> {
         self.parts
             .iter()
-            .rfind(|part| part.is_shown && self.gets_the_keys(part))
-            .map(|part| self.one_in_use_beside(part).surface)
+            .rfind(|part| part.is_shown && self.asking.is_a_question(part.surface))
+            .map(|part| part.surface)
+    }
+
+    fn layer_of(&self, part: &ShellPart) -> Layer {
+        if self.asking.is_a_question(part.surface) {
+            Layer::Question
+        } else {
+            part.station.layer()
+        }
     }
 
     fn one_in_use_beside<'a>(&'a self, part: &'a ShellPart) -> &'a ShellPart {
@@ -517,7 +535,7 @@ impl Shell {
 
     fn cast_those(&self, layer: Layer, is_meant: impl Fn(&ShellPart) -> bool, cast: &mut Cast) {
         for part in &self.parts {
-            let is_cast = part.is_shown && !part.bearing.is_away && part.station.layer() == layer;
+            let is_cast = part.is_shown && !part.bearing.is_away && self.layer_of(part) == layer;
 
             if !is_cast || !is_meant(part) {
                 continue;
@@ -824,7 +842,8 @@ impl Shell {
             part.bearing.comes_back = self.moving.is_on() && !part.bearing.takes_no_place();
         }
 
-        let has_come = !was_shown && has_a_picture && part.station == Station::Overlay;
+        let has_appeared = !was_shown && has_a_picture;
+        let has_come = has_appeared && part.station == Station::Overlay;
 
         if was_shown && !has_a_picture {
             part.told.clear();
@@ -839,7 +858,11 @@ impl Shell {
             self.focus();
         }
 
-        if has_come {
+        if has_appeared {
+            self.a_question_appears(id);
+        }
+
+        if has_come && !self.asking.is_a_question(id) {
             self.has_come(id);
         }
     }

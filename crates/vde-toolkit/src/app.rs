@@ -285,6 +285,10 @@ pub trait App {
         Place::Window
     }
 
+    fn is_a_question(&self) -> bool {
+        false
+    }
+
     fn pane(&self) -> Option<Pane> {
         match self.place() {
             Place::Panel { .. } => Some(Pane::Taskbar),

@@ -327,7 +327,7 @@ impl Program {
         )
     }
 
-    fn virtual_keyboard(&self) -> ZwpVirtualKeyboardV1 {
+    pub fn virtual_keyboard(&self) -> ZwpVirtualKeyboardV1 {
         self.global::<ZwpVirtualKeyboardManagerV1>()
             .create_virtual_keyboard(&self.global::<WlSeat>(), &self.handle, ())
     }
@@ -349,18 +349,18 @@ fn keymap_in(memory: OwnedFd, size: u32) -> String {
     String::from_utf8(text).unwrap()
 }
 
-fn types_keymap(keyboard: &ZwpVirtualKeyboardV1, keymap: &str) {
+pub fn types_keymap(keyboard: &ZwpVirtualKeyboardV1, keymap: &str) {
     let (memory, size) = given(keymap);
 
     keyboard.keymap(KeymapFormat::XkbV1 as u32, memory.as_fd(), size);
 }
 
-fn strikes(keyboard: &ZwpVirtualKeyboardV1, code: u16) {
+pub fn strikes(keyboard: &ZwpVirtualKeyboardV1, code: u16) {
     keyboard.key(1, code.into(), 1);
     keyboard.key(2, code.into(), 0);
 }
 
-fn keymap_of(program: &Program) -> String {
+pub fn keymap_of(program: &Program) -> String {
     let (memory, size) = program.heard.keymap.as_ref().unwrap();
 
     keymap_in(memory.try_clone().unwrap(), *size)
