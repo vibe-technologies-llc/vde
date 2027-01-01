@@ -207,13 +207,14 @@ impl Files {
 mod tests {
     use std::{fs, time::Duration};
 
-    use vde_toolkit::{App, Pick};
+    use vde_toolkit::{App, Pick, Stepping};
     use vde_work::Way;
 
     use super::Siding;
     use crate::{
         files::Message,
         moving::tests::{Scratch, Window},
+        view::region_of_a_side,
     };
 
     #[test]
@@ -241,6 +242,39 @@ mod tests {
         assert_eq!(window.files.shown().listing.chosen.count(), 1);
         assert_eq!(window.files.title(), window.files.shown().title());
         assert_ne!(window.files.tabs.focused().title(), "inner");
+    }
+
+    #[test]
+    fn a_side_button_goes_back_in_the_folder_it_is_pressed_over() {
+        let scratch = Scratch::new("side-button");
+        let mut window = Window::at(scratch.0.clone());
+
+        let first = window.files.in_use();
+
+        window.goes(Message::Go(scratch.0.join("inner")));
+        window.goes(Message::Side(Siding::Open(scratch.0.clone())));
+
+        assert_ne!(window.files.in_use(), first);
+
+        let over_the_first = format!("{}and its path", region_of_a_side(first));
+        let back = window
+            .files
+            .stepped(Stepping::Back, Some(&over_the_first))
+            .unwrap();
+
+        window.goes(back);
+
+        assert_eq!(window.files.in_use(), first);
+        assert_eq!(window.files.shown().path(), scratch.0);
+
+        let forward = window
+            .files
+            .stepped(Stepping::Forward, Some("places"))
+            .unwrap();
+
+        window.goes(forward);
+
+        assert_eq!(window.files.shown().path(), scratch.0.join("inner"));
     }
 
     #[test]

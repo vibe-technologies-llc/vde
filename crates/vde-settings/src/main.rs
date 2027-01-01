@@ -40,7 +40,8 @@ use vde_status::{Battery, Fprint, Leaving, Light, Peer, PowerProfiles, Profiles,
 use vde_theme::{Accent, Appearance, Theme};
 use vde_toolkit::{
     Alone, App, Aside, AskedAgain, Command, Desk, Dialog, Element, Frame, Heeded, Input, Item,
-    Leaf, Mixer, MixerPart, Post, Resting, Spot, Started, Steer, Stroke, Text, Tone,
+    Leaf, Mixer, MixerPart, Post, Resting, Spot, Started, Steer, Stepping, Stroke, Text, Tone,
+    Visited,
     render::Fonts,
     widgets::{self, Measure, Rect},
 };
@@ -98,6 +99,7 @@ pub struct Choices {
 #[derive(Default)]
 pub struct SettingsApp {
     page: Page,
+    visited: Visited<Page>,
     marked: Option<String>,
     shown_first: String,
     part: Part,
@@ -152,6 +154,7 @@ pub struct SettingsApp {
 #[derive(Clone, Debug)]
 pub enum Message {
     Turn(Page),
+    Step(Stepping),
     Part(Part),
     Widen(Option<f32>),
     Seek(String),
@@ -432,6 +435,24 @@ impl SettingsApp {
     }
 
     fn turn_to(&mut self, page: Page, desk: &mut Desk<Message>) {
+        if self.page != page {
+            self.visited.leaves(self.page);
+        }
+
+        self.lay_open(page, desk);
+    }
+
+    fn step(&mut self, stepping: Stepping, desk: &mut Desk<Message>) {
+        let back = self.goes_back().filter(|_| stepping == Stepping::Back);
+
+        if let Some(back) = back {
+            self.update(back, desk);
+        } else if let Some(page) = self.visited.steps(stepping, self.page, |_| true) {
+            self.lay_open(page, desk);
+        }
+    }
+
+    fn lay_open(&mut self, page: Page, desk: &mut Desk<Message>) {
         self.people.leave();
         self.fingers.leave();
         self.security_keys.leave();
@@ -930,6 +951,7 @@ impl App for SettingsApp {
 
         self.turn_to(self.page, desk);
         self.show(&shown, desk);
+        self.visited = Visited::default();
 
         if let Some(alone) = self.alone.take() {
             let post = desk.post();
@@ -966,6 +988,10 @@ impl App for SettingsApp {
 
     fn leaf_opens_above(&self, leaf: &str) -> bool {
         window_rules::opens_above(leaf)
+    }
+
+    fn stepped(&self, stepping: Stepping, _: Option<&str>) -> Option<Message> {
+        Some(Message::Step(stepping))
     }
 
     fn commands(&self) -> Vec<Command<Message>> {
@@ -1089,6 +1115,7 @@ impl App for SettingsApp {
                 }
             }
 
+            Message::Step(stepping) => self.step(stepping, desk),
             Message::WindowRules(asked) => self.window_rules_asked(asked, desk),
             Message::Part(part) => self.turn_the_part(part),
 
@@ -1567,7 +1594,7 @@ mod tests {
     use rustix::fs::{CWD, FileType, Mode, mknodat};
     use vde_config::{Lock, Notifiers, Settings};
     use vde_core::Edge;
-    use vde_toolkit::{App, Desk};
+    use vde_toolkit::{App, Desk, Stepping};
 
     use super::{Message, Page, SettingsApp, follow_the_notifiers_at};
     use crate::{
@@ -1607,6 +1634,29 @@ mod tests {
 
         assert_eq!(app.pages_listed(), all);
         assert_eq!(app.marked, None);
+    }
+
+    #[test]
+    fn the_side_buttons_go_through_the_pages_that_were_open() {
+        let mut app = SettingsApp::default();
+        let mut desk = Desk::default();
+
+        let first = app.page;
+
+        app.update(Message::Turn(Page::Keyboard), &mut desk);
+        app.update(Message::Turn(Page::Sound), &mut desk);
+
+        for (stepping, page) in [
+            (Stepping::Back, Page::Keyboard),
+            (Stepping::Back, first),
+            (Stepping::Back, first),
+            (Stepping::Forward, Page::Keyboard),
+            (Stepping::Forward, Page::Sound),
+        ] {
+            app.update(app.stepped(stepping, None).unwrap(), &mut desk);
+
+            assert_eq!(app.page, page);
+        }
     }
 
     #[test]

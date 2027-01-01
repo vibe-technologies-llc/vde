@@ -189,6 +189,10 @@ fn name_of_a_side(files: &Files, side: Side) -> Element<Message> {
     Element::around(BESIDE, ABOVE / 2.0, name)
 }
 
+pub fn region_of_a_side(side: TabId) -> String {
+    format!("{side:?} ")
+}
+
 fn folder(files: &Files, side: Side) -> Element<Message> {
     if files.by.arranged == Arranged::List {
         Element::close(vec![
@@ -1064,8 +1068,8 @@ fn contents(files: &Files, side: Side, (beside, above): (f32, f32)) -> Element<M
     let keeps = move |gift| side.says(keeps(gift));
     let drops = move |paths| side.says(Message::Do(Deed::Drop(paths, into.clone())));
     let key = format!(
-        "{:?} {} {}",
-        side.id,
+        "{}{} {}",
+        region_of_a_side(side.id),
         seen.path().display(),
         seen.search.is_some()
     );

@@ -19,6 +19,7 @@ use crate::{
     error::{Error, Result},
     face::Views,
     house::{House, Parcel},
+    stepping::Stepping,
     window::{Ended, Window},
 };
 
@@ -237,6 +238,10 @@ pub trait App {
     }
 
     fn backs_out(&self, _leaf: &str) -> Option<Self::Message> {
+        None
+    }
+
+    fn stepped(&self, _stepping: Stepping, _region: Option<&str>) -> Option<Self::Message> {
         None
     }
 

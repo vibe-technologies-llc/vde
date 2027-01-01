@@ -33,6 +33,7 @@ use crate::{
     news::{Cut, Lies, Lift, Lifting, News, Pile},
     page::{Deed, Widened},
     picking::{Carried, Chosen, Pick, Picks},
+    stepping::Stepping,
     touch::{Finger, Touch},
 };
 
@@ -6251,6 +6252,13 @@ impl App for Cupboard {
         })
     }
 
+    fn stepped(&self, stepping: Stepping, _: Option<&str>) -> Option<u8> {
+        Some(match stepping {
+            Stepping::Back => 91,
+            Stepping::Forward => 92,
+        })
+    }
+
     fn leaf_turned(&mut self, _: &str, is_open: bool, desk: &mut Desk<u8>) {
         self.is_open = is_open;
         self.was_taken_away = desk.is_taken_away();
@@ -6320,6 +6328,26 @@ fn a_menu_within_a_leaf_lies_on_it_and_leaves_it_open() {
     assert!(face.app.is_open);
     assert!(!face.has_a_menu_on_the_leaf());
     assert_eq!(face.to_raise(), Some(leaf));
+}
+
+#[test]
+fn the_side_buttons_close_what_is_raised_and_then_go_back_and_forward() {
+    let (mut face, now) = cupboard_with_a_menu_open(400.0);
+
+    face.press(PointerButton::Back, 0, now);
+    face.settle(now);
+
+    assert!(!face.has_a_menu_on_the_leaf());
+    assert_eq!(face.app.said, [0]);
+
+    face.close_what_is_raised(now);
+    face.settle(now);
+    point(&mut face, (40.0, 60.0));
+
+    face.press(PointerButton::Back, 0, now);
+    face.press(PointerButton::Forward, 0, now);
+
+    assert_eq!(face.app.said, [0, 91, 92]);
 }
 
 #[test]

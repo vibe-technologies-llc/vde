@@ -11,7 +11,7 @@ use vde_dates::Dates;
 use vde_programs::Dress;
 use vde_toolkit::{
     About, Alone, App, AskedAgain, Command, Desk, Dialog, Element, Heeded, Input, Keys, Post,
-    Resting, TitleButton, Tone,
+    Resting, Stepping, TitleButton, Tone, Visited,
     config::{self, Settings},
     own_name,
     theme::Appearance,
@@ -147,6 +147,7 @@ pub enum Message {
     OwnIcons(Option<Picture>, Option<Picture>),
     Tick(Instant),
     Goes(Page),
+    Steps(Stepping),
     Searched(String),
     Pressed(Place),
     Unfolds(Place),
@@ -223,6 +224,7 @@ pub struct Keyring {
     pub recipe: Option<Recipe>,
     pub listed: Listed,
     pub page: Option<Page>,
+    visited: Visited<Page>,
     pub query: String,
     pub open: Option<Place>,
     pub cursor: Option<Place>,
@@ -563,6 +565,29 @@ impl Keyring {
     }
 
     fn goes(&mut self, page: Page) {
+        let before = self.page();
+
+        if before != page {
+            self.visited.leaves(before);
+        }
+
+        self.turns_to(page);
+    }
+
+    fn steps_by_the_mouse(&mut self, stepping: Stepping) {
+        let programs = model::programs(&self.listed, &self.gone);
+        let is_there = |page: &Page| match page {
+            Page::Ring(ring) => self.listed.rings.iter().any(|known| known.id == *ring),
+            Page::Program(program) => programs.iter().any(|known| known.id == *program),
+            Page::Lately => true,
+        };
+
+        if let Some(page) = self.visited.steps(stepping, self.page(), is_there) {
+            self.turns_to(page);
+        }
+    }
+
+    fn turns_to(&mut self, page: Page) {
         self.page = Some(page);
         self.query.clear();
         self.open = None;
@@ -1456,6 +1481,7 @@ impl Keyring {
 
             Message::Tick(now) => self.ticks(now, desk),
             Message::Goes(page) => self.goes(page),
+            Message::Steps(stepping) => self.steps_by_the_mouse(stepping),
 
             Message::FindsChosen => {
                 if self.stage == Stage::Open {
@@ -2077,6 +2103,10 @@ impl App for Keyring {
 
             _ => Heeded::Not,
         }
+    }
+
+    fn stepped(&self, stepping: Stepping, _: Option<&str>) -> Option<Message> {
+        Some(Message::Steps(stepping))
     }
 
     fn commands(&self) -> Vec<Command<Message>> {

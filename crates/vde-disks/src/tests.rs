@@ -5,7 +5,7 @@ use vde_drives::{
     Abilities, Deed, Disk, Error, Format, Free, Health, Holds, Image, Kind, Part, Piece, Read,
     Reading, Readings, Resizes, Speed, Table, Test, Unit, Verdict,
 };
-use vde_toolkit::{Offscreen, config::Settings, widgets::Measure};
+use vde_toolkit::{Offscreen, Stepping, config::Settings, widgets::Measure};
 
 use crate::{
     app::{Disks, Message, Page},
@@ -559,4 +559,31 @@ fn a_size_is_typed_as_it_is_written_and_stays_within_its_bounds() {
     let typed = sizing.typed("300".to_owned()).size().unwrap();
 
     assert!(typed.abs_diff(300 * GIGABYTE) < MEBIBYTE && typed.is_multiple_of(MEBIBYTE));
+}
+
+#[test]
+fn the_side_buttons_go_back_to_the_drive_and_page_that_was_open() {
+    let mut window = window();
+    let shown = |window: &Offscreen<Disks>| {
+        let app = window.app();
+
+        (app.disk().unwrap().id().to_owned(), app.page)
+    };
+
+    let first = shown(&window);
+    let other = window.app().seen.disks.last().unwrap().id().to_owned();
+
+    window.says(Message::Goes(Page::Health));
+    window.says(Message::Chooses(other.clone()));
+
+    for (stepping, expected) in [
+        (Stepping::Back, (first.0.clone(), Page::Health)),
+        (Stepping::Back, first.clone()),
+        (Stepping::Forward, (first.0.clone(), Page::Health)),
+        (Stepping::Forward, (other, Page::Drive)),
+    ] {
+        window.says(Message::Steps(stepping));
+
+        assert_eq!(shown(&window), expected);
+    }
 }

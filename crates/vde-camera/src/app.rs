@@ -16,7 +16,7 @@ use vde_status::Device;
 use vde_stream::Mode;
 use vde_toolkit::{
     About, App, Command, Desk, Element, Heeded, Input, Leaf, OwnAsked, OwnSettings, Resting,
-    SettingsTab, TitleButton,
+    SettingsTab, Stepping, TitleButton,
     config::Settings,
     sheet::Change,
     wayland::{Files, PointerButton},
@@ -1232,6 +1232,13 @@ impl App for Camera {
         if !is_open {
             self.own.leaf_turned();
         }
+    }
+
+    fn stepped(&self, stepping: Stepping, _: Option<&str>) -> Option<Message> {
+        let goes_back =
+            stepping == Stepping::Back && self.looking.is_some() && !self.own.is_in_front();
+
+        goes_back.then_some(Message::Back)
     }
 
     fn commands(&self) -> Vec<Command<Message>> {

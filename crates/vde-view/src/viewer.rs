@@ -14,7 +14,7 @@ use vde_picture::Headroom;
 use vde_programs::{Dress, Mimes, own_icons};
 use vde_toolkit::{
     About, App, Area, Canvas, Carried, Closer, Command, Desk, Drawn, Element, Gives, Ground, Hand,
-    Heeded, Input, Leaf, Look, Looking, Piece, TitleButton, Tone, Wide,
+    Heeded, Input, Leaf, Look, Looking, Piece, Stepping, TitleButton, Tone, Wide,
     config::{self, Settings},
     is_leftward_now,
     theme::Appearance,
@@ -1521,6 +1521,13 @@ impl App for Viewer {
         }
 
         self.play_what_moves(desk);
+    }
+
+    fn stepped(&self, stepping: Stepping, _: Option<&str>) -> Option<Message> {
+        self.crop.is_none().then_some(Message::Step(match stepping {
+            Stepping::Back => -1,
+            Stepping::Forward => 1,
+        }))
     }
 
     fn commands(&self) -> Vec<Command<Message>> {

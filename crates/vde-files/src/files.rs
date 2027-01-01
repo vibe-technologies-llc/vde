@@ -15,7 +15,7 @@ use vde_programs::{Dress, FOLDER, Kinds, Mimes, Openers, is_a_program};
 use vde_shares::Meant;
 use vde_toolkit::{
     About, App, Command, Desk, Dialog, Element, Heading, Heeded, Input, Leaf, Neighbour, OwnAsked,
-    OwnSettings, Parcel, Pick, SettingsTab, Shuffle, TabAsked, Zoom,
+    OwnSettings, Parcel, Pick, SettingsTab, Shuffle, Stepping, TabAsked, Zoom,
     config::{self, Arranged, Detail, Settings, Sorted},
     sheet::Change,
     theme::Appearance,
@@ -1635,6 +1635,25 @@ impl App for Files {
 
         self.packs(Packs::Compress(said), desk);
         Heeded::Anew
+    }
+
+    fn stepped(&self, stepping: Stepping, region: Option<&str>) -> Option<Message> {
+        if self.own.is_in_front() {
+            return None;
+        }
+
+        let pointed_at = self.sides().into_iter().find(|side| {
+            region.is_some_and(|region| region.starts_with(&view::region_of_a_side(*side)))
+        });
+        let step = Message::Step(match stepping {
+            Stepping::Back => Step::Back,
+            Stepping::Forward => Step::Forward,
+        });
+
+        Some(match pointed_at {
+            Some(side) => Message::In(side, Box::new(step)),
+            None => step,
+        })
     }
 
     fn commands(&self) -> Vec<Command<Message>> {

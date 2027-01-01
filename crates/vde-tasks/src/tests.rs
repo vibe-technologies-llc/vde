@@ -10,7 +10,7 @@ use vde_load::{
     State, Thread, Who,
 };
 use vde_programs::Entry;
-use vde_toolkit::{App, Desk, Offscreen, config::Settings, widgets::Measure};
+use vde_toolkit::{App, Desk, Offscreen, Stepping, config::Settings, widgets::Measure};
 
 use crate::{
     acting::Deed,
@@ -674,4 +674,25 @@ fn the_priority_of_what_is_another_persons_is_changed_by_the_helper() {
     });
 
     assert!(is_told);
+}
+
+#[test]
+fn the_side_buttons_leave_a_log_and_come_back_to_it() {
+    let mut app = Tasks::default();
+    let mut desk = Desk::default();
+    let log = Page::Log(Whose::Yours, "tidepool.service".to_owned());
+
+    app.update(Message::Goes(Page::Services), &mut desk);
+    app.update(Message::Goes(log.clone()), &mut desk);
+
+    for (stepping, page) in [
+        (Stepping::Back, Page::Services),
+        (Stepping::Back, Page::Machine),
+        (Stepping::Forward, Page::Services),
+        (Stepping::Forward, log),
+    ] {
+        app.update(Message::Steps(stepping), &mut desk);
+
+        assert_eq!(app.page, page);
+    }
 }

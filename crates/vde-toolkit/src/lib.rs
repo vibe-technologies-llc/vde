@@ -41,6 +41,7 @@ mod sheets;
 mod slip;
 mod stage;
 mod starting;
+mod stepping;
 mod touch;
 mod window;
 mod words;
@@ -97,4 +98,5 @@ pub use crate::{
     },
     resting::Resting,
     starting::said_to_a_new_program,
+    stepping::{Stepping, Visited},
 };

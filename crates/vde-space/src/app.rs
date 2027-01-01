@@ -17,7 +17,7 @@ use vde_programs::own_icons;
 use vde_status::{Drive, Drives, OfADrive};
 use vde_toolkit::{
     About, App, Command, Desk, Dialog, Element, Heeded, Input, Leaf, OwnAsked, OwnSettings,
-    SettingsTab, Stroke, TitleButton,
+    SettingsTab, Stepping, Stroke, TitleButton,
     config::Settings,
     sheet::Change,
     widgets::{Entry, Icon, Measure, Rect},
@@ -900,6 +900,15 @@ impl App for SpaceApp {
 
     fn view(&self) -> Element<Message> {
         view::window(self)
+    }
+
+    fn stepped(&self, stepping: Stepping, _: Option<&str>) -> Option<Message> {
+        let goes_back = stepping == Stepping::Back
+            && !self.own.is_in_front()
+            && !self.shows_unreadable
+            && !self.history.is_empty();
+
+        goes_back.then_some(Message::Back)
     }
 
     fn commands(&self) -> Vec<Command<Message>> {

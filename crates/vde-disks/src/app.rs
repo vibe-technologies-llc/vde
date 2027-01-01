@@ -4,7 +4,7 @@ use vde_core::{Chord, Key, KeyEvent, Modifiers, Picture};
 use vde_drives::{Deed, Disk, Error, Image, Kind, Part, Piece, Readings, Speed, Verdict};
 use vde_programs::{Dress, own_icons};
 use vde_toolkit::{
-    About, App, Command, Desk, Dialog, Element, Heeded, Input, Post,
+    About, App, Command, Desk, Dialog, Element, Heeded, Input, Post, Stepping, Visited,
     config::Settings,
     own_name,
     widgets::{Icon, Measure, Rect},
@@ -26,6 +26,8 @@ pub enum Page {
     Health,
 }
 
+type Visit = (Option<String>, Page);
+
 #[derive(Clone, Debug)]
 pub enum Source {
     Disk(Box<Disk>),
@@ -44,6 +46,7 @@ pub enum Message {
     Chooses(String),
     ChoosesPiece(u64),
     Goes(Page),
+    Steps(Stepping),
     Asks(Box<Asks>),
     Does,
     NotNow,
@@ -62,6 +65,7 @@ pub enum Message {
 pub struct Disks {
     pub seen: Arc<Seen>,
     pub page: Page,
+    visited: Visited<Visit>,
     pub width: f32,
     pub height: f32,
     pub asking: Option<Asks>,
@@ -76,6 +80,10 @@ pub struct Disks {
 }
 
 impl Disks {
+    fn place(&self) -> Visit {
+        (self.disk().map(|disk| disk.id().to_owned()), self.page)
+    }
+
     pub fn disk(&self) -> Option<&Disk> {
         self.chosen
             .as_deref()
@@ -377,6 +385,10 @@ impl App for Disks {
         }
     }
 
+    fn stepped(&self, stepping: Stepping, _: Option<&str>) -> Option<Message> {
+        Some(Message::Steps(stepping))
+    }
+
     fn commands(&self) -> Vec<Command<Message>> {
         let is_plugged_in = self.disk().is_some_and(|disk| disk.is_plugged_in);
         let takes_out = is_plugged_in.then(|| {
@@ -423,15 +435,33 @@ impl App for Disks {
             Message::Remembered(history) => self.history = history,
 
             Message::Chooses(disk) => {
+                self.visited.leaves(self.place());
                 self.chosen = Some(disk);
                 self.piece = None;
                 self.page = Page::Drive;
                 desk.renew_the_commands();
             }
 
+            Message::Steps(stepping) => {
+                let is_there = |(disk, _): &Visit| {
+                    self.seen
+                        .disks
+                        .iter()
+                        .any(|known| Some(known.id()) == disk.as_deref())
+                };
+
+                if let Some((disk, page)) = self.visited.steps(stepping, self.place(), is_there) {
+                    self.chosen = disk;
+                    self.piece = None;
+                    self.page = page;
+                    desk.renew_the_commands();
+                }
+            }
+
             Message::ChoosesPiece(start) => self.piece = Some(start),
 
             Message::Goes(page) => {
+                self.visited.leaves(self.place());
                 self.page = page;
                 reads_the_history(desk.post());
             }

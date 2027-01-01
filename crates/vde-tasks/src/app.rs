@@ -15,6 +15,7 @@ use vde_load::{Error, Moment, Past, Process, State, Thread, Who};
 use vde_programs::{Dress, own_icons};
 use vde_toolkit::{
     About, Alone, App, AskedAgain, Awaited, Command, Desk, Element, Heeded, Input, Resting,
+    Stepping, Visited,
     config::{self, Settings},
     own_name,
     theme::Appearance,
@@ -74,6 +75,7 @@ pub enum Message {
     Services(Whose, Arc<[Service]>),
     ShowsTheServices(Shown),
     Goes(Page),
+    Steps(Stepping),
     SortsBy(Resource),
     SortsByName,
     Grows(Option<Resource>),
@@ -116,6 +118,7 @@ pub struct Tasks {
     alone: Option<Alone>,
     pub seen: Seen,
     pub page: Page,
+    visited: Visited<Page>,
     pub services: Arc<[Service]>,
     pub has_no_services: bool,
     pub system_services: Arc<[Service]>,
@@ -498,18 +501,44 @@ impl Tasks {
 
     fn goes(&mut self, page: Page, desk: &mut Desk<Message>) {
         if self.page != page {
-            self.page = page;
-            self.laid_open = None;
-            self.grown = None;
-            desk.renew_the_commands();
-            self.opens_the_log(desk);
-            self.watches_the_threads(desk);
+            self.visited.leaves(self.page.clone());
+            self.turns_to(page, desk);
+        }
+    }
 
-            if self.page == Page::Services {
-                self.asked_at = None;
-                self.asked_the_system_at = None;
-                self.asks_for_the_services(desk);
-            }
+    fn goes_by_the_mouse(&mut self, stepping: Stepping, desk: &mut Desk<Message>) {
+        if stepping == Stepping::Back && self.laid_open.is_some() {
+            self.laid_open = None;
+            self.watches_the_threads(desk);
+            return;
+        }
+
+        if stepping == Stepping::Back && self.grown.take().is_some() {
+            return;
+        }
+
+        let is_there = |page: &Page| match page {
+            Page::Task(key) => self.seen.task(key).is_some(),
+            _ => true,
+        };
+
+        if let Some(page) = self.visited.steps(stepping, self.page.clone(), is_there) {
+            self.turns_to(page, desk);
+        }
+    }
+
+    fn turns_to(&mut self, page: Page, desk: &mut Desk<Message>) {
+        self.page = page;
+        self.laid_open = None;
+        self.grown = None;
+        desk.renew_the_commands();
+        self.opens_the_log(desk);
+        self.watches_the_threads(desk);
+
+        if self.page == Page::Services {
+            self.asked_at = None;
+            self.asked_the_system_at = None;
+            self.asks_for_the_services(desk);
         }
     }
 
@@ -838,6 +867,10 @@ impl App for Tasks {
         }
     }
 
+    fn stepped(&self, stepping: Stepping, _: Option<&str>) -> Option<Message> {
+        Some(Message::Steps(stepping))
+    }
+
     fn commands(&self) -> Vec<Command<Message>> {
         let victim = self.victim_among_the_chosen();
         let can_be_closed = matches!(&self.page, Page::Task(Key::Program(_)));
@@ -910,6 +943,7 @@ impl App for Tasks {
             }
 
             Message::Goes(page) => self.goes(page, desk),
+            Message::Steps(stepping) => self.goes_by_the_mouse(stepping, desk),
 
             Message::SortsBy(resource) => {
                 (self.sort, self.resource) = (Sort::By, resource);

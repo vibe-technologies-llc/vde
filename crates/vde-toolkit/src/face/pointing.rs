@@ -12,6 +12,7 @@ use crate::{
     element::{Look, Shuffle, Stroke, Turned, Zoom},
     news::Lifting,
     page::{Among, BarOf, Deed, Field, Marked, Seeing, Typed, Widening},
+    stepping::Stepping,
 };
 
 const RESTS_AFTER: Duration = Duration::from_millis(600);
@@ -1307,6 +1308,12 @@ impl<A: App> Face<A> {
             return;
         };
 
+        if let Some(stepping) = Stepping::by(button)
+            && self.steps(stepping, now)
+        {
+            return;
+        }
+
         if button == PointerButton::Left
             && self.over.is_none()
             && let Some(sides) = self.surface.and_then(|(x, y)| self.edges_at(x, y))
@@ -1351,6 +1358,41 @@ impl<A: App> Face<A> {
             self.press_the_panel(button, (x, y), now);
         } else {
             self.press_the_page(button, (x, y), is_again, at, now);
+        }
+    }
+
+    fn steps(&mut self, stepping: Stepping, now: Instant) -> bool {
+        if self.dialog.is_some() || self.is_showing_windows() {
+            return true;
+        }
+
+        match &self.over {
+            None => {
+                let means = self.app.stepped(stepping, self.region_below());
+
+                means.is_some_and(|means| {
+                    self.say(means, now);
+                    true
+                })
+            }
+
+            Some(Over::Leaf(open))
+                if stepping == Stepping::Back && !self.has_a_menu_on_the_leaf() =>
+            {
+                match self.app.backs_out(open.name) {
+                    Some(back) => self.say(back, now),
+                    None => self.leave_what_is_raised(),
+                }
+
+                true
+            }
+
+            Some(Over::Leaf(_) | Over::Menu(_)) => {
+                self.leave_what_is_raised();
+                true
+            }
+
+            Some(Over::Palette(_) | Over::Question(_)) => true,
         }
     }
 

@@ -23,7 +23,7 @@ use vde_packing::{Format, Kind, Level};
 use vde_programs::{DrawnIcons, Dress, Kinds, WantedIcon, own_icons};
 use vde_toolkit::{
     About, App, Command, Desk, Dialog, Element, Leaf, Neighbour, OwnAsked, OwnSettings, Pick,
-    Setting, SettingsTab, TabAsked,
+    Setting, SettingsTab, Stepping, TabAsked,
     config::Settings,
     sheet::{Body, Change as SheetChange, Group, Lies, Row as SheetRow},
     theme::Appearance,
@@ -536,6 +536,13 @@ impl App for ArchiveApp {
         } else {
             self.update(Message::Add(tab, files.paths, folder), desk);
         }
+    }
+
+    fn stepped(&self, stepping: Stepping, _: Option<&str>) -> Option<Message> {
+        (!self.own.is_in_front()).then_some(match stepping {
+            Stepping::Back => Message::GoBack,
+            Stepping::Forward => Message::GoForward,
+        })
     }
 
     fn dialog(&self) -> Option<Dialog<Self::Message>> {
