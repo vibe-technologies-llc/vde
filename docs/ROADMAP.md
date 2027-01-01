@@ -248,7 +248,6 @@ the settings say so. For one in a sandbox it is a wall.
 - [S] `vde-tasks`: ending and pausing what is another's and turning services of the system tried in a real session, with polkit asking and being said no to.
 - [S] `vde-view`: gain maps tried against photos that phones wrote, Apple's above all, whose curve is taken from what others measured of
   it, as no such photo and no HDR screen were at hand.
-- [S] `vde-view`: a JPEG with a gain map that is cropped keeps its base picture alone, so the new file has no light past white.
 - [S] `vde-view` with HDR pictures, gain maps and ten-bit pictures seen on a real HDR screen and on one without, and while the window is
   dragged from one to the other.
 - [L] `vde-play`: films and music, played right before anything else. Matrix, range, curve and primaries are as the film says (BT.601, 709, 2020, PQ, HLG), and sensible where it

@@ -95,6 +95,15 @@ pub(crate) fn append_to_a_riff(into: &mut Vec<u8>, kind: [u8; 4], body: &[u8]) {
     }
 }
 
+pub(crate) fn append_to_a_jpeg(into: &mut Vec<u8>, marker: u8, body: &[u8]) -> Option<()> {
+    let length = u16::try_from(body.len() + 2).ok()?;
+
+    into.extend([0xff, marker]);
+    into.extend(length.to_be_bytes());
+    into.extend(body);
+    Some(())
+}
+
 fn crc(bytes: &[u8]) -> u32 {
     const POLYNOMIAL: u32 = 0xedb8_8320;
 

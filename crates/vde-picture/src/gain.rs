@@ -1,3 +1,6 @@
+mod cut;
+mod told;
+
 use std::{
     array,
     io::Cursor,
@@ -7,8 +10,10 @@ use std::{
 
 use vde_color::{Colours, Matrix, Primaries, Signal, icc::Profile};
 use vde_core::{Deep, Size};
-use zune_core::colorspace::ColorSpace;
+use zune_core::{bytestream::ZCursor, colorspace::ColorSpace};
+use zune_jpeg::JpegDecoder;
 
+pub(crate) use crate::gain::cut::with_the_map_of;
 use crate::{
     bands::in_bands,
     deep::{Encoder, colours_said},
@@ -21,6 +26,20 @@ use crate::{
 const LEVELS: usize = 255 * 16 + 1;
 const MOST_STOPS: f64 = 16.0;
 const MOST_OFFSET: f64 = 1.0;
+
+const EXIF_AND_XMP_HOLDER: u8 = 0xe1;
+const ISO_AND_MPF_HOLDER: u8 = 0xe2;
+const XMP: &[u8] = b"http://ns.adobe.com/xap/1.0/\0";
+const ISO: &[u8] = b"urn:iso:std:iso:ts:21496:-1\0";
+const MPF: &[u8] = b"MPF\0";
+
+const MANY_CHANNELS: u8 = 0x80;
+const IN_THE_BASE_COLOURS: u8 = 0x40;
+const ONE_DENOMINATOR: u8 = 0x08;
+const FROM_BRIGHT_TO_PLAIN: u8 = 0x04;
+
+const VERSION_OF_ULTRA_HDR: &str = "hdrgm:Version";
+const POWER_OF_APPLES_MAP: f64 = 2.2;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Headroom {
@@ -55,6 +74,19 @@ struct Raising {
     factors: Box<[[f32; LEVELS]; 3]>,
     offset_of_the_base: [f32; 3],
     offset_of_the_bright: [f32; 3],
+}
+
+struct Base {
+    size: Size,
+    letters: Letters,
+    colours: Colours,
+    profile: Option<Vec<u8>>,
+}
+
+struct Head<'a> {
+    decoder: JpegDecoder<ZCursor<&'a [u8]>>,
+    size: Size,
+    channels: usize,
 }
 
 struct Samples {
@@ -138,8 +170,6 @@ impl Stops {
 
 impl Rule {
     fn raising(&self, headroom: Headroom) -> Option<Raising> {
-        const POWER_OF_APPLES_MAP: f64 = 2.2;
-
         let table = |factor: &dyn Fn(f64) -> f64| -> [f32; LEVELS] {
             array::from_fn(|level| factor(level as f64 / (LEVELS - 1) as f64) as f32)
         };
@@ -190,8 +220,35 @@ impl Rule {
     }
 }
 
-impl Samples {
-    fn of_a_map(jpeg: &[u8], most: Size) -> Option<Self> {
+impl Base {
+    fn of(jpeg: &[u8]) -> Option<Self> {
+        let mut decoder = jpeg_decoder(jpeg, ColorSpace::RGB);
+
+        decoder.decode_headers().ok()?;
+
+        let (width, height) = decoder.dimensions()?;
+
+        let size = sized(width, height).ok()?;
+        let letters = match decoder.input_colorspace()? {
+            ColorSpace::Luma => Letters::Grey,
+            ColorSpace::YCbCr => Letters::Rgb,
+            _ => return None,
+        };
+        let correction = correction_of_a_jpeg(&decoder, Unsaid::Srgb);
+
+        let colours = colours_said(letters, correction.as_ref())?;
+
+        (!colours.signal.is_hdr()).then(|| Self {
+            size,
+            letters,
+            colours,
+            profile: decoder.icc_profile(),
+        })
+    }
+}
+
+impl<'a> Head<'a> {
+    fn of_a_map(jpeg: &'a [u8], most: Size) -> Option<Self> {
         let mut decoder = jpeg_decoder(jpeg, ColorSpace::RGB);
 
         decoder.decode_headers().ok()?;
@@ -208,6 +265,26 @@ impl Samples {
             _ => return None,
         };
 
+        Some(Self {
+            decoder,
+            size,
+            channels,
+        })
+    }
+}
+
+impl Samples {
+    fn of_a_map(jpeg: &[u8], most: Size) -> Option<Self> {
+        Self::decoded(Head::of_a_map(jpeg, most)?)
+    }
+
+    fn decoded(head: Head<'_>) -> Option<Self> {
+        let Head {
+            mut decoder,
+            size,
+            channels,
+        } = head;
+
         if channels == 1 {
             let options = decoder.options().jpeg_set_out_colorspace(ColorSpace::Luma);
 
@@ -217,23 +294,40 @@ impl Samples {
         let profile = decoder.icc_profile();
         let bytes = decoder.decode().ok()?;
 
-        (bytes.len() >= width * height * channels).then_some(Self {
+        let length = size.width as usize * size.height as usize * channels;
+
+        (bytes.len() >= length).then_some(Self {
             size,
             channels,
             bytes,
             profile,
         })
     }
+
+    fn mix_the_rows(&self, down: Between, mixed: &mut [u32]) {
+        let length = mixed.len();
+        let row = |at: usize| &self.bytes[at * length..][..length];
+
+        for ((mixed, upper), lower) in mixed.iter_mut().zip(row(down.first)).zip(row(down.second)) {
+            *mixed = u32::from(*upper) * (256 - down.along) + u32::from(*lower) * down.along;
+        }
+    }
 }
 
 impl Between {
     fn of(place: usize, of: usize, within: usize) -> Self {
         let at = ((2 * place + 1) as u64 * within as u64 * 128 / of as u64).saturating_sub(128);
-        let first = ((at >> 8) as usize).min(within - 1);
+
+        Self::at(at, 0, within - 1)
+    }
+
+    fn at(at: u64, least: usize, most: usize) -> Self {
+        let at = at.clamp(least as u64 * 256, most as u64 * 256);
+        let first = (at >> 8) as usize;
 
         Self {
             first,
-            second: (first + 1).min(within - 1),
+            second: (first + 1).min(most),
             along: (at & 255) as u32,
         }
     }
@@ -265,23 +359,12 @@ impl<'a> GainMap<'a> {
     pub(crate) fn raised(&self, base: &'a [u8], headroom: Headroom) -> Option<Raised<'a>> {
         let raising = self.rule.raising(headroom)?;
 
-        let mut decoder = jpeg_decoder(base, ColorSpace::RGB);
-
-        decoder.decode_headers().ok()?;
-
-        let (width, height) = decoder.dimensions()?;
-
-        let size = sized(width, height).ok()?;
-        let letters = match decoder.input_colorspace()? {
-            ColorSpace::Luma => Letters::Grey,
-            ColorSpace::YCbCr => Letters::Rgb,
-            _ => return None,
-        };
-        let correction = correction_of_a_jpeg(&decoder, Unsaid::Srgb);
-
-        let colours = colours_said(letters, correction.as_ref())?;
-
-        (!colours.signal.is_hdr()).then_some(())?;
+        let Base {
+            size,
+            letters,
+            colours,
+            ..
+        } = Base::of(base)?;
 
         let map = Samples::of_a_map(self.jpeg, size)?;
         let other = self
@@ -289,9 +372,7 @@ impl<'a> GainMap<'a> {
             .is_in_other_colours()
             .then_some(map.profile.as_deref())
             .flatten()
-            .and_then(|profile| Profile::from_bytes(profile).ok()?.described().ok())
-            .map(|described| described.primaries)
-            .filter(Primaries::are_plausible);
+            .and_then(primaries_of);
         let into_other_colours = match other {
             Some(other) => Some(narrowed(&colours.primaries.conversion_to(&other)?)),
             None => None,
@@ -337,7 +418,7 @@ impl Raised<'_> {
             for (line, to) in band.chunks_mut(width).enumerate() {
                 let down = Between::of(first + line, height, self.map.size.height as usize);
 
-                self.mix_the_rows(down, &mut mixed);
+                self.map.mix_the_rows(down, &mut mixed);
                 most = most.max(if self.map.channels == 1 {
                     self.lay_a_line::<1>(&mixed, &across, &encoder, to)
                 } else {
@@ -383,15 +464,6 @@ impl Raised<'_> {
             Ok(())
         } else {
             decoder.decode_into(into).map_err(failed)
-        }
-    }
-
-    fn mix_the_rows(&self, down: Between, mixed: &mut [u32]) {
-        let length = mixed.len();
-        let row = |at: usize| &self.map.bytes[at * length..][..length];
-
-        for ((mixed, upper), lower) in mixed.iter_mut().zip(row(down.first)).zip(row(down.second)) {
-            *mixed = u32::from(*upper) * (256 - down.along) + u32::from(*lower) * down.along;
         }
     }
 
@@ -453,12 +525,6 @@ impl Raised<'_> {
 
 impl<'a> Segments<'a> {
     fn of(jpeg: &'a [u8]) -> Self {
-        const EXIF_AND_XMP_HOLDER: u8 = 0xe1;
-        const ISO_AND_MPF_HOLDER: u8 = 0xe2;
-        const XMP: &[u8] = b"http://ns.adobe.com/xap/1.0/\0";
-        const ISO: &[u8] = b"urn:iso:std:iso:ts:21496:-1\0";
-        const MPF: &[u8] = b"MPF\0";
-
         let mut segments = Self::default();
 
         walk_a_jpeg(&mut Cursor::new(jpeg), |_, kind, at, length| {
@@ -497,6 +563,12 @@ impl<'a> Segments<'a> {
     }
 }
 
+fn primaries_of(profile: &[u8]) -> Option<Primaries> {
+    let described = Profile::from_bytes(profile).ok()?.described().ok()?;
+
+    Some(described.primaries).filter(Primaries::are_plausible)
+}
+
 fn rule_of(map: &Segments<'_>, exif_of_the_base: Option<&[u8]>) -> Option<Rule> {
     const APPLES_MAP: &str = "urn:com:apple:photo:2020:aux:hdrgainmap";
     const MOST_OF_APPLE: f64 = 64.0;
@@ -507,7 +579,7 @@ fn rule_of(map: &Segments<'_>, exif_of_the_base: Option<&[u8]>) -> Option<Rule> 
 
     let xmp = map.xmp?;
 
-    if xmp.contains("hdrgm:Version") {
+    if xmp.contains(VERSION_OF_ULTRA_HDR) {
         return of_ultra_hdr(xmp).map(Rule::InStops);
     }
 
@@ -603,11 +675,6 @@ fn of_ultra_hdr(xmp: &str) -> Option<Stops> {
 }
 
 fn of_iso_21496(written: &[u8]) -> Option<Stops> {
-    const MANY_CHANNELS: u8 = 0x80;
-    const IN_THE_BASE_COLOURS: u8 = 0x40;
-    const ONE_DENOMINATOR: u8 = 0x08;
-    const FROM_BRIGHT_TO_PLAIN: u8 = 0x04;
-
     let mut rest = written;
 
     let mut next = |length: usize| {
@@ -809,14 +876,14 @@ mod tests {
         }
     }
 
-    fn fractions(numbers: &[(i32, u32)]) -> Vec<u8> {
+    pub(super) fn fractions(numbers: &[(i32, u32)]) -> Vec<u8> {
         numbers
             .iter()
             .flat_map(|(top, bottom)| [top.to_be_bytes(), bottom.to_be_bytes()].concat())
             .collect()
     }
 
-    fn iso_segment(flags: u8, numbers: &[u8]) -> Vec<u8> {
+    pub(super) fn iso_segment(flags: u8, numbers: &[u8]) -> Vec<u8> {
         segment(
             0xe2,
             &[
@@ -832,7 +899,7 @@ mod tests {
         painted(8, 8, &[iso_segment(flags, numbers)], |_, _| WHITE)
     }
 
-    fn apples_exif(headroom: (i32, i32), gain: (i32, i32), orientation: u16) -> Vec<u8> {
+    pub(super) fn apples_exif(headroom: (i32, i32), gain: (i32, i32), orientation: u16) -> Vec<u8> {
         let entry = |number: u16, kind: u16, count: u32, value: [u8; 4]| {
             [
                 &number.to_be_bytes()[..],

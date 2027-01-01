@@ -741,6 +741,22 @@ the samples are still in it. Arithmetic, 12-bit and lossless JPEGs, and any that
 A PNG of 16 bits, or of any depth in PQ or HLG, keeps its samples and what says what its colours mean, and nothing that could
 tell of the rest.
 
+**A JPEG with a gain map is cropped with its map** (`gain/cut.rs` and `gain/told.rs`), so the new file is as bright as the old one. Where the
+base was cut without loss and the frame falls on whole samples and the blocks of the map, the map is cut without loss as well. Everywhere else
+it is read from its samples and encoded anew at quality 98, grey or in three channels as it was. The frame is then a fraction of a sample, so
+the new map has as many samples as the frame covers, rounded up, and each takes the light of the very place it lies on, mixed from the two
+nearest each way, to 1/256 of a sample. Only samples the frame touches are mixed. One that stands for kept and cut pixels alike still holds
+both, and at the very edge the light may be off by half a step between two samples. The map is turned upright together with a base that is
+encoded anew, and lies as it was stored beside one that keeps its orientation.
+
+What says how the map is read is written anew from the numbers that were read, never copied as a whole: in ISO 21496-1, whose fractions
+come out as the same numbers, and in `hdrgm` with the directory of Google's container. The Multi-Picture index points to the map. Apple's
+curve can be said by neither, and its headroom lies in the notes of the camera, which do not go along. Its samples are therefore changed so that
+the same light comes out of a straight line in stops: the same on a screen that reaches the headroom of the picture. On one that reaches
+less, the middle of a picture of eight times white is up to an eighth brighter, as ISO 21496-1 goes there in stops and Apple in light. A base encoded anew is in sRGB, so a
+map with numbers or samples of its own for each channel says by a profile which colours it was made for. `hdrgm` cannot say that, and is
+written beside it only if the original had it. A map that is broken, or larger than its base, is left out and never fails the crop.
+
 **Which program opens a kind of file is kept in the person's own `mimeapps.list`**, read and edited by `Openers` in `vde-programs`
 for both the file manager and the settings, leaving everything else in the file untouched.
 

@@ -11,10 +11,10 @@ use std::{fs::File, io::Cursor, ops::ControlFlow, path::Path};
 use vde_core::{Pixels, Rect};
 
 pub use crate::cutting::grid::Grid;
-pub(crate) use crate::cutting::of_jpeg::grid_of as grid_of_a_jpeg;
+pub(crate) use crate::cutting::of_jpeg::{cut_bare as cut_a_bare_jpeg, grid_of as grid_of_a_jpeg};
 use crate::{
     error::{Error, Result},
-    moving, outside,
+    gain, moving, outside,
     parts::{self, PNG_SIGNATURE, append_to_a_png},
     read::{Kind, MOST_BYTES, decoded, whole},
     shot::{EXIF, walk_a_jpeg, whole_part},
@@ -50,7 +50,8 @@ pub(crate) fn cut_bytes(
 
     let untouched = match kind {
         Kind::Png => of_png::cut_with_its_samples(&bytes, part)?,
-        Kind::Jpeg if coding == Coding::AsStored => of_jpeg::cut(&bytes, part),
+        Kind::Jpeg if coding == Coding::AsStored => of_jpeg::cut(&bytes, part)
+            .map(|cut| gain::with_the_map_of(&bytes, cut, part, Coding::AsStored)),
         _ => None,
     };
 
@@ -58,18 +59,26 @@ pub(crate) fn cut_bytes(
         return Ok(cut);
     }
 
-    let pixels = decoded(&bytes, 0)?;
-    let all = Rect {
-        size: pixels.size,
-        ..Rect::default()
-    };
+    let cut = {
+        let pixels = decoded(&bytes, 0)?;
+        let all = Rect {
+            size: pixels.size,
+            ..Rect::default()
+        };
 
-    let cut = pixels.cut(part.shared_with(&all).ok_or_else(cannot)?);
+        pixels.cut(part.shared_with(&all).ok_or_else(cannot)?)
+    };
     let facts =
         exif_in(&bytes, kind).and_then(|exif| facts::kept(&exif, facts::Samples::Converted));
 
     match kind {
-        Kind::Jpeg => a_jpeg(&cut, facts.as_deref()),
+        Kind::Jpeg => {
+            let jpeg = a_jpeg(&cut, facts.as_deref())?;
+
+            drop(cut);
+            Ok(gain::with_the_map_of(&bytes, jpeg, part, Coding::Anew))
+        }
+
         Kind::WebP => a_webp(&cut, facts),
         _ => a_png(&cut, facts.as_deref()),
     }

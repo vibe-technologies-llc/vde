@@ -11,6 +11,7 @@ use crate::{
         remade::Remaking,
         scans::{Part, Plane, Scan, decoded},
     },
+    parts::append_to_a_jpeg,
     read::sized,
     shot::{EXIF, shot_in},
     turn::Turn,
@@ -508,7 +509,7 @@ impl Coefficients {
 
                 None => {
                     is_extended |= quant[0] >> 4 == 1;
-                    write_a_segment(&mut into, QUANT_TABLES, quant)?;
+                    append_to_a_jpeg(&mut into, QUANT_TABLES, quant)?;
                     written_quants.push(quant);
                 }
             }
@@ -528,13 +529,13 @@ impl Coefficients {
 
         let kind = if is_extended { EXTENDED } else { BASELINE };
 
-        write_a_segment(&mut into, kind, &frame)?;
+        append_to_a_jpeg(&mut into, kind, &frame)?;
 
         for (kind, of_a_kind) in tables.iter().enumerate() {
             for (class, table) in of_a_kind.iter().take(classes).enumerate() {
                 let told = [&[(kind << 4 | class) as u8][..], &table.table].concat();
 
-                write_a_segment(&mut into, HUFFMAN_TABLES, &told)?;
+                append_to_a_jpeg(&mut into, HUFFMAN_TABLES, &told)?;
             }
         }
 
@@ -547,7 +548,7 @@ impl Coefficients {
         }
 
         scan.extend([0, LAST_VALUE, 0]);
-        write_a_segment(&mut into, SCAN, &scan)?;
+        append_to_a_jpeg(&mut into, SCAN, &scan)?;
 
         let mut bits = BitWriter::after(into);
 
@@ -586,13 +587,13 @@ impl Coefficients {
                 && body.starts_with(JFIF)
                 && let Some(facts) = body.get(..BEFORE_THE_SMALL_PICTURE)
             {
-                write_a_segment(into, marker, &[facts, &[0, 0]].concat())?;
+                append_to_a_jpeg(into, marker, &[facts, &[0, 0]].concat())?;
                 break;
             }
         }
 
         if let Some(exif) = exif {
-            write_a_segment(into, EXIF_HOLDER, &[EXIF, exif].concat())?;
+            append_to_a_jpeg(into, EXIF_HOLDER, &[EXIF, exif].concat())?;
         }
 
         for (marker, body) in kept {
@@ -600,7 +601,7 @@ impl Coefficients {
                 || (marker == ADOBE_HOLDER && body.starts_with(ADOBE));
 
             if is_wanted {
-                write_a_segment(into, marker, body)?;
+                append_to_a_jpeg(into, marker, body)?;
             }
         }
 
@@ -626,6 +627,21 @@ pub(super) fn cut(bytes: &[u8], part: Rect) -> Option<Vec<u8>> {
     let planes = coefficients.cut(part)?;
 
     coefficients.written(&planes, part.size, bytes, kept_exif(bytes, turn).as_deref())
+}
+
+pub(crate) fn cut_bare(bytes: &[u8], part: Rect) -> Option<Vec<u8>> {
+    let coefficients = Coefficients::read(bytes)?;
+    let head = &coefficients.head;
+
+    let all = Rect {
+        size: head.size,
+        ..Rect::default()
+    };
+
+    let is_inside = part.shared_with(&all) == Some(part);
+
+    (is_inside && Grid::new(head.unit(), Turn::default()).takes(part, head.size)).then_some(())?;
+    coefficients.written(&coefficients.cut(part)?, part.size, bytes, None)
 }
 
 pub(crate) fn grid_of(bytes: &[u8]) -> Option<Grid> {
@@ -774,15 +790,6 @@ fn measured(value: i32) -> (u32, u32) {
     let extra = if value < 0 { value - 1 } else { value };
 
     (length, extra.cast_unsigned())
-}
-
-fn write_a_segment(into: &mut Vec<u8>, marker: u8, body: &[u8]) -> Option<()> {
-    let length = u16::try_from(body.len() + 2).ok()?;
-
-    into.extend([0xff, marker]);
-    into.extend(length.to_be_bytes());
-    into.extend(body);
-    Some(())
 }
 
 #[cfg(test)]
