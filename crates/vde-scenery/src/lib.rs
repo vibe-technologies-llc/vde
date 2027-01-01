@@ -124,25 +124,21 @@ impl Scenery {
             former.scenery.draw(screen, on);
         }
 
+        let picture = match self.hung.as_ref().map(|hung| hung.seen(screen)) {
+            Some(Seen::NotYet) => return,
+            Some(Seen::Whole(picture)) => Some(picture),
+            Some(Seen::Broken) | None => None,
+        };
+
         on.enter(Entrance::Of(named(("scenery", self.changed))), (0.0, 0.0));
-        self.draw_what_hangs(screen, on);
-        on.entered();
-    }
+        on.fill(screen, on.wear.floor, 0.0);
 
-    fn draw_what_hangs(&self, screen: Rect, on: &mut Sketch<'_>) {
-        match self.hung.as_ref().map(|hung| hung.seen(screen)) {
-            Some(Seen::Whole(picture)) => {
-                on.fill(screen, on.wear.floor, 0.0);
-                on.picture(screen, &picture);
-            }
-
-            Some(Seen::NotYet) => {}
-
-            Some(Seen::Broken) | None => {
-                on.fill(screen, on.wear.floor, 0.0);
-                draw_the_hills(screen, on);
-            }
+        match picture {
+            Some(picture) => on.picture(screen, &picture),
+            None => draw_the_hills(screen, on),
         }
+
+        on.entered();
     }
 }
 
@@ -200,7 +196,7 @@ mod tests {
     }
 
     #[test]
-    fn the_former_wallpaper_stays_until_the_next_one_covers_it() {
+    fn the_former_wallpaper_stays_until_the_next_one_is_there_and_covers_it() {
         let (sender, told) = channel();
         let mut scenery = Scenery::default();
         let shows = |scenery: &mut Scenery, painted| {
@@ -215,19 +211,23 @@ mod tests {
 
         shows(&mut scenery, Painted::Ember);
 
-        assert_eq!(layers(&scenery), 1);
+        assert_eq!(layers(&scenery), 0);
 
         for _ in 0..2 {
             told.recv_timeout(PATIENCE).unwrap();
         }
 
-        shows(&mut scenery, Painted::Hills);
+        assert_eq!(layers(&scenery), 1);
+
+        shows(&mut scenery, Painted::Dusk);
+
+        assert_eq!(layers(&scenery), 1);
+
+        told.recv_timeout(PATIENCE).unwrap();
 
         assert_eq!(layers(&scenery), 2);
 
-        for _ in 0..2 {
-            told.recv_timeout(PATIENCE).unwrap();
-        }
+        told.recv_timeout(PATIENCE).unwrap();
 
         assert_eq!(layers(&scenery), 1);
     }
