@@ -505,7 +505,11 @@ fn depth(case: Case, Stand { goes, card, screen }: Stand, passage: Passage) -> P
         (Case::Window { .. }, _) => {
             let (smaller, lower, moves) = match passage {
                 Passage::Comes => (0.9, 10, Moves::by(FAR).fading(FADE)),
-                Passage::Goes => (0.91, 8, Moves::by(By::spring(27.0)).fading(FADE)),
+                Passage::Goes => (
+                    0.88,
+                    12,
+                    Moves::by(By::spring(20.0)).fading(By::spring(26.0).after(0.03)),
+                ),
             };
             let area = scaled(goes, smaller, middle_of(goes));
 
@@ -543,7 +547,7 @@ fn depth(case: Case, Stand { goes, card, screen }: Stand, passage: Passage) -> P
             let (smaller, nearer, moves) = match (case, passage) {
                 (Case::Preview(_), Passage::Comes) => (0.92, 8, Moves::by(NEAR).fading(FADE)),
                 (_, Passage::Comes) => (0.94, 16, Moves::by(NEAR).fading(FADE)),
-                (_, Passage::Goes) => (0.95, 12, Moves::by(FADE)),
+                (_, Passage::Goes) => (0.95, 12, Moves::by(By::spring(36.0))),
             };
             let area = scaled(goes, smaller, hinge.point_of(card));
 
@@ -567,7 +571,7 @@ fn depth(case: Case, Stand { goes, card, screen }: Stand, passage: Passage) -> P
 
             let (by, moves) = match passage {
                 Passage::Comes => (28, Moves::by(NEAR).fading(FADE)),
-                Passage::Goes => (20, Moves::by(By::spring(24.0)).fading(FADE)),
+                Passage::Goes => (20, Moves::by(By::spring(24.0)).fading(By::spring(30.0))),
             };
             let area = scaled(goes, SMALLER, middle_of(goes));
 
