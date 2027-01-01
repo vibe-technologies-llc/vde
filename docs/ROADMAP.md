@@ -293,6 +293,9 @@ either side sleeps or changes its network, and breaks off a file at the first hi
   Swift with SwiftUI on iOS. Both lie in `phones/` in a workspace of their own, as the bindings between the languages need `unsafe`, which the crates of VDE forbid.
 - **What a phone does not allow is said**, in the app and here. Android lets no app read the clipboard from behind, so it is sent by a tile, a button in the notice or the share sheet. iOS lets no
   app see the notices of others, nor stay connected from behind: its notices come over Bluetooth, as a watch gets them, and the rest works while the app or its share sheet is open.
+- **The apps are one page about the computer**, the same idea on both: whether it is there and its battery, then send, clipboard and ring, what plays, what was copied there and the latest files. A permission is asked for
+  with its reason as it is first needed and not before, and what is refused is said where it is missed, with the way to the system's settings. That holds first for the local network, which both systems ask about and without which nothing works.
+- **What is sent while the computer is away waits** and goes by itself once it is back, for a week; then it is said that it was not sent. It can be taken back until then. A code to scan holds for five minutes, and "New code" makes another.
 - No account, no server of anybody, and nothing that counts who uses it.
 
 In the order they are built:
@@ -302,6 +305,7 @@ In the order they are built:
 - [L] `phones/android`: the app, in CI with its tests in an emulator: pairing, files and links from the share sheet and back, the clipboard, notices that are mirrored, answered and put away,
   what plays on the computer worked from the phone and the other way round, battery, ringing, a tile, and a line that holds while the phone lies there.
 - [L] `phones/ios`: the app, in CI on a Mac with its tests in a simulator: pairing, files and links from the share sheet and back, the clipboard, what plays on the computer, battery, ringing.
+  To be looked up before it is built, as it was told from memory: that the phone rings only while the app is open, whether iOS lets a file go on after one left the app, and whether the share sheet may reach the local network.
 - [L] `vde-phones`: the part of the session that answers phones and has them known to the rest: Settings → Phones with the code and what each may do, a tile in the panel with the battery, "Send to" in
   Files, files that arrive in Downloads with a notice, and the clipboard.
 - [M] `vde-phones`: the notices of an Android phone among those of the computer, with their pictures and answers; put away on one side, they are gone on the other. None while the phone is looked at,
@@ -318,23 +322,26 @@ In the order they are built:
 
 ## 10. More applications
 
-Each is a program of its own like those of section 8, begins with designs to choose from, and is small by itself: what one does well is not done again in another. Everything that
+Each is a program of its own like those of section 8, begins with designs to choose from where none is settled below, and is small by itself: what one does well is not done again in another. Everything that
 reads a file of a stranger does so in a process that may open nothing (`vde-apart`). None asks the network for anything before the person wanted what takes it, and the page says whom it asks.
 The small ones come first, as they are of use soonest.
 
 - [S] A color picked from the screen by the person: programs can ask for it over the portal now, and nothing offers it to who sits there. From the search, a key and the quick settings: a glass that
-  enlarges what is under the pointer, moved by the arrows one pixel at a time, and the average of a few pixels. Then a small window with the color as hex, RGB, HSL, OKLCH and for CSS, each copied by a click, the last
-  ones picked, and the contrast of two with what WCAG says of it. It is the color the program painted, not what the night light, HDR or the screen's profile made of it.
+  enlarges what is under the pointer, moved by the arrows one pixel at a time, and the average of 3 by 3 or 5 by 5 by the wheel. Settled: the color is copied as it is picked, and no window opens but a bar where it was picked, which says so and
+  goes at a click elsewhere. It unfolds to the color as hex, RGB, HSL, OKLCH and for CSS, each copied by a click, the contrast with another and what WCAG says of it, and the last ones picked. It is the color the program painted, not what
+  the night light, HDR or the screen's profile made of it. One outside sRGB is told as such, and a window that hides from screenshots gives none and is named.
 - [M] Settings → VPN: a page of its own, for WireGuard, in place of some rows under Network. What is there stays: made by hand or from a file, its keys, servers and addresses. What is missing: a tunnel
   by QR code, from a picture or the camera; whether it really works, told by the last handshake, what went each way and the address the world sees, rather than "connected" for a tunnel that answers nobody; nothing
   past the tunnel while it is meant to be on, also as it drops and as the computer starts; programs and networks of the house left out of it or only they within; on by itself on strange Wi-Fi; several at once;
   names asked only through it. In the panel one tile turns it on and chooses which. Its keys are given to the kernel by `vde-helper` where no NetworkManager runs.
 - [M] `vde-fonts`: every installed font seen with words of one's own, by kind, language and what it can do, and two beside each other. All its letters with their names, found and copied; the axes of a variable one
   and its OpenType features tried live; its licence and who made it. Installed by opening a file, for the person without a password or for everybody, with a word where one is there twice or is broken. Put away for programs
-  without being deleted, by a rule of fontconfig. Fonts from the network are not part of it.
+  without being deleted, by a rule of fontconfig. Fonts from the network are not part of it. Settled: a page of lines, each a font with one's own words, which unfolds where it lies to its axes, letters and licence; one is pinned to the top and the others
+  scroll past it. Fonts without the letters that were typed stand below the rest and say so.
 - [M] `vde-weather`: now, the hours and the days ahead for a few places, rain by the quarter hour, wind, sun and moon, air and pollen, and warnings of the weather services, drawn so that a day is understood at a
   glance. It asks Open-Meteo, which wants no key and no name, sends the place rounded to some kilometres, and keeps what it heard for when there is no network. A place is typed, never found out by itself. On the lock screen and in the
-  panel for who wants it there.
+  panel for who wants it there. Settled: places at the side, one line for the next 24 hours with the rain below it, then the week and the facts; the tile and the lock screen say it in a sentence, "Dry until 15:45, then rain". Units follow the language and can
+  be chosen. Open-Meteo may not have the warnings, so whom they come from is found out first.
 - [M] `vde-scan`: paper made into pictures and PDF. Scanners on the network and on USB without drivers, by eSCL (AirScan) and IPP over USB, which nearly all of the last ten years speak; older ones need SANE,
   which is C, and are told of as not supported. The preview with the frame found by itself, several pages by the feeder or one after another, straightened, cleaned of shadows, empty backs left out, turned and put in order. Letters read from it
   (`ocrs`, pure Rust) so that the PDF can be searched. A phone of section 9 is a scanner too.
