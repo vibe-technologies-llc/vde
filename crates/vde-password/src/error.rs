@@ -41,6 +41,15 @@ pub enum Error {
     },
     #[error("{name} cannot be logged in by themselves")]
     MayNotLogInByThemselves { name: String },
+    #[error("the administrator has said how polkit's questions are answered")]
+    PamSetByTheAdministrator,
+    #[error("PAM's module for fingers, or a stack for polkit to keep to, is not here")]
+    NoFingerForPam,
+    #[error("how polkit's questions are answered was not written down")]
+    PamNotKept {
+        #[source]
+        source: io::Error,
+    },
     #[error("getent, which knows people who are not in /etc/passwd, is not here")]
     NoDirectory,
     #[error("getent could not be asked")]

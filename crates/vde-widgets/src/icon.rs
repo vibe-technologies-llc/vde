@@ -194,6 +194,7 @@ outlines! {
     Function => "function",
     Backspace => "backspace",
     UpAndDown => "arrows-down-up",
+    Fingerprint => "fingerprint",
 }
 
 impl Icon {
@@ -406,6 +407,7 @@ mod tests {
             Icon::Function,
             Icon::Backspace,
             Icon::UpAndDown,
+            Icon::Fingerprint,
         ] {
             for side in [12, 14, 56] {
                 let pixels = icon.drawn(side);

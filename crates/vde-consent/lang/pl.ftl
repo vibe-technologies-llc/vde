@@ -82,3 +82,6 @@ sign-in-to = Logowanie do { $name }
 password-of-the-key = Hasło klucza
 password-of-the-proxy = Hasło serwera proxy
 code = Kod
+touch-the-reader = Dotknij czytnika linii papilarnych
+finger-not-read = Nie odczytano palca. Spróbuj ponownie
+password-once-the-reader-gives-up = W razie niepowodzenia: hasło

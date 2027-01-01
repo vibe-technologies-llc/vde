@@ -3,7 +3,9 @@ mod change;
 mod checker;
 mod directory;
 mod error;
+mod pam;
 mod people;
+mod written;
 
 pub const CHECKED_AT_LOGIN: &str = "VDE_PASSWORD_CHECKED_OF";
 
@@ -13,5 +15,6 @@ pub use crate::{
     checker::{Checker, Standing, waits_after},
     directory::{Directory, is_a_name, may_hold_others},
     error::{Error, Result},
+    pam::{FingerForPolkit, Pam},
     people::{People, Person, administrators, person_named, picture_of},
 };

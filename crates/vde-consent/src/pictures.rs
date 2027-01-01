@@ -6,17 +6,19 @@ use std::{
 
 use vde_core::{Pixels, Secret, Size};
 use vde_picture::write_a_png;
-use vde_status::{VpnReply, VpnSignIn, Wanted};
+use vde_status::{Heard, Reply, VpnReply, VpnSignIn, Wanted};
 use vde_toolkit::{App, Offscreen, config::Settings, render::Renderer, theme::Appearance};
 use vde_words::Language;
 use vde_work::{Asker, Missed, Question, WantsAnAnswer};
 
 use crate::{
+    Asking,
     question::{Answering, Message},
     tunnel::{self, SigningIn},
 };
 
 const INTO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/look/askpass");
+const PICTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/h/pictures");
 const CELL: Size = Size {
     width: 480,
     height: 640,
@@ -351,5 +353,89 @@ fn every_question_of_a_program_is_drawn_to_look_at() {
             .collect();
 
         written(format!("{}-tunnels", look.name), &sheet(&pictures));
+    }
+}
+
+#[test]
+#[ignore = "needs a GPU"]
+fn the_question_of_polkit_with_a_finger_is_drawn_to_look_at() {
+    let renderer = Renderer::open_to_draw().unwrap();
+    let says = |text: &str| Heard::Says(text.to_owned());
+    let states = [
+        (
+            "touch",
+            vec![says(
+                "Place your right index finger on the fingerprint reader",
+            )],
+        ),
+        (
+            "missed",
+            vec![
+                says("Place your right index finger on the fingerprint reader"),
+                Heard::Warns("Failed to match fingerprint".to_owned()),
+            ],
+        ),
+        (
+            "password",
+            vec![
+                says("Place your right index finger on the fingerprint reader"),
+                Heard::Wants {
+                    asked: "Password:".to_owned(),
+                    is_secret: true,
+                },
+            ],
+        ),
+    ];
+
+    for (look, appearance, language) in [
+        ("dark", Appearance::Dark, Language::English),
+        ("light", Appearance::Light, Language::English),
+        ("german", Appearance::Dark, Language::German),
+        ("arabic", Appearance::Dark, Language::Arabic),
+    ] {
+        let settings = settings_of(Look {
+            name: look,
+            appearance,
+            text: 1.0,
+            language,
+        });
+
+        vde_words::settle(Some(language));
+
+        for (state, heard) in &states {
+            let (_, nobody) = channel();
+            let asked = Asking {
+                about: "Authentication is required to install software".to_owned(),
+                program: Some("Software".to_owned()),
+                asker: None,
+                picture: None,
+                people: Vec::new(),
+                person: 0,
+                reply: Reply::to_nobody(),
+                heard: Some(nobody),
+                waits_for_a_touch: true,
+                is_shown: false,
+                finger: None,
+                wants: None,
+                typed: Secret::default(),
+                said: String::new(),
+                is_wrong: false,
+                is_over: false,
+            };
+            let measure = Offscreen::<Asking>::measure_of(&renderer, &settings);
+
+            let mut window = Offscreen::of(asked, &settings, measure);
+
+            window.is_sized(CELL.width as u32, CELL.height as u32);
+
+            for heard in heard {
+                window.says(crate::Message::Heard(heard.clone()));
+            }
+
+            let path = Path::new(PICTURES).join(format!("{look}-polkit-{state}.png"));
+
+            fs::create_dir_all(PICTURES).unwrap();
+            write_a_png(&taken(&renderer, window), File::create(path).unwrap()).unwrap();
+        }
     }
 }

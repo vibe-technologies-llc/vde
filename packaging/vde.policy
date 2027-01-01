@@ -55,6 +55,24 @@
     <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/vde/vde-helper</annotate>
     <annotate key="org.freedesktop.policykit.exec.argv1">login</annotate>
   </action>
+  <action id="vde.helper.finger">
+    <description>Choose whether a finger answers questions for the password</description>
+    <description xml:lang="ar">اختيار ما إذا كانت البصمة تجيب عن أسئلة كلمة المرور</description>
+    <description xml:lang="de">Festlegen, ob ein Finger Fragen nach dem Passwort beantwortet</description>
+    <description xml:lang="pl">Wybór, czy palec odpowiada na pytania o hasło</description>
+    <message>A password is needed to change whether a finger answers for it</message>
+    <message xml:lang="ar">تلزم كلمة المرور لتغيير ما إذا كانت البصمة تنوب عنها</message>
+    <message xml:lang="de">Um zu ändern, ob ein Finger dafür genügt, ist ein Passwort nötig</message>
+    <message xml:lang="pl">Aby zmienić, czy zamiast niego wystarczy palec, potrzebne jest hasło</message>
+    <icon_name>auth-fingerprint</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/vde/vde-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">finger</annotate>
+  </action>
   <action id="vde.helper.shares">
     <description>Open and leave shares of the network</description>
     <description xml:lang="ar">فتح المجلدات المشتركة على الشبكة ومغادرتها</description>

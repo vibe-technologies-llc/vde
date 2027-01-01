@@ -7,6 +7,7 @@ pub mod connections;
 pub mod date_and_time;
 pub mod defaults;
 mod ease;
+pub mod fingers;
 mod glass;
 pub mod keyboard;
 mod language;
@@ -92,7 +93,12 @@ pub fn sheet_of(page: Page, app: &SettingsApp) -> Sheet {
 
         Page::Keyboard => keyboard::fill(&mut sheet, app),
         Page::Pointing => pointing::fill(&mut sheet),
-        Page::Security => security::fill(&mut sheet, app),
+
+        Page::Security => {
+            fingers::fill(&mut sheet, &app.fingers);
+            security::fill(&mut sheet, app);
+        }
+
         Page::Rest => rest::fill(&mut sheet, app),
         Page::People => people::fill(&mut sheet, app),
         Page::DateAndTime => date_and_time::fill(&mut sheet, app),

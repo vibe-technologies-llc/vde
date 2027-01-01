@@ -48,6 +48,7 @@ pub struct Person {
 pub enum Heard {
     Wants { asked: String, is_secret: bool },
     Says(String),
+    Warns(String),
     Wrong,
     Unreachable(String),
     Over,
@@ -65,6 +66,7 @@ pub struct Consent {
 
 #[derive(Clone, Debug)]
 pub struct Reply {
+    shows: Sender<()>,
     says: Sender<Said>,
     end: End,
 }
@@ -115,9 +117,14 @@ enum Next {
 impl Reply {
     pub fn to_nobody() -> Self {
         Self {
+            shows: channel().0,
             says: channel().0,
             end: End::default(),
         }
+    }
+
+    pub fn is_shown(&self) {
+        let _ = self.shows.send(());
     }
 
     pub fn secret(&self, secret: Secret) {
@@ -203,6 +210,7 @@ impl<T: Fn(Consent) -> bool + Send + Sync + 'static> Agent<T> {
         let end = End::default();
         let (tells, heard) = channel();
         let (says, said) = channel();
+        let (shows, shown) = channel();
 
         let consent = Consent {
             about: message,
@@ -211,6 +219,7 @@ impl<T: Fn(Consent) -> bool + Send + Sync + 'static> Agent<T> {
             people,
             heard,
             reply: Reply {
+                shows,
                 says,
                 end: end.clone(),
             },
@@ -223,7 +232,13 @@ impl<T: Fn(Consent) -> bool + Send + Sync + 'static> Agent<T> {
         if (self.asks)(consent) {
             let (end, cookie) = (end.clone(), cookie.clone());
 
-            thread::spawn(move || talk(first, &cookie, &tells, &said, &end));
+            thread::spawn(move || {
+                let Some(person) = once_shown(first, &shown, &said) else {
+                    return end.comes(false);
+                };
+
+                talk(person, &cookie, &tells, &said, &end);
+            });
         } else {
             end.comes(false);
         }
@@ -322,6 +337,20 @@ impl Helper {
     }
 }
 
+fn once_shown(first: Person, shown: &Receiver<()>, said: &Receiver<Said>) -> Option<Person> {
+    shown.recv().ok()?;
+
+    let chosen = said
+        .try_iter()
+        .filter_map(|said| match said {
+            Said::As(other) => Some(other),
+            Said::Secret(_) => None,
+        })
+        .last();
+
+    Some(chosen.unwrap_or(first))
+}
+
 fn talk(first: Person, cookie: &str, tells: &Sender<Heard>, said: &Receiver<Said>, end: &End) {
     let mut person = first;
 
@@ -376,7 +405,11 @@ fn talk_with(mut helper: Helper, tells: &Sender<Heard>, said: &Receiver<Said>, e
             "PAM_ERROR_MSG" | "PAM_TEXT_INFO" => {
                 last_said.clone_from(&about);
 
-                let _ = tells.send(Heard::Says(about));
+                let _ = tells.send(if kind == "PAM_ERROR_MSG" {
+                    Heard::Warns(about)
+                } else {
+                    Heard::Says(about)
+                });
             }
 
             "PAM_PROMPT_ECHO_OFF" | "PAM_PROMPT_ECHO_ON" => {
@@ -604,11 +637,15 @@ mod tests {
         process,
         sync::mpsc::channel,
         thread,
+        time::Duration,
     };
 
     use vde_core::Secret;
 
-    use super::{End, Heard, Helper, Next, Said, name_of, program_in, talk_with, without_escapes};
+    use super::{
+        End, Heard, Helper, Next, Person, Said, name_of, once_shown, program_in, talk_with,
+        without_escapes,
+    };
 
     #[test]
     fn debug_of_a_consent_reply_says_nothing_of_the_secret() {
@@ -664,6 +701,63 @@ mod tests {
         let next = talk_with(helper, &tells, &said, &End::default());
 
         assert!(matches!(next, Next::Stuck(why) if why == "not allowed"));
+    }
+
+    #[test]
+    fn nothing_is_asked_of_pam_until_the_question_is_shown_and_never_if_it_is_not() {
+        let person = |name: &str, number| Person {
+            name: name.to_owned(),
+            number,
+        };
+        let (shows, shown) = channel();
+        let (says, said) = channel();
+
+        says.send(Said::As(person("root", 0))).unwrap();
+
+        let waited = thread::spawn(move || once_shown(person("ada", 1000), &shown, &said));
+
+        thread::sleep(Duration::from_millis(100));
+
+        assert!(!waited.is_finished());
+
+        shows.send(()).unwrap();
+
+        assert_eq!(waited.join().unwrap(), Some(person("root", 0)));
+
+        let (shows, shown) = channel::<()>();
+        let (_says, said) = channel();
+
+        drop(shows);
+
+        assert_eq!(once_shown(person("ada", 1000), &shown, &said), None);
+    }
+
+    #[test]
+    fn what_pam_warns_of_is_told_apart_from_what_it_only_says() {
+        let (ours, mut theirs) = UnixStream::pair().unwrap();
+        let (tells, heard) = channel();
+        let (_says, said) = channel();
+        let helper = Helper {
+            lines: Box::new(BufReader::new(ours.try_clone().unwrap())),
+            into: Box::new(ours),
+        };
+
+        writeln!(
+            theirs,
+            "PAM_TEXT_INFO Place your finger\nPAM_ERROR_MSG Failed to match\nSUCCESS"
+        )
+        .unwrap();
+
+        let next = talk_with(helper, &tells, &said, &End::default());
+
+        assert!(matches!(next, Next::Granted));
+        assert_eq!(
+            heard.try_iter().collect::<Vec<_>>(),
+            [
+                Heard::Says("Place your finger".to_owned()),
+                Heard::Warns("Failed to match".to_owned()),
+            ]
+        );
     }
 
     #[test]

@@ -80,3 +80,6 @@ sign-in-to = Sign in to { $name }
 password-of-the-key = Password of the key
 password-of-the-proxy = Password of the proxy
 code = Code
+touch-the-reader = Touch the fingerprint reader
+finger-not-read = The finger was not read. Try again
+password-once-the-reader-gives-up = The password is asked if this fails

@@ -1,7 +1,10 @@
 mod around;
 mod error;
+mod finger;
 mod keyring;
 mod notice;
+#[cfg(test)]
+mod pictures;
 mod words;
 
 use std::{
@@ -23,7 +26,7 @@ use vde_core::{Chord, Key, Modifiers, Rgb, Secret};
 use vde_dates::Dates;
 use vde_password::{CHECKED_AT_LOGIN, Checker, People, Person, Standing, waits_after};
 use vde_scenery::Scenery;
-use vde_status::{Clock, Guard, Guarded, Held};
+use vde_status::{Clock, Fprint, Guard, Guarded, Held, Scan, Slip, Touched};
 use vde_toolkit::{
     App, Command, Desk, Element, Greeting, Hangs, Heeded, Hung, Input, PasswordPill, Place,
     SecretTyping, Text, Tone, Tried, Word,
@@ -37,6 +40,7 @@ use vde_words::common;
 use crate::{
     around::{Around, News},
     error::{Error, Result},
+    finger::Finger,
 };
 
 #[derive(Clone)]
@@ -48,6 +52,7 @@ struct Way {
     is_open: Arc<AtomicBool>,
     is_being_checked: Arc<AtomicBool>,
     wrong: Arc<AtomicU32>,
+    finger: Arc<Finger>,
 }
 
 struct Lock {
@@ -61,6 +66,7 @@ struct Lock {
     answer: Answer,
     has_caps_lock: bool,
     around: Around,
+    finger: Touched,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -79,6 +85,7 @@ enum Message {
     Try,
     Tried(Answer),
     CapsLock(bool),
+    Finger(Touched),
     Shows,
     Clear,
     Around(News),
@@ -103,6 +110,7 @@ impl Lock {
             answer: Answer::Awaited,
             has_caps_lock: false,
             around: Around::default(),
+            finger: Touched::Silent,
         }
     }
 
@@ -120,8 +128,7 @@ impl Lock {
         thread::spawn(move || {
             let answer = match way.checker.is_right(&way.person.name, &typed) {
                 Ok(true) => {
-                    way.is_open.store(true, Ordering::Release);
-                    (way.unlocks)();
+                    way.opens();
                     (way.opens_the_keyring)(&typed);
                     return true;
                 }
@@ -145,6 +152,18 @@ impl Lock {
     }
 }
 
+impl Way {
+    fn opens(&self) -> bool {
+        let is_the_first = !self.is_open.swap(true, Ordering::AcqRel);
+
+        if is_the_first {
+            (self.unlocks)();
+        }
+
+        is_the_first
+    }
+}
+
 impl Lock {
     fn word(&self) -> Option<Word> {
         let (icon, text, tone) = match self.answer {
@@ -154,7 +173,7 @@ impl Lock {
                 Tone::Warning,
             ),
 
-            Answer::Awaited => return None,
+            Answer::Awaited => return told_of_the_finger(self.finger),
             Answer::Checked => (None, words::a_moment(), Tone::Plain),
             Answer::Wrong => (Some(Icon::Trouble), words::that_was_not_it(), Tone::Danger),
             Answer::Unasked => (Some(Icon::Trouble), words::not_asked(), Tone::Danger),
@@ -212,6 +231,12 @@ impl App for Lock {
         }
 
         self.around.is_watched(&self.way.person, &desk.post());
+
+        let post = desk.post();
+
+        self.way
+            .finger
+            .shows_on(move |touched| post.send(Message::Finger(touched)));
     }
 
     fn settled(&mut self, settings: &Settings, desk: &mut Desk<Message>) {
@@ -222,6 +247,7 @@ impl App for Lock {
         self.scenery.show(&wall, move || post.send(Message::Ready));
         self.around
             .hears_what_plays(settings.rest.shows_what_plays, &desk.post());
+        self.way.finger.is_wanted(&settings.rest);
     }
 
     fn appearance(&self) -> Option<Appearance> {
@@ -331,6 +357,7 @@ impl App for Lock {
             }
 
             Message::CapsLock(is_on) => self.has_caps_lock = is_on,
+            Message::Finger(touched) => self.finger = touched,
 
             Message::Typed(typed) => {
                 self.typed = typed;
@@ -343,6 +370,26 @@ impl App for Lock {
             Message::Tried(answer) => self.answer = answer,
         }
     }
+}
+
+fn told_of_the_finger(touched: Touched) -> Option<Word> {
+    let (text, tone) = match touched {
+        Touched::Silent | Touched::Matched => return None,
+        Touched::Listening(Scan::Press) => (words::or_touch_the_reader(), Tone::Faint),
+        Touched::Listening(Scan::Swipe) => (words::or_swipe_a_finger(), Tone::Faint),
+        Touched::Slipped(Slip::Unread) => (words::finger_not_read(), Tone::Warning),
+        Touched::Slipped(Slip::TooShort) => (words::finger_too_short(), Tone::Warning),
+        Touched::Slipped(Slip::NotCentred) => (words::finger_not_centred(), Tone::Warning),
+        Touched::Slipped(Slip::StillThere) => (words::finger_lift_first(), Tone::Warning),
+        Touched::NotThatOne => (words::finger_not_that_one(), Tone::Danger),
+        Touched::GivenUp => (words::finger_given_up(), Tone::Danger),
+    };
+
+    Some(Word {
+        icon: Some(Icon::Fingerprint),
+        text: text.to_owned(),
+        tone,
+    })
 }
 
 fn main() -> ExitCode {
@@ -386,14 +433,21 @@ fn done() -> Result<()> {
         true
     });
 
+    let finger = Arc::new(Finger::new(Some(Fprint::of_the_system())).heeds_who_is_there());
+
     loop {
         for gated in gate.wait()? {
             match gated {
-                Gated::IsLocked => {
-                    open_the_lock(checker.clone(), person.clone(), gate.latch(), &is_locked);
-                }
+                Gated::IsLocked => open_the_lock(
+                    checker.clone(),
+                    person.clone(),
+                    gate.latch(),
+                    &is_locked,
+                    &finger,
+                ),
 
                 Gated::IsCovered => {
+                    finger.is_covered();
                     is_locked.store(true, Ordering::Release);
                     sleeps.lock().take();
                     thread::spawn(keyring::is_told_of_the_lock);
@@ -463,7 +517,13 @@ fn checkable(
     }
 }
 
-fn open_the_lock(checker: Checker, person: Person, latch: Latch, is_locked: &Arc<AtomicBool>) {
+fn open_the_lock(
+    checker: Checker,
+    person: Person,
+    latch: Latch,
+    is_locked: &Arc<AtomicBool>,
+    finger: &Arc<Finger>,
+) {
     let is_locked = Arc::clone(is_locked);
     let way = Way {
         checker,
@@ -473,12 +533,17 @@ fn open_the_lock(checker: Checker, person: Person, latch: Latch, is_locked: &Arc
         is_open: Arc::default(),
         is_being_checked: Arc::default(),
         wrong: Arc::default(),
+        finger: Arc::clone(finger),
     };
+
+    let turn = opens_by_finger(&way, keyring::is_told_of_the_opening);
 
     thread::spawn(move || {
         let is_open = Arc::clone(&way.is_open);
+        let each = way.clone();
+
         let shown =
-            vde_toolkit::run_on_each_named_screen(move |screen| Lock::new(way.clone(), screen))
+            vde_toolkit::run_on_each_named_screen(move |screen| Lock::new(each.clone(), screen))
                 .map_err(Error::from)
                 .and_then(|()| {
                     is_open
@@ -486,6 +551,8 @@ fn open_the_lock(checker: Checker, person: Person, latch: Latch, is_locked: &Arc
                         .then_some(())
                         .ok_or(Error::Closed)
                 });
+
+        way.finger.ends(turn);
 
         if let Err(error) = shown {
             let _ = vde_core::outcome("vde-lock", Err(error));
@@ -498,6 +565,16 @@ fn open_the_lock(checker: Checker, person: Person, latch: Latch, is_locked: &Arc
     });
 }
 
+fn opens_by_finger(way: &Way, tells_the_keyring: fn()) -> u64 {
+    let opened = way.clone();
+
+    way.finger.begins(move || {
+        if opened.opens() {
+            tells_the_keyring();
+        }
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use std::{
@@ -508,17 +585,96 @@ mod tests {
         sync::{
             Arc,
             atomic::{AtomicBool, Ordering},
+            mpsc::{Receiver, channel},
         },
         thread,
         time::Duration,
     };
 
+    use vde_config::Rest;
     use vde_core::Secret;
     use vde_password::{Checker, People};
+    use vde_status::{Scan, Slip, StandIn, Touched};
     use vde_toolkit::{App, Desk};
 
-    use super::{Lock, Message, Way, checkable};
-    use crate::error::Error;
+    use super::{Finger, Lock, Message, Way, checkable, opens_by_finger};
+    use crate::{error::Error, words};
+
+    const SOON: Duration = Duration::from_secs(20);
+
+    struct Fingered {
+        fprintd: StandIn,
+        way: Way,
+        lock: Lock,
+        opened: Arc<AtomicBool>,
+        heard: Receiver<Touched>,
+        turn: u64,
+        folder: PathBuf,
+    }
+
+    impl Fingered {
+        fn locked(name: &str) -> Self {
+            let fprintd = StandIn::new(name);
+            let (mut way, opened, folder) = test_way(name, r#"[ "$(tr -d '\0')" = "open" ]"#);
+
+            way.finger = Arc::new(Finger::new(Some(fprintd.door())));
+
+            let (tells, heard) = channel();
+
+            let turn = opens_by_finger(&way, || {});
+
+            way.finger
+                .shows_on(move |touched| tells.send(touched).is_ok());
+            way.finger.is_wanted(&Rest::default());
+
+            Self {
+                fprintd,
+                lock: Lock::new(way.clone(), None),
+                way,
+                opened,
+                heard,
+                turn,
+                folder,
+            }
+        }
+
+        fn covered(name: &str) -> Self {
+            let mut fingered = Self::locked(name);
+
+            fingered.way.finger.is_covered();
+            fingered.sees(Touched::Listening(Scan::Press));
+            fingered
+        }
+
+        fn sees(&mut self, wanted: Touched) {
+            loop {
+                let touched = self.heard.recv_timeout(SOON).unwrap();
+
+                self.lock
+                    .update(Message::Finger(touched), &mut Desk::default());
+
+                if touched == wanted {
+                    return;
+                }
+            }
+        }
+
+        fn told(&self) -> String {
+            self.lock.word().map(|word| word.text).unwrap_or_default()
+        }
+
+        fn is_open(&self) -> bool {
+            self.opened.load(Ordering::Acquire)
+        }
+    }
+
+    impl Drop for Fingered {
+        fn drop(&mut self) {
+            self.way.finger.ends(self.turn);
+
+            let _ = fs::remove_dir_all(&self.folder);
+        }
+    }
 
     fn test_way(name: &str, script: &str) -> (Way, Arc<AtomicBool>, PathBuf) {
         let folder = std::env::temp_dir().join(format!("vde-lock-app-{name}-{}", process::id()));
@@ -542,6 +698,7 @@ mod tests {
             is_open: Arc::default(),
             is_being_checked: Arc::default(),
             wrong: Arc::default(),
+            finger: Arc::new(Finger::new(None)),
         };
 
         (way, unlocked, folder)
@@ -636,6 +793,198 @@ mod tests {
         let anew = Lock::new(way, None);
 
         assert!(anew.typed.is_empty());
+
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    #[ignore = "needs dbus-daemon"]
+    fn an_enrolled_finger_opens_the_lock_once_it_covers_and_not_before() {
+        let mut fingered = Fingered::locked("lock-match");
+
+        thread::sleep(Duration::from_millis(300));
+
+        assert!(fingered.fprintd.calls().is_empty());
+        assert_eq!(fingered.told(), "");
+
+        fingered.way.finger.is_covered();
+        fingered.sees(Touched::Listening(Scan::Press));
+
+        assert_eq!(fingered.told(), words::or_touch_the_reader());
+        assert!(!fingered.is_open());
+
+        fingered.fprintd.touches("verify-match");
+        fingered.sees(Touched::Matched);
+
+        assert!(fingered.is_open());
+        assert_eq!(fingered.told(), "");
+    }
+
+    #[test]
+    #[ignore = "needs dbus-daemon"]
+    fn wrong_fingers_and_slips_are_told_and_never_open_the_lock() {
+        let mut fingered = Fingered::covered("lock-wrong");
+
+        fingered.fprintd.touches("verify-swipe-too-short");
+        fingered.sees(Touched::Slipped(Slip::TooShort));
+
+        assert_eq!(fingered.told(), words::finger_too_short());
+
+        for tried in 1..=4 {
+            fingered.fprintd.touches("verify-no-match");
+            fingered.fprintd.waits_for("VerifyStart(any)", tried + 1);
+        }
+
+        fingered.sees(Touched::NotThatOne);
+
+        assert_eq!(fingered.told(), words::finger_not_that_one());
+
+        fingered.fprintd.touches("verify-no-match");
+        fingered.sees(Touched::GivenUp);
+
+        assert_eq!(fingered.told(), words::finger_given_up());
+        assert!(!fingered.is_open());
+        assert!(!fingered.fprintd.is_claimed());
+    }
+
+    #[test]
+    #[ignore = "needs dbus-daemon"]
+    fn a_reader_that_goes_a_daemon_that_dies_or_a_stranger_never_open_the_lock() {
+        let mut fingered = Fingered::covered("lock-gone");
+
+        fingered.fprintd.stranger_says("verify-match");
+        thread::sleep(Duration::from_millis(300));
+
+        assert!(!fingered.is_open());
+
+        fingered.fprintd.dies();
+        fingered.sees(Touched::Silent);
+
+        assert!(!fingered.is_open());
+
+        fingered.fprintd.comes_back();
+        fingered.sees(Touched::Listening(Scan::Press));
+        fingered.fprintd.unplugs();
+        fingered.sees(Touched::Silent);
+
+        assert_eq!(fingered.told(), "");
+        assert!(!fingered.is_open());
+    }
+
+    #[test]
+    #[ignore = "needs dbus-daemon"]
+    fn the_reader_is_taken_again_after_sleep() {
+        let mut fingered = Fingered::covered("lock-sleep");
+
+        fingered.fprintd.falls_asleep(true);
+        fingered.sees(Touched::Silent);
+
+        assert!(!fingered.fprintd.is_claimed());
+
+        fingered.fprintd.falls_asleep(false);
+        fingered.sees(Touched::Listening(Scan::Press));
+        fingered.fprintd.touches("verify-match");
+        fingered.sees(Touched::Matched);
+
+        assert!(fingered.is_open());
+    }
+
+    #[test]
+    #[ignore = "needs dbus-daemon"]
+    fn the_password_works_while_a_finger_is_waited_for() {
+        let mut fingered = Fingered::covered("lock-password");
+        let mut desk = Desk::default();
+
+        fingered
+            .lock
+            .update(Message::Typed(Secret::of("open")), &mut desk);
+        fingered.lock.update(Message::Try, &mut desk);
+
+        for _ in 0..200 {
+            if fingered.is_open() {
+                break;
+            }
+
+            thread::sleep(Duration::from_millis(25));
+        }
+
+        assert!(fingered.is_open());
+
+        fingered.way.finger.ends(fingered.turn);
+        fingered.fprintd.waits_for("Release", 1);
+    }
+
+    #[test]
+    #[ignore = "needs dbus-daemon"]
+    fn switched_off_in_the_settings_the_reader_is_not_asked_or_given_back() {
+        let mut fingered = Fingered::covered("lock-off");
+        let off = Rest {
+            finger_opens: false,
+            ..Rest::default()
+        };
+
+        fingered.way.finger.is_wanted(&off);
+        fingered.sees(Touched::Silent);
+        fingered.fprintd.waits_for("Release", 1);
+
+        assert_eq!(fingered.told(), "");
+        assert!(!fingered.is_open());
+    }
+
+    #[test]
+    #[ignore = "needs dbus-daemon"]
+    fn switching_the_finger_off_and_on_does_not_start_the_count_of_wrong_ones_over() {
+        let mut fingered = Fingered::covered("lock-off-and-on");
+        let off = Rest {
+            finger_opens: false,
+            ..Rest::default()
+        };
+
+        for tried in 1..=4 {
+            fingered.fprintd.touches("verify-no-match");
+            fingered.fprintd.waits_for("VerifyStart(any)", tried + 1);
+        }
+
+        fingered.sees(Touched::NotThatOne);
+        fingered.way.finger.is_wanted(&off);
+        fingered.sees(Touched::Silent);
+        fingered.way.finger.is_wanted(&Rest::default());
+        fingered.sees(Touched::Listening(Scan::Press));
+        fingered.fprintd.touches("verify-no-match");
+        fingered.sees(Touched::GivenUp);
+
+        assert!(!fingered.is_open());
+    }
+
+    #[test]
+    #[ignore = "needs dbus-daemon"]
+    fn a_lock_that_ends_late_leaves_the_one_that_came_after_it_its_reader() {
+        let mut fingered = Fingered::covered("lock-after-lock");
+
+        let first = fingered.turn;
+
+        let (way, opened, folder) = test_way("lock-after-lock-second", "false");
+        let way = Way {
+            finger: Arc::clone(&fingered.way.finger),
+            ..way
+        };
+
+        fingered.turn = opens_by_finger(&way, || {});
+        fingered.way.finger.is_covered();
+        fingered.way.finger.ends(first);
+        fingered.fprintd.waits_for("VerifyStart(any)", 2);
+        fingered.fprintd.touches("verify-match");
+
+        for _ in 0..200 {
+            if opened.load(Ordering::Acquire) {
+                break;
+            }
+
+            thread::sleep(Duration::from_millis(25));
+        }
+
+        assert!(opened.load(Ordering::Acquire));
+        assert!(!fingered.is_open());
 
         fs::remove_dir_all(folder).unwrap();
     }

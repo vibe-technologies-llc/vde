@@ -10,6 +10,7 @@ mod consent;
 mod ddc;
 mod drives;
 mod emblems;
+mod fingers;
 mod guard;
 mod joining;
 mod kept_openvpn;
@@ -22,7 +23,7 @@ mod ongoing;
 mod openvpn;
 mod patience;
 mod playing;
-#[cfg(test)]
+#[cfg(any(test, feature = "stand-in"))]
 mod private_bus;
 mod profile;
 mod profiles;
@@ -42,6 +43,8 @@ mod wireguard;
 mod words;
 mod x25519;
 
+#[cfg(any(test, feature = "stand-in"))]
+pub use crate::fingers::stand_in::StandIn;
 pub use crate::{
     accounts::{Account, AccountDeed, accounts},
     address::{Address, Domain, longest_prefix},
@@ -54,6 +57,10 @@ pub use crate::{
     consent::{Consent, Heard, Person, Reply},
     drives::{Drive, Drives, Make, OfADrive, Use},
     emblems::{Emblem, Emblems, MenuLine, OfEmblems},
+    fingers::{
+        Enrolled, Enrolment, Finger, FingerError, Fprint, Scan, Slip, Taken, Touched, Watching,
+        Wink,
+    },
     guard::{Guard, Guarded, Held},
     joining::{Joining, Login, Protection, Server, Way as EapWay},
     kept_openvpn::{KeptOpenVpn, OpenVpnChange, PasswordChange},

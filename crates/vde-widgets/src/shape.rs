@@ -200,6 +200,7 @@ pub enum Icon {
     Function,
     Backspace,
     UpAndDown,
+    Fingerprint,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

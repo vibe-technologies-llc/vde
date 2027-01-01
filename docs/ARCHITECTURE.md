@@ -2124,6 +2124,41 @@ key under the names `gcr` looks for. So VDE writes no cryptography of its own fo
 - **This keeps out who asks `vde-askpass`, not who steers the real tool.** A program that runs as the person can hand `ssh-add` an agent of
   its own, or `ssh` a server of its own. Only a sandbox is a wall.
 
+## A finger in place of the password
+
+The lock and the questions of polkit take a finger where `fprintd` has a reader and an enrolled finger. The password works all the time.
+Cards and security keys are *(open)*.
+
+**At the lock, `vde-lock` decides, and believes root's `fprintd` alone** (`fingers.rs` of `vde-status`).
+
+- It asks on the system bus at its own socket, `/run/dbus/system_bus_socket`, never where `DBUS_SYSTEM_BUS_ADDRESS` points, as that variable is the
+  person's to set. Whoever owns `net.reactivated.Fprint` there has to run as root, and is then spoken to by its unique name.
+- The lock opens on one thing: the signal `VerifyStatus` with `verify-match` and done, from that unique name, of the reader that was claimed, during
+  the verification the lock itself started. Any program may send a signal to any other on the system bus, so the sender is checked on every one.
+  A reader that is unplugged, a daemon that dies, a bus that goes or an answer nobody knows ends the listening and opens nothing.
+- It listens once the session is covered, stops while the screens rest (after a minute without input at the most) and while the computer sleeps,
+  and takes the reader again after. Five wrong fingers end it for that lock, whatever rests or sleeps between. Where there is no reader or no
+  finger, it asks once and again only after a sleep.
+- A finger gives no password, so the keyring stays as the lock left it. Where it locks with the screen, which is usual, it asks for the password
+  when it is first needed.
+- What a program that runs as the person can do anyway: claim the reader so that the lock cannot, switch the finger on again in the settings, or
+  end `vde-lock`, which leaves the session locked. It cannot answer as `fprintd`, and it cannot look into `vde-lock`. Enrolling a finger is
+  asked of polkit by `fprintd`, so it takes the password or a finger that is there already.
+
+**For polkit it is PAM that takes the finger, and VDE invents no way around it.** An agent cannot say yes: polkit's own helper runs PAM as root,
+and with `pam_fprintd` in the stack of `polkit-1` it is that helper which waits for the finger, before it asks for any password. `vde-consent`
+reads PAM's files (`pam.rs` of `vde-password`) to know whether it will, and then shows what PAM says of a finger as a sign and plain words. A
+password typed meanwhile stays in the field until PAM asks for one.
+
+- **Nothing is asked of PAM before the question is on the screen**, so that no question that waits behind another takes the reader.
+- **Where a finger or a security key could answer, a question waits while the session is locked**, and one that is on the screen when it locks is
+  called off. Otherwise the finger that was meant to open the lock would allow what nobody sees. A cancelled question is gone for polkit, so a
+  helper that still waits for the finger can allow nothing.
+- While a question is on the screen, a finger on the reader allows it as soon as it is read. No key does that, as one may be under way to a window.
+- **The switch in the settings writes `/etc/pam.d/polkit-1`**, by `vde-helper` with its own action of polkit: `pam_fprintd` as sufficient, then the
+  stack the system ships, included and not copied, so updates of it hold. It is for everybody on the computer, and a finger then skips what else
+  that stack asks. A file that somebody else wrote is never changed or removed, and where the system takes a finger already the settings only say so.
+
 ## Installed
 
 Every program lies in `/usr/lib/vde` beside the others, since they find each other there; only `vde-session` is on the path.
@@ -2174,9 +2209,9 @@ The EDID, the colour conversions and the frame clock are VDE's own.
 - `vde-dm` alone is root, and draws nothing. The greeter that does is unprivileged and only asks. Its unit takes from `vde-dm` all
   rights but reading the passwords, owning its socket and writing to the audit, and all folders but its own. It may still ask systemd to begin
   anything, so this bounds its mistakes and not somebody who took it over.
-- **Only the password is asked for**: `unix_chkpwd` is PAM's helper and not PAM. What an administrator put into the `auth` part of PAM, such as a
+- **Only the password is checked by PAM's helper**: `unix_chkpwd` is PAM's helper and not PAM. What an administrator put into the `auth` part of PAM, such as a
   second factor or `pam_faillock`, is not asked, neither at the login screen nor by the lock. Whether the account may log in at all is, by systemd.
-  That is meant so: libpam is C, and fingers and keys are to be VDE's own, as the keyring is.
+  That is meant so: libpam is C. A finger is asked of `fprintd` by VDE itself, see [A finger](#a-finger-in-place-of-the-password).
 - `Login` starts a session only after a password was granted, once for each grant; anything out of turn puts it
   back to the start.
 - Every password in the desktop (login, lock, polkit, shares, drives, Wi-Fi and Bluetooth) is held in `Secret`

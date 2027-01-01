@@ -5,12 +5,16 @@ pub fn is_told_of_the_lock() {
     tells(&Request::ScreenIsLocked);
 }
 
+pub fn is_told_of_the_opening() {
+    tells(&Request::ScreenIsOpen);
+}
+
 pub fn opens_with(password: &Secret) {
     if let Err(error) = opened(password) {
         is_missed(&error);
     }
 
-    tells(&Request::ScreenIsOpen);
+    is_told_of_the_opening();
 }
 
 fn opened(password: &Secret) -> Result<()> {

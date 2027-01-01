@@ -9,6 +9,7 @@ jiff.workspace = true
 parking_lot.workspace = true
 rustix.workspace = true
 thiserror.workspace = true
+vde-config.workspace = true
 vde-core.workspace = true
 vde-dates.workspace = true
 vde-password.workspace = true
@@ -18,6 +19,9 @@ vde-status.workspace = true
 vde-toolkit.workspace = true
 vde-vault.workspace = true
 vde-words.workspace = true
+
+[dev-dependencies]
+vde-status = { workspace = true, features = ["stand-in"] }
 
 [build-dependencies]
 vde-words-build.workspace = true

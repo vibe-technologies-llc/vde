@@ -16,12 +16,13 @@ use vde_connections::{
 };
 use vde_core::{Picture, Pixels, Secret, Size};
 use vde_dates::Place;
+use vde_password::FingerForPolkit;
 use vde_picture::write_a_png;
 use vde_programs::{Entry, Group, Kind};
 use vde_status::{
-    Address, Around, Device, Family, Jack, KeptOpenVpn, KeptPeer, KeptTunnel, Link, Lock, Medium,
-    Method, Nearby, Network, NotJoined, OpenVpn, Player, Profile, Proxy, Radios, Saved, Shape,
-    Sound, Sounding, Tuned, Tunnel, Values, WireGuard, Wireless,
+    Address, Around, Device, Enrolled, Family, Finger, Jack, KeptOpenVpn, KeptPeer, KeptTunnel,
+    Link, Lock, Medium, Method, Nearby, Network, NotJoined, OpenVpn, Player, Profile, Proxy,
+    Radios, Saved, Scan, Shape, Sound, Sounding, Taken, Tuned, Tunnel, Values, WireGuard, Wireless,
 };
 use vde_theme::{Appearance, Theme};
 use vde_toolkit::{
@@ -37,6 +38,7 @@ use crate::{
     pages::{
         appearance::Part,
         connections::Heard,
+        fingers,
         networks::{
             self, Networks, VpnFile, VpnLine, openvpn as openvpn_page,
             tunnel::{self, Changing},
@@ -93,6 +95,69 @@ fn remembered() -> Vec<Remembered> {
         picture: Some(square(colour)),
     })
     .into()
+}
+
+#[test]
+#[ignore = "draws with a graphics card and is looked at by a person"]
+fn the_fingers_on_the_page_of_security_are_drawn_in_every_look() {
+    fs::create_dir_all(INTO).unwrap();
+
+    let renderer = Renderer::open_to_draw().unwrap();
+
+    for (look, appearance, language) in [
+        ("dark", Appearance::Dark, Language::English),
+        ("light", Appearance::Light, Language::English),
+        ("german", Appearance::Dark, Language::German),
+        ("arabic", Appearance::Dark, Language::Arabic),
+    ] {
+        for is_taking in [false, true] {
+            let settings = Settings {
+                appearance,
+                language: Some(language),
+                ..Settings::default()
+            };
+
+            vde_words::settle(settings.language);
+
+            let app = SettingsApp {
+                page: Page::Security,
+                settings: settings.clone(),
+                ..SettingsApp::default()
+            };
+            let found = fingers::Found {
+                reader: Some(Enrolled {
+                    fingers: vec![Finger::RightIndex, Finger::LeftThumb],
+                    scan: Scan::Press,
+                }),
+                polkit: FingerForPolkit::Off,
+            };
+            let mut said = vec![fingers::Asked::Looked(Box::new(found))];
+
+            if is_taking {
+                said.push(fingers::Asked::Add(Finger::RightThumb));
+                said.push(fingers::Asked::Taking(
+                    1,
+                    Ok(Taken::Stage { done: 2, of: 5 }),
+                ));
+            }
+
+            let measure = Offscreen::<SettingsApp>::measure_of(&renderer, &settings);
+            let mut window = Offscreen::of(app, &settings, measure);
+
+            window.is_sized(1060, 760);
+            window.pictured(&renderer).unwrap();
+
+            for asked in said {
+                window.says(Message::Fingers(asked));
+            }
+
+            let pixels = window.pictured(&renderer).unwrap();
+            let state = if is_taking { "adding" } else { "fingers" };
+            let path = Path::new(INTO).join(format!("{look}-settings-security-{state}.png"));
+
+            write_a_png(&pixels, File::create(path).unwrap()).unwrap();
+        }
+    }
 }
 
 #[test]

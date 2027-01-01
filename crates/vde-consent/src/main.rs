@@ -20,14 +20,16 @@ use std::{
 
 use rustix::process::{Signal, set_parent_process_death_signal};
 use vde_core::{Chord, Key, Modifiers, Picture, Secret};
+use vde_password::Pam;
 use vde_programs::Dress;
 use vde_status::{Consent, Heard, Person, Reply, VpnSignIn};
 use vde_toolkit::{
-    App, Command, Desk, Element, Item, Place, Plea, Post, SecretTyping, Tone,
+    App, Command, Desk, Element, Item, Place, Plea, Post, SecretTyping, Text, Tone,
     config::Settings,
     darkened,
     theme::Appearance,
-    widgets::{Icon, Rect, Sketch},
+    wayland::OpenWindows,
+    widgets::{Icon, Rect, Size, Sketch},
 };
 use vde_words::common;
 use vde_work::{
@@ -46,6 +48,9 @@ struct Asking {
     person: usize,
     reply: Reply,
     heard: Option<Receiver<Heard>>,
+    waits_for_a_touch: bool,
+    is_shown: bool,
+    finger: Option<ForAFinger>,
     wants: Option<(String, bool)>,
     typed: Secret,
     said: String,
@@ -58,9 +63,16 @@ enum Asked {
     Vpn(Box<VpnSignIn>),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ForAFinger {
+    Waits,
+    Missed,
+}
+
 #[derive(Clone, Debug)]
 enum Message {
     Heard(Heard),
+    SessionIsLocked(bool),
     Known(String, Option<Picture>),
     Typed(Secret),
     Answer,
@@ -69,7 +81,7 @@ enum Message {
 }
 
 impl Asking {
-    fn new(consent: Consent) -> Self {
+    fn new(consent: Consent, waits_for_a_touch: bool) -> Self {
         Self {
             about: consent.about,
             program: consent.program.clone(),
@@ -79,6 +91,9 @@ impl Asking {
             person: 0,
             reply: consent.reply,
             heard: Some(consent.heard),
+            waits_for_a_touch,
+            is_shown: false,
+            finger: None,
             wants: None,
             typed: Secret::default(),
             said: String::new(),
@@ -90,11 +105,17 @@ impl Asking {
     fn hear(&mut self, heard: Heard, desk: &mut Desk<Message>) {
         match heard {
             Heard::Wants { asked, is_secret } => {
-                self.typed.clear();
+                let was_typed_ahead = self.finger.take().is_some() && is_secret;
+
+                if !was_typed_ahead {
+                    self.typed.clear();
+                }
+
                 self.wants = Some((asked, is_secret));
             }
 
-            Heard::Says(said) => self.said = said,
+            Heard::Says(said) => self.hears_said(said, ForAFinger::Waits),
+            Heard::Warns(said) => self.hears_said(said, ForAFinger::Missed),
 
             Heard::Wrong => {
                 self.typed.clear();
@@ -103,6 +124,7 @@ impl Asking {
 
             Heard::Unreachable(why) => {
                 self.typed.clear();
+                self.finger = None;
                 self.wants = None;
                 self.is_wrong = false;
                 self.said = words::nobody_to_ask(why);
@@ -114,6 +136,56 @@ impl Asking {
                 desk.close();
             }
         }
+    }
+
+    fn hears_said(&mut self, said: String, finger: ForAFinger) {
+        if self.waits_for_a_touch && self.wants.is_none() && names_a_finger(&said) {
+            self.finger = Some(finger);
+            self.said.clear();
+        } else {
+            self.said = said;
+        }
+    }
+
+    fn shows(&mut self) {
+        if !std::mem::replace(&mut self.is_shown, true) {
+            self.reply.is_shown();
+        }
+    }
+
+    fn the_session_is_locked(&mut self, is_locked: bool, desk: &mut Desk<Message>) {
+        if !is_locked {
+            self.shows();
+        } else if self.is_shown && self.waits_for_a_touch {
+            self.typed.clear();
+            self.reply.gives_up();
+            self.is_over = true;
+            desk.close();
+        }
+    }
+
+    fn touched(&self) -> Option<Element<Message>> {
+        const BESIDE_THE_SIGN: f32 = 2.0;
+
+        let (text, tone) = match self.finger? {
+            ForAFinger::Waits => (words::touch_the_reader(), Tone::Plain),
+            ForAFinger::Missed => (words::finger_not_read(), Tone::Warning),
+        };
+
+        let told = Element::close(vec![
+            Element::toned(text, tone),
+            Element::Text(Text {
+                text: words::password_once_the_reader_gives_up().to_owned(),
+                size: Size::Small,
+                tone: Tone::Faint,
+                is_bold: false,
+            }),
+        ]);
+
+        Some(Element::row(vec![
+            Element::around(BESIDE_THE_SIGN, 0.0, Element::icon(Icon::Fingerprint, None)),
+            told,
+        ]))
     }
 
     fn answer(&mut self) {
@@ -129,6 +201,7 @@ impl Asking {
             self.reply.answers_as(other.clone());
             self.person = person;
             self.wants = None;
+            self.finger = None;
             self.typed.clear();
             self.said.clear();
             self.is_wrong = false;
@@ -193,6 +266,7 @@ impl Asking {
             within: self
                 .who()
                 .into_iter()
+                .chain(self.touched())
                 .chain([password])
                 .chain(wrong)
                 .chain(said)
@@ -248,6 +322,12 @@ impl App for Asking {
     fn begin(&mut self, desk: &mut Desk<Message>) {
         let post = desk.post();
 
+        if self.waits_for_a_touch {
+            follow_the_lock(desk.post());
+        } else {
+            self.shows();
+        }
+
         if let Some(heard) = self.heard.take() {
             thread::spawn(move || {
                 heard
@@ -290,6 +370,7 @@ impl App for Asking {
     fn update(&mut self, message: Message, desk: &mut Desk<Message>) {
         match message {
             Message::Heard(heard) => self.hear(heard, desk),
+            Message::SessionIsLocked(is_locked) => self.the_session_is_locked(is_locked, desk),
 
             Message::Known(name, picture) => {
                 self.program = Some(name);
@@ -312,6 +393,27 @@ impl Drop for Asking {
     fn drop(&mut self) {
         if !self.is_over {
             self.reply.gives_up();
+        }
+    }
+}
+
+fn names_a_finger(said: &str) -> bool {
+    const NAMES: [&str; 5] = ["finger", "palec", "palc", "إصبع", "بصم"];
+
+    let said = said.to_lowercase();
+
+    NAMES.iter().any(|name| said.contains(name))
+}
+
+fn follow_the_lock(post: Post<Message>) {
+    match OpenWindows::watched() {
+        Ok(windows) => {
+            windows.tell(move |open| post.send(Message::SessionIsLocked(open.is_locked)));
+        }
+
+        Err(error) => {
+            eprintln!("vde-consent: whether the session is locked is not seen: {error}");
+            post.send(Message::Heard(Heard::Unreachable(error.to_string())));
         }
     }
 }
@@ -428,7 +530,11 @@ fn done() -> Result<()> {
         vde_toolkit::config::speak();
 
         match asked {
-            Asked::Polkit(consent) => vde_toolkit::run(Asking::new(*consent))?,
+            Asked::Polkit(consent) => {
+                let waits_for_a_touch = Pam::of_the_system().polkit_waits_for_a_touch();
+
+                vde_toolkit::run(Asking::new(*consent, waits_for_a_touch))?;
+            }
 
             Asked::Vpn(sign_in) => {
                 if sign_in.over.try_recv().is_err() {
@@ -449,7 +555,7 @@ mod tests {
     use vde_status::Heard;
     use vde_toolkit::{App, Desk};
 
-    use super::{Asking, Message};
+    use super::{Asking, ForAFinger, Message};
 
     fn asking() -> (Asking, Desk<Message>) {
         let (_, heard): (Sender<Heard>, Receiver<Heard>) = channel();
@@ -464,6 +570,9 @@ mod tests {
                 person: 0,
                 reply: vde_status::Reply::to_nobody(),
                 heard: Some(heard),
+                waits_for_a_touch: false,
+                is_shown: false,
+                finger: None,
                 wants: None,
                 typed: Secret::default(),
                 said: String::new(),
@@ -519,5 +628,130 @@ mod tests {
         asking.update(Message::Heard(Heard::Over), &mut desk);
 
         assert!(asking.typed.is_empty());
+    }
+
+    fn says(asking: &mut Asking, desk: &mut Desk<Message>, heard: Heard) {
+        asking.update(Message::Heard(heard), desk);
+    }
+
+    fn asks_for_the_password() -> Heard {
+        Heard::Wants {
+            asked: "Password:".to_owned(),
+            is_secret: true,
+        }
+    }
+
+    #[test]
+    fn what_pam_says_of_a_finger_is_shown_as_a_sign_and_anything_else_as_it_was_said() {
+        let (mut asking, mut desk) = asking();
+
+        asking.waits_for_a_touch = true;
+
+        for said in [
+            "Place your right index finger on the fingerprint reader",
+            "Wische mit dem Finger über den Leser",
+            "Przyłóż palec do czytnika",
+        ] {
+            says(&mut asking, &mut desk, Heard::Says(said.to_owned()));
+
+            assert_eq!(asking.finger, Some(ForAFinger::Waits), "{said}");
+            assert!(asking.said.is_empty());
+        }
+
+        says(
+            &mut asking,
+            &mut desk,
+            Heard::Warns("Failed to match fingerprint".to_owned()),
+        );
+
+        assert_eq!(asking.finger, Some(ForAFinger::Missed));
+
+        says(
+            &mut asking,
+            &mut desk,
+            Heard::Warns("The account is locked".to_owned()),
+        );
+
+        assert_eq!(asking.said, "The account is locked");
+    }
+
+    #[test]
+    fn where_pam_takes_no_finger_its_words_stay_as_they_are() {
+        let (mut asking, mut desk) = asking();
+
+        says(
+            &mut asking,
+            &mut desk,
+            Heard::Says("Place your finger on the reader".to_owned()),
+        );
+
+        assert_eq!(asking.finger, None);
+        assert_eq!(asking.said, "Place your finger on the reader");
+    }
+
+    #[test]
+    fn a_password_typed_while_the_finger_is_waited_for_is_kept_until_it_is_asked_for() {
+        let (mut asking, mut desk) = asking();
+
+        asking.waits_for_a_touch = true;
+        says(
+            &mut asking,
+            &mut desk,
+            Heard::Says("Place your finger on the reader".to_owned()),
+        );
+        asking.update(Message::Typed(Secret::of("ahead")), &mut desk);
+        asking.update(Message::Answer, &mut desk);
+
+        assert_eq!(asking.typed.reveal(), "ahead");
+
+        says(&mut asking, &mut desk, asks_for_the_password());
+
+        assert_eq!(asking.typed.reveal(), "ahead");
+        assert_eq!(asking.finger, None);
+    }
+
+    #[test]
+    fn a_password_typed_ahead_is_never_left_in_a_field_that_shows_it() {
+        let (mut asking, mut desk) = asking();
+
+        asking.waits_for_a_touch = true;
+        says(
+            &mut asking,
+            &mut desk,
+            Heard::Says("Place your finger on the reader".to_owned()),
+        );
+        asking.update(Message::Typed(Secret::of("ahead")), &mut desk);
+        says(
+            &mut asking,
+            &mut desk,
+            Heard::Wants {
+                asked: "Name:".to_owned(),
+                is_secret: false,
+            },
+        );
+
+        assert!(asking.typed.is_empty());
+    }
+
+    #[test]
+    fn a_question_that_a_finger_could_answer_waits_while_the_session_is_locked() {
+        let (mut asking, mut desk) = asking();
+
+        asking.waits_for_a_touch = true;
+        asking.update(Message::SessionIsLocked(true), &mut desk);
+
+        assert!(!asking.is_shown);
+        assert!(!asking.is_over);
+
+        asking.update(Message::SessionIsLocked(false), &mut desk);
+
+        assert!(asking.is_shown);
+        assert!(!asking.is_over);
+
+        asking.update(Message::Typed(Secret::of("typed")), &mut desk);
+        asking.update(Message::SessionIsLocked(true), &mut desk);
+
+        assert!(asking.typed.is_empty());
+        assert!(asking.is_over);
     }
 }

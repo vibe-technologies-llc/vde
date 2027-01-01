@@ -84,3 +84,6 @@ sign-in-to = تسجيل الدخول إلى { $name }
 password-of-the-key = كلمة مرور المفتاح
 password-of-the-proxy = كلمة مرور الخادم الوكيل
 code = الرمز
+touch-the-reader = المس قارئ البصمة
+finger-not-read = لم تُقرأ البصمة. أعد المحاولة
+password-once-the-reader-gives-up = تُطلب كلمة المرور إن لم ينجح ذلك

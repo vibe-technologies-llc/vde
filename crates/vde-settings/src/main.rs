@@ -36,7 +36,7 @@ use vde_connections::{bluetooth, network, sound};
 use vde_core::{Chord, Key, Modifiers, Picture, Size};
 use vde_dates::Place;
 use vde_programs::{Dress, SoundTheme, own_icons};
-use vde_status::{Battery, Leaving, Light, PowerProfiles, Profiles, has_a_lid};
+use vde_status::{Battery, Fprint, Leaving, Light, PowerProfiles, Profiles, has_a_lid};
 use vde_theme::{Appearance, Theme};
 use vde_toolkit::{
     Alone, App, Aside, AskedAgain, Command, Desk, Dialog, Element, Frame, Heeded, Input, Item,
@@ -60,6 +60,7 @@ use crate::{
         connections::{Connection, Connections, Heard},
         date_and_time::{self, DateAndTime},
         defaults::{self, Defaults},
+        fingers::{self, Fingers},
         icon_of, keyboard,
         networks::{self, Networks},
         panel::{self, Remembered},
@@ -105,6 +106,7 @@ pub struct SettingsApp {
     date_and_time: DateAndTime,
     regions: Regions,
     people: People,
+    fingers: Fingers,
     about: About,
     notifiers: Notifiers,
     remembered: Vec<Remembered>,
@@ -181,6 +183,7 @@ pub enum Message {
     DateAndTime(date_and_time::Asked),
     Region(region::Asked),
     People(people::Asked),
+    Fingers(fingers::Asked),
     About(Box<About>),
     CopyAbout,
     Notifiers(Notifiers),
@@ -409,6 +412,7 @@ impl SettingsApp {
 
     fn turn_to(&mut self, page: Page, desk: &mut Desk<Message>) {
         self.people.leave();
+        self.fingers.leave();
         self.networks.leave();
 
         if page != Page::Sound {
@@ -430,6 +434,7 @@ impl SettingsApp {
             Page::Defaults => self.defaults.look(&desk.post()),
             Page::Language => self.regions.look(&desk.post()),
             Page::People => self.people.look(&desk.post()),
+            Page::Security => self.fingers.look(&desk.post()),
             Page::Appearance => self.look_at_what_is_shown(desk),
             Page::WindowRules => self.look_at_the_windows(desk),
             Page::Screens if self.is_kept => self.screens.look_at_the_lights(&desk.post()),
@@ -1179,6 +1184,7 @@ impl App for SettingsApp {
 
             Message::Region(asked) => self.regions.take(asked, desk),
             Message::People(asked) => self.people.take(asked, desk),
+            Message::Fingers(asked) => self.fingers.take(asked, desk),
 
             Message::About(about) => self.about = *about,
 
@@ -1406,6 +1412,7 @@ fn done() -> Result<()> {
         is_kept: true,
         shown_first,
         screens: Screens::with_profiles_in(profiles_folder().ok()),
+        fingers: Fingers::through(Fprint::of_the_system()),
         ..SettingsApp::default()
     })?)
 }

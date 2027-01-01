@@ -1,7 +1,6 @@
 use std::{
-    fs::{self, DirBuilder, File, OpenOptions},
-    io::{self, Read, Write},
-    os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
+    fs::{self, File},
+    io::{self, Read},
     path::Path,
 };
 
@@ -11,6 +10,7 @@ use crate::{
     directory::is_a_name,
     error::{Error, Result},
     people::Person,
+    written,
 };
 
 const KEPT_AT: &str = "/etc/vde/autologin";
@@ -68,9 +68,6 @@ fn is_only_of(held: &Stat, owner: u32) -> bool {
 }
 
 fn written_at(path: &Path, person: Option<&Person>) -> Result<()> {
-    const READ_BY_ALL: u32 = 0o644;
-    const ENTERED_BY_ALL: u32 = 0o755;
-
     let not_kept = |source| Error::AutologinNotKept { source };
 
     let Some(person) = person else {
@@ -86,34 +83,7 @@ fn written_at(path: &Path, person: Option<&Person>) -> Result<()> {
         });
     }
 
-    if let Some(folder) = path.parent().filter(|folder| !folder.is_dir()) {
-        DirBuilder::new()
-            .recursive(true)
-            .mode(ENTERED_BY_ALL)
-            .create(folder)
-            .and_then(|()| fs::set_permissions(folder, fs::Permissions::from_mode(ENTERED_BY_ALL)))
-            .map_err(not_kept)?;
-    }
-
-    let beside = path.with_added_extension("new");
-
-    match fs::remove_file(&beside) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(not_kept(error)),
-        _ => {}
-    }
-
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(READ_BY_ALL)
-        .open(&beside)
-        .map_err(not_kept)?;
-
-    file.set_permissions(fs::Permissions::from_mode(READ_BY_ALL))
-        .and_then(|()| writeln!(file, "{}", person.name))
-        .and_then(|()| file.sync_all())
-        .and_then(|()| fs::rename(&beside, path))
-        .map_err(not_kept)
+    written::for_all_to_read(path, &format!("{}\n", person.name)).map_err(not_kept)
 }
 
 #[cfg(test)]

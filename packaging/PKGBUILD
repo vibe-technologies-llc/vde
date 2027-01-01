@@ -15,6 +15,7 @@ optdepends=(
   'networkmanager: networks'
   'bluez: Bluetooth'
   'polkit: folders of the system and shares'
+  'fprintd: the lock and questions for the password answered with a finger'
   'udisks2: drives'
   'openssh: folders of other computers in Files'
   'fuse3: folders of other computers in Files'
