@@ -14,4 +14,5 @@ pub struct Part {
     pub environment: Vec<(&'static str, OsString)>,
     pub importance: Importance,
     pub stdin: Option<OwnedFd>,
+    pub own_socket: Option<PathBuf>,
 }

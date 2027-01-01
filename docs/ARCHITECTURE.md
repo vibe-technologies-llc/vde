@@ -2780,7 +2780,12 @@ those in a sandbox. No keyring of another desktop is started or asked.
 The session names `vde-askpass` in `SSH_ASKPASS` and `SUDO_ASKPASS`, with `SSH_ASKPASS_REQUIRE=prefer`, where the person has set none, and
 unsets in systemd what it set once it ends. `git` asks by `SSH_ASKPASS` too, so `GIT_ASKPASS` is left to the person. The question is read,
 `vde-consent` puts it to the person, and what is to be remembered is kept in the keyring over `org.freedesktop.secrets`, the passphrase of a
-key under the names `gcr` looks for. So VDE writes no cryptography of its own for this, and begins no agent.
+key under the names `gcr` looks for. So VDE writes no cryptography of its own for this. Where no agent is already named in `SSH_AUTH_SOCK`,
+no socket of another agent (`ssh-agent.socket`, `openssh_agent`, `gcr/ssh`, `keyring/ssh`, `gnupg/S.gpg-agent.ssh`) lies in the runtime
+directory, and OpenSSH's own `ssh-agent` is on the path, the session begins that system agent in the foreground on a socket under its own
+private folder in the runtime directory, names it in `SSH_AUTH_SOCK` to the shell, the bus and systemd, and unsets the variable once the
+session ends. OpenSSH does not take over the socket of an agent that crashed, so `vde-supervisor` clears it before each start. It runs the system's own `ssh-agent` rather than writing one so key handling stays with OpenSSH, adds no key by itself, and
+stays away at the login screen or where the socket path would reach the 108-byte limit of a Unix socket.
 
 - **`ssh-keygen` is answered from memory only while it signs** (`-Y sign`, as `git` begins it for a commit), as with the same passphrase it would also take it off a key or show the key. It asks
   once and ends, so a wrong answer would never come back to be told of: what is typed or remembered is tried first by the same program, which hears it over a pipe (`trial.rs`), and one that does

@@ -1,6 +1,7 @@
 mod door;
 mod error;
 mod parts;
+mod ssh_agent;
 mod x11_door;
 
 use std::{
@@ -18,6 +19,7 @@ use vde_supervisor::{Ended, Supervisor};
 use crate::{
     door::Door,
     error::{Error, Result},
+    ssh_agent::SshAgent,
     x11_door::X11Door,
 };
 
@@ -99,8 +101,19 @@ fn done() -> Result<()> {
                 .ok()
         });
 
-    let parts = parts::all(&door, x11.as_ref(), of_the_keyring, &chosen)?;
-    let told_for_secrets = parts::told_for_secrets()?;
+    let ssh_agent = SshAgent::prepared(&runtime_folder, door.name());
+    let parts = parts::all(
+        &door,
+        x11.as_ref(),
+        of_the_keyring,
+        ssh_agent.as_ref(),
+        &chosen,
+    )?;
+    let mut told_for_secrets = parts::told_for_secrets()?;
+
+    if ssh_agent.is_some() {
+        told_for_secrets.push(ssh_agent::VARIABLE);
+    }
 
     tracing::info!(display = door.name(), "the session begins");
 
@@ -322,14 +335,15 @@ mod tests {
         let said = |name: &str| (name == "XDG_DATA_DIRS").then(|| "/usr/share".to_owned());
 
         assert_eq!(
-            words_that_take_back(&["SUDO_ASKPASS"], said),
+            words_that_take_back(&["SUDO_ASKPASS", "SSH_AUTH_SOCK"], said),
             [
                 vec![
                     "unset-environment",
                     "GTK_USE_PORTAL",
                     "QT_QPA_PLATFORMTHEME",
                     "XDG_CONFIG_DIRS",
-                    "SUDO_ASKPASS"
+                    "SUDO_ASKPASS",
+                    "SSH_AUTH_SOCK"
                 ],
                 vec!["set-environment", "XDG_DATA_DIRS=/usr/share"],
             ]

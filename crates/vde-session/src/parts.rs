@@ -11,6 +11,7 @@ use vde_supervisor::{Importance, Part};
 use crate::{
     door::Door,
     error::{Error, Result},
+    ssh_agent::{self, SshAgent},
     x11_door::X11Door,
 };
 
@@ -36,6 +37,7 @@ pub fn all(
     door: &Door,
     x11: Option<&X11Door>,
     of_the_keyring: Option<OwnedFd>,
+    ssh_agent: Option<&SshAgent>,
     chosen: &Session,
 ) -> Result<Vec<Part>> {
     let program = own_place()?;
@@ -45,25 +47,28 @@ pub fn all(
 
     let watches_the_drives = chosen.begins(SessionPart::DriveHealth).then(|| Part {
         arguments: vec![watches.into()],
-        ..shell_part(watcher, beside(watcher), door, x11)
+        ..shell_part(watcher, beside(watcher), door, x11, ssh_agent)
     });
 
     let keeps_secrets = chosen.begins(SessionPart::Keyring).then(|| Part {
         stdin: of_the_keyring,
-        ..shell_part(KEEPS_SECRETS, beside(KEEPS_SECRETS), door, x11)
+        ..shell_part(KEEPS_SECRETS, beside(KEEPS_SECRETS), door, x11, ssh_agent)
     });
 
     let speaks_x11 = match x11 {
         Some(door_of_x11) => Some(Part {
             stdin: Some(door_of_x11.handed_over()?),
-            ..shell_part(SPEAKS_X11, beside(SPEAKS_X11), door, x11)
+            ..shell_part(SPEAKS_X11, beside(SPEAKS_X11), door, x11, ssh_agent)
         }),
         None => None,
     };
 
+    let agent = ssh_agent.map(SshAgent::part);
+
     Ok(std::iter::once(compositor(&program, door)?)
         .chain(keeps_secrets)
-        .chain(shell_of(chosen).map(|name| shell_part(name, beside(name), door, x11)))
+        .chain(agent)
+        .chain(shell_of(chosen).map(|name| shell_part(name, beside(name), door, x11, ssh_agent)))
         .chain(watches_the_drives)
         .chain(speaks_x11)
         .collect())
@@ -73,7 +78,7 @@ pub fn of_the_login_screen(door: &Door) -> Result<Vec<Part>> {
     let program = own_place()?;
     let screen = Part {
         importance: Importance::Vital,
-        ..shell_part(LETS_IN, program.with_file_name(LETS_IN), door, None)
+        ..shell_part(LETS_IN, program.with_file_name(LETS_IN), door, None, None)
     };
 
     Ok(vec![compositor(&program, door)?, screen])
@@ -104,10 +109,17 @@ fn compositor(program: &Path, door: &Door) -> Result<Part> {
         .collect(),
         importance: Importance::Vital,
         stdin: Some(door.handed_over()?),
+        own_socket: None,
     })
 }
 
-fn shell_part(name: &'static str, program: PathBuf, door: &Door, x11: Option<&X11Door>) -> Part {
+fn shell_part(
+    name: &'static str,
+    program: PathBuf,
+    door: &Door,
+    x11: Option<&X11Door>,
+    ssh_agent: Option<&SshAgent>,
+) -> Part {
     const LOOK_UP_SETTINGS_IN: &str = "/etc/xdg";
     const LOOK_UP_DATA_IN: &str = "/usr/local/share:/usr/share";
 
@@ -143,6 +155,7 @@ fn shell_part(name: &'static str, program: PathBuf, door: &Door, x11: Option<&X1
     let pointers = pointers_beside(&program);
     let asking = asking_beside(&program, |name| env::var_os(name));
     let of_x11 = x11.map(|x11| ("DISPLAY", x11.name().into()));
+    let of_ssh = ssh_agent.map(|agent| (ssh_agent::VARIABLE, agent.socket().into()));
     let is_told_of_the_lock = name == TELLS_OF_THE_LOCK;
     let open_while =
         is_told_of_the_lock.then(|| (OPEN_WHILE, door.is_open_while_there_is().into()));
@@ -154,12 +167,14 @@ fn shell_part(name: &'static str, program: PathBuf, door: &Door, x11: Option<&X1
         environment: environment
             .into_iter()
             .chain(of_x11)
+            .chain(of_ssh)
             .chain(pointers)
             .chain(asking)
             .chain(open_while)
             .collect(),
         importance: Importance::Replaceable,
         stdin: None,
+        own_socket: None,
     }
 }
 
@@ -242,11 +257,95 @@ fn before(name: &str, first: &Path, usual: &str) -> OsString {
 
 #[cfg(test)]
 mod tests {
-    use std::{env, ffi::OsString, fs, process};
+    use std::{
+        env,
+        ffi::OsString,
+        fs::{self, Permissions},
+        os::unix::fs::PermissionsExt,
+        process,
+    };
 
     use vde_config::{Session, SessionPart};
+    use vde_supervisor::Importance;
 
-    use super::{SHELL, asking_beside, shell_of};
+    use super::{COMPOSITOR, SHELL, all, asking_beside, of_the_login_screen, shell_of};
+    use crate::{
+        door::Door,
+        ssh_agent::{self, SshAgent},
+    };
+
+    #[test]
+    fn the_login_screen_begins_no_ssh_agent_and_names_none() {
+        let folder = env::temp_dir().join(format!("vde-login-ssh-{}", process::id()));
+
+        let _ = fs::remove_dir_all(&folder);
+
+        fs::create_dir_all(&folder).unwrap();
+
+        let door = Door::opened(&folder).unwrap();
+        let parts = of_the_login_screen(&door).unwrap();
+
+        assert!(parts.iter().all(|part| part.name != "ssh-agent"));
+        assert!(parts.iter().all(|part| {
+            part.environment
+                .iter()
+                .all(|(name, _)| *name != ssh_agent::VARIABLE)
+        }));
+
+        drop(door);
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn the_ssh_agent_and_its_socket_reach_every_part_of_the_shell_only_when_begun() {
+        let folder = env::temp_dir().join(format!("vde-parts-ssh-{}", process::id()));
+        let run = folder.join("run");
+        let bin = folder.join("bin");
+        let fake = bin.join("ssh-agent");
+
+        let _ = fs::remove_dir_all(&folder);
+
+        fs::create_dir_all(&run).unwrap();
+        fs::create_dir_all(&bin).unwrap();
+        fs::write(&fake, "#!/bin/sh\n").unwrap();
+        fs::set_permissions(&fake, Permissions::from_mode(0o700)).unwrap();
+
+        let door = Door::opened(&run).unwrap();
+        let agent = SshAgent::prepared_with(&run, door.name(), |name| {
+            (name == "PATH").then(|| bin.clone().into())
+        })
+        .unwrap();
+
+        let with_agent = all(&door, None, None, Some(&agent), &Session::default()).unwrap();
+        let without_agent = all(&door, None, None, None, &Session::default()).unwrap();
+
+        let agent_part = with_agent
+            .iter()
+            .find(|part| part.name == "ssh-agent")
+            .expect("an ssh-agent part");
+
+        assert_eq!(agent_part.importance, Importance::Replaceable);
+        assert!(
+            with_agent
+                .iter()
+                .filter(|part| part.name != COMPOSITOR && part.name != "ssh-agent")
+                .all(|part| {
+                    part.environment.iter().any(|(name, value)| {
+                        *name == ssh_agent::VARIABLE && value == agent.socket()
+                    })
+                })
+        );
+        assert!(without_agent.iter().all(|part| part.name != "ssh-agent"));
+        assert!(without_agent.iter().all(|part| {
+            part.environment
+                .iter()
+                .all(|(name, _)| *name != ssh_agent::VARIABLE)
+        }));
+
+        drop(agent);
+        drop(door);
+        fs::remove_dir_all(folder).unwrap();
+    }
 
     #[test]
     fn the_lock_the_questions_about_rights_and_the_portal_begin_whatever_is_turned_off() {
