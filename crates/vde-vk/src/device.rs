@@ -187,6 +187,24 @@ impl Opened {
         .max_image_dimension2_d
     }
 
+    #[cfg(test)]
+    pub fn timestamps(&self) -> Option<(u64, f32)> {
+        let bits =
+            families_of(&self.loaded, self.physical)[self.family as usize].timestamp_valid_bits;
+        let properties = unsafe {
+            self.loaded
+                .raw
+                .get_physical_device_properties(self.physical)
+        };
+
+        (bits > 0).then(|| {
+            (
+                u64::MAX >> (u64::BITS - bits),
+                properties.limits.timestamp_period,
+            )
+        })
+    }
+
     pub fn planes_of(&self, depth: Depth, modifier: u64) -> Option<u32> {
         self.told_modifiers(&depth.to_show())
             .into_iter()

@@ -110,8 +110,9 @@ the settings say so. For one in a sandbox it is a wall.
 - [S] The brightness of screens on a cable tried on many monitors, through docks and hubs, and what one does that says it hears and does not.
 - [S] Films drawn into dma-bufs in ten bits, half floats and with alpha (`BGRA`, of windows), seen on Intel and NVIDIA cards, by the tests of
   `vde-render` and `vde-cast` that hold every layout to its pixels on AMD.
-- [S] PQ that does not say how bright it gets, measured in the picture itself, seen on real cards and screens: what the pass costs on AMD, Intel and
-  NVIDIA, how a cut, a slow fall and the first frame at 1000 nits look, and a window that goes onto a plane and off it.
+- [S] PQ that does not say how bright it gets, measured in the picture itself, seen on real cards and screens: what the pass costs on Intel and NVIDIA
+  (`what_measuring_the_light_of_a_picture_costs` in `vde-vk` tells it), how a cut, a slow fall and the first frame at 1000 nits
+  look, and a window that goes onto a plane and off it.
 - [S] Films seen on a real screen of 144 Hz and more and with variable refresh: as many pictures as were asked for, and the game that is filmed
   loses none by it.
 - [S] Films in NV12 and P010 for encoders seen on Intel and NVIDIA cards, and taken by the encoders of FFmpeg. On AMD GStreamer's take them. OBS, GStreamer and

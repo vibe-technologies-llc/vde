@@ -66,6 +66,8 @@ pub struct Gauging {
     read: Mapped,
     held: Option<Rc<Texture>>,
     gauge: Rc<Gauge>,
+    #[cfg(test)]
+    clock: Option<cost::Clock>,
 }
 
 impl Asked {
@@ -219,6 +221,8 @@ impl Gauging {
             read: Mapped::of(opened, LENGTH, For::ReadingBack)?,
             held: None,
             gauge: Rc::clone(gauge),
+            #[cfg(test)]
+            clock: None,
         };
 
         gauging.prepare().map_err(Op::BeginningToMeasure.failed())?;
@@ -352,6 +356,14 @@ impl Gauging {
         unsafe {
             raw.reset_command_pool(self.pool, vk::CommandPoolResetFlags::empty())?;
             raw.begin_command_buffer(self.commands, &once)?;
+        }
+
+        #[cfg(test)]
+        if let Some(clock) = &self.clock {
+            clock.starts(raw, self.commands);
+        }
+
+        unsafe {
             raw.cmd_fill_buffer(self.commands, self.counts.raw, 0, vk::WHOLE_SIZE, 0);
         }
 
@@ -425,6 +437,11 @@ impl Gauging {
             ),
             (vk::PipelineStageFlags2::HOST, vk::AccessFlags2::HOST_READ),
         );
+
+        #[cfg(test)]
+        if let Some(clock) = &self.clock {
+            clock.stops(raw, self.commands);
+        }
 
         unsafe { raw.end_command_buffer(self.commands) }
     }
@@ -546,6 +563,9 @@ fn looks_at(extent: vk::Extent2D, seen: Seen) -> [u32; 2] {
 
     [looks(seen.across, across), looks(seen.down, down)]
 }
+
+#[cfg(test)]
+mod cost;
 
 #[cfg(test)]
 mod tests {

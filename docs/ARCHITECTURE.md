@@ -2301,7 +2301,9 @@ keys from the keyboard.
   for linear light whose white lies past 1, as in the scRGB of Windows. Where white is at 1 or below, as in VDE's own windows, the light
   the description ends at holds, so that white is not dimmed while it waits. A compute pass counts the greatest channel in working light,
   the very number `rolled_off` is given, into 512 even steps of PQ, from what is seen of the picture. It takes at most 512 by 288 looks, each at one
-  texel, so a lamp smaller than 8 pixels of a 4K picture may be missed or counted for more than it is.
+  texel, so a lamp smaller than 8 pixels of a 4K picture may be missed or counted for more than it is. On an RX 9070 XT it takes
+  24 to 40 µs of the card, from 1080p to 4K, in ten bits or half floats, timed with noise in a tiled buffer and one pass after
+  another (`what_measuring_the_light_of_a_picture_costs` in `vde-vk`).
   - The brightest light is what all but one look in 5000 stay under. The greatest value would let one bright speck dim the whole picture, and a
     lower share would cut off lamps and the sun. Light less than a twentieth past white counts as white, so that white stays white.
   - It goes up at once, as light past it is cut off. It goes down only once the picture has been darker for a second, and then slowly, by a tenth of
