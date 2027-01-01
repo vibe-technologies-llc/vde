@@ -15,7 +15,7 @@ use std::{
 use rustix::{fs::syncfs, process::geteuid};
 use serde::{Deserialize, Serialize};
 use vde_core::Secret;
-use vde_packing::Format;
+use vde_packing::{Format, Level, Skips};
 
 use crate::{
     about::Allowed,
@@ -25,6 +25,7 @@ use crate::{
         Clash, Going, Keeps, another_name, brought, brought_from, checked_name, is_there, weight_of,
     },
     error::{Error, Result},
+    folder::name_of,
     held::{Held, Owner, Spot, settled_past_the_links_of_others, trusted_by_the_machine},
     mounts::{self, Mounts},
     packed::{self, Made},
@@ -90,10 +91,22 @@ pub enum Work {
         #[serde(with = "said::path")]
         into: PathBuf,
         name: OsString,
-        format: Format,
+        how: How,
     },
     Undo(Vec<Done>),
     DoAgain(Vec<Done>),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub struct How {
+    pub format: Format,
+    pub level: Level,
+    #[serde(with = "said::secret")]
+    pub password: Option<Secret>,
+    pub hides_names: bool,
+    pub skips: Skips,
+    pub largest_part: Option<u64>,
+    pub bins_the_originals: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -244,8 +257,8 @@ impl Work {
                 paths,
                 into,
                 name,
-                format,
-            } => worker.pack(&paths, &into, &name, format),
+                how,
+            } => worker.pack(&paths, &into, &name, &how),
 
             Self::Allow {
                 paths,
@@ -285,6 +298,20 @@ impl Work {
         }
 
         worker.outcome
+    }
+}
+
+impl How {
+    pub fn of(format: Format) -> Self {
+        Self {
+            format,
+            level: Level::Normal,
+            password: None,
+            hides_names: false,
+            skips: Skips::default(),
+            largest_part: None,
+            bins_the_originals: false,
+        }
     }
 }
 
@@ -561,14 +588,50 @@ impl Worker<'_> {
         self.keep_what_was_made(unpacked);
     }
 
-    fn pack(&mut self, paths: &[PathBuf], into: &Path, name: &OsStr, format: Format) {
+    fn pack(&mut self, paths: &[PathBuf], into: &Path, name: &OsStr, how: &How) {
         let packed = self.settled_whole(into).and_then(|folder| {
             let owner = self.owner_for(&folder);
 
-            packed::packed(paths, (into, &folder), name, format, owner, self.going)
+            packed::packed(paths, (into, &folder), name, how, owner, self.going)
         });
+        let left_out = packed
+            .as_ref()
+            .ok()
+            .map(|made| made.left_out.clone())
+            .filter(|_| how.bins_the_originals);
 
         self.keep_what_was_made(packed);
+
+        if let Some(left_out) = left_out {
+            self.bin_the_originals(paths, into, &left_out);
+        }
+    }
+
+    fn bin_the_originals(&mut self, paths: &[PathBuf], into: &Path, left_out: &[PathBuf]) {
+        for path in paths {
+            let name = path.file_name().unwrap_or_default();
+
+            let stays = if is_within(into, path) {
+                Some(words::original_holds_the_archive(name_of(path)))
+            } else if left_out.iter().any(|left| left.starts_with(name)) {
+                Some(words::original_is_not_whole(name_of(path)))
+            } else {
+                None
+            };
+
+            match stays {
+                Some(told) => self.outcome.failed.push(Trouble {
+                    told,
+                    why: Why::Other,
+                }),
+
+                None => {
+                    let binned = self.throw_away(path);
+
+                    self.note(binned);
+                }
+            }
+        }
     }
 
     fn owner_for(&self, folder: &Path) -> Option<vde_packing::Owner> {
@@ -579,22 +642,24 @@ impl Worker<'_> {
     }
 
     fn keep_what_was_made(&mut self, made: Result<Made>) {
-        let Made { path, left_out } = match made {
+        let Made { paths, left_out } = match made {
             Ok(made) => made,
             Err(error) => return self.note(Err(error)),
         };
 
-        if left_out > 0 {
+        if let Some(path) = paths.first()
+            && !left_out.is_empty()
+        {
             let name = path.file_name().unwrap_or_default().to_string_lossy();
 
             self.outcome.failed.push(Trouble {
-                told: words::left_out(left_out, name),
+                told: words::left_out(left_out.len() as u64, name),
                 why: Why::Other,
             });
         }
 
-        self.outcome.shows.push(path.clone());
-        self.outcome.done.push(Done::Made(path));
+        self.outcome.shows.extend_from_slice(&paths);
+        self.outcome.done.extend(paths.into_iter().map(Done::Made));
     }
 
     fn bring_all(&mut self, paths: &[PathBuf], into: &Path, way: Way, clash: Clash) {
@@ -1745,7 +1810,7 @@ mod tests {
                     paths: vec![kept.join("Trash")],
                     into: way.clone(),
                     name: "packed.zip".into(),
-                    format: vde_packing::Format::Zip,
+                    how: super::How::of(vde_packing::Format::Zip),
                 },
                 Work::Unpack {
                     archive: kept.join("a"),

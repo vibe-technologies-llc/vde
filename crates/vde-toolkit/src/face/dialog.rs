@@ -1,16 +1,17 @@
 use std::time::Instant;
 
-use vde_core::{Key, KeyEvent, Modifiers};
+use vde_core::{Key, KeyEvent, Modifiers, Rgb};
+use vde_theme::Wear;
 use vde_widgets::{
-    Answer as Answering, Coming, Entrance, Glider, Icon, Measure, Menu, Question, Rect, Sketch,
-    named,
+    Answer as Answering, Coming, Entrance, Glider, Icon, Ink, Measure, Menu, Question, Rect,
+    Sketch, draw_the_closer_of, named,
 };
 
 use super::{Face, Holding, Over, all_by_the_app};
 use crate::{
     app::App,
     desk::Wish,
-    element::{Dialog, Element, Leaf, Offers},
+    element::{Dialog, Element, Heading, Leaf, Offers},
     page::{
         AROUND, BAR_OF_A_PROMPT as BAR, Deed, Look, Page, ROUND_OF_A_PROMPT as ROUND, around_of,
         draw_the_bar, touch_of_a_closer,
@@ -20,6 +21,10 @@ use crate::{
     words,
 };
 
+const ABOVE_THE_HEADING: f32 = 14.0;
+const BELOW_THE_HEADING: f32 = 10.0;
+const TITLE: f32 = 18.0;
+const ABOUT: f32 = 16.0;
 const FROM_THE_WINDOW: f32 = 12.0;
 const BELOW_THE_WORD: f32 = 4.0;
 const NARROWEST_LIST_OF_A_WORD: f32 = 180.0;
@@ -43,6 +48,7 @@ pub(super) struct Front<M> {
     tall: Option<f32>,
     tallest: Option<f32>,
     closing: Deed<M>,
+    heading: Option<Heading>,
 }
 
 impl<M> From<Dialog<M>> for Front<M> {
@@ -56,6 +62,7 @@ impl<M> From<Dialog<M>> for Front<M> {
             wide: dialog.wide,
             tall: Some(dialog.tall).filter(|tall| *tall > 0.0),
             closing: Deed::Say(dialog.closed),
+            heading: None,
         }
     }
 }
@@ -99,6 +106,7 @@ impl<M: Clone> Front<M> {
             tall: None,
             tallest: None,
             closing: Deed::Answer(Answering::No),
+            heading: None,
         }
     }
 
@@ -112,21 +120,52 @@ impl<M: Clone> Front<M> {
             tall: None,
             tallest: Some(leaf.tallest),
             closing: Deed::LeaveTheLeaf,
+            heading: None,
+        }
+    }
+
+    fn bar(&self, measure: &Measure) -> f32 {
+        if self.heading.is_none() {
+            return measure.of(BAR);
+        }
+
+        let (title, about) = lines_of_a_heading(measure);
+
+        measure.of(ABOVE_THE_HEADING) + title + about + measure.of(BELOW_THE_HEADING)
+    }
+
+    fn around(&self) -> (f32, f32) {
+        if self.heading.is_some() {
+            (AROUND, 0.0)
+        } else {
+            (AROUND, AROUND)
+        }
+    }
+
+    pub(super) fn ground(&self, wear: &Wear) -> Rgb {
+        if self.heading.is_some() {
+            wear.raised
+        } else {
+            wear.ground
         }
     }
 
     fn height(&self, wide: f32, measure: &Measure) -> f32 {
-        let around = around_of(&self.view, (AROUND, AROUND));
+        let around = around_of(&self.view, self.around());
         let fitted = || {
             let height = Page::height_unscrolled(&self.view, wide, around, measure)
                 .unwrap_or_else(|| Page::height_of(&self.view, wide, around, measure));
 
-            measure.of(BAR) + height
+            self.bar(measure) + height
         };
-        let height = self.tall.map_or_else(fitted, |tall| measure.of(tall));
+        let height = match self.tall {
+            None => fitted(),
+            Some(tall) if self.heading.is_some() => measure.of(tall).max(fitted()),
+            Some(tall) => measure.of(tall),
+        };
 
         self.tallest.map_or(height, |tallest| {
-            height.min(measure.of(BAR) + measure.of(tallest))
+            height.min(self.bar(measure) + measure.of(tallest))
         })
     }
 
@@ -188,12 +227,26 @@ impl<A: App> Face<A> {
                 tall: None,
                 tallest: None,
                 closing: Deed::LeaveTheAbout,
+                heading: None,
             })
-            .or_else(|| self.app.dialog().map(Front::from))
+            .or_else(|| {
+                let dialog = self.app.dialog()?;
+
+                Some(Front {
+                    heading: self.app.heading_of_the_dialog(),
+                    ..Front::from(dialog)
+                })
+            })
     }
 
     pub(super) fn dialog_title(&self) -> Option<&str> {
         self.dialog.as_ref().map(|dialog| dialog.title.as_str())
+    }
+
+    pub(super) fn dialog_about(&self) -> Option<&str> {
+        let heading = self.dialog.as_ref()?.heading.as_ref()?;
+
+        Some(&heading.about)
     }
 
     pub(super) fn take_the_dialog(&mut self) {
@@ -271,7 +324,7 @@ impl<A: App> Face<A> {
             ..Coming::from(Entrance::Of(named("dialog")), (0.0, on.of(8.0)))
                 .at((moved_across, moved_down))
         });
-        on.card(card, wear.ground, round);
+        on.card(card, dialog.ground(&wear), round);
 
         let page = self.draw_what_the_dialog_holds(dialog, card, on);
 
@@ -288,7 +341,7 @@ impl<A: App> Face<A> {
         on: &mut Sketch<'_>,
     ) -> Page<A::Message> {
         let bar = Rect {
-            height: on.of(BAR).min(card.height),
+            height: dialog.bar(on.measure).min(card.height),
             ..card
         };
 
@@ -305,7 +358,20 @@ impl<A: App> Face<A> {
 
         let touch = |button: Rect| touch_of_a_closer(button, pointed, is_held);
 
-        let button = draw_the_bar(bar, (dialog.icon, &dialog.title), (closer, touch), on);
+        let button = match &dialog.heading {
+            None => draw_the_bar(bar, (dialog.icon, &dialog.title), (closer, touch), on),
+
+            Some(heading) => {
+                let corner = Rect {
+                    height: on.of(BAR).min(bar.height),
+                    ..bar
+                };
+                let button = draw_the_closer_of(corner, on.of(ROUND), (closer, touch), on);
+
+                draw_the_heading((&dialog.title, heading), bar, button.x, on);
+                button
+            }
+        };
 
         let opened = self
             .menu_of
@@ -316,9 +382,9 @@ impl<A: App> Face<A> {
             self.scrolled,
             opened,
             &Look {
-                around: (AROUND, AROUND),
+                around: dialog.around(),
                 is_in_the_middle: false,
-                is_a_list: false,
+                is_a_list: dialog.heading.is_some(),
                 pointed,
                 focused: self.focused.filter(|_| !is_covered),
                 is_led_by_keys: self.is_led_by_keys,
@@ -380,7 +446,10 @@ impl<A: App> Face<A> {
             return false;
         };
         let bar = Rect {
-            height: self.measure_for_the_page().of(BAR),
+            height: self
+                .dialog
+                .as_ref()
+                .map_or(0.0, |dialog| dialog.bar(self.measure_for_the_page())),
             ..card
         };
         let is_on_the_closer = self
@@ -575,6 +644,70 @@ impl<A: App> Face<A> {
 
 pub(super) fn who_closes_the_dialog() -> u64 {
     named("close the dialog")
+}
+
+fn draw_the_heading(
+    (title, heading): (&str, &Heading),
+    bar: Rect,
+    until: f32,
+    on: &mut Sketch<'_>,
+) {
+    const PICTURE: f32 = 32.0;
+    const AFTER_THE_PICTURE: f32 = 12.0;
+    const BESIDE_THE_CLOSER: f32 = 8.0;
+
+    let wear = *on.wear;
+    let (title_tall, about_tall) = lines_of_a_heading(on.measure);
+
+    let words = Rect {
+        x: bar.x + on.of(AROUND),
+        y: bar.y + on.of(ABOVE_THE_HEADING),
+        width: bar.width - 2.0 * on.of(AROUND),
+        height: title_tall + about_tall,
+    };
+    let mut left = words.x;
+
+    if let Some(picture) = &heading.picture {
+        let side = on.of(PICTURE);
+        let at = Rect {
+            width: side,
+            ..words
+        };
+
+        on.picture_amid(at, side, picture);
+        left += side + on.of(AFTER_THE_PICTURE);
+    }
+
+    let line = Rect {
+        x: left,
+        width: (until - on.of(BESIDE_THE_CLOSER) - left).max(0.0),
+        ..words
+    };
+
+    on.left(
+        Rect {
+            height: title_tall,
+            ..line
+        },
+        title,
+        Ink::of(wear.text, wear.raised).bold(),
+    );
+    on.left(
+        Rect {
+            y: line.y + title_tall,
+            height: about_tall,
+            ..line
+        },
+        &heading.about,
+        Ink::of(wear.faint, wear.raised).small(),
+    );
+}
+
+fn lines_of_a_heading(measure: &Measure) -> (f32, f32) {
+    (
+        measure.of(TITLE).max(measure.plain.height),
+        measure.of(ABOUT).max(measure.small.height),
+    )
 }
 
 fn kept_inside((across, down): (f32, f32), centred: Rect, body: Rect) -> (f32, f32) {

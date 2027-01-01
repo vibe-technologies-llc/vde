@@ -40,7 +40,7 @@ pub struct Pourer {
 
 #[derive(Debug)]
 pub struct Handed {
-    pub read: File,
+    pub read: Vec<File>,
     pub goal: Option<File>,
     pub said: Zeroizing<Vec<u8>>,
     pub fed: File,
@@ -139,7 +139,7 @@ pub fn pours(pourers: &[&'static Pourer]) -> Option<ExitCode> {
 
 pub fn poured(
     pourer: &'static Pourer,
-    read: &File,
+    read: &[File],
     goal: Option<&File>,
     said: &[u8],
 ) -> Result<Poured> {
@@ -152,7 +152,7 @@ pub fn poured(
 
 pub fn poured_shut_in(
     pourer: &'static Pourer,
-    read: &File,
+    read: &[File],
     goal: Option<&File>,
     said: &[u8],
 ) -> Result<Poured> {
@@ -162,7 +162,7 @@ pub fn poured_shut_in(
 pub(crate) fn poured_apart(
     starts: impl Fn(&'static str) -> Command,
     pourer: &'static Pourer,
-    read: &File,
+    read: &[File],
     goal: Option<&File>,
     said: &[u8],
 ) -> Result<Poured> {
@@ -171,13 +171,12 @@ pub(crate) fn poured_apart(
 
     let hand =
         Hand::begins(pourer.asked, starts(pourer.asked), Stdio::from(out)).map_err(not_started)?;
-    let files: Vec<BorrowedFd<'_>> = [Some(read), goal]
-        .into_iter()
-        .flatten()
-        .map(|file| file.as_fd())
-        .collect();
+    let files: Vec<BorrowedFd<'_>> = read.iter().chain(goal).map(AsFd::as_fd).collect();
+    let mut asked = Zeroizing::new(Vec::with_capacity(said.len() + 1));
 
-    asks(&hand.talk, &files, said).map_err(|source| Error::Broke { source })?;
+    asked.push(u8::from(goal.is_some()));
+    asked.extend_from_slice(said);
+    asks(&hand.talk, &files, &asked).map_err(|source| Error::Broke { source })?;
 
     Ok(Poured {
         from,
@@ -188,7 +187,7 @@ pub(crate) fn poured_apart(
 
 fn poured_by_a_thread(
     pourer: &'static Pourer,
-    read: &File,
+    read: &[File],
     goal: Option<&File>,
     said: &[u8],
     is_held: bool,
@@ -198,7 +197,11 @@ fn poured_by_a_thread(
     let (talk, theirs) = UnixStream::pair().map_err(not_started)?;
 
     let handed = Handed {
-        read: read.try_clone().map_err(not_started)?,
+        read: read
+            .iter()
+            .map(File::try_clone)
+            .collect::<io::Result<_>>()
+            .map_err(not_started)?,
         goal: goal.map(File::try_clone).transpose().map_err(not_started)?,
         said: Zeroizing::new(said.to_vec()),
         fed: File::from(std::os::fd::OwnedFd::from(theirs)),
@@ -239,15 +242,23 @@ fn poured_over(talk: File, out: File, pourer: &Pourer) -> Result<()> {
     (pourer.prepares)();
 
     let not_answered = |source| Error::NotAnswered { source };
-    let Some((files, said)) = taken(&talk).map_err(not_answered)? else {
+    let Some((mut read, mut said)) = taken(&talk).map_err(not_answered)? else {
         return Ok(());
     };
-    let mut files = files.into_iter();
+    let garbled = || not_answered(io::ErrorKind::InvalidData.into());
 
-    let read = files
-        .next()
-        .ok_or_else(|| not_answered(io::ErrorKind::InvalidData.into()))?;
-    let goal = files.next();
+    if said.is_empty() {
+        return Err(garbled());
+    }
+
+    let goal = match said.remove(0) {
+        0 => None,
+        _ => Some(read.pop().ok_or_else(garbled)?),
+    };
+
+    if read.is_empty() {
+        return Err(garbled());
+    }
 
     held_back(None, goal.is_some()).map_err(|source| Error::NotLimited { source })?;
     is_shut_in(Besides::AskingAboutFiles)?;
@@ -322,7 +333,10 @@ mod tests {
     fn tries_everything(mut handed: Handed) -> io::Result<()> {
         match handed.said.as_slice() {
             b"read" => {
-                io::copy(&mut handed.read, &mut handed.out)?;
+                for read in &mut handed.read {
+                    io::copy(read, &mut handed.out)?;
+                }
+
                 Ok(())
             }
 
@@ -332,7 +346,7 @@ mod tests {
                     File::create("/dev/shm/vde-apart-escaped").is_ok(),
                     TcpListener::bind("127.0.0.1:0").is_ok(),
                     Command::new("/usr/bin/true").status().is_ok(),
-                    handed.read.write_all(b"changed").is_ok(),
+                    handed.read[0].write_all(b"changed").is_ok(),
                 ];
 
                 handed.out.write_all(&reached.map(u8::from))
@@ -375,8 +389,8 @@ mod tests {
         program
     }
 
-    fn begun(said: &[u8], file: &File, goal: Option<&File>) -> Poured {
-        let poured = poured_apart(by_this_test, &POURS, file, goal, said).unwrap();
+    fn begun(said: &[u8], files: &[File], goal: Option<&File>) -> Poured {
+        let poured = poured_apart(by_this_test, &POURS, files, goal, said).unwrap();
         let mut heard = Vec::new();
 
         while !heard.ends_with(MARKED) {
@@ -404,7 +418,7 @@ mod tests {
 
     #[test]
     fn a_process_pours_what_it_was_handed_and_writes_into_that_alone() {
-        let file = held(b"the contents").unwrap();
+        let file = [held(b"the contents").unwrap()];
         let mut goal = held(b"").unwrap();
 
         assert_eq!(all_of(&begun(b"read", &file, None)), b"the contents");
@@ -419,12 +433,29 @@ mod tests {
     }
 
     #[test]
+    fn many_files_are_handed_over_in_their_order_with_the_one_to_write_into() {
+        let files = || -> Vec<File> {
+            (0..300)
+                .map(|number| held(format!("{number} ").as_bytes()).unwrap())
+                .collect()
+        };
+        let goal = held(b"").unwrap();
+        let wanted: String = (0..300).map(|number| format!("{number} ")).collect();
+
+        assert_eq!(all_of(&begun(b"read", &files(), None)), wanted.as_bytes());
+        assert_eq!(
+            all_of(&begun(b"read", &files(), Some(&goal))),
+            wanted.as_bytes()
+        );
+    }
+
+    #[test]
     fn what_pours_reaches_nothing_but_what_it_was_handed() {
         let path = env::temp_dir().join(format!("vde-apart-pours-{}", process::id()));
 
         fs::write(&path, "kept").unwrap();
 
-        let file = File::open(&path).unwrap();
+        let file = [File::open(&path).unwrap()];
 
         assert_eq!(all_of(&begun(b"reach", &file, None)), [0; 5]);
         assert_eq!(fs::read(&path).unwrap(), b"kept");
@@ -434,7 +465,7 @@ mod tests {
 
     #[test]
     fn a_process_that_dies_ends_its_stream_and_one_that_hangs_can_be_left() {
-        let file = held(b"").unwrap();
+        let file = [held(b"").unwrap()];
 
         assert_eq!(all_of(&begun(b"die", &file, None)), b"");
 

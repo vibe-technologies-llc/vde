@@ -283,8 +283,8 @@ pub(super) fn run_pack(
         format,
         level,
         password,
-        owner: None,
         watching: watcher,
+        ..Packing::default()
     };
 
     let left_out = match pack_with(sources, &staging, &packing) {

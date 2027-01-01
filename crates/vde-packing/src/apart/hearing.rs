@@ -1,7 +1,7 @@
 use std::{
     fs::File,
     io::{self, Write},
-    os::unix::{ffi::OsStrExt, fs::FileExt},
+    os::unix::ffi::OsStrExt,
     path::{Path, PathBuf},
 };
 
@@ -16,6 +16,7 @@ use crate::{
     names::{Splits, placed},
     tree::{Limits, PIECE},
     watching::Watching,
+    whole::Whole,
 };
 
 const READ_AHEAD: usize = 64 << 10;
@@ -32,7 +33,7 @@ enum Piece {
 pub(crate) struct Heard<'a> {
     poured: Poured,
     ring: Option<Ring>,
-    whole: Option<File>,
+    whole: Option<Whole>,
     copied: Vec<u8>,
     held: Vec<u8>,
     start: usize,
@@ -51,7 +52,7 @@ pub(crate) enum Moving {
 impl<'a> Heard<'a> {
     pub(crate) fn asking(
         archive: &Path,
-        (read, goal): (&File, Option<(&File, &Path)>),
+        (read, goal): (&Whole, Option<(&File, &Path)>),
         (password, limits): (Option<&Secret>, Limits),
         watching: &'a dyn Watching,
         job: Job,
@@ -79,11 +80,12 @@ impl<'a> Heard<'a> {
 
         let whole = match asked.job {
             Job::Unpack { .. } => Some(
-                read.try_clone()
+                read.files()
+                    .and_then(Whole::of)
                     .map_err(|source| Error::read(archive, source))?,
             ),
 
-            Job::Pour | Job::Test | Job::Edit(_) => None,
+            Job::List | Job::Pour | Job::Test | Job::Edit(_) => None,
         };
         let ring = match asked.job {
             Job::Unpack { .. } | Job::Pour => Some(
@@ -91,7 +93,7 @@ impl<'a> Heard<'a> {
                     .map_err(|source| not_started(vde_apart::Error::NotStarted { source }))?,
             ),
 
-            Job::Test | Job::Edit(_) => None,
+            Job::List | Job::Test | Job::Edit(_) => None,
         };
         let handed = ring.as_ref().map(Ring::file).or(goal.map(|(file, _)| file));
         let pours = if cfg!(test) {
@@ -100,7 +102,10 @@ impl<'a> Heard<'a> {
             vde_apart::poured
         };
 
-        let poured = pours(&UNPACKS, read, handed, &said).map_err(not_started)?;
+        let read = read
+            .files()
+            .map_err(|source| Error::read(archive, source))?;
+        let poured = pours(&UNPACKS, &read, handed, &said).map_err(not_started)?;
         let goal = goal.map_or(Path::new(""), |(_, path)| path);
 
         let mut heard = Self::over(poured, archive, goal, watching);
@@ -111,7 +116,7 @@ impl<'a> Heard<'a> {
     }
 
     #[cfg(test)]
-    pub(crate) fn lending(mut self, whole: File) -> Self {
+    pub(crate) fn lending(mut self, whole: Whole) -> Self {
         self.whole = Some(whole);
         self
     }
@@ -305,9 +310,8 @@ impl<'a> Heard<'a> {
     fn has_within(&self, at: u64, length: u64) -> bool {
         self.whole
             .as_ref()
-            .and_then(|whole| whole.metadata().ok())
             .zip(at.checked_add(length))
-            .is_some_and(|(about, past)| past <= about.len())
+            .is_some_and(|(whole, past)| past <= whole.length())
     }
 
     fn sent(

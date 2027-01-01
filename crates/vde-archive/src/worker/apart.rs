@@ -1,5 +1,6 @@
 use std::{
-    ffi::OsString,
+    cell::RefCell,
+    ffi::{OsStr, OsString},
     fs::File,
     io::{self, Seek},
     ops::ControlFlow,
@@ -13,7 +14,8 @@ use serde::{Deserialize, Serialize};
 use vde_apart::{Reader, Tells};
 use vde_core::Secret;
 use vde_packing::{
-    Error as PackingError, Kind, Limits, Listed, Reading, Sort, list_each_in, read_entries_in,
+    Error as PackingError, Kind, Limits, Listed, Reading, Sort, Watching, list_apart, list_each_in,
+    parts_of, read_entries_in,
 };
 use zeroize::Zeroizing;
 
@@ -79,6 +81,20 @@ pub(super) enum Refusal {
     Unreadable { errno: i32 },
 }
 
+struct Stopping<'a>(&'a AtomicBool);
+
+impl Watching for Stopping<'_> {
+    fn expect(&self, _: u64) {}
+
+    fn advance(&self, _: u64) {}
+
+    fn at(&self, _: &OsStr) {}
+
+    fn is_stopped(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
+}
+
 impl From<Listed> for Entry {
     fn from(listed: Listed) -> Self {
         Self {
@@ -141,6 +157,14 @@ pub(super) fn asks(
     stop: &AtomicBool,
     heard: &mut dyn FnMut(Told),
 ) -> Result<(), vde_apart::Error> {
+    if parts_of(path).len() > 1 {
+        if let What::List = what {
+            lists_the_parts(path, password, stop, heard);
+        }
+
+        return Ok(());
+    }
+
     let asked = Asked {
         path: path.as_os_str().to_owned(),
         password: password.map(Secret::reveal),
@@ -179,6 +203,45 @@ pub(super) fn asks(
         Err(vde_apart::Error::NotRead)
     } else {
         Ok(())
+    }
+}
+
+fn lists_the_parts(
+    path: &Path,
+    password: Option<&Secret>,
+    stop: &AtomicBool,
+    heard: &mut dyn FnMut(Told),
+) {
+    let watching = Stopping(stop);
+    let reading = Reading {
+        password,
+        watching: &watching,
+        ..Reading::default()
+    };
+    let heard = RefCell::new(heard);
+    let mut batch = Vec::with_capacity(FIRST_BATCH);
+
+    let listed = list_apart(
+        path,
+        &reading,
+        &mut |kind| heard.borrow_mut()(Told::Kind(kind)),
+        &mut |entry| {
+            batch.push(Entry::from(entry));
+
+            if batch.len() == NEXT_BATCH {
+                heard.borrow_mut()(Told::Listed(std::mem::take(&mut batch)));
+            }
+
+            true
+        },
+    );
+
+    if !batch.is_empty() {
+        heard.borrow_mut()(Told::Listed(batch));
+    }
+
+    if let Some(refusal) = listed.err().as_ref().and_then(Refusal::of) {
+        heard.borrow_mut()(Told::Refused(refusal));
     }
 }
 
@@ -322,6 +385,7 @@ mod tests {
             password: secret.as_ref(),
             owner: None,
             watching: &Unwatched,
+            ..Packing::default()
         };
 
         pack_with(&[goods.to_path_buf()], to, &packing).unwrap();

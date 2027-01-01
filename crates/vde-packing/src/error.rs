@@ -5,7 +5,7 @@ use std::{
 
 use zip::result::ZipError;
 
-use crate::packing::Format;
+use crate::{made::TooManyParts, packing::Format, whole::MOST_PARTS};
 
 pub type Result<T> = std::result::Result<T, Error>;
 
@@ -87,6 +87,8 @@ pub enum Error {
     },
     #[error("{format:?} archives cannot be locked with a password")]
     PasswordNotSupported { format: Format },
+    #[error("{} would be in more than {most} parts", path.display())]
+    TooManyParts { path: PathBuf, most: usize },
     #[error("{} cannot be changed in place", path.display())]
     CannotEdit { path: PathBuf },
     #[error("the process that reads {} could not be started", path.display())]
@@ -116,6 +118,16 @@ impl Error {
     }
 
     pub(crate) fn written(path: &Path, source: io::Error) -> Self {
+        if source
+            .get_ref()
+            .is_some_and(|inner| inner.is::<TooManyParts>())
+        {
+            return Self::TooManyParts {
+                path: path.to_path_buf(),
+                most: MOST_PARTS,
+            };
+        }
+
         Self::Written {
             path: path.to_path_buf(),
             source,

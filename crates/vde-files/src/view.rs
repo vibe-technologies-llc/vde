@@ -7,6 +7,7 @@ use std::{
 };
 
 use jiff::ZonedDateTime;
+use vde_compress::{Ongoing, card, kind_of};
 use vde_core::{Picture, Pixels, Size as Extent};
 use vde_dates::Dates;
 use vde_programs::{Entry as Program, FOLDER};
@@ -22,7 +23,7 @@ use vde_toolkit::{
     widgets::{Icon, Size, TabId, named as item_of},
 };
 use vde_words::{common, mid_sentence, numbers, sized};
-use vde_work::{Entry, Error as WorkError, checked_name, name_of, spelled};
+use vde_work::{Entry, Error as WorkError, Work, checked_name, name_of, spelled};
 
 use crate::{
     admin::Asking,
@@ -53,7 +54,6 @@ pub const UNLOCKING: &str = "unlocking";
 pub const VISITING: &str = "visiting";
 pub const SHARE_PASSWORD: &str = "visiting Password";
 pub const TROUBLES: &str = "troubles";
-pub const PACKING: &str = "packing";
 pub const LOCKED: &str = "locked";
 
 const FOLDER_WIDE: f32 = 220.0;
@@ -103,7 +103,12 @@ pub fn of(files: &Files) -> Element<Message> {
             .map(scope_of),
     );
 
-    let mut foot: Vec<Element<Message>> = files.doing.running.iter().filter_map(going).collect();
+    let mut foot: Vec<Element<Message>> = files
+        .doing
+        .running
+        .iter()
+        .filter_map(|running| going(files, running))
+        .collect();
 
     if is_admin {
         head.push(Element::row(vec![
@@ -1479,10 +1484,24 @@ fn told_below(files: &Files) -> Element<Message> {
     Element::with_room(room, Element::row(parts))
 }
 
-fn going(running: &Running) -> Option<Element<Message>> {
+fn going(files: &Files, running: &Running) -> Option<Element<Message>> {
     const WIDE: f32 = 220.0;
+    const PICTURE: u32 = 24;
 
     let told = running.told.as_ref()?;
+
+    if let Work::Pack { name, how, .. } = &running.work {
+        let ongoing = Ongoing {
+            name: name.to_string_lossy().into_owned(),
+            picture: icon(&files.pictures, kind_of(how.format), PICTURE),
+            done: told.done,
+            whole: told.whole,
+            began: running.began,
+        };
+
+        return Some(card(&ongoing, Message::Do(Deed::Stop(running.number))));
+    }
+
     let share = told.done as f32 / told.whole.max(1) as f32;
 
     Some(Element::row(vec![

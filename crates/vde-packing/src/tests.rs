@@ -4,6 +4,7 @@ mod changing;
 mod hostile;
 mod made;
 mod more;
+mod outside;
 
 use std::{
     collections::BTreeMap,

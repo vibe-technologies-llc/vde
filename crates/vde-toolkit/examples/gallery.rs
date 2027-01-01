@@ -9,10 +9,10 @@ use vde_dates::Dates;
 use vde_theme::Appearance;
 use vde_toolkit::{
     App, Area, Branch, Button, Calendar, Canvas, Cell, Choice, Chosen, Column, Command, Crumb,
-    Desk, Dialog, Drawn, Element, Face, Fold, Folded, Footed, Gathered, Greeting, Grid, GridScroll,
-    Ground, Guest, Head, Item, Line, Many, Mixer, MixerPart, Offer, Offers, PasswordPill, Pick,
-    Picks, Piece, Ruled, Said, SecretTyping, Setting, Sign, Stepper, Stroke, Swatch, Tag, Ticked,
-    Tone, Tool, Tools, Tried, Way, Wide, Word,
+    Desk, Dialog, Drawn, DropDown, Element, Face, FieldEnd, Fold, Folded, Footed, Gathered,
+    Greeting, Grid, GridScroll, Ground, Guest, Head, Heading, Item, Keyword, Line, Many, Mixer,
+    MixerPart, Offer, Offers, PasswordPill, Pick, Picks, Piece, Ruled, Said, SecretTyping, Setting,
+    Sign, Stepper, Stroke, Swatch, Tag, Ticked, Tone, Tool, Tools, Tried, Way, Wide, Word,
     document::{Action, Document},
     in_a_card::{self, CardRow},
     render::{
@@ -136,6 +136,57 @@ impl Gallery {
             ],
             at_the_end: vec![of(Icon::Info, "Properties")],
         }))
+    }
+
+    fn form(&self) -> Element<Message> {
+        let name = Element::typing("form name", &self.name, Message::Name);
+        let tiles = FRUIT.into_iter().enumerate().map(|(place, text)| Choice {
+            text: text.to_owned(),
+            tone: Tone::Plain,
+            means: Message::Fruit(place),
+        });
+        let word = |text: &str, is_hollow: bool| {
+            Element::Keyword(Keyword {
+                text: text.to_owned(),
+                before: is_hollow.then_some(Icon::Plus),
+                after: (!is_hollow).then_some(Icon::Close),
+                is_hollow,
+                told: text.to_owned(),
+                means: Message::Greet,
+            })
+        };
+
+        Element::column(vec![
+            name.ended(FieldEnd::Told(".txt".to_owned())),
+            Element::Tiles(tiles.collect(), Some(self.fruit)),
+            Element::Flowing(
+                6.0,
+                vec![
+                    word("*.tmp", false),
+                    word("*.bak", false),
+                    word("Add", true),
+                ],
+            ),
+            Element::row(vec![
+                Element::text("A list of its own width"),
+                Element::Spread,
+                Element::DropDown(DropDown {
+                    name: "A list of its own width".to_owned(),
+                    wide: 150.0,
+                    offers: self.fruit(),
+                }),
+            ]),
+            Element::setting(
+                "Cannot be turned on",
+                "And says why",
+                Setting::Switch {
+                    is_on: false,
+                    turned: Message::Turn,
+                },
+                None,
+            )
+            .off(),
+        ])
     }
 
     fn boxes(&self) -> Element<Message> {
@@ -903,7 +954,7 @@ impl App for Gallery {
     }
 
     fn dialog(&self) -> Option<Dialog<Message>> {
-        let pages = ["Rows", "Nothing"]
+        let pages = ["Rows", "Nothing", "Form"]
             .into_iter()
             .enumerate()
             .map(|(place, text)| Choice {
@@ -943,10 +994,10 @@ impl App for Gallery {
             rows.push(Element::setting("In code", "", Setting::Said(code), None));
         }
 
-        let body = if self.page == 0 {
-            Element::Snug(rows)
-        } else {
-            Element::Spread
+        let body = match self.page {
+            0 => Element::Snug(rows),
+            1 => Element::Spread,
+            _ => self.form(),
         };
 
         self.is_asked_about.then(|| Dialog {
@@ -959,6 +1010,13 @@ impl App for Gallery {
             wide: 440.0,
             tall: 0.0,
             closed: Message::AskAbout(false),
+        })
+    }
+
+    fn heading_of_the_dialog(&self) -> Option<Heading> {
+        (self.page == 2).then(|| Heading {
+            picture: Some(self.picture.clone()),
+            about: "With a picture and what it is about".to_owned(),
         })
     }
 

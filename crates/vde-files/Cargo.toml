@@ -12,6 +12,7 @@ rustix.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 vde-apart.workspace = true
+vde-compress.workspace = true
 vde-core.workspace = true
 vde-dates.workspace = true
 vde-picture.workspace = true

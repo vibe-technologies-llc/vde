@@ -4,6 +4,8 @@ use std::{
     path::PathBuf,
 };
 
+use crate::whole::without_its_number;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Splits {
     AtSlashes,
@@ -80,6 +82,7 @@ pub fn name_without_ending(name: &OsStr) -> OsString {
     ];
     const ALSO: &str = ".bz2";
 
+    let name = without_its_number(name).unwrap_or(name);
     let bytes = name.as_bytes();
     let kept = ENDINGS
         .into_iter()
@@ -168,6 +171,7 @@ mod tests {
         assert_eq!(cut("Photos.ZIP"), "Photos");
         assert_eq!(cut("a.tar.bz2"), "a");
         assert_eq!(cut("notes.txt.bz2"), "notes.txt");
+        assert_eq!(cut("work.tar.zst.001"), "work");
         assert_eq!(cut("data"), "data");
         assert_eq!(cut(".zip"), ".zip");
         assert_eq!(cut("...zip"), "...zip");

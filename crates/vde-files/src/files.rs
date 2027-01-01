@@ -14,7 +14,7 @@ use vde_dates::Dates;
 use vde_programs::{Dress, FOLDER, Kinds, Mimes, Openers, is_a_program};
 use vde_shares::Meant;
 use vde_toolkit::{
-    About, App, Command, Desk, Dialog, Element, Heeded, Input, Leaf, Neighbour, OwnAsked,
+    About, App, Command, Desk, Dialog, Element, Heading, Heeded, Input, Leaf, Neighbour, OwnAsked,
     OwnSettings, Parcel, Pick, SettingsTab, Shuffle, TabAsked, Zoom,
     config::{self, Arranged, Detail, Settings, Sorted},
     sheet::Change,
@@ -1388,9 +1388,14 @@ impl App for Files {
     }
 
     fn dialog(&self) -> Option<Dialog<Message>> {
-        asking::dialog(self)
+        packing::dialog(self)
+            .or_else(|| asking::dialog(self))
             .or_else(|| drive::dialog(self))
             .or_else(|| properties::dialog(self))
+    }
+
+    fn heading_of_the_dialog(&self) -> Option<Heading> {
+        packing::heading(self)
     }
 
     fn leaf(&self, name: &str) -> Option<Leaf<Message>> {
@@ -1407,7 +1412,6 @@ impl App for Files {
             view::CLASHING => asking::clashing(self),
             view::UNLOCKING => view::unlocking(self),
             view::VISITING => view::visiting(self),
-            view::PACKING => packing::leaf(self),
             view::LOCKED => packing::password_leaf(self),
             view::TROUBLES => Some(view::troubles(self)),
             _ => None,
@@ -1425,7 +1429,6 @@ impl App for Files {
             view::UNLOCKING => self.plugged.close_the_lock(),
             view::VISITING if desk.is_taken_away() => self.shares.put_the_visit_aside(),
             view::VISITING => self.shares.close_the_door(),
-            view::PACKING => self.packer.close_the_dialog(),
 
             view::LOCKED => {
                 if self.packer.close_the_lock() {
@@ -1618,10 +1621,20 @@ impl App for Files {
         _: &Measure,
         desk: &mut Desk<Message>,
     ) -> Heeded {
-        match input {
-            Input::Key(event) => self.marks_what_could_be_meant(event, desk),
-            _ => Heeded::Not,
+        let Input::Key(event) = input else {
+            return Heeded::Not;
+        };
+
+        if self.packer.dialog.is_none() {
+            return self.marks_what_could_be_meant(event, desk);
         }
+
+        let Some(said) = self.packer.typed(event) else {
+            return Heeded::Not;
+        };
+
+        self.packs(Packs::Compress(said), desk);
+        Heeded::Anew
     }
 
     fn commands(&self) -> Vec<Command<Message>> {

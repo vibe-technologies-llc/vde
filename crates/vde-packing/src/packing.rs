@@ -16,7 +16,7 @@ use bzip2::Compression as BzipLevel;
 use flate2::{Compression, write::GzEncoder};
 use jiff::{Timestamp, tz::TimeZone};
 use lzma_rust2::{XzOptions, XzWriter};
-use rustix::fs::{CWD, Mode, OFlags, ResolveFlags, fchown, openat2};
+use rustix::fs::{CWD, Mode, OFlags, ResolveFlags, openat2};
 use serde::{Deserialize, Serialize};
 use sevenz_rust2::{
     ArchiveEntry, ArchiveWriter, NtTime, Password,
@@ -29,10 +29,13 @@ pub use self::editing::{Change, edit};
 pub(crate) use self::editing::{Editing, edited};
 use crate::{
     error::{Error, Result},
+    made::{Made, settled, thrown_away},
+    skipping::Skips,
     tar::{Kept, TarEntry, TarSort, TarWriter},
     tree::{LeftOut, PIECE, Why},
     unpacking::Owner,
     watching::{HeldUp, Unwatched, Watching},
+    zstd::{Effort, ZstdWriter},
 };
 
 const LINK_MODE: u32 = 0o120_000;
@@ -43,9 +46,11 @@ const EVERY_PERMISSION: u32 = 0o777;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub enum Format {
     Zip,
-    TarGzip,
-    TarXz,
     SevenZip,
+    TarZstd,
+    TarXz,
+    TarGzip,
+    Tar,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -61,6 +66,9 @@ pub struct Packing<'a> {
     pub format: Format,
     pub level: Level,
     pub password: Option<&'a Secret>,
+    pub hides_names: bool,
+    pub skips: Option<&'a Skips>,
+    pub largest_part: Option<u64>,
     pub owner: Option<Owner>,
     pub watching: &'a dyn Watching,
 }
@@ -86,6 +94,7 @@ struct Gathered<'a> {
     items: Vec<Item>,
     left_out: Vec<LeftOut>,
     made: (u64, u64),
+    skips: Skips,
     watching: &'a dyn Watching,
 }
 
@@ -137,7 +146,14 @@ impl Content for Source<'_> {
 }
 
 impl Format {
-    pub const ALL: [Self; 4] = [Self::Zip, Self::TarGzip, Self::TarXz, Self::SevenZip];
+    pub const ALL: [Self; 6] = [
+        Self::Zip,
+        Self::SevenZip,
+        Self::TarZstd,
+        Self::TarXz,
+        Self::TarGzip,
+        Self::Tar,
+    ];
 
     pub const fn ending(self) -> &'static str {
         match self {
@@ -145,7 +161,20 @@ impl Format {
             Self::TarGzip => ".tar.gz",
             Self::TarXz => ".tar.xz",
             Self::SevenZip => ".7z",
+            Self::TarZstd => ".tar.zst",
+            Self::Tar => ".tar",
         }
+    }
+
+    pub const fn levels(self) -> &'static [Level] {
+        match self {
+            Self::Zip | Self::SevenZip | Self::TarZstd | Self::TarXz | Self::TarGzip => &Level::ALL,
+            Self::Tar => &[],
+        }
+    }
+
+    pub const fn hides_names(self) -> bool {
+        matches!(self, Self::SevenZip)
     }
 
     pub const fn supports_password(self) -> bool {
@@ -159,6 +188,9 @@ impl Default for Packing<'_> {
             format: Format::Zip,
             level: Level::Normal,
             password: None,
+            hides_names: true,
+            skips: None,
+            largest_part: None,
             owner: None,
             watching: &Unwatched,
         }
@@ -166,6 +198,8 @@ impl Default for Packing<'_> {
 }
 
 impl Level {
+    pub const ALL: [Self; 3] = [Self::Fast, Self::Normal, Self::Small];
+
     const fn zip_level(self) -> i64 {
         match self {
             Self::Fast => 1,
@@ -190,6 +224,14 @@ impl Level {
         }
     }
 
+    const fn zstd(self) -> Effort {
+        match self {
+            Self::Fast => Effort::FAST,
+            Self::Normal => Effort::NORMAL,
+            Self::Small => Effort::SMALL,
+        }
+    }
+
     const fn bzip2(self) -> BzipLevel {
         match self {
             Self::Fast => BzipLevel::fast(),
@@ -211,6 +253,10 @@ impl Gathered<'_> {
     fn take(&mut self, path: PathBuf, name: Vec<u8>) -> Result<()> {
         if self.watching.is_stopped() {
             return Err(Error::Stopped);
+        }
+
+        if self.skips.skips(path.file_name().unwrap_or_default()) {
+            return Ok(());
         }
 
         let read = |source| Error::read(&path, source);
@@ -357,10 +403,9 @@ pub fn pack(
         to,
         &Packing {
             format,
-            level: Level::Normal,
-            password: None,
             owner,
             watching,
+            ..Packing::default()
         },
     )
 }
@@ -373,19 +418,13 @@ pub fn pack_with(sources: &[PathBuf], to: &Path, packing: &Packing) -> Result<Ve
     }
 
     let written = |source| Error::written(to, source);
-    let made = begun(to, packing.owner).map_err(written)?;
+    let made = Made::begun(to, packing.owner, packing.largest_part).map_err(written)?;
 
-    let given = match packing.owner.map(Owner::ids) {
-        Some((person, group)) => {
-            fchown(&made, person, group).map_err(|errno| written(errno.into()))
-        }
-
-        None => Ok(()),
-    };
-    let packed = given.and_then(|()| packed_into(made, sources, to, packing));
+    let packed = packed_into(made, sources, to, packing)
+        .and_then(|left_out| settled(to).map(|()| left_out).map_err(written));
 
     if packed.is_err() {
-        let _ = fs::remove_file(to);
+        thrown_away(to);
     }
 
     packed.map_err(|error| {
@@ -397,36 +436,18 @@ pub fn pack_with(sources: &[PathBuf], to: &Path, packing: &Packing) -> Result<Ve
     })
 }
 
-fn begun(to: &Path, owner: Option<Owner>) -> io::Result<File> {
-    const PLAIN: Mode = Mode::from_raw_mode(0o666);
-
-    if owner.is_none() {
-        return File::create_new(to);
-    }
-
-    let made = openat2(
-        CWD,
-        to,
-        OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::CLOEXEC,
-        PLAIN,
-        ResolveFlags::NO_SYMLINKS,
-    )?;
-
-    Ok(File::from(made))
-}
-
 fn packed_into(
-    made: File,
+    made: Made,
     sources: &[PathBuf],
     to: &Path,
     packing: &Packing,
 ) -> Result<Vec<LeftOut>> {
     let written = |source| Error::written(to, source);
-    let about = made.metadata().map_err(written)?;
     let mut gathered = Gathered {
         items: Vec::new(),
         left_out: Vec::new(),
-        made: (about.dev(), about.ino()),
+        made: made.identity().map_err(written)?,
+        skips: packing.skips.cloned().unwrap_or_default(),
         watching: packing.watching,
     };
     let mut taken = HashSet::new();
@@ -450,6 +471,21 @@ fn packed_into(
     match packing.format {
         Format::Zip => write_zip(items, made, to, packing)?,
         Format::SevenZip => write_seven(items, made, to, packing)?,
+
+        Format::Tar => {
+            write_tar(items, TarWriter::new(BufWriter::new(made)), to)?
+                .flush()
+                .map_err(written)?;
+        }
+
+        Format::TarZstd => {
+            let squeezed = ZstdWriter::new(BufWriter::new(made), packing.level.zstd());
+
+            write_tar(items, TarWriter::new(squeezed), to)?
+                .finish()
+                .and_then(|mut file| file.flush())
+                .map_err(written)?;
+        }
 
         Format::TarGzip => {
             let squeezed = GzEncoder::new(BufWriter::new(made), packing.level.gzip());
@@ -646,7 +682,7 @@ fn local_time(changed: i64) -> Option<zip::DateTime> {
     .ok()
 }
 
-fn write_zip(supply: &mut dyn Supply, file: File, to: &Path, packing: &Packing) -> Result<()> {
+fn write_zip(supply: &mut dyn Supply, file: Made, to: &Path, packing: &Packing) -> Result<()> {
     let fault = |source| zip_not_written(to, source);
 
     if let Some(password) = packing.password {
@@ -701,7 +737,7 @@ fn write_zip_items<W: Write + Seek>(
 fn configure_seven<W: Write + Seek>(
     seven: &mut ArchiveWriter<W>,
     level: Level,
-    password: Option<&Secret>,
+    (password, hides_names): (Option<&Secret>, bool),
 ) {
     let lzma = Lzma2Options::from_level(level.seven_level());
 
@@ -710,17 +746,21 @@ fn configure_seven<W: Write + Seek>(
             AesEncoderOptions::new(Password::new(secret.reveal())).into(),
             lzma.into(),
         ]);
-        seven.set_encrypt_header(true);
+        seven.set_encrypt_header(hides_names);
     } else {
         seven.set_content_methods(vec![lzma.into()]);
     }
 }
 
-fn write_seven(supply: &mut dyn Supply, file: File, to: &Path, packing: &Packing) -> Result<()> {
+fn write_seven(supply: &mut dyn Supply, file: Made, to: &Path, packing: &Packing) -> Result<()> {
     let fault = |source| seven_not_written(to, source);
     let mut seven = ArchiveWriter::new(file).map_err(fault)?;
 
-    configure_seven(&mut seven, packing.level, packing.password);
+    configure_seven(
+        &mut seven,
+        packing.level,
+        (packing.password, packing.hides_names),
+    );
     write_seven_items(&mut seven, supply, to)?;
     seven
         .finish()

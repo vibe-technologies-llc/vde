@@ -231,6 +231,14 @@ thin rails, and lie flat.
   question and a leaf that hangs at nothing are: it opens over the middle of the window it belongs to and is carried by its bar anywhere, to another screen too.
   It is as high as what it holds and scrolls only where the screen ends. Its window hears nothing until it is answered, Escape and the cross close it,
   and Enter does what the filled button does. A leaf beside what was pressed stays one.
+- **A dialog that makes something** has a heading in place of a bar (`App::heading_of_the_dialog`): the picture of what is made, 32, its title in bold and a
+  quiet second line. It is `raised`, as tall on every part, and its parts are named in full width below the heading. Beside its answers, on the left, one quiet
+  line sums up what is chosen on the parts that are not in sight. What is wrong stands there as well, in `danger`.
+- **A few names of one or two syllables to choose one from** are tiles of 32 that share the width, 6 apart (`Element::Tiles`). One line below them says what the chosen one is good for.
+- **What cannot be had with what else is chosen** stays where it is, drawn half way to the ground, and its second line says why (`Element::off`). It is no stop for
+  the keys. Where a whole part cannot be had it says so in its middle, and offers what can.
+- **The end of a field** (`Element::ended`) is for what belongs to its text and is not typed: an ending, an eye that shows a password, a tick once it is repeated.
+- **Words that are collected** are keywords of 24, 6 apart (`Element::Keyword`), each pressed to be taken away. The hollow one at their end adds another.
 - **Settings** of a program are a page of its own (`OwnSettings`), which follows the system until something in it is changed. A changed row has an arrow back.
 - **Panes** (`Element::halves`) part what is left by a thin line that is dragged, side by side or one above the other. With the keys the line shows a
   grip: the arrows move it, Home and End take it as far as it goes, and Enter gives it back its usual place, as a double click does.
@@ -256,6 +264,7 @@ thin rails, and lie flat.
   above it can be used meanwhile. When it is done the foot says so, with what to do next.
 - **What takes long** goes on without its window. Closing it offers "Keep going" first, then "Stop and close", then "Not now". The end of the taskbar shows how far it is,
   and a notice says when it is done. Leaving says what is not finished by its name.
+- **What is made in a folder in sight** tells how far it is on a card at the foot of that folder (`vde_compress::card`): its picture, its name, the percent and the time that is left, and "Cancel".
 - **What went wrong** is said where it happened, in one sentence and with what to do, and leaves what was typed as it was.
 
 A right click opens a menu wherever something can be done. What a right click offers can be reached in another way as well.

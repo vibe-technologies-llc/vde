@@ -4,10 +4,7 @@ use std::{
     fs::{self, File, OpenOptions},
     hash::{BuildHasher, RandomState},
     io::{self, Read},
-    os::unix::{
-        ffi::OsStrExt,
-        fs::{MetadataExt, OpenOptionsExt},
-    },
+    os::unix::{ffi::OsStrExt, fs::OpenOptionsExt},
     path::{Path, PathBuf},
 };
 
@@ -26,6 +23,7 @@ use crate::{
     tar::{Sparse, TarEntry, TarReader, TarSort, is_unsupported_sparse, validate_sparse},
     tree::{Limits, PIECE, Tree, Unpacked, Why, discard},
     watching::{Followed, Unwatched, Watching},
+    whole::Whole,
     zipped,
 };
 
@@ -235,11 +233,20 @@ pub fn list_each(
     reading: &Reading,
     each: &mut dyn FnMut(Listed) -> bool,
 ) -> Result<()> {
-    list_each_in(opened(path)?, path, reading, each)
+    list_each_of(Whole::at(path)?, path, reading, each)
 }
 
 pub fn list_each_in(
     file: File,
+    path: &Path,
+    reading: &Reading,
+    each: &mut dyn FnMut(Listed) -> bool,
+) -> Result<()> {
+    list_each_of(alone(file, path)?, path, reading, each)
+}
+
+pub(crate) fn list_each_of(
+    file: Whole,
     path: &Path,
     reading: &Reading,
     each: &mut dyn FnMut(Listed) -> bool,
@@ -325,8 +332,8 @@ pub fn read_entries(
     most_per_file: u64,
     most_total: u64,
 ) -> Result<Vec<(PathBuf, Vec<u8>)>> {
-    read_entries_in(
-        opened(path)?,
+    read_entries_of(
+        Whole::at(path)?,
         path,
         wanted,
         reading,
@@ -337,6 +344,24 @@ pub fn read_entries(
 
 pub fn read_entries_in(
     file: File,
+    path: &Path,
+    wanted: &dyn Fn(&Path) -> bool,
+    reading: &Reading,
+    most_per_file: u64,
+    most_total: u64,
+) -> Result<Vec<(PathBuf, Vec<u8>)>> {
+    read_entries_of(
+        alone(file, path)?,
+        path,
+        wanted,
+        reading,
+        most_per_file,
+        most_total,
+    )
+}
+
+pub(crate) fn read_entries_of(
+    file: Whole,
     path: &Path,
     wanted: &dyn Fn(&Path) -> bool,
     reading: &Reading,
@@ -369,7 +394,7 @@ pub fn read_entries_in(
 }
 
 pub fn test(path: &Path, reading: &Reading) -> Result<u64> {
-    let file = opened(path)?;
+    let file = Whole::at(path)?;
 
     let checked = Heard::asking(
         path,
@@ -387,7 +412,7 @@ pub fn test(path: &Path, reading: &Reading) -> Result<u64> {
 }
 
 pub fn poured_from<'a>(path: &Path, watching: &'a dyn Watching) -> Result<Box<dyn Read + 'a>> {
-    let file = opened(path)?;
+    let file = Whole::at(path)?;
     let mut heard = Heard::asking(
         path,
         (&file, None),
@@ -405,7 +430,7 @@ pub fn poured_from<'a>(path: &Path, watching: &'a dyn Watching) -> Result<Box<dy
     }
 }
 
-pub(crate) fn tested(file: File, path: &Path, reading: &Reading) -> Result<u64> {
+pub(crate) fn tested(file: Whole, path: &Path, reading: &Reading) -> Result<u64> {
     let (file, kind) = told_of(file, path)?;
 
     match kind {
@@ -425,7 +450,7 @@ pub(crate) fn tested(file: File, path: &Path, reading: &Reading) -> Result<u64> 
 }
 
 pub(crate) fn pours_out(
-    mut file: File,
+    mut file: Whole,
     path: &Path,
     watching: &dyn Watching,
     outlet: &Outlet,
@@ -465,7 +490,7 @@ pub(crate) fn pours_out(
 }
 
 pub(crate) fn tells_the_entries(
-    file: File,
+    file: Whole,
     path: &Path,
     reading: &Reading,
     chosen: Option<&[OsString]>,
@@ -511,7 +536,11 @@ pub fn opened(path: &Path) -> Result<File> {
     Ok(file)
 }
 
-pub(crate) fn told_of(mut file: File, path: &Path) -> Result<(File, Kind)> {
+fn alone(file: File, path: &Path) -> Result<Whole> {
+    Whole::of(vec![file]).map_err(|source| Error::read(path, source))
+}
+
+pub(crate) fn told_of(mut file: Whole, path: &Path) -> Result<(Whole, Kind)> {
     let kind = Kind::of_the_file(&mut file)
         .map_err(|source| Error::read(path, source))?
         .ok_or_else(|| Error::not_an_archive(path))?;
@@ -521,14 +550,11 @@ pub(crate) fn told_of(mut file: File, path: &Path) -> Result<(File, Kind)> {
 
 pub(crate) fn unsqueezed<'a>(
     path: &Path,
-    file: File,
+    file: Whole,
     kind: Kind,
     watching: &'a dyn Watching,
 ) -> Result<Box<dyn Read + 'a>> {
-    let whole = file
-        .metadata()
-        .map_err(|source| Error::read(path, source))?
-        .len();
+    let whole = file.length();
     let followed = Followed::counting(file, watching);
 
     watching.expect(whole);
@@ -545,7 +571,7 @@ fn unpack_matching(
     reading: &Reading,
     chosen: Option<&[PathBuf]>,
 ) -> Result<Unpacked> {
-    let file = opened(path)?;
+    let file = Whole::at(path)?;
 
     let asks = || {
         let job = Job::Unpack {
@@ -685,16 +711,13 @@ fn tar_fault(path: &Path, source: io::Error) -> Error {
 fn unpack_tar(
     tree: &mut Teller,
     path: &Path,
-    file: File,
+    file: Whole,
     kind: Kind,
     reading: &Reading,
     wanted: Option<&dyn Fn(&Path) -> bool>,
 ) -> Result<()> {
     if kind == Kind::Tar {
-        let plain =
-            Plain::over(file, reading.watching).map_err(|source| Error::read(path, source))?;
-
-        return tells_a_tar(tree, path, plain, wanted);
+        return tells_a_tar(tree, path, Plain::over(file, reading.watching), wanted);
     }
 
     tells_a_tar(
@@ -766,12 +789,12 @@ fn tells_a_tar(
 fn unpack_alone(
     tree: &mut Teller,
     path: &Path,
-    file: File,
+    file: Whole,
     kind: Kind,
     reading: &Reading,
     wanted: Option<&dyn Fn(&Path) -> bool>,
 ) -> Result<()> {
-    let changed = file.metadata().ok().map(|about| about.mtime());
+    let changed = file.changed();
     let name = name_without_ending(path.file_name().unwrap_or_default());
     let place = Path::new(&name);
 
@@ -788,7 +811,7 @@ fn unpack_alone(
 
 fn listed_tar(
     path: &Path,
-    file: File,
+    file: Whole,
     kind: Kind,
     reading: &Reading,
     each: &mut dyn FnMut(Listed) -> bool,
@@ -833,19 +856,17 @@ fn listed_tar(
 
 fn listed_alone(
     path: &Path,
-    file: File,
+    file: Whole,
     kind: Kind,
     reading: &Reading,
     each: &mut dyn FnMut(Listed) -> bool,
 ) -> Result<()> {
     const HONEST_GROWTH: u64 = 32;
 
-    let metadata = file.metadata().ok();
-    let changed = metadata.as_ref().map(MetadataExt::mtime);
-    let packed_size = metadata.as_ref().map(fs::Metadata::len);
+    let changed = file.changed();
+    let packed_size = file.length();
     let name = name_without_ending(path.file_name().unwrap_or_default());
     let most = packed_size
-        .unwrap_or_default()
         .saturating_mul(HONEST_GROWTH)
         .max(reading.limits.most_measured);
     let mut source = unsqueezed(path, file, kind, reading.watching)?.take(most);
@@ -855,7 +876,7 @@ fn listed_alone(
     let _ = each(Listed {
         name: PathBuf::from(name),
         size,
-        packed_size,
+        packed_size: Some(packed_size),
         changed,
         sort: Sort::File,
         runs: false,
@@ -866,7 +887,7 @@ fn listed_alone(
 
 fn read_tar_entries(
     path: &Path,
-    file: File,
+    file: Whole,
     kind: Kind,
     wanted: &dyn Fn(&Path) -> bool,
     reading: &Reading,
@@ -938,7 +959,7 @@ fn read_tar_entries(
 
 fn read_alone_entry(
     path: &Path,
-    file: File,
+    file: Whole,
     kind: Kind,
     wanted: &dyn Fn(&Path) -> bool,
     reading: &Reading,
@@ -963,7 +984,7 @@ fn read_alone_entry(
     Ok(vec![(name, bytes)])
 }
 
-fn test_tar(path: &Path, file: File, kind: Kind, reading: &Reading) -> Result<u64> {
+fn test_tar(path: &Path, file: Whole, kind: Kind, reading: &Reading) -> Result<u64> {
     let damaged = |source| tar_fault(path, source);
     let mut tar = TarReader::new(unsqueezed(path, file, kind, reading.watching)?);
     let mut entries = 0_u64;
@@ -1015,7 +1036,7 @@ fn test_tar(path: &Path, file: File, kind: Kind, reading: &Reading) -> Result<u6
     Ok(files)
 }
 
-fn test_alone(path: &Path, file: File, kind: Kind, reading: &Reading) -> Result<u64> {
+fn test_alone(path: &Path, file: Whole, kind: Kind, reading: &Reading) -> Result<u64> {
     let mut source = unsqueezed(path, file, kind, reading.watching)?;
     let mut scratch = vec![0; PIECE];
 

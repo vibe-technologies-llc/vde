@@ -7,7 +7,7 @@ use std::{
 };
 
 use vde_core::Secret;
-use vde_packing::Kind;
+use vde_packing::{Kind, name_without_a_number};
 use vde_toolkit::{Chosen, TypedAhead, widgets::TabId};
 use vde_work::{Done, name_of};
 
@@ -97,6 +97,7 @@ pub enum Hindrance {
     Locked,
     Working,
     CannotBeChanged(Kind),
+    InParts,
 }
 
 #[derive(Clone, Debug)]
@@ -173,6 +174,7 @@ impl Hindrance {
             Self::NothingRead => words::facts_reading(0),
             Self::Locked => words::off_locked().to_owned(),
             Self::Working => words::off_working().to_owned(),
+            Self::InParts => words::off_parts().to_owned(),
             Self::CannotBeChanged(kind) => words::off_kind(worker::kind_name(kind)),
         }
     }
@@ -219,11 +221,19 @@ impl Archive {
         }
     }
 
-    pub const fn why_it_cannot_be_changed(&self) -> Option<Hindrance> {
+    pub fn why_it_cannot_be_changed(&self) -> Option<Hindrance> {
         match self.kind {
             Some(kind) if !kind.can_edit() => Some(Hindrance::CannotBeChanged(kind)),
+            _ if self.is_in_parts() => Some(Hindrance::InParts),
             _ => self.why_nothing_comes_out(),
         }
+    }
+
+    fn is_in_parts(&self) -> bool {
+        self.path
+            .as_ref()
+            .and_then(|path| path.file_name())
+            .is_some_and(|name| name_without_a_number(name) != name)
     }
 
     pub fn chosen_nodes(&self) -> impl Iterator<Item = &Arc<Node>> {

@@ -643,6 +643,17 @@ for the same names that unpacking refuses, and names each entry as unpacking ask
 hidden name beside its goal, moved there once it is whole, and undone by the bin. What an administrator unpacks is given to whom the folder
 belongs by descriptor, each folder after all it holds, so that nothing can be swapped for a link while root still writes.
 
+**What is made can be split, thinned and proved.** An archive that is larger than wanted goes on in the next of its parts (`made.rs`, `.001` and on), which `cat` joins
+and 7z opens, and which are read here as one file by opening the first (`whole.rs`). They are not changed. Hidden files and names with `*` and `?` are left out while the files are gathered
+(`skipping.rs`), and counted the same way before. The originals go to the bin only after the archive was written through to the drive and read whole by another process, and one from which
+something was left out, or that holds the archive, stays. `tar.zst` is written by an encoder of our own
+(`zstd.rs`), as the one of `ruzstd` ends the program on some data and writes what cannot be read on other; `ruzstd` reads. Matches are found by chains of earlier places (`chains.rs`), and
+what is left is written in Huffman codes and states (`huffman.rs`, `states.rs`) with a sum of the whole. A frame is worked out on a thread of its own, and frames follow one another, as the
+format allows. The three levels are smaller than `zstd -1`, `-3` and `-9` on a tree of sources and on programs, and slower.
+
+**To compress is one dialog for all** (`vde-compress`). It holds what is chosen, the dialog itself and the card that tells how far it is, and hands back an order for `vde-work`. Only
+the format and the level are remembered, in `compress.toml` of the state folder, never a password.
+
 **`vde-archive` opens an archive as a folder is opened, unpacks it and makes new ones.** Each tab holds one archive with its own
 listing, place, choice and work, and whatever a thread sends back carries a number that is given once in the running program, so
 that it finds its tab, or is dropped where that one has gone on. The listing streams in from a worker thread and is kept whole
@@ -1564,6 +1575,9 @@ vde-document          a text being edited: rope, selection, undo, search and wra
 vde-syntax            what in a program or a file of data is what, line by line, in 40 languages; no drawing
 vde-packing           ZIP, 7z and tar with their ways of squeezing, listed, unpacked and made; no drawing
   └── vde-apart           (below)
+vde-compress          the dialog that asks how to compress, for vde-files and vde-archive, and the card of how far it is
+  ├── vde-toolkit         (above)
+  └── vde-work            what is done with files, and how far it is; no drawing
 vde-load              what runs and what it uses, from /proc and /sys, as programs
 vde-drives            drives and their parts through UDisks: made, resized, locked, written to and measured
 vde-status            sound and how it is played, network, Bluetooth, battery and missed notifications, as they change

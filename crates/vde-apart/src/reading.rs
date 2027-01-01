@@ -41,7 +41,9 @@ const DONE: u32 = u32::MAX;
 const FAILED: u32 = u32::MAX - 1;
 const LARGEST_PART: u32 = 64 << 20;
 const LARGEST_ASKED: u32 = 16 << 20;
-const MOST_HANDED: usize = 2;
+const HEAD: usize = 8;
+const HANDED_AT_ONCE: usize = 128;
+const MOST_HANDED: u32 = 1024;
 
 static STARTS: OnceLock<Box<dyn Fn(&'static str) -> Command + Send + Sync>> = OnceLock::new();
 static AT_REST: Mutex<Vec<Hand>> = Mutex::new(Vec::new());
@@ -386,9 +388,26 @@ pub(crate) fn asks(mut talk: &UnixStream, files: &[BorrowedFd<'_>], said: &[u8])
     let length = u32::try_from(said.len())
         .ok()
         .filter(|length| *length <= LARGEST_ASKED)
-        .ok_or(io::ErrorKind::InvalidInput)?
-        .to_ne_bytes();
-    let mut room = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(MOST_HANDED))];
+        .ok_or(io::ErrorKind::InvalidInput)?;
+    let mut left = u32::try_from(files.len())
+        .ok()
+        .filter(|count| *count <= MOST_HANDED)
+        .ok_or(io::ErrorKind::InvalidInput)?;
+
+    for handed in files.chunks(HANDED_AT_ONCE) {
+        left -= handed.len() as u32;
+        hands(talk, handed, length, left)?;
+    }
+
+    talk.write_all(said)
+}
+
+fn hands(talk: &UnixStream, files: &[BorrowedFd<'_>], length: u32, left: u32) -> io::Result<()> {
+    let mut head = [0; HEAD];
+    let mut room = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(HANDED_AT_ONCE))];
+
+    head[..4].copy_from_slice(&length.to_ne_bytes());
+    head[4..].copy_from_slice(&left.to_ne_bytes());
 
     let mut beside = SendAncillaryBuffer::new(&mut room);
 
@@ -396,16 +415,16 @@ pub(crate) fn asks(mut talk: &UnixStream, files: &[BorrowedFd<'_>], said: &[u8])
 
     let sent = sendmsg(
         talk,
-        &[IoSlice::new(&length)],
+        &[IoSlice::new(&head)],
         &mut beside,
         SendFlags::NOSIGNAL,
     )?;
 
-    if sent != length.len() {
-        return Err(io::ErrorKind::WriteZero.into());
+    if sent == head.len() {
+        Ok(())
+    } else {
+        Err(io::ErrorKind::WriteZero.into())
     }
-
-    talk.write_all(said)
 }
 
 pub(crate) fn this_program(asked: &'static str) -> Command {
@@ -476,38 +495,21 @@ fn serve(mut talk: &File, reader: &Reader) -> io::Result<()> {
 }
 
 pub(crate) fn taken(mut talk: &File) -> io::Result<Option<Request>> {
-    let mut length = [0; 4];
-    let mut room = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(MOST_HANDED))];
+    let mut files = Vec::new();
 
-    let mut beside = RecvAncillaryBuffer::new(&mut room);
+    let length = loop {
+        let Some((length, left)) = takes_what_is_handed(talk, &mut files)? else {
+            return Ok(None);
+        };
 
-    let heard = recvmsg(
-        talk,
-        &mut [IoSliceMut::new(&mut length)],
-        &mut beside,
-        RecvFlags::CMSG_CLOEXEC,
-    )?;
-    let files: Vec<File> = beside
-        .drain()
-        .filter_map(|message| match message {
-            RecvAncillaryMessage::ScmRights(files) => Some(files.map(File::from)),
-            _ => None,
-        })
-        .flatten()
-        .collect();
+        if length > LARGEST_ASKED || files.len() + left as usize > MOST_HANDED as usize {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
 
-    if heard.bytes == 0 {
-        return Ok(None);
-    }
-
-    talk.read_exact(&mut length[heard.bytes..])?;
-
-    let length = u32::from_ne_bytes(length);
-
-    if length > LARGEST_ASKED {
-        return Err(io::ErrorKind::InvalidData.into());
-    }
-
+        if left == 0 {
+            break length;
+        }
+    };
     let mut said = Zeroizing::new(vec![0; length as usize]);
 
     talk.read_exact(&mut said)?;
@@ -517,6 +519,43 @@ pub(crate) fn taken(mut talk: &File) -> io::Result<Option<Request>> {
     }
 
     Ok(Some((files, said)))
+}
+
+fn takes_what_is_handed(mut talk: &File, files: &mut Vec<File>) -> io::Result<Option<(u32, u32)>> {
+    let mut head = [0; HEAD];
+    let mut room = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(HANDED_AT_ONCE))];
+
+    let mut beside = RecvAncillaryBuffer::new(&mut room);
+
+    let heard = recvmsg(
+        talk,
+        &mut [IoSliceMut::new(&mut head)],
+        &mut beside,
+        RecvFlags::CMSG_CLOEXEC,
+    )?;
+
+    files.extend(
+        beside
+            .drain()
+            .filter_map(|message| match message {
+                RecvAncillaryMessage::ScmRights(files) => Some(files.map(File::from)),
+                _ => None,
+            })
+            .flatten(),
+    );
+
+    if heard.bytes == 0 {
+        return Ok(None);
+    }
+
+    talk.read_exact(&mut head[heard.bytes..])?;
+
+    let [one, two, three, four, rest @ ..] = head;
+
+    Ok(Some((
+        u32::from_ne_bytes([one, two, three, four]),
+        u32::from_ne_bytes(rest),
+    )))
 }
 
 #[cfg(test)]

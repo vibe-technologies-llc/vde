@@ -1,11 +1,9 @@
-use std::{
-    fs::File,
-    io::{self, BufReader, Read},
-};
+use std::io::{self, BufReader, Read};
 
 use crate::{
     tar::cut_short,
     watching::{HeldUp, Watching},
+    whole::Whole,
 };
 
 pub(crate) trait Stored: Read {
@@ -13,26 +11,26 @@ pub(crate) trait Stored: Read {
 }
 
 pub(crate) struct Plain<'a> {
-    from: BufReader<File>,
+    from: BufReader<Whole>,
     at: u64,
     ends: u64,
     watching: &'a dyn Watching,
 }
 
 impl<'a> Plain<'a> {
-    pub(crate) fn over(file: File, watching: &'a dyn Watching) -> io::Result<Self> {
+    pub(crate) fn over(file: Whole, watching: &'a dyn Watching) -> Self {
         const READ_AHEAD: usize = 64 << 10;
 
-        let ends = file.metadata()?.len();
+        let ends = file.length();
 
         watching.expect(ends);
 
-        Ok(Self {
+        Self {
             from: BufReader::with_capacity(READ_AHEAD, file),
             at: 0,
             ends,
             watching,
-        })
+        }
     }
 }
 

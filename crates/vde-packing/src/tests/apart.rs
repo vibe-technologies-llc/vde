@@ -16,6 +16,7 @@ use crate::{
     tar::{Sparse, SparseExtent},
     tree::PIECE,
     unpacking::unpacked_by,
+    whole::Whole,
 };
 
 const HELD_IN_THE_ARCHIVE: &[u8] = b"zero one two three";
@@ -102,14 +103,14 @@ impl Script {
         let archive = scratch.written("said.bin", HELD_IN_THE_ARCHIVE);
         let into = scratch.at("out");
         let said = postcard::to_stdvec(&(&self.sent, self.then_hangs)).unwrap();
-        let file = File::open(&archive).unwrap();
+        let files = [File::open(&archive).unwrap()];
 
         let asks = || {
-            let poured = poured_shut_in(&STAND_IN, &file, None, &said).unwrap();
+            let poured = poured_shut_in(&STAND_IN, &files, None, &said).unwrap();
 
             Ok(
                 Heard::over(poured, &archive, Path::new(""), reading.watching)
-                    .lending(file.try_clone().unwrap()),
+                    .lending(Whole::at(&archive).unwrap()),
             )
         };
 

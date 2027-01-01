@@ -16,6 +16,7 @@ members = [
     "crates/vde-coding",
     "crates/vde-color",
     "crates/vde-compositor",
+    "crates/vde-compress",
     "crates/vde-config",
     "crates/vde-connections",
     "crates/vde-consent",
@@ -221,6 +222,7 @@ vde-aloud = { version = "0.1.0", path = "crates/vde-aloud" }
 vde-buds = { version = "0.1.0", path = "crates/vde-buds" }
 vde-coding = { version = "0.1.0", path = "crates/vde-coding" }
 vde-color = { version = "0.1.0", path = "crates/vde-color" }
+vde-compress = { version = "0.1.0", path = "crates/vde-compress" }
 vde-config = { version = "0.1.0", path = "crates/vde-config" }
 vde-connections = { version = "0.1.0", path = "crates/vde-connections" }
 vde-core = { version = "0.1.0", path = "crates/vde-core" }

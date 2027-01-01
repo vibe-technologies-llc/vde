@@ -455,15 +455,6 @@ unpack-to-failed = The folder dialog could not be opened
 unpack-done = Extract
 unpack-password-of = Password for { $name }
 unpack-wrong-password = Wrong password
-pack-one = Compress { $name }
-pack-many =
-    { $count ->
-        [one] Compress { $count } item
-       *[other] Compress { $count } items
-    }
-pack-name = Name
-pack-done = Compress
-pack-default-name = Archive
 menu-what-fills-it = Disk usage
 menu-hidden-last = Hidden files last
 side-hide = Hide from sidebar

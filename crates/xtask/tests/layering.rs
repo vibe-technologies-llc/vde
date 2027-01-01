@@ -255,9 +255,21 @@ const ALLOWED: Allowed<'static> = &[
         ],
     ),
     (
+        "vde-compress",
+        &[
+            "vde-core",
+            "vde-programs",
+            "vde-toolkit",
+            "vde-words",
+            "vde-words-build",
+            "vde-work",
+        ],
+    ),
+    (
         "vde-files",
         &[
             "vde-apart",
+            "vde-compress",
             "vde-core",
             "vde-dates",
             "vde-picture",
@@ -303,6 +315,7 @@ const ALLOWED: Allowed<'static> = &[
         "vde-archive",
         &[
             "vde-apart",
+            "vde-compress",
             "vde-core",
             "vde-dates",
             "vde-packing",

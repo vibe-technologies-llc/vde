@@ -1,11 +1,13 @@
 use std::{
     ffi::{OsStr, OsString},
-    fs,
+    fs::{self, File},
     path::{Path, PathBuf},
 };
 
 use vde_core::Secret;
-use vde_packing::{Format, Limits, Owner, Reading, Top, Watching, name_without_ending};
+use vde_packing::{
+    LeftOut, Limits, Owner, Packing, Reading, Top, Watching, made_at, name_without_ending,
+};
 
 use crate::{
     copying::{
@@ -14,11 +16,12 @@ use crate::{
     },
     error::{Error, Result},
     words,
+    work::How,
 };
 
 pub struct Made {
-    pub path: PathBuf,
-    pub left_out: u64,
+    pub paths: Vec<PathBuf>,
+    pub left_out: Vec<PathBuf>,
 }
 
 impl Watching for Going {
@@ -71,8 +74,8 @@ pub fn unpacked(
     }
 
     Ok(Made {
-        path: into.join(put?),
-        left_out: unpacked.left_out.len() as u64,
+        paths: vec![into.join(put?)],
+        left_out: names_of(unpacked.left_out),
     })
 }
 
@@ -80,26 +83,79 @@ pub fn packed(
     paths: &[PathBuf],
     (into, folder): (&Path, &Path),
     name: &OsStr,
-    format: Format,
+    how: &How,
     owner: Option<Owner>,
     going: &Going,
 ) -> Result<Made> {
     checked_name(name)?;
 
     let part = part_in(folder);
-    let left_out = vde_packing::pack(paths, &part, format, owner, going)
+    let packing = Packing {
+        format: how.format,
+        level: how.level,
+        password: how.password.as_ref(),
+        hides_names: how.hides_names,
+        skips: Some(&how.skips),
+        largest_part: how.largest_part,
+        owner,
+        watching: going,
+    };
+
+    let left_out = vde_packing::pack_with(paths, &part, &packing)
         .map_err(|error| Error::packing(error, into))?;
 
-    let put = put_where_free(&part, folder, name);
+    let made = made_at(&part);
+    let is_readable = if how.bins_the_originals {
+        proved(&made, how, going).map_err(|error| Error::packing(error, into))
+    } else {
+        Ok(())
+    };
+
+    let put = is_readable.and_then(|()| put_all_where_free(&made, folder, name));
 
     if put.is_err() {
-        let _ = gone(&part);
+        for part in &made {
+            let _ = gone(part);
+        }
     }
 
     Ok(Made {
-        path: into.join(put?),
-        left_out: left_out.len() as u64,
+        paths: put?.into_iter().map(|name| into.join(name)).collect(),
+        left_out: names_of(left_out),
     })
+}
+
+fn names_of(left_out: Vec<LeftOut>) -> Vec<PathBuf> {
+    left_out.into_iter().map(|left_out| left_out.name).collect()
+}
+
+fn proved(made: &[PathBuf], how: &How, going: &Going) -> vde_packing::Result<()> {
+    let Some(first) = made.first() else {
+        return Ok(());
+    };
+
+    for part in made {
+        File::open(part)
+            .and_then(|file| file.sync_all())
+            .map_err(|source| vde_packing::Error::Written {
+                path: part.clone(),
+                source,
+            })?;
+    }
+
+    vde_packing::test(
+        first,
+        &Reading {
+            password: how.password.as_ref(),
+            limits: Limits {
+                most_entries: u64::MAX,
+                ..Limits::default()
+            },
+            watching: going,
+            ..Reading::default()
+        },
+    )
+    .map(|_| ())
 }
 
 pub fn told(error: &vde_packing::Error) -> String {
@@ -130,6 +186,7 @@ pub fn told(error: &vde_packing::Error) -> String {
         | Packing::CannotEdit { path } => words::not_packed(path.display()),
 
         Packing::PasswordNotSupported { .. } => words::not_packed(""),
+        &Packing::TooManyParts { most, .. } => words::too_many_parts(most),
 
         Packing::Read { path, .. } => words::could_not_read(path.display()),
         Packing::Written { path, .. } => words::could_not_write(path.display()),
@@ -142,6 +199,51 @@ pub fn told(error: &vde_packing::Error) -> String {
         | Packing::ReaderGarbled { path } => words::archive_reading_ended(path.display()),
         Packing::ReaderSilent { path } => words::archive_reading_silent(path.display()),
     }
+}
+
+fn put_all_where_free(made: &[PathBuf], folder: &Path, name: &OsStr) -> Result<Vec<OsString>> {
+    const LONGEST_NUMBER: usize = 4;
+
+    if let [only] = made {
+        return put_where_free(only, folder, name).map(|name| vec![name]);
+    }
+
+    let in_parts = |name: &OsStr| -> Vec<OsString> {
+        (1..=made.len())
+            .map(|number| {
+                let mut part = name.to_os_string();
+
+                part.push(format!(".{number:03}"));
+                part
+            })
+            .collect()
+    };
+    let is_free = |name: &OsStr| {
+        !is_there(&folder.join(name))
+            && in_parts(name)
+                .iter()
+                .all(|part| !is_there(&folder.join(part)))
+    };
+
+    let free = std::iter::once(name.to_os_string())
+        .chain(numbered_names(name, false, LONGEST_NAME - LONGEST_NUMBER))
+        .find(|name| is_free(name))
+        .unwrap_or_else(|| name.to_os_string());
+    let names = in_parts(&free);
+
+    for (place, (part, name)) in made.iter().zip(&names).enumerate() {
+        let to = folder.join(name);
+
+        if let Err(source) = moved_past_no_links(part, &to) {
+            for put in &names[..place] {
+                let _ = gone(&folder.join(put));
+            }
+
+            return Err(Error::written(&to, source));
+        }
+    }
+
+    Ok(names)
 }
 
 fn put_where_free(from: &Path, folder: &Path, name: &OsStr) -> Result<OsString> {
@@ -172,11 +274,11 @@ mod tests {
     };
 
     use vde_core::Secret;
-    use vde_packing::Format;
+    use vde_packing::{Format, Skips};
     use zip::{AesMode, ZipWriter, write::SimpleFileOptions};
 
     use crate::{
-        Bin, Done, Going, Outcome, Why, Work,
+        Bin, Done, Going, How, Outcome, Why, Work,
         said::{heard, told},
         scratch::Scratch,
     };
@@ -186,11 +288,15 @@ mod tests {
     }
 
     fn packs(scratch: &Scratch, paths: &[&str], name: &str, format: Format) -> Outcome {
+        packs_as(scratch, paths, name, How::of(format))
+    }
+
+    fn packs_as(scratch: &Scratch, paths: &[&str], name: &str, how: How) -> Outcome {
         let work = Work::Pack {
             paths: paths.iter().map(|path| scratch.at(path)).collect(),
             into: scratch.at("."),
             name: name.into(),
-            format,
+            how,
         };
 
         does(scratch, work)
@@ -313,7 +419,7 @@ mod tests {
                 paths: vec![scratch.at("a")],
                 into: scratch.at("."),
                 name: "b.zip".into(),
-                format: Format::Zip,
+                how: How::of(Format::Zip),
             },
         ] {
             let outcome = work.done_by(&Bin::at(scratch.at("Trash")), &stopped);
@@ -400,6 +506,127 @@ mod tests {
                 .collect::<Vec<_>>(),
             [OsStr::new("a")]
         );
+    }
+
+    #[test]
+    fn the_originals_go_to_the_trash_once_the_archive_is_there_and_come_back_by_undoing() {
+        let scratch = Scratch::new("binned");
+        let how = How {
+            password: Some(Secret::of("hunter2")),
+            hides_names: true,
+            skips: Skips {
+                hidden: true,
+                named: vec!["*.tmp".to_owned()],
+            },
+            bins_the_originals: true,
+            ..How::of(Format::SevenZip)
+        };
+
+        fs::create_dir(scratch.at("work")).unwrap();
+
+        for name in ["a.txt", "b.tmp", ".hidden"] {
+            fs::write(scratch.at("work").join(name), name).unwrap();
+        }
+
+        let packed = packs_as(&scratch, &["work"], "work.7z", how);
+
+        assert!(packed.failed.is_empty(), "{:?}", packed.failed);
+        assert_eq!(names(&scratch), ["work.7z"]);
+        assert!(matches!(
+            packed.done.as_slice(),
+            [Done::Made(_), Done::Binned(_)]
+        ));
+
+        let opened = unpacks(&scratch, "work.7z", Some("hunter2"));
+
+        assert!(opened.failed.is_empty(), "{:?}", opened.failed);
+        assert_eq!(fs::read_dir(scratch.at("work")).unwrap().count(), 1);
+
+        does(&scratch, Work::Undo(opened.done));
+        does(&scratch, Work::Undo(packed.done));
+
+        assert_eq!(names(&scratch), ["work"]);
+        assert_eq!(fs::read_dir(scratch.at("work")).unwrap().count(), 3);
+    }
+
+    #[test]
+    fn an_original_that_holds_the_archive_or_is_not_whole_in_it_stays() {
+        let scratch = Scratch::new("stays");
+        let how = How {
+            bins_the_originals: true,
+            ..How::of(Format::Zip)
+        };
+
+        fs::create_dir(scratch.at("work")).unwrap();
+        fs::write(scratch.at("work/a.txt"), "a").unwrap();
+
+        let work = Work::Pack {
+            paths: vec![scratch.at("work")],
+            into: scratch.at("work"),
+            name: "work.zip".into(),
+            how: how.clone(),
+        };
+        let inside = does(&scratch, work);
+
+        assert_eq!(
+            inside.failed[0].told,
+            "work was not moved to the trash because the archive is in it"
+        );
+        assert!(scratch.at("work/work.zip").exists());
+
+        let _pipe = std::os::unix::net::UnixListener::bind(scratch.at("work/door")).unwrap();
+        let partly = packs_as(&scratch, &["work"], "partly.zip", how);
+
+        assert_eq!(partly.failed.len(), 2);
+        assert!(scratch.at("work/a.txt").exists());
+        assert!(scratch.at("partly.zip").exists());
+    }
+
+    #[test]
+    fn parts_are_put_beside_what_is_there_and_are_unpacked_by_any_of_them() {
+        let scratch = Scratch::new("parts");
+        let how = How {
+            largest_part: Some(40_000),
+            ..How::of(Format::Tar)
+        };
+
+        fs::write(scratch.at("a"), vec![b'a'; 100_000]).unwrap();
+        fs::write(scratch.at("a.tar.002"), "another").unwrap();
+
+        let packed = packs_as(&scratch, &["a"], "a.tar", how.clone());
+
+        assert!(packed.failed.is_empty(), "{:?}", packed.failed);
+        assert_eq!(
+            names(&scratch),
+            [
+                "a",
+                "a (2).tar.001",
+                "a (2).tar.002",
+                "a (2).tar.003",
+                "a.tar.002"
+            ]
+        );
+
+        let unpacked = unpacks(&scratch, "a (2).tar.002", None);
+
+        assert!(unpacked.failed.is_empty(), "{:?}", unpacked.failed);
+        assert_eq!(fs::read(scratch.at("a (2)")).unwrap(), vec![b'a'; 100_000]);
+
+        let tiny = packs_as(
+            &scratch,
+            &["a"],
+            "tiny.tar",
+            How {
+                largest_part: Some(100),
+                ..how
+            },
+        );
+
+        assert_eq!(
+            tiny.failed[0].told,
+            "The archive would have more than 500 parts. Choose a larger part size"
+        );
+        assert_eq!(names(&scratch).len(), 6);
     }
 
     #[test]

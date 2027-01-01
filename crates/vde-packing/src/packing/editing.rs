@@ -33,12 +33,16 @@ use crate::{
     error::{Error, Result},
     kind::Kind,
     names::{Splits, decoded, placed},
+    seven,
+    skipping::Skips,
     tar::{self, TarEntry, TarReader, TarSort, TarWriter},
     tree::{LeftOut, MOST_MEMORY, PIECE},
     twice::StandIns,
-    unpacking::{Owner, Reading, opened, told_of, unsqueezed},
+    unpacking::{Owner, Reading, told_of, unsqueezed},
     watching::{Followed, Watching},
+    whole::Whole,
     zipped::{self, prove_the_password, zip_fault},
+    zstd::ZstdWriter,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -453,8 +457,12 @@ pub fn edit(
     reading: &Reading,
     level: Level,
 ) -> Result<Vec<LeftOut>> {
-    let file = opened(archive)?;
+    let file = Whole::at(archive)?;
     let about = file
+        .only_file()
+        .ok_or_else(|| Error::CannotEdit {
+            path: archive.to_path_buf(),
+        })?
         .metadata()
         .map_err(|source| Error::read(archive, source))?;
 
@@ -509,7 +517,7 @@ pub fn edit(
 }
 
 pub(crate) fn edited(
-    (file, goal, fed): (File, File, File),
+    (file, goal, fed): (Whole, File, File),
     archive: &Path,
     reading: &Reading,
     editing: Editing,
@@ -555,7 +563,7 @@ pub(crate) fn edited(
         Kind::Zip => edit_zip(&job, file, goal, &mut supply),
         Kind::SevenZip => edit_seven(&job, file, goal, &mut supply),
 
-        Kind::Tar | Kind::TarGzip | Kind::TarXz | Kind::TarBzip2 => {
+        Kind::Tar | Kind::TarGzip | Kind::TarXz | Kind::TarZstd | Kind::TarBzip2 => {
             edit_tar(&job, file, kind, goal, &mut supply)
         }
 
@@ -576,6 +584,7 @@ fn gathered(
         items: Vec::new(),
         left_out: Vec::new(),
         made: (about.dev(), about.ino()),
+        skips: Skips::default(),
         watching,
     };
     let additions = changes.iter().filter_map(|change| match change {
@@ -683,7 +692,7 @@ fn kept_as_it_was(made: &File, before: &fs::Metadata, owner: Option<Owner>) -> i
     made.sync_all()
 }
 
-fn edit_zip(job: &EditJob<'_>, file: File, made: File, supply: &mut Fed<'_>) -> Result<()> {
+fn edit_zip(job: &EditJob<'_>, file: Whole, made: File, supply: &mut Fed<'_>) -> Result<()> {
     const MARKED_AS_UTF8: u16 = 1 << 11;
 
     let (archive, to, plan, reading) = (job.archive, job.to, job.plan, job.reading);
@@ -862,10 +871,12 @@ fn write_zip_edits<R: Read + Seek, W: Write + Seek>(
     write_zip_items(writer, supply, to, job.level, password)
 }
 
-fn members_of_a_tar(job: &EditJob<'_>, file: &File, kind: Kind) -> Result<Vec<Member>> {
+fn members_of_a_tar(job: &EditJob<'_>, file: &mut Whole, kind: Kind) -> Result<Vec<Member>> {
     let (archive, reading) = (job.archive, job.reading);
     let damaged = |source| Error::damaged(archive, source);
-    let file = again(file).map_err(|source| Error::read(archive, source))?;
+    let file = file
+        .again()
+        .map_err(|source| Error::read(archive, source))?;
 
     let mut tar = TarReader::new(unsqueezed(archive, file, kind, reading.watching)?);
     let mut members = Vec::new();
@@ -891,14 +902,9 @@ fn members_of_a_tar(job: &EditJob<'_>, file: &File, kind: Kind) -> Result<Vec<Me
     Ok(members)
 }
 
-fn again(mut file: &File) -> io::Result<File> {
-    file.rewind()?;
-    file.try_clone()
-}
-
 fn edit_tar(
     job: &EditJob<'_>,
-    file: File,
+    mut file: Whole,
     kind: Kind,
     made: File,
     supply: &mut Fed<'_>,
@@ -906,8 +912,7 @@ fn edit_tar(
     let (archive, to, plan, reading, level) =
         (job.archive, job.to, job.plan, job.reading, job.level);
     let written = |source| Error::written(to, source);
-    let members = members_of_a_tar(job, &file, kind)?;
-    let file = again(&file).map_err(|source| Error::read(archive, source))?;
+    let members = members_of_a_tar(job, &mut file, kind)?;
     let before = members.iter().map(|member| member.place.as_path());
 
     supply.taken = plan.places_after(archive, before)?;
@@ -1082,6 +1087,16 @@ fn edit_tar(
                 .map_err(written)?;
         }
 
+        Kind::TarZstd => {
+            let mut writer = ZstdWriter::new(BufWriter::new(made), level.zstd());
+
+            run(&mut writer)?;
+            writer
+                .finish()
+                .and_then(|mut file| file.flush())
+                .map_err(written)?;
+        }
+
         Kind::TarBzip2 => {
             let mut writer = BzEncoder::new(BufWriter::new(made), level.bzip2());
 
@@ -1102,7 +1117,7 @@ fn edit_tar(
     Ok(())
 }
 
-fn edit_seven(job: &EditJob<'_>, file: File, made: File, supply: &mut Fed<'_>) -> Result<()> {
+fn edit_seven(job: &EditJob<'_>, mut file: Whole, made: File, supply: &mut Fed<'_>) -> Result<()> {
     let (archive, to, plan, reading, level) =
         (job.archive, job.to, job.plan, job.reading, job.level);
     let password = reading
@@ -1110,6 +1125,8 @@ fn edit_seven(job: &EditJob<'_>, file: File, made: File, supply: &mut Fed<'_>) -
         .map_or_else(Password::empty, |secret| Password::new(secret.reveal()));
     let memory = usize::try_from(MOST_MEMORY / 1024).unwrap_or(usize::MAX);
 
+    let names_are_hidden =
+        seven::hides_its_names(&mut file).map_err(|source| Error::read(archive, source))?;
     let mut reader = ArchiveReader::new_with_memory_limit(
         Followed::stoppable(file, reading.watching),
         password,
@@ -1143,7 +1160,11 @@ fn edit_seven(job: &EditJob<'_>, file: File, made: File, supply: &mut Fed<'_>) -
     let fault = |source| seven_not_written(to, source);
     let mut writer = ArchiveWriter::new(made).map_err(fault)?;
 
-    configure_seven(&mut writer, level, reading.password.filter(|_| is_locked));
+    configure_seven(
+        &mut writer,
+        level,
+        (reading.password.filter(|_| is_locked), names_are_hidden),
+    );
 
     let mut failed = None;
 

@@ -1,5 +1,4 @@
 use std::{
-    fs::File,
     io::{self, Read, Seek, SeekFrom},
     path::Path,
 };
@@ -10,6 +9,7 @@ use crate::{
     error::{Error, Result},
     streams::{Squeeze, squeezed},
     tar,
+    whole::{Whole, is_a_first_part, name_without_a_number},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -30,7 +30,7 @@ pub enum Kind {
 
 impl Kind {
     pub fn of(path: &Path) -> Result<Option<Self>> {
-        let mut file = crate::unpacking::opened(path)?;
+        let mut file = Whole::at(path)?;
 
         Self::of_the_file(&mut file).map_err(|source| Error::read(path, source))
     }
@@ -55,7 +55,14 @@ impl Kind {
             (".rar", Kind::Rar),
         ];
 
-        let name = name.to_lowercase();
+        let name = if is_a_first_part(name.as_ref()) {
+            name_without_a_number(name.as_ref())
+                .to_string_lossy()
+                .into_owned()
+        } else {
+            name.to_owned()
+        }
+        .to_lowercase();
 
         ENDINGS
             .into_iter()
@@ -64,7 +71,7 @@ impl Kind {
             .map(|(_, kind)| kind)
     }
 
-    pub fn of_the_file(file: &mut File) -> io::Result<Option<Self>> {
+    pub fn of_the_file(file: &mut (impl Read + Seek)) -> io::Result<Option<Self>> {
         let start = first_block(&mut *file)?;
         let squeeze = Squeeze::told_by(&start);
 
@@ -107,7 +114,13 @@ impl Kind {
     pub const fn can_edit(self) -> bool {
         matches!(
             self,
-            Self::Zip | Self::SevenZip | Self::Tar | Self::TarGzip | Self::TarXz | Self::TarBzip2
+            Self::Zip
+                | Self::SevenZip
+                | Self::Tar
+                | Self::TarGzip
+                | Self::TarXz
+                | Self::TarZstd
+                | Self::TarBzip2
         )
     }
 
@@ -123,6 +136,6 @@ fn first_block(source: impl Read) -> io::Result<Vec<u8>> {
     Ok(block)
 }
 
-fn ends_as_a_zip(file: &mut File) -> io::Result<bool> {
+fn ends_as_a_zip(file: &mut (impl Read + Seek)) -> io::Result<bool> {
     Ok(crate::zipped::end_of_the_directory(file)?.is_some())
 }

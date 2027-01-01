@@ -99,6 +99,8 @@ kind-zip-about = Works on every computer.
 kind-seven-about = Smaller than ZIP, but not supported everywhere.
 kind-tar-gz-about = Common on Linux. Keeps permissions and links.
 kind-tar-xz-about = Smallest, but slow to create.
+kind-tar-zst-about = Very fast and quite small. Made for Linux.
+kind-tar-about = Keeps the files together without making them smaller.
 squeeze-label = Compression
 squeeze-fast = Fast
 squeeze-normal = Normal
@@ -159,6 +161,7 @@ needs-one-file = Select one file
 needs-an-item = Select an item first
 off-locked = Enter the password first
 off-working = Wait until the current task is done
+off-parts = Archives in parts cannot be changed
 off-kind = { $kind } archives cannot be changed
 
 dialog-new-folder = New folder

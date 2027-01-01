@@ -45,8 +45,8 @@ fn packed(scratch: &Scratch, format: Format, password: Option<&Secret>) -> PathB
             format,
             level: Level::Fast,
             password,
-            owner: None,
             watching: &Unwatched,
+            ..Packing::default()
         },
     )
     .unwrap();
@@ -467,7 +467,7 @@ fn a_locked_zip_shows_its_names_and_gives_nothing_before_the_password_is_right()
 fn a_format_that_cannot_be_changed_says_so_and_stays_as_it_is() {
     let mut archive = lisbon();
 
-    archive.kind = Some(Kind::TarZstd);
+    archive.kind = Some(Kind::Rar);
     archive.is_chosen_anew(Chosen::only(0));
 
     let mut app = with(archive);
@@ -491,7 +491,7 @@ fn a_format_that_cannot_be_changed_says_so_and_stays_as_it_is() {
             .why_it_cannot_be_changed()
             .map(Hindrance::told)
             .as_deref(),
-        Some("tar.zst archives cannot be changed")
+        Some("RAR archives cannot be changed")
     );
 }
 

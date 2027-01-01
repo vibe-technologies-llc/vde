@@ -202,7 +202,13 @@ impl<A: App> Face<A> {
         let mut on = Sketch::new(&wear, &measure);
 
         on.composing = composing.reveal();
-        on.fill(window, wear.ground, 0.0);
+
+        let ground = self
+            .dialog
+            .as_ref()
+            .map_or(wear.ground, |dialog| dialog.ground(&wear));
+
+        on.fill(window, ground, 0.0);
 
         let once_it_has_grown = Rect {
             height: self.extent.pixels(wanted.1) as f32,

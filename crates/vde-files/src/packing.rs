@@ -5,12 +5,13 @@ use std::{
     thread,
 };
 
-use vde_core::Secret;
-use vde_toolkit::{Button, Choice, Desk, Element, Leaf, SecretTyping, Tone, Typing, widgets::Icon};
-use vde_words::common;
-use vde_work::{
-    Asked, Choosing, Error as WorkError, Format, Outcome, Wanted, Why, Work, checked_name, name_of,
+use vde_compress::{Art, Compress, Order, Said, Then, kind_of, name_for};
+use vde_core::{KeyEvent, Secret};
+use vde_toolkit::{
+    Button, Desk, Dialog, Element, Heading, Leaf, SecretTyping, Tone, widgets::Icon,
 };
+use vde_words::common;
+use vde_work::{Asked, Choosing, Outcome, Wanted, Why, Work, name_of};
 
 use crate::{
     doing::Deed,
@@ -25,19 +26,9 @@ pub enum Packs {
     UnpackTo(Vec<PathBuf>),
     UnpackInto(Vec<PathBuf>, PathBuf),
     Begin(Vec<PathBuf>),
-    Named(String),
-    As(Format),
-    Done,
+    Compress(Said),
     Typed(Secret),
     Unlock,
-}
-
-#[derive(Debug)]
-pub struct Packing {
-    pub paths: Vec<PathBuf>,
-    pub name: String,
-    pub selects: usize,
-    pub format: Format,
 }
 
 #[derive(Debug)]
@@ -50,44 +41,9 @@ pub struct Locked {
 
 #[derive(Debug, Default)]
 pub struct Packer {
-    pub dialog: Option<Packing>,
+    pub dialog: Option<Compress>,
     pub asked: Option<Locked>,
     waiting: VecDeque<Locked>,
-}
-
-impl Packing {
-    fn of(paths: Vec<PathBuf>, folder: &Path, is_one_file: bool) -> Self {
-        let name = match paths.as_slice() {
-            [path] if is_one_file => {
-                let whole = path.file_name().unwrap_or_default();
-                let stem = Path::new(whole).file_stem().unwrap_or(whole);
-
-                stem.to_string_lossy().into_owned()
-            }
-
-            [path] => name_of(path),
-            _ => folder.file_name().map_or_else(
-                || words::pack_default_name().to_owned(),
-                |name| name.to_string_lossy().into_owned(),
-            ),
-        };
-
-        Self {
-            selects: name.len(),
-            name,
-            paths,
-            format: Format::Zip,
-        }
-    }
-
-    fn file_name(&self) -> String {
-        format!("{}{}", self.name, self.format.ending())
-    }
-
-    fn checked(&self) -> Result<(), WorkError> {
-        checked_name(self.name.as_ref())?;
-        checked_name(self.file_name().as_ref())
-    }
 }
 
 impl Packer {
@@ -98,6 +54,10 @@ impl Packer {
     pub fn close_the_lock(&mut self) -> bool {
         self.asked = self.waiting.pop_front();
         self.asked.is_some()
+    }
+
+    pub fn typed(&self, event: &KeyEvent) -> Option<Said> {
+        self.dialog.as_ref()?.typed(event)
     }
 
     fn ask(&mut self, locked: Locked) -> bool {
@@ -150,43 +110,16 @@ impl Files {
                     [path] if listing.entry_at(path).is_some_and(|entry| !entry.is_folder)
                 );
 
-                self.packer.dialog = Some(Packing::of(paths, self.shown().path(), is_one_file));
-                desk.raise(view::PACKING);
+                let into = self.shown().path().to_path_buf();
+                let name = name_for(&paths, &into, is_one_file);
+
+                let mut compress = Compress::of(paths, into, name);
+
+                compress.begins(desk.post(), compresses);
+                self.packer.dialog = Some(compress);
             }
 
-            Packs::Named(name) => {
-                if let Some(packing) = &mut self.packer.dialog {
-                    packing.name = name;
-                }
-            }
-
-            Packs::As(format) => {
-                if let Some(packing) = &mut self.packer.dialog {
-                    packing.format = format;
-                }
-            }
-
-            Packs::Done => {
-                if let Some(packing) = self
-                    .packer
-                    .dialog
-                    .take_if(|packing| packing.checked().is_ok())
-                {
-                    let into = self.shown().path().to_path_buf();
-                    let name = packing.file_name().into();
-
-                    desk.leave_the_leaf();
-                    self.start_now(
-                        Work::Pack {
-                            paths: packing.paths,
-                            into,
-                            name,
-                            format: packing.format,
-                        },
-                        desk,
-                    );
-                }
-            }
+            Packs::Compress(said) => self.compresses(said, desk),
 
             Packs::Typed(secret) => {
                 if let Some(locked) = &mut self.packer.asked {
@@ -203,6 +136,48 @@ impl Files {
                     desk.leave_the_leaf();
                     self.unpack(locked.archive, locked.into, Some(locked.secret), desk);
                 }
+            }
+        }
+    }
+
+    fn compresses(&mut self, said: Said, desk: &mut Desk<Message>) {
+        let Some(compress) = &mut self.packer.dialog else {
+            return;
+        };
+
+        match compress.hears(said) {
+            Then::Stays => {}
+            Then::Closes => self.packer.close_the_dialog(),
+            Then::Counts => compress.counts_anew(desk.post(), compresses),
+
+            Then::ChoosesAFolder => {
+                compress.chooses_a_folder(
+                    desk.post().name_of_the_window(),
+                    desk.post(),
+                    compresses,
+                );
+            }
+
+            Then::Starts(Order {
+                paths,
+                into,
+                name,
+                how,
+            }) => {
+                if !cfg!(test) {
+                    compress.keeps_its_choices();
+                }
+
+                self.packer.close_the_dialog();
+                self.start_now(
+                    Work::Pack {
+                        paths,
+                        into,
+                        name,
+                        how,
+                    },
+                    desk,
+                );
             }
         }
     }
@@ -302,71 +277,30 @@ pub fn is_an_archive(kind: &str) -> bool {
     ARCHIVES.contains(&kind)
 }
 
-pub fn leaf(files: &Files) -> Option<Leaf<Message>> {
-    const FORMATS: [(&str, Format); 4] = [
-        ("ZIP", Format::Zip),
-        ("tar.gz", Format::TarGzip),
-        ("tar.xz", Format::TarXz),
-        ("7z", Format::SevenZip),
-    ];
+pub fn dialog(files: &Files) -> Option<Dialog<Message>> {
+    let compress = files.packer.dialog.as_ref()?;
 
-    let packing = files.packer.dialog.as_ref()?;
-    let says = |said| Message::Packs(said);
-    let checked = packing.checked();
+    Some(compress.dialog(&art(files, compress), compresses))
+}
 
-    let done = checked.is_ok().then(|| says(Packs::Done));
-    let heading = match packing.paths.as_slice() {
-        [path] => words::pack_one(name_of(path)),
-        several => words::pack_many(several.len() as u64),
-    };
+pub fn heading(files: &Files) -> Option<Heading> {
+    let compress = files.packer.dialog.as_ref()?;
 
-    let mut parts = vec![
-        Element::heading(heading),
-        Element::Typing(Typing {
-            key: "packing".to_owned(),
-            text: packing.name.clone(),
-            unless_typed: words::pack_name().to_owned(),
-            icon: None,
-            takes_the_keys: true,
-            is_wide: true,
-            selects: Some(packing.selects),
-            typed: Rc::new(|name| Message::Packs(Packs::Named(name))),
-            entered: done.clone(),
-        }),
-        Element::Switcher(
-            FORMATS
-                .into_iter()
-                .map(|(text, format)| Choice {
-                    text: text.to_owned(),
-                    tone: Tone::Plain,
-                    means: says(Packs::As(format)),
-                })
-                .collect(),
-            FORMATS
-                .iter()
-                .position(|(_, format)| *format == packing.format),
-        ),
-    ];
+    Some(compress.heading(&art(files, compress)))
+}
 
-    if matches!(checked, Err(WorkError::TooLong { .. })) {
-        parts.push(Element::toned(words::naming_too_long(), Tone::Danger));
+fn art(files: &Files, compress: &Compress) -> Art {
+    const LARGE: u32 = 32;
+    const SMALL: u32 = 16;
+
+    Art {
+        archive: view::icon(&files.pictures, kind_of(compress.format()), LARGE),
+        folder: view::icon(&files.pictures, "folder", SMALL),
     }
+}
 
-    parts.push(Element::answers(vec![
-        Element::button(common::not_now(), Message::Do(Deed::NotNow)),
-        Element::Button(Button {
-            text: words::pack_done().to_owned(),
-            icon: None,
-            is_main: true,
-            means: done,
-        }),
-    ]));
-
-    Some(Leaf {
-        view: Element::column(parts),
-        wide: 400.0,
-        tallest: 260.0,
-    })
+fn compresses(said: Said) -> Message {
+    Message::Packs(Packs::Compress(said))
 }
 
 pub fn password_leaf(files: &Files) -> Option<Leaf<Message>> {
@@ -413,6 +347,7 @@ pub fn password_leaf(files: &Files) -> Option<Leaf<Message>> {
 mod tests {
     use std::{env, fs, path::PathBuf, process, time::Duration};
 
+    use vde_compress::Said;
     use vde_core::Secret;
     use vde_toolkit::{App, Desk};
     use vde_work::{Format, Orders, Outcome, Trouble, Why, Work};
@@ -531,14 +466,17 @@ mod tests {
 
         let dialog = files.packer.dialog.as_ref().unwrap();
 
-        assert_eq!(
-            (dialog.name.as_str(), dialog.format),
-            ("notes", Format::Zip)
-        );
+        assert_eq!(dialog.name(), "notes");
 
-        files.update(Message::Packs(Packs::Named("sent".to_owned())), &mut desk);
-        files.update(Message::Packs(Packs::As(Format::TarXz)), &mut desk);
-        files.update(Message::Packs(Packs::Done), &mut desk);
+        files.update(
+            Message::Packs(Packs::Compress(Said::Named("sent".to_owned()))),
+            &mut desk,
+        );
+        files.update(
+            Message::Packs(Packs::Compress(Said::As(Format::TarXz))),
+            &mut desk,
+        );
+        files.update(Message::Packs(Packs::Compress(Said::Starts)), &mut desk);
 
         assert!(files.packer.dialog.is_none());
 
@@ -560,6 +498,37 @@ mod tests {
     }
 
     #[test]
+    fn files_are_counted_anew_with_every_change_of_what_is_skipped() {
+        let scratch = Scratch::new("counted");
+        let [notes, hidden, passing] = ["notes.txt", ".hidden", "b.tmp"].map(|name| {
+            let path = scratch.0.join(name);
+
+            fs::write(&path, "words").unwrap();
+            path
+        });
+        let (mut files, mut desk) = shown_with(std::slice::from_ref(&notes));
+        let about = |files: &Files| files.heading_of_the_dialog().map(|heading| heading.about);
+
+        files.update(
+            Message::Packs(Packs::Begin(vec![notes, hidden, passing])),
+            &mut desk,
+        );
+
+        for said in [
+            Said::SkipsHidden,
+            Said::Adds,
+            Said::Adding("*.tmp".to_owned()),
+            Said::Added,
+        ] {
+            files.update(Message::Packs(Packs::Compress(said)), &mut desk);
+        }
+
+        heard_until(&mut files, &mut desk, |files| {
+            about(files).is_some_and(|about| about.starts_with("3 files"))
+        });
+    }
+
+    #[test]
     fn a_name_that_cannot_be_a_file_packs_nothing() {
         let mut files = Files::new(PathBuf::from("/"));
         let mut desk = Desk::default();
@@ -569,11 +538,14 @@ mod tests {
             &mut desk,
         );
 
-        assert_eq!(files.packer.dialog.as_ref().unwrap().name, "Archive");
+        assert_eq!(files.packer.dialog.as_ref().unwrap().name(), "Archive");
 
         for name in ["", "..", "a/b"] {
-            files.update(Message::Packs(Packs::Named(name.to_owned())), &mut desk);
-            files.update(Message::Packs(Packs::Done), &mut desk);
+            files.update(
+                Message::Packs(Packs::Compress(Said::Named(name.to_owned()))),
+                &mut desk,
+            );
+            files.update(Message::Packs(Packs::Compress(Said::Starts)), &mut desk);
 
             assert!(files.packer.dialog.is_some(), "{name:?}");
             assert!(files.doing.running.is_empty());

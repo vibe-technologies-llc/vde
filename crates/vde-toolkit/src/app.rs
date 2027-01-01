@@ -15,7 +15,7 @@ use crate::{
     about::About,
     desk::Desk,
     desktop::Desktop,
-    element::{Dialog, Element, Leaf, Menus, Stretches, Tone},
+    element::{Dialog, Element, Heading, Leaf, Menus, Stretches, Tone},
     error::{Error, Result},
     face::Views,
     house::{House, Parcel},
@@ -249,6 +249,10 @@ pub trait App {
     }
 
     fn dialog(&self) -> Option<Dialog<Self::Message>> {
+        None
+    }
+
+    fn heading_of_the_dialog(&self) -> Option<Heading> {
         None
     }
 

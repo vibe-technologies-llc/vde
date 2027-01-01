@@ -5,23 +5,26 @@ use std::{
     process,
     sync::Arc,
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
-use vde_core::Size;
+use vde_compress::{Part, PartSize, Said};
+use vde_core::{Secret, Size};
 use vde_picture::write_a_png;
 use vde_toolkit::{
-    App, Offscreen,
+    App, Desk, Offscreen,
     config::{Arranged, Settings},
     render::Renderer,
     theme::Appearance,
     widgets::Icon,
 };
-use vde_work::{Choosing, Clash, Orders, Sort, Way, Work};
+use vde_work::{Choosing, Clash, Format, How, Orders, Sort, Told, Way, Work};
 
 use crate::{
-    doing::Deed,
+    behind::Line,
+    doing::{Deed, Running},
     files::{Files, Message},
+    packing::Packs,
     places::{Place, Places},
 };
 
@@ -47,6 +50,193 @@ fn places() -> Places {
         ],
         favourites: vec![place("Development", Icon::Folder)],
     }
+}
+
+fn draw_what_is_compressed(renderer: &Renderer, settings: &Settings, folder: &Path, look: &str) {
+    const WIDE: u32 = 620;
+    const TALL: u32 = 500;
+
+    let says = |said| Message::Packs(Packs::Compress(said));
+    let secret = || Secret::of("open sesame");
+    let pattern = |text: &str| {
+        [
+            says(Said::Adds),
+            says(Said::Adding(text.to_owned())),
+            says(Said::Added),
+        ]
+    };
+    let names = || [pattern("*.tmp"), pattern("Thumbs.db")].concat();
+
+    let states: Vec<(&str, Vec<Message>)> = vec![
+        ("archive", vec![says(Said::As(Format::Zip))]),
+        ("tar", vec![says(Said::As(Format::Tar))]),
+        ("tar-zst", vec![says(Said::As(Format::TarZstd))]),
+        ("no-name", vec![says(Said::Named(String::new()))]),
+        (
+            "long-name",
+            vec![says(Said::Named(
+                "A very long name of an archive ".repeat(5),
+            ))],
+        ),
+        (
+            "password",
+            vec![
+                says(Said::As(Format::SevenZip)),
+                says(Said::Turned(Part::Password)),
+                says(Said::Typed(secret())),
+                says(Said::Again(secret())),
+            ],
+        ),
+        (
+            "password-differs",
+            vec![
+                says(Said::As(Format::Zip)),
+                says(Said::Turned(Part::Password)),
+                says(Said::Typed(secret())),
+                says(Said::Again(Secret::of("other"))),
+            ],
+        ),
+        (
+            "password-cannot",
+            vec![
+                says(Said::As(Format::TarZstd)),
+                says(Said::Turned(Part::Password)),
+            ],
+        ),
+        (
+            "files",
+            [
+                vec![says(Said::Turned(Part::Files)), says(Said::SkipsHidden)],
+                names(),
+                vec![says(Said::Splits(PartSize::Fat))],
+            ]
+            .concat(),
+        ),
+        (
+            "files-adding",
+            [
+                vec![says(Said::Turned(Part::Files))],
+                names(),
+                vec![says(Said::Adds)],
+            ]
+            .concat(),
+        ),
+        (
+            "files-nothing",
+            [vec![says(Said::Turned(Part::Files))], pattern("*").to_vec()].concat(),
+        ),
+    ];
+
+    for (name, all) in states {
+        let measure = Offscreen::<Files>::measure_of(renderer, settings);
+        let mut window = Offscreen::of(Files::new(folder.to_path_buf()), settings, measure);
+        let chosen = ["Photos", "Videos", "Budget.ods"]
+            .map(|name| folder.join(name))
+            .to_vec();
+
+        window.is_sized(WIDE, TALL);
+        window.says(Message::Begun(Orders::default()));
+        window.says(Message::Placed(Arc::new(places())));
+        window.says(Message::Packs(Packs::Begin(chosen)));
+
+        for message in all {
+            window.says(message);
+        }
+
+        for _ in 0..ROUNDS {
+            thread::sleep(A_MOMENT);
+            window.hears_what_is_posted();
+            window.pictured(renderer).unwrap();
+        }
+
+        let path = Path::new(INTO).join(format!("{look}-compress-{name}.png"));
+        let pixels = window.pictured(renderer).unwrap();
+
+        write_a_png(&pixels, File::create(path).unwrap()).unwrap();
+    }
+}
+
+fn draw_how_far_it_is(renderer: &Renderer, settings: &Settings, folder: &Path, look: &str) {
+    const NUMBER: u64 = 1;
+
+    let measure = Offscreen::<Files>::measure_of(renderer, settings);
+    let mut files = Files::new(folder.to_path_buf());
+    let work = Work::Pack {
+        paths: vec![folder.join("Photos")],
+        into: folder.to_path_buf(),
+        name: "Lisbon spring.zip".into(),
+        how: How::of(Format::Zip),
+    };
+    let mut running = Running::of(NUMBER, work, None, Line::to(Desk::default().post()));
+
+    running.began = Instant::now() - Duration::from_secs(14);
+    running.told = Some(Told {
+        done: 61,
+        whole: 100,
+        name: "Photos".to_owned(),
+    });
+    files.doing.running.push(running);
+
+    let mut window = Offscreen::of(files, settings, measure);
+
+    window.is_sized(700, 396);
+    window.says(Message::Begun(Orders::default()));
+    window.says(Message::Placed(Arc::new(places())));
+
+    for _ in 0..ROUNDS {
+        thread::sleep(A_MOMENT);
+        window.hears_what_is_posted();
+        window.pictured(renderer).unwrap();
+    }
+
+    let path = Path::new(INTO).join(format!("{look}-compress-going.png"));
+    let pixels = window.pictured(renderer).unwrap();
+
+    write_a_png(&pixels, File::create(path).unwrap()).unwrap();
+}
+
+#[test]
+#[ignore = "draws with a graphics card and is looked at by a person"]
+fn every_state_of_the_dialog_to_compress_is_drawn() {
+    let renderer = Renderer::open_to_draw().unwrap();
+    let above = env::temp_dir().join(format!("vde-files-compress-{}", process::id()));
+    let folder = above.join("Lisbon spring");
+
+    fs::create_dir_all(INTO).unwrap();
+
+    for name in ["Photos", "Videos", "Recordings", "Tickets"] {
+        fs::create_dir_all(folder.join(name)).unwrap();
+    }
+
+    for name in [
+        "Budget.ods",
+        "Hotel booking.pdf",
+        "Photos/a.jpg",
+        "Photos/b.tmp",
+        "Photos/.directory",
+        "Videos/.directory",
+        "Videos/c.mp4",
+    ] {
+        fs::write(folder.join(name), vec![7; 400_000]).unwrap();
+    }
+
+    for (look, appearance, scale) in [
+        ("dark", Appearance::Dark, 1.0),
+        ("light", Appearance::Light, 1.0),
+        ("large", Appearance::Dark, 1.5),
+    ] {
+        let mut settings = Settings {
+            appearance,
+            ..Settings::default()
+        };
+
+        settings.files.arranged = Arranged::List;
+        settings.text.size = scale;
+        draw_what_is_compressed(&renderer, &settings, &folder, look);
+        draw_how_far_it_is(&renderer, &settings, &folder, look);
+    }
+
+    fs::remove_dir_all(above).unwrap();
 }
 
 fn draw(

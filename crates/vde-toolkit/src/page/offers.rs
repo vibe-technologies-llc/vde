@@ -3,7 +3,7 @@ use vde_widgets::{Along, Glider, Icon, Ink, Measure, Rect, Size, Touch, mixed, n
 
 use super::{ASIDE, Deed, LANE, Pen, RADIUS, line_height};
 use crate::{
-    element::{Choice, Offers, Said, Setting},
+    element::{Choice, DropDown, Offers, Said, Setting},
     heard::Label,
 };
 
@@ -38,7 +38,11 @@ impl<M: Clone> Pen<'_, '_, M> {
         who: u64,
     ) {
         let wear = *self.on.wear;
-        let track = mixed(self.behind, wear.lifted, SEEN_BY);
+        let track = if self.behind == wear.raised {
+            wear.ground
+        } else {
+            mixed(self.behind, wear.lifted, SEEN_BY)
+        };
 
         let tint = mixed(track, wear.accent, CHOSEN_SHARE);
 
@@ -102,13 +106,26 @@ impl<M: Clone> Pen<'_, '_, M> {
         let aside = self.on.of(ASIDE + 1.0);
         let side = self.on.of(CHEVRON);
         let is_open = self.opened == Some(who);
-        let lit = mixed(wear.lifted, wear.text, 0.07);
+        let is_on_what_is_raised = self.behind == wear.raised;
 
-        let rest = if is_open { lit } else { wear.lifted };
+        let ground = if is_on_what_is_raised {
+            wear.ground
+        } else {
+            wear.lifted
+        };
+        let lit = mixed(ground, wear.text, 0.07);
+
+        let rest = if is_open { lit } else { ground };
 
         self.on.fill(rect, rest, radius);
 
         let behind = self.light(who, rect, (rest, lit), radius, true);
+
+        if is_on_what_is_raised {
+            let thin = self.on.thin();
+
+            self.on.border(rect, wear.line, radius, thin);
+        }
 
         let mark = Rect {
             x: rect.right() - aside - side,
@@ -390,4 +407,18 @@ pub fn wide_of_said<M>(said: &Said<M>, measure: &Measure) -> f32 {
 
 const fn tint_of(colour: Rgb) -> vde_widgets::Tint {
     vde_widgets::Tint::solid(colour)
+}
+
+pub fn wide_of_a_named_one<M>(drop: &DropDown<M>, measure: &Measure) -> f32 {
+    const AT_MOST: f32 = 1.5;
+
+    let picture = drop
+        .offers
+        .chosen()
+        .and_then(|offer| offer.picture.as_ref())
+        .map_or(0.0, |_| measure.of(PICTURE + AFTER_THE_PICTURE));
+    let text = measure.width_of(drop.offers.text()).ceil();
+    let around = measure.of(2.0 * (ASIDE + 1.0) + CHEVRON + AFTER_THE_PICTURE);
+
+    (picture + text + around).clamp(measure.of(drop.wide), measure.of(drop.wide * AT_MOST))
 }

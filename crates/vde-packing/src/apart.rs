@@ -5,7 +5,7 @@ mod telling;
 use std::{
     ffi::OsString,
     fs::File,
-    io::{self, Seek},
+    io,
     os::unix::ffi::OsStringExt,
     path::{Path, PathBuf},
     process::ExitCode,
@@ -23,10 +23,14 @@ pub(crate) use self::{
 };
 use crate::{
     error::{Error, Result},
+    kind::Kind,
     packing::{Editing, edited},
     tar::Sparse,
     tree::{Limits, Why},
-    unpacking::{Reading, pours_out, tells_the_entries, tested},
+    unpacking::{
+        Listed, Reading, Sort, list_each_of, pours_out, tells_the_entries, tested, told_of,
+    },
+    whole::Whole,
 };
 
 static UNPACKS: Pourer = Pourer {
@@ -48,6 +52,7 @@ pub(crate) struct Asked<'a> {
 #[derive(Deserialize, Serialize)]
 pub(crate) enum Job {
     Unpack { chosen: Option<Vec<OsString>> },
+    List,
     Test,
     Pour,
     Edit(Editing),
@@ -94,6 +99,8 @@ pub(crate) enum Told {
         why: Why,
     },
     Wants,
+    Kind(Kind),
+    Listed(Vec<Entry>),
     Done(u64),
     Failed(Fault),
 }
@@ -120,9 +127,48 @@ pub(crate) enum Fault {
     NameNotText(Vec<u8>),
 }
 
+#[derive(Debug, Deserialize, Serialize)]
+pub(crate) struct Entry {
+    name: Vec<u8>,
+    size: u64,
+    packed_size: Option<u64>,
+    changed: Option<i64>,
+    sort: Sort,
+    runs: bool,
+    is_locked: bool,
+}
+
 #[derive(Debug, thiserror::Error)]
 #[error("{0}")]
 struct Said(String);
+
+impl From<Listed> for Entry {
+    fn from(listed: Listed) -> Self {
+        Self {
+            name: listed.name.into_os_string().into_vec(),
+            size: listed.size,
+            packed_size: listed.packed_size,
+            changed: listed.changed,
+            sort: listed.sort,
+            runs: listed.runs,
+            is_locked: listed.is_locked,
+        }
+    }
+}
+
+impl Entry {
+    fn at(self, name: PathBuf) -> Listed {
+        Listed {
+            name,
+            size: self.size,
+            packed_size: self.packed_size,
+            changed: self.changed,
+            sort: self.sort,
+            runs: self.runs,
+            is_locked: self.is_locked,
+        }
+    }
+}
 
 impl Fault {
     fn of(error: &Error) -> Self {
@@ -162,6 +208,7 @@ impl Fault {
             | Error::Stopped
             | Error::Changed { .. }
             | Error::PasswordNotSupported { .. }
+            | Error::TooManyParts { .. }
             | Error::ReaderNotStarted { .. }
             | Error::ReaderEnded { .. }
             | Error::ReaderSilent { .. }
@@ -226,13 +273,70 @@ pub fn reads_apart() -> Option<ExitCode> {
     vde_apart::pours(&[&UNPACKS])
 }
 
+pub fn list_apart(
+    path: &Path,
+    reading: &Reading,
+    knows_the_kind: &mut dyn FnMut(Kind),
+    each: &mut dyn FnMut(Listed) -> bool,
+) -> Result<()> {
+    let file = Whole::at(path)?;
+    let mut heard = Heard::asking(
+        path,
+        (&file, None),
+        (reading.password, reading.limits),
+        reading.watching,
+        Job::List,
+    )?;
+
+    loop {
+        match heard.next()? {
+            Told::Kind(kind) => knows_the_kind(kind),
+
+            Told::Listed(all) => {
+                for entry in all {
+                    let name = heard.place(&entry.name)?;
+
+                    if !each(entry.at(name)) {
+                        return Ok(());
+                    }
+                }
+            }
+
+            Told::Done(_) => return Ok(()),
+            _ => return Err(heard.garbled()),
+        }
+    }
+}
+
+fn tells_a_list(file: Whole, path: &Path, reading: &Reading, outlet: &Outlet) -> Result<()> {
+    const TOLD_AT_ONCE: usize = 500;
+
+    let (file, kind) = told_of(file, path)?;
+    let mut held = Vec::new();
+
+    outlet.say(&Told::Kind(kind));
+
+    let listed = list_each_of(file, path, reading, &mut |entry| {
+        held.push(Entry::from(entry));
+
+        if held.len() == TOLD_AT_ONCE {
+            outlet.say(&Told::Listed(std::mem::take(&mut held)));
+        }
+
+        true
+    });
+
+    outlet.say(&Told::Listed(held));
+    listed
+}
+
 fn knows_the_time_zone() {
     TimeZone::system();
 }
 
 fn reads_an_archive(handed: Handed) -> io::Result<()> {
     let Handed {
-        mut read,
+        read,
         goal,
         said,
         fed,
@@ -244,7 +348,7 @@ fn reads_an_archive(handed: Handed) -> io::Result<()> {
 
     let (outlet, goal) = match asked.job {
         Job::Unpack { .. } | Job::Pour => (Outlet::with_a_ring(out, goal, fed.try_clone()?), None),
-        Job::Test | Job::Edit(_) => (Outlet::new(out), goal),
+        Job::List | Job::Test | Job::Edit(_) => (Outlet::new(out), goal),
     };
     let reading = Reading {
         owner: None,
@@ -253,8 +357,7 @@ fn reads_an_archive(handed: Handed) -> io::Result<()> {
         watching: &outlet,
     };
 
-    read.rewind()?;
-
+    let read = Whole::of(read)?;
     let done = done_for(asked.job, read, (goal, fed), &path, &reading, &outlet);
 
     outlet.say(&match done {
@@ -266,7 +369,7 @@ fn reads_an_archive(handed: Handed) -> io::Result<()> {
 
 fn done_for(
     job: Job,
-    read: File,
+    read: Whole,
     (goal, fed): (Option<File>, File),
     path: &Path,
     reading: &Reading,
@@ -275,6 +378,11 @@ fn done_for(
     match job {
         Job::Unpack { chosen } => {
             tells_the_entries(read, path, reading, chosen.as_deref(), outlet)?;
+            Ok(0)
+        }
+
+        Job::List => {
+            tells_a_list(read, path, reading, outlet)?;
             Ok(0)
         }
 

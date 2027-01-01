@@ -8,6 +8,7 @@ mod docked;
 mod editor;
 mod folding;
 mod footed;
+mod forms;
 mod framed;
 mod gathering;
 mod greeting;
@@ -59,8 +60,8 @@ pub use self::{
     bars::{Bar, BarOf},
     canvas::{Canvases, Easel, Seeing},
     docked::{AROUND as AROUND_A_DOCK, round_of_a_bar},
+    forms::DROP_DOWN as TALL_DROP_DOWN,
     news::ground_of_cards,
-    offers::TALL_DROP_DOWN,
     previews::who_of_a_preview,
     prompts::{
         BAR as BAR_OF_A_PROMPT, ROUND as ROUND_OF_A_PROMPT, draw_the_bar, touch_of_a_closer,
@@ -87,6 +88,7 @@ use crate::{
 pub const AROUND: f32 = 16.0;
 const BETWEEN: f32 = 10.0;
 const PROGRESS: f32 = 6.0;
+const KEYS: f32 = 2.0;
 const BETWEEN_ITEMS: f32 = 2.0;
 const ROW: f32 = 34.0;
 const LINE: f32 = 30.0;
@@ -1608,7 +1610,7 @@ impl<M: Clone> Pen<'_, '_, M> {
             }
 
             Element::Progress(share) => {
-                let tall = self.on.of(PROGRESS);
+                let tall = self.on.of(PROGRESS).min(rect.height);
                 let track = rect.centered(rect.width, tall);
 
                 let full = Rect {
@@ -1752,6 +1754,12 @@ impl<M: Clone> Pen<'_, '_, M> {
             }
 
             Element::Tick(tick) => self.draw_a_tick(tick, rect, who),
+            Element::Ended(end, inner) => self.draw_a_field_with_an_end(end, inner, rect, who),
+            Element::Tiles(choices, chosen) => self.draw_the_tiles(choices, *chosen, rect, who),
+            Element::DropDown(drop) => self.draw_a_named_drop_down(drop, rect, who),
+            Element::Off(inner) => self.draw_what_is_off(inner, rect, who),
+            Element::Keyword(word) => self.draw_a_keyword(word, rect, who),
+            Element::Alone(icon, side) => self.draw_a_sign_alone(*icon, *side, rect),
 
             Element::Unfolds(is_unfolded, means) => {
                 self.draw_what_unfolds(*is_unfolded, means, rect, who);
@@ -3515,7 +3523,12 @@ impl<M: Clone> Pen<'_, '_, M> {
         }
 
         let half = (rect.height / 2.0).round();
-        let nearer = self.on.of(if self.lies_in_a_card() { 4.0 } else { 3.0 });
+        let letters = (self.on.measure.plain.height + self.on.measure.small.height) / 2.0;
+
+        let nearer = self
+            .on
+            .of(if self.lies_in_a_card() { 4.0 } else { 3.0 })
+            .min(((half - letters) / 2.0).max(0.0).round());
 
         self.on.left(
             Rect {
@@ -3677,14 +3690,22 @@ impl<M: Clone> Pen<'_, '_, M> {
             self.light_a_field(who, rect, ground, radius);
         }
 
+        let is_on_what_is_raised = self.behind == wear.raised;
         let edge = if is_focused || whole.is_some() {
             Some(wear.accent_ink)
         } else {
-            (self.behind == ground_of_a_card(&wear) || self.lies_in_a_card()).then_some(wear.line)
+            (is_on_what_is_raised
+                || self.behind == ground_of_a_card(&wear)
+                || self.lies_in_a_card())
+            .then_some(wear.line)
         };
 
         if let Some(edge) = edge {
-            let thin = self.on.thin();
+            let thin = if is_focused && is_on_what_is_raised {
+                self.on.of(KEYS).round().max(self.on.thin())
+            } else {
+                self.on.thin()
+            };
 
             self.on.border(whole.unwrap_or(rect), edge, radius, thin);
         }
@@ -3962,6 +3983,29 @@ fn line_height(size: Size, measure: &Measure) -> f32 {
     measure.letters(size).height + measure.of(4.0)
 }
 
+fn tall_of_its_letters<M>(element: &Element<M>, measure: &Measure) -> f32 {
+    match element.bare() {
+        Element::Text(text) => measure.letters(text.size).height,
+
+        Element::Setting { about, .. } if !about.is_empty() => {
+            measure.plain.height + measure.small.height
+        }
+
+        Element::Several(Way::Across | Way::Fitted | Way::Beside, all) => all
+            .iter()
+            .map(|one| tall_of_its_letters(one, measure))
+            .fold(0.0, f32::max),
+
+        Element::Words(words) => {
+            let (first, second) = lines_of_words(words, measure);
+
+            first + second
+        }
+
+        _ => 0.0,
+    }
+}
+
 fn lines_of_words(words: &Words, measure: &Measure) -> (f32, f32) {
     const CLOSE: f32 = 1.5;
 
@@ -4165,6 +4209,8 @@ fn wide<M>(element: &Element<M>, measure: &Measure) -> f32 {
         | Element::Copies(_, inner)
         | Element::LookedAt(_, inner)
         | Element::AsTallAs(_, inner)
+        | Element::Ended(_, inner)
+        | Element::Off(inner)
         | Element::Shuffled(.., inner) => wide(inner, measure),
 
         Element::Keyed(key, inner) => {
@@ -4200,6 +4246,9 @@ fn wide<M>(element: &Element<M>, measure: &Measure) -> f32 {
 
         Element::Cell(cell) => measure.of(cell.side * 2.0),
         Element::Tick(tick) => ticks::wide_of_a_tick(tick, measure),
+        Element::Keyword(word) => forms::wide_of_a_keyword(word, measure),
+        Element::DropDown(drop) => offers::wide_of_a_named_one(drop, measure),
+        Element::Alone(_, side) => measure.of(*side),
         Element::Unfolds(..) => trees::wide_of_what_unfolds(measure),
         Element::Branch(..) | Element::Month(_) | Element::Pad(_) => f32::MAX,
         Element::Choices(choices, _) => measure.of(CHOICE) * choices.len() as f32,
@@ -4330,6 +4379,7 @@ fn wide<M>(element: &Element<M>, measure: &Measure) -> f32 {
         | Element::HeadingOfASide(_)
         | Element::Parting
         | Element::Segmented(..)
+        | Element::Tiles(..)
         | Element::Footed(_)
         | Element::Folding(_)
         | Element::Gathering(_)
@@ -4393,7 +4443,14 @@ fn tall<M>(element: &Element<M>, width: f32, measure: &Measure) -> f32 {
         | Element::Copies(_, inner)
         | Element::Keyed(_, inner)
         | Element::LookedAt(_, inner)
+        | Element::Off(inner)
         | Element::Shuffled(.., inner) => tall(inner, width, measure),
+
+        Element::Ended(..) => row(forms::FIELD),
+        Element::Tiles(..) => row(forms::TILE),
+        Element::DropDown(_) => row(forms::DROP_DOWN),
+        Element::Keyword(_) => row(forms::KEYWORD),
+        Element::Alone(_, side) => measure.of(*side),
         Element::Strip(_) => row(cards::STRIP),
         Element::Quiet { is_small, .. } => row(if *is_small { cards::QUIET } else { cards::BARE }),
         Element::Facts(facts) => cards::tall_of_a_fact(measure) * facts.len() as f32,
@@ -4474,7 +4531,9 @@ fn tall<M>(element: &Element<M>, width: f32, measure: &Measure) -> f32 {
         }
 
         Element::Text(text) => line_height(text.size, measure),
-        Element::AsTallAs(as_tall, _) => measure.of(*as_tall),
+        Element::AsTallAs(as_tall, inner) => measure
+            .of(*as_tall)
+            .max(tall_of_its_letters(inner, measure)),
 
         Element::Words(words) => {
             let (first, second) = lines_of_words(words, measure);
@@ -5071,7 +5130,7 @@ mod tests {
         page_within(root, Rect { width, ..VIEW }, 0.0)
     }
 
-    fn page_within(root: &Element<u8>, view: Rect, scrolled: f32) -> Page<u8> {
+    pub(super) fn page_within(root: &Element<u8>, view: Rect, scrolled: f32) -> Page<u8> {
         drawn_within(root, view, scrolled).0
     }
 

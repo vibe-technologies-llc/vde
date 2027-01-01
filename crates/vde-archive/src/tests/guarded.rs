@@ -47,6 +47,7 @@ fn packed(scratch: &Scratch) -> PathBuf {
             password: None,
             owner: None,
             watching: &Unwatched,
+            ..Packing::default()
         },
     )
     .unwrap();

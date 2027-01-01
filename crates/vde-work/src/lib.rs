@@ -38,7 +38,9 @@ mod watch;
 mod words;
 mod work;
 
-pub use vde_packing::{Format, reads_apart};
+pub use vde_packing::{
+    Format, Level, Skips, Unwatched, Watching, Weighed, is_a_first_part, reads_apart, weighed,
+};
 
 pub use crate::{
     about::{About, Allowed, May, Names, One, Weight, Whose, can_be_run, spelled},
@@ -76,5 +78,5 @@ pub use crate::{
     trouble::{Trouble, Why},
     wanting::{Lasting, WantsPowers},
     watch::Watch,
-    work::{Done, NewName, Outcome, Way, Work, is_on_the_same_drive},
+    work::{Done, How, NewName, Outcome, Way, Work, is_on_the_same_drive},
 };

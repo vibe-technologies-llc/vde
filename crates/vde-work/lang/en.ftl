@@ -63,6 +63,9 @@ no-room-to-unpack = there is not enough space to extract { $path }
 changed-while-packed = { $path } changed while it was being compressed
 name-not-text = the name of { $path } is not supported by this archive format
 not-packed = { $path } could not be compressed
+too-many-parts = The archive would have more than { $most } parts. Choose a larger part size
+original-holds-the-archive = { $name } was not moved to the trash because the archive is in it
+original-is-not-whole = { $name } was not moved to the trash because some of its items are not in the archive
 left-out =
     { $count ->
         [one] { $count } item in { $name } was skipped: a device or a link that points outside

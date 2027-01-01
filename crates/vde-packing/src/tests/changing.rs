@@ -10,7 +10,7 @@ use zip::ZipArchive;
 
 use super::{InZip, everything_below, file_in_tar, gzipped, in_tar, link_in_tar, tar_of, zip_of};
 use crate::{
-    Change, Error, Format, Level, Packing, Reading, Unwatched, edit, list, pack_with,
+    Change, Error, Format, Level, Packing, Reading, edit, list, pack_with,
     scratch::Scratch,
     tar::{Kept, Special, TarReader, TarSort, TarWriter},
     unpack,
@@ -27,8 +27,7 @@ fn packed(scratch: &Scratch, name: &str, format: Format, password: Option<&Secre
             format,
             level: Level::Fast,
             password,
-            owner: None,
-            watching: &Unwatched,
+            ..Packing::default()
         },
     )
     .unwrap();

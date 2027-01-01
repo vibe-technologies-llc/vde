@@ -1,6 +1,5 @@
 use std::{
     cell::{Cell, RefCell},
-    fs::File,
     io::{self, BufReader, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
     rc::Rc,
@@ -26,6 +25,7 @@ use crate::{
     twice::StandIns,
     unpacking::{Listed, Reading, Sort},
     watching::Followed,
+    whole::Whole,
 };
 
 const KIND_OF_MODE: u32 = 0o170_000;
@@ -40,7 +40,7 @@ const AES_VERIFY_LEN: usize = 2;
 const AES_ITERATIONS: u32 = 1000;
 const ZIP_CRYPTO_HEADER_LEN: usize = 12;
 
-pub(crate) type Zipped<'a> = ZipArchive<Tallied<BufReader<Followed<'a, File>>>>;
+pub(crate) type Zipped<'a> = ZipArchive<Tallied<BufReader<Followed<'a, Whole>>>>;
 type HmacSha1 = Hmac<Sha1>;
 
 pub(crate) struct Tallied<R> {
@@ -468,7 +468,7 @@ impl<R: Read> Read for Checked<R> {
     }
 }
 
-pub(crate) fn end_of_the_directory(file: &mut File) -> io::Result<Option<u64>> {
+pub(crate) fn end_of_the_directory(file: &mut (impl Read + Seek)) -> io::Result<Option<u64>> {
     const END: &[u8] = b"PK\x05\x06";
     const END_LENGTH: u64 = 22;
     const LONGEST_COMMENT: u64 = 65_535;
@@ -517,7 +517,7 @@ pub(crate) fn end_of_the_directory(file: &mut File) -> io::Result<Option<u64>> {
 
 pub(crate) fn list_each(
     path: &Path,
-    file: File,
+    file: Whole,
     reading: &Reading,
     each: &mut dyn FnMut(Listed) -> bool,
 ) -> Result<()> {
@@ -551,7 +551,7 @@ pub(crate) fn list_each(
 pub(crate) fn unpack(
     tree: &mut Teller,
     path: &Path,
-    file: File,
+    file: Whole,
     reading: &Reading,
     wanted: Option<&dyn Fn(&Path) -> bool>,
 ) -> Result<()> {
@@ -631,7 +631,7 @@ pub(crate) fn unpack(
 
 pub(crate) fn read_entries(
     path: &Path,
-    file: File,
+    file: Whole,
     wanted: &dyn Fn(&Path) -> bool,
     reading: &Reading,
     most_per_file: u64,
@@ -685,7 +685,7 @@ pub(crate) fn read_entries(
     Ok(found)
 }
 
-pub(crate) fn test(path: &Path, file: File, reading: &Reading) -> Result<u64> {
+pub(crate) fn test(path: &Path, file: Whole, reading: &Reading) -> Result<u64> {
     let mut zip = opened(path, file, reading)?;
 
     let all: Vec<About> = (0..zip.len())
@@ -866,13 +866,13 @@ fn tallied<R: Read + Seek>(
     zip.map(|zip| (zip, stand_ins)).map_err(Unopened::Faulty)
 }
 
-pub(crate) fn opened<'a>(path: &Path, file: File, reading: &Reading<'a>) -> Result<Zipped<'a>> {
+pub(crate) fn opened<'a>(path: &Path, file: Whole, reading: &Reading<'a>) -> Result<Zipped<'a>> {
     opened_by(path, file, reading, None).map(|(zip, _)| zip)
 }
 
 pub(crate) fn opened_with_all_of_a_name<'a>(
     path: &Path,
-    file: File,
+    file: Whole,
     reading: &Reading<'a>,
 ) -> Result<(Zipped<'a>, StandIns)> {
     opened_by(path, file, reading, Some(StandIns::default()))
@@ -880,7 +880,7 @@ pub(crate) fn opened_with_all_of_a_name<'a>(
 
 fn opened_by<'a>(
     path: &Path,
-    mut file: File,
+    mut file: Whole,
     reading: &Reading<'a>,
     stand_ins: Option<StandIns>,
 ) -> Result<(Zipped<'a>, StandIns)> {

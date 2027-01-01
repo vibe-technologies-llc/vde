@@ -14,7 +14,7 @@ use vde_toolkit::{
     widgets::{Entry, Icon, TabId},
 };
 use vde_words::common;
-use vde_work::{Way, Work};
+use vde_work::{Way, Work, is_a_first_part};
 
 use crate::{
     beside::Siding,
@@ -212,11 +212,11 @@ pub fn of_what_is_chosen(files: &Around) -> Menu {
 
     let mut packed = Vec::new();
 
-    if files
-        .listing
-        .chosen_entries()
-        .all(|entry| !entry.is_folder && is_an_archive(&entry.kind))
-    {
+    if files.listing.chosen_entries().all(|entry| {
+        let is_one = is_an_archive(&entry.kind) || is_a_first_part(&entry.name);
+
+        !entry.is_folder && is_one
+    }) {
         if let [archive] = paths.as_slice() {
             packed.push(entry(
                 Icon::Eye,

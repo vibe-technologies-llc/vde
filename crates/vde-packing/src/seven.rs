@@ -1,5 +1,4 @@
 use std::{
-    fs::File,
     io::{self, Read},
     path::{Path, PathBuf},
 };
@@ -13,13 +12,14 @@ use crate::{
     tree::{MOST_MEMORY, PIECE, Why},
     unpacking::{Listed, Reading, Sort},
     watching::Followed,
+    whole::Whole,
 };
 
 const UNIX_ATTRIBUTES: u32 = 0x8000;
 const KIND_OF_MODE: u32 = 0o170_000;
 const RUNS: u32 = 0o111;
 
-type Seven<'a> = ArchiveReader<Followed<'a, File>>;
+type Seven<'a> = ArchiveReader<Followed<'a, Whole>>;
 
 struct About {
     sort: Sort,
@@ -61,7 +61,7 @@ impl About {
 
 pub(crate) fn list_each(
     path: &Path,
-    file: File,
+    file: Whole,
     reading: &Reading,
     each: &mut dyn FnMut(Listed) -> bool,
 ) -> Result<()> {
@@ -100,7 +100,7 @@ pub(crate) fn list_each(
 pub(crate) fn unpack(
     tree: &mut Teller,
     path: &Path,
-    file: File,
+    file: Whole,
     reading: &Reading,
     wanted: Option<&dyn Fn(&Path) -> bool>,
 ) -> Result<()> {
@@ -142,7 +142,7 @@ pub(crate) fn unpack(
 
 pub(crate) fn read_entries(
     path: &Path,
-    file: File,
+    file: Whole,
     wanted: &dyn Fn(&Path) -> bool,
     reading: &Reading,
     most_per_file: u64,
@@ -220,7 +220,7 @@ pub(crate) fn read_entries(
     Ok(found)
 }
 
-pub(crate) fn test(path: &Path, file: File, reading: &Reading) -> Result<u64> {
+pub(crate) fn test(path: &Path, file: Whole, reading: &Reading) -> Result<u64> {
     let mut seven = opened(path, file, reading)?;
 
     let archive = seven.archive();
@@ -375,7 +375,14 @@ fn unpacked(
     }
 }
 
-fn opened<'a>(path: &Path, file: File, reading: &Reading<'a>) -> Result<Seven<'a>> {
+pub(crate) fn hides_its_names(file: &mut Whole) -> io::Result<bool> {
+    Ok(matches!(
+        ArchiveReader::new(file.again()?, Password::empty()),
+        Err(sevenz_rust2::Error::PasswordRequired)
+    ))
+}
+
+fn opened<'a>(path: &Path, file: Whole, reading: &Reading<'a>) -> Result<Seven<'a>> {
     let password = reading
         .password
         .map_or_else(Password::empty, |password| Password::new(password.reveal()));

@@ -19,8 +19,8 @@ use super::{
     Heard, InZip, everything_below, file_in_tar, gzipped, tar_of, xzipped, zip_of, zstded,
 };
 use crate::{
-    Change, Error, Format, Kind, Level, Packing, Reading, Unwatched, edit, list, list_each, pack,
-    pack_with, read_entries, scratch::Scratch, test, unpack, unpack_chosen,
+    Change, Error, Format, Kind, Level, Packing, Reading, edit, list, list_each, pack, pack_with,
+    read_entries, scratch::Scratch, test, unpack, unpack_chosen,
 };
 
 fn has_tool(name: &str) -> bool {
@@ -670,8 +670,7 @@ fn password_protected_zip_uses_winzip_aes256_ae2_and_7z_hides_names() {
             format: Format::Zip,
             level: Level::Small,
             password: Some(&password),
-            owner: None,
-            watching: &Unwatched,
+            ..Packing::default()
         },
     )
     .unwrap();
@@ -759,8 +758,7 @@ fn password_protected_zip_uses_winzip_aes256_ae2_and_7z_hides_names() {
             format: Format::SevenZip,
             level: Level::Normal,
             password: Some(&password),
-            owner: None,
-            watching: &Unwatched,
+            ..Packing::default()
         },
     )
     .unwrap();
@@ -811,8 +809,7 @@ fn password_protected_zip_uses_winzip_aes256_ae2_and_7z_hides_names() {
                     format,
                     level: Level::Normal,
                     password: Some(&password),
-                    owner: None,
-                    watching: &Unwatched,
+                    ..Packing::default()
                 }
             ),
             Err(Error::PasswordNotSupported { .. })

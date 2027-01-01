@@ -73,8 +73,10 @@ pub(super) fn new_archive_form(app: &ArchiveApp, state: &NewArchiveState) -> Ele
     let formats = [
         ("ZIP", Format::Zip),
         ("7z", Format::SevenZip),
-        ("tar.gz", Format::TarGzip),
+        ("tar.zst", Format::TarZstd),
         ("tar.xz", Format::TarXz),
+        ("tar.gz", Format::TarGzip),
+        ("tar", Format::Tar),
     ];
     let kind_bar = Element::Segmented(
         formats
@@ -94,6 +96,8 @@ pub(super) fn new_archive_form(app: &ArchiveApp, state: &NewArchiveState) -> Ele
         Format::SevenZip => words::kind_seven_about(),
         Format::TarGzip => words::kind_tar_gz_about(),
         Format::TarXz => words::kind_tar_xz_about(),
+        Format::TarZstd => words::kind_tar_zst_about(),
+        Format::Tar => words::kind_tar_about(),
     };
 
     let levels = [

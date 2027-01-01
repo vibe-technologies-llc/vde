@@ -3309,6 +3309,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "vde-compress"
+version = "0.1.0"
+dependencies = [
+ "parking_lot 0.13.0",
+ "serde",
+ "toml",
+ "vde-core",
+ "vde-programs",
+ "vde-toolkit",
+ "vde-words",
+ "vde-words-build",
+ "vde-work",
+]
+
+[[package]]
 name = "vde-config"
 version = "0.1.0"
 dependencies = [
@@ -3496,6 +3511,7 @@ dependencies = [
  "serde",
  "thiserror 2.0.30",
  "vde-apart",
+ "vde-compress",
  "vde-core",
  "vde-dates",
  "vde-picture",

@@ -275,6 +275,12 @@ pub struct Dialog<M> {
     pub closed: M,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Heading {
+    pub picture: Option<Picture>,
+    pub about: String,
+}
+
 #[derive(Clone, Debug)]
 pub struct Offer<M> {
     pub text: String,
@@ -287,6 +293,31 @@ pub struct Offers<M> {
     pub all: Vec<Offer<M>>,
     pub chosen: Option<usize>,
     pub unless_chosen: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct DropDown<M> {
+    pub name: String,
+    pub wide: f32,
+    pub offers: Offers<M>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FieldEnd<M> {
+    Told(String),
+    Shows(M),
+    Right,
+    Wrong,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Keyword<M> {
+    pub text: String,
+    pub before: Option<Icon>,
+    pub after: Option<Icon>,
+    pub is_hollow: bool,
+    pub told: String,
+    pub means: M,
 }
 
 #[derive(Clone, Debug)]
@@ -998,6 +1029,12 @@ pub enum Element<M> {
     LookedAt(Turned<M, bool>, Box<Self>),
     Flowing(f32, Vec<Self>),
     Tick(Tick<M>),
+    Ended(FieldEnd<M>, Box<Self>),
+    Tiles(Vec<Choice<M>>, Option<usize>),
+    DropDown(DropDown<M>),
+    Off(Box<Self>),
+    Keyword(Keyword<M>),
+    Alone(Icon, f32),
     Unfolds(bool, M),
     Branch(Box<Branch<M>>, Box<Self>),
     Month(Box<Calendar<M>>),
@@ -1311,6 +1348,15 @@ impl<M> fmt::Debug for Element<M> {
             Self::Flowing(_, all) => formatter.debug_tuple("Flowing").field(all).finish(),
             Self::LookedAt(_, inner) => formatter.debug_tuple("LookedAt").field(inner).finish(),
             Self::Tick(tick) => named("Tick", &tick.text),
+            Self::Ended(_, inner) => formatter.debug_tuple("Ended").field(inner).finish(),
+            Self::Tiles(choices, _) => formatter
+                .debug_tuple("Tiles")
+                .field(&choices.len())
+                .finish(),
+            Self::DropDown(drop) => named("DropDown", &drop.name),
+            Self::Off(inner) => formatter.debug_tuple("Off").field(inner).finish(),
+            Self::Keyword(word) => named("Keyword", &word.text),
+            Self::Alone(..) => formatter.write_str("Alone"),
 
             Self::Unfolds(is_unfolded, _) => {
                 formatter.debug_tuple("Unfolds").field(is_unfolded).finish()
@@ -1819,6 +1865,21 @@ impl<M> Element<M> {
     }
 
     #[must_use]
+    pub fn as_tall(self, tall: f32) -> Self {
+        Self::as_tall_as(tall, self)
+    }
+
+    #[must_use]
+    pub fn ended(self, end: FieldEnd<M>) -> Self {
+        Self::Ended(end, Box::new(self))
+    }
+
+    #[must_use]
+    pub fn off(self) -> Self {
+        Self::Off(Box::new(self))
+    }
+
+    #[must_use]
     pub fn about_beside(self) -> Self {
         Self::AboutBeside(Box::new(self))
     }
@@ -1972,6 +2033,7 @@ impl<M> Element<M> {
             | Self::Bare(inner)
             | Self::Ruled(_, inner)
             | Self::LookedAt(_, inner)
+            | Self::Ended(_, inner)
             | Self::Shuffled(.., inner)
             | Self::Branch(_, inner) => inner.each_part(done),
             Self::Quick(quick) => quick.each_inner(&mut |element| element.each_part(done)),
