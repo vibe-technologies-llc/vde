@@ -191,6 +191,81 @@ impl Hearing {
         self.flushed = self.flushed.max(targets);
     }
 
+    pub fn gathers_into_lists(&mut self, from: usize) {
+        let mut heading = String::new();
+        let mut entries: Vec<Vec<Piece>> = Vec::new();
+        let mut rest = self.pieces.split_off(from).into_iter();
+
+        while let Some(piece) = rest.next() {
+            match piece {
+                Piece::Open(node) if node.role == Role::ListItem => {
+                    let mut entry = vec![Piece::Open(node)];
+                    let mut depth = 1;
+
+                    for piece in rest.by_ref() {
+                        match piece {
+                            Piece::Open(_) => depth += 1,
+                            Piece::Close => depth -= 1,
+                            Piece::Leaf(_) | Piece::Target(_) => {}
+                        }
+
+                        entry.push(piece);
+
+                        if depth == 0 {
+                            break;
+                        }
+                    }
+
+                    entries.push(entry);
+                }
+
+                other => {
+                    self.lists(&heading, std::mem::take(&mut entries));
+
+                    if let Piece::Leaf(node) = &other
+                        && node.role == Role::Heading
+                    {
+                        heading.clone_from(&node.name);
+                    }
+
+                    self.pieces.push(other);
+                }
+            }
+        }
+
+        self.lists(&heading, entries);
+    }
+
+    fn lists(&mut self, name: &str, mut entries: Vec<Vec<Piece>>) {
+        let of = entries.len();
+        let bounds = entries
+            .iter()
+            .filter_map(|entry| match entry.first() {
+                Some(Piece::Open(node)) => Some(node.bounds),
+                _ => None,
+            })
+            .reduce(around_both);
+        let Some(bounds) = bounds else {
+            return;
+        };
+
+        let list = Node::of(named(("side list", name)), Role::List)
+            .named(name)
+            .lying_at(bounds);
+
+        self.pieces.push(Piece::Open(list));
+
+        for (place, entry) in entries.iter_mut().enumerate() {
+            if let Some(Piece::Open(node)) = entry.first_mut() {
+                node.place = Some((place + 1, of));
+            }
+
+            self.pieces.append(entry);
+        }
+
+        self.pieces.push(Piece::Close);
+    }
+
     pub fn lies_over(&mut self, below: Self, count_of_below: usize) {
         for piece in &mut self.pieces {
             if let Piece::Target(place) = piece {
@@ -328,6 +403,19 @@ pub(crate) fn bounds_of(rect: Rect) -> Bounds {
         y: rect.y.round() as i32,
         width: rect.width.round() as i32,
         height: rect.height.round() as i32,
+    }
+}
+
+fn around_both(one: Bounds, two: Bounds) -> Bounds {
+    let (left, top) = (one.x.min(two.x), one.y.min(two.y));
+    let right = (one.x + one.width).max(two.x + two.width);
+    let bottom = (one.y + one.height).max(two.y + two.height);
+
+    Bounds {
+        x: left,
+        y: top,
+        width: right - left,
+        height: bottom - top,
     }
 }
 

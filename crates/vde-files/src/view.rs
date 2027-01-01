@@ -132,7 +132,7 @@ pub fn of(files: &Files) -> Element<Message> {
             resized: Rc::new(|wide| Message::Arrange(Arranging::Sidebar(wide))),
         }),
         head: Some(Element::column(head)),
-        body,
+        body: body.spoken(files.shown().title()),
         foot: Some(Element::column(foot)),
     })
 }

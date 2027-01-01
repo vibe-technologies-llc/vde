@@ -1688,7 +1688,8 @@ Its look is vibeterm's, and its parts can be taken one by one.
 - **A screen reader is told what was drawn.** While `org.a11y.Status` says that somebody listens, the walk that draws a page also notes
   what it draws, and `face/heard.rs` makes a tree of that and of the title bar, menus, dialogs, questions and the palette. A program writes
   nothing for it: words come from what it shows and from its hints, `Element::called` names a drawing, `spoken` says words when they change,
-  `hushed` keeps words back, and an `App` that paints itself lists what it painted in `voiced`. `vde-aloud` keeps the last tree on a thread
+  `hushed` keeps words back, and an `App` that paints itself lists what it painted in `voiced`. The rows of a side bar of a `Frame` are told as lists,
+  one for each run below a heading and named by it, each entry with its place among them (`Hearing::gathers_into_lists`). `vde-aloud` keeps the last tree on a thread
   of its own, answers from it and sends only what differs, so the drawing thread never waits for the bus. With nobody listening nothing is
   noted, built or sent, and a frame costs one look at a flag. It speaks AT-SPI2 with `zbus` itself: AccessKit wants a second `zbus`.
 - **What the compositor draws itself, it tells itself.** The bar above a window that draws none, with its buttons, the windows that are

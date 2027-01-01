@@ -19,9 +19,9 @@ use std::{
 
 use futures_core::Stream;
 use parking_lot::Mutex;
-use vde_aloud::{Act, Aloud, Node, Program, Role};
+use vde_aloud::{Act, Aloud, Node, Program, Role, State, Urgency};
 use vde_core::{Key, Modifiers, Secret};
-use vde_widgets::{Measure, Question, Rect};
+use vde_widgets::{Icon, Measure, Question, Rect};
 use zbus::{
     Connection, Message as Sent, MessageStream, OwnedObjectPath, OwnedVariant, Variant, block_on,
     connection::Builder,
@@ -32,7 +32,7 @@ use zbus::{
 use crate::{
     app::{App, Voiced},
     desk::{Desk, Wish},
-    element::{Element, Item, Leaf, Many, SecretTyping, Tone},
+    element::{Aside, Element, Frame, Item, Leaf, Many, SecretTyping, Spot, Tone},
     face::{
         Face, Over,
         tests::{face, press},
@@ -859,6 +859,125 @@ impl App for Hushing {
     }
 
     fn update(&mut self, (): (), _desk: &mut Desk<()>) {}
+}
+
+struct Sided {
+    page: &'static str,
+    ejected: u32,
+}
+
+impl App for Sided {
+    type Message = &'static str;
+
+    fn title(&self) -> String {
+        "Sided".to_owned()
+    }
+
+    fn view(&self) -> Element<&'static str> {
+        let spot = |name: &'static str| Spot {
+            is_chosen: self.page == name,
+            ..Spot::of(Icon::Drive, name, name)
+        };
+
+        Element::framed(Frame {
+            aside: Some(Aside {
+                view: Element::column(vec![
+                    Element::label("Places"),
+                    Element::Spot(spot("Home")),
+                    Element::Spot(spot("Music")),
+                    Element::label("Drives"),
+                    Element::Spot(Spot {
+                        end: Some((Icon::Close, "eject")),
+                        ..spot("Stick")
+                    }),
+                ]),
+                wide: None,
+                resized: Rc::new(|_| "widened"),
+            }),
+            head: None,
+            body: Element::column(vec![
+                Element::Spot(spot("Found")),
+                Element::heading(self.page).spoken(self.page),
+            ]),
+            foot: None,
+        })
+    }
+
+    fn update(&mut self, message: &'static str, _desk: &mut Desk<&'static str>) {
+        match message {
+            "eject" => self.ejected += 1,
+            "widened" => {}
+            page => self.page = page,
+        }
+    }
+}
+
+#[test]
+fn the_rows_of_a_side_bar_are_told_as_lists_named_by_their_headings_with_the_place_of_each() {
+    let mut face = face(Sided {
+        page: "Home",
+        ejected: 0,
+    });
+
+    face.is_told_of_the_screen_reader(true);
+    face.settle(Instant::now());
+
+    let heard = face.heard(true);
+    let lists: Vec<&Node> = every_node(&heard.window)
+        .into_iter()
+        .filter(|node| node.role == Role::List)
+        .collect();
+    let told: Vec<String> = lists
+        .iter()
+        .flat_map(|list| std::iter::once(*list).chain(&list.children))
+        .map(|node| {
+            format!(
+                "{:?} {} {:?} {}",
+                node.role,
+                node.name,
+                node.place,
+                node.states.has(State::Selected)
+            )
+        })
+        .collect();
+
+    assert_eq!(
+        told,
+        [
+            "List Places None false",
+            "ListItem Home Some((1, 2)) true",
+            "ListItem Music Some((2, 2)) false",
+            "List Drives None false",
+            "ListItem Stick Some((1, 1)) false",
+        ]
+    );
+
+    let found = every_node(&heard.window)
+        .into_iter()
+        .find(|node| node.name == "Found")
+        .unwrap();
+
+    assert_eq!(found.role, Role::Button);
+
+    let music = lists[0].children[1].clone();
+    let eject = lists[1].children[0].children[0].clone();
+
+    assert_eq!(eject.role, Role::Button);
+
+    face.does(heard.does[&music.id], Act::Press, Instant::now());
+    face.does(heard.does[&eject.id], Act::Press, Instant::now());
+    face.settle(Instant::now());
+
+    assert_eq!((face.app.page, face.app.ejected), ("Music", 1));
+
+    let heard = face.heard(true);
+    let all = every_node(&heard.window);
+    let opened = all
+        .iter()
+        .find(|node| node.role == Role::Heading && node.name == "Music")
+        .unwrap();
+
+    assert_eq!(opened.speaks, Some(Urgency::Polite));
 }
 
 fn every_node(node: &Node) -> Vec<&Node> {

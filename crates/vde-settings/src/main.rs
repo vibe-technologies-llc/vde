@@ -624,7 +624,7 @@ impl SettingsApp {
                 _ => group,
             })
             .map(Group::view);
-        let mut parts = vec![large(self.page.name())];
+        let mut parts = vec![large(self.page.name()).spoken(self.page.name())];
 
         if is_in_parts {
             let shown = Element::column(groups.collect());

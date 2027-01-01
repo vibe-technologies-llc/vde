@@ -1,4 +1,4 @@
-use vde_aloud::Role;
+use vde_aloud::{Node, Role, State};
 use vde_core::Rgb;
 use vde_widgets::{
     Along, ChoiceBar, Glider, Icon, Ink, Measure, Moving, Rect, Size, Style, Tint, mixed, named,
@@ -85,7 +85,7 @@ impl<M: Clone> Pen<'_, '_, M> {
 
             self.free_beside = beside - thin;
             self.free_below = beside;
-            self.draw(&aside.view, within, named((who, "aside")));
+            self.draw_the_side_bar(&aside.view, within, named((who, "aside")));
             self.free_beside = 0.0;
             self.free_below = 0.0;
             self.behind = behind;
@@ -129,6 +129,25 @@ impl<M: Clone> Pen<'_, '_, M> {
 
         if let Some((side, widening)) = grip {
             self.draw_the_grip(side, widening, named((who, "grip")));
+        }
+    }
+
+    fn draw_the_side_bar(&mut self, element: &Element<M>, rect: Rect, who: u64) {
+        let targets = self.targets.len();
+        let from = self.hearing.as_mut().map(|hearing| {
+            hearing.catch_up(targets);
+            hearing.pieces.len()
+        });
+
+        self.is_in_the_side_bar = true;
+        self.draw(element, rect, who);
+        self.is_in_the_side_bar = false;
+
+        let targets = self.targets.len();
+
+        if let (Some(hearing), Some(from)) = (&mut self.hearing, from) {
+            hearing.catch_up(targets);
+            hearing.gathers_into_lists(from);
         }
     }
 
@@ -403,8 +422,22 @@ impl<M: Clone> Pen<'_, '_, M> {
             self.ring(who, whole);
         }
 
+        let is_an_entry = self.is_in_the_side_bar;
+
+        if is_an_entry {
+            self.open_group(whole, || {
+                Node::of(named((who, "entry")), Role::ListItem).in_state(State::Selectable)
+            });
+        }
+
         self.call(who, || {
-            Label::named(spot.text.as_str()).chosen(spot.is_chosen)
+            let label = if is_an_entry {
+                Label::of(Role::ListItem, spot.text.as_str())
+            } else {
+                Label::named(spot.text.as_str())
+            };
+
+            label.chosen(spot.is_chosen)
         });
         self.target(who, whole, deed, spot.menu.clone());
 
@@ -427,6 +460,10 @@ impl<M: Clone> Pen<'_, '_, M> {
             });
             self.target(who, at, Deed::Say(means.clone()), None);
             self.ring(who, at);
+        }
+
+        if is_an_entry {
+            self.close_group();
         }
     }
 
