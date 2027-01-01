@@ -64,3 +64,5 @@ month-after = الشهر التالي
 colour = اللون
 hue = درجة اللون
 strength-and-brightness = الإشباع { $strength } %، السطوع { $brightness } %
+line-between = الخط بين الجزأين
+edge-of-the-side-list = حافة القائمة الجانبية

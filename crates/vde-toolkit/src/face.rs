@@ -106,6 +106,7 @@ enum Holding {
     Widen {
         who: u64,
         of: Widened,
+        is_stacked: bool,
         from: f32,
         faces: f32,
         aside: f32,

@@ -64,3 +64,5 @@ month-after = The month after
 colour = Colour
 hue = Hue
 strength-and-brightness = Strength { $strength } %, brightness { $brightness } %
+line-between = Line between the two
+edge-of-the-side-list = Edge of the side list

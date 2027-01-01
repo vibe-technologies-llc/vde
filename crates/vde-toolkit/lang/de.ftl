@@ -64,3 +64,5 @@ month-after = Nächster Monat
 colour = Farbe
 hue = Farbton
 strength-and-brightness = Sättigung { $strength } %, Helligkeit { $brightness } %
+line-between = Linie zwischen den beiden
+edge-of-the-side-list = Rand der Seitenliste

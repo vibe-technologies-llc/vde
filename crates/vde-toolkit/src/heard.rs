@@ -8,7 +8,7 @@ use vde_document::Rope;
 use vde_widgets::{Answer, Number, Part, Rect, TabId, TextField, named};
 use vde_words::common;
 
-use crate::page::{Deed, Field, Fields, Target};
+use crate::page::{Deed, Field, Fields, Target, Widened, Widening};
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Label {
@@ -389,7 +389,13 @@ fn role_of<M>(deed: &Deed<M>) -> Option<Role> {
         Deed::Stroke { pad: Some(_), .. } => Role::Slider,
         Deed::Stroke { .. } | Deed::Look(_) => Role::Canvas,
         Deed::Days { .. } => Role::Table,
-        Deed::Widen(_) | Deed::GoAlongTheTabs | Deed::Nothing => return None,
+        Deed::Widen(Widening {
+            of: Widened::Column(_),
+            ..
+        })
+        | Deed::GoAlongTheTabs
+        | Deed::Nothing => return None,
+        Deed::Widen(_) => Role::Separator,
     })
 }
 
@@ -397,7 +403,12 @@ fn is_reached_by_keys<M>(target: &Target<M>) -> bool {
     !target.is_passed_by_keys
         && !matches!(
             target.deed,
-            Deed::Nothing | Deed::Pick { .. } | Deed::Widen(_)
+            Deed::Nothing
+                | Deed::Pick { .. }
+                | Deed::Widen(Widening {
+                    of: Widened::Column(_),
+                    ..
+                })
         )
 }
 
@@ -680,7 +691,15 @@ fn node_of<M>(
             });
         }
 
-        Deed::Widen(_) => return None,
+        Deed::Widen(Widening {
+            of: Widened::Column(_),
+            ..
+        }) => return None,
+
+        Deed::Widen(widening) => {
+            node.acts.set = true;
+            node.amount = Some(amount_of(widening.as_a_share()));
+        }
 
         Deed::GoAlongTheTabs => {}
 

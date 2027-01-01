@@ -314,6 +314,7 @@ pub struct Halves<M> {
     pub first: Element<M>,
     pub second: Element<M>,
     pub share: Option<f32>,
+    pub is_stacked: bool,
     pub shared: Turned<M, Option<f32>>,
 }
 

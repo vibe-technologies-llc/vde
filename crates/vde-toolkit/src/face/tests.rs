@@ -37,6 +37,7 @@ use crate::{
 
 mod months;
 mod pads;
+mod panes;
 mod spins;
 mod ticks;
 mod trees;
@@ -4193,6 +4194,7 @@ impl App for Pair {
             first: Element::scrolled("first", side(0)),
             second: Element::scrolled("second", side(1)),
             share: self.share,
+            is_stacked: false,
             shared: Rc::new(OfAPair::Shared),
         })
     }

@@ -173,7 +173,7 @@ pub struct Look<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Widened {
     Aside,
-    Half,
+    Half(u64),
     Column(usize),
 }
 
@@ -186,6 +186,7 @@ pub struct Widening<M> {
     pub least: f32,
     pub most: f32,
     pub whole: Option<f32>,
+    pub is_stacked: bool,
     pub resized: Turned<M, Option<f32>>,
 }
 
@@ -448,6 +449,47 @@ pub fn draw_a_sign_that_answers(
     });
     on.icon_within(within, side, icon, ink, behind);
     on.entered();
+}
+
+impl<M> Widening<M> {
+    pub(crate) fn told(&self, wide: f32, scale: f32) -> f32 {
+        self.whole
+            .map_or_else(|| (wide / scale).round(), |whole| wide / whole)
+    }
+
+    pub(crate) fn as_a_share(&self) -> Number {
+        const STEP: f64 = 0.01;
+
+        let share = |wide: f32| {
+            let (from, over) = self.range_of_a_share();
+
+            f64::from((wide - from) / over)
+        };
+
+        Number {
+            value: share(self.wide),
+            least: share(self.least),
+            most: share(self.most),
+            step: STEP,
+            unit: "%",
+            is_whole: false,
+            is_slid: false,
+            is_said_at_the_end: false,
+        }
+    }
+
+    pub(crate) fn at_a_share(&self, share: f32) -> f32 {
+        let (from, over) = self.range_of_a_share();
+
+        from + share * over
+    }
+
+    fn range_of_a_share(&self) -> (f32, f32) {
+        self.whole.map_or_else(
+            || (self.least, (self.most - self.least).max(1.0)),
+            |whole| (0.0, whole.max(1.0)),
+        )
+    }
 }
 
 impl<M> Default for Page<M> {
@@ -921,7 +963,12 @@ impl<M: Clone> Page<M> {
             !target.is_passed_by_keys
                 && !matches!(
                     target.deed,
-                    Deed::Nothing | Deed::Pick { .. } | Deed::Widen(_)
+                    Deed::Nothing
+                        | Deed::Pick { .. }
+                        | Deed::Widen(Widening {
+                            of: Widened::Column(_),
+                            ..
+                        })
                 )
         })
     }

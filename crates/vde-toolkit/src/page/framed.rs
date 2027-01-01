@@ -12,6 +12,7 @@ use super::{
 use crate::{
     element::{Element, Frame, Shown, Spot},
     heard::Label,
+    words,
 };
 
 const ASIDE_OF_THE_FRAME: f32 = 236.0;
@@ -95,6 +96,7 @@ impl<M: Clone> Pen<'_, '_, M> {
                 side,
                 Widening {
                     of: Widened::Aside,
+                    is_stacked: false,
                     from: side.x,
                     faces: 1.0,
                     wide,
@@ -168,18 +170,21 @@ impl<M: Clone> Pen<'_, '_, M> {
 
         let is_lit = is_held || self.look.widened.is_none() && self.is_pointed(around);
         let lit = self.on.of(LIT).max(thin);
+        let bright = Rect {
+            x: side.right() - lit,
+            width: lit,
+            ..side
+        };
 
         self.on.glow(
             ("grip", who),
-            Rect {
-                x: side.right() - lit,
-                width: lit,
-                ..side
-            },
+            bright,
             mixed(wear.line, wear.accent, 0.55),
             0.0,
             is_lit,
         );
+        self.grip_an_edge(bright, who);
+        self.call(who, || Label::named(words::edge_of_the_side_list()));
         self.target(who, around, Deed::Widen(widening), None);
     }
 

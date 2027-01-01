@@ -674,6 +674,10 @@ impl<A: App> Face<A> {
             Act::Menu => self.open_a_menu_at(who),
 
             Act::Set(wanted) => {
+                if let Deed::Widen(widening) = &deed {
+                    self.set_the_edge(widening, widening.at_a_share(wanted as f32), now);
+                }
+
                 if let Deed::Type {
                     typed: Typed::Number { number, said },
                     ..

@@ -175,6 +175,8 @@ thin rails, and lie flat.
   too short, so no name is cut.
 - **A dialog** asks one question. What can be undone is done without asking, with a way to undo it.
 - **Settings** of a program are a page of its own (`OwnSettings`), which follows the system until something in it is changed. A changed row has an arrow back.
+- **Panes** (`Element::halves`) part what is left by a thin line that is dragged, side by side or one above the other. With the keys the line shows a
+  grip: the arrows move it, Home and End take it as far as it goes, and Enter gives it back its usual place, as a double click does.
 - **A page with parts** names them side by side at its head, where it has too much for one view. Ctrl with Page Up and Page Down goes from one to the next,
   and what is searched for opens the part it lies on.
 - **A choice that is best seen** is a row of large pictures (`Element::Footed`), one above the other where there is no room. A press on a picture chooses it, and says

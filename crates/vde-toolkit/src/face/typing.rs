@@ -529,6 +529,7 @@ impl<A: App> Face<A> {
         let held = event.modifiers.without_locks();
 
         if self.moves_on_a_pad(event.key, held, now)
+            || self.moves_an_edge(event.key, held, now)
             || self.walks_the_days(event.key, held, now)
             || self.steps_by_the_arrows(event.key, held, now)
         {
@@ -569,6 +570,49 @@ impl<A: App> Face<A> {
             by => self.page.beside(self.focused, by),
         };
         self.goes_on_by_keys(now);
+    }
+
+    fn moves_an_edge(&mut self, key: Key, held: Modifiers, now: Instant) -> bool {
+        const STEP: f32 = 16.0;
+        const STEPS_AT_ONCE: f32 = 4.0;
+
+        let Some(Deed::Widen(widening)) = self.focused.and_then(|who| self.deed(who)) else {
+            return false;
+        };
+
+        if !(held & !Modifiers::SHIFT).is_empty() {
+            return false;
+        }
+
+        let step = self.measure_for_the_page().of(STEP);
+        let step = if held == Modifiers::SHIFT {
+            step * STEPS_AT_ONCE
+        } else {
+            step
+        };
+        let (back, forth) = if widening.is_stacked {
+            (Key::Up, Key::Down)
+        } else {
+            (Key::Left, Key::Right)
+        };
+
+        let wide = match key {
+            Key::Enter => {
+                self.is_led_by_keys = true;
+                self.say((widening.resized)(None), now);
+                return true;
+            }
+
+            Key::Home => widening.least,
+            Key::End => widening.most,
+            _ if key == back => widening.wide - step * widening.faces,
+            _ if key == forth => widening.wide + step * widening.faces,
+            _ => return false,
+        };
+
+        self.is_led_by_keys = true;
+        self.set_the_edge(&widening, wide, now);
+        true
     }
 
     fn moves_on_a_pad(&mut self, key: Key, held: Modifiers, now: Instant) -> bool {

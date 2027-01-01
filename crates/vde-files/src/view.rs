@@ -118,6 +118,7 @@ pub fn of(files: &Files) -> Element<Message> {
             first: half(files, first),
             second: half(files, second),
             share: files.share,
+            is_stacked: false,
             shared: Rc::new(|share| Message::Side(Siding::Share(share))),
         }),
         _ => folder(files, Side::of(files, files.in_use())),

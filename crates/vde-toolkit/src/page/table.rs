@@ -330,6 +330,7 @@ impl<M: Clone> Pen<'_, '_, M> {
 
             let widening = Widening {
                 of: Widened::Column(place),
+                is_stacked: false,
                 from: cell.right(),
                 faces: -1.0,
                 wide: cell.width,

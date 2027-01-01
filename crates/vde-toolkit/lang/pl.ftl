@@ -64,3 +64,5 @@ month-after = Następny miesiąc
 colour = Kolor
 hue = Odcień
 strength-and-brightness = Nasycenie { $strength } %, jasność { $brightness } %
+line-between = Linia między dwiema częściami
+edge-of-the-side-list = Krawędź listy z boku

@@ -863,7 +863,7 @@ impl<A: App> Face<A> {
             }
 
             Holding::Band(band) => self.stretch(band, (x, y), now),
-            Holding::Widen { .. } => self.widen(x),
+            Holding::Widen { .. } => self.widen((x, y)),
             Holding::Stretched(_) => self.stretch_the_leaf((x, y)),
             Holding::Bar { of, aside } => self.scroll_by_the_bar(of, (x, y), aside),
             Holding::Item { list, from, .. } => self.carry_what_is_chosen(list, from, (x, y)),
@@ -906,12 +906,13 @@ impl<A: App> Face<A> {
         &mut self,
         who: u64,
         widening: Widening<A::Message>,
-        x: f32,
+        (x, y): (f32, f32),
         is_again: bool,
         now: Instant,
     ) {
         let Widening {
             of,
+            is_stacked,
             from,
             faces,
             wide,
@@ -929,9 +930,10 @@ impl<A: App> Face<A> {
         self.holding = Some(Holding::Widen {
             who,
             of,
+            is_stacked,
             from,
             faces,
-            aside: wide - (x - from) * faces,
+            aside: wide - (if is_stacked { y } else { x } - from) * faces,
             least,
             most,
             began: wide,
@@ -939,8 +941,9 @@ impl<A: App> Face<A> {
         });
     }
 
-    fn widen(&mut self, x: f32) {
+    fn widen(&mut self, (x, y): (f32, f32)) {
         if let Some(Holding::Widen {
+            is_stacked,
             from,
             faces,
             aside,
@@ -950,7 +953,11 @@ impl<A: App> Face<A> {
             ..
         }) = &mut self.holding
         {
-            *wide = ((x - *from) * *faces + *aside).clamp(*least, *most).round();
+            let along = if *is_stacked { y } else { x };
+
+            *wide = ((along - *from) * *faces + *aside)
+                .clamp(*least, *most)
+                .round();
         }
     }
 
@@ -958,11 +965,22 @@ impl<A: App> Face<A> {
         let scale = self.measure_for_the_page().scale;
 
         if let Some(Deed::Widen(widening)) = self.deed(who) {
-            let told = widening
-                .whole
-                .map_or_else(|| (wide / scale).round(), |whole| wide / whole);
+            self.say((widening.resized)(Some(widening.told(wide, scale))), now);
+        }
+    }
 
-            self.say((widening.resized)(Some(told)), now);
+    pub(super) fn set_the_edge(
+        &mut self,
+        widening: &Widening<A::Message>,
+        wide: f32,
+        now: Instant,
+    ) {
+        let wide = wide.clamp(widening.least, widening.most).round();
+
+        if wide.to_bits() != widening.wide.to_bits() {
+            let scale = self.measure_for_the_page().scale;
+
+            self.say((widening.resized)(Some(widening.told(wide, scale))), now);
         }
     }
 
@@ -1579,7 +1597,7 @@ impl<A: App> Face<A> {
         {
             let (who, widening) = (target.who, widening.clone());
 
-            self.take_the_grip(who, widening, x, is_again, now);
+            self.take_the_grip(who, widening, (x, y), is_again, now);
             return;
         }
 
@@ -2174,10 +2192,18 @@ impl<A: App> Face<A> {
             return PointerShape::Arrow;
         }
 
-        let widens = PointerShape::named("col-resize").unwrap_or(PointerShape::Arrow);
+        let widens = |is_stacked| {
+            let name = if is_stacked {
+                "row-resize"
+            } else {
+                "col-resize"
+            };
 
-        if self.widened().is_some() {
-            return widens;
+            PointerShape::named(name).unwrap_or(PointerShape::Arrow)
+        };
+
+        if let Some(Holding::Widen { is_stacked, .. }) = self.holding {
+            return widens(is_stacked);
         }
 
         if let Some(sides) = self
@@ -2207,7 +2233,7 @@ impl<A: App> Face<A> {
 
         match target.deed {
             Deed::Type { .. } => PointerShape::Text,
-            Deed::Widen(_) => widens,
+            Deed::Widen(ref widening) => widens(widening.is_stacked),
 
             Deed::Edit { .. } if self.is_over_the_text_of_an_editor((inner_x, inner_y)) => {
                 PointerShape::Text

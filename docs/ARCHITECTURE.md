@@ -511,8 +511,9 @@ has passed and faster toward the edge, frame by frame. What lies below is asked 
 
 **Two folders beside each other are two views of one tab** (`beside.rs` of `vde-files`). The second has an id of its own like a tab, so
 reading, searching and arranging know no difference; one of the two is in use, and the path, the foot, the keys and the name of the tab are
-its. What is said in the other one turns to it first (`Message::In`). In the toolkit they are `Element::Halves`, whose line is dragged and told
-as a share, and `Picks::has_the_keys` says which of several lists the keys go to.
+its. What is said in the other one turns to it first (`Message::In`). In the toolkit they are `Element::Halves`, side by side or one above the
+other, whose line is moved and told as a share, and `Picks::has_the_keys` says which of several lists the keys go to. That line and the edge
+of a side list are dragged, reached by Tab and told to screen readers as separators; the edges of a table's columns are dragged only.
 
 **What is written and not saved is not lost.** `vde-editor` keeps the text of every changed tab, with its file, language and
 cursor, in `unsaved` below `$XDG_STATE_HOME/vde`, for the person alone. A thread of its own writes it a second after the last
