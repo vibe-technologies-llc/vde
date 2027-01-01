@@ -8,7 +8,9 @@ use wayland_protocols_wlr::layer_shell::v1::client::{
     zwlr_layer_shell_v1::Layer, zwlr_layer_surface_v1::Anchor,
 };
 
-use super::{Desk, Guest, LEFT, Menu, Pane, Program, Stale, locking::Locker, parts, screen};
+use super::{
+    Desk, Guest, LEFT, Menu, Pane, Program, Stale, locking::Locker, parts, screen, switching,
+};
 use crate::shell::{
     Fill, Laid, Subject,
     moving::Goal,
@@ -1174,6 +1176,40 @@ fn a_window_that_is_switched_to_is_there_at_once_in_every_style() {
         assert_eq!(desk.pictures().len(), 2, "{style:?}");
         assert!(desk.opacities().iter().all(|opacity| *opacity == 1.0));
         assert_eq!(desk.pictures(), desk.areas(), "{style:?}");
+    }
+}
+
+#[test]
+fn the_list_of_windows_is_whole_in_its_first_picture_and_gone_with_the_keys_in_every_style() {
+    for style in STYLES {
+        let mut desk = Desk::moving_as(style);
+
+        let mut panel = desk.let_in(Guest::Part);
+        let mut program = desk.enter();
+
+        let _first = program.opened(&mut desk, 400, 300);
+        let _second = program.opened(&mut desk, 300, 200);
+
+        desk.at(Duration::ZERO);
+        desk.at(AT_REST);
+        desk.at(AT_REST * 2);
+
+        let before = desk.pictures();
+
+        desk.shell.switch_windows(false);
+
+        let _list = panel.shown_part(&mut desk, switching::listed);
+
+        desk.at(AT_REST * 2);
+
+        assert_eq!(desk.pictures().len(), before.len() + 1, "{style:?}");
+        assert_eq!(desk.pictures(), desk.areas(), "{style:?}");
+        assert!(desk.opacities().iter().all(|opacity| *opacity == 1.0));
+
+        desk.shell.stop_switching(false);
+        desk.at(AT_REST * 2);
+
+        assert_eq!(desk.pictures(), before, "{style:?}");
     }
 }
 

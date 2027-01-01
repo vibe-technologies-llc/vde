@@ -234,7 +234,7 @@ fn windows_are_seen_in_the_list_as_large_as_fits_and_leave_it_with_the_list() {
     assert_eq!(desk.areas().len(), before);
 }
 
-fn listed(
+pub fn listed(
     shell: &VdeShellV1,
     surface: &WlSurface,
     _: &WlOutput,

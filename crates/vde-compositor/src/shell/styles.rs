@@ -30,7 +30,6 @@ pub enum Case {
     Ground,
     Question,
     Lock,
-    Switcher,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -132,10 +131,6 @@ pub fn plan(style: Movement, case: Case, stand: Stand, passage: Passage) -> Plan
         };
 
         return Plan::of(Look::whole(stand.goes).unseen(), Moves::by(fades));
-    }
-
-    if case == Case::Switcher {
-        return switcher(style, stand, passage);
     }
 
     if case == Case::Level {
@@ -267,23 +262,6 @@ pub fn before_it_is_indicated(style: Movement, window: Rect, landing: Rect, scre
         Movement::Hinge => Look::whole(rolled_into_its_edge(landing, screen)),
         Movement::Depth => Look::whole(scaled(landing, SMALLER, middle_of(landing))).unseen(),
     }
-}
-
-fn switcher(style: Movement, Stand { goes, .. }: Stand, passage: Passage) -> Plan {
-    const SMALLER: f64 = 0.97;
-
-    let quickly = By::spring(60.0).led(0.8);
-
-    if style == Movement::Calm {
-        return Plan::of(Look::whole(goes).unseen(), only_fading(quickly));
-    }
-
-    let away = match passage {
-        Passage::Comes => scaled(goes, SMALLER, middle_of(goes)),
-        Passage::Goes => goes,
-    };
-
-    Plan::of(Look::whole(away).unseen(), Moves::by(quickly))
 }
 
 fn question(Stand { goes, .. }: Stand, passage: Passage) -> Plan {
@@ -468,7 +446,7 @@ fn flow(case: Case, Stand { goes, card, screen }: Stand, passage: Passage) -> Pl
         )
         .within(screen),
 
-        (Case::Ground | Case::Question | Case::Level | Case::Lock | Case::Switcher, _) => {
+        (Case::Ground | Case::Question | Case::Level | Case::Lock, _) => {
             Plan::of(Look::whole(goes).unseen(), Moves::by(By::spring(30.0)))
         }
     }
@@ -575,7 +553,7 @@ fn hinge(case: Case, Stand { goes, card, screen }: Stand, passage: Passage) -> P
         )
         .within(screen),
 
-        (Case::Ground | Case::Question | Case::Level | Case::Lock | Case::Switcher, _) => Plan::of(
+        (Case::Ground | Case::Question | Case::Level | Case::Lock, _) => Plan::of(
             Look::whole(moved(goes, out_of_sight(Edge::Top, goes.size))),
             Moves::by(MOVE),
         )
@@ -671,7 +649,7 @@ fn depth(case: Case, Stand { goes, card, screen }: Stand, passage: Passage) -> P
         )
         .within(screen),
 
-        (Case::Ground | Case::Question | Case::Level | Case::Lock | Case::Switcher, _) => {
+        (Case::Ground | Case::Question | Case::Level | Case::Lock, _) => {
             const BIGGER: f64 = 1.05;
 
             Plan::of(

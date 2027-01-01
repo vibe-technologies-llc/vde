@@ -616,17 +616,8 @@ impl Moving {
         cause: Cause,
         passage: Passage,
     ) -> Option<Plan> {
-        if actor.kind.is_still() {
+        if actor.kind.is_still() || actor.kind.is_the_switcher() {
             return None;
-        }
-
-        if actor.kind.is_the_switcher() && way(wished, actor, cause).is_some() {
-            return Some(styles::plan(
-                wished.style,
-                Case::Switcher,
-                actor.stands(),
-                passage,
-            ));
         }
 
         if wished.style == Movement::Custom {

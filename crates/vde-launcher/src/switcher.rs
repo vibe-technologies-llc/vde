@@ -3,10 +3,9 @@ use std::{
     rc::Rc,
     sync::{
         Arc,
-        mpsc::{Receiver, RecvTimeoutError},
+        mpsc::{Receiver, TryRecvError},
     },
     thread,
-    time::{Duration, Instant},
 };
 
 use parking_lot::Mutex;
@@ -28,7 +27,6 @@ const AROUND: i32 = 34;
 const BETWEEN: i32 = 10;
 const NAME: i32 = 36;
 const WITHIN: i32 = 10;
-const HELD_BEFORE_IT_IS_SHOWN: Duration = Duration::from_millis(120);
 
 #[derive(Clone, Default)]
 pub struct Pictures {
@@ -397,7 +395,7 @@ pub fn show(
     faces: Faces,
     ready: &Ready,
 ) -> Result<()> {
-    let Some(at) = chosen_once_held(&steps, HELD_BEFORE_IT_IS_SHOWN) else {
+    let Some(at) = chosen_by_now(&steps) else {
         return Ok(());
     };
     let looks = match by {
@@ -424,15 +422,14 @@ pub fn show(
     })?)
 }
 
-fn chosen_once_held(steps: &Receiver<usize>, held: Duration) -> Option<usize> {
-    let until = Instant::now() + held;
-    let mut chosen = None;
+fn chosen_by_now(steps: &Receiver<usize>) -> Option<usize> {
+    let mut chosen = steps.recv().ok()?;
 
     loop {
-        match steps.recv_timeout(until.saturating_duration_since(Instant::now())) {
-            Ok(at) => chosen = Some(at),
-            Err(RecvTimeoutError::Timeout) => return chosen.or_else(|| steps.recv().ok()),
-            Err(RecvTimeoutError::Disconnected) => return None,
+        match steps.try_recv() {
+            Ok(at) => chosen = at,
+            Err(TryRecvError::Empty) => return Some(chosen),
+            Err(TryRecvError::Disconnected) => return None,
         }
     }
 }
@@ -454,7 +451,7 @@ mod tests {
         widgets::{Measure, Rect},
     };
 
-    use super::{Faces, Grid, Looks, Message, Pictures, Programs, Switcher, chosen_once_held};
+    use super::{Faces, Grid, Looks, Message, Pictures, Programs, Switcher, chosen_by_now};
 
     #[test]
     fn windows_are_switched_while_the_icons_are_still_being_read() {
@@ -503,20 +500,18 @@ mod tests {
     }
 
     #[test]
-    fn a_quick_switch_shows_no_list_and_one_that_is_held_shows_what_was_chosen_last() {
-        const HELD: Duration = Duration::from_millis(40);
-
+    fn the_list_is_shown_with_the_first_choice_and_not_once_the_switch_is_over() {
         let (says, steps) = channel();
 
         says.send(1).unwrap();
         says.send(2).unwrap();
 
-        assert_eq!(chosen_once_held(&steps, HELD), Some(2));
+        assert_eq!(chosen_by_now(&steps), Some(2));
 
         says.send(3).unwrap();
         drop(says);
 
-        assert_eq!(chosen_once_held(&steps, HELD), None);
+        assert_eq!(chosen_by_now(&steps), None);
     }
 
     #[test]

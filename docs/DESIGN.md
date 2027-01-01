@@ -269,7 +269,7 @@ dragged it stays an arrow, with a plus where it would be copied, as a hand hides
 - Something pointed at is lit in the same picture and dark again after two or three, so that a pointer which goes down a list leaves no trail.
 - **What fades crosses over with what lies behind it as one picture**: of glass, the blur gets no stronger than its card. It is solid after a twentieth of a second while it still moves, and
   gone as soon once it leaves.
-- **Alt+Tab switches as the keys are let go.** The list comes only for who holds Alt longer than 120 ms, is there within 80 ms and gone within 80, in every style. The window that is switched to is
+- **Alt+Tab switches as the keys are let go.** The list is there with the first press and gone as the keys are let go, without any motion, in every style. The window that is switched to is
   simply in front, also one that was minimized.
 - A question asked in a list pushes its rows down as one with them and takes them up again. What was cleared fades out as a whole before the words that say so come.
 - A leaf that opens again begins at its top, with nothing typed and on its first page, however it was left.

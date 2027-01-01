@@ -51,6 +51,15 @@ impl Pass {
     fn made(allows: impl FnOnce(&VdePassV1)) -> Result<Self> {
         let connection =
             Connection::connect_to_env().map_err(|source| Error::NoCompositor { source })?;
+
+        Self::over(connection, env::var(Self::ENTERED_WITH).ok(), allows)
+    }
+
+    fn over(
+        connection: Connection,
+        own_key: Option<String>,
+        allows: impl FnOnce(&VdePassV1),
+    ) -> Result<Self> {
         let (globals, mut queue) = Globals::offered::<Making>(&connection)
             .map_err(|source| Error::NoRegistry { source })?;
 
@@ -60,6 +69,11 @@ impl Pass {
                 .map_err(|_| Error::NotOffered {
                     interface: VdePassesV1::interface().name,
                 })?;
+
+        if let Some(key) = own_key {
+            passes.enter(key);
+        }
+
         let raw = passes.make(&queue.handle(), ());
         let mut making = Making::default();
 
@@ -131,3 +145,6 @@ impl Dispatch<VdePassV1, ()> for Making {
 }
 
 delegate_noop!(Making: VdePassesV1);
+
+#[cfg(test)]
+mod tests;

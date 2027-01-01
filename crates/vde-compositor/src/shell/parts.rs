@@ -578,7 +578,11 @@ impl Shell {
 
     fn cast_those(&self, layer: Layer, is_meant: impl Fn(&ShellPart) -> bool, cast: &mut Cast) {
         for part in &self.parts {
-            let is_cast = part.is_shown && !part.bearing.is_away && self.layer_of(part) == layer;
+            let is_of_the_past = part.station == Station::List && self.switching.is_none();
+            let is_cast = part.is_shown
+                && !part.bearing.is_away
+                && !is_of_the_past
+                && self.layer_of(part) == layer;
 
             if !is_cast || !is_meant(part) {
                 continue;
@@ -648,7 +652,7 @@ impl Shell {
                 Kind::Menu {
                     grows_from,
                     shows_windows: false,
-                    is_the_switcher: part.station == Station::List && self.switching.is_some(),
+                    is_the_switcher: part.station == Station::List,
                     card,
                     hinge: card.zip(grows_from).and_then(|(card, from)| {
                         self.hinge_at(card, Rect::new(from.x, from.y, 0, 0), screen)
