@@ -1763,6 +1763,14 @@ impl<A: App> Face<A> {
         }
 
         let Some(target) = self.page.at(x, y) else {
+            if self.app.waits_for_an_answer() {
+                if button == PointerButton::Left {
+                    self.wish(Wish::Move);
+                }
+
+                return;
+            }
+
             if self.app.place() != Place::Lock {
                 self.focused = None;
             }

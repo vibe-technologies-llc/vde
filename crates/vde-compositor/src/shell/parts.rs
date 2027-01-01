@@ -871,7 +871,8 @@ impl Shell {
         let (area, size) = (self.area_of_a_part(part)?, self.size_of(id)?);
 
         Some(match part.station {
-            Station::Overlay | Station::List => centred(size, area),
+            Station::Overlay => self.where_a_prompt_lies(id, size, area),
+            Station::List => centred(size, area),
             Station::Notices => in_the_corner(self.corner, size, area),
             Station::Level => in_the_lower_third(size, area),
             Station::Wallpaper | Station::Lock => area.origin,
@@ -1105,7 +1106,7 @@ impl Shell {
         self.screens.iter().find(|screen| screen.shown.name == name)
     }
 
-    fn area_of_a_part(&self, wanted: &ShellPart) -> Option<Rect> {
+    pub(super) fn area_of_a_part(&self, wanted: &ShellPart) -> Option<Rect> {
         let screen = self.screen_named(&wanted.screen)?;
 
         Some(wanted.area(screen.area, self.free_for(wanted)?))
@@ -1298,7 +1299,7 @@ pub(super) fn moved_by(area: Rect, by: Point) -> Rect {
     }
 }
 
-const fn centred(size: Size, within: Rect) -> Point {
+pub(super) const fn centred(size: Size, within: Rect) -> Point {
     Point {
         x: within.origin.x + (within.size.width - size.width) / 2,
         y: within.origin.y + (within.size.height - size.height) / 2,

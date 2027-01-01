@@ -1,9 +1,10 @@
 use std::{collections::HashMap, time::Duration};
 
+use vde_core::{Point, Rect, Size};
 use vde_protocol::server::vde_asking_v1::{self, VdeAskingV1};
 use wayland_server::{Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource};
 
-use super::{Audience, Shell, surface::SurfaceId};
+use super::{Audience, Shell, parts::centred, surface::SurfaceId};
 
 #[derive(Clone, Copy, Debug)]
 struct Appeared {
@@ -14,7 +15,21 @@ struct Appeared {
 #[derive(Debug, Default)]
 pub struct Asking {
     questions: HashMap<SurfaceId, Appeared>,
-    waiting: HashMap<SurfaceId, Turned>,
+    waiting: HashMap<SurfaceId, Waiting>,
+    carried: Option<Carried>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Waiting {
+    turned: Turned,
+    moved_by: Point,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Carried {
+    surface: SurfaceId,
+    taken_at: Point,
+    was_moved_by: Point,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -94,20 +109,24 @@ impl Shell {
     }
 
     pub(super) fn is_turned_away_from(&self, surface: SurfaceId) -> bool {
-        self.asking.waiting.get(&surface) == Some(&Turned::Away) && self.desktop.focused().is_some()
+        self.asking
+            .waiting
+            .get(&surface)
+            .is_some_and(|waiting| waiting.turned == Turned::Away)
+            && self.desktop.focused().is_some()
     }
 
     pub(super) fn turns_away_from_what_waits(&mut self) {
-        for turned in self.asking.waiting.values_mut() {
-            *turned = Turned::Away;
+        for waiting in self.asking.waiting.values_mut() {
+            waiting.turned = Turned::Away;
         }
     }
 
     pub(super) fn turns_by_a_press(&mut self, below: SurfaceId) {
         let root = self.root_of(below);
 
-        if let Some(turned) = self.asking.waiting.get_mut(&root) {
-            *turned = Turned::ToIt;
+        if let Some(waiting) = self.asking.waiting.get_mut(&root) {
+            waiting.turned = Turned::ToIt;
             self.focus();
         } else if self.window_of(below).is_some() {
             self.turns_away_from_what_waits();
@@ -120,8 +139,98 @@ impl Shell {
     }
 
     fn waits_for_an_answer_on(&mut self, surface: SurfaceId) {
-        self.asking.waiting.entry(surface).or_insert(Turned::ToIt);
+        self.asking.waiting.entry(surface).or_insert(Waiting {
+            turned: Turned::ToIt,
+            moved_by: Point::default(),
+        });
         self.focus();
+    }
+
+    fn takes_a_prompt(&mut self, surface: SurfaceId) {
+        let is_held = self.seat.is_pressed()
+            && self
+                .seat
+                .pointed_at
+                .is_some_and(|below| self.root_of(below) == surface);
+
+        if let Some(waiting) = self.asking.waiting.get(&surface)
+            && let Some(pointer) = self.pointer().filter(|_| is_held)
+        {
+            self.asking.carried = Some(Carried {
+                surface,
+                taken_at: pointer.at,
+                was_moved_by: waiting.moved_by,
+            });
+        }
+    }
+
+    pub(super) fn carries_a_prompt(&mut self) {
+        let Some(carried) = self.asking.carried else {
+            return;
+        };
+        let Some(pointer) = self.pointer() else {
+            return;
+        };
+
+        if let Some(waiting) = self.asking.waiting.get_mut(&carried.surface) {
+            waiting.moved_by = Point {
+                x: carried.was_moved_by.x + pointer.at.x - carried.taken_at.x,
+                y: carried.was_moved_by.y + pointer.at.y - carried.taken_at.y,
+            };
+            self.is_stale = true;
+        }
+    }
+
+    pub(super) fn puts_the_prompt_down(&mut self) {
+        let Some(carried) = self.asking.carried.take() else {
+            return;
+        };
+
+        let lies = self
+            .parts
+            .iter()
+            .find(|part| part.surface == carried.surface);
+        let kept = lies.and_then(|part| {
+            let (area, size) = (self.area_of_a_part(part)?, self.size_of(part.surface)?);
+
+            let (at, usual) = (self.origin_of_a_part(part.surface)?, centred(size, area));
+
+            Some(Point {
+                x: at.x - usual.x,
+                y: at.y - usual.y,
+            })
+        });
+
+        if let Some(waiting) = self.asking.waiting.get_mut(&carried.surface)
+            && let Some(kept) = kept
+        {
+            waiting.moved_by = kept;
+        }
+    }
+
+    pub(super) fn where_a_prompt_lies(&self, surface: SurfaceId, size: Size, area: Rect) -> Point {
+        let usual = centred(size, area);
+        let Some(Waiting { moved_by, .. }) = self.asking.waiting.get(&surface) else {
+            return usual;
+        };
+        let kept = |at: i32, from: i32, room: i32, length: i32| {
+            at.clamp(from, from + (room - length).max(0))
+        };
+
+        Point {
+            x: kept(
+                usual.x + moved_by.x,
+                area.origin.x,
+                area.size.width,
+                size.width,
+            ),
+            y: kept(
+                usual.y + moved_by.y,
+                area.origin.y,
+                area.size.height,
+                size.height,
+            ),
+        }
     }
 
     fn asks_the_person_on(&mut self, surface: SurfaceId) {
@@ -172,6 +281,12 @@ impl Dispatch<VdeAskingV1, ()> for Shell {
             vde_asking_v1::Request::Wait { surface } => {
                 if let Some(id) = surface.data::<SurfaceId>() {
                     shell.waits_for_an_answer_on(*id);
+                }
+            }
+
+            vde_asking_v1::Request::Carry { surface } => {
+                if let Some(id) = surface.data::<SurfaceId>() {
+                    shell.takes_a_prompt(*id);
                 }
             }
 

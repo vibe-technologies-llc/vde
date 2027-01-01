@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+use vde_core::Point;
 use vde_input::Input;
 use vde_protocol::client::vde_asking_v1::VdeAskingV1;
 use wayland_client::{delegate_noop, protocol::wl_surface::WlSurface};
@@ -14,7 +15,7 @@ use wayland_protocols_wlr::{
 use super::{
     Desk, Guest, Heard, LEFT, LETTER, Pointed, Program, Typed,
     layer::Layered,
-    parts::{PART, overlay},
+    parts::{PART, free_overlay, overlay},
     writing::{keymap_of, strikes, types_keymap},
 };
 const ESCAPE: u16 = 1;
@@ -325,6 +326,62 @@ fn a_prompt_has_the_keys_again_once_no_window_could_take_them() {
         taps_the_letter(&mut desk, [&mut program, &mut ours]),
         [false, true]
     );
+}
+
+#[test]
+fn a_prompt_is_carried_by_hand_and_stays_on_its_screen() {
+    let mut desk = Desk::new();
+
+    let mut ours = desk.let_in(PART);
+
+    let _keys = ours.seat();
+    let prompt = ours.part(free_overlay);
+
+    desk.talk(&mut ours);
+
+    let (serial, ..) = *ours.heard.told_sizes.last().unwrap();
+
+    ours.show_part(&prompt, serial, (200, 100));
+    desk.talk(&mut ours);
+
+    let asking = ours.global::<VdeAskingV1>();
+
+    asking.wait(&prompt.surface);
+    desk.talk(&mut ours);
+
+    let screen = desk.shell.name_of_the_screen_in_use();
+    let whole = desk.shell.area_of(&screen).unwrap();
+    let part = desk.shell.overlay().unwrap();
+    let lies = |desk: &Desk| desk.shell.origin_of_a_part(part).unwrap();
+    let before = lies(&desk);
+    let (x, y) = (whole.size.width / 2, whole.size.height / 2);
+
+    desk.point_at(x, y);
+    asking.carry(&prompt.surface);
+    desk.talk(&mut ours);
+    desk.point_at(x + 30, y + 20);
+
+    assert_eq!(lies(&desk), before);
+
+    desk.point_at(x, y);
+    desk.press(LEFT);
+    asking.carry(&prompt.surface);
+    desk.talk(&mut ours);
+    desk.point_at(x + 30, y + 20);
+
+    assert_eq!(
+        lies(&desk),
+        Point {
+            x: before.x + 30,
+            y: before.y + 20
+        }
+    );
+
+    desk.point_at(0, 0);
+    desk.release(LEFT);
+    desk.point_at(x, y);
+
+    assert_eq!(lies(&desk), whole.origin);
 }
 
 #[test]

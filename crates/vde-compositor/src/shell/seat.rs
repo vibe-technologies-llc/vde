@@ -1041,6 +1041,7 @@ impl Shell {
     }
 
     fn drop_the_grab(&mut self) {
+        self.puts_the_prompt_down();
         self.landing = None;
         self.stop_indicating(Landed::Elsewhere);
 
@@ -1436,6 +1437,8 @@ impl Shell {
                 return;
             }
         }
+
+        self.carries_a_prompt();
 
         if self.seat.grab.is_some() {
             self.follow_the_pointer();

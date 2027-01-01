@@ -227,6 +227,7 @@ pub struct Window {
     carriers: Option<XdgToplevelDragManagerV1>,
     shm: Option<WlShm>,
     carried: Option<Seen>,
+    asking: Option<VdeAskingV1>,
     maker: Option<Maker>,
     chief: Option<ZwpKeyboardShortcutsInhibitManagerV1>,
     takes_all: Option<ZwpKeyboardShortcutsInhibitorV1>,
@@ -643,6 +644,7 @@ impl Window {
             carriers,
             shm,
             carried: None,
+            asking: None,
             maker,
             chief,
             takes_all: None,
@@ -906,29 +908,29 @@ impl Window {
     }
 
     pub fn asks_the_person(&self) {
-        self.with_what_is_asked(|asking, surface| asking.ask(surface));
-    }
-
-    pub fn waits_for_an_answer(&self) {
-        const WAITS: u32 = 2;
-
-        self.with_what_is_asked(|asking, surface| {
-            if asking.version() >= WAITS {
-                asking.wait(surface);
-            }
-        });
-    }
-
-    fn with_what_is_asked(&self, tells: impl FnOnce(&VdeAskingV1, &WlSurface)) {
-        let handle = self.queue.handle();
-        let Ok((globals, _queue)) = Globals::offered::<State>(&self.connection) else {
-            return;
-        };
-
-        if let Ok(asking) = globals.bind::<VdeAskingV1, _, _>(&handle, 1..=2, ()) {
-            tells(&asking, &self.canvas.surface);
+        if let Some(asking) = self.said_to_ask() {
+            asking.ask(&self.canvas.surface);
             asking.destroy();
         }
+    }
+
+    pub fn waits_for_an_answer(&mut self) {
+        const WAITS: u32 = 2;
+
+        self.asking = self
+            .said_to_ask()
+            .filter(|asking| asking.version() >= WAITS);
+
+        if let Some(asking) = &self.asking {
+            asking.wait(&self.canvas.surface);
+        }
+    }
+
+    fn said_to_ask(&self) -> Option<VdeAskingV1> {
+        let handle = self.queue.handle();
+        let (globals, _queue) = Globals::offered::<State>(&self.connection).ok()?;
+
+        globals.bind::<VdeAskingV1, _, _>(&handle, 1..=2, ()).ok()
     }
 
     pub fn belongs_to(&self, parent: &str) {
@@ -1129,6 +1131,8 @@ impl Window {
     pub fn start_moving(&self) {
         if let (Some(top), Some(serial)) = (&self.top, self.state.pressed.pointed()) {
             top._move(&self.seat, serial);
+        } else if let Some(asking) = &self.asking {
+            asking.carry(&self.canvas.surface);
         }
     }
 

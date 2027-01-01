@@ -365,6 +365,10 @@
       </description>
       <arg name="surface" type="object" interface="wl_surface"/>
     </request>
+    <request name="carry" since="2">
+      <description summary="lets the pointer that holds a surface that waits move it, until no button is held"/>
+      <arg name="surface" type="object" interface="wl_surface"/>
+    </request>
   </interface>
   <interface name="vde_film_frames_v1" version="1">
     <description summary="frames what is filmed">
