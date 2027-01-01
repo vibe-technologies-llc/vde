@@ -20,6 +20,7 @@ mod leaving;
 mod listening;
 mod missed;
 mod network;
+mod notifier;
 mod ongoing;
 mod openvpn;
 mod patience;
@@ -77,6 +78,7 @@ pub use crate::{
     listening::{Ear, Measured, Meter},
     missed::{Image, Missed, Notice, Notices, Said},
     network::{Link, Network, Radios},
+    notifier::Notifier,
     ongoing::{AllOngoing, AskedOfOngoing, Ongoing, TellsOngoing},
     openvpn::{Fault as OpenVpnFault, NotAdded, NotImported, OpenVpn},
     permissions::{Decided, Decision, Permission, permissions},

@@ -18,6 +18,12 @@ impl TabId {
     }
 }
 
+impl TabId {
+    pub const fn number(self) -> u64 {
+        self.0
+    }
+}
+
 impl PaneId {
     pub fn another() -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -329,7 +335,9 @@ impl Tab {
     }
 
     fn is_looked_at(&mut self) {
-        for pane in &mut self.panes {
+        let focused = self.focused;
+
+        if let Some(pane) = self.pane_mut(focused) {
             pane.mark = pane.mark.filter(|mark| *mark == Mark::Waits);
         }
     }

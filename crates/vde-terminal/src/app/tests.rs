@@ -30,6 +30,7 @@ fn running(script: &str) -> Start {
     Start {
         folder: Some("/".into()),
         command: ["/bin/sh", "-c", script].map(Into::into).to_vec(),
+        ..Start::default()
     }
 }
 
@@ -429,8 +430,8 @@ fn a_changed_setting_is_worn_at_once() {
 #[test]
 fn a_program_that_is_not_there_is_named_in_its_tab() {
     let start = Start {
-        folder: None,
         command: vec!["/nowhere/at-all".into()],
+        ..Start::default()
     };
     let window: Window = Offscreen::of(
         Terminals::starting(start),

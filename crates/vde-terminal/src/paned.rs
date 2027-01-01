@@ -8,6 +8,7 @@ use vde_toolkit::{
 
 use crate::{
     app::{Message, Paning, Terminals},
+    keybinds,
     pane::Pane,
     view::{self, entry, shown},
     words,
@@ -139,6 +140,7 @@ pub fn menu_of(
     let tab = terminals.tabs.focused();
     let is_filled = tab.is_split().then_some(tab.is_filled_by_one);
     let types_in_all = tab.types_in_all;
+    let keys = terminals.own.now().terminal.keys.clone();
 
     move || {
         let mut all = view::menu_of(&offered);
@@ -147,7 +149,7 @@ pub fn menu_of(
             all.len().saturating_sub(BEFORE_THE_TABS),
             of_panes(id, is_filled, types_in_all),
         );
-        all
+        keybinds::in_a_menu(all, &keys)
     }
 }
 

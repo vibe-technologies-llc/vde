@@ -97,7 +97,7 @@ impl Terminals {
 
             let start = Start {
                 folder: leaf.folder.filter(|folder| folder.is_dir()),
-                command: Vec::new(),
+                ..Start::default()
             };
             let written = keeper.brings_back(id, leaf.number);
 

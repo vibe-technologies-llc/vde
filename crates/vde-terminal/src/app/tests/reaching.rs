@@ -111,6 +111,7 @@ fn a_path_is_known_with_its_line_only_where_it_is_there() {
         ]
         .map(Into::into)
         .to_vec(),
+        ..Start::default()
     };
     let mut window = Window::of(
         Terminals::starting(start),

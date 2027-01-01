@@ -4,7 +4,7 @@ mod reaching;
 use std::{
     fs,
     num::{NonZeroU16, NonZeroU32},
-    path::PathBuf,
+    path::{Path, PathBuf},
     rc::Rc,
     sync::Arc,
 };
@@ -144,6 +144,17 @@ impl Pane {
         }
     }
 
+    pub const fn fit(&self) -> Option<GridFit> {
+        self.fit
+    }
+
+    pub fn failure(&self) -> Option<&str> {
+        match &self.state {
+            State::Failed(why) => Some(why),
+            State::Awaits(_) | State::Runs(_) => None,
+        }
+    }
+
     pub const fn awaits_its_size(&self) -> bool {
         matches!(self.state, State::Awaits(_))
     }
@@ -207,7 +218,13 @@ impl Pane {
         true
     }
 
-    pub fn fits(&mut self, fit: GridFit, dress: &Dress, manner: Manner, tell: Tell) {
+    pub fn fits(
+        &mut self,
+        fit: GridFit,
+        (dress, usual_shell): (&Dress, Option<&Path>),
+        manner: Manner,
+        tell: Tell,
+    ) {
         let size = size_of(fit);
         let cell = cell_of(fit);
 
@@ -236,7 +253,7 @@ impl Pane {
                     is_a_command: !start.command.is_empty(),
                 };
 
-                self.state = started((before, start), settings, dress, tell);
+                self.state = started((before, start, usual_shell), settings, dress, tell);
             }
         }
     }
@@ -685,17 +702,17 @@ impl Drop for Pane {
 }
 
 fn started(
-    (before, start): (Before, &Start),
+    (before, start, usual_shell): (Before, &Start, Option<&Path>),
     settings: Settings,
     dress: &Dress,
     tell: Tell,
 ) -> State {
-    let (program, folder) = program_of(start);
+    let (program, folder) = program_of(start, usual_shell);
 
     match Shell::start_after(
         before,
         &program,
-        folder.as_deref(),
+        (folder.as_deref(), start.environment.as_deref()),
         settings,
         dress.colours.clone(),
         tell,
@@ -714,7 +731,7 @@ fn started(
     }
 }
 
-fn program_of(start: &Start) -> (Program, Option<PathBuf>) {
+fn program_of(start: &Start, usual_shell: Option<&Path>) -> (Program, Option<PathBuf>) {
     let folder = start
         .folder
         .clone()
@@ -730,16 +747,17 @@ fn program_of(start: &Start) -> (Program, Option<PathBuf>) {
         return (program, folder);
     }
 
-    let shell = if cfg!(test) {
-        Program::shell(PathBuf::from("/bin/cat"))
-    } else {
-        Program::shell_of_this_person(None)
+    let environment = start.environment.as_deref();
+    let shell = match usual_shell {
+        Some(shell) => Program::shell(shell.to_path_buf()),
+        None if cfg!(test) => Program::shell(PathBuf::from("/bin/cat")),
+        None => Program::shell_of_this_person(environment),
     };
 
     let marked = state_file("terminal-shells").map(|scripts| {
         shell
             .clone()
-            .marking_its_prompts(&scripts, None)
+            .marking_its_prompts(&scripts, environment)
             .unwrap_or_else(|error| {
                 eprintln!("vde-terminal: the shell does not mark its prompts: {error}");
                 shell.clone()

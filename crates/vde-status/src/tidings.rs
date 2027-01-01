@@ -4,8 +4,8 @@ use zbus::{Connection, MatchRule, Message, Variant, block_on, connection::Builde
 
 use crate::signals::Ears;
 
-const NOTIFICATIONS: &str = "org.freedesktop.Notifications";
-const NOTIFICATIONS_AT: &str = "/org/freedesktop/Notifications";
+pub(crate) const NOTIFICATIONS: &str = "org.freedesktop.Notifications";
+pub(crate) const NOTIFICATIONS_AT: &str = "/org/freedesktop/Notifications";
 const DEFAULT: &str = "default";
 const DBUS: &str = "org.freedesktop.DBus";
 
@@ -26,9 +26,9 @@ pub enum Heeded {
 }
 
 #[derive(Clone, Debug, Default)]
-struct Shown {
-    number: u32,
-    by: Option<String>,
+pub(crate) struct Shown {
+    pub number: u32,
+    pub by: Option<String>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -78,7 +78,7 @@ impl Tidings {
         Ok(heeded)
     }
 
-    async fn shown_on(
+    pub(crate) async fn shown_on(
         &self,
         bus: &Connection,
         entry: &str,
@@ -161,7 +161,7 @@ fn or_put_away(answer: zbus::Result<Heeded>, entry: &str) -> Heeded {
     })
 }
 
-async fn session() -> zbus::Result<Connection> {
+pub(crate) async fn session() -> zbus::Result<Connection> {
     const LONGEST_ANSWER: Duration = Duration::from_secs(5);
 
     Builder::session()
@@ -203,7 +203,7 @@ async fn until_somebody_shows_them(bus: &Connection) -> zbus::Result<()> {
     Ok(())
 }
 
-fn heard_from_them() -> zbus::Result<MatchRule<'static>> {
+pub(crate) fn heard_from_them() -> zbus::Result<MatchRule<'static>> {
     MatchRule::builder()
         .msg_type(Type::Signal)
         .interface(NOTIFICATIONS)
@@ -224,7 +224,7 @@ async fn awaited(ears: Ears, shown: Shown) -> Heeded {
     known.into_inner().1.unwrap_or(Heeded::PutAway)
 }
 
-fn said_in(message: &Message) -> Option<(String, u32, String)> {
+pub(crate) fn said_in(message: &Message) -> Option<(String, u32, String)> {
     let member = message.header().member()?.to_string();
     let body = message.body();
 

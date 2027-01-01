@@ -2,7 +2,7 @@ use std::{
     mem,
     path::{Path, PathBuf},
     sync::{
-        Arc,
+        Arc, Weak,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
     thread,
@@ -12,18 +12,33 @@ use std::{
 use parking_lot::{Mutex, MutexGuard};
 use rustix::system::uname;
 use vde_core::{Key, KeyEvent, Modifiers, Stroke};
-use vde_pty::{Program, Session};
+use vde_pty::{PaneOrigin, Program, Session};
+use vde_status::Heeded;
 use vde_vt::{CellSize, Colours, Event, GridSize, LinkSeen, Read, Settings, Terminal, View};
 
-use crate::flood::{Flood, Rush};
+use crate::{
+    asked::Environment,
+    flood::{Flood, Rush},
+    waiting::Waiting,
+};
 
 const LONGEST_UPDATE: Duration = Duration::from_millis(150);
+
+static ALL: Mutex<Vec<Weak<Shell>>> = Mutex::new(Vec::new());
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum News {
     Touched,
     Said(Event),
+    Answered(Answered),
     Ended,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Answered {
+    pub heeded: Heeded,
+    pub when_pressed: Option<String>,
+    pub when_closed: Option<String>,
 }
 
 pub type Tell = Arc<dyn Fn(News) + Send + Sync>;
@@ -44,6 +59,7 @@ pub struct Shell {
     pub program: String,
     pub is_a_command: bool,
     pieces: AtomicU64,
+    pub waiting: Waiting,
     terminal: Mutex<Terminal>,
     session: Session,
     tell: Mutex<Tell>,
@@ -71,25 +87,32 @@ impl Shell {
     #[cfg(test)]
     pub fn start(
         program: &Program,
-        folder: Option<&Path>,
+        surroundings: (Option<&Path>, Option<&Environment>),
         settings: Settings,
         colours: Colours,
         tell: Tell,
     ) -> vde_pty::Result<Arc<Self>> {
-        Self::start_after(Before::default(), program, folder, settings, colours, tell)
+        Self::start_after(
+            Before::default(),
+            program,
+            surroundings,
+            settings,
+            colours,
+            tell,
+        )
     }
 
     pub fn start_after(
         before: Before,
         program: &Program,
-        folder: Option<&Path>,
+        (folder, environment): (Option<&Path>, Option<&Environment>),
         settings: Settings,
         colours: Colours,
         tell: Tell,
     ) -> vde_pty::Result<Arc<Self>> {
         const LATEST_END: Duration = Duration::from_millis(200);
 
-        let session = Session::start(program, folder, None, settings.size, settings.cell)?;
+        let session = Session::start(program, folder, environment, settings.size, settings.cell)?;
         let mut terminal = Terminal::new(settings, colours);
 
         shows_again(&before.written, &mut terminal);
@@ -101,6 +124,7 @@ impl Shell {
                 .map(|name| name.to_string_lossy().into_owned())
                 .unwrap_or_default(),
             is_a_command: before.is_a_command,
+            waiting: Waiting::default(),
             pieces: AtomicU64::new(0),
             terminal: Mutex::new(terminal),
             session,
@@ -113,14 +137,32 @@ impl Shell {
         });
         let read = Arc::clone(&shell);
 
+        {
+            let mut all = ALL.lock();
+
+            all.retain(|shell| shell.strong_count() > 0);
+            all.push(Arc::downgrade(&shell));
+        }
+
         thread::spawn(move || {
             read.read_all();
-            read.session.code_it_ended_with(LATEST_END);
+
+            let code = read.session.code_it_ended_with(LATEST_END);
+
             read.has_ended.store(true, Ordering::Release);
+            read.waiting.has_ended(code);
             read.session.bury();
             read.tell(News::Ended);
         });
         Ok(shell)
+    }
+
+    pub fn origins() -> Vec<PaneOrigin> {
+        ALL.lock()
+            .iter()
+            .filter_map(Weak::upgrade)
+            .map(|shell| shell.session.origin())
+            .collect()
     }
 
     pub fn tells(&self, tell: Tell) {
@@ -128,7 +170,7 @@ impl Shell {
         self.awaits_a_look.store(false, Ordering::Release);
     }
 
-    fn tell(&self, news: News) {
+    pub fn tell(&self, news: News) {
         let tell = Arc::clone(&self.tell.lock());
 
         tell(news);
@@ -209,6 +251,28 @@ impl Shell {
 
     pub fn running(&self) -> Option<String> {
         (!self.has_ended()).then(|| self.session.running())?
+    }
+
+    pub fn waits_at_a_prompt(&self) -> bool {
+        self.session.waits_at_a_prompt()
+    }
+
+    pub fn asks_for_what_is_hidden(&self) -> bool {
+        self.session.takes_whole_lines() && self.session.hides_what_is_typed()
+            || self.session.who_may_ask_for_a_password().is_some()
+    }
+
+    pub fn ends_what_was_under_way(&self) {
+        let events = {
+            let mut terminal = self.terminal.lock();
+
+            terminal.end_what_was_under_way();
+            terminal.take_events()
+        };
+
+        for event in events {
+            self.tell(News::Said(event));
+        }
     }
 
     pub fn folder(&self) -> Option<PathBuf> {
@@ -412,6 +476,10 @@ impl Shell {
             }
 
             for event in events {
+                if let Event::CommandEnded { code, .. } = &event {
+                    self.waiting.has_ended_a_command(*code);
+                }
+
                 self.tell(News::Said(event));
             }
         }
@@ -482,7 +550,7 @@ pub mod tests {
 
         let shell = Shell::start(
             &program,
-            None,
+            (None, None),
             settings,
             Colours::default(),
             Arc::new(move |news| drop(sender.send(news))),

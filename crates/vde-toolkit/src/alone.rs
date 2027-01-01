@@ -13,9 +13,12 @@ use std::{
 };
 
 use rustix::{
-    fs::{FlockOperation, flock},
+    fs::{FlockOperation, Mode, fchmod, flock},
     io::Errno,
-    net::sockopt::socket_peercred,
+    net::{
+        AddressFamily, SocketAddrUnix, SocketFlags, SocketType, bind, listen, socket_with,
+        sockopt::socket_peercred,
+    },
     process::geteuid,
 };
 
@@ -83,7 +86,7 @@ impl Started {
             match flock(&lock, FlockOperation::NonBlockingLockExclusive) {
                 Ok(()) => {
                     return Ok(Self::Alone(Alone {
-                        listener: bound_anew(&place)?,
+                        listener: bound_for_the_same_person(&place)?,
                         place,
                         _lock: lock,
                     }));
@@ -130,11 +133,26 @@ impl Alone {
     }
 }
 
-fn bound_anew(place: &Path) -> io::Result<UnixListener> {
-    match fs::remove_file(place) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
-        _ => UnixListener::bind(place),
+pub fn bound_for_the_same_person(place: &Path) -> io::Result<UnixListener> {
+    const MOST_WAITING: i32 = 128;
+
+    if let Err(error) = fs::remove_file(place)
+        && error.kind() != io::ErrorKind::NotFound
+    {
+        return Err(error);
     }
+
+    let socket = socket_with(
+        AddressFamily::UNIX,
+        SocketType::STREAM,
+        SocketFlags::CLOEXEC,
+        None,
+    )?;
+
+    fchmod(&socket, Mode::RUSR | Mode::WUSR)?;
+    bind(&socket, &SocketAddrUnix::new(place)?)?;
+    listen(&socket, MOST_WAITING)?;
+    Ok(socket.into())
 }
 
 fn tell(place: &Path, said: &str, token: &str) -> io::Result<()> {
@@ -147,7 +165,7 @@ fn tell(place: &Path, said: &str, token: &str) -> io::Result<()> {
     stream.read_exact(&mut [0])
 }
 
-fn of_the_same_person(stream: &UnixStream) -> io::Result<()> {
+pub fn of_the_same_person(stream: &UnixStream) -> io::Result<()> {
     if socket_peercred(stream)?.uid == geteuid() {
         Ok(())
     } else {
@@ -156,7 +174,7 @@ fn of_the_same_person(stream: &UnixStream) -> io::Result<()> {
 }
 
 fn heard(stream: &UnixStream) -> io::Result<Option<AskedAgain>> {
-    const MOST: u64 = 1 << 18;
+    const MOST: u64 = 1 << 22;
 
     let mut written = String::new();
 

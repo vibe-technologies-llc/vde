@@ -55,6 +55,7 @@ fn what_stands_in_the_cells_is_drawn_at_every_scale_to_be_looked_at() {
                 "cat \"$0\"; read word".into(),
                 said.clone().into(),
             ],
+            ..Start::default()
         };
         let measure = Offscreen::<Terminals>::measure_of(&renderer, &settings);
 

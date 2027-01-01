@@ -14,6 +14,7 @@ use vde_words::common;
 pub use self::offered::menu as menu_of;
 use crate::{
     app::{Message, Terminals},
+    keybinds::{self, Keys},
     pane::Pane,
     paned,
     schemes::SCHEMES,
@@ -84,10 +85,10 @@ fn menu(has_a_selection: bool) -> Vec<Vec<Entry<Message>>> {
     ]
 }
 
-pub fn more() -> TitleButton<Message> {
+pub fn more(keys: Keys) -> TitleButton<Message> {
     TitleButton {
-        menu: Some(Rc::new(|| {
-            vec![
+        menu: Some(Rc::new(move || {
+            let all = vec![
                 vec![
                     entry(
                         Icon::Plus,
@@ -111,7 +112,9 @@ pub fn more() -> TitleButton<Message> {
                     ),
                     entry(Icon::Info, words::about_terminal(), "", Message::About),
                 ],
-            ]
+            ];
+
+            keybinds::in_a_menu(all, &keys)
         })),
         ..TitleButton::of(Icon::More, words::more())
     }

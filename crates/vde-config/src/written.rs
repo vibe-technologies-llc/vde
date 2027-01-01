@@ -787,6 +787,10 @@ impl Settings {
                 unless_usual(&self.terminal.restores, &usual.terminal.restores),
             ),
             (
+                ["terminal", "shell"],
+                self.terminal.shell.as_deref().map(Value::from),
+            ),
+            (
                 ["tasks", "each-core"],
                 unless_usual(&self.tasks.shows_each_core, &usual.tasks.shows_each_core),
             ),
@@ -1010,6 +1014,7 @@ impl Settings {
 
         self.write_the_numbers(file.as_table_mut());
         self.write_the_programs(file.as_table_mut());
+        self.write_the_keys_of_the_terminal(file.as_table_mut());
         self.write_what_was_asked_for(file.as_table_mut());
         self.write_the_wallpapers(file.as_table_mut());
         self.write_the_own_texts(file.as_table_mut());
@@ -1415,6 +1420,21 @@ impl Settings {
 
         if table.is_empty() {
             file.remove("sound");
+        }
+    }
+
+    fn write_the_keys_of_the_terminal(&self, file: &mut Table) {
+        let is_needed = !self.terminal.keys.is_empty();
+        let Some(keys) = table_in(file, "terminal", is_needed)
+            .and_then(|terminal| table_in(terminal, "keys", is_needed))
+        else {
+            return;
+        };
+
+        keys.retain(|does, _| self.terminal.keys.contains_key(does));
+
+        for (does, chord) in &self.terminal.keys {
+            put(keys, does, Some(chord.to_string().into()));
         }
     }
 
@@ -2162,6 +2182,8 @@ mod tests {
                 cursor: TerminalCursor::Bar,
                 scrollback_lines: 50_000,
                 restores: false,
+                shell: Some("/usr/bin/fish".to_owned()),
+                keys: BTreeMap::from([("copy".to_owned(), "ctrl+alt+c".parse().unwrap())]),
             },
             tasks: Tasks {
                 shows_each_core: true,

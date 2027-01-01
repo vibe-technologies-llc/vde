@@ -58,7 +58,7 @@ impl Drop for Folder {
 fn asked(keeper: &Arc<Keeper>, folder: &Path) -> Window {
     let start = Start {
         folder: Some(folder.to_path_buf()),
-        command: Vec::new(),
+        ..Start::default()
     };
 
     Offscreen::of(

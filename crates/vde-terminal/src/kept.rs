@@ -10,7 +10,7 @@ use std::{
 
 use vde_toolkit::widgets::SplitShape;
 
-use crate::asked::{in_hex, out_of_hex};
+use crate::errand::{in_hex, out_of_hex};
 
 const HEADING: &str = "vde terminal windows 1";
 const NOTHING: &str = "-";

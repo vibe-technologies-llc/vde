@@ -39,6 +39,7 @@ fn drawn(name: &str, settings: &Settings, asked: impl FnOnce(&mut Offscreen<Term
     let start = Start {
         folder: None,
         command: ["/bin/sh", "-c", SHOWN].map(Into::into).to_vec(),
+        ..Start::default()
     };
     let renderer = Renderer::open_to_draw().unwrap();
     let measure = Offscreen::<Terminals>::measure_of(&renderer, settings);

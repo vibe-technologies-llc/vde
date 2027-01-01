@@ -7,7 +7,7 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
-use vde_core::{Edge, Rgb};
+use vde_core::{Chord, Edge, Rgb};
 use vde_theme::{Accent, Appearance, Theme, folders_like};
 use vde_words::Language;
 
@@ -547,6 +547,8 @@ pub struct Terminal {
     #[serde(rename = "scrollback")]
     pub scrollback_lines: u32,
     pub restores: bool,
+    pub shell: Option<String>,
+    pub keys: BTreeMap<String, Chord>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -997,6 +999,8 @@ impl Default for Terminal {
             cursor: TerminalCursor::default(),
             scrollback_lines: Self::USUAL_SCROLLBACK,
             restores: true,
+            shell: None,
+            keys: BTreeMap::new(),
         }
     }
 }

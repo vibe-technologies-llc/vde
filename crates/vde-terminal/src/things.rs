@@ -109,8 +109,8 @@ impl Host {
         command.extend(["--".into(), self.to_string().into()]);
 
         Start {
-            folder: None,
             command,
+            ..Start::default()
         }
     }
 

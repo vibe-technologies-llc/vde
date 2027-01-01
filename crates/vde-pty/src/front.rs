@@ -195,6 +195,11 @@ impl Session {
             .is_some_and(|process| SHELLS.contains(&process.name.as_str()))
     }
 
+    pub fn waits_at_a_prompt(&self) -> bool {
+        self.in_front()
+            .is_some_and(|process| process.is_a_shell_at_its_prompt())
+    }
+
     pub fn is_still(&self, program: &Program) -> bool {
         self.in_front().is_some_and(|process| {
             process.process == self.leader()

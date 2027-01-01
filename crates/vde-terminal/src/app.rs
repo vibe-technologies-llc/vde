@@ -1,3 +1,4 @@
+mod answering;
 mod finding;
 mod keeping;
 mod moving;
@@ -5,8 +6,9 @@ mod panes;
 mod reaching;
 #[cfg(test)]
 mod tests;
+mod watching;
 
-use std::{collections::HashMap, sync::Arc, thread};
+use std::{collections::HashMap, path::Path, sync::Arc, thread};
 
 use vde_core::{Chord, Key, Modifiers, Picture, Size};
 use vde_programs::{Dress as IconDress, own_icons};
@@ -30,11 +32,16 @@ pub use self::{
     moving::Moved,
     panes::Paning,
     reaching::Reach,
+    watching::Watch,
 };
 use self::{keeping::Keeping, panes::Pulled};
 use crate::{
     asked::Start,
+    asking::{Lodging, Rooms},
     cells::Dress,
+    errand::{Awaited, Told},
+    keybinds,
+    outside::Outside,
     pane::{Manner, Pane, Wanted},
     paned,
     schemes::colours_for,
@@ -71,6 +78,7 @@ pub enum Message {
     About,
     Find(Find),
     Reach(Reach),
+    Asked(Told),
 }
 
 pub struct Terminals {
@@ -79,6 +87,10 @@ pub struct Terminals {
     pub panes: HashMap<PaneId, Pane>,
     pub finding: Finding,
     seeker: Option<Seeker>,
+    watch: Watch,
+    rooms: Option<Arc<Rooms>>,
+    room: Option<Lodging>,
+    asked_for: HashMap<PaneId, Awaited>,
     dress: Dress,
     manner: Manner,
     post: Option<Post<Message>>,
@@ -116,6 +128,10 @@ impl Terminals {
             tabs: Tabs::with(tab),
             finding: Finding::default(),
             seeker: None,
+            watch: Watch::default(),
+            rooms: None,
+            room: None,
+            asked_for: HashMap::new(),
             dress,
             manner: Manner::of(&settings.terminal),
             post: None,
@@ -125,6 +141,13 @@ impl Terminals {
             has_the_keys: false,
             icon: None,
             big_icon: None,
+        }
+    }
+
+    pub fn telling(self, outside: impl Outside + 'static) -> Self {
+        Self {
+            watch: Watch::told_to(outside),
+            ..self
         }
     }
 
@@ -162,7 +185,7 @@ impl Terminals {
                 .focused()
                 .and_then(Pane::shell)
                 .and_then(|shell| shell.folder()),
-            command: Vec::new(),
+            ..Start::default()
         }
     }
 
@@ -174,6 +197,8 @@ impl Terminals {
         if let Some(pane) = self.focused_mut() {
             pane.is_touched();
         }
+
+        self.looks_at_what_is_shown();
     }
 
     fn tells_the_focus(&mut self) {
@@ -264,6 +289,7 @@ impl Terminals {
             }
 
             News::Ended => self.closes_what_ended(pane, desk),
+            News::Answered(answered) => self.is_answered(pane, answered, desk),
             News::Said(event) => self.heard_from_a_program(pane, event, desk),
         }
     }
@@ -283,12 +309,15 @@ impl Terminals {
                 }
             }
 
-            Event::Rang
-            | Event::Notified(_)
-            | Event::NotificationClosed { .. }
-            | Event::Progressed(_)
-            | Event::StatusChanged(_)
-            | Event::CommandEnded { .. } => {}
+            Event::Rang => self.rings(pane),
+            Event::Notified(said) => self.is_notified(pane, said),
+            Event::NotificationClosed { id } => self.takes_a_notification_back(pane, &id),
+            Event::Progressed(progress) => self.is_as_far_as(pane, progress),
+            Event::StatusChanged(status) => self.has_a_status(pane, status.as_ref()),
+
+            Event::CommandEnded { line, took, code } => {
+                self.has_ended_a_command(pane, line, took, code);
+            }
         }
     }
 
@@ -395,12 +424,14 @@ impl Terminals {
         match message {
             Message::Grid(id, GridSaid::Fits(fit)) => {
                 let tell = self.tell_of(id);
+                let usual_shell = self.own.now().terminal.shell.as_deref().map(Path::new);
 
                 if let Some(pane) = self.panes.get_mut(&id) {
-                    pane.fits(fit, &self.dress, self.manner, tell);
+                    pane.fits(fit, (&self.dress, usual_shell), self.manner, tell);
                 }
 
                 self.searches_what_is_new(id);
+                self.tells_who_asked_for(id);
             }
 
             Message::Grid(pane, said) => {
@@ -481,6 +512,7 @@ impl Terminals {
             Message::About => desk.show_the_about(),
             Message::Find(find) => self.finds(find),
             Message::Reach(reach) => self.reaches(reach, desk),
+            Message::Asked(told) => self.is_asked(told, desk),
         }
     }
 
@@ -532,7 +564,7 @@ impl App for Terminals {
             return Vec::new();
         }
 
-        vec![view::more()]
+        vec![view::more(self.own.now().terminal.keys.clone())]
     }
 
     fn page(&self) -> String {
@@ -568,6 +600,7 @@ impl App for Terminals {
         let drawn = desk.post();
 
         self.post = Some(desk.post());
+        self.moves_in(desk);
         thread::spawn(move || {
             let settings = Settings::load().unwrap_or_default();
             let dress = IconDress {
@@ -657,6 +690,11 @@ impl App for Terminals {
 
     fn keys_came(&mut self, _: &mut Desk<Message>) {
         self.has_the_keys = true;
+
+        if let Some(room) = &self.room {
+            room.is_used();
+        }
+
         self.turned_to_another();
     }
 
@@ -702,7 +740,7 @@ impl App for Terminals {
             words::close_tab()
         };
 
-        vec![
+        let all = vec![
             new(Icon::Plus, words::new_tab(), Message::NewTab).on(both(letter('t'))),
             new(Icon::Window, words::new_window(), Message::NewWindow).on(both(letter('n'))),
             new(Icon::Close, closes, Message::CloseTheTab).on(both(letter('w'))),
@@ -752,7 +790,9 @@ impl App for Terminals {
         .chain(self.commands_to_find())
         .chain(self.commands_to_reach())
         .chain(paned::commands(self))
-        .collect()
+        .collect();
+
+        keybinds::as_chosen(all, &self.own.now().terminal.keys)
     }
 
     fn tabs(&self) -> Option<&Tabs> {

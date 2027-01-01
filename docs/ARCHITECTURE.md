@@ -2125,8 +2125,7 @@ up which are still there, their icons and their dates for the start screen and "
 - **A screen a program is in the middle of writing is not shown** until it says that it is done, or 150 ms are over. The reading thread keeps
   that time by how long it waits for more, so no timer runs.
 - **Nothing runs while nothing happens.** The cursor does not blink, also where a program asks for it.
-- **A `Pane` is one program in one grid** and knows nothing of tabs. `Terminals` holds panes by the `PaneId` that `Tab` of `vde-widgets` has. What a shell has to say goes through `News`, and what is not used yet, such as
-  notifications and progress, already arrives there.
+- **A `Pane` is one program in one grid** and knows nothing of tabs. `Terminals` holds panes by the `PaneId` that `Tab` of `vde-widgets` has. What a shell has to say goes through `News`.
 - **Several panes in a tab are nested `Element::Halves`** (`paned.rs`), shaped as the `Split` of the tab. Each grid is drawn and changed for itself, and
   one that is not shown is neither looked at nor set. Among several grids the one that `takes_the_keys` has them: the toolkit says `GridSaid::Entered` where a
   person turns to another, and the application decides. A pane that is pulled by its bar is told of by `Stroke`, and the grid below it by `GridSaid::Crossed`.
@@ -2136,10 +2135,19 @@ up which are still there, their icons and their dates for the start screen and "
   person logs out. Both are for the person alone. Commands are never kept, nor is a pane that was opened for one. A thread of its own writes 5 s after
   something was written and sleeps otherwise, and a window that is closed writes at once. Windows closed within 10 s of each other come back together.
   One that is started for a folder or a command leaves what is kept waiting for the next start that asks for nothing.
+- **What a program wants to be noticed is a mark of its pane, shown on the tab** (`app/watching.rs`): its bell, its progress and the end of a command of 10 s and more
+  that nobody saw. A pane that is hidden or not in use keeps its mark until it is used. Notifications and the progress on the taskbar go through `Outside`, which tests put themselves in the place of. One thread
+  for all windows talks to the service (`Notifier` of `vde-status`), a later notification of the same name takes the place of the first, and what is
+  answered goes to the `Shell`, which knows the window its tab is in by now.
 - **A tab that moves to another window takes its `Shell` along.** The shell is told whom to speak to from then on, and the new window makes a
   view of its own, so nothing is stopped or lost.
 - **Started from the desktop, all windows are one process**; from another terminal it is a process of its own, as the editor is. What is asked of
-  the one that runs (`asked.rs`) is the folder and the command, each byte written in hexadecimal, so that any name of a file arrives.
+  the one that runs (`asked.rs`) is the folder, the command and the surroundings of who asks, each byte written in hexadecimal, so that any name of a file arrives.
+- **The one that runs is asked from outside** over a second socket in the runtime folder (`asking.rs`), which only the same person can open and which
+  checks who it is. An `Errand` goes to all windows, and the one that has the tab answers. Who asked is an open socket that is kept with the
+  shell until its program is done (`waiting.rs`), so nothing waits on a thread. Programs in the terminal itself may not type into its tabs, and
+  nobody may where a password is asked for.
+- **Settings of vibeterm are read once** (`before.rs`), if nothing was set for the terminal yet. That it was done is kept in the state folder.
 - **The colours are the desktop's** unless a scheme is chosen (`schemes.rs`): ground, text and cursor of the theme, and sixteen colours to match.
 - **Several lines are not pasted unasked** where the program would run each as it comes, nor is a text with letters that cannot be seen.
 - **A search runs on a thread of its own** (`searching.rs`), which takes the lock for one piece of the lines at a time and gives up once something else is
