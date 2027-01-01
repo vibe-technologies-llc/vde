@@ -481,14 +481,17 @@ fn drawn_of<A: App>(renderer: &Renderer, settings: &Settings, app: A) -> Pixels 
 
 fn polkit(renderer: &Renderer, settings: &Settings, heard: Vec<Heard>) -> Pixels {
     let measure = Offscreen::<Asking>::measure_of(renderer, settings);
-    let app = Asking::new(Consent {
-        about: "Authentication is required to install software".to_owned(),
-        action: "org.example.install".to_owned(),
-        program: None,
-        people: Vec::new(),
-        heard: channel().1,
-        reply: Reply::to_nobody(),
-    });
+    let app = Asking::new(
+        Consent {
+            about: "Authentication is required to install software".to_owned(),
+            action: "org.example.install".to_owned(),
+            program: None,
+            people: Vec::new(),
+            heard: channel().1,
+            reply: Reply::to_nobody(),
+        },
+        false,
+    );
 
     let mut window = Offscreen::of(app, settings, measure);
 
@@ -616,6 +619,7 @@ fn every_leave_a_program_asks_for_is_drawn_to_look_at() {
                         ],
                         takes_several: false,
                         can_be_remembered: true,
+                        controls: 0,
                     },
                     |_| {},
                 ),

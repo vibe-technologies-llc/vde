@@ -437,17 +437,24 @@ impl SettingsApp {
             Page::Defaults => self.defaults.look(&desk.post()),
             Page::Language => self.regions.look(&desk.post()),
             Page::People => self.people.look(&desk.post()),
-            Page::Security => self.fingers.look(&desk.post()),
+            Page::Security => self.look_at_what_is_guarded(desk),
             Page::Appearance => self.look_at_what_is_shown(desk),
             Page::WindowRules => self.look_at_the_windows(desk),
             Page::Screens if self.is_kept => self.screens.look_at_the_lights(&desk.post()),
-            Page::Security if self.is_kept => self.permitting.look(&desk.post()),
             _ => {}
         }
 
         self.date_and_time
             .turn_to(page == Page::DateAndTime, &desk.post());
         self.connections.turn_to(connection_of(page), &desk.post());
+    }
+
+    fn look_at_what_is_guarded(&mut self, desk: &mut Desk<Message>) {
+        self.fingers.look(&desk.post());
+
+        if self.is_kept {
+            self.permitting.look(&desk.post());
+        }
     }
 
     fn show(&mut self, said: &str, desk: &mut Desk<Message>) {

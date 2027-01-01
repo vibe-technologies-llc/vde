@@ -6,9 +6,12 @@ impl Shell {
     }
 
     pub(super) fn is_a_question_asked(&self) -> bool {
-        self.parts
+        let hides_its_keys = self
+            .parts
             .iter()
-            .any(|part| part.is_shown && part.hides_its_keys)
+            .any(|part| part.is_shown && part.hides_its_keys);
+
+        hides_its_keys || self.is_asking()
     }
 
     pub(super) fn is_a_secret_typed(&self) -> bool {

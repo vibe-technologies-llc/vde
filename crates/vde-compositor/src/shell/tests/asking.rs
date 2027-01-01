@@ -30,7 +30,7 @@ impl Desk {
 }
 
 impl Program {
-    fn asks_on(&self, surface: &WlSurface) {
+    pub(super) fn asks_on(&self, surface: &WlSurface) {
         self.global::<VdeAskingV1>().ask(surface);
     }
 

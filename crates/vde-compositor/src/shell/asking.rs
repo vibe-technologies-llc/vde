@@ -45,6 +45,7 @@ impl Shell {
     pub(super) fn a_question_appears(&mut self, surface: SurfaceId) {
         if let Some(appeared) = self.asking.questions.get_mut(&surface) {
             *appeared = Some(self.now);
+            self.heed_the_gates_of_remotes();
         }
     }
 
@@ -60,6 +61,7 @@ impl Shell {
             .entry(surface)
             .or_insert(Some(self.now));
         self.is_stale = true;
+        self.heed_the_gates_of_remotes();
         self.focus();
     }
 }

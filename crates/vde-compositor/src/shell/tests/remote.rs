@@ -104,7 +104,13 @@ impl Helper {
     }
 }
 
-fn asks_a_question(desk: &mut Desk) -> Program {
+#[derive(Clone, Copy, Debug)]
+enum Marked {
+    HidesItsKeys,
+    Asks,
+}
+
+fn asks_a_question(desk: &mut Desk, marked: Marked) -> Program {
     let mut consent = desk.let_in(PART);
 
     consent.seat();
@@ -112,7 +118,11 @@ fn asks_a_question(desk: &mut Desk) -> Program {
     let part = consent.part(overlay);
     let surface: &VdeShellSurfaceV1 = &part.raw;
 
-    surface.hides_its_keys();
+    match marked {
+        Marked::HidesItsKeys => surface.hides_its_keys(),
+        Marked::Asks => consent.asks_on(&part.surface),
+    }
+
     desk.talk(&mut consent);
 
     let (serial, width, height) = *consent.heard.told_sizes.last().unwrap();
@@ -325,63 +335,67 @@ fn nothing_comes_from_afar_while_the_session_is_locked_and_all_it_held_is_let_go
 
 #[test]
 fn nothing_is_typed_or_clicked_into_a_question_of_the_desktop() {
-    let mut desk = Desk::new();
+    for marked in [Marked::HidesItsKeys, Marked::Asks] {
+        let mut desk = Desk::new();
 
-    let mut window = Seen::window(&mut desk);
-    let mut helper = Helper::allowed(&mut desk, BOTH);
+        let mut window = Seen::window(&mut desk);
+        let mut helper = Helper::allowed(&mut desk, BOTH);
 
-    let mut consent = asks_a_question(&mut desk);
+        let mut consent = asks_a_question(&mut desk, marked);
 
-    window.forget(&mut desk);
-    consent.heard.typed.clear();
-    consent.heard.pointed.clear();
+        window.forget(&mut desk);
+        consent.heard.typed.clear();
+        consent.heard.pointed.clear();
 
-    helper.holds_the_button_and_a_key(&mut desk);
-    helper.taps_a_key_and_clicks(&mut desk);
-    helper.does(&mut desk, |remote| {
-        remote.symbol(LARGE_A, 1);
-        remote.notches(0, 120);
-        remote.point(500.0, 400.0);
-    });
-    desk.talk(&mut consent);
+        helper.holds_the_button_and_a_key(&mut desk);
+        helper.taps_a_key_and_clicks(&mut desk);
+        helper.does(&mut desk, |remote| {
+            remote.symbol(LARGE_A, 1);
+            remote.notches(0, 120);
+            remote.point(500.0, 400.0);
+        });
+        desk.talk(&mut consent);
 
-    assert!(
-        consent
-            .heard
-            .typed
-            .iter()
-            .all(|typed| !matches!(typed, Typed::Key { .. }))
-    );
-    assert!(
-        consent
-            .heard
-            .pointed
-            .iter()
-            .all(|pointed| !matches!(pointed, Pointed::Button { .. }))
-    );
-    assert_eq!(window.keys(&mut desk), []);
+        assert!(
+            consent
+                .heard
+                .typed
+                .iter()
+                .all(|typed| !matches!(typed, Typed::Key { .. }))
+        );
+        assert!(
+            consent
+                .heard
+                .pointed
+                .iter()
+                .all(|pointed| !matches!(pointed, Pointed::Button { .. }))
+        );
+        assert_eq!(window.keys(&mut desk), []);
+    }
 }
 
 #[test]
 fn keys_held_from_afar_are_let_go_of_as_a_question_appears() {
-    let mut desk = Desk::new();
+    for marked in [Marked::HidesItsKeys, Marked::Asks] {
+        let mut desk = Desk::new();
 
-    let mut window = Seen::window(&mut desk);
-    let mut helper = Helper::allowed(&mut desk, BOTH);
+        let mut window = Seen::window(&mut desk);
+        let mut helper = Helper::allowed(&mut desk, BOTH);
 
-    helper.holds_the_button_and_a_key(&mut desk);
-    window.forget(&mut desk);
+        helper.holds_the_button_and_a_key(&mut desk);
+        window.forget(&mut desk);
 
-    let consent = asks_a_question(&mut desk);
+        let consent = asks_a_question(&mut desk, marked);
 
-    assert_eq!(window.keys(&mut desk), [(A, false)]);
-    assert!(
-        consent
-            .heard
-            .typed
-            .iter()
-            .all(|typed| !matches!(typed, Typed::Key { .. }))
-    );
+        assert_eq!(window.keys(&mut desk), [(A, false)]);
+        assert!(
+            consent
+                .heard
+                .typed
+                .iter()
+                .all(|typed| !matches!(typed, Typed::Key { .. }))
+        );
+    }
 }
 
 #[test]
