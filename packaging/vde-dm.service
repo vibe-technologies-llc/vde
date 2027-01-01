@@ -4,11 +4,13 @@ Wants=systemd-logind.service
 After=systemd-logind.service systemd-user-sessions.service plymouth-quit.service
 StartLimitIntervalSec=60
 StartLimitBurst=3
+OnFailure=vde-dm-failed.service
 
 [Service]
 ExecStart=/usr/lib/vde/vde-dm
 ExecStopPost=-/bin/sh -c 'case "$SERVICE_RESULT" in success) systemctl stop vde-greeter.service "vde-login*.service" ;; esac'
 Restart=on-abnormal
+RestartMode=direct
 RestartSec=1
 RuntimeDirectory=vde-dm
 StateDirectory=vde-dm

@@ -302,6 +302,10 @@ ask polkit, and `vde-consent` is where polkit asks the person: it shows what is 
 password to polkit's own helper. It is a process of its own that opens nothing until it is asked. A question that does not come from polkit
 itself is turned away unseen.
 
+**The login screen asks the settings of the machine for no path.** `/etc/environment` may say `PATH=$PATH:…`, which nothing expands, so both the login screen and
+a session are begun with the folders of the system in `PATH`, and the login screen with no others. Where `vde-dm` gives up all the same, `vde-dm-failed.service`
+brings the text console to the front, and a restart of `vde-dm` by itself (`RestartMode=direct`) does not.
+
 **A prompt leaves the rest of the desktop usable** (`vde_asking_v1.wait`, `App::waits_for_an_answer`, `shell/asking.rs`). It has the keys as it appears and
 keeps them from windows that open by themselves, so that no password is typed into one. A press on a window, the taskbar, Alt+Tab or the overview turns the
 keys to that window while the prompt stays above it; a press on the prompt takes them back, and it has them while no window is there to take them. What closes
