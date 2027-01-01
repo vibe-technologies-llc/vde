@@ -139,7 +139,7 @@ impl Start {
 
         Leaf {
             view: Element::parted(Parted {
-                head: self.head(),
+                head: self.head(going_on),
                 body,
                 beside: self.question(going_on).unwrap_or(beside),
                 foot: self.foot(),
@@ -231,7 +231,21 @@ impl Start {
         found.into_iter().map(|(_, _, place)| place).collect()
     }
 
-    fn head(&self) -> Element<Message> {
+    pub fn backs_out(&self) -> Option<Message> {
+        self.ending.map(|_| Message::Start(Asked::End(None)))
+    }
+
+    fn entered(&self, going_on: &[Ongoing]) -> Message {
+        self.ending
+            .filter(|ending| {
+                ending
+                    .question_while(going_on, self.search.are_others_in())
+                    .can_be_done
+            })
+            .map_or(Message::Start(Asked::First), Message::End)
+    }
+
+    fn head(&self, going_on: &[Ongoing]) -> Element<Message> {
         const AROUND: Room = Room {
             before: 12.0,
             after: 12.0,
@@ -250,7 +264,7 @@ impl Start {
                 is_wide: true,
                 selects: None,
                 typed: Rc::new(|typed| Message::Start(Asked::Typed(typed))),
-                entered: Some(Message::Start(Asked::First)),
+                entered: Some(self.entered(going_on)),
             }),
         )
     }
@@ -1044,6 +1058,22 @@ mod tests {
         assert!(matches!(
             &menu[1][0].means,
             Message::Begin(program) if program.command == "browser --new-window"
+        ));
+    }
+
+    #[test]
+    fn enter_says_yes_to_a_question_and_escape_only_puts_it_away() {
+        let mut start = Start::default();
+
+        assert!(matches!(start.entered(&[]), Message::Start(Asked::First)));
+        assert!(start.backs_out().is_none());
+
+        start.take(Asked::End(Some(Ending::LogOut)));
+
+        assert!(matches!(start.entered(&[]), Message::End(Ending::LogOut)));
+        assert!(matches!(
+            start.backs_out(),
+            Some(Message::Start(Asked::End(None)))
         ));
     }
 

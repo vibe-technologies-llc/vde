@@ -401,7 +401,7 @@ impl<A: App> Face<A> {
         }
 
         if event.key == Key::Enter {
-            if let Some(entered) = entered {
+            if let Some(entered) = entered.filter(|_| event.stroke == Stroke::Press) {
                 self.say(entered, now);
             }
 

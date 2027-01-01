@@ -531,6 +531,10 @@ impl App for Panel {
     }
 
     fn backs_out(&self, leaf: &str) -> Option<Message> {
+        if leaf == start::NAME {
+            return self.start.backs_out();
+        }
+
         (leaf == quick::NAME && self.air.asks_something())
             .then_some(Message::Network(network::Asked::NotNow))
     }
