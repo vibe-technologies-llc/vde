@@ -41,13 +41,12 @@ impl Watching for Going {
 
 pub fn unpacked(
     archive: &Path,
-    into: &Path,
+    (into, folder): (&Path, &Path),
     password: Option<&Secret>,
     owner: Option<Owner>,
     going: &Going,
 ) -> Result<Made> {
     let name = archive.file_name().unwrap_or_default();
-    let folder = &whole(into)?;
     let part = part_in(folder);
     let reading = Reading {
         owner,
@@ -79,7 +78,7 @@ pub fn unpacked(
 
 pub fn packed(
     paths: &[PathBuf],
-    into: &Path,
+    (into, folder): (&Path, &Path),
     name: &OsStr,
     format: Format,
     owner: Option<Owner>,
@@ -87,7 +86,6 @@ pub fn packed(
 ) -> Result<Made> {
     checked_name(name)?;
 
-    let folder = &whole(into)?;
     let part = part_in(folder);
     let left_out = vde_packing::pack(paths, &part, format, owner, going)
         .map_err(|error| Error::packing(error, into))?;
@@ -144,10 +142,6 @@ pub fn told(error: &vde_packing::Error) -> String {
         | Packing::ReaderGarbled { path } => words::archive_reading_ended(path.display()),
         Packing::ReaderSilent { path } => words::archive_reading_silent(path.display()),
     }
-}
-
-fn whole(folder: &Path) -> Result<PathBuf> {
-    fs::canonicalize(folder).map_err(|source| Error::written(folder, source))
 }
 
 fn put_where_free(from: &Path, folder: &Path, name: &OsStr) -> Result<OsString> {

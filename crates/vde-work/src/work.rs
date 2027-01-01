@@ -3,7 +3,7 @@ use std::{
     ffi::{OsStr, OsString},
     fs::{self, File},
     io,
-    os::unix::fs::{MetadataExt, PermissionsExt, symlink},
+    os::unix::fs::{MetadataExt, PermissionsExt},
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
     thread,
@@ -19,10 +19,14 @@ use crate::{
     bin::{self, Bin, Binned},
     copiers::{Copiers, Job},
     copying::{
-        Clash, Going, Keeps, another_name, brought, checked_name, gone, is_there, moved, weight_of,
+        Clash, Going, Keeps, another_name, brought, checked_name, gone, is_there, moved_over,
+        moved_past_no_links, weight_of,
     },
     error::{Error, Result},
-    held::{Held, Owner, without_links_above},
+    held::{
+        Held, Owner, made_file, made_folder, made_link, removed_folder,
+        settled_past_the_links_of_others, trusted_by_the_machine, without_links_above,
+    },
     mounts::{self, Mounts},
     packed::{self, Made},
     said,
@@ -132,6 +136,7 @@ pub struct Outcome {
 
 struct Worker<'a> {
     is_the_machine: bool,
+    trusts: Option<Vec<u32>>,
     bin: &'a Bin,
     going: &'a Going,
     outcome: Outcome,
@@ -193,8 +198,15 @@ impl Work {
     }
 
     pub fn done_by(self, bin: &Bin, going: &Going) -> Outcome {
+        let trusts = trusted_by_the_machine().map(|trusted| trusted.to_vec());
+
+        self.done_trusting(bin, going, trusts)
+    }
+
+    fn done_trusting(self, bin: &Bin, going: &Going, trusts: Option<Vec<u32>>) -> Outcome {
         let mut worker = Worker {
             is_the_machine: geteuid().is_root(),
+            trusts,
             bin,
             going,
             outcome: Outcome::default(),
@@ -247,13 +259,13 @@ impl Work {
             Self::RenameAll(names) => worker.rename_all(names),
 
             Self::MakeAFolder(path) => {
-                let made = worker.make(&path, |path| fs::create_dir(path));
+                let made = worker.make(&path, made_folder);
 
                 worker.note(made);
             }
 
             Self::MakeAFile(path) => {
-                let made = worker.make(&path, |path| File::create_new(path).map(|_| ()));
+                let made = worker.make(&path, made_file);
 
                 worker.note(made);
             }
@@ -312,13 +324,39 @@ impl Worker<'_> {
 
     fn put_back(&mut self, path: &Path) -> Result<()> {
         let about = self.bin.about(path)?;
-        let to = self.bin.put_back(&Binned {
+        let to = self.put_where_it_was(&Binned {
             file: path.to_path_buf(),
             was_at: about.was_at,
         })?;
 
         self.outcome.done.push(Done::Made(to));
         Ok(())
+    }
+
+    fn put_where_it_was(&self, binned: &Binned) -> Result<PathBuf> {
+        let Some(trusted) = &self.trusts else {
+            return self.bin.put_back(binned);
+        };
+
+        self.bin.put_back_into(binned, |folder| {
+            settled_past_the_links_of_others(folder, trusted, true)
+                .map_err(|source| Error::settling(folder, source))
+        })
+    }
+
+    fn settled_folder(&self, folder: &Path) -> Result<PathBuf> {
+        match &self.trusts {
+            Some(trusted) => settled_past_the_links_of_others(folder, trusted, false),
+            None => fs::canonicalize(folder),
+        }
+        .map_err(|source| Error::settling(folder, source))
+    }
+
+    fn settled(&self, path: &Path) -> Result<PathBuf> {
+        match (path.parent(), path.file_name()) {
+            (Some(folder), Some(name)) => Ok(self.settled_folder(folder)?.join(name)),
+            _ => Ok(path.to_path_buf()),
+        }
     }
 
     fn delete(&mut self, path: &Path) -> Result<()> {
@@ -431,7 +469,11 @@ impl Worker<'_> {
     fn take_back(&mut self, since: usize) -> Result<()> {
         while self.outcome.done.len() > since {
             if let Some(Done::Moved { from, to }) = self.outcome.done.last() {
-                moved(to, from).map_err(|source| Error::written(from, source))?;
+                let there = self.settled(from)?;
+
+                without_links_above(to)
+                    .and_then(|to| moved_past_no_links(&to, &there))
+                    .map_err(|source| Error::written(from, source))?;
             }
 
             self.outcome.done.pop();
@@ -441,7 +483,11 @@ impl Worker<'_> {
     }
 
     fn rename_there(&mut self, from: &Path, to: &Path) -> Result<()> {
-        moved(from, to).map_err(|source| Error::written(to, source))?;
+        let there = self.settled(to)?;
+
+        without_links_above(from)
+            .and_then(|from| moved_past_no_links(&from, &there))
+            .map_err(|source| Error::written(to, source))?;
         self.outcome.done.push(Done::Moved {
             from: from.to_path_buf(),
             to: to.to_path_buf(),
@@ -460,21 +506,31 @@ impl Worker<'_> {
             wanted.to_path_buf()
         };
 
-        made(&path).map_err(|source| Error::written(&path, source))?;
-        self.give_to_the_folder(&path);
+        let there = self.settled(&path)?;
+
+        made(&there).map_err(|source| Error::written(&path, source))?;
+        self.give_to_the_folder(&there);
         self.outcome.shows.push(path.clone());
         self.outcome.done.push(Done::Made(path));
         Ok(())
     }
 
     fn unpack(&mut self, archive: &Path, into: &Path, password: Option<&Secret>) {
-        let unpacked = packed::unpacked(archive, into, password, self.owner_for(into), self.going);
+        let unpacked = self.settled_folder(into).and_then(|folder| {
+            let owner = self.owner_for(&folder);
+
+            packed::unpacked(archive, (into, &folder), password, owner, self.going)
+        });
 
         self.keep_what_was_made(unpacked);
     }
 
     fn pack(&mut self, paths: &[PathBuf], into: &Path, name: &OsStr, format: Format) {
-        let packed = packed::packed(paths, into, name, format, self.owner_for(into), self.going);
+        let packed = self.settled_folder(into).and_then(|folder| {
+            let owner = self.owner_for(&folder);
+
+            packed::packed(paths, (into, &folder), name, format, owner, self.going)
+        });
 
         self.keep_what_was_made(packed);
     }
@@ -646,7 +702,9 @@ impl Worker<'_> {
                 Clash::Skip => return Ok(()),
 
                 Clash::Replace => {
-                    if let Err(error) = self.throw_away(&to) {
+                    let there = self.settled(&to)?;
+
+                    if let Err(error) = self.throw_away(&there) {
                         return Err(match error {
                             Error::NotBinned { path: at, .. } => Error::NotReplaced {
                                 at,
@@ -662,7 +720,7 @@ impl Worker<'_> {
                     overwrites = !is_a_folder(&to) && !is_a_folder(path);
 
                     if !overwrites {
-                        gone(&to).map_err(|source| Error::written(&to, source))?;
+                        gone(&self.settled(&to)?).map_err(|source| Error::written(&to, source))?;
                     }
                 }
             }
@@ -670,10 +728,12 @@ impl Worker<'_> {
 
         self.going.at(name);
 
+        let there = self.settled(&to)?;
+
         match way {
             Way::Copy => {
                 let keeps = Keeps {
-                    owner: self.owner_in(into),
+                    owner: self.owner_in(there.parent().unwrap_or(into)),
                     everything: false,
                 };
 
@@ -711,8 +771,8 @@ impl Worker<'_> {
             Way::Move => self.move_there(path, &to, overwrites)?,
 
             Way::Link => {
-                symlink(path, &to).map_err(|source| Error::written(&to, source))?;
-                self.give_to_the_folder(&to);
+                made_link(path, &there).map_err(|source| Error::written(&to, source))?;
+                self.give_to_the_folder(&there);
                 self.outcome.done.push(Done::Made(to.clone()));
             }
         }
@@ -741,11 +801,15 @@ impl Worker<'_> {
     }
 
     fn move_there(&mut self, from: &Path, to: &Path, overwrites: bool) -> Result<()> {
-        let done = if overwrites {
-            fs::rename(from, to)
-        } else {
-            moved(from, to)
-        };
+        let there = self.settled(to)?;
+
+        let done = without_links_above(from).and_then(|from| {
+            if overwrites {
+                moved_over(&from, &there)
+            } else {
+                moved_past_no_links(&from, &there)
+            }
+        });
 
         match done {
             Ok(()) => {}
@@ -933,13 +997,17 @@ impl Worker<'_> {
                     owner,
                     group,
                 } => self.allow_as(&path, mode, (owner, group)),
-                Done::Emptied { path, mode } => fs::create_dir(&path)
-                    .and_then(|()| fs::set_permissions(&path, fs::Permissions::from_mode(mode)))
-                    .map_err(|source| Error::written(&path, source))
-                    .map(|()| self.outcome.done.push(Done::MadeAgain { path, mode })),
-                Done::MadeAgain { path, mode } => fs::remove_dir(&path)
-                    .map_err(|source| Error::written(&path, source))
-                    .map(|()| self.outcome.done.push(Done::Emptied { path, mode })),
+                Done::Emptied { path, mode } => self.settled(&path).and_then(|there| {
+                    made_folder(&there)
+                        .and_then(|()| Held::new(&there)?.allow(mode))
+                        .map_err(|source| Error::written(&path, source))
+                        .map(|()| self.outcome.done.push(Done::MadeAgain { path, mode }))
+                }),
+                Done::MadeAgain { path, mode } => self.settled(&path).and_then(|there| {
+                    removed_folder(&there)
+                        .map_err(|source| Error::written(&path, source))
+                        .map(|()| self.outcome.done.push(Done::Emptied { path, mode }))
+                }),
                 Done::Moved { from, to } => self.move_there(&to, &from, false).map(|()| {
                     self.outcome.shows.push(from);
                 }),
@@ -1514,5 +1582,86 @@ mod tests {
                 .count(),
             0
         );
+    }
+
+    #[test]
+    fn what_the_machine_puts_somewhere_goes_through_no_link_of_another_person() {
+        let scratch = Scratch::new("theirs");
+        let kept = fs::canonicalize(scratch.at(".")).unwrap();
+        let bin = Bin::at(scratch.at("Trash"));
+
+        fs::create_dir_all(kept.join("elsewhere")).unwrap();
+        fs::create_dir_all(kept.join("theirs")).unwrap();
+        fs::write(kept.join("elsewhere/old"), "old").unwrap();
+        fs::write(kept.join("a"), "a").unwrap();
+        symlink(kept.join("elsewhere"), kept.join("theirs/way")).unwrap();
+
+        let way = kept.join("theirs/way");
+        let puts = |way_taken: Way| Work::Bring {
+            paths: vec![kept.join("a")],
+            into: way.clone(),
+            way: way_taken,
+            clash: Clash::ReplaceForGood,
+        };
+
+        let works = || {
+            [
+                puts(Way::Copy),
+                puts(Way::Link),
+                puts(Way::Move),
+                Work::MakeAFolder(way.join("folder")),
+                Work::MakeAFile(way.join("file")),
+                Work::Rename {
+                    path: way.join("old"),
+                    name: "new".into(),
+                },
+                Work::Pack {
+                    paths: vec![kept.join("Trash")],
+                    into: way.clone(),
+                    name: "packed.zip".into(),
+                    format: vde_packing::Format::Zip,
+                },
+                Work::Unpack {
+                    archive: kept.join("a"),
+                    into: way.clone(),
+                    password: None,
+                },
+            ]
+        };
+        let listed = || {
+            let mut names: Vec<_> = fs::read_dir(kept.join("elsewhere"))
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name())
+                .collect();
+
+            names.sort();
+            names
+        };
+
+        fs::create_dir_all(kept.join("Trash")).unwrap();
+
+        for work in works() {
+            let told = format!("{work:?}");
+            let outcome = work.done_trusting(&bin, &Going::new(|_| {}), Some(Vec::new()));
+
+            assert!(outcome.done.is_empty(), "{told}");
+            assert!(
+                outcome.failed[0].told.contains(&way.display().to_string()),
+                "{told}: {}",
+                outcome.failed[0].told
+            );
+            assert_eq!(listed(), ["old"], "{told}");
+            assert!(kept.join("a").is_file(), "{told}");
+        }
+
+        let own = Some(vec![rustix::process::getuid().as_raw()]);
+
+        for work in works().into_iter().skip(3).take(2) {
+            let outcome = work.done_trusting(&bin, &Going::new(|_| {}), own.clone());
+
+            assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
+        }
+
+        assert_eq!(listed(), ["file", "folder", "old"]);
     }
 }

@@ -259,6 +259,19 @@ impl Bin {
     }
 
     pub fn put_back(&self, binned: &Binned) -> Result<PathBuf> {
+        self.put_back_into(binned, |folder| {
+            let refused = |source| Error::written(&binned.was_at, source);
+
+            fs::create_dir_all(folder).map_err(refused)?;
+            fs::canonicalize(folder).map_err(refused)
+        })
+    }
+
+    pub(crate) fn put_back_into(
+        &self,
+        binned: &Binned,
+        settles: impl FnOnce(&Path) -> Result<PathBuf>,
+    ) -> Result<PathBuf> {
         let refused = |source| Error::written(&binned.was_at, source);
         let (files_fd, info_fd) = self.existing_root_for(&binned.file)?;
         let binned_name = binned
@@ -281,9 +294,7 @@ impl Bin {
             return Err(refused(io::ErrorKind::PermissionDenied.into()));
         }
 
-        fs::create_dir_all(folder).map_err(refused)?;
-
-        let dest_folder = fs::canonicalize(folder).map_err(refused)?;
+        let dest_folder = settles(folder)?;
         let dest_fd = opened(&dest_folder, OFlags::RDONLY | OFlags::DIRECTORY).map_err(refused)?;
         let is_a_folder = statat(&files_fd, binned_name, AtFlags::SYMLINK_NOFOLLOW)
             .is_ok_and(|about| FileType::from_raw_mode(about.st_mode) == FileType::Directory);

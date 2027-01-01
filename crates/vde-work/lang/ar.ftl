@@ -14,6 +14,7 @@ not-a-share = { $path } ليس مجلدًا مشتركًا مفتوحًا هنا
 nobody-asks = لا أحد يطلب هذا
 not-known-person = لا أحد في /etc/passwd يحمل الرقم { $person }
 unsafe-bin = لا يمكن استعمال سلة المهملات في { $path } بأمان
+link-of-another = { $path } رابط يملكه شخص آخر، لذلك لم يوضع هناك شيء
 not-allowed = لم يُسمح بذلك
 helper-not-started = تعذر تشغيل البرنامج المساعد
 helper-not-understood = قال البرنامج المساعد ما لا يُفهم

@@ -373,7 +373,7 @@ pub fn pack_with(sources: &[PathBuf], to: &Path, packing: &Packing) -> Result<Ve
     }
 
     let written = |source| Error::written(to, source);
-    let made = File::create_new(to).map_err(written)?;
+    let made = begun(to, packing.owner).map_err(written)?;
 
     let given = match packing.owner.map(Owner::ids) {
         Some((person, group)) => {
@@ -395,6 +395,24 @@ pub fn pack_with(sources: &[PathBuf], to: &Path, packing: &Packing) -> Result<Ve
             error
         }
     })
+}
+
+fn begun(to: &Path, owner: Option<Owner>) -> io::Result<File> {
+    const PLAIN: Mode = Mode::from_raw_mode(0o666);
+
+    if owner.is_none() {
+        return File::create_new(to);
+    }
+
+    let made = openat2(
+        CWD,
+        to,
+        OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::CLOEXEC,
+        PLAIN,
+        ResolveFlags::NO_SYMLINKS,
+    )?;
+
+    Ok(File::from(made))
 }
 
 fn packed_into(

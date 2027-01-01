@@ -5,7 +5,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::{packed, words};
+use crate::{held::AnothersLink, packed, words};
 
 pub type Result<T> = std::result::Result<T, Error>;
 
@@ -17,6 +17,8 @@ pub enum Error {
         #[source]
         source: io::Error,
     },
+    #[error("{}", words::link_of_another(link.display()))]
+    AnothersLink { link: PathBuf },
     #[error("{}", words::could_not_write(path.display()))]
     Written {
         path: PathBuf,
@@ -103,6 +105,16 @@ impl Error {
         Self::Written {
             path: path.to_path_buf(),
             source,
+        }
+    }
+
+    pub(crate) fn settling(folder: &Path, source: io::Error) -> Self {
+        match source
+            .get_ref()
+            .and_then(|source| source.downcast_ref::<AnothersLink>())
+        {
+            Some(AnothersLink(link)) => Self::AnothersLink { link: link.clone() },
+            None => Self::written(folder, source),
         }
     }
 

@@ -14,6 +14,7 @@ not-a-share = { $path } is no share opened here
 nobody-asks = nobody asks for this
 not-known-person = nobody in /etc/passwd has the number { $person }
 unsafe-bin = the bin at { $path } cannot be used safely
+link-of-another = { $path } is a link of another person, so nothing was put there
 not-allowed = it was not allowed
 helper-not-started = the helper could not be started
 helper-not-understood = the helper said something nobody understands

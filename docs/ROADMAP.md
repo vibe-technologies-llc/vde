@@ -288,7 +288,8 @@ the settings say so. For one in a sandbox it is a wall.
   widening the columns of a table and dragging files.
 - [S] Screen readers: settings shown from a `Book` tell only what is chosen in them, not the page.
 - [S] `vde-files`: what is written in PDF documents found by the search, which reads plain text, office documents and e-books.
-- [S] `vde-work`: what an administrator puts into a folder of another person refuses that person's links on the way there.
+- [S] `vde-work`: what an administrator deletes, throws away or gives other rights or another owner is reached through no link of another person
+  either, as what is put somewhere is.
 - [S] `vde-packing`: the files of a plain tar are copied by the program out of the archive, at the place its reader names, rather than through the
   reader, which takes half as long again on one core.
 - [S] `vde-packing`: RAR read once a sound pure Rust reader with a free licence exists.

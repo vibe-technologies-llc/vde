@@ -254,7 +254,9 @@ Files of the machine itself are read and changed by `vde-helper`, which `pkexec`
 ends with the window that asked. It does what `vde-work` does for the window otherwise, and nothing else. It is started by
 root without the settings of anybody, so the one who asks names their language as it starts, and what it says of a failure is in that one. A path is
 settled once and then opened without following a link anywhere on it, so that nobody whose folder is worked in leads the
-machine to a file of its own. What the administrator throws away goes to the bin of the person who asked (`PKEXEC_UID`),
+machine to a file of its own. Where something is put into a folder, the walk there follows a link only where root or the one
+who asked made it (`held.rs`), so that no link of another person leads what is copied, moved, made or unpacked elsewhere, and
+the folder is then reached without following any. What the administrator throws away goes to the bin of the person who asked (`PKEXEC_UID`),
 below the home named in `/etc/passwd` (or that drive's own bin), never to root's: its folders and notes are opened
 without following links and given to that person, while the thrown-away file keeps its own owner and permissions.
 

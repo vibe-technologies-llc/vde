@@ -14,6 +14,7 @@ not-a-share = { $path } ist keine hier geöffnete Freigabe
 nobody-asks = niemand fragt danach
 not-known-person = niemand in /etc/passwd hat die Nummer { $person }
 unsafe-bin = der Papierkorb unter { $path } kann nicht sicher benutzt werden
+link-of-another = { $path } ist eine Verknüpfung einer anderen Person, deshalb wurde dort nichts hineingelegt
 not-allowed = es wurde nicht erlaubt
 helper-not-started = der Helfer konnte nicht gestartet werden
 helper-not-understood = der Helfer hat etwas Unverständliches gesagt

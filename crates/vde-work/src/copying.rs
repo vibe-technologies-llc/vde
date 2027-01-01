@@ -6,7 +6,7 @@ use std::{
         fd::{AsFd, BorrowedFd},
         unix::{
             ffi::{OsStrExt, OsStringExt},
-            fs::{FileExt, PermissionsExt, symlink},
+            fs::{FileExt, PermissionsExt},
         },
     },
     path::{Path, PathBuf},
@@ -18,9 +18,8 @@ use std::{
 use parking_lot::Mutex;
 use rustix::{
     fs::{
-        CWD, OFlags, RenameFlags, SeekFrom, XattrFlags, copy_file_range, fgetxattr,
-        fgetxattr_query, flistxattr, flistxattr_query, fsetxattr, ioctl_ficlone, renameat,
-        renameat_with, seek,
+        OFlags, RenameFlags, SeekFrom, XattrFlags, copy_file_range, fgetxattr, fgetxattr_query,
+        flistxattr, flistxattr_query, fsetxattr, ioctl_ficlone, renameat, renameat_with, seek,
     },
     io::Errno,
 };
@@ -29,7 +28,10 @@ use serde::{Deserialize, Serialize};
 use crate::{
     copiers::{Copiers, Job},
     error::{Error, Result},
-    held::{Held, Owner, opened, without_links_above},
+    held::{
+        Held, Owner, held_folder, made_folder, made_link, opened, without_links_above,
+        without_others_links_above,
+    },
 };
 
 const PART: &str = ".vde-part-";
@@ -289,10 +291,6 @@ fn shortened(bytes: &[u8], limit: usize) -> &[u8] {
     &bytes[..kept]
 }
 
-pub fn moved(from: &Path, to: &Path) -> io::Result<()> {
-    moved_within((CWD, from), (CWD, to), to)
-}
-
 pub fn moved_past_no_links(from: &Path, to: &Path) -> io::Result<()> {
     let ((from_folder, from_name), (to_folder, to_name)) = (held_folder(from)?, held_folder(to)?);
 
@@ -303,22 +301,10 @@ pub fn moved_past_no_links(from: &Path, to: &Path) -> io::Result<()> {
     )
 }
 
-fn moved_over(from: &Path, to: &Path) -> io::Result<()> {
+pub(crate) fn moved_over(from: &Path, to: &Path) -> io::Result<()> {
     let ((from_folder, from), (to_folder, to)) = (held_folder(from)?, held_folder(to)?);
 
     Ok(renameat(from_folder, from, to_folder, to)?)
-}
-
-fn held_folder(path: &Path) -> io::Result<(File, &Path)> {
-    let (folder, name) = path
-        .parent()
-        .zip(path.file_name())
-        .ok_or(io::ErrorKind::InvalidInput)?;
-
-    Ok((
-        opened(folder, OFlags::PATH | OFlags::DIRECTORY)?,
-        Path::new(name),
-    ))
 }
 
 fn moved_within(
@@ -347,7 +333,7 @@ pub(crate) fn brought(
     failed: &mut Vec<Error>,
 ) -> Result<()> {
     let from = &without_links_above(from).map_err(|source| Error::read(from, source))?;
-    let to = &without_links_above(to).map_err(|source| Error::written(to, source))?;
+    let to = &without_others_links_above(to).map_err(|source| Error::settling(to, source))?;
     let part = part_in(to.parent().unwrap_or(Path::new("/")));
     let mut unfinished = Vec::new();
 
@@ -449,7 +435,7 @@ fn copied(
             .and_then(|held| held.entries())
             .map_err(|source| Error::read(from, source))?;
 
-        fs::create_dir(to).map_err(|source| Error::written(to, source))?;
+        made_folder(to).map_err(|source| Error::written(to, source))?;
         going.advance(1);
 
         for entry in entries {
@@ -489,7 +475,7 @@ fn copied(
     } else if kind.is_symlink() {
         let aim = fs::read_link(from).map_err(|source| Error::read(from, source))?;
 
-        symlink(aim, to).map_err(|source| Error::written(to, source))?;
+        made_link(&aim, to).map_err(|source| Error::written(to, source))?;
 
         let _ = keeps.owner.takes(to, &about);
 
