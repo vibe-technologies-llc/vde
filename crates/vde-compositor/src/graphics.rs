@@ -964,6 +964,8 @@ impl Graphics {
             shell.the_pointer_looks(monitor.name(), look);
         }
 
+        shell.draws_what_is_seen_at(Some(shown));
+
         let on_their_way = self
             .from_others
             .on_their_way(|surface| self.kept.contains_key(&surface));
@@ -1151,6 +1153,7 @@ impl Graphics {
         }
 
         self.monitors = kept;
+        shell.draws_what_is_seen_at(None);
 
         if must_give_way {
             self.leaves_room_for_another_screen();
@@ -1335,6 +1338,8 @@ impl Graphics {
         let is_above = monitor.is_whole_without_the_pointer(pointed);
         let drawn_in = pointed.filter(|_| !is_above);
 
+        shell.draws_what_is_seen_at(Some(monitor.rhythm.next_beat(now)));
+
         let laid = LaidOnce::default();
         let is_left_to_the_flip = drawn_in.is_none()
             && self.shown_as_it_is(monitor, shell, pointed).is_some()
@@ -1417,6 +1422,8 @@ impl Graphics {
                 }
             }
         }
+
+        shell.draws_what_is_seen_at(Some(monitor.rhythm.next_beat(now)));
 
         let drawn_in = pointed.filter(|_| !is_above);
         let laid = LaidOnce::default();

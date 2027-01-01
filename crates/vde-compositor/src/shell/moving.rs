@@ -121,7 +121,7 @@ pub struct Moving {
 }
 
 struct Stage<'a> {
-    now: Duration,
+    begins: Vec<(Rect, Duration)>,
     made_room: Vec<Rect>,
     turned: Vec<(Rect, bool)>,
     put_away: &'a HashSet<WindowId>,
@@ -702,6 +702,7 @@ impl Moving {
         let sizes = styles::sizes(wished);
 
         for actor in &cast.actors {
+            let now = stage.begins_on(actor.screen);
             let turned = stage
                 .turned_on(actor.screen)
                 .filter(|_| actor.kind.has_a_desk());
@@ -732,11 +733,11 @@ impl Moving {
                 if actor.kind.is_led_by_hand() && actor.kind.placement() == before.kind.placement()
                 {
                     self.courses
-                        .retain(|who, course| *who != actor.who || !course.is_over(stage.now));
+                        .retain(|who, course| *who != actor.who || !course.is_over(now));
                 } else if actor.kind.is_still() {
                     self.courses.remove(&actor.who);
                 } else if let Some(sizes) = sizes {
-                    let start = self.start_of(before, stage.now);
+                    let start = self.start_of(before, now);
 
                     let start = if actor.glides_from(before) {
                         start.sized_about_the_middle(actor.goes.size)
@@ -748,7 +749,7 @@ impl Moving {
                         let is_on_its_way = self
                             .courses
                             .get(&actor.who)
-                            .is_some_and(|course| !course.is_over(stage.now));
+                            .is_some_and(|course| !course.is_over(now));
 
                         if is_on_its_way || start.look().area.origin == actor.goes.origin {
                             continue;
@@ -761,14 +762,14 @@ impl Moving {
                         start
                     };
 
-                    if let Some(former) = self.as_it_was(before, actor, &sizes, (stage.now, pace)) {
+                    if let Some(former) = self.as_it_was(before, actor, &sizes, (now, pace)) {
                         self.gone.retain(|gone| !gone.is_the_former(actor.who));
                         self.gone.push(former);
                     }
 
                     self.courses.insert(
                         actor.who,
-                        Course::begun(start, actor.at_rest(), &sizes.moves, (stage.now, pace))
+                        Course::begun(start, actor.at_rest(), &sizes.moves, (now, pace))
                             .seen_within(actor.stays_on_its_screen(before)),
                     );
                 }
@@ -804,13 +805,13 @@ impl Moving {
             }
 
             if let Some(plan) = self.plan(wished, actor, cause, Passage::Comes) {
-                let plan = match self.leaf_before(wished, actor, cast, stage.now) {
+                let plan = match self.leaf_before(wished, actor, cast, now) {
                     Some(card) => actor.turns_into(card, plan),
                     None => plan,
                 };
                 let start = leaving.map_or_else(
                     || Start::from(plan.away),
-                    |gone| gone.course.turned(gone.to, stage.now),
+                    |gone| gone.course.turned(gone.to, now),
                 );
                 let rests = Look {
                     cut: plan.rests_cut,
@@ -819,8 +820,7 @@ impl Moving {
 
                 self.courses.insert(
                     actor.who,
-                    Course::begun(start, rests, &plan.moves, (stage.now, pace))
-                        .seen_within(plan.within),
+                    Course::begun(start, rests, &plan.moves, (now, pace)).seen_within(plan.within),
                 );
             }
         }
@@ -855,7 +855,9 @@ impl Moving {
                 continue;
             }
 
-            let actor = &self.as_it_is_seen(actor, stage.now);
+            let now = stage.begins_on(actor.screen);
+
+            let actor = &self.as_it_is_seen(actor, now);
 
             if let Some(plan) = self.plan(wished, actor, cause, Passage::Goes) {
                 let after = cast.actors.iter().find(|other| {
@@ -872,10 +874,10 @@ impl Moving {
                 gone.push(Gone {
                     placed: self.cast.placed[actor.pieces.clone()].to_vec(),
                     course: Course::begun(
-                        self.start_of(actor, stage.now).cut_at_least(plan.rests_cut),
+                        self.start_of(actor, now).cut_at_least(plan.rests_cut),
                         plan.away,
                         &plan.moves,
-                        (stage.now, pace),
+                        (now, pace),
                     )
                     .seen_within(plan.within),
                     to: plan.away,
@@ -1127,7 +1129,11 @@ impl Shell {
             .collect();
 
         let stage = Stage {
-            now: self.now,
+            begins: self
+                .screens
+                .iter()
+                .map(|screen| (screen.area, self.begins_on(screen)))
+                .collect(),
             made_room: screens
                 .iter()
                 .zip(&free)
@@ -1151,7 +1157,7 @@ impl Shell {
         if self.overview.is_some() || self.is_locked() || screens != moving.screens {
             moving.comes_to_rest();
         } else if moving.was_locked {
-            moving.gone = moving.leave_the_lock(&wished, self.now);
+            moving.gone = moving.leave_the_lock(&wished, self.begins_now());
         } else {
             moving.follow(&wished, &cast, &stage);
         }
@@ -1232,7 +1238,7 @@ impl Shell {
         let is_in_motion = self.moving.is_going_on(self.now) || indicated.is_some();
 
         if is_in_motion && !self.is_locked() {
-            self.moving.lay(self.now, &cast, indicated)
+            self.moving.lay(self.seen_at(), &cast, indicated)
         } else {
             cast.placed.into_iter().map(Laid::of).collect()
         }
@@ -1240,6 +1246,15 @@ impl Shell {
 }
 
 impl Stage<'_> {
+    fn begins_on(&self, screen: Rect) -> Duration {
+        self.begins
+            .iter()
+            .find(|(known, _)| *known == screen)
+            .or(self.begins.first())
+            .map(|(_, begins)| *begins)
+            .unwrap_or_default()
+    }
+
     fn turned_on(&self, screen: Rect) -> Option<bool> {
         self.turned
             .iter()

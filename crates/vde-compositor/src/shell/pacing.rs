@@ -28,6 +28,7 @@ use wayland_server::{Client, DataInit, Dispatch, DisplayHandle, Resource, backen
 use super::{
     Shell,
     beating::Giver,
+    screens::Screen,
     surface::{Change, Surface, SurfaceId},
 };
 
@@ -91,6 +92,25 @@ impl Shell {
         {
             known.beat = Some(beat);
         }
+    }
+
+    pub fn draws_what_is_seen_at(&mut self, seen: Option<Duration>) {
+        self.seen_at = seen;
+    }
+
+    pub(super) fn seen_at(&self) -> Duration {
+        self.seen_at.unwrap_or(self.now)
+    }
+
+    pub(super) fn begins_on(&self, screen: &Screen) -> Duration {
+        screen
+            .beat
+            .map_or(self.now, |beat| beat.shown.saturating_sub(beat.period))
+    }
+
+    pub(super) fn begins_now(&self) -> Duration {
+        self.screen_in_use()
+            .map_or(self.now, |screen| self.begins_on(screen))
     }
 
     pub fn haste_of(&self, id: SurfaceId) -> Haste {

@@ -40,7 +40,7 @@ impl Shell {
             .map(|window| window.id)
             .collect();
         let lasts = self.moving.lasts(LASTS);
-        let now = self.now;
+        let now = self.begins_now();
         let fades = &mut self.unused.fades;
 
         fades.retain(|window, fade| {
@@ -81,7 +81,7 @@ impl Shell {
             .unused
             .fades
             .get(&window.id)
-            .map_or(0.0, |fade| fade.at(self.now));
+            .map_or(0.0, |fade| fade.at(self.seen_at()));
         let Some(round) = self
             .round_of_a_window(window)
             .filter(|_| share > 0.0 && window.placement != Placement::Fullscreen)

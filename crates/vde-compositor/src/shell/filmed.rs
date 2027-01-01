@@ -37,7 +37,7 @@ impl Shell {
             .filter_map(|frame| {
                 let part = self.framed_on(screen, &frame.around)?;
 
-                Some((part, frame.fade.at(self.now)))
+                Some((part, frame.fade.at(self.seen_at())))
             })
             .collect()
     }

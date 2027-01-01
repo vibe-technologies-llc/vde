@@ -28,7 +28,7 @@ const LEAF: Size = Size {
     width: 300,
     height: 200,
 };
-const STYLES: [Movement; 5] = [
+pub(super) const STYLES: [Movement; 5] = [
     Movement::Flow,
     Movement::Hinge,
     Movement::Depth,
@@ -41,7 +41,7 @@ impl Desk {
         Self::moving_as(Movement::Flow)
     }
 
-    fn moving_as(style: Movement) -> Self {
+    pub(super) fn moving_as(style: Movement) -> Self {
         let mut desk = Self::new();
 
         desk.shell.moves_as(Motion {
@@ -57,7 +57,7 @@ impl Desk {
         self.shell.was_stale(now)
     }
 
-    fn opacities(&self) -> Vec<f32> {
+    pub(super) fn opacities(&self) -> Vec<f32> {
         self.shell
             .laid(Subject::AllAsItMoves)
             .into_iter()

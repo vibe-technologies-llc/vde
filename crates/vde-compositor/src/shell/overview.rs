@@ -188,15 +188,17 @@ impl Shell {
         self.dismiss_menus();
         self.let_go_of_the_pointer();
 
+        let now = self.begins_now();
+
         match &mut self.overview {
-            Some(overview) if overview.is_closing => overview.turns_back(self.now),
+            Some(overview) if overview.is_closing => overview.turns_back(now),
             Some(_) => return,
 
             None => {
                 let wished = self.moving.wished();
 
                 self.overview = Some(Overview::opened_at(
-                    self.now,
+                    now,
                     styles::spreads(&wished),
                     wished.pace(),
                 ));
@@ -212,7 +214,7 @@ impl Shell {
     }
 
     pub(super) fn leave_the_overview(&mut self) {
-        let now = self.now;
+        let now = self.begins_now();
 
         if let Some(overview) = self
             .overview
@@ -238,11 +240,12 @@ impl Shell {
         } else {
             return;
         };
+        let begins = self.begins_now();
         let Some(overview) = &mut self.overview else {
             return;
         };
 
-        overview.glides_to(&spots, self.now);
+        overview.glides_to(&spots, begins);
 
         let is_moving = overview.is_moving(self.now);
 
@@ -408,7 +411,7 @@ impl Shell {
                 Subject::Pointer => Vec::new(),
             };
         };
-        let share = overview.share(self.now);
+        let share = overview.share(self.seen_at());
         let seen = share.clamp(0.0, 1.0);
         let mut laid = Vec::new();
 
@@ -509,7 +512,7 @@ impl Shell {
         ) else {
             return;
         };
-        let goes = overview.seen_at(spot.window, spot.goes, self.now);
+        let goes = overview.seen_at(spot.window, spot.goes, self.seen_at());
         let seen = share.clamp(0.0, 1.0);
 
         let (area, opacity) = if spot.is_put_away {

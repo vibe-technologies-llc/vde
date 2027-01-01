@@ -51,7 +51,7 @@ impl Shell {
         self.dragging
             .fading
             .filter(|fading| fading.window == window)
-            .map_or(1.0, |fading| fading.fade.at(self.now))
+            .map_or(1.0, |fading| fading.fade.at(self.seen_at()))
     }
 
     pub(super) fn is_what_is_carried_fading(&self) -> bool {

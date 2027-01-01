@@ -29,6 +29,7 @@ pub struct Look {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Curve {
     Settles,
+    Leaves,
     IntoTheButton,
     OutOfTheButton,
     FadesLate,
@@ -509,6 +510,7 @@ impl Curve {
 
         match self {
             Self::Settles => 1.0 - (1.0 - gone).powi(3),
+            Self::Leaves => 1.0 - (1.0 - gone).powi(2),
             Self::OutOfTheButton => 1.0 - (1.0 - gone).powi(4),
 
             Self::IntoTheButton => {

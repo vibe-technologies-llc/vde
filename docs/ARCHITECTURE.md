@@ -2477,6 +2477,11 @@ keys from the keyboard.
   front of that line. The margin is 0.5 ms at first. A frame drawn in time and shown more than half a period late widens
   it by 0.5 ms, up to a quarter of the shortest period, and every ten seconds without one narrows it by 0.1 ms. A
   new mode starts over. A nested window has no blank.
+- **What moves is laid for the refresh it is shown at**, not for the moment it is drawn (`draws_what_is_seen_at`), as the time between
+  them changes with every frame. A movement begins one period before the next refresh (`begins_on`), so its first picture is one step
+  along its curve, whenever within the refresh it was asked for.
+- **One slow frame does not have the next ones expected late.** The slowest decides when a frame starts. When it is shown is told from it
+  only if it fits into a period, and from the median of the last three otherwise.
 - **Frames that take longer than a beat are drawn ahead, into a third image** (`Rhythm`, `Images`). With two images a frame of
   1.1 beats is shown every second beat, as the next one starts only at the flip. With three it starts as soon as the card is done
   with the last, while that one still waits for its flip, so frames come as fast as the card draws them.

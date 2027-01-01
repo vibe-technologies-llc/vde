@@ -253,7 +253,7 @@ impl Rhythm {
                     frame,
                     can_wait: false,
                 },
-            ) => frame.shown,
+            ) => self.clock.still_shown_at(frame.shown, now),
 
             (None, _) => self.clock.next(now).shown,
         }

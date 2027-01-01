@@ -273,15 +273,15 @@ fn question(Stand { goes, .. }: Stand, passage: Passage) -> Plan {
     const COMES: Duration = Duration::from_millis(170);
     const GOES: Duration = Duration::from_millis(120);
 
-    let (smaller, lasts, fades) = match passage {
-        Passage::Comes => (0.965, COMES, Curve::ShowsEarly),
-        Passage::Goes => (0.985, GOES, Curve::FadesLate),
+    let (smaller, lasts, moves, fades) = match passage {
+        Passage::Comes => (0.965, COMES, Curve::Settles, Curve::ShowsEarly),
+        Passage::Goes => (0.97, GOES, Curve::Leaves, Curve::Leaves),
     };
     let by = |curve| By::Curve { lasts, curve };
 
     Plan::of(
         Look::whole(scaled(goes, smaller, middle_of(goes))).unseen(),
-        Moves::by(by(Curve::Settles)).fading(by(fades)),
+        Moves::by(by(moves)).fading(by(fades)),
     )
 }
 

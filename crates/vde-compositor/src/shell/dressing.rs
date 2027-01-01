@@ -187,15 +187,16 @@ impl Shell {
     }
 
     fn paleness_of(&self, window: &Window) -> f32 {
-        self.dress
-            .paling
-            .get(&window.id)
-            .map_or_else(|| self.paleness_at_rest(window), |fade| fade.at(self.now))
+        self.dress.paling.get(&window.id).map_or_else(
+            || self.paleness_at_rest(window),
+            |fade| fade.at(self.seen_at()),
+        )
     }
 
     pub(super) fn let_the_others_pale(&mut self) {
         const LASTS: u32 = 120;
 
+        let now = self.begins_now();
         let paling = self
             .desktop
             .lowest_first()
@@ -206,16 +207,16 @@ impl Shell {
                     Some(known) if known.to.total_cmp(&to).is_eq() => *known,
 
                     Some(known) => Fade {
-                        from: known.at(self.now),
+                        from: known.at(now),
                         to,
-                        began: self.now,
+                        began: now,
                         lasts: self.moving.lasts(LASTS),
                     },
 
                     None => Fade {
                         from: to,
                         to,
-                        began: self.now,
+                        began: now,
                         lasts: Duration::ZERO,
                     },
                 };

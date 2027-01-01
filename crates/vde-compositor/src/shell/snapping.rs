@@ -147,7 +147,7 @@ impl Shell {
 
     pub(super) fn landing_as_it_is_seen(&self) -> Option<Laid> {
         let indicator = self.indicator?;
-        let look = indicator.course.look(indicator.to, self.now);
+        let look = indicator.course.look(indicator.to, self.seen_at());
 
         Some(Laid::Plate(Plate {
             area: look.area,
@@ -157,13 +157,14 @@ impl Shell {
     }
 
     fn indicate(&mut self, from: Look, to: Look, moves: &Moves) {
+        let now = self.begins_now();
         let start = self.indicator.map_or_else(
             || Start::from(from),
-            |indicator| indicator.course.turned(indicator.to, self.now),
+            |indicator| indicator.course.turned(indicator.to, now),
         );
 
         self.indicator = Some(Indicator {
-            course: Course::begun(start, to, moves, (self.now, self.moving.wished().pace())),
+            course: Course::begun(start, to, moves, (now, self.moving.wished().pace())),
             to,
         });
         self.is_stale = true;

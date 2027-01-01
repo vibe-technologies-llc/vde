@@ -33,8 +33,13 @@ impl Costs {
         self.0.push_back(cost);
     }
 
-    fn latest(&self) -> Duration {
-        self.0.back().copied().unwrap_or_default()
+    fn usual_by_now(&self) -> Duration {
+        const LATELY: usize = 3;
+
+        let mut lately: Vec<Duration> = self.0.iter().rev().take(LATELY).copied().collect();
+
+        lately.sort_unstable();
+        lately.get(lately.len() / 2).copied().unwrap_or_default()
     }
 
     fn slowest(&self) -> Duration {
@@ -142,13 +147,12 @@ impl Clock {
     }
 
     pub fn next(&self, now: Duration) -> Frame {
-        let costs = match self.expects {
-            Work::Drawing => &self.drawn,
-            Work::Passing => &self.passed,
-        };
-        let lead = self.lead_of(costs.slowest());
-        let ready = now + lead;
+        let costs = self.expected();
+        let period = self.refresh.shortest();
+        let slowest = self.lead_of(costs.slowest());
+        let usual = self.lead_of(costs.usual_by_now());
 
+        let ready = now + if slowest <= period { slowest } else { usual };
         let shown = match (self.refresh, self.last_shown) {
             (_, None) => ready,
             (Refresh::Fixed { period }, Some(last)) => next_beat(last, period, ready),
@@ -156,18 +160,37 @@ impl Clock {
         };
 
         Frame {
-            starts: shown - lead,
+            starts: shown
+                .saturating_sub(slowest.min(usual.max(period)))
+                .max(now),
             shown,
+        }
+    }
+
+    pub fn still_shown_at(&self, planned: Duration, now: Duration) -> Duration {
+        let ready = now + self.expected().usual_by_now() + self.blank;
+
+        match self.refresh {
+            Refresh::Fixed { period } => next_beat(planned.saturating_sub(period), period, ready),
+
+            Refresh::Variable { .. } => planned.max(ready),
         }
     }
 
     pub fn next_after(&self, shown: Duration, now: Duration) -> Frame {
         let period = self.refresh.shortest();
-        let ready = now + self.lead_of(self.drawn.latest());
+        let ready = now + self.lead_of(self.drawn.usual_by_now());
 
         Frame {
             starts: now,
             shown: next_beat(shown, period, ready),
+        }
+    }
+
+    const fn expected(&self) -> &Costs {
+        match self.expects {
+            Work::Drawing => &self.drawn,
+            Work::Passing => &self.passed,
         }
     }
 
@@ -229,6 +252,63 @@ mod tests {
                 starts: ms(1008) - MARGIN,
                 shown: ms(1010),
             }
+        );
+    }
+
+    #[test]
+    fn one_frame_that_took_long_does_not_have_the_next_ones_expected_late() {
+        for period in [Duration::from_micros(16_667), Duration::from_micros(6_061)] {
+            let mut clock = Clock::new(Refresh::Fixed { period }, Duration::ZERO);
+            let mut shown = ms(1000);
+
+            clock.was_shown(shown);
+            clock.was_drawn_in(ms(1));
+            clock.was_drawn_in(ms(95));
+
+            for _ in 0..40 {
+                clock.was_drawn_in(ms(1));
+
+                let frame = clock.next(shown + Duration::from_micros(200));
+
+                assert_eq!(frame.shown, shown + period);
+
+                shown = frame.shown;
+                clock.was_shown(shown);
+            }
+        }
+    }
+
+    #[test]
+    fn a_frame_is_never_begun_so_early_that_it_is_shown_before_it_is_expected() {
+        let mut clock = Clock::new(Refresh::Fixed { period: ms(10) }, Duration::ZERO);
+
+        clock.was_shown(ms(1000));
+        clock.was_drawn_in(ms(95));
+        clock.was_drawn_in(ms(1));
+        clock.was_drawn_in(ms(1));
+
+        let frame = clock.next(ms(1009));
+
+        assert_eq!(frame.shown, ms(1020));
+        assert_eq!(frame.starts, ms(1010));
+    }
+
+    #[test]
+    fn a_frame_begun_too_late_for_its_beat_is_expected_at_the_one_it_can_still_reach() {
+        let clock = clock(Refresh::Fixed { period: ms(10) });
+        let planned = clock.next(ms(1000));
+
+        assert_eq!(
+            clock.still_shown_at(planned.shown, planned.starts),
+            planned.shown
+        );
+        assert_eq!(
+            clock.still_shown_at(planned.shown, planned.shown + ms(1)),
+            planned.shown + ms(10)
+        );
+        assert_eq!(
+            clock.still_shown_at(planned.shown, planned.shown + ms(11)),
+            planned.shown + ms(20)
         );
     }
 

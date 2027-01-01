@@ -273,6 +273,8 @@ dragged it stays an arrow, with a plus where it would be copied, as a hand hides
   may come from somewhere (`Element::arriving`), a page never does.
 - **What is behind a question holds still.** When a dialog or a prompt of the system opens, the window behind it does not move, fade, grow, darken or lose its
   colours. Only the question comes forward, in 170 ms, and goes back in 120 ms, in every style.
+- **What leaves never stands still.** It shrinks and fades by one curve, from the first refresh after it was closed to the last, and is never shown
+  twice in the same place. A step too small to be seen with a fade that comes late looks like a stutter.
 - **A dialog grows to what it holds.** Where another part is opened or something arrives, its window goes from the old height to the new one in about 180 ms. Its
   top edge stays where it is and the bottom moves. What it holds is uncovered, never stretched. With less movement it is there at once.
 - What the compositor moves goes by one of four styles, which the person chooses in Settings → Animations. Each is one material and one idea:
