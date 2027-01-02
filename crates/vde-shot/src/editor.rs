@@ -1274,6 +1274,7 @@ impl App for Editor {
 pub fn run(path: PathBuf) -> Result<()> {
     let pictures = Settings::load().unwrap_or_default().pictures;
     let can_upload = upload::can_be_offered(&pictures);
+
     let pictures = pictures.with_uploads(can_upload);
 
     let editor = Editor::of(path, &pictures).kept_by(tools::remember);

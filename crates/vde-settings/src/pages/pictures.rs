@@ -63,6 +63,7 @@ fn of_screenshots(sheet: &mut Sheet, app: &SettingsApp) {
         afterwards: chosen,
         ..
     } = app.settings.pictures;
+
     let save_and_copy = if chosen == Afterwards::Upload && !uploads {
         chosen
     } else {
