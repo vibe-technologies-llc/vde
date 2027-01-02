@@ -5,12 +5,14 @@ use std::{
     time::{Duration, Instant},
 };
 
+use rustix::net::sockopt::set_ip_multicast_if;
 use smol::{Async, Timer};
 
 use super::{
     announcing::{GROUP, MDNS, service},
     hub::{Attention, Hub},
     line::{Gone, within},
+    wires::{Wire, here},
 };
 use crate::dns::{Data, LONGEST, Packet, Question, Wanted};
 
@@ -60,8 +62,25 @@ async fn searched(hub: &Hub, listens: Duration) -> Result<(), Gone> {
     };
     let until = Instant::now() + listens;
     let mut bytes = vec![0; LONGEST];
+    let asked = question.written();
+    let mut sent = false;
 
-    socket.send_to(&question.written(), (GROUP, MDNS)).await?;
+    for address in here()
+        .into_iter()
+        .filter(Wire::leads_outside)
+        .flat_map(|wire| wire.addresses)
+    {
+        if let IpAddr::V4(v4) = address
+            && set_ip_multicast_if(&socket, &v4).is_ok()
+            && socket.send_to(&asked, (GROUP, MDNS)).await.is_ok()
+        {
+            sent = true;
+        }
+    }
+
+    if !sent {
+        socket.send_to(&asked, (GROUP, MDNS)).await?;
+    }
 
     loop {
         let left = until.saturating_duration_since(Instant::now());

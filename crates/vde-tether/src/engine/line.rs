@@ -1,13 +1,13 @@
 use std::{
     io,
-    net::{IpAddr, Shutdown, SocketAddr, TcpStream},
+    net::{Shutdown, SocketAddr, TcpStream},
     time::Duration,
 };
 
 use parking_lot::Mutex;
 use rustix::net::sockopt::{
-    set_ip_tos, set_ipv6_tclass, set_socket_keepalive, set_socket_send_buffer_size,
-    set_tcp_keepcnt, set_tcp_keepidle, set_tcp_keepintvl, set_tcp_nodelay,
+    set_socket_keepalive, set_socket_send_buffer_size, set_tcp_keepcnt, set_tcp_keepidle,
+    set_tcp_keepintvl, set_tcp_nodelay,
 };
 use smol::{
     Async, Timer,
@@ -248,18 +248,12 @@ pub(crate) fn plain(address: SocketAddr) -> SocketAddr {
 }
 
 fn tuned(tcp: &Async<TcpStream>, carries: Carries) {
-    const QUICKLY: u8 = 34 << 2;
     const LITTLE: usize = 64 << 10;
     const PROBED_AFTER: Duration = Duration::from_secs(15);
     const PROBED_EVERY: Duration = Duration::from_secs(5);
     const PROBES: u32 = 4;
 
-    #[cfg(any(target_os = "linux", target_os = "android"))]
-    {
-        const UNCONFIRMED_MS: u32 = 15_000;
-
-        let _ = rustix::net::sockopt::set_tcp_user_timeout(tcp, UNCONFIRMED_MS);
-    }
+    system::set_user_timeout(tcp);
 
     if carries == Carries::Files {
         let _ = set_socket_keepalive(tcp, true);
@@ -268,6 +262,55 @@ fn tuned(tcp: &Async<TcpStream>, carries: Carries) {
         let _ = set_tcp_keepcnt(tcp, PROBES);
     } else {
         let _ = set_socket_send_buffer_size(tcp, LITTLE);
+
+        system::set_urgent(tcp);
+    }
+}
+
+#[cfg(unix)]
+mod system {
+    use std::{
+        io,
+        net::{IpAddr, Ipv4Addr, Ipv6Addr, TcpListener, TcpStream},
+    };
+
+    use rustix::net::sockopt::{set_ip_tos, set_ipv6_tclass};
+    use smol::Async;
+
+    pub(crate) fn bind_listeners(port: u16) -> io::Result<(u16, Vec<Async<TcpListener>>)> {
+        let first = match TcpListener::bind((Ipv6Addr::UNSPECIFIED, port)) {
+            Err(error) if error.kind() != io::ErrorKind::AddrInUse => {
+                TcpListener::bind((Ipv4Addr::UNSPECIFIED, port))?
+            }
+
+            bound => bound?,
+        };
+        let port = first.local_addr()?.port();
+        let other = TcpListener::bind((Ipv4Addr::UNSPECIFIED, port)).ok();
+
+        let listeners = [first]
+            .into_iter()
+            .chain(other)
+            .map(Async::new)
+            .collect::<io::Result<_>>()?;
+
+        Ok((port, listeners))
+    }
+
+    pub(super) fn set_user_timeout(tcp: &Async<TcpStream>) {
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        {
+            const UNCONFIRMED_MS: u32 = 15_000;
+
+            let _ = rustix::net::sockopt::set_tcp_user_timeout(tcp, UNCONFIRMED_MS);
+        }
+
+        #[cfg(not(any(target_os = "linux", target_os = "android")))]
+        let _ = tcp;
+    }
+
+    pub(super) fn set_urgent(tcp: &Async<TcpStream>) {
+        const QUICKLY: u8 = 34 << 2;
 
         match tcp.get_ref().local_addr().map(|address| address.ip()) {
             Ok(IpAddr::V4(_)) => {
@@ -283,3 +326,39 @@ fn tuned(tcp: &Async<TcpStream>, carries: Carries) {
         }
     }
 }
+
+#[cfg(windows)]
+mod system {
+    use std::{
+        io,
+        net::{Ipv4Addr, Ipv6Addr, TcpListener, TcpStream},
+    };
+
+    use smol::Async;
+
+    pub(crate) fn bind_listeners(port: u16) -> io::Result<(u16, Vec<Async<TcpListener>>)> {
+        let first = match TcpListener::bind((Ipv4Addr::UNSPECIFIED, port)) {
+            Err(error) if error.kind() != io::ErrorKind::AddrInUse => {
+                TcpListener::bind((Ipv6Addr::UNSPECIFIED, port))?
+            }
+
+            bound => bound?,
+        };
+        let port = first.local_addr()?.port();
+        let other = TcpListener::bind((Ipv6Addr::UNSPECIFIED, port)).ok();
+
+        let listeners = [first]
+            .into_iter()
+            .chain(other)
+            .map(Async::new)
+            .collect::<io::Result<_>>()?;
+
+        Ok((port, listeners))
+    }
+
+    pub(super) const fn set_user_timeout(_: &Async<TcpStream>) {}
+
+    pub(super) const fn set_urgent(_: &Async<TcpStream>) {}
+}
+
+pub(crate) use self::system::bind_listeners;

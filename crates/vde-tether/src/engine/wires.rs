@@ -2,7 +2,7 @@ use std::net::IpAddr;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[cfg_attr(
-    not(target_os = "linux"),
+    all(not(target_os = "linux"), not(test)),
     expect(dead_code, reason = "only a computer looks at its own addresses")
 )]
 pub(crate) enum Rank {
@@ -52,6 +52,10 @@ pub(crate) fn places_for_a_code(wires: &[Wire]) -> Vec<IpAddr> {
 
 #[cfg(target_os = "linux")]
 pub(crate) use self::linux::{Changes, here};
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
+pub(crate) use self::other::{Changes, here};
+#[cfg(target_os = "windows")]
+pub(crate) use self::windows::{Changes, here};
 
 #[cfg(target_os = "linux")]
 mod linux {
@@ -293,30 +297,88 @@ mod linux {
     }
 }
 
-#[cfg(not(target_os = "linux"))]
-pub(crate) struct Changes;
+#[cfg(target_os = "windows")]
+mod windows {
+    use std::{collections::BTreeMap, io, net::IpAddr};
 
-#[cfg(not(target_os = "linux"))]
-impl Changes {
-    pub(crate) const fn new() -> std::io::Result<Self> {
-        Ok(Self)
+    use super::{Rank, Wire};
+
+    pub(crate) struct Changes;
+
+    impl Changes {
+        pub(crate) const fn new() -> io::Result<Self> {
+            Ok(Self)
+        }
+
+        pub(crate) async fn next(&self) -> io::Result<()> {
+            std::future::pending().await
+        }
     }
 
-    pub(crate) async fn next(&self) -> std::io::Result<()> {
-        std::future::pending().await
+    pub(crate) fn here() -> Vec<Wire> {
+        let Ok(interfaces) = if_addrs::get_if_addrs() else {
+            return Vec::new();
+        };
+        let mut by_index: BTreeMap<u32, Vec<IpAddr>> = BTreeMap::new();
+        let mut fallback = u32::MAX;
+
+        for interface in interfaces {
+            if interface.is_loopback() {
+                continue;
+            }
+
+            let index = interface.index.unwrap_or_else(|| {
+                let assigned = fallback;
+
+                fallback = fallback.saturating_sub(1);
+                assigned
+            });
+
+            by_index.entry(index).or_default().push(interface.ip());
+        }
+
+        let mut wires: Vec<Wire> = by_index
+            .into_iter()
+            .map(|(index, addresses)| Wire {
+                rank: Rank::Card,
+                index,
+                addresses,
+            })
+            .collect();
+
+        wires.sort();
+        wires
     }
 }
 
-#[cfg(not(target_os = "linux"))]
-pub(crate) const fn here() -> Vec<Wire> {
-    Vec::new()
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
+mod other {
+    use std::io;
+
+    use super::Wire;
+
+    pub(crate) struct Changes;
+
+    impl Changes {
+        pub(crate) const fn new() -> io::Result<Self> {
+            Ok(Self)
+        }
+
+        pub(crate) async fn next(&self) -> io::Result<()> {
+            std::future::pending().await
+        }
+    }
+
+    pub(crate) const fn here() -> Vec<Wire> {
+        Vec::new()
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::{collections::BTreeMap, net::IpAddr};
+    use std::net::IpAddr;
 
-    use super::{Rank, Wire, linux, places_for_a_code, places_to_tell};
+    use super::{Rank, Wire, places_for_a_code, places_to_tell};
 
     #[test]
     fn cards_come_before_tunnels_and_what_is_inside_this_machine_is_left_out() {
@@ -339,8 +401,13 @@ mod tests {
         assert_eq!(places_for_a_code(&wires), [v4(1), v4(2), v6(1)]);
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn what_the_kernel_answers_is_read_and_cut_off_it_never_panics() {
+        use std::collections::BTreeMap;
+
+        use super::linux;
+
         let mut message = Vec::new();
 
         message.extend(48_u32.to_ne_bytes());

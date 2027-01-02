@@ -403,3 +403,43 @@ fn a_word_passes_a_file_by() {
 
     three.phone.engine.call_off(transfer).unwrap();
 }
+
+#[test]
+fn two_transfers_of_the_same_name_at_once_both_arrive_whole() {
+    let three = Three::paired();
+    let [from_one, from_two, to] = [Folder::new(), Folder::new(), Folder::new()];
+    let one = from_one.path().join("same.bin");
+    let two = from_two.path().join("same.bin");
+
+    written(&one, 4 << 20, 10);
+    written(&two, 4 << 20, 11);
+
+    let first = send(&three.phone.engine, &three.computer.engine.key(), &[&one]);
+    let second = send(&three.phone.engine, &three.computer.engine.key(), &[&two]);
+
+    is_offered(&three.computer, first);
+    is_offered(&three.computer, second);
+    three.computer.engine.accept_into(first, to.path()).unwrap();
+    three
+        .computer
+        .engine
+        .accept_into(second, to.path())
+        .unwrap();
+
+    let first_ended = how_it_ended(&three.computer, first);
+    let second_ended = how_it_ended(&three.computer, second);
+
+    assert!(matches!(first_ended, CarryEnded::Arrived { .. }));
+    assert!(matches!(second_ended, CarryEnded::Arrived { .. }));
+    assert_eq!(how_it_ended(&three.phone, first), CarryEnded::Sent);
+    assert_eq!(how_it_ended(&three.phone, second), CarryEnded::Sent);
+    assert_eq!(to.names(), ["same (2).bin", "same.bin"]);
+
+    let landed_one = to.path().join("same.bin");
+    let landed_two = to.path().join("same (2).bin");
+
+    assert!(
+        (are_the_same(&one, &landed_one) && are_the_same(&two, &landed_two))
+            || (are_the_same(&one, &landed_two) && are_the_same(&two, &landed_one))
+    );
+}

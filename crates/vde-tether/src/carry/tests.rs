@@ -543,12 +543,28 @@ fn every_frame_is_read_back_as_it_was_written() {
 #[test]
 fn what_lies_on_the_disk_is_gathered_with_its_folders_and_without_its_links() {
     let scratch = Scratch::new();
+    let outside = Scratch::new();
 
     fs::create_dir_all(scratch.join("album/inner")).unwrap();
     fs::write(scratch.join("album/b.txt"), "two").unwrap();
     fs::write(scratch.join("album/inner/c.txt"), "three").unwrap();
     fs::write(scratch.join("a.txt"), "one").unwrap();
-    std::os::unix::fs::symlink("/", scratch.join("album/root")).unwrap();
+    fs::write(outside.join("secret.txt"), "outside").unwrap();
+
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(outside.path(), scratch.join("album/root")).unwrap();
+
+    #[cfg(windows)]
+    {
+        let status = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(scratch.join("album/root"))
+            .arg(outside.path())
+            .status()
+            .unwrap();
+
+        assert!(status.success());
+    }
 
     let (items, mut source) = gathered(&[scratch.join("a.txt"), scratch.join("album")]).unwrap();
     let paths: Vec<String> = items.iter().map(|item| item.path.join("/")).collect();
@@ -613,4 +629,484 @@ fn a_landing_that_is_read_back_holds_what_was_written() {
 
     assert_eq!(landing.read_at(0, &mut read).unwrap(), 4);
     assert_eq!(&read[..4], b"abcd");
+}
+
+#[test]
+fn windows_names_case_collisions_and_long_paths_all_arrive_whole() {
+    let scratch = Scratch::new();
+    let deep_one = "d".repeat(120);
+    let deep_two = "e".repeat(120);
+
+    let items = [
+        file(&["CON"], 11),
+        file(&["NUL.txt"], 12),
+        file(&["COM1 .log"], 13),
+        file(&["LPT\u{00b9}.bin"], 14),
+        file(&["a<b>c:d\"e|f?g*h.txt"], 15),
+        file(&["photo.jpg:Zone.Identifier"], 16),
+        file(&["trailing.txt..."], 17),
+        file(&["spaces   "], 18),
+        file(&["ReadMe.txt"], 19),
+        file(&["readme.txt"], 20),
+        folder(&["Trip"]),
+        file(&["Trip", "Same.jpg"], 21),
+        folder(&["trip"]),
+        file(&["trip", "same.jpg"], 22),
+        file(&["box"], 23),
+        folder(&["Box"]),
+        file(&["Box", "inside.txt"], 24),
+        folder(&[&deep_one, &deep_two]),
+        file(&[&deep_one, &deep_two, "deep.bin"], 25),
+    ];
+    let expected_files = items
+        .iter()
+        .filter(|item| matches!(item.kind, ItemKind::File { .. }))
+        .count();
+    let mut taking = Taking::new(
+        &offering(&items),
+        Box::new(IntoFolder::with_rules(
+            scratch.path().to_path_buf(),
+            TRANSFER,
+            true,
+        )),
+    );
+
+    let names = carried(&mut giving(&items), &mut taking, usize::MAX)
+        .unwrap()
+        .unwrap();
+
+    assert!(names.contains(&"_CON".to_owned()), "{names:?}");
+    assert!(names.contains(&"_NUL.txt".to_owned()), "{names:?}");
+    assert!(names.contains(&"_COM1 .log".to_owned()), "{names:?}");
+    assert!(names.contains(&"_LPT\u{00b9}.bin".to_owned()), "{names:?}");
+    assert!(
+        names.contains(&"a_b_c_d_e_f_g_h.txt".to_owned()),
+        "{names:?}"
+    );
+    assert!(
+        names.contains(&"photo.jpg_Zone.Identifier".to_owned()),
+        "{names:?}"
+    );
+    assert!(names.contains(&"trailing.txt".to_owned()), "{names:?}");
+    assert!(names.contains(&"spaces".to_owned()), "{names:?}");
+    assert!(names.contains(&"ReadMe.txt".to_owned()), "{names:?}");
+    assert!(names.contains(&"readme (2).txt".to_owned()), "{names:?}");
+    assert!(scratch.join("Trip/Same.jpg").is_file());
+    assert!(scratch.join("Trip/same (2).jpg").is_file());
+    assert!(scratch.join("box").is_file());
+    assert!(scratch.join("Box (2)/inside.txt").is_file());
+
+    let files: Vec<PathBuf> = below(scratch.path())
+        .into_iter()
+        .filter(|path| path.is_file())
+        .collect();
+
+    assert_eq!(files.len(), expected_files);
+
+    let mut sizes: Vec<u64> = files
+        .iter()
+        .map(|path| fs::metadata(path).unwrap().len())
+        .collect();
+
+    sizes.sort();
+
+    assert_eq!(sizes, (11..=25).collect::<Vec<u64>>());
+}
+
+#[cfg(unix)]
+#[test]
+fn native_unix_folders_keep_names_that_only_windows_forbids() {
+    let scratch = Scratch::new();
+    let items = [file(&["Übung 12:30.tar.gz"], 12), file(&["CON.txt"], 13)];
+
+    let names = carried(
+        &mut giving(&items),
+        &mut taking(&items, scratch.path()),
+        usize::MAX,
+    )
+    .unwrap()
+    .unwrap();
+
+    assert_eq!(names, ["CON.txt", "Übung 12:30.tar.gz"]);
+    assert!(is_whole(&scratch.join("Übung 12:30.tar.gz"), 12));
+    assert!(is_whole(&scratch.join("CON.txt"), 13));
+}
+
+#[test]
+fn two_transfers_that_land_the_same_name_at_once_overwrite_nothing() {
+    use std::sync::{Arc, Barrier};
+
+    const ROUNDS: u8 = 8;
+    const WORKERS: usize = 4;
+
+    let scratch = Scratch::new();
+
+    for round in 0..ROUNDS {
+        let barrier = Arc::new(Barrier::new(WORKERS));
+        let folder = scratch.path().to_path_buf();
+
+        let arrived: Vec<String> = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..WORKERS)
+                .map(|worker| {
+                    let barrier = Arc::clone(&barrier);
+                    let folder = folder.clone();
+
+                    scope.spawn(move || {
+                        let id = TransferId::new([round * 16 + worker as u8 + 1; 16]);
+                        let payload = vec![round * 16 + worker as u8 + 1; 128 + worker];
+                        let item = file(&["shared.txt"], payload.len() as u64);
+                        let mut into = IntoFolder::new(&folder, id);
+
+                        into.reached().unwrap();
+
+                        let mut landing = into.begin(0, &item).unwrap();
+
+                        landing.write_at(0, &payload).unwrap();
+                        into.ended(0, &item, landing).unwrap();
+                        barrier.wait();
+
+                        let names = into.finish().unwrap();
+
+                        assert_eq!(names.len(), 1);
+                        names.into_iter().next().unwrap()
+                    })
+                })
+                .collect();
+
+            handles
+                .into_iter()
+                .map(|handle| handle.join().unwrap())
+                .collect()
+        });
+
+        let mut unique = arrived.clone();
+
+        unique.sort();
+        unique.dedup();
+
+        assert_eq!(unique.len(), WORKERS);
+
+        let mut contents: Vec<Vec<u8>> = arrived
+            .iter()
+            .map(|name| fs::read(scratch.join(name)).unwrap())
+            .collect();
+
+        contents.sort();
+
+        let mut expected: Vec<Vec<u8>> = (0..WORKERS)
+            .map(|worker| vec![round * 16 + worker as u8 + 1; 128 + worker])
+            .collect();
+
+        expected.sort();
+
+        assert_eq!(contents, expected);
+    }
+
+    assert_eq!(below(scratch.path()).len(), usize::from(ROUNDS) * WORKERS);
+}
+
+#[test]
+fn free_room_is_reported_for_an_existing_folder() {
+    let scratch = Scratch::new();
+
+    assert!(IntoFolder::room(scratch.path()).unwrap() > 0);
+}
+
+#[test]
+fn a_transfer_with_windows_names_and_case_collisions_goes_on_after_a_restart() {
+    let scratch = Scratch::new();
+    let deep = "f".repeat(120);
+    let items = [
+        file(&["CON.txt"], 140_000),
+        file(&["Photo.jpg"], 140_000),
+        file(&["photo.jpg"], 140_000),
+        folder(&[&deep]),
+        file(&[&deep, "a:b.bin"], 140_000),
+    ];
+    let mut giving_side = giving(&items);
+
+    let mut taking_side = Taking::new(
+        &offering(&items),
+        Box::new(IntoFolder::with_rules(
+            scratch.path().to_path_buf(),
+            TRANSFER,
+            true,
+        )),
+    );
+    let mut rounds = 0;
+
+    let names = loop {
+        rounds += 1;
+
+        assert!(rounds < 200, "it gets nowhere");
+
+        if let Some(names) = carried(&mut giving_side, &mut taking_side, 2).unwrap() {
+            break names;
+        }
+
+        giving_side = giving(&items);
+        taking_side = Taking::new(
+            &offering(&items),
+            Box::new(IntoFolder::with_rules(
+                scratch.path().to_path_buf(),
+                TRANSFER,
+                true,
+            )),
+        );
+    };
+
+    assert!(names.contains(&"_CON.txt".to_owned()), "{names:?}");
+    assert!(names.contains(&"Photo.jpg".to_owned()), "{names:?}");
+    assert!(names.contains(&"photo (2).jpg".to_owned()), "{names:?}");
+    assert!(is_whole(&scratch.join("_CON.txt"), 140_000));
+    assert!(is_whole(&scratch.join("Photo.jpg"), 140_000));
+    assert!(is_whole(&scratch.join("photo (2).jpg"), 140_000));
+
+    let files: Vec<PathBuf> = below(scratch.path())
+        .into_iter()
+        .filter(|path| path.is_file())
+        .collect();
+
+    assert_eq!(files.len(), 4);
+    assert!(files.iter().all(|path| is_whole(path, 140_000)));
+}
+
+#[cfg(windows)]
+#[test]
+fn a_hidden_folder_is_marked_hidden_while_a_transfer_is_half_there() {
+    use std::os::windows::fs::MetadataExt as _;
+
+    const HIDDEN: u32 = 0x2;
+
+    let scratch = Scratch::new();
+    let items = [file(&["part.bin"], 200_000)];
+
+    let mut taking = taking(&items, scratch.path());
+
+    carried(&mut giving(&items), &mut taking, 2).unwrap();
+
+    let hidden = scratch.join(&format!(".{TRANSFER}.vde-part"));
+    let attributes = fs::metadata(&hidden).unwrap().file_attributes();
+
+    assert_ne!(attributes & HIDDEN, 0, "attributes were {attributes:#x}");
+
+    taking.abandon().unwrap();
+}
+
+#[cfg(windows)]
+#[test]
+fn a_file_open_exclusively_elsewhere_is_reported_as_busy() {
+    use std::os::windows::fs::OpenOptionsExt as _;
+
+    let scratch = Scratch::new();
+    let path = scratch.join("locked.docx");
+
+    fs::write(&path, b"in use").unwrap();
+
+    let (items, mut source) = gathered(&[&path]).unwrap();
+    let _held = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .share_mode(0)
+        .open(&path)
+        .unwrap();
+
+    assert_eq!(
+        gathered(&[&path]).unwrap_err().kind(),
+        io::ErrorKind::ResourceBusy
+    );
+    assert_eq!(
+        source.open(0, &items[0]).err().unwrap().kind(),
+        io::ErrorKind::ResourceBusy
+    );
+}
+
+#[test]
+fn a_folder_is_listed_at_most_once_per_transfer_and_sitting() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    let scratch = Scratch::new();
+    let mut items = Vec::new();
+
+    for number in 0..40 {
+        items.push(file(&[&format!("root-{number}.bin")], 16));
+    }
+
+    items.push(folder(&["album"]));
+
+    for number in 0..40 {
+        items.push(file(&["album", &format!("photo-{number}.jpg")], 16));
+    }
+
+    let first_listings = Arc::new(AtomicUsize::new(0));
+    let mut first_into = IntoFolder::with_rules(scratch.path().to_path_buf(), TRANSFER, true);
+
+    first_into.count_listings(Arc::clone(&first_listings));
+
+    let mut giving_side = giving(&items);
+    let mut taking_side = Taking::new(&offering(&items), Box::new(first_into));
+
+    assert_eq!(
+        carried(&mut giving_side, &mut taking_side, 160).unwrap(),
+        None
+    );
+    assert_eq!(first_listings.load(Ordering::Relaxed), 0);
+
+    let resumed_listings = Arc::new(AtomicUsize::new(0));
+    let mut resumed_into = IntoFolder::with_rules(scratch.path().to_path_buf(), TRANSFER, true);
+
+    resumed_into.count_listings(Arc::clone(&resumed_listings));
+
+    let mut giving_again = giving(&items);
+    let mut taking_again = Taking::new(&offering(&items), Box::new(resumed_into));
+
+    let names = carried(&mut giving_again, &mut taking_again, usize::MAX)
+        .unwrap()
+        .unwrap();
+
+    assert_eq!(names.len(), 41);
+    assert_eq!(resumed_listings.load(Ordering::Relaxed), 2);
+    assert_eq!(
+        below(scratch.path())
+            .into_iter()
+            .filter(|path| path.is_file())
+            .count(),
+        80
+    );
+}
+
+#[test]
+fn a_link_below_the_hidden_folder_is_never_followed_as_a_folder() {
+    let plant_link = |link: &Path, target: &Path| {
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(target, link).unwrap();
+
+        #[cfg(windows)]
+        {
+            let status = std::process::Command::new("cmd")
+                .args(["/C", "mklink", "/J"])
+                .arg(link)
+                .arg(target)
+                .status()
+                .unwrap();
+
+            assert!(status.success());
+        }
+    };
+
+    for windows_names in [false, true] {
+        let scratch = Scratch::new();
+        let outside = Scratch::new();
+        let mut into =
+            IntoFolder::with_rules(scratch.path().to_path_buf(), TRANSFER, windows_names);
+
+        into.reached().unwrap();
+
+        let all = scratch.join(&format!(".{TRANSFER}.vde-part/all"));
+
+        plant_link(&all.join("cached"), outside.path());
+
+        let first = file(&["cached", "one.txt"], 5);
+        let mut landing = into.begin(0, &first).unwrap();
+
+        landing.write_at(0, b"hello").unwrap();
+        into.ended(0, &first, landing).unwrap();
+
+        let second = file(&["cached", "two.txt"], 5);
+        let mut landing = into.begin(1, &second).unwrap();
+
+        landing.write_at(0, b"world").unwrap();
+        into.ended(1, &second, landing).unwrap();
+
+        assert!(below(outside.path()).is_empty());
+
+        let mut resumed =
+            IntoFolder::with_rules(scratch.path().to_path_buf(), TRANSFER, windows_names);
+
+        resumed.reached().unwrap();
+        plant_link(&all.join("seen"), outside.path());
+
+        let third = file(&["seen", "three.txt"], 5);
+        let mut landing = resumed.begin(2, &third).unwrap();
+
+        landing.write_at(0, b"again").unwrap();
+        resumed.ended(2, &third, landing).unwrap();
+
+        assert!(below(outside.path()).is_empty());
+
+        assert_eq!(fs::read(all.join("cached (2)/one.txt")).unwrap(), b"hello");
+        assert_eq!(fs::read(all.join("cached (2)/two.txt")).unwrap(), b"world");
+        assert_eq!(fs::read(all.join("seen (2)/three.txt")).unwrap(), b"again");
+
+        resumed.abandon().unwrap();
+
+        assert!(below(outside.path()).is_empty());
+    }
+}
+
+#[test]
+fn a_non_replacing_move_catches_a_collision_the_case_map_does_not_know() {
+    let scratch = Scratch::new();
+    let mut into = IntoFolder::with_rules(scratch.path().to_path_buf(), TRANSFER, true);
+
+    into.reached().unwrap();
+
+    let all = scratch.join(&format!(".{TRANSFER}.vde-part/all"));
+
+    fs::write(all.join("kelvin.txt"), b"already here").unwrap();
+
+    let item = file(&["kelvin.txt"], 10);
+    let mut landing = into.begin(0, &item).unwrap();
+
+    landing.write_at(0, b"newly sent").unwrap();
+    into.ended(0, &item, landing).unwrap();
+
+    let names = into.finish().unwrap();
+
+    assert_eq!(names, ["kelvin (2).txt", "kelvin.txt"]);
+    assert_eq!(
+        fs::read(scratch.join("kelvin.txt")).unwrap(),
+        b"already here"
+    );
+    assert_eq!(
+        fs::read(scratch.join("kelvin (2).txt")).unwrap(),
+        b"newly sent"
+    );
+
+    let unicode = Scratch::new();
+    let pairs = [
+        file(&["\u{212a}.txt"], 11),
+        file(&["k.txt"], 12),
+        file(&["\u{00df}.txt"], 13),
+        file(&["SS.txt"], 14),
+        file(&["\u{0131}.txt"], 15),
+        file(&["I.txt"], 16),
+    ];
+
+    let mut taking = Taking::new(
+        &offering(&pairs),
+        Box::new(IntoFolder::with_rules(
+            unicode.path().to_path_buf(),
+            TRANSFER,
+            true,
+        )),
+    );
+
+    let landed = carried(&mut giving(&pairs), &mut taking, usize::MAX)
+        .unwrap()
+        .unwrap();
+
+    assert_eq!(landed.len(), pairs.len());
+
+    let mut sizes: Vec<u64> = landed
+        .iter()
+        .map(|name| fs::metadata(unicode.join(name)).unwrap().len())
+        .collect();
+
+    sizes.sort();
+
+    assert_eq!(sizes, [11, 12, 13, 14, 15, 16]);
 }

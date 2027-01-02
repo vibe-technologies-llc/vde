@@ -21,8 +21,7 @@ Look here before an item is begun, and push a line of its own here first, so tha
 - Chosen by the user and built one after another, so please leave how these look: Files, Disks, Disk Usage, Archives, Downloads, Keyring and Settings (begun); the taskbar with every item set up by itself and a new
   editor for it, the start menu, Alt+Tab, menus and questions, quick settings, notifications, clipboard, emoji picker, lock and login screen, editor, terminal, calculator, viewer, camera, screenshots and recording,
   first start, weather, backup, PDF reader and fonts (to come). The windows of weather, backup and fonts get theirs once they are on `master`: go on with what they do, their look comes after.
-- Begun on a third computer: the engine `vde-pads` for gamepads;
-  the line of `vde-tether` on Windows.
+- Begun on a third computer: the engine `vde-pads` for gamepads.
 
 ## 1. What goes wrong today
 
@@ -304,8 +303,8 @@ In the order they are built:
 - [L] `phones/ios`: the app, in CI on a Mac with its tests in a simulator: pairing, files and links from the share sheet and back, the clipboard, what plays on the computer, battery, ringing.
   To be looked up before it is built, as it was told from memory: that the phone rings only while the app is open, whether iOS lets a file go on after one left the app, and whether the share sheet may reach the local network.
   First `cargo xtask phones-ios`, which was written without a Mac: that it builds the framework, and that Xcode takes it.
-- [M] The line of `vde-tether` on Windows, asked for by the user: another PC or laptop talks to this computer as a phone does, and calls it. It lacks eight places to be built for Windows (`carry/folder.rs`, `carry/paths.rs`, `engine/line.rs`),
-  names that Windows forbids or reads as something else (`CON`, `a:b`, a dot at the end), and a stand-in for a phone that runs there, tried on a real Windows in CI.
+- [S] The line of `vde-tether` on a real Windows: the first run of its job in CI, the question of the firewall, whether the computer is found with a VPN or several cards, and a folder that OneDrive keeps, whose
+  folders it may mark as links, which are then refused. So far it is tried under Wine.
 - [L] `phones/windows`: the app, one page about the computer as on the phones: paired by a code that is typed or pasted, as a PC has no camera to scan with, files and links both ways with an entry "Send to" in the Explorer, text of the
   clipboard, notices of what arrived, a sign beside the clock, begun with the session if wanted, and an installer. What it is drawn with is settled first, and its look is chosen by the user from drawings.
 - [S] `vde-phones`: a tile in the panel with the phone, whether it is near and its battery, over the control line that Settings and Files use (`vde-phones-client`). Quick settings get their new look first.

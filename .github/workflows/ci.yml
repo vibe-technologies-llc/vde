@@ -157,3 +157,23 @@ jobs:
           fi
       - name: Instrumented tests against a-computer
         run: phones/android/scripts/run-emulator-tests.sh
+
+  phones-windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Current stable Rust
+        run: rustup update stable --no-self-update
+      - uses: taiki-e/install-action@v2.91.14
+        with:
+          tool: cargo-nextest
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          workspaces: phones
+      - name: Lint
+        run: cargo clippy --manifest-path phones/Cargo.toml -p vde-tether -p a-phone --all-targets --locked -- -D warnings
+      - name: Build a-computer for loopback tests
+        run: cargo build --manifest-path phones/Cargo.toml --bin a-computer --locked
+      - name: Test
+        run: cargo nextest run --manifest-path phones/Cargo.toml -p vde-tether -p a-phone --locked

@@ -1702,6 +1702,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "if-addrs"
+version = "0.16.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "66e27d2dfde140aa27f47efd755d684f7149e8144084b1ccca0c09870b1fca05"
+dependencies = [
+ "libc",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "image-webp"
 version = "0.2.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5262,12 +5272,14 @@ dependencies = [
  "chacha20poly1305",
  "curve25519-dalek",
  "getrandom 0.4.4",
+ "if-addrs",
  "parking_lot 0.13.0",
  "rustix",
  "smol",
  "snow",
  "thiserror 2.0.30",
  "tracing",
+ "winsafe",
  "zeroize",
 ]
 
@@ -5889,6 +5901,12 @@ checksum = "8c3b93199df0ab874cdf0c6a94f0a0dc3423fe41f1cafb62b8bd7b1deb277aef"
 dependencies = [
  "memchr",
 ]
+
+[[package]]
+name = "winsafe"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "717c725a4e192aaabfdb062f87255752a0b4c1ecac932154d986e84ff2995ad1"
 
 [[package]]
 name = "wnaf"

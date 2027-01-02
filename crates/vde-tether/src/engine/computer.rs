@@ -1,7 +1,7 @@
 use std::{
     collections::HashMap,
     io,
-    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream},
+    net::{IpAddr, Ipv6Addr, SocketAddr, TcpListener, TcpStream},
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -18,7 +18,7 @@ use super::{
     carrying,
     events::{CannotStart, CodeEnded, Event, Refused},
     hub::{Hub, State},
-    line::{Carries, Gone, Line, Stream, plain, within},
+    line::{Carries, Gone, Line, Stream, bind_listeners, plain, within},
     speaking::{Ended, speaks},
     wires::{Changes, Wire, here, places_for_a_code, places_to_tell},
 };
@@ -416,33 +416,13 @@ fn listeners(wished: u16, last: Option<u16>) -> io::Result<(u16, Vec<Async<TcpLi
     let mut failed = io::Error::from(io::ErrorKind::AddrInUse);
 
     for port in ports.into_iter().flatten() {
-        match listeners_at(port) {
+        match bind_listeners(port) {
             Ok(found) => return Ok(found),
             Err(error) => failed = error,
         }
     }
 
     Err(failed)
-}
-
-fn listeners_at(port: u16) -> io::Result<(u16, Vec<Async<TcpListener>>)> {
-    let first = match TcpListener::bind((Ipv6Addr::UNSPECIFIED, port)) {
-        Err(error) if error.kind() != io::ErrorKind::AddrInUse => {
-            TcpListener::bind((Ipv4Addr::UNSPECIFIED, port))?
-        }
-
-        bound => bound?,
-    };
-    let port = first.local_addr()?.port();
-    let other = TcpListener::bind((Ipv4Addr::UNSPECIFIED, port)).ok();
-
-    let listeners = [first]
-        .into_iter()
-        .chain(other)
-        .map(Async::new)
-        .collect::<io::Result<_>>()?;
-
-    Ok((port, listeners))
 }
 
 fn one_neighbour(address: IpAddr) -> IpAddr {

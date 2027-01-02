@@ -173,6 +173,7 @@ h2 = { version = "0.4.21", default-features = false }
 hmac = { version = "0.13.0", default-features = false, features = ["zeroize"] }
 http = { version = "1.4.0", default-features = false, features = ["std"] }
 i2cdev = { version = "0.6.2", default-features = false }
+if-addrs = { version = "0.16.0", default-features = false }
 image-webp = { version = "0.2.5", default-features = false }
 jiff = {
     version = "1.2.0",
@@ -353,6 +354,7 @@ wayland-protocols-plasma = { version = "0.3.12", default-features = false }
 wayland-protocols-wlr = { version = "0.3.12", default-features = false }
 wayland-scanner = { version = "0.31.11", default-features = false }
 wayland-server = { version = "0.31.14", default-features = false }
+winsafe = { version = "0.1.0", default-features = false, features = ["kernel"] }
 write-fonts = { version = "0.56.0", default-features = false, features = ["tables"] }
 x11rb = {
     version = "0.14.0",

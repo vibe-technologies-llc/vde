@@ -1,0 +1,89 @@
+a-phone [wishes]
+
+Stands in for a phone or another PC talking to a computer with VDE, without a window,
+on Linux and Windows. It reads one order a line from its input and says one thing a line.
+In both, a line break within a text is written \n and a backslash \\. File paths are taken
+as typed, without unescaping backslashes.
+
+Wishes:
+  --name <name>        what it calls itself (A phone)
+  --kind <kind>        phone, tablet, computer or laptop (phone)
+  --network            search on the network over mDNS as a real app does
+  --errand             run beside the main app using what is kept, saving nothing
+  --keep <file>        keep who is known in this file, and go on with it the next time
+  --into <folder>      where files go that arrive (a folder of its own below the one for
+                       temporary files)
+  --pair <code>        pair with this code as soon as it starts
+
+Orders:
+  pair <code>                pair with a computer by its code
+  call-pairing-off           stop trying to pair
+  known                      say who is known
+  forget                     forget every computer
+  name <name>                be called otherwise
+  allow <power>...           let computers do this and nothing else; `allow all`, `allow none`.
+                             send-files open-links set-clipboard show-notices act-on-notices
+                             show-playing control-playing show-battery ring steer
+  add-place <address>        add an address or host name for known computers
+  attend front | behind | resting
+  look-up                    try reaching known computers at once
+  battery <percent> [charging]
+  clipboard <text>           something was copied here
+  link <address>             open this on the computer
+  ring | stop-ringing
+  notice <key> <title>|<text>      a notice with the buttons 1 "Open" and 2 "Answer"
+  notice-picture <key> <file> <title>|<text>   the same with the picture in the file
+  notice-ends <key>
+  press <key> [button]       a button of a notice of the computer, or the notice itself
+  answer <key> <button> <text>
+  put-away <key>             put a notice of the computer away
+  playing <title>|<artist>   something plays here
+  playing-ends
+  order <key> <command> [value]    a player of the computer: play-or-pause play pause next
+                             previous stop, seek <ms>, volume <percent>
+  send <path>                send a file or a folder
+  send-again <transfer> <path>     the same once more, to go on with it
+  picture <path>             send a picture that was copied here
+  takes yes | no | ask       what to do with files that are offered (yes)
+  take <transfer>            take what was offered, where it asks
+  refuse <transfer>
+  call-off <transfer>
+  echo yes | no              copy back what the computer copied, with "echo: " before it (no)
+  go-away                    hang up and stop
+  come-back                  start again with what was kept
+  begin-anew                 both, one after the other
+  quit                       as the end of the input does
+
+What it says:
+  ready <own key>
+  paired <computer> <name>
+  not-paired <why>
+  known <computer> <name>
+  near <computer> [fresh]    `fresh` if one side had forgotten what was told before
+  away <computer>
+  met <computer> <kind> <name>  it told more of itself
+  forgotten-by <computer>
+  battery <percent> [charging]
+  clipboard <text>
+  link <address>
+  ring | stop-ringing
+  notice <key> <app>|<title>|<text>
+  notice-ended <key>
+  pressed <key> [button]
+  answered <key> <button> <text>
+  put-away <key>
+  playing <key> <state> <title>|<artist>
+  playing-ended <key>
+  ordered <key> <command> [value]
+  moved <right> <down> | button <number> down|up | scrolled <right> <down> [over]
+  key <number> down|up | typed <text>
+  picture <id> <bytes>       a picture of a notice or a song came
+  offered <transfer> <count> <bytes> <name>/<name>...
+  sending <transfer>
+  carried <transfer> <bytes> <of>
+  arrived <transfer> <name>/<name>...
+  sent <transfer>
+  refused <transfer> <why>
+  stopped <transfer> here|there <why>
+  gone                       it stopped
+  failed <why>               the order before was not done

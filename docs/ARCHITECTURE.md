@@ -3687,7 +3687,9 @@ Android. On iOS only Bonjour may look: there the app hands over what it found (`
 **Files have lines of their own**, always called by the phone, whichever side gives. One transfer is any number of files and folders. The side that takes says from where it goes on. Every file is
 checked as a whole by BLAKE3, and one that was spoilt is asked for again, three times at most. `IntoFolder` writes into a hidden folder beside the place it goes to, and only what is whole
 is moved out, by a name that is free: nothing is ever overwritten. What was half there is found again even after the program began anew, if the transfer has the same id. Names from the
-other side go through `safe_name`. Words are marked as more urgent than files (DSCP AF41) and keep a small send buffer, so they pass a file by.
+other side go through `safe_name`, which makes a name safe on every system (including Windows); when landing directly into a folder on a native Linux filesystem, `IntoFolder` keeps names
+as they are where only Windows forbids them (such as `:` or `CON.txt`), while applying the full Windows rules on Windows and on FAT, exFAT, NTFS or SMB/CIFS mounts on Linux. Words are
+marked as more urgent than files (DSCP AF41 on Unix) and keep a small send buffer, so they pass a file by.
 
 **Two processes may be the same phone.** iOS runs the share sheet as a process of its own. It opens an *errand* (`Phone::on_an_errand`): the same key, a line beside the main one that replaces nothing, and
 nothing it learns is kept, so the two never write the same file. If it has to end before its file is over, the app offers the same transfer again under the same id.
@@ -3695,7 +3697,8 @@ nothing it learns is kept, so the two never write the same file. If it has to en
 **Each side enforces what it allows.** `Known::may` is what the other may do here, `Known::allows` what it lets this side do. A word that is not allowed is refused where it is told and
 dropped where it is heard. Who is forgotten is told so, at once or as it next calls; the computer remembers the keys of the last 32 for that.
 
-**What is kept** is one value of bytes with its version in front (`Kept`), given to a `Store`. It holds the private key, so it belongs into the Keychain, or sealed by a key of Android's Keystore.
+**What is kept** is one value of bytes with its version in front (`Kept`), given to a `Store`. It holds the private key, so it belongs into the Keychain, sealed by a key of Android's Keystore,
+or sealed with DPAPI on Windows.
 
 **When somebody is near.** `Near` comes once both sides have said who they are, so what is allowed is known by then and an app may tell its state there and then. Its `is_fresh` says that one side had
 forgotten what was told before, such as after a start: then everything that lasts, the battery, the notices and what plays, is told anew.
@@ -3735,8 +3738,8 @@ Measured on a Ryzen desktop, both sides in one process over the loopback, by the
 ### The bridge to Kotlin and Swift
 
 `phones/` is a Cargo workspace of its own with its own lock file, as the code UniFFI writes between the languages needs `unsafe`, which VDE forbids. Nobody writes any there by hand, and a test
-holds that. It has three crates: `bridge`, which the apps are built on, `uniffi-bindgen`, which writes the Kotlin and the Swift, and [`a-computer`](#a-computer-to-try-an-app-against). `cargo xtask check`
-checks it with the rest, and `cargo xtask phones` checks it alone.
+holds that. It has four crates: `bridge`, which the apps are built on, `uniffi-bindgen`, which writes the Kotlin and the Swift, [`a-computer`](#a-computer-to-try-an-app-against), and
+[`a-phone`](#on-windows). `cargo xtask check` checks it with the rest, and `cargo xtask phones` checks it alone.
 
 | Command | What it lays, and where |
 | --- | --- |
@@ -3819,6 +3822,18 @@ that could not be done as `failed …`. `--help` lists all of both ([usage.txt](
 - **Line and discovery.** `PhoneService` runs as a `connectedDevice` foreground service, binds the process to a Wi-Fi network without Internet when needed, calls `look_up` on network changes and feeds `NsdManager` results to `found` and `lost`. `BootReceiver` starts it again after boot when paired state exists, catching Android's background-start restrictions.
 - **Waiting queue and files.** `OutboxStorage` keeps unsent links, clipboard texts and staged files for seven days along with each transfer's id, so an interrupted or paused transfer resumes under the same id even after the app is killed. Incoming files stream straight into `MediaStore.Downloads` through `MediaStoreFileTaker` with `IS_PENDING`, sanitized by `IncomingNames` so names never leave Downloads or overwrite an existing file, without loading large files into memory.
 - **Clipboard, media, ringing and notices.** `ClipboardTileService` opens a brief focused trampoline activity to read the clipboard within Android's background rules. `MediaBridge` publishes the computer's player as a local `MediaSession` and forwards active phone sessions and `PlayerOrdered` commands back once notification access is allowed. `PhoneRinger` plays a bundled alarm-stream sound and vibrates even while silent, with a stop action in the app and notification. `NoticeBridge` and `VdeNotificationListenerService` mirror, answer (via `RemoteInput`) and dismiss notices in both directions only after notification access is granted.
+
+### On Windows
+
+Another PC running Windows talks to VDE in the role of `Phone`, built from the same `vde-tether` crate with no `unsafe` code of its own (system calls go through `std::os::windows`, `rustix`, `winsafe`, and `if-addrs`). What differs by system lives in paired Unix and Windows modules (`carry/system`, `engine/line`, `engine/wires`).
+
+- **Files that arrive.** `IntoFolder` marks the `.transfer.vde-part` folder with `FILE_ATTRIBUTE_HIDDEN` while the transfer is half there, checks free room with `GetDiskFreeSpaceExW` before accepting, and moves finished files and folders with `MoveFileW` (which refuses to overwrite an existing file or folder, so two transfers landing the same name at once cannot clobber each other). Paths approaching `MAX_PATH` are passed in extended-length `\\?\` form.
+- **Names.** `safe_name` returns a name safe on every system: it replaces `< > : " | ? *` (stopping NTFS alternate data streams after `:`) along with slashes, control characters and bidi marks, trims trailing dots and spaces, and prefixes reserved DOS device names (`CON`, `PRN`, `AUX`, `NUL`, `CONIN$`, `CONOUT$`, `COM1`–`COM9`, `COM¹`–`COM³`, `LPT1`–`LPT9`, `LPT¹`–`LPT³`, including with endings or trailing spaces before a dot) with `_`. Within a transfer on Windows—or on Linux when `IntoFolder` lands on a FAT, exFAT, NTFS or SMB/CIFS filesystem—names that differ only by case are numbered so none overwrites another, and deeply nested paths are shortened consistently for folders and their files. When `IntoFolder` lands on a native Linux filesystem (ext4, btrfs, xfs, tmpfs and the like), names that only Windows forbids (such as `:` or `CON.txt`) stay as they are, while callers of `safe_name` directly (such as offer previews and the mobile bridge) always get the cross-platform name.
+- **Files that are sent.** `gathered` skips both symbolic links and NTFS directory junctions (reparse points) inside a chosen folder so nothing is followed outside it, and checks that files can be opened before offering them. `ERROR_SHARING_VIOLATION` and `ERROR_LOCK_VIOLATION` are mapped to `io::ErrorKind::ResourceBusy` so files held open exclusively by another program are reported as such.
+- **Sockets.** `TCP_NODELAY`, the 64 KiB send buffer on word lines, and TCP keepalives (`SO_KEEPALIVE`, `TCP_KEEPIDLE`, `TCP_KEEPINTVL`, `TCP_KEEPCNT`, Windows 10 1709 and later) are set just as on Linux. DSCP (`IP_TOS` / `IPV6_TCLASS`) is left out because Winsock ignores `IP_TOS` unless overridden in the registry, and `TCP_USER_TIMEOUT` has no counterpart here: dead lines are caught by TCP keepalives and the engine's own heartbeat and silence timers.
+- **Finding the computer.** `wires.rs` lists non-loopback interfaces on Windows so `searching.rs` sends its mDNS query out every IPv4 card rather than only the single lowest-metric adapter (which is often a VPN or a virtual Hyper-V/WSL card). Multicast does not cross L3 VPNs, and Windows Defender Firewall on a network marked Public can drop unicast UDP replies from a host address after a multicast send to `224.0.0.251`; in both cases outbound TCP still reaches the computer by the addresses in the pairing code, its last-known addresses, or a typed `add_place`.
+- **The key.** `Store` belongs to the app; on Windows the app seals `Kept` with DPAPI (`CryptProtectData` / `CryptUnprotectData`), bound to the signed-in user.
+- **`a-phone`.** The command-line twin of `a-computer` in `phones/a-phone`, for both Linux and Windows: pairs by a code typed, piped in or passed with `--pair`, sends and takes files and links, and reports every event one line at a time ([usage.txt](../phones/a-phone/src/usage.txt)). The tests in `phones/a-phone/tests` pair it with `a-computer` over the loopback and exchange files both ways.
 
 ## Installed
 

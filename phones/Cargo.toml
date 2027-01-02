@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["a-computer", "bridge", "uniffi-bindgen"]
+members = ["a-computer", "a-phone", "bridge", "uniffi-bindgen"]
 
 [workspace.package]
 version = "0.1.0"

@@ -24,6 +24,10 @@ thiserror.workspace = true
 tracing.workspace = true
 zeroize.workspace = true
 
+[target.'cfg(windows)'.dependencies]
+if-addrs.workspace = true
+winsafe.workspace = true
+
 [[test]]
 name = "suite"
 path = "tests/suite.rs"

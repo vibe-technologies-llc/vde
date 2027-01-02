@@ -1,11 +1,10 @@
 use std::{
     fs::{self, File},
     io,
-    os::unix::fs::FileExt,
     path::{Path, PathBuf},
 };
 
-use super::{DEEPEST, Item, ItemKind, Landing, MOST_ITEMS, Reading, Source};
+use super::{DEEPEST, Item, ItemKind, Landing, MOST_ITEMS, Reading, Source, system};
 
 #[derive(Debug)]
 pub struct FromPaths {
@@ -25,8 +24,9 @@ pub fn gathered<P: AsRef<Path>>(paths: &[P]) -> io::Result<(Vec<Item>, FromPaths
     for path in paths {
         let path = path.as_ref();
         let name = named(path)?;
+        let root = system::canonical_root(path);
 
-        gather(path, &[name], &mut items, &mut from)?;
+        gather(path, root.as_deref(), &[name], &mut items, &mut from)?;
     }
 
     Ok((items, FromPaths { paths: from }))
@@ -34,11 +34,12 @@ pub fn gathered<P: AsRef<Path>>(paths: &[P]) -> io::Result<(Vec<Item>, FromPaths
 
 fn gather(
     path: &Path,
+    chosen_root: Option<&Path>,
     below: &[String],
     items: &mut Vec<Item>,
     from: &mut Vec<PathBuf>,
 ) -> io::Result<()> {
-    let about = fs::metadata(path)?;
+    let about = fs::metadata(system::fs_path(path))?;
 
     if items.len() >= MOST_ITEMS || below.len() > DEEPEST {
         return Err(io::ErrorKind::FileTooLarge.into());
@@ -47,6 +48,7 @@ fn gather(
     let kind = if about.is_dir() {
         ItemKind::Folder
     } else if about.is_file() {
+        system::check_readable(path)?;
         ItemKind::File { size: about.len() }
     } else {
         return Ok(());
@@ -63,19 +65,19 @@ fn gather(
         return Ok(());
     }
 
-    let mut inside = fs::read_dir(path)?.collect::<io::Result<Vec<_>>>()?;
+    let mut inside = fs::read_dir(system::fs_path(path))?.collect::<io::Result<Vec<_>>>()?;
 
     inside.sort_by_key(fs::DirEntry::file_name);
 
     for entry in inside {
-        if entry.file_type()?.is_symlink() {
+        if system::is_link(&entry, chosen_root)? {
             continue;
         }
 
         let path = entry.path();
         let name = named(&path)?;
 
-        gather(&path, &[below, &[name]].concat(), items, from)?;
+        gather(&path, chosen_root, &[below, &[name]].concat(), items, from)?;
     }
 
     Ok(())
@@ -100,7 +102,7 @@ impl Source for FromPaths {
             .paths
             .get(index as usize)
             .ok_or(io::ErrorKind::NotFound)?;
-        let file = File::open(path)?;
+        let file = system::open_for_reading(path)?;
 
         if file.metadata()?.len() != item.size() {
             return Err(io::ErrorKind::InvalidData.into());
@@ -112,18 +114,13 @@ impl Source for FromPaths {
 
 impl Reading for File {
     fn read_at(&mut self, at: u64, into: &mut [u8]) -> io::Result<usize> {
-        loop {
-            match FileExt::read_at(self, into, at) {
-                Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
-                read => return read,
-            }
-        }
+        system::read_at(self, at, into)
     }
 }
 
 impl Landing for File {
     fn write_at(&mut self, at: u64, bytes: &[u8]) -> io::Result<()> {
-        self.write_all_at(bytes, at)
+        system::write_all_at(self, at, bytes)
     }
 
     fn cut_to(&mut self, length: u64) -> io::Result<()> {
