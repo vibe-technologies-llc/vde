@@ -488,8 +488,13 @@ impl Open {
     async fn close(
         &self,
         #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] bus: &Connection,
         #[zbus(object_server)] server: &ObjectServer,
     ) {
+        if !is_the_portal(bus, &header).await {
+            return;
+        }
+
         if let Some(path) = header.path() {
             self.sessions.end(path.as_str());
 
@@ -799,21 +804,24 @@ mod tests {
     use std::{
         collections::HashMap,
         io,
+        os::unix::net::UnixStream,
         path::Path,
         process::{Child, Command},
+        sync::Arc,
+        thread,
         time::Duration,
     };
 
     use vde_core::Turn;
     use vde_wayland::{ModeHere, ScreenHere, WindowHere};
     use vde_work::{Shared, SharedRegion};
-    use zbus::{OwnedVariant, Variant};
+    use zbus::{Connection, Guid, OwnedVariant, Variant, block_on, connection::Builder};
 
     use super::{
-        EMBEDDED, Node, SCREENS, Session, Sessions, Unshared, VENDOR, VERSION, WINDOWS, Wanted,
-        first_line, known_by,
+        EMBEDDED, Node, Open, SCREENS, Session, Sessions, Unshared, VENDOR, VERSION, WINDOWS,
+        Wanted, first_line, known_by,
     };
-    use crate::files::Options;
+    use crate::{files::Options, strangers};
 
     fn options(told: Vec<(&str, Variant<'static>)>) -> Options {
         told.into_iter()
@@ -1075,5 +1083,39 @@ mod tests {
             })
         );
         assert_eq!(Node::of(""), None);
+    }
+
+    #[test]
+    fn only_the_portal_closes_a_shared_session() {
+        const SESSION: &str = "/org/freedesktop/portal/desktop/session/1_1/cast";
+        const CLOSE: (&str, &str, &str) = (SESSION, "org.freedesktop.impl.portal.Session", "Close");
+
+        let sessions = Arc::<Sessions>::default();
+        let (ours, theirs) = UnixStream::pair().unwrap();
+        let served = Arc::clone(&sessions);
+
+        let server = thread::spawn(move || {
+            let builder = Builder::unix_stream(theirs)
+                .server(Guid::generate())
+                .p2p()
+                .serve_at(SESSION, Open { sessions: served });
+
+            block_on(builder.build()).unwrap()
+        });
+        let client: Connection = block_on(Builder::unix_stream(ours).p2p().build()).unwrap();
+        let _server = server.join().unwrap();
+
+        sessions
+            .0
+            .lock()
+            .insert(SESSION.to_owned(), Session::default());
+
+        strangers::asked_by(&client, ":1.66", CLOSE, &());
+
+        assert!(sessions.0.lock().contains_key(SESSION));
+
+        block_on(client.call_method(None::<&str>, CLOSE.0, Some(CLOSE.1), CLOSE.2, &())).unwrap();
+
+        assert!(!sessions.0.lock().contains_key(SESSION));
     }
 }

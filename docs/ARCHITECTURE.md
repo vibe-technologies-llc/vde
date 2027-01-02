@@ -187,9 +187,14 @@ program wants it shown first, as `xdg-desktop-portal` has asked or knows the ans
 
 **A program in a sandbox notifies and begins with the session by `vde-portal` too.** Its notifications are shown by
 `vde-notifications`, and the portal keeps its own names for them, a set for each program, so that none reaches those of
-another. What is pressed goes back with the token, to the program or to the action it offers over D-Bus. Which programs have
-a window is told as the compositor tells it. Stopping one that runs without a window is only ever what was pressed, never
-what Escape says. Autostart is a file named after the program, and one that the person wrote is left as it is.
+another. Reading what came along, posting and withdrawing are serialised for each program alone (up to
+32 waiting posts and 64 withdraws, and at most 256 programs waiting at once), so a slow notice never holds up another
+program's while a replace or withdraw stays behind the post before it. The shared table is locked only while it is read
+or changed; signals that arrive while a post is in flight are held briefly in a bounded queue and applied as soon as the
+post is recorded, so a press or a close is not lost. What is pressed goes back with the token, to the program or to the
+action it offers over D-Bus. Which programs have a window is told as the compositor tells it. Stopping one that runs
+without a window is only ever what was pressed, never what Escape says. Autostart is a file named after the program, and
+one that the person wrote is left as it is.
 
 **What was copied outlives its program**, and the compositor too: `vde-clipboard` reads it as soon as it is copied, gives it
 again once nobody else does, and shows what was copied before for Super+V. Older clipboard tools speak `wlr-data-control-v1` beside `ext-data-control-v1`, both kept from sandboxes and silent while the session is locked. A program that was not given the clipboard at any time, such as IntelliJ, which takes this way wherever it sees it, has it while it is typed into, as it would have the usual one,
@@ -4611,11 +4616,14 @@ connection past it), without the parts that bind `libwayland`. Nothing else in i
 
 **Only the portal is believed when it speaks for a program.** `vde-portal` and `vde-secrets` answer `xdg-desktop-portal`, which asked the person or knows
 the sandbox. Anybody on the bus can call them as well and claim that a picture was allowed, that a screen was shared before, or to be another Flatpak. So
-pictures, films, keys heard everywhere, beginning with the session and the secret of a sandbox are given only to a process that runs root's own
+pictures, films, keys heard everywhere (and opening their settings), notifications, monitoring or beginning with the session, reading which apps run, closing
+requests and sessions, and the secret of a sandbox are given only to a process that runs root's own
 `xdg-desktop-portal` (`is_the_portal` in `vde-kin`), which lies where a distribution installs it (`/usr/lib`, `/usr/libexec` or a package of Nix) and
 sees the same mounts as who asks, as a program can give itself mounts in which any file has that name. A unit that was given mounts of its own, as by
 `PrivateTmp`, is therefore not believed; the units of the distributions have none. What only puts a question to the person is answered for everybody. A button of a notice of
 `vde-portal` is believed only from the service that shows the notice, and what keeps the screen lit is ended only by who has it.
+Programs whose name is not known are asked about the screen one connection at a time (`Subject::Unknown`), keyed by the compositor's request number;
+answers, refusals and the refusal count apply to that one alone, nothing is kept for it after it leaves, and the question still says the program is unknown.
 
 **This is no wall against a program without a sandbox.** It runs as the person and can do what the person can, such as
 starting VDE's own programs or changing the settings. The table keeps honest programs within bounds, and sandboxes out.

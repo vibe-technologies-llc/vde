@@ -420,7 +420,7 @@ impl InputCapture {
         #[zbus(connection)] bus: &Connection,
         #[zbus(header)] header: Header<'_>,
     ) -> (u32, Results) {
-        if !self.0.is_connected(session_handle.as_str()) {
+        if !is_the_portal(bus, &header).await || !self.0.is_connected(session_handle.as_str()) {
             return (Answered::Failed as u32, Results::new());
         }
 

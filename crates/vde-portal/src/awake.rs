@@ -338,8 +338,13 @@ impl Session {
     async fn close(
         &self,
         #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] bus: &Connection,
         #[zbus(object_server)] server: &ObjectServer,
     ) {
+        if !is_the_portal(bus, &header).await {
+            return;
+        }
+
         if let Some(path) = header.path() {
             self.keeper
                 .told_of_the_lock
@@ -386,6 +391,7 @@ impl Inhibit {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn create_monitor(
         &self,
         _handle: OwnedObjectPath,
@@ -393,10 +399,16 @@ impl Inhibit {
         _app_id: String,
         _window: String,
         #[zbus(object_server)] server: &ObjectServer,
+        #[zbus(connection)] bus: &Connection,
+        #[zbus(header)] header: Header<'_>,
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
     ) -> u32 {
         const DONE: u32 = 0;
         const FAILED: u32 = 2;
+
+        if !is_the_portal(bus, &header).await {
+            return FAILED;
+        }
 
         let handle: ObjectPath<'_> = session_handle.clone().into();
         let session = Session {
@@ -679,5 +691,49 @@ mod tests {
         assert_eq!(asked_by(1 | 2), Kept::default());
         assert_eq!(asked_by(4), MACHINE);
         assert_eq!(asked_by(8), SCREENS);
+    }
+
+    #[test]
+    fn only_the_portal_monitors_the_session_and_closes_it() {
+        const MONITOR: (&str, &str, &str) = (
+            PLACE,
+            "org.freedesktop.impl.portal.Inhibit",
+            "CreateMonitor",
+        );
+        const REQUEST: &str = "/org/freedesktop/portal/desktop/request/1_1/monitor";
+        const SESSION: &str = "/org/freedesktop/portal/desktop/session/1_1/monitor";
+        const CLOSE: (&str, &str, &str) = (SESSION, "org.freedesktop.impl.portal.Session", "Close");
+
+        let keeper = Arc::<Keeper>::default();
+        let (client, _server) = reached(&keeper);
+        let request = ObjectPath::try_from(REQUEST).unwrap();
+        let session = ObjectPath::try_from(SESSION).unwrap();
+
+        let said = (request, session, "org.example.Film", "");
+
+        let denied = strangers::asked_by(&client, ":1.66", MONITOR, &said);
+
+        assert_eq!(denied.body().deserialize::<u32>().unwrap(), 2);
+        assert!(keeper.told_of_the_lock.lock().is_empty());
+
+        let allowed = block_on(client.call_method(
+            None::<&str>,
+            MONITOR.0,
+            Some(MONITOR.1),
+            MONITOR.2,
+            &said,
+        ))
+        .unwrap();
+
+        assert_eq!(allowed.body().deserialize::<u32>().unwrap(), 0);
+        assert_eq!(keeper.told_of_the_lock.lock().len(), 1);
+
+        strangers::asked_by(&client, ":1.66", CLOSE, &());
+
+        assert_eq!(keeper.told_of_the_lock.lock().len(), 1);
+
+        block_on(client.call_method(None::<&str>, CLOSE.0, Some(CLOSE.1), CLOSE.2, &())).unwrap();
+
+        assert!(keeper.told_of_the_lock.lock().is_empty());
     }
 }

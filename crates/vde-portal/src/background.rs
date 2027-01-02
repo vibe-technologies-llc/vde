@@ -67,7 +67,17 @@ impl From<&OpenWindow> for Running {
 
 #[interface(name = "org.freedesktop.impl.portal.Background")]
 impl Background {
-    async fn get_app_state(&self) -> zbus::fdo::Result<HashMap<String, Variant<'static>>> {
+    async fn get_app_state(
+        &self,
+        #[zbus(connection)] bus: &Connection,
+        #[zbus(header)] header: Header<'_>,
+    ) -> zbus::fdo::Result<HashMap<String, Variant<'static>>> {
+        if !is_the_portal(bus, &header).await {
+            return Err(zbus::fdo::Error::AccessDenied(
+                "only the portal may read what runs".to_owned(),
+            ));
+        }
+
         let Some(windows) = self.windows.lock().clone() else {
             return Err(zbus::fdo::Error::Failed(
                 "the windows are not known".to_owned(),
@@ -413,6 +423,18 @@ mod tests {
         assert!(!own.join("org.example.Mail.desktop").exists());
 
         let _ = fs::remove_dir_all(folder);
+    }
+
+    #[test]
+    fn only_the_portal_reads_what_runs() {
+        let windows = Windows::default();
+        let (client, _server) = reached(None, Windows::clone(&windows));
+
+        heard(&windows, vec![running("org.example.Mail", true)]);
+
+        let answer = strangers::asked_by(&client, ":1.66", (PLACE, INTERFACE, "GetAppState"), &());
+
+        assert_eq!(answer.message_type(), zbus::message::Type::Error);
     }
 
     #[test]
