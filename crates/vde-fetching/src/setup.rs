@@ -38,6 +38,8 @@ pub struct Setup {
     pub port: Option<u16>,
     #[doc(hidden)]
     pub local_peers_loopback: Option<u16>,
+    #[doc(hidden)]
+    pub disable_ipv6: bool,
     pub tell: Tell,
 }
 
@@ -77,6 +79,7 @@ impl Setup {
             .to_vec(),
             port: None,
             local_peers_loopback: None,
+            disable_ipv6: false,
             tell: Arc::new(tell),
         }
     }

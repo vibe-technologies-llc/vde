@@ -1,5 +1,5 @@
 use std::{
-    net::{TcpListener, UdpSocket},
+    net::{Ipv4Addr, Ipv6Addr, TcpListener, UdpSocket},
     sync::{Arc, atomic::Ordering},
     time::{Duration, Instant},
 };
@@ -99,10 +99,17 @@ fn sharing() -> World {
 
 fn port_free_for_both() -> u16 {
     std::iter::repeat_with(|| {
-        let listener = TcpListener::bind("0.0.0.0:0").ok()?;
-        let port = listener.local_addr().ok()?.port();
+        let port = TcpListener::bind((Ipv4Addr::UNSPECIFIED, 0))
+            .ok()?
+            .local_addr()
+            .ok()?
+            .port();
 
-        UdpSocket::bind(("0.0.0.0", port)).ok().map(|_| port)
+        UdpSocket::bind((Ipv4Addr::UNSPECIFIED, port)).ok()?;
+        TcpListener::bind((Ipv6Addr::UNSPECIFIED, port)).ok()?;
+        UdpSocket::bind((Ipv6Addr::UNSPECIFIED, port)).ok()?;
+
+        Some(port)
     })
     .flatten()
     .next()
@@ -325,6 +332,98 @@ fn people_find_each_other_without_a_tracker() {
             },
             |setup| {
                 setup.share_with_strangers = true;
+                setup.meeting_points = vec![format!("127.0.0.1:{port}")];
+            },
+        )
+    };
+    let first = through(Some(100.0));
+    let mut second = through(None);
+
+    give(&first, &described, files);
+    std::thread::sleep(Duration::from_millis(500));
+
+    let id = second.add(Source::torrent(&described).expect("a torrent"));
+
+    second.finished(id);
+    assert_whole(&second, files);
+}
+
+#[test]
+fn a_torrent_is_loaded_from_a_peer_met_over_ipv6_only() {
+    let film = noise(2 * MIB, 69);
+    let files: &[(&str, &[u8])] = &[("a.mp4", &film)];
+    let described = torrent(files, None);
+    let port = port_free_for_both();
+    let middle = World::with(Limits::default(), |setup| {
+        setup.share_with_strangers = true;
+        setup.find_local_peers = false;
+        setup.meeting_points.clear();
+        setup.port = Some(port);
+    });
+    let wakes = middle.add(
+        Source::read("magnet:?xt=urn:btih:1123456789abcdef0123456789abcdef01234567")
+            .expect("a magnet"),
+    );
+
+    middle.until(wakes, |download| download.state == State::Starting);
+    std::thread::sleep(Duration::from_millis(100));
+
+    let through = |ratio| {
+        World::with(
+            Limits {
+                share_until_ratio: ratio,
+                ..Limits::default()
+            },
+            |setup| {
+                setup.share_with_strangers = true;
+                setup.find_local_peers = false;
+                setup.meeting_points = vec![format!("[::1]:{port}")];
+            },
+        )
+    };
+    let first = through(Some(100.0));
+    let mut second = through(None);
+
+    give(&first, &described, files);
+    std::thread::sleep(Duration::from_millis(500));
+
+    let id = second.add(Source::torrent(&described).expect("a torrent"));
+
+    second.finished(id);
+    assert_whole(&second, files);
+}
+
+#[test]
+fn without_ipv6_ipv4_dht_finds_peers_as_before() {
+    let film = noise(2 * MIB, 70);
+    let files: &[(&str, &[u8])] = &[("a.mp4", &film)];
+    let described = torrent(files, None);
+    let port = port_free_for_both();
+    let middle = World::with(Limits::default(), |setup| {
+        setup.share_with_strangers = true;
+        setup.find_local_peers = false;
+        setup.disable_ipv6 = true;
+        setup.meeting_points.clear();
+        setup.port = Some(port);
+    });
+    let wakes = middle.add(
+        Source::read("magnet:?xt=urn:btih:2123456789abcdef0123456789abcdef01234567")
+            .expect("a magnet"),
+    );
+
+    middle.until(wakes, |download| download.state == State::Starting);
+    std::thread::sleep(Duration::from_millis(100));
+
+    let through = |ratio| {
+        World::with(
+            Limits {
+                share_until_ratio: ratio,
+                ..Limits::default()
+            },
+            |setup| {
+                setup.share_with_strangers = true;
+                setup.find_local_peers = false;
+                setup.disable_ipv6 = true;
                 setup.meeting_points = vec![format!("127.0.0.1:{port}")];
             },
         )

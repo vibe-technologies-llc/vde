@@ -1797,6 +1797,14 @@ the list, and a few more load. `vde-fetch` is its window.
   go out only on non-loopback multicast interfaces when a torrent begins and then at most every five minutes, never more than once a minute, and stay off for
   private torrents or when `share_with_strangers` or `find_local_peers` is false. Heard packets are bounded in length, checked for form, non-zero port and a
   loaded info hash, rate-limited by the minute, and taken only at the sender's own address, which over IPv4 must be a private one.
+- **The DHT speaks both IPv4 and IPv6 (BEP 32)** through separate routing tables, peer stores and UDP sockets (the IPv6 one `IPV6_V6ONLY`, sharing the IPv4
+  port when free), and the incoming peer listener answers on both families on that same port. Meeting points are resolved for both families; lookups and
+  announcements run in both at once, honouring `want` (`n4`, `n6`, both or default by sender family) with 38-byte `nodes6` entries and 18-byte `values` over
+  IPv6. Replies carry the requester's packed address in `ip` (BEP 42), read-only senders (`ro: 1`, BEP 43) are kept out of the tables, tokens rotate and are
+  bound to the sender's address, unusable addresses (mapped IPv4, link-local, multicast, unspecified, port 0) are dropped, and table slots, peer-store slots and
+  query rate limits are capped per IPv4 host and per IPv6 `/64`. When IPv6 is unavailable or unreachable, IPv4 carries on silently without failing or logging;
+  because `[::]` binds on Linux even before a global address is configured, IPv6 that arrives later is used on the next lookup without a restart. Private
+  torrents never touch the DHT.
 
 ## Containers
 

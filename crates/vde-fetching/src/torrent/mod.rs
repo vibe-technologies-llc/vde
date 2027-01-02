@@ -15,7 +15,7 @@ mod words;
 
 use std::{
     collections::HashMap,
-    net::{SocketAddr, TcpListener},
+    net::{Ipv6Addr, SocketAddr, SocketAddrV6, TcpListener},
     path::{Path, PathBuf},
     sync::{
         Arc, OnceLock,
@@ -25,6 +25,10 @@ use std::{
 };
 
 use parking_lot::Mutex;
+use rustix::net::{
+    AddressFamily, SocketFlags, SocketType, bind, listen, socket_with,
+    sockopt::{set_ipv6_v6only, set_socket_reuseaddr},
+};
 use smol::{Async, Task, Timer, channel::Receiver, future::FutureExt};
 
 use self::{
@@ -92,6 +96,7 @@ pub(crate) struct Swarms {
     meeting_points: Vec<String>,
     wanted_port: u16,
     local_loopback: Option<u16>,
+    disable_ipv6: bool,
     open: OnceLock<Open>,
     running: Arc<Mutex<Running>>,
 }
@@ -124,6 +129,7 @@ impl Swarms {
             meeting_points: setup.meeting_points.clone(),
             wanted_port: setup.port.unwrap_or(0),
             local_loopback: setup.local_peers_loopback,
+            disable_ipv6: setup.disable_ipv6,
             open: OnceLock::new(),
             running: Arc::default(),
         })
@@ -201,6 +207,7 @@ impl Swarms {
                     self.client.clone(),
                     port.unwrap_or(0),
                     self.meeting_points.clone(),
+                    !self.disable_ipv6,
                 ),
                 local,
             }
@@ -208,11 +215,54 @@ impl Swarms {
     }
 
     fn welcome_everybody(&self) -> Option<u16> {
-        let any = |port| SocketAddr::from(([0, 0, 0, 0], port));
-        let listener = Async::<TcpListener>::bind(any(self.wanted_port))
-            .or_else(|_| Async::<TcpListener>::bind(any(0)))
-            .ok()?;
-        let port = listener.get_ref().local_addr().ok()?.port();
+        let (listeners, port) = self.open_listeners()?;
+
+        for listener in listeners {
+            self.accept_on(listener);
+        }
+
+        Some(port)
+    }
+
+    fn open_listeners(&self) -> Option<(Vec<Async<TcpListener>>, u16)> {
+        let any_v4 = |port| SocketAddr::from(([0, 0, 0, 0], port));
+        let allow_v6 = !self.disable_ipv6;
+
+        if self.wanted_port == 0 && allow_v6 {
+            for _ in 0..3 {
+                if let Ok(v4) = Async::<TcpListener>::bind(any_v4(0))
+                    && let Ok(port) = v4.get_ref().local_addr().map(|address| address.port())
+                    && let Some(v6) = open_v6_listener(port)
+                {
+                    return Some((vec![v4, v6], port));
+                }
+            }
+        }
+
+        if let Ok(v4) = Async::<TcpListener>::bind(any_v4(self.wanted_port))
+            .or_else(|_| Async::<TcpListener>::bind(any_v4(0)))
+            && let Ok(port) = v4.get_ref().local_addr().map(|address| address.port())
+        {
+            let mut listeners = vec![v4];
+
+            if allow_v6 && let Some(v6) = open_v6_listener(port) {
+                listeners.push(v6);
+            }
+
+            return Some((listeners, port));
+        }
+
+        if allow_v6
+            && let Some(v6) = open_v6_listener(self.wanted_port).or_else(|| open_v6_listener(0))
+            && let Ok(port) = v6.get_ref().local_addr().map(|address| address.port())
+        {
+            return Some((vec![v6], port));
+        }
+
+        None
+    }
+
+    fn accept_on(&self, listener: Async<TcpListener>) {
         let running = self.running.clone();
         let crew = self.crew.clone();
         let own_id = self.own_id;
@@ -265,8 +315,6 @@ impl Swarms {
                 }
             })
             .detach();
-
-        Some(port)
     }
 
     fn announcer(
@@ -764,6 +812,23 @@ async fn make_whole(share: &Share, swarm: &Arc<Swarm>, path: &Path) -> Result<Pa
     share.facts.lock().path = Some(finished.clone());
 
     Ok(finished)
+}
+
+fn open_v6_listener(port: u16) -> Option<Async<TcpListener>> {
+    let fd = socket_with(
+        AddressFamily::INET6,
+        SocketType::STREAM,
+        SocketFlags::CLOEXEC | SocketFlags::NONBLOCK,
+        None,
+    )
+    .ok()?;
+
+    set_socket_reuseaddr(&fd, true).ok()?;
+    set_ipv6_v6only(&fd, true).ok()?;
+    bind(&fd, &SocketAddrV6::new(Ipv6Addr::UNSPECIFIED, port, 0, 0)).ok()?;
+    listen(&fd, 128).ok()?;
+
+    Async::new(TcpListener::from(fd)).ok()
 }
 
 fn remove_all(path: &Path) {
