@@ -695,6 +695,14 @@ impl Greeter {
             return self.word();
         }
 
+        if self.has_caps_lock {
+            return Some(Word {
+                icon: Some(Icon::Warning),
+                text: common::caps_lock_is_on().to_owned(),
+                tone: Tone::Warning,
+            });
+        }
+
         self.layout()
             .filter(|_| self.layouts.len() > 1)
             .map(|layout| Word {
@@ -1690,6 +1698,28 @@ mod tests {
 
     fn chosen(greeter: &Greeter) -> &str {
         greeter.desktop().unwrap().id.as_str()
+    }
+
+    #[test]
+    fn after_a_wrong_password_it_still_says_that_caps_lock_is_on() {
+        let (mut greeter, mut desk, _asked) = at_the_door(None);
+
+        greeter.update(
+            Message::Told(Told::Refused(Refusal::Wrong {
+                again_in: Duration::ZERO,
+            })),
+            &mut desk,
+        );
+
+        assert!(greeter.is_wrong());
+        assert!(greeter.below_the_field().is_none());
+
+        greeter.update(Message::CapsLock(true), &mut desk);
+
+        assert_eq!(
+            greeter.below_the_field().unwrap().text,
+            vde_words::common::caps_lock_is_on()
+        );
     }
 
     #[test]

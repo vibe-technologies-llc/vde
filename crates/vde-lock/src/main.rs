@@ -299,6 +299,18 @@ impl Lock {
         self.answer == Answer::Wrong && !self.asks_the_pin
     }
 
+    fn below_the_field(&self) -> Option<Word> {
+        if !self.is_wrong() {
+            return self.word();
+        }
+
+        self.has_caps_lock.then(|| Word {
+            icon: Some(Icon::Warning),
+            text: common::caps_lock_is_on().to_owned(),
+            tone: Tone::Warning,
+        })
+    }
+
     fn of_the_key(&self) -> Option<Element<Message>> {
         if self.asks_the_pin {
             return Some(way_to(
@@ -461,8 +473,7 @@ impl App for Lock {
             })
         };
         let mut below = self
-            .word()
-            .filter(|_| !self.is_wrong())
+            .below_the_field()
             .map(|word| Element::from(Greeting::Word(word)))
             .into_iter()
             .chain(self.of_the_key())
@@ -1117,6 +1128,25 @@ mod tests {
 
         assert!(!shown.contains("hunter2"));
         assert!(!shown.contains('7'));
+    }
+
+    #[test]
+    fn after_a_wrong_password_it_still_says_that_caps_lock_is_on() {
+        let (way, _, folder) = test_way("caps", "exit 1");
+        let mut lock = Lock::new(way, None);
+
+        lock.answer = Answer::Wrong;
+
+        assert!(lock.below_the_field().is_none());
+
+        lock.has_caps_lock = true;
+
+        assert_eq!(
+            lock.below_the_field().unwrap().text,
+            vde_words::common::caps_lock_is_on()
+        );
+
+        fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]
