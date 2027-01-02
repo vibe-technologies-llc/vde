@@ -34,6 +34,8 @@ Found by reading the code, not by running it: each begins with a test that shows
 
 ### Editor, calculator and toolkit
 
+- [S] A long field of one line is cut between two letters that the font moves closer together: with a proportional Japanese font "ト。" stands 0.26 px apart from the
+  uncut line, and `a_cut_long_field_places_every_letter_where_shaping_the_whole_line_does` fails where such a font is installed. Cut elsewhere, or bring a font of its own.
 - [S] A page of `vde-tasks` with its graphs takes 0.6 ms to lay out where other programs take 0.01 to 0.1 ms, as `Curve::at` and `Stroke::through` work every graph out again for each picture.
 - [S] A drag is told to `update` for every move the mouse sends, and the page is laid out for each, which a mouse of 8000 Hz makes too much on a deep page: 0.1 to 0.25 ms a move. Fewer moves would be other messages to programs, so it has to be settled first whether a program may miss the ones between two pictures.
 
