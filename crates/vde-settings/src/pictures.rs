@@ -6,9 +6,9 @@ use std::{
 };
 
 use vde_config::{
-    Codec, ColourRange, Depth, DeviceSound, DrawingTablet, OfDay, Page, PenButton, Power,
-    ProgramSound, Resampling, Screen, ScreenWallpaper, SeenIcon, Settings, Shows, SideBySide,
-    Sound as SoundSettings, Strangers, Tiles, TitleBars, Turns, Typing,
+    Codec, ColourRange, Depth, DeviceSound, DrawingTablet, MagnifierShape, OfDay, Page, PenButton,
+    Power, ProgramSound, Resampling, Screen, ScreenWallpaper, SeenIcon, Settings, Shows,
+    SideBySide, Sound as SoundSettings, Strangers, Tiles, TitleBars, Turns, Typing,
 };
 use vde_connections::{
     joining::{Field, Kind as Secured, Told},
@@ -300,6 +300,45 @@ fn the_page_of_the_taskbar_is_drawn_in_every_look() {
 
         let pixels = window.pictured(&renderer).unwrap();
         let path = Path::new(INTO).join(format!("{name}-settings.png"));
+
+        write_a_png(&pixels, File::create(path).unwrap()).unwrap();
+    }
+}
+
+#[test]
+#[ignore = "draws with a graphics card and is looked at by a person"]
+fn the_page_of_accessibility_is_drawn_in_every_look() {
+    fs::create_dir_all(INTO).unwrap();
+
+    let renderer = Renderer::open_to_draw().unwrap();
+
+    for (look, appearance, text) in [
+        ("dark", Appearance::Dark, 1.0),
+        ("light", Appearance::Light, 1.0),
+        ("large-text", Appearance::Dark, 1.5),
+    ] {
+        let mut settings = Settings {
+            appearance,
+            ..Settings::default()
+        };
+
+        settings.text.size = text;
+        settings.ease.magnifier.shape = MagnifierShape::PartOfTheScreen;
+        settings.ease.magnifier.turns_light_to_dark = true;
+
+        let app = SettingsApp {
+            page: Page::Ease,
+            settings: settings.clone(),
+            ..SettingsApp::default()
+        };
+        let measure = Offscreen::<SettingsApp>::measure_of(&renderer, &settings);
+
+        let mut window = Offscreen::of(app, &settings, measure);
+
+        window.is_sized(1060, if text > 1.0 { 2400 } else { 1700 });
+
+        let pixels = window.pictured(&renderer).unwrap();
+        let path = Path::new(INTO).join(format!("{look}-settings-accessibility.png"));
 
         write_a_png(&pixels, File::create(path).unwrap()).unwrap();
     }

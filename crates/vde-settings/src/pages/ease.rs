@@ -1,4 +1,4 @@
-use vde_config::{Colours, Does, Ease, FocusRing, LetterSpacing, LineSpacing};
+use vde_config::{Colours, Does, Ease, FocusRing, LetterSpacing, LineSpacing, MagnifierShape};
 use vde_toolkit::{Element, Tone};
 
 use super::shortcuts;
@@ -79,9 +79,39 @@ pub fn fill(sheet: &mut Sheet) {
             |settings| &mut settings.ease.enlarges_a_shaken_pointer,
         ),
     ];
-    let magnifier = [Does::Enlarge, Does::Reduce, Does::UsualSize]
+    let shape = vec![
+        sheet.drops(
+            words::ease_magnifier_view(),
+            words::ease_magnifier_view_about(),
+            [
+                (
+                    words::ease_magnifier_view_whole_screen(),
+                    MagnifierShape::WholeScreen,
+                ),
+                (words::ease_magnifier_view_lens(), MagnifierShape::Lens),
+                (
+                    words::ease_magnifier_view_part(),
+                    MagnifierShape::PartOfTheScreen,
+                ),
+            ]
+            .map(|(name, shape)| (name.to_owned(), shape))
+            .into(),
+            |settings| &mut settings.ease.magnifier.shape,
+        ),
+        sheet.switch(
+            words::ease_magnifier_dark(),
+            words::ease_magnifier_dark_about(),
+            |settings| &mut settings.ease.magnifier.turns_light_to_dark,
+        ),
+    ];
+
+    let magnifier = shape
         .into_iter()
-        .map(|does| shortcuts::row_of(sheet, &keys, does))
+        .chain(
+            [Does::Enlarge, Does::Reduce, Does::UsualSize]
+                .into_iter()
+                .map(|does| shortcuts::row_of(sheet, &keys, does)),
+        )
         .chain([told(
             words::ease_by_the_wheel(),
             words::ease_by_the_wheel_keys(),

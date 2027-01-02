@@ -15,8 +15,8 @@ use vde_core::{Edge, Turn};
 use vde_theme::Appearance;
 
 use crate::{
-    Codec, DeviceSound, Does, Numbered, Numbers, OwnText, Power, Rule, Settings, SideBySide,
-    VERSION,
+    Codec, DeviceSound, Does, Magnifier, Numbered, Numbers, OwnText, Power, Rule, Settings,
+    SideBySide, VERSION,
     error::{Error, Result},
     lock::Lock,
     screens::{ColourRange, Screen, Varies, turning},
@@ -1089,6 +1089,7 @@ impl Settings {
         self.write_the_powers(file.as_table_mut());
         self.write_the_sound(file.as_table_mut());
         self.write_the_tablets(file.as_table_mut());
+        self.write_the_magnifier(file.as_table_mut());
         self.write_the_rules(file.as_table_mut());
         self.write_the_weather(file.as_table_mut());
 
@@ -1141,6 +1142,23 @@ impl Settings {
         }
 
         file
+    }
+
+    fn write_the_magnifier(&self, file: &mut Table) {
+        let usual = Magnifier::default();
+        let chosen = &self.ease.magnifier;
+
+        put_all(
+            file,
+            ["ease", "magnifier"],
+            vec![
+                ("shape", unless_usual(&chosen.shape, &usual.shape)),
+                (
+                    "turns-light-to-dark",
+                    unless_usual(&chosen.turns_light_to_dark, &usual.turns_light_to_dark),
+                ),
+            ],
+        );
     }
 
     fn write_the_tablets(&self, file: &mut Table) {
@@ -1928,16 +1946,16 @@ mod tests {
         Codec, ColourRange, Colours, Comes, Corner, Corners, Crosses, Day, Degrees, Depth, Desks,
         Detail, DeviceSound, Does, DrawingTablet, Ease, Editor, Error, Files, Filling, Films,
         Fitting, FocusRing, Glass, GlobalShortcuts, Hiding, Hours, Icons, InACorner, InTheMenu,
-        InputCapture, Keyboard, Keyring, LastPart, LetterSpacing, Lid, LineSpacing, Marking,
-        Motion, Movement, NightLight, Notifications, Numbered, OfDay, Offered, OnDesktop, Opens,
-        OpensAt, OwnText, Pace, Painted, Panel, Part, PenButton, PictureFile, Pictures, Pointer,
-        Power, Powers, Preferences, ProgramSound, QuickMenu, QuickPart, QuickTile, RemoteControl,
-        Resampling, Rest, Rule, Ruled, Screen, ScreenWallpaper, Session, SessionPart, Settings,
-        SideBySide, SidePart, Sorted, Sound, Start, StartButton, StartLists, StartPlace, Strangers,
-        Stroked, SuperAlone, SuperScroll, Switcher, Tasks, Tenths, Terminal, TerminalCursor,
-        TerminalRightClick, Text, Tiles, Time, TipFeel, TitleBars, TitleButtons, Touchpad,
-        Touchscreen, Turns, Typing, Varies, Vpn, Wallpaper, Weather, WeatherPlace, When, WhenEmpty,
-        Windows, X11Scale,
+        InputCapture, Keyboard, Keyring, LastPart, LetterSpacing, Lid, LineSpacing, Magnifier,
+        MagnifierShape, Marking, Motion, Movement, NightLight, Notifications, Numbered, OfDay,
+        Offered, OnDesktop, Opens, OpensAt, OwnText, Pace, Painted, Panel, Part, PenButton,
+        PictureFile, Pictures, Pointer, Power, Powers, Preferences, ProgramSound, QuickMenu,
+        QuickPart, QuickTile, RemoteControl, Resampling, Rest, Rule, Ruled, Screen,
+        ScreenWallpaper, Session, SessionPart, Settings, SideBySide, SidePart, Sorted, Sound,
+        Start, StartButton, StartLists, StartPlace, Strangers, Stroked, SuperAlone, SuperScroll,
+        Switcher, Tasks, Tenths, Terminal, TerminalCursor, TerminalRightClick, Text, Tiles, Time,
+        TipFeel, TitleBars, TitleButtons, Touchpad, Touchscreen, Turns, Typing, Varies, Vpn,
+        Wallpaper, Weather, WeatherPlace, When, WhenEmpty, Windows, X11Scale,
     };
 
     struct Folder(PathBuf);
@@ -2479,6 +2497,10 @@ mod tests {
                 do_keys_rest_for: 300,
                 enlarges_a_shaken_pointer: false,
                 reads_the_screen: true,
+                magnifier: Magnifier {
+                    shape: MagnifierShape::PartOfTheScreen,
+                    turns_light_to_dark: true,
+                },
             },
             corners: Corners {
                 top_left: InACorner::AllWindows,

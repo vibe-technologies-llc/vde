@@ -3025,7 +3025,22 @@ keys from the keyboard.
 - **The magnifier is a glass before the last step.** The whole screen is drawn as ever and only the last pass (`Glass`, a part of `Correction`)
   reads it from nearer, so that nothing is laid out or drawn anew and moving costs one pass. `Lens` follows the pointer at
   once and glides to where the person writes. While it enlarges, no picture is shown past the shader and the pointer is drawn
-  into the picture. Pictures taken of the screen keep the usual size.
+  into the picture. Pictures taken of the screen have their own canvases, which are given no glass, and keep the usual size,
+  place and colours.
+  - **It has three shapes** (`[ease.magnifier] shape`). Over the whole screen the place under the pointer stays where it is. A lens
+    is the same reading, limited to a box (`Rimmed`) around the pointer of at most 480 × 320 and half the screen each way, held
+    inside the screen, so that a click lands on what is seen there. A part of the screen is the upper third over its whole width,
+    showing what is around the pointer or the caret in its middle; windows are not laid out anew. Once the pointer or the caret
+    is in the third it lies on, it goes to the other third, and stays until they come into that one: the middle third changes
+    nothing, so it cannot go to and fro at a border. A line of 2 in the theme's faint text
+    lies around a lens and between a part and the rest, as the usual line is hardly seen by weak eyes.
+  - **Light turned to dark** (`turns-light-to-dark`) is of what is enlarged alone. `vde_color::turned_to_dark`, which the shader
+    is held to, takes each channel at gamma 2.2 and moves all three by `1 - most - least`, so that white becomes black, a grey
+    is as far from the other end and a colour keeps its hue and strength: a red stays a red. What is brighter than the white of
+    papers (HDR) is first brought down to it by scaling all three, so nothing ends brighter than that white. It is done on the
+    light the shader has before the matrix of the screen, and so before the filters for weak eyes and the night light, which
+    are made for what reaches the eyes: turned afterwards, what a filter moved into a channel to make it tell apart would be
+    turned back into darkness.
 
 ## Frames
 

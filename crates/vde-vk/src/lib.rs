@@ -32,7 +32,7 @@ pub use crate::{
     parcel::{Original, Parcel, Reader},
     pipelines::{
         Alpha, Colours, Correction, Curve, Cut, ENCODING_POINTS, Glass, LightKept, Paint,
-        Parametric, Pipelines, Quad, Round, Signal, Stored, Yuv,
+        Parametric, Pipelines, Quad, Rimmed, Round, Signal, Stored, Yuv,
     },
     priority::{Priority, Standing},
     text::{Letter, Text, Worn},

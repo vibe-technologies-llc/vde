@@ -468,7 +468,7 @@ impl Server {
         let pointer = shell.pointer().map(|pointer| pointer.exactly_at.into());
 
         let caret = self.lens.is_needed(now).then(|| shell.caret()).flatten();
-        let looked = self.lens.looks(pointer, caret, now);
+        let looked = self.lens.looks(pointer, caret, |at| shell.area_at(at), now);
 
         for graphics in &mut self.graphics {
             graphics.look_through(looked, shell);
@@ -1339,7 +1339,14 @@ impl Server {
         shell.moves_as(self.settings.motion);
         shell.is_of_glass(self.settings.glass);
         shell.is_ruled_by(&self.settings.rules);
+
+        let line = Wear::of(self.settings.theme()).faint;
+
         self.lens.moves_at_once(self.settings.motion.is_reduced());
+        self.lens.is_made_as(
+            self.settings.ease.magnifier,
+            [line.red, line.green, line.blue].map(|part| f32::from(part) / 255.0),
+        );
 
         if let Some(graphics) = self.graphics.first() {
             shell.has_bars(Bars {

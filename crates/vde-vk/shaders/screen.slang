@@ -23,12 +23,16 @@ struct Look
     float enlarged;
     float2 enlarged_from;
     uint keeps_plain_light;
+    uint glass_at;
+    uint turns_dark;
 };
 
 static const float3 BRIGHTNESS = float3(0.2627, 0.6780, 0.0593);
 
 static const uint PREMULTIPLIED_OPTICAL = 1;
 static const uint STRAIGHT = 2;
+
+static const uint NOT_WITHIN_A_PART = 0xffffffffu;
 
 static const uint FLAT = 0;
 static const uint EDGE = 1;
@@ -960,10 +964,51 @@ float3 dithered(float3 display, float2 at, float levels)
     return (whole + round(sign(beside) * counts + (scattered - 0.5) * 0.998)) / levels;
 }
 
+float3 turned_to_dark(float3 light)
+{
+    float3 seen = pow(max(light, 0.0), 1.0 / GAMMA_OF_A_REFERENCE_DISPLAY);
+    float3 within = seen / max(1.0, max(seen.r, max(seen.g, seen.b)));
+    float most = max(within.r, max(within.g, within.b));
+    float least = min(within.r, min(within.g, within.b));
+
+    return pow(saturate(within + 1.0 - most - least), GAMMA_OF_A_REFERENCE_DISPLAY);
+}
+
+float4 enlarged_and_turned(int2 shown)
+{
+    float4 found = look.enlarged > 1.0 ? enlarged_light(shown) : light.Load(int3(shown, 0));
+
+    if (look.turns_dark == 0 || found.a <= 0.0)
+        return found;
+
+    return float4(turned_to_dark(found.rgb / found.a) * found.a, found.a);
+}
+
+float4 seen_through_the_glass(int2 shown)
+{
+    if (look.glass_at == NOT_WITHIN_A_PART)
+        return enlarged_and_turned(shown);
+
+    Quad part = quads[look.glass_at];
+    float2 half_size = part.area.zw / 2.0;
+    float away = distance_to_box(float2(shown) + 0.5 - part.area.xy - half_size, half_size, part.corner);
+    float within = saturate(0.5 - away);
+
+    if (within <= 0.0)
+        return light.Load(int3(shown, 0));
+
+    float4 found = enlarged_and_turned(shown);
+    float rim = within * saturate(0.5 + away + part.colour.a);
+
+    found = lerp(found, float4(untold_light(part.colour.rgb), 1.0), rim / within);
+
+    return within >= 1.0 ? found : lerp(light.Load(int3(shown, 0)), found, within);
+}
+
 float4 corrected(float4 position, float levels)
 {
     int2 shown = upright(int2(position.xy));
-    float4 found = look.enlarged > 1.0 ? enlarged_light(shown) : light.Load(int3(shown, 0));
+    float4 found = seen_through_the_glass(shown);
     float alpha = look.is_see_through != 0 ? found.a : 1.0;
 
     if (alpha <= 0.0)

@@ -562,6 +562,18 @@ impl Shell {
             .find(|known| known.shown.name == screen)
             .map(|known| known.area)
     }
+
+    pub fn area_at(&self, (x, y): (f64, f64)) -> Option<Rect> {
+        let point = Point {
+            x: x.floor() as i32,
+            y: y.floor() as i32,
+        };
+
+        self.screens
+            .iter()
+            .find(|known| known.area.holds(point))
+            .map(|known| known.area)
+    }
 }
 
 impl GlobalDispatch<WlOutput, String> for Shell {

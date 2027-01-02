@@ -25,8 +25,7 @@ Look here before an item is begun, and push a line of its own here first, so tha
 - Finished elsewhere, on its way to `master`: the engine of `vde-backup` (`vde-keeping`: pieces, seal, packs, thinning, checking, getting back, with its format written down), which is now tried by somebody who doubts it and has no
   window.
 - Begun on a third computer: the window of `vde-fonts`; the app for Android in `phones/android`; the page of printers in Settings, with its errand in `vde-helper`;
-  long fields of one line, and the clock that is drawn twice as the panel changes its width;
-  the magnifier as a lens, as a part of the screen and with light turned to dark. Programs of Wine told apart in the keyring is already finished
+  long fields of one line, and the clock that is drawn twice as the panel changes its width. Programs of Wine told apart in the keyring is already finished
   (`Runtime::Wine` in `vde-kin`, on its way with the keyring above): please leave it.
 
 ## 1. What goes wrong today
@@ -413,7 +412,7 @@ sends what is seen, heard or said to anybody: speech is made and understood on t
   and the lock as well.
 - [S] The pointer without a mouse: moved by the number block or any keys, and clicked by resting, with a ring that fills, and a small bar for what the next click is: left, right, double, dragging.
 - [M] Everything pressed without a pointer: a key puts short letters on all that can be pressed in the window in front, found over AT-SPI2 in any program that speaks it, and typing them presses it.
-- [M] The magnifier follows what has the focus too, as it does the pointer and the text that is typed; also as a lens or a part of the screen that stays beside the rest, and with the picture turned to light on dark.
+- [M] The magnifier follows what has the focus too, as it does the pointer and the text that is typed.
 - [L] Worked with one or two switches, a button, a breath or a wink of whatever sends a key: what is on the screen lights up in turn, by groups and then one by one, at the person's pace, over windows, menus and the keyboard on the screen.
 - [M] What is chosen or pointed at is read aloud without a screen reader, with the words marked as they are spoken, and a voice that is pleasant. Which engine is settled first: good voices run as small neural networks, which pure Rust can do (`rten`, `candle`),
   under licences that differ from voice to voice; `espeak-ng` is C.

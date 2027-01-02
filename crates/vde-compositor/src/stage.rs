@@ -1,5 +1,5 @@
 use vde_core::{Point, Rect, Rgba, Scale, Size};
-use vde_render::{Glass, Quad, Scene};
+use vde_render::{Glass, Quad, Rimmed, Scene};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Stage {
@@ -73,11 +73,21 @@ impl Stage {
         let share = 1.0 - glass.enlarges.recip();
         let [across, down] = glass.from;
 
+        let within = glass.within.map(|rimmed| {
+            let [left, top, width, height] = rimmed.area;
+
+            Rimmed {
+                area: [left + x as f32, top + y as f32, width, height],
+                ..rimmed
+            }
+        });
+
         Glass {
             from: [
                 (x as f32).mul_add(share, across),
                 (y as f32).mul_add(share, down),
             ],
+            within,
             ..glass
         }
     }
@@ -115,7 +125,7 @@ impl Stage {
 #[cfg(test)]
 mod tests {
     use vde_core::{Rect, Scale, Size};
-    use vde_render::Glass;
+    use vde_render::{Glass, Rimmed};
 
     use super::Stage;
 
@@ -185,6 +195,13 @@ mod tests {
         let glass = Glass {
             enlarges: 2.0,
             from: [200.0, 100.0],
+            within: Some(Rimmed {
+                area: [10.0, 20.0, 30.0, 40.0],
+                corner: 0.0,
+                line: 1.0,
+                colour: [0.0; 3],
+            }),
+            turns_light_to_dark: false,
         };
 
         let shifted = stage.seen_through(glass);
@@ -192,5 +209,9 @@ mod tests {
 
         assert!((seen(shifted, 96.0 + 400.0) - (96.0 + seen(glass, 400.0))).abs() < 1e-3);
         assert!((shifted.from[1] - 100.0).abs() < 1e-3);
+        assert_eq!(
+            shifted.within.map(|rimmed| rimmed.area),
+            Some([106.0, 20.0, 30.0, 40.0])
+        );
     }
 }

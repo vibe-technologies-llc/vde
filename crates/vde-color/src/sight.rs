@@ -1,6 +1,7 @@
 use crate::{matrix::Matrix, primaries::Primaries};
 
 const LIGHT_OF_BT709: [f64; 3] = [0.2126, 0.7152, 0.0722];
+const GAMMA_LIGHTNESS_IS_TURNED_IN: f64 = 2.2;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Sight {
@@ -29,6 +30,21 @@ impl Filter {
     pub fn is_none(&self) -> bool {
         *self == Self::default()
     }
+}
+
+pub fn turned_to_dark(light: [f64; 3]) -> [f64; 3] {
+    let seen = light.map(|light| light.max(0.0).powf(GAMMA_LIGHTNESS_IS_TURNED_IN.recip()));
+    let brightest = seen.into_iter().fold(1.0, f64::max);
+    let within = seen.map(|seen| seen / brightest);
+
+    let most = within.into_iter().fold(0.0, f64::max);
+    let least = within.into_iter().fold(1.0, f64::min);
+
+    within.map(|seen| {
+        (seen + 1.0 - most - least)
+            .clamp(0.0, 1.0)
+            .powf(GAMMA_LIGHTNESS_IS_TURNED_IN)
+    })
 }
 
 impl Sight {
@@ -88,7 +104,7 @@ impl Sight {
 
 #[cfg(test)]
 mod tests {
-    use super::Sight;
+    use super::{Sight, turned_to_dark};
     use crate::{Matrix, Primaries};
 
     const ALL: [Sight; 3] = [Sight::WeakInRed, Sight::WeakInGreen, Sight::WeakInBlue];
@@ -109,6 +125,47 @@ mod tests {
             .map(|(one, other)| (one - other).powi(2))
             .sum::<f64>()
             .sqrt()
+    }
+
+    fn is_about(found: [f64; 3], wanted: [f64; 3]) -> bool {
+        found
+            .into_iter()
+            .zip(wanted)
+            .all(|(found, wanted)| (found - wanted).abs() < 1e-9)
+    }
+
+    #[test]
+    fn white_turns_black_black_turns_white_and_a_grey_is_as_far_from_the_other_end() {
+        let dim = 0.2_f64.powf(2.2);
+        let bright = 0.8_f64.powf(2.2);
+
+        assert!(is_about(turned_to_dark([1.0; 3]), [0.0; 3]));
+        assert!(is_about(turned_to_dark([0.0; 3]), [1.0; 3]));
+        assert!(is_about(turned_to_dark([dim; 3]), [bright; 3]));
+        assert!(is_about(turned_to_dark([bright; 3]), [dim; 3]));
+    }
+
+    #[test]
+    fn a_colour_keeps_its_hue_as_its_lightness_turns() {
+        assert!(is_about(turned_to_dark([1.0, 0.0, 0.0]), [1.0, 0.0, 0.0]));
+        assert!(is_about(turned_to_dark([0.0, 0.0, 1.0]), [0.0, 0.0, 1.0]));
+
+        let [red, green, blue] = turned_to_dark([1.0, 0.5, 0.5]);
+
+        assert!(red > green && green == blue, "{red} {green} {blue}");
+        assert!(red < 1.0 && green < 0.5);
+    }
+
+    #[test]
+    fn what_is_brighter_than_white_or_past_the_gamut_never_ends_brighter_than_white() {
+        assert!(is_about(turned_to_dark([4.0; 3]), [0.0; 3]));
+        assert!(is_about(turned_to_dark([4.0, 0.0, 0.0]), [1.0, 0.0, 0.0]));
+
+        for light in [[4.0, 1.0, 0.0], [-0.1, 0.5, 2.0], [0.0, -1.0, -1.0]] {
+            for turned in turned_to_dark(light) {
+                assert!((0.0..=1.0).contains(&turned), "{light:?} {turned}");
+            }
+        }
     }
 
     #[test]

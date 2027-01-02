@@ -510,6 +510,7 @@ struct Drawn<'a> {
     keeps_the_shown: bool,
     first_of_the_blurs: usize,
     first_of_the_table: usize,
+    first_of_the_glass: usize,
 }
 
 pub struct Painter {
@@ -806,6 +807,12 @@ impl Painter {
             quads.put(Laid::packed(table.iter().flatten().copied()));
         }
 
+        let first_of_the_glass = quads.count;
+
+        if let Some(within) = correction.glass.and_then(|glass| glass.within) {
+            quads.put([Laid::of_a_rim(within)]);
+        }
+
         self.wait()?;
         self.hold(&quads)?;
         self.held = held;
@@ -867,6 +874,7 @@ impl Painter {
                     keeps_the_shown: has_kept_it,
                     first_of_the_blurs,
                     first_of_the_table,
+                    first_of_the_glass,
                 },
                 correction,
                 cut,
@@ -1247,7 +1255,11 @@ impl Painter {
         }));
 
         self.begin()?;
-        self.constants(correction, cut, drawn_now.first_of_the_table);
+        self.constants(
+            correction,
+            cut,
+            (drawn_now.first_of_the_table, drawn_now.first_of_the_glass),
+        );
         self.turn(&begins);
         self.make_the_blurs(drawn_now, (nothing, drawn, read), cut);
         self.look_at(self.light.extent);
@@ -1410,7 +1422,7 @@ impl Painter {
         }
     }
 
-    fn constants(&self, correction: &Correction, cut: &Cut, table_at: usize) {
+    fn constants(&self, correction: &Correction, cut: &Cut, (table_at, glass_at): (usize, usize)) {
         let raw = &self.opened().raw;
 
         unsafe {
@@ -1427,7 +1439,14 @@ impl Painter {
                 self.pipelines.layout,
                 SEEN_BY_BOTH,
                 0,
-                Look::new(self.light.extent, correction, cut, self.onto.turn, table_at).bytes(),
+                Look::new(
+                    self.light.extent,
+                    correction,
+                    cut,
+                    self.onto.turn,
+                    (table_at, glass_at),
+                )
+                .bytes(),
             );
         }
     }
@@ -2963,6 +2982,8 @@ mod tests {
                 glass: Some(Glass {
                     enlarges: 4.0,
                     from: [8.0, 8.0],
+                    within: None,
+                    turns_light_to_dark: false,
                 }),
                 ..AS_IT_IS
             };
@@ -3026,6 +3047,8 @@ mod tests {
                 glass: Some(Glass {
                     enlarges: 2.5,
                     from: [7.0, 3.0],
+                    within: None,
+                    turns_light_to_dark: false,
                 }),
                 ..AS_IT_IS
             };

@@ -25,7 +25,7 @@ pub use crate::{
     measured::Measured,
     primaries::{Chromaticity, Primaries},
     profile_file::{FileError, MOST_PROFILE_BYTES, ProfileFile},
-    sight::{Filter, Sight},
+    sight::{Filter, Sight, turned_to_dark},
     stored::{Alpha, Range, Stored},
     transfer::{ENCODING_POINTS, Encoding, Transfer},
     yuv::{Chroma, Coefficients, FromRgb, IntoRgb, Yuv},

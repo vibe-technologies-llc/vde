@@ -256,6 +256,24 @@ impl Laid {
             .collect()
     }
 
+    pub const fn of_a_rim(rimmed: Rimmed) -> Self {
+        let Rimmed {
+            area,
+            corner,
+            line,
+            colour: [red, green, blue],
+        } = rimmed;
+
+        Self {
+            area,
+            colour: [red, green, blue, line],
+            across_and_down: [[0.0; 2]; 2],
+            origin: [0.0; 2],
+            corner,
+            round: 0.0,
+        }
+    }
+
     const fn words(words: [f32; 16]) -> Self {
         Self {
             area: [words[0], words[1], words[2], words[3]],
@@ -369,6 +387,8 @@ impl Laid {
 
 pub const ENCODING_POINTS: usize = 256;
 
+const NOT_WITHIN_A_PART: u32 = u32::MAX;
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Curve {
     Srgb,
@@ -379,9 +399,19 @@ pub enum Curve {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rimmed {
+    pub area: [f32; 4],
+    pub corner: f32,
+    pub line: f32,
+    pub colour: [f32; 3],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Glass {
     pub enlarges: f32,
     pub from: [f32; 2],
+    pub within: Option<Rimmed>,
+    pub turns_light_to_dark: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -443,6 +473,8 @@ pub(crate) struct Look {
     enlarged: f32,
     enlarged_from: [f32; 2],
     keeps_plain_light: u32,
+    glass_at: u32,
+    turns_dark: u32,
 }
 
 impl Look {
@@ -451,7 +483,7 @@ impl Look {
         correction: &Correction,
         cut: &Cut,
         turn: Turn,
-        table_at: usize,
+        (table_at, glass_at): (usize, usize),
     ) -> Self {
         let [[a, b, c], [d, e, f], [g, h, i]] = correction.rows;
         let (curve, parameter) = match &correction.curve {
@@ -462,9 +494,23 @@ impl Look {
             Curve::Table(_) => (4, table_at as f32),
         };
 
-        let (enlarged, enlarged_from) = match correction.glass {
-            Some(Glass { enlarges, from }) => (enlarges, from),
-            None => (1.0, [0.0, 0.0]),
+        let (enlarged, enlarged_from, glass_at, turns_dark) = match correction.glass {
+            Some(Glass {
+                enlarges,
+                from,
+                within,
+                turns_light_to_dark,
+            }) => (
+                enlarges,
+                from,
+                if within.is_some() {
+                    glass_at as u32
+                } else {
+                    NOT_WITHIN_A_PART
+                },
+                turns_light_to_dark as u32,
+            ),
+            None => (1.0, [0.0, 0.0], NOT_WITHIN_A_PART, 0),
         };
 
         Self {
@@ -484,6 +530,8 @@ impl Look {
             enlarged,
             enlarged_from,
             keeps_plain_light: matches!(correction.light, LightKept::InThePlainCorners) as u32,
+            glass_at,
+            turns_dark,
         }
     }
 

@@ -1514,11 +1514,11 @@ mod drawn {
     use std::{fs::File, os::unix::fs::FileExt, time::Duration};
 
     use vde_color::{
-        Chroma, Coefficients, Described, Primaries, Range, Signal, Stored, Transfer, Yuv,
+        Chroma, Coefficients, Described, Display, Primaries, Range, Signal, Stored, Transfer, Yuv,
     };
     use vde_core::{DmaBuf, Rect, Rgba, Seen, Size, Turn};
     use vde_protocol::client::vde_film_colour_v1::{Curve, Primaries as Corners};
-    use vde_render::{Depth, Framed, Image, Quad, Renderer, Scene};
+    use vde_render::{Depth, Framed, Glass, Image, Onto, Quad, Renderer, Rimmed, Scene};
     use wayland_client::protocol::{wl_output::WlOutput, wl_shm::Format};
     use wayland_protocols_wlr::screencopy::v1::client::zwlr_screencopy_manager_v1::ZwlrScreencopyManagerV1;
 
@@ -1727,6 +1727,56 @@ mod drawn {
                 assert!(is_as_wanted, "{found:?} is not {wanted:?}");
             }
         }
+    }
+
+    #[test]
+    #[ignore = "needs a Vulkan driver"]
+    fn a_capture_taken_while_a_lens_turns_light_to_dark_has_the_usual_size_place_and_colours() {
+        let renderer = Renderer::open_to_draw().unwrap();
+        let scenes = [scene(&renderer, 8)];
+        let stride = SIZE.width * 4;
+        let usual = |colour: &vde_protocol::client::vde_film_colour_v1::VdeFilmColourV1| {
+            colour.set(Curve::Srgb, Corners::Bt709, 0, 0);
+        };
+
+        let [(alone, _)] = run_alone(&renderer, &scenes, (Format::Xrgb8888, stride), usual)
+            .try_into()
+            .unwrap();
+
+        let mut screen = renderer
+            .canvas_to_read(Onto::plain(SIZE), &Display::SRGB)
+            .unwrap();
+
+        screen.is_seen_through(Some(Glass {
+            enlarges: 2.0,
+            from: [12.0, 6.0],
+            within: Some(Rimmed {
+                area: [4.0, 2.0, 24.0, 12.0],
+                corner: 2.0,
+                line: 1.0,
+                colour: [1.0, 0.0, 1.0],
+            }),
+            turns_light_to_dark: true,
+        }));
+        screen.draw_to_read(&scenes[0]).unwrap();
+
+        let shown = screen.read().unwrap().unwrap().to_vec();
+
+        let [(taken, _)] = run_alone(&renderer, &scenes, (Format::Xrgb8888, stride), usual)
+            .try_into()
+            .unwrap();
+
+        let colour_at = |bytes: &[u8], x: i32, y: i32| {
+            let at = ((y * SIZE.width + x) * 4) as usize;
+
+            [bytes[at + 2], bytes[at + 1], bytes[at]]
+        };
+
+        assert_eq!(taken, alone);
+        assert_eq!(colour_at(&taken, 20, 4), [255; 3]);
+        assert_eq!(colour_at(&taken, 4, 8), [255; 3]);
+        assert_eq!(colour_at(&shown, 20, 4), [0; 3]);
+        assert_ne!(colour_at(&shown, 4, 8), colour_at(&taken, 4, 8));
     }
 
     #[test]

@@ -1011,6 +1011,7 @@ mod tests {
         mod fading;
         mod hidden;
         mod kept;
+        mod magnified;
         mod measured;
         mod regional;
         mod shrunk;

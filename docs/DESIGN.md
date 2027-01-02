@@ -121,6 +121,7 @@ Lengths are in logical pixels at a scale of 1.
 | Icon in a row, of a program in a row | 14, 20 |
 | Width of a leaf of the panel | 360 to 390 |
 | Widest a page is drawn: rows and settings, columns beside each other | 840, 1000 |
+| The magnifier's lens at most, and never more than half the screen each way; its part of the screen | 480 × 320, a third |
 
 | Corner | For |
 | --- | --- |
