@@ -1804,6 +1804,7 @@ vde-programs          desktop entries, icon themes, starting programs
 vde-stream            PipeWire's own protocol: pictures handed to other programs and taken from cameras, and the sound graph heard and tuned
 vde-filming           a film written as it is made, for vde-film and vde-camera: what is heard coded in Opus beside the pictures
   └── vde-reel              MP4 written in parts, so that a film cut off still plays
+vde-tether            the sealed line between a phone and this computer: paired by a code, found again after every break; no window, no D-Bus
 vde-core              geometry, scale, colour, shared memory, secrets, how a program ends
   └── vde-color           the colours a picture says it is written in
 xtask                 the checks
@@ -3216,6 +3217,66 @@ without `libfido2`: the framing of USB, the few commands, the two protocols of P
   leaves the session locked. It cannot add a key, as that takes the password. It may have a key sign for `vde-lock`, which is worth nothing, as
   the lock takes only an answer to its own challenge, from a device it opened itself.
 
+## Phones
+
+`vde-tether` is the line between a phone and the computer. Both ends of it are in the one crate, so each is tested against the other. `Phone` calls and `Computer` answers. It has
+two layers:
+
+- **What is said** (`shake`, `sealed`, `frames`, `words`, `talk`, `carry`, `dns`, `kept`) knows neither socket nor clock: bytes and a time go in, bytes come out.
+- **The engine** (`engine/`) owns the sockets. One thread runs all lines of words, one more tells what happened, and each file that is carried has a thread of its own. No call
+  waits for the network. `stop` alone may take up to 0.6 s, as it says goodbye.
+
+**Being paired.** The code is the text `VDE-PHONE:` and letters of base32: the computer's key, a secret of 128 bits for this one time, a port, up to four addresses and the name
+where there is room. Capitals and digits alone make a QR code of 41 squares a side, which a camera reads off a laptop at arm's length. An app registers the scheme in small letters too. It
+lives for `Settings::code_lives`, is good for one phone, and one wrong secret ends it. A line that breaks halfway costs nothing: the same phone may come again with the same code
+until its time is over. Should nobody come, `CodeEnded` says why.
+
+**Noise XK, and XKpsk3 to pair.** In both the phone sends its own key only after the computer proved that it holds the one from the code, so who poses as the computer learns nothing of the phone,
+and nobody who listens can tell which phone calls. IK would save half a round trip and give that away to whoever gets the computer's key later. The secret is mixed in at the
+third message, so the computer knows there and then whether it was right. The version and the features of both sides are told inside sealed messages, and what comes before them, a mark and a
+generation, is bound to the handshake: nobody in between can talk a side down. A record is at most 65535 bytes, records are counted, so none can be left out, repeated or swapped, and the
+key changes every 65536 of them.
+
+**A word arrives once, and in order, however often the line breaks.** Each side numbers what it says and confirms what it heard. After a break both say how far they got and only the
+rest is said again (`talk.rs`). A word lasts as its kind asks for (`Lasts`): a link or a notice always, the battery and the clipboard until there is a newer one, a press on a button for 10 s, and a
+move of the pointer for this moment alone, unconfirmed. At most 2048 words or 8 MiB wait for a side that is away. They wait in memory: what has to outlive the process is
+kept by the program and told again. A long word goes in pieces, and short ones pass it by.
+
+**Coming back.** The addresses it was reached at, those found, those typed and those the computer told are called 60 ms after one another, and the first that proves the key wins. In front
+it waits at most 0.5 s between tries, and behind at most 5 min. `look_up` tries at once and doubts the line there is: one that does not answer
+within 0.5 s is given up. The program calls it when the network changed or the phone woke up. A second line of the same phone takes the place of the first without a word lost. A gap shorter
+than 1.5 s is told to nobody (`Settings::grace`).
+
+**Found by a sign that changes every day.** The computer announces `_vde-phone._tcp` over mDNS under a name made of its key and the date in UTC, so only who knows the key can tell whose it is; yesterday's and
+tomorrow's count too, for clocks that are wrong. It announces nothing while it knows no phone and shows no code. The phone asks from a port of its own, without joining the group, which needs no permission for multicast on
+Android. On iOS only Bonjour may look: there the app hands over what it found (`found`), and the same door serves Android's `NsdManager`.
+
+**The port is 23833**, which IANA has given to nobody. If it is taken the computer listens at the one it had last, then at any, as it is announced anyway.
+
+**Files have lines of their own**, always called by the phone, whichever side gives. One transfer is any number of files and folders. The side that takes says from where it goes on. Every file is
+checked as a whole by BLAKE3, and one that was spoilt is asked for again, three times at most. `IntoFolder` writes into a hidden folder beside the place it goes to, and only what is whole
+is moved out, by a name that is free: nothing is ever overwritten. What was half there is found again even after the program began anew, if the transfer has the same id. Names from the
+other side go through `safe_name`. Words are marked as more urgent than files (DSCP AF41) and keep a small send buffer, so they pass a file by.
+
+**Two processes may be the same phone.** iOS runs the share sheet as a process of its own. It opens an *errand* (`Phone::on_an_errand`): the same key, a line beside the main one that replaces nothing, and
+nothing it learns is kept, so the two never write the same file. If it has to end before its file is over, the app offers the same transfer again under the same id.
+
+**Each side enforces what it allows.** `Known::may` is what the other may do here, `Known::allows` what it lets this side do. A word that is not allowed is refused where it is told and
+dropped where it is heard. Who is forgotten is told so, at once or as it next calls; the computer remembers the keys of the last 32 for that.
+
+**What is kept** is one value of bytes with its version in front (`Kept`), given to a `Store`. It holds the private key, so it belongs into the Keychain, or sealed by a key of Android's Keystore.
+
+Measured on a Ryzen desktop, both sides in one process over the loopback, by the ignored tests of `tests/suite/measures.rs` in a release build:
+
+| What | Measured |
+| --- | --- |
+| A file of 2 GiB, sealed, checked and written to memory | 0.8 to 1.2 GB/s, and 1.6 to 2.1 s of a core for each GB, both sides together |
+| From "the network is back" to a line that speaks | half within 2 ms, the longest of 20 took 13 ms |
+| The same in front, if nobody says that it is back | half within 0.2 s, the longest 0.44 s |
+| A word on a line of 100 Mbit/s that a file fills | half within 0.2 ms, nine of ten within 0.9 ms, the longest 2.5 ms |
+| A move of the pointer | half within 21 µs |
+| An idle line | 40 bytes a beat with its answer: 29 kB an hour in front, 0.3 kB behind, before the headers of TCP and IP |
+
 ## Installed
 
 Every program lies in `/usr/lib/vde` beside the others, since they find each other there; only `vde-session` is on the path.
@@ -3248,6 +3309,8 @@ Pure Rust, and few. What was chosen:
 - **`argon2`**, **`chacha20poly1305`**, **`sha2`** and **`hmac`** seal the keyring; **`aes`**, **`cbc`** and **`crypto-bigint`** speak the sealed line that
   `libsecret` asks for.
 - **`p256`** checks the signatures of security keys and agrees on the secret their PINs are sent under. It is RustCrypto's and pure Rust.
+- **`snow`** speaks Noise on the line to phones. Its own resolver stays unused: keys and ciphers come from **`curve25519-dalek`** and `chacha20poly1305` in
+  `noise.rs` of `vde-tether`, which wipe what they hold. **`blake3`** checks the files, and **`smol`** carries the sockets.
 - **`kwallet-parser`** reads KDE's wallets. It is of the authors of `oo7`, only reads, and has no `unsafe`.
 - **`rustls`** encrypts downloads, with **`rustls-graviola`**: Rust and assembly in it, without a C compiler. It needs a processor with AVX2 and ADX, which x86 has
   since about 2014; on an older one HTTPS is refused with its own reason.
@@ -3307,6 +3370,11 @@ The EDID, the colour conversions and the frame clock are VDE's own.
 - **What a program says of its planes is checked before Vulkan hears of it**: how many there are, that they are of one
   layout and lie within their file, and for a film that no side is odd, that every row holds its pixels, that a linear luma
   and colour do not overlap, and that only its colour lies in another file. A program that lies is refused or cut off alone.
+
+- **The port for phones answers nobody who does not know the computer's key.** That key lies in the code that is scanned and on the phones that scanned one, and the very first message is
+  sealed to it, so to a stranger the port says nothing and hangs up. Before a caller proved who it is, it has 5 s, a kilobyte and one of 16 places, at most six of them
+  for one address, and the oldest goes as another comes. After 100 failures in 10 s an address is not listened to for the rest of them. What a paired phone sends is
+  bounded and checked as if it came from a stranger, as a phone can be lost; see [Phones](#phones).
 
 ### Who is offered what
 

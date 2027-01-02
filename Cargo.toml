@@ -80,6 +80,7 @@ members = [
     "crates/vde-syntax",
     "crates/vde-tasks",
     "crates/vde-terminal",
+    "crates/vde-tether",
     "crates/vde-text",
     "crates/vde-theme",
     "crates/vde-toolkit",
@@ -138,6 +139,11 @@ clap = {
 cosmic-text = { version = "0.19.0", default-features = false, features = ["std", "swash"] }
 crc32fast = { version = "1.5.6", default-features = false, features = ["std"] }
 crypto-bigint = { version = "0.7.12", default-features = false, features = ["zeroize"] }
+curve25519-dalek = {
+    version = "5.1.1",
+    default-features = false,
+    features = ["alloc", "precomputed-tables", "zeroize"]
+}
 drm = { version = "0.15.0", default-features = false }
 drm-ffi = { version = "0.9.1", default-features = false }
 encoding_rs = { version = "0.8.44", default-features = false, features = ["alloc"] }
@@ -223,6 +229,17 @@ signal-hook = { version = "0.4.7", default-features = false }
 simdutf8 = { version = "0.1.5", default-features = false, features = ["std"] }
 smb2 = { version = "0.46.2", default-features = false, features = ["smol"] }
 smol = { version = "2.0.2", default-features = false }
+snow = {
+    version = "0.10.3",
+    default-features = false,
+    features = [
+        "std",
+        "use-blake2",
+        "use-chacha20poly1305",
+        "use-curve25519",
+        "use-getrandom"
+    ]
+}
 thiserror = { version = "2.0.30", default-features = false, features = ["std"] }
 tokio = { version = "1.55.1", default-features = false }
 toml = { version = "1.2.3", default-features = false, features = ["parse", "serde", "std"] }
@@ -338,6 +355,9 @@ opt-level = 3
 opt-level = 2
 
 [profile.dev.package.vde-shot]
+opt-level = 2
+
+[profile.dev.package.vde-tether]
 opt-level = 2
 
 [profile.dev.package.vde-view]
