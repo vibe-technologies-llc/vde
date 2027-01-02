@@ -28,12 +28,17 @@ open-a-text = Open file
 save-the-text = Save file
 today-at = Today, { $time }
 yesterday-at = Yesterday, { $time }
-save-changes-in = Save changes to “{ $name }”?
+save-changes-in = Save changes to { $name }?
 unsaved-changes = Unsaved changes
-changes-are-lost = Changes are lost if you don't save them.
+changes-are-lost = Your changes are lost if you don't save them.
 close-without-saving = Don't save
-changed-by-another = This file was changed by another app.
-keep-what-is-here = Keep my version
+changed-by-another = Another app changed this file.
+changed-by-another-as-marked = Another app changed this file. Its version is marked below.
+mine = Mine
+on-disk = On disk
+since-last-saved = Since last saved
+undo-this-change = Undo this change
+keep-what-is-here = Keep mine
 read-it-again = Reload
 file-gone = This file was deleted or moved. Saving will create it again.
 understood = OK
@@ -65,16 +70,19 @@ whole-words = Whole words
 find = Find
 replace = Replace
 replace-with = Replace with
-all = All
 replace-all = Replace all
 the-one-before = Previous
 the-next-one = Next
-spaces-of = Spaces: { $width }
+spaces-of = { $width } spaces
 tabs-of = Tabs: { $width }
-line-column = Ln { $line }, Col { $column }
+line-column = Line { $line }, column { $column }
+chosen =
+    { $count ->
+        [one] { $count } character selected
+       *[other] { $count } characters selected
+    }
 utf8-with-bom = UTF-8 with BOM
 go-to-a-line = Go to line
-tabs-or-spaces = Indentation
 line-endings = Line endings
 language = Language
 text-of-usual-size = Reset zoom
@@ -93,12 +101,12 @@ nothing-opened-lately = No recent files
 line = Line
 go = Go
 line-or-column = Line or line:column
-automatic = Auto-detect
-search-languages =
-    { $count ->
-        [one] Search { $count } language
-       *[other] Search { $count } languages
-    }
+automatic = Auto-detect ({ $guessed })
+encoding = Encoding
+zoom = Zoom
+folder = Folder
+opened = Opened
+find-what-is-chosen = Find selected text
 width-of = Width: { $width }
 lf-as-on-linux = LF (Linux)
 crlf-as-on-windows = CRLF (Windows)
@@ -110,9 +118,6 @@ find-the-next = Find next
 find-the-one-before = Find previous
 larger-text = Zoom in
 smaller-text = Zoom out
-choose-the-language = Change language
-choose-tabs-or-spaces = Change indentation
-choose-the-line-endings = Change line endings
 comment-lines = Toggle comment
 double-the-line = Duplicate line
 move-lines-up = Move line up
@@ -136,13 +141,14 @@ kept-put-aside =
        *[other] { $count } backups are damaged. They were moved to { $folder }
     }
 not-utf8-or-utf16 = it is neither UTF-8 nor UTF-16
-not-utf8-or-utf16-choose = The encoding could not be detected. Choose the one that displays the text correctly.
-what-is-it-written-in = Choose the encoding of { $name }
+not-utf8-or-utf16-choose = It could not be detected for certain. Choose the one that shows the text correctly.
+choose-the-encoding = Choose the encoding
 how-it-would-read = Preview
 guessed = Detected
-western-european = { $name } (Western European)
-central-european = { $name } (Central European)
-arabic = { $name } (Arabic)
+western-european = Western European
+central-european = Central European
+arabic = Arabic
+encoding-of = { $name } ({ $region })
 not-saved-no-letter = Not saved: { $encoding } does not support “{ $letter }”.
 show-it = Show
 save-as-utf8 = Save as UTF-8

@@ -33,6 +33,7 @@ use crate::{
     kept::{
         self, Heard, KeptText, KeptWriter, MOST_KEPT, Position, Restored, Safekeeping, TakenBack,
     },
+    marks::{Comparer, Comparing, Edges, Watched, bytes_of},
     recent::{self, Lately, Recent},
     remembered::Remembered,
     seeker::{Answer, Request, Seeker, Sought},
@@ -111,14 +112,18 @@ pub enum Message {
     ShowTheLetter,
     ChooseEncoding(OneByte),
     OpenInTheChosen,
+    EncodeAs(Encoding),
     SaveAndClose,
     CloseWithoutSaving,
     DoNotClose,
-    Raise(&'static str),
+    Offer(Submenu),
     Choose(Option<Language>),
-    ChooseTheFirstFound,
-    SeekLanguage(String),
     Coloured,
+    ReadBeside(TabId, Arc<Result<Held, Unread>>),
+    Marked(TabId),
+    ShowChange(TabId, usize),
+    UndoTheChange,
+    SortRecent(RecentBy),
     IndentBy(Indentation),
     EndLines(Ending),
     Converted {
@@ -132,6 +137,23 @@ pub enum Message {
     MoveLines {
         is_up: bool,
     },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Submenu {
+    Languages,
+    Indentation,
+    Endings,
+    Encodings,
+    Zoom,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RecentBy {
+    Name,
+    Folder,
+    #[default]
+    Opened,
 }
 
 #[derive(Clone, Debug)]
@@ -186,7 +208,13 @@ pub enum Job {
         folder: Option<PathBuf>,
         name: String,
     },
+    ReadBeside {
+        tab: TabId,
+        path: PathBuf,
+        known: Option<OneByte>,
+    },
     Seek(Request),
+    Compare(Comparing),
     Recall(PathBuf),
 }
 
@@ -228,6 +256,7 @@ pub struct Sheet {
     pub guessed: Language,
     pub chosen: Option<Language>,
     pub colouring: Option<Colouring>,
+    pub watched: Watched,
     is_indented_by_hand: bool,
     saves_again: bool,
     closes_once_saved: bool,
@@ -258,6 +287,7 @@ pub struct Finding {
     pub whole_words: bool,
     pub tally: Option<Tally>,
     pub number: u64,
+    pub edges: Option<Edges>,
     asked: u64,
     within: Rope,
 }
@@ -271,7 +301,8 @@ pub struct Editor {
     pub closing: Option<TabId>,
     pub choice: config::Editor,
     pub jobs: Vec<Job>,
-    pub sought_language: String,
+    pub change_at: Option<(TabId, usize)>,
+    pub recent_by: (RecentBy, bool),
     pub remembered_at: Option<PathBuf>,
     pub recent_at: Option<PathBuf>,
     pub typed_line: String,
@@ -279,6 +310,7 @@ pub struct Editor {
     pub big_icon: Option<Picture>,
     awaits_a_text: bool,
     is_narrow: bool,
+    is_tight: bool,
     is_raised: bool,
     offers_lately: bool,
     post: Option<Post<Message>>,
@@ -292,6 +324,7 @@ pub struct Editor {
     untitled: u32,
     watch: Option<Watch>,
     seeker: Option<Seeker>,
+    comparer: Option<Comparer>,
     keeper: Option<Keeper>,
     writer: Option<Arc<KeptWriter>>,
     safe: HashMap<TabId, Safe>,
@@ -398,6 +431,16 @@ impl Job {
                 Some(Message::Found(request.tab, request.number, answer))
             }
 
+            Self::ReadBeside { tab, path, known } => {
+                Some(Message::ReadBeside(tab, Arc::new(disk::read(&path, known))))
+            }
+
+            Self::Compare(comparing) => {
+                let tab = comparing.tab;
+
+                comparing.done(&|| false).then_some(Message::Marked(tab))
+            }
+
             Self::Recall(place) => Some(Message::Lately(recent::lately(&place))),
 
             Self::Picture(paths) => {
@@ -438,6 +481,7 @@ impl Sheet {
             guessed: Language::Plain,
             chosen: None,
             colouring: None,
+            watched: Watched::default(),
             is_indented_by_hand: false,
             saves_again: false,
             closes_once_saved: false,
@@ -513,6 +557,10 @@ impl Sheet {
         }
     }
 
+    pub const fn is_in_conflict(&self) -> bool {
+        matches!(self.warning, Some(Warning::Changed(_) | Warning::Overwrite))
+    }
+
     pub fn has_something_to_lose(&self) -> bool {
         self.state == State::Ready
             && self.document.is_modified()
@@ -547,7 +595,8 @@ impl Editor {
             closing: None,
             choice,
             jobs: Vec::new(),
-            sought_language: String::new(),
+            change_at: None,
+            recent_by: (RecentBy::default(), true),
             remembered_at: Remembered::place(),
             recent_at: Recent::place(),
             typed_line: String::new(),
@@ -556,6 +605,7 @@ impl Editor {
             own: OwnSettings::new(),
             awaits_a_text: paths.is_empty(),
             is_narrow: false,
+            is_tight: false,
             is_raised: false,
             offers_lately: false,
             post: None,
@@ -569,6 +619,7 @@ impl Editor {
             untitled: 1,
             watch: None,
             seeker: None,
+            comparer: None,
             keeper: None,
             writer: None,
             safe: HashMap::new(),
@@ -578,6 +629,18 @@ impl Editor {
             arriving: None,
             pictures: HashMap::new(),
         }
+    }
+
+    pub fn picture_of(&self, sheet: &Sheet) -> Option<Picture> {
+        self.pictures.get(sheet.is_drawn_as())?.clone()
+    }
+
+    pub const fn is_narrow(&self) -> bool {
+        self.is_narrow
+    }
+
+    pub const fn is_tight(&self) -> bool {
+        self.is_tight
     }
 
     pub fn focused(&self) -> TabId {
@@ -754,6 +817,10 @@ impl Editor {
                     }
                 }
 
+                if held.stamp.is_some() {
+                    sheet.watched.was_saved_as(held.text.clone());
+                }
+
                 sheet.format = held.format;
                 sheet.stamp = held.stamp;
                 sheet.real = held.real.clone();
@@ -879,6 +946,10 @@ impl Editor {
 
         if is_as_it_was {
             sheet.stamp = is;
+
+            if !sheet.watched.knows_what_was_saved() {
+                self.look_beside(tab);
+            }
         } else {
             self.looked(tab, was, is);
         }
@@ -965,12 +1036,80 @@ impl Editor {
         sheet.document.follows_the_manners_of(language.manners());
 
         if coloured != language {
-            sheet.colouring = (language != Language::Plain).then(|| {
-                Colouring::new(language, move |colouring| {
-                    catch_up(colouring, post.clone());
-                })
-            });
+            sheet.colouring = colouring_of(language, post);
         }
+    }
+
+    fn look_beside(&mut self, tab: TabId) {
+        let Some(sheet) = self.sheets.get(&tab) else {
+            return;
+        };
+        let known = match sheet.format.encoding {
+            Encoding::OneByte(encoding) => Some(encoding),
+            _ => None,
+        };
+
+        if let Some(path) = sheet.path.clone() {
+            self.jobs.push(Job::ReadBeside { tab, path, known });
+        }
+    }
+
+    fn take_what_lies_beside(&mut self, tab: TabId, read: &Result<Held, Unread>) {
+        let post = self.post.clone();
+        let (Some(sheet), Ok(held)) = (self.sheets.get_mut(&tab), read) else {
+            return;
+        };
+
+        if held.stamp.is_none() {
+            return;
+        }
+
+        if sheet.is_in_conflict() {
+            let colouring = colouring_of(sheet.language(), post);
+
+            sheet.watched.is_changed_to(held.text.clone(), colouring);
+        } else if held.stamp == sheet.stamp && !sheet.watched.knows_what_was_saved() {
+            sheet.watched.was_saved_as(held.text.clone());
+        }
+    }
+
+    fn compare_what_changed(&mut self) {
+        for (tab, sheet) in &mut self.sheets {
+            if !sheet.is_in_conflict() {
+                sheet.watched.forget_theirs();
+            }
+
+            let text = sheet.document.text();
+
+            self.jobs
+                .extend(sheet.watched.compares(*tab, text).map(Job::Compare));
+        }
+    }
+
+    fn show_the_change(&mut self, tab: TabId, line: usize) {
+        let here = Some((tab, line));
+
+        self.change_at = here.filter(|_| self.change_at != here);
+    }
+
+    fn undo_the_change(&mut self) {
+        let Some((_, line)) = self.change_at.take() else {
+            return;
+        };
+        let sheet = self.sheet_mut();
+        let text = sheet.document.text().clone();
+
+        let Some((change, former)) = sheet.watched.change_at(line, &text) else {
+            return;
+        };
+
+        let (range, with) = (
+            bytes_of(&text, &change.is),
+            former.slice(bytes_of(former, &change.was)),
+        );
+
+        sheet.document.replace(range, &with);
+        self.count_again_in(self.focused());
     }
 
     fn keep(&self, keep: Keep) {
@@ -992,13 +1131,12 @@ impl Editor {
         }
     }
 
-    fn choose_a_language(&mut self, language: Option<Language>, desk: &mut Desk<Message>) {
+    fn choose_a_language(&mut self, language: Option<Language>) {
         let tab = self.focused();
 
         self.sheet_mut().chosen = language;
         self.colour_in(tab);
         self.keep_the_language(tab);
-        desk.leave_the_leaf();
     }
 
     pub fn usual_indentation(&self) -> Indentation {
@@ -1111,6 +1249,7 @@ impl Editor {
             sheet.is_gone_from_the_disk();
         } else {
             sheet.warning = Some(Warning::Changed(is));
+            self.look_beside(tab);
         }
     }
 
@@ -1214,6 +1353,7 @@ impl Editor {
                 sheet.format.ending = saved.ending;
                 sheet.warning = None;
                 sheet.document.is_saved_as(&saved.text, saved.ending);
+                sheet.watched.was_saved_as(saved.text);
                 sheet.guess_the_language();
 
                 let is_behind = sheet.document.is_modified();
@@ -1251,6 +1391,11 @@ impl Editor {
                     },
                 });
                 self.is_leaving = false;
+
+                if sheet.is_in_conflict() {
+                    self.look_beside(tab);
+                }
+
                 self.turn_to(tab);
             }
         }
@@ -1340,6 +1485,7 @@ impl Editor {
     fn seek(&mut self, sought: Sought) {
         let Some(needle) = self.sought() else {
             self.finding.tally = None;
+            self.finding.edges = None;
             return;
         };
         let tab = self.focused();
@@ -1385,12 +1531,17 @@ impl Editor {
         let is_as_it_was = document.text().is_the_same_as(&within);
 
         match answer {
-            Answer::Found { range, tally } if is_as_it_was => {
+            Answer::Found {
+                range,
+                tally,
+                edges,
+            } if is_as_it_was => {
                 if let Some(range) = range {
                     document.show(&range);
                 }
 
                 self.finding.tally = Some(tally);
+                self.finding.edges = Some(edges);
             }
 
             Answer::Replaced {
@@ -1403,6 +1554,7 @@ impl Editor {
                 }
 
                 self.finding.tally = None;
+                self.finding.edges = None;
                 desk.say(match count {
                     0 => words::nothing_was_found().to_owned(),
                     count => words::replaced(count),
@@ -1433,6 +1585,7 @@ impl Editor {
 
         self.finding.number += 1;
         self.finding.tally = None;
+        self.finding.edges = None;
         self.bar = Bar::Find { replaces };
         self.seek_from_here();
     }
@@ -1468,10 +1621,14 @@ impl Editor {
     }
 
     pub fn can_dismiss(&self) -> bool {
-        self.bar != Bar::None || self.sheet().warning.is_some()
+        self.change_at.is_some() || self.bar != Bar::None || self.sheet().warning.is_some()
     }
 
     fn dismiss(&mut self) {
+        if self.change_at.take().is_some() {
+            return;
+        }
+
         if self.bar != Bar::None {
             self.bar = Bar::None;
         } else {
@@ -1524,6 +1681,7 @@ impl Editor {
 
         let before = sheet.document.text().clone();
 
+        self.change_at = None;
         sheet.document.apply(action);
 
         let has_changed = !sheet.document.text().is_the_same_as(&before);
@@ -1546,7 +1704,9 @@ impl Editor {
 
     fn turned_to_another(&mut self) {
         self.finding.tally = None;
+        self.finding.edges = None;
         self.finding.asked += 1;
+        self.change_at = None;
 
         if self.closing.is_some_and(|tab| tab != self.focused()) {
             self.do_not_close();
@@ -1593,7 +1753,7 @@ impl Editor {
                 self.lately = lately;
 
                 if std::mem::take(&mut self.offers_lately) {
-                    desk.offer_as_a_submenu(view::lately(&self.lately));
+                    desk.offer_as_a_submenu(view::menus::lately(&self.lately));
                 }
             }
 
@@ -1604,7 +1764,7 @@ impl Editor {
                 self.recall();
 
                 if !self.offers_lately {
-                    desk.offer_as_a_submenu(view::lately(&self.lately));
+                    desk.offer_as_a_submenu(view::menus::lately(&self.lately));
                 }
             }
 
@@ -1764,6 +1924,7 @@ impl Editor {
                 if let Some(Warning::Changed(stamp)) = sheet.warning {
                     sheet.stamp = stamp;
                     sheet.document.is_unsaved();
+                    sheet.watched.is_written_over_theirs();
                 }
 
                 sheet.warning = None;
@@ -1818,26 +1979,41 @@ impl Editor {
             }
 
             Message::DoNotClose => self.do_not_close(),
-            Message::Raise(leaf) => desk.raise(leaf),
-            Message::Choose(language) => self.choose_a_language(language, desk),
-            Message::SeekLanguage(sought) => self.sought_language = sought,
-            Message::Coloured => {}
 
-            Message::ChooseTheFirstFound => {
-                if let Some((_, language)) = view::languages_found(&self.sought_language).first() {
-                    self.choose_a_language(*language, desk);
+            Message::Offer(submenu) => {
+                desk.offer_as_a_submenu(view::menus::submenu(self, submenu));
+            }
+
+            Message::EncodeAs(encoding) => {
+                let sheet = self.sheet_mut();
+
+                if sheet.state == State::Ready && sheet.format.encoding != encoding {
+                    sheet.format.encoding = encoding;
+                    sheet.document.is_unsaved();
                 }
             }
 
-            Message::IndentBy(indentation) => {
-                self.indent_by(indentation);
-                desk.leave_the_leaf();
+            Message::Choose(language) => self.choose_a_language(language),
+            Message::Coloured => {}
+            Message::ReadBeside(tab, read) => self.take_what_lies_beside(tab, &read),
+
+            Message::Marked(tab) => {
+                if let Some(sheet) = self.sheets.get_mut(&tab) {
+                    sheet.watched.takes_what_was_found();
+                }
             }
 
-            Message::EndLines(ending) => {
-                self.end_lines(ending);
-                desk.leave_the_leaf();
+            Message::ShowChange(tab, line) => self.show_the_change(tab, line),
+            Message::UndoTheChange => self.undo_the_change(),
+
+            Message::SortRecent(by) => {
+                let (now, is_falling) = self.recent_by;
+
+                self.recent_by = (by, if by == now { !is_falling } else { false });
             }
+
+            Message::IndentBy(indentation) => self.indent_by(indentation),
+            Message::EndLines(ending) => self.end_lines(ending),
 
             Message::Converted {
                 tab,
@@ -1851,11 +2027,12 @@ impl Editor {
             Message::MoveLines { is_up } => self.act(Action::MoveLines { is_up }),
         }
 
+        self.compare_what_changed();
         self.retitle();
         self.keep_what_is_unsaved(desk);
     }
 
-    fn ask_for_the_pictures_of_the_tabs(&mut self) {
+    pub fn pictures_to_ask_for(&mut self) -> Option<Job> {
         let unknown: Vec<PathBuf> = self
             .sheets
             .values()
@@ -1864,11 +2041,9 @@ impl Editor {
             .map(Path::to_path_buf)
             .collect();
 
-        if !unknown.is_empty() {
-            self.pictures
-                .extend(unknown.iter().map(|path| (path.clone(), None)));
-            self.jobs.push(Job::Picture(unknown));
-        }
+        self.pictures
+            .extend(unknown.iter().map(|path| (path.clone(), None)));
+        (!unknown.is_empty()).then_some(Job::Picture(unknown))
     }
 
     fn run_the_jobs(&mut self, desk: &Desk<Message>) {
@@ -1876,15 +2051,21 @@ impl Editor {
             return;
         }
 
-        self.ask_for_the_pictures_of_the_tabs();
+        let pictures = self.pictures_to_ask_for();
+
+        self.jobs.extend(pictures);
 
         for job in std::mem::take(&mut self.jobs) {
-            match (job, &self.seeker) {
-                (Job::Seek(request), Some(seeker)) => {
+            match (job, &self.seeker, &self.comparer) {
+                (Job::Seek(request), Some(seeker), _) => {
                     seeker.ask(request);
                 }
 
-                (job, _) => {
+                (Job::Compare(comparing), _, Some(comparer)) => {
+                    comparer.ask(comparing);
+                }
+
+                (job, ..) => {
                     let post = desk.post();
 
                     thread::spawn(move || {
@@ -1953,58 +2134,41 @@ impl App for Editor {
             return Vec::new();
         }
 
-        let is_at_the_start = self.is_at_the_start();
-        let is_ready = self.sheet().state == State::Ready;
-        let button = |icon, name, letter, means| TitleButton {
-            chord: Some(Chord::new(Modifiers::CONTROL, Key::Letter(letter))),
-            means,
-            ..TitleButton::of(icon, name)
-        };
-
-        let open = button(Icon::FolderOpen, common::open(), 'o', Some(Message::Open));
-        let entries = view::more(self);
+        let entries = view::menus::more(self);
         let more = TitleButton {
             menu: Some(Rc::new(move || entries.clone())),
             ..TitleButton::of(Icon::More, words::more())
         };
 
-        if self.is_narrow {
+        if self.is_at_the_start() || self.sheet().state != State::Ready {
             return vec![more];
         }
 
-        if is_at_the_start {
-            return vec![open, more];
-        }
-
-        let find = button(
-            Icon::Search,
-            words::find(),
-            'f',
-            is_ready.then_some(Message::Find),
-        );
-        let save = TitleButton {
-            tone: if self.sheet().has_something_to_lose() {
-                Tone::Accent
-            } else {
-                Tone::Faint
-            },
-            ..button(
-                Icon::Save,
-                common::save(),
-                's',
-                is_ready.then_some(Message::Save),
-            )
+        let button = |icon, name, letter, means| TitleButton {
+            chord: Some(Chord::new(Modifiers::CONTROL, Key::Letter(letter))),
+            means: Some(means),
+            ..TitleButton::of(icon, name)
         };
+        let save = self.sheet().has_something_to_lose().then(|| TitleButton {
+            said: (!self.is_narrow).then_some(common::save()),
+            tone: Tone::Plain,
+            ..button(Icon::Save, common::save(), 's', Message::Save)
+        });
+        let find = button(Icon::Search, words::find(), 'f', Message::Find);
 
-        vec![open, find, save, more]
+        save.into_iter().chain([find, more]).collect()
     }
 
     fn is_fitted(&mut self, width: f32, _: f32) -> bool {
         const NARROW: f32 = 720.0;
+        const TIGHT: f32 = 860.0;
 
-        let was_narrow = std::mem::replace(&mut self.is_narrow, width < NARROW);
+        let before = (self.is_narrow, self.is_tight);
+        let of_the_usual = (self.own.share_of_the_text() as f32).max(1.0);
 
-        was_narrow != self.is_narrow
+        self.is_narrow = width < NARROW * of_the_usual;
+        self.is_tight = width < TIGHT * of_the_usual;
+        before != (self.is_narrow, self.is_tight)
     }
 
     fn page(&self) -> String {
@@ -2038,15 +2202,20 @@ impl App for Editor {
         const BIG_SIDE: u32 = 96;
 
         let (changed, found, failed, drawn) = (desk.post(), desk.post(), desk.post(), desk.post());
+        let compared = desk.post();
 
         self.post = Some(desk.post());
         self.watch = Watch::new(move |folder| changed.send(Message::Changed(folder)));
         self.seeker = Some(Seeker::started(move |tab, number, answer| {
             found.send(Message::Found(tab, number, answer));
         }));
+        self.comparer = Some(Comparer::started(move |tab| {
+            compared.send(Message::Marked(tab));
+        }));
         self.keeper = Some(Keeper::started(
             self.remembered_at.clone(),
             self.recent_at.clone(),
+            None,
             move |why| {
                 failed.send(Message::NotKept(why));
             },
@@ -2128,7 +2297,6 @@ impl App for Editor {
 
     fn leaf_turned(&mut self, name: &'static str, is_open: bool, _: &mut Desk<Message>) {
         self.is_raised = is_open;
-        self.sought_language.clear();
         self.own.leaf_turned();
 
         if name == view::GO_TO && is_open {
@@ -2228,21 +2396,6 @@ impl App for Editor {
             new(Icon::Minus, words::smaller_text(), Message::Zoom(-1)).on(control(letter('-'))),
             new(Icon::Font, words::text_of_usual_size(), Message::UsualZoom)
                 .on(control(letter('0'))),
-            new(
-                Icon::Code,
-                words::choose_the_language(),
-                Message::Raise(view::LANGUAGES),
-            ),
-            new(
-                Icon::Arrow,
-                words::choose_tabs_or_spaces(),
-                Message::Raise(view::INDENTATION),
-            ),
-            new(
-                Icon::Down,
-                words::choose_the_line_endings(),
-                Message::Raise(view::ENDINGS),
-            ),
             new(Icon::Code, words::comment_lines(), Message::CommentLines).on(control(letter('/'))),
             new(Icon::Copy, words::double_the_line(), Message::DoubleTheLine)
                 .on(control(letter('d'))),
@@ -2313,9 +2466,7 @@ impl App for Editor {
     }
 
     fn sign_of_tab(&self, tab: TabId) -> Option<TabSign> {
-        self.pictures
-            .get(self.sheets.get(&tab)?.is_drawn_as())?
-            .clone()
+        self.picture_of(self.sheets.get(&tab)?)
             .map(TabSign::Picture)
     }
 
@@ -2367,6 +2518,14 @@ impl App for Editor {
 fn is_for_writing(event: &KeyEvent) -> bool {
     event.stroke != Stroke::Release
         && (event.modifiers.without_locks().bits() & !Modifiers::SHIFT.bits()) == 0
+}
+
+fn colouring_of(language: Language, post: Option<Post<Message>>) -> Option<Colouring> {
+    (language != Language::Plain).then(|| {
+        Colouring::new(language, move |colouring| {
+            catch_up(colouring, post.clone());
+        })
+    })
 }
 
 fn catch_up(colouring: Colouring, post: Option<Post<Message>>) {

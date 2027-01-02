@@ -4,10 +4,13 @@ mod disk;
 mod error;
 mod keeper;
 mod kept;
+mod marks;
 #[cfg(test)]
 mod pictures;
 mod recent;
 mod remembered;
+#[cfg(test)]
+mod scenes;
 mod seeker;
 #[cfg(test)]
 mod speed;

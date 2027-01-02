@@ -2961,6 +2961,13 @@ from its owner or from its other names; what somebody else changed meanwhile is 
 texts opened last are kept in `$XDG_STATE_HOME/vde/recent-texts`, for the person alone to read, and another thread looks
 up which are still there, their icons and their dates for the start screen and "Open recent".
 
+**What changed since a file was saved is marked beside its lines, and no key waits for it.** `Former` of `vde-document`
+compares the text as it was saved with the text as it is, line by line: what the two trees share is skipped, so that a few
+changes in 190 MB are found at once. A thread of `vde-editor` does it (`marks.rs`) and gives up on a comparison once another
+is asked for. Until it is done, the marks found before move along with the lines (`Notes`, `Moved`), and if they were right,
+no other frame is drawn. The same comparison with the file of another app puts the lines it wrote below the ones it
+changed (`Between`): they are rows of the page and are scrolled with it, and no place in the text.
+
 **`vde-faces` knows every installed font without a window.** It shares fontconfig discovery with `vde-text`, reads font
 tables with `skrifa` and `read-fonts`, classifies kinds from PANOSE, `OS/2.sFamilyClass` and `post.isFixedPitch` (with a
 small named table as last resort and `Other` where nothing says it), detects scripts against in-use letter sets, lists

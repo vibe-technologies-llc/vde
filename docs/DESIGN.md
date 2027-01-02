@@ -388,6 +388,14 @@ thin rails, and lie flat.
   between that, in `accent` and where its name puts it, what will come. Then how much room there is, as a line of 3 with what is needed in `accent`, or in `danger` where it is too much, and the
   main button in the foot. The same place asks for the password, shows how far it is and tells how it ended. In a narrow window it is the foot.
 - **Each row tells how far it is** while many things are worked on: a tick in `success`, or a line of 3 with its share, and what still waits is at half strength (`Line::ends_with`).
+- **A page of text** (`Element::Editor` with a `Margin`) is the text alone, from edge to edge. A mark of 2 stands 10 after the numbers: `success` for a new line, `accent` for a changed one,
+  and a dot of 6 in `danger` between two where one is gone. The same marks, 6 wide and 3 tall, and what is found stand on the scrollbar. A click on a mark hangs a card below its line with what was
+  there before. What another app wrote stands below the lines it changed, tinted by 11 percent, each called by its name at the right.
+- **Finding in a text** has a row of 44 under the tabs (`Ground::Band`), never a card over the text. What is found has a corner of 3 and the accent at 26 percent, the current one the whole accent.
+  While it is replaced, the old word is struck through and the new one stands after it, in bold `success`, before anything is changed.
+- **Something about the whole page**, such as a file another app changed, is said in the same row, tinted by `warning` (`Ground::WarningBand`), with what to do at its end.
+- **The foot of a text** is 30 tall without a line above it: at the left where the cursor is, at the right the language, which opens everything else about how the file is written. What is usual is
+  not said there: an encoding or a line ending only where it is another one.
 - **What a window works on** shows in its foot (`Ground::Foot`, a line above it): what is done, how far it is and how long it takes, with Cancel at the end. What is
   above it can be used meanwhile. When it is done the foot says so, with what to do next.
 - **What takes long** goes on without its window. Closing it offers "Keep going" first, then "Stop and close", then "Not now". The taskbar shows how far it is and how fast it goes,
