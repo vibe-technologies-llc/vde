@@ -1720,6 +1720,19 @@ mod tests {
             mover.begin(&Tiles::NONE, moment);
             mover.place(sketch.shapes.iter(), moment);
 
+            let outline = mover
+                .placed()
+                .iter()
+                .find_map(|shape| match shape {
+                    Shape::Fill { rect, tint, radius }
+                        if tint.colour == wear.line && *radius > 0.0 =>
+                    {
+                        Some(*rect)
+                    }
+
+                    _ => None,
+                })
+                .unwrap();
             let mut names = Vec::new();
             let mut clip = None;
 
@@ -1739,6 +1752,7 @@ mod tests {
                 }
             }
 
+            names.extend([outline.x, outline.right()]);
             names
         };
 
@@ -1746,7 +1760,7 @@ mod tests {
 
         let moved_by = |across: f32| before.iter().map(|x| x + across).collect::<Vec<f32>>();
 
-        assert_eq!(before.len(), 3);
+        assert_eq!(before.len(), 5);
         assert_eq!(seen_at(1, 240.0), moved_by(40.0));
         assert_eq!(seen_at(2, 217.0), moved_by(17.0));
     }

@@ -1728,7 +1728,8 @@ impl Mover {
         level: &Level,
         now: Instant,
     ) -> Rect {
-        let to = to.moved(level.by.x, level.by.y);
+        let to = to.moved(-level.base.0, -level.base.1);
+        let there = (level.base.0 + level.by.x, level.base.1 + level.by.y);
         let step = self.step;
         let edges = |at: Rect| Gliding {
             width: Spring::resting(at.right()),
@@ -1741,7 +1742,8 @@ impl Mover {
 
         if self.stays_put || is_held {
             *gliding = edges(to);
-            return to;
+            gliding.shown = to.moved(there.0, there.1);
+            return gliding.shown;
         }
 
         let goes_right = to.x + to.right() > gliding.x.at + gliding.width.at;
@@ -1761,7 +1763,8 @@ impl Mover {
             x: gliding.x.at,
             width: (gliding.width.at - gliding.x.at).max(0.0),
             ..to
-        };
+        }
+        .moved(there.0, there.1);
 
         let shown = gliding.shown;
 
