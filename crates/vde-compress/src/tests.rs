@@ -213,7 +213,8 @@ fn compress_dialog_marks_a_mismatched_password_invalid_and_never_reveals_it() {
     assert!(!dumped.contains("S3cr3t-Pass"));
     assert!(!dumped.contains("Wrong-Pass"));
     assert!(nodes.iter().any(|node| {
-        node.role == vde_aloud::Role::SecretEntry && node.states.has(vde_aloud::State::InvalidEntry)
+        node.role == vde_toolkit::aloud::Role::SecretEntry
+            && node.states.has(vde_toolkit::aloud::State::InvalidEntry)
     }));
 }
 

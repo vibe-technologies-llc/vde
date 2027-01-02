@@ -2817,13 +2817,13 @@ mod tests {
         assert!(nodes.iter().any(|node| {
             matches!(
                 node.role,
-                vde_aloud::Role::TableRow | vde_aloud::Role::TreeItem
+                vde_toolkit::aloud::Role::TableRow | vde_toolkit::aloud::Role::TreeItem
             )
         }));
         assert!(
             nodes
                 .iter()
-                .any(|node| node.role == vde_aloud::Role::TableCell && node.cell.is_some())
+                .any(|node| node.role == vde_toolkit::aloud::Role::TableCell && node.cell.is_some())
         );
 
         let sheet = info.sheet.as_ref().expect("Files table provides FileCells");
